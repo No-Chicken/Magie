@@ -6,6 +6,7 @@
 ```powershell
 .\tools\bootstrap.ps1
 .\tools\doctor.ps1 -Port COM3
+.\tools\import-source.ps1 -VerifyOnly
 .\tools\build.ps1 -Clean
 .\tools\flash.ps1 -Port COM3
 .\tools\monitor.ps1 -Port COM3

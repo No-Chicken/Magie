@@ -9,8 +9,10 @@
 当前架构基线：
 
 - EEBadge 上游：`main@6e2ea1a3dabcdaa7b24280ebcc3853bec5bd6569`
-- 迁移功能来源：EEPaki
-  `codex/esp32-power-pico-port@2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2`
+- 实机功能来源：EEPaki
+  `2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2`
+- 视觉与交互来源：Simulator
+  `0aa5353a5f4aba38bd76200d44fe8db16766de26`
 - 目标硬件：Waveshare ESP32-S3-Touch-AMOLED-1.75C
 - 目标系统：ESP-IDF 5.5.x、FreeRTOS、LVGL 9.x
 
@@ -250,6 +252,11 @@ LVGL 不是线程安全的：
 
 - 迁移以行为和公开契约为单位，不复制旧工程顶层目录。
 - 来源文件和目标文件必须维护映射、来源提交和 SHA-256。
+- `esp32/porting/source-lock.json` 是来源提交真源，
+  `esp32/porting/source-map.json` 是职责映射和完整来源集 SHA-256 真源；来源升级
+  必须同时评审二者。
+- `esp32/tools/import-source.ps1` 只能通过 Git 对象数据库读取锁定 blob；不能读取
+  来源工作树文件，不能覆盖已存在目标，不能接受重解析点或越界路径。
 - `simulator/` 不作为 include path、CMake component 或运行时依赖。
 - 视觉资源可复制到 `ui/assets`，业务模型可迁入 `app/domain`，但迁移后由
   EEBadge 独立拥有。

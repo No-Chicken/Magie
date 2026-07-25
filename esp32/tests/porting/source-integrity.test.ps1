@@ -1,0 +1,135 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$importer = Join-Path $projectRoot 'tools/import-source.ps1'
+. $importer -NoRun
+
+function Assert-Rejected {
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$Action,
+        [Parameter(Mandatory = $true)][string]$Message
+    )
+
+    $rejected = $false
+    try {
+        & $Action
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw $Message
+    }
+}
+
+$lockPath = Join-Path $projectRoot 'porting/source-lock.json'
+$mapPath = Join-Path $projectRoot 'porting/source-map.json'
+if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $mapPath -PathType Leaf)) {
+    throw 'Missing source lock or source map'
+}
+
+$lock = Get-Content -Raw -LiteralPath $lockPath | ConvertFrom-Json
+if ($lock.schemaVersion -ne 1 -or
+    [string]$lock.sources.eepakiFirmware.commit -cne
+        '2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2' -or
+    [string]$lock.sources.simulator.commit -cne
+        '0aa5353a5f4aba38bd76200d44fe8db16766de26') {
+    throw 'Migration sources are not locked to the reviewed commits'
+}
+
+$map = Get-Content -Raw -LiteralPath $mapPath | ConvertFrom-Json
+if ($map.schemaVersion -ne 1 -or @($map.files).Count -lt 20) {
+    throw 'Source map must cover the firmware migration responsibilities'
+}
+if ([string]$map.sourceSetSha256 -notmatch '^[0-9a-f]{64}$') {
+    throw 'Source map must pin a canonical SHA-256 for the complete source set'
+}
+$responsibilities = @($map.files.responsibility | Sort-Object -Unique)
+foreach ($required in @('bsp', 'app-domain', 'app-provider', 'ui')) {
+    if ($required -notin $responsibilities) {
+        throw "Source map does not cover responsibility: $required"
+    }
+}
+
+Assert-Rejected -Message 'Parent traversal was accepted' -Action {
+    Assert-EEBadgeSourceMapEntry -Entry ([pscustomobject]@{
+        sourceId = 'simulator'
+        source = 'simulator/apps/weather/../secret.c'
+        destination = 'components/ui/apps/weather/secret.c'
+        classification = 'adapt-required'
+        responsibility = 'ui'
+    }) -ProjectRoot $projectRoot -Lock $lock
+}
+Assert-Rejected -Message 'Backslash source path was accepted' -Action {
+    Assert-EEBadgeSourceMapEntry -Entry ([pscustomobject]@{
+        sourceId = 'simulator'
+        source = 'simulator\apps\weather\src\weather_view.c'
+        destination = 'components/ui/apps/weather/weather_view.c'
+        classification = 'adapt-required'
+        responsibility = 'ui'
+    }) -ProjectRoot $projectRoot -Lock $lock
+}
+Assert-Rejected -Message 'Destination escape was accepted' -Action {
+    Assert-EEBadgeSourceMapEntry -Entry ([pscustomobject]@{
+        sourceId = 'eepakiFirmware'
+        source = 'firmware/board.c'
+        destination = '../outside/board.c'
+        classification = 'adapt-required'
+        responsibility = 'bsp'
+    }) -ProjectRoot $projectRoot -Lock $lock
+}
+
+$eepakiRoot = Resolve-EEBadgeSourceRepository `
+    -SourceId 'eepakiFirmware' -SourceLock $lock
+Assert-Rejected -Message 'Source repository commit drift was accepted' -Action {
+    Assert-EEBadgeSourceRepository `
+        -RepositoryRoot $eepakiRoot `
+        -ExpectedCommit '0000000000000000000000000000000000000000'
+}
+
+$temporary = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-source-integrity-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $temporary | Out-Null
+try {
+    $reparseMessage = ''
+    try {
+        Assert-EEBadgeSourceRepository `
+            -RepositoryRoot $temporary `
+            -ExpectedCommit '0000000000000000000000000000000000000000' `
+            -ItemResolver {
+                param($Path)
+                [pscustomobject]@{
+                    Attributes = [IO.FileAttributes]::ReparsePoint
+                }
+            }
+    } catch {
+        $reparseMessage = $_.Exception.Message
+    }
+    if ($reparseMessage -notmatch 'reparse point') {
+        throw 'Source repository reparse point was not explicitly rejected'
+    }
+
+    $destination = Join-Path $temporary 'unchanged.txt'
+    [IO.File]::WriteAllText(
+        $destination, 'modified', [Text.UTF8Encoding]::new($false))
+    Assert-Rejected -Message 'Changed unchanged destination was accepted' -Action {
+        Assert-EEBadgeUnchangedDestination `
+            -DestinationPath $destination `
+            -SourceBytes ([Text.Encoding]::UTF8.GetBytes('baseline'))
+    }
+
+    $cmake = Join-Path $temporary 'CMakeLists.txt'
+    [IO.File]::WriteAllText(
+        $cmake,
+        'target_include_directories(app PRIVATE C:/EEPaki/simulator/apps/weather)',
+        [Text.UTF8Encoding]::new($false))
+    Assert-Rejected -Message 'Direct simulator include was accepted' -Action {
+        Assert-EEBadgeNoDirectSourceReferences -ProjectRoot $temporary
+    }
+} finally {
+    Remove-Item -LiteralPath $temporary -Recurse -Force
+}
+
+Invoke-EEBadgeSourceImport -ProjectRoot $projectRoot -VerifyOnly
+Write-Output 'EEBADGE_SOURCE_INTEGRITY_OK locked=2 mapped=1'
