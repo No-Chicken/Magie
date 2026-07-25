@@ -262,6 +262,11 @@ static void test_weather_task_uses_one_snapshot_per_open_session(void)
     assert(task_weather_take_state(&task, 1U, &message));
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.condition == WEATHER_ICON_SUN);
+    assert(message.payload.weather.scene_index ==
+           message.payload.weather.condition);
+    assert(message.payload.weather.scene_count == 8U);
+    assert(message.payload.weather.icon ==
+           message.payload.weather.condition);
     assert(message.payload.weather.theme == WEATHER_THEME_SUNNY_WARM);
     assert(strcmp(message.payload.weather.name, "Sunny") == 0);
     const app_ui_weather_state_t snapshot_a = message.payload.weather;
@@ -283,13 +288,20 @@ static void test_weather_task_uses_one_snapshot_per_open_session(void)
     }
     assert(counting.provider_calls == 1U);
 
-    for (uint16_t retired_type = 5U; retired_type <= 6U; ++retired_type) {
-        command.type = (app_ui_command_type_t)retired_type;
+    const app_ui_command_type_t retired_navigation[] = {
+        APP_UI_CMD_WEATHER_NEXT,
+        APP_UI_CMD_WEATHER_PREVIOUS,
+    };
+    for (size_t index = 0U;
+         index < sizeof(retired_navigation) /
+                     sizeof(retired_navigation[0]);
+         ++index) {
+        command.type = retired_navigation[index];
         assert(!task_weather_handle_command(
-            &task, &command, 10000U + retired_type));
+            &task, &command, 10005U + index));
         assert(counting.provider_calls == 1U);
         assert(!task_weather_take_state(
-            &task, 10000U + retired_type, &message));
+            &task, 10005U + index, &message));
     }
 
     command.type = APP_UI_CMD_CLOSE_APP;
@@ -304,6 +316,11 @@ static void test_weather_task_uses_one_snapshot_per_open_session(void)
     assert(task_weather_take_state(&task, 10008U, &message));
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.condition == WEATHER_ICON_CLOUD);
+    assert(message.payload.weather.scene_index ==
+           message.payload.weather.condition);
+    assert(message.payload.weather.scene_count == 8U);
+    assert(message.payload.weather.icon ==
+           message.payload.weather.condition);
     assert(message.payload.weather.theme == WEATHER_THEME_CLOUDY);
     assert(strcmp(message.payload.weather.name, "Cloudy") == 0);
     assert(memcmp(&message.payload.weather, &snapshot_a,

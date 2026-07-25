@@ -48,10 +48,12 @@ typedef enum {
 } app_ui_weather_status_t;
 
 typedef struct {
-    uint8_t condition;
+    uint8_t scene_index;
+    uint8_t scene_count;
+    uint8_t icon;
     uint8_t theme;
+    uint8_t condition;
     uint8_t status;
-    uint8_t reserved;
     int16_t temperature_c;
     uint16_t humidity_percent;
     char name[24];

@@ -16,6 +16,15 @@ target_include_directories(app_events_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
 
+add_executable(weather_abi_compatibility_test
+    weather_abi_compatibility_test.c)
+
+target_compile_features(weather_abi_compatibility_test PRIVATE c_std_11)
+target_compile_options(weather_abi_compatibility_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(weather_abi_compatibility_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+
 add_executable(domain_models_test
     domain_models_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather/weather_cache.c

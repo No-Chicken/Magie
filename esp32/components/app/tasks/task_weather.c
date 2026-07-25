@@ -91,6 +91,9 @@ bool task_weather_take_state(task_weather_t *task, uint64_t now_ms,
     message->sequence = task->sequence++;
     message->timestamp_ms = now_ms;
     message->payload.weather.condition = (uint8_t)condition;
+    message->payload.weather.scene_index = (uint8_t)condition;
+    message->payload.weather.scene_count = 8U;
+    message->payload.weather.icon = (uint8_t)condition;
     message->payload.weather.theme =
         (uint8_t)weather_theme_from_icon(condition);
     message->payload.weather.status = snapshot != NULL

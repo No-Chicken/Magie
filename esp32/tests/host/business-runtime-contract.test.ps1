@@ -25,10 +25,9 @@ foreach ($token in @(
 }
 
 $weatherPaths = @(
-    (Join-Path $projectRoot 'components/app/domain/weather/weather_state.h'),
     (Join-Path $projectRoot 'components/app/domain/weather/weather_state.c'),
     (Join-Path $projectRoot 'components/app/tasks/task_weather.c'),
-    (Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_command.h')
+    (Join-Path $projectRoot 'components/app/tasks/task_runtime.c')
 )
 $weather = ($weatherPaths | ForEach-Object {
     Get-Content -Raw -LiteralPath $_
