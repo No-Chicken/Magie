@@ -134,10 +134,11 @@ esp_err_t pm_goto_direct(const char *name);
 
 `pm_goto_direct()` resolves the same registered page table but loads the
 destination without `lv_screen_load_anim()`. It still performs the
-normal lifecycle sequence:
+non-animated EEBadge lifecycle sequence:
 
 ```text
-current on_leave -> destination build/load/on_enter -> current destroy
+destination build -> current on_leave -> immediate load ->
+current destroy -> destination on_enter
 ```
 
 When a Wallpaper, Pomodoro, or Codex Usage snapshot reports
