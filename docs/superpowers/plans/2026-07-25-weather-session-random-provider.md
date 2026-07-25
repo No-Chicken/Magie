@@ -27,13 +27,9 @@
 - Create: `esp32/components/app/providers/random/weather/weather_service_random.h`
 - Create: `esp32/components/app/providers/random/weather/weather_service_random.c`
 - Create: `esp32/components/app/providers/random/weather/weather_random_esp32.c`
-- Delete: `esp32/components/app/providers/demo/weather/weather_service_fake.h`
-- Delete: `esp32/components/app/providers/demo/weather/weather_service_fake.c`
 - Modify: `esp32/components/app/CMakeLists.txt`
 - Modify: `esp32/tests/host/CMakeLists.txt`
 - Modify: `esp32/tests/host/domain_models_test.c`
-- Modify: `esp32/porting/source-map.json`
-- Modify: `esp32/tests/porting/source-integrity.test.ps1`
 
 **Interfaces:**
 - Produces:
@@ -137,14 +133,11 @@ ESP-IDF random header and returns `esp_random()`.
 
 - [ ] **Step 4: Register production and host sources**
 
-Replace `providers/demo/weather/weather_service_fake.c` in the app component
-with the two random-provider sources and include directory. Delete both old
-demo-provider files. Add only the pure provider source to the host executable;
-host tests never compile the ESP-IDF adapter.
-
-Remove the two deleted demo-provider destinations from `source-map.json` and
-recalculate its complete source-set SHA-256 using the existing import tool.
-Update the integrity test to reject those obsolete destinations.
+Add the two random-provider sources and include directory to the app component
+without removing the still-consumed demo provider. Add only the pure provider
+source to the host executable; host tests never compile the ESP-IDF adapter.
+Task 2 performs the atomic consumer switch and old-provider deletion so this
+Task 1 commit remains buildable.
 
 - [ ] **Step 5: Run focused and full host tests**
 
@@ -153,7 +146,6 @@ Run:
 ```powershell
 & C:\EEBadge-fw\esp32\tests\host\app-events-host.test.ps1
 & C:\EEBadge-fw\esp32\tests\run-tests.ps1 -Suite host
-& C:\EEBadge-fw\esp32\tests\porting\source-integrity.test.ps1
 ```
 
 Expected: the random provider tests pass for all eight conditions.
@@ -162,12 +154,9 @@ Expected: the random provider tests pass for all eight conditions.
 
 ```powershell
 git add -- esp32/components/app/providers/random/weather `
-  esp32/components/app/providers/demo/weather `
   esp32/components/app/CMakeLists.txt `
   esp32/tests/host/CMakeLists.txt `
-  esp32/tests/host/domain_models_test.c `
-  esp32/porting/source-map.json `
-  esp32/tests/porting/source-integrity.test.ps1
+  esp32/tests/host/domain_models_test.c
 git commit -m "feat: add random weather provider"
 ```
 
@@ -183,6 +172,12 @@ git commit -m "feat: add random weather provider"
 - Modify: `esp32/components/app/tasks/task_runtime.c`
 - Modify: `esp32/components/app_events/include/eebadge/events/ui_state.h`
 - Modify: `esp32/components/app_events/include/eebadge/events/ui_command.h`
+- Delete: `esp32/components/app/providers/demo/weather/weather_service_fake.h`
+- Delete: `esp32/components/app/providers/demo/weather/weather_service_fake.c`
+- Modify: `esp32/components/app/CMakeLists.txt`
+- Modify: `esp32/tests/host/CMakeLists.txt`
+- Modify: `esp32/porting/source-map.json`
+- Modify: `esp32/tests/porting/source-integrity.test.ps1`
 - Modify: `esp32/tests/host/domain_models_test.c`
 - Modify: `esp32/tests/host/business-runtime-contract.test.ps1`
 
@@ -259,6 +254,13 @@ task_weather_init(&s_weather, random);
 
 Keep all provider calls inside the business runtime task.
 
+Delete the old demo-provider header and implementation in the same change that
+switches `task_weather.c` to the random provider. Remove the old source and
+include directory from production and host CMake files. Remove the two deleted
+demo-provider destinations from `source-map.json`, recalculate its complete
+source-set SHA-256 using the existing import tool, and update the integrity
+test to reject those obsolete destinations.
+
 - [ ] **Step 5: Update architecture contract tests**
 
 Change the static runtime test to require one open-session fetch and reject:
@@ -276,6 +278,7 @@ weather_state_previous
 ```powershell
 & C:\EEBadge-fw\esp32\tests\run-tests.ps1 -Suite host
 & C:\EEBadge-fw\esp32\tests\run-tests.ps1 -Suite architecture
+& C:\EEBadge-fw\esp32\tests\porting\source-integrity.test.ps1
 ```
 
 Expected: session tests pass and no carousel token remains.
@@ -287,10 +290,15 @@ git add -- esp32/components/app/domain/weather `
   esp32/components/app/tasks/task_weather.c `
   esp32/components/app/tasks/task_weather.h `
   esp32/components/app/tasks/task_runtime.c `
+  esp32/components/app/providers/demo/weather `
+  esp32/components/app/CMakeLists.txt `
   esp32/components/app_events/include/eebadge/events/ui_state.h `
   esp32/components/app_events/include/eebadge/events/ui_command.h `
+  esp32/tests/host/CMakeLists.txt `
   esp32/tests/host/domain_models_test.c `
-  esp32/tests/host/business-runtime-contract.test.ps1
+  esp32/tests/host/business-runtime-contract.test.ps1 `
+  esp32/porting/source-map.json `
+  esp32/tests/porting/source-integrity.test.ps1
 git commit -m "feat: reset weather on app open"
 ```
 
