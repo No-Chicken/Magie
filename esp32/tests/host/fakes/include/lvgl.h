@@ -19,6 +19,7 @@ typedef enum {
 
 lv_obj_t *lv_obj_create(lv_obj_t *parent);
 void lv_obj_delete(lv_obj_t *object);
+lv_obj_t *lv_screen_active(void);
 void lv_screen_load(lv_obj_t *screen);
 void lv_screen_load_anim(lv_obj_t *screen, lv_screen_load_anim_t animation,
                          uint32_t time, uint32_t delay, bool auto_delete);

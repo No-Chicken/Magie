@@ -125,6 +125,15 @@ int main(void)
     assert(s_event_count == 10U && s_events[9] == 11);
     assert(fake_lvgl_live_object_count() == 1U);
 
-    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=managed transition=deferred");
+    assert(pm_goto_direct("b") == ESP_OK);
+    assert(s_event_count == 14U);
+    assert(s_events[10] == 3);
+    assert(s_events[11] == 4);
+    assert(s_events[12] == 7);
+    assert(s_events[13] == 6);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(fake_lvgl_live_object_count() == 1U);
+
+    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=managed transition=deferred direct=immediate");
     return 0;
 }

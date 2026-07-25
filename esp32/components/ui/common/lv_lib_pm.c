@@ -70,6 +70,7 @@ static esp_err_t load_index(int index, bool animate)
         return ESP_ERR_INVALID_STATE;
     }
 
+    lv_obj_t *previous_screen = lv_screen_active();
     lv_obj_t *screen = lv_obj_create(NULL);
     if (screen == NULL) {
         return ESP_ERR_NO_MEM;
@@ -103,6 +104,9 @@ static esp_err_t load_index(int index, bool animate)
         if (prev && prev->destroy) {
             prev->destroy();
         }
+        if (prev && previous_screen != NULL && previous_screen != screen) {
+            lv_obj_delete(previous_screen);
+        }
     }
 
     s_current = index;
@@ -120,6 +124,16 @@ esp_err_t pm_goto(const char *name)
         return ESP_ERR_NOT_FOUND;
     }
     return load_index(idx, s_current >= 0);
+}
+
+esp_err_t pm_goto_direct(const char *name)
+{
+    int idx = find_index(name);
+    if (idx < 0) {
+        ESP_LOGE(TAG, "no page '%s'", name);
+        return ESP_ERR_NOT_FOUND;
+    }
+    return load_index(idx, false);
 }
 
 void pm_next(void)

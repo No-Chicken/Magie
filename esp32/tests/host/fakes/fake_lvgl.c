@@ -56,6 +56,11 @@ void lv_obj_delete(lv_obj_t *object)
     }
 }
 
+lv_obj_t *lv_screen_active(void)
+{
+    return s_active_screen;
+}
+
 void lv_screen_load(lv_obj_t *screen)
 {
     s_active_screen = screen;

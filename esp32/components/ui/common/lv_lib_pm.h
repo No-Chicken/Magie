@@ -33,6 +33,9 @@ esp_err_t pm_register(const pm_page_t *page);
 /** Build and show the page with the given name (animated if a page is shown). */
 esp_err_t pm_goto(const char *name);
 
+/** Build and show a page immediately without a slide transition. */
+esp_err_t pm_goto_direct(const char *name);
+
 /** Switch to the next / previous registered page (cyclic, animated). */
 void pm_next(void);
 void pm_prev(void);
