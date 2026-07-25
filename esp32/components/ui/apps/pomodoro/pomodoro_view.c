@@ -7,6 +7,8 @@
 
 static lv_obj_t *s_arc;
 static lv_obj_t *s_hold_arc;
+static lv_obj_t *s_hold_target;
+static const pomodoro_view_callbacks_t *s_hold_callbacks;
 
 static const char *phase_name(uint8_t phase)
 {
@@ -68,6 +70,8 @@ static void hold_event_cb(lv_event_t *event)
 static void register_hold_events(
     lv_obj_t *target, const pomodoro_view_callbacks_t *callbacks)
 {
+    (void)lv_obj_remove_event_cb_with_user_data(
+        target, hold_event_cb, (void *)callbacks);
     lv_obj_add_event_cb(
         target, hold_event_cb, LV_EVENT_PRESSED, (void *)callbacks);
     lv_obj_add_event_cb(
@@ -78,6 +82,24 @@ static void register_hold_events(
         target, hold_event_cb, LV_EVENT_INDEV_RESET, (void *)callbacks);
     lv_obj_add_event_cb(
         target, hold_event_cb, LV_EVENT_CANCEL, (void *)callbacks);
+}
+
+static void remember_hold_target(
+    lv_obj_t *target, const pomodoro_view_callbacks_t *callbacks)
+{
+    s_hold_target = target;
+    s_hold_callbacks = callbacks;
+}
+
+static void unregister_hold_target(void)
+{
+    if (s_hold_target != NULL && s_hold_callbacks != NULL &&
+        lv_obj_is_valid(s_hold_target)) {
+        (void)lv_obj_remove_event_cb_with_user_data(
+            s_hold_target, hold_event_cb, (void *)s_hold_callbacks);
+    }
+    s_hold_target = NULL;
+    s_hold_callbacks = NULL;
 }
 
 static bool create_hold_arc(lv_obj_t *parent)
@@ -225,6 +247,7 @@ bool pomodoro_view_render(lv_obj_t *parent,
         return render_settings(parent, state, callbacks);
     }
     register_hold_events(parent, callbacks);
+    remember_hold_target(parent, callbacks);
     lv_obj_t *phase = lv_label_create(parent);
     lv_label_set_text(phase, phase_name(state->phase));
     lv_obj_set_style_text_font(phase, UI_FONT_22, 0);
@@ -295,6 +318,7 @@ void pomodoro_view_set_hold_progress(bool active, uint8_t percent)
 void pomodoro_view_stop(void)
 {
     pomodoro_animation_stop(s_arc);
+    unregister_hold_target();
     s_arc = NULL;
     s_hold_arc = NULL;
 }

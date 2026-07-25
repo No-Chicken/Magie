@@ -19,7 +19,21 @@ static void refresh_cb(lv_event_t *event)
 
 static lv_obj_t *s_hold_arc;
 static lv_obj_t *s_hold_label;
+static lv_obj_t *s_input_target;
+static const codex_usage_view_callbacks_t *s_input_callbacks;
 static bool s_pressed;
+
+static void dispatch_gesture(
+    const codex_usage_view_callbacks_t *callbacks)
+{
+    lv_indev_t *indev = lv_indev_active();
+    if (callbacks == NULL || indev == NULL) return;
+    const ui_gesture_t direction =
+        gesture_router_decode(lv_indev_get_gesture_dir(indev));
+    if (direction != UI_GESTURE_NONE) {
+        gesture_cb(direction, (void *)callbacks);
+    }
+}
 
 static void hold_event_cb(lv_event_t *event)
 {
@@ -36,6 +50,12 @@ static void hold_event_cb(lv_event_t *event)
             }
             break;
         case LV_EVENT_GESTURE:
+            if (s_pressed) {
+                s_pressed = false;
+                callbacks->hold_cancel(callbacks->context);
+            }
+            dispatch_gesture(callbacks);
+            break;
         case LV_EVENT_PRESS_LOST:
         case LV_EVENT_INDEV_RESET:
         case LV_EVENT_CANCEL:
@@ -47,6 +67,38 @@ static void hold_event_cb(lv_event_t *event)
         default:
             break;
     }
+}
+
+static void register_input_events(
+    lv_obj_t *target, const codex_usage_view_callbacks_t *callbacks)
+{
+    (void)lv_obj_remove_event_cb_with_user_data(
+        target, hold_event_cb, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_PRESSED, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_RELEASED, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_PRESS_LOST, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_INDEV_RESET, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_CANCEL, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_GESTURE, (void *)callbacks);
+    s_input_target = target;
+    s_input_callbacks = callbacks;
+}
+
+static void unregister_input_events(void)
+{
+    if (s_input_target != NULL && s_input_callbacks != NULL &&
+        lv_obj_is_valid(s_input_target)) {
+        (void)lv_obj_remove_event_cb_with_user_data(
+            s_input_target, hold_event_cb, (void *)s_input_callbacks);
+    }
+    s_input_target = NULL;
+    s_input_callbacks = NULL;
 }
 
 static lv_obj_t *text(lv_obj_t *parent, const char *copy,
@@ -142,19 +194,7 @@ bool codex_usage_view_render(
     lv_obj_set_style_text_font(label, UI_FONT_16, 0);
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_center(label);
-    (void)gesture_router_attach(parent, gesture_cb, (void *)callbacks);
-    lv_obj_add_event_cb(
-        parent, hold_event_cb, LV_EVENT_PRESSED, (void *)callbacks);
-    lv_obj_add_event_cb(
-        parent, hold_event_cb, LV_EVENT_RELEASED, (void *)callbacks);
-    lv_obj_add_event_cb(
-        parent, hold_event_cb, LV_EVENT_PRESS_LOST, (void *)callbacks);
-    lv_obj_add_event_cb(
-        parent, hold_event_cb, LV_EVENT_INDEV_RESET, (void *)callbacks);
-    lv_obj_add_event_cb(
-        parent, hold_event_cb, LV_EVENT_CANCEL, (void *)callbacks);
-    lv_obj_add_event_cb(
-        parent, hold_event_cb, LV_EVENT_GESTURE, (void *)callbacks);
+    register_input_events(parent, callbacks);
 
     s_hold_arc = lv_arc_create(parent);
     if (s_hold_arc == NULL) return false;
@@ -212,6 +252,7 @@ void codex_usage_view_set_hold_progress(bool active, uint8_t percent)
 
 void codex_usage_view_stop(void)
 {
+    unregister_input_events();
     s_hold_arc = NULL;
     s_hold_label = NULL;
     s_pressed = false;

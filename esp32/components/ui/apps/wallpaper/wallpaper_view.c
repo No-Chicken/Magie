@@ -13,6 +13,8 @@ static const lv_image_dsc_t *const s_images[] = {
     &wallpaper_asset_bloom,
 };
 static lv_obj_t *s_hold_arc;
+static lv_obj_t *s_hold_target;
+static const wallpaper_view_callbacks_t *s_hold_callbacks;
 
 static void style_photo_tile(lv_obj_t *tile, lv_color_t color,
                              lv_opa_t opacity)
@@ -60,6 +62,8 @@ static void hold_event_cb(lv_event_t *event)
 static void register_hold_events(
     lv_obj_t *target, const wallpaper_view_callbacks_t *callbacks)
 {
+    (void)lv_obj_remove_event_cb_with_user_data(
+        target, hold_event_cb, (void *)callbacks);
     lv_obj_add_event_cb(
         target, hold_event_cb, LV_EVENT_PRESSED, (void *)callbacks);
     lv_obj_add_event_cb(
@@ -70,6 +74,24 @@ static void register_hold_events(
         target, hold_event_cb, LV_EVENT_INDEV_RESET, (void *)callbacks);
     lv_obj_add_event_cb(
         target, hold_event_cb, LV_EVENT_CANCEL, (void *)callbacks);
+}
+
+static void remember_hold_target(
+    lv_obj_t *target, const wallpaper_view_callbacks_t *callbacks)
+{
+    s_hold_target = target;
+    s_hold_callbacks = callbacks;
+}
+
+static void unregister_hold_target(void)
+{
+    if (s_hold_target != NULL && s_hold_callbacks != NULL &&
+        lv_obj_is_valid(s_hold_target)) {
+        (void)lv_obj_remove_event_cb_with_user_data(
+            s_hold_target, hold_event_cb, (void *)s_hold_callbacks);
+    }
+    s_hold_target = NULL;
+    s_hold_callbacks = NULL;
 }
 
 static bool create_hold_arc(lv_obj_t *parent)
@@ -161,6 +183,7 @@ bool wallpaper_view_render_gallery(lv_obj_t *parent,
         lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
     }
     register_hold_events(parent, callbacks);
+    remember_hold_target(parent, callbacks);
     return create_hold_arc(parent);
 }
 
@@ -178,6 +201,7 @@ bool wallpaper_view_render_fullscreen(
     lv_obj_center(image);
     lv_obj_add_flag(image, LV_OBJ_FLAG_CLICKABLE);
     register_hold_events(image, callbacks);
+    remember_hold_target(image, callbacks);
     return create_hold_arc(parent);
 }
 
@@ -200,5 +224,6 @@ void wallpaper_view_set_hold_progress(bool active, uint8_t percent)
 
 void wallpaper_view_stop(void)
 {
+    unregister_hold_target();
     s_hold_arc = NULL;
 }

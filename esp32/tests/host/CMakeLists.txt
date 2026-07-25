@@ -72,3 +72,29 @@ target_compile_options(lvgl_timer_ownership_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(lvgl_timer_ownership_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common)
+
+add_executable(app_interaction_bindings_test
+    app_interaction_bindings_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_controller.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_controller.c)
+
+target_compile_features(app_interaction_bindings_test PRIVATE c_std_11)
+target_compile_options(app_interaction_bindings_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(app_interaction_bindings_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/codex_usage
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage)
