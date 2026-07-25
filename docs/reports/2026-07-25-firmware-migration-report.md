@@ -8,7 +8,7 @@
 - 目标环境：ESP-IDF 5.5.4、FreeRTOS、LVGL 9
 - 固件来源锁：EEPaki `2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2`
 - 视觉与交互来源锁：Simulator
-  `0aa5353a5f4aba38bd76200d44fe8db16766de26`
+  `8c680fed0d8af7aadf08e38ac7f8d51e468fc04f`
 - EEBadge 上游基线：
   `6e2ea1a3dabcdaa7b24280ebcc3853bec5bd6569`
 - `C:\EEPaki-fw` 和 EEPaki `simulator/` 只读，迁移过程未修改。
@@ -58,8 +58,8 @@ ui
 
 | 模块 | 实机固件行为 |
 |---|---|
-| Launcher | 四个 App 单页卡片；左右滑动；点击进入 |
-| Weather | 8 个英文场景；大图标；每 7 秒自动轮转；左右手势循环切换 |
+| Launcher | 四个 App 单页卡片；滑动等待释放且不触发点击；独立点击进入 |
+| Weather | 8 个英文场景；沉浸式大图标；每 7 秒自动轮转；左右手势循环切换 |
 | Wallpaper | 4 张壁纸；画廊/全屏；长按返回 |
 | Pomodoro | 英文界面；1–60 分钟 roller；仅释放时提交；滚动期间不重建对象 |
 | Codex Usage | 4 组离线 demo；翻页与 Refresh；不初始化 Wi-Fi/蓝牙 |
@@ -109,9 +109,9 @@ ESP-IDF 会把当前 Git 提交号写入应用描述符，因此任何用于记�
 
 - 应用镜像：`esp32\build\eebadge.bin`
 - 构建清单：`esp32\artifacts\build-manifest.json`
-- 应用镜像大小：2,482,160 bytes
+- 应用镜像大小：2,473,008 bytes
 - 应用镜像 SHA-256：以最终 `build-manifest.json` 为准
-- 分区余量：1,712,144 bytes（41%）
+- 分区余量：1,721,296 bytes（41%）
 - 全量测试：16/16 通过，0 失败
 - COM3 烧录：交付前必须通过 `flash.ps1` 的镜像哈希校验
 - 串口启动稳定性：交付前必须通过 `monitor.ps1` 检查 reset reason、panic、WDT

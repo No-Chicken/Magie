@@ -101,8 +101,9 @@ cd EEBadge\esp32
 工具链、缓存、构建产物和内容寻址 manifest 都保存在 `esp32/` 内。烧录、监视和
 调试不会隐式重建；源码或产物发生变化时必须重新执行 `build.ps1`。
 
-上电流程：启动淡入 → Launcher。左右滑动选择 App，点击进入，长按 App 圆面返回。
-Weather 每 7 秒自动轮转并支持左右手动切换；Pomodoro 的时间 roller 只在释放时
+上电流程：启动淡入 → Launcher。左右滑动只切换 App 卡片并等待触摸释放，独立点击
+才进入 App，长按 App 圆面返回。Weather 使用最新 Simulator 沉浸式大图标，每 7 秒
+自动轮转并支持左右手动切换；Pomodoro 的时间 roller 只在释放时
 提交；Codex Usage 的 Refresh 在四组离线数据间切换，不启动 Wi-Fi/蓝牙。
 
 ## 多板 / 多芯片移植

@@ -12,7 +12,7 @@
 - 实机功能来源：EEPaki
   `2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2`
 - 视觉与交互来源：Simulator
-  `0aa5353a5f4aba38bd76200d44fe8db16766de26`
+  `8c680fed0d8af7aadf08e38ac7f8d51e468fc04f`
 - 目标硬件：Waveshare ESP32-S3-Touch-AMOLED-1.75C
 - 目标系统：ESP-IDF 5.5.x、FreeRTOS、LVGL 9.x
 
@@ -217,6 +217,8 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
   具体 App 的私有 controller 头文件。全局 UI timer 仅把状态路由给当前 App。
 - 每个公开 App 描述符同时提供显示名、页面生命周期、Launcher 图标渲染入口和
   状态消费入口。Launcher 只能枚举该描述符，不得 include App 的 View/Controller。
+- Launcher 左右手势必须在改变卡片前调用 `lv_indev_wait_release()`，确保一次滑动
+  不会继续产生 Click 并误开 App；只有独立点击当前卡片才能进入 App。
 - App 页面每次 `on_enter` 通过 `APP_UI_CMD_REQUEST_STATE` 请求最新值快照，避免
   因页面未激活时丢弃旧 UI 消息而显示空白或过期状态。
 - Weather 页面 `on_enter/on_leave` 必须通过 `OPEN_APP/CLOSE_APP` 启停业务轮转；
@@ -254,6 +256,9 @@ Weather 动画负责八种天气的图形、插值和转场，不负责决定当
 - 图片只位于 `components/ui/assets/`，并由 `assets-lock.json` 固定来源提交、
   SHA-256 和关键尺寸。Weather 使用锁定的最新模拟器大图标版本，不能回退为旧的
   小图标资源。
+- Weather 八场景使用 Simulator 沉浸式比例：一体化太阳基准 448、云/雨/雷/雪
+  主体 416、雾霾/未知主体 400、粒子 288（LVGL 256 为 100%）。View 负责对象层级
+  和比例，Animation 只负责旋转、呼吸、漂移和粒子运动。
 - 字体只位于 `components/ui/fonts/`，由 `font-lock.json` 固定生成器版本和输出
   SHA-256。当前实机 UI 使用英文模式和 12/16/18/20/22/28/36/38/58 九档字体；
   UI 文案不得使用语料未覆盖的字符。
@@ -295,6 +300,8 @@ LVGL 不是线程安全的：
   必须同时评审二者。
 - `esp32/tools/import-source.ps1` 只能通过 Git 对象数据库读取锁定 blob；不能读取
   来源工作树文件，不能覆盖已存在目标，不能接受重解析点或越界路径。
+- 来源仓库当前 HEAD 可以位于其他分支；只要锁定 commit 对象存在，导入器必须按
+  `source-lock.json` 的完整 commit 读取 blob，不能隐式改用 HEAD。
 - `simulator/` 不作为 include path、CMake component 或运行时依赖。
 - 视觉资源可复制到 `ui/assets`，业务模型可迁入 `app/domain`，但迁移后由
   EEBadge 独立拥有。
