@@ -1,6 +1,9 @@
 # EEBadge — ESP32-S3 固件
 
-基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75** 硬件的 LVGL 应用骨架。分层清晰、自主可控，**不依赖 Waveshare 的整块 BSP**——板级代码自己写，屏驱用 Espressif 官方组件，触摸驱动本地维护。多任务、i18n 多语言、多板/多芯片可移植。
+基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75C** 的 EEBadge 实机固件。
+包含 Launcher、Wallpaper、Weather 八场景、Pomodoro 和 Codex Usage 离线演示，
+严格按 `main → BSP / app_events → Domain / Provider / Task → UI Controller / View /
+Animation` 分层。
 
 ## 硬件规格
 
@@ -55,12 +58,9 @@ LVGL **不是线程安全**的：同一时刻只能一个任务碰它。`esp_lvg
 **通道 1 — 队列（业务→UI 高频数据，无锁）**
 业务任务 `app_ui_post()` 塞数据进队列；UI 侧一个 `lv_timer` 周期抽干并更新界面。timer 回调**跑在 LVGL 任务内**，所以更新 widget **不用加锁**。
 
-```c
-// 业务任务：只塞数据，不碰 LVGL
-app_ui_msg_t m = { .counter = n }; app_ui_post(&m);
-// ui.c 的 lv_timer 回调（LVGL 上下文，无需锁）
-while (app_ui_receive(&m, 0) == ESP_OK) page_main_set_counter(m.counter);
-```
+状态和命令都使用带 `version/size/app_id/type/sequence/timestamp` 的固定长度值对象。
+业务侧只有一个 20 ms runtime task；`esp_event` handler 只做零等待入队。UI 侧只有
+一个 20 ms LVGL timer 抽取状态，Controller 不直接访问 Domain 或 Provider。
 
 **通道 2 — esp_event（系统级/广播事件）**
 如切语言、低电量、BLE 连接等。`app_event_post()` 广播，handler 在 **event loop 任务**里跑——**不是** LVGL 任务，所以 handler 里碰 LVGL **必须**先 `bsp_display_lock()`：
@@ -75,29 +75,15 @@ static void on_lang_changed_evt(void *a, esp_event_base_t b, int32_t id, void *d
 
 选择准则：**高频数据流走队列，离散广播事件走 esp_event。**
 
-## i18n 多语言
+## 文案与字体
 
-词条表在 [components/ui/common/lv_i18n.c](components/ui/common/lv_i18n.c)，`[语言][键]` 二维表，调用处用 `_(KEY)` 宏。`i18n_set_lang()` 切换并广播 `APP_EVT_LANG_CHANGED`，UI 收到后 `pm_notify_lang_changed()` 让当前页在 `on_lang_changed` 里重建文本。
+产品 App 当前统一使用英文，避免 Weather/Pomodoro 出现缺字方框。九档 LVGL 字体
+位于 `components/ui/fonts/`，语料、生成器版本和 SHA-256 由 `font-lock.json`
+固定；图片由 `assets-lock.json` 固定。验证命令：
 
-新增词条：在 `lv_i18n.h` 的 `i18n_key_t` 加键 → 在 `lv_i18n.c` 两种语言各填一行 → 若含新汉字，**重新生成字体子集**（见下）。
-
-## 中文字体子集
-
-中文字体是用 `lv_font_conv` 从系统字体生成的**子集**（只含 ASCII + 词条里实际用到的汉字），产物 [components/ui/fonts/font_cjk_20.c](components/ui/fonts/font_cjk_20.c)，字体选择集中在 [ui_fonts.h](components/ui/fonts/ui_fonts.h)。
-
-重新生成（改了中文词条后）：
-
-```bash
-cd components/ui/fonts
-# --symbols 里放全部会用到的汉字；.ttc 集合体不支持，用独立 .ttf
-npx -y lv_font_conv@1.5.3 --font "C:/Windows/Fonts/Deng.ttf" \
-  --size 20 --bpp 4 --format lvgl --no-compress \
-  -r 0x20-0x7F --symbols "设置返回亮度语言计数" \
-  --lv-font-name font_cjk_20 -o font_cjk_20.c
-# 生成后把 #include "lvgl/lvgl.h" 改成 #include "lvgl.h"
+```powershell
+.\tools\fonts\verify-fonts.ps1
 ```
-
-无字体时可 `-DUI_NO_CJK_FONT` 退回 Montserrat（中文显示为方块，英文正常）。
 
 ## 构建 / 烧录
 
@@ -115,7 +101,9 @@ cd EEBadge\esp32
 工具链、缓存、构建产物和内容寻址 manifest 都保存在 `esp32/` 内。烧录、监视和
 调试不会隐式重建；源码或产物发生变化时必须重新执行 `build.ps1`。
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（计数每秒跳，验证队列通道）+ Settings 按钮 → 设置页：拖滑条实时调背光、切语言即时刷新中/英（验证 esp_event 广播 + 中文字体）、Back 返回。
+上电流程：启动淡入 → Launcher。左右滑动选择 App，点击进入，长按 App 圆面返回。
+Weather 每 7 秒自动轮转并支持左右手动切换；Pomodoro 的时间 roller 只在释放时
+提交；Codex Usage 的 Refresh 在四组离线数据间切换，不启动 Wi-Fi/蓝牙。
 
 ## 多板 / 多芯片移植
 
@@ -142,17 +130,16 @@ cd EEBadge\esp32
 
 `idf.py set-target <chip>` + 加 `sdkconfig.defaults.<chip>`（PSRAM/cache/flash）。IDF 自动合并，组件代码不动。
 
-## 新增一个页面
+## 新增一个 App
 
-页面是自包含模块，实现 `build` + 可选 `destroy` / `on_lang_changed`，注册进管理器。
-
-1. `components/ui/pages/` 新建 `page_foo.c/.h`，定义 `const pm_page_t page_foo = { .name="foo", .build=build, ... };`
-2. [components/ui/ui.c](components/ui/ui.c) 里 `pm_register(&page_foo);`
-3. [components/ui/CMakeLists.txt](components/ui/CMakeLists.txt) 的 `SRCS` 加 `pages/page_foo.c`。
-4. 任意处 `pm_goto("foo")` 跳转，或 `pm_next()`/`pm_prev()` 循环。
+1. 在 `components/app/domain|providers|tasks` 实现纯业务和快照发布。
+2. 在 `components/ui/apps/<app>/` 分离公开描述符、Controller 与 View；动画放到
+   `components/ui/animations/<app>/`。
+3. 页面实现 `build/destroy/on_enter/on_leave`，进入时发送 `REQUEST_STATE`。
+4. 在 `ui.c` 注册公开 `ui_app_descriptor_t` 和页面；Launcher 不 include 私有头。
 
 ## 新增一个业务任务
 
-1. `components/app/tasks/` 新建 `task_foo.c/.h`，用 `app_ui_post()`（数据）或 `app_event_post()`（事件）与 UI 通信，**不要直接调 UI**。
-2. [components/app/app.c](components/app/app.c) 的 `app_start()` 里起任务。
-3. [components/app/CMakeLists.txt](components/app/CMakeLists.txt) 加源文件。
+1. `components/app/tasks/` 新建纯 task 模块，不自行创建 FreeRTOS task。
+2. 在 `task_runtime.c` 的统一 20 ms loop 中调度并非阻塞发布快照。
+3. 事件 handler 只允许 `xQueueSend(..., 0)`，业务 task 不得调用 LVGL。
