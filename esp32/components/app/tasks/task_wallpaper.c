@@ -11,23 +11,69 @@ void task_wallpaper_init(task_wallpaper_t *task)
     }
     wallpaper_state_init(&task->state);
     (void)wallpaper_state_open_app(&task->state);
+    task->hold_started_ms = 0U;
     task->sequence = 0U;
     task->dirty = true;
+    task->exit_requested = false;
+}
+
+bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms)
+{
+    if (task == NULL || !task->state.hold_active) {
+        return false;
+    }
+    const uint8_t before = wallpaper_state_hold_percent(&task->state);
+    const uint64_t elapsed =
+        now_ms >= task->hold_started_ms ? now_ms - task->hold_started_ms : 0U;
+    (void)wallpaper_state_update_hold(
+        &task->state, elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed);
+    if (wallpaper_state_hold_percent(&task->state) == before) {
+        return false;
+    }
+    task->dirty = true;
+    return true;
 }
 
 bool task_wallpaper_handle_command(task_wallpaper_t *task,
                                    const app_ui_command_t *command,
                                    uint64_t now_ms)
 {
-    (void)now_ms;
     if (task == NULL || command == NULL ||
         command->app_id != APP_ID_WALLPAPER) {
         return false;
     }
     bool changed = false;
     if (command->type == APP_UI_CMD_REQUEST_STATE) {
+        task->exit_requested = false;
         task->dirty = true;
         return true;
+    } else if (command->type == APP_UI_CMD_HOLD_BEGIN) {
+        task->exit_requested = false;
+        changed = wallpaper_state_begin_hold(&task->state);
+        if (changed) {
+            task->hold_started_ms = now_ms;
+        }
+    } else if (command->type == APP_UI_CMD_HOLD_RELEASE) {
+        if (task->state.hold_active) {
+            const uint64_t elapsed =
+                now_ms >= task->hold_started_ms
+                    ? now_ms - task->hold_started_ms : 0U;
+            (void)wallpaper_state_update_hold(
+                &task->state,
+                elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed);
+            const bool ready = task->state.hold_ready;
+            const wallpaper_page_t page = task->state.page;
+            (void)wallpaper_state_release_hold(&task->state);
+            task->exit_requested =
+                ready && page == WALLPAPER_PAGE_GALLERY;
+            task->hold_started_ms = 0U;
+            changed = true;
+        }
+    } else if (command->type == APP_UI_CMD_HOLD_CANCEL) {
+        changed = task->state.hold_active || task->exit_requested;
+        wallpaper_state_cancel_hold(&task->state);
+        task->hold_started_ms = 0U;
+        task->exit_requested = false;
     } else if (command->type == APP_UI_CMD_WALLPAPER_SELECT) {
         changed = wallpaper_state_select(
             &task->state, command->payload.wallpaper_select.index,
@@ -64,6 +110,12 @@ bool task_wallpaper_take_state(task_wallpaper_t *task, uint64_t now_ms,
     message->payload.wallpaper.count =
         (uint8_t)wallpaper_repository_count();
     message->payload.wallpaper.page = (uint8_t)task->state.page;
+    message->payload.wallpaper.hold_active =
+        task->state.hold_active ? 1U : 0U;
+    message->payload.wallpaper.hold_percent =
+        wallpaper_state_hold_percent(&task->state);
+    message->payload.wallpaper.exit_requested =
+        task->exit_requested ? 1U : 0U;
     task->dirty = false;
     return true;
 }

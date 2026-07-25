@@ -24,19 +24,34 @@ void task_codex_usage_init(task_codex_usage_t *task, uint64_t now_ms)
     codex_usage_state_init(&task->state, now_ms);
     task->sequence = 0U;
     task->dirty = false;
+    task->exit_requested = false;
     (void)load_demo(task, 0U);
+}
+
+bool task_codex_usage_tick(task_codex_usage_t *task, uint64_t now_ms)
+{
+    if (task == NULL || !task->state.hold_active) {
+        return false;
+    }
+    const uint8_t before = codex_usage_state_hold_percent(&task->state);
+    (void)codex_usage_state_update_hold(&task->state, now_ms);
+    if (codex_usage_state_hold_percent(&task->state) == before) {
+        return false;
+    }
+    task->dirty = true;
+    return true;
 }
 
 bool task_codex_usage_handle_command(task_codex_usage_t *task,
                                      const app_ui_command_t *command,
                                      uint64_t now_ms)
 {
-    (void)now_ms;
     if (task == NULL || command == NULL ||
         command->app_id != APP_ID_CODEX_USAGE) {
         return false;
     }
     if (command->type == APP_UI_CMD_REQUEST_STATE) {
+        task->exit_requested = false;
         task->dirty = true;
         return true;
     }
@@ -45,7 +60,21 @@ bool task_codex_usage_handle_command(task_codex_usage_t *task,
             task, (task->demo_index + 1U) % codex_usage_demo_count());
     }
     bool changed = false;
-    if (command->type == APP_UI_CMD_CODEX_USAGE_NEXT_PAGE) {
+    if (command->type == APP_UI_CMD_HOLD_BEGIN) {
+        task->exit_requested = false;
+        changed = codex_usage_state_begin_hold(&task->state, now_ms);
+    } else if (command->type == APP_UI_CMD_HOLD_RELEASE) {
+        if (task->state.hold_active) {
+            (void)codex_usage_state_update_hold(&task->state, now_ms);
+            task->exit_requested =
+                codex_usage_state_release_hold(&task->state);
+            changed = true;
+        }
+    } else if (command->type == APP_UI_CMD_HOLD_CANCEL) {
+        changed = task->state.hold_active || task->exit_requested;
+        codex_usage_state_cancel_hold(&task->state);
+        task->exit_requested = false;
+    } else if (command->type == APP_UI_CMD_CODEX_USAGE_NEXT_PAGE) {
         changed = codex_usage_state_swipe(
             &task->state, CODEX_USAGE_SWIPE_LEFT);
     } else if (command->type == APP_UI_CMD_CODEX_USAGE_PREVIOUS_PAGE) {
@@ -79,6 +108,12 @@ bool task_codex_usage_take_state(task_codex_usage_t *task, uint64_t now_ms,
         (uint8_t)codex_usage_state_page(&task->state);
     message->payload.codex_usage.has_today =
         task->snapshot.today.available ? 1U : 0U;
+    message->payload.codex_usage.hold_active =
+        task->state.hold_active ? 1U : 0U;
+    message->payload.codex_usage.hold_percent =
+        codex_usage_state_hold_percent(&task->state);
+    message->payload.codex_usage.exit_requested =
+        task->exit_requested ? 1U : 0U;
     snprintf(message->payload.codex_usage.plan,
              sizeof(message->payload.codex_usage.plan), "%s",
              task->snapshot.has_plan_type

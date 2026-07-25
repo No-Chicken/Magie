@@ -10,11 +10,17 @@ void task_pomodoro_init(task_pomodoro_t *task, uint64_t now_ms)
     pomodoro_state_init(&task->state, now_ms);
     task->sequence = 0U;
     task->dirty = true;
+    task->exit_requested = false;
 }
 
 bool task_pomodoro_tick(task_pomodoro_t *task, uint64_t now_ms)
 {
-    if (task == NULL || !pomodoro_state_advance(&task->state, now_ms)) {
+    if (task == NULL) {
+        return false;
+    }
+    bool changed = pomodoro_state_advance(&task->state, now_ms);
+    changed = pomodoro_state_hold_update(&task->state, now_ms) || changed;
+    if (!changed) {
         return false;
     }
     task->dirty = true;
@@ -32,8 +38,26 @@ bool task_pomodoro_handle_command(task_pomodoro_t *task,
     bool changed = false;
     switch (command->type) {
         case APP_UI_CMD_REQUEST_STATE:
+            task->exit_requested = false;
             task->dirty = true;
             return true;
+        case APP_UI_CMD_HOLD_BEGIN:
+            task->exit_requested = false;
+            changed = pomodoro_state_hold_begin(&task->state, now_ms);
+            break;
+        case APP_UI_CMD_HOLD_RELEASE:
+            if (task->state.hold_active) {
+                (void)pomodoro_state_hold_update(&task->state, now_ms);
+                task->exit_requested =
+                    pomodoro_state_hold_release(&task->state);
+                changed = true;
+            }
+            break;
+        case APP_UI_CMD_HOLD_CANCEL:
+            changed = task->state.hold_active || task->exit_requested;
+            pomodoro_state_hold_cancel(&task->state);
+            task->exit_requested = false;
+            break;
         case APP_UI_CMD_POMODORO_SET_DURATION:
             if (command->payload.pomodoro_duration.seconds >
                 POMODORO_MAX_DURATION_MS / 1000U) {
@@ -80,6 +104,11 @@ bool task_pomodoro_take_state(task_pomodoro_t *task, uint64_t now_ms,
     message->payload.pomodoro.phase = (uint8_t)task->state.phase;
     message->payload.pomodoro.running = task->state.running ? 1U : 0U;
     message->payload.pomodoro.focus_ordinal = task->state.focus_ordinal;
+    message->payload.pomodoro.hold_active =
+        task->state.hold_active ? 1U : 0U;
+    message->payload.pomodoro.hold_percent = task->state.hold_percent;
+    message->payload.pomodoro.exit_requested =
+        task->exit_requested ? 1U : 0U;
     task->dirty = false;
     return true;
 }

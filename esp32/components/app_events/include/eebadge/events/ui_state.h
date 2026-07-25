@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 1U
+#define APP_UI_MSG_VERSION 2U
 #define APP_UI_QUEUE_CAPACITY 16U
 
 typedef enum {
@@ -36,7 +36,10 @@ typedef struct {
     uint8_t selected_index;
     uint8_t count;
     uint8_t page;
-    uint8_t reserved;
+    uint8_t hold_active;
+    uint8_t hold_percent;
+    uint8_t exit_requested;
+    uint8_t reserved[2];
 } app_ui_wallpaper_state_t;
 
 typedef struct {
@@ -58,7 +61,10 @@ typedef struct {
     uint8_t status;
     uint8_t page;
     uint8_t has_today;
-    uint8_t reserved;
+    uint8_t hold_active;
+    uint8_t hold_percent;
+    uint8_t exit_requested;
+    uint8_t reserved[2];
     char plan[32];
     char token_text[16];
 } app_ui_codex_usage_state_t;
@@ -69,7 +75,10 @@ typedef struct {
     uint8_t phase;
     uint8_t running;
     uint8_t focus_ordinal;
-    uint8_t reserved;
+    uint8_t hold_active;
+    uint8_t hold_percent;
+    uint8_t exit_requested;
+    uint8_t reserved[2];
 } app_ui_pomodoro_state_t;
 
 typedef union {

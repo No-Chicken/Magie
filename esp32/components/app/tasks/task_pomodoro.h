@@ -10,6 +10,7 @@ typedef struct {
     pomodoro_state_t state;
     uint32_t sequence;
     bool dirty;
+    bool exit_requested;
 } task_pomodoro_t;
 
 void task_pomodoro_init(task_pomodoro_t *task, uint64_t now_ms);

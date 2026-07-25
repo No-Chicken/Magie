@@ -14,6 +14,8 @@ foreach ($token in @(
     'xQueueSend(s_command_queue, command, 0)',
     'task_weather_tick(&s_weather, now_ms)',
     'task_pomodoro_tick(&s_pomodoro, now_ms)',
+    'task_codex_usage_tick(&s_codex_usage, now_ms)',
+    'task_wallpaper_tick(&s_wallpaper, now_ms)',
     'app_ui_post(&message)',
     'vTaskDelay(pdMS_TO_TICKS(TASK_RUNTIME_PERIOD_MS))'
 )) {
