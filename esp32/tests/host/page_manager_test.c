@@ -1,0 +1,121 @@
+#include <assert.h>
+#include <stdio.h>
+
+#include "app_registry.h"
+#include "lv_lib_pm.h"
+#include "lvgl.h"
+
+static int s_events[16];
+static size_t s_event_count;
+static uint32_t s_a_states;
+static uint32_t s_b_states;
+
+static void record(int event)
+{
+    assert(s_event_count < sizeof(s_events) / sizeof(s_events[0]));
+    s_events[s_event_count++] = event;
+}
+
+static void build_a(lv_obj_t *screen) { assert(screen != NULL); record(1); }
+static void enter_a(void) { record(2); }
+static void leave_a(void) { record(4); }
+static void destroy_a(void) { record(7); }
+static void build_b(lv_obj_t *screen) { assert(screen != NULL); record(3); }
+static void enter_b(void) { record(6); }
+static void leave_b(void) { record(8); }
+static void destroy_b(void) { record(11); }
+
+static void state_a(const app_ui_msg_t *message)
+{
+    assert(message->app_id == APP_ID_WEATHER);
+    ++s_a_states;
+}
+
+static void state_b(const app_ui_msg_t *message)
+{
+    assert(message->app_id == APP_ID_POMODORO);
+    ++s_b_states;
+}
+
+static const pm_page_t s_page_a = {
+    .name = "a",
+    .build = build_a,
+    .destroy = destroy_a,
+    .on_enter = enter_a,
+    .on_leave = leave_a,
+};
+
+static const pm_page_t s_page_b = {
+    .name = "b",
+    .build = build_b,
+    .destroy = destroy_b,
+    .on_enter = enter_b,
+    .on_leave = leave_b,
+};
+
+static const ui_app_descriptor_t s_app_a = {
+    .app_id = APP_ID_WEATHER,
+    .page = &s_page_a,
+    .on_state = state_a,
+};
+
+static const ui_app_descriptor_t s_app_b = {
+    .app_id = APP_ID_POMODORO,
+    .page = &s_page_b,
+    .on_state = state_b,
+};
+
+int main(void)
+{
+    fake_lvgl_reset();
+    pm_init();
+    app_registry_init();
+    assert(pm_register(&s_page_a) == ESP_OK);
+    assert(pm_register(&s_page_b) == ESP_OK);
+    assert(app_registry_register(&s_app_a) == ESP_OK);
+    assert(app_registry_register(&s_app_b) == ESP_OK);
+    assert(app_registry_count() == 2U);
+    assert(app_registry_at(0U) == &s_app_a);
+
+    assert(pm_goto("a") == ESP_OK);
+    assert(s_event_count == 2U);
+    assert(s_events[0] == 1 && s_events[1] == 2);
+    assert(fake_lvgl_live_object_count() == 1U);
+
+    app_ui_msg_t message = APP_UI_MSG_INITIALIZER(
+        APP_ID_WEATHER, APP_UI_STATE_WEATHER);
+    assert(app_registry_route_state(&message));
+    assert(s_a_states == 1U);
+
+    assert(pm_goto("b") == ESP_OK);
+    assert(s_event_count == 5U);
+    assert(s_events[2] == 3);
+    assert(s_events[3] == 4);
+    assert(s_events[4] == 6);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    assert(pm_goto("a") == ESP_ERR_INVALID_STATE);
+    assert(s_event_count == 5U);
+    assert(!app_registry_route_state(&message));
+
+    message = (app_ui_msg_t)APP_UI_MSG_INITIALIZER(
+        APP_ID_POMODORO, APP_UI_STATE_POMODORO);
+    assert(app_registry_route_state(&message));
+    assert(s_b_states == 1U);
+
+    fake_lvgl_fire_timers();
+    assert(s_event_count == 6U && s_events[5] == 7);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(fake_lvgl_live_object_count() == 1U);
+
+    assert(pm_goto("a") == ESP_OK);
+    assert(s_event_count == 9U);
+    assert(s_events[6] == 1);
+    assert(s_events[7] == 8);
+    assert(s_events[8] == 2);
+    fake_lvgl_fire_timers();
+    assert(s_event_count == 10U && s_events[9] == 11);
+    assert(fake_lvgl_live_object_count() == 1U);
+
+    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=managed transition=deferred");
+    return 0;
+}

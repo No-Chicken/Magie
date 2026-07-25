@@ -5,6 +5,8 @@ idf_component_register(
         "common/lv_lib_animation.c"
         "common/lv_i18n.c"
         "common/ui_helpers.c"
+        "common/app_registry.c"
+        "common/gesture_router.c"
         "pages/page_startup.c"
         "pages/page_main.c"
         "pages/page_settings.c"

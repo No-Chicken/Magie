@@ -205,6 +205,17 @@ on_lang_changed
 Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 Pico 模式，
 但生命周期必须通过上述接口实现。
 
+页面管理器采用单一在途切换模型：
+
+- 首次进入按 `build → on_enter` 执行；离开页面按 `on_leave → destroy` 执行。
+- 有动画的切换先构建目标页并通知旧页离开，目标页进入后，旧页的 `destroy`
+  必须等待屏幕切换动画结束。
+- 动画未结束时拒绝第二次导航，不能覆盖待销毁页面描述符或复用其 timer。
+- 页面拥有的手势绑定随页面根对象删除而释放。页面 `destroy` 必须清空所有静态
+  widget/timer 指针，下一次进入只能从新建 screen 重建。
+- `app_registry` 只保存公开的 `ui_app_descriptor_t`，Launcher 和状态路由不得包含
+  具体 App 的私有 controller 头文件。全局 UI timer 仅把状态路由给当前 App。
+
 ## 6. 动画边界
 
 动画模块只接受以下输入：

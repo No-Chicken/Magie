@@ -48,3 +48,27 @@ target_include_directories(domain_models_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+
+add_executable(page_manager_test
+    page_manager_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_pm.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/app_registry.c)
+
+target_compile_features(page_manager_test PRIVATE c_std_11)
+target_compile_options(page_manager_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(page_manager_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+
+add_executable(lvgl_timer_ownership_test
+    lvgl_timer_ownership_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_pm.c)
+
+target_compile_features(lvgl_timer_ownership_test PRIVATE c_std_11)
+target_compile_options(lvgl_timer_ownership_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(lvgl_timer_ownership_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common)

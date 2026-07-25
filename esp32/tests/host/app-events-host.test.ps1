@@ -55,7 +55,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "Host-test build failed with exit code $LASTEXITCODE"
 }
 
-foreach ($name in @('app_events_test.exe', 'domain_models_test.exe')) {
+foreach ($name in @(
+    'app_events_test.exe',
+    'domain_models_test.exe',
+    'page_manager_test.exe',
+    'lvgl_timer_ownership_test.exe'
+)) {
     $executable = Join-Path $buildRoot $name
     & $executable
     if ($LASTEXITCODE -ne 0) {

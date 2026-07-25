@@ -19,6 +19,8 @@ typedef struct {
     const char *name;                  /*!< unique page name, used by pm_goto() */
     void (*build)(lv_obj_t *screen);   /*!< build widgets onto the given screen */
     void (*destroy)(void);             /*!< optional teardown, may be NULL */
+    void (*on_enter)(void);            /*!< optional: page became active */
+    void (*on_leave)(void);            /*!< optional: page is leaving */
     void (*on_lang_changed)(void);     /*!< optional: refresh texts, may be NULL */
 } pm_page_t;
 
@@ -37,6 +39,9 @@ void pm_prev(void);
 
 /** Name of the currently shown page, or NULL. */
 const char *pm_current(void);
+
+/** True while a previous screen is completing its leave animation. */
+bool pm_transition_active(void);
 
 /** Invoke the current page's on_lang_changed hook, if any. */
 void pm_notify_lang_changed(void);

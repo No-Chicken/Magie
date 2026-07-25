@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "common/lv_lib_pm.h"
 #include "common/lv_i18n.h"
+#include "common/app_registry.h"
 #include "pages/page_startup.h"
 #include "pages/page_main.h"
 #include "pages/page_settings.h"
@@ -16,6 +17,9 @@ static void ui_poll_timer(lv_timer_t *t)
     (void)t;
     app_ui_msg_t msg;
     while (app_ui_receive(&msg, 0) == ESP_OK) {
+        if (app_registry_route_state(&msg)) {
+            continue;
+        }
         if (msg.type == APP_UI_STATE_DEMO_COUNTER) {
             page_main_set_counter(msg.payload.demo_counter.counter);
         }
@@ -39,11 +43,12 @@ void ui_init(void)
     i18n_init(LANG_EN);
 
     pm_init();
+    app_registry_init();
     pm_register(&page_startup);
     pm_register(&page_main);
     pm_register(&page_settings);
 
-    lv_timer_create(ui_poll_timer, 50, NULL);
+    lv_timer_create(ui_poll_timer, 20, NULL);
 
     app_event_handler_register(APP_EVT_LANG_CHANGED, on_lang_changed_evt, NULL);
 
