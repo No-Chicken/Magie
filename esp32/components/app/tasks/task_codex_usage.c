@@ -75,11 +75,19 @@ bool task_codex_usage_handle_command(task_codex_usage_t *task,
         codex_usage_state_cancel_hold(&task->state);
         task->exit_requested = false;
     } else if (command->type == APP_UI_CMD_CODEX_USAGE_NEXT_PAGE) {
+        const bool had_hold = task->state.hold_active;
+        const bool had_exit = task->exit_requested;
+        task->exit_requested = false;
         changed = codex_usage_state_swipe(
-            &task->state, CODEX_USAGE_SWIPE_LEFT);
+            &task->state, CODEX_USAGE_SWIPE_LEFT) ||
+            had_hold || had_exit;
     } else if (command->type == APP_UI_CMD_CODEX_USAGE_PREVIOUS_PAGE) {
+        const bool had_hold = task->state.hold_active;
+        const bool had_exit = task->exit_requested;
+        task->exit_requested = false;
         changed = codex_usage_state_swipe(
-            &task->state, CODEX_USAGE_SWIPE_RIGHT);
+            &task->state, CODEX_USAGE_SWIPE_RIGHT) ||
+            had_hold || had_exit;
     }
     task->dirty = task->dirty || changed;
     return changed;

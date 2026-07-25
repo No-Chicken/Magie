@@ -81,6 +81,9 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
     } else if (command->type == APP_UI_CMD_CLOSE_APP) {
         if (task->state.page == WALLPAPER_PAGE_FULLSCREEN) {
             task->state.page = WALLPAPER_PAGE_GALLERY;
+            wallpaper_state_cancel_hold(&task->state);
+            task->hold_started_ms = 0U;
+            task->exit_requested = false;
             changed = true;
         } else {
             changed = wallpaper_state_back_home(&task->state);

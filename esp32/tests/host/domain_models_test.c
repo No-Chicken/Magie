@@ -267,6 +267,7 @@ static void test_pomodoro_hold_pipeline(void)
     assert(task_pomodoro_tick(&pomodoro, 7000U));
     assert(task_pomodoro_take_state(&pomodoro, 7000U, &message));
     assert(message.payload.pomodoro.hold_percent == 100U);
+    assert(message.payload.pomodoro.exit_requested == 0U);
     command.type = APP_UI_CMD_HOLD_RELEASE;
     assert(task_pomodoro_handle_command(&pomodoro, &command, 7000U));
     assert(task_pomodoro_take_state(&pomodoro, 7000U, &message));
@@ -337,6 +338,7 @@ static void test_codex_usage_hold_pipeline(void)
     assert(task_codex_usage_tick(&codex, 7000U));
     assert(task_codex_usage_take_state(&codex, 7000U, &message));
     assert(message.payload.codex_usage.hold_percent == 100U);
+    assert(message.payload.codex_usage.exit_requested == 0U);
     command.type = APP_UI_CMD_HOLD_RELEASE;
     assert(task_codex_usage_handle_command(&codex, &command, 7000U));
     assert(task_codex_usage_take_state(&codex, 7000U, &message));
@@ -407,6 +409,7 @@ static void test_wallpaper_hold_pipeline(void)
     assert(task_wallpaper_tick(&wallpaper, 7000U));
     assert(task_wallpaper_take_state(&wallpaper, 7000U, &message));
     assert(message.payload.wallpaper.hold_percent == 100U);
+    assert(message.payload.wallpaper.exit_requested == 0U);
     command.type = APP_UI_CMD_HOLD_RELEASE;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 7000U));
     assert(task_wallpaper_take_state(&wallpaper, 7000U, &message));
@@ -454,6 +457,143 @@ static void test_wallpaper_hold_pipeline(void)
     assert(message.payload.wallpaper.exit_requested == 0U);
 }
 
+static void test_hold_release_catches_up_without_tick(void)
+{
+    app_ui_msg_t message;
+    app_ui_command_t command;
+
+    task_pomodoro_t pomodoro;
+    task_pomodoro_init(&pomodoro, 0U);
+    assert(task_pomodoro_take_state(&pomodoro, 0U, &message));
+    command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
+        APP_ID_POMODORO, APP_UI_CMD_HOLD_BEGIN);
+    assert(task_pomodoro_handle_command(&pomodoro, &command, 100U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_pomodoro_handle_command(&pomodoro, &command, 2099U));
+    assert(task_pomodoro_take_state(&pomodoro, 2099U, &message));
+    assert(message.payload.pomodoro.exit_requested == 0U);
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_pomodoro_handle_command(&pomodoro, &command, 3000U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_pomodoro_handle_command(&pomodoro, &command, 5000U));
+    assert(task_pomodoro_take_state(&pomodoro, 5000U, &message));
+    assert(message.payload.pomodoro.exit_requested == 1U);
+
+    task_codex_usage_t codex;
+    task_codex_usage_init(&codex, 0U);
+    assert(task_codex_usage_take_state(&codex, 0U, &message));
+    command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
+        APP_ID_CODEX_USAGE, APP_UI_CMD_HOLD_BEGIN);
+    assert(task_codex_usage_handle_command(&codex, &command, 100U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_codex_usage_handle_command(&codex, &command, 2099U));
+    assert(task_codex_usage_take_state(&codex, 2099U, &message));
+    assert(message.payload.codex_usage.exit_requested == 0U);
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_codex_usage_handle_command(&codex, &command, 3000U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_codex_usage_handle_command(&codex, &command, 5000U));
+    assert(task_codex_usage_take_state(&codex, 5000U, &message));
+    assert(message.payload.codex_usage.exit_requested == 1U);
+
+    task_wallpaper_t wallpaper;
+    task_wallpaper_init(&wallpaper);
+    assert(task_wallpaper_take_state(&wallpaper, 0U, &message));
+    command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_HOLD_BEGIN);
+    assert(task_wallpaper_handle_command(&wallpaper, &command, 100U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_wallpaper_handle_command(&wallpaper, &command, 2099U));
+    assert(task_wallpaper_take_state(&wallpaper, 2099U, &message));
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_GALLERY);
+    assert(message.payload.wallpaper.exit_requested == 0U);
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_wallpaper_handle_command(&wallpaper, &command, 3000U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_wallpaper_handle_command(&wallpaper, &command, 5000U));
+    assert(task_wallpaper_take_state(&wallpaper, 5000U, &message));
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_APP_HOME);
+    assert(message.payload.wallpaper.exit_requested == 1U);
+}
+
+static void test_codex_edge_swipe_publishes_cleared_hold_and_exit(void)
+{
+    task_codex_usage_t codex;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_CODEX_USAGE, APP_UI_CMD_HOLD_BEGIN);
+
+    task_codex_usage_init(&codex, 0U);
+    assert(task_codex_usage_take_state(&codex, 0U, &message));
+    assert(task_codex_usage_handle_command(&codex, &command, 100U));
+    assert(task_codex_usage_take_state(&codex, 100U, &message));
+    assert(task_codex_usage_tick(&codex, 1100U));
+    assert(task_codex_usage_take_state(&codex, 1100U, &message));
+    assert(message.payload.codex_usage.hold_active == 1U);
+    assert(message.payload.codex_usage.hold_percent == 50U);
+
+    command.type = APP_UI_CMD_CODEX_USAGE_PREVIOUS_PAGE;
+    assert(task_codex_usage_handle_command(&codex, &command, 1101U));
+    assert(task_codex_usage_take_state(&codex, 1101U, &message));
+    assert(message.payload.codex_usage.page == CODEX_USAGE_PAGE_A);
+    assert(message.payload.codex_usage.hold_active == 0U);
+    assert(message.payload.codex_usage.hold_percent == 0U);
+    assert(message.payload.codex_usage.exit_requested == 0U);
+
+    command.type = APP_UI_CMD_CODEX_USAGE_NEXT_PAGE;
+    assert(task_codex_usage_handle_command(&codex, &command, 1200U));
+    assert(task_codex_usage_take_state(&codex, 1200U, &message));
+    assert(message.payload.codex_usage.page == CODEX_USAGE_PAGE_B);
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_codex_usage_handle_command(&codex, &command, 2000U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_codex_usage_handle_command(&codex, &command, 4000U));
+    assert(task_codex_usage_take_state(&codex, 4000U, &message));
+    assert(message.payload.codex_usage.exit_requested == 1U);
+
+    command.type = APP_UI_CMD_CODEX_USAGE_NEXT_PAGE;
+    assert(task_codex_usage_handle_command(&codex, &command, 4001U));
+    assert(task_codex_usage_take_state(&codex, 4001U, &message));
+    assert(message.payload.codex_usage.page == CODEX_USAGE_PAGE_B);
+    assert(message.payload.codex_usage.hold_active == 0U);
+    assert(message.payload.codex_usage.hold_percent == 0U);
+    assert(message.payload.codex_usage.exit_requested == 0U);
+}
+
+static void test_wallpaper_close_cancels_fullscreen_hold(void)
+{
+    task_wallpaper_t wallpaper;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
+
+    task_wallpaper_init(&wallpaper);
+    assert(task_wallpaper_take_state(&wallpaper, 0U, &message));
+    command.payload.wallpaper_select.index = 1U;
+    assert(task_wallpaper_handle_command(&wallpaper, &command, 1U));
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_wallpaper_handle_command(&wallpaper, &command, 100U));
+    assert(task_wallpaper_tick(&wallpaper, 1100U));
+    assert(task_wallpaper_take_state(&wallpaper, 1100U, &message));
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_FULLSCREEN);
+    assert(message.payload.wallpaper.hold_active == 1U);
+    assert(message.payload.wallpaper.hold_percent == 50U);
+
+    command.type = APP_UI_CMD_CLOSE_APP;
+    assert(task_wallpaper_handle_command(&wallpaper, &command, 1101U));
+    assert(task_wallpaper_take_state(&wallpaper, 1101U, &message));
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_GALLERY);
+    assert(message.payload.wallpaper.hold_active == 0U);
+    assert(message.payload.wallpaper.hold_percent == 0U);
+    assert(message.payload.wallpaper.exit_requested == 0U);
+    assert(wallpaper.hold_started_ms == 0U);
+
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(!task_wallpaper_handle_command(&wallpaper, &command, 2100U));
+    assert(!task_wallpaper_take_state(&wallpaper, 2100U, &message));
+}
+
 int main(void)
 {
     test_weather_has_eight_wrapping_demo_scenes();
@@ -468,6 +608,9 @@ int main(void)
     test_pomodoro_hold_pipeline();
     test_codex_usage_hold_pipeline();
     test_wallpaper_hold_pipeline();
+    test_hold_release_catches_up_without_tick();
+    test_codex_edge_swipe_publishes_cleared_hold_and_exit();
+    test_wallpaper_close_cancels_fullscreen_hold();
     puts("EEBADGE_DOMAIN_MODELS_OK weather=8 pomodoro=1 codex_demo=4 wallpaper=1 hold=3");
     return 0;
 }
