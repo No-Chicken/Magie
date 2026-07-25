@@ -286,3 +286,21 @@ LVGL 不是线程安全的：
 - 推送前必须提供提交列表、文件范围、构建结果、固件哈希和实机结果，并取得用户
   明确确认。
 - 不得直接向 `main` 推送。
+
+## 12. `app_events` 类型化契约
+
+- App、状态和命令 ID 分别定义在
+  `eebadge/events/app_event_ids.h`、`ui_state.h`、`ui_command.h`；业务层和
+  UI 层不得另建重复枚举。
+- `app_ui_msg_t` 与 `app_ui_command_t` 都是固定大小值对象，必须携带
+  `version`、`size`、`app_id`、`type`、`sequence` 和 `timestamp_ms`。
+  payload 只能使用定长结构或 union，禁止传递裸所有权指针。
+- UI 状态队列固定容量为 16，保持已入队消息 FIFO；队列满时拒绝最新消息并返回
+  `ESP_ERR_NO_MEM`，不得阻塞业务任务。成功投递、成功接收、满队列丢弃和非法
+  消息必须进入 `app_events_diagnostics_t` 诊断计数。
+- UI 到业务层的动作统一封装为 `app_ui_command_t`，通过
+  `APP_EVT_UI_COMMAND` 投递到 `esp_event` handler；UI 不得直接调用 Domain、
+  Provider 或业务 Task。
+- `app_events_init()` 和 `app_events_deinit()` 必须幂等并允许重新初始化。
+  组件只删除自己创建的默认事件循环；若默认循环由外部预先创建，其生命周期仍由
+  外部负责。

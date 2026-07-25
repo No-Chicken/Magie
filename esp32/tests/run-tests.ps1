@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'architecture', 'workflow', 'porting', 'bsp')]
+    [ValidateSet('all', 'architecture', 'workflow', 'porting', 'bsp', 'host')]
     [string]$Suite = 'all'
 )
 
@@ -12,6 +12,7 @@ $patterns = switch ($Suite) {
     'workflow' { @('workflow/*.test.ps1') }
     'porting' { @('porting/*.test.ps1') }
     'bsp' { @('bsp/*.test.ps1') }
+    'host' { @('host/*.test.ps1') }
     default { @('*/*.test.ps1') }
 }
 

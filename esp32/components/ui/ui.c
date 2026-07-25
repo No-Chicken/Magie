@@ -16,7 +16,9 @@ static void ui_poll_timer(lv_timer_t *t)
     (void)t;
     app_ui_msg_t msg;
     while (app_ui_receive(&msg, 0) == ESP_OK) {
-        page_main_set_counter(msg.counter);
+        if (msg.type == APP_UI_STATE_DEMO_COUNTER) {
+            page_main_set_counter(msg.payload.demo_counter.counter);
+        }
     }
 }
 
