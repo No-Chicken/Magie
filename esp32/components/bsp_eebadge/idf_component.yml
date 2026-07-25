@@ -1,0 +1,10 @@
+description: Board Support Package for the EEBadge (Waveshare ESP32-S3-Touch-AMOLED-1.75
+  hardware). Self-written; brings up the CO5300 AMOLED panel and CST9217 touch
+  without depending on the Waveshare BSP.
+version: 1.0.0
+dependencies:
+  idf: '>=5.5'
+  lvgl/lvgl: '>=8,<10'
+  espressif/esp_lcd_co5300: '^2.1.0'
+  espressif/esp_lvgl_adapter: '~0.6'
+  espressif/esp_lcd_touch: '^1.1.0'

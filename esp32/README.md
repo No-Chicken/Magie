@@ -1,1 +1,153 @@
-# EEBadge
+# EEBadge — ESP32-S3 固件
+
+基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75** 硬件的 LVGL 应用骨架。分层清晰、自主可控，**不依赖 Waveshare 的整块 BSP**——板级代码自己写，屏驱用 Espressif 官方组件，触摸驱动本地维护。多任务、i18n 多语言、多板/多芯片可移植。
+
+## 硬件规格
+
+| 项目 | 参数 |
+|------|------|
+| MCU | ESP32-S3（八线 PSRAM 16MB，Flash 32MB，240MHz） |
+| 屏幕 | 1.75" AMOLED，466×466，控制器 **CO5300**，QSPI 接口，RGB565 |
+| 触摸 | 电容触摸，控制器 **CST9217**，I2C |
+
+引脚/几何/控制器定义在**板级 profile** [components/bsp_eebadge/boards/eebadge_s3/board.h](components/bsp_eebadge/boards/eebadge_s3/board.h)（不再散落在公共头文件里）：
+
+```
+I2C:   SDA=15  SCL=14  (port 1, 400kHz)
+LCD:   QSPI SPI2_HOST  CS=12 PCLK=38 D0~3=4/5/6/7 RST=39
+Touch: RST=40  INT=11  (复用上面的 I2C 总线)
+```
+
+## 架构分层
+
+```
+┌────────────────────────────────────────────────────────┐
+│ ui / app / app_events   与芯片、引脚、能力无关            │  永不随板子变
+├────────────────────────────────────────────────────────┤
+│ bsp_eebadge（公共 API）  稳定接口，各板一致              │
+│   └ boards/<board>/board.h   引脚 + 几何 + 装配的控制器   │
+│   └ 能力门控实现  #if CONFIG_SPIRAM / _EEBADGE_HAS_TOUCH │
+├────────────────────────────────────────────────────────┤
+│ Kconfig    板子选择 + 能力标志                            │
+├────────────────────────────────────────────────────────┤
+│ sdkconfig.defaults[.target]  芯片 + PSRAM + cache        │
+│ partitions/*.csv             flash 容量布局              │
+└────────────────────────────────────────────────────────┘
+```
+
+组件依赖（无环）：`main → {ui, app, bsp_eebadge, app_events}`；`ui → {bsp_eebadge, app_events, lvgl}`；`app → {bsp_eebadge, app_events}`；`app_events` 是叶子（只依赖 esp_event/freertos）。**ui 与 app 互不依赖**，靠 app_events 解耦。
+
+铁律：**bsp_eebadge 公共 API 之上的任何代码，都不许知道芯片型号、PSRAM 大小或引脚号。**
+
+## 驱动策略
+
+| 部件 | 来源 |
+|------|------|
+| CO5300 屏 | `espressif/esp_lcd_co5300`（官方 registry） |
+| CST9217 触摸 | 本地 vendored 于 `components/esp_lcd_touch_cst9217`（官方无，Apache-2.0，去 waveshare 前缀） |
+| LVGL 对接 | `espressif/esp_lvgl_adapter`（官方） |
+| 板级 glue | 自写 `bsp_eebadge` |
+
+## 多任务通信（关键）
+
+LVGL **不是线程安全**的：同一时刻只能一个任务碰它。`esp_lvgl_adapter` 跑了一个专属 LVGL 任务，并提供 `bsp_display_lock/unlock`。据此本工程用**混合双通道**（都封装在 `app_events`）：
+
+**通道 1 — 队列（业务→UI 高频数据，无锁）**
+业务任务 `app_ui_post()` 塞数据进队列；UI 侧一个 `lv_timer` 周期抽干并更新界面。timer 回调**跑在 LVGL 任务内**，所以更新 widget **不用加锁**。
+
+```c
+// 业务任务：只塞数据，不碰 LVGL
+app_ui_msg_t m = { .counter = n }; app_ui_post(&m);
+// ui.c 的 lv_timer 回调（LVGL 上下文，无需锁）
+while (app_ui_receive(&m, 0) == ESP_OK) page_main_set_counter(m.counter);
+```
+
+**通道 2 — esp_event（系统级/广播事件）**
+如切语言、低电量、BLE 连接等。`app_event_post()` 广播，handler 在 **event loop 任务**里跑——**不是** LVGL 任务，所以 handler 里碰 LVGL **必须**先 `bsp_display_lock()`：
+
+```c
+static void on_lang_changed_evt(void *a, esp_event_base_t b, int32_t id, void *d) {
+    bsp_display_lock(0xFFFFFFFF);   // handler 不在 LVGL 任务，必须加锁
+    pm_notify_lang_changed();
+    bsp_display_unlock();
+}
+```
+
+选择准则：**高频数据流走队列，离散广播事件走 esp_event。**
+
+## i18n 多语言
+
+词条表在 [components/ui/common/lv_i18n.c](components/ui/common/lv_i18n.c)，`[语言][键]` 二维表，调用处用 `_(KEY)` 宏。`i18n_set_lang()` 切换并广播 `APP_EVT_LANG_CHANGED`，UI 收到后 `pm_notify_lang_changed()` 让当前页在 `on_lang_changed` 里重建文本。
+
+新增词条：在 `lv_i18n.h` 的 `i18n_key_t` 加键 → 在 `lv_i18n.c` 两种语言各填一行 → 若含新汉字，**重新生成字体子集**（见下）。
+
+## 中文字体子集
+
+中文字体是用 `lv_font_conv` 从系统字体生成的**子集**（只含 ASCII + 词条里实际用到的汉字），产物 [components/ui/fonts/font_cjk_20.c](components/ui/fonts/font_cjk_20.c)，字体选择集中在 [ui_fonts.h](components/ui/fonts/ui_fonts.h)。
+
+重新生成（改了中文词条后）：
+
+```bash
+cd components/ui/fonts
+# --symbols 里放全部会用到的汉字；.ttc 集合体不支持，用独立 .ttf
+npx -y lv_font_conv@1.5.3 --font "C:/Windows/Fonts/Deng.ttf" \
+  --size 20 --bpp 4 --format lvgl --no-compress \
+  -r 0x20-0x7F --symbols "设置返回亮度语言计数" \
+  --lv-font-name font_cjk_20 -o font_cjk_20.c
+# 生成后把 #include "lvgl/lvgl.h" 改成 #include "lvgl.h"
+```
+
+无字体时可 `-DUI_NO_CJK_FONT` 退回 Montserrat（中文显示为方块，英文正常）。
+
+## 构建 / 烧录
+
+> ⚠️ 这块板是 ESP32-**S3**。首次务必先 `set-target`，否则默认成 esp32、目标不匹配导致依赖解析失败。
+
+```bash
+cd EEBadge/esp32
+idf.py set-target esp32s3     # 首次必须，触发依赖下载
+idf.py build
+idf.py -p <PORT> flash monitor
+```
+
+上电流程：开机页 "EEBadge" 淡入 → 主页（计数每秒跳，验证队列通道）+ Settings 按钮 → 设置页：拖滑条实时调背光、切语言即时刷新中/英（验证 esp_event 广播 + 中文字体）、Back 返回。
+
+## 多板 / 多芯片移植
+
+四个维度各归其位，互不纠缠：
+
+| 变量 | 归属 | 机制 |
+|------|------|------|
+| 芯片 + PSRAM + cache | `sdkconfig.defaults.<target>` | IDF 按 `IDF_TARGET` 自动合并 |
+| flash 容量布局 | `partitions/*.csv` | `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` |
+| 引脚 + 装配的控制器 | `boards/<board>/board.h` | Kconfig 板子选择 |
+| 能力（有无 PSRAM/触摸…） | Kconfig 标志 | 代码 `#if` 门控 |
+
+**能力驱动，而非芯片驱动**：BSP 里 LVGL 缓冲按 `#if CONFIG_SPIRAM` 决定 PSRAM 大双缓冲还是内部 SRAM 小单缓冲；触摸按 `#if CONFIG_EEBADGE_HAS_TOUCH` 决定是否初始化。这样无 PSRAM 的芯片、无触摸的板子都能启动。
+
+### 新增一块板
+
+1. 建 [components/bsp_eebadge/boards/](components/bsp_eebadge/boards/)`<新板>/board.h`，照 `eebadge_s3/board.h` 填引脚/几何/`BOARD_HAS_*` 宏。
+2. 在 [components/bsp_eebadge/Kconfig](components/bsp_eebadge/Kconfig) 的 `choice` 加一项，`select` 出它的能力标志。
+3. 在 [boards/board_select.h](components/bsp_eebadge/boards/board_select.h) 加一个 `#elif CONFIG_EEBADGE_BOARD_<新板>` 分支。
+4. flash 布局不同就加 `partitions/partitions_<n>mb.csv`，在对应 `sdkconfig.defaults.<target>` 指过去。
+   **改现有代码：零。**
+
+### 换一个芯片
+
+`idf.py set-target <chip>` + 加 `sdkconfig.defaults.<chip>`（PSRAM/cache/flash）。IDF 自动合并，组件代码不动。
+
+## 新增一个页面
+
+页面是自包含模块，实现 `build` + 可选 `destroy` / `on_lang_changed`，注册进管理器。
+
+1. `components/ui/pages/` 新建 `page_foo.c/.h`，定义 `const pm_page_t page_foo = { .name="foo", .build=build, ... };`
+2. [components/ui/ui.c](components/ui/ui.c) 里 `pm_register(&page_foo);`
+3. [components/ui/CMakeLists.txt](components/ui/CMakeLists.txt) 的 `SRCS` 加 `pages/page_foo.c`。
+4. 任意处 `pm_goto("foo")` 跳转，或 `pm_next()`/`pm_prev()` 循环。
+
+## 新增一个业务任务
+
+1. `components/app/tasks/` 新建 `task_foo.c/.h`，用 `app_ui_post()`（数据）或 `app_event_post()`（事件）与 UI 通信，**不要直接调 UI**。
+2. [components/app/app.c](components/app/app.c) 的 `app_start()` 里起任务。
+3. [components/app/CMakeLists.txt](components/app/CMakeLists.txt) 加源文件。

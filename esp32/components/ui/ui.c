@@ -1,0 +1,49 @@
+#include "ui.h"
+#include "common/lv_lib_pm.h"
+#include "common/lv_i18n.h"
+#include "pages/page_startup.h"
+#include "pages/page_main.h"
+#include "pages/page_settings.h"
+
+#include "app_events.h"
+#include "bsp_eebadge.h"
+#include "lvgl.h"
+
+/* Channel 1: drain the business->UI data queue. This timer callback runs in
+   the LVGL task, so updating widgets here needs no display lock. */
+static void ui_poll_timer(lv_timer_t *t)
+{
+    (void)t;
+    app_ui_msg_t msg;
+    while (app_ui_receive(&msg, 0) == ESP_OK) {
+        page_main_set_counter(msg.counter);
+    }
+}
+
+/* Channel 2: language-change broadcast. This handler runs in the esp_event
+   loop task (NOT the LVGL task), so we MUST hold the display lock while we
+   touch LVGL widgets. */
+static void on_lang_changed_evt(void *arg, esp_event_base_t base,
+                                int32_t id, void *data)
+{
+    (void)arg; (void)base; (void)id; (void)data;
+    bsp_display_lock(0xFFFFFFFF);        /* wait forever */
+    pm_notify_lang_changed();
+    bsp_display_unlock();
+}
+
+void ui_init(void)
+{
+    i18n_init(LANG_EN);
+
+    pm_init();
+    pm_register(&page_startup);
+    pm_register(&page_main);
+    pm_register(&page_settings);
+
+    lv_timer_create(ui_poll_timer, 50, NULL);
+
+    app_event_handler_register(APP_EVT_LANG_CHANGED, on_lang_changed_evt, NULL);
+
+    pm_goto("startup");
+}

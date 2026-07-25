@@ -1,0 +1,7 @@
+## IDF Component Manager Manifest File
+## Local components (bsp_eebadge, ui, esp_lcd_touch_cst9217) are auto-discovered
+## from components/. Registry dependencies are declared by those components.
+dependencies:
+  lvgl/lvgl:
+    version: "9.4.*"
+    public: true

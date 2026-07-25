@@ -1,0 +1,37 @@
+menu "EEBadge board"
+
+    choice EEBADGE_BOARD
+        prompt "Target board"
+        default EEBADGE_BOARD_EEBADGE_S3
+        help
+            Selects the hardware board profile. Each board provides its own
+            boards/<name>/board.h (pins, geometry, fitted controllers) and
+            selects the capability flags below.
+
+        config EEBADGE_BOARD_EEBADGE_S3
+            bool "EEBadge (ESP32-S3-Touch-AMOLED-1.75)"
+            select EEBADGE_HAS_DISPLAY
+            select EEBADGE_HAS_TOUCH
+            select EEBADGE_DISPLAY_CO5300
+            select EEBADGE_TOUCH_CST9217
+    endchoice
+
+    # Capability flags — set by the board choice, keyed off in bsp_eebadge.c.
+    # Code should test these (and IDF's CONFIG_SPIRAM), never the chip target.
+    config EEBADGE_HAS_DISPLAY
+        bool
+        default n
+
+    config EEBADGE_HAS_TOUCH
+        bool
+        default n
+
+    config EEBADGE_DISPLAY_CO5300
+        bool
+        default n
+
+    config EEBADGE_TOUCH_CST9217
+        bool
+        default n
+
+endmenu
