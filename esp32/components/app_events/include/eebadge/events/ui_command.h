@@ -17,6 +17,8 @@ typedef enum {
     APP_UI_CMD_WEATHER_NEXT,
     APP_UI_CMD_WEATHER_PREVIOUS,
     APP_UI_CMD_CODEX_USAGE_REFRESH,
+    APP_UI_CMD_CODEX_USAGE_NEXT_PAGE,
+    APP_UI_CMD_CODEX_USAGE_PREVIOUS_PAGE,
     APP_UI_CMD_POMODORO_SET_DURATION,
     APP_UI_CMD_POMODORO_START,
     APP_UI_CMD_POMODORO_PAUSE,
@@ -34,6 +36,8 @@ typedef union {
         uint8_t reserved[3];
     } wallpaper_select;
     struct {
+        uint8_t phase;
+        uint8_t reserved[3];
         uint32_t seconds;
     } pomodoro_duration;
 } app_ui_command_payload_t;

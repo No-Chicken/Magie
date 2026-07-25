@@ -35,21 +35,32 @@ typedef struct {
 typedef struct {
     uint8_t selected_index;
     uint8_t count;
-    uint8_t reserved[2];
+    uint8_t page;
+    uint8_t reserved;
 } app_ui_wallpaper_state_t;
 
 typedef struct {
     uint8_t scene_index;
     uint8_t scene_count;
+    uint8_t icon;
+    uint8_t theme;
     int16_t temperature_c;
     uint16_t humidity_percent;
-    uint8_t reserved[2];
+    char name[16];
+    char description[48];
+    char metric[32];
 } app_ui_weather_state_t;
 
 typedef struct {
     uint32_t session_percent;
     uint32_t weekly_percent;
     uint32_t cached_age_seconds;
+    uint8_t status;
+    uint8_t page;
+    uint8_t has_today;
+    uint8_t reserved;
+    char plan[32];
+    char token_text[16];
 } app_ui_codex_usage_state_t;
 
 typedef struct {
@@ -57,7 +68,8 @@ typedef struct {
     uint32_t duration_seconds;
     uint8_t phase;
     uint8_t running;
-    uint8_t reserved[2];
+    uint8_t focus_ordinal;
+    uint8_t reserved;
 } app_ui_pomodoro_state_t;
 
 typedef union {

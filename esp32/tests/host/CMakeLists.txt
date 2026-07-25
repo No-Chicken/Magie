@@ -29,15 +29,22 @@ add_executable(domain_models_test
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/weather/weather_service_fake.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage/codex_usage_service_fake.c
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper/wallpaper_repository.c)
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper/wallpaper_repository.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_weather.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_pomodoro.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_codex_usage.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c)
 
 target_compile_features(domain_models_test PRIVATE c_std_11)
 target_compile_options(domain_models_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(domain_models_test PRIVATE
+    fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/pomodoro
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/codex_usage
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/weather
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper)
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)

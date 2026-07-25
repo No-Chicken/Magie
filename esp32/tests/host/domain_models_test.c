@@ -8,6 +8,10 @@
 #include "codex_usage_service_fake.h"
 #include "codex_usage_state.h"
 #include "pomodoro_state.h"
+#include "task_codex_usage.h"
+#include "task_pomodoro.h"
+#include "task_wallpaper.h"
+#include "task_weather.h"
 #include "wallpaper_repository.h"
 #include "wallpaper_state.h"
 #include "weather_cache.h"
@@ -126,6 +130,84 @@ static void test_wallpaper_selection_and_repository(void)
     assert(state.selected_index == wallpaper_repository_count() - 1U);
 }
 
+static void test_weather_task_auto_and_manual_rotation(void)
+{
+    task_weather_t task;
+    app_ui_msg_t message;
+    app_ui_command_t command =
+        APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER, APP_UI_CMD_WEATHER_NEXT);
+
+    task_weather_init(&task, 0U);
+    assert(task_weather_take_state(&task, 0U, &message));
+    assert(message.payload.weather.scene_index == 0U);
+    assert(strcmp(message.payload.weather.name, "Sunny") == 0);
+
+    assert(task_weather_handle_command(&task, &command, 1000U));
+    assert(task_weather_take_state(&task, 1000U, &message));
+    assert(message.payload.weather.scene_index == 1U);
+    assert(!task_weather_tick(&task, 7999U));
+    assert(task_weather_tick(&task, 8000U));
+    assert(task_weather_take_state(&task, 8000U, &message));
+    assert(message.payload.weather.scene_index == 2U);
+
+    command.type = APP_UI_CMD_WEATHER_PREVIOUS;
+    assert(task_weather_handle_command(&task, &command, 9000U));
+    assert(task_weather_take_state(&task, 9000U, &message));
+    assert(message.payload.weather.scene_index == 1U);
+    assert(!task_weather_tick(&task, 15999U));
+    assert(task_weather_tick(&task, 16000U));
+}
+
+static void test_pomodoro_task_commands_are_value_only(void)
+{
+    task_pomodoro_t task;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_POMODORO, APP_UI_CMD_POMODORO_SET_DURATION);
+
+    task_pomodoro_init(&task, 0U);
+    command.payload.pomodoro_duration.phase = POMODORO_PHASE_FOCUS;
+    command.payload.pomodoro_duration.seconds = 90U;
+    assert(task_pomodoro_handle_command(&task, &command, 10U));
+    assert(task_pomodoro_take_state(&task, 10U, &message));
+    assert(message.payload.pomodoro.duration_seconds == 90U);
+    command.payload.pomodoro_duration.seconds = 536870972U;
+    assert(!task_pomodoro_handle_command(&task, &command, 20U));
+
+    command.type = APP_UI_CMD_POMODORO_START;
+    assert(task_pomodoro_handle_command(&task, &command, 100U));
+    assert(task_pomodoro_tick(&task, 30100U));
+    assert(task_pomodoro_take_state(&task, 30100U, &message));
+    assert(message.payload.pomodoro.remaining_seconds == 60U);
+
+    command.type = APP_UI_CMD_POMODORO_PAUSE;
+    assert(task_pomodoro_handle_command(&task, &command, 30200U));
+}
+
+static void test_codex_and_wallpaper_tasks_publish_snapshots(void)
+{
+    task_codex_usage_t codex;
+    task_wallpaper_t wallpaper;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_CODEX_USAGE, APP_UI_CMD_CODEX_USAGE_REFRESH);
+
+    task_codex_usage_init(&codex, 0U);
+    assert(task_codex_usage_take_state(&codex, 0U, &message));
+    assert(message.payload.codex_usage.session_percent == 68U);
+    assert(task_codex_usage_handle_command(&codex, &command, 10U));
+    assert(task_codex_usage_take_state(&codex, 10U, &message));
+    assert(message.payload.codex_usage.session_percent == 99U);
+
+    task_wallpaper_init(&wallpaper);
+    command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
+    command.payload.wallpaper_select.index = 2U;
+    assert(task_wallpaper_handle_command(&wallpaper, &command, 20U));
+    assert(task_wallpaper_take_state(&wallpaper, 20U, &message));
+    assert(message.payload.wallpaper.selected_index == 2U);
+}
+
 int main(void)
 {
     test_weather_has_eight_wrapping_demo_scenes();
@@ -133,6 +215,9 @@ int main(void)
     test_pomodoro_state_machine_and_duration_setting();
     test_codex_demo_cache_and_formatting();
     test_wallpaper_selection_and_repository();
+    test_weather_task_auto_and_manual_rotation();
+    test_pomodoro_task_commands_are_value_only();
+    test_codex_and_wallpaper_tasks_publish_snapshots();
     puts("EEBADGE_DOMAIN_MODELS_OK weather=8 pomodoro=1 codex_demo=4 wallpaper=1");
     return 0;
 }

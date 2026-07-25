@@ -1,7 +1,11 @@
 idf_component_register(
     SRCS
         "app.c"
-        "tasks/task_demo.c"
+        "tasks/task_runtime.c"
+        "tasks/task_weather.c"
+        "tasks/task_pomodoro.c"
+        "tasks/task_codex_usage.c"
+        "tasks/task_wallpaper.c"
         "domain/weather/weather_cache.c"
         "domain/weather/weather_content.c"
         "domain/weather/weather_scene.c"
@@ -24,4 +28,5 @@ idf_component_register(
         "providers/demo/weather"
         "providers/demo/codex_usage"
         "providers/demo/wallpaper"
-    REQUIRES app_events)
+    REQUIRES app_events
+    PRIV_REQUIRES esp_timer)

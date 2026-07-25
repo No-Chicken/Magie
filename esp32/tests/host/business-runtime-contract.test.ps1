@@ -1,0 +1,36 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
+if (-not (Test-Path -LiteralPath $runtimePath -PathType Leaf)) {
+    throw "Missing business runtime task: $runtimePath"
+}
+
+$runtime = Get-Content -Raw -LiteralPath $runtimePath
+$compact = $runtime -replace '\s+', ' '
+foreach ($token in @(
+    '#define TASK_RUNTIME_PERIOD_MS 20U',
+    'xQueueSend(s_command_queue, command, 0)',
+    'task_weather_tick(&s_weather, now_ms)',
+    'task_pomodoro_tick(&s_pomodoro, now_ms)',
+    'app_ui_post(&message)',
+    'vTaskDelay(pdMS_TO_TICKS(TASK_RUNTIME_PERIOD_MS))'
+)) {
+    if (-not $compact.Contains(($token -replace '\s+', ' '))) {
+        throw "Business runtime is missing non-blocking behavior: $token"
+    }
+}
+
+$handler = [regex]::Match(
+    $runtime,
+    '(?s)static void command_event_handler\(.*?^}',
+    [Text.RegularExpressions.RegexOptions]::Multiline)
+if (-not $handler.Success) {
+    throw 'Could not locate command_event_handler'
+}
+if ($handler.Value -match 'task_(?:weather|pomodoro|codex_usage|wallpaper)_') {
+    throw 'esp_event handler performs business work instead of zero-wait enqueue'
+}
+
+Write-Output 'EEBADGE_BUSINESS_RUNTIME_OK period_ms=20 handler=enqueue_only'

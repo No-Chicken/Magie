@@ -324,3 +324,21 @@ LVGL 不是线程安全的：
 - 所有适配来源必须登记在 `esp32/porting/source-map.json`。天气 8 场景以锁定
   EEPaki 的 `weather_showcase` / `weather_visual_scenarios` 为行为来源，不能将
   Simulator 中含 LVGL 对象的 `weather_scene` 复制进 Domain。
+
+## 14. 业务任务运行时契约
+
+- `components/app/tasks/task_runtime.c` 是唯一长期运行的业务任务，以固定 20 ms
+  周期推进四个应用状态机。Weather、Pomodoro、Codex Usage 和 Wallpaper 各自的
+  task 模块保持为纯 C，不得自行创建 FreeRTOS 任务。
+- `APP_EVT_UI_COMMAND` 事件处理器只能校验固定长度命令，并以零等待方式复制到
+  运行时命令队列；不得在事件处理器内调用 Domain、Provider、LVGL、BSP 或
+  `app_ui_post()`。
+- 命令处理、Provider 读取、Domain 状态转换、快照构建和 `app_ui_post()` 都在
+  业务运行时任务中执行。状态发布必须非阻塞；UI 队列满时，相应模块保持 dirty，
+  在后续 tick 重试最新快照。
+- Weather 自动轮转由运行时时钟推进。手动 next/previous 必须在八个 demo 场景间
+  循环，并从操作时刻重新启动七秒自动轮转截止时间。
+- Pomodoro 时长命令使用秒。转换为毫秒前必须按毫秒上限校验，避免整数乘法溢出。
+  设置滚动过程不得阻塞业务任务，也不得直接修改 UI 对象。
+- Codex Usage 与 Wallpaper task 只能发布值快照。Codex Usage 当前仅从四组离线
+  demo 快照中选择；不得初始化 Wi-Fi 或 Bluetooth 协议栈。
