@@ -8,6 +8,8 @@
 #include "pages/page_launcher.h"
 #include "apps/wallpaper/wallpaper_app.h"
 #include "apps/weather/weather_app.h"
+#include "apps/pomodoro/pomodoro_app.h"
+#include "apps/codex_usage/codex_usage_app.h"
 
 #include "app_events.h"
 #include "bsp_eebadge.h"
@@ -55,6 +57,10 @@ void ui_init(void)
     pm_register(weather_app.page);
     app_registry_register(&wallpaper_app);
     pm_register(wallpaper_app.page);
+    app_registry_register(&pomodoro_app);
+    pm_register(pomodoro_app.page);
+    app_registry_register(&codex_usage_app);
+    pm_register(codex_usage_app.page);
 
     lv_timer_create(ui_poll_timer, 20, NULL);
 

@@ -222,6 +222,12 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
 - Weather 页面 `on_enter/on_leave` 必须通过 `OPEN_APP/CLOSE_APP` 启停业务轮转；
   左右手势只发送 next/previous。Weather View 与动画只消费英文快照和资源对象，
   不得读取 Provider、Domain 或轮转时钟。
+- Pomodoro 时间滚动只在 UI 内维护候选值，`LV_EVENT_RELEASED` 后才发送一次
+  `SET_DURATION`；滚动动画期间不得高频投递命令、修改业务计时器或保留已删除
+  roller 指针。
+- Codex Usage View 只消费四种离线 demo 快照；翻页与刷新均通过强类型命令。
+  UI、Controller 和动画目录禁止 include Wi-Fi、Bluetooth、HTTP、Service 或
+  Provider。
 
 ## 6. 动画边界
 
