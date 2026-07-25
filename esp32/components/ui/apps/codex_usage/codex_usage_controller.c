@@ -1,12 +1,14 @@
 #include "codex_usage_controller.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "codex_usage_view.h"
 #include "lv_lib_pm.h"
 
 static lv_obj_t *s_face;
 static app_ui_codex_usage_state_t s_state;
+static bool s_rendered;
 
 static void post(app_ui_command_type_t type)
 {
@@ -31,23 +33,41 @@ static void refresh(void *context)
     post(APP_UI_CMD_CODEX_USAGE_REFRESH);
 }
 
-static void close(void *context)
+static void hold_begin(void *context)
 {
     (void)context;
-    (void)pm_goto("launcher");
+    post(APP_UI_CMD_HOLD_BEGIN);
+}
+
+static void hold_release(void *context)
+{
+    (void)context;
+    post(APP_UI_CMD_HOLD_RELEASE);
+}
+
+static void hold_cancel(void *context)
+{
+    (void)context;
+    post(APP_UI_CMD_HOLD_CANCEL);
 }
 
 static const codex_usage_view_callbacks_t s_callbacks = {
     .gesture = gesture,
     .refresh = refresh,
-    .close = close,
+    .hold_begin = hold_begin,
+    .hold_release = hold_release,
+    .hold_cancel = hold_cancel,
 };
 
 static void render(void)
 {
     if (s_face == NULL) return;
+    codex_usage_view_stop();
     lv_obj_clean(s_face);
     (void)codex_usage_view_render(s_face, &s_state, &s_callbacks);
+    codex_usage_view_set_hold_progress(
+        s_state.hold_active != 0U, s_state.hold_percent);
+    s_rendered = true;
 }
 
 void codex_usage_controller_build(lv_obj_t *screen)
@@ -63,17 +83,49 @@ void codex_usage_controller_build(lv_obj_t *screen)
     lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_face, 0, 0);
     lv_obj_set_style_pad_all(s_face, 0, 0);
+    s_rendered = false;
 }
 
-void codex_usage_controller_destroy(void) { s_face = NULL; }
+void codex_usage_controller_destroy(void)
+{
+    post(APP_UI_CMD_HOLD_CANCEL);
+    codex_usage_view_stop();
+    s_face = NULL;
+    s_rendered = false;
+}
 void codex_usage_controller_enter(void) { post(APP_UI_CMD_REQUEST_STATE); }
-void codex_usage_controller_leave(void) {}
+void codex_usage_controller_leave(void)
+{
+    post(APP_UI_CMD_HOLD_CANCEL);
+    codex_usage_view_stop();
+}
 
 void codex_usage_controller_state(const app_ui_msg_t *message)
 {
     if (message == NULL || message->type != APP_UI_STATE_CODEX_USAGE) return;
-    s_state = message->payload.codex_usage;
-    render();
+    const app_ui_codex_usage_state_t next =
+        message->payload.codex_usage;
+    if (next.exit_requested != 0U) {
+        (void)pm_goto_direct("launcher");
+        return;
+    }
+    const bool content_changed =
+        !s_rendered ||
+        next.session_percent != s_state.session_percent ||
+        next.weekly_percent != s_state.weekly_percent ||
+        next.cached_age_seconds != s_state.cached_age_seconds ||
+        next.status != s_state.status ||
+        next.page != s_state.page ||
+        next.has_today != s_state.has_today ||
+        strcmp(next.plan, s_state.plan) != 0 ||
+        strcmp(next.token_text, s_state.token_text) != 0;
+    s_state = next;
+    if (content_changed) {
+        render();
+    } else {
+        codex_usage_view_set_hold_progress(
+            s_state.hold_active != 0U, s_state.hold_percent);
+    }
 }
 
 bool codex_usage_controller_render_icon(lv_obj_t *parent)

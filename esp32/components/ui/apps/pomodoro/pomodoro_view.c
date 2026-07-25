@@ -6,6 +6,7 @@
 #include "ui_fonts.h"
 
 static lv_obj_t *s_arc;
+static lv_obj_t *s_hold_arc;
 
 static const char *phase_name(uint8_t phase)
 {
@@ -48,10 +49,61 @@ static void roller_release_cb(lv_event_t *event)
     callbacks->duration(phase, minutes * 60U, callbacks->context);
 }
 
-static void close_cb(lv_event_t *event)
+static void hold_event_cb(lv_event_t *event)
 {
     const pomodoro_view_callbacks_t *callbacks = lv_event_get_user_data(event);
-    callbacks->close(callbacks->context);
+    switch (lv_event_get_code(event)) {
+        case LV_EVENT_PRESSED:
+            callbacks->hold_begin(callbacks->context);
+            break;
+        case LV_EVENT_RELEASED:
+            callbacks->hold_release(callbacks->context);
+            break;
+        default:
+            callbacks->hold_cancel(callbacks->context);
+            break;
+    }
+}
+
+static void register_hold_events(
+    lv_obj_t *target, const pomodoro_view_callbacks_t *callbacks)
+{
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_PRESSED, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_RELEASED, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_PRESS_LOST, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_INDEV_RESET, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_CANCEL, (void *)callbacks);
+}
+
+static bool create_hold_arc(lv_obj_t *parent)
+{
+    s_hold_arc = lv_arc_create(parent);
+    if (s_hold_arc == NULL) {
+        return false;
+    }
+    lv_obj_set_size(s_hold_arc, 420, 420);
+    lv_obj_center(s_hold_arc);
+    lv_obj_remove_flag(s_hold_arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_style(
+        s_hold_arc, NULL, LV_PART_KNOB | LV_STATE_ANY);
+    lv_arc_set_range(s_hold_arc, 0, 100);
+    lv_arc_set_rotation(s_hold_arc, 270);
+    lv_arc_set_value(s_hold_arc, 0);
+    lv_obj_set_style_arc_opa(
+        s_hold_arc, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(
+        s_hold_arc, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(
+        s_hold_arc, lv_color_white(), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(
+        s_hold_arc, true, LV_PART_INDICATOR);
+    lv_obj_add_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+    return true;
 }
 
 static lv_obj_t *button(lv_obj_t *parent, const char *text, int32_t x,
@@ -78,21 +130,50 @@ bool pomodoro_view_render_icon(lv_obj_t *parent)
     if (parent == NULL) {
         return false;
     }
-    lv_obj_t *arc = lv_arc_create(parent);
-    lv_obj_set_size(arc, 132, 132);
-    lv_obj_center(arc);
-    lv_obj_remove_style(arc, NULL, LV_PART_KNOB | LV_STATE_ANY);
-    lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_arc_set_value(arc, 72);
-    lv_obj_set_style_arc_width(arc, 14, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(arc, 14, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(arc, lv_color_hex(0xFFB52E), LV_PART_INDICATOR);
-    lv_obj_t *label = lv_label_create(parent);
-    lv_label_set_text(label, "25");
-    lv_obj_set_style_text_font(label, UI_FONT_36, 0);
-    lv_obj_set_style_text_color(label, lv_color_white(), 0);
-    lv_obj_center(label);
+    lv_obj_t *tile = lv_obj_create(parent);
+    if (tile == NULL) return false;
+    lv_obj_set_size(tile, 112, 112);
+    lv_obj_center(tile);
+    lv_obj_remove_flag(
+        tile, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(tile, 34, 0);
+    lv_obj_set_style_bg_color(tile, lv_color_hex(0x17243A), 0);
+    lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(tile, 2, 0);
+    lv_obj_set_style_border_color(tile, lv_color_hex(0xFF6B4A), 0);
+    lv_obj_set_style_pad_all(tile, 0, 0);
+
+    lv_obj_t *ring = lv_arc_create(tile);
+    if (ring == NULL) goto fail;
+    lv_obj_set_size(ring, 58, 58);
+    lv_obj_center(ring);
+    lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_style(ring, NULL, LV_PART_KNOB | LV_STATE_ANY);
+    lv_arc_set_range(ring, 0, 100);
+    lv_arc_set_rotation(ring, 270);
+    lv_arc_set_value(ring, 76);
+    lv_obj_set_style_arc_width(
+        ring, 7, LV_PART_MAIN | LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(
+        ring, lv_color_hex(0x24354F), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(
+        ring, lv_color_hex(0xFF6B4A), LV_PART_INDICATOR);
+
+    lv_obj_t *leaf = lv_obj_create(tile);
+    if (leaf == NULL) goto fail;
+    lv_obj_set_size(leaf, 16, 8);
+    lv_obj_align(leaf, LV_ALIGN_CENTER, 9, -34);
+    lv_obj_remove_flag(
+        leaf, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(leaf, 8, 0);
+    lv_obj_set_style_bg_color(leaf, lv_color_hex(0x66E3A4), 0);
+    lv_obj_set_style_bg_opa(leaf, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(leaf, 0, 0);
     return true;
+
+fail:
+    lv_obj_delete(tile);
+    return false;
 }
 
 static bool render_settings(lv_obj_t *parent,
@@ -140,11 +221,10 @@ bool pomodoro_view_render(lv_obj_t *parent,
     if (parent == NULL || state == NULL || callbacks == NULL) {
         return false;
     }
-    lv_obj_add_event_cb(parent, close_cb, LV_EVENT_LONG_PRESSED,
-                        (void *)callbacks);
     if (settings_open) {
         return render_settings(parent, state, callbacks);
     }
+    register_hold_events(parent, callbacks);
     lv_obj_t *phase = lv_label_create(parent);
     lv_label_set_text(phase, phase_name(state->phase));
     lv_obj_set_style_text_font(phase, UI_FONT_22, 0);
@@ -179,8 +259,10 @@ bool pomodoro_view_render(lv_obj_t *parent,
     lv_obj_set_style_text_color(time, lv_color_white(), 0);
     lv_obj_center(time);
 
-    button(parent, state->running ? "Pause" : "Start", -66, 166,
-           toggle_cb, callbacks);
+    lv_obj_t *primary =
+        button(parent, state->running ? "Pause" : "Start", -66, 166,
+               toggle_cb, callbacks);
+    register_hold_events(primary, callbacks);
     button(parent, "Set", 66, 166, settings_cb, callbacks);
     lv_obj_t *reset = lv_label_create(parent);
     lv_label_set_text(reset, "Tap and hold the face to exit");
@@ -189,11 +271,30 @@ bool pomodoro_view_render(lv_obj_t *parent,
     lv_obj_align(reset, LV_ALIGN_BOTTOM_MID, 0, -20);
     lv_obj_add_flag(reset, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(reset, reset_cb, LV_EVENT_CLICKED, (void *)callbacks);
-    return true;
+    register_hold_events(reset, callbacks);
+    return create_hold_arc(parent);
+}
+
+void pomodoro_view_set_hold_progress(bool active, uint8_t percent)
+{
+    if (s_hold_arc == NULL || !lv_obj_is_valid(s_hold_arc)) {
+        return;
+    }
+    if (percent > 100U) {
+        percent = 100U;
+    }
+    lv_arc_set_value(s_hold_arc, percent);
+    if (active) {
+        lv_obj_remove_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_hold_arc);
+    } else {
+        lv_obj_add_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void pomodoro_view_stop(void)
 {
     pomodoro_animation_stop(s_arc);
     s_arc = NULL;
+    s_hold_arc = NULL;
 }

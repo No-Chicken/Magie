@@ -17,10 +17,36 @@ static void refresh_cb(lv_event_t *event)
     callbacks->refresh(callbacks->context);
 }
 
-static void close_cb(lv_event_t *event)
+static lv_obj_t *s_hold_arc;
+static lv_obj_t *s_hold_label;
+static bool s_pressed;
+
+static void hold_event_cb(lv_event_t *event)
 {
     const codex_usage_view_callbacks_t *callbacks = lv_event_get_user_data(event);
-    callbacks->close(callbacks->context);
+    switch (lv_event_get_code(event)) {
+        case LV_EVENT_PRESSED:
+            s_pressed = true;
+            callbacks->hold_begin(callbacks->context);
+            break;
+        case LV_EVENT_RELEASED:
+            if (s_pressed) {
+                s_pressed = false;
+                callbacks->hold_release(callbacks->context);
+            }
+            break;
+        case LV_EVENT_GESTURE:
+        case LV_EVENT_PRESS_LOST:
+        case LV_EVENT_INDEV_RESET:
+        case LV_EVENT_CANCEL:
+            if (s_pressed) {
+                s_pressed = false;
+                callbacks->hold_cancel(callbacks->context);
+            }
+            break;
+        default:
+            break;
+    }
 }
 
 static lv_obj_t *text(lv_obj_t *parent, const char *copy,
@@ -40,11 +66,31 @@ static lv_obj_t *text(lv_obj_t *parent, const char *copy,
 bool codex_usage_view_render_icon(lv_obj_t *parent)
 {
     if (parent == NULL) return false;
-    lv_obj_t *label = lv_label_create(parent);
-    lv_label_set_text(label, "< >");
-    lv_obj_set_style_text_font(label, UI_FONT_38, 0);
-    lv_obj_set_style_text_color(label, lv_color_white(), 0);
-    lv_obj_center(label);
+    lv_obj_t *tile = lv_obj_create(parent);
+    if (tile == NULL) return false;
+    lv_obj_set_size(tile, 112, 112);
+    lv_obj_center(tile);
+    lv_obj_remove_flag(
+        tile, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(tile, 34, 0);
+    lv_obj_set_style_bg_color(tile, lv_color_hex(0x202A44), 0);
+    lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(tile, 2, 0);
+    lv_obj_set_style_border_color(tile, lv_color_hex(0x74A7FF), 0);
+
+    lv_obj_t *center = lv_obj_create(tile);
+    if (center == NULL) {
+        lv_obj_delete(tile);
+        return false;
+    }
+    lv_obj_set_size(center, 42, 42);
+    lv_obj_center(center);
+    lv_obj_remove_flag(
+        center, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(center, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(center, lv_color_hex(0x74A7FF), 0);
+    lv_obj_set_style_bg_opa(center, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(center, 0, 0);
     return true;
 }
 
@@ -97,7 +143,76 @@ bool codex_usage_view_render(
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_center(label);
     (void)gesture_router_attach(parent, gesture_cb, (void *)callbacks);
-    lv_obj_add_event_cb(parent, close_cb, LV_EVENT_LONG_PRESSED,
-                        (void *)callbacks);
+    lv_obj_add_event_cb(
+        parent, hold_event_cb, LV_EVENT_PRESSED, (void *)callbacks);
+    lv_obj_add_event_cb(
+        parent, hold_event_cb, LV_EVENT_RELEASED, (void *)callbacks);
+    lv_obj_add_event_cb(
+        parent, hold_event_cb, LV_EVENT_PRESS_LOST, (void *)callbacks);
+    lv_obj_add_event_cb(
+        parent, hold_event_cb, LV_EVENT_INDEV_RESET, (void *)callbacks);
+    lv_obj_add_event_cb(
+        parent, hold_event_cb, LV_EVENT_CANCEL, (void *)callbacks);
+    lv_obj_add_event_cb(
+        parent, hold_event_cb, LV_EVENT_GESTURE, (void *)callbacks);
+
+    s_hold_arc = lv_arc_create(parent);
+    if (s_hold_arc == NULL) return false;
+    lv_obj_set_size(s_hold_arc, 420, 420);
+    lv_obj_center(s_hold_arc);
+    lv_obj_remove_flag(s_hold_arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_style(
+        s_hold_arc, NULL, LV_PART_KNOB | LV_STATE_ANY);
+    lv_arc_set_range(s_hold_arc, 0, 100);
+    lv_arc_set_rotation(s_hold_arc, 270);
+    lv_arc_set_value(s_hold_arc, 0);
+    lv_obj_set_style_arc_opa(
+        s_hold_arc, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(
+        s_hold_arc, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(
+        s_hold_arc, lv_color_white(), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(
+        s_hold_arc, true, LV_PART_INDICATOR);
+    lv_obj_add_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+
+    s_hold_label = text(
+        parent, "", UI_FONT_16, 405, 0xFFFFFF);
+    lv_obj_set_width(s_hold_label, 260);
+    lv_obj_add_flag(s_hold_label, LV_OBJ_FLAG_HIDDEN);
+    s_pressed = false;
     return true;
+}
+
+void codex_usage_view_set_hold_progress(bool active, uint8_t percent)
+{
+    if (s_hold_arc == NULL || s_hold_label == NULL ||
+        !lv_obj_is_valid(s_hold_arc) || !lv_obj_is_valid(s_hold_label)) {
+        return;
+    }
+    if (percent > 100U) percent = 100U;
+    if (!active) {
+        lv_obj_add_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_hold_label, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    char label[32];
+    if (percent == 100U) {
+        snprintf(label, sizeof(label), "Release to exit");
+    } else {
+        snprintf(label, sizeof(label), "Hold to exit %u%%", percent);
+    }
+    lv_arc_set_value(s_hold_arc, percent);
+    lv_label_set_text(s_hold_label, label);
+    lv_obj_remove_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(s_hold_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_hold_arc);
+    lv_obj_move_foreground(s_hold_label);
+}
+
+void codex_usage_view_stop(void)
+{
+    s_hold_arc = NULL;
+    s_hold_label = NULL;
+    s_pressed = false;
 }
