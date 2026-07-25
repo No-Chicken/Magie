@@ -9,6 +9,7 @@ static lv_obj_t *s_face;
 static app_ui_pomodoro_state_t s_state;
 static bool s_settings_open;
 static void render_with_callbacks(void);
+static void render_async(void *context);
 
 static void post(app_ui_command_type_t type)
 {
@@ -34,7 +35,7 @@ static void settings(bool open, void *context)
 {
     (void)context;
     s_settings_open = open;
-    render_with_callbacks();
+    (void)lv_async_call(render_async, NULL);
 }
 
 static void duration(uint8_t phase, uint32_t seconds, void *context)
@@ -68,6 +69,14 @@ static void render_with_callbacks(void)
     lv_obj_clean(s_face);
     (void)pomodoro_view_render(
         s_face, &s_state, s_settings_open, &s_callbacks);
+}
+
+static void render_async(void *context)
+{
+    (void)context;
+    if (s_face != NULL && lv_obj_is_valid(s_face)) {
+        render_with_callbacks();
+    }
 }
 
 void pomodoro_controller_build(lv_obj_t *screen)

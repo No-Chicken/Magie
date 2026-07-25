@@ -24,6 +24,7 @@ if ($pomodoroView -notmatch 'LV_EVENT_RELEASED' -or
     throw 'Pomodoro roller must commit only after release'
 }
 if ($pomodoroController -notmatch 'APP_UI_CMD_POMODORO_SET_DURATION' -or
+    $pomodoroController -notmatch 'lv_async_call' -or
     $pomodoroController -match
         '#\s*include\s*[<"].*(?:pomodoro_state|provider)') {
     throw 'Pomodoro Controller crosses the typed-event boundary'
