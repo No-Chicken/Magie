@@ -12,7 +12,9 @@ extern "C" {
 
 typedef struct {
     app_id_t app_id;
+    const char *display_name;
     const pm_page_t *page;
+    bool (*render_launcher_icon)(lv_obj_t *parent);
     void (*on_state)(const app_ui_msg_t *message);
 } ui_app_descriptor_t;
 

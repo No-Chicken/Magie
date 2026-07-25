@@ -33,7 +33,10 @@ bool task_weather_handle_command(task_weather_t *task,
         return false;
     }
     bool changed = false;
-    if (command->type == APP_UI_CMD_WEATHER_NEXT) {
+    if (command->type == APP_UI_CMD_REQUEST_STATE) {
+        task->dirty = true;
+        return true;
+    } else if (command->type == APP_UI_CMD_WEATHER_NEXT) {
         changed = weather_state_next(&task->state, now_ms);
     } else if (command->type == APP_UI_CMD_WEATHER_PREVIOUS) {
         changed = weather_state_previous(&task->state, now_ms);

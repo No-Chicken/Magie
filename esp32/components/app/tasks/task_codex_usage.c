@@ -36,6 +36,10 @@ bool task_codex_usage_handle_command(task_codex_usage_t *task,
         command->app_id != APP_ID_CODEX_USAGE) {
         return false;
     }
+    if (command->type == APP_UI_CMD_REQUEST_STATE) {
+        task->dirty = true;
+        return true;
+    }
     if (command->type == APP_UI_CMD_CODEX_USAGE_REFRESH) {
         return load_demo(
             task, (task->demo_index + 1U) % codex_usage_demo_count());

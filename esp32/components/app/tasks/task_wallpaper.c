@@ -25,7 +25,10 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         return false;
     }
     bool changed = false;
-    if (command->type == APP_UI_CMD_WALLPAPER_SELECT) {
+    if (command->type == APP_UI_CMD_REQUEST_STATE) {
+        task->dirty = true;
+        return true;
+    } else if (command->type == APP_UI_CMD_WALLPAPER_SELECT) {
         changed = wallpaper_state_select(
             &task->state, command->payload.wallpaper_select.index,
             wallpaper_repository_count());

@@ -5,6 +5,8 @@
 #include "pages/page_startup.h"
 #include "pages/page_main.h"
 #include "pages/page_settings.h"
+#include "pages/page_launcher.h"
+#include "apps/wallpaper/wallpaper_app.h"
 
 #include "app_events.h"
 #include "bsp_eebadge.h"
@@ -45,8 +47,11 @@ void ui_init(void)
     pm_init();
     app_registry_init();
     pm_register(&page_startup);
+    pm_register(&page_launcher);
     pm_register(&page_main);
     pm_register(&page_settings);
+    app_registry_register(&wallpaper_app);
+    pm_register(wallpaper_app.page);
 
     lv_timer_create(ui_poll_timer, 20, NULL);
 

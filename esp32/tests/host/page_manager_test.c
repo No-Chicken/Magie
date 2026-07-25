@@ -37,6 +37,11 @@ static void state_b(const app_ui_msg_t *message)
     ++s_b_states;
 }
 
+static bool render_icon(lv_obj_t *parent)
+{
+    return parent != NULL;
+}
+
 static const pm_page_t s_page_a = {
     .name = "a",
     .build = build_a,
@@ -55,13 +60,17 @@ static const pm_page_t s_page_b = {
 
 static const ui_app_descriptor_t s_app_a = {
     .app_id = APP_ID_WEATHER,
+    .display_name = "A",
     .page = &s_page_a,
+    .render_launcher_icon = render_icon,
     .on_state = state_a,
 };
 
 static const ui_app_descriptor_t s_app_b = {
     .app_id = APP_ID_POMODORO,
+    .display_name = "B",
     .page = &s_page_b,
+    .render_launcher_icon = render_icon,
     .on_state = state_b,
 };
 

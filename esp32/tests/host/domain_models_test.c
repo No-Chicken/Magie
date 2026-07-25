@@ -208,6 +208,18 @@ static void test_codex_and_wallpaper_tasks_publish_snapshots(void)
     assert(message.payload.wallpaper.selected_index == 2U);
 }
 
+static void test_tasks_republish_state_on_request(void)
+{
+    task_weather_t weather;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WEATHER, APP_UI_CMD_REQUEST_STATE);
+    task_weather_init(&weather, 0U);
+    assert(task_weather_take_state(&weather, 0U, &message));
+    assert(task_weather_handle_command(&weather, &command, 1U));
+    assert(task_weather_take_state(&weather, 1U, &message));
+}
+
 int main(void)
 {
     test_weather_has_eight_wrapping_demo_scenes();
@@ -218,6 +230,7 @@ int main(void)
     test_weather_task_auto_and_manual_rotation();
     test_pomodoro_task_commands_are_value_only();
     test_codex_and_wallpaper_tasks_publish_snapshots();
+    test_tasks_republish_state_on_request();
     puts("EEBADGE_DOMAIN_MODELS_OK weather=8 pomodoro=1 codex_demo=4 wallpaper=1");
     return 0;
 }

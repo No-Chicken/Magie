@@ -11,6 +11,7 @@ extern "C" {
 
 typedef enum {
     APP_UI_CMD_NONE = 0,
+    APP_UI_CMD_REQUEST_STATE,
     APP_UI_CMD_OPEN_APP,
     APP_UI_CMD_CLOSE_APP,
     APP_UI_CMD_WALLPAPER_SELECT,

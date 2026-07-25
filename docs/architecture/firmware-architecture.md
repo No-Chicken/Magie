@@ -215,6 +215,10 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
   widget/timer 指针，下一次进入只能从新建 screen 重建。
 - `app_registry` 只保存公开的 `ui_app_descriptor_t`，Launcher 和状态路由不得包含
   具体 App 的私有 controller 头文件。全局 UI timer 仅把状态路由给当前 App。
+- 每个公开 App 描述符同时提供显示名、页面生命周期、Launcher 图标渲染入口和
+  状态消费入口。Launcher 只能枚举该描述符，不得 include App 的 View/Controller。
+- App 页面每次 `on_enter` 通过 `APP_UI_CMD_REQUEST_STATE` 请求最新值快照，避免
+  因页面未激活时丢弃旧 UI 消息而显示空白或过期状态。
 
 ## 6. 动画边界
 

@@ -4,7 +4,7 @@
 
 static void startup_done(void)
 {
-    pm_goto("main");
+    pm_goto("launcher");
 }
 
 static void build(lv_obj_t *screen)

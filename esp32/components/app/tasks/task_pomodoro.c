@@ -31,6 +31,9 @@ bool task_pomodoro_handle_command(task_pomodoro_t *task,
     }
     bool changed = false;
     switch (command->type) {
+        case APP_UI_CMD_REQUEST_STATE:
+            task->dirty = true;
+            return true;
         case APP_UI_CMD_POMODORO_SET_DURATION:
             if (command->payload.pomodoro_duration.seconds >
                 POMODORO_MAX_DURATION_MS / 1000U) {

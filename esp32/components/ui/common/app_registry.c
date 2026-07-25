@@ -25,7 +25,9 @@ const ui_app_descriptor_t *app_registry_find(app_id_t app_id)
 esp_err_t app_registry_register(const ui_app_descriptor_t *descriptor)
 {
     if (descriptor == NULL || descriptor->page == NULL ||
+        descriptor->display_name == NULL ||
         descriptor->page->name == NULL || descriptor->page->build == NULL ||
+        descriptor->render_launcher_icon == NULL ||
         descriptor->on_state == NULL ||
         descriptor->app_id <= APP_ID_SYSTEM ||
         descriptor->app_id >= APP_ID_COUNT) {
