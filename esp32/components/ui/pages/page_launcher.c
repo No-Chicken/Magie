@@ -97,6 +97,10 @@ static void gesture(ui_gesture_t direction, void *context)
     if (count < 2U) {
         return;
     }
+    lv_indev_t *indev = lv_indev_active();
+    if (indev == NULL) {
+        return;
+    }
     if (direction == UI_GESTURE_LEFT) {
         s_selected = (s_selected + 1U) % count;
     } else if (direction == UI_GESTURE_RIGHT) {
@@ -104,6 +108,7 @@ static void gesture(ui_gesture_t direction, void *context)
     } else {
         return;
     }
+    lv_indev_wait_release(indev);
     (void)render_selected();
 }
 
@@ -114,8 +119,11 @@ static void build(lv_obj_t *screen)
     s_surface = lv_obj_create(screen);
     lv_obj_set_size(s_surface, 464, 464);
     lv_obj_center(s_surface);
-    lv_obj_remove_flag(s_surface, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(
+        s_surface, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_flag(s_surface, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(s_surface, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_clip_corner(s_surface, true, 0);
     lv_obj_set_style_bg_color(s_surface, lv_color_hex(0x080D18), 0);
     lv_obj_set_style_bg_opa(s_surface, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_surface, 0, 0);

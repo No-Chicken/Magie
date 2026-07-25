@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceSetSha256": "00efe6a13b2f355be1e56d99a07db9fcfb3f4bcb03b89d954935c80144bafea6",
+  "sourceSetSha256": "ca8c99e5407ab256b9d220a01e117391db4ab3a7bd7f8af63326a51329a963e4",
   "files": [
     {
       "sourceId": "eepakiFirmware",
@@ -265,7 +265,7 @@
       "sourceId": "simulator",
       "source": "simulator/apps/weather/resources/weather-ui-corpus-v2.txt",
       "destination": "components/ui/fonts/corpus/weather-ui-corpus-v2.txt",
-      "classification": "unchanged",
+      "classification": "adapt-required",
       "responsibility": "ui"
     },
     {

@@ -34,7 +34,7 @@ if ($lock.schemaVersion -ne 1 -or
     [string]$lock.sources.eepakiFirmware.commit -cne
         '2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2' -or
     [string]$lock.sources.simulator.commit -cne
-        '0aa5353a5f4aba38bd76200d44fe8db16766de26') {
+        '8c680fed0d8af7aadf08e38ac7f8d51e468fc04f') {
     throw 'Migration sources are not locked to the reviewed commits'
 }
 

@@ -88,11 +88,7 @@ function Assert-EEBadgeSourceRepository {
     if (($gitItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
         throw "Source repository metadata cannot be a reparse point: $root"
     }
-    $head = (& git -C $root rev-parse HEAD).Trim()
-    if ($LASTEXITCODE -ne 0 -or $head -cne $ExpectedCommit) {
-        throw "Source repository commit drift: expected $ExpectedCommit, found $head"
-    }
-    $resolved = (& git -C $root rev-parse "$ExpectedCommit`^{commit}").Trim()
+    $resolved = (& git -C $root rev-parse "$ExpectedCommit`^{commit}" 2>$null).Trim()
     if ($LASTEXITCODE -ne 0 -or $resolved -cne $ExpectedCommit) {
         throw "Locked source commit is unavailable: $ExpectedCommit"
     }

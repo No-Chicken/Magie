@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "0aa5353a5f4aba38bd76200d44fe8db16766de26",
+  "sourceCommit": "8c680fed0d8af7aadf08e38ac7f8d51e468fc04f",
   "assets": [
     {
       "path": "assets/weather/weather_paper_assets.c",
-      "sha256": "6723251aaf04129f7dd5f6501502763357c1e09c1a5242a469f679498101140e"
+      "sha256": "ab5200519db56804633fd3a9926d6210d695ef5463dcfb079d46900af61a16f5"
     },
     {
       "path": "assets/weather/weather_paper_assets.h",
-      "sha256": "6abcce308bc0b710434ccaf6eb9e44b3fd83d01b06b18298c24d5e19d5a7040c"
+      "sha256": "9dd003c30808281f84b594beda17eec886b51c8c3214c8a9f11fa9fb419f15a2"
     },
     {
       "path": "assets/wallpaper/wallpaper_assets.c",

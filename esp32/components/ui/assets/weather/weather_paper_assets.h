@@ -4,6 +4,7 @@
 #include "lvgl.h"
 
 LV_IMAGE_DECLARE(weather_paper_sun);
+LV_IMAGE_DECLARE(weather_paper_sun_integrated);
 LV_IMAGE_DECLARE(weather_paper_rays);
 LV_IMAGE_DECLARE(weather_paper_cloud_bright);
 LV_IMAGE_DECLARE(weather_paper_cloud_small);

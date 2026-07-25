@@ -22,53 +22,97 @@ static lv_obj_t *image(lv_obj_t *parent, const lv_image_dsc_t *source,
                        int32_t x, int32_t y)
 {
     lv_obj_t *object = lv_image_create(parent);
+    if (object == NULL) {
+        return NULL;
+    }
     lv_image_set_src(object, source);
-    lv_obj_align(object, LV_ALIGN_TOP_LEFT, x, y);
+    lv_obj_align(object, LV_ALIGN_CENTER, x, y);
+    lv_obj_remove_flag(
+        object, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE |
+                    LV_OBJ_FLAG_GESTURE_BUBBLE);
     return object;
+}
+
+static void set_scale(lv_obj_t *object, uint32_t scale)
+{
+    if (object != NULL) {
+        lv_image_set_scale(object, scale);
+    }
 }
 
 static void build_scene(lv_obj_t *parent, uint8_t scene)
 {
     s_targets = (weather_animation_targets_t){0};
+    lv_obj_add_flag(parent, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     if (scene == 0U) {
-        s_targets.secondary = image(parent, &weather_paper_rays, 169, 104);
-        s_targets.primary = image(parent, &weather_paper_sun, 188, 122);
+        s_targets.primary =
+            image(parent, &weather_paper_sun_integrated, 0, 0);
+        set_scale(s_targets.primary, 448U);
     } else if (scene == 1U) {
-        s_targets.primary = image(parent, &weather_paper_cloud_bright, 148, 120);
-        s_targets.secondary = image(parent, &weather_paper_cloud_small, 236, 160);
+        s_targets.primary = image(parent, &weather_paper_sun, -24, -12);
+        s_targets.secondary =
+            image(parent, &weather_paper_cloud_bright, 0, 12);
+        s_targets.tertiary =
+            image(parent, &weather_paper_cloud_small, 56, -20);
+        set_scale(s_targets.primary, 416U);
+        set_scale(s_targets.secondary, 416U);
+        set_scale(s_targets.tertiary, 416U);
     } else if (scene == 2U) {
-        s_targets.primary = image(parent, &weather_paper_cloud_overcast, 160, 125);
+        s_targets.primary =
+            image(parent, &weather_paper_cloud_overcast, -20, -10);
+        s_targets.secondary =
+            image(parent, &weather_paper_cloud_overcast, 20, 16);
+        set_scale(s_targets.primary, 416U);
+        set_scale(s_targets.secondary, 416U);
     } else if (scene == 3U || scene == 4U) {
-        s_targets.primary = image(parent, &weather_paper_cloud_storm, 166, 112);
-        const lv_image_dsc_t *particle =
-            scene == 3U ? &weather_paper_raindrop : &weather_paper_lightning;
-        for (uint8_t index = 0U; index < (scene == 3U ? 5U : 1U); ++index) {
-            s_targets.particles[index] =
-                image(parent, particle, 178 + index * 25, 194 + (index % 2) * 7);
-        }
-        s_targets.particle_count = scene == 3U ? 5U : 1U;
+        s_targets.primary =
+            image(parent, &weather_paper_cloud_storm, 0, -18);
+        set_scale(s_targets.primary, 416U);
         if (scene == 4U) {
-            s_targets.secondary = s_targets.particles[0];
-            s_targets.particle_count = 0U;
+            s_targets.secondary =
+                image(parent, &weather_paper_lightning, 40, 26);
+            set_scale(s_targets.secondary, 416U);
         }
-    } else if (scene == 5U) {
-        s_targets.primary = image(parent, &weather_paper_cloud_overcast, 160, 110);
+        static const int32_t rain_x[] = {-48, -24, 0, 24, 48};
+        static const int32_t rain_y[] = {35, 43, 35, 43, 35};
         for (uint8_t index = 0U; index < 5U; ++index) {
             s_targets.particles[index] =
-                image(parent, &weather_paper_snowflake,
-                      175 + index * 27, 196 + (index % 2) * 9);
+                image(parent, &weather_paper_raindrop,
+                      rain_x[index], rain_y[index]);
+            set_scale(s_targets.particles[index], 288U);
         }
         s_targets.particle_count = 5U;
+    } else if (scene == 5U) {
+        s_targets.primary =
+            image(parent, &weather_paper_cloud_bright, 0, -18);
+        set_scale(s_targets.primary, 416U);
+        static const int32_t snow_x[] = {-50, -30, -10, 10, 30, 50};
+        static const int32_t snow_y[] = {32, 46, 36, 48, 36, 46};
+        for (uint8_t index = 0U; index < 6U; ++index) {
+            s_targets.particles[index] =
+                image(parent, &weather_paper_snowflake,
+                      snow_x[index], snow_y[index]);
+            set_scale(s_targets.particles[index], 288U);
+        }
+        s_targets.particle_count = 6U;
     } else if (scene == 6U) {
-        s_targets.primary = image(parent, &weather_paper_fog_far, 171, 135);
-        s_targets.secondary = image(parent, &weather_paper_fog_near, 202, 178);
+        s_targets.primary = image(parent, &weather_paper_fog_far, 0, -24);
+        s_targets.secondary = image(parent, &weather_paper_fog_near, -12, 12);
+        set_scale(s_targets.primary, 400U);
+        set_scale(s_targets.secondary, 400U);
+        static const int32_t dust_x[] = {-44, -14, 16, 46};
+        static const int32_t dust_y[] = {40, 46, 38, 48};
         for (uint8_t index = 0U; index < 4U; ++index) {
             s_targets.particles[index] =
-                image(parent, &weather_paper_dust, 185 + index * 30, 211);
+                image(parent, &weather_paper_dust,
+                      dust_x[index], dust_y[index]);
+            set_scale(s_targets.particles[index], 288U);
         }
         s_targets.particle_count = 4U;
     } else {
-        s_targets.primary = image(parent, &weather_paper_error_cloud, 167, 126);
+        s_targets.primary =
+            image(parent, &weather_paper_cloud_bright, 0, 0);
+        set_scale(s_targets.primary, 400U);
     }
     weather_animation_start(&s_targets, scene);
 }
@@ -94,13 +138,22 @@ bool weather_view_render_icon(lv_obj_t *parent)
     if (parent == NULL) {
         return false;
     }
-    lv_obj_t *sun = image(parent, &weather_paper_sun, 33, 32);
-    lv_obj_t *rays = image(parent, &weather_paper_rays, 14, 12);
+    lv_obj_t *sun = image(parent, &weather_paper_sun, -14, -16);
+    lv_obj_t *cloud =
+        image(parent, &weather_paper_cloud_bright, 0, 16);
     weather_animation_targets_t targets = {
         .primary = sun,
-        .secondary = rays,
+        .secondary = cloud,
     };
-    weather_animation_start(&targets, 0U);
+    static const int32_t rain_x[] = {-42, 0, 42};
+    static const int32_t rain_y[] = {50, 54, 50};
+    for (uint8_t index = 0U; index < 3U; ++index) {
+        targets.particles[index] =
+            image(parent, &weather_paper_raindrop,
+                  rain_x[index], rain_y[index]);
+    }
+    targets.particle_count = 3U;
+    weather_animation_start(&targets, 1U);
     return true;
 }
 

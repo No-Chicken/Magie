@@ -14,6 +14,13 @@ if ($launcher -notmatch '\bapp_registry_(?:count|at)\b' -or
     $launcher -match 'wallpaper_(?:controller|view)|task_|domain/') {
     throw 'Launcher must use only public App descriptors'
 }
+if ($launcher -notmatch '\blv_indev_wait_release\s*\(') {
+    throw 'Launcher swipe must suppress the trailing click before changing cards'
+}
+if ($launcher -notmatch 'LV_OBJ_FLAG_GESTURE_BUBBLE' -or
+    $launcher -notmatch 'lv_obj_set_style_clip_corner\s*\(\s*s_surface\s*,\s*true') {
+    throw 'Launcher surface must preserve the reviewed round-screen input boundary'
+}
 if ($controller -notmatch '\bapp_ui_command_post\b' -or
     $controller -match '#\s*include\s*[<"]wallpaper_state|wallpaper_repository|providers/') {
     throw 'Wallpaper controller must communicate only through typed events'

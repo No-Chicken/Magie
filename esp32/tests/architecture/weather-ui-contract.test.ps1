@@ -8,13 +8,18 @@ $controller = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/weather/weather_controller.c')
 $animation = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/animations/weather/weather_animation.c')
+$assetsHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/assets/weather/weather_paper_assets.h')
+$assetsLock = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/assets/assets-lock.json') |
+    ConvertFrom-Json
 
 foreach ($symbol in @(
     'weather_paper_sun', 'weather_paper_cloud_bright',
     'weather_paper_cloud_overcast', 'weather_paper_cloud_storm',
     'weather_paper_raindrop', 'weather_paper_lightning',
     'weather_paper_snowflake', 'weather_paper_fog_far',
-    'weather_paper_error_cloud'
+    'weather_paper_sun_integrated'
 )) {
     if (-not $view.Contains($symbol)) {
         throw "Weather View misses a demo scene asset: $symbol"
@@ -36,5 +41,18 @@ if ($view -notmatch 'UI_FONT_58' -or
     $view -notmatch 'weather_paper_cloud_bright') {
     throw 'Weather View is not using the latest large visual baseline'
 }
+foreach ($scale in @('448U', '416U', '400U', '288U')) {
+    if (-not $view.Contains($scale)) {
+        throw "Weather showcase misses reviewed large-scene scale: $scale"
+    }
+}
+if ($view -notmatch 'LV_OBJ_FLAG_OVERFLOW_VISIBLE' -or
+    -not $assetsHeader.Contains('weather_paper_sun_integrated')) {
+    throw 'Weather showcase is missing the unclipped integrated large-scene artwork'
+}
+if ([string]$assetsLock.sourceCommit -cne
+    '8c680fed0d8af7aadf08e38ac7f8d51e468fc04f') {
+    throw 'Weather assets are not locked to the latest reviewed showcase commit'
+}
 
-Write-Output 'EEBADGE_WEATHER_UI_OK scenes=8 lifecycle=managed language=english'
+Write-Output 'EEBADGE_WEATHER_UI_OK scenes=8 lifecycle=managed language=english large_icons=1'
