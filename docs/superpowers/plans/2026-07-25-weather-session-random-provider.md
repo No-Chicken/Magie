@@ -230,15 +230,22 @@ fetches exactly once when transitioning closed to open. `REQUEST_STATE` marks
 the existing open snapshot dirty. `CLOSE_APP` clears session validity.
 `task_weather_tick()` always returns false.
 
-Increment `APP_UI_MSG_VERSION` and replace `scene_index`, `scene_count`, and
-`icon` with one `condition` byte whose numeric values are the eight
+Increment `APP_UI_MSG_VERSION` and add one `condition` byte whose numeric
+values are the eight
 `weather_icon_t` values (`UNKNOWN`, `SUN`, `CLOUD`, `OVERCAST`, `RAIN`,
 `THUNDER`, `SNOW`, `FOG_HAZE_SAND`). Keep `theme`, temperature, humidity, and
 bounded English strings. Add `status` with `READY` and `ERROR` values. Derive
 condition from `weather_icon_from_snapshot()` and theme from a pure
-icon-to-theme helper. Remove
-`APP_UI_CMD_WEATHER_NEXT` and `APP_UI_CMD_WEATHER_PREVIOUS`, then increment
-`APP_UI_COMMAND_VERSION`.
+icon-to-theme helper.
+
+For source-compatible intermediate firmware, retain `scene_index`,
+`scene_count`, `icon`, `APP_UI_CMD_WEATHER_NEXT`, and
+`APP_UI_CMD_WEATHER_PREVIOUS` until Task 3 changes the compiled View and
+Controller atomically. Publish `scene_index=condition`, `scene_count=8`, and
+`icon=condition`; keep both old command numbers as ignored no-ops in the
+business task. Task 3 removes these compatibility members and increments
+`APP_UI_COMMAND_VERSION`. This intermediate compatibility is not permission
+to retain carousel behavior.
 
 - [ ] **Step 4: Bind production randomness in the runtime**
 
@@ -263,7 +270,9 @@ test to reject those obsolete destinations.
 
 - [ ] **Step 5: Update architecture contract tests**
 
-Change the static runtime test to require one open-session fetch and reject:
+Change the static runtime test to require one open-session fetch and reject
+these tokens specifically from `task_weather.c`, `weather_state.c`, and
+`task_runtime.c`:
 
 ```text
 WEATHER_ROTATE_INTERVAL_MS
@@ -272,6 +281,11 @@ APP_UI_CMD_WEATHER_PREVIOUS
 weather_state_next
 weather_state_previous
 ```
+
+The compatibility enum declarations and the Task-3-owned UI references remain
+allowed in this Task 2 commit. Add a compile/build contract that rejects
+removing those declarations or payload members while the current View and
+Controller still consume them.
 
 - [ ] **Step 6: Run host and architecture suites**
 
@@ -310,6 +324,9 @@ git commit -m "feat: reset weather on app open"
 - Modify: `esp32/components/ui/apps/weather/weather_view.h`
 - Modify: `esp32/components/ui/apps/weather/weather_view.c`
 - Modify: `esp32/components/ui/apps/weather/weather_controller.c`
+- Modify: `esp32/components/app_events/include/eebadge/events/ui_state.h`
+- Modify: `esp32/components/app_events/include/eebadge/events/ui_command.h`
+- Modify: `esp32/tests/host/app_events_test.c`
 - Modify: `esp32/tests/architecture/weather-ui-contract.test.ps1`
 - Modify: `docs/architecture/firmware-architecture.md`
 
@@ -349,6 +366,11 @@ render `Weather unavailable` without falling back to a demo.
 The controller continues to send `OPEN_APP`, `REQUEST_STATE`, and `CLOSE_APP`;
 it no longer publishes next/previous commands.
 
+In the same change, delete the temporary `scene_index`, `scene_count`, and
+`icon` payload members plus `APP_UI_CMD_WEATHER_NEXT/PREVIOUS`. Increment both
+message and command versions for the final ABI and update the host ABI test.
+The compiled UI and shared event headers must change atomically.
+
 - [ ] **Step 4: Update architecture text**
 
 Replace the old eight-scene rotation rules in sections 5, 10, 13, and 14 with:
@@ -372,6 +394,9 @@ Expected: `EEBADGE_TESTS_OK suite=all ... failures=0`.
 
 ```powershell
 git add -- esp32/components/ui/apps/weather `
+  esp32/components/app_events/include/eebadge/events/ui_state.h `
+  esp32/components/app_events/include/eebadge/events/ui_command.h `
+  esp32/tests/host/app_events_test.c `
   esp32/tests/architecture/weather-ui-contract.test.ps1 `
   docs/architecture/firmware-architecture.md
 git commit -m "feat: show one weather snapshot per session"
