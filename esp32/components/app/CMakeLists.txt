@@ -32,4 +32,4 @@ idf_component_register(
         "providers/demo/codex_usage"
         "providers/demo/wallpaper"
     REQUIRES app_events
-    PRIV_REQUIRES esp_timer)
+    PRIV_REQUIRES esp_timer esp_hw_support)
