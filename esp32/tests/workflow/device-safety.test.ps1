@@ -64,4 +64,11 @@ foreach ($scriptName in @('flash.ps1', 'monitor.ps1', 'debug.ps1')) {
     }
 }
 
+$monitorText = [IO.File]::ReadAllText(
+    (Join-Path $projectRoot 'tools/monitor.ps1'),
+    [Text.Encoding]::UTF8)
+if ($monitorText -match '-b\s+\$Baud\s+\[string\]\$elf') {
+    throw 'monitor.ps1 passes a PowerShell cast expression as a literal ELF argument'
+}
+
 Write-Output 'EEBADGE_DEVICE_SAFETY_OK implicit_build=0 ambiguous_rejected=1'

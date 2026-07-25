@@ -28,8 +28,9 @@ $elf = @(
 if (@($elf).Count -ne 1) {
     throw 'Build manifest does not identify one application ELF'
 }
+$elfPath = [string]$elf
 $python = (Get-Command python.exe -ErrorAction Stop).Source
 $monitor = Join-Path $layout.IdfPath 'tools/idf_monitor.py'
 Invoke-EEBadgeExternal -Name 'serial monitor' -Command {
-    & $python $monitor -p $device.Port -b $Baud [string]$elf
+    & $python $monitor -p $device.Port -b $Baud $elfPath
 }
