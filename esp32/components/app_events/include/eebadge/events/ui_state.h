@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 2U
+#define APP_UI_MSG_VERSION 3U
 #define APP_UI_QUEUE_CAPACITY 16U
 
 typedef enum {
@@ -42,14 +42,19 @@ typedef struct {
     uint8_t reserved[2];
 } app_ui_wallpaper_state_t;
 
+typedef enum {
+    APP_UI_WEATHER_STATUS_READY = 0,
+    APP_UI_WEATHER_STATUS_ERROR
+} app_ui_weather_status_t;
+
 typedef struct {
-    uint8_t scene_index;
-    uint8_t scene_count;
-    uint8_t icon;
+    uint8_t condition;
     uint8_t theme;
+    uint8_t status;
+    uint8_t reserved;
     int16_t temperature_c;
     uint16_t humidity_percent;
-    char name[16];
+    char name[24];
     char description[48];
     char metric[32];
 } app_ui_weather_state_t;

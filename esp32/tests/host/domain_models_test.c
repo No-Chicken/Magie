@@ -19,7 +19,6 @@
 #include "weather_content.h"
 #include "weather_service_random.h"
 #include "weather_scene.h"
-#include "weather_service_fake.h"
 #include "weather_state.h"
 
 typedef struct {
@@ -40,11 +39,32 @@ typedef struct {
     uint8_t wind_level_max;
 } weather_random_expectation_t;
 
+typedef struct {
+    size_t provider_calls;
+    size_t draws_in_call;
+} counting_random_t;
+
 static uint32_t sequence_next(void *context)
 {
     random_sequence_t *sequence = context;
     assert(sequence->index < sequence->count);
     return sequence->values[sequence->index++];
+}
+
+static uint32_t counting_next(void *context)
+{
+    enum { WEATHER_RANDOM_DRAWS_PER_SNAPSHOT = 30U };
+    counting_random_t *counting = context;
+    if (counting->draws_in_call == 0U) {
+        ++counting->provider_calls;
+    }
+    ++counting->draws_in_call;
+    if (counting->draws_in_call == WEATHER_RANDOM_DRAWS_PER_SNAPSHOT) {
+        counting->draws_in_call = 0U;
+    }
+    return counting->draws_in_call == 1U
+               ? (uint32_t)(counting->provider_calls - 1U)
+               : 0U;
 }
 
 static void test_weather_random_provider_generates_each_condition(void)
@@ -109,11 +129,41 @@ static void test_weather_random_provider_generates_each_condition(void)
     }
 }
 
+static void test_weather_theme_is_derived_from_condition(void)
+{
+    assert(weather_theme_from_icon(WEATHER_ICON_UNKNOWN) ==
+           WEATHER_THEME_NEUTRAL);
+    assert(weather_theme_from_icon(WEATHER_ICON_SUN) ==
+           WEATHER_THEME_SUNNY_WARM);
+    assert(weather_theme_from_icon(WEATHER_ICON_CLOUD) ==
+           WEATHER_THEME_CLOUDY);
+    assert(weather_theme_from_icon(WEATHER_ICON_OVERCAST) ==
+           WEATHER_THEME_CLOUDY);
+    assert(weather_theme_from_icon(WEATHER_ICON_RAIN) ==
+           WEATHER_THEME_RAINY);
+    assert(weather_theme_from_icon(WEATHER_ICON_THUNDER) ==
+           WEATHER_THEME_RAINY);
+    assert(weather_theme_from_icon(WEATHER_ICON_SNOW) ==
+           WEATHER_THEME_SNOWY_COLD);
+    assert(weather_theme_from_icon(WEATHER_ICON_FOG_HAZE_SAND) ==
+           WEATHER_THEME_HAZE);
+}
+
 static void test_weather_cache_is_atomic_and_bounded(void)
 {
+    const uint32_t values[32] = {0U};
+    random_sequence_t sequence = {
+        .values = values,
+        .count = sizeof(values) / sizeof(values[0]),
+        .index = 0U,
+    };
+    const weather_random_source_t random = {
+        .next_u32 = sequence_next,
+        .context = &sequence,
+    };
     weather_cache_t cache;
     weather_snapshot_t snapshot;
-    assert(weather_demo_provider_get(3U, &snapshot));
+    assert(weather_random_provider_fetch(&random, &snapshot));
     weather_cache_init(&cache);
     assert(!weather_cache_has_data(&cache));
     assert(weather_cache_store(&cache, &snapshot, 1000U));
@@ -187,35 +237,96 @@ static void test_wallpaper_selection_and_repository(void)
     assert(state.selected_index == wallpaper_repository_count() - 1U);
 }
 
-static void test_weather_task_auto_and_manual_rotation(void)
+static void test_weather_task_uses_one_snapshot_per_open_session(void)
 {
+    counting_random_t counting = {0};
+    const weather_random_source_t random = {
+        .next_u32 = counting_next,
+        .context = &counting,
+    };
     task_weather_t task;
     app_ui_msg_t message;
-    app_ui_command_t command =
-        APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER, APP_UI_CMD_WEATHER_NEXT);
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WEATHER, APP_UI_CMD_OPEN_APP);
 
-    task_weather_init(&task, 0U);
-    assert(task_weather_take_state(&task, 0U, &message));
-    assert(message.payload.weather.scene_index == 0U);
+    task_weather_init(&task, random);
+    assert(counting.provider_calls == 0U);
+    assert(!weather_state_is_open(&task.state));
+    assert(weather_state_snapshot(&task.state) == NULL);
+    assert(!task_weather_take_state(&task, 0U, &message));
+
+    assert(task_weather_handle_command(&task, &command, 1U));
+    assert(counting.provider_calls == 1U);
+    assert(weather_state_is_open(&task.state));
+    assert(weather_state_snapshot(&task.state) != NULL);
+    assert(task_weather_take_state(&task, 1U, &message));
+    assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
+    assert(message.payload.weather.condition == WEATHER_ICON_SUN);
+    assert(message.payload.weather.theme == WEATHER_THEME_SUNNY_WARM);
     assert(strcmp(message.payload.weather.name, "Sunny") == 0);
+    const app_ui_weather_state_t snapshot_a = message.payload.weather;
+
+    assert(!task_weather_handle_command(&task, &command, 2U));
+    assert(counting.provider_calls == 1U);
+    assert(!task_weather_take_state(&task, 2U, &message));
+
+    command.type = APP_UI_CMD_REQUEST_STATE;
+    assert(task_weather_handle_command(&task, &command, 3U));
+    assert(counting.provider_calls == 1U);
+    assert(task_weather_take_state(&task, 3U, &message));
+    assert(memcmp(&message.payload.weather, &snapshot_a,
+                  sizeof(snapshot_a)) == 0);
+
+    for (uint64_t now_ms = 4U; now_ms < 10004U; ++now_ms) {
+        assert(!task_weather_tick(&task, now_ms));
+        assert(!task_weather_take_state(&task, now_ms, &message));
+    }
+    assert(counting.provider_calls == 1U);
+
+    for (uint16_t retired_type = 5U; retired_type <= 6U; ++retired_type) {
+        command.type = (app_ui_command_type_t)retired_type;
+        assert(!task_weather_handle_command(
+            &task, &command, 10000U + retired_type));
+        assert(counting.provider_calls == 1U);
+        assert(!task_weather_take_state(
+            &task, 10000U + retired_type, &message));
+    }
+
+    command.type = APP_UI_CMD_CLOSE_APP;
+    assert(task_weather_handle_command(&task, &command, 10007U));
+    assert(!weather_state_is_open(&task.state));
+    assert(weather_state_snapshot(&task.state) == NULL);
+    assert(!task_weather_take_state(&task, 10007U, &message));
+
     command.type = APP_UI_CMD_OPEN_APP;
-    assert(task_weather_handle_command(&task, &command, 0U));
+    assert(task_weather_handle_command(&task, &command, 10008U));
+    assert(counting.provider_calls == 2U);
+    assert(task_weather_take_state(&task, 10008U, &message));
+    assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
+    assert(message.payload.weather.condition == WEATHER_ICON_CLOUD);
+    assert(message.payload.weather.theme == WEATHER_THEME_CLOUDY);
+    assert(strcmp(message.payload.weather.name, "Cloudy") == 0);
+    assert(memcmp(&message.payload.weather, &snapshot_a,
+                  sizeof(snapshot_a)) != 0);
+}
 
-    command.type = APP_UI_CMD_WEATHER_NEXT;
-    assert(task_weather_handle_command(&task, &command, 1000U));
-    assert(task_weather_take_state(&task, 1000U, &message));
-    assert(message.payload.weather.scene_index == 1U);
-    assert(!task_weather_tick(&task, 7999U));
-    assert(task_weather_tick(&task, 8000U));
-    assert(task_weather_take_state(&task, 8000U, &message));
-    assert(message.payload.weather.scene_index == 2U);
+static void test_weather_task_publishes_error_for_invalid_source(void)
+{
+    const weather_random_source_t random = {0};
+    task_weather_t task;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WEATHER, APP_UI_CMD_OPEN_APP);
 
-    command.type = APP_UI_CMD_WEATHER_PREVIOUS;
-    assert(task_weather_handle_command(&task, &command, 9000U));
-    assert(task_weather_take_state(&task, 9000U, &message));
-    assert(message.payload.weather.scene_index == 1U);
-    assert(!task_weather_tick(&task, 15999U));
-    assert(task_weather_tick(&task, 16000U));
+    task_weather_init(&task, random);
+    assert(task_weather_handle_command(&task, &command, 1U));
+    assert(weather_state_is_open(&task.state));
+    assert(weather_state_snapshot(&task.state) == NULL);
+    assert(task_weather_take_state(&task, 1U, &message));
+    assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_ERROR);
+    assert(message.payload.weather.condition == WEATHER_ICON_UNKNOWN);
+    assert(message.payload.weather.theme == WEATHER_THEME_NEUTRAL);
+    assert(strcmp(message.payload.weather.name, "Weather unavailable") == 0);
 }
 
 static void test_pomodoro_task_commands_are_value_only(void)
@@ -266,18 +377,6 @@ static void test_codex_and_wallpaper_tasks_publish_snapshots(void)
     assert(task_wallpaper_handle_command(&wallpaper, &command, 20U));
     assert(task_wallpaper_take_state(&wallpaper, 20U, &message));
     assert(message.payload.wallpaper.selected_index == 2U);
-}
-
-static void test_tasks_republish_state_on_request(void)
-{
-    task_weather_t weather;
-    app_ui_msg_t message;
-    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
-        APP_ID_WEATHER, APP_UI_CMD_REQUEST_STATE);
-    task_weather_init(&weather, 0U);
-    assert(task_weather_take_state(&weather, 0U, &message));
-    assert(task_weather_handle_command(&weather, &command, 1U));
-    assert(task_weather_take_state(&weather, 1U, &message));
 }
 
 static void test_pomodoro_hold_pipeline(void)
@@ -654,20 +753,21 @@ static void test_wallpaper_close_cancels_fullscreen_hold(void)
 int main(void)
 {
     test_weather_random_provider_generates_each_condition();
+    test_weather_theme_is_derived_from_condition();
     test_weather_cache_is_atomic_and_bounded();
     test_pomodoro_state_machine_and_duration_setting();
     test_codex_demo_cache_and_formatting();
     test_wallpaper_selection_and_repository();
-    test_weather_task_auto_and_manual_rotation();
+    test_weather_task_uses_one_snapshot_per_open_session();
+    test_weather_task_publishes_error_for_invalid_source();
     test_pomodoro_task_commands_are_value_only();
     test_codex_and_wallpaper_tasks_publish_snapshots();
-    test_tasks_republish_state_on_request();
     test_pomodoro_hold_pipeline();
     test_codex_usage_hold_pipeline();
     test_wallpaper_hold_pipeline();
     test_hold_release_catches_up_without_tick();
     test_codex_edge_swipe_publishes_cleared_hold_and_exit();
     test_wallpaper_close_cancels_fullscreen_hold();
-    puts("EEBADGE_DOMAIN_MODELS_OK weather=8 pomodoro=1 codex_demo=4 wallpaper=1 hold=3");
+    puts("EEBADGE_DOMAIN_MODELS_OK weather=8 sessions=2 pomodoro=1 codex_demo=4 wallpaper=1 hold=3");
     return 0;
 }

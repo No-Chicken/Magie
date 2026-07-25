@@ -140,7 +140,7 @@ static void test_ui_command_reaches_business_handler(void)
                APP_EVT_UI_COMMAND, command_handler, NULL) == ESP_OK);
 
     app_ui_command_t command =
-        APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER, APP_UI_CMD_WEATHER_NEXT);
+        APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER, APP_UI_CMD_REQUEST_STATE);
     command.sequence = 42U;
     command.timestamp_ms = 12345U;
     assert(app_ui_command_post(&command) == ESP_OK);
@@ -148,7 +148,7 @@ static void test_ui_command_reaches_business_handler(void)
     assert(s_last_command.version == APP_UI_COMMAND_VERSION);
     assert(s_last_command.size == sizeof(s_last_command));
     assert(s_last_command.app_id == APP_ID_WEATHER);
-    assert(s_last_command.type == APP_UI_CMD_WEATHER_NEXT);
+    assert(s_last_command.type == APP_UI_CMD_REQUEST_STATE);
     assert(s_last_command.sequence == 42U);
 
     command.version = 0;

@@ -24,6 +24,36 @@ foreach ($token in @(
     }
 }
 
+$weatherPaths = @(
+    (Join-Path $projectRoot 'components/app/domain/weather/weather_state.h'),
+    (Join-Path $projectRoot 'components/app/domain/weather/weather_state.c'),
+    (Join-Path $projectRoot 'components/app/tasks/task_weather.c'),
+    (Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_command.h')
+)
+$weather = ($weatherPaths | ForEach-Object {
+    Get-Content -Raw -LiteralPath $_
+}) -join "`n"
+foreach ($token in @(
+    'WEATHER_ROTATE_INTERVAL_MS',
+    'APP_UI_CMD_WEATHER_NEXT',
+    'APP_UI_CMD_WEATHER_PREVIOUS',
+    'weather_state_next',
+    'weather_state_previous'
+)) {
+    if ($weather.Contains($token)) {
+        throw "Weather business runtime retains carousel behavior: $token"
+    }
+}
+foreach ($token in @(
+    'weather_random_provider_fetch(&task->random, &snapshot)',
+    'if (weather_state_is_open(&task->state))',
+    'weather_state_open(&task->state, fetched ? &snapshot : NULL)'
+)) {
+    if (-not $weather.Contains($token)) {
+        throw "Weather business runtime misses one-fetch open-session behavior: $token"
+    }
+}
+
 $handler = [regex]::Match(
     $runtime,
     '(?s)static void command_event_handler\(.*?^}',

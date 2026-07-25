@@ -1,20 +1,19 @@
 #pragma once
 
 #include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
 
-#include "weather_scene.h"
-
-#define WEATHER_ROTATE_INTERVAL_MS UINT64_C(7000)
+#include "weather_model.h"
 
 typedef struct {
-    size_t scene_index;
-    uint64_t rotate_due_ms;
+    weather_snapshot_t snapshot;
+    bool open;
+    bool has_snapshot;
+    bool error;
 } weather_state_t;
 
-void weather_state_init(weather_state_t *state, uint64_t now_ms);
-bool weather_state_next(weather_state_t *state, uint64_t now_ms);
-bool weather_state_previous(weather_state_t *state, uint64_t now_ms);
-bool weather_state_tick(weather_state_t *state, uint64_t now_ms);
-size_t weather_state_scene_index(const weather_state_t *state);
+void weather_state_open(weather_state_t *state,
+                        const weather_snapshot_t *snapshot);
+void weather_state_close(weather_state_t *state);
+const weather_snapshot_t *weather_state_snapshot(
+    const weather_state_t *state);
+bool weather_state_is_open(const weather_state_t *state);

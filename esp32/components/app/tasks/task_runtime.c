@@ -82,7 +82,11 @@ static void runtime_task(void *arg)
 {
     (void)arg;
     uint64_t now_ms = runtime_now_ms();
-    task_weather_init(&s_weather, now_ms);
+    const weather_random_source_t random = {
+        .next_u32 = weather_random_esp32_next,
+        .context = NULL,
+    };
+    task_weather_init(&s_weather, random);
     task_pomodoro_init(&s_pomodoro, now_ms);
     task_codex_usage_init(&s_codex_usage, now_ms);
     task_wallpaper_init(&s_wallpaper);

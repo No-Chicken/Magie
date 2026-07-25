@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceSetSha256": "ca8c99e5407ab256b9d220a01e117391db4ab3a7bd7f8af63326a51329a963e4",
+  "sourceSetSha256": "6b2a40d18abf433c3748945494b1be3039b9427c6d1ba92cc520e017d00c210a",
   "files": [
     {
       "sourceId": "eepakiFirmware",
@@ -197,20 +197,6 @@
       "destination": "components/app/domain/weather/weather_cache.h",
       "classification": "adapt-required",
       "responsibility": "app-domain"
-    },
-    {
-      "sourceId": "eepakiFirmware",
-      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Providers/demo/weather/weather_visual_scenarios.c",
-      "destination": "components/app/providers/demo/weather/weather_service_fake.c",
-      "classification": "adapt-required",
-      "responsibility": "app-provider"
-    },
-    {
-      "sourceId": "eepakiFirmware",
-      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Providers/demo/weather/weather_visual_scenarios.h",
-      "destination": "components/app/providers/demo/weather/weather_service_fake.h",
-      "classification": "adapt-required",
-      "responsibility": "app-provider"
     },
     {
       "sourceId": "simulator",

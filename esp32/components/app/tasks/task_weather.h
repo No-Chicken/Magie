@@ -4,16 +4,17 @@
 #include <stdint.h>
 
 #include "app_events.h"
+#include "weather_service_random.h"
 #include "weather_state.h"
 
 typedef struct {
     weather_state_t state;
+    weather_random_source_t random;
     uint32_t sequence;
     bool dirty;
-    bool active;
 } task_weather_t;
 
-void task_weather_init(task_weather_t *task, uint64_t now_ms);
+void task_weather_init(task_weather_t *task, weather_random_source_t random);
 bool task_weather_tick(task_weather_t *task, uint64_t now_ms);
 bool task_weather_handle_command(task_weather_t *task,
                                  const app_ui_command_t *command,

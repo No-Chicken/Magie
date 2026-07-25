@@ -24,3 +24,4 @@ typedef enum {
 
 weather_icon_t weather_icon_from_code(const char *weather_code);
 weather_icon_t weather_icon_from_snapshot(const weather_snapshot_t *snapshot);
+weather_theme_t weather_theme_from_icon(weather_icon_t icon);

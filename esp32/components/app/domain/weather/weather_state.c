@@ -1,52 +1,44 @@
 #include "weather_state.h"
 
 #include <stddef.h>
+#include <string.h>
 
-static uint64_t next_deadline(uint64_t now_ms)
-{
-    return UINT64_MAX - now_ms < WEATHER_ROTATE_INTERVAL_MS
-               ? UINT64_MAX
-               : now_ms + WEATHER_ROTATE_INTERVAL_MS;
-}
-
-static bool move(weather_state_t *state, int direction, uint64_t now_ms)
-{
-    if (state == NULL) {
-        return false;
-    }
-    state->scene_index = weather_scene_move(state->scene_index, direction);
-    state->rotate_due_ms = next_deadline(now_ms);
-    return true;
-}
-
-void weather_state_init(weather_state_t *state, uint64_t now_ms)
+void weather_state_open(weather_state_t *state,
+                        const weather_snapshot_t *snapshot)
 {
     if (state == NULL) {
         return;
     }
-    state->scene_index = 0U;
-    state->rotate_due_ms = next_deadline(now_ms);
-}
-
-bool weather_state_next(weather_state_t *state, uint64_t now_ms)
-{
-    return move(state, 1, now_ms);
-}
-
-bool weather_state_previous(weather_state_t *state, uint64_t now_ms)
-{
-    return move(state, -1, now_ms);
-}
-
-bool weather_state_tick(weather_state_t *state, uint64_t now_ms)
-{
-    if (state == NULL || now_ms < state->rotate_due_ms) {
-        return false;
+    memset(&state->snapshot, 0, sizeof(state->snapshot));
+    state->open = true;
+    state->has_snapshot = snapshot != NULL;
+    state->error = snapshot == NULL;
+    if (snapshot != NULL) {
+        state->snapshot = *snapshot;
     }
-    return move(state, 1, now_ms);
 }
 
-size_t weather_state_scene_index(const weather_state_t *state)
+void weather_state_close(weather_state_t *state)
 {
-    return state == NULL ? 0U : state->scene_index;
+    if (state == NULL) {
+        return;
+    }
+    memset(&state->snapshot, 0, sizeof(state->snapshot));
+    state->open = false;
+    state->has_snapshot = false;
+    state->error = false;
+}
+
+const weather_snapshot_t *weather_state_snapshot(
+    const weather_state_t *state)
+{
+    return state != NULL && state->open && state->has_snapshot &&
+                   !state->error
+               ? &state->snapshot
+               : NULL;
+}
+
+bool weather_state_is_open(const weather_state_t *state)
+{
+    return state != NULL && state->open;
 }

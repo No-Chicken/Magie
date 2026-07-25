@@ -1,29 +1,41 @@
 #include "task_weather.h"
 
 #include <stddef.h>
-#include <stdio.h>
 
-#include "weather_service_fake.h"
+#include "weather_content.h"
 
-void task_weather_init(task_weather_t *task, uint64_t now_ms)
+static void copy_bounded(char *destination, size_t capacity,
+                         const char *source)
+{
+    if (destination == NULL || capacity == 0U) {
+        return;
+    }
+    size_t index = 0U;
+    if (source != NULL) {
+        while (index + 1U < capacity && source[index] != '\0') {
+            destination[index] = source[index];
+            ++index;
+        }
+    }
+    destination[index] = '\0';
+}
+
+void task_weather_init(task_weather_t *task, weather_random_source_t random)
 {
     if (task == NULL) {
         return;
     }
-    weather_state_init(&task->state, now_ms);
+    task->state = (weather_state_t){0};
+    task->random = random;
     task->sequence = 0U;
-    task->dirty = true;
-    task->active = false;
+    task->dirty = false;
 }
 
 bool task_weather_tick(task_weather_t *task, uint64_t now_ms)
 {
-    if (task == NULL || !task->active ||
-        !weather_state_tick(&task->state, now_ms)) {
-        return false;
-    }
-    task->dirty = true;
-    return true;
+    (void)task;
+    (void)now_ms;
+    return false;
 }
 
 bool task_weather_handle_command(task_weather_t *task,
@@ -34,58 +46,75 @@ bool task_weather_handle_command(task_weather_t *task,
         command->app_id != APP_ID_WEATHER) {
         return false;
     }
-    bool changed = false;
+    (void)now_ms;
     if (command->type == APP_UI_CMD_OPEN_APP) {
-        task->active = true;
-        task->state.rotate_due_ms =
-            now_ms + WEATHER_ROTATE_INTERVAL_MS;
+        if (weather_state_is_open(&task->state)) {
+            return false;
+        }
+        weather_snapshot_t snapshot;
+        const bool fetched =
+            weather_random_provider_fetch(&task->random, &snapshot);
+        weather_state_open(&task->state, fetched ? &snapshot : NULL);
         task->dirty = true;
         return true;
     } else if (command->type == APP_UI_CMD_CLOSE_APP) {
-        task->active = false;
+        if (!weather_state_is_open(&task->state)) {
+            return false;
+        }
+        weather_state_close(&task->state);
+        task->dirty = false;
         return true;
     } else if (command->type == APP_UI_CMD_REQUEST_STATE) {
+        if (!weather_state_is_open(&task->state)) {
+            return false;
+        }
         task->dirty = true;
         return true;
-    } else if (command->type == APP_UI_CMD_WEATHER_NEXT) {
-        changed = weather_state_next(&task->state, now_ms);
-    } else if (command->type == APP_UI_CMD_WEATHER_PREVIOUS) {
-        changed = weather_state_previous(&task->state, now_ms);
     }
-    task->dirty = task->dirty || changed;
-    return changed;
+    return false;
 }
 
 bool task_weather_take_state(task_weather_t *task, uint64_t now_ms,
                              app_ui_msg_t *message)
 {
-    if (task == NULL || message == NULL || !task->dirty) {
+    if (task == NULL || message == NULL || !task->dirty ||
+        !weather_state_is_open(&task->state)) {
         return false;
     }
-    const size_t index = weather_state_scene_index(&task->state);
-    const weather_scene_entry_t *entry = weather_scene_at(index);
-    weather_snapshot_t snapshot;
-    if (entry == NULL || !weather_demo_provider_get(index, &snapshot)) {
-        return false;
-    }
+    const weather_snapshot_t *snapshot =
+        weather_state_snapshot(&task->state);
+    const weather_icon_t condition =
+        weather_icon_from_snapshot(snapshot);
 
     *message = (app_ui_msg_t)APP_UI_MSG_INITIALIZER(
         APP_ID_WEATHER, APP_UI_STATE_WEATHER);
     message->sequence = task->sequence++;
     message->timestamp_ms = now_ms;
-    message->payload.weather.scene_index = (uint8_t)index;
-    message->payload.weather.scene_count = WEATHER_SCENE_COUNT;
-    message->payload.weather.icon = (uint8_t)entry->icon;
-    message->payload.weather.theme = (uint8_t)entry->theme;
-    message->payload.weather.temperature_c = snapshot.temperature;
-    message->payload.weather.humidity_percent = snapshot.humidity;
-    snprintf(message->payload.weather.name,
-             sizeof(message->payload.weather.name), "%s", entry->name);
-    snprintf(message->payload.weather.description,
-             sizeof(message->payload.weather.description), "%s",
-             entry->description);
-    snprintf(message->payload.weather.metric,
-             sizeof(message->payload.weather.metric), "%s", entry->metric);
+    message->payload.weather.condition = (uint8_t)condition;
+    message->payload.weather.theme =
+        (uint8_t)weather_theme_from_icon(condition);
+    message->payload.weather.status = snapshot != NULL
+                                          ? APP_UI_WEATHER_STATUS_READY
+                                          : APP_UI_WEATHER_STATUS_ERROR;
+    if (snapshot == NULL) {
+        copy_bounded(message->payload.weather.name,
+                     sizeof(message->payload.weather.name),
+                     "Weather unavailable");
+        task->dirty = false;
+        return true;
+    }
+    message->payload.weather.temperature_c = snapshot->temperature;
+    message->payload.weather.humidity_percent =
+        snapshot->has_humidity ? snapshot->humidity : 0U;
+    copy_bounded(message->payload.weather.name,
+                 sizeof(message->payload.weather.name),
+                 snapshot->weather);
+    copy_bounded(message->payload.weather.description,
+                 sizeof(message->payload.weather.description),
+                 snapshot->city);
+    copy_bounded(message->payload.weather.metric,
+                 sizeof(message->payload.weather.metric),
+                 snapshot->report_time);
     task->dirty = false;
     return true;
 }

@@ -45,6 +45,15 @@ if ($map.schemaVersion -ne 1 -or @($map.files).Count -lt 20) {
 if ([string]$map.sourceSetSha256 -notmatch '^[0-9a-f]{64}$') {
     throw 'Source map must pin a canonical SHA-256 for the complete source set'
 }
+$obsoleteWeatherDestinations = @(
+    'components/app/providers/demo/weather/weather_service_fake.c',
+    'components/app/providers/demo/weather/weather_service_fake.h'
+)
+foreach ($destination in $obsoleteWeatherDestinations) {
+    if ($destination -in @($map.files.destination)) {
+        throw "Source map retains obsolete Weather demo provider: $destination"
+    }
+}
 $responsibilities = @($map.files.responsibility | Sort-Object -Unique)
 foreach ($required in @('bsp', 'app-domain', 'app-provider', 'ui')) {
     if ($required -notin $responsibilities) {

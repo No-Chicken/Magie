@@ -17,7 +17,6 @@ idf_component_register(
         "domain/wallpaper/wallpaper_state.c"
         "providers/random/weather/weather_service_random.c"
         "providers/random/weather/weather_random_esp32.c"
-        "providers/demo/weather/weather_service_fake.c"
         "providers/demo/codex_usage/codex_usage_service_fake.c"
         "providers/demo/wallpaper/wallpaper_repository.c"
     INCLUDE_DIRS "include"
@@ -28,7 +27,6 @@ idf_component_register(
         "domain/codex_usage"
         "domain/wallpaper"
         "providers/random/weather"
-        "providers/demo/weather"
         "providers/demo/codex_usage"
         "providers/demo/wallpaper"
     REQUIRES app_events
