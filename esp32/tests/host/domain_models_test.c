@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,40 +17,96 @@
 #include "wallpaper_state.h"
 #include "weather_cache.h"
 #include "weather_content.h"
+#include "weather_service_random.h"
 #include "weather_scene.h"
 #include "weather_service_fake.h"
 #include "weather_state.h"
 
-static void test_weather_has_eight_wrapping_demo_scenes(void)
+typedef struct {
+    const uint32_t *values;
+    size_t count;
+    size_t index;
+} random_sequence_t;
+
+typedef struct {
+    const char *name;
+    const char *weather_code;
+    weather_icon_t icon;
+    int16_t temperature_min;
+    int16_t temperature_max;
+    uint8_t humidity_min;
+    uint8_t humidity_max;
+    uint8_t wind_level_min;
+    uint8_t wind_level_max;
+} weather_random_expectation_t;
+
+static uint32_t sequence_next(void *context)
 {
-    weather_state_t state;
-    weather_state_init(&state, 100U);
-    assert(WEATHER_SCENE_COUNT == 8U);
-    assert(weather_demo_provider_count() == WEATHER_SCENE_COUNT);
-    assert(weather_state_scene_index(&state) == 0U);
-    assert(strcmp(weather_scene_at(0U)->name, "Sunny") == 0);
-    assert(!weather_state_tick(&state, 100U + WEATHER_ROTATE_INTERVAL_MS - 1U));
-    assert(weather_state_tick(&state, 100U + WEATHER_ROTATE_INTERVAL_MS));
-    assert(weather_state_scene_index(&state) == 1U);
+    random_sequence_t *sequence = context;
+    assert(sequence->index < sequence->count);
+    return sequence->values[sequence->index++];
+}
 
-    assert(weather_state_previous(&state, 8000U));
-    assert(weather_state_scene_index(&state) == 0U);
-    assert(weather_state_previous(&state, 8100U));
-    assert(weather_state_scene_index(&state) == 7U);
-    assert(weather_state_next(&state, 8200U));
-    assert(weather_state_scene_index(&state) == 0U);
+static void test_weather_random_provider_generates_each_condition(void)
+{
+    static const weather_random_expectation_t EXPECTATIONS[] = {
+        {"Sunny", "100", WEATHER_ICON_SUN, 20, 36, 30U, 60U, 1U, 3U},
+        {"Cloudy", "101", WEATHER_ICON_CLOUD, 15, 30, 45U, 75U, 1U, 4U},
+        {"Overcast", "104", WEATHER_ICON_OVERCAST, 10, 26, 55U, 85U, 1U, 4U},
+        {"Rain", "305", WEATHER_ICON_RAIN, 8, 24, 70U, 98U, 2U, 5U},
+        {"Thunder", "302", WEATHER_ICON_THUNDER, 15, 30, 65U, 95U, 4U, 8U},
+        {"Snow", "400", WEATHER_ICON_SNOW, -15, 3, 65U, 95U, 1U, 5U},
+        {"Haze", "501", WEATHER_ICON_FOG_HAZE_SAND, 5, 30, 45U, 85U, 0U, 3U},
+        {"Unknown", "999", WEATHER_ICON_UNKNOWN, 0, 35, 30U, 90U, 0U, 5U},
+    };
 
-    for (size_t index = 0; index < WEATHER_SCENE_COUNT; ++index) {
+    for (size_t index = 0; index < sizeof(EXPECTATIONS) / sizeof(EXPECTATIONS[0]);
+         ++index) {
+        uint32_t values[32] = {0U};
+        random_sequence_t sequence = {
+            .values = values,
+            .count = sizeof(values) / sizeof(values[0]),
+            .index = 0U,
+        };
+        weather_random_source_t random = {
+            .next_u32 = sequence_next,
+            .context = &sequence,
+        };
         weather_snapshot_t snapshot;
-        const weather_scene_entry_t *entry = weather_scene_at(index);
-        assert(entry != NULL);
-        assert(entry->name != NULL && entry->name[0] != '\0');
-        assert(weather_demo_provider_get(index, &snapshot));
-        assert(strcmp(snapshot.weather, entry->name) == 0);
-        assert(snapshot.city[0] != '\0');
-        assert(weather_icon_from_code(snapshot.weather_code) == entry->icon);
+        uint8_t wind_level = 0U;
+        const weather_random_expectation_t *expectation = &EXPECTATIONS[index];
+
+        values[0] = (uint32_t)index;
+        assert(weather_random_provider_fetch(&random, &snapshot));
+        assert(strcmp(snapshot.weather, expectation->name) == 0);
+        assert(strcmp(snapshot.weather_code, expectation->weather_code) == 0);
+        assert(weather_icon_from_code(snapshot.weather_code) == expectation->icon);
+        assert(snapshot.temperature >= expectation->temperature_min);
+        assert(snapshot.temperature <= expectation->temperature_max);
+        assert(snapshot.has_feels_like);
+        assert(abs(snapshot.feels_like - snapshot.temperature) <= 3);
+        assert(snapshot.has_humidity);
+        assert(snapshot.humidity >= expectation->humidity_min);
+        assert(snapshot.humidity <= expectation->humidity_max);
+        assert(sscanf(snapshot.wind_power, "Level %hhu", &wind_level) == 1);
+        assert(wind_level >= expectation->wind_level_min);
+        assert(wind_level <= expectation->wind_level_max);
+        assert(strcmp(snapshot.province, "Generated") == 0);
+        assert(strcmp(snapshot.city, "Current weather") == 0);
+        assert(strcmp(snapshot.report_time, "Updated now") == 0);
+        assert(strstr(snapshot.province, "Offline Demo") == NULL);
+        assert(strstr(snapshot.city, "Scene") == NULL);
+        assert(strstr(snapshot.report_time, "2026-07-25") == NULL);
+        for (size_t day = 0U; day < WEATHER_DAY_COUNT; ++day) {
+            assert(snapshot.days[day].date[0] != '\0');
+            assert(snapshot.days[day].week[0] != '\0');
+            assert(snapshot.days[day].temp_min <= snapshot.days[day].temp_max);
+            assert(snapshot.days[day].weather_day[0] != '\0');
+            assert(snapshot.days[day].weather_night[0] != '\0');
+            assert(snapshot.days[day].wind_direction[0] != '\0');
+            assert(snapshot.days[day].wind_power[0] != '\0');
+        }
     }
-    assert(weather_scene_at(WEATHER_SCENE_COUNT) == NULL);
 }
 
 static void test_weather_cache_is_atomic_and_bounded(void)
@@ -596,7 +653,7 @@ static void test_wallpaper_close_cancels_fullscreen_hold(void)
 
 int main(void)
 {
-    test_weather_has_eight_wrapping_demo_scenes();
+    test_weather_random_provider_generates_each_condition();
     test_weather_cache_is_atomic_and_bounded();
     test_pomodoro_state_machine_and_duration_setting();
     test_codex_demo_cache_and_formatting();

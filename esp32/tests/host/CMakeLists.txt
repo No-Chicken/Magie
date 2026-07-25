@@ -27,6 +27,7 @@ add_executable(domain_models_test
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/codex_usage/codex_usage_format.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/codex_usage/codex_usage_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/random/weather/weather_service_random.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/weather/weather_service_fake.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage/codex_usage_service_fake.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper/wallpaper_repository.c
@@ -43,6 +44,7 @@ target_include_directories(domain_models_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/pomodoro
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/codex_usage
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/random/weather
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/weather
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper
