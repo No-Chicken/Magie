@@ -19,6 +19,10 @@
 #define BOARD_LCD_H_RES            (466)
 #define BOARD_LCD_V_RES            (466)
 #define BOARD_LCD_BITS_PER_PIXEL   (16)   /* RGB565 */
+#define BOARD_LCD_BUFFER_HEIGHT       BOARD_LCD_V_RES
+#define BOARD_LCD_BUFFER_COUNT        (2)
+#define BOARD_LCD_SPI_TRANSFER_ROWS   (50)
+#define BOARD_LVGL_TASK_STACK_BYTES   (16384)
 
 /* ---- I2C (shared: touch) ---- */
 #define BOARD_I2C_NUM              (1)
@@ -35,7 +39,7 @@
 #define BOARD_LCD_DATA2            (GPIO_NUM_6)
 #define BOARD_LCD_DATA3            (GPIO_NUM_7)
 #define BOARD_LCD_RST              (GPIO_NUM_39)
-#define BOARD_LCD_TRANS_QUEUE_DEPTH (10)
+#define BOARD_LCD_TRANS_QUEUE_DEPTH   (1)
 
 /* ---- Touch: CST9217 (on the I2C bus above) ---- */
 #define BOARD_LCD_TOUCH_RST        (GPIO_NUM_40)

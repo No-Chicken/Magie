@@ -2,14 +2,14 @@
 # IDF_TARGET=esp32s3). Holds everything chip-specific: flash, octal PSRAM,
 # cache, CPU, and the flash-size-specific partition table.
 
-# --- Flash: 16 MB ---
+# --- Flash: 32 MB ---
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 
-# --- Partition layout for 16 MB flash ---
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_16mb.csv"
+# --- Partition layout for 32 MB flash ---
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb.csv"
 
-# --- Octal PSRAM (16 MB 8-line PSRAM, XIP enabled) ---
+# --- Octal PSRAM (8 MB 8-line PSRAM, XIP enabled) ---
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y

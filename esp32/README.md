@@ -6,7 +6,7 @@
 
 | 项目 | 参数 |
 |------|------|
-| MCU | ESP32-S3（八线 PSRAM 16MB，Flash 32MB，240MHz） |
+| MCU | ESP32-S3（八线 PSRAM 8MB，Flash 32MB，240MHz） |
 | 屏幕 | 1.75" AMOLED，466×466，控制器 **CO5300**，QSPI 接口，RGB565 |
 | 触摸 | 电容触摸，控制器 **CST9217**，I2C |
 

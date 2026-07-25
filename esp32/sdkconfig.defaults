@@ -23,6 +23,12 @@ CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y
 CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_USE_DEMO_WIDGETS=n
+CONFIG_LV_USE_DEMO_MUSIC=n
+
+# --- Product demo providers are local; product code does not initialize radios ---
+# ESP_WIFI_ENABLED is a hidden SoC capability in IDF, not a runtime radio switch.
+# CONFIG_BT_ENABLED is not set
 
 # --- Experimental features (required by some managed components) ---
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
