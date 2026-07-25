@@ -1,0 +1,138 @@
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "codex_usage_cache.h"
+#include "codex_usage_format.h"
+#include "codex_usage_service_fake.h"
+#include "codex_usage_state.h"
+#include "pomodoro_state.h"
+#include "wallpaper_repository.h"
+#include "wallpaper_state.h"
+#include "weather_cache.h"
+#include "weather_content.h"
+#include "weather_scene.h"
+#include "weather_service_fake.h"
+#include "weather_state.h"
+
+static void test_weather_has_eight_wrapping_demo_scenes(void)
+{
+    weather_state_t state;
+    weather_state_init(&state, 100U);
+    assert(WEATHER_SCENE_COUNT == 8U);
+    assert(weather_demo_provider_count() == WEATHER_SCENE_COUNT);
+    assert(weather_state_scene_index(&state) == 0U);
+    assert(strcmp(weather_scene_at(0U)->name, "Sunny") == 0);
+    assert(!weather_state_tick(&state, 100U + WEATHER_ROTATE_INTERVAL_MS - 1U));
+    assert(weather_state_tick(&state, 100U + WEATHER_ROTATE_INTERVAL_MS));
+    assert(weather_state_scene_index(&state) == 1U);
+
+    assert(weather_state_previous(&state, 8000U));
+    assert(weather_state_scene_index(&state) == 0U);
+    assert(weather_state_previous(&state, 8100U));
+    assert(weather_state_scene_index(&state) == 7U);
+    assert(weather_state_next(&state, 8200U));
+    assert(weather_state_scene_index(&state) == 0U);
+
+    for (size_t index = 0; index < WEATHER_SCENE_COUNT; ++index) {
+        weather_snapshot_t snapshot;
+        const weather_scene_entry_t *entry = weather_scene_at(index);
+        assert(entry != NULL);
+        assert(entry->name != NULL && entry->name[0] != '\0');
+        assert(weather_demo_provider_get(index, &snapshot));
+        assert(strcmp(snapshot.weather, entry->name) == 0);
+        assert(snapshot.city[0] != '\0');
+        assert(weather_icon_from_code(snapshot.weather_code) == entry->icon);
+    }
+    assert(weather_scene_at(WEATHER_SCENE_COUNT) == NULL);
+}
+
+static void test_weather_cache_is_atomic_and_bounded(void)
+{
+    weather_cache_t cache;
+    weather_snapshot_t snapshot;
+    assert(weather_demo_provider_get(3U, &snapshot));
+    weather_cache_init(&cache);
+    assert(!weather_cache_has_data(&cache));
+    assert(weather_cache_store(&cache, &snapshot, 1000U));
+    assert(weather_cache_has_data(&cache));
+    assert(weather_cache_is_fresh(
+        &cache, 1000U + WEATHER_CACHE_TTL_MS - 1U));
+    assert(!weather_cache_is_fresh(
+        &cache, 1000U + WEATHER_CACHE_TTL_MS));
+}
+
+static void test_pomodoro_state_machine_and_duration_setting(void)
+{
+    pomodoro_state_t state;
+    pomodoro_state_init(&state, 100U);
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.remaining_ms == POMODORO_FOCUS_MS);
+    assert(pomodoro_state_set_phase_duration(
+        &state, POMODORO_PHASE_FOCUS, 60000U, 200U));
+    assert(state.remaining_ms == 60000U);
+    assert(pomodoro_state_toggle_running(&state, 300U));
+    assert(pomodoro_state_advance(&state, 30300U));
+    assert(state.remaining_ms == 30000U);
+    assert(pomodoro_state_pause(&state, 40300U));
+    assert(!state.running);
+    assert(state.remaining_ms == 20000U);
+    assert(pomodoro_state_reset(&state, 40400U));
+    assert(state.remaining_ms == 60000U);
+}
+
+static void test_codex_demo_cache_and_formatting(void)
+{
+    char text[CODEX_USAGE_TOKEN_TEXT_CAPACITY];
+    codex_usage_cache_t cache;
+    codex_usage_snapshot_t snapshot;
+
+    assert(codex_usage_format_tokens(999U, text, sizeof(text)));
+    assert(strcmp(text, "999") == 0);
+    assert(codex_usage_format_tokens(1500U, text, sizeof(text)));
+    assert(strcmp(text, "1.50K") == 0);
+    assert(codex_usage_format_tokens(
+        UINT64_C(9876543210), text, sizeof(text)));
+    assert(strcmp(text, "9.88B") == 0);
+
+    assert(codex_usage_demo_count() == 4U);
+    assert(codex_usage_demo_get(0U, &snapshot));
+    assert(snapshot.status == CODEX_USAGE_STATUS_READY);
+    codex_usage_cache_init(&cache);
+    assert(codex_usage_cache_replace(&cache, &snapshot));
+    assert(codex_usage_cache_has_data(&cache));
+    assert(codex_usage_cache_snapshot(&cache)->primary.used_percent == 68U);
+
+    codex_usage_state_t state;
+    codex_usage_state_init(&state, 0U);
+    assert(codex_usage_state_refresh_requested(&state));
+    assert(codex_usage_state_page(&state) == CODEX_USAGE_PAGE_A);
+    assert(codex_usage_state_swipe(&state, CODEX_USAGE_SWIPE_LEFT));
+    assert(codex_usage_state_page(&state) == CODEX_USAGE_PAGE_B);
+}
+
+static void test_wallpaper_selection_and_repository(void)
+{
+    wallpaper_state_t state;
+    wallpaper_state_init(&state);
+    assert(wallpaper_repository_count() >= 4U);
+    assert(wallpaper_repository_get(0U) != NULL);
+    assert(wallpaper_state_open_app(&state));
+    assert(wallpaper_state_select(
+        &state, wallpaper_repository_count() - 1U,
+        wallpaper_repository_count()));
+    assert(state.page == WALLPAPER_PAGE_FULLSCREEN);
+    assert(state.selected_index == wallpaper_repository_count() - 1U);
+}
+
+int main(void)
+{
+    test_weather_has_eight_wrapping_demo_scenes();
+    test_weather_cache_is_atomic_and_bounded();
+    test_pomodoro_state_machine_and_duration_setting();
+    test_codex_demo_cache_and_formatting();
+    test_wallpaper_selection_and_repository();
+    puts("EEBADGE_DOMAIN_MODELS_OK weather=8 pomodoro=1 codex_demo=4 wallpaper=1");
+    return 0;
+}

@@ -304,3 +304,23 @@ LVGL 不是线程安全的：
 - `app_events_init()` 和 `app_events_deinit()` 必须幂等并允许重新初始化。
   组件只删除自己创建的默认事件循环；若默认循环由外部预先创建，其生命周期仍由
   外部负责。
+
+## 13. Domain 与 Demo Provider 契约
+
+- `components/app/domain/` 只保存纯 C 值模型、状态机、缓存和格式化逻辑；
+  `components/app/providers/demo/` 只提供本地确定性数据。两者都不得包含
+  LVGL、BSP、控制器型号、GPIO 或 UI 对象。
+- Weather 固定提供 8 个英文演示场景，顺序为 Sunny、Cloudy、Overcast、Rain、
+  Thunder、Snow、Haze、Unknown。场景前后移动必须循环，自动轮转间隔为 7 秒；
+  每次手动 next/previous 必须从操作时刻重新计算自动轮转截止时间。
+- Pomodoro Domain 独立持有 Focus、Short Break、Long Break 三阶段时长、运行/
+  暂停/复位状态和长按进度。设置时长只接受 1 秒至 99:59，设置当前阶段时必须
+  原子复位该阶段，UI 滚动动画不得直接修改计时字段。
+- Codex Usage Domain 独立持有缓存、格式化、页面和刷新状态；当前 demo provider
+  固定提供 complete、partial、unavailable、refreshing 四组离线数据，不得发起
+  网络请求。
+- Wallpaper Domain 只持有页面、选择和长按状态；demo repository 只返回稳定的
+  元数据 ID，图片所有权后续由 UI assets 层负责。
+- 所有适配来源必须登记在 `esp32/porting/source-map.json`。天气 8 场景以锁定
+  EEPaki 的 `weather_showcase` / `weather_visual_scenarios` 为行为来源，不能将
+  Simulator 中含 LVGL 对象的 `weather_scene` 复制进 Domain。

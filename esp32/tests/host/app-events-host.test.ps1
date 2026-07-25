@@ -23,6 +23,28 @@ if (-not (Test-OwnedPointer -Text 'typedef struct { void *owned; } bad_t;')) {
     throw 'Owned-pointer contract checker did not reject its adversarial fixture'
 }
 
+$businessRoots = @(
+    (Join-Path $projectRoot 'components/app/domain'),
+    (Join-Path $projectRoot 'components/app/providers')
+)
+$forbiddenBusinessPattern =
+    '(?i)#\s*include\s*[<"](?:lvgl|bsp_eebadge)|\b(?:lv_obj_t|CO5300|CST9217|GPIO_NUM_)'
+foreach ($root in $businessRoots) {
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        continue
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File `
+        -Include '*.c', '*.h') {
+        if ((Get-Content -Raw -LiteralPath $file.FullName) -match
+            $forbiddenBusinessPattern) {
+            throw "Business Domain/Provider leaks UI or BSP: $($file.FullName)"
+        }
+    }
+}
+if ('#include "lvgl.h"' -notmatch $forbiddenBusinessPattern) {
+    throw 'Business-layer isolation checker missed its adversarial fixture'
+}
+
 & cmake -S $sourceRoot -B $buildRoot -G 'MinGW Makefiles' `
     "-DEEBADGE_PROJECT_ROOT=$projectRoot"
 if ($LASTEXITCODE -ne 0) {
@@ -33,8 +55,10 @@ if ($LASTEXITCODE -ne 0) {
     throw "Host-test build failed with exit code $LASTEXITCODE"
 }
 
-$executable = Join-Path $buildRoot 'app_events_test.exe'
-& $executable
-if ($LASTEXITCODE -ne 0) {
-    throw "Host test failed with exit code $LASTEXITCODE"
+foreach ($name in @('app_events_test.exe', 'domain_models_test.exe')) {
+    $executable = Join-Path $buildRoot $name
+    & $executable
+    if ($LASTEXITCODE -ne 0) {
+        throw "Host test failed for $name with exit code $LASTEXITCODE"
+    }
 }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceSetSha256": "e4c15f43e134b348e414f58be5417988f9570c429a587d37b7426847403127e4",
+  "sourceSetSha256": "ff0f1af94a4b6ecf470324454c9c4c03b18f32700a2855779e72945ed1b9a3cd",
   "files": [
     {
       "sourceId": "eepakiFirmware",
@@ -150,16 +150,23 @@
       "responsibility": "app-domain"
     },
     {
-      "sourceId": "simulator",
-      "source": "simulator/apps/weather/src/weather_scene.c",
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Domain/weather/weather_showcase.c",
       "destination": "components/app/domain/weather/weather_scene.c",
       "classification": "adapt-required",
       "responsibility": "app-domain"
     },
     {
-      "sourceId": "simulator",
-      "source": "simulator/apps/weather/src/weather_scene.h",
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Domain/weather/weather_showcase.h",
       "destination": "components/app/domain/weather/weather_scene.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Domain/weather/include/eepaki/apps/weather_model.h",
+      "destination": "components/app/domain/weather/weather_model.h",
       "classification": "adapt-required",
       "responsibility": "app-domain"
     },
@@ -172,6 +179,13 @@
     },
     {
       "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_content.h",
+      "destination": "components/app/domain/weather/weather_content.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
       "source": "simulator/apps/weather/src/weather_cache.c",
       "destination": "components/app/domain/weather/weather_cache.c",
       "classification": "adapt-required",
@@ -179,8 +193,22 @@
     },
     {
       "sourceId": "simulator",
-      "source": "simulator/apps/weather/providers/fake/weather_service_fake.c",
+      "source": "simulator/apps/weather/src/weather_cache.h",
+      "destination": "components/app/domain/weather/weather_cache.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Providers/demo/weather/weather_visual_scenarios.c",
       "destination": "components/app/providers/demo/weather/weather_service_fake.c",
+      "classification": "adapt-required",
+      "responsibility": "app-provider"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Providers/demo/weather/weather_visual_scenarios.h",
+      "destination": "components/app/providers/demo/weather/weather_service_fake.h",
       "classification": "adapt-required",
       "responsibility": "app-provider"
     },
@@ -277,8 +305,22 @@
     },
     {
       "sourceId": "simulator",
+      "source": "simulator/apps/wallpaper/src/wallpaper_state.h",
+      "destination": "components/app/domain/wallpaper/wallpaper_state.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
       "source": "simulator/apps/wallpaper/src/wallpaper_repository.c",
       "destination": "components/app/providers/demo/wallpaper/wallpaper_repository.c",
+      "classification": "adapt-required",
+      "responsibility": "app-provider"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/wallpaper/include/eepaki/apps/wallpaper_repository.h",
+      "destination": "components/app/providers/demo/wallpaper/wallpaper_repository.h",
       "classification": "adapt-required",
       "responsibility": "app-provider"
     },
@@ -319,8 +361,22 @@
     },
     {
       "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_state.h",
+      "destination": "components/app/domain/codex_usage/codex_usage_state.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
       "source": "simulator/apps/codex_usage/src/codex_usage_format.c",
       "destination": "components/app/domain/codex_usage/codex_usage_format.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_format.h",
+      "destination": "components/app/domain/codex_usage/codex_usage_format.h",
       "classification": "adapt-required",
       "responsibility": "app-domain"
     },
@@ -333,8 +389,29 @@
     },
     {
       "sourceId": "simulator",
-      "source": "simulator/apps/codex_usage/providers/fake/codex_usage_service_fake.c",
+      "source": "simulator/apps/codex_usage/src/codex_usage_cache.h",
+      "destination": "components/app/domain/codex_usage/codex_usage_cache.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_model.h",
+      "destination": "components/app/domain/codex_usage/codex_usage_model.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Providers/demo/codex_usage/codex_demo_scenarios.c",
       "destination": "components/app/providers/demo/codex_usage/codex_usage_service_fake.c",
+      "classification": "adapt-required",
+      "responsibility": "app-provider"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Providers/demo/codex_usage/codex_demo_scenarios.h",
+      "destination": "components/app/providers/demo/codex_usage/codex_usage_service_fake.h",
       "classification": "adapt-required",
       "responsibility": "app-provider"
     },
