@@ -107,9 +107,11 @@ cd C:\EEBadge-fw\esp32
 
 - 应用镜像：`esp32\build\eebadge.bin`
 - 构建清单：`esp32\artifacts\build-manifest.json`
-- 应用镜像大小：待最终构建
-- 应用镜像 SHA-256：待最终构建
-- 全量测试：待最终执行
+- 应用镜像大小：2,482,160 bytes
+- 应用镜像 SHA-256：
+  `912c51858aec032735ced3f3f496059895e6932a1a61bd046b5e4263e4ed9e9e`
+- 分区余量：1,712,144 bytes（41%）
+- 全量测试：16/16 通过，0 失败
 - COM3 烧录：待最终执行
 - 串口启动稳定性：待最终执行
 
