@@ -231,6 +231,31 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
   UI、Controller 和动画目录禁止 include Wi-Fi、Bluetooth、HTTP、Service 或
   Provider。
 
+### 5.1 Simulator 交互保真契约
+
+Wallpaper、Pomodoro 和 Codex Usage 的当前 Simulator 是视觉与交互真源。固件迁移
+必须保留 Simulator Launcher 图标的对象几何和颜色，不得用简化字形替代；同时不得
+把 Simulator 作为编译期或运行时依赖。
+
+三个 App 的退出均为 2,000 ms 进度长按：业务运行时从单调时钟推进进度，达到 100%
+只进入待确认状态，不得自动退出；完成后的 release 才确认退出。提前 release 以及
+`PRESS_LOST`、`INDEV_RESET`、`CANCEL`、`on_leave` 或 `destroy` 必须取消未完成或
+待确认的长按，并将进度复位，页面保持在当前 App。
+
+普通 Launcher 卡片导航、打开 App 和普通页面间导航继续使用带动画的 `pm_goto()`；
+完成确认的嵌入式 App 退出只能使用 `pm_goto_direct("launcher")`。Wallpaper 全屏预览
+完成后必须先返回其图库；只有从 App Home/图库完成确认的长按才返回 Launcher。
+
+交互职责必须保持如下分层：
+
+- View 拥有 LVGL 对象、事件绑定、进度渲染和回调注册幂等性。
+- Controller 将 View 回调转换为强类型命令，并渲染已发布的快照。
+- task/Domain 拥有计时、进度、取消、release-confirmed 退出和页面状态。
+- Page Manager 拥有动画与直接两种屏幕生命周期。
+
+稳定父对象在重复渲染后不得累积长按或手势事件描述符；注册必须幂等。主机测试必须
+覆盖重复 render 后的一次输入序列，确保只产生一次对应命令和状态转换。
+
 ## 6. 动画边界
 
 动画模块只接受以下输入：
