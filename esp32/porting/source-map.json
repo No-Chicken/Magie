@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceSetSha256": "ff0f1af94a4b6ecf470324454c9c4c03b18f32700a2855779e72945ed1b9a3cd",
+  "sourceSetSha256": "00efe6a13b2f355be1e56d99a07db9fcfb3f4bcb03b89d954935c80144bafea6",
   "files": [
     {
       "sourceId": "eepakiFirmware",
@@ -251,14 +251,14 @@
       "sourceId": "simulator",
       "source": "simulator/apps/weather/resources/weather_paper_assets.c",
       "destination": "components/ui/assets/weather/weather_paper_assets.c",
-      "classification": "adapt-required",
+      "classification": "unchanged",
       "responsibility": "ui"
     },
     {
       "sourceId": "simulator",
       "source": "simulator/apps/weather/resources/weather_paper_assets.h",
       "destination": "components/ui/assets/weather/weather_paper_assets.h",
-      "classification": "adapt-required",
+      "classification": "unchanged",
       "responsibility": "ui"
     },
     {
@@ -349,7 +349,7 @@
       "sourceId": "simulator",
       "source": "simulator/apps/wallpaper/resources/wallpaper_assets.c",
       "destination": "components/ui/assets/wallpaper/wallpaper_assets.c",
-      "classification": "adapt-required",
+      "classification": "unchanged",
       "responsibility": "ui"
     },
     {
@@ -441,6 +441,104 @@
       "source": "simulator/apps/codex_usage/resources/codex-usage-ui-corpus-v1.txt",
       "destination": "components/ui/fonts/corpus/codex-usage-ui-corpus-v1.txt",
       "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/wallpaper/resources/wallpaper_assets.h",
+      "destination": "components/ui/assets/wallpaper/wallpaper_assets.h",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_fonts.c",
+      "destination": "components/ui/fonts/eepaki_fonts.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_fonts.h",
+      "destination": "components/ui/fonts/eepaki_fonts.h",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_12.c",
+      "destination": "components/ui/fonts/eepaki_font_12.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_16.c",
+      "destination": "components/ui/fonts/eepaki_font_16.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_18.c",
+      "destination": "components/ui/fonts/eepaki_font_18.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_20.c",
+      "destination": "components/ui/fonts/eepaki_font_20.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_22.c",
+      "destination": "components/ui/fonts/eepaki_font_22.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_28.c",
+      "destination": "components/ui/fonts/eepaki_font_28.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_36.c",
+      "destination": "components/ui/fonts/eepaki_font_36.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_38.c",
+      "destination": "components/ui/fonts/eepaki_font_38.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_58.c",
+      "destination": "components/ui/fonts/eepaki_font_58.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/animations/page_transition.c",
+      "destination": "components/ui/animations/common/page_transition.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/animations/page_transition.h",
+      "destination": "components/ui/animations/common/page_transition.h",
+      "classification": "adapt-required",
       "responsibility": "ui"
     }
   ]

@@ -1,0 +1,7 @@
+# codex-usage-ui-v1
+ !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+，。！？、；：（）《》“”‘’·…— -−–/%
+Codex 用量 当前额度 重置 已更新 次要额度 今日 暂无额度数据 额度窗口
+今日 Token 暂无
+小时窗口 天窗口 分钟窗口 计划 正在加载 正在刷新 数据可能已过期
+Codex 暂不可用 点击刷新 按住退出 已完成

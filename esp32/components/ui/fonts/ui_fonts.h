@@ -1,26 +1,22 @@
-/*
- * Central font selection for the UI.
- *
- * font_cjk_20 is a subset font generated with lv_font_conv (see fonts/README).
- * It contains ASCII + the exact Chinese glyphs used by the i18n table, so the
- * UI can render both languages. If the subset has not been generated yet,
- * define UI_NO_CJK_FONT (e.g. -DUI_NO_CJK_FONT) to fall back to the built-in
- * Montserrat font — English will render, Chinese will show as boxes.
- */
+/* Central, locked font bundle for the English device UI. */
 #pragma once
 
-#include "lvgl.h"
+#include "eepaki_fonts.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#ifndef UI_NO_CJK_FONT
-extern const lv_font_t font_cjk_20;
-#define UI_FONT_DEFAULT (&font_cjk_20)
-#else
-#define UI_FONT_DEFAULT (&lv_font_montserrat_20)
-#endif
+#define UI_FONT_12 (&eepaki_font_12)
+#define UI_FONT_16 (&eepaki_font_16)
+#define UI_FONT_18 (&eepaki_font_18)
+#define UI_FONT_20 (&eepaki_font_20)
+#define UI_FONT_22 (&eepaki_font_22)
+#define UI_FONT_28 (&eepaki_font_28)
+#define UI_FONT_36 (&eepaki_font_36)
+#define UI_FONT_38 (&eepaki_font_38)
+#define UI_FONT_58 (&eepaki_font_58)
+#define UI_FONT_DEFAULT UI_FONT_20
 
 #ifdef __cplusplus
 }

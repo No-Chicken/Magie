@@ -234,6 +234,20 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
 Weather 动画负责八种天气的图形、插值和转场，不负责决定当前场景。Pomodoro 动画
 负责环形进度、数字滚动和设置滑动，不负责计时状态机。
 
+公共动画、字体和图片遵循以下资源边界：
+
+- `components/ui/animations/common/` 只包含输入为时间、方向和展示参数的纯表现计算；
+  App 专用动画必须位于对应 App 的动画目录。
+- 图片只位于 `components/ui/assets/`，并由 `assets-lock.json` 固定来源提交、
+  SHA-256 和关键尺寸。Weather 使用锁定的最新模拟器大图标版本，不能回退为旧的
+  小图标资源。
+- 字体只位于 `components/ui/fonts/`，由 `font-lock.json` 固定生成器版本和输出
+  SHA-256。当前实机 UI 使用英文模式和 12/16/18/20/22/28/36/38/58 九档字体；
+  UI 文案不得使用语料未覆盖的字符。
+- Domain、Provider 和业务 task 禁止 include 或引用字体、图片和动画符号。
+- 资源更新必须通过 source lock/source map 审查、哈希验证、ESP-IDF 构建、
+  framebuffer 字形/圆盘边界测试与实机复核。
+
 ## 7. 并发与 LVGL 所有权
 
 LVGL 不是线程安全的：
