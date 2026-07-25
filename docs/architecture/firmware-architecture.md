@@ -1,0 +1,281 @@
+# EEBadge 固件架构规范
+
+## 1. 文档地位
+
+本文档是 EEBadge ESP32 固件的长期架构真源。任何新增页面、业务服务、设备能力、
+任务、动画或板卡支持都必须遵循本文档。若实现与本文档冲突，应先修改并评审架构，
+再修改代码，不能通过临时依赖绕过分层。
+
+当前架构基线：
+
+- EEBadge 上游：`main@6e2ea1a3dabcdaa7b24280ebcc3853bec5bd6569`
+- 迁移功能来源：EEPaki
+  `codex/esp32-power-pico-port@2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2`
+- 目标硬件：Waveshare ESP32-S3-Touch-AMOLED-1.75C
+- 目标系统：ESP-IDF 5.5.x、FreeRTOS、LVGL 9.x
+
+EEPaki 和 `simulator/` 只作为功能、视觉和资源来源。目标固件不能在编译期引用它们，
+迁移过程中也不得修改 `simulator/`。
+
+## 2. 顶层结构
+
+```text
+EEBadge/
+├── app/                         手机端或上位应用，独立于 ESP32 固件
+├── hardware/                    硬件资料
+├── esp32/
+│   ├── main/                    启动编排
+│   ├── components/
+│   │   ├── bsp_eebadge/         板级能力与显示、触摸、存储
+│   │   ├── esp_lcd_touch_cst9217/
+│   │   ├── app_events/          跨任务、跨组件通信
+│   │   ├── app/                 业务状态、服务、Provider、任务
+│   │   └── ui/                  LVGL 页面、视图、动画和资源
+│   ├── partitions/              Flash 容量布局
+│   ├── tests/                   架构、主机与设备契约测试
+│   └── tools/                   构建、烧录、调试、资源导入工具
+└── docs/
+    └── architecture/            长期架构文档
+```
+
+不得在 `esp32/components/` 下增加一个包含旧工程全部代码的 `legacy`、`product` 或
+`power_pico` 总组件。迁移必须按职责进入既有组件。
+
+## 3. 组件依赖图
+
+允许的编译依赖为：
+
+```text
+main
+ ├── ui
+ ├── app
+ ├── bsp_eebadge
+ └── app_events
+
+ui
+ ├── bsp_eebadge
+ ├── app_events
+ └── lvgl
+
+app
+ ├── app_events
+ └── ESP-IDF/FreeRTOS 的非 UI 基础组件
+
+bsp_eebadge
+ ├── ESP-IDF 硬件驱动
+ ├── Espressif LCD/LVGL adapter
+ └── esp_lcd_touch_cst9217
+
+app_events
+ ├── freertos
+ └── esp_event
+```
+
+硬性禁止：
+
+- `app` 依赖 `ui`、LVGL、`bsp_eebadge`、板卡头文件或具体 GPIO。
+- `ui` 依赖 `app` 的内部实现、Provider 或业务任务。
+- `bsp_eebadge` 依赖 `app` 或 `ui`。
+- `app_events` 依赖 `app`、`ui`、`bsp_eebadge` 或 LVGL。
+- 一个 UI App 直接依赖另一个 UI App 的内部头文件。
+- 动画模块直接读取 Provider、缓存、网络服务或设备驱动。
+- `main` 包含页面构建、业务判断或长期运行循环。
+
+这些限制必须同时由 CMake target 依赖和源码 `#include` 静态门禁验证。
+
+## 4. 各层职责
+
+### 4.1 `main`
+
+`app_main()` 只执行以下启动顺序：
+
+1. 启动 `bsp_eebadge` 显示、触摸和 LVGL adapter。
+2. 初始化 `app_events`。
+3. 持有 LVGL 锁调用 `ui_init()`。
+4. 调用 `app_start()` 启动业务任务。
+
+失败必须记录明确阶段和错误码。`main` 不负责重试策略、页面跳转或 Demo 数据生成。
+
+### 4.2 `bsp_eebadge`
+
+BSP 对上只暴露稳定、板卡无关的能力 API：
+
+- 显示启动、锁、亮度和旋转。
+- 触摸输入注册。
+- 存储、供电、电池等后续板级能力。
+
+引脚、显示几何、控制器型号和装配能力只能位于：
+
+```text
+components/bsp_eebadge/boards/<board>/board.h
+```
+
+上层代码只能检查稳定能力，不能检查芯片型号或 GPIO。显示缓冲、DMA、PSRAM、
+刷新区域对齐、PPA 和撕裂规避全部由 BSP 管理。
+
+### 4.3 `app_events`
+
+`app_events` 是叶子组件，也是 `app` 与 `ui` 的唯一通信通道：
+
+1. **UI 数据队列**：业务到 UI 的高频、可合并状态快照。
+2. **事件总线**：触控产生的业务命令、语言切换、连接状态、低电量等离散事件。
+
+事件和消息必须是有版本、定长、无裸指针所有权的值对象。生产者不能把栈对象地址、
+LVGL 对象或组件内部结构交给消费者。队列满时必须有明确的丢弃或覆盖策略，并记录
+诊断计数。
+
+### 4.4 `app`
+
+建议内部结构：
+
+```text
+components/app/
+├── include/eebadge/app/         稳定公共入口
+├── domain/
+│   ├── weather/
+│   ├── pomodoro/
+│   ├── codex_usage/
+│   └── wallpaper/
+├── providers/
+│   └── demo/
+├── tasks/
+└── app.c
+```
+
+- `domain`：纯业务模型、状态机、解析和格式化，不感知硬件与 LVGL。
+- `providers`：为 Domain 接口提供 Demo、网络或存储实现；Provider 不依赖 UI。
+- `tasks`：调度 Provider 和 Domain，将不可变状态快照投递给 UI。
+- `app.c`：只组装并启动业务模块。
+
+Weather 的八场景轮转、滑动后的场景选择、Pomodoro 计时与设置、Codex 用量数据等
+状态由 `app` 持有。UI 只能发送命令并渲染收到的状态。
+
+### 4.5 `ui`
+
+建议内部结构：
+
+```text
+components/ui/
+├── include/
+├── common/                      页面管理、手势、通用控件、i18n
+├── pages/                       startup、launcher、settings 等系统页面
+├── apps/
+│   ├── weather/
+│   ├── pomodoro/
+│   ├── codex_usage/
+│   └── wallpaper/
+├── animations/
+│   ├── weather/
+│   ├── pomodoro/
+│   ├── codex_usage/
+│   └── common/
+├── assets/
+├── fonts/
+└── ui.c
+```
+
+每个页面或 UI App 都是自包含模块。允许依赖 `common` 和自身的动画、资源；不允许
+读取其他 App 的私有状态。通用页面管理器只认识页面描述符，不认识具体业务。
+
+## 5. 页面生命周期
+
+页面描述符至少包含：
+
+```text
+name
+build
+destroy
+on_enter
+on_leave
+on_lang_changed
+```
+
+规则：
+
+- `build` 只创建当前页面对象和页面本地 LVGL timer。
+- `on_enter` 订阅或请求当前页面需要的状态。
+- `on_leave` 停止输入和动画，取消页面本地订阅。
+- `destroy` 清空静态 widget 指针并释放页面拥有的非 LVGL 资源。
+- 页面切换动画完成后才能销毁上一页状态。
+- 回调不得持有已经随 screen 删除的 LVGL 对象。
+- 全局 Timer 只能用于全局消息泵；业务 App 的动画 Timer 由对应 App 创建和销毁。
+
+Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 Pico 模式，
+但生命周期必须通过上述接口实现。
+
+## 6. 动画边界
+
+动画模块只接受以下输入：
+
+- LVGL 对象。
+- 经过 UI controller 转换的只读渲染状态。
+- 时间、方向、缓动曲线等表现参数。
+
+动画模块禁止：
+
+- 调用业务 Service 或 Provider。
+- 修改 Domain 状态。
+- 发起网络、存储或硬件操作。
+- 自行决定页面路由。
+
+Weather 动画负责八种天气的图形、插值和转场，不负责决定当前场景。Pomodoro 动画
+负责环形进度、数字滚动和设置滑动，不负责计时状态机。
+
+## 7. 并发与 LVGL 所有权
+
+LVGL 不是线程安全的：
+
+- LVGL adapter 工作线程拥有 LVGL timer handler。
+- UI 数据队列由 LVGL timer 在 LVGL 上下文中抽取，抽取后可直接更新 widget。
+- `esp_event` handler 不在 LVGL 线程；若触碰 UI，必须持有
+  `bsp_display_lock()`。
+- `app` 任务禁止调用任何 LVGL API。
+- 禁止另建任务重复调用 `lv_timer_handler()`。
+- 页面切换、动画完成回调和对象删除必须在 LVGL 上下文执行。
+
+## 8. 显示性能
+
+性能优化顺序固定为：
+
+1. 保持 CO5300 刷新区域的 2 像素对齐。
+2. 使用 PSRAM 双缓冲并保留 DMA 传输队列。
+3. 优先局部 invalidate，避免无意义的全屏重绘。
+4. 将纯动画数据与业务更新解耦，避免业务任务阻塞 LVGL。
+5. 测量后再启用 PPA、提高 buffer height 或调整刷新周期。
+
+任何优化不得把驱动细节泄漏到 UI，也不得通过增加第二个 LVGL timer handler 获得
+表面帧率。
+
+## 9. 迁移与来源管理
+
+- 迁移以行为和公开契约为单位，不复制旧工程顶层目录。
+- 来源文件和目标文件必须维护映射、来源提交和 SHA-256。
+- `simulator/` 不作为 include path、CMake component 或运行时依赖。
+- 视觉资源可复制到 `ui/assets`，业务模型可迁入 `app/domain`，但迁移后由
+  EEBadge 独立拥有。
+- 原 Power-Pico 路径只记录在迁移报告，不在目标工程保留兼容目录。
+
+## 10. 架构门禁和验收
+
+每次变更至少通过：
+
+- CMake 组件依赖无环检查。
+- 禁止 include/target 依赖检查。
+- Domain 和 Provider 主机单元测试。
+- 页面生命周期、Timer 所有权和事件负载测试。
+- 466×466 framebuffer 圆盘边界与关键页面截图检查。
+- ESP-IDF clean build。
+- COM3 烧录、启动日志和重启原因检查。
+- Launcher、Weather 八场景自动/手动切换、Pomodoro 设置滑动、Codex 和 Wallpaper
+  实机交互验收。
+
+## 11. Git 与发布边界
+
+- 本地开发分支：`feature/eebadge-firmware-port`。
+- 所有本地开发分支必须使用 `feature/`、`fix/`、`docs/`、`refactor/` 等功能语义
+  前缀；分支名不得包含 `codex`、`agent`、`agents` 或其他自动化工具、模型身份
+  字样。
+- 迁移阶段允许本地提交，不允许 push。
+- 推送前必须提供提交列表、文件范围、构建结果、固件哈希和实机结果，并取得用户
+  明确确认。
+- 不得直接向 `main` 推送。
