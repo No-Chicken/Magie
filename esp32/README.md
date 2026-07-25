@@ -35,7 +35,7 @@ Touch: RST=40  INT=11  (复用上面的 I2C 总线)
 └────────────────────────────────────────────────────────┘
 ```
 
-组件依赖（无环）：`main → {ui, app, bsp_eebadge, app_events}`；`ui → {bsp_eebadge, app_events, lvgl}`；`app → {bsp_eebadge, app_events}`；`app_events` 是叶子（只依赖 esp_event/freertos）。**ui 与 app 互不依赖**，靠 app_events 解耦。
+组件依赖（无环）：`main → {ui, app, bsp_eebadge, app_events}`；`ui → {bsp_eebadge, app_events, lvgl}`；`app → {app_events}`；`app_events` 是叶子（只依赖 esp_event/freertos）。**ui 与 app 互不依赖**，靠 app_events 解耦。
 
 铁律：**bsp_eebadge 公共 API 之上的任何代码，都不许知道芯片型号、PSRAM 大小或引脚号。**
 
@@ -103,12 +103,17 @@ npx -y lv_font_conv@1.5.3 --font "C:/Windows/Fonts/Deng.ttf" \
 
 > ⚠️ 这块板是 ESP32-**S3**。首次务必先 `set-target`，否则默认成 esp32、目标不匹配导致依赖解析失败。
 
-```bash
-cd EEBadge/esp32
-idf.py set-target esp32s3     # 首次必须，触发依赖下载
-idf.py build
-idf.py -p <PORT> flash monitor
+```powershell
+cd EEBadge\esp32
+.\tools\bootstrap.ps1
+.\tools\doctor.ps1 -Port COM3
+.\tools\build.ps1 -Clean
+.\tools\flash.ps1 -Port COM3
+.\tools\monitor.ps1 -Port COM3
 ```
+
+工具链、缓存、构建产物和内容寻址 manifest 都保存在 `esp32/` 内。烧录、监视和
+调试不会隐式重建；源码或产物发生变化时必须重新执行 `build.ps1`。
 
 上电流程：开机页 "EEBadge" 淡入 → 主页（计数每秒跳，验证队列通道）+ Settings 按钮 → 设置页：拖滑条实时调背光、切语言即时刷新中/英（验证 esp_event 广播 + 中文字体）、Back 返回。
 

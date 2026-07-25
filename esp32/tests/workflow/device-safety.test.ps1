@@ -1,0 +1,67 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $projectRoot 'tools/common.ps1')
+
+$candidates = @(
+    [pscustomobject]@{
+        Port = 'COM3'
+        Supported = $true
+        InstanceId = 'USB\VID_303A&PID_1001\A'
+    },
+    [pscustomobject]@{
+        Port = 'COM8'
+        Supported = $false
+        InstanceId = 'USB\VID_1234&PID_5678\B'
+    }
+)
+$resolved = Resolve-EEBadgeSerialPort -RequestedPort 'COM3' -Candidates $candidates
+if ($resolved.Port -cne 'COM3') {
+    throw 'Explicit supported port was not resolved'
+}
+
+$rejectedUnsupported = $false
+try {
+    Resolve-EEBadgeSerialPort -RequestedPort 'COM8' -Candidates $candidates |
+        Out-Null
+} catch {
+    $rejectedUnsupported = $true
+}
+if (-not $rejectedUnsupported) {
+    throw 'Unsupported explicit port was accepted'
+}
+
+$ambiguous = @(
+    $candidates[0],
+    [pscustomobject]@{
+        Port = 'COM4'
+        Supported = $true
+        InstanceId = 'USB\VID_303A&PID_1001\C'
+    }
+)
+$rejectedAmbiguous = $false
+try {
+    Resolve-EEBadgeSerialPort -Candidates $ambiguous | Out-Null
+} catch {
+    $rejectedAmbiguous = $true
+}
+if (-not $rejectedAmbiguous) {
+    throw 'Automatic port selection accepted multiple supported devices'
+}
+
+foreach ($scriptName in @('flash.ps1', 'monitor.ps1', 'debug.ps1')) {
+    $path = Join-Path $projectRoot "tools/$scriptName"
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Missing device workflow: $scriptName"
+    }
+    $text = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)
+    if ($text -match '(?i)idf\.py[^\r\n]*(?:build|flash)') {
+        throw "$scriptName contains an implicit build or idf.py flash path"
+    }
+    if (-not $text.Contains('Get-ValidatedEEBadgeBuildManifest')) {
+        throw "$scriptName must validate the content-addressed manifest"
+    }
+}
+
+Write-Output 'EEBADGE_DEVICE_SAFETY_OK implicit_build=0 ambiguous_rejected=1'
