@@ -10,6 +10,7 @@ typedef struct {
     weather_state_t state;
     uint32_t sequence;
     bool dirty;
+    bool active;
 } task_weather_t;
 
 void task_weather_init(task_weather_t *task, uint64_t now_ms);

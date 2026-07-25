@@ -219,6 +219,9 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
   状态消费入口。Launcher 只能枚举该描述符，不得 include App 的 View/Controller。
 - App 页面每次 `on_enter` 通过 `APP_UI_CMD_REQUEST_STATE` 请求最新值快照，避免
   因页面未激活时丢弃旧 UI 消息而显示空白或过期状态。
+- Weather 页面 `on_enter/on_leave` 必须通过 `OPEN_APP/CLOSE_APP` 启停业务轮转；
+  左右手势只发送 next/previous。Weather View 与动画只消费英文快照和资源对象，
+  不得读取 Provider、Domain 或轮转时钟。
 
 ## 6. 动画边界
 

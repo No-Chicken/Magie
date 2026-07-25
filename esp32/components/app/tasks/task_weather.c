@@ -13,11 +13,13 @@ void task_weather_init(task_weather_t *task, uint64_t now_ms)
     weather_state_init(&task->state, now_ms);
     task->sequence = 0U;
     task->dirty = true;
+    task->active = false;
 }
 
 bool task_weather_tick(task_weather_t *task, uint64_t now_ms)
 {
-    if (task == NULL || !weather_state_tick(&task->state, now_ms)) {
+    if (task == NULL || !task->active ||
+        !weather_state_tick(&task->state, now_ms)) {
         return false;
     }
     task->dirty = true;
@@ -33,7 +35,16 @@ bool task_weather_handle_command(task_weather_t *task,
         return false;
     }
     bool changed = false;
-    if (command->type == APP_UI_CMD_REQUEST_STATE) {
+    if (command->type == APP_UI_CMD_OPEN_APP) {
+        task->active = true;
+        task->state.rotate_due_ms =
+            now_ms + WEATHER_ROTATE_INTERVAL_MS;
+        task->dirty = true;
+        return true;
+    } else if (command->type == APP_UI_CMD_CLOSE_APP) {
+        task->active = false;
+        return true;
+    } else if (command->type == APP_UI_CMD_REQUEST_STATE) {
         task->dirty = true;
         return true;
     } else if (command->type == APP_UI_CMD_WEATHER_NEXT) {

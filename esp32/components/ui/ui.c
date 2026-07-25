@@ -7,6 +7,7 @@
 #include "pages/page_settings.h"
 #include "pages/page_launcher.h"
 #include "apps/wallpaper/wallpaper_app.h"
+#include "apps/weather/weather_app.h"
 
 #include "app_events.h"
 #include "bsp_eebadge.h"
@@ -50,6 +51,8 @@ void ui_init(void)
     pm_register(&page_launcher);
     pm_register(&page_main);
     pm_register(&page_settings);
+    app_registry_register(&weather_app);
+    pm_register(weather_app.page);
     app_registry_register(&wallpaper_app);
     pm_register(wallpaper_app.page);
 

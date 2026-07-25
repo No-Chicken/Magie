@@ -141,7 +141,10 @@ static void test_weather_task_auto_and_manual_rotation(void)
     assert(task_weather_take_state(&task, 0U, &message));
     assert(message.payload.weather.scene_index == 0U);
     assert(strcmp(message.payload.weather.name, "Sunny") == 0);
+    command.type = APP_UI_CMD_OPEN_APP;
+    assert(task_weather_handle_command(&task, &command, 0U));
 
+    command.type = APP_UI_CMD_WEATHER_NEXT;
     assert(task_weather_handle_command(&task, &command, 1000U));
     assert(task_weather_take_state(&task, 1000U, &message));
     assert(message.payload.weather.scene_index == 1U);
