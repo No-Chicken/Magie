@@ -261,6 +261,26 @@ Weather 的长按进度状态更新只能原位更新进度弧和提示文字，
 重建天气场景或重启动画；只有 condition、theme、status、温湿度或英文文案等内容
 字段发生变化时，Controller 才能重新渲染 Weather 内容。
 
+### 5.2 Pomodoro 最终所有权
+
+Pomodoro 恢复后的职责边界固定如下：
+
+- Domain 独占阶段、各阶段配置时长、当前剩余时间、专注序号、运行/暂停状态，以及
+  2,000 ms、到达 100% 后仍需 release 确认的退出长按时序。
+- task 只把强类型命令映射到 Domain，并将 Domain 状态映射为强类型值快照。
+- Controller 在一次页面生命周期内只拥有一个固定 View 实例，只负责把 View 的
+  强类型回调转换为命令，以及把已发布快照原位交给该 View。
+- View 只拥有持久 LVGL 控件、事件绑定和设置弹层中的临时 roller 候选值；候选值
+  不是业务计时状态。
+- Page Manager 独占带动画和直接两种页面生命周期；导航到当前页必须为 no-op，
+  确认退出只使用直接返回 Launcher。
+
+禁止按 tick 重建 View、在 Controller 中计算经过时间、通过异步渲染队列更新页面，
+或恢复旧 View bridge。打开设置必须先取消退出长按，并且仅在计时运行时暂停；
+Cancel 不恢复计时也不提交时长，Confirm 必须发送当前阶段和选定秒数。
+`RELEASED` 与 `PRESS_LOST` 都必须校验 roller 候选值。固件内所有可见 Pomodoro
+文案必须使用英文。
+
 ## 6. 动画边界
 
 动画模块只接受以下输入：

@@ -193,6 +193,115 @@ static void test_pomodoro_state_machine_and_duration_setting(void)
     assert(state.remaining_ms == 60000U);
 }
 
+static void complete_pomodoro_phase(
+    pomodoro_state_t *state, uint64_t *now_ms)
+{
+    assert(state != NULL);
+    assert(now_ms != NULL);
+    assert(!state->running);
+    assert(state->remaining_ms > 0U);
+    assert(pomodoro_state_toggle_running(state, *now_ms));
+    *now_ms += state->remaining_ms;
+    assert(pomodoro_state_advance(state, *now_ms));
+    assert(!state->running);
+}
+
+static void test_pomodoro_phase_duration_and_ordinal_matrix(void)
+{
+    pomodoro_state_t state;
+    uint64_t now_ms = 10U;
+
+    pomodoro_state_init(&state, now_ms);
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.focus_ordinal == 1U);
+    assert(!state.running);
+    assert(pomodoro_state_set_phase_duration(
+        &state, POMODORO_PHASE_FOCUS, 1U * 1000U, ++now_ms));
+    assert(pomodoro_state_set_phase_duration(
+        &state, POMODORO_PHASE_SHORT_BREAK, 1500U * 1000U, ++now_ms));
+    assert(pomodoro_state_set_phase_duration(
+        &state, POMODORO_PHASE_LONG_BREAK, 5999U * 1000U, ++now_ms));
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.duration_ms == 1U * 1000U);
+    assert(state.remaining_ms == 1U * 1000U);
+    assert(pomodoro_state_configured_duration(
+               &state, POMODORO_PHASE_FOCUS) == 1U * 1000U);
+    assert(pomodoro_state_configured_duration(
+               &state, POMODORO_PHASE_SHORT_BREAK) == 1500U * 1000U);
+    assert(pomodoro_state_configured_duration(
+               &state, POMODORO_PHASE_LONG_BREAK) == 5999U * 1000U);
+
+    complete_pomodoro_phase(&state, &now_ms);
+    assert(state.phase == POMODORO_PHASE_SHORT_BREAK);
+    assert(state.focus_ordinal == 1U);
+    assert(state.duration_ms == 1500U * 1000U);
+    complete_pomodoro_phase(&state, &now_ms);
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.focus_ordinal == 2U);
+    assert(state.duration_ms == 1U * 1000U);
+
+    complete_pomodoro_phase(&state, &now_ms);
+    assert(state.phase == POMODORO_PHASE_SHORT_BREAK);
+    assert(state.focus_ordinal == 2U);
+    complete_pomodoro_phase(&state, &now_ms);
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.focus_ordinal == 3U);
+
+    complete_pomodoro_phase(&state, &now_ms);
+    assert(state.phase == POMODORO_PHASE_SHORT_BREAK);
+    assert(state.focus_ordinal == 3U);
+    complete_pomodoro_phase(&state, &now_ms);
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.focus_ordinal == 4U);
+
+    complete_pomodoro_phase(&state, &now_ms);
+    assert(state.phase == POMODORO_PHASE_LONG_BREAK);
+    assert(state.focus_ordinal == 4U);
+    assert(state.duration_ms == 5999U * 1000U);
+    complete_pomodoro_phase(&state, &now_ms);
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.focus_ordinal == 1U);
+    assert(state.duration_ms == 1U * 1000U);
+}
+
+static void test_pomodoro_start_pause_reset_and_current_phase_update(void)
+{
+    pomodoro_state_t state;
+
+    pomodoro_state_init(&state, 0U);
+    assert(pomodoro_state_set_phase_duration(
+        &state, POMODORO_PHASE_FOCUS, 1000U, 10U));
+    assert(pomodoro_state_toggle_running(&state, 20U));
+    assert(state.running);
+    assert(pomodoro_state_advance(&state, 520U));
+    assert(state.remaining_ms == 500U);
+    assert(pomodoro_state_pause(&state, 620U));
+    assert(!state.running);
+    assert(state.remaining_ms == 400U);
+    assert(pomodoro_state_reset(&state, 700U));
+    assert(!state.running);
+    assert(state.remaining_ms == 1000U);
+
+    assert(pomodoro_state_toggle_running(&state, 800U));
+    assert(pomodoro_state_advance(&state, 1000U));
+    assert(state.running);
+    assert(state.remaining_ms == 800U);
+    assert(pomodoro_state_set_phase_duration(
+        &state, POMODORO_PHASE_FOCUS, 1500U * 1000U, 1100U));
+    assert(!state.running);
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.duration_ms == 1500U * 1000U);
+    assert(state.remaining_ms == 1500U * 1000U);
+
+    assert(pomodoro_state_set_phase_duration(
+        &state, POMODORO_PHASE_SHORT_BREAK, 5999U * 1000U, 1200U));
+    assert(state.phase == POMODORO_PHASE_FOCUS);
+    assert(state.duration_ms == 1500U * 1000U);
+    assert(state.remaining_ms == 1500U * 1000U);
+    assert(pomodoro_state_configured_duration(
+               &state, POMODORO_PHASE_SHORT_BREAK) == 5999U * 1000U);
+}
+
 static void test_codex_demo_cache_and_formatting(void)
 {
     char text[CODEX_USAGE_TOKEN_TEXT_CAPACITY];
@@ -482,21 +591,41 @@ static void test_pomodoro_task_commands_are_value_only(void)
 
     task_pomodoro_init(&task, 0U);
     command.payload.pomodoro_duration.phase = POMODORO_PHASE_FOCUS;
-    command.payload.pomodoro_duration.seconds = 90U;
+    command.payload.pomodoro_duration.seconds = 1U;
     assert(task_pomodoro_handle_command(&task, &command, 10U));
     assert(task_pomodoro_take_state(&task, 10U, &message));
-    assert(message.payload.pomodoro.duration_seconds == 90U);
+    assert(message.payload.pomodoro.duration_seconds == 1U);
+    assert(message.payload.pomodoro.remaining_seconds == 1U);
+    assert(pomodoro_state_configured_duration(
+               &task.state, POMODORO_PHASE_FOCUS) == 1000U);
+
+    command.payload.pomodoro_duration.phase = POMODORO_PHASE_SHORT_BREAK;
+    command.payload.pomodoro_duration.seconds = 1500U;
+    assert(task_pomodoro_handle_command(&task, &command, 11U));
+    assert(pomodoro_state_configured_duration(
+               &task.state, POMODORO_PHASE_SHORT_BREAK) == 1500U * 1000U);
+    assert(task_pomodoro_take_state(&task, 11U, &message));
+    assert(message.payload.pomodoro.duration_seconds == 1U);
+
+    command.payload.pomodoro_duration.phase = POMODORO_PHASE_LONG_BREAK;
+    command.payload.pomodoro_duration.seconds = 5999U;
+    assert(task_pomodoro_handle_command(&task, &command, 12U));
+    assert(pomodoro_state_configured_duration(
+               &task.state, POMODORO_PHASE_LONG_BREAK) == 5999U * 1000U);
+    assert(task_pomodoro_take_state(&task, 12U, &message));
+    assert(message.payload.pomodoro.duration_seconds == 1U);
+
     command.payload.pomodoro_duration.seconds = 536870972U;
     assert(!task_pomodoro_handle_command(&task, &command, 20U));
 
     command.type = APP_UI_CMD_POMODORO_START;
     assert(task_pomodoro_handle_command(&task, &command, 100U));
-    assert(task_pomodoro_tick(&task, 30100U));
-    assert(task_pomodoro_take_state(&task, 30100U, &message));
-    assert(message.payload.pomodoro.remaining_seconds == 60U);
+    assert(task_pomodoro_tick(&task, 600U));
+    assert(task_pomodoro_take_state(&task, 600U, &message));
+    assert(message.payload.pomodoro.remaining_seconds == 1U);
 
     command.type = APP_UI_CMD_POMODORO_PAUSE;
-    assert(task_pomodoro_handle_command(&task, &command, 30200U));
+    assert(task_pomodoro_handle_command(&task, &command, 700U));
 }
 
 static void test_codex_and_wallpaper_tasks_publish_snapshots(void)
@@ -592,6 +721,60 @@ static void test_pomodoro_hold_pipeline(void)
     assert(task_pomodoro_handle_command(&pomodoro, &command, 10001U));
     assert(task_pomodoro_take_state(&pomodoro, 10001U, &message));
     assert(message.payload.pomodoro.exit_requested == 0U);
+}
+
+static void test_pomodoro_release_confirmed_hold_matrix(void)
+{
+    app_ui_msg_t message;
+    task_pomodoro_t task;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_POMODORO, APP_UI_CMD_HOLD_BEGIN);
+
+    task_pomodoro_init(&task, 0U);
+    assert(task_pomodoro_take_state(&task, 0U, &message));
+
+    assert(task_pomodoro_handle_command(&task, &command, 100U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_pomodoro_handle_command(&task, &command, 2099U));
+    assert(task_pomodoro_take_state(&task, 2099U, &message));
+    assert(message.payload.pomodoro.hold_active == 0U);
+    assert(message.payload.pomodoro.hold_percent == 0U);
+    assert(message.payload.pomodoro.exit_requested == 0U);
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_pomodoro_handle_command(&task, &command, 3000U));
+    assert(task_pomodoro_tick(&task, 5000U));
+    assert(task_pomodoro_take_state(&task, 5000U, &message));
+    assert(message.payload.pomodoro.hold_active == 1U);
+    assert(message.payload.pomodoro.hold_percent == 100U);
+    assert(message.payload.pomodoro.exit_requested == 0U);
+    command.type = APP_UI_CMD_HOLD_CANCEL;
+    assert(task_pomodoro_handle_command(&task, &command, 5001U));
+    assert(task_pomodoro_take_state(&task, 5001U, &message));
+    assert(message.payload.pomodoro.hold_active == 0U);
+    assert(message.payload.pomodoro.hold_percent == 0U);
+    assert(message.payload.pomodoro.exit_requested == 0U);
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_pomodoro_handle_command(&task, &command, 6000U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_pomodoro_handle_command(&task, &command, 8000U));
+    assert(task_pomodoro_take_state(&task, 8000U, &message));
+    assert(message.payload.pomodoro.hold_active == 0U);
+    assert(message.payload.pomodoro.hold_percent == 0U);
+    assert(message.payload.pomodoro.exit_requested == 1U);
+
+    command.type = APP_UI_CMD_HOLD_CANCEL;
+    assert(task_pomodoro_handle_command(&task, &command, 8001U));
+    assert(task_pomodoro_take_state(&task, 8001U, &message));
+    assert(message.payload.pomodoro.exit_requested == 0U);
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_pomodoro_handle_command(&task, &command, 9000U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_pomodoro_handle_command(&task, &command, 11000U));
+    assert(task_pomodoro_take_state(&task, 11000U, &message));
+    assert(message.payload.pomodoro.exit_requested == 1U);
 }
 
 static void test_codex_usage_hold_pipeline(void)
@@ -900,6 +1083,8 @@ int main(void)
     test_weather_theme_is_derived_from_condition();
     test_weather_cache_is_atomic_and_bounded();
     test_pomodoro_state_machine_and_duration_setting();
+    test_pomodoro_phase_duration_and_ordinal_matrix();
+    test_pomodoro_start_pause_reset_and_current_phase_update();
     test_codex_demo_cache_and_formatting();
     test_wallpaper_selection_and_repository();
     test_weather_task_uses_one_snapshot_per_open_session();
@@ -909,6 +1094,7 @@ int main(void)
     test_pomodoro_task_commands_are_value_only();
     test_codex_and_wallpaper_tasks_publish_snapshots();
     test_pomodoro_hold_pipeline();
+    test_pomodoro_release_confirmed_hold_matrix();
     test_codex_usage_hold_pipeline();
     test_wallpaper_hold_pipeline();
     test_hold_release_catches_up_without_tick();
