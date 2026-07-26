@@ -33,6 +33,8 @@ typedef enum {
     FAKE_FAIL_APPEND,
     FAKE_FAIL_SYNC,
     FAKE_FAIL_READ,
+    FAKE_FAIL_READ_SHORT,
+    FAKE_FAIL_READ_OVERRUN,
     FAKE_FAIL_COMMIT
 } fake_fail_phase_t;
 
@@ -111,7 +113,7 @@ static bool fake_sync(void *ctx)
     return storage->fail_phase != FAKE_FAIL_SYNC;
 }
 
-static bool fake_read(
+static size_t fake_read(
     void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
 {
     fake_storage_t *storage = ctx;
@@ -124,12 +126,20 @@ static bool fake_read(
         storage->maximum_read = length;
     }
     if (storage->fail_phase == FAKE_FAIL_READ) {
-        return false;
+        return 0U;
     }
     assert(offset <= storage->length);
     assert(length <= (size_t)(storage->length - offset));
+    if (storage->fail_phase == FAKE_FAIL_READ_SHORT) {
+        const size_t short_length = length - 1U;
+        memcpy(bytes, &storage->staging[offset], short_length);
+        return short_length;
+    }
+    if (storage->fail_phase == FAKE_FAIL_READ_OVERRUN) {
+        return length + 1U;
+    }
     memcpy(bytes, &storage->staging[offset], length);
-    return true;
+    return length;
 }
 
 static bool fake_commit(
@@ -247,7 +257,8 @@ static wallpaper_data_frame_t data_frame(
     return frame;
 }
 
-static void initialize_fixture(fixture_t *fixture)
+static void initialize_fixture_with_window(
+    fixture_t *fixture, uint16_t logical_window)
 {
     memset(fixture, 0, sizeof(*fixture));
     fixture->storage.failure = WALLPAPER_TRANSFER_STORAGE_IO;
@@ -255,13 +266,18 @@ static void initialize_fixture(fixture_t *fixture)
     const wallpaper_transfer_storage_port_t port =
         storage_port(&fixture->storage);
     const wallpaper_transfer_config_t config = {
-        .logical_window = 4U,
+        .logical_window = logical_window,
         .repository_count = 1U,
         .repository_capacity = 4U,
     };
     assert(wallpaper_transfer_service_init(
         &fixture->service, &port, &config));
     wallpaper_transfer_service_open(&fixture->service);
+}
+
+static void initialize_fixture(fixture_t *fixture)
+{
+    initialize_fixture_with_window(fixture, 4U);
 }
 
 static void assert_error(
@@ -277,6 +293,31 @@ static void assert_error(
     assert(status.item_id == 0U);
 }
 
+static wallpaper_status_frame_t require_data_status(
+    wallpaper_transfer_result_t result)
+{
+    assert(result.status_ready);
+    return result.status;
+}
+
+static void assert_data_accepted_without_status(
+    wallpaper_transfer_result_t result)
+{
+    const wallpaper_status_frame_t empty = {0};
+    assert(!result.status_ready);
+    assert(memcmp(&result.status, &empty, sizeof(empty)) == 0);
+}
+
+static void publish_grant(
+    fixture_t *fixture, wallpaper_status_frame_t status)
+{
+    assert(status.opcode == WALLPAPER_OP_ACCEPTED ||
+           status.opcode == WALLPAPER_OP_PROGRESS);
+    assert(status.logical_window == fixture->service.logical_window);
+    assert(wallpaper_transfer_service_status_published(
+        &fixture->service, status.transfer_id, status.next_offset));
+}
+
 static void begin_transfer(
     fixture_t *fixture, uint32_t transfer_id,
     const wallpaper_begin_frame_t *frame)
@@ -289,15 +330,17 @@ static void begin_transfer(
     assert(status.error_code == WALLPAPER_ERROR_NONE);
     assert(status.transfer_id == transfer_id);
     assert(status.next_offset == 0U);
-    assert(status.logical_window == 4U);
+    assert(status.logical_window == fixture->service.logical_window);
     assert(status.repository_count == fixture->service.repository_count);
     assert(status.repository_capacity == fixture->service.repository_capacity);
+    publish_grant(fixture, status);
 }
 
 static void send_complete_zero_image(fixture_t *fixture, uint32_t transfer_id)
 {
     static const uint8_t zeros[WALLPAPER_TRANSFER_MAX_DATA_BYTES] = {0};
     uint32_t offset = 0U;
+    uint16_t frames_in_window = 0U;
     while (offset < WALLPAPER_CANONICAL_TOTAL_LENGTH) {
         uint32_t remaining = WALLPAPER_CANONICAL_TOTAL_LENGTH - offset;
         const uint16_t length =
@@ -306,14 +349,23 @@ static void send_complete_zero_image(fixture_t *fixture, uint32_t transfer_id)
                            : remaining);
         const wallpaper_data_frame_t frame =
             data_frame(transfer_id, offset, zeros, length);
-        const wallpaper_status_frame_t status =
+        const wallpaper_transfer_result_t result =
             wallpaper_transfer_service_data(
                 &fixture->service, owner_a(), &frame, 20U);
         offset += length;
-        assert(status.opcode == WALLPAPER_OP_PROGRESS);
-        assert(status.state == WALLPAPER_STATE_RECEIVING);
-        assert(status.next_offset == offset);
-        assert(status.logical_window == 4U);
+        ++frames_in_window;
+        if (frames_in_window == fixture->service.logical_window) {
+            const wallpaper_status_frame_t status =
+                require_data_status(result);
+            assert(status.opcode == WALLPAPER_OP_PROGRESS);
+            assert(status.state == WALLPAPER_STATE_RECEIVING);
+            assert(status.next_offset == offset);
+            assert(status.logical_window == 4U);
+            publish_grant(fixture, status);
+            frames_in_window = 0U;
+        } else {
+            assert_data_accepted_without_status(result);
+        }
     }
 }
 
@@ -342,7 +394,13 @@ static void test_initialization_and_adversarial_values(void)
     config.logical_window = 4U;
     config.repository_count = 5U;
     assert(!wallpaper_transfer_service_init(&service, &port, &config));
+    config.repository_count = 0U;
+    assert(!wallpaper_transfer_service_init(&service, &port, &config));
     config.repository_count = 1U;
+    config.repository_capacity = 0U;
+    assert(!wallpaper_transfer_service_init(&service, &port, &config));
+    config.repository_count = 1U;
+    config.repository_capacity = 4U;
 
     wallpaper_transfer_storage_port_t invalid = port;
     invalid.begin = NULL;
@@ -380,13 +438,13 @@ static void test_initialization_and_adversarial_values(void)
     wallpaper_data_frame_t data = data_frame(
         TEST_TRANSFER_ID, 0U, (const uint8_t *)"a", 1U);
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), NULL, 0U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), NULL, 0U)),
         0U, WALLPAPER_ERROR_INVALID_LENGTH, 0U);
     data.data.bytes = NULL;
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &data, 0U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &data, 0U)),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U);
 
     wallpaper_transfer_peer_t oversized_identity = owner_a();
@@ -518,6 +576,197 @@ static void test_authentication_busy_query_abort_and_owner(void)
     assert(fixture.storage.abort_calls == 1U);
 }
 
+static void test_unauthorized_calls_do_not_observe_or_expire_transfer(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_begin_frame_t begin = valid_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+
+    const uint8_t byte = 0U;
+    const wallpaper_data_frame_t first =
+        data_frame(TEST_TRANSFER_ID, 0U, &byte, 1U);
+    assert_data_accepted_without_status(
+        wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &first, 11U));
+    assert(fixture.service.next_offset == 1U);
+    wallpaper_transfer_service_disconnect(
+        &fixture.service, owner_a(), 100U);
+
+    const wallpaper_transfer_peer_t unauthenticated =
+        peer(k_owner_a, sizeof(k_owner_a), false);
+    const wallpaper_data_frame_t wrong_transfer_data =
+        data_frame(SECOND_TRANSFER_ID, 1U, &byte, 1U);
+    assert_error(
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, unauthenticated,
+            &wrong_transfer_data, 401U)),
+        SECOND_TRANSFER_ID, WALLPAPER_ERROR_AUTH_REQUIRED, 0U);
+    assert_error(
+        wallpaper_transfer_service_query(
+            &fixture.service, unauthenticated,
+            SECOND_TRANSFER_ID, 401U),
+        SECOND_TRANSFER_ID, WALLPAPER_ERROR_AUTH_REQUIRED, 0U);
+    assert_error(
+        wallpaper_transfer_service_commit(
+            &fixture.service, unauthenticated,
+            SECOND_TRANSFER_ID, 401U),
+        SECOND_TRANSFER_ID, WALLPAPER_ERROR_AUTH_REQUIRED, 0U);
+    assert_error(
+        wallpaper_transfer_service_abort(
+            &fixture.service, unauthenticated,
+            SECOND_TRANSFER_ID, 401U),
+        SECOND_TRANSFER_ID, WALLPAPER_ERROR_AUTH_REQUIRED, 0U);
+
+    assert_error(
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_b(), &wrong_transfer_data, 401U)),
+        SECOND_TRANSFER_ID, WALLPAPER_ERROR_NOT_OWNER, 0U);
+    assert_error(
+        wallpaper_transfer_service_query(
+            &fixture.service, owner_b(), SECOND_TRANSFER_ID, 401U),
+        SECOND_TRANSFER_ID, WALLPAPER_ERROR_NOT_OWNER, 0U);
+    assert_error(
+        wallpaper_transfer_service_commit(
+            &fixture.service, owner_b(), SECOND_TRANSFER_ID, 401U),
+        SECOND_TRANSFER_ID, WALLPAPER_ERROR_NOT_OWNER, 0U);
+    assert_error(
+        wallpaper_transfer_service_abort(
+            &fixture.service, owner_b(), SECOND_TRANSFER_ID, 401U),
+        SECOND_TRANSFER_ID, WALLPAPER_ERROR_NOT_OWNER, 0U);
+
+    assert(fixture.storage.abort_calls == 0U);
+    assert(fixture.service.staging_live);
+    const wallpaper_status_frame_t status =
+        wallpaper_transfer_service_poll(&fixture.service, 401U);
+    assert_error(
+        status, TEST_TRANSFER_ID, WALLPAPER_ERROR_TIMEOUT, 1U);
+    assert(fixture.storage.abort_calls == 1U);
+}
+
+static void test_window_credit_publication_query_and_duplicates(void)
+{
+    fixture_t fixture;
+    initialize_fixture_with_window(&fixture, 2U);
+    wallpaper_begin_frame_t begin = valid_begin();
+    const wallpaper_status_frame_t accepted =
+        wallpaper_transfer_service_begin(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID, &begin, 10U);
+    assert(accepted.opcode == WALLPAPER_OP_ACCEPTED);
+    assert(accepted.logical_window == 2U);
+
+    static const uint8_t bytes[] = {0U, 1U, 2U, 3U, 4U};
+    wallpaper_data_frame_t frames[sizeof(bytes)];
+    for (size_t index = 0U; index < sizeof(bytes); ++index) {
+        frames[index] = data_frame(
+            TEST_TRANSFER_ID, (uint32_t)index, &bytes[index], 1U);
+    }
+
+    wallpaper_transfer_result_t result =
+        wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &frames[0], 11U);
+    assert_error(
+        require_data_status(result), TEST_TRANSFER_ID,
+        WALLPAPER_ERROR_BUSY, 0U);
+    assert(fixture.storage.append_calls == 0U);
+
+    assert(wallpaper_transfer_service_status_published(
+        &fixture.service, accepted.transfer_id, accepted.next_offset));
+    assert(!wallpaper_transfer_service_status_published(
+        &fixture.service, accepted.transfer_id, accepted.next_offset));
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[0], 12U);
+    assert_data_accepted_without_status(result);
+    assert(fixture.storage.append_calls == 1U);
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[0], 13U);
+    assert_data_accepted_without_status(result);
+    assert(fixture.storage.append_calls == 1U);
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[1], 14U);
+    wallpaper_status_frame_t boundary = require_data_status(result);
+    assert(boundary.opcode == WALLPAPER_OP_PROGRESS);
+    assert(boundary.next_offset == 2U);
+    assert(boundary.logical_window == 2U);
+    assert(fixture.storage.append_calls == 2U);
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[2], 15U);
+    assert_error(
+        require_data_status(result), TEST_TRANSFER_ID,
+        WALLPAPER_ERROR_BUSY, 2U);
+    assert(fixture.storage.append_calls == 2U);
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[1], 16U);
+    const wallpaper_status_frame_t repeated_pending =
+        require_data_status(result);
+    assert(repeated_pending.opcode == WALLPAPER_OP_PROGRESS);
+    assert(repeated_pending.next_offset == 2U);
+    assert(fixture.storage.append_calls == 2U);
+
+    assert(wallpaper_transfer_service_status_published(
+        &fixture.service, repeated_pending.transfer_id,
+        repeated_pending.next_offset));
+    assert(!wallpaper_transfer_service_status_published(
+        &fixture.service, boundary.transfer_id, boundary.next_offset));
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[1], 17U);
+    const wallpaper_status_frame_t repeated_published =
+        require_data_status(result);
+    assert(repeated_published.opcode == WALLPAPER_OP_PROGRESS);
+    assert(repeated_published.next_offset == 2U);
+    assert(!wallpaper_transfer_service_status_published(
+        &fixture.service, repeated_published.transfer_id,
+        repeated_published.next_offset));
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[2], 18U);
+    assert_data_accepted_without_status(result);
+    assert(fixture.storage.append_calls == 3U);
+
+    const wallpaper_status_frame_t partial =
+        wallpaper_transfer_service_query(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID, 19U);
+    assert(partial.opcode == WALLPAPER_OP_PROGRESS);
+    assert(partial.next_offset == 3U);
+    assert(partial.logical_window == 2U);
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[2], 20U);
+    const wallpaper_status_frame_t repeated_query =
+        require_data_status(result);
+    assert(repeated_query.opcode == WALLPAPER_OP_PROGRESS);
+    assert(repeated_query.next_offset == 3U);
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[3], 21U);
+    assert_error(
+        require_data_status(result), TEST_TRANSFER_ID,
+        WALLPAPER_ERROR_BUSY, 3U);
+    assert(fixture.storage.append_calls == 3U);
+
+    assert(wallpaper_transfer_service_status_published(
+        &fixture.service, partial.transfer_id, partial.next_offset));
+    assert(!wallpaper_transfer_service_status_published(
+        &fixture.service, partial.transfer_id, partial.next_offset));
+
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[3], 22U);
+    assert_data_accepted_without_status(result);
+    assert(fixture.storage.append_calls == 4U);
+    result = wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &frames[4], 23U);
+    boundary = require_data_status(result);
+    assert(boundary.opcode == WALLPAPER_OP_PROGRESS);
+    assert(boundary.next_offset == 5U);
+    assert(fixture.storage.append_calls == 5U);
+}
+
 static void test_offsets_crc_and_exact_duplicate(void)
 {
     fixture_t fixture;
@@ -527,15 +776,17 @@ static void test_offsets_crc_and_exact_duplicate(void)
 
     wallpaper_data_frame_t first = data_frame(
         TEST_TRANSFER_ID, 0U, k_collision_a, sizeof(k_collision_a));
-    wallpaper_status_frame_t status = wallpaper_transfer_service_data(
-        &fixture.service, owner_a(), &first, 12U);
-    assert(status.next_offset == sizeof(k_collision_a));
+    wallpaper_transfer_result_t result =
+        wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &first, 12U);
+    assert_data_accepted_without_status(result);
+    assert(fixture.service.next_offset == sizeof(k_collision_a));
     assert(fixture.storage.append_calls == 1U);
 
-    status = wallpaper_transfer_service_data(
+    result = wallpaper_transfer_service_data(
         &fixture.service, owner_a(), &first, 13U);
-    assert(status.opcode == WALLPAPER_OP_PROGRESS);
-    assert(status.next_offset == sizeof(k_collision_a));
+    assert_data_accepted_without_status(result);
+    assert(fixture.service.next_offset == sizeof(k_collision_a));
     assert(fixture.storage.append_calls == 1U);
     assert(fixture.storage.read_calls != 0U);
 
@@ -543,8 +794,8 @@ static void test_offsets_crc_and_exact_duplicate(void)
         TEST_TRANSFER_ID, 0U, k_collision_b, sizeof(k_collision_b));
     assert(changed_same_crc.crc32 == first.crc32);
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &changed_same_crc, 14U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &changed_same_crc, 14U)),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_INVALID_OFFSET,
         sizeof(k_collision_a));
 
@@ -553,8 +804,8 @@ static void test_offsets_crc_and_exact_duplicate(void)
         k_collision_a, sizeof(k_collision_a));
     wrong_crc.crc32 ^= UINT32_C(0x01000000);
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &wrong_crc, 14U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &wrong_crc, 14U)),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_CHUNK_CRC_MISMATCH,
         sizeof(k_collision_a));
     assert(fixture.storage.append_calls == 1U);
@@ -562,9 +813,10 @@ static void test_offsets_crc_and_exact_duplicate(void)
     const wallpaper_data_frame_t second = data_frame(
         TEST_TRANSFER_ID, sizeof(k_collision_a),
         k_collision_b, sizeof(k_collision_b));
-    status = wallpaper_transfer_service_data(
+    result = wallpaper_transfer_service_data(
         &fixture.service, owner_a(), &second, 15U);
-    assert(status.next_offset ==
+    assert_data_accepted_without_status(result);
+    assert(fixture.service.next_offset ==
            sizeof(k_collision_a) + sizeof(k_collision_b));
 
     const wallpaper_data_frame_t old_not_last = data_frame(
@@ -587,12 +839,16 @@ static void test_offsets_crc_and_exact_duplicate(void)
         WALLPAPER_ERROR_INVALID_OFFSET,
         WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
     };
+    const uint32_t next_offsets[] = {
+        16U, 16U, 16U, 16U, 0U,
+    };
     for (size_t index = 0U; index < sizeof(shapes) / sizeof(shapes[0]);
          ++index) {
         assert_error(
-            wallpaper_transfer_service_data(
-                &fixture.service, owner_a(), &shapes[index], 16U),
-            shapes[index].transfer_id, errors[index], 16U);
+            require_data_status(wallpaper_transfer_service_data(
+                &fixture.service, owner_a(), &shapes[index], 16U)),
+            shapes[index].transfer_id, errors[index],
+            next_offsets[index]);
     }
 
     wallpaper_data_frame_t zero_length = {
@@ -602,16 +858,16 @@ static void test_offsets_crc_and_exact_duplicate(void)
         .data = {.bytes = k_collision_a, .length = 0U},
     };
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &zero_length, 16U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &zero_length, 16U)),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_INVALID_LENGTH, 16U);
     static const uint8_t overlong[
         WALLPAPER_TRANSFER_MAX_DATA_BYTES + 1U] = {0};
     wallpaper_data_frame_t protocol_overlong = data_frame(
         TEST_TRANSFER_ID, 16U, overlong, sizeof(overlong));
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &protocol_overlong, 16U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &protocol_overlong, 16U)),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_INVALID_LENGTH, 16U);
     wallpaper_data_frame_t huge_length = {
         .transfer_id = TEST_TRANSFER_ID,
@@ -620,15 +876,15 @@ static void test_offsets_crc_and_exact_duplicate(void)
         .data = {.bytes = k_collision_a, .length = SIZE_MAX},
     };
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &huge_length, 16U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &huge_length, 16U)),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_INVALID_LENGTH, 16U);
     wallpaper_data_frame_t overflow = data_frame(
         TEST_TRANSFER_ID, UINT32_MAX - 3U, k_collision_a,
         sizeof(k_collision_a));
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &overflow, 16U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &overflow, 16U)),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_INVALID_OFFSET, 16U);
 }
 
@@ -651,8 +907,8 @@ static void test_disconnect_resume_boundary_timeout_and_lifecycle(void)
     const wallpaper_data_frame_t before_resume =
         data_frame(TEST_TRANSFER_ID, 0U, &byte, 1U);
     assert_error(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &before_resume, 101U),
+        require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &before_resume, 101U)),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_BUSY, 0U);
     assert(fixture.storage.append_calls == 0U);
     wallpaper_status_frame_t status = wallpaper_transfer_service_query(
@@ -661,6 +917,7 @@ static void test_disconnect_resume_boundary_timeout_and_lifecycle(void)
     assert(status.opcode == WALLPAPER_OP_PROGRESS);
     assert(status.next_offset == 0U);
     assert(fixture.storage.abort_calls == 0U);
+    publish_grant(&fixture, status);
 
     wallpaper_transfer_service_disconnect(
         &fixture.service, owner_a(), 1000U);
@@ -706,6 +963,33 @@ static void test_disconnect_resume_boundary_timeout_and_lifecycle(void)
     assert(status.repository_capacity == 6U);
 }
 
+static void test_invalid_factory_reset_snapshot_still_invalidates_staging(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_begin_frame_t begin = valid_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+
+    wallpaper_status_frame_t status =
+        wallpaper_transfer_service_factory_reset(&fixture.service, 2U, 1U);
+    assert_error(
+        status, TEST_TRANSFER_ID, WALLPAPER_ERROR_INTERNAL, 0U);
+    assert(status.repository_count == 1U);
+    assert(status.repository_capacity == 4U);
+    assert(fixture.storage.abort_calls == 1U);
+    assert(!fixture.storage.live);
+    assert(!fixture.service.staging_live);
+    assert_error(
+        wallpaper_transfer_service_query(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID, 20U),
+        TEST_TRANSFER_ID, WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U);
+
+    status = wallpaper_transfer_service_factory_reset(
+        &fixture.service, 0U, 0U);
+    assert_error(status, 0U, WALLPAPER_ERROR_INTERNAL, 0U);
+    assert(fixture.storage.abort_calls == 1U);
+}
+
 static void test_caller_data_pointer_is_not_retained(void)
 {
     fixture_t fixture;
@@ -716,16 +1000,17 @@ static void test_caller_data_pointer_is_not_retained(void)
     memcpy(mutable_chunk, k_collision_a, sizeof(mutable_chunk));
     wallpaper_data_frame_t frame = data_frame(
         TEST_TRANSFER_ID, 0U, mutable_chunk, sizeof(mutable_chunk));
-    wallpaper_status_frame_t status = wallpaper_transfer_service_data(
-        &fixture.service, owner_a(), &frame, 11U);
-    assert(status.opcode == WALLPAPER_OP_PROGRESS);
+    wallpaper_transfer_result_t result =
+        wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &frame, 11U);
+    assert_data_accepted_without_status(result);
     memcpy(mutable_chunk, k_collision_b, sizeof(mutable_chunk));
     const wallpaper_data_frame_t exact_from_fresh_memory = data_frame(
         TEST_TRANSFER_ID, 0U, k_collision_a, sizeof(k_collision_a));
-    status = wallpaper_transfer_service_data(
+    result = wallpaper_transfer_service_data(
         &fixture.service, owner_a(), &exact_from_fresh_memory, 12U);
-    assert(status.opcode == WALLPAPER_OP_PROGRESS);
-    assert(status.next_offset == sizeof(k_collision_a));
+    assert_data_accepted_without_status(result);
+    assert(fixture.service.next_offset == sizeof(k_collision_a));
     assert(fixture.storage.append_calls == 1U);
 }
 
@@ -825,6 +1110,33 @@ static void test_valid_commit_sequence_metadata_lifetime_and_publication(void)
     assert(sync < read && read < commit);
 }
 
+static void test_successful_commit_with_zero_item_id_is_not_published(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    fixture.storage.item_id = 0U;
+    wallpaper_begin_frame_t begin = valid_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    send_complete_zero_image(&fixture, TEST_TRANSFER_ID);
+
+    const wallpaper_status_frame_t status =
+        commit_transfer(&fixture, TEST_TRANSFER_ID);
+    assert_error(
+        status, TEST_TRANSFER_ID, WALLPAPER_ERROR_INTERNAL,
+        WALLPAPER_CANONICAL_TOTAL_LENGTH);
+    assert(status.repository_count == 1U);
+    assert(status.repository_capacity == 4U);
+    assert(fixture.storage.commit_calls == 1U);
+    assert(fixture.storage.abort_calls == 0U);
+    assert(fixture.storage.last_error_calls == 0U);
+    assert(!fixture.storage.live);
+    assert(!fixture.service.staging_live);
+    assert_error(
+        wallpaper_transfer_service_query(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID, 31U),
+        TEST_TRANSFER_ID, WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U);
+}
+
 static wallpaper_status_frame_t run_failure(
     fake_fail_phase_t phase,
     wallpaper_transfer_storage_error_t failure)
@@ -843,12 +1155,13 @@ static wallpaper_status_frame_t run_failure(
     }
 
     assert(status.opcode == WALLPAPER_OP_ACCEPTED);
+    publish_grant(&fixture, status);
     if (phase == FAKE_FAIL_APPEND) {
         const uint8_t byte = 0U;
         const wallpaper_data_frame_t frame =
             data_frame(TEST_TRANSFER_ID, 0U, &byte, 1U);
-        status = wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &frame, 1U);
+        status = require_data_status(wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &frame, 1U));
     } else {
         fixture.storage.fail_phase = FAKE_FAIL_NONE;
         send_complete_zero_image(&fixture, TEST_TRANSFER_ID);
@@ -898,6 +1211,38 @@ static void test_storage_failure_mapping_at_every_phase(void)
         unknown, TEST_TRANSFER_ID, WALLPAPER_ERROR_INTERNAL, 0U);
 }
 
+static void test_sized_read_short_and_overrun_results_fail_safely(void)
+{
+    const fake_fail_phase_t phases[] = {
+        FAKE_FAIL_READ_SHORT,
+        FAKE_FAIL_READ_OVERRUN,
+    };
+    const wallpaper_error_code_t errors[] = {
+        WALLPAPER_ERROR_FLASH_IO,
+        WALLPAPER_ERROR_INTERNAL,
+    };
+    for (size_t index = 0U;
+         index < sizeof(phases) / sizeof(phases[0]); ++index) {
+        fixture_t fixture;
+        initialize_fixture(&fixture);
+        wallpaper_begin_frame_t begin = valid_begin();
+        begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+        send_complete_zero_image(&fixture, TEST_TRANSFER_ID);
+        fixture.storage.fail_phase = phases[index];
+        fixture.storage.failure = WALLPAPER_TRANSFER_STORAGE_FULL;
+
+        const wallpaper_status_frame_t status =
+            commit_transfer(&fixture, TEST_TRANSFER_ID);
+        assert_error(
+            status, TEST_TRANSFER_ID, errors[index],
+            WALLPAPER_CANONICAL_TOTAL_LENGTH);
+        assert(fixture.storage.read_calls == 1U);
+        assert(fixture.storage.last_error_calls == 0U);
+        assert(fixture.storage.abort_calls == 1U);
+        assert(!fixture.service.staging_live);
+    }
+}
+
 static void test_committed_item_survives_later_transfer_errors(void)
 {
     fixture_t fixture;
@@ -919,8 +1264,8 @@ static void test_committed_item_survives_later_transfer_errors(void)
     wallpaper_data_frame_t invalid =
         data_frame(SECOND_TRANSFER_ID, 0U, &byte, 1U);
     invalid.crc32 ^= 1U;
-    status = wallpaper_transfer_service_data(
-        &fixture.service, owner_a(), &invalid, 100U);
+    status = require_data_status(wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &invalid, 100U));
     assert_error(
         status, SECOND_TRANSFER_ID,
         WALLPAPER_ERROR_CHUNK_CRC_MISMATCH, 0U);
@@ -938,13 +1283,18 @@ int main(void)
     test_initialization_and_adversarial_values();
     test_begin_format_matrix();
     test_authentication_busy_query_abort_and_owner();
+    test_unauthorized_calls_do_not_observe_or_expire_transfer();
+    test_window_credit_publication_query_and_duplicates();
     test_offsets_crc_and_exact_duplicate();
     test_disconnect_resume_boundary_timeout_and_lifecycle();
+    test_invalid_factory_reset_snapshot_still_invalidates_staging();
     test_caller_data_pointer_is_not_retained();
     test_repeated_disconnect_does_not_extend_deadline();
     test_commit_before_complete_and_sha_mismatch();
     test_valid_commit_sequence_metadata_lifetime_and_publication();
+    test_successful_commit_with_zero_item_id_is_not_published();
     test_storage_failure_mapping_at_every_phase();
+    test_sized_read_short_and_overrun_results_fail_safely();
     test_committed_item_survives_later_transfer_errors();
     puts("WALLPAPER_TRANSFER_SERVICE_TESTS_OK");
     return 0;

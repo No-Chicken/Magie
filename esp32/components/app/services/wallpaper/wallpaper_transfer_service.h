@@ -34,7 +34,18 @@ typedef struct {
     bool (*append)(void *ctx, uint32_t offset,
                    const uint8_t *bytes, uint16_t length);
     bool (*sync)(void *ctx);
-    bool (*read)(void *ctx, uint32_t offset, uint8_t *bytes, size_t length);
+    /*
+     * Returns the actual byte count. Exactly length is success. Zero is a
+     * classified failure and requires one last_error query; a positive short
+     * read is FLASH_IO; a result greater than length is INTERNAL.
+     */
+    size_t (*read)(
+        void *ctx, uint32_t offset, uint8_t *bytes, size_t length);
+    /*
+     * A true result is durable and must publish a nonzero item_id. The service
+     * still treats a provider violation as terminal INTERNAL without aborting
+     * the already committed item.
+     */
     bool (*commit)(void *ctx, const wallpaper_commit_metadata_t *metadata,
                    uint32_t *item_id);
     void (*abort)(void *ctx);
@@ -60,11 +71,17 @@ typedef struct {
 } wallpaper_transfer_config_t;
 
 typedef struct {
+    wallpaper_status_frame_t status;
+    bool status_ready;
+} wallpaper_transfer_result_t;
+
+typedef struct {
     wallpaper_transfer_storage_port_t storage;
     wallpaper_commit_metadata_t metadata;
     uint8_t owner_identity[WALLPAPER_TRANSFER_OWNER_ID_MAX_BYTES];
     uint8_t owner_identity_length;
     uint16_t logical_window;
+    uint16_t window_credits;
     uint16_t repository_count;
     uint16_t repository_capacity;
     uint32_t transfer_id;
@@ -76,6 +93,8 @@ typedef struct {
     bool wallpaper_open;
     bool staging_live;
     bool has_last_frame;
+    bool last_frame_acknowledged;
+    bool grant_pending;
     bool disconnected;
 } wallpaper_transfer_service_t;
 
@@ -94,10 +113,19 @@ wallpaper_status_frame_t wallpaper_transfer_service_begin(
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
     const wallpaper_begin_frame_t *frame, uint64_t now_seconds);
 
-wallpaper_status_frame_t wallpaper_transfer_service_data(
+wallpaper_transfer_result_t wallpaper_transfer_service_data(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer,
     const wallpaper_data_frame_t *frame, uint64_t now_seconds);
+
+/*
+ * Called only after the Status identified by transfer_id/next_offset has been
+ * successfully enqueued/published. Returns true only when it consumes the
+ * single pending grant; stale or repeated events do not add credit.
+ */
+bool wallpaper_transfer_service_status_published(
+    wallpaper_transfer_service_t *service,
+    uint32_t transfer_id, uint32_t next_offset);
 
 wallpaper_status_frame_t wallpaper_transfer_service_query(
     wallpaper_transfer_service_t *service,
