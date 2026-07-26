@@ -265,7 +265,14 @@ static void test_weather_hold_updates_are_in_place(void)
 
     message.payload.weather.exit_requested = 1U;
     weather_controller_state(&message);
+    weather_controller_state(&message);
     assert(s_direct_exit_count == 1U);
+
+    message.payload.weather.exit_requested = 0U;
+    weather_controller_state(&message);
+    message.payload.weather.exit_requested = 1U;
+    weather_controller_state(&message);
+    assert(s_direct_exit_count == 2U);
 
     reset_command_counts();
     weather_controller_leave();
@@ -276,11 +283,52 @@ static void test_weather_hold_updates_are_in_place(void)
     fake_lvgl_reset();
 }
 
+static void test_weather_partial_overlay_failure_retries_cleanly(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    weather_controller_build(screen);
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    assert(face != NULL);
+
+    app_ui_msg_t message = APP_UI_MSG_INITIALIZER(
+        APP_ID_WEATHER, APP_UI_STATE_WEATHER);
+    message.payload.weather.status = APP_UI_WEATHER_STATUS_ERROR;
+    (void)snprintf(message.payload.weather.name,
+                   sizeof(message.payload.weather.name), "%s",
+                   "Weather unavailable");
+    (void)snprintf(message.payload.weather.description,
+                   sizeof(message.payload.weather.description), "%s",
+                   "Try again later");
+
+    fake_lvgl_fail_create_after(5U);
+    weather_controller_state(&message);
+    assert(fake_lvgl_child_at(face, 0U) == NULL);
+    assert(fake_lvgl_event_count(face, LV_EVENT_PRESSED) == 0U);
+    assert(fake_lvgl_event_count(face, LV_EVENT_RELEASED) == 0U);
+    assert(fake_lvgl_event_count(face, LV_EVENT_PRESS_LOST) == 0U);
+    assert(fake_lvgl_event_count(face, LV_EVENT_INDEV_RESET) == 0U);
+    assert(fake_lvgl_event_count(face, LV_EVENT_CANCEL) == 0U);
+
+    weather_controller_state(&message);
+    assert(fake_lvgl_child_at(face, 0U) != NULL);
+    assert(fake_lvgl_event_count(face, LV_EVENT_PRESSED) == 1U);
+    assert(fake_lvgl_event_count(face, LV_EVENT_RELEASED) == 1U);
+    assert(fake_lvgl_event_count(face, LV_EVENT_PRESS_LOST) == 1U);
+    assert(fake_lvgl_event_count(face, LV_EVENT_INDEV_RESET) == 1U);
+    assert(fake_lvgl_event_count(face, LV_EVENT_CANCEL) == 1U);
+
+    weather_controller_destroy();
+    fake_lvgl_reset();
+}
+
 int main(void)
 {
     test_wallpaper_bindings_do_not_accumulate();
     test_pomodoro_bindings_do_not_accumulate();
     test_codex_bindings_and_gesture_do_not_accumulate();
+    test_weather_partial_overlay_failure_retries_cleanly();
     test_weather_hold_updates_are_in_place();
     puts("EEBADGE_APP_INTERACTION_BINDINGS_OK apps=4 rerenders=6");
     return 0;

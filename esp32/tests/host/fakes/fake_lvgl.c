@@ -19,6 +19,8 @@ static lv_obj_t *s_active_screen;
 static lv_obj_t *s_auto_delete_screen;
 static uint32_t s_timer_handler_calls;
 static lv_indev_t s_indev;
+static uint32_t s_successful_creates_before_failure;
+static bool s_create_failure_armed;
 
 static void delete_object(lv_obj_t *object);
 
@@ -41,11 +43,20 @@ void fake_lvgl_reset(void)
     s_active_screen = NULL;
     s_auto_delete_screen = NULL;
     s_timer_handler_calls = 0U;
+    s_successful_creates_before_failure = 0U;
+    s_create_failure_armed = false;
     memset(&s_indev, 0, sizeof(s_indev));
 }
 
 lv_obj_t *lv_obj_create(lv_obj_t *parent)
 {
+    if (s_create_failure_armed) {
+        if (s_successful_creates_before_failure == 0U) {
+            s_create_failure_armed = false;
+            return NULL;
+        }
+        --s_successful_creates_before_failure;
+    }
     (void)parent;
     for (size_t index = 0U; index < FAKE_LVGL_MAX_OBJECTS; ++index) {
         if (s_objects[index] == NULL) {
@@ -58,6 +69,12 @@ lv_obj_t *lv_obj_create(lv_obj_t *parent)
         }
     }
     return NULL;
+}
+
+void fake_lvgl_fail_create_after(uint32_t successful_creates)
+{
+    s_successful_creates_before_failure = successful_creates;
+    s_create_failure_armed = true;
 }
 
 lv_obj_t *lv_button_create(lv_obj_t *parent)

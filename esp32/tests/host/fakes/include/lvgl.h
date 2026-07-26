@@ -209,6 +209,7 @@ void lv_timer_set_repeat_count(lv_timer_t *timer, int32_t repeat_count);
 void lv_timer_del(lv_timer_t *timer);
 
 void fake_lvgl_reset(void);
+void fake_lvgl_fail_create_after(uint32_t successful_creates);
 void fake_lvgl_fire_timers(void);
 uint32_t fake_lvgl_live_object_count(void);
 uint32_t fake_lvgl_live_timer_count(void);

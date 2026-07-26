@@ -10,6 +10,7 @@
 static lv_obj_t *s_face;
 static app_ui_weather_state_t s_state;
 static bool s_rendered;
+static bool s_exit_navigation_requested;
 
 static void post(app_ui_command_type_t type)
 {
@@ -42,17 +43,23 @@ static const weather_view_callbacks_t s_callbacks = {
     .hold_cancel = hold_cancel,
 };
 
-static void render(void)
+static bool render(void)
 {
     if (s_face == NULL) {
-        return;
+        return false;
     }
     weather_view_stop();
     lv_obj_clean(s_face);
-    (void)weather_view_render(s_face, &s_state, &s_callbacks);
+    if (!weather_view_render(s_face, &s_state, &s_callbacks)) {
+        weather_view_stop();
+        lv_obj_clean(s_face);
+        s_rendered = false;
+        return false;
+    }
     weather_view_set_hold_progress(
         s_state.hold_active != 0U, s_state.hold_percent);
     s_rendered = true;
+    return true;
 }
 
 static bool same_content(const app_ui_weather_state_t *left,
@@ -82,6 +89,7 @@ void weather_controller_build(lv_obj_t *screen)
     lv_obj_set_style_border_width(s_face, 0, 0);
     lv_obj_set_style_pad_all(s_face, 0, 0);
     s_rendered = false;
+    s_exit_navigation_requested = false;
 }
 
 void weather_controller_destroy(void)
@@ -90,10 +98,12 @@ void weather_controller_destroy(void)
     weather_view_stop();
     s_face = NULL;
     s_rendered = false;
+    s_exit_navigation_requested = false;
 }
 
 void weather_controller_enter(void)
 {
+    s_exit_navigation_requested = false;
     post(APP_UI_CMD_OPEN_APP);
     post(APP_UI_CMD_REQUEST_STATE);
 }
@@ -104,6 +114,7 @@ void weather_controller_leave(void)
     weather_view_stop();
     post(APP_UI_CMD_CLOSE_APP);
     s_rendered = false;
+    s_exit_navigation_requested = false;
 }
 
 void weather_controller_state(const app_ui_msg_t *message)
@@ -113,14 +124,18 @@ void weather_controller_state(const app_ui_msg_t *message)
     }
     const app_ui_weather_state_t next = message->payload.weather;
     if (next.exit_requested != 0U) {
-        (void)pm_goto_direct("launcher");
+        if (!s_exit_navigation_requested) {
+            s_exit_navigation_requested = true;
+            (void)pm_goto_direct("launcher");
+        }
         return;
     }
+    s_exit_navigation_requested = false;
     const bool content_changed =
         !s_rendered || !same_content(&next, &s_state);
     s_state = next;
     if (content_changed) {
-        render();
+        (void)render();
     } else {
         weather_view_set_hold_progress(
             s_state.hold_active != 0U, s_state.hold_percent);

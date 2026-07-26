@@ -215,6 +215,8 @@ static bool create_hold_overlay(lv_obj_t *parent)
 
     s_hold_label = lv_label_create(parent);
     if (s_hold_label == NULL) {
+        lv_obj_delete(s_hold_arc);
+        s_hold_arc = NULL;
         return false;
     }
     lv_obj_set_size(s_hold_label, 260, 28);
@@ -306,8 +308,11 @@ bool weather_view_render(lv_obj_t *parent,
     lv_obj_set_style_text_color(metric, lv_color_hex(0xD8E4EE), 0);
     lv_obj_align(metric, LV_ALIGN_TOP_MID, 0, 362);
 
+    if (!create_hold_overlay(parent)) {
+        return false;
+    }
     register_hold_events(parent, callbacks);
-    return create_hold_overlay(parent);
+    return true;
 }
 
 void weather_view_set_hold_progress(bool active, uint8_t percent)
