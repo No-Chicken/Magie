@@ -383,6 +383,7 @@ git commit -m "fix: update pomodoro view in place"
 **Files:**
 - Modify: `esp32/tests/host/domain_models_test.c`
 - Modify: `esp32/tests/host/app_interaction_bindings_test.c`
+- Modify: `esp32/tests/architecture/simulator-interaction-parity.test.ps1`
 - Modify: `docs/architecture/firmware-architecture.md`
 
 - [ ] **Step 1: Add the full behavior matrix**
@@ -410,6 +411,12 @@ If a Domain change is required, stop and document the mismatch against the
 approved design before changing production behavior. Visual restoration alone
 must not rewrite phase logic.
 
+Update the Simulator-interaction parity gate so it accepts the restored
+Pomodoro View's named color-token chain only when it proves both
+`COLOR_CARD = 0x17243A` and `lv_color_hex(COLOR_CARD)`. Do not weaken or remove
+the accepted card-color requirement, and keep literal use valid for other
+Apps.
+
 - [ ] **Step 3: Document stable ownership**
 
 Record that Domain owns phase time and hold state, Controller owns typed
@@ -430,6 +437,7 @@ Expected: `EEBADGE_TESTS_OK suite=all ... failures=0`.
 ```powershell
 git add -- esp32/tests/host/domain_models_test.c `
   esp32/tests/host/app_interaction_bindings_test.c `
+  esp32/tests/architecture/simulator-interaction-parity.test.ps1 `
   docs/architecture/firmware-architecture.md
 git commit -m "docs: lock restored pomodoro ownership"
 ```
