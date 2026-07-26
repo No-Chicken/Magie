@@ -262,8 +262,7 @@ static void test_weather_task_uses_one_snapshot_per_open_session(void)
     assert(task_weather_take_state(&task, 1U, &message));
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.condition == WEATHER_ICON_SUN);
-    assert(message.payload.weather.scene_index ==
-           message.payload.weather.condition);
+    assert(message.payload.weather.scene_index == 0U);
     assert(message.payload.weather.scene_count == 8U);
     assert(message.payload.weather.icon ==
            message.payload.weather.condition);
@@ -316,8 +315,7 @@ static void test_weather_task_uses_one_snapshot_per_open_session(void)
     assert(task_weather_take_state(&task, 10008U, &message));
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.condition == WEATHER_ICON_CLOUD);
-    assert(message.payload.weather.scene_index ==
-           message.payload.weather.condition);
+    assert(message.payload.weather.scene_index == 1U);
     assert(message.payload.weather.scene_count == 8U);
     assert(message.payload.weather.icon ==
            message.payload.weather.condition);
