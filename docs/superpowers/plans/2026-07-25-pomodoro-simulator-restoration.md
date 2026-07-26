@@ -300,6 +300,8 @@ git commit -m "feat: restore pomodoro digit settings"
 **Files:**
 - Modify: `esp32/components/ui/apps/pomodoro/pomodoro_controller.c`
 - Modify: `esp32/components/ui/apps/pomodoro/pomodoro_controller.h`
+- Modify: `esp32/components/ui/apps/pomodoro/pomodoro_view.c`
+- Modify: `esp32/components/ui/apps/pomodoro/pomodoro_view.h`
 - Modify: `esp32/tests/host/app_interaction_bindings_test.c`
 - Modify: `esp32/tests/architecture/codex-pomodoro-ui.test.ps1`
 
@@ -330,6 +332,11 @@ Remove `render_with_callbacks()`, `render_async()`, `lv_obj_clean()`, and all
 render-queued state. Build the View once, pass every typed snapshot to
 `pomodoro_view_update()`, and update hold progress in place.
 
+After the Controller owns one `pomodoro_view_t`, remove the temporary Task-2
+legacy View wrapper, two/three-argument hold-progress dispatch macro, and all
+legacy render/stop declarations. The final firmware must expose only the
+fixed-owner View API.
+
 Opening settings posts `APP_UI_CMD_HOLD_CANCEL`, posts
 `APP_UI_CMD_POMODORO_PAUSE` only when running, then opens the local overlay.
 Cancel does not resume automatically. Confirm posts the existing typed
@@ -349,6 +356,8 @@ Expected: stable lifetime and typed-event assertions pass.
 ```powershell
 git add -- esp32/components/ui/apps/pomodoro/pomodoro_controller.c `
   esp32/components/ui/apps/pomodoro/pomodoro_controller.h `
+  esp32/components/ui/apps/pomodoro/pomodoro_view.c `
+  esp32/components/ui/apps/pomodoro/pomodoro_view.h `
   esp32/tests/host/app_interaction_bindings_test.c `
   esp32/tests/architecture/codex-pomodoro-ui.test.ps1
 git commit -m "fix: update pomodoro view in place"
