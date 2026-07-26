@@ -20,6 +20,8 @@ idf_component_register(
         "providers/demo/codex_usage/codex_usage_service_fake.c"
         "providers/storage/wallpaper/wallpaper_manifest.c"
         "providers/storage/wallpaper/wallpaper_repository.c"
+        "services/wallpaper/wallpaper_protocol.c"
+        "services/wallpaper/wallpaper_transfer_service.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS
         "."
@@ -30,5 +32,6 @@ idf_component_register(
         "providers/random/weather"
         "providers/demo/codex_usage"
         "providers/storage/wallpaper"
+        "services/wallpaper"
     REQUIRES app_events eebadge_storage
     PRIV_REQUIRES esp_timer esp_hw_support)

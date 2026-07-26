@@ -1,0 +1,135 @@
+#ifndef EEBADGE_WALLPAPER_TRANSFER_SERVICE_H
+#define EEBADGE_WALLPAPER_TRANSFER_SERVICE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "wallpaper_protocol.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WALLPAPER_TRANSFER_OWNER_ID_MAX_BYTES 32U
+#define WALLPAPER_TRANSFER_VERIFY_BUFFER_BYTES 256U
+#define WALLPAPER_TRANSFER_MAX_DATA_BYTES \
+    (UINT16_MAX - WALLPAPER_DATA_FIXED_PAYLOAD_BYTES)
+
+typedef enum {
+    WALLPAPER_TRANSFER_STORAGE_IO = 1,
+    WALLPAPER_TRANSFER_STORAGE_FULL = 2
+} wallpaper_transfer_storage_error_t;
+
+typedef struct {
+    uint32_t transfer_id;
+    uint32_t total_length;
+    uint8_t sha256[WALLPAPER_SHA256_BYTES];
+    uint8_t name[WALLPAPER_NAME_MAX_BYTES];
+    uint8_t name_length;
+} wallpaper_commit_metadata_t;
+
+typedef struct {
+    bool (*begin)(void *ctx, uint32_t transfer_id, uint32_t total_length);
+    bool (*append)(void *ctx, uint32_t offset,
+                   const uint8_t *bytes, uint16_t length);
+    bool (*sync)(void *ctx);
+    bool (*read)(void *ctx, uint32_t offset, uint8_t *bytes, size_t length);
+    bool (*commit)(void *ctx, const wallpaper_commit_metadata_t *metadata,
+                   uint32_t *item_id);
+    void (*abort)(void *ctx);
+    /*
+     * Required failure discriminator. The service calls it exactly once and
+     * only immediately after one of the bool callbacks returns false.
+     * Unknown values map to WALLPAPER_ERROR_INTERNAL.
+     */
+    wallpaper_transfer_storage_error_t (*last_error)(void *ctx);
+    void *ctx;
+} wallpaper_transfer_storage_port_t;
+
+typedef struct {
+    bool authenticated;
+    uint8_t identity[WALLPAPER_TRANSFER_OWNER_ID_MAX_BYTES];
+    uint8_t identity_length;
+} wallpaper_transfer_peer_t;
+
+typedef struct {
+    uint16_t logical_window;
+    uint16_t repository_count;
+    uint16_t repository_capacity;
+} wallpaper_transfer_config_t;
+
+typedef struct {
+    wallpaper_transfer_storage_port_t storage;
+    wallpaper_commit_metadata_t metadata;
+    uint8_t owner_identity[WALLPAPER_TRANSFER_OWNER_ID_MAX_BYTES];
+    uint8_t owner_identity_length;
+    uint16_t logical_window;
+    uint16_t repository_count;
+    uint16_t repository_capacity;
+    uint32_t transfer_id;
+    uint32_t next_offset;
+    uint32_t last_offset;
+    uint32_t last_crc32;
+    uint16_t last_length;
+    uint64_t disconnected_at_seconds;
+    bool wallpaper_open;
+    bool staging_live;
+    bool has_last_frame;
+    bool disconnected;
+} wallpaper_transfer_service_t;
+
+bool wallpaper_transfer_service_init(
+    wallpaper_transfer_service_t *service,
+    const wallpaper_transfer_storage_port_t *storage,
+    const wallpaper_transfer_config_t *config);
+
+void wallpaper_transfer_service_open(wallpaper_transfer_service_t *service);
+
+wallpaper_status_frame_t wallpaper_transfer_service_close(
+    wallpaper_transfer_service_t *service);
+
+wallpaper_status_frame_t wallpaper_transfer_service_begin(
+    wallpaper_transfer_service_t *service,
+    wallpaper_transfer_peer_t peer, uint32_t transfer_id,
+    const wallpaper_begin_frame_t *frame, uint64_t now_seconds);
+
+wallpaper_status_frame_t wallpaper_transfer_service_data(
+    wallpaper_transfer_service_t *service,
+    wallpaper_transfer_peer_t peer,
+    const wallpaper_data_frame_t *frame, uint64_t now_seconds);
+
+wallpaper_status_frame_t wallpaper_transfer_service_query(
+    wallpaper_transfer_service_t *service,
+    wallpaper_transfer_peer_t peer, uint32_t transfer_id,
+    uint64_t now_seconds);
+
+wallpaper_status_frame_t wallpaper_transfer_service_commit(
+    wallpaper_transfer_service_t *service,
+    wallpaper_transfer_peer_t peer, uint32_t transfer_id,
+    uint64_t now_seconds);
+
+wallpaper_status_frame_t wallpaper_transfer_service_abort(
+    wallpaper_transfer_service_t *service,
+    wallpaper_transfer_peer_t peer, uint32_t transfer_id,
+    uint64_t now_seconds);
+
+void wallpaper_transfer_service_disconnect(
+    wallpaper_transfer_service_t *service,
+    wallpaper_transfer_peer_t peer, uint64_t now_seconds);
+
+wallpaper_status_frame_t wallpaper_transfer_service_poll(
+    wallpaper_transfer_service_t *service, uint64_t now_seconds);
+
+wallpaper_status_frame_t wallpaper_transfer_service_authentication_failed(
+    wallpaper_transfer_service_t *service);
+
+wallpaper_status_frame_t wallpaper_transfer_service_factory_reset(
+    wallpaper_transfer_service_t *service,
+    uint16_t repository_count, uint16_t repository_capacity);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
