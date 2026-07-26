@@ -219,20 +219,40 @@ static wallpaper_status_frame_t error_status(
         error, next_offset, 0U, 0U);
 }
 
-static wallpaper_transfer_result_t data_status_result(
-    wallpaper_status_frame_t status)
+static wallpaper_transfer_result_t status_result(
+    wallpaper_status_frame_t status, uint64_t grant_token)
 {
     const wallpaper_transfer_result_t result = {
         .status = status,
         .status_ready = true,
+        .grant_token = grant_token,
     };
     return result;
+}
+
+static wallpaper_transfer_result_t data_status_result(
+    wallpaper_status_frame_t status)
+{
+    return status_result(status, 0U);
 }
 
 static wallpaper_transfer_result_t data_accepted_without_status(void)
 {
     const wallpaper_transfer_result_t result = {0};
     return result;
+}
+
+static uint64_t create_pending_grant(
+    wallpaper_transfer_service_t *service)
+{
+    ++service->grant_token_counter;
+    if (service->grant_token_counter == 0U) {
+        service->grant_token_counter = 1U;
+    }
+    service->pending_grant_token = service->grant_token_counter;
+    service->grant_pending = true;
+    service->window_credits = 0U;
+    return service->pending_grant_token;
 }
 
 static wallpaper_error_code_t storage_error(
@@ -280,6 +300,7 @@ static void clear_transaction(wallpaper_transfer_service_t *service)
     service->last_length = 0U;
     service->disconnected_at_seconds = 0U;
     service->window_credits = 0U;
+    service->pending_grant_token = 0U;
     service->staging_live = false;
     service->has_last_frame = false;
     service->last_frame_acknowledged = false;
@@ -476,38 +497,39 @@ wallpaper_status_frame_t wallpaper_transfer_service_close(
         0U, 0U, 0U);
 }
 
-wallpaper_status_frame_t wallpaper_transfer_service_begin(
+wallpaper_transfer_result_t wallpaper_transfer_service_begin(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
     const wallpaper_begin_frame_t *frame, uint64_t now_seconds)
 {
     if (service == NULL) {
-        return error_status(
-            NULL, transfer_id, WALLPAPER_ERROR_INTERNAL, 0U);
+        return status_result(error_status(
+            NULL, transfer_id, WALLPAPER_ERROR_INTERNAL, 0U), 0U);
     }
     const wallpaper_error_code_t authorization =
         authorize_request(service, peer);
     if (authorization != WALLPAPER_ERROR_NONE) {
-        return error_status(
-            service, transfer_id, authorization, 0U);
+        return status_result(error_status(
+            service, transfer_id, authorization, 0U), 0U);
     }
     wallpaper_status_frame_t expired;
     if (expire_if_needed(service, now_seconds, &expired)) {
-        return expired;
+        return status_result(expired, 0U);
     }
     if (!service->wallpaper_open) {
-        return error_status(
+        return status_result(error_status(
             service, transfer_id,
-            WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U);
+            WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U), 0U);
     }
     if (service->staging_live) {
-        return error_status(
+        return status_result(error_status(
             service, transfer_id, WALLPAPER_ERROR_BUSY,
-            service->next_offset);
+            service->next_offset), 0U);
     }
     const wallpaper_error_code_t validation = validate_begin(frame);
     if (validation != WALLPAPER_ERROR_NONE) {
-        return error_status(service, transfer_id, validation, 0U);
+        return status_result(
+            error_status(service, transfer_id, validation, 0U), 0U);
     }
 
     wallpaper_commit_metadata_t metadata = {
@@ -521,8 +543,8 @@ wallpaper_status_frame_t wallpaper_transfer_service_begin(
     }
     if (!service->storage.begin(
             service->storage.ctx, transfer_id, frame->total_length)) {
-        return error_status(
-            service, transfer_id, storage_error(service), 0U);
+        return status_result(error_status(
+            service, transfer_id, storage_error(service), 0U), 0U);
     }
 
     service->metadata = metadata;
@@ -530,29 +552,30 @@ wallpaper_status_frame_t wallpaper_transfer_service_begin(
     service->owner_identity_length = peer.identity_length;
     service->transfer_id = transfer_id;
     service->next_offset = 0U;
-    service->window_credits = 0U;
     service->staging_live = true;
     service->has_last_frame = false;
     service->last_frame_acknowledged = false;
-    service->grant_pending = true;
     service->disconnected = false;
-    return status_value(
+    const uint64_t grant_token = create_pending_grant(service);
+    return status_result(status_value(
         service, WALLPAPER_OP_ACCEPTED, transfer_id,
         WALLPAPER_STATE_RECEIVING, WALLPAPER_ERROR_NONE, 0U,
-        service->logical_window, 0U);
+        service->logical_window, 0U), grant_token);
 }
 
 bool wallpaper_transfer_service_status_published(
     wallpaper_transfer_service_t *service,
-    uint32_t transfer_id, uint32_t next_offset)
+    uint64_t grant_token, uint32_t transfer_id, uint32_t next_offset)
 {
     if (service == NULL || !service->staging_live ||
-        !service->grant_pending ||
+        !service->grant_pending || grant_token == 0U ||
+        grant_token != service->pending_grant_token ||
         transfer_id != service->transfer_id ||
         next_offset != service->next_offset) {
         return false;
     }
     service->grant_pending = false;
+    service->pending_grant_token = 0U;
     service->window_credits = service->logical_window;
     if (service->has_last_frame) {
         service->last_frame_acknowledged = true;
@@ -606,10 +629,6 @@ wallpaper_transfer_result_t wallpaper_transfer_service_data(
         return data_status_result(error_status(
             service, transfer_id, authorization, 0U));
     }
-    wallpaper_status_frame_t expired;
-    if (expire_if_needed(service, now_seconds, &expired)) {
-        return data_status_result(expired);
-    }
     if (frame == NULL) {
         return data_status_result(error_status(
             service, 0U, WALLPAPER_ERROR_INVALID_LENGTH,
@@ -620,6 +639,10 @@ wallpaper_transfer_result_t wallpaper_transfer_service_data(
         return data_status_result(error_status(
             service, frame->transfer_id,
             WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U));
+    }
+    wallpaper_status_frame_t expired;
+    if (expire_if_needed(service, now_seconds, &expired)) {
+        return data_status_result(expired);
     }
     if (service->disconnected) {
         return data_status_result(error_status(
@@ -655,12 +678,13 @@ wallpaper_transfer_result_t wallpaper_transfer_service_data(
         if (!duplicate_bytes_match(service, frame, &failure)) {
             return data_status_result(failure);
         }
-        if (service->grant_pending ||
-            service->last_frame_acknowledged) {
-            return data_status_result(progress_status(
-                service, service->logical_window));
+        if (service->grant_pending) {
+            return status_result(progress_status(
+                service, service->logical_window),
+                service->pending_grant_token);
         }
-        return data_accepted_without_status();
+        return status_result(
+            progress_status(service, service->window_credits), 0U);
     }
     if (frame->offset != service->next_offset) {
         return data_status_result(error_status(
@@ -686,44 +710,45 @@ wallpaper_transfer_result_t wallpaper_transfer_service_data(
     service->next_offset += (uint32_t)frame->data.length;
     --service->window_credits;
     if (service->window_credits == 0U) {
-        service->grant_pending = true;
-        return data_status_result(progress_status(
-            service, service->logical_window));
+        const uint64_t grant_token = create_pending_grant(service);
+        return status_result(progress_status(
+            service, service->logical_window), grant_token);
     }
     return data_accepted_without_status();
 }
 
-wallpaper_status_frame_t wallpaper_transfer_service_query(
+wallpaper_transfer_result_t wallpaper_transfer_service_query(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
     uint64_t now_seconds)
 {
     if (service == NULL) {
-        return error_status(
-            NULL, transfer_id, WALLPAPER_ERROR_INTERNAL, 0U);
+        return status_result(error_status(
+            NULL, transfer_id, WALLPAPER_ERROR_INTERNAL, 0U), 0U);
     }
     const wallpaper_error_code_t authorization =
         authorize_request(service, peer);
     if (authorization != WALLPAPER_ERROR_NONE) {
-        return error_status(service, transfer_id, authorization, 0U);
-    }
-    wallpaper_status_frame_t expired;
-    if (expire_if_needed(service, now_seconds, &expired)) {
-        return expired;
+        return status_result(
+            error_status(service, transfer_id, authorization, 0U), 0U);
     }
     if (!service->wallpaper_open || !service->staging_live ||
         transfer_id != service->transfer_id) {
-        return error_status(
+        return status_result(error_status(
             service, transfer_id, WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
-            0U);
+            0U), 0U);
+    }
+    wallpaper_status_frame_t expired;
+    if (expire_if_needed(service, now_seconds, &expired)) {
+        return status_result(expired, 0U);
     }
     service->disconnected = false;
-    service->window_credits = 0U;
-    service->grant_pending = true;
     if (service->has_last_frame) {
         service->last_frame_acknowledged = false;
     }
-    return progress_status(service, service->logical_window);
+    const uint64_t grant_token = create_pending_grant(service);
+    return status_result(
+        progress_status(service, service->logical_window), grant_token);
 }
 
 static bool staging_sha256(
@@ -765,15 +790,15 @@ wallpaper_status_frame_t wallpaper_transfer_service_commit(
     if (authorization != WALLPAPER_ERROR_NONE) {
         return error_status(service, transfer_id, authorization, 0U);
     }
-    wallpaper_status_frame_t expired;
-    if (expire_if_needed(service, now_seconds, &expired)) {
-        return expired;
-    }
     if (!service->wallpaper_open || !service->staging_live ||
         transfer_id != service->transfer_id) {
         return error_status(
             service, transfer_id, WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
             0U);
+    }
+    wallpaper_status_frame_t expired;
+    if (expire_if_needed(service, now_seconds, &expired)) {
+        return expired;
     }
     if (service->disconnected) {
         return error_status(
@@ -839,15 +864,15 @@ wallpaper_status_frame_t wallpaper_transfer_service_abort(
     if (authorization != WALLPAPER_ERROR_NONE) {
         return error_status(service, transfer_id, authorization, 0U);
     }
-    wallpaper_status_frame_t expired;
-    if (expire_if_needed(service, now_seconds, &expired)) {
-        return expired;
-    }
     if (!service->wallpaper_open || !service->staging_live ||
         transfer_id != service->transfer_id) {
         return error_status(
             service, transfer_id, WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
             0U);
+    }
+    wallpaper_status_frame_t expired;
+    if (expire_if_needed(service, now_seconds, &expired)) {
+        return expired;
     }
     if (service->disconnected) {
         return error_status(

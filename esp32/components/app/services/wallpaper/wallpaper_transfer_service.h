@@ -51,8 +51,9 @@ typedef struct {
     void (*abort)(void *ctx);
     /*
      * Required failure discriminator. The service calls it exactly once and
-     * only immediately after one of the bool callbacks returns false.
-     * Unknown values map to WALLPAPER_ERROR_INTERNAL.
+     * only immediately after one of the bool callbacks returns false or a
+     * sized read returns zero. Unknown values map to
+     * WALLPAPER_ERROR_INTERNAL.
      */
     wallpaper_transfer_storage_error_t (*last_error)(void *ctx);
     void *ctx;
@@ -73,6 +74,7 @@ typedef struct {
 typedef struct {
     wallpaper_status_frame_t status;
     bool status_ready;
+    uint64_t grant_token;
 } wallpaper_transfer_result_t;
 
 typedef struct {
@@ -90,6 +92,8 @@ typedef struct {
     uint32_t last_crc32;
     uint16_t last_length;
     uint64_t disconnected_at_seconds;
+    uint64_t grant_token_counter;
+    uint64_t pending_grant_token;
     bool wallpaper_open;
     bool staging_live;
     bool has_last_frame;
@@ -108,7 +112,7 @@ void wallpaper_transfer_service_open(wallpaper_transfer_service_t *service);
 wallpaper_status_frame_t wallpaper_transfer_service_close(
     wallpaper_transfer_service_t *service);
 
-wallpaper_status_frame_t wallpaper_transfer_service_begin(
+wallpaper_transfer_result_t wallpaper_transfer_service_begin(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
     const wallpaper_begin_frame_t *frame, uint64_t now_seconds);
@@ -119,15 +123,16 @@ wallpaper_transfer_result_t wallpaper_transfer_service_data(
     const wallpaper_data_frame_t *frame, uint64_t now_seconds);
 
 /*
- * Called only after the Status identified by transfer_id/next_offset has been
- * successfully enqueued/published. Returns true only when it consumes the
- * single pending grant; stale or repeated events do not add credit.
+ * Called only after the Status identified by its nonzero grant token,
+ * transfer_id, and next_offset has been successfully enqueued/published.
+ * Returns true only when it consumes that single pending grant; stale or
+ * repeated events do not add credit.
  */
 bool wallpaper_transfer_service_status_published(
     wallpaper_transfer_service_t *service,
-    uint32_t transfer_id, uint32_t next_offset);
+    uint64_t grant_token, uint32_t transfer_id, uint32_t next_offset);
 
-wallpaper_status_frame_t wallpaper_transfer_service_query(
+wallpaper_transfer_result_t wallpaper_transfer_service_query(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
     uint64_t now_seconds);
