@@ -533,6 +533,12 @@ void lv_roller_set_options(lv_obj_t *object, const char *options,
         object->roller_options, source,
         sizeof(object->roller_options) - 1U);
     object->roller_options[sizeof(object->roller_options) - 1U] = '\0';
+    object->roller_option_count = 1U;
+    for (const char *cursor = source; *cursor != '\0'; ++cursor) {
+        if (*cursor == '\n') {
+            ++object->roller_option_count;
+        }
+    }
     object->roller_mode = mode;
 }
 
@@ -547,8 +553,12 @@ void lv_roller_set_selected(lv_obj_t *object, uint32_t selected,
                             int32_t animation)
 {
     (void)animation;
-    if (object != NULL) {
-        object->value = selected;
+    if (lv_obj_is_valid(object) &&
+        object->roller_option_count > 0U) {
+        object->value =
+            selected < object->roller_option_count
+                ? selected
+                : object->roller_option_count - 1U;
     }
 }
 
@@ -925,6 +935,43 @@ uint32_t fake_lvgl_roller_visible_rows(const lv_obj_t *object)
 uint32_t fake_lvgl_roller_selected(const lv_obj_t *object)
 {
     return lv_obj_is_valid(object) ? object->value : 0U;
+}
+
+uint32_t fake_lvgl_roller_option_count(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object)
+        ? object->roller_option_count
+        : 0U;
+}
+
+static lv_result_t fake_lvgl_roller_finish(
+    lv_obj_t *object, uint32_t selected, lv_event_code_t terminal)
+{
+    if (!lv_obj_is_valid(object) ||
+        object->roller_option_count == 0U) {
+        return LV_RESULT_INVALID;
+    }
+    lv_roller_set_selected(object, selected, LV_ANIM_OFF);
+    lv_result_t result =
+        lv_obj_send_event(object, LV_EVENT_VALUE_CHANGED, NULL);
+    if (result != LV_RESULT_OK) {
+        return result;
+    }
+    return lv_obj_send_event(object, terminal, NULL);
+}
+
+lv_result_t fake_lvgl_roller_release(
+    lv_obj_t *object, uint32_t selected)
+{
+    return fake_lvgl_roller_finish(
+        object, selected, LV_EVENT_RELEASED);
+}
+
+lv_result_t fake_lvgl_roller_press_lost(
+    lv_obj_t *object, uint32_t selected)
+{
+    return fake_lvgl_roller_finish(
+        object, selected, LV_EVENT_PRESS_LOST);
 }
 
 int32_t fake_lvgl_scroll_snap_y(const lv_obj_t *object)

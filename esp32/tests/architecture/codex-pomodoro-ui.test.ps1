@@ -60,10 +60,29 @@ if ($pomodoroView -match '\blv_obj_clean\s*\(' -or
     $pomodoroView -match '\blv_async_call\s*\(') {
     throw 'Pomodoro View state rendering must update stable objects in place'
 }
-if ($pomodoroView -notmatch 'LV_EVENT_RELEASED' -or
-    $pomodoroView -match
-        'lv_obj_add_event_cb\s*\([^;]*LV_EVENT_VALUE_CHANGED[^;]*duration') {
-    throw 'Pomodoro duration must commit only after release'
+foreach ($terminalEvent in @('LV_EVENT_RELEASED', 'LV_EVENT_PRESS_LOST')) {
+    $registration =
+        'lv_obj_add_event_cb\s*\(\s*view->rollers\s*\[\s*index\s*\]\s*,' +
+        '\s*settings_roller_terminal_cb\s*,\s*' + $terminalEvent
+    if ($pomodoroView -notmatch $registration) {
+        throw "Pomodoro roller validation missing: $terminalEvent"
+    }
+}
+if ($pomodoroView -match
+    'lv_obj_add_event_cb\s*\([^;]*LV_EVENT_VALUE_CHANGED') {
+    throw 'Pomodoro roller VALUE_CHANGED must not register a commit handler'
+}
+$terminalHandler = [regex]::Match(
+    $pomodoroView,
+    '(?ms)^static void settings_roller_terminal_cb\s*\([^)]*\)\s*\{' +
+    '(?<Body>.*?)^\}')
+if (-not $terminalHandler.Success) {
+    throw 'Pomodoro roller terminal validation handler missing'
+}
+$terminalBody = $terminalHandler.Groups['Body'].Value
+if ($terminalBody -notmatch '\bupdate_settings_validity\s*\(' -or
+    $terminalBody -match '(?:callbacks\s*\.\s*duration|selected_settings_seconds)') {
+    throw 'Pomodoro roller terminal handler must only refresh validation'
 }
 if ($pomodoroController -notmatch 'APP_UI_CMD_POMODORO_SET_DURATION' -or
     $pomodoroController -notmatch 'lv_async_call' -or
@@ -87,4 +106,4 @@ if ($codexController -notmatch 'APP_UI_CMD_CODEX_USAGE_NEXT_PAGE' -or
     throw 'Codex Usage UI is not an offline typed-event consumer'
 }
 
-Write-Output 'EEBADGE_CODEX_POMODORO_OK offline=1 roller_commit=release language=english'
+Write-Output 'EEBADGE_CODEX_POMODORO_OK offline=1 roller_validation=release+press_lost language=english'

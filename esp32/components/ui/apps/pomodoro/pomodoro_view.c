@@ -246,7 +246,8 @@ static void update_settings_validity(pomodoro_view_t *view)
             view->settings_hint, "Set at least 1 second");
         lv_obj_add_state(view->confirm, LV_STATE_DISABLED);
     } else {
-        lv_label_set_text(view->settings_hint, "");
+        lv_label_set_text(
+            view->settings_hint, "Swipe digits to adjust");
         lv_obj_remove_state(view->confirm, LV_STATE_DISABLED);
     }
 }
@@ -256,6 +257,7 @@ static void set_settings_open(pomodoro_view_t *view, bool open)
     uint32_t total_seconds;
     uint32_t minutes;
     uint32_t seconds;
+    uint32_t accent;
     const uint32_t maximum_seconds = 99U * 60U + 59U;
 
     if (view == NULL || view->settings_overlay == NULL ||
@@ -276,6 +278,14 @@ static void set_settings_open(pomodoro_view_t *view, bool open)
     }
     minutes = total_seconds / 60U;
     seconds = total_seconds % 60U;
+    accent = view->active_phase == 0U ? COLOR_FOCUS : COLOR_BREAK;
+    for (size_t index = 0U; index < 4U; ++index) {
+        lv_obj_set_style_bg_color(
+            view->rollers[index], lv_color_hex(accent),
+            LV_PART_SELECTED);
+    }
+    lv_obj_set_style_bg_color(
+        view->confirm, lv_color_hex(accent), 0);
     lv_roller_set_selected(
         view->rollers[0], (minutes / 10U) % 10U, LV_ANIM_OFF);
     lv_roller_set_selected(
@@ -291,7 +301,7 @@ static void set_settings_open(pomodoro_view_t *view, bool open)
     lv_obj_move_foreground(view->settings_overlay);
 }
 
-static void settings_roller_released_cb(lv_event_t *event)
+static void settings_roller_terminal_cb(lv_event_t *event)
 {
     pomodoro_view_t *view = lv_event_get_user_data(event);
     if (view != NULL && view->settings_open) {
@@ -366,7 +376,7 @@ static lv_obj_t *create_digit_roller(
         roller, options, LV_ROLLER_MODE_INFINITE);
     lv_roller_set_visible_row_count(roller, 3U);
     lv_obj_set_width(roller, 54);
-    lv_obj_align(roller, LV_ALIGN_TOP_MID, x, 70);
+    lv_obj_align(roller, LV_ALIGN_TOP_MID, x, 58);
     lv_obj_set_style_border_width(roller, 0, LV_PART_MAIN);
     lv_obj_set_style_radius(roller, 16, LV_PART_MAIN);
     lv_obj_set_style_bg_color(
@@ -395,7 +405,6 @@ static bool create_settings_overlay(pomodoro_view_t *view)
     static const char second_tens[] = "0\n1\n2\n3\n4\n5";
     static const int32_t roller_x[4] = {-99, -37, 37, 99};
     lv_obj_t *title;
-    lv_obj_t *instruction;
     lv_obj_t *colon;
 
     view->settings_overlay = lv_obj_create(view->surface);
@@ -433,18 +442,14 @@ static bool create_settings_overlay(pomodoro_view_t *view)
 
     title = create_label(
         view->settings_panel, "Set duration", UI_FONT_28,
-        0xFFFFFF, 220, 14);
-    instruction = create_label(
-        view->settings_panel, "Swipe digits to adjust", UI_FONT_16,
-        COLOR_TEXT_SECONDARY, 260, 45);
+        0xFFFFFF, 180, 18);
     colon = create_label(
         view->settings_panel, ":", UI_FONT_28,
-        0xFFFFFF, 24, 111);
+        0xFFFFFF, 24, 99);
     view->settings_hint = create_label(
-        view->settings_panel, "", UI_FONT_16,
-        COLOR_TEXT_SECONDARY, 260, 204);
-    if (title == NULL || instruction == NULL || colon == NULL ||
-        view->settings_hint == NULL) {
+        view->settings_panel, "Swipe digits to adjust", UI_FONT_16,
+        COLOR_TEXT_SECONDARY, 240, 204);
+    if (title == NULL || colon == NULL || view->settings_hint == NULL) {
         return false;
     }
 
@@ -457,8 +462,11 @@ static bool create_settings_overlay(pomodoro_view_t *view)
             return false;
         }
         lv_obj_add_event_cb(
-            view->rollers[index], settings_roller_released_cb,
+            view->rollers[index], settings_roller_terminal_cb,
             LV_EVENT_RELEASED, view);
+        lv_obj_add_event_cb(
+            view->rollers[index], settings_roller_terminal_cb,
+            LV_EVENT_PRESS_LOST, view);
     }
 
     view->cancel = create_settings_button(
@@ -474,7 +482,6 @@ static bool create_settings_overlay(pomodoro_view_t *view)
     lv_obj_add_event_cb(
         view->confirm, settings_confirm_event_cb,
         LV_EVENT_CLICKED, view);
-    update_settings_validity(view);
     return true;
 }
 

@@ -92,6 +92,7 @@ struct lv_obj_t {
     lv_opa_t arc_opa_main;
     lv_opa_t arc_opa_indicator;
     char roller_options[FAKE_LVGL_TEXT_CAPACITY];
+    uint32_t roller_option_count;
     int32_t roller_mode;
     uint32_t roller_visible_rows;
     int32_t scroll_snap_y;
@@ -305,6 +306,11 @@ const char *fake_lvgl_roller_options(const lv_obj_t *object);
 int32_t fake_lvgl_roller_mode(const lv_obj_t *object);
 uint32_t fake_lvgl_roller_visible_rows(const lv_obj_t *object);
 uint32_t fake_lvgl_roller_selected(const lv_obj_t *object);
+uint32_t fake_lvgl_roller_option_count(const lv_obj_t *object);
+lv_result_t fake_lvgl_roller_release(
+    lv_obj_t *object, uint32_t selected);
+lv_result_t fake_lvgl_roller_press_lost(
+    lv_obj_t *object, uint32_t selected);
 int32_t fake_lvgl_scroll_snap_y(const lv_obj_t *object);
 bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state);
 void fake_lvgl_set_gesture_dir(lv_dir_t direction);

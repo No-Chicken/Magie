@@ -249,7 +249,7 @@ static void test_face_updates_in_place(void)
     const uint32_t initial_live_objects = fake_lvgl_live_object_count();
     const uint32_t initial_callbacks =
         fake_lvgl_registered_callback_count();
-    assert(initial_callbacks == 25U);
+    assert(initial_callbacks == 29U);
     for (size_t index = 0U; index < 5U; ++index) {
         static const lv_event_code_t hold_events[] = {
             LV_EVENT_PRESSED,
@@ -360,6 +360,23 @@ static void test_settings_overlay_is_persistent_and_hidden(void)
     assert(view.confirm != NULL);
     assert((fake_lvgl_flags(view.settings_overlay) &
             LV_OBJ_FLAG_HIDDEN) != 0U);
+    lv_obj_t *settings_title =
+        fake_lvgl_child_at(view.settings_panel, 0U);
+    lv_obj_t *settings_colon =
+        fake_lvgl_child_at(view.settings_panel, 1U);
+    lv_obj_t *settings_hint =
+        fake_lvgl_child_at(view.settings_panel, 2U);
+    assert(strcmp(
+               fake_lvgl_label_text(settings_title),
+               "Set duration") == 0);
+    assert(fake_lvgl_width(settings_title) == 180);
+    assert(fake_lvgl_align_y(settings_title) == 18);
+    assert(strcmp(fake_lvgl_label_text(settings_colon), ":") == 0);
+    assert(fake_lvgl_align_y(settings_colon) == 99);
+    assert(strcmp(
+               fake_lvgl_label_text(settings_hint),
+               "Swipe digits to adjust") == 0);
+    assert(fake_lvgl_align_y(settings_hint) == 204);
 
     pomodoro_view_destroy(&view);
     lv_obj_delete(parent);
@@ -392,10 +409,6 @@ static void assert_modal_input_never_begins_hold(
     lv_obj_t *targets[] = {
         view->settings_overlay,
         view->settings_panel,
-        view->rollers[0],
-        view->rollers[1],
-        view->rollers[2],
-        view->rollers[3],
         view->cancel,
         view->confirm,
     };
@@ -410,6 +423,15 @@ static void assert_modal_input_never_begins_hold(
                LV_RESULT_OK);
         assert(lv_obj_send_event(
                    targets[index], LV_EVENT_CANCEL, NULL) ==
+               LV_RESULT_OK);
+    }
+    for (size_t index = 0U; index < 4U; ++index) {
+        assert(lv_obj_send_event(
+                   view->rollers[index], LV_EVENT_PRESSED, NULL) ==
+               LV_RESULT_OK);
+        assert(fake_lvgl_roller_press_lost(
+                   view->rollers[index],
+                   fake_lvgl_roller_selected(view->rollers[index])) ==
                LV_RESULT_OK);
     }
     assert(counts->hold_begin_count == before);
@@ -438,6 +460,8 @@ static void test_settings_digits_validation_and_lifecycle(void)
         assert(strcmp(
                    fake_lvgl_roller_options(view.rollers[index]),
                    index == 2U ? six_digits : ten_digits) == 0);
+        assert(fake_lvgl_roller_option_count(view.rollers[index]) ==
+               (index == 2U ? 6U : 10U));
         assert(fake_lvgl_roller_mode(view.rollers[index]) ==
                LV_ROLLER_MODE_INFINITE);
         assert(fake_lvgl_roller_visible_rows(view.rollers[index]) == 3U);
@@ -450,8 +474,14 @@ static void test_settings_digits_validation_and_lifecycle(void)
         assert(fake_lvgl_event_count(
                    view.rollers[index], LV_EVENT_RELEASED) == 1U);
         assert(fake_lvgl_event_count(
+                   view.rollers[index], LV_EVENT_PRESS_LOST) == 1U);
+        assert(fake_lvgl_event_count(
                    view.rollers[index], LV_EVENT_VALUE_CHANGED) == 0U);
     }
+    lv_roller_set_selected(view.rollers[0], 99U, LV_ANIM_OFF);
+    lv_roller_set_selected(view.rollers[2], 99U, LV_ANIM_OFF);
+    assert(fake_lvgl_roller_selected(view.rollers[0]) == 9U);
+    assert(fake_lvgl_roller_selected(view.rollers[2]) == 5U);
 
     assert(lv_obj_send_event(
                view.timer_hit, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
@@ -461,27 +491,32 @@ static void test_settings_digits_validation_and_lifecycle(void)
     assert((fake_lvgl_flags(view.settings_overlay) &
             LV_OBJ_FLAG_HIDDEN) == 0U);
     assert_digits(&view, 2U, 5U, 0U, 0U);
+    assert(strcmp(
+               fake_lvgl_label_text(view.settings_hint),
+               "Swipe digits to adjust") == 0);
     assert(fake_lvgl_live_object_count() == live_objects);
     assert(fake_lvgl_registered_callback_count() == registered_callbacks);
     assert_modal_input_never_begins_hold(&view, &counts);
 
-    set_digits(&view, 0U, 0U, 0U, 0U);
-    assert(lv_obj_send_event(
-               view.rollers[3], LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
+    set_digits(&view, 0U, 0U, 0U, 1U);
+    assert(fake_lvgl_roller_press_lost(
+               view.rollers[3], 0U) == LV_RESULT_OK);
     assert(fake_lvgl_has_state(view.confirm, LV_STATE_DISABLED));
     assert(strcmp(
                fake_lvgl_label_text(view.settings_hint),
                "Set at least 1 second") == 0);
 
-    set_digits(&view, 0U, 0U, 0U, 1U);
     assert(lv_obj_send_event(
                view.rollers[3], LV_EVENT_VALUE_CHANGED, NULL) ==
            LV_RESULT_OK);
     assert(counts.duration_count == 0U);
     assert(fake_lvgl_has_state(view.confirm, LV_STATE_DISABLED));
-    assert(lv_obj_send_event(
-               view.rollers[3], LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
+    assert(fake_lvgl_roller_press_lost(
+               view.rollers[3], 1U) == LV_RESULT_OK);
     assert(!fake_lvgl_has_state(view.confirm, LV_STATE_DISABLED));
+    assert(strcmp(
+               fake_lvgl_label_text(view.settings_hint),
+               "Swipe digits to adjust") == 0);
     assert(counts.duration_count == 0U);
     assert(lv_obj_send_event(
                view.confirm, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
@@ -502,6 +537,8 @@ static void test_settings_digits_validation_and_lifecycle(void)
                view.timer_hit, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
     assert(counts.settings_count == 2U);
     assert_digits(&view, 9U, 9U, 5U, 9U);
+    assert(fake_lvgl_roller_release(
+               view.rollers[3], 9U) == LV_RESULT_OK);
     assert(lv_obj_send_event(
                view.confirm, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
     assert(counts.duration_count == 2U);
@@ -516,6 +553,10 @@ static void test_settings_digits_validation_and_lifecycle(void)
                view.timer_hit, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
     assert(counts.settings_count == 3U);
     assert_digits(&view, 0U, 5U, 0U, 0U);
+    assert(fake_lvgl_bg_color(view.confirm) == 0x66E3FFU);
+    for (size_t index = 0U; index < 4U; ++index) {
+        assert(fake_lvgl_bg_color(view.rollers[index]) == 0x66E3FFU);
+    }
     const uint32_t duration_count = counts.duration_count;
     assert(lv_obj_send_event(
                view.cancel, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
