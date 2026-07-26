@@ -7,10 +7,7 @@
 #include "wallpaper_assets.h"
 
 static const lv_image_dsc_t *const s_images[] = {
-    &wallpaper_asset_aurora,
-    &wallpaper_asset_sunset,
-    &wallpaper_asset_ocean,
-    &wallpaper_asset_bloom,
+    &wallpaper_asset_eepaki,
 };
 static lv_obj_t *s_hold_arc;
 static lv_obj_t *s_hold_target;
@@ -158,10 +155,10 @@ bool wallpaper_view_render_gallery(lv_obj_t *parent,
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 42);
 
-    static const int16_t centers[4][2] = {
-        {155, 174}, {311, 174}, {155, 326}, {311, 326},
+    static const int16_t centers[1][2] = {
+        {233, 233},
     };
-    for (uint8_t index = 0U; index < 4U; ++index) {
+    for (uint8_t index = 0U; index < 1U; ++index) {
         lv_obj_t *card = lv_obj_create(parent);
         lv_obj_set_size(card, 136, 136);
         lv_obj_set_pos(card, centers[index][0] - 68, centers[index][1] - 68);
@@ -191,7 +188,7 @@ bool wallpaper_view_render_fullscreen(
     lv_obj_t *parent, uint8_t selected_index,
     const wallpaper_view_callbacks_t *callbacks)
 {
-    if (parent == NULL || callbacks == NULL || selected_index >= 4U) {
+    if (parent == NULL || callbacks == NULL || selected_index >= 1U) {
         return false;
     }
     lv_obj_t *image = lv_image_create(parent);

@@ -24,10 +24,7 @@ const lv_font_t eepaki_font_36 = {.line_height = 36U};
 const lv_font_t eepaki_font_38 = {.line_height = 38U};
 const lv_font_t eepaki_font_58 = {.line_height = 58U};
 
-const lv_image_dsc_t wallpaper_asset_aurora = {0};
-const lv_image_dsc_t wallpaper_asset_sunset = {0};
-const lv_image_dsc_t wallpaper_asset_ocean = {0};
-const lv_image_dsc_t wallpaper_asset_bloom = {0};
+const lv_image_dsc_t wallpaper_asset_eepaki = {0};
 
 const lv_image_dsc_t weather_paper_sun = {0};
 const lv_image_dsc_t weather_paper_sun_integrated = {0};

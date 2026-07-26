@@ -5,6 +5,77 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $uiRoot = Join-Path $projectRoot 'components/ui'
 $assetLockPath = Join-Path $uiRoot 'assets/assets-lock.json'
 $fontLockPath = Join-Path $uiRoot 'fonts/font-lock.json'
+$approvedNormalizedWallpaperSha256 =
+    'bb85223369e5c2356016b7f617678e797289e7b2227f319a90628a979ca445e2'
+$approvedRgb565LeSha256 =
+    '62af4779776057b6d6c55a426330e4a6e537b643e5d7b577bc1b365dd9ecd15a'
+
+function Get-BytesSha256Hex {
+    param([Parameter(Mandatory = $true)][byte[]]$Bytes)
+
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        -join @(
+            $sha.ComputeHash($Bytes) |
+                ForEach-Object { $_.ToString('x2') }
+        )
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Assert-ByteArraysEqual {
+    param(
+        [Parameter(Mandatory = $true)][byte[]]$Expected,
+        [Parameter(Mandatory = $true)][byte[]]$Actual,
+        [Parameter(Mandatory = $true)][string]$Message
+    )
+
+    if ($Expected.Length -ne $Actual.Length) {
+        throw "$Message (length $($Actual.Length), expected $($Expected.Length))"
+    }
+    for ($index = 0; $index -lt $Expected.Length; $index++) {
+        if ($Expected[$index] -ne $Actual[$index]) {
+            throw "$Message (first mismatch at byte $index)"
+        }
+    }
+}
+
+function Assert-ApprovedRgb565Bytes {
+    param(
+        [Parameter(Mandatory = $true)][byte[]]$Expected,
+        [Parameter(Mandatory = $true)][byte[]]$Candidate
+    )
+
+    if ((Get-BytesSha256Hex -Bytes $Candidate) -cne
+        $approvedRgb565LeSha256) {
+        throw 'RGB565 candidate does not have the approved hash'
+    }
+    Assert-ByteArraysEqual `
+        -Expected $Expected `
+        -Actual $Candidate `
+        -Message 'RGB565 candidate differs from independent PNG pixels'
+}
+
+function Assert-Rgb565FixtureRejected {
+    param(
+        [Parameter(Mandatory = $true)][byte[]]$Expected,
+        [Parameter(Mandatory = $true)][byte[]]$FixtureBytes,
+        [Parameter(Mandatory = $true)][string]$Fixture
+    )
+
+    $rejected = $false
+    try {
+        Assert-ApprovedRgb565Bytes `
+            -Expected $Expected `
+            -Candidate $FixtureBytes
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw "Adversarial Wallpaper fixture was accepted: $Fixture"
+    }
+}
 
 foreach ($required in @($assetLockPath, $fontLockPath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -46,16 +117,21 @@ $wallpaperPngPath = Join-Path $uiRoot (
     'assets/wallpaper/source/eepaki_builtin.png')
 $wallpaperGeneratorPath = Join-Path $uiRoot (
     'assets/wallpaper/tools/generate_wallpaper_asset.ps1')
-foreach ($required in @($wallpaperPngPath, $wallpaperGeneratorPath)) {
+$wallpaperViewPath = Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c'
+foreach ($required in @(
+    $wallpaperPngPath, $wallpaperGeneratorPath, $wallpaperViewPath
+)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Missing reproducible built-in Wallpaper input/tool: $required"
     }
 }
 
 $obsoleteWallpaperNames = @('aurora', 'sunset', 'ocean', 'bloom')
+$wallpaperView = Get-Content -Raw -LiteralPath $wallpaperViewPath
 foreach ($name in $obsoleteWallpaperNames) {
     if ($wallpaperHeader -match "(?i)wallpaper_asset_$name" -or
-        $wallpaperSource -match "(?i)wallpaper_asset_$name") {
+        $wallpaperSource -match "(?i)wallpaper_asset_$name" -or
+        $wallpaperView -match "(?i)wallpaper_asset_$name") {
         throw "Obsolete built-in Wallpaper remains in the asset contract: $name"
     }
 }
@@ -78,6 +154,29 @@ if ($descriptorMatches.Count -ne 1 -or
         'LV_IMAGE_DECLARE(wallpaper_asset_eepaki);')) {
     throw 'Wallpaper asset contract must expose exactly one EEPaki descriptor'
 }
+$viewAssetReferences = @(
+    [regex]::Matches(
+        $wallpaperView,
+        '&(?<name>wallpaper_asset_[A-Za-z0-9_]+)')
+)
+if ($viewAssetReferences.Count -ne 1 -or
+    $viewAssetReferences[0].Groups['name'].Value -cne
+        'wallpaper_asset_eepaki') {
+    throw 'Wallpaper View must resolve only the EEPaki built-in descriptor'
+}
+$declaredAssetNames = @(
+    $declarationMatches |
+        ForEach-Object {
+            [regex]::Match(
+                $_.Value,
+                'LV_IMAGE_DECLARE\((?<name>wallpaper_asset_[A-Za-z0-9_]+)\)'
+            ).Groups['name'].Value
+        }
+)
+if ($declaredAssetNames -cnotcontains
+    $viewAssetReferences[0].Groups['name'].Value) {
+    throw 'Wallpaper View references an asset symbol absent from its header'
+}
 if (-not $wallpaperSource.Contains(
         '.w = 466, .h = 466, .stride = 932') -or
     -not $wallpaperSource.Contains(
@@ -93,6 +192,10 @@ try {
     if ($wallpaperBitmap.Width -ne 466 -or $wallpaperBitmap.Height -ne 466) {
         throw 'Checked-in EEPaki Wallpaper PNG must be exactly 466x466'
     }
+    if ($wallpaperBitmap.RawFormat.Guid -ne
+        [Drawing.Imaging.ImageFormat]::Png.Guid) {
+        throw 'Checked-in EEPaki Wallpaper source must be a PNG'
+    }
     foreach ($point in @(
         [Drawing.Point]::new(0, 0),
         [Drawing.Point]::new(465, 0),
@@ -102,6 +205,31 @@ try {
         $pixel = $wallpaperBitmap.GetPixel($point.X, $point.Y)
         if ($pixel.R -ne 255 -or $pixel.G -ne 255 -or $pixel.B -ne 255) {
             throw "Wallpaper white background was not preserved at $point"
+        }
+    }
+
+    $independentRgb565Bytes = [byte[]]::new(434312)
+    $channelSwappedBytes = [byte[]]::new(434312)
+    $outputOffset = 0
+    for ($y = 0; $y -lt 466; $y++) {
+        for ($x = 0; $x -lt 466; $x++) {
+            $pixel = $wallpaperBitmap.GetPixel($x, $y)
+            $pixel565 = (([int]$pixel.R -shr 3) -shl 11) -bor
+                (([int]$pixel.G -shr 2) -shl 5) -bor
+                ([int]$pixel.B -shr 3)
+            $independentRgb565Bytes[$outputOffset] =
+                $pixel565 -band 0xff
+            $independentRgb565Bytes[$outputOffset + 1] =
+                ($pixel565 -shr 8) -band 0xff
+
+            $swapped565 = (([int]$pixel.B -shr 3) -shl 11) -bor
+                (([int]$pixel.G -shr 2) -shl 5) -bor
+                ([int]$pixel.R -shr 3)
+            $channelSwappedBytes[$outputOffset] =
+                $swapped565 -band 0xff
+            $channelSwappedBytes[$outputOffset + 1] =
+                ($swapped565 -shr 8) -band 0xff
+            $outputOffset += 2
         }
     }
 } finally {
@@ -115,8 +243,10 @@ if ($null -eq $wallpaperLock -or
         'assets/wallpaper/source/eepaki_builtin.png' -or
     [string]$wallpaperLock.originalSourceSha256 -cne
         '281513ebc722e0a2c2e6e35cb7df93381a7315c1d6a9e954aaa5fedc0a6ffd9c' -or
-    [string]$wallpaperLock.normalizedPngSha256 -notmatch '^[0-9a-f]{64}$' -or
-    [string]$wallpaperLock.rgb565LeSha256 -notmatch '^[0-9a-f]{64}$' -or
+    [string]$wallpaperLock.normalizedPngSha256 -cne
+        $approvedNormalizedWallpaperSha256 -or
+    [string]$wallpaperLock.rgb565LeSha256 -cne
+        $approvedRgb565LeSha256 -or
     [int]$wallpaperLock.width -ne 466 -or
     [int]$wallpaperLock.height -ne 466 -or
     [int]$wallpaperLock.rgb565ByteCount -ne 434312 -or
@@ -127,7 +257,7 @@ if ($null -eq $wallpaperLock -or
 $normalizedHash = (
     Get-FileHash -Algorithm SHA256 -LiteralPath $wallpaperPngPath
 ).Hash.ToLowerInvariant()
-if ($normalizedHash -cne [string]$wallpaperLock.normalizedPngSha256) {
+if ($normalizedHash -cne $approvedNormalizedWallpaperSha256) {
     throw 'Normalized Wallpaper PNG hash drift'
 }
 
@@ -146,18 +276,46 @@ for ($i = 0; $i -lt $hexMatches.Count; $i++) {
     $rgb565Bytes[$i] = [Convert]::ToByte(
         $hexMatches[$i].Groups[1].Value, 16)
 }
-$sha = [Security.Cryptography.SHA256]::Create()
-try {
-    $rgb565Hash = -join @(
-        $sha.ComputeHash($rgb565Bytes) |
-            ForEach-Object { $_.ToString('x2') }
-    )
-} finally {
-    $sha.Dispose()
-}
-if ($rgb565Hash -cne [string]$wallpaperLock.rgb565LeSha256) {
+$rgb565Hash = Get-BytesSha256Hex -Bytes $rgb565Bytes
+if ($rgb565Hash -cne $approvedRgb565LeSha256) {
     throw 'Generated Wallpaper RGB565 little-endian hash drift'
 }
+if ((Get-BytesSha256Hex -Bytes $independentRgb565Bytes) -cne
+    $approvedRgb565LeSha256) {
+    throw 'Independent PNG-to-RGB565 conversion hash drift'
+}
+Assert-ApprovedRgb565Bytes `
+    -Expected $independentRgb565Bytes `
+    -Candidate $rgb565Bytes
+
+$byteSwappedBytes = [byte[]]::new($independentRgb565Bytes.Length)
+for ($index = 0; $index -lt $independentRgb565Bytes.Length; $index += 2) {
+    $byteSwappedBytes[$index] = $independentRgb565Bytes[$index + 1]
+    $byteSwappedBytes[$index + 1] = $independentRgb565Bytes[$index]
+}
+Assert-Rgb565FixtureRejected `
+    -Expected $independentRgb565Bytes `
+    -FixtureBytes $byteSwappedBytes `
+    -Fixture 'RGB565 byte swap'
+Assert-Rgb565FixtureRejected `
+    -Expected $independentRgb565Bytes `
+    -FixtureBytes $channelSwappedBytes `
+    -Fixture 'red/blue channel swap'
+
+$rowReversedBytes = [byte[]]::new($independentRgb565Bytes.Length)
+$rowByteCount = 466 * 2
+for ($y = 0; $y -lt 466; $y++) {
+    [Array]::Copy(
+        $independentRgb565Bytes,
+        (465 - $y) * $rowByteCount,
+        $rowReversedBytes,
+        $y * $rowByteCount,
+        $rowByteCount)
+}
+Assert-Rgb565FixtureRejected `
+    -Expected $independentRgb565Bytes `
+    -FixtureBytes $rowReversedBytes `
+    -Fixture 'row reversal'
 foreach ($pixelOffset in @(0, 465, (465 * 466), ((466 * 466) - 1))) {
     $byteOffset = $pixelOffset * 2
     if ($rgb565Bytes[$byteOffset] -ne 0xff -or
@@ -169,6 +327,174 @@ foreach ($pixelOffset in @(0, 465, (465 * 466), ((466 * 466) - 1))) {
 $generatorText = Get-Content -Raw -LiteralPath $wallpaperGeneratorPath
 if ($generatorText -match '(?i)AppData[/\\]Local[/\\]Temp|codex-clipboard') {
     throw 'Wallpaper generator depends on a temporary source path'
+}
+
+function Assert-GeneratorRejectsLockWithoutWrites {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$LockText,
+        [Parameter(Mandatory = $true)][string]$SandboxRoot
+    )
+
+    $caseRoot = Join-Path $SandboxRoot $Name
+    [void](New-Item -ItemType Directory -Path $caseRoot)
+    $caseSource = Join-Path $caseRoot 'eepaki_builtin.png'
+    $caseHeader = Join-Path $caseRoot 'wallpaper_assets.h'
+    $caseC = Join-Path $caseRoot 'wallpaper_assets.c'
+    $caseLock = Join-Path $caseRoot 'assets-lock.json'
+    Copy-Item -LiteralPath $wallpaperPngPath -Destination $caseSource
+    Copy-Item -LiteralPath $wallpaperHeaderPath -Destination $caseHeader
+    Copy-Item -LiteralPath (
+        Join-Path $uiRoot 'assets/wallpaper/wallpaper_assets.c'
+    ) -Destination $caseC
+    [IO.File]::WriteAllText(
+        $caseLock, $LockText, [Text.UTF8Encoding]::new($false))
+
+    $before = @{}
+    foreach ($path in @($caseHeader, $caseC, $caseLock)) {
+        $before[$path] = [IO.File]::ReadAllBytes($path)
+    }
+
+    $rejected = $false
+    try {
+        & $wallpaperGeneratorPath `
+            -SourcePath $caseSource `
+            -HeaderPath $caseHeader `
+            -SourceOutputPath $caseC `
+            -LockPath $caseLock | Out-Null
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw "Wallpaper generator accepted invalid lock fixture: $Name"
+    }
+    foreach ($path in @($caseHeader, $caseC, $caseLock)) {
+        Assert-ByteArraysEqual `
+            -Expected $before[$path] `
+            -Actual ([IO.File]::ReadAllBytes($path)) `
+            -Message "Generator changed a target after rejecting $Name"
+    }
+    $residue = @(
+        Get-ChildItem -LiteralPath $caseRoot -Force -File |
+            Where-Object { $_.Name -match '\.(?:tmp|bak)\.' }
+    )
+    if ($residue.Count -ne 0) {
+        throw "Generator left transaction residue after rejecting $Name"
+    }
+}
+
+function Assert-GeneratorRollsBackReplacementFailure {
+    param(
+        [Parameter(Mandatory = $true)][string]$LockText,
+        [Parameter(Mandatory = $true)][string]$SandboxRoot
+    )
+
+    $caseRoot = Join-Path $SandboxRoot 'replacement-failure'
+    [void](New-Item -ItemType Directory -Path $caseRoot)
+    $caseSource = Join-Path $caseRoot 'eepaki_builtin.png'
+    $caseHeader = Join-Path $caseRoot 'wallpaper_assets.h'
+    $caseC = Join-Path $caseRoot 'wallpaper_assets.c'
+    $caseLock = Join-Path $caseRoot 'assets-lock.json'
+    Copy-Item -LiteralPath $wallpaperPngPath -Destination $caseSource
+    Copy-Item -LiteralPath $wallpaperHeaderPath -Destination $caseHeader
+    Copy-Item -LiteralPath (
+        Join-Path $uiRoot 'assets/wallpaper/wallpaper_assets.c'
+    ) -Destination $caseC
+    [IO.File]::WriteAllText(
+        $caseLock, $LockText, [Text.UTF8Encoding]::new($false))
+
+    $before = @{}
+    foreach ($path in @($caseHeader, $caseC, $caseLock)) {
+        $before[$path] = [IO.File]::ReadAllBytes($path)
+    }
+
+    $rejected = $false
+    $lockedHeader = [IO.File]::Open(
+        $caseHeader,
+        [IO.FileMode]::Open,
+        [IO.FileAccess]::Read,
+        [IO.FileShare]::None)
+    try {
+        try {
+            & $wallpaperGeneratorPath `
+                -SourcePath $caseSource `
+                -HeaderPath $caseHeader `
+                -SourceOutputPath $caseC `
+                -LockPath $caseLock | Out-Null
+        } catch {
+            $rejected = $true
+        }
+    } finally {
+        $lockedHeader.Dispose()
+    }
+    if (-not $rejected) {
+        throw 'Wallpaper generator did not surface a replacement failure'
+    }
+    foreach ($path in @($caseHeader, $caseC, $caseLock)) {
+        Assert-ByteArraysEqual `
+            -Expected $before[$path] `
+            -Actual ([IO.File]::ReadAllBytes($path)) `
+            -Message 'Generator failed to roll back a replacement failure'
+    }
+    $residue = @(
+        Get-ChildItem -LiteralPath $caseRoot -Force -File |
+            Where-Object { $_.Name -match '\.(?:tmp|bak)\.' }
+    )
+    if ($residue.Count -ne 0) {
+        throw 'Generator left residue after replacement rollback'
+    }
+}
+
+$generatorSandbox = Join-Path (
+    [IO.Path]::GetTempPath()
+) ('eebadge-wallpaper-generator-' + [Guid]::NewGuid().ToString('N'))
+[void](New-Item -ItemType Directory -Path $generatorSandbox)
+try {
+    $validLockText = Get-Content -Raw -LiteralPath $assetLockPath
+
+    Assert-GeneratorRejectsLockWithoutWrites `
+        -Name 'corrupt-json' `
+        -LockText '{"schemaVersion":1,' `
+        -SandboxRoot $generatorSandbox
+
+    $missingEntryLock = $validLockText | ConvertFrom-Json
+    $missingEntryLock.assets = @(
+        $missingEntryLock.assets |
+            Where-Object {
+                [string]$_.path -cne
+                    'assets/wallpaper/wallpaper_assets.h'
+            }
+    )
+    Assert-GeneratorRejectsLockWithoutWrites `
+        -Name 'missing-entry' `
+        -LockText (($missingEntryLock | ConvertTo-Json -Depth 10) + "`n") `
+        -SandboxRoot $generatorSandbox
+
+    $duplicateEntryLock = $validLockText | ConvertFrom-Json
+    $duplicateEntryLock.assets = @(
+        @($duplicateEntryLock.assets) +
+        [pscustomobject]@{
+            path = 'assets/wallpaper/wallpaper_assets.c'
+            sha256 = ('0' * 64)
+        }
+    )
+    Assert-GeneratorRejectsLockWithoutWrites `
+        -Name 'duplicate-entry' `
+        -LockText (($duplicateEntryLock | ConvertTo-Json -Depth 10) + "`n") `
+        -SandboxRoot $generatorSandbox
+
+    $invalidSchemaLock = $validLockText | ConvertFrom-Json
+    $invalidSchemaLock.schemaVersion = 99
+    Assert-GeneratorRejectsLockWithoutWrites `
+        -Name 'invalid-schema' `
+        -LockText (($invalidSchemaLock | ConvertTo-Json -Depth 10) + "`n") `
+        -SandboxRoot $generatorSandbox
+
+    Assert-GeneratorRollsBackReplacementFailure `
+        -LockText $validLockText `
+        -SandboxRoot $generatorSandbox
+} finally {
+    Remove-Item -LiteralPath $generatorSandbox -Recurse -Force
 }
 
 $fontLock = Get-Content -Raw -LiteralPath $fontLockPath | ConvertFrom-Json
