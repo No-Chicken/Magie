@@ -12,6 +12,7 @@ typedef struct {
     weather_random_source_t random;
     uint32_t sequence;
     bool dirty;
+    bool exit_requested;
 } task_weather_t;
 
 void task_weather_init(task_weather_t *task, weather_random_source_t random);

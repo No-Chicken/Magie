@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 4U
+#define APP_UI_MSG_VERSION 5U
 #define APP_UI_QUEUE_CAPACITY 16U
 
 typedef enum {
@@ -51,6 +51,9 @@ typedef struct {
     uint8_t condition;
     uint8_t theme;
     uint8_t status;
+    uint8_t hold_active;
+    uint8_t hold_percent;
+    uint8_t exit_requested;
     int16_t temperature_c;
     uint16_t humidity_percent;
     char name[24];

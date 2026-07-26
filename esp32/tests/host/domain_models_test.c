@@ -253,6 +253,7 @@ static void test_weather_task_uses_one_snapshot_per_open_session(void)
     assert(counting.provider_calls == 0U);
     assert(!weather_state_is_open(&task.state));
     assert(weather_state_snapshot(&task.state) == NULL);
+    assert(!weather_state_begin_hold(&task.state, 0U));
     assert(!task_weather_take_state(&task, 0U, &message));
 
     assert(task_weather_handle_command(&task, &command, 1U));
@@ -318,6 +319,158 @@ static void test_weather_task_publishes_error_for_invalid_source(void)
     assert(message.payload.weather.condition == WEATHER_ICON_UNKNOWN);
     assert(message.payload.weather.theme == WEATHER_THEME_NEUTRAL);
     assert(strcmp(message.payload.weather.name, "Weather unavailable") == 0);
+    assert(message.payload.weather.hold_active == 0U);
+    assert(message.payload.weather.hold_percent == 0U);
+    assert(message.payload.weather.exit_requested == 0U);
+}
+
+static void test_weather_hold_pipeline_preserves_session_snapshot(void)
+{
+    counting_random_t counting = {0};
+    const weather_random_source_t random = {
+        .next_u32 = counting_next,
+        .context = &counting,
+    };
+    task_weather_t task;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WEATHER, APP_UI_CMD_OPEN_APP);
+
+    task_weather_init(&task, random);
+    assert(task_weather_handle_command(&task, &command, 100U));
+    assert(counting.provider_calls == 1U);
+    assert(task_weather_take_state(&task, 100U, &message));
+    assert(message.payload.weather.hold_active == 0U);
+    assert(message.payload.weather.hold_percent == 0U);
+    assert(message.payload.weather.exit_requested == 0U);
+    const weather_snapshot_t snapshot =
+        *weather_state_snapshot(&task.state);
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_weather_handle_command(&task, &command, 1000U));
+    assert(!task_weather_handle_command(&task, &command, 1001U));
+    assert(task_weather_take_state(&task, 1000U, &message));
+    assert(message.payload.weather.hold_active == 1U);
+    assert(message.payload.weather.hold_percent == 0U);
+    assert(message.payload.weather.exit_requested == 0U);
+    assert(!task_weather_tick(&task, 1001U));
+    assert(!task_weather_take_state(&task, 1001U, &message));
+    assert(task_weather_tick(&task, 2999U));
+    assert(weather_state_hold_percent(&task.state) == 99U);
+    assert(task_weather_take_state(&task, 2999U, &message));
+    assert(message.payload.weather.hold_active == 1U);
+    assert(message.payload.weather.hold_percent == 99U);
+    assert(message.payload.weather.exit_requested == 0U);
+    assert(memcmp(weather_state_snapshot(&task.state), &snapshot,
+                  sizeof(snapshot)) == 0);
+    assert(counting.provider_calls == 1U);
+
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_weather_handle_command(&task, &command, 2999U));
+    assert(!task.exit_requested);
+    assert(task_weather_take_state(&task, 2999U, &message));
+    assert(message.payload.weather.hold_active == 0U);
+    assert(message.payload.weather.hold_percent == 0U);
+    assert(message.payload.weather.exit_requested == 0U);
+    assert(memcmp(weather_state_snapshot(&task.state), &snapshot,
+                  sizeof(snapshot)) == 0);
+    assert(counting.provider_calls == 1U);
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_weather_handle_command(&task, &command, 4000U));
+    assert(task_weather_take_state(&task, 4000U, &message));
+    assert(task_weather_tick(&task, 6000U));
+    assert(weather_state_hold_percent(&task.state) == 100U);
+    assert(!task.exit_requested);
+    assert(task_weather_take_state(&task, 6000U, &message));
+    assert(message.payload.weather.hold_active == 1U);
+    assert(message.payload.weather.hold_percent == 100U);
+    assert(message.payload.weather.exit_requested == 0U);
+    assert(memcmp(weather_state_snapshot(&task.state), &snapshot,
+                  sizeof(snapshot)) == 0);
+
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_weather_handle_command(&task, &command, 6000U));
+    assert(task.exit_requested);
+    assert(task_weather_take_state(&task, 6000U, &message));
+    assert(message.payload.weather.hold_active == 0U);
+    assert(message.payload.weather.hold_percent == 0U);
+    assert(message.payload.weather.exit_requested == 1U);
+    assert(counting.provider_calls == 1U);
+
+    command.type = APP_UI_CMD_REQUEST_STATE;
+    assert(task_weather_handle_command(&task, &command, 6001U));
+    assert(!task.exit_requested);
+    assert(task_weather_take_state(&task, 6001U, &message));
+    assert(message.payload.weather.exit_requested == 0U);
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_weather_handle_command(&task, &command, 7000U));
+    assert(task_weather_tick(&task, 8000U));
+    command.type = APP_UI_CMD_HOLD_CANCEL;
+    assert(task_weather_handle_command(&task, &command, 8000U));
+    assert(!task.exit_requested);
+    assert(task_weather_take_state(&task, 8000U, &message));
+    assert(message.payload.weather.hold_active == 0U);
+    assert(message.payload.weather.hold_percent == 0U);
+    assert(message.payload.weather.exit_requested == 0U);
+    assert(counting.provider_calls == 1U);
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_weather_handle_command(&task, &command, 9000U));
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_weather_handle_command(&task, &command, 11000U));
+    assert(task.exit_requested);
+    assert(task_weather_take_state(&task, 11000U, &message));
+    assert(message.payload.weather.exit_requested == 1U);
+    assert(counting.provider_calls == 1U);
+
+    command.type = APP_UI_CMD_CLOSE_APP;
+    assert(task_weather_handle_command(&task, &command, 11001U));
+    assert(!weather_state_is_open(&task.state));
+    assert(weather_state_snapshot(&task.state) == NULL);
+    assert(!task.state.hold_active);
+    assert(weather_state_hold_percent(&task.state) == 0U);
+    assert(!task.exit_requested);
+    assert(!task_weather_take_state(&task, 11001U, &message));
+
+    command.type = APP_UI_CMD_OPEN_APP;
+    assert(task_weather_handle_command(&task, &command, 12000U));
+    assert(counting.provider_calls == 2U);
+    assert(task_weather_take_state(&task, 12000U, &message));
+    assert(message.payload.weather.hold_active == 0U);
+    assert(message.payload.weather.hold_percent == 0U);
+    assert(message.payload.weather.exit_requested == 0U);
+}
+
+static void test_weather_release_catches_up_and_error_state_holds(void)
+{
+    task_weather_t task;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WEATHER, APP_UI_CMD_OPEN_APP);
+
+    task_weather_init(&task, (weather_random_source_t){0});
+    assert(task_weather_handle_command(&task, &command, 0U));
+    assert(task_weather_take_state(&task, 0U, &message));
+
+    command.type = APP_UI_CMD_HOLD_BEGIN;
+    assert(task_weather_handle_command(&task, &command, 100U));
+    assert(task_weather_take_state(&task, 100U, &message));
+    assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_ERROR);
+    assert(message.payload.weather.hold_active == 1U);
+    assert(message.payload.weather.hold_percent == 0U);
+
+    command.type = APP_UI_CMD_HOLD_RELEASE;
+    assert(task_weather_handle_command(
+        &task, &command, 100U + WEATHER_HOLD_DURATION_MS));
+    assert(task.exit_requested);
+    assert(task_weather_take_state(
+        &task, 100U + WEATHER_HOLD_DURATION_MS, &message));
+    assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_ERROR);
+    assert(message.payload.weather.hold_active == 0U);
+    assert(message.payload.weather.hold_percent == 0U);
+    assert(message.payload.weather.exit_requested == 1U);
 }
 
 static void test_pomodoro_task_commands_are_value_only(void)
@@ -751,6 +904,8 @@ int main(void)
     test_wallpaper_selection_and_repository();
     test_weather_task_uses_one_snapshot_per_open_session();
     test_weather_task_publishes_error_for_invalid_source();
+    test_weather_hold_pipeline_preserves_session_snapshot();
+    test_weather_release_catches_up_and_error_state_holds();
     test_pomodoro_task_commands_are_value_only();
     test_codex_and_wallpaper_tasks_publish_snapshots();
     test_pomodoro_hold_pipeline();
@@ -759,6 +914,6 @@ int main(void)
     test_hold_release_catches_up_without_tick();
     test_codex_edge_swipe_publishes_cleared_hold_and_exit();
     test_wallpaper_close_cancels_fullscreen_hold();
-    puts("EEBADGE_DOMAIN_MODELS_OK weather=8 sessions=2 pomodoro=1 codex_demo=4 wallpaper=1 hold=3");
+    puts("EEBADGE_DOMAIN_MODELS_OK weather=8 sessions=2 pomodoro=1 codex_demo=4 wallpaper=1 hold=4");
     return 0;
 }

@@ -29,13 +29,21 @@ void task_weather_init(task_weather_t *task, weather_random_source_t random)
     task->random = random;
     task->sequence = 0U;
     task->dirty = false;
+    task->exit_requested = false;
 }
 
 bool task_weather_tick(task_weather_t *task, uint64_t now_ms)
 {
-    (void)task;
-    (void)now_ms;
-    return false;
+    if (task == NULL || !task->state.hold_active) {
+        return false;
+    }
+    const uint8_t before = weather_state_hold_percent(&task->state);
+    (void)weather_state_update_hold(&task->state, now_ms);
+    if (weather_state_hold_percent(&task->state) == before) {
+        return false;
+    }
+    task->dirty = true;
+    return true;
 }
 
 bool task_weather_handle_command(task_weather_t *task,
@@ -46,10 +54,12 @@ bool task_weather_handle_command(task_weather_t *task,
         command->app_id != APP_ID_WEATHER) {
         return false;
     }
-    (void)now_ms;
     if (command->type == APP_UI_CMD_OPEN_APP) {
+        const bool had_exit = task->exit_requested;
+        task->exit_requested = false;
         if (weather_state_is_open(&task->state)) {
-            return false;
+            task->dirty = task->dirty || had_exit;
+            return had_exit;
         }
         weather_snapshot_t snapshot;
         const bool fetched =
@@ -58,8 +68,12 @@ bool task_weather_handle_command(task_weather_t *task,
         task->dirty = true;
         return true;
     } else if (command->type == APP_UI_CMD_CLOSE_APP) {
+        const bool had_exit = task->exit_requested;
+        task->exit_requested = false;
         if (!weather_state_is_open(&task->state)) {
-            return false;
+            weather_state_cancel_hold(&task->state);
+            task->dirty = false;
+            return had_exit;
         }
         weather_state_close(&task->state);
         task->dirty = false;
@@ -68,8 +82,33 @@ bool task_weather_handle_command(task_weather_t *task,
         if (!weather_state_is_open(&task->state)) {
             return false;
         }
+        task->exit_requested = false;
         task->dirty = true;
         return true;
+    } else if (command->type == APP_UI_CMD_HOLD_BEGIN) {
+        const bool had_exit = task->exit_requested;
+        task->exit_requested = false;
+        const bool began =
+            weather_state_begin_hold(&task->state, now_ms);
+        const bool changed = began || had_exit;
+        task->dirty = task->dirty || changed;
+        return changed;
+    } else if (command->type == APP_UI_CMD_HOLD_RELEASE) {
+        if (!task->state.hold_active) {
+            return false;
+        }
+        (void)weather_state_update_hold(&task->state, now_ms);
+        task->exit_requested =
+            weather_state_release_hold(&task->state);
+        task->dirty = true;
+        return true;
+    } else if (command->type == APP_UI_CMD_HOLD_CANCEL) {
+        const bool changed =
+            task->state.hold_active || task->exit_requested;
+        weather_state_cancel_hold(&task->state);
+        task->exit_requested = false;
+        task->dirty = task->dirty || changed;
+        return changed;
     }
     return false;
 }
@@ -96,6 +135,12 @@ bool task_weather_take_state(task_weather_t *task, uint64_t now_ms,
     message->payload.weather.status = snapshot != NULL
                                           ? APP_UI_WEATHER_STATUS_READY
                                           : APP_UI_WEATHER_STATUS_ERROR;
+    message->payload.weather.hold_active =
+        task->state.hold_active ? 1U : 0U;
+    message->payload.weather.hold_percent =
+        weather_state_hold_percent(&task->state);
+    message->payload.weather.exit_requested =
+        task->exit_requested ? 1U : 0U;
     if (snapshot == NULL) {
         copy_bounded(message->payload.weather.name,
                      sizeof(message->payload.weather.name),

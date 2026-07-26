@@ -9,8 +9,8 @@
 #include "eebadge/events/ui_state.h"
 #include "fake_runtime.h"
 
-_Static_assert(APP_UI_MSG_VERSION == 4U,
-               "Final Weather message ABI must be version 4");
+_Static_assert(APP_UI_MSG_VERSION == 5U,
+               "Weather hold message ABI must be version 5");
 _Static_assert(APP_UI_COMMAND_VERSION == 3U,
                "Final Weather command ABI must be version 3");
 
@@ -173,14 +173,20 @@ static void test_weather_session_payload_uses_final_abi(void)
     message.payload.weather.status = APP_UI_WEATHER_STATUS_READY;
     message.payload.weather.temperature_c = -12;
     message.payload.weather.humidity_percent = 93U;
+    message.payload.weather.hold_active = 1U;
+    message.payload.weather.hold_percent = 42U;
+    message.payload.weather.exit_requested = 0U;
     memcpy(message.payload.weather.name, "Snow",
            sizeof("Snow"));
 
-    assert(message.version == 4U);
+    assert(message.version == 5U);
     assert(message.payload.weather.condition == 6U);
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.temperature_c == -12);
     assert(message.payload.weather.humidity_percent == 93U);
+    assert(message.payload.weather.hold_active == 1U);
+    assert(message.payload.weather.hold_percent == 42U);
+    assert(message.payload.weather.exit_requested == 0U);
     assert(strcmp(message.payload.weather.name, "Snow") == 0);
 
     app_ui_command_t command =
