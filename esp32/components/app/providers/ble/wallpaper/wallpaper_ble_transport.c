@@ -1,0 +1,635 @@
+#include "wallpaper_ble_transport.h"
+
+#include <inttypes.h>
+#include <string.h>
+
+#include "esp_log.h"
+#include "host/ble_att.h"
+#include "host/ble_gap.h"
+#include "host/ble_gatt.h"
+#include "host/ble_hs.h"
+#include "host/ble_hs_mbuf.h"
+#include "host/ble_sm.h"
+#include "host/ble_store.h"
+#include "nimble/nimble_port.h"
+#include "nimble/nimble_port_freertos.h"
+#include "os/os_mbuf.h"
+#include "services/gap/ble_svc_gap.h"
+
+/* Canonical v1 UUIDs:
+ * A7E50000-7D3B-4F62-8A71-42E0C6B2E001 service
+ * A7E50001-7D3B-4F62-8A71-42E0C6B2E001 Control
+ * A7E50002-7D3B-4F62-8A71-42E0C6B2E001 Data
+ * A7E50003-7D3B-4F62-8A71-42E0C6B2E001 Status
+ * A7E50004-7D3B-4F62-8A71-42E0C6B2E001 Device Info
+ */
+static const ble_uuid128_t k_service_uuid = BLE_UUID128_INIT(
+    0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
+    0x62, 0x4f, 0x3b, 0x7d, 0x00, 0x00, 0xe5, 0xa7);
+static const ble_uuid128_t k_control_uuid = BLE_UUID128_INIT(
+    0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
+    0x62, 0x4f, 0x3b, 0x7d, 0x01, 0x00, 0xe5, 0xa7);
+static const ble_uuid128_t k_data_uuid = BLE_UUID128_INIT(
+    0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
+    0x62, 0x4f, 0x3b, 0x7d, 0x02, 0x00, 0xe5, 0xa7);
+static const ble_uuid128_t k_status_uuid = BLE_UUID128_INIT(
+    0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
+    0x62, 0x4f, 0x3b, 0x7d, 0x03, 0x00, 0xe5, 0xa7);
+static const ble_uuid128_t k_device_info_uuid = BLE_UUID128_INIT(
+    0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
+    0x62, 0x4f, 0x3b, 0x7d, 0x04, 0x00, 0xe5, 0xa7);
+
+static const char k_device_info[] = "EEPaki Wallpaper Transfer v1";
+static const char *const k_tag = "wallpaper_ble";
+static wallpaper_ble_transport_t *s_transport;
+
+void ble_store_config_init(void);
+
+static bool peer_from_descriptor(
+    const struct ble_gap_conn_desc *descriptor,
+    wallpaper_owner_identity_t *peer,
+    wallpaper_owner_security_t *security)
+{
+    if (descriptor == NULL || peer == NULL || security == NULL) {
+        return false;
+    }
+    memset(peer, 0, sizeof(*peer));
+    peer->length = 7U;
+    peer->bytes[0] = descriptor->peer_id_addr.type;
+    memcpy(&peer->bytes[1], descriptor->peer_id_addr.val, 6U);
+    *security = (wallpaper_owner_security_t){
+        .encrypted = descriptor->sec_state.encrypted != 0U,
+        .authenticated = descriptor->sec_state.authenticated != 0U,
+        .bonded = descriptor->sec_state.bonded != 0U,
+        /*
+         * The pinned runtime is configured SC-only. NimBLE's connection
+         * descriptor does not expose a separate SC bit, so an authenticated
+         * bonded encrypted link under that runtime is necessarily SC.
+         */
+        .secure_connections =
+            descriptor->sec_state.encrypted != 0U &&
+            descriptor->sec_state.authenticated != 0U &&
+            descriptor->sec_state.bonded != 0U,
+    };
+    return true;
+}
+
+static bool connection_is_authorized(
+    wallpaper_ble_transport_t *transport,
+    uint16_t connection_handle)
+{
+    return transport != NULL &&
+           connection_handle != BLE_HS_CONN_HANDLE_NONE &&
+           atomic_load_explicit(
+               &transport->authorized_connection_handle,
+               memory_order_acquire) == connection_handle;
+}
+
+static int append_status_value(
+    wallpaper_ble_transport_t *transport, struct os_mbuf *output)
+{
+    uint8_t value[32];
+    uint16_t length;
+    portENTER_CRITICAL(&transport->status_lock);
+    length = transport->status_length;
+    memcpy(value, transport->status_value, length);
+    portEXIT_CRITICAL(&transport->status_lock);
+    return os_mbuf_append(output, value, length) == 0
+               ? 0
+               : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+static int append_device_info(struct os_mbuf *output)
+{
+    const size_t length = strlen(k_device_info);
+    return os_mbuf_append(output, k_device_info, length) == 0
+               ? 0
+               : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+int wallpaper_ble_gatt_access_callback(
+    uint16_t connection_handle, uint16_t attribute_handle,
+    struct ble_gatt_access_ctxt *context, void *arg)
+{
+    (void)attribute_handle;
+    wallpaper_ble_transport_t *transport = s_transport;
+    const uintptr_t characteristic = (uintptr_t)arg;
+    if (transport == NULL || context == NULL) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+
+    struct ble_gap_conn_desc descriptor;
+    wallpaper_ble_event_t event_value = {
+        .connection_handle = connection_handle,
+    };
+    if (ble_gap_conn_find(connection_handle, &descriptor) != 0 ||
+        !peer_from_descriptor(
+            &descriptor, &event_value.peer, &event_value.security) ||
+        !event_value.security.encrypted ||
+        !event_value.security.authenticated) {
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    }
+    if (!connection_is_authorized(transport, connection_handle)) {
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+    }
+
+    if (context->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        if (characteristic == 3U) {
+            event_value.type = WALLPAPER_BLE_EVENT_CONNECTED;
+            if (xQueueSend(
+                    transport->event_queue, &event_value, 0) != pdTRUE) {
+                atomic_store_explicit(
+                    &transport->overflow_busy, true,
+                    memory_order_release);
+            }
+            return append_status_value(transport, context->om);
+        }
+        if (characteristic == 4U) {
+            event_value.type = WALLPAPER_BLE_EVENT_CONNECTED;
+            if (xQueueSend(
+                    transport->event_queue, &event_value, 0) != pdTRUE) {
+                atomic_store_explicit(
+                    &transport->overflow_busy, true,
+                    memory_order_release);
+            }
+            return append_device_info(context->om);
+        }
+        return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    }
+    if (context->op != BLE_GATT_ACCESS_OP_WRITE_CHR ||
+        (characteristic != 1U && characteristic != 2U)) {
+        return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    }
+
+    const uint16_t length = OS_MBUF_PKTLEN(context->om);
+    if (length == 0U ||
+        length > WALLPAPER_BLE_CALLBACK_MAX_FRAME_BYTES) {
+        atomic_store_explicit(
+            &transport->overflow_busy, true, memory_order_release);
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    event_value.type = characteristic == 1U
+                           ? WALLPAPER_BLE_EVENT_CONTROL_FRAME
+                           : WALLPAPER_BLE_EVENT_DATA_FRAME;
+    if (ble_hs_mbuf_to_flat(
+            context->om, event_value.frame, sizeof(event_value.frame),
+            &event_value.frame_length) != 0 ||
+        event_value.frame_length != length) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (xQueueSend(transport->event_queue, &event_value, 0) != pdTRUE) {
+        atomic_store_explicit(
+            &transport->overflow_busy, true, memory_order_release);
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    return 0;
+}
+
+static bool start_advertising_now(wallpaper_ble_transport_t *transport);
+
+int wallpaper_ble_gap_event_callback(
+    struct ble_gap_event *event, void *arg)
+{
+    wallpaper_ble_transport_t *transport = arg;
+    if (transport == NULL || event == NULL) {
+        return 0;
+    }
+    wallpaper_ble_event_t event_value = {0};
+
+    if (event->type == BLE_GAP_EVENT_CONNECT) {
+        if (event->connect.status == 0) {
+            event_value.type = WALLPAPER_BLE_EVENT_CONNECTED;
+            event_value.connection_handle = event->connect.conn_handle;
+            atomic_store_explicit(
+                &transport->connection_handle,
+                event->connect.conn_handle, memory_order_release);
+            if (xQueueSend(
+                    transport->event_queue, &event_value, 0) != pdTRUE) {
+                atomic_store_explicit(
+                    &transport->overflow_busy, true,
+                    memory_order_release);
+            }
+            (void)ble_gap_security_initiate(event->connect.conn_handle);
+        } else if (atomic_load_explicit(
+                       &transport->advertising_requested,
+                       memory_order_acquire)) {
+            (void)start_advertising_now(transport);
+        }
+        return 0;
+    }
+    if (event->type == BLE_GAP_EVENT_ENC_CHANGE) {
+        struct ble_gap_conn_desc descriptor;
+        event_value.type = WALLPAPER_BLE_EVENT_SECURED;
+        event_value.connection_handle = event->enc_change.conn_handle;
+        if (event->enc_change.status == 0) {
+            if (ble_gap_conn_find(
+                    event->enc_change.conn_handle, &descriptor) == 0) {
+                (void)peer_from_descriptor(
+                    &descriptor, &event_value.peer,
+                    &event_value.security);
+            }
+        }
+        if (xQueueSend(
+                transport->event_queue, &event_value, 0) != pdTRUE) {
+            atomic_store_explicit(
+                &transport->overflow_busy, true,
+                memory_order_release);
+        }
+        return 0;
+    }
+    if (event->type == BLE_GAP_EVENT_DISCONNECT) {
+        event_value.type = WALLPAPER_BLE_EVENT_DISCONNECTED;
+        event_value.connection_handle =
+            event->disconnect.conn.conn_handle;
+        (void)peer_from_descriptor(
+            &event->disconnect.conn,
+            &event_value.peer, &event_value.security);
+        atomic_store_explicit(
+            &transport->connection_handle,
+            BLE_HS_CONN_HANDLE_NONE, memory_order_release);
+        atomic_store_explicit(
+            &transport->authorized_connection_handle,
+            BLE_HS_CONN_HANDLE_NONE, memory_order_release);
+        if (xQueueSend(
+                transport->event_queue, &event_value, 0) != pdTRUE) {
+            atomic_store_explicit(
+                &transport->overflow_busy, true,
+                memory_order_release);
+        }
+        if (atomic_load_explicit(
+                &transport->advertising_requested,
+                memory_order_acquire)) {
+            (void)start_advertising_now(transport);
+        }
+        return 0;
+    }
+    if (event->type == BLE_GAP_EVENT_PASSKEY_ACTION) {
+        event_value.type = WALLPAPER_BLE_EVENT_PASSKEY_DISPLAYED;
+        event_value.connection_handle = event->passkey.conn_handle;
+        if (xQueueSend(
+                transport->event_queue, &event_value, 0) != pdTRUE) {
+            atomic_store_explicit(
+                &transport->overflow_busy, true,
+                memory_order_release);
+        }
+        if (event->passkey.params.action == BLE_SM_IOACT_DISP &&
+            atomic_load_explicit(
+                &transport->passkey_valid, memory_order_acquire)) {
+            struct ble_sm_io input = {
+                .action = BLE_SM_IOACT_DISP,
+                .passkey = atomic_load_explicit(
+                    &transport->passkey, memory_order_acquire),
+            };
+            return ble_sm_inject_io(
+                event->passkey.conn_handle, &input);
+        }
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+    }
+    if (event->type == BLE_GAP_EVENT_REPEAT_PAIRING) {
+        return BLE_GAP_REPEAT_PAIRING_IGNORE;
+    }
+    return 0;
+}
+
+static const struct ble_gatt_chr_def k_characteristics[] = {
+    {
+        .uuid = &k_control_uuid.u,
+        .access_cb = wallpaper_ble_gatt_access_callback,
+        .arg = (void *)(uintptr_t)1U,
+        .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_INDICATE |
+                 BLE_GATT_CHR_F_WRITE_ENC |
+                 BLE_GATT_CHR_F_WRITE_AUTHEN,
+        .val_handle = NULL,
+    },
+    {
+        .uuid = &k_data_uuid.u,
+        .access_cb = wallpaper_ble_gatt_access_callback,
+        .arg = (void *)(uintptr_t)2U,
+        .flags = BLE_GATT_CHR_F_WRITE_NO_RSP |
+                 BLE_GATT_CHR_F_WRITE_ENC |
+                 BLE_GATT_CHR_F_WRITE_AUTHEN,
+        .val_handle = NULL,
+    },
+    {
+        .uuid = &k_status_uuid.u,
+        .access_cb = wallpaper_ble_gatt_access_callback,
+        .arg = (void *)(uintptr_t)3U,
+        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY |
+                 BLE_GATT_CHR_F_READ_ENC |
+                 BLE_GATT_CHR_F_READ_AUTHEN,
+        .val_handle = NULL,
+    },
+    {
+        .uuid = &k_device_info_uuid.u,
+        .access_cb = wallpaper_ble_gatt_access_callback,
+        .arg = (void *)(uintptr_t)4U,
+        .flags = BLE_GATT_CHR_F_READ |
+                 BLE_GATT_CHR_F_READ_ENC |
+                 BLE_GATT_CHR_F_READ_AUTHEN,
+        .val_handle = NULL,
+    },
+    {0},
+};
+
+static struct ble_gatt_svc_def k_services[] = {
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = &k_service_uuid.u,
+        .characteristics = k_characteristics,
+    },
+    {0},
+};
+
+static void register_callback(
+    struct ble_gatt_register_ctxt *context, void *arg)
+{
+    wallpaper_ble_transport_t *transport = arg;
+    if (context == NULL || transport == NULL ||
+        context->op != BLE_GATT_REGISTER_OP_CHR) {
+        return;
+    }
+    if (ble_uuid_cmp(
+            context->chr.chr_def->uuid, &k_control_uuid.u) == 0) {
+        transport->control_value_handle = context->chr.val_handle;
+    } else if (ble_uuid_cmp(
+                   context->chr.chr_def->uuid, &k_data_uuid.u) == 0) {
+        transport->data_value_handle = context->chr.val_handle;
+    } else if (ble_uuid_cmp(
+                   context->chr.chr_def->uuid, &k_status_uuid.u) == 0) {
+        transport->status_value_handle = context->chr.val_handle;
+    } else if (ble_uuid_cmp(
+                   context->chr.chr_def->uuid,
+                   &k_device_info_uuid.u) == 0) {
+        transport->device_info_value_handle = context->chr.val_handle;
+    }
+}
+
+static bool start_advertising_now(wallpaper_ble_transport_t *transport)
+{
+    static const uint8_t name[] = "EEPaki";
+    struct ble_hs_adv_fields fields = {0};
+    fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+    fields.name = name;
+    fields.name_len = sizeof(name) - 1U;
+    fields.name_is_complete = 1U;
+    fields.uuids128 = (ble_uuid128_t *)&k_service_uuid;
+    fields.num_uuids128 = 1U;
+    fields.uuids128_is_complete = 1U;
+    if (ble_gap_adv_set_fields(&fields) != 0) {
+        return false;
+    }
+    struct ble_gap_adv_params parameters = {0};
+    parameters.conn_mode = BLE_GAP_CONN_MODE_UND;
+    parameters.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    const int result = ble_gap_adv_start(
+        transport->own_address_type, NULL, BLE_HS_FOREVER,
+        &parameters, wallpaper_ble_gap_event_callback, transport);
+    return result == 0 || result == BLE_HS_EALREADY;
+}
+
+static void host_sync_callback(void)
+{
+    wallpaper_ble_transport_t *transport = s_transport;
+    if (transport == NULL ||
+        ble_hs_id_infer_auto(
+            0, &transport->own_address_type) != 0) {
+        return;
+    }
+    atomic_store_explicit(
+        &transport->host_ready, true, memory_order_release);
+    if (atomic_load_explicit(
+            &transport->advertising_requested,
+            memory_order_acquire)) {
+        (void)start_advertising_now(transport);
+    }
+}
+
+static void host_reset_callback(int reason)
+{
+    ESP_LOGE(k_tag, "NimBLE host reset: %d", reason);
+    if (s_transport != NULL) {
+        atomic_store_explicit(
+            &s_transport->host_ready, false, memory_order_release);
+    }
+}
+
+static void host_task(void *arg)
+{
+    (void)arg;
+    nimble_port_run();
+    nimble_port_freertos_deinit();
+}
+
+esp_err_t wallpaper_ble_transport_init(
+    wallpaper_ble_transport_t *transport)
+{
+    if (transport == NULL || s_transport != NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    memset(transport, 0, sizeof(*transport));
+    transport->status_lock = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+    atomic_init(
+        &transport->connection_handle, BLE_HS_CONN_HANDLE_NONE);
+    atomic_init(
+        &transport->authorized_connection_handle,
+        BLE_HS_CONN_HANDLE_NONE);
+    atomic_init(&transport->passkey, 0U);
+    atomic_init(&transport->passkey_valid, false);
+    atomic_init(&transport->host_ready, false);
+    atomic_init(&transport->advertising_requested, false);
+    atomic_init(&transport->overflow_busy, false);
+    transport->event_queue = xQueueCreate(
+        WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH,
+        sizeof(wallpaper_ble_event_t));
+    if (transport->event_queue == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t error = nimble_port_init();
+    if (error != ESP_OK) {
+        vQueueDelete(transport->event_queue);
+        transport->event_queue = NULL;
+        return error;
+    }
+    s_transport = transport;
+    ble_hs_cfg.reset_cb = host_reset_callback;
+    ble_hs_cfg.sync_cb = host_sync_callback;
+    ble_hs_cfg.gatts_register_cb = register_callback;
+    ble_hs_cfg.gatts_register_arg = transport;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;
+    ble_hs_cfg.sm_bonding = 1U;
+    ble_hs_cfg.sm_mitm = 1U;
+    ble_hs_cfg.sm_sc = 1U;
+    ble_hs_cfg.sm_our_key_dist =
+        BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist =
+        BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    if (ble_att_set_preferred_mtu(
+            WALLPAPER_BLE_CALLBACK_MAX_FRAME_BYTES) != 0 ||
+        ble_gatts_count_cfg(k_services) != 0 ||
+        ble_gatts_add_svcs(k_services) != 0 ||
+        ble_svc_gap_device_name_set("EEPaki") != 0) {
+        s_transport = NULL;
+        (void)nimble_port_deinit();
+        vQueueDelete(transport->event_queue);
+        transport->event_queue = NULL;
+        return ESP_FAIL;
+    }
+    ble_store_config_init();
+    transport->initialized = true;
+    nimble_port_freertos_init(host_task);
+    return ESP_OK;
+}
+
+void wallpaper_ble_transport_deinit(
+    wallpaper_ble_transport_t *transport)
+{
+    if (transport == NULL || !transport->initialized) {
+        return;
+    }
+    wallpaper_ble_transport_stop_advertising(transport);
+    wallpaper_ble_transport_disconnect(transport);
+    (void)nimble_port_stop();
+    (void)nimble_port_deinit();
+    if (transport->event_queue != NULL) {
+        vQueueDelete(transport->event_queue);
+    }
+    if (s_transport == transport) {
+        s_transport = NULL;
+    }
+    memset(transport, 0, sizeof(*transport));
+}
+
+bool wallpaper_ble_transport_start_advertising(
+    wallpaper_ble_transport_t *transport,
+    bool pairing_enabled, uint32_t passkey)
+{
+    if (transport == NULL || !transport->initialized ||
+        (pairing_enabled && passkey > 999999U)) {
+        return false;
+    }
+    atomic_store_explicit(
+        &transport->passkey, passkey, memory_order_release);
+    atomic_store_explicit(
+        &transport->passkey_valid,
+        pairing_enabled, memory_order_release);
+    atomic_store_explicit(
+        &transport->advertising_requested, true,
+        memory_order_release);
+    return !atomic_load_explicit(
+               &transport->host_ready, memory_order_acquire) ||
+           start_advertising_now(transport);
+}
+
+void wallpaper_ble_transport_stop_advertising(
+    wallpaper_ble_transport_t *transport)
+{
+    if (transport == NULL || !transport->initialized) {
+        return;
+    }
+    atomic_store_explicit(
+        &transport->advertising_requested, false,
+        memory_order_release);
+    atomic_store_explicit(
+        &transport->passkey_valid, false, memory_order_release);
+    const int result = ble_gap_adv_stop();
+    if (result != 0 && result != BLE_HS_EALREADY) {
+        ESP_LOGW(k_tag, "advertising stop failed: %d", result);
+    }
+}
+
+void wallpaper_ble_transport_disconnect(
+    wallpaper_ble_transport_t *transport)
+{
+    if (transport == NULL || !transport->initialized) {
+        return;
+    }
+    const uint16_t connection_handle = atomic_load_explicit(
+        &transport->connection_handle, memory_order_acquire);
+    atomic_store_explicit(
+        &transport->authorized_connection_handle,
+        BLE_HS_CONN_HANDLE_NONE, memory_order_release);
+    if (connection_handle != BLE_HS_CONN_HANDLE_NONE) {
+        const int result = ble_gap_terminate(
+            connection_handle, BLE_ERR_REM_USER_CONN_TERM);
+        if (result != 0 && result != BLE_HS_ENOTCONN) {
+            ESP_LOGW(k_tag, "disconnect failed: %d", result);
+        }
+    }
+}
+
+bool wallpaper_ble_transport_take_event(
+    wallpaper_ble_transport_t *transport,
+    wallpaper_ble_event_t *event)
+{
+    if (transport == NULL || event == NULL ||
+        transport->event_queue == NULL) {
+        return false;
+    }
+    if (xQueueReceive(transport->event_queue, event, 0) == pdTRUE) {
+        return true;
+    }
+    if (atomic_exchange_explicit(
+            &transport->overflow_busy, false,
+            memory_order_acq_rel)) {
+        memset(event, 0, sizeof(*event));
+        event->type = WALLPAPER_BLE_EVENT_BUSY;
+        event->connection_handle = atomic_load_explicit(
+            &transport->connection_handle, memory_order_acquire);
+        return true;
+    }
+    return false;
+}
+
+void wallpaper_ble_transport_authorize_connection(
+    wallpaper_ble_transport_t *transport,
+    uint16_t connection_handle, bool authorized)
+{
+    if (transport == NULL) {
+        return;
+    }
+    atomic_store_explicit(
+        &transport->authorized_connection_handle,
+        authorized ? connection_handle : BLE_HS_CONN_HANDLE_NONE,
+        memory_order_release);
+}
+
+bool wallpaper_ble_transport_publish_status(
+    wallpaper_ble_transport_t *transport,
+    const uint8_t *bytes, size_t length)
+{
+    if (transport == NULL || bytes == NULL || length == 0U ||
+        length > sizeof(transport->status_value) ||
+        transport->status_value_handle == 0U) {
+        return false;
+    }
+    portENTER_CRITICAL(&transport->status_lock);
+    memcpy(transport->status_value, bytes, length);
+    transport->status_length = (uint16_t)length;
+    portEXIT_CRITICAL(&transport->status_lock);
+
+    const uint16_t connection_handle = atomic_load_explicit(
+        &transport->authorized_connection_handle,
+        memory_order_acquire);
+    if (connection_handle == BLE_HS_CONN_HANDLE_NONE) {
+        return false;
+    }
+    struct os_mbuf *packet = ble_hs_mbuf_from_flat(
+        bytes, (uint16_t)length);
+    return packet != NULL &&
+           ble_gatts_notify_custom(
+               connection_handle,
+               transport->status_value_handle, packet) == 0;
+}
+
+bool wallpaper_ble_transport_factory_reset(
+    wallpaper_ble_transport_t *transport)
+{
+    if (transport == NULL || !transport->initialized) {
+        return false;
+    }
+    wallpaper_ble_transport_stop_advertising(transport);
+    wallpaper_ble_transport_disconnect(transport);
+    return ble_store_clear() == 0;
+}

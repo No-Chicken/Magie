@@ -1,0 +1,83 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "wallpaper_owner_store.h"
+
+/*
+ * NimBLE host callbacks copy at most one negotiated ATT value into this
+ * fixed queue and always use a zero-tick send. Queue overflow becomes one
+ * coalesced WALLPAPER_BLE_EVENT_BUSY for the I/O worker; it never blocks the
+ * host callback.
+ */
+#define WALLPAPER_BLE_CALLBACK_MAX_FRAME_BYTES 512U
+#define WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH 8U
+#define WALLPAPER_BLE_DEVICE_INFO_MAX_BYTES 32U
+
+typedef enum {
+    WALLPAPER_BLE_EVENT_CONNECTED = 0,
+    WALLPAPER_BLE_EVENT_SECURED,
+    WALLPAPER_BLE_EVENT_DISCONNECTED,
+    WALLPAPER_BLE_EVENT_CONTROL_FRAME,
+    WALLPAPER_BLE_EVENT_DATA_FRAME,
+    WALLPAPER_BLE_EVENT_PASSKEY_DISPLAYED,
+    WALLPAPER_BLE_EVENT_BUSY
+} wallpaper_ble_event_type_t;
+
+typedef struct {
+    wallpaper_ble_event_type_t type;
+    uint16_t connection_handle;
+    wallpaper_owner_identity_t peer;
+    wallpaper_owner_security_t security;
+    uint16_t frame_length;
+    uint8_t frame[WALLPAPER_BLE_CALLBACK_MAX_FRAME_BYTES];
+} wallpaper_ble_event_t;
+
+typedef struct {
+    QueueHandle_t event_queue;
+    portMUX_TYPE status_lock;
+    _Atomic uint16_t connection_handle;
+    _Atomic uint16_t authorized_connection_handle;
+    _Atomic uint32_t passkey;
+    _Atomic bool passkey_valid;
+    _Atomic bool host_ready;
+    _Atomic bool advertising_requested;
+    _Atomic bool overflow_busy;
+    uint8_t own_address_type;
+    uint16_t control_value_handle;
+    uint16_t data_value_handle;
+    uint16_t status_value_handle;
+    uint16_t device_info_value_handle;
+    uint8_t status_value[32];
+    uint16_t status_length;
+    bool initialized;
+} wallpaper_ble_transport_t;
+
+esp_err_t wallpaper_ble_transport_init(
+    wallpaper_ble_transport_t *transport);
+void wallpaper_ble_transport_deinit(
+    wallpaper_ble_transport_t *transport);
+bool wallpaper_ble_transport_start_advertising(
+    wallpaper_ble_transport_t *transport,
+    bool pairing_enabled, uint32_t passkey);
+void wallpaper_ble_transport_stop_advertising(
+    wallpaper_ble_transport_t *transport);
+void wallpaper_ble_transport_disconnect(
+    wallpaper_ble_transport_t *transport);
+bool wallpaper_ble_transport_take_event(
+    wallpaper_ble_transport_t *transport,
+    wallpaper_ble_event_t *event);
+void wallpaper_ble_transport_authorize_connection(
+    wallpaper_ble_transport_t *transport,
+    uint16_t connection_handle, bool authorized);
+bool wallpaper_ble_transport_publish_status(
+    wallpaper_ble_transport_t *transport,
+    const uint8_t *bytes, size_t length);
+bool wallpaper_ble_transport_factory_reset(
+    wallpaper_ble_transport_t *transport);

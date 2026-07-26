@@ -12,6 +12,7 @@
 #include "task_pomodoro.h"
 #include "task_wallpaper.h"
 #include "task_weather.h"
+#include "wallpaper_io_worker.h"
 
 #define TASK_RUNTIME_PERIOD_MS 20U
 #define TASK_RUNTIME_COMMAND_CAPACITY 16U
@@ -90,9 +91,6 @@ static void runtime_task(void *arg)
     task_weather_init(&s_weather, random);
     task_pomodoro_init(&s_pomodoro, now_ms);
     task_codex_usage_init(&s_codex_usage, now_ms);
-    task_wallpaper_init(&s_wallpaper);
-    (void)task_wallpaper_configure_result_drain_limit(
-        &s_wallpaper, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
 
     for (;;) {
         app_ui_command_t command;
@@ -114,16 +112,25 @@ esp_err_t task_runtime_start(void)
     if (s_started) {
         return ESP_OK;
     }
+    task_wallpaper_init(&s_wallpaper);
+    (void)task_wallpaper_configure_result_drain_limit(
+        &s_wallpaper, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
+    esp_err_t error = wallpaper_io_worker_start(&s_wallpaper);
+    if (error != ESP_OK) {
+        return error;
+    }
     s_command_queue = xQueueCreate(
         TASK_RUNTIME_COMMAND_CAPACITY, sizeof(app_ui_command_t));
     if (s_command_queue == NULL) {
+        wallpaper_io_worker_stop();
         return ESP_ERR_NO_MEM;
     }
-    esp_err_t error = app_event_handler_register(
+    error = app_event_handler_register(
         APP_EVT_UI_COMMAND, command_event_handler, NULL);
     if (error != ESP_OK) {
         vQueueDelete(s_command_queue);
         s_command_queue = NULL;
+        wallpaper_io_worker_stop();
         return error;
     }
     if (xTaskCreate(runtime_task, "business_runtime",
@@ -131,6 +138,7 @@ esp_err_t task_runtime_start(void)
                     TASK_RUNTIME_PRIORITY, NULL) != pdPASS) {
         vQueueDelete(s_command_queue);
         s_command_queue = NULL;
+        wallpaper_io_worker_stop();
         return ESP_ERR_NO_MEM;
     }
     s_started = true;

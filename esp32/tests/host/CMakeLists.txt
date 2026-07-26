@@ -152,6 +152,20 @@ add_custom_target(wallpaper_transfer_service_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_transfer_service_test>
     DEPENDS wallpaper_transfer_service_test)
 
+add_executable(wallpaper_owner_test
+    wallpaper_owner_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_owner_store.c)
+
+target_compile_features(wallpaper_owner_test PRIVATE c_std_11)
+target_compile_options(wallpaper_owner_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_owner_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+
+add_custom_target(wallpaper_owner_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_owner_test>
+    DEPENDS wallpaper_owner_test)
+
 add_executable(wallpaper_repository_test
     wallpaper_repository_test.c
     fakes/fake_wallpaper_storage.c
