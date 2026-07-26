@@ -12,6 +12,10 @@
 #include <io.h>
 #endif
 
+_Static_assert(
+    EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES <= 512U,
+    "publication copy chunk exceeds the Wallpaper I/O stack budget");
+
 static bool bounded_length(
     const char *text, size_t maximum, size_t *length)
 {
@@ -372,7 +376,7 @@ static bool directory_rename(void *ctx, const char *from, const char *to)
         return false;
     }
 
-    uint8_t buffer[4096];
+    uint8_t buffer[EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES];
     bool copied = true;
     for (;;) {
         context->filesystem_calls++;

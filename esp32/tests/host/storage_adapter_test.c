@@ -9,6 +9,14 @@
 
 #include "eebadge/storage.h"
 
+#ifndef EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES
+#define EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES 4096U
+#endif
+
+_Static_assert(
+    EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES == 512U,
+    "immutable publication copy chunk must be exactly 512 bytes");
+
 static char g_test_directory[256];
 
 typedef struct {
@@ -38,6 +46,7 @@ static void cleanup_test_directory(void)
         "adapter_old.bin", "adapter_new.bin", "adapter_sync.bin",
         "adapter_a.bin", "adapter_b.bin", "adapter_target.bin",
         "adapter_failure.bin", "adapter_partial.bin", "bad..leaf",
+        "adapter_multichunk.bin", "adapter_multitarget.bin",
     };
     char path[320];
     for (size_t index = 0U;
@@ -169,6 +178,39 @@ static void put_store_bytes(
     assert(store->sync(store->ctx, key));
 }
 
+static uint32_t hash_update(
+    uint32_t hash, const uint8_t *bytes, size_t length)
+{
+    for (size_t index = 0U; index < length; ++index) {
+        hash ^= bytes[index];
+        hash *= UINT32_C(16777619);
+    }
+    return hash;
+}
+
+static void assert_store_bytes_chunked(
+    eebadge_blob_store_t *store, const char *key,
+    const uint8_t *expected, size_t length)
+{
+    uint8_t actual[EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES];
+    uint32_t expected_hash = UINT32_C(2166136261);
+    uint32_t actual_hash = UINT32_C(2166136261);
+    size_t offset = 0U;
+    while (offset < length) {
+        const size_t remaining = length - offset;
+        const size_t count =
+            remaining < sizeof(actual) ? remaining : sizeof(actual);
+        assert(store->read(
+            store->ctx, key, (uint32_t)offset, actual, count));
+        assert(memcmp(actual, &expected[offset], count) == 0);
+        expected_hash = hash_update(
+            expected_hash, &expected[offset], count);
+        actual_hash = hash_update(actual_hash, actual, count);
+        offset += count;
+    }
+    assert(actual_hash == expected_hash);
+}
+
 static void test_direct_callbacks_reject_hostile_keys_without_filesystem_calls(void)
 {
     eebadge_directory_context_t context;
@@ -254,12 +296,38 @@ static void test_competing_contexts_publish_exactly_one_target(void)
     assert(first.remove(first.ctx, "adapter_b.bin"));
 }
 
+static void test_publish_copies_many_bounded_chunks_exactly(void)
+{
+    static uint8_t bytes[1537];
+    for (size_t index = 0U; index < sizeof(bytes); ++index) {
+        bytes[index] = (uint8_t)(index * 37U + 11U);
+    }
+    eebadge_directory_context_t context;
+    assert(eebadge_directory_context_init(&context, g_test_directory));
+    eebadge_blob_store_t store = eebadge_directory_blob_store(&context);
+    put_store_bytes(
+        &store, "adapter_multichunk.bin", bytes, sizeof(bytes));
+    assert(store.remove(store.ctx, "adapter_multitarget.bin"));
+    assert(store.rename(
+        store.ctx, "adapter_multichunk.bin",
+        "adapter_multitarget.bin"));
+    assert(!physical_leaf_exists("adapter_multichunk.bin"));
+    assert(physical_leaf_size("adapter_multitarget.bin") == sizeof(bytes));
+    assert_store_bytes_chunked(
+        &store, "adapter_multitarget.bin", bytes, sizeof(bytes));
+    assert(store.remove(store.ctx, "adapter_multitarget.bin"));
+}
+
 typedef enum {
     PUBLISH_FAIL_COPY,
     PUBLISH_FAIL_SYNC,
     PUBLISH_FAIL_DESTINATION_CLOSE,
     PUBLISH_FAIL_CLEANUP_REMOVE,
     PUBLISH_FAIL_SOURCE_DELETE,
+    PUBLISH_FAIL_READ_AFTER_CHUNK,
+    PUBLISH_SHORT_WRITE_SUCCESS,
+    PUBLISH_SHORT_WRITE_FAILURE,
+    PUBLISH_FAIL_SOURCE_CLOSE,
 } publish_failure_t;
 
 typedef struct {
@@ -276,6 +344,10 @@ static int injected_read(
 {
     publish_failure_state_t *state = ctx;
     state->reads++;
+    if (state->failure == PUBLISH_FAIL_READ_AFTER_CHUNK &&
+        state->reads == 2U) {
+        return -1;
+    }
     return _read(descriptor, bytes, length);
 }
 
@@ -288,6 +360,15 @@ static int injected_write(
          state->failure == PUBLISH_FAIL_CLEANUP_REMOVE) &&
         state->writes == 1U) {
         return -1;
+    }
+    if (state->failure == PUBLISH_SHORT_WRITE_FAILURE &&
+        state->writes == 2U) {
+        return -1;
+    }
+    if (state->failure == PUBLISH_SHORT_WRITE_SUCCESS ||
+        state->failure == PUBLISH_SHORT_WRITE_FAILURE) {
+        const unsigned short_length = length < 73U ? length : 73U;
+        return _write(descriptor, bytes, short_length);
     }
     return _write(descriptor, bytes, length);
 }
@@ -311,6 +392,10 @@ static int injected_close(void *ctx, int descriptor)
         state->closes == 1U) {
         return -1;
     }
+    if (state->failure == PUBLISH_FAIL_SOURCE_CLOSE &&
+        state->closes == 2U) {
+        return -1;
+    }
     return result;
 }
 
@@ -325,6 +410,19 @@ static int injected_remove(void *ctx, const char *path)
         return -1;
     }
     return _unlink(path);
+}
+
+static eebadge_directory_publish_ops_t injected_publish_ops(
+    publish_failure_state_t *state)
+{
+    return (eebadge_directory_publish_ops_t){
+        .read = injected_read,
+        .write = injected_write,
+        .sync = injected_sync,
+        .close = injected_close,
+        .remove = injected_remove,
+        .ctx = state,
+    };
 }
 
 static void test_publish_failures_preserve_source_and_consume_each_close_once(void)
@@ -352,14 +450,8 @@ static void test_publish_failures_preserve_source_and_consume_each_close_once(vo
         assert(store.remove(store.ctx, "adapter_partial.bin"));
 
         publish_failure_state_t state = {.failure = failures[index]};
-        const eebadge_directory_publish_ops_t ops = {
-            .read = injected_read,
-            .write = injected_write,
-            .sync = injected_sync,
-            .close = injected_close,
-            .remove = injected_remove,
-            .ctx = &state,
-        };
+        const eebadge_directory_publish_ops_t ops =
+            injected_publish_ops(&state);
         eebadge_directory_context_set_publish_ops(&context, &ops);
         assert(!store.rename(
             store.ctx, "adapter_failure.bin", "adapter_partial.bin"));
@@ -382,6 +474,84 @@ static void test_publish_failures_preserve_source_and_consume_each_close_once(vo
         assert(store.remove(store.ctx, "adapter_failure.bin"));
         assert(store.remove(store.ctx, "adapter_partial.bin"));
     }
+}
+
+static void test_read_short_write_and_source_close_callbacks(void)
+{
+    static uint8_t source_bytes[1537];
+    for (size_t index = 0U; index < sizeof(source_bytes); ++index) {
+        source_bytes[index] = (uint8_t)(index * 19U + 7U);
+    }
+    static const publish_failure_t failures[] = {
+        PUBLISH_FAIL_READ_AFTER_CHUNK,
+        PUBLISH_SHORT_WRITE_FAILURE,
+        PUBLISH_FAIL_SOURCE_CLOSE,
+    };
+    for (size_t index = 0U;
+         index < sizeof(failures) / sizeof(failures[0]); ++index) {
+        eebadge_directory_context_t context;
+        assert(eebadge_directory_context_init(
+            &context, g_test_directory));
+        eebadge_blob_store_t store =
+            eebadge_directory_blob_store(&context);
+        put_store_bytes(
+            &store, "adapter_failure.bin",
+            source_bytes, sizeof(source_bytes));
+        assert(store.remove(store.ctx, "adapter_partial.bin"));
+        publish_failure_state_t state = {.failure = failures[index]};
+        const eebadge_directory_publish_ops_t ops =
+            injected_publish_ops(&state);
+        eebadge_directory_context_set_publish_ops(&context, &ops);
+        assert(!store.rename(
+            store.ctx, "adapter_failure.bin", "adapter_partial.bin"));
+        assert_store_bytes_chunked(
+            &store, "adapter_failure.bin",
+            source_bytes, sizeof(source_bytes));
+        assert(!physical_leaf_exists("adapter_partial.bin"));
+        assert(state.closes == 2U);
+        assert(state.removes == 1U);
+        if (failures[index] == PUBLISH_FAIL_READ_AFTER_CHUNK) {
+            assert(state.reads == 2U);
+            assert(state.writes >= 1U);
+        }
+        if (failures[index] == PUBLISH_SHORT_WRITE_FAILURE) {
+            assert(state.writes == 2U);
+        }
+        eebadge_directory_context_set_publish_ops(&context, NULL);
+        assert(store.remove(store.ctx, "adapter_failure.bin"));
+    }
+
+    eebadge_directory_context_t success_context;
+    assert(eebadge_directory_context_init(
+        &success_context, g_test_directory));
+    eebadge_blob_store_t success_store =
+        eebadge_directory_blob_store(&success_context);
+    put_store_bytes(
+        &success_store, "adapter_failure.bin",
+        source_bytes, sizeof(source_bytes));
+    assert(success_store.remove(
+        success_store.ctx, "adapter_partial.bin"));
+    publish_failure_state_t success = {
+        .failure = PUBLISH_SHORT_WRITE_SUCCESS,
+    };
+    const eebadge_directory_publish_ops_t success_ops =
+        injected_publish_ops(&success);
+    eebadge_directory_context_set_publish_ops(
+        &success_context, &success_ops);
+    assert(success_store.rename(
+        success_store.ctx,
+        "adapter_failure.bin", "adapter_partial.bin"));
+    assert(!physical_leaf_exists("adapter_failure.bin"));
+    assert_store_bytes_chunked(
+        &success_store, "adapter_partial.bin",
+        source_bytes, sizeof(source_bytes));
+    assert(success.writes > 3U);
+    assert(success.closes == 2U);
+    assert(success.removes == 1U);
+    eebadge_directory_context_set_publish_ops(
+        &success_context, NULL);
+    assert(success_store.remove(
+        success_store.ctx, "adapter_partial.bin"));
 }
 
 static size_t g_sync_close_calls;
@@ -470,11 +640,13 @@ int main(void)
     test_direct_callbacks_reject_hostile_keys_without_filesystem_calls();
     test_immutable_rename_does_not_replace_existing_target();
     test_competing_contexts_publish_exactly_one_target();
+    test_publish_copies_many_bounded_chunks_exactly();
     test_publish_failures_preserve_source_and_consume_each_close_once();
+    test_read_short_write_and_source_close_callbacks();
     test_sync_requires_one_consuming_close_attempt();
     test_directory_errors_are_not_reported_as_absence();
     test_listing_fails_closed_on_hostile_physical_leaf();
     cleanup_test_directory();
-    puts("EEBADGE_STORAGE_ADAPTER_OK hostile=direct no_replace=target-excl failures=copy-sync-close-remove temp=unwound");
+    puts("EEBADGE_STORAGE_ADAPTER_OK chunk=512 multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
     return 0;
 }

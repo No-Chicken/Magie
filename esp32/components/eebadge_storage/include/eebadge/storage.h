@@ -5,6 +5,12 @@
 #include <stdint.h>
 
 #define EEBADGE_STORAGE_KEY_MAX_BYTES 63U
+/*
+ * Immutable publication runs on the dedicated Wallpaper I/O worker. Keep its
+ * only blob-sized automatic object to one 512-byte copy chunk so repository
+ * metadata and adapter call frames retain stack headroom.
+ */
+#define EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES 512U
 
 typedef bool (*eebadge_blob_visitor_t)(
     void *ctx, const char *key, uint32_t size);
