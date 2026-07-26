@@ -135,6 +135,66 @@ static int default_sync_close(void *file)
     return fclose((FILE *)file);
 }
 
+static int default_publish_read(
+    void *ctx, int descriptor, void *bytes, unsigned length)
+{
+    (void)ctx;
+#ifdef _WIN32
+    return _read(descriptor, bytes, length);
+#else
+    return (int)read(descriptor, bytes, length);
+#endif
+}
+
+static int default_publish_write(
+    void *ctx, int descriptor, const void *bytes, unsigned length)
+{
+    (void)ctx;
+#ifdef _WIN32
+    return _write(descriptor, bytes, length);
+#else
+    return (int)write(descriptor, bytes, length);
+#endif
+}
+
+static int default_publish_sync(void *ctx, int descriptor)
+{
+    (void)ctx;
+#ifdef _WIN32
+    return _commit(descriptor);
+#else
+    return fsync(descriptor);
+#endif
+}
+
+static int default_publish_close(void *ctx, int descriptor)
+{
+    (void)ctx;
+#ifdef _WIN32
+    return _close(descriptor);
+#else
+    return close(descriptor);
+#endif
+}
+
+static int default_publish_remove(void *ctx, const char *path)
+{
+    (void)ctx;
+    return unlink(path);
+}
+
+static eebadge_directory_publish_ops_t default_publish_ops(void)
+{
+    return (eebadge_directory_publish_ops_t){
+        .read = default_publish_read,
+        .write = default_publish_write,
+        .sync = default_publish_sync,
+        .close = default_publish_close,
+        .remove = default_publish_remove,
+        .ctx = NULL,
+    };
+}
+
 static bool directory_open(void *ctx, const char *key, uint32_t size)
 {
     (void)size;
@@ -247,64 +307,6 @@ static bool directory_sync(void *ctx, const char *key)
     return synced && closed;
 }
 
-bool eebadge_directory_claim_acquire(
-    eebadge_directory_context_t *context,
-    eebadge_directory_claim_t *claim)
-{
-    if (context == NULL || claim == NULL) {
-        return false;
-    }
-    memset(claim, 0, sizeof(*claim));
-    claim->descriptor = -1;
-    char path[256];
-    if (!make_path(
-            context, EEBADGE_STORAGE_CLAIM_KEY,
-            path, sizeof(path))) {
-        return false;
-    }
-    context->filesystem_calls++;
-#ifdef _WIN32
-    const int descriptor = _open(
-        path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY,
-        _S_IREAD | _S_IWRITE);
-#else
-    const int descriptor = open(
-        path, O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
-#endif
-    if (descriptor < 0) {
-        return false;
-    }
-    claim->descriptor = descriptor;
-    claim->held = true;
-    return true;
-}
-
-bool eebadge_directory_claim_release(
-    eebadge_directory_context_t *context,
-    eebadge_directory_claim_t *claim)
-{
-    if (context == NULL || claim == NULL || !claim->held) {
-        return false;
-    }
-    context->filesystem_calls++;
-#ifdef _WIN32
-    const bool closed = _close(claim->descriptor) == 0;
-#else
-    const bool closed = close(claim->descriptor) == 0;
-#endif
-    char path[256];
-    bool removed = false;
-    if (make_path(
-            context, EEBADGE_STORAGE_CLAIM_KEY,
-            path, sizeof(path))) {
-        context->filesystem_calls++;
-        removed = unlink(path) == 0;
-    }
-    claim->descriptor = -1;
-    claim->held = false;
-    return closed && removed;
-}
-
 void eebadge_directory_context_set_sync_close(
     eebadge_directory_context_t *context,
     eebadge_directory_close_fn_t close_fn)
@@ -313,6 +315,21 @@ void eebadge_directory_context_set_sync_close(
         context->sync_close =
             close_fn == NULL ? default_sync_close : close_fn;
     }
+}
+
+void eebadge_directory_context_set_publish_ops(
+    eebadge_directory_context_t *context,
+    const eebadge_directory_publish_ops_t *ops)
+{
+    if (context == NULL) {
+        return;
+    }
+    if (ops == NULL || ops->read == NULL || ops->write == NULL ||
+        ops->sync == NULL || ops->close == NULL || ops->remove == NULL) {
+        context->publish_ops = default_publish_ops();
+        return;
+    }
+    context->publish_ops = *ops;
 }
 
 static bool directory_rename(void *ctx, const char *from, const char *to)
@@ -328,22 +345,87 @@ static bool directory_rename(void *ctx, const char *from, const char *to)
         !make_path(context, to, target, sizeof(target))) {
         return false;
     }
-    eebadge_directory_claim_t claim;
-    if (!eebadge_directory_claim_acquire(context, &claim)) {
+
+    context->filesystem_calls++;
+#ifdef _WIN32
+    const int source_descriptor = _open(source, _O_RDONLY | _O_BINARY);
+#else
+    const int source_descriptor = open(source, O_RDONLY);
+#endif
+    if (source_descriptor < 0) {
         return false;
     }
-    struct stat target_status;
-    errno = 0;
+
     context->filesystem_calls++;
-    const int target_result = stat(target, &target_status);
-    bool renamed = false;
-    if (target_result != 0 && errno == ENOENT) {
+#ifdef _WIN32
+    const int target_descriptor = _open(
+        target, _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
+        _S_IREAD | _S_IWRITE);
+#else
+    const int target_descriptor = open(
+        target, O_CREAT | O_EXCL | O_WRONLY, S_IRUSR | S_IWUSR);
+#endif
+    if (target_descriptor < 0) {
         context->filesystem_calls++;
-        renamed = rename(source, target) == 0;
+        (void)context->publish_ops.close(
+            context->publish_ops.ctx, source_descriptor);
+        return false;
     }
-    const bool released =
-        eebadge_directory_claim_release(context, &claim);
-    return renamed && released;
+
+    uint8_t buffer[4096];
+    bool copied = true;
+    for (;;) {
+        context->filesystem_calls++;
+        const int count = context->publish_ops.read(
+            context->publish_ops.ctx, source_descriptor,
+            buffer, (unsigned)sizeof(buffer));
+        if (count < 0) {
+            copied = false;
+            break;
+        }
+        if (count == 0) {
+            break;
+        }
+        int offset = 0;
+        while (offset < count) {
+            context->filesystem_calls++;
+            const int written = context->publish_ops.write(
+                context->publish_ops.ctx, target_descriptor,
+                &buffer[offset], (unsigned)(count - offset));
+            if (written <= 0) {
+                copied = false;
+                break;
+            }
+            offset += written;
+        }
+        if (!copied) {
+            break;
+        }
+    }
+
+    bool durable = false;
+    if (copied) {
+        context->filesystem_calls++;
+        durable = context->publish_ops.sync(
+            context->publish_ops.ctx, target_descriptor) == 0;
+    }
+    context->filesystem_calls++;
+    const bool target_closed = context->publish_ops.close(
+        context->publish_ops.ctx, target_descriptor) == 0;
+    context->filesystem_calls++;
+    const bool source_closed = context->publish_ops.close(
+        context->publish_ops.ctx, source_descriptor) == 0;
+
+    if (!copied || !durable || !target_closed || !source_closed) {
+        context->filesystem_calls++;
+        (void)context->publish_ops.remove(
+            context->publish_ops.ctx, target);
+        return false;
+    }
+
+    context->filesystem_calls++;
+    return context->publish_ops.remove(
+        context->publish_ops.ctx, source) == 0;
 }
 
 static bool directory_remove(void *ctx, const char *key)
@@ -431,6 +513,7 @@ bool eebadge_directory_context_init(
     memset(context, 0, sizeof(*context));
     memcpy(context->base_path, base_path, length + 1U);
     context->sync_close = default_sync_close;
+    context->publish_ops = default_publish_ops();
     return true;
 }
 

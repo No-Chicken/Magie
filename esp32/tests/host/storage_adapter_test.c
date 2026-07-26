@@ -5,16 +5,39 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <io.h>
 
 #include "eebadge/storage.h"
 
 static char g_test_directory[256];
 
+typedef struct {
+    char path[MAX_PATH];
+    bool reserved_file;
+    bool directory;
+} temporary_resource_t;
+
+static void cleanup_temporary_resource(temporary_resource_t *resource)
+{
+    if (resource == NULL || resource->path[0] == '\0') {
+        return;
+    }
+    if (resource->reserved_file) {
+        (void)DeleteFileA(resource->path);
+        resource->reserved_file = false;
+    }
+    if (resource->directory) {
+        (void)RemoveDirectoryA(resource->path);
+        resource->directory = false;
+    }
+}
+
 static void cleanup_test_directory(void)
 {
     static const char *const leaves[] = {
         "adapter_old.bin", "adapter_new.bin", "adapter_sync.bin",
-        "bad..leaf", EEBADGE_STORAGE_CLAIM_KEY,
+        "adapter_a.bin", "adapter_b.bin", "adapter_target.bin",
+        "adapter_failure.bin", "adapter_partial.bin", "bad..leaf",
     };
     char path[320];
     for (size_t index = 0U;
@@ -28,21 +51,122 @@ static void cleanup_test_directory(void)
     (void)RemoveDirectoryA(path);
     if (g_test_directory[0] != '\0') {
         (void)RemoveDirectoryA(g_test_directory);
+        g_test_directory[0] = '\0';
     }
 }
 
-static void initialize_test_directory(void)
+static bool reserve_unique_temporary_path(temporary_resource_t *resource)
 {
     char temporary[MAX_PATH];
+    memset(resource, 0, sizeof(*resource));
+    const DWORD length = GetTempPathA(sizeof(temporary), temporary);
+    if (length == 0U || length >= sizeof(temporary)) {
+        return false;
+    }
+    if (GetTempFileNameA(temporary, "ebs", 0U, resource->path) == 0U) {
+        cleanup_temporary_resource(resource);
+        return false;
+    }
+    resource->reserved_file = true;
+    return true;
+}
+
+static bool initialize_test_directory(void)
+{
+    temporary_resource_t resource;
+    if (!reserve_unique_temporary_path(&resource)) {
+        return false;
+    }
+    if (!DeleteFileA(resource.path)) {
+        cleanup_temporary_resource(&resource);
+        return false;
+    }
+    resource.reserved_file = false;
+    if (!CreateDirectoryA(resource.path, NULL)) {
+        cleanup_temporary_resource(&resource);
+        return false;
+    }
+    resource.directory = true;
+    const size_t length = strlen(resource.path);
+    if (length >= sizeof(g_test_directory)) {
+        cleanup_temporary_resource(&resource);
+        return false;
+    }
+    memcpy(g_test_directory, resource.path, length + 1U);
+    if (atexit(cleanup_test_directory) != 0) {
+        cleanup_temporary_resource(&resource);
+        g_test_directory[0] = '\0';
+        return false;
+    }
+    resource.directory = false;
+    return true;
+}
+
+static void test_temporary_cleanup_helper_is_idempotent_for_each_state(void)
+{
+    temporary_resource_t resource;
+    assert(reserve_unique_temporary_path(&resource));
     char reserved[MAX_PATH];
-    assert(GetTempPathA(sizeof(temporary), temporary) > 0U);
-    assert(GetTempFileNameA(
-        temporary, "ebs", 0U, reserved) != 0U);
-    assert(DeleteFileA(reserved));
-    assert(CreateDirectoryA(reserved, NULL));
-    assert(strlen(reserved) < sizeof(g_test_directory));
-    strcpy(g_test_directory, reserved);
-    assert(atexit(cleanup_test_directory) == 0);
+    memcpy(reserved, resource.path, strlen(resource.path) + 1U);
+    cleanup_temporary_resource(&resource);
+    cleanup_temporary_resource(&resource);
+    assert(GetFileAttributesA(reserved) == INVALID_FILE_ATTRIBUTES);
+
+    assert(reserve_unique_temporary_path(&resource));
+    assert(DeleteFileA(resource.path));
+    resource.reserved_file = false;
+    assert(CreateDirectoryA(resource.path, NULL));
+    resource.directory = true;
+    char directory[MAX_PATH];
+    memcpy(directory, resource.path, strlen(resource.path) + 1U);
+    cleanup_temporary_resource(&resource);
+    cleanup_temporary_resource(&resource);
+    assert(GetFileAttributesA(directory) == INVALID_FILE_ATTRIBUTES);
+}
+
+static void make_test_path(const char *key, char path[320])
+{
+    const int written = snprintf(
+        path, 320U, "%s/%s", g_test_directory, key);
+    assert(written > 0 && written < 320);
+}
+
+static bool physical_leaf_exists(const char *key)
+{
+    char path[320];
+    make_test_path(key, path);
+    return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+static uint64_t physical_leaf_size(const char *key)
+{
+    char path[320];
+    make_test_path(key, path);
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    assert(GetFileAttributesExA(
+        path, GetFileExInfoStandard, &data));
+    return ((uint64_t)data.nFileSizeHigh << 32U) |
+           (uint64_t)data.nFileSizeLow;
+}
+
+static void assert_store_bytes(
+    eebadge_blob_store_t *store, const char *key,
+    const uint8_t *expected, size_t length)
+{
+    uint8_t actual[32] = {0};
+    assert(length <= sizeof(actual));
+    assert(store->read(store->ctx, key, 0U, actual, length));
+    assert(memcmp(actual, expected, length) == 0);
+}
+
+static void put_store_bytes(
+    eebadge_blob_store_t *store, const char *key,
+    const uint8_t *bytes, size_t length)
+{
+    (void)store->remove(store->ctx, key);
+    assert(store->open_staging(store->ctx, key, (uint32_t)length));
+    assert(store->append(store->ctx, key, 0U, bytes, length));
+    assert(store->sync(store->ctx, key));
 }
 
 static void test_direct_callbacks_reject_hostile_keys_without_filesystem_calls(void)
@@ -79,31 +203,21 @@ static void test_immutable_rename_does_not_replace_existing_target(void)
     eebadge_directory_context_t context;
     assert(eebadge_directory_context_init(&context, g_test_directory));
     eebadge_blob_store_t store = eebadge_directory_blob_store(&context);
-    eebadge_blob_store_t same_owner_store =
-        eebadge_directory_blob_store(&context);
     static const uint8_t old_bytes[] = {'o', 'l', 'd'};
     static const uint8_t new_bytes[] = {'n', 'e', 'w'};
-    (void)store.remove(store.ctx, "adapter_old.bin");
-    (void)store.remove(store.ctx, "adapter_new.bin");
-    assert(store.open_staging(store.ctx, "adapter_old.bin", 3U));
-    assert(store.append(store.ctx, "adapter_old.bin", 0U,
-                        old_bytes, sizeof(old_bytes)));
-    assert(store.sync(store.ctx, "adapter_old.bin"));
-    assert(store.open_staging(store.ctx, "adapter_new.bin", 3U));
-    assert(store.append(store.ctx, "adapter_new.bin", 0U,
-                        new_bytes, sizeof(new_bytes)));
-    assert(store.sync(store.ctx, "adapter_new.bin"));
-    assert(!same_owner_store.rename(
-        same_owner_store.ctx, "adapter_new.bin", "adapter_old.bin"));
-    uint8_t actual[3] = {0};
-    assert(store.read(store.ctx, "adapter_old.bin", 0U,
-                      actual, sizeof(actual)));
-    assert(memcmp(actual, old_bytes, sizeof(actual)) == 0);
+    put_store_bytes(&store, "adapter_old.bin", old_bytes, sizeof(old_bytes));
+    put_store_bytes(&store, "adapter_new.bin", new_bytes, sizeof(new_bytes));
+    assert(!store.rename(
+        store.ctx, "adapter_new.bin", "adapter_old.bin"));
+    assert_store_bytes(
+        &store, "adapter_old.bin", old_bytes, sizeof(old_bytes));
+    assert_store_bytes(
+        &store, "adapter_new.bin", new_bytes, sizeof(new_bytes));
     assert(store.remove(store.ctx, "adapter_old.bin"));
     assert(store.remove(store.ctx, "adapter_new.bin"));
 }
 
-static void test_cross_context_claim_blocks_no_replace(void)
+static void test_competing_contexts_publish_exactly_one_target(void)
 {
     eebadge_directory_context_t first_context;
     eebadge_directory_context_t second_context;
@@ -115,43 +229,171 @@ static void test_cross_context_claim_blocks_no_replace(void)
         eebadge_directory_blob_store(&first_context);
     eebadge_blob_store_t second =
         eebadge_directory_blob_store(&second_context);
-    static const uint8_t old_bytes[] = {'o', 'l', 'd'};
-    static const uint8_t new_bytes[] = {'n', 'e', 'w'};
-    assert(first.open_staging(
-        first.ctx, "adapter_old.bin", sizeof(old_bytes)));
-    assert(first.append(first.ctx, "adapter_old.bin", 0U,
-                        old_bytes, sizeof(old_bytes)));
-    assert(first.sync(first.ctx, "adapter_old.bin"));
-    assert(first.open_staging(
-        first.ctx, "adapter_new.bin", sizeof(new_bytes)));
-    assert(first.append(first.ctx, "adapter_new.bin", 0U,
-                        new_bytes, sizeof(new_bytes)));
-    assert(first.sync(first.ctx, "adapter_new.bin"));
+    static const uint8_t first_bytes[] = {'o', 'n', 'e'};
+    static const uint8_t second_bytes[] = {'t', 'w', 'o'};
+    put_store_bytes(
+        &first, "adapter_a.bin", first_bytes, sizeof(first_bytes));
+    put_store_bytes(
+        &second, "adapter_b.bin", second_bytes, sizeof(second_bytes));
+    (void)first.remove(first.ctx, "adapter_target.bin");
 
-    eebadge_directory_claim_t claim;
-    assert(eebadge_directory_claim_acquire(
-        &first_context, &claim));
-    assert(!second.rename(
-        second.ctx, "adapter_new.bin", "adapter_old.bin"));
-    uint8_t actual[3] = {0};
-    assert(first.read(
-        first.ctx, "adapter_old.bin", 0U, actual, sizeof(actual)));
-    assert(memcmp(actual, old_bytes, sizeof(actual)) == 0);
-    assert(eebadge_directory_claim_release(
-        &first_context, &claim));
-    assert(first.remove(first.ctx, "adapter_old.bin"));
-    assert(second.rename(
-        second.ctx, "adapter_new.bin", "adapter_old.bin"));
-    assert(first.remove(first.ctx, "adapter_old.bin"));
+    const bool first_won = first.rename(
+        first.ctx, "adapter_a.bin", "adapter_target.bin");
+    const bool second_won = second.rename(
+        second.ctx, "adapter_b.bin", "adapter_target.bin");
+    assert(first_won != second_won);
+    assert_store_bytes(
+        &first, "adapter_target.bin",
+        first_won ? first_bytes : second_bytes, 3U);
+    assert(physical_leaf_exists(
+        first_won ? "adapter_b.bin" : "adapter_a.bin"));
+    assert(!physical_leaf_exists(
+        first_won ? "adapter_a.bin" : "adapter_b.bin"));
+    assert(first.remove(first.ctx, "adapter_target.bin"));
+    assert(first.remove(first.ctx, "adapter_a.bin"));
+    assert(first.remove(first.ctx, "adapter_b.bin"));
 }
+
+typedef enum {
+    PUBLISH_FAIL_COPY,
+    PUBLISH_FAIL_SYNC,
+    PUBLISH_FAIL_DESTINATION_CLOSE,
+    PUBLISH_FAIL_CLEANUP_REMOVE,
+    PUBLISH_FAIL_SOURCE_DELETE,
+} publish_failure_t;
+
+typedef struct {
+    publish_failure_t failure;
+    size_t reads;
+    size_t writes;
+    size_t syncs;
+    size_t closes;
+    size_t removes;
+} publish_failure_state_t;
+
+static int injected_read(
+    void *ctx, int descriptor, void *bytes, unsigned length)
+{
+    publish_failure_state_t *state = ctx;
+    state->reads++;
+    return _read(descriptor, bytes, length);
+}
+
+static int injected_write(
+    void *ctx, int descriptor, const void *bytes, unsigned length)
+{
+    publish_failure_state_t *state = ctx;
+    state->writes++;
+    if ((state->failure == PUBLISH_FAIL_COPY ||
+         state->failure == PUBLISH_FAIL_CLEANUP_REMOVE) &&
+        state->writes == 1U) {
+        return -1;
+    }
+    return _write(descriptor, bytes, length);
+}
+
+static int injected_sync(void *ctx, int descriptor)
+{
+    publish_failure_state_t *state = ctx;
+    state->syncs++;
+    if (state->failure == PUBLISH_FAIL_SYNC) {
+        return -1;
+    }
+    return _commit(descriptor);
+}
+
+static int injected_close(void *ctx, int descriptor)
+{
+    publish_failure_state_t *state = ctx;
+    state->closes++;
+    const int result = _close(descriptor);
+    if (state->failure == PUBLISH_FAIL_DESTINATION_CLOSE &&
+        state->closes == 1U) {
+        return -1;
+    }
+    return result;
+}
+
+static int injected_remove(void *ctx, const char *path)
+{
+    publish_failure_state_t *state = ctx;
+    state->removes++;
+    if ((state->failure == PUBLISH_FAIL_CLEANUP_REMOVE &&
+         strstr(path, "adapter_partial.bin") != NULL) ||
+        (state->failure == PUBLISH_FAIL_SOURCE_DELETE &&
+         strstr(path, "adapter_failure.bin") != NULL)) {
+        return -1;
+    }
+    return _unlink(path);
+}
+
+static void test_publish_failures_preserve_source_and_consume_each_close_once(void)
+{
+    static const publish_failure_t failures[] = {
+        PUBLISH_FAIL_COPY,
+        PUBLISH_FAIL_SYNC,
+        PUBLISH_FAIL_DESTINATION_CLOSE,
+        PUBLISH_FAIL_CLEANUP_REMOVE,
+        PUBLISH_FAIL_SOURCE_DELETE,
+    };
+    static const uint8_t source_bytes[] = {
+        's', 'o', 'u', 'r', 'c', 'e',
+    };
+    for (size_t index = 0U;
+         index < sizeof(failures) / sizeof(failures[0]); ++index) {
+        eebadge_directory_context_t context;
+        assert(eebadge_directory_context_init(
+            &context, g_test_directory));
+        eebadge_blob_store_t store =
+            eebadge_directory_blob_store(&context);
+        put_store_bytes(
+            &store, "adapter_failure.bin",
+            source_bytes, sizeof(source_bytes));
+        assert(store.remove(store.ctx, "adapter_partial.bin"));
+
+        publish_failure_state_t state = {.failure = failures[index]};
+        const eebadge_directory_publish_ops_t ops = {
+            .read = injected_read,
+            .write = injected_write,
+            .sync = injected_sync,
+            .close = injected_close,
+            .remove = injected_remove,
+            .ctx = &state,
+        };
+        eebadge_directory_context_set_publish_ops(&context, &ops);
+        assert(!store.rename(
+            store.ctx, "adapter_failure.bin", "adapter_partial.bin"));
+        assert_store_bytes(
+            &store, "adapter_failure.bin",
+            source_bytes, sizeof(source_bytes));
+        assert(state.closes == 2U);
+        assert(state.removes == 1U);
+        if (failures[index] == PUBLISH_FAIL_CLEANUP_REMOVE) {
+            assert(physical_leaf_exists("adapter_partial.bin"));
+            assert(physical_leaf_size("adapter_partial.bin") == 0U);
+        } else if (failures[index] == PUBLISH_FAIL_SOURCE_DELETE) {
+            assert_store_bytes(
+                &store, "adapter_partial.bin",
+                source_bytes, sizeof(source_bytes));
+        } else {
+            assert(!physical_leaf_exists("adapter_partial.bin"));
+        }
+        eebadge_directory_context_set_publish_ops(&context, NULL);
+        assert(store.remove(store.ctx, "adapter_failure.bin"));
+        assert(store.remove(store.ctx, "adapter_partial.bin"));
+    }
+}
+
+static size_t g_sync_close_calls;
 
 static int close_and_report_failure(void *file)
 {
+    g_sync_close_calls++;
     assert(fclose((FILE *)file) == 0);
     return EOF;
 }
 
-static void test_sync_requires_close_success(void)
+static void test_sync_requires_one_consuming_close_attempt(void)
 {
     eebadge_directory_context_t context;
     assert(eebadge_directory_context_init(&context, g_test_directory));
@@ -161,9 +403,11 @@ static void test_sync_requires_close_success(void)
         store.ctx, "adapter_sync.bin", 1U));
     assert(store.append(
         store.ctx, "adapter_sync.bin", 0U, &byte, 1U));
+    g_sync_close_calls = 0U;
     eebadge_directory_context_set_sync_close(
         &context, close_and_report_failure);
     assert(!store.sync(store.ctx, "adapter_sync.bin"));
+    assert(g_sync_close_calls == 1U);
     eebadge_directory_context_set_sync_close(&context, NULL);
     assert(store.remove(store.ctx, "adapter_sync.bin"));
 }
@@ -204,9 +448,7 @@ static void test_directory_errors_are_not_reported_as_absence(void)
 static void test_listing_fails_closed_on_hostile_physical_leaf(void)
 {
     char path[320];
-    const int written = snprintf(
-        path, sizeof(path), "%s/bad..leaf", g_test_directory);
-    assert(written > 0 && (size_t)written < sizeof(path));
+    make_test_path("bad..leaf", path);
     FILE *file = fopen(path, "wb");
     assert(file != NULL);
     assert(fclose(file) == 0);
@@ -220,14 +462,19 @@ static void test_listing_fails_closed_on_hostile_physical_leaf(void)
 
 int main(void)
 {
-    initialize_test_directory();
+    test_temporary_cleanup_helper_is_idempotent_for_each_state();
+    if (!initialize_test_directory()) {
+        fputs("failed to initialize isolated test directory\n", stderr);
+        return EXIT_FAILURE;
+    }
     test_direct_callbacks_reject_hostile_keys_without_filesystem_calls();
     test_immutable_rename_does_not_replace_existing_target();
-    test_cross_context_claim_blocks_no_replace();
-    test_sync_requires_close_success();
+    test_competing_contexts_publish_exactly_one_target();
+    test_publish_failures_preserve_source_and_consume_each_close_once();
+    test_sync_requires_one_consuming_close_attempt();
     test_directory_errors_are_not_reported_as_absence();
     test_listing_fails_closed_on_hostile_physical_leaf();
     cleanup_test_directory();
-    puts("EEBADGE_STORAGE_ADAPTER_OK hostile=direct no_replace=cross-context errors=propagated temp=atomic");
+    puts("EEBADGE_STORAGE_ADAPTER_OK hostile=direct no_replace=target-excl failures=copy-sync-close-remove temp=unwound");
     return 0;
 }

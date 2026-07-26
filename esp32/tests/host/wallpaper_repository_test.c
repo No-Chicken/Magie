@@ -684,17 +684,34 @@ static void test_malformed_namespace_leaf_fails_closed(void)
         &fixture.repository));
 }
 
-static void test_stale_cross_context_claim_is_recovered(void)
+static void test_false_immutable_publish_is_cleaned_on_recovery(void)
 {
-    fixture_t fixture;
-    fake_wallpaper_storage_init(&fixture.storage);
-    static const uint8_t claim = 1U;
-    assert(fake_wallpaper_storage_put_blob(
-        &fixture.storage, EEBADGE_STORAGE_CLAIM_KEY,
-        &claim, 1U));
-    assert(try_open_fixture(&fixture, 2U));
-    assert(!fake_wallpaper_storage_blob_exists(
-        &fixture.storage, EEBADGE_STORAGE_CLAIM_KEY));
+    static const fake_wallpaper_failure_t failures[] = {
+        FAKE_WALLPAPER_FAIL_IMMUTABLE_PARTIAL,
+        FAKE_WALLPAPER_FAIL_IMMUTABLE_SOURCE_DELETE,
+    };
+    for (size_t index = 0U;
+         index < sizeof(failures) / sizeof(failures[0]); ++index) {
+        fixture_t fixture;
+        open_fixture(&fixture, 2U);
+        uint32_t ignored = 0U;
+        assert(add(&fixture, "One", "one", k_one_digest, &ignored));
+        fake_wallpaper_storage_fail_once(
+            &fixture.storage, failures[index]);
+        assert(!add(
+            &fixture, "Two", "two", k_two_digest, &ignored));
+        assert(fake_wallpaper_storage_blob_exists(
+            &fixture.storage, "wp_00000002.bin"));
+        reboot_fixture(&fixture, 2U);
+        assert(wallpaper_repository_custom_count(
+            &fixture.repository) == 1U);
+        assert(strcmp(
+            custom_at(&fixture, 0U)->title, "One") == 0);
+        assert(!fake_wallpaper_storage_blob_exists(
+            &fixture.storage, "wp_00000002.bin"));
+        assert(!fake_wallpaper_storage_blob_exists(
+            &fixture.storage, WALLPAPER_REPOSITORY_STAGING_KEY));
+    }
 }
 
 static void test_reset_requires_complete_cleanup_and_confirming_relist(void)
@@ -871,11 +888,11 @@ int main(void)
     test_unsynced_staging_is_not_durable();
     test_recovery_cleanup_errors_fail_open_and_preserve_manifest();
     test_malformed_namespace_leaf_fails_closed();
-    test_stale_cross_context_claim_is_recovered();
+    test_false_immutable_publish_is_cleaned_on_recovery();
     test_reset_requires_complete_cleanup_and_confirming_relist();
     test_committed_snapshot_survives_cleanup_errors();
     test_title_is_bounded_before_blob_io();
     test_zero_digest_is_canonical_metadata();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=24 interruptions=7");
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=24 interruptions=7 recovery=partial-complete");
     return 0;
 }

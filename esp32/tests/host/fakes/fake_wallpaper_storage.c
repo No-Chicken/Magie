@@ -125,6 +125,24 @@ static bool blob_rename(void *ctx, const char *from, const char *to)
         find_blob(storage, to, false) != NULL) {
         return false;
     }
+    if (fail(storage, FAKE_WALLPAPER_FAIL_IMMUTABLE_PARTIAL)) {
+        fake_wallpaper_blob_t *target = find_blob(storage, to, true);
+        if (target != NULL) {
+            target->bytes[0] = source->bytes[0];
+            target->length = source->length == 0U ? 0U : 1U;
+            target->durable = false;
+        }
+        return false;
+    }
+    if (fail(storage, FAKE_WALLPAPER_FAIL_IMMUTABLE_SOURCE_DELETE)) {
+        fake_wallpaper_blob_t *target = find_blob(storage, to, true);
+        if (target != NULL) {
+            memcpy(target->bytes, source->bytes, source->length);
+            target->length = source->length;
+            target->durable = true;
+        }
+        return false;
+    }
     memset(source->key, 0, sizeof(source->key));
     memcpy(source->key, to, strlen(to) + 1U);
     return true;

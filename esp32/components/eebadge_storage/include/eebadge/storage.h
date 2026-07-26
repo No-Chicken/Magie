@@ -5,7 +5,6 @@
 #include <stdint.h>
 
 #define EEBADGE_STORAGE_KEY_MAX_BYTES 63U
-#define EEBADGE_STORAGE_CLAIM_KEY "eebadge_claim.lock"
 
 typedef bool (*eebadge_blob_visitor_t)(
     void *ctx, const char *key, uint32_t size);
@@ -54,31 +53,44 @@ bool eebadge_blob_list(
 bool eebadge_blob_store_directory_matches(
     const eebadge_blob_store_t *store, const char *directory);
 
+/*
+ * A sync-close attempt consumes the FILE exactly once even when it reports
+ * failure. The caller must not retry fclose or otherwise reuse the handle.
+ */
 typedef int (*eebadge_directory_close_fn_t)(void *file);
+
+typedef struct {
+    int (*read)(void *ctx, int descriptor, void *bytes, unsigned length);
+    int (*write)(
+        void *ctx, int descriptor, const void *bytes, unsigned length);
+    int (*sync)(void *ctx, int descriptor);
+    /*
+     * A close attempt consumes the descriptor exactly once, including when
+     * the callback reports failure. Callers must never retry that descriptor.
+     */
+    int (*close)(void *ctx, int descriptor);
+    int (*remove)(void *ctx, const char *path);
+    void *ctx;
+} eebadge_directory_publish_ops_t;
 
 typedef struct {
     char base_path[128];
     size_t filesystem_calls;
     eebadge_directory_close_fn_t sync_close;
+    eebadge_directory_publish_ops_t publish_ops;
 } eebadge_directory_context_t;
 
 /*
  * The directory is exclusively owned by the Wallpaper I/O worker. Immutable
- * publication additionally uses a filesystem-visible exclusive-create claim,
- * so separate contexts for the same directory cannot race no-replace rename.
+ * publication nevertheless remains no-replace across independent contexts:
+ * the destination leaf itself is created with O_CREAT | O_EXCL, copied and
+ * made durable before the staging source is removed.
  */
 bool eebadge_directory_context_init(
     eebadge_directory_context_t *context, const char *base_path);
-typedef struct {
-    int descriptor;
-    bool held;
-} eebadge_directory_claim_t;
-bool eebadge_directory_claim_acquire(
+void eebadge_directory_context_set_publish_ops(
     eebadge_directory_context_t *context,
-    eebadge_directory_claim_t *claim);
-bool eebadge_directory_claim_release(
-    eebadge_directory_context_t *context,
-    eebadge_directory_claim_t *claim);
+    const eebadge_directory_publish_ops_t *ops);
 void eebadge_directory_context_set_sync_close(
     eebadge_directory_context_t *context,
     eebadge_directory_close_fn_t close_fn);
