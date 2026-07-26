@@ -15,9 +15,6 @@ enum {
     COLOR_TASK = 0xD8E5F7,
 };
 
-static pomodoro_view_t s_legacy_view;
-static lv_obj_t *s_legacy_hold_target;
-
 static void set_settings_open(pomodoro_view_t *view, bool open);
 
 static bool callbacks_are_valid(const pomodoro_view_callbacks_t *callbacks)
@@ -110,14 +107,6 @@ static void register_hold_events(lv_obj_t *target, pomodoro_view_t *view)
     lv_obj_add_event_cb(target, hold_event_cb, LV_EVENT_PRESS_LOST, view);
     lv_obj_add_event_cb(target, hold_event_cb, LV_EVENT_INDEV_RESET, view);
     lv_obj_add_event_cb(target, hold_event_cb, LV_EVENT_CANCEL, view);
-}
-
-static void remove_hold_events(lv_obj_t *target, pomodoro_view_t *view)
-{
-    if (target != NULL && lv_obj_is_valid(target)) {
-        (void)lv_obj_remove_event_cb_with_user_data(
-            target, hold_event_cb, view);
-    }
 }
 
 static void surface_delete_cb(lv_event_t *event)
@@ -675,11 +664,11 @@ void pomodoro_view_update(
     }
     view->active_phase = state->phase;
     view->configured_duration_seconds = state->duration_seconds;
-    pomodoro_view_set_hold_progress_owned(
+    pomodoro_view_set_hold_progress(
         view, state->hold_active != 0U, state->hold_percent);
 }
 
-void pomodoro_view_set_hold_progress_owned(
+void pomodoro_view_set_hold_progress(
     pomodoro_view_t *view, bool active, uint8_t percent)
 {
     if (view == NULL || view->hold_arc == NULL ||
@@ -764,46 +753,4 @@ bool pomodoro_view_render_icon(lv_obj_t *parent)
 fail:
     lv_obj_delete(tile);
     return false;
-}
-
-static void legacy_register_hold_target(lv_obj_t *parent)
-{
-    remove_hold_events(parent, &s_legacy_view);
-    register_hold_events(parent, &s_legacy_view);
-    s_legacy_hold_target = parent;
-}
-
-bool pomodoro_view_render(
-    lv_obj_t *parent,
-    const app_ui_pomodoro_state_t *state,
-    bool settings_open,
-    const pomodoro_view_callbacks_t *callbacks)
-{
-    if (parent == NULL || state == NULL || callbacks == NULL) {
-        return false;
-    }
-    remove_hold_events(s_legacy_hold_target, &s_legacy_view);
-    s_legacy_hold_target = NULL;
-    pomodoro_view_destroy(&s_legacy_view);
-    if (!pomodoro_view_create(&s_legacy_view, parent, callbacks)) {
-        return false;
-    }
-    pomodoro_view_update(&s_legacy_view, state);
-    set_settings_open(&s_legacy_view, settings_open);
-    legacy_register_hold_target(parent);
-    return true;
-}
-
-void pomodoro_view_set_hold_progress_legacy(
-    bool active, uint8_t percent)
-{
-    pomodoro_view_set_hold_progress_owned(
-        &s_legacy_view, active, percent);
-}
-
-void pomodoro_view_stop(void)
-{
-    remove_hold_events(s_legacy_hold_target, &s_legacy_view);
-    s_legacy_hold_target = NULL;
-    pomodoro_view_destroy(&s_legacy_view);
 }

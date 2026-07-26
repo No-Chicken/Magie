@@ -7,10 +7,9 @@
 
 static lv_obj_t *s_face;
 static app_ui_pomodoro_state_t s_state;
-static bool s_settings_open;
-static bool s_rendered;
-static void render_with_callbacks(void);
-static void render_async(void *context);
+static pomodoro_view_t s_view;
+static bool s_view_created;
+static bool s_exit_handled;
 
 static void post(app_ui_command_type_t type)
 {
@@ -35,9 +34,13 @@ static void reset(void *context)
 static void settings(bool open, void *context)
 {
     (void)context;
+    if (!open) {
+        return;
+    }
     post(APP_UI_CMD_HOLD_CANCEL);
-    s_settings_open = open;
-    (void)lv_async_call(render_async, NULL);
+    if (s_state.running != 0U) {
+        post(APP_UI_CMD_POMODORO_PAUSE);
+    }
 }
 
 static void duration(uint8_t phase, uint32_t seconds, void *context)
@@ -78,26 +81,6 @@ static const pomodoro_view_callbacks_t s_callbacks = {
     .hold_cancel = hold_cancel,
 };
 
-static void render_with_callbacks(void)
-{
-    if (s_face == NULL) return;
-    pomodoro_view_stop();
-    lv_obj_clean(s_face);
-    (void)pomodoro_view_render(
-        s_face, &s_state, s_settings_open, &s_callbacks);
-    pomodoro_view_set_hold_progress(
-        s_state.hold_active != 0U, s_state.hold_percent);
-    s_rendered = true;
-}
-
-static void render_async(void *context)
-{
-    (void)context;
-    if (s_face != NULL && lv_obj_is_valid(s_face)) {
-        render_with_callbacks();
-    }
-}
-
 void pomodoro_controller_build(lv_obj_t *screen)
 {
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
@@ -111,23 +94,32 @@ void pomodoro_controller_build(lv_obj_t *screen)
     lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_face, 0, 0);
     lv_obj_set_style_pad_all(s_face, 0, 0);
-    s_rendered = false;
+    s_state = (app_ui_pomodoro_state_t){0};
+    s_exit_handled = false;
+    s_view_created =
+        pomodoro_view_create(&s_view, s_face, &s_callbacks);
 }
 
 void pomodoro_controller_destroy(void)
 {
     post(APP_UI_CMD_HOLD_CANCEL);
-    pomodoro_view_stop();
+    if (s_view_created) {
+        pomodoro_view_destroy(&s_view);
+        s_view_created = false;
+    }
     s_face = NULL;
-    s_settings_open = false;
-    s_rendered = false;
+    s_state = (app_ui_pomodoro_state_t){0};
+    s_exit_handled = false;
 }
 
-void pomodoro_controller_enter(void) { post(APP_UI_CMD_REQUEST_STATE); }
+void pomodoro_controller_enter(void)
+{
+    s_exit_handled = false;
+    post(APP_UI_CMD_REQUEST_STATE);
+}
 void pomodoro_controller_leave(void)
 {
     post(APP_UI_CMD_HOLD_CANCEL);
-    pomodoro_view_stop();
 }
 
 void pomodoro_controller_state(const app_ui_msg_t *message)
@@ -135,22 +127,19 @@ void pomodoro_controller_state(const app_ui_msg_t *message)
     if (message == NULL || message->type != APP_UI_STATE_POMODORO) return;
     const app_ui_pomodoro_state_t next = message->payload.pomodoro;
     if (next.exit_requested != 0U) {
-        (void)pm_goto_direct("launcher");
+        if (!s_exit_handled) {
+            s_exit_handled = true;
+            (void)pm_goto_direct("launcher");
+        }
         return;
     }
-    const bool content_changed =
-        !s_rendered ||
-        next.remaining_seconds != s_state.remaining_seconds ||
-        next.duration_seconds != s_state.duration_seconds ||
-        next.phase != s_state.phase ||
-        next.running != s_state.running ||
-        next.focus_ordinal != s_state.focus_ordinal;
+    s_exit_handled = false;
     s_state = next;
-    if (content_changed) {
-        render_with_callbacks();
-    } else {
+    if (s_view_created) {
+        pomodoro_view_update(&s_view, &s_state);
         pomodoro_view_set_hold_progress(
-            s_state.hold_active != 0U, s_state.hold_percent);
+            &s_view, s_state.hold_active != 0U,
+            s_state.hold_percent);
     }
 }
 

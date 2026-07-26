@@ -53,24 +53,6 @@ bool pomodoro_view_create(
 void pomodoro_view_update(
     pomodoro_view_t *view,
     const app_ui_pomodoro_state_t *state);
-void pomodoro_view_set_hold_progress_owned(
+void pomodoro_view_set_hold_progress(
     pomodoro_view_t *view, bool active, uint8_t percent);
 void pomodoro_view_destroy(pomodoro_view_t *view);
-
-/*
- * Temporary Task-2 bridge for the pre-persistent Controller. Task 4 removes
- * these declarations after converting the Controller to one owned View.
- */
-bool pomodoro_view_render(lv_obj_t *parent,
-                          const app_ui_pomodoro_state_t *state,
-                          bool settings_open,
-                          const pomodoro_view_callbacks_t *callbacks);
-void pomodoro_view_set_hold_progress_legacy(bool active, uint8_t percent);
-void pomodoro_view_stop(void);
-
-#define POMODORO_HOLD_PROGRESS_SELECT(_1, _2, _3, NAME, ...) NAME
-#define pomodoro_view_set_hold_progress(...)                              \
-    POMODORO_HOLD_PROGRESS_SELECT(                                       \
-        __VA_ARGS__, pomodoro_view_set_hold_progress_owned,              \
-        pomodoro_view_set_hold_progress_legacy,                          \
-        pomodoro_view_set_hold_progress_legacy)(__VA_ARGS__)

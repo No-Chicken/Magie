@@ -85,10 +85,64 @@ if ($terminalBody -notmatch '\bupdate_settings_validity\s*\(' -or
     throw 'Pomodoro roller terminal handler must only refresh validation'
 }
 if ($pomodoroController -notmatch 'APP_UI_CMD_POMODORO_SET_DURATION' -or
-    $pomodoroController -notmatch 'lv_async_call' -or
     $pomodoroController -match
         '#\s*include\s*[<"].*(?:pomodoro_state|provider)') {
     throw 'Pomodoro Controller crosses the typed-event boundary'
+}
+
+$pomodoroOwnerCount = [regex]::Matches(
+    $pomodoroController, '\bstatic\s+pomodoro_view_t\s+\w+\s*;').Count
+$pomodoroCreateCount = [regex]::Matches(
+    $pomodoroController, '\bpomodoro_view_create\s*\(').Count
+if ($pomodoroOwnerCount -ne 1 -or $pomodoroCreateCount -ne 1 -or
+    $pomodoroController -notmatch '\bpomodoro_view_update\s*\(\s*&s_view' -or
+    $pomodoroController -notmatch
+        '\bpomodoro_view_set_hold_progress\s*\(\s*&s_view' -or
+    $pomodoroController -notmatch 'APP_UI_CMD_HOLD_CANCEL' -or
+    $pomodoroController -notmatch 'APP_UI_CMD_POMODORO_PAUSE' -or
+    $pomodoroController -notmatch 'APP_UI_CMD_POMODORO_SET_DURATION' -or
+    $pomodoroController -notmatch
+        'pm_goto_direct\s*\(\s*"launcher"\s*\)') {
+    throw 'Pomodoro Controller must own and update one persistent typed View'
+}
+
+$leaveHandler = [regex]::Match(
+    $pomodoroController,
+    '(?ms)^void pomodoro_controller_leave\s*\([^)]*\)\s*\{' +
+    '(?<Body>.*?)^\}')
+$destroyHandler = [regex]::Match(
+    $pomodoroController,
+    '(?ms)^void pomodoro_controller_destroy\s*\([^)]*\)\s*\{' +
+    '(?<Body>.*?)^\}')
+if (-not $leaveHandler.Success -or
+    $leaveHandler.Groups['Body'].Value -notmatch
+        'APP_UI_CMD_HOLD_CANCEL' -or
+    -not $destroyHandler.Success -or
+    $destroyHandler.Groups['Body'].Value -notmatch
+        'APP_UI_CMD_HOLD_CANCEL' -or
+    $destroyHandler.Groups['Body'].Value -notmatch
+        '\bif\s*\(\s*s_view_created\s*\)' -or
+    $destroyHandler.Groups['Body'].Value -notmatch
+        '\bpomodoro_view_destroy\s*\(\s*&s_view\s*\)') {
+    throw 'Pomodoro lifecycle must cancel hold and destroy its View once'
+}
+
+$forbiddenPomodoro = @(
+    '\blv_obj_clean\s*\(',
+    '\blv_async_call\s*\(',
+    '\brender_async\b',
+    '\brender_with_callbacks\b',
+    '\bpomodoro_view_render\s*\(',
+    '\bpomodoro_view_stop\s*\(',
+    '\bs_legacy_view\b',
+    '\bs_legacy_hold_target\b',
+    '\bpomodoro_view_set_hold_progress_legacy\b',
+    '\bPOMODORO_HOLD_PROGRESS_SELECT\b'
+)
+foreach ($pattern in $forbiddenPomodoro) {
+    if (($pomodoroController + "`n" + $pomodoroContract) -match $pattern) {
+        throw "Pomodoro persistent View retains legacy surface: $pattern"
+    }
 }
 
 foreach ($copy in @(

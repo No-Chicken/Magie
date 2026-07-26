@@ -620,65 +620,6 @@ static void test_every_owner_create_failure_is_retryable(void)
     fake_lvgl_reset();
 }
 
-static void assert_no_hold_events(lv_obj_t *object)
-{
-    assert(fake_lvgl_event_count(object, LV_EVENT_PRESSED) == 0U);
-    assert(fake_lvgl_event_count(object, LV_EVENT_RELEASED) == 0U);
-    assert(fake_lvgl_event_count(object, LV_EVENT_PRESS_LOST) == 0U);
-    assert(fake_lvgl_event_count(object, LV_EVENT_INDEV_RESET) == 0U);
-    assert(fake_lvgl_event_count(object, LV_EVENT_CANCEL) == 0U);
-}
-
-static void test_every_legacy_failure_clears_parent_and_retries(void)
-{
-    const uint32_t create_count = owner_create_count();
-    for (uint32_t boundary = 0U; boundary < create_count; ++boundary) {
-        fake_lvgl_reset();
-        callback_counts_t counts = {0};
-        pomodoro_view_callbacks_t view_callbacks = callbacks(&counts);
-        app_ui_pomodoro_state_t state = focus_state();
-        lv_obj_t *old_parent = lv_obj_create(NULL);
-        lv_obj_t *next_parent = lv_obj_create(NULL);
-        assert(old_parent != NULL);
-        assert(next_parent != NULL);
-        assert(pomodoro_view_render(
-            old_parent, &state, false, &view_callbacks));
-        assert(fake_lvgl_event_count(
-                   old_parent, LV_EVENT_PRESSED) == 1U);
-
-        fake_lvgl_fail_create_after(boundary);
-        assert(!pomodoro_view_render(
-            next_parent, &state, false, &view_callbacks));
-        assert_no_hold_events(old_parent);
-        assert_no_hold_events(next_parent);
-        assert(fake_lvgl_live_object_count() == 2U);
-        assert(fake_lvgl_registered_callback_count() == 0U);
-        assert(lv_obj_send_event(
-                   old_parent, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
-        assert(lv_obj_send_event(
-                   next_parent, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
-        assert(counts.hold_begin_count == 0U);
-        pomodoro_view_stop();
-        assert_no_hold_events(old_parent);
-        assert_no_hold_events(next_parent);
-        assert(fake_lvgl_live_object_count() == 2U);
-        assert(fake_lvgl_registered_callback_count() == 0U);
-
-        assert(pomodoro_view_render(
-            next_parent, &state, false, &view_callbacks));
-        assert(lv_obj_send_event(
-                   next_parent, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
-        assert(counts.hold_begin_count == 1U);
-        pomodoro_view_stop();
-        assert_no_hold_events(next_parent);
-        assert(fake_lvgl_live_object_count() == 2U);
-        assert(fake_lvgl_registered_callback_count() == 0U);
-        lv_obj_delete(old_parent);
-        lv_obj_delete(next_parent);
-    }
-    fake_lvgl_reset();
-}
-
 static void test_fake_async_is_deferred_and_cancellable(void)
 {
     fake_lvgl_reset();
@@ -738,7 +679,6 @@ int main(void)
     test_settings_overlay_is_persistent_and_hidden();
     test_settings_digits_validation_and_lifecycle();
     test_every_owner_create_failure_is_retryable();
-    test_every_legacy_failure_clears_parent_and_retries();
     test_fake_async_is_deferred_and_cancellable();
     test_fake_delete_matches_parent_first_lvgl_order();
     puts("EEBADGE_POMODORO_VIEW_OK snapshots=120 persistent=1");
