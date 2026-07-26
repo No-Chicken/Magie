@@ -90,6 +90,7 @@ typedef enum {
 #define LV_OBJ_FLAG_SCROLLABLE (1U << 0)
 #define LV_OBJ_FLAG_CLICKABLE (1U << 1)
 #define LV_OBJ_FLAG_HIDDEN (1U << 2)
+#define LV_OBJ_FLAG_OVERFLOW_VISIBLE (1U << 3)
 
 #define LV_PART_MAIN (1U << 0)
 #define LV_PART_INDICATOR (1U << 1)
@@ -182,6 +183,7 @@ void lv_arc_set_range(lv_obj_t *object, int32_t minimum, int32_t maximum);
 void lv_arc_set_rotation(lv_obj_t *object, int32_t rotation);
 void lv_arc_set_value(lv_obj_t *object, int32_t value);
 void lv_image_set_src(lv_obj_t *object, const void *source);
+void lv_image_set_scale(lv_obj_t *object, uint32_t scale);
 void lv_image_set_inner_align(lv_obj_t *object, int32_t align);
 void lv_roller_set_options(lv_obj_t *object, const char *options,
                            int32_t mode);

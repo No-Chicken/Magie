@@ -1,12 +1,15 @@
 #include "weather_controller.h"
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "lv_lib_pm.h"
 #include "weather_view.h"
 
 static lv_obj_t *s_face;
 static app_ui_weather_state_t s_state;
+static bool s_rendered;
 
 static void post(app_ui_command_type_t type)
 {
@@ -15,14 +18,28 @@ static void post(app_ui_command_type_t type)
     (void)app_ui_command_post(&command);
 }
 
-static void close(void *context)
+static void hold_begin(void *context)
 {
     (void)context;
-    (void)pm_goto("launcher");
+    post(APP_UI_CMD_HOLD_BEGIN);
+}
+
+static void hold_release(void *context)
+{
+    (void)context;
+    post(APP_UI_CMD_HOLD_RELEASE);
+}
+
+static void hold_cancel(void *context)
+{
+    (void)context;
+    post(APP_UI_CMD_HOLD_CANCEL);
 }
 
 static const weather_view_callbacks_t s_callbacks = {
-    .close = close,
+    .hold_begin = hold_begin,
+    .hold_release = hold_release,
+    .hold_cancel = hold_cancel,
 };
 
 static void render(void)
@@ -33,6 +50,23 @@ static void render(void)
     weather_view_stop();
     lv_obj_clean(s_face);
     (void)weather_view_render(s_face, &s_state, &s_callbacks);
+    weather_view_set_hold_progress(
+        s_state.hold_active != 0U, s_state.hold_percent);
+    s_rendered = true;
+}
+
+static bool same_content(const app_ui_weather_state_t *left,
+                         const app_ui_weather_state_t *right)
+{
+    return left->condition == right->condition &&
+           left->theme == right->theme &&
+           left->status == right->status &&
+           left->temperature_c == right->temperature_c &&
+           left->humidity_percent == right->humidity_percent &&
+           strncmp(left->name, right->name, sizeof(left->name)) == 0 &&
+           strncmp(left->description, right->description,
+                   sizeof(left->description)) == 0 &&
+           strncmp(left->metric, right->metric, sizeof(left->metric)) == 0;
 }
 
 void weather_controller_build(lv_obj_t *screen)
@@ -47,12 +81,15 @@ void weather_controller_build(lv_obj_t *screen)
     lv_obj_set_style_clip_corner(s_face, true, 0);
     lv_obj_set_style_border_width(s_face, 0, 0);
     lv_obj_set_style_pad_all(s_face, 0, 0);
+    s_rendered = false;
 }
 
 void weather_controller_destroy(void)
 {
+    post(APP_UI_CMD_HOLD_CANCEL);
     weather_view_stop();
     s_face = NULL;
+    s_rendered = false;
 }
 
 void weather_controller_enter(void)
@@ -63,8 +100,10 @@ void weather_controller_enter(void)
 
 void weather_controller_leave(void)
 {
+    post(APP_UI_CMD_HOLD_CANCEL);
     weather_view_stop();
     post(APP_UI_CMD_CLOSE_APP);
+    s_rendered = false;
 }
 
 void weather_controller_state(const app_ui_msg_t *message)
@@ -72,8 +111,20 @@ void weather_controller_state(const app_ui_msg_t *message)
     if (message == NULL || message->type != APP_UI_STATE_WEATHER) {
         return;
     }
-    s_state = message->payload.weather;
-    render();
+    const app_ui_weather_state_t next = message->payload.weather;
+    if (next.exit_requested != 0U) {
+        (void)pm_goto_direct("launcher");
+        return;
+    }
+    const bool content_changed =
+        !s_rendered || !same_content(&next, &s_state);
+    s_state = next;
+    if (content_changed) {
+        render();
+    } else {
+        weather_view_set_hold_progress(
+            s_state.hold_active != 0U, s_state.hold_percent);
+    }
 }
 
 bool weather_controller_render_icon(lv_obj_t *parent)

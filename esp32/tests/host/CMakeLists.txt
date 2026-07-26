@@ -82,7 +82,9 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_view.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_controller.c)
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_controller.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_controller.c)
 
 target_compile_features(app_interaction_bindings_test PRIVATE c_std_11)
 target_compile_options(app_interaction_bindings_test PRIVATE
@@ -93,8 +95,11 @@ target_include_directories(app_interaction_bindings_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/weather
     ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro
     ${EEBADGE_PROJECT_ROOT}/components/ui/animations/codex_usage
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/weather
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro
-    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage)
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather)

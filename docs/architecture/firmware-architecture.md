@@ -235,11 +235,11 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
 
 ### 5.1 Simulator 交互保真契约
 
-Wallpaper、Pomodoro 和 Codex Usage 的当前 Simulator 是视觉与交互真源。固件迁移
+Wallpaper、Weather、Pomodoro 和 Codex Usage 的当前 Simulator 是视觉与交互真源。固件迁移
 必须保留 Simulator Launcher 图标的对象几何和颜色，不得用简化字形替代；同时不得
 把 Simulator 作为编译期或运行时依赖。
 
-三个 App 的退出均为 2,000 ms 进度长按：业务运行时从单调时钟推进进度，达到 100%
+四个 App 的退出均为 2,000 ms 进度长按：业务运行时从单调时钟推进进度，达到 100%
 只进入待确认状态，不得自动退出；完成后的 release 才确认退出。提前 release 以及
 `PRESS_LOST`、`INDEV_RESET`、`CANCEL`、`on_leave` 或 `destroy` 必须取消未完成或
 待确认的长按，并将进度复位，页面保持在当前 App。
@@ -257,6 +257,9 @@ Wallpaper、Pomodoro 和 Codex Usage 的当前 Simulator 是视觉与交互真�
 
 稳定父对象在重复渲染后不得累积长按或手势事件描述符；注册必须幂等。主机测试必须
 覆盖重复 render 后的一次输入序列，确保只产生一次对应命令和状态转换。
+Weather 的长按进度状态更新只能原位更新进度弧和提示文字，不得清空内容对象、
+重建天气场景或重启动画；只有 condition、theme、status、温湿度或英文文案等内容
+字段发生变化时，Controller 才能重新渲染 Weather 内容。
 
 ## 6. 动画边界
 

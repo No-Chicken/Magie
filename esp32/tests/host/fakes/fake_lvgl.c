@@ -321,6 +321,12 @@ void lv_image_set_src(lv_obj_t *object, const void *source)
     (void)source;
 }
 
+void lv_image_set_scale(lv_obj_t *object, uint32_t scale)
+{
+    (void)object;
+    (void)scale;
+}
+
 void lv_image_set_inner_align(lv_obj_t *object, int32_t align)
 {
     (void)object;

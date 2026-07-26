@@ -33,10 +33,19 @@ foreach ($symbol in @(
 }
 foreach ($command in @(
     'APP_UI_CMD_OPEN_APP', 'APP_UI_CMD_REQUEST_STATE',
-    'APP_UI_CMD_CLOSE_APP'
+    'APP_UI_CMD_CLOSE_APP', 'APP_UI_CMD_HOLD_BEGIN',
+    'APP_UI_CMD_HOLD_RELEASE', 'APP_UI_CMD_HOLD_CANCEL'
 )) {
     if (-not $controller.Contains($command)) {
         throw "Weather lifecycle/state command missing: $command"
+    }
+}
+foreach ($event in @(
+    'LV_EVENT_PRESSED', 'LV_EVENT_RELEASED', 'LV_EVENT_PRESS_LOST',
+    'LV_EVENT_INDEV_RESET', 'LV_EVENT_CANCEL'
+)) {
+    if (-not $view.Contains($event)) {
+        throw "Weather stable hold input is missing: $event"
     }
 }
 foreach ($retiredToken in @(
@@ -57,8 +66,34 @@ foreach ($retiredToken in @(
     }
 }
 if ($viewHeader -match 'gesture' -or
-    $viewHeader -notmatch 'void\s*\(\*close\)\(void \*context\)') {
-    throw 'Weather View callbacks must expose only close'
+    $viewHeader -notmatch 'void\s*\(\*hold_begin\)\(void \*context\)' -or
+    $viewHeader -notmatch 'void\s*\(\*hold_release\)\(void \*context\)' -or
+    $viewHeader -notmatch 'void\s*\(\*hold_cancel\)\(void \*context\)' -or
+    $viewHeader -notmatch 'weather_view_set_hold_progress') {
+    throw 'Weather View callbacks must expose typed hold events and progress'
+}
+if ($view.Contains('LV_EVENT_LONG_PRESSED') -or
+    $controller -match 'pm_goto\s*\(\s*"launcher"\s*\)') {
+    throw 'Weather retains the immediate animated long-press exit shortcut'
+}
+if ($view -match 'lv_timer|elapsed|tick_get|now_ms|hold_started') {
+    throw 'Weather View must not own timers or elapsed-time arithmetic'
+}
+if ($controller -notmatch 'pm_goto_direct\s*\(\s*"launcher"\s*\)') {
+    throw 'Weather confirmed exit must navigate directly to Launcher'
+}
+if (($controller | Select-String -Pattern 'APP_UI_CMD_HOLD_CANCEL' -AllMatches).
+    Matches.Count -lt 3) {
+    throw 'Weather Controller must cancel hold from callback, leave, and destroy'
+}
+if ($controller -notmatch
+    '(?s)if\s*\(\s*content_changed\s*\).*?render\s*\(\s*\).*?else\s*\{.*?weather_view_set_hold_progress') {
+    throw 'Weather hold-only state must update progress without rendering'
+}
+if ($view -notmatch 'lv_obj_set_size\s*\(\s*s_hold_arc\s*,\s*420\s*,\s*420\s*\)' -or
+    -not $view.Contains('Hold to exit') -or
+    -not $view.Contains('Release to exit')) {
+    throw 'Weather hold overlay must use the reviewed 420px arc and English labels'
 }
 if ($view -notmatch 'build_scene\(parent,\s*state->condition\)') {
     throw 'Weather View does not select artwork from the session condition'

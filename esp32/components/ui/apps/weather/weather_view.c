@@ -7,6 +7,11 @@
 #include "weather_paper_assets.h"
 
 static weather_animation_targets_t s_targets;
+static lv_obj_t *s_hold_arc;
+static lv_obj_t *s_hold_label;
+static lv_obj_t *s_hold_target;
+static const weather_view_callbacks_t *s_hold_callbacks;
+static bool s_hold_pressed;
 
 static uint32_t theme_color(uint8_t theme)
 {
@@ -28,8 +33,7 @@ static lv_obj_t *image(lv_obj_t *parent, const lv_image_dsc_t *source,
     lv_image_set_src(object, source);
     lv_obj_align(object, LV_ALIGN_CENTER, x, y);
     lv_obj_remove_flag(
-        object, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE |
-                    LV_OBJ_FLAG_GESTURE_BUBBLE);
+        object, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     return object;
 }
 
@@ -117,12 +121,111 @@ static void build_scene(lv_obj_t *parent, uint8_t scene)
     weather_animation_start(&s_targets, scene);
 }
 
-static void close_cb(lv_event_t *event)
+static void hold_event_cb(lv_event_t *event)
 {
     const weather_view_callbacks_t *callbacks = lv_event_get_user_data(event);
-    if (callbacks != NULL && callbacks->close != NULL) {
-        callbacks->close(callbacks->context);
+    if (callbacks == NULL) {
+        return;
     }
+    switch (lv_event_get_code(event)) {
+        case LV_EVENT_PRESSED:
+            if (!s_hold_pressed && callbacks->hold_begin != NULL) {
+                s_hold_pressed = true;
+                callbacks->hold_begin(callbacks->context);
+            }
+            break;
+        case LV_EVENT_RELEASED:
+            if (s_hold_pressed) {
+                s_hold_pressed = false;
+                if (callbacks->hold_release != NULL) {
+                    callbacks->hold_release(callbacks->context);
+                }
+            }
+            break;
+        case LV_EVENT_PRESS_LOST:
+        case LV_EVENT_INDEV_RESET:
+        case LV_EVENT_CANCEL:
+            if (s_hold_pressed) {
+                s_hold_pressed = false;
+                if (callbacks->hold_cancel != NULL) {
+                    callbacks->hold_cancel(callbacks->context);
+                }
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+static void register_hold_events(
+    lv_obj_t *target, const weather_view_callbacks_t *callbacks)
+{
+    (void)lv_obj_remove_event_cb_with_user_data(
+        target, hold_event_cb, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_PRESSED, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_RELEASED, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_PRESS_LOST, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_INDEV_RESET, (void *)callbacks);
+    lv_obj_add_event_cb(
+        target, hold_event_cb, LV_EVENT_CANCEL, (void *)callbacks);
+    s_hold_target = target;
+    s_hold_callbacks = callbacks;
+    s_hold_pressed = false;
+}
+
+static void unregister_hold_events(void)
+{
+    if (s_hold_target != NULL && s_hold_callbacks != NULL &&
+        lv_obj_is_valid(s_hold_target)) {
+        (void)lv_obj_remove_event_cb_with_user_data(
+            s_hold_target, hold_event_cb, (void *)s_hold_callbacks);
+    }
+    s_hold_target = NULL;
+    s_hold_callbacks = NULL;
+    s_hold_pressed = false;
+}
+
+static bool create_hold_overlay(lv_obj_t *parent)
+{
+    s_hold_arc = lv_arc_create(parent);
+    if (s_hold_arc == NULL) {
+        return false;
+    }
+    lv_obj_set_size(s_hold_arc, 420, 420);
+    lv_obj_center(s_hold_arc);
+    lv_obj_remove_flag(s_hold_arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_style(
+        s_hold_arc, NULL, LV_PART_KNOB | LV_STATE_ANY);
+    lv_arc_set_range(s_hold_arc, 0, 100);
+    lv_arc_set_rotation(s_hold_arc, 270);
+    lv_arc_set_value(s_hold_arc, 0);
+    lv_obj_set_style_arc_opa(
+        s_hold_arc, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(
+        s_hold_arc, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(
+        s_hold_arc, lv_color_white(), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(
+        s_hold_arc, true, LV_PART_INDICATOR);
+    lv_obj_add_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+
+    s_hold_label = lv_label_create(parent);
+    if (s_hold_label == NULL) {
+        return false;
+    }
+    lv_obj_set_size(s_hold_label, 260, 28);
+    lv_label_set_long_mode(s_hold_label, LV_LABEL_LONG_DOT);
+    lv_label_set_text(s_hold_label, "Hold to exit 0%");
+    lv_obj_set_style_text_align(s_hold_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_hold_label, UI_FONT_18, 0);
+    lv_obj_set_style_text_color(s_hold_label, lv_color_white(), 0);
+    lv_obj_align(s_hold_label, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_add_flag(s_hold_label, LV_OBJ_FLAG_HIDDEN);
+    return true;
 }
 
 bool weather_view_render_icon(lv_obj_t *parent)
@@ -203,13 +306,45 @@ bool weather_view_render(lv_obj_t *parent,
     lv_obj_set_style_text_color(metric, lv_color_hex(0xD8E4EE), 0);
     lv_obj_align(metric, LV_ALIGN_TOP_MID, 0, 362);
 
-    lv_obj_add_event_cb(parent, close_cb, LV_EVENT_LONG_PRESSED,
-                        (void *)callbacks);
-    return true;
+    register_hold_events(parent, callbacks);
+    return create_hold_overlay(parent);
+}
+
+void weather_view_set_hold_progress(bool active, uint8_t percent)
+{
+    if (s_hold_arc == NULL || s_hold_label == NULL ||
+        !lv_obj_is_valid(s_hold_arc) ||
+        !lv_obj_is_valid(s_hold_label)) {
+        return;
+    }
+    if (percent > 100U) {
+        percent = 100U;
+    }
+    lv_arc_set_value(s_hold_arc, percent);
+    char label[32];
+    if (percent == 100U) {
+        (void)snprintf(label, sizeof(label), "%s", "Release to exit");
+    } else {
+        (void)snprintf(label, sizeof(label), "Hold to exit %u%%",
+                       (unsigned int)percent);
+    }
+    lv_label_set_text(s_hold_label, label);
+    if (active) {
+        lv_obj_remove_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_hold_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_hold_arc);
+        lv_obj_move_foreground(s_hold_label);
+    } else {
+        lv_obj_add_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_hold_label, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void weather_view_stop(void)
 {
     weather_animation_stop(&s_targets);
+    unregister_hold_events();
     s_targets = (weather_animation_targets_t){0};
+    s_hold_arc = NULL;
+    s_hold_label = NULL;
 }
