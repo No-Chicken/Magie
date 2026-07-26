@@ -36,7 +36,9 @@ if ($lock.schemaVersion -ne 1 -or
     [string]$lock.sources.simulator.commit -cne
         '8c680fed0d8af7aadf08e38ac7f8d51e468fc04f' -or
     [string]$lock.sources.pomodoroSimulator.commit -cne
-        '0aa5353a5f4aba38bd76200d44fe8db16766de26') {
+        '0aa5353a5f4aba38bd76200d44fe8db16766de26' -or
+    [string]$lock.sources.pomodoroSimulator.allowedPrefix -cne
+        'simulator/apps/pomodoro/') {
     throw 'Migration sources are not locked to the reviewed commits'
 }
 
