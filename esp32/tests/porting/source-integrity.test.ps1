@@ -34,7 +34,9 @@ if ($lock.schemaVersion -ne 1 -or
     [string]$lock.sources.eepakiFirmware.commit -cne
         '2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2' -or
     [string]$lock.sources.simulator.commit -cne
-        '8c680fed0d8af7aadf08e38ac7f8d51e468fc04f') {
+        '8c680fed0d8af7aadf08e38ac7f8d51e468fc04f' -or
+    [string]$lock.sources.pomodoroSimulator.commit -cne
+        '0aa5353a5f4aba38bd76200d44fe8db16766de26') {
     throw 'Migration sources are not locked to the reviewed commits'
 }
 
@@ -59,6 +61,36 @@ foreach ($required in @('bsp', 'app-domain', 'app-provider', 'ui')) {
     if ($required -notin $responsibilities) {
         throw "Source map does not cover responsibility: $required"
     }
+}
+$pomodoroViewMappings = @(
+    $map.files | Where-Object {
+        [string]$_.sourceId -ceq 'pomodoroSimulator' -and
+        [string]$_.source -in @(
+            'simulator/apps/pomodoro/src/pomodoro_view.c',
+            'simulator/apps/pomodoro/src/pomodoro_view.h'
+        )
+    }
+)
+if ($pomodoroViewMappings.Count -ne 2) {
+    throw 'Source map must cover both Pomodoro View implementation files'
+}
+foreach ($mapping in $pomodoroViewMappings) {
+    if ([string]$mapping.classification -cne 'adapt-required' -or
+        [string]$mapping.responsibility -cne 'ui') {
+        throw "Pomodoro View mapping is not adapt-required UI: $($mapping.source)"
+    }
+}
+$pomodoroMappings = @(
+    $map.files | Where-Object {
+        ([string]$_.source).StartsWith(
+            'simulator/apps/pomodoro/', [StringComparison]::Ordinal)
+    }
+)
+if ($pomodoroMappings.Count -ne 5 -or
+    @($pomodoroMappings | Where-Object {
+        [string]$_.sourceId -cne 'pomodoroSimulator'
+    }).Count -ne 0) {
+    throw 'Every Pomodoro mapping must use the locked Pomodoro authority'
 }
 
 Assert-Rejected -Message 'Parent traversal was accepted' -Action {
@@ -141,4 +173,4 @@ try {
 }
 
 Invoke-EEBadgeSourceImport -ProjectRoot $projectRoot -VerifyOnly
-Write-Output 'EEBADGE_SOURCE_INTEGRITY_OK locked=2 mapped=1'
+Write-Output 'EEBADGE_SOURCE_INTEGRITY_OK locked=3 mapped=1'

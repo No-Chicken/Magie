@@ -18,6 +18,15 @@
       "localCandidates": [
         "C:/Users/landin/Desktop/kingham/EEPaki"
       ]
+    },
+    "pomodoroSimulator": {
+      "description": "Reviewed Pomodoro visual and interaction authority",
+      "commit": "0aa5353a5f4aba38bd76200d44fe8db16766de26",
+      "allowedPrefix": "simulator/apps/pomodoro/",
+      "rootEnvironmentVariable": "EEBADGE_SIMULATOR_SOURCE_ROOT",
+      "localCandidates": [
+        "C:/Users/landin/Desktop/kingham/EEPaki"
+      ]
     }
   }
 }

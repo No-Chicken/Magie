@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceSetSha256": "6b2a40d18abf433c3748945494b1be3039b9427c6d1ba92cc520e017d00c210a",
+  "sourceSetSha256": "58da3eb3de9f4a2c67da6979e7e9a2efabeffd6deb54589efd7cab7ce223661c",
   "files": [
     {
       "sourceId": "eepakiFirmware",
@@ -255,30 +255,37 @@
       "responsibility": "ui"
     },
     {
-      "sourceId": "simulator",
+      "sourceId": "pomodoroSimulator",
       "source": "simulator/apps/pomodoro/src/pomodoro_state.c",
       "destination": "components/app/domain/pomodoro/pomodoro_state.c",
       "classification": "adapt-required",
       "responsibility": "app-domain"
     },
     {
-      "sourceId": "simulator",
+      "sourceId": "pomodoroSimulator",
       "source": "simulator/apps/pomodoro/src/pomodoro_state.h",
       "destination": "components/app/domain/pomodoro/pomodoro_state.h",
       "classification": "adapt-required",
       "responsibility": "app-domain"
     },
     {
-      "sourceId": "simulator",
+      "sourceId": "pomodoroSimulator",
       "source": "simulator/apps/pomodoro/src/pomodoro_app.c",
       "destination": "components/ui/apps/pomodoro/pomodoro_app.c",
       "classification": "adapt-required",
       "responsibility": "ui"
     },
     {
-      "sourceId": "simulator",
+      "sourceId": "pomodoroSimulator",
       "source": "simulator/apps/pomodoro/src/pomodoro_view.c",
       "destination": "components/ui/apps/pomodoro/pomodoro_view.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "pomodoroSimulator",
+      "source": "simulator/apps/pomodoro/src/pomodoro_view.h",
+      "destination": "components/ui/apps/pomodoro/pomodoro_view.h",
       "classification": "adapt-required",
       "responsibility": "ui"
     },

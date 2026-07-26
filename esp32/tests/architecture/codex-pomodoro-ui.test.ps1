@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $pomodoroView = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/pomodoro/pomodoro_view.c')
+$pomodoroViewHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/apps/pomodoro/pomodoro_view.h')
 $pomodoroController = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/pomodoro/pomodoro_controller.c')
 $codexView = Get-Content -Raw -LiteralPath (
@@ -12,16 +14,50 @@ $codexController = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/codex_usage/codex_usage_controller.c')
 
 foreach ($copy in @(
-    'Focus', 'Short Break', 'Long Break', 'Set duration',
-    'minutes', 'Start', 'Pause'
+    'Pomodoro', 'Ready to focus', 'Focusing', 'Short break', 'Long break',
+    'Session', 'Focus task', 'Set duration', 'Swipe digits to adjust',
+    'Cancel', 'Confirm'
 )) {
     if (-not $pomodoroView.Contains($copy)) {
         throw "Pomodoro English copy missing: $copy"
     }
 }
+
+$pomodoroContract = $pomodoroViewHeader + "`n" + $pomodoroView
+foreach ($assertion in @(
+    @{ Name = '464 x 464 surface'; Pattern = 'lv_obj_set_size\s*\([^;]*,\s*464\s*,\s*464\s*\)' },
+    @{ Name = 'background color'; Pattern = '0x080D18' },
+    @{ Name = 'track color'; Pattern = '0x24354F' },
+    @{ Name = 'card color'; Pattern = '0x17243A' },
+    @{ Name = 'focus accent'; Pattern = '0xFF6B4A' },
+    @{ Name = 'break accent'; Pattern = '0x66E3FF' },
+    @{ Name = '258 x 258 main arc'; Pattern = 'lv_obj_set_size\s*\([^;]*,\s*258\s*,\s*258\s*\)' },
+    @{ Name = 'main arc y=92'; Pattern = 'LV_ALIGN_TOP_MID\s*,\s*0\s*,\s*92\s*\)' },
+    @{ Name = '16 px arc width'; Pattern = 'lv_obj_set_style_arc_width\s*\([^;]*,\s*16\s*,' },
+    @{ Name = 'main arc rotation 270'; Pattern = 'lv_arc_set_rotation\s*\([^;]*,\s*270\s*\)' },
+    @{ Name = 'title widget'; Pattern = '(?i)\btitle(?:_label)?\b' },
+    @{ Name = 'status widget'; Pattern = '(?i)\bstatus(?:_label)?\b' },
+    @{ Name = 'timer widget'; Pattern = '(?i)\btimer(?:_label)?\b' },
+    @{ Name = 'ordinal widget'; Pattern = '(?i)\bordinal(?:_label)?\b' },
+    @{ Name = 'task widget'; Pattern = '(?i)\btask(?:_label)?\b' },
+    @{ Name = 'primary widget'; Pattern = '(?i)\bprimary(?:_button|_label)?\b' },
+    @{ Name = 'reset widget'; Pattern = '(?i)\breset(?:_button|_label)?\b' },
+    @{ Name = 'four session dots'; Pattern = '(?i)(?:session_)?dots?\s*\[\s*4\s*\]' },
+    @{ Name = 'four independent rollers'; Pattern = '(?i)(?:digit_)?rollers?\s*\[\s*4\s*\]' },
+    @{ Name = 'settings overlay'; Pattern = '(?i)\bsettings_overlay\b' }
+)) {
+    if ($pomodoroContract -notmatch $assertion.Pattern) {
+        throw "Pomodoro Simulator contract missing: $($assertion.Name)"
+    }
+}
+if ($pomodoroView -match '\blv_obj_clean\s*\(' -or
+    $pomodoroView -match '\blv_async_call\s*\(') {
+    throw 'Pomodoro View state rendering must update stable objects in place'
+}
 if ($pomodoroView -notmatch 'LV_EVENT_RELEASED' -or
-    $pomodoroView -match 'LV_EVENT_VALUE_CHANGED') {
-    throw 'Pomodoro roller must commit only after release'
+    $pomodoroView -match
+        'lv_obj_add_event_cb\s*\([^;]*LV_EVENT_VALUE_CHANGED[^;]*duration') {
+    throw 'Pomodoro duration must commit only after release'
 }
 if ($pomodoroController -notmatch 'APP_UI_CMD_POMODORO_SET_DURATION' -or
     $pomodoroController -notmatch 'lv_async_call' -or
