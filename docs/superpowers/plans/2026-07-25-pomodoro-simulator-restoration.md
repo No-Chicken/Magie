@@ -303,6 +303,7 @@ git commit -m "feat: restore pomodoro digit settings"
 - Modify: `esp32/components/ui/apps/pomodoro/pomodoro_view.c`
 - Modify: `esp32/components/ui/apps/pomodoro/pomodoro_view.h`
 - Modify: `esp32/tests/host/app_interaction_bindings_test.c`
+- Modify: `esp32/tests/host/pomodoro_view_test.c`
 - Modify: `esp32/tests/architecture/codex-pomodoro-ui.test.ps1`
 
 - [ ] **Step 1: Add failing controller lifecycle tests**
@@ -335,7 +336,9 @@ render-queued state. Build the View once, pass every typed snapshot to
 After the Controller owns one `pomodoro_view_t`, remove the temporary Task-2
 legacy View wrapper, two/three-argument hold-progress dispatch macro, and all
 legacy render/stop declarations. The final firmware must expose only the
-fixed-owner View API.
+fixed-owner View API. Remove the corresponding legacy-only host-test block
+from `pomodoro_view_test.c`; retain all direct owner lifetime, geometry,
+settings, roller, failure-injection, and callback tests.
 
 Opening settings posts `APP_UI_CMD_HOLD_CANCEL`, posts
 `APP_UI_CMD_POMODORO_PAUSE` only when running, then opens the local overlay.
@@ -359,6 +362,7 @@ git add -- esp32/components/ui/apps/pomodoro/pomodoro_controller.c `
   esp32/components/ui/apps/pomodoro/pomodoro_view.c `
   esp32/components/ui/apps/pomodoro/pomodoro_view.h `
   esp32/tests/host/app_interaction_bindings_test.c `
+  esp32/tests/host/pomodoro_view_test.c `
   esp32/tests/architecture/codex-pomodoro-ui.test.ps1
 git commit -m "fix: update pomodoro view in place"
 ```
