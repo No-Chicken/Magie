@@ -150,6 +150,16 @@ static bool blob_list(
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->blob_backend_calls++;
+    if (fail(storage, FAKE_WALLPAPER_FAIL_LIST)) {
+        return false;
+    }
+    if (storage->failure == FAKE_WALLPAPER_FAIL_SECOND_LIST) {
+        storage->failure_list_calls++;
+        if (storage->failure_list_calls == 2U) {
+            storage->failure = FAKE_WALLPAPER_FAIL_NONE;
+            return false;
+        }
+    }
     if (visitor == NULL) {
         return false;
     }
@@ -266,6 +276,7 @@ void fake_wallpaper_storage_fail_once(
     fake_wallpaper_storage_t *storage, fake_wallpaper_failure_t failure)
 {
     storage->failure = failure;
+    storage->failure_list_calls = 0U;
 }
 
 void fake_wallpaper_storage_reboot(fake_wallpaper_storage_t *storage)

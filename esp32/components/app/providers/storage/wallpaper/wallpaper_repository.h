@@ -10,7 +10,6 @@
 #define WALLPAPER_REPOSITORY_BUILTIN_COUNT 4U
 #define WALLPAPER_REPOSITORY_SHA256_BYTES 32U
 #define WALLPAPER_REPOSITORY_STAGING_KEY "wp_staging.bin"
-#define WALLPAPER_REPOSITORY_LIST_MAX 64U
 
 typedef struct {
     uint32_t item_id;
@@ -35,6 +34,7 @@ typedef struct {
     wallpaper_manifest_t manifest;
     wallpaper_entry_t custom[WALLPAPER_MANIFEST_MAX_ITEMS];
     bool item_id_exhausted;
+    bool cleanup_pending;
 } wallpaper_repository_t;
 
 void wallpaper_repository_default_config(

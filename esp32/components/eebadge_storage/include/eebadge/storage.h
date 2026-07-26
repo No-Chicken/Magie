@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 
 #define EEBADGE_STORAGE_KEY_MAX_BYTES 63U
 
@@ -56,8 +57,14 @@ bool eebadge_blob_store_directory_matches(
 typedef struct {
     char base_path[128];
     size_t filesystem_calls;
+    atomic_flag operation_lock;
 } eebadge_directory_context_t;
 
+/*
+ * One context is the exclusive I/O owner for one directory. All store handles
+ * for that directory must be created from this same context so mutations,
+ * reads, and enumeration share its operation lock.
+ */
 bool eebadge_directory_context_init(
     eebadge_directory_context_t *context, const char *base_path);
 eebadge_blob_store_t eebadge_directory_blob_store(

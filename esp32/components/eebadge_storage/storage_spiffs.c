@@ -129,6 +129,19 @@ static bool make_path(
     return written > 0 && (size_t)written < capacity;
 }
 
+static void directory_lock(eebadge_directory_context_t *context)
+{
+    while (atomic_flag_test_and_set_explicit(
+        &context->operation_lock, memory_order_acquire)) {
+    }
+}
+
+static void directory_unlock(eebadge_directory_context_t *context)
+{
+    atomic_flag_clear_explicit(
+        &context->operation_lock, memory_order_release);
+}
+
 static bool directory_open(void *ctx, const char *key, uint32_t size)
 {
     (void)size;
@@ -140,13 +153,17 @@ static bool directory_open(void *ctx, const char *key, uint32_t size)
     if (!make_path(context, key, path, sizeof(path))) {
         return false;
     }
+    directory_lock(context);
     context->filesystem_calls++;
     FILE *file = fopen(path, "wb");
     if (file == NULL) {
+        directory_unlock(context);
         return false;
     }
     context->filesystem_calls++;
-    return fclose(file) == 0;
+    const bool ok = fclose(file) == 0;
+    directory_unlock(context);
+    return ok;
 }
 
 static bool directory_append(
@@ -162,21 +179,25 @@ static bool directory_append(
     if (!make_path(context, key, path, sizeof(path))) {
         return false;
     }
+    directory_lock(context);
     context->filesystem_calls++;
     FILE *file = fopen(path, "r+b");
     if (file == NULL) {
+        directory_unlock(context);
         return false;
     }
     context->filesystem_calls++;
     if (fseek(file, (long)offset, SEEK_SET) != 0) {
         context->filesystem_calls++;
         fclose(file);
+        directory_unlock(context);
         return false;
     }
     context->filesystem_calls++;
     const bool written = fwrite(bytes, 1U, length, file) == length;
     context->filesystem_calls++;
     const bool closed = fclose(file) == 0;
+    directory_unlock(context);
     return written && closed;
 }
 
@@ -193,21 +214,25 @@ static bool directory_read(
     if (!make_path(context, key, path, sizeof(path))) {
         return false;
     }
+    directory_lock(context);
     context->filesystem_calls++;
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
+        directory_unlock(context);
         return false;
     }
     context->filesystem_calls++;
     if (fseek(file, (long)offset, SEEK_SET) != 0) {
         context->filesystem_calls++;
         fclose(file);
+        directory_unlock(context);
         return false;
     }
     context->filesystem_calls++;
     const bool read = fread(bytes, 1U, length, file) == length;
     context->filesystem_calls++;
     fclose(file);
+    directory_unlock(context);
     return read;
 }
 
@@ -221,9 +246,11 @@ static bool directory_sync(void *ctx, const char *key)
     if (!make_path(context, key, path, sizeof(path))) {
         return false;
     }
+    directory_lock(context);
     context->filesystem_calls++;
     FILE *file = fopen(path, "r+b");
     if (file == NULL) {
+        directory_unlock(context);
         return false;
     }
     context->filesystem_calls++;
@@ -237,6 +264,7 @@ static bool directory_sync(void *ctx, const char *key)
 #endif
     context->filesystem_calls++;
     fclose(file);
+    directory_unlock(context);
     return synced;
 }
 
@@ -253,15 +281,20 @@ static bool directory_rename(void *ctx, const char *from, const char *to)
         !make_path(context, to, target, sizeof(target))) {
         return false;
     }
+    directory_lock(context);
     context->filesystem_calls++;
     if (access(target, F_OK) == 0) {
+        directory_unlock(context);
         return false;
     }
     if (errno != ENOENT) {
+        directory_unlock(context);
         return false;
     }
     context->filesystem_calls++;
-    return rename(source, target) == 0;
+    const bool renamed = rename(source, target) == 0;
+    directory_unlock(context);
+    return renamed;
 }
 
 static bool directory_remove(void *ctx, const char *key)
@@ -274,12 +307,15 @@ static bool directory_remove(void *ctx, const char *key)
     if (!make_path(context, key, path, sizeof(path))) {
         return false;
     }
+    directory_lock(context);
     context->filesystem_calls++;
     if (unlink(path) == 0) {
+        directory_unlock(context);
         return true;
     }
-    context->filesystem_calls++;
-    return access(path, F_OK) != 0;
+    const int error = errno;
+    directory_unlock(context);
+    return error == ENOENT;
 }
 
 static bool directory_list(
@@ -289,16 +325,22 @@ static bool directory_list(
         return false;
     }
     eebadge_directory_context_t *context = ctx;
+    directory_lock(context);
     context->filesystem_calls++;
     DIR *directory = opendir(context->base_path);
     if (directory == NULL) {
+        directory_unlock(context);
         return false;
     }
     bool ok = true;
     for (;;) {
+        errno = 0;
         context->filesystem_calls++;
         struct dirent *entry = readdir(directory);
         if (entry == NULL) {
+            if (errno != 0) {
+                ok = false;
+            }
             break;
         }
         if (!eebadge_storage_key_is_valid(entry->d_name)) {
@@ -322,7 +364,10 @@ static bool directory_list(
         }
     }
     context->filesystem_calls++;
-    closedir(directory);
+    if (closedir(directory) != 0) {
+        ok = false;
+    }
+    directory_unlock(context);
     return ok;
 }
 
@@ -337,6 +382,7 @@ bool eebadge_directory_context_init(
     }
     memset(context, 0, sizeof(*context));
     memcpy(context->base_path, base_path, length + 1U);
+    atomic_flag_clear(&context->operation_lock);
     return true;
 }
 

@@ -7,7 +7,7 @@
 
 #include "eebadge/storage.h"
 
-#define FAKE_WALLPAPER_BLOB_LIMIT 80U
+#define FAKE_WALLPAPER_BLOB_LIMIT 160U
 #define FAKE_WALLPAPER_BLOB_BYTES 512U
 #define FAKE_WALLPAPER_KV_LIMIT 8U
 #define FAKE_WALLPAPER_KV_BYTES 2048U
@@ -20,7 +20,9 @@ typedef enum {
     FAKE_WALLPAPER_FAIL_MANIFEST_WRITE,
     FAKE_WALLPAPER_FAIL_MANIFEST_READBACK,
     FAKE_WALLPAPER_FAIL_PUBLISH,
-    FAKE_WALLPAPER_FAIL_EVICTED_DELETE
+    FAKE_WALLPAPER_FAIL_EVICTED_DELETE,
+    FAKE_WALLPAPER_FAIL_LIST,
+    FAKE_WALLPAPER_FAIL_SECOND_LIST
 } fake_wallpaper_failure_t;
 
 typedef struct {
@@ -46,6 +48,7 @@ typedef struct {
     size_t blob_backend_calls;
     size_t kv_backend_calls;
     bool manifest_set_pending;
+    size_t failure_list_calls;
 } fake_wallpaper_storage_t;
 
 void fake_wallpaper_storage_init(fake_wallpaper_storage_t *storage);

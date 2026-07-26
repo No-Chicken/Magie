@@ -118,12 +118,8 @@ bool wallpaper_manifest_is_semantically_valid(
     uint32_t previous = 0U;
     for (size_t index = 0U; index < manifest->item_count; ++index) {
         const wallpaper_manifest_item_t *item = &manifest->items[index];
-        bool digest_present = false;
-        for (size_t byte = 0U; byte < sizeof(item->digest); ++byte) {
-            digest_present = digest_present || item->digest[byte] != 0U;
-        }
         if (item->item_id == 0U || item->item_id <= previous ||
-            item->byte_length == 0U || !digest_present ||
+            item->byte_length == 0U ||
             !canonical_string(item->title, sizeof(item->title), false) ||
             !canonical_string(item->subtitle, sizeof(item->subtitle), true) ||
             !canonical_item_key(item->blob_key, item->item_id)) {
