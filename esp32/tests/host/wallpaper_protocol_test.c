@@ -8,6 +8,7 @@
 _Static_assert(WALLPAPER_OP_BEGIN == 0x01 && WALLPAPER_OP_QUERY == 0x02 &&
                    WALLPAPER_OP_COMMIT == 0x03 && WALLPAPER_OP_ABORT == 0x04 &&
                    WALLPAPER_OP_DATA == 0x05 &&
+                   WALLPAPER_OP_READY == 0x80 &&
                    WALLPAPER_OP_ACCEPTED == 0x81 &&
                    WALLPAPER_OP_PROGRESS == 0x82 &&
                    WALLPAPER_OP_COMMITTED == 0x83 &&
@@ -387,6 +388,12 @@ static wallpaper_status_frame_t status_for(wallpaper_opcode_t opcode)
 
 static void test_status_golden_vectors_and_all_response_opcodes(void)
 {
+    static const uint8_t ready[] = {
+        0x45, 0x45, 0x50, 0x57, 0x01, 0x80, 0x14, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
     static const uint8_t accepted[] = {
         0x45, 0x45, 0x50, 0x57, 0x01, 0x81, 0x14, 0x00,
         0x04, 0x03, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00,
@@ -412,7 +419,15 @@ static void test_status_golden_vectors_and_all_response_opcodes(void)
         0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     };
     uint8_t output[WALLPAPER_STATUS_FRAME_BYTES];
-    wallpaper_status_frame_t status = status_for(WALLPAPER_OP_ACCEPTED);
+    wallpaper_status_frame_t status = status_for(WALLPAPER_OP_READY);
+    status.transfer_id = 0U;
+    status.state = WALLPAPER_STATE_IDLE;
+    status.logical_window = 0U;
+    assert(wallpaper_protocol_encode_status(&status, output, sizeof(output)) ==
+           sizeof(ready));
+    assert(memcmp(output, ready, sizeof(ready)) == 0);
+
+    status = status_for(WALLPAPER_OP_ACCEPTED);
     assert(wallpaper_protocol_encode_status(&status, output, sizeof(output)) ==
            sizeof(accepted));
     assert(memcmp(output, accepted, sizeof(accepted)) == 0);
@@ -441,12 +456,17 @@ static void test_status_golden_vectors_and_all_response_opcodes(void)
     assert(memcmp(output, aborted, sizeof(aborted)) == 0);
 
     static const uint8_t response_opcodes[] = {
-        WALLPAPER_OP_ACCEPTED, WALLPAPER_OP_PROGRESS, WALLPAPER_OP_COMMITTED,
+        WALLPAPER_OP_READY, WALLPAPER_OP_ACCEPTED,
+        WALLPAPER_OP_PROGRESS, WALLPAPER_OP_COMMITTED,
         WALLPAPER_OP_ABORTED, WALLPAPER_OP_ERROR,
     };
     for (size_t index = 0; index < sizeof(response_opcodes); ++index) {
         status = status_for((wallpaper_opcode_t)response_opcodes[index]);
-        if (status.opcode == WALLPAPER_OP_COMMITTED) {
+        if (status.opcode == WALLPAPER_OP_READY) {
+            status.transfer_id = 0U;
+            status.state = WALLPAPER_STATE_IDLE;
+            status.logical_window = 0U;
+        } else if (status.opcode == WALLPAPER_OP_COMMITTED) {
             status.state = WALLPAPER_STATE_COMMITTED;
             status.item_id = 1U;
         } else if (status.opcode == WALLPAPER_OP_ABORTED) {
@@ -539,12 +559,12 @@ static void test_status_opcode_state_contract(void)
     uint8_t output[WALLPAPER_STATUS_FRAME_BYTES];
     wallpaper_status_frame_t status = status_for(WALLPAPER_OP_ACCEPTED);
     memset(output, 0xa5, sizeof(output));
+    status.opcode = WALLPAPER_OP_READY;
+    status.transfer_id = 0U;
     status.state = WALLPAPER_STATE_IDLE;
+    status.logical_window = 0U;
     assert(wallpaper_protocol_encode_status(
-               &status, output, sizeof(output)) == 0U);
-    for (size_t index = 0; index < sizeof(output); ++index) {
-        assert(output[index] == 0xa5);
-    }
+               &status, output, sizeof(output)) == sizeof(output));
 
     status = status_for(WALLPAPER_OP_ACCEPTED);
     status.item_id = 1U;

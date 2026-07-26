@@ -166,6 +166,29 @@ add_custom_target(wallpaper_owner_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_owner_test>
     DEPENDS wallpaper_owner_test)
 
+add_executable(wallpaper_ble_fence_test
+    wallpaper_ble_fence_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_fence.c)
+target_compile_features(wallpaper_ble_fence_test PRIVATE c_std_11)
+target_compile_options(wallpaper_ble_fence_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_ble_fence_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+add_custom_target(wallpaper_ble_fence_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_ble_fence_test>
+    DEPENDS wallpaper_ble_fence_test)
+
+add_executable(wallpaper_io_reset_guard_test
+    wallpaper_io_reset_guard_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_io_reset_guard.c)
+target_compile_features(wallpaper_io_reset_guard_test PRIVATE c_std_11)
+target_compile_options(wallpaper_io_reset_guard_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_io_reset_guard_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_io_reset_guard_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_io_reset_guard_test>
+    DEPENDS wallpaper_io_reset_guard_test)
+
 add_executable(wallpaper_repository_test
     wallpaper_repository_test.c
     fakes/fake_wallpaper_storage.c

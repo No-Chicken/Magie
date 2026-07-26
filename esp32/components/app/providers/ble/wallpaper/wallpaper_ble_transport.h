@@ -8,6 +8,7 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "wallpaper_ble_fence.h"
 #include "wallpaper_protocol.h"
 #include "wallpaper_owner_store.h"
 
@@ -19,6 +20,7 @@
  */
 #define WALLPAPER_BLE_CALLBACK_MAX_FRAME_BYTES 512U
 #define WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH 8U
+#define WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT 4U
 #define WALLPAPER_BLE_DEVICE_INFO_MAX_BYTES 32U
 
 typedef enum {
@@ -35,6 +37,7 @@ typedef struct {
     wallpaper_ble_event_type_t type;
     uint16_t connection_handle;
     uint64_t session_epoch;
+    uint64_t connection_incarnation;
     uint32_t transport_generation;
     wallpaper_owner_identity_t peer;
     wallpaper_owner_security_t security;
@@ -42,9 +45,21 @@ typedef struct {
     uint8_t frame[WALLPAPER_BLE_CALLBACK_MAX_FRAME_BYTES];
 } wallpaper_ble_event_t;
 
+typedef struct wallpaper_ble_callback_context_t {
+    void *transport;
+    uint64_t session_epoch;
+    uint64_t connection_incarnation;
+    uint32_t transport_generation;
+    uint16_t connection_handle;
+    bool in_use;
+} wallpaper_ble_callback_context_t;
+
 typedef struct {
     QueueHandle_t event_queue;
     portMUX_TYPE status_lock;
+    portMUX_TYPE authorization_lock;
+    portMUX_TYPE callback_context_lock;
+    wallpaper_ble_fence_t fence;
     _Atomic uint16_t connection_handle;
     _Atomic uint16_t authorized_connection_handle;
     _Atomic uint64_t active_session_epoch;
@@ -55,8 +70,10 @@ typedef struct {
     _Atomic bool passkey_valid;
     _Atomic bool host_ready;
     _Atomic bool advertising_requested;
-    _Atomic bool overflow_busy;
-    _Atomic uint32_t overflow_generation;
+    wallpaper_owner_identity_t authorized_peer;
+    bool authorized_peer_valid;
+    wallpaper_ble_callback_context_t
+        callback_contexts[WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT];
     uint8_t own_address_type;
     uint16_t control_value_handle;
     uint16_t data_value_handle;
@@ -87,7 +104,11 @@ uint32_t wallpaper_ble_transport_generation(
     const wallpaper_ble_transport_t *transport);
 void wallpaper_ble_transport_authorize_connection(
     wallpaper_ble_transport_t *transport,
-    uint16_t connection_handle, bool authorized);
+    uint16_t connection_handle, uint64_t connection_incarnation,
+    wallpaper_owner_identity_t peer, bool authorized);
+bool wallpaper_ble_transport_event_is_current(
+    const wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event);
 bool wallpaper_ble_transport_publish_status(
     wallpaper_ble_transport_t *transport,
     const uint8_t *bytes, size_t length);

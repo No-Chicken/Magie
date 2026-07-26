@@ -262,7 +262,8 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_data(
 
 static bool is_status_opcode(wallpaper_opcode_t opcode)
 {
-    return opcode == WALLPAPER_OP_ACCEPTED ||
+    return opcode == WALLPAPER_OP_READY ||
+           opcode == WALLPAPER_OP_ACCEPTED ||
            opcode == WALLPAPER_OP_PROGRESS ||
            opcode == WALLPAPER_OP_COMMITTED ||
            opcode == WALLPAPER_OP_ABORTED ||
@@ -285,6 +286,14 @@ static bool is_defined_error_code(wallpaper_error_code_t error_code)
 static bool has_valid_status_semantics(
     const wallpaper_status_frame_t *status)
 {
+    if (status->opcode == WALLPAPER_OP_READY) {
+        return status->state == WALLPAPER_STATE_IDLE &&
+               status->error_code == WALLPAPER_ERROR_NONE &&
+               status->transfer_id == 0U &&
+               status->next_offset == 0U &&
+               status->logical_window == 0U &&
+               status->item_id == 0U;
+    }
     if (status->opcode == WALLPAPER_OP_ERROR) {
         return status->state == WALLPAPER_STATE_ERROR &&
                is_stable_error_code(status->error_code) &&

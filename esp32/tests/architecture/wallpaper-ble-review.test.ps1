@@ -6,6 +6,8 @@ $transportPath = Join-Path $projectRoot (
     'components/app/providers/ble/wallpaper/wallpaper_ble_transport.c')
 $transportHeaderPath = Join-Path $projectRoot (
     'components/app/providers/ble/wallpaper/wallpaper_ble_transport.h')
+$fenceHeaderPath = Join-Path $projectRoot (
+    'components/app/providers/ble/wallpaper/wallpaper_ble_fence.h')
 $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
@@ -39,6 +41,7 @@ function Get-CFunctionBody {
 
 $transport = Get-Content -Raw -LiteralPath $transportPath
 $transportHeader = Get-Content -Raw -LiteralPath $transportHeaderPath
+$fenceHeader = Get-Content -Raw -LiteralPath $fenceHeaderPath
 $worker = Get-Content -Raw -LiteralPath $workerPath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
 $failures = [Collections.Generic.List[string]]::new()
@@ -47,19 +50,81 @@ if ($transportHeader -notmatch '(?s)typedef\s+struct\s*\{.*uint64_t\s+session_ep
     $failures.Add(
         'BLE callback values lack uint64 session epoch and transport generation')
 }
+if ($transportHeader -notmatch 'uint64_t\s+connection_incarnation\s*;') {
+    $failures.Add('BLE callback values lack a unique connection incarnation')
+}
+if ($transportHeader -notmatch (
+        '(?s)wallpaper_ble_callback_context_t.*?' +
+        'uint64_t\s+connection_incarnation\s*;')) {
+    $failures.Add(
+        'NimBLE callback context does not retain an immutable incarnation')
+}
+if ($transport -notmatch (
+        '(?s)ble_gap_set_event_cb\s*\(.*?' +
+        'wallpaper_ble_gap_event_callback.*?connection_context')) {
+    $failures.Add(
+        'Accepted connections do not install an incarnation-bound callback')
+}
+if ($transport -notmatch (
+        '(?s)wallpaper_ble_gap_event_callback.*?' +
+        'callback_context->connection_incarnation.*?' +
+        'wallpaper_ble_fence_is_current')) {
+    $failures.Add(
+        'GAP callbacks can relabel an old handle with the current incarnation')
+}
+if ($transport -notmatch (
+        '(?s)wallpaper_ble_transport_stop_advertising.*?' +
+        'ble_gap_adv_stop.*?release_advertising_callback_contexts')) {
+    $failures.Add(
+        'Repeated OPEN/CLOSE can exhaust advertising callback contexts')
+}
+if ($transport -notmatch (
+        '(?s)ble_gap_set_event_cb.*?!=\s*0.*?' +
+        'BLE_HS_ENOTCONN.*?release_callback_context')) {
+    $failures.Add(
+        'ble_gap_set_event_cb failure can leak or prematurely free callback context')
+}
+$disconnectBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_disconnect')
+if ($disconnectBody -notmatch (
+        '(?s)snapshot_connection_callback_context.*?' +
+        'BLE_HS_ENOTCONN.*?release_connection_callback_context')) {
+    $failures.Add(
+        'ENOTCONN does not reclaim the exact incarnation callback context')
+}
+foreach ($token in @(
+    'wallpaper_ble_fence_connect',
+    'wallpaper_ble_fence_is_current',
+    'wallpaper_ble_fence_is_authorized'
+)) {
+    if (-not $transport.Contains($token)) {
+        $failures.Add("Transport does not use production connection fence: $token")
+    }
+}
+if ($transport -notmatch '(?s)authorize_connection.*?connection_incarnation.*?peer') {
+    $failures.Add('Authorization is not bound to incarnation and peer identity')
+}
 foreach ($token in @(
     '_Atomic uint64_t active_session_epoch',
+    '_Atomic uint64_t connection_incarnation',
+    '_Atomic uint64_t connection_incarnation_counter',
     '_Atomic uint32_t transport_generation',
-    '_Atomic uint32_t connection_generation',
-    '_Atomic uint32_t overflow_generation'
+    '_Atomic uint64_t overflow_state'
 )) {
-    if (-not $transportHeader.Contains($token)) {
+    if (-not $fenceHeader.Contains($token)) {
         $failures.Add("Transport generation fence missing: $token")
     }
 }
+if (($transportHeader + $fenceHeader) -match (
+        '_Atomic\s+(?:bool\s+overflow_busy|uint32_t\s+overflow_generation)')) {
+    $failures.Add('Overflow state remains split across multiple atomics')
+}
+if ($fenceHeader -notmatch '_Atomic\s+uint64_t\s+overflow_state') {
+    $failures.Add('Packed CAS overflow state is missing')
+}
 if ($transport -notmatch (
         '(?s)record_callback_overflow\s*\(.*?' +
-        'overflow_generation.*?overflow_busy') -or
+        'wallpaper_ble_fence_record_overflow') -or
     $transport -notmatch (
         'record_callback_overflow\s*\(\s*transport\s*,\s*' +
         'event_value\.transport_generation\s*\)')) {
@@ -68,7 +133,7 @@ if ($transport -notmatch (
 $takeEventBody = Get-CFunctionBody -Text $transport -Name (
     'wallpaper_ble_transport_take_event')
 if ($takeEventBody -notmatch (
-        '(?s)overflow_generation.*?==\s*generation')) {
+        '(?s)wallpaper_ble_fence_take_overflow\s*\(.*?generation')) {
     $failures.Add('Worker accepts BUSY overflow from an obsolete generation')
 }
 
@@ -82,7 +147,10 @@ if ($startBody -notmatch '\bxQueueReset\s*\(') {
 if ($stopBody -notmatch '\bxQueueReset\s*\(') {
     $failures.Add('CLOSE does not drain stale BLE callback values')
 }
-if ($transport -notmatch '(?s)ble_gap_adv_start\s*\(.*?\(void\s*\*\)\s*\(uintptr_t\).*?transport_generation') {
+if ($transport -notmatch (
+        '(?s)acquire_callback_context\s*\(.*?' +
+        'transport_generation.*?ble_gap_adv_start\s*\(.*?' +
+        'advertising_context')) {
     $failures.Add('GAP callback context does not capture the advertising generation')
 }
 if ($transport -notmatch '(?s)wallpaper_ble_gap_event_callback.*?transport_generation.*?connection_generation') {
@@ -134,6 +202,11 @@ if ($worker -notmatch (
         'WALLPAPER_STATUS_FRAME_BYTES')) {
     $failures.Add('Worker lacks an exact 32-byte IDLE Status initializer')
 }
+if ($worker -notmatch (
+        '(?s)publish_idle_status\s*\(.*?WALLPAPER_OP_READY.*?' +
+        'wallpaper_protocol_encode_status')) {
+    $failures.Add('Initial Status bypasses production READY codec encoding')
+}
 if ($startBody -notmatch 'status_length\s*=\s*WALLPAPER_STATUS_FRAME_BYTES') {
     $failures.Add('OPEN does not restore an exact readable Status length')
 }
@@ -157,6 +230,21 @@ foreach ($token in @(
     if (-not $runtime.Contains($token)) {
         $failures.Add("Repeated-init rollback state missing: $token")
     }
+}
+foreach ($token in @(
+    'spiffs_mounted',
+    'nvs_open',
+    'transport_initialized',
+    'WALLPAPER_IO_RESET_TIMEOUT_MS',
+    'lifecycle_lock',
+    'xTaskGetCurrentTaskHandle'
+)) {
+    if (-not $worker.Contains($token)) {
+        $failures.Add("Worker lifecycle safety missing: $token")
+    }
+}
+if ($factoryResetBody -match 'portMAX_DELAY') {
+    $failures.Add('Factory reset still waits without a finite timeout')
 }
 
 if ($failures.Count -gt 0) {

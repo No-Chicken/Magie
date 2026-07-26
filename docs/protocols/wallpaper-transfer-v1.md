@@ -63,6 +63,7 @@ forming offsets or pointers.
 | `0x03` | COMMIT | Control, client to firmware |
 | `0x04` | ABORT | Control, client to firmware |
 | `0x05` | DATA | Data, client to firmware |
+| `0x80` | READY | Status, firmware to client |
 | `0x81` | ACCEPTED | Status, firmware to client |
 | `0x82` | PROGRESS | Status, firmware to client |
 | `0x83` | COMMITTED | Status, firmware to client |
@@ -149,6 +150,7 @@ Protocol states are `0 IDLE`, `1 RECEIVING`, `2 VERIFYING`, `3 COMMITTED`,
 
 | Opcode | Required state | Other invariants |
 | --- | --- | --- |
+| READY | IDLE | transfer ID, error, next offset, logical window, and item ID zero |
 | ACCEPTED | RECEIVING | error and item ID zero |
 | PROGRESS | RECEIVING or VERIFYING | error and item ID zero |
 | COMMITTED | COMMITTED | error zero; item ID nonzero |
@@ -158,6 +160,13 @@ Protocol states are `0 IDLE`, `1 RECEIVING`, `2 VERIFYING`, `3 COMMITTED`,
 `repository_count` includes the immutable built-in item.
 `repository_capacity` is the current total capacity and is not a fixed slot
 protocol. `repository_count <= repository_capacity`.
+
+`READY (0x80)` is the frozen-v1 erratum for the initial readable Status.
+The original text defined IDLE but omitted its legal Status opcode, making an
+exact initialized characteristic impossible. Firmware encodes READY through
+the authoritative Status codec at initialization and each Wallpaper OPEN.
+This correction predates the Flutter implementation and does not renumber any
+existing opcode.
 
 ### Stable error codes
 
