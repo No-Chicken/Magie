@@ -8,6 +8,8 @@ $transportHeaderPath = Join-Path $projectRoot (
     'components/app/providers/ble/wallpaper/wallpaper_ble_transport.h')
 $fenceHeaderPath = Join-Path $projectRoot (
     'components/app/providers/ble/wallpaper/wallpaper_ble_fence.h')
+$notifyGuardHeaderPath = Join-Path $projectRoot (
+    'components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.h')
 $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
@@ -42,6 +44,7 @@ function Get-CFunctionBody {
 $transport = Get-Content -Raw -LiteralPath $transportPath
 $transportHeader = Get-Content -Raw -LiteralPath $transportHeaderPath
 $fenceHeader = Get-Content -Raw -LiteralPath $fenceHeaderPath
+$notifyGuardHeader = Get-Content -Raw -LiteralPath $notifyGuardHeaderPath
 $worker = Get-Content -Raw -LiteralPath $workerPath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
 $failures = [Collections.Generic.List[string]]::new()
@@ -196,6 +199,65 @@ $publishStatusBody = Get-CFunctionBody -Text $transport -Name (
 if ($publishStatusBody -notmatch (
         'length\s*!=\s*WALLPAPER_STATUS_FRAME_BYTES')) {
     $failures.Add('Status publication accepts non-v1 lengths')
+}
+foreach ($token in @(
+    'notify_in_flight',
+    'restart_pending',
+    'authorized_stamp',
+    'status_notify_subscribed'
+)) {
+    if (-not ($transportHeader + $notifyGuardHeader).Contains($token)) {
+        $failures.Add("Notify lifetime fence missing: $token")
+    }
+}
+foreach ($token in @(
+    'wallpaper_ble_notify_guard_acquire',
+    'snapshot_authorized_notification',
+    'wallpaper_ble_fence_is_authorized',
+    'ble_gap_conn_find',
+    'security.encrypted',
+    'security.authenticated',
+    'security.bonded',
+    'security.secure_connections',
+    'wallpaper_ble_notify_guard_release',
+    'ble_gatts_notify_custom'
+)) {
+    if (-not $publishStatusBody.Contains($token)) {
+        $failures.Add("Status notify validation missing: $token")
+    }
+}
+if ($transport -notmatch (
+        '(?s)BLE_GAP_EVENT_SUBSCRIBE.*?status_value_handle.*?' +
+        'status_notify_subscribed')) {
+    $failures.Add('Status notify does not require an exact subscription')
+}
+$disconnectCallback = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_gap_event_callback')
+if ($disconnectCallback -notmatch (
+        '(?s)BLE_GAP_EVENT_DISCONNECT.*?' +
+        'wallpaper_ble_notify_guard_disconnect_begin.*?' +
+        'clear_authorization.*?' +
+        'wallpaper_ble_fence_disconnect.*?' +
+        'wallpaper_ble_notify_guard_disconnect_finish')) {
+    $failures.Add(
+        'Disconnect can restart advertising before notify validation drains')
+}
+if ($stopBody -notmatch 'wallpaper_ble_notify_guard_close') {
+    $failures.Add('CLOSE does not suppress a pending notify restart')
+}
+$deinitBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_deinit')
+if ($deinitBody -notmatch (
+        '(?s)wallpaper_ble_notify_guard_in_flight.*?' +
+        'vTaskDelay.*?nimble_port_deinit')) {
+    $failures.Add('Deinit can destroy transport state under an active notify')
+}
+$publishTransferBody = Get-CFunctionBody -Text $worker -Name (
+    'publish_transfer_result')
+if ($publishTransferBody -notmatch (
+        '(?s)published\s*&&\s*result->status_ready.*?' +
+        'wallpaper_transfer_service_status_published')) {
+    $failures.Add('Grant acknowledgement advances without a true notification')
 }
 if ($worker -notmatch (
         '(?s)publish_idle_status\s*\(.*?WALLPAPER_STATE_IDLE.*?' +

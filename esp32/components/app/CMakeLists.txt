@@ -20,6 +20,7 @@ idf_component_register(
         "providers/demo/codex_usage/codex_usage_service_fake.c"
         "providers/ble/wallpaper/wallpaper_ble_transport.c"
         "providers/ble/wallpaper/wallpaper_ble_fence.c"
+        "providers/ble/wallpaper/wallpaper_ble_notify_guard.c"
         "providers/ble/wallpaper/wallpaper_owner_store.c"
         "providers/storage/wallpaper/wallpaper_manifest.c"
         "providers/storage/wallpaper/wallpaper_repository.c"

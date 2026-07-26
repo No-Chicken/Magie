@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "freertos/task.h"
 #include "host/ble_att.h"
 #include "host/ble_gap.h"
 #include "host/ble_gatt.h"
@@ -320,6 +321,50 @@ static bool connection_is_authorized(
     return matches;
 }
 
+static void clear_authorization(
+    wallpaper_ble_transport_t *transport)
+{
+    atomic_store_explicit(
+        &transport->authorized_connection_handle,
+        BLE_HS_CONN_HANDLE_NONE, memory_order_release);
+    portENTER_CRITICAL(&transport->authorization_lock);
+    memset(
+        &transport->authorized_stamp, 0,
+        sizeof(transport->authorized_stamp));
+    memset(
+        &transport->authorized_peer, 0,
+        sizeof(transport->authorized_peer));
+    transport->authorized_peer_valid = false;
+    transport->status_notify_subscribed = false;
+    portEXIT_CRITICAL(&transport->authorization_lock);
+}
+
+static bool snapshot_authorized_notification(
+    wallpaper_ble_transport_t *transport,
+    wallpaper_ble_stamp_t *stamp,
+    wallpaper_owner_identity_t *peer)
+{
+    bool valid;
+    portENTER_CRITICAL(&transport->authorization_lock);
+    valid = transport->authorized_peer_valid &&
+            transport->status_notify_subscribed;
+    if (valid) {
+        *stamp = transport->authorized_stamp;
+        *peer = transport->authorized_peer;
+    }
+    portEXIT_CRITICAL(&transport->authorization_lock);
+    return valid;
+}
+
+static bool peer_identity_equal(
+    wallpaper_owner_identity_t left,
+    wallpaper_owner_identity_t right)
+{
+    return left.length == right.length &&
+           left.length <= sizeof(left.bytes) &&
+           memcmp(left.bytes, right.bytes, left.length) == 0;
+}
+
 static int append_status_value(
     wallpaper_ble_transport_t *transport, struct os_mbuf *output)
 {
@@ -421,6 +466,8 @@ int wallpaper_ble_gatt_access_callback(
 }
 
 static bool start_advertising_now(wallpaper_ble_transport_t *transport);
+static void resume_advertising_after_notification(
+    wallpaper_ble_transport_t *transport);
 
 int wallpaper_ble_gap_event_callback(
     struct ble_gap_event *event, void *arg)
@@ -501,15 +548,7 @@ int wallpaper_ble_gap_event_callback(
             release_callback_context(callback_context);
             event_value.connection_incarnation =
                 connection_stamp.connection_incarnation;
-            atomic_store_explicit(
-                &transport->authorized_connection_handle,
-                BLE_HS_CONN_HANDLE_NONE, memory_order_release);
-            portENTER_CRITICAL(&transport->authorization_lock);
-            memset(
-                &transport->authorized_peer, 0,
-                sizeof(transport->authorized_peer));
-            transport->authorized_peer_valid = false;
-            portEXIT_CRITICAL(&transport->authorization_lock);
+            clear_authorization(transport);
             atomic_store_explicit(
                 &transport->connection_handle,
                 event->connect.conn_handle, memory_order_release);
@@ -585,12 +624,13 @@ int wallpaper_ble_gap_event_callback(
         (void)peer_from_descriptor(
             &event->disconnect.conn,
             &event_value.peer, &event_value.security);
+        const bool notify_disconnect_started =
+            wallpaper_ble_notify_guard_disconnect_begin(
+                &transport->notify_guard);
         atomic_store_explicit(
             &transport->connection_handle,
             BLE_HS_CONN_HANDLE_NONE, memory_order_release);
-        atomic_store_explicit(
-            &transport->authorized_connection_handle,
-            BLE_HS_CONN_HANDLE_NONE, memory_order_release);
+        clear_authorization(transport);
         atomic_store_explicit(
             &transport->connection_generation, 0U,
             memory_order_release);
@@ -605,10 +645,28 @@ int wallpaper_ble_gap_event_callback(
                 transport, event_value.transport_generation);
         }
         release_callback_context(callback_context);
-        if (atomic_load_explicit(
-                &transport->advertising_requested,
-                memory_order_acquire)) {
-            (void)start_advertising_now(transport);
+        const bool restart_now =
+            notify_disconnect_started &&
+            wallpaper_ble_notify_guard_disconnect_finish(
+                &transport->notify_guard);
+        if (restart_now) {
+            resume_advertising_after_notification(transport);
+        }
+        return 0;
+    }
+    if (event->type == BLE_GAP_EVENT_SUBSCRIBE) {
+        wallpaper_ble_event_t subscribed = {
+            .connection_handle = event->subscribe.conn_handle,
+        };
+        if (event->subscribe.attr_handle ==
+                transport->status_value_handle &&
+            stamp_bound_gap_event(
+                callback_context, subscribed.connection_handle,
+                &subscribed)) {
+            portENTER_CRITICAL(&transport->authorization_lock);
+            transport->status_notify_subscribed =
+                event->subscribe.cur_notify != 0U;
+            portEXIT_CRITICAL(&transport->authorization_lock);
         }
         return 0;
     }
@@ -762,6 +820,25 @@ static bool start_advertising_now(wallpaper_ble_transport_t *transport)
     return result == 0 || result == BLE_HS_EALREADY;
 }
 
+static void resume_advertising_after_notification(
+    wallpaper_ble_transport_t *transport)
+{
+    if (!atomic_load_explicit(
+            &transport->advertising_requested,
+            memory_order_acquire) ||
+        atomic_load_explicit(
+            &transport->active_session_epoch,
+            memory_order_acquire) == 0U ||
+        !wallpaper_ble_notify_guard_open(
+            &transport->notify_guard)) {
+        return;
+    }
+    if (atomic_load_explicit(
+            &transport->host_ready, memory_order_acquire)) {
+        (void)start_advertising_now(transport);
+    }
+}
+
 static void host_sync_callback(void)
 {
     wallpaper_ble_transport_t *transport = s_transport;
@@ -808,6 +885,7 @@ esp_err_t wallpaper_ble_transport_init(
     transport->callback_context_lock =
         (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
     wallpaper_ble_fence_init(&transport->fence);
+    wallpaper_ble_notify_guard_init(&transport->notify_guard);
     atomic_init(
         &transport->connection_handle, BLE_HS_CONN_HANDLE_NONE);
     atomic_init(
@@ -874,6 +952,10 @@ void wallpaper_ble_transport_deinit(
     }
     wallpaper_ble_transport_stop_advertising(transport);
     wallpaper_ble_transport_disconnect(transport);
+    while (wallpaper_ble_notify_guard_in_flight(
+               &transport->notify_guard) != 0U) {
+        vTaskDelay(pdMS_TO_TICKS(1U));
+    }
     (void)nimble_port_stop();
     (void)nimble_port_deinit();
     if (transport->event_queue != NULL) {
@@ -898,9 +980,7 @@ bool wallpaper_ble_transport_start_advertising(
     atomic_store_explicit(
         &transport->active_session_epoch, 0U,
         memory_order_release);
-    atomic_store_explicit(
-        &transport->authorized_connection_handle,
-        BLE_HS_CONN_HANDLE_NONE, memory_order_release);
+    clear_authorization(transport);
     atomic_store_explicit(
         &transport->connection_generation, 0U,
         memory_order_release);
@@ -928,6 +1008,17 @@ bool wallpaper_ble_transport_start_advertising(
     atomic_store_explicit(
         &transport->advertising_requested, true,
         memory_order_release);
+    if (!wallpaper_ble_notify_guard_open(
+            &transport->notify_guard)) {
+        atomic_store_explicit(
+            &transport->advertising_requested, false,
+            memory_order_release);
+        wallpaper_ble_fence_end_session(&transport->fence);
+        atomic_store_explicit(
+            &transport->active_session_epoch, 0U,
+            memory_order_release);
+        return false;
+    }
     return !atomic_load_explicit(
                &transport->host_ready, memory_order_acquire) ||
            start_advertising_now(transport);
@@ -942,6 +1033,7 @@ void wallpaper_ble_transport_stop_advertising(
     atomic_store_explicit(
         &transport->advertising_requested, false,
         memory_order_release);
+    wallpaper_ble_notify_guard_close(&transport->notify_guard);
     atomic_store_explicit(
         &transport->active_session_epoch, 0U,
         memory_order_release);
@@ -958,9 +1050,7 @@ void wallpaper_ble_transport_stop_advertising(
     atomic_store_explicit(
         &transport->connection_session_epoch, 0U,
         memory_order_release);
-    atomic_store_explicit(
-        &transport->authorized_connection_handle,
-        BLE_HS_CONN_HANDLE_NONE, memory_order_release);
+    clear_authorization(transport);
     (void)xQueueReset(transport->event_queue);
     atomic_store_explicit(
         &transport->passkey_valid, false, memory_order_release);
@@ -1079,16 +1169,18 @@ void wallpaper_ble_transport_authorize_connection(
         authorized &&
         wallpaper_ble_fence_authorize(
             &transport->fence, stamp);
+    if (!accepted) {
+        clear_authorization(transport);
+        return;
+    }
     portENTER_CRITICAL(&transport->authorization_lock);
-    transport->authorized_peer = accepted
-                                     ? peer
-                                     : (wallpaper_owner_identity_t){0};
-    transport->authorized_peer_valid = accepted;
+    transport->authorized_stamp = stamp;
+    transport->authorized_peer = peer;
+    transport->authorized_peer_valid = true;
     portEXIT_CRITICAL(&transport->authorization_lock);
     atomic_store_explicit(
         &transport->authorized_connection_handle,
-        accepted ? connection_handle : BLE_HS_CONN_HANDLE_NONE,
-        memory_order_release);
+        connection_handle, memory_order_release);
 }
 
 bool wallpaper_ble_transport_event_is_current(
@@ -1123,19 +1215,45 @@ bool wallpaper_ble_transport_publish_status(
     transport->status_length = (uint16_t)length;
     portEXIT_CRITICAL(&transport->status_lock);
 
-    const uint16_t connection_handle = atomic_load_explicit(
-        &transport->authorized_connection_handle,
-        memory_order_acquire);
-    if (connection_handle == BLE_HS_CONN_HANDLE_NONE ||
-        transport->status_value_handle == 0U) {
+    if (!wallpaper_ble_notify_guard_acquire(
+            &transport->notify_guard)) {
         return false;
     }
-    struct os_mbuf *packet = ble_hs_mbuf_from_flat(
-        bytes, (uint16_t)length);
-    return packet != NULL &&
-           ble_gatts_notify_custom(
-               connection_handle,
-               transport->status_value_handle, packet) == 0;
+
+    bool notified = false;
+    wallpaper_ble_stamp_t authorized_stamp = {0};
+    wallpaper_owner_identity_t authorized_peer = {0};
+    struct ble_gap_conn_desc descriptor;
+    wallpaper_owner_identity_t current_peer = {0};
+    wallpaper_owner_security_t security = {0};
+    if (transport->status_value_handle != 0U &&
+        snapshot_authorized_notification(
+            transport, &authorized_stamp, &authorized_peer) &&
+        wallpaper_ble_fence_is_authorized(
+            &transport->fence, authorized_stamp) &&
+        ble_gap_conn_find(
+            authorized_stamp.connection_handle, &descriptor) == 0 &&
+        peer_from_descriptor(
+            &descriptor, &current_peer, &security) &&
+        security.encrypted &&
+        security.authenticated &&
+        security.bonded &&
+        security.secure_connections &&
+        peer_identity_equal(authorized_peer, current_peer)) {
+        struct os_mbuf *packet = ble_hs_mbuf_from_flat(
+            bytes, (uint16_t)length);
+        notified =
+            packet != NULL &&
+            ble_gatts_notify_custom(
+                authorized_stamp.connection_handle,
+                transport->status_value_handle, packet) == 0;
+    }
+
+    if (wallpaper_ble_notify_guard_release(
+            &transport->notify_guard)) {
+        resume_advertising_after_notification(transport);
+    }
+    return notified;
 }
 
 bool wallpaper_ble_transport_factory_reset(

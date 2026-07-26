@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "wallpaper_ble_fence.h"
+#include "wallpaper_ble_notify_guard.h"
 #include "wallpaper_protocol.h"
 #include "wallpaper_owner_store.h"
 
@@ -60,6 +61,7 @@ typedef struct {
     portMUX_TYPE authorization_lock;
     portMUX_TYPE callback_context_lock;
     wallpaper_ble_fence_t fence;
+    wallpaper_ble_notify_guard_t notify_guard;
     _Atomic uint16_t connection_handle;
     _Atomic uint16_t authorized_connection_handle;
     _Atomic uint64_t active_session_epoch;
@@ -70,8 +72,10 @@ typedef struct {
     _Atomic bool passkey_valid;
     _Atomic bool host_ready;
     _Atomic bool advertising_requested;
+    wallpaper_ble_stamp_t authorized_stamp;
     wallpaper_owner_identity_t authorized_peer;
     bool authorized_peer_valid;
+    bool status_notify_subscribed;
     wallpaper_ble_callback_context_t
         callback_contexts[WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT];
     uint8_t own_address_type;
