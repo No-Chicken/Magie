@@ -94,6 +94,7 @@ target_compile_options(app_interaction_bindings_test PRIVATE
     -Wall -Wextra -Werror)
 target_include_directories(app_interaction_bindings_test PRIVATE
     fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
@@ -106,6 +107,23 @@ target_include_directories(app_interaction_bindings_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather)
+
+add_executable(wallpaper_bsp_image_test
+    app_interaction_bindings_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_image.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
+target_compile_definitions(
+    wallpaper_bsp_image_test PRIVATE WALLPAPER_BSP_HOST_TEST=1)
+target_compile_features(wallpaper_bsp_image_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_bsp_image_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_bsp_image_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(wallpaper_bsp_image_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_bsp_image_test>
+    DEPENDS wallpaper_bsp_image_test)
 
 add_executable(pomodoro_view_test
     pomodoro_view_test.c
