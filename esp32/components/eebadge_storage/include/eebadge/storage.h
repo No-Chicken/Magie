@@ -6,9 +6,9 @@
 
 #define EEBADGE_STORAGE_KEY_MAX_BYTES 63U
 /*
- * Immutable publication runs on the dedicated Wallpaper I/O worker. Keep its
- * only blob-sized automatic object to one 512-byte copy chunk so repository
- * metadata and adapter call frames retain stack headroom.
+ * Immutable blob publication uses a bounded stack buffer. Keep the storage
+ * adapter's only blob-sized automatic object to one 512-byte copy chunk so
+ * surrounding call frames retain stack headroom.
  */
 #define EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES 512U
 
@@ -87,10 +87,10 @@ typedef struct {
 } eebadge_directory_context_t;
 
 /*
- * The directory is exclusively owned by the Wallpaper I/O worker. Immutable
- * publication nevertheless remains no-replace across independent contexts:
- * the destination leaf itself is created with O_CREAT | O_EXCL, copied and
- * made durable before the staging source is removed.
+ * The caller serializes operations for each directory context. Immutable blob
+ * publication remains no-replace across independent contexts: the destination
+ * leaf itself is created with O_CREAT | O_EXCL, copied and made durable before
+ * the staging source is removed.
  */
 bool eebadge_directory_context_init(
     eebadge_directory_context_t *context, const char *base_path);

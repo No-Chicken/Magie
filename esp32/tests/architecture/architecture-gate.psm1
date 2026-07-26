@@ -152,6 +152,38 @@ function Test-EEBadgeLvglOwnership {
     }
 }
 
+function Test-EEBadgeGenericStorageVocabulary {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$ProjectRoot)
+
+    $storageRoot = Join-Path $ProjectRoot 'components/eebadge_storage'
+    if (-not (Test-Path -LiteralPath $storageRoot -PathType Container)) {
+        return
+    }
+
+    $forbiddenTerms = @(
+        'wallpaper',
+        'ble',
+        'ui',
+        'bsp',
+        'business',
+        'app',
+        'application'
+    )
+    foreach ($file in @(Get-ChildItem -LiteralPath $storageRoot -Recurse -File)) {
+        $text = [IO.File]::ReadAllText(
+            $file.FullName, [Text.Encoding]::UTF8)
+        foreach ($term in $forbiddenTerms) {
+            if ($text -match "(?i)\b$([regex]::Escape($term))\b") {
+                New-EEBadgeViolation `
+                    -Code 'GENERIC_STORAGE_POLICY_TERM' `
+                    -Path $file.FullName `
+                    -Message $term
+            }
+        }
+    }
+}
+
 function Test-EEBadgeComponentCMake {
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
@@ -317,6 +349,11 @@ function Test-EEBadgeArchitecture {
 
     foreach ($violation in @(
             Test-EEBadgeLvglOwnership -ProjectRoot $ProjectRoot)) {
+        $violations.Add($violation)
+    }
+
+    foreach ($violation in @(
+            Test-EEBadgeGenericStorageVocabulary -ProjectRoot $ProjectRoot)) {
         $violations.Add($violation)
     }
 

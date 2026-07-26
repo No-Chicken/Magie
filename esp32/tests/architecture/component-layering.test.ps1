@@ -17,6 +17,7 @@ try {
         'components/ui',
         'components/app_events',
         'components/bsp_eebadge',
+        'components/eebadge_storage',
         'main'
     )
     foreach ($path in $paths) {
@@ -61,6 +62,13 @@ idf_component_register(
     REQUIRES bsp_eebadge ui app app_events)
 '@
 
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/eebadge_storage/generic.c') `
+        -Encoding utf8 -Value @'
+/* Wallpaper BLE UI BSP business app application */
+static const char *policy = "wallpaper ble ui bsp business app application";
+'@
+
     $violations = @(Test-EEBadgeArchitecture -ProjectRoot $fixture)
     $codes = @($violations.Code | Sort-Object -Unique)
     foreach ($requiredCode in @(
@@ -78,6 +86,18 @@ idf_component_register(
             throw "Adversarial fixture did not produce $requiredCode"
         }
     }
+    $storageTerms = @(
+        $violations |
+            Where-Object { $_.Code -ceq 'GENERIC_STORAGE_POLICY_TERM' } |
+            Select-Object -ExpandProperty Message -Unique
+    )
+    foreach ($term in @(
+        'wallpaper', 'ble', 'ui', 'bsp', 'business', 'app', 'application'
+    )) {
+        if ($storageTerms -cnotcontains $term) {
+            throw "Generic storage vocabulary gate did not reject $term"
+        }
+    }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
     $fixtureFull = [IO.Path]::GetFullPath($fixture)
@@ -87,4 +107,4 @@ idf_component_register(
     }
 }
 
-Write-Output 'EEBADGE_COMPONENT_LAYERING_OK adversarial=1'
+Write-Output 'EEBADGE_COMPONENT_LAYERING_OK adversarial=1 storage_policy=generic'

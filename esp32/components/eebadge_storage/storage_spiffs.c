@@ -14,7 +14,7 @@
 
 _Static_assert(
     EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES <= 512U,
-    "publication copy chunk exceeds the Wallpaper I/O stack budget");
+    "immutable blob copy chunk exceeds the storage adapter stack budget");
 
 static bool bounded_length(
     const char *text, size_t maximum, size_t *length)
