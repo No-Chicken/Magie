@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_COMMAND_VERSION 3U
+#define APP_UI_COMMAND_VERSION 4U
 
 typedef enum {
     APP_UI_CMD_NONE = 0,
@@ -15,6 +15,8 @@ typedef enum {
     APP_UI_CMD_OPEN_APP,
     APP_UI_CMD_CLOSE_APP,
     APP_UI_CMD_WALLPAPER_SELECT,
+    APP_UI_CMD_WALLPAPER_NEXT_PAGE,
+    APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE,
     APP_UI_CMD_CODEX_USAGE_REFRESH,
     APP_UI_CMD_CODEX_USAGE_NEXT_PAGE,
     APP_UI_CMD_CODEX_USAGE_PREVIOUS_PAGE,
@@ -34,8 +36,7 @@ typedef union {
         app_id_t app_id;
     } open_app;
     struct {
-        uint8_t index;
-        uint8_t reserved[3];
+        uint32_t item_id;
     } wallpaper_select;
     struct {
         uint8_t phase;

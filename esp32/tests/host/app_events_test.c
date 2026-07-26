@@ -9,10 +9,28 @@
 #include "eebadge/events/ui_state.h"
 #include "fake_runtime.h"
 
-_Static_assert(APP_UI_MSG_VERSION == 5U,
-               "Weather hold message ABI must be version 5");
-_Static_assert(APP_UI_COMMAND_VERSION == 3U,
-               "Final Weather command ABI must be version 3");
+_Static_assert(APP_UI_MSG_VERSION == 6U,
+               "Dynamic Wallpaper message ABI must be version 6");
+_Static_assert(APP_UI_COMMAND_VERSION == 4U,
+               "Dynamic Wallpaper command ABI must be version 4");
+_Static_assert(APP_UI_WALLPAPER_PAGE_ITEMS == 4U,
+               "Wallpaper pages must remain bounded");
+_Static_assert(APP_UI_WALLPAPER_NAME_BYTES == 32U,
+               "Wallpaper names must remain bounded");
+_Static_assert(APP_UI_WALLPAPER_BLOB_KEY_BYTES == 32U,
+               "Wallpaper blob keys must remain bounded");
+_Static_assert(sizeof(((app_ui_wallpaper_item_t *)0)->name) ==
+                   APP_UI_WALLPAPER_NAME_BYTES,
+               "Wallpaper names must be inline values");
+_Static_assert(sizeof(((app_ui_wallpaper_item_t *)0)->blob_key) ==
+                   APP_UI_WALLPAPER_BLOB_KEY_BYTES,
+               "Wallpaper blob keys must be inline values");
+_Static_assert(APP_UI_WALLPAPER_ERROR_NONE == 0x0000U,
+               "Wallpaper success code must remain stable");
+_Static_assert(APP_UI_WALLPAPER_ERROR_UNSUPPORTED_VERSION == 0x0001U,
+               "Wallpaper protocol errors must remain stable");
+_Static_assert(APP_UI_WALLPAPER_ERROR_INTERNAL == 0x000eU,
+               "Wallpaper internal error must remain stable");
 
 static unsigned s_command_count;
 static app_ui_command_t s_last_command;
@@ -179,7 +197,7 @@ static void test_weather_session_payload_uses_final_abi(void)
     memcpy(message.payload.weather.name, "Snow",
            sizeof("Snow"));
 
-    assert(message.version == 5U);
+    assert(message.version == 6U);
     assert(message.payload.weather.condition == 6U);
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.temperature_c == -12);
@@ -192,8 +210,52 @@ static void test_weather_session_payload_uses_final_abi(void)
     app_ui_command_t command =
         APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER,
                                    APP_UI_CMD_REQUEST_STATE);
-    assert(command.version == 3U);
+    assert(command.version == 4U);
     assert(command.type == APP_UI_CMD_REQUEST_STATE);
+}
+
+static void test_wallpaper_payload_is_a_bounded_value_contract(void)
+{
+    app_ui_msg_t message =
+        APP_UI_MSG_INITIALIZER(APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
+    app_ui_wallpaper_state_t *wallpaper = &message.payload.wallpaper;
+    wallpaper->total_count = 9U;
+    wallpaper->custom_capacity = 12U;
+    wallpaper->page_offset = 4U;
+    wallpaper->item_count = APP_UI_WALLPAPER_PAGE_ITEMS;
+    wallpaper->selected_item_id = UINT32_C(0x10203040);
+    wallpaper->ble_lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE;
+    wallpaper->ble_status = APP_UI_WALLPAPER_BLE_STATUS_READY;
+    memcpy(wallpaper->passkey_text, "042731", sizeof("042731"));
+    wallpaper->transfer_received_bytes = 1234U;
+    wallpaper->transfer_total_bytes = 434312U;
+    wallpaper->error_code = 17U;
+    wallpaper->items[0].item_id = 77U;
+    wallpaper->items[0].kind = APP_UI_WALLPAPER_ITEM_CUSTOM;
+    wallpaper->items[0].available = 1U;
+    memcpy(wallpaper->items[0].name, "Custom", sizeof("Custom"));
+    memcpy(wallpaper->items[0].blob_key, "wp_0000004d.bin",
+           sizeof("wp_0000004d.bin"));
+
+    assert(message.version == 6U);
+    assert(wallpaper->selected_item_id == UINT32_C(0x10203040));
+    assert(strcmp(wallpaper->passkey_text, "042731") == 0);
+    assert(strcmp(wallpaper->items[0].name, "Custom") == 0);
+    assert(strcmp(wallpaper->items[0].blob_key, "wp_0000004d.bin") == 0);
+
+    app_ui_command_t select = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
+    select.payload.wallpaper_select.item_id = UINT32_C(0x10203040);
+    assert(select.version == 4U);
+    assert(select.payload.wallpaper_select.item_id ==
+           UINT32_C(0x10203040));
+
+    app_ui_command_t next = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    app_ui_command_t previous = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
+    assert(next.type == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    assert(previous.type == APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
 }
 
 int main(void)
@@ -205,6 +267,7 @@ int main(void)
     test_invalid_state_messages_are_rejected();
     test_ui_command_reaches_business_handler();
     test_weather_session_payload_uses_final_abi();
+    test_wallpaper_payload_is_a_bounded_value_contract();
     puts("EEBADGE_APP_EVENTS_HOST_OK fifo=1 full=reject_newest reinit=1 command=1");
     return 0;
 }

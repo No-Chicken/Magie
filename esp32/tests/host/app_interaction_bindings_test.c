@@ -138,12 +138,54 @@ static void test_wallpaper_bindings_do_not_accumulate(void)
         app_ui_msg_t message = APP_UI_MSG_INITIALIZER(
             APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
         message.payload.wallpaper.page = 1U;
-        message.payload.wallpaper.selected_index = UINT8_MAX;
-        message.payload.wallpaper.count = (uint8_t)(3U + (index & 1U));
+        message.payload.wallpaper.total_count =
+            (uint16_t)(3U + (index & 1U));
+        message.payload.wallpaper.item_count = 1U;
+        message.payload.wallpaper.items[0].item_id =
+            UINT32_C(0x80000000) + index;
+        message.payload.wallpaper.items[0].available = 1U;
         wallpaper_controller_state(&message);
     }
 
     assert_hold_lifecycle_once(face);
+
+    app_ui_msg_t mapped = APP_UI_MSG_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
+    mapped.payload.wallpaper.page = 1U;
+    mapped.payload.wallpaper.total_count = 1U;
+    mapped.payload.wallpaper.item_count = 1U;
+    mapped.payload.wallpaper.items[0].item_id = UINT32_C(0xfedcba98);
+    mapped.payload.wallpaper.items[0].available = 1U;
+    wallpaper_controller_state(&mapped);
+    lv_obj_t *card = fake_lvgl_child_at(face, 1U);
+    assert(card != NULL);
+    reset_command_counts();
+    assert(lv_obj_send_event(card, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_command_log_count == 1U);
+    assert(s_command_log[0].type == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(s_command_log[0].payload.wallpaper_select.item_id ==
+           UINT32_C(0xfedcba98));
+
+    mapped.payload.wallpaper.item_count = 0U;
+    memset(mapped.payload.wallpaper.items, 0,
+           sizeof(mapped.payload.wallpaper.items));
+    wallpaper_controller_state(&mapped);
+    card = fake_lvgl_child_at(face, 1U);
+    assert(card != NULL);
+    reset_command_counts();
+    assert(lv_obj_send_event(card, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 0U);
+
+    reset_command_counts();
+    wallpaper_controller_enter();
+    assert(s_command_log_count == 1U);
+    assert(s_command_log[0].type == APP_UI_CMD_OPEN_APP);
+    reset_command_counts();
+    wallpaper_controller_leave();
+    assert(s_command_log_count == 2U);
+    assert(s_command_log[0].type == APP_UI_CMD_HOLD_CANCEL);
+    assert(s_command_log[1].type == APP_UI_CMD_CLOSE_APP);
+
     wallpaper_controller_destroy();
     fake_lvgl_reset();
 }

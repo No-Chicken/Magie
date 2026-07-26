@@ -15,6 +15,7 @@
 
 #define TASK_RUNTIME_PERIOD_MS 20U
 #define TASK_RUNTIME_COMMAND_CAPACITY 16U
+#define TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK 2U
 #define TASK_RUNTIME_STACK_BYTES 6144U
 #define TASK_RUNTIME_PRIORITY 4U
 
@@ -90,6 +91,8 @@ static void runtime_task(void *arg)
     task_pomodoro_init(&s_pomodoro, now_ms);
     task_codex_usage_init(&s_codex_usage, now_ms);
     task_wallpaper_init(&s_wallpaper);
+    (void)task_wallpaper_configure_result_drain_limit(
+        &s_wallpaper, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
 
     for (;;) {
         app_ui_command_t command;

@@ -7,8 +7,12 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 5U
+#define APP_UI_MSG_VERSION 6U
 #define APP_UI_QUEUE_CAPACITY 16U
+#define APP_UI_WALLPAPER_PAGE_ITEMS 4U
+#define APP_UI_WALLPAPER_NAME_BYTES 32U
+#define APP_UI_WALLPAPER_BLOB_KEY_BYTES 32U
+#define APP_UI_WALLPAPER_PASSKEY_BYTES 7U
 
 typedef enum {
     APP_UI_STATE_NONE = 0,
@@ -32,14 +36,70 @@ typedef struct {
     uint8_t reserved;
 } app_ui_launcher_state_t;
 
+typedef enum {
+    APP_UI_WALLPAPER_ITEM_BUILT_IN = 0,
+    APP_UI_WALLPAPER_ITEM_CUSTOM
+} app_ui_wallpaper_item_kind_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_BLE_CLOSED = 0,
+    APP_UI_WALLPAPER_BLE_STARTING,
+    APP_UI_WALLPAPER_BLE_ACTIVE,
+    APP_UI_WALLPAPER_BLE_STOPPING
+} app_ui_wallpaper_ble_lifecycle_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_BLE_STATUS_IDLE = 0,
+    APP_UI_WALLPAPER_BLE_STATUS_ADVERTISING,
+    APP_UI_WALLPAPER_BLE_STATUS_PAIRING,
+    APP_UI_WALLPAPER_BLE_STATUS_READY,
+    APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING,
+    APP_UI_WALLPAPER_BLE_STATUS_ERROR
+} app_ui_wallpaper_ble_status_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_ERROR_NONE = 0x0000,
+    APP_UI_WALLPAPER_ERROR_UNSUPPORTED_VERSION = 0x0001,
+    APP_UI_WALLPAPER_ERROR_NOT_OWNER = 0x0002,
+    APP_UI_WALLPAPER_ERROR_AUTH_REQUIRED = 0x0003,
+    APP_UI_WALLPAPER_ERROR_BUSY = 0x0004,
+    APP_UI_WALLPAPER_ERROR_INVALID_FORMAT = 0x0005,
+    APP_UI_WALLPAPER_ERROR_INVALID_LENGTH = 0x0006,
+    APP_UI_WALLPAPER_ERROR_INVALID_OFFSET = 0x0007,
+    APP_UI_WALLPAPER_ERROR_CHUNK_CRC_MISMATCH = 0x0008,
+    APP_UI_WALLPAPER_ERROR_IMAGE_SHA_MISMATCH = 0x0009,
+    APP_UI_WALLPAPER_ERROR_FLASH_FULL = 0x000a,
+    APP_UI_WALLPAPER_ERROR_FLASH_IO = 0x000b,
+    APP_UI_WALLPAPER_ERROR_TIMEOUT = 0x000c,
+    APP_UI_WALLPAPER_ERROR_TRANSFER_NOT_FOUND = 0x000d,
+    APP_UI_WALLPAPER_ERROR_INTERNAL = 0x000e
+} app_ui_wallpaper_error_t;
+
 typedef struct {
-    uint8_t selected_index;
-    uint8_t count;
+    uint32_t item_id;
+    uint8_t kind;
+    uint8_t available;
+    char name[APP_UI_WALLPAPER_NAME_BYTES];
+    char blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES];
+} app_ui_wallpaper_item_t;
+
+typedef struct {
+    uint32_t selected_item_id;
+    uint32_t transfer_received_bytes;
+    uint32_t transfer_total_bytes;
+    uint16_t total_count;
+    uint16_t custom_capacity;
+    uint16_t page_offset;
+    uint16_t error_code;
+    uint8_t item_count;
     uint8_t page;
     uint8_t hold_active;
     uint8_t hold_percent;
     uint8_t exit_requested;
-    uint8_t reserved[2];
+    uint8_t ble_lifecycle;
+    uint8_t ble_status;
+    char passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES];
+    app_ui_wallpaper_item_t items[APP_UI_WALLPAPER_PAGE_ITEMS];
 } app_ui_wallpaper_state_t;
 
 typedef enum {

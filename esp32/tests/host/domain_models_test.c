@@ -336,14 +336,204 @@ static void test_wallpaper_selection_and_repository(void)
 {
     wallpaper_state_t state;
     wallpaper_state_init(&state);
-    assert(wallpaper_repository_count() >= 4U);
-    assert(wallpaper_repository_get(0U) != NULL);
+    assert(state.total_count == 0U);
+    assert(state.item_count == 0U);
+    assert(wallpaper_state_set_repository_page(
+        &state, 0U, 8U, 0U, NULL, 0U));
+
+    app_ui_wallpaper_item_t bounded = {
+        .item_id = 50U,
+        .kind = APP_UI_WALLPAPER_ITEM_CUSTOM,
+        .available = 1U,
+    };
+    memset(bounded.name, 'N', sizeof(bounded.name));
+    memset(bounded.blob_key, 'B', sizeof(bounded.blob_key));
+    assert(wallpaper_state_set_repository_page(
+        &state, 1U, 8U, 0U, &bounded, 1U));
+    assert(state.items[0].name[
+               APP_UI_WALLPAPER_NAME_BYTES - 1U] == '\0');
+    assert(state.items[0].blob_key[
+               APP_UI_WALLPAPER_BLOB_KEY_BYTES - 1U] == '\0');
+
+    const app_ui_wallpaper_item_t first_page[] = {
+        {.item_id = 1U, .kind = APP_UI_WALLPAPER_ITEM_BUILT_IN,
+         .available = 1U, .name = "EEPaki"},
+        {.item_id = 101U, .kind = APP_UI_WALLPAPER_ITEM_CUSTOM,
+         .available = 1U, .name = "First", .blob_key = "wp_00000065.bin"},
+        {.item_id = 205U, .kind = APP_UI_WALLPAPER_ITEM_CUSTOM,
+         .available = 0U, .name = "Missing", .blob_key = "wp_000000cd.bin"},
+        {.item_id = 999U, .kind = APP_UI_WALLPAPER_ITEM_CUSTOM,
+         .available = 1U, .name = "Third", .blob_key = "wp_000003e7.bin"},
+    };
+
+    for (uint16_t custom_count = 1U;
+         custom_count <= 3U;
+         ++custom_count) {
+        assert(wallpaper_state_set_repository_page(
+            &state, (uint16_t)(custom_count + 1U), 8U, 0U,
+            first_page, (size_t)(custom_count + 1U)));
+        assert(state.item_count == custom_count + 1U);
+    }
+    assert(wallpaper_state_set_repository_page(
+        &state, 7U, 8U, 0U, first_page,
+        sizeof(first_page) / sizeof(first_page[0])));
+    assert(state.total_count == 7U);
+    assert(state.custom_capacity == 8U);
+    assert(state.page_offset == 0U);
+    assert(state.item_count == APP_UI_WALLPAPER_PAGE_ITEMS);
+    assert(state.items[0].kind == APP_UI_WALLPAPER_ITEM_BUILT_IN);
+    assert(state.items[1].kind == APP_UI_WALLPAPER_ITEM_CUSTOM);
+    assert(state.items[2].kind == APP_UI_WALLPAPER_ITEM_CUSTOM);
+    assert(state.items[3].kind == APP_UI_WALLPAPER_ITEM_CUSTOM);
+    assert(state.items[2].available == 0U);
     assert(wallpaper_state_open_app(&state));
-    assert(wallpaper_state_select(
-        &state, wallpaper_repository_count() - 1U,
-        wallpaper_repository_count()));
+    assert(!wallpaper_state_select_item(&state, 205U));
+    assert(wallpaper_state_select_item(&state, 999U));
     assert(state.page == WALLPAPER_PAGE_FULLSCREEN);
-    assert(state.selected_index == wallpaper_repository_count() - 1U);
+    assert(state.selected_item_id == 999U);
+    assert(!wallpaper_state_set_ble_status(
+        &state, APP_UI_WALLPAPER_BLE_ACTIVE,
+        APP_UI_WALLPAPER_BLE_STATUS_PAIRING, "12345",
+        APP_UI_WALLPAPER_ERROR_NONE));
+    assert(wallpaper_state_back_to_gallery(&state));
+    assert(wallpaper_state_next_page(&state));
+    assert(state.page_offset == APP_UI_WALLPAPER_PAGE_ITEMS);
+    assert(state.item_count == 0U);
+    assert(state.selected_item_id == 999U);
+    assert(wallpaper_state_previous_page(&state));
+    assert(state.page_offset == 0U);
+    assert(state.selected_item_id == 999U);
+    assert(wallpaper_state_set_transfer_status(
+        &state, 0U, 0U, APP_UI_WALLPAPER_ERROR_FLASH_IO));
+    assert(state.ble_status == APP_UI_WALLPAPER_BLE_STATUS_ERROR);
+}
+
+static void test_wallpaper_task_bounds_worker_results_and_refreshes_after_commit(void)
+{
+    task_wallpaper_t task;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_OPEN_APP);
+    app_ui_msg_t message;
+    task_wallpaper_worker_command_t worker_command;
+
+    task_wallpaper_init(&task);
+    assert(task_wallpaper_handle_command(&task, &command, 1U));
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_RADIO_START);
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_LOAD_PAGE);
+    assert(worker_command.page_offset == 0U);
+
+    task_wallpaper_worker_result_t repository = {
+        .type = TASK_WALLPAPER_RESULT_REPOSITORY_PAGE,
+        .payload.repository = {
+            .total_count = 1U,
+            .custom_capacity = 8U,
+            .page_offset = 0U,
+            .item_count = 1U,
+            .items = {{
+                .item_id = 1U,
+                .kind = APP_UI_WALLPAPER_ITEM_BUILT_IN,
+                .available = 1U,
+                .name = "EEPaki",
+            }},
+        },
+    };
+    task_wallpaper_worker_result_t ble = {
+        .type = TASK_WALLPAPER_RESULT_BLE_STATUS,
+        .payload.ble = {
+            .lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE,
+            .status = APP_UI_WALLPAPER_BLE_STATUS_PAIRING,
+            .passkey_text = "000042",
+        },
+    };
+    task_wallpaper_worker_result_t transfer = {
+        .type = TASK_WALLPAPER_RESULT_TRANSFER_STATUS,
+        .payload.transfer = {
+            .transfer_id = 19U,
+            .next_offset = 2048U,
+            .received_bytes = 2048U,
+            .total_bytes = 434312U,
+            .error_code = 0U,
+            .status_ready = 1U,
+            .grant_token = UINT64_C(0x123456789),
+        },
+    };
+    assert(task_wallpaper_enqueue_worker_result(&task, &repository));
+    assert(task_wallpaper_enqueue_worker_result(&task, &ble));
+    assert(task_wallpaper_enqueue_worker_result(&task, &transfer));
+    assert(task_wallpaper_tick(&task, 2U));
+    assert(task.worker_result_count == 1U);
+    assert(task_wallpaper_take_state(&task, 2U, &message));
+    assert(message.payload.wallpaper.total_count == 1U);
+    assert(strcmp(message.payload.wallpaper.passkey_text, "000042") == 0);
+    assert(message.payload.wallpaper.transfer_received_bytes == 0U);
+    assert(task_wallpaper_tick(&task, 3U));
+    assert(task.worker_result_count == 0U);
+    assert(task_wallpaper_take_state(&task, 3U, &message));
+    assert(message.payload.wallpaper.transfer_received_bytes == 2048U);
+    assert(task.pending_grant_token == UINT64_C(0x123456789));
+    task_wallpaper_status_ready_t status_ready;
+    assert(task_wallpaper_take_status_ready(&task, &status_ready));
+    assert(status_ready.grant_token == UINT64_C(0x123456789));
+    assert(status_ready.transfer_id == 19U);
+    assert(status_ready.next_offset == 2048U);
+    assert(!task_wallpaper_take_status_ready(&task, &status_ready));
+
+    task_wallpaper_worker_result_t committed = {
+        .type = TASK_WALLPAPER_RESULT_COMMIT_COMPLETE,
+        .payload.commit = {.item_id = 9001U},
+    };
+    assert(task_wallpaper_enqueue_worker_result(&task, &committed));
+    assert(task_wallpaper_tick(&task, 4U));
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_LOAD_PAGE);
+
+    assert(task_wallpaper_enqueue_worker_result(&task, &committed));
+    assert(task_wallpaper_tick(&task, 4U));
+    command.type = APP_UI_CMD_CLOSE_APP;
+    assert(task_wallpaper_handle_command(&task, &command, 5U));
+    assert(task_wallpaper_take_state(&task, 5U, &message));
+    assert(message.payload.wallpaper.total_count == 1U);
+    assert(message.payload.wallpaper.item_count == 1U);
+    assert(message.payload.wallpaper.passkey_text[0] == '\0');
+    assert(message.payload.wallpaper.transfer_received_bytes == 0U);
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_CANCEL_TRANSFER);
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_RADIO_STOP);
+    assert(!task_wallpaper_take_worker_command(&task, &worker_command));
+}
+
+static void open_wallpaper_with_builtin(
+    task_wallpaper_t *task, uint64_t now_ms, app_ui_msg_t *message)
+{
+    const app_ui_command_t open = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_OPEN_APP);
+    const task_wallpaper_worker_result_t repository = {
+        .type = TASK_WALLPAPER_RESULT_REPOSITORY_PAGE,
+        .payload.repository = {
+            .total_count = 1U,
+            .custom_capacity = 8U,
+            .page_offset = 0U,
+            .item_count = 1U,
+            .items = {{
+                .item_id = 1U,
+                .kind = APP_UI_WALLPAPER_ITEM_BUILT_IN,
+                .available = 1U,
+                .name = "EEPaki",
+            }},
+        },
+    };
+    task_wallpaper_worker_command_t ignored;
+
+    task_wallpaper_init(task);
+    assert(task_wallpaper_handle_command(task, &open, now_ms));
+    assert(task_wallpaper_take_worker_command(task, &ignored));
+    assert(task_wallpaper_take_worker_command(task, &ignored));
+    assert(task_wallpaper_enqueue_worker_result(task, &repository));
+    assert(task_wallpaper_tick(task, now_ms));
+    assert(task_wallpaper_take_state(task, now_ms, message));
 }
 
 static void test_weather_task_uses_one_snapshot_per_open_session(void)
@@ -643,13 +833,13 @@ static void test_codex_and_wallpaper_tasks_publish_snapshots(void)
     assert(task_codex_usage_take_state(&codex, 10U, &message));
     assert(message.payload.codex_usage.session_percent == 99U);
 
-    task_wallpaper_init(&wallpaper);
+    open_wallpaper_with_builtin(&wallpaper, 20U, &message);
     command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
-    command.payload.wallpaper_select.index = 2U;
+    command.payload.wallpaper_select.item_id = 1U;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 20U));
     assert(task_wallpaper_take_state(&wallpaper, 20U, &message));
-    assert(message.payload.wallpaper.selected_index == 2U);
+    assert(message.payload.wallpaper.selected_item_id == 1U);
 }
 
 static void test_pomodoro_hold_pipeline(void)
@@ -854,8 +1044,7 @@ static void test_wallpaper_hold_pipeline(void)
     app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_HOLD_BEGIN);
 
-    task_wallpaper_init(&wallpaper);
-    assert(task_wallpaper_take_state(&wallpaper, 0U, &message));
+    open_wallpaper_with_builtin(&wallpaper, 0U, &message);
     assert(task_wallpaper_handle_command(&wallpaper, &command, 100U));
     assert(task_wallpaper_take_state(&wallpaper, 100U, &message));
     assert(message.payload.wallpaper.hold_active == 1U);
@@ -923,7 +1112,7 @@ static void test_wallpaper_hold_pipeline(void)
     command.type = APP_UI_CMD_OPEN_APP;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 12000U));
     command.type = APP_UI_CMD_WALLPAPER_SELECT;
-    command.payload.wallpaper_select.index = 1U;
+    command.payload.wallpaper_select.item_id = 1U;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 12001U));
     assert(task_wallpaper_take_state(&wallpaper, 12001U, &message));
     assert(message.payload.wallpaper.page == WALLPAPER_PAGE_FULLSCREEN);
@@ -980,8 +1169,7 @@ static void test_hold_release_catches_up_without_tick(void)
     assert(message.payload.codex_usage.exit_requested == 1U);
 
     task_wallpaper_t wallpaper;
-    task_wallpaper_init(&wallpaper);
-    assert(task_wallpaper_take_state(&wallpaper, 0U, &message));
+    open_wallpaper_with_builtin(&wallpaper, 0U, &message);
     command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_HOLD_BEGIN);
     assert(task_wallpaper_handle_command(&wallpaper, &command, 100U));
@@ -1051,9 +1239,8 @@ static void test_wallpaper_close_cancels_fullscreen_hold(void)
     app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
 
-    task_wallpaper_init(&wallpaper);
-    assert(task_wallpaper_take_state(&wallpaper, 0U, &message));
-    command.payload.wallpaper_select.index = 1U;
+    open_wallpaper_with_builtin(&wallpaper, 0U, &message);
+    command.payload.wallpaper_select.item_id = 1U;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 1U));
     command.type = APP_UI_CMD_HOLD_BEGIN;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 100U));
@@ -1066,7 +1253,10 @@ static void test_wallpaper_close_cancels_fullscreen_hold(void)
     command.type = APP_UI_CMD_CLOSE_APP;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 1101U));
     assert(task_wallpaper_take_state(&wallpaper, 1101U, &message));
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_GALLERY);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_APP_HOME);
+    assert(message.payload.wallpaper.selected_item_id == 1U);
+    assert(message.payload.wallpaper.total_count == 1U);
+    assert(message.payload.wallpaper.item_count == 1U);
     assert(message.payload.wallpaper.hold_active == 0U);
     assert(message.payload.wallpaper.hold_percent == 0U);
     assert(message.payload.wallpaper.exit_requested == 0U);
@@ -1087,6 +1277,7 @@ int main(void)
     test_pomodoro_start_pause_reset_and_current_phase_update();
     test_codex_demo_cache_and_formatting();
     test_wallpaper_selection_and_repository();
+    test_wallpaper_task_bounds_worker_results_and_refreshes_after_commit();
     test_weather_task_uses_one_snapshot_per_open_session();
     test_weather_task_publishes_error_for_invalid_source();
     test_weather_hold_pipeline_preserves_session_snapshot();
