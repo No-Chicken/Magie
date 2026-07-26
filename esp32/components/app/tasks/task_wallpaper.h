@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdint.h>
 
 #include "app_events.h"
@@ -18,6 +19,7 @@ typedef enum {
 } task_wallpaper_worker_command_type_t;
 
 typedef struct {
+    uint32_t session_epoch;
     task_wallpaper_worker_command_type_t type;
     uint16_t page_offset;
 } task_wallpaper_worker_command_t;
@@ -45,13 +47,9 @@ typedef struct {
 } task_wallpaper_ble_result_t;
 
 typedef struct {
-    uint32_t transfer_id;
-    uint32_t next_offset;
     uint32_t received_bytes;
     uint32_t total_bytes;
     uint16_t error_code;
-    uint8_t status_ready;
-    uint64_t grant_token;
 } task_wallpaper_transfer_result_t;
 
 typedef struct {
@@ -59,6 +57,7 @@ typedef struct {
 } task_wallpaper_commit_result_t;
 
 typedef struct {
+    uint32_t session_epoch;
     task_wallpaper_worker_result_type_t type;
     union {
         task_wallpaper_repository_page_t repository;
@@ -68,33 +67,50 @@ typedef struct {
     } payload;
 } task_wallpaper_worker_result_t;
 
+/*
+ * C11 SPSC channels:
+ * - worker_result_queue producer: Wallpaper I/O worker
+ * - worker_result_queue consumer: business runtime task
+ * - worker_command_queue producer: business runtime task
+ * - worker_command_queue consumer: Wallpaper I/O worker
+ *
+ * Head and tail are monotonic sequence counters. Neither task resets the
+ * other task's live counter. The producer publishes an entry with a release
+ * store to head; the consumer observes head with an acquire load, then frees
+ * the entry with a release store to tail.
+ */
 typedef struct {
-    uint64_t grant_token;
-    uint32_t transfer_id;
-    uint32_t next_offset;
-} task_wallpaper_status_ready_t;
+    task_wallpaper_worker_result_t
+        entries[TASK_WALLPAPER_WORKER_RESULT_CAPACITY];
+    _Atomic uint32_t head;
+    _Atomic uint32_t tail;
+} task_wallpaper_worker_result_queue_t;
+
+typedef struct {
+    task_wallpaper_worker_command_t
+        entries[TASK_WALLPAPER_WORKER_COMMAND_CAPACITY];
+    _Atomic uint32_t head;
+    _Atomic uint32_t tail;
+} task_wallpaper_worker_command_queue_t;
 
 typedef struct {
     wallpaper_state_t state;
-    task_wallpaper_worker_result_t
-        worker_results[TASK_WALLPAPER_WORKER_RESULT_CAPACITY];
-    task_wallpaper_worker_command_t
-        worker_commands[TASK_WALLPAPER_WORKER_COMMAND_CAPACITY];
+    task_wallpaper_worker_result_queue_t worker_result_queue;
+    task_wallpaper_worker_command_queue_t worker_command_queue;
     uint64_t hold_started_ms;
-    uint64_t pending_grant_token;
     uint32_t sequence;
-    uint8_t worker_result_head;
-    uint8_t worker_result_count;
-    uint8_t worker_command_head;
-    uint8_t worker_command_count;
+    _Atomic uint32_t session_epoch;
+    uint16_t repository_refresh_offset;
     uint8_t worker_results_per_tick;
     bool dirty;
     bool exit_requested;
-    bool status_ready;
-    task_wallpaper_status_ready_t pending_status;
+    bool repository_refresh_pending;
+    bool session_open;
 } task_wallpaper_t;
 
 void task_wallpaper_init(task_wallpaper_t *task);
+uint32_t task_wallpaper_session_epoch(
+    const task_wallpaper_t *task);
 bool task_wallpaper_configure_result_drain_limit(
     task_wallpaper_t *task, uint8_t results_per_tick);
 bool task_wallpaper_enqueue_worker_result(
@@ -103,9 +119,6 @@ bool task_wallpaper_enqueue_worker_result(
 bool task_wallpaper_take_worker_command(
     task_wallpaper_t *task,
     task_wallpaper_worker_command_t *command);
-bool task_wallpaper_take_status_ready(
-    task_wallpaper_t *task,
-    task_wallpaper_status_ready_t *status);
 bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms);
 bool task_wallpaper_handle_command(task_wallpaper_t *task,
                                    const app_ui_command_t *command,

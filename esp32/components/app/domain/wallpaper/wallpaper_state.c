@@ -153,6 +153,7 @@ bool wallpaper_state_set_ble_status(
     if (state == NULL ||
         lifecycle > APP_UI_WALLPAPER_BLE_STOPPING ||
         status > APP_UI_WALLPAPER_BLE_STATUS_ERROR ||
+        error_code > APP_UI_WALLPAPER_ERROR_INTERNAL ||
         !valid_passkey(passkey_text)) {
         return false;
     }
@@ -172,6 +173,7 @@ bool wallpaper_state_set_transfer_status(
     uint32_t total_bytes, uint16_t error_code)
 {
     if (state == NULL ||
+        error_code > APP_UI_WALLPAPER_ERROR_INTERNAL ||
         (total_bytes == 0U && received_bytes != 0U) ||
         received_bytes > total_bytes) {
         return false;

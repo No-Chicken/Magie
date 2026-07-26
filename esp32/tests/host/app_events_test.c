@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +32,89 @@ _Static_assert(APP_UI_WALLPAPER_ERROR_UNSUPPORTED_VERSION == 0x0001U,
                "Wallpaper protocol errors must remain stable");
 _Static_assert(APP_UI_WALLPAPER_ERROR_INTERNAL == 0x000eU,
                "Wallpaper internal error must remain stable");
+_Static_assert(sizeof(app_ui_wallpaper_item_t) == 72U,
+               "Wallpaper item ABI size must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, item_id) == 0U,
+               "Wallpaper item ID offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, kind) == 4U,
+               "Wallpaper item kind offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, available) == 5U,
+               "Wallpaper availability offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, name) == 6U,
+               "Wallpaper item name offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, blob_key) == 38U,
+               "Wallpaper item blob-key offset must remain exact");
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 324U,
+               "Wallpaper state ABI size must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, selected_item_id) == 0U,
+               "Wallpaper selection offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, transfer_received_bytes) == 4U,
+    "Wallpaper received-byte offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, transfer_total_bytes) == 8U,
+    "Wallpaper total-byte offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, total_count) == 12U,
+               "Wallpaper total-count offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, custom_capacity) == 14U,
+               "Wallpaper custom-capacity offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, page_offset) == 16U,
+               "Wallpaper page offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, error_code) == 18U,
+               "Wallpaper error offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, item_count) == 20U,
+               "Wallpaper item-count offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, page) == 21U,
+               "Wallpaper page offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, hold_active) == 22U,
+               "Wallpaper hold-active offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, hold_percent) == 23U,
+               "Wallpaper hold-percent offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, exit_requested) == 24U,
+               "Wallpaper exit offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, ble_lifecycle) == 25U,
+               "Wallpaper BLE lifecycle offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, ble_status) == 26U,
+               "Wallpaper BLE status offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, passkey_text) == 27U,
+               "Wallpaper passkey offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, items) == 36U,
+               "Wallpaper items offset must remain exact");
+_Static_assert(sizeof(app_ui_msg_t) == 352U,
+               "UI message ABI size must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, version) == 0U,
+               "UI message version offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, size) == 2U,
+               "UI message size offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, app_id) == 4U,
+               "UI message app offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, type) == 8U,
+               "UI message type offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, sequence) == 12U,
+               "UI message sequence offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, timestamp_ms) == 16U,
+               "UI message timestamp offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, payload) == 24U,
+               "UI message payload offset must remain exact");
+_Static_assert(sizeof(app_ui_command_t) == 32U,
+               "UI command ABI size must remain exact");
+_Static_assert(offsetof(app_ui_command_t, version) == 0U,
+               "UI command version offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, size) == 2U,
+               "UI command size offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, app_id) == 4U,
+               "UI command app offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, type) == 8U,
+               "UI command type offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, sequence) == 12U,
+               "UI command sequence offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, timestamp_ms) == 16U,
+               "UI command timestamp offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, payload) == 24U,
+               "UI command payload offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_command_t, payload.wallpaper_select.item_id) == 24U,
+    "Wallpaper selection command offset must remain exact");
 
 static unsigned s_command_count;
 static app_ui_command_t s_last_command;
@@ -258,6 +342,36 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     assert(previous.type == APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
 }
 
+static void test_wallpaper_payload_round_trips_through_real_queue(void)
+{
+    fake_runtime_reset();
+    assert(app_events_init() == ESP_OK);
+    app_ui_msg_t sent =
+        APP_UI_MSG_INITIALIZER(APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
+    sent.sequence = 99U;
+    sent.timestamp_ms = UINT64_C(123456789);
+    sent.payload.wallpaper.total_count = 5U;
+    sent.payload.wallpaper.custom_capacity = 8U;
+    sent.payload.wallpaper.page_offset = 4U;
+    sent.payload.wallpaper.item_count = 1U;
+    sent.payload.wallpaper.selected_item_id = 70001U;
+    sent.payload.wallpaper.items[0].item_id = 70001U;
+    sent.payload.wallpaper.items[0].kind =
+        APP_UI_WALLPAPER_ITEM_CUSTOM;
+    sent.payload.wallpaper.items[0].available = 1U;
+    memcpy(sent.payload.wallpaper.items[0].name,
+           "Round trip", sizeof("Round trip"));
+    memcpy(sent.payload.wallpaper.items[0].blob_key,
+           "wp_00011171.bin", sizeof("wp_00011171.bin"));
+
+    assert(app_ui_post(&sent) == ESP_OK);
+    app_ui_msg_t received;
+    memset(&received, 0xa5, sizeof(received));
+    assert(app_ui_receive(&received, 0U) == ESP_OK);
+    assert(memcmp(&received, &sent, sizeof(sent)) == 0);
+    assert(app_events_deinit() == ESP_OK);
+}
+
 int main(void)
 {
     test_lifecycle_is_idempotent_and_reentrant();
@@ -268,6 +382,7 @@ int main(void)
     test_ui_command_reaches_business_handler();
     test_weather_session_payload_uses_final_abi();
     test_wallpaper_payload_is_a_bounded_value_contract();
+    test_wallpaper_payload_round_trips_through_real_queue();
     puts("EEBADGE_APP_EVENTS_HOST_OK fifo=1 full=reject_newest reinit=1 command=1");
     return 0;
 }

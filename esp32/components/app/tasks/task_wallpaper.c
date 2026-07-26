@@ -3,23 +3,62 @@
 #include <stddef.h>
 #include <string.h>
 
+#define TASK_WALLPAPER_CRITICAL_COMMAND_RESERVE 2U
+#define TASK_WALLPAPER_INITIAL_SESSION_EPOCH 1U
+
+static uint32_t command_queue_used(const task_wallpaper_t *task)
+{
+    const uint32_t head = atomic_load_explicit(
+        &task->worker_command_queue.head, memory_order_relaxed);
+    const uint32_t tail = atomic_load_explicit(
+        &task->worker_command_queue.tail, memory_order_acquire);
+    return head - tail;
+}
+
+static bool command_queue_has_capacity(
+    const task_wallpaper_t *task, uint32_t count, bool critical)
+{
+    const uint32_t limit =
+        critical
+            ? TASK_WALLPAPER_WORKER_COMMAND_CAPACITY
+            : TASK_WALLPAPER_WORKER_COMMAND_CAPACITY -
+                  TASK_WALLPAPER_CRITICAL_COMMAND_RESERVE;
+    const uint32_t used = command_queue_used(task);
+    return used <= limit && count <= limit - used;
+}
+
+static void enqueue_worker_command_unchecked(
+    task_wallpaper_t *task,
+    task_wallpaper_worker_command_type_t type,
+    uint16_t page_offset,
+    uint32_t session_epoch)
+{
+    const uint32_t head = atomic_load_explicit(
+        &task->worker_command_queue.head, memory_order_relaxed);
+    task->worker_command_queue
+        .entries[head % TASK_WALLPAPER_WORKER_COMMAND_CAPACITY] =
+        (task_wallpaper_worker_command_t){
+            .session_epoch = session_epoch,
+            .type = type,
+            .page_offset = page_offset,
+        };
+    atomic_store_explicit(
+        &task->worker_command_queue.head, head + 1U,
+        memory_order_release);
+}
+
 static bool enqueue_worker_command(
     task_wallpaper_t *task,
     task_wallpaper_worker_command_type_t type,
     uint16_t page_offset)
 {
-    if (task->worker_command_count >=
-        TASK_WALLPAPER_WORKER_COMMAND_CAPACITY) {
+    if (!command_queue_has_capacity(task, 1U, false)) {
         return false;
     }
-    const uint8_t tail = (uint8_t)(
-        (task->worker_command_head + task->worker_command_count) %
-        TASK_WALLPAPER_WORKER_COMMAND_CAPACITY);
-    task->worker_commands[tail] = (task_wallpaper_worker_command_t){
-        .type = type,
-        .page_offset = page_offset,
-    };
-    ++task->worker_command_count;
+    enqueue_worker_command_unchecked(
+        task, type, page_offset,
+        atomic_load_explicit(
+            &task->session_epoch, memory_order_acquire));
     return true;
 }
 
@@ -30,8 +69,24 @@ void task_wallpaper_init(task_wallpaper_t *task)
     }
     memset(task, 0, sizeof(*task));
     wallpaper_state_init(&task->state);
+    atomic_init(&task->worker_result_queue.head, 0U);
+    atomic_init(&task->worker_result_queue.tail, 0U);
+    atomic_init(&task->worker_command_queue.head, 0U);
+    atomic_init(&task->worker_command_queue.tail, 0U);
+    atomic_init(
+        &task->session_epoch,
+        TASK_WALLPAPER_INITIAL_SESSION_EPOCH);
     task->worker_results_per_tick =
         TASK_WALLPAPER_DEFAULT_RESULTS_PER_TICK;
+}
+
+uint32_t task_wallpaper_session_epoch(
+    const task_wallpaper_t *task)
+{
+    return task == NULL
+               ? 0U
+               : atomic_load_explicit(
+                     &task->session_epoch, memory_order_acquire);
 }
 
 bool task_wallpaper_configure_result_drain_limit(
@@ -50,16 +105,34 @@ bool task_wallpaper_enqueue_worker_result(
     const task_wallpaper_worker_result_t *result)
 {
     if (task == NULL || result == NULL ||
-        result->type > TASK_WALLPAPER_RESULT_COMMIT_COMPLETE ||
-        task->worker_result_count >=
-            TASK_WALLPAPER_WORKER_RESULT_CAPACITY) {
+        result->type > TASK_WALLPAPER_RESULT_COMMIT_COMPLETE) {
         return false;
     }
-    const uint8_t tail = (uint8_t)(
-        (task->worker_result_head + task->worker_result_count) %
-        TASK_WALLPAPER_WORKER_RESULT_CAPACITY);
-    task->worker_results[tail] = *result;
-    ++task->worker_result_count;
+
+    const uint32_t epoch = atomic_load_explicit(
+        &task->session_epoch, memory_order_acquire);
+    if (result->session_epoch != epoch) {
+        return false;
+    }
+
+    const uint32_t head = atomic_load_explicit(
+        &task->worker_result_queue.head, memory_order_relaxed);
+    const uint32_t tail = atomic_load_explicit(
+        &task->worker_result_queue.tail, memory_order_acquire);
+    if (head - tail >= TASK_WALLPAPER_WORKER_RESULT_CAPACITY) {
+        return false;
+    }
+
+    task->worker_result_queue
+        .entries[head % TASK_WALLPAPER_WORKER_RESULT_CAPACITY] =
+        *result;
+    if (atomic_load_explicit(
+            &task->session_epoch, memory_order_acquire) != epoch) {
+        return false;
+    }
+    atomic_store_explicit(
+        &task->worker_result_queue.head, head + 1U,
+        memory_order_release);
     return true;
 }
 
@@ -67,28 +140,34 @@ bool task_wallpaper_take_worker_command(
     task_wallpaper_t *task,
     task_wallpaper_worker_command_t *command)
 {
-    if (task == NULL || command == NULL ||
-        task->worker_command_count == 0U) {
+    if (task == NULL || command == NULL) {
         return false;
     }
-    *command = task->worker_commands[task->worker_command_head];
-    task->worker_command_head = (uint8_t)(
-        (task->worker_command_head + 1U) %
-        TASK_WALLPAPER_WORKER_COMMAND_CAPACITY);
-    --task->worker_command_count;
-    return true;
-}
 
-bool task_wallpaper_take_status_ready(
-    task_wallpaper_t *task,
-    task_wallpaper_status_ready_t *status)
-{
-    if (task == NULL || status == NULL || !task->status_ready) {
-        return false;
+    for (;;) {
+        const uint32_t tail = atomic_load_explicit(
+            &task->worker_command_queue.tail,
+            memory_order_relaxed);
+        const uint32_t head = atomic_load_explicit(
+            &task->worker_command_queue.head,
+            memory_order_acquire);
+        if (tail == head) {
+            return false;
+        }
+
+        const task_wallpaper_worker_command_t candidate =
+            task->worker_command_queue.entries[
+                tail % TASK_WALLPAPER_WORKER_COMMAND_CAPACITY];
+        atomic_store_explicit(
+            &task->worker_command_queue.tail, tail + 1U,
+            memory_order_release);
+        if (candidate.session_epoch ==
+            atomic_load_explicit(
+                &task->session_epoch, memory_order_acquire)) {
+            *command = candidate;
+            return true;
+        }
     }
-    *status = task->pending_status;
-    task->status_ready = false;
-    return true;
 }
 
 static bool apply_worker_result(
@@ -112,28 +191,23 @@ static bool apply_worker_result(
     if (result->type == TASK_WALLPAPER_RESULT_TRANSFER_STATUS) {
         const task_wallpaper_transfer_result_t *transfer =
             &result->payload.transfer;
-        if (transfer->status_ready == 0U ||
-            !wallpaper_state_set_transfer_status(
-                &task->state, transfer->received_bytes,
-                transfer->total_bytes, transfer->error_code)) {
-            return false;
-        }
-        task->pending_grant_token = transfer->grant_token;
-        task->pending_status = (task_wallpaper_status_ready_t){
-            .grant_token = transfer->grant_token,
-            .transfer_id = transfer->transfer_id,
-            .next_offset = transfer->next_offset,
-        };
-        task->status_ready = true;
-        return true;
+        return wallpaper_state_set_transfer_status(
+            &task->state, transfer->received_bytes,
+            transfer->total_bytes, transfer->error_code);
     }
     if (result->type == TASK_WALLPAPER_RESULT_COMMIT_COMPLETE) {
         if (result->payload.commit.item_id == WALLPAPER_NO_ITEM_ID) {
             return false;
         }
-        return enqueue_worker_command(
-            task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
-            task->state.page_offset);
+        task->repository_refresh_offset = task->state.page_offset;
+        if (enqueue_worker_command(
+                task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
+                task->repository_refresh_offset)) {
+            task->repository_refresh_pending = false;
+        } else {
+            task->repository_refresh_pending = true;
+        }
+        return true;
     }
     return false;
 }
@@ -142,18 +216,43 @@ static bool drain_worker_results(task_wallpaper_t *task)
 {
     bool changed = false;
     uint8_t drained = 0U;
-    while (task->worker_result_count != 0U &&
-           drained < task->worker_results_per_tick) {
+    while (drained < task->worker_results_per_tick) {
+        const uint32_t tail = atomic_load_explicit(
+            &task->worker_result_queue.tail, memory_order_relaxed);
+        const uint32_t head = atomic_load_explicit(
+            &task->worker_result_queue.head, memory_order_acquire);
+        if (tail == head) {
+            break;
+        }
+
         const task_wallpaper_worker_result_t result =
-            task->worker_results[task->worker_result_head];
-        task->worker_result_head = (uint8_t)(
-            (task->worker_result_head + 1U) %
-            TASK_WALLPAPER_WORKER_RESULT_CAPACITY);
-        --task->worker_result_count;
+            task->worker_result_queue.entries[
+                tail % TASK_WALLPAPER_WORKER_RESULT_CAPACITY];
+        atomic_store_explicit(
+            &task->worker_result_queue.tail, tail + 1U,
+            memory_order_release);
         ++drained;
-        changed = apply_worker_result(task, &result) || changed;
+        if (task->session_open &&
+            result.session_epoch ==
+                atomic_load_explicit(
+                    &task->session_epoch, memory_order_acquire)) {
+            changed = apply_worker_result(task, &result) || changed;
+        }
     }
     return changed;
+}
+
+static bool retry_repository_refresh(task_wallpaper_t *task)
+{
+    if (!task->session_open ||
+        !task->repository_refresh_pending ||
+        !enqueue_worker_command(
+            task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
+            task->repository_refresh_offset)) {
+        return false;
+    }
+    task->repository_refresh_pending = false;
+    return true;
 }
 
 bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms)
@@ -162,6 +261,7 @@ bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms)
         return false;
     }
     bool changed = drain_worker_results(task);
+    changed = retry_repository_refresh(task) || changed;
     if (!task->state.hold_active) {
         task->dirty = task->dirty || changed;
         return changed;
@@ -180,36 +280,79 @@ bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms)
 
 static bool open_session(task_wallpaper_t *task)
 {
+    /*
+     * OPEN begins work in the current epoch. Only CLOSE advances the epoch,
+     * so all teardown commands and every later OPEN agree on one generation.
+     */
+    if (task->session_open ||
+        task->state.page != WALLPAPER_PAGE_APP_HOME ||
+        !command_queue_has_capacity(task, 2U, false)) {
+        return false;
+    }
+
     if (!wallpaper_state_open_app(&task->state)) {
         return false;
     }
     (void)wallpaper_state_set_ble_status(
         &task->state, APP_UI_WALLPAPER_BLE_STARTING,
         APP_UI_WALLPAPER_BLE_STATUS_IDLE, "", 0U);
-    return enqueue_worker_command(
-               task, TASK_WALLPAPER_WORKER_RADIO_START, 0U) &&
-           enqueue_worker_command(
-               task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
-               task->state.page_offset);
+    const uint32_t epoch = atomic_load_explicit(
+        &task->session_epoch, memory_order_acquire);
+    enqueue_worker_command_unchecked(
+        task, TASK_WALLPAPER_WORKER_RADIO_START, 0U, epoch);
+    enqueue_worker_command_unchecked(
+        task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
+        task->state.page_offset, epoch);
+    task->repository_refresh_pending = false;
+    task->session_open = true;
+    return true;
 }
 
-static bool close_session(task_wallpaper_t *task)
+static bool close_session(
+    task_wallpaper_t *task, bool request_exit)
 {
-    if (task->state.page == WALLPAPER_PAGE_APP_HOME) {
+    if (!task->session_open ||
+        !command_queue_has_capacity(task, 2U, true)) {
         return false;
     }
+
+    const uint32_t closed_epoch =
+        atomic_fetch_add_explicit(
+            &task->session_epoch, 1U,
+            memory_order_acq_rel) +
+        1U;
     task->state.page = WALLPAPER_PAGE_APP_HOME;
     wallpaper_state_clear_transient(&task->state);
     task->hold_started_ms = 0U;
-    task->pending_grant_token = 0U;
-    task->pending_status = (task_wallpaper_status_ready_t){0};
-    task->status_ready = false;
-    task->worker_command_head = 0U;
-    task->worker_command_count = 0U;
-    (void)enqueue_worker_command(
-        task, TASK_WALLPAPER_WORKER_CANCEL_TRANSFER, 0U);
-    (void)enqueue_worker_command(
-        task, TASK_WALLPAPER_WORKER_RADIO_STOP, 0U);
+    task->repository_refresh_pending = false;
+    task->session_open = false;
+    task->exit_requested = request_exit;
+    enqueue_worker_command_unchecked(
+        task, TASK_WALLPAPER_WORKER_CANCEL_TRANSFER, 0U,
+        closed_epoch);
+    enqueue_worker_command_unchecked(
+        task, TASK_WALLPAPER_WORKER_RADIO_STOP, 0U,
+        closed_epoch);
+    return true;
+}
+
+static bool paginate(
+    task_wallpaper_t *task, bool forward)
+{
+    if (!command_queue_has_capacity(task, 1U, false)) {
+        return false;
+    }
+    const bool changed =
+        forward ? wallpaper_state_next_page(&task->state)
+                : wallpaper_state_previous_page(&task->state);
+    if (!changed) {
+        return false;
+    }
+    enqueue_worker_command_unchecked(
+        task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
+        task->state.page_offset,
+        atomic_load_explicit(
+            &task->session_epoch, memory_order_acquire));
     return true;
 }
 
@@ -245,18 +388,12 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
                 elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed);
             const bool ready = task->state.hold_ready;
             const wallpaper_page_t page = task->state.page;
-            (void)wallpaper_state_release_hold(&task->state);
-            task->exit_requested =
-                ready && page == WALLPAPER_PAGE_GALLERY;
-            if (task->exit_requested) {
-                wallpaper_state_clear_transient(&task->state);
-                (void)enqueue_worker_command(
-                    task, TASK_WALLPAPER_WORKER_CANCEL_TRANSFER, 0U);
-                (void)enqueue_worker_command(
-                    task, TASK_WALLPAPER_WORKER_RADIO_STOP, 0U);
+            if (ready && page == WALLPAPER_PAGE_GALLERY) {
+                changed = close_session(task, true);
+            } else {
+                changed = wallpaper_state_release_hold(&task->state);
+                task->hold_started_ms = 0U;
             }
-            task->hold_started_ms = 0U;
-            changed = true;
         }
     } else if (command->type == APP_UI_CMD_HOLD_CANCEL) {
         changed = task->state.hold_active || task->exit_requested;
@@ -267,23 +404,13 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         changed = wallpaper_state_select_item(
             &task->state, command->payload.wallpaper_select.item_id);
     } else if (command->type == APP_UI_CMD_WALLPAPER_NEXT_PAGE) {
-        changed = wallpaper_state_next_page(&task->state);
-        if (changed) {
-            (void)enqueue_worker_command(
-                task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
-                task->state.page_offset);
-        }
+        changed = paginate(task, true);
     } else if (command->type ==
                APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE) {
-        changed = wallpaper_state_previous_page(&task->state);
-        if (changed) {
-            (void)enqueue_worker_command(
-                task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
-                task->state.page_offset);
-        }
+        changed = paginate(task, false);
     } else if (command->type == APP_UI_CMD_CLOSE_APP) {
         task->exit_requested = false;
-        changed = close_session(task);
+        changed = close_session(task, false);
     }
     task->dirty = task->dirty || changed;
     return changed;
