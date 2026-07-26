@@ -41,7 +41,9 @@ typedef struct {
     lv_obj_t *confirm;
     pomodoro_view_callbacks_t callbacks;
     uint32_t configured_duration_seconds;
+    int32_t main_arc_target;
     uint8_t active_phase;
+    bool main_arc_target_initialized;
     bool settings_open;
 } pomodoro_view_t;
 

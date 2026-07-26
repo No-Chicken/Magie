@@ -39,14 +39,28 @@ static uint32_t s_delete_sequence;
 static uint32_t s_parent_delete_order;
 static uint32_t s_child_delete_order;
 
+typedef struct {
+    uint32_t progress_count;
+    uint32_t stop_count;
+    lv_obj_t *last_progress_arc;
+    lv_obj_t *last_stop_arc;
+    int32_t last_target;
+} animation_spy_t;
+
+static animation_spy_t s_animation_spy;
+
 void pomodoro_animation_progress(lv_obj_t *arc, int32_t value)
 {
+    ++s_animation_spy.progress_count;
+    s_animation_spy.last_progress_arc = arc;
+    s_animation_spy.last_target = value;
     lv_arc_set_value(arc, value);
 }
 
 void pomodoro_animation_stop(lv_obj_t *arc)
 {
-    (void)arc;
+    ++s_animation_spy.stop_count;
+    s_animation_spy.last_stop_arc = arc;
 }
 
 static void on_toggle(void *context)
@@ -246,6 +260,22 @@ static void test_face_updates_in_place(void)
     pomodoro_view_update(&view, &state);
     assert_face_geometry_and_copy(&view);
 
+    s_animation_spy = (animation_spy_t){0};
+    state.duration_seconds = 10U;
+    state.remaining_seconds = 10U;
+    state.running = 1U;
+    pomodoro_view_update(&view, &state);
+    state.remaining_seconds = 9U;
+    pomodoro_view_update(&view, &state);
+    assert(s_animation_spy.progress_count == 1U);
+    assert(s_animation_spy.last_progress_arc == view.main_arc);
+    assert(s_animation_spy.last_target == 90);
+    state.focus_ordinal = 2U;
+    pomodoro_view_update(&view, &state);
+    assert(s_animation_spy.progress_count == 1U);
+
+    state = focus_state();
+
     const uint32_t initial_live_objects = fake_lvgl_live_object_count();
     const uint32_t initial_callbacks =
         fake_lvgl_registered_callback_count();
@@ -332,7 +362,10 @@ static void test_face_updates_in_place(void)
     assert(counts.reset_count == 1U);
     assert(counts.settings_count == 1U);
 
+    lv_obj_t *main_arc = view.main_arc;
     pomodoro_view_destroy(&view);
+    assert(s_animation_spy.stop_count == 1U);
+    assert(s_animation_spy.last_stop_arc == main_arc);
     assert(view.surface == NULL);
     assert(fake_lvgl_live_object_count() == 1U);
     assert(fake_lvgl_registered_callback_count() == 0U);

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include "pomodoro_animation.h"
 #include "ui_fonts.h"
 
 enum {
@@ -650,7 +651,12 @@ void pomodoro_view_update(
     lv_label_set_text(view->task, "Focus task");
     lv_label_set_text(
         view->primary_label, state->running != 0U ? "Pause" : "Start");
-    lv_arc_set_value(view->main_arc, (int32_t)percent);
+    if (!view->main_arc_target_initialized ||
+        view->main_arc_target != (int32_t)percent) {
+        pomodoro_animation_progress(view->main_arc, (int32_t)percent);
+        view->main_arc_target = (int32_t)percent;
+        view->main_arc_target_initialized = true;
+    }
     lv_obj_set_style_arc_color(
         view->main_arc, lv_color_hex(accent), LV_PART_INDICATOR);
     lv_obj_set_style_text_color(view->status, lv_color_hex(accent), 0);
@@ -691,6 +697,9 @@ void pomodoro_view_destroy(pomodoro_view_t *view)
 {
     if (view == NULL) {
         return;
+    }
+    if (view->main_arc != NULL && lv_obj_is_valid(view->main_arc)) {
+        pomodoro_animation_stop(view->main_arc);
     }
     if (view->surface != NULL && lv_obj_is_valid(view->surface)) {
         lv_obj_delete(view->surface);
