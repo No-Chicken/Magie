@@ -29,6 +29,94 @@ $commands = Get-Content -Raw -LiteralPath (
 $states = Get-Content -Raw -LiteralPath (
     Join-Path $eventsRoot 'ui_state.h')
 
+function Get-CLiveSource {
+    param([Parameter(Mandatory = $true)][string]$Text)
+
+    $code = 0
+    $lineComment = 1
+    $blockComment = 2
+    $stringLiteral = 3
+    $characterLiteral = 4
+    $state = $code
+    $builder = [System.Text.StringBuilder]::new($Text.Length)
+
+    for ($index = 0; $index -lt $Text.Length; ++$index) {
+        $current = [int][char]$Text[$index]
+        $next = if ($index + 1 -lt $Text.Length) {
+            [int][char]$Text[$index + 1]
+        } else {
+            -1
+        }
+        $isNewline = $current -eq 10 -or $current -eq 13
+
+        if ($state -eq $code) {
+            if ($current -eq 47 -and $next -eq 47) {
+                [void]$builder.Append('  ')
+                ++$index
+                $state = $lineComment
+            } elseif ($current -eq 47 -and $next -eq 42) {
+                [void]$builder.Append('  ')
+                ++$index
+                $state = $blockComment
+            } elseif ($current -eq 34) {
+                [void]$builder.Append(' ')
+                $state = $stringLiteral
+            } elseif ($current -eq 39) {
+                [void]$builder.Append(' ')
+                $state = $characterLiteral
+            } else {
+                [void]$builder.Append([char]$current)
+            }
+            continue
+        }
+
+        if ($state -eq $lineComment) {
+            if ($isNewline) {
+                [void]$builder.Append([char]$current)
+                $state = $code
+            } else {
+                [void]$builder.Append(' ')
+            }
+            continue
+        }
+
+        if ($state -eq $blockComment) {
+            if ($current -eq 42 -and $next -eq 47) {
+                [void]$builder.Append('  ')
+                ++$index
+                $state = $code
+            } elseif ($isNewline) {
+                [void]$builder.Append([char]$current)
+            } else {
+                [void]$builder.Append(' ')
+            }
+            continue
+        }
+
+        if ($current -eq 92 -and $next -ne -1) {
+            [void]$builder.Append(' ')
+            if ($next -eq 10 -or $next -eq 13) {
+                [void]$builder.Append([char]$next)
+            } else {
+                [void]$builder.Append(' ')
+            }
+            ++$index
+            continue
+        }
+        if (($state -eq $stringLiteral -and $current -eq 34) -or
+            ($state -eq $characterLiteral -and $current -eq 39)) {
+            [void]$builder.Append(' ')
+            $state = $code
+        } elseif ($isNewline) {
+            [void]$builder.Append([char]$current)
+        } else {
+            [void]$builder.Append(' ')
+        }
+    }
+
+    return $builder.ToString()
+}
+
 function Test-PomodoroColor {
     param(
         [Parameter(Mandatory = $true)][string]$Text,
@@ -36,12 +124,13 @@ function Test-PomodoroColor {
         [Parameter(Mandatory = $true)][string]$Hex
     )
 
+    $liveText = Get-CLiveSource -Text $Text
     $literalUse =
-        $Text -match "lv_color_hex\s*\(\s*$Hex\s*\)"
+        $liveText -match "lv_color_hex\s*\(\s*$Hex\s*\)"
     $namedDefinition =
-        $Text -match "\b$Name\s*=\s*$Hex\b"
+        $liveText -match "\b$Name\s*=\s*$Hex\b"
     $namedUse =
-        $Text -match "lv_color_hex\s*\(\s*$Name\s*\)"
+        $liveText -match "lv_color_hex\s*\(\s*$Name\s*\)"
     return $literalUse -or ($namedDefinition -and $namedUse)
 }
 
@@ -53,10 +142,28 @@ if (-not (Test-PomodoroColor -Name 'COLOR_CARD' -Hex '0x17243A' -Text (
     'enum { COLOR_CARD = 0x17243A }; lv_color_hex(COLOR_CARD);'))) {
     throw 'Pomodoro card-color checker rejected its named-token fixture'
 }
+if (-not (Test-PomodoroColor -Name 'COLOR_CARD' -Hex '0x17243A' -Text (
+    "enum {`n COLOR_CARD`t=`t0x17243a`n};`n lv_color_hex (`tCOLOR_CARD );"))) {
+    throw 'Pomodoro card-color checker rejected case/whitespace fixture'
+}
+if (-not (Test-PomodoroColor -Name 'COLOR_CARD' -Hex '0x17243A' -Text (
+    'const char *url = "https://badge.test/a//b/*c"; ' +
+    "const char slash = '/'; enum { COLOR_CARD = 0x17243A }; " +
+    'lv_color_hex(COLOR_CARD);'))) {
+    throw 'Pomodoro card-color checker mishandled comment markers in literals'
+}
 foreach ($adversarialFixture in @(
     'enum { COLOR_CARD = 0x17243B }; lv_color_hex(COLOR_CARD);',
     'enum { COLOR_CARD = 0x17243A }; lv_color_hex(COLOR_TRACK);',
-    'lv_color_hex(COLOR_CARD);'
+    'lv_color_hex(COLOR_CARD);',
+    'enum { COLOR_CARD_PREFIX = 0x17243A }; lv_color_hex(COLOR_CARD_PREFIX);',
+    '// lv_color_hex(0x17243A);',
+    '/* lv_color_hex(0x17243A); */',
+    "enum { COLOR_CARD = 0x17243A };`n// lv_color_hex(COLOR_CARD);",
+    '/* enum { COLOR_CARD = 0x17243A }; */ lv_color_hex(COLOR_CARD);',
+    '/* enum { COLOR_CARD = 0x17243A }; lv_color_hex(COLOR_CARD); */',
+    'const char *fake = "lv_color_hex(0x17243A)";',
+    'const char *fake = "enum { COLOR_CARD = 0x17243A }; lv_color_hex(COLOR_CARD);"'
 )) {
     if (Test-PomodoroColor -Name 'COLOR_CARD' -Hex '0x17243A' `
         -Text $adversarialFixture) {
