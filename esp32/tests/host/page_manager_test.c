@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "app_registry.h"
 #include "lv_lib_pm.h"
@@ -79,6 +80,15 @@ int main(void)
     fake_lvgl_reset();
     pm_init();
     app_registry_init();
+    assert(pm_current() == NULL);
+    assert(pm_goto("missing") == ESP_ERR_NOT_FOUND);
+    assert(pm_goto_direct("missing") == ESP_ERR_NOT_FOUND);
+    pm_next();
+    pm_prev();
+    assert(s_event_count == 0U);
+    assert(fake_lvgl_live_object_count() == 0U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+
     assert(pm_register(&s_page_a) == ESP_OK);
     assert(pm_register(&s_page_b) == ESP_OK);
     assert(app_registry_register(&s_app_a) == ESP_OK);
@@ -95,6 +105,27 @@ int main(void)
         APP_ID_WEATHER, APP_UI_STATE_WEATHER);
     assert(app_registry_route_state(&message));
     assert(s_a_states == 1U);
+
+    const size_t same_page_events = s_event_count;
+    const uint32_t same_page_objects =
+        fake_lvgl_live_object_count();
+    const uint32_t same_page_timers =
+        fake_lvgl_live_timer_count();
+    assert(pm_goto("a") == ESP_OK);
+    assert(strcmp(pm_current(), "a") == 0);
+    assert(s_event_count == same_page_events);
+    assert(fake_lvgl_live_object_count() == same_page_objects);
+    assert(fake_lvgl_live_timer_count() == same_page_timers);
+    assert(app_registry_route_state(&message));
+    assert(s_a_states == 2U);
+
+    assert(pm_goto_direct("a") == ESP_OK);
+    assert(strcmp(pm_current(), "a") == 0);
+    assert(s_event_count == same_page_events);
+    assert(fake_lvgl_live_object_count() == same_page_objects);
+    assert(fake_lvgl_live_timer_count() == same_page_timers);
+    assert(app_registry_route_state(&message));
+    assert(s_a_states == 3U);
 
     assert(pm_goto("b") == ESP_OK);
     assert(s_event_count == 5U);

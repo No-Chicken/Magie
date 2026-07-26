@@ -66,6 +66,9 @@ static esp_err_t load_index(int index, bool animate)
     if (index < 0 || index >= s_count) {
         return ESP_ERR_NOT_FOUND;
     }
+    if (index == s_current) {
+        return ESP_OK;
+    }
     if (s_transition_timer != NULL) {
         return ESP_ERR_INVALID_STATE;
     }
