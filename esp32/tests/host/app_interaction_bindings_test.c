@@ -49,6 +49,7 @@ static app_ui_command_t s_command_log[64];
 static size_t s_command_log_count;
 static uint32_t s_weather_animation_start_count;
 static uint32_t s_direct_exit_count;
+static esp_err_t s_direct_exit_result = ESP_OK;
 
 esp_err_t app_ui_command_post(const app_ui_command_t *command)
 {
@@ -67,7 +68,7 @@ esp_err_t pm_goto_direct(const char *name)
     assert(name != NULL);
     assert(strcmp(name, "launcher") == 0);
     ++s_direct_exit_count;
-    return ESP_OK;
+    return s_direct_exit_result;
 }
 
 void weather_animation_start(
@@ -200,6 +201,7 @@ static void test_pomodoro_controller_owns_one_stable_view(void)
     fake_lvgl_reset();
     reset_command_counts();
     s_direct_exit_count = 0U;
+    s_direct_exit_result = ESP_OK;
     lv_obj_t *screen = lv_obj_create(NULL);
     const uint32_t before_build = fake_lvgl_live_object_count();
     pomodoro_controller_build(screen);
@@ -299,14 +301,19 @@ static void test_pomodoro_controller_owns_one_stable_view(void)
 
     app_ui_msg_t exit_message = pomodoro_message(1200U, 0U, 2U);
     exit_message.payload.pomodoro.exit_requested = 1U;
-    pomodoro_controller_state(&exit_message);
+    s_direct_exit_result = ESP_ERR_INVALID_STATE;
     pomodoro_controller_state(&exit_message);
     assert(s_direct_exit_count == 1U);
+    s_direct_exit_result = ESP_OK;
+    pomodoro_controller_state(&exit_message);
+    assert(s_direct_exit_count == 2U);
+    pomodoro_controller_state(&exit_message);
+    assert(s_direct_exit_count == 2U);
     exit_message.payload.pomodoro.exit_requested = 0U;
     pomodoro_controller_state(&exit_message);
     exit_message.payload.pomodoro.exit_requested = 1U;
     pomodoro_controller_state(&exit_message);
-    assert(s_direct_exit_count == 2U);
+    assert(s_direct_exit_count == 3U);
 
     reset_command_counts();
     pomodoro_controller_leave();
@@ -319,10 +326,10 @@ static void test_pomodoro_controller_owns_one_stable_view(void)
     pomodoro_controller_destroy();
     assert(s_command_log_count == 1U);
     assert_command_at(0U, APP_UI_CMD_HOLD_CANCEL);
-    assert(fake_lvgl_live_object_count() == before_build + 1U);
+    assert(fake_lvgl_live_object_count() == before_build);
     assert(fake_lvgl_pending_async_count() == 0U);
     pomodoro_controller_destroy();
-    assert(fake_lvgl_live_object_count() == before_build + 1U);
+    assert(fake_lvgl_live_object_count() == before_build);
 
     lv_obj_t *screen_reentry = lv_obj_create(NULL);
     pomodoro_controller_build(screen_reentry);
@@ -366,6 +373,100 @@ static void test_pomodoro_destroy_has_no_deferred_view_access(void)
     assert(fake_lvgl_registered_callback_count() == 0U);
     fake_lvgl_drain_async();
     assert(fake_lvgl_registered_callback_count() == 0U);
+    fake_lvgl_reset();
+}
+
+static void test_pomodoro_repeated_build_replaces_owned_view(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    lv_obj_t *first_screen = lv_obj_create(NULL);
+    pomodoro_controller_build(first_screen);
+    lv_obj_t *first_face = fake_lvgl_child_at(first_screen, 0U);
+    lv_obj_t *first_surface = pomodoro_surface(first_screen);
+    const uint32_t first_objects = fake_lvgl_live_object_count();
+    const uint32_t first_callbacks =
+        fake_lvgl_registered_callback_count();
+
+    lv_obj_t *second_screen = lv_obj_create(NULL);
+    pomodoro_controller_build(second_screen);
+    lv_obj_t *second_surface = pomodoro_surface(second_screen);
+    assert(second_surface != first_surface);
+    assert(fake_lvgl_child_at(first_screen, 0U) == NULL);
+    assert(!lv_obj_is_valid(first_face));
+    assert(fake_lvgl_live_object_count() == first_objects + 1U);
+    assert(fake_lvgl_registered_callback_count() ==
+           first_callbacks);
+
+    app_ui_msg_t snapshot = pomodoro_message(1497U, 0U, 0U);
+    pomodoro_controller_state(&snapshot);
+    assert(strcmp(
+               fake_lvgl_label_text(
+                   fake_lvgl_child_at(second_surface, 4U)),
+               "24:57") == 0);
+    pomodoro_controller_destroy();
+    fake_lvgl_reset();
+}
+
+static void test_pomodoro_outer_face_failure_is_retryable(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    fake_lvgl_fail_create_after(0U);
+    pomodoro_controller_build(screen);
+    assert(fake_lvgl_child_at(screen, 0U) == NULL);
+    assert(fake_lvgl_live_object_count() == 1U);
+    assert(fake_lvgl_registered_callback_count() == 0U);
+
+    app_ui_msg_t ignored = pomodoro_message(1496U, 1U, 0U);
+    pomodoro_controller_state(&ignored);
+    assert(fake_lvgl_live_object_count() == 1U);
+    assert(fake_lvgl_registered_callback_count() == 0U);
+
+    pomodoro_controller_destroy();
+    pomodoro_controller_destroy();
+    assert(fake_lvgl_live_object_count() == 1U);
+    assert(fake_lvgl_registered_callback_count() == 0U);
+
+    pomodoro_controller_build(screen);
+    lv_obj_t *surface = pomodoro_surface(screen);
+    assert(surface != NULL);
+    pomodoro_controller_state(&ignored);
+    assert(strcmp(
+               fake_lvgl_label_text(
+                   fake_lvgl_child_at(surface, 4U)),
+               "24:56") == 0);
+    pomodoro_controller_destroy();
+    fake_lvgl_reset();
+}
+
+static void test_pomodoro_inner_view_failure_is_retryable(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    fake_lvgl_fail_create_after(1U);
+    pomodoro_controller_build(screen);
+    assert(fake_lvgl_child_at(screen, 0U) == NULL);
+    assert(fake_lvgl_live_object_count() == 1U);
+    assert(fake_lvgl_registered_callback_count() == 0U);
+
+    app_ui_msg_t ignored = pomodoro_message(1495U, 1U, 0U);
+    pomodoro_controller_state(&ignored);
+    assert(fake_lvgl_live_object_count() == 1U);
+    assert(fake_lvgl_registered_callback_count() == 0U);
+
+    pomodoro_controller_destroy();
+    assert(fake_lvgl_live_object_count() == 1U);
+    pomodoro_controller_build(screen);
+    lv_obj_t *surface = pomodoro_surface(screen);
+    pomodoro_controller_state(&ignored);
+    assert(strcmp(
+               fake_lvgl_label_text(
+                   fake_lvgl_child_at(surface, 4U)),
+               "24:55") == 0);
+    pomodoro_controller_destroy();
     fake_lvgl_reset();
 }
 
@@ -530,6 +631,9 @@ int main(void)
     test_wallpaper_bindings_do_not_accumulate();
     test_pomodoro_controller_owns_one_stable_view();
     test_pomodoro_destroy_has_no_deferred_view_access();
+    test_pomodoro_repeated_build_replaces_owned_view();
+    test_pomodoro_outer_face_failure_is_retryable();
+    test_pomodoro_inner_view_failure_is_retryable();
     test_codex_bindings_and_gesture_do_not_accumulate();
     test_weather_partial_overlay_failure_retries_cleanly();
     test_weather_hold_updates_are_in_place();

@@ -96,14 +96,16 @@ $pomodoroCreateCount = [regex]::Matches(
     $pomodoroController, '\bpomodoro_view_create\s*\(').Count
 if ($pomodoroOwnerCount -ne 1 -or $pomodoroCreateCount -ne 1 -or
     $pomodoroController -notmatch '\bpomodoro_view_update\s*\(\s*&s_view' -or
-    $pomodoroController -notmatch
-        '\bpomodoro_view_set_hold_progress\s*\(\s*&s_view' -or
     $pomodoroController -notmatch 'APP_UI_CMD_HOLD_CANCEL' -or
     $pomodoroController -notmatch 'APP_UI_CMD_POMODORO_PAUSE' -or
     $pomodoroController -notmatch 'APP_UI_CMD_POMODORO_SET_DURATION' -or
     $pomodoroController -notmatch
         'pm_goto_direct\s*\(\s*"launcher"\s*\)') {
     throw 'Pomodoro Controller must own and update one persistent typed View'
+}
+if ($pomodoroController -match
+    '\bpomodoro_view_set_hold_progress\s*\(') {
+    throw 'Pomodoro Controller must not apply hold progress twice'
 }
 
 $leaveHandler = [regex]::Match(
@@ -121,10 +123,37 @@ if (-not $leaveHandler.Success -or
     $destroyHandler.Groups['Body'].Value -notmatch
         'APP_UI_CMD_HOLD_CANCEL' -or
     $destroyHandler.Groups['Body'].Value -notmatch
-        '\bif\s*\(\s*s_view_created\s*\)' -or
-    $destroyHandler.Groups['Body'].Value -notmatch
-        '\bpomodoro_view_destroy\s*\(\s*&s_view\s*\)') {
+        '\bdestroy_owned_face\s*\(\s*\)') {
     throw 'Pomodoro lifecycle must cancel hold and destroy its View once'
+}
+
+$ownedFaceDestroy = [regex]::Match(
+    $pomodoroController,
+    '(?ms)^static void destroy_owned_face\s*\([^)]*\)\s*\{' +
+    '(?<Body>.*?)(?=^static void post)')
+if (-not $ownedFaceDestroy.Success -or
+    $ownedFaceDestroy.Groups['Body'].Value -notmatch
+        '\bif\s*\(\s*s_view_created\s*\)' -or
+    $ownedFaceDestroy.Groups['Body'].Value -notmatch
+        '\bpomodoro_view_destroy\s*\(\s*&s_view\s*\)' -or
+    $ownedFaceDestroy.Groups['Body'].Value -notmatch
+        '\blv_obj_delete\s*\(\s*s_face\s*\)') {
+    throw 'Pomodoro owned View and face teardown must be idempotent'
+}
+
+$buildHandler = [regex]::Match(
+    $pomodoroController,
+    '(?ms)^void pomodoro_controller_build\s*\([^)]*\)\s*\{' +
+    '(?<Body>.*?)(?=^void pomodoro_controller_destroy)')
+if (-not $buildHandler.Success -or
+    $buildHandler.Groups['Body'].Value -notmatch
+        's_face\s*=\s*lv_obj_create\s*\(\s*screen\s*\)\s*;' -or
+    $buildHandler.Groups['Body'].Value -notmatch
+        'if\s*\(\s*s_face\s*==\s*NULL\s*\)\s*\{\s*return\s*;' -or
+    $buildHandler.Groups['Body'].Value -notmatch
+        'if\s*\(\s*!s_view_created\s*\)\s*\{\s*' +
+        'destroy_owned_face\s*\(\s*\)') {
+    throw 'Pomodoro Controller must cleanly handle face/View create failure'
 }
 
 $forbiddenPomodoro = @(

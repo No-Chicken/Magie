@@ -11,6 +11,18 @@ static pomodoro_view_t s_view;
 static bool s_view_created;
 static bool s_exit_handled;
 
+static void destroy_owned_face(void)
+{
+    if (s_view_created) {
+        pomodoro_view_destroy(&s_view);
+        s_view_created = false;
+    }
+    if (s_face != NULL && lv_obj_is_valid(s_face)) {
+        lv_obj_delete(s_face);
+    }
+    s_face = NULL;
+}
+
 static void post(app_ui_command_type_t type)
 {
     app_ui_command_t command =
@@ -83,8 +95,14 @@ static const pomodoro_view_callbacks_t s_callbacks = {
 
 void pomodoro_controller_build(lv_obj_t *screen)
 {
+    destroy_owned_face();
+    s_state = (app_ui_pomodoro_state_t){0};
+    s_exit_handled = false;
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     s_face = lv_obj_create(screen);
+    if (s_face == NULL) {
+        return;
+    }
     lv_obj_set_size(s_face, 464, 464);
     lv_obj_center(s_face);
     lv_obj_remove_flag(s_face, LV_OBJ_FLAG_SCROLLABLE);
@@ -94,20 +112,17 @@ void pomodoro_controller_build(lv_obj_t *screen)
     lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_face, 0, 0);
     lv_obj_set_style_pad_all(s_face, 0, 0);
-    s_state = (app_ui_pomodoro_state_t){0};
-    s_exit_handled = false;
     s_view_created =
         pomodoro_view_create(&s_view, s_face, &s_callbacks);
+    if (!s_view_created) {
+        destroy_owned_face();
+    }
 }
 
 void pomodoro_controller_destroy(void)
 {
     post(APP_UI_CMD_HOLD_CANCEL);
-    if (s_view_created) {
-        pomodoro_view_destroy(&s_view);
-        s_view_created = false;
-    }
-    s_face = NULL;
+    destroy_owned_face();
     s_state = (app_ui_pomodoro_state_t){0};
     s_exit_handled = false;
 }
@@ -128,8 +143,8 @@ void pomodoro_controller_state(const app_ui_msg_t *message)
     const app_ui_pomodoro_state_t next = message->payload.pomodoro;
     if (next.exit_requested != 0U) {
         if (!s_exit_handled) {
-            s_exit_handled = true;
-            (void)pm_goto_direct("launcher");
+            s_exit_handled =
+                pm_goto_direct("launcher") == ESP_OK;
         }
         return;
     }
@@ -137,9 +152,6 @@ void pomodoro_controller_state(const app_ui_msg_t *message)
     s_state = next;
     if (s_view_created) {
         pomodoro_view_update(&s_view, &s_state);
-        pomodoro_view_set_hold_progress(
-            &s_view, s_state.hold_active != 0U,
-            s_state.hold_percent);
     }
 }
 
