@@ -241,11 +241,20 @@ icon-to-theme helper.
 For source-compatible intermediate firmware, retain `scene_index`,
 `scene_count`, `icon`, `APP_UI_CMD_WEATHER_NEXT`, and
 `APP_UI_CMD_WEATHER_PREVIOUS` until Task 3 changes the compiled View and
-Controller atomically. Publish `scene_index=condition`, `scene_count=8`, and
-`icon=condition`; keep both old command numbers as ignored no-ops in the
-business task. Task 3 removes these compatibility members and increments
-`APP_UI_COMMAND_VERSION`. This intermediate compatibility is not permission
-to retain carousel behavior.
+Controller atomically. Publish `scene_count=8` and `icon=condition`; keep both
+old command numbers as ignored no-ops in the business task. Because the
+legacy scene order differs from `weather_icon_t`,
+publish `scene_index` through this explicit temporary mapping:
+
+```text
+SUN->0, CLOUD->1, OVERCAST->2, RAIN->3,
+THUNDER->4, SNOW->5, FOG_HAZE_SAND->6, UNKNOWN->7
+```
+
+Keep `icon=condition` because that field uses the icon enum itself. Task 3
+removes these compatibility members and increments `APP_UI_COMMAND_VERSION`.
+This intermediate compatibility is not permission to retain carousel
+behavior. Host tests must cover all eight compatibility mappings.
 
 - [ ] **Step 4: Bind production randomness in the runtime**
 
