@@ -90,7 +90,7 @@ typedef struct {
 
 esp_err_t wallpaper_ble_transport_init(
     wallpaper_ble_transport_t *transport);
-void wallpaper_ble_transport_deinit(
+esp_err_t wallpaper_ble_transport_deinit(
     wallpaper_ble_transport_t *transport);
 bool wallpaper_ble_transport_start_advertising(
     wallpaper_ble_transport_t *transport,

@@ -944,17 +944,17 @@ esp_err_t wallpaper_ble_transport_init(
     return ESP_OK;
 }
 
-void wallpaper_ble_transport_deinit(
+esp_err_t wallpaper_ble_transport_deinit(
     wallpaper_ble_transport_t *transport)
 {
     if (transport == NULL || !transport->initialized) {
-        return;
+        return ESP_OK;
     }
     wallpaper_ble_transport_stop_advertising(transport);
     wallpaper_ble_transport_disconnect(transport);
-    while (wallpaper_ble_notify_guard_in_flight(
-               &transport->notify_guard) != 0U) {
-        vTaskDelay(pdMS_TO_TICKS(1U));
+    if (wallpaper_ble_notify_guard_in_flight(
+            &transport->notify_guard) != 0U) {
+        return ESP_ERR_INVALID_STATE;
     }
     (void)nimble_port_stop();
     (void)nimble_port_deinit();
@@ -965,6 +965,7 @@ void wallpaper_ble_transport_deinit(
         s_transport = NULL;
     }
     memset(transport, 0, sizeof(*transport));
+    return ESP_OK;
 }
 
 bool wallpaper_ble_transport_start_advertising(

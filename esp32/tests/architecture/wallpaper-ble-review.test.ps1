@@ -12,6 +12,8 @@ $notifyGuardHeaderPath = Join-Path $projectRoot (
     'components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.h')
 $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
+$workerHeaderPath = Join-Path $projectRoot (
+    'components/app/services/wallpaper/wallpaper_io_worker.h')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
 
 function Get-CFunctionBody {
@@ -46,6 +48,7 @@ $transportHeader = Get-Content -Raw -LiteralPath $transportHeaderPath
 $fenceHeader = Get-Content -Raw -LiteralPath $fenceHeaderPath
 $notifyGuardHeader = Get-Content -Raw -LiteralPath $notifyGuardHeaderPath
 $worker = Get-Content -Raw -LiteralPath $workerPath
+$workerHeader = Get-Content -Raw -LiteralPath $workerHeaderPath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
 $failures = [Collections.Generic.List[string]]::new()
 
@@ -247,10 +250,18 @@ if ($stopBody -notmatch 'wallpaper_ble_notify_guard_close') {
 }
 $deinitBody = Get-CFunctionBody -Text $transport -Name (
     'wallpaper_ble_transport_deinit')
+if ($transportHeader -notmatch (
+        'esp_err_t\s+wallpaper_ble_transport_deinit\s*\(')) {
+    $failures.Add('Transport deinit cannot report an active-notify failure')
+}
+if ($deinitBody -match '\bwhile\s*\(' -or
+    $deinitBody -match '\bportMAX_DELAY\b') {
+    $failures.Add('Transport deinit still contains an unbounded wait')
+}
 if ($deinitBody -notmatch (
         '(?s)wallpaper_ble_notify_guard_in_flight.*?' +
-        'vTaskDelay.*?nimble_port_deinit')) {
-    $failures.Add('Deinit can destroy transport state under an active notify')
+        'return\s+ESP_ERR_INVALID_STATE.*?nimble_port_deinit')) {
+    $failures.Add('Deinit does not fail finitely before destroying active notify state')
 }
 $publishTransferBody = Get-CFunctionBody -Text $worker -Name (
     'publish_transfer_result')
@@ -307,6 +318,54 @@ foreach ($token in @(
 }
 if ($factoryResetBody -match 'portMAX_DELAY') {
     $failures.Add('Factory reset still waits without a finite timeout')
+}
+
+if ($workerHeader -notmatch (
+        'esp_err_t\s+wallpaper_io_worker_stop\s*\(\s*void\s*\)')) {
+    $failures.Add('Worker stop cannot propagate a finite shutdown failure')
+}
+$workerStopBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_worker_stop_locked')
+foreach ($token in @(
+    'wallpaper_io_shutdown_guard_request_stop',
+    'xTaskNotifyGive',
+    'worker_exited',
+    'WALLPAPER_IO_STOP_TIMEOUT_MS',
+    'wallpaper_ble_transport_deinit'
+)) {
+    if (-not $workerStopBody.Contains($token)) {
+        $failures.Add("Cooperative worker stop missing: $token")
+    }
+}
+if ($workerStopBody -match (
+        'vTaskDelete\s*\(\s*worker->task_handle\s*\)')) {
+    $failures.Add('Stop still externally deletes the sole status publisher')
+}
+$requestIndex = $workerStopBody.IndexOf(
+    'wallpaper_io_shutdown_guard_request_stop')
+$waitIndex = $workerStopBody.IndexOf('xSemaphoreTake(worker->worker_exited')
+$deinitIndex = $workerStopBody.IndexOf('wallpaper_ble_transport_deinit')
+if ($requestIndex -lt 0 -or $waitIndex -le $requestIndex -or
+    $deinitIndex -le $waitIndex) {
+    $failures.Add(
+        'Shutdown order is not stop-request -> worker-exited -> transport-deinit')
+}
+foreach ($token in @(
+    'wallpaper_io_shutdown_guard_stop_requested',
+    'wallpaper_io_shutdown_guard_mark_worker_exited',
+    'xSemaphoreGive(worker->worker_exited)',
+    'vTaskDelete(NULL)'
+)) {
+    if (-not $workerTaskBody.Contains($token)) {
+        $failures.Add("Worker does not exit cooperatively: $token")
+    }
+}
+$rollbackBody = Get-CFunctionBody -Text $runtime -Name (
+    'rollback_runtime_start')
+if ($rollbackBody -notmatch (
+        '(?s)wallpaper_io_worker_stop\s*\(\s*\).*?' +
+        'return\s+stop_error')) {
+    $failures.Add('Runtime rollback does not propagate worker-stop failure')
 }
 
 if ($failures.Count -gt 0) {

@@ -129,3 +129,26 @@ ESP-IDF 会把当前 Git 提交号写入应用描述符，因此任何用于记�
 6. 全程确认无方框乱码、全屏慢刷、触控误触、页面反复重建或设备重启。
 
 在用户确认上述实机结果前，不宣称视觉验收完成，也不向远端推送。
+
+## 8. Wallpaper BLE cooperative shutdown review
+
+- The wallpaper I/O worker now owns an atomic stop request and a dedicated
+  worker-exited signal. It finishes an in-flight status publication or active
+  factory reset, signals from its own task context, and then deletes itself.
+- Stop uses a finite 5-second wait and never externally deletes the worker.
+  A timeout preserves the worker, transport, queues, semaphores, and retry
+  state; the next stop/rollback retries cleanup.
+- Transport deinit has no polling loop. It closes new notification acquisition
+  and returns `ESP_ERR_INVALID_STATE` if a notification is still in flight.
+- Runtime-start rollback propagates stop failures and remembers pending worker
+  cleanup before allowing a fresh start.
+- Strict TDD evidence: the new host shutdown-state test and architecture gate
+  first failed against the old external-delete/unbounded-wait implementation,
+  then passed after the cooperative implementation.
+- Verification: host suite 2/2, architecture suite 12/12, source-integrity,
+  notification-guard concurrency regression, and a controlled full-clean
+  ESP-IDF build all passed.
+- Clean-build image: `esp32\build\eebadge.bin`, 2,626,768 bytes,
+  SHA-256 `213694c50a0e4b37e2ed316691d808f4d905707d2d3e83bd0a81b139acef4c5c`.
+- No device flash, serial monitor, Simulator, Flutter, or remote push was run
+  for this review.

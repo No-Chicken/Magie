@@ -189,6 +189,18 @@ add_custom_target(wallpaper_io_reset_guard_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_io_reset_guard_test>
     DEPENDS wallpaper_io_reset_guard_test)
 
+add_executable(wallpaper_io_shutdown_guard_test
+    wallpaper_io_shutdown_guard_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_io_shutdown_guard.c)
+target_compile_features(wallpaper_io_shutdown_guard_test PRIVATE c_std_11)
+target_compile_options(wallpaper_io_shutdown_guard_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_io_shutdown_guard_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_io_shutdown_guard_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_io_shutdown_guard_test>
+    DEPENDS wallpaper_io_shutdown_guard_test)
+
 add_executable(wallpaper_ble_notify_guard_test
     wallpaper_ble_notify_guard_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.c)

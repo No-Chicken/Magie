@@ -23,7 +23,7 @@
 #define WALLPAPER_IO_WORKER_COMMAND_POLL_MS 10U
 
 esp_err_t wallpaper_io_worker_start(task_wallpaper_t *business);
-void wallpaper_io_worker_stop(void);
+esp_err_t wallpaper_io_worker_stop(void);
 
 /* Internal product reset hook; no UI command exposes this operation. */
 bool wallpaper_io_worker_factory_reset(void);

@@ -18,6 +18,7 @@
 #include "nvs_flash.h"
 #include "wallpaper_ble_transport.h"
 #include "wallpaper_io_reset_guard.h"
+#include "wallpaper_io_shutdown_guard.h"
 #include "wallpaper_owner_store.h"
 #include "wallpaper_protocol.h"
 #include "wallpaper_repository.h"
@@ -31,6 +32,7 @@
 #define WALLPAPER_IO_BUILTIN_ID_BASE UINT32_C(0x80000000)
 #define WALLPAPER_IO_RESET_QUEUE_DEPTH 1U
 #define WALLPAPER_IO_RESET_TIMEOUT_MS 5000U
+#define WALLPAPER_IO_STOP_TIMEOUT_MS 5000U
 
 typedef struct {
     task_wallpaper_t *business;
@@ -48,11 +50,14 @@ typedef struct {
     QueueHandle_t reset_queue;
     SemaphoreHandle_t reset_lock;
     SemaphoreHandle_t reset_done;
+    SemaphoreHandle_t worker_exited;
     uint64_t active_session_epoch;
     wallpaper_io_reset_guard_t reset_guard;
+    wallpaper_io_shutdown_guard_t shutdown_guard;
     bool spiffs_mounted;
     bool nvs_open;
     bool transport_initialized;
+    bool worker_exit_observed;
     bool started;
 } wallpaper_io_worker_t;
 
@@ -673,6 +678,10 @@ static void worker_task(void *arg)
 {
     wallpaper_io_worker_t *worker = arg;
     for (;;) {
+        if (wallpaper_io_shutdown_guard_stop_requested(
+                &worker->shutdown_guard)) {
+            break;
+        }
         uint8_t reset_request;
         if (xQueueReceive(
                 worker->reset_queue, &reset_request, 0) == pdTRUE) {
@@ -687,14 +696,24 @@ static void worker_task(void *arg)
             }
             continue;
         }
+        if (wallpaper_io_shutdown_guard_stop_requested(
+                &worker->shutdown_guard)) {
+            continue;
+        }
         bool teardown = false;
         task_wallpaper_worker_command_t command;
         if (task_wallpaper_take_worker_command(
                 worker->business, &command)) {
             /* At most one command action is allowed in flight. */
-            teardown = handle_worker_command(worker, &command);
+            if (!wallpaper_io_shutdown_guard_stop_requested(
+                    &worker->shutdown_guard)) {
+                teardown = handle_worker_command(worker, &command);
+            }
         }
-        if (!teardown && worker->active_session_epoch != 0U) {
+        if (!teardown &&
+            !wallpaper_io_shutdown_guard_stop_requested(
+                &worker->shutdown_guard) &&
+            worker->active_session_epoch != 0U) {
             wallpaper_ble_event_t event;
             if (wallpaper_ble_transport_take_event(
                     &worker->transport,
@@ -709,16 +728,27 @@ static void worker_task(void *arg)
                 publish_transfer_state(worker, &timeout);
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(
-            WALLPAPER_IO_WORKER_COMMAND_POLL_MS));
+        (void)ulTaskNotifyTake(
+            pdTRUE, pdMS_TO_TICKS(
+                        WALLPAPER_IO_WORKER_COMMAND_POLL_MS));
     }
+    worker->active_session_epoch = 0U;
+    atomic_store_explicit(
+        &s_worker_task_identity, 0U, memory_order_release);
+    wallpaper_io_shutdown_guard_mark_worker_exited(
+        &worker->shutdown_guard);
+    (void)xSemaphoreGive(worker->worker_exited);
+    vTaskDelete(NULL);
 }
 
 static void cleanup_start_failure(wallpaper_io_worker_t *worker)
 {
     if (worker->transport_initialized) {
-        wallpaper_ble_transport_deinit(&worker->transport);
+        (void)wallpaper_ble_transport_deinit(&worker->transport);
         worker->transport_initialized = false;
+    }
+    if (worker->worker_exited != NULL) {
+        vSemaphoreDelete(worker->worker_exited);
     }
     if (worker->reset_done != NULL) {
         vSemaphoreDelete(worker->reset_done);
@@ -749,19 +779,24 @@ static esp_err_t wallpaper_io_worker_start_locked(
         return ESP_ERR_INVALID_ARG;
     }
     if (worker->started) {
-        return worker->business == business
+        return worker->business == business &&
+                       !wallpaper_io_shutdown_guard_stop_requested(
+                           &worker->shutdown_guard)
                    ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
     memset(worker, 0, sizeof(*worker));
     worker->business = business;
     wallpaper_io_reset_guard_init(&worker->reset_guard);
+    wallpaper_io_shutdown_guard_init(&worker->shutdown_guard);
     worker->reset_queue = xQueueCreate(
         WALLPAPER_IO_RESET_QUEUE_DEPTH, sizeof(uint8_t));
     worker->reset_lock = xSemaphoreCreateMutex();
     worker->reset_done = xSemaphoreCreateBinary();
+    worker->worker_exited = xSemaphoreCreateBinary();
     if (worker->reset_queue == NULL ||
         worker->reset_lock == NULL ||
-        worker->reset_done == NULL) {
+        worker->reset_done == NULL ||
+        worker->worker_exited == NULL) {
         cleanup_start_failure(worker);
         return ESP_ERR_NO_MEM;
     }
@@ -832,53 +867,68 @@ static esp_err_t wallpaper_io_worker_start_locked(
     return ESP_OK;
 }
 
-static void wallpaper_io_worker_stop_locked(void)
+static esp_err_t wallpaper_io_worker_stop_locked(void)
 {
     wallpaper_io_worker_t *worker = &s_worker;
     if (!worker->started) {
-        return;
+        return ESP_OK;
     }
+    if (!wallpaper_io_shutdown_guard_request_stop(
+            &worker->shutdown_guard, false)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const uintptr_t worker_identity = atomic_load_explicit(
+        &s_worker_task_identity, memory_order_acquire);
+    if (worker_identity != 0U) {
+        xTaskNotifyGive((TaskHandle_t)worker_identity);
+    }
+    if (!worker->worker_exit_observed) {
+        const TickType_t timeout =
+            pdMS_TO_TICKS(WALLPAPER_IO_STOP_TIMEOUT_MS);
+        if (xSemaphoreTake(worker->worker_exited, timeout) != pdTRUE) {
+            return ESP_ERR_TIMEOUT;
+        }
+        worker->worker_exit_observed = true;
+    }
+    if (!wallpaper_io_shutdown_guard_worker_exited(
+            &worker->shutdown_guard)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
     const wallpaper_io_reset_stop_disposition_t reset_disposition =
         wallpaper_io_reset_guard_stop_disposition(
             &worker->reset_guard);
     if (reset_disposition ==
-        WALLPAPER_IO_RESET_STOP_CONSUME_COMPLETED) {
+        WALLPAPER_IO_RESET_STOP_CANCEL_QUEUED) {
+        uint8_t pending_request;
+        if (xQueueReceive(
+                worker->reset_queue, &pending_request, 0) != pdTRUE ||
+            !wallpaper_io_reset_guard_cancel_queued(
+                &worker->reset_guard)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+    } else if (reset_disposition ==
+               WALLPAPER_IO_RESET_STOP_CONSUME_COMPLETED) {
         bool ignored_result;
         (void)xSemaphoreTake(worker->reset_done, 0);
-        (void)wallpaper_io_reset_guard_take_completed(
-            &worker->reset_guard, &ignored_result);
+        if (!wallpaper_io_reset_guard_take_completed(
+                &worker->reset_guard, &ignored_result)) {
+            return ESP_ERR_INVALID_STATE;
+        }
     } else if (reset_disposition !=
                WALLPAPER_IO_RESET_STOP_NONE) {
-        bool settled = false;
-        if (reset_disposition ==
-            WALLPAPER_IO_RESET_STOP_CANCEL_QUEUED) {
-            uint8_t pending_request;
-            if (xQueueReceive(
-                    worker->reset_queue, &pending_request, 0) == pdTRUE) {
-                settled = wallpaper_io_reset_guard_cancel_queued(
-                    &worker->reset_guard);
-            }
-        }
-        if (!settled) {
-            /*
-             * The worker already owns the request.  A timed-out caller no
-             * longer waits on reset_done, but the worker may still give it,
-             * so do not delete the synchronization objects first.
-             */
-            (void)xSemaphoreTake(worker->reset_done, portMAX_DELAY);
-            bool ignored_result;
-            (void)wallpaper_io_reset_guard_take_completed(
-                &worker->reset_guard, &ignored_result);
-        }
-    }
-    if (worker->task_handle != NULL) {
-        atomic_store_explicit(
-            &s_worker_task_identity, 0U, memory_order_release);
-        vTaskDelete(worker->task_handle);
+        return ESP_ERR_INVALID_STATE;
     }
     if (worker->transport_initialized) {
-        wallpaper_ble_transport_deinit(&worker->transport);
+        const esp_err_t transport_error =
+            wallpaper_ble_transport_deinit(&worker->transport);
+        if (transport_error != ESP_OK) {
+            return transport_error;
+        }
         worker->transport_initialized = false;
+    }
+    if (worker->worker_exited != NULL) {
+        vSemaphoreDelete(worker->worker_exited);
     }
     if (worker->reset_done != NULL) {
         vSemaphoreDelete(worker->reset_done);
@@ -899,6 +949,7 @@ static void wallpaper_io_worker_stop_locked(void)
         worker->spiffs_mounted = false;
     }
     memset(worker, 0, sizeof(*worker));
+    return ESP_OK;
 }
 
 esp_err_t wallpaper_io_worker_start(task_wallpaper_t *business)
@@ -917,15 +968,33 @@ esp_err_t wallpaper_io_worker_start(task_wallpaper_t *business)
     return result;
 }
 
-void wallpaper_io_worker_stop(void)
+esp_err_t wallpaper_io_worker_stop(void)
 {
-    if (ensure_lifecycle_lock() != ESP_OK ||
-        xSemaphoreTake(
-            s_lifecycle_lock, portMAX_DELAY) != pdTRUE) {
-        return;
+    const TaskHandle_t current_task = xTaskGetCurrentTaskHandle();
+    if ((uintptr_t)current_task ==
+        atomic_load_explicit(
+            &s_worker_task_identity, memory_order_acquire)) {
+        return ESP_ERR_INVALID_STATE;
     }
-    wallpaper_io_worker_stop_locked();
+    const esp_err_t lock_error = ensure_lifecycle_lock();
+    if (lock_error != ESP_OK) {
+        return lock_error;
+    }
+    const TickType_t timeout =
+        pdMS_TO_TICKS(WALLPAPER_IO_STOP_TIMEOUT_MS);
+    if (xSemaphoreTake(
+            s_lifecycle_lock, timeout) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if ((uintptr_t)current_task ==
+        atomic_load_explicit(
+            &s_worker_task_identity, memory_order_acquire)) {
+        (void)xSemaphoreGive(s_lifecycle_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    const esp_err_t result = wallpaper_io_worker_stop_locked();
     (void)xSemaphoreGive(s_lifecycle_lock);
+    return result;
 }
 
 bool wallpaper_io_worker_factory_reset(void)
@@ -946,6 +1015,8 @@ bool wallpaper_io_worker_factory_reset(void)
         return false;
     }
     if (!worker->started ||
+        wallpaper_io_shutdown_guard_stop_requested(
+            &worker->shutdown_guard) ||
         current_task == worker->task_handle ||
         xSemaphoreTake(worker->reset_lock, timeout) != pdTRUE) {
         (void)xSemaphoreGive(s_lifecycle_lock);
@@ -988,16 +1059,19 @@ bool wallpaper_io_worker_factory_reset(void)
                    worker->reset_queue, &request, timeout) != pdTRUE) {
         (void)wallpaper_io_reset_guard_cancel_queued(
             &worker->reset_guard);
-    } else if (xSemaphoreTake(
-                   worker->reset_done, timeout) == pdTRUE) {
-        (void)wallpaper_io_reset_guard_take_completed(
-            &worker->reset_guard, &result);
     } else {
-        uint8_t pending_request;
-        if (xQueueReceive(
-                worker->reset_queue, &pending_request, 0) == pdTRUE) {
-            (void)wallpaper_io_reset_guard_cancel_queued(
-                &worker->reset_guard);
+        xTaskNotifyGive(worker->task_handle);
+        if (xSemaphoreTake(
+                   worker->reset_done, timeout) == pdTRUE) {
+            (void)wallpaper_io_reset_guard_take_completed(
+                &worker->reset_guard, &result);
+        } else {
+            uint8_t pending_request;
+            if (xQueueReceive(
+                    worker->reset_queue, &pending_request, 0) == pdTRUE) {
+                (void)wallpaper_io_reset_guard_cancel_queued(
+                    &worker->reset_guard);
+            }
         }
     }
     (void)xSemaphoreGive(worker->reset_lock);

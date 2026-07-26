@@ -23,6 +23,7 @@
 static QueueHandle_t s_command_queue;
 static bool s_started;
 static bool s_command_handler_registered;
+static bool s_wallpaper_worker_started;
 static task_weather_t s_weather;
 static task_pomodoro_t s_pomodoro;
 static task_codex_usage_t s_codex_usage;
@@ -123,8 +124,14 @@ static esp_err_t rollback_runtime_start(void)
         vQueueDelete(s_command_queue);
         s_command_queue = NULL;
     }
-    wallpaper_io_worker_stop();
-    return ESP_OK;
+    esp_err_t stop_error = ESP_OK;
+    if (s_wallpaper_worker_started) {
+        stop_error = wallpaper_io_worker_stop();
+        if (stop_error == ESP_OK) {
+            s_wallpaper_worker_started = false;
+        }
+    }
+    return stop_error;
 }
 
 esp_err_t task_runtime_start(void)
@@ -133,7 +140,8 @@ esp_err_t task_runtime_start(void)
         return ESP_OK;
     }
     if (s_command_handler_registered ||
-        s_command_queue != NULL) {
+        s_command_queue != NULL ||
+        s_wallpaper_worker_started) {
         const esp_err_t rollback_error =
             rollback_runtime_start();
         if (rollback_error != ESP_OK) {
@@ -147,6 +155,7 @@ esp_err_t task_runtime_start(void)
     if (error != ESP_OK) {
         return error;
     }
+    s_wallpaper_worker_started = true;
     s_command_queue = xQueueCreate(
         TASK_RUNTIME_COMMAND_CAPACITY, sizeof(app_ui_command_t));
     if (s_command_queue == NULL) {
