@@ -661,6 +661,42 @@ static void test_recovery_cleanup_errors_fail_open_and_preserve_manifest(void)
     assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
 }
 
+static void test_malformed_namespace_leaf_fails_closed(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 2U);
+    static const uint8_t byte = 1U;
+    assert(fake_wallpaper_storage_put_blob(
+        &fixture.storage, "bad..leaf", &byte, 1U));
+    fake_wallpaper_storage_reboot(&fixture.storage);
+    assert(!try_open_fixture(&fixture, 2U));
+    assert(fake_wallpaper_storage_remove_blob(
+        &fixture.storage, "bad..leaf"));
+    assert(try_open_fixture(&fixture, 2U));
+
+    assert(fake_wallpaper_storage_put_blob(
+        &fixture.storage, "bad..leaf", &byte, 1U));
+    assert(!wallpaper_repository_factory_reset(
+        &fixture.repository));
+    assert(fake_wallpaper_storage_remove_blob(
+        &fixture.storage, "bad..leaf"));
+    assert(wallpaper_repository_factory_reset(
+        &fixture.repository));
+}
+
+static void test_stale_cross_context_claim_is_recovered(void)
+{
+    fixture_t fixture;
+    fake_wallpaper_storage_init(&fixture.storage);
+    static const uint8_t claim = 1U;
+    assert(fake_wallpaper_storage_put_blob(
+        &fixture.storage, EEBADGE_STORAGE_CLAIM_KEY,
+        &claim, 1U));
+    assert(try_open_fixture(&fixture, 2U));
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.storage, EEBADGE_STORAGE_CLAIM_KEY));
+}
+
 static void test_reset_requires_complete_cleanup_and_confirming_relist(void)
 {
     fixture_t fixture;
@@ -834,10 +870,12 @@ int main(void)
     test_listing_is_bounded();
     test_unsynced_staging_is_not_durable();
     test_recovery_cleanup_errors_fail_open_and_preserve_manifest();
+    test_malformed_namespace_leaf_fails_closed();
+    test_stale_cross_context_claim_is_recovered();
     test_reset_requires_complete_cleanup_and_confirming_relist();
     test_committed_snapshot_survives_cleanup_errors();
     test_title_is_bounded_before_blob_io();
     test_zero_digest_is_canonical_metadata();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=22 interruptions=7");
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=24 interruptions=7");
     return 0;
 }

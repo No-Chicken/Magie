@@ -3,9 +3,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdatomic.h>
 
 #define EEBADGE_STORAGE_KEY_MAX_BYTES 63U
+#define EEBADGE_STORAGE_CLAIM_KEY "eebadge_claim.lock"
 
 typedef bool (*eebadge_blob_visitor_t)(
     void *ctx, const char *key, uint32_t size);
@@ -54,19 +54,34 @@ bool eebadge_blob_list(
 bool eebadge_blob_store_directory_matches(
     const eebadge_blob_store_t *store, const char *directory);
 
+typedef int (*eebadge_directory_close_fn_t)(void *file);
+
 typedef struct {
     char base_path[128];
     size_t filesystem_calls;
-    atomic_flag operation_lock;
+    eebadge_directory_close_fn_t sync_close;
 } eebadge_directory_context_t;
 
 /*
- * One context is the exclusive I/O owner for one directory. All store handles
- * for that directory must be created from this same context so mutations,
- * reads, and enumeration share its operation lock.
+ * The directory is exclusively owned by the Wallpaper I/O worker. Immutable
+ * publication additionally uses a filesystem-visible exclusive-create claim,
+ * so separate contexts for the same directory cannot race no-replace rename.
  */
 bool eebadge_directory_context_init(
     eebadge_directory_context_t *context, const char *base_path);
+typedef struct {
+    int descriptor;
+    bool held;
+} eebadge_directory_claim_t;
+bool eebadge_directory_claim_acquire(
+    eebadge_directory_context_t *context,
+    eebadge_directory_claim_t *claim);
+bool eebadge_directory_claim_release(
+    eebadge_directory_context_t *context,
+    eebadge_directory_claim_t *claim);
+void eebadge_directory_context_set_sync_close(
+    eebadge_directory_context_t *context,
+    eebadge_directory_close_fn_t close_fn);
 eebadge_blob_store_t eebadge_directory_blob_store(
     eebadge_directory_context_t *context);
 
