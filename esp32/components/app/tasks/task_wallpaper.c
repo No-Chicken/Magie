@@ -4,7 +4,6 @@
 #include <string.h>
 
 #define TASK_WALLPAPER_CRITICAL_COMMAND_RESERVE 2U
-#define TASK_WALLPAPER_INITIAL_SESSION_EPOCH 1U
 
 static uint32_t command_queue_used(const task_wallpaper_t *task)
 {
@@ -31,7 +30,7 @@ static void enqueue_worker_command_unchecked(
     task_wallpaper_t *task,
     task_wallpaper_worker_command_type_t type,
     uint16_t page_offset,
-    uint32_t session_epoch)
+    uint64_t session_epoch)
 {
     const uint32_t head = atomic_load_explicit(
         &task->worker_command_queue.head, memory_order_relaxed);
@@ -73,14 +72,13 @@ void task_wallpaper_init(task_wallpaper_t *task)
     atomic_init(&task->worker_result_queue.tail, 0U);
     atomic_init(&task->worker_command_queue.head, 0U);
     atomic_init(&task->worker_command_queue.tail, 0U);
-    atomic_init(
-        &task->session_epoch,
-        TASK_WALLPAPER_INITIAL_SESSION_EPOCH);
+    atomic_init(&task->session_epoch, 0U);
+    atomic_init(&task->session_open, false);
     task->worker_results_per_tick =
         TASK_WALLPAPER_DEFAULT_RESULTS_PER_TICK;
 }
 
-uint32_t task_wallpaper_session_epoch(
+uint64_t task_wallpaper_session_epoch(
     const task_wallpaper_t *task)
 {
     return task == NULL
@@ -109,9 +107,13 @@ bool task_wallpaper_enqueue_worker_result(
         return false;
     }
 
-    const uint32_t epoch = atomic_load_explicit(
+    if (!atomic_load_explicit(
+            &task->session_open, memory_order_acquire)) {
+        return false;
+    }
+    const uint64_t epoch = atomic_load_explicit(
         &task->session_epoch, memory_order_acquire);
-    if (result->session_epoch != epoch) {
+    if (epoch == 0U || result->session_epoch != epoch) {
         return false;
     }
 
@@ -126,7 +128,9 @@ bool task_wallpaper_enqueue_worker_result(
     task->worker_result_queue
         .entries[head % TASK_WALLPAPER_WORKER_RESULT_CAPACITY] =
         *result;
-    if (atomic_load_explicit(
+    if (!atomic_load_explicit(
+            &task->session_open, memory_order_acquire) ||
+        atomic_load_explicit(
             &task->session_epoch, memory_order_acquire) != epoch) {
         return false;
     }
@@ -134,6 +138,35 @@ bool task_wallpaper_enqueue_worker_result(
         &task->worker_result_queue.head, head + 1U,
         memory_order_release);
     return true;
+}
+
+static bool worker_command_is_teardown(
+    task_wallpaper_worker_command_type_t type)
+{
+    return type == TASK_WALLPAPER_WORKER_CANCEL_TRANSFER ||
+           type == TASK_WALLPAPER_WORKER_RADIO_STOP;
+}
+
+bool task_wallpaper_worker_command_is_current(
+    const task_wallpaper_t *task,
+    const task_wallpaper_worker_command_t *command)
+{
+    if (task == NULL || command == NULL ||
+        command->type > TASK_WALLPAPER_WORKER_LOAD_PAGE) {
+        return false;
+    }
+    if (worker_command_is_teardown(command->type)) {
+        return true;
+    }
+    if (command->session_epoch == 0U ||
+        !atomic_load_explicit(
+            &task->session_open, memory_order_acquire) ||
+        command->session_epoch != atomic_load_explicit(
+            &task->session_epoch, memory_order_acquire)) {
+        return false;
+    }
+    return atomic_load_explicit(
+        &task->session_open, memory_order_acquire);
 }
 
 bool task_wallpaper_take_worker_command(
@@ -161,9 +194,9 @@ bool task_wallpaper_take_worker_command(
         atomic_store_explicit(
             &task->worker_command_queue.tail, tail + 1U,
             memory_order_release);
-        if (candidate.session_epoch ==
-            atomic_load_explicit(
-                &task->session_epoch, memory_order_acquire)) {
+        if (worker_command_is_teardown(candidate.type) ||
+            task_wallpaper_worker_command_is_current(
+                task, &candidate)) {
             *command = candidate;
             return true;
         }
@@ -232,7 +265,8 @@ static bool drain_worker_results(task_wallpaper_t *task)
             &task->worker_result_queue.tail, tail + 1U,
             memory_order_release);
         ++drained;
-        if (task->session_open &&
+        if (atomic_load_explicit(
+                &task->session_open, memory_order_acquire) &&
             result.session_epoch ==
                 atomic_load_explicit(
                     &task->session_epoch, memory_order_acquire)) {
@@ -244,7 +278,8 @@ static bool drain_worker_results(task_wallpaper_t *task)
 
 static bool retry_repository_refresh(task_wallpaper_t *task)
 {
-    if (!task->session_open ||
+    if (!atomic_load_explicit(
+            &task->session_open, memory_order_acquire) ||
         !task->repository_refresh_pending ||
         !enqueue_worker_command(
             task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
@@ -278,13 +313,21 @@ bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms)
     return changed;
 }
 
+static uint64_t advance_session_epoch(task_wallpaper_t *task)
+{
+    const uint64_t current = atomic_load_explicit(
+        &task->session_epoch, memory_order_relaxed);
+    const uint64_t next =
+        current == UINT64_MAX ? 1U : current + 1U;
+    atomic_store_explicit(
+        &task->session_epoch, next, memory_order_release);
+    return next;
+}
+
 static bool open_session(task_wallpaper_t *task)
 {
-    /*
-     * OPEN begins work in the current epoch. Only CLOSE advances the epoch,
-     * so all teardown commands and every later OPEN agree on one generation.
-     */
-    if (task->session_open ||
+    if (atomic_load_explicit(
+            &task->session_open, memory_order_acquire) ||
         task->state.page != WALLPAPER_PAGE_APP_HOME ||
         !command_queue_has_capacity(task, 2U, false)) {
         return false;
@@ -296,36 +339,34 @@ static bool open_session(task_wallpaper_t *task)
     (void)wallpaper_state_set_ble_status(
         &task->state, APP_UI_WALLPAPER_BLE_STARTING,
         APP_UI_WALLPAPER_BLE_STATUS_IDLE, "", 0U);
-    const uint32_t epoch = atomic_load_explicit(
-        &task->session_epoch, memory_order_acquire);
+    const uint64_t epoch = advance_session_epoch(task);
+    atomic_store_explicit(
+        &task->session_open, true, memory_order_release);
     enqueue_worker_command_unchecked(
         task, TASK_WALLPAPER_WORKER_RADIO_START, 0U, epoch);
     enqueue_worker_command_unchecked(
         task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
         task->state.page_offset, epoch);
     task->repository_refresh_pending = false;
-    task->session_open = true;
     return true;
 }
 
 static bool close_session(
     task_wallpaper_t *task, bool request_exit)
 {
-    if (!task->session_open ||
+    if (!atomic_load_explicit(
+            &task->session_open, memory_order_acquire) ||
         !command_queue_has_capacity(task, 2U, true)) {
         return false;
     }
 
-    const uint32_t closed_epoch =
-        atomic_fetch_add_explicit(
-            &task->session_epoch, 1U,
-            memory_order_acq_rel) +
-        1U;
+    atomic_store_explicit(
+        &task->session_open, false, memory_order_release);
+    const uint64_t closed_epoch = advance_session_epoch(task);
     task->state.page = WALLPAPER_PAGE_APP_HOME;
     wallpaper_state_clear_transient(&task->state);
     task->hold_started_ms = 0U;
     task->repository_refresh_pending = false;
-    task->session_open = false;
     task->exit_requested = request_exit;
     enqueue_worker_command_unchecked(
         task, TASK_WALLPAPER_WORKER_CANCEL_TRANSFER, 0U,

@@ -131,13 +131,22 @@ foreach ($required in @(
     'atomic_store_explicit',
     'memory_order_acquire',
     'memory_order_release',
-    'session_epoch'
+    'session_epoch',
+    'task_wallpaper_worker_command_is_current',
+    'at most one in-flight',
+    'eventual teardown'
 )) {
     if (-not $task.Contains($required)) {
         throw "Wallpaper SPSC contract missing: $required"
     }
 }
+if ($task -notmatch '_Atomic\s+uint64_t\s+session_epoch\s*;') {
+    throw 'Wallpaper session epoch must be atomic uint64_t'
+}
+if ($task -notmatch '_Atomic\s+bool\s+session_open\s*;') {
+    throw 'Wallpaper session-open flag must be atomic'
+}
 
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +
-    'adversarial=3 spsc=atomic')
+    'adversarial=3 spsc=atomic epoch=uint64')

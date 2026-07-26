@@ -19,7 +19,7 @@ typedef enum {
 } task_wallpaper_worker_command_type_t;
 
 typedef struct {
-    uint32_t session_epoch;
+    uint64_t session_epoch;
     task_wallpaper_worker_command_type_t type;
     uint16_t page_offset;
 } task_wallpaper_worker_command_t;
@@ -57,7 +57,7 @@ typedef struct {
 } task_wallpaper_commit_result_t;
 
 typedef struct {
-    uint32_t session_epoch;
+    uint64_t session_epoch;
     task_wallpaper_worker_result_type_t type;
     union {
         task_wallpaper_repository_page_t repository;
@@ -78,6 +78,12 @@ typedef struct {
  * other task's live counter. The producer publishes an entry with a release
  * store to head; the consumer observes head with an acquire load, then frees
  * the entry with a release store to tail.
+ *
+ * Worker integration permits at most one in-flight command action. The worker
+ * revalidates RADIO_START and LOAD_PAGE immediately before their side effect.
+ * CANCEL_TRANSFER and RADIO_STOP are never epoch-discarded, which preserves
+ * FIFO and eventual teardown before commands from a later OPEN. Worker
+ * results remain fenced by both session_open and session_epoch.
  */
 typedef struct {
     task_wallpaper_worker_result_t
@@ -99,17 +105,17 @@ typedef struct {
     task_wallpaper_worker_command_queue_t worker_command_queue;
     uint64_t hold_started_ms;
     uint32_t sequence;
-    _Atomic uint32_t session_epoch;
+    _Atomic uint64_t session_epoch;
+    _Atomic bool session_open;
     uint16_t repository_refresh_offset;
     uint8_t worker_results_per_tick;
     bool dirty;
     bool exit_requested;
     bool repository_refresh_pending;
-    bool session_open;
 } task_wallpaper_t;
 
 void task_wallpaper_init(task_wallpaper_t *task);
-uint32_t task_wallpaper_session_epoch(
+uint64_t task_wallpaper_session_epoch(
     const task_wallpaper_t *task);
 bool task_wallpaper_configure_result_drain_limit(
     task_wallpaper_t *task, uint8_t results_per_tick);
@@ -119,6 +125,9 @@ bool task_wallpaper_enqueue_worker_result(
 bool task_wallpaper_take_worker_command(
     task_wallpaper_t *task,
     task_wallpaper_worker_command_t *command);
+bool task_wallpaper_worker_command_is_current(
+    const task_wallpaper_t *task,
+    const task_wallpaper_worker_command_t *command);
 bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms);
 bool task_wallpaper_handle_command(task_wallpaper_t *task,
                                    const app_ui_command_t *command,
