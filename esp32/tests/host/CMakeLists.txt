@@ -103,3 +103,21 @@ target_include_directories(app_interaction_bindings_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather)
+
+add_executable(pomodoro_view_test
+    pomodoro_view_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c)
+
+target_compile_features(pomodoro_view_test PRIVATE c_std_11)
+target_compile_options(pomodoro_view_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(pomodoro_view_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro)
+
+add_custom_target(pomodoro_view_test_run ALL
+    COMMAND $<TARGET_FILE:pomodoro_view_test>
+    DEPENDS pomodoro_view_test)

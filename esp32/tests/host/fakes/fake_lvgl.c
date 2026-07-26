@@ -18,6 +18,7 @@ static uint32_t s_next_object_id;
 static lv_obj_t *s_active_screen;
 static lv_obj_t *s_auto_delete_screen;
 static uint32_t s_timer_handler_calls;
+static uint32_t s_clean_call_count;
 static lv_indev_t s_indev;
 static uint32_t s_successful_creates_before_failure;
 static bool s_create_failure_armed;
@@ -43,6 +44,7 @@ void fake_lvgl_reset(void)
     s_active_screen = NULL;
     s_auto_delete_screen = NULL;
     s_timer_handler_calls = 0U;
+    s_clean_call_count = 0U;
     s_successful_creates_before_failure = 0U;
     s_create_failure_armed = false;
     memset(&s_indev, 0, sizeof(s_indev));
@@ -128,6 +130,7 @@ void lv_obj_clean(lv_obj_t *object)
     if (object == NULL || object->deleted) {
         return;
     }
+    ++s_clean_call_count;
     for (size_t index = 0U; index < FAKE_LVGL_MAX_OBJECTS; ++index) {
         if (s_objects[index] != NULL &&
             s_objects[index]->parent == object &&
@@ -142,6 +145,40 @@ bool lv_obj_is_valid(const lv_obj_t *object)
     return object != NULL && !object->deleted;
 }
 
+void lv_obj_set_size(lv_obj_t *object, int32_t width, int32_t height)
+{
+    if (lv_obj_is_valid(object)) {
+        object->width = width;
+        object->height = height;
+    }
+}
+
+void lv_obj_set_pos(lv_obj_t *object, int32_t x, int32_t y)
+{
+    if (lv_obj_is_valid(object)) {
+        object->align_x = x;
+        object->align_y = y;
+    }
+}
+
+void lv_obj_set_style_radius(lv_obj_t *object, int32_t radius,
+                             uint32_t selector)
+{
+    if (lv_obj_is_valid(object) &&
+        (selector & (LV_STATE_ANY | LV_STATE_PRESSED)) == 0U) {
+        object->radius = radius;
+    }
+}
+
+void lv_obj_set_style_bg_color(lv_obj_t *object, lv_color_t color,
+                               uint32_t selector)
+{
+    if (lv_obj_is_valid(object) &&
+        (selector & (LV_STATE_ANY | LV_STATE_PRESSED)) == 0U) {
+        object->bg_color = color;
+    }
+}
+
 #define FAKE_NOOP_OBJECT_3(function_name, type2, type3) \
     void function_name(lv_obj_t *object, type2 value2, type3 value3) \
     { \
@@ -150,53 +187,55 @@ bool lv_obj_is_valid(const lv_obj_t *object)
         (void)value3; \
     }
 
-FAKE_NOOP_OBJECT_3(lv_obj_set_size, int32_t, int32_t)
-FAKE_NOOP_OBJECT_3(lv_obj_set_pos, int32_t, int32_t)
-FAKE_NOOP_OBJECT_3(lv_obj_set_style_radius, int32_t, uint32_t)
-FAKE_NOOP_OBJECT_3(lv_obj_set_style_bg_color, lv_color_t, uint32_t)
-FAKE_NOOP_OBJECT_3(lv_obj_set_style_bg_opa, lv_opa_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_border_color, lv_color_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_border_width, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_border_opa, lv_opa_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_pad_all, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_clip_corner, bool, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_font, const lv_font_t *, uint32_t)
-FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_color, lv_color_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_align, int32_t, uint32_t)
-FAKE_NOOP_OBJECT_3(lv_obj_set_style_arc_width, int32_t, uint32_t)
-FAKE_NOOP_OBJECT_3(lv_obj_set_style_arc_color, lv_color_t, uint32_t)
-FAKE_NOOP_OBJECT_3(lv_obj_set_style_arc_opa, lv_opa_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_arc_rounded, bool, uint32_t)
 
 void lv_obj_set_width(lv_obj_t *object, int32_t width)
 {
-    (void)object;
-    (void)width;
+    if (lv_obj_is_valid(object)) {
+        object->width = width;
+    }
+}
+
+void lv_obj_set_height(lv_obj_t *object, int32_t height)
+{
+    if (lv_obj_is_valid(object)) {
+        object->height = height;
+    }
 }
 
 void lv_obj_align(lv_obj_t *object, int32_t align, int32_t x, int32_t y)
 {
-    (void)object;
-    (void)align;
-    (void)x;
-    (void)y;
+    if (lv_obj_is_valid(object)) {
+        object->align = align;
+        object->align_x = x;
+        object->align_y = y;
+    }
 }
 
 void lv_obj_center(lv_obj_t *object)
 {
-    (void)object;
+    lv_obj_align(object, LV_ALIGN_CENTER, 0, 0);
 }
 
 void lv_obj_add_flag(lv_obj_t *object, uint32_t flags)
 {
-    (void)object;
-    (void)flags;
+    if (lv_obj_is_valid(object)) {
+        object->flags |= flags;
+    }
 }
 
 void lv_obj_remove_flag(lv_obj_t *object, uint32_t flags)
 {
-    (void)object;
-    (void)flags;
+    if (lv_obj_is_valid(object)) {
+        object->flags &= ~flags;
+    }
 }
 
 void lv_obj_remove_style(lv_obj_t *object, const void *style,
@@ -210,6 +249,66 @@ void lv_obj_remove_style(lv_obj_t *object, const void *style,
 void lv_obj_move_foreground(lv_obj_t *object)
 {
     (void)object;
+}
+
+void lv_obj_set_style_bg_opa(lv_obj_t *object, lv_opa_t opacity,
+                             uint32_t selector)
+{
+    if (lv_obj_is_valid(object) &&
+        (selector & (LV_STATE_ANY | LV_STATE_PRESSED)) == 0U) {
+        object->bg_opa = opacity;
+    }
+}
+
+void lv_obj_set_style_text_color(lv_obj_t *object, lv_color_t color,
+                                 uint32_t selector)
+{
+    if (lv_obj_is_valid(object) &&
+        (selector & (LV_STATE_ANY | LV_STATE_PRESSED)) == 0U) {
+        object->text_color = color;
+    }
+}
+
+void lv_obj_set_style_arc_width(lv_obj_t *object, int32_t width,
+                                uint32_t selector)
+{
+    if (!lv_obj_is_valid(object)) {
+        return;
+    }
+    if ((selector & LV_PART_MAIN) != 0U) {
+        object->arc_width_main = width;
+    }
+    if ((selector & LV_PART_INDICATOR) != 0U) {
+        object->arc_width_indicator = width;
+    }
+}
+
+void lv_obj_set_style_arc_color(lv_obj_t *object, lv_color_t color,
+                                uint32_t selector)
+{
+    if (!lv_obj_is_valid(object)) {
+        return;
+    }
+    if ((selector & LV_PART_MAIN) != 0U) {
+        object->arc_color_main = color;
+    }
+    if ((selector & LV_PART_INDICATOR) != 0U) {
+        object->arc_color_indicator = color;
+    }
+}
+
+void lv_obj_set_style_arc_opa(lv_obj_t *object, lv_opa_t opacity,
+                              uint32_t selector)
+{
+    if (!lv_obj_is_valid(object)) {
+        return;
+    }
+    if ((selector & LV_PART_MAIN) != 0U) {
+        object->arc_opa_main = opacity;
+    }
+    if ((selector & LV_PART_INDICATOR) != 0U) {
+        object->arc_opa_indicator = opacity;
+    }
 }
 
 void lv_obj_set_user_data(lv_obj_t *object, void *user_data)
@@ -290,6 +389,11 @@ lv_event_code_t lv_event_get_code(const lv_event_t *event)
     return event != NULL ? event->code : LV_EVENT_ALL;
 }
 
+lv_obj_t *lv_event_get_target(const lv_event_t *event)
+{
+    return event != NULL ? event->target : NULL;
+}
+
 lv_obj_t *lv_event_get_current_target(const lv_event_t *event)
 {
     return event != NULL ? event->current_target : NULL;
@@ -302,27 +406,34 @@ void *lv_event_get_user_data(const lv_event_t *event)
 
 void lv_label_set_text(lv_obj_t *object, const char *text)
 {
-    (void)object;
-    (void)text;
+    if (!lv_obj_is_valid(object)) {
+        return;
+    }
+    const char *source = text != NULL ? text : "";
+    (void)strncpy(object->text, source, sizeof(object->text) - 1U);
+    object->text[sizeof(object->text) - 1U] = '\0';
 }
 
 void lv_label_set_long_mode(lv_obj_t *object, int32_t mode)
 {
-    (void)object;
-    (void)mode;
+    if (lv_obj_is_valid(object)) {
+        object->label_long_mode = mode;
+    }
 }
 
 void lv_arc_set_range(lv_obj_t *object, int32_t minimum, int32_t maximum)
 {
-    (void)object;
-    (void)minimum;
-    (void)maximum;
+    if (lv_obj_is_valid(object)) {
+        object->arc_min = minimum;
+        object->arc_max = maximum;
+    }
 }
 
 void lv_arc_set_rotation(lv_obj_t *object, int32_t rotation)
 {
-    (void)object;
-    (void)rotation;
+    if (lv_obj_is_valid(object)) {
+        object->arc_rotation = rotation;
+    }
 }
 
 void lv_arc_set_value(lv_obj_t *object, int32_t value)
@@ -519,6 +630,22 @@ uint32_t fake_lvgl_timer_handler_calls(void)
     return s_timer_handler_calls;
 }
 
+uint32_t fake_lvgl_registered_callback_count(void)
+{
+    uint32_t count = 0U;
+    for (size_t index = 0U; index < FAKE_LVGL_MAX_OBJECTS; ++index) {
+        if (s_objects[index] != NULL && !s_objects[index]->deleted) {
+            count += (uint32_t)s_objects[index]->event_count;
+        }
+    }
+    return count;
+}
+
+uint32_t fake_lvgl_clean_call_count(void)
+{
+    return s_clean_call_count;
+}
+
 lv_obj_t *fake_lvgl_child_at(lv_obj_t *parent, size_t index)
 {
     size_t found = 0U;
@@ -547,6 +674,104 @@ size_t fake_lvgl_event_count(const lv_obj_t *object,
         }
     }
     return count;
+}
+
+int32_t fake_lvgl_width(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->width : 0;
+}
+
+int32_t fake_lvgl_height(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->height : 0;
+}
+
+int32_t fake_lvgl_align(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->align : 0;
+}
+
+int32_t fake_lvgl_align_x(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->align_x : 0;
+}
+
+int32_t fake_lvgl_align_y(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->align_y : 0;
+}
+
+int32_t fake_lvgl_radius(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->radius : 0;
+}
+
+uint32_t fake_lvgl_flags(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->flags : 0U;
+}
+
+lv_color_t fake_lvgl_bg_color(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->bg_color : 0U;
+}
+
+lv_color_t fake_lvgl_text_color(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->text_color : 0U;
+}
+
+lv_opa_t fake_lvgl_bg_opa(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->bg_opa : 0U;
+}
+
+const char *fake_lvgl_label_text(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->text : "";
+}
+
+int32_t fake_lvgl_label_long_mode(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->label_long_mode : 0;
+}
+
+int32_t fake_lvgl_arc_min(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->arc_min : 0;
+}
+
+int32_t fake_lvgl_arc_max(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->arc_max : 0;
+}
+
+int32_t fake_lvgl_arc_rotation(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->arc_rotation : 0;
+}
+
+int32_t fake_lvgl_arc_value(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? (int32_t)object->value : 0;
+}
+
+int32_t fake_lvgl_arc_width(const lv_obj_t *object, uint32_t part)
+{
+    if (!lv_obj_is_valid(object)) {
+        return 0;
+    }
+    return part == LV_PART_INDICATOR ? object->arc_width_indicator
+                                     : object->arc_width_main;
+}
+
+lv_color_t fake_lvgl_arc_color(const lv_obj_t *object, uint32_t part)
+{
+    if (!lv_obj_is_valid(object)) {
+        return 0U;
+    }
+    return part == LV_PART_INDICATOR ? object->arc_color_indicator
+                                     : object->arc_color_main;
 }
 
 void fake_lvgl_set_gesture_dir(lv_dir_t direction)

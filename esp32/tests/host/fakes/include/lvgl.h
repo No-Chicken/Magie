@@ -56,6 +56,7 @@ struct lv_event_dsc_t {
 };
 
 #define FAKE_LVGL_MAX_EVENTS_PER_OBJECT 32U
+#define FAKE_LVGL_TEXT_CAPACITY 128U
 
 struct lv_obj_t {
     uint32_t id;
@@ -63,6 +64,27 @@ struct lv_obj_t {
     lv_obj_t *parent;
     void *user_data;
     uint32_t value;
+    int32_t width;
+    int32_t height;
+    int32_t align;
+    int32_t align_x;
+    int32_t align_y;
+    int32_t radius;
+    uint32_t flags;
+    lv_color_t bg_color;
+    lv_color_t text_color;
+    lv_opa_t bg_opa;
+    char text[FAKE_LVGL_TEXT_CAPACITY];
+    int32_t label_long_mode;
+    int32_t arc_min;
+    int32_t arc_max;
+    int32_t arc_rotation;
+    int32_t arc_width_main;
+    int32_t arc_width_indicator;
+    lv_color_t arc_color_main;
+    lv_color_t arc_color_indicator;
+    lv_opa_t arc_opa_main;
+    lv_opa_t arc_opa_indicator;
     lv_event_dsc_t events[FAKE_LVGL_MAX_EVENTS_PER_OBJECT];
     size_t event_count;
 };
@@ -96,6 +118,7 @@ typedef enum {
 #define LV_PART_INDICATOR (1U << 1)
 #define LV_PART_KNOB (1U << 2)
 #define LV_STATE_ANY (1U << 8)
+#define LV_STATE_PRESSED (1U << 9)
 
 #define LV_ALIGN_CENTER 0
 #define LV_ALIGN_TOP_MID 1
@@ -109,6 +132,7 @@ typedef enum {
 #define LV_OPA_COVER 255U
 
 #define LV_LABEL_LONG_DOT 1
+#define LV_LABEL_LONG_MODE_DOTS LV_LABEL_LONG_DOT
 #define LV_TEXT_ALIGN_CENTER 0
 #define LV_ROLLER_MODE_NORMAL 0
 #define LV_ANIM_OFF 0
@@ -128,6 +152,7 @@ void lv_obj_clean(lv_obj_t *object);
 bool lv_obj_is_valid(const lv_obj_t *object);
 void lv_obj_set_size(lv_obj_t *object, int32_t width, int32_t height);
 void lv_obj_set_width(lv_obj_t *object, int32_t width);
+void lv_obj_set_height(lv_obj_t *object, int32_t height);
 void lv_obj_set_pos(lv_obj_t *object, int32_t x, int32_t y);
 void lv_obj_align(lv_obj_t *object, int32_t align, int32_t x, int32_t y);
 void lv_obj_center(lv_obj_t *object);
@@ -175,6 +200,7 @@ uint32_t lv_obj_remove_event_cb_with_user_data(
 lv_result_t lv_obj_send_event(lv_obj_t *object, lv_event_code_t code,
                               void *parameter);
 lv_event_code_t lv_event_get_code(const lv_event_t *event);
+lv_obj_t *lv_event_get_target(const lv_event_t *event);
 lv_obj_t *lv_event_get_current_target(const lv_event_t *event);
 void *lv_event_get_user_data(const lv_event_t *event);
 void lv_label_set_text(lv_obj_t *object, const char *text);
@@ -214,7 +240,27 @@ void fake_lvgl_fire_timers(void);
 uint32_t fake_lvgl_live_object_count(void);
 uint32_t fake_lvgl_live_timer_count(void);
 uint32_t fake_lvgl_timer_handler_calls(void);
+uint32_t fake_lvgl_registered_callback_count(void);
+uint32_t fake_lvgl_clean_call_count(void);
 lv_obj_t *fake_lvgl_child_at(lv_obj_t *parent, size_t index);
 size_t fake_lvgl_event_count(const lv_obj_t *object,
                              lv_event_code_t filter);
+int32_t fake_lvgl_width(const lv_obj_t *object);
+int32_t fake_lvgl_height(const lv_obj_t *object);
+int32_t fake_lvgl_align(const lv_obj_t *object);
+int32_t fake_lvgl_align_x(const lv_obj_t *object);
+int32_t fake_lvgl_align_y(const lv_obj_t *object);
+int32_t fake_lvgl_radius(const lv_obj_t *object);
+uint32_t fake_lvgl_flags(const lv_obj_t *object);
+lv_color_t fake_lvgl_bg_color(const lv_obj_t *object);
+lv_color_t fake_lvgl_text_color(const lv_obj_t *object);
+lv_opa_t fake_lvgl_bg_opa(const lv_obj_t *object);
+const char *fake_lvgl_label_text(const lv_obj_t *object);
+int32_t fake_lvgl_label_long_mode(const lv_obj_t *object);
+int32_t fake_lvgl_arc_min(const lv_obj_t *object);
+int32_t fake_lvgl_arc_max(const lv_obj_t *object);
+int32_t fake_lvgl_arc_rotation(const lv_obj_t *object);
+int32_t fake_lvgl_arc_value(const lv_obj_t *object);
+int32_t fake_lvgl_arc_width(const lv_obj_t *object, uint32_t part);
+lv_color_t fake_lvgl_arc_color(const lv_obj_t *object, uint32_t part);
 void fake_lvgl_set_gesture_dir(lv_dir_t direction);
