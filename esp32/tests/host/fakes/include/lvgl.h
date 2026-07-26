@@ -61,6 +61,7 @@ struct lv_event_dsc_t {
 struct lv_obj_t {
     uint32_t id;
     bool deleted;
+    bool deleting;
     lv_obj_t *parent;
     void *user_data;
     uint32_t value;
@@ -74,11 +75,15 @@ struct lv_obj_t {
     lv_color_t bg_color;
     lv_color_t text_color;
     lv_opa_t bg_opa;
+    int32_t shadow_width;
+    bool shadow_width_set;
     char text[FAKE_LVGL_TEXT_CAPACITY];
     int32_t label_long_mode;
     int32_t arc_min;
     int32_t arc_max;
     int32_t arc_rotation;
+    int32_t arc_bg_start;
+    int32_t arc_bg_end;
     int32_t arc_width_main;
     int32_t arc_width_indicator;
     lv_color_t arc_color_main;
@@ -182,6 +187,8 @@ void lv_obj_set_style_text_color(lv_obj_t *object, lv_color_t color,
                                  uint32_t selector);
 void lv_obj_set_style_text_align(lv_obj_t *object, int32_t align,
                                  uint32_t selector);
+void lv_obj_set_style_shadow_width(lv_obj_t *object, int32_t width,
+                                   uint32_t selector);
 void lv_obj_set_style_arc_width(lv_obj_t *object, int32_t width,
                                 uint32_t selector);
 void lv_obj_set_style_arc_color(lv_obj_t *object, lv_color_t color,
@@ -207,6 +214,7 @@ void lv_label_set_text(lv_obj_t *object, const char *text);
 void lv_label_set_long_mode(lv_obj_t *object, int32_t mode);
 void lv_arc_set_range(lv_obj_t *object, int32_t minimum, int32_t maximum);
 void lv_arc_set_rotation(lv_obj_t *object, int32_t rotation);
+void lv_arc_set_bg_angles(lv_obj_t *object, int32_t start, int32_t end);
 void lv_arc_set_value(lv_obj_t *object, int32_t value);
 void lv_image_set_src(lv_obj_t *object, const void *source);
 void lv_image_set_scale(lv_obj_t *object, uint32_t scale);
@@ -240,6 +248,10 @@ void fake_lvgl_fire_timers(void);
 uint32_t fake_lvgl_live_object_count(void);
 uint32_t fake_lvgl_live_timer_count(void);
 uint32_t fake_lvgl_timer_handler_calls(void);
+uint32_t fake_lvgl_pending_async_count(void);
+void fake_lvgl_drain_async(void);
+uint32_t fake_lvgl_cancel_async(
+    lv_async_cb_t callback, void *user_data);
 uint32_t fake_lvgl_registered_callback_count(void);
 uint32_t fake_lvgl_clean_call_count(void);
 lv_obj_t *fake_lvgl_child_at(lv_obj_t *parent, size_t index);
@@ -251,6 +263,8 @@ int32_t fake_lvgl_align(const lv_obj_t *object);
 int32_t fake_lvgl_align_x(const lv_obj_t *object);
 int32_t fake_lvgl_align_y(const lv_obj_t *object);
 int32_t fake_lvgl_radius(const lv_obj_t *object);
+int32_t fake_lvgl_shadow_width(const lv_obj_t *object);
+bool fake_lvgl_shadow_width_was_set(const lv_obj_t *object);
 uint32_t fake_lvgl_flags(const lv_obj_t *object);
 lv_color_t fake_lvgl_bg_color(const lv_obj_t *object);
 lv_color_t fake_lvgl_text_color(const lv_obj_t *object);
@@ -260,6 +274,8 @@ int32_t fake_lvgl_label_long_mode(const lv_obj_t *object);
 int32_t fake_lvgl_arc_min(const lv_obj_t *object);
 int32_t fake_lvgl_arc_max(const lv_obj_t *object);
 int32_t fake_lvgl_arc_rotation(const lv_obj_t *object);
+int32_t fake_lvgl_arc_bg_start(const lv_obj_t *object);
+int32_t fake_lvgl_arc_bg_end(const lv_obj_t *object);
 int32_t fake_lvgl_arc_value(const lv_obj_t *object);
 int32_t fake_lvgl_arc_width(const lv_obj_t *object, uint32_t part);
 lv_color_t fake_lvgl_arc_color(const lv_obj_t *object, uint32_t part);

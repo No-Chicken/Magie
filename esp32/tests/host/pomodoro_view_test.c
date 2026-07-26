@@ -25,6 +25,16 @@ typedef struct {
     uint32_t hold_cancel_count;
 } callback_counts_t;
 
+typedef struct {
+    bool alive;
+    uint32_t calls;
+    uint32_t stale_calls;
+} async_probe_t;
+
+static uint32_t s_delete_sequence;
+static uint32_t s_parent_delete_order;
+static uint32_t s_child_delete_order;
+
 void pomodoro_animation_progress(lv_obj_t *arc, int32_t value)
 {
     lv_arc_set_value(arc, value);
@@ -99,6 +109,27 @@ static app_ui_pomodoro_state_t focus_state(void)
     };
 }
 
+static void async_probe_cb(void *context)
+{
+    async_probe_t *probe = context;
+    ++probe->calls;
+    if (!probe->alive) {
+        ++probe->stale_calls;
+    }
+}
+
+static void parent_delete_cb(lv_event_t *event)
+{
+    (void)event;
+    s_parent_delete_order = ++s_delete_sequence;
+}
+
+static void child_delete_cb(lv_event_t *event)
+{
+    (void)event;
+    s_child_delete_order = ++s_delete_sequence;
+}
+
 static void assert_label_box(lv_obj_t *label, int32_t width,
                              int32_t line_height)
 {
@@ -124,6 +155,8 @@ static void assert_face_geometry_and_copy(const pomodoro_view_t *view)
     assert(fake_lvgl_arc_min(view->main_arc) == 0);
     assert(fake_lvgl_arc_max(view->main_arc) == 100);
     assert(fake_lvgl_arc_rotation(view->main_arc) == 270);
+    assert(fake_lvgl_arc_bg_start(view->main_arc) == 0);
+    assert(fake_lvgl_arc_bg_end(view->main_arc) == 360);
     assert(fake_lvgl_arc_width(view->main_arc, LV_PART_MAIN) == 16);
     assert(fake_lvgl_arc_width(view->main_arc, LV_PART_INDICATOR) == 16);
     assert(fake_lvgl_arc_color(view->main_arc, LV_PART_MAIN) == 0x24354FU);
@@ -154,11 +187,15 @@ static void assert_face_geometry_and_copy(const pomodoro_view_t *view)
     assert(fake_lvgl_height(view->primary) == 52);
     assert(fake_lvgl_align_x(view->primary) == -34);
     assert(fake_lvgl_align_y(view->primary) == 354);
+    assert(fake_lvgl_shadow_width(view->primary) == 0);
+    assert(fake_lvgl_shadow_width_was_set(view->primary));
     assert(fake_lvgl_bg_color(view->reset) == 0x17243AU);
     assert(fake_lvgl_width(view->reset) == 52);
     assert(fake_lvgl_height(view->reset) == 52);
     assert(fake_lvgl_align_x(view->reset) == 93);
     assert(fake_lvgl_align_y(view->reset) == 354);
+    assert(fake_lvgl_shadow_width(view->reset) == 0);
+    assert(fake_lvgl_shadow_width_was_set(view->reset));
     assert(fake_lvgl_width(view->timer_hit) == 260);
     assert(fake_lvgl_height(view->timer_hit) == 74);
     assert(fake_lvgl_align_y(view->timer_hit) == 158);
@@ -295,7 +332,7 @@ static void test_face_updates_in_place(void)
     fake_lvgl_reset();
 }
 
-static void test_partial_create_failure_is_retryable(void)
+static uint32_t owner_create_count(void)
 {
     fake_lvgl_reset();
     callback_counts_t counts = {0};
@@ -303,24 +340,160 @@ static void test_partial_create_failure_is_retryable(void)
     pomodoro_view_t view = {0};
     lv_obj_t *parent = lv_obj_create(NULL);
     assert(parent != NULL);
-
-    fake_lvgl_fail_create_after(7U);
-    assert(!pomodoro_view_create(&view, parent, &view_callbacks));
-    assert(view.surface == NULL);
-    assert(fake_lvgl_live_object_count() == 1U);
-    assert(fake_lvgl_registered_callback_count() == 0U);
-
     assert(pomodoro_view_create(&view, parent, &view_callbacks));
+    const uint32_t create_count = fake_lvgl_live_object_count() - 1U;
     pomodoro_view_destroy(&view);
-    assert(fake_lvgl_live_object_count() == 1U);
     lv_obj_delete(parent);
+    fake_lvgl_reset();
+    return create_count;
+}
+
+static void test_every_owner_create_failure_is_retryable(void)
+{
+    const uint32_t create_count = owner_create_count();
+    assert(create_count > 0U);
+    for (uint32_t boundary = 0U; boundary < create_count; ++boundary) {
+        fake_lvgl_reset();
+        callback_counts_t counts = {0};
+        pomodoro_view_callbacks_t view_callbacks = callbacks(&counts);
+        pomodoro_view_t view = {0};
+        lv_obj_t *parent = lv_obj_create(NULL);
+        assert(parent != NULL);
+
+        fake_lvgl_fail_create_after(boundary);
+        assert(!pomodoro_view_create(&view, parent, &view_callbacks));
+        assert(view.surface == NULL);
+        assert(fake_lvgl_live_object_count() == 1U);
+        assert(fake_lvgl_registered_callback_count() == 0U);
+
+        assert(pomodoro_view_create(&view, parent, &view_callbacks));
+        pomodoro_view_destroy(&view);
+        assert(fake_lvgl_live_object_count() == 1U);
+        assert(fake_lvgl_registered_callback_count() == 0U);
+        lv_obj_delete(parent);
+    }
+    fake_lvgl_reset();
+}
+
+static void assert_no_hold_events(lv_obj_t *object)
+{
+    assert(fake_lvgl_event_count(object, LV_EVENT_PRESSED) == 0U);
+    assert(fake_lvgl_event_count(object, LV_EVENT_RELEASED) == 0U);
+    assert(fake_lvgl_event_count(object, LV_EVENT_PRESS_LOST) == 0U);
+    assert(fake_lvgl_event_count(object, LV_EVENT_INDEV_RESET) == 0U);
+    assert(fake_lvgl_event_count(object, LV_EVENT_CANCEL) == 0U);
+}
+
+static void test_every_legacy_failure_clears_parent_and_retries(void)
+{
+    const uint32_t create_count = owner_create_count();
+    for (uint32_t boundary = 0U; boundary < create_count; ++boundary) {
+        fake_lvgl_reset();
+        callback_counts_t counts = {0};
+        pomodoro_view_callbacks_t view_callbacks = callbacks(&counts);
+        app_ui_pomodoro_state_t state = focus_state();
+        lv_obj_t *old_parent = lv_obj_create(NULL);
+        lv_obj_t *next_parent = lv_obj_create(NULL);
+        assert(old_parent != NULL);
+        assert(next_parent != NULL);
+        assert(pomodoro_view_render(
+            old_parent, &state, false, &view_callbacks));
+        assert(fake_lvgl_event_count(
+                   old_parent, LV_EVENT_PRESSED) == 1U);
+
+        fake_lvgl_fail_create_after(boundary);
+        assert(!pomodoro_view_render(
+            next_parent, &state, false, &view_callbacks));
+        assert_no_hold_events(old_parent);
+        assert_no_hold_events(next_parent);
+        assert(fake_lvgl_live_object_count() == 2U);
+        assert(fake_lvgl_registered_callback_count() == 0U);
+        assert(lv_obj_send_event(
+                   old_parent, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+        assert(lv_obj_send_event(
+                   next_parent, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+        assert(counts.hold_begin_count == 0U);
+        pomodoro_view_stop();
+        assert_no_hold_events(old_parent);
+        assert_no_hold_events(next_parent);
+        assert(fake_lvgl_live_object_count() == 2U);
+        assert(fake_lvgl_registered_callback_count() == 0U);
+
+        assert(pomodoro_view_render(
+            next_parent, &state, false, &view_callbacks));
+        assert(lv_obj_send_event(
+                   next_parent, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+        assert(counts.hold_begin_count == 1U);
+        pomodoro_view_stop();
+        assert_no_hold_events(next_parent);
+        assert(fake_lvgl_live_object_count() == 2U);
+        assert(fake_lvgl_registered_callback_count() == 0U);
+        lv_obj_delete(old_parent);
+        lv_obj_delete(next_parent);
+    }
+    fake_lvgl_reset();
+}
+
+static void test_fake_async_is_deferred_and_cancellable(void)
+{
+    fake_lvgl_reset();
+    async_probe_t probe = {.alive = true};
+
+    assert(lv_async_call(async_probe_cb, &probe) == LV_RESULT_OK);
+    assert(probe.calls == 0U);
+    assert(fake_lvgl_pending_async_count() == 1U);
+    fake_lvgl_drain_async();
+    assert(probe.calls == 1U);
+    assert(probe.stale_calls == 0U);
+    assert(fake_lvgl_pending_async_count() == 0U);
+
+    assert(lv_async_call(async_probe_cb, &probe) == LV_RESULT_OK);
+    probe.alive = false;
+    assert(fake_lvgl_cancel_async(async_probe_cb, &probe) == 1U);
+    fake_lvgl_drain_async();
+    assert(probe.calls == 1U);
+    assert(probe.stale_calls == 0U);
+
+    probe.alive = true;
+    assert(lv_async_call(async_probe_cb, &probe) == LV_RESULT_OK);
+    assert(fake_lvgl_pending_async_count() == 1U);
+    fake_lvgl_reset();
+    probe.alive = false;
+    fake_lvgl_drain_async();
+    assert(probe.calls == 1U);
+    assert(probe.stale_calls == 0U);
+    assert(fake_lvgl_pending_async_count() == 0U);
+}
+
+static void test_fake_delete_matches_parent_first_lvgl_order(void)
+{
+    fake_lvgl_reset();
+    s_delete_sequence = 0U;
+    s_parent_delete_order = 0U;
+    s_child_delete_order = 0U;
+    lv_obj_t *parent = lv_obj_create(NULL);
+    lv_obj_t *child = lv_obj_create(parent);
+    assert(parent != NULL);
+    assert(child != NULL);
+    lv_obj_add_event_cb(
+        parent, parent_delete_cb, LV_EVENT_DELETE, NULL);
+    lv_obj_add_event_cb(
+        child, child_delete_cb, LV_EVENT_DELETE, NULL);
+    lv_obj_delete(parent);
+    assert(s_parent_delete_order == 1U);
+    assert(s_child_delete_order == 2U);
+    assert(fake_lvgl_live_object_count() == 0U);
+    assert(fake_lvgl_registered_callback_count() == 0U);
     fake_lvgl_reset();
 }
 
 int main(void)
 {
     test_face_updates_in_place();
-    test_partial_create_failure_is_retryable();
+    test_every_owner_create_failure_is_retryable();
+    test_every_legacy_failure_clears_parent_and_retries();
+    test_fake_async_is_deferred_and_cancellable();
+    test_fake_delete_matches_parent_first_lvgl_order();
     puts("EEBADGE_POMODORO_VIEW_OK snapshots=120 persistent=1");
     return 0;
 }

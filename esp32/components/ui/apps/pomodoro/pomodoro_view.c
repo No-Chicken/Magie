@@ -137,6 +137,7 @@ static lv_obj_t *create_main_arc(lv_obj_t *parent)
     lv_obj_remove_style(arc, NULL, LV_PART_KNOB | LV_STATE_ANY);
     lv_arc_set_range(arc, 0, 100);
     lv_arc_set_rotation(arc, 270);
+    lv_arc_set_bg_angles(arc, 0, 360);
     lv_arc_set_value(arc, 100);
     lv_obj_set_style_arc_width(arc, 16, LV_PART_MAIN);
     lv_obj_set_style_arc_color(
@@ -187,6 +188,7 @@ static lv_obj_t *create_button(
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(
         button, lv_color_hex(COLOR_CARD), LV_STATE_PRESSED);
+    lv_obj_set_style_shadow_width(button, 0, 0);
     return button;
 }
 
@@ -504,6 +506,8 @@ bool pomodoro_view_render(
     if (parent == NULL || state == NULL || callbacks == NULL) {
         return false;
     }
+    remove_hold_events(s_legacy_hold_target, &s_legacy_view);
+    s_legacy_hold_target = NULL;
     pomodoro_view_destroy(&s_legacy_view);
     if (!pomodoro_view_create(&s_legacy_view, parent, callbacks)) {
         return false;

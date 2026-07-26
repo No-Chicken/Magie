@@ -11,9 +11,17 @@ struct lv_timer_t {
 
 #define FAKE_LVGL_MAX_OBJECTS 256U
 #define FAKE_LVGL_MAX_TIMERS 16U
+#define FAKE_LVGL_MAX_ASYNC_CALLS 32U
+
+typedef struct {
+    lv_async_cb_t callback;
+    void *user_data;
+} fake_async_call_t;
 
 static lv_obj_t *s_objects[FAKE_LVGL_MAX_OBJECTS];
 static lv_timer_t *s_timers[FAKE_LVGL_MAX_TIMERS];
+static fake_async_call_t s_async_calls[FAKE_LVGL_MAX_ASYNC_CALLS];
+static uint32_t s_async_call_count;
 static uint32_t s_next_object_id;
 static lv_obj_t *s_active_screen;
 static lv_obj_t *s_auto_delete_screen;
@@ -45,6 +53,8 @@ void fake_lvgl_reset(void)
     s_auto_delete_screen = NULL;
     s_timer_handler_calls = 0U;
     s_clean_call_count = 0U;
+    memset(s_async_calls, 0, sizeof(s_async_calls));
+    s_async_call_count = 0U;
     s_successful_creates_before_failure = 0U;
     s_create_failure_armed = false;
     memset(&s_indev, 0, sizeof(s_indev));
@@ -106,9 +116,11 @@ lv_obj_t *lv_roller_create(lv_obj_t *parent)
 
 static void delete_object(lv_obj_t *object)
 {
-    if (object == NULL || object->deleted) {
+    if (object == NULL || object->deleted || object->deleting) {
         return;
     }
+    object->deleting = true;
+    (void)lv_obj_send_event(object, LV_EVENT_DELETE, NULL);
     for (size_t index = 0U; index < FAKE_LVGL_MAX_OBJECTS; ++index) {
         if (s_objects[index] != NULL &&
             s_objects[index]->parent == object &&
@@ -116,8 +128,8 @@ static void delete_object(lv_obj_t *object)
             delete_object(s_objects[index]);
         }
     }
-    (void)lv_obj_send_event(object, LV_EVENT_DELETE, NULL);
     object->deleted = true;
+    object->deleting = false;
 }
 
 void lv_obj_delete(lv_obj_t *object)
@@ -195,6 +207,16 @@ FAKE_NOOP_OBJECT_3(lv_obj_set_style_clip_corner, bool, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_font, const lv_font_t *, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_align, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_arc_rounded, bool, uint32_t)
+
+void lv_obj_set_style_shadow_width(lv_obj_t *object, int32_t width,
+                                   uint32_t selector)
+{
+    if (lv_obj_is_valid(object) &&
+        (selector & (LV_STATE_ANY | LV_STATE_PRESSED)) == 0U) {
+        object->shadow_width = width;
+        object->shadow_width_set = true;
+    }
+}
 
 void lv_obj_set_width(lv_obj_t *object, int32_t width)
 {
@@ -436,6 +458,14 @@ void lv_arc_set_rotation(lv_obj_t *object, int32_t rotation)
     }
 }
 
+void lv_arc_set_bg_angles(lv_obj_t *object, int32_t start, int32_t end)
+{
+    if (lv_obj_is_valid(object)) {
+        object->arc_bg_start = start;
+        object->arc_bg_end = end;
+    }
+}
+
 void lv_arc_set_value(lv_obj_t *object, int32_t value)
 {
     if (object != NULL) {
@@ -506,11 +536,56 @@ lv_color_t lv_color_black(void)
 
 lv_result_t lv_async_call(lv_async_cb_t callback, void *user_data)
 {
-    if (callback == NULL) {
+    if (callback == NULL ||
+        s_async_call_count >= FAKE_LVGL_MAX_ASYNC_CALLS) {
         return LV_RESULT_INVALID;
     }
-    callback(user_data);
+    s_async_calls[s_async_call_count++] = (fake_async_call_t){
+        .callback = callback,
+        .user_data = user_data,
+    };
     return LV_RESULT_OK;
+}
+
+uint32_t fake_lvgl_pending_async_count(void)
+{
+    return s_async_call_count;
+}
+
+void fake_lvgl_drain_async(void)
+{
+    while (s_async_call_count > 0U) {
+        const fake_async_call_t call = s_async_calls[0];
+        for (uint32_t index = 1U; index < s_async_call_count; ++index) {
+            s_async_calls[index - 1U] = s_async_calls[index];
+        }
+        --s_async_call_count;
+        s_async_calls[s_async_call_count] = (fake_async_call_t){0};
+        call.callback(call.user_data);
+    }
+}
+
+uint32_t fake_lvgl_cancel_async(
+    lv_async_cb_t callback, void *user_data)
+{
+    if (callback == NULL) {
+        return 0U;
+    }
+    uint32_t removed = 0U;
+    uint32_t output = 0U;
+    for (uint32_t index = 0U; index < s_async_call_count; ++index) {
+        const fake_async_call_t call = s_async_calls[index];
+        if (call.callback == callback && call.user_data == user_data) {
+            ++removed;
+            continue;
+        }
+        s_async_calls[output++] = call;
+    }
+    for (uint32_t index = output; index < s_async_call_count; ++index) {
+        s_async_calls[index] = (fake_async_call_t){0};
+    }
+    s_async_call_count = output;
+    return removed;
 }
 
 lv_indev_t *lv_indev_active(void)
@@ -706,6 +781,16 @@ int32_t fake_lvgl_radius(const lv_obj_t *object)
     return lv_obj_is_valid(object) ? object->radius : 0;
 }
 
+int32_t fake_lvgl_shadow_width(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->shadow_width : 0;
+}
+
+bool fake_lvgl_shadow_width_was_set(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) && object->shadow_width_set;
+}
+
 uint32_t fake_lvgl_flags(const lv_obj_t *object)
 {
     return lv_obj_is_valid(object) ? object->flags : 0U;
@@ -749,6 +834,16 @@ int32_t fake_lvgl_arc_max(const lv_obj_t *object)
 int32_t fake_lvgl_arc_rotation(const lv_obj_t *object)
 {
     return lv_obj_is_valid(object) ? object->arc_rotation : 0;
+}
+
+int32_t fake_lvgl_arc_bg_start(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->arc_bg_start : 0;
+}
+
+int32_t fake_lvgl_arc_bg_end(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->arc_bg_end : 0;
 }
 
 int32_t fake_lvgl_arc_value(const lv_obj_t *object)
