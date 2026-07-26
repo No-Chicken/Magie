@@ -115,66 +115,6 @@ static void sha256_finish(sha256_t *sha, uint8_t digest[32])
     }
 }
 
-static bool kv_ready(const eebadge_kv_store_t *kv)
-{
-    return kv != NULL && kv->get != NULL && kv->set != NULL &&
-           kv->erase != NULL && kv->commit != NULL;
-}
-
-static bool load_manifest(
-    const eebadge_kv_store_t *kv, unsigned slot, wallpaper_manifest_t *out)
-{
-    size_t length = sizeof(*out);
-    return kv->get(kv->ctx, k_manifest_keys[slot], out, &length) &&
-           wallpaper_manifest_is_valid(out, length);
-}
-
-static bool manifest_references(
-    const wallpaper_manifest_t *manifest, const char *key)
-{
-    for (size_t index = 0U; index < manifest->item_count; ++index) {
-        if (strcmp(manifest->items[index].blob_key, key) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void remove_unreferenced_blobs(wallpaper_repository_t *repository)
-{
-    for (uint32_t id = 1U; id <= repository->manifest.next_item_id; ++id) {
-        char key[WALLPAPER_MANIFEST_BLOB_KEY_BYTES];
-        snprintf(key, sizeof(key), "wp_%08lu.bin", (unsigned long)id);
-        if (!manifest_references(&repository->manifest, key)) {
-            (void)eebadge_blob_remove(&repository->blobs, key);
-        }
-        if (id == UINT32_MAX) {
-            break;
-        }
-    }
-}
-
-static void build_entries(wallpaper_repository_t *repository)
-{
-    memset(repository->custom, 0, sizeof(repository->custom));
-    for (size_t index = 0U; index < repository->manifest.item_count; ++index) {
-        const wallpaper_manifest_item_t *source =
-            &repository->manifest.items[index];
-        wallpaper_entry_t *target = &repository->custom[index];
-        target->item_id = source->item_id;
-        snprintf(target->id, sizeof(target->id), "custom-%lu",
-                 (unsigned long)source->item_id);
-        memcpy(target->title, source->title, sizeof(target->title));
-        memcpy(target->subtitle, source->subtitle, sizeof(target->subtitle));
-        memcpy(target->blob_key, source->blob_key, sizeof(target->blob_key));
-        target->byte_length = source->byte_length;
-        target->available = source->byte_length > 0U &&
-            eebadge_blob_read(&repository->blobs, source->blob_key,
-                              0U, (uint8_t *)&target->built_in, 1U);
-        target->built_in = false;
-    }
-}
-
 static bool verify_blob(
     const eebadge_blob_store_t *blobs, const char *key, size_t length,
     const uint8_t expected[32])
@@ -198,6 +138,195 @@ static bool verify_blob(
     return memcmp(actual, expected, sizeof(actual)) == 0;
 }
 
+typedef struct {
+    char key[EEBADGE_STORAGE_KEY_MAX_BYTES + 1U];
+    uint32_t size;
+    bool custom;
+    uint32_t item_id;
+} listed_blob_t;
+
+typedef struct {
+    listed_blob_t blobs[WALLPAPER_REPOSITORY_LIST_MAX];
+    size_t count;
+    uint32_t maximum_item_id;
+} listing_t;
+
+static bool kv_ready(const eebadge_kv_store_t *kv)
+{
+    return kv != NULL && kv->get != NULL && kv->set != NULL &&
+           kv->erase != NULL && kv->commit != NULL;
+}
+
+static bool blob_ready(const eebadge_blob_store_t *blobs)
+{
+    return blobs != NULL && blobs->open_staging != NULL &&
+           blobs->append != NULL && blobs->read != NULL &&
+           blobs->sync != NULL && blobs->rename != NULL &&
+           blobs->remove != NULL && blobs->list != NULL;
+}
+
+static bool parse_custom_key(const char *key, uint32_t *item_id)
+{
+    static const char prefix[] = "wp_";
+    static const char suffix[] = ".bin";
+    if (!eebadge_storage_key_is_valid(key) ||
+        strncmp(key, prefix, sizeof(prefix) - 1U) != 0) {
+        return false;
+    }
+    const size_t length = strlen(key);
+    if (length <= sizeof(prefix) + sizeof(suffix) - 2U ||
+        strcmp(&key[length - (sizeof(suffix) - 1U)], suffix) != 0) {
+        return false;
+    }
+    uint32_t value = 0U;
+    const size_t end = length - (sizeof(suffix) - 1U);
+    for (size_t index = sizeof(prefix) - 1U; index < end; ++index) {
+        if (key[index] < '0' || key[index] > '9') {
+            return false;
+        }
+        const uint32_t digit = (uint32_t)(key[index] - '0');
+        if (value > (UINT32_MAX - digit) / 10U) {
+            return false;
+        }
+        value = value * 10U + digit;
+    }
+    char canonical[WALLPAPER_MANIFEST_BLOB_KEY_BYTES];
+    const int written = snprintf(
+        canonical, sizeof(canonical), "wp_%08lu.bin", (unsigned long)value);
+    if (value == 0U || written <= 0 ||
+        (size_t)written >= sizeof(canonical) ||
+        strcmp(key, canonical) != 0) {
+        return false;
+    }
+    *item_id = value;
+    return true;
+}
+
+static bool collect_blob(void *ctx, const char *key, uint32_t size)
+{
+    listing_t *listing = ctx;
+    if (!eebadge_storage_key_is_valid(key) ||
+        listing->count >= WALLPAPER_REPOSITORY_LIST_MAX) {
+        return false;
+    }
+    listed_blob_t *blob = &listing->blobs[listing->count++];
+    memcpy(blob->key, key, strlen(key) + 1U);
+    blob->size = size;
+    blob->custom = parse_custom_key(key, &blob->item_id);
+    if (blob->custom && blob->item_id > listing->maximum_item_id) {
+        listing->maximum_item_id = blob->item_id;
+    }
+    return true;
+}
+
+static bool collect_listing(
+    const eebadge_blob_store_t *blobs, listing_t *listing)
+{
+    memset(listing, 0, sizeof(*listing));
+    return eebadge_blob_list(blobs, collect_blob, listing);
+}
+
+static bool load_manifest(
+    const eebadge_kv_store_t *kv, unsigned slot, wallpaper_manifest_t *out)
+{
+    uint8_t bytes[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
+    size_t length = sizeof(bytes);
+    return kv->get(kv->ctx, k_manifest_keys[slot], bytes, &length) &&
+           wallpaper_manifest_decode(out, bytes, length);
+}
+
+static bool publish_manifest(
+    wallpaper_repository_t *repository,
+    const wallpaper_manifest_t *manifest)
+{
+    uint8_t bytes[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
+    size_t length = sizeof(bytes);
+    if (!wallpaper_manifest_encode(manifest, bytes, &length)) {
+        return false;
+    }
+    const unsigned slot = (unsigned)(manifest->generation & 1U);
+    if (!repository->kv.set(
+            repository->kv.ctx, k_manifest_keys[slot], bytes, length)) {
+        return false;
+    }
+    uint8_t readback[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
+    size_t readback_length = sizeof(readback);
+    wallpaper_manifest_t decoded;
+    if (!repository->kv.get(
+            repository->kv.ctx, k_manifest_keys[slot],
+            readback, &readback_length) ||
+        !wallpaper_manifest_decode(
+            &decoded, readback, readback_length) ||
+        decoded.item_count != manifest->item_count ||
+        decoded.generation != manifest->generation ||
+        decoded.next_item_id != manifest->next_item_id ||
+        memcmp(
+            decoded.items, manifest->items,
+            manifest->item_count * sizeof(manifest->items[0])) != 0) {
+        return false;
+    }
+    return repository->kv.commit(repository->kv.ctx);
+}
+
+static bool manifest_references(
+    const wallpaper_manifest_t *manifest, const char *key)
+{
+    for (size_t index = 0U; index < manifest->item_count; ++index) {
+        if (strcmp(manifest->items[index].blob_key, key) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void cleanup_listing(
+    wallpaper_repository_t *repository, const listing_t *listing)
+{
+    for (size_t index = 0U; index < listing->count; ++index) {
+        const listed_blob_t *blob = &listing->blobs[index];
+        if ((blob->custom &&
+             !manifest_references(&repository->manifest, blob->key)) ||
+            strcmp(blob->key, WALLPAPER_REPOSITORY_STAGING_KEY) == 0) {
+            (void)eebadge_blob_remove(&repository->blobs, blob->key);
+        }
+    }
+}
+
+static const listed_blob_t *find_listed(
+    const listing_t *listing, const char *key)
+{
+    for (size_t index = 0U; index < listing->count; ++index) {
+        if (strcmp(listing->blobs[index].key, key) == 0) {
+            return &listing->blobs[index];
+        }
+    }
+    return NULL;
+}
+
+static void build_entries(
+    wallpaper_repository_t *repository, const listing_t *listing)
+{
+    memset(repository->custom, 0, sizeof(repository->custom));
+    for (size_t index = 0U; index < repository->manifest.item_count; ++index) {
+        const wallpaper_manifest_item_t *source =
+            &repository->manifest.items[index];
+        wallpaper_entry_t *target = &repository->custom[index];
+        target->item_id = source->item_id;
+        snprintf(target->id, sizeof(target->id), "custom-%lu",
+                 (unsigned long)source->item_id);
+        memcpy(target->title, source->title, sizeof(target->title));
+        memcpy(target->subtitle, source->subtitle, sizeof(target->subtitle));
+        memcpy(target->blob_key, source->blob_key, sizeof(target->blob_key));
+        target->byte_length = source->byte_length;
+        const listed_blob_t *blob = find_listed(listing, source->blob_key);
+        target->available =
+            blob != NULL && blob->size == source->byte_length &&
+            verify_blob(
+                &repository->blobs, source->blob_key,
+                source->byte_length, source->digest);
+    }
+}
+
 void wallpaper_repository_default_config(
     wallpaper_repository_config_t *config)
 {
@@ -213,27 +342,64 @@ bool wallpaper_repository_open(
     const eebadge_kv_store_t *kv,
     const wallpaper_repository_config_t *config)
 {
-    if (repository == NULL || blobs == NULL || !kv_ready(kv) ||
+    if (repository == NULL || !blob_ready(blobs) || !kv_ready(kv) ||
         config == NULL || config->custom_capacity == 0U ||
-        config->custom_capacity > WALLPAPER_MANIFEST_MAX_ITEMS) {
+        config->custom_capacity > WALLPAPER_MANIFEST_MAX_ITEMS ||
+        !eebadge_blob_store_directory_matches(
+            blobs, config->blob_directory)) {
         return false;
     }
     memset(repository, 0, sizeof(*repository));
     repository->blobs = *blobs;
     repository->kv = *kv;
     repository->config = *config;
+    listing_t listing;
+    if (!collect_listing(blobs, &listing)) {
+        return false;
+    }
     wallpaper_manifest_t slots[2];
     const bool valid0 = load_manifest(kv, 0U, &slots[0]);
     const bool valid1 = load_manifest(kv, 1U, &slots[1]);
-    if (valid0 && (!valid1 || slots[0].generation > slots[1].generation))
+    if (valid0 && (!valid1 || slots[0].generation >= slots[1].generation))
         repository->manifest = slots[0];
     else if (valid1)
         repository->manifest = slots[1];
     else
         wallpaper_manifest_initialize(&repository->manifest);
-    (void)eebadge_blob_remove(blobs, WALLPAPER_REPOSITORY_STAGING_KEY);
-    remove_unreferenced_blobs(repository);
-    build_entries(repository);
+
+    bool normalization_needed = false;
+    if (listing.maximum_item_id >= repository->manifest.next_item_id) {
+        repository->manifest.next_item_id =
+            listing.maximum_item_id == UINT32_MAX
+                ? UINT32_MAX : listing.maximum_item_id + 1U;
+        normalization_needed = true;
+    }
+    while (repository->manifest.item_count > config->custom_capacity) {
+        memmove(
+            &repository->manifest.items[0],
+            &repository->manifest.items[1],
+            (repository->manifest.item_count - 1U) *
+                sizeof(repository->manifest.items[0]));
+        repository->manifest.item_count--;
+        normalization_needed = true;
+    }
+    repository->item_id_exhausted =
+        repository->manifest.next_item_id == UINT32_MAX;
+    if (normalization_needed) {
+        if (repository->manifest.generation == UINT64_MAX) {
+            return false;
+        }
+        repository->manifest.generation++;
+        if (!publish_manifest(repository, &repository->manifest)) {
+            return false;
+        }
+    }
+    cleanup_listing(repository, &listing);
+    listing_t current;
+    if (!collect_listing(blobs, &current)) {
+        return false;
+    }
+    build_entries(repository, &current);
     return true;
 }
 
@@ -242,7 +408,10 @@ bool wallpaper_repository_add(
     const uint8_t *bytes, size_t length, const uint8_t digest[32],
     uint32_t *item_id)
 {
-    if (repository == NULL || title == NULL || title[0] == '\0' ||
+    if (repository == NULL || repository->item_id_exhausted ||
+        repository->manifest.generation == UINT64_MAX ||
+        repository->manifest.next_item_id == UINT32_MAX ||
+        title == NULL || title[0] == '\0' ||
         strlen(title) >= WALLPAPER_MANIFEST_TITLE_BYTES ||
         bytes == NULL || length == 0U || length > UINT32_MAX ||
         digest == NULL || item_id == NULL) {
@@ -272,10 +441,14 @@ bool wallpaper_repository_add(
     }
 
     wallpaper_manifest_t proposed = repository->manifest;
-    char evicted[WALLPAPER_MANIFEST_BLOB_KEY_BYTES] = {0};
+    char evicted[WALLPAPER_MANIFEST_MAX_ITEMS]
+                [WALLPAPER_MANIFEST_BLOB_KEY_BYTES] = {{0}};
+    size_t evicted_count = 0U;
     const size_t capacity = repository->config.custom_capacity;
-    if (proposed.item_count >= capacity) {
-        memcpy(evicted, proposed.items[0].blob_key, sizeof(evicted));
+    while (proposed.item_count >= capacity) {
+        memcpy(
+            evicted[evicted_count++], proposed.items[0].blob_key,
+            sizeof(evicted[0]));
         memmove(&proposed.items[0], &proposed.items[1],
                 (proposed.item_count - 1U) * sizeof(proposed.items[0]));
         proposed.item_count--;
@@ -290,31 +463,17 @@ bool wallpaper_repository_add(
     memcpy(entry->digest, digest, sizeof(entry->digest));
     proposed.next_item_id++;
     proposed.generation++;
-    wallpaper_manifest_seal(&proposed);
-    const unsigned slot = (unsigned)(proposed.generation & 1U);
-    if (!repository->kv.set(
-            repository->kv.ctx, k_manifest_keys[slot],
-            &proposed, sizeof(proposed))) {
-        return false;
-    }
-    wallpaper_manifest_t readback;
-    size_t readback_length = sizeof(readback);
-    if (!repository->kv.get(
-            repository->kv.ctx, k_manifest_keys[slot],
-            &readback, &readback_length) ||
-        !wallpaper_manifest_is_valid(&readback, readback_length) ||
-        memcmp(&readback, &proposed, sizeof(proposed)) != 0) {
-        return false;
-    }
-    if (!repository->kv.commit(repository->kv.ctx)) {
+    if (!publish_manifest(repository, &proposed)) {
         return false;
     }
     repository->manifest = proposed;
-    build_entries(repository);
     *item_id = next_id;
-    if (evicted[0] != '\0' &&
-        !eebadge_blob_remove(&repository->blobs, evicted)) {
-        return false;
+    listing_t listing;
+    if (collect_listing(&repository->blobs, &listing)) {
+        build_entries(repository, &listing);
+    }
+    for (size_t index = 0U; index < evicted_count; ++index) {
+        (void)eebadge_blob_remove(&repository->blobs, evicted[index]);
     }
     return true;
 }
@@ -367,22 +526,34 @@ bool wallpaper_repository_read(
 
 bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository)
 {
-    if (repository == NULL) return false;
-    bool ok = true;
-    for (size_t index = 0U; index < repository->manifest.item_count; ++index)
-        ok = eebadge_blob_remove(
-                 &repository->blobs,
-                 repository->manifest.items[index].blob_key) && ok;
-    ok = eebadge_blob_remove(
-             &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY) && ok;
-    ok = repository->kv.erase(
-             repository->kv.ctx, k_manifest_keys[0]) && ok;
-    ok = repository->kv.erase(
-             repository->kv.ctx, k_manifest_keys[1]) && ok;
-    ok = repository->kv.commit(repository->kv.ctx) && ok;
+    if (repository == NULL) {
+        return false;
+    }
+    listing_t listing;
+    if (!collect_listing(&repository->blobs, &listing)) {
+        return false;
+    }
+    for (size_t index = 0U; index < listing.count; ++index) {
+        const listed_blob_t *blob = &listing.blobs[index];
+        if ((blob->custom ||
+             strcmp(blob->key, WALLPAPER_REPOSITORY_STAGING_KEY) == 0) &&
+            !eebadge_blob_remove(&repository->blobs, blob->key)) {
+            return false;
+        }
+    }
+    if (!repository->kv.erase(
+            repository->kv.ctx, k_manifest_keys[0]) ||
+        !repository->kv.erase(
+            repository->kv.ctx, k_manifest_keys[1]) ||
+        !repository->kv.commit(repository->kv.ctx)) {
+        return false;
+    }
     wallpaper_manifest_initialize(&repository->manifest);
-    build_entries(repository);
-    return ok;
+    repository->item_id_exhausted = false;
+    listing_t empty;
+    memset(&empty, 0, sizeof(empty));
+    build_entries(repository, &empty);
+    return true;
 }
 
 size_t wallpaper_repository_count(void)

@@ -6,6 +6,9 @@
 
 #define EEBADGE_STORAGE_KEY_MAX_BYTES 63U
 
+typedef bool (*eebadge_blob_visitor_t)(
+    void *ctx, const char *key, uint32_t size);
+
 typedef struct {
     bool (*open_staging)(void *ctx, const char *key, uint32_t size);
     bool (*append)(void *ctx, const char *key, uint32_t offset,
@@ -15,6 +18,8 @@ typedef struct {
     bool (*sync)(void *ctx, const char *key);
     bool (*rename)(void *ctx, const char *from, const char *to);
     bool (*remove)(void *ctx, const char *key);
+    bool (*list)(void *ctx, eebadge_blob_visitor_t visitor, void *visitor_ctx);
+    const char *directory;
     void *ctx;
 } eebadge_blob_store_t;
 
@@ -42,10 +47,25 @@ bool eebadge_blob_rename(
     const eebadge_blob_store_t *store, const char *from, const char *to);
 bool eebadge_blob_remove(
     const eebadge_blob_store_t *store, const char *key);
+bool eebadge_blob_list(
+    const eebadge_blob_store_t *store,
+    eebadge_blob_visitor_t visitor, void *visitor_ctx);
+bool eebadge_blob_store_directory_matches(
+    const eebadge_blob_store_t *store, const char *directory);
+
+typedef struct {
+    char base_path[128];
+    size_t filesystem_calls;
+} eebadge_directory_context_t;
+
+bool eebadge_directory_context_init(
+    eebadge_directory_context_t *context, const char *base_path);
+eebadge_blob_store_t eebadge_directory_blob_store(
+    eebadge_directory_context_t *context);
 
 #ifdef ESP_PLATFORM
 typedef struct {
-    const char *base_path;
+    eebadge_directory_context_t directory;
 } eebadge_spiffs_context_t;
 
 bool eebadge_spiffs_mount(

@@ -65,6 +65,7 @@ static bool blob_open(void *ctx, const char *key, uint32_t size)
         return false;
     }
     blob->length = 0U;
+    blob->durable = false;
     return true;
 }
 
@@ -104,8 +105,12 @@ static bool blob_sync(void *ctx, const char *key)
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->blob_backend_calls++;
-    return find_blob(storage, key, false) != NULL &&
-           !fail(storage, FAKE_WALLPAPER_FAIL_STAGING_SYNC);
+    fake_wallpaper_blob_t *blob = find_blob(storage, key, false);
+    if (blob == NULL || fail(storage, FAKE_WALLPAPER_FAIL_STAGING_SYNC)) {
+        return false;
+    }
+    blob->durable = true;
+    return true;
 }
 
 static bool blob_rename(void *ctx, const char *from, const char *to)
@@ -137,6 +142,24 @@ static bool blob_remove(void *ctx, const char *key)
         return true;
     }
     memset(blob, 0, sizeof(*blob));
+    return true;
+}
+
+static bool blob_list(
+    void *ctx, eebadge_blob_visitor_t visitor, void *visitor_ctx)
+{
+    fake_wallpaper_storage_t *storage = ctx;
+    storage->blob_backend_calls++;
+    if (visitor == NULL) {
+        return false;
+    }
+    for (size_t index = 0U; index < FAKE_WALLPAPER_BLOB_LIMIT; ++index) {
+        const fake_wallpaper_blob_t *blob = &storage->blobs[index];
+        if (blob->occupied &&
+            !visitor(visitor_ctx, blob->key, (uint32_t)blob->length)) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -219,6 +242,8 @@ eebadge_blob_store_t fake_wallpaper_blob_store(
         .sync = blob_sync,
         .rename = blob_rename,
         .remove = blob_remove,
+        .list = blob_list,
+        .directory = "/wallpapers",
         .ctx = storage,
     };
     return store;
@@ -245,6 +270,12 @@ void fake_wallpaper_storage_fail_once(
 
 void fake_wallpaper_storage_reboot(fake_wallpaper_storage_t *storage)
 {
+    for (size_t index = 0U; index < FAKE_WALLPAPER_BLOB_LIMIT; ++index) {
+        if (storage->blobs[index].occupied &&
+            !storage->blobs[index].durable) {
+            memset(&storage->blobs[index], 0, sizeof(storage->blobs[index]));
+        }
+    }
     memcpy(storage->working, storage->persisted, sizeof(storage->working));
     storage->failure = FAKE_WALLPAPER_FAIL_NONE;
     storage->manifest_set_pending = false;
@@ -287,5 +318,66 @@ bool fake_wallpaper_storage_corrupt_manifest(
     }
     record->bytes[offset] ^= UINT8_C(0x5a);
     memcpy(storage->working, storage->persisted, sizeof(storage->working));
+    return true;
+}
+
+bool fake_wallpaper_storage_put_blob(
+    fake_wallpaper_storage_t *storage, const char *key,
+    const uint8_t *bytes, size_t length)
+{
+    fake_wallpaper_blob_t *blob = find_blob(storage, key, true);
+    if (blob == NULL || length > sizeof(blob->bytes)) {
+        return false;
+    }
+    memcpy(blob->bytes, bytes, length);
+    blob->length = length;
+    blob->durable = true;
+    return true;
+}
+
+bool fake_wallpaper_storage_resize_blob(
+    fake_wallpaper_storage_t *storage, const char *key, size_t length)
+{
+    fake_wallpaper_blob_t *blob = find_blob(storage, key, false);
+    if (blob == NULL || length > sizeof(blob->bytes)) {
+        return false;
+    }
+    if (length > blob->length) {
+        memset(&blob->bytes[blob->length], 0xa5, length - blob->length);
+    }
+    blob->length = length;
+    return true;
+}
+
+bool fake_wallpaper_storage_corrupt_blob(
+    fake_wallpaper_storage_t *storage, const char *key, size_t offset)
+{
+    fake_wallpaper_blob_t *blob = find_blob(storage, key, false);
+    if (blob == NULL || offset >= blob->length) {
+        return false;
+    }
+    blob->bytes[offset] ^= UINT8_C(0x5a);
+    return true;
+}
+
+bool fake_wallpaper_storage_set_manifest(
+    fake_wallpaper_storage_t *storage, unsigned slot,
+    const uint8_t *bytes, size_t length)
+{
+    static const char *const keys[] = {"wp_manifest_0", "wp_manifest_1"};
+    if (slot >= 2U || length > FAKE_WALLPAPER_KV_BYTES) {
+        return false;
+    }
+    fake_wallpaper_kv_record_t *persisted =
+        find_kv(storage->persisted, keys[slot], true);
+    fake_wallpaper_kv_record_t *working =
+        find_kv(storage->working, keys[slot], true);
+    if (persisted == NULL || working == NULL) {
+        return false;
+    }
+    memcpy(persisted->bytes, bytes, length);
+    persisted->length = length;
+    memcpy(working->bytes, bytes, length);
+    working->length = length;
     return true;
 }

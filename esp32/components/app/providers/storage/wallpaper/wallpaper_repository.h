@@ -10,6 +10,7 @@
 #define WALLPAPER_REPOSITORY_BUILTIN_COUNT 4U
 #define WALLPAPER_REPOSITORY_SHA256_BYTES 32U
 #define WALLPAPER_REPOSITORY_STAGING_KEY "wp_staging.bin"
+#define WALLPAPER_REPOSITORY_LIST_MAX 64U
 
 typedef struct {
     uint32_t item_id;
@@ -33,6 +34,7 @@ typedef struct {
     wallpaper_repository_config_t config;
     wallpaper_manifest_t manifest;
     wallpaper_entry_t custom[WALLPAPER_MANIFEST_MAX_ITEMS];
+    bool item_id_exhausted;
 } wallpaper_repository_t;
 
 void wallpaper_repository_default_config(
@@ -59,7 +61,11 @@ bool wallpaper_repository_read(
     const wallpaper_repository_t *repository, uint32_t item_id,
     uint32_t offset, uint8_t *bytes, size_t length);
 
-/* Internal lifecycle operation; deliberately not exposed through UI commands. */
+/*
+ * Internal lifecycle operation; deliberately not exposed through UI commands.
+ * A successful reset starts a new identity epoch at item ID 1 only after all
+ * custom/staging blobs and both manifests have been removed.
+ */
 bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository);
 
 /* Built-in compatibility surface used by the current Wallpaper task. */

@@ -155,3 +155,14 @@ target_include_directories(wallpaper_repository_test PRIVATE
 add_custom_target(wallpaper_repository_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_repository_test>
     DEPENDS wallpaper_repository_test)
+
+add_executable(storage_adapter_test
+    storage_adapter_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
+target_compile_features(storage_adapter_test PRIVATE c_std_11)
+target_compile_options(storage_adapter_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(storage_adapter_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(storage_adapter_test_run ALL
+    COMMAND $<TARGET_FILE:storage_adapter_test>
+    DEPENDS storage_adapter_test)

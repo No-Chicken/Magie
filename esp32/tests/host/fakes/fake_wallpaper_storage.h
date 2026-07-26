@@ -7,7 +7,7 @@
 
 #include "eebadge/storage.h"
 
-#define FAKE_WALLPAPER_BLOB_LIMIT 32U
+#define FAKE_WALLPAPER_BLOB_LIMIT 80U
 #define FAKE_WALLPAPER_BLOB_BYTES 512U
 #define FAKE_WALLPAPER_KV_LIMIT 8U
 #define FAKE_WALLPAPER_KV_BYTES 2048U
@@ -28,6 +28,7 @@ typedef struct {
     uint8_t bytes[FAKE_WALLPAPER_BLOB_BYTES];
     size_t length;
     bool occupied;
+    bool durable;
 } fake_wallpaper_blob_t;
 
 typedef struct {
@@ -61,5 +62,15 @@ bool fake_wallpaper_storage_remove_blob(
     fake_wallpaper_storage_t *storage, const char *key);
 bool fake_wallpaper_storage_corrupt_manifest(
     fake_wallpaper_storage_t *storage, unsigned slot, size_t offset);
+bool fake_wallpaper_storage_put_blob(
+    fake_wallpaper_storage_t *storage, const char *key,
+    const uint8_t *bytes, size_t length);
+bool fake_wallpaper_storage_resize_blob(
+    fake_wallpaper_storage_t *storage, const char *key, size_t length);
+bool fake_wallpaper_storage_corrupt_blob(
+    fake_wallpaper_storage_t *storage, const char *key, size_t offset);
+bool fake_wallpaper_storage_set_manifest(
+    fake_wallpaper_storage_t *storage, unsigned slot,
+    const uint8_t *bytes, size_t length);
 
 #endif
