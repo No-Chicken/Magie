@@ -58,6 +58,18 @@ foreach ($destination in $obsoleteWeatherDestinations) {
         throw "Source map retains obsolete Weather demo provider: $destination"
     }
 }
+$obsoleteWallpaperDestinations = @(
+    'components/app/providers/demo/wallpaper/wallpaper_repository.c',
+    'components/app/providers/demo/wallpaper/wallpaper_repository.h'
+)
+foreach ($destination in $obsoleteWallpaperDestinations) {
+    if ($destination -in @($map.files.destination)) {
+        throw "Source map retains obsolete Wallpaper demo provider: $destination"
+    }
+    if (Test-Path -LiteralPath (Join-Path $projectRoot $destination)) {
+        throw "Obsolete Wallpaper demo provider was reintroduced: $destination"
+    }
+}
 $responsibilities = @($map.files.responsibility | Sort-Object -Unique)
 foreach ($required in @('bsp', 'app-domain', 'app-provider', 'ui')) {
     if ($required -notin $responsibilities) {

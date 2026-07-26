@@ -18,7 +18,8 @@ idf_component_register(
         "providers/random/weather/weather_service_random.c"
         "providers/random/weather/weather_random_esp32.c"
         "providers/demo/codex_usage/codex_usage_service_fake.c"
-        "providers/demo/wallpaper/wallpaper_repository.c"
+        "providers/storage/wallpaper/wallpaper_manifest.c"
+        "providers/storage/wallpaper/wallpaper_repository.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS
         "."
@@ -28,6 +29,6 @@ idf_component_register(
         "domain/wallpaper"
         "providers/random/weather"
         "providers/demo/codex_usage"
-        "providers/demo/wallpaper"
-    REQUIRES app_events
+        "providers/storage/wallpaper"
+    REQUIRES app_events eebadge_storage
     PRIV_REQUIRES esp_timer esp_hw_support)

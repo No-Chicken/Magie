@@ -62,6 +62,9 @@ foreach ($scriptName in @('flash.ps1', 'monitor.ps1', 'debug.ps1')) {
     if (-not $text.Contains('Get-ValidatedEEBadgeBuildManifest')) {
         throw "$scriptName must validate the content-addressed manifest"
     }
+    if ($text -match '(?i)\berase_flash\b') {
+        throw "$scriptName must preserve NVS and SPIFFS during normal upgrades"
+    }
 }
 
 $monitorText = [IO.File]::ReadAllText(

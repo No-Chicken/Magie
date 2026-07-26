@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceSetSha256": "58da3eb3de9f4a2c67da6979e7e9a2efabeffd6deb54589efd7cab7ce223661c",
+  "sourceSetSha256": "8afc9b1e4722e340b4a8b1ea14bc17c9efb525e3b81c2f6b504336b127033c63",
   "files": [
     {
       "sourceId": "eepakiFirmware",
@@ -302,20 +302,6 @@
       "destination": "components/app/domain/wallpaper/wallpaper_state.h",
       "classification": "adapt-required",
       "responsibility": "app-domain"
-    },
-    {
-      "sourceId": "simulator",
-      "source": "simulator/apps/wallpaper/src/wallpaper_repository.c",
-      "destination": "components/app/providers/demo/wallpaper/wallpaper_repository.c",
-      "classification": "adapt-required",
-      "responsibility": "app-provider"
-    },
-    {
-      "sourceId": "simulator",
-      "source": "simulator/apps/wallpaper/include/eepaki/apps/wallpaper_repository.h",
-      "destination": "components/app/providers/demo/wallpaper/wallpaper_repository.h",
-      "classification": "adapt-required",
-      "responsibility": "app-provider"
     },
     {
       "sourceId": "simulator",

@@ -1,0 +1,67 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "eebadge/storage.h"
+#include "wallpaper_manifest.h"
+
+#define WALLPAPER_REPOSITORY_BUILTIN_COUNT 4U
+#define WALLPAPER_REPOSITORY_SHA256_BYTES 32U
+#define WALLPAPER_REPOSITORY_STAGING_KEY "wp_staging.bin"
+
+typedef struct {
+    uint32_t item_id;
+    char id[20];
+    char title[WALLPAPER_MANIFEST_TITLE_BYTES];
+    char subtitle[WALLPAPER_MANIFEST_SUBTITLE_BYTES];
+    char blob_key[WALLPAPER_MANIFEST_BLOB_KEY_BYTES];
+    uint32_t byte_length;
+    bool built_in;
+    bool available;
+} wallpaper_entry_t;
+
+typedef struct {
+    uint16_t custom_capacity;
+    const char *blob_directory;
+} wallpaper_repository_config_t;
+
+typedef struct {
+    eebadge_blob_store_t blobs;
+    eebadge_kv_store_t kv;
+    wallpaper_repository_config_t config;
+    wallpaper_manifest_t manifest;
+    wallpaper_entry_t custom[WALLPAPER_MANIFEST_MAX_ITEMS];
+} wallpaper_repository_t;
+
+void wallpaper_repository_default_config(
+    wallpaper_repository_config_t *config);
+bool wallpaper_repository_open(
+    wallpaper_repository_t *repository,
+    const eebadge_blob_store_t *blobs,
+    const eebadge_kv_store_t *kv,
+    const wallpaper_repository_config_t *config);
+bool wallpaper_repository_add(
+    wallpaper_repository_t *repository, const char *title,
+    const uint8_t *bytes, size_t length,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
+    uint32_t *item_id);
+size_t wallpaper_repository_custom_count(
+    const wallpaper_repository_t *repository);
+size_t wallpaper_repository_total_count(
+    const wallpaper_repository_t *repository);
+const wallpaper_entry_t *wallpaper_repository_custom_at(
+    const wallpaper_repository_t *repository, size_t index);
+const wallpaper_entry_t *wallpaper_repository_at(
+    const wallpaper_repository_t *repository, size_t index);
+bool wallpaper_repository_read(
+    const wallpaper_repository_t *repository, uint32_t item_id,
+    uint32_t offset, uint8_t *bytes, size_t length);
+
+/* Internal lifecycle operation; deliberately not exposed through UI commands. */
+bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository);
+
+/* Built-in compatibility surface used by the current Wallpaper task. */
+size_t wallpaper_repository_count(void);
+const wallpaper_entry_t *wallpaper_repository_get(size_t index);

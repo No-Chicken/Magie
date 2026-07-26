@@ -29,7 +29,9 @@ add_executable(domain_models_test
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/random/weather/weather_service_random.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage/codex_usage_service_fake.c
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper/wallpaper_repository.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_weather.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_pomodoro.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_codex_usage.c
@@ -45,7 +47,8 @@ target_include_directories(domain_models_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/random/weather
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
 
@@ -134,3 +137,21 @@ target_include_directories(wallpaper_protocol_test PRIVATE
 add_custom_target(wallpaper_protocol_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_protocol_test>
     DEPENDS wallpaper_protocol_test)
+
+add_executable(wallpaper_repository_test
+    wallpaper_repository_test.c
+    fakes/fake_wallpaper_storage.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c)
+
+target_compile_features(wallpaper_repository_test PRIVATE c_std_11)
+target_compile_options(wallpaper_repository_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_repository_test PRIVATE
+    fakes
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper)
+
+add_custom_target(wallpaper_repository_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_repository_test>
+    DEPENDS wallpaper_repository_test)
