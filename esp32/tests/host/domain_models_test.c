@@ -262,10 +262,6 @@ static void test_weather_task_uses_one_snapshot_per_open_session(void)
     assert(task_weather_take_state(&task, 1U, &message));
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.condition == WEATHER_ICON_SUN);
-    assert(message.payload.weather.scene_index == 0U);
-    assert(message.payload.weather.scene_count == 8U);
-    assert(message.payload.weather.icon ==
-           message.payload.weather.condition);
     assert(message.payload.weather.theme == WEATHER_THEME_SUNNY_WARM);
     assert(strcmp(message.payload.weather.name, "Sunny") == 0);
     const app_ui_weather_state_t snapshot_a = message.payload.weather;
@@ -287,38 +283,18 @@ static void test_weather_task_uses_one_snapshot_per_open_session(void)
     }
     assert(counting.provider_calls == 1U);
 
-    const app_ui_command_type_t retired_navigation[] = {
-        APP_UI_CMD_WEATHER_NEXT,
-        APP_UI_CMD_WEATHER_PREVIOUS,
-    };
-    for (size_t index = 0U;
-         index < sizeof(retired_navigation) /
-                     sizeof(retired_navigation[0]);
-         ++index) {
-        command.type = retired_navigation[index];
-        assert(!task_weather_handle_command(
-            &task, &command, 10005U + index));
-        assert(counting.provider_calls == 1U);
-        assert(!task_weather_take_state(
-            &task, 10005U + index, &message));
-    }
-
     command.type = APP_UI_CMD_CLOSE_APP;
-    assert(task_weather_handle_command(&task, &command, 10007U));
+    assert(task_weather_handle_command(&task, &command, 10005U));
     assert(!weather_state_is_open(&task.state));
     assert(weather_state_snapshot(&task.state) == NULL);
-    assert(!task_weather_take_state(&task, 10007U, &message));
+    assert(!task_weather_take_state(&task, 10005U, &message));
 
     command.type = APP_UI_CMD_OPEN_APP;
-    assert(task_weather_handle_command(&task, &command, 10008U));
+    assert(task_weather_handle_command(&task, &command, 10006U));
     assert(counting.provider_calls == 2U);
-    assert(task_weather_take_state(&task, 10008U, &message));
+    assert(task_weather_take_state(&task, 10006U, &message));
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.condition == WEATHER_ICON_CLOUD);
-    assert(message.payload.weather.scene_index == 1U);
-    assert(message.payload.weather.scene_count == 8U);
-    assert(message.payload.weather.icon ==
-           message.payload.weather.condition);
     assert(message.payload.weather.theme == WEATHER_THEME_CLOUDY);
     assert(strcmp(message.payload.weather.name, "Cloudy") == 0);
     assert(memcmp(&message.payload.weather, &snapshot_a,

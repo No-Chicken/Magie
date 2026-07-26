@@ -4,8 +4,14 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $view = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/weather/weather_view.c')
+$viewHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/apps/weather/weather_view.h')
 $controller = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/weather/weather_controller.c')
+$stateHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_state.h')
+$commandHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_command.h')
 $animation = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/animations/weather/weather_animation.c')
 $assetsHeader = Get-Content -Raw -LiteralPath (
@@ -26,12 +32,40 @@ foreach ($symbol in @(
     }
 }
 foreach ($command in @(
-    'APP_UI_CMD_OPEN_APP', 'APP_UI_CMD_CLOSE_APP',
-    'APP_UI_CMD_WEATHER_NEXT', 'APP_UI_CMD_WEATHER_PREVIOUS'
+    'APP_UI_CMD_OPEN_APP', 'APP_UI_CMD_REQUEST_STATE',
+    'APP_UI_CMD_CLOSE_APP'
 )) {
     if (-not $controller.Contains($command)) {
-        throw "Weather lifecycle/gesture command missing: $command"
+        throw "Weather lifecycle/state command missing: $command"
     }
+}
+foreach ($retiredToken in @(
+    'gesture_router_attach',
+    'APP_UI_CMD_WEATHER_NEXT',
+    'APP_UI_CMD_WEATHER_PREVIOUS',
+    'scene_index',
+    'scene_count',
+    'Offline Demo',
+    'Scene'
+)) {
+    if ($view.Contains($retiredToken) -or
+        $viewHeader.Contains($retiredToken) -or
+        $controller.Contains($retiredToken) -or
+        $stateHeader.Contains($retiredToken) -or
+        $commandHeader.Contains($retiredToken)) {
+        throw "Weather permanent contract retains carousel/demo token: $retiredToken"
+    }
+}
+if ($viewHeader -match 'gesture' -or
+    $viewHeader -notmatch 'void\s*\(\*close\)\(void \*context\)') {
+    throw 'Weather View callbacks must expose only close'
+}
+if ($view -notmatch 'build_scene\(parent,\s*state->condition\)') {
+    throw 'Weather View does not select artwork from the session condition'
+}
+if ($view -notmatch 'APP_UI_WEATHER_STATUS_ERROR' -or
+    -not $view.Contains('Weather unavailable')) {
+    throw 'Weather View does not render the bounded English error state'
 }
 if ($view -match '#\s*include\s*[<"].*(?:provider|service|weather_state)' -or
     $animation -match '#\s*include\s*[<"].*(?:provider|service|app_events|weather_state)') {
@@ -55,4 +89,4 @@ if ([string]$assetsLock.sourceCommit -cne
     throw 'Weather assets are not locked to the latest reviewed showcase commit'
 }
 
-Write-Output 'EEBADGE_WEATHER_UI_OK scenes=8 lifecycle=managed language=english large_icons=1'
+Write-Output 'EEBADGE_WEATHER_UI_OK conditions=8 lifecycle=session language=english large_icons=1'

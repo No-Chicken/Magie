@@ -3,11 +3,9 @@
 #include <stdbool.h>
 
 #include "app_events.h"
-#include "gesture_router.h"
 #include "lvgl.h"
 
 typedef struct {
-    void (*gesture)(ui_gesture_t direction, void *context);
     void (*close)(void *context);
     void *context;
 } weather_view_callbacks_t;

@@ -9,6 +9,11 @@
 #include "eebadge/events/ui_state.h"
 #include "fake_runtime.h"
 
+_Static_assert(APP_UI_MSG_VERSION == 4U,
+               "Final Weather message ABI must be version 4");
+_Static_assert(APP_UI_COMMAND_VERSION == 3U,
+               "Final Weather command ABI must be version 3");
+
 static unsigned s_command_count;
 static app_ui_command_t s_last_command;
 
@@ -160,6 +165,31 @@ static void test_ui_command_reaches_business_handler(void)
     assert(app_events_deinit() == ESP_OK);
 }
 
+static void test_weather_session_payload_uses_final_abi(void)
+{
+    app_ui_msg_t message =
+        APP_UI_MSG_INITIALIZER(APP_ID_WEATHER, APP_UI_STATE_WEATHER);
+    message.payload.weather.condition = 6U;
+    message.payload.weather.status = APP_UI_WEATHER_STATUS_READY;
+    message.payload.weather.temperature_c = -12;
+    message.payload.weather.humidity_percent = 93U;
+    memcpy(message.payload.weather.name, "Snow",
+           sizeof("Snow"));
+
+    assert(message.version == 4U);
+    assert(message.payload.weather.condition == 6U);
+    assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
+    assert(message.payload.weather.temperature_c == -12);
+    assert(message.payload.weather.humidity_percent == 93U);
+    assert(strcmp(message.payload.weather.name, "Snow") == 0);
+
+    app_ui_command_t command =
+        APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER,
+                                   APP_UI_CMD_REQUEST_STATE);
+    assert(command.version == 3U);
+    assert(command.type == APP_UI_CMD_REQUEST_STATE);
+}
+
 int main(void)
 {
     test_lifecycle_is_idempotent_and_reentrant();
@@ -168,6 +198,7 @@ int main(void)
     test_state_queue_is_fifo_and_rejects_newest_when_full();
     test_invalid_state_messages_are_rejected();
     test_ui_command_reaches_business_handler();
+    test_weather_session_payload_uses_final_abi();
     puts("EEBADGE_APP_EVENTS_HOST_OK fifo=1 full=reject_newest reinit=1 command=1");
     return 0;
 }

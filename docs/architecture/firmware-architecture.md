@@ -149,8 +149,8 @@ components/app/
 - `tasks`：调度 Provider 和 Domain，将不可变状态快照投递给 UI。
 - `app.c`：只组装并启动业务模块。
 
-Weather 的八场景轮转、滑动后的场景选择、Pomodoro 计时与设置、Codex 用量数据等
-状态由 `app` 持有。UI 只能发送命令并渲染收到的状态。
+Weather 的单次打开会话快照、Pomodoro 计时与设置、Codex 用量数据等状态由
+`app` 持有。UI 只能发送命令并渲染收到的状态。
 
 ### 4.5 `ui`
 
@@ -221,9 +221,11 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
   不会继续产生 Click 并误开 App；只有独立点击当前卡片才能进入 App。
 - App 页面每次 `on_enter` 通过 `APP_UI_CMD_REQUEST_STATE` 请求最新值快照，避免
   因页面未激活时丢弃旧 UI 消息而显示空白或过期状态。
-- Weather 页面 `on_enter/on_leave` 必须通过 `OPEN_APP/CLOSE_APP` 启停业务轮转；
-  左右手势只发送 next/previous。Weather View 与动画只消费英文快照和资源对象，
-  不得读取 Provider、Domain 或轮转时钟。
+- Weather 页面 `on_enter/on_leave` 必须通过 `OPEN_APP/CLOSE_APP` 管理一次会话，
+  并在进入时发送 `REQUEST_STATE`。Weather 每个 App 会话只生成一个快照；八种
+  视觉 condition 仍是表现资源。tick、滑动和 `REQUEST_STATE` 都不得重新生成
+  数据，只有 close 后再次 open 才能生成新快照。Weather View 与动画只消费英文
+  快照和资源对象，不得读取 Provider 或 Domain。
 - Pomodoro 时间滚动只在 UI 内维护候选值，`LV_EVENT_RELEASED` 后才发送一次
   `SET_DURATION`；滚动动画期间不得高频投递命令、修改业务计时器或保留已删除
   roller 指针。
@@ -343,8 +345,9 @@ LVGL 不是线程安全的：
 - 466×466 framebuffer 圆盘边界与关键页面截图检查。
 - ESP-IDF clean build。
 - COM3 烧录、启动日志和重启原因检查。
-- Launcher、Weather 八场景自动/手动切换、Pomodoro 设置滑动、Codex 和 Wallpaper
-  实机交互验收。
+- Launcher、Weather 单会话快照稳定性与八种视觉 condition、Pomodoro 设置滑动、
+  Codex 和 Wallpaper 实机交互验收。Weather 的 tick、滑动和 `REQUEST_STATE`
+  不得重新生成数据，只有 close 后再次 open 才能生成新快照。
 
 ## 11. Git 与发布边界
 
@@ -380,9 +383,10 @@ LVGL 不是线程安全的：
 - `components/app/domain/` 只保存纯 C 值模型、状态机、缓存和格式化逻辑；
   `components/app/providers/demo/` 只提供本地确定性数据。两者都不得包含
   LVGL、BSP、控制器型号、GPIO 或 UI 对象。
-- Weather 固定提供 8 个英文演示场景，顺序为 Sunny、Cloudy、Overcast、Rain、
-  Thunder、Snow、Haze、Unknown。场景前后移动必须循环，自动轮转间隔为 7 秒；
-  每次手动 next/previous 必须从操作时刻重新计算自动轮转截止时间。
+- Weather 每个 App 会话只生成一个英文快照。Sunny、Cloudy、Overcast、Rain、
+  Thunder、Snow、Haze、Unknown 八种视觉 condition 仍是表现资源，不是可轮转的
+  Domain 数据。tick、滑动和 `REQUEST_STATE` 都不得重新生成数据，只有 close 后
+  再次 open 才能生成新快照。
 - Pomodoro Domain 独立持有 Focus、Short Break、Long Break 三阶段时长、运行/
   暂停/复位状态和长按进度。设置时长只接受 1 秒至 99:59，设置当前阶段时必须
   原子复位该阶段，UI 滚动动画不得直接修改计时字段。
@@ -406,8 +410,9 @@ LVGL 不是线程安全的：
 - 命令处理、Provider 读取、Domain 状态转换、快照构建和 `app_ui_post()` 都在
   业务运行时任务中执行。状态发布必须非阻塞；UI 队列满时，相应模块保持 dirty，
   在后续 tick 重试最新快照。
-- Weather 自动轮转由运行时时钟推进。手动 next/previous 必须在八个 demo 场景间
-  循环，并从操作时刻重新启动七秒自动轮转截止时间。
+- Weather 每个 App 会话只生成一个快照。八种视觉 condition 仍是表现资源。
+  tick、滑动和 `REQUEST_STATE` 都不得重新生成数据，只有 close 后再次 open
+  才能生成新快照。
 - Pomodoro 时长命令使用秒。转换为毫秒前必须按毫秒上限校验，避免整数乘法溢出。
   设置滚动过程不得阻塞业务任务，也不得直接修改 UI 对象。
 - Codex Usage 与 Wallpaper task 只能发布值快照。Codex Usage 当前仅从四组离线

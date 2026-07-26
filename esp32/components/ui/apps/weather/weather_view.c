@@ -117,14 +117,6 @@ static void build_scene(lv_obj_t *parent, uint8_t scene)
     weather_animation_start(&s_targets, scene);
 }
 
-static void gesture_cb(ui_gesture_t direction, void *context)
-{
-    const weather_view_callbacks_t *callbacks = context;
-    if (callbacks != NULL && callbacks->gesture != NULL) {
-        callbacks->gesture(direction, callbacks->context);
-    }
-}
-
 static void close_cb(lv_event_t *event)
 {
     const weather_view_callbacks_t *callbacks = lv_event_get_user_data(event);
@@ -164,18 +156,29 @@ bool weather_view_render(lv_obj_t *parent,
     if (parent == NULL || state == NULL || callbacks == NULL) {
         return false;
     }
+    const bool error = state->status == APP_UI_WEATHER_STATUS_ERROR;
     lv_obj_set_style_bg_color(parent, lv_color_hex(theme_color(state->theme)), 0);
-    build_scene(parent, state->scene_index);
+    if (!error) {
+        build_scene(parent, state->condition);
+    }
 
     lv_obj_t *name = lv_label_create(parent);
-    lv_label_set_text(name, state->name);
+    lv_label_set_text(name, error ? "Weather unavailable" : state->name);
+    lv_obj_set_size(name, 330, 36);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(name, UI_FONT_28, 0);
     lv_obj_set_style_text_color(name, lv_color_white(), 0);
-    lv_obj_align(name, LV_ALIGN_TOP_MID, 0, 44);
+    lv_obj_align(name, error ? LV_ALIGN_CENTER : LV_ALIGN_TOP_MID,
+                 0, error ? 0 : 44);
 
     char temperature[16];
-    snprintf(temperature, sizeof(temperature), "%d C",
-             (int)state->temperature_c);
+    if (error) {
+        temperature[0] = '\0';
+    } else {
+        snprintf(temperature, sizeof(temperature), "%d C",
+                 (int)state->temperature_c);
+    }
     lv_obj_t *temp = lv_label_create(parent);
     lv_label_set_text(temp, temperature);
     lv_obj_set_style_text_font(temp, UI_FONT_58, 0);
@@ -200,22 +203,6 @@ bool weather_view_render(lv_obj_t *parent,
     lv_obj_set_style_text_color(metric, lv_color_hex(0xD8E4EE), 0);
     lv_obj_align(metric, LV_ALIGN_TOP_MID, 0, 362);
 
-    for (uint8_t index = 0U; index < state->scene_count; ++index) {
-        lv_obj_t *dot = lv_obj_create(parent);
-        lv_obj_set_size(dot, index == state->scene_index ? 8 : 5,
-                        index == state->scene_index ? 8 : 5);
-        lv_obj_align(dot, LV_ALIGN_TOP_MID,
-                     (int32_t)index * 18 -
-                         (int32_t)(state->scene_count - 1U) * 9,
-                     419);
-        lv_obj_remove_flag(dot, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(dot, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(
-            dot, index == state->scene_index ? LV_OPA_COVER : LV_OPA_30, 0);
-        lv_obj_set_style_border_width(dot, 0, 0);
-    }
-    (void)gesture_router_attach(parent, gesture_cb, (void *)callbacks);
     lv_obj_add_event_cb(parent, close_cb, LV_EVENT_LONG_PRESSED,
                         (void *)callbacks);
     return true;

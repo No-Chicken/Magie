@@ -15,16 +15,6 @@ static void post(app_ui_command_type_t type)
     (void)app_ui_command_post(&command);
 }
 
-static void gesture(ui_gesture_t direction, void *context)
-{
-    (void)context;
-    if (direction == UI_GESTURE_LEFT) {
-        post(APP_UI_CMD_WEATHER_NEXT);
-    } else if (direction == UI_GESTURE_RIGHT) {
-        post(APP_UI_CMD_WEATHER_PREVIOUS);
-    }
-}
-
 static void close(void *context)
 {
     (void)context;
@@ -32,7 +22,6 @@ static void close(void *context)
 }
 
 static const weather_view_callbacks_t s_callbacks = {
-    .gesture = gesture,
     .close = close,
 };
 
