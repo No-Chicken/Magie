@@ -32,18 +32,19 @@ $states = Get-Content -Raw -LiteralPath (
 function Get-CLiveSource {
     param([Parameter(Mandatory = $true)][string]$Text)
 
+    $splicedText = $Text -replace '\\\r?\n', ''
     $code = 0
     $lineComment = 1
     $blockComment = 2
     $stringLiteral = 3
     $characterLiteral = 4
     $state = $code
-    $builder = [System.Text.StringBuilder]::new($Text.Length)
+    $builder = [System.Text.StringBuilder]::new($splicedText.Length)
 
-    for ($index = 0; $index -lt $Text.Length; ++$index) {
-        $current = [int][char]$Text[$index]
-        $next = if ($index + 1 -lt $Text.Length) {
-            [int][char]$Text[$index + 1]
+    for ($index = 0; $index -lt $splicedText.Length; ++$index) {
+        $current = [int][char]$splicedText[$index]
+        $next = if ($index + 1 -lt $splicedText.Length) {
+            [int][char]$splicedText[$index + 1]
         } else {
             -1
         }
@@ -126,11 +127,11 @@ function Test-PomodoroColor {
 
     $liveText = Get-CLiveSource -Text $Text
     $literalUse =
-        $liveText -match "lv_color_hex\s*\(\s*$Hex\s*\)"
+        $liveText -match "(?<![A-Za-z0-9_])lv_color_hex\s*\(\s*$Hex\s*\)"
     $namedDefinition =
         $liveText -match "\b$Name\s*=\s*$Hex\b"
     $namedUse =
-        $liveText -match "lv_color_hex\s*\(\s*$Name\s*\)"
+        $liveText -match "(?<![A-Za-z0-9_])lv_color_hex\s*\(\s*$Name\s*\)"
     return $literalUse -or ($namedDefinition -and $namedUse)
 }
 
@@ -163,7 +164,11 @@ foreach ($adversarialFixture in @(
     '/* enum { COLOR_CARD = 0x17243A }; */ lv_color_hex(COLOR_CARD);',
     '/* enum { COLOR_CARD = 0x17243A }; lv_color_hex(COLOR_CARD); */',
     'const char *fake = "lv_color_hex(0x17243A)";',
-    'const char *fake = "enum { COLOR_CARD = 0x17243A }; lv_color_hex(COLOR_CARD);"'
+    'const char *fake = "enum { COLOR_CARD = 0x17243A }; lv_color_hex(COLOR_CARD);"',
+    ("// hidden " + [char]92 + "`nlv_color_hex(0x17243A);"),
+    ("// hidden " + [char]92 + "`r`nlv_color_hex(0x17243A);"),
+    'my_lv_color_hex(0x17243A);',
+    'enum { COLOR_CARD = 0x17243A }; my_lv_color_hex(COLOR_CARD);'
 )) {
     if (Test-PomodoroColor -Name 'COLOR_CARD' -Hex '0x17243A' `
         -Text $adversarialFixture) {
