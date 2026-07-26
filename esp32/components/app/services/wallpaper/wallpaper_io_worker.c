@@ -877,11 +877,6 @@ static esp_err_t wallpaper_io_worker_stop_locked(void)
             &worker->shutdown_guard, false)) {
         return ESP_ERR_INVALID_STATE;
     }
-    const uintptr_t worker_identity = atomic_load_explicit(
-        &s_worker_task_identity, memory_order_acquire);
-    if (worker_identity != 0U) {
-        xTaskNotifyGive((TaskHandle_t)worker_identity);
-    }
     if (!worker->worker_exit_observed) {
         const TickType_t timeout =
             pdMS_TO_TICKS(WALLPAPER_IO_STOP_TIMEOUT_MS);

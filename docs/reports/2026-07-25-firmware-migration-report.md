@@ -148,7 +148,7 @@ ESP-IDF 会把当前 Git 提交号写入应用描述符，因此任何用于记�
 - Verification: host suite 2/2, architecture suite 12/12, source-integrity,
   notification-guard concurrency regression, and a controlled full-clean
   ESP-IDF build all passed.
-- Clean-build image: `esp32\build\eebadge.bin`, 2,626,768 bytes,
-  SHA-256 `213694c50a0e4b37e2ed316691d808f4d905707d2d3e83bd0a81b139acef4c5c`.
+- Clean-build image: `esp32\build\eebadge.bin`, 2,626,752 bytes,
+  SHA-256 `88eeec9d97f5b72a9ad0e858e8acc93e4a55899129bc94967865ed93f130ec92`.
 - No device flash, serial monitor, Simulator, Flutter, or remote push was run
   for this review.

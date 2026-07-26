@@ -328,13 +328,22 @@ $workerStopBody = Get-CFunctionBody -Text $worker -Name (
     'wallpaper_io_worker_stop_locked')
 foreach ($token in @(
     'wallpaper_io_shutdown_guard_request_stop',
-    'xTaskNotifyGive',
     'worker_exited',
     'WALLPAPER_IO_STOP_TIMEOUT_MS',
     'wallpaper_ble_transport_deinit'
 )) {
     if (-not $workerStopBody.Contains($token)) {
         $failures.Add("Cooperative worker stop missing: $token")
+    }
+}
+foreach ($forbidden in @(
+    'xTaskNotifyGive',
+    's_worker_task_identity',
+    'worker->task_handle'
+)) {
+    if ($workerStopBody.Contains($forbidden)) {
+        $failures.Add(
+            "Stop can notify a stale worker task handle: $forbidden")
     }
 }
 if ($workerStopBody -match (
@@ -352,6 +361,8 @@ if ($requestIndex -lt 0 -or $waitIndex -le $requestIndex -or
 }
 foreach ($token in @(
     'wallpaper_io_shutdown_guard_stop_requested',
+    'ulTaskNotifyTake',
+    'WALLPAPER_IO_WORKER_COMMAND_POLL_MS',
     'wallpaper_io_shutdown_guard_mark_worker_exited',
     'xSemaphoreGive(worker->worker_exited)',
     'vTaskDelete(NULL)'
@@ -359,6 +370,17 @@ foreach ($token in @(
     if (-not $workerTaskBody.Contains($token)) {
         $failures.Add("Worker does not exit cooperatively: $token")
     }
+}
+$markExitedIndex = $workerTaskBody.IndexOf(
+    'wallpaper_io_shutdown_guard_mark_worker_exited')
+$signalExitedIndex = $workerTaskBody.IndexOf(
+    'xSemaphoreGive(worker->worker_exited)')
+$selfDeleteIndex = $workerTaskBody.IndexOf('vTaskDelete(NULL)')
+if ($markExitedIndex -lt 0 -or
+    $signalExitedIndex -le $markExitedIndex -or
+    $selfDeleteIndex -le $signalExitedIndex) {
+    $failures.Add(
+        'Worker exit order is not mark-exited -> semaphore -> self-delete')
 }
 $rollbackBody = Get-CFunctionBody -Text $runtime -Name (
     'rollback_runtime_start')
