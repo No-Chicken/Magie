@@ -22,6 +22,7 @@
 
 static QueueHandle_t s_command_queue;
 static bool s_started;
+static bool s_command_handler_registered;
 static task_weather_t s_weather;
 static task_pomodoro_t s_pomodoro;
 static task_codex_usage_t s_codex_usage;
@@ -107,10 +108,37 @@ static void runtime_task(void *arg)
     }
 }
 
+static esp_err_t rollback_runtime_start(void)
+{
+    if (s_command_handler_registered) {
+        const esp_err_t error = esp_event_handler_unregister(
+            APP_EVENTS, APP_EVT_UI_COMMAND,
+            command_event_handler);
+        if (error != ESP_OK) {
+            return error;
+        }
+        s_command_handler_registered = false;
+    }
+    if (s_command_queue != NULL) {
+        vQueueDelete(s_command_queue);
+        s_command_queue = NULL;
+    }
+    wallpaper_io_worker_stop();
+    return ESP_OK;
+}
+
 esp_err_t task_runtime_start(void)
 {
     if (s_started) {
         return ESP_OK;
+    }
+    if (s_command_handler_registered ||
+        s_command_queue != NULL) {
+        const esp_err_t rollback_error =
+            rollback_runtime_start();
+        if (rollback_error != ESP_OK) {
+            return rollback_error;
+        }
     }
     task_wallpaper_init(&s_wallpaper);
     (void)task_wallpaper_configure_result_drain_limit(
@@ -122,24 +150,27 @@ esp_err_t task_runtime_start(void)
     s_command_queue = xQueueCreate(
         TASK_RUNTIME_COMMAND_CAPACITY, sizeof(app_ui_command_t));
     if (s_command_queue == NULL) {
-        wallpaper_io_worker_stop();
-        return ESP_ERR_NO_MEM;
+        const esp_err_t rollback_error =
+            rollback_runtime_start();
+        return rollback_error == ESP_OK
+                   ? ESP_ERR_NO_MEM : rollback_error;
     }
     error = app_event_handler_register(
         APP_EVT_UI_COMMAND, command_event_handler, NULL);
     if (error != ESP_OK) {
-        vQueueDelete(s_command_queue);
-        s_command_queue = NULL;
-        wallpaper_io_worker_stop();
-        return error;
+        const esp_err_t rollback_error =
+            rollback_runtime_start();
+        return rollback_error == ESP_OK
+                   ? error : rollback_error;
     }
+    s_command_handler_registered = true;
     if (xTaskCreate(runtime_task, "business_runtime",
                     TASK_RUNTIME_STACK_BYTES, NULL,
                     TASK_RUNTIME_PRIORITY, NULL) != pdPASS) {
-        vQueueDelete(s_command_queue);
-        s_command_queue = NULL;
-        wallpaper_io_worker_stop();
-        return ESP_ERR_NO_MEM;
+        const esp_err_t rollback_error =
+            rollback_runtime_start();
+        return rollback_error == ESP_OK
+                   ? ESP_ERR_NO_MEM : rollback_error;
     }
     s_started = true;
     return ESP_OK;

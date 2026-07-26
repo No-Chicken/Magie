@@ -10,6 +10,8 @@
 #include "esp_spiffs.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "wallpaper_ble_transport.h"
@@ -24,6 +26,7 @@
 #define WALLPAPER_IO_UPLOAD_KEY "wp_upload.tmp"
 #define WALLPAPER_IO_LOGICAL_WINDOW 4U
 #define WALLPAPER_IO_BUILTIN_ID_BASE UINT32_C(0x80000000)
+#define WALLPAPER_IO_RESET_QUEUE_DEPTH 1U
 
 typedef struct {
     task_wallpaper_t *business;
@@ -38,7 +41,11 @@ typedef struct {
     eebadge_kv_store_t kv;
     wallpaper_transfer_storage_error_t last_storage_error;
     TaskHandle_t task_handle;
+    QueueHandle_t reset_queue;
+    SemaphoreHandle_t reset_lock;
+    SemaphoreHandle_t reset_done;
     uint64_t active_session_epoch;
+    bool reset_result;
     bool started;
 } wallpaper_io_worker_t;
 
@@ -47,6 +54,12 @@ static wallpaper_io_worker_t s_worker;
 static uint64_t now_seconds(void)
 {
     return (uint64_t)esp_timer_get_time() / UINT64_C(1000000);
+}
+
+static void write_u16_le(uint8_t *bytes, uint16_t value)
+{
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8U);
 }
 
 static uint16_t repository_count(const wallpaper_io_worker_t *worker)
@@ -261,6 +274,32 @@ static bool publish_wire_status(
         &worker->transport, bytes, length);
 }
 
+static bool publish_idle_status(wallpaper_io_worker_t *worker)
+{
+    /*
+     * V1 has no standalone IDLE opcode. The readable cache therefore uses
+     * the PROGRESS Status envelope with the explicit IDLE state and zero
+     * transfer fields; it is never treated as a transfer acknowledgement.
+     */
+    uint8_t bytes[WALLPAPER_STATUS_FRAME_BYTES] = {
+        [0] = 'E',
+        [1] = 'E',
+        [2] = 'P',
+        [3] = 'W',
+        [4] = WALLPAPER_PROTOCOL_VERSION,
+        [5] = WALLPAPER_OP_PROGRESS,
+        [6] = WALLPAPER_STATUS_PAYLOAD_BYTES,
+        [12] = WALLPAPER_STATE_IDLE,
+    };
+    _Static_assert(
+        WALLPAPER_STATUS_FRAME_BYTES == 32U,
+        "Wallpaper v1 Status must remain exactly 32 bytes");
+    write_u16_le(&bytes[22], repository_count(worker));
+    write_u16_le(&bytes[24], repository_capacity(worker));
+    return wallpaper_ble_transport_publish_status(
+        &worker->transport, bytes, WALLPAPER_STATUS_FRAME_BYTES);
+}
+
 static void publish_transfer_result(
     wallpaper_io_worker_t *worker,
     const wallpaper_transfer_result_t *result)
@@ -410,6 +449,7 @@ static void handle_secured(
         decision == WALLPAPER_OWNER_DECISION_CLAIMED) {
         wallpaper_ble_transport_authorize_connection(
             &worker->transport, event->connection_handle, true);
+        (void)publish_idle_status(worker);
         publish_ble_state(
             worker, APP_UI_WALLPAPER_BLE_ACTIVE,
             APP_UI_WALLPAPER_BLE_STATUS_READY,
@@ -434,6 +474,12 @@ static void handle_transport_event(
     wallpaper_io_worker_t *worker,
     const wallpaper_ble_event_t *event)
 {
+    if (event->session_epoch != worker->active_session_epoch ||
+        event->transport_generation !=
+            wallpaper_ble_transport_generation(
+                &worker->transport)) {
+        return;
+    }
     if (event->type == WALLPAPER_BLE_EVENT_SECURED) {
         handle_secured(worker, event);
     } else if (event->type == WALLPAPER_BLE_EVENT_DISCONNECTED) {
@@ -525,8 +571,12 @@ static bool handle_worker_command(
                 worker->business, command)) {
             return false;
         }
+        (void)publish_idle_status(worker);
         if (!wallpaper_ble_transport_start_advertising(
-                &worker->transport, pairing, passkey)) {
+                &worker->transport, pairing, passkey,
+                command->session_epoch)) {
+            wallpaper_ble_transport_stop_advertising(
+                &worker->transport);
             worker->active_session_epoch = command->session_epoch;
             publish_ble_state(
                 worker, APP_UI_WALLPAPER_BLE_ACTIVE,
@@ -568,10 +618,38 @@ static bool handle_worker_command(
     return false;
 }
 
+static bool perform_factory_reset(wallpaper_io_worker_t *worker)
+{
+    (void)wallpaper_transfer_service_close(&worker->transfer);
+    worker->active_session_epoch = 0U;
+    if (!wallpaper_ble_transport_factory_reset(
+            &worker->transport) ||
+        !wallpaper_repository_factory_reset(
+            &worker->repository) ||
+        !wallpaper_owner_store_factory_reset(
+            &worker->owner_store)) {
+        return false;
+    }
+    const wallpaper_status_frame_t status =
+        wallpaper_transfer_service_factory_reset(
+            &worker->transfer, repository_count(worker),
+            repository_capacity(worker));
+    (void)publish_idle_status(worker);
+    return status.error_code == WALLPAPER_ERROR_NONE;
+}
+
 static void worker_task(void *arg)
 {
     wallpaper_io_worker_t *worker = arg;
     for (;;) {
+        uint8_t reset_request;
+        if (xQueueReceive(
+                worker->reset_queue, &reset_request, 0) == pdTRUE) {
+            (void)reset_request;
+            worker->reset_result = perform_factory_reset(worker);
+            (void)xSemaphoreGive(worker->reset_done);
+            continue;
+        }
         bool teardown = false;
         task_wallpaper_worker_command_t command;
         if (task_wallpaper_take_worker_command(
@@ -582,7 +660,8 @@ static void worker_task(void *arg)
         if (!teardown && worker->active_session_epoch != 0U) {
             wallpaper_ble_event_t event;
             if (wallpaper_ble_transport_take_event(
-                    &worker->transport, &event)) {
+                    &worker->transport,
+                    worker->active_session_epoch, &event)) {
                 handle_transport_event(worker, &event);
             }
             const wallpaper_status_frame_t timeout =
@@ -601,6 +680,15 @@ static void worker_task(void *arg)
 static void cleanup_start_failure(wallpaper_io_worker_t *worker)
 {
     wallpaper_ble_transport_deinit(&worker->transport);
+    if (worker->reset_done != NULL) {
+        vSemaphoreDelete(worker->reset_done);
+    }
+    if (worker->reset_lock != NULL) {
+        vSemaphoreDelete(worker->reset_lock);
+    }
+    if (worker->reset_queue != NULL) {
+        vQueueDelete(worker->reset_queue);
+    }
     eebadge_nvs_close(&worker->nvs);
     (void)esp_vfs_spiffs_unregister(
         WALLPAPER_IO_BLOB_PARTITION);
@@ -619,6 +707,16 @@ esp_err_t wallpaper_io_worker_start(task_wallpaper_t *business)
     }
     memset(worker, 0, sizeof(*worker));
     worker->business = business;
+    worker->reset_queue = xQueueCreate(
+        WALLPAPER_IO_RESET_QUEUE_DEPTH, sizeof(uint8_t));
+    worker->reset_lock = xSemaphoreCreateMutex();
+    worker->reset_done = xSemaphoreCreateBinary();
+    if (worker->reset_queue == NULL ||
+        worker->reset_lock == NULL ||
+        worker->reset_done == NULL) {
+        cleanup_start_failure(worker);
+        return ESP_ERR_NO_MEM;
+    }
 
     const esp_err_t nvs_error = nvs_flash_init();
     if (nvs_error != ESP_OK) {
@@ -664,6 +762,7 @@ esp_err_t wallpaper_io_worker_start(task_wallpaper_t *business)
         cleanup_start_failure(worker);
         return transport_error;
     }
+    (void)publish_idle_status(worker);
     if (xTaskCreate(
             worker_task, "wallpaper_io",
             WALLPAPER_IO_WORKER_STACK_BYTES, worker,
@@ -686,6 +785,9 @@ void wallpaper_io_worker_stop(void)
         vTaskDelete(worker->task_handle);
     }
     wallpaper_ble_transport_deinit(&worker->transport);
+    vSemaphoreDelete(worker->reset_done);
+    vSemaphoreDelete(worker->reset_lock);
+    vQueueDelete(worker->reset_queue);
     eebadge_nvs_close(&worker->nvs);
     (void)esp_vfs_spiffs_unregister(
         WALLPAPER_IO_BLOB_PARTITION);
@@ -698,18 +800,18 @@ bool wallpaper_io_worker_factory_reset(void)
     if (!worker->started) {
         return false;
     }
-    (void)wallpaper_transfer_service_close(&worker->transfer);
-    if (!wallpaper_ble_transport_factory_reset(
-            &worker->transport) ||
-        !wallpaper_repository_factory_reset(
-            &worker->repository) ||
-        !wallpaper_owner_store_factory_reset(
-            &worker->owner_store)) {
+    if (xSemaphoreTake(
+            worker->reset_lock, portMAX_DELAY) != pdTRUE) {
         return false;
     }
-    (void)wallpaper_transfer_service_factory_reset(
-        &worker->transfer, repository_count(worker),
-        repository_capacity(worker));
-    worker->active_session_epoch = 0U;
-    return true;
+    const uint8_t request = 1U;
+    bool result = false;
+    if (xQueueSend(
+            worker->reset_queue, &request, portMAX_DELAY) == pdTRUE &&
+        xSemaphoreTake(
+            worker->reset_done, portMAX_DELAY) == pdTRUE) {
+        result = worker->reset_result;
+    }
+    (void)xSemaphoreGive(worker->reset_lock);
+    return result;
 }

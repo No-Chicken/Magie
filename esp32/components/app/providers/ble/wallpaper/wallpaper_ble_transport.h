@@ -8,6 +8,7 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "wallpaper_protocol.h"
 #include "wallpaper_owner_store.h"
 
 /*
@@ -33,6 +34,8 @@ typedef enum {
 typedef struct {
     wallpaper_ble_event_type_t type;
     uint16_t connection_handle;
+    uint64_t session_epoch;
+    uint32_t transport_generation;
     wallpaper_owner_identity_t peer;
     wallpaper_owner_security_t security;
     uint16_t frame_length;
@@ -44,17 +47,22 @@ typedef struct {
     portMUX_TYPE status_lock;
     _Atomic uint16_t connection_handle;
     _Atomic uint16_t authorized_connection_handle;
+    _Atomic uint64_t active_session_epoch;
+    _Atomic uint64_t connection_session_epoch;
+    _Atomic uint32_t transport_generation;
+    _Atomic uint32_t connection_generation;
     _Atomic uint32_t passkey;
     _Atomic bool passkey_valid;
     _Atomic bool host_ready;
     _Atomic bool advertising_requested;
     _Atomic bool overflow_busy;
+    _Atomic uint32_t overflow_generation;
     uint8_t own_address_type;
     uint16_t control_value_handle;
     uint16_t data_value_handle;
     uint16_t status_value_handle;
     uint16_t device_info_value_handle;
-    uint8_t status_value[32];
+    uint8_t status_value[WALLPAPER_STATUS_FRAME_BYTES];
     uint16_t status_length;
     bool initialized;
 } wallpaper_ble_transport_t;
@@ -65,14 +73,18 @@ void wallpaper_ble_transport_deinit(
     wallpaper_ble_transport_t *transport);
 bool wallpaper_ble_transport_start_advertising(
     wallpaper_ble_transport_t *transport,
-    bool pairing_enabled, uint32_t passkey);
+    bool pairing_enabled, uint32_t passkey,
+    uint64_t session_epoch);
 void wallpaper_ble_transport_stop_advertising(
     wallpaper_ble_transport_t *transport);
 void wallpaper_ble_transport_disconnect(
     wallpaper_ble_transport_t *transport);
 bool wallpaper_ble_transport_take_event(
     wallpaper_ble_transport_t *transport,
+    uint64_t expected_session_epoch,
     wallpaper_ble_event_t *event);
+uint32_t wallpaper_ble_transport_generation(
+    const wallpaper_ble_transport_t *transport);
 void wallpaper_ble_transport_authorize_connection(
     wallpaper_ble_transport_t *transport,
     uint16_t connection_handle, bool authorized);
