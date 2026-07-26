@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceSetSha256": "8afc9b1e4722e340b4a8b1ea14bc17c9efb525e3b81c2f6b504336b127033c63",
+  "sourceSetSha256": "00071333d019c933b861d68d9c322a08943d7814fc62cfd43dc72fda4656f8f8",
   "files": [
     {
       "sourceId": "eepakiFirmware",
@@ -326,13 +326,6 @@
     },
     {
       "sourceId": "simulator",
-      "source": "simulator/apps/wallpaper/resources/wallpaper_assets.c",
-      "destination": "components/ui/assets/wallpaper/wallpaper_assets.c",
-      "classification": "unchanged",
-      "responsibility": "ui"
-    },
-    {
-      "sourceId": "simulator",
       "source": "simulator/apps/codex_usage/src/codex_usage_state.c",
       "destination": "components/app/domain/codex_usage/codex_usage_state.c",
       "classification": "adapt-required",
@@ -419,13 +412,6 @@
       "sourceId": "simulator",
       "source": "simulator/apps/codex_usage/resources/codex-usage-ui-corpus-v1.txt",
       "destination": "components/ui/fonts/corpus/codex-usage-ui-corpus-v1.txt",
-      "classification": "unchanged",
-      "responsibility": "ui"
-    },
-    {
-      "sourceId": "simulator",
-      "source": "simulator/apps/wallpaper/resources/wallpaper_assets.h",
-      "destination": "components/ui/assets/wallpaper/wallpaper_assets.h",
       "classification": "unchanged",
       "responsibility": "ui"
     },

@@ -60,13 +60,17 @@ foreach ($destination in $obsoleteWeatherDestinations) {
 }
 $obsoleteWallpaperDestinations = @(
     'components/app/providers/demo/wallpaper/wallpaper_repository.c',
-    'components/app/providers/demo/wallpaper/wallpaper_repository.h'
+    'components/app/providers/demo/wallpaper/wallpaper_repository.h',
+    'components/ui/assets/wallpaper/wallpaper_assets.c',
+    'components/ui/assets/wallpaper/wallpaper_assets.h'
 )
 foreach ($destination in $obsoleteWallpaperDestinations) {
     if ($destination -in @($map.files.destination)) {
-        throw "Source map retains obsolete Wallpaper demo provider: $destination"
+        throw "Source map retains obsolete Wallpaper mapping: $destination"
     }
-    if (Test-Path -LiteralPath (Join-Path $projectRoot $destination)) {
+    if ($destination.StartsWith(
+            'components/app/providers/demo/', [StringComparison]::Ordinal) -and
+        (Test-Path -LiteralPath (Join-Path $projectRoot $destination))) {
         throw "Obsolete Wallpaper demo provider was reintroduced: $destination"
     }
 }

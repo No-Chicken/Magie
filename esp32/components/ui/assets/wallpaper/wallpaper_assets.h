@@ -3,9 +3,6 @@
 
 #include "lvgl.h"
 
-LV_IMAGE_DECLARE(wallpaper_asset_aurora);
-LV_IMAGE_DECLARE(wallpaper_asset_sunset);
-LV_IMAGE_DECLARE(wallpaper_asset_ocean);
-LV_IMAGE_DECLARE(wallpaper_asset_bloom);
+LV_IMAGE_DECLARE(wallpaper_asset_eepaki);
 
 #endif
