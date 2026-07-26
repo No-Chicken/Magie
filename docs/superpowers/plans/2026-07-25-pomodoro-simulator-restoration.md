@@ -302,7 +302,9 @@ git commit -m "feat: restore pomodoro digit settings"
 - Modify: `esp32/components/ui/apps/pomodoro/pomodoro_controller.h`
 - Modify: `esp32/components/ui/apps/pomodoro/pomodoro_view.c`
 - Modify: `esp32/components/ui/apps/pomodoro/pomodoro_view.h`
+- Modify: `esp32/components/ui/common/lv_lib_pm.c`
 - Modify: `esp32/tests/host/app_interaction_bindings_test.c`
+- Modify: `esp32/tests/host/page_manager_test.c`
 - Modify: `esp32/tests/host/pomodoro_view_test.c`
 - Modify: `esp32/tests/architecture/codex-pomodoro-ui.test.ps1`
 
@@ -340,6 +342,11 @@ fixed-owner View API. Remove the corresponding legacy-only host-test block
 from `pomodoro_view_test.c`; retain all direct owner lifetime, geometry,
 settings, roller, failure-injection, and callback tests.
 
+Because page Controllers own static View instances, Page Manager navigation to
+the already-current page must return `ESP_OK` as a no-op before target build.
+Cover both animated and direct same-page requests in `page_manager_test.c`;
+they must not build, leave, destroy, enter, allocate an object, or add a timer.
+
 Opening settings posts `APP_UI_CMD_HOLD_CANCEL`, posts
 `APP_UI_CMD_POMODORO_PAUSE` only when running, then opens the local overlay.
 Cancel does not resume automatically. Confirm posts the existing typed
@@ -361,7 +368,9 @@ git add -- esp32/components/ui/apps/pomodoro/pomodoro_controller.c `
   esp32/components/ui/apps/pomodoro/pomodoro_controller.h `
   esp32/components/ui/apps/pomodoro/pomodoro_view.c `
   esp32/components/ui/apps/pomodoro/pomodoro_view.h `
+  esp32/components/ui/common/lv_lib_pm.c `
   esp32/tests/host/app_interaction_bindings_test.c `
+  esp32/tests/host/page_manager_test.c `
   esp32/tests/host/pomodoro_view_test.c `
   esp32/tests/architecture/codex-pomodoro-ui.test.ps1
 git commit -m "fix: update pomodoro view in place"
