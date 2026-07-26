@@ -97,7 +97,6 @@ typedef struct {
     bool wallpaper_open;
     bool staging_live;
     bool has_last_frame;
-    bool last_frame_acknowledged;
     bool grant_pending;
     bool disconnected;
 } wallpaper_transfer_service_t;

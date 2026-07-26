@@ -303,7 +303,6 @@ static void clear_transaction(wallpaper_transfer_service_t *service)
     service->pending_grant_token = 0U;
     service->staging_live = false;
     service->has_last_frame = false;
-    service->last_frame_acknowledged = false;
     service->grant_pending = false;
     service->disconnected = false;
 }
@@ -554,7 +553,6 @@ wallpaper_transfer_result_t wallpaper_transfer_service_begin(
     service->next_offset = 0U;
     service->staging_live = true;
     service->has_last_frame = false;
-    service->last_frame_acknowledged = false;
     service->disconnected = false;
     const uint64_t grant_token = create_pending_grant(service);
     return status_result(status_value(
@@ -577,9 +575,6 @@ bool wallpaper_transfer_service_status_published(
     service->grant_pending = false;
     service->pending_grant_token = 0U;
     service->window_credits = service->logical_window;
-    if (service->has_last_frame) {
-        service->last_frame_acknowledged = true;
-    }
     return true;
 }
 
@@ -706,7 +701,6 @@ wallpaper_transfer_result_t wallpaper_transfer_service_data(
     service->last_length = (uint16_t)frame->data.length;
     service->last_crc32 = frame->crc32;
     service->has_last_frame = true;
-    service->last_frame_acknowledged = false;
     service->next_offset += (uint32_t)frame->data.length;
     --service->window_credits;
     if (service->window_credits == 0U) {
@@ -743,9 +737,6 @@ wallpaper_transfer_result_t wallpaper_transfer_service_query(
         return status_result(expired, 0U);
     }
     service->disconnected = false;
-    if (service->has_last_frame) {
-        service->last_frame_acknowledged = false;
-    }
     const uint64_t grant_token = create_pending_grant(service);
     return status_result(
         progress_status(service, service->logical_window), grant_token);
