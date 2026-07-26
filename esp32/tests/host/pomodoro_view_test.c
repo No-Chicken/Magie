@@ -20,9 +20,13 @@ typedef struct {
     uint32_t toggle_count;
     uint32_t reset_count;
     uint32_t settings_count;
+    uint32_t settings_close_count;
+    uint32_t duration_count;
     uint32_t hold_begin_count;
     uint32_t hold_release_count;
     uint32_t hold_cancel_count;
+    uint8_t duration_phase;
+    uint32_t duration_seconds;
 } callback_counts_t;
 
 typedef struct {
@@ -57,16 +61,20 @@ static void on_reset(void *context)
 
 static void on_settings(bool open, void *context)
 {
-    assert(open);
-    ++((callback_counts_t *)context)->settings_count;
+    callback_counts_t *counts = context;
+    if (open) {
+        ++counts->settings_count;
+    } else {
+        ++counts->settings_close_count;
+    }
 }
 
 static void on_duration(uint8_t phase, uint32_t seconds, void *context)
 {
-    (void)phase;
-    (void)seconds;
-    (void)context;
-    assert(!"Task 2 face must not apply a duration");
+    callback_counts_t *counts = context;
+    ++counts->duration_count;
+    counts->duration_phase = phase;
+    counts->duration_seconds = seconds;
 }
 
 static void on_hold_begin(void *context)
@@ -241,7 +249,7 @@ static void test_face_updates_in_place(void)
     const uint32_t initial_live_objects = fake_lvgl_live_object_count();
     const uint32_t initial_callbacks =
         fake_lvgl_registered_callback_count();
-    assert(initial_callbacks == 19U);
+    assert(initial_callbacks == 25U);
     for (size_t index = 0U; index < 5U; ++index) {
         static const lv_event_code_t hold_events[] = {
             LV_EVENT_PRESSED,
@@ -324,6 +332,202 @@ static void test_face_updates_in_place(void)
     assert(counts.reset_count == 1U);
     assert(counts.settings_count == 1U);
 
+    pomodoro_view_destroy(&view);
+    assert(view.surface == NULL);
+    assert(fake_lvgl_live_object_count() == 1U);
+    assert(fake_lvgl_registered_callback_count() == 0U);
+    lv_obj_delete(parent);
+    fake_lvgl_reset();
+}
+
+static void test_settings_overlay_is_persistent_and_hidden(void)
+{
+    fake_lvgl_reset();
+    callback_counts_t counts = {0};
+    pomodoro_view_callbacks_t view_callbacks = callbacks(&counts);
+    pomodoro_view_t view = {0};
+    lv_obj_t *parent = lv_obj_create(NULL);
+    assert(parent != NULL);
+    assert(pomodoro_view_create(&view, parent, &view_callbacks));
+
+    assert(view.settings_overlay != NULL);
+    assert(view.settings_panel != NULL);
+    for (size_t index = 0U; index < 4U; ++index) {
+        assert(view.rollers[index] != NULL);
+    }
+    assert(view.settings_hint != NULL);
+    assert(view.cancel != NULL);
+    assert(view.confirm != NULL);
+    assert((fake_lvgl_flags(view.settings_overlay) &
+            LV_OBJ_FLAG_HIDDEN) != 0U);
+
+    pomodoro_view_destroy(&view);
+    lv_obj_delete(parent);
+    fake_lvgl_reset();
+}
+
+static void set_digits(pomodoro_view_t *view, uint32_t m1, uint32_t m2,
+                       uint32_t s1, uint32_t s2)
+{
+    const uint32_t digits[4] = {m1, m2, s1, s2};
+    for (size_t index = 0U; index < 4U; ++index) {
+        lv_roller_set_selected(
+            view->rollers[index], digits[index], LV_ANIM_OFF);
+    }
+}
+
+static void assert_digits(const pomodoro_view_t *view, uint32_t m1,
+                          uint32_t m2, uint32_t s1, uint32_t s2)
+{
+    const uint32_t digits[4] = {m1, m2, s1, s2};
+    for (size_t index = 0U; index < 4U; ++index) {
+        assert(fake_lvgl_roller_selected(view->rollers[index]) ==
+               digits[index]);
+    }
+}
+
+static void assert_modal_input_never_begins_hold(
+    pomodoro_view_t *view, callback_counts_t *counts)
+{
+    lv_obj_t *targets[] = {
+        view->settings_overlay,
+        view->settings_panel,
+        view->rollers[0],
+        view->rollers[1],
+        view->rollers[2],
+        view->rollers[3],
+        view->cancel,
+        view->confirm,
+    };
+    const uint32_t before = counts->hold_begin_count;
+    for (size_t index = 0U;
+         index < sizeof(targets) / sizeof(targets[0]); ++index) {
+        assert(lv_obj_send_event(
+                   targets[index], LV_EVENT_PRESSED, NULL) ==
+               LV_RESULT_OK);
+        assert(lv_obj_send_event(
+                   targets[index], LV_EVENT_PRESS_LOST, NULL) ==
+               LV_RESULT_OK);
+        assert(lv_obj_send_event(
+                   targets[index], LV_EVENT_CANCEL, NULL) ==
+               LV_RESULT_OK);
+    }
+    assert(counts->hold_begin_count == before);
+}
+
+static void test_settings_digits_validation_and_lifecycle(void)
+{
+    static const char ten_digits[] =
+        "0\n1\n2\n3\n4\n5\n6\n7\n8\n9";
+    static const char six_digits[] = "0\n1\n2\n3\n4\n5";
+    fake_lvgl_reset();
+    callback_counts_t counts = {0};
+    pomodoro_view_callbacks_t view_callbacks = callbacks(&counts);
+    pomodoro_view_t view = {0};
+    lv_obj_t *parent = lv_obj_create(NULL);
+    assert(parent != NULL);
+    assert(pomodoro_view_create(&view, parent, &view_callbacks));
+
+    app_ui_pomodoro_state_t state = focus_state();
+    pomodoro_view_update(&view, &state);
+    const uint32_t live_objects = fake_lvgl_live_object_count();
+    const uint32_t registered_callbacks =
+        fake_lvgl_registered_callback_count();
+
+    for (size_t index = 0U; index < 4U; ++index) {
+        assert(strcmp(
+                   fake_lvgl_roller_options(view.rollers[index]),
+                   index == 2U ? six_digits : ten_digits) == 0);
+        assert(fake_lvgl_roller_mode(view.rollers[index]) ==
+               LV_ROLLER_MODE_INFINITE);
+        assert(fake_lvgl_roller_visible_rows(view.rollers[index]) == 3U);
+        assert((fake_lvgl_flags(view.rollers[index]) &
+                LV_OBJ_FLAG_SCROLL_MOMENTUM) != 0U);
+        assert((fake_lvgl_flags(view.rollers[index]) &
+                LV_OBJ_FLAG_SCROLL_ELASTIC) != 0U);
+        assert(fake_lvgl_scroll_snap_y(view.rollers[index]) ==
+               LV_SCROLL_SNAP_CENTER);
+        assert(fake_lvgl_event_count(
+                   view.rollers[index], LV_EVENT_RELEASED) == 1U);
+        assert(fake_lvgl_event_count(
+                   view.rollers[index], LV_EVENT_VALUE_CHANGED) == 0U);
+    }
+
+    assert(lv_obj_send_event(
+               view.timer_hit, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(counts.settings_count == 1U);
+    assert(counts.settings_close_count == 0U);
+    assert(view.settings_open);
+    assert((fake_lvgl_flags(view.settings_overlay) &
+            LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert_digits(&view, 2U, 5U, 0U, 0U);
+    assert(fake_lvgl_live_object_count() == live_objects);
+    assert(fake_lvgl_registered_callback_count() == registered_callbacks);
+    assert_modal_input_never_begins_hold(&view, &counts);
+
+    set_digits(&view, 0U, 0U, 0U, 0U);
+    assert(lv_obj_send_event(
+               view.rollers[3], LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
+    assert(fake_lvgl_has_state(view.confirm, LV_STATE_DISABLED));
+    assert(strcmp(
+               fake_lvgl_label_text(view.settings_hint),
+               "Set at least 1 second") == 0);
+
+    set_digits(&view, 0U, 0U, 0U, 1U);
+    assert(lv_obj_send_event(
+               view.rollers[3], LV_EVENT_VALUE_CHANGED, NULL) ==
+           LV_RESULT_OK);
+    assert(counts.duration_count == 0U);
+    assert(fake_lvgl_has_state(view.confirm, LV_STATE_DISABLED));
+    assert(lv_obj_send_event(
+               view.rollers[3], LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
+    assert(!fake_lvgl_has_state(view.confirm, LV_STATE_DISABLED));
+    assert(counts.duration_count == 0U);
+    assert(lv_obj_send_event(
+               view.confirm, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(counts.duration_count == 1U);
+    assert(counts.duration_phase == 0U);
+    assert(counts.duration_seconds == 1U);
+    assert(counts.settings_close_count == 1U);
+    assert(!view.settings_open);
+    assert((fake_lvgl_flags(view.settings_overlay) &
+            LV_OBJ_FLAG_HIDDEN) != 0U);
+    assert(fake_lvgl_live_object_count() == live_objects);
+    assert(fake_lvgl_registered_callback_count() == registered_callbacks);
+
+    state.duration_seconds = 5999U;
+    state.remaining_seconds = 5999U;
+    pomodoro_view_update(&view, &state);
+    assert(lv_obj_send_event(
+               view.timer_hit, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(counts.settings_count == 2U);
+    assert_digits(&view, 9U, 9U, 5U, 9U);
+    assert(lv_obj_send_event(
+               view.confirm, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(counts.duration_count == 2U);
+    assert(counts.duration_seconds == 5999U);
+    assert(counts.settings_close_count == 2U);
+
+    state.duration_seconds = 300U;
+    state.remaining_seconds = 300U;
+    state.phase = 1U;
+    pomodoro_view_update(&view, &state);
+    assert(lv_obj_send_event(
+               view.timer_hit, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(counts.settings_count == 3U);
+    assert_digits(&view, 0U, 5U, 0U, 0U);
+    const uint32_t duration_count = counts.duration_count;
+    assert(lv_obj_send_event(
+               view.cancel, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(counts.duration_count == duration_count);
+    assert(counts.settings_close_count == 3U);
+    assert(!view.settings_open);
+    assert(fake_lvgl_live_object_count() == live_objects);
+    assert(fake_lvgl_registered_callback_count() == registered_callbacks);
+
+    assert(lv_obj_send_event(
+               view.timer_hit, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(view.settings_open);
     pomodoro_view_destroy(&view);
     assert(view.surface == NULL);
     assert(fake_lvgl_live_object_count() == 1U);
@@ -490,6 +694,8 @@ static void test_fake_delete_matches_parent_first_lvgl_order(void)
 int main(void)
 {
     test_face_updates_in_place();
+    test_settings_overlay_is_persistent_and_hidden();
+    test_settings_digits_validation_and_lifecycle();
     test_every_owner_create_failure_is_retryable();
     test_every_legacy_failure_clears_parent_and_retries();
     test_fake_async_is_deferred_and_cancellable();

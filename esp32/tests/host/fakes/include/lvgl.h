@@ -27,6 +27,7 @@ typedef enum {
     LV_EVENT_CANCEL,
     LV_EVENT_DELETE,
     LV_EVENT_VALUE_CHANGED,
+    LV_EVENT_SCROLL_BEGIN,
 } lv_event_code_t;
 
 typedef enum {
@@ -90,6 +91,12 @@ struct lv_obj_t {
     lv_color_t arc_color_indicator;
     lv_opa_t arc_opa_main;
     lv_opa_t arc_opa_indicator;
+    char roller_options[FAKE_LVGL_TEXT_CAPACITY];
+    int32_t roller_mode;
+    uint32_t roller_visible_rows;
+    int32_t scroll_snap_y;
+    uint32_t states;
+    uint32_t anim_duration;
     lv_event_dsc_t events[FAKE_LVGL_MAX_EVENTS_PER_OBJECT];
     size_t event_count;
 };
@@ -118,12 +125,16 @@ typedef enum {
 #define LV_OBJ_FLAG_CLICKABLE (1U << 1)
 #define LV_OBJ_FLAG_HIDDEN (1U << 2)
 #define LV_OBJ_FLAG_OVERFLOW_VISIBLE (1U << 3)
+#define LV_OBJ_FLAG_SCROLL_MOMENTUM (1U << 4)
+#define LV_OBJ_FLAG_SCROLL_ELASTIC (1U << 5)
 
 #define LV_PART_MAIN (1U << 0)
 #define LV_PART_INDICATOR (1U << 1)
 #define LV_PART_KNOB (1U << 2)
+#define LV_PART_SELECTED (1U << 3)
 #define LV_STATE_ANY (1U << 8)
 #define LV_STATE_PRESSED (1U << 9)
+#define LV_STATE_DISABLED (1U << 10)
 
 #define LV_ALIGN_CENTER 0
 #define LV_ALIGN_TOP_MID 1
@@ -134,13 +145,17 @@ typedef enum {
 #define LV_OPA_TRANSP 0U
 #define LV_OPA_30 77U
 #define LV_OPA_60 153U
+#define LV_OPA_80 204U
 #define LV_OPA_COVER 255U
 
 #define LV_LABEL_LONG_DOT 1
 #define LV_LABEL_LONG_MODE_DOTS LV_LABEL_LONG_DOT
 #define LV_TEXT_ALIGN_CENTER 0
 #define LV_ROLLER_MODE_NORMAL 0
+#define LV_ROLLER_MODE_INFINITE 1
 #define LV_ANIM_OFF 0
+#define LV_SCROLL_SNAP_NONE 0
+#define LV_SCROLL_SNAP_CENTER 1
 #define LV_IMAGE_ALIGN_COVER 0
 
 #define LV_IMAGE_DECLARE(name) extern const lv_image_dsc_t name
@@ -187,6 +202,10 @@ void lv_obj_set_style_text_color(lv_obj_t *object, lv_color_t color,
                                  uint32_t selector);
 void lv_obj_set_style_text_align(lv_obj_t *object, int32_t align,
                                  uint32_t selector);
+void lv_obj_set_style_text_line_space(lv_obj_t *object, int32_t value,
+                                      uint32_t selector);
+void lv_obj_set_style_anim_duration(lv_obj_t *object, uint32_t duration,
+                                    uint32_t selector);
 void lv_obj_set_style_shadow_width(lv_obj_t *object, int32_t width,
                                    uint32_t selector);
 void lv_obj_set_style_arc_width(lv_obj_t *object, int32_t width,
@@ -198,6 +217,9 @@ void lv_obj_set_style_arc_opa(lv_obj_t *object, lv_opa_t opacity,
 void lv_obj_set_style_arc_rounded(lv_obj_t *object, bool rounded,
                                   uint32_t selector);
 void lv_obj_move_foreground(lv_obj_t *object);
+void lv_obj_set_scroll_snap_y(lv_obj_t *object, int32_t snap);
+void lv_obj_add_state(lv_obj_t *object, uint32_t state);
+void lv_obj_remove_state(lv_obj_t *object, uint32_t state);
 void lv_obj_set_user_data(lv_obj_t *object, void *user_data);
 void *lv_obj_get_user_data(const lv_obj_t *object);
 lv_event_dsc_t *lv_obj_add_event_cb(lv_obj_t *object, lv_event_cb_t callback,
@@ -279,4 +301,10 @@ int32_t fake_lvgl_arc_bg_end(const lv_obj_t *object);
 int32_t fake_lvgl_arc_value(const lv_obj_t *object);
 int32_t fake_lvgl_arc_width(const lv_obj_t *object, uint32_t part);
 lv_color_t fake_lvgl_arc_color(const lv_obj_t *object, uint32_t part);
+const char *fake_lvgl_roller_options(const lv_obj_t *object);
+int32_t fake_lvgl_roller_mode(const lv_obj_t *object);
+uint32_t fake_lvgl_roller_visible_rows(const lv_obj_t *object);
+uint32_t fake_lvgl_roller_selected(const lv_obj_t *object);
+int32_t fake_lvgl_scroll_snap_y(const lv_obj_t *object);
+bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state);
 void fake_lvgl_set_gesture_dir(lv_dir_t direction);

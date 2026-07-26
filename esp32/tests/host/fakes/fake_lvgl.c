@@ -206,7 +206,17 @@ FAKE_NOOP_OBJECT_3(lv_obj_set_style_pad_all, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_clip_corner, bool, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_font, const lv_font_t *, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_align, int32_t, uint32_t)
+FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_line_space, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_arc_rounded, bool, uint32_t)
+
+void lv_obj_set_style_anim_duration(lv_obj_t *object, uint32_t duration,
+                                    uint32_t selector)
+{
+    (void)selector;
+    if (lv_obj_is_valid(object)) {
+        object->anim_duration = duration;
+    }
+}
 
 void lv_obj_set_style_shadow_width(lv_obj_t *object, int32_t width,
                                    uint32_t selector)
@@ -271,6 +281,27 @@ void lv_obj_remove_style(lv_obj_t *object, const void *style,
 void lv_obj_move_foreground(lv_obj_t *object)
 {
     (void)object;
+}
+
+void lv_obj_set_scroll_snap_y(lv_obj_t *object, int32_t snap)
+{
+    if (lv_obj_is_valid(object)) {
+        object->scroll_snap_y = snap;
+    }
+}
+
+void lv_obj_add_state(lv_obj_t *object, uint32_t state)
+{
+    if (lv_obj_is_valid(object)) {
+        object->states |= state;
+    }
+}
+
+void lv_obj_remove_state(lv_obj_t *object, uint32_t state)
+{
+    if (lv_obj_is_valid(object)) {
+        object->states &= ~state;
+    }
 }
 
 void lv_obj_set_style_bg_opa(lv_obj_t *object, lv_opa_t opacity,
@@ -494,15 +525,22 @@ void lv_image_set_inner_align(lv_obj_t *object, int32_t align)
 void lv_roller_set_options(lv_obj_t *object, const char *options,
                            int32_t mode)
 {
-    (void)object;
-    (void)options;
-    (void)mode;
+    if (!lv_obj_is_valid(object)) {
+        return;
+    }
+    const char *source = options != NULL ? options : "";
+    (void)strncpy(
+        object->roller_options, source,
+        sizeof(object->roller_options) - 1U);
+    object->roller_options[sizeof(object->roller_options) - 1U] = '\0';
+    object->roller_mode = mode;
 }
 
 void lv_roller_set_visible_row_count(lv_obj_t *object, uint32_t count)
 {
-    (void)object;
-    (void)count;
+    if (lv_obj_is_valid(object)) {
+        object->roller_visible_rows = count;
+    }
 }
 
 void lv_roller_set_selected(lv_obj_t *object, uint32_t selected,
@@ -867,6 +905,36 @@ lv_color_t fake_lvgl_arc_color(const lv_obj_t *object, uint32_t part)
     }
     return part == LV_PART_INDICATOR ? object->arc_color_indicator
                                      : object->arc_color_main;
+}
+
+const char *fake_lvgl_roller_options(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->roller_options : "";
+}
+
+int32_t fake_lvgl_roller_mode(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->roller_mode : 0;
+}
+
+uint32_t fake_lvgl_roller_visible_rows(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->roller_visible_rows : 0U;
+}
+
+uint32_t fake_lvgl_roller_selected(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->value : 0U;
+}
+
+int32_t fake_lvgl_scroll_snap_y(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->scroll_snap_y : 0;
+}
+
+bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state)
+{
+    return lv_obj_is_valid(object) && (object->states & state) != 0U;
 }
 
 void fake_lvgl_set_gesture_dir(lv_dir_t direction)

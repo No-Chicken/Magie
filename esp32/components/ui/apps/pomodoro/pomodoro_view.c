@@ -18,6 +18,8 @@ enum {
 static pomodoro_view_t s_legacy_view;
 static lv_obj_t *s_legacy_hold_target;
 
+static void set_settings_open(pomodoro_view_t *view, bool open);
+
 static bool callbacks_are_valid(const pomodoro_view_callbacks_t *callbacks)
 {
     return callbacks != NULL && callbacks->toggle != NULL &&
@@ -97,6 +99,7 @@ static void timer_event_cb(lv_event_t *event)
     pomodoro_view_t *view = lv_event_get_user_data(event);
     if (view != NULL && !view->settings_open) {
         view->callbacks.settings(true, view->callbacks.context);
+        set_settings_open(view, true);
     }
 }
 
@@ -213,6 +216,268 @@ static bool create_session_dots(pomodoro_view_t *view)
     return true;
 }
 
+static uint32_t selected_settings_seconds(const pomodoro_view_t *view)
+{
+    uint32_t digits[4];
+    if (view == NULL) {
+        return 0U;
+    }
+    for (size_t index = 0U; index < 4U; ++index) {
+        if (view->rollers[index] == NULL ||
+            !lv_obj_is_valid(view->rollers[index])) {
+            return 0U;
+        }
+        digits[index] = lv_roller_get_selected(view->rollers[index]);
+    }
+    return (digits[0] * 10U + digits[1]) * 60U +
+           digits[2] * 10U + digits[3];
+}
+
+static void update_settings_validity(pomodoro_view_t *view)
+{
+    if (view == NULL || view->settings_hint == NULL ||
+        view->confirm == NULL ||
+        !lv_obj_is_valid(view->settings_hint) ||
+        !lv_obj_is_valid(view->confirm)) {
+        return;
+    }
+    if (selected_settings_seconds(view) == 0U) {
+        lv_label_set_text(
+            view->settings_hint, "Set at least 1 second");
+        lv_obj_add_state(view->confirm, LV_STATE_DISABLED);
+    } else {
+        lv_label_set_text(view->settings_hint, "");
+        lv_obj_remove_state(view->confirm, LV_STATE_DISABLED);
+    }
+}
+
+static void set_settings_open(pomodoro_view_t *view, bool open)
+{
+    uint32_t total_seconds;
+    uint32_t minutes;
+    uint32_t seconds;
+    const uint32_t maximum_seconds = 99U * 60U + 59U;
+
+    if (view == NULL || view->settings_overlay == NULL ||
+        !lv_obj_is_valid(view->settings_overlay) ||
+        view->settings_open == open) {
+        return;
+    }
+    if (!open) {
+        view->settings_open = false;
+        lv_obj_add_flag(
+            view->settings_overlay, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+
+    total_seconds = view->configured_duration_seconds;
+    if (total_seconds > maximum_seconds) {
+        total_seconds = maximum_seconds;
+    }
+    minutes = total_seconds / 60U;
+    seconds = total_seconds % 60U;
+    lv_roller_set_selected(
+        view->rollers[0], (minutes / 10U) % 10U, LV_ANIM_OFF);
+    lv_roller_set_selected(
+        view->rollers[1], minutes % 10U, LV_ANIM_OFF);
+    lv_roller_set_selected(
+        view->rollers[2], seconds / 10U, LV_ANIM_OFF);
+    lv_roller_set_selected(
+        view->rollers[3], seconds % 10U, LV_ANIM_OFF);
+    update_settings_validity(view);
+    view->settings_open = true;
+    lv_obj_remove_flag(
+        view->settings_overlay, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(view->settings_overlay);
+}
+
+static void settings_roller_released_cb(lv_event_t *event)
+{
+    pomodoro_view_t *view = lv_event_get_user_data(event);
+    if (view != NULL && view->settings_open) {
+        update_settings_validity(view);
+    }
+}
+
+static void settings_cancel_event_cb(lv_event_t *event)
+{
+    pomodoro_view_t *view = lv_event_get_user_data(event);
+    if (view == NULL || !view->settings_open) {
+        return;
+    }
+    set_settings_open(view, false);
+    view->callbacks.settings(false, view->callbacks.context);
+}
+
+static void settings_confirm_event_cb(lv_event_t *event)
+{
+    pomodoro_view_t *view = lv_event_get_user_data(event);
+    uint32_t seconds;
+    if (view == NULL || !view->settings_open) {
+        return;
+    }
+    seconds = selected_settings_seconds(view);
+    if (seconds == 0U) {
+        update_settings_validity(view);
+        return;
+    }
+    view->callbacks.duration(
+        view->active_phase, seconds, view->callbacks.context);
+    set_settings_open(view, false);
+    view->callbacks.settings(false, view->callbacks.context);
+}
+
+static lv_obj_t *create_settings_button(
+    lv_obj_t *parent, const char *text, int32_t x, uint32_t color)
+{
+    lv_obj_t *button = lv_button_create(parent);
+    lv_obj_t *label;
+    if (button == NULL) {
+        return NULL;
+    }
+    lv_obj_set_size(button, 124, 48);
+    lv_obj_align(button, LV_ALIGN_TOP_MID, x, 234);
+    style_plain(button);
+    lv_obj_set_style_radius(button, 24, 0);
+    lv_obj_set_style_bg_color(button, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_30, LV_STATE_DISABLED);
+    lv_obj_set_style_shadow_width(button, 0, 0);
+    label = create_label(
+        button, text, UI_FONT_20, 0xFFFFFF, 112, 12);
+    if (label == NULL) {
+        lv_obj_delete(button);
+        return NULL;
+    }
+    return button;
+}
+
+static lv_obj_t *create_digit_roller(
+    lv_obj_t *parent, const char *options, int32_t x)
+{
+    lv_obj_t *roller = lv_roller_create(parent);
+    if (roller == NULL) {
+        return NULL;
+    }
+    lv_obj_set_style_text_font(roller, UI_FONT_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(roller, UI_FONT_20, LV_PART_SELECTED);
+    lv_obj_set_style_text_line_space(roller, 4, LV_PART_MAIN);
+    lv_roller_set_options(
+        roller, options, LV_ROLLER_MODE_INFINITE);
+    lv_roller_set_visible_row_count(roller, 3U);
+    lv_obj_set_width(roller, 54);
+    lv_obj_align(roller, LV_ALIGN_TOP_MID, x, 70);
+    lv_obj_set_style_border_width(roller, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(roller, 16, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(
+        roller, lv_color_hex(COLOR_BACKGROUND), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(roller, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_text_color(
+        roller, lv_color_hex(COLOR_TEXT_SECONDARY), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(
+        roller, lv_color_hex(COLOR_FOCUS), LV_PART_SELECTED);
+    lv_obj_set_style_bg_opa(
+        roller, LV_OPA_COVER, LV_PART_SELECTED);
+    lv_obj_set_style_text_color(
+        roller, lv_color_white(), LV_PART_SELECTED);
+    lv_obj_set_style_anim_duration(roller, 320U, 0);
+    lv_obj_add_flag(
+        roller, LV_OBJ_FLAG_SCROLL_MOMENTUM |
+                    LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_scroll_snap_y(roller, LV_SCROLL_SNAP_CENTER);
+    return roller;
+}
+
+static bool create_settings_overlay(pomodoro_view_t *view)
+{
+    static const char digits[] =
+        "0\n1\n2\n3\n4\n5\n6\n7\n8\n9";
+    static const char second_tens[] = "0\n1\n2\n3\n4\n5";
+    static const int32_t roller_x[4] = {-99, -37, 37, 99};
+    lv_obj_t *title;
+    lv_obj_t *instruction;
+    lv_obj_t *colon;
+
+    view->settings_overlay = lv_obj_create(view->surface);
+    if (view->settings_overlay == NULL) {
+        return false;
+    }
+    lv_obj_set_size(view->settings_overlay, 464, 464);
+    lv_obj_center(view->settings_overlay);
+    style_plain(view->settings_overlay);
+    lv_obj_add_flag(
+        view->settings_overlay,
+        LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_radius(
+        view->settings_overlay, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_clip_corner(
+        view->settings_overlay, true, 0);
+    lv_obj_set_style_bg_color(
+        view->settings_overlay,
+        lv_color_hex(COLOR_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(
+        view->settings_overlay, LV_OPA_80, 0);
+
+    view->settings_panel = lv_obj_create(view->settings_overlay);
+    if (view->settings_panel == NULL) {
+        return false;
+    }
+    lv_obj_set_size(view->settings_panel, 340, 300);
+    lv_obj_center(view->settings_panel);
+    style_plain(view->settings_panel);
+    lv_obj_set_style_radius(view->settings_panel, 32, 0);
+    lv_obj_set_style_bg_color(
+        view->settings_panel, lv_color_hex(COLOR_CARD), 0);
+    lv_obj_set_style_bg_opa(
+        view->settings_panel, LV_OPA_COVER, 0);
+
+    title = create_label(
+        view->settings_panel, "Set duration", UI_FONT_28,
+        0xFFFFFF, 220, 14);
+    instruction = create_label(
+        view->settings_panel, "Swipe digits to adjust", UI_FONT_16,
+        COLOR_TEXT_SECONDARY, 260, 45);
+    colon = create_label(
+        view->settings_panel, ":", UI_FONT_28,
+        0xFFFFFF, 24, 111);
+    view->settings_hint = create_label(
+        view->settings_panel, "", UI_FONT_16,
+        COLOR_TEXT_SECONDARY, 260, 204);
+    if (title == NULL || instruction == NULL || colon == NULL ||
+        view->settings_hint == NULL) {
+        return false;
+    }
+
+    for (size_t index = 0U; index < 4U; ++index) {
+        view->rollers[index] = create_digit_roller(
+            view->settings_panel,
+            index == 2U ? second_tens : digits,
+            roller_x[index]);
+        if (view->rollers[index] == NULL) {
+            return false;
+        }
+        lv_obj_add_event_cb(
+            view->rollers[index], settings_roller_released_cb,
+            LV_EVENT_RELEASED, view);
+    }
+
+    view->cancel = create_settings_button(
+        view->settings_panel, "Cancel", -68, COLOR_TRACK);
+    view->confirm = create_settings_button(
+        view->settings_panel, "Confirm", 68, COLOR_FOCUS);
+    if (view->cancel == NULL || view->confirm == NULL) {
+        return false;
+    }
+    lv_obj_add_event_cb(
+        view->cancel, settings_cancel_event_cb,
+        LV_EVENT_CLICKED, view);
+    lv_obj_add_event_cb(
+        view->confirm, settings_confirm_event_cb,
+        LV_EVENT_CLICKED, view);
+    update_settings_validity(view);
+    return true;
+}
+
 bool pomodoro_view_create(
     pomodoro_view_t *view,
     lv_obj_t *parent,
@@ -325,6 +590,9 @@ bool pomodoro_view_create(
         goto fail;
     }
     lv_obj_move_foreground(view->hold_arc);
+    if (!create_settings_overlay(view)) {
+        goto fail;
+    }
     return true;
 
 fail:
@@ -399,6 +667,7 @@ void pomodoro_view_update(
             index < ordinal ? LV_OPA_COVER : LV_OPA_30, 0);
     }
     view->active_phase = state->phase;
+    view->configured_duration_seconds = state->duration_seconds;
     pomodoro_view_set_hold_progress_owned(
         view, state->hold_active != 0U, state->hold_percent);
 }
@@ -512,8 +781,8 @@ bool pomodoro_view_render(
     if (!pomodoro_view_create(&s_legacy_view, parent, callbacks)) {
         return false;
     }
-    s_legacy_view.settings_open = settings_open;
     pomodoro_view_update(&s_legacy_view, state);
+    set_settings_open(&s_legacy_view, settings_open);
     legacy_register_hold_target(parent);
     return true;
 }

@@ -44,7 +44,13 @@ foreach ($assertion in @(
     @{ Name = 'reset widget'; Pattern = '(?i)\breset(?:_button|_label)?\b' },
     @{ Name = 'four session dots'; Pattern = '(?i)(?:session_)?dots?\s*\[\s*4\s*\]' },
     @{ Name = 'four independent rollers'; Pattern = '(?i)(?:digit_)?rollers?\s*\[\s*4\s*\]' },
-    @{ Name = 'settings overlay'; Pattern = '(?i)\bsettings_overlay\b' }
+    @{ Name = 'settings overlay'; Pattern = '(?i)\bsettings_overlay\b' },
+    @{ Name = 'persistent hidden settings overlay'; Pattern = 'LV_OBJ_FLAG_CLICKABLE\s*\|\s*LV_OBJ_FLAG_HIDDEN' },
+    @{ Name = 'infinite rollers'; Pattern = 'LV_ROLLER_MODE_INFINITE' },
+    @{ Name = 'roller momentum'; Pattern = 'LV_OBJ_FLAG_SCROLL_MOMENTUM' },
+    @{ Name = 'roller elasticity'; Pattern = 'LV_OBJ_FLAG_SCROLL_ELASTIC' },
+    @{ Name = 'centered roller snap'; Pattern = 'LV_SCROLL_SNAP_CENTER' },
+    @{ Name = 'zero-duration confirmation guard'; Pattern = 'LV_STATE_DISABLED' }
 )) {
     if ($pomodoroContract -notmatch $assertion.Pattern) {
         throw "Pomodoro Simulator contract missing: $($assertion.Name)"
