@@ -24,6 +24,17 @@ function Test-WallpaperRuntimeContracts {
         }
         [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
     }
+    function Get-CRuntimeCode {
+        param(
+            [Parameter(Mandatory = $true)]
+            [AllowEmptyString()][string]$Text
+        )
+        [regex]::Replace(
+            $Text,
+            '(?s)/\*.*?\*/|(?m)//.*$|' +
+            '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''',
+            ' ')
+    }
     function Test-CIdentifier {
         param([Parameter(Mandatory = $true)][string]$Token)
         $Token -match '^[A-Za-z_][A-Za-z0-9_]*$'
@@ -110,12 +121,54 @@ function Test-WallpaperRuntimeContracts {
             [Parameter(Mandatory = $true)][string]$EntryPath,
             [Parameter(Mandatory = $true)][string]$Root
         )
-        $projectHeaders = @()
-        foreach ($sourceRoot in @(
+        $approvedRoots = @(
             (Join-Path $Root 'components'),
             (Join-Path $Root 'main')
-        )) {
-            if (Test-Path -LiteralPath $sourceRoot -PathType Container) {
+        ) | Where-Object {
+            Test-Path -LiteralPath $_ -PathType Container
+        } | ForEach-Object {
+            [IO.Path]::GetFullPath($_).TrimEnd('\')
+        }
+        function Test-ApprovedCanonicalHeader {
+            param([Parameter(Mandatory = $true)][string]$Path)
+            $fullPath = [IO.Path]::GetFullPath($Path)
+            $approved = $false
+            foreach ($approvedRoot in $approvedRoots) {
+                $rootPrefix = $approvedRoot + '\'
+                if ($fullPath -ceq $approvedRoot -or
+                    $fullPath.StartsWith(
+                        $rootPrefix,
+                        [StringComparison]::OrdinalIgnoreCase)) {
+                    $approved = $true
+                    break
+                }
+            }
+            if (-not $approved) {
+                return $false
+            }
+            $volumeRoot = [IO.Path]::GetPathRoot($fullPath)
+            $current = $volumeRoot
+            foreach ($segment in @(
+                $fullPath.Substring($volumeRoot.Length) -split '\\'
+            )) {
+                if ($segment.Length -eq 0) {
+                    continue
+                }
+                $current = Join-Path $current $segment
+                if (-not (Test-Path -LiteralPath $current)) {
+                    return $false
+                }
+                $item = Get-Item -LiteralPath $current -Force
+                if (($item.Attributes -band
+                        [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    return $false
+                }
+            }
+            $true
+        }
+        $projectHeaders = @()
+        foreach ($sourceRoot in $approvedRoots) {
+            if (Test-ApprovedCanonicalHeader -Path $sourceRoot) {
                 $projectHeaders += @(
                     Get-ChildItem -LiteralPath $sourceRoot -Recurse -File |
                         Where-Object { $_.Extension -in @('.h', '.hpp') })
@@ -127,9 +180,14 @@ function Test-WallpaperRuntimeContracts {
             [StringComparer]::OrdinalIgnoreCase)
         $texts = [Collections.Generic.List[string]]::new()
         $unresolved = [Collections.Generic.List[string]]::new()
+        $boundaryViolations = [Collections.Generic.List[string]]::new()
         while ($pending.Count -gt 0) {
             $path = $pending.Dequeue()
             if (-not $visited.Add($path)) {
+                continue
+            }
+            if (-not (Test-ApprovedCanonicalHeader -Path $path)) {
+                $boundaryViolations.Add($path)
                 continue
             }
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -144,6 +202,12 @@ function Test-WallpaperRuntimeContracts {
                     '(?m)^\s*#\s*include\s*"(?<path>[^"]+)"')
             )) {
                 $include = $includeMatch.Groups['path'].Value
+                $includeSegments = @($include -split '[\\/]+')
+                if ([IO.Path]::IsPathRooted($include) -or
+                    $includeSegments -contains '..') {
+                    $boundaryViolations.Add("$path -> $include")
+                    continue
+                }
                 $relativeInclude = $include.Replace('/', '\')
                 $includeSuffix = '\' + $relativeInclude.TrimStart('\')
                 $candidatePaths =
@@ -152,20 +216,31 @@ function Test-WallpaperRuntimeContracts {
                 $relativeCandidate = Join-Path (
                     Split-Path -Parent $path) $relativeInclude
                 if (Test-Path -LiteralPath $relativeCandidate -PathType Leaf) {
-                    [void]$candidatePaths.Add(
-                        [IO.Path]::GetFullPath($relativeCandidate))
+                    $directFull = [IO.Path]::GetFullPath($relativeCandidate)
+                    if (Test-ApprovedCanonicalHeader -Path $directFull) {
+                        [void]$candidatePaths.Add($directFull)
+                    } else {
+                        $boundaryViolations.Add("$path -> $include")
+                    }
                 }
                 foreach ($header in $projectHeaders) {
                     $headerPath = [IO.Path]::GetFullPath($header.FullName)
                     if ($headerPath.EndsWith(
                             $includeSuffix,
                             [StringComparison]::OrdinalIgnoreCase)) {
-                        [void]$candidatePaths.Add($headerPath)
+                        if (Test-ApprovedCanonicalHeader -Path $headerPath) {
+                            [void]$candidatePaths.Add($headerPath)
+                        } else {
+                            $boundaryViolations.Add("$path -> $include")
+                        }
                     }
                 }
                 if ($candidatePaths.Count -eq 1) {
                     $pending.Enqueue(@($candidatePaths)[0])
-                } else {
+                } elseif ($boundaryViolations.Count -eq 0 -or
+                    $boundaryViolations[
+                        $boundaryViolations.Count - 1] -cne
+                        "$path -> $include") {
                     $unresolved.Add("$path -> $include")
                 }
             }
@@ -173,11 +248,24 @@ function Test-WallpaperRuntimeContracts {
         [pscustomobject]@{
             Text = $texts -join "`n"
             UnresolvedIncludes = @($unresolved)
+            BoundaryViolations = @($boundaryViolations)
         }
     }
     function Get-CTypeDefinitions {
         param([Parameter(Mandatory = $true)][object[]]$Tokens)
         $definitions = @{}
+        $duplicates = [Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::Ordinal)
+        function Set-CTypeDefinition {
+            param(
+                [Parameter(Mandatory = $true)][string]$Name,
+                [Parameter(Mandatory = $true)][object]$Definition
+            )
+            if ($definitions.ContainsKey($Name)) {
+                [void]$duplicates.Add($Name)
+            }
+            $definitions[$Name] = $Definition
+        }
 
         for ($index = 0; $index -lt $Tokens.Count; $index++) {
             $kind = $Tokens[$index]
@@ -203,14 +291,15 @@ function Test-WallpaperRuntimeContracts {
             }
             $key = "$kind`:$tag"
             if ($kind -ceq 'enum') {
-                $definitions[$key] = [pscustomobject]@{ Kind = 'enum' }
+                Set-CTypeDefinition -Name $key `
+                    -Definition ([pscustomobject]@{ Kind = 'enum' })
             } else {
-                $definitions[$key] = [pscustomobject]@{
+                Set-CTypeDefinition -Name $key -Definition ([pscustomobject]@{
                     Kind = 'composite'
                     Tokens = @(
                         Get-CTokenSlice -Tokens $Tokens `
                             -Start ($cursor + 1) -EndExclusive $close)
-                }
+                })
             }
         }
 
@@ -248,16 +337,18 @@ function Test-WallpaperRuntimeContracts {
                     }
                     if ($alias.Length -gt 0) {
                         if ($kind -ceq 'enum') {
-                            $definitions[$alias] =
-                                [pscustomobject]@{ Kind = 'enum' }
+                            Set-CTypeDefinition -Name $alias `
+                                -Definition (
+                                    [pscustomobject]@{ Kind = 'enum' })
                         } else {
-                            $definitions[$alias] = [pscustomobject]@{
+                            Set-CTypeDefinition -Name $alias `
+                                -Definition ([pscustomobject]@{
                                 Kind = 'composite'
                                 Tokens = @(
                                     Get-CTokenSlice -Tokens $statement `
                                         -Start ($brace + 1) `
                                         -EndExclusive $close)
-                            }
+                            })
                         }
                     }
                 }
@@ -287,8 +378,8 @@ function Test-WallpaperRuntimeContracts {
             if ($aliasIndex -gt 0) {
                 $alias = $statement[$aliasIndex]
                 if ($kind -ceq 'enum') {
-                    $definitions[$alias] =
-                        [pscustomobject]@{ Kind = 'enum' }
+                    Set-CTypeDefinition -Name $alias `
+                        -Definition ([pscustomobject]@{ Kind = 'enum' })
                 } else {
                     $declaration =
                         [Collections.Generic.List[string]]::new()
@@ -299,15 +390,19 @@ function Test-WallpaperRuntimeContracts {
                             $declaration.Add($statement[$cursor])
                         }
                     }
-                    $definitions[$alias] = [pscustomobject]@{
+                    Set-CTypeDefinition -Name $alias `
+                        -Definition ([pscustomobject]@{
                         Kind = 'alias'
                         Tokens = @($declaration)
-                    }
+                    })
                 }
             }
             $index = $end
         }
-        $definitions
+        [pscustomobject]@{
+            Definitions = $definitions
+            Duplicates = $duplicates
+        }
     }
     function Test-WallpaperUiTypeClosure {
         param(
@@ -317,7 +412,8 @@ function Test-WallpaperRuntimeContracts {
         $closure = Get-ReachableProjectHeaderText `
             -EntryPath $EntryPath -Root $Root
         $tokens = @(Get-CTypeTokens -Text $closure.Text)
-        $definitions = Get-CTypeDefinitions -Tokens $tokens
+        $typeIndex = Get-CTypeDefinitions -Tokens $tokens
+        $definitions = $typeIndex.Definitions
         $knownPrimitives = [Collections.Generic.HashSet[string]]::new(
             [StringComparer]::Ordinal)
         foreach ($primitive in @(
@@ -346,7 +442,10 @@ function Test-WallpaperRuntimeContracts {
         $findings = [pscustomobject]@{
             Pointer = $false
             Pixels = $false
-            Unknown = ($closure.UnresolvedIncludes.Count -ne 0)
+            Unknown = $false
+            MissingInclude = ($closure.UnresolvedIncludes.Count -ne 0)
+            HeaderBoundary = ($closure.BoundaryViolations.Count -ne 0)
+            Duplicate = $false
             ReachedItem = $false
         }
         $pendingTypes = [Collections.Generic.Queue[string]]::new()
@@ -504,6 +603,9 @@ function Test-WallpaperRuntimeContracts {
             if (-not $visitedTypes.Add($name)) {
                 continue
             }
+            if ($typeIndex.Duplicates.Contains($name)) {
+                $findings.Duplicate = $true
+            }
             if ($name -ceq $itemType) {
                 $findings.ReachedItem = $true
             }
@@ -632,6 +734,29 @@ function Test-WallpaperRuntimeContracts {
             '.*?TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK\s*\)') {
         Add-RuntimeViolation -Code 'RESULT_DRAIN_BUDGET' -Path $runtimePath
     }
+    $runtimeCode = Get-CRuntimeCode -Text $runtime
+    $runtimeWithoutComments = [regex]::Replace(
+        $runtime, '(?s)/\*.*?\*/|(?m)//.*$', ' ')
+    $runtimeForbiddenIncludePattern =
+        '(?im)^\s*#\s*include\s*[<"](?:' +
+        'eebadge/storage\.h|' +
+        '(?:[^>"]*/)?wallpaper_(?:transfer_service|manifest|' +
+        'owner_store|protocol|ble(?:_[A-Za-z0-9_]+)?|repository)\.h|' +
+        '(?:[^>"]*/)?bsp_wallpaper_image\.h)[>"]'
+    $runtimeForbiddenCodePattern =
+        '(?i)\b(?:eebadge_(?:blob|kv)|' +
+        'wallpaper_(?:transfer_service|manifest|owner_store|protocol|' +
+        'ble(?:_[A-Za-z0-9_]+)?|repository)|bsp_wallpaper_image|' +
+        'nvs|esp_vfs_spiffs)_\w+\s*\(|' +
+        '\bwallpaper_io_worker_(?!(?:start|stop)\b)\w+\s*\(|' +
+        '(?:->|\.)\s*frame\b|' +
+        '\b(?:[A-Za-z0-9]+_)*(?:pixel|pixels|rgb565)' +
+        '(?:_[A-Za-z0-9]+)*\b'
+    if ($runtimeWithoutComments -match $runtimeForbiddenIncludePattern -or
+        $runtimeCode -match $runtimeForbiddenCodePattern) {
+        Add-RuntimeViolation -Code 'RUNTIME_WALLPAPER_IO' `
+            -Path $runtimePath
+    }
 
     $workerFullPath = [IO.Path]::GetFullPath($workerPath)
     $runtimeFullPath = [IO.Path]::GetFullPath($runtimePath)
@@ -656,16 +781,31 @@ function Test-WallpaperRuntimeContracts {
         [void]$knownWallpaperIoPaths.Add(
             [IO.Path]::GetFullPath((Join-Path $ProjectRoot $relativePath)))
     }
-    $wallpaperIoDependencyPattern =
+    $wallpaperSpecificIncludePattern =
         '(?im)^\s*#\s*include\s*[<"](?:' +
         '(?:[^>"]*/)?task_wallpaper\.h|' +
         '(?:[^>"]*/)?wallpaper_(?:io_worker|protocol|transfer_service|' +
         'repository|ble_transport|manifest|owner_store)\.h|' +
-        'eebadge/storage\.h)[>"]|' +
+        '(?:[^>"]*/)?bsp_wallpaper_image\.h)[>"]'
+    $wallpaperSpecificCodePattern =
         '(?i)\b(?:task_wallpaper|' +
         'wallpaper_(?:io_worker|protocol|transfer_service|repository|' +
         'ble_transport|manifest|owner_store)|' +
-        'eebadge_(?:blob|kv))_\w+\s*\('
+        'bsp_wallpaper_image)_\w+\s*\('
+    $blockingIoIncludePattern =
+        '(?im)^\s*#\s*include\s*[<"](?:' +
+        'eebadge/storage\.h|' +
+        '(?:[^>"]*/)?wallpaper_(?:io_worker|protocol|transfer_service|' +
+        'repository|ble_transport|manifest|owner_store)\.h|' +
+        '(?:[^>"]*/)?bsp_wallpaper_image\.h)[>"]'
+    $blockingIoCodePattern =
+        '(?i)\b(?:eebadge_(?:blob|kv)|' +
+        'wallpaper_(?:io_worker|protocol|transfer_service|repository|' +
+        'ble_transport|manifest|owner_store)|' +
+        'bsp_wallpaper_image)_\w+\s*\(|' +
+        '(?:->|\.)\s*frame\b|' +
+        '\b(?:[A-Za-z0-9]+_)*(?:pixel|pixels|rgb565)' +
+        '(?:_[A-Za-z0-9]+)*\b'
     foreach ($root in @(
         (Join-Path $ProjectRoot 'components'),
         (Join-Path $ProjectRoot 'main')
@@ -692,8 +832,21 @@ function Test-WallpaperRuntimeContracts {
                 continue
             }
             $ownsWallpaperIo =
-                $knownWallpaperIoPaths.Contains($fullPath) -or
-                $text -match $wallpaperIoDependencyPattern
+                $knownWallpaperIoPaths.Contains($fullPath)
+            if (-not $ownsWallpaperIo) {
+                $textWithoutComments = [regex]::Replace(
+                    $text, '(?s)/\*.*?\*/|(?m)//.*$', ' ')
+                $taskCode = Get-CRuntimeCode -Text $text
+                $hasWallpaperEvidence =
+                    $textWithoutComments -match
+                        $wallpaperSpecificIncludePattern -or
+                    $taskCode -match $wallpaperSpecificCodePattern
+                $hasBlockingIo =
+                    $textWithoutComments -match $blockingIoIncludePattern -or
+                    $taskCode -match $blockingIoCodePattern
+                $ownsWallpaperIo =
+                    $hasWallpaperEvidence -and $hasBlockingIo
+            }
             if ((($isWallpaperWorker -or $isRuntimeTask) -and
                     ($count -ne 1 -or
                      $text -notmatch '\bxTaskCreate\s*\(')) -or
@@ -717,6 +870,18 @@ function Test-WallpaperRuntimeContracts {
     }
     if ($uiTypeFindings.Unknown) {
         Add-RuntimeViolation -Code 'WALLPAPER_UI_UNKNOWN_TYPE' `
+            -Path $uiStatePath
+    }
+    if ($uiTypeFindings.MissingInclude) {
+        Add-RuntimeViolation -Code 'WALLPAPER_UI_HEADER_INCLUDE' `
+            -Path $uiStatePath
+    }
+    if ($uiTypeFindings.HeaderBoundary) {
+        Add-RuntimeViolation -Code 'WALLPAPER_UI_HEADER_BOUNDARY' `
+            -Path $uiStatePath
+    }
+    if ($uiTypeFindings.Duplicate) {
+        Add-RuntimeViolation -Code 'WALLPAPER_UI_DUPLICATE_TYPE' `
             -Path $uiStatePath
     }
 
@@ -858,6 +1023,8 @@ foreach ($legacy in @('Core', 'BSP', 'Middlewares', 'User', 'power_pico')) {
 
 $runtimeFixture = Join-Path ([IO.Path]::GetTempPath()) (
     'eebadge-wallpaper-runtime-' + [Guid]::NewGuid().ToString('N'))
+$outsideHeader = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-wallpaper-outside-' + [Guid]::NewGuid().ToString('N') + '.h')
 try {
     foreach ($path in @(
         'components/app/providers/ble/wallpaper',
@@ -921,43 +1088,46 @@ void start(void) {
     xTaskCreate(runtime, "business_runtime", 1, 0, 1, 0);
 }
 '@
-    Set-Content -LiteralPath (
-        Join-Path $runtimeFixture (
-            'components/app_events/include/eebadge/events/' +
-            'wallpaper_ui_extra.h')) `
-        -Encoding utf8 -Value @'
-typedef uint8_t *app_ui_included_pointer_t;
+    $cleanExtraHeader = @'
+typedef uint32_t app_ui_included_value_t;
 '@
-    Set-Content -LiteralPath (
-        Join-Path $runtimeFixture (
-            'components/app_events/include/eebadge/events/ui_state.h')) `
-        -Encoding utf8 -Value @'
+    $cleanUiHeader = @'
 #include "wallpaper_ui_extra.h"
 #define APP_UI_QUEUE_CAPACITY 16U
 typedef enum {
     APP_UI_WALLPAPER_KIND_BUILT_IN = 0
 } app_ui_wallpaper_kind_t;
 typedef union app_ui_wallpaper_union {
-    app_ui_included_pointer_t payload;
+    app_ui_included_value_t value;
+    uint16_t channels[4];
 } app_ui_wallpaper_union_t;
 struct app_ui_wallpaper_tagged {
-    app_ui_wallpaper_union_t owner;
+    app_ui_wallpaper_union_t value;
     union {
-        uint16_t rgb565[4];
-    } image;
+        uint16_t words[4];
+    } metadata;
 };
 typedef
     struct app_ui_wallpaper_tagged
     app_ui_multiline_alias_t;
 typedef struct {
     app_ui_wallpaper_kind_t kind;
+    char name[16];
 } app_ui_wallpaper_item_t;
 typedef struct {
     app_ui_multiline_alias_t metadata;
-    app_ui_unknown_payload_t unknown;
     app_ui_wallpaper_item_t items[4];
 } app_ui_wallpaper_state_t;
 '@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture (
+            'components/app_events/include/eebadge/events/' +
+            'wallpaper_ui_extra.h')) `
+        -Encoding utf8 -Value $cleanExtraHeader
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture (
+            'components/app_events/include/eebadge/events/ui_state.h')) `
+        -Encoding utf8 -Value $cleanUiHeader
     Set-Content -LiteralPath (
         Join-Path $runtimeFixture 'components/app_events/app_events.c') `
         -Encoding utf8 -Value @'
@@ -974,6 +1144,15 @@ void events(void) {
         -Encoding utf8 -Value @'
 void unrelated_start(void) {
     xTaskCreate(sensor_task, "sensor", 1, 0, 1, 0);
+}
+'@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture 'components/misc/sensor_persistence.c') `
+        -Encoding utf8 -Value @'
+#include "eebadge/storage.h"
+void sensor_persistence_start(void) {
+    eebadge_blob_read("sensor", 0, 0, 0, 0, 0);
+    xTaskCreateStatic(sensor_task, "sensor_store", 1, 0, 1, 0, 0, 0);
 }
 '@
     Set-Content -LiteralPath (
@@ -1002,10 +1181,7 @@ void bad_extra(void) {
         'WORKER_MULTIPLE_COMMAND_ACTIONS',
         'CADENCE_BUDGET',
         'RESULT_DRAIN_BUDGET',
-        'EXTRA_TASK_CREATE',
-        'WALLPAPER_UI_POINTER',
-        'WALLPAPER_UI_PIXELS',
-        'WALLPAPER_UI_UNKNOWN_TYPE'
+        'EXTRA_TASK_CREATE'
     )) {
         if ($runtimeFixtureCodes -cnotcontains $requiredCode) {
             $runtimeFixtureFailures.Add("missing:$requiredCode")
@@ -1020,6 +1196,127 @@ void bad_extra(void) {
         $runtimeFixtureFailures.Add(
             'task-scope:expected-only-persistence_bridge.c')
     }
+
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture 'components/app/tasks/task_runtime.c') `
+        -Encoding utf8 -Value @'
+#define TASK_RUNTIME_PERIOD_MS 21U
+#define TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK 3U
+void start(void) {
+    task_wallpaper_configure_result_drain_limit(
+        task, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
+    eebadge_blob_read("wallpaper", 0, 0, 0, 0, 0);
+    xTaskCreate(runtime, "business_runtime", 1, 0, 1, 0);
+}
+'@
+    $pollutedRuntimeCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } |
+            Sort-Object -Unique)
+    if ($pollutedRuntimeCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add('missing:RUNTIME_WALLPAPER_IO')
+    }
+
+    $uiStateFixturePath = Join-Path $runtimeFixture (
+        'components/app_events/include/eebadge/events/ui_state.h')
+    $uiExtraFixturePath = Join-Path $runtimeFixture (
+        'components/app_events/include/eebadge/events/wallpaper_ui_extra.h')
+    function Test-IsolatedUiFixture {
+        param(
+            [Parameter(Mandatory = $true)][string]$Name,
+            [Parameter(Mandatory = $true)][string]$Header,
+            [Parameter(Mandatory = $true)]
+            [AllowEmptyCollection()][string[]]$ExpectedCodes,
+            [string]$ExtraHeader = 'typedef uint32_t app_ui_included_value_t;'
+        )
+        Set-Content -LiteralPath $uiExtraFixturePath `
+            -Encoding utf8 -Value $ExtraHeader
+        Set-Content -LiteralPath $uiStateFixturePath `
+            -Encoding utf8 -Value $Header
+        $actualCodes = @(
+            Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+                Where-Object { $_.Code -like 'WALLPAPER_UI_*' } |
+                ForEach-Object { $_.Code } |
+                Sort-Object -Unique)
+        $expected = @($ExpectedCodes | Sort-Object -Unique)
+        $difference = @(
+            Compare-Object -ReferenceObject $expected `
+                -DifferenceObject $actualCodes)
+        if ($difference.Count -ne 0) {
+            $runtimeFixtureFailures.Add(
+                "ui-$Name`:expected=$($expected -join '+')" +
+                ";actual=$($actualCodes -join '+')")
+        }
+    }
+
+    Test-IsolatedUiFixture -Name 'clean-complex' `
+        -Header $cleanUiHeader -ExtraHeader $cleanExtraHeader `
+        -ExpectedCodes @()
+    Test-IsolatedUiFixture -Name 'pointer' -ExpectedCodes @(
+        'WALLPAPER_UI_POINTER') -Header @'
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef uint8_t *app_ui_pointer_t;
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_pointer_t value;
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Test-IsolatedUiFixture -Name 'pixels' -ExpectedCodes @(
+        'WALLPAPER_UI_PIXELS') -Header @'
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    union { uint16_t rgb565[4]; } image;
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Test-IsolatedUiFixture -Name 'missing-include' -ExpectedCodes @(
+        'WALLPAPER_UI_HEADER_INCLUDE') -Header @'
+#include "missing_wallpaper_type.h"
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Test-IsolatedUiFixture -Name 'unknown-type' -ExpectedCodes @(
+        'WALLPAPER_UI_UNKNOWN_TYPE') -Header @'
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_unknown_payload_t unknown;
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Test-IsolatedUiFixture -Name 'duplicate-definition' -ExpectedCodes @(
+        'WALLPAPER_UI_DUPLICATE_TYPE') -Header @'
+#define APP_UI_QUEUE_CAPACITY 16U
+#if APP_UI_UNSAFE_BRANCH
+typedef uint8_t *app_ui_conditional_value_t;
+#else
+typedef uint32_t app_ui_conditional_value_t;
+#endif
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_conditional_value_t value;
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Set-Content -LiteralPath $outsideHeader -Encoding utf8 -Value @'
+typedef uint8_t *app_ui_outside_pointer_t;
+'@
+    $traversalInclude = '../../../../../../' +
+        [IO.Path]::GetFileName($outsideHeader)
+    Test-IsolatedUiFixture -Name 'traversal' -ExpectedCodes @(
+        'WALLPAPER_UI_HEADER_BOUNDARY') -Header @"
+#include "$traversalInclude"
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+"@
     if ($runtimeFixtureFailures.Count -ne 0) {
         throw "Wallpaper runtime fixture failures: $(
             $runtimeFixtureFailures -join ', ')"
@@ -1031,6 +1328,12 @@ void bad_extra(void) {
             $tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
         (Test-Path -LiteralPath $fixtureFull)) {
         Remove-Item -LiteralPath $fixtureFull -Recurse -Force
+    }
+    $outsideFull = [IO.Path]::GetFullPath($outsideHeader)
+    if ($outsideFull.StartsWith(
+            $tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        (Test-Path -LiteralPath $outsideFull -PathType Leaf)) {
+        Remove-Item -LiteralPath $outsideFull -Force
     }
 }
 

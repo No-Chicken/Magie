@@ -24,6 +24,171 @@ function Test-WallpaperProductionEdges {
         }
         [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
     }
+    function Remove-CMakeComments {
+        param([Parameter(Mandatory = $true)][string]$Text)
+        $output = [Text.StringBuilder]::new()
+        $index = 0
+        while ($index -lt $Text.Length) {
+            if ($Text[$index] -ceq '"') {
+                [void]$output.Append($Text[$index])
+                $index++
+                while ($index -lt $Text.Length) {
+                    [void]$output.Append($Text[$index])
+                    if ($Text[$index] -ceq '\' -and
+                        $index + 1 -lt $Text.Length) {
+                        $index++
+                        [void]$output.Append($Text[$index])
+                    } elseif ($Text[$index] -ceq '"') {
+                        $index++
+                        break
+                    }
+                    $index++
+                }
+                continue
+            }
+            if ($Text[$index] -ceq '[') {
+                $bracket = [regex]::Match(
+                    $Text, '\[(?<equals>=*)\[', $index)
+                if ($bracket.Success -and $bracket.Index -eq $index) {
+                    $close = ']' + $bracket.Groups['equals'].Value + ']'
+                    $closeIndex = $Text.IndexOf(
+                        $close,
+                        $index + $bracket.Length,
+                        [StringComparison]::Ordinal)
+                    if ($closeIndex -lt 0) {
+                        [void]$output.Append($Text.Substring($index))
+                        break
+                    }
+                    $length = $closeIndex + $close.Length - $index
+                    [void]$output.Append($Text.Substring($index, $length))
+                    $index += $length
+                    continue
+                }
+            }
+            if ($Text[$index] -ceq '#') {
+                $comment = [regex]::Match(
+                    $Text, '#\[(?<equals>=*)\[', $index)
+                if ($comment.Success -and $comment.Index -eq $index) {
+                    $close = ']' + $comment.Groups['equals'].Value + ']'
+                    $closeIndex = $Text.IndexOf(
+                        $close,
+                        $index + $comment.Length,
+                        [StringComparison]::Ordinal)
+                    $end = if ($closeIndex -lt 0) {
+                        $Text.Length
+                    } else {
+                        $closeIndex + $close.Length
+                    }
+                    while ($index -lt $end) {
+                        if ($Text[$index] -ceq "`r" -or
+                            $Text[$index] -ceq "`n") {
+                            [void]$output.Append($Text[$index])
+                        } else {
+                            [void]$output.Append(' ')
+                        }
+                        $index++
+                    }
+                    continue
+                }
+                while ($index -lt $Text.Length -and
+                    $Text[$index] -cne "`r" -and
+                    $Text[$index] -cne "`n") {
+                    [void]$output.Append(' ')
+                    $index++
+                }
+                continue
+            }
+            [void]$output.Append($Text[$index])
+            $index++
+        }
+        $output.ToString()
+    }
+    function Remove-CCommentsAndLiterals {
+        param(
+            [Parameter(Mandatory = $true)]
+            [AllowEmptyString()][string]$Text
+        )
+        [regex]::Replace(
+            $Text,
+            '(?s)/\*.*?\*/|(?m)//.*$|' +
+            '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''',
+            ' ')
+    }
+    function Get-EdgeQuotedProjectHeaders {
+        param(
+            [Parameter(Mandatory = $true)][string]$EntryPath,
+            [Parameter(Mandatory = $true)][string]$Root
+        )
+        $approvedRoots = @(
+            (Join-Path $Root 'components'),
+            (Join-Path $Root 'main')
+        ) | Where-Object {
+            Test-Path -LiteralPath $_ -PathType Container
+        } | ForEach-Object {
+            [IO.Path]::GetFullPath($_).TrimEnd('\') + '\'
+        }
+        $headers = @()
+        foreach ($approvedRoot in $approvedRoots) {
+            $headers += @(
+                Get-ChildItem -LiteralPath $approvedRoot -Recurse -File |
+                    Where-Object { $_.Extension -in @('.h', '.hpp') })
+        }
+        $entryFull = [IO.Path]::GetFullPath($EntryPath)
+        $pending = [Collections.Generic.Queue[string]]::new()
+        $pending.Enqueue($entryFull)
+        $visited = [Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::OrdinalIgnoreCase)
+        $includedTexts = [Collections.Generic.List[string]]::new()
+        while ($pending.Count -gt 0) {
+            $path = $pending.Dequeue()
+            if (-not $visited.Add($path) -or
+                -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                continue
+            }
+            $text = Read-EdgeFile -Path $path
+            if ($path -cne $entryFull) {
+                $includedTexts.Add($text)
+            }
+            foreach ($includeMatch in @(
+                [regex]::Matches(
+                    $text,
+                    '(?m)^\s*#\s*include\s*"(?<path>[^"]+)"')
+            )) {
+                $include = $includeMatch.Groups['path'].Value
+                if ([IO.Path]::IsPathRooted($include) -or
+                    @($include -split '[\\/]+') -contains '..') {
+                    continue
+                }
+                $relativeInclude = $include.Replace('/', '\')
+                $suffix = '\' + $relativeInclude.TrimStart('\')
+                $candidates =
+                    [Collections.Generic.HashSet[string]]::new(
+                        [StringComparer]::OrdinalIgnoreCase)
+                $direct = [IO.Path]::GetFullPath(
+                    (Join-Path (Split-Path -Parent $path) $relativeInclude))
+                foreach ($approvedRoot in $approvedRoots) {
+                    if ($direct.StartsWith(
+                            $approvedRoot,
+                            [StringComparison]::OrdinalIgnoreCase) -and
+                        (Test-Path -LiteralPath $direct -PathType Leaf)) {
+                        [void]$candidates.Add($direct)
+                    }
+                }
+                foreach ($header in $headers) {
+                    $headerPath = [IO.Path]::GetFullPath($header.FullName)
+                    if ($headerPath.EndsWith(
+                            $suffix,
+                            [StringComparison]::OrdinalIgnoreCase)) {
+                        [void]$candidates.Add($headerPath)
+                    }
+                }
+                if ($candidates.Count -eq 1) {
+                    $pending.Enqueue(@($candidates)[0])
+                }
+            }
+        }
+        $includedTexts -join "`n"
+    }
     function Get-EdgeFunctionBlock {
         param(
             [Parameter(Mandatory = $true)][string]$Text,
@@ -58,8 +223,7 @@ function Test-WallpaperProductionEdges {
 
     $uiCMakePath = Join-Path $uiRoot 'CMakeLists.txt'
     $uiCMake = Read-EdgeFile -Path $uiCMakePath
-    $uiCMakeWithoutComments = [regex]::Replace(
-        $uiCMake, '(?m)#.*$', '')
+    $uiCMakeWithoutComments = Remove-CMakeComments -Text $uiCMake
     $uiRequireSegments = @(
         [regex]::Matches(
             $uiCMakeWithoutComments,
@@ -134,7 +298,8 @@ function Test-WallpaperProductionEdges {
     }
 
     $worker = Read-EdgeFile -Path $workerPath
-    $workerWithoutApprovedFrames = $worker
+    $workerWithoutApprovedFrames =
+        Remove-CCommentsAndLiterals -Text $worker
     $approvedFrameCallsValid = $true
     foreach ($decoder in @('control', 'data')) {
         $approvedCallPattern =
@@ -150,8 +315,14 @@ function Test-WallpaperProductionEdges {
         $workerWithoutApprovedFrames = [regex]::Replace(
             $workerWithoutApprovedFrames, $approvedCallPattern, '')
     }
+    $workerHeaderClosure = Get-EdgeQuotedProjectHeaders `
+        -EntryPath $workerPath -Root $ProjectRoot
+    $workerHeadersWithoutLiterals =
+        Remove-CCommentsAndLiterals -Text $workerHeaderClosure
     if (-not $approvedFrameCallsValid -or
         $workerWithoutApprovedFrames -match
+            '(?i)(?:->|\.)\s*frame\b' -or
+        $workerHeadersWithoutLiterals -match
             '(?i)(?:->|\.)\s*frame\b') {
         Add-EdgeViolation -Code 'WORKER_RAW_FRAME_PARSE' `
             -Path $workerPath
@@ -494,6 +665,86 @@ idf_component_register(
             Sort-Object -Unique)
     if ($commentFixtureCodes -ccontains 'UI_CMAKE_STORAGE') {
         $edgeFixtureFailures.Add('false-positive:CMAKE_COMMENT_REQUIRES')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "apps/wallpaper/wallpaper_view.c"
+    #[=[
+    PRIV_REQUIRES eebadge_storage
+    ]=]
+    REQUIRES lvgl app_events)
+'@
+    $bracketCommentCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } |
+            Sort-Object -Unique)
+    if ($bracketCommentCodes -ccontains 'UI_CMAKE_STORAGE') {
+        $edgeFixtureFailures.Add('false-positive:CMAKE_BRACKET_COMMENT')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "apps/wallpaper/wallpaper_view.c"
+    INCLUDE_DIRS "include#generated" PRIV_REQUIRES eebadge_storage)
+'@
+    $quotedHashCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } |
+            Sort-Object -Unique)
+    if ($quotedHashCodes -cnotcontains 'UI_CMAKE_STORAGE') {
+        $edgeFixtureFailures.Add('missing:CMAKE_QUOTED_HASH_LATER_REQUIRES')
+    }
+
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+    /* ignored->frame */
+    const char *text = "event->frame";
+    const char marker = '.';
+    (void)text;
+    (void)marker;
+}
+'@
+    $literalFrameCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } |
+            Sort-Object -Unique)
+    if ($literalFrameCodes -ccontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('false-positive:WORKER_FRAME_LITERAL')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_frame_accessor.h')) `
+        -Encoding utf8 -Value @'
+#define WALLPAPER_RAW_FRAME(event_value) ((event_value)->frame)
+'@
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+#include "wallpaper_frame_accessor.h"
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+}
+'@
+    $headerFrameCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } |
+            Sort-Object -Unique)
+    if ($headerFrameCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_HEADER_FRAME_ACCESS')
     }
     if ($edgeFixtureFailures.Count -ne 0) {
         throw "Wallpaper edge fixture failures: $(
