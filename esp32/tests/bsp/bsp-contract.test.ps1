@@ -1,6 +1,75 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-EEBadgeSpiffsIndexCapacity {
+    param(
+        [Parameter(Mandatory)]
+        [uint64]$PartitionSize,
+
+        [Parameter(Mandatory)]
+        [uint64]$PageSize
+    )
+
+    $maximumIndex = [uint64][uint16]::MaxValue
+    $eraseSectorSize = [uint64]4096
+    $errors = [Collections.Generic.List[string]]::new()
+    if ($PageSize -lt 256 -or $PageSize -gt 1024 -or $PageSize % 256 -ne 0) {
+        $errors.Add(
+            "SPIFFS_PAGE_SIZE_INVALID page_size=$PageSize range=256..1024 multiple=256")
+    }
+    $calculationPageSize = if ($PageSize -eq 0) {
+        [uint64]1
+    } else {
+        $PageSize
+    }
+    $alignmentRemainder = $PartitionSize % $eraseSectorSize
+    if ($alignmentRemainder -ne 0) {
+        $errors.Add(
+            "SPIFFS_PARTITION_ALIGNMENT_INVALID partition_bytes=$PartitionSize " +
+            "alignment=$eraseSectorSize remainder=$alignmentRemainder")
+    }
+
+    $blockNeed = [uint64][Math]::Floor(
+        [decimal]$PartitionSize / [decimal]$eraseSectorSize)
+    $pageNeed = [uint64][Math]::Floor(
+        [decimal]$PartitionSize / [decimal]$calculationPageSize)
+    $objectNeed = [uint64]2 + [uint64]2 * [uint64][Math]::Floor(
+        [decimal]$PartitionSize /
+        ([decimal]2 * [decimal]$calculationPageSize))
+    $spanNeed = if ($pageNeed -eq 0) {
+        [uint64]::MaxValue
+    } else {
+        $pageNeed - [uint64]1
+    }
+
+    if ($blockNeed -gt $maximumIndex) {
+        $errors.Add(
+            "SPIFFS_INDEX_CAPACITY_INVALID index=block_ix need=$blockNeed max=$maximumIndex")
+    }
+    if ($pageNeed -gt $maximumIndex) {
+        $errors.Add(
+            "SPIFFS_INDEX_CAPACITY_INVALID index=page_ix need=$pageNeed max=$maximumIndex")
+    }
+    if ($objectNeed -gt $maximumIndex) {
+        $errors.Add(
+            "SPIFFS_INDEX_CAPACITY_INVALID index=object_id need=$objectNeed max=$maximumIndex")
+    }
+    if ($spanNeed -gt $maximumIndex) {
+        $errors.Add(
+            "SPIFFS_INDEX_CAPACITY_INVALID index=span_ix need=$spanNeed max=$maximumIndex")
+    }
+
+    [pscustomobject]@{
+        Valid = $errors.Count -eq 0
+        Errors = @($errors)
+        BlockNeed = $blockNeed
+        PageNeed = $pageNeed
+        ObjectNeed = $objectNeed
+        SpanNeed = $spanNeed
+        MaximumIndex = $maximumIndex
+    }
+}
+
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $componentRoot = Join-Path $projectRoot 'components'
 $bspRoot = Join-Path $componentRoot 'bsp_eebadge'
@@ -168,19 +237,71 @@ $pageSize = if ($pageSizeMatches.Count -eq 0) {
 } else {
     [Convert]::ToUInt64($pageSizeMatches[0].Groups[1].Value, 10)
 }
-if ($pageSize -lt 256 -or $pageSize -gt 1024 -or $pageSize % 256 -ne 0) {
-    throw "SPIFFS_PAGE_SIZE_INVALID page_size=$pageSize range=256..1024 multiple=256"
-}
-$pageCount = [uint64][Math]::Ceiling(
-    [decimal]$storageBytes / [decimal]$pageSize)
-$maximumPageCount = [uint64][uint16]::MaxValue
-if ($pageCount -gt $maximumPageCount) {
-    throw (
-        "SPIFFS_PAGE_CAPACITY_INVALID storage_bytes=$storageBytes " +
-        "page_size=$pageSize page_count=$pageCount max_pages=$maximumPageCount")
-}
 if ($pageSizeMatches.Count -ne 1) {
     throw 'ESP32-S3 target profile must explicitly set one stable CONFIG_SPIFFS_PAGE_SIZE'
+}
+
+$fixtureFailures = [Collections.Generic.List[string]]::new()
+$objectOverflow = Test-EEBadgeSpiffsIndexCapacity `
+    -PartitionSize ([uint64]65534 * [uint64]512) -PageSize 512
+if ($objectOverflow.Errors -notcontains
+    'SPIFFS_INDEX_CAPACITY_INVALID index=object_id need=65536 max=65535') {
+    $fixtureFailures.Add('missing:SPIFFS_OBJECT_ID_LIMIT')
+}
+$blockOverflow = Test-EEBadgeSpiffsIndexCapacity `
+    -PartitionSize ([uint64]65536 * [uint64]4096) -PageSize 1024
+if ($blockOverflow.Errors -notcontains
+    'SPIFFS_INDEX_CAPACITY_INVALID index=block_ix need=65536 max=65535') {
+    $fixtureFailures.Add('missing:SPIFFS_BLOCK_IX_LIMIT')
+}
+$spanOverflow = Test-EEBadgeSpiffsIndexCapacity `
+    -PartitionSize ([uint64]65537 * [uint64]512) -PageSize 512
+if ($spanOverflow.Errors -notcontains
+    'SPIFFS_INDEX_CAPACITY_INVALID index=span_ix need=65536 max=65535') {
+    $fixtureFailures.Add('missing:SPIFFS_SPAN_IX_LIMIT')
+}
+$pageOverflow = Test-EEBadgeSpiffsIndexCapacity `
+    -PartitionSize ([uint64]65536 * [uint64]512) -PageSize 512
+if ($pageOverflow.Errors -notcontains
+    'SPIFFS_INDEX_CAPACITY_INVALID index=page_ix need=65536 max=65535') {
+    $fixtureFailures.Add('missing:SPIFFS_PAGE_IX_LIMIT')
+}
+$badPageSize = Test-EEBadgeSpiffsIndexCapacity `
+    -PartitionSize ([uint64]27 * [uint64]1MB) -PageSize 128
+if ($badPageSize.Errors -notcontains
+    'SPIFFS_PAGE_SIZE_INVALID page_size=128 range=256..1024 multiple=256') {
+    $fixtureFailures.Add('missing:SPIFFS_PAGE_CONFIGURATION')
+}
+try {
+    $zeroPageSize = Test-EEBadgeSpiffsIndexCapacity `
+        -PartitionSize ([uint64]27 * [uint64]1MB) -PageSize 0
+    if ($zeroPageSize.Errors -notcontains
+        'SPIFFS_PAGE_SIZE_INVALID page_size=0 range=256..1024 multiple=256') {
+        $fixtureFailures.Add('missing:SPIFFS_ZERO_PAGE_CONFIGURATION')
+    }
+} catch {
+    $fixtureFailures.Add('missing:SPIFFS_ZERO_PAGE_CONFIGURATION')
+}
+$badAlignment = Test-EEBadgeSpiffsIndexCapacity `
+    -PartitionSize (([uint64]27 * [uint64]1MB) + [uint64]1) -PageSize 512
+if ($badAlignment.Errors -notcontains
+    'SPIFFS_PARTITION_ALIGNMENT_INVALID partition_bytes=28311553 alignment=4096 remainder=1') {
+    $fixtureFailures.Add('missing:SPIFFS_PARTITION_ALIGNMENT')
+}
+$currentCapacity = Test-EEBadgeSpiffsIndexCapacity `
+    -PartitionSize $storageBytes -PageSize $pageSize
+if (-not $currentCapacity.Valid -or
+    $currentCapacity.BlockNeed -ne 6912 -or
+    $currentCapacity.PageNeed -ne 55296 -or
+    $currentCapacity.ObjectNeed -ne 55298 -or
+    $currentCapacity.SpanNeed -ne 55295) {
+    $fixtureFailures.Add('missing:SPIFFS_CURRENT_CAPACITY_CONTROL')
+}
+if ($fixtureFailures.Count -ne 0) {
+    throw ($fixtureFailures -join '; ')
+}
+if (-not $currentCapacity.Valid) {
+    throw ($currentCapacity.Errors -join '; ')
 }
 
 Write-Output 'EEBADGE_BSP_CONTRACT_OK pins=profile display_api_touch_independent=1 flash_mb=32'
