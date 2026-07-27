@@ -8,6 +8,7 @@ CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 
 # --- Partition layout for 32 MB flash ---
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb.csv"
+CONFIG_SPIFFS_PAGE_SIZE=512
 
 # --- Octal PSRAM (8 MB 8-line PSRAM, XIP enabled) ---
 CONFIG_SPIRAM=y

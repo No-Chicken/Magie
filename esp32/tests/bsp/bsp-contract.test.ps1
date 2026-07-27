@@ -115,4 +115,72 @@ if ($targetDefaults.Contains('CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y')) {
     throw 'ESP32-S3 target profile still declares a 16 MB flash image header'
 }
 
+$partitionFilenameMatches = [regex]::Matches(
+    $targetDefaults,
+    '(?m)^\s*CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="([^"]+)"\s*$')
+if ($partitionFilenameMatches.Count -ne 1) {
+    throw 'ESP32-S3 target profile must select exactly one custom partition table'
+}
+$partitionPath = Join-Path $projectRoot $partitionFilenameMatches[0].Groups[1].Value
+if (-not (Test-Path -LiteralPath $partitionPath -PathType Leaf)) {
+    throw "ESP32-S3 partition table does not exist: $partitionPath"
+}
+
+$storageRows = @(
+    Get-Content -LiteralPath $partitionPath |
+        Where-Object { $_ -notmatch '^\s*(?:#|$)' } |
+        ForEach-Object {
+            $columns = @($_ -split ',', 6 | ForEach-Object { $_.Trim() })
+            if ($columns.Count -ge 5 -and
+                $columns[0] -ceq 'storage' -and
+                $columns[1] -ceq 'data' -and
+                $columns[2] -ceq 'spiffs') {
+                $columns
+            }
+        }
+)
+if ($storageRows.Count -ne 6) {
+    throw 'ESP32-S3 partition table must contain exactly one storage/data/spiffs row'
+}
+$storageSizeText = [string]$storageRows[4]
+$storageSizeMatch = [regex]::Match(
+    $storageSizeText,
+    '^(?i)(0x[0-9a-f]+|[0-9]+)([km]?)$')
+if (-not $storageSizeMatch.Success) {
+    throw "Unsupported SPIFFS storage size: $storageSizeText"
+}
+$storageBytes = if ($storageSizeMatch.Groups[1].Value.StartsWith(
+        '0x', [StringComparison]::OrdinalIgnoreCase)) {
+    [Convert]::ToUInt64($storageSizeMatch.Groups[1].Value.Substring(2), 16)
+} else {
+    [Convert]::ToUInt64($storageSizeMatch.Groups[1].Value, 10)
+}
+switch ($storageSizeMatch.Groups[2].Value.ToUpperInvariant()) {
+    'K' { $storageBytes *= 1KB }
+    'M' { $storageBytes *= 1MB }
+}
+
+$pageSizeMatches = [regex]::Matches(
+    $targetDefaults,
+    '(?m)^\s*CONFIG_SPIFFS_PAGE_SIZE=([0-9]+)\s*$')
+$pageSize = if ($pageSizeMatches.Count -eq 0) {
+    [uint64]256
+} else {
+    [Convert]::ToUInt64($pageSizeMatches[0].Groups[1].Value, 10)
+}
+if ($pageSize -lt 256 -or $pageSize -gt 1024 -or $pageSize % 256 -ne 0) {
+    throw "SPIFFS_PAGE_SIZE_INVALID page_size=$pageSize range=256..1024 multiple=256"
+}
+$pageCount = [uint64][Math]::Ceiling(
+    [decimal]$storageBytes / [decimal]$pageSize)
+$maximumPageCount = [uint64][uint16]::MaxValue
+if ($pageCount -gt $maximumPageCount) {
+    throw (
+        "SPIFFS_PAGE_CAPACITY_INVALID storage_bytes=$storageBytes " +
+        "page_size=$pageSize page_count=$pageCount max_pages=$maximumPageCount")
+}
+if ($pageSizeMatches.Count -ne 1) {
+    throw 'ESP32-S3 target profile must explicitly set one stable CONFIG_SPIFFS_PAGE_SIZE'
+}
+
 Write-Output 'EEBADGE_BSP_CONTRACT_OK pins=profile display_api_touch_independent=1 flash_mb=32'
