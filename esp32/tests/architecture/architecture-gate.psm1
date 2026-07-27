@@ -785,6 +785,212 @@ function Test-EEBadgeReviewedConditionalRegistration {
     }
 }
 
+function New-EEBadgeOrdinalComponentMap {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()][object[]]$Entries
+    )
+
+    $nodes =
+        [Collections.Generic.Dictionary[string,string]]::new(
+            [StringComparer]::Ordinal)
+    $namesByCase =
+        [Collections.Generic.Dictionary[
+            string,Collections.Generic.List[string]]]::new(
+                [StringComparer]::OrdinalIgnoreCase)
+    $ambiguousNames =
+        [Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $Entries) {
+        $name = [string]$entry.Name
+        $path = [string]$entry.Path
+        if ($name.Length -eq 0 -or $path.Length -eq 0) {
+            [void]$ambiguousNames.Add($name)
+            continue
+        }
+        if (-not $namesByCase.ContainsKey($name)) {
+            $namesByCase.Add(
+                $name, [Collections.Generic.List[string]]::new())
+        } else {
+            [void]$ambiguousNames.Add($name)
+        }
+        $namesByCase[$name].Add($name)
+        if ($nodes.ContainsKey($name)) {
+            [void]$ambiguousNames.Add($name)
+        } else {
+            $nodes.Add($name, $path)
+        }
+    }
+    foreach ($ambiguousName in @($ambiguousNames)) {
+        foreach ($nodeName in @($nodes.Keys)) {
+            if ($nodeName.Equals(
+                    $ambiguousName,
+                    [StringComparison]::OrdinalIgnoreCase)) {
+                [void]$nodes.Remove($nodeName)
+            }
+        }
+    }
+    [pscustomobject]@{
+        Invalid = $ambiguousNames.Count -ne 0
+        Nodes = $nodes
+        AmbiguousNames = $ambiguousNames
+    }
+}
+
+function Get-EEBadgeLocalComponentInventory {
+    param([Parameter(Mandatory = $true)][string]$ProjectRoot)
+
+    $invalidEntries = [Collections.Generic.List[object]]::new()
+    $entries = [Collections.Generic.List[object]]::new()
+    $emptyNodes =
+        [Collections.Generic.Dictionary[string,string]]::new(
+            [StringComparer]::Ordinal)
+    function Add-InventoryInvalid {
+        param(
+            [Parameter(Mandatory = $true)][string]$Path,
+            [Parameter(Mandatory = $true)][string]$Reason
+        )
+        $invalidEntries.Add([pscustomobject]@{
+            Path = $Path
+            Reason = $Reason
+        })
+    }
+    function Test-InventoryCanonicalPath {
+        param(
+            [Parameter(Mandatory = $true)][string]$Path,
+            [Parameter(Mandatory = $true)][string]$Root,
+            [Parameter(Mandatory = $true)]
+            [ValidateSet('Container', 'Leaf')][string]$PathType
+        )
+        try {
+            $fullPath = [IO.Path]::GetFullPath($Path)
+            $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+            if (-not ($fullPath -ceq $rootFull -or
+                $fullPath.StartsWith(
+                    $rootFull + '\',
+                    [StringComparison]::OrdinalIgnoreCase))) {
+                return $false
+            }
+            if (-not (Test-Path -LiteralPath $fullPath `
+                    -PathType $PathType)) {
+                return $false
+            }
+            $resolved = [IO.Path]::GetFullPath(
+                (Resolve-Path -LiteralPath $fullPath).Path)
+            if (-not $resolved.Equals(
+                    $fullPath,
+                    [StringComparison]::OrdinalIgnoreCase)) {
+                return $false
+            }
+            $volumeRoot = [IO.Path]::GetPathRoot($fullPath)
+            $current = $volumeRoot
+            foreach ($segment in @(
+                    $fullPath.Substring($volumeRoot.Length) -split '\\')) {
+                if ($segment.Length -eq 0) { continue }
+                $current = Join-Path $current $segment
+                $item = Get-Item -LiteralPath $current -Force
+                if (($item.Attributes -band
+                        [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    return $false
+                }
+            }
+            $true
+        } catch {
+            $false
+        }
+    }
+
+    try {
+        $root = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\')
+    } catch {
+        Add-InventoryInvalid -Path $ProjectRoot -Reason 'project-root-path'
+        return [pscustomobject]@{
+            Nodes = $emptyNodes
+            InvalidEntries = @($invalidEntries)
+        }
+    }
+    if (-not (Test-InventoryCanonicalPath -Path $root -Root $root `
+            -PathType Container)) {
+        Add-InventoryInvalid -Path $root -Reason 'project-root-canonical'
+        return [pscustomobject]@{
+            Nodes = $emptyNodes
+            InvalidEntries = @($invalidEntries)
+        }
+    }
+
+    $componentsRoot = Join-Path $root 'components'
+    if (-not (Test-InventoryCanonicalPath -Path $componentsRoot `
+            -Root $root -PathType Container)) {
+        Add-InventoryInvalid -Path $componentsRoot `
+            -Reason 'components-root-canonical'
+    } else {
+        try {
+            foreach ($directory in @(
+                    Get-ChildItem -LiteralPath $componentsRoot -Directory)) {
+                $directoryFull = [IO.Path]::GetFullPath($directory.FullName)
+                if (-not (Test-InventoryCanonicalPath -Path $directoryFull `
+                        -Root $root -PathType Container) -or
+                    [IO.Path]::GetFullPath(
+                        (Split-Path -Parent $directoryFull)) -cne
+                        [IO.Path]::GetFullPath($componentsRoot)) {
+                    Add-InventoryInvalid -Path $directoryFull `
+                        -Reason 'component-directory-canonical'
+                    continue
+                }
+                $cmakePath = Join-Path $directoryFull 'CMakeLists.txt'
+                if (-not (Test-Path -LiteralPath $cmakePath `
+                        -PathType Leaf)) {
+                    continue
+                }
+                if (-not (Test-InventoryCanonicalPath -Path $cmakePath `
+                        -Root $root -PathType Leaf)) {
+                    Add-InventoryInvalid -Path $cmakePath `
+                        -Reason 'component-cmake-canonical'
+                    continue
+                }
+                $entries.Add([pscustomobject]@{
+                    Name = $directory.Name
+                    Path = [IO.Path]::GetFullPath($cmakePath)
+                })
+            }
+        } catch {
+            Add-InventoryInvalid -Path $componentsRoot `
+                -Reason 'components-enumeration'
+        }
+    }
+
+    $mainRoot = Join-Path $root 'main'
+    if (-not (Test-InventoryCanonicalPath -Path $mainRoot -Root $root `
+            -PathType Container)) {
+        Add-InventoryInvalid -Path $mainRoot -Reason 'main-root-canonical'
+    } else {
+        $mainCMakePath = Join-Path $mainRoot 'CMakeLists.txt'
+        if (Test-Path -LiteralPath $mainCMakePath -PathType Leaf) {
+            if (Test-InventoryCanonicalPath -Path $mainCMakePath `
+                    -Root $root -PathType Leaf) {
+                $entries.Add([pscustomobject]@{
+                    Name = 'main'
+                    Path = [IO.Path]::GetFullPath($mainCMakePath)
+                })
+            } else {
+                Add-InventoryInvalid -Path $mainCMakePath `
+                    -Reason 'main-cmake-canonical'
+            }
+        }
+    }
+
+    $ordinalMap = New-EEBadgeOrdinalComponentMap -Entries @($entries)
+    foreach ($ambiguousName in @($ordinalMap.AmbiguousNames)) {
+        Add-InventoryInvalid -Path $componentsRoot `
+            -Reason "component-name-ambiguous:$ambiguousName"
+    }
+    [pscustomobject]@{
+        Nodes = $ordinalMap.Nodes
+        InvalidEntries = @($invalidEntries)
+    }
+}
+
 function Test-EEBadgeDependencyPolicy {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$ProjectRoot)
@@ -830,23 +1036,16 @@ function Test-EEBadgeDependencyPolicy {
         }
     }
 
-    $localNodes = @{}
-    $componentsRoot = Join-Path $root 'components'
-    if (Test-Path -LiteralPath $componentsRoot -PathType Container) {
-        foreach ($directory in @(
-                Get-ChildItem -LiteralPath $componentsRoot -Directory)) {
-            $cmakePath = Join-Path $directory.FullName 'CMakeLists.txt'
-            if (Test-Path -LiteralPath $cmakePath -PathType Leaf) {
-                $localNodes[$directory.Name] = $cmakePath
-            }
-        }
-    }
-    $mainCMakePath = Join-Path $root 'main/CMakeLists.txt'
-    if (Test-Path -LiteralPath $mainCMakePath -PathType Leaf) {
-        $localNodes['main'] = $mainCMakePath
+    $inventory = Get-EEBadgeLocalComponentInventory -ProjectRoot $root
+    $localNodes = $inventory.Nodes
+    foreach ($invalidEntry in @($inventory.InvalidEntries)) {
+        New-EEBadgeViolation -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
+            -Path $invalidEntry.Path -Message $invalidEntry.Reason
     }
 
-    $registrations = @{}
+    $registrations =
+        [Collections.Generic.Dictionary[string,object]]::new(
+            [StringComparer]::Ordinal)
     function Get-PolicyRegistration {
         param([Parameter(Mandatory = $true)][string]$Component)
         if ($registrations.ContainsKey($Component)) {
@@ -863,7 +1062,8 @@ function Test-EEBadgeDependencyPolicy {
     function Test-ReachableLocalPolicyNode {
         param(
             [Parameter(Mandatory = $true)][string]$Component,
-            [Parameter(Mandatory = $true)][hashtable]$States,
+            [Parameter(Mandatory = $true)]
+            [Collections.Generic.Dictionary[string,int]]$States,
             [Parameter(Mandatory = $true)][string]$Origin
         )
         if (-not $localNodes.ContainsKey($Component)) {
@@ -932,7 +1132,9 @@ function Test-EEBadgeDependencyPolicy {
         $policy = $policies[$component]
         foreach ($dependency in @($registration.Requires)) {
             if ($localNodes.ContainsKey($dependency)) {
-                $states = @{}
+                $states =
+                    [Collections.Generic.Dictionary[string,int]]::new(
+                        [StringComparer]::Ordinal)
                 Test-ReachableLocalPolicyNode -Component $dependency `
                     -States $states -Origin $cmakePath
             }
@@ -1089,6 +1291,7 @@ function Test-EEBadgeArchitecture {
 Export-ModuleMember -Function @(
     'Get-EEBadgeComponentRegistration',
     'Get-EEBadgeCMakeTokenValues',
+    'New-EEBadgeOrdinalComponentMap',
     'Test-EEBadgeArchitecture',
     'Test-EEBadgeBranchName',
     'Test-EEBadgeDependencyPolicy',

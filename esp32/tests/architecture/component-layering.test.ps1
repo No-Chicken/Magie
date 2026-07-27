@@ -1036,6 +1036,9 @@ if ($wallpaperEdgeViolations.Count -ne 0) {
 $deferredFixtureFailures = [Collections.Generic.List[string]]::new()
 $fixture = Join-Path ([IO.Path]::GetTempPath()) (
     'eebadge-architecture-' + [Guid]::NewGuid().ToString('N'))
+$externalInventoryFixture = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-architecture-external-' + [Guid]::NewGuid().ToString('N'))
+$inventoryReparseLinks = [Collections.Generic.List[string]]::new()
 try {
     $paths = @(
         'components/app',
@@ -1320,12 +1323,144 @@ endif()
         $deferredFixtureFailures.Add(
             'missing:ALLOWED_LOCAL_EXTERNAL_SHADOW_CYCLE')
     }
+    $ordinalInventoryCommand = Get-Command `
+        -Name 'New-EEBadgeOrdinalComponentMap' `
+        -ErrorAction SilentlyContinue
+    if ($null -eq $ordinalInventoryCommand) {
+        $deferredFixtureFailures.Add(
+            'missing:ORDINAL_COMPONENT_INVENTORY_HELPER')
+    } else {
+        $collisionInventory = New-EEBadgeOrdinalComponentMap -Entries @(
+            [pscustomobject]@{
+                Name = 'foo'
+                Path = (Join-Path $fixture 'components/foo/CMakeLists.txt')
+            },
+            [pscustomobject]@{
+                Name = 'Foo'
+                Path = (Join-Path $fixture 'components/Foo/CMakeLists.txt')
+            }
+        )
+        if (-not $collisionInventory.Invalid -or
+            $collisionInventory.Nodes.Count -ne 0 -or
+            -not $collisionInventory.AmbiguousNames.Contains('foo')) {
+            $deferredFixtureFailures.Add(
+                'missing:CASE_COLLISION_FAIL_CLOSED')
+        }
+        $ordinalInventory = New-EEBadgeOrdinalComponentMap -Entries @(
+            [pscustomobject]@{
+                Name = 'foo'
+                Path = (Join-Path $fixture 'components/foo/CMakeLists.txt')
+            },
+            [pscustomobject]@{
+                Name = 'bar'
+                Path = (Join-Path $fixture 'components/bar/CMakeLists.txt')
+            }
+        )
+        if ($ordinalInventory.Invalid -or
+            -not $ordinalInventory.Nodes.ContainsKey('foo') -or
+            $ordinalInventory.Nodes.ContainsKey('FOO') -or
+            $ordinalInventory.Nodes.Comparer -ne [StringComparer]::Ordinal) {
+            $deferredFixtureFailures.Add(
+                'false-positive:ORDINAL_COMPONENT_INVENTORY')
+        }
+    }
+    New-Item -ItemType Directory -Path $externalInventoryFixture -Force |
+        Out-Null
+    $externalCMake = Join-Path $externalInventoryFixture 'CMakeLists.txt'
+    Set-Content -LiteralPath $externalCMake -Encoding utf8 -Value (
+        'idf_component_register(SRCS "external.c")')
+    $spiffsPath = Join-Path $fixture 'components/spiffs'
+    $spiffsFull = [IO.Path]::GetFullPath($spiffsPath)
+    $fixtureFullForLinks = [IO.Path]::GetFullPath($fixture).TrimEnd('\')
+    $externalFullForLinks =
+        [IO.Path]::GetFullPath($externalInventoryFixture).TrimEnd('\')
+    $tempFullForLinks =
+        [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    if (-not $fixtureFullForLinks.StartsWith(
+            $tempFullForLinks + '\',
+            [StringComparison]::OrdinalIgnoreCase) -or
+        -not $externalFullForLinks.StartsWith(
+            $tempFullForLinks + '\',
+            [StringComparison]::OrdinalIgnoreCase) -or
+        $externalFullForLinks.StartsWith(
+            $fixtureFullForLinks + '\',
+            [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Inventory reparse fixtures are not isolated temporary paths'
+    }
+    if (-not $spiffsFull.StartsWith(
+            $fixtureFullForLinks + '\',
+            [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Inventory junction fixture escaped its temporary project'
+    }
+    Remove-Item -LiteralPath $spiffsPath -Recurse -Force
+    New-Item -ItemType Junction -Path $spiffsPath `
+        -Target $externalInventoryFixture | Out-Null
+    $inventoryReparseLinks.Add($spiffsPath)
+    $junctionInventoryCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($junctionInventoryCodes -cnotcontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add(
+            'missing:EXTERNAL_COMPONENT_JUNCTION')
+    }
+    (Get-Item -LiteralPath $spiffsPath -Force).Delete()
+    [void]$inventoryReparseLinks.Remove($spiffsPath)
+    New-Item -ItemType Directory -Path $spiffsPath -Force | Out-Null
+    $spiffsCMakeLink = Join-Path $spiffsPath 'CMakeLists.txt'
+    try {
+        New-Item -ItemType SymbolicLink -Path $spiffsCMakeLink `
+            -Target $externalCMake | Out-Null
+        $inventoryReparseLinks.Add($spiffsCMakeLink)
+        $fileReparseCodes = @(
+            Test-EEBadgeArchitecture -ProjectRoot $fixture |
+                ForEach-Object { $_.Code } | Sort-Object -Unique)
+        if ($fileReparseCodes -cnotcontains
+            'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+            $deferredFixtureFailures.Add(
+                'missing:EXTERNAL_CMAKE_FILE_REPARSE')
+        }
+    } catch {
+        $deferredFixtureFailures.Add(
+            'setup:EXTERNAL_CMAKE_FILE_REPARSE=' +
+            $_.Exception.Message)
+    } finally {
+        $cmakeLinkItem = Get-Item -LiteralPath $spiffsCMakeLink `
+            -Force -ErrorAction SilentlyContinue
+        if ($null -ne $cmakeLinkItem) {
+            $cmakeLinkItem.Delete()
+        }
+        [void]$inventoryReparseLinks.Remove($spiffsCMakeLink)
+    }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
     $fixtureFull = [IO.Path]::GetFullPath($fixture)
-    if ($fixtureFull.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+    foreach ($linkPath in @($inventoryReparseLinks)) {
+        $linkFull = [IO.Path]::GetFullPath($linkPath)
+        if (-not $linkFull.StartsWith(
+                $fixtureFull.TrimEnd('\') + '\',
+                [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Refusing to clean inventory link outside fixture'
+        }
+        $linkItem = Get-Item -LiteralPath $linkFull -Force `
+            -ErrorAction SilentlyContinue
+        if ($null -ne $linkItem) {
+            $linkItem.Delete()
+        }
+    }
+    if ($fixtureFull.StartsWith(
+            $tempRoot.TrimEnd('\') + '\',
+            [StringComparison]::OrdinalIgnoreCase) -and
         (Test-Path -LiteralPath $fixtureFull)) {
         Remove-Item -LiteralPath $fixtureFull -Recurse -Force
+    }
+    $externalFull = [IO.Path]::GetFullPath($externalInventoryFixture)
+    if ($externalFull.StartsWith(
+            $tempRoot.TrimEnd('\') + '\',
+            [StringComparison]::OrdinalIgnoreCase) -and
+        $externalFull -cne $fixtureFull -and
+        (Test-Path -LiteralPath $externalFull)) {
+        Remove-Item -LiteralPath $externalFull -Recurse -Force
     }
 }
 
