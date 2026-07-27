@@ -538,15 +538,20 @@ eebadge_blob_store_t eebadge_directory_blob_store(
 }
 
 #ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
 #include "esp_partition.h"
 #include "esp_spiffs.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
-#define EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES 256U
+#define EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES 4096U
+#define EEBADGE_SPIFFS_ERASE_SCAN_DELAY_BYTES (64U * 1024U)
 
 _Static_assert(
-    EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES <=
-        EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES,
-    "SPIFFS erase scan exceeds the storage adapter stack budget");
+    EEBADGE_SPIFFS_ERASE_SCAN_DELAY_BYTES %
+            EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES ==
+        0U,
+    "SPIFFS erase scan delay budget must contain complete read chunks");
 
 static bool spiffs_partition_is_fully_erased(const char *partition_label)
 {
@@ -558,24 +563,43 @@ static bool spiffs_partition_is_fully_erased(const char *partition_label)
         return false;
     }
 
-    uint8_t buffer[EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES];
+    uint8_t *buffer = heap_caps_malloc(
+        EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES, MALLOC_CAP_8BIT);
+    if (buffer == NULL) {
+        return false;
+    }
+
+    bool fully_erased = false;
     size_t offset = 0U;
+    size_t bytes_since_delay = 0U;
     const size_t partition_size = (size_t)partition->size;
     while (offset < partition_size) {
         const size_t remaining = partition_size - offset;
         const size_t count =
-            remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+            remaining < EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES
+                ? remaining
+                : EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES;
         if (esp_partition_read(partition, offset, buffer, count) != ESP_OK) {
-            return false;
+            goto cleanup;
         }
         for (size_t index = 0U; index < count; ++index) {
             if (buffer[index] != 0xffU) {
-                return false;
+                goto cleanup;
             }
         }
         offset += count;
+        bytes_since_delay += count;
+        if (offset < partition_size &&
+            bytes_since_delay >= EEBADGE_SPIFFS_ERASE_SCAN_DELAY_BYTES) {
+            vTaskDelay((TickType_t)1U);
+            bytes_since_delay = 0U;
+        }
     }
-    return true;
+    fully_erased = true;
+
+cleanup:
+    heap_caps_free(buffer);
+    return fully_erased;
 }
 
 bool eebadge_spiffs_mount(

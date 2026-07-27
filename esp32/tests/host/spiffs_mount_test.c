@@ -4,11 +4,20 @@
 #include <string.h>
 
 #include "eebadge/storage.h"
+#include "esp_heap_caps.h"
 #include "esp_partition.h"
 #include "esp_spiffs.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #define TEST_PARTITION_BYTES 1025U
-#define EXPECTED_SCAN_MAX_BYTES 256U
+#define LARGE_PARTITION_BYTES (27U * 1024U * 1024U)
+#define EXPECTED_SCAN_CHUNK_BYTES 4096U
+#define EXPECTED_DELAY_BUDGET_BYTES (64U * 1024U)
+#define EXPECTED_READS_PER_DELAY \
+    (EXPECTED_DELAY_BUDGET_BYTES / EXPECTED_SCAN_CHUNK_BYTES)
+#define EXPECTED_LARGE_READ_CALLS \
+    (LARGE_PARTITION_BYTES / EXPECTED_SCAN_CHUNK_BYTES)
 
 typedef struct {
     esp_err_t mount_results[2];
@@ -29,9 +38,23 @@ typedef struct {
     bool has_nonblank_byte;
     size_t nonblank_offset;
     bool read_bounds_valid;
+    bool allocation_fail;
+    size_t allocation_calls;
+    size_t successful_allocations;
+    size_t free_calls;
+    size_t requested_allocation_size;
+    uint32_t requested_allocation_caps;
+    bool allocation_request_valid;
+    bool allocation_outstanding;
+    bool free_valid;
+    size_t delay_calls;
+    bool delay_ticks_valid;
+    size_t reads_at_last_delay;
+    size_t maximum_reads_between_delays;
 } fake_state_t;
 
 static fake_state_t g_fake;
+static uint8_t g_scan_buffer[EXPECTED_SCAN_CHUNK_BYTES];
 
 static void copy_label(char destination[17], const char *label)
 {
@@ -52,6 +75,9 @@ static void reset_fake(void)
     g_fake.partition.size = TEST_PARTITION_BYTES;
     copy_label(g_fake.partition.label, "storage");
     g_fake.read_bounds_valid = true;
+    g_fake.allocation_request_valid = true;
+    g_fake.free_valid = true;
+    g_fake.delay_ticks_valid = true;
 }
 
 esp_err_t esp_vfs_spiffs_register(const esp_vfs_spiffs_conf_t *config)
@@ -114,6 +140,49 @@ esp_err_t esp_partition_read(
     return ESP_OK;
 }
 
+void *heap_caps_malloc(size_t size, uint32_t caps)
+{
+    g_fake.allocation_calls++;
+    g_fake.requested_allocation_size = size;
+    g_fake.requested_allocation_caps = caps;
+    if (size != sizeof(g_scan_buffer) ||
+        (caps & MALLOC_CAP_8BIT) == 0U ||
+        g_fake.allocation_outstanding) {
+        g_fake.allocation_request_valid = false;
+        return NULL;
+    }
+    if (g_fake.allocation_fail) {
+        return NULL;
+    }
+    g_fake.successful_allocations++;
+    g_fake.allocation_outstanding = true;
+    return g_scan_buffer;
+}
+
+void heap_caps_free(void *memory)
+{
+    g_fake.free_calls++;
+    if (memory != g_scan_buffer || !g_fake.allocation_outstanding) {
+        g_fake.free_valid = false;
+        return;
+    }
+    g_fake.allocation_outstanding = false;
+}
+
+void vTaskDelay(TickType_t ticks)
+{
+    g_fake.delay_calls++;
+    if (ticks < 1U) {
+        g_fake.delay_ticks_valid = false;
+    }
+    const size_t reads_since_delay =
+        g_fake.read_calls - g_fake.reads_at_last_delay;
+    if (reads_since_delay > g_fake.maximum_reads_between_delays) {
+        g_fake.maximum_reads_between_delays = reads_since_delay;
+    }
+    g_fake.reads_at_last_delay = g_fake.read_calls;
+}
+
 static bool check(bool condition, const char *test, const char *detail)
 {
     if (!condition) {
@@ -124,6 +193,13 @@ static bool check(bool condition, const char *test, const char *detail)
             detail);
     }
     return condition;
+}
+
+static bool allocation_is_balanced(void)
+{
+    return g_fake.free_calls == g_fake.successful_allocations &&
+           !g_fake.allocation_outstanding &&
+           g_fake.free_valid;
 }
 
 static bool test_direct_mount_success(void)
@@ -166,9 +242,46 @@ static bool test_blank_partition_formats_once(void)
             g_fake.find_calls == 1U &&
             g_fake.read_bounds_valid &&
             g_fake.total_read_size == TEST_PARTITION_BYTES &&
-            g_fake.maximum_read_size <= EXPECTED_SCAN_MAX_BYTES,
+            g_fake.maximum_read_size <= EXPECTED_SCAN_CHUNK_BYTES &&
+            g_fake.allocation_request_valid &&
+            allocation_is_balanced(),
         test,
         "scan must cover the partition in bounded reads before retry");
+}
+
+static bool test_large_blank_partition_scans_cooperatively(void)
+{
+    const char *test = "large_blank_partition_scans_cooperatively";
+    reset_fake();
+    g_fake.partition.size = LARGE_PARTITION_BYTES;
+    g_fake.mount_results[1] = ESP_OK;
+    eebadge_spiffs_context_t context;
+    if (!check(
+            eebadge_spiffs_mount(&context, "/storage", "storage"),
+            test,
+            "large blank partition must receive one formatting retry")) {
+        return false;
+    }
+    const size_t final_reads_since_delay =
+        g_fake.read_calls - g_fake.reads_at_last_delay;
+    return check(
+        g_fake.mount_calls == 2U &&
+            g_fake.read_bounds_valid &&
+            g_fake.total_read_size == LARGE_PARTITION_BYTES &&
+            g_fake.read_calls <= EXPECTED_LARGE_READ_CALLS &&
+            g_fake.maximum_read_size == EXPECTED_SCAN_CHUNK_BYTES &&
+            g_fake.delay_calls >= EXPECTED_LARGE_READ_CALLS /
+                                      EXPECTED_READS_PER_DELAY - 1U &&
+            g_fake.delay_calls <= EXPECTED_LARGE_READ_CALLS /
+                                      EXPECTED_READS_PER_DELAY &&
+            g_fake.delay_ticks_valid &&
+            g_fake.maximum_reads_between_delays <=
+                EXPECTED_READS_PER_DELAY &&
+            final_reads_since_delay <= EXPECTED_READS_PER_DELAY &&
+            g_fake.allocation_request_valid &&
+            allocation_is_balanced(),
+        test,
+        "27 MiB scan must use <=6912 reads and yield at least every 64 KiB");
 }
 
 static bool test_nonblank_partition_never_formats(void)
@@ -188,7 +301,8 @@ static bool test_nonblank_partition_never_formats(void)
         g_fake.mount_calls == 1U &&
             g_fake.find_calls == 1U &&
             g_fake.read_calls != 0U &&
-            !g_fake.mount_format[0],
+            !g_fake.mount_format[0] &&
+            allocation_is_balanced(),
         test,
         "nonblank data must prevent a formatting retry");
 }
@@ -197,6 +311,7 @@ static bool test_read_error_never_formats(void)
 {
     const char *test = "read_error_never_formats";
     reset_fake();
+    g_fake.partition.size = EXPECTED_SCAN_CHUNK_BYTES + 1U;
     g_fake.read_fail_call = 2U;
     eebadge_spiffs_context_t context;
     if (!check(
@@ -208,7 +323,8 @@ static bool test_read_error_never_formats(void)
     return check(
         g_fake.mount_calls == 1U &&
             g_fake.read_calls == 2U &&
-            !g_fake.mount_format[0],
+            !g_fake.mount_format[0] &&
+            allocation_is_balanced(),
         test,
         "read failure must prevent a formatting retry");
 }
@@ -227,7 +343,8 @@ static bool test_format_retry_failure_is_returned(void)
     return check(
         g_fake.mount_calls == 2U &&
             !g_fake.mount_format[0] &&
-            g_fake.mount_format[1],
+            g_fake.mount_format[1] &&
+            allocation_is_balanced(),
         test,
         "mount must be attempted exactly twice");
 }
@@ -245,25 +362,118 @@ static bool test_empty_label_uses_default_partition(void)
         return false;
     }
     return check(
-        g_fake.mount_label_null[0] &&
+            g_fake.mount_label_null[0] &&
             g_fake.mount_label_null[1] &&
-            g_fake.find_label_null,
+            g_fake.find_label_null &&
+            allocation_is_balanced(),
         test,
         "empty label must be normalized to NULL for all ESP-IDF APIs");
+}
+
+static bool test_null_label_uses_default_partition(void)
+{
+    const char *test = "null_label_uses_default_partition";
+    reset_fake();
+    g_fake.mount_results[1] = ESP_OK;
+    eebadge_spiffs_context_t context;
+    if (!check(
+            eebadge_spiffs_mount(&context, "/storage", NULL),
+            test,
+            "NULL label must select and initialize the default partition")) {
+        return false;
+    }
+    return check(
+        g_fake.mount_label_null[0] &&
+            g_fake.mount_label_null[1] &&
+            g_fake.find_label_null &&
+            allocation_is_balanced(),
+        test,
+        "NULL label must remain NULL for all ESP-IDF APIs");
+}
+
+static bool test_missing_partition_never_formats(void)
+{
+    const char *test = "missing_partition_never_formats";
+    reset_fake();
+    g_fake.partition_available = false;
+    eebadge_spiffs_context_t context;
+    if (!check(
+            !eebadge_spiffs_mount(&context, "/storage", "storage"),
+            test,
+            "missing partition must fail closed")) {
+        return false;
+    }
+    return check(
+        g_fake.mount_calls == 1U &&
+            g_fake.find_calls == 1U &&
+            g_fake.read_calls == 0U &&
+            g_fake.allocation_calls == 0U,
+        test,
+        "missing partition must not allocate, read, or format");
+}
+
+static bool test_zero_size_partition_never_formats(void)
+{
+    const char *test = "zero_size_partition_never_formats";
+    reset_fake();
+    g_fake.partition.size = 0U;
+    eebadge_spiffs_context_t context;
+    if (!check(
+            !eebadge_spiffs_mount(&context, "/storage", "storage"),
+            test,
+            "zero-size partition must fail closed")) {
+        return false;
+    }
+    return check(
+        g_fake.mount_calls == 1U &&
+            g_fake.find_calls == 1U &&
+            g_fake.read_calls == 0U &&
+            g_fake.allocation_calls == 0U,
+        test,
+        "zero-size partition must not allocate, read, or format");
+}
+
+static bool test_allocator_failure_never_formats(void)
+{
+    const char *test = "allocator_failure_never_formats";
+    reset_fake();
+    g_fake.allocation_fail = true;
+    eebadge_spiffs_context_t context;
+    if (!check(
+            !eebadge_spiffs_mount(&context, "/storage", "storage"),
+            test,
+            "allocator failure must fail closed")) {
+        return false;
+    }
+    return check(
+        g_fake.mount_calls == 1U &&
+            g_fake.find_calls == 1U &&
+            g_fake.allocation_calls == 1U &&
+            g_fake.successful_allocations == 0U &&
+            g_fake.read_calls == 0U &&
+            g_fake.delay_calls == 0U,
+        test,
+        "allocator failure must not read, delay, free, or format");
 }
 
 int main(void)
 {
     if (!test_direct_mount_success() ||
         !test_blank_partition_formats_once() ||
+        !test_large_blank_partition_scans_cooperatively() ||
         !test_nonblank_partition_never_formats() ||
         !test_read_error_never_formats() ||
         !test_format_retry_failure_is_returned() ||
-        !test_empty_label_uses_default_partition()) {
+        !test_empty_label_uses_default_partition() ||
+        !test_null_label_uses_default_partition() ||
+        !test_missing_partition_never_formats() ||
+        !test_zero_size_partition_never_formats() ||
+        !test_allocator_failure_never_formats()) {
         return 1;
     }
     puts(
         "EEBADGE_SPIFFS_MOUNT_HOST_OK "
-        "cases=6 blank_scan=bounded fail_closed=1");
+        "cases=11 reads_27mib_max=6912 yield_interval_kib=64 "
+        "fail_closed=1");
     return 0;
 }

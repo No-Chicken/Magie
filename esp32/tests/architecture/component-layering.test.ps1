@@ -978,6 +978,7 @@ $architectureText = [IO.File]::ReadAllText(
 $requiredWallpaperContracts = [ordered]@{
     storage_leaf = 'eebadge_storage is the generic NVS/SPIFFS persistence leaf'
     spiffs_initialization = 'eebadge_storage alone owns SPIFFS mount, erased-partition detection, and first initialization'
+    spiffs_scan_schedule = 'SPIFFS erased-partition scans use a 4 KiB bounded heap buffer and delay one FreeRTOS tick after each 64 KiB while data remains'
     responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, Controller, View, and BSP image responsibilities remain separate'
     dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> Controller/View'
     image_read = 'Controller -> BSP image API -> eebadge_storage (read-only blob)'
@@ -1129,7 +1130,7 @@ static const char *policy = "wallpaper ble ui bsp business app application";
     Set-Content -LiteralPath (
         Join-Path $fixture 'components/eebadge_storage/CMakeLists.txt') `
         -Encoding utf8 -Value (
-            'idf_component_register(SRCS "generic.c" REQUIRES spiffs nvs_flash esp_partition)')
+            'idf_component_register(SRCS "generic.c" REQUIRES spiffs nvs_flash esp_partition heap freertos)')
     Set-Content -LiteralPath (
         Join-Path $fixture 'components/wallpaper_facade/CMakeLists.txt') `
         -Encoding utf8 -Value (

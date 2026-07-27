@@ -464,6 +464,14 @@ label retains ESP-IDF's default first-SPIFFS-partition selection semantics.
 Wallpaper workers, providers, services, and business tasks never call
 `esp_partition` or make formatting decisions.
 
+`SPIFFS erased-partition scans use a 4 KiB bounded heap buffer and delay one FreeRTOS tick after each 64 KiB while data remains`.
+The buffer is never placed on the 3,584-byte ESP main-task stack. Allocation
+failure fails closed before any partition read, every post-allocation exit frees
+the buffer, each read is at most 4 KiB, and the final read is shortened to the
+remaining byte count. Scheduling delays do not relax the complete all-`0xFF`
+requirement: a missing or zero-size partition, allocation/read failure, or any
+non-erased byte still prevents formatting.
+
 `protocol, transfer service, BLE provider, repository, business task, Controller, View, and BSP image responsibilities remain separate`:
 
 - the protocol owns byte codecs and semantic validation;
