@@ -239,30 +239,68 @@ function Test-WallpaperRuntimeContracts {
         $active = $true
         $includes = [Collections.Generic.List[object]]::new()
         foreach ($line in @($output.ToString() -split '\r?\n')) {
-            if ($line -match '^\s*#\s*if\s+0(?:\s|$)') {
+            if ($line -match
+                '^\s*#\s*if\s+(?<condition>[01])\s*$') {
+                $condition = $Matches['condition'] -ceq '1'
                 $frames.Add([pscustomobject]@{
-                    Parent = $active
-                    LiteralZero = $true
+                    ParentActive = $active
+                    BranchTaken = $condition
+                    Unknown = $false
                 })
-                $active = $false
+                $active = $active -and $condition
                 continue
             }
             if ($line -match '^\s*#\s*(?:if|ifdef|ifndef)\b') {
                 $frames.Add([pscustomobject]@{
-                    Parent = $active
-                    LiteralZero = $false
+                    ParentActive = $active
+                    BranchTaken = $false
+                    Unknown = $true
                 })
+                continue
+            }
+            if ($line -match
+                '^\s*#\s*elif\s+(?<condition>[01])\s*$' -and
+                $frames.Count -gt 0) {
+                $frame = $frames[$frames.Count - 1]
+                if ($frame.Unknown) {
+                    $active = $frame.ParentActive
+                } elseif ($frame.BranchTaken) {
+                    $active = $false
+                } else {
+                    $condition = $Matches['condition'] -ceq '1'
+                    $active = $frame.ParentActive -and $condition
+                    if ($condition) {
+                        $frame.BranchTaken = $true
+                    }
+                }
+                continue
+            }
+            if ($line -match '^\s*#\s*elif\b' -and
+                $frames.Count -gt 0) {
+                $frame = $frames[$frames.Count - 1]
+                if (-not $frame.BranchTaken) {
+                    $frame.Unknown = $true
+                    $active = $frame.ParentActive
+                } else {
+                    $active = $false
+                }
                 continue
             }
             if ($line -match '^\s*#\s*else\b' -and
                 $frames.Count -gt 0) {
                 $frame = $frames[$frames.Count - 1]
-                $active = $frame.Parent
+                if ($frame.Unknown) {
+                    $active = $frame.ParentActive
+                } else {
+                    $active =
+                        $frame.ParentActive -and -not $frame.BranchTaken
+                    $frame.BranchTaken = $true
+                }
                 continue
             }
             if ($line -match '^\s*#\s*endif\b' -and
                 $frames.Count -gt 0) {
-                $active = $frames[$frames.Count - 1].Parent
+                $active = $frames[$frames.Count - 1].ParentActive
                 $frames.RemoveAt($frames.Count - 1)
                 continue
             }
@@ -976,6 +1014,7 @@ function Test-WallpaperRuntimeContracts {
         'wallpaper_(?:io_worker|protocol|transfer_service|repository|' +
         'ble_transport|manifest|owner_store)|' +
         'bsp_wallpaper_image)_\w+\s*\(|' +
+        '\b(?:nvs|esp_vfs_spiffs|ble|nimble)_\w+\s*\(|' +
         '(?:->|\.)\s*frame\b|' +
         '\b(?:[A-Za-z0-9]+_)*(?:pixel|pixels|rgb565)' +
         '(?:_[A-Za-z0-9]+)*\b'
@@ -1360,6 +1399,35 @@ void start_new_store(void) {
     xTaskCreateAffinitySet(store_task, "new_store", 1, 0, 1, 0, 0);
 }
 '@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture (
+            'components/app/services/wallpaper/raw_nvs_task.c')) `
+        -Encoding utf8 -Value @'
+void start_raw_nvs_task(void) {
+    nvs_open("wallpaper", 0, 0);
+    xTaskCreateStatic(raw_nvs_task, "raw_nvs", 1, 0, 1, 0, 0, 0);
+}
+'@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture (
+            'components/app/services/wallpaper/raw_spiffs_task.c')) `
+        -Encoding utf8 -Value @'
+void start_raw_spiffs_task(void) {
+    esp_vfs_spiffs_register(0);
+    xTaskCreatePinnedToCore(
+        raw_spiffs_task, "raw_spiffs", 1, 0, 1, 0, 0);
+}
+'@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture (
+            'components/app/services/wallpaper/raw_nimble_task.c')) `
+        -Encoding utf8 -Value @'
+void start_raw_nimble_task(void) {
+    ble_gap_adv_start(0, 0, 0, 0, 0, 0);
+    xTaskCreateAffinitySet(
+        raw_nimble_task, "raw_nimble", 1, 0, 1, 0, 0);
+}
+'@
     $runtimeFixtureViolations = @(
         Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture)
     $runtimeFixtureCodes = @(
@@ -1389,11 +1457,14 @@ void start_new_store(void) {
         $extraTaskViolations |
             ForEach-Object { [IO.Path]::GetFileName($_.Path) } |
             Sort-Object -Unique)
-    if ($extraTaskNames.Count -ne 2 -or
+    if ($extraTaskNames.Count -ne 5 -or
         $extraTaskNames -cnotcontains 'persistence_bridge.c' -or
-        $extraTaskNames -cnotcontains 'new_store.c') {
+        $extraTaskNames -cnotcontains 'new_store.c' -or
+        $extraTaskNames -cnotcontains 'raw_nvs_task.c' -or
+        $extraTaskNames -cnotcontains 'raw_spiffs_task.c' -or
+        $extraTaskNames -cnotcontains 'raw_nimble_task.c') {
         $runtimeFixtureFailures.Add(
-            'task-scope:expected-persistence_bridge+new_store')
+            'task-scope:expected-storage+nvs+spiffs+nimble')
     }
 
     Set-Content -LiteralPath (
@@ -1540,6 +1611,35 @@ typedef struct {
 #define APP_UI_QUEUE_CAPACITY 16U
 typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
 typedef struct {
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Test-IsolatedUiFixture -Name 'elif-one-include' -ExpectedCodes @(
+        'WALLPAPER_UI_HEADER_INCLUDE') -Header @'
+#if 0
+#include "missing_first_inactive_header.h"
+#elif 1
+#include "missing_active_elif_header.h"
+#endif
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Test-IsolatedUiFixture -Name 'else-safe-include' `
+        -ExpectedCodes @() -Header @'
+#if 0
+#include "missing_first_inactive_header.h"
+#elif 0
+#include "missing_second_inactive_header.h"
+#else
+#include "wallpaper_ui_extra.h"
+#endif
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_included_value_t value;
     app_ui_wallpaper_item_t items[4];
 } app_ui_wallpaper_state_t;
 '@

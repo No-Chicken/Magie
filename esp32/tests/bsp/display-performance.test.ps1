@@ -1,6 +1,99 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Get-DisplayCSanitizedViews {
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()][string]$Text
+    )
+    $code = [Text.StringBuilder]::new()
+    $directives = [Text.StringBuilder]::new()
+    $state = 'code'
+    $index = 0
+    while ($index -lt $Text.Length) {
+        $character = $Text[$index]
+        $next = if ($index + 1 -lt $Text.Length) {
+            $Text[$index + 1]
+        } else {
+            [char]0
+        }
+        if ($state -ceq 'code') {
+            if ($character -ceq '/' -and $next -ceq '/') {
+                [void]$code.Append('  ')
+                [void]$directives.Append('  ')
+                $index += 2
+                $state = 'line'
+                continue
+            }
+            if ($character -ceq '/' -and $next -ceq '*') {
+                [void]$code.Append('  ')
+                [void]$directives.Append('  ')
+                $index += 2
+                $state = 'block'
+                continue
+            }
+            if ($character -ceq '"') {
+                [void]$code.Append(' ')
+                [void]$directives.Append($character)
+                $index++
+                $state = 'string'
+                continue
+            }
+            if ($character -ceq "'") {
+                [void]$code.Append(' ')
+                [void]$directives.Append($character)
+                $index++
+                $state = 'char'
+                continue
+            }
+            [void]$code.Append($character)
+            [void]$directives.Append($character)
+            $index++
+            continue
+        }
+        if ($character -ceq "`r" -or $character -ceq "`n") {
+            [void]$code.Append($character)
+            [void]$directives.Append($character)
+            $index++
+            if ($state -ceq 'line') {
+                $state = 'code'
+            }
+            continue
+        }
+        if ($state -ceq 'block' -and
+            $character -ceq '*' -and $next -ceq '/') {
+            [void]$code.Append('  ')
+            [void]$directives.Append('  ')
+            $index += 2
+            $state = 'code'
+            continue
+        }
+        if ($state -cin @('string', 'char')) {
+            [void]$code.Append(' ')
+            [void]$directives.Append($character)
+            $index++
+            if ($character -ceq '\' -and $index -lt $Text.Length) {
+                [void]$code.Append(' ')
+                [void]$directives.Append($Text[$index])
+                $index++
+                continue
+            }
+            if (($state -ceq 'string' -and $character -ceq '"') -or
+                ($state -ceq 'char' -and $character -ceq "'")) {
+                $state = 'code'
+            }
+            continue
+        }
+        [void]$code.Append(' ')
+        [void]$directives.Append(' ')
+        $index++
+    }
+    [pscustomobject]@{
+        Code = $code.ToString()
+        Directives = $directives.ToString()
+    }
+}
+
 function Test-WallpaperNimbleBoundary {
     param([Parameter(Mandatory = $true)][string]$ProjectRoot)
 
@@ -12,10 +105,11 @@ function Test-WallpaperNimbleBoundary {
         [IO.Path]::DirectorySeparatorChar,
         [IO.Path]::AltDirectorySeparatorChar
     ) + [IO.Path]::DirectorySeparatorChar
-    $rawNimblePattern =
+    $rawNimbleIncludePattern =
         '(?im)^\s*#\s*include\s*[<"](?:host/ble_|nimble/|' +
-        'services/(?:gap|gatt)/|os/os_mbuf)|' +
-        '\bnimble_port_|\bble_(?:gap|gatt|hs|att|sm|svc)_'
+        'services/(?:gap|gatt)/|os/os_mbuf)'
+    $rawNimbleApiPattern =
+        '(?i)\bnimble_port_|\bble_(?:gap|gatt|hs|att|sm|svc)_'
     foreach ($root in @(
         (Join-Path $ProjectRoot 'components'),
         (Join-Path $ProjectRoot 'main')
@@ -31,8 +125,10 @@ function Test-WallpaperNimbleBoundary {
         )) {
             $text = [IO.File]::ReadAllText(
                 $file.FullName, [Text.Encoding]::UTF8)
+            $sanitized = Get-DisplayCSanitizedViews -Text $text
             $fullPath = [IO.Path]::GetFullPath($file.FullName)
-            if ($text -match $rawNimblePattern -and
+            if (($sanitized.Directives -match $rawNimbleIncludePattern -or
+                    $sanitized.Code -match $rawNimbleApiPattern) -and
                 -not $fullPath.StartsWith(
                     $allowedPrefix,
                     [StringComparison]::OrdinalIgnoreCase)) {
@@ -273,6 +369,20 @@ idf_component_register(
         Join-Path $nimbleFixture 'components/ui/bad.c') `
         -Encoding utf8 -Value '#include <host/ble_gatt.h>'
     Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/sanitized_safe.c') `
+        -Encoding utf8 -Value @'
+/* #include <host/ble_gap.h> */
+const char *fake_nimble_api = "ble_gap_adv_start()";
+const int fake_nimble_char = 'ble_sm';
+'@
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/raw_nimble_api.c') `
+        -Encoding utf8 -Value @'
+void start_raw_nimble(void) {
+    ble_gap_adv_start(0, 0, 0, 0, 0, 0);
+}
+'@
+    Set-Content -LiteralPath (
         Join-Path $nimbleFixture 'main/CMakeLists.txt') `
         -Encoding utf8 -Value 'idf_component_register(SRCS "main.c" REQUIRES nimble)'
     Set-Content -LiteralPath (
@@ -291,8 +401,16 @@ idf_component_register(
             Where-Object {
                 $_.Code -ceq 'NIMBLE_CMAKE_DEPENDENCY'
             })
-    if ($sourceEscapes.Count -ne 3) {
-        throw 'NimBLE boundary fixture missed angle/quote/sibling source escapes'
+    $sourceEscapeNames = @(
+        $sourceEscapes |
+            ForEach-Object { [IO.Path]::GetFileName($_.Path) } |
+            Sort-Object -Unique)
+    if ($sourceEscapes.Count -ne 4 -or
+        $sourceEscapeNames -cnotcontains 'raw_nimble_api.c' -or
+        $sourceEscapeNames -ccontains 'sanitized_safe.c') {
+        throw (
+            'NimBLE boundary fixture missed source escapes or matched ' +
+            'comment/string/character literals')
     }
     if ($cmakeEscapes.Count -ne 2) {
         throw 'NimBLE boundary fixture missed UI/main CMake dependencies'
