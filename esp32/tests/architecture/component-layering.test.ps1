@@ -107,12 +107,13 @@ function Test-WallpaperProductionEdges {
     }
     function Get-EdgeActiveCIncludes {
         param([Parameter(Mandatory = $true)][string]$Text)
+        $logicalText = [regex]::Replace($Text, '\\\r?\n', '')
         $output = [Text.StringBuilder]::new()
         $state = 'code'
-        for ($index = 0; $index -lt $Text.Length; $index++) {
-            $character = $Text[$index]
-            $next = if ($index + 1 -lt $Text.Length) {
-                $Text[$index + 1]
+        for ($index = 0; $index -lt $logicalText.Length; $index++) {
+            $character = $logicalText[$index]
+            $next = if ($index + 1 -lt $logicalText.Length) {
+                $logicalText[$index + 1]
             } else {
                 [char]0
             }
@@ -154,9 +155,9 @@ function Test-WallpaperProductionEdges {
             if ($state -cin @('string', 'char')) {
                 [void]$output.Append($character)
                 if ($character -ceq '\' -and
-                    $index + 1 -lt $Text.Length) {
+                    $index + 1 -lt $logicalText.Length) {
                     $index++
-                    [void]$output.Append($Text[$index])
+                    [void]$output.Append($logicalText[$index])
                 } elseif (($state -ceq 'string' -and
                             $character -ceq '"') -or
                           ($state -ceq 'char' -and
@@ -171,6 +172,8 @@ function Test-WallpaperProductionEdges {
         $active = $true
         $includes = [Collections.Generic.List[object]]::new()
         $invalid = $false
+        $activeText = [Text.StringBuilder]::new()
+        $activeDirectives = [Text.StringBuilder]::new()
         foreach ($line in @($output.ToString() -split '\r?\n')) {
             if ($line -match
                 '^\s*#\s*if\s+(?<condition>[01])\s*$') {
@@ -237,7 +240,14 @@ function Test-WallpaperProductionEdges {
                 $frames.RemoveAt($frames.Count - 1)
                 continue
             }
+            if ($line -match
+                '^\s*#\s*(?:elif|else|endif)\b') {
+                $invalid = $true
+                continue
+            }
             if ($active -and $line -match '^\s*#\s*include\b') {
+                [void]$activeText.AppendLine($line)
+                [void]$activeDirectives.AppendLine($line)
                 if ($line -match
                     '^\s*#\s*include\s*(?<open>["<])' +
                     '(?<path>[^">]+)[">]\s*$') {
@@ -248,11 +258,23 @@ function Test-WallpaperProductionEdges {
                 } else {
                     $invalid = $true
                 }
+                continue
             }
+            if ($active) {
+                [void]$activeText.AppendLine($line)
+                if ($line -match '^\s*#') {
+                    [void]$activeDirectives.AppendLine($line)
+                }
+            }
+        }
+        if ($frames.Count -ne 0) {
+            $invalid = $true
         }
         [pscustomobject]@{
             Includes = @($includes)
             Invalid = $invalid
+            ActiveText = $activeText.ToString()
+            ActiveDirectives = $activeDirectives.ToString()
         }
     }
     function Get-EdgeQuotedProjectHeaders {
@@ -312,6 +334,7 @@ function Test-WallpaperProductionEdges {
         $visited = [Collections.Generic.HashSet[string]]::new(
             [StringComparer]::OrdinalIgnoreCase)
         $includedTexts = [Collections.Generic.List[string]]::new()
+        $includedDirectives = [Collections.Generic.List[string]]::new()
         $invalid = $RegistrationInvalid
         while ($pending.Count -gt 0) {
             $path = $pending.Dequeue()
@@ -324,10 +347,11 @@ function Test-WallpaperProductionEdges {
                 continue
             }
             $text = Read-EdgeFile -Path $path
-            if ($path -cne $entryFull) {
-                $includedTexts.Add($text)
-            }
             $activeIncludes = Get-EdgeActiveCIncludes -Text $text
+            if ($path -cne $entryFull) {
+                $includedTexts.Add($activeIncludes.ActiveText)
+                $includedDirectives.Add($activeIncludes.ActiveDirectives)
+            }
             if ($activeIncludes.Invalid) {
                 $invalid = $true
             }
@@ -408,6 +432,7 @@ function Test-WallpaperProductionEdges {
         }
         [pscustomobject]@{
             Text = $includedTexts -join "`n"
+            Directives = $includedDirectives -join "`n"
             Invalid = $invalid
         }
     }
@@ -427,6 +452,47 @@ function Test-WallpaperProductionEdges {
             return $match.Groups['body'].Value
         }
         ''
+    }
+    function Get-EdgeExecutableBodies {
+        param([Parameter(Mandatory = $true)][string]$Text)
+        $code = Remove-CCommentsAndLiterals -Text $Text
+        $output = [Text.StringBuilder]::new()
+        $captureStack = [Collections.Generic.List[bool]]::new()
+        for ($index = 0; $index -lt $code.Length; $index++) {
+            $character = $code[$index]
+            if ($character -ceq '{') {
+                $capture = if ($captureStack.Count -gt 0) {
+                    $captureStack[$captureStack.Count - 1]
+                } else {
+                    $cursor = $index - 1
+                    while ($cursor -ge 0 -and
+                        [char]::IsWhiteSpace($code[$cursor])) {
+                        $cursor--
+                    }
+                    $cursor -ge 0 -and $code[$cursor] -ceq ')'
+                }
+                $captureStack.Add($capture)
+                if ($capture) {
+                    [void]$output.Append($character)
+                }
+                continue
+            }
+            if ($character -ceq '}') {
+                if ($captureStack.Count -gt 0) {
+                    $capture = $captureStack[$captureStack.Count - 1]
+                    if ($capture) {
+                        [void]$output.Append($character)
+                    }
+                    $captureStack.RemoveAt($captureStack.Count - 1)
+                }
+                continue
+            }
+            if ($captureStack.Count -gt 0 -and
+                $captureStack[$captureStack.Count - 1]) {
+                [void]$output.Append($character)
+            }
+        }
+        $output.ToString()
     }
 
     $appRoot = Join-Path $ProjectRoot 'components/app'
@@ -479,6 +545,17 @@ function Test-WallpaperProductionEdges {
             break
         }
     }
+    foreach ($dependencyViolation in @(
+            Test-EEBadgeDependencyPolicy -ProjectRoot $ProjectRoot)) {
+        if ($dependencyViolation.Code -cin @(
+            'UI_ILLEGAL_DEPENDENCY',
+            'APP_ILLEGAL_DEPENDENCY',
+            'PROJECT_DEPENDENCY_GRAPH_INVALID'
+        )) {
+            Add-EdgeViolation -Code $dependencyViolation.Code `
+                -Path $dependencyViolation.Path
+        }
+    }
 
     if (Test-Path -LiteralPath $uiRoot -PathType Container) {
         foreach ($file in @(
@@ -528,11 +605,30 @@ function Test-WallpaperProductionEdges {
         Add-EdgeViolation -Code 'CALLBACK_QUEUE_UNWIRED' `
             -Path $transportPath
     }
-    if ($transport -match
-        '(?i)\blv_\w+\s*\(|\beebadge_(?:blob|kv|nvs|spiffs)_' +
-        '\w+\s*\(|\bwallpaper_repository_\w+\s*\(|' +
-        '\bnvs_(?:get|set|erase|commit|open)\w*\s*\(|' +
-        '\besp_vfs_spiffs_\w+\s*\(') {
+    $callbackHeaderClosure = Get-EdgeQuotedProjectHeaders `
+        -EntryPath $transportPath -Root $ProjectRoot `
+        -IncludeRoots @($appIncludeRoots) `
+        -RegistrationInvalid $appRegistrationInvalid
+    $callbackActiveSource = Get-EdgeActiveCIncludes -Text $transport
+    $callbackExecutableText = Get-EdgeExecutableBodies -Text (
+        $callbackActiveSource.ActiveText + "`n" +
+        $callbackHeaderClosure.Text)
+    $callbackDirectiveText =
+        $callbackActiveSource.ActiveDirectives + "`n" +
+        $callbackHeaderClosure.Directives
+    $callbackForbiddenIdentifierPattern =
+        '(?i)\blv_[A-Za-z0-9_]+\b|' +
+        '\beebadge_(?:blob|kv|nvs|spiffs)_[A-Za-z0-9_]+\b|' +
+        '\bwallpaper_repository_[A-Za-z0-9_]+\b|' +
+        '\bnvs_(?:get|set|erase|commit|open)[A-Za-z0-9_]*\b|' +
+        '\besp_vfs_spiffs_[A-Za-z0-9_]+\b'
+    if ($callbackHeaderClosure.Invalid -or
+        $callbackActiveSource.Invalid -or
+        $callbackExecutableText -match
+            $callbackForbiddenIdentifierPattern -or
+        $callbackDirectiveText -match
+            $callbackForbiddenIdentifierPattern -or
+        $callbackDirectiveText -match '##') {
         Add-EdgeViolation -Code 'CALLBACK_FLASH_REACHABLE' `
             -Path $transportPath
     }
@@ -929,6 +1025,7 @@ if ($wallpaperEdgeViolations.Count -ne 0) {
         $wallpaperEdgeViolations.Code -join ', ')"
 }
 
+$deferredFixtureFailures = [Collections.Generic.List[string]]::new()
 $fixture = Join-Path ([IO.Path]::GetTempPath()) (
     'eebadge-architecture-' + [Guid]::NewGuid().ToString('N'))
 try {
@@ -938,6 +1035,8 @@ try {
         'components/app_events',
         'components/bsp_eebadge',
         'components/eebadge_storage',
+        'components/wallpaper_facade',
+        'components/board_facade',
         'main'
     )
     foreach ($path in $paths) {
@@ -988,6 +1087,18 @@ idf_component_register(
 /* Wallpaper BLE UI BSP business app application */
 static const char *policy = "wallpaper ble ui bsp business app application";
 '@
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/eebadge_storage/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "generic.c" REQUIRES spiffs nvs_flash)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/wallpaper_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "facade.c" REQUIRES eebadge_storage)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/board_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "facade.c" REQUIRES bsp_eebadge)')
 
     $violations = @(Test-EEBadgeArchitecture -ProjectRoot $fixture)
     $codes = @($violations.Code | Sort-Object -Unique)
@@ -1017,6 +1128,96 @@ static const char *policy = "wallpaper ble ui bsp business app application";
         if ($storageTerms -cnotcontains $term) {
             throw "Generic storage vocabulary gate did not reject $term"
         }
+    }
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/app/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "app.c"
+    REQUIRES app_events eebadge_storage board_facade
+    PRIV_REQUIRES esp_timer esp_hw_support bt nvs_flash spiffs)
+'@
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "ui.c"
+    REQUIRES lvgl bsp_eebadge app_events wallpaper_facade)
+'@
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/app_events/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "events.c" REQUIRES esp_event)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/bsp_eebadge/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "bsp.c"
+    REQUIRES esp_lcd esp_lcd_co5300 esp_lvgl_adapter
+        esp_lcd_touch esp_lcd_touch_cst9217 lvgl
+    PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi
+        esp_timer heap eebadge_storage)
+'@
+    Set-Content -LiteralPath (Join-Path $fixture 'main/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "main.c" REQUIRES bsp_eebadge ui app app_events)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/eebadge_storage/generic.c') `
+        -Encoding utf8 -Value 'void generic_storage(void) {}'
+    $facadeCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($facadeCodes -cnotcontains 'UI_ILLEGAL_DEPENDENCY') {
+        $deferredFixtureFailures.Add(
+            'missing:UI_WALLPAPER_FACADE_TRANSITIVE_DEPENDENCY')
+    }
+    if ($facadeCodes -cnotcontains 'APP_ILLEGAL_DEPENDENCY') {
+        $deferredFixtureFailures.Add(
+            'missing:APP_BOARD_FACADE_TRANSITIVE_DEPENDENCY')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/wallpaper_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+if(CONFIG_WALLPAPER_FACADE)
+    idf_component_register(SRCS "facade.c" REQUIRES eebadge_storage)
+endif()
+'@
+    $invalidFacadeCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($invalidFacadeCodes -cnotcontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add('missing:FACADE_INVALID_CMAKE')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/wallpaper_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "facade.c" REQUIRES board_facade)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/board_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "facade.c" REQUIRES wallpaper_facade)')
+    $cycleFacadeCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($cycleFacadeCodes -cnotcontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add('missing:FACADE_DEPENDENCY_CYCLE')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/wallpaper_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "facade.c" REQUIRES ghost_facade)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/board_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "facade.c" REQUIRES bsp_eebadge)')
+    $unknownFacadeCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($unknownFacadeCodes -cnotcontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add('missing:FACADE_UNKNOWN_LOCAL_NODE')
     }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -1121,6 +1322,9 @@ void worker(const event_t *event) {
             ForEach-Object { $_.Code } |
             Sort-Object -Unique)
     $edgeFixtureFailures = [Collections.Generic.List[string]]::new()
+    foreach ($failure in $deferredFixtureFailures) {
+        $edgeFixtureFailures.Add($failure)
+    }
     foreach ($requiredCode in @(
         'UI_CMAKE_STORAGE',
         'VIEW_SERVICE_DEPENDENCY',
@@ -1131,6 +1335,172 @@ void worker(const event_t *event) {
         if ($edgeFixtureCodes -cnotcontains $requiredCode) {
             $edgeFixtureFailures.Add("missing:$requiredCode")
         }
+    }
+    $callbackTransportPath = Join-Path $wallpaperFixture (
+        'components/app/providers/ble/wallpaper/' +
+        'wallpaper_ble_transport.c')
+    $callbackHeaderPath = Join-Path $wallpaperFixture (
+        'components/app/providers/ble/wallpaper/callback_escape.h')
+    $callbackTransport = @'
+#include "callback_escape.h"
+#include "host/ble_gatt.h"
+int wallpaper_ble_gatt_access_callback(void) {
+    return xQueueSend(queue, &event, 0);
+}
+int wallpaper_ble_gap_event_callback(void) {
+    return xQueueSend(queue, &event, 0);
+}
+void init(void) {
+    queue = xQueueCreate(WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH, sizeof(event));
+}
+'@
+    Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
+        -Value $callbackTransport
+    Set-Content -LiteralPath $callbackHeaderPath -Encoding utf8 -Value @'
+static inline void callback_header_escape(void) {
+    void *writer = eebadge_blob_write;
+    ((void (*)(void))writer)();
+    lv_obj_t *object = 0;
+    lv_obj_add_flag(object, 0);
+}
+'@
+    $callbackHeaderPointerCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackHeaderPointerCodes -cnotcontains
+        'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add('missing:CALLBACK_HEADER_API_POINTER')
+    }
+    Set-Content -LiteralPath $callbackHeaderPath -Encoding utf8 -Value @'
+#define CALLBACK_WRITE eebadge_blob_write
+static inline void callback_header_alias(void) {
+    void *writer = CALLBACK_WRITE;
+    ((void (*)(void))writer)();
+}
+'@
+    $callbackHeaderAliasCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackHeaderAliasCodes -cnotcontains 'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add('missing:CALLBACK_HEADER_API_ALIAS')
+    }
+    Set-Content -LiteralPath $callbackHeaderPath -Encoding utf8 -Value @'
+#define CALLBACK_JOIN(left, right) left ## right
+#define CALLBACK_WRITE CALLBACK_JOIN(eebadge_blob_, write)
+'@
+    $callbackTokenPasteCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackTokenPasteCodes -cnotcontains 'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add('missing:CALLBACK_HEADER_TOKEN_PASTE')
+    }
+    Set-Content -LiteralPath $callbackHeaderPath -Encoding utf8 `
+        -Value 'static inline void safe_callback_header(void) {}'
+    Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 -Value @'
+#define CALLBACK_HEADER "callback_escape.h"
+#include CALLBACK_HEADER
+int wallpaper_ble_gatt_access_callback(void) {
+    return xQueueSend(queue, &event, 0);
+}
+int wallpaper_ble_gap_event_callback(void) {
+    return xQueueSend(queue, &event, 0);
+}
+void init(void) {
+    queue = xQueueCreate(WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH, sizeof(event));
+}
+'@
+    $callbackMacroIncludeCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackMacroIncludeCodes -cnotcontains 'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add('missing:CALLBACK_MACRO_INCLUDE')
+    }
+    Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
+        -Value $callbackTransport.Replace(
+            '"callback_escape.h"', '"missing_callback.h"')
+    $callbackMissingHeaderCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackMissingHeaderCodes -cnotcontains 'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add('missing:CALLBACK_MISSING_HEADER')
+    }
+    Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
+        -Value $callbackTransport.Replace(
+            '"callback_escape.h"', '"../callback_escape.h"')
+    $callbackTraversalCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackTraversalCodes -cnotcontains 'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add('missing:CALLBACK_TRAVERSAL_HEADER')
+    }
+    foreach ($relativePath in @(
+        'components/app/callback_duplicate.h',
+        'components/ui/callback_duplicate.h'
+    )) {
+        Set-Content -LiteralPath (Join-Path $wallpaperFixture $relativePath) `
+            -Encoding utf8 -Value (
+                'static inline void duplicate_callback_header(void) {}')
+    }
+    Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
+        -Value $callbackTransport.Replace(
+            '"callback_escape.h"', '"callback_duplicate.h"')
+    $callbackAmbiguousCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackAmbiguousCodes -cnotcontains 'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add('missing:CALLBACK_AMBIGUOUS_HEADER')
+    }
+    $callbackLinkTarget = Join-Path $wallpaperFixture (
+        'components/app/providers/ble/callback_link_target')
+    New-Item -ItemType Directory -Path $callbackLinkTarget -Force |
+        Out-Null
+    Set-Content -LiteralPath (
+        Join-Path $callbackLinkTarget 'callback_escape.h') -Encoding utf8 `
+        -Value 'static inline void linked_callback_header(void) {}'
+    $callbackLinkPath = Join-Path $wallpaperFixture (
+        'components/app/providers/ble/wallpaper/callback_link')
+    try {
+        New-Item -ItemType Junction -Path $callbackLinkPath `
+            -Target $callbackLinkTarget | Out-Null
+        Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
+            -Value $callbackTransport.Replace(
+                '"callback_escape.h"', '"callback_link/callback_escape.h"')
+        $callbackReparseCodes = @(
+            Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+                ForEach-Object { $_.Code } | Sort-Object -Unique)
+        if ($callbackReparseCodes -cnotcontains 'CALLBACK_FLASH_REACHABLE') {
+            $edgeFixtureFailures.Add('missing:CALLBACK_REPARSE_HEADER')
+        }
+    } catch {
+        $edgeFixtureFailures.Add('setup:CALLBACK_REPARSE_HEADER')
+    } finally {
+        if (Test-Path -LiteralPath $callbackLinkPath) {
+            (Get-Item -LiteralPath $callbackLinkPath -Force).Delete()
+        }
+    }
+    Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
+        -Value $callbackTransport
+    Set-Content -LiteralPath $callbackHeaderPath -Encoding utf8 -Value @'
+#if 0
+#define INACTIVE_JOIN(left, right) left ## right
+static inline void inactive_callback_escape(void) {
+    void *reader = eebadge_blob_read;
+    lv_obj_add_flag(0, 0);
+}
+#endif
+/* eebadge_blob_write and lv_obj_del are comments. */
+static const char *callback_words =
+    "eebadge_blob_read lv_obj_add_flag left ## right";
+static inline void safe_callback_header(void) {
+    void *reader = safe_callback_read;
+    ((void (*)(void))reader)();
+}
+'@
+    $callbackSafeCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackSafeCodes -ccontains 'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add('false-positive:CALLBACK_SAFE_HEADER')
     }
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `

@@ -728,6 +728,158 @@ function Test-EEBadgeComponentCMake {
     }
 }
 
+function Test-EEBadgeDependencyPolicy {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$ProjectRoot)
+
+    $root = [IO.Path]::GetFullPath($ProjectRoot)
+    $policies = [ordered]@{
+        app = @{
+            Allowed = @(
+                'app_events', 'eebadge_storage', 'esp_timer',
+                'esp_hw_support', 'bt', 'nvs_flash', 'spiffs')
+            Code = 'APP_ILLEGAL_DEPENDENCY'
+        }
+        ui = @{
+            Allowed = @('lvgl', 'bsp_eebadge', 'app_events')
+            Code = 'UI_ILLEGAL_DEPENDENCY'
+        }
+        app_events = @{
+            Allowed = @('esp_event')
+            Code = 'EVENTS_ILLEGAL_DEPENDENCY'
+        }
+        bsp_eebadge = @{
+            Allowed = @(
+                'esp_lcd', 'esp_lcd_co5300', 'esp_lvgl_adapter',
+                'esp_lcd_touch', 'esp_lcd_touch_cst9217', 'lvgl',
+                'esp_driver_gpio', 'esp_driver_i2c', 'esp_driver_spi',
+                'esp_timer', 'heap', 'eebadge_storage')
+            Code = 'BSP_ILLEGAL_DEPENDENCY'
+        }
+        eebadge_storage = @{
+            Allowed = @('spiffs', 'nvs_flash')
+            Code = 'STORAGE_ILLEGAL_DEPENDENCY'
+        }
+        main = @{
+            Allowed = @('bsp_eebadge', 'ui', 'app', 'app_events')
+            Code = 'MAIN_DEPENDS_ON_FORBIDDEN_COMPONENT'
+        }
+    }
+    $knownExternal = [Collections.Generic.HashSet[string]]::new(
+        [StringComparer]::Ordinal)
+    foreach ($policy in $policies.Values) {
+        foreach ($dependency in @($policy.Allowed)) {
+            [void]$knownExternal.Add($dependency)
+        }
+    }
+
+    $localNodes = @{}
+    $componentsRoot = Join-Path $root 'components'
+    if (Test-Path -LiteralPath $componentsRoot -PathType Container) {
+        foreach ($directory in @(
+                Get-ChildItem -LiteralPath $componentsRoot -Directory)) {
+            $cmakePath = Join-Path $directory.FullName 'CMakeLists.txt'
+            if (Test-Path -LiteralPath $cmakePath -PathType Leaf) {
+                $localNodes[$directory.Name] = $cmakePath
+            }
+        }
+    }
+    $mainCMakePath = Join-Path $root 'main/CMakeLists.txt'
+    if (Test-Path -LiteralPath $mainCMakePath -PathType Leaf) {
+        $localNodes['main'] = $mainCMakePath
+    }
+
+    $registrations = @{}
+    function Get-PolicyRegistration {
+        param([Parameter(Mandatory = $true)][string]$Component)
+        if ($registrations.ContainsKey($Component)) {
+            return $registrations[$Component]
+        }
+        if (-not $localNodes.ContainsKey($Component)) {
+            return $null
+        }
+        $registration = Get-EEBadgeComponentRegistration `
+            -CMakePath $localNodes[$Component] -ProjectRoot $root
+        $registrations[$Component] = $registration
+        $registration
+    }
+    function Test-ReachableLocalPolicyNode {
+        param(
+            [Parameter(Mandatory = $true)][string]$Component,
+            [Parameter(Mandatory = $true)][hashtable]$States,
+            [Parameter(Mandatory = $true)][string]$Origin
+        )
+        if (-not $localNodes.ContainsKey($Component)) {
+            New-EEBadgeViolation -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
+                -Path $Origin `
+                -Message "Unknown project-local dependency node: $Component"
+            return
+        }
+        if ($States.ContainsKey($Component)) {
+            if ($States[$Component] -eq 1) {
+                New-EEBadgeViolation `
+                    -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
+                    -Path $localNodes[$Component] `
+                    -Message "Project-local dependency cycle at $Component"
+            }
+            return
+        }
+        $States[$Component] = 1
+        $registration = Get-PolicyRegistration -Component $Component
+        if ($null -eq $registration -or $registration.Invalid) {
+            New-EEBadgeViolation -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
+                -Path $localNodes[$Component] `
+                -Message (
+                    "Project-local dependency node is not declarative: " +
+                    $Component)
+            $States[$Component] = 2
+            return
+        }
+        foreach ($dependency in @($registration.Requires)) {
+            if ($localNodes.ContainsKey($dependency)) {
+                Test-ReachableLocalPolicyNode -Component $dependency `
+                    -States $States -Origin $Origin
+            } elseif (-not $knownExternal.Contains($dependency)) {
+                New-EEBadgeViolation `
+                    -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
+                    -Path $localNodes[$Component] `
+                    -Message (
+                        "Unknown dependency from project-local node " +
+                        "${Component}: $dependency")
+            }
+        }
+        $States[$Component] = 2
+    }
+
+    foreach ($component in $policies.Keys) {
+        $componentRoot = if ($component -ceq 'main') {
+            Join-Path $root 'main'
+        } else {
+            Join-Path $root "components/$component"
+        }
+        $cmakePath = Join-Path $componentRoot 'CMakeLists.txt'
+        $registration = Get-PolicyRegistration -Component $component
+        if ($null -eq $registration -or $registration.Invalid) {
+            continue
+        }
+        $policy = $policies[$component]
+        foreach ($dependency in @($registration.Requires)) {
+            if (@($policy.Allowed) -ccontains $dependency) {
+                continue
+            }
+            New-EEBadgeViolation -Code $policy.Code -Path $cmakePath `
+                -Message (
+                    "$component has a dependency outside its exact " +
+                    "allowlist: $dependency")
+            if ($localNodes.ContainsKey($dependency)) {
+                $states = @{}
+                Test-ReachableLocalPolicyNode -Component $dependency `
+                    -States $states -Origin $cmakePath
+            }
+        }
+    }
+}
+
 function Test-EEBadgeComponentIncludes {
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
@@ -841,6 +993,10 @@ function Test-EEBadgeArchitecture {
             $violations.Add($violation)
         }
     }
+    foreach ($violation in @(
+            Test-EEBadgeDependencyPolicy -ProjectRoot $ProjectRoot)) {
+        $violations.Add($violation)
+    }
 
     foreach ($component in @('app', 'ui', 'app_events', 'bsp_eebadge')) {
         foreach ($violation in @(
@@ -868,6 +1024,7 @@ Export-ModuleMember -Function @(
     'Get-EEBadgeCMakeTokenValues',
     'Test-EEBadgeArchitecture',
     'Test-EEBadgeBranchName',
+    'Test-EEBadgeDependencyPolicy',
     'Test-EEBadgeLvglOwnership',
     'Test-EEBadgeProjectStructure'
 )
