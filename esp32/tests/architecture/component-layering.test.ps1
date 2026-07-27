@@ -3,6 +3,174 @@ $ErrorActionPreference = 'Stop'
 
 Import-Module (Join-Path $PSScriptRoot 'architecture-gate.psm1') -Force
 
+function Test-WallpaperProductionEdges {
+    param([Parameter(Mandatory = $true)][string]$ProjectRoot)
+
+    $violations = [Collections.Generic.List[object]]::new()
+    function Add-EdgeViolation {
+        param(
+            [Parameter(Mandatory = $true)][string]$Code,
+            [Parameter(Mandatory = $true)][string]$Path
+        )
+        $violations.Add([pscustomobject]@{
+            Code = $Code
+            Path = $Path
+        })
+    }
+    function Read-EdgeFile {
+        param([Parameter(Mandatory = $true)][string]$Path)
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+            return ''
+        }
+        [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    }
+    function Get-EdgeFunctionBlock {
+        param(
+            [Parameter(Mandatory = $true)][string]$Text,
+            [Parameter(Mandatory = $true)][string]$Name
+        )
+        $match = [regex]::Match(
+            $Text,
+            '(?s)(?:^|\r?\n)(?:static\s+)?[A-Za-z_][A-Za-z0-9_\s*]*\b' +
+            [regex]::Escape($Name) +
+            '\s*\([^;]*?\)\s*\{(?<body>.*?)(?=\r?\n(?:static\s+)?' +
+            '[A-Za-z_][A-Za-z0-9_\s*]*\b[A-Za-z_][A-Za-z0-9_]*' +
+            '\s*\([^;]*?\)\s*\{|\z)')
+        if ($match.Success) {
+            return $match.Groups['body'].Value
+        }
+        ''
+    }
+
+    $appRoot = Join-Path $ProjectRoot 'components/app'
+    $uiRoot = Join-Path $ProjectRoot 'components/ui'
+    $transportPath = Join-Path $appRoot (
+        'providers/ble/wallpaper/wallpaper_ble_transport.c')
+    $workerPath = Join-Path $appRoot (
+        'services/wallpaper/wallpaper_io_worker.c')
+    $taskPath = Join-Path $appRoot 'tasks/task_wallpaper.c'
+    $runtimePath = Join-Path $appRoot 'tasks/task_runtime.c'
+    $eventsPath = Join-Path $ProjectRoot 'components/app_events/app_events.c'
+    $controllerPath = Join-Path $uiRoot (
+        'apps/wallpaper/wallpaper_controller.c')
+    $bspPath = Join-Path $ProjectRoot (
+        'components/bsp_eebadge/bsp_wallpaper_image.c')
+
+    $uiCMakePath = Join-Path $uiRoot 'CMakeLists.txt'
+    $uiCMake = Read-EdgeFile -Path $uiCMakePath
+    $uiRequires = [regex]::Match(
+        $uiCMake,
+        '(?is)\b(?:PRIV_)?REQUIRES\b(?<body>.*?)(?=\b(?:SRCS|' +
+        'SRC_DIRS|INCLUDE_DIRS|PRIV_INCLUDE_DIRS|LDFRAGMENTS|' +
+        'EMBED_FILES|EMBED_TXTFILES|WHOLE_ARCHIVE)\b|\))')
+    if ($uiRequires.Success -and
+        $uiRequires.Groups['body'].Value -match
+        '(?i)\b(?:app|eebadge_storage|bt|nimble|nvs_flash|spiffs)\b') {
+        Add-EdgeViolation -Code 'UI_CMAKE_STORAGE' -Path $uiCMakePath
+    }
+
+    if (Test-Path -LiteralPath $uiRoot -PathType Container) {
+        foreach ($file in @(
+            Get-ChildItem -LiteralPath $uiRoot -Recurse -File |
+                Where-Object {
+                    $_.Extension -in @('.c', '.cc', '.cpp', '.h', '.hpp')
+                }
+        )) {
+            $text = Read-EdgeFile -Path $file.FullName
+            $forbiddenInclude =
+                '(?im)^\s*#\s*include\s*[<"](?:eebadge/storage\.h|' +
+                '[^>"]*wallpaper_(?:protocol|transfer_service|' +
+                'repository|ble_transport|io_worker|manifest|' +
+                'owner_store)\.h)[>"]'
+            $forbiddenCall =
+                '(?i)\b(?:eebadge_(?:blob|kv|nvs|spiffs)|' +
+                'wallpaper_(?:protocol|transfer_service|repository|' +
+                'ble_transport|io_worker|manifest|owner_store))_' +
+                '\w+\s*\('
+            if ($text -match $forbiddenInclude -or
+                $text -match $forbiddenCall) {
+                $code = if (
+                    $file.Name -match '(?i)wallpaper_view') {
+                    'VIEW_SERVICE_DEPENDENCY'
+                } else {
+                    'UI_SERVICE_DEPENDENCY'
+                }
+                Add-EdgeViolation -Code $code -Path $file.FullName
+            }
+        }
+    }
+
+    $transport = Read-EdgeFile -Path $transportPath
+    $gattCallback = Get-EdgeFunctionBlock `
+        -Text $transport -Name 'wallpaper_ble_gatt_access_callback'
+    $gapCallback = Get-EdgeFunctionBlock `
+        -Text $transport -Name 'wallpaper_ble_gap_event_callback'
+    $callbackQueueWired =
+        $transport -match (
+            '(?s)\bxQueueCreate\s*\(\s*' +
+            'WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH\s*,') -and
+        $gattCallback -match
+            '(?s)\bxQueueSend\s*\([^;]*,\s*0\s*\)' -and
+        $gapCallback -match
+            '(?s)\bxQueueSend\s*\([^;]*,\s*0\s*\)'
+    if (-not $callbackQueueWired) {
+        Add-EdgeViolation -Code 'CALLBACK_QUEUE_UNWIRED' `
+            -Path $transportPath
+    }
+    if ($transport -match
+        '(?i)\blv_\w+\s*\(|\beebadge_(?:blob|kv|nvs|spiffs)_' +
+        '\w+\s*\(|\bwallpaper_repository_\w+\s*\(|' +
+        '\bnvs_(?:get|set|erase|commit|open)\w*\s*\(|' +
+        '\besp_vfs_spiffs_\w+\s*\(') {
+        Add-EdgeViolation -Code 'CALLBACK_FLASH_REACHABLE' `
+            -Path $transportPath
+    }
+
+    $worker = Read-EdgeFile -Path $workerPath
+    if ($worker -match '(?i)(?:event\s*->\s*)?frame\s*\[') {
+        Add-EdgeViolation -Code 'WORKER_RAW_FRAME_PARSE' `
+            -Path $workerPath
+    }
+    $task = Read-EdgeFile -Path $taskPath
+    $runtime = Read-EdgeFile -Path $runtimePath
+    $events = Read-EdgeFile -Path $eventsPath
+    $controller = Read-EdgeFile -Path $controllerPath
+    $bsp = Read-EdgeFile -Path $bspPath
+    $bspCMakePath = Join-Path $ProjectRoot (
+        'components/bsp_eebadge/CMakeLists.txt')
+    $bspCMake = Read-EdgeFile -Path $bspCMakePath
+    $responsibilitiesWired =
+        $worker -match '\bwallpaper_protocol_(?:decode|encode)_\w+\s*\(' -and
+        $worker -match '\bwallpaper_transfer_service_\w+\s*\(' -and
+        $worker -match '\bwallpaper_repository_\w+\s*\(' -and
+        $worker -match '\bwallpaper_ble_transport_take_event\s*\(' -and
+        $worker -match '\btask_wallpaper_enqueue_worker_result\s*\(' -and
+        $task -match '\bdrain_worker_results\s*\(' -and
+        $task -match '\btask_wallpaper_take_state\s*\(' -and
+        $runtime -match '\btask_wallpaper_take_state\s*\(' -and
+        $runtime -match '\bapp_ui_post\s*\(' -and
+        $events -match '\bapp_ui_post\s*\(' -and
+        $controller -match
+            '(?m)^\s*#\s*include\s*"bsp_wallpaper_image\.h"' -and
+        $controller -match '\bbsp_wallpaper_image_load_rgb565\s*\(' -and
+        $controller -match '\bbsp_wallpaper_image_release\s*\(' -and
+        $bsp -match
+            '(?m)^\s*#\s*include\s*"eebadge/storage\.h"' -and
+        $bsp -match '\beebadge_blob_read\s*\(' -and
+        $bspCMake -match '(?i)\beebadge_storage\b'
+    if (-not $responsibilitiesWired) {
+        Add-EdgeViolation -Code 'RESPONSIBILITY_UNWIRED' `
+            -Path $ProjectRoot
+    }
+    if ($bsp -match
+        '\beebadge_(?:blob_(?:open_staging|append|sync|rename|remove)|' +
+        'kv_\w+|nvs_\w+|spiffs_\w+)\s*\(') {
+        Add-EdgeViolation -Code 'BSP_STORAGE_NOT_READ_ONLY' -Path $bspPath
+    }
+
+    $violations
+}
+
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $baseline = @(Test-EEBadgeArchitecture -ProjectRoot $projectRoot)
 if ($baseline.Count -ne 0) {
@@ -81,6 +249,13 @@ foreach ($callbackName in @(
         '(?i)\blv_|eebadge_(?:kv|blob)|wallpaper_repository|nvs_|spiffs') {
         throw "$callbackName calls LVGL or Flash"
     }
+}
+
+$wallpaperEdgeViolations = @(
+    Test-WallpaperProductionEdges -ProjectRoot $projectRoot)
+if ($wallpaperEdgeViolations.Count -ne 0) {
+    throw "Wallpaper production-edge violations: $(
+        $wallpaperEdgeViolations.Code -join ', ')"
 }
 
 $fixture = Join-Path ([IO.Path]::GetTempPath()) (
@@ -176,6 +351,105 @@ static const char *policy = "wallpaper ble ui bsp business app application";
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
     $fixtureFull = [IO.Path]::GetFullPath($fixture)
     if ($fixtureFull.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        (Test-Path -LiteralPath $fixtureFull)) {
+        Remove-Item -LiteralPath $fixtureFull -Recurse -Force
+    }
+}
+
+$wallpaperFixture = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-wallpaper-edges-' + [Guid]::NewGuid().ToString('N'))
+try {
+    foreach ($path in @(
+        'components/app/providers/ble/wallpaper',
+        'components/app/providers/storage/wallpaper',
+        'components/app/services/wallpaper',
+        'components/app/tasks',
+        'components/ui/apps/wallpaper',
+        'components/bsp_eebadge',
+        'components/eebadge_storage',
+        'components/app_events',
+        'main'
+    )) {
+        New-Item -ItemType Directory -Path (
+            Join-Path $wallpaperFixture $path) -Force | Out-Null
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "apps/wallpaper/wallpaper_view.c"
+    REQUIRES lvgl app_events eebadge_storage)
+'@
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/ui/apps/wallpaper/wallpaper_view.c')) `
+        -Encoding utf8 -Value @'
+#include "wallpaper_transfer_service.h"
+void bad_view(void) { wallpaper_transfer_service_poll(0, 0); }
+'@
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/ui/apps/wallpaper/wallpaper_controller.c')) `
+        -Encoding utf8 -Value 'void controller_present_but_unwired(void) {}'
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/providers/ble/wallpaper/wallpaper_ble_transport.c')) `
+        -Encoding utf8 -Value @'
+static void callback_helper(void) { eebadge_blob_read(0, 0, 0, 0, 0, 0); }
+int wallpaper_ble_gatt_access_callback(void) {
+    callback_helper();
+    return xQueueSend(queue, &event, 0);
+}
+int wallpaper_ble_gap_event_callback(void) {
+    return xQueueSend(queue, &event, 0);
+}
+void init(void) {
+    queue = xQueueCreate(WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH, sizeof(event));
+}
+'@
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+void worker(const event_t *event) {
+    unsigned opcode = event->frame[0];
+    (void)opcode;
+}
+'@
+    foreach ($relativePath in @(
+        'components/app/services/wallpaper/wallpaper_protocol.c',
+        'components/app/services/wallpaper/wallpaper_transfer_service.c',
+        'components/app/providers/storage/wallpaper/wallpaper_repository.c',
+        'components/app/tasks/task_wallpaper.c',
+        'components/app/tasks/task_runtime.c',
+        'components/app_events/app_events.c',
+        'components/bsp_eebadge/bsp_wallpaper_image.c'
+    )) {
+        Set-Content -LiteralPath (Join-Path $wallpaperFixture $relativePath) `
+            -Encoding utf8 -Value 'void present_but_unwired(void) {}'
+    }
+    $edgeFixtureViolations = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture)
+    $edgeFixtureCodes = @(
+        $edgeFixtureViolations |
+            ForEach-Object { $_.Code } |
+            Sort-Object -Unique)
+    foreach ($requiredCode in @(
+        'UI_CMAKE_STORAGE',
+        'VIEW_SERVICE_DEPENDENCY',
+        'CALLBACK_FLASH_REACHABLE',
+        'WORKER_RAW_FRAME_PARSE',
+        'RESPONSIBILITY_UNWIRED'
+    )) {
+        if ($edgeFixtureCodes -cnotcontains $requiredCode) {
+            throw "Wallpaper edge fixture did not reject $requiredCode"
+        }
+    }
+} finally {
+    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    $fixtureFull = [IO.Path]::GetFullPath($wallpaperFixture)
+    if ($fixtureFull.StartsWith(
+            $tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
         (Test-Path -LiteralPath $fixtureFull)) {
         Remove-Item -LiteralPath $fixtureFull -Recurse -Force
     }

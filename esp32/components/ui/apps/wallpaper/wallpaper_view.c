@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 #include "ui_fonts.h"
-#include "wallpaper_assets.h"
 
 static lv_obj_t *s_hold_arc;
 static lv_obj_t *s_input_target;

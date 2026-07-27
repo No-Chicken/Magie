@@ -1,6 +1,92 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-WallpaperNimbleBoundary {
+    param([Parameter(Mandatory = $true)][string]$ProjectRoot)
+
+    $violations = [Collections.Generic.List[object]]::new()
+    $allowedRoot = [IO.Path]::GetFullPath(
+        (Join-Path $ProjectRoot (
+            'components/app/providers/ble/wallpaper')))
+    $allowedPrefix = $allowedRoot.TrimEnd(
+        [IO.Path]::DirectorySeparatorChar,
+        [IO.Path]::AltDirectorySeparatorChar
+    ) + [IO.Path]::DirectorySeparatorChar
+    $rawNimblePattern =
+        '(?im)^\s*#\s*include\s*[<"](?:host/ble_|nimble/|' +
+        'services/(?:gap|gatt)/|os/os_mbuf)|' +
+        '\bnimble_port_|\bble_(?:gap|gatt|hs|att|sm|svc)_'
+    foreach ($root in @(
+        (Join-Path $ProjectRoot 'components'),
+        (Join-Path $ProjectRoot 'main')
+    )) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+            continue
+        }
+        foreach ($file in @(
+            Get-ChildItem -LiteralPath $root -Recurse -File |
+                Where-Object {
+                    $_.Extension -in @('.c', '.cc', '.cpp', '.h', '.hpp')
+                }
+        )) {
+            $text = [IO.File]::ReadAllText(
+                $file.FullName, [Text.Encoding]::UTF8)
+            $fullPath = [IO.Path]::GetFullPath($file.FullName)
+            if ($text -match $rawNimblePattern -and
+                -not $fullPath.StartsWith(
+                    $allowedPrefix,
+                    [StringComparison]::OrdinalIgnoreCase)) {
+                $violations.Add([pscustomobject]@{
+                    Code = 'NIMBLE_SOURCE_OUTSIDE_PROVIDER'
+                    Path = $file.FullName
+                })
+            }
+        }
+    }
+
+    $componentCMakePaths = [Collections.Generic.List[string]]::new()
+    $componentsRoot = Join-Path $ProjectRoot 'components'
+    if (Test-Path -LiteralPath $componentsRoot -PathType Container) {
+        foreach ($component in @(
+            Get-ChildItem -LiteralPath $componentsRoot -Directory
+        )) {
+            $path = Join-Path $component.FullName 'CMakeLists.txt'
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $componentCMakePaths.Add($path)
+            }
+        }
+    }
+    $mainCMake = Join-Path $ProjectRoot 'main/CMakeLists.txt'
+    if (Test-Path -LiteralPath $mainCMake -PathType Leaf) {
+        $componentCMakePaths.Add($mainCMake)
+    }
+    $appCMakePath = [IO.Path]::GetFullPath(
+        (Join-Path $ProjectRoot 'components/app/CMakeLists.txt'))
+    foreach ($cmakePath in $componentCMakePaths) {
+        $text = [IO.File]::ReadAllText(
+            $cmakePath, [Text.Encoding]::UTF8)
+        $fullPath = [IO.Path]::GetFullPath($cmakePath)
+        if ($fullPath -ceq $appCMakePath) {
+            if ($text -notmatch
+                    '(?i)\bproviders/ble/wallpaper/' +
+                    'wallpaper_ble_transport\.c\b' -or
+                $text -notmatch '(?i)\bbt\b') {
+                $violations.Add([pscustomobject]@{
+                    Code = 'NIMBLE_OWNER_UNWIRED'
+                    Path = $cmakePath
+                })
+            }
+        } elseif ($text -match '(?i)\b(?:bt|nimble)\b') {
+            $violations.Add([pscustomobject]@{
+                Code = 'NIMBLE_CMAKE_DEPENDENCY'
+                Path = $cmakePath
+            })
+        }
+    }
+
+    $violations
+}
+
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $bspRoot = Join-Path $projectRoot 'components/bsp_eebadge'
 $implementation = Get-Content -Raw -LiteralPath (
@@ -144,15 +230,80 @@ foreach ($file in $productFiles) {
             throw "Product layer links or initializes a radio: $($file.FullName) ($pattern)"
         }
     }
-    if ($file.Name -cne 'CMakeLists.txt' -and
-        $content -match (
-            '(?im)^\s*#include\s+"(?:host/ble_|nimble/|' +
-            'services/(?:gap|gatt)/|os/os_mbuf)|' +
-            '\bnimble_port_|\bble_(?:gap|gatt|hs|att|sm|svc)_') -and
-        -not $file.FullName.StartsWith(
-            (Join-Path $projectRoot 'components/app/providers/ble/wallpaper'),
-            [StringComparison]::OrdinalIgnoreCase)) {
-        throw "NimBLE escaped the Wallpaper BLE provider boundary: $($file.FullName)"
+}
+
+$nimbleProductionViolations = @(
+    Test-WallpaperNimbleBoundary -ProjectRoot $projectRoot)
+if ($nimbleProductionViolations.Count -ne 0) {
+    throw "NimBLE boundary violations: $(
+        $nimbleProductionViolations.Code -join ', ')"
+}
+
+$nimbleFixture = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-nimble-boundary-' + [Guid]::NewGuid().ToString('N'))
+try {
+    foreach ($path in @(
+        'components/app/providers/ble/wallpaper',
+        'components/app/providers/ble',
+        'components/ui',
+        'main'
+    )) {
+        New-Item -ItemType Directory -Path (
+            Join-Path $nimbleFixture $path) -Force | Out-Null
+    }
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/app/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "providers/ble/wallpaper/wallpaper_ble_transport.c"
+    PRIV_REQUIRES bt)
+'@
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture (
+            'components/app/providers/ble/wallpaper/wallpaper_ble_transport.c')) `
+        -Encoding utf8 -Value '#include <nimble/nimble_port.h>'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture (
+            'components/app/providers/ble/wallpaper_global.c')) `
+        -Encoding utf8 -Value '#include <host/ble_gap.h>'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value 'idf_component_register(SRCS "bad.c" REQUIRES bt)'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/bad.c') `
+        -Encoding utf8 -Value '#include <host/ble_gatt.h>'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'main/CMakeLists.txt') `
+        -Encoding utf8 -Value 'idf_component_register(SRCS "main.c" REQUIRES nimble)'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'main/main.c') `
+        -Encoding utf8 -Value '#include "nimble/nimble_port.h"'
+
+    $nimbleViolations = @(
+        Test-WallpaperNimbleBoundary -ProjectRoot $nimbleFixture)
+    $sourceEscapes = @(
+        $nimbleViolations |
+            Where-Object {
+                $_.Code -ceq 'NIMBLE_SOURCE_OUTSIDE_PROVIDER'
+            })
+    $cmakeEscapes = @(
+        $nimbleViolations |
+            Where-Object {
+                $_.Code -ceq 'NIMBLE_CMAKE_DEPENDENCY'
+            })
+    if ($sourceEscapes.Count -ne 3) {
+        throw 'NimBLE boundary fixture missed angle/quote/sibling source escapes'
+    }
+    if ($cmakeEscapes.Count -ne 2) {
+        throw 'NimBLE boundary fixture missed UI/main CMake dependencies'
+    }
+} finally {
+    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    $fixtureFull = [IO.Path]::GetFullPath($nimbleFixture)
+    if ($fixtureFull.StartsWith(
+            $tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        (Test-Path -LiteralPath $fixtureFull)) {
+        Remove-Item -LiteralPath $fixtureFull -Recurse -Force
     }
 }
 

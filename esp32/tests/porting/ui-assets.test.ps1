@@ -132,6 +132,30 @@ foreach ($required in @(
 $obsoleteWallpaperNames = @('aurora', 'sunset', 'ocean', 'bloom')
 $wallpaperView = Get-Content -Raw -LiteralPath $wallpaperViewPath
 $wallpaperController = Get-Content -Raw -LiteralPath $wallpaperControllerPath
+if ($wallpaperView -match
+    '(?im)^\s*#\s*include\s*[<"]wallpaper_assets\.h[>"]') {
+    throw 'Wallpaper View must not include the Wallpaper asset header'
+}
+$viewAssetSymbols = @(
+    [regex]::Matches(
+        $wallpaperView,
+        '\bwallpaper_asset_[A-Za-z0-9_]+\b') |
+        ForEach-Object { $_.Value } |
+        Sort-Object -Unique
+)
+if ($viewAssetSymbols.Count -ne 0) {
+    throw 'Wallpaper View must not reference Wallpaper asset symbols'
+}
+foreach ($escape in @(
+    'wallpaper_asset_eepaki',
+    '#define BAD wallpaper_asset_eepaki',
+    '(const void *)wallpaper_asset_eepaki',
+    'holder.wallpaper_asset_eepaki'
+)) {
+    if ($escape -notmatch '\bwallpaper_asset_[A-Za-z0-9_]+\b') {
+        throw "Wallpaper View asset escape fixture was not rejected: $escape"
+    }
+}
 foreach ($name in $obsoleteWallpaperNames) {
     if ($wallpaperHeader -match "(?i)wallpaper_asset_$name" -or
         $wallpaperSource -match "(?i)wallpaper_asset_$name" -or
@@ -162,7 +186,7 @@ if ($descriptorMatches.Count -ne 1 -or
 $controllerAssetReferences = @(
     [regex]::Matches(
         $wallpaperController,
-        '&(?<name>wallpaper_asset_[A-Za-z0-9_]+)') |
+        '\b(?<name>wallpaper_asset_[A-Za-z0-9_]+)\b') |
         ForEach-Object { $_.Groups['name'].Value } |
         Sort-Object -Unique
 )
