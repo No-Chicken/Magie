@@ -58,15 +58,20 @@ function Test-WallpaperProductionEdges {
 
     $uiCMakePath = Join-Path $uiRoot 'CMakeLists.txt'
     $uiCMake = Read-EdgeFile -Path $uiCMakePath
-    $uiRequires = [regex]::Match(
-        $uiCMake,
-        '(?is)\b(?:PRIV_)?REQUIRES\b(?<body>.*?)(?=\b(?:SRCS|' +
-        'SRC_DIRS|INCLUDE_DIRS|PRIV_INCLUDE_DIRS|LDFRAGMENTS|' +
-        'EMBED_FILES|EMBED_TXTFILES|WHOLE_ARCHIVE)\b|\))')
-    if ($uiRequires.Success -and
-        $uiRequires.Groups['body'].Value -match
-        '(?i)\b(?:app|eebadge_storage|bt|nimble|nvs_flash|spiffs)\b') {
-        Add-EdgeViolation -Code 'UI_CMAKE_STORAGE' -Path $uiCMakePath
+    $uiRequireSegments = @(
+        [regex]::Matches(
+            $uiCMake,
+            '(?is)\b(?:PRIV_)?REQUIRES\b(?<body>.*?)' +
+            '(?=\b(?:SRCS|SRC_DIRS|EXCLUDE_SRCS|INCLUDE_DIRS|' +
+            'PRIV_INCLUDE_DIRS|REQUIRES|PRIV_REQUIRES|LDFRAGMENTS|' +
+            'EMBED_FILES|EMBED_TXTFILES|WHOLE_ARCHIVE)\b|\))')
+    )
+    foreach ($segment in $uiRequireSegments) {
+        if ($segment.Groups['body'].Value -match
+            '(?i)\b(?:app|eebadge_storage|bt|nimble|nvs_flash|spiffs)\b') {
+            Add-EdgeViolation -Code 'UI_CMAKE_STORAGE' -Path $uiCMakePath
+            break
+        }
     }
 
     if (Test-Path -LiteralPath $uiRoot -PathType Container) {
@@ -127,7 +132,24 @@ function Test-WallpaperProductionEdges {
     }
 
     $worker = Read-EdgeFile -Path $workerPath
-    if ($worker -match '(?i)(?:event\s*->\s*)?frame\s*\[') {
+    $workerWithoutApprovedFrames = $worker
+    $approvedFrameCallsValid = $true
+    foreach ($decoder in @('control', 'data')) {
+        $approvedCallPattern =
+            '(?s)\bwallpaper_protocol_decode_' + $decoder +
+            '\s*\(\s*event\s*->\s*frame\s*,\s*' +
+            'event\s*->\s*frame_length\s*,\s*' +
+            '&[A-Za-z_][A-Za-z0-9_]*\s*\)'
+        $matches = [regex]::Matches(
+            $workerWithoutApprovedFrames, $approvedCallPattern)
+        if ($matches.Count -ne 1) {
+            $approvedFrameCallsValid = $false
+        }
+        $workerWithoutApprovedFrames = [regex]::Replace(
+            $workerWithoutApprovedFrames, $approvedCallPattern, '')
+    }
+    if (-not $approvedFrameCallsValid -or
+        $workerWithoutApprovedFrames -match '(?i)\bevent\s*->\s*frame\b') {
         Add-EdgeViolation -Code 'WORKER_RAW_FRAME_PARSE' `
             -Path $workerPath
     }
@@ -378,7 +400,9 @@ try {
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "apps/wallpaper/wallpaper_view.c"
-    REQUIRES lvgl app_events eebadge_storage)
+    REQUIRES lvgl app_events
+    INCLUDE_DIRS "."
+    PRIV_REQUIRES eebadge_storage)
 '@
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture (
@@ -412,8 +436,15 @@ void init(void) {
             'components/app/services/wallpaper/wallpaper_io_worker.c')) `
         -Encoding utf8 -Value @'
 void worker(const event_t *event) {
-    unsigned opcode = event->frame[0];
-    (void)opcode;
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+    unsigned first = *event->frame;
+    unsigned word = read_u16(event->frame);
+    consume(event->frame + 2);
+    (void)first;
+    (void)word;
 }
 '@
     foreach ($relativePath in @(

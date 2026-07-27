@@ -132,11 +132,15 @@ function Test-WallpaperRuntimeContracts {
         Add-RuntimeViolation -Code 'RESULT_DRAIN_BUDGET' -Path $runtimePath
     }
 
-    $allowedTaskFiles = @(
-        [IO.Path]::GetFullPath($workerPath),
-        [IO.Path]::GetFullPath($runtimePath)
-    )
+    $workerFullPath = [IO.Path]::GetFullPath($workerPath)
+    $runtimeFullPath = [IO.Path]::GetFullPath($runtimePath)
     $taskCreatePattern = '\bxTaskCreate[A-Za-z0-9_]*\s*\('
+    $wallpaperIoPattern =
+        '(?im)^\s*#\s*include\s*[<"][^>"]*wallpaper_(?:' +
+        'io_worker|protocol|transfer_service|repository|ble_transport|' +
+        'manifest|owner_store)\.h[>"]|' +
+        '(?i)\bwallpaper_(?:io_worker|protocol|transfer_service|' +
+        'repository|ble_transport|manifest|owner_store)_\w+\s*\('
     foreach ($root in @(
         (Join-Path $ProjectRoot 'components'),
         (Join-Path $ProjectRoot 'main')
@@ -156,66 +160,103 @@ function Test-WallpaperRuntimeContracts {
                 continue
             }
             $fullPath = [IO.Path]::GetFullPath($file.FullName)
-            if ($allowedTaskFiles -cnotcontains $fullPath -or
-                $count -ne 1 -or
-                $text -notmatch '\bxTaskCreate\s*\(') {
+            $isWallpaperWorker = $fullPath -ceq $workerFullPath
+            $isRuntimeTask = $fullPath -ceq $runtimeFullPath
+            if ((($isWallpaperWorker -or $isRuntimeTask) -and
+                    ($count -ne 1 -or
+                     $text -notmatch '\bxTaskCreate\s*\(')) -or
+                (-not $isWallpaperWorker -and
+                    -not $isRuntimeTask -and
+                    $count -gt 0 -and
+                    $text -match $wallpaperIoPattern)) {
                 Add-RuntimeViolation -Code 'EXTRA_TASK_CREATE' `
                     -Path $file.FullName
             }
         }
     }
 
-    $uiStructs = @(
+    $typeDefinitions = @{}
+    foreach ($structure in @(
         [regex]::Matches(
             $uiState,
             '(?s)typedef\s+struct\s*\{(?<body>.*?)\}\s*' +
-            '(?<name>app_ui_[A-Za-z0-9_]+_t)\s*;')
-    )
-    $structBodies = @{}
-    foreach ($structure in $uiStructs) {
-        $structBodies[$structure.Groups['name'].Value] =
+            '(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*;')
+    )) {
+        $typeDefinitions[$structure.Groups['name'].Value] =
             $structure.Groups['body'].Value
     }
-    $pendingStructs = [Collections.Generic.Queue[string]]::new()
-    foreach ($name in @(
-        'app_ui_wallpaper_item_t',
-        'app_ui_wallpaper_state_t'
+    foreach ($alias in @(
+        [regex]::Matches(
+            $uiState,
+            '(?m)^\s*typedef\s+(?!struct\b|union\b|enum\b)' +
+            '(?<definition>[^;\r\n]*?)' +
+            '\b(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*' +
+            '(?<suffix>(?:\[[^\]\r\n]*\]\s*)*)\s*;')
     )) {
-        if ($structBodies.ContainsKey($name)) {
-            $pendingStructs.Enqueue($name)
-        }
+        $typeDefinitions[$alias.Groups['name'].Value] =
+            ($alias.Groups['definition'].Value +
+             $alias.Groups['suffix'].Value)
     }
-    if ($pendingStructs.Count -ne 2) {
+
+    $stateType = 'app_ui_wallpaper_state_t'
+    $itemType = 'app_ui_wallpaper_item_t'
+    if (-not $typeDefinitions.ContainsKey($stateType) -or
+        -not $typeDefinitions.ContainsKey($itemType)) {
         Add-RuntimeViolation -Code 'WALLPAPER_UI_POINTER' -Path $uiStatePath
         Add-RuntimeViolation -Code 'WALLPAPER_UI_PIXELS' -Path $uiStatePath
     } else {
-        $visitedStructs = [Collections.Generic.HashSet[string]]::new(
+        $pendingTypes = [Collections.Generic.Queue[string]]::new()
+        $pendingTypes.Enqueue($stateType)
+        $visitedTypes = [Collections.Generic.HashSet[string]]::new(
             [StringComparer]::Ordinal)
-        while ($pendingStructs.Count -gt 0) {
-            $name = $pendingStructs.Dequeue()
-            if (-not $visitedStructs.Add($name)) {
+        $pointerFound = $false
+        $pixelsFound = $false
+        while ($pendingTypes.Count -gt 0) {
+            $name = $pendingTypes.Dequeue()
+            if (-not $visitedTypes.Add($name)) {
                 continue
             }
-            $body = [string]$structBodies[$name]
-            if ($body.Contains('*')) {
-                Add-RuntimeViolation -Code 'WALLPAPER_UI_POINTER' `
-                    -Path $uiStatePath
+            $definition = [string]$typeDefinitions[$name]
+            if ($definition.Contains('*')) {
+                $pointerFound = $true
             }
-            if ($body -match
-                '(?i)\b(?:pixel|rgb565)[A-Za-z0-9_]*|\[\s*434312\s*\]') {
-                Add-RuntimeViolation -Code 'WALLPAPER_UI_PIXELS' `
-                    -Path $uiStatePath
+            foreach ($identifier in @(
+                [regex]::Matches(
+                    ($name + ' ' + $definition),
+                    '\b[A-Za-z_][A-Za-z0-9_]*\b')
+            )) {
+                $identifierParts = @($identifier.Value -split '_')
+                if ($identifierParts -contains 'pixel' -or
+                    $identifierParts -contains 'pixels' -or
+                    $identifierParts -contains 'rgb565') {
+                    $pixelsFound = $true
+                }
+            }
+            if ($definition -match '\[\s*434312\s*\]') {
+                $pixelsFound = $true
             }
             foreach ($typeMatch in @(
                 [regex]::Matches(
-                    $body, '\bapp_ui_[A-Za-z0-9_]+_t\b')
+                    $definition, '\b[A-Za-z_][A-Za-z0-9_]*\b')
             )) {
                 $embedded = $typeMatch.Value
-                if ($structBodies.ContainsKey($embedded) -and
-                    -not $visitedStructs.Contains($embedded)) {
-                    $pendingStructs.Enqueue($embedded)
+                if ($typeDefinitions.ContainsKey($embedded) -and
+                    -not $visitedTypes.Contains($embedded)) {
+                    $pendingTypes.Enqueue($embedded)
                 }
             }
+        }
+        if (-not $visitedTypes.Contains($itemType)) {
+            $pointerFound = $true
+            $pixelsFound = $true
+        }
+        if ($pointerFound) {
+            Add-RuntimeViolation -Code 'WALLPAPER_UI_POINTER' `
+                -Path $uiStatePath
+        }
+        if ($pixelsFound) {
+            Add-RuntimeViolation -Code 'WALLPAPER_UI_PIXELS' `
+                -Path $uiStatePath
         }
     }
 
@@ -444,11 +485,17 @@ void start(void) {
             'components/app_events/include/eebadge/events/ui_state.h')) `
         -Encoding utf8 -Value @'
 #define APP_UI_QUEUE_CAPACITY 16U
-typedef struct { uint8_t rgb565_pixels[434312]; } app_ui_image_metadata_t;
-typedef struct { const char *name; } app_ui_wallpaper_item_t;
+typedef uint8_t *app_ui_blob_pointer_t;
+typedef app_ui_blob_pointer_t app_ui_nested_pointer_t;
+typedef uint16_t image_pixels_t[4];
+typedef image_pixels_t app_ui_nested_pixels_t;
 typedef struct {
-    app_ui_image_metadata_t visual;
-    app_ui_wallpaper_item_t items[4];
+    app_ui_nested_pointer_t payload;
+    app_ui_nested_pixels_t image;
+} app_ui_wallpaper_item_t;
+typedef app_ui_wallpaper_item_t app_ui_item_alias_t;
+typedef struct {
+    app_ui_item_alias_t items[4];
 } app_ui_wallpaper_state_t;
 '@
     Set-Content -LiteralPath (
@@ -465,8 +512,16 @@ void events(void) {
     Set-Content -LiteralPath (
         Join-Path $runtimeFixture 'components/misc/background.c') `
         -Encoding utf8 -Value @'
+void unrelated_start(void) {
+    xTaskCreate(sensor_task, "sensor", 1, 0, 1, 0);
+}
+'@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture 'components/misc/persistence_bridge.c') `
+        -Encoding utf8 -Value @'
+#include "wallpaper_repository.h"
 void bad_extra(void) {
-    xTaskCreatePinnedToCore(io_task, "extra_wallpaper_io", 1, 0, 1, 0, 0);
+    xTaskCreatePinnedToCore(io_task, "hidden_io", 1, 0, 1, 0, 0);
 }
 '@
     $runtimeFixtureViolations = @(
@@ -491,6 +546,14 @@ void bad_extra(void) {
         if ($runtimeFixtureCodes -cnotcontains $requiredCode) {
             throw "Wallpaper runtime fixture did not reject $requiredCode"
         }
+    }
+    $extraTaskViolations = @(
+        $runtimeFixtureViolations |
+            Where-Object { $_.Code -ceq 'EXTRA_TASK_CREATE' })
+    if ($extraTaskViolations.Count -ne 1 -or
+        [IO.Path]::GetFileName(
+            $extraTaskViolations[0].Path) -cne 'persistence_bridge.c') {
+        throw 'Wallpaper task fixture did not isolate the I/O-related task'
     }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
