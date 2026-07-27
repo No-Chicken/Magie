@@ -7,7 +7,7 @@
 #include "eebadge/storage.h"
 #include "wallpaper_manifest.h"
 
-#define WALLPAPER_REPOSITORY_BUILTIN_COUNT 4U
+#define WALLPAPER_REPOSITORY_BUILTIN_COUNT 1U
 #define WALLPAPER_REPOSITORY_SHA256_BYTES 32U
 #define WALLPAPER_REPOSITORY_STAGING_KEY "wp_staging.bin"
 

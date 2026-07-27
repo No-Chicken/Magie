@@ -122,12 +122,10 @@ static void input_event_cb(lv_event_t *event)
     }
 }
 
-static void register_input_events(
+static void add_input_events(
     lv_obj_t *target, const wallpaper_view_callbacks_t *callbacks,
     bool gestures)
 {
-    (void)lv_obj_remove_event_cb_with_user_data(
-        target, input_event_cb, (void *)callbacks);
     lv_obj_add_event_cb(
         target, input_event_cb, LV_EVENT_PRESSED, (void *)callbacks);
     lv_obj_add_event_cb(
@@ -143,6 +141,15 @@ static void register_input_events(
             target, input_event_cb, LV_EVENT_GESTURE,
             (void *)callbacks);
     }
+}
+
+static void register_input_events(
+    lv_obj_t *target, const wallpaper_view_callbacks_t *callbacks,
+    bool gestures)
+{
+    (void)lv_obj_remove_event_cb_with_user_data(
+        target, input_event_cb, (void *)callbacks);
+    add_input_events(target, callbacks, gestures);
     s_input_target = target;
     s_input_callbacks = callbacks;
     s_pressed = false;
@@ -251,6 +258,7 @@ static bool render_card(
         lv_obj_add_event_cb(
             card, select_cb, LV_EVENT_CLICKED,
             (void *)callbacks);
+        add_input_events(card, callbacks, true);
     } else {
         lv_obj_remove_flag(card, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_state(card, LV_STATE_DISABLED);

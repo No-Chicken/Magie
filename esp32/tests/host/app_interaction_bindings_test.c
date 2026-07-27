@@ -426,6 +426,42 @@ static const char *wallpaper_card_text(
     return fake_lvgl_label_text(label);
 }
 
+static void assert_wallpaper_card_input(lv_obj_t *card)
+{
+    assert(card != NULL);
+    assert(fake_lvgl_event_count(card, LV_EVENT_PRESSED) == 1U);
+    assert(fake_lvgl_event_count(card, LV_EVENT_RELEASED) == 1U);
+    assert(fake_lvgl_event_count(card, LV_EVENT_PRESS_LOST) == 1U);
+    assert(fake_lvgl_event_count(card, LV_EVENT_GESTURE) == 1U);
+
+    reset_command_counts();
+    assert(lv_obj_send_event(
+               card, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+    assert(lv_obj_send_event(
+               card, LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
+    assert(s_command_counts[APP_UI_CMD_HOLD_BEGIN] == 1U);
+    assert(s_command_counts[APP_UI_CMD_HOLD_RELEASE] == 1U);
+
+    reset_command_counts();
+    assert(lv_obj_send_event(
+               card, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+    assert(lv_obj_send_event(
+               card, LV_EVENT_PRESS_LOST, NULL) == LV_RESULT_OK);
+    assert(s_command_counts[APP_UI_CMD_HOLD_BEGIN] == 1U);
+    assert(s_command_counts[APP_UI_CMD_HOLD_CANCEL] == 1U);
+
+    reset_command_counts();
+    fake_lvgl_set_gesture_dir(LV_DIR_LEFT);
+    assert(lv_obj_send_event(
+               card, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+    assert(lv_obj_send_event(
+               card, LV_EVENT_GESTURE, NULL) == LV_RESULT_OK);
+    assert(s_command_counts[APP_UI_CMD_HOLD_BEGIN] == 1U);
+    assert(s_command_counts[APP_UI_CMD_HOLD_CANCEL] == 1U);
+    assert(
+        s_command_counts[APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 1U);
+}
+
 static void test_wallpaper_gallery_metadata_and_pagination(void)
 {
     fake_lvgl_reset();
@@ -447,6 +483,7 @@ static void test_wallpaper_gallery_metadata_and_pagination(void)
             wallpaper_card(face, index), LV_STATE_DISABLED));
     }
     assert_hold_lifecycle_once(face);
+    assert_wallpaper_card_input(wallpaper_card(face, 0U));
 
     message.payload.wallpaper.page_offset = 4U;
     message.payload.wallpaper.total_count = 9U;
@@ -484,6 +521,7 @@ static void test_wallpaper_gallery_metadata_and_pagination(void)
     assert(strcmp(
                wallpaper_card_text(face, 2U),
                "Add from EEPaki") == 0);
+    assert_wallpaper_card_input(wallpaper_card(face, 0U));
 
     reset_command_counts();
     assert(lv_obj_send_event(
@@ -518,6 +556,57 @@ static void test_wallpaper_gallery_metadata_and_pagination(void)
 
     wallpaper_controller_destroy();
     assert(!s_wallpaper_image_active);
+    fake_lvgl_reset();
+}
+
+static void test_wallpaper_future_page_is_stateless(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    assert(face != NULL);
+
+    app_ui_msg_t message = wallpaper_gallery_message();
+    message.payload.wallpaper.page_offset = 4U;
+    message.payload.wallpaper.total_count = 6U;
+    message.payload.wallpaper.custom_capacity = 5U;
+    message.payload.wallpaper.item_count = 2U;
+    memset(
+        message.payload.wallpaper.items, 0,
+        sizeof(message.payload.wallpaper.items));
+    for (size_t index = 0U; index < 2U; ++index) {
+        message.payload.wallpaper.items[index].item_id =
+            (uint32_t)(100U + index);
+        message.payload.wallpaper.items[index].kind =
+            APP_UI_WALLPAPER_ITEM_CUSTOM;
+        message.payload.wallpaper.items[index].available = 1U;
+    }
+    (void)snprintf(
+        message.payload.wallpaper.items[0].name,
+        sizeof(message.payload.wallpaper.items[0].name),
+        "%s", "Future four");
+    (void)snprintf(
+        message.payload.wallpaper.items[1].name,
+        sizeof(message.payload.wallpaper.items[1].name),
+        "%s", "Future five");
+
+    wallpaper_controller_state(&message);
+    assert(strcmp(
+               wallpaper_card_text(face, 0U),
+               "Future four") == 0);
+    assert(strcmp(
+               wallpaper_card_text(face, 1U),
+               "Future five") == 0);
+    lv_obj_t *hold_arc = fake_lvgl_child_at(
+        face, WALLPAPER_CARD_BASE_CHILD + 2U);
+    assert(hold_arc != NULL);
+    assert(fake_lvgl_child_at(
+               hold_arc, WALLPAPER_CARD_LABEL_CHILD) == NULL);
+
+    wallpaper_controller_destroy();
     fake_lvgl_reset();
 }
 
@@ -632,12 +721,66 @@ static void test_wallpaper_missing_custom_falls_back_safely(void)
     fake_lvgl_reset();
 }
 
+static void test_wallpaper_exit_retries_without_blank_view(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    s_direct_exit_count = 0U;
+    s_direct_exit_result = ESP_FAIL;
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    assert(face != NULL);
+
+    app_ui_msg_t message = wallpaper_gallery_message();
+    message.payload.wallpaper.page = 2U;
+    message.payload.wallpaper.selected_item_id =
+        UINT32_C(0x24681357);
+    message.payload.wallpaper.items[0].item_id =
+        message.payload.wallpaper.selected_item_id;
+    message.payload.wallpaper.items[0].kind =
+        APP_UI_WALLPAPER_ITEM_CUSTOM;
+    (void)snprintf(
+        message.payload.wallpaper.items[0].blob_key,
+        sizeof(message.payload.wallpaper.items[0].blob_key),
+        "%s", "wp_00000023.bin");
+    wallpaper_controller_state(&message);
+    assert(s_wallpaper_image_active);
+    assert(s_wallpaper_release_count == 0U);
+    lv_obj_t *fullscreen = fake_lvgl_child_at(face, 0U);
+    assert(fullscreen != NULL);
+
+    message.payload.wallpaper.exit_requested = 1U;
+    wallpaper_controller_state(&message);
+    assert(s_direct_exit_count == 1U);
+    assert(s_wallpaper_image_active);
+    assert(s_wallpaper_release_count == 0U);
+    assert(fake_lvgl_child_at(face, 0U) == fullscreen);
+
+    s_direct_exit_result = ESP_OK;
+    wallpaper_controller_state(&message);
+    assert(s_direct_exit_count == 2U);
+    assert(!s_wallpaper_image_active);
+    assert(s_wallpaper_release_count == 1U);
+    assert(fake_lvgl_child_at(face, 0U) == NULL);
+
+    wallpaper_controller_state(&message);
+    assert(s_direct_exit_count == 2U);
+    assert(s_wallpaper_release_count == 1U);
+
+    wallpaper_controller_destroy();
+    s_direct_exit_result = ESP_OK;
+    fake_lvgl_reset();
+}
+
 static void test_wallpaper_ble_status_and_direct_exit(void)
 {
     fake_lvgl_reset();
     reset_command_counts();
     reset_wallpaper_image_fake();
     s_direct_exit_count = 0U;
+    s_direct_exit_result = ESP_OK;
     lv_obj_t *screen = lv_obj_create(NULL);
     wallpaper_controller_build(screen);
     lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
@@ -1366,8 +1509,10 @@ static void test_weather_partial_overlay_failure_retries_cleanly(void)
 int main(void)
 {
     test_wallpaper_gallery_metadata_and_pagination();
+    test_wallpaper_future_page_is_stateless();
     test_wallpaper_fullscreen_image_ownership();
     test_wallpaper_missing_custom_falls_back_safely();
+    test_wallpaper_exit_retries_without_blank_view();
     test_wallpaper_ble_status_and_direct_exit();
     test_pomodoro_controller_owns_one_stable_view();
     test_pomodoro_hold_and_settings_regression_matrix();

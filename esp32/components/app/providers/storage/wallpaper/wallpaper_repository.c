@@ -8,14 +8,9 @@ static const char *const k_manifest_keys[2] = {
 };
 
 static const wallpaper_entry_t k_builtins[WALLPAPER_REPOSITORY_BUILTIN_COUNT] = {
-    {.id = "aurora", .title = "Aurora", .subtitle = "Cool green light",
+    {.id = "eepaki", .title = "EEPaki",
+     .subtitle = "Built-in wallpaper",
      .built_in = true, .available = true},
-    {.id = "sunset", .title = "Sunset", .subtitle = "Warm paper glow",
-     .built_in = true, .available = true},
-    {.id = "ocean", .title = "Ocean", .subtitle = "Deep blue current",
-     .built_in = true, .available = true},
-    {.id = "mono", .title = "Monochrome",
-     .subtitle = "Quiet black and white", .built_in = true, .available = true},
 };
 
 typedef struct {

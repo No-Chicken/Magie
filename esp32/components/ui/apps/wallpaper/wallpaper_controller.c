@@ -14,7 +14,6 @@ static lv_obj_t *s_face;
 static app_ui_wallpaper_state_t s_state;
 static bsp_wallpaper_image_t s_custom_image;
 static uint32_t s_custom_item_id;
-static uint16_t s_hidden_builtin_count;
 static char s_custom_blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES];
 static bool s_rendered;
 static bool s_exit_dispatched;
@@ -261,31 +260,9 @@ static void add_placeholder(
         "%s", "Add from EEPaki");
 }
 
-static void update_hidden_builtins(void)
-{
-    if (s_state.page_offset != 0U) {
-        return;
-    }
-    uint16_t builtins = 0U;
-    const uint8_t count =
-        s_state.item_count < APP_UI_WALLPAPER_PAGE_ITEMS
-            ? s_state.item_count
-            : APP_UI_WALLPAPER_PAGE_ITEMS;
-    for (uint8_t index = 0U; index < count; ++index) {
-        if (s_state.items[index].kind ==
-            APP_UI_WALLPAPER_ITEM_BUILT_IN) {
-            ++builtins;
-        }
-    }
-    s_hidden_builtin_count =
-        builtins > 0U ? (uint16_t)(builtins - 1U) : 0U;
-}
-
 static void build_gallery_data(
     wallpaper_view_render_data_t *data)
 {
-    update_hidden_builtins();
-    bool builtin_added = false;
     const uint8_t count =
         s_state.item_count < APP_UI_WALLPAPER_PAGE_ITEMS
             ? s_state.item_count
@@ -294,27 +271,16 @@ static void build_gallery_data(
          index < count &&
          data->item_count < WALLPAPER_VIEW_ITEM_COUNT;
          ++index) {
-        const app_ui_wallpaper_item_t *item =
-            &s_state.items[index];
-        if (item->kind == APP_UI_WALLPAPER_ITEM_BUILT_IN) {
-            if (s_state.page_offset != 0U || builtin_added) {
-                continue;
-            }
-            builtin_added = true;
-        }
-        copy_item(&data->items[data->item_count++], item);
+        copy_item(
+            &data->items[data->item_count++],
+            &s_state.items[index]);
     }
 
-    const uint32_t logical_offset =
-        s_state.page_offset > s_hidden_builtin_count
-            ? (uint32_t)s_state.page_offset -
-                  s_hidden_builtin_count
-            : 0U;
     const uint32_t total_slots =
         1U + (uint32_t)s_state.custom_capacity;
     uint32_t visible_slots =
-        logical_offset < total_slots
-            ? total_slots - logical_offset
+        (uint32_t)s_state.page_offset < total_slots
+            ? total_slots - (uint32_t)s_state.page_offset
             : 0U;
     if (visible_slots > WALLPAPER_VIEW_ITEM_COUNT) {
         visible_slots = WALLPAPER_VIEW_ITEM_COUNT;
@@ -405,7 +371,6 @@ void wallpaper_controller_build(lv_obj_t *screen)
     clean_view();
     release_custom_image();
     memset(&s_state, 0, sizeof(s_state));
-    s_hidden_builtin_count = 0U;
     s_exit_dispatched = false;
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
@@ -459,11 +424,11 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
     const app_ui_wallpaper_state_t next =
         message->payload.wallpaper;
     if (next.exit_requested != 0U || next.page == 0U) {
-        clean_view();
-        release_custom_image();
-        if (!s_exit_dispatched) {
+        if (!s_exit_dispatched &&
+            pm_goto_direct("launcher") == ESP_OK) {
+            clean_view();
+            release_custom_image();
             s_exit_dispatched = true;
-            (void)pm_goto_direct("launcher");
         }
         return;
     }

@@ -114,6 +114,10 @@ if ($controller -notmatch '\bcustom_capacity\b' -or
         '(?s)custom_capacity.{0,32}(?:==|<|<=|>|>=)\s*3U')) {
     throw 'Wallpaper gallery hard-codes the current custom capacity'
 }
+if ($controller -match '\bs_hidden_builtin_count\b' -or
+    $controller -match '\bupdate_hidden_builtins\b') {
+    throw 'Wallpaper gallery page projection depends on prior Controller state'
+}
 foreach ($copy in @(
     '"Pairing"', '"Advertising"', '"Ready"', '"Transferring"',
     '"Storage full"', '"Wallpaper unavailable"', '"Add from EEPaki"'
