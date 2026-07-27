@@ -453,6 +453,17 @@ generic key/value and blob operations and contains no Wallpaper, BLE, UI, BSP,
 business, or application policy. NVS is the metadata boundary; SPIFFS is the
 blob boundary.
 
+`eebadge_storage alone owns SPIFFS mount, erased-partition detection, and first initialization`.
+Every mount first calls ESP-IDF with formatting disabled. Only after that
+mount fails may the storage leaf read the selected data/SPIFFS partition in
+bounded chunks. It retries the mount once with formatting enabled only when
+the complete partition was readable and every byte was `0xFF`. A missing
+partition, any read error, or any non-erased byte fails closed without
+formatting, preserving unknown or recoverable data. A null or empty partition
+label retains ESP-IDF's default first-SPIFFS-partition selection semantics.
+Wallpaper workers, providers, services, and business tasks never call
+`esp_partition` or make formatting decisions.
+
 `protocol, transfer service, BLE provider, repository, business task, Controller, View, and BSP image responsibilities remain separate`:
 
 - the protocol owns byte codecs and semantic validation;

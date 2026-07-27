@@ -538,7 +538,45 @@ eebadge_blob_store_t eebadge_directory_blob_store(
 }
 
 #ifdef ESP_PLATFORM
+#include "esp_partition.h"
 #include "esp_spiffs.h"
+
+#define EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES 256U
+
+_Static_assert(
+    EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES <=
+        EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES,
+    "SPIFFS erase scan exceeds the storage adapter stack budget");
+
+static bool spiffs_partition_is_fully_erased(const char *partition_label)
+{
+    const esp_partition_t *partition = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA,
+        ESP_PARTITION_SUBTYPE_DATA_SPIFFS,
+        partition_label);
+    if (partition == NULL || partition->size == 0U) {
+        return false;
+    }
+
+    uint8_t buffer[EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES];
+    size_t offset = 0U;
+    const size_t partition_size = (size_t)partition->size;
+    while (offset < partition_size) {
+        const size_t remaining = partition_size - offset;
+        const size_t count =
+            remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+        if (esp_partition_read(partition, offset, buffer, count) != ESP_OK) {
+            return false;
+        }
+        for (size_t index = 0U; index < count; ++index) {
+            if (buffer[index] != 0xffU) {
+                return false;
+            }
+        }
+        offset += count;
+    }
+    return true;
+}
 
 bool eebadge_spiffs_mount(
     eebadge_spiffs_context_t *context, const char *base_path,
@@ -548,12 +586,23 @@ bool eebadge_spiffs_mount(
         !eebadge_directory_context_init(&context->directory, base_path)) {
         return false;
     }
-    const esp_vfs_spiffs_conf_t config = {
+    const char *selected_partition =
+        partition_label == NULL || partition_label[0] == '\0'
+            ? NULL
+            : partition_label;
+    esp_vfs_spiffs_conf_t config = {
         .base_path = context->directory.base_path,
-        .partition_label = partition_label,
+        .partition_label = selected_partition,
         .max_files = 8,
         .format_if_mount_failed = false,
     };
+    if (esp_vfs_spiffs_register(&config) == ESP_OK) {
+        return true;
+    }
+    if (!spiffs_partition_is_fully_erased(selected_partition)) {
+        return false;
+    }
+    config.format_if_mount_failed = true;
     return esp_vfs_spiffs_register(&config) == ESP_OK;
 }
 

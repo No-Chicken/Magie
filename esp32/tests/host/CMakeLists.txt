@@ -259,3 +259,16 @@ target_include_directories(storage_adapter_test PRIVATE
 add_custom_target(storage_adapter_test_run ALL
     COMMAND $<TARGET_FILE:storage_adapter_test>
     DEPENDS storage_adapter_test)
+
+add_executable(spiffs_mount_test
+    spiffs_mount_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
+target_compile_definitions(spiffs_mount_test PRIVATE ESP_PLATFORM=1)
+target_compile_features(spiffs_mount_test PRIVATE c_std_11)
+target_compile_options(spiffs_mount_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(spiffs_mount_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(spiffs_mount_test_run ALL
+    COMMAND $<TARGET_FILE:spiffs_mount_test>
+    DEPENDS spiffs_mount_test)

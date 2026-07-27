@@ -1020,7 +1020,7 @@ function Test-EEBadgeDependencyPolicy {
             Code = 'BSP_ILLEGAL_DEPENDENCY'
         }
         eebadge_storage = @{
-            Allowed = @('spiffs', 'nvs_flash')
+            Allowed = @('spiffs', 'nvs_flash', 'esp_partition')
             Code = 'STORAGE_ILLEGAL_DEPENDENCY'
         }
         main = @{

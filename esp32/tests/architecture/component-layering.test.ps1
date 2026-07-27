@@ -530,6 +530,25 @@ function Test-WallpaperProductionEdges {
             $appIncludeRoots.Add($includeRoot)
         }
     }
+    foreach ($file in @(
+        Get-ChildItem -LiteralPath $appRoot -Recurse -File |
+            Where-Object {
+                $_.Extension -in @('.c', '.cc', '.cpp', '.h', '.hpp')
+            }
+    )) {
+        $activeAppSource = Get-EdgeActiveCIncludes -Text (
+            Read-EdgeFile -Path $file.FullName)
+        $appExecutableText = Remove-CCommentsAndLiterals -Text (
+            $activeAppSource.ActiveText)
+        if ($activeAppSource.ActiveDirectives -match
+                '(?im)^\s*#\s*include\s*[<"]esp_partition\.h[>"]' -or
+            $appExecutableText -match
+                '(?i)\besp_partition_[A-Za-z0-9_]+\s*\(') {
+            Add-EdgeViolation -Code 'APP_PARTITION_BYPASS' `
+                -Path $file.FullName
+            break
+        }
+    }
 
     $uiCMakePath = Join-Path $uiRoot 'CMakeLists.txt'
     $uiCMakeDependencies =
@@ -958,6 +977,7 @@ $architectureText = [IO.File]::ReadAllText(
     $architecturePath, [Text.Encoding]::UTF8)
 $requiredWallpaperContracts = [ordered]@{
     storage_leaf = 'eebadge_storage is the generic NVS/SPIFFS persistence leaf'
+    spiffs_initialization = 'eebadge_storage alone owns SPIFFS mount, erased-partition detection, and first initialization'
     responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, Controller, View, and BSP image responsibilities remain separate'
     dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> Controller/View'
     image_read = 'Controller -> BSP image API -> eebadge_storage (read-only blob)'
@@ -1109,7 +1129,7 @@ static const char *policy = "wallpaper ble ui bsp business app application";
     Set-Content -LiteralPath (
         Join-Path $fixture 'components/eebadge_storage/CMakeLists.txt') `
         -Encoding utf8 -Value (
-            'idf_component_register(SRCS "generic.c" REQUIRES spiffs nvs_flash)')
+            'idf_component_register(SRCS "generic.c" REQUIRES spiffs nvs_flash esp_partition)')
     Set-Content -LiteralPath (
         Join-Path $fixture 'components/wallpaper_facade/CMakeLists.txt') `
         -Encoding utf8 -Value (
@@ -1121,6 +1141,9 @@ static const char *policy = "wallpaper ble ui bsp business app application";
 
     $violations = @(Test-EEBadgeArchitecture -ProjectRoot $fixture)
     $codes = @($violations.Code | Sort-Object -Unique)
+    if ($codes -ccontains 'STORAGE_ILLEGAL_DEPENDENCY') {
+        throw 'missing:STORAGE_ESP_PARTITION_OWNERSHIP'
+    }
     foreach ($requiredCode in @(
         'APP_DEPENDS_ON_UI',
         'APP_INCLUDES_LVGL',
@@ -1535,6 +1558,7 @@ void worker(const event_t *event) {
         event->frame, event->frame_length, &data);
     unsigned first = (*event).frame[0];
     unsigned word = event[0].frame[1];
+    esp_partition_read(partition, 0, bytes, length);
     (void)first;
     (void)word;
 }
@@ -1566,6 +1590,7 @@ void worker(const event_t *event) {
         'VIEW_SERVICE_DEPENDENCY',
         'CALLBACK_FLASH_REACHABLE',
         'WORKER_RAW_FRAME_PARSE',
+        'APP_PARTITION_BYPASS',
         'RESPONSIBILITY_UNWIRED'
     )) {
         if ($edgeFixtureCodes -cnotcontains $requiredCode) {
