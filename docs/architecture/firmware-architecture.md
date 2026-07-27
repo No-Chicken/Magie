@@ -490,6 +490,13 @@ non-erased byte still prevents formatting.
 - the BSP image implementation alone loads custom RGB565 pixels and owns the
   loaded image descriptor and buffer lifetime.
 
+`NVS, SPIFFS, repository, transfer-service, and BLE initialization execute on the 12,288-byte Wallpaper I/O worker stack`.
+The runtime starter may wait for the worker's explicit initialization result
+to preserve synchronous rollback semantics, but it must never invoke those
+worker-owned operations on the 3,584-byte ESP main-task stack. Initialization
+failure is signaled before the worker exits, after which the starter performs
+the same bounded resource cleanup used by task-creation failures.
+
 `Advertising is Wallpaper-scoped and has no global, mobile, or Simulator dependency`.
 It starts and stops with the Wallpaper session. Neither the mobile tree nor
 the Simulator is a compile-time or runtime firmware dependency.

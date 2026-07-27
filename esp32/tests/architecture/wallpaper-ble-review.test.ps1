@@ -192,6 +192,76 @@ if ($workerTaskBody -notmatch (
         'perform_factory_reset\s*\(')) {
     $failures.Add('Dedicated worker does not execute serialized reset requests')
 }
+$workerStartBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_worker_start_locked')
+$workerInitializeBody = Get-CFunctionBody -Text $worker -Name (
+    'initialize_worker_io')
+$initializationCallCount = [regex]::Matches(
+    $worker, '\binitialize_worker_io\s*\(').Count
+if ($initializationCallCount -ne 2) {
+    $failures.Add(
+        'initialize_worker_io must have exactly one production call site')
+}
+foreach ($forbiddenStartupCall in @(
+    'nvs_flash_init',
+    'eebadge_spiffs_mount',
+    'eebadge_nvs_open',
+    'wallpaper_owner_store_open',
+    'wallpaper_repository_open',
+    'wallpaper_transfer_service_init',
+    'wallpaper_ble_transport_init'
+)) {
+    $callPattern =
+        "\b$([regex]::Escape($forbiddenStartupCall))\s*\("
+    if ([regex]::Matches($worker, $callPattern).Count -ne 1 -or
+        $workerInitializeBody -notmatch $callPattern) {
+        $failures.Add(
+            "Worker-owned initialization call escaped its unique owner: " +
+            $forbiddenStartupCall)
+    }
+    if ($workerStartBody -match (
+            $callPattern)) {
+        $failures.Add(
+            "Caller task still performs worker-owned initialization: " +
+            $forbiddenStartupCall)
+    }
+}
+if ($workerTaskBody -notmatch (
+        '(?s)worker->initialization_error\s*=\s*' +
+        'initialize_worker_io\s*\(\s*worker\s*\).*?' +
+        'xSemaphoreGive\s*\(\s*worker->initialization_done\s*\)')) {
+    $failures.Add(
+        'Wallpaper I/O task does not retain and signal its initialization result')
+}
+if ($workerStartBody -notmatch (
+        '(?s)xTaskCreate\s*\(\s*worker_task.*?' +
+        'xSemaphoreTake\s*\(\s*worker->initialization_done')) {
+    $failures.Add(
+        'Worker startup does not create the 12KB owner before awaiting initialization')
+}
+if ($workerStartBody -notmatch (
+        '(?s)xSemaphoreTake\s*\(\s*worker->initialization_done.*?' +
+        'initialization_error\s*!=\s*ESP_OK.*?' +
+        'xSemaphoreTake\s*\(\s*worker->worker_exited.*?' +
+        'cleanup_start_failure\s*\(\s*worker\s*\).*?' +
+        'return\s+initialization_error\s*;')) {
+    $failures.Add(
+        'Initialization failure is not propagated after confirmed worker exit and cleanup')
+}
+if ($workerStartBody -notmatch (
+        '(?s)initialization_wait.*?!=\s*pdTRUE.*?abort\s*\(\s*\).*?' +
+        'worker_exit_wait.*?!=\s*pdTRUE.*?abort\s*\(\s*\)')) {
+    $failures.Add(
+        'Impossible semaphore wait failures do not fail closed before live-worker cleanup')
+}
+$cleanupStartBody = Get-CFunctionBody -Text $worker -Name (
+    'cleanup_start_failure')
+if ($cleanupStartBody -notmatch (
+        '(?s)vSemaphoreDelete\s*\(\s*worker->initialization_done\s*\).*?' +
+        'memset\s*\(\s*worker\s*,\s*0\s*,\s*sizeof\(\*worker\)\s*\)')) {
+    $failures.Add(
+        'Failed initialization does not release its handshake and reset retry state')
+}
 
 if ($transportHeader -notmatch (
         'status_value\s*\[\s*WALLPAPER_STATUS_FRAME_BYTES\s*\]')) {

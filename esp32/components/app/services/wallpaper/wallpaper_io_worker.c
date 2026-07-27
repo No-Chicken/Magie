@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -50,7 +51,9 @@ typedef struct {
     QueueHandle_t reset_queue;
     SemaphoreHandle_t reset_lock;
     SemaphoreHandle_t reset_done;
+    SemaphoreHandle_t initialization_done;
     SemaphoreHandle_t worker_exited;
+    esp_err_t initialization_error;
     uint64_t active_session_epoch;
     wallpaper_io_reset_guard_t reset_guard;
     wallpaper_io_shutdown_guard_t shutdown_guard;
@@ -674,9 +677,74 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
     return status.error_code == WALLPAPER_ERROR_NONE;
 }
 
+static esp_err_t initialize_worker_io(wallpaper_io_worker_t *worker)
+{
+    const esp_err_t nvs_error = nvs_flash_init();
+    if (nvs_error != ESP_OK) {
+        return nvs_error;
+    }
+    if (!eebadge_spiffs_mount(
+            &worker->spiffs, WALLPAPER_IO_BLOB_PATH,
+            WALLPAPER_IO_BLOB_PARTITION)) {
+        return ESP_FAIL;
+    }
+    worker->spiffs_mounted = true;
+    if (!eebadge_nvs_open(
+            &worker->nvs, WALLPAPER_IO_NVS_NAMESPACE)) {
+        return ESP_FAIL;
+    }
+    worker->nvs_open = true;
+    worker->blobs = eebadge_spiffs_blob_store(&worker->spiffs);
+    worker->kv = eebadge_nvs_kv_store(&worker->nvs);
+    wallpaper_repository_default_config(&worker->repository_config);
+    worker->repository_config.blob_directory =
+        WALLPAPER_IO_BLOB_PATH;
+    if (!wallpaper_owner_store_open(
+            &worker->owner_store, &worker->kv) ||
+        !wallpaper_repository_open(
+            &worker->repository, &worker->blobs,
+            &worker->kv, &worker->repository_config)) {
+        return ESP_FAIL;
+    }
+    const wallpaper_transfer_storage_port_t port =
+        storage_port(worker);
+    const wallpaper_transfer_config_t transfer_config = {
+        .logical_window = WALLPAPER_IO_LOGICAL_WINDOW,
+        .repository_count = repository_count(worker),
+        .repository_capacity = repository_capacity(worker),
+    };
+    if (!wallpaper_transfer_service_init(
+            &worker->transfer, &port, &transfer_config)) {
+        return ESP_FAIL;
+    }
+    const esp_err_t transport_error =
+        wallpaper_ble_transport_init(&worker->transport);
+    if (transport_error != ESP_OK) {
+        return transport_error;
+    }
+    worker->transport_initialized = true;
+    (void)publish_idle_status(worker);
+    return ESP_OK;
+}
+
 static void worker_task(void *arg)
 {
     wallpaper_io_worker_t *worker = arg;
+    atomic_store_explicit(
+        &s_worker_task_identity,
+        (uintptr_t)xTaskGetCurrentTaskHandle(),
+        memory_order_release);
+    worker->initialization_error = initialize_worker_io(worker);
+    (void)xSemaphoreGive(worker->initialization_done);
+    if (worker->initialization_error != ESP_OK) {
+        atomic_store_explicit(
+            &s_worker_task_identity, 0U, memory_order_release);
+        wallpaper_io_shutdown_guard_mark_worker_exited(
+            &worker->shutdown_guard);
+        (void)xSemaphoreGive(worker->worker_exited);
+        vTaskDelete(NULL);
+        return;
+    }
     for (;;) {
         if (wallpaper_io_shutdown_guard_stop_requested(
                 &worker->shutdown_guard)) {
@@ -753,6 +821,9 @@ static void cleanup_start_failure(wallpaper_io_worker_t *worker)
     if (worker->reset_done != NULL) {
         vSemaphoreDelete(worker->reset_done);
     }
+    if (worker->initialization_done != NULL) {
+        vSemaphoreDelete(worker->initialization_done);
+    }
     if (worker->reset_lock != NULL) {
         vSemaphoreDelete(worker->reset_lock);
     }
@@ -792,66 +863,16 @@ static esp_err_t wallpaper_io_worker_start_locked(
         WALLPAPER_IO_RESET_QUEUE_DEPTH, sizeof(uint8_t));
     worker->reset_lock = xSemaphoreCreateMutex();
     worker->reset_done = xSemaphoreCreateBinary();
+    worker->initialization_done = xSemaphoreCreateBinary();
     worker->worker_exited = xSemaphoreCreateBinary();
     if (worker->reset_queue == NULL ||
         worker->reset_lock == NULL ||
         worker->reset_done == NULL ||
+        worker->initialization_done == NULL ||
         worker->worker_exited == NULL) {
         cleanup_start_failure(worker);
         return ESP_ERR_NO_MEM;
     }
-
-    const esp_err_t nvs_error = nvs_flash_init();
-    if (nvs_error != ESP_OK) {
-        cleanup_start_failure(worker);
-        return nvs_error;
-    }
-    if (!eebadge_spiffs_mount(
-            &worker->spiffs, WALLPAPER_IO_BLOB_PATH,
-            WALLPAPER_IO_BLOB_PARTITION)) {
-        cleanup_start_failure(worker);
-        return ESP_FAIL;
-    }
-    worker->spiffs_mounted = true;
-    if (!eebadge_nvs_open(
-            &worker->nvs, WALLPAPER_IO_NVS_NAMESPACE)) {
-        cleanup_start_failure(worker);
-        return ESP_FAIL;
-    }
-    worker->nvs_open = true;
-    worker->blobs = eebadge_spiffs_blob_store(&worker->spiffs);
-    worker->kv = eebadge_nvs_kv_store(&worker->nvs);
-    wallpaper_repository_default_config(&worker->repository_config);
-    worker->repository_config.blob_directory =
-        WALLPAPER_IO_BLOB_PATH;
-    if (!wallpaper_owner_store_open(
-            &worker->owner_store, &worker->kv) ||
-        !wallpaper_repository_open(
-            &worker->repository, &worker->blobs,
-            &worker->kv, &worker->repository_config)) {
-        cleanup_start_failure(worker);
-        return ESP_FAIL;
-    }
-    const wallpaper_transfer_storage_port_t port =
-        storage_port(worker);
-    const wallpaper_transfer_config_t transfer_config = {
-        .logical_window = WALLPAPER_IO_LOGICAL_WINDOW,
-        .repository_count = repository_count(worker),
-        .repository_capacity = repository_capacity(worker),
-    };
-    if (!wallpaper_transfer_service_init(
-            &worker->transfer, &port, &transfer_config)) {
-        cleanup_start_failure(worker);
-        return ESP_FAIL;
-    }
-    const esp_err_t transport_error =
-        wallpaper_ble_transport_init(&worker->transport);
-    if (transport_error != ESP_OK) {
-        cleanup_start_failure(worker);
-        return transport_error;
-    }
-    worker->transport_initialized = true;
-    (void)publish_idle_status(worker);
     if (xTaskCreate(
             worker_task, "wallpaper_io",
             WALLPAPER_IO_WORKER_STACK_BYTES, worker,
@@ -860,9 +881,22 @@ static esp_err_t wallpaper_io_worker_start_locked(
         cleanup_start_failure(worker);
         return ESP_ERR_NO_MEM;
     }
-    atomic_store_explicit(
-        &s_worker_task_identity, (uintptr_t)worker->task_handle,
-        memory_order_release);
+    const BaseType_t initialization_wait = xSemaphoreTake(
+        worker->initialization_done, portMAX_DELAY);
+    if (initialization_wait != pdTRUE) {
+        abort();
+    }
+    if (worker->initialization_error != ESP_OK) {
+        const esp_err_t initialization_error =
+            worker->initialization_error;
+        const BaseType_t worker_exit_wait = xSemaphoreTake(
+            worker->worker_exited, portMAX_DELAY);
+        if (worker_exit_wait != pdTRUE) {
+            abort();
+        }
+        cleanup_start_failure(worker);
+        return initialization_error;
+    }
     worker->started = true;
     return ESP_OK;
 }
@@ -927,6 +961,9 @@ static esp_err_t wallpaper_io_worker_stop_locked(void)
     }
     if (worker->reset_done != NULL) {
         vSemaphoreDelete(worker->reset_done);
+    }
+    if (worker->initialization_done != NULL) {
+        vSemaphoreDelete(worker->initialization_done);
     }
     if (worker->reset_lock != NULL) {
         vSemaphoreDelete(worker->reset_lock);

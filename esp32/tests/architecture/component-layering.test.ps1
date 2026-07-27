@@ -984,6 +984,7 @@ $requiredWallpaperContracts = [ordered]@{
     image_read = 'Controller -> BSP image API -> eebadge_storage (read-only blob)'
     callback_rule = 'Callbacks never call LVGL or Flash'
     ui_value_rule = 'Wallpaper UI state is pointer-free and value-only'
+    worker_startup_owner = 'NVS, SPIFFS, repository, transfer-service, and BLE initialization execute on the 12,288-byte Wallpaper I/O worker stack'
     advertising_scope = 'Advertising is Wallpaper-scoped and has no global, mobile, or Simulator dependency'
     rejected_edges = 'ui -> app/provider/service/storage; app -> bsp_eebadge; BLE callback -> LVGL or Flash; View -> protocol/NimBLE/repository; task_runtime -> raw BLE frame or image pixels'
 }
