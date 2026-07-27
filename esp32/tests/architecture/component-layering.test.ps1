@@ -24,99 +24,6 @@ function Test-WallpaperProductionEdges {
         }
         [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
     }
-    function Get-CMakeRegisterDependencyValues {
-        param([Parameter(Mandatory = $true)][string]$Path)
-        $cmake = Get-Command cmake -CommandType Application `
-            -ErrorAction SilentlyContinue
-        if ($null -eq $cmake -or
-            -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-            return [pscustomobject]@{
-                Dependencies = @()
-                Invalid = $true
-            }
-        }
-        $captureRoot = Join-Path ([IO.Path]::GetTempPath()) (
-            'eebadge-cmake-capture-' + [Guid]::NewGuid().ToString('N'))
-        $wrapperPath = Join-Path $captureRoot 'capture.cmake'
-        $outputPath = Join-Path $captureRoot 'dependencies.txt'
-        $targetPath = [IO.Path]::GetFullPath($Path).Replace('\', '/')
-        $cmakeOutputPath =
-            [IO.Path]::GetFullPath($outputPath).Replace('\', '/')
-        $invalid = $true
-        $dependencies = [Collections.Generic.List[string]]::new()
-        try {
-            [void](New-Item -ItemType Directory -Path $captureRoot -Force)
-            $wrapper = @"
-cmake_minimum_required(VERSION 3.20)
-set(EEBADGE_CAPTURE_FILE "$cmakeOutputPath")
-file(WRITE "`$`{EEBADGE_CAPTURE_FILE`}" "CAPTURE_BEGIN\n")
-function(idf_component_register)
-    set(options WHOLE_ARCHIVE)
-    set(one_value_args)
-    set(multi_value_args
-        SRCS SRC_DIRS EXCLUDE_SRCS INCLUDE_DIRS PRIV_INCLUDE_DIRS
-        REQUIRES PRIV_REQUIRES LDFRAGMENTS EMBED_FILES EMBED_TXTFILES)
-    cmake_parse_arguments(
-        EEBADGE "`$`{options`}" "`$`{one_value_args`}"
-        "`$`{multi_value_args`}" `$`{ARGN})
-    file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "REGISTER_BEGIN\n")
-    foreach(dependency IN LISTS
-        EEBADGE_REQUIRES EEBADGE_PRIV_REQUIRES)
-        file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}"
-            "DEP=[==[`$`{dependency`}]==]\n")
-    endforeach()
-    file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "REGISTER_END\n")
-endfunction()
-include("$targetPath")
-file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "CAPTURE_END\n")
-"@
-            [IO.File]::WriteAllText(
-                $wrapperPath, $wrapper, [Text.Encoding]::UTF8)
-            $messages = @(& $cmake.Source -P $wrapperPath 2>&1)
-            $exitCode = $LASTEXITCODE
-            if ($exitCode -ne 0 -or
-                -not (Test-Path -LiteralPath $outputPath -PathType Leaf)) {
-                return [pscustomobject]@{
-                    Dependencies = @()
-                    Invalid = $true
-                }
-            }
-            $capture = [IO.File]::ReadAllText(
-                $outputPath, [Text.Encoding]::UTF8)
-            if ($capture -notmatch '(?m)^CAPTURE_BEGIN\r?$' -or
-                $capture -notmatch '(?m)^REGISTER_BEGIN\r?$' -or
-                $capture -notmatch '(?m)^REGISTER_END\r?$' -or
-                $capture -notmatch '(?m)^CAPTURE_END\r?$') {
-                return [pscustomobject]@{
-                    Dependencies = @()
-                    Invalid = $true
-                }
-            }
-            foreach ($match in @(
-                [regex]::Matches(
-                    $capture, '(?m)^DEP=\[==\[(?<value>.*)\]==\]\r?$')
-            )) {
-                $dependencies.Add($match.Groups['value'].Value)
-            }
-            $invalid = $false
-        } catch {
-            $invalid = $true
-        } finally {
-            $tempRoot = [IO.Path]::GetFullPath(
-                [IO.Path]::GetTempPath())
-            $captureFull = [IO.Path]::GetFullPath($captureRoot)
-            if ($captureFull.StartsWith(
-                    $tempRoot,
-                    [StringComparison]::OrdinalIgnoreCase) -and
-                (Test-Path -LiteralPath $captureFull)) {
-                Remove-Item -LiteralPath $captureFull -Recurse -Force
-            }
-        }
-        [pscustomobject]@{
-            Dependencies = @($dependencies)
-            Invalid = $invalid
-        }
-    }
     function Remove-CCommentsAndLiterals {
         param(
             [Parameter(Mandatory = $true)]
@@ -263,6 +170,7 @@ file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "CAPTURE_END\n")
         $frames = [Collections.Generic.List[object]]::new()
         $active = $true
         $includes = [Collections.Generic.List[object]]::new()
+        $invalid = $false
         foreach ($line in @($output.ToString() -split '\r?\n')) {
             if ($line -match
                 '^\s*#\s*if\s+(?<condition>[01])\s*$') {
@@ -329,21 +237,31 @@ file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "CAPTURE_END\n")
                 $frames.RemoveAt($frames.Count - 1)
                 continue
             }
-            if ($active -and $line -match
-                '^\s*#\s*include\s*(?<open>["<])' +
-                '(?<path>[^">]+)[">]') {
-                $includes.Add([pscustomobject]@{
-                    Path = $Matches['path']
-                    Quoted = $Matches['open'] -ceq '"'
-                })
+            if ($active -and $line -match '^\s*#\s*include\b') {
+                if ($line -match
+                    '^\s*#\s*include\s*(?<open>["<])' +
+                    '(?<path>[^">]+)[">]\s*$') {
+                    $includes.Add([pscustomobject]@{
+                        Path = $Matches['path']
+                        Quoted = $Matches['open'] -ceq '"'
+                    })
+                } else {
+                    $invalid = $true
+                }
             }
         }
-        @($includes)
+        [pscustomobject]@{
+            Includes = @($includes)
+            Invalid = $invalid
+        }
     }
     function Get-EdgeQuotedProjectHeaders {
         param(
             [Parameter(Mandatory = $true)][string]$EntryPath,
-            [Parameter(Mandatory = $true)][string]$Root
+            [Parameter(Mandatory = $true)][string]$Root,
+            [Parameter(Mandatory = $true)]
+            [AllowEmptyCollection()][string[]]$IncludeRoots,
+            [Parameter(Mandatory = $true)][bool]$RegistrationInvalid
         )
         $approvedRoots = @(
             (Join-Path $Root 'components'),
@@ -394,7 +312,7 @@ file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "CAPTURE_END\n")
         $visited = [Collections.Generic.HashSet[string]]::new(
             [StringComparer]::OrdinalIgnoreCase)
         $includedTexts = [Collections.Generic.List[string]]::new()
-        $invalid = $false
+        $invalid = $RegistrationInvalid
         while ($pending.Count -gt 0) {
             $path = $pending.Dequeue()
             if (-not $visited.Add($path)) {
@@ -409,17 +327,34 @@ file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "CAPTURE_END\n")
             if ($path -cne $entryFull) {
                 $includedTexts.Add($text)
             }
-            foreach ($includeRecord in @(
-                Get-EdgeActiveCIncludes -Text $text
-            )) {
+            $activeIncludes = Get-EdgeActiveCIncludes -Text $text
+            if ($activeIncludes.Invalid) {
+                $invalid = $true
+            }
+            foreach ($includeRecord in @($activeIncludes.Includes)) {
                 $include = $includeRecord.Path
                 $quoted = $includeRecord.Quoted
                 if (-not $quoted) {
                     if ($include -cnotin @(
-                        'inttypes.h', 'stdbool.h', 'stddef.h', 'stdio.h',
-                        'stdatomic.h', 'stdint.h', 'string.h'
+                        'assert.h', 'complex.h', 'ctype.h', 'errno.h',
+                        'fenv.h', 'float.h', 'inttypes.h', 'iso646.h',
+                        'limits.h', 'locale.h', 'math.h', 'setjmp.h',
+                        'signal.h', 'stdalign.h', 'stdarg.h', 'stdatomic.h',
+                        'stdbool.h', 'stddef.h', 'stdint.h', 'stdio.h',
+                        'stdlib.h', 'stdnoreturn.h', 'string.h', 'tgmath.h',
+                        'threads.h', 'time.h', 'uchar.h', 'wchar.h',
+                        'wctype.h'
                     )) {
                         $invalid = $true
+                    } else {
+                        foreach ($includeRoot in $IncludeRoots) {
+                            if (Test-Path -LiteralPath (
+                                    Join-Path $includeRoot $include) `
+                                    -PathType Leaf) {
+                                $invalid = $true
+                                break
+                            }
+                        }
                     }
                     continue
                 }
@@ -503,14 +438,36 @@ file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "CAPTURE_END\n")
         'apps/wallpaper/wallpaper_controller.c')
     $bspPath = Join-Path $ProjectRoot (
         'components/bsp_eebadge/bsp_wallpaper_image.c')
+    $appRegistration = Get-EEBadgeComponentRegistration -CMakePath (
+        Join-Path $appRoot 'CMakeLists.txt')
+    $appIncludeRoots = [Collections.Generic.List[string]]::new()
+    $appRegistrationInvalid = $appRegistration.Invalid
+    $projectFull = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\')
+    if (-not $appRegistrationInvalid) {
+        foreach ($includeDir in @(
+            $appRegistration.IncludeDirs +
+                $appRegistration.PrivIncludeDirs
+        )) {
+            $includeRoot = [IO.Path]::GetFullPath(
+                (Join-Path $appRoot $includeDir))
+            if (-not ($includeRoot -ceq $projectFull -or
+                $includeRoot.StartsWith(
+                    $projectFull + '\',
+                    [StringComparison]::OrdinalIgnoreCase))) {
+                $appRegistrationInvalid = $true
+                continue
+            }
+            $appIncludeRoots.Add($includeRoot)
+        }
+    }
 
     $uiCMakePath = Join-Path $uiRoot 'CMakeLists.txt'
     $uiCMakeDependencies =
-        Get-CMakeRegisterDependencyValues -Path $uiCMakePath
+        Get-EEBadgeComponentRegistration -CMakePath $uiCMakePath
     if ($uiCMakeDependencies.Invalid) {
         Add-EdgeViolation -Code 'UI_CMAKE_STORAGE' -Path $uiCMakePath
     }
-    foreach ($dependency in @($uiCMakeDependencies.Dependencies)) {
+    foreach ($dependency in @($uiCMakeDependencies.Requires)) {
         if ($dependency -match
             '(?i)^(?:app|eebadge_storage|bt|nimble|nvs_flash|spiffs)$') {
             Add-EdgeViolation -Code 'UI_CMAKE_STORAGE' -Path $uiCMakePath
@@ -594,7 +551,9 @@ file(APPEND "`$`{EEBADGE_CAPTURE_FILE`}" "CAPTURE_END\n")
             $workerWithoutApprovedFrames, $approvedCallPattern, '')
     }
     $workerHeaderClosure = Get-EdgeQuotedProjectHeaders `
-        -EntryPath $workerPath -Root $ProjectRoot
+        -EntryPath $workerPath -Root $ProjectRoot `
+        -IncludeRoots @($appIncludeRoots) `
+        -RegistrationInvalid $appRegistrationInvalid
     $workerHeadersWithoutLiterals =
         Remove-CCommentsAndLiterals -Text $workerHeaderClosure.Text
     if ($workerHeaderClosure.Invalid -or
@@ -650,6 +609,137 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $baseline = @(Test-EEBadgeArchitecture -ProjectRoot $projectRoot)
 if ($baseline.Count -ne 0) {
     throw "Baseline architecture violations: $($baseline.Code -join ', ')"
+}
+
+$registrationFixture = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-registration-parser-' + [Guid]::NewGuid().ToString('N'))
+try {
+    [void](New-Item -ItemType Directory -Path $registrationFixture -Force)
+    $registrationFailures = [Collections.Generic.List[string]]::new()
+    function Test-RegistrationFixture {
+        param(
+            [Parameter(Mandatory = $true)][string]$Name,
+            [Parameter(Mandatory = $true)][string]$CMake,
+            [Parameter(Mandatory = $true)][bool]$Invalid,
+            [string[]]$Sources = @(),
+            [string[]]$Requires = @(),
+            [string[]]$IncludeDirs = @(),
+            [string[]]$PrivIncludeDirs = @()
+        )
+        $path = Join-Path $registrationFixture "$Name.cmake"
+        Set-Content -LiteralPath $path -Encoding utf8 -Value $CMake
+        try {
+            $registration = & (Get-Module architecture-gate) {
+                param($fixturePath)
+                Get-EEBadgeComponentRegistration -CMakePath $fixturePath
+            } $path
+            if ($null -eq $registration -or
+                [bool]$registration.Invalid -ne $Invalid) {
+                $registrationFailures.Add(
+                    "$Name`:invalid=$($registration.Invalid)")
+                return
+            }
+            if (-not $Invalid) {
+                foreach ($property in @(
+                    @{ Name = 'Sources'; Expected = $Sources },
+                    @{ Name = 'Requires'; Expected = $Requires },
+                    @{ Name = 'IncludeDirs'; Expected = $IncludeDirs },
+                    @{ Name = 'PrivIncludeDirs'; Expected = $PrivIncludeDirs }
+                )) {
+                    $actual = @($registration.($property.Name))
+                    $difference = @(
+                        Compare-Object `
+                            -ReferenceObject @($property.Expected) `
+                            -DifferenceObject $actual)
+                    if ($difference.Count -ne 0) {
+                        $registrationFailures.Add(
+                            "$Name`:$($property.Name)")
+                    }
+                }
+            }
+        } catch {
+            $registrationFailures.Add("$Name`:error=$($_.Exception.Message)")
+        }
+    }
+    Test-RegistrationFixture -Name 'case-list-variable' -Invalid $false `
+        -Sources @('one.c', 'two.c', 'three.c') `
+        -Requires @('lvgl', 'app_events', 'esp_timer') `
+        -IncludeDirs @('include', 'generated') `
+        -PrivIncludeDirs @('private') -CMake @'
+set(SOURCE_LIST "one.c;two.c")
+set(MORE_SOURCES three.c)
+set(ALL_SOURCES ${SOURCE_LIST} ${MORE_SOURCES})
+set(DEPENDENCIES "lvgl;app_events" esp_timer)
+IDF_COMPONENT_REGISTER(
+    SRCS ${ALL_SOURCES}
+    REQUIRES ${DEPENDENCIES}
+    INCLUDE_DIRS "include;generated"
+    PRIV_INCLUDE_DIRS private)
+'@
+    Test-RegistrationFixture -Name 'multiple-registers' -Invalid $false `
+        -Sources @('one.c', 'two.c') -Requires @('lvgl', 'app_events') `
+        -CMake @'
+idf_component_register(SRCS one.c REQUIRES lvgl)
+IDF_COMPONENT_REGISTER(SRCS two.c PRIV_REQUIRES app_events)
+file(WRITE ignored_after_last_registration "not executed")
+'@
+    foreach ($invalidFixture in @(
+        @{ Name = 'conditional'; Text = @'
+if(CONFIG_WALLPAPER)
+    set(DEPS eebadge_storage)
+endif()
+idf_component_register(SRCS view.c REQUIRES ${DEPS})
+'@ },
+        @{ Name = 'script-include'; Text = @'
+include(other.cmake)
+idf_component_register(SRCS view.c REQUIRES lvgl)
+'@ },
+        @{ Name = 'execute-process'; Text = @'
+execute_process(COMMAND never-run)
+idf_component_register(SRCS view.c REQUIRES lvgl)
+'@ },
+        @{ Name = 'file-command'; Text = @'
+file(READ secret.txt VALUE)
+idf_component_register(SRCS view.c REQUIRES lvgl)
+'@ },
+        @{ Name = 'while-command'; Text = @'
+while(TRUE)
+endwhile()
+idf_component_register(SRCS view.c REQUIRES lvgl)
+'@ },
+        @{ Name = 'unknown-variable'; Text = @'
+idf_component_register(SRCS view.c REQUIRES ${UNKNOWN_DEP})
+'@ },
+        @{ Name = 'variable-cycle'; Text = @'
+set(A ${B})
+set(B ${A})
+idf_component_register(SRCS view.c REQUIRES ${A})
+'@ },
+        @{ Name = 'environment-variable'; Text = @'
+idf_component_register(SRCS view.c REQUIRES $ENV{IDF_PATH})
+'@ },
+        @{ Name = 'cache-variable'; Text = @'
+idf_component_register(SRCS view.c REQUIRES $CACHE{RADIO_DEP})
+'@ },
+        @{ Name = 'generator-expression'; Text = @'
+idf_component_register(SRCS view.c REQUIRES "$<IF:1,lvgl,bt>")
+'@ }
+    )) {
+        Test-RegistrationFixture -Name $invalidFixture.Name `
+            -Invalid $true -CMake $invalidFixture.Text
+    }
+    if ($registrationFailures.Count -ne 0) {
+        throw "Registration parser fixture failures: $(
+            $registrationFailures -join ', ')"
+    }
+} finally {
+    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    $registrationFull = [IO.Path]::GetFullPath($registrationFixture)
+    if ($registrationFull.StartsWith(
+            $tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        (Test-Path -LiteralPath $registrationFull)) {
+        Remove-Item -LiteralPath $registrationFull -Recurse -Force
+    }
 }
 
 $architecturePath = Join-Path (
@@ -848,6 +938,13 @@ try {
         New-Item -ItemType Directory -Path (
             Join-Path $wallpaperFixture $path) -Force | Out-Null
     }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/app/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "services/wallpaper/wallpaper_io_worker.c"
+    INCLUDE_DIRS ".")
+'@
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
         -Encoding utf8 -Value @'
@@ -1221,6 +1318,63 @@ void worker(const event_t *event) {
             ForEach-Object { $_.Code } | Sort-Object -Unique)
     if ($nestedStandardAngleCodes -ccontains 'WORKER_RAW_FRAME_PARSE') {
         $edgeFixtureFailures.Add('false-positive:WORKER_NESTED_STDBOOL')
+    }
+    $shadowIncludeRoot = Join-Path $wallpaperFixture (
+        'components/app/configured_shadow')
+    [void](New-Item -ItemType Directory -Path $shadowIncludeRoot -Force)
+    Set-Content -LiteralPath (
+        Join-Path $shadowIncludeRoot 'stdint.h') `
+        -Encoding utf8 -Value '#define PROJECT_SHADOW_STDINT 1'
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/app/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "services/wallpaper/wallpaper_io_worker.c"
+    INCLUDE_DIRS "configured_shadow")
+'@
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+#include <stdint.h>
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+}
+'@
+    $shadowedStandardCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($shadowedStandardCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_STANDARD_HEADER_SHADOW')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/app/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "services/wallpaper/wallpaper_io_worker.c"
+    INCLUDE_DIRS ".")
+'@
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+#define WORKER_HEADER wallpaper_frame_accessor.h
+#include WORKER_HEADER
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+}
+'@
+    $macroIncludeCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($macroIncludeCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_MACRO_INCLUDE')
     }
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture (

@@ -1,6 +1,10 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+Import-Module (Join-Path (
+    Split-Path -Parent $PSScriptRoot) (
+    'architecture/architecture-gate.psm1')) -Force
+
 function Get-DisplayCSanitizedViews {
     param(
         [Parameter(Mandatory = $true)]
@@ -107,9 +111,10 @@ function Test-WallpaperNimbleBoundary {
     ) + [IO.Path]::DirectorySeparatorChar
     $rawNimbleIncludePattern =
         '(?im)^\s*#\s*include\s*[<"](?:host/ble_|nimble/|' +
-        'services/(?:gap|gatt)/|os/os_mbuf)'
+        'services/(?:gap|gatt)/|os/os_mbuf|esp_nimble_hci\.h)'
     $rawNimbleApiPattern =
-        '(?i)\bnimble_port_|\bble_(?:gap|gatt|hs|att|sm|svc)_'
+        '(?i)\besp_nimble_(?:hci_)?|\bnimble_port_|' +
+        '\bble_(?:gap|gatt|hs|att|sm|svc)_'
     foreach ($root in @(
         (Join-Path $ProjectRoot 'components'),
         (Join-Path $ProjectRoot 'main')
@@ -158,21 +163,59 @@ function Test-WallpaperNimbleBoundary {
     }
     $appCMakePath = [IO.Path]::GetFullPath(
         (Join-Path $ProjectRoot 'components/app/CMakeLists.txt'))
+    $touchCMakePath = [IO.Path]::GetFullPath(
+        (Join-Path $ProjectRoot (
+            'components/esp_lcd_touch_cst9217/CMakeLists.txt')))
+    $reviewedTouchCMakeSha256 =
+        '7e1bd7175448d939255c33216d2ab4c92bf4cea7dde3e1739667329a0d9dd2d9'
+    $forbiddenCMakeRadioToken =
+        '(?i)(?:^|;)bt(?:;|$)|(?:^|;)nimble(?:;|$)|' +
+        '(?:^|[/\\])(?:host/ble_|nimble/)|' +
+        '\besp_nimble_|\bnimble_|' +
+        '\bble_(?:gap|gatt|hs|att|sm|svc)_'
     foreach ($cmakePath in $componentCMakePaths) {
-        $text = [IO.File]::ReadAllText(
-            $cmakePath, [Text.Encoding]::UTF8)
         $fullPath = [IO.Path]::GetFullPath($cmakePath)
+        $registration =
+            Get-EEBadgeComponentRegistration -CMakePath $cmakePath
+        if ($registration.Invalid) {
+            $reviewedTouchConditional = $false
+            if ($fullPath -ceq $touchCMakePath) {
+                $actualHash = (Get-FileHash -LiteralPath $cmakePath `
+                    -Algorithm SHA256).Hash.ToLowerInvariant()
+                $tokenValues =
+                    Get-EEBadgeCMakeTokenValues -CMakePath $cmakePath
+                $hasForbiddenToken = $tokenValues.Invalid -or
+                    @($tokenValues.Values | Where-Object {
+                        $_ -match $forbiddenCMakeRadioToken
+                    }).Count -gt 0
+                $reviewedTouchConditional =
+                    $actualHash -ceq $reviewedTouchCMakeSha256 -and
+                    -not $hasForbiddenToken
+            }
+            if (-not $reviewedTouchConditional) {
+                $violations.Add([pscustomobject]@{
+                    Code = if ($fullPath -ceq $appCMakePath) {
+                        'NIMBLE_OWNER_UNWIRED'
+                    } else {
+                        'NIMBLE_CMAKE_DEPENDENCY'
+                    }
+                    Path = $cmakePath
+                })
+            }
+            continue
+        }
         if ($fullPath -ceq $appCMakePath) {
-            if ($text -notmatch
-                    '(?i)\bproviders/ble/wallpaper/' +
-                    'wallpaper_ble_transport\.c\b' -or
-                $text -notmatch '(?i)\bbt\b') {
+            if ($registration.Sources -cnotcontains
+                    'providers/ble/wallpaper/wallpaper_ble_transport.c' -or
+                $registration.Requires -cnotcontains 'bt') {
                 $violations.Add([pscustomobject]@{
                     Code = 'NIMBLE_OWNER_UNWIRED'
                     Path = $cmakePath
                 })
             }
-        } elseif ($text -match '(?i)\b(?:bt|nimble)\b') {
+        } elseif (@($registration.Requires | Where-Object {
+            $_ -match '(?i)^(?:bt|nimble)$'
+        }).Count -gt 0) {
             $violations.Add([pscustomobject]@{
                 Code = 'NIMBLE_CMAKE_DEPENDENCY'
                 Path = $cmakePath
@@ -342,6 +385,8 @@ try {
         'components/app/providers/ble/wallpaper',
         'components/app/providers/ble',
         'components/ui',
+        'components/safe_component',
+        'components/esp_lcd_touch_cst9217',
         'main'
     )) {
         New-Item -ItemType Directory -Path (
@@ -383,6 +428,38 @@ void start_raw_nimble(void) {
 }
 '@
     Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/raw_esp_nimble_api.c') `
+        -Encoding utf8 -Value @'
+void start_raw_esp_nimble(void) {
+    esp_nimble_hci_init();
+}
+'@
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/raw_esp_nimble_include.c') `
+        -Encoding utf8 -Value '#include <esp_nimble_hci.h>'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture (
+            'components/safe_component/CMakeLists.txt')) `
+        -Encoding utf8 -Value @'
+set(DOCUMENTATION_WORD bt)
+idf_component_register(SRCS "safe.c" REQUIRES lvgl)
+'@
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/safe_component/safe.c') `
+        -Encoding utf8 -Value 'void safe(void) {}'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture (
+            'components/esp_lcd_touch_cst9217/CMakeLists.txt')) `
+        -Encoding utf8 -Value @'
+if(CONFIG_MUTATED_TOUCH)
+    set(PRIV_REQ bt)
+else()
+    set(PRIV_REQ driver)
+endif()
+idf_component_register(
+    SRCS "touch.c" PRIV_REQUIRES ${PRIV_REQ})
+'@
+    Set-Content -LiteralPath (
         Join-Path $nimbleFixture 'main/CMakeLists.txt') `
         -Encoding utf8 -Value 'idf_component_register(SRCS "main.c" REQUIRES nimble)'
     Set-Content -LiteralPath (
@@ -405,15 +482,26 @@ void start_raw_nimble(void) {
         $sourceEscapes |
             ForEach-Object { [IO.Path]::GetFileName($_.Path) } |
             Sort-Object -Unique)
-    if ($sourceEscapes.Count -ne 4 -or
+    if ($sourceEscapes.Count -ne 6 -or
         $sourceEscapeNames -cnotcontains 'raw_nimble_api.c' -or
+        $sourceEscapeNames -cnotcontains 'raw_esp_nimble_api.c' -or
+        $sourceEscapeNames -cnotcontains 'raw_esp_nimble_include.c' -or
         $sourceEscapeNames -ccontains 'sanitized_safe.c') {
         throw (
             'NimBLE boundary fixture missed source escapes or matched ' +
             'comment/string/character literals')
     }
-    if ($cmakeEscapes.Count -ne 2) {
-        throw 'NimBLE boundary fixture missed UI/main CMake dependencies'
+    $cmakeEscapeNames = @(
+        $cmakeEscapes |
+            ForEach-Object {
+                Split-Path -Leaf (Split-Path -Parent $_.Path)
+            } |
+            Sort-Object -Unique)
+    if ($cmakeEscapes.Count -ne 3 -or
+        $cmakeEscapeNames -cnotcontains 'esp_lcd_touch_cst9217') {
+        throw (
+            'NimBLE boundary fixture missed UI/main dependency or ' +
+            'mutated reviewed conditional')
     }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())

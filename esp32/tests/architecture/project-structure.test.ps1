@@ -238,6 +238,8 @@ function Test-WallpaperRuntimeContracts {
         $frames = [Collections.Generic.List[object]]::new()
         $active = $true
         $includes = [Collections.Generic.List[object]]::new()
+        $activeText = [Text.StringBuilder]::new()
+        $invalid = $false
         foreach ($line in @($output.ToString() -split '\r?\n')) {
             if ($line -match
                 '^\s*#\s*if\s+(?<condition>[01])\s*$') {
@@ -304,15 +306,30 @@ function Test-WallpaperRuntimeContracts {
                 $frames.RemoveAt($frames.Count - 1)
                 continue
             }
-            if ($active -and $line -match
-                '^\s*#\s*include\s*(?<open>["<])(?<path>[^">]+)[">]') {
-                $includes.Add([pscustomobject]@{
-                    Path = $Matches['path']
-                    Quoted = $Matches['open'] -ceq '"'
-                })
+            if ($active -and $line -match '^\s*#\s*include\b') {
+                if ($line -match
+                    '^\s*#\s*include\s*(?<open>["<])' +
+                    '(?<path>[^">]+)[">]\s*$') {
+                    $includes.Add([pscustomobject]@{
+                        Path = $Matches['path']
+                        Quoted = $Matches['open'] -ceq '"'
+                    })
+                } else {
+                    $invalid = $true
+                }
+            }
+            if ($active -and $line -notmatch '^\s*#') {
+                [void]$activeText.AppendLine($line)
             }
         }
-        @($includes)
+        if ($frames.Count -ne 0) {
+            $invalid = $true
+        }
+        [pscustomobject]@{
+            Includes = @($includes)
+            ActiveText = $activeText.ToString()
+            Invalid = $invalid
+        }
     }
     function Get-ReachableProjectHeaderText {
         param(
@@ -393,10 +410,12 @@ function Test-WallpaperRuntimeContracts {
                 continue
             }
             $text = Read-RuntimeFile -Path $path
-            $texts.Add($text)
-            foreach ($includeRecord in @(
-                Get-ActiveCIncludes -Text $text
-            )) {
+            $activeSource = Get-ActiveCIncludes -Text $text
+            $texts.Add($activeSource.ActiveText)
+            if ($activeSource.Invalid) {
+                $unresolved.Add("$path -> invalid include")
+            }
+            foreach ($includeRecord in @($activeSource.Includes)) {
                 $include = $includeRecord.Path
                 if (-not $includeRecord.Quoted) {
                     continue
@@ -951,8 +970,9 @@ function Test-WallpaperRuntimeContracts {
         '(?:->|\.)\s*frame\b|' +
         '\b(?:[A-Za-z0-9]+_)*(?:pixel|pixels|rgb565)' +
         '(?:_[A-Za-z0-9]+)*\b'
+    $runtimeActiveSource = Get-ActiveCIncludes -Text $runtime
     $runtimeHasForbiddenInclude = @(
-        Get-ActiveCIncludes -Text $runtime |
+        $runtimeActiveSource.Includes |
             Where-Object { $_.Path -match $runtimeForbiddenIncludePattern }
     ).Count -gt 0
     if ($runtimeHasForbiddenInclude -or
@@ -1015,6 +1035,9 @@ function Test-WallpaperRuntimeContracts {
         'ble_transport|manifest|owner_store)|' +
         'bsp_wallpaper_image)_\w+\s*\(|' +
         '\b(?:nvs|esp_vfs_spiffs|ble|nimble)_\w+\s*\(|' +
+        '\b(?:fopen|fclose|fread|fwrite|fflush|fsync|open|close|' +
+        'read|write|lseek|rename|remove|unlink|stat|mkdir|opendir|' +
+        'readdir|closedir)\s*\(|' +
         '(?:->|\.)\s*frame\b|' +
         '\b(?:[A-Za-z0-9]+_)*(?:pixel|pixels|rgb565)' +
         '(?:_[A-Za-z0-9]+)*\b'
@@ -1048,7 +1071,7 @@ function Test-WallpaperRuntimeContracts {
                 $knownWallpaperIoPaths.Contains($fullPath)
             if (-not $ownsWallpaperIo) {
                 $includePaths = @(
-                    Get-ActiveCIncludes -Text $text |
+                    (Get-ActiveCIncludes -Text $text).Includes |
                         ForEach-Object { $_.Path })
                 $hasWallpaperEvidence =
                     @($wallpaperIoDirectories | Where-Object {
@@ -1428,6 +1451,23 @@ void start_raw_nimble_task(void) {
         raw_nimble_task, "raw_nimble", 1, 0, 1, 0, 0);
 }
 '@
+    foreach ($posixFixture in @(
+        @{ Name = 'raw_fopen_task.c'; Call = 'fopen("wallpaper", "rb");' },
+        @{ Name = 'raw_fwrite_task.c'; Call = 'fwrite(0, 1, 1, stream);' },
+        @{ Name = 'raw_fsync_task.c'; Call = 'fsync(fd);' },
+        @{ Name = 'raw_rename_task.c'; Call = 'rename("old", "new");' },
+        @{ Name = 'raw_remove_task.c'; Call = 'remove("wallpaper");' }
+    )) {
+        Set-Content -LiteralPath (
+            Join-Path $runtimeFixture (
+                'components/app/services/wallpaper/' +
+                $posixFixture.Name)) -Encoding utf8 -Value @"
+void start_posix_task(void) {
+    $($posixFixture.Call)
+    xTaskCreateStatic(posix_task, "posix", 1, 0, 1, 0, 0, 0);
+}
+"@
+    }
     $runtimeFixtureViolations = @(
         Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture)
     $runtimeFixtureCodes = @(
@@ -1457,14 +1497,19 @@ void start_raw_nimble_task(void) {
         $extraTaskViolations |
             ForEach-Object { [IO.Path]::GetFileName($_.Path) } |
             Sort-Object -Unique)
-    if ($extraTaskNames.Count -ne 5 -or
+    if ($extraTaskNames.Count -ne 10 -or
         $extraTaskNames -cnotcontains 'persistence_bridge.c' -or
         $extraTaskNames -cnotcontains 'new_store.c' -or
         $extraTaskNames -cnotcontains 'raw_nvs_task.c' -or
         $extraTaskNames -cnotcontains 'raw_spiffs_task.c' -or
-        $extraTaskNames -cnotcontains 'raw_nimble_task.c') {
+        $extraTaskNames -cnotcontains 'raw_nimble_task.c' -or
+        $extraTaskNames -cnotcontains 'raw_fopen_task.c' -or
+        $extraTaskNames -cnotcontains 'raw_fwrite_task.c' -or
+        $extraTaskNames -cnotcontains 'raw_fsync_task.c' -or
+        $extraTaskNames -cnotcontains 'raw_rename_task.c' -or
+        $extraTaskNames -cnotcontains 'raw_remove_task.c') {
         $runtimeFixtureFailures.Add(
-            'task-scope:expected-storage+nvs+spiffs+nimble')
+            'task-scope:expected-storage+raw-io-families')
     }
 
     Set-Content -LiteralPath (
@@ -1640,6 +1685,34 @@ typedef struct {
 typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
 typedef struct {
     app_ui_included_value_t value;
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Test-IsolatedUiFixture -Name 'inactive-pointer-active-scalar' `
+        -ExpectedCodes @() -Header @'
+#if 0
+typedef uint8_t *app_ui_branch_value_t;
+#elif 1
+typedef uint32_t app_ui_branch_value_t;
+#endif
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_branch_value_t value;
+    app_ui_wallpaper_item_t items[4];
+} app_ui_wallpaper_state_t;
+'@
+    Test-IsolatedUiFixture -Name 'active-pointer-inactive-scalar' `
+        -ExpectedCodes @('WALLPAPER_UI_POINTER') -Header @'
+#if 1
+typedef uint8_t *app_ui_branch_value_t;
+#else
+typedef uint32_t app_ui_branch_value_t;
+#endif
+#define APP_UI_QUEUE_CAPACITY 16U
+typedef struct { uint8_t kind; } app_ui_wallpaper_item_t;
+typedef struct {
+    app_ui_branch_value_t value;
     app_ui_wallpaper_item_t items[4];
 } app_ui_wallpaper_state_t;
 '@
