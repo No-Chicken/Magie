@@ -613,6 +613,9 @@ function Test-WallpaperProductionEdges {
     $callbackExecutableText = Get-EdgeExecutableBodies -Text (
         $callbackActiveSource.ActiveText + "`n" +
         $callbackHeaderClosure.Text)
+    $callbackSanitizedText = Remove-CCommentsAndLiterals -Text (
+        $callbackActiveSource.ActiveText + "`n" +
+        $callbackHeaderClosure.Text)
     $callbackDirectiveText =
         $callbackActiveSource.ActiveDirectives + "`n" +
         $callbackHeaderClosure.Directives
@@ -622,10 +625,15 @@ function Test-WallpaperProductionEdges {
         '\bwallpaper_repository_[A-Za-z0-9_]+\b|' +
         '\bnvs_(?:get|set|erase|commit|open)[A-Za-z0-9_]*\b|' +
         '\besp_vfs_spiffs_[A-Za-z0-9_]+\b'
+    $callbackForbiddenNonCallReferencePattern =
+        '(?:' + $callbackForbiddenIdentifierPattern +
+        ')(?<!_t)(?!\s*\()'
     if ($callbackHeaderClosure.Invalid -or
         $callbackActiveSource.Invalid -or
         $callbackExecutableText -match
             $callbackForbiddenIdentifierPattern -or
+        $callbackSanitizedText -match
+            $callbackForbiddenNonCallReferencePattern -or
         $callbackDirectiveText -match
             $callbackForbiddenIdentifierPattern -or
         $callbackDirectiveText -match '##') {
@@ -1037,12 +1045,20 @@ try {
         'components/eebadge_storage',
         'components/wallpaper_facade',
         'components/board_facade',
+        'components/spiffs',
+        'components/esp_lcd_touch_cst9217',
         'main'
     )
     foreach ($path in $paths) {
         New-Item -ItemType Directory -Path (Join-Path $fixture $path) -Force |
             Out-Null
     }
+    $fixtureTouchCMake = Join-Path $fixture (
+        'components/esp_lcd_touch_cst9217/CMakeLists.txt')
+    $productionTouchCMake = Join-Path $projectRoot (
+        'components/esp_lcd_touch_cst9217/CMakeLists.txt')
+    Copy-Item -LiteralPath $productionTouchCMake `
+        -Destination $fixtureTouchCMake
 
     Set-Content -LiteralPath (Join-Path $fixture 'components/app/CMakeLists.txt') `
         -Encoding utf8 -Value @'
@@ -1219,6 +1235,91 @@ endif()
         'PROJECT_DEPENDENCY_GRAPH_INVALID') {
         $deferredFixtureFailures.Add('missing:FACADE_UNKNOWN_LOCAL_NODE')
     }
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/wallpaper_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "facade.c" REQUIRES eebadge_storage)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/board_facade/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "facade.c" REQUIRES bsp_eebadge)')
+    $reviewedTouchCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($reviewedTouchCodes -ccontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add(
+            'false-positive:REVIEWED_TOUCH_CONDITIONAL')
+    }
+    Add-Content -LiteralPath $fixtureTouchCMake -Encoding utf8 `
+        -Value '# reviewed hash mutation'
+    $mutatedTouchCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($mutatedTouchCodes -cnotcontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add(
+            'missing:MUTATED_TOUCH_CONDITIONAL')
+    }
+    Remove-Item -LiteralPath $fixtureTouchCMake -Force
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/app/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "app.c"
+    REQUIRES app_events eebadge_storage
+    PRIV_REQUIRES esp_timer esp_hw_support bt nvs_flash spiffs)
+'@
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "ui.c" REQUIRES lvgl bsp_eebadge app_events)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/eebadge_storage/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+if(CONFIG_EEBADGE_STORAGE)
+    idf_component_register(SRCS "generic.c" REQUIRES spiffs nvs_flash)
+endif()
+'@
+    $invalidStorageCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($invalidStorageCodes -cnotcontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add(
+            'missing:ALLOWED_LOCAL_STORAGE_INVALID')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/eebadge_storage/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "generic.c" REQUIRES spiffs nvs_flash)')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/spiffs/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+if(CONFIG_LOCAL_SPIFFS_SHADOW)
+    idf_component_register(SRCS "shadow.c")
+endif()
+'@
+    $invalidShadowCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($invalidShadowCodes -cnotcontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add(
+            'missing:ALLOWED_LOCAL_EXTERNAL_SHADOW_INVALID')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/spiffs/CMakeLists.txt') `
+        -Encoding utf8 -Value (
+            'idf_component_register(SRCS "shadow.c" REQUIRES eebadge_storage)')
+    $allowedCycleCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($allowedCycleCodes -cnotcontains
+        'PROJECT_DEPENDENCY_GRAPH_INVALID') {
+        $deferredFixtureFailures.Add(
+            'missing:ALLOWED_LOCAL_EXTERNAL_SHADOW_CYCLE')
+    }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
     $fixtureFull = [IO.Path]::GetFullPath($fixture)
@@ -1371,6 +1472,30 @@ static inline void callback_header_escape(void) {
         'CALLBACK_FLASH_REACHABLE') {
         $edgeFixtureFailures.Add('missing:CALLBACK_HEADER_API_POINTER')
     }
+    $callbackTopLevelCalls = @'
+    safe_write();
+    safe_lv();
+    return xQueueSend(queue, &event, 0);
+'@
+    $callbackTopLevelTransport = $callbackTransport.Replace(
+        '    return xQueueSend(queue, &event, 0);',
+        $callbackTopLevelCalls.TrimEnd())
+    Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
+        -Value $callbackTopLevelTransport
+    Set-Content -LiteralPath $callbackHeaderPath -Encoding utf8 -Value @'
+static void (*const safe_write)(void) = eebadge_blob_write;
+static void (*const safe_lv)(void) = lv_obj_add_flag;
+'@
+    $callbackTopLevelPointerCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($callbackTopLevelPointerCodes -cnotcontains
+        'CALLBACK_FLASH_REACHABLE') {
+        $edgeFixtureFailures.Add(
+            'missing:CALLBACK_HEADER_TOP_LEVEL_API_POINTER')
+    }
+    Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
+        -Value $callbackTransport
     Set-Content -LiteralPath $callbackHeaderPath -Encoding utf8 -Value @'
 #define CALLBACK_WRITE eebadge_blob_write
 static inline void callback_header_alias(void) {
@@ -1479,7 +1604,7 @@ void init(void) {
         }
     }
     Set-Content -LiteralPath $callbackTransportPath -Encoding utf8 `
-        -Value $callbackTransport
+        -Value $callbackTopLevelTransport
     Set-Content -LiteralPath $callbackHeaderPath -Encoding utf8 -Value @'
 #if 0
 #define INACTIVE_JOIN(left, right) left ## right
@@ -1491,6 +1616,8 @@ static inline void inactive_callback_escape(void) {
 /* eebadge_blob_write and lv_obj_del are comments. */
 static const char *callback_words =
     "eebadge_blob_read lv_obj_add_flag left ## right";
+static void (*const safe_write)(void) = safe_callback_write;
+static void (*const safe_lv)(void) = safe_callback_lv;
 static inline void safe_callback_header(void) {
     void *reader = safe_callback_read;
     ((void (*)(void))reader)();

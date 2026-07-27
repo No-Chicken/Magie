@@ -728,6 +728,63 @@ function Test-EEBadgeComponentCMake {
     }
 }
 
+function Test-EEBadgeReviewedConditionalRegistration {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$CMakePath
+    )
+
+    try {
+        $root = [IO.Path]::GetFullPath(
+            (Resolve-Path -LiteralPath $ProjectRoot).Path).TrimEnd('\')
+        $fullPath = [IO.Path]::GetFullPath($CMakePath)
+        $expectedPath = [IO.Path]::GetFullPath(
+            (Join-Path $root (
+                'components/esp_lcd_touch_cst9217/CMakeLists.txt')))
+        if ($fullPath -cne $expectedPath -or
+            -not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+            return $false
+        }
+        $current = $root
+        foreach ($segment in @(
+                $fullPath.Substring($root.Length).TrimStart('\') -split
+                    '\\')) {
+            if ($segment.Length -eq 0) { continue }
+            $current = Join-Path $current $segment
+            if (-not (Test-Path -LiteralPath $current)) {
+                return $false
+            }
+            if (((Get-Item -LiteralPath $current -Force).Attributes -band
+                    [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                return $false
+            }
+        }
+        $reviewedSha256 =
+            '7e1bd7175448d939255c33216d2ab4c92bf4cea7dde3e1739667329a0d9dd2d9'
+        $actualSha256 = (Get-FileHash -LiteralPath $fullPath `
+            -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualSha256 -cne $reviewedSha256) {
+            return $false
+        }
+        $forbiddenRadioToken =
+            '(?i)(?:^|;)bt(?:;|$)|(?:^|;)nimble(?:;|$)|' +
+            '(?:^|[/\\])(?:host/ble_|nimble/)|' +
+            '\besp_nimble_|\bnimble_|' +
+            '\bble_(?:gap|gatt|hs|att|sm|svc)_'
+        $tokenValues = Get-EEBadgeCMakeTokenValues -CMakePath $fullPath
+        if ($tokenValues.Invalid -or
+            @($tokenValues.Values | Where-Object {
+                $_ -match $forbiddenRadioToken
+            }).Count -gt 0) {
+            return $false
+        }
+        $true
+    } catch {
+        $false
+    }
+}
+
 function Test-EEBadgeDependencyPolicy {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$ProjectRoot)
@@ -827,11 +884,16 @@ function Test-EEBadgeDependencyPolicy {
         $States[$Component] = 1
         $registration = Get-PolicyRegistration -Component $Component
         if ($null -eq $registration -or $registration.Invalid) {
-            New-EEBadgeViolation -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
-                -Path $localNodes[$Component] `
-                -Message (
-                    "Project-local dependency node is not declarative: " +
-                    $Component)
+            if (-not (Test-EEBadgeReviewedConditionalRegistration `
+                    -ProjectRoot $root `
+                    -CMakePath $localNodes[$Component])) {
+                New-EEBadgeViolation `
+                    -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
+                    -Path $localNodes[$Component] `
+                    -Message (
+                        "Project-local dependency node is not declarative: " +
+                        $Component)
+            }
             $States[$Component] = 2
             return
         }
@@ -860,10 +922,20 @@ function Test-EEBadgeDependencyPolicy {
         $cmakePath = Join-Path $componentRoot 'CMakeLists.txt'
         $registration = Get-PolicyRegistration -Component $component
         if ($null -eq $registration -or $registration.Invalid) {
+            New-EEBadgeViolation -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
+                -Path $cmakePath `
+                -Message (
+                    "Policy core registration is not declarative: " +
+                    $component)
             continue
         }
         $policy = $policies[$component]
         foreach ($dependency in @($registration.Requires)) {
+            if ($localNodes.ContainsKey($dependency)) {
+                $states = @{}
+                Test-ReachableLocalPolicyNode -Component $dependency `
+                    -States $states -Origin $cmakePath
+            }
             if (@($policy.Allowed) -ccontains $dependency) {
                 continue
             }
@@ -871,11 +943,6 @@ function Test-EEBadgeDependencyPolicy {
                 -Message (
                     "$component has a dependency outside its exact " +
                     "allowlist: $dependency")
-            if ($localNodes.ContainsKey($dependency)) {
-                $states = @{}
-                Test-ReachableLocalPolicyNode -Component $dependency `
-                    -States $states -Origin $cmakePath
-            }
         }
     }
 }
@@ -1025,6 +1092,7 @@ Export-ModuleMember -Function @(
     'Test-EEBadgeArchitecture',
     'Test-EEBadgeBranchName',
     'Test-EEBadgeDependencyPolicy',
+    'Test-EEBadgeReviewedConditionalRegistration',
     'Test-EEBadgeLvglOwnership',
     'Test-EEBadgeProjectStructure'
 )

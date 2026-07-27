@@ -1016,6 +1016,7 @@ function Test-WallpaperRuntimeContracts {
     $runtimeCode = Get-CRuntimeCode -Text $runtimeActiveSource.ActiveText
     $runtimeClosureBodyCode =
         Get-CExecutableBodyCode -Text $runtimeClosure.Text
+    $runtimeClosureCode = Get-CRuntimeCode -Text $runtimeClosure.Text
     $runtimeAliasText = @(
         [regex]::Matches(
             $runtimeClosure.Directives,
@@ -1027,6 +1028,8 @@ function Test-WallpaperRuntimeContracts {
         'wallpaper_(?:transfer_service|manifest|owner_store|protocol|' +
         'ble(?:_[A-Za-z0-9_]+)?|repository)|bsp_wallpaper_image|' +
         'nvs|esp_vfs_spiffs)_\w+\b'
+    $runtimeForbiddenNonCallReferencePattern =
+        $runtimeForbiddenAliasPattern + '(?!\s*\()'
     $runtimeForbiddenIncludePattern =
         '(?i)^(?:' +
         'eebadge/storage\.h|' +
@@ -1052,6 +1055,8 @@ function Test-WallpaperRuntimeContracts {
         $runtimeCode -match $runtimeForbiddenAliasPattern -or
         $runtimeClosureBodyCode -match $runtimeForbiddenCodePattern -or
         $runtimeClosureBodyCode -match $runtimeForbiddenAliasPattern -or
+        $runtimeClosureCode -match
+            $runtimeForbiddenNonCallReferencePattern -or
         $runtimeAliasText -match $runtimeForbiddenAliasPattern -or
         $runtimeClosure.Directives -match '##') {
         Add-RuntimeViolation -Code 'RUNTIME_WALLPAPER_IO' `
@@ -1752,6 +1757,30 @@ static inline void runtime_indirect_storage(void) {
     if ($headerPointerCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
         $runtimeFixtureFailures.Add('missing:RUNTIME_HEADER_API_POINTER')
     }
+    Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value @'
+static void (*const safe_read)(void) = eebadge_blob_read;
+#define RUNTIME_STORAGE_READ safe_runtime_read
+'@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture 'components/app/tasks/task_runtime.c') `
+        -Encoding utf8 -Value @'
+#include "runtime_storage_alias.h"
+#define TASK_RUNTIME_PERIOD_MS 21U
+#define TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK 3U
+void start(void) {
+    task_wallpaper_configure_result_drain_limit(
+        task, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
+    safe_read();
+    xTaskCreate(runtime, "business_runtime", 1, 0, 1, 0);
+}
+'@
+    $headerTopLevelPointerCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($headerTopLevelPointerCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add(
+            'missing:RUNTIME_HEADER_TOP_LEVEL_API_POINTER')
+    }
     Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value (
         '#define RUNTIME_STORAGE_READ safe_runtime_read')
     Set-Content -LiteralPath (
@@ -1822,6 +1851,7 @@ void start(void) {
         $runtimeFixtureFailures.Add('missing:RUNTIME_ENTRY_TOKEN_PASTE')
     }
     Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value @'
+static void (*const safe_read)(void) = safe_runtime_read;
 #define RUNTIME_STORAGE_READ safe_runtime_read
 static inline void runtime_safe_pointer(void) {
     void *reader = safe_runtime_read;
@@ -1841,6 +1871,7 @@ void *inactive_reader = eebadge_blob_read;
 void start(void) {
     task_wallpaper_configure_result_drain_limit(
         task, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
+    safe_read();
     void *reader = safe_runtime_read;
     ((void (*)(void))reader)();
     /* eebadge_blob_read; RUNTIME_JOIN(eebadge_blob_, read); */

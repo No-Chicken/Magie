@@ -351,36 +351,15 @@ function Test-WallpaperNimbleBoundary {
     }
     $appCMakePath = [IO.Path]::GetFullPath(
         (Join-Path $ProjectRoot 'components/app/CMakeLists.txt'))
-    $touchCMakePath = [IO.Path]::GetFullPath(
-        (Join-Path $ProjectRoot (
-            'components/esp_lcd_touch_cst9217/CMakeLists.txt')))
-    $reviewedTouchCMakeSha256 =
-        '7e1bd7175448d939255c33216d2ab4c92bf4cea7dde3e1739667329a0d9dd2d9'
-    $forbiddenCMakeRadioToken =
-        '(?i)(?:^|;)bt(?:;|$)|(?:^|;)nimble(?:;|$)|' +
-        '(?:^|[/\\])(?:host/ble_|nimble/)|' +
-        '\besp_nimble_|\bnimble_|' +
-        '\bble_(?:gap|gatt|hs|att|sm|svc)_'
     foreach ($cmakePath in $componentCMakePaths) {
         $fullPath = [IO.Path]::GetFullPath($cmakePath)
         $registration =
             Get-EEBadgeComponentRegistration -CMakePath $cmakePath `
                 -ProjectRoot $ProjectRoot
         if ($registration.Invalid) {
-            $reviewedTouchConditional = $false
-            if ($fullPath -ceq $touchCMakePath) {
-                $actualHash = (Get-FileHash -LiteralPath $cmakePath `
-                    -Algorithm SHA256).Hash.ToLowerInvariant()
-                $tokenValues =
-                    Get-EEBadgeCMakeTokenValues -CMakePath $cmakePath
-                $hasForbiddenToken = $tokenValues.Invalid -or
-                    @($tokenValues.Values | Where-Object {
-                        $_ -match $forbiddenCMakeRadioToken
-                    }).Count -gt 0
-                $reviewedTouchConditional =
-                    $actualHash -ceq $reviewedTouchCMakeSha256 -and
-                    -not $hasForbiddenToken
-            }
+            $reviewedTouchConditional =
+                Test-EEBadgeReviewedConditionalRegistration `
+                    -ProjectRoot $ProjectRoot -CMakePath $cmakePath
             if (-not $reviewedTouchConditional) {
                 $violations.Add([pscustomobject]@{
                     Code = if ($fullPath -ceq $appCMakePath) {
