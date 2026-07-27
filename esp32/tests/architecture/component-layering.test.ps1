@@ -443,7 +443,7 @@ function Test-WallpaperProductionEdges {
     $bspPath = Join-Path $ProjectRoot (
         'components/bsp_eebadge/bsp_wallpaper_image.c')
     $appRegistration = Get-EEBadgeComponentRegistration -CMakePath (
-        Join-Path $appRoot 'CMakeLists.txt')
+        Join-Path $appRoot 'CMakeLists.txt') -ProjectRoot $ProjectRoot
     $appIncludeRoots = [Collections.Generic.List[string]]::new()
     $appRegistrationInvalid = $appRegistration.Invalid
     $projectFull = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\')
@@ -467,7 +467,8 @@ function Test-WallpaperProductionEdges {
 
     $uiCMakePath = Join-Path $uiRoot 'CMakeLists.txt'
     $uiCMakeDependencies =
-        Get-EEBadgeComponentRegistration -CMakePath $uiCMakePath
+        Get-EEBadgeComponentRegistration -CMakePath $uiCMakePath `
+            -ProjectRoot $ProjectRoot
     if ($uiCMakeDependencies.Invalid) {
         Add-EdgeViolation -Code 'UI_CMAKE_STORAGE' -Path $uiCMakePath
     }
@@ -628,15 +629,23 @@ try {
             [string[]]$Sources = @(),
             [string[]]$Requires = @(),
             [string[]]$IncludeDirs = @(),
-            [string[]]$PrivIncludeDirs = @()
+            [string[]]$PrivIncludeDirs = @(),
+            [string]$RelativePath = ''
         )
-        $path = Join-Path $registrationFixture "$Name.cmake"
+        $path = if ($RelativePath.Length -gt 0) {
+            Join-Path $registrationFixture $RelativePath
+        } else {
+            Join-Path $registrationFixture "$Name.cmake"
+        }
+        [void](New-Item -ItemType Directory -Path (
+            Split-Path -Parent $path) -Force)
         Set-Content -LiteralPath $path -Encoding utf8 -Value $CMake
         try {
             $registration = & (Get-Module architecture-gate) {
-                param($fixturePath)
-                Get-EEBadgeComponentRegistration -CMakePath $fixturePath
-            } $path
+                param($fixturePath, $fixtureRoot)
+                Get-EEBadgeComponentRegistration -CMakePath $fixturePath `
+                    -ProjectRoot $fixtureRoot
+            } $path $registrationFixture
             if ($null -eq $registration -or
                 [bool]$registration.Invalid -ne $Invalid) {
                 $registrationFailures.Add(
@@ -687,7 +696,8 @@ idf_component_register(SRCS one.c REQUIRES lvgl)
 IDF_COMPONENT_REGISTER(SRCS two.c PRIV_REQUIRES app_events)
 '@
     Test-RegistrationFixture -Name 'validated-app-post-commands' `
-        -Invalid $false -Sources @('app.c') -Requires @('bt') -CMake @'
+        -Invalid $false -Sources @('app.c') -Requires @('bt') `
+        -RelativePath 'components/app/CMakeLists.txt' -CMake @'
 idf_component_register(SRCS app.c PRIV_REQUIRES bt)
 idf_component_get_property(wallpaper_bt_component bt COMPONENT_LIB)
 set_source_files_properties(
@@ -712,6 +722,12 @@ idf_component_register(SRCS view.c REQUIRES ${DEPS})
 set(DEPS eebadge_storage)
 idf_component_register(SRCS view.c REQUIRES [=[${DEPS}]=])
 '@
+    Test-RegistrationFixture -Name 'bracket-list' `
+        -Invalid $false -Sources @('view.c') `
+        -Requires @('lvgl', 'eebadge_storage') -CMake @'
+idf_component_register(
+    SRCS view.c REQUIRES [=[lvgl;eebadge_storage]=])
+'@
     Test-RegistrationFixture -Name 'quoted-bare-variables' `
         -Invalid $false -Sources @('one.c', 'two.c') `
         -Requires @('lvgl', 'app_events') -CMake @'
@@ -725,6 +741,33 @@ idf_component_register(SRCS "${SOURCES}" REQUIRES ${DEPS})
 idf_component_register(
     SRCS view.c REQUIRES "lvgl\;app_events")
 '@
+    Test-RegistrationFixture -Name 'bracket-escaped-semicolon' `
+        -Invalid $false -Sources @('view.c') `
+        -Requires @('lvgl;app_events') -CMake @'
+idf_component_register(
+    SRCS view.c REQUIRES [=[lvgl\;app_events]=])
+'@
+    $postCommandFixture = @'
+idf_component_register(SRCS app.c PRIV_REQUIRES bt)
+idf_component_get_property(wallpaper_bt_component bt COMPONENT_LIB)
+set_source_files_properties(
+    "$ENV{IDF_PATH}/components/bt/host/nimble/nimble/nimble/host/store/config/src/ble_store_nvs.c"
+    TARGET_DIRECTORY ${wallpaper_bt_component}
+    PROPERTIES COMPILE_OPTIONS "-Wno-error=array-bounds")
+'@
+    Test-RegistrationFixture -Name 'ui-post-commands' -Invalid $true `
+        -RelativePath 'components/ui/CMakeLists.txt' `
+        -CMake $postCommandFixture
+    Test-RegistrationFixture -Name 'bsp-post-commands' -Invalid $true `
+        -RelativePath 'components/bsp_eebadge/CMakeLists.txt' `
+        -CMake $postCommandFixture
+    Test-RegistrationFixture -Name 'other-post-commands' -Invalid $true `
+        -RelativePath 'components/other/CMakeLists.txt' `
+        -CMake $postCommandFixture
+    Test-RegistrationFixture -Name 'suffix-disguise-post-commands' `
+        -Invalid $true `
+        -RelativePath 'components/other/components/app/CMakeLists.txt' `
+        -CMake $postCommandFixture
     foreach ($invalidFixture in @(
         @{ Name = 'conditional'; Text = @'
 if(CONFIG_WALLPAPER)
@@ -1183,6 +1226,18 @@ idf_component_register(SRCS "view.c" REQUIRES "lvgl;eebadge_storage")
             ForEach-Object { $_.Code } | Sort-Object -Unique)
     if ($semicolonDependencyCodes -cnotcontains 'UI_CMAKE_STORAGE') {
         $edgeFixtureFailures.Add('missing:CMAKE_SEMICOLON_DEPENDENCY')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "view.c" REQUIRES [=[lvgl;eebadge_storage]=])
+'@
+    $bracketListDependencyCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($bracketListDependencyCodes -cnotcontains 'UI_CMAKE_STORAGE') {
+        $edgeFixtureFailures.Add('missing:CMAKE_BRACKET_LIST_DEPENDENCY')
     }
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `

@@ -105,6 +105,35 @@ function Test-WallpaperRuntimeContracts {
         }
         $output.ToString()
     }
+    function Get-CExecutableBodyCode {
+        param(
+            [Parameter(Mandatory = $true)]
+            [AllowEmptyString()][string]$Text
+        )
+        $code = Get-CRuntimeCode -Text $Text
+        $output = [Text.StringBuilder]::new()
+        $braceDepth = 0
+        foreach ($character in $code.ToCharArray()) {
+            if ($character -ceq '{') {
+                $braceDepth++
+                [void]$output.Append(' ')
+                continue
+            }
+            if ($character -ceq '}') {
+                if ($braceDepth -gt 0) { $braceDepth-- }
+                [void]$output.Append(' ')
+                continue
+            }
+            if ($braceDepth -gt 0) {
+                [void]$output.Append($character)
+            } elseif ($character -ceq "`r" -or $character -ceq "`n") {
+                [void]$output.Append($character)
+            } else {
+                [void]$output.Append(' ')
+            }
+        }
+        $output.ToString()
+    }
     function Test-CIdentifier {
         param([Parameter(Mandatory = $true)][string]$Token)
         $Token -match '^[A-Za-z_][A-Za-z0-9_]*$'
@@ -183,12 +212,13 @@ function Test-WallpaperRuntimeContracts {
     }
     function Get-ActiveCIncludes {
         param([Parameter(Mandatory = $true)][string]$Text)
+        $logicalText = [regex]::Replace($Text, '\\\r?\n', ' ')
         $output = [Text.StringBuilder]::new()
         $state = 'code'
-        for ($index = 0; $index -lt $Text.Length; $index++) {
-            $character = $Text[$index]
-            $next = if ($index + 1 -lt $Text.Length) {
-                $Text[$index + 1]
+        for ($index = 0; $index -lt $logicalText.Length; $index++) {
+            $character = $logicalText[$index]
+            $next = if ($index + 1 -lt $logicalText.Length) {
+                $logicalText[$index + 1]
             } else { [char]0 }
             if ($state -ceq 'code') {
                 if ($character -ceq '/' -and $next -ceq '/') {
@@ -222,9 +252,10 @@ function Test-WallpaperRuntimeContracts {
             }
             if ($state -cin @('string', 'char')) {
                 [void]$output.Append($character)
-                if ($character -ceq '\' -and $index + 1 -lt $Text.Length) {
+                if ($character -ceq '\' -and
+                    $index + 1 -lt $logicalText.Length) {
                     $index++
-                    [void]$output.Append($Text[$index])
+                    [void]$output.Append($logicalText[$index])
                 } elseif (($state -ceq 'string' -and
                             $character -ceq '"') -or
                           ($state -ceq 'char' -and
@@ -983,6 +1014,8 @@ function Test-WallpaperRuntimeContracts {
         $runtimeClosure.BoundaryViolations.Count -gt 0
     $runtimeActiveSource = Get-ActiveCIncludes -Text $runtime
     $runtimeCode = Get-CRuntimeCode -Text $runtimeActiveSource.ActiveText
+    $runtimeClosureBodyCode =
+        Get-CExecutableBodyCode -Text $runtimeClosure.Text
     $runtimeAliasText = @(
         [regex]::Matches(
             $runtimeClosure.Directives,
@@ -1016,6 +1049,7 @@ function Test-WallpaperRuntimeContracts {
     if ($runtimeActiveSource.Invalid -or $runtimeClosureInvalid -or
         $runtimeHasForbiddenInclude -or
         $runtimeCode -match $runtimeForbiddenCodePattern -or
+        $runtimeClosureBodyCode -match $runtimeForbiddenCodePattern -or
         $runtimeAliasText -match $runtimeForbiddenAliasPattern) {
         Add-RuntimeViolation -Code 'RUNTIME_WALLPAPER_IO' `
             -Path $runtimePath
@@ -1648,6 +1682,59 @@ void start(void) {
             ForEach-Object { $_.Code } | Sort-Object -Unique)
     if ($cleanClosureCodes -ccontains 'RUNTIME_WALLPAPER_IO') {
         $runtimeFixtureFailures.Add('false-positive:RUNTIME_CLEAN_CLOSURE')
+    }
+    Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value @'
+static inline void runtime_storage_wrapper(void) {
+    eebadge_blob_read("wallpaper", 0, 0, 0, 0, 0);
+}
+#define RUNTIME_STORAGE_READ safe_runtime_read
+'@
+    $inlineWrapperCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($inlineWrapperCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add('missing:RUNTIME_HEADER_INLINE_WRAPPER')
+    }
+    Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value @'
+#define RUNTIME_STORAGE_READ(...) eebadge_blob_read(__VA_ARGS__)
+'@
+    $functionAliasCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($functionAliasCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add('missing:RUNTIME_HEADER_FUNCTION_ALIAS')
+    }
+    Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value @'
+#define RUNTIME_STORAGE_READ \
+    eebadge_blob_read
+'@
+    $continuedAliasCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($continuedAliasCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add('missing:RUNTIME_HEADER_CONTINUED_ALIAS')
+    }
+    Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value @'
+#if 0
+static inline void inactive_runtime_storage_wrapper(void) {
+    eebadge_blob_read("wallpaper", 0, 0, 0, 0, 0);
+}
+#define RUNTIME_STORAGE_READ \
+    eebadge_blob_read
+#endif
+#define RUNTIME_STORAGE_READ safe_runtime_read
+/* eebadge_blob_read("wallpaper", 0, 0, 0, 0, 0); */
+// continued comment \
+eebadge_blob_read("wallpaper", 0, 0, 0, 0, 0);
+static const char *runtime_example =
+    "eebadge_blob_read(\"wallpaper\", 0, 0, 0, 0, 0)";
+'@
+    $inactiveClosureCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($inactiveClosureCodes -ccontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add(
+            'false-positive:RUNTIME_HEADER_INACTIVE_OR_LITERAL')
     }
 
     $uiStateFixturePath = Join-Path $runtimeFixture (

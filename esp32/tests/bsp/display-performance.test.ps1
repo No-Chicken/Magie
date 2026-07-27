@@ -364,7 +364,8 @@ function Test-WallpaperNimbleBoundary {
     foreach ($cmakePath in $componentCMakePaths) {
         $fullPath = [IO.Path]::GetFullPath($cmakePath)
         $registration =
-            Get-EEBadgeComponentRegistration -CMakePath $cmakePath
+            Get-EEBadgeComponentRegistration -CMakePath $cmakePath `
+                -ProjectRoot $ProjectRoot
         if ($registration.Invalid) {
             $reviewedTouchConditional = $false
             if ($fullPath -ceq $touchCMakePath) {

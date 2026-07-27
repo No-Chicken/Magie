@@ -278,7 +278,27 @@ function Expand-EEBadgeCMakeValues {
         $value = [string]$token.Value
         $kind = [string]$token.Kind
         if ($kind -ceq 'Bracket') {
-            $expanded.Add($value)
+            $item = [Text.StringBuilder]::new()
+            for ($position = 0; $position -lt $value.Length; $position++) {
+                if ($value[$position] -ceq '\' -and
+                    $position + 1 -lt $value.Length -and
+                    $value[$position + 1] -ceq ';') {
+                    [void]$item.Append(';')
+                    $position++
+                    continue
+                }
+                if ($value[$position] -ceq ';') {
+                    if ($item.Length -gt 0) {
+                        $expanded.Add($item.ToString())
+                        [void]$item.Clear()
+                    }
+                    continue
+                }
+                [void]$item.Append($value[$position])
+            }
+            if ($item.Length -gt 0) {
+                $expanded.Add($item.ToString())
+            }
             continue
         }
         if ($value -match '\$ENV\{|\$CACHE\{|\$<') {
@@ -350,7 +370,10 @@ function Expand-EEBadgeCMakeValues {
 
 function Get-EEBadgeComponentRegistration {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][string]$CMakePath)
+    param(
+        [Parameter(Mandatory = $true)][string]$CMakePath,
+        [string]$ProjectRoot = ''
+    )
 
     if (-not (Test-Path -LiteralPath $CMakePath -PathType Leaf)) {
         return New-EEBadgeInvalidRegistration -Reason 'missing'
@@ -374,6 +397,39 @@ function Get-EEBadgeComponentRegistration {
             return New-EEBadgeInvalidRegistration -Reason 'registration'
         }
         $postCommandCount = $commands.Count - $lastRegistration - 1
+        if ($postCommandCount -gt 0) {
+            if ($ProjectRoot.Length -eq 0 -or
+                -not (Test-Path -LiteralPath $ProjectRoot `
+                    -PathType Container)) {
+                return New-EEBadgeInvalidRegistration `
+                    -Reason 'post-path-context'
+            }
+            $canonicalRoot = [IO.Path]::GetFullPath(
+                (Resolve-Path -LiteralPath $ProjectRoot).Path).TrimEnd('\')
+            $canonicalCMake = [IO.Path]::GetFullPath(
+                (Resolve-Path -LiteralPath $CMakePath).Path)
+            $expectedAppCMake = [IO.Path]::GetFullPath(
+                (Join-Path $canonicalRoot (
+                    'components/app/CMakeLists.txt')))
+            if (-not $canonicalCMake.Equals(
+                    $expectedAppCMake,
+                    [StringComparison]::OrdinalIgnoreCase)) {
+                return New-EEBadgeInvalidRegistration `
+                    -Reason 'post-path'
+            }
+            $current = $canonicalRoot
+            $relativeCMake = $canonicalCMake.Substring(
+                $canonicalRoot.Length).TrimStart('\')
+            foreach ($segment in @($relativeCMake -split '\\')) {
+                if ($segment.Length -eq 0) { continue }
+                $current = Join-Path $current $segment
+                if (((Get-Item -LiteralPath $current -Force).Attributes -band
+                        [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    return New-EEBadgeInvalidRegistration `
+                        -Reason 'post-reparse'
+                }
+            }
+        }
         if ($postCommandCount -gt 0 -and
             ($postCommandCount -ne 2 -or
              $commands[$lastRegistration + 1].Name -cne
@@ -641,7 +697,7 @@ function Test-EEBadgeComponentCMake {
         Join-Path $ProjectRoot "components/$Component"
     }
     $registration = Get-EEBadgeComponentRegistration -CMakePath (
-        Join-Path $componentRoot 'CMakeLists.txt')
+        Join-Path $componentRoot 'CMakeLists.txt') -ProjectRoot $ProjectRoot
     if ($null -eq $registration -or $registration.Invalid) {
         New-EEBadgeViolation -Code 'COMPONENT_CMAKE_DECLARATIVE' `
             -Path (Join-Path $componentRoot 'CMakeLists.txt') `
