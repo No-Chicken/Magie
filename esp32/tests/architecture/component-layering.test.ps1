@@ -347,10 +347,14 @@ function Test-WallpaperProductionEdges {
                     )) {
                         $invalid = $true
                     } else {
-                        foreach ($includeRoot in $IncludeRoots) {
-                            if (Test-Path -LiteralPath (
-                                    Join-Path $includeRoot $include) `
-                                    -PathType Leaf) {
+                        $standardSuffix =
+                            '\' + $include.Replace('/', '\').TrimStart('\')
+                        foreach ($header in $headers) {
+                            $headerPath =
+                                [IO.Path]::GetFullPath($header.FullName)
+                            if ($headerPath.EndsWith(
+                                    $standardSuffix,
+                                    [StringComparison]::OrdinalIgnoreCase)) {
                                 $invalid = $true
                                 break
                             }
@@ -681,7 +685,45 @@ IDF_COMPONENT_REGISTER(
         -CMake @'
 idf_component_register(SRCS one.c REQUIRES lvgl)
 IDF_COMPONENT_REGISTER(SRCS two.c PRIV_REQUIRES app_events)
-file(WRITE ignored_after_last_registration "not executed")
+'@
+    Test-RegistrationFixture -Name 'validated-app-post-commands' `
+        -Invalid $false -Sources @('app.c') -Requires @('bt') -CMake @'
+idf_component_register(SRCS app.c PRIV_REQUIRES bt)
+idf_component_get_property(wallpaper_bt_component bt COMPONENT_LIB)
+set_source_files_properties(
+    "$ENV{IDF_PATH}/components/bt/host/nimble/nimble/nimble/host/store/config/src/ble_store_nvs.c"
+    TARGET_DIRECTORY ${wallpaper_bt_component}
+    PROPERTIES COMPILE_OPTIONS "-Wno-error=array-bounds")
+'@
+    Test-RegistrationFixture -Name 'case-sensitive-lower' -Invalid $false `
+        -Sources @('view.c') -Requires @('eebadge_storage') -CMake @'
+set(deps eebadge_storage)
+set(DEPS lvgl)
+idf_component_register(SRCS view.c REQUIRES ${deps})
+'@
+    Test-RegistrationFixture -Name 'case-sensitive-upper' -Invalid $false `
+        -Sources @('view.c') -Requires @('eebadge_storage') -CMake @'
+set(deps lvgl)
+set(DEPS eebadge_storage)
+idf_component_register(SRCS view.c REQUIRES ${DEPS})
+'@
+    Test-RegistrationFixture -Name 'bracket-variable-literal' `
+        -Invalid $false -Sources @('view.c') -Requires @('${DEPS}') -CMake @'
+set(DEPS eebadge_storage)
+idf_component_register(SRCS view.c REQUIRES [=[${DEPS}]=])
+'@
+    Test-RegistrationFixture -Name 'quoted-bare-variables' `
+        -Invalid $false -Sources @('one.c', 'two.c') `
+        -Requires @('lvgl', 'app_events') -CMake @'
+set(SOURCES "one.c;two.c")
+set(DEPS "lvgl;app_events")
+idf_component_register(SRCS "${SOURCES}" REQUIRES ${DEPS})
+'@
+    Test-RegistrationFixture -Name 'escaped-semicolon' `
+        -Invalid $false -Sources @('view.c') `
+        -Requires @('lvgl;app_events') -CMake @'
+idf_component_register(
+    SRCS view.c REQUIRES "lvgl\;app_events")
 '@
     foreach ($invalidFixture in @(
         @{ Name = 'conditional'; Text = @'
@@ -723,6 +765,27 @@ idf_component_register(SRCS view.c REQUIRES $CACHE{RADIO_DEP})
 '@ },
         @{ Name = 'generator-expression'; Text = @'
 idf_component_register(SRCS view.c REQUIRES "$<IF:1,lvgl,bt>")
+'@ },
+        @{ Name = 'trailing-link'; Text = @'
+idf_component_register(SRCS view.c PRIV_REQUIRES bt)
+idf_component_get_property(wallpaper_bt_component bt COMPONENT_LIB)
+set_source_files_properties(
+    "$ENV{IDF_PATH}/components/bt/host/nimble/nimble/nimble/host/store/config/src/ble_store_nvs.c"
+    TARGET_DIRECTORY ${wallpaper_bt_component}
+    PROPERTIES COMPILE_OPTIONS "-Wno-error=array-bounds")
+target_link_libraries(${wallpaper_bt_component} PRIVATE eebadge_storage)
+'@ },
+        @{ Name = 'trailing-file'; Text = @'
+idf_component_register(SRCS view.c REQUIRES lvgl)
+file(WRITE escaped.txt "side effect")
+'@ },
+        @{ Name = 'trailing-execute'; Text = @'
+idf_component_register(SRCS view.c REQUIRES lvgl)
+execute_process(COMMAND escaped)
+'@ },
+        @{ Name = 'trailing-custom'; Text = @'
+idf_component_register(SRCS view.c REQUIRES lvgl)
+add_custom_command(OUTPUT escaped COMMAND escaped)
 '@ }
     )) {
         Test-RegistrationFixture -Name $invalidFixture.Name `
@@ -1350,6 +1413,12 @@ void worker(const event_t *event) {
     if ($shadowedStandardCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
         $edgeFixtureFailures.Add('missing:WORKER_STANDARD_HEADER_SHADOW')
     }
+    $globalShadowRoot = Join-Path $wallpaperFixture (
+        'components/app_events/include')
+    [void](New-Item -ItemType Directory -Path $globalShadowRoot -Force)
+    $globalShadowPath = Join-Path $globalShadowRoot 'stdint.h'
+    Set-Content -LiteralPath $globalShadowPath `
+        -Encoding utf8 -Value '#define GLOBAL_PROJECT_STDINT_SHADOW 1'
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture 'components/app/CMakeLists.txt') `
         -Encoding utf8 -Value @'
@@ -1357,6 +1426,15 @@ idf_component_register(
     SRCS "services/wallpaper/wallpaper_io_worker.c"
     INCLUDE_DIRS ".")
 '@
+    $globalShadowCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($globalShadowCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_GLOBAL_HEADER_SHADOW')
+    }
+    Remove-Item -LiteralPath $globalShadowPath -Force
+    Remove-Item -LiteralPath (
+        Join-Path $shadowIncludeRoot 'stdint.h') -Force
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture (
             'components/app/services/wallpaper/wallpaper_io_worker.c')) `

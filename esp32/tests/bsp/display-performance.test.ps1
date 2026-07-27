@@ -98,6 +98,192 @@ function Get-DisplayCSanitizedViews {
     }
 }
 
+function Get-DisplayActiveCSource {
+    param([Parameter(Mandatory = $true)][string]$Text)
+    $sanitized = Get-DisplayCSanitizedViews -Text $Text
+    $frames = [Collections.Generic.List[object]]::new()
+    $active = $true
+    $output = [Text.StringBuilder]::new()
+    $invalid = $false
+    foreach ($line in @($sanitized.Directives -split '\r?\n')) {
+        if ($line -match '^\s*#\s*if\s+(?<value>[01])\s*$') {
+            $condition = $Matches['value'] -ceq '1'
+            $frames.Add([pscustomobject]@{
+                Parent = $active
+                Taken = $condition
+                Unknown = $false
+            })
+            $active = $active -and $condition
+            continue
+        }
+        if ($line -match '^\s*#\s*(?:if|ifdef|ifndef)\b') {
+            $frames.Add([pscustomobject]@{
+                Parent = $active
+                Taken = $false
+                Unknown = $true
+            })
+            continue
+        }
+        if ($line -match
+            '^\s*#\s*elif\s+(?<value>[01])\s*$' -and
+            $frames.Count -gt 0) {
+            $frame = $frames[$frames.Count - 1]
+            if ($frame.Unknown) {
+                $active = $frame.Parent
+            } elseif ($frame.Taken) {
+                $active = $false
+            } else {
+                $condition = $Matches['value'] -ceq '1'
+                $active = $frame.Parent -and $condition
+                if ($condition) { $frame.Taken = $true }
+            }
+            continue
+        }
+        if ($line -match '^\s*#\s*elif\b' -and $frames.Count -gt 0) {
+            $frame = $frames[$frames.Count - 1]
+            if (-not $frame.Taken) {
+                $frame.Unknown = $true
+                $active = $frame.Parent
+            } else {
+                $active = $false
+            }
+            continue
+        }
+        if ($line -match '^\s*#\s*else\b' -and $frames.Count -gt 0) {
+            $frame = $frames[$frames.Count - 1]
+            if ($frame.Unknown) {
+                $active = $frame.Parent
+            } else {
+                $active = $frame.Parent -and -not $frame.Taken
+                $frame.Taken = $true
+            }
+            continue
+        }
+        if ($line -match '^\s*#\s*endif\b' -and $frames.Count -gt 0) {
+            $active = $frames[$frames.Count - 1].Parent
+            $frames.RemoveAt($frames.Count - 1)
+            continue
+        }
+        if ($active -and $line -match '^\s*#\s*include\b' -and
+            $line -notmatch
+                '^\s*#\s*include\s*(?:<[^>]+>|"[^"]+")\s*$') {
+            $invalid = $true
+        }
+        if ($active) {
+            [void]$output.AppendLine($line)
+        }
+    }
+    if ($frames.Count -ne 0) { $invalid = $true }
+    [pscustomobject]@{
+        Text = $output.ToString()
+        Invalid = $invalid
+    }
+}
+
+function Get-DisplayProjectClosure {
+    param(
+        [Parameter(Mandatory = $true)][string]$EntryPath,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot
+    )
+    $roots = @(
+        (Join-Path $ProjectRoot 'components'),
+        (Join-Path $ProjectRoot 'main')
+    ) | Where-Object {
+        Test-Path -LiteralPath $_ -PathType Container
+    } | ForEach-Object {
+        [IO.Path]::GetFullPath($_).TrimEnd('\')
+    }
+    function Test-DisplayCanonicalPath {
+        param([Parameter(Mandatory = $true)][string]$Path)
+        $full = [IO.Path]::GetFullPath($Path)
+        if (@($roots | Where-Object {
+            $full.StartsWith(
+                $_ + '\', [StringComparison]::OrdinalIgnoreCase)
+        }).Count -eq 0) {
+            return $false
+        }
+        $volume = [IO.Path]::GetPathRoot($full)
+        $current = $volume
+        foreach ($segment in @($full.Substring($volume.Length) -split '\\')) {
+            if ($segment.Length -eq 0) { continue }
+            $current = Join-Path $current $segment
+            if (-not (Test-Path -LiteralPath $current)) { return $false }
+            if (((Get-Item -LiteralPath $current -Force).Attributes -band
+                    [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                return $false
+            }
+        }
+        $true
+    }
+    $headers = @()
+    foreach ($root in $roots) {
+        $headers += @(
+            Get-ChildItem -LiteralPath $root -Recurse -File |
+                Where-Object { $_.Extension -in @('.h', '.hpp') })
+    }
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $pending.Enqueue([IO.Path]::GetFullPath($EntryPath))
+    $visited = [Collections.Generic.HashSet[string]]::new(
+        [StringComparer]::OrdinalIgnoreCase)
+    $texts = [Collections.Generic.List[string]]::new()
+    $invalid = $false
+    while ($pending.Count -gt 0) {
+        $path = $pending.Dequeue()
+        if (-not $visited.Add($path)) { continue }
+        if (-not (Test-DisplayCanonicalPath -Path $path) -or
+            -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            $invalid = $true
+            continue
+        }
+        $activeSource = Get-DisplayActiveCSource -Text (
+            [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8))
+        $texts.Add($activeSource.Text)
+        if ($activeSource.Invalid) { $invalid = $true }
+        foreach ($match in @(
+            [regex]::Matches(
+                $activeSource.Text,
+                '(?im)^\s*#\s*include\s*"(?<path>[^"]+)"\s*$')
+        )) {
+            $include = $match.Groups['path'].Value
+            if ([IO.Path]::IsPathRooted($include) -or
+                @($include -split '[\\/]+') -contains '..') {
+                $invalid = $true
+                continue
+            }
+            $relative = $include.Replace('/', '\')
+            $candidates =
+                [Collections.Generic.HashSet[string]]::new(
+                    [StringComparer]::OrdinalIgnoreCase)
+            $direct = [IO.Path]::GetFullPath(
+                (Join-Path (Split-Path -Parent $path) $relative))
+            if ((Test-Path -LiteralPath $direct -PathType Leaf) -and
+                (Test-DisplayCanonicalPath -Path $direct)) {
+                [void]$candidates.Add($direct)
+            } else {
+                $suffix = '\' + $relative.TrimStart('\')
+                foreach ($header in $headers) {
+                    $headerPath = [IO.Path]::GetFullPath($header.FullName)
+                    if ($headerPath.EndsWith(
+                            $suffix,
+                            [StringComparison]::OrdinalIgnoreCase) -and
+                        (Test-DisplayCanonicalPath -Path $headerPath)) {
+                        [void]$candidates.Add($headerPath)
+                    }
+                }
+            }
+            if ($candidates.Count -eq 1) {
+                $pending.Enqueue(@($candidates)[0])
+            } elseif ($candidates.Count -gt 1) {
+                $invalid = $true
+            }
+        }
+    }
+    [pscustomobject]@{
+        Text = $texts -join "`n"
+        Invalid = $invalid
+    }
+}
+
 function Test-WallpaperNimbleBoundary {
     param([Parameter(Mandatory = $true)][string]$ProjectRoot)
 
@@ -128,15 +314,17 @@ function Test-WallpaperNimbleBoundary {
                     $_.Extension -in @('.c', '.cc', '.cpp', '.h', '.hpp')
                 }
         )) {
-            $text = [IO.File]::ReadAllText(
-                $file.FullName, [Text.Encoding]::UTF8)
-            $sanitized = Get-DisplayCSanitizedViews -Text $text
             $fullPath = [IO.Path]::GetFullPath($file.FullName)
-            if (($sanitized.Directives -match $rawNimbleIncludePattern -or
-                    $sanitized.Code -match $rawNimbleApiPattern) -and
-                -not $fullPath.StartsWith(
+            $insideProvider = $fullPath.StartsWith(
                     $allowedPrefix,
-                    [StringComparison]::OrdinalIgnoreCase)) {
+                    [StringComparison]::OrdinalIgnoreCase)
+            $closure = Get-DisplayProjectClosure `
+                -EntryPath $file.FullName -ProjectRoot $ProjectRoot
+            $sanitized = Get-DisplayCSanitizedViews -Text $closure.Text
+            if (-not $insideProvider -and
+                ($closure.Invalid -or
+                    $sanitized.Directives -match $rawNimbleIncludePattern -or
+                    $sanitized.Code -match $rawNimbleApiPattern)) {
                 $violations.Add([pscustomobject]@{
                     Code = 'NIMBLE_SOURCE_OUTSIDE_PROVIDER'
                     Path = $file.FullName
@@ -438,6 +626,47 @@ void start_raw_esp_nimble(void) {
         Join-Path $nimbleFixture 'components/ui/raw_esp_nimble_include.c') `
         -Encoding utf8 -Value '#include <esp_nimble_hci.h>'
     Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/macro_nimble_include.c') `
+        -Encoding utf8 -Value @'
+#define RADIO_HEADER <esp_nimble_hci.h>
+#include RADIO_HEADER
+void macro_include(void) {}
+'@
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/inactive_nimble.c') `
+        -Encoding utf8 -Value @'
+#if 0
+void inactive_radio(void) { esp_nimble_hci_init(); }
+#endif
+'@
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/active_elif_nimble.c') `
+        -Encoding utf8 -Value @'
+#if 0
+void inactive_radio(void) { esp_nimble_hci_init(); }
+#elif 1
+void active_radio(void) { esp_nimble_hci_init(); }
+#endif
+'@
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/radio_alias.h') `
+        -Encoding utf8 -Value '#define RADIO_START ble_gap_adv_start'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/radio_alias_user.c') `
+        -Encoding utf8 -Value @'
+#include "radio_alias.h"
+void alias_radio(void) { RADIO_START(0, 0, 0, 0, 0, 0); }
+'@
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/safe_alias.h') `
+        -Encoding utf8 -Value '#define SAFE_START safe_start'
+    Set-Content -LiteralPath (
+        Join-Path $nimbleFixture 'components/ui/safe_alias_user.c') `
+        -Encoding utf8 -Value @'
+#include "safe_alias.h"
+void safe_alias(void) { SAFE_START(); }
+'@
+    Set-Content -LiteralPath (
         Join-Path $nimbleFixture (
             'components/safe_component/CMakeLists.txt')) `
         -Encoding utf8 -Value @'
@@ -482,14 +711,22 @@ idf_component_register(
         $sourceEscapes |
             ForEach-Object { [IO.Path]::GetFileName($_.Path) } |
             Sort-Object -Unique)
-    if ($sourceEscapes.Count -ne 6 -or
+    if ($sourceEscapes.Count -ne 10 -or
         $sourceEscapeNames -cnotcontains 'raw_nimble_api.c' -or
         $sourceEscapeNames -cnotcontains 'raw_esp_nimble_api.c' -or
         $sourceEscapeNames -cnotcontains 'raw_esp_nimble_include.c' -or
+        $sourceEscapeNames -cnotcontains 'macro_nimble_include.c' -or
+        $sourceEscapeNames -cnotcontains 'active_elif_nimble.c' -or
+        $sourceEscapeNames -cnotcontains 'radio_alias.h' -or
+        $sourceEscapeNames -cnotcontains 'radio_alias_user.c' -or
+        $sourceEscapeNames -ccontains 'inactive_nimble.c' -or
+        $sourceEscapeNames -ccontains 'safe_alias_user.c' -or
         $sourceEscapeNames -ccontains 'sanitized_safe.c') {
         throw (
             'NimBLE boundary fixture missed source escapes or matched ' +
-            'comment/string/character literals')
+            'comment/string/character literals: count=' +
+            $sourceEscapes.Count + ' names=' +
+            ($sourceEscapeNames -join ','))
     }
     $cmakeEscapeNames = @(
         $cmakeEscapes |

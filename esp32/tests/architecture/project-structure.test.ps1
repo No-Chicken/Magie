@@ -239,6 +239,7 @@ function Test-WallpaperRuntimeContracts {
         $active = $true
         $includes = [Collections.Generic.List[object]]::new()
         $activeText = [Text.StringBuilder]::new()
+        $activeDirectives = [Text.StringBuilder]::new()
         $invalid = $false
         foreach ($line in @($output.ToString() -split '\r?\n')) {
             if ($line -match
@@ -320,6 +321,8 @@ function Test-WallpaperRuntimeContracts {
             }
             if ($active -and $line -notmatch '^\s*#') {
                 [void]$activeText.AppendLine($line)
+            } elseif ($active -and $line -match '^\s*#') {
+                [void]$activeDirectives.AppendLine($line)
             }
         }
         if ($frames.Count -ne 0) {
@@ -328,13 +331,15 @@ function Test-WallpaperRuntimeContracts {
         [pscustomobject]@{
             Includes = @($includes)
             ActiveText = $activeText.ToString()
+            ActiveDirectives = $activeDirectives.ToString()
             Invalid = $invalid
         }
     }
     function Get-ReachableProjectHeaderText {
         param(
             [Parameter(Mandatory = $true)][string]$EntryPath,
-            [Parameter(Mandatory = $true)][string]$Root
+            [Parameter(Mandatory = $true)][string]$Root,
+            [switch]$AllowExternalQuoted
         )
         $approvedRoots = @(
             (Join-Path $Root 'components'),
@@ -394,6 +399,7 @@ function Test-WallpaperRuntimeContracts {
         $visited = [Collections.Generic.HashSet[string]]::new(
             [StringComparer]::OrdinalIgnoreCase)
         $texts = [Collections.Generic.List[string]]::new()
+        $directives = [Collections.Generic.List[string]]::new()
         $unresolved = [Collections.Generic.List[string]]::new()
         $boundaryViolations = [Collections.Generic.List[string]]::new()
         while ($pending.Count -gt 0) {
@@ -412,6 +418,7 @@ function Test-WallpaperRuntimeContracts {
             $text = Read-RuntimeFile -Path $path
             $activeSource = Get-ActiveCIncludes -Text $text
             $texts.Add($activeSource.ActiveText)
+            $directives.Add($activeSource.ActiveDirectives)
             if ($activeSource.Invalid) {
                 $unresolved.Add("$path -> invalid include")
             }
@@ -457,6 +464,20 @@ function Test-WallpaperRuntimeContracts {
                 }
                 if ($candidatePaths.Count -eq 1) {
                     $pending.Enqueue(@($candidatePaths)[0])
+                } elseif ($candidatePaths.Count -eq 0 -and
+                    $AllowExternalQuoted -and
+                    $include -match
+                        '^(?:esp_[A-Za-z0-9_./-]+|' +
+                        'freertos/[A-Za-z0-9_./-]+|' +
+                        'driver/[A-Za-z0-9_./-]+|' +
+                        'hal/[A-Za-z0-9_./-]+|' +
+                        'host/[A-Za-z0-9_./-]+|' +
+                        'nimble/[A-Za-z0-9_./-]+|' +
+                        'os/[A-Za-z0-9_./-]+|' +
+                        'services/[A-Za-z0-9_./-]+|' +
+                        'nvs(?:_[A-Za-z0-9_./-]+)?|' +
+                        'sdkconfig|lvgl)\.h$') {
+                    continue
                 } elseif ($boundaryViolations.Count -eq 0 -or
                     $boundaryViolations[
                         $boundaryViolations.Count - 1] -cne
@@ -467,6 +488,7 @@ function Test-WallpaperRuntimeContracts {
         }
         [pscustomobject]@{
             Text = $texts -join "`n"
+            Directives = $directives -join "`n"
             UnresolvedIncludes = @($unresolved)
             BoundaryViolations = @($boundaryViolations)
         }
@@ -954,7 +976,24 @@ function Test-WallpaperRuntimeContracts {
             '.*?TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK\s*\)') {
         Add-RuntimeViolation -Code 'RESULT_DRAIN_BUDGET' -Path $runtimePath
     }
-    $runtimeCode = Get-CRuntimeCode -Text $runtime
+    $runtimeClosure = Get-ReachableProjectHeaderText `
+        -EntryPath $runtimePath -Root $ProjectRoot -AllowExternalQuoted
+    $runtimeClosureInvalid =
+        $runtimeClosure.UnresolvedIncludes.Count -gt 0 -or
+        $runtimeClosure.BoundaryViolations.Count -gt 0
+    $runtimeActiveSource = Get-ActiveCIncludes -Text $runtime
+    $runtimeCode = Get-CRuntimeCode -Text $runtimeActiveSource.ActiveText
+    $runtimeAliasText = @(
+        [regex]::Matches(
+            $runtimeClosure.Directives,
+            '(?im)^\s*#\s*define\b[^\r\n]*') |
+            ForEach-Object { $_.Value }
+    ) -join "`n"
+    $runtimeForbiddenAliasPattern =
+        '(?i)\b(?:eebadge_(?:blob|kv)|' +
+        'wallpaper_(?:transfer_service|manifest|owner_store|protocol|' +
+        'ble(?:_[A-Za-z0-9_]+)?|repository)|bsp_wallpaper_image|' +
+        'nvs|esp_vfs_spiffs)_\w+\b'
     $runtimeForbiddenIncludePattern =
         '(?i)^(?:' +
         'eebadge/storage\.h|' +
@@ -970,13 +1009,14 @@ function Test-WallpaperRuntimeContracts {
         '(?:->|\.)\s*frame\b|' +
         '\b(?:[A-Za-z0-9]+_)*(?:pixel|pixels|rgb565)' +
         '(?:_[A-Za-z0-9]+)*\b'
-    $runtimeActiveSource = Get-ActiveCIncludes -Text $runtime
     $runtimeHasForbiddenInclude = @(
         $runtimeActiveSource.Includes |
             Where-Object { $_.Path -match $runtimeForbiddenIncludePattern }
     ).Count -gt 0
-    if ($runtimeHasForbiddenInclude -or
-        $runtimeCode -match $runtimeForbiddenCodePattern) {
+    if ($runtimeActiveSource.Invalid -or $runtimeClosureInvalid -or
+        $runtimeHasForbiddenInclude -or
+        $runtimeCode -match $runtimeForbiddenCodePattern -or
+        $runtimeAliasText -match $runtimeForbiddenAliasPattern) {
         Add-RuntimeViolation -Code 'RUNTIME_WALLPAPER_IO' `
             -Path $runtimePath
     }
@@ -1060,6 +1100,11 @@ function Test-WallpaperRuntimeContracts {
             $fullPath = [IO.Path]::GetFullPath($file.FullName)
             $isWallpaperWorker = $fullPath -ceq $workerFullPath
             $isRuntimeTask = $fullPath -ceq $runtimeFullPath
+            $inWallpaperIoDirectory =
+                @($wallpaperIoDirectories | Where-Object {
+                    $fullPath.StartsWith(
+                        $_, [StringComparison]::OrdinalIgnoreCase)
+                }).Count -gt 0
             if ($count -eq 0) {
                 if ($isWallpaperWorker -or $isRuntimeTask) {
                     Add-RuntimeViolation -Code 'EXTRA_TASK_CREATE' `
@@ -1068,16 +1113,14 @@ function Test-WallpaperRuntimeContracts {
                 continue
             }
             $ownsWallpaperIo =
-                $knownWallpaperIoPaths.Contains($fullPath)
+                $knownWallpaperIoPaths.Contains($fullPath) -or
+                $inWallpaperIoDirectory
             if (-not $ownsWallpaperIo) {
+                $taskActiveSource = Get-ActiveCIncludes -Text $text
                 $includePaths = @(
-                    (Get-ActiveCIncludes -Text $text).Includes |
+                    $taskActiveSource.Includes |
                         ForEach-Object { $_.Path })
                 $hasWallpaperEvidence =
-                    @($wallpaperIoDirectories | Where-Object {
-                        $fullPath.StartsWith(
-                            $_, [StringComparison]::OrdinalIgnoreCase)
-                    }).Count -gt 0 -or
                     @($includePaths | Where-Object {
                         $_ -match $wallpaperSpecificIncludePattern
                     }).Count -gt 0 -or
@@ -1468,6 +1511,26 @@ void start_posix_task(void) {
 }
 "@
     }
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture (
+            'components/app/services/wallpaper/unrecognized_io_task.c')) `
+        -Encoding utf8 -Value @'
+#define TASK_HEADER "unrecognized_io.h"
+#include TASK_HEADER
+void start_unrecognized_io_task(void) {
+    open64("wallpaper", 0);
+    xTaskCreateStatic(unrecognized_task, "unrecognized", 1, 0, 1, 0, 0, 0);
+}
+'@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture (
+            'components/misc/unrelated_open64_task.c')) `
+        -Encoding utf8 -Value @'
+void start_unrelated_open64_task(void) {
+    open64("sensor", 0);
+    xTaskCreateStatic(unrelated_task, "unrelated", 1, 0, 1, 0, 0, 0);
+}
+'@
     $runtimeFixtureViolations = @(
         Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture)
     $runtimeFixtureCodes = @(
@@ -1497,7 +1560,7 @@ void start_posix_task(void) {
         $extraTaskViolations |
             ForEach-Object { [IO.Path]::GetFileName($_.Path) } |
             Sort-Object -Unique)
-    if ($extraTaskNames.Count -ne 10 -or
+    if ($extraTaskNames.Count -ne 11 -or
         $extraTaskNames -cnotcontains 'persistence_bridge.c' -or
         $extraTaskNames -cnotcontains 'new_store.c' -or
         $extraTaskNames -cnotcontains 'raw_nvs_task.c' -or
@@ -1509,7 +1572,11 @@ void start_posix_task(void) {
         $extraTaskNames -cnotcontains 'raw_rename_task.c' -or
         $extraTaskNames -cnotcontains 'raw_remove_task.c') {
         $runtimeFixtureFailures.Add(
-            'task-scope:expected-storage+raw-io-families')
+            'task-scope:expected-storage+raw-io-families+ancestry')
+    } elseif ($extraTaskNames -cnotcontains 'unrecognized_io_task.c' -or
+        $extraTaskNames -ccontains 'unrelated_open64_task.c') {
+        $runtimeFixtureFailures.Add(
+            'task-scope:ancestry-vs-unrelated')
     }
 
     Set-Content -LiteralPath (
@@ -1531,6 +1598,56 @@ void start(void) {
             Sort-Object -Unique)
     if ($pollutedRuntimeCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
         $runtimeFixtureFailures.Add('missing:RUNTIME_WALLPAPER_IO')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture 'components/app/tasks/task_runtime.c') `
+        -Encoding utf8 -Value @'
+#define TASK_RUNTIME_PERIOD_MS 21U
+#define TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK 3U
+#define REPOSITORY_HEADER "wallpaper_repository.h"
+#include REPOSITORY_HEADER
+void start(void) {
+    task_wallpaper_configure_result_drain_limit(
+        task, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
+    xTaskCreate(runtime, "business_runtime", 1, 0, 1, 0);
+}
+'@
+    $macroRuntimeCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($macroRuntimeCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add('missing:RUNTIME_MACRO_INCLUDE')
+    }
+    $runtimeAliasPath = Join-Path $runtimeFixture (
+        'components/app/tasks/runtime_storage_alias.h')
+    Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value (
+        '#define RUNTIME_STORAGE_READ eebadge_blob_read')
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture 'components/app/tasks/task_runtime.c') `
+        -Encoding utf8 -Value @'
+#include "runtime_storage_alias.h"
+#define TASK_RUNTIME_PERIOD_MS 21U
+#define TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK 3U
+void start(void) {
+    task_wallpaper_configure_result_drain_limit(
+        task, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
+    RUNTIME_STORAGE_READ("wallpaper", 0, 0, 0, 0, 0);
+    xTaskCreate(runtime, "business_runtime", 1, 0, 1, 0);
+}
+'@
+    $aliasRuntimeCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($aliasRuntimeCodes -cnotcontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add('missing:RUNTIME_HEADER_ALIAS')
+    }
+    Set-Content -LiteralPath $runtimeAliasPath -Encoding utf8 -Value (
+        '#define RUNTIME_STORAGE_READ safe_runtime_read')
+    $cleanClosureCodes = @(
+        Test-WallpaperRuntimeContracts -ProjectRoot $runtimeFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($cleanClosureCodes -ccontains 'RUNTIME_WALLPAPER_IO') {
+        $runtimeFixtureFailures.Add('false-positive:RUNTIME_CLEAN_CLOSURE')
     }
 
     $uiStateFixturePath = Join-Path $runtimeFixture (

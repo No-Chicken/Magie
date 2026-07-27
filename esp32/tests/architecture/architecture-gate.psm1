@@ -95,6 +95,9 @@ function Get-EEBadgeCMakeTokens {
             while ($index -lt $Text.Length) {
                 if ($Text[$index] -ceq '\' -and
                     $index + 1 -lt $Text.Length) {
+                    if ($Text[$index + 1] -ceq ';') {
+                        [void]$value.Append('\')
+                    }
                     $index++
                     [void]$value.Append($Text[$index])
                     $index++
@@ -115,7 +118,7 @@ function Get-EEBadgeCMakeTokens {
                 }
             }
             $tokens.Add([pscustomobject]@{
-                Kind = 'argument'
+                Kind = 'Quoted'
                 Value = $value.ToString()
             })
             continue
@@ -135,7 +138,7 @@ function Get-EEBadgeCMakeTokens {
                     }
                 }
                 $tokens.Add([pscustomobject]@{
-                    Kind = 'argument'
+                    Kind = 'Bracket'
                     Value = $Text.Substring(
                         $valueStart, $closeIndex - $valueStart)
                 })
@@ -151,6 +154,9 @@ function Get-EEBadgeCMakeTokens {
             $Text[$index] -cne '#') {
             if ($Text[$index] -ceq '\' -and
                 $index + 1 -lt $Text.Length) {
+                if ($Text[$index + 1] -ceq ';') {
+                    [void]$value.Append('\')
+                }
                 $index++
             }
             [void]$value.Append($Text[$index])
@@ -163,7 +169,7 @@ function Get-EEBadgeCMakeTokens {
             }
         }
         $tokens.Add([pscustomobject]@{
-            Kind = 'argument'
+            Kind = 'Bare'
             Value = $value.ToString()
         })
     }
@@ -187,7 +193,7 @@ function Get-EEBadgeCMakeCommands {
     $tokens = @($lexed.Tokens)
     $index = 0
     while ($index -lt $tokens.Count) {
-        if ($tokens[$index].Kind -cne 'argument' -or
+        if ($tokens[$index].Kind -cne 'Bare' -or
             $index + 1 -ge $tokens.Count -or
             $tokens[$index + 1].Kind -cne '(') {
             return [pscustomobject]@{
@@ -248,7 +254,7 @@ function Get-EEBadgeCMakeTokenValues {
             Invalid = $false
             Values = @(
                 $lexed.Tokens |
-                    Where-Object { $_.Kind -ceq 'argument' } |
+                    Where-Object { $_.Kind -in @('Bare', 'Quoted', 'Bracket') } |
                     ForEach-Object { [string]$_.Value })
         }
     } catch {
@@ -259,15 +265,22 @@ function Get-EEBadgeCMakeTokenValues {
 function Expand-EEBadgeCMakeValues {
     param(
         [Parameter(Mandatory = $true)]
-        [AllowEmptyCollection()][string[]]$Values,
-        [Parameter(Mandatory = $true)][hashtable]$Variables,
+        [AllowEmptyCollection()][object[]]$Values,
+        [Parameter(Mandatory = $true)]
+        [Collections.Generic.Dictionary[string,object]]$Variables,
         [Parameter(Mandatory = $true)]
         [AllowEmptyCollection()]
         [Collections.Generic.HashSet[string]]$Stack
     )
 
     $expanded = [Collections.Generic.List[string]]::new()
-    foreach ($value in $Values) {
+    foreach ($token in $Values) {
+        $value = [string]$token.Value
+        $kind = [string]$token.Kind
+        if ($kind -ceq 'Bracket') {
+            $expanded.Add($value)
+            continue
+        }
         if ($value -match '\$ENV\{|\$CACHE\{|\$<') {
             return [pscustomobject]@{ Invalid = $true; Values = @() }
         }
@@ -307,10 +320,26 @@ function Expand-EEBadgeCMakeValues {
             $substituted = $substituted.Replace(
                 '${' + $name + '}', [string]$nested.Values[0])
         }
-        foreach ($item in @($substituted -split ';')) {
-            if ($item.Length -gt 0) {
-                $expanded.Add($item)
+        $item = [Text.StringBuilder]::new()
+        for ($position = 0; $position -lt $substituted.Length; $position++) {
+            if ($substituted[$position] -ceq '\' -and
+                $position + 1 -lt $substituted.Length -and
+                $substituted[$position + 1] -ceq ';') {
+                [void]$item.Append(';')
+                $position++
+                continue
             }
+            if ($substituted[$position] -ceq ';') {
+                if ($item.Length -gt 0) {
+                    $expanded.Add($item.ToString())
+                    [void]$item.Clear()
+                }
+                continue
+            }
+            [void]$item.Append($substituted[$position])
+        }
+        if ($item.Length -gt 0) {
+            $expanded.Add($item.ToString())
         }
     }
     [pscustomobject]@{
@@ -344,31 +373,81 @@ function Get-EEBadgeComponentRegistration {
         if ($lastRegistration -lt 0) {
             return New-EEBadgeInvalidRegistration -Reason 'registration'
         }
-        $variables = @{}
+        $postCommandCount = $commands.Count - $lastRegistration - 1
+        if ($postCommandCount -gt 0 -and
+            ($postCommandCount -ne 2 -or
+             $commands[$lastRegistration + 1].Name -cne
+                'idf_component_get_property' -or
+             $commands[$lastRegistration + 2].Name -cne
+                'set_source_files_properties')) {
+            return New-EEBadgeInvalidRegistration -Reason 'post-sequence'
+        }
+        $variables =
+            [Collections.Generic.Dictionary[string,object]]::new(
+                [StringComparer]::Ordinal)
         $registrations = [Collections.Generic.List[object]]::new()
         $sectionNames = @(
             'SRCS', 'SRC_DIRS', 'EXCLUDE_SRCS', 'INCLUDE_DIRS',
             'PRIV_INCLUDE_DIRS', 'REQUIRES', 'PRIV_REQUIRES',
             'LDFRAGMENTS', 'EMBED_FILES', 'EMBED_TXTFILES')
-        for ($index = 0; $index -le $lastRegistration; $index++) {
+        for ($index = 0; $index -lt $commands.Count; $index++) {
             $command = $commands[$index]
+            if ($index -gt $lastRegistration) {
+                if ($command.Name -ceq 'idf_component_get_property') {
+                    if ($command.Arguments.Count -ne 3 -or
+                        @($command.Arguments | Where-Object {
+                            $_.Kind -cne 'Bare'
+                        }).Count -gt 0 -or
+                        [string]$command.Arguments[0].Value -cne
+                            'wallpaper_bt_component' -or
+                        [string]$command.Arguments[1].Value -cne 'bt' -or
+                        [string]$command.Arguments[2].Value -cne
+                            'COMPONENT_LIB') {
+                        return New-EEBadgeInvalidRegistration `
+                            -Reason 'post-property'
+                    }
+                    continue
+                }
+                if ($command.Name -ceq 'set_source_files_properties') {
+                    $post = @($command.Arguments)
+                    if ($post.Count -ne 6 -or
+                        @($post | Where-Object {
+                            $_.Kind -in @('(', ')', 'Bracket')
+                        }).Count -gt 0 -or
+                        [string]$post[0].Value -cne
+                            '$ENV{IDF_PATH}/components/bt/host/nimble/nimble/nimble/host/store/config/src/ble_store_nvs.c' -or
+                        [string]$post[1].Value -cne 'TARGET_DIRECTORY' -or
+                        [string]$post[2].Value -cne
+                            '${wallpaper_bt_component}' -or
+                        [string]$post[3].Value -cne 'PROPERTIES' -or
+                        [string]$post[4].Value -cne 'COMPILE_OPTIONS' -or
+                        [string]$post[5].Value -cne
+                            '-Wno-error=array-bounds') {
+                        return New-EEBadgeInvalidRegistration `
+                            -Reason 'post-source-properties'
+                    }
+                    continue
+                }
+                return New-EEBadgeInvalidRegistration `
+                    -Reason "post-command:$($command.Name)"
+            }
             if ($command.Name -ceq 'set') {
                 if ($command.Arguments.Count -lt 1 -or
                     @($command.Arguments | Where-Object {
-                        $_.Kind -cne 'argument'
+                        $_.Kind -in @('(', ')')
                     }).Count -gt 0) {
                     return New-EEBadgeInvalidRegistration -Reason 'set'
                 }
                 $name = [string]$command.Arguments[0].Value
-                if ($name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+                if ($command.Arguments[0].Kind -cne 'Bare' -or
+                    $name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
                     return New-EEBadgeInvalidRegistration -Reason 'set-name'
                 }
-                $values = @(
-                    $command.Arguments |
-                        Select-Object -Skip 1 |
-                        ForEach-Object { [string]$_.Value })
+                $values = @($command.Arguments | Select-Object -Skip 1)
                 if (@($values | Where-Object {
-                    $_ -match '(?i)^(?:CACHE|PARENT_SCOPE|FORCE)$'
+                    $_.Kind -ceq 'Bare' -and
+                    [string]$_.Value -match
+                        '(?i)^(?:CACHE|PARENT_SCOPE|FORCE)$'
                 }).Count -gt 0) {
                     return New-EEBadgeInvalidRegistration -Reason 'set-mode'
                 }
@@ -380,24 +459,26 @@ function Get-EEBadgeComponentRegistration {
                     -Reason "command:$($command.Name)"
             }
             if (@($command.Arguments | Where-Object {
-                $_.Kind -cne 'argument'
+                $_.Kind -in @('(', ')')
             }).Count -gt 0) {
                 return New-EEBadgeInvalidRegistration -Reason 'arguments'
             }
             $sections = @{}
             foreach ($section in $sectionNames) {
                 $sections[$section] =
-                    [Collections.Generic.List[string]]::new()
+                    [Collections.Generic.List[object]]::new()
             }
             $current = $null
             foreach ($argument in $command.Arguments) {
                 $value = [string]$argument.Value
                 $upper = $value.ToUpperInvariant()
-                if ($sectionNames -ccontains $upper) {
+                if ($argument.Kind -ceq 'Bare' -and
+                    $sectionNames -ccontains $upper) {
                     $current = $upper
                     continue
                 }
-                if ($upper -ceq 'WHOLE_ARCHIVE') {
+                if ($argument.Kind -ceq 'Bare' -and
+                    $upper -ceq 'WHOLE_ARCHIVE') {
                     $current = $null
                     continue
                 }
@@ -405,12 +486,12 @@ function Get-EEBadgeComponentRegistration {
                     return New-EEBadgeInvalidRegistration `
                         -Reason 'unscoped-argument'
                 }
-                $sections[$current].Add($value)
+                $sections[$current].Add($argument)
             }
             $resolved = @{}
             foreach ($section in $sectionNames) {
                 $stack = [Collections.Generic.HashSet[string]]::new(
-                    [StringComparer]::OrdinalIgnoreCase)
+                    [StringComparer]::Ordinal)
                 $expanded = Expand-EEBadgeCMakeValues `
                     -Values @($sections[$section]) `
                     -Variables $variables -Stack $stack
