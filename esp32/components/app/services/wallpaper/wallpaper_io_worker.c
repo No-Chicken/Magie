@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_random.h"
 #include "esp_spiffs.h"
 #include "esp_timer.h"
@@ -723,6 +724,13 @@ static esp_err_t initialize_worker_io(wallpaper_io_worker_t *worker)
         return transport_error;
     }
     worker->transport_initialized = true;
+    ESP_LOGI(
+        "wallpaper_io",
+        "EEBADGE_WALLPAPER_IO_MEMORY internal_free=%u dma_largest=%u",
+        (unsigned)heap_caps_get_free_size(
+            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_largest_free_block(
+            MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     (void)publish_idle_status(worker);
     return ESP_OK;
 }

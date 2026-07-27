@@ -403,11 +403,16 @@ $board = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'boards/eebadge_s3/board.h')
 $defaults = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'sdkconfig.defaults')
+$targetDefaults = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'sdkconfig.defaults.esp32s3')
+$architecture = Get-Content -Raw -LiteralPath (
+    Join-Path (Split-Path -Parent $projectRoot) (
+        'docs/architecture/firmware-architecture.md'))
 
 foreach ($token in @(
     '#define BOARD_LCD_BUFFER_HEIGHT       BOARD_LCD_V_RES',
     '#define BOARD_LCD_BUFFER_COUNT        (2)',
-    '#define BOARD_LCD_SPI_TRANSFER_ROWS   (50)',
+    '#define BOARD_LCD_SPI_TRANSFER_ROWS   (16)',
     '#define BOARD_LCD_TRANS_QUEUE_DEPTH   (1)',
     '#define BOARD_LVGL_TASK_STACK_BYTES   (16384)'
 )) {
@@ -438,7 +443,7 @@ foreach ($token in @(
 }
 if (-not $implementationCompact.Contains(
         'BOARD_LCD_H_RES * BOARD_LCD_SPI_TRANSFER_ROWS * BOARD_LCD_BITS_PER_PIXEL / 8')) {
-    throw 'Display implementation does not bound SPI transfers to 50 rows'
+    throw 'Display implementation does not bound SPI transfers to 16 rows'
 }
 
 foreach ($forbidden in @(
@@ -463,6 +468,16 @@ foreach ($token in @(
     if (-not $defaults.Contains($token)) {
         throw "sdkconfig.defaults is missing measured display profile setting: $token"
     }
+}
+if ($targetDefaults -notmatch (
+        '(?m)^CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536\s*$')) {
+    throw (
+        'ESP32-S3 display profile must reserve 64 KiB of internal ' +
+        'DMA memory for the 14,912-byte QSPI transfer after BLE starts')
+}
+if (-not $architecture.Contains(
+        'The ESP32-S3 target reserves 64 KiB of internal DMA memory and bounds each QSPI transfer to 14,912 bytes after BLE and the Wallpaper I/O worker start')) {
+    throw 'Firmware architecture does not preserve the post-BLE display DMA reserve'
 }
 if ($defaults.Contains('CONFIG_ESP_WIFI_ENABLED')) {
     throw 'sdkconfig.defaults must not override the hidden ESP_WIFI_ENABLED SoC capability'
@@ -730,4 +745,4 @@ idf_component_register(
     }
 }
 
-Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=50 queue_depth=1 nimble=secure-peripheral'
+Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=16 queue_depth=1 nimble=secure-peripheral'

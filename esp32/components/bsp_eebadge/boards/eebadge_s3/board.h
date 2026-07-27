@@ -21,7 +21,7 @@
 #define BOARD_LCD_BITS_PER_PIXEL   (16)   /* RGB565 */
 #define BOARD_LCD_BUFFER_HEIGHT       BOARD_LCD_V_RES
 #define BOARD_LCD_BUFFER_COUNT        (2)
-#define BOARD_LCD_SPI_TRANSFER_ROWS   (50)
+#define BOARD_LCD_SPI_TRANSFER_ROWS   (16)
 #define BOARD_LVGL_TASK_STACK_BYTES   (16384)
 
 /* ---- I2C (shared: touch) ---- */
