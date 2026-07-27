@@ -440,3 +440,107 @@ LVGL 不是线程安全的：
   设置滚动过程不得阻塞业务任务，也不得直接修改 UI 对象。
 - Codex Usage 与 Wallpaper task 只能发布值快照。Codex Usage 当前仅从四组离线
   demo 快照中选择；不得初始化 Wi-Fi 或 Bluetooth 协议栈。
+
+## 15. Wallpaper BLE/Flash architecture
+
+This section is the permanent contract for the implemented Wallpaper transfer
+path. It documents existing ownership and does not grant new dependencies.
+
+### 15.1 Components and dependency direction
+
+`eebadge_storage is the generic NVS/SPIFFS persistence leaf`. It exposes only
+generic key/value and blob operations and contains no Wallpaper, BLE, UI, BSP,
+business, or application policy. NVS is the metadata boundary; SPIFFS is the
+blob boundary.
+
+`protocol, transfer service, BLE provider, repository, business task, Controller, View, and BSP image responsibilities remain separate`:
+
+- the protocol owns byte codecs and semantic validation;
+- the transfer service owns the transfer state machine and validation;
+- the BLE provider owns Wallpaper-scoped NimBLE advertising, GATT callbacks,
+  connection security, and bounded callback delivery;
+- the repository owns gallery metadata, staging, committed blobs, recovery,
+  and FIFO replacement;
+- the Wallpaper I/O worker owns blocking persistence and transfer I/O;
+- `task_wallpaper` owns business state and maps worker results to typed
+  `app_events` values;
+- the Controller maps typed UI events and state, and may use only the public
+  BSP Wallpaper image API for custom-image reads;
+- the View owns LVGL objects and rendering and knows nothing about the
+  protocol, NimBLE, repository, or storage;
+- the BSP image implementation alone loads custom RGB565 pixels and owns the
+  loaded image descriptor and buffer lifetime.
+
+`Advertising is Wallpaper-scoped and has no global, mobile, or Simulator dependency`.
+It starts and stops with the Wallpaper session. Neither the mobile tree nor
+the Simulator is a compile-time or runtime firmware dependency.
+
+The only transfer and UI dataflow is:
+
+```text
+NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> Controller/View
+```
+
+The sole read-only display exception is:
+
+```text
+Controller -> BSP image API -> eebadge_storage (read-only blob)
+```
+
+This exception does not permit any other UI dependency on app providers,
+services, repositories, or storage, and it does not permit `app` to depend on
+`bsp_eebadge`.
+
+### 15.2 Bounded concurrency and value contracts
+
+`Callback queue: capacity 8, produced by NimBLE callbacks and consumed by the Wallpaper I/O worker; command queue: capacity 8, produced by task_wallpaper and consumed by the worker; result queue: capacity 8, produced by the worker and consumed by task_wallpaper; app_events UI queue: capacity 16, produced by the business task and consumed by the LVGL timer`.
+All producers and consumers are single owners; queue-full behavior is bounded
+and non-blocking at callback and UI publication boundaries.
+
+`NimBLE callbacks use zero-wait bounded copies, the Wallpaper I/O worker polls every 10 ms and performs at most one command action per iteration, and the LVGL timer polls every 20 ms`.
+`Callbacks never call LVGL or Flash`. The business runtime has a 20 ms period,
+drains at most two Wallpaper results per tick, and publishes only bounded
+typed values. `The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper I/O task`.
+
+`Wallpaper UI state is pointer-free and value-only`.
+`UI state contains values and metadata only, never image pixels or owning pointers`.
+It carries stable item IDs, counts, capacity, page metadata, blob keys,
+transfer progress, and status; image pixels and owned image descriptors never
+cross `app_events`.
+
+### 15.3 Persistence, recovery, and gallery ownership
+
+`NVS owns the Wallpaper Owner record and both manifest slots; SPIFFS owns the staging blob and committed custom blobs`.
+The two manifest slots are generation-ordered, checksummed records.
+`Recovery selects the newest valid manifest from the two slots, cleans staging, reconciles interrupted commits, and preserves valid data across normal upgrades`.
+Unreferenced or partial committed blobs are reconciled without exposing an
+invalid gallery entry.
+
+`Factory reset removes Owner, both manifests, staging, and all custom blobs; the immutable built-in remains`.
+`The current gallery is one immutable EEPaki built-in plus three custom FIFO entries; repository count, capacity, and stable item IDs remain dynamic and future-page-safe`.
+The current four visible entries are a product contract, not a fixed-size
+repository or paging assumption.
+
+### 15.4 BSP image ownership and forbidden edges
+
+`The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime`.
+The Controller releases the descriptor through the same public BSP API. The
+View receives only a borrowed LVGL image descriptor for the duration of the
+Controller-owned load.
+
+The permanent rejected edges are:
+
+```text
+ui -> app/provider/service/storage
+app -> bsp_eebadge
+BLE callback -> LVGL or Flash
+View -> protocol/NimBLE/repository
+task_runtime -> raw BLE frame or image pixels
+normal flash workflow -> erase_flash
+```
+
+Equivalently, `ui -> app/provider/service/storage; app -> bsp_eebadge; BLE callback -> LVGL or Flash; View -> protocol/NimBLE/repository; task_runtime -> raw BLE frame or image pixels`.
+The legitimate read-only exception is exactly the Controller-to-public-BSP
+image path documented above; all other UI layering rules remain unchanged.
+
+`Normal build and flash workflows never invoke erase_flash; normal upgrades preserve NVS and SPIFFS`.

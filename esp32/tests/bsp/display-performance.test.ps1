@@ -74,15 +74,47 @@ foreach ($token in @(
 if ($defaults.Contains('CONFIG_ESP_WIFI_ENABLED')) {
     throw 'sdkconfig.defaults must not override the hidden ESP_WIFI_ENABLED SoC capability'
 }
-if (-not $defaults.Contains('# CONFIG_BT_ENABLED is not set')) {
-    throw 'sdkconfig.defaults does not explicitly disable Bluetooth'
+foreach ($token in @(
+    'CONFIG_BT_ENABLED=y',
+    'CONFIG_BT_BLUEDROID_ENABLED=n',
+    'CONFIG_BT_NIMBLE_ENABLED=y',
+    'CONFIG_BT_NIMBLE_ROLE_CENTRAL=n',
+    'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y',
+    'CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n',
+    'CONFIG_BT_NIMBLE_ROLE_OBSERVER=n',
+    'CONFIG_BT_NIMBLE_GATT_CLIENT=n',
+    'CONFIG_BT_NIMBLE_GATT_SERVER=y',
+    'CONFIG_BT_NIMBLE_SECURITY_ENABLE=y',
+    'CONFIG_BT_NIMBLE_SM_LEGACY=n',
+    'CONFIG_BT_NIMBLE_SM_SC=y',
+    'CONFIG_BT_NIMBLE_SM_LVL=3',
+    'CONFIG_BT_NIMBLE_SM_SC_ONLY=1',
+    'CONFIG_BT_NIMBLE_NVS_PERSIST=y',
+    'CONFIG_BT_NIMBLE_MAX_BONDS=1',
+    'CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1'
+)) {
+    if (-not $defaults.Contains($token)) {
+        throw "sdkconfig.defaults is missing secure Wallpaper NimBLE setting: $token"
+    }
 }
 
 $generatedPath = Join-Path $projectRoot 'sdkconfig'
 if (Test-Path -LiteralPath $generatedPath -PathType Leaf) {
     $generated = Get-Content -Raw -LiteralPath $generatedPath
-    if ($generated.Contains('CONFIG_BT_ENABLED=y')) {
-        throw 'Generated firmware configuration still enables Bluetooth'
+    foreach ($token in @(
+        'CONFIG_BT_ENABLED=y',
+        'CONFIG_BT_NIMBLE_ENABLED=y',
+        'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y',
+        'CONFIG_BT_NIMBLE_SECURITY_ENABLE=y',
+        'CONFIG_BT_NIMBLE_SM_SC_ONLY=1'
+    )) {
+        if (-not $generated.Contains($token)) {
+            throw "Generated firmware configuration lost secure NimBLE setting: $token"
+        }
+    }
+    if (-not $generated.Contains(
+            '# CONFIG_BT_BLUEDROID_ENABLED is not set')) {
+        throw 'Generated firmware configuration enabled Bluedroid'
     }
 }
 
@@ -98,22 +130,30 @@ $productFiles = foreach ($root in $productRoots) {
             $_.Extension -in @('.c', '.cc', '.cpp', '.h', '.hpp')
         }
 }
-$radioPatterns = @(
+$forbiddenRadioPatterns = @(
     '(?i)\besp_wifi\b',
     '(?i)\besp_wifi_',
     '(?i)\besp_bt\b',
     '(?i)\besp_bt_',
-    '(?i)\besp_bluedroid_',
-    '(?i)\bnimble\b',
-    '(?i)\bnimble_port_'
+    '(?i)\besp_bluedroid_'
 )
 foreach ($file in $productFiles) {
     $content = Get-Content -Raw -LiteralPath $file.FullName
-    foreach ($pattern in $radioPatterns) {
+    foreach ($pattern in $forbiddenRadioPatterns) {
         if ($content -match $pattern) {
             throw "Product layer links or initializes a radio: $($file.FullName) ($pattern)"
         }
     }
+    if ($file.Name -cne 'CMakeLists.txt' -and
+        $content -match (
+            '(?im)^\s*#include\s+"(?:host/ble_|nimble/|' +
+            'services/(?:gap|gatt)/|os/os_mbuf)|' +
+            '\bnimble_port_|\bble_(?:gap|gatt|hs|att|sm|svc)_') -and
+        -not $file.FullName.StartsWith(
+            (Join-Path $projectRoot 'components/app/providers/ble/wallpaper'),
+            [StringComparison]::OrdinalIgnoreCase)) {
+        throw "NimBLE escaped the Wallpaper BLE provider boundary: $($file.FullName)"
+    }
 }
 
-Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=50 queue_depth=1 radio_init=0'
+Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=50 queue_depth=1 nimble=secure-peripheral'

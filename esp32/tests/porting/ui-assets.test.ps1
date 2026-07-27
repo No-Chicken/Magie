@@ -118,8 +118,11 @@ $wallpaperPngPath = Join-Path $uiRoot (
 $wallpaperGeneratorPath = Join-Path $uiRoot (
     'assets/wallpaper/tools/generate_wallpaper_asset.ps1')
 $wallpaperViewPath = Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c'
+$wallpaperControllerPath = Join-Path $uiRoot (
+    'apps/wallpaper/wallpaper_controller.c')
 foreach ($required in @(
-    $wallpaperPngPath, $wallpaperGeneratorPath, $wallpaperViewPath
+    $wallpaperPngPath, $wallpaperGeneratorPath, $wallpaperViewPath,
+    $wallpaperControllerPath
 )) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Missing reproducible built-in Wallpaper input/tool: $required"
@@ -128,9 +131,11 @@ foreach ($required in @(
 
 $obsoleteWallpaperNames = @('aurora', 'sunset', 'ocean', 'bloom')
 $wallpaperView = Get-Content -Raw -LiteralPath $wallpaperViewPath
+$wallpaperController = Get-Content -Raw -LiteralPath $wallpaperControllerPath
 foreach ($name in $obsoleteWallpaperNames) {
     if ($wallpaperHeader -match "(?i)wallpaper_asset_$name" -or
         $wallpaperSource -match "(?i)wallpaper_asset_$name" -or
+        $wallpaperController -match "(?i)wallpaper_asset_$name" -or
         $wallpaperView -match "(?i)wallpaper_asset_$name") {
         throw "Obsolete built-in Wallpaper remains in the asset contract: $name"
     }
@@ -154,15 +159,20 @@ if ($descriptorMatches.Count -ne 1 -or
         'LV_IMAGE_DECLARE(wallpaper_asset_eepaki);')) {
     throw 'Wallpaper asset contract must expose exactly one EEPaki descriptor'
 }
-$viewAssetReferences = @(
+$controllerAssetReferences = @(
     [regex]::Matches(
-        $wallpaperView,
-        '&(?<name>wallpaper_asset_[A-Za-z0-9_]+)')
+        $wallpaperController,
+        '&(?<name>wallpaper_asset_[A-Za-z0-9_]+)') |
+        ForEach-Object { $_.Groups['name'].Value } |
+        Sort-Object -Unique
 )
-if ($viewAssetReferences.Count -ne 1 -or
-    $viewAssetReferences[0].Groups['name'].Value -cne
+if ($controllerAssetReferences.Count -ne 1 -or
+    $controllerAssetReferences[0] -cne
         'wallpaper_asset_eepaki') {
-    throw 'Wallpaper View must resolve only the EEPaki built-in descriptor'
+    throw 'Wallpaper Controller must resolve only the EEPaki built-in descriptor'
+}
+if ($wallpaperView -match '&wallpaper_asset_[A-Za-z0-9_]+') {
+    throw 'Wallpaper View must consume only Controller-provided descriptors'
 }
 $declaredAssetNames = @(
     $declarationMatches |
@@ -174,8 +184,8 @@ $declaredAssetNames = @(
         }
 )
 if ($declaredAssetNames -cnotcontains
-    $viewAssetReferences[0].Groups['name'].Value) {
-    throw 'Wallpaper View references an asset symbol absent from its header'
+    $controllerAssetReferences[0]) {
+    throw 'Wallpaper Controller references an asset symbol absent from its header'
 }
 if (-not $wallpaperSource.Contains(
         '.w = 466, .h = 466, .stride = 932') -or

@@ -4,6 +4,16 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $projectRoot 'tools/common.ps1')
 
+$architecturePath = Join-Path (
+    Split-Path -Parent $projectRoot) 'docs/architecture/firmware-architecture.md'
+$architectureText = [IO.File]::ReadAllText(
+    $architecturePath, [Text.Encoding]::UTF8)
+if (-not $architectureText.Contains(
+        'Normal build and flash workflows never invoke erase_flash; ' +
+        'normal upgrades preserve NVS and SPIFFS')) {
+    throw 'Missing normal-upgrade erase_flash architecture contract'
+}
+
 $candidates = @(
     [pscustomobject]@{
         Port = 'COM3'
@@ -64,6 +74,17 @@ foreach ($scriptName in @('flash.ps1', 'monitor.ps1', 'debug.ps1')) {
     }
     if ($text -match '(?i)\berase_flash\b') {
         throw "$scriptName must preserve NVS and SPIFFS during normal upgrades"
+    }
+}
+
+foreach ($scriptName in @(
+    'build.ps1', 'flash.ps1', 'monitor.ps1', 'debug.ps1'
+)) {
+    $text = [IO.File]::ReadAllText(
+        (Join-Path $projectRoot "tools/$scriptName"),
+        [Text.Encoding]::UTF8)
+    if ($text -match '(?i)\berase_flash\b') {
+        throw "$scriptName may not erase persistence in a normal workflow"
     }
 }
 
