@@ -103,16 +103,200 @@ function Test-WallpaperProductionEdges {
         }
         $output.ToString()
     }
+    function Get-CMakeRegisterDependencyValues {
+        param([Parameter(Mandatory = $true)][string]$Text)
+        $clean = Remove-CMakeComments -Text $Text
+        $tokens = [Collections.Generic.List[object]]::new()
+        $index = 0
+        while ($index -lt $clean.Length) {
+            if ([char]::IsWhiteSpace($clean[$index])) {
+                $index++
+                continue
+            }
+            if ($clean[$index] -ceq '(' -or $clean[$index] -ceq ')') {
+                $tokens.Add([pscustomobject]@{
+                    Kind = [string]$clean[$index]
+                    Value = [string]$clean[$index]
+                })
+                $index++
+                continue
+            }
+            if ($clean[$index] -ceq '"') {
+                $start = ++$index
+                $value = [Text.StringBuilder]::new()
+                while ($index -lt $clean.Length) {
+                    if ($clean[$index] -ceq '\' -and
+                        $index + 1 -lt $clean.Length) {
+                        $index++
+                        [void]$value.Append($clean[$index])
+                    } elseif ($clean[$index] -ceq '"') {
+                        $index++
+                        break
+                    } else {
+                        [void]$value.Append($clean[$index])
+                    }
+                    $index++
+                }
+                $tokens.Add([pscustomobject]@{
+                    Kind = 'value'
+                    Value = $value.ToString()
+                })
+                continue
+            }
+            if ($clean[$index] -ceq '[') {
+                $bracket = [regex]::Match(
+                    $clean, '\[(?<equals>=*)\[', $index)
+                if ($bracket.Success -and $bracket.Index -eq $index) {
+                    $close = ']' + $bracket.Groups['equals'].Value + ']'
+                    $valueStart = $index + $bracket.Length
+                    $closeIndex = $clean.IndexOf(
+                        $close, $valueStart, [StringComparison]::Ordinal)
+                    if ($closeIndex -lt 0) {
+                        $closeIndex = $clean.Length
+                    }
+                    $tokens.Add([pscustomobject]@{
+                        Kind = 'value'
+                        Value = $clean.Substring(
+                            $valueStart, $closeIndex - $valueStart)
+                    })
+                    $index = [Math]::Min(
+                        $clean.Length, $closeIndex + $close.Length)
+                    continue
+                }
+            }
+            $start = $index
+            while ($index -lt $clean.Length -and
+                -not [char]::IsWhiteSpace($clean[$index]) -and
+                $clean[$index] -cne '(' -and $clean[$index] -cne ')') {
+                $index++
+            }
+            $tokens.Add([pscustomobject]@{
+                Kind = 'word'
+                Value = $clean.Substring($start, $index - $start)
+            })
+        }
+        $keywords = @(
+            'SRCS', 'SRC_DIRS', 'EXCLUDE_SRCS', 'INCLUDE_DIRS',
+            'PRIV_INCLUDE_DIRS', 'REQUIRES', 'PRIV_REQUIRES',
+            'LDFRAGMENTS', 'EMBED_FILES', 'EMBED_TXTFILES', 'WHOLE_ARCHIVE')
+        $dependencies = [Collections.Generic.List[string]]::new()
+        for ($tokenIndex = 0; $tokenIndex -lt $tokens.Count; $tokenIndex++) {
+            if ($tokens[$tokenIndex].Kind -cne 'word' -or
+                $tokens[$tokenIndex].Value -cne 'idf_component_register' -or
+                $tokenIndex + 1 -ge $tokens.Count -or
+                $tokens[$tokenIndex + 1].Kind -cne '(') {
+                continue
+            }
+            $depth = 1
+            $collect = $false
+            for ($cursor = $tokenIndex + 2;
+                 $cursor -lt $tokens.Count -and $depth -gt 0;
+                 $cursor++) {
+                $token = $tokens[$cursor]
+                if ($token.Kind -ceq '(') {
+                    $depth++
+                    continue
+                }
+                if ($token.Kind -ceq ')') {
+                    $depth--
+                    continue
+                }
+                if ($depth -ne 1) {
+                    continue
+                }
+                if ($token.Kind -ceq 'word' -and
+                    $keywords -ccontains $token.Value) {
+                    $collect = $token.Value -cin @(
+                        'REQUIRES', 'PRIV_REQUIRES')
+                    continue
+                }
+                if ($collect) {
+                    $dependencies.Add([string]$token.Value)
+                }
+            }
+        }
+        @($dependencies)
+    }
     function Remove-CCommentsAndLiterals {
         param(
             [Parameter(Mandatory = $true)]
             [AllowEmptyString()][string]$Text
         )
-        [regex]::Replace(
-            $Text,
-            '(?s)/\*.*?\*/|(?m)//.*$|' +
-            '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''',
-            ' ')
+        $output = [Text.StringBuilder]::new()
+        $state = 'code'
+        $index = 0
+        while ($index -lt $Text.Length) {
+            $character = $Text[$index]
+            $next = if ($index + 1 -lt $Text.Length) {
+                $Text[$index + 1]
+            } else {
+                [char]0
+            }
+            if ($state -ceq 'code') {
+                if ($character -ceq '/' -and $next -ceq '/') {
+                    [void]$output.Append('  ')
+                    $index += 2
+                    $state = 'line'
+                    continue
+                }
+                if ($character -ceq '/' -and $next -ceq '*') {
+                    [void]$output.Append('  ')
+                    $index += 2
+                    $state = 'block'
+                    continue
+                }
+                if ($character -ceq '"') {
+                    [void]$output.Append(' ')
+                    $index++
+                    $state = 'string'
+                    continue
+                }
+                if ($character -ceq "'") {
+                    [void]$output.Append(' ')
+                    $index++
+                    $state = 'char'
+                    continue
+                }
+                [void]$output.Append($character)
+                $index++
+                continue
+            }
+            if ($character -ceq "`r" -or $character -ceq "`n") {
+                [void]$output.Append($character)
+                $index++
+                if ($state -ceq 'line') {
+                    $state = 'code'
+                }
+                continue
+            }
+            if ($state -ceq 'block' -and
+                $character -ceq '*' -and $next -ceq '/') {
+                [void]$output.Append('  ')
+                $index += 2
+                $state = 'code'
+                continue
+            }
+            if ($state -cin @('string', 'char') -and
+                $character -ceq '\') {
+                [void]$output.Append(' ')
+                $index++
+                if ($index -lt $Text.Length) {
+                    [void]$output.Append(' ')
+                    $index++
+                }
+                continue
+            }
+            if (($state -ceq 'string' -and $character -ceq '"') -or
+                ($state -ceq 'char' -and $character -ceq "'")) {
+                [void]$output.Append(' ')
+                $index++
+                $state = 'code'
+                continue
+            }
+            [void]$output.Append(' ')
+            $index++
+        }
+        $output.ToString()
     }
     function Get-EdgeQuotedProjectHeaders {
         param(
@@ -125,7 +309,36 @@ function Test-WallpaperProductionEdges {
         ) | Where-Object {
             Test-Path -LiteralPath $_ -PathType Container
         } | ForEach-Object {
-            [IO.Path]::GetFullPath($_).TrimEnd('\') + '\'
+            [IO.Path]::GetFullPath($_).TrimEnd('\')
+        }
+        function Test-EdgeCanonicalHeader {
+            param([Parameter(Mandatory = $true)][string]$Path)
+            $fullPath = [IO.Path]::GetFullPath($Path)
+            $inside = $false
+            foreach ($approvedRoot in $approvedRoots) {
+                if ($fullPath.StartsWith(
+                        $approvedRoot + '\',
+                        [StringComparison]::OrdinalIgnoreCase)) {
+                    $inside = $true
+                    break
+                }
+            }
+            if (-not $inside) {
+                return $false
+            }
+            $volumeRoot = [IO.Path]::GetPathRoot($fullPath)
+            $current = $volumeRoot
+            foreach ($segment in @(
+                $fullPath.Substring($volumeRoot.Length) -split '\\')) {
+                if ($segment.Length -eq 0) { continue }
+                $current = Join-Path $current $segment
+                if (-not (Test-Path -LiteralPath $current)) { return $false }
+                if (((Get-Item -LiteralPath $current -Force).Attributes -band
+                        [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    return $false
+                }
+            }
+            $true
         }
         $headers = @()
         foreach ($approvedRoot in $approvedRoots) {
@@ -139,10 +352,15 @@ function Test-WallpaperProductionEdges {
         $visited = [Collections.Generic.HashSet[string]]::new(
             [StringComparer]::OrdinalIgnoreCase)
         $includedTexts = [Collections.Generic.List[string]]::new()
+        $invalid = $false
         while ($pending.Count -gt 0) {
             $path = $pending.Dequeue()
-            if (-not $visited.Add($path) -or
+            if (-not $visited.Add($path)) {
+                continue
+            }
+            if (-not (Test-EdgeCanonicalHeader -Path $path) -or
                 -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                $invalid = $true
                 continue
             }
             $text = Read-EdgeFile -Path $path
@@ -152,11 +370,14 @@ function Test-WallpaperProductionEdges {
             foreach ($includeMatch in @(
                 [regex]::Matches(
                     $text,
-                    '(?m)^\s*#\s*include\s*"(?<path>[^"]+)"')
+                    '(?m)^\s*#\s*include\s*(?<open>["<])' +
+                    '(?<path>[^">]+)[">]')
             )) {
                 $include = $includeMatch.Groups['path'].Value
+                $quoted = $includeMatch.Groups['open'].Value -ceq '"'
                 if ([IO.Path]::IsPathRooted($include) -or
                     @($include -split '[\\/]+') -contains '..') {
+                    $invalid = $true
                     continue
                 }
                 $relativeInclude = $include.Replace('/', '\')
@@ -166,28 +387,42 @@ function Test-WallpaperProductionEdges {
                         [StringComparer]::OrdinalIgnoreCase)
                 $direct = [IO.Path]::GetFullPath(
                     (Join-Path (Split-Path -Parent $path) $relativeInclude))
-                foreach ($approvedRoot in $approvedRoots) {
-                    if ($direct.StartsWith(
-                            $approvedRoot,
-                            [StringComparison]::OrdinalIgnoreCase) -and
-                        (Test-Path -LiteralPath $direct -PathType Leaf)) {
-                        [void]$candidates.Add($direct)
-                    }
-                }
-                foreach ($header in $headers) {
-                    $headerPath = [IO.Path]::GetFullPath($header.FullName)
-                    if ($headerPath.EndsWith(
-                            $suffix,
-                            [StringComparison]::OrdinalIgnoreCase)) {
-                        [void]$candidates.Add($headerPath)
+                if ((Test-Path -LiteralPath $direct -PathType Leaf) -and
+                    (Test-EdgeCanonicalHeader -Path $direct)) {
+                    [void]$candidates.Add($direct)
+                } else {
+                    foreach ($header in $headers) {
+                        $headerPath = [IO.Path]::GetFullPath($header.FullName)
+                        if ($headerPath.EndsWith(
+                                $suffix,
+                                [StringComparison]::OrdinalIgnoreCase) -and
+                            (Test-EdgeCanonicalHeader -Path $headerPath)) {
+                            [void]$candidates.Add($headerPath)
+                        }
                     }
                 }
                 if ($candidates.Count -eq 1) {
                     $pending.Enqueue(@($candidates)[0])
+                } elseif ($candidates.Count -gt 1 -or
+                    ($quoted -and $include -notmatch
+                        '^(?:esp_[A-Za-z0-9_./-]+|' +
+                        'freertos/[A-Za-z0-9_./-]+|' +
+                        'nvs_[A-Za-z0-9_./-]+|' +
+                        'nvs|sdkconfig|lvgl|' +
+                        'driver/[A-Za-z0-9_./-]+|' +
+                        'hal/[A-Za-z0-9_./-]+|' +
+                        'host/[A-Za-z0-9_./-]+|' +
+                        'nimble/[A-Za-z0-9_./-]+|' +
+                        'os/[A-Za-z0-9_./-]+|' +
+                        'services/[A-Za-z0-9_./-]+)\.h$')) {
+                    $invalid = $true
                 }
             }
         }
-        $includedTexts -join "`n"
+        [pscustomobject]@{
+            Text = $includedTexts -join "`n"
+            Invalid = $invalid
+        }
     }
     function Get-EdgeFunctionBlock {
         param(
@@ -223,18 +458,11 @@ function Test-WallpaperProductionEdges {
 
     $uiCMakePath = Join-Path $uiRoot 'CMakeLists.txt'
     $uiCMake = Read-EdgeFile -Path $uiCMakePath
-    $uiCMakeWithoutComments = Remove-CMakeComments -Text $uiCMake
-    $uiRequireSegments = @(
-        [regex]::Matches(
-            $uiCMakeWithoutComments,
-            '(?is)\b(?:PRIV_)?REQUIRES\b(?<body>.*?)' +
-            '(?=\b(?:SRCS|SRC_DIRS|EXCLUDE_SRCS|INCLUDE_DIRS|' +
-            'PRIV_INCLUDE_DIRS|REQUIRES|PRIV_REQUIRES|LDFRAGMENTS|' +
-            'EMBED_FILES|EMBED_TXTFILES|WHOLE_ARCHIVE)\b|\))')
-    )
-    foreach ($segment in $uiRequireSegments) {
-        if ($segment.Groups['body'].Value -match
-            '(?i)\b(?:app|eebadge_storage|bt|nimble|nvs_flash|spiffs)\b') {
+    foreach ($dependency in @(
+        Get-CMakeRegisterDependencyValues -Text $uiCMake
+    )) {
+        if ($dependency -match
+            '(?i)^(?:app|eebadge_storage|bt|nimble|nvs_flash|spiffs)$') {
             Add-EdgeViolation -Code 'UI_CMAKE_STORAGE' -Path $uiCMakePath
             break
         }
@@ -318,8 +546,9 @@ function Test-WallpaperProductionEdges {
     $workerHeaderClosure = Get-EdgeQuotedProjectHeaders `
         -EntryPath $workerPath -Root $ProjectRoot
     $workerHeadersWithoutLiterals =
-        Remove-CCommentsAndLiterals -Text $workerHeaderClosure
-    if (-not $approvedFrameCallsValid -or
+        Remove-CCommentsAndLiterals -Text $workerHeaderClosure.Text
+    if ($workerHeaderClosure.Invalid -or
+        -not $approvedFrameCallsValid -or
         $workerWithoutApprovedFrames -match
             '(?i)(?:->|\.)\s*frame\b' -or
         $workerHeadersWithoutLiterals -match
@@ -697,6 +926,32 @@ idf_component_register(
     if ($quotedHashCodes -cnotcontains 'UI_CMAKE_STORAGE') {
         $edgeFixtureFailures.Add('missing:CMAKE_QUOTED_HASH_LATER_REQUIRES')
     }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "apps/wallpaper/wallpaper_view.c"
+    INCLUDE_DIRS "REQUIRES eebadge_storage"
+    [=[PRIV_REQUIRES app]=]
+    REQUIRES lvgl app_events)
+'@
+    $fakeKeywordCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($fakeKeywordCodes -ccontains 'UI_CMAKE_STORAGE') {
+        $edgeFixtureFailures.Add('false-positive:CMAKE_VALUE_KEYWORDS')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(SRCS "view.c" REQUIRES "eebadge_storage")
+'@
+    $quotedDependencyCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($quotedDependencyCodes -cnotcontains 'UI_CMAKE_STORAGE') {
+        $edgeFixtureFailures.Add('missing:CMAKE_QUOTED_DEPENDENCY')
+    }
 
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture (
@@ -745,6 +1000,122 @@ void worker(const event_t *event) {
             Sort-Object -Unique)
     if ($headerFrameCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
         $edgeFixtureFailures.Add('missing:WORKER_HEADER_FRAME_ACCESS')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+    allowed(); // comment ends here
+    consume(event[0].frame);
+}
+'@
+    $lineCommentFrameCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($lineCommentFrameCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_AFTER_LINE_COMMENT')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+#include "missing_wallpaper_accessor.h"
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+}
+'@
+    $missingHeaderCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($missingHeaderCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_MISSING_HEADER')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_angle_accessor.h')) `
+        -Encoding utf8 -Value '#define ANGLE_FRAME(value) ((value)->frame)'
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+#include <wallpaper_angle_accessor.h>
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+}
+'@
+    $angleHeaderCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($angleHeaderCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_ANGLE_HEADER_FRAME')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+#include "../outside_wallpaper_accessor.h"
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+}
+'@
+    $traversalHeaderCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($traversalHeaderCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_TRAVERSAL_HEADER')
+    }
+    $ambiguousComponentRoot = Join-Path $wallpaperFixture (
+        'components/fixture_headers')
+    $ambiguousMainRoot = Join-Path $wallpaperFixture 'main/fixture_headers'
+    [void](New-Item -ItemType Directory -Force `
+        -Path $ambiguousComponentRoot, $ambiguousMainRoot)
+    Set-Content -LiteralPath (
+        Join-Path $ambiguousComponentRoot 'shared_wallpaper_accessor.h') `
+        -Encoding utf8 -Value '#define SHARED_ACCESSOR_ONE(value) (value)'
+    Set-Content -LiteralPath (
+        Join-Path $ambiguousMainRoot 'shared_wallpaper_accessor.h') `
+        -Encoding utf8 -Value '#define SHARED_ACCESSOR_TWO(value) ((value)->frame)'
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/wallpaper_io_worker.c')) `
+        -Encoding utf8 -Value @'
+#include "shared_wallpaper_accessor.h"
+void worker(const event_t *event) {
+    wallpaper_protocol_decode_control(
+        event->frame, event->frame_length, &control);
+    wallpaper_protocol_decode_data(
+        event->frame, event->frame_length, &data);
+}
+'@
+    $ambiguousHeaderCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($ambiguousHeaderCodes -cnotcontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('missing:WORKER_AMBIGUOUS_HEADER')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture (
+            'components/app/services/wallpaper/shared_wallpaper_accessor.h')) `
+        -Encoding utf8 -Value '#define SHARED_ACCESSOR(value) (value)'
+    $localHeaderCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($localHeaderCodes -ccontains 'WORKER_RAW_FRAME_PARSE') {
+        $edgeFixtureFailures.Add('false-positive:WORKER_LOCAL_PRECEDENCE')
     }
     if ($edgeFixtureFailures.Count -ne 0) {
         throw "Wallpaper edge fixture failures: $(
