@@ -58,9 +58,11 @@ function Test-WallpaperProductionEdges {
 
     $uiCMakePath = Join-Path $uiRoot 'CMakeLists.txt'
     $uiCMake = Read-EdgeFile -Path $uiCMakePath
+    $uiCMakeWithoutComments = [regex]::Replace(
+        $uiCMake, '(?m)#.*$', '')
     $uiRequireSegments = @(
         [regex]::Matches(
-            $uiCMake,
+            $uiCMakeWithoutComments,
             '(?is)\b(?:PRIV_)?REQUIRES\b(?<body>.*?)' +
             '(?=\b(?:SRCS|SRC_DIRS|EXCLUDE_SRCS|INCLUDE_DIRS|' +
             'PRIV_INCLUDE_DIRS|REQUIRES|PRIV_REQUIRES|LDFRAGMENTS|' +
@@ -149,7 +151,8 @@ function Test-WallpaperProductionEdges {
             $workerWithoutApprovedFrames, $approvedCallPattern, '')
     }
     if (-not $approvedFrameCallsValid -or
-        $workerWithoutApprovedFrames -match '(?i)\bevent\s*->\s*frame\b') {
+        $workerWithoutApprovedFrames -match
+            '(?i)(?:->|\.)\s*frame\b') {
         Add-EdgeViolation -Code 'WORKER_RAW_FRAME_PARSE' `
             -Path $workerPath
     }
@@ -440,9 +443,8 @@ void worker(const event_t *event) {
         event->frame, event->frame_length, &control);
     wallpaper_protocol_decode_data(
         event->frame, event->frame_length, &data);
-    unsigned first = *event->frame;
-    unsigned word = read_u16(event->frame);
-    consume(event->frame + 2);
+    unsigned first = (*event).frame[0];
+    unsigned word = event[0].frame[1];
     (void)first;
     (void)word;
 }
@@ -465,6 +467,7 @@ void worker(const event_t *event) {
         $edgeFixtureViolations |
             ForEach-Object { $_.Code } |
             Sort-Object -Unique)
+    $edgeFixtureFailures = [Collections.Generic.List[string]]::new()
     foreach ($requiredCode in @(
         'UI_CMAKE_STORAGE',
         'VIEW_SERVICE_DEPENDENCY',
@@ -473,8 +476,28 @@ void worker(const event_t *event) {
         'RESPONSIBILITY_UNWIRED'
     )) {
         if ($edgeFixtureCodes -cnotcontains $requiredCode) {
-            throw "Wallpaper edge fixture did not reject $requiredCode"
+            $edgeFixtureFailures.Add("missing:$requiredCode")
         }
+    }
+    Set-Content -LiteralPath (
+        Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "apps/wallpaper/wallpaper_view.c"
+    REQUIRES lvgl app_events
+    # PRIV_REQUIRES eebadge_storage
+    INCLUDE_DIRS ".")
+'@
+    $commentFixtureCodes = @(
+        Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
+            ForEach-Object { $_.Code } |
+            Sort-Object -Unique)
+    if ($commentFixtureCodes -ccontains 'UI_CMAKE_STORAGE') {
+        $edgeFixtureFailures.Add('false-positive:CMAKE_COMMENT_REQUIRES')
+    }
+    if ($edgeFixtureFailures.Count -ne 0) {
+        throw "Wallpaper edge fixture failures: $(
+            $edgeFixtureFailures -join ', ')"
     }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())

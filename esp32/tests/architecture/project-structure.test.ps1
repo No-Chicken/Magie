@@ -24,6 +24,507 @@ function Test-WallpaperRuntimeContracts {
         }
         [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
     }
+    function Test-CIdentifier {
+        param([Parameter(Mandatory = $true)][string]$Token)
+        $Token -match '^[A-Za-z_][A-Za-z0-9_]*$'
+    }
+    function Get-CTokenSlice {
+        param(
+            [Parameter(Mandatory = $true)][object[]]$Tokens,
+            [Parameter(Mandatory = $true)][int]$Start,
+            [Parameter(Mandatory = $true)][int]$EndExclusive
+        )
+        if ($EndExclusive -le $Start) {
+            return @()
+        }
+        @($Tokens[$Start..($EndExclusive - 1)])
+    }
+    function Get-CMatchingTokenIndex {
+        param(
+            [Parameter(Mandatory = $true)][object[]]$Tokens,
+            [Parameter(Mandatory = $true)][int]$Start,
+            [Parameter(Mandatory = $true)][string]$Open,
+            [Parameter(Mandatory = $true)][string]$Close
+        )
+        $depth = 0
+        for ($index = $Start; $index -lt $Tokens.Count; $index++) {
+            if ($Tokens[$index] -ceq $Open) {
+                $depth++
+            } elseif ($Tokens[$index] -ceq $Close) {
+                $depth--
+                if ($depth -eq 0) {
+                    return $index
+                }
+            }
+        }
+        -1
+    }
+    function Get-CStatementEndIndex {
+        param(
+            [Parameter(Mandatory = $true)][object[]]$Tokens,
+            [Parameter(Mandatory = $true)][int]$Start
+        )
+        $braceDepth = 0
+        $bracketDepth = 0
+        $parenDepth = 0
+        for ($index = $Start; $index -lt $Tokens.Count; $index++) {
+            switch -CaseSensitive ($Tokens[$index]) {
+                '{' { $braceDepth++; break }
+                '}' { $braceDepth--; break }
+                '[' { $bracketDepth++; break }
+                ']' { $bracketDepth--; break }
+                '(' { $parenDepth++; break }
+                ')' { $parenDepth--; break }
+                ';' {
+                    if ($braceDepth -eq 0 -and
+                        $bracketDepth -eq 0 -and
+                        $parenDepth -eq 0) {
+                        return $index
+                    }
+                    break
+                }
+            }
+        }
+        -1
+    }
+    function Get-CTypeTokens {
+        param([Parameter(Mandatory = $true)][string]$Text)
+        $withoutComments = [regex]::Replace(
+            $Text, '(?s)/\*.*?\*/|(?m)//.*$', ' ')
+        $withoutDirectives = [regex]::Replace(
+            $withoutComments, '(?m)^\s*#.*$', ' ')
+        $withoutLiterals = [regex]::Replace(
+            $withoutDirectives,
+            '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''',
+            ' ')
+        @(
+            [regex]::Matches(
+                $withoutLiterals,
+                '[A-Za-z_][A-Za-z0-9_]*|' +
+                '0[xX][0-9A-Fa-f]+|[0-9]+|[{}()\[\]*;,]') |
+                ForEach-Object { $_.Value }
+        )
+    }
+    function Get-ReachableProjectHeaderText {
+        param(
+            [Parameter(Mandatory = $true)][string]$EntryPath,
+            [Parameter(Mandatory = $true)][string]$Root
+        )
+        $projectHeaders = @()
+        foreach ($sourceRoot in @(
+            (Join-Path $Root 'components'),
+            (Join-Path $Root 'main')
+        )) {
+            if (Test-Path -LiteralPath $sourceRoot -PathType Container) {
+                $projectHeaders += @(
+                    Get-ChildItem -LiteralPath $sourceRoot -Recurse -File |
+                        Where-Object { $_.Extension -in @('.h', '.hpp') })
+            }
+        }
+        $pending = [Collections.Generic.Queue[string]]::new()
+        $pending.Enqueue([IO.Path]::GetFullPath($EntryPath))
+        $visited = [Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::OrdinalIgnoreCase)
+        $texts = [Collections.Generic.List[string]]::new()
+        $unresolved = [Collections.Generic.List[string]]::new()
+        while ($pending.Count -gt 0) {
+            $path = $pending.Dequeue()
+            if (-not $visited.Add($path)) {
+                continue
+            }
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                $unresolved.Add($path)
+                continue
+            }
+            $text = Read-RuntimeFile -Path $path
+            $texts.Add($text)
+            foreach ($includeMatch in @(
+                [regex]::Matches(
+                    $text,
+                    '(?m)^\s*#\s*include\s*"(?<path>[^"]+)"')
+            )) {
+                $include = $includeMatch.Groups['path'].Value
+                $relativeInclude = $include.Replace('/', '\')
+                $includeSuffix = '\' + $relativeInclude.TrimStart('\')
+                $candidatePaths =
+                    [Collections.Generic.HashSet[string]]::new(
+                        [StringComparer]::OrdinalIgnoreCase)
+                $relativeCandidate = Join-Path (
+                    Split-Path -Parent $path) $relativeInclude
+                if (Test-Path -LiteralPath $relativeCandidate -PathType Leaf) {
+                    [void]$candidatePaths.Add(
+                        [IO.Path]::GetFullPath($relativeCandidate))
+                }
+                foreach ($header in $projectHeaders) {
+                    $headerPath = [IO.Path]::GetFullPath($header.FullName)
+                    if ($headerPath.EndsWith(
+                            $includeSuffix,
+                            [StringComparison]::OrdinalIgnoreCase)) {
+                        [void]$candidatePaths.Add($headerPath)
+                    }
+                }
+                if ($candidatePaths.Count -eq 1) {
+                    $pending.Enqueue(@($candidatePaths)[0])
+                } else {
+                    $unresolved.Add("$path -> $include")
+                }
+            }
+        }
+        [pscustomobject]@{
+            Text = $texts -join "`n"
+            UnresolvedIncludes = @($unresolved)
+        }
+    }
+    function Get-CTypeDefinitions {
+        param([Parameter(Mandatory = $true)][object[]]$Tokens)
+        $definitions = @{}
+
+        for ($index = 0; $index -lt $Tokens.Count; $index++) {
+            $kind = $Tokens[$index]
+            if ($kind -cnotin @('struct', 'union', 'enum')) {
+                continue
+            }
+            $cursor = $index + 1
+            $tag = ''
+            if ($cursor -lt $Tokens.Count -and
+                (Test-CIdentifier -Token $Tokens[$cursor])) {
+                $tag = $Tokens[$cursor]
+                $cursor++
+            }
+            if ($tag.Length -eq 0 -or
+                $cursor -ge $Tokens.Count -or
+                $Tokens[$cursor] -cne '{') {
+                continue
+            }
+            $close = Get-CMatchingTokenIndex `
+                -Tokens $Tokens -Start $cursor -Open '{' -Close '}'
+            if ($close -lt 0) {
+                continue
+            }
+            $key = "$kind`:$tag"
+            if ($kind -ceq 'enum') {
+                $definitions[$key] = [pscustomobject]@{ Kind = 'enum' }
+            } else {
+                $definitions[$key] = [pscustomobject]@{
+                    Kind = 'composite'
+                    Tokens = @(
+                        Get-CTokenSlice -Tokens $Tokens `
+                            -Start ($cursor + 1) -EndExclusive $close)
+                }
+            }
+        }
+
+        for ($index = 0; $index -lt $Tokens.Count; $index++) {
+            if ($Tokens[$index] -cne 'typedef') {
+                continue
+            }
+            $end = Get-CStatementEndIndex `
+                -Tokens $Tokens -Start ($index + 1)
+            if ($end -lt 0) {
+                continue
+            }
+            $statement = @(
+                Get-CTokenSlice -Tokens $Tokens `
+                    -Start ($index + 1) -EndExclusive $end)
+            if ($statement.Count -eq 0) {
+                $index = $end
+                continue
+            }
+            $kind = $statement[0]
+            $brace = [Array]::IndexOf($statement, '{')
+            if ($kind -cin @('struct', 'union', 'enum') -and
+                $brace -ge 0) {
+                $close = Get-CMatchingTokenIndex `
+                    -Tokens $statement -Start $brace -Open '{' -Close '}'
+                if ($close -ge 0) {
+                    $alias = ''
+                    for ($cursor = $close + 1;
+                         $cursor -lt $statement.Count;
+                         $cursor++) {
+                        if (Test-CIdentifier -Token $statement[$cursor]) {
+                            $alias = $statement[$cursor]
+                            break
+                        }
+                    }
+                    if ($alias.Length -gt 0) {
+                        if ($kind -ceq 'enum') {
+                            $definitions[$alias] =
+                                [pscustomobject]@{ Kind = 'enum' }
+                        } else {
+                            $definitions[$alias] = [pscustomobject]@{
+                                Kind = 'composite'
+                                Tokens = @(
+                                    Get-CTokenSlice -Tokens $statement `
+                                        -Start ($brace + 1) `
+                                        -EndExclusive $close)
+                            }
+                        }
+                    }
+                }
+                $index = $end
+                continue
+            }
+
+            $bracketDepth = 0
+            $aliasIndex = -1
+            for ($cursor = $statement.Count - 1;
+                 $cursor -ge 0;
+                 $cursor--) {
+                if ($statement[$cursor] -ceq ']') {
+                    $bracketDepth++
+                    continue
+                }
+                if ($statement[$cursor] -ceq '[') {
+                    $bracketDepth--
+                    continue
+                }
+                if ($bracketDepth -eq 0 -and
+                    (Test-CIdentifier -Token $statement[$cursor])) {
+                    $aliasIndex = $cursor
+                    break
+                }
+            }
+            if ($aliasIndex -gt 0) {
+                $alias = $statement[$aliasIndex]
+                if ($kind -ceq 'enum') {
+                    $definitions[$alias] =
+                        [pscustomobject]@{ Kind = 'enum' }
+                } else {
+                    $declaration =
+                        [Collections.Generic.List[string]]::new()
+                    for ($cursor = 0;
+                         $cursor -lt $statement.Count;
+                         $cursor++) {
+                        if ($cursor -ne $aliasIndex) {
+                            $declaration.Add($statement[$cursor])
+                        }
+                    }
+                    $definitions[$alias] = [pscustomobject]@{
+                        Kind = 'alias'
+                        Tokens = @($declaration)
+                    }
+                }
+            }
+            $index = $end
+        }
+        $definitions
+    }
+    function Test-WallpaperUiTypeClosure {
+        param(
+            [Parameter(Mandatory = $true)][string]$EntryPath,
+            [Parameter(Mandatory = $true)][string]$Root
+        )
+        $closure = Get-ReachableProjectHeaderText `
+            -EntryPath $EntryPath -Root $Root
+        $tokens = @(Get-CTypeTokens -Text $closure.Text)
+        $definitions = Get-CTypeDefinitions -Tokens $tokens
+        $knownPrimitives = [Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::Ordinal)
+        foreach ($primitive in @(
+            'void', 'char', 'signed', 'unsigned', 'short', 'int', 'long',
+            'float', 'double', '_Bool', 'bool', 'size_t', 'ssize_t',
+            'intptr_t', 'uintptr_t', 'ptrdiff_t', 'wchar_t',
+            'int8_t', 'uint8_t', 'int16_t', 'uint16_t',
+            'int32_t', 'uint32_t', 'int64_t', 'uint64_t',
+            'int_least8_t', 'uint_least8_t', 'int_least16_t',
+            'uint_least16_t', 'int_least32_t', 'uint_least32_t',
+            'int_least64_t', 'uint_least64_t', 'int_fast8_t',
+            'uint_fast8_t', 'int_fast16_t', 'uint_fast16_t',
+            'int_fast32_t', 'uint_fast32_t', 'int_fast64_t',
+            'uint_fast64_t', 'intmax_t', 'uintmax_t'
+        )) {
+            [void]$knownPrimitives.Add($primitive)
+        }
+        $qualifiers = [Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::Ordinal)
+        foreach ($qualifier in @(
+            'const', 'volatile', 'restrict', '_Atomic',
+            'static', 'extern', 'register'
+        )) {
+            [void]$qualifiers.Add($qualifier)
+        }
+        $findings = [pscustomobject]@{
+            Pointer = $false
+            Pixels = $false
+            Unknown = ($closure.UnresolvedIncludes.Count -ne 0)
+            ReachedItem = $false
+        }
+        $pendingTypes = [Collections.Generic.Queue[string]]::new()
+        $visitedTypes = [Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::Ordinal)
+
+        function Test-UnsafeCTypeTokens {
+            param(
+                [Parameter(Mandatory = $true)][object[]]$DeclarationTokens,
+                [string]$Name = ''
+            )
+            if ($DeclarationTokens -ccontains '*') {
+                $findings.Pointer = $true
+            }
+            foreach ($token in @($Name) + $DeclarationTokens) {
+                $tokenText = [string]$token
+                if ($tokenText.Length -eq 0) {
+                    continue
+                }
+                if (-not (Test-CIdentifier -Token $tokenText)) {
+                    if ($tokenText -ceq '434312') {
+                        $findings.Pixels = $true
+                    }
+                    continue
+                }
+                $parts = @($tokenText -split '_')
+                if ($parts -contains 'pixel' -or
+                    $parts -contains 'pixels' -or
+                    $parts -contains 'rgb565') {
+                    $findings.Pixels = $true
+                }
+            }
+        }
+        function Add-ReachableCType {
+            param(
+                [Parameter(Mandatory = $true)][object[]]$DeclarationTokens
+            )
+            $cursor = 0
+            while ($cursor -lt $DeclarationTokens.Count -and
+                $qualifiers.Contains([string]$DeclarationTokens[$cursor])) {
+                $cursor++
+            }
+            if ($cursor -ge $DeclarationTokens.Count) {
+                return
+            }
+            $first = [string]$DeclarationTokens[$cursor]
+            if ($first -cin @('struct', 'union')) {
+                $kind = $first
+                $cursor++
+                $tag = ''
+                if ($cursor -lt $DeclarationTokens.Count -and
+                    (Test-CIdentifier `
+                        -Token ([string]$DeclarationTokens[$cursor]))) {
+                    $tag = [string]$DeclarationTokens[$cursor]
+                    $cursor++
+                }
+                if ($cursor -lt $DeclarationTokens.Count -and
+                    $DeclarationTokens[$cursor] -ceq '{') {
+                    $close = Get-CMatchingTokenIndex `
+                        -Tokens $DeclarationTokens -Start $cursor `
+                        -Open '{' -Close '}'
+                    if ($close -lt 0) {
+                        $findings.Unknown = $true
+                    } else {
+                        Test-CCompositeBody -BodyTokens @(
+                            Get-CTokenSlice -Tokens $DeclarationTokens `
+                                -Start ($cursor + 1) -EndExclusive $close)
+                    }
+                    return
+                }
+                $key = "$kind`:$tag"
+                if ($tag.Length -eq 0 -or
+                    -not $definitions.ContainsKey($key)) {
+                    $findings.Unknown = $true
+                } else {
+                    $pendingTypes.Enqueue($key)
+                }
+                return
+            }
+            if ($first -ceq 'enum') {
+                $cursor++
+                if ($cursor -lt $DeclarationTokens.Count -and
+                    $DeclarationTokens[$cursor] -ceq '{') {
+                    return
+                }
+                if ($cursor -ge $DeclarationTokens.Count) {
+                    $findings.Unknown = $true
+                    return
+                }
+                $key = "enum`:$($DeclarationTokens[$cursor])"
+                if (-not $definitions.ContainsKey($key)) {
+                    $findings.Unknown = $true
+                }
+                return
+            }
+            if ($knownPrimitives.Contains($first)) {
+                return
+            }
+            if ($definitions.ContainsKey($first)) {
+                $pendingTypes.Enqueue($first)
+            } else {
+                $findings.Unknown = $true
+            }
+        }
+        function Test-CCompositeBody {
+            param([Parameter(Mandatory = $true)][object[]]$BodyTokens)
+            $start = 0
+            $braceDepth = 0
+            $bracketDepth = 0
+            $parenDepth = 0
+            for ($index = 0; $index -lt $BodyTokens.Count; $index++) {
+                switch -CaseSensitive ($BodyTokens[$index]) {
+                    '{' { $braceDepth++; break }
+                    '}' { $braceDepth--; break }
+                    '[' { $bracketDepth++; break }
+                    ']' { $bracketDepth--; break }
+                    '(' { $parenDepth++; break }
+                    ')' { $parenDepth--; break }
+                    ';' {
+                        if ($braceDepth -eq 0 -and
+                            $bracketDepth -eq 0 -and
+                            $parenDepth -eq 0) {
+                            $declaration = @(
+                                Get-CTokenSlice -Tokens $BodyTokens `
+                                    -Start $start -EndExclusive $index)
+                            if ($declaration.Count -gt 0) {
+                                Test-UnsafeCTypeTokens `
+                                    -DeclarationTokens $declaration
+                                Add-ReachableCType `
+                                    -DeclarationTokens $declaration
+                            }
+                            $start = $index + 1
+                        }
+                        break
+                    }
+                }
+            }
+            if ($start -lt $BodyTokens.Count) {
+                $findings.Unknown = $true
+            }
+        }
+
+        $stateType = 'app_ui_wallpaper_state_t'
+        $itemType = 'app_ui_wallpaper_item_t'
+        if (-not $definitions.ContainsKey($stateType) -or
+            -not $definitions.ContainsKey($itemType)) {
+            $findings.Pointer = $true
+            $findings.Pixels = $true
+            $findings.Unknown = $true
+            return $findings
+        }
+        $pendingTypes.Enqueue($stateType)
+        while ($pendingTypes.Count -gt 0) {
+            $name = $pendingTypes.Dequeue()
+            if (-not $visitedTypes.Add($name)) {
+                continue
+            }
+            if ($name -ceq $itemType) {
+                $findings.ReachedItem = $true
+            }
+            $definition = $definitions[$name]
+            if ($definition.Kind -ceq 'enum') {
+                continue
+            }
+            $definitionTokens = @($definition.Tokens)
+            Test-UnsafeCTypeTokens `
+                -DeclarationTokens $definitionTokens -Name $name
+            if ($definition.Kind -ceq 'composite') {
+                Test-CCompositeBody -BodyTokens $definitionTokens
+            } else {
+                Add-ReachableCType -DeclarationTokens $definitionTokens
+            }
+        }
+        if (-not $findings.ReachedItem) {
+            $findings.Unknown = $true
+        }
+        $findings
+    }
 
     $appRoot = Join-Path $ProjectRoot 'components/app'
     $transportHeaderPath = Join-Path $appRoot (
@@ -135,12 +636,36 @@ function Test-WallpaperRuntimeContracts {
     $workerFullPath = [IO.Path]::GetFullPath($workerPath)
     $runtimeFullPath = [IO.Path]::GetFullPath($runtimePath)
     $taskCreatePattern = '\bxTaskCreate[A-Za-z0-9_]*\s*\('
-    $wallpaperIoPattern =
-        '(?im)^\s*#\s*include\s*[<"][^>"]*wallpaper_(?:' +
-        'io_worker|protocol|transfer_service|repository|ble_transport|' +
-        'manifest|owner_store)\.h[>"]|' +
-        '(?i)\bwallpaper_(?:io_worker|protocol|transfer_service|' +
-        'repository|ble_transport|manifest|owner_store)_\w+\s*\('
+    $knownWallpaperIoPaths =
+        [Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::OrdinalIgnoreCase)
+    foreach ($relativePath in @(
+        'components/app/tasks/task_wallpaper.c',
+        'components/app/services/wallpaper/wallpaper_io_worker.c',
+        'components/app/services/wallpaper/wallpaper_protocol.c',
+        'components/app/services/wallpaper/wallpaper_transfer_service.c',
+        'components/app/services/wallpaper/wallpaper_io_reset_guard.c',
+        'components/app/services/wallpaper/wallpaper_io_shutdown_guard.c',
+        'components/app/providers/storage/wallpaper/wallpaper_repository.c',
+        'components/app/providers/storage/wallpaper/wallpaper_manifest.c',
+        'components/app/providers/ble/wallpaper/wallpaper_ble_transport.c',
+        'components/app/providers/ble/wallpaper/wallpaper_ble_fence.c',
+        'components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.c',
+        'components/app/providers/ble/wallpaper/wallpaper_owner_store.c'
+    )) {
+        [void]$knownWallpaperIoPaths.Add(
+            [IO.Path]::GetFullPath((Join-Path $ProjectRoot $relativePath)))
+    }
+    $wallpaperIoDependencyPattern =
+        '(?im)^\s*#\s*include\s*[<"](?:' +
+        '(?:[^>"]*/)?task_wallpaper\.h|' +
+        '(?:[^>"]*/)?wallpaper_(?:io_worker|protocol|transfer_service|' +
+        'repository|ble_transport|manifest|owner_store)\.h|' +
+        'eebadge/storage\.h)[>"]|' +
+        '(?i)\b(?:task_wallpaper|' +
+        'wallpaper_(?:io_worker|protocol|transfer_service|repository|' +
+        'ble_transport|manifest|owner_store)|' +
+        'eebadge_(?:blob|kv))_\w+\s*\('
     foreach ($root in @(
         (Join-Path $ProjectRoot 'components'),
         (Join-Path $ProjectRoot 'main')
@@ -156,108 +681,43 @@ function Test-WallpaperRuntimeContracts {
         )) {
             $text = Read-RuntimeFile -Path $file.FullName
             $count = [regex]::Matches($text, $taskCreatePattern).Count
-            if ($count -eq 0) {
-                continue
-            }
             $fullPath = [IO.Path]::GetFullPath($file.FullName)
             $isWallpaperWorker = $fullPath -ceq $workerFullPath
             $isRuntimeTask = $fullPath -ceq $runtimeFullPath
+            if ($count -eq 0) {
+                if ($isWallpaperWorker -or $isRuntimeTask) {
+                    Add-RuntimeViolation -Code 'EXTRA_TASK_CREATE' `
+                        -Path $file.FullName
+                }
+                continue
+            }
+            $ownsWallpaperIo =
+                $knownWallpaperIoPaths.Contains($fullPath) -or
+                $text -match $wallpaperIoDependencyPattern
             if ((($isWallpaperWorker -or $isRuntimeTask) -and
                     ($count -ne 1 -or
                      $text -notmatch '\bxTaskCreate\s*\(')) -or
                 (-not $isWallpaperWorker -and
                     -not $isRuntimeTask -and
                     $count -gt 0 -and
-                    $text -match $wallpaperIoPattern)) {
+                    $ownsWallpaperIo)) {
                 Add-RuntimeViolation -Code 'EXTRA_TASK_CREATE' `
                     -Path $file.FullName
             }
         }
     }
 
-    $typeDefinitions = @{}
-    foreach ($structure in @(
-        [regex]::Matches(
-            $uiState,
-            '(?s)typedef\s+struct\s*\{(?<body>.*?)\}\s*' +
-            '(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*;')
-    )) {
-        $typeDefinitions[$structure.Groups['name'].Value] =
-            $structure.Groups['body'].Value
-    }
-    foreach ($alias in @(
-        [regex]::Matches(
-            $uiState,
-            '(?m)^\s*typedef\s+(?!struct\b|union\b|enum\b)' +
-            '(?<definition>[^;\r\n]*?)' +
-            '\b(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*' +
-            '(?<suffix>(?:\[[^\]\r\n]*\]\s*)*)\s*;')
-    )) {
-        $typeDefinitions[$alias.Groups['name'].Value] =
-            ($alias.Groups['definition'].Value +
-             $alias.Groups['suffix'].Value)
-    }
-
-    $stateType = 'app_ui_wallpaper_state_t'
-    $itemType = 'app_ui_wallpaper_item_t'
-    if (-not $typeDefinitions.ContainsKey($stateType) -or
-        -not $typeDefinitions.ContainsKey($itemType)) {
+    $uiTypeFindings = Test-WallpaperUiTypeClosure `
+        -EntryPath $uiStatePath -Root $ProjectRoot
+    if ($uiTypeFindings.Pointer) {
         Add-RuntimeViolation -Code 'WALLPAPER_UI_POINTER' -Path $uiStatePath
+    }
+    if ($uiTypeFindings.Pixels) {
         Add-RuntimeViolation -Code 'WALLPAPER_UI_PIXELS' -Path $uiStatePath
-    } else {
-        $pendingTypes = [Collections.Generic.Queue[string]]::new()
-        $pendingTypes.Enqueue($stateType)
-        $visitedTypes = [Collections.Generic.HashSet[string]]::new(
-            [StringComparer]::Ordinal)
-        $pointerFound = $false
-        $pixelsFound = $false
-        while ($pendingTypes.Count -gt 0) {
-            $name = $pendingTypes.Dequeue()
-            if (-not $visitedTypes.Add($name)) {
-                continue
-            }
-            $definition = [string]$typeDefinitions[$name]
-            if ($definition.Contains('*')) {
-                $pointerFound = $true
-            }
-            foreach ($identifier in @(
-                [regex]::Matches(
-                    ($name + ' ' + $definition),
-                    '\b[A-Za-z_][A-Za-z0-9_]*\b')
-            )) {
-                $identifierParts = @($identifier.Value -split '_')
-                if ($identifierParts -contains 'pixel' -or
-                    $identifierParts -contains 'pixels' -or
-                    $identifierParts -contains 'rgb565') {
-                    $pixelsFound = $true
-                }
-            }
-            if ($definition -match '\[\s*434312\s*\]') {
-                $pixelsFound = $true
-            }
-            foreach ($typeMatch in @(
-                [regex]::Matches(
-                    $definition, '\b[A-Za-z_][A-Za-z0-9_]*\b')
-            )) {
-                $embedded = $typeMatch.Value
-                if ($typeDefinitions.ContainsKey($embedded) -and
-                    -not $visitedTypes.Contains($embedded)) {
-                    $pendingTypes.Enqueue($embedded)
-                }
-            }
-        }
-        if (-not $visitedTypes.Contains($itemType)) {
-            $pointerFound = $true
-            $pixelsFound = $true
-        }
-        if ($pointerFound) {
-            Add-RuntimeViolation -Code 'WALLPAPER_UI_POINTER' `
-                -Path $uiStatePath
-        }
-        if ($pixelsFound) {
-            Add-RuntimeViolation -Code 'WALLPAPER_UI_PIXELS' `
-                -Path $uiStatePath
-        }
+    }
+    if ($uiTypeFindings.Unknown) {
+        Add-RuntimeViolation -Code 'WALLPAPER_UI_UNKNOWN_TYPE' `
+            -Path $uiStatePath
     }
 
     $violations
@@ -305,25 +765,6 @@ foreach ($relativePath in $requiredWallpaperFiles) {
     if (-not (Test-Path -LiteralPath (
             Join-Path $projectRoot $relativePath) -PathType Leaf)) {
         throw "Missing separated Wallpaper responsibility: $relativePath"
-    }
-}
-
-$wallpaperSources = @(
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'components') `
-        -Recurse -File -Filter '*wallpaper*.c')
-$workerSourcePath = Join-Path $projectRoot (
-    'components/app/services/wallpaper/wallpaper_io_worker.c')
-$workerText = [IO.File]::ReadAllText(
-    $workerSourcePath, [Text.Encoding]::UTF8)
-if ([regex]::Matches($workerText, '\bxTaskCreate\s*\(').Count -ne 1) {
-    throw 'Wallpaper I/O worker must own exactly one long-running task'
-}
-foreach ($source in $wallpaperSources) {
-    if ($source.FullName -cne $workerSourcePath -and
-        [IO.File]::ReadAllText(
-            $source.FullName, [Text.Encoding]::UTF8) -match
-        '\bxTaskCreate\s*\(') {
-        throw "Additional long-running Wallpaper task: $($source.FullName)"
     }
 }
 
@@ -482,20 +923,39 @@ void start(void) {
 '@
     Set-Content -LiteralPath (
         Join-Path $runtimeFixture (
+            'components/app_events/include/eebadge/events/' +
+            'wallpaper_ui_extra.h')) `
+        -Encoding utf8 -Value @'
+typedef uint8_t *app_ui_included_pointer_t;
+'@
+    Set-Content -LiteralPath (
+        Join-Path $runtimeFixture (
             'components/app_events/include/eebadge/events/ui_state.h')) `
         -Encoding utf8 -Value @'
+#include "wallpaper_ui_extra.h"
 #define APP_UI_QUEUE_CAPACITY 16U
-typedef uint8_t *app_ui_blob_pointer_t;
-typedef app_ui_blob_pointer_t app_ui_nested_pointer_t;
-typedef uint16_t image_pixels_t[4];
-typedef image_pixels_t app_ui_nested_pixels_t;
+typedef enum {
+    APP_UI_WALLPAPER_KIND_BUILT_IN = 0
+} app_ui_wallpaper_kind_t;
+typedef union app_ui_wallpaper_union {
+    app_ui_included_pointer_t payload;
+} app_ui_wallpaper_union_t;
+struct app_ui_wallpaper_tagged {
+    app_ui_wallpaper_union_t owner;
+    union {
+        uint16_t rgb565[4];
+    } image;
+};
+typedef
+    struct app_ui_wallpaper_tagged
+    app_ui_multiline_alias_t;
 typedef struct {
-    app_ui_nested_pointer_t payload;
-    app_ui_nested_pixels_t image;
+    app_ui_wallpaper_kind_t kind;
 } app_ui_wallpaper_item_t;
-typedef app_ui_wallpaper_item_t app_ui_item_alias_t;
 typedef struct {
-    app_ui_item_alias_t items[4];
+    app_ui_multiline_alias_t metadata;
+    app_ui_unknown_payload_t unknown;
+    app_ui_wallpaper_item_t items[4];
 } app_ui_wallpaper_state_t;
 '@
     Set-Content -LiteralPath (
@@ -519,8 +979,10 @@ void unrelated_start(void) {
     Set-Content -LiteralPath (
         Join-Path $runtimeFixture 'components/misc/persistence_bridge.c') `
         -Encoding utf8 -Value @'
-#include "wallpaper_repository.h"
+#include "task_wallpaper.h"
+#include "eebadge/storage.h"
 void bad_extra(void) {
+    eebadge_blob_read("wallpaper", 0, 0, 0, 0, 0);
     xTaskCreatePinnedToCore(io_task, "hidden_io", 1, 0, 1, 0, 0);
 }
 '@
@@ -530,6 +992,7 @@ void bad_extra(void) {
         $runtimeFixtureViolations |
             ForEach-Object { $_.Code } |
             Sort-Object -Unique)
+    $runtimeFixtureFailures = [Collections.Generic.List[string]]::new()
     foreach ($requiredCode in @(
         'CALLBACK_CAPACITY_NOT_WIRED',
         'CALLBACK_QUEUE_NOT_ZERO_WAIT',
@@ -541,10 +1004,11 @@ void bad_extra(void) {
         'RESULT_DRAIN_BUDGET',
         'EXTRA_TASK_CREATE',
         'WALLPAPER_UI_POINTER',
-        'WALLPAPER_UI_PIXELS'
+        'WALLPAPER_UI_PIXELS',
+        'WALLPAPER_UI_UNKNOWN_TYPE'
     )) {
         if ($runtimeFixtureCodes -cnotcontains $requiredCode) {
-            throw "Wallpaper runtime fixture did not reject $requiredCode"
+            $runtimeFixtureFailures.Add("missing:$requiredCode")
         }
     }
     $extraTaskViolations = @(
@@ -553,7 +1017,12 @@ void bad_extra(void) {
     if ($extraTaskViolations.Count -ne 1 -or
         [IO.Path]::GetFileName(
             $extraTaskViolations[0].Path) -cne 'persistence_bridge.c') {
-        throw 'Wallpaper task fixture did not isolate the I/O-related task'
+        $runtimeFixtureFailures.Add(
+            'task-scope:expected-only-persistence_bridge.c')
+    }
+    if ($runtimeFixtureFailures.Count -ne 0) {
+        throw "Wallpaper runtime fixture failures: $(
+            $runtimeFixtureFailures -join ', ')"
     }
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
