@@ -195,7 +195,7 @@ static bool kv_get(void *ctx, const char *key, void *value, size_t *length)
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->kv_backend_calls++;
-    if (storage->manifest_set_pending &&
+    if (storage->kv_set_pending &&
         fail(storage, FAKE_WALLPAPER_FAIL_MANIFEST_READBACK)) {
         return false;
     }
@@ -227,7 +227,7 @@ static bool kv_set(void *ctx, const char *key,
     }
     memcpy(record->bytes, value, length);
     record->length = length;
-    storage->manifest_set_pending = true;
+    storage->kv_set_pending = true;
     return true;
 }
 
@@ -251,7 +251,7 @@ static bool kv_commit(void *ctx)
         return false;
     }
     memcpy(storage->persisted, storage->working, sizeof(storage->persisted));
-    storage->manifest_set_pending = false;
+    storage->kv_set_pending = false;
     return true;
 }
 
@@ -308,7 +308,7 @@ void fake_wallpaper_storage_reboot(fake_wallpaper_storage_t *storage)
     }
     memcpy(storage->working, storage->persisted, sizeof(storage->working));
     storage->failure = FAKE_WALLPAPER_FAIL_NONE;
-    storage->manifest_set_pending = false;
+    storage->kv_set_pending = false;
 }
 
 bool fake_wallpaper_storage_blob_exists(

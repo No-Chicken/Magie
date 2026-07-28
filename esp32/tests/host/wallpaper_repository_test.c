@@ -938,6 +938,269 @@ static void test_internal_factory_reset(void)
         &fixture.storage, "wp_00000002.bin"));
 }
 
+static void test_builtin_repository_id_is_stable(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    const wallpaper_entry_t *builtin =
+        wallpaper_repository_at(&fixture.repository, 0U);
+    assert(builtin != NULL);
+    assert(builtin->item_id ==
+           WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U);
+}
+
+static void test_builtin_delete_persists_and_factory_reset_restores(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    const uint32_t builtin_id =
+        WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U;
+    const uint16_t capacity = fixture.repository.config.custom_capacity;
+
+    assert(wallpaper_repository_delete(
+               &fixture.repository, builtin_id) ==
+           WALLPAPER_REPOSITORY_DELETE_OK);
+    assert(fixture.repository.hidden_builtin_mask == UINT32_C(1));
+    assert(wallpaper_repository_total_count(&fixture.repository) == 0U);
+    assert(wallpaper_repository_at(&fixture.repository, 0U) == NULL);
+    assert(fixture.repository.config.custom_capacity == capacity);
+    const eebadge_kv_store_t kv =
+        fake_wallpaper_kv_store(&fixture.storage);
+    uint8_t encoded[8] = {0};
+    size_t encoded_length = sizeof(encoded);
+    assert(kv.get(
+        kv.ctx, "wp_builtin_hidden", encoded, &encoded_length));
+    assert(encoded_length == sizeof(encoded));
+    assert(encoded[0] == 1U);
+    assert(encoded[1] == 0U && encoded[2] == 0U && encoded[3] == 0U);
+    assert(encoded[4] == 1U);
+    assert(encoded[5] == 0U && encoded[6] == 0U && encoded[7] == 0U);
+    assert(wallpaper_repository_delete(
+               &fixture.repository, builtin_id) ==
+           WALLPAPER_REPOSITORY_DELETE_NOT_FOUND);
+
+    reboot_fixture(&fixture, 3U);
+    assert(fixture.repository.hidden_builtin_mask == UINT32_C(1));
+    assert(wallpaper_repository_total_count(&fixture.repository) == 0U);
+    assert(wallpaper_repository_factory_reset(&fixture.repository));
+    assert(fixture.repository.hidden_builtin_mask == 0U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+    assert(fixture.repository.config.custom_capacity == capacity);
+
+    reboot_fixture(&fixture, 3U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+    assert(wallpaper_repository_at(&fixture.repository, 0U)->item_id ==
+           builtin_id);
+}
+
+static void test_builtin_delete_storage_failures_preserve_memory_and_disk(void)
+{
+    static const fake_wallpaper_failure_t failures[] = {
+        FAKE_WALLPAPER_FAIL_MANIFEST_WRITE,
+        FAKE_WALLPAPER_FAIL_MANIFEST_READBACK,
+        FAKE_WALLPAPER_FAIL_PUBLISH,
+    };
+    const uint32_t builtin_id =
+        WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U;
+    for (size_t index = 0U;
+         index < sizeof(failures) / sizeof(failures[0]); ++index) {
+        fixture_t fixture;
+        open_fixture(&fixture, 3U);
+        fake_wallpaper_storage_fail_once(
+            &fixture.storage, failures[index]);
+        assert(wallpaper_repository_delete(
+                   &fixture.repository, builtin_id) ==
+               WALLPAPER_REPOSITORY_DELETE_STORAGE_IO);
+        assert(fixture.repository.hidden_builtin_mask == 0U);
+        assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+
+        reboot_fixture(&fixture, 3U);
+        assert(fixture.repository.hidden_builtin_mask == 0U);
+        assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+    }
+}
+
+static void test_custom_delete_publishes_generation_and_cleans_blob(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    uint32_t item_id = 0U;
+    assert(add(&fixture, "One", "one", k_one_digest, &item_id));
+    const uint64_t generation = fixture.repository.manifest.generation;
+    char blob_key[WALLPAPER_MANIFEST_BLOB_KEY_BYTES];
+    memcpy(blob_key, custom_at(&fixture, 0U)->blob_key, sizeof(blob_key));
+
+    assert(wallpaper_repository_delete(
+               &fixture.repository, item_id) ==
+           WALLPAPER_REPOSITORY_DELETE_OK);
+    assert(fixture.repository.manifest.generation == generation + 1U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 0U);
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.storage, blob_key));
+
+    reboot_fixture(&fixture, 3U);
+    assert(fixture.repository.manifest.generation == generation + 1U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 0U);
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.storage, blob_key));
+}
+
+static void test_custom_delete_publish_failures_preserve_item_and_blob(void)
+{
+    static const fake_wallpaper_failure_t failures[] = {
+        FAKE_WALLPAPER_FAIL_MANIFEST_WRITE,
+        FAKE_WALLPAPER_FAIL_MANIFEST_READBACK,
+        FAKE_WALLPAPER_FAIL_PUBLISH,
+    };
+    for (size_t index = 0U;
+         index < sizeof(failures) / sizeof(failures[0]); ++index) {
+        fixture_t fixture;
+        open_fixture(&fixture, 3U);
+        uint32_t item_id = 0U;
+        assert(add(&fixture, "One", "one", k_one_digest, &item_id));
+        const uint64_t generation = fixture.repository.manifest.generation;
+        char blob_key[WALLPAPER_MANIFEST_BLOB_KEY_BYTES];
+        memcpy(blob_key, custom_at(&fixture, 0U)->blob_key, sizeof(blob_key));
+
+        fake_wallpaper_storage_fail_once(
+            &fixture.storage, failures[index]);
+        assert(wallpaper_repository_delete(
+                   &fixture.repository, item_id) ==
+               WALLPAPER_REPOSITORY_DELETE_STORAGE_IO);
+        assert(fixture.repository.manifest.generation == generation);
+        assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+        assert(custom_at(&fixture, 0U)->item_id == item_id);
+        assert(fake_wallpaper_storage_blob_exists(
+            &fixture.storage, blob_key));
+
+        reboot_fixture(&fixture, 3U);
+        assert(fixture.repository.manifest.generation == generation);
+        assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+        assert(custom_at(&fixture, 0U)->item_id == item_id);
+        assert(fake_wallpaper_storage_blob_exists(
+            &fixture.storage, blob_key));
+    }
+}
+
+static void test_failed_custom_delete_is_not_committed_by_later_kv_commit(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    uint32_t item_id = 0U;
+    assert(add(&fixture, "One", "one", k_one_digest, &item_id));
+
+    fake_wallpaper_storage_fail_once(
+        &fixture.storage, FAKE_WALLPAPER_FAIL_PUBLISH);
+    assert(wallpaper_repository_delete(
+               &fixture.repository, item_id) ==
+           WALLPAPER_REPOSITORY_DELETE_STORAGE_IO);
+    assert(wallpaper_repository_delete(
+               &fixture.repository,
+               WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U) ==
+           WALLPAPER_REPOSITORY_DELETE_OK);
+
+    reboot_fixture(&fixture, 3U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+    assert(custom_at(&fixture, 0U)->item_id == item_id);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+}
+
+static void test_failed_builtin_delete_is_not_committed_by_later_kv_commit(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    const uint32_t builtin_id =
+        WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U;
+
+    fake_wallpaper_storage_fail_once(
+        &fixture.storage, FAKE_WALLPAPER_FAIL_PUBLISH);
+    assert(wallpaper_repository_delete(
+               &fixture.repository, builtin_id) ==
+           WALLPAPER_REPOSITORY_DELETE_STORAGE_IO);
+    uint32_t item_id = 0U;
+    assert(add(&fixture, "One", "one", k_one_digest, &item_id));
+
+    reboot_fixture(&fixture, 3U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 2U);
+    assert(wallpaper_repository_at(&fixture.repository, 0U)->item_id ==
+           builtin_id);
+}
+
+static void test_delete_publishes_to_actual_inactive_manifest_slot(void)
+{
+    fixture_t fixture;
+    fake_wallpaper_storage_init(&fixture.storage);
+    assert(fake_wallpaper_storage_put_blob(
+        &fixture.storage, "wp_00000001.bin",
+        (const uint8_t *)"one", 3U));
+
+    wallpaper_manifest_t active;
+    wallpaper_manifest_initialize(&active);
+    active.generation = 5U;
+    active.item_count = 1U;
+    active.next_item_id = 2U;
+    active.items[0].item_id = 1U;
+    active.items[0].byte_length = 3U;
+    strcpy(active.items[0].title, "Active");
+    strcpy(active.items[0].blob_key, "wp_00000001.bin");
+    memcpy(active.items[0].digest, k_one_digest, 32U);
+    seed_manifest(&fixture.storage, 0U, &active);
+
+    wallpaper_manifest_t stale = active;
+    stale.generation = 4U;
+    strcpy(stale.items[0].title, "Stale");
+    seed_manifest(&fixture.storage, 1U, &stale);
+    assert(try_open_fixture(&fixture, 3U));
+    assert(fixture.repository.active_manifest_slot == 0U);
+
+    assert(wallpaper_repository_delete(
+               &fixture.repository, 1U) ==
+           WALLPAPER_REPOSITORY_DELETE_OK);
+    assert(fixture.repository.active_manifest_slot == 1U);
+    assert(fake_wallpaper_storage_corrupt_manifest(
+        &fixture.storage, 1U, 0U));
+
+    reboot_fixture(&fixture, 3U);
+    assert(fixture.repository.manifest.generation == 5U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+    assert(custom_at(&fixture, 0U)->item_id == 1U);
+}
+
+static void test_custom_delete_cleanup_failure_is_committed_and_retried(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    uint32_t item_id = 0U;
+    assert(add(&fixture, "One", "one", k_one_digest, &item_id));
+    char blob_key[WALLPAPER_MANIFEST_BLOB_KEY_BYTES];
+    memcpy(blob_key, custom_at(&fixture, 0U)->blob_key, sizeof(blob_key));
+
+    fake_wallpaper_storage_fail_once(
+        &fixture.storage, FAKE_WALLPAPER_FAIL_EVICTED_DELETE);
+    assert(wallpaper_repository_delete(
+               &fixture.repository, item_id) ==
+           WALLPAPER_REPOSITORY_DELETE_OK);
+    assert(fixture.repository.cleanup_pending);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 0U);
+    assert(fake_wallpaper_storage_blob_exists(
+        &fixture.storage, blob_key));
+
+    reboot_fixture(&fixture, 3U);
+    assert(!fixture.repository.cleanup_pending);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 0U);
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.storage, blob_key));
+}
+
+static void test_delete_missing_custom_id_returns_not_found(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    assert(wallpaper_repository_delete(
+               &fixture.repository, UINT32_C(1234)) ==
+           WALLPAPER_REPOSITORY_DELETE_NOT_FOUND);
+}
+
 static void test_bad_digest_never_publishes(void)
 {
     fixture_t fixture;
@@ -961,6 +1224,16 @@ int main(void)
     test_atomic_failure_matrix();
     test_staging_and_unreferenced_cleanup();
     test_internal_factory_reset();
+    test_builtin_repository_id_is_stable();
+    test_builtin_delete_persists_and_factory_reset_restores();
+    test_builtin_delete_storage_failures_preserve_memory_and_disk();
+    test_custom_delete_publishes_generation_and_cleans_blob();
+    test_custom_delete_publish_failures_preserve_item_and_blob();
+    test_failed_custom_delete_is_not_committed_by_later_kv_commit();
+    test_failed_builtin_delete_is_not_committed_by_later_kv_commit();
+    test_delete_publishes_to_actual_inactive_manifest_slot();
+    test_custom_delete_cleanup_failure_is_committed_and_retried();
+    test_delete_missing_custom_id_returns_not_found();
     test_bad_digest_never_publishes();
     test_listing_cleanup_reset_epoch_and_directory_binding();
     test_capacity_downshift_normalizes_fifo();
@@ -978,6 +1251,6 @@ int main(void)
     test_verified_upload_is_adopted_without_copy_or_readback();
     test_verified_upload_with_optional_empty_name_uses_default_title();
     test_zero_digest_is_canonical_metadata();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=27 interruptions=7 recovery=partial-complete");
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=37 interruptions=16 recovery=partial-complete");
     return 0;
 }

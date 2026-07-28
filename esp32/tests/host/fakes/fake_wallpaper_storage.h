@@ -36,7 +36,7 @@ typedef struct {
 } fake_wallpaper_blob_t;
 
 typedef struct {
-    char key[16];
+    char key[24];
     uint8_t bytes[FAKE_WALLPAPER_KV_BYTES];
     size_t length;
     bool occupied;
@@ -49,7 +49,7 @@ typedef struct {
     fake_wallpaper_failure_t failure;
     size_t blob_backend_calls;
     size_t kv_backend_calls;
-    bool manifest_set_pending;
+    bool kv_set_pending;
     size_t failure_list_calls;
 } fake_wallpaper_storage_t;
 
