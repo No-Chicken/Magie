@@ -14,6 +14,12 @@ $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
 $workerHeaderPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.h')
+$taskPath = Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c'
+$taskHeaderPath = Join-Path $projectRoot 'components/app/tasks/task_wallpaper.h'
+$uiCommandPath = Join-Path $projectRoot (
+    'components/app_events/include/eebadge/events/ui_command.h')
+$uiStatePath = Join-Path $projectRoot (
+    'components/app_events/include/eebadge/events/ui_state.h')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
 $sdkDefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults'
 
@@ -50,6 +56,10 @@ $fenceHeader = Get-Content -Raw -LiteralPath $fenceHeaderPath
 $notifyGuardHeader = Get-Content -Raw -LiteralPath $notifyGuardHeaderPath
 $worker = Get-Content -Raw -LiteralPath $workerPath
 $workerHeader = Get-Content -Raw -LiteralPath $workerHeaderPath
+$task = Get-Content -Raw -LiteralPath $taskPath
+$taskHeader = Get-Content -Raw -LiteralPath $taskHeaderPath
+$uiCommand = Get-Content -Raw -LiteralPath $uiCommandPath
+$uiState = Get-Content -Raw -LiteralPath $uiStatePath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
 $sdkDefaults = Get-Content -Raw -LiteralPath $sdkDefaultsPath
 $failures = [Collections.Generic.List[string]]::new()
@@ -413,6 +423,111 @@ foreach ($token in @(
 }
 if ($factoryResetBody -match 'portMAX_DELAY') {
     $failures.Add('Factory reset still waits without a finite timeout')
+}
+
+$deleteCommandTokens = @(
+    'APP_UI_CMD_WALLPAPER_DELETE_REVEAL',
+    'APP_UI_CMD_WALLPAPER_DELETE_ARM',
+    'APP_UI_CMD_WALLPAPER_DELETE_CLOSE',
+    'APP_UI_CMD_WALLPAPER_DELETE'
+)
+foreach ($token in $deleteCommandTokens) {
+    if (-not $uiCommand.Contains($token)) {
+        $failures.Add("Wallpaper delete command ABI missing: $token")
+    }
+}
+foreach ($contract in @(
+    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 5U$';
+       Failure = 'Wallpaper command ABI version was not advanced to 5' },
+    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 7U$';
+       Failure = 'Wallpaper state ABI version was not advanced to 7' },
+    @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x000f';
+       Failure = 'Wallpaper delete failure ABI value is missing' },
+    @{ Text = $taskHeader; Pattern = 'TASK_WALLPAPER_WORKER_DELETE_ITEM';
+       Failure = 'Wallpaper worker delete command type is missing' },
+    @{ Text = $taskHeader; Pattern = (
+           '(?s)typedef\s+struct\s*\{\s*uint32_t\s+item_id\s*;\s*' +
+           'wallpaper_repository_delete_result_t\s+result\s*;\s*' +
+           '\}\s*task_wallpaper_delete_result_t\s*;');
+       Failure = 'Wallpaper typed delete result is missing' }
+)) {
+    if ($contract.Text -notmatch $contract.Pattern) {
+        $failures.Add($contract.Failure)
+    }
+}
+
+$deleteWorkerBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_worker_command')
+$deleteRepositoryIndex = $deleteWorkerBody.IndexOf(
+    'wallpaper_repository_delete')
+$deleteCountIndex = $deleteWorkerBody.IndexOf(
+    'wallpaper_transfer_service_set_repository_count')
+$deleteResultIndex = $deleteWorkerBody.IndexOf(
+    'TASK_WALLPAPER_RESULT_DELETE_ITEM')
+$deleteRefreshIndex = $deleteWorkerBody.IndexOf(
+    'publish_repository_page', $deleteResultIndex)
+if ($deleteRepositoryIndex -lt 0 -or
+    $deleteCountIndex -le $deleteRepositoryIndex -or
+    $deleteResultIndex -le $deleteCountIndex -or
+    $deleteRefreshIndex -le $deleteResultIndex) {
+    $failures.Add(
+        'Delete order is not repository -> count -> typed result -> refresh')
+}
+if ($deleteWorkerBody -notmatch (
+        '(?s)if\s*\(\s*delete_result\s*==\s*' +
+        'WALLPAPER_REPOSITORY_DELETE_OK\s*\)\s*\{.*?' +
+        'wallpaper_transfer_service_set_repository_count.*?' +
+        'TASK_WALLPAPER_RESULT_DELETE_ITEM.*?' +
+        'if\s*\(\s*delete_result\s*==\s*' +
+        'WALLPAPER_REPOSITORY_DELETE_OK\s*\)\s*\{.*?' +
+        'publish_repository_page\s*\(\s*worker\s*,\s*0U')) {
+    $failures.Add(
+        'Delete count/window publication is not success-only at offset 0')
+}
+if ([regex]::Matches(
+        $worker, '\bwallpaper_repository_delete\s*\(').Count -ne 1) {
+    $failures.Add(
+        'Repository deletion is not owned exclusively by one worker path')
+}
+if ($task -match '\bwallpaper_repository_delete\s*\(') {
+    $failures.Add(
+        'Business task directly mutates the wallpaper repository')
+}
+
+foreach ($token in @(
+    'wallpaper_delete_allowed',
+    'APP_UI_CMD_WALLPAPER_DELETE',
+    'TASK_WALLPAPER_WORKER_DELETE_ITEM',
+    'APP_UI_WALLPAPER_DELETE_PENDING'
+)) {
+    if (-not $task.Contains($token)) {
+        $failures.Add("Task delete concurrency gate missing: $token")
+    }
+}
+$enqueueDeleteBody = Get-CFunctionBody -Text $task -Name 'enqueue_delete'
+$enqueueDeleteIndex = $enqueueDeleteBody.IndexOf(
+    'enqueue_worker_command_unchecked')
+$pendingDeleteIndex = $enqueueDeleteBody.IndexOf(
+    'APP_UI_WALLPAPER_DELETE_PENDING')
+if ($enqueueDeleteIndex -lt 0 -or
+    $pendingDeleteIndex -le $enqueueDeleteIndex) {
+    $failures.Add(
+        'Delete enters pending before the worker command is enqueued')
+}
+foreach ($token in @(
+    'APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING',
+    'transfer_total_bytes'
+)) {
+    if (-not $task.Contains($token)) {
+        $failures.Add("Transfer/delete exclusion gate missing: $token")
+    }
+}
+if ($task -notmatch (
+        '(?s)TASK_WALLPAPER_RESULT_DELETE_ITEM.*?' +
+        'APP_UI_WALLPAPER_ERROR_DELETE_FAILED.*?' +
+        'TASK_WALLPAPER_WORKER_LOAD_PAGE')) {
+    $failures.Add(
+        'Failed or stale deletion does not request repository reconciliation')
 }
 
 if ($workerHeader -notmatch (

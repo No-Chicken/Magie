@@ -5,7 +5,8 @@
 #include <stdint.h>
 
 #include "app_events.h"
-#include "wallpaper_state.h"
+#include "../domain/wallpaper/wallpaper_state.h"
+#include "../providers/storage/wallpaper/wallpaper_repository.h"
 
 #define TASK_WALLPAPER_WORKER_RESULT_CAPACITY 8U
 #define TASK_WALLPAPER_WORKER_COMMAND_CAPACITY 8U
@@ -15,20 +16,23 @@ typedef enum {
     TASK_WALLPAPER_WORKER_RADIO_START = 0,
     TASK_WALLPAPER_WORKER_RADIO_STOP,
     TASK_WALLPAPER_WORKER_CANCEL_TRANSFER,
-    TASK_WALLPAPER_WORKER_LOAD_PAGE
+    TASK_WALLPAPER_WORKER_LOAD_PAGE,
+    TASK_WALLPAPER_WORKER_DELETE_ITEM
 } task_wallpaper_worker_command_type_t;
 
 typedef struct {
     uint64_t session_epoch;
     task_wallpaper_worker_command_type_t type;
     uint16_t page_offset;
+    uint32_t item_id;
 } task_wallpaper_worker_command_t;
 
 typedef enum {
     TASK_WALLPAPER_RESULT_REPOSITORY_PAGE = 0,
     TASK_WALLPAPER_RESULT_BLE_STATUS,
     TASK_WALLPAPER_RESULT_TRANSFER_STATUS,
-    TASK_WALLPAPER_RESULT_COMMIT_COMPLETE
+    TASK_WALLPAPER_RESULT_COMMIT_COMPLETE,
+    TASK_WALLPAPER_RESULT_DELETE_ITEM
 } task_wallpaper_worker_result_type_t;
 
 typedef struct {
@@ -57,6 +61,11 @@ typedef struct {
 } task_wallpaper_commit_result_t;
 
 typedef struct {
+    uint32_t item_id;
+    wallpaper_repository_delete_result_t result;
+} task_wallpaper_delete_result_t;
+
+typedef struct {
     uint64_t session_epoch;
     task_wallpaper_worker_result_type_t type;
     union {
@@ -64,6 +73,7 @@ typedef struct {
         task_wallpaper_ble_result_t ble;
         task_wallpaper_transfer_result_t transfer;
         task_wallpaper_commit_result_t commit;
+        task_wallpaper_delete_result_t delete_item;
     } payload;
 } task_wallpaper_worker_result_t;
 
@@ -105,10 +115,12 @@ typedef struct {
     task_wallpaper_worker_command_queue_t worker_command_queue;
     uint64_t hold_started_ms;
     uint32_t sequence;
+    uint32_t pending_delete_item_id;
     _Atomic uint64_t session_epoch;
     _Atomic bool session_open;
     uint16_t repository_refresh_offset;
     uint8_t worker_results_per_tick;
+    uint8_t delete_state;
     bool dirty;
     bool exit_requested;
     bool repository_refresh_pending;

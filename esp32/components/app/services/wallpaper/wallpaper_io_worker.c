@@ -655,6 +655,34 @@ static bool handle_worker_command(
         publish_repository_page(worker, command->page_offset, total);
         return false;
     }
+    if (command->type == TASK_WALLPAPER_WORKER_DELETE_ITEM) {
+        if (!task_wallpaper_worker_command_is_current(
+                worker->business, command)) {
+            return false;
+        }
+        const wallpaper_repository_delete_result_t delete_result =
+            wallpaper_repository_delete(
+                &worker->repository, command->item_id);
+        if (delete_result == WALLPAPER_REPOSITORY_DELETE_OK) {
+            (void)wallpaper_transfer_service_set_repository_count(
+                &worker->transfer, repository_count(worker));
+        }
+        task_wallpaper_worker_result_t result = {
+            .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
+            .payload.delete_item = {
+                .item_id = command->item_id,
+                .result = delete_result,
+            },
+        };
+        (void)publish_business_result(worker, &result);
+        if (delete_result == WALLPAPER_REPOSITORY_DELETE_OK) {
+            const size_t total =
+                wallpaper_repository_total_count(
+                    &worker->repository);
+            publish_repository_page(worker, 0U, total);
+        }
+        return false;
+    }
     if (command->type == TASK_WALLPAPER_WORKER_CANCEL_TRANSFER) {
         (void)wallpaper_transfer_service_close(&worker->transfer);
         return true;

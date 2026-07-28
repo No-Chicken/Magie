@@ -10,10 +10,10 @@
 #include "eebadge/events/ui_state.h"
 #include "fake_runtime.h"
 
-_Static_assert(APP_UI_MSG_VERSION == 6U,
-               "Dynamic Wallpaper message ABI must be version 6");
-_Static_assert(APP_UI_COMMAND_VERSION == 4U,
-               "Dynamic Wallpaper command ABI must be version 4");
+_Static_assert(APP_UI_MSG_VERSION == 7U,
+               "Dynamic Wallpaper message ABI must be version 7");
+_Static_assert(APP_UI_COMMAND_VERSION == 5U,
+               "Dynamic Wallpaper command ABI must be version 5");
 _Static_assert(APP_UI_WALLPAPER_PAGE_ITEMS == 4U,
                "Wallpaper pages must remain bounded");
 _Static_assert(APP_UI_WALLPAPER_NAME_BYTES == 32U,
@@ -44,7 +44,7 @@ _Static_assert(offsetof(app_ui_wallpaper_item_t, name) == 6U,
                "Wallpaper item name offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_item_t, blob_key) == 38U,
                "Wallpaper item blob-key offset must remain exact");
-_Static_assert(sizeof(app_ui_wallpaper_state_t) == 324U,
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 328U,
                "Wallpaper state ABI size must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t, selected_item_id) == 0U,
                "Wallpaper selection offset must remain exact");
@@ -281,7 +281,7 @@ static void test_weather_session_payload_uses_final_abi(void)
     memcpy(message.payload.weather.name, "Snow",
            sizeof("Snow"));
 
-    assert(message.version == 6U);
+    assert(message.version == APP_UI_MSG_VERSION);
     assert(message.payload.weather.condition == 6U);
     assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
     assert(message.payload.weather.temperature_c == -12);
@@ -294,7 +294,7 @@ static void test_weather_session_payload_uses_final_abi(void)
     app_ui_command_t command =
         APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER,
                                    APP_UI_CMD_REQUEST_STATE);
-    assert(command.version == 4U);
+    assert(command.version == APP_UI_COMMAND_VERSION);
     assert(command.type == APP_UI_CMD_REQUEST_STATE);
 }
 
@@ -321,7 +321,7 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     memcpy(wallpaper->items[0].blob_key, "wp_0000004d.bin",
            sizeof("wp_0000004d.bin"));
 
-    assert(message.version == 6U);
+    assert(message.version == APP_UI_MSG_VERSION);
     assert(wallpaper->selected_item_id == UINT32_C(0x10203040));
     assert(strcmp(wallpaper->passkey_text, "042731") == 0);
     assert(strcmp(wallpaper->items[0].name, "Custom") == 0);
@@ -330,7 +330,7 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     app_ui_command_t select = APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
     select.payload.wallpaper_select.item_id = UINT32_C(0x10203040);
-    assert(select.version == 4U);
+    assert(select.version == APP_UI_COMMAND_VERSION);
     assert(select.payload.wallpaper_select.item_id ==
            UINT32_C(0x10203040));
 

@@ -537,6 +537,21 @@ static void test_empty_repository_initialization_and_runtime_count(void)
     assert(reset.repository_capacity == 6U);
 }
 
+static void test_delete_count_sync_is_visible_to_status_queries(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_transfer_service_open(&fixture.service);
+
+    assert(wallpaper_transfer_service_set_repository_count(
+        &fixture.service, 0U));
+    const wallpaper_transfer_result_t query =
+        wallpaper_transfer_service_query(
+            &fixture.service, owner_a(), 0U, 10U);
+    const wallpaper_status_frame_t status = require_status(query);
+    assert(status.repository_count == 0U);
+}
+
 static void test_begin_format_matrix(void)
 {
     typedef enum {
@@ -1514,6 +1529,7 @@ int main(void)
 {
     test_initialization_and_adversarial_values();
     test_empty_repository_initialization_and_runtime_count();
+    test_delete_count_sync_is_visible_to_status_queries();
     test_begin_format_matrix();
     test_authentication_busy_query_abort_and_owner();
     test_unauthorized_calls_do_not_observe_or_expire_transfer();

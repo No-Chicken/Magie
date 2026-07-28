@@ -79,6 +79,8 @@ target_include_directories(lvgl_timer_ownership_test PRIVATE
 add_executable(app_interaction_bindings_test
     app_interaction_bindings_test.c
     fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
@@ -95,6 +97,10 @@ target_compile_options(app_interaction_bindings_test PRIVATE
 target_include_directories(app_interaction_bindings_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts

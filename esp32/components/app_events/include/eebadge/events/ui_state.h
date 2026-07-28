@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 6U
+#define APP_UI_MSG_VERSION 7U
 #define APP_UI_QUEUE_CAPACITY 16U
 #define APP_UI_WALLPAPER_PAGE_ITEMS 4U
 #define APP_UI_WALLPAPER_NAME_BYTES 32U
@@ -72,8 +72,16 @@ typedef enum {
     APP_UI_WALLPAPER_ERROR_FLASH_IO = 0x000b,
     APP_UI_WALLPAPER_ERROR_TIMEOUT = 0x000c,
     APP_UI_WALLPAPER_ERROR_TRANSFER_NOT_FOUND = 0x000d,
-    APP_UI_WALLPAPER_ERROR_INTERNAL = 0x000e
+    APP_UI_WALLPAPER_ERROR_INTERNAL = 0x000e,
+    APP_UI_WALLPAPER_ERROR_DELETE_FAILED = 0x000f
 } app_ui_wallpaper_error_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_DELETE_CLOSED = 0,
+    APP_UI_WALLPAPER_DELETE_REVEALED,
+    APP_UI_WALLPAPER_DELETE_ARMED,
+    APP_UI_WALLPAPER_DELETE_PENDING
+} app_ui_wallpaper_delete_state_t;
 
 typedef struct {
     uint32_t item_id;
@@ -100,6 +108,7 @@ typedef struct {
     uint8_t ble_status;
     char passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES];
     app_ui_wallpaper_item_t items[APP_UI_WALLPAPER_PAGE_ITEMS];
+    uint8_t delete_state;
 } app_ui_wallpaper_state_t;
 
 typedef enum {

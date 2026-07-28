@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_COMMAND_VERSION 4U
+#define APP_UI_COMMAND_VERSION 5U
 
 typedef enum {
     APP_UI_CMD_NONE = 0,
@@ -28,6 +28,10 @@ typedef enum {
     APP_UI_CMD_POMODORO_PAUSE,
     APP_UI_CMD_POMODORO_RESUME,
     APP_UI_CMD_POMODORO_RESET,
+    APP_UI_CMD_WALLPAPER_DELETE_REVEAL,
+    APP_UI_CMD_WALLPAPER_DELETE_ARM,
+    APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
+    APP_UI_CMD_WALLPAPER_DELETE,
     APP_UI_CMD_COUNT
 } app_ui_command_type_t;
 
@@ -38,6 +42,9 @@ typedef union {
     struct {
         uint32_t item_id;
     } wallpaper_select;
+    struct {
+        uint32_t item_id;
+    } wallpaper_item;
     struct {
         uint8_t phase;
         uint8_t reserved[3];
