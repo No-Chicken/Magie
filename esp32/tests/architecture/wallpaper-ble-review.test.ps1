@@ -584,46 +584,63 @@ $frozenItemIndex = $enqueueDeleteBody.IndexOf(
     'task->pending_delete_item_id = item_id')
 $frozenIndexIndex = $enqueueDeleteBody.IndexOf(
     'task->state.delete_visible_index')
-$activateGateIndex = $enqueueDeleteBody.IndexOf(
-    '&task->delete_operation_active, true')
-if ($taskHeader -notmatch
+$acquireDeleteIndex = $enqueueDeleteBody.IndexOf(
+    'TASK_WALLPAPER_IO_OWNER_DELETE')
+if ($taskHeader -notmatch (
+        '(?s)typedef\s+enum\s*\{.*?' +
+        'TASK_WALLPAPER_IO_OWNER_IDLE\s*=\s*0\s*,.*?' +
+        'TASK_WALLPAPER_IO_OWNER_TRANSFER\s*,.*?' +
+        'TASK_WALLPAPER_IO_OWNER_DELETE.*?' +
+        '\}\s*task_wallpaper_io_owner_t\s*;') -or
+    $taskHeader -notmatch (
+        '_Atomic\s*\(\s*task_wallpaper_io_owner_t\s*\)\s+' +
+        'io_owner\s*;') -or
+    $taskHeader -match
         '_Atomic\s+bool\s+delete_operation_active\s*;' -or
-    $taskHeader -notmatch
-        '\btask_wallpaper_delete_operation_active\s*\(' -or
     $frozenItemIndex -lt 0 -or
     $frozenIndexIndex -le $frozenItemIndex -or
-    $activateGateIndex -le $frozenIndexIndex -or
-    $enqueueDeleteIndex -le $activateGateIndex) {
+    $acquireDeleteIndex -lt 0 -or
+    $frozenItemIndex -le $acquireDeleteIndex -or
+    $enqueueDeleteIndex -le $frozenIndexIndex) {
     $failures.Add(
-        'Delete identity/index are not frozen behind an atomic gate before enqueue')
+        'Delete CAS ownership does not precede identity/index freeze and enqueue')
 }
-$deleteGateAccessor = Get-CFunctionBody -Text $task -Name (
-    'task_wallpaper_delete_operation_active')
-if ($deleteGateAccessor -notmatch (
+$ownerAccessor = Get-CFunctionBody -Text $task -Name (
+    'task_wallpaper_io_owner')
+if ($ownerAccessor -notmatch (
         '(?s)atomic_load_explicit\s*\(\s*' +
-        '&task->delete_operation_active\s*,\s*memory_order_acquire\s*\)')) {
-    $failures.Add('Worker-readable delete gate lacks an acquire load')
+        '&task->io_owner\s*,\s*memory_order_acquire\s*\)')) {
+    $failures.Add('Worker-readable I/O owner lacks an acquire load')
 }
-$allDeleteGateStores = [regex]::Matches(
-    $task,
-    '(?s)atomic_store_explicit\s*\(\s*' +
-    '&task->delete_operation_active\s*,.*?\)')
-$releaseDeleteGateStores = [regex]::Matches(
-    $task,
-    '(?s)atomic_store_explicit\s*\(\s*' +
-    '&task->delete_operation_active\s*,.*?' +
-    'memory_order_release\s*\)')
-if ($allDeleteGateStores.Count -ne 3 -or
-    $releaseDeleteGateStores.Count -ne
-        $allDeleteGateStores.Count) {
+$tryAcquireOwner = Get-CFunctionBody -Text $task -Name (
+    'try_acquire_io_owner')
+if ($tryAcquireOwner -notmatch (
+        '(?s)TASK_WALLPAPER_IO_OWNER_IDLE.*?' +
+        'atomic_compare_exchange_strong_explicit\s*\(\s*' +
+        '&task->io_owner.*?memory_order_acq_rel.*?' +
+        'memory_order_acquire')) {
     $failures.Add(
-        'Delete gate activation/cleanup stores are not uniformly release-ordered')
+        'I/O ownership acquisition is not linearized by IDLE compare-and-swap')
+}
+$releaseOwner = Get-CFunctionBody -Text $task -Name 'release_io_owner'
+if ($releaseOwner -notmatch (
+        '(?s)atomic_compare_exchange_strong_explicit\s*\(\s*' +
+        '&task->io_owner.*?TASK_WALLPAPER_IO_OWNER_IDLE.*?' +
+        'memory_order_release')) {
+    $failures.Add(
+        'I/O ownership release is not a release-ordered owner compare-and-swap')
+}
+$transferAcquire = Get-CFunctionBody -Text $task -Name (
+    'task_wallpaper_try_acquire_transfer')
+if ($transferAcquire -notmatch (
+        '(?s)try_acquire_io_owner.*?' +
+        'TASK_WALLPAPER_IO_OWNER_TRANSFER')) {
+    $failures.Add('Worker transfer acquisition does not use shared owner CAS')
 }
 $closeSessionBody = Get-CFunctionBody -Text $task -Name 'close_session'
-if ($closeSessionBody -match (
-        '(?s)&task->delete_operation_active\s*,\s*false')) {
+if ($closeSessionBody.Contains('release_io_owner')) {
     $failures.Add(
-        'Session close clears delete gate before authoritative refresh or failure')
+        'Session close clears ownership before the worker closes transfer I/O')
 }
 
 $controlBody = Get-CFunctionBody -Text $worker -Name (
@@ -631,13 +648,13 @@ $controlBody = Get-CFunctionBody -Text $worker -Name (
 $dataBody = Get-CFunctionBody -Text $worker -Name (
     'handle_data_frame')
 $controlGateIndex = $controlBody.IndexOf(
-    'task_wallpaper_delete_operation_active')
+    'acquire_or_hold_transfer_owner')
 $controlBeginIndex = $controlBody.IndexOf(
     'wallpaper_transfer_service_begin')
 $controlCommitIndex = $controlBody.IndexOf(
     'wallpaper_transfer_service_commit')
 $dataGateIndex = $dataBody.IndexOf(
-    'task_wallpaper_delete_operation_active')
+    'acquire_or_hold_transfer_owner')
 $dataServiceIndex = $dataBody.IndexOf(
     'wallpaper_transfer_service_data')
 if ($controlGateIndex -lt 0 -or
@@ -645,19 +662,130 @@ if ($controlGateIndex -lt 0 -or
     $controlCommitIndex -le $controlGateIndex -or
     $controlBody -notmatch (
         '(?s)WALLPAPER_OP_BEGIN.*?WALLPAPER_OP_COMMIT.*?' +
-        'task_wallpaper_delete_operation_active.*?' +
+        'acquire_or_hold_transfer_owner.*?' +
         'publish_delete_busy.*?return\s*;')) {
     $failures.Add(
-        'Worker does not reject BEGIN/COMMIT as BUSY before transfer side effects')
+        'Worker BEGIN/COMMIT calls are not guarded by shared TRANSFER ownership')
 }
 if ($dataGateIndex -lt 0 -or
     $dataServiceIndex -le $dataGateIndex -or
     $dataBody -notmatch (
-        '(?s)task_wallpaper_delete_operation_active.*?' +
+        '(?s)acquire_or_hold_transfer_owner.*?' +
         'publish_delete_busy.*?return\s*;.*?' +
         'wallpaper_transfer_service_data')) {
     $failures.Add(
-        'Worker does not reject DATA as BUSY before transfer side effects')
+        'Worker DATA call is not guarded by shared TRANSFER ownership')
+}
+if ($worker -notmatch '\bacquire_or_hold_transfer_owner\s*\(') {
+    $failures.Add('Worker lacks shared TRANSFER ownership acquisition helper')
+} else {
+    $transferOwnerAcquire = Get-CFunctionBody -Text $worker -Name (
+        'acquire_or_hold_transfer_owner')
+    if ($transferOwnerAcquire -notmatch (
+            '(?s)task_wallpaper_io_owner.*?' +
+            'TASK_WALLPAPER_IO_OWNER_TRANSFER.*?' +
+            'task_wallpaper_try_acquire_transfer')) {
+        $failures.Add(
+            'Worker transfer helper neither recognizes held owner nor performs CAS')
+    }
+}
+if ($worker -notmatch '\brelease_transfer_owner_if_no_staging\s*\(') {
+    $failures.Add('Worker lacks staging-lifetime ownership release helper')
+} else {
+    $releaseIfNoStaging = Get-CFunctionBody -Text $worker -Name (
+        'release_transfer_owner_if_no_staging')
+    if ($releaseIfNoStaging -notmatch (
+            '(?s)!\s*worker->transfer\.staging_live.*?' +
+            'task_wallpaper_release_transfer')) {
+        $failures.Add(
+            'Worker does not release TRANSFER owner only after staging ends')
+    }
+}
+if ($controlBody -notmatch (
+        '(?s)wallpaper_transfer_service_begin.*?' +
+        'release_transfer_owner_if_no_staging.*?' +
+        'wallpaper_transfer_service_query.*?' +
+        'release_transfer_owner_if_no_staging.*?' +
+        'wallpaper_transfer_service_commit.*?' +
+        'release_transfer_owner_if_no_staging.*?' +
+        'wallpaper_transfer_service_abort.*?' +
+        'release_transfer_owner_if_no_staging')) {
+    $failures.Add(
+        'Control service paths do not reconcile owner after every staging transition')
+}
+if ($dataBody -notmatch (
+        '(?s)wallpaper_transfer_service_data.*?' +
+        'release_transfer_owner_if_no_staging')) {
+    $failures.Add(
+        'Data service path does not release owner after terminal invalidation')
+}
+$handleTransportBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_transport_event')
+if ($handleTransportBody -notmatch (
+        '(?s)wallpaper_transfer_service_disconnect.*?' +
+        'release_transfer_owner_if_no_staging')) {
+    $failures.Add(
+        'Disconnect path does not preserve/reconcile staging ownership')
+}
+if ($workerTaskBody -notmatch (
+        '(?s)wallpaper_transfer_service_poll.*?' +
+        'release_transfer_owner_if_no_staging')) {
+    $failures.Add(
+        'Transfer timeout poll does not release terminal staging ownership')
+}
+if ($worker -notmatch '\bclose_transfer_and_release\s*\(') {
+    $failures.Add('Worker lacks close-and-release ownership helper')
+} else {
+    $closeTransferBody = Get-CFunctionBody -Text $worker -Name (
+        'close_transfer_and_release')
+    if ($closeTransferBody -notmatch (
+            '(?s)wallpaper_transfer_service_close.*?' +
+            'release_transfer_owner_if_no_staging')) {
+        $failures.Add(
+            'Transfer close does not reconcile shared ownership')
+    }
+}
+$handleWorkerCommandBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_worker_command')
+if ($handleWorkerCommandBody -notmatch (
+        '(?s)TASK_WALLPAPER_WORKER_DELETE_ITEM.*?' +
+        'task_wallpaper_io_owner.*?' +
+        'TASK_WALLPAPER_IO_OWNER_DELETE.*?' +
+        'worker->transfer\.staging_live.*?' +
+        'wallpaper_repository_delete')) {
+    $failures.Add(
+        'Repository delete is not guarded by DELETE owner and dead staging')
+}
+if ($handleWorkerCommandBody -notmatch (
+        '(?s)TASK_WALLPAPER_WORKER_CANCEL_TRANSFER.*?' +
+        'wallpaper_transfer_service_close.*?' +
+        'release_transfer_owner_if_no_staging.*?' +
+        'TASK_WALLPAPER_WORKER_RADIO_STOP.*?' +
+        'close_transfer_and_release')) {
+    $failures.Add(
+        'Cancel/radio-stop paths do not close staging and release owner')
+}
+$performFactoryResetBody = Get-CFunctionBody -Text $worker -Name (
+    'perform_factory_reset')
+if ($performFactoryResetBody -notmatch (
+        '(?s)close_transfer_and_release.*?' +
+        'wallpaper_transfer_service_factory_reset.*?' +
+        'release_transfer_owner_if_no_staging')) {
+    $failures.Add(
+        'Factory reset does not close and reconcile transfer ownership')
+}
+if (-not $cleanupStartBody.Contains('close_transfer_and_release')) {
+    $failures.Add(
+        'Worker start-failure cleanup can retain TRANSFER ownership')
+}
+$workerExitCloseIndex = $workerTaskBody.LastIndexOf(
+    'close_transfer_and_release')
+$workerExitEpochIndex = $workerTaskBody.LastIndexOf(
+    'worker->active_session_epoch = 0U')
+if ($workerExitCloseIndex -lt 0 -or
+    $workerExitEpochIndex -le $workerExitCloseIndex) {
+    $failures.Add(
+        'Cooperative worker exit does not close transfer before teardown')
 }
 foreach ($allowedControlCall in @(
     'wallpaper_transfer_service_query',
@@ -768,4 +896,5 @@ if ($failures.Count -gt 0) {
 
 Write-Output (
     'EEBADGE_WALLPAPER_BLE_REVIEW_OK generations=session+transport ' +
-    'reset=serialized status=32-byte-idle rollback=unregistered')
+    'ownership=cas-staging reset=serialized status=32-byte-idle ' +
+    'rollback=unregistered')

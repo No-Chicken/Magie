@@ -426,6 +426,37 @@ static void publish_delete_busy(wallpaper_io_worker_t *worker)
     publish_transfer_state(worker, &status);
 }
 
+static bool acquire_or_hold_transfer_owner(
+    wallpaper_io_worker_t *worker)
+{
+    const task_wallpaper_io_owner_t owner =
+        task_wallpaper_io_owner(worker->business);
+    if (owner == TASK_WALLPAPER_IO_OWNER_TRANSFER) {
+        return true;
+    }
+    return owner == TASK_WALLPAPER_IO_OWNER_IDLE &&
+           task_wallpaper_try_acquire_transfer(worker->business);
+}
+
+static void release_transfer_owner_if_no_staging(
+    wallpaper_io_worker_t *worker)
+{
+    if (worker != NULL && worker->business != NULL &&
+        !worker->transfer.staging_live) {
+        (void)task_wallpaper_release_transfer(worker->business);
+    }
+}
+
+static void close_transfer_and_release(
+    wallpaper_io_worker_t *worker)
+{
+    if (worker == NULL) {
+        return;
+    }
+    (void)wallpaper_transfer_service_close(&worker->transfer);
+    release_transfer_owner_if_no_staging(worker);
+}
+
 static void handle_control_frame(
     wallpaper_io_worker_t *worker,
     const wallpaper_ble_event_t *event)
@@ -443,7 +474,7 @@ static void handle_control_frame(
     }
     if ((frame.opcode == WALLPAPER_OP_BEGIN ||
          frame.opcode == WALLPAPER_OP_COMMIT) &&
-        task_wallpaper_delete_operation_active(worker->business)) {
+        !acquire_or_hold_transfer_owner(worker)) {
         publish_delete_busy(worker);
         return;
     }
@@ -454,12 +485,14 @@ static void handle_control_frame(
                 &worker->transfer, peer, frame.transfer_id,
                 &frame.body.begin, now_seconds());
         publish_transfer_result(worker, &result);
+        release_transfer_owner_if_no_staging(worker);
     } else if (frame.opcode == WALLPAPER_OP_QUERY) {
         const wallpaper_transfer_result_t result =
             wallpaper_transfer_service_query(
                 &worker->transfer, peer, frame.transfer_id,
                 now_seconds());
         publish_transfer_result(worker, &result);
+        release_transfer_owner_if_no_staging(worker);
     } else if (frame.opcode == WALLPAPER_OP_COMMIT) {
         const wallpaper_status_frame_t status =
             wallpaper_transfer_service_commit(
@@ -467,6 +500,7 @@ static void handle_control_frame(
                 now_seconds());
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
+        release_transfer_owner_if_no_staging(worker);
     } else if (frame.opcode == WALLPAPER_OP_ABORT) {
         const wallpaper_status_frame_t status =
             wallpaper_transfer_service_abort(
@@ -474,6 +508,7 @@ static void handle_control_frame(
                 now_seconds());
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
+        release_transfer_owner_if_no_staging(worker);
     }
 }
 
@@ -492,7 +527,7 @@ static void handle_data_frame(
         publish_transfer_state(worker, &status);
         return;
     }
-    if (task_wallpaper_delete_operation_active(worker->business)) {
+    if (!acquire_or_hold_transfer_owner(worker)) {
         publish_delete_busy(worker);
         return;
     }
@@ -505,6 +540,7 @@ static void handle_data_frame(
     } else {
         publish_transfer_state(worker, &result.status);
     }
+    release_transfer_owner_if_no_staging(worker);
 }
 
 static void handle_secured(
@@ -560,6 +596,7 @@ static void handle_transport_event(
     } else if (event->type == WALLPAPER_BLE_EVENT_DISCONNECTED) {
         wallpaper_transfer_service_disconnect(
             &worker->transfer, transfer_peer(event), now_seconds());
+        release_transfer_owner_if_no_staging(worker);
         publish_ble_state(
             worker, APP_UI_WALLPAPER_BLE_ACTIVE,
             APP_UI_WALLPAPER_BLE_STATUS_ADVERTISING,
@@ -684,7 +721,9 @@ static bool handle_worker_command(
                 worker->business, command)) {
             return false;
         }
-        if (worker->transfer.staging_live) {
+        if (task_wallpaper_io_owner(worker->business) !=
+                TASK_WALLPAPER_IO_OWNER_DELETE ||
+            worker->transfer.staging_live) {
             task_wallpaper_worker_result_t active_transfer = {
                 .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
                 .payload.delete_item = {
@@ -738,9 +777,11 @@ static bool handle_worker_command(
     }
     if (command->type == TASK_WALLPAPER_WORKER_CANCEL_TRANSFER) {
         (void)wallpaper_transfer_service_close(&worker->transfer);
+        release_transfer_owner_if_no_staging(worker);
         return true;
     }
     if (command->type == TASK_WALLPAPER_WORKER_RADIO_STOP) {
+        close_transfer_and_release(worker);
         wallpaper_ble_transport_stop_advertising(&worker->transport);
         wallpaper_ble_transport_disconnect(&worker->transport);
         wallpaper_ble_transport_authorize_connection(
@@ -754,7 +795,7 @@ static bool handle_worker_command(
 
 static bool perform_factory_reset(wallpaper_io_worker_t *worker)
 {
-    (void)wallpaper_transfer_service_close(&worker->transfer);
+    close_transfer_and_release(worker);
     worker->active_session_epoch = 0U;
     if (!wallpaper_ble_transport_factory_reset(
             &worker->transport) ||
@@ -768,6 +809,7 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
         wallpaper_transfer_service_factory_reset(
             &worker->transfer, repository_count(worker),
             repository_capacity(worker));
+    release_transfer_owner_if_no_staging(worker);
     (void)publish_idle_status(worker);
     return status.error_code == WALLPAPER_ERROR_NONE;
 }
@@ -893,6 +935,7 @@ static void worker_task(void *arg)
             const wallpaper_status_frame_t timeout =
                 wallpaper_transfer_service_poll(
                     &worker->transfer, now_seconds());
+            release_transfer_owner_if_no_staging(worker);
             if (timeout.error_code == WALLPAPER_ERROR_TIMEOUT) {
                 (void)publish_wire_status(worker, &timeout);
                 publish_transfer_state(worker, &timeout);
@@ -902,6 +945,7 @@ static void worker_task(void *arg)
             pdTRUE, pdMS_TO_TICKS(
                         WALLPAPER_IO_WORKER_COMMAND_POLL_MS));
     }
+    close_transfer_and_release(worker);
     worker->active_session_epoch = 0U;
     atomic_store_explicit(
         &s_worker_task_identity, 0U, memory_order_release);
@@ -913,6 +957,7 @@ static void worker_task(void *arg)
 
 static void cleanup_start_failure(wallpaper_io_worker_t *worker)
 {
+    close_transfer_and_release(worker);
     if (worker->transport_initialized) {
         (void)wallpaper_ble_transport_deinit(&worker->transport);
         worker->transport_initialized = false;
