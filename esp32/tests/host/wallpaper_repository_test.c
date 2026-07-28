@@ -828,6 +828,63 @@ static void test_title_is_bounded_before_blob_io(void)
     assert(fixture.storage.blob_backend_calls == before);
 }
 
+static void test_verified_upload_is_adopted_without_copy_or_readback(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 2U);
+    const eebadge_blob_store_t blobs =
+        fake_wallpaper_blob_store(&fixture.storage);
+    static const char upload_key[] = "wp_upload.bin";
+    static const uint8_t bytes[] = "one";
+    assert(eebadge_blob_open_staging(
+        &blobs, upload_key, sizeof(bytes) - 1U));
+    assert(eebadge_blob_append(
+        &blobs, upload_key, 0U, bytes, sizeof(bytes) - 1U));
+    assert(eebadge_blob_sync(&blobs, upload_key));
+
+    const size_t before = fixture.storage.blob_backend_calls;
+    uint32_t item_id = 0U;
+    assert(wallpaper_repository_commit_verified_staging(
+        &fixture.repository, upload_key, "One",
+        sizeof(bytes) - 1U, k_one_digest, &item_id));
+    assert(item_id == 1U);
+    assert(fixture.storage.blob_backend_calls - before == 2U);
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.storage, upload_key));
+    assert(fake_wallpaper_storage_blob_exists(
+        &fixture.storage, "wp_00000001.bin"));
+
+    reboot_fixture(&fixture, 2U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+    assert(strcmp(custom_at(&fixture, 0U)->title, "One") == 0);
+}
+
+static void test_verified_upload_with_optional_empty_name_uses_default_title(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 2U);
+    const eebadge_blob_store_t blobs =
+        fake_wallpaper_blob_store(&fixture.storage);
+    static const char upload_key[] = "wp_upload.bin";
+    static const uint8_t bytes[] = "one";
+    assert(eebadge_blob_open_staging(
+        &blobs, upload_key, sizeof(bytes) - 1U));
+    assert(eebadge_blob_append(
+        &blobs, upload_key, 0U, bytes, sizeof(bytes) - 1U));
+    assert(eebadge_blob_sync(&blobs, upload_key));
+
+    uint32_t item_id = 0U;
+    assert(wallpaper_repository_commit_verified_staging(
+        &fixture.repository, upload_key, "",
+        sizeof(bytes) - 1U, k_one_digest, &item_id));
+    assert(item_id == 1U);
+    assert(strcmp(custom_at(&fixture, 0U)->title, "Wallpaper") == 0);
+
+    reboot_fixture(&fixture, 2U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+    assert(strcmp(custom_at(&fixture, 0U)->title, "Wallpaper") == 0);
+}
+
 static void test_zero_digest_is_canonical_metadata(void)
 {
     wallpaper_manifest_t manifest;
@@ -918,7 +975,9 @@ int main(void)
     test_reset_requires_complete_cleanup_and_confirming_relist();
     test_committed_snapshot_survives_cleanup_errors();
     test_title_is_bounded_before_blob_io();
+    test_verified_upload_is_adopted_without_copy_or_readback();
+    test_verified_upload_with_optional_empty_name_uses_default_title();
     test_zero_digest_is_canonical_metadata();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=25 interruptions=7 recovery=partial-complete");
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=27 interruptions=7 recovery=partial-complete");
     return 0;
 }

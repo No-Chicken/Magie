@@ -7,6 +7,10 @@
 
 #include "wallpaper_transfer_service.h"
 
+_Static_assert(
+    WALLPAPER_TRANSFER_REPLAY_BUFFER_BYTES <= 256U,
+    "BLE replay comparison must retain bounded worker stack use");
+
 #define TEST_TRANSFER_ID UINT32_C(0x10203040)
 #define SECOND_TRANSFER_ID UINT32_C(0x50607080)
 #define TEST_ITEM_ID UINT32_C(0x11223344)
@@ -49,6 +53,7 @@ typedef struct {
     unsigned append_calls;
     unsigned sync_calls;
     unsigned read_calls;
+    unsigned cooperate_calls;
     unsigned commit_calls;
     unsigned abort_calls;
     unsigned last_error_calls;
@@ -142,6 +147,12 @@ static size_t fake_read(
     return length;
 }
 
+static void fake_cooperate(void *ctx)
+{
+    fake_storage_t *storage = ctx;
+    ++storage->cooperate_calls;
+}
+
 static bool fake_commit(
     void *ctx, const wallpaper_commit_metadata_t *metadata, uint32_t *item_id)
 {
@@ -184,6 +195,7 @@ static wallpaper_transfer_storage_port_t storage_port(fake_storage_t *storage)
         .append = fake_append,
         .sync = fake_sync,
         .read = fake_read,
+        .cooperate = fake_cooperate,
         .commit = fake_commit,
         .abort = fake_abort,
         .last_error = fake_last_error,
@@ -1264,6 +1276,8 @@ static void test_valid_commit_sequence_metadata_lifetime_and_publication(void)
     assert(fixture.storage.commit_calls == 1U);
     assert(fixture.storage.abort_calls == 0U);
     assert(fixture.storage.last_error_calls == 0U);
+    assert(fixture.storage.read_calls <= 128U);
+    assert(fixture.storage.cooperate_calls == fixture.storage.read_calls);
     assert(fixture.storage.maximum_read <=
            WALLPAPER_TRANSFER_VERIFY_BUFFER_BYTES);
     assert(fixture.storage.committed_metadata.transfer_id == TEST_TRANSFER_ID);

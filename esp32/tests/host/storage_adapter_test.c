@@ -47,6 +47,8 @@ static void cleanup_test_directory(void)
         "adapter_a.bin", "adapter_b.bin", "adapter_target.bin",
         "adapter_failure.bin", "adapter_partial.bin", "bad..leaf",
         "adapter_multichunk.bin", "adapter_multitarget.bin",
+        "adapter_stream.bin", "adapter_adopt_source.bin",
+        "adapter_adopt_target.bin",
     };
     char path[320];
     for (size_t index = 0U;
@@ -630,6 +632,57 @@ static void test_listing_fails_closed_on_hostile_physical_leaf(void)
     assert(DeleteFileA(path));
 }
 
+static void test_directory_stream_keeps_one_handle_for_sequential_transfer(void)
+{
+    eebadge_directory_context_t context;
+    assert(eebadge_directory_context_init(&context, g_test_directory));
+    eebadge_directory_blob_stream_t stream = {0};
+    static const uint8_t first[] = {'a', 'b', 'c'};
+    static const uint8_t second[] = {'d', 'e', 'f'};
+    uint8_t actual[sizeof(first) + sizeof(second)] = {0};
+
+    assert(eebadge_directory_blob_stream_open(
+        &stream, &context, "adapter_stream.bin",
+        sizeof(actual)));
+    assert(eebadge_directory_blob_stream_append(
+        &stream, 0U, first, sizeof(first)));
+    assert(eebadge_directory_blob_stream_append(
+        &stream, sizeof(first), second, sizeof(second)));
+    assert(!eebadge_directory_blob_stream_append(
+        &stream, 0U, first, sizeof(first)));
+    assert(eebadge_directory_blob_stream_sync(&stream));
+    assert(eebadge_directory_blob_stream_read(
+        &stream, 0U, actual, sizeof(actual)));
+    assert(memcmp(actual, "abcdef", sizeof(actual)) == 0);
+    assert(eebadge_directory_blob_stream_close(&stream));
+    assert(physical_leaf_size("adapter_stream.bin") == sizeof(actual));
+
+    eebadge_blob_store_t store = eebadge_directory_blob_store(&context);
+    assert(store.remove(store.ctx, "adapter_stream.bin"));
+}
+
+static void test_verified_staging_adopt_moves_without_copying_payload(void)
+{
+    eebadge_directory_context_t context;
+    assert(eebadge_directory_context_init(&context, g_test_directory));
+    eebadge_blob_store_t store = eebadge_directory_blob_store(&context);
+    static const uint8_t bytes[] = "verified upload";
+    put_store_bytes(
+        &store, "adapter_adopt_source.bin",
+        bytes, sizeof(bytes) - 1U);
+
+    const size_t before = context.filesystem_calls;
+    assert(eebadge_blob_adopt(
+        &store, "adapter_adopt_source.bin",
+        "adapter_adopt_target.bin"));
+    assert(context.filesystem_calls - before <= 3U);
+    assert(!physical_leaf_exists("adapter_adopt_source.bin"));
+    assert_store_bytes(
+        &store, "adapter_adopt_target.bin",
+        bytes, sizeof(bytes) - 1U);
+    assert(store.remove(store.ctx, "adapter_adopt_target.bin"));
+}
+
 int main(void)
 {
     test_temporary_cleanup_helper_is_idempotent_for_each_state();
@@ -646,6 +699,8 @@ int main(void)
     test_sync_requires_one_consuming_close_attempt();
     test_directory_errors_are_not_reported_as_absence();
     test_listing_fails_closed_on_hostile_physical_leaf();
+    test_directory_stream_keeps_one_handle_for_sequential_transfer();
+    test_verified_staging_adopt_moves_without_copying_payload();
     cleanup_test_directory();
     puts("EEBADGE_STORAGE_ADAPTER_OK chunk=512 multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
     return 0;

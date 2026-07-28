@@ -31,6 +31,7 @@
 #define WALLPAPER_IO_BLOB_PARTITION "storage"
 #define WALLPAPER_IO_UPLOAD_KEY "wp_upload.tmp"
 #define WALLPAPER_IO_LOGICAL_WINDOW 4U
+#define WALLPAPER_IO_STORAGE_HEADROOM_BYTES (64U * 1024U)
 #define WALLPAPER_IO_BUILTIN_ID_BASE UINT32_C(0x80000000)
 #define WALLPAPER_IO_RESET_QUEUE_DEPTH 1U
 #define WALLPAPER_IO_RESET_TIMEOUT_MS 5000U
@@ -46,6 +47,7 @@ typedef struct {
     eebadge_spiffs_context_t spiffs;
     eebadge_nvs_context_t nvs;
     eebadge_blob_store_t blobs;
+    eebadge_directory_blob_stream_t upload_stream;
     eebadge_kv_store_t kv;
     wallpaper_transfer_storage_error_t last_storage_error;
     TaskHandle_t task_handle;
@@ -120,6 +122,12 @@ static bool storage_begin(
 {
     (void)transfer_id;
     wallpaper_io_worker_t *worker = ctx;
+    if (!eebadge_directory_blob_stream_close(&worker->upload_stream) ||
+        !eebadge_blob_remove(
+            &worker->blobs, WALLPAPER_IO_UPLOAD_KEY)) {
+        worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
+        return false;
+    }
     size_t total = 0U;
     size_t used = 0U;
     if (esp_spiffs_info(
@@ -128,13 +136,20 @@ static bool storage_begin(
         return false;
     }
     const size_t free_bytes = total >= used ? total - used : 0U;
-    if (free_bytes < (size_t)total_length * 2U) {
+    const size_t required =
+        (size_t)total_length + WALLPAPER_IO_STORAGE_HEADROOM_BYTES;
+    ESP_LOGI(
+        "wallpaper_io",
+        "EEBADGE_WALLPAPER_STORAGE total=%u used=%u free=%u required=%u",
+        (unsigned)total, (unsigned)used, (unsigned)free_bytes,
+        (unsigned)required);
+    if (free_bytes < required) {
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_FULL;
         return false;
     }
-    if (!eebadge_blob_open_staging(
-            &worker->blobs, WALLPAPER_IO_UPLOAD_KEY,
-            total_length)) {
+    if (!eebadge_directory_blob_stream_open(
+            &worker->upload_stream, &worker->spiffs.directory,
+            WALLPAPER_IO_UPLOAD_KEY, total_length)) {
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
         return false;
     }
@@ -146,9 +161,8 @@ static bool storage_append(
     const uint8_t *bytes, uint16_t length)
 {
     wallpaper_io_worker_t *worker = ctx;
-    if (!eebadge_blob_append(
-            &worker->blobs, WALLPAPER_IO_UPLOAD_KEY,
-            offset, bytes, length)) {
+    if (!eebadge_directory_blob_stream_append(
+            &worker->upload_stream, offset, bytes, length)) {
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
         return false;
     }
@@ -158,8 +172,8 @@ static bool storage_append(
 static bool storage_sync(void *ctx)
 {
     wallpaper_io_worker_t *worker = ctx;
-    if (!eebadge_blob_sync(
-            &worker->blobs, WALLPAPER_IO_UPLOAD_KEY)) {
+    if (!eebadge_directory_blob_stream_sync(
+            &worker->upload_stream)) {
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
         return false;
     }
@@ -170,13 +184,18 @@ static size_t storage_read(
     void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
 {
     wallpaper_io_worker_t *worker = ctx;
-    if (!eebadge_blob_read(
-            &worker->blobs, WALLPAPER_IO_UPLOAD_KEY,
-            offset, bytes, length)) {
+    if (!eebadge_directory_blob_stream_read(
+            &worker->upload_stream, offset, bytes, length)) {
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
         return 0U;
     }
     return length;
+}
+
+static void storage_cooperate(void *ctx)
+{
+    (void)ctx;
+    vTaskDelay(1U);
 }
 
 static bool storage_commit(
@@ -190,27 +209,18 @@ static bool storage_commit(
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
         return false;
     }
-    uint8_t *image = heap_caps_malloc(
-        metadata->total_length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (image == NULL) {
-        worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_FULL;
-        return false;
-    }
-    const bool read_ok = eebadge_blob_read(
-        &worker->blobs, WALLPAPER_IO_UPLOAD_KEY,
-        0U, image, metadata->total_length);
     char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
     memcpy(title, metadata->name, metadata->name_length);
-    const bool committed =
-        read_ok &&
-        wallpaper_repository_add(
-            &worker->repository, title, image,
-            metadata->total_length, metadata->sha256, item_id);
-    heap_caps_free(image);
+    if (!eebadge_directory_blob_stream_close(
+            &worker->upload_stream)) {
+        worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
+        return false;
+    }
+    const bool committed = wallpaper_repository_commit_verified_staging(
+        &worker->repository, WALLPAPER_IO_UPLOAD_KEY, title,
+        metadata->total_length, metadata->sha256, item_id);
     if (!committed) {
-        worker->last_storage_error =
-            read_ok ? WALLPAPER_TRANSFER_STORAGE_FULL
-                    : WALLPAPER_TRANSFER_STORAGE_IO;
+        worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
     }
     return committed;
 }
@@ -218,6 +228,8 @@ static bool storage_commit(
 static void storage_abort(void *ctx)
 {
     wallpaper_io_worker_t *worker = ctx;
+    (void)eebadge_directory_blob_stream_close(
+        &worker->upload_stream);
     (void)eebadge_blob_remove(
         &worker->blobs, WALLPAPER_IO_UPLOAD_KEY);
 }
@@ -236,6 +248,7 @@ static wallpaper_transfer_storage_port_t storage_port(
         .append = storage_append,
         .sync = storage_sync,
         .read = storage_read,
+        .cooperate = storage_cooperate,
         .commit = storage_commit,
         .abort = storage_abort,
         .last_error = storage_last_error,
@@ -842,6 +855,8 @@ static void cleanup_start_failure(wallpaper_io_worker_t *worker)
         eebadge_nvs_close(&worker->nvs);
         worker->nvs_open = false;
     }
+    (void)eebadge_directory_blob_stream_close(
+        &worker->upload_stream);
     if (worker->spiffs_mounted) {
         (void)esp_vfs_spiffs_unregister(
             WALLPAPER_IO_BLOB_PARTITION);
@@ -983,6 +998,8 @@ static esp_err_t wallpaper_io_worker_stop_locked(void)
         eebadge_nvs_close(&worker->nvs);
         worker->nvs_open = false;
     }
+    (void)eebadge_directory_blob_stream_close(
+        &worker->upload_stream);
     if (worker->spiffs_mounted) {
         (void)esp_vfs_spiffs_unregister(
             WALLPAPER_IO_BLOB_PARTITION);

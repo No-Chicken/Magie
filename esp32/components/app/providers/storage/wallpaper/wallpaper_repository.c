@@ -153,6 +153,7 @@ static bool blob_ready(const eebadge_blob_store_t *blobs)
     return blobs != NULL && blobs->open_staging != NULL &&
            blobs->append != NULL && blobs->read != NULL &&
            blobs->sync != NULL && blobs->rename != NULL &&
+           blobs->adopt != NULL &&
            blobs->remove != NULL && blobs->list != NULL;
 }
 
@@ -446,40 +447,37 @@ bool wallpaper_repository_open(
     return true;
 }
 
-bool wallpaper_repository_add(
-    wallpaper_repository_t *repository, const char *title,
-    const uint8_t *bytes, size_t length, const uint8_t digest[32],
-    uint32_t *item_id)
+static bool valid_add_request(
+    const wallpaper_repository_t *repository, const char *title,
+    size_t length, const uint8_t digest[32], uint32_t *item_id,
+    size_t *title_length)
 {
-    size_t title_length = 0U;
-    if (repository == NULL || repository->item_id_exhausted ||
+    if (repository == NULL || title_length == NULL ||
+        repository->item_id_exhausted ||
         repository->manifest.generation == UINT64_MAX ||
         repository->manifest.next_item_id == UINT32_MAX ||
-        !bounded_title_length(title, &title_length) ||
-        bytes == NULL || length == 0U || length > UINT32_MAX ||
+        !bounded_title_length(title, title_length) ||
+        length == 0U || length > UINT32_MAX ||
         digest == NULL || item_id == NULL) {
         return false;
     }
-    if (!eebadge_blob_open_staging(
-            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
-            (uint32_t)length) ||
-        !eebadge_blob_append(
-            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
-            0U, bytes, length) ||
-        !eebadge_blob_sync(
-            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY) ||
-        !verify_blob(
-            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
-            length, digest)) {
+    return true;
+}
+
+static bool commit_verified_staging(
+    wallpaper_repository_t *repository, const char *staging_key,
+    const char *title, size_t title_length, size_t length,
+    const uint8_t digest[32], uint32_t *item_id)
+{
+    if (!eebadge_storage_key_is_valid(staging_key)) {
         return false;
     }
     const uint32_t next_id = repository->manifest.next_item_id;
     char immutable[WALLPAPER_MANIFEST_BLOB_KEY_BYTES];
     snprintf(immutable, sizeof(immutable), "wp_%08lu.bin",
              (unsigned long)next_id);
-    if (!eebadge_blob_rename(
-            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
-            immutable)) {
+    if (!eebadge_blob_adopt(
+            &repository->blobs, staging_key, immutable)) {
         return false;
     }
 
@@ -509,6 +507,54 @@ bool wallpaper_repository_add(
     repository->cleanup_pending = !cleanup_namespace(
         repository, &repository->manifest, NULL);
     return true;
+}
+
+bool wallpaper_repository_add(
+    wallpaper_repository_t *repository, const char *title,
+    const uint8_t *bytes, size_t length, const uint8_t digest[32],
+    uint32_t *item_id)
+{
+    size_t title_length = 0U;
+    if (!valid_add_request(
+            repository, title, length, digest, item_id, &title_length) ||
+        bytes == NULL) {
+        return false;
+    }
+    if (!eebadge_blob_open_staging(
+            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
+            (uint32_t)length) ||
+        !eebadge_blob_append(
+            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
+            0U, bytes, length) ||
+        !eebadge_blob_sync(
+            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY) ||
+        !verify_blob(
+            &repository->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
+            length, digest)) {
+        return false;
+    }
+    return commit_verified_staging(
+        repository, WALLPAPER_REPOSITORY_STAGING_KEY,
+        title, title_length, length, digest, item_id);
+}
+
+bool wallpaper_repository_commit_verified_staging(
+    wallpaper_repository_t *repository, const char *staging_key,
+    const char *title, size_t length, const uint8_t digest[32],
+    uint32_t *item_id)
+{
+    static const char default_title[] = "Wallpaper";
+    const char *resolved_title =
+        title != NULL && title[0] == '\0' ? default_title : title;
+    size_t title_length = 0U;
+    if (!valid_add_request(
+            repository, resolved_title, length, digest,
+            item_id, &title_length)) {
+        return false;
+    }
+    return commit_verified_staging(
+        repository, staging_key, resolved_title, title_length,
+        length, digest, item_id);
 }
 
 size_t wallpaper_repository_custom_count(

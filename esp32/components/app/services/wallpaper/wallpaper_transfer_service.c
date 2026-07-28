@@ -459,6 +459,7 @@ bool wallpaper_transfer_service_init(
     if (service == NULL || storage == NULL || config == NULL ||
         storage->begin == NULL || storage->append == NULL ||
         storage->sync == NULL || storage->read == NULL ||
+        storage->cooperate == NULL ||
         storage->commit == NULL || storage->abort == NULL ||
         storage->last_error == NULL || config->logical_window == 0U ||
         config->repository_count == 0U ||
@@ -583,7 +584,7 @@ static bool duplicate_bytes_match(
     const wallpaper_data_frame_t *frame,
     wallpaper_status_frame_t *failure)
 {
-    uint8_t staging[WALLPAPER_TRANSFER_VERIFY_BUFFER_BYTES];
+    uint8_t staging[WALLPAPER_TRANSFER_REPLAY_BUFFER_BYTES];
     size_t compared = 0U;
     while (compared < frame->data.length) {
         const size_t remaining = frame->data.length - compared;
@@ -761,6 +762,7 @@ static bool staging_sha256(
             return false;
         }
         sha256_update(&context, buffer, length);
+        service->storage.cooperate(service->storage.ctx);
         offset += (uint32_t)length;
     }
     sha256_finish(&context, digest);

@@ -49,6 +49,16 @@ bool wallpaper_repository_add(
     const uint8_t *bytes, size_t length,
     const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
     uint32_t *item_id);
+/*
+ * Atomically adopts a durable staging blob whose length and digest have
+ * already been verified by the caller. The source key is consumed on
+ * success, avoiding a second whole-image copy through RAM and SPIFFS.
+ */
+bool wallpaper_repository_commit_verified_staging(
+    wallpaper_repository_t *repository, const char *staging_key,
+    const char *title, size_t length,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
+    uint32_t *item_id);
 size_t wallpaper_repository_custom_count(
     const wallpaper_repository_t *repository);
 size_t wallpaper_repository_total_count(

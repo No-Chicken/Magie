@@ -12,7 +12,8 @@ extern "C" {
 #endif
 
 #define WALLPAPER_TRANSFER_OWNER_ID_MAX_BYTES 32U
-#define WALLPAPER_TRANSFER_VERIFY_BUFFER_BYTES 256U
+#define WALLPAPER_TRANSFER_REPLAY_BUFFER_BYTES 256U
+#define WALLPAPER_TRANSFER_VERIFY_BUFFER_BYTES 4096U
 #define WALLPAPER_TRANSFER_MAX_DATA_BYTES \
     (UINT16_MAX - WALLPAPER_DATA_FIXED_PAYLOAD_BYTES)
 
@@ -41,6 +42,11 @@ typedef struct {
      */
     size_t (*read)(
         void *ctx, uint32_t offset, uint8_t *bytes, size_t length);
+    /*
+     * Called after each successful verification read so platform storage can
+     * yield to watchdog-observed idle and transport tasks.
+     */
+    void (*cooperate)(void *ctx);
     /*
      * A true result is durable and must publish a nonzero item_id. The service
      * still treats a provider violation as terminal INTERNAL without aborting

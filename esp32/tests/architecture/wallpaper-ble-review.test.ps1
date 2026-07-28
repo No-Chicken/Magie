@@ -15,6 +15,7 @@ $workerPath = Join-Path $projectRoot (
 $workerHeaderPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.h')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
+$sdkDefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults'
 
 function Get-CFunctionBody {
     param(
@@ -50,7 +51,14 @@ $notifyGuardHeader = Get-Content -Raw -LiteralPath $notifyGuardHeaderPath
 $worker = Get-Content -Raw -LiteralPath $workerPath
 $workerHeader = Get-Content -Raw -LiteralPath $workerHeaderPath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
+$sdkDefaults = Get-Content -Raw -LiteralPath $sdkDefaultsPath
 $failures = [Collections.Generic.List[string]]::new()
+
+if ($sdkDefaults -notmatch (
+        '(?m)^CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=(?:[6-9]\d{3}|[1-9]\d{4,})$')) {
+    $failures.Add(
+        'NimBLE host stack does not retain at least 6KB for secure notify traffic')
+}
 
 if ($transportHeader -notmatch '(?s)typedef\s+struct\s*\{.*uint64_t\s+session_epoch\s*;.*uint32_t\s+transport_generation\s*;.*\}\s*wallpaper_ble_event_t') {
     $failures.Add(
@@ -173,6 +181,23 @@ if ($transportEventBody -notmatch (
         'event->transport_generation\s*!=\s*' +
         'wallpaper_ble_transport_generation\s*\(')) {
     $failures.Add('Worker accepts BLE values from an obsolete transport generation')
+}
+
+foreach ($token in @(
+    'eebadge_directory_blob_stream_open',
+    'eebadge_directory_blob_stream_append',
+    'eebadge_directory_blob_stream_sync',
+    'eebadge_directory_blob_stream_read',
+    'eebadge_directory_blob_stream_close'
+)) {
+    if (-not $worker.Contains($token)) {
+        $failures.Add("Wallpaper upload does not use persistent sequential I/O: $token")
+    }
+}
+$storageBeginBody = Get-CFunctionBody -Text $worker -Name 'storage_begin'
+if ($storageBeginBody -match 'total_length\s*\*\s*2U') {
+    $failures.Add(
+        'Atomic staging adoption still reserves space for a second full image')
 }
 
 $factoryResetBody = Get-CFunctionBody -Text $worker -Name (

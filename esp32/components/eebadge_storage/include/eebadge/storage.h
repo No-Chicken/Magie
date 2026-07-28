@@ -23,6 +23,7 @@ typedef struct {
                  uint8_t *bytes, size_t length);
     bool (*sync)(void *ctx, const char *key);
     bool (*rename)(void *ctx, const char *from, const char *to);
+    bool (*adopt)(void *ctx, const char *from, const char *to);
     bool (*remove)(void *ctx, const char *key);
     bool (*list)(void *ctx, eebadge_blob_visitor_t visitor, void *visitor_ctx);
     const char *directory;
@@ -50,6 +51,12 @@ bool eebadge_blob_read(
 bool eebadge_blob_sync(
     const eebadge_blob_store_t *store, const char *key);
 bool eebadge_blob_rename(
+    const eebadge_blob_store_t *store, const char *from, const char *to);
+/*
+ * Moves a caller-verified staging blob to a unique immutable key without
+ * copying its payload. Directory contexts are caller-serialized.
+ */
+bool eebadge_blob_adopt(
     const eebadge_blob_store_t *store, const char *from, const char *to);
 bool eebadge_blob_remove(
     const eebadge_blob_store_t *store, const char *key);
@@ -86,6 +93,14 @@ typedef struct {
     eebadge_directory_publish_ops_t publish_ops;
 } eebadge_directory_context_t;
 
+typedef struct {
+    eebadge_directory_context_t *directory;
+    void *file;
+    uint32_t expected_size;
+    uint32_t next_offset;
+    bool synced;
+} eebadge_directory_blob_stream_t;
+
 /*
  * The caller serializes operations for each directory context. Immutable blob
  * publication remains no-replace across independent contexts: the destination
@@ -102,6 +117,20 @@ void eebadge_directory_context_set_sync_close(
     eebadge_directory_close_fn_t close_fn);
 eebadge_blob_store_t eebadge_directory_blob_store(
     eebadge_directory_context_t *context);
+bool eebadge_directory_blob_stream_open(
+    eebadge_directory_blob_stream_t *stream,
+    eebadge_directory_context_t *context,
+    const char *key, uint32_t expected_size);
+bool eebadge_directory_blob_stream_append(
+    eebadge_directory_blob_stream_t *stream, uint32_t offset,
+    const uint8_t *bytes, size_t length);
+bool eebadge_directory_blob_stream_sync(
+    eebadge_directory_blob_stream_t *stream);
+bool eebadge_directory_blob_stream_read(
+    eebadge_directory_blob_stream_t *stream, uint32_t offset,
+    uint8_t *bytes, size_t length);
+bool eebadge_directory_blob_stream_close(
+    eebadge_directory_blob_stream_t *stream);
 
 #ifdef ESP_PLATFORM
 typedef struct {

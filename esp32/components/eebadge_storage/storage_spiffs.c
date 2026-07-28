@@ -97,6 +97,15 @@ bool eebadge_blob_rename(
            store->rename(store->ctx, from, to);
 }
 
+bool eebadge_blob_adopt(
+    const eebadge_blob_store_t *store, const char *from, const char *to)
+{
+    return store != NULL && store->adopt != NULL &&
+           eebadge_storage_key_is_valid(from) &&
+           eebadge_storage_key_is_valid(to) &&
+           store->adopt(store->ctx, from, to);
+}
+
 bool eebadge_blob_remove(
     const eebadge_blob_store_t *store, const char *key)
 {
@@ -311,6 +320,114 @@ static bool directory_sync(void *ctx, const char *key)
     return synced && closed;
 }
 
+bool eebadge_directory_blob_stream_open(
+    eebadge_directory_blob_stream_t *stream,
+    eebadge_directory_context_t *context,
+    const char *key, uint32_t expected_size)
+{
+    if (stream == NULL || context == NULL || stream->file != NULL ||
+        !eebadge_storage_key_is_valid(key) || expected_size == 0U) {
+        return false;
+    }
+    char path[256];
+    if (!make_path(context, key, path, sizeof(path))) {
+        return false;
+    }
+    context->filesystem_calls++;
+    FILE *file = fopen(path, "wb+");
+    if (file == NULL) {
+        return false;
+    }
+    stream->directory = context;
+    stream->file = file;
+    stream->expected_size = expected_size;
+    stream->next_offset = 0U;
+    stream->synced = false;
+    return true;
+}
+
+bool eebadge_directory_blob_stream_append(
+    eebadge_directory_blob_stream_t *stream, uint32_t offset,
+    const uint8_t *bytes, size_t length)
+{
+    if (stream == NULL || stream->directory == NULL ||
+        stream->file == NULL || bytes == NULL || length == 0U ||
+        offset != stream->next_offset ||
+        length > (size_t)(stream->expected_size - stream->next_offset)) {
+        return false;
+    }
+    stream->directory->filesystem_calls++;
+    if (fwrite(bytes, 1U, length, (FILE *)stream->file) != length) {
+        return false;
+    }
+    stream->next_offset += (uint32_t)length;
+    stream->synced = false;
+    return true;
+}
+
+bool eebadge_directory_blob_stream_sync(
+    eebadge_directory_blob_stream_t *stream)
+{
+    if (stream == NULL || stream->directory == NULL ||
+        stream->file == NULL ||
+        stream->next_offset != stream->expected_size) {
+        return false;
+    }
+    FILE *file = (FILE *)stream->file;
+    stream->directory->filesystem_calls++;
+    const bool flushed = fflush(file) == 0;
+    stream->directory->filesystem_calls++;
+    const bool synced = flushed &&
+#ifdef _WIN32
+        _commit(_fileno(file)) == 0;
+#else
+        fsync(fileno(file)) == 0;
+#endif
+    stream->synced = synced;
+    return synced;
+}
+
+bool eebadge_directory_blob_stream_read(
+    eebadge_directory_blob_stream_t *stream, uint32_t offset,
+    uint8_t *bytes, size_t length)
+{
+    if (stream == NULL || stream->directory == NULL ||
+        stream->file == NULL || !stream->synced || bytes == NULL ||
+        length == 0U || offset > stream->next_offset ||
+        length > (size_t)(stream->next_offset - offset)) {
+        return false;
+    }
+    FILE *file = (FILE *)stream->file;
+    stream->directory->filesystem_calls++;
+    if (fseek(file, (long)offset, SEEK_SET) != 0) {
+        return false;
+    }
+    stream->directory->filesystem_calls++;
+    return fread(bytes, 1U, length, file) == length;
+}
+
+bool eebadge_directory_blob_stream_close(
+    eebadge_directory_blob_stream_t *stream)
+{
+    if (stream == NULL) {
+        return false;
+    }
+    if (stream->file == NULL) {
+        return true;
+    }
+    FILE *file = (FILE *)stream->file;
+    eebadge_directory_context_t *directory = stream->directory;
+    stream->directory = NULL;
+    stream->file = NULL;
+    stream->expected_size = 0U;
+    stream->next_offset = 0U;
+    stream->synced = false;
+    if (directory != NULL) {
+        directory->filesystem_calls++;
+    }
+    return fclose(file) == 0;
+}
+
 void eebadge_directory_context_set_sync_close(
     eebadge_directory_context_t *context,
     eebadge_directory_close_fn_t close_fn)
@@ -432,6 +549,28 @@ static bool directory_rename(void *ctx, const char *from, const char *to)
         context->publish_ops.ctx, source) == 0;
 }
 
+static bool directory_adopt(void *ctx, const char *from, const char *to)
+{
+    if (!eebadge_storage_key_is_valid(from) ||
+        !eebadge_storage_key_is_valid(to)) {
+        return false;
+    }
+    eebadge_directory_context_t *context = ctx;
+    char source[256];
+    char target[256];
+    if (!make_path(context, from, source, sizeof(source)) ||
+        !make_path(context, to, target, sizeof(target))) {
+        return false;
+    }
+    struct stat target_status;
+    context->filesystem_calls++;
+    if (stat(target, &target_status) == 0 || errno != ENOENT) {
+        return false;
+    }
+    context->filesystem_calls++;
+    return rename(source, target) == 0;
+}
+
 static bool directory_remove(void *ctx, const char *key)
 {
     if (!eebadge_storage_key_is_valid(key)) {
@@ -530,6 +669,7 @@ eebadge_blob_store_t eebadge_directory_blob_store(
         .read = directory_read,
         .sync = directory_sync,
         .rename = directory_rename,
+        .adopt = directory_adopt,
         .remove = directory_remove,
         .list = directory_list,
         .directory = context == NULL ? NULL : context->base_path,

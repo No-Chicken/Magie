@@ -269,6 +269,7 @@ eebadge_blob_store_t fake_wallpaper_blob_store(
         .read = blob_read,
         .sync = blob_sync,
         .rename = blob_rename,
+        .adopt = blob_rename,
         .remove = blob_remove,
         .list = blob_list,
         .directory = "/wallpapers",
