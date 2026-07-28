@@ -439,7 +439,7 @@ static void test_initialization_and_adversarial_values(void)
     config.repository_count = 5U;
     assert(!wallpaper_transfer_service_init(&service, &port, &config));
     config.repository_count = 0U;
-    assert(!wallpaper_transfer_service_init(&service, &port, &config));
+    assert(wallpaper_transfer_service_init(&service, &port, &config));
     config.repository_count = 1U;
     config.repository_capacity = 0U;
     assert(!wallpaper_transfer_service_init(&service, &port, &config));
@@ -499,6 +499,42 @@ static void test_initialization_and_adversarial_values(void)
             &fixture.service, oversized_identity,
             TEST_TRANSFER_ID, &begin, 0U),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_AUTH_REQUIRED, 0U);
+}
+
+static void test_empty_repository_initialization_and_runtime_count(void)
+{
+    fixture_t fixture;
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.storage.failure = WALLPAPER_TRANSFER_STORAGE_IO;
+    fixture.storage.item_id = TEST_ITEM_ID;
+    const wallpaper_transfer_storage_port_t port = storage_port(&fixture.storage);
+    const wallpaper_transfer_config_t config = {
+        .logical_window = 4U,
+        .repository_count = 0U,
+        .repository_capacity = 4U,
+    };
+    assert(wallpaper_transfer_service_init(&fixture.service, &port, &config));
+    assert(fixture.service.repository_count == 0U);
+    wallpaper_transfer_service_open(&fixture.service);
+
+    wallpaper_begin_frame_t begin = valid_begin();
+    const wallpaper_status_frame_t status = begin_status(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID, &begin, 10U);
+    assert(status.opcode == WALLPAPER_OP_ACCEPTED);
+    assert(status.repository_count == 0U);
+
+    assert(wallpaper_transfer_service_set_repository_count(
+        &fixture.service, 0U));
+    assert(fixture.service.repository_count == 0U);
+    assert(!wallpaper_transfer_service_set_repository_count(
+        &fixture.service,
+        (uint16_t)(fixture.service.repository_capacity + 1U)));
+
+    const wallpaper_status_frame_t reset =
+        wallpaper_transfer_service_factory_reset(&fixture.service, 0U, 6U);
+    assert(reset.opcode == WALLPAPER_OP_ABORTED);
+    assert(reset.repository_count == 0U);
+    assert(reset.repository_capacity == 6U);
 }
 
 static void test_begin_format_matrix(void)
@@ -1477,6 +1513,7 @@ static void test_committed_item_survives_later_transfer_errors(void)
 int main(void)
 {
     test_initialization_and_adversarial_values();
+    test_empty_repository_initialization_and_runtime_count();
     test_begin_format_matrix();
     test_authentication_busy_query_abort_and_owner();
     test_unauthorized_calls_do_not_observe_or_expire_transfer();

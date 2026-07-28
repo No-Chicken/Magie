@@ -462,7 +462,6 @@ bool wallpaper_transfer_service_init(
         storage->cooperate == NULL ||
         storage->commit == NULL || storage->abort == NULL ||
         storage->last_error == NULL || config->logical_window == 0U ||
-        config->repository_count == 0U ||
         config->repository_capacity == 0U ||
         config->repository_count > config->repository_capacity) {
         return false;
@@ -472,6 +471,17 @@ bool wallpaper_transfer_service_init(
     service->logical_window = config->logical_window;
     service->repository_count = config->repository_count;
     service->repository_capacity = config->repository_capacity;
+    return true;
+}
+
+bool wallpaper_transfer_service_set_repository_count(
+    wallpaper_transfer_service_t *service,
+    uint16_t repository_count)
+{
+    if (service == NULL || repository_count > service->repository_capacity) {
+        return false;
+    }
+    service->repository_count = repository_count;
     return true;
 }
 
@@ -932,7 +942,7 @@ wallpaper_status_frame_t wallpaper_transfer_service_factory_reset(
     }
     const uint32_t transfer_id = service->transfer_id;
     invalidate_staging(service);
-    if (repository_count == 0U || repository_capacity == 0U ||
+    if (repository_capacity == 0U ||
         repository_count > repository_capacity) {
         return error_status(
             service, transfer_id, WALLPAPER_ERROR_INTERNAL, 0U);

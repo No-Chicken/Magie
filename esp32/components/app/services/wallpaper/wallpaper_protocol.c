@@ -313,7 +313,7 @@ static bool has_valid_status_semantics(
     }
     if (status->opcode == WALLPAPER_OP_COMMITTED) {
         return status->state == WALLPAPER_STATE_COMMITTED &&
-               status->item_id != 0U;
+               status->repository_count != 0U && status->item_id != 0U;
     }
     return status->opcode == WALLPAPER_OP_ABORTED &&
            status->state == WALLPAPER_STATE_ABORTED &&

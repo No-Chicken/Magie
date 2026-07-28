@@ -585,6 +585,45 @@ static void test_status_opcode_state_contract(void)
                &status, output, sizeof(output)) == sizeof(output));
 }
 
+static void test_zero_repository_count_status_contract(void)
+{
+    static const wallpaper_opcode_t opcodes[] = {
+        WALLPAPER_OP_READY,
+        WALLPAPER_OP_ACCEPTED,
+        WALLPAPER_OP_PROGRESS,
+        WALLPAPER_OP_ERROR,
+        WALLPAPER_OP_ABORTED,
+    };
+    uint8_t output[WALLPAPER_STATUS_FRAME_BYTES];
+    for (size_t index = 0U; index < sizeof(opcodes) / sizeof(opcodes[0]);
+         ++index) {
+        wallpaper_status_frame_t status = status_for(opcodes[index]);
+        status.repository_count = 0U;
+        if (status.opcode == WALLPAPER_OP_READY) {
+            status.transfer_id = 0U;
+            status.state = WALLPAPER_STATE_IDLE;
+            status.logical_window = 0U;
+        } else if (status.opcode == WALLPAPER_OP_ERROR) {
+            status.state = WALLPAPER_STATE_ERROR;
+            status.error_code = WALLPAPER_ERROR_INTERNAL;
+            status.logical_window = 0U;
+        } else if (status.opcode == WALLPAPER_OP_ABORTED) {
+            status.state = WALLPAPER_STATE_ABORTED;
+            status.logical_window = 0U;
+        }
+        assert(wallpaper_protocol_encode_status(
+                   &status, output, sizeof(output)) == sizeof(output));
+    }
+
+    wallpaper_status_frame_t committed = status_for(WALLPAPER_OP_COMMITTED);
+    committed.state = WALLPAPER_STATE_COMMITTED;
+    committed.logical_window = 0U;
+    committed.repository_count = 0U;
+    committed.item_id = 1U;
+    assert(wallpaper_protocol_encode_status(
+               &committed, output, sizeof(output)) == 0U);
+}
+
 int main(void)
 {
     test_begin_golden_and_caller_owned_spans();
@@ -597,6 +636,7 @@ int main(void)
     test_status_golden_vectors_and_all_response_opcodes();
     test_stable_error_codes_and_encode_failure_is_atomic();
     test_status_opcode_state_contract();
+    test_zero_repository_count_status_contract();
     puts("EEBADGE_WALLPAPER_PROTOCOL_HOST_OK vectors=1 overflow=1 errors=14");
     return 0;
 }

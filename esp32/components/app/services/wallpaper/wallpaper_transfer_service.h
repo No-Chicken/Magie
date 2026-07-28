@@ -137,6 +137,10 @@ bool wallpaper_transfer_service_status_published(
     wallpaper_transfer_service_t *service,
     uint64_t grant_token, uint32_t transfer_id, uint32_t next_offset);
 
+bool wallpaper_transfer_service_set_repository_count(
+    wallpaper_transfer_service_t *service,
+    uint16_t repository_count);
+
 wallpaper_transfer_result_t wallpaper_transfer_service_query(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
