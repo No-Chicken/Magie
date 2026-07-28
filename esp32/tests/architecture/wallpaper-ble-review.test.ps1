@@ -375,6 +375,19 @@ if ($publishTransferBody -notmatch (
         'wallpaper_transfer_service_status_published')) {
     $failures.Add('Grant acknowledgement advances without a true notification')
 }
+$publishTransferStateBody = Get-CFunctionBody -Text $worker -Name (
+    'publish_transfer_state')
+if ($publishTransferStateBody -notmatch (
+        '(?s)transfer_active\s*=\s*' +
+        'status->state\s*==\s*WALLPAPER_STATE_RECEIVING\s*\|\|\s*' +
+        'status->state\s*==\s*WALLPAPER_STATE_VERIFYING.*?' +
+        'received_bytes\s*=\s*transfer_active\s*\?\s*' +
+        'status->next_offset\s*:\s*0U.*?' +
+        'total_bytes\s*=\s*transfer_active\s*\?\s*' +
+        'WALLPAPER_CANONICAL_TOTAL_LENGTH\s*:\s*0U')) {
+    $failures.Add(
+        'Terminal transfer states still publish nonzero progress bytes')
+}
 if ($worker -notmatch (
         '(?s)publish_idle_status\s*\(.*?WALLPAPER_STATE_IDLE.*?' +
         'WALLPAPER_STATUS_FRAME_BYTES')) {
@@ -458,14 +471,27 @@ foreach ($contract in @(
 
 $deleteWorkerBody = Get-CFunctionBody -Text $worker -Name (
     'handle_worker_command')
+$activeDeleteGuardIndex = $deleteWorkerBody.IndexOf(
+    'worker->transfer.staging_live')
 $deleteRepositoryIndex = $deleteWorkerBody.IndexOf(
     'wallpaper_repository_delete')
 $deleteCountIndex = $deleteWorkerBody.IndexOf(
     'wallpaper_transfer_service_set_repository_count')
 $deleteResultIndex = $deleteWorkerBody.IndexOf(
-    'TASK_WALLPAPER_RESULT_DELETE_ITEM')
+    'TASK_WALLPAPER_RESULT_DELETE_ITEM', $deleteRepositoryIndex)
 $deleteRefreshIndex = $deleteWorkerBody.IndexOf(
     'publish_repository_page', $deleteResultIndex)
+if ($activeDeleteGuardIndex -lt 0 -or
+    $activeDeleteGuardIndex -ge $deleteRepositoryIndex -or
+    $deleteWorkerBody -notmatch (
+        '(?s)worker->transfer\.staging_live.*?' +
+        'TASK_WALLPAPER_RESULT_DELETE_ITEM.*?' +
+        'WALLPAPER_REPOSITORY_DELETE_STORAGE_IO.*?' +
+        'publish_business_result.*?return\s+false\s*;.*?' +
+        'wallpaper_repository_delete')) {
+    $failures.Add(
+        'Authoritative active-transfer guard does not fail before deletion')
+}
 if ($deleteRepositoryIndex -lt 0 -or
     $deleteCountIndex -le $deleteRepositoryIndex -or
     $deleteResultIndex -le $deleteCountIndex -or
@@ -479,10 +505,32 @@ if ($deleteWorkerBody -notmatch (
         'wallpaper_transfer_service_set_repository_count.*?' +
         'TASK_WALLPAPER_RESULT_DELETE_ITEM.*?' +
         'if\s*\(\s*delete_result\s*==\s*' +
-        'WALLPAPER_REPOSITORY_DELETE_OK\s*\)\s*\{.*?' +
+        'WALLPAPER_REPOSITORY_DELETE_OK\s*&&\s*' +
+        'delete_result_published\s*\)\s*\{.*?' +
         'publish_repository_page\s*\(\s*worker\s*,\s*0U')) {
     $failures.Add(
         'Delete count/window publication is not success-only at offset 0')
+}
+if ($deleteWorkerBody -match (
+        '\(void\)\s*publish_business_result\s*\(') -or
+    $deleteWorkerBody -notmatch (
+        '(?s)delete_result_published\s*=\s*' +
+        'publish_business_result.*?' +
+        'delete_result\s*==\s*WALLPAPER_REPOSITORY_DELETE_OK\s*&&\s*' +
+        'delete_result_published.*?publish_repository_page')) {
+    $failures.Add(
+        'Delete result/page delivery is not checked after slot reservation')
+}
+if ($deleteWorkerBody -match (
+        '\(void\)\s*wallpaper_transfer_service_set_repository_count') -or
+    $deleteWorkerBody -notmatch (
+        '(?s)repository_count_synced\s*=\s*' +
+        'wallpaper_transfer_service_set_repository_count.*?' +
+        'if\s*\(\s*!repository_count_synced\s*\).*?ESP_LOGE.*?' +
+        '\.result\s*=\s*delete_result.*?' +
+        'publish_repository_page')) {
+    $failures.Add(
+        'Post-delete repository-count invariant result is ignored')
 }
 if ([regex]::Matches(
         $worker, '\bwallpaper_repository_delete\s*\(').Count -ne 1) {
@@ -492,6 +540,24 @@ if ([regex]::Matches(
 if ($task -match '\bwallpaper_repository_delete\s*\(') {
     $failures.Add(
         'Business task directly mutates the wallpaper repository')
+}
+
+$takeWorkerCommandBody = Get-CFunctionBody -Text $task -Name (
+    'task_wallpaper_take_worker_command')
+$deleteSlotReservationIndex = $takeWorkerCommandBody.IndexOf(
+    'delete_result_slots_available')
+$workerCommandTailAdvanceIndex = $takeWorkerCommandBody.IndexOf(
+    '&task->worker_command_queue.tail, tail + 1U')
+if ($task -notmatch (
+        '(?m)^#define TASK_WALLPAPER_DELETE_RESULT_SLOTS 2U$') -or
+    $deleteSlotReservationIndex -lt 0 -or
+    $workerCommandTailAdvanceIndex -le $deleteSlotReservationIndex -or
+    $takeWorkerCommandBody -notmatch (
+        '(?s)TASK_WALLPAPER_WORKER_DELETE_ITEM.*?' +
+        'delete_result_slots_available.*?' +
+        '&task->worker_command_queue\.tail,\s*tail\s*\+\s*1U')) {
+    $failures.Add(
+        'Delete two-slot reservation does not precede command tail advance')
 }
 
 foreach ($token in @(

@@ -290,13 +290,18 @@ static void publish_transfer_state(
     wallpaper_io_worker_t *worker,
     const wallpaper_status_frame_t *status)
 {
+    const bool transfer_active =
+        status->state == WALLPAPER_STATE_RECEIVING ||
+        status->state == WALLPAPER_STATE_VERIFYING;
     task_wallpaper_worker_result_t result = {
         .type = TASK_WALLPAPER_RESULT_TRANSFER_STATUS,
         .payload.transfer = {
-            .received_bytes = status->next_offset,
+            .received_bytes =
+                transfer_active ? status->next_offset : 0U,
             .total_bytes =
-                status->state == WALLPAPER_STATE_IDLE ? 0U
-                                                     : WALLPAPER_CANONICAL_TOTAL_LENGTH,
+                transfer_active
+                    ? WALLPAPER_CANONICAL_TOTAL_LENGTH
+                    : 0U,
             .error_code = status->error_code,
         },
     };
@@ -575,7 +580,7 @@ static void copy_entry(
         item->blob_key, sizeof(item->blob_key), "%s", entry->blob_key);
 }
 
-static void publish_repository_page(
+static bool publish_repository_page(
     wallpaper_io_worker_t *worker, uint16_t page_offset,
     size_t total)
 {
@@ -600,7 +605,7 @@ static void publish_repository_page(
             (size_t)page_offset + index);
         ++result.payload.repository.item_count;
     }
-    (void)publish_business_result(worker, &result);
+    return publish_business_result(worker, &result);
 }
 
 static bool handle_worker_command(
@@ -652,7 +657,8 @@ static bool handle_worker_command(
         }
         const size_t total =
             wallpaper_repository_total_count(&worker->repository);
-        publish_repository_page(worker, command->page_offset, total);
+        (void)publish_repository_page(
+            worker, command->page_offset, total);
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_DELETE_ITEM) {
@@ -660,12 +666,35 @@ static bool handle_worker_command(
                 worker->business, command)) {
             return false;
         }
+        if (worker->transfer.staging_live) {
+            task_wallpaper_worker_result_t active_transfer = {
+                .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
+                .payload.delete_item = {
+                    .item_id = command->item_id,
+                    .result =
+                        WALLPAPER_REPOSITORY_DELETE_STORAGE_IO,
+                },
+            };
+            if (!publish_business_result(
+                    worker, &active_transfer)) {
+                ESP_LOGD(
+                    "wallpaper_io",
+                    "Delete rejection dropped after session close");
+            }
+            return false;
+        }
         const wallpaper_repository_delete_result_t delete_result =
             wallpaper_repository_delete(
                 &worker->repository, command->item_id);
         if (delete_result == WALLPAPER_REPOSITORY_DELETE_OK) {
-            (void)wallpaper_transfer_service_set_repository_count(
-                &worker->transfer, repository_count(worker));
+            const bool repository_count_synced =
+                wallpaper_transfer_service_set_repository_count(
+                    &worker->transfer, repository_count(worker));
+            if (!repository_count_synced) {
+                ESP_LOGE(
+                    "wallpaper_io",
+                    "Post-delete repository count invariant failed");
+            }
         }
         task_wallpaper_worker_result_t result = {
             .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
@@ -674,12 +703,18 @@ static bool handle_worker_command(
                 .result = delete_result,
             },
         };
-        (void)publish_business_result(worker, &result);
-        if (delete_result == WALLPAPER_REPOSITORY_DELETE_OK) {
+        const bool delete_result_published =
+            publish_business_result(worker, &result);
+        if (delete_result == WALLPAPER_REPOSITORY_DELETE_OK &&
+            delete_result_published) {
             const size_t total =
                 wallpaper_repository_total_count(
                     &worker->repository);
-            publish_repository_page(worker, 0U, total);
+            if (!publish_repository_page(worker, 0U, total)) {
+                ESP_LOGD(
+                    "wallpaper_io",
+                    "Delete refresh dropped after session close");
+            }
         }
         return false;
     }

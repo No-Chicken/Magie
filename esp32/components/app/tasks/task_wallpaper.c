@@ -4,6 +4,7 @@
 #include <string.h>
 
 #define TASK_WALLPAPER_CRITICAL_COMMAND_RESERVE 2U
+#define TASK_WALLPAPER_DELETE_RESULT_SLOTS 2U
 
 static uint32_t command_queue_used(const task_wallpaper_t *task)
 {
@@ -149,6 +150,19 @@ static bool worker_command_is_teardown(
            type == TASK_WALLPAPER_WORKER_RADIO_STOP;
 }
 
+static bool delete_result_slots_available(
+    const task_wallpaper_t *task)
+{
+    const uint32_t head = atomic_load_explicit(
+        &task->worker_result_queue.head, memory_order_relaxed);
+    const uint32_t tail = atomic_load_explicit(
+        &task->worker_result_queue.tail, memory_order_acquire);
+    const uint32_t used = head - tail;
+    return used <= TASK_WALLPAPER_WORKER_RESULT_CAPACITY &&
+           TASK_WALLPAPER_DELETE_RESULT_SLOTS <=
+               TASK_WALLPAPER_WORKER_RESULT_CAPACITY - used;
+}
+
 bool task_wallpaper_worker_command_is_current(
     const task_wallpaper_t *task,
     const task_wallpaper_worker_command_t *command)
@@ -193,12 +207,18 @@ bool task_wallpaper_take_worker_command(
         const task_wallpaper_worker_command_t candidate =
             task->worker_command_queue.entries[
                 tail % TASK_WALLPAPER_WORKER_COMMAND_CAPACITY];
+        const bool current =
+            worker_command_is_teardown(candidate.type) ||
+            task_wallpaper_worker_command_is_current(
+                task, &candidate);
+        if (candidate.type == TASK_WALLPAPER_WORKER_DELETE_ITEM &&
+            current && !delete_result_slots_available(task)) {
+            return false;
+        }
         atomic_store_explicit(
             &task->worker_command_queue.tail, tail + 1U,
             memory_order_release);
-        if (worker_command_is_teardown(candidate.type) ||
-            task_wallpaper_worker_command_is_current(
-                task, &candidate)) {
+        if (current) {
             *command = candidate;
             return true;
         }

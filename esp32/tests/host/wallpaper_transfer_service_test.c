@@ -543,13 +543,52 @@ static void test_delete_count_sync_is_visible_to_status_queries(void)
     initialize_fixture(&fixture);
     wallpaper_transfer_service_open(&fixture.service);
 
+    const uint16_t valid_count = fixture.service.repository_count;
+    assert(!wallpaper_transfer_service_set_repository_count(
+        &fixture.service,
+        (uint16_t)(fixture.service.repository_capacity + 1U)));
+    assert(fixture.service.repository_count == valid_count);
     assert(wallpaper_transfer_service_set_repository_count(
         &fixture.service, 0U));
+    assert(fixture.service.repository_count == 0U);
     const wallpaper_transfer_result_t query =
         wallpaper_transfer_service_query(
             &fixture.service, owner_a(), 0U, 10U);
     const wallpaper_status_frame_t status = require_status(query);
     assert(status.repository_count == 0U);
+}
+
+static void test_active_transfer_is_authoritative_for_delete_exclusion(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_transfer_service_open(&fixture.service);
+    wallpaper_begin_frame_t begin = valid_begin();
+
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+
+    assert(fixture.service.staging_live);
+    assert(fixture.service.transfer_id == TEST_TRANSFER_ID);
+}
+
+static void test_commit_and_abort_are_terminal_protocol_states(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_transfer_service_open(&fixture.service);
+    wallpaper_begin_frame_t begin = valid_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    send_complete_zero_image(&fixture, TEST_TRANSFER_ID);
+
+    const wallpaper_status_frame_t committed =
+        commit_transfer(&fixture, TEST_TRANSFER_ID);
+    assert(committed.state == WALLPAPER_STATE_COMMITTED);
+
+    begin_transfer(&fixture, SECOND_TRANSFER_ID, &begin);
+    const wallpaper_status_frame_t aborted =
+        wallpaper_transfer_service_abort(
+            &fixture.service, owner_a(), SECOND_TRANSFER_ID, 200U);
+    assert(aborted.state == WALLPAPER_STATE_ABORTED);
 }
 
 static void test_begin_format_matrix(void)
@@ -1530,6 +1569,8 @@ int main(void)
     test_initialization_and_adversarial_values();
     test_empty_repository_initialization_and_runtime_count();
     test_delete_count_sync_is_visible_to_status_queries();
+    test_active_transfer_is_authoritative_for_delete_exclusion();
+    test_commit_and_abort_are_terminal_protocol_states();
     test_begin_format_matrix();
     test_authentication_busy_query_abort_and_owner();
     test_unauthorized_calls_do_not_observe_or_expire_transfer();
