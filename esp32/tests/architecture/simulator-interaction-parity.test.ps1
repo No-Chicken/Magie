@@ -3,7 +3,11 @@ $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $uiRoot = Join-Path $projectRoot 'components/ui'
-$eventsRoot = Join-Path $projectRoot 'components/app_events/include/eebadge/events'
+$eventsRoot = Join-Path $projectRoot (
+    'components/app_events/include/eebadge/events')
+$wallpaperDomainRoot = Join-Path $projectRoot (
+    'components/app/domain/wallpaper')
+$hostTestsRoot = Join-Path $projectRoot 'tests/host'
 
 $wallpaperView = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c')
@@ -28,19 +32,22 @@ $commands = Get-Content -Raw -LiteralPath (
     Join-Path $eventsRoot 'ui_command.h')
 $states = Get-Content -Raw -LiteralPath (
     Join-Path $eventsRoot 'ui_state.h')
-$wallpaperDomainRoot = Join-Path $projectRoot 'components/app/domain/wallpaper'
 $wallpaperStateHeader = Get-Content -Raw -LiteralPath (
     Join-Path $wallpaperDomainRoot 'wallpaper_state.h')
-$wallpaperStateSource = Get-Content -Raw -LiteralPath (
-    Join-Path $wallpaperDomainRoot 'wallpaper_state.c')
-$wallpaperTask = Get-Content -Raw -LiteralPath (
-    Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c')
+$hostCMake = Get-Content -Raw -LiteralPath (
+    Join-Path $hostTestsRoot 'CMakeLists.txt')
 
 $simulatorReference = 'b8af97edfc635d0dac6239e19146f1edeb79cf7d'
 $sourceLock = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'porting/source-lock.json') |
     ConvertFrom-Json
 $simulatorSource = $sourceLock.sources.simulator
+if ($simulatorSource.allowedPrefix -ne 'simulator/' -or
+    [string]::IsNullOrWhiteSpace(
+        $simulatorSource.rootEnvironmentVariable)) {
+    throw 'Simulator source-lock metadata is invalid'
+}
+
 $simulatorCandidates = [System.Collections.Generic.List[string]]::new()
 $configuredSource = [Environment]::GetEnvironmentVariable(
     $simulatorSource.rootEnvironmentVariable)
@@ -52,12 +59,14 @@ foreach ($candidate in $simulatorSource.localCandidates) {
         $simulatorCandidates.Add($candidate)
     }
 }
+
 $simulatorRoot = $null
 foreach ($candidate in $simulatorCandidates) {
     if (-not (Test-Path -LiteralPath $candidate -PathType Container)) {
         continue
     }
-    & git -C $candidate cat-file -e "${simulatorReference}^{commit}" 2>$null
+    & git -C $candidate cat-file -e (
+        "${simulatorReference}^{commit}") 2>$null
     if ($LASTEXITCODE -eq 0) {
         $simulatorRoot = $candidate
         break
@@ -66,20 +75,22 @@ foreach ($candidate in $simulatorCandidates) {
 if ($null -eq $simulatorRoot) {
     throw "Simulator reference $simulatorReference is unavailable"
 }
-$simulatorStateHeader = (
-    & git -C $simulatorRoot show (
-        "${simulatorReference}:simulator/apps/wallpaper/src/" +
-        'wallpaper_state.h')) -join "`n"
-if ($LASTEXITCODE -ne 0) {
-    throw 'Unable to read the locked Simulator Wallpaper state header'
+
+function Read-LockedSimulatorFile {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $content = (& git -C $simulatorRoot show (
+        "${simulatorReference}:$Path")) -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unable to read locked Simulator file: $Path"
+    }
+    return $content
 }
-$simulatorStateSource = (
-    & git -C $simulatorRoot show (
-        "${simulatorReference}:simulator/apps/wallpaper/src/" +
-        'wallpaper_state.c')) -join "`n"
-if ($LASTEXITCODE -ne 0) {
-    throw 'Unable to read the locked Simulator Wallpaper state source'
-}
+
+$simulatorStateHeader = Read-LockedSimulatorFile -Path (
+    'simulator/apps/wallpaper/src/wallpaper_state.h')
+$simulatorWallpaperCMake = Read-LockedSimulatorFile -Path (
+    'simulator/apps/wallpaper/CMakeLists.txt')
 
 function Get-CLiveSource {
     param([Parameter(Mandatory = $true)][string]$Text)
@@ -246,7 +257,8 @@ foreach ($token in @(
         throw "Wallpaper launcher icon differs from Simulator: $token"
     }
 }
-if ($wallpaperView -match 'lv_image_set_src\s*\(\s*image\s*,\s*s_images\[0\]') {
+if ($wallpaperView -match
+    'lv_image_set_src\s*\(\s*image\s*,\s*s_images\[0\]') {
     throw 'Wallpaper launcher icon must not use the first wallpaper thumbnail'
 }
 
@@ -328,7 +340,8 @@ foreach ($entry in @(
             throw "$($entry.Name) hold lifecycle is missing $eventName"
         }
     }
-    if ($entry.Text -notmatch 'lv_obj_set_size\s*\(\s*\w+\s*,\s*420\s*,\s*420\s*\)') {
+    if ($entry.Text -notmatch
+        'lv_obj_set_size\s*\(\s*\w+\s*,\s*420\s*,\s*420\s*\)') {
         throw "$($entry.Name) is missing the Simulator 420px hold progress arc"
     }
     if ($entry.Text.Contains('LV_EVENT_LONG_PRESSED')) {
@@ -377,13 +390,14 @@ foreach ($deleteState in @('CLOSED', 'REVEALED', 'ARMED', 'PENDING')) {
         throw "Firmware Wallpaper delete state missing: $deleteState"
     }
 }
+
 foreach ($stateHeader in @(
     $simulatorStateHeader,
     $wallpaperStateHeader
 )) {
-    if ($stateHeader -notmatch
-        '(?m)^#define\s+WALLPAPER_HOLD_DURATION_MS\s+2000U$') {
-        throw 'Wallpaper hold duration differs from the 2000 ms contract'
+    if ($stateHeader -notmatch (
+            '(?m)^#define\s+WALLPAPER_HOLD_DURATION_MS\s+2000U$')) {
+        throw 'Wallpaper hold duration ABI differs from 2000 ms'
     }
     foreach ($operation in @(
         'wallpaper_state_focus_next',
@@ -393,65 +407,31 @@ foreach ($stateHeader in @(
         'wallpaper_state_is_empty'
     )) {
         if ($stateHeader -notmatch "\b${operation}\s*\(") {
-            throw "Wallpaper carousel operation missing: $operation"
+            throw "Wallpaper public state operation missing: $operation"
         }
     }
 }
-foreach ($field in @(
-    'focused_visible_index',
-    'transition_target_visible_index',
-    'transition_direction',
-    'transition_active'
-)) {
-    if ($states -notmatch "\b${field}\s*;") {
-        throw "Published Wallpaper carousel state missing: $field"
-    }
-}
+
 if ($wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_HOME\b' -or
     $wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_CAROUSEL\b' -or
     $wallpaperStateHeader -match
         '\bWALLPAPER_PAGE_(?:GALLERY|FULLSCREEN)\b') {
-    throw 'Firmware Wallpaper page model is not HOME/CAROUSEL'
+    throw 'Firmware Wallpaper page ABI is not HOME/CAROUSEL'
 }
-if ($simulatorStateSource -notmatch
-        '(?s)wallpaper_state_is_empty\s*\([^)]*\).*?' +
-        'visible_total\s*==\s*0U' -or
-    $wallpaperStateSource -notmatch
-        '(?s)wallpaper_state_is_empty\s*\([^)]*\).*?' +
-        'total_count\s*==\s*0U') {
-    throw 'Wallpaper empty state is not derived from visible total'
+if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 8U$') {
+    throw 'Firmware UI message ABI is not version 8'
 }
-if ($simulatorStateSource -notmatch
-        '(?s)wallpaper_state_finish_transition\s*\([^)]*\).*?' +
-        'focused_item_id\s*=.*?focused_visible_index\s*=' -or
-    $wallpaperStateSource -notmatch
-        '(?s)wallpaper_state_finish_transition\s*\([^)]*\).*?' +
-        'focused_item_id\s*=.*?focused_visible_index\s*=') {
-    throw 'Wallpaper transition completion does not commit focus atomically'
-}
-if ($simulatorStateSource -notmatch
-        '(?s)static\s+bool\s+focus\s*\([^)]*\).*?' +
-        'close_delete\s*\(\s*state\s*\)' -or
-    $wallpaperTask -notmatch
-        '(?s)static\s+bool\s+navigate\s*\([^)]*\).*?' +
-        'APP_UI_WALLPAPER_DELETE_CLOSED') {
-    throw 'Horizontal Wallpaper navigation does not close delete state'
-}
-if ($simulatorStateSource -notmatch
-        'transition_target_visible_index' -or
-    $simulatorStateSource -notmatch
-        '%\s*state->visible_total' -or
-    $wallpaperStateSource -notmatch
-        'transition_target_visible_index' -or
-    $wallpaperStateSource -notmatch
-        '%\s*state->total_count') {
-    throw 'Wallpaper next/previous navigation is not circular'
-}
-if ($wallpaperTask -notmatch
-        '(?s)focus_after_delete\s*\([^)]*\).*?' +
-        'deleted_index\s*<\s*refreshed_total.*?' +
-        'refreshed_total\s*-\s*1U') {
-    throw 'Wallpaper delete refresh does not select next/previous by index'
+foreach ($fieldContract in @(
+    'uint32_t\s+selected_item_id\s*;',
+    'uint16_t\s+total_count\s*;',
+    'uint16_t\s+focused_visible_index\s*;',
+    'uint16_t\s+transition_target_visible_index\s*;',
+    'int8_t\s+transition_direction\s*;',
+    'uint8_t\s+transition_active\s*;'
+)) {
+    if ($states -notmatch $fieldContract) {
+        throw "Published Wallpaper ABI field missing: $fieldContract"
+    }
 }
 
 if ($pageManager -notmatch '\bpm_goto_direct\s*\(') {
@@ -459,7 +439,8 @@ if ($pageManager -notmatch '\bpm_goto_direct\s*\(') {
 }
 foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
     $controller = $controllers[$name]
-    if ($controller -notmatch '\bpm_goto_direct\s*\(\s*"launcher"\s*\)') {
+    if ($controller -notmatch
+        '\bpm_goto_direct\s*\(\s*"launcher"\s*\)') {
         throw 'App controller does not return directly to Launcher'
     }
     if ($controller -match '\bpm_goto\s*\(\s*"launcher"\s*\)') {
@@ -489,12 +470,10 @@ foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
             'pomodoro_view_destroy\s*\(\s*&s_view\s*\)') {
             throw 'pomodoro controller does not destroy its fixed View owner'
         }
-        if ($controller -match
-            'pomodoro_view_stop\s*\(') {
+        if ($controller -match 'pomodoro_view_stop\s*\(') {
             throw 'pomodoro controller still uses the legacy View bridge'
         }
-    } elseif ($controller -notmatch
-        "${name}_view_stop\s*\(\s*\)") {
+    } elseif ($controller -notmatch "${name}_view_stop\s*\(\s*\)") {
         throw "$name controller does not clear View lifecycle state"
     }
 }
@@ -534,6 +513,56 @@ foreach ($entry in @(
     }
 }
 
+foreach ($entry in @(
+    @{
+        Name = 'Simulator wallpaper_state_test'
+        Text = $simulatorWallpaperCMake
+        Pattern = '(?s)add_test\s*\(\s*NAME\s+wallpaper_state_test\b'
+    },
+    @{
+        Name = 'Simulator wallpaper_ui'
+        Text = $simulatorWallpaperCMake
+        Pattern = '(?s)add_test\s*\(\s*NAME\s+wallpaper_ui\b'
+    },
+    @{
+        Name = 'Firmware domain_models_test'
+        Text = $hostCMake
+        Pattern = '(?s)add_executable\s*\(\s*domain_models_test\b'
+    },
+    @{
+        Name = 'Firmware app_interaction_bindings_test'
+        Text = $hostCMake
+        Pattern = (
+            '(?s)add_executable\s*\(\s*' +
+            'app_interaction_bindings_test\b')
+    }
+)) {
+    if ($entry.Text -notmatch $entry.Pattern) {
+        throw "$($entry.Name) executable entry is missing"
+    }
+}
+
+foreach ($simulatorTest in @(
+    'simulator/apps/wallpaper/tests/wallpaper_state_test.c',
+    'simulator/apps/wallpaper/tests/wallpaper_ui_test.c'
+)) {
+    & git -C $simulatorRoot cat-file -e (
+        "${simulatorReference}:$simulatorTest") 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Locked Simulator semantic test source is missing: $simulatorTest"
+    }
+}
+foreach ($firmwareTest in @(
+    'domain_models_test.c',
+    'app_interaction_bindings_test.c'
+)) {
+    if (-not (Test-Path -LiteralPath (
+            Join-Path $hostTestsRoot $firmwareTest) -PathType Leaf)) {
+        throw "Firmware semantic test source is missing: $firmwareTest"
+    }
+}
+
 Write-Output (
-    'EEBADGE_SIMULATOR_PARITY_OK icons=3 hold_arc=420 ' +
-    'direct_exit=1 carousel=delete+wrap+empty+commit')
+    'EEBADGE_SIMULATOR_PARITY_OK source=locked abi=wallpaper-v8 ' +
+    'semantic_entries=simulator+firmware icons=3 hold_arc=420 ' +
+    'direct_exit=1')

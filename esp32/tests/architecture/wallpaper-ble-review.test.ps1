@@ -580,6 +580,102 @@ if ($enqueueDeleteIndex -lt 0 -or
     $failures.Add(
         'Delete enters pending before the worker command is enqueued')
 }
+$frozenItemIndex = $enqueueDeleteBody.IndexOf(
+    'task->pending_delete_item_id = item_id')
+$frozenIndexIndex = $enqueueDeleteBody.IndexOf(
+    'task->state.delete_visible_index')
+$activateGateIndex = $enqueueDeleteBody.IndexOf(
+    '&task->delete_operation_active, true')
+if ($taskHeader -notmatch
+        '_Atomic\s+bool\s+delete_operation_active\s*;' -or
+    $taskHeader -notmatch
+        '\btask_wallpaper_delete_operation_active\s*\(' -or
+    $frozenItemIndex -lt 0 -or
+    $frozenIndexIndex -le $frozenItemIndex -or
+    $activateGateIndex -le $frozenIndexIndex -or
+    $enqueueDeleteIndex -le $activateGateIndex) {
+    $failures.Add(
+        'Delete identity/index are not frozen behind an atomic gate before enqueue')
+}
+$deleteGateAccessor = Get-CFunctionBody -Text $task -Name (
+    'task_wallpaper_delete_operation_active')
+if ($deleteGateAccessor -notmatch (
+        '(?s)atomic_load_explicit\s*\(\s*' +
+        '&task->delete_operation_active\s*,\s*memory_order_acquire\s*\)')) {
+    $failures.Add('Worker-readable delete gate lacks an acquire load')
+}
+$allDeleteGateStores = [regex]::Matches(
+    $task,
+    '(?s)atomic_store_explicit\s*\(\s*' +
+    '&task->delete_operation_active\s*,.*?\)')
+$releaseDeleteGateStores = [regex]::Matches(
+    $task,
+    '(?s)atomic_store_explicit\s*\(\s*' +
+    '&task->delete_operation_active\s*,.*?' +
+    'memory_order_release\s*\)')
+if ($allDeleteGateStores.Count -ne 3 -or
+    $releaseDeleteGateStores.Count -ne
+        $allDeleteGateStores.Count) {
+    $failures.Add(
+        'Delete gate activation/cleanup stores are not uniformly release-ordered')
+}
+$closeSessionBody = Get-CFunctionBody -Text $task -Name 'close_session'
+if ($closeSessionBody -match (
+        '(?s)&task->delete_operation_active\s*,\s*false')) {
+    $failures.Add(
+        'Session close clears delete gate before authoritative refresh or failure')
+}
+
+$controlBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_control_frame')
+$dataBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_data_frame')
+$controlGateIndex = $controlBody.IndexOf(
+    'task_wallpaper_delete_operation_active')
+$controlBeginIndex = $controlBody.IndexOf(
+    'wallpaper_transfer_service_begin')
+$controlCommitIndex = $controlBody.IndexOf(
+    'wallpaper_transfer_service_commit')
+$dataGateIndex = $dataBody.IndexOf(
+    'task_wallpaper_delete_operation_active')
+$dataServiceIndex = $dataBody.IndexOf(
+    'wallpaper_transfer_service_data')
+if ($controlGateIndex -lt 0 -or
+    $controlBeginIndex -le $controlGateIndex -or
+    $controlCommitIndex -le $controlGateIndex -or
+    $controlBody -notmatch (
+        '(?s)WALLPAPER_OP_BEGIN.*?WALLPAPER_OP_COMMIT.*?' +
+        'task_wallpaper_delete_operation_active.*?' +
+        'publish_delete_busy.*?return\s*;')) {
+    $failures.Add(
+        'Worker does not reject BEGIN/COMMIT as BUSY before transfer side effects')
+}
+if ($dataGateIndex -lt 0 -or
+    $dataServiceIndex -le $dataGateIndex -or
+    $dataBody -notmatch (
+        '(?s)task_wallpaper_delete_operation_active.*?' +
+        'publish_delete_busy.*?return\s*;.*?' +
+        'wallpaper_transfer_service_data')) {
+    $failures.Add(
+        'Worker does not reject DATA as BUSY before transfer side effects')
+}
+foreach ($allowedControlCall in @(
+    'wallpaper_transfer_service_query',
+    'wallpaper_transfer_service_abort'
+)) {
+    if (-not $controlBody.Contains($allowedControlCall)) {
+        $failures.Add(
+            "Delete gate incorrectly removed protocol control path: $allowedControlCall")
+    }
+}
+if ($worker -notmatch (
+        '(?s)publish_delete_busy\s*\([^)]*\)\s*\{.*?' +
+        'WALLPAPER_ERROR_BUSY.*?' +
+        'publish_wire_status.*?' +
+        'publish_transfer_state')) {
+    $failures.Add(
+        'Delete transfer rejection does not publish BUSY to wire and business state')
+}
 foreach ($token in @(
     'APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING',
     'transfer_total_bytes'

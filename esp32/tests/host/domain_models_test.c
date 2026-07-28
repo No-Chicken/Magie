@@ -446,6 +446,16 @@ static void test_wallpaper_carousel_transition_refresh_and_hold(void)
     assert(state.transition_target_visible_index == 2U);
     assert(state.transition_direction == -1);
     assert(state.transition_active);
+    const app_ui_wallpaper_item_t noncanonical_target_window[] = {
+        {.item_id = 22U, .available = 1U, .name = "Two"},
+        {.item_id = 33U, .available = 1U, .name = "Three"},
+    };
+    const wallpaper_state_t before_noncanonical_window = state;
+    assert(!wallpaper_state_set_repository_page(
+        &state, 3U, 8U, 1U, noncanonical_target_window, 2U));
+    assert(memcmp(
+        &state, &before_noncanonical_window,
+        sizeof(state)) == 0);
     wallpaper_state_cancel_transition(&state);
     assert(state.focused_item_id == 11U);
     assert(state.focused_visible_index == 0U);

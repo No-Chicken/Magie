@@ -123,6 +123,13 @@ bool wallpaper_state_set_repository_page(
 
     if (state->transition_active &&
         state->transition_target_visible_index < total_count) {
+        const uint16_t target_page_offset = (uint16_t)(
+            state->transition_target_visible_index -
+            state->transition_target_visible_index %
+                APP_UI_WALLPAPER_PAGE_ITEMS);
+        if (page_offset != target_page_offset) {
+            return false;
+        }
         if (state->transition_target_visible_index < page_offset) {
             return false;
         }

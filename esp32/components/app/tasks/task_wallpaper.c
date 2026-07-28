@@ -88,6 +88,7 @@ void task_wallpaper_init(task_wallpaper_t *task)
     atomic_init(&task->worker_command_queue.tail, 0U);
     atomic_init(&task->session_epoch, 0U);
     atomic_init(&task->session_open, false);
+    atomic_init(&task->delete_operation_active, false);
     task->worker_results_per_tick =
         TASK_WALLPAPER_DEFAULT_RESULTS_PER_TICK;
 }
@@ -99,6 +100,14 @@ uint64_t task_wallpaper_session_epoch(
                ? 0U
                : atomic_load_explicit(
                      &task->session_epoch, memory_order_acquire);
+}
+
+bool task_wallpaper_delete_operation_active(
+    const task_wallpaper_t *task)
+{
+    return task != NULL &&
+           atomic_load_explicit(
+               &task->delete_operation_active, memory_order_acquire);
 }
 
 bool task_wallpaper_configure_result_drain_limit(
@@ -302,6 +311,9 @@ static bool apply_worker_result(
         task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
         task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
         task->repository_refresh_pending = false;
+        atomic_store_explicit(
+            &task->delete_operation_active, false,
+            memory_order_release);
         return true;
     }
     if (result->type == TASK_WALLPAPER_RESULT_BLE_STATUS) {
@@ -333,6 +345,9 @@ static bool apply_worker_result(
             transfer->total_bytes, transfer->error_code);
     }
     if (result->type == TASK_WALLPAPER_RESULT_COMMIT_COMPLETE) {
+        if (task_wallpaper_delete_operation_active(task)) {
+            return false;
+        }
         if (result->payload.commit.item_id == WALLPAPER_NO_ITEM_ID) {
             return false;
         }
@@ -355,13 +370,17 @@ static bool apply_worker_result(
         }
         if (deleted->result == WALLPAPER_REPOSITORY_DELETE_OK) {
             task->state.error_code = APP_UI_WALLPAPER_ERROR_NONE;
-            task->state.delete_visible_index =
-                task->state.focused_visible_index;
             task->state.delete_refresh_pending = true;
             return false;
         }
         task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
         task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
+        task->state.delete_refresh_pending = false;
+        task->state.delete_visible_index =
+            WALLPAPER_NO_VISIBLE_INDEX;
+        atomic_store_explicit(
+            &task->delete_operation_active, false,
+            memory_order_release);
         task->state.error_code =
             APP_UI_WALLPAPER_ERROR_DELETE_FAILED;
         task->repository_refresh_offset = task->state.page_offset;
@@ -488,7 +507,8 @@ static bool open_session(task_wallpaper_t *task)
 static bool close_session(
     task_wallpaper_t *task, bool request_exit)
 {
-    if (!atomic_load_explicit(
+    if (task_wallpaper_delete_operation_active(task) ||
+        !atomic_load_explicit(
             &task->session_open, memory_order_acquire) ||
         !command_queue_has_capacity(task, 2U, true)) {
         return false;
@@ -564,7 +584,7 @@ static bool wallpaper_delete_allowed(const task_wallpaper_t *task)
     return task != NULL &&
            atomic_load_explicit(
                &task->session_open, memory_order_acquire) &&
-           task->delete_state != APP_UI_WALLPAPER_DELETE_PENDING &&
+           !task_wallpaper_delete_operation_active(task) &&
            task->state.total_count > 0U &&
            task->state.ble_status !=
                APP_UI_WALLPAPER_BLE_STATUS_PAIRING &&
@@ -615,7 +635,8 @@ static bool enqueue_delete(
     if (!wallpaper_delete_allowed(task)) {
         return false;
     }
-    if (!wallpaper_item_is_visible(task, item_id)) {
+    if (item_id != task->state.focused_item_id ||
+        !wallpaper_item_is_visible(task, item_id)) {
         publish_delete_failure(task, true);
         return true;
     }
@@ -623,13 +644,18 @@ static bool enqueue_delete(
         publish_delete_failure(task, false);
         return true;
     }
+    task->pending_delete_item_id = item_id;
+    task->state.delete_visible_index =
+        task->state.focused_visible_index;
+    task->state.error_code = APP_UI_WALLPAPER_ERROR_NONE;
+    atomic_store_explicit(
+        &task->delete_operation_active, true,
+        memory_order_release);
     enqueue_worker_command_unchecked(
         task, TASK_WALLPAPER_WORKER_DELETE_ITEM, 0U, item_id,
         atomic_load_explicit(
             &task->session_epoch, memory_order_acquire));
     task->delete_state = APP_UI_WALLPAPER_DELETE_PENDING;
-    task->pending_delete_item_id = item_id;
-    task->state.error_code = APP_UI_WALLPAPER_ERROR_NONE;
     return true;
 }
 
@@ -651,7 +677,9 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         changed = open_session(task);
     } else if (command->type == APP_UI_CMD_HOLD_BEGIN) {
         task->exit_requested = false;
-        changed = wallpaper_state_begin_hold(&task->state);
+        changed =
+            !task_wallpaper_delete_operation_active(task) &&
+            wallpaper_state_begin_hold(&task->state);
         if (changed) {
             task->hold_started_ms = now_ms;
         }
@@ -701,7 +729,7 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         command->type >= APP_UI_CMD_WALLPAPER_DELETE_REVEAL &&
         command->type <= APP_UI_CMD_WALLPAPER_DELETE) {
         if (task->delete_state == APP_UI_WALLPAPER_DELETE_PENDING) {
-            changed = true;
+            changed = false;
         } else if (
             command->type == APP_UI_CMD_WALLPAPER_DELETE_REVEAL) {
             if (wallpaper_delete_allowed(task) &&

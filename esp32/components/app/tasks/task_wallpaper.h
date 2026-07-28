@@ -118,6 +118,7 @@ typedef struct {
     uint32_t pending_delete_item_id;
     _Atomic uint64_t session_epoch;
     _Atomic bool session_open;
+    _Atomic bool delete_operation_active;
     uint16_t repository_refresh_offset;
     uint8_t worker_results_per_tick;
     uint8_t delete_state;
@@ -128,6 +129,8 @@ typedef struct {
 
 void task_wallpaper_init(task_wallpaper_t *task);
 uint64_t task_wallpaper_session_epoch(
+    const task_wallpaper_t *task);
+bool task_wallpaper_delete_operation_active(
     const task_wallpaper_t *task);
 bool task_wallpaper_configure_result_drain_limit(
     task_wallpaper_t *task, uint8_t results_per_tick);

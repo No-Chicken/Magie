@@ -418,6 +418,14 @@ static wallpaper_status_frame_t error_status(
     };
 }
 
+static void publish_delete_busy(wallpaper_io_worker_t *worker)
+{
+    const wallpaper_status_frame_t status =
+        error_status(worker, WALLPAPER_ERROR_BUSY);
+    (void)publish_wire_status(worker, &status);
+    publish_transfer_state(worker, &status);
+}
+
 static void handle_control_frame(
     wallpaper_io_worker_t *worker,
     const wallpaper_ble_event_t *event)
@@ -431,6 +439,12 @@ static void handle_control_frame(
             error_status(worker, protocol_error(decode));
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
+        return;
+    }
+    if ((frame.opcode == WALLPAPER_OP_BEGIN ||
+         frame.opcode == WALLPAPER_OP_COMMIT) &&
+        task_wallpaper_delete_operation_active(worker->business)) {
+        publish_delete_busy(worker);
         return;
     }
     const wallpaper_transfer_peer_t peer = transfer_peer(event);
@@ -476,6 +490,10 @@ static void handle_data_frame(
             error_status(worker, protocol_error(decode));
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
+        return;
+    }
+    if (task_wallpaper_delete_operation_active(worker->business)) {
+        publish_delete_busy(worker);
         return;
     }
     const wallpaper_transfer_result_t result =
