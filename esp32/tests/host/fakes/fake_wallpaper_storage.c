@@ -1,5 +1,6 @@
 #include "fake_wallpaper_storage.h"
 
+#include <assert.h>
 #include <string.h>
 
 static fake_wallpaper_blob_t *find_blob(
@@ -49,11 +50,35 @@ static fake_wallpaper_kv_record_t *find_kv(
 static bool fail(fake_wallpaper_storage_t *storage,
                  fake_wallpaper_failure_t point)
 {
+    if (storage->failure_sequence_index <
+        storage->failure_sequence_count) {
+        if (storage->failure_sequence[
+                storage->failure_sequence_index] != point) {
+            return false;
+        }
+        storage->failure_sequence_index++;
+        return true;
+    }
     if (storage->failure != point) {
         return false;
     }
     storage->failure = FAKE_WALLPAPER_FAIL_NONE;
     return true;
+}
+
+static bool valid_kv_key(const char *key)
+{
+    return key != NULL && key[0] != '\0' &&
+           strlen(key) <= EEBADGE_PERSISTED_KEY_MAX_CHARS;
+}
+
+static void remember_kv_key(
+    fake_wallpaper_storage_t *storage, const char *key)
+{
+    memset(storage->last_kv_key, 0, sizeof(storage->last_kv_key));
+    if (valid_kv_key(key)) {
+        memcpy(storage->last_kv_key, key, strlen(key) + 1U);
+    }
 }
 
 static bool blob_open(void *ctx, const char *key, uint32_t size)
@@ -195,6 +220,10 @@ static bool kv_get(void *ctx, const char *key, void *value, size_t *length)
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->kv_backend_calls++;
+    if (!storage->kv_open || !valid_kv_key(key)) {
+        return false;
+    }
+    remember_kv_key(storage, key);
     if (storage->kv_set_pending &&
         fail(storage, FAKE_WALLPAPER_FAIL_MANIFEST_READBACK)) {
         return false;
@@ -217,6 +246,10 @@ static bool kv_set(void *ctx, const char *key,
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->kv_backend_calls++;
+    if (!storage->kv_open || !valid_kv_key(key)) {
+        return false;
+    }
+    remember_kv_key(storage, key);
     if (fail(storage, FAKE_WALLPAPER_FAIL_MANIFEST_WRITE)) {
         return false;
     }
@@ -235,6 +268,10 @@ static bool kv_erase(void *ctx, const char *key)
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->kv_backend_calls++;
+    if (!storage->kv_open || !valid_kv_key(key)) {
+        return false;
+    }
+    remember_kv_key(storage, key);
     fake_wallpaper_kv_record_t *record =
         find_kv(storage->working, key, false);
     if (record != NULL) {
@@ -247,6 +284,9 @@ static bool kv_commit(void *ctx)
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->kv_backend_calls++;
+    if (!storage->kv_open) {
+        return false;
+    }
     if (fail(storage, FAKE_WALLPAPER_FAIL_PUBLISH)) {
         return false;
     }
@@ -255,9 +295,25 @@ static bool kv_commit(void *ctx)
     return true;
 }
 
+static bool kv_discard_pending(void *ctx)
+{
+    fake_wallpaper_storage_t *storage = ctx;
+    storage->kv_backend_calls++;
+    storage->discard_calls++;
+    storage->kv_open = false;
+    if (fail(storage, FAKE_WALLPAPER_FAIL_DISCARD_REOPEN)) {
+        return false;
+    }
+    memcpy(storage->working, storage->persisted, sizeof(storage->working));
+    storage->kv_set_pending = false;
+    storage->kv_open = true;
+    return true;
+}
+
 void fake_wallpaper_storage_init(fake_wallpaper_storage_t *storage)
 {
     memset(storage, 0, sizeof(*storage));
+    storage->kv_open = true;
 }
 
 eebadge_blob_store_t fake_wallpaper_blob_store(
@@ -286,6 +342,7 @@ eebadge_kv_store_t fake_wallpaper_kv_store(
         .set = kv_set,
         .erase = kv_erase,
         .commit = kv_commit,
+        .discard_pending = kv_discard_pending,
         .ctx = storage,
     };
     return store;
@@ -295,6 +352,27 @@ void fake_wallpaper_storage_fail_once(
     fake_wallpaper_storage_t *storage, fake_wallpaper_failure_t failure)
 {
     storage->failure = failure;
+    storage->failure_sequence_count = 0U;
+    storage->failure_sequence_index = 0U;
+    storage->failure_list_calls = 0U;
+}
+
+void fake_wallpaper_storage_fail_sequence(
+    fake_wallpaper_storage_t *storage,
+    const fake_wallpaper_failure_t *failures, size_t count)
+{
+    assert(count <= FAKE_WALLPAPER_FAILURE_SEQUENCE_LIMIT);
+    storage->failure = FAKE_WALLPAPER_FAIL_NONE;
+    memset(
+        storage->failure_sequence, 0,
+        sizeof(storage->failure_sequence));
+    if (count > 0U) {
+        memcpy(
+            storage->failure_sequence, failures,
+            count * sizeof(failures[0]));
+    }
+    storage->failure_sequence_count = count;
+    storage->failure_sequence_index = 0U;
     storage->failure_list_calls = 0U;
 }
 
@@ -308,7 +386,10 @@ void fake_wallpaper_storage_reboot(fake_wallpaper_storage_t *storage)
     }
     memcpy(storage->working, storage->persisted, sizeof(storage->working));
     storage->failure = FAKE_WALLPAPER_FAIL_NONE;
+    storage->failure_sequence_count = 0U;
+    storage->failure_sequence_index = 0U;
     storage->kv_set_pending = false;
+    storage->kv_open = true;
 }
 
 bool fake_wallpaper_storage_blob_exists(

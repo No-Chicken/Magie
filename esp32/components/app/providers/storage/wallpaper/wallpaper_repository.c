@@ -6,7 +6,7 @@
 static const char *const k_manifest_keys[2] = {
     "wp_manifest_0", "wp_manifest_1"
 };
-static const char k_hidden_builtins_key[] = "wp_builtin_hidden";
+static const char k_hidden_builtins_key[] = "wp_bi_hidden";
 
 enum {
     WALLPAPER_BUILTIN_VISIBILITY_VERSION = 1U,
@@ -152,7 +152,8 @@ typedef struct {
 static bool kv_ready(const eebadge_kv_store_t *kv)
 {
     return kv != NULL && kv->get != NULL && kv->set != NULL &&
-           kv->erase != NULL && kv->commit != NULL;
+           kv->erase != NULL && kv->commit != NULL &&
+           kv->discard_pending != NULL;
 }
 
 static bool blob_ready(const eebadge_blob_store_t *blobs)
@@ -251,37 +252,9 @@ static bool load_manifest(
            wallpaper_manifest_decode(out, bytes, length);
 }
 
-typedef struct {
-    uint8_t bytes[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
-    size_t length;
-    bool exists;
-} kv_snapshot_t;
-
-static kv_snapshot_t snapshot_kv(
-    const eebadge_kv_store_t *kv, const char *key)
+static void discard_pending(wallpaper_repository_t *repository)
 {
-    kv_snapshot_t snapshot = {0};
-    snapshot.length = sizeof(snapshot.bytes);
-    snapshot.exists = kv->get(
-        kv->ctx, key, snapshot.bytes, &snapshot.length);
-    if (!snapshot.exists) {
-        snapshot.length = 0U;
-    }
-    return snapshot;
-}
-
-static void rollback_kv(
-    wallpaper_repository_t *repository, const char *key,
-    const kv_snapshot_t *snapshot)
-{
-    const bool restored = snapshot->exists
-        ? repository->kv.set(
-              repository->kv.ctx, key,
-              snapshot->bytes, snapshot->length)
-        : repository->kv.erase(repository->kv.ctx, key);
-    if (restored) {
-        (void)repository->kv.commit(repository->kv.ctx);
-    }
+    (void)repository->kv.discard_pending(repository->kv.ctx);
 }
 
 static void encode_hidden_builtins(
@@ -316,13 +289,10 @@ static bool publish_hidden_builtins(
 {
     uint8_t encoded[WALLPAPER_BUILTIN_VISIBILITY_BYTES];
     encode_hidden_builtins(mask, encoded);
-    const kv_snapshot_t previous = snapshot_kv(
-        &repository->kv, k_hidden_builtins_key);
     if (!repository->kv.set(
             repository->kv.ctx, k_hidden_builtins_key,
             encoded, sizeof(encoded))) {
-        rollback_kv(
-            repository, k_hidden_builtins_key, &previous);
+        discard_pending(repository);
         return false;
     }
     uint8_t readback[WALLPAPER_BUILTIN_VISIBILITY_BYTES];
@@ -332,13 +302,11 @@ static bool publish_hidden_builtins(
             readback, &length) ||
         length != sizeof(readback) ||
         memcmp(readback, encoded, sizeof(readback)) != 0) {
-        rollback_kv(
-            repository, k_hidden_builtins_key, &previous);
+        discard_pending(repository);
         return false;
     }
     if (!repository->kv.commit(repository->kv.ctx)) {
-        rollback_kv(
-            repository, k_hidden_builtins_key, &previous);
+        discard_pending(repository);
         return false;
     }
     return true;
@@ -355,12 +323,9 @@ static bool publish_manifest(
     }
     const unsigned slot =
         (unsigned)(repository->active_manifest_slot ^ 1U);
-    const kv_snapshot_t previous = snapshot_kv(
-        &repository->kv, k_manifest_keys[slot]);
     if (!repository->kv.set(
             repository->kv.ctx, k_manifest_keys[slot], bytes, length)) {
-        rollback_kv(
-            repository, k_manifest_keys[slot], &previous);
+        discard_pending(repository);
         return false;
     }
     uint8_t readback[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
@@ -377,13 +342,11 @@ static bool publish_manifest(
         memcmp(
             decoded.items, manifest->items,
             manifest->item_count * sizeof(manifest->items[0])) != 0) {
-        rollback_kv(
-            repository, k_manifest_keys[slot], &previous);
+        discard_pending(repository);
         return false;
     }
     if (!repository->kv.commit(repository->kv.ctx)) {
-        rollback_kv(
-            repository, k_manifest_keys[slot], &previous);
+        discard_pending(repository);
         return false;
     }
     repository->active_manifest_slot = (uint8_t)slot;
@@ -815,6 +778,7 @@ bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository)
         !repository->kv.erase(
             repository->kv.ctx, k_hidden_builtins_key) ||
         !repository->kv.commit(repository->kv.ctx)) {
+        discard_pending(repository);
         return false;
     }
     wallpaper_manifest_initialize(&repository->manifest);

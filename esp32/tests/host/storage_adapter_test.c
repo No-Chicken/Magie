@@ -7,7 +7,129 @@
 #include <windows.h>
 #include <io.h>
 
+#define ESP_PLATFORM 1
 #include "eebadge/storage.h"
+
+typedef uintptr_t nvs_handle_t;
+typedef int esp_err_t;
+
+enum {
+    ESP_OK = 0,
+    ESP_FAIL = -1,
+    ESP_ERR_NVS_NOT_FOUND = -2,
+    NVS_READWRITE = 1,
+};
+
+typedef struct {
+    uint8_t persisted;
+    uint8_t working;
+    bool persisted_present;
+    bool working_present;
+    bool fail_next_open;
+    size_t open_calls;
+    size_t close_calls;
+    size_t commit_calls;
+    size_t invalid_handle_calls;
+    char last_namespace[EEBADGE_PERSISTED_KEY_MAX_CHARS + 1U];
+} fake_nvs_state_t;
+
+static fake_nvs_state_t g_fake_nvs;
+
+static esp_err_t nvs_open(
+    const char *name, int mode, nvs_handle_t *handle)
+{
+    assert(mode == NVS_READWRITE);
+    g_fake_nvs.open_calls++;
+    if (g_fake_nvs.fail_next_open) {
+        g_fake_nvs.fail_next_open = false;
+        *handle = 0U;
+        return ESP_FAIL;
+    }
+    assert(strlen(name) <= EEBADGE_PERSISTED_KEY_MAX_CHARS);
+    memcpy(
+        g_fake_nvs.last_namespace, name,
+        strlen(name) + 1U);
+    g_fake_nvs.working = g_fake_nvs.persisted;
+    g_fake_nvs.working_present = g_fake_nvs.persisted_present;
+    *handle = (nvs_handle_t)1U;
+    return ESP_OK;
+}
+
+static void nvs_close(nvs_handle_t handle)
+{
+    if (handle == 0U) {
+        g_fake_nvs.invalid_handle_calls++;
+        return;
+    }
+    g_fake_nvs.close_calls++;
+}
+
+static bool fake_nvs_handle_valid(nvs_handle_t handle)
+{
+    if (handle != 0U) {
+        return true;
+    }
+    g_fake_nvs.invalid_handle_calls++;
+    return false;
+}
+
+static esp_err_t nvs_get_blob(
+    nvs_handle_t handle, const char *key, void *value, size_t *length)
+{
+    (void)key;
+    if (!fake_nvs_handle_valid(handle) || length == NULL ||
+        !g_fake_nvs.working_present) {
+        return ESP_ERR_NVS_NOT_FOUND;
+    }
+    if (value == NULL || *length < 1U) {
+        *length = 1U;
+        return ESP_FAIL;
+    }
+    *(uint8_t *)value = g_fake_nvs.working;
+    *length = 1U;
+    return ESP_OK;
+}
+
+static esp_err_t nvs_set_blob(
+    nvs_handle_t handle, const char *key,
+    const void *value, size_t length)
+{
+    (void)key;
+    if (!fake_nvs_handle_valid(handle) ||
+        value == NULL || length != 1U) {
+        return ESP_FAIL;
+    }
+    g_fake_nvs.working = *(const uint8_t *)value;
+    g_fake_nvs.working_present = true;
+    return ESP_OK;
+}
+
+static esp_err_t nvs_erase_key(nvs_handle_t handle, const char *key)
+{
+    (void)key;
+    if (!fake_nvs_handle_valid(handle)) {
+        return ESP_FAIL;
+    }
+    if (!g_fake_nvs.working_present) {
+        return ESP_ERR_NVS_NOT_FOUND;
+    }
+    g_fake_nvs.working_present = false;
+    return ESP_OK;
+}
+
+static esp_err_t nvs_commit(nvs_handle_t handle)
+{
+    if (!fake_nvs_handle_valid(handle)) {
+        return ESP_FAIL;
+    }
+    g_fake_nvs.commit_calls++;
+    g_fake_nvs.persisted = g_fake_nvs.working;
+    g_fake_nvs.persisted_present = g_fake_nvs.working_present;
+    return ESP_OK;
+}
+
+#define EEBADGE_STORAGE_NVS_HOST_TEST 1
+#include "../../components/eebadge_storage/storage_nvs.c"
 
 #ifndef EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES
 #define EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES 4096U
@@ -16,6 +138,120 @@
 _Static_assert(
     EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES == 512U,
     "immutable publication copy chunk must be exactly 512 bytes");
+_Static_assert(
+    EEBADGE_PERSISTED_KEY_MAX_CHARS == 15U,
+    "host and ESP-IDF NVS key limits must match");
+_Static_assert(
+    sizeof(((eebadge_nvs_context_t *)0)->namespace_name) ==
+        EEBADGE_PERSISTED_KEY_MAX_CHARS + 1U,
+    "NVS context must retain one legal namespace");
+
+typedef struct {
+    size_t discard_calls;
+} discard_probe_t;
+
+static bool probe_discard_pending(void *ctx)
+{
+    discard_probe_t *probe = ctx;
+    probe->discard_calls++;
+    return true;
+}
+
+static void test_kv_store_copies_share_discard_context(void)
+{
+    discard_probe_t probe = {0};
+    const eebadge_kv_store_t first = {
+        .discard_pending = probe_discard_pending,
+        .ctx = &probe,
+    };
+    const eebadge_kv_store_t second = first;
+    assert(first.discard_pending(first.ctx));
+    assert(second.discard_pending(second.ctx));
+    assert(probe.discard_calls == 2U);
+}
+
+static void test_nvs_discard_reopens_namespace_for_all_store_copies(void)
+{
+    memset(&g_fake_nvs, 0, sizeof(g_fake_nvs));
+    eebadge_nvs_context_t context = {0};
+    assert(eebadge_nvs_open(&context, "wallpapers"));
+    eebadge_kv_store_t first = eebadge_nvs_kv_store(&context);
+    eebadge_kv_store_t second = first;
+    assert(first.discard_pending != NULL);
+
+    const uint8_t pending = 1U;
+    assert(first.set(first.ctx, "pending", &pending, sizeof(pending)));
+    assert(first.discard_pending(first.ctx));
+    assert(g_fake_nvs.close_calls == 1U);
+    assert(g_fake_nvs.open_calls == 2U);
+    assert(strcmp(g_fake_nvs.last_namespace, "wallpapers") == 0);
+
+    uint8_t actual = 0U;
+    size_t length = sizeof(actual);
+    assert(!second.get(
+        second.ctx, "pending", &actual, &length));
+    const uint8_t committed = 2U;
+    assert(second.set(
+        second.ctx, "pending", &committed, sizeof(committed)));
+    assert(second.commit(second.ctx));
+    length = sizeof(actual);
+    assert(first.get(first.ctx, "pending", &actual, &length));
+    assert(actual == committed);
+    eebadge_nvs_close(&context);
+}
+
+static void test_nvs_failed_reopen_stays_closed_and_callbacks_fail_safe(void)
+{
+    memset(&g_fake_nvs, 0, sizeof(g_fake_nvs));
+    eebadge_nvs_context_t context = {0};
+    assert(eebadge_nvs_open(&context, "wallpapers"));
+    const eebadge_kv_store_t store =
+        eebadge_nvs_kv_store(&context);
+    const uint8_t pending = 1U;
+    assert(store.set(
+        store.ctx, "pending", &pending, sizeof(pending)));
+
+    g_fake_nvs.fail_next_open = true;
+    assert(!store.discard_pending(store.ctx));
+    assert(context.handle == NULL);
+    assert(strcmp(context.namespace_name, "wallpapers") == 0);
+    const size_t invalid_before = g_fake_nvs.invalid_handle_calls;
+    uint8_t actual = 0U;
+    size_t length = sizeof(actual);
+    assert(!store.get(
+        store.ctx, "pending", &actual, &length));
+    assert(!store.set(
+        store.ctx, "pending", &pending, sizeof(pending)));
+    assert(!store.erase(store.ctx, "pending"));
+    assert(!store.commit(store.ctx));
+    assert(g_fake_nvs.invalid_handle_calls == invalid_before);
+
+    assert(store.discard_pending(store.ctx));
+    assert(context.handle != NULL);
+    length = sizeof(actual);
+    assert(!store.get(
+        store.ctx, "pending", &actual, &length));
+    eebadge_nvs_close(&context);
+}
+
+static void test_nvs_rejects_overlong_namespace_and_keys(void)
+{
+    memset(&g_fake_nvs, 0, sizeof(g_fake_nvs));
+    eebadge_nvs_context_t context = {0};
+    assert(!eebadge_nvs_open(
+        &context, "1234567890123456"));
+    assert(context.handle == NULL);
+
+    assert(eebadge_nvs_open(&context, "123456789012345"));
+    const eebadge_kv_store_t store =
+        eebadge_nvs_kv_store(&context);
+    const uint8_t value = 1U;
+    assert(store.set(
+        store.ctx, "123456789012345", &value, sizeof(value)));
+    assert(!store.set(
+        store.ctx, "1234567890123456", &value, sizeof(value)));
+    eebadge_nvs_close(&context);
+}
 
 static char g_test_directory[256];
 
@@ -685,6 +921,10 @@ static void test_verified_staging_adopt_moves_without_copying_payload(void)
 
 int main(void)
 {
+    test_kv_store_copies_share_discard_context();
+    test_nvs_discard_reopens_namespace_for_all_store_copies();
+    test_nvs_failed_reopen_stays_closed_and_callbacks_fail_safe();
+    test_nvs_rejects_overlong_namespace_and_keys();
     test_temporary_cleanup_helper_is_idempotent_for_each_state();
     if (!initialize_test_directory()) {
         fputs("failed to initialize isolated test directory\n", stderr);
@@ -702,6 +942,6 @@ int main(void)
     test_directory_stream_keeps_one_handle_for_sequential_transfer();
     test_verified_staging_adopt_moves_without_copying_payload();
     cleanup_test_directory();
-    puts("EEBADGE_STORAGE_ADAPTER_OK chunk=512 multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
+    puts("EEBADGE_STORAGE_ADAPTER_OK cases=15 nvs_discard=reopen-fail-closed key_limit=15 chunk=512 multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
     return 0;
 }

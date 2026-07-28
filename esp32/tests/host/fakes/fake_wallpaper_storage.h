@@ -11,6 +11,7 @@
 #define FAKE_WALLPAPER_BLOB_BYTES 512U
 #define FAKE_WALLPAPER_KV_LIMIT 8U
 #define FAKE_WALLPAPER_KV_BYTES 2048U
+#define FAKE_WALLPAPER_FAILURE_SEQUENCE_LIMIT 8U
 
 typedef enum {
     FAKE_WALLPAPER_FAIL_NONE = 0,
@@ -24,7 +25,8 @@ typedef enum {
     FAKE_WALLPAPER_FAIL_LIST,
     FAKE_WALLPAPER_FAIL_SECOND_LIST,
     FAKE_WALLPAPER_FAIL_IMMUTABLE_PARTIAL,
-    FAKE_WALLPAPER_FAIL_IMMUTABLE_SOURCE_DELETE
+    FAKE_WALLPAPER_FAIL_IMMUTABLE_SOURCE_DELETE,
+    FAKE_WALLPAPER_FAIL_DISCARD_REOPEN,
 } fake_wallpaper_failure_t;
 
 typedef struct {
@@ -36,7 +38,7 @@ typedef struct {
 } fake_wallpaper_blob_t;
 
 typedef struct {
-    char key[24];
+    char key[EEBADGE_PERSISTED_KEY_MAX_CHARS + 1U];
     uint8_t bytes[FAKE_WALLPAPER_KV_BYTES];
     size_t length;
     bool occupied;
@@ -47,10 +49,17 @@ typedef struct {
     fake_wallpaper_kv_record_t persisted[FAKE_WALLPAPER_KV_LIMIT];
     fake_wallpaper_kv_record_t working[FAKE_WALLPAPER_KV_LIMIT];
     fake_wallpaper_failure_t failure;
+    fake_wallpaper_failure_t
+        failure_sequence[FAKE_WALLPAPER_FAILURE_SEQUENCE_LIMIT];
+    size_t failure_sequence_count;
+    size_t failure_sequence_index;
     size_t blob_backend_calls;
     size_t kv_backend_calls;
     bool kv_set_pending;
+    bool kv_open;
     size_t failure_list_calls;
+    size_t discard_calls;
+    char last_kv_key[EEBADGE_PERSISTED_KEY_MAX_CHARS + 1U];
 } fake_wallpaper_storage_t;
 
 void fake_wallpaper_storage_init(fake_wallpaper_storage_t *storage);
@@ -60,6 +69,9 @@ eebadge_kv_store_t fake_wallpaper_kv_store(
     fake_wallpaper_storage_t *storage);
 void fake_wallpaper_storage_fail_once(
     fake_wallpaper_storage_t *storage, fake_wallpaper_failure_t failure);
+void fake_wallpaper_storage_fail_sequence(
+    fake_wallpaper_storage_t *storage,
+    const fake_wallpaper_failure_t *failures, size_t count);
 void fake_wallpaper_storage_reboot(fake_wallpaper_storage_t *storage);
 bool fake_wallpaper_storage_blob_exists(
     const fake_wallpaper_storage_t *storage, const char *key);

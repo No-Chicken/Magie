@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #define EEBADGE_STORAGE_KEY_MAX_BYTES 63U
+#define EEBADGE_PERSISTED_KEY_MAX_CHARS 15U
 /*
  * Immutable blob publication uses a bounded stack buffer. Keep the storage
  * adapter's only blob-sized automatic object to one 512-byte copy chunk so
@@ -36,6 +37,7 @@ typedef struct {
                 const void *value, size_t length);
     bool (*erase)(void *ctx, const char *key);
     bool (*commit)(void *ctx);
+    bool (*discard_pending)(void *ctx);
     void *ctx;
 } eebadge_kv_store_t;
 
@@ -145,6 +147,7 @@ eebadge_blob_store_t eebadge_spiffs_blob_store(
 
 typedef struct {
     void *handle;
+    char namespace_name[EEBADGE_PERSISTED_KEY_MAX_CHARS + 1U];
 } eebadge_nvs_context_t;
 
 bool eebadge_nvs_open(eebadge_nvs_context_t *context, const char *name);

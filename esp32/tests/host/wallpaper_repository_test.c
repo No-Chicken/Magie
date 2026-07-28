@@ -969,7 +969,7 @@ static void test_builtin_delete_persists_and_factory_reset_restores(void)
     uint8_t encoded[8] = {0};
     size_t encoded_length = sizeof(encoded);
     assert(kv.get(
-        kv.ctx, "wp_builtin_hidden", encoded, &encoded_length));
+        kv.ctx, "wp_bi_hidden", encoded, &encoded_length));
     assert(encoded_length == sizeof(encoded));
     assert(encoded[0] == 1U);
     assert(encoded[1] == 0U && encoded[2] == 0U && encoded[3] == 0U);
@@ -1011,6 +1011,7 @@ static void test_builtin_delete_storage_failures_preserve_memory_and_disk(void)
         assert(wallpaper_repository_delete(
                    &fixture.repository, builtin_id) ==
                WALLPAPER_REPOSITORY_DELETE_STORAGE_IO);
+        assert(fixture.storage.discard_calls == 1U);
         assert(fixture.repository.hidden_builtin_mask == 0U);
         assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
 
@@ -1018,6 +1019,31 @@ static void test_builtin_delete_storage_failures_preserve_memory_and_disk(void)
         assert(fixture.repository.hidden_builtin_mask == 0U);
         assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
     }
+}
+
+static void test_builtin_visibility_key_obeys_real_nvs_limit(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    const eebadge_kv_store_t kv =
+        fake_wallpaper_kv_store(&fixture.storage);
+    static const uint8_t byte = 1U;
+    assert(kv.set(
+        kv.ctx, "123456789012345", &byte, sizeof(byte)));
+    assert(!kv.set(
+        kv.ctx, "1234567890123456", &byte, sizeof(byte)));
+
+    assert(wallpaper_repository_delete(
+               &fixture.repository,
+               WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U) ==
+           WALLPAPER_REPOSITORY_DELETE_OK);
+    assert(strlen(fixture.storage.last_kv_key) <=
+           EEBADGE_PERSISTED_KEY_MAX_CHARS);
+    assert(strcmp(fixture.storage.last_kv_key, "wp_bi_hidden") == 0);
+    assert(wallpaper_repository_factory_reset(&fixture.repository));
+    assert(strlen(fixture.storage.last_kv_key) <=
+           EEBADGE_PERSISTED_KEY_MAX_CHARS);
+    assert(strcmp(fixture.storage.last_kv_key, "wp_bi_hidden") == 0);
 }
 
 static void test_custom_delete_publishes_generation_and_cleans_blob(void)
@@ -1103,6 +1129,74 @@ static void test_failed_custom_delete_is_not_committed_by_later_kv_commit(void)
     assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
     assert(custom_at(&fixture, 0U)->item_id == item_id);
     assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+}
+
+static void test_failed_delete_discards_pending_before_shared_commit(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    uint32_t item_id = 0U;
+    assert(add(&fixture, "One", "one", k_one_digest, &item_id));
+    static const fake_wallpaper_failure_t failures[] = {
+        FAKE_WALLPAPER_FAIL_PUBLISH,
+        FAKE_WALLPAPER_FAIL_MANIFEST_WRITE,
+        FAKE_WALLPAPER_FAIL_PUBLISH,
+    };
+    fake_wallpaper_storage_fail_sequence(
+        &fixture.storage, failures,
+        sizeof(failures) / sizeof(failures[0]));
+
+    assert(wallpaper_repository_delete(
+               &fixture.repository, item_id) ==
+           WALLPAPER_REPOSITORY_DELETE_STORAGE_IO);
+    assert(fixture.storage.discard_calls == 1U);
+    assert(!fixture.storage.kv_set_pending);
+
+    const eebadge_kv_store_t shared =
+        fake_wallpaper_kv_store(&fixture.storage);
+    assert(shared.commit(shared.ctx));
+    reboot_fixture(&fixture, 3U);
+    assert(fixture.repository.manifest.generation == 1U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+    assert(custom_at(&fixture, 0U)->item_id == item_id);
+    assert(fake_wallpaper_storage_blob_exists(
+        &fixture.storage, "wp_00000001.bin"));
+}
+
+static void test_discard_reopen_failure_closes_all_shared_kv_copies(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    uint32_t item_id = 0U;
+    assert(add(&fixture, "One", "one", k_one_digest, &item_id));
+    static const fake_wallpaper_failure_t failures[] = {
+        FAKE_WALLPAPER_FAIL_PUBLISH,
+        FAKE_WALLPAPER_FAIL_DISCARD_REOPEN,
+    };
+    fake_wallpaper_storage_fail_sequence(
+        &fixture.storage, failures,
+        sizeof(failures) / sizeof(failures[0]));
+
+    assert(wallpaper_repository_delete(
+               &fixture.repository, item_id) ==
+           WALLPAPER_REPOSITORY_DELETE_STORAGE_IO);
+    assert(!fixture.storage.kv_open);
+    const eebadge_kv_store_t shared =
+        fake_wallpaper_kv_store(&fixture.storage);
+    uint8_t byte = 0U;
+    size_t length = sizeof(byte);
+    assert(!shared.get(
+        shared.ctx, "wp_manifest_0", &byte, &length));
+    assert(!shared.set(
+        shared.ctx, "owner", &byte, sizeof(byte)));
+    assert(!shared.erase(shared.ctx, "owner"));
+    assert(!shared.commit(shared.ctx));
+
+    reboot_fixture(&fixture, 3U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+    assert(custom_at(&fixture, 0U)->item_id == item_id);
+    assert(fake_wallpaper_storage_blob_exists(
+        &fixture.storage, "wp_00000001.bin"));
 }
 
 static void test_failed_builtin_delete_is_not_committed_by_later_kv_commit(void)
@@ -1227,9 +1321,12 @@ int main(void)
     test_builtin_repository_id_is_stable();
     test_builtin_delete_persists_and_factory_reset_restores();
     test_builtin_delete_storage_failures_preserve_memory_and_disk();
+    test_builtin_visibility_key_obeys_real_nvs_limit();
     test_custom_delete_publishes_generation_and_cleans_blob();
     test_custom_delete_publish_failures_preserve_item_and_blob();
     test_failed_custom_delete_is_not_committed_by_later_kv_commit();
+    test_failed_delete_discards_pending_before_shared_commit();
+    test_discard_reopen_failure_closes_all_shared_kv_copies();
     test_failed_builtin_delete_is_not_committed_by_later_kv_commit();
     test_delete_publishes_to_actual_inactive_manifest_slot();
     test_custom_delete_cleanup_failure_is_committed_and_retried();
@@ -1251,6 +1348,6 @@ int main(void)
     test_verified_upload_is_adopted_without_copy_or_readback();
     test_verified_upload_with_optional_empty_name_uses_default_title();
     test_zero_digest_is_canonical_metadata();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=37 interruptions=16 recovery=partial-complete");
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=40 interruptions=21 recovery=partial-complete");
     return 0;
 }
