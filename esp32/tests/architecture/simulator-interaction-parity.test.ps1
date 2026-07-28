@@ -28,6 +28,58 @@ $commands = Get-Content -Raw -LiteralPath (
     Join-Path $eventsRoot 'ui_command.h')
 $states = Get-Content -Raw -LiteralPath (
     Join-Path $eventsRoot 'ui_state.h')
+$wallpaperDomainRoot = Join-Path $projectRoot 'components/app/domain/wallpaper'
+$wallpaperStateHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $wallpaperDomainRoot 'wallpaper_state.h')
+$wallpaperStateSource = Get-Content -Raw -LiteralPath (
+    Join-Path $wallpaperDomainRoot 'wallpaper_state.c')
+$wallpaperTask = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c')
+
+$simulatorReference = 'b8af97edfc635d0dac6239e19146f1edeb79cf7d'
+$sourceLock = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'porting/source-lock.json') |
+    ConvertFrom-Json
+$simulatorSource = $sourceLock.sources.simulator
+$simulatorCandidates = [System.Collections.Generic.List[string]]::new()
+$configuredSource = [Environment]::GetEnvironmentVariable(
+    $simulatorSource.rootEnvironmentVariable)
+if (-not [string]::IsNullOrWhiteSpace($configuredSource)) {
+    $simulatorCandidates.Add($configuredSource)
+}
+foreach ($candidate in $simulatorSource.localCandidates) {
+    if (-not [string]::IsNullOrWhiteSpace($candidate)) {
+        $simulatorCandidates.Add($candidate)
+    }
+}
+$simulatorRoot = $null
+foreach ($candidate in $simulatorCandidates) {
+    if (-not (Test-Path -LiteralPath $candidate -PathType Container)) {
+        continue
+    }
+    & git -C $candidate cat-file -e "${simulatorReference}^{commit}" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        $simulatorRoot = $candidate
+        break
+    }
+}
+if ($null -eq $simulatorRoot) {
+    throw "Simulator reference $simulatorReference is unavailable"
+}
+$simulatorStateHeader = (
+    & git -C $simulatorRoot show (
+        "${simulatorReference}:simulator/apps/wallpaper/src/" +
+        'wallpaper_state.h')) -join "`n"
+if ($LASTEXITCODE -ne 0) {
+    throw 'Unable to read the locked Simulator Wallpaper state header'
+}
+$simulatorStateSource = (
+    & git -C $simulatorRoot show (
+        "${simulatorReference}:simulator/apps/wallpaper/src/" +
+        'wallpaper_state.c')) -join "`n"
+if ($LASTEXITCODE -ne 0) {
+    throw 'Unable to read the locked Simulator Wallpaper state source'
+}
 
 function Get-CLiveSource {
     param([Parameter(Mandatory = $true)][string]$Text)
@@ -315,6 +367,93 @@ foreach ($field in @('hold_active', 'hold_percent', 'exit_requested')) {
     }
 }
 
+foreach ($deleteState in @('CLOSED', 'REVEALED', 'ARMED', 'PENDING')) {
+    if ($simulatorStateHeader -notmatch
+        "\bWALLPAPER_DELETE_${deleteState}\b") {
+        throw "Simulator Wallpaper delete state missing: $deleteState"
+    }
+    if ($states -notmatch
+        "\bAPP_UI_WALLPAPER_DELETE_${deleteState}\b") {
+        throw "Firmware Wallpaper delete state missing: $deleteState"
+    }
+}
+foreach ($stateHeader in @(
+    $simulatorStateHeader,
+    $wallpaperStateHeader
+)) {
+    if ($stateHeader -notmatch
+        '(?m)^#define\s+WALLPAPER_HOLD_DURATION_MS\s+2000U$') {
+        throw 'Wallpaper hold duration differs from the 2000 ms contract'
+    }
+    foreach ($operation in @(
+        'wallpaper_state_focus_next',
+        'wallpaper_state_focus_previous',
+        'wallpaper_state_finish_transition',
+        'wallpaper_state_cancel_transition',
+        'wallpaper_state_is_empty'
+    )) {
+        if ($stateHeader -notmatch "\b${operation}\s*\(") {
+            throw "Wallpaper carousel operation missing: $operation"
+        }
+    }
+}
+foreach ($field in @(
+    'focused_visible_index',
+    'transition_target_visible_index',
+    'transition_direction',
+    'transition_active'
+)) {
+    if ($states -notmatch "\b${field}\s*;") {
+        throw "Published Wallpaper carousel state missing: $field"
+    }
+}
+if ($wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_HOME\b' -or
+    $wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_CAROUSEL\b' -or
+    $wallpaperStateHeader -match
+        '\bWALLPAPER_PAGE_(?:GALLERY|FULLSCREEN)\b') {
+    throw 'Firmware Wallpaper page model is not HOME/CAROUSEL'
+}
+if ($simulatorStateSource -notmatch
+        '(?s)wallpaper_state_is_empty\s*\([^)]*\).*?' +
+        'visible_total\s*==\s*0U' -or
+    $wallpaperStateSource -notmatch
+        '(?s)wallpaper_state_is_empty\s*\([^)]*\).*?' +
+        'total_count\s*==\s*0U') {
+    throw 'Wallpaper empty state is not derived from visible total'
+}
+if ($simulatorStateSource -notmatch
+        '(?s)wallpaper_state_finish_transition\s*\([^)]*\).*?' +
+        'focused_item_id\s*=.*?focused_visible_index\s*=' -or
+    $wallpaperStateSource -notmatch
+        '(?s)wallpaper_state_finish_transition\s*\([^)]*\).*?' +
+        'focused_item_id\s*=.*?focused_visible_index\s*=') {
+    throw 'Wallpaper transition completion does not commit focus atomically'
+}
+if ($simulatorStateSource -notmatch
+        '(?s)static\s+bool\s+focus\s*\([^)]*\).*?' +
+        'close_delete\s*\(\s*state\s*\)' -or
+    $wallpaperTask -notmatch
+        '(?s)static\s+bool\s+navigate\s*\([^)]*\).*?' +
+        'APP_UI_WALLPAPER_DELETE_CLOSED') {
+    throw 'Horizontal Wallpaper navigation does not close delete state'
+}
+if ($simulatorStateSource -notmatch
+        'transition_target_visible_index' -or
+    $simulatorStateSource -notmatch
+        '%\s*state->visible_total' -or
+    $wallpaperStateSource -notmatch
+        'transition_target_visible_index' -or
+    $wallpaperStateSource -notmatch
+        '%\s*state->total_count') {
+    throw 'Wallpaper next/previous navigation is not circular'
+}
+if ($wallpaperTask -notmatch
+        '(?s)focus_after_delete\s*\([^)]*\).*?' +
+        'deleted_index\s*<\s*refreshed_total.*?' +
+        'refreshed_total\s*-\s*1U') {
+    throw 'Wallpaper delete refresh does not select next/previous by index'
+}
+
 if ($pageManager -notmatch '\bpm_goto_direct\s*\(') {
     throw 'Page manager lacks an explicit no-transition return API'
 }
@@ -395,4 +534,6 @@ foreach ($entry in @(
     }
 }
 
-Write-Output 'EEBADGE_SIMULATOR_PARITY_OK icons=3 hold_arc=420 direct_exit=1'
+Write-Output (
+    'EEBADGE_SIMULATOR_PARITY_OK icons=3 hold_arc=420 ' +
+    'direct_exit=1 carousel=delete+wrap+empty+commit')

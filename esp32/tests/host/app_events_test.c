@@ -10,8 +10,8 @@
 #include "eebadge/events/ui_state.h"
 #include "fake_runtime.h"
 
-_Static_assert(APP_UI_MSG_VERSION == 7U,
-               "Dynamic Wallpaper message ABI must be version 7");
+_Static_assert(APP_UI_MSG_VERSION == 8U,
+               "Wallpaper carousel message ABI must be version 8");
 _Static_assert(APP_UI_COMMAND_VERSION == 5U,
                "Dynamic Wallpaper command ABI must be version 5");
 _Static_assert(APP_UI_WALLPAPER_PAGE_ITEMS == 4U,
@@ -44,7 +44,7 @@ _Static_assert(offsetof(app_ui_wallpaper_item_t, name) == 6U,
                "Wallpaper item name offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_item_t, blob_key) == 38U,
                "Wallpaper item blob-key offset must remain exact");
-_Static_assert(sizeof(app_ui_wallpaper_state_t) == 328U,
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 332U,
                "Wallpaper state ABI size must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t, selected_item_id) == 0U,
                "Wallpaper selection offset must remain exact");
@@ -80,7 +80,20 @@ _Static_assert(offsetof(app_ui_wallpaper_state_t, passkey_text) == 27U,
                "Wallpaper passkey offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t, items) == 36U,
                "Wallpaper items offset must remain exact");
-_Static_assert(sizeof(app_ui_msg_t) == 352U,
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, focused_visible_index) == 326U,
+    "Wallpaper focused index offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t,
+             transition_target_visible_index) == 328U,
+    "Wallpaper transition target offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, transition_direction) == 330U,
+    "Wallpaper transition direction offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, transition_active) == 331U,
+    "Wallpaper transition-active offset must remain exact");
+_Static_assert(sizeof(app_ui_msg_t) == 360U,
                "UI message ABI size must remain exact");
 _Static_assert(offsetof(app_ui_msg_t, version) == 0U,
                "UI message version offset must remain exact");
@@ -308,6 +321,10 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     wallpaper->page_offset = 4U;
     wallpaper->item_count = APP_UI_WALLPAPER_PAGE_ITEMS;
     wallpaper->selected_item_id = UINT32_C(0x10203040);
+    wallpaper->focused_visible_index = 5U;
+    wallpaper->transition_target_visible_index = 6U;
+    wallpaper->transition_direction = 1;
+    wallpaper->transition_active = 1U;
     wallpaper->ble_lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE;
     wallpaper->ble_status = APP_UI_WALLPAPER_BLE_STATUS_READY;
     memcpy(wallpaper->passkey_text, "042731", sizeof("042731"));
@@ -323,6 +340,10 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
 
     assert(message.version == APP_UI_MSG_VERSION);
     assert(wallpaper->selected_item_id == UINT32_C(0x10203040));
+    assert(wallpaper->focused_visible_index == 5U);
+    assert(wallpaper->transition_target_visible_index == 6U);
+    assert(wallpaper->transition_direction == 1);
+    assert(wallpaper->transition_active == 1U);
     assert(strcmp(wallpaper->passkey_text, "042731") == 0);
     assert(strcmp(wallpaper->items[0].name, "Custom") == 0);
     assert(strcmp(wallpaper->items[0].blob_key, "wp_0000004d.bin") == 0);

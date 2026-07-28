@@ -452,8 +452,8 @@ foreach ($token in $deleteCommandTokens) {
 foreach ($contract in @(
     @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 5U$';
        Failure = 'Wallpaper command ABI version was not advanced to 5' },
-    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 7U$';
-       Failure = 'Wallpaper state ABI version was not advanced to 7' },
+    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 8U$';
+       Failure = 'Wallpaper carousel state ABI version was not advanced to 8' },
     @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x000f';
        Failure = 'Wallpaper delete failure ABI value is missing' },
     @{ Text = $taskHeader; Pattern = 'TASK_WALLPAPER_WORKER_DELETE_ITEM';

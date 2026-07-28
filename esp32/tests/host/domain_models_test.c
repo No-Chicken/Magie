@@ -393,33 +393,146 @@ static void test_wallpaper_selection_and_repository(void)
     assert(wallpaper_state_open_app(&state));
     assert(!wallpaper_state_select_item(&state, 205U));
     assert(wallpaper_state_select_item(&state, 999U));
-    assert(state.page == WALLPAPER_PAGE_FULLSCREEN);
-    assert(state.selected_item_id == 999U);
+    assert(state.page == WALLPAPER_PAGE_CAROUSEL);
+    assert(state.focused_item_id == 999U);
     assert(!wallpaper_state_set_ble_status(
         &state, APP_UI_WALLPAPER_BLE_ACTIVE,
         APP_UI_WALLPAPER_BLE_STATUS_PAIRING, "12345",
         APP_UI_WALLPAPER_ERROR_NONE));
-    assert(wallpaper_state_back_to_gallery(&state));
-    assert(wallpaper_state_next_page(&state));
-    assert(state.page_offset == APP_UI_WALLPAPER_PAGE_ITEMS);
-    assert(state.item_count == 0U);
-    assert(state.selected_item_id == 999U);
-    assert(wallpaper_state_previous_page(&state));
+    assert(wallpaper_state_focus_next(&state));
+    assert(state.transition_target_visible_index == 4U);
     assert(state.page_offset == 0U);
-    assert(state.selected_item_id == 999U);
+    wallpaper_state_cancel_transition(&state);
+    assert(state.page_offset == 0U);
+    assert(state.focused_item_id == 999U);
     assert(wallpaper_state_set_transfer_status(
         &state, 0U, 0U, APP_UI_WALLPAPER_ERROR_FLASH_IO));
     assert(state.ble_status == APP_UI_WALLPAPER_BLE_STATUS_ERROR);
     const wallpaper_state_t before_invalid_error = state;
     assert(!wallpaper_state_set_transfer_status(
         &state, 0U, 0U,
-        (uint16_t)(APP_UI_WALLPAPER_ERROR_INTERNAL + 1U)));
+        (uint16_t)(APP_UI_WALLPAPER_ERROR_DELETE_FAILED + 1U)));
     assert(memcmp(&state, &before_invalid_error, sizeof(state)) == 0);
     assert(!wallpaper_state_set_ble_status(
         &state, APP_UI_WALLPAPER_BLE_ACTIVE,
         APP_UI_WALLPAPER_BLE_STATUS_ERROR, "",
-        (uint16_t)(APP_UI_WALLPAPER_ERROR_INTERNAL + 1U)));
+        (uint16_t)(APP_UI_WALLPAPER_ERROR_DELETE_FAILED + 1U)));
     assert(memcmp(&state, &before_invalid_error, sizeof(state)) == 0);
+}
+
+static void test_wallpaper_carousel_transition_refresh_and_hold(void)
+{
+    wallpaper_state_t state;
+    wallpaper_state_init(&state);
+    assert(state.page == WALLPAPER_PAGE_HOME);
+    assert(wallpaper_state_is_empty(&state));
+    assert(wallpaper_state_open_app(&state));
+    assert(state.page == WALLPAPER_PAGE_CAROUSEL);
+
+    const app_ui_wallpaper_item_t first_window[] = {
+        {.item_id = 11U, .available = 1U, .name = "One"},
+        {.item_id = 22U, .available = 1U, .name = "Two"},
+        {.item_id = 33U, .available = 1U, .name = "Three"},
+    };
+    assert(wallpaper_state_set_repository_page(
+        &state, 3U, 8U, 0U, first_window, 3U));
+    assert(!wallpaper_state_is_empty(&state));
+    assert(state.focused_item_id == 11U);
+    assert(state.focused_visible_index == 0U);
+
+    assert(wallpaper_state_focus_previous(&state));
+    assert(state.focused_item_id == 11U);
+    assert(state.focused_visible_index == 0U);
+    assert(state.transition_target_visible_index == 2U);
+    assert(state.transition_direction == -1);
+    assert(state.transition_active);
+    wallpaper_state_cancel_transition(&state);
+    assert(state.focused_item_id == 11U);
+    assert(state.focused_visible_index == 0U);
+    assert(!state.transition_active);
+
+    assert(wallpaper_state_focus_next(&state));
+    assert(state.focused_item_id == 11U);
+    assert(state.focused_visible_index == 0U);
+    assert(state.transition_target_visible_index == 1U);
+    assert(wallpaper_state_finish_transition(&state, 22U));
+    assert(state.focused_item_id == 22U);
+    assert(state.focused_visible_index == 1U);
+    assert(!state.transition_active);
+    assert(wallpaper_state_select_item(&state, 33U));
+    assert(state.focused_visible_index == 2U);
+    assert(wallpaper_state_focus_next(&state));
+    assert(state.transition_target_visible_index == 0U);
+    wallpaper_state_cancel_transition(&state);
+    assert(state.focused_item_id == 33U);
+    assert(state.focused_visible_index == 2U);
+    assert(wallpaper_state_select_item(&state, 22U));
+
+    const app_ui_wallpaper_item_t retained_window[] = {
+        {.item_id = 44U, .available = 1U, .name = "Four"},
+        {.item_id = 22U, .available = 1U, .name = "Two"},
+    };
+    assert(wallpaper_state_set_repository_page(
+        &state, 6U, 8U, 4U, retained_window, 2U));
+    assert(state.focused_item_id == 22U);
+    assert(state.focused_visible_index == 5U);
+
+    const app_ui_wallpaper_item_t fallback_window[] = {
+        {.item_id = 55U, .available = 1U, .name = "Five"},
+        {.item_id = 66U, .available = 1U, .name = "Six"},
+    };
+    assert(wallpaper_state_set_repository_page(
+        &state, 6U, 8U, 4U, fallback_window, 2U));
+    assert(state.focused_item_id == 55U);
+    assert(state.focused_visible_index == 4U);
+
+    const app_ui_wallpaper_item_t oversized_refresh[5] = {
+        {.item_id = 70U, .available = 1U},
+        {.item_id = 71U, .available = 1U},
+        {.item_id = 72U, .available = 1U},
+        {.item_id = 73U, .available = 1U},
+        {.item_id = 74U, .available = 1U},
+    };
+    const wallpaper_state_t before_invalid_delete_refresh = state;
+    assert(!wallpaper_state_set_repository_page_after_delete(
+        &state, 0U, 5U, 8U, 0U, oversized_refresh, 5U));
+    assert(memcmp(
+        &state, &before_invalid_delete_refresh,
+        sizeof(state)) == 0);
+
+    wallpaper_state_t shrinking;
+    wallpaper_state_init(&shrinking);
+    assert(wallpaper_state_open_app(&shrinking));
+    assert(wallpaper_state_set_repository_page(
+        &shrinking, 3U, 8U, 0U, first_window, 3U));
+    assert(wallpaper_state_select_item(&shrinking, 22U));
+    assert(wallpaper_state_focus_next(&shrinking));
+    const wallpaper_state_t before_missing_shrink_fallback = shrinking;
+    assert(!wallpaper_state_set_repository_page(
+        &shrinking, 2U, 8U, 0U, NULL, 0U));
+    assert(memcmp(
+        &shrinking, &before_missing_shrink_fallback,
+        sizeof(shrinking)) == 0);
+
+    assert(wallpaper_state_begin_hold(&state));
+    assert(wallpaper_state_update_hold(
+        &state, WALLPAPER_HOLD_DURATION_MS - 1U));
+    assert(!state.hold_ready);
+    wallpaper_state_pointer_moved(&state);
+    assert(!state.hold_active);
+    assert(wallpaper_state_begin_hold(&state));
+    assert(wallpaper_state_update_hold(
+        &state, WALLPAPER_HOLD_DURATION_MS));
+    assert(state.hold_ready);
+    wallpaper_state_pointer_cancelled(&state);
+    assert(!state.hold_active);
+
+    assert(wallpaper_state_set_repository_page(
+        &state, 0U, 8U, 0U, NULL, 0U));
+    assert(wallpaper_state_is_empty(&state));
+    assert(state.focused_item_id == WALLPAPER_NO_ITEM_ID);
+    assert(state.focused_visible_index == 0U);
+    assert(!state.transition_active);
 }
 
 static void test_wallpaper_task_bounds_worker_results_and_refreshes_after_commit(void)
@@ -785,18 +898,24 @@ static void test_wallpaper_command_backpressure_has_no_partial_transition(void)
     assert(task_wallpaper_enqueue_worker_result(&task, &repository));
     assert(task_wallpaper_tick(&task, 2U));
 
-    command.type = APP_UI_CMD_WALLPAPER_NEXT_PAGE;
-    assert(task_wallpaper_handle_command(&task, &command, 3U));
-    command.type = APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE;
-    assert(task_wallpaper_handle_command(&task, &command, 4U));
-    command.type = APP_UI_CMD_WALLPAPER_NEXT_PAGE;
-    assert(task_wallpaper_handle_command(&task, &command, 5U));
-    command.type = APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE;
-    assert(task_wallpaper_handle_command(&task, &command, 6U));
-    const uint16_t page_before_full = task.state.page_offset;
+    for (uint64_t now_ms = 3U; now_ms <= 6U; ++now_ms) {
+        command.type = APP_UI_CMD_WALLPAPER_NEXT_PAGE;
+        assert(task_wallpaper_handle_command(
+            &task, &command, now_ms));
+        assert(task.state.transition_active);
+        command.type = APP_UI_CMD_WALLPAPER_SELECT;
+        command.payload.wallpaper_select.item_id =
+            task.state.focused_item_id;
+        assert(task_wallpaper_handle_command(
+            &task, &command, now_ms));
+        assert(!task.state.transition_active);
+    }
+    const wallpaper_state_t state_before_full = task.state;
     command.type = APP_UI_CMD_WALLPAPER_NEXT_PAGE;
     assert(!task_wallpaper_handle_command(&task, &command, 7U));
-    assert(task.state.page_offset == page_before_full);
+    assert(memcmp(
+        &task.state, &state_before_full,
+        sizeof(state_before_full)) == 0);
 
     const task_wallpaper_worker_result_t committed = {
         .session_epoch = epoch,
@@ -1413,7 +1532,7 @@ static void test_wallpaper_hold_pipeline(void)
     assert(message.payload.wallpaper.hold_active == 0U);
     assert(message.payload.wallpaper.hold_percent == 0U);
     assert(message.payload.wallpaper.exit_requested == 0U);
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_GALLERY);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_CAROUSEL);
 
     command.type = APP_UI_CMD_HOLD_BEGIN;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 3000U));
@@ -1438,7 +1557,7 @@ static void test_wallpaper_hold_pipeline(void)
     command.type = APP_UI_CMD_HOLD_RELEASE;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 7000U));
     assert(task_wallpaper_take_state(&wallpaper, 7000U, &message));
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_APP_HOME);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_HOME);
     assert(message.payload.wallpaper.exit_requested == 1U);
     assert(task_wallpaper_take_worker_command(
         &wallpaper, &worker_command));
@@ -1484,7 +1603,7 @@ static void test_wallpaper_hold_pipeline(void)
     command.payload.wallpaper_select.item_id = 1U;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 12001U));
     assert(task_wallpaper_take_state(&wallpaper, 12001U, &message));
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_FULLSCREEN);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_CAROUSEL);
 
     command.type = APP_UI_CMD_HOLD_BEGIN;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 13000U));
@@ -1492,10 +1611,10 @@ static void test_wallpaper_hold_pipeline(void)
     command.type = APP_UI_CMD_HOLD_RELEASE;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 15000U));
     assert(task_wallpaper_take_state(&wallpaper, 15000U, &message));
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_GALLERY);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_HOME);
     assert(message.payload.wallpaper.hold_active == 0U);
     assert(message.payload.wallpaper.hold_percent == 0U);
-    assert(message.payload.wallpaper.exit_requested == 0U);
+    assert(message.payload.wallpaper.exit_requested == 1U);
 }
 
 static void test_hold_release_catches_up_without_tick(void)
@@ -1545,14 +1664,14 @@ static void test_hold_release_catches_up_without_tick(void)
     command.type = APP_UI_CMD_HOLD_RELEASE;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 2099U));
     assert(task_wallpaper_take_state(&wallpaper, 2099U, &message));
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_GALLERY);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_CAROUSEL);
     assert(message.payload.wallpaper.exit_requested == 0U);
     command.type = APP_UI_CMD_HOLD_BEGIN;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 3000U));
     command.type = APP_UI_CMD_HOLD_RELEASE;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 5000U));
     assert(task_wallpaper_take_state(&wallpaper, 5000U, &message));
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_APP_HOME);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_HOME);
     assert(message.payload.wallpaper.exit_requested == 1U);
 }
 
@@ -1615,14 +1734,14 @@ static void test_wallpaper_close_cancels_fullscreen_hold(void)
     assert(task_wallpaper_handle_command(&wallpaper, &command, 100U));
     assert(task_wallpaper_tick(&wallpaper, 1100U));
     assert(task_wallpaper_take_state(&wallpaper, 1100U, &message));
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_FULLSCREEN);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_CAROUSEL);
     assert(message.payload.wallpaper.hold_active == 1U);
     assert(message.payload.wallpaper.hold_percent == 50U);
 
     command.type = APP_UI_CMD_CLOSE_APP;
     assert(task_wallpaper_handle_command(&wallpaper, &command, 1101U));
     assert(task_wallpaper_take_state(&wallpaper, 1101U, &message));
-    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_APP_HOME);
+    assert(message.payload.wallpaper.page == WALLPAPER_PAGE_HOME);
     assert(message.payload.wallpaper.selected_item_id == 1U);
     assert(message.payload.wallpaper.total_count == 1U);
     assert(message.payload.wallpaper.item_count == 1U);
@@ -1646,6 +1765,7 @@ int main(void)
     test_pomodoro_start_pause_reset_and_current_phase_update();
     test_codex_demo_cache_and_formatting();
     test_wallpaper_selection_and_repository();
+    test_wallpaper_carousel_transition_refresh_and_hold();
     test_wallpaper_task_bounds_worker_results_and_refreshes_after_commit();
     test_wallpaper_spsc_epoch_interleaving_drops_stale_work();
     test_wallpaper_worker_revalidates_normal_command_before_side_effect();

@@ -8,16 +8,22 @@
 
 #define WALLPAPER_HOLD_DURATION_MS 2000U
 #define WALLPAPER_NO_ITEM_ID 0U
+#define WALLPAPER_NO_VISIBLE_INDEX UINT16_MAX
 
 typedef enum {
-    WALLPAPER_PAGE_APP_HOME = 0,
-    WALLPAPER_PAGE_GALLERY,
-    WALLPAPER_PAGE_FULLSCREEN
+    WALLPAPER_PAGE_HOME = 0,
+    WALLPAPER_PAGE_CAROUSEL
 } wallpaper_page_t;
 
 typedef struct {
     wallpaper_page_t page;
-    uint32_t selected_item_id;
+    uint32_t focused_item_id;
+    uint16_t focused_visible_index;
+    uint16_t transition_target_visible_index;
+    int8_t transition_direction;
+    bool transition_active;
+    uint16_t delete_visible_index;
+    bool delete_refresh_pending;
     uint32_t transfer_received_bytes;
     uint32_t transfer_total_bytes;
     uint16_t total_count;
@@ -35,17 +41,25 @@ typedef struct {
 } wallpaper_state_t;
 
 void wallpaper_state_init(wallpaper_state_t *state);
+bool wallpaper_state_is_empty(const wallpaper_state_t *state);
 bool wallpaper_state_set_repository_page(
     wallpaper_state_t *state, uint16_t total_count,
     uint16_t custom_capacity, uint16_t page_offset,
     const app_ui_wallpaper_item_t *items, size_t item_count);
+bool wallpaper_state_set_repository_page_after_delete(
+    wallpaper_state_t *state, uint16_t deleted_visible_index,
+    uint16_t total_count, uint16_t custom_capacity,
+    uint16_t page_offset,
+    const app_ui_wallpaper_item_t *items, size_t item_count);
 bool wallpaper_state_open_app(wallpaper_state_t *state);
 bool wallpaper_state_back_home(wallpaper_state_t *state);
-bool wallpaper_state_back_to_gallery(wallpaper_state_t *state);
 bool wallpaper_state_select_item(
     wallpaper_state_t *state, uint32_t item_id);
-bool wallpaper_state_next_page(wallpaper_state_t *state);
-bool wallpaper_state_previous_page(wallpaper_state_t *state);
+bool wallpaper_state_focus_next(wallpaper_state_t *state);
+bool wallpaper_state_focus_previous(wallpaper_state_t *state);
+bool wallpaper_state_finish_transition(
+    wallpaper_state_t *state, uint32_t target_item_id);
+void wallpaper_state_cancel_transition(wallpaper_state_t *state);
 bool wallpaper_state_set_ble_status(
     wallpaper_state_t *state, uint8_t lifecycle, uint8_t status,
     const char *passkey_text, uint16_t error_code);
@@ -58,4 +72,6 @@ bool wallpaper_state_update_hold(wallpaper_state_t *state,
                                  uint32_t elapsed_ms);
 bool wallpaper_state_release_hold(wallpaper_state_t *state);
 void wallpaper_state_cancel_hold(wallpaper_state_t *state);
+void wallpaper_state_pointer_moved(wallpaper_state_t *state);
+void wallpaper_state_pointer_cancelled(wallpaper_state_t *state);
 uint8_t wallpaper_state_hold_percent(const wallpaper_state_t *state);

@@ -6,6 +6,17 @@
 #define TASK_WALLPAPER_CRITICAL_COMMAND_RESERVE 2U
 #define TASK_WALLPAPER_DELETE_RESULT_SLOTS 2U
 
+static size_t focus_after_delete(
+    size_t deleted_index, size_t refreshed_total)
+{
+    if (refreshed_total == 0U) {
+        return 0U;
+    }
+    return deleted_index < refreshed_total
+               ? deleted_index
+               : refreshed_total - 1U;
+}
+
 static uint32_t command_queue_used(const task_wallpaper_t *task)
 {
     const uint32_t head = atomic_load_explicit(
@@ -232,13 +243,76 @@ static bool apply_worker_result(
     if (result->type == TASK_WALLPAPER_RESULT_REPOSITORY_PAGE) {
         const task_wallpaper_repository_page_t *repository =
             &result->payload.repository;
-        return wallpaper_state_set_repository_page(
-            &task->state, repository->total_count,
-            repository->custom_capacity, repository->page_offset,
-            repository->items, repository->item_count);
+        if (!task->state.delete_refresh_pending) {
+            const bool applied =
+                wallpaper_state_set_repository_page(
+                    &task->state, repository->total_count,
+                    repository->custom_capacity,
+                    repository->page_offset,
+                    repository->items, repository->item_count);
+            if (!applied) {
+                const uint16_t retry_offset =
+                    task->state.transition_active
+                        ? (uint16_t)(
+                              task->state
+                                  .transition_target_visible_index -
+                              task->state
+                                      .transition_target_visible_index %
+                                  APP_UI_WALLPAPER_PAGE_ITEMS)
+                        : task->state.page_offset;
+                task->repository_refresh_offset = retry_offset;
+                task->repository_refresh_pending = true;
+            }
+            return applied;
+        }
+        const uint16_t target_index = (uint16_t)focus_after_delete(
+            task->state.delete_visible_index,
+            repository->total_count);
+        const uint16_t target_offset =
+            repository->total_count == 0U
+                ? 0U
+                : (uint16_t)(
+                      target_index -
+                      target_index %
+                          APP_UI_WALLPAPER_PAGE_ITEMS);
+        if (repository->page_offset != target_offset) {
+            task->repository_refresh_offset = target_offset;
+            if (enqueue_worker_command(
+                    task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
+                    target_offset)) {
+                task->repository_refresh_pending = false;
+            } else {
+                task->repository_refresh_pending = true;
+            }
+            return false;
+        }
+        if (!wallpaper_state_set_repository_page_after_delete(
+                &task->state, task->state.delete_visible_index,
+                repository->total_count,
+                repository->custom_capacity,
+                repository->page_offset,
+                repository->items, repository->item_count)) {
+            task->repository_refresh_offset = target_offset;
+            task->repository_refresh_pending = true;
+            return false;
+        }
+        task->state.delete_refresh_pending = false;
+        task->state.delete_visible_index =
+            WALLPAPER_NO_VISIBLE_INDEX;
+        task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
+        task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
+        task->repository_refresh_pending = false;
+        return true;
     }
     if (result->type == TASK_WALLPAPER_RESULT_BLE_STATUS) {
         const task_wallpaper_ble_result_t *ble = &result->payload.ble;
+        if (task->delete_state ==
+                APP_UI_WALLPAPER_DELETE_PENDING &&
+            (ble->status == APP_UI_WALLPAPER_BLE_STATUS_PAIRING ||
+             ble->status ==
+                 APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING)) {
+            return false;
+        }
         return wallpaper_state_set_ble_status(
             &task->state, ble->lifecycle, ble->status,
             ble->passkey_text, ble->error_code);
@@ -246,6 +320,10 @@ static bool apply_worker_result(
     if (result->type == TASK_WALLPAPER_RESULT_TRANSFER_STATUS) {
         const task_wallpaper_transfer_result_t *transfer =
             &result->payload.transfer;
+        if (task->delete_state ==
+            APP_UI_WALLPAPER_DELETE_PENDING) {
+            return false;
+        }
         if (transfer->total_bytes != 0U &&
             task->delete_state != APP_UI_WALLPAPER_DELETE_PENDING) {
             task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
@@ -275,12 +353,15 @@ static bool apply_worker_result(
             deleted->item_id != task->pending_delete_item_id) {
             return false;
         }
-        task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
-        task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
         if (deleted->result == WALLPAPER_REPOSITORY_DELETE_OK) {
             task->state.error_code = APP_UI_WALLPAPER_ERROR_NONE;
-            return true;
+            task->state.delete_visible_index =
+                task->state.focused_visible_index;
+            task->state.delete_refresh_pending = true;
+            return false;
         }
+        task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
+        task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
         task->state.error_code =
             APP_UI_WALLPAPER_ERROR_DELETE_FAILED;
         task->repository_refresh_offset = task->state.page_offset;
@@ -379,7 +460,7 @@ static bool open_session(task_wallpaper_t *task)
 {
     if (atomic_load_explicit(
             &task->session_open, memory_order_acquire) ||
-        task->state.page != WALLPAPER_PAGE_APP_HOME ||
+        task->state.page != WALLPAPER_PAGE_HOME ||
         !command_queue_has_capacity(task, 2U, false)) {
         return false;
     }
@@ -416,7 +497,7 @@ static bool close_session(
     atomic_store_explicit(
         &task->session_open, false, memory_order_release);
     const uint64_t closed_epoch = advance_session_epoch(task);
-    task->state.page = WALLPAPER_PAGE_APP_HOME;
+    task->state.page = WALLPAPER_PAGE_HOME;
     wallpaper_state_clear_transient(&task->state);
     task->hold_started_ms = 0U;
     task->repository_refresh_pending = false;
@@ -432,23 +513,49 @@ static bool close_session(
     return true;
 }
 
-static bool paginate(
+static bool navigate(
     task_wallpaper_t *task, bool forward)
 {
-    if (!command_queue_has_capacity(task, 1U, false)) {
+    if (task->delete_state ==
+            APP_UI_WALLPAPER_DELETE_PENDING ||
+        task->state.transition_active ||
+        wallpaper_state_is_empty(&task->state)) {
+        return false;
+    }
+    const uint16_t target =
+        forward
+            ? (uint16_t)(
+                  (task->state.focused_visible_index + 1U) %
+                  task->state.total_count)
+            : (uint16_t)(
+                  (task->state.focused_visible_index +
+                   task->state.total_count - 1U) %
+                  task->state.total_count);
+    const bool target_loaded =
+        target >= task->state.page_offset &&
+        target < (uint16_t)(
+            task->state.page_offset + task->state.item_count);
+    if (!target_loaded &&
+        !command_queue_has_capacity(task, 1U, false)) {
         return false;
     }
     const bool changed =
-        forward ? wallpaper_state_next_page(&task->state)
-                : wallpaper_state_previous_page(&task->state);
+        forward ? wallpaper_state_focus_next(&task->state)
+                : wallpaper_state_focus_previous(&task->state);
     if (!changed) {
         return false;
     }
-    enqueue_worker_command_unchecked(
-        task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
-        task->state.page_offset, 0U,
-        atomic_load_explicit(
-            &task->session_epoch, memory_order_acquire));
+    task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
+    if (!target_loaded) {
+        const uint16_t target_offset = (uint16_t)(
+            target -
+            target % APP_UI_WALLPAPER_PAGE_ITEMS);
+        enqueue_worker_command_unchecked(
+            task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
+            target_offset, 0U,
+            atomic_load_explicit(
+                &task->session_epoch, memory_order_acquire));
+    }
     return true;
 }
 
@@ -459,9 +566,10 @@ static bool wallpaper_delete_allowed(const task_wallpaper_t *task)
                &task->session_open, memory_order_acquire) &&
            task->delete_state != APP_UI_WALLPAPER_DELETE_PENDING &&
            task->state.total_count > 0U &&
-           !(task->state.ble_status ==
-                 APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING &&
-             task->state.transfer_total_bytes != 0U);
+           task->state.ble_status !=
+               APP_UI_WALLPAPER_BLE_STATUS_PAIRING &&
+           task->state.ble_status !=
+               APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING;
 }
 
 static bool wallpaper_item_is_visible(
@@ -484,6 +592,9 @@ static void publish_delete_failure(
 {
     task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
     task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
+    task->state.delete_refresh_pending = false;
+    task->state.delete_visible_index =
+        WALLPAPER_NO_VISIBLE_INDEX;
     task->state.error_code = APP_UI_WALLPAPER_ERROR_DELETE_FAILED;
     if (!refresh_repository) {
         return;
@@ -554,7 +665,7 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
                 elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed);
             const bool ready = task->state.hold_ready;
             const wallpaper_page_t page = task->state.page;
-            if (ready && page == WALLPAPER_PAGE_GALLERY) {
+            if (ready && page == WALLPAPER_PAGE_CAROUSEL) {
                 changed = close_session(task, true);
             } else {
                 changed = wallpaper_state_release_hold(&task->state);
@@ -567,13 +678,25 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         task->hold_started_ms = 0U;
         task->exit_requested = false;
     } else if (command->type == APP_UI_CMD_WALLPAPER_SELECT) {
-        changed = wallpaper_state_select_item(
-            &task->state, command->payload.wallpaper_select.item_id);
+        if (task->delete_state ==
+            APP_UI_WALLPAPER_DELETE_PENDING) {
+            changed = false;
+        } else {
+            changed = wallpaper_state_select_item(
+                &task->state,
+                command->payload.wallpaper_select.item_id);
+            if (task->delete_state !=
+                APP_UI_WALLPAPER_DELETE_CLOSED) {
+                task->delete_state =
+                    APP_UI_WALLPAPER_DELETE_CLOSED;
+                changed = true;
+            }
+        }
     } else if (command->type == APP_UI_CMD_WALLPAPER_NEXT_PAGE) {
-        changed = paginate(task, true);
+        changed = navigate(task, true);
     } else if (command->type ==
                APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE) {
-        changed = paginate(task, false);
+        changed = navigate(task, false);
     } else if (
         command->type >= APP_UI_CMD_WALLPAPER_DELETE_REVEAL &&
         command->type <= APP_UI_CMD_WALLPAPER_DELETE) {
@@ -603,8 +726,14 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
                 APP_UI_WALLPAPER_DELETE_CLOSED;
             task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
         } else {
-            changed = enqueue_delete(
-                task, command->payload.wallpaper_item.item_id);
+            if (task->delete_state !=
+                APP_UI_WALLPAPER_DELETE_ARMED) {
+                changed = false;
+            } else {
+                changed = enqueue_delete(
+                    task,
+                    command->payload.wallpaper_item.item_id);
+            }
         }
     } else if (command->type == APP_UI_CMD_CLOSE_APP) {
         task->exit_requested = false;
@@ -625,7 +754,7 @@ bool task_wallpaper_take_state(task_wallpaper_t *task, uint64_t now_ms,
     message->sequence = task->sequence++;
     message->timestamp_ms = now_ms;
     message->payload.wallpaper.selected_item_id =
-        task->state.selected_item_id;
+        task->state.focused_item_id;
     message->payload.wallpaper.transfer_received_bytes =
         task->state.transfer_received_bytes;
     message->payload.wallpaper.transfer_total_bytes =
@@ -653,6 +782,14 @@ bool task_wallpaper_take_state(task_wallpaper_t *task, uint64_t now_ms,
         task->state.ble_status;
     message->payload.wallpaper.delete_state =
         task->delete_state;
+    message->payload.wallpaper.focused_visible_index =
+        task->state.focused_visible_index;
+    message->payload.wallpaper.transition_target_visible_index =
+        task->state.transition_target_visible_index;
+    message->payload.wallpaper.transition_direction =
+        task->state.transition_direction;
+    message->payload.wallpaper.transition_active =
+        task->state.transition_active ? 1U : 0U;
     memcpy(message->payload.wallpaper.passkey_text,
            task->state.passkey_text,
            sizeof(message->payload.wallpaper.passkey_text));

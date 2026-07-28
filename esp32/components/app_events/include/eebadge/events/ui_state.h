@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 7U
+#define APP_UI_MSG_VERSION 8U
 #define APP_UI_QUEUE_CAPACITY 16U
 #define APP_UI_WALLPAPER_PAGE_ITEMS 4U
 #define APP_UI_WALLPAPER_NAME_BYTES 32U
@@ -109,6 +109,10 @@ typedef struct {
     char passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES];
     app_ui_wallpaper_item_t items[APP_UI_WALLPAPER_PAGE_ITEMS];
     uint8_t delete_state;
+    uint16_t focused_visible_index;
+    uint16_t transition_target_visible_index;
+    int8_t transition_direction;
+    uint8_t transition_active;
 } app_ui_wallpaper_state_t;
 
 typedef enum {
