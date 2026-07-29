@@ -15,7 +15,8 @@
 typedef enum {
     TASK_WALLPAPER_IO_OWNER_IDLE = 0,
     TASK_WALLPAPER_IO_OWNER_TRANSFER,
-    TASK_WALLPAPER_IO_OWNER_DELETE
+    TASK_WALLPAPER_IO_OWNER_DELETE,
+    TASK_WALLPAPER_IO_OWNER_LIFECYCLE
 } task_wallpaper_io_owner_t;
 
 typedef enum {
@@ -140,6 +141,13 @@ task_wallpaper_io_owner_t task_wallpaper_io_owner(
     const task_wallpaper_t *task);
 bool task_wallpaper_try_acquire_transfer(task_wallpaper_t *task);
 bool task_wallpaper_release_transfer(task_wallpaper_t *task);
+bool task_wallpaper_try_acquire_lifecycle(
+    task_wallpaper_t *task,
+    task_wallpaper_io_owner_t *previous_owner);
+bool task_wallpaper_rollback_lifecycle(
+    task_wallpaper_t *task,
+    task_wallpaper_io_owner_t previous_owner);
+bool task_wallpaper_release_lifecycle(task_wallpaper_t *task);
 bool task_wallpaper_configure_result_drain_limit(
     task_wallpaper_t *task, uint8_t results_per_tick);
 bool task_wallpaper_enqueue_worker_result(

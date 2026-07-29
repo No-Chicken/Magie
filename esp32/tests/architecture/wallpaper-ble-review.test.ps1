@@ -590,7 +590,8 @@ if ($taskHeader -notmatch (
         '(?s)typedef\s+enum\s*\{.*?' +
         'TASK_WALLPAPER_IO_OWNER_IDLE\s*=\s*0\s*,.*?' +
         'TASK_WALLPAPER_IO_OWNER_TRANSFER\s*,.*?' +
-        'TASK_WALLPAPER_IO_OWNER_DELETE.*?' +
+        'TASK_WALLPAPER_IO_OWNER_DELETE\s*,.*?' +
+        'TASK_WALLPAPER_IO_OWNER_LIFECYCLE.*?' +
         '\}\s*task_wallpaper_io_owner_t\s*;') -or
     $taskHeader -notmatch (
         '_Atomic\s*\(\s*task_wallpaper_io_owner_t\s*\)\s+' +
@@ -636,6 +637,78 @@ if ($transferAcquire -notmatch (
         '(?s)try_acquire_io_owner.*?' +
         'TASK_WALLPAPER_IO_OWNER_TRANSFER')) {
     $failures.Add('Worker transfer acquisition does not use shared owner CAS')
+}
+$lifecycleAcquireName = 'task_wallpaper_try_acquire_lifecycle'
+if ($taskHeader -notmatch (
+        '(?s)bool\s+' + $lifecycleAcquireName + '\s*\(\s*' +
+        'task_wallpaper_t\s*\*\s*task\s*,\s*' +
+        'task_wallpaper_io_owner_t\s*\*\s*previous_owner\s*\)\s*;') -or
+    $task -notmatch ('\b' + $lifecycleAcquireName + '\s*\(')) {
+    $failures.Add(
+        'Task API lacks distinct lifecycle ownership acquisition')
+} else {
+    $lifecycleAcquireBody = Get-CFunctionBody -Text $task -Name (
+        $lifecycleAcquireName)
+    foreach ($token in @(
+        'for (;;)',
+        'task_wallpaper_io_owner',
+        'TASK_WALLPAPER_IO_OWNER_IDLE',
+        'TASK_WALLPAPER_IO_OWNER_TRANSFER',
+        'TASK_WALLPAPER_IO_OWNER_DELETE',
+        'TASK_WALLPAPER_IO_OWNER_LIFECYCLE',
+        'atomic_compare_exchange_strong_explicit',
+        '*previous_owner = owner',
+        'memory_order_acq_rel',
+        'memory_order_acquire'
+    )) {
+        if (-not $lifecycleAcquireBody.Contains($token)) {
+            $failures.Add(
+                "Lifecycle ownership acquisition missing: $token")
+        }
+    }
+    if ($lifecycleAcquireBody -notmatch (
+            '(?s)TASK_WALLPAPER_IO_OWNER_DELETE.*?' +
+            'TASK_WALLPAPER_IO_OWNER_LIFECYCLE.*?' +
+            'return\s+false\s*;')) {
+        $failures.Add(
+            'Lifecycle acquisition does not fail closed for DELETE/LIFECYCLE')
+    }
+}
+$lifecycleReleaseName = 'task_wallpaper_release_lifecycle'
+if ($taskHeader -notmatch (
+        'bool\s+' + $lifecycleReleaseName +
+        '\s*\(\s*task_wallpaper_t\s*\*\s*task\s*\)\s*;') -or
+    $task -notmatch ('\b' + $lifecycleReleaseName + '\s*\(')) {
+    $failures.Add('Task API lacks owner-checked lifecycle release')
+} else {
+    $lifecycleReleaseBody = Get-CFunctionBody -Text $task -Name (
+        $lifecycleReleaseName)
+    if ($lifecycleReleaseBody -notmatch (
+            '(?s)release_io_owner.*?' +
+            'TASK_WALLPAPER_IO_OWNER_LIFECYCLE')) {
+        $failures.Add(
+            'Lifecycle release is not owner-checked LIFECYCLE-to-IDLE')
+    }
+}
+$lifecycleRollbackName = 'task_wallpaper_rollback_lifecycle'
+if ($taskHeader -notmatch (
+        '(?s)bool\s+' + $lifecycleRollbackName + '\s*\(\s*' +
+        'task_wallpaper_t\s*\*\s*task\s*,\s*' +
+        'task_wallpaper_io_owner_t\s+previous_owner\s*\)\s*;') -or
+    $task -notmatch ('\b' + $lifecycleRollbackName + '\s*\(')) {
+    $failures.Add('Task API lacks lifecycle acquisition rollback')
+} else {
+    $lifecycleRollbackBody = Get-CFunctionBody -Text $task -Name (
+        $lifecycleRollbackName)
+    if ($lifecycleRollbackBody -notmatch (
+            '(?s)TASK_WALLPAPER_IO_OWNER_IDLE.*?' +
+            'TASK_WALLPAPER_IO_OWNER_TRANSFER.*?' +
+            'TASK_WALLPAPER_IO_OWNER_LIFECYCLE.*?' +
+            'atomic_compare_exchange_strong_explicit.*?' +
+            'previous_owner.*?memory_order_release')) {
+        $failures.Add(
+            'Lifecycle rollback does not restore the atomically replaced owner')
+    }
 }
 $closeSessionBody = Get-CFunctionBody -Text $task -Name 'close_session'
 if ($closeSessionBody.Contains('release_io_owner')) {
@@ -684,9 +757,10 @@ if ($worker -notmatch '\bacquire_or_hold_transfer_owner\s*\(') {
     if ($transferOwnerAcquire -notmatch (
             '(?s)task_wallpaper_io_owner.*?' +
             'TASK_WALLPAPER_IO_OWNER_TRANSFER.*?' +
+            'TASK_WALLPAPER_IO_OWNER_IDLE.*?' +
             'task_wallpaper_try_acquire_transfer')) {
         $failures.Add(
-            'Worker transfer helper neither recognizes held owner nor performs CAS')
+            'Worker transfer helper does not reject non-transfer lifecycle ownership')
     }
 }
 if ($worker -notmatch '\brelease_transfer_owner_if_no_staging\s*\(') {
@@ -767,12 +841,64 @@ if ($handleWorkerCommandBody -notmatch (
 }
 $performFactoryResetBody = Get-CFunctionBody -Text $worker -Name (
     'perform_factory_reset')
-if ($performFactoryResetBody -notmatch (
-        '(?s)close_transfer_and_release.*?' +
-        'wallpaper_transfer_service_factory_reset.*?' +
-        'release_transfer_owner_if_no_staging')) {
+$resetAcquireIndex = $performFactoryResetBody.IndexOf(
+    'task_wallpaper_try_acquire_lifecycle')
+$resetCloseIndex = $performFactoryResetBody.IndexOf(
+    'wallpaper_transfer_service_close')
+$resetEpochIndex = $performFactoryResetBody.IndexOf(
+    'worker->active_session_epoch = 0U')
+$resetTransportIndex = $performFactoryResetBody.IndexOf(
+    'wallpaper_ble_transport_factory_reset')
+$resetRepositoryIndex = $performFactoryResetBody.IndexOf(
+    'wallpaper_repository_factory_reset')
+$resetOwnerStoreIndex = $performFactoryResetBody.IndexOf(
+    'wallpaper_owner_store_factory_reset')
+$resetServiceIndex = $performFactoryResetBody.IndexOf(
+    'wallpaper_transfer_service_factory_reset')
+$resetPublishIndex = $performFactoryResetBody.IndexOf(
+    'publish_idle_status')
+$resetReleaseIndex = $performFactoryResetBody.IndexOf(
+    'task_wallpaper_release_lifecycle')
+foreach ($resetSideEffect in @(
+    @{ Name = 'transfer close'; Index = $resetCloseIndex },
+    @{ Name = 'session epoch reset'; Index = $resetEpochIndex },
+    @{ Name = 'transport reset'; Index = $resetTransportIndex },
+    @{ Name = 'repository reset'; Index = $resetRepositoryIndex },
+    @{ Name = 'owner reset'; Index = $resetOwnerStoreIndex },
+    @{ Name = 'transfer-service reset'; Index = $resetServiceIndex },
+    @{ Name = 'idle-status publish'; Index = $resetPublishIndex }
+)) {
+    if ($resetAcquireIndex -lt 0 -or
+        $resetSideEffect.Index -le $resetAcquireIndex) {
+        $failures.Add(
+            "Factory reset reservation does not precede $($resetSideEffect.Name)")
+    }
+}
+if ($performFactoryResetBody.Contains('close_transfer_and_release')) {
     $failures.Add(
-        'Factory reset does not close and reconcile transfer ownership')
+        'Factory reset releases TRANSFER ownership before reset completes')
+}
+if ($performFactoryResetBody -notmatch (
+        '(?s)if\s*\(\s*!task_wallpaper_try_acquire_lifecycle' +
+        '\s*\(\s*worker->business\s*,\s*&previous_owner\s*\)' +
+        '\s*\)\s*\{\s*return\s+false\s*;\s*\}')) {
+    $failures.Add(
+        'Factory reset does not reject DELETE ownership before side effects')
+}
+$resetReleaseCount = [regex]::Matches(
+    $performFactoryResetBody,
+    '\btask_wallpaper_release_lifecycle\s*\(').Count
+$resetReturnCount = [regex]::Matches(
+    $performFactoryResetBody, '\breturn\b').Count
+$resetFinalReturnIndex = $performFactoryResetBody.LastIndexOf(
+    'return reset_succeeded;')
+if ($resetReleaseCount -ne 1 -or
+    $resetReleaseIndex -le $resetPublishIndex -or
+    $resetReleaseIndex -le $resetServiceIndex -or
+    $resetFinalReturnIndex -le $resetReleaseIndex -or
+    $resetReturnCount -ne 2) {
+    $failures.Add(
+        'Factory reset does not hold reservation through every reset/failure exit')
 }
 if (-not $cleanupStartBody.Contains('close_transfer_and_release')) {
     $failures.Add(
@@ -780,12 +906,16 @@ if (-not $cleanupStartBody.Contains('close_transfer_and_release')) {
 }
 $workerExitCloseIndex = $workerTaskBody.LastIndexOf(
     'close_transfer_and_release')
+$workerExitLifecycleReleaseIndex = $workerTaskBody.LastIndexOf(
+    'task_wallpaper_release_lifecycle')
 $workerExitEpochIndex = $workerTaskBody.LastIndexOf(
     'worker->active_session_epoch = 0U')
 if ($workerExitCloseIndex -lt 0 -or
+    $workerExitLifecycleReleaseIndex -le $workerExitCloseIndex -or
+    $workerExitEpochIndex -le $workerExitLifecycleReleaseIndex -or
     $workerExitEpochIndex -le $workerExitCloseIndex) {
     $failures.Add(
-        'Cooperative worker exit does not close transfer before teardown')
+        'Cooperative worker exit does not close transfer and release lifecycle before teardown')
 }
 foreach ($allowedControlCall in @(
     'wallpaper_transfer_service_query',
@@ -852,12 +982,42 @@ if ($workerStopBody -match (
 }
 $requestIndex = $workerStopBody.IndexOf(
     'wallpaper_io_shutdown_guard_request_stop')
+$stopAlreadyRequestedIndex = $workerStopBody.IndexOf(
+    'wallpaper_io_shutdown_guard_stop_requested')
+$stopAcquireIndex = $workerStopBody.IndexOf(
+    'task_wallpaper_try_acquire_lifecycle')
 $waitIndex = $workerStopBody.IndexOf('xSemaphoreTake(worker->worker_exited')
 $deinitIndex = $workerStopBody.IndexOf('wallpaper_ble_transport_deinit')
-if ($requestIndex -lt 0 -or $waitIndex -le $requestIndex -or
+if ($stopAlreadyRequestedIndex -lt 0 -or
+    $stopAcquireIndex -le $stopAlreadyRequestedIndex -or
+    $requestIndex -le $stopAcquireIndex -or
+    $waitIndex -le $requestIndex -or
     $deinitIndex -le $waitIndex) {
     $failures.Add(
-        'Shutdown order is not stop-request -> worker-exited -> transport-deinit')
+        'Shutdown order is not retry-check -> reserve -> stop-request -> worker-exited -> transport-deinit')
+}
+if ($workerStopBody -notmatch (
+        '(?s)if\s*\(\s*!wallpaper_io_shutdown_guard_stop_requested' +
+        '\s*\(\s*&worker->shutdown_guard\s*\)\s*\)\s*\{.*?' +
+        'task_wallpaper_try_acquire_lifecycle.*?' +
+        'wallpaper_io_shutdown_guard_request_stop.*?\}')) {
+    $failures.Add(
+        'Stop retry can reacquire lifecycle after the exiting worker releases it')
+}
+if ($workerStopBody -notmatch (
+        '(?s)if\s*\(\s*!task_wallpaper_try_acquire_lifecycle' +
+        '\s*\(\s*worker->business\s*,\s*&previous_owner\s*\)' +
+        '\s*\)\s*\{\s*return\s+ESP_ERR_INVALID_STATE\s*;\s*\}')) {
+    $failures.Add(
+        'Worker stop does not reject DELETE ownership before requesting stop')
+}
+if ($workerStopBody -notmatch (
+        '(?s)if\s*\(\s*!wallpaper_io_shutdown_guard_request_stop.*?' +
+        '\(void\)task_wallpaper_rollback_lifecycle\s*\(' +
+        '\s*worker->business\s*,\s*previous_owner\s*\)\s*;.*?' +
+        'return\s+ESP_ERR_INVALID_STATE\s*;')) {
+    $failures.Add(
+        'Failed stop request does not restore the atomically replaced owner')
 }
 foreach ($token in @(
     'wallpaper_io_shutdown_guard_stop_requested',
@@ -896,5 +1056,5 @@ if ($failures.Count -gt 0) {
 
 Write-Output (
     'EEBADGE_WALLPAPER_BLE_REVIEW_OK generations=session+transport ' +
-    'ownership=cas-staging reset=serialized status=32-byte-idle ' +
+    'ownership=cas-staging-distinct-lifecycle reset=serialized status=32-byte-idle ' +
     'rollback=unregistered')

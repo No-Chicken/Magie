@@ -150,6 +150,59 @@ bool task_wallpaper_release_transfer(task_wallpaper_t *task)
         task, TASK_WALLPAPER_IO_OWNER_TRANSFER);
 }
 
+bool task_wallpaper_try_acquire_lifecycle(
+    task_wallpaper_t *task,
+    task_wallpaper_io_owner_t *previous_owner)
+{
+    if (task == NULL || previous_owner == NULL) {
+        return false;
+    }
+    *previous_owner = TASK_WALLPAPER_IO_OWNER_IDLE;
+
+    for (;;) {
+        const task_wallpaper_io_owner_t owner =
+            task_wallpaper_io_owner(task);
+        if (owner == TASK_WALLPAPER_IO_OWNER_DELETE ||
+            owner == TASK_WALLPAPER_IO_OWNER_LIFECYCLE) {
+            return false;
+        }
+        if (owner != TASK_WALLPAPER_IO_OWNER_IDLE &&
+            owner != TASK_WALLPAPER_IO_OWNER_TRANSFER) {
+            return false;
+        }
+        task_wallpaper_io_owner_t expected = owner;
+        if (atomic_compare_exchange_strong_explicit(
+                &task->io_owner, &expected,
+                TASK_WALLPAPER_IO_OWNER_LIFECYCLE,
+                memory_order_acq_rel, memory_order_acquire)) {
+            *previous_owner = owner;
+            return true;
+        }
+    }
+}
+
+bool task_wallpaper_rollback_lifecycle(
+    task_wallpaper_t *task,
+    task_wallpaper_io_owner_t previous_owner)
+{
+    if (task == NULL ||
+        (previous_owner != TASK_WALLPAPER_IO_OWNER_IDLE &&
+         previous_owner != TASK_WALLPAPER_IO_OWNER_TRANSFER)) {
+        return false;
+    }
+    task_wallpaper_io_owner_t expected =
+        TASK_WALLPAPER_IO_OWNER_LIFECYCLE;
+    return atomic_compare_exchange_strong_explicit(
+        &task->io_owner, &expected, previous_owner,
+        memory_order_release, memory_order_relaxed);
+}
+
+bool task_wallpaper_release_lifecycle(task_wallpaper_t *task)
+{
+    return release_io_owner(
+        task, TASK_WALLPAPER_IO_OWNER_LIFECYCLE);
+}
+
 bool task_wallpaper_configure_result_drain_limit(
     task_wallpaper_t *task, uint8_t results_per_tick)
 {

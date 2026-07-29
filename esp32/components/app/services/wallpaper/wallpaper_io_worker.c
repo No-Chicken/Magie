@@ -795,23 +795,33 @@ static bool handle_worker_command(
 
 static bool perform_factory_reset(wallpaper_io_worker_t *worker)
 {
-    close_transfer_and_release(worker);
-    worker->active_session_epoch = 0U;
-    if (!wallpaper_ble_transport_factory_reset(
-            &worker->transport) ||
-        !wallpaper_repository_factory_reset(
-            &worker->repository) ||
-        !wallpaper_owner_store_factory_reset(
-            &worker->owner_store)) {
+    task_wallpaper_io_owner_t previous_owner =
+        TASK_WALLPAPER_IO_OWNER_IDLE;
+    if (!task_wallpaper_try_acquire_lifecycle(
+            worker->business, &previous_owner)) {
         return false;
     }
-    const wallpaper_status_frame_t status =
-        wallpaper_transfer_service_factory_reset(
-            &worker->transfer, repository_count(worker),
-            repository_capacity(worker));
-    release_transfer_owner_if_no_staging(worker);
-    (void)publish_idle_status(worker);
-    return status.error_code == WALLPAPER_ERROR_NONE;
+
+    (void)wallpaper_transfer_service_close(&worker->transfer);
+    worker->active_session_epoch = 0U;
+    bool reset_succeeded =
+        wallpaper_ble_transport_factory_reset(
+            &worker->transport) &&
+        wallpaper_repository_factory_reset(
+            &worker->repository) &&
+        wallpaper_owner_store_factory_reset(
+            &worker->owner_store);
+    if (reset_succeeded) {
+        const wallpaper_status_frame_t status =
+            wallpaper_transfer_service_factory_reset(
+                &worker->transfer, repository_count(worker),
+                repository_capacity(worker));
+        (void)publish_idle_status(worker);
+        reset_succeeded =
+            status.error_code == WALLPAPER_ERROR_NONE;
+    }
+    (void)task_wallpaper_release_lifecycle(worker->business);
+    return reset_succeeded;
 }
 
 static esp_err_t initialize_worker_io(wallpaper_io_worker_t *worker)
@@ -946,6 +956,7 @@ static void worker_task(void *arg)
                         WALLPAPER_IO_WORKER_COMMAND_POLL_MS));
     }
     close_transfer_and_release(worker);
+    (void)task_wallpaper_release_lifecycle(worker->business);
     worker->active_session_epoch = 0U;
     atomic_store_explicit(
         &s_worker_task_identity, 0U, memory_order_release);
@@ -1056,9 +1067,20 @@ static esp_err_t wallpaper_io_worker_stop_locked(void)
     if (!worker->started) {
         return ESP_OK;
     }
-    if (!wallpaper_io_shutdown_guard_request_stop(
-            &worker->shutdown_guard, false)) {
-        return ESP_ERR_INVALID_STATE;
+    if (!wallpaper_io_shutdown_guard_stop_requested(
+            &worker->shutdown_guard)) {
+        task_wallpaper_io_owner_t previous_owner =
+            TASK_WALLPAPER_IO_OWNER_IDLE;
+        if (!task_wallpaper_try_acquire_lifecycle(
+                worker->business, &previous_owner)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        if (!wallpaper_io_shutdown_guard_request_stop(
+                &worker->shutdown_guard, false)) {
+            (void)task_wallpaper_rollback_lifecycle(
+                worker->business, previous_owner);
+            return ESP_ERR_INVALID_STATE;
+        }
     }
     if (!worker->worker_exit_observed) {
         const TickType_t timeout =
