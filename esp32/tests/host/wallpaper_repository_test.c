@@ -33,6 +33,32 @@ static const uint8_t k_four_digest[WALLPAPER_REPOSITORY_SHA256_BYTES] = {
     0x38, 0x2c, 0xbb, 0xcd, 0x32, 0x4e, 0x8d, 0x59,
     0xd2, 0xb8, 0x3e, 0xf2, 0x1c, 0x03, 0x9f, 0x00,
 };
+static const uint8_t k_512_digest[WALLPAPER_REPOSITORY_SHA256_BYTES] = {
+    0x11, 0x00, 0x09, 0xdc, 0xee, 0x21, 0x62, 0x0b,
+    0x16, 0x6f, 0x3a, 0xbf, 0xec, 0xb5, 0xef, 0xf7,
+    0xa8, 0x73, 0xbe, 0x72, 0x9d, 0x1c, 0x2d, 0x53,
+    0x82, 0x2e, 0x7a, 0xcc, 0x5f, 0x34, 0xeb, 0x9b,
+};
+
+static bool (*s_blob_read_backend)(
+    void *ctx, const char *key, uint32_t offset,
+    uint8_t *bytes, size_t length);
+static size_t s_blob_read_calls;
+static size_t s_blob_read_bytes;
+static size_t s_blob_read_max;
+
+static bool counted_blob_read(
+    void *ctx, const char *key, uint32_t offset,
+    uint8_t *bytes, size_t length)
+{
+    assert(s_blob_read_backend != NULL);
+    s_blob_read_calls++;
+    s_blob_read_bytes += length;
+    if (length > s_blob_read_max) {
+        s_blob_read_max = length;
+    }
+    return s_blob_read_backend(ctx, key, offset, bytes, length);
+}
 
 typedef struct {
     fake_wallpaper_storage_t storage;
@@ -465,6 +491,67 @@ static void test_exact_blob_integrity_controls_availability(void)
         &truncated.storage, "wp_00000001.bin", 2U));
     reboot_fixture(&truncated, 3U);
     assert(!custom_at(&truncated, 0U)->available);
+
+    fixture_t read_failed;
+    open_fixture(&read_failed, 3U);
+    assert(add(&read_failed, "One", "one", k_one_digest, &ignored));
+    fake_wallpaper_storage_reboot(&read_failed.storage);
+    fake_wallpaper_storage_fail_once(
+        &read_failed.storage, FAKE_WALLPAPER_FAIL_DIGEST_READ);
+    assert(try_open_fixture(&read_failed, 3U));
+    assert(!custom_at(&read_failed, 0U)->available);
+}
+
+static void test_largest_blob_recovery_uses_one_bounded_digest_read(void)
+{
+    fixture_t fixture;
+    fake_wallpaper_storage_init(&fixture.storage);
+    uint8_t blob[FAKE_WALLPAPER_BLOB_BYTES];
+    for (size_t index = 0U; index < sizeof(blob); ++index) {
+        blob[index] = (uint8_t)index;
+    }
+    assert(fake_wallpaper_storage_put_blob(
+        &fixture.storage, "wp_00000001.bin", blob, sizeof(blob)));
+
+    wallpaper_manifest_t manifest;
+    wallpaper_manifest_initialize(&manifest);
+    manifest.generation = 1U;
+    manifest.item_count = 1U;
+    manifest.next_item_id = 2U;
+    manifest.items[0].item_id = 1U;
+    manifest.items[0].byte_length = sizeof(blob);
+    strcpy(manifest.items[0].title, "Largest");
+    strcpy(manifest.items[0].blob_key, "wp_00000001.bin");
+    memcpy(
+        manifest.items[0].digest, k_512_digest,
+        sizeof(manifest.items[0].digest));
+    seed_manifest(&fixture.storage, 0U, &manifest);
+    fake_wallpaper_storage_reboot(&fixture.storage);
+
+    eebadge_blob_store_t blobs =
+        fake_wallpaper_blob_store(&fixture.storage);
+    s_blob_read_backend = blobs.read;
+    s_blob_read_calls = 0U;
+    s_blob_read_bytes = 0U;
+    s_blob_read_max = 0U;
+    blobs.read = counted_blob_read;
+    const eebadge_kv_store_t kv =
+        fake_wallpaper_kv_store(&fixture.storage);
+    const wallpaper_repository_config_t config = {
+        .custom_capacity = 3U,
+        .blob_directory = "/wallpapers",
+    };
+    const size_t backend_before = fixture.storage.blob_backend_calls;
+    assert(wallpaper_repository_open(
+        &fixture.repository, &blobs, &kv, &config));
+    assert(wallpaper_repository_custom_count(
+               &fixture.repository) == 1U);
+    assert(custom_at(&fixture, 0U)->available);
+    assert(s_blob_read_calls == 1U);
+    assert(s_blob_read_bytes == sizeof(blob));
+    assert(s_blob_read_max <= 4096U);
+    assert(fixture.storage.blob_backend_calls - backend_before ==
+           2U + s_blob_read_calls);
 }
 
 static void test_manifest_serialization_rejects_malformed_and_ties_are_slot_zero(void)
@@ -1335,6 +1422,7 @@ int main(void)
     test_listing_cleanup_reset_epoch_and_directory_binding();
     test_capacity_downshift_normalizes_fifo();
     test_exact_blob_integrity_controls_availability();
+    test_largest_blob_recovery_uses_one_bounded_digest_read();
     test_manifest_serialization_rejects_malformed_and_ties_are_slot_zero();
     test_exhaustion_rejected_before_blob_io();
     test_listing_is_bounded();
@@ -1348,6 +1436,6 @@ int main(void)
     test_verified_upload_is_adopted_without_copy_or_readback();
     test_verified_upload_with_optional_empty_name_uses_default_title();
     test_zero_digest_is_canonical_metadata();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=40 interruptions=21 recovery=partial-complete");
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=41 interruptions=21 recovery=partial-complete");
     return 0;
 }

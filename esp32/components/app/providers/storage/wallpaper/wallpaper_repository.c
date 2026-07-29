@@ -123,7 +123,7 @@ static bool verify_blob(
 {
     sha256_t sha;
     sha256_init(&sha);
-    uint8_t chunk[128];
+    uint8_t chunk[4096];
     size_t offset = 0U;
     while (offset < length) {
         size_t count = length - offset;
