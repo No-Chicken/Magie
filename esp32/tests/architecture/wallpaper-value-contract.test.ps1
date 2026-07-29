@@ -154,25 +154,17 @@ if ($task -notmatch '_Atomic\s+bool\s+session_open\s*;') {
 }
 
 foreach ($shape in @(
-    'wallpaper_cache_entry_t\s+entries\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
-    'uint32_t\s+desired_item_ids\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
-    'uint8_t\s+desired_count\s*;',
-    'uint8_t\s+warm_cursor\s*;',
-    'uint32_t\s+generation\s*;',
-    'bool\s+warming\s*;',
-    'bool\s+warm_scheduled\s*;',
-    'bool\s+any_failed\s*;'
+    'wallpaper_image_slot_t\s+current\s*;',
+    'wallpaper_image_slot_t\s+neighbor\s*;',
+    'int8_t\s+neighbor_direction\s*;'
 )) {
     if ($wallpaperControllerHeader -notmatch $shape) {
-        throw "Wallpaper bounded cache shape missing: $shape"
+        throw "Wallpaper carousel buffer shape missing: $shape"
     }
 }
-if ($wallpaperControllerHeader -match '\bwallpaper_image_slot_t\b' -or
-    $wallpaperControllerHeader -notmatch
-        'APP_UI_WALLPAPER_PAGE_ITEMS\s*==\s*4U' -or
-    $wallpaperControllerHeader -notmatch
-        'BSP_WALLPAPER_RGB565_BYTES\s*==\s*434312U') {
-    throw 'Wallpaper cache bounds or retired two-slot type regressed'
+if ($wallpaperControllerHeader -match
+        'wallpaper_image_slot_t\s+\w+\s*\[') {
+    throw 'Wallpaper carousel must not retain an image-slot array'
 }
 foreach ($behavior in @(
     'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',
@@ -184,5 +176,5 @@ foreach ($behavior in @(
 }
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +
-    'adversarial=3 spsc=atomic epoch=uint64 structure=bounded-full-cache ' +
+    'adversarial=3 spsc=atomic epoch=uint64 structure=two-buffer ' +
     'values=locked')

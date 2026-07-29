@@ -555,27 +555,9 @@ repository or paging assumption.
 ### 15.4 BSP image ownership and forbidden edges
 
 `The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime`.
-The Controller owns a bounded cache of exactly the current
-`APP_UI_WALLPAPER_PAGE_ITEMS` value set (currently four entries), keyed by
-stable item ID. On entry or repository identity change it materializes
-metadata, then warms missing custom images one at a time through
-`lv_async_call`; finger navigation remains disabled until that bounded warmup
-finishes, so a drag never performs Flash I/O. BLE lifecycle, pairing,
-transferring, and error status remain visible while warmup is active.
-
-Every asynchronous warmup callback carries a Controller generation token.
-Leave, destroy, direct exit, and identity replacement cancel the scheduled
-callback, advance the generation, and release every Controller-owned custom
-buffer through `bsp_wallpaper_image_release`. Entries removed by a repository
-refresh become stale, remain borrowed only through the current render, and are
-released immediately after the View receives the replacement descriptors.
-An unchanged authoritative state may retry failed image reads; transition
-state changes retain the failure marker so the active gesture rebounds rather
-than dereferencing a missing neighbor.
-
-The View receives only borrowed LVGL image descriptors for the duration of the
-Controller-owned cache. It never owns pixel buffers, performs Flash I/O, or
-interprets blob keys.
+The Controller releases the descriptor through the same public BSP API. The
+View receives only a borrowed LVGL image descriptor for the duration of the
+Controller-owned load.
 
 The permanent rejected edges are:
 

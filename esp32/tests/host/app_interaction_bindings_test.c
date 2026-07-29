@@ -1757,6 +1757,15 @@ static void test_wallpaper_status_progress_error_and_direct_exit(void)
     assert(strcmp(
                fake_lvgl_label_text(
                    fake_lvgl_child_at(face, 2U)),
+               "Loading wallpapers") == 0);
+    assert(strcmp(
+               fake_lvgl_label_text(
+                   fake_lvgl_child_at(face, 3U)),
+               "Preparing images") == 0);
+    fake_lvgl_drain_async();
+    assert(strcmp(
+               fake_lvgl_label_text(
+                   fake_lvgl_child_at(face, 2U)),
                "Pairing") == 0);
     assert(strcmp(
                fake_lvgl_label_text(
@@ -1790,7 +1799,6 @@ static void test_wallpaper_status_progress_error_and_direct_exit(void)
     assert(strcmp(error, "Storage full") == 0);
     assert(strlen(error) < WALLPAPER_VIEW_DETAIL_BYTES);
 
-    fake_lvgl_drain_async();
     lv_obj_t *target = fake_lvgl_child_at(face, 0U);
     assert_hold_lifecycle_once(target);
     message.payload.wallpaper.exit_requested = 1U;
@@ -1832,8 +1840,18 @@ static void test_wallpaper_missing_custom_has_bounded_local_error(void)
     assert(lv_obj_is_valid(wallpaper_target(face)));
 
     s_wallpaper_fail_key[0] = '\0';
+    ++message.sequence;
+    wallpaper_controller_state(&message);
+    assert(fake_lvgl_pending_async_count() == 0U);
+    assert(s_wallpaper_load_count == 1U);
+    assert(s_wallpaper_live_images == 0U);
+    wallpaper_controller_destroy();
+
+    screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
     wallpaper_controller_state(&message);
     fake_lvgl_drain_async();
+    assert(s_wallpaper_load_count == 2U);
     assert(s_wallpaper_live_images == 1U);
     wallpaper_controller_destroy();
     assert(s_wallpaper_successful_allocations ==

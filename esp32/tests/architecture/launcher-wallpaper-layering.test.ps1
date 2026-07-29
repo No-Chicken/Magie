@@ -106,23 +106,13 @@ if ($bspCmake -notmatch 'bsp_wallpaper_image\.c' -or
     throw 'BSP Wallpaper image source is not bound to the storage leaf'
 }
 foreach ($shape in @(
-    'wallpaper_cache_entry_t\s+entries\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
-    'uint32_t\s+desired_item_ids\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
-    'uint8_t\s+desired_count\s*;',
-    'uint32_t\s+generation\s*;',
-    'bool\s+warm_scheduled\s*;',
-    'bool\s+any_failed\s*;'
+    'wallpaper_image_slot_t\s+current\s*;',
+    'wallpaper_image_slot_t\s+neighbor\s*;',
+    'int8_t\s+neighbor_direction\s*;'
 )) {
     if ($controllerHeader -notmatch $shape) {
-        throw "Wallpaper bounded full-cache contract missing: $shape"
+        throw "Wallpaper two-slot contract missing: $shape"
     }
-}
-if ($controllerHeader -match '\bwallpaper_image_slot_t\b' -or
-    $controllerHeader -notmatch
-        'APP_UI_WALLPAPER_PAGE_ITEMS\s*==\s*4U' -or
-    $controllerHeader -notmatch
-        'BSP_WALLPAPER_RGB565_BYTES\s*==\s*434312U') {
-    throw 'Wallpaper cache bounds or retired two-slot type regressed'
 }
 if ($controller -match
         '\bwallpaper_view_render_(?:gallery|fullscreen)\b' -or
@@ -130,32 +120,22 @@ if ($controller -match
     throw 'Wallpaper device UI retains gallery/fullscreen presentation'
 }
 foreach ($lifetime in @(
-    'cache_release_entry\s*\(',
-    'cache_release_all\s*\(',
-    'cache_release_stale_after_render\s*\(',
-    'schedule_cache_warm\s*\(',
-    'cancel_cache_warm\s*\(',
-    'lv_async_call\s*\(',
-    'lv_async_call_cancel\s*\('
+    'release_slot\s*\(\s*&s_buffers\.neighbor\s*\)',
+    'release_slot\s*\(\s*&s_buffers\.current\s*\)',
+    'release_all_images\s*\(\s*\)',
+    'promote_neighbor\s*\(\s*\)'
 )) {
     if ($controller -notmatch $lifetime) {
-        throw "Wallpaper full-cache lifetime missing: $lifetime"
+        throw "Wallpaper two-slot lifetime missing: $lifetime"
     }
 }
 if ($controller -notmatch (
-        '(?s)if\s*\(\s*entry->custom\s*\).*?' +
-        'entry->state\s*=\s*WALLPAPER_CACHE_EMPTY.*?' +
-        'entry->descriptor\s*=\s*&wallpaper_asset_eepaki') -or
+        '(?s)if\s*\(\s*!slot->custom\s*\).*?' +
+        'slot->descriptor\s*=\s*&wallpaper_asset_eepaki') -or
     $controller -notmatch (
-        '(?s)if\s*\(\s*entry->custom\s*&&.*?' +
+        '(?s)if\s*\(\s*slot->custom\s*\).*?' +
         'bsp_wallpaper_image_release')) {
     throw 'Compiled/custom image ownership branches are not explicit'
-}
-if ($controller -notmatch (
-        '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;') -or
-    $controller -notmatch (
-        '(?s)s_cache\.warming.*?input_enabled')) {
-    throw 'Wallpaper async cache fencing or input gate is missing'
 }
 foreach ($gesture in @(
     'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',
@@ -214,5 +194,5 @@ if ($view -match 'LV_EVENT_GESTURE') {
 }
 
 Write-Output (
-    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 structure=bounded-full-cache ' +
+    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 structure=two-slot ' +
     'input_hooks=1 layout_evidence=structural')

@@ -12,6 +12,7 @@
 
 #ifdef ESP_PLATFORM
 #include "esp_log.h"
+#include "esp_timer.h"
 static const char *TAG = "wallpaper_cache";
 #define WALLPAPER_CACHE_LOG(...) ESP_LOGI(TAG, __VA_ARGS__)
 #else
@@ -326,31 +327,6 @@ static bool cache_materialize_missing(
     return success;
 }
 
-static bool cache_prepare_failed_retry(void)
-{
-    if (!s_cache.any_failed || s_cache.warming) {
-        return false;
-    }
-    bool retrying = false;
-    for (uint8_t index = 0U;
-         index < APP_UI_WALLPAPER_PAGE_ITEMS; ++index) {
-        wallpaper_cache_entry_t *entry =
-            &s_cache.entries[index];
-        if (entry->state == WALLPAPER_CACHE_FAILED) {
-            entry->state = WALLPAPER_CACHE_EMPTY;
-            retrying = true;
-        }
-    }
-    if (!retrying) {
-        return false;
-    }
-    s_cache.warm_cursor = 0U;
-    s_cache.warming = true;
-    s_cache.any_failed = false;
-    s_local_image_error = false;
-    return true;
-}
-
 #ifdef ESP_PLATFORM
 static size_t cache_owned_custom_bytes(void)
 {
@@ -454,7 +430,7 @@ static void cache_warm_next(void *raw_generation)
 
     entry->state = WALLPAPER_CACHE_LOADING;
 #ifdef ESP_PLATFORM
-    const uint32_t started_ms = esp_log_timestamp();
+    const int64_t started_us = esp_timer_get_time();
 #endif
     WALLPAPER_CACHE_LOG(
         "warm start item=%lu key=%s",
@@ -473,13 +449,13 @@ static void cache_warm_next(void *raw_generation)
         s_cache.any_failed = true;
     }
 #ifdef ESP_PLATFORM
-    const uint32_t elapsed_ms =
-        esp_log_timestamp() - started_ms;
+    const int64_t elapsed_us =
+        esp_timer_get_time() - started_us;
     WALLPAPER_CACHE_LOG(
-        "warm item=%lu key=%s elapsed_ms=%lu result=%s "
+        "warm item=%lu key=%s elapsed_us=%lld result=%s "
         "owned_bytes=%u",
         (unsigned long)entry->item_id, entry->blob_key,
-        (unsigned long)elapsed_ms,
+        (long long)elapsed_us,
         entry->state == WALLPAPER_CACHE_READY
             ? "ready" : "failed",
         (unsigned)cache_owned_custom_bytes());
@@ -580,7 +556,15 @@ static void format_status(
     data->transfer_percent = transfer_percent(&s_state);
     data->transfer_visible = false;
     data->status_visible = false;
-    if (s_state.ble_lifecycle ==
+    if (s_cache.warming) {
+        status = "Loading wallpapers";
+        detail = "Preparing images";
+        data->status_visible = true;
+    } else if (s_local_image_error) {
+        status = "Error";
+        detail = "Wallpaper unavailable";
+        data->status_visible = true;
+    } else if (s_state.ble_lifecycle ==
         APP_UI_WALLPAPER_BLE_STARTING) {
         status = "Starting";
         detail = "Preparing Bluetooth";
@@ -615,14 +599,6 @@ static void format_status(
                APP_UI_WALLPAPER_BLE_STATUS_ERROR) {
         status = "Error";
         detail = error_text(s_state.error_code);
-        data->status_visible = true;
-    } else if (s_cache.warming) {
-        status = "Loading wallpapers";
-        detail = "Preparing images";
-        data->status_visible = true;
-    } else if (s_local_image_error) {
-        status = "Error";
-        detail = "Wallpaper unavailable";
         data->status_visible = true;
     }
     (void)snprintf(
@@ -944,16 +920,10 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
             &comparable_next, &comparable_current,
             sizeof(comparable_next)) != 0;
     s_state = next;
-    const bool retry_failed =
-        !content_changed &&
-        !s_cache.warming && s_cache.any_failed;
-    if (content_changed || retry_failed) {
-        bool cache_changed =
+    if (content_changed) {
+        const bool identities_changed =
             cache_reconcile_desired(&s_state);
-        if (!cache_changed && retry_failed) {
-            cache_changed = cache_prepare_failed_retry();
-        }
-        if (cache_changed) {
+        if (identities_changed) {
             cancel_cache_warm();
             ++s_cache.generation;
             render();
