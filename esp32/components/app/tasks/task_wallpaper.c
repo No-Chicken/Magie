@@ -197,6 +197,23 @@ bool task_wallpaper_rollback_lifecycle(
         memory_order_release, memory_order_relaxed);
 }
 
+bool task_wallpaper_try_acquire_closed_lifecycle(
+    task_wallpaper_t *task,
+    task_wallpaper_io_owner_t *previous_owner)
+{
+    if (!task_wallpaper_try_acquire_lifecycle(
+            task, previous_owner)) {
+        return false;
+    }
+    if (atomic_load_explicit(
+            &task->session_open, memory_order_acquire)) {
+        (void)task_wallpaper_rollback_lifecycle(
+            task, *previous_owner);
+        return false;
+    }
+    return true;
+}
+
 bool task_wallpaper_release_lifecycle(task_wallpaper_t *task)
 {
     return release_io_owner(
@@ -569,31 +586,37 @@ static uint64_t advance_session_epoch(task_wallpaper_t *task)
 
 static bool open_session(task_wallpaper_t *task)
 {
-    if (atomic_load_explicit(
-            &task->session_open, memory_order_acquire) ||
-        task->state.page != WALLPAPER_PAGE_HOME ||
-        !command_queue_has_capacity(task, 2U, false)) {
+    if (!try_acquire_io_owner(
+            task, TASK_WALLPAPER_IO_OWNER_LIFECYCLE)) {
         return false;
     }
 
-    if (!wallpaper_state_open_app(&task->state)) {
-        return false;
+    bool opened = false;
+    if (!atomic_load_explicit(
+            &task->session_open, memory_order_acquire) &&
+        task->state.page == WALLPAPER_PAGE_HOME &&
+        command_queue_has_capacity(task, 2U, false) &&
+        wallpaper_state_open_app(&task->state)) {
+        (void)wallpaper_state_set_ble_status(
+            &task->state, APP_UI_WALLPAPER_BLE_STARTING,
+            APP_UI_WALLPAPER_BLE_STATUS_IDLE, "", 0U);
+        const uint64_t epoch = advance_session_epoch(task);
+        atomic_store_explicit(
+            &task->session_open, true, memory_order_release);
+        enqueue_worker_command_unchecked(
+            task, TASK_WALLPAPER_WORKER_RADIO_START,
+            0U, 0U, epoch);
+        enqueue_worker_command_unchecked(
+            task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
+            task->state.page_offset, 0U, epoch);
+        task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
+        task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
+        task->repository_refresh_pending = false;
+        opened = true;
     }
-    (void)wallpaper_state_set_ble_status(
-        &task->state, APP_UI_WALLPAPER_BLE_STARTING,
-        APP_UI_WALLPAPER_BLE_STATUS_IDLE, "", 0U);
-    const uint64_t epoch = advance_session_epoch(task);
-    atomic_store_explicit(
-        &task->session_open, true, memory_order_release);
-    enqueue_worker_command_unchecked(
-        task, TASK_WALLPAPER_WORKER_RADIO_START, 0U, 0U, epoch);
-    enqueue_worker_command_unchecked(
-        task, TASK_WALLPAPER_WORKER_LOAD_PAGE,
-        task->state.page_offset, 0U, epoch);
-    task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
-    task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
-    task->repository_refresh_pending = false;
-    return true;
+    (void)release_io_owner(
+        task, TASK_WALLPAPER_IO_OWNER_LIFECYCLE);
+    return opened;
 }
 
 static bool close_session(

@@ -144,6 +144,9 @@ bool task_wallpaper_release_transfer(task_wallpaper_t *task);
 bool task_wallpaper_try_acquire_lifecycle(
     task_wallpaper_t *task,
     task_wallpaper_io_owner_t *previous_owner);
+bool task_wallpaper_try_acquire_closed_lifecycle(
+    task_wallpaper_t *task,
+    task_wallpaper_io_owner_t *previous_owner);
 bool task_wallpaper_rollback_lifecycle(
     task_wallpaper_t *task,
     task_wallpaper_io_owner_t previous_owner);

@@ -797,7 +797,7 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
 {
     task_wallpaper_io_owner_t previous_owner =
         TASK_WALLPAPER_IO_OWNER_IDLE;
-    if (!task_wallpaper_try_acquire_lifecycle(
+    if (!task_wallpaper_try_acquire_closed_lifecycle(
             worker->business, &previous_owner)) {
         return false;
     }
@@ -956,7 +956,6 @@ static void worker_task(void *arg)
                         WALLPAPER_IO_WORKER_COMMAND_POLL_MS));
     }
     close_transfer_and_release(worker);
-    (void)task_wallpaper_release_lifecycle(worker->business);
     worker->active_session_epoch = 0U;
     atomic_store_explicit(
         &s_worker_task_identity, 0U, memory_order_release);
@@ -1015,6 +1014,14 @@ static esp_err_t wallpaper_io_worker_start_locked(
                            &worker->shutdown_guard)
                    ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
+    const task_wallpaper_io_owner_t owner =
+        task_wallpaper_io_owner(business);
+    if (owner != TASK_WALLPAPER_IO_OWNER_IDLE &&
+        owner != TASK_WALLPAPER_IO_OWNER_LIFECYCLE) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const bool release_stopped_lifecycle =
+        owner == TASK_WALLPAPER_IO_OWNER_LIFECYCLE;
     memset(worker, 0, sizeof(*worker));
     worker->business = business;
     wallpaper_io_reset_guard_init(&worker->reset_guard);
@@ -1058,6 +1065,9 @@ static esp_err_t wallpaper_io_worker_start_locked(
         return initialization_error;
     }
     worker->started = true;
+    if (release_stopped_lifecycle) {
+        (void)task_wallpaper_release_lifecycle(business);
+    }
     return ESP_OK;
 }
 
@@ -1071,7 +1081,7 @@ static esp_err_t wallpaper_io_worker_stop_locked(void)
             &worker->shutdown_guard)) {
         task_wallpaper_io_owner_t previous_owner =
             TASK_WALLPAPER_IO_OWNER_IDLE;
-        if (!task_wallpaper_try_acquire_lifecycle(
+        if (!task_wallpaper_try_acquire_closed_lifecycle(
                 worker->business, &previous_owner)) {
             return ESP_ERR_INVALID_STATE;
         }

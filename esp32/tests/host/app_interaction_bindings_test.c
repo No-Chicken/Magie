@@ -2777,57 +2777,15 @@ static void test_wallpaper_lifecycle_reservation_blocks_delete(void)
         &task, &worker_command));
 }
 
-static void test_wallpaper_lifecycle_release_swaps_with_delete(void)
-{
-    const uint32_t item_id = 902U;
-    task_wallpaper_t task;
-    initialize_wallpaper_delete_task(&task, item_id);
-    arm_wallpaper_delete(&task, item_id, 3U);
-
-    task_wallpaper_io_owner_t previous_owner =
-        TASK_WALLPAPER_IO_OWNER_DELETE;
-    assert(task_wallpaper_try_acquire_lifecycle(
-        &task, &previous_owner));
-    assert(previous_owner == TASK_WALLPAPER_IO_OWNER_IDLE);
-    assert(task_wallpaper_release_lifecycle(&task));
-
-    const app_ui_command_t confirm = wallpaper_delete_command(
-        APP_UI_CMD_WALLPAPER_DELETE, item_id);
-    assert(task_wallpaper_handle_command(&task, &confirm, 5U));
-    task_wallpaper_worker_command_t worker_command;
-    assert(task_wallpaper_take_worker_command(
-        &task, &worker_command));
-    assert(worker_command.type == TASK_WALLPAPER_WORKER_DELETE_ITEM);
-
-    const task_wallpaper_worker_result_t failed = {
-        .session_epoch = task_wallpaper_session_epoch(&task),
-        .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
-        .payload.delete_item = {
-            .item_id = item_id,
-            .result = WALLPAPER_REPOSITORY_DELETE_STORAGE_IO,
-        },
-    };
-    assert(task_wallpaper_enqueue_worker_result(&task, &failed));
-    assert(task_wallpaper_tick(&task, 6U));
-    previous_owner = TASK_WALLPAPER_IO_OWNER_DELETE;
-    assert(task_wallpaper_try_acquire_lifecycle(
-        &task, &previous_owner));
-    assert(previous_owner == TASK_WALLPAPER_IO_OWNER_IDLE);
-    assert(task_wallpaper_io_owner(&task) ==
-           TASK_WALLPAPER_IO_OWNER_LIFECYCLE);
-}
-
 static void test_wallpaper_lifecycle_promotion_survives_transfer_release(void)
 {
-    const uint32_t item_id = 903U;
     task_wallpaper_t task;
-    initialize_wallpaper_delete_task(&task, item_id);
-    arm_wallpaper_delete(&task, item_id, 3U);
+    task_wallpaper_init(&task);
 
     assert(task_wallpaper_try_acquire_transfer(&task));
     task_wallpaper_io_owner_t previous_owner =
         TASK_WALLPAPER_IO_OWNER_IDLE;
-    assert(task_wallpaper_try_acquire_lifecycle(
+    assert(task_wallpaper_try_acquire_closed_lifecycle(
         &task, &previous_owner));
     assert(previous_owner == TASK_WALLPAPER_IO_OWNER_TRANSFER);
     assert(task_wallpaper_io_owner(&task) ==
@@ -2837,11 +2795,10 @@ static void test_wallpaper_lifecycle_promotion_survives_transfer_release(void)
     assert(task_wallpaper_io_owner(&task) ==
            TASK_WALLPAPER_IO_OWNER_LIFECYCLE);
 
-    const app_ui_command_t confirm = wallpaper_delete_command(
-        APP_UI_CMD_WALLPAPER_DELETE, item_id);
-    assert(!task_wallpaper_handle_command(&task, &confirm, 5U));
-    assert(task.delete_state == APP_UI_WALLPAPER_DELETE_ARMED);
-    assert(task.pending_delete_item_id == WALLPAPER_NO_ITEM_ID);
+    const app_ui_command_t open = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_OPEN_APP);
+    assert(!task_wallpaper_handle_command(&task, &open, 5U));
+    assert(!task_wallpaper_try_acquire_transfer(&task));
     task_wallpaper_worker_command_t worker_command;
     assert(!task_wallpaper_take_worker_command(
         &task, &worker_command));
@@ -2849,9 +2806,108 @@ static void test_wallpaper_lifecycle_promotion_survives_transfer_release(void)
     assert(task_wallpaper_release_lifecycle(&task));
     assert(task_wallpaper_io_owner(&task) ==
            TASK_WALLPAPER_IO_OWNER_IDLE);
-    assert(task_wallpaper_handle_command(&task, &confirm, 6U));
+}
+
+static void test_wallpaper_lifecycle_rollback_restores_idle_owner(void)
+{
+    task_wallpaper_t task;
+    task_wallpaper_init(&task);
+
+    task_wallpaper_io_owner_t previous_owner =
+        TASK_WALLPAPER_IO_OWNER_DELETE;
+    assert(task_wallpaper_try_acquire_lifecycle(
+        &task, &previous_owner));
+    assert(previous_owner == TASK_WALLPAPER_IO_OWNER_IDLE);
+    assert(task_wallpaper_rollback_lifecycle(
+        &task, previous_owner));
     assert(task_wallpaper_io_owner(&task) ==
-           TASK_WALLPAPER_IO_OWNER_DELETE);
+           TASK_WALLPAPER_IO_OWNER_IDLE);
+}
+
+static void test_wallpaper_lifecycle_rollback_restores_transfer_owner(void)
+{
+    task_wallpaper_t task;
+    task_wallpaper_init(&task);
+
+    assert(task_wallpaper_try_acquire_transfer(&task));
+    task_wallpaper_io_owner_t previous_owner =
+        TASK_WALLPAPER_IO_OWNER_IDLE;
+    assert(task_wallpaper_try_acquire_lifecycle(
+        &task, &previous_owner));
+    assert(previous_owner == TASK_WALLPAPER_IO_OWNER_TRANSFER);
+    assert(task_wallpaper_rollback_lifecycle(
+        &task, previous_owner));
+    assert(task_wallpaper_io_owner(&task) ==
+           TASK_WALLPAPER_IO_OWNER_TRANSFER);
+    assert(task_wallpaper_release_transfer(&task));
+}
+
+static void test_wallpaper_closed_lifecycle_admission_rolls_back_open_session(
+    void)
+{
+    const uint32_t item_id = 904U;
+    task_wallpaper_t task;
+    initialize_wallpaper_delete_task(&task, item_id);
+    assert(task_wallpaper_try_acquire_transfer(&task));
+    const uint64_t session_epoch =
+        task_wallpaper_session_epoch(&task);
+    const uint32_t sequence = task.sequence;
+
+    task_wallpaper_io_owner_t previous_owner =
+        TASK_WALLPAPER_IO_OWNER_IDLE;
+    assert(!task_wallpaper_try_acquire_closed_lifecycle(
+        &task, &previous_owner));
+    assert(previous_owner == TASK_WALLPAPER_IO_OWNER_TRANSFER);
+    assert(task_wallpaper_io_owner(&task) ==
+           TASK_WALLPAPER_IO_OWNER_TRANSFER);
+    assert(atomic_load_explicit(
+        &task.session_open, memory_order_acquire));
+    assert(task_wallpaper_session_epoch(&task) == session_epoch);
+    assert(task.sequence == sequence);
+    task_wallpaper_worker_command_t worker_command;
+    assert(!task_wallpaper_take_worker_command(
+        &task, &worker_command));
+    assert(task_wallpaper_release_transfer(&task));
+}
+
+static void test_wallpaper_stopped_lifecycle_blocks_io_until_restart_release(
+    void)
+{
+    const uint32_t item_id = 905U;
+    task_wallpaper_t task;
+    task_wallpaper_init(&task);
+
+    task_wallpaper_io_owner_t previous_owner =
+        TASK_WALLPAPER_IO_OWNER_DELETE;
+    assert(task_wallpaper_try_acquire_closed_lifecycle(
+        &task, &previous_owner));
+    assert(previous_owner == TASK_WALLPAPER_IO_OWNER_IDLE);
+    assert(!task_wallpaper_try_acquire_transfer(&task));
+
+    const app_ui_command_t open = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_OPEN_APP);
+    assert(!task_wallpaper_handle_command(&task, &open, 4U));
+    assert(!atomic_load_explicit(
+        &task.session_open, memory_order_acquire));
+
+    const app_ui_command_t confirm = wallpaper_delete_command(
+        APP_UI_CMD_WALLPAPER_DELETE, item_id);
+    assert(!task_wallpaper_handle_command(&task, &confirm, 5U));
+    assert(task.pending_delete_item_id == WALLPAPER_NO_ITEM_ID);
+    task_wallpaper_worker_command_t worker_command;
+    assert(!task_wallpaper_take_worker_command(
+        &task, &worker_command));
+
+    /*
+     * This is the production release seam used by successful restart.
+     * Worker call placement is verified by the architecture gate.
+     */
+    assert(task_wallpaper_release_lifecycle(&task));
+    assert(task_wallpaper_try_acquire_transfer(&task));
+    assert(task_wallpaper_release_transfer(&task));
+    assert(task_wallpaper_handle_command(&task, &open, 6U));
+    assert(atomic_load_explicit(
+        &task.session_open, memory_order_acquire));
 }
 
 int main(void)
@@ -2887,8 +2943,11 @@ int main(void)
     test_wallpaper_delete_release_allows_transfer_owner();
     test_wallpaper_delete_owner_rejects_lifecycle_reservation();
     test_wallpaper_lifecycle_reservation_blocks_delete();
-    test_wallpaper_lifecycle_release_swaps_with_delete();
     test_wallpaper_lifecycle_promotion_survives_transfer_release();
+    test_wallpaper_lifecycle_rollback_restores_idle_owner();
+    test_wallpaper_lifecycle_rollback_restores_transfer_owner();
+    test_wallpaper_closed_lifecycle_admission_rolls_back_open_session();
+    test_wallpaper_stopped_lifecycle_blocks_io_until_restart_release();
     puts("EEBADGE_APP_INTERACTION_BINDINGS_OK apps=4 rerenders=6");
     return 0;
 }
