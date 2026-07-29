@@ -421,15 +421,16 @@ static void delete_tap(void *context)
     }
 }
 
-static void delete_close(void *context)
+static bool delete_close(void *context)
 {
     (void)context;
     if (s_state.delete_state !=
         APP_UI_WALLPAPER_DELETE_CLOSED) {
-        post_command(
+        return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
             s_state.selected_item_id);
     }
+    return false;
 }
 
 static void hold_begin(void *context)

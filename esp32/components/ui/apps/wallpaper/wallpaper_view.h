@@ -57,7 +57,7 @@ typedef struct {
     void (*transition_cancel)(uint32_t item_id, void *context);
     bool (*delete_reveal)(void *context);
     void (*delete_tap)(void *context);
-    void (*delete_close)(void *context);
+    bool (*delete_close)(void *context);
     void (*hold_begin)(void *context);
     void (*hold_release)(void *context);
     void (*hold_cancel)(void *context);
