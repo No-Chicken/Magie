@@ -12,7 +12,6 @@
 
 #ifdef ESP_PLATFORM
 #include "esp_log.h"
-#include "esp_timer.h"
 static const char *TAG = "wallpaper_cache";
 #define WALLPAPER_CACHE_LOG(...) ESP_LOGI(TAG, __VA_ARGS__)
 #else
@@ -455,7 +454,7 @@ static void cache_warm_next(void *raw_generation)
 
     entry->state = WALLPAPER_CACHE_LOADING;
 #ifdef ESP_PLATFORM
-    const int64_t started_us = esp_timer_get_time();
+    const uint32_t started_ms = esp_log_timestamp();
 #endif
     WALLPAPER_CACHE_LOG(
         "warm start item=%lu key=%s",
@@ -474,13 +473,13 @@ static void cache_warm_next(void *raw_generation)
         s_cache.any_failed = true;
     }
 #ifdef ESP_PLATFORM
-    const int64_t elapsed_us =
-        esp_timer_get_time() - started_us;
+    const uint32_t elapsed_ms =
+        esp_log_timestamp() - started_ms;
     WALLPAPER_CACHE_LOG(
-        "warm item=%lu key=%s elapsed_us=%lld result=%s "
+        "warm item=%lu key=%s elapsed_ms=%lu result=%s "
         "owned_bytes=%u",
         (unsigned long)entry->item_id, entry->blob_key,
-        (long long)elapsed_us,
+        (unsigned long)elapsed_ms,
         entry->state == WALLPAPER_CACHE_READY
             ? "ready" : "failed",
         (unsigned)cache_owned_custom_bytes());
