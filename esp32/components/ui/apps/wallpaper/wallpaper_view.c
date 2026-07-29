@@ -8,6 +8,14 @@
 
 #include "ui_fonts.h"
 
+#ifdef ESP_PLATFORM
+#include "esp_log.h"
+static const char *TAG = "wallpaper_view";
+#define WALLPAPER_INPUT_LOG(...) ESP_LOGI(TAG, __VA_ARGS__)
+#else
+#define WALLPAPER_INPUT_LOG(...) ((void)0)
+#endif
+
 #define WALLPAPER_VIEW_IMAGE_PX 464
 
 static lv_obj_t *s_parent;
@@ -60,6 +68,7 @@ static int32_t s_drag_base_y;
 static int32_t s_current_y;
 static int32_t s_vertical_settle_target;
 static bool s_reveal_latched;
+static bool s_consume_trailing_click;
 
 static void delete_ack_timer(void)
 {
@@ -610,6 +619,11 @@ static void input_event_cb(lv_event_t *event)
     }
     const lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_CLICKED) {
+        if (s_consume_trailing_click) {
+            s_consume_trailing_click = false;
+            WALLPAPER_INPUT_LOG("trailing-click consumed");
+            return;
+        }
         if (!input_blocked() &&
             (s_data.delete_state !=
                  APP_UI_WALLPAPER_DELETE_CLOSED ||
@@ -630,6 +644,7 @@ static void input_event_cb(lv_event_t *event)
         lv_point_t point;
         read_point(&point);
         wallpaper_view_drag_begin(&s_drag, point.x, point.y);
+        s_consume_trailing_click = false;
         s_drag_base_y = s_current_y;
         s_pressed = true;
         s_hold_cancelled = false;
@@ -641,6 +656,10 @@ static void input_event_cb(lv_event_t *event)
         if (s_callbacks->hold_begin != NULL) {
             s_callbacks->hold_begin(s_callbacks->context);
         }
+        WALLPAPER_INPUT_LOG(
+            "press x=%ld y=%ld total=%u",
+            (long)point.x, (long)point.y,
+            (unsigned)s_data.total_count);
         return;
     }
     const bool cancel_event =
@@ -648,6 +667,14 @@ static void input_event_cb(lv_event_t *event)
         code == LV_EVENT_INDEV_RESET ||
         code == LV_EVENT_CANCEL;
     if (cancel_event) {
+        s_consume_trailing_click = false;
+        WALLPAPER_INPUT_LOG(
+            "cancel code=%d axis=%u offset=%ld total=%u "
+            "delete_state=%u reveal_intent=%u",
+            (int)code, (unsigned)s_drag.axis,
+            (long)s_drag.offset, (unsigned)s_data.total_count,
+            (unsigned)s_data.delete_state,
+            (unsigned)s_reveal_intent);
         if (s_reveal_intent ==
                 WALLPAPER_REVEAL_INTENT_WAITING_OPEN ||
             s_reveal_intent ==
@@ -666,6 +693,8 @@ static void input_event_cb(lv_event_t *event)
     if (code == LV_EVENT_PRESSING) {
         lv_point_t point;
         read_point(&point);
+        const bool axis_was_undecided =
+            s_drag.axis == WALLPAPER_VIEW_DRAG_UNDECIDED;
         const wallpaper_view_drag_axis_t axis =
             wallpaper_view_drag_update(
                 &s_drag, point.x, point.y);
@@ -709,10 +738,36 @@ static void input_event_cb(lv_event_t *event)
                 begin_close_recovery();
             }
         }
+        if (axis_was_undecided &&
+            axis != WALLPAPER_VIEW_DRAG_UNDECIDED) {
+            WALLPAPER_INPUT_LOG(
+                "axis-lock x=%ld y=%ld dx=%ld dy=%ld "
+                "axis=%s total=%u nav_accepted=%u "
+                "delete_state=%u reveal_intent=%u",
+                (long)point.x, (long)point.y,
+                (long)(point.x - s_drag.start_x),
+                (long)(point.y - s_drag.start_y),
+                axis == WALLPAPER_VIEW_DRAG_HORIZONTAL
+                    ? "horizontal" : "vertical",
+                (unsigned)s_data.total_count,
+                s_navigation_accepted ? 1U : 0U,
+                (unsigned)s_data.delete_state,
+                (unsigned)s_reveal_intent);
+        }
         return;
     }
     if (code == LV_EVENT_RELEASED) {
         s_pressed = false;
+        s_consume_trailing_click =
+            s_drag.axis != WALLPAPER_VIEW_DRAG_UNDECIDED;
+        WALLPAPER_INPUT_LOG(
+            "release axis=%u offset=%ld total=%u trailing=%u "
+            "delete_state=%u reveal_intent=%u",
+            (unsigned)s_drag.axis, (long)s_drag.offset,
+            (unsigned)s_data.total_count,
+            s_consume_trailing_click ? 1U : 0U,
+            (unsigned)s_data.delete_state,
+            (unsigned)s_reveal_intent);
         if (s_drag.axis == WALLPAPER_VIEW_DRAG_HORIZONTAL) {
             s_release_pending = true;
             s_release_wants_commit =
@@ -1326,4 +1381,5 @@ void wallpaper_view_stop(void)
     s_current_y = 0;
     s_vertical_settle_target = 0;
     s_reveal_latched = false;
+    s_consume_trailing_click = false;
 }
