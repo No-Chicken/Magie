@@ -106,13 +106,32 @@ if ($bspCmake -notmatch 'bsp_wallpaper_image\.c' -or
     throw 'BSP Wallpaper image source is not bound to the storage leaf'
 }
 foreach ($shape in @(
-    'wallpaper_image_slot_t\s+current\s*;',
-    'wallpaper_image_slot_t\s+neighbor\s*;',
-    'int8_t\s+neighbor_direction\s*;'
+    'wallpaper_cache_entry_t\s+entries\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
+    'uint32_t\s+desired_item_ids\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
+    'uint8_t\s+desired_count\s*;',
+    'uint8_t\s+warm_cursor\s*;',
+    'uint32_t\s+generation\s*;',
+    'bool\s+warming\s*;',
+    'bool\s+warm_scheduled\s*;',
+    'bool\s+any_failed\s*;',
+    'const\s+lv_image_dsc_t\s*\*\s*descriptor\s*;'
 )) {
     if ($controllerHeader -notmatch $shape) {
-        throw "Wallpaper two-slot contract missing: $shape"
+        throw "Wallpaper bounded full-cache contract missing: $shape"
     }
+}
+if ($controllerHeader -match '\bwallpaper_image_slot_t\b' -or
+    $controllerHeader -notmatch
+        'APP_UI_WALLPAPER_PAGE_ITEMS\s*==\s*4U' -or
+    $controllerHeader -notmatch
+        'BSP_WALLPAPER_RGB565_BYTES\s*==\s*434312U') {
+    throw 'Wallpaper cache bounds or retired two-slot type regressed'
+}
+if ($controller -notmatch (
+        '(?s)state->total_count\s*<=\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +
+        'state->page_offset\s*==\s*0U.*?' +
+        'state->item_count\s*==\s*state->total_count')) {
+    throw 'Wallpaper cache must accept only one bounded complete identity set'
 }
 if ($controller -match
         '\bwallpaper_view_render_(?:gallery|fullscreen)\b' -or
@@ -120,22 +139,56 @@ if ($controller -match
     throw 'Wallpaper device UI retains gallery/fullscreen presentation'
 }
 foreach ($lifetime in @(
-    'release_slot\s*\(\s*&s_buffers\.neighbor\s*\)',
-    'release_slot\s*\(\s*&s_buffers\.current\s*\)',
-    'release_all_images\s*\(\s*\)',
-    'promote_neighbor\s*\(\s*\)'
+    'cache_release_entry\s*\(',
+    'cache_release_all\s*\(',
+    'cache_release_stale_after_render\s*\(',
+    'schedule_cache_warm\s*\(',
+    'cancel_cache_warm\s*\(',
+    'lv_async_call\s*\(',
+    'lv_async_call_cancel\s*\('
 )) {
     if ($controller -notmatch $lifetime) {
-        throw "Wallpaper two-slot lifetime missing: $lifetime"
+        throw "Wallpaper full-cache lifetime missing: $lifetime"
     }
 }
 if ($controller -notmatch (
-        '(?s)if\s*\(\s*!slot->custom\s*\).*?' +
-        'slot->descriptor\s*=\s*&wallpaper_asset_eepaki') -or
+        '(?s)if\s*\(\s*entry->custom\s*\).*?' +
+        'entry->state\s*=\s*WALLPAPER_CACHE_EMPTY.*?' +
+        'entry->descriptor\s*=\s*&wallpaper_asset_eepaki') -or
     $controller -notmatch (
-        '(?s)if\s*\(\s*slot->custom\s*\).*?' +
+        '(?s)if\s*\(\s*entry->custom\s*&&.*?' +
         'bsp_wallpaper_image_release')) {
     throw 'Compiled/custom image ownership branches are not explicit'
+}
+if ($controller -notmatch (
+        '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;') -or
+    $controller -notmatch
+        'lv_async_call\s*\(\s*cache_warm_next\s*,\s*token\s*\)' -or
+    $controller -notmatch
+        'lv_async_call_cancel\s*\(\s*cache_warm_next\s*,\s*token\s*\)' -or
+    $controller -notmatch (
+        '(?s)cancel_cache_warm\s*\(\s*\)\s*;.*?' +
+        '\+\+s_cache\.generation\s*;.*?' +
+        'cache_release_all\s*\(\s*\)\s*;')) {
+    throw 'Wallpaper async cache fencing or lifecycle cancellation is missing'
+}
+foreach ($borrowed in @(
+    'const\s+lv_image_dsc_t\s*\*\s*current_image\s*;',
+    'const\s+lv_image_dsc_t\s*\*\s*neighbor_image\s*;',
+    'bool\s+cache_loading\s*;',
+    'bool\s+input_enabled\s*;'
+)) {
+    if ($viewHeader -notmatch $borrowed) {
+        throw "Wallpaper borrowed render contract missing: $borrowed"
+    }
+}
+if ($controller -notmatch (
+        '(?s)\.current_image\s*=.*?current->descriptor.*?' +
+        '\.neighbor_image\s*=.*?neighbor->descriptor') -or
+    $controller -notmatch (
+        '(?s)\.cache_loading\s*=\s*s_cache\.warming.*?' +
+        '\.input_enabled\s*=')) {
+    throw 'Wallpaper borrowed descriptors or input gate are not rendered'
 }
 foreach ($gesture in @(
     'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',
@@ -194,5 +247,5 @@ if ($view -match 'LV_EVENT_GESTURE') {
 }
 
 Write-Output (
-    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 structure=two-slot ' +
+    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 structure=bounded-full-cache ' +
     'input_hooks=1 layout_evidence=structural')

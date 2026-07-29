@@ -13,9 +13,21 @@ $taskPaths = @(
 $wallpaperControllerHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_controller.h'))
+$wallpaperController = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_controller.c'))
 $wallpaperViewHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_view.h'))
+$wallpaperView = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_view.c'))
+$wallpaperRepositoryHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/app/providers/storage/wallpaper/wallpaper_repository.h'))
+$wallpaperRepository = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/app/providers/storage/wallpaper/wallpaper_repository.c'))
 
 function Get-WallpaperContractViolations {
     param(
@@ -154,17 +166,63 @@ if ($task -notmatch '_Atomic\s+bool\s+session_open\s*;') {
 }
 
 foreach ($shape in @(
-    'wallpaper_image_slot_t\s+current\s*;',
-    'wallpaper_image_slot_t\s+neighbor\s*;',
-    'int8_t\s+neighbor_direction\s*;'
+    'wallpaper_cache_entry_t\s+entries\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
+    'uint32_t\s+desired_item_ids\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
+    'uint8_t\s+desired_count\s*;',
+    'uint8_t\s+warm_cursor\s*;',
+    'uint32_t\s+generation\s*;',
+    'bool\s+warming\s*;',
+    'bool\s+warm_scheduled\s*;',
+    'bool\s+any_failed\s*;'
 )) {
     if ($wallpaperControllerHeader -notmatch $shape) {
-        throw "Wallpaper carousel buffer shape missing: $shape"
+        throw "Wallpaper bounded cache shape missing: $shape"
     }
 }
-if ($wallpaperControllerHeader -match
-        'wallpaper_image_slot_t\s+\w+\s*\[') {
-    throw 'Wallpaper carousel must not retain an image-slot array'
+if ($wallpaperControllerHeader -match '\bwallpaper_image_slot_t\b' -or
+    $wallpaperControllerHeader -notmatch
+        'APP_UI_WALLPAPER_PAGE_ITEMS\s*==\s*4U' -or
+    $wallpaperControllerHeader -notmatch
+        'BSP_WALLPAPER_RGB565_BYTES\s*==\s*434312U') {
+    throw 'Wallpaper cache bounds or retired two-slot type regressed'
+}
+if ($wallpaperRepositoryHeader -notmatch (
+        '(?m)^#define\s+WALLPAPER_REPOSITORY_BUILTIN_COUNT\s+1U\s*$') -or
+    $wallpaperRepository -notmatch
+        'config->custom_capacity\s*=\s*3U\s*;') {
+    throw 'Wallpaper repository must remain one built-in plus three custom'
+}
+if ($wallpaperController -notmatch (
+        '(?s)state->total_count\s*<=\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +
+        'state->page_offset\s*==\s*0U.*?' +
+        'state->item_count\s*==\s*state->total_count')) {
+    throw 'Wallpaper full cache must reject paging or partial identity sets'
+}
+if ($wallpaperController -notmatch (
+        '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;') -or
+    $wallpaperController -notmatch
+        'lv_async_call\s*\(\s*cache_warm_next\s*,\s*token\s*\)' -or
+    $wallpaperController -notmatch
+        'lv_async_call_cancel\s*\(\s*cache_warm_next\s*,\s*token\s*\)') {
+    throw 'Wallpaper generation-fenced async cancellation regressed'
+}
+foreach ($borrowed in @(
+    'const\s+lv_image_dsc_t\s*\*\s*current_image\s*;',
+    'const\s+lv_image_dsc_t\s*\*\s*neighbor_image\s*;',
+    'bool\s+cache_loading\s*;',
+    'bool\s+input_enabled\s*;'
+)) {
+    if ($wallpaperViewHeader -notmatch $borrowed) {
+        throw "Wallpaper borrowed View value missing: $borrowed"
+    }
+}
+if ($wallpaperView -match
+        '\bbsp_wallpaper_image_(?:load_rgb565|release)\s*\(' -or
+    $wallpaperView -match '\bblob_key\b' -or
+    $wallpaperController -notmatch (
+        '(?s)\.current_image\s*=.*?current->descriptor.*?' +
+        '\.neighbor_image\s*=.*?neighbor->descriptor')) {
+    throw 'Wallpaper View must borrow descriptors without image ownership'
 }
 foreach ($behavior in @(
     'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',
@@ -176,5 +234,5 @@ foreach ($behavior in @(
 }
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +
-    'adversarial=3 spsc=atomic epoch=uint64 structure=two-buffer ' +
-    'values=locked')
+    'adversarial=3 spsc=atomic epoch=uint64 structure=bounded-full-cache ' +
+    'capacity=3-custom/4-total borrowed=1 async-fenced=1 values=locked')

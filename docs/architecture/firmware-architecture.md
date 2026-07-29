@@ -548,16 +548,37 @@ Unreferenced or partial committed blobs are reconciled without exposing an
 invalid gallery entry.
 
 `Factory reset removes Owner, both manifests, staging, and all custom blobs; the immutable built-in remains`.
-`The current gallery is one immutable EEPaki built-in plus three custom FIFO entries; repository count, capacity, and stable item IDs remain dynamic and future-page-safe`.
-The current four visible entries are a product contract, not a fixed-size
-repository or paging assumption.
+`The current gallery is one immutable EEPaki built-in plus three custom FIFO entries; stable item IDs remain value-owned while the current physical capacity is fixed`.
+The physical repository is currently hard-bounded to at most three custom
+entries and four total entries. The Wallpaper UI therefore accepts one
+complete, unpaged identity set only: `page_offset == 0`,
+`item_count == total_count`, and `total_count <=
+APP_UI_WALLPAPER_PAGE_ITEMS`. Increasing that product capacity requires a
+coordinated repository, UI cache, PSRAM-budget, and architecture-test change.
 
 ### 15.4 BSP image ownership and forbidden edges
 
 `The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime`.
-The Controller releases the descriptor through the same public BSP API. The
-View receives only a borrowed LVGL image descriptor for the duration of the
-Controller-owned load.
+The Controller owns a bounded cache for the complete current identity set:
+one immutable built-in plus at most three custom images, four total. It
+materializes metadata first, retains matching ready entries by stable item ID,
+and warms only missing custom images, one per `lv_async_call`. While warmup is
+active, `cache_loading` and `input_enabled` make loading authoritative and
+disable finger navigation, so a drag never performs Flash I/O.
+
+Every asynchronous warmup callback carries the current Controller generation
+token. Build replacement, leave, destroy, direct exit, and identity
+replacement cancel the scheduled callback with `lv_async_call_cancel`,
+advance the generation, detach the View, and release Controller-owned custom
+buffers through `bsp_wallpaper_image_release`. Removed identities become
+stale, remain borrowed through the current render, and are released only after
+the View has received replacement descriptors. Failed identities are not
+retried by unrelated sequence or status updates; leaving and re-entering
+creates a fresh bounded cache and is the retry path.
+
+The View receives only borrowed `const lv_image_dsc_t *` descriptors for the
+duration of the Controller-owned cache. It never owns or releases pixel
+buffers, performs Flash I/O, or interprets blob keys.
 
 The permanent rejected edges are:
 
