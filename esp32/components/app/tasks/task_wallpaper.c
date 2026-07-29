@@ -938,9 +938,7 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
             }
         } else if (
             command->type == APP_UI_CMD_WALLPAPER_DELETE_CLOSE) {
-            changed =
-                task->delete_state !=
-                APP_UI_WALLPAPER_DELETE_CLOSED;
+            changed = true;
             task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
         } else {
             if (task->delete_state !=

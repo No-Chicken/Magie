@@ -17,6 +17,7 @@ static bool s_rendered;
 static bool s_exit_dispatched;
 static bool s_local_image_error;
 static bool s_neighbor_failed;
+static uint32_t s_state_sequence;
 
 static bool post_command(
     app_ui_command_type_t type, uint32_t item_id)
@@ -425,7 +426,8 @@ static bool delete_close(void *context)
 {
     (void)context;
     if (s_state.delete_state !=
-        APP_UI_WALLPAPER_DELETE_CLOSED) {
+            APP_UI_WALLPAPER_DELETE_PENDING &&
+        s_state.selected_item_id != 0U) {
         return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
             s_state.selected_item_id);
@@ -481,6 +483,7 @@ static void render(void)
         .neighbor_image = s_buffers.neighbor.descriptor,
         .current_item_id = s_buffers.current.item_id,
         .neighbor_item_id = s_buffers.neighbor.item_id,
+        .state_sequence = s_state_sequence,
         .focused_index = s_state.focused_visible_index,
         .total_count = s_state.total_count,
         .neighbor_direction = s_buffers.neighbor_direction,
@@ -514,6 +517,7 @@ void wallpaper_controller_build(lv_obj_t *screen)
     clean_view();
     release_all_images();
     memset(&s_state, 0, sizeof(s_state));
+    s_state_sequence = 0U;
     s_exit_dispatched = false;
     s_local_image_error = false;
     s_neighbor_failed = false;
@@ -568,6 +572,9 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
     }
     const app_ui_wallpaper_state_t next =
         message->payload.wallpaper;
+    const bool sequence_changed =
+        message->sequence != s_state_sequence;
+    s_state_sequence = message->sequence;
     if (next.exit_requested != 0U || next.page == 0U) {
         if (!s_exit_dispatched &&
             pm_goto_direct("launcher") == ESP_OK) {
@@ -594,6 +601,8 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
         !s_buffers.current.loaded;
     if (content_changed || retry_missing_image) {
         reconcile_images();
+        render();
+    } else if (sequence_changed) {
         render();
     } else {
         wallpaper_view_set_hold_progress(

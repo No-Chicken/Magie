@@ -833,13 +833,16 @@ void lv_timer_del(lv_timer_t *timer)
 
 void fake_lvgl_fire_timers(void)
 {
+    lv_timer_t *ready[FAKE_LVGL_MAX_TIMERS];
+    memcpy(ready, s_timers, sizeof(ready));
     if (s_auto_delete_screen != NULL) {
         lv_obj_delete(s_auto_delete_screen);
         s_auto_delete_screen = NULL;
     }
     for (size_t index = 0U; index < FAKE_LVGL_MAX_TIMERS; ++index) {
         lv_timer_t *timer = s_timers[index];
-        if (timer != NULL && !timer->deleted && timer->callback != NULL) {
+        if (timer != NULL && timer == ready[index] &&
+            !timer->deleted && timer->callback != NULL) {
             timer->callback(timer);
         }
         if (timer != NULL && timer->deleted) {

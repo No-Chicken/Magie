@@ -15,6 +15,8 @@
 #define WALLPAPER_VIEW_DELETE_REVEAL_PX 72
 #define WALLPAPER_VIEW_SETTLE_MS 220U
 #define WALLPAPER_VIEW_ACK_TIMEOUT_MS 500U
+#define WALLPAPER_VIEW_CLOSE_RETRY_MS 100U
+#define WALLPAPER_VIEW_CLOSE_RETRY_LIMIT 3U
 
 typedef struct {
     int32_t start_x;
@@ -35,6 +37,7 @@ typedef struct {
     const lv_image_dsc_t *neighbor_image;
     uint32_t current_item_id;
     uint32_t neighbor_item_id;
+    uint32_t state_sequence;
     uint16_t focused_index;
     uint16_t total_count;
     int8_t neighbor_direction;
