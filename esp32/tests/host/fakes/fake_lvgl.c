@@ -616,6 +616,14 @@ lv_result_t lv_async_call(lv_async_cb_t callback, void *user_data)
     return LV_RESULT_OK;
 }
 
+lv_result_t lv_async_call_cancel(
+    lv_async_cb_t callback, void *user_data)
+{
+    return fake_lvgl_cancel_async(callback, user_data) > 0U
+               ? LV_RESULT_OK
+               : LV_RESULT_INVALID;
+}
+
 uint32_t fake_lvgl_pending_async_count(void)
 {
     return s_async_call_count;

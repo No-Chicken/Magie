@@ -273,6 +273,8 @@ lv_color_t lv_color_hex(uint32_t value);
 lv_color_t lv_color_white(void);
 lv_color_t lv_color_black(void);
 lv_result_t lv_async_call(lv_async_cb_t callback, void *user_data);
+lv_result_t lv_async_call_cancel(
+    lv_async_cb_t callback, void *user_data);
 lv_indev_t *lv_indev_active(void);
 lv_dir_t lv_indev_get_gesture_dir(const lv_indev_t *indev);
 void lv_indev_get_point(const lv_indev_t *indev, lv_point_t *point);

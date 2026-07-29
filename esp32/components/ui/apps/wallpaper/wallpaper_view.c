@@ -608,8 +608,10 @@ static void read_point(lv_point_t *point)
 
 static bool input_blocked(void)
 {
-    return s_data.delete_state ==
-           APP_UI_WALLPAPER_DELETE_PENDING;
+    return !s_data.input_enabled ||
+           s_data.cache_loading ||
+           s_data.delete_state ==
+               APP_UI_WALLPAPER_DELETE_PENDING;
 }
 
 static void input_event_cb(lv_event_t *event)

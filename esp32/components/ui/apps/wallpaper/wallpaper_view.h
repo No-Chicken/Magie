@@ -49,6 +49,8 @@ typedef struct {
     bool transition_active;
     bool neighbor_failed;
     bool status_visible;
+    bool cache_loading;
+    bool input_enabled;
     char title[WALLPAPER_VIEW_TITLE_BYTES];
     char status[WALLPAPER_VIEW_STATUS_BYTES];
     char detail[WALLPAPER_VIEW_DETAIL_BYTES];
