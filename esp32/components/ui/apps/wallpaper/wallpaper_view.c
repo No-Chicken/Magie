@@ -378,6 +378,11 @@ static void try_close_recovery_admission(void)
     if (s_close_retry_timer != NULL) {
         return;
     }
+    if (s_close_retry_attempts >=
+        WALLPAPER_VIEW_CLOSE_RETRY_LIMIT) {
+        delete_close_retry_timer();
+        return;
+    }
     if (s_callbacks != NULL &&
         s_callbacks->delete_close != NULL &&
         s_callbacks->delete_close(s_callbacks->context)) {
@@ -422,10 +427,6 @@ static void begin_close_recovery(void)
         s_close_retry_attempts = 0U;
         s_close_command_admitted = false;
         delete_close_retry_timer();
-    } else if (
-        !s_close_command_admitted &&
-        s_close_retry_timer == NULL) {
-        s_close_retry_attempts = 0U;
     }
     try_close_recovery_admission();
     begin_vertical_settle(0);
@@ -1122,11 +1123,9 @@ bool wallpaper_view_render_carousel(
     const bool authoritative_closed =
         data->delete_state ==
             APP_UI_WALLPAPER_DELETE_CLOSED &&
-        (state_sequence_after(
-             data->state_sequence,
-             s_close_barrier_sequence) ||
-         s_data.delete_state !=
-             APP_UI_WALLPAPER_DELETE_CLOSED);
+        state_sequence_after(
+            data->state_sequence,
+            s_close_barrier_sequence);
     const bool reveal_rejected =
         s_reveal_intent ==
             WALLPAPER_REVEAL_INTENT_WAITING_OPEN &&

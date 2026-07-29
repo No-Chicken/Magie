@@ -3353,6 +3353,20 @@ static void test_wallpaper_delete_close_retry_exhaustion_stays_fail_closed(void)
     fake_lvgl_finish_animations();
     assert(fake_lvgl_align_y(current) == 0);
 
+    app_ui_msg_t repeated_open =
+        take_wallpaper_task_state(&task, 4U);
+    repeated_open.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_REVEALED;
+    wallpaper_controller_state(&repeated_open);
+    repeated_open.sequence++;
+    repeated_open.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_ARMED;
+    wallpaper_controller_state(&repeated_open);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] ==
+           WALLPAPER_VIEW_CLOSE_RETRY_LIMIT);
+    assert(fake_lvgl_align_y(current) == 0);
+
     s_command_post_result = ESP_OK;
     wallpaper_press(target, 200, 200);
     wallpaper_move(target, 200, 240);
@@ -3391,6 +3405,97 @@ static void test_wallpaper_delete_close_retry_exhaustion_stays_fail_closed(void)
     fake_lvgl_finish_animations();
     assert(fake_lvgl_align_y(current) ==
            WALLPAPER_VIEW_DELETE_REVEAL_PX);
+    wallpaper_controller_destroy();
+}
+
+static void test_wallpaper_delete_close_barrier_requires_strict_newer_closed(void)
+{
+    task_wallpaper_t task;
+    lv_obj_t *target;
+    lv_obj_t *current;
+    initialize_delete_reveal_task_and_view(
+        &task, &target, &current);
+    reset_command_counts();
+
+    wallpaper_press(target, 200, 200);
+    wallpaper_move(target, 200, 272);
+    wallpaper_release(target, 200, 272);
+    const app_ui_command_t reveal =
+        logged_wallpaper_command(
+            APP_UI_CMD_WALLPAPER_DELETE_REVEAL);
+    fake_lvgl_fire_timers();
+    fake_lvgl_finish_animations();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 1U);
+    assert(fake_lvgl_align_y(current) == 0);
+
+    assert(task_wallpaper_handle_command(
+        &task, &reveal, 4U));
+    app_ui_msg_t old_open =
+        take_wallpaper_task_state(&task, 4U);
+    const uint32_t barrier_sequence =
+        old_open.sequence - 1U;
+    wallpaper_controller_state(&old_open);
+    assert(fake_lvgl_align_y(current) == 0);
+
+    app_ui_msg_t stale_closed = old_open;
+    stale_closed.sequence = barrier_sequence - 1U;
+    stale_closed.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_CLOSED;
+    wallpaper_controller_state(&stale_closed);
+
+    reset_command_counts();
+    wallpaper_press(target, 200, 200);
+    wallpaper_move(target, 200, 272);
+    wallpaper_release(target, 200, 272);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 0U);
+    fake_lvgl_finish_animations();
+    assert(fake_lvgl_align_y(current) == 0);
+
+    old_open.sequence = barrier_sequence - 1U;
+    wallpaper_controller_state(&old_open);
+
+    app_ui_msg_t equal_closed = stale_closed;
+    equal_closed.sequence = barrier_sequence;
+    wallpaper_controller_state(&equal_closed);
+
+    reset_command_counts();
+    wallpaper_press(target, 200, 200);
+    wallpaper_move(target, 200, 272);
+    wallpaper_release(target, 200, 272);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 0U);
+    fake_lvgl_finish_animations();
+    assert(fake_lvgl_align_y(current) == 0);
+
+    old_open.sequence = barrier_sequence;
+    old_open.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_ARMED;
+    wallpaper_controller_state(&old_open);
+    assert(fake_lvgl_align_y(current) == 0);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 0U);
+
+    reset_command_counts();
+    wallpaper_press(target, 200, 200);
+    wallpaper_move(target, 200, 272);
+    wallpaper_release(target, 200, 272);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 0U);
+    fake_lvgl_finish_animations();
+    assert(fake_lvgl_align_y(current) == 0);
+
+    app_ui_msg_t fresh_closed = equal_closed;
+    fresh_closed.sequence = barrier_sequence + 1U;
+    wallpaper_controller_state(&fresh_closed);
+
+    reset_command_counts();
+    wallpaper_press(target, 200, 200);
+    wallpaper_move(target, 200, 272);
+    wallpaper_release(target, 200, 272);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 1U);
     wallpaper_controller_destroy();
 }
 
@@ -4488,6 +4593,7 @@ int main(void)
     test_wallpaper_delete_reveal_authoritative_acknowledges();
     test_wallpaper_delete_close_retry_admits_and_waits_for_closed();
     test_wallpaper_delete_close_retry_exhaustion_stays_fail_closed();
+    test_wallpaper_delete_close_barrier_requires_strict_newer_closed();
     test_wallpaper_delete_close_retry_lifecycle_cleanup();
     test_wallpaper_delete_drop_close_barrier_allows_next_generation();
     test_wallpaper_delete_ack_new_gesture_suppresses_late_success();
