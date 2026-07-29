@@ -55,7 +55,7 @@ typedef struct {
     bool (*swipe_begin)(int8_t direction, void *context);
     void (*transition_complete)(uint32_t item_id, void *context);
     void (*transition_cancel)(uint32_t item_id, void *context);
-    void (*delete_reveal)(void *context);
+    bool (*delete_reveal)(void *context);
     void (*delete_tap)(void *context);
     void (*delete_close)(void *context);
     void (*hold_begin)(void *context);

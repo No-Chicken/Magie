@@ -388,16 +388,17 @@ static void transition_cancel(
     }
 }
 
-static void delete_reveal(void *context)
+static bool delete_reveal(void *context)
 {
     (void)context;
     if (!delete_blocked() &&
         s_state.delete_state ==
             APP_UI_WALLPAPER_DELETE_CLOSED) {
-        post_command(
+        return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_REVEAL,
             s_state.selected_item_id);
     }
+    return false;
 }
 
 static void delete_tap(void *context)
