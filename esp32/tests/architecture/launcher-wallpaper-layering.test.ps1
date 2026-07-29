@@ -162,7 +162,7 @@ foreach ($delete in @(
     }
 }
 foreach ($copy in @(
-    '"Pairing"', '"Advertising"', '"Ready"', '"Transferring"',
+    '"Pairing"', '"Transferring"',
     '"Storage full"', '"Wallpaper unavailable"',
     '"No wallpapers"', '"Add from EEPaki"'
 )) {
@@ -204,5 +204,5 @@ Assert-InDisc -X 233 -Y 233 -Radius 220
 Assert-InDisc -X 233 -Y 350 -Radius 100
 
 Write-Output (
-    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 carousel=two-slot ' +
-    'gesture=12px/220ms delete=two-tap disc_geometry=1')
+    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 structure=two-slot ' +
+    'input_hooks=1 disc_geometry=1')

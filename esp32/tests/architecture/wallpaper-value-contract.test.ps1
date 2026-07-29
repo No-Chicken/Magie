@@ -16,8 +16,6 @@ $wallpaperControllerHeader = Get-Content -Raw -LiteralPath (
 $wallpaperViewHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_view.h'))
-$interactionTest = Get-Content -Raw -LiteralPath (
-    Join-Path $projectRoot 'tests/host/app_interaction_bindings_test.c')
 
 function Get-WallpaperContractViolations {
     param(
@@ -176,19 +174,7 @@ foreach ($behavior in @(
         throw "Wallpaper gesture value missing: $behavior"
     }
 }
-foreach ($evidence in @(
-    's_wallpaper_peak_live_images <= 2U',
-    's_wallpaper_live_images == 0U',
-    's_wallpaper_load_count == s_wallpaper_release_count',
-    'wallpaper_view_drag_update',
-    'wallpaper_view_drag_settle'
-)) {
-    if (-not $interactionTest.Contains($evidence)) {
-        throw "Wallpaper executable lifetime evidence missing: $evidence"
-    }
-}
-
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +
-    'adversarial=3 spsc=atomic epoch=uint64 carousel=two-buffer ' +
-    'gesture=12px/220ms')
+    'adversarial=3 spsc=atomic epoch=uint64 structure=two-buffer ' +
+    'values=locked')

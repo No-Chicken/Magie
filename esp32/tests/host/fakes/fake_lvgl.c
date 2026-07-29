@@ -12,6 +12,7 @@ struct lv_timer_t {
 #define FAKE_LVGL_MAX_OBJECTS 256U
 #define FAKE_LVGL_MAX_TIMERS 16U
 #define FAKE_LVGL_MAX_ASYNC_CALLS 32U
+#define FAKE_LVGL_MAX_ANIMATIONS 16U
 
 typedef struct {
     lv_async_cb_t callback;
@@ -21,6 +22,8 @@ typedef struct {
 static lv_obj_t *s_objects[FAKE_LVGL_MAX_OBJECTS];
 static lv_timer_t *s_timers[FAKE_LVGL_MAX_TIMERS];
 static fake_async_call_t s_async_calls[FAKE_LVGL_MAX_ASYNC_CALLS];
+static lv_anim_t s_animations[FAKE_LVGL_MAX_ANIMATIONS];
+static bool s_animation_active[FAKE_LVGL_MAX_ANIMATIONS];
 static uint32_t s_async_call_count;
 static uint32_t s_next_object_id;
 static lv_obj_t *s_active_screen;
@@ -58,6 +61,8 @@ void fake_lvgl_reset(void)
     s_successful_creates_before_failure = 0U;
     s_create_failure_armed = false;
     memset(&s_indev, 0, sizeof(s_indev));
+    memset(s_animations, 0, sizeof(s_animations));
+    memset(s_animation_active, 0, sizeof(s_animation_active));
 }
 
 lv_obj_t *lv_obj_create(lv_obj_t *parent)
@@ -120,6 +125,7 @@ static void delete_object(lv_obj_t *object)
         return;
     }
     object->deleting = true;
+    (void)lv_anim_delete(object, NULL);
     (void)lv_obj_send_event(object, LV_EVENT_DELETE, NULL);
     for (size_t index = 0U; index < FAKE_LVGL_MAX_OBJECTS; ++index) {
         if (s_objects[index] != NULL &&
@@ -169,6 +175,20 @@ void lv_obj_set_pos(lv_obj_t *object, int32_t x, int32_t y)
 {
     if (lv_obj_is_valid(object)) {
         object->align_x = x;
+        object->align_y = y;
+    }
+}
+
+void lv_obj_set_x(lv_obj_t *object, int32_t x)
+{
+    if (lv_obj_is_valid(object)) {
+        object->align_x = x;
+    }
+}
+
+void lv_obj_set_y(lv_obj_t *object, int32_t y)
+{
+    if (lv_obj_is_valid(object)) {
         object->align_y = y;
     }
 }
@@ -506,8 +526,9 @@ void lv_arc_set_value(lv_obj_t *object, int32_t value)
 
 void lv_image_set_src(lv_obj_t *object, const void *source)
 {
-    (void)object;
-    (void)source;
+    if (lv_obj_is_valid(object)) {
+        object->image_source = source;
+    }
 }
 
 void lv_image_set_scale(lv_obj_t *object, uint32_t scale)
@@ -644,6 +665,108 @@ lv_indev_t *lv_indev_active(void)
 lv_dir_t lv_indev_get_gesture_dir(const lv_indev_t *indev)
 {
     return indev != NULL ? indev->gesture_dir : LV_DIR_NONE;
+}
+
+void lv_indev_get_point(const lv_indev_t *indev, lv_point_t *point)
+{
+    if (point != NULL) {
+        *point = indev != NULL ? indev->point : (lv_point_t){0};
+    }
+}
+
+void lv_anim_init(lv_anim_t *animation)
+{
+    if (animation != NULL) {
+        memset(animation, 0, sizeof(*animation));
+    }
+}
+
+void lv_anim_set_var(lv_anim_t *animation, void *variable)
+{
+    if (animation != NULL) {
+        animation->var = variable;
+    }
+}
+
+void lv_anim_set_exec_cb(
+    lv_anim_t *animation, lv_anim_exec_xcb_t callback)
+{
+    if (animation != NULL) {
+        animation->exec_cb = callback;
+    }
+}
+
+void lv_anim_set_values(
+    lv_anim_t *animation, int32_t start, int32_t end)
+{
+    if (animation != NULL) {
+        animation->start_value = start;
+        animation->end_value = end;
+    }
+}
+
+void lv_anim_set_duration(lv_anim_t *animation, uint32_t duration)
+{
+    if (animation != NULL) {
+        animation->duration = duration;
+    }
+}
+
+void lv_anim_set_path_cb(
+    lv_anim_t *animation, int32_t (*callback)(const lv_anim_t *))
+{
+    (void)animation;
+    (void)callback;
+}
+
+void lv_anim_set_ready_cb(
+    lv_anim_t *animation, lv_anim_completed_cb_t callback)
+{
+    if (animation != NULL) {
+        animation->completed_cb = callback;
+    }
+}
+
+lv_anim_t *lv_anim_start(const lv_anim_t *animation)
+{
+    if (animation == NULL || animation->var == NULL ||
+        animation->exec_cb == NULL) {
+        return NULL;
+    }
+    (void)lv_anim_delete(animation->var, animation->exec_cb);
+    for (size_t index = 0U;
+         index < FAKE_LVGL_MAX_ANIMATIONS; ++index) {
+        if (!s_animation_active[index]) {
+            s_animations[index] = *animation;
+            s_animation_active[index] = true;
+            animation->exec_cb(
+                animation->var, animation->start_value);
+            return &s_animations[index];
+        }
+    }
+    return NULL;
+}
+
+bool lv_anim_delete(void *variable, lv_anim_exec_xcb_t callback)
+{
+    bool removed = false;
+    for (size_t index = 0U;
+         index < FAKE_LVGL_MAX_ANIMATIONS; ++index) {
+        if (s_animation_active[index] &&
+            s_animations[index].var == variable &&
+            (callback == NULL ||
+             s_animations[index].exec_cb == callback)) {
+            s_animation_active[index] = false;
+            s_animations[index] = (lv_anim_t){0};
+            removed = true;
+        }
+    }
+    return removed;
+}
+
+int32_t lv_anim_path_ease_out(const lv_anim_t *animation)
+{
+    return animation != NULL ? animation->end_value : 0;
 }
 
 void *lv_malloc(size_t size)
@@ -987,4 +1110,74 @@ bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state)
 void fake_lvgl_set_gesture_dir(lv_dir_t direction)
 {
     s_indev.gesture_dir = direction;
+}
+
+void fake_lvgl_set_point(int32_t x, int32_t y)
+{
+    s_indev.point = (lv_point_t){
+        .x = x,
+        .y = y,
+    };
+}
+
+size_t fake_lvgl_active_animation_count(void)
+{
+    size_t count = 0U;
+    for (size_t index = 0U;
+         index < FAKE_LVGL_MAX_ANIMATIONS; ++index) {
+        if (s_animation_active[index]) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool fake_lvgl_all_animations_have_duration(uint32_t duration)
+{
+    bool found = false;
+    for (size_t index = 0U;
+         index < FAKE_LVGL_MAX_ANIMATIONS; ++index) {
+        if (!s_animation_active[index]) {
+            continue;
+        }
+        found = true;
+        if (s_animations[index].duration != duration) {
+            return false;
+        }
+    }
+    return found;
+}
+
+void fake_lvgl_finish_animations(void)
+{
+    for (;;) {
+        size_t index = FAKE_LVGL_MAX_ANIMATIONS;
+        for (size_t candidate = 0U;
+             candidate < FAKE_LVGL_MAX_ANIMATIONS;
+             ++candidate) {
+            if (s_animation_active[candidate]) {
+                index = candidate;
+                break;
+            }
+        }
+        if (index == FAKE_LVGL_MAX_ANIMATIONS) {
+            return;
+        }
+        const lv_anim_t animation = s_animations[index];
+        s_animation_active[index] = false;
+        s_animations[index] = (lv_anim_t){0};
+        animation.exec_cb(
+            animation.var, animation.end_value);
+        if (animation.completed_cb != NULL) {
+            lv_anim_t completed = animation;
+            animation.completed_cb(&completed);
+        }
+    }
+}
+
+const void *fake_lvgl_image_source(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object)
+        ? object->image_source
+        : NULL;
 }

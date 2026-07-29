@@ -11,6 +11,8 @@
 #define WALLPAPER_VIEW_STATUS_BYTES 24U
 #define WALLPAPER_VIEW_DETAIL_BYTES 48U
 #define WALLPAPER_VIEW_DIRECTION_LOCK_PX 12
+#define WALLPAPER_VIEW_COMMIT_PX 80
+#define WALLPAPER_VIEW_DELETE_REVEAL_PX 72
 #define WALLPAPER_VIEW_SETTLE_MS 220U
 
 typedef struct {
@@ -48,14 +50,17 @@ typedef struct {
     bool empty;
     bool delete_blocked;
     bool transition_active;
+    bool neighbor_failed;
+    bool status_visible;
     char title[WALLPAPER_VIEW_TITLE_BYTES];
     char status[WALLPAPER_VIEW_STATUS_BYTES];
     char detail[WALLPAPER_VIEW_DETAIL_BYTES];
 } wallpaper_view_render_data_t;
 
 typedef struct {
-    void (*swipe)(int8_t direction, void *context);
+    bool (*swipe_begin)(int8_t direction, void *context);
     void (*transition_complete)(uint32_t item_id, void *context);
+    void (*transition_cancel)(uint32_t item_id, void *context);
     void (*delete_reveal)(void *context);
     void (*delete_tap)(void *context);
     void (*delete_close)(void *context);

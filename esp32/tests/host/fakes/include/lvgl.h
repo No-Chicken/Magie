@@ -47,8 +47,16 @@ typedef struct lv_obj_t lv_obj_t;
 typedef struct lv_event_t lv_event_t;
 typedef struct lv_event_dsc_t lv_event_dsc_t;
 typedef struct lv_indev_t lv_indev_t;
+typedef struct lv_anim_t lv_anim_t;
 typedef void (*lv_event_cb_t)(lv_event_t *event);
 typedef void (*lv_async_cb_t)(void *user_data);
+typedef void (*lv_anim_exec_xcb_t)(void *variable, int32_t value);
+typedef void (*lv_anim_completed_cb_t)(lv_anim_t *animation);
+
+typedef struct {
+    int32_t x;
+    int32_t y;
+} lv_point_t;
 
 struct lv_event_dsc_t {
     lv_event_cb_t callback;
@@ -98,6 +106,7 @@ struct lv_obj_t {
     int32_t scroll_snap_y;
     uint32_t states;
     uint32_t anim_duration;
+    const void *image_source;
     lv_event_dsc_t events[FAKE_LVGL_MAX_EVENTS_PER_OBJECT];
     size_t event_count;
 };
@@ -111,6 +120,16 @@ struct lv_event_t {
 
 struct lv_indev_t {
     lv_dir_t gesture_dir;
+    lv_point_t point;
+};
+
+struct lv_anim_t {
+    void *var;
+    lv_anim_exec_xcb_t exec_cb;
+    lv_anim_completed_cb_t completed_cb;
+    int32_t start_value;
+    int32_t end_value;
+    uint32_t duration;
 };
 
 typedef struct lv_timer_t lv_timer_t;
@@ -175,6 +194,8 @@ void lv_obj_set_size(lv_obj_t *object, int32_t width, int32_t height);
 void lv_obj_set_width(lv_obj_t *object, int32_t width);
 void lv_obj_set_height(lv_obj_t *object, int32_t height);
 void lv_obj_set_pos(lv_obj_t *object, int32_t x, int32_t y);
+void lv_obj_set_x(lv_obj_t *object, int32_t x);
+void lv_obj_set_y(lv_obj_t *object, int32_t y);
 void lv_obj_align(lv_obj_t *object, int32_t align, int32_t x, int32_t y);
 void lv_obj_center(lv_obj_t *object);
 void lv_obj_add_flag(lv_obj_t *object, uint32_t flags);
@@ -254,6 +275,21 @@ lv_color_t lv_color_black(void);
 lv_result_t lv_async_call(lv_async_cb_t callback, void *user_data);
 lv_indev_t *lv_indev_active(void);
 lv_dir_t lv_indev_get_gesture_dir(const lv_indev_t *indev);
+void lv_indev_get_point(const lv_indev_t *indev, lv_point_t *point);
+void lv_anim_init(lv_anim_t *animation);
+void lv_anim_set_var(lv_anim_t *animation, void *variable);
+void lv_anim_set_exec_cb(
+    lv_anim_t *animation, lv_anim_exec_xcb_t callback);
+void lv_anim_set_values(
+    lv_anim_t *animation, int32_t start, int32_t end);
+void lv_anim_set_duration(lv_anim_t *animation, uint32_t duration);
+void lv_anim_set_path_cb(
+    lv_anim_t *animation, int32_t (*callback)(const lv_anim_t *));
+void lv_anim_set_ready_cb(
+    lv_anim_t *animation, lv_anim_completed_cb_t callback);
+lv_anim_t *lv_anim_start(const lv_anim_t *animation);
+bool lv_anim_delete(void *variable, lv_anim_exec_xcb_t callback);
+int32_t lv_anim_path_ease_out(const lv_anim_t *animation);
 void *lv_malloc(size_t size);
 void lv_free(void *pointer);
 lv_obj_t *lv_screen_active(void);
@@ -314,3 +350,8 @@ lv_result_t fake_lvgl_roller_press_lost(
 int32_t fake_lvgl_scroll_snap_y(const lv_obj_t *object);
 bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state);
 void fake_lvgl_set_gesture_dir(lv_dir_t direction);
+void fake_lvgl_set_point(int32_t x, int32_t y);
+size_t fake_lvgl_active_animation_count(void);
+bool fake_lvgl_all_animations_have_duration(uint32_t duration);
+void fake_lvgl_finish_animations(void);
+const void *fake_lvgl_image_source(const lv_obj_t *object);
