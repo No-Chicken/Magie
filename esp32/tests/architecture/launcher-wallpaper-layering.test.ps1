@@ -8,6 +8,8 @@ $launcher = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'pages/page_launcher.c')
 $controller = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_controller.c')
+$controllerHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'apps/wallpaper/wallpaper_controller.h')
 $view = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c')
 $viewHeader = Get-Content -Raw -LiteralPath (
@@ -103,24 +105,66 @@ if ($bspCmake -notmatch 'bsp_wallpaper_image\.c' -or
     $bspCmake -notmatch '(?s)PRIV_REQUIRES.*?eebadge_storage') {
     throw 'BSP Wallpaper image source is not bound to the storage leaf'
 }
+foreach ($shape in @(
+    'wallpaper_image_slot_t\s+current\s*;',
+    'wallpaper_image_slot_t\s+neighbor\s*;',
+    'int8_t\s+neighbor_direction\s*;'
+)) {
+    if ($controllerHeader -notmatch $shape) {
+        throw "Wallpaper two-slot contract missing: $shape"
+    }
+}
+if ($controller -match
+        '\bwallpaper_view_render_(?:gallery|fullscreen)\b' -or
+    $view -match '\bwallpaper_view_render_(?:gallery|fullscreen)\b') {
+    throw 'Wallpaper device UI retains gallery/fullscreen presentation'
+}
+foreach ($lifetime in @(
+    'release_slot\s*\(\s*&s_buffers\.neighbor\s*\)',
+    'release_slot\s*\(\s*&s_buffers\.current\s*\)',
+    'release_all_images\s*\(\s*\)',
+    'promote_neighbor\s*\(\s*\)'
+)) {
+    if ($controller -notmatch $lifetime) {
+        throw "Wallpaper two-slot lifetime missing: $lifetime"
+    }
+}
 if ($controller -notmatch (
-        'select\s*\(\s*uint32_t\s+item_id') -or
+        '(?s)if\s*\(\s*!slot->custom\s*\).*?' +
+        'slot->descriptor\s*=\s*&wallpaper_asset_eepaki') -or
     $controller -notmatch (
-        '(?s)items\[item_index\]\.item_id\s*==\s*item_id')) {
-    throw 'Wallpaper selection is not resolved by stable item ID'
+        '(?s)if\s*\(\s*slot->custom\s*\).*?' +
+        'bsp_wallpaper_image_release')) {
+    throw 'Compiled/custom image ownership branches are not explicit'
 }
-if ($controller -notmatch '\bcustom_capacity\b' -or
-    $controller -match (
-        '(?s)custom_capacity.{0,32}(?:==|<|<=|>|>=)\s*3U')) {
-    throw 'Wallpaper gallery hard-codes the current custom capacity'
+foreach ($gesture in @(
+    'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',
+    'WALLPAPER_VIEW_SETTLE_MS 220U',
+    'wallpaper_view_drag_begin',
+    'wallpaper_view_drag_update',
+    'wallpaper_view_drag_settle',
+    'LV_EVENT_PRESSING'
+)) {
+    if (-not $uiWallpaper.Contains($gesture)) {
+        throw "Wallpaper finger-follow contract missing: $gesture"
+    }
 }
-if ($controller -match '\bs_hidden_builtin_count\b' -or
-    $controller -match '\bupdate_hidden_builtins\b') {
-    throw 'Wallpaper gallery page projection depends on prior Controller state'
+foreach ($delete in @(
+    'APP_UI_CMD_WALLPAPER_DELETE_REVEAL',
+    'APP_UI_CMD_WALLPAPER_DELETE_ARM',
+    'APP_UI_CMD_WALLPAPER_DELETE_CLOSE',
+    'APP_UI_CMD_WALLPAPER_DELETE',
+    'APP_UI_WALLPAPER_DELETE_PENDING',
+    'APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING'
+)) {
+    if (-not $controller.Contains($delete)) {
+        throw "Wallpaper delete interaction missing: $delete"
+    }
 }
 foreach ($copy in @(
     '"Pairing"', '"Advertising"', '"Ready"', '"Transferring"',
-    '"Storage full"', '"Wallpaper unavailable"', '"Add from EEPaki"'
+    '"Storage full"', '"Wallpaper unavailable"',
+    '"No wallpapers"', '"Add from EEPaki"'
 )) {
     if (-not $uiWallpaper.Contains($copy)) {
         throw "Wallpaper bounded English UI state missing: $copy"
@@ -156,12 +200,9 @@ function Assert-InDisc {
     }
 }
 
-Assert-InDisc -X 233 -Y 215 -Radius 105
-foreach ($point in @(
-    @(87,106), @(223,106), @(243,106), @(379,106),
-    @(87,394), @(223,394), @(243,394), @(379,394)
-)) {
-    Assert-InDisc -X $point[0] -Y $point[1]
-}
+Assert-InDisc -X 233 -Y 233 -Radius 220
+Assert-InDisc -X 233 -Y 350 -Radius 100
 
-Write-Output 'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 disc_geometry=1'
+Write-Output (
+    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 carousel=two-slot ' +
+    'gesture=12px/220ms delete=two-tap disc_geometry=1')

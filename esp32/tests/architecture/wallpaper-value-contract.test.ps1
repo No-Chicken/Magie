@@ -10,6 +10,14 @@ $taskPaths = @(
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.h'),
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c')
 )
+$wallpaperControllerHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_controller.h'))
+$wallpaperViewHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_view.h'))
+$interactionTest = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'tests/host/app_interaction_bindings_test.c')
 
 function Get-WallpaperContractViolations {
     param(
@@ -147,6 +155,40 @@ if ($task -notmatch '_Atomic\s+bool\s+session_open\s*;') {
     throw 'Wallpaper session-open flag must be atomic'
 }
 
+foreach ($shape in @(
+    'wallpaper_image_slot_t\s+current\s*;',
+    'wallpaper_image_slot_t\s+neighbor\s*;',
+    'int8_t\s+neighbor_direction\s*;'
+)) {
+    if ($wallpaperControllerHeader -notmatch $shape) {
+        throw "Wallpaper carousel buffer shape missing: $shape"
+    }
+}
+if ($wallpaperControllerHeader -match
+        'wallpaper_image_slot_t\s+\w+\s*\[') {
+    throw 'Wallpaper carousel must not retain an image-slot array'
+}
+foreach ($behavior in @(
+    'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',
+    'WALLPAPER_VIEW_SETTLE_MS 220U'
+)) {
+    if (-not $wallpaperViewHeader.Contains($behavior)) {
+        throw "Wallpaper gesture value missing: $behavior"
+    }
+}
+foreach ($evidence in @(
+    's_wallpaper_peak_live_images <= 2U',
+    's_wallpaper_live_images == 0U',
+    's_wallpaper_load_count == s_wallpaper_release_count',
+    'wallpaper_view_drag_update',
+    'wallpaper_view_drag_settle'
+)) {
+    if (-not $interactionTest.Contains($evidence)) {
+        throw "Wallpaper executable lifetime evidence missing: $evidence"
+    }
+}
+
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +
-    'adversarial=3 spsc=atomic epoch=uint64')
+    'adversarial=3 spsc=atomic epoch=uint64 carousel=two-buffer ' +
+    'gesture=12px/220ms')
