@@ -193,7 +193,13 @@ static void reconcile_images(void)
     }
     const app_ui_wallpaper_item_t *current =
         resolve_item(s_state.selected_item_id);
-    if (!slot_matches(&s_buffers.current, current)) {
+    const bool retain_selected_current =
+        current == NULL &&
+        s_buffers.current.loaded &&
+        s_buffers.current.item_id ==
+            s_state.selected_item_id;
+    if (!retain_selected_current &&
+        !slot_matches(&s_buffers.current, current)) {
         release_slot(&s_buffers.current);
         if (current != NULL &&
             !load_slot(&s_buffers.current, current)) {

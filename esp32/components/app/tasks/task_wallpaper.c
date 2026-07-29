@@ -17,6 +17,26 @@ static size_t focus_after_delete(
                : refreshed_total - 1U;
 }
 
+static uint16_t canonical_page_offset(uint16_t visible_index)
+{
+    return (uint16_t)(
+        visible_index -
+        visible_index % APP_UI_WALLPAPER_PAGE_ITEMS);
+}
+
+static uint16_t committed_page_offset(
+    const wallpaper_state_t *state)
+{
+    if (state == NULL ||
+        state->focused_item_id == WALLPAPER_NO_ITEM_ID ||
+        state->focused_visible_index ==
+            WALLPAPER_NO_VISIBLE_INDEX) {
+        return state == NULL ? 0U : state->page_offset;
+    }
+    return canonical_page_offset(
+        state->focused_visible_index);
+}
+
 static bool try_acquire_io_owner(
     task_wallpaper_t *task, task_wallpaper_io_owner_t owner)
 {
@@ -363,6 +383,37 @@ static bool apply_worker_result(
         const task_wallpaper_repository_page_t *repository =
             &result->payload.repository;
         if (!task->state.delete_refresh_pending) {
+            const uint16_t committed_offset =
+                committed_page_offset(&task->state);
+            const uint16_t transition_offset =
+                canonical_page_offset(
+                    task->state
+                        .transition_target_visible_index);
+            const bool has_committed_focus =
+                task->state.total_count != 0U &&
+                task->state.focused_item_id !=
+                    WALLPAPER_NO_ITEM_ID &&
+                task->state.focused_visible_index !=
+                    WALLPAPER_NO_VISIBLE_INDEX;
+            if (has_committed_focus &&
+                repository->page_offset != committed_offset &&
+                (!task->state.transition_active ||
+                 repository->page_offset !=
+                     transition_offset)) {
+                if (task->state.transition_active) {
+                    task->repository_refresh_offset =
+                        transition_offset;
+                    if (enqueue_worker_command(
+                            task,
+                            TASK_WALLPAPER_WORKER_LOAD_PAGE,
+                            transition_offset)) {
+                        task->repository_refresh_pending = false;
+                        return true;
+                    }
+                    task->repository_refresh_pending = true;
+                }
+                return false;
+            }
             const bool applied =
                 wallpaper_state_set_repository_page(
                     &task->state, repository->total_count,
@@ -829,9 +880,28 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
             APP_UI_WALLPAPER_DELETE_PENDING) {
             changed = false;
         } else {
+            const bool cancels_transition =
+                task->state.transition_active &&
+                command->payload.wallpaper_select.item_id ==
+                    task->state.focused_item_id;
+            const uint16_t restore_offset =
+                committed_page_offset(&task->state);
             changed = wallpaper_state_select_item(
                 &task->state,
                 command->payload.wallpaper_select.item_id);
+            if (changed && cancels_transition &&
+                task->state.page_offset != restore_offset) {
+                task->repository_refresh_offset =
+                    restore_offset;
+                if (enqueue_worker_command(
+                        task,
+                        TASK_WALLPAPER_WORKER_LOAD_PAGE,
+                        restore_offset)) {
+                    task->repository_refresh_pending = false;
+                } else {
+                    task->repository_refresh_pending = true;
+                }
+            }
             if (task->delete_state !=
                 APP_UI_WALLPAPER_DELETE_CLOSED) {
                 task->delete_state =

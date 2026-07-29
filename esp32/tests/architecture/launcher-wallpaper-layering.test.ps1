@@ -142,7 +142,6 @@ foreach ($gesture in @(
     'WALLPAPER_VIEW_SETTLE_MS 220U',
     'wallpaper_view_drag_begin',
     'wallpaper_view_drag_update',
-    'wallpaper_view_drag_settle',
     'LV_EVENT_PRESSING'
 )) {
     if (-not $uiWallpaper.Contains($gesture)) {
@@ -190,19 +189,10 @@ foreach ($event in @(
 if ($controller -notmatch '\bpm_goto_direct\s*\(\s*"launcher"\s*\)') {
     throw 'Wallpaper direct hold-complete exit regressed'
 }
-
-function Assert-InDisc {
-    param([double]$X, [double]$Y, [double]$Radius = 0)
-    $distance = [Math]::Sqrt(
-        [Math]::Pow($X - 233.0, 2) + [Math]::Pow($Y - 233.0, 2))
-    if ($distance + $Radius -gt 233.0) {
-        throw "Geometry escapes the physical disc: x=$X y=$Y radius=$Radius"
-    }
+if ($view -match 'LV_EVENT_GESTURE') {
+    throw 'Wallpaper View retains a legacy gesture bypass'
 }
-
-Assert-InDisc -X 233 -Y 233 -Radius 220
-Assert-InDisc -X 233 -Y 350 -Radius 100
 
 Write-Output (
     'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 structure=two-slot ' +
-    'input_hooks=1 disc_geometry=1')
+    'input_hooks=1 layout_evidence=structural')

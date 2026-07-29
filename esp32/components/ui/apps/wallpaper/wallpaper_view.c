@@ -25,6 +25,7 @@ static lv_obj_t *s_empty_icon;
 static lv_obj_t *s_empty_title;
 static lv_obj_t *s_empty_detail;
 static lv_obj_t *s_hold_arc;
+static lv_timer_t *s_ack_timer;
 static const wallpaper_view_callbacks_t *s_callbacks;
 static wallpaper_view_render_data_t s_data;
 static wallpaper_view_drag_t s_drag;
@@ -36,8 +37,21 @@ static bool s_delete_reveal_dispatched;
 static bool s_release_pending;
 static bool s_release_wants_commit;
 static bool s_settling;
+static bool s_vertical_settling;
 static bool s_settle_commits;
 static bool s_settle_select_current;
+static int32_t s_drag_base_y;
+static int32_t s_current_y;
+static int32_t s_vertical_settle_target;
+static bool s_reveal_latched;
+
+static void delete_ack_timer(void)
+{
+    if (s_ack_timer != NULL) {
+        lv_timer_del(s_ack_timer);
+        s_ack_timer = NULL;
+    }
+}
 
 void wallpaper_view_drag_begin(
     wallpaper_view_drag_t *drag, int32_t x, int32_t y)
@@ -78,26 +92,6 @@ wallpaper_view_drag_axis_t wallpaper_view_drag_update(
         drag->navigation_direction = 0;
     }
     return (wallpaper_view_drag_axis_t)drag->axis;
-}
-
-wallpaper_view_settle_t wallpaper_view_drag_settle(
-    const wallpaper_view_drag_t *drag, bool complete,
-    int32_t width)
-{
-    wallpaper_view_settle_t settle = {
-        .duration_ms = WALLPAPER_VIEW_SETTLE_MS,
-        .completed = complete,
-    };
-    if (drag == NULL || width <= 0) {
-        return settle;
-    }
-    settle.start_offset = drag->offset;
-    if (complete &&
-        drag->axis == WALLPAPER_VIEW_DRAG_HORIZONTAL) {
-        settle.target_offset =
-            drag->navigation_direction > 0 ? -width : width;
-    }
-    return settle;
 }
 
 static lv_obj_t *text(
@@ -169,6 +163,8 @@ static void position_horizontal(int32_t offset)
 {
     if (valid(s_current_image)) {
         lv_obj_set_pos(s_current_image, offset, 0);
+        s_current_y = 0;
+        s_reveal_latched = false;
     }
     if (valid(s_neighbor_image) &&
         s_data.neighbor_image != NULL) {
@@ -179,8 +175,10 @@ static void position_horizontal(int32_t offset)
 
 static void position_vertical(int32_t offset)
 {
+    const int32_t position = s_drag_base_y + offset;
     if (valid(s_current_image)) {
-        lv_obj_set_pos(s_current_image, 0, offset);
+        lv_obj_set_pos(s_current_image, 0, position);
+        s_current_y = position;
     }
     if (valid(s_neighbor_image) &&
         s_data.neighbor_image != NULL) {
@@ -192,7 +190,7 @@ static void position_vertical(int32_t offset)
             direction > 0
                 ? WALLPAPER_VIEW_IMAGE_PX
                 : -WALLPAPER_VIEW_IMAGE_PX;
-        lv_obj_set_pos(s_neighbor_image, origin, offset);
+        lv_obj_set_pos(s_neighbor_image, origin, position);
     }
 }
 
@@ -204,6 +202,9 @@ static void set_image_x(void *object, int32_t value)
 static void set_image_y(void *object, int32_t value)
 {
     lv_obj_set_y((lv_obj_t *)object, value);
+    if (object == s_current_image) {
+        s_current_y = value;
+    }
 }
 
 static void cancel_animations(void)
@@ -262,9 +263,11 @@ static void start_animation(
 
 static void begin_horizontal_settle(bool commit)
 {
+    delete_ack_timer();
     cancel_animations();
     s_release_pending = false;
     s_settling = true;
+    s_vertical_settling = false;
     s_settle_commits = commit;
     s_settle_select_current =
         !commit && s_navigation_accepted;
@@ -298,19 +301,50 @@ static void vertical_settle_ready(lv_anim_t *animation)
 {
     (void)animation;
     s_settling = false;
+    s_vertical_settling = false;
+    s_reveal_latched =
+        s_vertical_settle_target ==
+        WALLPAPER_VIEW_DELETE_REVEAL_PX;
 }
 
-static void begin_vertical_settle(void)
+static void begin_vertical_settle(int32_t target)
 {
     cancel_animations();
     s_settling = true;
+    s_vertical_settling = true;
+    s_vertical_settle_target = target;
     start_animation(
         s_current_image, set_image_y,
-        s_drag.offset, 0, vertical_settle_ready);
+        s_current_y, target, vertical_settle_ready);
+}
+
+static void ack_timeout_cb(lv_timer_t *timer)
+{
+    if (timer != s_ack_timer) {
+        return;
+    }
+    s_ack_timer = NULL;
+    lv_timer_del(timer);
+    if (s_release_pending) {
+        begin_horizontal_settle(false);
+    }
+}
+
+static void start_ack_timer(void)
+{
+    if (s_ack_timer != NULL) {
+        return;
+    }
+    s_ack_timer = lv_timer_create(
+        ack_timeout_cb, WALLPAPER_VIEW_ACK_TIMEOUT_MS, NULL);
+    if (s_ack_timer == NULL) {
+        begin_horizontal_settle(false);
+    }
 }
 
 static void resolve_release(bool state_updated)
 {
+    (void)state_updated;
     if (!s_release_pending) {
         return;
     }
@@ -322,9 +356,29 @@ static void resolve_release(bool state_updated)
         s_data.neighbor_image != NULL) {
         begin_horizontal_settle(true);
     } else if (
-        s_data.neighbor_failed ||
-        (state_updated && !s_data.transition_active)) {
+        s_data.neighbor_failed) {
         begin_horizontal_settle(false);
+    } else {
+        start_ack_timer();
+    }
+}
+
+static void interrupt_ack_for_new_gesture(void)
+{
+    if (s_ack_timer == NULL) {
+        return;
+    }
+    delete_ack_timer();
+    s_release_pending = false;
+    if (valid(s_current_image)) {
+        lv_obj_set_pos(s_current_image, 0, 0);
+    }
+    if (s_navigation_accepted &&
+        s_callbacks != NULL &&
+        s_callbacks->transition_cancel != NULL &&
+        s_data.current_item_id != 0U) {
+        s_callbacks->transition_cancel(
+            s_data.current_item_id, s_callbacks->context);
     }
 }
 
@@ -333,12 +387,17 @@ static void interrupt_settle_for_new_gesture(void)
     if (!s_settling) {
         return;
     }
+    const bool vertical_settle = s_vertical_settling;
     const bool cancel_transition =
         s_settle_commits || s_settle_select_current;
     cancel_animations();
     s_settling = false;
+    s_vertical_settling = false;
     s_settle_commits = false;
     s_settle_select_current = false;
+    if (vertical_settle) {
+        return;
+    }
     if (valid(s_current_image)) {
         lv_obj_set_pos(s_current_image, 0, 0);
     }
@@ -369,31 +428,10 @@ static void read_point(lv_point_t *point)
     }
 }
 
-static void dispatch_legacy_gesture(void)
-{
-    lv_indev_t *indev = lv_indev_active();
-    if (s_callbacks == NULL || indev == NULL) {
-        return;
-    }
-    const ui_gesture_t direction =
-        gesture_router_decode(lv_indev_get_gesture_dir(indev));
-    if ((direction == UI_GESTURE_LEFT ||
-         direction == UI_GESTURE_RIGHT) &&
-        s_callbacks->swipe_begin != NULL) {
-        const int8_t navigation =
-            direction == UI_GESTURE_LEFT ? 1 : -1;
-        (void)s_callbacks->swipe_begin(
-            navigation, s_callbacks->context);
-    } else if (
-        direction == UI_GESTURE_DOWN &&
-        s_callbacks->delete_reveal != NULL) {
-        s_callbacks->delete_reveal(s_callbacks->context);
-    }
-}
-
 static bool input_blocked(void)
 {
-    return s_data.delete_state == 3U;
+    return s_data.delete_state ==
+           APP_UI_WALLPAPER_DELETE_PENDING;
 }
 
 static void input_event_cb(lv_event_t *event)
@@ -404,9 +442,12 @@ static void input_event_cb(lv_event_t *event)
     const lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_CLICKED) {
         if (!input_blocked() &&
-            s_data.delete_state != 0U &&
+            (s_data.delete_state !=
+                 APP_UI_WALLPAPER_DELETE_CLOSED ||
+             s_reveal_latched) &&
             s_callbacks->delete_close != NULL) {
             s_callbacks->delete_close(s_callbacks->context);
+            begin_vertical_settle(0);
         }
         return;
     }
@@ -415,10 +456,12 @@ static void input_event_cb(lv_event_t *event)
             s_pressed = false;
             return;
         }
+        interrupt_ack_for_new_gesture();
         interrupt_settle_for_new_gesture();
         lv_point_t point;
         read_point(&point);
         wallpaper_view_drag_begin(&s_drag, point.x, point.y);
+        s_drag_base_y = s_current_y;
         s_pressed = true;
         s_hold_cancelled = false;
         s_navigation_requested = false;
@@ -431,20 +474,12 @@ static void input_event_cb(lv_event_t *event)
         }
         return;
     }
-    if (code == LV_EVENT_GESTURE) {
-        if (input_blocked()) {
-            return;
-        }
-        if (s_pressed &&
-            (s_drag.axis != WALLPAPER_VIEW_DRAG_UNDECIDED ||
-             s_navigation_requested)) {
-            return;
-        }
-        if (s_pressed) {
-            s_pressed = false;
-            cancel_hold();
-        }
-        dispatch_legacy_gesture();
+    const bool cancel_event =
+        code == LV_EVENT_PRESS_LOST ||
+        code == LV_EVENT_INDEV_RESET ||
+        code == LV_EVENT_CANCEL;
+    if (cancel_event && s_ack_timer != NULL) {
+        begin_horizontal_settle(false);
         return;
     }
     if (input_blocked() || !s_pressed) {
@@ -474,6 +509,7 @@ static void input_event_cb(lv_event_t *event)
             if (!s_delete_reveal_dispatched &&
                 s_drag.offset >=
                     WALLPAPER_VIEW_DELETE_REVEAL_PX &&
+                !s_data.delete_blocked &&
                 s_callbacks->delete_reveal != NULL) {
                 s_callbacks->delete_reveal(
                     s_callbacks->context);
@@ -497,20 +533,24 @@ static void input_event_cb(lv_event_t *event)
         } else if (
             s_drag.axis == WALLPAPER_VIEW_DRAG_VERTICAL) {
             if (s_drag.offset < 0 &&
-                s_data.delete_state != 0U &&
+                s_data.delete_state !=
+                    APP_UI_WALLPAPER_DELETE_CLOSED &&
                 s_callbacks->delete_close != NULL) {
                 s_callbacks->delete_close(s_callbacks->context);
             }
-            begin_vertical_settle();
+            begin_vertical_settle(
+                s_delete_reveal_dispatched &&
+                        s_drag.offset >=
+                            WALLPAPER_VIEW_DELETE_REVEAL_PX
+                    ? WALLPAPER_VIEW_DELETE_REVEAL_PX
+                    : 0);
         } else if (!s_hold_cancelled &&
                    s_callbacks->hold_release != NULL) {
             s_callbacks->hold_release(s_callbacks->context);
         }
         return;
     }
-    if (code == LV_EVENT_PRESS_LOST ||
-        code == LV_EVENT_INDEV_RESET ||
-        code == LV_EVENT_CANCEL) {
+    if (cancel_event) {
         s_pressed = false;
         cancel_hold();
         if (s_drag.axis == WALLPAPER_VIEW_DRAG_HORIZONTAL) {
@@ -520,11 +560,12 @@ static void input_event_cb(lv_event_t *event)
         } else if (
             s_drag.axis == WALLPAPER_VIEW_DRAG_VERTICAL) {
             if (s_drag.offset < 0 &&
-                s_data.delete_state != 0U &&
+                s_data.delete_state !=
+                    APP_UI_WALLPAPER_DELETE_CLOSED &&
                 s_callbacks->delete_close != NULL) {
                 s_callbacks->delete_close(s_callbacks->context);
             }
-            begin_vertical_settle();
+            begin_vertical_settle(0);
         }
     }
 }
@@ -546,7 +587,6 @@ static void register_input_events(void)
         LV_EVENT_PRESSING,
         LV_EVENT_RELEASED,
         LV_EVENT_CLICKED,
-        LV_EVENT_GESTURE,
         LV_EVENT_PRESS_LOST,
         LV_EVENT_INDEV_RESET,
         LV_EVENT_CANCEL,
@@ -720,8 +760,14 @@ static void update_view(void)
     lv_image_set_src(s_neighbor_image, s_data.neighbor_image);
     show(s_neighbor_image, s_data.neighbor_image != NULL);
 
-    if (!s_pressed && !s_settling) {
-        lv_obj_set_pos(s_current_image, 0, 0);
+    if (!s_pressed && !s_settling &&
+        !s_release_pending) {
+        const int32_t resting_y =
+            s_reveal_latched
+                ? WALLPAPER_VIEW_DELETE_REVEAL_PX
+                : 0;
+        lv_obj_set_pos(s_current_image, 0, resting_y);
+        s_current_y = resting_y;
         const int32_t origin =
             s_data.neighbor_direction > 0
                 ? WALLPAPER_VIEW_IMAGE_PX
@@ -747,7 +793,9 @@ static void update_view(void)
     lv_label_set_text(s_footer, footer);
     show(
         s_footer,
-        !s_data.empty && s_data.delete_state == 0U);
+        !s_data.empty &&
+            s_data.delete_state ==
+                APP_UI_WALLPAPER_DELETE_CLOSED);
     lv_label_set_text(s_status, s_data.status);
     lv_label_set_text(s_detail, s_data.detail);
     show(s_status, s_data.status_visible);
@@ -757,23 +805,31 @@ static void update_view(void)
         s_progress,
         s_data.status_visible && s_data.transfer_visible);
 
-    show(s_delete_panel, s_data.delete_state != 0U);
+    show(
+        s_delete_panel,
+        s_data.delete_state !=
+            APP_UI_WALLPAPER_DELETE_CLOSED);
     lv_obj_set_style_bg_color(
         s_delete_button,
-        s_data.delete_state == 2U
+        s_data.delete_state ==
+                APP_UI_WALLPAPER_DELETE_ARMED
             ? lv_color_hex(0xD5485A)
             : lv_color_hex(0x7A3040),
         0);
     lv_label_set_text(
         s_delete_label,
-        s_data.delete_state == 2U
+        s_data.delete_state ==
+                APP_UI_WALLPAPER_DELETE_ARMED
             ? "Confirm delete"
-            : s_data.delete_state == 3U
+            : s_data.delete_state ==
+                      APP_UI_WALLPAPER_DELETE_PENDING
                 ? "Deleting..."
                 : "Delete");
     if (s_data.delete_blocked ||
-        s_data.delete_state == 0U ||
-        s_data.delete_state == 3U) {
+        s_data.delete_state ==
+            APP_UI_WALLPAPER_DELETE_CLOSED ||
+        s_data.delete_state ==
+            APP_UI_WALLPAPER_DELETE_PENDING) {
         lv_obj_add_state(s_delete_button, LV_STATE_DISABLED);
     } else {
         lv_obj_remove_state(s_delete_button, LV_STATE_DISABLED);
@@ -827,12 +883,29 @@ bool wallpaper_view_render_carousel(
         return false;
     }
     const bool entering_pending =
-        data->delete_state == 3U &&
-        s_data.delete_state != 3U;
+        data->delete_state ==
+            APP_UI_WALLPAPER_DELETE_PENDING &&
+        s_data.delete_state !=
+            APP_UI_WALLPAPER_DELETE_PENDING;
+    if (data->delete_state ==
+            APP_UI_WALLPAPER_DELETE_REVEALED ||
+        data->delete_state ==
+            APP_UI_WALLPAPER_DELETE_ARMED) {
+        s_reveal_latched = true;
+    } else if (
+        data->delete_state ==
+            APP_UI_WALLPAPER_DELETE_CLOSED &&
+        s_data.delete_state !=
+            APP_UI_WALLPAPER_DELETE_CLOSED) {
+        s_reveal_latched = false;
+    }
     s_callbacks = callbacks;
     s_data = *data;
     if (entering_pending) {
+        const bool cancel_transition =
+            s_navigation_accepted;
         cancel_hold();
+        delete_ack_timer();
         cancel_animations();
         s_pressed = false;
         s_navigation_requested = false;
@@ -840,11 +913,14 @@ bool wallpaper_view_render_carousel(
         s_release_pending = false;
         s_release_wants_commit = false;
         s_settling = false;
+        s_vertical_settling = false;
         s_settle_commits = false;
         s_settle_select_current = false;
         memset(&s_drag, 0, sizeof(s_drag));
         if (valid(s_current_image)) {
             lv_obj_set_pos(s_current_image, 0, 0);
+            s_current_y = 0;
+            s_reveal_latched = false;
         }
         if (valid(s_neighbor_image)) {
             const int32_t origin =
@@ -852,6 +928,13 @@ bool wallpaper_view_render_carousel(
                     ? WALLPAPER_VIEW_IMAGE_PX
                     : -WALLPAPER_VIEW_IMAGE_PX;
             lv_obj_set_pos(s_neighbor_image, origin, 0);
+        }
+        if (cancel_transition &&
+            s_callbacks->transition_cancel != NULL &&
+            s_data.current_item_id != 0U) {
+            s_callbacks->transition_cancel(
+                s_data.current_item_id,
+                s_callbacks->context);
         }
     }
     update_view();
@@ -876,6 +959,7 @@ void wallpaper_view_set_hold_progress(bool active, uint8_t percent)
 void wallpaper_view_stop(void)
 {
     unregister_input_events();
+    delete_ack_timer();
     cancel_animations();
     s_parent = NULL;
     s_input_target = NULL;
@@ -903,6 +987,11 @@ void wallpaper_view_stop(void)
     s_release_pending = false;
     s_release_wants_commit = false;
     s_settling = false;
+    s_vertical_settling = false;
     s_settle_commits = false;
     s_settle_select_current = false;
+    s_drag_base_y = 0;
+    s_current_y = 0;
+    s_vertical_settle_target = 0;
+    s_reveal_latched = false;
 }
