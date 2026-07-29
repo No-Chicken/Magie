@@ -5,8 +5,7 @@
 #include <stdint.h>
 
 #include "app_events.h"
-#include "../domain/wallpaper/wallpaper_state.h"
-#include "../providers/storage/wallpaper/wallpaper_repository.h"
+#include "wallpaper_state.h"
 
 #define TASK_WALLPAPER_WORKER_RESULT_CAPACITY 8U
 #define TASK_WALLPAPER_WORKER_COMMAND_CAPACITY 8U
@@ -67,9 +66,15 @@ typedef struct {
     uint32_t item_id;
 } task_wallpaper_commit_result_t;
 
+typedef enum {
+    TASK_WALLPAPER_DELETE_RESULT_OK = 0,
+    TASK_WALLPAPER_DELETE_RESULT_NOT_FOUND,
+    TASK_WALLPAPER_DELETE_RESULT_STORAGE_IO,
+} task_wallpaper_delete_result_code_t;
+
 typedef struct {
     uint32_t item_id;
-    wallpaper_repository_delete_result_t result;
+    task_wallpaper_delete_result_code_t result;
 } task_wallpaper_delete_result_t;
 
 typedef struct {

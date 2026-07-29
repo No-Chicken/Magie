@@ -73,6 +73,21 @@ static _Atomic uintptr_t s_worker_task_identity;
 static portMUX_TYPE s_lifecycle_init_lock =
     (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
 
+static task_wallpaper_delete_result_code_t map_delete_result(
+    wallpaper_repository_delete_result_t result)
+{
+    switch (result) {
+    case WALLPAPER_REPOSITORY_DELETE_OK:
+        return TASK_WALLPAPER_DELETE_RESULT_OK;
+    case WALLPAPER_REPOSITORY_DELETE_NOT_FOUND:
+        return TASK_WALLPAPER_DELETE_RESULT_NOT_FOUND;
+    case WALLPAPER_REPOSITORY_DELETE_STORAGE_IO:
+        return TASK_WALLPAPER_DELETE_RESULT_STORAGE_IO;
+    default:
+        return TASK_WALLPAPER_DELETE_RESULT_STORAGE_IO;
+    }
+}
+
 static esp_err_t ensure_lifecycle_lock(void)
 {
     portENTER_CRITICAL(&s_lifecycle_init_lock);
@@ -728,8 +743,8 @@ static bool handle_worker_command(
                 .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
                 .payload.delete_item = {
                     .item_id = command->item_id,
-                    .result =
-                        WALLPAPER_REPOSITORY_DELETE_STORAGE_IO,
+                    .result = map_delete_result(
+                        WALLPAPER_REPOSITORY_DELETE_STORAGE_IO),
                 },
             };
             if (!publish_business_result(
@@ -743,6 +758,8 @@ static bool handle_worker_command(
         const wallpaper_repository_delete_result_t delete_result =
             wallpaper_repository_delete(
                 &worker->repository, command->item_id);
+        const task_wallpaper_delete_result_code_t delete_result_code =
+            map_delete_result(delete_result);
         if (delete_result == WALLPAPER_REPOSITORY_DELETE_OK) {
             const bool repository_count_synced =
                 wallpaper_transfer_service_set_repository_count(
@@ -757,7 +774,7 @@ static bool handle_worker_command(
             .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
             .payload.delete_item = {
                 .item_id = command->item_id,
-                .result = delete_result,
+                .result = delete_result_code,
             },
         };
         const bool delete_result_published =

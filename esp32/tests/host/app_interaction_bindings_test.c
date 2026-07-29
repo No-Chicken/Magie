@@ -2592,7 +2592,7 @@ static void test_wallpaper_delete_business_serialization(void)
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = visible_item_id,
-            .result = WALLPAPER_REPOSITORY_DELETE_OK,
+            .result = TASK_WALLPAPER_DELETE_RESULT_OK,
         },
     };
     assert(task_wallpaper_enqueue_worker_result(&pending, &deleted));
@@ -2635,7 +2635,7 @@ static void test_wallpaper_delete_business_serialization(void)
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = visible_item_id,
-            .result = WALLPAPER_REPOSITORY_DELETE_NOT_FOUND,
+            .result = TASK_WALLPAPER_DELETE_RESULT_NOT_FOUND,
         },
     };
     assert(task_wallpaper_enqueue_worker_result(&failed, &failure));
@@ -3758,7 +3758,7 @@ static void test_wallpaper_delete_failure_refresh_falls_back_first(void)
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = 82U,
-            .result = WALLPAPER_REPOSITORY_DELETE_NOT_FOUND,
+            .result = TASK_WALLPAPER_DELETE_RESULT_NOT_FOUND,
         },
     };
     assert(task_wallpaper_enqueue_worker_result(&task, &failure));
@@ -3964,7 +3964,7 @@ static void test_wallpaper_delete_gate_freezes_predelete_focus(void)
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = 303U,
-            .result = WALLPAPER_REPOSITORY_DELETE_OK,
+            .result = TASK_WALLPAPER_DELETE_RESULT_OK,
         },
     };
     assert(task_wallpaper_enqueue_worker_result(
@@ -3986,7 +3986,7 @@ static void test_wallpaper_delete_gate_freezes_predelete_focus(void)
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = 202U,
-            .result = WALLPAPER_REPOSITORY_DELETE_OK,
+            .result = TASK_WALLPAPER_DELETE_RESULT_OK,
         },
     };
     assert(task_wallpaper_enqueue_worker_result(&task, &deleted));
@@ -4098,7 +4098,7 @@ static void test_wallpaper_delete_uses_predelete_index_and_blocks_conflicts(void
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = 202U,
-            .result = WALLPAPER_REPOSITORY_DELETE_OK,
+            .result = TASK_WALLPAPER_DELETE_RESULT_OK,
         },
     };
     const task_wallpaper_worker_result_t refreshed = {
@@ -4177,7 +4177,7 @@ static void test_wallpaper_delete_last_waits_for_previous_item_window(void)
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = 600U,
-            .result = WALLPAPER_REPOSITORY_DELETE_OK,
+            .result = TASK_WALLPAPER_DELETE_RESULT_OK,
         },
     };
     const task_wallpaper_worker_result_t first_refresh = {
@@ -4255,7 +4255,7 @@ static void test_wallpaper_close_waits_for_authoritative_delete_refresh(void)
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = 700U,
-            .result = WALLPAPER_REPOSITORY_DELETE_OK,
+            .result = TASK_WALLPAPER_DELETE_RESULT_OK,
         },
     };
     assert(task_wallpaper_enqueue_worker_result(&task, &deleted));
@@ -4381,7 +4381,7 @@ static void test_wallpaper_delete_release_allows_transfer_owner(void)
         .type = TASK_WALLPAPER_RESULT_DELETE_ITEM,
         .payload.delete_item = {
             .item_id = item_id,
-            .result = WALLPAPER_REPOSITORY_DELETE_STORAGE_IO,
+            .result = TASK_WALLPAPER_DELETE_RESULT_STORAGE_IO,
         },
     };
     assert(task_wallpaper_enqueue_worker_result(&task, &failed));

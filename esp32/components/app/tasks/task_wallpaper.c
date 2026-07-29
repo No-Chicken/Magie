@@ -529,7 +529,7 @@ static bool apply_worker_result(
             deleted->item_id != task->pending_delete_item_id) {
             return false;
         }
-        if (deleted->result == WALLPAPER_REPOSITORY_DELETE_OK) {
+        if (deleted->result == TASK_WALLPAPER_DELETE_RESULT_OK) {
             task->state.error_code = APP_UI_WALLPAPER_ERROR_NONE;
             task->state.delete_refresh_pending = true;
             return false;

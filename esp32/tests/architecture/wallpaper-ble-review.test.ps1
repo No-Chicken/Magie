@@ -503,8 +503,13 @@ foreach ($contract in @(
     @{ Text = $taskHeader; Pattern = 'TASK_WALLPAPER_WORKER_DELETE_ITEM';
        Failure = 'Wallpaper worker delete command type is missing' },
     @{ Text = $taskHeader; Pattern = (
+           '(?s)typedef\s+enum\s*\{\s*' +
+           'TASK_WALLPAPER_DELETE_RESULT_OK\s*=\s*0\s*,\s*' +
+           'TASK_WALLPAPER_DELETE_RESULT_NOT_FOUND\s*,\s*' +
+           'TASK_WALLPAPER_DELETE_RESULT_STORAGE_IO\s*,?\s*' +
+           '\}\s*task_wallpaper_delete_result_code_t\s*;.*?' +
            '(?s)typedef\s+struct\s*\{\s*uint32_t\s+item_id\s*;\s*' +
-           'wallpaper_repository_delete_result_t\s+result\s*;\s*' +
+           'task_wallpaper_delete_result_code_t\s+result\s*;\s*' +
            '\}\s*task_wallpaper_delete_result_t\s*;');
        Failure = 'Wallpaper typed delete result is missing' }
 )) {
@@ -515,6 +520,21 @@ foreach ($contract in @(
 
 $deleteWorkerBody = Get-CFunctionBody -Text $worker -Name (
     'handle_worker_command')
+$mapDeleteResultBody = Get-CFunctionBody -Text $worker -Name (
+    'map_delete_result')
+if ($mapDeleteResultBody -notmatch (
+        '(?s)switch\s*\(\s*result\s*\).*?' +
+        'case\s+WALLPAPER_REPOSITORY_DELETE_OK\s*:\s*' +
+        'return\s+TASK_WALLPAPER_DELETE_RESULT_OK\s*;.*?' +
+        'case\s+WALLPAPER_REPOSITORY_DELETE_NOT_FOUND\s*:\s*' +
+        'return\s+TASK_WALLPAPER_DELETE_RESULT_NOT_FOUND\s*;.*?' +
+        'case\s+WALLPAPER_REPOSITORY_DELETE_STORAGE_IO\s*:\s*' +
+        'return\s+TASK_WALLPAPER_DELETE_RESULT_STORAGE_IO\s*;.*?' +
+        'default\s*:\s*' +
+        'return\s+TASK_WALLPAPER_DELETE_RESULT_STORAGE_IO\s*;')) {
+    $failures.Add(
+        'Repository delete results are not totally mapped fail-closed')
+}
 $activeDeleteGuardIndex = $deleteWorkerBody.IndexOf(
     'worker->transfer.staging_live')
 $deleteRepositoryIndex = $deleteWorkerBody.IndexOf(
@@ -530,7 +550,8 @@ if ($activeDeleteGuardIndex -lt 0 -or
     $deleteWorkerBody -notmatch (
         '(?s)worker->transfer\.staging_live.*?' +
         'TASK_WALLPAPER_RESULT_DELETE_ITEM.*?' +
-        'WALLPAPER_REPOSITORY_DELETE_STORAGE_IO.*?' +
+        '\.result\s*=\s*map_delete_result\s*\(\s*' +
+        'WALLPAPER_REPOSITORY_DELETE_STORAGE_IO\s*\).*?' +
         'publish_business_result.*?return\s+false\s*;.*?' +
         'wallpaper_repository_delete')) {
     $failures.Add(
@@ -571,7 +592,7 @@ if ($deleteWorkerBody -match (
         '(?s)repository_count_synced\s*=\s*' +
         'wallpaper_transfer_service_set_repository_count.*?' +
         'if\s*\(\s*!repository_count_synced\s*\).*?ESP_LOGE.*?' +
-        '\.result\s*=\s*delete_result.*?' +
+        '\.result\s*=\s*delete_result_code\s*,.*?' +
         'publish_repository_page')) {
     $failures.Add(
         'Post-delete repository-count invariant result is ignored')
