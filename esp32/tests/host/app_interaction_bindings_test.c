@@ -2905,6 +2905,92 @@ static void test_wallpaper_failed_selected_falls_forward_to_ready(void)
     wallpaper_controller_destroy();
 }
 
+static void assert_only_wallpaper_item_command(
+    app_ui_command_type_t type, uint32_t item_id)
+{
+    assert(s_command_counts[type] == 1U);
+    size_t command_index = 0U;
+    while (command_index < s_command_log_count &&
+           s_command_log[command_index].type != type) {
+        ++command_index;
+    }
+    assert(command_index < s_command_log_count);
+    assert(s_command_log[command_index]
+               .payload.wallpaper_item.item_id == item_id);
+}
+
+static void test_wallpaper_deferred_failed_selection_deletes_visible_fallback(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    (void)snprintf(
+        s_wallpaper_fail_key, sizeof(s_wallpaper_fail_key),
+        "%s", "wp_00000001.bin");
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    app_ui_msg_t message =
+        wallpaper_full_cache_message(20U, 3U);
+    message.payload.wallpaper.focused_visible_index = 1U;
+    wallpaper_controller_state(&message);
+    wallpaper_finish_cache_warm();
+
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    lv_obj_t *target = wallpaper_target(face);
+    assert(fake_lvgl_image_source(
+               wallpaper_current_visual(target)) != NULL);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    assert(s_command_log[s_command_log_count - 1U]
+               .payload.wallpaper_select.item_id == 21U);
+
+    wallpaper_press(target, 200, 200);
+    wallpaper_move(target, 200, 240);
+    ++message.sequence;
+    wallpaper_controller_state(&message);
+
+    reset_command_counts();
+    wallpaper_move(target, 200, 272);
+    assert_only_wallpaper_item_command(
+        APP_UI_CMD_WALLPAPER_DELETE_REVEAL, 21U);
+
+    message.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_REVEALED;
+    ++message.sequence;
+    wallpaper_controller_state(&message);
+    lv_obj_t *button = wallpaper_delete_button(face);
+    reset_command_counts();
+    assert(lv_obj_send_event(
+               button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert_only_wallpaper_item_command(
+        APP_UI_CMD_WALLPAPER_DELETE_ARM, 21U);
+
+    message.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_ARMED;
+    ++message.sequence;
+    wallpaper_controller_state(&message);
+    reset_command_counts();
+    assert(lv_obj_send_event(
+               button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert_only_wallpaper_item_command(
+        APP_UI_CMD_WALLPAPER_DELETE, 21U);
+
+    message.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_REVEALED;
+    ++message.sequence;
+    wallpaper_controller_state(&message);
+    reset_command_counts();
+    assert(lv_obj_send_event(
+               target, LV_EVENT_CANCEL, NULL) == LV_RESULT_OK);
+    assert_only_wallpaper_item_command(
+        APP_UI_CMD_WALLPAPER_DELETE_CLOSE, 21U);
+    fake_lvgl_finish_animations();
+
+    wallpaper_controller_destroy();
+    assert(s_wallpaper_successful_allocations ==
+           s_wallpaper_successful_frees);
+}
+
 static void test_wallpaper_all_visible_failures_render_empty(void)
 {
     fake_lvgl_reset();
@@ -5949,6 +6035,7 @@ int main(void)
     test_wallpaper_status_progress_error_and_direct_exit();
     test_wallpaper_missing_custom_has_bounded_local_error();
     test_wallpaper_failed_selected_falls_forward_to_ready();
+    test_wallpaper_deferred_failed_selection_deletes_visible_fallback();
     test_wallpaper_all_visible_failures_render_empty();
     test_wallpaper_selected_outside_cache_is_explicit_error();
     test_pomodoro_controller_owns_one_stable_view();

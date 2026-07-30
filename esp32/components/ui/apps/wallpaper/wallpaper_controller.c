@@ -24,6 +24,7 @@ static const char *TAG = "wallpaper_cache";
 static lv_obj_t *s_face;
 static app_ui_wallpaper_state_t s_state;
 static wallpaper_image_cache_t s_cache;
+static uint32_t s_presented_current_item_id;
 static uint32_t s_presented_neighbor_id;
 static int8_t s_presented_neighbor_direction;
 static bool s_rendered;
@@ -52,6 +53,7 @@ static void apply_state_message(const app_ui_msg_t *message);
 
 static void reset_fallback_selection(void)
 {
+    s_presented_current_item_id = 0U;
     s_fallback_item_id = 0U;
     s_fallback_source_item_id = 0U;
     s_fallback_visible_index = 0U;
@@ -208,6 +210,9 @@ static const wallpaper_cache_entry_t *cache_find_fallback_ready(
 
 static uint32_t effective_selected_item_id(void)
 {
+    if (s_presented_current_item_id != 0U) {
+        return s_presented_current_item_id;
+    }
     return s_fallback_item_id != 0U &&
                    s_fallback_source_item_id ==
                        s_state.selected_item_id
@@ -1036,9 +1041,7 @@ static bool delete_reveal(void *context)
             APP_UI_WALLPAPER_DELETE_CLOSED) {
         return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_REVEAL,
-            state == &s_state
-                ? effective_selected_item_id()
-                : state->selected_item_id);
+            effective_selected_item_id());
     }
     return false;
 }
@@ -1057,17 +1060,13 @@ static void delete_tap(void *context)
         APP_UI_WALLPAPER_DELETE_REVEALED) {
         post_command(
             APP_UI_CMD_WALLPAPER_DELETE_ARM,
-            state == &s_state
-                ? effective_selected_item_id()
-                : state->selected_item_id);
+            effective_selected_item_id());
     } else if (
         state->delete_state ==
         APP_UI_WALLPAPER_DELETE_ARMED) {
         post_command(
             APP_UI_CMD_WALLPAPER_DELETE,
-            state == &s_state
-                ? effective_selected_item_id()
-                : state->selected_item_id);
+            effective_selected_item_id());
     }
 }
 
@@ -1078,14 +1077,13 @@ static bool delete_close(void *context)
         s_deferred_state_valid
             ? &s_deferred_state.payload.wallpaper
             : &s_state;
+    const uint32_t item_id = effective_selected_item_id();
     if (state->delete_state !=
             APP_UI_WALLPAPER_DELETE_PENDING &&
-        state->selected_item_id != 0U) {
+        item_id != 0U) {
         return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
-            state == &s_state
-                ? effective_selected_item_id()
-                : state->selected_item_id);
+            item_id);
     }
     return false;
 }
@@ -1186,6 +1184,8 @@ static void render(void)
         s_fallback_select_pending_id = 0U;
         s_fallback_select_pending_source_id = 0U;
     }
+    s_presented_current_item_id =
+        current != NULL ? current->item_id : 0U;
     const wallpaper_cache_entry_t *neighbor = NULL;
     bool neighbor_failed = false;
     clear_presented_neighbor();
