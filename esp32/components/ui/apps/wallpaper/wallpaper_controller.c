@@ -39,10 +39,24 @@ static bool s_session_sequence_floor_valid;
 static uint32_t s_session_sequence_floor;
 static lv_timer_t *s_cache_warm_timer;
 static uint32_t s_cache_warm_timer_generation;
+static uint32_t s_fallback_item_id;
+static uint32_t s_fallback_source_item_id;
+static uint16_t s_fallback_visible_index;
+static uint32_t s_fallback_select_pending_id;
+static uint32_t s_fallback_select_pending_source_id;
 
 static void render(void);
 static void cache_warm_next(void *raw_generation);
 static void apply_state_message(const app_ui_msg_t *message);
+
+static void reset_fallback_selection(void)
+{
+    s_fallback_item_id = 0U;
+    s_fallback_source_item_id = 0U;
+    s_fallback_visible_index = 0U;
+    s_fallback_select_pending_id = 0U;
+    s_fallback_select_pending_source_id = 0U;
+}
 
 static bool post_command(
     app_ui_command_type_t type, uint32_t item_id)
@@ -77,6 +91,28 @@ static const app_ui_wallpaper_item_t *resolve_visible_index(
     return resolve_visible_index_from(&s_state, visible_index);
 }
 
+static bool visible_index_for_item(
+    uint32_t item_id, uint16_t *visible_index)
+{
+    if (item_id == 0U || visible_index == NULL) {
+        return false;
+    }
+    for (uint8_t relative = 0U;
+         relative < s_state.item_count &&
+         relative < APP_UI_WALLPAPER_PAGE_ITEMS;
+         ++relative) {
+        const app_ui_wallpaper_item_t *item =
+            &s_state.items[relative];
+        if (item->available != 0U &&
+            item->item_id == item_id) {
+            *visible_index =
+                (uint16_t)(s_state.page_offset + relative);
+            return true;
+        }
+    }
+    return false;
+}
+
 static wallpaper_cache_entry_t *cache_find(uint32_t item_id)
 {
     if (item_id == 0U) {
@@ -99,6 +135,92 @@ static const wallpaper_cache_entry_t *cache_find_ready(
                    entry->state == WALLPAPER_CACHE_READY
                ? entry
                : NULL;
+}
+
+static bool cache_all_visible_items_failed(void)
+{
+    bool any_visible = false;
+    for (uint8_t relative = 0U;
+         relative < s_state.item_count &&
+         relative < APP_UI_WALLPAPER_PAGE_ITEMS;
+         ++relative) {
+        const app_ui_wallpaper_item_t *item =
+            &s_state.items[relative];
+        if (item->available == 0U) {
+            continue;
+        }
+        any_visible = true;
+        const wallpaper_cache_entry_t *entry =
+            cache_find(item->item_id);
+        if (entry == NULL ||
+            entry->state != WALLPAPER_CACHE_FAILED) {
+            return false;
+        }
+    }
+    return any_visible;
+}
+
+static const wallpaper_cache_entry_t *cache_find_fallback_ready(
+    uint16_t *visible_index)
+{
+    if (visible_index == NULL || s_state.total_count <= 1U) {
+        return NULL;
+    }
+    uint16_t selected_index = s_state.focused_visible_index;
+    (void)visible_index_for_item(
+        s_state.selected_item_id, &selected_index);
+    if (selected_index >= s_state.total_count) {
+        selected_index = 0U;
+    }
+    for (uint16_t distance = 1U;
+         distance < s_state.total_count; ++distance) {
+        const uint16_t next_index = (uint16_t)(
+            (selected_index + distance) % s_state.total_count);
+        const app_ui_wallpaper_item_t *next =
+            resolve_visible_index(next_index);
+        const wallpaper_cache_entry_t *entry =
+            next != NULL
+                ? cache_find_ready(next->item_id)
+                : NULL;
+        if (entry != NULL) {
+            *visible_index = next_index;
+            return entry;
+        }
+        const uint16_t previous_index = (uint16_t)(
+            (selected_index + s_state.total_count - distance) %
+            s_state.total_count);
+        if (previous_index == next_index) {
+            continue;
+        }
+        const app_ui_wallpaper_item_t *previous =
+            resolve_visible_index(previous_index);
+        entry = previous != NULL
+                    ? cache_find_ready(previous->item_id)
+                    : NULL;
+        if (entry != NULL) {
+            *visible_index = previous_index;
+            return entry;
+        }
+    }
+    return NULL;
+}
+
+static uint32_t effective_selected_item_id(void)
+{
+    return s_fallback_item_id != 0U &&
+                   s_fallback_source_item_id ==
+                       s_state.selected_item_id
+               ? s_fallback_item_id
+               : s_state.selected_item_id;
+}
+
+static uint16_t effective_focused_visible_index(void)
+{
+    return s_fallback_item_id != 0U &&
+                   s_fallback_source_item_id ==
+                       s_state.selected_item_id
+               ? s_fallback_visible_index
+               : s_state.focused_visible_index;
 }
 
 static void clear_presented_neighbor(void)
@@ -655,7 +777,7 @@ static void format_status(
         status = "Loading wallpapers";
         detail = "Preparing images";
         data->status_visible = true;
-    } else if (s_local_image_error) {
+    } else if (s_local_image_error && !data->empty) {
         status = "Error";
         detail = "Wallpaper unavailable";
         data->status_visible = true;
@@ -845,14 +967,14 @@ static bool swipe_begin(
         APP_UI_WALLPAPER_DELETE_CLOSED) {
         (void)post_command(
             APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
-            s_state.selected_item_id);
+            effective_selected_item_id());
     }
     if (s_state.total_count <= 1U) {
         return false;
     }
     const uint16_t focused =
-        s_state.focused_visible_index < s_state.total_count
-            ? s_state.focused_visible_index
+        effective_focused_visible_index() < s_state.total_count
+            ? effective_focused_visible_index()
             : 0U;
     const uint16_t target_index =
         direction > 0
@@ -918,7 +1040,9 @@ static bool delete_reveal(void *context)
             APP_UI_WALLPAPER_DELETE_CLOSED) {
         return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_REVEAL,
-            state->selected_item_id);
+            state == &s_state
+                ? effective_selected_item_id()
+                : state->selected_item_id);
     }
     return false;
 }
@@ -937,13 +1061,17 @@ static void delete_tap(void *context)
         APP_UI_WALLPAPER_DELETE_REVEALED) {
         post_command(
             APP_UI_CMD_WALLPAPER_DELETE_ARM,
-            state->selected_item_id);
+            state == &s_state
+                ? effective_selected_item_id()
+                : state->selected_item_id);
     } else if (
         state->delete_state ==
         APP_UI_WALLPAPER_DELETE_ARMED) {
         post_command(
             APP_UI_CMD_WALLPAPER_DELETE,
-            state->selected_item_id);
+            state == &s_state
+                ? effective_selected_item_id()
+                : state->selected_item_id);
     }
 }
 
@@ -959,7 +1087,9 @@ static bool delete_close(void *context)
         state->selected_item_id != 0U) {
         return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
-            state->selected_item_id);
+            state == &s_state
+                ? effective_selected_item_id()
+                : state->selected_item_id);
     }
     return false;
 }
@@ -1024,6 +1154,42 @@ static void render(void)
         cache_find_ready(s_state.selected_item_id);
     const wallpaper_cache_entry_t *current_metadata =
         cache_find(s_state.selected_item_id);
+    uint16_t focused_index = s_state.focused_visible_index;
+    s_fallback_item_id = 0U;
+    s_fallback_source_item_id = 0U;
+    s_fallback_visible_index = 0U;
+    if (current == NULL && !s_cache.warming &&
+        current_metadata != NULL &&
+        current_metadata->state == WALLPAPER_CACHE_FAILED) {
+        const wallpaper_cache_entry_t *fallback =
+            cache_find_fallback_ready(&focused_index);
+        if (fallback != NULL) {
+            current = fallback;
+            current_metadata = fallback;
+            s_fallback_item_id = fallback->item_id;
+            s_fallback_source_item_id =
+                s_state.selected_item_id;
+            s_fallback_visible_index = focused_index;
+            if (s_fallback_select_pending_id !=
+                    fallback->item_id ||
+                s_fallback_select_pending_source_id !=
+                    s_state.selected_item_id) {
+                if (post_command(
+                        APP_UI_CMD_WALLPAPER_SELECT,
+                        fallback->item_id)) {
+                    s_fallback_select_pending_id =
+                        fallback->item_id;
+                    s_fallback_select_pending_source_id =
+                        s_state.selected_item_id;
+                }
+            }
+        }
+    } else if (current != NULL &&
+               s_state.selected_item_id ==
+                   s_fallback_select_pending_id) {
+        s_fallback_select_pending_id = 0U;
+        s_fallback_select_pending_source_id = 0U;
+    }
     const wallpaper_cache_entry_t *neighbor = NULL;
     bool neighbor_failed = false;
     clear_presented_neighbor();
@@ -1057,11 +1223,14 @@ static void render(void)
             current != NULL ? current->item_id : 0U,
         .neighbor_item_id = s_presented_neighbor_id,
         .state_sequence = s_state_sequence,
-        .focused_index = s_state.focused_visible_index,
+        .focused_index = focused_index,
         .total_count = s_state.total_count,
         .neighbor_direction = s_presented_neighbor_direction,
         .delete_state = s_state.delete_state,
-        .empty = s_state.total_count == 0U,
+        .empty =
+            s_state.total_count == 0U ||
+            (!s_cache.warming &&
+             cache_all_visible_items_failed()),
         .delete_blocked = delete_blocked(),
         .transition_active =
             s_state.transition_active != 0U,
@@ -1070,8 +1239,7 @@ static void render(void)
         .input_enabled =
             !s_cache.warming &&
             (s_state.total_count == 0U ||
-             cache_find_ready(
-                 s_state.selected_item_id) != NULL),
+             current != NULL),
     };
     (void)snprintf(
         data.title, sizeof(data.title), "%s",
@@ -1100,6 +1268,7 @@ void wallpaper_controller_build(lv_obj_t *screen)
     cache_release_all();
     memset(&s_state, 0, sizeof(s_state));
     s_cache.generation = 1U;
+    reset_fallback_selection();
     s_state_sequence = 0U;
     memset(&s_deferred_state, 0, sizeof(s_deferred_state));
     s_deferred_state_valid = false;
@@ -1138,6 +1307,7 @@ void wallpaper_controller_destroy(void)
     clean_view();
     ++s_cache.generation;
     cache_release_all();
+    reset_fallback_selection();
     s_face = NULL;
     s_rendered = false;
 }
@@ -1161,6 +1331,7 @@ void wallpaper_controller_leave(void)
     clean_view();
     ++s_cache.generation;
     cache_release_all();
+    reset_fallback_selection();
     s_rendered = false;
 }
 
@@ -1183,6 +1354,7 @@ static void apply_state_message(const app_ui_msg_t *message)
             clean_view();
             ++s_cache.generation;
             cache_release_all();
+            reset_fallback_selection();
             s_rendered = false;
             s_exit_dispatched = true;
             deactivate_session();
