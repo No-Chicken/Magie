@@ -70,6 +70,9 @@ static int32_t s_current_y;
 static int32_t s_vertical_settle_target;
 static bool s_reveal_latched;
 static bool s_consume_trailing_click;
+static uint16_t s_horizontal_position_updates;
+static uint32_t s_last_position_tick;
+static uint32_t s_max_position_gap_ms;
 
 static void delete_ack_timer(void)
 {
@@ -177,6 +180,30 @@ static void show(lv_obj_t *object, bool visible)
     }
 }
 
+static void reset_horizontal_position_diagnostic(void)
+{
+    s_horizontal_position_updates = 0U;
+    s_max_position_gap_ms = 0U;
+#ifdef ESP_PLATFORM
+    s_last_position_tick = lv_tick_get();
+#else
+    s_last_position_tick = 0U;
+#endif
+}
+
+static void record_horizontal_position_update(void)
+{
+    uint32_t gap_ms = 0U;
+#ifdef ESP_PLATFORM
+    gap_ms = lv_tick_elaps(s_last_position_tick);
+    s_last_position_tick = lv_tick_get();
+#endif
+    ++s_horizontal_position_updates;
+    if (gap_ms > s_max_position_gap_ms) {
+        s_max_position_gap_ms = gap_ms;
+    }
+}
+
 static void cancel_hold(void)
 {
     if (!s_hold_cancelled && s_callbacks != NULL &&
@@ -195,6 +222,17 @@ static int32_t neighbor_origin(void)
 
 static void position_horizontal(int32_t offset)
 {
+    if (s_data.neighbor_image == NULL) {
+        if (valid(s_current_image)) {
+            lv_obj_set_pos(s_current_image, 0, 0);
+            s_current_y = 0;
+            s_reveal_latched = false;
+        }
+        if (valid(s_neighbor_image)) {
+            lv_obj_set_pos(s_neighbor_image, 0, 0);
+        }
+        return;
+    }
     if (valid(s_current_image)) {
         lv_obj_set_pos(s_current_image, offset, 0);
         s_current_y = 0;
@@ -222,6 +260,17 @@ static void clear_horizontal_neighbor(void)
         show(s_neighbor_image, false);
         lv_obj_set_pos(s_neighbor_image, 0, 0);
     }
+}
+
+static void reject_horizontal_neighbor(
+    bool transition_active, int8_t direction)
+{
+    const int32_t offset = s_drag.offset;
+    clear_horizontal_neighbor();
+    s_drag.offset = offset;
+    s_data.neighbor_failed = true;
+    s_data.transition_active = transition_active;
+    s_data.neighbor_direction = direction;
 }
 
 static bool bind_horizontal_neighbor(
@@ -359,7 +408,14 @@ static void begin_horizontal_settle(bool commit)
     s_settle_commits = commit;
     s_settle_select_current =
         !commit && s_navigation_accepted;
-    const int32_t current_start = s_drag.offset;
+    const bool has_neighbor =
+        s_navigation_accepted &&
+        s_data.neighbor_image != NULL;
+    if (!has_neighbor) {
+        position_horizontal(0);
+    }
+    const int32_t current_start =
+        has_neighbor ? s_drag.offset : 0;
     if (commit && s_data.neighbor_image != NULL) {
         const int32_t origin = neighbor_origin();
         start_animation(
@@ -714,6 +770,7 @@ static void input_event_cb(lv_event_t *event)
         s_delete_reveal_requested = false;
         s_release_pending = false;
         s_release_wants_commit = false;
+        reset_horizontal_position_diagnostic();
         if (s_callbacks->hold_begin != NULL) {
             s_callbacks->hold_begin(s_callbacks->context);
         }
@@ -731,9 +788,16 @@ static void input_event_cb(lv_event_t *event)
         s_consume_trailing_click = false;
         WALLPAPER_INPUT_LOG(
             "cancel code=%d axis=%u offset=%ld total=%u "
-            "delete_state=%u reveal_intent=%u",
+            "direction=%d updates=%u max_gap_ms=%lu commit=0 "
+            "current=%lu neighbor=%lu delete_state=%u "
+            "reveal_intent=%u",
             (int)code, (unsigned)s_drag.axis,
             (long)s_drag.offset, (unsigned)s_data.total_count,
+            (int)s_drag.navigation_direction,
+            (unsigned)s_horizontal_position_updates,
+            (unsigned long)s_max_position_gap_ms,
+            (unsigned long)s_data.current_item_id,
+            (unsigned long)s_data.neighbor_item_id,
             (unsigned)s_data.delete_state,
             (unsigned)s_reveal_intent);
         if (s_reveal_intent ==
@@ -779,10 +843,12 @@ static void input_event_cb(lv_event_t *event)
                     }
                 }
             }
-            if (s_navigation_accepted) {
+            if (s_navigation_accepted &&
+                s_data.neighbor_image != NULL) {
+                record_horizontal_position_update();
                 position_horizontal(s_drag.offset);
             } else {
-                clear_horizontal_neighbor();
+                position_horizontal(0);
             }
         } else if (axis == WALLPAPER_VIEW_DRAG_VERTICAL) {
             cancel_hold();
@@ -834,23 +900,32 @@ static void input_event_cb(lv_event_t *event)
         s_pressed = false;
         s_consume_trailing_click =
             s_drag.axis != WALLPAPER_VIEW_DRAG_UNDECIDED;
+        const bool commit_intent =
+            s_drag.axis == WALLPAPER_VIEW_DRAG_HORIZONTAL &&
+            abs(s_drag.offset) >= WALLPAPER_VIEW_COMMIT_PX &&
+            ((s_drag.navigation_direction > 0 &&
+              s_drag.offset < 0) ||
+             (s_drag.navigation_direction < 0 &&
+              s_drag.offset > 0));
         WALLPAPER_INPUT_LOG(
             "release axis=%u offset=%ld total=%u trailing=%u "
-            "delete_state=%u reveal_intent=%u",
+            "direction=%d updates=%u max_gap_ms=%lu commit=%u "
+            "current=%lu neighbor=%lu delete_state=%u "
+            "reveal_intent=%u",
             (unsigned)s_drag.axis, (long)s_drag.offset,
             (unsigned)s_data.total_count,
             s_consume_trailing_click ? 1U : 0U,
+            (int)s_drag.navigation_direction,
+            (unsigned)s_horizontal_position_updates,
+            (unsigned long)s_max_position_gap_ms,
+            commit_intent ? 1U : 0U,
+            (unsigned long)s_data.current_item_id,
+            (unsigned long)s_data.neighbor_item_id,
             (unsigned)s_data.delete_state,
             (unsigned)s_reveal_intent);
         if (s_drag.axis == WALLPAPER_VIEW_DRAG_HORIZONTAL) {
             s_release_pending = true;
-            s_release_wants_commit =
-                abs(s_drag.offset) >=
-                    WALLPAPER_VIEW_COMMIT_PX &&
-                ((s_drag.navigation_direction > 0 &&
-                  s_drag.offset < 0) ||
-                 (s_drag.navigation_direction < 0 &&
-                  s_drag.offset > 0));
+            s_release_wants_commit = commit_intent;
             resolve_release();
         } else if (
             s_drag.axis == WALLPAPER_VIEW_DRAG_VERTICAL) {
@@ -1031,6 +1106,10 @@ static bool create_view(lv_obj_t *parent)
     lv_obj_add_flag(s_input_target, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(s_input_target, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_clip_corner(s_input_target, true, 0);
+    lv_obj_set_style_bg_color(
+        s_input_target, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(
+        s_input_target, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_input_target, 0, 0);
     lv_obj_set_style_pad_all(s_input_target, 0, 0);
     s_current_image = create_image(s_input_target);
@@ -1139,9 +1218,13 @@ static void update_view(void)
         lv_obj_set_pos(s_neighbor_image, origin, 0);
     } else if (
         s_pressed &&
-        s_drag.axis == WALLPAPER_VIEW_DRAG_HORIZONTAL &&
-        s_data.neighbor_image != NULL) {
-        position_horizontal(s_drag.offset);
+        s_drag.axis == WALLPAPER_VIEW_DRAG_HORIZONTAL) {
+        if (s_navigation_accepted &&
+            s_data.neighbor_image != NULL) {
+            position_horizontal(s_drag.offset);
+        } else {
+            position_horizontal(0);
+        }
     }
 
     char footer[WALLPAPER_VIEW_DETAIL_BYTES];
@@ -1346,6 +1429,25 @@ void wallpaper_view_apply_semantic_ack(
         s_data.neighbor_direction = ack->neighbor_direction;
         s_data.transition_active = ack->transition_active;
         s_data.neighbor_failed = ack->neighbor_failed;
+        if (s_navigation_accepted &&
+            s_drag.axis ==
+                WALLPAPER_VIEW_DRAG_HORIZONTAL) {
+            wallpaper_view_neighbor_t neighbor = {
+                .image = ack->neighbor_image,
+                .item_id = ack->neighbor_item_id,
+                .direction = ack->neighbor_direction,
+            };
+            if (ack->neighbor_image != NULL &&
+                bind_horizontal_neighbor(&neighbor)) {
+                position_horizontal(s_drag.offset);
+            } else if (
+                ack->neighbor_failed ||
+                ack->transition_active) {
+                reject_horizontal_neighbor(
+                    ack->transition_active,
+                    ack->neighbor_direction);
+            }
+        }
     }
     if (entering_pending) {
         delete_reveal_ack_timer();
@@ -1612,4 +1714,7 @@ void wallpaper_view_stop(void)
     s_vertical_settle_target = 0;
     s_reveal_latched = false;
     s_consume_trailing_click = false;
+    s_horizontal_position_updates = 0U;
+    s_last_position_tick = 0U;
+    s_max_position_gap_ms = 0U;
 }

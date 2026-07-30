@@ -49,20 +49,28 @@ static bool post_command(
     return app_ui_command_post(&command) == ESP_OK;
 }
 
-static const app_ui_wallpaper_item_t *resolve_visible_index(
+static const app_ui_wallpaper_item_t *resolve_visible_index_from(
+    const app_ui_wallpaper_state_t *state,
     uint16_t visible_index)
 {
-    if (visible_index < s_state.page_offset) {
+    if (state == NULL ||
+        visible_index < state->page_offset) {
         return NULL;
     }
     const uint16_t relative =
-        (uint16_t)(visible_index - s_state.page_offset);
-    if (relative >= s_state.item_count ||
+        (uint16_t)(visible_index - state->page_offset);
+    if (relative >= state->item_count ||
         relative >= APP_UI_WALLPAPER_PAGE_ITEMS ||
-        s_state.items[relative].available == 0U) {
+        state->items[relative].available == 0U) {
         return NULL;
     }
-    return &s_state.items[relative];
+    return &state->items[relative];
+}
+
+static const app_ui_wallpaper_item_t *resolve_visible_index(
+    uint16_t visible_index)
+{
+    return resolve_visible_index_from(&s_state, visible_index);
 }
 
 static wallpaper_cache_entry_t *cache_find(uint32_t item_id)
@@ -87,6 +95,12 @@ static const wallpaper_cache_entry_t *cache_find_ready(
                    entry->state == WALLPAPER_CACHE_READY
                ? entry
                : NULL;
+}
+
+static void clear_presented_neighbor(void)
+{
+    s_presented_neighbor_id = 0U;
+    s_presented_neighbor_direction = 0;
 }
 
 static bool cache_identity_matches(
@@ -127,8 +141,7 @@ static void cache_release_all(void)
     }
     memset(&s_cache, 0, sizeof(s_cache));
     s_cache.generation = generation;
-    s_presented_neighbor_id = 0U;
-    s_presented_neighbor_direction = 0;
+    clear_presented_neighbor();
 }
 
 static bool cache_state_is_bounded(
@@ -727,26 +740,44 @@ static void apply_interaction_semantic_ack(
         .delete_blocked = delete_blocked_for(state),
         .transition_active = state->transition_active != 0U,
     };
-    if (ack.transition_active &&
-        state->transition_target_visible_index >=
-            state->page_offset) {
-        const uint16_t relative = (uint16_t)(
-            state->transition_target_visible_index -
-            state->page_offset);
-        if (relative < state->item_count &&
-            relative < APP_UI_WALLPAPER_PAGE_ITEMS &&
-            state->items[relative].available != 0U) {
-            const wallpaper_cache_entry_t *entry =
-                cache_find(state->items[relative].item_id);
-            if (entry != NULL &&
-                entry->state == WALLPAPER_CACHE_READY) {
-                ack.neighbor_image = entry->descriptor;
-                ack.neighbor_item_id = entry->item_id;
-            } else if (
-                entry != NULL &&
-                entry->state == WALLPAPER_CACHE_FAILED) {
-                ack.neighbor_failed = true;
+    if (ack.transition_active) {
+        const app_ui_wallpaper_item_t *target =
+            resolve_visible_index_from(
+                state,
+                state->transition_target_visible_index);
+        const wallpaper_cache_entry_t *entry =
+            target != NULL
+                ? cache_find_ready(target->item_id)
+                : NULL;
+        const bool presented_matches =
+            target != NULL &&
+            s_presented_neighbor_id == target->item_id &&
+            s_presented_neighbor_direction ==
+                state->transition_direction;
+        if (entry != NULL && entry->descriptor != NULL) {
+            if (!presented_matches) {
+                s_presented_neighbor_id = entry->item_id;
+                s_presented_neighbor_direction =
+                    state->transition_direction;
             }
+            ack.neighbor_image = entry->descriptor;
+            ack.neighbor_item_id = entry->item_id;
+        } else {
+            ack.neighbor_failed = true;
+            clear_presented_neighbor();
+        }
+    } else if (s_presented_neighbor_id != 0U) {
+        const wallpaper_cache_entry_t *presented =
+            cache_find_ready(s_presented_neighbor_id);
+        if (presented != NULL &&
+            presented->descriptor != NULL) {
+            ack.neighbor_image = presented->descriptor;
+            ack.neighbor_item_id = presented->item_id;
+            ack.neighbor_direction =
+                s_presented_neighbor_direction;
+        } else {
+            ack.neighbor_failed = true;
+            clear_presented_neighbor();
         }
     }
     wallpaper_view_apply_semantic_ack(&ack);
@@ -761,7 +792,9 @@ static bool swipe_begin(
         return false;
     }
     memset(neighbor, 0, sizeof(*neighbor));
-    if ((s_deferred_state_valid &&
+    clear_presented_neighbor();
+    if (s_cache.warming ||
+        (s_deferred_state_valid &&
          (s_deferred_state.payload.wallpaper.transition_active !=
               0U ||
           s_deferred_state.payload.wallpaper.delete_state ==
@@ -797,14 +830,19 @@ static bool swipe_begin(
         target != NULL
             ? cache_find_ready(target->item_id)
             : NULL;
-    if (entry == NULL || entry->descriptor == NULL ||
-        !post_command(
+    if (entry == NULL || entry->descriptor == NULL) {
+        return false;
+    }
+    if (!post_command(
         direction > 0
             ? APP_UI_CMD_WALLPAPER_NEXT_PAGE
             : APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE,
         0U)) {
+        clear_presented_neighbor();
         return false;
     }
+    s_presented_neighbor_id = entry->item_id;
+    s_presented_neighbor_direction = direction;
     neighbor->image = entry->descriptor;
     neighbor->item_id = entry->item_id;
     neighbor->direction = direction;
@@ -951,8 +989,7 @@ static void render(void)
         cache_find(s_state.selected_item_id);
     const wallpaper_cache_entry_t *neighbor = NULL;
     bool neighbor_failed = false;
-    s_presented_neighbor_id = 0U;
-    s_presented_neighbor_direction = 0;
+    clear_presented_neighbor();
     if (s_state.transition_active != 0U) {
         const app_ui_wallpaper_item_t *target =
             resolve_visible_index(
