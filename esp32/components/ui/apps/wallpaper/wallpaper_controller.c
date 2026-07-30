@@ -952,14 +952,18 @@ static bool swipe_begin(
     }
     memset(neighbor, 0, sizeof(*neighbor));
     clear_presented_neighbor();
+    const app_ui_wallpaper_state_t *authoritative =
+        s_deferred_state_valid
+            ? &s_deferred_state.payload.wallpaper
+            : &s_state;
     if (s_cache.warming ||
-        (s_deferred_state_valid &&
-         (s_deferred_state.payload.wallpaper.transition_active !=
-              0U ||
-          s_deferred_state.payload.wallpaper.delete_state ==
-              APP_UI_WALLPAPER_DELETE_PENDING)) ||
-        s_state.transition_active != 0U ||
-        s_state.delete_state ==
+        authoritative->delete_state ==
+            APP_UI_WALLPAPER_DELETE_PENDING ||
+        (authoritative->transition_active != 0U &&
+         authoritative->transition_direction == direction)) {
+        return false;
+    }
+    if (s_state.delete_state ==
             APP_UI_WALLPAPER_DELETE_PENDING) {
         return false;
     }
@@ -969,22 +973,25 @@ static bool swipe_begin(
             APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
             effective_selected_item_id());
     }
-    if (s_state.total_count <= 1U) {
+    if (authoritative->total_count <= 1U) {
         return false;
     }
     const uint16_t focused =
-        effective_focused_visible_index() < s_state.total_count
+        effective_focused_visible_index() <
+                authoritative->total_count
             ? effective_focused_visible_index()
             : 0U;
     const uint16_t target_index =
         direction > 0
             ? (uint16_t)(
-                  (focused + 1U) % s_state.total_count)
+                  (focused + 1U) %
+                  authoritative->total_count)
             : (uint16_t)(
-                  (focused + s_state.total_count - 1U) %
-                  s_state.total_count);
+                  (focused + authoritative->total_count - 1U) %
+                  authoritative->total_count);
     const app_ui_wallpaper_item_t *target =
-        resolve_visible_index(target_index);
+        resolve_visible_index_from(
+            authoritative, target_index);
     const wallpaper_cache_entry_t *entry =
         target != NULL
             ? cache_find_ready(target->item_id)

@@ -705,8 +705,12 @@ static bool navigate(
 {
     if (task->delete_state ==
             APP_UI_WALLPAPER_DELETE_PENDING ||
-        task->state.transition_active ||
         wallpaper_state_is_empty(&task->state)) {
+        return false;
+    }
+    const int8_t direction = forward ? 1 : -1;
+    if (task->state.transition_active &&
+        task->state.transition_direction == direction) {
         return false;
     }
     const uint16_t target =
@@ -725,6 +729,9 @@ static bool navigate(
     if (!target_loaded &&
         !command_queue_has_capacity(task, 1U, false)) {
         return false;
+    }
+    if (task->state.transition_active) {
+        wallpaper_state_cancel_transition(&task->state);
     }
     const bool changed =
         forward ? wallpaper_state_focus_next(&task->state)
