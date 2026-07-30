@@ -2943,6 +2943,45 @@ static void test_wallpaper_all_visible_failures_render_empty(void)
     wallpaper_controller_destroy();
 }
 
+static void test_wallpaper_selected_outside_cache_is_explicit_error(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    app_ui_msg_t message =
+        wallpaper_full_cache_message(999U, 3U);
+    wallpaper_controller_state(&message);
+    wallpaper_finish_cache_warm();
+
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    lv_obj_t *target = wallpaper_target(face);
+    lv_obj_t *status = fake_lvgl_child_at(face, 2U);
+    lv_obj_t *detail = fake_lvgl_child_at(face, 3U);
+    assert(fake_lvgl_image_source(
+               wallpaper_current_visual(target)) == NULL);
+    assert((fake_lvgl_flags(status) &
+            LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert((fake_lvgl_flags(detail) &
+            LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert(strcmp(
+               fake_lvgl_label_text(status), "Error") == 0);
+    assert(strcmp(
+               fake_lvgl_label_text(detail),
+               "Wallpaper unavailable") == 0);
+    assert((fake_lvgl_flags(
+                fake_lvgl_child_at(face, 6U)) &
+            LV_OBJ_FLAG_HIDDEN) != 0U);
+
+    reset_command_counts();
+    wallpaper_press(target, 220, 220);
+    wallpaper_move(target, 180, 220);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 0U);
+    wallpaper_controller_destroy();
+}
+
 static app_ui_msg_t pomodoro_message(
     uint32_t remaining_seconds, uint8_t running, uint8_t phase)
 {
@@ -5911,6 +5950,7 @@ int main(void)
     test_wallpaper_missing_custom_has_bounded_local_error();
     test_wallpaper_failed_selected_falls_forward_to_ready();
     test_wallpaper_all_visible_failures_render_empty();
+    test_wallpaper_selected_outside_cache_is_explicit_error();
     test_pomodoro_controller_owns_one_stable_view();
     test_pomodoro_hold_and_settings_regression_matrix();
     test_pomodoro_destroy_has_no_deferred_view_access();

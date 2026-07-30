@@ -762,7 +762,11 @@ static void format_status(
         status = "Loading wallpapers";
         detail = "Preparing images";
         data->status_visible = true;
-    } else if (s_local_image_error && !data->empty) {
+    } else if (
+        !data->empty &&
+        (s_local_image_error ||
+         (s_state.total_count > 0U &&
+          data->current_image == NULL))) {
         status = "Error";
         detail = "Wallpaper unavailable";
         data->status_visible = true;
