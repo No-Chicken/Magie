@@ -555,6 +555,10 @@ complete, unpaged identity set only: `page_offset == 0`,
 `item_count == total_count`, and `total_count <=
 APP_UI_WALLPAPER_PAGE_ITEMS`. Increasing that product capacity requires a
 coordinated repository, UI cache, PSRAM-budget, and architecture-test change.
+The complete set contains at most one built-in and at most three custom
+identities. Unknown kinds, duplicate item IDs, duplicate custom blob keys,
+multiple built-ins, and a fourth custom identity fail closed before any image
+allocation or asynchronous warmup.
 
 ### 15.4 BSP image ownership and forbidden edges
 
@@ -579,6 +583,22 @@ creates a fresh bounded cache and is the retry path.
 The View receives only borrowed `const lv_image_dsc_t *` descriptors for the
 duration of the Controller-owned cache. It never owns or releases pixel
 buffers, performs Flash I/O, or interprets blob keys.
+
+Wallpaper interaction is an atomic descriptor-borrowing interval. From
+`PRESSED` through authoritative acknowledgement, release, and settle
+completion, the Controller does not reconcile identities, load or release
+images, allocate a replacement render tree, or rewrite labels. The View may
+receive only a lightweight semantic acknowledgement for transition and delete
+state. A horizontal drag is admitted only after the Controller resolves a
+ready cached target and successfully posts the navigation command; failure
+clears the borrowed neighbor and keeps the current image at `x == 0`.
+
+During that interval the Controller retains only the newest value snapshot,
+using wrap-safe sequence comparison, and applies it once after the View reports
+interaction completion. `leave`, `destroy`, and successful direct exit cancel
+that deferred snapshot, close the UI session, and record a sequence floor.
+Late state cannot recreate the View or warm the cache while closed. After an
+explicit re-entry, only a state strictly newer than that floor may render.
 
 The permanent rejected edges are:
 

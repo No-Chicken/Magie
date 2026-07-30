@@ -57,7 +57,26 @@ typedef struct {
 } wallpaper_view_render_data_t;
 
 typedef struct {
-    bool (*swipe_begin)(int8_t direction, void *context);
+    const lv_image_dsc_t *image;
+    uint32_t item_id;
+    int8_t direction;
+} wallpaper_view_neighbor_t;
+
+typedef struct {
+    const lv_image_dsc_t *neighbor_image;
+    uint32_t neighbor_item_id;
+    uint32_t state_sequence;
+    int8_t neighbor_direction;
+    app_ui_wallpaper_delete_state_t delete_state;
+    bool delete_blocked;
+    bool transition_active;
+    bool neighbor_failed;
+} wallpaper_view_semantic_ack_t;
+
+typedef struct {
+    bool (*swipe_begin)(
+        int8_t direction, wallpaper_view_neighbor_t *neighbor,
+        void *context);
     void (*transition_complete)(uint32_t item_id, void *context);
     void (*transition_cancel)(uint32_t item_id, void *context);
     bool (*delete_reveal)(void *context);
@@ -66,6 +85,7 @@ typedef struct {
     void (*hold_begin)(void *context);
     void (*hold_release)(void *context);
     void (*hold_cancel)(void *context);
+    void (*interaction_complete)(void *context);
     void *context;
 } wallpaper_view_callbacks_t;
 
@@ -77,5 +97,8 @@ bool wallpaper_view_render_icon(lv_obj_t *parent);
 bool wallpaper_view_render_carousel(
     lv_obj_t *parent, const wallpaper_view_render_data_t *data,
     const wallpaper_view_callbacks_t *callbacks);
+bool wallpaper_view_interaction_active(void);
+void wallpaper_view_apply_semantic_ack(
+    const wallpaper_view_semantic_ack_t *ack);
 void wallpaper_view_set_hold_progress(bool active, uint8_t percent);
 void wallpaper_view_stop(void);

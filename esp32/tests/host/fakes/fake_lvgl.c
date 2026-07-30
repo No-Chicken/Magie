@@ -30,6 +30,7 @@ static lv_obj_t *s_active_screen;
 static lv_obj_t *s_auto_delete_screen;
 static uint32_t s_timer_handler_calls;
 static uint32_t s_clean_call_count;
+static uint32_t s_label_set_text_count;
 static lv_indev_t s_indev;
 static uint32_t s_successful_creates_before_failure;
 static bool s_create_failure_armed;
@@ -56,6 +57,7 @@ void fake_lvgl_reset(void)
     s_auto_delete_screen = NULL;
     s_timer_handler_calls = 0U;
     s_clean_call_count = 0U;
+    s_label_set_text_count = 0U;
     memset(s_async_calls, 0, sizeof(s_async_calls));
     s_async_call_count = 0U;
     s_successful_creates_before_failure = 0U;
@@ -482,6 +484,7 @@ void lv_label_set_text(lv_obj_t *object, const char *text)
     if (!lv_obj_is_valid(object)) {
         return;
     }
+    ++s_label_set_text_count;
     const char *source = text != NULL ? text : "";
     (void)strncpy(object->text, source, sizeof(object->text) - 1U);
     object->text[sizeof(object->text) - 1U] = '\0';
@@ -901,6 +904,11 @@ uint32_t fake_lvgl_registered_callback_count(void)
 uint32_t fake_lvgl_clean_call_count(void)
 {
     return s_clean_call_count;
+}
+
+uint32_t fake_lvgl_label_set_text_count(void)
+{
+    return s_label_set_text_count;
 }
 
 lv_obj_t *fake_lvgl_child_at(lv_obj_t *parent, size_t index)

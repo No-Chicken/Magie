@@ -128,10 +128,20 @@ if ($controllerHeader -match '\bwallpaper_image_slot_t\b' -or
     throw 'Wallpaper cache bounds or retired two-slot type regressed'
 }
 if ($controller -notmatch (
-        '(?s)state->total_count\s*<=\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +
-        'state->page_offset\s*==\s*0U.*?' +
-        'state->item_count\s*==\s*state->total_count')) {
+        '(?s)state->total_count\s*>\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +
+        'state->page_offset\s*!=\s*0U.*?' +
+        'state->item_count\s*!=\s*state->total_count')) {
     throw 'Wallpaper cache must accept only one bounded complete identity set'
+}
+foreach ($identityFence in @(
+    'built_in_count\s*>\s*1U',
+    'custom_count\s*>\s*3U',
+    'item->item_id\s*==\s*prior->item_id',
+    'item->blob_key\s*,\s*prior->blob_key'
+)) {
+    if ($controller -notmatch $identityFence) {
+        throw "Wallpaper identity-set fence missing: $identityFence"
+    }
 }
 if ($controller -match
         '\bwallpaper_view_render_(?:gallery|fullscreen)\b' -or
@@ -175,6 +185,7 @@ if ($controller -notmatch (
 foreach ($borrowed in @(
     'const\s+lv_image_dsc_t\s*\*\s*current_image\s*;',
     'const\s+lv_image_dsc_t\s*\*\s*neighbor_image\s*;',
+    'wallpaper_view_neighbor_t\s*\*\s*neighbor',
     'bool\s+cache_loading\s*;',
     'bool\s+input_enabled\s*;'
 )) {
@@ -189,6 +200,37 @@ if ($controller -notmatch (
         '(?s)\.cache_loading\s*=\s*s_cache\.warming.*?' +
         '\.input_enabled\s*=')) {
     throw 'Wallpaper borrowed descriptors or input gate are not rendered'
+}
+foreach ($interactionFence in @(
+    'wallpaper_view_interaction_active',
+    'wallpaper_view_apply_semantic_ack',
+    'wallpaper_view_semantic_ack_t',
+    's_deferred_state_valid',
+    'interaction_complete',
+    'deactivate_session',
+    's_reentry_requires_newer'
+)) {
+    if (-not $uiWallpaper.Contains($interactionFence)) {
+        throw "Wallpaper atomic interaction/session fence missing: $interactionFence"
+    }
+}
+if ($controller -notmatch (
+        '(?s)wallpaper_view_interaction_active\s*\(\s*\).*?' +
+        's_deferred_state\s*=\s*\*message\s*;.*?' +
+        'apply_interaction_semantic_ack\s*\(\s*message\s*\)\s*;.*?' +
+        'return\s*;') -or
+    $controller -notmatch (
+        '(?s)cache_find_ready\s*\(\s*target->item_id\s*\).*?' +
+        'post_command\s*\(.*?' +
+        'neighbor->image\s*=\s*entry->descriptor')) {
+    throw 'Wallpaper interaction fence or ready-neighbor command admission regressed'
+}
+if ($controller -notmatch (
+        '(?s)if\s*\(\s*!s_session_active\s*\)\s*\{\s*return\s*;') -or
+    $controller -notmatch (
+        '(?s)s_reentry_requires_newer.*?' +
+        'state_sequence_after\s*\(')) {
+    throw 'Wallpaper leave/destroy/direct-exit stale-state fence regressed'
 }
 foreach ($gesture in @(
     'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',

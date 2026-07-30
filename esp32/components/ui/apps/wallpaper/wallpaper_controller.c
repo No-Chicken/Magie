@@ -28,9 +28,17 @@ static bool s_rendered;
 static bool s_exit_dispatched;
 static bool s_local_image_error;
 static uint32_t s_state_sequence;
+static app_ui_msg_t s_deferred_state;
+static bool s_deferred_state_valid;
+static bool s_session_active;
+static bool s_state_seen;
+static bool s_reentry_requires_newer;
+static bool s_session_sequence_floor_valid;
+static uint32_t s_session_sequence_floor;
 
 static void render(void);
 static void cache_warm_next(void *raw_generation);
+static void apply_state_message(const app_ui_msg_t *message);
 
 static bool post_command(
     app_ui_command_type_t type, uint32_t item_id)
@@ -126,10 +134,47 @@ static void cache_release_all(void)
 static bool cache_state_is_bounded(
     const app_ui_wallpaper_state_t *state)
 {
-    return state != NULL &&
-           state->total_count <= APP_UI_WALLPAPER_PAGE_ITEMS &&
-           state->page_offset == 0U &&
-           state->item_count == state->total_count;
+    if (state == NULL ||
+        state->total_count > APP_UI_WALLPAPER_PAGE_ITEMS ||
+        state->page_offset != 0U ||
+        state->item_count != state->total_count) {
+        return false;
+    }
+    uint8_t built_in_count = 0U;
+    uint8_t custom_count = 0U;
+    for (uint8_t index = 0U;
+         index < state->item_count; ++index) {
+        const app_ui_wallpaper_item_t *item =
+            &state->items[index];
+        if (item->kind ==
+            APP_UI_WALLPAPER_ITEM_BUILT_IN) {
+            ++built_in_count;
+        } else if (
+            item->kind == APP_UI_WALLPAPER_ITEM_CUSTOM) {
+            ++custom_count;
+        } else {
+            return false;
+        }
+        if (built_in_count > 1U || custom_count > 3U) {
+            return false;
+        }
+        for (uint8_t previous = 0U;
+             previous < index; ++previous) {
+            const app_ui_wallpaper_item_t *prior =
+                &state->items[previous];
+            if (item->item_id == prior->item_id ||
+                (item->kind ==
+                     APP_UI_WALLPAPER_ITEM_CUSTOM &&
+                 prior->kind ==
+                     APP_UI_WALLPAPER_ITEM_CUSTOM &&
+                 strncmp(
+                     item->blob_key, prior->blob_key,
+                     sizeof(item->blob_key)) == 0)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 static const app_ui_wallpaper_item_t *cache_desired_item_at(
@@ -611,20 +656,117 @@ static void format_status(
 
 static bool delete_blocked(void)
 {
-    return s_state.delete_state ==
+    const app_ui_wallpaper_state_t *state =
+        s_deferred_state_valid
+            ? &s_deferred_state.payload.wallpaper
+            : &s_state;
+    return state->delete_state ==
                APP_UI_WALLPAPER_DELETE_PENDING ||
-           s_state.ble_status ==
+           state->ble_status ==
                APP_UI_WALLPAPER_BLE_STATUS_PAIRING ||
-           s_state.ble_status ==
+           state->ble_status ==
                APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING ||
-           s_state.total_count == 0U ||
-           s_state.selected_item_id == 0U;
+           state->total_count == 0U ||
+           state->selected_item_id == 0U;
 }
 
-static bool swipe_begin(int8_t direction, void *context)
+static bool delete_blocked_for(
+    const app_ui_wallpaper_state_t *state)
+{
+    return state == NULL ||
+           state->delete_state ==
+               APP_UI_WALLPAPER_DELETE_PENDING ||
+           state->ble_status ==
+               APP_UI_WALLPAPER_BLE_STATUS_PAIRING ||
+           state->ble_status ==
+               APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING ||
+           state->total_count == 0U ||
+           state->selected_item_id == 0U;
+}
+
+static bool state_sequence_after(
+    uint32_t sequence, uint32_t baseline)
+{
+    return (int32_t)(sequence - baseline) > 0;
+}
+
+static bool state_sequence_at_or_after(
+    uint32_t sequence, uint32_t baseline)
+{
+    return (int32_t)(sequence - baseline) >= 0;
+}
+
+static void deactivate_session(void)
+{
+    bool floor_valid = s_state_seen;
+    uint32_t floor = s_state_sequence;
+    if (s_deferred_state_valid &&
+        (!floor_valid ||
+         state_sequence_at_or_after(
+             s_deferred_state.sequence, floor))) {
+        floor = s_deferred_state.sequence;
+        floor_valid = true;
+    }
+    s_session_active = false;
+    s_session_sequence_floor = floor;
+    s_session_sequence_floor_valid = floor_valid;
+    s_reentry_requires_newer = floor_valid;
+    s_deferred_state_valid = false;
+    memset(&s_deferred_state, 0, sizeof(s_deferred_state));
+}
+
+static void apply_interaction_semantic_ack(
+    const app_ui_msg_t *message)
+{
+    const app_ui_wallpaper_state_t *state =
+        &message->payload.wallpaper;
+    wallpaper_view_semantic_ack_t ack = {
+        .state_sequence = message->sequence,
+        .neighbor_direction = state->transition_direction,
+        .delete_state = state->delete_state,
+        .delete_blocked = delete_blocked_for(state),
+        .transition_active = state->transition_active != 0U,
+    };
+    if (ack.transition_active &&
+        state->transition_target_visible_index >=
+            state->page_offset) {
+        const uint16_t relative = (uint16_t)(
+            state->transition_target_visible_index -
+            state->page_offset);
+        if (relative < state->item_count &&
+            relative < APP_UI_WALLPAPER_PAGE_ITEMS &&
+            state->items[relative].available != 0U) {
+            const wallpaper_cache_entry_t *entry =
+                cache_find(state->items[relative].item_id);
+            if (entry != NULL &&
+                entry->state == WALLPAPER_CACHE_READY) {
+                ack.neighbor_image = entry->descriptor;
+                ack.neighbor_item_id = entry->item_id;
+            } else if (
+                entry != NULL &&
+                entry->state == WALLPAPER_CACHE_FAILED) {
+                ack.neighbor_failed = true;
+            }
+        }
+    }
+    wallpaper_view_apply_semantic_ack(&ack);
+}
+
+static bool swipe_begin(
+    int8_t direction, wallpaper_view_neighbor_t *neighbor,
+    void *context)
 {
     (void)context;
-    if (s_state.transition_active != 0U ||
+    if (neighbor == NULL) {
+        return false;
+    }
+    memset(neighbor, 0, sizeof(*neighbor));
+    if ((s_deferred_state_valid &&
+         (s_deferred_state.payload.wallpaper.transition_active !=
+              0U ||
+          s_deferred_state.payload.wallpaper.delete_state ==
+              APP_UI_WALLPAPER_DELETE_PENDING)) ||
+        s_state.transition_active != 0U ||
         s_state.delete_state ==
             APP_UI_WALLPAPER_DELETE_PENDING) {
         return false;
@@ -638,19 +780,42 @@ static bool swipe_begin(int8_t direction, void *context)
     if (s_state.total_count <= 1U) {
         return false;
     }
-    return post_command(
+    const uint16_t focused =
+        s_state.focused_visible_index < s_state.total_count
+            ? s_state.focused_visible_index
+            : 0U;
+    const uint16_t target_index =
+        direction > 0
+            ? (uint16_t)(
+                  (focused + 1U) % s_state.total_count)
+            : (uint16_t)(
+                  (focused + s_state.total_count - 1U) %
+                  s_state.total_count);
+    const app_ui_wallpaper_item_t *target =
+        resolve_visible_index(target_index);
+    const wallpaper_cache_entry_t *entry =
+        target != NULL
+            ? cache_find_ready(target->item_id)
+            : NULL;
+    if (entry == NULL || entry->descriptor == NULL ||
+        !post_command(
         direction > 0
             ? APP_UI_CMD_WALLPAPER_NEXT_PAGE
             : APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE,
-        0U);
+        0U)) {
+        return false;
+    }
+    neighbor->image = entry->descriptor;
+    neighbor->item_id = entry->item_id;
+    neighbor->direction = direction;
+    return true;
 }
 
 static void transition_complete(
     uint32_t item_id, void *context)
 {
     (void)context;
-    if (s_state.transition_active != 0U &&
-        item_id != 0U) {
+    if (item_id != 0U) {
         (void)post_command(
             APP_UI_CMD_WALLPAPER_SELECT, item_id);
     }
@@ -669,12 +834,16 @@ static void transition_cancel(
 static bool delete_reveal(void *context)
 {
     (void)context;
+    const app_ui_wallpaper_state_t *state =
+        s_deferred_state_valid
+            ? &s_deferred_state.payload.wallpaper
+            : &s_state;
     if (!delete_blocked() &&
-        s_state.delete_state ==
+        state->delete_state ==
             APP_UI_WALLPAPER_DELETE_CLOSED) {
         return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_REVEAL,
-            s_state.selected_item_id);
+            state->selected_item_id);
     }
     return false;
 }
@@ -682,32 +851,40 @@ static bool delete_reveal(void *context)
 static void delete_tap(void *context)
 {
     (void)context;
+    const app_ui_wallpaper_state_t *state =
+        s_deferred_state_valid
+            ? &s_deferred_state.payload.wallpaper
+            : &s_state;
     if (delete_blocked()) {
         return;
     }
-    if (s_state.delete_state ==
+    if (state->delete_state ==
         APP_UI_WALLPAPER_DELETE_REVEALED) {
         post_command(
             APP_UI_CMD_WALLPAPER_DELETE_ARM,
-            s_state.selected_item_id);
+            state->selected_item_id);
     } else if (
-        s_state.delete_state ==
+        state->delete_state ==
         APP_UI_WALLPAPER_DELETE_ARMED) {
         post_command(
             APP_UI_CMD_WALLPAPER_DELETE,
-            s_state.selected_item_id);
+            state->selected_item_id);
     }
 }
 
 static bool delete_close(void *context)
 {
     (void)context;
-    if (s_state.delete_state !=
+    const app_ui_wallpaper_state_t *state =
+        s_deferred_state_valid
+            ? &s_deferred_state.payload.wallpaper
+            : &s_state;
+    if (state->delete_state !=
             APP_UI_WALLPAPER_DELETE_PENDING &&
-        s_state.selected_item_id != 0U) {
+        state->selected_item_id != 0U) {
         return post_command(
             APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
-            s_state.selected_item_id);
+            state->selected_item_id);
     }
     return false;
 }
@@ -730,6 +907,18 @@ static void hold_cancel(void *context)
     post_command(APP_UI_CMD_HOLD_CANCEL, 0U);
 }
 
+static void interaction_complete(void *context)
+{
+    (void)context;
+    if (!s_deferred_state_valid) {
+        return;
+    }
+    const app_ui_msg_t deferred = s_deferred_state;
+    s_deferred_state_valid = false;
+    memset(&s_deferred_state, 0, sizeof(s_deferred_state));
+    apply_state_message(&deferred);
+}
+
 static const wallpaper_view_callbacks_t s_callbacks = {
     .swipe_begin = swipe_begin,
     .transition_complete = transition_complete,
@@ -740,6 +929,7 @@ static const wallpaper_view_callbacks_t s_callbacks = {
     .hold_begin = hold_begin,
     .hold_release = hold_release,
     .hold_cancel = hold_cancel,
+    .interaction_complete = interaction_complete,
 };
 
 static void clean_view(void)
@@ -837,6 +1027,13 @@ void wallpaper_controller_build(lv_obj_t *screen)
     memset(&s_state, 0, sizeof(s_state));
     s_cache.generation = 1U;
     s_state_sequence = 0U;
+    memset(&s_deferred_state, 0, sizeof(s_deferred_state));
+    s_deferred_state_valid = false;
+    s_session_active = true;
+    s_state_seen = false;
+    s_reentry_requires_newer = false;
+    s_session_sequence_floor_valid = false;
+    s_session_sequence_floor = 0U;
     s_exit_dispatched = false;
     s_local_image_error = false;
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
@@ -860,6 +1057,7 @@ void wallpaper_controller_build(lv_obj_t *screen)
 
 void wallpaper_controller_destroy(void)
 {
+    deactivate_session();
     post_command(APP_UI_CMD_HOLD_CANCEL, 0U);
     post_command(APP_UI_CMD_CLOSE_APP, 0U);
     cancel_cache_warm();
@@ -872,11 +1070,17 @@ void wallpaper_controller_destroy(void)
 
 void wallpaper_controller_enter(void)
 {
+    if (!s_session_active) {
+        s_session_active = true;
+        s_reentry_requires_newer =
+            s_session_sequence_floor_valid;
+    }
     post_command(APP_UI_CMD_OPEN_APP, 0U);
 }
 
 void wallpaper_controller_leave(void)
 {
+    deactivate_session();
     post_command(APP_UI_CMD_HOLD_CANCEL, 0U);
     post_command(APP_UI_CMD_CLOSE_APP, 0U);
     cancel_cache_warm();
@@ -886,7 +1090,7 @@ void wallpaper_controller_leave(void)
     s_rendered = false;
 }
 
-void wallpaper_controller_state(const app_ui_msg_t *message)
+static void apply_state_message(const app_ui_msg_t *message)
 {
     if (message == NULL ||
         message->type != APP_UI_STATE_WALLPAPER) {
@@ -897,6 +1101,7 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
     const bool sequence_changed =
         message->sequence != s_state_sequence;
     s_state_sequence = message->sequence;
+    s_state_seen = true;
     if (next.exit_requested != 0U || next.page == 0U) {
         if (!s_exit_dispatched &&
             pm_goto_direct("launcher") == ESP_OK) {
@@ -904,7 +1109,9 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
             clean_view();
             ++s_cache.generation;
             cache_release_all();
+            s_rendered = false;
             s_exit_dispatched = true;
+            deactivate_session();
         }
         return;
     }
@@ -945,6 +1152,50 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
             s_state.hold_active != 0U,
             s_state.hold_percent);
     }
+}
+
+void wallpaper_controller_state(const app_ui_msg_t *message)
+{
+    if (message == NULL ||
+        message->type != APP_UI_STATE_WALLPAPER) {
+        return;
+    }
+    if (!s_session_active) {
+        return;
+    }
+    if (s_reentry_requires_newer) {
+        if (!state_sequence_after(
+                message->sequence,
+                s_session_sequence_floor)) {
+            return;
+        }
+        s_reentry_requires_newer = false;
+    }
+    const app_ui_wallpaper_state_t *next =
+        &message->payload.wallpaper;
+    if (wallpaper_view_interaction_active() &&
+        next->exit_requested == 0U && next->page != 0U) {
+        const uint32_t baseline =
+            s_deferred_state_valid
+                ? s_deferred_state.sequence
+                : s_state_sequence;
+        if (!state_sequence_at_or_after(
+                message->sequence, baseline)) {
+            return;
+        }
+        if (!s_deferred_state_valid ||
+            state_sequence_after(
+                message->sequence,
+                s_deferred_state.sequence) ||
+            message->sequence == s_deferred_state.sequence) {
+            s_deferred_state = *message;
+            s_deferred_state_valid = true;
+        }
+        apply_interaction_semantic_ack(message);
+        return;
+    }
+    s_deferred_state_valid = false;
+    apply_state_message(message);
 }
 
 bool wallpaper_controller_render_icon(lv_obj_t *parent)

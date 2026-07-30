@@ -193,10 +193,20 @@ if ($wallpaperRepositoryHeader -notmatch (
     throw 'Wallpaper repository must remain one built-in plus three custom'
 }
 if ($wallpaperController -notmatch (
-        '(?s)state->total_count\s*<=\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +
-        'state->page_offset\s*==\s*0U.*?' +
-        'state->item_count\s*==\s*state->total_count')) {
+        '(?s)state->total_count\s*>\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +
+        'state->page_offset\s*!=\s*0U.*?' +
+        'state->item_count\s*!=\s*state->total_count')) {
     throw 'Wallpaper full cache must reject paging or partial identity sets'
+}
+foreach ($identityFence in @(
+    'built_in_count\s*>\s*1U',
+    'custom_count\s*>\s*3U',
+    'item->item_id\s*==\s*prior->item_id',
+    'item->blob_key\s*,\s*prior->blob_key'
+)) {
+    if ($wallpaperController -notmatch $identityFence) {
+        throw "Wallpaper full-cache identity fence missing: $identityFence"
+    }
 }
 if ($wallpaperController -notmatch (
         '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;') -or
@@ -209,6 +219,7 @@ if ($wallpaperController -notmatch (
 foreach ($borrowed in @(
     'const\s+lv_image_dsc_t\s*\*\s*current_image\s*;',
     'const\s+lv_image_dsc_t\s*\*\s*neighbor_image\s*;',
+    'wallpaper_view_neighbor_t\s*\*\s*neighbor',
     'bool\s+cache_loading\s*;',
     'bool\s+input_enabled\s*;'
 )) {
@@ -223,6 +234,22 @@ if ($wallpaperView -match
         '(?s)\.current_image\s*=.*?current->descriptor.*?' +
         '\.neighbor_image\s*=.*?neighbor->descriptor')) {
     throw 'Wallpaper View must borrow descriptors without image ownership'
+}
+foreach ($atomicFence in @(
+    'wallpaper_view_interaction_active',
+    'wallpaper_view_apply_semantic_ack',
+    'wallpaper_view_semantic_ack_t',
+    's_deferred_state_valid',
+    'interaction_complete',
+    'deactivate_session',
+    's_reentry_requires_newer'
+)) {
+    if (-not (
+        $wallpaperController +
+        $wallpaperViewHeader +
+        $wallpaperView).Contains($atomicFence)) {
+        throw "Wallpaper atomic interaction/session fence missing: $atomicFence"
+    }
 }
 foreach ($behavior in @(
     'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',

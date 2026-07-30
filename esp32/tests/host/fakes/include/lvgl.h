@@ -315,6 +315,7 @@ uint32_t fake_lvgl_cancel_async(
     lv_async_cb_t callback, void *user_data);
 uint32_t fake_lvgl_registered_callback_count(void);
 uint32_t fake_lvgl_clean_call_count(void);
+uint32_t fake_lvgl_label_set_text_count(void);
 lv_obj_t *fake_lvgl_child_at(lv_obj_t *parent, size_t index);
 size_t fake_lvgl_event_count(const lv_obj_t *object,
                              lv_event_code_t filter);

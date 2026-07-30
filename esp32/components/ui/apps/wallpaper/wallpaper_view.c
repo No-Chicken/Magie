@@ -40,6 +40,7 @@ static const wallpaper_view_callbacks_t *s_callbacks;
 static wallpaper_view_render_data_t s_data;
 static wallpaper_view_drag_t s_drag;
 static bool s_pressed;
+static bool s_interaction_active;
 static bool s_hold_cancelled;
 static bool s_navigation_requested;
 static bool s_navigation_accepted;
@@ -206,6 +207,47 @@ static void position_horizontal(int32_t offset)
     }
 }
 
+static void clear_horizontal_neighbor(void)
+{
+    s_data.neighbor_image = NULL;
+    s_data.neighbor_item_id = 0U;
+    s_data.neighbor_direction = 0;
+    s_data.neighbor_failed = false;
+    s_drag.offset = 0;
+    if (valid(s_current_image)) {
+        lv_obj_set_pos(s_current_image, 0, 0);
+    }
+    if (valid(s_neighbor_image)) {
+        lv_image_set_src(s_neighbor_image, NULL);
+        show(s_neighbor_image, false);
+        lv_obj_set_pos(s_neighbor_image, 0, 0);
+    }
+}
+
+static bool bind_horizontal_neighbor(
+    const wallpaper_view_neighbor_t *neighbor)
+{
+    if (neighbor == NULL || neighbor->image == NULL ||
+        neighbor->item_id == 0U || neighbor->direction == 0 ||
+        !valid(s_neighbor_image)) {
+        clear_horizontal_neighbor();
+        return false;
+    }
+    s_data.neighbor_image = neighbor->image;
+    s_data.neighbor_item_id = neighbor->item_id;
+    s_data.neighbor_direction = neighbor->direction;
+    s_data.neighbor_failed = false;
+    lv_image_set_src(s_neighbor_image, neighbor->image);
+    show(s_neighbor_image, true);
+    lv_obj_set_pos(
+        s_neighbor_image,
+        neighbor->direction > 0
+            ? WALLPAPER_VIEW_IMAGE_PX
+            : -WALLPAPER_VIEW_IMAGE_PX,
+        0);
+    return true;
+}
+
 static void position_vertical(int32_t offset)
 {
     const int32_t position = s_drag_base_y + offset;
@@ -252,6 +294,18 @@ static void cancel_animations(void)
     }
 }
 
+static void complete_interaction(void)
+{
+    if (!s_interaction_active) {
+        return;
+    }
+    s_interaction_active = false;
+    if (s_callbacks != NULL &&
+        s_callbacks->interaction_complete != NULL) {
+        s_callbacks->interaction_complete(s_callbacks->context);
+    }
+}
+
 static void settle_ready(lv_anim_t *animation)
 {
     (void)animation;
@@ -274,6 +328,7 @@ static void settle_ready(lv_anim_t *animation)
         s_callbacks->transition_cancel(
             s_data.current_item_id, s_callbacks->context);
     }
+    complete_interaction();
 }
 
 static void start_animation(
@@ -338,6 +393,7 @@ static void vertical_settle_ready(lv_anim_t *animation)
     s_reveal_latched =
         s_vertical_settle_target ==
         WALLPAPER_VIEW_DELETE_REVEAL_PX;
+    complete_interaction();
 }
 
 static void begin_vertical_settle(int32_t target)
@@ -649,6 +705,7 @@ static void input_event_cb(lv_event_t *event)
         s_consume_trailing_click = false;
         s_drag_base_y = s_current_y;
         s_pressed = true;
+        s_interaction_active = true;
         s_hold_cancelled = false;
         s_navigation_requested = false;
         s_navigation_accepted = false;
@@ -705,13 +762,25 @@ static void input_event_cb(lv_event_t *event)
             if (!s_navigation_requested) {
                 s_navigation_requested = true;
                 if (s_callbacks->swipe_begin != NULL) {
+                    wallpaper_view_neighbor_t neighbor = {0};
                     s_navigation_accepted =
                         s_callbacks->swipe_begin(
                             s_drag.navigation_direction,
+                            &neighbor,
                             s_callbacks->context);
+                    if (s_navigation_accepted) {
+                        s_navigation_accepted =
+                            bind_horizontal_neighbor(&neighbor);
+                    } else {
+                        clear_horizontal_neighbor();
+                    }
                 }
             }
-            position_horizontal(s_drag.offset);
+            if (s_navigation_accepted) {
+                position_horizontal(s_drag.offset);
+            } else {
+                clear_horizontal_neighbor();
+            }
         } else if (axis == WALLPAPER_VIEW_DRAG_VERTICAL) {
             cancel_hold();
             position_vertical(s_drag.offset);
@@ -823,6 +892,9 @@ static void input_event_cb(lv_event_t *event)
         } else if (!s_hold_cancelled &&
                    s_callbacks->hold_release != NULL) {
             s_callbacks->hold_release(s_callbacks->context);
+            complete_interaction();
+        } else {
+            complete_interaction();
         }
         return;
     }
@@ -847,6 +919,8 @@ static void input_event_cb(lv_event_t *event)
             } else {
                 begin_vertical_settle(0);
             }
+        } else {
+            complete_interaction();
         }
     }
 }
@@ -1150,6 +1224,178 @@ bool wallpaper_view_render_icon(lv_obj_t *parent)
     return true;
 }
 
+void wallpaper_view_apply_semantic_ack(
+    const wallpaper_view_semantic_ack_t *ack)
+{
+    if (ack == NULL || s_parent == NULL ||
+        !valid(s_input_target)) {
+        return;
+    }
+    const bool entering_pending =
+        ack->delete_state ==
+            APP_UI_WALLPAPER_DELETE_PENDING &&
+        s_data.delete_state !=
+            APP_UI_WALLPAPER_DELETE_PENDING;
+    const bool reveal_open =
+        ack->delete_state ==
+            APP_UI_WALLPAPER_DELETE_REVEALED ||
+        ack->delete_state ==
+            APP_UI_WALLPAPER_DELETE_ARMED;
+    const bool authoritative_closed =
+        ack->delete_state ==
+            APP_UI_WALLPAPER_DELETE_CLOSED &&
+        state_sequence_after(
+            ack->state_sequence,
+            s_close_barrier_sequence);
+    const bool reveal_rejected =
+        s_reveal_intent ==
+            WALLPAPER_REVEAL_INTENT_WAITING_OPEN &&
+        ack->delete_state ==
+            APP_UI_WALLPAPER_DELETE_CLOSED &&
+        ack->delete_blocked;
+    bool settle_reveal = false;
+    bool settle_closed = false;
+    bool ensure_close = false;
+    if (!entering_pending) {
+        if (reveal_open) {
+            if (s_reveal_intent ==
+                WALLPAPER_REVEAL_INTENT_CLOSE_RECOVERY) {
+                s_reveal_latched = false;
+                ensure_close = true;
+            } else if (
+                s_reveal_intent ==
+                    WALLPAPER_REVEAL_INTENT_WAITING_OPEN &&
+                s_active_reveal_generation != 0U) {
+                delete_reveal_ack_timer();
+                s_delete_reveal_requested = false;
+                s_reveal_intent =
+                    WALLPAPER_REVEAL_INTENT_OPEN;
+                s_reveal_latched = true;
+                settle_reveal = !s_pressed;
+            } else if (
+                s_reveal_intent ==
+                    WALLPAPER_REVEAL_INTENT_ADMITTED &&
+                s_active_reveal_generation != 0U &&
+                s_pressed) {
+                s_reveal_intent =
+                    WALLPAPER_REVEAL_INTENT_ACKED_BEFORE_RELEASE;
+                s_reveal_latched = false;
+            } else if (
+                s_reveal_intent ==
+                    WALLPAPER_REVEAL_INTENT_IDLE) {
+                s_reveal_intent =
+                    WALLPAPER_REVEAL_INTENT_OPEN;
+                s_reveal_latched = true;
+                settle_reveal = !s_pressed;
+            } else if (
+                s_reveal_intent ==
+                WALLPAPER_REVEAL_INTENT_OPEN) {
+                s_reveal_latched = true;
+            }
+        } else if (reveal_rejected) {
+            delete_reveal_ack_timer();
+            s_delete_reveal_requested = false;
+            s_active_reveal_generation = 0U;
+            s_reveal_intent =
+                WALLPAPER_REVEAL_INTENT_IDLE;
+            s_reveal_latched = false;
+            settle_closed = !s_pressed;
+        } else if (
+            ack->delete_state ==
+            APP_UI_WALLPAPER_DELETE_CLOSED) {
+            if (s_reveal_intent ==
+                    WALLPAPER_REVEAL_INTENT_CLOSE_RECOVERY &&
+                authoritative_closed) {
+                delete_close_retry_timer();
+                s_close_retry_attempts = 0U;
+                s_close_command_admitted = false;
+                s_active_reveal_generation = 0U;
+                s_reveal_intent =
+                    WALLPAPER_REVEAL_INTENT_IDLE;
+                s_reveal_latched = false;
+                settle_closed = !s_pressed;
+            } else if (
+                s_reveal_intent ==
+                    WALLPAPER_REVEAL_INTENT_OPEN ||
+                s_reveal_intent ==
+                    WALLPAPER_REVEAL_INTENT_ACKED_BEFORE_RELEASE) {
+                s_active_reveal_generation = 0U;
+                s_reveal_intent =
+                    WALLPAPER_REVEAL_INTENT_IDLE;
+                s_reveal_latched = false;
+                settle_closed = !s_pressed;
+            }
+        }
+    }
+    s_data.state_sequence = ack->state_sequence;
+    s_data.delete_state = ack->delete_state;
+    s_data.delete_blocked = ack->delete_blocked;
+    if (!s_settling) {
+        s_data.neighbor_image = ack->neighbor_image;
+        s_data.neighbor_item_id = ack->neighbor_item_id;
+        s_data.neighbor_direction = ack->neighbor_direction;
+        s_data.transition_active = ack->transition_active;
+        s_data.neighbor_failed = ack->neighbor_failed;
+    }
+    if (ensure_close) {
+        try_close_recovery_admission();
+    }
+    if (settle_reveal) {
+        begin_vertical_settle(
+            WALLPAPER_VIEW_DELETE_REVEAL_PX);
+    } else if (settle_closed) {
+        begin_vertical_settle(0);
+    }
+    if (entering_pending) {
+        const bool cancel_transition =
+            s_navigation_accepted;
+        cancel_hold();
+        delete_ack_timer();
+        delete_reveal_ack_timer();
+        delete_close_retry_timer();
+        cancel_animations();
+        s_pressed = false;
+        s_navigation_requested = false;
+        s_navigation_accepted = false;
+        s_release_pending = false;
+        s_release_wants_commit = false;
+        s_delete_reveal_requested = false;
+        s_reveal_intent = WALLPAPER_REVEAL_INTENT_IDLE;
+        s_active_reveal_generation = 0U;
+        s_close_barrier_sequence = s_data.state_sequence;
+        s_close_retry_attempts = 0U;
+        s_close_command_admitted = false;
+        s_settling = false;
+        s_vertical_settling = false;
+        s_settle_commits = false;
+        s_settle_select_current = false;
+        memset(&s_drag, 0, sizeof(s_drag));
+        if (valid(s_current_image)) {
+            lv_obj_set_pos(s_current_image, 0, 0);
+            s_current_y = 0;
+            s_reveal_latched = false;
+        }
+        if (valid(s_neighbor_image)) {
+            const int32_t origin =
+                s_data.neighbor_direction > 0
+                    ? WALLPAPER_VIEW_IMAGE_PX
+                    : -WALLPAPER_VIEW_IMAGE_PX;
+            lv_obj_set_pos(s_neighbor_image, origin, 0);
+        }
+        if (cancel_transition &&
+            s_callbacks != NULL &&
+            s_callbacks->transition_cancel != NULL &&
+            s_data.current_item_id != 0U) {
+            s_callbacks->transition_cancel(
+                s_data.current_item_id,
+                s_callbacks->context);
+        }
+        complete_interaction();
+        return;
+    }
+    resolve_release();
+}
+
 bool wallpaper_view_render_carousel(
     lv_obj_t *parent, const wallpaper_view_render_data_t *data,
     const wallpaper_view_callbacks_t *callbacks)
@@ -1337,6 +1583,11 @@ void wallpaper_view_set_hold_progress(bool active, uint8_t percent)
     }
 }
 
+bool wallpaper_view_interaction_active(void)
+{
+    return s_interaction_active;
+}
+
 void wallpaper_view_stop(void)
 {
     unregister_input_events();
@@ -1363,6 +1614,7 @@ void wallpaper_view_stop(void)
     memset(&s_data, 0, sizeof(s_data));
     memset(&s_drag, 0, sizeof(s_drag));
     s_pressed = false;
+    s_interaction_active = false;
     s_hold_cancelled = false;
     s_navigation_requested = false;
     s_navigation_accepted = false;
