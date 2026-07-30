@@ -47,6 +47,7 @@ static uint32_t s_fallback_select_pending_source_id;
 
 static void render(void);
 static void cache_warm_next(void *raw_generation);
+static void cache_warm_timer_cb(lv_timer_t *timer);
 static void apply_state_message(const app_ui_msg_t *message);
 
 static void reset_fallback_selection(void)
@@ -530,11 +531,15 @@ static size_t cache_owned_custom_bytes(void)
 
 static bool schedule_cache_warm(void)
 {
-    if (!s_cache.warming || s_cache.warm_scheduled) {
+    if (!s_cache.warming || s_cache.warm_scheduled ||
+        s_cache_warm_timer != NULL) {
         return false;
     }
-    void *token = (void *)(uintptr_t)s_cache.generation;
-    if (lv_async_call(cache_warm_next, token) != LV_RESULT_OK) {
+    s_cache_warm_timer_generation = s_cache.generation;
+    s_cache_warm_timer = lv_timer_create(
+        cache_warm_timer_cb,
+        WALLPAPER_CACHE_WARM_FRAME_DELAY_MS, NULL);
+    if (s_cache_warm_timer == NULL) {
         return false;
     }
     s_cache.warm_scheduled = true;
@@ -558,31 +563,11 @@ static void cache_warm_timer_cb(lv_timer_t *timer)
     cache_warm_next((void *)(uintptr_t)generation);
 }
 
-static bool schedule_cache_warm_after_frame(void)
-{
-    if (!s_cache.warming || s_cache.warm_scheduled ||
-        s_cache_warm_timer != NULL) {
-        return false;
-    }
-    s_cache_warm_timer_generation = s_cache.generation;
-    s_cache_warm_timer = lv_timer_create(
-        cache_warm_timer_cb,
-        WALLPAPER_CACHE_WARM_FRAME_DELAY_MS, NULL);
-    if (s_cache_warm_timer == NULL) {
-        return false;
-    }
-    s_cache.warm_scheduled = true;
-    return true;
-}
-
 static void cancel_cache_warm(void)
 {
     if (s_cache_warm_timer != NULL) {
         lv_timer_del(s_cache_warm_timer);
         s_cache_warm_timer = NULL;
-    } else if (s_cache.warm_scheduled) {
-        void *token = (void *)(uintptr_t)s_cache.generation;
-        (void)lv_async_call_cancel(cache_warm_next, token);
     }
     s_cache.warm_scheduled = false;
 }
@@ -691,7 +676,7 @@ static void cache_warm_next(void *raw_generation)
         }
     }
     if (pending) {
-        if (!schedule_cache_warm_after_frame()) {
+        if (!schedule_cache_warm()) {
             cache_fail_unscheduled_entries();
         }
     } else {
