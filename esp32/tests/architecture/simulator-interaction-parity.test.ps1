@@ -396,7 +396,7 @@ foreach ($stateHeader in @(
     $wallpaperStateHeader
 )) {
     if ($stateHeader -notmatch (
-            '(?m)^#define\s+WALLPAPER_HOLD_DURATION_MS\s+2000U$')) {
+            '(?m)^#define\s+WALLPAPER_HOLD_DURATION_MS\s+2000U\r?$')) {
         throw 'Wallpaper hold duration ABI differs from 2000 ms'
     }
     foreach ($operation in @(
@@ -418,7 +418,7 @@ if ($wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_HOME\b' -or
         '\bWALLPAPER_PAGE_(?:GALLERY|FULLSCREEN)\b') {
     throw 'Firmware Wallpaper page ABI is not HOME/CAROUSEL'
 }
-if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 8U$') {
+if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 8U\r?$') {
     throw 'Firmware UI message ABI is not version 8'
 }
 foreach ($fieldContract in @(
