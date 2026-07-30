@@ -6,7 +6,7 @@
 
 | 项目 | 参数 |
 |------|------|
-| MCU | ESP32-S3（八线 PSRAM 16MB，Flash 32MB，240MHz） |
+| MCU | ESP32-S3（八线 PSRAM 16MB，Flash 16MB，240MHz） |
 | 屏幕 | 1.75" AMOLED，466×466，控制器 **CO5300**，QSPI 接口，RGB565 |
 | 触摸 | 电容触摸，控制器 **CST9217**，I2C |
 
@@ -59,7 +59,7 @@ LVGL **不是线程安全**的：同一时刻只能一个任务碰它。`esp_lvg
 // 业务任务：只塞数据，不碰 LVGL
 app_ui_msg_t m = { .counter = n }; app_ui_post(&m);
 // ui.c 的 lv_timer 回调（LVGL 上下文，无需锁）
-while (app_ui_receive(&m, 0) == ESP_OK) page_main_set_counter(m.counter);
+while (app_ui_receive(&m, 0) == ESP_OK) ui_page_main_set_counter(m.counter);
 ```
 
 **通道 2 — esp_event（系统级/广播事件）**
@@ -68,7 +68,7 @@ while (app_ui_receive(&m, 0) == ESP_OK) page_main_set_counter(m.counter);
 ```c
 static void on_lang_changed_evt(void *a, esp_event_base_t b, int32_t id, void *d) {
     bsp_display_lock(0xFFFFFFFF);   // handler 不在 LVGL 任务，必须加锁
-    pm_notify_lang_changed();
+    lv_lib_pm_notify_lang_changed();
     bsp_display_unlock();
 }
 ```
@@ -77,9 +77,9 @@ static void on_lang_changed_evt(void *a, esp_event_base_t b, int32_t id, void *d
 
 ## i18n 多语言
 
-词条表在 [components/ui/common/lv_i18n.c](components/ui/common/lv_i18n.c)，`[语言][键]` 二维表，调用处用 `_(KEY)` 宏。`i18n_set_lang()` 切换并广播 `APP_EVT_LANG_CHANGED`，UI 收到后 `pm_notify_lang_changed()` 让当前页在 `on_lang_changed` 里重建文本。
+词条表在 [components/ui/common/lv_i18n.c](components/ui/common/lv_i18n.c)，`[语言][键]` 二维表，调用处用 `_(KEY)` 宏。`lv_i18n_set_lang()` 切换并广播 `APP_EVT_LANG_CHANGED`，UI 收到后 `lv_lib_pm_notify_lang_changed()` 让当前页在 `on_lang_changed` 里重建文本。
 
-新增词条：在 `lv_i18n.h` 的 `i18n_key_t` 加键 → 在 `lv_i18n.c` 两种语言各填一行 → 若含新汉字，**重新生成字体子集**（见下）。
+新增词条：在 `lv_i18n.h` 的 `lv_i18n_key_t` 加键 → 在 `lv_i18n.c` 两种语言各填一行 → 若含新汉字，**重新生成字体子集**（见下）。
 
 ## 中文字体子集
 
@@ -139,15 +139,41 @@ idf.py -p <PORT> flash monitor
 
 ## 新增一个页面
 
-页面是自包含模块，实现 `build` + 可选 `destroy` / `on_lang_changed`，注册进管理器。
+页面是自包含模块，实现 `build` + 可选 `destroy` / `on_lang_changed`，注册进管理器（[lv_lib_pm.h](components/ui/common/lv_lib_pm.h)）。UI 层的详细 API 说明、目录规范、与业务层通信的规则、硬性限制，见 [components/ui/README.md](components/ui/README.md)。
 
-1. `components/ui/pages/` 新建 `page_foo.c/.h`，定义 `const pm_page_t page_foo = { .name="foo", .build=build, ... };`
-2. [components/ui/ui.c](components/ui/ui.c) 里 `pm_register(&page_foo);`
-3. [components/ui/CMakeLists.txt](components/ui/CMakeLists.txt) 的 `SRCS` 加 `pages/page_foo.c`。
-4. 任意处 `pm_goto("foo")` 跳转，或 `pm_next()`/`pm_prev()` 循环。
+1. `components/ui/pages/` 新建 `ui_page_foo.c/.h`，定义 `const lv_lib_pm_page_t ui_page_foo = { .name="foo", .build=build, ... };`
+2. [components/ui/ui.c](components/ui/ui.c) 里 `lv_lib_pm_register(&ui_page_foo);`
+3. [components/ui/CMakeLists.txt](components/ui/CMakeLists.txt) 的 `SRCS` 加 `pages/ui_page_foo.c`。
+4. 页面跳转按场景选用：
+   - **横向切换**（tab 之间、首页↔子页替换）用 `lv_lib_pm_goto("foo")`——会清空返回栈，因为旧的返回路径不再指向"回家"的路；`lv_lib_pm_next()`/`lv_lib_pm_prev()` 按注册顺序循环切换，同样清栈。
+   - **往下钻取子菜单**（如 设置 → 网络设置 → WiFi 详情）用 `lv_lib_pm_push("foo")`，会把当前页压栈；对应的返回按钮调用 `lv_lib_pm_pop()` 弹栈返回上一页。`lv_lib_pm_can_pop()` 可用来判断当前是否该显示返回按钮。
+   - 栈深度上限 `LV_LIB_PM_MAX_STACK`（现为 8）、页面注册上限 `LV_LIB_PM_MAX_PAGES`（现为 24）都在 [lv_lib_pm.c](components/ui/common/lv_lib_pm.c) 顶部，页面/菜单层级继续变多时相应上调。
+
+## 命名规范
+
+| 前缀 | 含义 | 举例 |
+|------|------|------|
+| `lv_lib_*` | 自研的、基于 LVGL 但独立于官方 API 的可复用库 | `lv_lib_pm`（页面管理器）、`lv_lib_anim`（动画封装） |
+| `lv_i18n_*` | i18n 多语言专用 | `lv_i18n_get`、`lv_i18n_set_lang` |
+| `ui_page_*` | UI 层具体页面模块 | `ui_page_main`、`ui_page_settings` |
+| `app_*` / `task_*` | 业务层 | `app_ui_post`、`task_demo_start` |
+| `bsp_*` | 板级支持包稳定 API | `bsp_display_start` |
+
+`lv_lib_*` 不用裸 `lv_` 前缀，是为了不让人误以为是 LVGL 官方 API；也特意不叫 `pm_*`，因为它和 ESP-IDF 电源管理的标准缩写 `esp_pm_*` 太像，容易读错、补全时混在一起。
 
 ## 新增一个业务任务
 
 1. `components/app/tasks/` 新建 `task_foo.c/.h`，用 `app_ui_post()`（数据）或 `app_event_post()`（事件）与 UI 通信，**不要直接调 UI**。
 2. [components/app/app.c](components/app/app.c) 的 `app_start()` 里起任务。
 3. [components/app/CMakeLists.txt](components/app/CMakeLists.txt) 加源文件。
+
+## 已知待完善项（TODO）
+
+以下是目前已经想清楚方向、但还没有实现的框架改动，先记录下来，等对应功能真正要落地时再动手：
+
+- **`app_ui_msg_t` 改成 tagged union**：[app_events.h](components/app_events/include/app_events.h) 里现在只有一个 `counter` 字段，是 demo 阶段的占位。等有第二种高频业务数据（比如下面的 BLE 图传进度）时，要改成 `{ msg_type; union { ... }; }` 的形式，避免每加一种数据就要改一次结构体。
+- **蓝牙图传到 flash**：建议按用途分两条路径，都不破坏 `app`/`ui` 的解耦：
+  - 显示用图片：BLE 任务收完一帧写入 flash（`storage` 分区）后，`app_event_post()` 广播一个新事件（如 `APP_EVT_IMAGE_UPDATED`，带文件路径/id），对应页面在 handler 里（需要 `bsp_display_lock`）用 `lv_img` 读文件刷新，走事件总线而非数据队列，因为这是低频状态变化通知。
+  - 固件/资源包：走独立的 OTA/资源更新流程，与 UI 无关；如果要显示传输进度条，因为是高频更新，走 `app_ui_post` 数据队列（这也是上面提到的 tagged union 要解决的场景之一）。
+- **SPIFFS → LittleFS**：当前 `storage` 分区是 SPIFFS（见 `partitions/partitions_16mb.csv`）。如果蓝牙图传会导致频繁的大文件写入/覆盖，SPIFFS 的擦写寿命和无目录树开销会成为问题，建议评估换成 LittleFS（wear leveling 更好，ESP-IDF 有 `esp_littlefs` managed component），只需要改分区类型和存取图片的组件，不影响上层 UI/业务代码。
+- **`pages/` 按功能分子目录**：页面规模扩大到 10+ 且需要分组菜单（如"设置"下面挂多个二级页）时，建议把 `pages/` 从当前的扁平结构改成按功能分子目录（如 `pages/settings/`、`pages/gallery/`），每个页面仍然只需要导出一个 `const lv_lib_pm_page_t ui_page_xxx`，在 `ui.c` 统一 `lv_lib_pm_register`；这是纯组织性调整，可以随着页面增加逐步迁移，不需要一次性搬完。

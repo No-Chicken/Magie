@@ -1,9 +1,9 @@
 #include "ui.h"
 #include "common/lv_lib_pm.h"
 #include "common/lv_i18n.h"
-#include "pages/page_startup.h"
-#include "pages/page_main.h"
-#include "pages/page_settings.h"
+#include "pages/ui_page_startup.h"
+#include "pages/ui_page_main.h"
+#include "pages/ui_page_settings.h"
 
 #include "app_events.h"
 #include "bsp_eebadge.h"
@@ -16,7 +16,7 @@ static void ui_poll_timer(lv_timer_t *t)
     (void)t;
     app_ui_msg_t msg;
     while (app_ui_receive(&msg, 0) == ESP_OK) {
-        page_main_set_counter(msg.counter);
+        ui_page_main_set_counter(msg.counter);
     }
 }
 
@@ -28,22 +28,22 @@ static void on_lang_changed_evt(void *arg, esp_event_base_t base,
 {
     (void)arg; (void)base; (void)id; (void)data;
     bsp_display_lock(0xFFFFFFFF);        /* wait forever */
-    pm_notify_lang_changed();
+    lv_lib_pm_notify_lang_changed();
     bsp_display_unlock();
 }
 
 void ui_init(void)
 {
-    i18n_init(LANG_EN);
+    lv_i18n_init(LV_I18N_LANG_EN);
 
-    pm_init();
-    pm_register(&page_startup);
-    pm_register(&page_main);
-    pm_register(&page_settings);
+    lv_lib_pm_init();
+    lv_lib_pm_register(&ui_page_startup);
+    lv_lib_pm_register(&ui_page_main);
+    lv_lib_pm_register(&ui_page_settings);
 
     lv_timer_create(ui_poll_timer, 50, NULL);
 
     app_event_handler_register(APP_EVT_LANG_CHANGED, on_lang_changed_evt, NULL);
 
-    pm_goto("startup");
+    lv_lib_pm_goto("startup");
 }

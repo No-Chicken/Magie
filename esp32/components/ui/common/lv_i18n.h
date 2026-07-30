@@ -15,36 +15,36 @@ extern "C" {
 #endif
 
 typedef enum {
-    LANG_EN = 0,
-    LANG_ZH,
-    LANG_COUNT,
-} i18n_lang_t;
+    LV_I18N_LANG_EN = 0,
+    LV_I18N_LANG_ZH,
+    LV_I18N_LANG_COUNT,
+} lv_i18n_lang_t;
 
 /* Phrase keys. Keep in sync with the table in lv_i18n.c. */
 typedef enum {
-    I18N_APP_TITLE = 0,
-    I18N_SETTINGS,
-    I18N_BACK,
-    I18N_BRIGHTNESS,
-    I18N_LANGUAGE,
-    I18N_COUNTER,
-    I18N_KEY_COUNT,
-} i18n_key_t;
+    LV_I18N_APP_TITLE = 0,
+    LV_I18N_SETTINGS,
+    LV_I18N_BACK,
+    LV_I18N_BRIGHTNESS,
+    LV_I18N_LANGUAGE,
+    LV_I18N_COUNTER,
+    LV_I18N_KEY_COUNT,
+} lv_i18n_key_t;
 
 /** Set the initial language without broadcasting (call once at init). */
-void i18n_init(i18n_lang_t lang);
+void lv_i18n_init(lv_i18n_lang_t lang);
 
 /** Switch language and broadcast APP_EVT_LANG_CHANGED. */
-void i18n_set_lang(i18n_lang_t lang);
+void lv_i18n_set_lang(lv_i18n_lang_t lang);
 
 /** Current language. */
-i18n_lang_t i18n_get_lang(void);
+lv_i18n_lang_t lv_i18n_get_lang(void);
 
 /** Look up a phrase in the current language. */
-const char *i18n_get(i18n_key_t key);
+const char *lv_i18n_get(lv_i18n_key_t key);
 
 /** Shorthand used at call sites. */
-#define _(key) i18n_get(key)
+#define _(key) lv_i18n_get(key)
 
 #ifdef __cplusplus
 }

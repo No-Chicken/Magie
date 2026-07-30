@@ -15,13 +15,13 @@ extern "C" {
 void ui_style_screen(lv_obj_t *screen);
 
 /** Centered title label (uses the default font). Returns the label. */
-lv_obj_t *ui_title(lv_obj_t *parent, i18n_key_t key);
+lv_obj_t *ui_title(lv_obj_t *parent, lv_i18n_key_t key);
 
 /** A text label with the default font. Returns the label. */
 lv_obj_t *ui_label(lv_obj_t *parent, const char *text);
 
 /** A button with a centered i18n caption and a click callback. */
-lv_obj_t *ui_button(lv_obj_t *parent, i18n_key_t key, lv_event_cb_t cb, void *user);
+lv_obj_t *ui_button(lv_obj_t *parent, lv_i18n_key_t key, lv_event_cb_t cb, void *user);
 
 #ifdef __cplusplus
 }

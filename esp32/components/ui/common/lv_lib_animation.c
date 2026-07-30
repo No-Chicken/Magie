@@ -5,7 +5,7 @@ static void opa_exec_cb(void *obj, int32_t v)
     lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
 }
 
-void anim_fade_in(lv_obj_t *obj, uint32_t ms)
+void lv_lib_anim_fade_in(lv_obj_t *obj, uint32_t ms)
 {
     lv_anim_t a;
     lv_anim_init(&a);
@@ -19,7 +19,7 @@ void anim_fade_in(lv_obj_t *obj, uint32_t ms)
 static void x_exec_cb(void *obj, int32_t v) { lv_obj_set_x((lv_obj_t *)obj, v); }
 static void y_exec_cb(void *obj, int32_t v) { lv_obj_set_y((lv_obj_t *)obj, v); }
 
-void anim_slide_in(lv_obj_t *obj, anim_dir_t dir, uint32_t ms)
+void lv_lib_anim_slide_in(lv_obj_t *obj, lv_lib_anim_dir_t dir, uint32_t ms)
 {
     lv_obj_update_layout(obj);
     int32_t target_x = lv_obj_get_x(obj);
@@ -34,19 +34,19 @@ void anim_slide_in(lv_obj_t *obj, anim_dir_t dir, uint32_t ms)
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
 
     switch (dir) {
-    case ANIM_DIR_LEFT:
+    case LV_LIB_ANIM_DIR_LEFT:
         lv_anim_set_values(&a, -w, target_x);
         lv_anim_set_exec_cb(&a, x_exec_cb);
         break;
-    case ANIM_DIR_RIGHT:
+    case LV_LIB_ANIM_DIR_RIGHT:
         lv_anim_set_values(&a, w, target_x);
         lv_anim_set_exec_cb(&a, x_exec_cb);
         break;
-    case ANIM_DIR_TOP:
+    case LV_LIB_ANIM_DIR_TOP:
         lv_anim_set_values(&a, -h, target_y);
         lv_anim_set_exec_cb(&a, y_exec_cb);
         break;
-    case ANIM_DIR_BOTTOM:
+    case LV_LIB_ANIM_DIR_BOTTOM:
         lv_anim_set_values(&a, h, target_y);
         lv_anim_set_exec_cb(&a, y_exec_cb);
         break;
@@ -64,7 +64,7 @@ static void startup_ready_cb(lv_anim_t *a)
     }
 }
 
-void anim_startup(lv_obj_t *obj, void (*done_cb)(void))
+void lv_lib_anim_startup(lv_obj_t *obj, void (*done_cb)(void))
 {
     s_startup_done_cb = done_cb;
 
