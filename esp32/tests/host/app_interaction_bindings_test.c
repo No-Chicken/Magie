@@ -613,6 +613,7 @@ static void test_wallpaper_full_cache_yields_between_images(void)
     assert(s_wallpaper_load_count == 0U);
     assert(fake_lvgl_pending_async_count() == 0U);
     assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_live_timer_period_ms() == 20U);
     fake_lvgl_drain_async();
     assert(s_wallpaper_load_count == 0U);
 
@@ -620,11 +621,13 @@ static void test_wallpaper_full_cache_yields_between_images(void)
     assert(s_wallpaper_load_count == 1U);
     assert(s_wallpaper_live_images == 1U);
     assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_live_timer_period_ms() == 20U);
 
     fake_lvgl_fire_timers();
     assert(s_wallpaper_load_count == 2U);
     assert(s_wallpaper_live_images == 2U);
     assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_live_timer_period_ms() == 20U);
 
     fake_lvgl_fire_timers();
     assert(s_wallpaper_load_count == 3U);
@@ -4355,6 +4358,16 @@ static void test_wallpaper_transition_ack_allows_pressed_reversal(void)
             APP_UI_CMD_WALLPAPER_NEXT_PAGE);
     assert(task_wallpaper_handle_command(
         &task, &command, 4U));
+    const wallpaper_state_t state_before_repeat = task.state;
+    const bool dirty_before_repeat = task.dirty;
+    const uint32_t sequence_before_repeat = task.sequence;
+    assert(!task_wallpaper_handle_command(
+        &task, &command, 5U));
+    assert(memcmp(
+               &task.state, &state_before_repeat,
+               sizeof(task.state)) == 0);
+    assert(task.dirty == dirty_before_repeat);
+    assert(task.sequence == sequence_before_repeat);
     state = take_wallpaper_task_state(&task, 4U);
     assert(state.payload.wallpaper.transition_active == 1U);
     assert(state.payload.wallpaper.transition_direction == 1);

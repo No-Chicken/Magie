@@ -6,6 +6,7 @@
 
 struct lv_timer_t {
     lv_timer_cb_t callback;
+    uint32_t period_ms;
     bool deleted;
 };
 
@@ -822,6 +823,7 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period,
             s_timers[index] = calloc(1U, sizeof(*s_timers[index]));
             if (s_timers[index] != NULL) {
                 s_timers[index]->callback = callback;
+                s_timers[index]->period_ms = period;
             }
             return s_timers[index];
         }
@@ -883,6 +885,16 @@ uint32_t fake_lvgl_live_timer_count(void)
         }
     }
     return count;
+}
+
+uint32_t fake_lvgl_live_timer_period_ms(void)
+{
+    for (size_t index = 0U; index < FAKE_LVGL_MAX_TIMERS; ++index) {
+        if (s_timers[index] != NULL && !s_timers[index]->deleted) {
+            return s_timers[index]->period_ms;
+        }
+    }
+    return 0U;
 }
 
 uint32_t fake_lvgl_timer_handler_calls(void)

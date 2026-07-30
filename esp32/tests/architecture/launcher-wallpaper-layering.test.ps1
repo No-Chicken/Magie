@@ -31,6 +31,44 @@ $bspSource = if (Test-Path -LiteralPath $bspSourcePath) {
     ''
 }
 
+function Get-WallpaperTimerContractViolations {
+    param(
+        [Parameter(Mandatory = $true)][string]$Controller
+    )
+
+    $violations = [Collections.Generic.List[string]]::new()
+    if ($Controller -notmatch (
+            '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;')) {
+        $violations.Add('TIMER_GENERATION_FENCE')
+    }
+    if ($Controller -notmatch (
+            '(?m)^#define\s+' +
+            'WALLPAPER_CACHE_WARM_FRAME_DELAY_MS\s+20U\s*$')) {
+        $violations.Add('TIMER_DELAY_CONSTANT')
+    }
+    if ($Controller -notmatch (
+            'lv_timer_create\s*\(\s*cache_warm_timer_cb\s*,\s*' +
+            'WALLPAPER_CACHE_WARM_FRAME_DELAY_MS\s*,')) {
+        $violations.Add('TIMER_CREATE_DELAY')
+    }
+    if ($Controller -notmatch (
+            '(?s)static\s+void\s+cancel_cache_warm\s*' +
+            '\(\s*void\s*\)\s*\{\s*' +
+            'if\s*\(\s*s_cache_warm_timer\s*!=\s*NULL\s*\)\s*\{\s*' +
+            'lv_timer_del\s*\(\s*s_cache_warm_timer\s*\)\s*;\s*' +
+            's_cache_warm_timer\s*=\s*NULL\s*;\s*\}\s*' +
+            's_cache\.warm_scheduled\s*=\s*false\s*;\s*\}')) {
+        $violations.Add('TIMER_CANCEL_BODY')
+    }
+    if ($Controller -notmatch (
+            '(?s)s_cache_warm_timer_generation\s*=\s*s_cache\.generation.*?' +
+            'cache_warm_next\s*\(\s*\(void\s*\*\)\s*' +
+            '\(uintptr_t\)generation\s*\)')) {
+        $violations.Add('TIMER_GENERATION_HANDOFF')
+    }
+    return @($violations)
+}
+
 if ($launcher -notmatch '\bapp_registry_(?:count|at)\b' -or
     $launcher -match 'wallpaper_(?:controller|view)|task_|domain/') {
     throw 'Launcher must use only public App descriptors'
@@ -183,22 +221,49 @@ if ($controller -notmatch (
         'bsp_wallpaper_image_release')) {
     throw 'Compiled/custom image ownership branches are not explicit'
 }
-if ($controller -notmatch (
-        '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;') -or
-    $controller -notmatch
-        'lv_timer_create\s*\(\s*cache_warm_timer_cb\s*,' -or
-    $controller -notmatch
-        '(?s)cancel_cache_warm\s*\([^)]*\).*?' +
-        'lv_timer_del\s*\(\s*s_cache_warm_timer\s*\)' -or
-    $controller -notmatch
-        '(?s)s_cache_warm_timer_generation\s*=\s*s_cache\.generation.*?' +
-        'cache_warm_next\s*\(\s*\(void\s*\*\)\s*' +
-        '\(uintptr_t\)generation\s*\)' -or
+$timerViolations = @(
+    Get-WallpaperTimerContractViolations -Controller $controller)
+if ($timerViolations.Count -ne 0 -or
     $controller -notmatch (
         '(?s)cancel_cache_warm\s*\(\s*\)\s*;.*?' +
         '\+\+s_cache\.generation\s*;.*?' +
         'cache_release_all\s*\(\s*\)\s*;')) {
-    throw 'Wallpaper timer cache fencing or lifecycle cancellation is missing'
+    throw (
+        'Wallpaper timer cache fencing or lifecycle cancellation is missing: ' +
+        ($timerViolations -join ','))
+}
+$zeroDelayMutation = $controller.Replace(
+    'WALLPAPER_CACHE_WARM_FRAME_DELAY_MS, NULL)',
+    '0U, NULL)')
+if ($zeroDelayMutation -ceq $controller -or
+    @(Get-WallpaperTimerContractViolations `
+        -Controller $zeroDelayMutation) -cnotcontains
+        'TIMER_CREATE_DELAY') {
+    throw 'Wallpaper zero-delay timer mutation was not rejected'
+}
+$zeroDelayConstantMutation = $controller.Replace(
+    '#define WALLPAPER_CACHE_WARM_FRAME_DELAY_MS 20U',
+    '#define WALLPAPER_CACHE_WARM_FRAME_DELAY_MS 0U')
+if ($zeroDelayConstantMutation -ceq $controller -or
+    @(Get-WallpaperTimerContractViolations `
+        -Controller $zeroDelayConstantMutation) -cnotcontains
+        'TIMER_DELAY_CONSTANT') {
+    throw 'Wallpaper zero-delay constant mutation was not rejected'
+}
+$brokenCancelMutation = $controller.Replace(
+    'lv_timer_del(s_cache_warm_timer);',
+    '(void)s_cache_warm_timer;') + @'
+
+static void decoy_timer_delete(void)
+{
+    lv_timer_del(s_cache_warm_timer);
+}
+'@
+if ($brokenCancelMutation -ceq $controller -or
+    @(Get-WallpaperTimerContractViolations `
+        -Controller $brokenCancelMutation) -cnotcontains
+        'TIMER_CANCEL_BODY') {
+    throw 'Wallpaper broken timer cancellation mutation was not rejected'
 }
 foreach ($borrowed in @(
     'const\s+lv_image_dsc_t\s*\*\s*current_image\s*;',

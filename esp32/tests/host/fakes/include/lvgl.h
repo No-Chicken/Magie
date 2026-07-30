@@ -308,6 +308,7 @@ void fake_lvgl_fail_create_after(uint32_t successful_creates);
 void fake_lvgl_fire_timers(void);
 uint32_t fake_lvgl_live_object_count(void);
 uint32_t fake_lvgl_live_timer_count(void);
+uint32_t fake_lvgl_live_timer_period_ms(void);
 uint32_t fake_lvgl_timer_handler_calls(void);
 uint32_t fake_lvgl_pending_async_count(void);
 void fake_lvgl_drain_async(void);
