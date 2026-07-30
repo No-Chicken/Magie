@@ -1902,31 +1902,52 @@ static void test_wallpaper_real_direction_reversal_rebounds(void)
     wallpaper_controller_state(&message);
     fake_lvgl_drain_async();
     lv_obj_t *target = wallpaper_target(face);
+    lv_obj_t *current = wallpaper_current_visual(target);
+    lv_obj_t *neighbor = wallpaper_neighbor_visual(target);
+    const size_t loads_before = s_wallpaper_load_count;
+    const size_t releases_before = s_wallpaper_release_count;
 
     reset_command_counts();
     wallpaper_press(target, 200, 200);
     wallpaper_move(target, 188, 200);
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 1U);
-    message.payload.wallpaper.transition_active = 1U;
-    message.payload.wallpaper.transition_direction = 1;
-    message.payload.wallpaper.transition_target_visible_index = 1U;
-    wallpaper_controller_state(&message);
+    const void *next_source = fake_lvgl_image_source(neighbor);
+    assert(next_source != NULL);
 
     wallpaper_move(target, 300, 200);
     assert(s_command_counts[
-               APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE] == 0U);
-    assert(fake_lvgl_align_x(
-               wallpaper_current_visual(target)) == 100);
-    assert(fake_lvgl_align_x(
-               wallpaper_neighbor_visual(target)) == 564);
-    wallpaper_release(target, 300, 200);
-    assert(fake_lvgl_active_animation_count() == 2U);
-    reset_command_counts();
-    fake_lvgl_finish_animations();
+               APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE] == 1U);
+    const void *previous_source = fake_lvgl_image_source(neighbor);
+    assert(previous_source != NULL);
+    assert(previous_source != next_source);
+    assert(fake_lvgl_align_x(current) == 100);
+    assert(fake_lvgl_align_x(neighbor) == -364);
+    assert(s_wallpaper_load_count == loads_before);
+    assert(s_wallpaper_release_count == releases_before);
+
+    wallpaper_move(target, 320, 200);
     assert(s_command_counts[
-               APP_UI_CMD_WALLPAPER_SELECT] == 1U);
-    assert(s_command_log[0].payload.wallpaper_select.item_id == 100U);
+               APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE] == 1U);
+    assert(fake_lvgl_image_source(neighbor) == previous_source);
+
+    wallpaper_move(target, 100, 200);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 2U);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE] == 1U);
+    assert(fake_lvgl_image_source(neighbor) == next_source);
+    assert(fake_lvgl_align_x(current) == -100);
+    assert(fake_lvgl_align_x(neighbor) == 364);
+    assert(s_wallpaper_load_count == loads_before);
+    assert(s_wallpaper_release_count == releases_before);
+
+    wallpaper_move(target, 80, 200);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 2U);
+    assert(fake_lvgl_image_source(neighbor) == next_source);
+    wallpaper_release(target, 80, 200);
+    fake_lvgl_finish_animations();
     wallpaper_controller_destroy();
 }
 

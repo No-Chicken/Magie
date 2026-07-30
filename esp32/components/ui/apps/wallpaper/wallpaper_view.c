@@ -121,8 +121,14 @@ wallpaper_view_drag_axis_t wallpaper_view_drag_update(
     }
     if (drag->axis == WALLPAPER_VIEW_DRAG_HORIZONTAL) {
         drag->offset = dx;
-        if (drag->navigation_direction == 0) {
-            drag->navigation_direction = dx < 0 ? 1 : -1;
+        const int8_t direction = dx < 0 ? 1 : -1;
+        if (drag->navigation_direction == 0 ||
+            (direction != drag->navigation_direction &&
+             abs(dx) >= WALLPAPER_VIEW_DIRECTION_LOCK_PX)) {
+            drag->navigation_direction = direction;
+        } else if (
+            direction != drag->navigation_direction) {
+            drag->offset = 0;
         }
     } else {
         drag->offset = dy;
@@ -821,11 +827,21 @@ static void input_event_cb(lv_event_t *event)
         read_point(&point);
         const bool axis_was_undecided =
             s_drag.axis == WALLPAPER_VIEW_DRAG_UNDECIDED;
+        const int8_t direction_before =
+            s_drag.navigation_direction;
         const wallpaper_view_drag_axis_t axis =
             wallpaper_view_drag_update(
                 &s_drag, point.x, point.y);
         if (axis == WALLPAPER_VIEW_DRAG_HORIZONTAL) {
             cancel_hold();
+            if (direction_before != 0 &&
+                s_drag.navigation_direction != direction_before) {
+                const int32_t offset = s_drag.offset;
+                s_navigation_requested = false;
+                s_navigation_accepted = false;
+                clear_horizontal_neighbor();
+                s_drag.offset = offset;
+            }
             if (!s_navigation_requested) {
                 s_navigation_requested = true;
                 if (s_callbacks->swipe_begin != NULL) {
