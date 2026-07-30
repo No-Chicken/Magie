@@ -548,9 +548,12 @@ Unreferenced or partial committed blobs are reconciled without exposing an
 invalid gallery entry.
 
 `Factory reset removes Owner, both manifests, staging, and all custom blobs; the immutable built-in remains`.
-`The current gallery is one immutable EEPaki built-in plus three custom FIFO entries; stable item IDs remain value-owned while the current physical capacity is fixed`.
+`The physical repository provides one immutable EEPaki built-in plus three custom FIFO entries; stable item IDs remain value-owned while the current physical capacity is fixed`.
 The physical repository is currently hard-bounded to at most three custom
-entries and four total entries. The Wallpaper UI therefore accepts one
+entries and four total entries. A hidden or deleted built-in remains compiled
+but is omitted from repository enumeration, so a visible nonempty set may
+contain zero or one built-in in any position and at most three custom
+identities. The Wallpaper UI accepts one
 complete, unpaged identity set only: `page_offset == 0`,
 `item_count == total_count`, and `total_count <=
 APP_UI_WALLPAPER_PAGE_ITEMS`. Increasing that product capacity requires a
@@ -563,8 +566,8 @@ allocation or asynchronous warmup.
 ### 15.4 BSP image ownership and forbidden edges
 
 `The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime`.
-The Controller owns a bounded cache for the complete current identity set:
-one immutable built-in plus at most three custom images, four total. It
+The Controller owns a bounded cache for the complete current visible identity
+set: zero or one built-in plus at most three custom images, four total. It
 materializes metadata first, retains matching ready entries by stable item ID,
 and warms only missing custom images, one per `lv_async_call`. While warmup is
 active, `cache_loading` and `input_enabled` make loading authoritative and

@@ -144,6 +144,13 @@ foreach ($identityFence in @(
     }
 }
 if ($controller -match
+        'built_in_count\s*(?:!=\s*1U|==\s*0U|<\s*1U)' -or
+    $controller -match (
+        'items\s*\[\s*0U?\s*\]\s*\.\s*kind\s*!=\s*' +
+        'APP_UI_WALLPAPER_ITEM_BUILT_IN')) {
+    throw 'Wallpaper visible identity set must allow a hidden built-in'
+}
+if ($controller -match
         '\bwallpaper_view_render_(?:gallery|fullscreen)\b' -or
     $view -match '\bwallpaper_view_render_(?:gallery|fullscreen)\b') {
     throw 'Wallpaper device UI retains gallery/fullscreen presentation'

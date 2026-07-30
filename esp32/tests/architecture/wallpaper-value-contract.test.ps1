@@ -208,6 +208,13 @@ foreach ($identityFence in @(
         throw "Wallpaper full-cache identity fence missing: $identityFence"
     }
 }
+if ($wallpaperController -match
+        'built_in_count\s*(?:!=\s*1U|==\s*0U|<\s*1U)' -or
+    $wallpaperController -match (
+        'items\s*\[\s*0U?\s*\]\s*\.\s*kind\s*!=\s*' +
+        'APP_UI_WALLPAPER_ITEM_BUILT_IN')) {
+    throw 'Wallpaper visible cache must allow zero built-ins and any order'
+}
 if ($wallpaperController -notmatch (
         '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;') -or
     $wallpaperController -notmatch
