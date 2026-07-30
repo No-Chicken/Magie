@@ -18,6 +18,8 @@ $bspHeaderPath = Join-Path $bspRoot 'include/bsp_wallpaper_image.h'
 $bspSourcePath = Join-Path $bspRoot 'bsp_wallpaper_image.c'
 $bspCmake = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'CMakeLists.txt')
+$uiCmake = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'CMakeLists.txt')
 $bspHeader = if (Test-Path -LiteralPath $bspHeaderPath) {
     Get-Content -Raw -LiteralPath $bspHeaderPath
 } else {
@@ -43,6 +45,10 @@ if ($launcher -notmatch 'LV_OBJ_FLAG_GESTURE_BUBBLE' -or
 if ($controller -notmatch '\bapp_ui_command_post\b' -or
     $controller -match '#\s*include\s*[<"]wallpaper_state|wallpaper_repository|providers/') {
     throw 'Wallpaper controller must communicate only through typed events'
+}
+if ($controller -match '#\s*include\s*[<"]esp_timer\.h[>"]' -and
+    $uiCmake -notmatch '(?s)\bPRIV_REQUIRES\b[^)]*\besp_timer\b') {
+    throw 'Wallpaper Controller timer use lacks a private esp_timer dependency'
 }
 if ($view -match 'app_events|app_ui_command|wallpaper_state|wallpaper_repository') {
     throw 'Wallpaper View crosses into Controller or business state'

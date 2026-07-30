@@ -1004,7 +1004,7 @@ function Test-EEBadgeDependencyPolicy {
             Code = 'APP_ILLEGAL_DEPENDENCY'
         }
         ui = @{
-            Allowed = @('lvgl', 'bsp_eebadge', 'app_events')
+            Allowed = @('lvgl', 'bsp_eebadge', 'app_events', 'esp_timer')
             Code = 'UI_ILLEGAL_DEPENDENCY'
         }
         app_events = @{

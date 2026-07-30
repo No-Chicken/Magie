@@ -54,4 +54,5 @@ idf_component_register(
         "animations/weather"
         "animations/pomodoro"
         "animations/codex_usage"
-    REQUIRES lvgl bsp_eebadge app_events)
+    REQUIRES lvgl bsp_eebadge app_events
+    PRIV_REQUIRES esp_timer)
