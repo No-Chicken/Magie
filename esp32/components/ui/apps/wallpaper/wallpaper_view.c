@@ -1209,9 +1209,13 @@ static void update_view(void)
         return;
     }
     lv_image_set_src(s_current_image, s_data.current_image);
-    show(s_current_image, s_data.current_image != NULL);
+    show(
+        s_current_image,
+        !s_data.cache_loading && s_data.current_image != NULL);
     lv_image_set_src(s_neighbor_image, s_data.neighbor_image);
-    show(s_neighbor_image, s_data.neighbor_image != NULL);
+    show(
+        s_neighbor_image,
+        !s_data.cache_loading && s_data.neighbor_image != NULL);
 
     if (!s_pressed && !s_settling &&
         !s_release_pending &&

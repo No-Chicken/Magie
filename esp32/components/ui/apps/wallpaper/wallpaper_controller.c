@@ -19,6 +19,8 @@ static const char *TAG = "wallpaper_cache";
 #define WALLPAPER_CACHE_LOG(...) ((void)0)
 #endif
 
+#define WALLPAPER_CACHE_WARM_FRAME_DELAY_MS 20U
+
 static lv_obj_t *s_face;
 static app_ui_wallpaper_state_t s_state;
 static wallpaper_image_cache_t s_cache;
@@ -35,6 +37,8 @@ static bool s_state_seen;
 static bool s_reentry_requires_newer;
 static bool s_session_sequence_floor_valid;
 static uint32_t s_session_sequence_floor;
+static lv_timer_t *s_cache_warm_timer;
+static uint32_t s_cache_warm_timer_generation;
 
 static void render(void);
 static void cache_warm_next(void *raw_generation);
@@ -419,9 +423,42 @@ static bool schedule_cache_warm(void)
     return true;
 }
 
+static void cache_warm_timer_cb(lv_timer_t *timer)
+{
+    const bool current = timer == s_cache_warm_timer;
+    const uint32_t generation = s_cache_warm_timer_generation;
+    lv_timer_del(timer);
+    if (!current) {
+        return;
+    }
+    s_cache_warm_timer = NULL;
+    s_cache.warm_scheduled = false;
+    cache_warm_next((void *)(uintptr_t)generation);
+}
+
+static bool schedule_cache_warm_after_frame(void)
+{
+    if (!s_cache.warming || s_cache.warm_scheduled ||
+        s_cache_warm_timer != NULL) {
+        return false;
+    }
+    s_cache_warm_timer_generation = s_cache.generation;
+    s_cache_warm_timer = lv_timer_create(
+        cache_warm_timer_cb,
+        WALLPAPER_CACHE_WARM_FRAME_DELAY_MS, NULL);
+    if (s_cache_warm_timer == NULL) {
+        return false;
+    }
+    s_cache.warm_scheduled = true;
+    return true;
+}
+
 static void cancel_cache_warm(void)
 {
-    if (s_cache.warm_scheduled) {
+    if (s_cache_warm_timer != NULL) {
+        lv_timer_del(s_cache_warm_timer);
+        s_cache_warm_timer = NULL;
+    } else if (s_cache.warm_scheduled) {
         void *token = (void *)(uintptr_t)s_cache.generation;
         (void)lv_async_call_cancel(cache_warm_next, token);
     }
@@ -532,7 +569,7 @@ static void cache_warm_next(void *raw_generation)
         }
     }
     if (pending) {
-        if (!schedule_cache_warm()) {
+        if (!schedule_cache_warm_after_frame()) {
             cache_fail_unscheduled_entries();
         }
     } else {
