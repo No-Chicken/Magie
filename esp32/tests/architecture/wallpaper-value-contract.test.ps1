@@ -218,10 +218,15 @@ if ($wallpaperController -match
 if ($wallpaperController -notmatch (
         '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;') -or
     $wallpaperController -notmatch
-        'lv_async_call\s*\(\s*cache_warm_next\s*,\s*token\s*\)' -or
+        'lv_timer_create\s*\(\s*cache_warm_timer_cb\s*,' -or
     $wallpaperController -notmatch
-        'lv_async_call_cancel\s*\(\s*cache_warm_next\s*,\s*token\s*\)') {
-    throw 'Wallpaper generation-fenced async cancellation regressed'
+        '(?s)cancel_cache_warm\s*\([^)]*\).*?' +
+        'lv_timer_del\s*\(\s*s_cache_warm_timer\s*\)' -or
+    $wallpaperController -notmatch
+        '(?s)s_cache_warm_timer_generation\s*=\s*s_cache\.generation.*?' +
+        'cache_warm_next\s*\(\s*\(void\s*\*\)\s*' +
+        '\(uintptr_t\)generation\s*\)') {
+    throw 'Wallpaper generation-fenced timer cancellation regressed'
 }
 foreach ($borrowed in @(
     'const\s+lv_image_dsc_t\s*\*\s*current_image\s*;',

@@ -167,8 +167,8 @@ foreach ($lifetime in @(
     'cache_release_stale_after_render\s*\(',
     'schedule_cache_warm\s*\(',
     'cancel_cache_warm\s*\(',
-    'lv_async_call\s*\(',
-    'lv_async_call_cancel\s*\('
+    'lv_timer_create\s*\(',
+    'lv_timer_del\s*\('
 )) {
     if ($controller -notmatch $lifetime) {
         throw "Wallpaper full-cache lifetime missing: $lifetime"
@@ -186,14 +186,19 @@ if ($controller -notmatch (
 if ($controller -notmatch (
         '(?s)generation\s*!=\s*s_cache\.generation.*?return\s*;') -or
     $controller -notmatch
-        'lv_async_call\s*\(\s*cache_warm_next\s*,\s*token\s*\)' -or
+        'lv_timer_create\s*\(\s*cache_warm_timer_cb\s*,' -or
     $controller -notmatch
-        'lv_async_call_cancel\s*\(\s*cache_warm_next\s*,\s*token\s*\)' -or
+        '(?s)cancel_cache_warm\s*\([^)]*\).*?' +
+        'lv_timer_del\s*\(\s*s_cache_warm_timer\s*\)' -or
+    $controller -notmatch
+        '(?s)s_cache_warm_timer_generation\s*=\s*s_cache\.generation.*?' +
+        'cache_warm_next\s*\(\s*\(void\s*\*\)\s*' +
+        '\(uintptr_t\)generation\s*\)' -or
     $controller -notmatch (
         '(?s)cancel_cache_warm\s*\(\s*\)\s*;.*?' +
         '\+\+s_cache\.generation\s*;.*?' +
         'cache_release_all\s*\(\s*\)\s*;')) {
-    throw 'Wallpaper async cache fencing or lifecycle cancellation is missing'
+    throw 'Wallpaper timer cache fencing or lifecycle cancellation is missing'
 }
 foreach ($borrowed in @(
     'const\s+lv_image_dsc_t\s*\*\s*current_image\s*;',
