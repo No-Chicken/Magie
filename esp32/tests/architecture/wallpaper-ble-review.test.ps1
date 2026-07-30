@@ -65,7 +65,7 @@ $sdkDefaults = Get-Content -Raw -LiteralPath $sdkDefaultsPath
 $failures = [Collections.Generic.List[string]]::new()
 
 if ($sdkDefaults -notmatch (
-        '(?m)^CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=(?:[6-9]\d{3}|[1-9]\d{4,})$')) {
+        '(?m)^CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=(?:[6-9]\d{3}|[1-9]\d{4,})\r?$')) {
     $failures.Add(
         'NimBLE host stack does not retain at least 6KB for secure notify traffic')
 }
@@ -494,9 +494,9 @@ foreach ($token in $deleteCommandTokens) {
     }
 }
 foreach ($contract in @(
-    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 5U$';
+    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 5U\r?$';
        Failure = 'Wallpaper command ABI version was not advanced to 5' },
-    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 8U$';
+    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 8U\r?$';
        Failure = 'Wallpaper carousel state ABI version was not advanced to 8' },
     @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x000f';
        Failure = 'Wallpaper delete failure ABI value is missing' },
@@ -614,7 +614,7 @@ $deleteSlotReservationIndex = $takeWorkerCommandBody.IndexOf(
 $workerCommandTailAdvanceIndex = $takeWorkerCommandBody.IndexOf(
     '&task->worker_command_queue.tail, tail + 1U')
 if ($task -notmatch (
-        '(?m)^#define TASK_WALLPAPER_DELETE_RESULT_SLOTS 2U$') -or
+        '(?m)^#define TASK_WALLPAPER_DELETE_RESULT_SLOTS 2U\r?$') -or
     $deleteSlotReservationIndex -lt 0 -or
     $workerCommandTailAdvanceIndex -le $deleteSlotReservationIndex -or
     $takeWorkerCommandBody -notmatch (
