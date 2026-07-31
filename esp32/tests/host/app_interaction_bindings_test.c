@@ -1445,6 +1445,84 @@ static void test_wallpaper_cached_reverse_gesture_has_no_loader_calls(void)
     wallpaper_controller_destroy();
 }
 
+static void test_wallpaper_commit_keeps_target_visible_until_select_ack(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    app_ui_msg_t initial =
+        wallpaper_carousel_message(100U, 0U, 3U);
+    initial.sequence = 100U;
+    wallpaper_controller_state(&initial);
+    wallpaper_finish_cache_warm();
+
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    lv_obj_t *target = wallpaper_target(face);
+    lv_obj_t *current = wallpaper_current_visual(target);
+    lv_obj_t *neighbor = wallpaper_neighbor_visual(target);
+    const void *previous_source =
+        fake_lvgl_image_source(current);
+    assert(previous_source != NULL);
+
+    wallpaper_press(target, 220, 220);
+    wallpaper_move(target, 100, 220);
+    const void *target_source =
+        fake_lvgl_image_source(neighbor);
+    assert(target_source != NULL);
+    assert(target_source != previous_source);
+
+    app_ui_msg_t transition = initial;
+    transition.sequence = 101U;
+    transition.payload.wallpaper.transition_active = 1U;
+    transition.payload.wallpaper.transition_direction = 1;
+    transition.payload.wallpaper.transition_target_visible_index = 1U;
+    wallpaper_controller_state(&transition);
+
+    wallpaper_release(target, 100, 220);
+    fake_lvgl_finish_animations();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    assert(s_command_log[s_command_log_count - 1U]
+               .payload.wallpaper_select.item_id == 101U);
+
+    /*
+     * The task has not acknowledged SELECT yet.  The settled target must
+     * remain at x=0; replaying the deferred transition snapshot here would
+     * put the previous image back at x=0 for one visible frame.
+     */
+    const bool target_is_visible =
+        (fake_lvgl_image_source(current) == target_source &&
+         fake_lvgl_align_x(current) == 0 &&
+         (fake_lvgl_flags(current) & LV_OBJ_FLAG_HIDDEN) == 0U) ||
+        (fake_lvgl_image_source(neighbor) == target_source &&
+         fake_lvgl_align_x(neighbor) == 0 &&
+         (fake_lvgl_flags(neighbor) & LV_OBJ_FLAG_HIDDEN) == 0U);
+    const bool previous_is_visible =
+        (fake_lvgl_image_source(current) == previous_source &&
+         fake_lvgl_align_x(current) == 0 &&
+         (fake_lvgl_flags(current) & LV_OBJ_FLAG_HIDDEN) == 0U) ||
+        (fake_lvgl_image_source(neighbor) == previous_source &&
+         fake_lvgl_align_x(neighbor) == 0 &&
+         (fake_lvgl_flags(neighbor) & LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert(target_is_visible);
+    assert(!previous_is_visible);
+
+    app_ui_msg_t selected = transition;
+    selected.sequence = 102U;
+    selected.payload.wallpaper.selected_item_id = 101U;
+    selected.payload.wallpaper.focused_visible_index = 1U;
+    selected.payload.wallpaper.transition_active = 0U;
+    selected.payload.wallpaper.transition_direction = 0;
+    selected.payload.wallpaper.transition_target_visible_index = 0U;
+    wallpaper_controller_state(&selected);
+    assert(fake_lvgl_image_source(current) == target_source);
+    assert(fake_lvgl_align_x(current) == 0);
+    assert(fake_lvgl_image_source(neighbor) == NULL);
+    wallpaper_controller_destroy();
+}
+
 static void test_wallpaper_interaction_fence_defers_latest_cache_state(void)
 {
     fake_lvgl_reset();
@@ -6042,6 +6120,7 @@ int main(void)
     test_wallpaper_ready_authoritative_mismatch_rebinds_from_cache();
     test_wallpaper_uncached_authoritative_identity_fails_closed();
     test_wallpaper_cached_reverse_gesture_has_no_loader_calls();
+    test_wallpaper_commit_keeps_target_visible_until_select_ack();
     test_wallpaper_interaction_fence_defers_latest_cache_state();
     test_wallpaper_interaction_fence_preserves_delete_ack();
     test_wallpaper_delete_pending_waits_for_real_settle();

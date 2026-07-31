@@ -45,6 +45,7 @@ static uint32_t s_fallback_source_item_id;
 static uint16_t s_fallback_visible_index;
 static uint32_t s_fallback_select_pending_id;
 static uint32_t s_fallback_select_pending_source_id;
+static uint32_t s_committed_select_pending_id;
 
 static void render(void);
 static void cache_warm_next(void *raw_generation);
@@ -59,6 +60,7 @@ static void reset_fallback_selection(void)
     s_fallback_visible_index = 0U;
     s_fallback_select_pending_id = 0U;
     s_fallback_select_pending_source_id = 0U;
+    s_committed_select_pending_id = 0U;
 }
 
 static bool post_command(
@@ -1013,9 +1015,10 @@ static void transition_complete(
     uint32_t item_id, void *context)
 {
     (void)context;
-    if (item_id != 0U) {
-        (void)post_command(
-            APP_UI_CMD_WALLPAPER_SELECT, item_id);
+    s_committed_select_pending_id = 0U;
+    if (item_id != 0U &&
+        post_command(APP_UI_CMD_WALLPAPER_SELECT, item_id)) {
+        s_committed_select_pending_id = item_id;
     }
 }
 
@@ -1023,6 +1026,7 @@ static void transition_cancel(
     uint32_t item_id, void *context)
 {
     (void)context;
+    s_committed_select_pending_id = 0U;
     if (item_id != 0U) {
         (void)post_command(
             APP_UI_CMD_WALLPAPER_SELECT, item_id);
@@ -1109,12 +1113,33 @@ static void hold_cancel(void *context)
 static void interaction_complete(void *context)
 {
     (void)context;
+    const uint32_t committed_item_id =
+        s_committed_select_pending_id;
+    s_committed_select_pending_id = 0U;
     if (!s_deferred_state_valid) {
         return;
     }
-    const app_ui_msg_t deferred = s_deferred_state;
+    app_ui_msg_t deferred = s_deferred_state;
     s_deferred_state_valid = false;
     memset(&s_deferred_state, 0, sizeof(s_deferred_state));
+    app_ui_wallpaper_state_t *state =
+        &deferred.payload.wallpaper;
+    const app_ui_wallpaper_item_t *target =
+        state->transition_active != 0U
+            ? resolve_visible_index_from(
+                  state,
+                  state->transition_target_visible_index)
+            : NULL;
+    if (committed_item_id != 0U && target != NULL &&
+        target->item_id == committed_item_id) {
+        state->selected_item_id = committed_item_id;
+        state->focused_visible_index =
+            state->transition_target_visible_index;
+        state->transition_direction = 0;
+        state->transition_active = 0U;
+        state->transition_target_visible_index =
+            state->focused_visible_index;
+    }
     apply_state_message(&deferred);
 }
 
