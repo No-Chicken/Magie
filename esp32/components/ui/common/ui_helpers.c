@@ -1,19 +1,40 @@
 #include "ui_helpers.h"
 #include "ui_fonts.h"
+#include <stdint.h>
+
+/* A tagged label's user_data packs (key + 1) and role into one intptr_t, so
+   0/NULL still means "untagged" (key 0 is a valid key, hence the +1). Role
+   only needs UI_FONT_ROLE_BITS bits; grow it if UI_FONT_ROLE_COUNT ever
+   exceeds what it can hold. */
+#define UI_FONT_ROLE_BITS 4
+#define UI_FONT_ROLE_MASK ((1u << UI_FONT_ROLE_BITS) - 1)
+
+void ui_apply_font(lv_obj_t *label, ui_font_role_t role)
+{
+    const ui_font_variant_t *fv = ui_font_get(role);
+    lv_obj_set_style_text_font(label, fv->font, 0);
+    lv_obj_set_style_text_line_space(label, fv->line_space, 0);
+}
+
+void ui_i18n_tag(lv_obj_t *label, lv_i18n_key_t key, ui_font_role_t role)
+{
+    intptr_t tag = (((intptr_t)key + 1) << UI_FONT_ROLE_BITS) | ((intptr_t)role & UI_FONT_ROLE_MASK);
+    lv_obj_set_user_data(label, (void *)tag);
+}
 
 void ui_style_screen(lv_obj_t *screen)
 {
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x101418), 0);
     lv_obj_set_style_text_color(screen, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_text_font(screen, UI_FONT_DEFAULT, 0);
+    ui_apply_font(screen, UI_FONT_ROLE_BODY);
 }
 
 lv_obj_t *ui_title(lv_obj_t *parent, lv_i18n_key_t key)
 {
     lv_obj_t *label = lv_label_create(parent);
     lv_label_set_text(label, lv_i18n_get(key));
-    lv_obj_set_style_text_font(label, UI_FONT_DEFAULT, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), 0);
+    ui_apply_font(label, UI_FONT_ROLE_TITLE);
+    ui_i18n_tag(label, key, UI_FONT_ROLE_TITLE);
     return label;
 }
 
@@ -21,8 +42,14 @@ lv_obj_t *ui_label(lv_obj_t *parent, const char *text)
 {
     lv_obj_t *label = lv_label_create(parent);
     lv_label_set_text(label, text);
-    lv_obj_set_style_text_font(label, UI_FONT_DEFAULT, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), 0);
+    ui_apply_font(label, UI_FONT_ROLE_BODY);
+    return label;
+}
+
+lv_obj_t *ui_i18n_label(lv_obj_t *parent, lv_i18n_key_t key)
+{
+    lv_obj_t *label = ui_label(parent, lv_i18n_get(key));
+    ui_i18n_tag(label, key, UI_FONT_ROLE_BODY);
     return label;
 }
 
@@ -35,7 +62,27 @@ lv_obj_t *ui_button(lv_obj_t *parent, lv_i18n_key_t key, lv_event_cb_t cb, void 
     }
     lv_obj_t *label = lv_label_create(btn);
     lv_label_set_text(label, lv_i18n_get(key));
-    lv_obj_set_style_text_font(label, UI_FONT_DEFAULT, 0);
+    ui_apply_font(label, UI_FONT_ROLE_BODY);
     lv_obj_center(label);
+    ui_i18n_tag(label, key, UI_FONT_ROLE_BODY);
     return btn;
+}
+
+void ui_retranslate(lv_obj_t *root)
+{
+    if (!root) {
+        return;
+    }
+    uint32_t child_cnt = lv_obj_get_child_count(root);
+    for (uint32_t i = 0; i < child_cnt; i++) {
+        lv_obj_t *child = lv_obj_get_child(root, (int32_t)i);
+        intptr_t tag = (intptr_t)lv_obj_get_user_data(child);
+        if (tag) {
+            lv_i18n_key_t key = (lv_i18n_key_t)((tag >> UI_FONT_ROLE_BITS) - 1);
+            ui_font_role_t role = (ui_font_role_t)(tag & UI_FONT_ROLE_MASK);
+            lv_label_set_text(child, lv_i18n_get(key));
+            ui_apply_font(child, role);
+        }
+        ui_retranslate(child);
+    }
 }

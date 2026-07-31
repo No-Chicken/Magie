@@ -20,9 +20,14 @@ CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_OBJ_STYLE_CACHE=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
 CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y
-CONFIG_LV_FONT_MONTSERRAT_16=y
-CONFIG_LV_FONT_MONTSERRAT_20=y
+# Montserrat sizes must match the roles in components/ui/fonts/ui_fonts.c
+# (TITLE 36 / BODY 24 / CAPTION 18) -- they are the Latin-script fonts, and also
+# the -DUI_NO_CJK_FONT fallback, so both paths need all three. A role whose size
+# is not enabled here fails to link ('lv_font_montserrat_NN' undeclared).
+# Montserrat 14 stays enabled by LVGL's own default (CONFIG_LV_FONT_DEFAULT_*).
+CONFIG_LV_FONT_MONTSERRAT_18=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_FONT_MONTSERRAT_36=y
 
 # --- Experimental features (required by some managed components) ---
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y

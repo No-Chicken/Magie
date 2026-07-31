@@ -1,14 +1,50 @@
+# lv_i18n.h/.c are generated from i18n/strings.csv (single source of truth for
+# UI strings, see i18n/gen_i18n.py) instead of being hand-maintained -- adding
+# a phrase/language only touches the CSV, and a missing translation is a hard
+# build failure instead of a silent empty string at runtime.
+#
+# Generated into common/ (not build/) on purpose: that's the same place the
+# file always lived, so editors/clangd resolve #include "lv_i18n.h" as soon as
+# the generator has run once (`idf.py build`, or standalone for a quick local
+# refresh: `python i18n/gen_i18n.py i18n/strings.csv common`), without needing
+# a full CMake configure to discover a build-dir include path. common/lv_i18n.h
+# and common/lv_i18n.c are gitignored -- strings.csv is the only committed
+# source of truth.
+set(UI_I18N_CSV "${CMAKE_CURRENT_SOURCE_DIR}/i18n/strings.csv")
+set(UI_I18N_GEN_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/i18n/gen_i18n.py")
+set(UI_I18N_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/common")
+set(UI_I18N_GEN_H "${UI_I18N_GEN_DIR}/lv_i18n.h")
+set(UI_I18N_GEN_C "${UI_I18N_GEN_DIR}/lv_i18n.c")
+
+# add_custom_command()/idf_build_get_property() are not valid during ESP-IDF's
+# early "requirements expansion" pass (each component's CMakeLists.txt is run
+# in a restricted `cmake -P` script mode just to read REQUIRES/PRIV_REQUIRES) --
+# guard them so only the real build invokes the generator.
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    idf_build_get_property(python PYTHON)
+
+    add_custom_command(
+        OUTPUT "${UI_I18N_GEN_H}" "${UI_I18N_GEN_C}"
+        COMMAND ${python} "${UI_I18N_GEN_SCRIPT}" "${UI_I18N_CSV}" "${UI_I18N_GEN_DIR}"
+        DEPENDS "${UI_I18N_CSV}" "${UI_I18N_GEN_SCRIPT}"
+        COMMENT "Generating lv_i18n.h/.c from strings.csv"
+        VERBATIM)
+endif()
+
 idf_component_register(
     SRCS
         "ui.c"
         "common/lv_lib_pm.c"
         "common/lv_lib_animation.c"
-        "common/lv_i18n.c"
         "common/ui_helpers.c"
         "pages/ui_page_startup.c"
         "pages/ui_page_main.c"
         "pages/ui_page_settings.c"
-        "fonts/font_cjk_20.c"
+        "fonts/font_cjk_36.c"
+        "fonts/font_cjk_24.c"
+        "fonts/font_cjk_18.c"
+        "fonts/ui_fonts.c"
+        "${UI_I18N_GEN_C}"
     INCLUDE_DIRS
         "."
         "include"

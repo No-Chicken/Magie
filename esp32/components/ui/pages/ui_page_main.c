@@ -41,7 +41,8 @@ static void destroy(void)
 
 static void on_lang_changed(void)
 {
-    refresh_counter();        /* rebuild the counter text in the new language */
+    ui_retranslate(lv_screen_active());  /* title + settings button */
+    refresh_counter();                   /* mixed dynamic+i18n text, refreshed by hand */
 }
 
 void ui_page_main_set_counter(int32_t value)

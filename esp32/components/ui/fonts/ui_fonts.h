@@ -1,12 +1,3 @@
-/*
- * Central font selection for the UI.
- *
- * font_cjk_20 is a subset font generated with lv_font_conv (see fonts/README).
- * It contains ASCII + the exact Chinese glyphs used by the i18n table, so the
- * UI can render both languages. If the subset has not been generated yet,
- * define UI_NO_CJK_FONT (e.g. -DUI_NO_CJK_FONT) to fall back to the built-in
- * Montserrat font — English will render, Chinese will show as boxes.
- */
 #pragma once
 
 #include "lvgl.h"
@@ -15,12 +6,20 @@
 extern "C" {
 #endif
 
-#ifndef UI_NO_CJK_FONT
-extern const lv_font_t font_cjk_20;
-#define UI_FONT_DEFAULT (&font_cjk_20)
-#else
-#define UI_FONT_DEFAULT (&lv_font_montserrat_20)
-#endif
+typedef enum {
+    UI_FONT_ROLE_TITLE = 0,   
+    UI_FONT_ROLE_BODY,
+    UI_FONT_ROLE_CAPTION,        
+    UI_FONT_ROLE_COUNT,
+} ui_font_role_t;
+
+typedef struct {
+    const lv_font_t *font;
+    int16_t line_space;   /*!< extra inter-line spacing; 0 = font/LVGL default */
+} ui_font_variant_t;
+
+/** Look up the {font, line_space} for `role` in the CURRENT language. */
+const ui_font_variant_t *ui_font_get(ui_font_role_t role);
 
 #ifdef __cplusplus
 }

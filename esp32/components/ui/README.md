@@ -11,13 +11,16 @@ components/ui/
 ├── common/               — 可复用的基础库，不依赖具体某个页面
 │   ├── lv_lib_pm.*        页面管理器（注册表 + 跳转 + 返回栈）
 │   ├── lv_lib_animation.* 动画封装（fade/slide/startup）
-│   ├── lv_i18n.*          i18n 多语言字符串表
+│   ├── lv_i18n.*          i18n 字符串表（生成文件，见 i18n/，不进 git）
 │   └── ui_helpers.*       页面用的组件工厂（标题/label/按钮）
+├── i18n/                 — i18n 数据源 + 生成脚本
+│   ├── strings.csv        词条唯一数据源，一行一个键、一列一种语言
+│   └── gen_i18n.py        构建时把 strings.csv 生成 common/lv_i18n.*
 ├── pages/                — 具体页面，每个页面一个 .c/.h
 │   ├── ui_page_startup.*  开机页
 │   ├── ui_page_main.*     主页
 │   └── ui_page_settings.* 设置页
-└── fonts/                — 字体资源（中文子集 + 字体选择头）
+└── fonts/                — 字体资源（CJK 子集 + role×script 选择表）
 ```
 
 **规矩**：`common/` 里的东西不能反过来 include `pages/` 下的具体页面——`common` 是给 `pages` 用的基础设施，依赖方向只能是单向的 `pages → common`。`pages/` 之间也不要互相 include 对方的 `.c`；页面之间只通过 `lv_lib_pm_goto`/`lv_lib_pm_push` 用字符串名字跳转，不要直接拿别的页面的符号。
@@ -74,32 +77,59 @@ typedef struct {
 - `lv_lib_anim_slide_in(obj, dir, ms)` — 从屏幕边缘滑入到当前对齐位置，`dir` 是 `LV_LIB_ANIM_DIR_{LEFT,RIGHT,TOP,BOTTOM}`。调用前必须已经 `lv_obj_align` 好目标位置，函数内部用 `lv_obj_update_layout` 读出目标坐标再动画过去。
 - `lv_lib_anim_startup(obj, done_cb)` — 固定 600ms 淡入，动画结束后调 `done_cb`（可以是 `NULL`）。目前只有 `ui_page_startup` 用它跳到主页，也可以复用给别的"进场动画后自动跳转"场景。
 
-### `lv_i18n` — 多语言（[lv_i18n.h](common/lv_i18n.h)）
+### `lv_i18n` — 多语言（[lv_i18n.h](common/lv_i18n.h)，生成自 [i18n/strings.csv](i18n/strings.csv)）
 
-`[语言][键]` 二维字符串表，调用处用 `_(KEY)` 宏（展开成 `lv_i18n_get(KEY)`）。
+`lv_i18n.h`/`lv_i18n.c` 不是手写文件——它们由 [i18n/gen_i18n.py](i18n/gen_i18n.py) 在构建时从 [i18n/strings.csv](i18n/strings.csv) 生成（CMake custom command，见 [CMakeLists.txt](CMakeLists.txt)），两个生成文件加了 `.gitignore`，`strings.csv` 才是提交的唯一数据源。运行时形态没变：还是 `[语言][键]` 二维字符串表，调用处用 `_(KEY)` 宏（展开成 `lv_i18n_get(KEY)`），键还是编译期检查的枚举，不是字符串——枚举名/成员由生成脚本从 CSV 的 `key` 列和表头语言列自动派生，删掉/改名一个键，所有调用点编译期就会报错，不会留到运行时才发现。
 
-新增一条词条：
+`strings.csv` 长这样，一行一个键、一列一种语言：
 
-1. `lv_i18n.h` 的 `lv_i18n_key_t` 枚举里加一个键（放在 `LV_I18N_KEY_COUNT` 前面）。
-2. `lv_i18n.c` 的 `s_table` 里，`LV_I18N_LANG_EN` 和 `LV_I18N_LANG_ZH` 两行各填一个值。
-3. 如果引入了字体子集里没有的新汉字，必须重新生成字体（见下面"字体子集"一节），否则新汉字会显示成方块或空白。
+```csv
+key,en,zh,ja
+SETTINGS,Settings,设置,設定
+BACK,Back,返回,戻る
+```
+
+新增一条词条：`strings.csv` 加一行，重新构建（或手动跑一次 `python i18n/gen_i18n.py i18n/strings.csv common` 让编辑器立刻认出新枚举），不用碰任何 `.c`/`.h`。
+
+新增一种语言：表头加一列（如 `,ja`），把每一行对应格子填上——生成脚本会校验"每个键在每种已声明语言下都必须有值"，**漏填直接构建失败**，不会像手写表那样漏填一格却只是运行时静默显示空字符串。如果新语言引入了字体子集里没有的字符，生成脚本会在构建日志里打印出这些字符（对应 `lv_font_conv` 要传的 `-r`/`--symbols`），提示重新生成字体（见下面"字体子集"一节）；新语言的字体资产本身（用哪个字重、要不要专属设计）仍然是人的决定，脚本只负责别让你漏掉这一步的信息。
+
+字体这一侧不是按语言选，是按**文字系统（script）**选（见 [fonts/ui_fonts.c](fonts/ui_fonts.c) 的 `ui_font_script_t`）：现在 `en` 归 `UI_FONT_SCRIPT_DEFAULT`（拉丁字母），`zh`/`ja` 共用 `UI_FONT_SCRIPT_CJK`（同一份 Han/假名字体）——多种语言只要写字用的是同一套字形，就可以共享一个 script、不用各自生成字体。加一种新语言时，先判断它该归到已有 script 还是需要新开一个：归已有 script 只需要在 `ui_fonts.c` 的 `s_lang_script` 表里补一行；确实需要新 script（比如以后的韩语、泰语）才需要新增枚举值 + 生成专属字体。RTL（阿拉伯语）、复杂连字整形（印地语天城文）这类语言，字体子集这套机制解决不了，需要另外引入 FreeType/HarfBuzz 之类的运行时整形。
 
 `lv_i18n_set_lang()` 切换语言并广播 `APP_EVT_LANG_CHANGED`（这是 UI 唯一会主动往 `app_events` 发的东西，其余都是业务层往 UI 发）；UI 侧收到后统一走 `lv_lib_pm_notify_lang_changed()`，不需要页面自己订阅事件。
 
 ### `ui_helpers` — 页面组件工厂（[ui_helpers.h](common/ui_helpers.h)）
 
-页面 `build()` 里拼 UI 用这几个，不要在页面里手写 `lv_obj_set_style_*`：
+这几个函数只覆盖"默认样式"这个**常见场景**（统一字体、白色文字、居中标题、160x56按钮），不是必须无条件通过的强制关卡。页面里大多数文字控件走它们能省不少重复代码，但只要某个控件的字体/字号/颜色/布局跟默认值不一样，**不要硬掰工厂函数、也不要给它们加一堆样式参数**，直接跳到下面"样式跟默认值不一样怎么办"。
 
 - `ui_style_screen(screen)` — 统一的深色背景 + 默认字体/文字颜色，每个页面的 `build()` 第一行都应该调用它。
 - `ui_title(parent, key)` — 居中标题 label，`key` 是 `lv_i18n_key_t`。
-- `ui_label(parent, text)` — 普通文本 label，传原始字符串（如果要走 i18n，自己套 `_(key)`）。
+- `ui_i18n_label(parent, key)` — 静态的多语言文本 label（比如"亮度"这种固定短语），效果等价于 `ui_label(parent, lv_i18n_get(key))`，但会额外打标签，让 `ui_retranslate()` 能自动刷新它。**只要文字是纯粹由某个 i18n key 决定的固定短语，就应该用它而不是 `ui_label`**。
+- `ui_label(parent, text)` — 普通文本 label，传原始字符串。**专门给"运行时拼出来的动态文本"用**（比如把 i18n 短语和一个变化的数字拼在一起，见 `ui_page_main.c` 的计数器 label）——这种混合内容没法被自动刷新，页面必须自己在 `on_lang_changed` 里重新拼一次，所以它故意不打标签，避免被 `ui_retranslate()` 覆盖掉。
 - `ui_button(parent, key, cb, user)` — 160x56 的按钮，居中文字来自 `key`，点击回调 `cb`。
+- `ui_apply_font(label, role)` — 把 `role` 在当前语言对应 script 下的 `{font, line_space}`（见下面 `ui_fonts` 一节）应用到 `label`。工厂函数内部都调它；手写控件想用某个 role 的字体（包括工厂函数没有专用包装的 role）时，直接调它就行，不用重复 `ui_font_get()` 查表这段逻辑。
+- `ui_i18n_tag(label, key, role)` — 打标签的原语，`ui_title`/`ui_i18n_label`/`ui_button` 内部都是调它。自己拼的、样式完全自定义的 label 只要调一下这个，就能纳入 `ui_retranslate()` 的自动刷新范围（文字 + 字体一起刷新），不需要为了"要被自动翻译"而委曲求全用工厂函数的默认样式。
+- `ui_retranslate(root)` — 递归遍历 `root` 下所有子孙节点，把每个打过标签（不管是工厂函数打的还是手动 `ui_i18n_tag` 打的）的 label 刷新成当前语言的文字 + 对应 role 的字体/行距。**页面的 `on_lang_changed` 应该优先调这个**，而不是手动维护一堆 `static lv_obj_t *` 指针 + 一条条 `if (ptr) lv_label_set_text(...)`——后者随着页面标签变多会线性膨胀，还容易在新增控件时忘记同步（编译不报错，运行时那个控件就是切不了语言）。调用方式固定是 `ui_retranslate(lv_screen_active())`（`lv_screen_active()` 拿到的就是当前正在显示的这个页面的 screen，因为 `on_lang_changed` 只会在这个页面是当前页时被触发）。参考 `ui_page_settings.c` 的写法。
 
-新增页面通用样式（按钮尺寸、背景色）要改，改这几个函数就行，不要在各页面里各自为政。
+新增页面通用样式（按钮尺寸、背景色）要改，改这几个函数就行，不要在各页面里各自为政——但这仅限于"默认值本身要调整"，不是要求所有控件都必须套这个默认值。
 
-### 字体子集
+#### 样式跟默认值不一样怎么办（字体/字号/颜色因控件而异）
 
-`fonts/font_cjk_20.c` 是用 `lv_font_conv` 从系统字体生成的子集，只包含 ASCII + i18n 表里实际用到的汉字，选择集中在 [fonts/ui_fonts.h](fonts/ui_fonts.h) 的 `UI_FONT_DEFAULT`。改了中文词条、引入新汉字之后必须重新生成，命令见根 README「中文字体子集」一节。忘记重新生成的后果：新汉字在设备上显示为空白/方块，编译期不会报错，容易被漏掉。
+一个页面里经常会同时出现好几种字体/字号（比如标题 `36`、正文 `24`、caption `18`、一个大号数字表盘 `60`），工厂函数不可能覆盖所有组合，也不该为此堆参数把 `ui_title(parent, key, font, color, ...)` 越加越长。按需要的差异程度选一种：
+
+1. **只是这一个控件的字体/颜色不一样，布局逻辑（居中、按钮尺寸）还想复用**：正常调用工厂函数，拿到返回的 `lv_obj_t *` 后自己再调一次 `ui_apply_font`/`lv_obj_set_style_text_color`。工厂函数设的默认样式和你后设的样式都是"局部样式"，后设的必定覆盖先设的，两者不冲突，标签也不会丢。
+   ```c
+   lv_obj_t *title = ui_title(screen, LV_I18N_APP_TITLE);
+   ui_apply_font(title, UI_FONT_ROLE_CAPTION);   // 覆盖默认的 TITLE 角色，改用更小的 caption 字号
+   ```
+2. **整个控件的创建/布局都是定制的**（比如一个大号数字表盘、一段贴图、SquareLine 那种"这屏幕就是长这样"的自由布局）：不要往工厂函数里塞，直接用 `lv_label_create`/`lv_obj_set_style_*` 手写，跟 [PowerPico](https://github.com/No-Chicken/Power-Pico) 那种 SquareLine 导出代码的写法一样直接。如果这段文字是要跟着语言走的固定短语，创建完之后调一次 `ui_i18n_tag(label, key, role)`，`ui_retranslate()` 照样能刷新它（文字和字体都会跟着语言/role 走）——手写不等于放弃自动翻译。
+
+**什么时候该完全抛开 `ui_helpers` 直接手写整屏（像 SquareLine 导出代码那样）**：视觉上足够特殊、跟"标准列表/表单页"差异很大的页面（欢迎页动画、图片画廊、大号表盘）可以整屏手写，这完全正常，不用勉强套工厂函数。但不建议把这变成**所有**页面的默认写法——SquareLine 导出代码之所以每个控件都平铺直叙、没有共用函数，是因为工具本身不知道哪些属性是"约定俗成的默认值"、哪些是"这一屏故意不同"，只能对每个控件都原样吐出全部属性；这是代码生成工具的产物特点，不是手写代码应该模仿的最佳实践。手写代码里，"深色背景""默认字体颜色""i18n 自动刷新""页面生命周期"这些确实是所有页面都要重复用到的东西，抽出来能省掉真实存在的重复劳动（尤其是 i18n 刷新——如果每屏都手写，退回到本文档最上面提到的"`on_lang_changed` 随标签数量线性膨胀"那个问题）。取舍标准很简单：**样式/布局有分歧就手写那一个控件，i18n 刷新和整体主题这类真正到处一样的东西继续用共享机制**，两者不冲突，可以在同一个页面里混着用。
+
+### `ui_fonts` — 字体角色 × 文字系统（[ui_fonts.h](fonts/ui_fonts.h) / [ui_fonts.c](fonts/ui_fonts.c)）
+
+字体选择是 role（语义角色，如 `UI_FONT_ROLE_TITLE`/`UI_FONT_ROLE_BODY`）× script（文字系统，如 `UI_FONT_SCRIPT_DEFAULT`/`UI_FONT_SCRIPT_CJK`）两维的表，`ui_font_get(role)` 内部按当前语言查出对应 script 再取 `{font, line_space}`；`ui_apply_font()`/工厂函数/`ui_retranslate()` 都是通过它拿字体，不直接引用具体字体文件。script 分组和字体子集生成细节见根 README「字体子集与 Flash 占用」一节，不在这里重复。
+
+新增一个视觉角色（新字号/新用途）：`ui_fonts.h` 的 `ui_font_role_t` 加枚举值，`ui_fonts.c` 的 `s_fonts` 表给每个 script 都填一行，页面里 `ui_apply_font(obj, 新role)`。忘记给某个 script 填行的后果：那个 script 下用这个 role 的控件字体是 `{0}`（`NULL` 字体指针），编译期不会报错，运行时 LVGL 直接崩或不渲染文字，容易漏。
 
 ## 与外部（业务层）通信
 
@@ -124,7 +154,7 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 ## 新增一个页面（速查）
 
 1. `pages/` 下新建 `ui_page_foo.c/.h`，`.h` 里只 `extern const lv_lib_pm_page_t ui_page_foo;`（+ 需要的话，页面自己的 setter 声明）。
-2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_lang_changed`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。
+2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_lang_changed`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。纯静态文本一律用 `ui_title`/`ui_i18n_label`/`ui_button`（会自动打标签），`on_lang_changed` 直接写 `ui_retranslate(lv_screen_active());` 一行即可；只有运行时动态拼字符串的 label（用了 `ui_label`）才需要在 `on_lang_changed` 里手动补一行刷新逻辑，此时也不再需要为其它静态 label 保留 `static` 指针（可以删掉 `destroy`，参考 `ui_page_settings.c`）。
 3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_lang_changed = on_lang_changed };`（没有的钩子填 `NULL`）。
 4. [ui.c](ui.c) 的 `ui_init()` 里 `lv_lib_pm_register(&ui_page_foo);`。
 5. [CMakeLists.txt](CMakeLists.txt) 的 `SRCS` 加 `"pages/ui_page_foo.c"`。

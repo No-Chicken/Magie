@@ -77,27 +77,55 @@ static void on_lang_changed_evt(void *a, esp_event_base_t b, int32_t id, void *d
 
 ## i18n 多语言
 
-词条表在 [components/ui/common/lv_i18n.c](components/ui/common/lv_i18n.c)，`[语言][键]` 二维表，调用处用 `_(KEY)` 宏。`lv_i18n_set_lang()` 切换并广播 `APP_EVT_LANG_CHANGED`，UI 收到后 `lv_lib_pm_notify_lang_changed()` 让当前页在 `on_lang_changed` 里重建文本。
+词条的唯一数据源是 [components/ui/i18n/strings.csv](components/ui/i18n/strings.csv)：**一行一个键，一列一种语言**（现有 `en` / `zh` / `ja`）。构建时 [i18n/gen_i18n.py](components/ui/i18n/gen_i18n.py) 由它生成 `common/lv_i18n.h`/`.c`（`[语言][键]` 二维表 + `_(KEY)` 宏）。这两个生成文件**不进 git**（见 `components/ui/.gitignore`），别手动改——下次构建就会被覆盖。
 
-新增词条：在 `lv_i18n.h` 的 `lv_i18n_key_t` 加键 → 在 `lv_i18n.c` 两种语言各填一行 → 若含新汉字，**重新生成字体子集**（见下）。
+运行时行为不变：`lv_i18n_set_lang()` 切语言并广播 `APP_EVT_LANG_CHANGED`，UI 收到后 `lv_lib_pm_notify_lang_changed()` 触发当前页的 `on_lang_changed`（通常一行 `ui_retranslate(lv_screen_active())`）。
 
-## 中文字体子集
+- **新增词条**：`strings.csv` 加一行，填满每一列。不用碰任何 `.c`/`.h`。
+- **新增语言**：表头加一列，把每一行对应格子填上。**漏填直接构建失败**，不会留到运行时才发现是空字符串。
 
-中文字体是用 `lv_font_conv` 从系统字体生成的**子集**（只含 ASCII + 词条里实际用到的汉字），产物 [components/ui/fonts/font_cjk_20.c](components/ui/fonts/font_cjk_20.c)，字体选择集中在 [ui_fonts.h](components/ui/fonts/ui_fonts.h)。
+键是编译期枚举（`LV_I18N_<KEY>`），改名/删键会在编译期报错而不是运行时静默失效。想让编辑器立刻认出新枚举，可以手动跑一次生成器：
 
-重新生成（改了中文词条后）：
+```bash
+cd components/ui && python i18n/gen_i18n.py i18n/strings.csv common
+```
+
+## 字体子集与 Flash 占用
+
+CJK 字体是用 `lv_font_conv` 生成的**子集**——只含 ASCII + `strings.csv` 里实际用到的汉字/假名，而不是整套字库（完整 CJK 字库单个字号就有好几 MB，塞不进 flash）。字体资产按**字号**命名（`font_cjk_18/24/36.c`），"哪个角色用哪个字号"的映射在 [fonts/ui_fonts.c](components/ui/fonts/ui_fonts.c) 的 role × script 表里，不在文件名里。
+
+当前实测编译后占用（`.rodata`，不是 `.c` 源码体积——源码有 330 KB，但那是文本形式的字节数组）：
+
+| 字体 | 角色 | 编译后 |
+|------|------|--------|
+| `font_cjk_18.c` | CAPTION | 8.7 KB |
+| `font_cjk_24.c` | BODY | 13.5 KB |
+| `font_cjk_36.c` | TITLE | 28.6 KB |
+| | **合计** | **50.8 KB** |
+
+体积随**字号平方**和**字数**增长。加一种新语言如果只是复用已有 script（如再来一种拉丁语言），字体零成本；如果引入新字形（韩语、泰语），三个字号都要重新生成，成本按上表估算。
+
+**改了 CJK 词条后必须重新生成**，否则新字符在设备上显示为空白/方块，**编译期不报错**。`gen_i18n.py` 在构建日志里会打印每种语言需要的全部非 ASCII 字形，直接拷进 `--symbols`：
 
 ```bash
 cd components/ui/fonts
-# --symbols 里放全部会用到的汉字；.ttc 集合体不支持，用独立 .ttf
-npx -y lv_font_conv@1.5.3 --font "C:/Windows/Fonts/Deng.ttf" \
-  --size 20 --bpp 4 --format lvgl --no-compress \
-  -r 0x20-0x7F --symbols "设置返回亮度语言计数" \
-  --lv-font-name font_cjk_20 -o font_cjk_20.c
-# 生成后把 #include "lvgl/lvgl.h" 改成 #include "lvgl.h"
+# --symbols 要放【所有语言】用到的非 ASCII 字形（zh 和 ja 共用同一份 CJK 字体）。
+# 下面这串是当前 strings.csv 对应的完整集合，改了 CSV 就用构建日志里打印的那串。
+# 注意：.ttc 字体集合体不支持，必须用独立 .ttf。
+for SIZE in 18 24 36; do
+  npx -y lv_font_conv@1.5.3 --font "C:/Windows/Fonts/Deng.ttf" \
+    --size $SIZE --bpp 4 --format lvgl --no-compress \
+    -r 0x20-0x7F --symbols "さるウカタンー亮回定度戻数明置言設語计设语返" \
+    --lv-font-name font_cjk_$SIZE -o font_cjk_$SIZE.c
+done
+# 生成后把每个文件的 #include "lvgl/lvgl.h" 改成 #include "lvgl.h"
 ```
 
-无字体时可 `-DUI_NO_CJK_FONT` 退回 Montserrat（中文显示为方块，英文正常）。
+三个字号必须**同一批一起重新生成**：漏掉一个，那个角色的文字会缺字，而其它角色正常——很难注意到。
+
+字号本身（TITLE 36 / BODY 24 / CAPTION 18）需要在 [sdkconfig.defaults](sdkconfig.defaults) 里有对应的 `CONFIG_LV_FONT_MONTSERRAT_<size>=y`：拉丁语言直接用 Montserrat，`-DUI_NO_CJK_FONT` 的退回路径也用它，所以**两条路径都依赖这几个 Kconfig**。加一个新字号角色时记得一并加，否则链接期报 `lv_font_montserrat_NN` undeclared。
+
+无字体资产时可 `-DUI_NO_CJK_FONT` 全部退回 Montserrat（CJK 显示为方块，拉丁语言正常）。
 
 ## 构建 / 烧录
 
@@ -110,7 +138,7 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（计数每秒跳，验证队列通道）+ Settings 按钮 → 设置页：拖滑条实时调背光、切语言即时刷新中/英（验证 esp_event 广播 + 中文字体）、Back 返回。
+上电流程：开机页 "EEBadge" 淡入 → 主页（计数每秒跳，验证队列通道）+ Settings 按钮 → 设置页：拖滑条实时调背光、点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）、Back 返回。
 
 ## 多板 / 多芯片移植
 
