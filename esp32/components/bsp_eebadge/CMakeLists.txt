@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "bsp_eebadge.c"
+        "bsp_display_mask.c"
         "bsp_wallpaper_image.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "boards"

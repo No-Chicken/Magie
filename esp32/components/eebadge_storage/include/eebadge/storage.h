@@ -15,6 +15,8 @@
 
 typedef bool (*eebadge_blob_visitor_t)(
     void *ctx, const char *key, uint32_t size);
+typedef bool (*eebadge_blob_chunk_consumer_t)(
+    void *ctx, const uint8_t *bytes, size_t length);
 
 typedef struct {
     bool (*open_staging)(void *ctx, const char *key, uint32_t size);
@@ -22,6 +24,10 @@ typedef struct {
                    const uint8_t *bytes, size_t length);
     bool (*read)(void *ctx, const char *key, uint32_t offset,
                  uint8_t *bytes, size_t length);
+    bool (*read_sequential)(
+        void *ctx, const char *key, uint32_t offset, size_t length,
+        uint8_t *buffer, size_t buffer_capacity,
+        eebadge_blob_chunk_consumer_t consumer, void *consumer_ctx);
     bool (*sync)(void *ctx, const char *key);
     bool (*rename)(void *ctx, const char *from, const char *to);
     bool (*adopt)(void *ctx, const char *from, const char *to);
@@ -50,6 +56,11 @@ bool eebadge_blob_append(
 bool eebadge_blob_read(
     const eebadge_blob_store_t *store, const char *key, uint32_t offset,
     uint8_t *bytes, size_t length);
+bool eebadge_blob_read_sequential(
+    const eebadge_blob_store_t *store,
+    const char *key, uint32_t offset, size_t length,
+    uint8_t *buffer, size_t buffer_capacity,
+    eebadge_blob_chunk_consumer_t consumer, void *consumer_ctx);
 bool eebadge_blob_sync(
     const eebadge_blob_store_t *store, const char *key);
 bool eebadge_blob_rename(

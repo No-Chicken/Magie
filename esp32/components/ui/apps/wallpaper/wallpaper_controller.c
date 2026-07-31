@@ -1285,8 +1285,8 @@ void wallpaper_controller_build(lv_obj_t *screen)
     lv_obj_center(s_face);
     lv_obj_remove_flag(s_face, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_face, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(s_face, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_clip_corner(s_face, true, 0);
+    lv_obj_set_style_radius(s_face, 0, 0);
+    lv_obj_set_style_clip_corner(s_face, false, 0);
     lv_obj_set_style_bg_color(s_face, lv_color_hex(0x0A1020), 0);
     lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_face, 0, 0);

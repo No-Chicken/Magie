@@ -33,31 +33,70 @@ static const uint8_t k_four_digest[WALLPAPER_REPOSITORY_SHA256_BYTES] = {
     0x38, 0x2c, 0xbb, 0xcd, 0x32, 0x4e, 0x8d, 0x59,
     0xd2, 0xb8, 0x3e, 0xf2, 0x1c, 0x03, 0x9f, 0x00,
 };
-static const uint8_t k_512_digest[WALLPAPER_REPOSITORY_SHA256_BYTES] = {
-    0x11, 0x00, 0x09, 0xdc, 0xee, 0x21, 0x62, 0x0b,
-    0x16, 0x6f, 0x3a, 0xbf, 0xec, 0xb5, 0xef, 0xf7,
-    0xa8, 0x73, 0xbe, 0x72, 0x9d, 0x1c, 0x2d, 0x53,
-    0x82, 0x2e, 0x7a, 0xcc, 0x5f, 0x34, 0xeb, 0x9b,
+static size_t s_blob_read_calls;
+static size_t s_blob_sequential_calls;
+static size_t s_blob_sequential_chunks;
+static size_t s_blob_sequential_bytes;
+static size_t s_blob_sequential_max;
+
+#define CANONICAL_BLOB_BYTES 434312U
+
+static const uint8_t k_canonical_zero_digest[
+    WALLPAPER_REPOSITORY_SHA256_BYTES] = {
+    0x6c, 0xc9, 0x11, 0xec, 0x30, 0xcb, 0x65, 0xf8,
+    0xbd, 0x34, 0x4e, 0x37, 0x32, 0x04, 0x39, 0xee,
+    0xd8, 0xe6, 0x2f, 0xcb, 0x79, 0xc6, 0x01, 0x0e,
+    0xc1, 0x25, 0xdd, 0x4e, 0xe9, 0x59, 0xee, 0x2a,
 };
 
-static bool (*s_blob_read_backend)(
-    void *ctx, const char *key, uint32_t offset,
-    uint8_t *bytes, size_t length);
-static size_t s_blob_read_calls;
-static size_t s_blob_read_bytes;
-static size_t s_blob_read_max;
+static bool canonical_blob_list(
+    void *ctx, eebadge_blob_visitor_t visitor, void *visitor_ctx)
+{
+    (void)ctx;
+    return visitor(
+        visitor_ctx, "wp_00000001.bin", CANONICAL_BLOB_BYTES);
+}
 
-static bool counted_blob_read(
+static bool reject_random_access_digest_read(
     void *ctx, const char *key, uint32_t offset,
     uint8_t *bytes, size_t length)
 {
-    assert(s_blob_read_backend != NULL);
-    s_blob_read_calls++;
-    s_blob_read_bytes += length;
-    if (length > s_blob_read_max) {
-        s_blob_read_max = length;
+    (void)ctx;
+    (void)key;
+    (void)offset;
+    (void)bytes;
+    (void)length;
+    ++s_blob_read_calls;
+    return false;
+}
+
+static bool canonical_blob_read_sequential(
+    void *ctx, const char *key, uint32_t offset, size_t length,
+    uint8_t *buffer, size_t buffer_capacity,
+    eebadge_blob_chunk_consumer_t consumer, void *consumer_ctx)
+{
+    (void)ctx;
+    assert(strcmp(key, "wp_00000001.bin") == 0);
+    assert(offset == 0U);
+    assert(length == CANONICAL_BLOB_BYTES);
+    assert(buffer != NULL);
+    assert(buffer_capacity > 0U);
+    assert(consumer != NULL);
+    ++s_blob_sequential_calls;
+    size_t remaining = length;
+    while (remaining > 0U) {
+        const size_t count =
+            remaining < buffer_capacity ? remaining : buffer_capacity;
+        memset(buffer, 0, count);
+        assert(consumer(consumer_ctx, buffer, count));
+        ++s_blob_sequential_chunks;
+        s_blob_sequential_bytes += count;
+        if (count > s_blob_sequential_max) {
+            s_blob_sequential_max = count;
+        }
+        remaining -= count;
     }
-    return s_blob_read_backend(ctx, key, offset, bytes, length);
+    return true;
 }
 
 typedef struct {
@@ -502,16 +541,10 @@ static void test_exact_blob_integrity_controls_availability(void)
     assert(!custom_at(&read_failed, 0U)->available);
 }
 
-static void test_largest_blob_recovery_uses_one_bounded_digest_read(void)
+static void test_canonical_blob_recovery_uses_one_sequential_digest_session(void)
 {
     fixture_t fixture;
     fake_wallpaper_storage_init(&fixture.storage);
-    uint8_t blob[FAKE_WALLPAPER_BLOB_BYTES];
-    for (size_t index = 0U; index < sizeof(blob); ++index) {
-        blob[index] = (uint8_t)index;
-    }
-    assert(fake_wallpaper_storage_put_blob(
-        &fixture.storage, "wp_00000001.bin", blob, sizeof(blob)));
 
     wallpaper_manifest_t manifest;
     wallpaper_manifest_initialize(&manifest);
@@ -519,39 +552,42 @@ static void test_largest_blob_recovery_uses_one_bounded_digest_read(void)
     manifest.item_count = 1U;
     manifest.next_item_id = 2U;
     manifest.items[0].item_id = 1U;
-    manifest.items[0].byte_length = sizeof(blob);
-    strcpy(manifest.items[0].title, "Largest");
+    manifest.items[0].byte_length = CANONICAL_BLOB_BYTES;
+    strcpy(manifest.items[0].title, "Canonical");
     strcpy(manifest.items[0].blob_key, "wp_00000001.bin");
     memcpy(
-        manifest.items[0].digest, k_512_digest,
+        manifest.items[0].digest, k_canonical_zero_digest,
         sizeof(manifest.items[0].digest));
     seed_manifest(&fixture.storage, 0U, &manifest);
     fake_wallpaper_storage_reboot(&fixture.storage);
 
     eebadge_blob_store_t blobs =
         fake_wallpaper_blob_store(&fixture.storage);
-    s_blob_read_backend = blobs.read;
+    blobs.list = canonical_blob_list;
+    blobs.read = reject_random_access_digest_read;
+    blobs.read_sequential = canonical_blob_read_sequential;
     s_blob_read_calls = 0U;
-    s_blob_read_bytes = 0U;
-    s_blob_read_max = 0U;
-    blobs.read = counted_blob_read;
+    s_blob_sequential_calls = 0U;
+    s_blob_sequential_chunks = 0U;
+    s_blob_sequential_bytes = 0U;
+    s_blob_sequential_max = 0U;
     const eebadge_kv_store_t kv =
         fake_wallpaper_kv_store(&fixture.storage);
     const wallpaper_repository_config_t config = {
         .custom_capacity = 3U,
         .blob_directory = "/wallpapers",
     };
-    const size_t backend_before = fixture.storage.blob_backend_calls;
     assert(wallpaper_repository_open(
         &fixture.repository, &blobs, &kv, &config));
     assert(wallpaper_repository_custom_count(
                &fixture.repository) == 1U);
     assert(custom_at(&fixture, 0U)->available);
-    assert(s_blob_read_calls == 1U);
-    assert(s_blob_read_bytes == sizeof(blob));
-    assert(s_blob_read_max <= 4096U);
-    assert(fixture.storage.blob_backend_calls - backend_before ==
-           2U + s_blob_read_calls);
+    assert(s_blob_read_calls == 0U);
+    assert(s_blob_sequential_calls == 1U);
+    assert(s_blob_sequential_chunks ==
+           (CANONICAL_BLOB_BYTES + 4095U) / 4096U);
+    assert(s_blob_sequential_bytes == CANONICAL_BLOB_BYTES);
+    assert(s_blob_sequential_max <= 4096U);
 }
 
 static void test_manifest_serialization_rejects_malformed_and_ties_are_slot_zero(void)
@@ -1422,7 +1458,7 @@ int main(void)
     test_listing_cleanup_reset_epoch_and_directory_binding();
     test_capacity_downshift_normalizes_fifo();
     test_exact_blob_integrity_controls_availability();
-    test_largest_blob_recovery_uses_one_bounded_digest_read();
+    test_canonical_blob_recovery_uses_one_sequential_digest_session();
     test_manifest_serialization_rejects_malformed_and_ties_are_slot_zero();
     test_exhaustion_rejected_before_blob_io();
     test_listing_is_bounded();

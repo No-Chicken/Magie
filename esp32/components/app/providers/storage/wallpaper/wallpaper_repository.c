@@ -117,6 +117,13 @@ static void sha256_finish(sha256_t *sha, uint8_t digest[32])
     }
 }
 
+static bool sha256_consume(
+    void *ctx, const uint8_t *bytes, size_t length)
+{
+    sha256_update((sha256_t *)ctx, bytes, length);
+    return true;
+}
+
 static bool verify_blob(
     const eebadge_blob_store_t *blobs, const char *key, size_t length,
     const uint8_t expected[32])
@@ -124,16 +131,24 @@ static bool verify_blob(
     sha256_t sha;
     sha256_init(&sha);
     uint8_t chunk[4096];
-    size_t offset = 0U;
-    while (offset < length) {
-        size_t count = length - offset;
-        if (count > sizeof(chunk)) count = sizeof(chunk);
-        if (!eebadge_blob_read(
-                blobs, key, (uint32_t)offset, chunk, count)) {
+    if (blobs->read_sequential != NULL) {
+        if (!eebadge_blob_read_sequential(
+                blobs, key, 0U, length, chunk, sizeof(chunk),
+                sha256_consume, &sha)) {
             return false;
         }
-        sha256_update(&sha, chunk, count);
-        offset += count;
+    } else {
+        size_t offset = 0U;
+        while (offset < length) {
+            size_t count = length - offset;
+            if (count > sizeof(chunk)) count = sizeof(chunk);
+            if (!eebadge_blob_read(
+                    blobs, key, (uint32_t)offset, chunk, count)) {
+                return false;
+            }
+            sha256_update(&sha, chunk, count);
+            offset += count;
+        }
     }
     uint8_t actual[32];
     sha256_finish(&sha, actual);

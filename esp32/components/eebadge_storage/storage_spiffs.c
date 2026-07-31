@@ -11,6 +11,10 @@
 #ifdef _WIN32
 #include <io.h>
 #endif
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
 
 _Static_assert(
     EEBADGE_STORAGE_PUBLISH_COPY_CHUNK_BYTES <= 512U,
@@ -78,6 +82,21 @@ bool eebadge_blob_read(
            eebadge_storage_key_is_valid(key) &&
            (bytes != NULL || length == 0U) &&
            store->read(store->ctx, key, offset, bytes, length);
+}
+
+bool eebadge_blob_read_sequential(
+    const eebadge_blob_store_t *store,
+    const char *key, uint32_t offset, size_t length,
+    uint8_t *buffer, size_t buffer_capacity,
+    eebadge_blob_chunk_consumer_t consumer, void *consumer_ctx)
+{
+    return store != NULL && store->read_sequential != NULL &&
+           eebadge_storage_key_is_valid(key) &&
+           length > 0U && buffer != NULL && buffer_capacity > 0U &&
+           consumer != NULL &&
+           store->read_sequential(
+               store->ctx, key, offset, length,
+               buffer, buffer_capacity, consumer, consumer_ctx);
 }
 
 bool eebadge_blob_sync(
@@ -289,6 +308,60 @@ static bool directory_read(
     context->filesystem_calls++;
     fclose(file);
     return read;
+}
+
+#define EEBADGE_STORAGE_SEQUENTIAL_COOPERATE_BYTES (64U * 1024U)
+
+static bool directory_read_sequential(
+    void *ctx, const char *key, uint32_t offset, size_t length,
+    uint8_t *buffer, size_t buffer_capacity,
+    eebadge_blob_chunk_consumer_t consumer, void *consumer_ctx)
+{
+    if (!eebadge_storage_key_is_valid(key) || length == 0U ||
+        buffer == NULL || buffer_capacity == 0U || consumer == NULL) {
+        return false;
+    }
+    eebadge_directory_context_t *context = ctx;
+    char path[256];
+    if (!make_path(context, key, path, sizeof(path))) {
+        return false;
+    }
+    context->filesystem_calls++;
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    bool ok = true;
+    if (offset != 0U) {
+        context->filesystem_calls++;
+        ok = fseek(file, (long)offset, SEEK_SET) == 0;
+    }
+    size_t remaining = length;
+#ifdef ESP_PLATFORM
+    size_t bytes_since_cooperate = 0U;
+#endif
+    while (ok && remaining > 0U) {
+        const size_t count =
+            remaining < buffer_capacity ? remaining : buffer_capacity;
+        context->filesystem_calls++;
+        if (fread(buffer, 1U, count, file) != count ||
+            !consumer(consumer_ctx, buffer, count)) {
+            ok = false;
+            break;
+        }
+        remaining -= count;
+#ifdef ESP_PLATFORM
+        bytes_since_cooperate += count;
+        if (remaining > 0U &&
+            bytes_since_cooperate >=
+                EEBADGE_STORAGE_SEQUENTIAL_COOPERATE_BYTES) {
+            vTaskDelay((TickType_t)1U);
+            bytes_since_cooperate = 0U;
+        }
+#endif
+    }
+    context->filesystem_calls++;
+    return fclose(file) == 0 && ok && remaining == 0U;
 }
 
 static bool directory_sync(void *ctx, const char *key)
@@ -667,6 +740,7 @@ eebadge_blob_store_t eebadge_directory_blob_store(
         .open_staging = directory_open,
         .append = directory_append,
         .read = directory_read,
+        .read_sequential = directory_read_sequential,
         .sync = directory_sync,
         .rename = directory_rename,
         .adopt = directory_adopt,
@@ -681,8 +755,6 @@ eebadge_blob_store_t eebadge_directory_blob_store(
 #include "esp_heap_caps.h"
 #include "esp_partition.h"
 #include "esp_spiffs.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 #define EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES 4096U
 #define EEBADGE_SPIFFS_ERASE_SCAN_DELAY_BYTES (64U * 1024U)

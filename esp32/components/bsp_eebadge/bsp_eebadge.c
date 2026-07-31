@@ -26,6 +26,7 @@
 #include "esp_lv_adapter_display.h"
 #include "esp_lv_adapter_input.h"
 
+#include "bsp_display_mask.h"
 #include "bsp_eebadge.h"
 #include "boards/board_select.h"
 
@@ -54,6 +55,320 @@ typedef struct {
 } bsp_render_stats_t;
 
 static bsp_render_stats_t s_render_stats;
+
+#if CONFIG_EEBADGE_TE_DIAGNOSTICS
+static portMUX_TYPE s_te_diagnostics_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_te_diagnostics_edges;
+static int64_t s_te_diagnostics_last_report_us;
+static esp_timer_handle_t s_te_diagnostics_timer;
+
+static void IRAM_ATTR te_diagnostics_isr(void *arg)
+{
+    (void)arg;
+    portENTER_CRITICAL_ISR(&s_te_diagnostics_lock);
+    ++s_te_diagnostics_edges;
+    portEXIT_CRITICAL_ISR(&s_te_diagnostics_lock);
+}
+
+static void te_diagnostics_report(void *arg)
+{
+    (void)arg;
+    const int64_t now_us = esp_timer_get_time();
+    const int64_t elapsed_signed =
+        now_us - s_te_diagnostics_last_report_us;
+    s_te_diagnostics_last_report_us = now_us;
+    if (elapsed_signed <= 0) {
+        return;
+    }
+
+    portENTER_CRITICAL(&s_te_diagnostics_lock);
+    const uint32_t edges = s_te_diagnostics_edges;
+    s_te_diagnostics_edges = 0;
+    portEXIT_CRITICAL(&s_te_diagnostics_lock);
+
+    const uint64_t window_us = (uint64_t)elapsed_signed;
+    const uint64_t hz_milli =
+        ((uint64_t)edges * 1000000000ULL) / window_us;
+    ESP_LOGI(
+        TAG,
+        "EEBADGE_TE edges=%" PRIu32 " window_us=%" PRIu64
+        " hz_milli=%" PRIu64,
+        edges, window_us, hz_milli);
+}
+
+static esp_err_t te_diagnostics_start(void)
+{
+    const gpio_config_t te_gpio_config = {
+        .pin_bit_mask = 1ULL << BOARD_LCD_TE,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_POSEDGE,
+    };
+    ESP_RETURN_ON_ERROR(
+        gpio_config(&te_gpio_config),
+        TAG, "TE diagnostic GPIO config failed");
+
+    esp_err_t err = gpio_install_isr_service(ESP_INTR_FLAG_LOWMED);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_RETURN_ON_ERROR(
+            err, TAG, "TE diagnostic ISR service install failed");
+    }
+    ESP_RETURN_ON_ERROR(
+        gpio_isr_handler_add(
+            BOARD_LCD_TE, te_diagnostics_isr, NULL),
+        TAG, "TE diagnostic ISR handler add failed");
+
+    const esp_timer_create_args_t timer_args = {
+        .callback = te_diagnostics_report,
+        .name = "lcd_te_diag",
+    };
+    err = esp_timer_create(&timer_args, &s_te_diagnostics_timer);
+    if (err != ESP_OK) {
+        gpio_isr_handler_remove(BOARD_LCD_TE);
+        ESP_RETURN_ON_ERROR(
+            err, TAG, "TE diagnostic timer create failed");
+    }
+
+    s_te_diagnostics_last_report_us = esp_timer_get_time();
+    err = esp_timer_start_periodic(s_te_diagnostics_timer, 1000000);
+    if (err != ESP_OK) {
+        esp_timer_delete(s_te_diagnostics_timer);
+        s_te_diagnostics_timer = NULL;
+        gpio_isr_handler_remove(BOARD_LCD_TE);
+        ESP_RETURN_ON_ERROR(
+            err, TAG, "TE diagnostic timer start failed");
+    }
+
+    ESP_LOGI(
+        TAG,
+        "EEBADGE_TE_DIAGNOSTICS gpio=%d edge=rising window_us=1000000",
+        (int)BOARD_LCD_TE);
+    return ESP_OK;
+}
+#endif
+
+#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
+typedef struct {
+    int64_t frame_started_us;
+    int64_t render_started_us;
+    int64_t flush_started_us;
+    int64_t wait_started_us;
+    uint64_t render_us;
+    uint64_t submit_us;
+    uint64_t mask_us;
+    uint64_t driver_us;
+    uint64_t wait_us;
+    uint64_t max_wait_us;
+    uint64_t pixels;
+    uint32_t flush_count;
+    uint32_t flush_seq;
+    uint32_t stall_reported_seq;
+    int16_t x1;
+    int16_t y1;
+    int16_t x2;
+    int16_t y2;
+    bool wait_active;
+} bsp_display_diagnostics_t;
+
+static portMUX_TYPE s_display_diagnostics_lock =
+    portMUX_INITIALIZER_UNLOCKED;
+static bsp_display_diagnostics_t s_display_diagnostics;
+static esp_timer_handle_t s_display_diagnostics_timer;
+
+static uint64_t diagnostics_elapsed_us(
+    int64_t now_us, int64_t started_us)
+{
+    return now_us >= started_us ?
+           (uint64_t)(now_us - started_us) : 0U;
+}
+
+static void display_diagnostics_event_cb(lv_event_t *e)
+{
+    const lv_event_code_t code = lv_event_get_code(e);
+    const int64_t now_us = esp_timer_get_time();
+
+    switch (code) {
+    case LV_EVENT_REFR_START:
+        s_display_diagnostics.frame_started_us = now_us;
+        s_display_diagnostics.render_us = 0U;
+        s_display_diagnostics.submit_us = 0U;
+        s_display_diagnostics.mask_us = 0U;
+        s_display_diagnostics.driver_us = 0U;
+        s_display_diagnostics.wait_us = 0U;
+        s_display_diagnostics.max_wait_us = 0U;
+        s_display_diagnostics.pixels = 0U;
+        s_display_diagnostics.flush_count = 0U;
+        break;
+    case LV_EVENT_RENDER_START:
+        s_display_diagnostics.render_started_us = now_us;
+        break;
+    case LV_EVENT_RENDER_READY:
+        s_display_diagnostics.render_us += diagnostics_elapsed_us(
+            now_us, s_display_diagnostics.render_started_us);
+        break;
+    case LV_EVENT_FLUSH_START: {
+        const lv_area_t *area =
+            (const lv_area_t *)lv_event_get_param(e);
+        s_display_diagnostics.flush_started_us = now_us;
+        ++s_display_diagnostics.flush_count;
+        if (area != NULL) {
+            s_display_diagnostics.pixels +=
+                (uint64_t)lv_area_get_width(area) *
+                (uint64_t)lv_area_get_height(area);
+            portENTER_CRITICAL(&s_display_diagnostics_lock);
+            ++s_display_diagnostics.flush_seq;
+            s_display_diagnostics.x1 = (int16_t)area->x1;
+            s_display_diagnostics.y1 = (int16_t)area->y1;
+            s_display_diagnostics.x2 = (int16_t)area->x2;
+            s_display_diagnostics.y2 = (int16_t)area->y2;
+            portEXIT_CRITICAL(&s_display_diagnostics_lock);
+        }
+        break;
+    }
+    case LV_EVENT_FLUSH_FINISH:
+        s_display_diagnostics.submit_us += diagnostics_elapsed_us(
+            now_us, s_display_diagnostics.flush_started_us);
+        break;
+    case LV_EVENT_FLUSH_WAIT_START:
+        portENTER_CRITICAL(&s_display_diagnostics_lock);
+        s_display_diagnostics.wait_started_us = now_us;
+        s_display_diagnostics.wait_active = true;
+        portEXIT_CRITICAL(&s_display_diagnostics_lock);
+        break;
+    case LV_EVENT_FLUSH_WAIT_FINISH: {
+        int64_t started_us;
+        portENTER_CRITICAL(&s_display_diagnostics_lock);
+        started_us = s_display_diagnostics.wait_started_us;
+        s_display_diagnostics.wait_active = false;
+        portEXIT_CRITICAL(&s_display_diagnostics_lock);
+        const uint64_t elapsed_us =
+            diagnostics_elapsed_us(now_us, started_us);
+        s_display_diagnostics.wait_us += elapsed_us;
+        if (elapsed_us > s_display_diagnostics.max_wait_us) {
+            s_display_diagnostics.max_wait_us = elapsed_us;
+        }
+        break;
+    }
+    case LV_EVENT_REFR_READY: {
+        const uint64_t total_us = diagnostics_elapsed_us(
+            now_us, s_display_diagnostics.frame_started_us);
+        if (total_us > BSP_RENDER_SLOW_US) {
+            ESP_LOGI(
+                TAG,
+                "EEBADGE_FRAME total_us=%" PRIu64
+                " render_us=%" PRIu64
+                " submit_us=%" PRIu64
+                " mask_us=%" PRIu64
+                " driver_us=%" PRIu64
+                " wait_us=%" PRIu64
+                " max_wait_us=%" PRIu64
+                " pixels=%" PRIu64 " flushes=%" PRIu32,
+                total_us,
+                s_display_diagnostics.render_us,
+                s_display_diagnostics.submit_us,
+                s_display_diagnostics.mask_us,
+                s_display_diagnostics.driver_us,
+                s_display_diagnostics.wait_us,
+                s_display_diagnostics.max_wait_us,
+                s_display_diagnostics.pixels,
+                s_display_diagnostics.flush_count);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static void display_diagnostics_watchdog(void *arg)
+{
+    (void)arg;
+    const int64_t now_us = esp_timer_get_time();
+    int64_t wait_started_us;
+    uint32_t seq;
+    int16_t x1;
+    int16_t y1;
+    int16_t x2;
+    int16_t y2;
+    bool report = false;
+
+    portENTER_CRITICAL(&s_display_diagnostics_lock);
+    wait_started_us = s_display_diagnostics.wait_started_us;
+    seq = s_display_diagnostics.flush_seq;
+    x1 = s_display_diagnostics.x1;
+    y1 = s_display_diagnostics.y1;
+    x2 = s_display_diagnostics.x2;
+    y2 = s_display_diagnostics.y2;
+    if (s_display_diagnostics.wait_active &&
+            seq != s_display_diagnostics.stall_reported_seq &&
+            diagnostics_elapsed_us(now_us, wait_started_us) >= 250000U) {
+        s_display_diagnostics.stall_reported_seq = seq;
+        report = true;
+    }
+    portEXIT_CRITICAL(&s_display_diagnostics_lock);
+
+    if (report) {
+        ESP_LOGE(
+            TAG,
+            "EEBADGE_FLUSH_STALL seq=%" PRIu32
+            " wait_us=%" PRIu64 " area=%d,%d-%d,%d",
+            seq, diagnostics_elapsed_us(now_us, wait_started_us),
+            (int)x1, (int)y1, (int)x2, (int)y2);
+    }
+}
+
+static esp_err_t display_diagnostics_start(lv_display_t *disp)
+{
+    lv_display_add_event_cb(
+        disp, display_diagnostics_event_cb, LV_EVENT_ALL, NULL);
+    const esp_timer_create_args_t timer_args = {
+        .callback = display_diagnostics_watchdog,
+        .name = "lcd_flush_diag",
+    };
+    ESP_RETURN_ON_ERROR(
+        esp_timer_create(
+            &timer_args, &s_display_diagnostics_timer),
+        TAG, "display diagnostic timer create failed");
+    ESP_RETURN_ON_ERROR(
+        esp_timer_start_periodic(s_display_diagnostics_timer, 250000),
+        TAG, "display diagnostic timer start failed");
+    ESP_LOGI(
+        TAG,
+        "EEBADGE_DISPLAY_DIAGNOSTICS slow_us=%u stall_us=250000",
+        (unsigned)BSP_RENDER_SLOW_US);
+    return ESP_OK;
+}
+#endif
+
+static esp_err_t display_draw_bitmap(
+    lv_display_t *disp,
+    esp_lcd_panel_handle_t panel,
+    int x_start, int y_start, int x_end, int y_end,
+    const void *color_map, void *user_ctx)
+{
+    (void)disp;
+    (void)user_ctx;
+#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
+    int64_t started_us = esp_timer_get_time();
+#endif
+    (void)bsp_display_mask_outside_disc_rgb565(
+        (uint16_t *)color_map,
+        x_start, y_start, x_end, y_end,
+        BOARD_LCD_H_RES, BOARD_LCD_V_RES);
+#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
+    s_display_diagnostics.mask_us += diagnostics_elapsed_us(
+        esp_timer_get_time(), started_us);
+    started_us = esp_timer_get_time();
+#endif
+    const esp_err_t err = esp_lcd_panel_draw_bitmap(
+        panel, x_start, y_start, x_end, y_end, color_map);
+#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
+    s_display_diagnostics.driver_us += diagnostics_elapsed_us(
+        esp_timer_get_time(), started_us);
+#endif
+    return err;
+}
 
 _Static_assert(BOARD_LCD_BUFFER_HEIGHT == BOARD_LCD_V_RES,
                "EEBadge requires a full-height LVGL draw buffer");
@@ -316,11 +631,25 @@ lv_display_t *bsp_display_start(void)
         ESP_LOGE(TAG, "register display failed");
         return NULL;
     }
+    const esp_lv_adapter_draw_bitmap_callbacks_t draw_callbacks = {
+        .custom_draw_bitmap = display_draw_bitmap,
+    };
+    if (esp_lv_adapter_set_draw_bitmap_callbacks(
+            disp, &draw_callbacks, NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "display draw callback registration failed");
+        return NULL;
+    }
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
     lv_display_add_event_cb(
         disp, refresh_start_event_cb, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(
         disp, refresh_ready_event_cb, LV_EVENT_REFR_READY, NULL);
+#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
+    if (display_diagnostics_start(disp) != ESP_OK) {
+        ESP_LOGE(TAG, "display diagnostics failed to start");
+        return NULL;
+    }
+#endif
 
 #if CONFIG_EEBADGE_HAS_TOUCH
     if (bsp_touch_init() != ESP_OK) {
@@ -334,6 +663,12 @@ lv_display_t *bsp_display_start(void)
     if (bsp_display_brightness_set(100) != ESP_OK) {
         return NULL;
     }
+#if CONFIG_EEBADGE_TE_DIAGNOSTICS
+    if (te_diagnostics_start() != ESP_OK) {
+        ESP_LOGE(TAG, "TE diagnostics failed to start");
+        return NULL;
+    }
+#endif
     if (esp_lv_adapter_start() != ESP_OK) {
         ESP_LOGE(TAG, "lv adapter start failed");
         return NULL;

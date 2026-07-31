@@ -456,6 +456,84 @@ static bool test_allocator_failure_never_formats(void)
         "allocator failure must not read, delay, free, or format");
 }
 
+typedef struct {
+    size_t bytes;
+    size_t calls;
+    size_t maximum_chunk;
+} sequential_read_state_t;
+
+static bool consume_sequential_bytes(
+    void *ctx, const uint8_t *bytes, size_t length)
+{
+    sequential_read_state_t *state = ctx;
+    if (state == NULL || bytes == NULL || length == 0U) {
+        return false;
+    }
+    state->bytes += length;
+    state->calls++;
+    if (length > state->maximum_chunk) {
+        state->maximum_chunk = length;
+    }
+    return true;
+}
+
+static bool test_large_blob_read_is_sequential_and_cooperative(void)
+{
+    const char *test = "large_blob_read_is_sequential_and_cooperative";
+    const char *key = "spiffs_sequential.bin";
+    const size_t total =
+        EXPECTED_DELAY_BUDGET_BYTES * 2U + 17U;
+    uint8_t write_chunk[EXPECTED_SCAN_CHUNK_BYTES];
+    memset(write_chunk, 0x5a, sizeof(write_chunk));
+    FILE *file = fopen(key, "wb");
+    if (!check(file != NULL, test, "fixture file must open")) {
+        return false;
+    }
+    size_t written = 0U;
+    while (written < total) {
+        const size_t count =
+            total - written < sizeof(write_chunk)
+                ? total - written : sizeof(write_chunk);
+        if (fwrite(write_chunk, 1U, count, file) != count) {
+            fclose(file);
+            remove(key);
+            return check(false, test, "fixture file must be complete");
+        }
+        written += count;
+    }
+    if (fclose(file) != 0) {
+        remove(key);
+        return check(false, test, "fixture file must close");
+    }
+
+    reset_fake();
+    eebadge_directory_context_t context;
+    uint8_t scratch[EXPECTED_SCAN_CHUNK_BYTES];
+    sequential_read_state_t state = {0};
+    const bool initialized =
+        eebadge_directory_context_init(&context, ".");
+    const eebadge_blob_store_t store =
+        eebadge_directory_blob_store(&context);
+    const bool read = initialized &&
+        eebadge_blob_read_sequential(
+            &store, key, 0U, total,
+            scratch, sizeof(scratch),
+            consume_sequential_bytes, &state);
+    const bool removed = remove(key) == 0;
+    return check(
+        read && removed &&
+            state.bytes == total &&
+            state.calls ==
+                (total + EXPECTED_SCAN_CHUNK_BYTES - 1U) /
+                    EXPECTED_SCAN_CHUNK_BYTES &&
+            state.maximum_chunk == EXPECTED_SCAN_CHUNK_BYTES &&
+            g_fake.delay_calls == 2U &&
+            g_fake.delay_ticks_valid &&
+            context.filesystem_calls <= state.calls + 2U,
+        test,
+        "one handle must yield after each complete 64 KiB budget");
+}
+
 int main(void)
 {
     if (!test_direct_mount_success() ||
@@ -468,12 +546,13 @@ int main(void)
         !test_null_label_uses_default_partition() ||
         !test_missing_partition_never_formats() ||
         !test_zero_size_partition_never_formats() ||
-        !test_allocator_failure_never_formats()) {
+        !test_allocator_failure_never_formats() ||
+        !test_large_blob_read_is_sequential_and_cooperative()) {
         return 1;
     }
     puts(
         "EEBADGE_SPIFFS_MOUNT_HOST_OK "
-        "cases=11 reads_27mib_max=6912 yield_interval_kib=64 "
+        "cases=12 reads_27mib_max=6912 yield_interval_kib=64 "
         "fail_closed=1");
     return 0;
 }

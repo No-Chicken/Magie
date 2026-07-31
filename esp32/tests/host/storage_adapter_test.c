@@ -897,6 +897,64 @@ static void test_directory_stream_keeps_one_handle_for_sequential_transfer(void)
     assert(store.remove(store.ctx, "adapter_stream.bin"));
 }
 
+typedef struct {
+    uint8_t *bytes;
+    size_t capacity;
+    size_t length;
+    size_t calls;
+    size_t maximum_chunk;
+} sequential_capture_t;
+
+static bool capture_sequential_chunk(
+    void *ctx, const uint8_t *bytes, size_t length)
+{
+    sequential_capture_t *capture = ctx;
+    assert(capture != NULL);
+    assert(bytes != NULL);
+    assert(length > 0U);
+    assert(length <= capture->capacity - capture->length);
+    memcpy(capture->bytes + capture->length, bytes, length);
+    capture->length += length;
+    capture->calls++;
+    if (length > capture->maximum_chunk) {
+        capture->maximum_chunk = length;
+    }
+    return true;
+}
+
+static void test_directory_sequential_read_uses_one_bounded_session(void)
+{
+    static uint8_t expected[4096U * 4U + 17U];
+    static uint8_t actual[sizeof(expected)];
+    uint8_t scratch[4096U];
+    for (size_t index = 0U; index < sizeof(expected); ++index) {
+        expected[index] = (uint8_t)(index * 37U);
+    }
+    memset(actual, 0, sizeof(actual));
+
+    eebadge_directory_context_t context;
+    assert(eebadge_directory_context_init(&context, g_test_directory));
+    eebadge_blob_store_t store = eebadge_directory_blob_store(&context);
+    put_store_bytes(
+        &store, "adapter_sequential.bin", expected, sizeof(expected));
+
+    sequential_capture_t capture = {
+        .bytes = actual,
+        .capacity = sizeof(actual),
+    };
+    const size_t calls_before = context.filesystem_calls;
+    assert(eebadge_blob_read_sequential(
+        &store, "adapter_sequential.bin", 0U, sizeof(expected),
+        scratch, sizeof(scratch),
+        capture_sequential_chunk, &capture));
+    assert(capture.length == sizeof(expected));
+    assert(capture.calls == 5U);
+    assert(capture.maximum_chunk <= sizeof(scratch));
+    assert(memcmp(actual, expected, sizeof(expected)) == 0);
+    assert(context.filesystem_calls - calls_before <= capture.calls + 2U);
+    assert(store.remove(store.ctx, "adapter_sequential.bin"));
+}
+
 static void test_verified_staging_adopt_moves_without_copying_payload(void)
 {
     eebadge_directory_context_t context;
@@ -940,8 +998,9 @@ int main(void)
     test_directory_errors_are_not_reported_as_absence();
     test_listing_fails_closed_on_hostile_physical_leaf();
     test_directory_stream_keeps_one_handle_for_sequential_transfer();
+    test_directory_sequential_read_uses_one_bounded_session();
     test_verified_staging_adopt_moves_without_copying_payload();
     cleanup_test_directory();
-    puts("EEBADGE_STORAGE_ADAPTER_OK cases=15 nvs_discard=reopen-fail-closed key_limit=15 chunk=512 multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
+    puts("EEBADGE_STORAGE_ADAPTER_OK cases=16 nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
     return 0;
 }

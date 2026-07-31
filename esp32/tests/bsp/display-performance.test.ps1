@@ -399,8 +399,16 @@ $bspRoot = Join-Path $projectRoot 'components/bsp_eebadge'
 $implementation = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'bsp_eebadge.c')
 $implementationCompact = $implementation -replace '\s+', ' '
+$wallpaperView = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_view.c'))
+$wallpaperController = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_controller.c'))
 $board = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'boards/eebadge_s3/board.h')
+$bspKconfig = Get-Content -Raw -LiteralPath (
+    Join-Path $bspRoot 'Kconfig')
 $defaults = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'sdkconfig.defaults')
 $targetDefaults = Get-Content -Raw -LiteralPath (
@@ -414,7 +422,8 @@ foreach ($token in @(
     '#define BOARD_LCD_BUFFER_COUNT        (2)',
     '#define BOARD_LCD_SPI_TRANSFER_ROWS   (8)',
     '#define BOARD_LCD_TRANS_QUEUE_DEPTH   (1)',
-    '#define BOARD_LVGL_TASK_STACK_BYTES   (16384)'
+    '#define BOARD_LVGL_TASK_STACK_BYTES   (16384)',
+    '#define BOARD_LCD_TE               (GPIO_NUM_13)'
 )) {
     if (-not $board.Contains($token)) {
         throw "Board display performance profile is missing: $token"
@@ -444,6 +453,145 @@ foreach ($token in @(
 if (-not $implementationCompact.Contains(
         'BOARD_LCD_H_RES * BOARD_LCD_SPI_TRANSFER_ROWS * BOARD_LCD_BITS_PER_PIXEL / 8')) {
     throw 'Display implementation does not bound SPI transfers to 8 rows'
+}
+
+if ($bspKconfig -notmatch (
+        '(?ms)^\s*config EEBADGE_TE_DIAGNOSTICS\s+' +
+        'bool "Measure panel TE pulse frequency"\s+' +
+        'depends on EEBADGE_HAS_DISPLAY\s+' +
+        'default n\s+')) {
+    throw (
+        'BSP must provide an explicit default-off TE pulse diagnostic option')
+}
+foreach ($token in @(
+    '#if CONFIG_EEBADGE_TE_DIAGNOSTICS',
+    'GPIO_INTR_POSEDGE',
+    'esp_timer_start_periodic(s_te_diagnostics_timer, 1000000)'
+)) {
+    if (-not $implementation.Contains($token)) {
+        throw "Display implementation is missing TE diagnostic behavior: $token"
+    }
+}
+if ($implementation -notmatch (
+        'gpio_isr_handler_add\s*\(\s*BOARD_LCD_TE\s*,\s*' +
+        'te_diagnostics_isr\s*,\s*NULL\s*\)')) {
+    throw 'TE diagnostics do not bind the board TE pin to the edge counter'
+}
+if ($implementation -notmatch (
+        '"EEBADGE_TE edges=%"\s+PRIu32\s+" window_us=%"\s+PRIu64\s+' +
+        '" hz_milli=%"\s+PRIu64')) {
+    throw 'TE diagnostics do not report edge count, window, and frequency'
+}
+if ($implementation.Contains(
+        'ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC')) {
+    throw (
+        'TE pulse diagnostics must not silently switch the production display ' +
+        'to full-frame single-buffer TE synchronization')
+}
+
+if ($bspKconfig -notmatch (
+        '(?ms)^\s*config EEBADGE_DISPLAY_DIAGNOSTICS\s+' +
+        'bool "Measure LVGL render and flush latency"\s+' +
+        'depends on EEBADGE_HAS_DISPLAY\s+' +
+        'default n\s+')) {
+    throw (
+        'BSP must provide an explicit default-off display pipeline ' +
+        'diagnostic option')
+}
+foreach ($token in @(
+    '#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS',
+    'LV_EVENT_RENDER_START',
+    'LV_EVENT_RENDER_READY',
+    'LV_EVENT_FLUSH_START',
+    'LV_EVENT_FLUSH_FINISH',
+    'LV_EVENT_FLUSH_WAIT_START',
+    'LV_EVENT_FLUSH_WAIT_FINISH',
+    '"EEBADGE_FRAME total_us=%"',
+    '" mask_us=%"',
+    '" driver_us=%"',
+    '"EEBADGE_FLUSH_STALL seq=%"',
+    'display_draw_bitmap',
+    'esp_lv_adapter_set_draw_bitmap_callbacks',
+    'esp_timer_start_periodic(s_display_diagnostics_timer, 250000)'
+)) {
+    if (-not $implementation.Contains($token)) {
+        throw (
+            'Display implementation is missing pipeline diagnostic ' +
+            "behavior: $token")
+    }
+}
+
+foreach ($token in @(
+    '#include "bsp_display_mask.h"',
+    'bsp_display_mask_outside_disc_rgb565(',
+    'display_draw_bitmap',
+    'esp_lv_adapter_set_draw_bitmap_callbacks'
+)) {
+    if (-not $implementation.Contains($token)) {
+        throw (
+            'Display implementation is missing the fixed physical-disc ' +
+            "flush mask behavior: $token")
+    }
+}
+if (-not $wallpaperController.Contains(
+        'lv_obj_set_style_clip_corner(s_face, false, 0);')) {
+    throw (
+        'Wallpaper controller must avoid LVGL ARGB8888 runtime circle ' +
+        'layers; the display flush mask owns the physical-disc boundary')
+}
+if ($wallpaperController.Contains(
+        'lv_obj_set_style_clip_corner(s_face, true, 0);')) {
+    throw (
+        'Wallpaper controller still enables the expensive outer runtime ' +
+        'circle clip')
+}
+if (-not $wallpaperController.Contains(
+        'lv_obj_set_style_radius(s_face, 0, 0);')) {
+    throw (
+        'Wallpaper controller must leave the full-screen face rectangular; ' +
+        'the display flush mask owns the physical-disc boundary')
+}
+if ($wallpaperController.Contains(
+        'lv_obj_set_style_radius(s_face, LV_RADIUS_CIRCLE, 0);')) {
+    throw (
+        'Wallpaper controller still applies an expensive software radius ' +
+        'mask to every full-screen face fill')
+}
+
+if (-not $wallpaperView.Contains(
+        'lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CENTER);')) {
+    throw (
+        'Wallpaper carousel must render cached RGB565 source pixels 1:1 ' +
+        'instead of resampling both full-screen images during every drag frame')
+}
+if ($wallpaperView.Contains(
+        'lv_image_set_inner_align(image, LV_IMAGE_ALIGN_COVER);')) {
+    throw (
+        'Wallpaper carousel still enables per-frame full-screen COVER scaling')
+}
+if (-not $wallpaperView.Contains(
+        'lv_obj_set_style_clip_corner(s_input_target, false, 0);')) {
+    throw (
+        'Wallpaper carousel must use the physical AMOLED circle as its ' +
+        'final mask instead of rasterizing a software rounded clip every frame')
+}
+if ($wallpaperView.Contains(
+        'lv_obj_set_style_clip_corner(s_input_target, true, 0);')) {
+    throw (
+        'Wallpaper carousel still enables expensive per-frame software ' +
+        'rounded-corner clipping')
+}
+if (-not $wallpaperView.Contains(
+        'lv_obj_set_style_radius(s_input_target, 0, 0);')) {
+    throw (
+        'Wallpaper carousel must leave the full-screen input surface ' +
+        'rectangular; the display flush mask owns the physical-disc boundary')
+}
+if ($wallpaperView.Contains(
+        'lv_obj_set_style_radius(s_input_target, LV_RADIUS_CIRCLE, 0);')) {
+    throw (
+        'Wallpaper carousel still applies an expensive software radius mask ' +
+        'to every full-screen drag frame')
 }
 
 foreach ($forbidden in @(

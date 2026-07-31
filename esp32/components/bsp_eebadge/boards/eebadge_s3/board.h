@@ -38,6 +38,7 @@
 #define BOARD_LCD_DATA1            (GPIO_NUM_5)
 #define BOARD_LCD_DATA2            (GPIO_NUM_6)
 #define BOARD_LCD_DATA3            (GPIO_NUM_7)
+#define BOARD_LCD_TE               (GPIO_NUM_13)
 #define BOARD_LCD_RST              (GPIO_NUM_39)
 #define BOARD_LCD_TRANS_QUEUE_DEPTH   (1)
 

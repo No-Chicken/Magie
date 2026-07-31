@@ -16,6 +16,17 @@ target_include_directories(app_events_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
 
+add_executable(display_disc_mask_test
+    display_disc_mask_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_display_mask.c)
+target_compile_features(display_disc_mask_test PRIVATE c_std_11)
+target_compile_options(display_disc_mask_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(display_disc_mask_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include)
+add_custom_target(display_disc_mask_test_run ALL
+    COMMAND $<TARGET_FILE:display_disc_mask_test>
+    DEPENDS display_disc_mask_test)
+
 add_executable(domain_models_test
     domain_models_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather/weather_cache.c

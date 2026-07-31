@@ -1090,7 +1090,7 @@ static lv_obj_t *create_image(lv_obj_t *parent)
     lv_obj_set_size(
         image, WALLPAPER_VIEW_IMAGE_PX,
         WALLPAPER_VIEW_IMAGE_PX);
-    lv_image_set_inner_align(image, LV_IMAGE_ALIGN_COVER);
+    lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CENTER);
     lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
     return image;
 }
@@ -1120,8 +1120,8 @@ static bool create_view(lv_obj_t *parent)
     lv_obj_center(s_input_target);
     lv_obj_remove_flag(s_input_target, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_input_target, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(s_input_target, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_clip_corner(s_input_target, true, 0);
+    lv_obj_set_style_radius(s_input_target, 0, 0);
+    lv_obj_set_style_clip_corner(s_input_target, false, 0);
     lv_obj_set_style_bg_color(
         s_input_target, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(

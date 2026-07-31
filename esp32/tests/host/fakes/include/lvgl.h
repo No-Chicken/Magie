@@ -176,7 +176,8 @@ typedef enum {
 #define LV_ANIM_OFF 0
 #define LV_SCROLL_SNAP_NONE 0
 #define LV_SCROLL_SNAP_CENTER 1
-#define LV_IMAGE_ALIGN_COVER 0
+#define LV_IMAGE_ALIGN_CENTER 9
+#define LV_IMAGE_ALIGN_COVER 14
 
 #define LV_IMAGE_DECLARE(name) extern const lv_image_dsc_t name
 #define LV_FONT_DECLARE(name) extern const lv_font_t name
