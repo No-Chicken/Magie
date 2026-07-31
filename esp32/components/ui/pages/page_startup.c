@@ -2,9 +2,27 @@
 #include "ui_helpers.h"
 #include "lv_lib_animation.h"
 
+#define WALLPAPER_AUTOSTART_DELAY_MS 5000U
+
+#if CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
+static void wallpaper_autostart_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    (void)pm_goto("wallpaper");
+}
+#endif
+
 static void startup_done(void)
 {
-    pm_goto("launcher");
+    (void)pm_goto("launcher");
+#if CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
+    lv_timer_t *timer = lv_timer_create(
+        wallpaper_autostart_cb,
+        WALLPAPER_AUTOSTART_DELAY_MS, NULL);
+    if (timer != NULL) {
+        lv_timer_set_repeat_count(timer, 1);
+    }
+#endif
 }
 
 static void build(lv_obj_t *screen)

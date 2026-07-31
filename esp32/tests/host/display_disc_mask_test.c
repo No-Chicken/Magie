@@ -23,6 +23,51 @@ static bool pixel_is_inside_disc(
 
 int main(void)
 {
+    for (int32_t height = 1; height <= 9; ++height) {
+        for (int32_t width = 1; width <= 9; ++width) {
+            for (int32_t y = 0; y < height; ++y) {
+                int32_t expected_left = 0;
+                while (expected_left < width &&
+                        !pixel_is_inside_disc(
+                            expected_left, y, width, height)) {
+                    ++expected_left;
+                }
+                int32_t expected_right = width;
+                while (expected_right > expected_left &&
+                        !pixel_is_inside_disc(
+                            expected_right - 1,
+                            y, width, height)) {
+                    --expected_right;
+                }
+                int32_t actual_left = -1;
+                int32_t actual_right = -1;
+                const bool has_span =
+                    bsp_display_disc_row_span(
+                        y, (uint16_t)width, (uint16_t)height,
+                        &actual_left, &actual_right);
+                CHECK(has_span == (expected_left < expected_right));
+                CHECK(actual_left == expected_left);
+                CHECK(actual_right == expected_right);
+            }
+        }
+    }
+    int32_t invalid_left = -1;
+    int32_t invalid_right = -1;
+    CHECK(!bsp_display_disc_row_span(
+        -1, 6, 6, &invalid_left, &invalid_right));
+    CHECK(!bsp_display_disc_row_span(
+        0, 0, 6, &invalid_left, &invalid_right));
+    CHECK(!bsp_display_disc_row_span(
+        0, 6, 6, NULL, &invalid_right));
+
+    const uint16_t fingerprint_pixels[4] = {
+        0x0000U, 0x1234U, 0x0000U, 0xABCDU,
+    };
+    const bsp_display_rgb565_fingerprint_t fingerprint =
+        bsp_display_fingerprint_rgb565(fingerprint_pixels, 4U);
+    CHECK(fingerprint.nonzero_pixels == 2U);
+    CHECK(fingerprint.fnv1a != 0U);
+
     uint16_t full[6U * 6U];
     for (size_t index = 0U; index < 36U; ++index) {
         full[index] = 0x5AA5U;

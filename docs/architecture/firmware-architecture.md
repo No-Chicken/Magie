@@ -497,7 +497,7 @@ worker-owned operations on the 3,584-byte ESP main-task stack. Initialization
 failure is signaled before the worker exits, after which the starter performs
 the same bounded resource cleanup used by task-creation failures.
 
-`The ESP32-S3 target reserves 64 KiB of internal DMA memory and bounds each QSPI transfer to 7,456 bytes after BLE and the Wallpaper I/O worker start`.
+`The ESP32-S3 target reserves 64 KiB of internal DMA memory, uses a PSRAM-first LVGL allocator, and pipelines two 7,456-byte QSPI transfers after BLE and the Wallpaper I/O worker start`.
 The full-screen LVGL buffers remain double-buffered in PSRAM; this internal
 reserve exists for the SPI master's bounded 8-row DMA bounce transfer and
 must preserve allocator headroom above the measured post-BLE largest block.

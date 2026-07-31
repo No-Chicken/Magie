@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "bsp_eebadge.c"
         "bsp_display_mask.c"
+        "bsp_lvgl_memory.c"
         "bsp_wallpaper_image.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "boards"
@@ -12,4 +13,5 @@ idf_component_register(
         esp_driver_spi
         esp_timer
         heap
-        eebadge_storage)
+        eebadge_storage
+    WHOLE_ARCHIVE)

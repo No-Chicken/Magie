@@ -93,6 +93,16 @@ static void free_pixels(void *pixels)
 #endif
 }
 
+static void prepare_panel_byte_order(void *pixels, size_t bytes)
+{
+    uint8_t *data = pixels;
+    for (size_t index = 0U; index + 1U < bytes; index += 2U) {
+        const uint8_t low = data[index];
+        data[index] = data[index + 1U];
+        data[index + 1U] = low;
+    }
+}
+
 esp_err_t bsp_wallpaper_image_load_rgb565(
     const char *blob_key, bsp_wallpaper_image_t *image)
 {
@@ -133,6 +143,8 @@ esp_err_t bsp_wallpaper_image_load_rgb565(
         free_pixels(pixels);
         return ESP_FAIL;
     }
+    prepare_panel_byte_order(
+        pixels, BSP_WALLPAPER_RGB565_BYTES);
 
     image->pixels = pixels;
     image->bytes = BSP_WALLPAPER_RGB565_BYTES;
@@ -141,7 +153,7 @@ esp_err_t bsp_wallpaper_image_load_rgb565(
         .header = {
             .magic = LV_IMAGE_HEADER_MAGIC,
             .cf = LV_COLOR_FORMAT_RGB565,
-            .flags = 0,
+            .flags = LV_IMAGE_FLAGS_USER1,
             .w = BSP_WALLPAPER_WIDTH,
             .h = BSP_WALLPAPER_HEIGHT,
             .stride = BSP_WALLPAPER_WIDTH * 2U,

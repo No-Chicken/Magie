@@ -40,7 +40,7 @@
 #define BOARD_LCD_DATA3            (GPIO_NUM_7)
 #define BOARD_LCD_TE               (GPIO_NUM_13)
 #define BOARD_LCD_RST              (GPIO_NUM_39)
-#define BOARD_LCD_TRANS_QUEUE_DEPTH   (1)
+#define BOARD_LCD_TRANS_QUEUE_DEPTH   (2)
 
 /* ---- Touch: CST9217 (on the I2C bus above) ---- */
 #define BOARD_LCD_TOUCH_RST        (GPIO_NUM_40)

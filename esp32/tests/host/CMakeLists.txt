@@ -27,6 +27,19 @@ add_custom_target(display_disc_mask_test_run ALL
     COMMAND $<TARGET_FILE:display_disc_mask_test>
     DEPENDS display_disc_mask_test)
 
+add_executable(wallpaper_rgb565_blit_test
+    wallpaper_rgb565_blit_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_rgb565_blit.c)
+target_compile_features(
+    wallpaper_rgb565_blit_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_rgb565_blit_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rgb565_blit_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper)
+add_custom_target(wallpaper_rgb565_blit_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rgb565_blit_test>
+    DEPENDS wallpaper_rgb565_blit_test)
+
 add_executable(domain_models_test
     domain_models_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather/weather_cache.c

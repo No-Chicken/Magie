@@ -1,5 +1,6 @@
 #include "wallpaper_view.h"
 
+#include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -7,9 +8,13 @@
 #include <string.h>
 
 #include "ui_fonts.h"
+#include "wallpaper_rgb565_blit.h"
 
 #ifdef ESP_PLATFORM
+#include "bsp_display_mask.h"
+#include "bsp_eebadge.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 static const char *TAG = "wallpaper_view";
 #define WALLPAPER_INPUT_LOG(...) ESP_LOGI(TAG, __VA_ARGS__)
 #else
@@ -22,6 +27,8 @@ static lv_obj_t *s_parent;
 static lv_obj_t *s_input_target;
 static lv_obj_t *s_current_image;
 static lv_obj_t *s_neighbor_image;
+static const lv_image_dsc_t *s_current_source;
+static const lv_image_dsc_t *s_neighbor_source;
 static lv_obj_t *s_footer;
 static lv_obj_t *s_status;
 static lv_obj_t *s_detail;
@@ -73,6 +80,9 @@ static bool s_consume_trailing_click;
 static uint16_t s_horizontal_position_updates;
 static uint32_t s_last_position_tick;
 static uint32_t s_max_position_gap_ms;
+#ifdef ESP_PLATFORM
+static uint8_t s_blit_diagnostic_count;
+#endif
 
 static void delete_ack_timer(void)
 {
@@ -174,6 +184,159 @@ static bool valid(lv_obj_t *object)
     return object != NULL && lv_obj_is_valid(object);
 }
 
+#ifdef ESP_PLATFORM
+static size_t composite_rgb565_surface(
+    uint16_t *pixels,
+    int32_t x_start, int32_t y_start,
+    int32_t x_end, int32_t y_end,
+    lv_obj_t *surface,
+    const lv_image_dsc_t *source_descriptor)
+{
+    if (pixels == NULL || !valid(surface) ||
+        lv_obj_has_flag(surface, LV_OBJ_FLAG_HIDDEN) ||
+        source_descriptor == NULL ||
+        source_descriptor->data == NULL ||
+        source_descriptor->header.cf != LV_COLOR_FORMAT_RGB565 ||
+        source_descriptor->header.w == 0U ||
+        source_descriptor->header.h == 0U ||
+        (source_descriptor->header.stride & 1U) != 0U ||
+        x_start < 0 || y_start < 0 ||
+        x_end <= x_start || y_end <= y_start ||
+        x_end - x_start > UINT16_MAX ||
+        y_end - y_start > UINT16_MAX) {
+        return 0U;
+    }
+
+    lv_area_t surface_area;
+    lv_obj_get_coords(surface, &surface_area);
+    lv_area_t copy_area = {
+        .x1 = surface_area.x1 > x_start
+                  ? surface_area.x1 : x_start,
+        .y1 = surface_area.y1 > y_start
+                  ? surface_area.y1 : y_start,
+        .x2 = surface_area.x2 < x_end - 1
+                  ? surface_area.x2 : x_end - 1,
+        .y2 = surface_area.y2 < y_end - 1
+                  ? surface_area.y2 : y_end - 1,
+    };
+    if (copy_area.x1 > copy_area.x2 ||
+        copy_area.y1 > copy_area.y2) {
+        return 0U;
+    }
+
+    wallpaper_rgb565_target_t target = {
+        .pixels = pixels,
+        .stride_pixels = (size_t)(x_end - x_start),
+        .width = (uint16_t)(x_end - x_start),
+        .height = (uint16_t)(y_end - y_start),
+    };
+    const wallpaper_rgb565_source_t source = {
+        .pixels = (const uint16_t *)source_descriptor->data,
+        .stride_pixels = source_descriptor->header.stride / 2U,
+        .width = source_descriptor->header.w,
+        .height = source_descriptor->header.h,
+    };
+    const int32_t surface_width =
+        surface_area.x2 - surface_area.x1 + 1;
+    const int32_t surface_height =
+        surface_area.y2 - surface_area.y1 + 1;
+    const int32_t source_origin_x =
+        ((int32_t)source.width - surface_width) / 2;
+    const int32_t source_origin_y =
+        ((int32_t)source.height - surface_height) / 2;
+    size_t copied_pixels = 0U;
+    for (int32_t y = copy_area.y1; y <= copy_area.y2; ++y) {
+        int32_t disc_left = 0;
+        int32_t disc_right = 0;
+        if (!bsp_display_disc_row_span(
+                y, source.width, source.height,
+                &disc_left, &disc_right)) {
+            continue;
+        }
+        const int32_t row_left =
+            copy_area.x1 > disc_left
+                ? copy_area.x1 : disc_left;
+        const int32_t row_right =
+            copy_area.x2 + 1 < disc_right
+                ? copy_area.x2 + 1 : disc_right;
+        if (row_left >= row_right) {
+            continue;
+        }
+        if ((source_descriptor->header.flags &
+                LV_IMAGE_FLAGS_USER1) != 0U) {
+            copied_pixels +=
+                wallpaper_rgb565_copy_rect_under_nonzero(
+                    &target,
+                    row_left - x_start,
+                    y - y_start,
+                    &source,
+                    source_origin_x +
+                        row_left - surface_area.x1,
+                    source_origin_y + y - surface_area.y1,
+                    (uint16_t)(row_right - row_left),
+                    1U);
+        } else {
+            copied_pixels +=
+                wallpaper_rgb565_copy_rect_under_nonzero_swapped(
+                    &target,
+                    row_left - x_start,
+                    y - y_start,
+                    &source,
+                    source_origin_x +
+                        row_left - surface_area.x1,
+                    source_origin_y + y - surface_area.y1,
+                    (uint16_t)(row_right - row_left),
+                    1U);
+        }
+    }
+    return copied_pixels;
+}
+
+static void compose_rgb565_before_submit(
+    uint16_t *pixels,
+    int32_t x_start, int32_t y_start,
+    int32_t x_end, int32_t y_end,
+    void *user_ctx)
+{
+    (void)user_ctx;
+    const int64_t started_us = esp_timer_get_time();
+    size_t copied_pixels = composite_rgb565_surface(
+        pixels, x_start, y_start, x_end, y_end,
+        s_current_image, s_current_source);
+    copied_pixels += composite_rgb565_surface(
+        pixels, x_start, y_start, x_end, y_end,
+        s_neighbor_image, s_neighbor_source);
+    if (s_blit_diagnostic_count < 8U) {
+        ESP_LOGI(
+            TAG,
+            "EEBADGE_WALLPAPER_COMPOSE seq=%u copied=%u "
+            "elapsed_us=%" PRId64 " area=%d,%d..%d,%d",
+            (unsigned)s_blit_diagnostic_count++,
+            (unsigned)copied_pixels,
+            esp_timer_get_time() - started_us,
+            x_start, y_start, x_end, y_end);
+    }
+}
+#endif
+
+static void set_image_source(
+    lv_obj_t *image,
+    const lv_image_dsc_t **slot,
+    const lv_image_dsc_t *source)
+{
+    if (!valid(image) || slot == NULL || *slot == source) {
+        return;
+    }
+#if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
+    lv_obj_invalidate(image);
+    *slot = source;
+    lv_obj_invalidate(image);
+#else
+    *slot = source;
+    lv_image_set_src(image, source);
+#endif
+}
+
 static void show(lv_obj_t *object, bool visible)
 {
     if (!valid(object)) {
@@ -262,7 +425,8 @@ static void clear_horizontal_neighbor(void)
         lv_obj_set_pos(s_current_image, 0, 0);
     }
     if (valid(s_neighbor_image)) {
-        lv_image_set_src(s_neighbor_image, NULL);
+        set_image_source(
+            s_neighbor_image, &s_neighbor_source, NULL);
         show(s_neighbor_image, false);
         lv_obj_set_pos(s_neighbor_image, 0, 0);
     }
@@ -292,7 +456,8 @@ static bool bind_horizontal_neighbor(
     s_data.neighbor_item_id = neighbor->item_id;
     s_data.neighbor_direction = neighbor->direction;
     s_data.neighbor_failed = false;
-    lv_image_set_src(s_neighbor_image, neighbor->image);
+    set_image_source(
+        s_neighbor_image, &s_neighbor_source, neighbor->image);
     show(s_neighbor_image, true);
     lv_obj_set_pos(
         s_neighbor_image,
@@ -1083,14 +1248,26 @@ static bool create_hold_arc(lv_obj_t *parent)
 
 static lv_obj_t *create_image(lv_obj_t *parent)
 {
+#if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
+    lv_obj_t *image = lv_obj_create(parent);
+#else
     lv_obj_t *image = lv_image_create(parent);
+#endif
     if (image == NULL) {
         return NULL;
     }
     lv_obj_set_size(
         image, WALLPAPER_VIEW_IMAGE_PX,
         WALLPAPER_VIEW_IMAGE_PX);
+#if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
+    lv_obj_remove_flag(
+        image, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(image, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(image, 0, 0);
+    lv_obj_set_style_pad_all(image, 0, 0);
+#else
     lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CENTER);
+#endif
     lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
     return image;
 }
@@ -1200,6 +1377,13 @@ static bool create_view(lv_obj_t *parent)
         !create_hold_arc(parent)) {
         return false;
     }
+#if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
+    WALLPAPER_INPUT_LOG("EEBADGE_WALLPAPER_COMPOSE create_view");
+    if (bsp_display_set_rgb565_pre_submit_callback(
+            compose_rgb565_before_submit, NULL) != ESP_OK) {
+        return false;
+    }
+#endif
     return true;
 }
 
@@ -1208,11 +1392,13 @@ static void update_view(void)
     if (!valid(s_input_target)) {
         return;
     }
-    lv_image_set_src(s_current_image, s_data.current_image);
+    set_image_source(
+        s_current_image, &s_current_source, s_data.current_image);
     show(
         s_current_image,
         !s_data.cache_loading && s_data.current_image != NULL);
-    lv_image_set_src(s_neighbor_image, s_data.neighbor_image);
+    set_image_source(
+        s_neighbor_image, &s_neighbor_source, s_data.neighbor_image);
     show(
         s_neighbor_image,
         !s_data.cache_loading && s_data.neighbor_image != NULL);
@@ -1688,6 +1874,9 @@ bool wallpaper_view_interaction_active(void)
 
 void wallpaper_view_stop(void)
 {
+#ifdef ESP_PLATFORM
+    (void)bsp_display_set_rgb565_pre_submit_callback(NULL, NULL);
+#endif
     unregister_input_events();
     delete_ack_timer();
     delete_reveal_ack_timer();
@@ -1697,6 +1886,11 @@ void wallpaper_view_stop(void)
     s_input_target = NULL;
     s_current_image = NULL;
     s_neighbor_image = NULL;
+    s_current_source = NULL;
+    s_neighbor_source = NULL;
+#ifdef ESP_PLATFORM
+    s_blit_diagnostic_count = 0U;
+#endif
     s_footer = NULL;
     s_status = NULL;
     s_detail = NULL;

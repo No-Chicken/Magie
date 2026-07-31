@@ -396,6 +396,14 @@ function Test-WallpaperNimbleBoundary {
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $bspRoot = Join-Path $projectRoot 'components/bsp_eebadge'
+$bspCmake = Get-Content -Raw -LiteralPath (
+    Join-Path $bspRoot 'CMakeLists.txt')
+$lvglMemoryPath = Join-Path $bspRoot 'bsp_lvgl_memory.c'
+$lvglMemory = if (Test-Path -LiteralPath $lvglMemoryPath) {
+    Get-Content -Raw -LiteralPath $lvglMemoryPath
+} else {
+    ''
+}
 $implementation = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'bsp_eebadge.c')
 $implementationCompact = $implementation -replace '\s+', ' '
@@ -421,7 +429,7 @@ foreach ($token in @(
     '#define BOARD_LCD_BUFFER_HEIGHT       BOARD_LCD_V_RES',
     '#define BOARD_LCD_BUFFER_COUNT        (2)',
     '#define BOARD_LCD_SPI_TRANSFER_ROWS   (8)',
-    '#define BOARD_LCD_TRANS_QUEUE_DEPTH   (1)',
+    '#define BOARD_LCD_TRANS_QUEUE_DEPTH   (2)',
     '#define BOARD_LVGL_TASK_STACK_BYTES   (16384)',
     '#define BOARD_LCD_TE               (GPIO_NUM_13)'
 )) {
@@ -452,7 +460,7 @@ foreach ($token in @(
 }
 if (-not $implementationCompact.Contains(
         'BOARD_LCD_H_RES * BOARD_LCD_SPI_TRANSFER_ROWS * BOARD_LCD_BITS_PER_PIXEL / 8')) {
-    throw 'Display implementation does not bound SPI transfers to 8 rows'
+    throw 'Display implementation does not size the SPI transaction from the board profile'
 }
 
 if ($bspKconfig -notmatch (
@@ -605,6 +613,7 @@ foreach ($forbidden in @(
 }
 
 foreach ($token in @(
+    'CONFIG_LV_USE_CUSTOM_MALLOC=y',
     'CONFIG_LV_DEF_REFR_PERIOD=15',
     'CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2',
     'CONFIG_LV_USE_CLIB_STRING=y',
@@ -617,14 +626,34 @@ foreach ($token in @(
         throw "sdkconfig.defaults is missing measured display profile setting: $token"
     }
 }
+if ($defaults.Contains('CONFIG_LV_USE_CLIB_MALLOC=y')) {
+    throw 'LVGL must not compete with DMA and task stacks for internal RAM'
+}
+foreach ($token in @(
+    'lv_malloc_core',
+    'lv_realloc_core',
+    'heap_caps_malloc_prefer',
+    'MALLOC_CAP_SPIRAM',
+    'MALLOC_CAP_INTERNAL'
+)) {
+    if (-not $lvglMemory.Contains($token)) {
+        throw "LVGL PSRAM-first allocator is missing: $token"
+    }
+}
+if (-not $bspCmake.Contains('"bsp_lvgl_memory.c"')) {
+    throw 'BSP does not compile the LVGL PSRAM-first allocator'
+}
+if (-not $bspCmake.Contains('WHOLE_ARCHIVE')) {
+    throw 'BSP must force-link the LVGL custom allocator entry points'
+}
 if ($targetDefaults -notmatch (
         '(?m)^CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536\s*$')) {
         throw (
             'ESP32-S3 display profile must reserve 64 KiB of internal ' +
-            'DMA memory for the 7,456-byte QSPI transfer after BLE starts')
+            'DMA memory for two queued 7,456-byte QSPI transfers after BLE starts')
 }
 if (-not $architecture.Contains(
-        'The ESP32-S3 target reserves 64 KiB of internal DMA memory and bounds each QSPI transfer to 7,456 bytes after BLE and the Wallpaper I/O worker start')) {
+        'The ESP32-S3 target reserves 64 KiB of internal DMA memory, uses a PSRAM-first LVGL allocator, and pipelines two 7,456-byte QSPI transfers after BLE and the Wallpaper I/O worker start')) {
     throw 'Firmware architecture does not preserve the post-BLE display DMA reserve'
 }
 if ($defaults.Contains('CONFIG_ESP_WIFI_ENABLED')) {
@@ -893,4 +922,4 @@ idf_component_register(
     }
 }
 
-Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=1 nimble=secure-peripheral'
+Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral'

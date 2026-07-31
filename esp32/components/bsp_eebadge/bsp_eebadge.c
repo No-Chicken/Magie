@@ -31,6 +31,9 @@
 #include "boards/board_select.h"
 
 static const char *TAG = "bsp_eebadge";
+static bsp_display_rgb565_pre_submit_cb_t
+    s_rgb565_pre_submit_callback;
+static void *s_rgb565_pre_submit_user_ctx;
 
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
@@ -175,6 +178,7 @@ static portMUX_TYPE s_display_diagnostics_lock =
     portMUX_INITIALIZER_UNLOCKED;
 static bsp_display_diagnostics_t s_display_diagnostics;
 static esp_timer_handle_t s_display_diagnostics_timer;
+static uint32_t s_framebuffer_diagnostic_count;
 
 static uint64_t diagnostics_elapsed_us(
     int64_t now_us, int64_t started_us)
@@ -352,6 +356,12 @@ static esp_err_t display_draw_bitmap(
 #if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
     int64_t started_us = esp_timer_get_time();
 #endif
+    if (s_rgb565_pre_submit_callback != NULL) {
+        s_rgb565_pre_submit_callback(
+            (uint16_t *)color_map,
+            x_start, y_start, x_end, y_end,
+            s_rgb565_pre_submit_user_ctx);
+    }
     (void)bsp_display_mask_outside_disc_rgb565(
         (uint16_t *)color_map,
         x_start, y_start, x_end, y_end,
@@ -359,6 +369,22 @@ static esp_err_t display_draw_bitmap(
 #if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
     s_display_diagnostics.mask_us += diagnostics_elapsed_us(
         esp_timer_get_time(), started_us);
+    if (x_start == 0 && y_start == 0 &&
+            x_end == BOARD_LCD_H_RES &&
+            y_end == BOARD_LCD_V_RES &&
+            s_framebuffer_diagnostic_count < 16U) {
+        const bsp_display_rgb565_fingerprint_t fingerprint =
+            bsp_display_fingerprint_rgb565(
+                (const uint16_t *)color_map,
+                (size_t)BOARD_LCD_H_RES * BOARD_LCD_V_RES);
+        ESP_LOGI(
+            TAG,
+            "EEBADGE_FRAMEBUFFER seq=%" PRIu32
+            " nonzero=%u fnv1a=%08" PRIx32,
+            s_framebuffer_diagnostic_count++,
+            (unsigned)fingerprint.nonzero_pixels,
+            fingerprint.fnv1a);
+    }
     started_us = esp_timer_get_time();
 #endif
     const esp_err_t err = esp_lcd_panel_draw_bitmap(
@@ -370,13 +396,23 @@ static esp_err_t display_draw_bitmap(
     return err;
 }
 
+esp_err_t bsp_display_set_rgb565_pre_submit_callback(
+    bsp_display_rgb565_pre_submit_cb_t callback,
+    void *user_ctx)
+{
+    s_rgb565_pre_submit_callback = callback;
+    s_rgb565_pre_submit_user_ctx =
+        callback != NULL ? user_ctx : NULL;
+    return ESP_OK;
+}
+
 _Static_assert(BOARD_LCD_BUFFER_HEIGHT == BOARD_LCD_V_RES,
                "EEBadge requires a full-height LVGL draw buffer");
 _Static_assert(BOARD_LCD_BUFFER_COUNT == 2,
                "EEBadge requires exactly two LVGL draw buffers");
 _Static_assert(BOARD_LCD_SPI_TRANSFER_ROWS > 0 &&
-                   BOARD_LCD_SPI_TRANSFER_ROWS < BOARD_LCD_V_RES,
-               "SPI transfers must be bounded below the full panel height");
+                   BOARD_LCD_SPI_TRANSFER_ROWS <= BOARD_LCD_V_RES,
+               "SPI transfers must fit within the panel height");
 
 /* CO5300 vendor init sequence for this 466x466 AMOLED panel. */
 static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {

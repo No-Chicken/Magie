@@ -6,6 +6,14 @@ $uiRoot = Join-Path $projectRoot 'components/ui'
 $bspRoot = Join-Path $projectRoot 'components/bsp_eebadge'
 $launcher = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'pages/page_launcher.c')
+$startup = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'pages/page_startup.c')
+$uiKconfigPath = Join-Path $uiRoot 'Kconfig'
+$uiKconfig = if (Test-Path -LiteralPath $uiKconfigPath) {
+    Get-Content -Raw -LiteralPath $uiKconfigPath
+} else {
+    ''
+}
 $controller = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_controller.c')
 $controllerHeader = Get-Content -Raw -LiteralPath (
@@ -14,8 +22,10 @@ $view = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c')
 $viewHeader = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.h')
-$bspHeaderPath = Join-Path $bspRoot 'include/bsp_wallpaper_image.h'
-$bspSourcePath = Join-Path $bspRoot 'bsp_wallpaper_image.c'
+$bspWallpaperHeaderPath = Join-Path $bspRoot 'include/bsp_wallpaper_image.h'
+$bspWallpaperSourcePath = Join-Path $bspRoot 'bsp_wallpaper_image.c'
+$bspHeaderPath = Join-Path $bspRoot 'include/bsp_eebadge.h'
+$bspSourcePath = Join-Path $bspRoot 'bsp_eebadge.c'
 $bspCmake = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'CMakeLists.txt')
 $uiCmake = Get-Content -Raw -LiteralPath (
@@ -30,6 +40,10 @@ $bspSource = if (Test-Path -LiteralPath $bspSourcePath) {
 } else {
     ''
 }
+$bspWallpaperHeader = Get-Content -Raw -LiteralPath (
+    $bspWallpaperHeaderPath)
+$bspWallpaperSource = Get-Content -Raw -LiteralPath (
+    $bspWallpaperSourcePath)
 
 function Get-WallpaperTimerContractViolations {
     param(
@@ -84,6 +98,20 @@ if ($controller -notmatch '\bapp_ui_command_post\b' -or
     $controller -match '#\s*include\s*[<"]wallpaper_state|wallpaper_repository|providers/') {
     throw 'Wallpaper controller must communicate only through typed events'
 }
+if ($uiKconfig -notmatch (
+        '(?s)config\s+EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS.*?' +
+        'depends\s+on\s+EEBADGE_DISPLAY_DIAGNOSTICS.*?default\s+n') -or
+    $startup -notmatch (
+        '(?m)^#define\s+WALLPAPER_AUTOSTART_DELAY_MS\s+5000U\s*$') -or
+    $startup -notmatch (
+        '(?s)wallpaper_autostart_cb.*?' +
+        'pm_goto\s*\(\s*"wallpaper"\s*\).*?' +
+        'pm_goto\s*\(\s*"launcher"\s*\).*?' +
+        'lv_timer_create\s*\(\s*wallpaper_autostart_cb\s*,\s*' +
+        'WALLPAPER_AUTOSTART_DELAY_MS\s*,.*?' +
+        'lv_timer_set_repeat_count\s*\(.*?,\s*1\s*\)')) {
+    throw 'Wallpaper diagnostic autostart must be explicit and production-off'
+}
 if ($controller -match '#\s*include\s*[<"]esp_timer\.h[>"]' -and
     $uiCmake -notmatch '(?s)\bPRIV_REQUIRES\b[^)]*\besp_timer\b') {
     throw 'Wallpaper Controller timer use lacks a private esp_timer dependency'
@@ -114,7 +142,7 @@ foreach ($contract in @(
     'esp_err_t\s+bsp_wallpaper_image_load_rgb565\s*\(',
     'void\s+bsp_wallpaper_image_release\s*\('
 )) {
-    if ($bspHeader -notmatch $contract) {
+    if ($bspWallpaperHeader -notmatch $contract) {
         throw "BSP Wallpaper image contract missing: $contract"
     }
 }
@@ -131,16 +159,18 @@ foreach ($token in @(
     'LV_COLOR_FORMAT_RGB565',
     'memset(image, 0, sizeof(*image))'
 )) {
-    if (-not ($bspHeader + $bspSource).Contains($token)) {
+    if (-not (
+            $bspWallpaperHeader + $bspWallpaperSource
+        ).Contains($token)) {
         throw "BSP Wallpaper validation/ownership missing: $token"
     }
 }
-if ($bspSource -notmatch (
+if ($bspWallpaperSource -notmatch (
         '(?s)"wp_".*?"\.bin".*?' +
         'BSP_WALLPAPER_BLOB_KEY_BYTES.*?' +
         "blob_key\[index\]\s*<\s*'0'.*?" +
         "blob_key\[index\]\s*>\s*'9'") -or
-    $bspSource -notmatch (
+    $bspWallpaperSource -notmatch (
         '(?s)reported_size\s*!=\s*BSP_WALLPAPER_RGB565_BYTES.*?' +
         'return\s+ESP_FAIL')) {
     throw 'BSP Wallpaper accepts a noncanonical key or non-exact blob'
@@ -369,6 +399,39 @@ if ($controller -notmatch '\bpm_goto_direct\s*\(\s*"launcher"\s*\)') {
 }
 if ($view -match 'LV_EVENT_GESTURE') {
     throw 'Wallpaper View retains a legacy gesture bypass'
+}
+foreach ($compositorToken in @(
+    'wallpaper_rgb565_blit.h',
+    'wallpaper_rgb565_copy_rect_under_nonzero_swapped',
+    'LV_IMAGE_FLAGS_USER1',
+    'bsp_display_disc_row_span',
+    'bsp_display_set_rgb565_pre_submit_callback',
+    'compose_rgb565_before_submit'
+)) {
+    if (-not $view.Contains($compositorToken)) {
+        throw "Wallpaper direct RGB565 compositor missing: $compositorToken"
+    }
+}
+if ($view -match (
+        'LV_EVENT_DRAW_MAIN|lv_draw_layer_alloc_buf|' +
+        'lv_draw_dispatch_wait_for_request|lv_draw_wait_for_finish')) {
+    throw 'Wallpaper compositor retains the overwritten draw-event path'
+}
+foreach ($hookToken in @(
+    'bsp_display_rgb565_pre_submit_cb_t',
+    'bsp_display_set_rgb565_pre_submit_callback'
+)) {
+    if (-not $bspHeader.Contains($hookToken)) {
+        throw "BSP pre-submit hook contract missing: $hookToken"
+    }
+}
+if ($bspSource -notmatch (
+        '(?s)s_rgb565_pre_submit_callback\s*\(.*?' +
+        'bsp_display_mask_outside_disc_rgb565\s*\(')) {
+    throw 'BSP must composite RGB565 before applying the physical disc mask'
+}
+if (-not $uiCmake.Contains('apps/wallpaper/wallpaper_rgb565_blit.c')) {
+    throw 'Wallpaper RGB565 compositor is not registered in the UI component'
 }
 
 Write-Output (

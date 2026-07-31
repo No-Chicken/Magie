@@ -60,6 +60,21 @@ static void write_fixture(const char *key, size_t bytes)
     assert(fclose(file) == 0);
 }
 
+static void write_fixture_first_pixel(
+    const char *key, uint16_t little_endian_pixel)
+{
+    char path[128];
+    fixture_path(path, sizeof(path), key);
+    FILE *file = fopen(path, "r+b");
+    assert(file != NULL);
+    const uint8_t bytes[2] = {
+        (uint8_t)(little_endian_pixel & 0xFFU),
+        (uint8_t)(little_endian_pixel >> 8U),
+    };
+    assert(fwrite(bytes, 1U, sizeof(bytes), file) == sizeof(bytes));
+    assert(fclose(file) == 0);
+}
+
 static void remove_fixture(const char *key)
 {
     char path[128];
@@ -94,6 +109,7 @@ static void test_bsp_exact_load_and_idempotent_release(void)
     reset_bsp_fixture();
     write_fixture(
         "wp_00000001.bin", BSP_WALLPAPER_RGB565_BYTES);
+    write_fixture_first_pixel("wp_00000001.bin", 0x1234U);
     bsp_wallpaper_image_t image = {0};
     assert(
         bsp_wallpaper_image_load_rgb565(
@@ -103,6 +119,8 @@ static void test_bsp_exact_load_and_idempotent_release(void)
     assert(image.pixels != NULL);
     assert(image.bytes == BSP_WALLPAPER_RGB565_BYTES);
     assert(image.descriptor.reserved != 0U);
+    assert(((const uint8_t *)image.pixels)[0] == 0x12U);
+    assert(((const uint8_t *)image.pixels)[1] == 0x34U);
 
     bsp_wallpaper_image_release(&image);
     assert(s_bsp_free_count == 1U);

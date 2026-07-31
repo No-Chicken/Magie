@@ -12,6 +12,7 @@
 #define BSP_WALLPAPER_BLOB_KEY_BYTES 32U
 
 typedef struct {
+    /* pixels are converted from stored RGB565-LE to panel byte order */
     void *pixels;
     size_t bytes;
     lv_image_dsc_t descriptor;

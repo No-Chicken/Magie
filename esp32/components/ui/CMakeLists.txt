@@ -18,6 +18,7 @@ idf_component_register(
         "apps/wallpaper/wallpaper_app.c"
         "apps/wallpaper/wallpaper_controller.c"
         "apps/wallpaper/wallpaper_view.c"
+        "apps/wallpaper/wallpaper_rgb565_blit.c"
         "apps/weather/weather_app.c"
         "apps/weather/weather_controller.c"
         "apps/weather/weather_view.c"
