@@ -21,6 +21,7 @@
 #define TASK_RUNTIME_PRIORITY 4U
 
 static QueueHandle_t s_command_queue;
+static TaskHandle_t s_runtime_task_handle;
 static bool s_started;
 static bool s_command_handler_registered;
 static bool s_wallpaper_worker_started;
@@ -120,6 +121,10 @@ static esp_err_t rollback_runtime_start(void)
         }
         s_command_handler_registered = false;
     }
+    if (s_runtime_task_handle != NULL) {
+        vTaskDelete(s_runtime_task_handle);
+        s_runtime_task_handle = NULL;
+    }
     if (s_command_queue != NULL) {
         vQueueDelete(s_command_queue);
         s_command_queue = NULL;
@@ -141,6 +146,7 @@ esp_err_t task_runtime_start(void)
     }
     if (s_command_handler_registered ||
         s_command_queue != NULL ||
+        s_runtime_task_handle != NULL ||
         s_wallpaper_worker_started) {
         const esp_err_t rollback_error =
             rollback_runtime_start();
@@ -151,11 +157,6 @@ esp_err_t task_runtime_start(void)
     task_wallpaper_init(&s_wallpaper);
     (void)task_wallpaper_configure_result_drain_limit(
         &s_wallpaper, TASK_RUNTIME_WALLPAPER_RESULTS_PER_TICK);
-    esp_err_t error = wallpaper_io_worker_start(&s_wallpaper);
-    if (error != ESP_OK) {
-        return error;
-    }
-    s_wallpaper_worker_started = true;
     s_command_queue = xQueueCreate(
         TASK_RUNTIME_COMMAND_CAPACITY, sizeof(app_ui_command_t));
     if (s_command_queue == NULL) {
@@ -164,7 +165,7 @@ esp_err_t task_runtime_start(void)
         return rollback_error == ESP_OK
                    ? ESP_ERR_NO_MEM : rollback_error;
     }
-    error = app_event_handler_register(
+    esp_err_t error = app_event_handler_register(
         APP_EVT_UI_COMMAND, command_event_handler, NULL);
     if (error != ESP_OK) {
         const esp_err_t rollback_error =
@@ -175,12 +176,21 @@ esp_err_t task_runtime_start(void)
     s_command_handler_registered = true;
     if (xTaskCreate(runtime_task, "business_runtime",
                     TASK_RUNTIME_STACK_BYTES, NULL,
-                    TASK_RUNTIME_PRIORITY, NULL) != pdPASS) {
+                    TASK_RUNTIME_PRIORITY,
+                    &s_runtime_task_handle) != pdPASS) {
         const esp_err_t rollback_error =
             rollback_runtime_start();
         return rollback_error == ESP_OK
                    ? ESP_ERR_NO_MEM : rollback_error;
     }
+    error = wallpaper_io_worker_start(&s_wallpaper);
+    if (error != ESP_OK) {
+        const esp_err_t rollback_error =
+            rollback_runtime_start();
+        return rollback_error == ESP_OK
+                   ? error : rollback_error;
+    }
+    s_wallpaper_worker_started = true;
     s_started = true;
     return ESP_OK;
 }

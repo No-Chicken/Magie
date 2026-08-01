@@ -40,6 +40,7 @@ static bool esp_lcd_touch_cst9217_get_xy(esp_lcd_touch_handle_t tp, uint16_t *x,
 static esp_err_t esp_lcd_touch_cst9217_del(esp_lcd_touch_handle_t tp);
 static esp_err_t cst9217_read_reg(esp_lcd_touch_handle_t tp, uint16_t reg, uint8_t *data, size_t len);
 static esp_err_t cst9217_write_reg(esp_lcd_touch_handle_t tp, uint16_t reg, uint8_t *data, size_t len);
+static esp_err_t cst9217_ack_report(esp_lcd_touch_handle_t tp);
 static esp_err_t cst9217_reset(esp_lcd_touch_handle_t tp);
 static esp_err_t cst9217_read_config(esp_lcd_touch_handle_t tp);
 
@@ -125,6 +126,8 @@ static esp_err_t esp_lcd_touch_cst9217_read_data(esp_lcd_touch_handle_t tp)
     ESP_GOTO_ON_ERROR(
         cst9217_read_reg(tp, ESP_LCD_TOUCH_CST9217_DATA_REG, data, sizeof(data)),
         err, TAG, "Read data failed");
+    ESP_GOTO_ON_ERROR(
+        cst9217_ack_report(tp), err, TAG, "Acknowledge data failed");
 
     if (data[6] != CST9217_ACK_VALUE) {
         // ESP_LOGE(TAG, "Invalid ACK: 0x%02X vs 0x%02X", data[6], CST9217_ACK_VALUE);
@@ -299,4 +302,17 @@ static esp_err_t cst9217_write_reg(esp_lcd_touch_handle_t tp, uint16_t reg, uint
         vTaskDelay(pdMS_TO_TICKS(3));
     }
     return ESP_FAIL;
+}
+
+static esp_err_t cst9217_ack_report(esp_lcd_touch_handle_t tp)
+{
+    uint8_t ack_buf[2] = {
+        ESP_LCD_TOUCH_CST9217_DATA_REG & 0xFF,
+        CST9217_ACK_VALUE,
+    };
+    return esp_lcd_panel_io_tx_param(
+        tp->io,
+        ESP_LCD_TOUCH_CST9217_DATA_REG >> 8,
+        ack_buf,
+        sizeof(ack_buf));
 }

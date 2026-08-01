@@ -1,5 +1,5 @@
 /*
- * Board profile: eebadge_s3 (Waveshare ESP32-S3-Touch-AMOLED-1.75).
+ * Board profile: eebadge_s3 (Waveshare ESP32-S3-Touch-AMOLED-1.75C).
  *
  * THE single source of truth for this board's pins, geometry and which
  * controllers are fitted. A new board = a new folder like this one + a Kconfig
@@ -39,9 +39,9 @@
 #define BOARD_LCD_DATA2            (GPIO_NUM_6)
 #define BOARD_LCD_DATA3            (GPIO_NUM_7)
 #define BOARD_LCD_TE               (GPIO_NUM_13)
-#define BOARD_LCD_RST              (GPIO_NUM_39)
+#define BOARD_LCD_RST              (GPIO_NUM_1)
 #define BOARD_LCD_TRANS_QUEUE_DEPTH   (2)
 
 /* ---- Touch: CST9217 (on the I2C bus above) ---- */
-#define BOARD_LCD_TOUCH_RST        (GPIO_NUM_40)
+#define BOARD_LCD_TOUCH_RST        (GPIO_NUM_2)
 #define BOARD_LCD_TOUCH_INT        (GPIO_NUM_11)

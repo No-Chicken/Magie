@@ -64,4 +64,28 @@ if ($handler.Value -match 'task_(?:weather|pomodoro|codex_usage|wallpaper)_') {
     throw 'esp_event handler performs business work instead of zero-wait enqueue'
 }
 
+$startup = [regex]::Match(
+    $runtime,
+    '(?s)esp_err_t\s+task_runtime_start\s*\(\s*void\s*\).*?^}',
+    [Text.RegularExpressions.RegexOptions]::Multiline)
+if (-not $startup.Success) {
+    throw 'Could not locate task_runtime_start'
+}
+$queueCreate = $startup.Value.IndexOf('xQueueCreate(')
+$handlerRegister = $startup.Value.IndexOf('app_event_handler_register(')
+$runtimeTaskCreate = $startup.Value.IndexOf('xTaskCreate(')
+$workerStart = $startup.Value.IndexOf('wallpaper_io_worker_start(')
+if ($queueCreate -lt 0 -or $handlerRegister -lt 0 -or
+    $runtimeTaskCreate -lt 0 -or $workerStart -lt 0 -or
+    $queueCreate -gt $workerStart -or $handlerRegister -gt $workerStart -or
+    $runtimeTaskCreate -gt $workerStart) {
+    throw (
+        'Business runtime must process and queue early UI commands before ' +
+        'blocking Wallpaper worker startup')
+}
+if ($runtime -notmatch 'TaskHandle_t\s+s_runtime_task_handle\s*;' -or
+    $runtime -notmatch '(?s)if\s*\(\s*s_runtime_task_handle\s*!=\s*NULL\s*\).*?vTaskDelete\s*\(\s*s_runtime_task_handle\s*\).*?s_runtime_task_handle\s*=\s*NULL\s*;') {
+    throw 'Business runtime early-start task must be rollback-safe'
+}
+
 Write-Output 'EEBADGE_BUSINESS_RUNTIME_OK period_ms=20 handler=enqueue_only'
