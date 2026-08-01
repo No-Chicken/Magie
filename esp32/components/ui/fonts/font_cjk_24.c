@@ -2044,3 +2044,4 @@ lv_font_t font_cjk_24 = {
 
 
 #endif /*#if FONT_CJK_24*/
+

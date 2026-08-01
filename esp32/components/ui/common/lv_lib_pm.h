@@ -21,8 +21,6 @@ typedef struct {
     const char *name;                  /*!< unique page name, used by lv_lib_pm_goto()/lv_lib_pm_push() */
     void (*build)(lv_obj_t *screen);   /*!< build widgets onto the given screen */
     void (*destroy)(void);             /*!< optional teardown, may be NULL */
-    void (*on_enter)(void);            /*!< optional: page became active */
-    void (*on_leave)(void);            /*!< optional: page is leaving */
     void (*on_lang_changed)(void);     /*!< optional: refresh texts, may be NULL */
 } lv_lib_pm_page_t;
 
@@ -54,18 +52,12 @@ void lv_lib_pm_pop(void);
 /** True if lv_lib_pm_pop() would navigate somewhere (back stack is non-empty). */
 bool lv_lib_pm_can_pop(void);
 
-/** Build and show a page immediately without a slide transition. */
-esp_err_t lv_lib_pm_goto_direct(const char *name);
-
 /** Switch to the next / previous registered page (cyclic, animated). */
 void lv_lib_pm_next(void);
 void lv_lib_pm_prev(void);
 
 /** Name of the currently shown page, or NULL. */
 const char *lv_lib_pm_current(void);
-
-/** True while a previous screen is completing its leave animation. */
-bool lv_lib_pm_transition_active(void);
 
 /** Invoke the current page's on_lang_changed hook, if any. */
 void lv_lib_pm_notify_lang_changed(void);

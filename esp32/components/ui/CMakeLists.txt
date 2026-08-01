@@ -1,64 +1,54 @@
+# lv_i18n.h/.c are generated from i18n/strings.csv (single source of truth for
+# UI strings, see i18n/gen_i18n.py) instead of being hand-maintained -- adding
+# a phrase/language only touches the CSV, and a missing translation is a hard
+# build failure instead of a silent empty string at runtime.
+#
+# Generated into common/ (not build/) on purpose: that's the same place the
+# file always lived, so editors/clangd resolve #include "lv_i18n.h" as soon as
+# the generator has run once (`idf.py build`, or standalone for a quick local
+# refresh: `python i18n/gen_i18n.py i18n/strings.csv common`), without needing
+# a full CMake configure to discover a build-dir include path. common/lv_i18n.h
+# and common/lv_i18n.c are gitignored -- strings.csv is the only committed
+# source of truth.
+set(UI_I18N_CSV "${CMAKE_CURRENT_SOURCE_DIR}/i18n/strings.csv")
+set(UI_I18N_GEN_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/i18n/gen_i18n.py")
+set(UI_I18N_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/common")
+set(UI_I18N_GEN_H "${UI_I18N_GEN_DIR}/lv_i18n.h")
+set(UI_I18N_GEN_C "${UI_I18N_GEN_DIR}/lv_i18n.c")
+
+# add_custom_command()/idf_build_get_property() are not valid during ESP-IDF's
+# early "requirements expansion" pass (each component's CMakeLists.txt is run
+# in a restricted `cmake -P` script mode just to read REQUIRES/PRIV_REQUIRES) --
+# guard them so only the real build invokes the generator.
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    idf_build_get_property(python PYTHON)
+
+    add_custom_command(
+        OUTPUT "${UI_I18N_GEN_H}" "${UI_I18N_GEN_C}"
+        COMMAND ${python} "${UI_I18N_GEN_SCRIPT}" "${UI_I18N_CSV}" "${UI_I18N_GEN_DIR}"
+        DEPENDS "${UI_I18N_CSV}" "${UI_I18N_GEN_SCRIPT}"
+        COMMENT "Generating lv_i18n.h/.c from strings.csv"
+        VERBATIM)
+endif()
+
 idf_component_register(
     SRCS
         "ui.c"
         "common/lv_lib_pm.c"
         "common/lv_lib_animation.c"
         "common/ui_helpers.c"
-        "common/app_registry.c"
-        "common/gesture_router.c"
-        "animations/common/page_transition.c"
-        "animations/weather/weather_animation.c"
-        "animations/pomodoro/pomodoro_animation.c"
-        "animations/codex_usage/codex_usage_animation.c"
         "pages/ui_page_startup.c"
-        "pages/ui_page_launcher.c"
         "pages/ui_page_main.c"
         "pages/ui_page_settings.c"
-        "apps/wallpaper/wallpaper_app.c"
-        "apps/wallpaper/wallpaper_controller.c"
-        "apps/wallpaper/wallpaper_view.c"
-        "apps/wallpaper/wallpaper_rgb565_blit.c"
-        "apps/weather/weather_app.c"
-        "apps/weather/weather_controller.c"
-        "apps/weather/weather_view.c"
-        "apps/pomodoro/pomodoro_app.c"
-        "apps/pomodoro/pomodoro_controller.c"
-        "apps/pomodoro/pomodoro_view.c"
-        "apps/codex_usage/codex_usage_app.c"
-        "apps/codex_usage/codex_usage_controller.c"
-        "apps/codex_usage/codex_usage_view.c"
-        "assets/weather/weather_paper_assets.c"
-        "assets/wallpaper/wallpaper_assets.c"
-        "fonts/eepaki_fonts.c"
-        "fonts/eepaki_font_12.c"
-        "fonts/eepaki_font_16.c"
-        "fonts/eepaki_font_18.c"
-        "fonts/eepaki_font_20.c"
-        "fonts/eepaki_font_22.c"
-        "fonts/eepaki_font_28.c"
-        "fonts/eepaki_font_36.c"
-        "fonts/eepaki_font_38.c"
-        "fonts/eepaki_font_58.c"
         "fonts/font_cjk_36.c"
         "fonts/font_cjk_24.c"
         "fonts/font_cjk_18.c"
         "fonts/ui_fonts.c"
-        "common/lv_i18n.c"
+        "${UI_I18N_GEN_C}"
     INCLUDE_DIRS
         "."
         "include"
         "common"
         "pages"
-        "apps/wallpaper"
-        "apps/weather"
-        "apps/pomodoro"
-        "apps/codex_usage"
         "fonts"
-        "assets/weather"
-        "assets/wallpaper"
-        "animations/common"
-        "animations/weather"
-        "animations/pomodoro"
-        "animations/codex_usage"
-    REQUIRES lvgl bsp_eebadge app_events
-    PRIV_REQUIRES esp_timer)
+    REQUIRES lvgl bsp_eebadge app_events)

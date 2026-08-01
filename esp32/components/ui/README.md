@@ -33,7 +33,7 @@ components/ui/
 |------|--------|------|
 | `lv_lib_*` | `common/` 里自研的、基于 LVGL 但独立于官方 API 的可复用库 | `lv_lib_pm_goto`、`lv_lib_anim_fade_in` |
 | `lv_i18n_*` | i18n 专用 | `lv_i18n_get`、`lv_i18n_set_lang` |
-| `ui_page_*` | `pages/` 下的具体页面模块，对外只暴露 `lv_lib_pm_page_t` 实例和必要的 setter | `ui_page_main`、`ui_page_main_set_counter` |
+| `ui_page_*` | `pages/` 下的具体页面模块，对外只暴露 `pm_page_t` 实例和必要的 setter | `ui_page_main`、`ui_page_main_set_counter` |
 | `ui_*`（不带 `page_`） | `common/ui_helpers.*` 的页面工厂函数，以及 UI 层唯一的入口 `ui_init` | `ui_title`、`ui_button`、`ui_init` |
 
 `lv_lib_*` 特意不用裸 `lv_` 前缀（会让人误以为是 LVGL 官方 API），也特意不叫 `pm_*`（和 ESP-IDF 电源管理的标准缩写 `esp_pm_*` 太像，容易读错/误补全）。新增 `common/` 库时延续这个前缀方式；新增页面时只用 `ui_page_` 前缀，不要发明新前缀。
@@ -79,7 +79,7 @@ typedef struct {
 
 ### `lv_i18n` — 多语言（[lv_i18n.h](common/lv_i18n.h)，生成自 [i18n/strings.csv](i18n/strings.csv)）
 
-`lv_i18n.h`/`lv_i18n.c` 不是手写文件——它们由 [i18n/gen_i18n.py](i18n/gen_i18n.py) 在项目配置阶段从 [i18n/strings.csv](i18n/strings.csv) 生成（生成入口见项目根 [CMakeLists.txt](../../CMakeLists.txt)，UI 组件注册保持声明式），两个生成文件加了 `.gitignore`，`strings.csv` 才是提交的唯一数据源。运行时形态没变：还是 `[语言][键]` 二维字符串表，调用处用 `_(KEY)` 宏（展开成 `lv_i18n_get(KEY)`），键还是编译期检查的枚举，不是字符串——枚举名/成员由生成脚本从 CSV 的 `key` 列和表头语言列自动派生，删掉/改名一个键，所有调用点编译期就会报错，不会留到运行时才发现。
+`lv_i18n.h`/`lv_i18n.c` 不是手写文件——它们由 [i18n/gen_i18n.py](i18n/gen_i18n.py) 在构建时从 [i18n/strings.csv](i18n/strings.csv) 生成（CMake custom command，见 [CMakeLists.txt](CMakeLists.txt)），两个生成文件加了 `.gitignore`，`strings.csv` 才是提交的唯一数据源。运行时形态没变：还是 `[语言][键]` 二维字符串表，调用处用 `_(KEY)` 宏（展开成 `lv_i18n_get(KEY)`），键还是编译期检查的枚举，不是字符串——枚举名/成员由生成脚本从 CSV 的 `key` 列和表头语言列自动派生，删掉/改名一个键，所有调用点编译期就会报错，不会留到运行时才发现。
 
 `strings.csv` 长这样，一行一个键、一列一种语言：
 

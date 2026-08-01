@@ -2,27 +2,9 @@
 #include "ui_helpers.h"
 #include "lv_lib_animation.h"
 
-#define WALLPAPER_AUTOSTART_DELAY_MS 5000U
-
-#if CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
-static void wallpaper_autostart_cb(lv_timer_t *timer)
-{
-    (void)timer;
-    (void)lv_lib_pm_goto("wallpaper");
-}
-#endif
-
 static void startup_done(void)
 {
-    (void)lv_lib_pm_goto("launcher");
-#if CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
-    lv_timer_t *timer = lv_timer_create(
-        wallpaper_autostart_cb,
-        WALLPAPER_AUTOSTART_DELAY_MS, NULL);
-    if (timer != NULL) {
-        lv_timer_set_repeat_count(timer, 1);
-    }
-#endif
+    lv_lib_pm_goto("main");
 }
 
 static void build(lv_obj_t *screen)
@@ -32,7 +14,7 @@ static void build(lv_obj_t *screen)
     lv_obj_t *title = ui_title(screen, LV_I18N_APP_TITLE);
     lv_obj_center(title);
 
-    /* Fade the title in; jump to Launcher when the animation finishes. */
+    /* Fade the title in; jump to the main page when the animation finishes. */
     lv_lib_anim_startup(title, startup_done);
 }
 
