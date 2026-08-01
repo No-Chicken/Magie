@@ -2,7 +2,7 @@
 
 #include "weather_controller.h"
 
-static const pm_page_t s_page = {
+static const lv_lib_pm_page_t s_page = {
     .name = "weather",
     .build = weather_controller_build,
     .destroy = weather_controller_destroy,

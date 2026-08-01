@@ -1,7 +1,7 @@
 #include "codex_usage_app.h"
 #include "codex_usage_controller.h"
 
-static const pm_page_t s_page = {
+static const lv_lib_pm_page_t s_page = {
     .name = "codex_usage",
     .build = codex_usage_controller_build,
     .destroy = codex_usage_controller_destroy,

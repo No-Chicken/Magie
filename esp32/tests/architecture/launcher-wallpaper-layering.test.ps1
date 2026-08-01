@@ -5,9 +5,9 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $uiRoot = Join-Path $projectRoot 'components/ui'
 $bspRoot = Join-Path $projectRoot 'components/bsp_eebadge'
 $launcher = Get-Content -Raw -LiteralPath (
-    Join-Path $uiRoot 'pages/page_launcher.c')
+    Join-Path $uiRoot 'pages/ui_page_launcher.c')
 $startup = Get-Content -Raw -LiteralPath (
-    Join-Path $uiRoot 'pages/page_startup.c')
+    Join-Path $uiRoot 'pages/ui_page_startup.c')
 $uiKconfigPath = Join-Path $uiRoot 'Kconfig'
 $uiKconfig = if (Test-Path -LiteralPath $uiKconfigPath) {
     Get-Content -Raw -LiteralPath $uiKconfigPath
@@ -105,8 +105,8 @@ if ($uiKconfig -notmatch (
         '(?m)^#define\s+WALLPAPER_AUTOSTART_DELAY_MS\s+5000U\s*$') -or
     $startup -notmatch (
         '(?s)wallpaper_autostart_cb.*?' +
-        'pm_goto\s*\(\s*"wallpaper"\s*\).*?' +
-        'pm_goto\s*\(\s*"launcher"\s*\).*?' +
+        'lv_lib_pm_goto\s*\(\s*"wallpaper"\s*\).*?' +
+        'lv_lib_pm_goto\s*\(\s*"launcher"\s*\).*?' +
         'lv_timer_create\s*\(\s*wallpaper_autostart_cb\s*,\s*' +
         'WALLPAPER_AUTOSTART_DELAY_MS\s*,.*?' +
         'lv_timer_set_repeat_count\s*\(.*?,\s*1\s*\)')) {
@@ -394,7 +394,8 @@ foreach ($event in @(
         throw "Wallpaper accepted hold lifecycle regressed: $event"
     }
 }
-if ($controller -notmatch '\bpm_goto_direct\s*\(\s*"launcher"\s*\)') {
+if ($controller -notmatch
+    '\blv_lib_pm_goto_direct\s*\(\s*"launcher"\s*\)') {
     throw 'Wallpaper direct hold-complete exit regressed'
 }
 if ($view -match 'LV_EVENT_GESTURE') {

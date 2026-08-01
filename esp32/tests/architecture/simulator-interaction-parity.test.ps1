@@ -434,16 +434,17 @@ foreach ($fieldContract in @(
     }
 }
 
-if ($pageManager -notmatch '\bpm_goto_direct\s*\(') {
+if ($pageManager -notmatch '\blv_lib_pm_goto_direct\s*\(') {
     throw 'Page manager lacks an explicit no-transition return API'
 }
 foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
     $controller = $controllers[$name]
     if ($controller -notmatch
-        '\bpm_goto_direct\s*\(\s*"launcher"\s*\)') {
+        '\blv_lib_pm_goto_direct\s*\(\s*"launcher"\s*\)') {
         throw 'App controller does not return directly to Launcher'
     }
-    if ($controller -match '\bpm_goto\s*\(\s*"launcher"\s*\)') {
+    if ($controller -match
+        '\blv_lib_pm_goto\s*\(\s*"launcher"\s*\)') {
         throw 'App controller still returns to Launcher with a slide transition'
     }
     if ($controller -match '\blv_tick_(?:get|elaps)\s*\(') {

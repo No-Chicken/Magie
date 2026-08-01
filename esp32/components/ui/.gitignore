@@ -1,0 +1,6 @@
+# Generated at build time by i18n/gen_i18n.py from i18n/strings.csv (see
+# CMakeLists.txt). strings.csv is the only committed source of truth for UI
+# strings; these two are build products that land in common/ so editors and
+# clangd can resolve #include "lv_i18n.h" without a configured build dir.
+/common/lv_i18n.h
+/common/lv_i18n.c

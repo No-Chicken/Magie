@@ -106,7 +106,7 @@ void codex_usage_controller_state(const app_ui_msg_t *message)
     const app_ui_codex_usage_state_t next =
         message->payload.codex_usage;
     if (next.exit_requested != 0U) {
-        (void)pm_goto_direct("launcher");
+        (void)lv_lib_pm_goto_direct("launcher");
         return;
     }
     const bool content_changed =

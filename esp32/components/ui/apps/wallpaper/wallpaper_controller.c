@@ -1370,7 +1370,7 @@ static void apply_state_message(const app_ui_msg_t *message)
     s_state_seen = true;
     if (next.exit_requested != 0U || next.page == 0U) {
         if (!s_exit_dispatched &&
-            pm_goto_direct("launcher") == ESP_OK) {
+            lv_lib_pm_goto_direct("launcher") == ESP_OK) {
             cancel_cache_warm();
             clean_view();
             ++s_cache.generation;

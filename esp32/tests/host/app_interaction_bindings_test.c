@@ -413,7 +413,7 @@ esp_err_t app_ui_command_post(const app_ui_command_t *command)
     return s_command_post_result;
 }
 
-esp_err_t pm_goto_direct(const char *name)
+esp_err_t lv_lib_pm_goto_direct(const char *name)
 {
     assert(name != NULL);
     assert(strcmp(name, "launcher") == 0);

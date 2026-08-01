@@ -17,8 +17,8 @@ Animation` 分层。
 
 ```
 I2C:   SDA=15  SCL=14  (port 1, 400kHz)
-LCD:   QSPI SPI2_HOST  CS=12 PCLK=38 D0~3=4/5/6/7 RST=39
-Touch: RST=40  INT=11  (复用上面的 I2C 总线)
+LCD:   QSPI SPI2_HOST  CS=12 PCLK=38 D0~3=4/5/6/7 RST=1
+Touch: RST=2  INT=11  (复用上面的 I2C 总线)
 ```
 
 ## 架构分层
@@ -68,7 +68,7 @@ LVGL **不是线程安全**的：同一时刻只能一个任务碰它。`esp_lvg
 ```c
 static void on_lang_changed_evt(void *a, esp_event_base_t b, int32_t id, void *d) {
     bsp_display_lock(0xFFFFFFFF);   // handler 不在 LVGL 任务，必须加锁
-    pm_notify_lang_changed();
+    lv_lib_pm_notify_lang_changed();
     bsp_display_unlock();
 }
 ```
@@ -137,7 +137,12 @@ cd EEBadge\esp32
 2. 在 `components/ui/apps/<app>/` 分离公开描述符、Controller 与 View；动画放到
    `components/ui/animations/<app>/`。
 3. 页面实现 `build/destroy/on_enter/on_leave`，进入时发送 `REQUEST_STATE`。
-4. 在 `ui.c` 注册公开 `ui_app_descriptor_t` 和页面；Launcher 不 include 私有头。
+4. 页面与 Launcher 适配器遵循远端框架的 `ui_page_<name>.c/.h` 命名，公开
+   `lv_lib_pm_page_t`，并通过 `lv_lib_pm_*` API 导航。
+5. 在 `ui.c` 注册公开 `ui_app_descriptor_t` 和页面；Launcher 不 include 私有头。
+
+页面生命周期、返回栈、i18n 生成器、字体角色和命名规范见
+[`components/ui/README.md`](components/ui/README.md)。
 
 ## 新增一个业务任务
 

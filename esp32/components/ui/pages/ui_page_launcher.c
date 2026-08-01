@@ -1,4 +1,4 @@
-#include "page_launcher.h"
+#include "ui_page_launcher.h"
 
 #include <stddef.h>
 
@@ -16,7 +16,7 @@ static void open_selected(lv_event_t *event)
     (void)event;
     const ui_app_descriptor_t *app = app_registry_at(s_selected);
     if (app != NULL) {
-        (void)pm_goto(app->page->name);
+        (void)lv_lib_pm_goto(app->page->name);
     }
 }
 
@@ -86,7 +86,7 @@ static bool render_selected(void)
         lv_obj_set_style_bg_opa(dot, active ? LV_OPA_COVER : LV_OPA_30, 0);
         lv_obj_set_style_border_width(dot, 0, 0);
     }
-    anim_fade_in(s_content, 160U);
+    lv_lib_anim_fade_in(s_content, 160U);
     return true;
 }
 
@@ -146,7 +146,7 @@ static void destroy(void)
     s_content = NULL;
 }
 
-const pm_page_t page_launcher = {
+const lv_lib_pm_page_t ui_page_launcher = {
     .name = "launcher",
     .build = build,
     .destroy = destroy,

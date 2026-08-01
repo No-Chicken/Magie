@@ -65,7 +65,7 @@ bool app_registry_route_state(const app_ui_msg_t *message)
     }
     const ui_app_descriptor_t *descriptor =
         app_registry_find(message->app_id);
-    const char *current_page = pm_current();
+    const char *current_page = lv_lib_pm_current();
     if (descriptor == NULL || current_page == NULL ||
         strcmp(current_page, descriptor->page->name) != 0) {
         return false;

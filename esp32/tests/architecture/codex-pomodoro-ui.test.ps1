@@ -100,7 +100,7 @@ if ($pomodoroOwnerCount -ne 1 -or $pomodoroCreateCount -ne 1 -or
     $pomodoroController -notmatch 'APP_UI_CMD_POMODORO_PAUSE' -or
     $pomodoroController -notmatch 'APP_UI_CMD_POMODORO_SET_DURATION' -or
     $pomodoroController -notmatch
-        'pm_goto_direct\s*\(\s*"launcher"\s*\)') {
+        'lv_lib_pm_goto_direct\s*\(\s*"launcher"\s*\)') {
     throw 'Pomodoro Controller must own and update one persistent typed View'
 }
 if ($pomodoroController -match

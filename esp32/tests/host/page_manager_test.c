@@ -43,7 +43,7 @@ static bool render_icon(lv_obj_t *parent)
     return parent != NULL;
 }
 
-static const pm_page_t s_page_a = {
+static const lv_lib_pm_page_t s_page_a = {
     .name = "a",
     .build = build_a,
     .destroy = destroy_a,
@@ -51,7 +51,7 @@ static const pm_page_t s_page_a = {
     .on_leave = leave_a,
 };
 
-static const pm_page_t s_page_b = {
+static const lv_lib_pm_page_t s_page_b = {
     .name = "b",
     .build = build_b,
     .destroy = destroy_b,
@@ -78,25 +78,25 @@ static const ui_app_descriptor_t s_app_b = {
 int main(void)
 {
     fake_lvgl_reset();
-    pm_init();
+    lv_lib_pm_init();
     app_registry_init();
-    assert(pm_current() == NULL);
-    assert(pm_goto("missing") == ESP_ERR_NOT_FOUND);
-    assert(pm_goto_direct("missing") == ESP_ERR_NOT_FOUND);
-    pm_next();
-    pm_prev();
+    assert(lv_lib_pm_current() == NULL);
+    assert(lv_lib_pm_goto("missing") == ESP_ERR_NOT_FOUND);
+    assert(lv_lib_pm_goto_direct("missing") == ESP_ERR_NOT_FOUND);
+    lv_lib_pm_next();
+    lv_lib_pm_prev();
     assert(s_event_count == 0U);
     assert(fake_lvgl_live_object_count() == 0U);
     assert(fake_lvgl_live_timer_count() == 0U);
 
-    assert(pm_register(&s_page_a) == ESP_OK);
-    assert(pm_register(&s_page_b) == ESP_OK);
+    assert(lv_lib_pm_register(&s_page_a) == ESP_OK);
+    assert(lv_lib_pm_register(&s_page_b) == ESP_OK);
     assert(app_registry_register(&s_app_a) == ESP_OK);
     assert(app_registry_register(&s_app_b) == ESP_OK);
     assert(app_registry_count() == 2U);
     assert(app_registry_at(0U) == &s_app_a);
 
-    assert(pm_goto("a") == ESP_OK);
+    assert(lv_lib_pm_goto("a") == ESP_OK);
     assert(s_event_count == 2U);
     assert(s_events[0] == 1 && s_events[1] == 2);
     assert(fake_lvgl_live_object_count() == 1U);
@@ -111,29 +111,29 @@ int main(void)
         fake_lvgl_live_object_count();
     const uint32_t same_page_timers =
         fake_lvgl_live_timer_count();
-    assert(pm_goto("a") == ESP_OK);
-    assert(strcmp(pm_current(), "a") == 0);
+    assert(lv_lib_pm_goto("a") == ESP_OK);
+    assert(strcmp(lv_lib_pm_current(), "a") == 0);
     assert(s_event_count == same_page_events);
     assert(fake_lvgl_live_object_count() == same_page_objects);
     assert(fake_lvgl_live_timer_count() == same_page_timers);
     assert(app_registry_route_state(&message));
     assert(s_a_states == 2U);
 
-    assert(pm_goto_direct("a") == ESP_OK);
-    assert(strcmp(pm_current(), "a") == 0);
+    assert(lv_lib_pm_goto_direct("a") == ESP_OK);
+    assert(strcmp(lv_lib_pm_current(), "a") == 0);
     assert(s_event_count == same_page_events);
     assert(fake_lvgl_live_object_count() == same_page_objects);
     assert(fake_lvgl_live_timer_count() == same_page_timers);
     assert(app_registry_route_state(&message));
     assert(s_a_states == 3U);
 
-    assert(pm_goto("b") == ESP_OK);
+    assert(lv_lib_pm_goto("b") == ESP_OK);
     assert(s_event_count == 5U);
     assert(s_events[2] == 3);
     assert(s_events[3] == 4);
     assert(s_events[4] == 6);
     assert(fake_lvgl_live_timer_count() == 1U);
-    assert(pm_goto("a") == ESP_ERR_INVALID_STATE);
+    assert(lv_lib_pm_goto("a") == ESP_ERR_INVALID_STATE);
     assert(s_event_count == 5U);
     assert(!app_registry_route_state(&message));
 
@@ -147,7 +147,7 @@ int main(void)
     assert(fake_lvgl_live_timer_count() == 0U);
     assert(fake_lvgl_live_object_count() == 1U);
 
-    assert(pm_goto("a") == ESP_OK);
+    assert(lv_lib_pm_goto("a") == ESP_OK);
     assert(s_event_count == 9U);
     assert(s_events[6] == 1);
     assert(s_events[7] == 8);
@@ -156,7 +156,7 @@ int main(void)
     assert(s_event_count == 10U && s_events[9] == 11);
     assert(fake_lvgl_live_object_count() == 1U);
 
-    assert(pm_goto_direct("b") == ESP_OK);
+    assert(lv_lib_pm_goto_direct("b") == ESP_OK);
     assert(s_event_count == 14U);
     assert(s_events[10] == 3);
     assert(s_events[11] == 4);

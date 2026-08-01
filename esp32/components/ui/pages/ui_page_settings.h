@@ -2,4 +2,4 @@
 #include "lv_lib_pm.h"
 
 /* Settings page: brightness slider, language toggle, back button. */
-extern const pm_page_t page_settings;
+extern const lv_lib_pm_page_t ui_page_settings;

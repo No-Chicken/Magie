@@ -1,7 +1,7 @@
 #include "pomodoro_app.h"
 #include "pomodoro_controller.h"
 
-static const pm_page_t s_page = {
+static const lv_lib_pm_page_t s_page = {
     .name = "pomodoro",
     .build = pomodoro_controller_build,
     .destroy = pomodoro_controller_destroy,

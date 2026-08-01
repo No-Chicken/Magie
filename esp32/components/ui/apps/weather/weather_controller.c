@@ -126,7 +126,7 @@ void weather_controller_state(const app_ui_msg_t *message)
     if (next.exit_requested != 0U) {
         if (!s_exit_navigation_requested) {
             s_exit_navigation_requested = true;
-            (void)pm_goto_direct("launcher");
+            (void)lv_lib_pm_goto_direct("launcher");
         }
         return;
     }

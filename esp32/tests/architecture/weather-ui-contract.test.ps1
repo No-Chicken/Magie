@@ -73,13 +73,13 @@ if ($viewHeader -match 'gesture' -or
     throw 'Weather View callbacks must expose typed hold events and progress'
 }
 if ($view.Contains('LV_EVENT_LONG_PRESSED') -or
-    $controller -match 'pm_goto\s*\(\s*"launcher"\s*\)') {
+    $controller -match 'lv_lib_pm_goto\s*\(\s*"launcher"\s*\)') {
     throw 'Weather retains the immediate animated long-press exit shortcut'
 }
 if ($view -match 'lv_timer|elapsed|tick_get|now_ms|hold_started') {
     throw 'Weather View must not own timers or elapsed-time arithmetic'
 }
-if ($controller -notmatch 'pm_goto_direct\s*\(\s*"launcher"\s*\)') {
+if ($controller -notmatch 'lv_lib_pm_goto_direct\s*\(\s*"launcher"\s*\)') {
     throw 'Weather confirmed exit must navigate directly to Launcher'
 }
 if (($controller | Select-String -Pattern 'APP_UI_CMD_HOLD_CANCEL' -AllMatches).

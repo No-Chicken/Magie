@@ -144,7 +144,7 @@ void pomodoro_controller_state(const app_ui_msg_t *message)
     if (next.exit_requested != 0U) {
         if (!s_exit_handled) {
             s_exit_handled =
-                pm_goto_direct("launcher") == ESP_OK;
+                lv_lib_pm_goto_direct("launcher") == ESP_OK;
         }
         return;
     }
