@@ -32,6 +32,11 @@ typedef enum {
     WALLPAPER_VIEW_DRAG_VERTICAL
 } wallpaper_view_drag_axis_t;
 
+typedef enum {
+    WALLPAPER_VIEW_MODE_GALLERY = 0,
+    WALLPAPER_VIEW_MODE_PREVIEW
+} wallpaper_view_mode_t;
+
 typedef struct {
     const lv_image_dsc_t *current_image;
     const lv_image_dsc_t *neighbor_image;
@@ -51,6 +56,7 @@ typedef struct {
     bool status_visible;
     bool cache_loading;
     bool input_enabled;
+    wallpaper_view_mode_t mode;
     char title[WALLPAPER_VIEW_TITLE_BYTES];
     char status[WALLPAPER_VIEW_STATUS_BYTES];
     char detail[WALLPAPER_VIEW_DETAIL_BYTES];
@@ -85,6 +91,10 @@ typedef struct {
     void (*hold_begin)(void *context);
     void (*hold_release)(void *context);
     void (*hold_cancel)(void *context);
+    bool (*preview_request)(uint32_t item_id, void *context);
+    void (*preview_close)(void *context);
+    void (*frame_draw_complete)(
+        uint8_t slot, uint32_t sequence, void *context);
     void (*interaction_complete)(void *context);
     void *context;
 } wallpaper_view_callbacks_t;
@@ -101,4 +111,6 @@ bool wallpaper_view_interaction_active(void);
 void wallpaper_view_apply_semantic_ack(
     const wallpaper_view_semantic_ack_t *ack);
 void wallpaper_view_set_hold_progress(bool active, uint8_t percent);
+bool wallpaper_view_set_preview_frame(
+    const lv_image_dsc_t *image, uint8_t slot, uint32_t sequence);
 void wallpaper_view_stop(void);

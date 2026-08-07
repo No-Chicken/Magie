@@ -28,6 +28,7 @@ typedef enum {
     LV_EVENT_DELETE,
     LV_EVENT_VALUE_CHANGED,
     LV_EVENT_SCROLL_BEGIN,
+    LV_EVENT_DRAW_POST,
 } lv_event_code_t;
 
 typedef enum {
@@ -310,6 +311,9 @@ void fake_lvgl_fire_timers(void);
 uint32_t fake_lvgl_live_object_count(void);
 uint32_t fake_lvgl_live_timer_count(void);
 uint32_t fake_lvgl_live_timer_period_ms(void);
+uint32_t fake_lvgl_timer_create_count(void);
+uint32_t fake_lvgl_timer_delete_count(void);
+uint32_t fake_lvgl_timer_double_delete_count(void);
 uint32_t fake_lvgl_timer_handler_calls(void);
 uint32_t fake_lvgl_pending_async_count(void);
 void fake_lvgl_drain_async(void);
@@ -359,4 +363,5 @@ void fake_lvgl_set_point(int32_t x, int32_t y);
 size_t fake_lvgl_active_animation_count(void);
 bool fake_lvgl_all_animations_have_duration(uint32_t duration);
 void fake_lvgl_finish_animations(void);
+void fake_lvgl_complete_draw(lv_obj_t *object);
 const void *fake_lvgl_image_source(const lv_obj_t *object);

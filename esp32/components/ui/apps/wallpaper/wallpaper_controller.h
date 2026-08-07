@@ -19,6 +19,7 @@ typedef struct {
     bsp_wallpaper_image_t image;
     const lv_image_dsc_t *descriptor;
     uint32_t item_id;
+    uint8_t media_kind;
     char name[APP_UI_WALLPAPER_NAME_BYTES];
     char blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES];
     wallpaper_cache_entry_state_t state;
