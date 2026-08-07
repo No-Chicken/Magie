@@ -27,6 +27,12 @@ def c_escape(s):
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def write_generated_text(path, text):
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        return
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def main():
     if len(sys.argv) != 3:
         fail("usage: gen_i18n.py <strings.csv> <output_dir>")
@@ -175,8 +181,8 @@ def main():
         "",
     ]
 
-    (out_dir / "lv_i18n.h").write_text("\n".join(h_lines), encoding="utf-8", newline="\n")
-    (out_dir / "lv_i18n.c").write_text("\n".join(c_lines), encoding="utf-8", newline="\n")
+    write_generated_text(out_dir / "lv_i18n.h", "\n".join(h_lines))
+    write_generated_text(out_dir / "lv_i18n.c", "\n".join(c_lines))
 
     for lang in langs:
         chars = "".join(sorted(used_chars[lang]))
