@@ -90,6 +90,74 @@ if ($uploaderSource -match 'HashData') {
 # Parse only: this proves DryRun can remain radio-free while malformed script
 # syntax cannot hide until a device is present.
 [void][scriptblock]::Create($uploaderSource)
+$windowsTypeLiterals = @(
+    [regex]::Matches(
+        $uploaderSource,
+        '\[(?<type>Windows(?:\.[A-Za-z_][A-Za-z0-9_]*)+)(?:,\s*(?<assembly>[^,\]\r\n]+)\s*,\s*ContentType=(?<contentType>[A-Za-z0-9]+))?\]')
+)
+if ($windowsTypeLiterals.Count -eq 0) {
+    throw 'Live uploader must declare its WinRT type surface explicitly'
+}
+if ($PSVersionTable.PSEdition -ne 'Desktop' -or
+    $PSVersionTable.PSVersion.Major -ne 5) {
+    throw 'WinRT uploader type-surface check requires Windows PowerShell 5.1'
+}
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+foreach ($literal in $windowsTypeLiterals) {
+    $typeName = $literal.Groups['type'].Value
+    $assembly = $literal.Groups['assembly'].Value
+    $contentType = $literal.Groups['contentType'].Value
+    if ($assembly -cne 'Windows.Devices' -or
+        $contentType -cne 'WindowsRuntime') {
+        throw "Live uploader WinRT type must use Windows.Devices, ContentType=WindowsRuntime: $typeName"
+    }
+    $resolved = [type]::GetType(
+        "$typeName, Windows.Devices, ContentType=WindowsRuntime")
+    if ($null -eq $resolved) {
+        throw "Live uploader WinRT type does not resolve in Windows PowerShell 5.1: $typeName"
+    }
+}
+$liveWinRtTypes = @(
+    $windowsTypeLiterals | ForEach-Object { $_.Groups['type'].Value } |
+        Sort-Object -Unique
+)
+$preflightMatch = [regex]::Match(
+    $uploaderSource,
+    '(?ms)^function\s+Initialize-WinRtTypeSurface\s*\{(?<body>.*?)^\}')
+if (-not $preflightMatch.Success) {
+    throw 'Live uploader must eagerly preflight its WinRT type surface'
+}
+$preflightTypes = @(
+    [regex]::Matches(
+        $preflightMatch.Groups['body'].Value,
+        '\[(?<type>Windows(?:\.[A-Za-z_][A-Za-z0-9_]*)+),\s*Windows\.Devices,\s*ContentType=WindowsRuntime\]') |
+        ForEach-Object { $_.Groups['type'].Value } | Sort-Object -Unique
+)
+$typeDifference = Compare-Object -ReferenceObject $liveWinRtTypes -DifferenceObject $preflightTypes
+if ($typeDifference) {
+    throw 'WinRT type preflight must contain every unique live uploader type literal'
+}
+$addTypeIndex = $uploaderSource.IndexOf('Add-Type -AssemblyName System.Runtime.WindowsRuntime')
+$preflightInvocation = [regex]::Match(
+    $uploaderSource, '(?m)^Initialize-WinRtTypeSurface\s*$')
+$libraryReturnIndex = $uploaderSource.IndexOf('if ($Library) { return }')
+$selectorIndex = $uploaderSource.IndexOf('::GetDeviceSelector()')
+$scanIndex = $uploaderSource.IndexOf('::FindAllAsync($selector)')
+if ($addTypeIndex -lt 0 -or -not $preflightInvocation.Success -or
+    $libraryReturnIndex -lt 0 -or $selectorIndex -lt 0 -or $scanIndex -lt 0 -or
+    $preflightInvocation.Index -le $addTypeIndex -or
+    $preflightInvocation.Index -ge $libraryReturnIndex -or
+    $preflightInvocation.Index -ge $selectorIndex -or
+    $preflightInvocation.Index -ge $scanIndex) {
+    throw 'WinRT type preflight must run after Add-Type and before Library return, selector, and scan'
+}
+$dryRunIndex = $uploaderSource.IndexOf('if ($DryRunTrace) {')
+$dryRunExitIndex = $uploaderSource.IndexOf('exit 0', $dryRunIndex)
+if ($dryRunIndex -lt 0 -or $dryRunExitIndex -lt $dryRunIndex -or
+    $dryRunExitIndex -ge $addTypeIndex -or $dryRunExitIndex -ge $selectorIndex -or
+    $dryRunExitIndex -ge $scanIndex) {
+    throw 'DryRunTrace must return before Add-Type and radio acquisition'
+}
 $fixtureRoot = Join-Path $projectRoot 'tests/fixtures/wallpaper-animation'
 $validFixture = Join-Path $fixtureRoot 'eepa-two-frame-valid.bin'
 $badFrameCrcFixture = Join-Path $fixtureRoot 'eepa-bad-frame-crc.bin'
@@ -100,6 +168,47 @@ $metadataFixture = Join-Path ([IO.Path]::GetTempPath()) (
 & python $conformance build-fixture --frame-duration 150 --output $metadataFixture
 if ($LASTEXITCODE -ne 0) { throw 'Could not build non-fixture EEPA metadata package' }
 . $uploader -DeviceName Library -Package $validFixture -WallpaperName Blink -Library
+$folderOperation = [Windows.Storage.StorageFolder, Windows.Storage, ContentType=WindowsRuntime]::GetFolderFromPathAsync($projectRoot)
+$resolvedFolder = Await-WinRt $folderOperation ([Windows.Storage.StorageFolder, Windows.Storage, ContentType=WindowsRuntime]) 15
+if ($resolvedFolder.Path -cne $projectRoot) {
+    throw 'Await-WinRt did not return the radio-free IAsyncOperation result'
+}
+$awaitLines = @(
+    Get-Content -LiteralPath $uploader | Where-Object {
+        $_ -match '\bAwait-WinRt\b' -and $_ -notmatch '^\s*function\s+'
+    }
+)
+$expectedAwaitResults = @(
+    @{ Operation = 'WriteValueWithResultAsync'; Type = 'Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteResult'; Count = 2 },
+    @{ Operation = 'FindAllAsync'; Type = 'Windows.Devices.Enumeration.DeviceInformationCollection'; Count = 1 },
+    @{ Operation = 'FromIdAsync'; Type = 'Windows.Devices.Bluetooth.BluetoothLEDevice'; Count = 1 },
+    @{ Operation = 'PairAsync'; Type = 'Windows.Devices.Enumeration.DevicePairingResult'; Count = 1 },
+    @{ Operation = 'GetGattServicesForUuidAsync'; Type = 'Windows.Devices.Bluetooth.GenericAttributeProfile.GattDeviceServicesResult'; Count = 1 },
+    @{ Operation = 'GetCharacteristicsAsync'; Type = 'Windows.Devices.Bluetooth.GenericAttributeProfile.GattCharacteristicsResult'; Count = 1 },
+    @{ Operation = 'ReadValueAsync'; Type = 'Windows.Devices.Bluetooth.GenericAttributeProfile.GattReadResult'; Count = 1 },
+    @{ Operation = 'WriteClientCharacteristicConfigurationDescriptorAsync'; Type = 'Windows.Devices.Bluetooth.GenericAttributeProfile.GattCommunicationStatus'; Count = 2 }
+)
+$expectedAwaitCallCount = ($expectedAwaitResults | ForEach-Object { $_.Count } |
+    Measure-Object -Sum).Sum
+if ($awaitLines.Count -ne $expectedAwaitCallCount) {
+    throw 'Every live Await-WinRt call must supply an explicit projected result type'
+}
+foreach ($awaitLine in $awaitLines) {
+    if ($awaitLine -notmatch 'Await-WinRt\s+-Operation\s+\(' -or
+        $awaitLine -notmatch '-ResultType\s+\(\[Windows(?:\.[A-Za-z_][A-Za-z0-9_]*)+,\s*Windows\.Devices,\s*ContentType=WindowsRuntime\]\)' -or
+        $awaitLine -notmatch '-TimeoutSeconds\s+\d+') {
+        throw 'Every live Await-WinRt call must use named Operation, parenthesized ResultType, and TimeoutSeconds arguments'
+    }
+}
+foreach ($expected in $expectedAwaitResults) {
+    $pattern = 'Await-WinRt\s+-Operation\s+\([^\r\n]*' +
+        [regex]::Escape($expected.Operation) + '[^\r\n]*\)\s+-ResultType\s+\(\[' +
+        [regex]::Escape($expected.Type) +
+        ',\s*Windows\.Devices,\s*ContentType=WindowsRuntime\]\)\s+-TimeoutSeconds\s+\d+'
+    if ([regex]::Matches($uploaderSource, $pattern).Count -ne $expected.Count) {
+        throw "Await-WinRt must explicitly use $($expected.Type) for $($expected.Operation)"
+    }
+}
 $metadataBytes = [IO.File]::ReadAllBytes($metadataFixture)
 $metadataBegin = Build-BeginFrame 0x01020304 $metadataBytes ([Text.Encoding]::UTF8.GetBytes('Meta'))
 if ((Read-U16 $metadataBegin 24) -ne 2 -or (Read-U32 $metadataBegin 28) -ne 300 -or

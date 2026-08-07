@@ -34,6 +34,21 @@ if ($DryRunTrace) {
 }
 
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGenericMethods = @(
+    [System.WindowsRuntimeSystemExtensions].GetMethods(
+        [Reflection.BindingFlags]::Public -bor [Reflection.BindingFlags]::Static) |
+        Where-Object {
+            $_.Name -ceq 'AsTask' -and $_.IsGenericMethodDefinition -and
+            $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and
+            $_.GetParameters()[0].ParameterType.IsGenericType -and
+            $_.GetParameters()[0].ParameterType.GetGenericTypeDefinition().FullName -ceq
+                'Windows.Foundation.IAsyncOperation`1'
+        }
+)
+if ($asTaskGenericMethods.Count -ne 1) {
+    throw 'Expected exactly one one-argument generic WinRT AsTask method'
+}
+$script:asTaskGenericMethod = $asTaskGenericMethods[0]
 $serviceUuid = [Guid]'A7E50000-7D3B-4F62-8A71-42E0C6B2E001'
 $controlUuid = [Guid]'A7E50001-7D3B-4F62-8A71-42E0C6B2E001'
 $dataUuid = [Guid]'A7E50002-7D3B-4F62-8A71-42E0C6B2E001'
@@ -44,8 +59,13 @@ $script:activeTransferId = $null
 $script:controlCharacteristic = $null
 
 function Await-WinRt {
-    param([Parameter(Mandatory = $true)][object]$Operation, [int]$TimeoutSeconds = 15)
-    $task = [System.WindowsRuntimeSystemExtensions]::AsTask($Operation)
+    param(
+        [Parameter(Mandatory = $true)][object]$Operation,
+        [Parameter(Mandatory = $true)][Type]$ResultType,
+        [int]$TimeoutSeconds = 15
+    )
+    $task = $script:asTaskGenericMethod.MakeGenericMethod($ResultType).Invoke(
+        $null, [object[]]@($Operation))
     if (-not $task.Wait([TimeSpan]::FromSeconds($TimeoutSeconds))) {
         throw "WinRT operation timed out after $TimeoutSeconds seconds"
     }
@@ -71,12 +91,12 @@ function Read-EepaHeader([byte[]]$Bytes) {
     return [pscustomobject]@{ Version=$version; PixelFormat=$pixel; TileWidth=$tileWidth; TileHeight=$tileHeight; Width=$width; Height=$height; FrameCount=$frames; TotalDurationTicks=$duration; TotalLength=$total }
 }
 function To-Buffer([byte[]]$Bytes) {
-    $writer = [Windows.Storage.Streams.DataWriter]::new()
+    $writer = [Windows.Storage.Streams.DataWriter, Windows.Devices, ContentType=WindowsRuntime]::new()
     $writer.WriteBytes($Bytes)
     return $writer.DetachBuffer()
 }
 function From-Buffer([object]$Buffer) {
-    $reader = [Windows.Storage.Streams.DataReader]::FromBuffer($Buffer)
+    $reader = [Windows.Storage.Streams.DataReader, Windows.Devices, ContentType=WindowsRuntime]::FromBuffer($Buffer)
     $bytes = New-Object byte[] ([int]$reader.UnconsumedBufferLength)
     $reader.ReadBytes($bytes)
     return $bytes
@@ -110,13 +130,13 @@ function Build-BeginFrame([uint32]$TransferId, [byte[]]$PackageBytes, [byte[]]$N
     return New-Frame 1 $TransferId $payload
 }
 function Send-Control([byte]$Opcode, [uint32]$TransferId, [byte[]]$Payload = [byte[]]@()) {
-    $result = Await-WinRt ($script:controlCharacteristic.WriteValueWithResultAsync((To-Buffer (New-Frame $Opcode $TransferId $Payload)), [Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteOption]::WriteWithResponse)) 15
+    $result = Await-WinRt -Operation ($script:controlCharacteristic.WriteValueWithResultAsync((To-Buffer (New-Frame $Opcode $TransferId $Payload)), [Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteOption, Windows.Devices, ContentType=WindowsRuntime]::WriteWithResponse)) -ResultType ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteResult, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 15
     Assert-GattSuccess $result 'Control write'
 }
 function Send-Data([object]$Characteristic, [uint32]$TransferId, [uint32]$Offset, [byte[]]$Chunk) {
     $payload = New-Object byte[] (12 + $Chunk.Length)
     Put-U32 $payload 0 $Offset; Put-U16 $payload 4 ([uint16]$Chunk.Length); Put-U16 $payload 6 0; Put-U32 $payload 8 (Crc32 $Chunk); $Chunk.CopyTo($payload, 12)
-    $result = Await-WinRt ($Characteristic.WriteValueWithResultAsync((To-Buffer (New-Frame 5 $TransferId $payload)), [Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteOption]::WriteWithoutResponse)) 15
+    $result = Await-WinRt -Operation ($Characteristic.WriteValueWithResultAsync((To-Buffer (New-Frame 5 $TransferId $payload)), [Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteOption, Windows.Devices, ContentType=WindowsRuntime]::WriteWithoutResponse)) -ResultType ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteResult, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 15
     Assert-GattSuccess $result 'DATA write'
 }
 function Parse-Status([byte[]]$Bytes, [uint32]$ExpectedTransferId) {
@@ -146,34 +166,52 @@ function Wait-Status([string]$SourceIdentifier, [uint32]$TransferId, [int]$Timeo
     }
     Abort-ActiveTransfer; throw "Timed out waiting $TimeoutSeconds seconds for Status"
 }
+function Initialize-WinRtTypeSurface {
+    $null = [Windows.Storage.Streams.DataWriter, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Storage.Streams.DataReader, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteOption, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.BluetoothLEDevice, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Enumeration.DeviceInformation, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Enumeration.DevicePairingProtectionLevel, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.BluetoothCacheMode, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.GenericAttributeProfile.GattClientCharacteristicConfigurationDescriptorValue, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Enumeration.DeviceInformationCollection, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Enumeration.DevicePairingResult, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.GenericAttributeProfile.GattDeviceServicesResult, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.GenericAttributeProfile.GattCharacteristicsResult, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.GenericAttributeProfile.GattReadResult, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.GenericAttributeProfile.GattWriteResult, Windows.Devices, ContentType=WindowsRuntime]
+    $null = [Windows.Devices.Bluetooth.GenericAttributeProfile.GattCommunicationStatus, Windows.Devices, ContentType=WindowsRuntime]
+}
 
+Initialize-WinRtTypeSurface
 if ($Library) { return }
 
 $ble = $null; $service = $null; $statusSubscription = $null; $statusCharacteristic = $null; $sourceId = $null
 try {
-    $selector = [Windows.Devices.Bluetooth.BluetoothLEDevice]::GetDeviceSelector()
-    $allDevices = Await-WinRt ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($selector)) 20
+    $selector = [Windows.Devices.Bluetooth.BluetoothLEDevice, Windows.Devices, ContentType=WindowsRuntime]::GetDeviceSelector()
+    $allDevices = Await-WinRt -Operation ([Windows.Devices.Enumeration.DeviceInformation, Windows.Devices, ContentType=WindowsRuntime]::FindAllAsync($selector)) -ResultType ([Windows.Devices.Enumeration.DeviceInformationCollection, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 20
     $devices = @($allDevices | Where-Object { $_.Name -ceq $DeviceName })
     if ($devices.Count -ne 1) { throw "Expected exactly one Bluetooth device named '$DeviceName'; found $($devices.Count)" }
-    $ble = Await-WinRt ([Windows.Devices.Bluetooth.BluetoothLEDevice]::FromIdAsync($devices[0].Id)) 20
+    $ble = Await-WinRt -Operation ([Windows.Devices.Bluetooth.BluetoothLEDevice, Windows.Devices, ContentType=WindowsRuntime]::FromIdAsync($devices[0].Id)) -ResultType ([Windows.Devices.Bluetooth.BluetoothLEDevice, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 20
     if ($null -eq $ble) { throw 'Unable to open selected Bluetooth LE device' }
     if (-not $ble.DeviceInformation.Pairing.IsPaired) {
-        $pair = Await-WinRt ($ble.DeviceInformation.Pairing.PairAsync([Windows.Devices.Enumeration.DevicePairingProtectionLevel]::EncryptionAndAuthentication)) 60
+        $pair = Await-WinRt -Operation ($ble.DeviceInformation.Pairing.PairAsync([Windows.Devices.Enumeration.DevicePairingProtectionLevel, Windows.Devices, ContentType=WindowsRuntime]::EncryptionAndAuthentication)) -ResultType ([Windows.Devices.Enumeration.DevicePairingResult, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 60
         if ($pair.Status.ToString() -ne 'Paired') { throw "OS MITM pairing did not complete: $($pair.Status)" }
     }
-    $services = Await-WinRt ($ble.GetGattServicesForUuidAsync($serviceUuid, [Windows.Devices.Bluetooth.BluetoothCacheMode]::Uncached)) 20
+    $services = Await-WinRt -Operation ($ble.GetGattServicesForUuidAsync($serviceUuid, [Windows.Devices.Bluetooth.BluetoothCacheMode, Windows.Devices, ContentType=WindowsRuntime]::Uncached)) -ResultType ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattDeviceServicesResult, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 20
     Assert-GattSuccess $services 'Service discovery'; if ($services.Services.Count -ne 1) { throw 'Frozen Wallpaper service was not discovered exactly once' }; $service = $services.Services[0]
-    $allCharacteristics = Await-WinRt ($service.GetCharacteristicsAsync([Windows.Devices.Bluetooth.BluetoothCacheMode]::Uncached)) 20
+    $allCharacteristics = Await-WinRt -Operation ($service.GetCharacteristicsAsync([Windows.Devices.Bluetooth.BluetoothCacheMode, Windows.Devices, ContentType=WindowsRuntime]::Uncached)) -ResultType ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattCharacteristicsResult, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 20
     Assert-GattSuccess $allCharacteristics 'Characteristic discovery'
     $selected = @{}; foreach ($uuid in @($controlUuid,$dataUuid,$statusUuid,$capabilitiesUuid)) { $matches = @($allCharacteristics.Characteristics | Where-Object { $_.Uuid -eq $uuid }); if ($matches.Count -ne 1) { throw "Frozen characteristic $uuid was not discovered exactly once" }; $selected[$uuid] = $matches[0] }
     $script:controlCharacteristic = $selected[$controlUuid]; $statusCharacteristic = $selected[$statusUuid]
-    $capRead = Await-WinRt ($selected[$capabilitiesUuid].ReadValueAsync([Windows.Devices.Bluetooth.BluetoothCacheMode]::Uncached)) 15; Assert-GattSuccess $capRead 'Capabilities read'; $caps = From-Buffer $capRead.Value; Assert-Capabilities $caps
+    $capRead = Await-WinRt -Operation ($selected[$capabilitiesUuid].ReadValueAsync([Windows.Devices.Bluetooth.BluetoothCacheMode, Windows.Devices, ContentType=WindowsRuntime]::Uncached)) -ResultType ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattReadResult, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 15; Assert-GattSuccess $capRead 'Capabilities read'; $caps = From-Buffer $capRead.Value; Assert-Capabilities $caps
     $session = $service.Session # Synchronous GattDeviceService property; do not await it.
     $pdu = [int]$session.MaxPduSize; $beginMinimum = 71 + $nameBytes.Length; $minimumPdu = [Math]::Max(35, [Math]::Max(28, $beginMinimum))
     if ($pdu -lt $minimumPdu) { throw "Negotiated GATT PDU $pdu is below required Status=35, BEGIN=$beginMinimum, DATA=28 maximum=$minimumPdu" }
     $chunkSize = [Math]::Min(65523, $pdu - 27); $packageBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Package)); if ($packageBytes.Length -gt (Read-U32 $caps 12)) { throw 'Package exceeds advertised animation limit' }
     $sourceId = 'eepa-status-' + [Guid]::NewGuid().ToString('N'); $statusSubscription = Register-ObjectEvent -InputObject $statusCharacteristic -EventName ValueChanged -SourceIdentifier $sourceId
-    $cccd = Await-WinRt ($statusCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync([Windows.Devices.Bluetooth.GenericAttributeProfile.GattClientCharacteristicConfigurationDescriptorValue]::Notify)) 15; Assert-GattSuccess $cccd 'Status Notify subscription'
+    $cccd = Await-WinRt -Operation ($statusCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync([Windows.Devices.Bluetooth.GenericAttributeProfile.GattClientCharacteristicConfigurationDescriptorValue, Windows.Devices, ContentType=WindowsRuntime]::Notify)) -ResultType ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattCommunicationStatus, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 15; Assert-GattSuccess $cccd 'Status Notify subscription'
     [uint32]$transferId = 0x01020304; $script:activeTransferId = $transferId
     Send-Control 2 $transferId; $null = Wait-Status $sourceId $transferId
     $beginFrame = Build-BeginFrame $transferId $packageBytes $nameBytes
@@ -192,7 +230,7 @@ try {
     if ($status.Opcode -ne 0x83 -or $status.State -ne 3 -or $status.Item -eq 0) { throw 'COMMIT did not produce COMMITTED Status' }
     $script:activeTransferId = $null; Write-Progress -Activity 'Uploading animated wallpaper' -Completed; Write-Output "EEPA_LIVE_UPLOAD_OK item_id=$($status.Item)"
 } catch { Abort-ActiveTransfer; throw } finally {
-    if ($null -ne $statusCharacteristic) { try { $null = Await-WinRt ($statusCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync([Windows.Devices.Bluetooth.GenericAttributeProfile.GattClientCharacteristicConfigurationDescriptorValue]::None)) 10 } catch {} }
+    if ($null -ne $statusCharacteristic) { try { $null = Await-WinRt -Operation ($statusCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync([Windows.Devices.Bluetooth.GenericAttributeProfile.GattClientCharacteristicConfigurationDescriptorValue, Windows.Devices, ContentType=WindowsRuntime]::None)) -ResultType ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattCommunicationStatus, Windows.Devices, ContentType=WindowsRuntime]) -TimeoutSeconds 10 } catch {} }
     if ($null -ne $statusSubscription) { Unregister-Event -SourceIdentifier $sourceId -ErrorAction SilentlyContinue; Remove-Job -Name $sourceId -Force -ErrorAction SilentlyContinue }
     if ($null -ne $service) { $service.Dispose() }; if ($null -ne $ble) { $ble.Dispose() }
 }
