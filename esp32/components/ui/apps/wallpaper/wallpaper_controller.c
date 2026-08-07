@@ -56,6 +56,7 @@ static lv_timer_t *s_preview_timer;
 static lv_timer_t *s_preview_retire_timer;
 static uint32_t s_preview_generation;
 static uint32_t s_preview_item_id;
+static uint32_t s_preview_stop_item_id;
 static uint32_t s_preview_request_sequence;
 static uint32_t s_playback_command_sequence;
 static bool s_preview_active;
@@ -202,6 +203,27 @@ static bool preview_destroy_if_stopped(void)
     return true;
 }
 
+static bool preview_post_pending_stop(void)
+{
+    if (s_preview_stop_item_id == 0U) {
+        return true;
+    }
+    if (!post_playback_command(
+            APP_UI_CMD_WALLPAPER_PLAYBACK_STOP,
+            s_preview_stop_item_id)) {
+        return false;
+    }
+    s_preview_stop_item_id = 0U;
+    s_preview_stop_posted = true;
+    return true;
+}
+
+static bool preview_retirement_complete(void)
+{
+    return s_animation_player == NULL &&
+           s_preview_stop_item_id == 0U;
+}
+
 static void cancel_preview_retirement(void)
 {
     if (s_preview_retire_timer != NULL) {
@@ -216,7 +238,9 @@ static void preview_retire_timer_cb(lv_timer_t *timer)
     if (timer != s_preview_retire_timer) {
         return;
     }
-    if (preview_destroy_if_stopped()) {
+    (void)preview_post_pending_stop();
+    (void)preview_destroy_if_stopped();
+    if (preview_retirement_complete()) {
         s_preview_retire_timer = NULL;
         lv_timer_del(timer);
         return;
@@ -234,18 +258,18 @@ static void preview_stop(void)
         bsp_wallpaper_animation_request_stop(s_animation_player);
     }
     if (!s_preview_stop_posted && s_preview_item_id != 0U) {
-        (void)post_playback_command(
-            APP_UI_CMD_WALLPAPER_PLAYBACK_STOP,
-            s_preview_item_id);
-        s_preview_stop_posted = true;
+        s_preview_stop_item_id = s_preview_item_id;
+        (void)preview_post_pending_stop();
     }
     s_preview_active = false;
     s_preview_item_id = 0U;
     s_preview_request_sequence = 0U;
-    if (preview_destroy_if_stopped()) {
+    (void)preview_destroy_if_stopped();
+    if (preview_retirement_complete()) {
         cancel_preview_retirement();
     }
-    if (s_animation_player != NULL && s_preview_retire_timer == NULL) {
+    if (!preview_retirement_complete() &&
+        s_preview_retire_timer == NULL) {
         s_preview_retire_timer = lv_timer_create(
             preview_retire_timer_cb,
             WALLPAPER_PREVIEW_RETIRE_DELAY_MS, NULL);
@@ -261,6 +285,12 @@ static void preview_poll_timer_cb(lv_timer_t *timer)
     bsp_wallpaper_animation_frame_t frame = {0};
     if (!bsp_wallpaper_animation_poll_frame(
             s_animation_player, preview_now_us(), &frame)) {
+        if (bsp_wallpaper_animation_take_stopped(
+                s_animation_player, NULL)) {
+            s_preview_failure = true;
+            preview_stop();
+            render();
+        }
         return;
     }
     if (frame.generation != s_preview_generation ||
@@ -324,7 +354,8 @@ static bool preview_request(uint32_t item_id, void *context)
     const wallpaper_cache_entry_t *entry = cache_find_ready(item_id);
     if (entry == NULL ||
         entry->media_kind != APP_UI_WALLPAPER_MEDIA_ANIMATION ||
-        s_preview_active) {
+        s_preview_active || s_animation_player != NULL ||
+        s_preview_stop_item_id != 0U) {
         return false;
     }
     ++s_preview_generation;
@@ -361,7 +392,8 @@ static void preview_frame_draw_complete(
     }
     bsp_wallpaper_animation_release_frame(
         s_animation_player, slot, sequence);
-    if (preview_destroy_if_stopped()) {
+    (void)preview_destroy_if_stopped();
+    if (preview_retirement_complete()) {
         cancel_preview_retirement();
     }
 }

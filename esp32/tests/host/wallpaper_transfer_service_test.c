@@ -1755,6 +1755,16 @@ static void test_worker_playback_seam_preserves_staging(void)
     assert(gate.allowed);
     assert(gate.item_id == animation_id);
     assert(gate.request_sequence == 41U);
+    wallpaper_io_playback_gate_delivery_complete(
+        &fixture.service, &gate, false);
+    assert(!fixture.service.playback_active);
+
+    assert(wallpaper_io_playback_start(
+        &fixture.service, test_animation_item, (void *)&animation_id,
+        animation_id, 41U, &gate));
+    wallpaper_io_playback_gate_delivery_complete(
+        &fixture.service, &gate, true);
+    assert(fixture.service.playback_active);
     wallpaper_begin_frame_t begin = valid_animation_begin();
     assert_error(begin_status(
         &fixture.service, owner_a(), TEST_TRANSFER_ID, &begin, 1U),
@@ -1791,6 +1801,32 @@ static void test_worker_playback_seam_preserves_staging(void)
     wallpaper_transfer_service_set_playback_active(&fixture.service, true);
     wallpaper_io_playback_teardown(&fixture.service);
     assert(!fixture.service.playback_active);
+}
+
+static void test_worker_progress_uses_staging_total_length(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    const wallpaper_status_frame_t receiving = {
+        .state = WALLPAPER_STATE_RECEIVING,
+    };
+    const wallpaper_status_frame_t verifying = {
+        .state = WALLPAPER_STATE_VERIFYING,
+    };
+    const wallpaper_status_frame_t idle = {
+        .state = WALLPAPER_STATE_IDLE,
+    };
+    fixture.service.staging_live = true;
+    fixture.service.metadata.total_length = UINT32_C(3145728);
+    assert(wallpaper_io_transfer_total_bytes(
+               &fixture.service, &receiving) == UINT32_C(3145728));
+    assert(wallpaper_io_transfer_total_bytes(
+               &fixture.service, &verifying) == UINT32_C(3145728));
+    assert(wallpaper_io_transfer_total_bytes(
+               &fixture.service, &idle) == 0U);
+    fixture.service.staging_live = false;
+    assert(wallpaper_io_transfer_total_bytes(
+               &fixture.service, &receiving) == 0U);
 }
 
 typedef struct {
@@ -2156,6 +2192,7 @@ int main(void)
     test_valid_commit_sequence_metadata_lifetime_and_publication();
     test_v2_validation_status_and_playback_gate();
     test_worker_playback_seam_preserves_staging();
+    test_worker_progress_uses_staging_total_length();
     test_worker_validator_seam_budgets_maps_and_releases();
     test_worker_commit_seam_routes_v1_and_verified_v2_media();
     test_successful_commit_with_zero_item_id_is_not_published();

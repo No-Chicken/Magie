@@ -1148,6 +1148,105 @@ static void test_wallpaper_animation_start_failure_restores_cover(void)
     wallpaper_controller_destroy();
 }
 
+static void test_wallpaper_animation_terminal_stop_restores_cover(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    app_ui_msg_t state = wallpaper_full_cache_message(20U, 1U);
+    state.sequence = 65U;
+    state.payload.wallpaper.focused_visible_index = 1U;
+    state.payload.wallpaper.items[1].media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    lv_obj_t *target = wallpaper_target(face);
+    const void *cover =
+        fake_lvgl_image_source(wallpaper_current_visual(target));
+    wallpaper_tap(target, 220, 220);
+    const uint32_t request_sequence =
+        s_command_log[s_command_log_count - 1U].sequence;
+    ++state.sequence;
+    state.payload.wallpaper.playback_item_id = 20U;
+    state.payload.wallpaper.playback_request_sequence = request_sequence;
+    state.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    wallpaper_controller_state(&state);
+
+    s_wallpaper_animation_frame_sequence = 1U;
+    s_wallpaper_animation_frame_slot = 0U;
+    s_wallpaper_animation_frame_ready = true;
+    fake_lvgl_fire_timers();
+    assert(s_wallpaper_animation_borrows == 1U);
+    assert(fake_lvgl_image_source(
+               wallpaper_current_visual(target)) != cover);
+
+    /* A terminal worker stop is distinct from an ordinary underrun. */
+    s_animation_player.stopped = true;
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_PLAYBACK_STOP] == 1U);
+    assert(fake_lvgl_image_source(
+               wallpaper_current_visual(target)) == cover);
+    assert(strcmp(
+               fake_lvgl_label_text(fake_lvgl_child_at(face, 3U)),
+               "Animation unavailable") == 0);
+    assert(s_wallpaper_animation_release_frame_count == 1U);
+    assert(s_wallpaper_animation_borrows == 0U);
+    assert(s_wallpaper_animation_destroy_count == 1U);
+    assert(s_wallpaper_animation_free_count == 1U);
+    wallpaper_controller_destroy();
+}
+
+static void test_wallpaper_animation_stop_post_retries_after_queue_full(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    app_ui_msg_t state = wallpaper_full_cache_message(20U, 1U);
+    state.sequence = 66U;
+    state.payload.wallpaper.focused_visible_index = 1U;
+    state.payload.wallpaper.items[1].media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+
+    lv_obj_t *target = wallpaper_target(fake_lvgl_child_at(screen, 0U));
+    wallpaper_tap(target, 220, 220);
+    const uint32_t request_sequence =
+        s_command_log[s_command_log_count - 1U].sequence;
+    ++state.sequence;
+    state.payload.wallpaper.playback_item_id = 20U;
+    state.payload.wallpaper.playback_request_sequence = request_sequence;
+    state.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    wallpaper_controller_state(&state);
+
+    s_wallpaper_animation_stopped_observable = false;
+    s_command_post_result = ESP_FAIL;
+    wallpaper_tap(target, 220, 220);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_PLAYBACK_STOP] == 1U);
+
+    s_command_post_result = ESP_OK;
+    s_wallpaper_animation_stopped_observable = true;
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_PLAYBACK_STOP] == 2U);
+    assert(s_command_log[s_command_log_count - 1U].type ==
+           APP_UI_CMD_WALLPAPER_PLAYBACK_STOP);
+    assert(s_command_log[s_command_log_count - 1U]
+               .payload.wallpaper_item.item_id == 20U);
+    assert(s_wallpaper_animation_destroy_count == 1U);
+    wallpaper_controller_destroy();
+}
+
 static void test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_once(void)
 {
     fake_lvgl_reset();
@@ -6721,6 +6820,8 @@ int main(void)
     test_wallpaper_animation_rejects_unaccepted_frame_tokens();
     test_wallpaper_animation_five_preview_cycles_balance_tokens();
     test_wallpaper_animation_start_failure_restores_cover();
+    test_wallpaper_animation_stop_post_retries_after_queue_full();
+    test_wallpaper_animation_terminal_stop_restores_cover();
     test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_once();
     test_wallpaper_animation_ignores_stale_denied_permission();
     test_wallpaper_full_cache_warms_before_input();

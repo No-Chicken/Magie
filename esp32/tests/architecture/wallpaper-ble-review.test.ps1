@@ -448,16 +448,22 @@ if ($publishTransferBody -notmatch (
 }
 $publishTransferStateBody = Get-CFunctionBody -Text $worker -Name (
     'publish_transfer_state')
+$transferTotalBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_transfer_total_bytes')
 if ($publishTransferStateBody -notmatch (
         '(?s)transfer_active\s*=\s*' +
         'status->state\s*==\s*WALLPAPER_STATE_RECEIVING\s*\|\|\s*' +
         'status->state\s*==\s*WALLPAPER_STATE_VERIFYING.*?' +
         'received_bytes\s*=\s*transfer_active\s*\?\s*' +
         'status->next_offset\s*:\s*0U.*?' +
-        'total_bytes\s*=\s*transfer_active\s*\?\s*' +
-        'WALLPAPER_CANONICAL_TOTAL_LENGTH\s*:\s*0U')) {
+        'total_bytes\s*=\s*wallpaper_io_transfer_total_bytes\s*\(') -or
+    $transferTotalBody -notmatch (
+        '(?s)!transfer->staging_live.*?' +
+        'status->state\s*!=\s*WALLPAPER_STATE_RECEIVING.*?' +
+        'status->state\s*!=\s*WALLPAPER_STATE_VERIFYING.*?' +
+        'return\s+transfer->metadata.total_length')) {
     $failures.Add(
-        'Terminal transfer states still publish nonzero progress bytes')
+        'Transfer progress is not terminal-zero and staging-length aware')
 }
 if ($worker -notmatch (
         '(?s)publish_idle_status\s*\(.*?WALLPAPER_STATE_IDLE.*?' +

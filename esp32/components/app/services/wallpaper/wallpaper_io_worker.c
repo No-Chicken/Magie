@@ -70,6 +70,27 @@ static void wallpaper_io_playback_stop(
     wallpaper_transfer_service_set_playback_active(transfer, false);
 }
 
+static void wallpaper_io_playback_gate_delivery_complete(
+    wallpaper_transfer_service_t *transfer,
+    const wallpaper_io_playback_gate_t *gate, bool delivered)
+{
+    if (transfer != NULL && gate != NULL && gate->allowed && !delivered) {
+        wallpaper_io_playback_stop(transfer);
+    }
+}
+
+static uint32_t wallpaper_io_transfer_total_bytes(
+    const wallpaper_transfer_service_t *transfer,
+    const wallpaper_status_frame_t *status)
+{
+    if (transfer == NULL || status == NULL || !transfer->staging_live ||
+        (status->state != WALLPAPER_STATE_RECEIVING &&
+         status->state != WALLPAPER_STATE_VERIFYING)) {
+        return 0U;
+    }
+    return transfer->metadata.total_length;
+}
+
 static void wallpaper_io_playback_close(
     wallpaper_transfer_service_t *transfer)
 {
@@ -533,10 +554,8 @@ static void publish_transfer_state(
         .payload.transfer = {
             .received_bytes =
                 transfer_active ? status->next_offset : 0U,
-            .total_bytes =
-                transfer_active
-                    ? WALLPAPER_CANONICAL_TOTAL_LENGTH
-                    : 0U,
+            .total_bytes = wallpaper_io_transfer_total_bytes(
+                &worker->transfer, status),
             .error_code = status->error_code,
         },
     };
@@ -900,7 +919,7 @@ static bool animation_item_is_available_for_gate(
     return animation_item_is_available(ctx, item_id);
 }
 
-static void publish_playback_gate(
+static bool publish_playback_gate(
     wallpaper_io_worker_t *worker,
     const task_wallpaper_worker_command_t *command, bool allowed)
 {
@@ -912,7 +931,7 @@ static void publish_playback_gate(
             .allowed = allowed,
         },
     };
-    (void)publish_business_result(worker, &result);
+    return publish_business_result(worker, &result);
 }
 
 static bool publish_repository_page(
@@ -1070,7 +1089,10 @@ static bool handle_worker_command(
                 &gate)) {
             return false;
         }
-        publish_playback_gate(worker, command, gate.allowed);
+        const bool delivered = publish_playback_gate(
+            worker, command, gate.allowed);
+        wallpaper_io_playback_gate_delivery_complete(
+            &worker->transfer, &gate, delivered);
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_PLAYBACK_STOP) {
