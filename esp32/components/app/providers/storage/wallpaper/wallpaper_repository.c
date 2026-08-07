@@ -17,7 +17,18 @@ static const wallpaper_entry_t k_builtins[WALLPAPER_REPOSITORY_BUILTIN_COUNT] = 
     {.item_id = WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U,
      .id = "eepaki", .title = "EEPaki",
      .subtitle = "Built-in wallpaper",
+     .media = {.kind = WALLPAPER_MEDIA_STATIC,
+               .package_version = 0U,
+               .frame_count = 1U,
+               .duration_ticks = 0U},
      .built_in = true, .available = true},
+};
+
+static const wallpaper_repository_media_t k_static_media = {
+    .kind = WALLPAPER_MEDIA_STATIC,
+    .package_version = 0U,
+    .frame_count = 1U,
+    .duration_ticks = 0U,
 };
 
 typedef struct {
@@ -157,6 +168,7 @@ static bool verify_blob(
 
 typedef struct {
     const wallpaper_manifest_t *references;
+    const char *preserved_key;
     char unreferenced[EEBADGE_STORAGE_KEY_MAX_BYTES + 1U];
     bool has_unreferenced;
     uint32_t maximum_item_id;
@@ -241,7 +253,10 @@ static bool scan_blob(void *ctx, const char *key, uint32_t size)
             }
         }
     }
-    if (!referenced && !scan->has_unreferenced) {
+    if (!referenced &&
+        (scan->preserved_key == NULL ||
+         strcmp(key, scan->preserved_key) != 0) &&
+        !scan->has_unreferenced) {
         memcpy(scan->unreferenced, key, strlen(key) + 1U);
         scan->has_unreferenced = true;
     }
@@ -250,21 +265,28 @@ static bool scan_blob(void *ctx, const char *key, uint32_t size)
 
 static bool scan_namespace(
     const eebadge_blob_store_t *blobs,
-    const wallpaper_manifest_t *references,
+    const wallpaper_manifest_t *references, const char *preserved_key,
     namespace_scan_t *scan)
 {
     memset(scan, 0, sizeof(*scan));
     scan->references = references;
+    scan->preserved_key = preserved_key;
     return eebadge_blob_list(blobs, scan_blob, scan);
 }
 
 static bool load_manifest(
-    const eebadge_kv_store_t *kv, unsigned slot, wallpaper_manifest_t *out)
+    const eebadge_kv_store_t *kv, unsigned slot, wallpaper_manifest_t *out,
+    bool *is_v1)
 {
     uint8_t bytes[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
     size_t length = sizeof(bytes);
-    return kv->get(kv->ctx, k_manifest_keys[slot], bytes, &length) &&
-           wallpaper_manifest_decode(out, bytes, length);
+    const bool valid = kv->get(
+        kv->ctx, k_manifest_keys[slot], bytes, &length) &&
+        wallpaper_manifest_decode(out, bytes, length);
+    if (valid && is_v1 != NULL) {
+        *is_v1 = length == WALLPAPER_MANIFEST_V1_SERIALIZED_BYTES;
+    }
+    return valid;
 }
 
 static void discard_pending(wallpaper_repository_t *repository)
@@ -371,11 +393,13 @@ static bool publish_manifest(
 static bool cleanup_namespace(
     wallpaper_repository_t *repository,
     const wallpaper_manifest_t *references,
+    const char *preserved_key,
     namespace_scan_t *confirmed)
 {
     for (;;) {
         namespace_scan_t scan;
-        if (!scan_namespace(&repository->blobs, references, &scan)) {
+        if (!scan_namespace(
+                &repository->blobs, references, preserved_key, &scan)) {
             return false;
         }
         if (!scan.has_unreferenced) {
@@ -403,6 +427,7 @@ static void populate_entry(
     memcpy(target->subtitle, source->subtitle, sizeof(target->subtitle));
     memcpy(target->blob_key, source->blob_key, sizeof(target->blob_key));
     target->byte_length = source->byte_length;
+    target->media = source->media;
 }
 
 static void build_entries(
@@ -488,29 +513,47 @@ bool wallpaper_repository_open(
     repository->kv = *kv;
     repository->config = *config;
     wallpaper_manifest_t slots[2];
-    const bool valid0 = load_manifest(kv, 0U, &slots[0]);
-    const bool valid1 = load_manifest(kv, 1U, &slots[1]);
+    bool slot0_is_v1 = false;
+    bool slot1_is_v1 = false;
+    const bool valid0 = load_manifest(kv, 0U, &slots[0], &slot0_is_v1);
+    const bool valid1 = load_manifest(kv, 1U, &slots[1], &slot1_is_v1);
+    bool manifest_is_v1 = false;
     if (valid0 && (!valid1 || slots[0].generation >= slots[1].generation)) {
         repository->manifest = slots[0];
         repository->active_manifest_slot = 0U;
+        manifest_is_v1 = slot0_is_v1;
     } else if (valid1) {
         repository->manifest = slots[1];
         repository->active_manifest_slot = 1U;
+        manifest_is_v1 = slot1_is_v1;
     } else {
         wallpaper_manifest_initialize(&repository->manifest);
         repository->active_manifest_slot = 0U;
     }
+    const wallpaper_manifest_t durable_manifest = repository->manifest;
     repository->hidden_builtin_mask = load_hidden_builtins(kv);
 
     namespace_scan_t initial;
-    if (!scan_namespace(blobs, &repository->manifest, &initial)) {
+    if (!scan_namespace(blobs, &repository->manifest, NULL, &initial)) {
         return false;
     }
     bool normalization_needed = false;
+    char preserved_high_watermark[WALLPAPER_MANIFEST_BLOB_KEY_BYTES] = {0};
+    const char *preserved_key = NULL;
     if (initial.maximum_item_id >= repository->manifest.next_item_id) {
         repository->manifest.next_item_id =
             initial.maximum_item_id == UINT32_MAX
                 ? UINT32_MAX : initial.maximum_item_id + 1U;
+        if (manifest_is_v1) {
+            const int written = snprintf(
+                preserved_high_watermark, sizeof(preserved_high_watermark),
+                "wp_%08lu.bin", (unsigned long)initial.maximum_item_id);
+            if (written <= 0 ||
+                (size_t)written >= sizeof(preserved_high_watermark)) {
+                return false;
+            }
+            preserved_key = preserved_high_watermark;
+        }
         normalization_needed = true;
     }
     while (repository->manifest.item_count > config->custom_capacity) {
@@ -524,7 +567,7 @@ bool wallpaper_repository_open(
     }
     repository->item_id_exhausted =
         repository->manifest.next_item_id == UINT32_MAX;
-    if (normalization_needed) {
+    if (normalization_needed && !manifest_is_v1) {
         if (repository->manifest.generation == UINT64_MAX) {
             return false;
         }
@@ -534,8 +577,17 @@ bool wallpaper_repository_open(
         }
     }
     namespace_scan_t confirmed;
+    const wallpaper_manifest_t *cleanup_references =
+        manifest_is_v1 && normalization_needed
+            ? &durable_manifest : &repository->manifest;
     if (!cleanup_namespace(
-            repository, &repository->manifest, &confirmed)) {
+            repository, cleanup_references, preserved_key,
+            manifest_is_v1 && normalization_needed ? NULL : &confirmed)) {
+        return false;
+    }
+    if (manifest_is_v1 && normalization_needed &&
+        !scan_namespace(
+            &repository->blobs, &repository->manifest, NULL, &confirmed)) {
         return false;
     }
     build_entries(repository, &confirmed);
@@ -560,10 +612,23 @@ static bool valid_add_request(
     return true;
 }
 
+static bool valid_media(const wallpaper_repository_media_t *media)
+{
+    if (media == NULL) {
+        return false;
+    }
+    if (media->kind == WALLPAPER_MEDIA_STATIC) {
+        return media->package_version == 0U && media->frame_count == 1U &&
+               media->duration_ticks == 0U;
+    }
+    return media->kind == WALLPAPER_MEDIA_ANIMATION;
+}
+
 static bool commit_verified_staging(
     wallpaper_repository_t *repository, const char *staging_key,
     const char *title, size_t title_length, size_t length,
-    const uint8_t digest[32], uint32_t *item_id)
+    const uint8_t digest[32], const wallpaper_repository_media_t *media,
+    uint32_t *item_id)
 {
     if (!eebadge_storage_key_is_valid(staging_key)) {
         return false;
@@ -592,6 +657,7 @@ static bool commit_verified_staging(
     memcpy(entry->title, title, title_length + 1U);
     memcpy(entry->blob_key, immutable, strlen(immutable) + 1U);
     memcpy(entry->digest, digest, sizeof(entry->digest));
+    entry->media = *media;
     proposed.next_item_id++;
     proposed.generation++;
     if (!publish_manifest(repository, &proposed)) {
@@ -601,7 +667,7 @@ static bool commit_verified_staging(
     publish_committed_entries(repository, next_id);
     *item_id = next_id;
     repository->cleanup_pending = !cleanup_namespace(
-        repository, &repository->manifest, NULL);
+        repository, &repository->manifest, NULL, NULL);
     return true;
 }
 
@@ -631,7 +697,7 @@ bool wallpaper_repository_add(
     }
     return commit_verified_staging(
         repository, WALLPAPER_REPOSITORY_STAGING_KEY,
-        title, title_length, length, digest, item_id);
+        title, title_length, length, digest, &k_static_media, item_id);
 }
 
 bool wallpaper_repository_commit_verified_staging(
@@ -642,15 +708,29 @@ bool wallpaper_repository_commit_verified_staging(
     static const char default_title[] = "Wallpaper";
     const char *resolved_title =
         title != NULL && title[0] == '\0' ? default_title : title;
+    return wallpaper_repository_commit_verified_media_staging(
+        repository, staging_key, resolved_title, length, digest,
+        &k_static_media, item_id);
+}
+
+bool wallpaper_repository_commit_verified_media_staging(
+    wallpaper_repository_t *repository, const char *staging_key,
+    const char *title, size_t length, const uint8_t digest[32],
+    const wallpaper_repository_media_t *media, uint32_t *item_id)
+{
+    static const char default_title[] = "Wallpaper";
+    const char *resolved_title =
+        title != NULL && title[0] == '\0' ? default_title : title;
     size_t title_length = 0U;
     if (!valid_add_request(
             repository, resolved_title, length, digest,
-            item_id, &title_length)) {
+            item_id, &title_length) ||
+        !valid_media(media)) {
         return false;
     }
     return commit_verified_staging(
         repository, staging_key, resolved_title, title_length,
-        length, digest, item_id);
+        length, digest, media, item_id);
 }
 
 size_t wallpaper_repository_custom_count(
@@ -774,7 +854,7 @@ wallpaper_repository_delete_result_t wallpaper_repository_delete(
     repository->manifest = proposed;
     publish_committed_entries(repository, 0U);
     repository->cleanup_pending = !cleanup_namespace(
-        repository, &repository->manifest, NULL);
+        repository, &repository->manifest, NULL, NULL);
     return WALLPAPER_REPOSITORY_DELETE_OK;
 }
 
@@ -783,7 +863,7 @@ bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository)
     if (repository == NULL) {
         return false;
     }
-    if (!cleanup_namespace(repository, NULL, NULL)) {
+    if (!cleanup_namespace(repository, NULL, NULL, NULL)) {
         return false;
     }
     if (!repository->kv.erase(

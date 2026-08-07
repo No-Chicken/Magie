@@ -19,6 +19,7 @@ typedef struct {
     char subtitle[WALLPAPER_MANIFEST_SUBTITLE_BYTES];
     char blob_key[WALLPAPER_MANIFEST_BLOB_KEY_BYTES];
     uint32_t byte_length;
+    wallpaper_repository_media_t media;
     bool built_in;
     bool available;
 } wallpaper_entry_t;
@@ -68,6 +69,11 @@ bool wallpaper_repository_commit_verified_staging(
     const char *title, size_t length,
     const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
     uint32_t *item_id);
+bool wallpaper_repository_commit_verified_media_staging(
+    wallpaper_repository_t *repository, const char *staging_key,
+    const char *title, size_t length,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
+    const wallpaper_repository_media_t *media, uint32_t *item_id);
 size_t wallpaper_repository_custom_count(
     const wallpaper_repository_t *repository);
 size_t wallpaper_repository_total_count(
