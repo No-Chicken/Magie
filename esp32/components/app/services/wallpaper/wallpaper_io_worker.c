@@ -726,7 +726,7 @@ static void handle_control_frame(
         const wallpaper_transfer_result_t result =
             wallpaper_transfer_service_query(
                 &worker->transfer, peer, frame.transfer_id,
-                now_seconds());
+                frame.version, now_seconds());
         publish_transfer_result(worker, &result);
         release_transfer_owner_if_no_staging(worker);
     } else if (frame.opcode == WALLPAPER_OP_COMMIT) {

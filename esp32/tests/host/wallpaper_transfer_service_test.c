@@ -416,13 +416,120 @@ static wallpaper_status_frame_t query_status(
     uint64_t now_seconds)
 {
     return require_status(wallpaper_transfer_service_query(
-        service, peer, transfer_id, now_seconds));
+        service, peer, transfer_id, WALLPAPER_PROTOCOL_VERSION_V1,
+        now_seconds));
+}
+
+static wallpaper_transfer_result_t query_version(
+    wallpaper_transfer_service_t *service,
+    wallpaper_transfer_peer_t peer, uint32_t transfer_id,
+    uint8_t request_version, uint64_t now_seconds)
+{
+    return wallpaper_transfer_service_query(
+        service, peer, transfer_id, request_version, now_seconds);
+}
+
+static void test_idle_v2_query_negotiates_exact_ready_and_resets(void)
+{
+    static const uint8_t expected_ready[WALLPAPER_STATUS_FRAME_BYTES] = {
+        0x45, 0x45, 0x50, 0x57, 0x02, 0x80, 0x14, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+
+    wallpaper_status_frame_t status = query_status(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID, 0U);
+    assert_error(
+        status, TEST_TRANSFER_ID,
+        WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U);
+    assert(status.version == WALLPAPER_PROTOCOL_VERSION_V1);
+
+    wallpaper_begin_frame_t animation = valid_animation_begin();
+    status = begin_status(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID, &animation, 0U);
+    assert_error(
+        status, TEST_TRANSFER_ID,
+        WALLPAPER_ERROR_UNSUPPORTED_VERSION, 0U);
+    assert(status.version == WALLPAPER_PROTOCOL_VERSION_V1);
+    assert(fixture.storage.begin_calls == 0U);
+
+    const wallpaper_transfer_peer_t unauthenticated =
+        peer(k_owner_a, sizeof(k_owner_a), false);
+    status = require_status(query_version(
+        &fixture.service, unauthenticated, TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 1U));
+    assert_error(
+        status, TEST_TRANSFER_ID, WALLPAPER_ERROR_AUTH_REQUIRED, 0U);
+    assert(status.version == WALLPAPER_PROTOCOL_VERSION_V2);
+    assert(fixture.service.negotiated_protocol_version ==
+           WALLPAPER_PROTOCOL_VERSION_V1);
+
+    status = require_status(query_version(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 1U));
+    assert(status.opcode == WALLPAPER_OP_READY);
+    assert(status.version == WALLPAPER_PROTOCOL_VERSION_V2);
+    assert(status.transfer_id == 0U);
+    assert(status.state == WALLPAPER_STATE_IDLE);
+    assert(status.error_code == WALLPAPER_ERROR_NONE);
+    assert(status.next_offset == 0U);
+    assert(status.logical_window == 0U);
+    assert(status.repository_count == 1U);
+    assert(status.repository_capacity == 4U);
+    assert(status.item_id == 0U);
+    uint8_t encoded[WALLPAPER_STATUS_FRAME_BYTES];
+    memset(encoded, 0xa5, sizeof(encoded));
+    assert(wallpaper_protocol_encode_status(
+               &status, encoded, sizeof(encoded)) == sizeof(encoded));
+    assert(memcmp(encoded, expected_ready, sizeof(expected_ready)) == 0);
+
+    const uint8_t negotiated = fixture.service.negotiated_protocol_version;
+    const wallpaper_status_frame_t wrong = require_status(query_version(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V1, 2U));
+    assert_error(
+        wrong, TEST_TRANSFER_ID, WALLPAPER_ERROR_UNSUPPORTED_VERSION, 0U);
+    assert(wrong.version == WALLPAPER_PROTOCOL_VERSION_V2);
+    assert(fixture.service.negotiated_protocol_version == negotiated);
+
+    const wallpaper_status_frame_t unsupported = require_status(query_version(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID, 3U, 3U));
+    assert_error(
+        unsupported, TEST_TRANSFER_ID,
+        WALLPAPER_ERROR_UNSUPPORTED_VERSION, 0U);
+    assert(unsupported.version == WALLPAPER_PROTOCOL_VERSION_V2);
+    assert(fixture.service.negotiated_protocol_version == negotiated);
+
+    status = wallpaper_transfer_service_close(&fixture.service);
+    assert(status.version == WALLPAPER_PROTOCOL_VERSION_V2);
+    wallpaper_transfer_service_open(&fixture.service);
+    assert(fixture.service.negotiated_protocol_version ==
+           WALLPAPER_PROTOCOL_VERSION_V1);
+    status = query_status(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID, 4U);
+    assert_error(
+        status, TEST_TRANSFER_ID,
+        WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U);
+    assert(status.version == WALLPAPER_PROTOCOL_VERSION_V1);
 }
 
 static void begin_transfer(
     fixture_t *fixture, uint32_t transfer_id,
     const wallpaper_begin_frame_t *frame)
 {
+    if (frame->media_kind == WALLPAPER_PROTOCOL_MEDIA_ANIMATION &&
+        fixture->service.negotiated_protocol_version ==
+            WALLPAPER_PROTOCOL_VERSION_V1) {
+        const wallpaper_status_frame_t ready = require_status(query_version(
+            &fixture->service, owner_a(), transfer_id,
+            WALLPAPER_PROTOCOL_VERSION_V2, 9U));
+        assert(ready.opcode == WALLPAPER_OP_READY);
+        assert(ready.version == WALLPAPER_PROTOCOL_VERSION_V2);
+        assert(ready.transfer_id == 0U);
+    }
     const wallpaper_transfer_result_t result =
         wallpaper_transfer_service_begin(
             &fixture->service, owner_a(), transfer_id, frame, 10U);
@@ -611,7 +718,8 @@ static void test_delete_count_sync_is_visible_to_status_queries(void)
     assert(fixture.service.repository_count == 0U);
     const wallpaper_transfer_result_t query =
         wallpaper_transfer_service_query(
-            &fixture.service, owner_a(), 0U, 10U);
+            &fixture.service, owner_a(), 0U,
+            WALLPAPER_PROTOCOL_VERSION_V1, 10U);
     const wallpaper_status_frame_t status = require_status(query);
     assert(status.repository_count == 0U);
 }
@@ -927,7 +1035,8 @@ static void test_grant_tokens_reject_stale_aba_and_skip_zero(void)
 
     const wallpaper_transfer_result_t query =
         wallpaper_transfer_service_query(
-            &fixture.service, owner_a(), TEST_TRANSFER_ID, 14U);
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            WALLPAPER_PROTOCOL_VERSION_V1, 14U);
     const wallpaper_status_frame_t query_value = require_status(query);
     assert(query.grant_token != 0U);
     assert(query.grant_token != second.grant_token);
@@ -1053,7 +1162,8 @@ static void test_window_credit_publication_query_and_duplicates(void)
 
     const wallpaper_transfer_result_t partial_result =
         wallpaper_transfer_service_query(
-            &fixture.service, owner_a(), TEST_TRANSFER_ID, 19U);
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            WALLPAPER_PROTOCOL_VERSION_V1, 19U);
     const wallpaper_status_frame_t partial =
         require_status(partial_result);
     assert(partial.opcode == WALLPAPER_OP_PROGRESS);
@@ -1248,6 +1358,7 @@ static void test_disconnect_resume_boundary_timeout_and_lifecycle(void)
     const wallpaper_transfer_result_t resume_result =
         wallpaper_transfer_service_query(
         &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V1,
         100U + WALLPAPER_RESUME_LIMIT_SECONDS);
     wallpaper_status_frame_t status = require_status(resume_result);
     assert(status.opcode == WALLPAPER_OP_PROGRESS);
@@ -1470,8 +1581,23 @@ static void test_v2_validation_status_and_playback_gate(void)
 
     wallpaper_transfer_service_set_playback_active(&fixture.service, false);
     begin_transfer(&fixture, TEST_TRANSFER_ID, &animation);
+    const uint16_t credits_before_wrong_query =
+        fixture.service.window_credits;
+    const uint64_t token_before_wrong_query =
+        fixture.service.pending_grant_token;
+    status = require_status(query_version(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V1, 11U));
+    assert_error(
+        status, TEST_TRANSFER_ID,
+        WALLPAPER_ERROR_UNSUPPORTED_VERSION, 0U);
+    assert(status.version == WALLPAPER_PROTOCOL_VERSION_V2);
+    assert(fixture.service.window_credits == credits_before_wrong_query);
+    assert(fixture.service.pending_grant_token == token_before_wrong_query);
+    assert(fixture.service.staging_live);
     result = wallpaper_transfer_service_query(
-        &fixture.service, owner_a(), TEST_TRANSFER_ID, 11U);
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 11U);
     status = require_status(result);
     assert(status.opcode == WALLPAPER_OP_PROGRESS);
     assert(status.version == WALLPAPER_PROTOCOL_VERSION_V2);
@@ -1495,6 +1621,7 @@ static void test_v2_validation_status_and_playback_gate(void)
     wallpaper_transfer_service_set_playback_active(&fixture.service, true);
     result = wallpaper_transfer_service_query(
         &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2,
         100U + WALLPAPER_RESUME_LIMIT_SECONDS);
     status = require_status(result);
     assert(status.opcode == WALLPAPER_OP_PROGRESS);
@@ -1542,6 +1669,10 @@ static void test_v2_validation_status_and_playback_gate(void)
 
     static fixture_t mismatch;
     initialize_fixture(&mismatch);
+    status = require_status(query_version(
+        &mismatch.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 9U));
+    assert(status.opcode == WALLPAPER_OP_READY);
     animation.package_version = 2U;
     assert_error(begin_status(
         &mismatch.service, owner_a(), TEST_TRANSFER_ID, &animation, 10U),
@@ -1638,7 +1769,8 @@ static void test_worker_playback_seam_preserves_staging(void)
     assert(!gate.allowed);
     assert(fixture.service.staging_live);
     assert(require_status(wallpaper_transfer_service_query(
-               &fixture.service, owner_a(), TEST_TRANSFER_ID, 2U))
+               &fixture.service, owner_a(), TEST_TRANSFER_ID,
+               WALLPAPER_PROTOCOL_VERSION_V2, 2U))
                .opcode == WALLPAPER_OP_PROGRESS);
     assert(wallpaper_transfer_service_abort(
                &fixture.service, owner_a(), TEST_TRANSFER_ID, 3U)
@@ -2004,6 +2136,7 @@ static void test_committed_item_survives_later_transfer_errors(void)
 int main(void)
 {
     test_initialization_and_adversarial_values();
+    test_idle_v2_query_negotiates_exact_ready_and_resets();
     test_empty_repository_initialization_and_runtime_count();
     test_delete_count_sync_is_visible_to_status_queries();
     test_active_transfer_is_authoritative_for_delete_exclusion();

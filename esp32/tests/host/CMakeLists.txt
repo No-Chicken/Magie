@@ -188,6 +188,7 @@ add_custom_target(wallpaper_protocol_test_run ALL
 
 add_executable(wallpaper_transfer_service_test
     wallpaper_transfer_service_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_transfer_service.c)
 
 target_compile_features(wallpaper_transfer_service_test PRIVATE c_std_11)

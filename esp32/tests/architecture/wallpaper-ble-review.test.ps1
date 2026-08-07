@@ -936,7 +936,7 @@ if ($worker -notmatch '\brelease_transfer_owner_if_no_staging\s*\(') {
 if ($controlBody -notmatch (
         '(?s)wallpaper_transfer_service_begin.*?' +
         'release_transfer_owner_if_no_staging.*?' +
-        'wallpaper_transfer_service_query.*?' +
+        'wallpaper_transfer_service_query\s*\(.*?frame\.version.*?\).*?' +
         'release_transfer_owner_if_no_staging.*?' +
         'wallpaper_transfer_service_commit.*?' +
         'release_transfer_owner_if_no_staging.*?' +

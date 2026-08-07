@@ -199,10 +199,20 @@ static uint8_t protocol_version_for_media(
 static uint8_t service_protocol_version(
     const wallpaper_transfer_service_t *service)
 {
-    if (service != NULL && service->staging_live) {
-        return service->metadata.protocol_version;
+    if (service != NULL &&
+        (service->negotiated_protocol_version ==
+             WALLPAPER_PROTOCOL_VERSION_V1 ||
+         service->negotiated_protocol_version ==
+             WALLPAPER_PROTOCOL_VERSION_V2)) {
+        return service->negotiated_protocol_version;
     }
     return WALLPAPER_PROTOCOL_VERSION_V1;
+}
+
+static bool supported_protocol_version(uint8_t version)
+{
+    return version == WALLPAPER_PROTOCOL_VERSION_V1 ||
+           version == WALLPAPER_PROTOCOL_VERSION_V2;
 }
 
 static wallpaper_status_frame_t status_with_version(
@@ -533,6 +543,7 @@ bool wallpaper_transfer_service_init(
     service->logical_window = config->logical_window;
     service->repository_count = config->repository_count;
     service->repository_capacity = config->repository_capacity;
+    service->negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V1;
     return true;
 }
 
@@ -558,6 +569,8 @@ void wallpaper_transfer_service_set_playback_active(
 void wallpaper_transfer_service_open(wallpaper_transfer_service_t *service)
 {
     if (service != NULL) {
+        service->negotiated_protocol_version =
+            WALLPAPER_PROTOCOL_VERSION_V1;
         service->wallpaper_open = true;
     }
 }
@@ -572,10 +585,12 @@ wallpaper_status_frame_t wallpaper_transfer_service_close(
     const uint8_t version = service_protocol_version(service);
     invalidate_staging(service);
     service->wallpaper_open = false;
-    return status_with_version(status_value(
+    const wallpaper_status_frame_t status = status_with_version(status_value(
         service, WALLPAPER_OP_ABORTED, transfer_id,
         WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE,
         0U, 0U, 0U), version);
+    service->negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V1;
+    return status;
 }
 
 wallpaper_transfer_result_t wallpaper_transfer_service_begin(
@@ -615,6 +630,11 @@ wallpaper_transfer_result_t wallpaper_transfer_service_begin(
         return status_result(error_status_for_version(
             service, transfer_id, WALLPAPER_ERROR_BUSY,
             service->next_offset, requested_version), 0U);
+    }
+    if (requested_version != service_protocol_version(service)) {
+        return status_result(error_status(
+            service, transfer_id, WALLPAPER_ERROR_UNSUPPORTED_VERSION,
+            0U), 0U);
     }
     const wallpaper_error_code_t validation = validate_begin(frame);
     if (validation != WALLPAPER_ERROR_NONE) {
@@ -817,7 +837,7 @@ wallpaper_transfer_result_t wallpaper_transfer_service_data(
 wallpaper_transfer_result_t wallpaper_transfer_service_query(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
-    uint64_t now_seconds)
+    uint8_t request_version, uint64_t now_seconds)
 {
     if (service == NULL) {
         return status_result(error_status(
@@ -826,11 +846,50 @@ wallpaper_transfer_result_t wallpaper_transfer_service_query(
     const wallpaper_error_code_t authorization =
         authorize_request(service, peer);
     if (authorization != WALLPAPER_ERROR_NONE) {
-        return status_result(
-            error_status(service, transfer_id, authorization, 0U), 0U);
+        const uint8_t response_version =
+            supported_protocol_version(request_version)
+                ? request_version
+                : service_protocol_version(service);
+        return status_result(error_status_for_version(
+            service, transfer_id, authorization, 0U,
+            response_version), 0U);
     }
-    if (!service->wallpaper_open || !service->staging_live ||
-        transfer_id != service->transfer_id) {
+    const uint8_t session_version = service_protocol_version(service);
+    if (!supported_protocol_version(request_version)) {
+        return status_result(error_status_for_version(
+            service, transfer_id, WALLPAPER_ERROR_UNSUPPORTED_VERSION,
+            0U, session_version), 0U);
+    }
+    if (request_version != session_version) {
+        if (request_version != WALLPAPER_PROTOCOL_VERSION_V2 ||
+            session_version != WALLPAPER_PROTOCOL_VERSION_V1 ||
+            service->staging_live || !service->wallpaper_open) {
+            return status_result(error_status_for_version(
+                service, transfer_id,
+                WALLPAPER_ERROR_UNSUPPORTED_VERSION, 0U,
+                session_version), 0U);
+        }
+        service->negotiated_protocol_version =
+            WALLPAPER_PROTOCOL_VERSION_V2;
+    }
+    if (!service->wallpaper_open) {
+        return status_result(error_status(
+            service, transfer_id, WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
+            0U), 0U);
+    }
+    if (!service->staging_live) {
+        if (service_protocol_version(service) ==
+            WALLPAPER_PROTOCOL_VERSION_V2) {
+            return status_result(status_value(
+                service, WALLPAPER_OP_READY, 0U,
+                WALLPAPER_STATE_IDLE, WALLPAPER_ERROR_NONE,
+                0U, 0U, 0U), 0U);
+        }
+        return status_result(error_status(
+            service, transfer_id, WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
+            0U), 0U);
+    }
+    if (transfer_id != service->transfer_id) {
         return status_result(error_status(
             service, transfer_id, WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
             0U), 0U);
@@ -1047,10 +1106,12 @@ wallpaper_status_frame_t wallpaper_transfer_service_authentication_failed(
     const uint32_t transfer_id = service->transfer_id;
     const uint8_t version = service_protocol_version(service);
     invalidate_staging(service);
-    return status_with_version(status_value(
+    const wallpaper_status_frame_t status = status_with_version(status_value(
         service, WALLPAPER_OP_ABORTED, transfer_id,
         WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE, 0U, 0U, 0U),
         version);
+    service->negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V1;
+    return status;
 }
 
 wallpaper_status_frame_t wallpaper_transfer_service_factory_reset(
@@ -1070,8 +1131,10 @@ wallpaper_status_frame_t wallpaper_transfer_service_factory_reset(
     }
     service->repository_count = repository_count;
     service->repository_capacity = repository_capacity;
-    return status_with_version(status_value(
+    const wallpaper_status_frame_t status = status_with_version(status_value(
         service, WALLPAPER_OP_ABORTED, transfer_id,
         WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE, 0U, 0U, 0U),
         version);
+    service->negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V1;
+    return status;
 }

@@ -115,6 +115,7 @@ typedef struct {
     uint16_t window_credits;
     uint16_t repository_count;
     uint16_t repository_capacity;
+    uint8_t negotiated_protocol_version;
     uint32_t transfer_id;
     uint32_t next_offset;
     uint32_t last_offset;
@@ -171,7 +172,7 @@ void wallpaper_transfer_service_set_playback_active(
 wallpaper_transfer_result_t wallpaper_transfer_service_query(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
-    uint64_t now_seconds);
+    uint8_t request_version, uint64_t now_seconds);
 
 wallpaper_status_frame_t wallpaper_transfer_service_commit(
     wallpaper_transfer_service_t *service,
