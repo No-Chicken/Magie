@@ -56,6 +56,7 @@ add_executable(domain_models_test
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_weather.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_pomodoro.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_codex_usage.c
@@ -73,6 +74,7 @@ target_include_directories(domain_models_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
 
@@ -267,14 +269,16 @@ add_executable(wallpaper_repository_test
     fakes/fake_wallpaper_storage.c
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c)
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
 
 target_compile_features(wallpaper_repository_test PRIVATE c_std_11)
 target_compile_options(wallpaper_repository_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(wallpaper_repository_test PRIVATE
     fakes
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper)
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
 
 add_custom_target(wallpaper_repository_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_repository_test>

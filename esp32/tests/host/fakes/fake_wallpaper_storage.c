@@ -90,7 +90,9 @@ static bool blob_open(void *ctx, const char *key, uint32_t size)
         return false;
     }
     blob->length = 0U;
+    blob->stored_length = 0U;
     blob->durable = false;
+    blob->zero_padded = false;
     return true;
 }
 
@@ -100,12 +102,13 @@ static bool blob_append(void *ctx, const char *key, uint32_t offset,
     fake_wallpaper_storage_t *storage = ctx;
     storage->blob_backend_calls++;
     fake_wallpaper_blob_t *blob = find_blob(storage, key, false);
-    if (blob == NULL || offset != blob->length ||
-        length > sizeof(blob->bytes) - blob->length) {
+    if (blob == NULL || blob->zero_padded || offset != blob->length ||
+        length > sizeof(blob->bytes) - blob->stored_length) {
         return false;
     }
-    memcpy(&blob->bytes[blob->length], bytes, length);
+    memcpy(&blob->bytes[blob->stored_length], bytes, length);
     blob->length += length;
+    blob->stored_length += length;
     return true;
 }
 
@@ -122,7 +125,18 @@ static bool blob_read(void *ctx, const char *key, uint32_t offset,
         length > blob->length - offset) {
         return false;
     }
-    memcpy(bytes, &blob->bytes[offset], length);
+    if (!blob->zero_padded) {
+        memcpy(bytes, &blob->bytes[offset], length);
+    } else {
+        memset(bytes, 0, length);
+        if (offset < blob->stored_length) {
+            size_t stored = blob->stored_length - offset;
+            if (stored > length) {
+                stored = length;
+            }
+            memcpy(bytes, &blob->bytes[offset], stored);
+        }
+    }
     return true;
 }
 
@@ -155,16 +169,21 @@ static bool blob_rename(void *ctx, const char *from, const char *to)
         if (target != NULL) {
             target->bytes[0] = source->bytes[0];
             target->length = source->length == 0U ? 0U : 1U;
+            target->stored_length = target->length;
             target->durable = false;
+            target->zero_padded = false;
         }
         return false;
     }
     if (fail(storage, FAKE_WALLPAPER_FAIL_IMMUTABLE_SOURCE_DELETE)) {
         fake_wallpaper_blob_t *target = find_blob(storage, to, true);
         if (target != NULL) {
-            memcpy(target->bytes, source->bytes, source->length);
+            memcpy(
+                target->bytes, source->bytes, source->stored_length);
             target->length = source->length;
+            target->stored_length = source->stored_length;
             target->durable = true;
+            target->zero_padded = source->zero_padded;
         }
         return false;
     }
@@ -442,7 +461,27 @@ bool fake_wallpaper_storage_put_blob(
     }
     memcpy(blob->bytes, bytes, length);
     blob->length = length;
+    blob->stored_length = length;
     blob->durable = true;
+    blob->zero_padded = false;
+    return true;
+}
+
+bool fake_wallpaper_storage_stage_zero_padded_blob(
+    fake_wallpaper_storage_t *storage, const char *key,
+    const uint8_t *prefix, size_t prefix_length, size_t logical_length)
+{
+    fake_wallpaper_blob_t *blob = find_blob(storage, key, true);
+    if (blob == NULL || prefix == NULL || prefix_length == 0U ||
+        prefix_length > sizeof(blob->bytes) ||
+        logical_length < prefix_length) {
+        return false;
+    }
+    memcpy(blob->bytes, prefix, prefix_length);
+    blob->stored_length = prefix_length;
+    blob->length = logical_length;
+    blob->durable = false;
+    blob->zero_padded = true;
     return true;
 }
 
@@ -450,11 +489,15 @@ bool fake_wallpaper_storage_resize_blob(
     fake_wallpaper_storage_t *storage, const char *key, size_t length)
 {
     fake_wallpaper_blob_t *blob = find_blob(storage, key, false);
-    if (blob == NULL || length > sizeof(blob->bytes)) {
+    if (blob == NULL || (!blob->zero_padded &&
+                         length > sizeof(blob->bytes))) {
         return false;
     }
-    if (length > blob->length) {
+    if (!blob->zero_padded && length > blob->length) {
         memset(&blob->bytes[blob->length], 0xa5, length - blob->length);
+    }
+    if (blob->zero_padded && length < blob->stored_length) {
+        blob->stored_length = length;
     }
     blob->length = length;
     return true;
@@ -464,7 +507,8 @@ bool fake_wallpaper_storage_corrupt_blob(
     fake_wallpaper_storage_t *storage, const char *key, size_t offset)
 {
     fake_wallpaper_blob_t *blob = find_blob(storage, key, false);
-    if (blob == NULL || offset >= blob->length) {
+    if (blob == NULL || offset >= blob->length ||
+        (blob->zero_padded && offset >= blob->stored_length)) {
         return false;
     }
     blob->bytes[offset] ^= UINT8_C(0x5a);

@@ -27,6 +27,14 @@
 #define WALLPAPER_MANIFEST_ITEM0_BLOB_KEY_OFFSET \
     (WALLPAPER_MANIFEST_ITEM0_TITLE_OFFSET + \
      WALLPAPER_MANIFEST_TITLE_BYTES + WALLPAPER_MANIFEST_SUBTITLE_BYTES)
+#define WALLPAPER_REPOSITORY_STATIC_BYTES UINT32_C(434312)
+#define WALLPAPER_REPOSITORY_ANIMATION_MIN_BYTES UINT32_C(104)
+#define WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES UINT32_C(5242880)
+#define WALLPAPER_REPOSITORY_ANIMATION_PACKAGE_VERSION 1U
+#define WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAMES 2U
+#define WALLPAPER_REPOSITORY_ANIMATION_MAX_FRAMES 120U
+#define WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAME_TICKS 100U
+#define WALLPAPER_REPOSITORY_ANIMATION_MAX_DURATION_TICKS UINT32_C(12000)
 
 typedef enum {
     WALLPAPER_MEDIA_STATIC = 1,
@@ -60,6 +68,8 @@ typedef struct {
 void wallpaper_manifest_initialize(wallpaper_manifest_t *manifest);
 bool wallpaper_manifest_is_semantically_valid(
     const wallpaper_manifest_t *manifest);
+bool wallpaper_repository_media_is_semantically_valid(
+    const wallpaper_repository_media_t *media, size_t byte_length);
 bool wallpaper_manifest_encode(
     const wallpaper_manifest_t *manifest, uint8_t *bytes, size_t *length);
 bool wallpaper_manifest_decode(

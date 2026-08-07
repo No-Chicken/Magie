@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "eebadge/wallpaper_animation.h"
+
 static const char *const k_manifest_keys[2] = {
     "wp_manifest_0", "wp_manifest_1"
 };
@@ -164,6 +166,42 @@ static bool verify_blob(
     uint8_t actual[32];
     sha256_finish(&sha, actual);
     return memcmp(actual, expected, sizeof(actual)) == 0;
+}
+
+typedef struct {
+    const eebadge_blob_store_t *blobs;
+    const char *key;
+} animation_header_source_t;
+
+static size_t read_animation_header_at(
+    void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
+{
+    const animation_header_source_t *source = ctx;
+    return source != NULL && eebadge_blob_read(
+               source->blobs, source->key, offset, bytes, length)
+               ? length
+               : 0U;
+}
+
+static bool verify_animation_header(
+    const eebadge_blob_store_t *blobs,
+    const wallpaper_manifest_item_t *item)
+{
+    animation_header_source_t context = {
+        .blobs = blobs,
+        .key = item->blob_key,
+    };
+    const wallpaper_animation_source_t source = {
+        .read_at = read_animation_header_at,
+        .ctx = &context,
+        .length = item->byte_length,
+    };
+    wallpaper_animation_header_t header;
+    return wallpaper_animation_read_header(&source, &header) ==
+               WALLPAPER_ANIMATION_OK &&
+           header.frame_count == item->media.frame_count &&
+           header.total_duration_ticks == item->media.duration_ticks &&
+           header.total_length == item->byte_length;
 }
 
 typedef struct {
@@ -441,9 +479,11 @@ static void build_entries(
         populate_entry(target, source);
         target->available = scan->referenced_seen[index] &&
             scan->referenced_size[index] == source->byte_length &&
-            verify_blob(
-                &repository->blobs, source->blob_key,
-                source->byte_length, source->digest);
+            (source->media.kind == WALLPAPER_MEDIA_ANIMATION
+                 ? verify_animation_header(&repository->blobs, source)
+                 : verify_blob(
+                       &repository->blobs, source->blob_key,
+                       source->byte_length, source->digest));
     }
 }
 
@@ -612,18 +652,6 @@ static bool valid_add_request(
     return true;
 }
 
-static bool valid_media(const wallpaper_repository_media_t *media)
-{
-    if (media == NULL) {
-        return false;
-    }
-    if (media->kind == WALLPAPER_MEDIA_STATIC) {
-        return media->package_version == 0U && media->frame_count == 1U &&
-               media->duration_ticks == 0U;
-    }
-    return media->kind == WALLPAPER_MEDIA_ANIMATION;
-}
-
 static bool commit_verified_staging(
     wallpaper_repository_t *repository, const char *staging_key,
     const char *title, size_t title_length, size_t length,
@@ -725,7 +753,7 @@ bool wallpaper_repository_commit_verified_media_staging(
     if (!valid_add_request(
             repository, resolved_title, length, digest,
             item_id, &title_length) ||
-        !valid_media(media)) {
+        !wallpaper_repository_media_is_semantically_valid(media, length)) {
         return false;
     }
     return commit_verified_staging(

@@ -105,13 +105,31 @@ static const wallpaper_repository_media_t k_static_media = {
     .duration_ticks = 0U,
 };
 
-static bool media_is_valid(const wallpaper_repository_media_t *media)
+bool wallpaper_repository_media_is_semantically_valid(
+    const wallpaper_repository_media_t *media, size_t byte_length)
 {
+    if (media == NULL || byte_length == 0U || byte_length > UINT32_MAX) {
+        return false;
+    }
     if (media->kind == WALLPAPER_MEDIA_STATIC) {
         return media->package_version == 0U && media->frame_count == 1U &&
-               media->duration_ticks == 0U;
+               media->duration_ticks == 0U &&
+               byte_length == WALLPAPER_REPOSITORY_STATIC_BYTES;
     }
-    return media->kind == WALLPAPER_MEDIA_ANIMATION;
+    return media->kind == WALLPAPER_MEDIA_ANIMATION &&
+           media->package_version ==
+               WALLPAPER_REPOSITORY_ANIMATION_PACKAGE_VERSION &&
+           byte_length >= WALLPAPER_REPOSITORY_ANIMATION_MIN_BYTES &&
+           byte_length <= WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES &&
+           media->frame_count >=
+               WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAMES &&
+           media->frame_count <=
+               WALLPAPER_REPOSITORY_ANIMATION_MAX_FRAMES &&
+           media->duration_ticks >=
+               (uint32_t)media->frame_count *
+                   WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAME_TICKS &&
+           media->duration_ticks <=
+               WALLPAPER_REPOSITORY_ANIMATION_MAX_DURATION_TICKS;
 }
 
 static void normalize_legacy_static_media(wallpaper_manifest_t *manifest)
@@ -131,8 +149,8 @@ void wallpaper_manifest_initialize(wallpaper_manifest_t *manifest)
     }
 }
 
-bool wallpaper_manifest_is_semantically_valid(
-    const wallpaper_manifest_t *manifest)
+static bool manifest_is_semantically_valid(
+    const wallpaper_manifest_t *manifest, bool legacy_v1)
 {
     if (manifest == NULL ||
         manifest->item_count > WALLPAPER_MANIFEST_MAX_ITEMS ||
@@ -149,13 +167,26 @@ bool wallpaper_manifest_is_semantically_valid(
             !canonical_string(item->title, sizeof(item->title), false) ||
             !canonical_string(item->subtitle, sizeof(item->subtitle), true) ||
             !canonical_item_key(item->blob_key, item->item_id) ||
-            !media_is_valid(&item->media)) {
+            (!legacy_v1 &&
+             !wallpaper_repository_media_is_semantically_valid(
+                 &item->media, item->byte_length)) ||
+            (legacy_v1 &&
+             (item->media.kind != WALLPAPER_MEDIA_STATIC ||
+              item->media.package_version != 0U ||
+              item->media.frame_count != 1U ||
+              item->media.duration_ticks != 0U))) {
             return false;
         }
         previous = item->item_id;
     }
     return manifest->item_count == 0U ||
            manifest->next_item_id > previous;
+}
+
+bool wallpaper_manifest_is_semantically_valid(
+    const wallpaper_manifest_t *manifest)
+{
+    return manifest_is_semantically_valid(manifest, false);
 }
 
 bool wallpaper_manifest_encode(
@@ -268,7 +299,8 @@ bool wallpaper_manifest_decode(
             item->media.duration_ticks = get_u32(&record[156]);
         }
     }
-    if (!wallpaper_manifest_is_semantically_valid(&decoded)) {
+    if (!manifest_is_semantically_valid(
+            &decoded, version == WALLPAPER_MANIFEST_VERSION_V1)) {
         return false;
     }
     *manifest = decoded;
