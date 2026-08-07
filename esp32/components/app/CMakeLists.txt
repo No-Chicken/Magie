@@ -41,7 +41,7 @@ idf_component_register(
         "providers/ble/wallpaper"
         "providers/storage/wallpaper"
         "services/wallpaper"
-    REQUIRES app_events eebadge_storage
+    REQUIRES app_events eebadge_storage wallpaper_animation
     PRIV_REQUIRES
         esp_timer
         esp_hw_support

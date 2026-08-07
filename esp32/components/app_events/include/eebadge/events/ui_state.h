@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 8U
+#define APP_UI_MSG_VERSION 9U
 #define APP_UI_QUEUE_CAPACITY 16U
 #define APP_UI_WALLPAPER_PAGE_ITEMS 4U
 #define APP_UI_WALLPAPER_NAME_BYTES 32U
@@ -73,8 +73,22 @@ typedef enum {
     APP_UI_WALLPAPER_ERROR_TIMEOUT = 0x000c,
     APP_UI_WALLPAPER_ERROR_TRANSFER_NOT_FOUND = 0x000d,
     APP_UI_WALLPAPER_ERROR_INTERNAL = 0x000e,
-    APP_UI_WALLPAPER_ERROR_DELETE_FAILED = 0x000f
+    // 0x000f..0x0011 are reserved for v2 wire-error mapping.
+    APP_UI_WALLPAPER_ERROR_DELETE_FAILED = 0x8001,
+    APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE = 0x8002
 } app_ui_wallpaper_error_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_MEDIA_STATIC = 1,
+    APP_UI_WALLPAPER_MEDIA_ANIMATION = 2
+} app_ui_wallpaper_media_kind_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_PLAYBACK_NONE = 0,
+    APP_UI_WALLPAPER_PLAYBACK_PENDING,
+    APP_UI_WALLPAPER_PLAYBACK_ALLOWED,
+    APP_UI_WALLPAPER_PLAYBACK_DENIED
+} app_ui_wallpaper_playback_permission_t;
 
 typedef enum {
     APP_UI_WALLPAPER_DELETE_CLOSED = 0,
@@ -87,12 +101,19 @@ typedef struct {
     uint32_t item_id;
     uint8_t kind;
     uint8_t available;
+    uint8_t media_kind;
+    uint8_t package_version;
+    uint16_t frame_count;
+    uint32_t duration_ticks;
     char name[APP_UI_WALLPAPER_NAME_BYTES];
     char blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES];
 } app_ui_wallpaper_item_t;
 
 typedef struct {
     uint32_t selected_item_id;
+    uint32_t playback_item_id;
+    uint32_t playback_request_sequence;
+    app_ui_wallpaper_playback_permission_t playback_permission;
     uint32_t transfer_received_bytes;
     uint32_t transfer_total_bytes;
     uint16_t total_count;

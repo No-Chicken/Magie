@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_COMMAND_VERSION 5U
+#define APP_UI_COMMAND_VERSION 6U
 
 typedef enum {
     APP_UI_CMD_NONE = 0,
@@ -32,6 +32,8 @@ typedef enum {
     APP_UI_CMD_WALLPAPER_DELETE_ARM,
     APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
     APP_UI_CMD_WALLPAPER_DELETE,
+    APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST,
+    APP_UI_CMD_WALLPAPER_PLAYBACK_STOP,
     APP_UI_CMD_COUNT
 } app_ui_command_type_t;
 

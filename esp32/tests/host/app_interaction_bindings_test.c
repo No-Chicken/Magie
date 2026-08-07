@@ -246,11 +246,11 @@ int main(void)
 #include "weather_paper_assets.h"
 
 _Static_assert(
-    APP_UI_COMMAND_VERSION == 5U,
-    "Wallpaper delete commands require command ABI version 5");
+    APP_UI_COMMAND_VERSION == 6U,
+    "Animated wallpaper commands require command ABI version 6");
 _Static_assert(
-    APP_UI_MSG_VERSION == 8U,
-    "Wallpaper carousel state requires message ABI version 8");
+    APP_UI_MSG_VERSION == 9U,
+    "Animated wallpaper state requires message ABI version 9");
 _Static_assert(
     APP_UI_CMD_WALLPAPER_DELETE_REVEAL == APP_UI_CMD_POMODORO_RESET + 1,
     "Wallpaper delete commands must append after the existing ABI");
@@ -259,8 +259,11 @@ _Static_assert(
         APP_UI_CMD_WALLPAPER_DELETE_REVEAL + 3,
     "Wallpaper delete command phases must remain contiguous");
 _Static_assert(
-    APP_UI_WALLPAPER_ERROR_DELETE_FAILED == 0x000f,
-    "Wallpaper delete failure must retain its published error value");
+    APP_UI_WALLPAPER_ERROR_DELETE_FAILED == 0x8001,
+    "Wallpaper delete failure must remain UI-local");
+_Static_assert(
+    APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE == 0x8002,
+    "Wallpaper animation failure must remain UI-local");
 _Static_assert(
     sizeof(((app_ui_command_payload_t *)0)->wallpaper_item.item_id) ==
         sizeof(uint32_t),

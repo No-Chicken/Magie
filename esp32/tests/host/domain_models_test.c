@@ -1765,6 +1765,99 @@ static void test_wallpaper_close_cancels_fullscreen_hold(void)
     assert(!task_wallpaper_take_state(&wallpaper, 2100U, &message));
 }
 
+static void test_wallpaper_playback_handshake_is_sequence_matched(void)
+{
+    task_wallpaper_t task;
+    app_ui_msg_t message;
+    task_wallpaper_worker_command_t worker_command;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_OPEN_APP);
+
+    task_wallpaper_init(&task);
+    assert(task_wallpaper_handle_command(&task, &command, 1U));
+    const uint64_t epoch = task_wallpaper_session_epoch(&task);
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    const task_wallpaper_worker_result_t repository = {
+        .session_epoch = epoch,
+        .type = TASK_WALLPAPER_RESULT_REPOSITORY_PAGE,
+        .payload.repository = {
+            .total_count = 1U,
+            .custom_capacity = 3U,
+            .page_offset = 0U,
+            .item_count = 1U,
+            .items = {{
+                .item_id = 77U,
+                .kind = APP_UI_WALLPAPER_ITEM_CUSTOM,
+                .available = 1U,
+                .media_kind = APP_UI_WALLPAPER_MEDIA_ANIMATION,
+                .package_version = 1U,
+                .frame_count = 2U,
+                .duration_ticks = 200U,
+            }},
+        },
+    };
+    assert(task_wallpaper_enqueue_worker_result(&task, &repository));
+    assert(task_wallpaper_tick(&task, 2U));
+    assert(task_wallpaper_take_state(&task, 2U, &message));
+
+    command.type = APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST;
+    command.sequence = 41U;
+    command.payload.wallpaper_item.item_id = 77U;
+    assert(task_wallpaper_handle_command(&task, &command, 3U));
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_PLAYBACK_START);
+    assert(worker_command.item_id == 77U);
+    assert(worker_command.request_sequence == 41U);
+    assert(task.playback_request_sequence == 41U);
+    assert(task.playback_permission ==
+           APP_UI_WALLPAPER_PLAYBACK_PENDING);
+    assert(!task_wallpaper_handle_command(&task, &command, 4U));
+
+    command.sequence = 42U;
+    assert(task_wallpaper_handle_command(&task, &command, 4U));
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_PLAYBACK_START);
+    assert(worker_command.request_sequence == 42U);
+
+    const task_wallpaper_worker_result_t allowed = {
+        .session_epoch = epoch,
+        .type = TASK_WALLPAPER_RESULT_PLAYBACK_GATE,
+        .payload.playback_gate = {
+            .item_id = 77U,
+            .request_sequence = 41U,
+            .allowed = true,
+        },
+    };
+    assert(task_wallpaper_enqueue_worker_result(&task, &allowed));
+    assert(!task_wallpaper_tick(&task, 5U));
+    assert(task.playback_permission ==
+           APP_UI_WALLPAPER_PLAYBACK_PENDING);
+    task_wallpaper_worker_result_t current_allowed = allowed;
+    current_allowed.payload.playback_gate.request_sequence = 42U;
+    assert(task_wallpaper_enqueue_worker_result(&task, &current_allowed));
+    assert(task_wallpaper_tick(&task, 5U));
+    assert(task_wallpaper_take_state(&task, 5U, &message));
+    assert(message.payload.wallpaper.playback_item_id == 77U);
+    assert(message.payload.wallpaper.playback_request_sequence == 42U);
+    assert(message.payload.wallpaper.playback_permission ==
+           APP_UI_WALLPAPER_PLAYBACK_ALLOWED);
+
+    command.type = APP_UI_CMD_WALLPAPER_PLAYBACK_STOP;
+    assert(task_wallpaper_handle_command(&task, &command, 6U));
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_PLAYBACK_STOP);
+    assert(task.playback_permission ==
+           APP_UI_WALLPAPER_PLAYBACK_NONE);
+
+    command.type = APP_UI_CMD_CLOSE_APP;
+    assert(task_wallpaper_handle_command(&task, &command, 7U));
+    const task_wallpaper_worker_result_t late = allowed;
+    assert(!task_wallpaper_enqueue_worker_result(&task, &late));
+    assert(task.playback_permission ==
+           APP_UI_WALLPAPER_PLAYBACK_NONE);
+}
+
 int main(void)
 {
     test_weather_random_provider_generates_each_condition();
@@ -1794,6 +1887,7 @@ int main(void)
     test_hold_release_catches_up_without_tick();
     test_codex_edge_swipe_publishes_cleared_hold_and_exit();
     test_wallpaper_close_cancels_fullscreen_hold();
+    test_wallpaper_playback_handshake_is_sequence_matched();
     puts("EEBADGE_DOMAIN_MODELS_OK weather=8 sessions=2 pomodoro=1 codex_demo=4 wallpaper=1 hold=4");
     return 0;
 }

@@ -3,9 +3,16 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "wallpaper_transfer_service.h"
+#include "../../components/wallpaper_animation/include/eebadge/wallpaper_animation.h"
+#include "../../components/app/providers/storage/wallpaper/wallpaper_manifest.h"
+
+#define WALLPAPER_IO_WORKER_HOST_TEST 1
+#include "../../components/app/services/wallpaper/wallpaper_io_worker.c"
+#undef WALLPAPER_IO_WORKER_HOST_TEST
 
 _Static_assert(
     WALLPAPER_TRANSFER_REPLAY_BUFFER_BYTES <= 256U,
@@ -1598,6 +1605,232 @@ static void test_v2_validation_status_and_playback_gate(void)
     assert(static_without_validator.storage.validate_calls == 0U);
 }
 
+static bool test_animation_item(void *ctx, uint32_t item_id)
+{
+    const uint32_t expected = *(const uint32_t *)ctx;
+    return item_id == expected;
+}
+
+static void test_worker_playback_seam_preserves_staging(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    const uint32_t animation_id = 77U;
+    wallpaper_io_playback_gate_t gate;
+
+    assert(wallpaper_io_playback_start(
+        &fixture.service, test_animation_item, (void *)&animation_id,
+        animation_id, 41U, &gate));
+    assert(gate.allowed);
+    assert(gate.item_id == animation_id);
+    assert(gate.request_sequence == 41U);
+    wallpaper_begin_frame_t begin = valid_animation_begin();
+    assert_error(begin_status(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID, &begin, 1U),
+        TEST_TRANSFER_ID, WALLPAPER_ERROR_BUSY, 0U);
+
+    wallpaper_io_playback_stop(&fixture.service);
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    assert(fixture.service.staging_live);
+    assert(wallpaper_io_playback_start(
+        &fixture.service, test_animation_item, (void *)&animation_id,
+        animation_id, 42U, &gate));
+    assert(!gate.allowed);
+    assert(fixture.service.staging_live);
+    assert(require_status(wallpaper_transfer_service_query(
+               &fixture.service, owner_a(), TEST_TRANSFER_ID, 2U))
+               .opcode == WALLPAPER_OP_PROGRESS);
+    assert(wallpaper_transfer_service_abort(
+               &fixture.service, owner_a(), TEST_TRANSFER_ID, 3U)
+               .opcode == WALLPAPER_OP_ABORTED);
+
+    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    wallpaper_io_playback_stop(&fixture.service);
+    assert(!fixture.service.playback_active);
+    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    wallpaper_io_playback_close(&fixture.service);
+    assert(!fixture.service.playback_active);
+    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    wallpaper_io_playback_radio_stop(&fixture.service);
+    assert(!fixture.service.playback_active);
+    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    wallpaper_io_playback_session_replace(&fixture.service);
+    assert(!fixture.service.playback_active);
+    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    wallpaper_io_playback_teardown(&fixture.service);
+    assert(!fixture.service.playback_active);
+}
+
+typedef struct {
+    unsigned allocations;
+    unsigned releases;
+    size_t allocation_sizes[2];
+    bool allocation_psram[2];
+    unsigned fail_allocation;
+    wallpaper_animation_status_t status;
+    uint16_t validated_frame_count;
+    unsigned reads;
+} worker_validator_spy_t;
+
+static void *worker_test_allocate(
+    void *ctx, size_t bytes, bool psram)
+{
+    worker_validator_spy_t *spy = ctx;
+    assert(spy->allocations < 2U);
+    spy->allocation_sizes[spy->allocations] = bytes;
+    spy->allocation_psram[spy->allocations] = psram;
+    ++spy->allocations;
+    return spy->fail_allocation == spy->allocations ? NULL : malloc(bytes);
+}
+
+static void worker_test_release(void *ctx, void *memory, bool psram)
+{
+    worker_validator_spy_t *spy = ctx;
+    (void)psram;
+    ++spy->releases;
+    free(memory);
+}
+
+static size_t worker_test_read(
+    void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
+{
+    worker_validator_spy_t *spy = ctx;
+    (void)offset;
+    ++spy->reads;
+    memset(bytes, 0, length);
+    return length;
+}
+
+static wallpaper_animation_status_t worker_test_validate(
+    const wallpaper_animation_source_t *source, uint8_t *frame,
+    size_t frame_length, uint8_t *scratch, size_t scratch_length,
+    uint16_t *validated_frame_count)
+{
+    worker_validator_spy_t *spy = source->ctx;
+    assert(frame != NULL && frame_length == WALLPAPER_ANIMATION_FRAME_BYTES);
+    assert(scratch != NULL &&
+           scratch_length == WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES);
+    uint8_t byte;
+    assert(source->read_at(source->ctx, 0U, &byte, sizeof(byte)) == 1U);
+    *validated_frame_count = spy->validated_frame_count;
+    return spy->status;
+}
+
+static void test_worker_validator_seam_budgets_maps_and_releases(void)
+{
+    wallpaper_commit_metadata_t metadata = {
+        .media_kind = WALLPAPER_PROTOCOL_MEDIA_ANIMATION,
+        .frame_count = 2U,
+    };
+    worker_validator_spy_t spy = {
+        .status = WALLPAPER_ANIMATION_OK,
+        .validated_frame_count = 2U,
+    };
+    const wallpaper_animation_source_t source = {
+        .read_at = worker_test_read,
+        .ctx = &spy,
+        .length = 8U,
+    };
+    assert(wallpaper_io_validate_animation(
+               &metadata, &source, worker_test_allocate,
+               worker_test_release, &spy, worker_test_validate) ==
+           WALLPAPER_MEDIA_VALID);
+    assert(spy.allocations == 2U && spy.releases == 2U);
+    assert(spy.allocation_sizes[0] == 434312U &&
+           spy.allocation_psram[0]);
+    assert(spy.allocation_sizes[1] == 768U &&
+           !spy.allocation_psram[1]);
+    assert(spy.reads == 1U);
+
+    const wallpaper_animation_status_t statuses[] = {
+        WALLPAPER_ANIMATION_HEADER_INVALID,
+        WALLPAPER_ANIMATION_READ_FAILED,
+        WALLPAPER_ANIMATION_INVALID_ARGUMENT,
+    };
+    const wallpaper_media_validation_result_t expected[] = {
+        WALLPAPER_MEDIA_INVALID,
+        WALLPAPER_MEDIA_IO,
+        WALLPAPER_MEDIA_INTERNAL,
+    };
+    for (size_t index = 0U; index < 3U; ++index) {
+        memset(&spy, 0, sizeof(spy));
+        spy.status = statuses[index];
+        assert(wallpaper_io_validate_animation(
+                   &metadata, &source, worker_test_allocate,
+                   worker_test_release, &spy, worker_test_validate) ==
+               expected[index]);
+        assert(spy.allocations == 2U && spy.releases == 2U);
+    }
+    memset(&spy, 0, sizeof(spy));
+    spy.fail_allocation = 1U;
+    assert(wallpaper_io_validate_animation(
+               &metadata, &source, worker_test_allocate,
+               worker_test_release, &spy, worker_test_validate) ==
+           WALLPAPER_MEDIA_RESOURCE_LIMIT);
+    assert(spy.releases == 0U);
+    memset(&spy, 0, sizeof(spy));
+    spy.fail_allocation = 2U;
+    assert(wallpaper_io_validate_animation(
+               &metadata, &source, worker_test_allocate,
+               worker_test_release, &spy, worker_test_validate) ==
+           WALLPAPER_MEDIA_RESOURCE_LIMIT);
+    assert(spy.releases == 1U);
+}
+
+typedef struct {
+    unsigned static_commits;
+    unsigned media_commits;
+    wallpaper_repository_media_t media;
+} worker_commit_spy_t;
+
+static bool worker_commit_static(
+    void *ctx, const wallpaper_commit_metadata_t *metadata,
+    uint32_t *item_id)
+{
+    worker_commit_spy_t *spy = ctx;
+    ++spy->static_commits;
+    assert(metadata->media_kind == WALLPAPER_PROTOCOL_MEDIA_STATIC);
+    *item_id = 1U;
+    return true;
+}
+
+static bool worker_commit_media(
+    void *ctx, const wallpaper_commit_metadata_t *metadata,
+    const wallpaper_repository_media_t *media, uint32_t *item_id)
+{
+    worker_commit_spy_t *spy = ctx;
+    ++spy->media_commits;
+    assert(metadata->media_kind == WALLPAPER_PROTOCOL_MEDIA_ANIMATION);
+    spy->media = *media;
+    *item_id = 2U;
+    return true;
+}
+
+static void test_worker_commit_seam_routes_v1_and_verified_v2_media(void)
+{
+    wallpaper_commit_metadata_t metadata = {
+        .media_kind = WALLPAPER_PROTOCOL_MEDIA_STATIC,
+        .total_length = WALLPAPER_CANONICAL_TOTAL_LENGTH,
+    };
+    worker_commit_spy_t spy = {0};
+    uint32_t item_id = 0U;
+    assert(wallpaper_io_commit_verified_media(
+        &metadata, &spy, worker_commit_static, worker_commit_media,
+        &item_id));
+    assert(spy.static_commits == 1U && spy.media_commits == 0U);
+    metadata.media_kind = WALLPAPER_PROTOCOL_MEDIA_ANIMATION;
+    metadata.package_version = WALLPAPER_ANIMATION_PACKAGE_VERSION;
+    metadata.frame_count = 2U;
+    metadata.total_duration_ticks = 200U;
+    assert(wallpaper_io_commit_verified_media(
+        &metadata, &spy, worker_commit_static, worker_commit_media,
+        &item_id));
+    assert(spy.static_commits == 1U && spy.media_commits == 1U);
+    assert(spy.media.kind == WALLPAPER_MEDIA_ANIMATION);
+    assert(spy.media.package_version == WALLPAPER_ANIMATION_PACKAGE_VERSION);
+    assert(spy.media.frame_count == 2U && spy.media.duration_ticks == 200U);
+}
+
 static void test_successful_commit_with_zero_item_id_is_not_published(void)
 {
     fixture_t fixture;
@@ -1789,6 +2022,9 @@ int main(void)
     test_commit_before_complete_and_sha_mismatch();
     test_valid_commit_sequence_metadata_lifetime_and_publication();
     test_v2_validation_status_and_playback_gate();
+    test_worker_playback_seam_preserves_staging();
+    test_worker_validator_seam_budgets_maps_and_releases();
+    test_worker_commit_seam_routes_v1_and_verified_v2_media();
     test_successful_commit_with_zero_item_id_is_not_published();
     test_storage_failure_mapping_at_every_phase();
     test_sized_read_short_and_overrun_results_fail_safely();

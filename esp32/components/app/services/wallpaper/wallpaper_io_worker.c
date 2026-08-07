@@ -1,3 +1,8 @@
+#ifdef WALLPAPER_IO_WORKER_HOST_TEST
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#else
 #include "wallpaper_io_worker.h"
 
 #include <inttypes.h>
@@ -19,12 +24,156 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "wallpaper_ble_transport.h"
+#include "eebadge/wallpaper_animation.h"
 #include "wallpaper_io_reset_guard.h"
 #include "wallpaper_io_shutdown_guard.h"
 #include "wallpaper_owner_store.h"
 #include "wallpaper_protocol.h"
 #include "wallpaper_repository.h"
 #include "wallpaper_transfer_service.h"
+#endif
+
+typedef bool (*wallpaper_io_animation_item_fn)(void *ctx, uint32_t item_id);
+
+typedef struct {
+    uint32_t item_id;
+    uint32_t request_sequence;
+    bool allowed;
+} wallpaper_io_playback_gate_t;
+
+static bool wallpaper_io_playback_start(
+    wallpaper_transfer_service_t *transfer,
+    wallpaper_io_animation_item_fn item_is_available, void *item_ctx,
+    uint32_t item_id, uint32_t request_sequence,
+    wallpaper_io_playback_gate_t *gate)
+{
+    if (transfer == NULL || item_is_available == NULL || gate == NULL) {
+        return false;
+    }
+    wallpaper_transfer_service_set_playback_active(transfer, false);
+    const bool allowed = !transfer->staging_live &&
+        item_is_available(item_ctx, item_id);
+    if (allowed) {
+        wallpaper_transfer_service_set_playback_active(transfer, true);
+    }
+    *gate = (wallpaper_io_playback_gate_t){
+        .item_id = item_id,
+        .request_sequence = request_sequence,
+        .allowed = allowed,
+    };
+    return true;
+}
+
+static void wallpaper_io_playback_stop(
+    wallpaper_transfer_service_t *transfer)
+{
+    wallpaper_transfer_service_set_playback_active(transfer, false);
+}
+
+static void wallpaper_io_playback_close(
+    wallpaper_transfer_service_t *transfer)
+{
+    wallpaper_io_playback_stop(transfer);
+}
+
+static void wallpaper_io_playback_radio_stop(
+    wallpaper_transfer_service_t *transfer)
+{
+    wallpaper_io_playback_stop(transfer);
+}
+
+static void wallpaper_io_playback_session_replace(
+    wallpaper_transfer_service_t *transfer)
+{
+    wallpaper_io_playback_stop(transfer);
+}
+
+static void wallpaper_io_playback_teardown(
+    wallpaper_transfer_service_t *transfer)
+{
+    wallpaper_io_playback_stop(transfer);
+}
+
+typedef void *(*wallpaper_io_allocate_fn)(
+    void *ctx, size_t bytes, bool psram);
+typedef void (*wallpaper_io_release_fn)(
+    void *ctx, void *memory, bool psram);
+typedef wallpaper_animation_status_t (*wallpaper_io_validate_fn)(
+    const wallpaper_animation_source_t *source, uint8_t *work_buffer,
+    size_t work_buffer_length, uint8_t *scratch, size_t scratch_length,
+    uint16_t *validated_frame_count);
+
+static wallpaper_media_validation_result_t wallpaper_io_validate_animation(
+    const wallpaper_commit_metadata_t *metadata,
+    const wallpaper_animation_source_t *source,
+    wallpaper_io_allocate_fn allocate, wallpaper_io_release_fn release,
+    void *allocation_ctx, wallpaper_io_validate_fn validate)
+{
+    if (metadata == NULL || source == NULL || allocate == NULL ||
+        release == NULL || validate == NULL ||
+        metadata->media_kind != WALLPAPER_PROTOCOL_MEDIA_ANIMATION) {
+        return WALLPAPER_MEDIA_INTERNAL;
+    }
+    uint8_t *work_buffer = allocate(
+        allocation_ctx, WALLPAPER_ANIMATION_FRAME_BYTES, true);
+    if (work_buffer == NULL) {
+        return WALLPAPER_MEDIA_RESOURCE_LIMIT;
+    }
+    uint8_t *scratch = allocate(
+        allocation_ctx, WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES, false);
+    if (scratch == NULL) {
+        release(allocation_ctx, work_buffer, true);
+        return WALLPAPER_MEDIA_RESOURCE_LIMIT;
+    }
+    uint16_t validated_frame_count = 0U;
+    const wallpaper_animation_status_t status = validate(
+        source, work_buffer, WALLPAPER_ANIMATION_FRAME_BYTES, scratch,
+        WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES, &validated_frame_count);
+    release(allocation_ctx, scratch, false);
+    release(allocation_ctx, work_buffer, true);
+    if (status == WALLPAPER_ANIMATION_OK) {
+        return validated_frame_count == metadata->frame_count
+                   ? WALLPAPER_MEDIA_VALID
+                   : WALLPAPER_MEDIA_INVALID;
+    }
+    if (status == WALLPAPER_ANIMATION_READ_FAILED) {
+        return WALLPAPER_MEDIA_IO;
+    }
+    if (status == WALLPAPER_ANIMATION_INVALID_ARGUMENT) {
+        return WALLPAPER_MEDIA_INTERNAL;
+    }
+    return WALLPAPER_MEDIA_INVALID;
+}
+
+typedef bool (*wallpaper_io_commit_static_fn)(
+    void *ctx, const wallpaper_commit_metadata_t *metadata,
+    uint32_t *item_id);
+typedef bool (*wallpaper_io_commit_media_fn)(
+    void *ctx, const wallpaper_commit_metadata_t *metadata,
+    const wallpaper_repository_media_t *media, uint32_t *item_id);
+
+static bool wallpaper_io_commit_verified_media(
+    const wallpaper_commit_metadata_t *metadata, void *ctx,
+    wallpaper_io_commit_static_fn commit_static,
+    wallpaper_io_commit_media_fn commit_media, uint32_t *item_id)
+{
+    if (metadata == NULL || item_id == NULL || commit_static == NULL ||
+        commit_media == NULL) {
+        return false;
+    }
+    if (metadata->media_kind != WALLPAPER_PROTOCOL_MEDIA_ANIMATION) {
+        return commit_static(ctx, metadata, item_id);
+    }
+    const wallpaper_repository_media_t media = {
+        .kind = WALLPAPER_MEDIA_ANIMATION,
+        .package_version = metadata->package_version,
+        .frame_count = metadata->frame_count,
+        .duration_ticks = metadata->total_duration_ticks,
+    };
+    return commit_media(ctx, metadata, &media, item_id);
+}
+
+#ifndef WALLPAPER_IO_WORKER_HOST_TEST
 
 #define WALLPAPER_IO_NVS_NAMESPACE "wallpaper"
 #define WALLPAPER_IO_BLOB_PATH "/wallpapers"
@@ -36,6 +185,11 @@
 #define WALLPAPER_IO_RESET_QUEUE_DEPTH 1U
 #define WALLPAPER_IO_RESET_TIMEOUT_MS 5000U
 #define WALLPAPER_IO_STOP_TIMEOUT_MS 5000U
+
+_Static_assert(WALLPAPER_ANIMATION_FRAME_BYTES == 434312U,
+               "Animated wallpaper validation frame budget changed");
+_Static_assert(WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES == 768U,
+               "Animated wallpaper scratch budget changed");
 
 typedef struct {
     task_wallpaper_t *business;
@@ -207,10 +361,77 @@ static size_t storage_read(
     return length;
 }
 
+static size_t animation_source_read_at(
+    void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
+{
+    return storage_read(ctx, offset, bytes, length);
+}
+
+static void *animation_allocate(
+    void *ctx, size_t bytes, bool psram)
+{
+    (void)ctx;
+    return psram
+               ? heap_caps_malloc(
+                     bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+               : malloc(bytes);
+}
+
+static void animation_release(void *ctx, void *memory, bool psram)
+{
+    (void)ctx;
+    if (psram) {
+        heap_caps_free(memory);
+    } else {
+        free(memory);
+    }
+}
+
+static wallpaper_media_validation_result_t validate_media(
+    void *ctx, const wallpaper_commit_metadata_t *metadata)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    if (worker == NULL) {
+        return WALLPAPER_MEDIA_INTERNAL;
+    }
+    const wallpaper_animation_source_t source = {
+        .read_at = animation_source_read_at,
+        .ctx = worker,
+        .length = metadata->total_length,
+    };
+    return wallpaper_io_validate_animation(
+        metadata, &source, animation_allocate, animation_release, NULL,
+        wallpaper_animation_validate);
+}
+
 static void storage_cooperate(void *ctx)
 {
     (void)ctx;
     vTaskDelay(1U);
+}
+
+static bool commit_static_staging(
+    void *ctx, const wallpaper_commit_metadata_t *metadata,
+    uint32_t *item_id)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
+    memcpy(title, metadata->name, metadata->name_length);
+    return wallpaper_repository_commit_verified_staging(
+        &worker->repository, WALLPAPER_IO_UPLOAD_KEY, title,
+        metadata->total_length, metadata->sha256, item_id);
+}
+
+static bool commit_media_staging(
+    void *ctx, const wallpaper_commit_metadata_t *metadata,
+    const wallpaper_repository_media_t *media, uint32_t *item_id)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
+    memcpy(title, metadata->name, metadata->name_length);
+    return wallpaper_repository_commit_verified_media_staging(
+        &worker->repository, WALLPAPER_IO_UPLOAD_KEY, title,
+        metadata->total_length, metadata->sha256, media, item_id);
 }
 
 static bool storage_commit(
@@ -219,21 +440,20 @@ static bool storage_commit(
 {
     wallpaper_io_worker_t *worker = ctx;
     if (metadata == NULL || item_id == NULL ||
-        metadata->total_length != WALLPAPER_CANONICAL_TOTAL_LENGTH ||
+        (metadata->media_kind == WALLPAPER_PROTOCOL_MEDIA_STATIC &&
+         metadata->total_length != WALLPAPER_CANONICAL_TOTAL_LENGTH) ||
         metadata->name_length > WALLPAPER_NAME_MAX_BYTES) {
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
         return false;
     }
-    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
-    memcpy(title, metadata->name, metadata->name_length);
     if (!eebadge_directory_blob_stream_close(
             &worker->upload_stream)) {
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
         return false;
     }
-    const bool committed = wallpaper_repository_commit_verified_staging(
-        &worker->repository, WALLPAPER_IO_UPLOAD_KEY, title,
-        metadata->total_length, metadata->sha256, item_id);
+    const bool committed = wallpaper_io_commit_verified_media(
+        metadata, worker, commit_static_staging, commit_media_staging,
+        item_id);
     if (!committed) {
         worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
     }
@@ -468,6 +688,7 @@ static void close_transfer_and_release(
     if (worker == NULL) {
         return;
     }
+    wallpaper_io_playback_teardown(&worker->transfer);
     (void)wallpaper_transfer_service_close(&worker->transfer);
     release_transfer_owner_if_no_staging(worker);
 }
@@ -645,9 +866,53 @@ static void copy_entry(
                      ? APP_UI_WALLPAPER_ITEM_BUILT_IN
                      : APP_UI_WALLPAPER_ITEM_CUSTOM;
     item->available = entry->available ? 1U : 0U;
+    item->media_kind = entry->media.kind;
+    item->package_version = entry->media.package_version;
+    item->frame_count = entry->media.frame_count;
+    item->duration_ticks = entry->media.duration_ticks;
     (void)snprintf(item->name, sizeof(item->name), "%s", entry->title);
     (void)snprintf(
         item->blob_key, sizeof(item->blob_key), "%s", entry->blob_key);
+}
+
+static bool animation_item_is_available(
+    const wallpaper_io_worker_t *worker, uint32_t item_id)
+{
+    const size_t total = wallpaper_repository_total_count(&worker->repository);
+    for (size_t index = 0U; index < total; ++index) {
+        const wallpaper_entry_t *entry =
+            wallpaper_repository_at(&worker->repository, index);
+        const uint32_t resolved_item_id =
+            entry != NULL && entry->built_in
+                ? WALLPAPER_IO_BUILTIN_ID_BASE | ((uint32_t)index + 1U)
+                : entry != NULL ? entry->item_id : 0U;
+        if (resolved_item_id == item_id) {
+            return entry->available &&
+                   entry->media.kind == WALLPAPER_MEDIA_ANIMATION;
+        }
+    }
+    return false;
+}
+
+static bool animation_item_is_available_for_gate(
+    void *ctx, uint32_t item_id)
+{
+    return animation_item_is_available(ctx, item_id);
+}
+
+static void publish_playback_gate(
+    wallpaper_io_worker_t *worker,
+    const task_wallpaper_worker_command_t *command, bool allowed)
+{
+    task_wallpaper_worker_result_t result = {
+        .type = TASK_WALLPAPER_RESULT_PLAYBACK_GATE,
+        .payload.playback_gate = {
+            .item_id = command->item_id,
+            .request_sequence = command->request_sequence,
+            .allowed = allowed,
+        },
+    };
+    (void)publish_business_result(worker, &result);
 }
 
 static bool publish_repository_page(
@@ -683,6 +948,7 @@ static bool handle_worker_command(
     const task_wallpaper_worker_command_t *command)
 {
     if (command->type == TASK_WALLPAPER_WORKER_RADIO_START) {
+        wallpaper_io_playback_session_replace(&worker->transfer);
         const bool pairing =
             !wallpaper_owner_store_has_owner(&worker->owner_store);
         const uint32_t passkey = pairing
@@ -792,12 +1058,33 @@ static bool handle_worker_command(
         }
         return false;
     }
+    if (command->type == TASK_WALLPAPER_WORKER_PLAYBACK_START) {
+        if (!task_wallpaper_worker_command_is_current(
+                worker->business, command)) {
+            return false;
+        }
+        wallpaper_io_playback_gate_t gate;
+        if (!wallpaper_io_playback_start(
+                &worker->transfer, animation_item_is_available_for_gate,
+                worker, command->item_id, command->request_sequence,
+                &gate)) {
+            return false;
+        }
+        publish_playback_gate(worker, command, gate.allowed);
+        return false;
+    }
+    if (command->type == TASK_WALLPAPER_WORKER_PLAYBACK_STOP) {
+        wallpaper_io_playback_stop(&worker->transfer);
+        return false;
+    }
     if (command->type == TASK_WALLPAPER_WORKER_CANCEL_TRANSFER) {
+        wallpaper_io_playback_close(&worker->transfer);
         (void)wallpaper_transfer_service_close(&worker->transfer);
         release_transfer_owner_if_no_staging(worker);
         return true;
     }
     if (command->type == TASK_WALLPAPER_WORKER_RADIO_STOP) {
+        wallpaper_io_playback_radio_stop(&worker->transfer);
         close_transfer_and_release(worker);
         wallpaper_ble_transport_stop_advertising(&worker->transport);
         wallpaper_ble_transport_disconnect(&worker->transport);
@@ -819,6 +1106,7 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
         return false;
     }
 
+    wallpaper_io_playback_session_replace(&worker->transfer);
     (void)wallpaper_transfer_service_close(&worker->transfer);
     worker->active_session_epoch = 0U;
     bool reset_succeeded =
@@ -876,6 +1164,10 @@ static esp_err_t initialize_worker_io(wallpaper_io_worker_t *worker)
         .logical_window = WALLPAPER_IO_LOGICAL_WINDOW,
         .repository_count = repository_count(worker),
         .repository_capacity = repository_capacity(worker),
+        .media_validator = {
+            .validate_media = validate_media,
+            .ctx = worker,
+        },
     };
     if (!wallpaper_transfer_service_init(
             &worker->transfer, &port, &transfer_config)) {
@@ -1310,3 +1602,4 @@ bool wallpaper_io_worker_factory_reset(void)
     (void)xSemaphoreGive(s_lifecycle_lock);
     return result;
 }
+#endif /* WALLPAPER_IO_WORKER_HOST_TEST */

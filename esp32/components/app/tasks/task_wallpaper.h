@@ -23,7 +23,9 @@ typedef enum {
     TASK_WALLPAPER_WORKER_RADIO_STOP,
     TASK_WALLPAPER_WORKER_CANCEL_TRANSFER,
     TASK_WALLPAPER_WORKER_LOAD_PAGE,
-    TASK_WALLPAPER_WORKER_DELETE_ITEM
+    TASK_WALLPAPER_WORKER_DELETE_ITEM,
+    TASK_WALLPAPER_WORKER_PLAYBACK_START,
+    TASK_WALLPAPER_WORKER_PLAYBACK_STOP
 } task_wallpaper_worker_command_type_t;
 
 typedef struct {
@@ -31,6 +33,7 @@ typedef struct {
     task_wallpaper_worker_command_type_t type;
     uint16_t page_offset;
     uint32_t item_id;
+    uint32_t request_sequence;
 } task_wallpaper_worker_command_t;
 
 typedef enum {
@@ -38,7 +41,8 @@ typedef enum {
     TASK_WALLPAPER_RESULT_BLE_STATUS,
     TASK_WALLPAPER_RESULT_TRANSFER_STATUS,
     TASK_WALLPAPER_RESULT_COMMIT_COMPLETE,
-    TASK_WALLPAPER_RESULT_DELETE_ITEM
+    TASK_WALLPAPER_RESULT_DELETE_ITEM,
+    TASK_WALLPAPER_RESULT_PLAYBACK_GATE
 } task_wallpaper_worker_result_type_t;
 
 typedef struct {
@@ -78,6 +82,12 @@ typedef struct {
 } task_wallpaper_delete_result_t;
 
 typedef struct {
+    uint32_t item_id;
+    uint32_t request_sequence;
+    bool allowed;
+} task_wallpaper_playback_gate_result_t;
+
+typedef struct {
     uint64_t session_epoch;
     task_wallpaper_worker_result_type_t type;
     union {
@@ -86,6 +96,7 @@ typedef struct {
         task_wallpaper_transfer_result_t transfer;
         task_wallpaper_commit_result_t commit;
         task_wallpaper_delete_result_t delete_item;
+        task_wallpaper_playback_gate_result_t playback_gate;
     } payload;
 } task_wallpaper_worker_result_t;
 
@@ -127,6 +138,9 @@ typedef struct {
     task_wallpaper_worker_command_queue_t worker_command_queue;
     uint64_t hold_started_ms;
     uint32_t sequence;
+    uint32_t playback_item_id;
+    uint32_t playback_request_sequence;
+    app_ui_wallpaper_playback_permission_t playback_permission;
     uint32_t pending_delete_item_id;
     _Atomic uint64_t session_epoch;
     _Atomic bool session_open;

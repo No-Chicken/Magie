@@ -494,12 +494,20 @@ foreach ($token in $deleteCommandTokens) {
     }
 }
 foreach ($contract in @(
-    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 5U\r?$';
-       Failure = 'Wallpaper command ABI version was not advanced to 5' },
-    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 8U\r?$';
-       Failure = 'Wallpaper carousel state ABI version was not advanced to 8' },
-    @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x000f';
-       Failure = 'Wallpaper delete failure ABI value is missing' },
+    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 6U\r?$';
+       Failure = 'Animated wallpaper command ABI version was not advanced to 6' },
+    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 9U\r?$';
+       Failure = 'Animated wallpaper state ABI version was not advanced to 9' },
+    @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001';
+       Failure = 'Wallpaper delete failure UI-only ABI value is missing' },
+    @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002';
+       Failure = 'Wallpaper animation-unavailable UI-only ABI value is missing' },
+    @{ Text = $uiState; Pattern = (
+           '(?s)APP_UI_WALLPAPER_ERROR_INTERNAL\s*=\s*0x000e\s*,\s*' +
+           '//\s*0x000f\.\.0x0011 are reserved for v2 wire-error mapping\.\s*' +
+           'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001\s*,\s*' +
+           'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002');
+       Failure = 'Task 3 wire-error range 0x000f..0x0011 is not reserved' },
     @{ Text = $taskHeader; Pattern = 'TASK_WALLPAPER_WORKER_DELETE_ITEM';
        Failure = 'Wallpaper worker delete command type is missing' },
     @{ Text = $taskHeader; Pattern = (

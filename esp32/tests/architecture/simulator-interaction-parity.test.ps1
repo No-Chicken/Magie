@@ -418,8 +418,8 @@ if ($wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_HOME\b' -or
         '\bWALLPAPER_PAGE_(?:GALLERY|FULLSCREEN)\b') {
     throw 'Firmware Wallpaper page ABI is not HOME/CAROUSEL'
 }
-if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 8U\r?$') {
-    throw 'Firmware UI message ABI is not version 8'
+if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 9U\r?$') {
+    throw 'Firmware UI message ABI is not version 9'
 }
 foreach ($fieldContract in @(
     'uint32_t\s+selected_item_id\s*;',
