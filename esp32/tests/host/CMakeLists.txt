@@ -302,3 +302,14 @@ target_include_directories(spiffs_mount_test PRIVATE
 add_custom_target(spiffs_mount_test_run ALL
     COMMAND $<TARGET_FILE:spiffs_mount_test>
     DEPENDS spiffs_mount_test)
+
+add_executable(wallpaper_animation_package_test
+    wallpaper_animation_package_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
+target_compile_features(wallpaper_animation_package_test PRIVATE c_std_11)
+target_compile_options(wallpaper_animation_package_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_animation_package_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
+add_custom_target(wallpaper_animation_package_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_animation_package_test>
+    DEPENDS wallpaper_animation_package_test)

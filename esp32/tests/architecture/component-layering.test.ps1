@@ -733,10 +733,113 @@ function Test-WallpaperProductionEdges {
     $violations
 }
 
+function Test-WallpaperAnimationLeaf {
+    param([Parameter(Mandatory = $true)][string]$ProjectRoot)
+
+    $violations = [Collections.Generic.List[object]]::new()
+    function Add-LeafViolation {
+        param([Parameter(Mandatory = $true)][string]$Code,
+              [Parameter(Mandatory = $true)][string]$Path)
+        $violations.Add([pscustomobject]@{ Code = $Code; Path = $Path })
+    }
+    $componentRoot = Join-Path $ProjectRoot 'components/wallpaper_animation'
+    $cmakePath = Join-Path $componentRoot 'CMakeLists.txt'
+    if (-not (Test-Path -LiteralPath $cmakePath -PathType Leaf)) {
+        Add-LeafViolation -Code 'WALLPAPER_ANIMATION_COMPONENT_MISSING' `
+            -Path $cmakePath
+        return $violations
+    }
+    $registration = Get-EEBadgeComponentRegistration -CMakePath $cmakePath `
+        -ProjectRoot $ProjectRoot
+    if ($registration.Invalid -or @($registration.Requires).Count -ne 0) {
+        Add-LeafViolation -Code 'WALLPAPER_ANIMATION_NOT_LEAF' -Path $cmakePath
+    }
+    foreach ($source in @(Get-ChildItem -LiteralPath $componentRoot -Recurse `
+            -File | Where-Object { $_.Extension -in @('.c', '.h') })) {
+        $text = [IO.File]::ReadAllText($source.FullName, [Text.Encoding]::UTF8)
+        if ($text -match '(?im)^\s*#\s*include\s*[<"](?:esp_|freertos/|lvgl|eebadge/storage|bsp_|app\.h|ui\.h|nimble|ble)' -or
+            $text -match '(?i)\b(?:esp_|lvgl|eebadge_(?:blob|kv|nvs|spiffs)|bsp_|app_|ui_|ble_|nimble_)') {
+            Add-LeafViolation -Code 'WALLPAPER_ANIMATION_FORBIDDEN_DEPENDENCY' `
+                -Path $source.FullName
+        }
+    }
+    $violations
+}
+
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $baseline = @(Test-EEBadgeArchitecture -ProjectRoot $projectRoot)
 if ($baseline.Count -ne 0) {
     throw "Baseline architecture violations: $($baseline.Code -join ', ')"
+}
+$leafBaseline = @(Test-WallpaperAnimationLeaf -ProjectRoot $projectRoot)
+if ($leafBaseline.Count -ne 0) {
+    throw "Wallpaper animation leaf violations: $($leafBaseline.Code -join ', ')"
+}
+
+$animationFixture = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-wallpaper-animation-leaf-' + [Guid]::NewGuid().ToString('N'))
+try {
+    $fixtureComponent = Join-Path $animationFixture (
+        'components/wallpaper_animation')
+    [void](New-Item -ItemType Directory -Path $fixtureComponent -Force)
+    Set-Content -LiteralPath (Join-Path $fixtureComponent 'CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(SRCS "wallpaper_animation.c" REQUIRES eebadge_storage)
+'@
+    Set-Content -LiteralPath (Join-Path $fixtureComponent 'wallpaper_animation.c') `
+        -Encoding utf8 -Value 'void wallpaper_animation_fixture(void) {}'
+    $fixtureCodes = @(Test-WallpaperAnimationLeaf -ProjectRoot $animationFixture |
+        ForEach-Object { $_.Code })
+    if ($fixtureCodes -cnotcontains 'WALLPAPER_ANIMATION_NOT_LEAF') {
+        throw 'Wallpaper animation storage fixture was not rejected'
+    }
+} finally {
+    if (Test-Path -LiteralPath $animationFixture) {
+        Remove-Item -LiteralPath $animationFixture -Recurse -Force
+    }
+}
+
+$leafDependentFixture = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-wallpaper-animation-dependents-' + [Guid]::NewGuid().ToString('N'))
+try {
+    foreach ($component in @(
+            'app', 'ui', 'app_events', 'bsp_eebadge', 'eebadge_storage',
+            'wallpaper_animation')) {
+        [void](New-Item -ItemType Directory -Path (
+                Join-Path $leafDependentFixture "components/$component") -Force)
+    }
+    [void](New-Item -ItemType Directory -Path (
+            Join-Path $leafDependentFixture 'main') -Force)
+    $registrations = @{
+        'components/app/CMakeLists.txt' =
+            'idf_component_register(SRCS "app.c" REQUIRES wallpaper_animation)'
+        'components/ui/CMakeLists.txt' =
+            'idf_component_register(SRCS "ui.c")'
+        'components/app_events/CMakeLists.txt' =
+            'idf_component_register(SRCS "events.c")'
+        'components/bsp_eebadge/CMakeLists.txt' =
+            'idf_component_register(SRCS "bsp.c" REQUIRES wallpaper_animation)'
+        'components/eebadge_storage/CMakeLists.txt' =
+            'idf_component_register(SRCS "storage.c")'
+        'components/wallpaper_animation/CMakeLists.txt' =
+            'idf_component_register(SRCS "wallpaper_animation.c")'
+        'main/CMakeLists.txt' =
+            'idf_component_register(SRCS "main.c" REQUIRES app ui app_events bsp_eebadge)'
+    }
+    foreach ($entry in $registrations.GetEnumerator()) {
+        Set-Content -LiteralPath (Join-Path $leafDependentFixture $entry.Key) `
+            -Encoding utf8 -Value $entry.Value
+    }
+    $dependentCodes = @(Test-EEBadgeDependencyPolicy `
+        -ProjectRoot $leafDependentFixture | ForEach-Object { $_.Code })
+    if ($dependentCodes -ccontains 'APP_ILLEGAL_DEPENDENCY' -or
+        $dependentCodes -ccontains 'BSP_ILLEGAL_DEPENDENCY') {
+        throw 'Wallpaper animation leaf dependents were not permitted'
+    }
+} finally {
+    if (Test-Path -LiteralPath $leafDependentFixture) {
+        Remove-Item -LiteralPath $leafDependentFixture -Recurse -Force
+    }
 }
 
 $registrationFixture = Join-Path ([IO.Path]::GetTempPath()) (

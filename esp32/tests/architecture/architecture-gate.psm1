@@ -1000,7 +1000,8 @@ function Test-EEBadgeDependencyPolicy {
         app = @{
             Allowed = @(
                 'app_events', 'eebadge_storage', 'esp_timer',
-                'esp_hw_support', 'bt', 'nvs_flash', 'spiffs')
+                'esp_hw_support', 'bt', 'nvs_flash', 'spiffs',
+                'wallpaper_animation')
             Code = 'APP_ILLEGAL_DEPENDENCY'
         }
         ui = @{
@@ -1016,7 +1017,8 @@ function Test-EEBadgeDependencyPolicy {
                 'esp_lcd', 'esp_lcd_co5300', 'esp_lvgl_adapter',
                 'esp_lcd_touch', 'esp_lcd_touch_cst9217', 'lvgl',
                 'esp_driver_gpio', 'esp_driver_i2c', 'esp_driver_spi',
-                'esp_timer', 'heap', 'eebadge_storage')
+                'esp_timer', 'heap', 'eebadge_storage',
+                'wallpaper_animation')
             Code = 'BSP_ILLEGAL_DEPENDENCY'
         }
         eebadge_storage = @{
