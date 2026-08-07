@@ -12,7 +12,7 @@
 
 #define HEADER_BYTES 64U
 #define DIRECTORY_BYTES 20U
-#define PACKAGE_BYTES 32768U
+#define PACKAGE_BYTES (2U * 1024U * 1024U)
 
 static uint8_t s_package[PACKAGE_BYTES];
 static uint8_t s_frame[BSP_WALLPAPER_RGB565_BYTES];
@@ -182,6 +182,51 @@ static void make_max_frame_package(void)
     fake_runtime_animation_set_blob(s_package, record_offset);
 }
 
+static void make_dense_max_frame_package(void)
+{
+    const uint16_t frame_count = 120U;
+    const uint32_t payload_offset =
+        HEADER_BYTES + (uint32_t)frame_count * DIRECTORY_BYTES;
+    uint32_t record_offset = payload_offset;
+    memset(s_package, 0, sizeof(s_package));
+    for (uint16_t frame = 0U; frame < frame_count; ++frame) {
+        const uint16_t pixel = (uint16_t)(UINT16_C(0x1200) + frame);
+        const uint32_t frame_offset =
+            (record_offset + 3U) & ~UINT32_C(3);
+        record_offset = frame_offset;
+        for (uint16_t tile = 0U; tile < 900U; ++tile) {
+            record_offset = append_tile(record_offset, tile, pixel);
+        }
+        for (uint32_t offset = 0U; offset < sizeof(s_frame); offset += 2U) {
+            put_u16(s_frame, offset, pixel);
+        }
+        const uint32_t directory =
+            HEADER_BYTES + (uint32_t)frame * DIRECTORY_BYTES;
+        put_u32(s_package, directory, frame_offset);
+        put_u32(s_package, directory + 4U, record_offset - frame_offset);
+        put_u16(s_package, directory + 8U, 100U);
+        put_u16(s_package, directory + 10U, frame == 0U ? 1U : 0U);
+        put_u16(s_package, directory + 12U, 900U);
+        put_u32(s_package, directory + 16U, crc32(s_frame, sizeof(s_frame)));
+    }
+    memcpy(s_package, "EEPA", 4U);
+    s_package[4] = 1U;
+    s_package[5] = 1U;
+    s_package[6] = 16U;
+    s_package[7] = 16U;
+    put_u16(s_package, 8U, 466U);
+    put_u16(s_package, 10U, 466U);
+    put_u16(s_package, 12U, frame_count);
+    put_u16(s_package, 14U, DIRECTORY_BYTES);
+    put_u32(s_package, 16U, 12000U);
+    put_u32(s_package, 20U, HEADER_BYTES);
+    put_u32(s_package, 24U, payload_offset);
+    put_u32(s_package, 28U, record_offset);
+    put_u32(s_package, 36U, crc32(s_package, 36U));
+    assert(record_offset <= UINT32_C(5242880));
+    fake_runtime_animation_set_blob(s_package, record_offset);
+}
+
 static void test_core_ownership_and_clock_regression(void)
 {
     bsp_wallpaper_animation_core_t core;
@@ -316,6 +361,62 @@ static void test_player_owns_canonical_blob_key(void)
                unterminated, 13U, &player) == ESP_ERR_INVALID_ARG);
 }
 
+static void test_dense_max_package_has_bounded_storage_io(void)
+{
+    bsp_wallpaper_image_t cover = {0};
+    bsp_wallpaper_animation_player_t *player = NULL;
+    bsp_wallpaper_animation_frame_t frame;
+    fake_runtime_reset();
+    make_dense_max_frame_package();
+    const size_t package_bytes = fake_runtime_animation_length();
+    assert(bsp_wallpaper_animation_cover_load(
+               "wp_00000001.bin", &cover) == ESP_OK);
+    const size_t cover_reads = fake_runtime_read_count();
+    const size_t cover_bytes = fake_runtime_read_bytes();
+    fprintf(stderr, "dense_io cover_calls=%zu cover_bytes=%zu\n",
+            cover_reads, cover_bytes);
+    assert(cover_reads <= 2000U);
+    assert(cover_bytes <= package_bytes * 2U);
+    bsp_wallpaper_image_release(&cover);
+
+    const size_t before_start_calls = fake_runtime_read_count();
+    const size_t before_start_bytes = fake_runtime_read_bytes();
+    assert(bsp_wallpaper_animation_start(
+               "wp_00000001.bin", 15U, &player) == ESP_OK);
+    const size_t startup_calls =
+        fake_runtime_read_count() - before_start_calls;
+    const size_t startup_bytes =
+        fake_runtime_read_bytes() - before_start_bytes;
+    fprintf(stderr,
+            "dense_io startup_calls=%zu startup_bytes=%zu package=%zu\n",
+            startup_calls, startup_bytes, package_bytes);
+    assert(startup_calls <= 2000U);
+    assert(startup_bytes <= package_bytes * 2U);
+    const size_t before_loop_calls = fake_runtime_read_count();
+    const size_t before_loop_bytes = fake_runtime_read_bytes();
+    uint64_t now_us = 0U;
+    for (uint16_t index = 0U; index < 120U; ++index) {
+        fake_runtime_complete_decode();
+        assert(bsp_wallpaper_animation_poll_frame(player, now_us, &frame));
+        bsp_wallpaper_animation_release_frame(
+            player, frame.slot, frame.sequence);
+        now_us += UINT64_C(100000);
+    }
+    const size_t loop_calls =
+        fake_runtime_read_count() - before_loop_calls;
+    const size_t loop_bytes =
+        fake_runtime_read_bytes() - before_loop_bytes;
+    fprintf(stderr,
+            "dense_io startup_calls=%zu startup_bytes=%zu "
+            "loop_calls=%zu loop_bytes=%zu package=%zu\n",
+            startup_calls, startup_bytes, loop_calls, loop_bytes,
+            package_bytes);
+    assert(loop_calls <= 2000U);
+    assert(loop_bytes <= package_bytes * 2U);
+    bsp_wallpaper_animation_request_stop(player);
+    bsp_wallpaper_animation_destroy(player);
+}
+
 static void test_player_does_not_read_past_exact_16_byte_key(void)
 {
 #ifdef _WIN32
@@ -437,6 +538,7 @@ int main(void)
     test_player_decode_release_loop_and_stop();
     test_underrun_holds_last_frame_without_catch_up();
     test_player_owns_canonical_blob_key();
+    test_dense_max_package_has_bounded_storage_io();
     test_player_does_not_read_past_exact_16_byte_key();
     test_max_frame_sequential_playback_has_bounded_reads();
     test_failures_and_cover_ownership();

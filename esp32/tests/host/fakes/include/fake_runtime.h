@@ -28,6 +28,7 @@ size_t fake_runtime_free_count(void);
 size_t fake_runtime_task_create_count(void);
 size_t fake_runtime_task_delete_count(void);
 size_t fake_runtime_read_count(void);
+size_t fake_runtime_read_bytes(void);
 size_t fake_runtime_free_while_read_count(void);
 size_t fake_runtime_wrong_key_read_count(void);
 size_t fake_runtime_keyed_read_count(void);

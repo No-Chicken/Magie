@@ -25,6 +25,7 @@ extern void bsp_wallpaper_host_free(void *pixels);
 #endif
 
 #define BSP_WALLPAPER_DIRECTORY "/wallpapers"
+#define BSP_WALLPAPER_SOURCE_CACHE_BYTES 2048U
 
 struct bsp_wallpaper_animation_player {
 #ifdef ESP_PLATFORM
@@ -39,6 +40,9 @@ struct bsp_wallpaper_animation_player {
     eebadge_directory_context_t directory;
     eebadge_blob_store_t blobs;
     char blob_key[BSP_WALLPAPER_BLOB_KEY_BYTES];
+    uint8_t source_cache[BSP_WALLPAPER_SOURCE_CACHE_BYTES];
+    uint32_t source_cache_offset;
+    size_t source_cache_length;
     uint8_t *pixels[BSP_WALLPAPER_ANIMATION_SLOT_COUNT];
     lv_image_dsc_t descriptors[BSP_WALLPAPER_ANIMATION_SLOT_COUNT];
     uint8_t scratch[WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES];
@@ -144,13 +148,10 @@ static bool find_blob(void *context, const char *key, uint32_t size)
 }
 #endif
 
-static size_t source_read(void *context, uint32_t offset, uint8_t *bytes,
-                          size_t length)
+static size_t source_backend_read(
+    struct bsp_wallpaper_animation_player *player, uint32_t offset,
+    uint8_t *bytes, size_t length)
 {
-    struct bsp_wallpaper_animation_player *player = context;
-    if (player == NULL || bytes == NULL) {
-        return 0U;
-    }
 #ifdef ESP_PLATFORM
     return eebadge_blob_read(&player->blobs, player->blob_key, offset, bytes, length)
                ? length
@@ -159,6 +160,44 @@ static size_t source_read(void *context, uint32_t offset, uint8_t *bytes,
     return fake_runtime_animation_read_keyed(
         player->blob_key, offset, bytes, length);
 #endif
+}
+
+static size_t source_read(void *context, uint32_t offset, uint8_t *bytes,
+                          size_t length)
+{
+    struct bsp_wallpaper_animation_player *player = context;
+    if (player == NULL || bytes == NULL || length == 0U ||
+        offset > player->source.length ||
+        length > player->source.length - offset) {
+        return 0U;
+    }
+    if (offset >= player->source_cache_offset &&
+        offset - player->source_cache_offset <= player->source_cache_length &&
+        length <= player->source_cache_length -
+                      (offset - player->source_cache_offset)) {
+        memcpy(
+            bytes,
+            &player->source_cache[offset - player->source_cache_offset],
+            length);
+        return length;
+    }
+    if (length > sizeof(player->source_cache)) {
+        return source_backend_read(player, offset, bytes, length);
+    }
+    size_t fill = player->source.length - offset;
+    if (fill > sizeof(player->source_cache)) {
+        fill = sizeof(player->source_cache);
+    }
+    const size_t actual = source_backend_read(
+        player, offset, player->source_cache, fill);
+    if (actual != fill) {
+        player->source_cache_length = 0U;
+        return 0U;
+    }
+    player->source_cache_offset = offset;
+    player->source_cache_length = fill;
+    memcpy(bytes, player->source_cache, length);
+    return length;
 }
 
 static esp_err_t open_source(struct bsp_wallpaper_animation_player *player,

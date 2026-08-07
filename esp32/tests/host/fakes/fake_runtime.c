@@ -35,6 +35,7 @@ static size_t s_animation_fail_after = (size_t)-1;
 static size_t s_animation_task_creates;
 static size_t s_animation_task_deletes;
 static size_t s_animation_reads;
+static size_t s_animation_read_bytes;
 static bool s_animation_fail_task_create;
 static bool s_animation_fail_reads;
 static fake_runtime_read_hook_t s_animation_read_hook;
@@ -67,6 +68,7 @@ void fake_runtime_reset(void)
     s_animation_task_creates = 0U;
     s_animation_task_deletes = 0U;
     s_animation_reads = 0U;
+    s_animation_read_bytes = 0U;
     s_animation_fail_task_create = false;
     s_animation_fail_reads = false;
     s_animation_read_hook = NULL;
@@ -127,6 +129,7 @@ size_t fake_runtime_free_count(void) { return s_animation_frees; }
 size_t fake_runtime_task_create_count(void) { return s_animation_task_creates; }
 size_t fake_runtime_task_delete_count(void) { return s_animation_task_deletes; }
 size_t fake_runtime_read_count(void) { return s_animation_reads; }
+size_t fake_runtime_read_bytes(void) { return s_animation_read_bytes; }
 size_t fake_runtime_free_while_read_count(void) { return s_animation_free_while_read; }
 size_t fake_runtime_wrong_key_read_count(void) { return s_animation_wrong_key_reads; }
 size_t fake_runtime_keyed_read_count(void) { return s_animation_keyed_reads; }
@@ -183,6 +186,7 @@ size_t fake_runtime_animation_read(uint32_t offset, uint8_t *bytes,
                                    size_t length)
 {
     ++s_animation_reads;
+    s_animation_read_bytes += length;
     return animation_read_bytes(offset, bytes, length);
 }
 
@@ -190,6 +194,7 @@ size_t fake_runtime_animation_read_keyed(
     const char *key, uint32_t offset, uint8_t *bytes, size_t length)
 {
     ++s_animation_reads;
+    s_animation_read_bytes += length;
     ++s_animation_keyed_reads;
     if (key == NULL || strcmp(key, s_animation_expected_key) != 0) {
         ++s_animation_wrong_key_reads;
