@@ -70,6 +70,14 @@ static void put_u32(uint8_t *bytes, uint32_t offset, uint32_t value)
     bytes[offset + 3U] = (uint8_t)(value >> 24U);
 }
 
+static uint32_t get_u32(const uint8_t *bytes, uint32_t offset)
+{
+    return (uint32_t)bytes[offset] |
+           ((uint32_t)bytes[offset + 1U] << 8U) |
+           ((uint32_t)bytes[offset + 2U] << 16U) |
+           ((uint32_t)bytes[offset + 3U] << 24U);
+}
+
 static uint16_t tile_pixels(uint16_t tile_index)
 {
     const uint16_t x = (uint16_t)(tile_index % 30U);
@@ -177,6 +185,45 @@ static void build_package(package_builder_t *builder)
     put_u16(builder->bytes, HEADER_BYTES + DIRECTORY_BYTES + 12U, 1U);
     put_u32(builder->bytes, HEADER_BYTES + DIRECTORY_BYTES + 16U, frame_one_crc);
     builder->length = payload_end;
+}
+
+static void replace_delta_tile_encoding(
+    package_builder_t *builder, const uint8_t *encoded,
+    uint16_t encoded_length, const uint16_t pixels[256])
+{
+    uint8_t frame[WALLPAPER_ANIMATION_FRAME_BYTES];
+    const uint32_t directory = HEADER_BYTES + DIRECTORY_BYTES;
+    const uint32_t record_offset = get_u32(builder->bytes, directory);
+    const uint32_t encoded_offset = record_offset + TILE_RECORD_HEADER_BYTES;
+    assert(encoded_length <= WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES);
+    assert(encoded_offset + encoded_length <= PACKAGE_CAPACITY);
+    memcpy(builder->bytes + encoded_offset, encoded, encoded_length);
+    put_u16(builder->bytes, record_offset + 6U, encoded_length);
+    put_u32(builder->bytes, directory + 4U,
+            TILE_RECORD_HEADER_BYTES + encoded_length);
+    builder->length = encoded_offset + encoded_length;
+    put_u32(builder->bytes, 28U, builder->length);
+
+    fill_frame(frame, UINT16_C(0x1234));
+    for (uint16_t y = 0U; y < 16U; ++y) {
+        for (uint16_t x = 0U; x < 16U; ++x) {
+            put_u16(frame, (uint32_t)(y * 466U + x) * 2U,
+                    pixels[(uint16_t)(y * 16U + x)]);
+        }
+    }
+    put_u32(builder->bytes, directory + 16U, crc32(frame, sizeof(frame)));
+    refresh_header_crc(builder);
+}
+
+static wallpaper_animation_status_t validate_package(
+    package_builder_t *builder)
+{
+    uint8_t frame[WALLPAPER_ANIMATION_FRAME_BYTES];
+    uint8_t scratch[WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES];
+    wallpaper_animation_source_t source = memory_source(
+        builder->bytes, builder->length);
+    return wallpaper_animation_validate(
+        &source, frame, sizeof(frame), scratch, sizeof(scratch), NULL);
 }
 
 static void assert_invalid(package_builder_t *builder)
@@ -297,10 +344,102 @@ static void test_adversarial_packages(void)
     assert_invalid(&package);
 }
 
+static void test_packbits_requires_canonical_tokenization(void)
+{
+    package_builder_t package;
+    uint16_t pixels[256];
+    uint8_t encoded[WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES];
+    uint32_t cursor;
+
+    for (uint16_t index = 0U; index < 256U; ++index) {
+        pixels[index] = UINT16_C(0xabcd);
+    }
+    cursor = 0U;
+    for (uint16_t token = 0U; token < 2U; ++token) {
+        encoded[cursor++] = UINT8_C(0x7f);
+        for (uint16_t index = 0U; index < 128U; ++index) {
+            put_u16(encoded, cursor, UINT16_C(0xabcd));
+            cursor += 2U;
+        }
+    }
+    build_package(&package);
+    replace_delta_tile_encoding(
+        &package, encoded, (uint16_t)cursor, pixels);
+    wallpaper_animation_status_t status = validate_package(&package);
+    fprintf(stderr, "literalized_repeat_status=%d\n", (int)status);
+    assert(status == WALLPAPER_ANIMATION_RLE_INVALID);
+
+    cursor = 0U;
+    encoded[cursor++] = UINT8_C(0xfe);
+    put_u16(encoded, cursor, UINT16_C(0xabcd));
+    cursor += 2U;
+    encoded[cursor++] = UINT8_C(0xff);
+    put_u16(encoded, cursor, UINT16_C(0xabcd));
+    cursor += 2U;
+    encoded[cursor++] = 0U;
+    put_u16(encoded, cursor, UINT16_C(0xabcd));
+    cursor += 2U;
+    build_package(&package);
+    replace_delta_tile_encoding(
+        &package, encoded, (uint16_t)cursor, pixels);
+    status = validate_package(&package);
+    fprintf(stderr, "nonmaximal_repeat_status=%d\n", (int)status);
+    assert(status == WALLPAPER_ANIMATION_RLE_INVALID);
+
+    for (uint16_t index = 0U; index < 256U; ++index) {
+        pixels[index] = (uint16_t)(index + 1U);
+    }
+    cursor = 0U;
+    const uint16_t literal_lengths[] = {64U, 64U, 128U};
+    uint16_t pixel_index = 0U;
+    for (size_t token = 0U;
+         token < sizeof(literal_lengths) / sizeof(literal_lengths[0]);
+         ++token) {
+        const uint16_t length = literal_lengths[token];
+        encoded[cursor++] = (uint8_t)(length - 1U);
+        for (uint16_t index = 0U; index < length; ++index) {
+            put_u16(encoded, cursor, pixels[pixel_index++]);
+            cursor += 2U;
+        }
+    }
+    build_package(&package);
+    replace_delta_tile_encoding(
+        &package, encoded, (uint16_t)cursor, pixels);
+    status = validate_package(&package);
+    fprintf(stderr, "avoidable_literal_split_status=%d\n", (int)status);
+    assert(status == WALLPAPER_ANIMATION_RLE_INVALID);
+}
+
+static void test_packbits_canonical_run_boundaries(void)
+{
+    package_builder_t package;
+    uint16_t pixels[256];
+    const uint8_t encoded[] = {
+        0xfe, 0x11, 0x11,
+        0xff, 0x22, 0x22,
+        0x00, 0x22, 0x22,
+    };
+    for (uint16_t index = 0U; index < 127U; ++index) {
+        pixels[index] = UINT16_C(0x1111);
+    }
+    for (uint16_t index = 127U; index < 256U; ++index) {
+        pixels[index] = UINT16_C(0x2222);
+    }
+    build_package(&package);
+    replace_delta_tile_encoding(
+        &package, encoded, (uint16_t)sizeof(encoded), pixels);
+    assert(validate_package(&package) == WALLPAPER_ANIMATION_OK);
+
+    build_package(&package);
+    assert(validate_package(&package) == WALLPAPER_ANIMATION_OK);
+}
+
 int main(void)
 {
     test_two_frame_package();
     test_adversarial_packages();
+    test_packbits_requires_canonical_tokenization();
+    test_packbits_canonical_run_boundaries();
     puts("WALLPAPER_ANIMATION_PACKAGE_TESTS_OK");
     return 0;
 }

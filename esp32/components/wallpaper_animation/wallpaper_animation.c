@@ -74,6 +74,92 @@ static uint16_t tile_pixel_count(uint16_t tile_index)
     return (uint16_t)(width * height);
 }
 
+static uint32_t tile_frame_offset(
+    uint16_t tile_index, uint16_t tile_width, uint16_t pixel_index)
+{
+    const uint32_t frame_pixel =
+        ((uint32_t)(tile_index / 30U) * EEPA_TILE_HEIGHT +
+         (uint32_t)(pixel_index / tile_width)) * EEPA_WIDTH +
+        (uint32_t)(tile_index % 30U) * EEPA_TILE_WIDTH +
+        (uint32_t)(pixel_index % tile_width);
+    return frame_pixel * 2U;
+}
+
+static bool tile_pixels_equal(
+    const uint8_t *output, uint16_t tile_index, uint16_t tile_width,
+    uint16_t left, uint16_t right)
+{
+    const uint32_t left_offset =
+        tile_frame_offset(tile_index, tile_width, left);
+    const uint32_t right_offset =
+        tile_frame_offset(tile_index, tile_width, right);
+    return output[left_offset] == output[right_offset] &&
+           output[left_offset + 1U] == output[right_offset + 1U];
+}
+
+static bool canonical_rle_matches(
+    const uint8_t *encoded, uint16_t encoded_length,
+    const uint8_t *output, uint16_t tile_index, uint16_t tile_width,
+    uint16_t decoded_pixels)
+{
+    uint32_t input = 0U;
+    uint16_t pixel = 0U;
+    while (pixel < decoded_pixels) {
+        uint16_t run = 1U;
+        while (run < 128U && pixel + run < decoded_pixels &&
+               tile_pixels_equal(
+                   output, tile_index, tile_width, pixel,
+                   (uint16_t)(pixel + run))) {
+            ++run;
+        }
+        if (run >= 2U) {
+            const uint32_t output_offset =
+                tile_frame_offset(tile_index, tile_width, pixel);
+            if (input + 3U > encoded_length ||
+                encoded[input] !=
+                    (uint8_t)(UINT8_C(0x80) | (uint8_t)(run - 1U)) ||
+                encoded[input + 1U] != output[output_offset] ||
+                encoded[input + 2U] != output[output_offset + 1U]) {
+                return false;
+            }
+            input += 3U;
+            pixel = (uint16_t)(pixel + run);
+            continue;
+        }
+
+        const uint16_t literal_start = pixel;
+        uint16_t literal_length = 1U;
+        while (literal_length < 128U &&
+               literal_start + literal_length < decoded_pixels) {
+            const uint16_t candidate =
+                (uint16_t)(literal_start + literal_length);
+            if (candidate + 1U < decoded_pixels &&
+                tile_pixels_equal(
+                    output, tile_index, tile_width, candidate,
+                    (uint16_t)(candidate + 1U))) {
+                break;
+            }
+            ++literal_length;
+        }
+        if (input + 1U + (uint32_t)literal_length * 2U > encoded_length ||
+            encoded[input++] != (uint8_t)(literal_length - 1U)) {
+            return false;
+        }
+        for (uint16_t index = 0U; index < literal_length; ++index) {
+            const uint32_t output_offset = tile_frame_offset(
+                tile_index, tile_width,
+                (uint16_t)(literal_start + index));
+            if (encoded[input] != output[output_offset] ||
+                encoded[input + 1U] != output[output_offset + 1U]) {
+                return false;
+            }
+            input += 2U;
+        }
+        pixel = (uint16_t)(literal_start + literal_length);
+    }
+    return input == encoded_length;
+}
+
 static wallpaper_animation_status_t read_directory_entry(
     const wallpaper_animation_source_t *source,
     const wallpaper_animation_header_t *header, uint16_t frame_index,
@@ -371,12 +457,9 @@ static wallpaper_animation_status_t decode_tile(
             return WALLPAPER_ANIMATION_RLE_INVALID;
         }
         for (pixel_index = 0U; pixel_index < run; ++pixel_index) {
-            uint32_t frame_pixel =
-                ((uint32_t)(tile_index / 30U) * EEPA_TILE_HEIGHT +
-                 (uint32_t)((produced + pixel_index) / tile_width)) * EEPA_WIDTH +
-                (uint32_t)(tile_index % 30U) * EEPA_TILE_WIDTH +
-                (uint32_t)((produced + pixel_index) % tile_width);
-            uint32_t output_offset = frame_pixel * 2U;
+            uint32_t output_offset = tile_frame_offset(
+                tile_index, tile_width,
+                (uint16_t)(produced + pixel_index));
             uint32_t pixel_offset = repeat ? input : input + (uint32_t)pixel_index * 2U;
             output[output_offset] = scratch[pixel_offset];
             output[output_offset + 1U] = scratch[pixel_offset + 1U];
@@ -385,6 +468,11 @@ static wallpaper_animation_status_t decode_tile(
         produced = (uint16_t)(produced + run);
     }
     if (produced != decoded_pixels) {
+        return WALLPAPER_ANIMATION_RLE_INVALID;
+    }
+    if (!canonical_rle_matches(
+            scratch, encoded_length, output, tile_index, tile_width,
+            decoded_pixels)) {
         return WALLPAPER_ANIMATION_RLE_INVALID;
     }
     *cursor += EEPA_TILE_RECORD_HEADER_BYTES + encoded_length;

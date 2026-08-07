@@ -83,7 +83,7 @@ all exercised.
 | `docs/protocols/wallpaper-transfer-v2.md` | `4c387c698b2ff2deaf1186bb94264daf3cbee9bc36a5aa2a9a1f0c324c428a07` |
 | `esp32/tools/README.md` | `057723572ff8525eb28f0c34de17d0e2b09bc008f4278e307aff22f0cbd7c686` |
 | `esp32/tools/wallpaper-animation/README.md` | `ee799df56bd035cc7bc06dc145c4b28607b6edd147818ac7fefa6911dab884b4` |
-| `esp32/tools/wallpaper-animation/eepa_conformance.py` | `9c054582b4f303946acf8613a92d6df9423292b4a36db4684497ffd8bc935e6e` |
+| `esp32/tools/wallpaper-animation/eepa_conformance.py` | `0700b772f7a46a558a95dd8a650ee64492c11d838369c2168763ac78686bfce9` |
 | `esp32/tools/wallpaper-animation/ble_upload.ps1` | `0c21adb330397f1b14c2dc3b2de559c2c586bc8d3a04d38d768990bd70e6734f` |
 | `esp32/tests/fixtures/wallpaper-animation/eepa-two-frame-valid.bin` | `5d8111cce0e6ebf48789513365c9ec9eacad2fdd462da42f1f96b209267062d3` |
 | `esp32/tests/fixtures/wallpaper-animation/eepa-bad-frame-crc.bin` | `d4cc5760f4ae511708cea2bc03e6204de7b267271569567a0ae7a3d3fdd80a10` |

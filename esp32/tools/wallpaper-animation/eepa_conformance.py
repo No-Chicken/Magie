@@ -174,6 +174,8 @@ def decode_rle(encoded: bytes, expected_pixels: int, label: str) -> bytes:
         cursor += needed
     if cursor != len(encoded) or len(out) != expected_pixels * 2:
         raise EepaError(f"{label}: PackBits output does not exactly fill tile")
+    if encode_packbits(bytes(out)) != encoded:
+        raise EepaError(f"{label}: PackBits tokenization is noncanonical")
     return bytes(out)
 
 
