@@ -22,13 +22,34 @@ typedef enum {
     WALLPAPER_TRANSFER_STORAGE_FULL = 2
 } wallpaper_transfer_storage_error_t;
 
+typedef enum {
+    WALLPAPER_MEDIA_VALID = 0,
+    WALLPAPER_MEDIA_INVALID,
+    WALLPAPER_MEDIA_RESOURCE_LIMIT,
+    WALLPAPER_MEDIA_IO,
+    WALLPAPER_MEDIA_INTERNAL,
+} wallpaper_media_validation_result_t;
+
 typedef struct {
     uint32_t transfer_id;
     uint32_t total_length;
     uint8_t sha256[WALLPAPER_SHA256_BYTES];
     uint8_t name[WALLPAPER_NAME_MAX_BYTES];
     uint8_t name_length;
+    wallpaper_protocol_media_kind_t media_kind;
+    uint16_t frame_count;
+    uint8_t package_version;
+    uint32_t total_duration_ticks;
+    uint8_t tile_width;
+    uint8_t tile_height;
+    uint8_t protocol_version;
 } wallpaper_commit_metadata_t;
+
+typedef struct {
+    wallpaper_media_validation_result_t (*validate_media)(
+        void *ctx, const wallpaper_commit_metadata_t *metadata);
+    void *ctx;
+} wallpaper_media_validator_port_t;
 
 typedef struct {
     bool (*begin)(void *ctx, uint32_t transfer_id, uint32_t total_length);
@@ -75,6 +96,7 @@ typedef struct {
     uint16_t logical_window;
     uint16_t repository_count;
     uint16_t repository_capacity;
+    wallpaper_media_validator_port_t media_validator;
 } wallpaper_transfer_config_t;
 
 typedef struct {
@@ -85,6 +107,7 @@ typedef struct {
 
 typedef struct {
     wallpaper_transfer_storage_port_t storage;
+    wallpaper_media_validator_port_t media_validator;
     wallpaper_commit_metadata_t metadata;
     uint8_t owner_identity[WALLPAPER_TRANSFER_OWNER_ID_MAX_BYTES];
     uint8_t owner_identity_length;
@@ -101,6 +124,7 @@ typedef struct {
     uint64_t grant_token_counter;
     uint64_t pending_grant_token;
     bool wallpaper_open;
+    bool playback_active;
     bool staging_live;
     bool has_last_frame;
     bool grant_pending;
@@ -140,6 +164,9 @@ bool wallpaper_transfer_service_status_published(
 bool wallpaper_transfer_service_set_repository_count(
     wallpaper_transfer_service_t *service,
     uint16_t repository_count);
+
+void wallpaper_transfer_service_set_playback_active(
+    wallpaper_transfer_service_t *service, bool active);
 
 wallpaper_transfer_result_t wallpaper_transfer_service_query(
     wallpaper_transfer_service_t *service,
