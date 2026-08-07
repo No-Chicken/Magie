@@ -342,6 +342,33 @@ if ($cleanupStartBody.Contains(
         'Worker start failure incorrectly releases stopped LIFECYCLE ownership')
 }
 
+foreach ($token in @(
+        'k_capabilities_uuid',
+        'capabilities_value_handle',
+        'capabilities_value[WALLPAPER_CAPABILITIES_BYTES]',
+        'wallpaper_protocol_encode_capabilities(',
+        'WALLPAPER_CAPABILITIES_BYTES'
+    )) {
+    if (-not ($transport + "`n" + $transportHeader).Contains($token)) {
+        $failures.Add("Wallpaper v2 capability contract missing: $token")
+    }
+}
+$gattAccessBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_gatt_access_callback')
+if (-not $gattAccessBody.Contains('characteristic == 5U') -or
+    -not $gattAccessBody.Contains(
+        'append_capabilities_value(transport, context->om)')) {
+    $failures.Add(
+        'Capabilities characteristic is not served by the protected GATT callback')
+}
+$transportInitBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_init')
+if (-not $transportInitBody.Contains(
+        'wallpaper_protocol_encode_capabilities(') -or
+    $transportInitBody -notmatch '!=\s*WALLPAPER_CAPABILITIES_BYTES') {
+    $failures.Add('Capabilities value is not codec-initialized fail-closed')
+}
+
 if ($transportHeader -notmatch (
         'status_value\s*\[\s*WALLPAPER_STATUS_FRAME_BYTES\s*\]')) {
     $failures.Add('Status cache is not pinned to the exact 32-byte v1 frame')

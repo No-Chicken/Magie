@@ -1,0 +1,201 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$transportPath = Join-Path $projectRoot (
+    'components/app/providers/ble/wallpaper/wallpaper_ble_transport.c')
+$transportHeaderPath = Join-Path $projectRoot (
+    'components/app/providers/ble/wallpaper/wallpaper_ble_transport.h')
+$source = Get-Content -Raw -LiteralPath $transportPath
+$header = Get-Content -Raw -LiteralPath $transportHeaderPath
+
+function Assert-Contains {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text,
+        [Parameter(Mandatory = $true)][string]$Needle
+    )
+
+    if (-not $Text.Contains($Needle)) {
+        throw "Missing GATT contract: $Needle"
+    }
+}
+
+function Get-CFunctionBody {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+
+    $match = [regex]::Match(
+        $Text,
+        "(?s)\b$([regex]::Escape($Name))\s*\([^;]*?\)\s*\{")
+    if (-not $match.Success) {
+        throw "Missing function: $Name"
+    }
+    $open = $match.Index + $match.Length - 1
+    $depth = 0
+    for ($index = $open; $index -lt $Text.Length; ++$index) {
+        if ($Text[$index] -eq '{') {
+            ++$depth
+        } elseif ($Text[$index] -eq '}') {
+            --$depth
+            if ($depth -eq 0) {
+                return $Text.Substring($open, $index - $open + 1)
+            }
+        }
+    }
+    throw "Unterminated function: $Name"
+}
+
+function Get-CInitializerBody {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+
+    $initializerIndex = $Text.IndexOf("$Name[] = {")
+    if ($initializerIndex -lt 0) {
+        throw "Missing initializer: $Name"
+    }
+    $open = $Text.IndexOf('{', $initializerIndex)
+    $depth = 0
+    for ($index = $open; $index -lt $Text.Length; ++$index) {
+        if ($Text[$index] -eq '{') {
+            ++$depth
+        } elseif ($Text[$index] -eq '}') {
+            --$depth
+            if ($depth -eq 0) {
+                return $Text.Substring($open, $index - $open + 1)
+            }
+        }
+    }
+    throw "Unterminated initializer: $Name"
+}
+
+function Assert-UuidArray {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][byte[]]$Expected
+    )
+
+    $definitionPattern = (
+        '(?s)static\s+const\s+ble_uuid128_t\s+' +
+        [regex]::Escape($Name) +
+        '\s*=\s*BLE_UUID128_INIT\s*\((?<bytes>.*?)\)\s*;')
+    $definitions = [regex]::Matches($Text, $definitionPattern)
+    if ($definitions.Count -ne 1) {
+        throw "UUID definition must be unique: $Name (found $($definitions.Count))"
+    }
+    $byteTokens = [regex]::Matches(
+        $definitions[0].Groups['bytes'].Value, '0x[0-9a-fA-F]+')
+    if ($byteTokens.Count -ne 16) {
+        throw "UUID definition must contain exactly 16 bytes: $Name"
+    }
+    for ($index = 0; $index -lt $Expected.Length; ++$index) {
+        $actual = [Convert]::ToByte(
+            $byteTokens[$index].Value.Substring(2), 16)
+        if ($actual -ne $Expected[$index]) {
+            throw (
+                "Frozen UUID changed: $Name byte $index " +
+                "expected 0x$($Expected[$index].ToString('x2')) " +
+                "got 0x$($actual.ToString('x2'))")
+        }
+    }
+}
+
+$uuidPrefix = [byte[]] @(
+    0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
+    0x62, 0x4f, 0x3b, 0x7d)
+$uuidArrays = @(
+    @{ Name = 'k_service_uuid'; Suffix = 0x00 },
+    @{ Name = 'k_control_uuid'; Suffix = 0x01 },
+    @{ Name = 'k_data_uuid'; Suffix = 0x02 },
+    @{ Name = 'k_status_uuid'; Suffix = 0x03 },
+    @{ Name = 'k_device_info_uuid'; Suffix = 0x04 },
+    @{ Name = 'k_capabilities_uuid'; Suffix = 0x05 }
+)
+foreach ($uuid in $uuidArrays) {
+    $expected = [byte[]] @($uuidPrefix + @(
+            $uuid.Suffix, 0x00, 0xe5, 0xa7))
+    Assert-UuidArray -Text $source -Name $uuid.Name -Expected $expected
+}
+
+$prefixMutatedSource = $source -replace (
+    '(?s)(static\s+const\s+ble_uuid128_t\s+k_service_uuid\s*=\s*' +
+    'BLE_UUID128_INIT\s*\(\s*)0x01'),
+    '10x02'
+$prefixMutationRejected = $false
+try {
+    Assert-UuidArray -Text $prefixMutatedSource -Name 'k_service_uuid' -Expected (
+        [byte[]] @($uuidPrefix + @(0x00, 0x00, 0xe5, 0xa7)))
+} catch {
+    $prefixMutationRejected = $true
+}
+if (-not $prefixMutationRejected) {
+    throw 'UUID source-contract mutation did not reject a shared-prefix change'
+}
+
+Assert-Contains $source 'static const char k_device_info[] = "EEPaki Wallpaper Transfer v1";'
+Assert-Contains $source 'k_capabilities_uuid'
+Assert-Contains $source 'wallpaper_protocol_encode_capabilities('
+Assert-Contains $header 'uint16_t capabilities_value_handle;'
+Assert-Contains $header 'uint8_t capabilities_value[WALLPAPER_CAPABILITIES_BYTES];'
+
+if ([regex]::Matches(
+        $source, '\bwallpaper_protocol_encode_capabilities\s*\(').Count -ne 1) {
+    throw 'Capabilities must be encoded exactly once by transport initialization'
+}
+
+$characteristicsBody = Get-CInitializerBody $source 'k_characteristics'
+$deviceInfoIndex = $characteristicsBody.IndexOf('&k_device_info_uuid.u')
+$capabilitiesIndex = $characteristicsBody.IndexOf('&k_capabilities_uuid.u')
+if ($deviceInfoIndex -lt 0 -or $capabilitiesIndex -le $deviceInfoIndex) {
+    throw 'Capabilities characteristic must be registered immediately after Device Info'
+}
+$betweenDeviceInfoAndCapabilities = $characteristicsBody.Substring(
+    $deviceInfoIndex, $capabilitiesIndex - $deviceInfoIndex)
+if ($betweenDeviceInfoAndCapabilities -notmatch (
+        '(?s)&k_device_info_uuid\.u.*?\},\s*\{\s*\.uuid\s*=\s*$')) {
+    throw 'Capabilities characteristic must directly follow Device Info'
+}
+$capabilitiesBlock = $characteristicsBody.Substring(
+    $capabilitiesIndex, $characteristicsBody.IndexOf('},', $capabilitiesIndex) - $capabilitiesIndex)
+foreach ($required in @(
+        'BLE_GATT_CHR_F_READ',
+        'BLE_GATT_CHR_F_READ_ENC',
+        'BLE_GATT_CHR_F_READ_AUTHEN',
+        '(void *)(uintptr_t)5U')) {
+    Assert-Contains $capabilitiesBlock $required
+}
+foreach ($forbidden in @('BLE_GATT_CHR_F_WRITE', 'BLE_GATT_CHR_F_NOTIFY', 'BLE_GATT_CHR_F_INDICATE')) {
+    if ($capabilitiesBlock.Contains($forbidden)) {
+        throw "Capabilities must be read-only: $forbidden"
+    }
+}
+
+$accessBody = Get-CFunctionBody $source 'wallpaper_ble_gatt_access_callback'
+foreach ($ownerCheck in @(
+        '!event_value.security.encrypted',
+        '!event_value.security.authenticated',
+        '!connection_is_authorized(transport, &event_value)')) {
+    Assert-Contains $accessBody $ownerCheck
+}
+Assert-Contains $accessBody 'characteristic == 5U'
+Assert-Contains $accessBody 'append_capabilities_value(transport, context->om)'
+
+$initBody = Get-CFunctionBody $source 'wallpaper_ble_transport_init'
+Assert-Contains $initBody 'wallpaper_protocol_encode_capabilities('
+if ($initBody -notmatch '!=\s*WALLPAPER_CAPABILITIES_BYTES') {
+    throw 'Capabilities codec failure must fail closed'
+}
+Assert-Contains $initBody 'return ESP_FAIL;'
+
+$publishBody = Get-CFunctionBody $source 'wallpaper_ble_transport_publish_status'
+if ($publishBody -match 'bytes\s*\[\s*4\s*\]\s*=|status_value\s*\[\s*4\s*\]\s*=') {
+    throw 'BLE transport must publish encoder-supplied Status bytes verbatim'
+}
+
+Write-Output (
+    'EEBADGE_WALLPAPER_V2_GATT_OK v1=frozen capabilities=encrypted-mitm-read ' +
+    'codec=init-only status=verbatim mutation=shared-prefix-rejected')

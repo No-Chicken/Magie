@@ -83,7 +83,9 @@ typedef struct {
     uint16_t data_value_handle;
     uint16_t status_value_handle;
     uint16_t device_info_value_handle;
+    uint16_t capabilities_value_handle;
     uint8_t status_value[WALLPAPER_STATUS_FRAME_BYTES];
+    uint8_t capabilities_value[WALLPAPER_CAPABILITIES_BYTES];
     uint16_t status_length;
     bool initialized;
 } wallpaper_ble_transport_t;

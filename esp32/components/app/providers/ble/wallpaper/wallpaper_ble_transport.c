@@ -23,6 +23,7 @@
  * A7E50002-7D3B-4F62-8A71-42E0C6B2E001 Data
  * A7E50003-7D3B-4F62-8A71-42E0C6B2E001 Status
  * A7E50004-7D3B-4F62-8A71-42E0C6B2E001 Device Info
+ * A7E50005-7D3B-4F62-8A71-42E0C6B2E001 Capabilities
  */
 static const ble_uuid128_t k_service_uuid = BLE_UUID128_INIT(
     0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
@@ -39,6 +40,9 @@ static const ble_uuid128_t k_status_uuid = BLE_UUID128_INIT(
 static const ble_uuid128_t k_device_info_uuid = BLE_UUID128_INIT(
     0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
     0x62, 0x4f, 0x3b, 0x7d, 0x04, 0x00, 0xe5, 0xa7);
+static const ble_uuid128_t k_capabilities_uuid = BLE_UUID128_INIT(
+    0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
+    0x62, 0x4f, 0x3b, 0x7d, 0x05, 0x00, 0xe5, 0xa7);
 
 static const char k_device_info[] = "EEPaki Wallpaper Transfer v1";
 static const char *const k_tag = "wallpaper_ble";
@@ -387,6 +391,16 @@ static int append_device_info(struct os_mbuf *output)
                : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
+static int append_capabilities_value(
+    wallpaper_ble_transport_t *transport, struct os_mbuf *output)
+{
+    return os_mbuf_append(
+               output, transport->capabilities_value,
+               sizeof(transport->capabilities_value)) == 0
+               ? 0
+               : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
 int wallpaper_ble_gatt_access_callback(
     uint16_t connection_handle, uint16_t attribute_handle,
     struct ble_gatt_access_ctxt *context, void *arg)
@@ -433,6 +447,15 @@ int wallpaper_ble_gatt_access_callback(
                     transport, event_value.transport_generation);
             }
             return append_device_info(context->om);
+        }
+        if (characteristic == 5U) {
+            event_value.type = WALLPAPER_BLE_EVENT_CONNECTED;
+            if (xQueueSend(
+                    transport->event_queue, &event_value, 0) != pdTRUE) {
+                record_callback_overflow(
+                    transport, event_value.transport_generation);
+            }
+            return append_capabilities_value(transport, context->om);
         }
         return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
     }
@@ -742,6 +765,15 @@ static const struct ble_gatt_chr_def k_characteristics[] = {
                  BLE_GATT_CHR_F_READ_AUTHEN,
         .val_handle = NULL,
     },
+    {
+        .uuid = &k_capabilities_uuid.u,
+        .access_cb = wallpaper_ble_gatt_access_callback,
+        .arg = (void *)(uintptr_t)5U,
+        .flags = BLE_GATT_CHR_F_READ |
+                 BLE_GATT_CHR_F_READ_ENC |
+                 BLE_GATT_CHR_F_READ_AUTHEN,
+        .val_handle = NULL,
+    },
     {0},
 };
 
@@ -775,6 +807,10 @@ static void register_callback(
                    context->chr.chr_def->uuid,
                    &k_device_info_uuid.u) == 0) {
         transport->device_info_value_handle = context->chr.val_handle;
+    } else if (ble_uuid_cmp(
+                   context->chr.chr_def->uuid,
+                   &k_capabilities_uuid.u) == 0) {
+        transport->capabilities_value_handle = context->chr.val_handle;
     }
 }
 
@@ -899,6 +935,12 @@ esp_err_t wallpaper_ble_transport_init(
     atomic_init(&transport->passkey_valid, false);
     atomic_init(&transport->host_ready, false);
     atomic_init(&transport->advertising_requested, false);
+    if (wallpaper_protocol_encode_capabilities(
+            transport->capabilities_value,
+            sizeof(transport->capabilities_value)) !=
+        WALLPAPER_CAPABILITIES_BYTES) {
+        return ESP_FAIL;
+    }
     transport->status_length = WALLPAPER_STATUS_FRAME_BYTES;
     transport->event_queue = xQueueCreate(
         WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH,
