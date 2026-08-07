@@ -341,7 +341,9 @@ static void test_failures_and_cover_ownership(void)
     assert(bsp_wallpaper_animation_start("wp_00000001.bin", 4U, &player) == ESP_OK);
     fake_runtime_animation_fail_reads(true);
     fake_runtime_complete_decode();
-    assert(bsp_wallpaper_animation_take_stopped(player, NULL));
+    bsp_wallpaper_animation_diagnostics_t diagnostics = {0};
+    assert(bsp_wallpaper_animation_take_stopped(player, &diagnostics));
+    assert(diagnostics.read_failures == 1U);
     assert(fake_runtime_live_allocations() == 0U);
     bsp_wallpaper_animation_destroy(player);
 
@@ -350,9 +352,21 @@ static void test_failures_and_cover_ownership(void)
     assert(bsp_wallpaper_animation_start("wp_00000001.bin", 5U, &player) == ESP_OK);
     s_package[HEADER_BYTES + 2U * DIRECTORY_BYTES + 9U] ^= 1U;
     fake_runtime_complete_decode();
-    bsp_wallpaper_animation_diagnostics_t diagnostics = {0};
+    diagnostics = (bsp_wallpaper_animation_diagnostics_t){0};
     assert(bsp_wallpaper_animation_take_stopped(player, &diagnostics));
     assert(diagnostics.crc_failures == 1U);
+    assert(fake_runtime_live_allocations() == 0U);
+    bsp_wallpaper_animation_destroy(player);
+
+    fake_runtime_reset();
+    make_package();
+    assert(bsp_wallpaper_animation_start(
+               "wp_00000001.bin", 6U, &player) == ESP_OK);
+    s_package[HEADER_BYTES + 2U * DIRECTORY_BYTES + 2U] = 2U;
+    fake_runtime_complete_decode();
+    diagnostics = (bsp_wallpaper_animation_diagnostics_t){0};
+    assert(bsp_wallpaper_animation_take_stopped(player, &diagnostics));
+    assert(diagnostics.decode_failures == 1U);
     assert(fake_runtime_live_allocations() == 0U);
     bsp_wallpaper_animation_destroy(player);
 }

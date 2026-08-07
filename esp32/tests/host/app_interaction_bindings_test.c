@@ -348,6 +348,13 @@ static bool s_wallpaper_animation_frame_descriptor_null;
 static size_t s_wallpaper_animation_borrows;
 static bool s_wallpaper_animation_start_fails;
 static bool s_wallpaper_animation_stopped_observable;
+typedef enum {
+    WALLPAPER_TERMINAL_NONE = 0,
+    WALLPAPER_TERMINAL_READ,
+    WALLPAPER_TERMINAL_CRC,
+    WALLPAPER_TERMINAL_DECODE,
+} wallpaper_terminal_failure_t;
+static wallpaper_terminal_failure_t s_wallpaper_animation_terminal_failure;
 static uint64_t s_wallpaper_animation_now_us;
 static uint64_t s_wallpaper_animation_next_due_us;
 static uint64_t s_wallpaper_animation_last_poll_us;
@@ -503,7 +510,19 @@ bool bsp_wallpaper_animation_take_stopped(
     bsp_wallpaper_animation_diagnostics_t *diagnostics)
 {
     assert(player == &s_animation_player);
-    (void)diagnostics;
+    if (diagnostics != NULL) {
+        *diagnostics = (bsp_wallpaper_animation_diagnostics_t){0};
+        if (s_wallpaper_animation_terminal_failure ==
+            WALLPAPER_TERMINAL_READ) {
+            diagnostics->read_failures = 1U;
+        } else if (s_wallpaper_animation_terminal_failure ==
+                   WALLPAPER_TERMINAL_CRC) {
+            diagnostics->crc_failures = 1U;
+        } else if (s_wallpaper_animation_terminal_failure ==
+                   WALLPAPER_TERMINAL_DECODE) {
+            diagnostics->decode_failures = 1U;
+        }
+    }
     return s_animation_player.stopped &&
            s_wallpaper_animation_stopped_observable;
 }
@@ -616,6 +635,7 @@ static void reset_wallpaper_image_fake(void)
     s_wallpaper_animation_borrows = 0U;
     s_wallpaper_animation_start_fails = false;
     s_wallpaper_animation_stopped_observable = true;
+    s_wallpaper_animation_terminal_failure = WALLPAPER_TERMINAL_NONE;
     s_wallpaper_animation_now_us = 0U;
     s_wallpaper_animation_next_due_us = 0U;
     s_wallpaper_animation_last_poll_us = 0U;
@@ -1148,8 +1168,10 @@ static void test_wallpaper_animation_start_failure_restores_cover(void)
     wallpaper_controller_destroy();
 }
 
-static void test_wallpaper_animation_terminal_stop_restores_cover(void)
+static void test_wallpaper_animation_terminal_failures_restore_cover(void)
 {
+    for (wallpaper_terminal_failure_t failure = WALLPAPER_TERMINAL_READ;
+         failure <= WALLPAPER_TERMINAL_DECODE; ++failure) {
     fake_lvgl_reset();
     reset_command_counts();
     reset_wallpaper_image_fake();
@@ -1186,6 +1208,7 @@ static void test_wallpaper_animation_terminal_stop_restores_cover(void)
                wallpaper_current_visual(target)) != cover);
 
     /* A terminal worker stop is distinct from an ordinary underrun. */
+    s_wallpaper_animation_terminal_failure = failure;
     s_animation_player.stopped = true;
     fake_lvgl_fire_timers();
     assert(s_command_counts[
@@ -1200,6 +1223,7 @@ static void test_wallpaper_animation_terminal_stop_restores_cover(void)
     assert(s_wallpaper_animation_destroy_count == 1U);
     assert(s_wallpaper_animation_free_count == 1U);
     wallpaper_controller_destroy();
+    }
 }
 
 static void test_wallpaper_animation_stop_post_retries_after_queue_full(void)
@@ -6821,7 +6845,7 @@ int main(void)
     test_wallpaper_animation_five_preview_cycles_balance_tokens();
     test_wallpaper_animation_start_failure_restores_cover();
     test_wallpaper_animation_stop_post_retries_after_queue_full();
-    test_wallpaper_animation_terminal_stop_restores_cover();
+    test_wallpaper_animation_terminal_failures_restore_cover();
     test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_once();
     test_wallpaper_animation_ignores_stale_denied_permission();
     test_wallpaper_full_cache_warms_before_input();
