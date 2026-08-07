@@ -922,4 +922,40 @@ idf_component_register(
     }
 }
 
-Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral'
+$animationWorkerPath = Join-Path $bspRoot 'bsp_wallpaper_animation.c'
+$animationCorePath = Join-Path $bspRoot 'bsp_wallpaper_animation_core.c'
+foreach ($path in @($animationWorkerPath, $animationCorePath)) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Bounded animation player source is missing: $path"
+    }
+}
+$animationWorker = Get-Content -Raw -LiteralPath $animationWorkerPath
+$animationCore = Get-Content -Raw -LiteralPath $animationCorePath
+$animationCoreHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $bspRoot 'bsp_wallpaper_animation_core.h')
+if ($animationWorker -match '\blv_[a-zA-Z0-9_]+\s*\(') {
+    throw 'The bounded decode worker must not call LVGL'
+}
+foreach ($token in @(
+    'StaticSemaphore_t lock_storage',
+    'xSemaphoreCreateMutexStatic',
+    'xSemaphoreTake(player->lock, portMAX_DELAY)',
+    'xSemaphoreGive(player->lock)'
+)) {
+    if (-not $animationWorker.Contains($token)) {
+        throw "Animated wallpaper ESP synchronization is missing: $token"
+    }
+}
+if ($animationCore -match '(?i)(eebadge/storage|spiffs|freertos|\blv_[a-z])') {
+    throw 'The animation slot/timeline core must be platform-free'
+}
+foreach ($token in @(
+    'BSP_WALLPAPER_ANIMATION_SLOT_COUNT 3U',
+    'BSP_WALLPAPER_RGB565_BYTES',
+    'WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES'
+)) {
+    if (-not ($animationWorker + $animationCore + $animationCoreHeader).Contains($token)) {
+        throw "Bounded animation player is missing: $token"
+    }
+}
+Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral animation=3slots'
