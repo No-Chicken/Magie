@@ -336,3 +336,6 @@ target_include_directories(wallpaper_animation_player_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
     ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
+add_custom_target(wallpaper_animation_player_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_animation_player_test>
+    DEPENDS wallpaper_animation_player_test)
