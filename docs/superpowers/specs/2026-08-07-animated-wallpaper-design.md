@@ -302,6 +302,10 @@ v2 Status 保持 v1 的 20 字节 payload 和 32 字节总长度，公共头 ver
 | `0x0010` | INVALID_ANIMATION | EEPA structure, RLE or frame CRC invalid |
 | `0x0011` | RESOURCE_LIMIT | size, frame, duration or playback budget exceeded |
 
+`APP_UI_WALLPAPER_ERROR_DELETE_FAILED` 是 UI 本地错误，不是 wire error。它当前使用的
+`0x000F` 必须随 `APP_UI_MSG_VERSION` 升级迁移到本地区间 `0x8001`；播放不可用使用
+`0x8002`。wire 的 `0x000F..0x0011` 必须无歧义映射为上述三个 v2 错误。
+
 任何协议或播放错误都不得删除已提交条目。
 
 ## 7. Repository 与状态迁移
