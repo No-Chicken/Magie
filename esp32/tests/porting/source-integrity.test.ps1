@@ -2,8 +2,188 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$workspaceRoot = Split-Path -Parent $projectRoot
 $importer = Join-Path $projectRoot 'tools/import-source.ps1'
 . $importer -NoRun
+
+# Animated-wallpaper handoff is a byte-level integration artifact.  Keep this
+# list explicit so a partial handoff cannot silently pass the porting gate.
+$animatedWallpaperRequiredPaths = @(
+    'docs/protocols/wallpaper-animation-package-v1.md',
+    'docs/protocols/wallpaper-transfer-v2.md',
+    'docs/handover/2026-08-07-animated-wallpaper-flutter-handoff.md',
+    'tools/README.md',
+    'tools/wallpaper-animation/README.md',
+    'tools/wallpaper-animation/eepa_conformance.py',
+    'tools/wallpaper-animation/ble_upload.ps1',
+    'tests/fixtures/wallpaper-animation/eepa-two-frame-valid.bin',
+    'tests/fixtures/wallpaper-animation/eepa-bad-frame-crc.bin',
+    'tests/fixtures/wallpaper-animation/eepa-bad-rle.bin',
+    'tests/fixtures/wallpaper-animation/transfer-v2-golden.json'
+)
+foreach ($requiredPath in $animatedWallpaperRequiredPaths) {
+    $artifactPath = if ($requiredPath.StartsWith('docs/', [StringComparison]::Ordinal)) {
+        Join-Path $workspaceRoot $requiredPath
+    } else {
+        Join-Path $projectRoot $requiredPath
+    }
+    if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
+        throw "Missing required animated-wallpaper handoff artifact: $requiredPath"
+    }
+}
+
+$handoffPath = Join-Path $workspaceRoot 'docs/handover/2026-08-07-animated-wallpaper-flutter-handoff.md'
+$handoffText = Get-Content -Raw -LiteralPath $handoffPath
+foreach ($requiredPath in $animatedWallpaperRequiredPaths | Where-Object { $_ -ne 'docs/handover/2026-08-07-animated-wallpaper-flutter-handoff.md' }) {
+    $artifactPath = if ($requiredPath.StartsWith('docs/', [StringComparison]::Ordinal)) {
+        Join-Path $workspaceRoot $requiredPath
+    } else {
+        Join-Path $projectRoot $requiredPath
+    }
+    $manifestPath = if ($requiredPath.StartsWith('docs/', [StringComparison]::Ordinal)) {
+        $requiredPath
+    } else {
+        'esp32/' + $requiredPath
+    }
+    $escaped = [Regex]::Escape($manifestPath)
+    $pattern = '\| `' + $escaped + '` \| `([0-9a-f]{64})` \|'
+    $match = [Regex]::Match($handoffText, $pattern)
+    if (-not $match.Success) {
+        throw "Handoff does not record SHA-256 for $manifestPath"
+    }
+    $actual = (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -cne $match.Groups[1].Value) {
+        throw "Handoff SHA-256 mismatch for $manifestPath"
+    }
+}
+if ($handoffText -match '2026-08-07-animated-wallpaper-flutter-handoff\.md` \|') {
+    throw 'Handoff must not hash itself'
+}
+
+$conformance = Join-Path $projectRoot 'tools/wallpaper-animation/eepa_conformance.py'
+$uploader = Join-Path $projectRoot 'tools/wallpaper-animation/ble_upload.ps1'
+$uploaderSource = Get-Content -Raw -LiteralPath $uploader
+foreach ($liveRequirement in @(
+    'System.WindowsRuntimeSystemExtensions',
+    'EncryptionAndAuthentication',
+    'WriteClientCharacteristicConfigurationDescriptorAsync',
+    'Register-ObjectEvent',
+    'Wait-Status',
+    'Send-Control',
+    'Send-Data',
+    'Abort-ActiveTransfer',
+    'MaxPduSize',
+    'logical_window',
+    'Read-EepaHeader',
+    'Build-BeginFrame',
+    'ComputeHash')) {
+    if ($uploaderSource -notmatch [Regex]::Escape($liveRequirement)) {
+        throw "Live uploader contract is missing: $liveRequirement"
+    }
+}
+if ($uploaderSource -match 'intentionally diagnostic-only') {
+    throw 'Live uploader retains a diagnostic placeholder instead of transferring'
+}
+if ($uploaderSource -match 'HashData') {
+    throw 'Live uploader must remain compatible with Windows PowerShell 5.1 SHA-256 APIs'
+}
+# Parse only: this proves DryRun can remain radio-free while malformed script
+# syntax cannot hide until a device is present.
+[void][scriptblock]::Create($uploaderSource)
+$fixtureRoot = Join-Path $projectRoot 'tests/fixtures/wallpaper-animation'
+$validFixture = Join-Path $fixtureRoot 'eepa-two-frame-valid.bin'
+$badFrameCrcFixture = Join-Path $fixtureRoot 'eepa-bad-frame-crc.bin'
+$badRleFixture = Join-Path $fixtureRoot 'eepa-bad-rle.bin'
+$goldenTrace = Join-Path $fixtureRoot 'transfer-v2-golden.json'
+$metadataFixture = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-begin-metadata-' + [Guid]::NewGuid().ToString('N') + '.bin')
+& python $conformance build-fixture --frame-duration 150 --output $metadataFixture
+if ($LASTEXITCODE -ne 0) { throw 'Could not build non-fixture EEPA metadata package' }
+. $uploader -DeviceName Library -Package $validFixture -WallpaperName Blink -Library
+$metadataBytes = [IO.File]::ReadAllBytes($metadataFixture)
+$metadataBegin = Build-BeginFrame 0x01020304 $metadataBytes ([Text.Encoding]::UTF8.GetBytes('Meta'))
+if ((Read-U16 $metadataBegin 24) -ne 2 -or (Read-U32 $metadataBegin 28) -ne 300 -or
+    (Read-U32 $metadataBegin 20) -ne $metadataBytes.Length -or $metadataBegin.Length -ne 72) {
+    throw 'Live BEGIN does not derive frame count, duration, length, and name from EEPA bytes'
+}
+$caps = New-Object byte[] 32
+[Text.Encoding]::ASCII.GetBytes('EEPC').CopyTo($caps, 0)
+$caps[4] = 1; $caps[5] = 3; $caps[6] = 3; $caps[7] = 1
+Put-U16 $caps 8 466; Put-U16 $caps 10 466; Put-U32 $caps 12 5242880
+Put-U16 $caps 16 120; Put-U16 $caps 18 12; Put-U32 $caps 20 12000
+$caps[24] = 16; $caps[25] = 16; $caps[26] = 1; $caps[27] = 0; Put-U32 $caps 28 (Crc32 $caps[0..27])
+Assert-Capabilities $caps
+foreach ($mutation in @(
+    @{ Offset = 5; Value = 2; Width = 1 }, @{ Offset = 6; Value = 7; Width = 1 },
+    @{ Offset = 12; Value = 5242879; Width = 4 }, @{ Offset = 12; Value = 5242881; Width = 4 },
+    @{ Offset = 16; Value = 119; Width = 2 }, @{ Offset = 18; Value = 11; Width = 2 },
+    @{ Offset = 20; Value = 11999; Width = 4 }, @{ Offset = 24; Value = 15; Width = 1 })) {
+    $candidate = [byte[]]$caps.Clone()
+    if ($mutation.Width -eq 1) { $candidate[$mutation.Offset] = [byte]$mutation.Value }
+    elseif ($mutation.Width -eq 2) { Put-U16 $candidate $mutation.Offset ([uint16]$mutation.Value) }
+    else { Put-U32 $candidate $mutation.Offset ([uint32]$mutation.Value) }
+    Put-U32 $candidate 28 (Crc32 $candidate[0..27])
+    $rejected = $false
+    try { Assert-Capabilities $candidate } catch { $rejected = $true }
+    if (-not $rejected) { throw "Capabilities mutation was accepted at offset $($mutation.Offset)" }
+}
+$validInspection = & python $conformance inspect $validFixture 2>&1
+if ($LASTEXITCODE -ne 0 -or ($validInspection -join "`n") -notmatch '^EEPA_INSPECT_OK ') {
+    throw 'Valid EEPA fixture did not inspect successfully'
+}
+$invalidInspections = @(
+    @{ Path = $badFrameCrcFixture; Diagnostic = 'frame 1: decoded frame CRC32 mismatch' },
+    @{ Path = $badRleFixture; Diagnostic = 'frame 0 tile 0: PackBits input truncated' }
+)
+foreach ($invalidInspection in $invalidInspections) {
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $output = & python $conformance inspect $invalidInspection.Path 2>&1
+    $inspectionExitCode = $LASTEXITCODE
+    $ErrorActionPreference = $previousErrorAction
+    if ($inspectionExitCode -eq 0 -or ($output -join "`n") -notmatch [Regex]::Escape($invalidInspection.Diagnostic)) {
+        throw "Invalid EEPA fixture did not fail at its required validation layer: $($invalidInspection.Path)"
+    }
+}
+$negativeFixtures = @(
+    @{ Variant = 'bad-frame0-padding'; Diagnostic = 'frame 0: first record must begin at payload offset' },
+    @{ Variant = 'truncated-directory'; Diagnostic = 'directory entry is truncated' },
+    @{ Variant = 'truncated-tile'; Diagnostic = 'frame 0: tile record is truncated' }
+)
+foreach ($negativeFixture in $negativeFixtures) {
+    $negativePath = Join-Path ([IO.Path]::GetTempPath()) (
+        'eebadge-negative-' + [Guid]::NewGuid().ToString('N') + '.bin')
+    & python $conformance build-fixture --variant $negativeFixture.Variant --output $negativePath
+    if ($LASTEXITCODE -ne 0) { throw "Could not build negative fixture: $($negativeFixture.Variant)" }
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $output = & python $conformance inspect $negativePath 2>&1
+    $inspectionExitCode = $LASTEXITCODE
+    $ErrorActionPreference = $previousErrorAction
+    if ($inspectionExitCode -eq 0 -or ($output -join "`n") -notmatch [Regex]::Escape($negativeFixture.Diagnostic)) {
+        throw "Negative fixture did not fail deterministically: $($negativeFixture.Variant)"
+    }
+}
+& python $conformance verify-trace $goldenTrace
+if ($LASTEXITCODE -ne 0) { throw 'Golden v2 trace did not verify' }
+$animatedTemporary = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-animated-wallpaper-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $animatedTemporary -Force | Out-Null
+$rebuiltFixture = Join-Path $animatedTemporary 'rebuilt.bin'
+& python $conformance build-fixture --output $rebuiltFixture
+if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $rebuiltFixture -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $validFixture -Algorithm SHA256).Hash) {
+    throw 'EEPA fixture rebuild was not byte deterministic'
+}
+$generatedTrace = Join-Path $animatedTemporary 'generated.json'
+& python $conformance make-trace --package $validFixture --output $generatedTrace --name Blink
+if ($LASTEXITCODE -ne 0 -or (Get-Content -Raw -LiteralPath $generatedTrace) -cne (Get-Content -Raw -LiteralPath $goldenTrace)) {
+    throw 'Generated v2 trace differs from golden fixture'
+}
+$dryRunTrace = Join-Path $animatedTemporary 'dry-run.json'
+& (Join-Path $projectRoot 'tools/wallpaper-animation/ble_upload.ps1') -DeviceName EEPaki -Package $validFixture -WallpaperName Blink -DryRunTrace $dryRunTrace
+if ($LASTEXITCODE -ne 0 -or (Get-Content -Raw -LiteralPath $dryRunTrace) -cne (Get-Content -Raw -LiteralPath $goldenTrace)) {
+    throw 'BLE uploader dry-run does not equal the deterministic v2 trace'
+}
 
 function Assert-Rejected {
     param(
