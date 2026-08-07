@@ -17,8 +17,8 @@
 extern bool fake_runtime_animation_register(void (*callback)(void *), void *context);
 extern void fake_runtime_animation_unregister(void *context);
 extern uint32_t fake_runtime_animation_length(void);
-extern size_t fake_runtime_animation_read(uint32_t offset, uint8_t *bytes,
-                                          size_t length);
+extern size_t fake_runtime_animation_read_keyed(
+    const char *key, uint32_t offset, uint8_t *bytes, size_t length);
 extern bool fake_runtime_animation_callback_active(void);
 extern void *bsp_wallpaper_host_alloc(size_t bytes);
 extern void bsp_wallpaper_host_free(void *pixels);
@@ -35,10 +35,10 @@ struct bsp_wallpaper_animation_player {
 #endif
     bsp_wallpaper_animation_core_t core;
     wallpaper_animation_source_t source;
-    wallpaper_animation_header_t header;
+    wallpaper_animation_directory_t animation_directory;
     eebadge_directory_context_t directory;
     eebadge_blob_store_t blobs;
-    const char *blob_key;
+    char blob_key[BSP_WALLPAPER_BLOB_KEY_BYTES];
     uint8_t *pixels[BSP_WALLPAPER_ANIMATION_SLOT_COUNT];
     lv_image_dsc_t descriptors[BSP_WALLPAPER_ANIMATION_SLOT_COUNT];
     uint8_t scratch[WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES];
@@ -156,7 +156,8 @@ static size_t source_read(void *context, uint32_t offset, uint8_t *bytes,
                ? length
                : 0U;
 #else
-    return fake_runtime_animation_read(offset, bytes, length);
+    return fake_runtime_animation_read_keyed(
+        player->blob_key, offset, bytes, length);
 #endif
 }
 
@@ -164,8 +165,9 @@ static esp_err_t open_source(struct bsp_wallpaper_animation_player *player,
                              const char *blob_key)
 {
     uint32_t length;
+    memcpy(player->blob_key, blob_key, sizeof(player->blob_key));
 #ifdef ESP_PLATFORM
-    blob_lookup_t lookup = {.key = blob_key};
+    blob_lookup_t lookup = {.key = player->blob_key};
     if (!eebadge_directory_context_init(&player->directory,
                                         BSP_WALLPAPER_DIRECTORY)) {
         return ESP_FAIL;
@@ -185,7 +187,6 @@ static esp_err_t open_source(struct bsp_wallpaper_animation_player *player,
         return ESP_ERR_NOT_FOUND;
     }
 #endif
-    player->blob_key = blob_key;
     player->source = (wallpaper_animation_source_t){
         .read_at = source_read,
         .ctx = player,
@@ -277,7 +278,6 @@ static void finish_worker(struct bsp_wallpaper_animation_player *player)
 static bool worker_step(struct bsp_wallpaper_animation_player *player)
 {
     uint8_t slot;
-    wallpaper_animation_frame_t frame;
     wallpaper_animation_status_t status;
     if (player == NULL) {
         return true;
@@ -295,9 +295,8 @@ static bool worker_step(struct bsp_wallpaper_animation_player *player)
     const bool have_last_complete = player->have_last_complete;
     const uint8_t last_complete_slot = player->last_complete_slot;
     player_unlock(player);
-    status = wallpaper_animation_read_frame(&player->source, &player->header,
-                                            frame_index, &frame);
-    if (status == WALLPAPER_ANIMATION_OK && frame_index != 0U &&
+    status = WALLPAPER_ANIMATION_OK;
+    if (frame_index != 0U &&
         have_last_complete) {
         if (slot != last_complete_slot) {
             memcpy(player->pixels[slot], player->pixels[last_complete_slot],
@@ -306,13 +305,10 @@ static bool worker_step(struct bsp_wallpaper_animation_player *player)
         /* Stored complete frames use panel order; EEPA deltas require LE. */
         prepare_panel_byte_order(player->pixels[slot]);
     }
-    if (status == WALLPAPER_ANIMATION_OK) {
-        status = wallpaper_animation_decode_frame(&player->source, &player->header,
-                                                  &frame, player->pixels[slot],
-                                                  BSP_WALLPAPER_RGB565_BYTES,
-                                                  player->scratch,
-                                                  sizeof(player->scratch));
-    }
+    status = wallpaper_animation_decode_frame_at(
+        &player->source, &player->animation_directory, frame_index,
+        player->pixels[slot], BSP_WALLPAPER_RGB565_BYTES,
+        player->scratch, sizeof(player->scratch));
     player_lock(player);
     if (bsp_wallpaper_animation_core_stop_requested(&player->core)) {
         player_unlock(player);
@@ -334,9 +330,11 @@ static bool worker_step(struct bsp_wallpaper_animation_player *player)
     player->last_complete_slot = slot;
     player->have_last_complete = true;
     (void)bsp_wallpaper_animation_core_publish(&player->core, slot,
-                                               frame.duration_ticks, NULL);
+        player->animation_directory.frames[frame_index].duration_ticks,
+        NULL);
     ++player->next_frame;
-    if (player->next_frame == player->header.frame_count) {
+    if (player->next_frame ==
+        player->animation_directory.header.frame_count) {
         player->next_frame = 0U;
     }
     player_unlock(player);
@@ -385,7 +383,6 @@ esp_err_t bsp_wallpaper_animation_cover_load(const char *blob_key,
                                              bsp_wallpaper_image_t *cover)
 {
     struct bsp_wallpaper_animation_player player;
-    wallpaper_animation_frame_t frame;
     wallpaper_animation_status_t status;
     uint8_t scratch[WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES];
     if (cover == NULL) {
@@ -400,20 +397,18 @@ esp_err_t bsp_wallpaper_animation_cover_load(const char *blob_key,
     if (result != ESP_OK) {
         return result;
     }
-    status = wallpaper_animation_read_header(&player.source, &player.header);
-    if (status != WALLPAPER_ANIMATION_OK ||
-        wallpaper_animation_read_frame(&player.source, &player.header, 0U, &frame) !=
-            WALLPAPER_ANIMATION_OK) {
+    status = wallpaper_animation_read_directory(
+        &player.source, &player.animation_directory);
+    if (status != WALLPAPER_ANIMATION_OK) {
         return ESP_FAIL;
     }
     cover->pixels = allocate_frame();
     if (cover->pixels == NULL) {
         return ESP_ERR_NO_MEM;
     }
-    status = wallpaper_animation_decode_frame(&player.source, &player.header, &frame,
-                                              cover->pixels,
-                                              BSP_WALLPAPER_RGB565_BYTES, scratch,
-                                              sizeof(scratch));
+    status = wallpaper_animation_decode_frame_at(
+        &player.source, &player.animation_directory, 0U, cover->pixels,
+        BSP_WALLPAPER_RGB565_BYTES, scratch, sizeof(scratch));
     if (status != WALLPAPER_ANIMATION_OK) {
         bsp_wallpaper_image_release(cover);
         return ESP_FAIL;
@@ -454,7 +449,8 @@ esp_err_t bsp_wallpaper_animation_start(const char *blob_key, uint32_t generatio
         free(player);
         return result;
     }
-    status = wallpaper_animation_read_header(&player->source, &player->header);
+    status = wallpaper_animation_read_directory(
+        &player->source, &player->animation_directory);
     if (status != WALLPAPER_ANIMATION_OK) {
         ++player->diagnostics.start_failures;
         free(player);

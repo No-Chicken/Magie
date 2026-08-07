@@ -35,6 +35,13 @@ typedef struct {
     uint32_t decoded_crc32;
 } wallpaper_animation_frame_t;
 
+typedef struct {
+    wallpaper_animation_header_t header;
+    wallpaper_animation_frame_t frames[WALLPAPER_ANIMATION_MAX_FRAMES];
+    uint32_t source_length;
+    uint32_t seal;
+} wallpaper_animation_directory_t;
+
 typedef enum {
     WALLPAPER_ANIMATION_OK = 0,
     WALLPAPER_ANIMATION_INVALID_ARGUMENT,
@@ -54,15 +61,14 @@ wallpaper_animation_status_t wallpaper_animation_read_header(
     const wallpaper_animation_source_t *source,
     wallpaper_animation_header_t *header);
 
-wallpaper_animation_status_t wallpaper_animation_read_frame(
+wallpaper_animation_status_t wallpaper_animation_read_directory(
     const wallpaper_animation_source_t *source,
-    const wallpaper_animation_header_t *header, uint16_t frame_index,
-    wallpaper_animation_frame_t *frame);
+    wallpaper_animation_directory_t *directory);
 
-wallpaper_animation_status_t wallpaper_animation_decode_frame(
+wallpaper_animation_status_t wallpaper_animation_decode_frame_at(
     const wallpaper_animation_source_t *source,
-    const wallpaper_animation_header_t *header,
-    const wallpaper_animation_frame_t *frame, uint8_t *output,
+    const wallpaper_animation_directory_t *directory,
+    uint16_t frame_index, uint8_t *output,
     size_t output_length, uint8_t *scratch, size_t scratch_length);
 
 wallpaper_animation_status_t wallpaper_animation_validate(

@@ -1,6 +1,7 @@
 #include "eebadge/wallpaper_animation.h"
 
 #include <stdbool.h>
+#include <string.h>
 
 #define EEPA_HEADER_BYTES UINT32_C(64)
 #define EEPA_DIRECTORY_ENTRY_BYTES UINT32_C(20)
@@ -50,15 +51,6 @@ static wallpaper_animation_status_t read_exact(
         return WALLPAPER_ANIMATION_READ_FAILED;
     }
     return WALLPAPER_ANIMATION_OK;
-}
-
-static bool headers_match(const wallpaper_animation_header_t *left,
-                          const wallpaper_animation_header_t *right)
-{
-    return left->frame_count == right->frame_count &&
-           left->total_duration_ticks == right->total_duration_ticks &&
-           left->payload_offset == right->payload_offset &&
-           left->total_length == right->total_length;
 }
 
 static uint16_t tile_pixel_count(uint16_t tile_index)
@@ -210,9 +202,14 @@ static wallpaper_animation_status_t validate_frame_descriptor(
     return WALLPAPER_ANIMATION_OK;
 }
 
+static wallpaper_animation_status_t validate_record_layout(
+    const wallpaper_animation_source_t *source,
+    const wallpaper_animation_frame_t *frame);
+
 static wallpaper_animation_status_t validate_directory(
     const wallpaper_animation_source_t *source,
-    const wallpaper_animation_header_t *header)
+    const wallpaper_animation_header_t *header,
+    wallpaper_animation_directory_t *directory)
 {
     uint32_t previous_end = header->payload_offset;
     uint32_t duration_total = 0U;
@@ -225,6 +222,10 @@ static wallpaper_animation_status_t validate_directory(
             return status;
         }
         status = validate_frame_descriptor(header, index, &frame);
+        if (status != WALLPAPER_ANIMATION_OK) {
+            return status;
+        }
+        status = validate_record_layout(source, &frame);
         if (status != WALLPAPER_ANIMATION_OK) {
             return status;
         }
@@ -249,6 +250,7 @@ static wallpaper_animation_status_t validate_directory(
         if (duration_total > EEPA_MAX_DURATION_TICKS) {
             return WALLPAPER_ANIMATION_DIRECTORY_INVALID;
         }
+        directory->frames[index] = frame;
     }
     if (previous_end != header->total_length ||
         duration_total != header->total_duration_ticks) {
@@ -359,57 +361,48 @@ wallpaper_animation_status_t wallpaper_animation_read_header(
     return WALLPAPER_ANIMATION_OK;
 }
 
-wallpaper_animation_status_t wallpaper_animation_read_frame(
-    const wallpaper_animation_source_t *source,
-    const wallpaper_animation_header_t *header, uint16_t frame_index,
-    wallpaper_animation_frame_t *frame)
+static uint32_t directory_seal(
+    const wallpaper_animation_directory_t *directory)
 {
-    wallpaper_animation_header_t checked_header;
-    wallpaper_animation_status_t status;
-    if (source == NULL || header == NULL || frame == NULL) {
-        return WALLPAPER_ANIMATION_INVALID_ARGUMENT;
-    }
-    status = wallpaper_animation_read_header(source, &checked_header);
-    if (status != WALLPAPER_ANIMATION_OK) {
-        return status;
-    }
-    if (!headers_match(header, &checked_header)) {
-        return WALLPAPER_ANIMATION_HEADER_INVALID;
-    }
-    status = validate_directory(source, header);
-    if (status != WALLPAPER_ANIMATION_OK) {
-        return status;
-    }
-    status = read_directory_entry(source, header, frame_index, frame);
-    if (status != WALLPAPER_ANIMATION_OK) {
-        return status;
-    }
-    return validate_record_layout(source, frame);
+    return crc32_iso_hdlc(
+        (const uint8_t *)directory,
+        offsetof(wallpaper_animation_directory_t, seal));
 }
 
-static wallpaper_animation_status_t find_frame(
+wallpaper_animation_status_t wallpaper_animation_read_directory(
     const wallpaper_animation_source_t *source,
-    const wallpaper_animation_header_t *header,
-    const wallpaper_animation_frame_t *frame)
+    wallpaper_animation_directory_t *directory)
 {
-    uint16_t index;
-    for (index = 0U; index < header->frame_count; ++index) {
-        wallpaper_animation_frame_t candidate;
-        wallpaper_animation_status_t status = wallpaper_animation_read_frame(
-            source, header, index, &candidate);
-        if (status != WALLPAPER_ANIMATION_OK) {
-            return status;
-        }
-        if (candidate.record_offset == frame->record_offset &&
-            candidate.record_length == frame->record_length &&
-            candidate.duration_ticks == frame->duration_ticks &&
-            candidate.flags == frame->flags &&
-            candidate.changed_tile_count == frame->changed_tile_count &&
-            candidate.decoded_crc32 == frame->decoded_crc32) {
-            return WALLPAPER_ANIMATION_OK;
-        }
+    wallpaper_animation_directory_t parsed;
+    wallpaper_animation_status_t status;
+    if (source == NULL || directory == NULL) {
+        return WALLPAPER_ANIMATION_INVALID_ARGUMENT;
     }
-    return WALLPAPER_ANIMATION_FRAME_INVALID;
+    memset(&parsed, 0, sizeof(parsed));
+    status = wallpaper_animation_read_header(source, &parsed.header);
+    if (status != WALLPAPER_ANIMATION_OK) {
+        return status;
+    }
+    parsed.source_length = source->length;
+    status = validate_directory(source, &parsed.header, &parsed);
+    if (status != WALLPAPER_ANIMATION_OK) {
+        return status;
+    }
+    parsed.seal = directory_seal(&parsed);
+    *directory = parsed;
+    return WALLPAPER_ANIMATION_OK;
+}
+
+static bool directory_is_valid(
+    const wallpaper_animation_source_t *source,
+    const wallpaper_animation_directory_t *directory)
+{
+    return source != NULL && directory != NULL &&
+           directory->source_length == source->length &&
+           directory->header.total_length == source->length &&
+           directory->header.frame_count >= 2U &&
+           directory->header.frame_count <= WALLPAPER_ANIMATION_MAX_FRAMES &&
+           directory->seal == directory_seal(directory);
 }
 
 static wallpaper_animation_status_t decode_tile(
@@ -479,25 +472,27 @@ static wallpaper_animation_status_t decode_tile(
     return WALLPAPER_ANIMATION_OK;
 }
 
-wallpaper_animation_status_t wallpaper_animation_decode_frame(
+wallpaper_animation_status_t wallpaper_animation_decode_frame_at(
     const wallpaper_animation_source_t *source,
-    const wallpaper_animation_header_t *header,
-    const wallpaper_animation_frame_t *frame, uint8_t *output,
+    const wallpaper_animation_directory_t *directory,
+    uint16_t frame_index, uint8_t *output,
     size_t output_length, uint8_t *scratch, size_t scratch_length)
 {
+    const wallpaper_animation_frame_t *frame;
     uint32_t cursor;
     uint32_t end;
     uint16_t index;
     wallpaper_animation_status_t status;
-    if (source == NULL || header == NULL || frame == NULL || output == NULL ||
+    if (source == NULL || directory == NULL || output == NULL ||
         scratch == NULL || output_length < WALLPAPER_ANIMATION_FRAME_BYTES ||
         scratch_length < WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES) {
         return WALLPAPER_ANIMATION_INVALID_ARGUMENT;
     }
-    status = find_frame(source, header, frame);
-    if (status != WALLPAPER_ANIMATION_OK) {
-        return status;
+    if (!directory_is_valid(source, directory) ||
+        frame_index >= directory->header.frame_count) {
+        return WALLPAPER_ANIMATION_FRAME_INVALID;
     }
+    frame = &directory->frames[frame_index];
     cursor = frame->record_offset;
     end = frame->record_offset + frame->record_length;
     for (index = 0U; index < frame->changed_tile_count; ++index) {
@@ -520,7 +515,7 @@ wallpaper_animation_status_t wallpaper_animation_validate(
     size_t frame_length, uint8_t *scratch, size_t scratch_length,
     uint16_t *validated_frame_count)
 {
-    wallpaper_animation_header_t header;
+    wallpaper_animation_directory_t directory;
     uint16_t index;
     wallpaper_animation_status_t status;
     if (source == NULL || frame == NULL || scratch == NULL ||
@@ -528,26 +523,20 @@ wallpaper_animation_status_t wallpaper_animation_validate(
         scratch_length < WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES) {
         return WALLPAPER_ANIMATION_INVALID_ARGUMENT;
     }
-    status = wallpaper_animation_read_header(source, &header);
+    status = wallpaper_animation_read_directory(source, &directory);
     if (status != WALLPAPER_ANIMATION_OK) {
         return status;
     }
-    for (index = 0U; index < header.frame_count; ++index) {
-        wallpaper_animation_frame_t frame_descriptor;
-        status = wallpaper_animation_read_frame(source, &header, index,
-                                                &frame_descriptor);
-        if (status != WALLPAPER_ANIMATION_OK) {
-            return status;
-        }
-        status = wallpaper_animation_decode_frame(
-            source, &header, &frame_descriptor, frame, frame_length, scratch,
+    for (index = 0U; index < directory.header.frame_count; ++index) {
+        status = wallpaper_animation_decode_frame_at(
+            source, &directory, index, frame, frame_length, scratch,
             scratch_length);
         if (status != WALLPAPER_ANIMATION_OK) {
             return status;
         }
     }
     if (validated_frame_count != NULL) {
-        *validated_frame_count = header.frame_count;
+        *validated_frame_count = directory.header.frame_count;
     }
     return WALLPAPER_ANIMATION_OK;
 }

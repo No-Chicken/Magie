@@ -242,34 +242,40 @@ static void test_two_frame_package(void)
     package_builder_t package;
     uint8_t frame[WALLPAPER_ANIMATION_FRAME_BYTES];
     uint8_t scratch[WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES];
-    wallpaper_animation_header_t header;
-    wallpaper_animation_frame_t frame_info;
+    wallpaper_animation_directory_t directory;
     build_package(&package);
     wallpaper_animation_source_t source = memory_source(
         package.bytes, package.length);
 
-    assert(wallpaper_animation_read_header(&source, &header) ==
+    assert(wallpaper_animation_read_directory(&source, &directory) ==
            WALLPAPER_ANIMATION_OK);
-    assert(header.frame_count == 2U);
-    assert(wallpaper_animation_read_frame(&source, &header, 0U, &frame_info) ==
-           WALLPAPER_ANIMATION_OK);
-    assert(wallpaper_animation_decode_frame(&source, &header, &frame_info,
-                                            frame, sizeof(frame), scratch,
-                                            sizeof(scratch)) ==
+    assert(directory.header.frame_count == 2U);
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &directory, 0U, frame, sizeof(frame), scratch,
+               sizeof(scratch)) ==
            WALLPAPER_ANIMATION_OK);
     assert(crc32(frame, sizeof(frame)) == UINT32_C(0xc214ed83));
-    assert(wallpaper_animation_read_frame(&source, &header, 1U, &frame_info) ==
-           WALLPAPER_ANIMATION_OK);
-    assert(wallpaper_animation_decode_frame(&source, &header, &frame_info,
-                                            frame, sizeof(frame), scratch,
-                                            sizeof(scratch)) ==
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &directory, 1U, frame, sizeof(frame), scratch,
+               sizeof(scratch)) ==
            WALLPAPER_ANIMATION_OK);
     assert(crc32(frame, sizeof(frame)) == UINT32_C(0x9a1b0745));
     assert(wallpaper_animation_validate(&source, frame, sizeof(frame), scratch,
                                         sizeof(scratch), NULL) ==
            WALLPAPER_ANIMATION_OK);
 
+    wallpaper_animation_directory_t forged = directory;
+    forged.frames[0].record_offset += 4U;
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &forged, 0U, frame, sizeof(frame), scratch,
+               sizeof(scratch)) == WALLPAPER_ANIMATION_FRAME_INVALID);
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &directory, directory.header.frame_count,
+               frame, sizeof(frame), scratch, sizeof(scratch)) ==
+           WALLPAPER_ANIMATION_FRAME_INVALID);
+
     package.bytes[40] = 1U;
+    wallpaper_animation_header_t header;
     assert(wallpaper_animation_read_header(&source, &header) ==
            WALLPAPER_ANIMATION_RESERVED_NONZERO);
 }

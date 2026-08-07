@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,6 +41,9 @@ static fake_runtime_read_hook_t s_animation_read_hook;
 static void *s_animation_read_hook_context;
 static bool s_animation_read_active;
 static size_t s_animation_free_while_read;
+static char s_animation_expected_key[16];
+static size_t s_animation_wrong_key_reads;
+static size_t s_animation_keyed_reads;
 
 void fake_runtime_reset(void)
 {
@@ -69,12 +73,23 @@ void fake_runtime_reset(void)
     s_animation_read_hook_context = NULL;
     s_animation_read_active = false;
     s_animation_free_while_read = 0U;
+    memset(s_animation_expected_key, 0, sizeof(s_animation_expected_key));
+    s_animation_wrong_key_reads = 0U;
+    s_animation_keyed_reads = 0U;
 }
 
 void fake_runtime_animation_set_blob(const uint8_t *bytes, uint32_t length)
 {
     s_animation_bytes = bytes;
     s_animation_length = length;
+    strcpy(s_animation_expected_key, "wp_00000001.bin");
+}
+
+void fake_runtime_animation_expect_key(const char *key)
+{
+    assert(key != NULL);
+    assert(strlen(key) < sizeof(s_animation_expected_key));
+    strcpy(s_animation_expected_key, key);
 }
 
 void fake_runtime_animation_fail_alloc_after(size_t successful_allocations)
@@ -113,6 +128,8 @@ size_t fake_runtime_task_create_count(void) { return s_animation_task_creates; }
 size_t fake_runtime_task_delete_count(void) { return s_animation_task_deletes; }
 size_t fake_runtime_read_count(void) { return s_animation_reads; }
 size_t fake_runtime_free_while_read_count(void) { return s_animation_free_while_read; }
+size_t fake_runtime_wrong_key_read_count(void) { return s_animation_wrong_key_reads; }
+size_t fake_runtime_keyed_read_count(void) { return s_animation_keyed_reads; }
 
 bool fake_runtime_animation_register(fake_runtime_decode_callback_t callback,
                                      void *context)
@@ -143,10 +160,9 @@ bool fake_runtime_animation_callback_active(void)
 
 uint32_t fake_runtime_animation_length(void) { return s_animation_length; }
 
-size_t fake_runtime_animation_read(uint32_t offset, uint8_t *bytes,
-                                   size_t length)
+static size_t animation_read_bytes(
+    uint32_t offset, uint8_t *bytes, size_t length)
 {
-    ++s_animation_reads;
     s_animation_read_active = true;
     if (s_animation_read_hook != NULL) {
         fake_runtime_read_hook_t hook = s_animation_read_hook;
@@ -161,6 +177,25 @@ size_t fake_runtime_animation_read(uint32_t offset, uint8_t *bytes,
     memcpy(bytes, s_animation_bytes + offset, length);
     s_animation_read_active = false;
     return length;
+}
+
+size_t fake_runtime_animation_read(uint32_t offset, uint8_t *bytes,
+                                   size_t length)
+{
+    ++s_animation_reads;
+    return animation_read_bytes(offset, bytes, length);
+}
+
+size_t fake_runtime_animation_read_keyed(
+    const char *key, uint32_t offset, uint8_t *bytes, size_t length)
+{
+    ++s_animation_reads;
+    ++s_animation_keyed_reads;
+    if (key == NULL || strcmp(key, s_animation_expected_key) != 0) {
+        ++s_animation_wrong_key_reads;
+        return 0U;
+    }
+    return animation_read_bytes(offset, bytes, length);
 }
 
 void *bsp_wallpaper_host_alloc(size_t bytes)
