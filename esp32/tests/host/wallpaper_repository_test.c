@@ -1028,6 +1028,27 @@ static void test_crc_valid_manifest_rejects_invalid_media_tuples(void)
     assert(!wallpaper_manifest_decode(&decoded, bytes, sizeof(bytes)));
 }
 
+static void test_crc_valid_v1_manifest_rejects_short_static_blob(void)
+{
+    uint8_t bytes[TEST_V1_SERIALIZED_BYTES] = {0};
+    uint8_t *const item = &bytes[TEST_V1_HEADER_BYTES];
+    put_u32_le(&bytes[0], UINT32_C(0x57504d46));
+    put_u16_le(&bytes[4], 1U);
+    put_u16_le(&bytes[6], 1U);
+    put_u64_le(&bytes[8], 1U);
+    put_u32_le(&bytes[16], 2U);
+    put_u32_le(&item[0], 1U);
+    put_u32_le(&item[4], CANONICAL_BLOB_BYTES - 1U);
+    memcpy(&item[8], "Legacy", sizeof("Legacy"));
+    memcpy(&item[88], "wp_00000001.bin", sizeof("wp_00000001.bin"));
+    memcpy(&item[120], k_one_digest, sizeof(k_one_digest));
+    put_u32_le(
+        &bytes[TEST_V1_CRC_OFFSET], test_crc32(bytes, sizeof(bytes)));
+
+    wallpaper_manifest_t decoded;
+    assert(!wallpaper_manifest_decode(&decoded, bytes, sizeof(bytes)));
+}
+
 static void assert_media_commit_rejected(
     size_t length, const wallpaper_repository_media_t *media)
 {
@@ -2149,6 +2170,7 @@ int main(void)
     test_canonical_blob_recovery_uses_one_sequential_digest_session();
     test_repository_commit_rejects_invalid_media_tuples();
     test_crc_valid_manifest_rejects_invalid_media_tuples();
+    test_crc_valid_v1_manifest_rejects_short_static_blob();
     test_three_max_animation_cold_open_is_header_bounded();
     test_manifest_serialization_rejects_malformed_and_ties_are_slot_zero();
     test_exhaustion_rejected_before_blob_io();

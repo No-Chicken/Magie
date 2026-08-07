@@ -150,7 +150,7 @@ void wallpaper_manifest_initialize(wallpaper_manifest_t *manifest)
 }
 
 static bool manifest_is_semantically_valid(
-    const wallpaper_manifest_t *manifest, bool legacy_v1)
+    const wallpaper_manifest_t *manifest)
 {
     if (manifest == NULL ||
         manifest->item_count > WALLPAPER_MANIFEST_MAX_ITEMS ||
@@ -167,14 +167,8 @@ static bool manifest_is_semantically_valid(
             !canonical_string(item->title, sizeof(item->title), false) ||
             !canonical_string(item->subtitle, sizeof(item->subtitle), true) ||
             !canonical_item_key(item->blob_key, item->item_id) ||
-            (!legacy_v1 &&
-             !wallpaper_repository_media_is_semantically_valid(
-                 &item->media, item->byte_length)) ||
-            (legacy_v1 &&
-             (item->media.kind != WALLPAPER_MEDIA_STATIC ||
-              item->media.package_version != 0U ||
-              item->media.frame_count != 1U ||
-              item->media.duration_ticks != 0U))) {
+            !wallpaper_repository_media_is_semantically_valid(
+                &item->media, item->byte_length)) {
             return false;
         }
         previous = item->item_id;
@@ -186,7 +180,7 @@ static bool manifest_is_semantically_valid(
 bool wallpaper_manifest_is_semantically_valid(
     const wallpaper_manifest_t *manifest)
 {
-    return manifest_is_semantically_valid(manifest, false);
+    return manifest_is_semantically_valid(manifest);
 }
 
 bool wallpaper_manifest_encode(
@@ -299,8 +293,7 @@ bool wallpaper_manifest_decode(
             item->media.duration_ticks = get_u32(&record[156]);
         }
     }
-    if (!manifest_is_semantically_valid(
-            &decoded, version == WALLPAPER_MANIFEST_VERSION_V1)) {
+    if (!manifest_is_semantically_valid(&decoded)) {
         return false;
     }
     *manifest = decoded;
