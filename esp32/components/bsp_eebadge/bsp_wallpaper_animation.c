@@ -165,7 +165,16 @@ static esp_err_t open_source(struct bsp_wallpaper_animation_player *player,
                              const char *blob_key)
 {
     uint32_t length;
-    memcpy(player->blob_key, blob_key, sizeof(player->blob_key));
+    size_t key_length = 0U;
+    while (key_length < sizeof(player->blob_key) &&
+           blob_key[key_length] != '\0') {
+        ++key_length;
+    }
+    if (key_length >= sizeof(player->blob_key)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(player->blob_key, 0, sizeof(player->blob_key));
+    memcpy(player->blob_key, blob_key, key_length + 1U);
 #ifdef ESP_PLATFORM
     blob_lookup_t lookup = {.key = player->blob_key};
     if (!eebadge_directory_context_init(&player->directory,

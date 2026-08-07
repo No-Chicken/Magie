@@ -2,6 +2,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "bsp_wallpaper_animation.h"
 #include "bsp_wallpaper_animation_core.h"
@@ -313,6 +316,32 @@ static void test_player_owns_canonical_blob_key(void)
                unterminated, 13U, &player) == ESP_ERR_INVALID_ARG);
 }
 
+static void test_player_does_not_read_past_exact_16_byte_key(void)
+{
+#ifdef _WIN32
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    const size_t page = info.dwPageSize;
+    uint8_t *pages = VirtualAlloc(
+        NULL, page * 2U, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    assert(pages != NULL);
+    DWORD old_protect = 0U;
+    assert(VirtualProtect(
+        pages + page, page, PAGE_NOACCESS, &old_protect));
+    char *caller_key = (char *)(pages + page - 16U);
+    memcpy(caller_key, "wp_00000001.bin", 16U);
+    bsp_wallpaper_animation_player_t *player = NULL;
+    fake_runtime_reset();
+    make_package();
+    fake_runtime_animation_expect_key(caller_key);
+    assert(bsp_wallpaper_animation_start(
+               caller_key, 14U, &player) == ESP_OK);
+    bsp_wallpaper_animation_request_stop(player);
+    bsp_wallpaper_animation_destroy(player);
+    assert(VirtualFree(pages, 0U, MEM_RELEASE));
+#endif
+}
+
 static void test_failures_and_cover_ownership(void)
 {
     bsp_wallpaper_animation_player_t *player = NULL;
@@ -408,6 +437,7 @@ int main(void)
     test_player_decode_release_loop_and_stop();
     test_underrun_holds_last_frame_without_catch_up();
     test_player_owns_canonical_blob_key();
+    test_player_does_not_read_past_exact_16_byte_key();
     test_max_frame_sequential_playback_has_bounded_reads();
     test_failures_and_cover_ownership();
     test_destroy_defers_release_until_active_read_returns();
