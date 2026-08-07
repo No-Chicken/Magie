@@ -375,8 +375,8 @@ static void test_dense_max_package_has_bounded_storage_io(void)
     const size_t cover_bytes = fake_runtime_read_bytes();
     fprintf(stderr, "dense_io cover_calls=%zu cover_bytes=%zu\n",
             cover_reads, cover_bytes);
-    assert(cover_reads <= 2000U);
-    assert(cover_bytes <= package_bytes * 2U);
+    assert(cover_reads <= 32U);
+    assert(cover_bytes <= 32768U);
     bsp_wallpaper_image_release(&cover);
 
     const size_t before_start_calls = fake_runtime_read_count();
@@ -390,8 +390,8 @@ static void test_dense_max_package_has_bounded_storage_io(void)
     fprintf(stderr,
             "dense_io startup_calls=%zu startup_bytes=%zu package=%zu\n",
             startup_calls, startup_bytes, package_bytes);
-    assert(startup_calls <= 2000U);
-    assert(startup_bytes <= package_bytes * 2U);
+    assert(startup_calls <= 4U);
+    assert(startup_bytes <= 4096U);
     const size_t before_loop_calls = fake_runtime_read_count();
     const size_t before_loop_bytes = fake_runtime_read_bytes();
     uint64_t now_us = 0U;
@@ -411,8 +411,8 @@ static void test_dense_max_package_has_bounded_storage_io(void)
             "loop_calls=%zu loop_bytes=%zu package=%zu\n",
             startup_calls, startup_bytes, loop_calls, loop_bytes,
             package_bytes);
-    assert(loop_calls <= 2000U);
-    assert(loop_bytes <= package_bytes * 2U);
+    assert(loop_calls <= 1000U);
+    assert(loop_bytes <= package_bytes + 4096U);
     bsp_wallpaper_animation_request_stop(player);
     bsp_wallpaper_animation_destroy(player);
 }

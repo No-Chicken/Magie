@@ -504,6 +504,7 @@ esp_err_t bsp_wallpaper_animation_start(const char *blob_key, uint32_t generatio
         free(player);
         return ESP_FAIL;
     }
+    player->source_cache_length = 0U;
     bsp_wallpaper_animation_core_init(&player->core, generation);
     for (uint8_t index = 0U; index < BSP_WALLPAPER_ANIMATION_SLOT_COUNT; ++index) {
         player->pixels[index] = allocate_frame();

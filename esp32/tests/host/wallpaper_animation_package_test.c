@@ -280,6 +280,54 @@ static void test_two_frame_package(void)
            WALLPAPER_ANIMATION_RESERVED_NONZERO);
 }
 
+static void test_directory_seals_extents_and_decode_checks_records(void)
+{
+    package_builder_t package;
+    wallpaper_animation_directory_t directory;
+    uint8_t frame[WALLPAPER_ANIMATION_FRAME_BYTES];
+    uint8_t scratch[WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES];
+
+    build_package(&package);
+    put_u32(
+        package.bytes, HEADER_BYTES + DIRECTORY_BYTES,
+        HEADER_BYTES + 2U * DIRECTORY_BYTES);
+    wallpaper_animation_source_t source = memory_source(
+        package.bytes, package.length);
+    assert(wallpaper_animation_read_directory(&source, &directory) ==
+           WALLPAPER_ANIMATION_DIRECTORY_INVALID);
+
+    build_package(&package);
+    const uint32_t first_record = HEADER_BYTES + 2U * DIRECTORY_BYTES;
+    const uint32_t second_tile = first_record + 14U;
+    put_u16(package.bytes, second_tile, 0U);
+    source = memory_source(package.bytes, package.length);
+    assert(wallpaper_animation_read_directory(&source, &directory) ==
+           WALLPAPER_ANIMATION_OK);
+    fill_frame(frame, UINT16_C(0x1234));
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &directory, 0U, frame, sizeof(frame), scratch,
+               sizeof(scratch)) == WALLPAPER_ANIMATION_TILE_INVALID);
+
+    build_package(&package);
+    memory_source_t truncated_memory = {
+        .bytes = package.bytes,
+        .length = package.length - 1U,
+    };
+    source = (wallpaper_animation_source_t){
+        .read_at = memory_read_at,
+        .ctx = &truncated_memory,
+        .length = package.length,
+    };
+    assert(wallpaper_animation_read_directory(&source, &directory) ==
+           WALLPAPER_ANIMATION_OK);
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &directory, 0U, frame, sizeof(frame), scratch,
+               sizeof(scratch)) == WALLPAPER_ANIMATION_OK);
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &directory, 1U, frame, sizeof(frame), scratch,
+               sizeof(scratch)) == WALLPAPER_ANIMATION_READ_FAILED);
+}
+
 static void test_adversarial_packages(void)
 {
     package_builder_t package;
@@ -443,6 +491,7 @@ static void test_packbits_canonical_run_boundaries(void)
 int main(void)
 {
     test_two_frame_package();
+    test_directory_seals_extents_and_decode_checks_records();
     test_adversarial_packages();
     test_packbits_requires_canonical_tokenization();
     test_packbits_canonical_run_boundaries();
