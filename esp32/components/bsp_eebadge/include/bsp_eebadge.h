@@ -82,8 +82,10 @@ typedef struct {
     const char           *detail;  /**< Short note, never NULL. */
 } bsp_selftest_result_t;
 
-/** @brief Maximum number of results bsp_selftest_run() can emit. */
-#define BSP_SELFTEST_MAX_RESULTS  (16)
+/** @brief Maximum number of results bsp_selftest_run() can emit.
+ *  Sized above the current check count so added checks cannot silently
+ *  truncate the report (push() drops entries once the array is full). */
+#define BSP_SELFTEST_MAX_RESULTS  (32)
 
 /**
  * @brief Run every hardware check and fill @p out.

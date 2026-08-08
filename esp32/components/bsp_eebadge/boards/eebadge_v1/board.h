@@ -71,9 +71,10 @@
 #define BOARD_LCD_TOUCH_RST        (GPIO_NUM_38)
 #define BOARD_LCD_TOUCH_INT        (GPIO_NUM_21)
 /* Orientation of the touch panel relative to the display. The CST820 reports
-   coordinates in its own frame; these flags map them into the panel's. Carried
-   over from the Waveshare profile, X came out correct and Y came out upside
-   down on this board, so only mirror_y is dropped. */
+   coordinates in its own frame; esp_lcd_touch maps them into the panel's by
+   applying mirror_x, then mirror_y, then swap_xy.
+   All three are off: the raw CST820 frame is taken as-is. Needs confirming by
+   tapping known points -- if taps land vertically inverted, set mirror_y. */
 #define BOARD_LCD_TOUCH_SWAP_XY    (0)
 #define BOARD_LCD_TOUCH_MIRROR_X   (0)
 #define BOARD_LCD_TOUCH_MIRROR_Y   (0)
