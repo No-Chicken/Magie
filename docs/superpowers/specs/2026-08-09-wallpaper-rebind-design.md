@@ -1,7 +1,7 @@
 # Wallpaper request-driven rebind design
 
 Date: 2026-08-09  
-Status: approved conversational design; pending written-spec review  
+Status: approved written specification
 Base: `feature/animated-wallpaper@0f5b59bfd6de6051604ea00d82417166ebcd0aed`
 
 ## 1. Goal and scope
