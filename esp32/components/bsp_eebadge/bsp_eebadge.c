@@ -1,5 +1,6 @@
 /*
- * BSP for EEBadge (Waveshare ESP32-S3-Touch-AMOLED-1.75 hardware).
+ * BSP for EEBadge. Pins/geometry come from the selected board profile
+ * (boards/<board>/board.h); this file only knows capability flags.
  *
  * The CO5300 init command sequence, the panel gap (0x06), the invalidate-area
  * rounder (2-pixel alignment required by the panel) and the touch mirror flags
@@ -16,12 +17,18 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_co5300.h"
+#if CONFIG_EEBADGE_TOUCH_CST9217
 #include "esp_lcd_touch_cst9217.h"
+#endif
+#if CONFIG_EEBADGE_TOUCH_CST820
+#include "esp_lcd_touch_cst816s.h"
+#endif
 #include "esp_lv_adapter.h"
 #include "esp_lv_adapter_display.h"
 #include "esp_lv_adapter_input.h"
 
 #include "bsp_eebadge.h"
+#include "bsp_private.h"
 #include "boards/board_select.h"
 
 static const char *TAG = "bsp_eebadge";
@@ -29,8 +36,10 @@ static const char *TAG = "bsp_eebadge";
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static uint8_t                 s_brightness = 0;
-#if CONFIG_EEBADGE_HAS_TOUCH
+/* The I2C bus is shared by touch, PMIC, RTC, IMU, EEPROM and the codec, so it
+   is NOT gated on the touch capability. */
 static i2c_master_bus_handle_t s_i2c_handle = NULL;
+#if CONFIG_EEBADGE_HAS_TOUCH
 static esp_lcd_touch_handle_t  s_tp_handle = NULL;
 static lv_indev_t             *s_indev = NULL;
 #endif
@@ -53,9 +62,8 @@ static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {
     {0x29, NULL, 0, 0},
 };
 
-#if CONFIG_EEBADGE_HAS_TOUCH
 /* ---- I2C ---- */
-static esp_err_t bsp_i2c_init(void)
+esp_err_t bsp_priv_i2c_init(void)
 {
     if (s_i2c_handle) {
         return ESP_OK;
@@ -65,8 +73,21 @@ static esp_err_t bsp_i2c_init(void)
         .sda_io_num = BOARD_I2C_SDA,
         .scl_io_num = BOARD_I2C_SCL,
         .i2c_port   = BOARD_I2C_NUM,
+        /* The board has external pull-ups on both lines; enabling the internal
+           ones too would only weaken the edges. */
+        .flags = { .enable_internal_pullup = false },
     };
     return i2c_new_master_bus(&cfg, &s_i2c_handle);
+}
+
+i2c_master_bus_handle_t bsp_priv_i2c_bus(void)
+{
+    return s_i2c_handle;
+}
+
+bool bsp_priv_display_ready(void)
+{
+    return s_panel_handle != NULL && s_io_handle != NULL;
 }
 
 /* ---- Brightness (CO5300 command 0x51) ---- */
@@ -163,25 +184,51 @@ static esp_err_t bsp_panel_init(void)
     return ESP_OK;
 }
 
-/* ---- Touch (CST9217 on I2C) ---- */
+#if CONFIG_EEBADGE_HAS_TOUCH
+/* ---- Touch (capacitive controller on the shared I2C bus) ---- */
 static esp_err_t bsp_touch_init(void)
 {
-    ESP_RETURN_ON_ERROR(bsp_i2c_init(), TAG, "i2c init failed");
+    ESP_RETURN_ON_ERROR(bsp_priv_i2c_init(), TAG, "i2c init failed");
 
     const esp_lcd_touch_config_t tp_cfg = {
         .x_max = BOARD_LCD_H_RES,
         .y_max = BOARD_LCD_V_RES,
         .rst_gpio_num = BOARD_LCD_TOUCH_RST,
+        /* The LVGL adapter switches to IRQ mode as soon as an INT GPIO is
+           present, and then reads the controller only from the ISR. Passing
+           GPIO_NUM_NC keeps it polling over I2C instead. */
+#if CONFIG_EEBADGE_TOUCH_POLLING
+        .int_gpio_num = GPIO_NUM_NC,
+#else
         .int_gpio_num = BOARD_LCD_TOUCH_INT,
+#endif
         .levels = { .reset = 0, .interrupt = 0 },
-        .flags = { .swap_xy = 0, .mirror_x = 1, .mirror_y = 1 },
+        /* Orientation is board-specific; see the profile's board.h. */
+        .flags = {
+            .swap_xy  = BOARD_LCD_TOUCH_SWAP_XY,
+            .mirror_x = BOARD_LCD_TOUCH_MIRROR_X,
+            .mirror_y = BOARD_LCD_TOUCH_MIRROR_Y,
+        },
     };
     esp_lcd_panel_io_handle_t tp_io_handle = NULL;
+
+#if CONFIG_EEBADGE_TOUCH_CST9217
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST9217_CONFIG();
+#elif CONFIG_EEBADGE_TOUCH_CST820
+    /* CST820 is register-compatible with the CST816 family. */
+    esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST816S_CONFIG();
+#else
+#error "EEBADGE_HAS_TOUCH is set but no touch controller flag is selected"
+#endif
     tp_io_config.scl_speed_hz = BOARD_I2C_CLK_SPEED_HZ;
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(s_i2c_handle, &tp_io_config, &tp_io_handle),
                         TAG, "touch panel io failed");
+
+#if CONFIG_EEBADGE_TOUCH_CST9217
     return esp_lcd_touch_new_i2c_cst9217(tp_io_handle, &tp_cfg, &s_tp_handle);
+#else
+    return esp_lcd_touch_new_i2c_cst816s(tp_io_handle, &tp_cfg, &s_tp_handle);
+#endif
 }
 #endif /* CONFIG_EEBADGE_HAS_TOUCH */
 
@@ -195,6 +242,13 @@ lv_display_t *bsp_display_start(void)
     }
 
     if (bsp_panel_init() != ESP_OK) {
+        return NULL;
+    }
+
+    /* Shared bus (touch, PMIC, RTC, IMU, EEPROM, codec). Brought up even on a
+       touchless build so the self-test and the sensors can use it. */
+    if (bsp_priv_i2c_init() != ESP_OK) {
+        ESP_LOGE(TAG, "i2c bus init failed");
         return NULL;
     }
 

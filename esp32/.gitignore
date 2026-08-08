@@ -8,3 +8,5 @@ dependencies.lock
 # Editor / tooling
 .cache/
 .vscode/
+
+.clangd

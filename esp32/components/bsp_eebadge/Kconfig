@@ -2,7 +2,7 @@ menu "EEBadge board"
 
     choice EEBADGE_BOARD
         prompt "Target board"
-        default EEBADGE_BOARD_EEBADGE_S3
+        default EEBADGE_BOARD_EEBADGE_V1
         help
             Selects the hardware board profile. Each board provides its own
             boards/<name>/board.h (pins, geometry, fitted controllers) and
@@ -14,6 +14,16 @@ menu "EEBadge board"
             select EEBADGE_HAS_TOUCH
             select EEBADGE_DISPLAY_CO5300
             select EEBADGE_TOUCH_CST9217
+
+        config EEBADGE_BOARD_EEBADGE_V1
+            bool "EEBadge V1 (电子挂坠 V1.0, custom ESP32-S3R8 board)"
+            select EEBADGE_HAS_DISPLAY
+            select EEBADGE_HAS_TOUCH
+            select EEBADGE_DISPLAY_CO5300
+            select EEBADGE_TOUCH_CST820
+            # Measured on hardware: GPIO21 stays high through a touch, so the
+            # controller's INT edge never arrives and IRQ mode reads nothing.
+            select EEBADGE_TOUCH_POLLING
     endchoice
 
     # Capability flags — set by the board choice, keyed off in bsp_eebadge.c.
@@ -33,5 +43,27 @@ menu "EEBadge board"
     config EEBADGE_TOUCH_CST9217
         bool
         default n
+
+    # CST820 is register-compatible with the CST816 family, so it is driven by
+    # espressif/esp_lcd_touch_cst816s. That component's ID check must be
+    # disabled (see sdkconfig.defaults) because the CST820 does not answer I2C
+    # until the first touch event.
+    config EEBADGE_TOUCH_CST820
+        bool
+        default n
+
+    config EEBADGE_TOUCH_POLLING
+        bool
+        default n
+        help
+            The LVGL adapter enters IRQ mode whenever the touch config carries an
+            INT GPIO, and in IRQ mode it reads the controller only when the ISR
+            fires. A wrong INT pin therefore makes touch look completely dead
+            even though I2C is fine.
+
+            Enable this to hide the INT pin from the driver, which makes LVGL
+            poll the controller over I2C on every input scan. Slightly more bus
+            traffic, but it works regardless of INT wiring — useful for
+            bring-up, and a permanent fallback if the INT net is unusable.
 
 endmenu

@@ -1,9 +1,0 @@
-description: ESP LCD Touch driver for the CST9217 capacitive touch controller. Vendored
-  locally for the EEBadge project (originally published by Waveshare under Apache-2.0);
-  no upstream registry dependency.
-version: 2.0.0
-dependencies:
-  idf: '>=4.4.2'
-  esp_lcd_touch:
-    public: true
-    version: ^1.1.0

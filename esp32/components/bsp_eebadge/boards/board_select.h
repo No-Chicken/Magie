@@ -9,7 +9,9 @@
 
 #if defined(CONFIG_EEBADGE_BOARD_EEBADGE_S3)
 #include "eebadge_s3/board.h"
+#elif defined(CONFIG_EEBADGE_BOARD_EEBADGE_V1)
+#include "eebadge_v1/board.h"
 #else
-/* No board selected (e.g. Kconfig not yet processed): default to eebadge_s3. */
-#include "eebadge_s3/board.h"
+/* No board selected (e.g. Kconfig not yet processed): default to eebadge_v1. */
+#include "eebadge_v1/board.h"
 #endif

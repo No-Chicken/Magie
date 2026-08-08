@@ -40,3 +40,7 @@
 /* ---- Touch: CST9217 (on the I2C bus above) ---- */
 #define BOARD_LCD_TOUCH_RST        (GPIO_NUM_40)
 #define BOARD_LCD_TOUCH_INT        (GPIO_NUM_11)
+/* Values from the original Waveshare bring-up; do not change untested. */
+#define BOARD_LCD_TOUCH_SWAP_XY    (0)
+#define BOARD_LCD_TOUCH_MIRROR_X   (1)
+#define BOARD_LCD_TOUCH_MIRROR_Y   (1)

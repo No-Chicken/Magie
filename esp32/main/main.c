@@ -5,7 +5,7 @@
 
 void app_main(void)
 {
-    /* 1. Display stack (QSPI + CO5300 + CST9217 + LVGL). */
+    /* 1. Display stack (QSPI + panel + touch + LVGL; models per board profile). */
     bsp_display_start();
 
     /* 2. Decoupling layer (UI data queue + esp_event loop). */
@@ -16,6 +16,6 @@ void app_main(void)
     ui_init();
     bsp_display_unlock();
 
-    /* 4. Start business tasks (they talk to the UI via app_events). */
+    /* 5. Start business tasks (they talk to the UI via app_events). */
     app_start();
 }

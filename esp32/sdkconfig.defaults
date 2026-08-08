@@ -29,5 +29,11 @@ CONFIG_LV_FONT_MONTSERRAT_18=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_36=y
 
+# --- Touch: CST820 driven by the CST816S component ---
+# The CST820 clock-gates its I2C block and only answers after a touch event, so
+# reading the chip-ID register during init fails on a board that nobody is
+# touching. Skip that read; the driver works fine without it.
+CONFIG_ESP_LCD_TOUCH_CST816S_DISABLE_READ_ID=y
+
 # --- Experimental features (required by some managed components) ---
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
