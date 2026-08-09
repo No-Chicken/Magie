@@ -25,6 +25,7 @@ idf_component_register(
         "providers/storage/wallpaper/wallpaper_manifest.c"
         "providers/storage/wallpaper/wallpaper_repository.c"
         "services/wallpaper/wallpaper_protocol.c"
+        "services/wallpaper/wallpaper_rebind_protocol.c"
         "services/wallpaper/wallpaper_io_reset_guard.c"
         "services/wallpaper/wallpaper_io_shutdown_guard.c"
         "services/wallpaper/wallpaper_transfer_service.c"
