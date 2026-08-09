@@ -212,6 +212,24 @@ add_custom_target(wallpaper_rebind_session_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_rebind_session_test>
     DEPENDS wallpaper_rebind_session_test)
 
+add_executable(wallpaper_rebind_service_test
+    wallpaper_rebind_service_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_protocol.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_session.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_service.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_owner_store.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_rebind_journal.c)
+target_compile_features(wallpaper_rebind_service_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_rebind_service_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rebind_service_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_rebind_service_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_service_test>
+    DEPENDS wallpaper_rebind_service_test)
+
 add_executable(wallpaper_transfer_service_test
     wallpaper_transfer_service_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c

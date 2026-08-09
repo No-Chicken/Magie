@@ -11,9 +11,16 @@
 #define JOURNAL_OUR_SECURITY_OFFSET 44U
 #define JOURNAL_PEER_SECURITY_OFFSET 121U
 #define JOURNAL_CRC_OFFSET 198U
+#define SEQUENCE_VERSION 1U
+#define SEQUENCE_BYTES 16U
+#define SEQUENCE_GENERATION_OFFSET 8U
+#define SEQUENCE_CRC_OFFSET 12U
 
 static const uint8_t k_journal_magic[4] = {
     0x45U, 0x45U, 0x52U, 0x4aU,
+};
+static const uint8_t k_sequence_magic[4] = {
+    0x45U, 0x45U, 0x52U, 0x53U,
 };
 
 static bool kv_ready(const eebadge_kv_store_t *kv)
@@ -116,8 +123,19 @@ static bool journal_record_valid(
     const wallpaper_rebind_journal_record_t *record)
 {
     if (record == NULL || record->generation == 0U ||
-        record->owner.length == 0U ||
-        record->owner.length > WALLPAPER_OWNER_ID_MAX_BYTES) {
+        record->owner.length > WALLPAPER_OWNER_ID_MAX_BYTES ||
+        (record->same_identity && !record->previous_owner_present) ||
+        (record->same_identity &&
+         (!record->our_sec_present || !record->peer_sec_present)) ||
+        ((record->our_sec_present || record->peer_sec_present) &&
+         (!record->previous_owner_present || !record->same_identity))) {
+        return false;
+    }
+    if (record->previous_owner_present) {
+        if (record->owner.length == 0U) {
+            return false;
+        }
+    } else if (record->owner.length != 0U) {
         return false;
     }
     if (record->our_sec_present) {
@@ -192,7 +210,10 @@ static void encode_journal(
     bytes[4] = JOURNAL_VERSION;
     bytes[JOURNAL_FLAGS_OFFSET] =
         (record->our_sec_present ? 1U : 0U) |
-        (record->peer_sec_present ? 2U : 0U);
+        (record->peer_sec_present ? 2U : 0U) |
+        (record->owner_committed ? 4U : 0U) |
+        (record->previous_owner_present ? 8U : 0U) |
+        (record->same_identity ? 16U : 0U);
     bytes[JOURNAL_OWNER_LENGTH_OFFSET] = record->owner.length;
     write_u32_le(&bytes[JOURNAL_GENERATION_OFFSET], record->generation);
     memcpy(
@@ -220,14 +241,24 @@ static bool decode_journal(
     const uint32_t generation =
         read_u32_le(&bytes[JOURNAL_GENERATION_OFFSET]);
     if (memcmp(bytes, k_journal_magic, sizeof(k_journal_magic)) != 0 ||
-        bytes[4] != JOURNAL_VERSION || (flags & (uint8_t)~0x03U) != 0U ||
-        owner_length == 0U || owner_length > WALLPAPER_OWNER_ID_MAX_BYTES ||
+        bytes[4] != JOURNAL_VERSION || (flags & (uint8_t)~0x1fU) != 0U ||
+        owner_length > WALLPAPER_OWNER_ID_MAX_BYTES ||
         bytes[7] != 0U || generation == 0U ||
         !bytes_are_zero(
             &bytes[JOURNAL_OWNER_OFFSET + owner_length],
             WALLPAPER_OWNER_ID_MAX_BYTES - owner_length) ||
         read_u32_le(&bytes[JOURNAL_CRC_OFFSET]) !=
             crc32_iso_hdlc(bytes, JOURNAL_CRC_OFFSET)) {
+        return false;
+    }
+    const bool previous_owner_present = (flags & 8U) != 0U;
+    const bool same_identity = (flags & 16U) != 0U;
+    if ((previous_owner_present && owner_length == 0U) ||
+        (!previous_owner_present && owner_length != 0U) ||
+        (same_identity && !previous_owner_present) ||
+        (same_identity && (flags & 3U) != 3U) ||
+        ((flags & 3U) != 0U &&
+         (!previous_owner_present || !same_identity))) {
         return false;
     }
     if (((flags & 1U) == 0U &&
@@ -249,6 +280,9 @@ static bool decode_journal(
         owner_length);
     decoded.our_sec_present = (flags & 1U) != 0U;
     decoded.peer_sec_present = (flags & 2U) != 0U;
+    decoded.owner_committed = (flags & 4U) != 0U;
+    decoded.previous_owner_present = previous_owner_present;
+    decoded.same_identity = same_identity;
     if (decoded.our_sec_present &&
         !decode_security(
             &decoded.our_sec, &bytes[JOURNAL_OUR_SECURITY_OFFSET])) {
@@ -268,12 +302,80 @@ static void discard_pending(const eebadge_kv_store_t *kv)
     (void)kv->discard_pending(kv->ctx);
 }
 
+static void encode_sequence(
+    uint8_t bytes[SEQUENCE_BYTES], uint32_t generation)
+{
+    memset(bytes, 0, SEQUENCE_BYTES);
+    memcpy(bytes, k_sequence_magic, sizeof(k_sequence_magic));
+    bytes[4] = SEQUENCE_VERSION;
+    write_u32_le(&bytes[SEQUENCE_GENERATION_OFFSET], generation);
+    write_u32_le(
+        &bytes[SEQUENCE_CRC_OFFSET],
+        crc32_iso_hdlc(bytes, SEQUENCE_CRC_OFFSET));
+}
+
+static bool decode_sequence(
+    const uint8_t bytes[SEQUENCE_BYTES], uint32_t *generation)
+{
+    const uint32_t decoded =
+        read_u32_le(&bytes[SEQUENCE_GENERATION_OFFSET]);
+    if (memcmp(bytes, k_sequence_magic, sizeof(k_sequence_magic)) != 0 ||
+        bytes[4] != SEQUENCE_VERSION ||
+        !bytes_are_zero(&bytes[5], 3U) || decoded == 0U ||
+        read_u32_le(&bytes[SEQUENCE_CRC_OFFSET]) !=
+            crc32_iso_hdlc(bytes, SEQUENCE_CRC_OFFSET)) {
+        return false;
+    }
+    *generation = decoded;
+    return true;
+}
+
+static bool read_sequence(
+    const eebadge_kv_store_t *kv, uint32_t *generation, bool *present)
+{
+    size_t length = 0U;
+    const eebadge_kv_probe_result_t probe =
+        kv->probe(kv->ctx, WALLPAPER_REBIND_SEQUENCE_KEY, &length);
+    if (probe == EEBADGE_KV_PROBE_ABSENT) {
+        *generation = 0U;
+        *present = false;
+        return true;
+    }
+    if (probe != EEBADGE_KV_PROBE_PRESENT || length != SEQUENCE_BYTES) {
+        return false;
+    }
+    uint8_t bytes[SEQUENCE_BYTES] = {0};
+    size_t read_length = sizeof(bytes);
+    if (!kv->get(
+            kv->ctx, WALLPAPER_REBIND_SEQUENCE_KEY,
+            bytes, &read_length) || read_length != sizeof(bytes) ||
+        !decode_sequence(bytes, generation)) {
+        return false;
+    }
+    *present = true;
+    return true;
+}
+
 bool wallpaper_rebind_journal_clear(const eebadge_kv_store_t *kv)
 {
     if (!kv_ready(kv)) {
         return false;
     }
     if (!kv->erase(kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY) ||
+        !kv->commit(kv->ctx)) {
+        discard_pending(kv);
+        return false;
+    }
+    return true;
+}
+
+bool wallpaper_rebind_journal_factory_reset(const eebadge_kv_store_t *kv)
+{
+    if (!kv_ready(kv)) {
+        return false;
+    }
+    if (!kv->erase(kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY) ||
+        !kv->erase(kv->ctx, WALLPAPER_REBIND_SEQUENCE_KEY) ||
         !kv->commit(kv->ctx)) {
         discard_pending(kv);
         return false;
@@ -327,8 +429,50 @@ bool wallpaper_rebind_journal_open(
         *present = false;
         return true;
     }
+    uint32_t sequence_generation = 0U;
+    bool sequence_present = false;
+    if (!read_sequence(kv, &sequence_generation, &sequence_present) ||
+        !sequence_present || sequence_generation != decoded.generation) {
+        return false;
+    }
     *record = decoded;
     *present = true;
+    return true;
+}
+
+bool wallpaper_rebind_journal_next_generation(
+    const eebadge_kv_store_t *kv, uint32_t *generation)
+{
+    if (!kv_ready(kv) || generation == NULL) {
+        return false;
+    }
+    uint32_t current = 0U;
+    bool present = false;
+    if (!read_sequence(kv, &current, &present) ||
+        (present && current == UINT32_MAX)) {
+        return false;
+    }
+    const uint32_t next = present ? current + 1U : 1U;
+    uint8_t bytes[SEQUENCE_BYTES];
+    encode_sequence(bytes, next);
+    if (!kv->set(
+            kv->ctx, WALLPAPER_REBIND_SEQUENCE_KEY,
+            bytes, sizeof(bytes)) ||
+        !kv->commit(kv->ctx)) {
+        discard_pending(kv);
+        return false;
+    }
+    uint8_t readback[SEQUENCE_BYTES + 1U] = {0};
+    size_t readback_length = sizeof(readback);
+    if (!kv->get(
+            kv->ctx, WALLPAPER_REBIND_SEQUENCE_KEY,
+            readback, &readback_length) ||
+        readback_length != sizeof(bytes) ||
+        memcmp(readback, bytes, sizeof(bytes)) != 0) {
+        discard_pending(kv);
+        return false;
+    }
+    *generation = next;
     return true;
 }
 
@@ -360,4 +504,29 @@ bool wallpaper_rebind_journal_write_verified(
         return false;
     }
     return true;
+}
+
+bool wallpaper_rebind_journal_mark_owner_committed_verified(
+    const eebadge_kv_store_t *kv)
+{
+    wallpaper_rebind_journal_record_t prepared = {0};
+    bool present = false;
+    if (!wallpaper_rebind_journal_open(kv, &prepared, &present) ||
+        !present || prepared.owner_committed) {
+        return false;
+    }
+
+    wallpaper_rebind_journal_record_t committed = prepared;
+    committed.owner_committed = true;
+    if (wallpaper_rebind_journal_write_verified(kv, &committed)) {
+        return true;
+    }
+
+    /*
+     * A commit can succeed even when exact readback fails. Re-publish the
+     * verified PREPARED image so every reported transition failure remains
+     * recoverable as a pre-Owner transaction on the next boot.
+     */
+    (void)wallpaper_rebind_journal_write_verified(kv, &prepared);
+    return false;
 }

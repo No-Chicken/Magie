@@ -22,6 +22,7 @@ typedef struct {
 typedef struct {
     fake_kv_slot_t owner;
     fake_kv_slot_t journal;
+    fake_kv_slot_t sequence;
     unsigned gets;
     unsigned probes;
     unsigned sets;
@@ -35,6 +36,7 @@ typedef struct {
     unsigned fail_commit_call;
     unsigned fail_discard_call;
     bool corrupt_reads;
+    unsigned corrupt_get_call;
 } fake_kv_t;
 
 static fake_kv_slot_t *fake_slot(fake_kv_t *fake, const char *key)
@@ -47,6 +49,9 @@ static fake_kv_slot_t *fake_slot(fake_kv_t *fake, const char *key)
     }
     if (strcmp(key, WALLPAPER_REBIND_JOURNAL_KEY) == 0) {
         return &fake->journal;
+    }
+    if (strcmp(key, WALLPAPER_REBIND_SEQUENCE_KEY) == 0) {
+        return &fake->sequence;
     }
     return NULL;
 }
@@ -71,7 +76,9 @@ static bool fake_get(
         return false;
     }
     memcpy(value, slot->durable, slot->durable_length);
-    if (fake->corrupt_reads && slot->durable_length > 0U) {
+    if ((fake->corrupt_reads ||
+         fails_on(fake->gets, fake->corrupt_get_call)) &&
+        slot->durable_length > 0U) {
         ((uint8_t *)value)[0] ^= 0x80U;
     }
     *length = slot->durable_length;
@@ -145,8 +152,10 @@ static bool fake_commit(void *ctx)
     if (fails_on(fake->commits, fake->fail_commit_call)) {
         return false;
     }
-    fake_kv_slot_t *slots[] = {&fake->owner, &fake->journal};
-    for (size_t index = 0U; index < 2U; ++index) {
+    fake_kv_slot_t *slots[] = {
+        &fake->owner, &fake->journal, &fake->sequence,
+    };
+    for (size_t index = 0U; index < 3U; ++index) {
         fake_kv_slot_t *slot = slots[index];
         if (slot->erase_pending) {
             memset(slot->durable, 0, sizeof(slot->durable));
@@ -177,6 +186,8 @@ static bool fake_discard_pending(void *ctx)
     fake->owner.erase_pending = false;
     fake->journal.pending_present = false;
     fake->journal.erase_pending = false;
+    fake->sequence.pending_present = false;
+    fake->sequence.erase_pending = false;
     return true;
 }
 
@@ -265,6 +276,8 @@ static wallpaper_rebind_journal_record_t sample_record(void)
     record.peer_sec = security_record(2U);
     record.our_sec_present = true;
     record.peer_sec_present = true;
+    record.previous_owner_present = true;
+    record.same_identity = true;
     return record;
 }
 
@@ -298,13 +311,32 @@ static void encode_expected(
     memcpy(bytes, "EERJ", 4U);
     bytes[4] = 1U;
     bytes[5] = (record->our_sec_present ? 1U : 0U) |
-               (record->peer_sec_present ? 2U : 0U);
+               (record->peer_sec_present ? 2U : 0U) |
+               (record->owner_committed ? 4U : 0U) |
+               (record->previous_owner_present ? 8U : 0U) |
+               (record->same_identity ? 16U : 0U);
     bytes[6] = record->owner.length;
     write_u32_le(&bytes[8], record->generation);
     memcpy(&bytes[12], record->owner.bytes, record->owner.length);
     encode_expected_security(&bytes[44], &record->our_sec);
     encode_expected_security(&bytes[121], &record->peer_sec);
     write_u32_le(&bytes[198], crc32_iso_hdlc(bytes, 198U));
+}
+
+static void encode_sequence(uint8_t bytes[16], uint32_t generation)
+{
+    memset(bytes, 0, 16U);
+    memcpy(bytes, "EERS", 4U);
+    bytes[4] = 1U;
+    write_u32_le(&bytes[8], generation);
+    write_u32_le(&bytes[12], crc32_iso_hdlc(bytes, 12U));
+}
+
+static void load_sequence(fake_kv_t *fake, uint32_t generation)
+{
+    encode_sequence(fake->sequence.durable, generation);
+    fake->sequence.durable_length = 16U;
+    fake->sequence.durable_present = true;
 }
 
 static bool security_equal(
@@ -339,6 +371,10 @@ static void assert_record_equal(
         expected->owner.length) == 0);
     assert(actual->our_sec_present == expected->our_sec_present);
     assert(actual->peer_sec_present == expected->peer_sec_present);
+    assert(actual->owner_committed == expected->owner_committed);
+    assert(actual->previous_owner_present ==
+           expected->previous_owner_present);
+    assert(actual->same_identity == expected->same_identity);
     assert(security_equal(&actual->our_sec, &expected->our_sec));
     assert(security_equal(&actual->peer_sec, &expected->peer_sec));
 }
@@ -353,6 +389,7 @@ static void recompute_crc(fake_kv_t *fake)
 static void load_valid_journal(fake_kv_t *fake)
 {
     const wallpaper_rebind_journal_record_t record = sample_record();
+    load_sequence(fake, record.generation);
     encode_expected(fake->journal.durable, &record);
     fake->journal.durable_length = WALLPAPER_REBIND_JOURNAL_BYTES;
     fake->journal.durable_present = true;
@@ -379,6 +416,7 @@ static void test_exact_wire_layout_and_round_trip(void)
     fake.owner.durable_present = true;
     const eebadge_kv_store_t kv = fake_store(&fake);
     const wallpaper_rebind_journal_record_t expected_record = sample_record();
+    load_sequence(&fake, expected_record.generation);
 
     assert(wallpaper_rebind_journal_write_verified(&kv, &expected_record));
     uint8_t expected_bytes[WALLPAPER_REBIND_JOURNAL_BYTES];
@@ -395,6 +433,208 @@ static void test_exact_wire_layout_and_round_trip(void)
     assert(wallpaper_rebind_journal_open(&kv, &actual, &present));
     assert(present);
     assert_record_equal(&actual, &expected_record);
+    assert(fake.journal.durable[5] == 0x1bU);
+
+    wallpaper_rebind_journal_record_t committed_record = expected_record;
+    committed_record.owner_committed = true;
+    assert(wallpaper_rebind_journal_write_verified(
+        &kv, &committed_record));
+    assert(fake.journal.durable[5] == 0x1fU);
+    memset(&actual, 0, sizeof(actual));
+    present = false;
+    assert(wallpaper_rebind_journal_open(&kv, &actual, &present));
+    assert(present);
+    assert_record_equal(&actual, &committed_record);
+}
+
+static void test_owner_committed_transition_is_verified_and_reboots(void)
+{
+    fake_kv_t fake = {0};
+    eebadge_kv_store_t kv = fake_store(&fake);
+    const wallpaper_rebind_journal_record_t prepared = sample_record();
+    load_sequence(&fake, prepared.generation);
+    assert(!prepared.owner_committed);
+    assert(wallpaper_rebind_journal_write_verified(&kv, &prepared));
+
+    assert(wallpaper_rebind_journal_mark_owner_committed_verified(&kv));
+    assert(fake.journal.durable[5] == 0x1fU);
+    const unsigned sets_after_transition = fake.sets;
+
+    eebadge_kv_store_t reboot_kv = fake_store(&fake);
+    wallpaper_rebind_journal_record_t rebooted = {0};
+    bool present = false;
+    assert(wallpaper_rebind_journal_open(
+        &reboot_kv, &rebooted, &present));
+    assert(present);
+    assert(rebooted.owner_committed);
+    assert(rebooted.generation == prepared.generation);
+    assert(!wallpaper_rebind_journal_mark_owner_committed_verified(
+        &reboot_kv));
+    assert(fake.sets == sets_after_transition);
+}
+
+static void test_owner_committed_transition_failure_restores_prepared(void)
+{
+    for (unsigned operation = 0U; operation < 4U; ++operation) {
+        fake_kv_t fake = {0};
+        eebadge_kv_store_t kv = fake_store(&fake);
+        const wallpaper_rebind_journal_record_t prepared = sample_record();
+        load_sequence(&fake, prepared.generation);
+        assert(wallpaper_rebind_journal_write_verified(&kv, &prepared));
+        if (operation == 0U) {
+            fake.fail_set_call = 2U;
+        } else if (operation == 1U) {
+            fake.fail_commit_call = 2U;
+        } else if (operation == 2U) {
+            fake.fail_get_call = 4U;
+        } else {
+            fake.corrupt_get_call = 4U;
+        }
+
+        assert(!wallpaper_rebind_journal_mark_owner_committed_verified(
+            &kv));
+        wallpaper_rebind_journal_record_t recovered = {0};
+        bool present = false;
+        assert(wallpaper_rebind_journal_open(
+            &kv, &recovered, &present));
+        assert(present);
+        assert(!recovered.owner_committed);
+        assert_record_equal(&recovered, &prepared);
+    }
+}
+
+static void test_sequence_absent_advance_and_reboot(void)
+{
+    fake_kv_t fake = {0};
+    eebadge_kv_store_t kv = fake_store(&fake);
+    uint32_t generation = 99U;
+    assert(wallpaper_rebind_journal_next_generation(
+        &kv, &generation));
+    assert(generation == 1U);
+    assert(fake.sequence.durable_present);
+    assert(fake.sequence.durable_length == 16U);
+
+    eebadge_kv_store_t reboot_kv = fake_store(&fake);
+    generation = 99U;
+    assert(wallpaper_rebind_journal_next_generation(
+        &reboot_kv, &generation));
+    assert(generation == 2U);
+}
+
+static void test_sequence_corruption_and_io_fail_closed(void)
+{
+    const struct {
+        size_t offset;
+        uint8_t value;
+    } corruptions[] = {
+        {0U, (uint8_t)'X'}, {4U, 2U}, {5U, 1U},
+        {6U, 1U}, {7U, 1U}, {12U, 0U},
+    };
+    for (size_t index = 0U;
+         index < sizeof(corruptions) / sizeof(corruptions[0]); ++index) {
+        fake_kv_t fake = {0};
+        load_sequence(&fake, 9U);
+        fake.sequence.durable[corruptions[index].offset] =
+            corruptions[index].value;
+        const eebadge_kv_store_t kv = fake_store(&fake);
+        uint32_t generation = 77U;
+        assert(!wallpaper_rebind_journal_next_generation(
+            &kv, &generation));
+        assert(generation == 77U);
+        assert(fake.sets == 0U);
+    }
+
+    for (unsigned failure = 0U; failure < 5U; ++failure) {
+        fake_kv_t fake = {0};
+        load_sequence(&fake, 9U);
+        if (failure == 0U) {
+            fake.fail_probe_call = 1U;
+        } else if (failure == 1U) {
+            fake.fail_get_call = 1U;
+        } else if (failure == 2U) {
+            fake.fail_set_call = 1U;
+        } else if (failure == 3U) {
+            fake.fail_commit_call = 1U;
+        } else {
+            fake.corrupt_get_call = 2U;
+        }
+        const eebadge_kv_store_t kv = fake_store(&fake);
+        uint32_t generation = 77U;
+        assert(!wallpaper_rebind_journal_next_generation(
+            &kv, &generation));
+        assert(generation == 77U);
+    }
+
+    fake_kv_t wrong_length = {0};
+    load_sequence(&wrong_length, 9U);
+    wrong_length.sequence.durable_length = 15U;
+    const eebadge_kv_store_t wrong_kv = fake_store(&wrong_length);
+    uint32_t generation = 77U;
+    assert(!wallpaper_rebind_journal_next_generation(
+        &wrong_kv, &generation));
+    assert(generation == 77U);
+
+    fake_kv_t overflow = {0};
+    load_sequence(&overflow, UINT32_MAX);
+    const eebadge_kv_store_t overflow_kv = fake_store(&overflow);
+    assert(!wallpaper_rebind_journal_next_generation(
+        &overflow_kv, &generation));
+}
+
+static void test_open_rejects_stale_generation_mismatch(void)
+{
+    fake_kv_t fake = {0};
+    load_valid_journal(&fake);
+    load_sequence(&fake, sample_record().generation + 1U);
+    const eebadge_kv_store_t kv = fake_store(&fake);
+    wallpaper_rebind_journal_record_t output;
+    wallpaper_rebind_journal_record_t unchanged;
+    memset(&output, 0xa5, sizeof(output));
+    unchanged = output;
+    bool present = true;
+    assert(!wallpaper_rebind_journal_open(&kv, &output, &present));
+    assert(present);
+    assert(memcmp(&output, &unchanged, sizeof(output)) == 0);
+    assert(fake.journal.durable_present);
+}
+
+static void test_clear_retains_sequence_and_factory_reset_clears_both(void)
+{
+    fake_kv_t fake = {0};
+    load_valid_journal(&fake);
+    eebadge_kv_store_t kv = fake_store(&fake);
+    assert(wallpaper_rebind_journal_clear(&kv));
+    assert(!fake.journal.durable_present);
+    assert(fake.sequence.durable_present);
+    uint32_t generation = 0U;
+    assert(wallpaper_rebind_journal_next_generation(
+        &kv, &generation));
+    assert(generation == sample_record().generation + 1U);
+
+    load_valid_journal(&fake);
+    assert(wallpaper_rebind_journal_factory_reset(&kv));
+    assert(!fake.journal.durable_present);
+    assert(!fake.sequence.durable_present);
+}
+
+static void test_factory_reset_failure_discards_both_erases(void)
+{
+    for (unsigned failure = 0U; failure < 3U; ++failure) {
+        fake_kv_t fake = {0};
+        load_valid_journal(&fake);
+        if (failure < 2U) {
+            fake.fail_erase_call = failure + 1U;
+        } else {
+            fake.fail_commit_call = 1U;
+        }
+        const eebadge_kv_store_t kv = fake_store(&fake);
+        assert(!wallpaper_rebind_journal_factory_reset(&kv));
+        assert(fake.discards == 1U);
+        assert(fake.journal.durable_present);
+        assert(fake.sequence.durable_present);
+        assert(!fake.journal.erase_pending);
+        assert(!fake.sequence.erase_pending);
+    }
 }
 
 static void test_absent_journal_is_not_an_error(void)
@@ -471,6 +711,7 @@ static void test_corruption_matrix_is_erased_transactionally(void)
         {0U, (uint8_t)'X'},
         {4U, 2U},
         {5U, 0x80U},
+        {5U, 0x20U},
         {6U, 0U},
         {6U, 33U},
         {7U, 1U},
@@ -570,6 +811,89 @@ static void test_invalid_records_are_rejected_before_write(void)
     assert(fake.sets == 0U);
 }
 
+static void test_initial_and_previous_owner_flag_rules(void)
+{
+    fake_kv_t fake = {0};
+    const eebadge_kv_store_t kv = fake_store(&fake);
+
+    wallpaper_rebind_journal_record_t initial = {0};
+    initial.generation = 1U;
+    assert(wallpaper_rebind_journal_write_verified(&kv, &initial));
+    load_sequence(&fake, 1U);
+    wallpaper_rebind_journal_record_t decoded = {0};
+    bool present = false;
+    assert(wallpaper_rebind_journal_open(&kv, &decoded, &present));
+    assert(present);
+    assert(decoded.owner.length == 0U);
+    assert(!decoded.previous_owner_present);
+    assert(!decoded.same_identity);
+
+    wallpaper_rebind_journal_record_t invalid = sample_record();
+    invalid.previous_owner_present = false;
+    assert(!wallpaper_rebind_journal_write_verified(&kv, &invalid));
+
+    invalid = sample_record();
+    invalid.same_identity = false;
+    invalid.previous_owner_present = false;
+    invalid.our_sec_present = false;
+    invalid.peer_sec_present = false;
+    memset(&invalid.our_sec, 0, sizeof(invalid.our_sec));
+    memset(&invalid.peer_sec, 0, sizeof(invalid.peer_sec));
+    assert(!wallpaper_rebind_journal_write_verified(&kv, &invalid));
+
+    invalid = sample_record();
+    invalid.owner.length = 0U;
+    assert(!wallpaper_rebind_journal_write_verified(&kv, &invalid));
+
+    invalid = sample_record();
+    invalid.our_sec_present = false;
+    memset(&invalid.our_sec, 0, sizeof(invalid.our_sec));
+    assert(!wallpaper_rebind_journal_write_verified(&kv, &invalid));
+
+    invalid = sample_record();
+    invalid.peer_sec_present = false;
+    memset(&invalid.peer_sec, 0, sizeof(invalid.peer_sec));
+    assert(!wallpaper_rebind_journal_write_verified(&kv, &invalid));
+}
+
+static void test_distinct_identity_rejects_any_security_snapshot(void)
+{
+    for (unsigned snapshot_flags = 1U; snapshot_flags <= 3U;
+         ++snapshot_flags) {
+        fake_kv_t fake = {0};
+        const eebadge_kv_store_t kv = fake_store(&fake);
+        wallpaper_rebind_journal_record_t distinct = sample_record();
+        distinct.same_identity = false;
+        distinct.our_sec_present = (snapshot_flags & 1U) != 0U;
+        distinct.peer_sec_present = (snapshot_flags & 2U) != 0U;
+        if (!distinct.our_sec_present) {
+            memset(&distinct.our_sec, 0, sizeof(distinct.our_sec));
+        }
+        if (!distinct.peer_sec_present) {
+            memset(&distinct.peer_sec, 0, sizeof(distinct.peer_sec));
+        }
+        assert(!wallpaper_rebind_journal_write_verified(
+            &kv, &distinct));
+        assert(fake.sets == 0U);
+
+        load_valid_journal(&fake);
+        fake.journal.durable[5] &= (uint8_t)~16U;
+        fake.journal.durable[5] =
+            (uint8_t)((fake.journal.durable[5] & (uint8_t)~3U) |
+                      snapshot_flags);
+        if ((snapshot_flags & 1U) == 0U) {
+            memset(&fake.journal.durable[44], 0,
+                   WALLPAPER_REBIND_SECURITY_RECORD_BYTES);
+        }
+        if ((snapshot_flags & 2U) == 0U) {
+            memset(&fake.journal.durable[121], 0,
+                   WALLPAPER_REBIND_SECURITY_RECORD_BYTES);
+        }
+        recompute_crc(&fake);
+        expect_corrupt_record_is_cleared(&fake);
+    }
+}
+
 static void test_write_is_committed_and_readback_verified(void)
 {
     for (unsigned operation = 0U; operation < 4U; ++operation) {
@@ -633,15 +957,24 @@ static void test_unknown_fake_keys_fail(void)
 int main(void)
 {
     test_exact_wire_layout_and_round_trip();
+    test_owner_committed_transition_is_verified_and_reboots();
+    test_owner_committed_transition_failure_restores_prepared();
+    test_sequence_absent_advance_and_reboot();
+    test_sequence_corruption_and_io_fail_closed();
+    test_open_rejects_stale_generation_mismatch();
+    test_clear_retains_sequence_and_factory_reset_clears_both();
+    test_factory_reset_failure_discards_both_erases();
     test_absent_journal_is_not_an_error();
     test_probe_error_is_not_reported_as_absence();
     test_present_then_get_failure_is_an_error();
     test_corruption_matrix_is_erased_transactionally();
     test_corrupt_cleanup_failure_is_reported();
     test_invalid_records_are_rejected_before_write();
+    test_initial_and_previous_owner_flag_rules();
+    test_distinct_identity_rejects_any_security_snapshot();
     test_write_is_committed_and_readback_verified();
     test_clear_is_transactional();
     test_unknown_fake_keys_fail();
-    puts("WALLPAPER_REBIND_JOURNAL_TESTS_OK cases=10 corruptions=28");
+    puts("WALLPAPER_REBIND_JOURNAL_TESTS_OK cases=19 corruptions=32");
     return 0;
 }
