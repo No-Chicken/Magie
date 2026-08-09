@@ -44,6 +44,8 @@ idf_component_register(
         "fonts/font_cjk_24.c"
         "fonts/font_cjk_18.c"
         "fonts/ui_fonts.c"
+        "fonts/font_icon_32.c"
+        "fonts/font_icon_28.c"
         "images/img_wallpaper_1.c"
         "images/img_wallpaper_2.c"
         "images/img_wallpaper_3.c"
