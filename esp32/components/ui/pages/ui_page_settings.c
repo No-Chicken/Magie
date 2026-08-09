@@ -1,5 +1,6 @@
 #include "ui_page_settings.h"
 #include "ui_helpers.h"
+#include "ui_notify.h"
 #include "svc_settings.h"
 
 static void brightness_cb(lv_event_t *e)
@@ -14,7 +15,7 @@ static void lang_toggle_cb(lv_event_t *e)
 {
     (void)e;
     /* Cycle to the next language (wraps around); the broadcast triggers
-       on_lang_changed to refresh texts. */
+       on_notify to refresh texts. */
     lv_i18n_lang_t next = (lv_i18n_lang_t)((lv_i18n_get_lang() + 1) % LV_I18N_LANG_COUNT);
     lv_i18n_set_lang(next);
 }
@@ -50,14 +51,17 @@ static void build(lv_obj_t *screen)
     lv_obj_align(back_btn, LV_ALIGN_CENTER, 0, 110);
 }
 
-static void on_lang_changed(void)
+static void on_notify(int id, const void *data)
 {
-    ui_retranslate(lv_screen_active());
+    (void)data;
+    if (id == UI_NOTIFY_LANG_CHANGED) {
+        ui_retranslate(lv_screen_active());
+    }
 }
 
 const lv_lib_pm_page_t ui_page_settings = {
     .name = "settings",
     .build = build,
     .destroy = NULL,
-    .on_lang_changed = on_lang_changed,
+    .on_notify = on_notify,
 };

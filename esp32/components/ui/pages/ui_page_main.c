@@ -1,5 +1,6 @@
 #include "ui_page_main.h"
 #include "ui_helpers.h"
+#include "ui_notify.h"
 #include <stdio.h>
 
 static lv_obj_t *s_counter_label = NULL;
@@ -39,8 +40,12 @@ static void destroy(void)
     s_counter_label = NULL;   /* screen (and its children) freed by the manager */
 }
 
-static void on_lang_changed(void)
+static void on_notify(int id, const void *data)
 {
+    (void)data;
+    if (id != UI_NOTIFY_LANG_CHANGED) {
+        return;
+    }
     ui_retranslate(lv_screen_active());  /* title + settings button */
     refresh_counter();                   /* mixed dynamic+i18n text, refreshed by hand */
 }
@@ -55,5 +60,5 @@ const lv_lib_pm_page_t ui_page_main = {
     .name = "main",
     .build = build,
     .destroy = destroy,
-    .on_lang_changed = on_lang_changed,
+    .on_notify = on_notify,
 };

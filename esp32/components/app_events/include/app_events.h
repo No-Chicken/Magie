@@ -49,6 +49,7 @@ ESP_EVENT_DECLARE_BASE(APP_EVENTS);
 typedef enum {
     APP_EVT_LANG_CHANGED = 1,   /*!< UI language switched */
     APP_EVT_LOW_BATTERY,        /*!< (placeholder) battery low */
+    APP_EVT_SETTINGS_CHANGED,   /*!< a setting changed from a non-UI source */
 } app_event_id_t;
 
 /** Post a broadcast event. Handlers run in the default event loop task. */

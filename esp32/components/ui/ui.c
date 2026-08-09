@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "common/lv_lib_pm.h"
 #include "common/lv_i18n.h"
+#include "common/ui_notify.h"
 #include "pages/ui_page_startup.h"
 #include "pages/ui_page_main.h"
 #include "pages/ui_page_settings.h"
@@ -20,15 +21,29 @@ static void ui_poll_timer(lv_timer_t *t)
     }
 }
 
-/* Channel 2: language-change broadcast. This handler runs in the esp_event
-   loop task (NOT the LVGL task), so we MUST hold the display lock while we
-   touch LVGL widgets. */
-static void on_lang_changed_evt(void *arg, esp_event_base_t base,
-                                int32_t id, void *data)
+/* Channel 2: 广播事件 -> 当前页。这个 handler 跑在 event loop 任务里
+   （不是 LVGL 任务），所以碰 LVGL 之前必须先取显示锁。
+   app_event_id_t -> ui_notify_id_t 的映射只在这一处，页面因此不必知道
+   通知是从 esp_event 来的。 */
+static void on_app_event(void *arg, esp_event_base_t base,
+                         int32_t id, void *data)
 {
-    (void)arg; (void)base; (void)id; (void)data;
-    bsp_display_lock(0xFFFFFFFF);        /* wait forever */
-    lv_lib_pm_notify_lang_changed();
+    (void)arg; (void)base;
+
+    int notify_id;
+    switch ((app_event_id_t)id) {
+    case APP_EVT_LANG_CHANGED:
+        notify_id = UI_NOTIFY_LANG_CHANGED;
+        break;
+    case APP_EVT_SETTINGS_CHANGED:
+        notify_id = UI_NOTIFY_SETTINGS_CHANGED;
+        break;
+    default:
+        return;              /* 没有页面关心的事件，直接忽略 */
+    }
+
+    bsp_display_lock(0xFFFFFFFF);        /* 不在 LVGL 任务，必须加锁 */
+    lv_lib_pm_notify(notify_id, data);
     bsp_display_unlock();
 }
 
@@ -43,7 +58,9 @@ void ui_init(void)
 
     lv_timer_create(ui_poll_timer, 50, NULL);
 
-    app_event_handler_register(APP_EVT_LANG_CHANGED, on_lang_changed_evt, NULL);
+    /* 注册 ANY_ID，由 on_app_event 里的 switch 决定哪些要转给页面。这样以后
+       新增事件只改那个 switch，不用再加一次注册。 */
+    app_event_handler_register(ESP_EVENT_ANY_ID, on_app_event, NULL);
 
     lv_lib_pm_goto("startup");
 }

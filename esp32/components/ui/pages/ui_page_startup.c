@@ -22,5 +22,5 @@ const lv_lib_pm_page_t ui_page_startup = {
     .name = "startup",
     .build = build,
     .destroy = NULL,
-    .on_lang_changed = NULL,
+    .on_notify = NULL,
 };

@@ -201,9 +201,9 @@ const char *lv_lib_pm_current(void)
     return (s_current >= 0) ? s_pages[s_current]->name : NULL;
 }
 
-void lv_lib_pm_notify_lang_changed(void)
+void lv_lib_pm_notify(int id, const void *data)
 {
-    if (s_current >= 0 && s_pages[s_current]->on_lang_changed) {
-        s_pages[s_current]->on_lang_changed();
+    if (s_current >= 0 && s_pages[s_current]->on_notify) {
+        s_pages[s_current]->on_notify(id, data);
     }
 }

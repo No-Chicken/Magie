@@ -17,11 +17,22 @@
 extern "C" {
 #endif
 
+/*
+ * 四个字段，此后不再增加。
+ *
+ * build/destroy 是生命周期，与事件不是一回事，所以保留独立字段。所有需要
+ * 投递给当前页的事件共用 on_notify 一个钩子 —— 否则每加一种事件就要改这个
+ * 被所有页面共享的结构体。
+ *
+ * id 的类型是 int 而不是 ui_notify_id_t/app_event_id_t：lv_lib_pm 因此只
+ * 依赖 LVGL，保持为可复用的通用页面管理器。语义由调用方约定
+ * （本工程见 common/ui_notify.h）。
+ */
 typedef struct {
     const char *name;                  /*!< unique page name, used by lv_lib_pm_goto()/lv_lib_pm_push() */
     void (*build)(lv_obj_t *screen);   /*!< build widgets onto the given screen */
     void (*destroy)(void);             /*!< optional teardown, may be NULL */
-    void (*on_lang_changed)(void);     /*!< optional: refresh texts, may be NULL */
+    void (*on_notify)(int id, const void *data); /*!< optional event hook, may be NULL */
 } lv_lib_pm_page_t;
 
 /** Reset the registry. Call once before registering pages. */
@@ -59,8 +70,14 @@ void lv_lib_pm_prev(void);
 /** Name of the currently shown page, or NULL. */
 const char *lv_lib_pm_current(void);
 
-/** Invoke the current page's on_lang_changed hook, if any. */
-void lv_lib_pm_notify_lang_changed(void);
+/**
+ * Deliver a notification to the current page's on_notify hook, if it has one.
+ * No-op when no page is shown or the page declines the hook.
+ *
+ * @param id    caller-defined notification id (see common/ui_notify.h)
+ * @param data  optional payload, may be NULL; lifetime is the caller's
+ */
+void lv_lib_pm_notify(int id, const void *data);
 
 #ifdef __cplusplus
 }
