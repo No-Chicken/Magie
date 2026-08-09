@@ -241,6 +241,19 @@ add_custom_target(wallpaper_owner_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_owner_test>
     DEPENDS wallpaper_owner_test)
 
+add_executable(wallpaper_rebind_journal_test
+    wallpaper_rebind_journal_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_rebind_journal.c)
+target_compile_features(wallpaper_rebind_journal_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_rebind_journal_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rebind_journal_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+add_custom_target(wallpaper_rebind_journal_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_journal_test>
+    DEPENDS wallpaper_rebind_journal_test)
+
 add_executable(wallpaper_ble_fence_test
     wallpaper_ble_fence_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_fence.c)

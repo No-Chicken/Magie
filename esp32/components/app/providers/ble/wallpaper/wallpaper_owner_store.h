@@ -41,6 +41,14 @@ bool wallpaper_owner_store_has_owner(
 bool wallpaper_owner_store_matches(
     const wallpaper_owner_store_t *store,
     wallpaper_owner_identity_t identity);
+bool wallpaper_owner_store_get(
+    const wallpaper_owner_store_t *store,
+    wallpaper_owner_identity_t *owner);
+bool wallpaper_owner_store_replace(
+    wallpaper_owner_store_t *store,
+    const wallpaper_owner_identity_t *expected_owner,
+    const wallpaper_owner_identity_t *new_owner,
+    wallpaper_owner_security_t security);
 wallpaper_owner_decision_t wallpaper_owner_store_authorize(
     wallpaper_owner_store_t *store,
     wallpaper_owner_identity_t identity,

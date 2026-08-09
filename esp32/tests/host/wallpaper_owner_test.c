@@ -7,29 +7,72 @@
 #include "eebadge/storage.h"
 #include "wallpaper_owner_store.h"
 
+#define FAKE_KV_CAPACITY 256U
+
 typedef struct {
-    uint8_t durable[128];
+    uint8_t durable[FAKE_KV_CAPACITY];
     size_t durable_length;
-    uint8_t pending[128];
+    uint8_t pending[FAKE_KV_CAPACITY];
     size_t pending_length;
     bool durable_present;
     bool pending_present;
     bool erase_pending;
-    bool fail_commit;
+} fake_kv_slot_t;
+
+typedef struct {
+    fake_kv_slot_t owner;
+    fake_kv_slot_t journal;
+    unsigned gets;
+    unsigned sets;
+    unsigned erases;
     unsigned commits;
+    unsigned discards;
+    unsigned fail_get_call;
+    unsigned fail_set_call;
+    unsigned fail_erase_call;
+    unsigned fail_commit_call;
+    unsigned fail_discard_call;
+    bool corrupt_reads;
 } fake_kv_t;
+
+static fake_kv_slot_t *fake_slot(fake_kv_t *fake, const char *key)
+{
+    if (fake == NULL || key == NULL) {
+        return NULL;
+    }
+    if (strcmp(key, WALLPAPER_OWNER_STORE_KEY) == 0) {
+        return &fake->owner;
+    }
+    if (strcmp(key, "wp_rebind_v1") == 0) {
+        return &fake->journal;
+    }
+    return NULL;
+}
+
+static bool fails_on(unsigned call, unsigned fail_call)
+{
+    return fail_call != 0U && call == fail_call;
+}
 
 static bool fake_get(
     void *ctx, const char *key, void *value, size_t *length)
 {
     fake_kv_t *fake = ctx;
-    assert(strcmp(key, WALLPAPER_OWNER_STORE_KEY) == 0);
-    if (!fake->durable_present || length == NULL ||
-        *length < fake->durable_length) {
+    fake_kv_slot_t *slot = fake_slot(fake, key);
+    if (fake == NULL) {
         return false;
     }
-    memcpy(value, fake->durable, fake->durable_length);
-    *length = fake->durable_length;
+    ++fake->gets;
+    if (slot == NULL || fails_on(fake->gets, fake->fail_get_call) ||
+        value == NULL || length == NULL || !slot->durable_present ||
+        *length < slot->durable_length) {
+        return false;
+    }
+    memcpy(value, slot->durable, slot->durable_length);
+    if (fake->corrupt_reads && slot->durable_length > 0U) {
+        ((uint8_t *)value)[0] ^= 0xffU;
+    }
+    *length = slot->durable_length;
     return true;
 }
 
@@ -37,44 +80,80 @@ static bool fake_set(
     void *ctx, const char *key, const void *value, size_t length)
 {
     fake_kv_t *fake = ctx;
-    assert(strcmp(key, WALLPAPER_OWNER_STORE_KEY) == 0);
-    if (value == NULL || length > sizeof(fake->pending)) {
+    fake_kv_slot_t *slot = fake_slot(fake, key);
+    if (fake == NULL) {
         return false;
     }
-    memcpy(fake->pending, value, length);
-    fake->pending_length = length;
-    fake->pending_present = true;
-    fake->erase_pending = false;
+    ++fake->sets;
+    if (slot == NULL || fails_on(fake->sets, fake->fail_set_call) ||
+        value == NULL || length > sizeof(slot->pending)) {
+        return false;
+    }
+    memcpy(slot->pending, value, length);
+    slot->pending_length = length;
+    slot->pending_present = true;
+    slot->erase_pending = false;
     return true;
 }
 
 static bool fake_erase(void *ctx, const char *key)
 {
     fake_kv_t *fake = ctx;
-    assert(strcmp(key, WALLPAPER_OWNER_STORE_KEY) == 0);
-    fake->erase_pending = true;
-    fake->pending_present = false;
+    fake_kv_slot_t *slot = fake_slot(fake, key);
+    if (fake == NULL) {
+        return false;
+    }
+    ++fake->erases;
+    if (slot == NULL || fails_on(fake->erases, fake->fail_erase_call)) {
+        return false;
+    }
+    slot->erase_pending = true;
+    slot->pending_present = false;
     return true;
 }
 
 static bool fake_commit(void *ctx)
 {
     fake_kv_t *fake = ctx;
-    ++fake->commits;
-    if (fake->fail_commit) {
+    if (fake == NULL) {
         return false;
     }
-    if (fake->erase_pending) {
-        memset(fake->durable, 0, sizeof(fake->durable));
-        fake->durable_length = 0U;
-        fake->durable_present = false;
-    } else if (fake->pending_present) {
-        memcpy(fake->durable, fake->pending, fake->pending_length);
-        fake->durable_length = fake->pending_length;
-        fake->durable_present = true;
+    ++fake->commits;
+    if (fails_on(fake->commits, fake->fail_commit_call)) {
+        return false;
     }
-    fake->erase_pending = false;
-    fake->pending_present = false;
+    fake_kv_slot_t *slots[] = {&fake->owner, &fake->journal};
+    for (size_t index = 0U; index < 2U; ++index) {
+        fake_kv_slot_t *slot = slots[index];
+        if (slot->erase_pending) {
+            memset(slot->durable, 0, sizeof(slot->durable));
+            slot->durable_length = 0U;
+            slot->durable_present = false;
+        } else if (slot->pending_present) {
+            memcpy(slot->durable, slot->pending, slot->pending_length);
+            slot->durable_length = slot->pending_length;
+            slot->durable_present = true;
+        }
+        slot->erase_pending = false;
+        slot->pending_present = false;
+    }
+    return true;
+}
+
+static bool fake_discard_pending(void *ctx)
+{
+    fake_kv_t *fake = ctx;
+    if (fake == NULL) {
+        return false;
+    }
+    ++fake->discards;
+    if (fails_on(fake->discards, fake->fail_discard_call)) {
+        return false;
+    }
+    fake->owner.pending_present = false;
+    fake->owner.erase_pending = false;
+    fake->journal.pending_present = false;
+    fake->journal.erase_pending = false;
     return true;
 }
 
@@ -85,6 +164,7 @@ static eebadge_kv_store_t fake_store(fake_kv_t *fake)
         .set = fake_set,
         .erase = fake_erase,
         .commit = fake_commit,
+        .discard_pending = fake_discard_pending,
         .ctx = fake,
     };
 }
@@ -99,6 +179,14 @@ static wallpaper_owner_identity_t identity(
     return value;
 }
 
+static bool identities_equal(
+    wallpaper_owner_identity_t left,
+    wallpaper_owner_identity_t right)
+{
+    return left.length == right.length &&
+           memcmp(left.bytes, right.bytes, left.length) == 0;
+}
+
 static wallpaper_owner_security_t secure_bond(void)
 {
     return (wallpaper_owner_security_t){
@@ -109,116 +197,216 @@ static wallpaper_owner_security_t secure_bond(void)
     };
 }
 
-static void test_first_secure_peer_claims_and_persists(void)
+static wallpaper_owner_identity_t old_owner(void)
 {
-    static const uint8_t owner_bytes[] = {
+    static const uint8_t bytes[] = {
         0x01U, 0x10U, 0x20U, 0x30U, 0x40U, 0x50U, 0x60U,
     };
-    fake_kv_t fake = {0};
-    const eebadge_kv_store_t kv = fake_store(&fake);
-    wallpaper_owner_store_t store;
-    assert(wallpaper_owner_store_open(&store, &kv));
-    assert(!wallpaper_owner_store_has_owner(&store));
+    return identity(bytes, sizeof(bytes));
+}
 
-    const wallpaper_owner_identity_t owner =
-        identity(owner_bytes, sizeof(owner_bytes));
-    assert(wallpaper_owner_store_authorize(
-               &store, owner, secure_bond()) ==
-           WALLPAPER_OWNER_DECISION_CLAIMED);
-    assert(wallpaper_owner_store_has_owner(&store));
-    assert(wallpaper_owner_store_matches(&store, owner));
+static wallpaper_owner_identity_t new_owner(void)
+{
+    static const uint8_t bytes[] = {
+        0x02U, 0x60U, 0x50U, 0x40U, 0x30U, 0x20U, 0x10U,
+    };
+    return identity(bytes, sizeof(bytes));
+}
+
+static void open_empty(
+    fake_kv_t *fake, wallpaper_owner_store_t *store,
+    eebadge_kv_store_t *kv)
+{
+    *kv = fake_store(fake);
+    assert(wallpaper_owner_store_open(store, kv));
+    assert(!wallpaper_owner_store_has_owner(store));
+}
+
+static void claim_old(
+    fake_kv_t *fake, wallpaper_owner_store_t *store,
+    eebadge_kv_store_t *kv)
+{
+    open_empty(fake, store, kv);
+    const wallpaper_owner_identity_t owner = old_owner();
+    assert(wallpaper_owner_store_replace(
+        store, NULL, &owner, secure_bond()));
+}
+
+static void assert_owner_is(
+    const wallpaper_owner_store_t *store,
+    wallpaper_owner_identity_t expected)
+{
+    wallpaper_owner_identity_t actual = {0};
+    assert(wallpaper_owner_store_get(store, &actual));
+    assert(identities_equal(actual, expected));
+}
+
+static void test_initial_compare_and_replace_claims_and_reboots(void)
+{
+    fake_kv_t fake = {0};
+    eebadge_kv_store_t kv;
+    wallpaper_owner_store_t store;
+    open_empty(&fake, &store, &kv);
+
+    wallpaper_owner_identity_t output = {0};
+    assert(!wallpaper_owner_store_get(&store, &output));
+    const wallpaper_owner_identity_t owner = old_owner();
+    assert(wallpaper_owner_store_replace(
+        &store, NULL, &owner, secure_bond()));
+    assert_owner_is(&store, owner);
+    assert(fake.sets == 1U);
     assert(fake.commits == 1U);
+    assert(fake.gets == 2U);
 
-    wallpaper_owner_store_t after_reboot;
-    assert(wallpaper_owner_store_open(&after_reboot, &kv));
-    assert(wallpaper_owner_store_authorize(
-               &after_reboot, owner, secure_bond()) ==
-           WALLPAPER_OWNER_DECISION_OWNER);
-
-    wallpaper_owner_store_t after_normal_upgrade;
-    assert(wallpaper_owner_store_open(&after_normal_upgrade, &kv));
-    assert(wallpaper_owner_store_matches(&after_normal_upgrade, owner));
+    wallpaper_owner_store_t rebooted;
+    assert(wallpaper_owner_store_open(&rebooted, &kv));
+    assert_owner_is(&rebooted, owner);
 }
 
-static void test_insecure_or_non_owner_peer_is_denied(void)
+static void test_exact_expected_owner_is_replaced(void)
 {
-    static const uint8_t owner_bytes[] = {
-        0x01U, 0x10U, 0x20U, 0x30U, 0x40U, 0x50U, 0x60U,
-    };
-    static const uint8_t stranger_bytes[] = {
-        0x01U, 0x60U, 0x50U, 0x40U, 0x30U, 0x20U, 0x10U,
-    };
     fake_kv_t fake = {0};
-    const eebadge_kv_store_t kv = fake_store(&fake);
+    eebadge_kv_store_t kv;
     wallpaper_owner_store_t store;
-    assert(wallpaper_owner_store_open(&store, &kv));
+    claim_old(&fake, &store, &kv);
+    const wallpaper_owner_identity_t old_value = old_owner();
+    const wallpaper_owner_identity_t new_value = new_owner();
 
-    wallpaper_owner_security_t insecure = secure_bond();
-    insecure.authenticated = false;
-    const wallpaper_owner_identity_t owner =
-        identity(owner_bytes, sizeof(owner_bytes));
-    assert(wallpaper_owner_store_authorize(
-               &store, owner, insecure) ==
-           WALLPAPER_OWNER_DECISION_AUTH_REQUIRED);
-    assert(!wallpaper_owner_store_has_owner(&store));
-    assert(fake.commits == 0U);
+    assert(wallpaper_owner_store_replace(
+        &store, &old_value, &new_value, secure_bond()));
+    assert_owner_is(&store, new_value);
 
+    wallpaper_owner_store_t rebooted;
+    assert(wallpaper_owner_store_open(&rebooted, &kv));
+    assert_owner_is(&rebooted, new_value);
+}
+
+static void test_stale_expected_owner_rejects_without_writes(void)
+{
+    fake_kv_t fake = {0};
+    eebadge_kv_store_t kv;
+    wallpaper_owner_store_t store;
+    claim_old(&fake, &store, &kv);
+    const unsigned sets_before = fake.sets;
+    const unsigned commits_before = fake.commits;
+    const wallpaper_owner_identity_t stale = new_owner();
+    const wallpaper_owner_identity_t replacement = old_owner();
+
+    assert(!wallpaper_owner_store_replace(
+        &store, &stale, &replacement, secure_bond()));
+    assert(fake.sets == sets_before);
+    assert(fake.commits == commits_before);
+    assert_owner_is(&store, old_owner());
+
+    fake_kv_t empty_fake = {0};
+    wallpaper_owner_store_t empty_store;
+    open_empty(&empty_fake, &empty_store, &kv);
+    assert(!wallpaper_owner_store_replace(
+        &empty_store, &stale, &replacement, secure_bond()));
+    assert(empty_fake.sets == 0U);
+    assert(empty_fake.commits == 0U);
+}
+
+static void test_replacement_requires_full_secure_bond(void)
+{
+    for (unsigned missing = 0U; missing < 4U; ++missing) {
+        fake_kv_t fake = {0};
+        eebadge_kv_store_t kv;
+        wallpaper_owner_store_t store;
+        claim_old(&fake, &store, &kv);
+        const unsigned sets_before = fake.sets;
+        wallpaper_owner_security_t security = secure_bond();
+        bool *requirements[] = {
+            &security.encrypted,
+            &security.authenticated,
+            &security.bonded,
+            &security.secure_connections,
+        };
+        *requirements[missing] = false;
+        const wallpaper_owner_identity_t expected = old_owner();
+        const wallpaper_owner_identity_t replacement = new_owner();
+        assert(!wallpaper_owner_store_replace(
+            &store, &expected, &replacement, security));
+        assert(fake.sets == sets_before);
+        assert_owner_is(&store, expected);
+    }
+}
+
+static void test_set_or_commit_failure_restores_in_memory_owner(void)
+{
+    for (unsigned operation = 0U; operation < 2U; ++operation) {
+        fake_kv_t fake = {0};
+        eebadge_kv_store_t kv;
+        wallpaper_owner_store_t store;
+        claim_old(&fake, &store, &kv);
+        if (operation == 0U) {
+            fake.fail_set_call = fake.sets + 1U;
+        } else {
+            fake.fail_commit_call = fake.commits + 1U;
+        }
+        const wallpaper_owner_identity_t expected = old_owner();
+        const wallpaper_owner_identity_t replacement = new_owner();
+        assert(!wallpaper_owner_store_replace(
+            &store, &expected, &replacement, secure_bond()));
+        assert_owner_is(&store, expected);
+        assert(fake.discards == 1U);
+        assert(!fake.owner.pending_present);
+    }
+}
+
+static void test_readback_failure_or_mismatch_restores_old_owner(void)
+{
+    for (unsigned mode = 0U; mode < 2U; ++mode) {
+        fake_kv_t fake = {0};
+        eebadge_kv_store_t kv;
+        wallpaper_owner_store_t store;
+        claim_old(&fake, &store, &kv);
+        if (mode == 0U) {
+            fake.fail_get_call = fake.gets + 1U;
+        } else {
+            fake.corrupt_reads = true;
+        }
+        const wallpaper_owner_identity_t expected = old_owner();
+        const wallpaper_owner_identity_t replacement = new_owner();
+        assert(!wallpaper_owner_store_replace(
+            &store, &expected, &replacement, secure_bond()));
+        assert_owner_is(&store, expected);
+        assert(fake.discards == 1U);
+        fake.corrupt_reads = false;
+    }
+}
+
+static void test_authorize_uses_verified_claim_and_factory_reset(void)
+{
+    fake_kv_t fake = {0};
+    eebadge_kv_store_t kv;
+    wallpaper_owner_store_t store;
+    open_empty(&fake, &store, &kv);
+    const wallpaper_owner_identity_t owner = old_owner();
     assert(wallpaper_owner_store_authorize(
                &store, owner, secure_bond()) ==
            WALLPAPER_OWNER_DECISION_CLAIMED);
-    const wallpaper_owner_identity_t stranger =
-        identity(stranger_bytes, sizeof(stranger_bytes));
     assert(wallpaper_owner_store_authorize(
-               &store, stranger, secure_bond()) ==
+               &store, owner, secure_bond()) ==
+           WALLPAPER_OWNER_DECISION_OWNER);
+    assert(wallpaper_owner_store_authorize(
+               &store, new_owner(), secure_bond()) ==
            WALLPAPER_OWNER_DECISION_NOT_OWNER);
-    assert(!wallpaper_owner_store_matches(&store, stranger));
-    assert(wallpaper_owner_store_matches(&store, owner));
-}
-
-static void test_failed_claim_commit_does_not_claim_in_memory(void)
-{
-    static const uint8_t owner_bytes[] = {
-        0x01U, 0x10U, 0x20U, 0x30U, 0x40U, 0x50U, 0x60U,
-    };
-    fake_kv_t fake = {.fail_commit = true};
-    const eebadge_kv_store_t kv = fake_store(&fake);
-    wallpaper_owner_store_t store;
-    assert(wallpaper_owner_store_open(&store, &kv));
-    assert(wallpaper_owner_store_authorize(
-               &store, identity(owner_bytes, sizeof(owner_bytes)),
-               secure_bond()) ==
-           WALLPAPER_OWNER_DECISION_STORAGE_ERROR);
-    assert(!wallpaper_owner_store_has_owner(&store));
-}
-
-static void test_factory_reset_removes_owner(void)
-{
-    static const uint8_t owner_bytes[] = {
-        0x01U, 0x10U, 0x20U, 0x30U, 0x40U, 0x50U, 0x60U,
-    };
-    fake_kv_t fake = {0};
-    const eebadge_kv_store_t kv = fake_store(&fake);
-    wallpaper_owner_store_t store;
-    assert(wallpaper_owner_store_open(&store, &kv));
-    assert(wallpaper_owner_store_authorize(
-               &store, identity(owner_bytes, sizeof(owner_bytes)),
-               secure_bond()) ==
-           WALLPAPER_OWNER_DECISION_CLAIMED);
     assert(wallpaper_owner_store_factory_reset(&store));
     assert(!wallpaper_owner_store_has_owner(&store));
 
-    wallpaper_owner_store_t after_reset;
-    assert(wallpaper_owner_store_open(&after_reset, &kv));
-    assert(!wallpaper_owner_store_has_owner(&after_reset));
+    wallpaper_owner_store_t rebooted;
+    assert(wallpaper_owner_store_open(&rebooted, &kv));
+    assert(!wallpaper_owner_store_has_owner(&rebooted));
 }
 
 static void test_corrupt_owner_record_fails_closed(void)
 {
-    fake_kv_t fake = {
-        .durable = {0xdeU, 0xadU, 0xbeU, 0xefU},
-        .durable_length = 4U,
-        .durable_present = true,
-    };
+    fake_kv_t fake = {0};
+    fake.owner.durable[0] = 0xdeU;
+    fake.owner.durable[1] = 0xadU;
+    fake.owner.durable_length = 2U;
+    fake.owner.durable_present = true;
     const eebadge_kv_store_t kv = fake_store(&fake);
     wallpaper_owner_store_t store;
     assert(!wallpaper_owner_store_open(&store, &kv));
@@ -226,11 +414,14 @@ static void test_corrupt_owner_record_fails_closed(void)
 
 int main(void)
 {
-    test_first_secure_peer_claims_and_persists();
-    test_insecure_or_non_owner_peer_is_denied();
-    test_failed_claim_commit_does_not_claim_in_memory();
-    test_factory_reset_removes_owner();
+    test_initial_compare_and_replace_claims_and_reboots();
+    test_exact_expected_owner_is_replaced();
+    test_stale_expected_owner_rejects_without_writes();
+    test_replacement_requires_full_secure_bond();
+    test_set_or_commit_failure_restores_in_memory_owner();
+    test_readback_failure_or_mismatch_restores_old_owner();
+    test_authorize_uses_verified_claim_and_factory_reset();
     test_corrupt_owner_record_fails_closed();
-    puts("WALLPAPER_OWNER_TESTS_OK cases=5 persistence=reboot+upgrade");
+    puts("WALLPAPER_OWNER_TESTS_OK cases=8 compare_replace=verified");
     return 0;
 }

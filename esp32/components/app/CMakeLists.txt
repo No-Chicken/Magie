@@ -22,6 +22,7 @@ idf_component_register(
         "providers/ble/wallpaper/wallpaper_ble_fence.c"
         "providers/ble/wallpaper/wallpaper_ble_notify_guard.c"
         "providers/ble/wallpaper/wallpaper_owner_store.c"
+        "providers/ble/wallpaper/wallpaper_rebind_journal.c"
         "providers/storage/wallpaper/wallpaper_manifest.c"
         "providers/storage/wallpaper/wallpaper_repository.c"
         "services/wallpaper/wallpaper_protocol.c"

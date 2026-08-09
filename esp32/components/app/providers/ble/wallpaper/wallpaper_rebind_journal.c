@@ -1,0 +1,343 @@
+#include "wallpaper_rebind_journal.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#define JOURNAL_VERSION 1U
+#define JOURNAL_FLAGS_OFFSET 5U
+#define JOURNAL_OWNER_LENGTH_OFFSET 6U
+#define JOURNAL_GENERATION_OFFSET 8U
+#define JOURNAL_OWNER_OFFSET 12U
+#define JOURNAL_OUR_SECURITY_OFFSET 44U
+#define JOURNAL_PEER_SECURITY_OFFSET 121U
+#define JOURNAL_CRC_OFFSET 198U
+
+static const uint8_t k_journal_magic[4] = {
+    0x45U, 0x45U, 0x52U, 0x4aU,
+};
+
+static bool kv_ready(const eebadge_kv_store_t *kv)
+{
+    return kv != NULL && kv->get != NULL && kv->set != NULL &&
+           kv->erase != NULL && kv->commit != NULL &&
+           kv->discard_pending != NULL;
+}
+
+static uint32_t crc32_iso_hdlc(const uint8_t *bytes, size_t length)
+{
+    uint32_t crc = UINT32_MAX;
+    for (size_t index = 0U; index < length; ++index) {
+        crc ^= bytes[index];
+        for (unsigned bit = 0U; bit < 8U; ++bit) {
+            crc = (crc >> 1U) ^
+                  (0xedb88320U & (uint32_t)-(int32_t)(crc & 1U));
+        }
+    }
+    return crc ^ UINT32_MAX;
+}
+
+static void write_u16_le(uint8_t *bytes, uint16_t value)
+{
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8U);
+}
+
+static uint16_t read_u16_le(const uint8_t *bytes)
+{
+    return (uint16_t)bytes[0] |
+           (uint16_t)((uint16_t)bytes[1] << 8U);
+}
+
+static void write_u32_le(uint8_t *bytes, uint32_t value)
+{
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8U);
+    bytes[2] = (uint8_t)(value >> 16U);
+    bytes[3] = (uint8_t)(value >> 24U);
+}
+
+static uint32_t read_u32_le(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] |
+           ((uint32_t)bytes[1] << 8U) |
+           ((uint32_t)bytes[2] << 16U) |
+           ((uint32_t)bytes[3] << 24U);
+}
+
+static void write_u64_le(uint8_t *bytes, uint64_t value)
+{
+    for (unsigned index = 0U; index < 8U; ++index) {
+        bytes[index] = (uint8_t)(value >> (index * 8U));
+    }
+}
+
+static uint64_t read_u64_le(const uint8_t *bytes)
+{
+    uint64_t value = 0U;
+    for (unsigned index = 0U; index < 8U; ++index) {
+        value |= (uint64_t)bytes[index] << (index * 8U);
+    }
+    return value;
+}
+
+static bool bytes_are_zero(const uint8_t *bytes, size_t length)
+{
+    for (size_t index = 0U; index < length; ++index) {
+        if (bytes[index] != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool security_is_zero(
+    const wallpaper_rebind_security_record_t *record)
+{
+    return record->peer_address_type == 0U &&
+           bytes_are_zero(record->peer_address, sizeof(record->peer_address)) &&
+           record->bond_count == 0U && record->key_size == 0U &&
+           record->ediv == 0U && record->rand_num == 0U &&
+           bytes_are_zero(record->ltk, sizeof(record->ltk)) &&
+           bytes_are_zero(record->irk, sizeof(record->irk)) &&
+           bytes_are_zero(record->csrk, sizeof(record->csrk)) &&
+           record->sign_counter == 0U && !record->ltk_present &&
+           !record->irk_present && !record->csrk_present &&
+           !record->authenticated && !record->secure_connections;
+}
+
+static bool security_valid(
+    const wallpaper_rebind_security_record_t *record)
+{
+    return record->peer_address_type <= 3U &&
+           record->key_size >= 7U && record->key_size <= 16U;
+}
+
+static bool journal_record_valid(
+    const wallpaper_rebind_journal_record_t *record)
+{
+    if (record == NULL || record->generation == 0U ||
+        record->owner.length == 0U ||
+        record->owner.length > WALLPAPER_OWNER_ID_MAX_BYTES) {
+        return false;
+    }
+    if (record->our_sec_present) {
+        if (!security_valid(&record->our_sec)) {
+            return false;
+        }
+    } else if (!security_is_zero(&record->our_sec)) {
+        return false;
+    }
+    if (record->peer_sec_present) {
+        return security_valid(&record->peer_sec);
+    }
+    return security_is_zero(&record->peer_sec);
+}
+
+static void encode_security(
+    uint8_t bytes[WALLPAPER_REBIND_SECURITY_RECORD_BYTES],
+    const wallpaper_rebind_security_record_t *record)
+{
+    memset(bytes, 0, WALLPAPER_REBIND_SECURITY_RECORD_BYTES);
+    bytes[0] = record->peer_address_type;
+    memcpy(&bytes[1], record->peer_address, 6U);
+    write_u16_le(&bytes[7], record->bond_count);
+    bytes[9] = record->key_size;
+    write_u16_le(&bytes[10], record->ediv);
+    write_u64_le(&bytes[12], record->rand_num);
+    memcpy(&bytes[20], record->ltk, 16U);
+    bytes[36] = record->ltk_present ? 1U : 0U;
+    memcpy(&bytes[37], record->irk, 16U);
+    bytes[53] = record->irk_present ? 1U : 0U;
+    memcpy(&bytes[54], record->csrk, 16U);
+    bytes[70] = record->csrk_present ? 1U : 0U;
+    write_u32_le(&bytes[71], record->sign_counter);
+    bytes[75] = record->authenticated ? 1U : 0U;
+    bytes[76] = record->secure_connections ? 1U : 0U;
+}
+
+static bool decode_security(
+    wallpaper_rebind_security_record_t *record,
+    const uint8_t bytes[WALLPAPER_REBIND_SECURITY_RECORD_BYTES])
+{
+    if (bytes[0] > 3U || bytes[9] < 7U || bytes[9] > 16U ||
+        bytes[36] > 1U || bytes[53] > 1U || bytes[70] > 1U ||
+        bytes[75] > 1U || bytes[76] > 1U) {
+        return false;
+    }
+    memset(record, 0, sizeof(*record));
+    record->peer_address_type = bytes[0];
+    memcpy(record->peer_address, &bytes[1], 6U);
+    record->bond_count = read_u16_le(&bytes[7]);
+    record->key_size = bytes[9];
+    record->ediv = read_u16_le(&bytes[10]);
+    record->rand_num = read_u64_le(&bytes[12]);
+    memcpy(record->ltk, &bytes[20], 16U);
+    record->ltk_present = bytes[36] != 0U;
+    memcpy(record->irk, &bytes[37], 16U);
+    record->irk_present = bytes[53] != 0U;
+    memcpy(record->csrk, &bytes[54], 16U);
+    record->csrk_present = bytes[70] != 0U;
+    record->sign_counter = read_u32_le(&bytes[71]);
+    record->authenticated = bytes[75] != 0U;
+    record->secure_connections = bytes[76] != 0U;
+    return true;
+}
+
+static void encode_journal(
+    uint8_t bytes[WALLPAPER_REBIND_JOURNAL_BYTES],
+    const wallpaper_rebind_journal_record_t *record)
+{
+    memset(bytes, 0, WALLPAPER_REBIND_JOURNAL_BYTES);
+    memcpy(bytes, k_journal_magic, sizeof(k_journal_magic));
+    bytes[4] = JOURNAL_VERSION;
+    bytes[JOURNAL_FLAGS_OFFSET] =
+        (record->our_sec_present ? 1U : 0U) |
+        (record->peer_sec_present ? 2U : 0U);
+    bytes[JOURNAL_OWNER_LENGTH_OFFSET] = record->owner.length;
+    write_u32_le(&bytes[JOURNAL_GENERATION_OFFSET], record->generation);
+    memcpy(
+        &bytes[JOURNAL_OWNER_OFFSET], record->owner.bytes,
+        record->owner.length);
+    if (record->our_sec_present) {
+        encode_security(
+            &bytes[JOURNAL_OUR_SECURITY_OFFSET], &record->our_sec);
+    }
+    if (record->peer_sec_present) {
+        encode_security(
+            &bytes[JOURNAL_PEER_SECURITY_OFFSET], &record->peer_sec);
+    }
+    write_u32_le(
+        &bytes[JOURNAL_CRC_OFFSET],
+        crc32_iso_hdlc(bytes, JOURNAL_CRC_OFFSET));
+}
+
+static bool decode_journal(
+    wallpaper_rebind_journal_record_t *record,
+    const uint8_t bytes[WALLPAPER_REBIND_JOURNAL_BYTES])
+{
+    const uint8_t flags = bytes[JOURNAL_FLAGS_OFFSET];
+    const uint8_t owner_length = bytes[JOURNAL_OWNER_LENGTH_OFFSET];
+    const uint32_t generation =
+        read_u32_le(&bytes[JOURNAL_GENERATION_OFFSET]);
+    if (memcmp(bytes, k_journal_magic, sizeof(k_journal_magic)) != 0 ||
+        bytes[4] != JOURNAL_VERSION || (flags & (uint8_t)~0x03U) != 0U ||
+        owner_length == 0U || owner_length > WALLPAPER_OWNER_ID_MAX_BYTES ||
+        bytes[7] != 0U || generation == 0U ||
+        !bytes_are_zero(
+            &bytes[JOURNAL_OWNER_OFFSET + owner_length],
+            WALLPAPER_OWNER_ID_MAX_BYTES - owner_length) ||
+        read_u32_le(&bytes[JOURNAL_CRC_OFFSET]) !=
+            crc32_iso_hdlc(bytes, JOURNAL_CRC_OFFSET)) {
+        return false;
+    }
+    if (((flags & 1U) == 0U &&
+         !bytes_are_zero(
+             &bytes[JOURNAL_OUR_SECURITY_OFFSET],
+             WALLPAPER_REBIND_SECURITY_RECORD_BYTES)) ||
+        ((flags & 2U) == 0U &&
+         !bytes_are_zero(
+             &bytes[JOURNAL_PEER_SECURITY_OFFSET],
+             WALLPAPER_REBIND_SECURITY_RECORD_BYTES))) {
+        return false;
+    }
+
+    wallpaper_rebind_journal_record_t decoded = {0};
+    decoded.generation = generation;
+    decoded.owner.length = owner_length;
+    memcpy(
+        decoded.owner.bytes, &bytes[JOURNAL_OWNER_OFFSET],
+        owner_length);
+    decoded.our_sec_present = (flags & 1U) != 0U;
+    decoded.peer_sec_present = (flags & 2U) != 0U;
+    if (decoded.our_sec_present &&
+        !decode_security(
+            &decoded.our_sec, &bytes[JOURNAL_OUR_SECURITY_OFFSET])) {
+        return false;
+    }
+    if (decoded.peer_sec_present &&
+        !decode_security(
+            &decoded.peer_sec, &bytes[JOURNAL_PEER_SECURITY_OFFSET])) {
+        return false;
+    }
+    *record = decoded;
+    return true;
+}
+
+static void discard_pending(const eebadge_kv_store_t *kv)
+{
+    (void)kv->discard_pending(kv->ctx);
+}
+
+bool wallpaper_rebind_journal_clear(const eebadge_kv_store_t *kv)
+{
+    if (!kv_ready(kv)) {
+        return false;
+    }
+    if (!kv->erase(kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY) ||
+        !kv->commit(kv->ctx)) {
+        discard_pending(kv);
+        return false;
+    }
+    return true;
+}
+
+bool wallpaper_rebind_journal_open(
+    const eebadge_kv_store_t *kv,
+    wallpaper_rebind_journal_record_t *record, bool *present)
+{
+    if (!kv_ready(kv) || record == NULL || present == NULL) {
+        return false;
+    }
+    uint8_t bytes[WALLPAPER_REBIND_JOURNAL_BYTES + 1U] = {0};
+    size_t length = sizeof(bytes);
+    if (!kv->get(
+            kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY, bytes, &length)) {
+        memset(record, 0, sizeof(*record));
+        *present = false;
+        return true;
+    }
+
+    wallpaper_rebind_journal_record_t decoded = {0};
+    if (length != WALLPAPER_REBIND_JOURNAL_BYTES ||
+        !decode_journal(&decoded, bytes)) {
+        if (!wallpaper_rebind_journal_clear(kv)) {
+            return false;
+        }
+        memset(record, 0, sizeof(*record));
+        *present = false;
+        return true;
+    }
+    *record = decoded;
+    *present = true;
+    return true;
+}
+
+bool wallpaper_rebind_journal_write_verified(
+    const eebadge_kv_store_t *kv,
+    const wallpaper_rebind_journal_record_t *record)
+{
+    if (!kv_ready(kv) || !journal_record_valid(record)) {
+        return false;
+    }
+    uint8_t bytes[WALLPAPER_REBIND_JOURNAL_BYTES];
+    encode_journal(bytes, record);
+    if (!kv->set(
+            kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY,
+            bytes, sizeof(bytes)) ||
+        !kv->commit(kv->ctx)) {
+        discard_pending(kv);
+        return false;
+    }
+
+    uint8_t readback[WALLPAPER_REBIND_JOURNAL_BYTES + 1U] = {0};
+    size_t readback_length = sizeof(readback);
+    if (!kv->get(
+            kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY,
+            readback, &readback_length) ||
+        readback_length != sizeof(bytes) ||
+        memcmp(readback, bytes, sizeof(bytes)) != 0) {
+        discard_pending(kv);
+        return false;
+    }
+    return true;
+}
