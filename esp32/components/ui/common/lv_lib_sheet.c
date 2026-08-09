@@ -3,7 +3,9 @@
 /*
  * 上下文挂在抽屉对象的 user_data 上（LVGL 的惯用做法），随 LV_EVENT_DELETE
  * 释放，所以调用方不需要手动清理——页面切换时 screen 连子对象一起被删，
- * 抽屉的上下文跟着一起没。
+ * 抽屉的上下文跟着一起没。删除时还会顺手把挂在 parent 上的四个手势回调摘掉
+ * （见 sheet_delete_cb），这样单独 lv_obj_del(sheet) 而 parent 还活着时也不会
+ * 留下悬空指针。
  *
  * 注意 common/ui_helpers.c 的 ui_retranslate() 会遍历整棵树看 user_data；它
  * 用 lv_obj_check_type() 只认 label，所以这里的上下文指针不会被误解成 i18n
@@ -91,6 +93,10 @@ static void parent_event_cb(lv_event_t *e)
 
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
+        /* 上一次松手的吸附动画可能还没跑完；新按下必须先接管 y，否则动画
+           计时器和这次的跟手会同时改 y 打架，动画结束还会照着旧目标误报
+           SETTLED_*（这时其实正在拖）。 */
+        lv_anim_delete(sheet, (lv_anim_exec_xcb_t)lv_obj_set_y);
         lv_indev_get_point(indev, &ctx->press_point);
         ctx->press_y     = lv_obj_get_y(sheet);
         ctx->pressing    = true;
@@ -155,6 +161,16 @@ static void sheet_delete_cb(lv_event_t *e)
     lv_obj_t *sheet = (lv_obj_t *)lv_event_get_target(e);
     sheet_ctx_t *ctx = ctx_of(sheet);
     if (ctx) {
+        /* parent 上还挂着四个用本对象当 user_data 的回调（PRESSED/PRESSING/
+           RELEASED/PRESS_LOST）。多数情况下 parent 和抽屉一起被删（切页面），
+           无所谓；但调用方单独 lv_obj_del(sheet) 时 parent 还活着，下一次触摸
+           会用悬空指针调 ctx_of(sheet)。lv_obj_remove_event_cb_with_user_data()
+           按 (cb, user_data) 配对删——四个注册用的是同一对，所以一次调用就把
+           四个都摘掉了，不需要也不要重复调四次。 */
+        lv_obj_t *parent = lv_obj_get_parent(sheet);
+        if (parent) {
+            lv_obj_remove_event_cb_with_user_data(parent, parent_event_cb, sheet);
+        }
         lv_obj_set_user_data(sheet, NULL);
         lv_free(ctx);
     }
