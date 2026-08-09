@@ -54,6 +54,35 @@ void lv_lib_anim_slide_in(lv_obj_t *obj, lv_lib_anim_dir_t dir, uint32_t ms)
     lv_anim_start(&a);
 }
 
+void lv_lib_anim_slide_swap(lv_obj_t *out, lv_obj_t *in, int32_t distance,
+                            uint32_t ms, lv_anim_completed_cb_t done_cb)
+{
+    if (!out || !in || distance == 0) {
+        return;
+    }
+
+    /* in 先摆到屏幕外的起始位，再开始动。这里直接 set_x 而不走动画，是为了
+       避免它在旧位置上先露一帧。 */
+    lv_obj_set_x(in, distance);
+
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, x_exec_cb);
+
+    /* 旧的往反方向滑出。 */
+    lv_anim_set_var(&a, out);
+    lv_anim_set_values(&a, 0, -distance);
+    lv_anim_start(&a);
+
+    /* 新的滑到中央。completed_cb 只挂这一个，否则交换指针的逻辑会跑两遍。 */
+    lv_anim_set_var(&a, in);
+    lv_anim_set_values(&a, distance, 0);
+    lv_anim_set_completed_cb(&a, done_cb);
+    lv_anim_start(&a);
+}
+
 static void (*s_startup_done_cb)(void);
 
 static void startup_ready_cb(lv_anim_t *a)

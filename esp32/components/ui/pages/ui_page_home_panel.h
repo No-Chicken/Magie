@@ -28,18 +28,6 @@ extern "C" {
 lv_obj_t *ui_page_home_panel_create(lv_obj_t *sheet_content);
 
 /**
- * @brief 开关背景模糊。
- *
- * 拖动过程中关掉、停稳后打开：整屏软件模糊在 S3 上不便宜，跟手阶段要把
- * 每帧开销让给位置更新。关掉的实现是把 blur_radius 设为 0，LVGL 在
- * lv_draw_blur() 入口就会提前返回，等于零成本。
- *
- * 无 PSRAM 的板子上显示是 PARTIAL 模式，模糊会有条带接缝，此时本函数
- * 不开模糊（内部查 lv_display_get_render_mode() 判断）。
- */
-void ui_page_home_panel_set_blur(lv_obj_t *panel, bool on);
-
-/**
  * @brief 更新电量显示。由 ui.c 的 ui_poll_timer 在 LVGL 任务里调用。
  *
  * 面板不在当前页时是安全的空操作（内部静态指针为 NULL）。

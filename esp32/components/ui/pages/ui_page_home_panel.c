@@ -7,7 +7,6 @@
 
 #define PANEL_SIZE          (466)
 #define PANEL_BG_OPA        (196)     /* 半透明才能看见背后被模糊的壁纸 */
-#define BLUR_RADIUS         (18)
 
 #define BTN_SIZE            (80)
 #define BTN_COLOR           (0x646464)
@@ -134,14 +133,13 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, int32_t y, const char *icon,
     return btn;
 }
 
-lv_obj_t *ui_page_home_panel_create(lv_obj_t *sheet_content)
+lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
 {
-    if (!sheet_content) {
+    if (!content) {
         return NULL;
     }
 
-    /* 磨砂背板。铺满抽屉，半透明，模糊由 set_blur() 后续开关。 */
-    lv_obj_t *glass = lv_obj_create(sheet_content);
+    lv_obj_t *glass = lv_obj_create(content);
     lv_obj_set_size(glass, PANEL_SIZE, PANEL_SIZE);
     lv_obj_set_align(glass, LV_ALIGN_CENTER);
     lv_obj_remove_flag(glass, LV_OBJ_FLAG_SCROLLABLE);
@@ -187,25 +185,6 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *sheet_content)
     lv_obj_set_style_border_width(handle, 0, LV_PART_MAIN);
 
     return glass;
-}
-
-void ui_page_home_panel_set_blur(lv_obj_t *panel, bool on)
-{
-    if (!panel) {
-        return;
-    }
-
-    /* PARTIAL 模式（无 PSRAM 的降级路径）下模糊会有条带接缝：LVGL 就地读绘制
-       缓冲，而那时缓冲只有 466x50。这种板子上一律不开模糊，面板保持纯半透明
-       黑——比显示出接缝好。 */
-    lv_display_t *disp = lv_display_get_default();
-    if (on && disp && lv_display_get_render_mode(disp) != LV_DISPLAY_RENDER_MODE_FULL) {
-        on = false;
-    }
-
-    lv_obj_set_style_blur_backdrop(panel, on, LV_PART_MAIN);
-    /* radius 0 时 lv_draw_blur() 入口直接返回，所以关掉是零开销的。 */
-    lv_obj_set_style_blur_radius(panel, on ? BLUR_RADIUS : 0, LV_PART_MAIN);
 }
 
 void ui_page_home_panel_set_battery(int32_t percent)

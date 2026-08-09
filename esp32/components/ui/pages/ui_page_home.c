@@ -1,6 +1,7 @@
 #include "ui_page_home.h"
 #include "ui_page_home_panel.h"
 
+#include "lv_lib_animation.h"
 #include "lv_lib_sheet.h"
 #include "ui_helpers.h"
 #include "ui_images.h"
@@ -39,13 +40,6 @@ static const lv_image_dsc_t *wallpaper_at(uint8_t idx)
 
 #endif /* CONFIG_EEBADGE_UI_DEMO_WALLPAPERS */
 
-/* 抽屉状态 -> 模糊开关。拖动时不模糊，停稳在展开位置才模糊。 */
-static void sheet_state_cb(lv_obj_t *sheet, lv_lib_sheet_state_t state)
-{
-    (void)sheet;
-    ui_page_home_panel_set_blur(s_panel, state == LV_LIB_SHEET_SETTLED_OPEN);
-}
-
 #if CONFIG_EEBADGE_UI_DEMO_WALLPAPERS
 
 static void slide_done_cb(lv_anim_t *a)
@@ -66,31 +60,10 @@ static void slide_to(uint8_t next_idx, bool from_right)
     s_sliding = true;
     s_wallpaper_idx = next_idx;
 
-    int32_t off = from_right ? SCREEN_W : -SCREEN_W;
-
     lv_image_set_src(s_img_b, wallpaper_at(next_idx));
-    lv_obj_set_x(s_img_b, off);
-
-    /* 两张一起动：旧的滑出、新的滑入。只给新的挂 completed_cb，避免交换
-       指针的逻辑跑两遍。 */
-    lv_anim_t out;
-    lv_anim_init(&out);
-    lv_anim_set_var(&out, s_img_a);
-    lv_anim_set_exec_cb(&out, (lv_anim_exec_xcb_t)lv_obj_set_x);
-    lv_anim_set_values(&out, 0, -off);
-    lv_anim_set_duration(&out, SLIDE_MS);
-    lv_anim_set_path_cb(&out, lv_anim_path_ease_out);
-    lv_anim_start(&out);
-
-    lv_anim_t in;
-    lv_anim_init(&in);
-    lv_anim_set_var(&in, s_img_b);
-    lv_anim_set_exec_cb(&in, (lv_anim_exec_xcb_t)lv_obj_set_x);
-    lv_anim_set_values(&in, off, 0);
-    lv_anim_set_duration(&in, SLIDE_MS);
-    lv_anim_set_path_cb(&in, lv_anim_path_ease_out);
-    lv_anim_set_completed_cb(&in, slide_done_cb);
-    lv_anim_start(&in);
+    lv_lib_anim_slide_swap(s_img_a, s_img_b,
+                           from_right ? SCREEN_W : -SCREEN_W,
+                           SLIDE_MS, slide_done_cb);
 }
 
 static void gesture_cb(lv_event_t *e)
@@ -165,11 +138,7 @@ static void build(lv_obj_t *screen)
 
     build_wallpapers(screen);
 
-    /* 抽屉最后建，保证它在 z 序最上层（LVGL 里后建的子对象在上面）。 */
-    // s_sheet = lv_lib_sheet_create(screen, SCREEN_W);
     s_panel = ui_page_home_panel_create(screen);
-    // lv_lib_sheet_set_state_cb(s_sheet, sheet_state_cb);
-    // ui_page_home_panel_set_blur(s_panel, false);   /* 初始收起，不模糊 */
 }
 
 static void destroy(void)
