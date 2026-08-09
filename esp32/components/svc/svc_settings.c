@@ -13,12 +13,18 @@ static const char *TAG = "svc_settings";
 
 #define SVC_NVS_NAMESPACE        "eebadge"
 #define SVC_NVS_KEY_BRIGHTNESS   "brightness"
+#define SVC_NVS_KEY_VOLUME       "volume"
 
 /* 下限 5 而非 0：0 会让屏幕全黑，用户无法再操作回来。与设置页滑块的
    lv_slider_set_range(slider, 5, 100) 一致。 */
 #define SVC_BRIGHTNESS_MIN       (5)
 #define SVC_BRIGHTNESS_MAX       (100)
 #define SVC_BRIGHTNESS_DEFAULT   (100)
+
+/* 下限 0（与亮度不同）：静音是合理的用户意图，而全黑屏会让用户没法操作回来。 */
+#define SVC_VOLUME_MIN           (0)
+#define SVC_VOLUME_MAX           (100)
+#define SVC_VOLUME_DEFAULT       (50)
 
 /* 拖动滑块会连续触发几十次 VALUE_CHANGED，而 NVS 分区只有 24 KB
    (partitions_16mb.csv)。每次停手写一次，而不是每个事件写一次。 */
@@ -36,6 +42,8 @@ static bool s_ready;
 
 static int  s_brightness = SVC_BRIGHTNESS_DEFAULT;
 static bool s_brightness_dirty;
+static int  s_volume = SVC_VOLUME_DEFAULT;
+static bool s_volume_dirty;
 
 static int clamp_brightness(int percent)
 {
@@ -44,6 +52,17 @@ static int clamp_brightness(int percent)
     }
     if (percent > SVC_BRIGHTNESS_MAX) {
         return SVC_BRIGHTNESS_MAX;
+    }
+    return percent;
+}
+
+static int clamp_volume(int percent)
+{
+    if (percent < SVC_VOLUME_MIN) {
+        return SVC_VOLUME_MIN;
+    }
+    if (percent > SVC_VOLUME_MAX) {
+        return SVC_VOLUME_MAX;
     }
     return percent;
 }
@@ -66,43 +85,58 @@ static esp_err_t apply_brightness(int percent)
     return err;
 }
 
-/* 防抖窗口到期：把停稳的值写进 flash。 */
+/* 防抖窗口到期：把停稳的值写进 flash。亮度和音量共用一个窗口和一次
+   nvs_open —— 用户不会同时拖两个滑块，分开写只是多一次开销。 */
 static void persist_cb(void *arg)
 {
     (void)arg;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    bool dirty = s_brightness_dirty;
-    int  value = s_brightness;
+    bool bright_dirty = s_brightness_dirty;
+    bool vol_dirty    = s_volume_dirty;
+    int  bright_value = s_brightness;
+    int  vol_value    = s_volume;
     xSemaphoreGive(s_lock);
 
-    if (!dirty) {
+    if (!bright_dirty && !vol_dirty) {
         return;
     }
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        err = nvs_set_i32(handle, SVC_NVS_KEY_BRIGHTNESS, value);
-        if (err == ESP_OK) {
-            err = nvs_commit(handle);
-        }
-        nvs_close(handle);
-    }
-
     if (err != ESP_OK) {
-        /* dirty 保留 true，待下次用户改变亮度时重新触发写入。不在此处自动重试：
-           若 NVS 持续不可用，会变成无界重试循环。采用最佳努力持久化策略。 */
-        ESP_LOGW(TAG, "persist failed: %s, brightness pending", esp_err_to_name(err));
+        ESP_LOGW(TAG, "persist failed: %s, settings pending", esp_err_to_name(err));
         return;
     }
 
-    ESP_LOGI(TAG, "persisted brightness=%d", value);
+    esp_err_t bright_err = ESP_OK;
+    esp_err_t vol_err    = ESP_OK;
+    if (bright_dirty) {
+        bright_err = nvs_set_i32(handle, SVC_NVS_KEY_BRIGHTNESS, bright_value);
+    }
+    if (vol_dirty) {
+        vol_err = nvs_set_i32(handle, SVC_NVS_KEY_VOLUME, vol_value);
+    }
+    err = nvs_commit(handle);
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        /* dirty 保留 true，待下次用户改动时重新触发写入。不在此处自动重试：
+           若 NVS 持续不可用，会变成无界重试循环。采用最佳努力持久化策略。 */
+        ESP_LOGW(TAG, "commit failed: %s, settings pending", esp_err_to_name(err));
+        return;
+    }
+
     xSemaphoreTake(s_lock, portMAX_DELAY);
     /* 只在值没再变过时清 dirty：写盘期间用户可能又拖了滑块，
        那份新值还欠一次写入。 */
-    if (s_brightness == value) {
+    if (bright_dirty && bright_err == ESP_OK && s_brightness == bright_value) {
         s_brightness_dirty = false;
+        ESP_LOGI(TAG, "persisted brightness=%d", bright_value);
+    }
+    if (vol_dirty && vol_err == ESP_OK && s_volume == vol_value) {
+        s_volume_dirty = false;
+        ESP_LOGI(TAG, "persisted volume=%d", vol_value);
     }
     xSemaphoreGive(s_lock);
 }
@@ -146,31 +180,38 @@ esp_err_t svc_init(void)
     }
 
     /* 读回。键不存在是首次开机，不是错误。 */
-    int32_t stored = SVC_BRIGHTNESS_DEFAULT;
+    int32_t stored_bright = SVC_BRIGHTNESS_DEFAULT;
+    int32_t stored_vol    = SVC_VOLUME_DEFAULT;
     nvs_handle_t handle;
     if (nvs_open(SVC_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         int32_t value = 0;
         if (nvs_get_i32(handle, SVC_NVS_KEY_BRIGHTNESS, &value) == ESP_OK) {
-            stored = value;
+            stored_bright = value;
         } else {
             ESP_LOGI(TAG, "no stored brightness, using default %d",
                      SVC_BRIGHTNESS_DEFAULT);
         }
+        if (nvs_get_i32(handle, SVC_NVS_KEY_VOLUME, &value) == ESP_OK) {
+            stored_vol = value;
+        } else {
+            ESP_LOGI(TAG, "no stored volume, using default %d", SVC_VOLUME_DEFAULT);
+        }
         nvs_close(handle);
     } else {
-        ESP_LOGW(TAG, "nvs namespace unavailable, using default %d",
-                 SVC_BRIGHTNESS_DEFAULT);
+        ESP_LOGW(TAG, "nvs namespace unavailable, using defaults");
     }
 
-    s_brightness       = clamp_brightness((int)stored);
+    s_brightness       = clamp_brightness((int)stored_bright);
     s_brightness_dirty = false;
+    s_volume           = clamp_volume((int)stored_vol);
+    s_volume_dirty     = false;
     s_ready            = true;
 
     /* 立刻应用，使开机就是用户上次的亮度，而不是先亮默认值再跳变。 */
     if (apply_brightness(s_brightness) != ESP_OK) {
         ESP_LOGW(TAG, "could not apply restored brightness");
     }
-    ESP_LOGI(TAG, "ready, brightness=%d", s_brightness);
+    ESP_LOGI(TAG, "ready, brightness=%d volume=%d", s_brightness, s_volume);
     return ESP_OK;
 }
 
@@ -216,6 +257,45 @@ esp_err_t svc_settings_brightness_set(int percent)
     if (changed) {
         /* 每次变化都重置窗口：只有停稳的值才会落盘。
            定时器没在跑时 esp_timer_stop 返回 INVALID_STATE，无需处理。 */
+        esp_timer_stop(s_persist_timer);
+        esp_timer_start_once(s_persist_timer, SVC_PERSIST_DEBOUNCE_US);
+    }
+    return ESP_OK;
+}
+
+int svc_settings_volume_get(void)
+{
+    if (!s_ready) {
+        return SVC_VOLUME_DEFAULT;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int value = s_volume;
+    xSemaphoreGive(s_lock);
+    return value;
+}
+
+esp_err_t svc_settings_volume_set(int percent)
+{
+    if (!s_ready) {
+        /* 与亮度不同，这里直接返回错误：亮度那条降级路径的意义是「存储坏了
+           也要能调背光」，而音量目前根本没有硬件出口，没有可降级的动作。 */
+        ESP_LOGW(TAG, "svc not ready, volume ignored");
+        return ESP_ERR_INVALID_STATE;
+    }
+    int value = clamp_volume(percent);
+
+    /* TODO(audio): ES8311 驱动就位后，在这里把 value 写进编解码器。
+       目前只记住数值，不产生实际音量变化。 */
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool changed = (value != s_volume);
+    s_volume = value;
+    if (changed) {
+        s_volume_dirty = true;
+    }
+    xSemaphoreGive(s_lock);
+
+    if (changed) {
         esp_timer_stop(s_persist_timer);
         esp_timer_start_once(s_persist_timer, SVC_PERSIST_DEBOUNCE_US);
     }

@@ -49,6 +49,29 @@ int svc_settings_brightness_get(void);
  */
 esp_err_t svc_settings_brightness_set(int percent);
 
+/**
+ * @brief 读当前音量百分比（0..100）。
+ *
+ * 读 RAM 缓存，不访问硬件，可在页面 build() 中直接调用。
+ * @return 当前音量；svc 尚未初始化时返回默认值 50。
+ */
+int svc_settings_volume_get(void);
+
+/**
+ * @brief 设音量：更新缓存并防抖持久化到 NVS。
+ *
+ * 入参自动钳制到 0..100。可从任意任务调用。
+ *
+ * 注意：目前**不碰硬件**。ES8311 编解码器的驱动还没有做（board.h 里只有
+ * I2S 引脚和 NS4150B 使能脚的定义），所以这个值现在只是被记住，不会真的
+ * 改变输出音量。等音频驱动就位后，在本函数里补一句 bsp 调用即可，UI 侧
+ * 不用改。音量下限是 0 而不是像亮度那样的 5：静音是合理的用户意图，
+ * 而全黑屏不是。
+ *
+ * @return ESP_OK；svc 未就绪时返回 ESP_ERR_INVALID_STATE（值不会被记住）。
+ */
+esp_err_t svc_settings_volume_set(int percent);
+
 #ifdef __cplusplus
 }
 #endif
