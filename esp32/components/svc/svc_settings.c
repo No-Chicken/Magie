@@ -188,7 +188,14 @@ int svc_settings_brightness_get(void)
 esp_err_t svc_settings_brightness_set(int percent)
 {
     if (!s_ready) {
-        return ESP_ERR_INVALID_STATE;
+        /* svc 未就绪时（NVS/mutex/timer 初始化失败）仍然把值压到面板：
+           存储故障不该把一个显示功能整体关掉，面板背光和持久化存储是
+           两件正交的事。这条路径不碰 s_lock / s_persist_timer —— 两者
+           此时可能是 NULL，取用会崩。因此缓存、dirty 标记、持久化定时器
+           都不动，直接把结果返回给调用方。 */
+        int degraded_value = clamp_brightness(percent);
+        ESP_LOGW(TAG, "svc not ready, brightness applied but will not be remembered");
+        return apply_brightness(degraded_value);
     }
     int value = clamp_brightness(percent);
 

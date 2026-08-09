@@ -41,6 +41,10 @@ int svc_settings_brightness_get(void);
  * 入参自动钳制到 5..100。可从任意任务调用（内部取显示锁，该锁是递归的，
  * 所以从已持锁的 LVGL 回调里调用也安全）。
  *
+ * svc 尚未初始化（NVS/mutex/timer 创建失败）时，仍会钳制入参并把值应用到
+ * 面板，只是不写缓存、不置 dirty、不排持久化定时器——这些在 svc 未就绪时
+ * 都不可用。也就是说这条路径下亮度可调但不会被记住，重启后仍是默认值。
+ *
  * @return 面板写入的结果；面板写失败时缓存不更新（缓存必须反映硬件真实状态）。
  */
 esp_err_t svc_settings_brightness_set(int percent);
