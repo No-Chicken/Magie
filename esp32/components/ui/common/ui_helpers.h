@@ -67,6 +67,28 @@ void ui_apply_font(lv_obj_t *label, ui_font_role_t role);
 void ui_i18n_tag(lv_obj_t *label, lv_i18n_key_t key, ui_font_role_t role);
 
 /**
+ * Kill the default theme's state-transition animation on one selector.
+ *
+ * The theme attaches a transition to buttons (lv_theme_default.c:817-819),
+ * slider knobs (:894-895) and more, animating bg color/opa and the transform
+ * properties over TRANSITION_TIME on every state change. On this panel that
+ * means a per-frame style animation and, in PARTIAL render mode, a full
+ * band-repaint pushed over 40MHz QSPI for each of those frames.
+ *
+ * Do NOT "just" call lv_obj_set_style_transition(obj, NULL, selector) to get
+ * rid of it: LVGL expresses "no transition" as the property being ABSENT, not
+ * as a NULL value. Setting it to NULL stores NULL, and update_obj_state()
+ * dereferences the value without a null check (lv_obj.c:1121 then :1125
+ * reads tr->props[j]), so the first press panics with LoadProhibited on
+ * address 0. This helper stores a valid descriptor whose property array is
+ * just the terminator instead, so that loop exits immediately.
+ *
+ * @param obj       any object
+ * @param selector  part | state, same form as lv_obj_set_style_*()
+ */
+void ui_disable_transition(lv_obj_t *obj, lv_style_selector_t selector);
+
+/**
  * Recursively refresh every label under `root` that was tagged (by
  * ui_title()/ui_i18n_label()/ui_button() or directly via ui_i18n_tag()): its
  * text to the current language's phrase, and its font/line-space to that

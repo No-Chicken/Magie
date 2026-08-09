@@ -9,5 +9,5 @@ void svc_power_off(void)
 {
     ESP_LOGI(TAG, "powering off (deep sleep)");
     /* TODO(pmic): 换成 AXP2101 真关机，驱动就位后替换这一行。 */
-    esp_deep_sleep_start();
+    // esp_deep_sleep_start();
 }

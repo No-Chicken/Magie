@@ -5,9 +5,8 @@
 #include "svc_power.h"
 #include "ui_helpers.h"
 
-/* 面板尺寸与配色照搬 SquareLine 导出的视觉，只是换成了可读的名字。 */
 #define PANEL_SIZE          (466)
-#define PANEL_BG_OPA        (230)     /* 半透明才能看见背后被模糊的壁纸 */
+#define PANEL_BG_OPA        (196)     /* 半透明才能看见背后被模糊的壁纸 */
 #define BLUR_RADIUS         (18)
 
 #define BTN_SIZE            (80)
@@ -75,8 +74,13 @@ static lv_obj_t *make_slider(lv_obj_t *parent, int32_t x, int32_t min, int32_t m
     lv_obj_set_style_bg_color(slider, lv_color_hex(0xFFFFFF), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_INDICATOR);
 
-    /* 旋钮设成全透明：视觉上只靠白色指示条表达当前值（导出稿就是这样）。 */
+    /* 旋钮设成全透明：视觉上只靠白色指示条表达当前值 */
     lv_obj_set_style_bg_opa(slider, LV_OPA_TRANSP, LV_PART_KNOB);
+
+    /* 主题给 KNOB 挂了状态过渡（lv_theme_default.c:894-895）。旋钮是全透明的，
+       动画一帧都看不见，但拖动时照样每帧触发重绘。 */
+    ui_disable_transition(slider, LV_PART_KNOB);
+    ui_disable_transition(slider, LV_PART_KNOB | LV_STATE_PRESSED);
 
     lv_obj_add_event_cb(slider, cb, LV_EVENT_VALUE_CHANGED, NULL);
 
@@ -103,6 +107,19 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, int32_t y, const char *icon,
     lv_obj_remove_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(btn, lv_color_hex(BTN_COLOR), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
+
+    /* 默认主题给每个 lv_button 加了阴影（lv_theme_default.c:285-288，宽 LV_DPX(3)、
+       Y 偏移 LV_DPX(4)、50% 不透明），而 CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE=0
+       意味着阴影每次绘制都要重算高斯模糊。导出稿里这些按钮本来就没有阴影。 */
+    lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
+
+    /* 主题还挂了状态过渡动画（lv_theme_default.c:817-819）：按下/勾选会启动一个
+       逐帧改样式的动画，PARTIAL 模式下每帧都要把按钮所在的条带整个重绘刷出。
+       这里的按钮只需要瞬时变色。为什么不能直接传 NULL 见 ui_disable_transition()。 */
+    ui_disable_transition(btn, LV_PART_MAIN);
+    ui_disable_transition(btn, LV_PART_MAIN | LV_STATE_PRESSED);
+    ui_disable_transition(btn, LV_PART_MAIN | LV_STATE_CHECKED);
+
     if (checkable) {
         lv_obj_add_flag(btn, LV_OBJ_FLAG_CHECKABLE);
     }

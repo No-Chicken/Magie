@@ -6,8 +6,16 @@
 #include "ui_images.h"
 #include "ui_notify.h"
 
-#define WALLPAPER_COUNT   (3)
+#include "sdkconfig.h"
+
 #define SCREEN_W          (466)
+
+static lv_obj_t *s_sheet;
+static lv_obj_t *s_panel;
+
+#if CONFIG_EEBADGE_UI_DEMO_WALLPAPERS
+
+#define WALLPAPER_COUNT   (3)
 #define SLIDE_MS          (250)
 
 /* 壁纸索引跨页面重建不保留（设计决定：不记住、重启回第一张）。它是 static
@@ -18,8 +26,6 @@ static uint8_t s_wallpaper_idx;
    动画结束后交换角色。 */
 static lv_obj_t *s_img_a;
 static lv_obj_t *s_img_b;
-static lv_obj_t *s_sheet;
-static lv_obj_t *s_panel;
 static bool      s_sliding;
 
 static const lv_image_dsc_t *wallpaper_at(uint8_t idx)
@@ -31,12 +37,16 @@ static const lv_image_dsc_t *wallpaper_at(uint8_t idx)
     }
 }
 
+#endif /* CONFIG_EEBADGE_UI_DEMO_WALLPAPERS */
+
 /* 抽屉状态 -> 模糊开关。拖动时不模糊，停稳在展开位置才模糊。 */
 static void sheet_state_cb(lv_obj_t *sheet, lv_lib_sheet_state_t state)
 {
     (void)sheet;
     ui_page_home_panel_set_blur(s_panel, state == LV_LIB_SHEET_SETTLED_OPEN);
 }
+
+#if CONFIG_EEBADGE_UI_DEMO_WALLPAPERS
 
 static void slide_done_cb(lv_anim_t *a)
 {
@@ -115,45 +125,64 @@ static void gesture_cb(lv_event_t *e)
     }
 }
 
-static void build(lv_obj_t *screen)
+/* 建出 A/B 两张壁纸。两者都不可点击——触摸要能落到 screen 上，抽屉的手势
+   回调挂在那儿。 */
+static void build_wallpapers(lv_obj_t *screen)
 {
-    ui_style_screen(screen);
-    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-
     s_sliding = false;
 
-    /* 两张壁纸都建出来，B 先停在屏幕右侧外面等着。两者都不可点击——
-       触摸要能落到 screen 上，抽屉的手势回调挂在那儿。 */
     s_img_a = lv_image_create(screen);
     lv_image_set_src(s_img_a, wallpaper_at(s_wallpaper_idx));
     lv_obj_set_align(s_img_a, LV_ALIGN_CENTER);
     lv_obj_set_x(s_img_a, 0);
     lv_obj_remove_flag(s_img_a, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
+    /* B 先停在屏幕右侧外面等着。 */
     s_img_b = lv_image_create(screen);
     lv_image_set_src(s_img_b, wallpaper_at(s_wallpaper_idx));
     lv_obj_set_align(s_img_b, LV_ALIGN_CENTER);
     lv_obj_set_x(s_img_b, SCREEN_W);
     lv_obj_remove_flag(s_img_b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
-    /* 抽屉最后建，保证它在 z 序最上层（LVGL 里后建的子对象在上面）。 */
-    s_sheet = lv_lib_sheet_create(screen, SCREEN_W);
-    s_panel = ui_page_home_panel_create(lv_lib_sheet_get_content(s_sheet));
-    lv_lib_sheet_set_state_cb(s_sheet, sheet_state_cb);
-    ui_page_home_panel_set_blur(s_panel, false);   /* 初始收起，不模糊 */
-
     lv_obj_add_event_cb(screen, gesture_cb, LV_EVENT_GESTURE, NULL);
+}
+
+#else /* !CONFIG_EEBADGE_UI_DEMO_WALLPAPERS */
+
+/* 无壁纸：什么都不建，露出 ui_style_screen() 已经铺好的底色。也不挂
+   gesture_cb —— 没有第二张图可切，留着只会让左右划看起来"没反应"。 */
+static void build_wallpapers(lv_obj_t *screen)
+{
+    (void)screen;
+}
+
+#endif /* CONFIG_EEBADGE_UI_DEMO_WALLPAPERS */
+
+static void build(lv_obj_t *screen)
+{
+    ui_style_screen(screen);
+    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+
+    build_wallpapers(screen);
+
+    /* 抽屉最后建，保证它在 z 序最上层（LVGL 里后建的子对象在上面）。 */
+    // s_sheet = lv_lib_sheet_create(screen, SCREEN_W);
+    s_panel = ui_page_home_panel_create(screen);
+    // lv_lib_sheet_set_state_cb(s_sheet, sheet_state_cb);
+    // ui_page_home_panel_set_blur(s_panel, false);   /* 初始收起，不模糊 */
 }
 
 static void destroy(void)
 {
     /* screen 及其子对象由页面管理器销毁，这里只负责把指针清空，
        否则电量 setter 之类的回调会写到野指针上。 */
-    s_img_a = NULL;
-    s_img_b = NULL;
     s_sheet = NULL;
     s_panel = NULL;
+#if CONFIG_EEBADGE_UI_DEMO_WALLPAPERS
+    s_img_a = NULL;
+    s_img_b = NULL;
     s_sliding = false;
+#endif
     ui_page_home_panel_reset();
 }
 

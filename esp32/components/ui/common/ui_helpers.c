@@ -27,6 +27,17 @@ void ui_i18n_tag(lv_obj_t *label, lv_i18n_key_t key, ui_font_role_t role)
     lv_obj_set_user_data(label, (void *)tag);
 }
 
+void ui_disable_transition(lv_obj_t *obj, lv_style_selector_t selector)
+{
+    /* 属性数组只有终止符：update_obj_state() 的 for(j; tr->props[j] != 0; j++)
+       第一次判断就退出，一个过渡都不会建。static 是必须的 —— LVGL 只存指针，
+       描述符要活得比对象长。所有对象共用同一份，因为它是只读的。 */
+    static const lv_style_prop_t no_props[] = { 0 };
+    static const lv_style_transition_dsc_t no_trans = { .props = no_props };
+
+    lv_obj_set_style_transition(obj, &no_trans, selector);
+}
+
 void ui_style_screen(lv_obj_t *screen)
 {
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x101418), 0);

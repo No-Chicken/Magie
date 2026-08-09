@@ -139,6 +139,7 @@ static void persist_cb(void *arg)
         ESP_LOGI(TAG, "persisted volume=%d", vol_value);
     }
     xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "persist done, brightness=%d volume=%d", bright_value, vol_value);
 }
 
 esp_err_t svc_init(void)

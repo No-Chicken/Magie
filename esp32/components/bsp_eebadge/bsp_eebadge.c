@@ -7,6 +7,7 @@
  * are reproduced exactly from the original board bring-up; do not "optimize"
  * these values or the panel will not display correctly.
  */
+#include "sdkconfig.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_check.h"
@@ -279,22 +280,23 @@ lv_display_t *bsp_display_start(void)
             .enable_ppa_accel = false,
         },
         /* 渲染模式不能直接设，适配器从 tear_avoid_mode 推导
-           （display_manager_pick_render_mode）：DOUBLE_FULL -> RENDER_MODE_FULL，
-           NONE -> RENDER_MODE_PARTIAL。
-           为什么要 FULL：LVGL 的背景模糊就地读当前绘制缓冲并裁剪到 clip_area，
-           PARTIAL 的 466x50 条带会让 466 高的面板在每条边界处采样到被截断的
-           邻域，出现接缝；FULL 模式下缓冲区就是整屏。
-           代价：两个全屏缓冲 434312x2 = 868KB PSRAM，且每帧整屏重绘 + 整屏
-           刷出（约 22ms/帧 @40MHz QSPI），即便只有一个滑块在动。
-           不用 DOUBLE_DIRECT：DIRECT 的缓冲区也是整屏，但它只重绘失效区、
-           缓冲保留上一帧内容，模糊会在已模糊的像素上反复叠加，越拖越糊。
-           无 PSRAM 的板子留在 PARTIAL：868KB 装不进内部 SRAM。那条路径下
-           面板退化成纯半透明黑（见 ui_page_home_panel.c 的运行时判断）。 */
-#if CONFIG_SPIRAM
-        .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_DOUBLE_FULL,
-#else
+           （display_manager_pick_render_mode）：DOUBLE_FULL / TRIPLE_FULL /
+           TE_SYNC -> RENDER_MODE_FULL，NONE -> RENDER_MODE_PARTIAL。
+
+           这里只能填 NONE 或 TE_SYNC：display_manager_validate() 对
+           PANEL_IF_OTHER（QSPI 走的就是这条）只放行这两个，DOUBLE_FULL 之类
+           是 RGB / MIPI-DSI 专属，填了会直接注册失败（实测日志：
+           "tear mode 1 unsupported on panel interface 2"），不是警告降级，
+           而是 register_display 返回 NULL —— 板子会看门狗挂死。
+
+           TE_SYNC 也能拿到 FULL 模式（背景模糊需要它：LVGL 的模糊就地读当前
+           绘制缓冲并裁剪到 clip_area，PARTIAL 的 466x50 条带会在每条边界采样
+           到被截断的邻域而出现接缝），而且只要一个全屏缓冲。但它依赖 GPIO9 的
+           TE 走线真的接到屏上——board.h 里那行至今标着 unused yet，没人验证过，
+           TE 无脉冲会让刷新阻塞。所以先留 NONE 把板子跑起来。
+           那么现在是 PARTIAL：ui_page_home_panel_set_blur() 里的运行时判断会
+           自动不开模糊，面板显示为纯半透明黑。 */
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
-#endif
     };
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
     if (!disp) {

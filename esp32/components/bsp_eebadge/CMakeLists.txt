@@ -17,7 +17,7 @@ idf_component_register(
     REQUIRES esp_lcd esp_lcd_co5300 esp_lvgl_adapter esp_lcd_touch lvgl
              ${bsp_touch_reqs}
     PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi
-                  esp_hw_support spi_flash nvs_flash esp_wifi esp_netif esp_event
+                  esp_hw_support esp_timer spi_flash nvs_flash esp_wifi esp_netif esp_event
                   # lwip serves the temporary WiFi connectivity check in
                   # bsp_selftest.c (it also provides esp_ping, which is not a
                   # component of its own); it can go when that block is deleted.

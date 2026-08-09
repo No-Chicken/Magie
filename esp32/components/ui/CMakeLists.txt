@@ -31,6 +31,19 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         VERBATIM)
 endif()
 
+# The wallpapers are ~434 KB of hex literals each, so they dominate compile
+# time. Keep them out of SRCS entirely when disabled rather than relying on
+# --gc-sections to drop them from the image: the goal of the switch is a faster
+# build, and a discarded array still had to be compiled first.
+if(CONFIG_EEBADGE_UI_DEMO_WALLPAPERS)
+    set(UI_WALLPAPER_SRCS
+        "images/img_wallpaper_1.c"
+        "images/img_wallpaper_2.c"
+        "images/img_wallpaper_3.c")
+else()
+    set(UI_WALLPAPER_SRCS "")
+endif()
+
 idf_component_register(
     SRCS
         "ui.c"
@@ -48,9 +61,7 @@ idf_component_register(
         "fonts/ui_fonts.c"
         "fonts/font_icon_32.c"
         "fonts/font_icon_28.c"
-        "images/img_wallpaper_1.c"
-        "images/img_wallpaper_2.c"
-        "images/img_wallpaper_3.c"
+        ${UI_WALLPAPER_SRCS}
         "${UI_I18N_GEN_C}"
     INCLUDE_DIRS
         "."
