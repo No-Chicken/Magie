@@ -319,6 +319,35 @@ add_custom_target(wallpaper_ble_notify_guard_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_ble_notify_guard_test>
     DEPENDS wallpaper_ble_notify_guard_test)
 
+find_package(Threads REQUIRED)
+add_executable(wallpaper_ble_disconnect_recovery_test
+    wallpaper_ble_disconnect_recovery_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_disconnect_recovery.c)
+target_compile_features(wallpaper_ble_disconnect_recovery_test PRIVATE c_std_11)
+target_compile_options(wallpaper_ble_disconnect_recovery_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_ble_disconnect_recovery_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+target_link_libraries(wallpaper_ble_disconnect_recovery_test PRIVATE
+    Threads::Threads)
+add_custom_target(wallpaper_ble_disconnect_recovery_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_ble_disconnect_recovery_test>
+    DEPENDS wallpaper_ble_disconnect_recovery_test)
+
+add_executable(wallpaper_ble_transport_readiness_test
+    wallpaper_ble_transport_readiness_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_transport_readiness.c)
+target_compile_features(wallpaper_ble_transport_readiness_test PRIVATE c_std_11)
+target_compile_options(wallpaper_ble_transport_readiness_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_ble_transport_readiness_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+target_link_libraries(wallpaper_ble_transport_readiness_test PRIVATE
+    Threads::Threads)
+add_custom_target(wallpaper_ble_transport_readiness_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_ble_transport_readiness_test>
+    DEPENDS wallpaper_ble_transport_readiness_test)
+
 add_executable(wallpaper_repository_test
     wallpaper_repository_test.c
     fakes/fake_wallpaper_storage.c

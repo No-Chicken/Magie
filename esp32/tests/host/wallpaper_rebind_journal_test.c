@@ -854,15 +854,45 @@ static void test_initial_and_previous_owner_flag_rules(void)
     invalid.peer_sec_present = false;
     memset(&invalid.peer_sec, 0, sizeof(invalid.peer_sec));
     assert(!wallpaper_rebind_journal_write_verified(&kv, &invalid));
+
+    invalid = sample_record();
+    invalid.same_identity = false;
+    invalid.our_sec_present = false;
+    invalid.peer_sec_present = false;
+    memset(&invalid.our_sec, 0, sizeof(invalid.our_sec));
+    memset(&invalid.peer_sec, 0, sizeof(invalid.peer_sec));
+    assert(!wallpaper_rebind_journal_write_verified(&kv, &invalid));
+
+    invalid = sample_record();
+    invalid.same_identity = false;
+    invalid.previous_owner_present = false;
+    memset(&invalid.owner, 0, sizeof(invalid.owner));
+    assert(!wallpaper_rebind_journal_write_verified(&kv, &invalid));
 }
 
-static void test_distinct_identity_rejects_any_security_snapshot(void)
+static void test_distinct_identity_requires_complete_security_snapshot(void)
 {
-    for (unsigned snapshot_flags = 1U; snapshot_flags <= 3U;
+    fake_kv_t valid_fake = {0};
+    const eebadge_kv_store_t valid_kv = fake_store(&valid_fake);
+    wallpaper_rebind_journal_record_t distinct = sample_record();
+    distinct.same_identity = false;
+    load_sequence(&valid_fake, distinct.generation);
+    assert(wallpaper_rebind_journal_write_verified(
+        &valid_kv, &distinct));
+    wallpaper_rebind_journal_record_t decoded = {0};
+    bool present = false;
+    assert(wallpaper_rebind_journal_open(
+        &valid_kv, &decoded, &present));
+    assert(present);
+    assert(!decoded.same_identity);
+    assert(decoded.previous_owner_present);
+    assert(decoded.our_sec_present && decoded.peer_sec_present);
+
+    for (unsigned snapshot_flags = 0U; snapshot_flags <= 2U;
          ++snapshot_flags) {
         fake_kv_t fake = {0};
         const eebadge_kv_store_t kv = fake_store(&fake);
-        wallpaper_rebind_journal_record_t distinct = sample_record();
+        distinct = sample_record();
         distinct.same_identity = false;
         distinct.our_sec_present = (snapshot_flags & 1U) != 0U;
         distinct.peer_sec_present = (snapshot_flags & 2U) != 0U;
@@ -971,7 +1001,7 @@ int main(void)
     test_corrupt_cleanup_failure_is_reported();
     test_invalid_records_are_rejected_before_write();
     test_initial_and_previous_owner_flag_rules();
-    test_distinct_identity_rejects_any_security_snapshot();
+    test_distinct_identity_requires_complete_security_snapshot();
     test_write_is_committed_and_readback_verified();
     test_clear_is_transactional();
     test_unknown_fake_keys_fail();

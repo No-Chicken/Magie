@@ -35,6 +35,9 @@ typedef struct {
     uint64_t accepted_at_ms;
     uint64_t deadline_ms;
     wallpaper_rebind_state_t state;
+    wallpaper_rebind_candidate_t identity_collision_candidate;
+    bool identity_resolved;
+    bool identity_collision_pending;
     bool active;
 } wallpaper_rebind_session_t;
 
@@ -54,6 +57,17 @@ bool wallpaper_rebind_session_matches_active(
     const wallpaper_rebind_session_t *session,
     const wallpaper_rebind_candidate_t *candidate,
     uint64_t now_ms);
+bool wallpaper_rebind_session_resolve_identity(
+    wallpaper_rebind_session_t *session,
+    const wallpaper_rebind_candidate_t *resolved_candidate,
+    uint64_t now_ms);
+bool wallpaper_rebind_session_hold_identity_collision(
+    wallpaper_rebind_session_t *session,
+    const wallpaper_rebind_candidate_t *resolved_candidate,
+    uint64_t now_ms);
+bool wallpaper_rebind_session_matches_identity_collision(
+    const wallpaper_rebind_session_t *session,
+    const wallpaper_rebind_candidate_t *candidate);
 wallpaper_rebind_decision_t wallpaper_rebind_session_poll(
     wallpaper_rebind_session_t *session, uint64_t now_ms,
     wallpaper_rebind_status_t *status);

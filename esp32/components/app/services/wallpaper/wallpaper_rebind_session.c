@@ -29,6 +29,17 @@ static bool candidates_equal(const wallpaper_rebind_candidate_t *left,
            memcmp(left->peer.bytes, right->peer.bytes, left->peer.length) == 0;
 }
 
+static bool candidate_stamps_equal(
+    const wallpaper_rebind_candidate_t *left,
+    const wallpaper_rebind_candidate_t *right)
+{
+    return candidate_valid(left) && candidate_valid(right) &&
+           left->session_epoch == right->session_epoch &&
+           left->connection_incarnation == right->connection_incarnation &&
+           left->transport_generation == right->transport_generation &&
+           left->connection_handle == right->connection_handle;
+}
+
 static bool nonce_is_zero(const uint8_t nonce[WALLPAPER_REBIND_NONCE_BYTES])
 {
     uint8_t combined = 0U;
@@ -80,10 +91,14 @@ static void write_current_status(const wallpaper_rebind_session_t *session,
 static void clear_active_fields(wallpaper_rebind_session_t *session)
 {
     memset(&session->candidate, 0, sizeof(session->candidate));
+    memset(&session->identity_collision_candidate, 0,
+           sizeof(session->identity_collision_candidate));
     memset(session->nonce, 0, sizeof(session->nonce));
     session->passkey = 0U;
     session->accepted_at_ms = 0U;
     session->deadline_ms = 0U;
+    session->identity_resolved = false;
+    session->identity_collision_pending = false;
     session->active = false;
 }
 
@@ -126,6 +141,55 @@ bool wallpaper_rebind_session_matches_active(
 {
     return session != NULL && session->active && now_ms < session->deadline_ms &&
            candidates_equal(&session->candidate, candidate);
+}
+
+bool wallpaper_rebind_session_resolve_identity(
+    wallpaper_rebind_session_t *session,
+    const wallpaper_rebind_candidate_t *resolved_candidate,
+    uint64_t now_ms)
+{
+    if (session == NULL || !session->active ||
+        session->identity_collision_pending ||
+        now_ms >= session->deadline_ms ||
+        !candidate_stamps_equal(
+            &session->candidate, resolved_candidate)) {
+        return false;
+    }
+    if (session->identity_resolved) {
+        return candidates_equal(
+            &session->candidate, resolved_candidate);
+    }
+    session->candidate = *resolved_candidate;
+    session->identity_resolved = true;
+    return true;
+}
+
+bool wallpaper_rebind_session_hold_identity_collision(
+    wallpaper_rebind_session_t *session,
+    const wallpaper_rebind_candidate_t *resolved_candidate,
+    uint64_t now_ms)
+{
+    if (session == NULL || !session->active || session->identity_resolved ||
+        now_ms >= session->deadline_ms ||
+        !candidate_stamps_equal(&session->candidate, resolved_candidate)) {
+        return false;
+    }
+    if (session->identity_collision_pending) {
+        return candidates_equal(
+            &session->identity_collision_candidate, resolved_candidate);
+    }
+    session->identity_collision_candidate = *resolved_candidate;
+    session->identity_collision_pending = true;
+    return true;
+}
+
+bool wallpaper_rebind_session_matches_identity_collision(
+    const wallpaper_rebind_session_t *session,
+    const wallpaper_rebind_candidate_t *candidate)
+{
+    return session != NULL && session->active &&
+           session->identity_collision_pending &&
+           candidates_equal(&session->identity_collision_candidate, candidate);
 }
 
 void wallpaper_rebind_session_finish(
@@ -227,6 +291,10 @@ wallpaper_rebind_decision_t wallpaper_rebind_session_request(
     session->accepted_at_ms = now_ms;
     session->deadline_ms = now_ms + WALLPAPER_REBIND_WINDOW_MS;
     session->state = WALLPAPER_REBIND_STATE_ARMED;
+    session->identity_resolved = false;
+    session->identity_collision_pending = false;
+    memset(&session->identity_collision_candidate, 0,
+           sizeof(session->identity_collision_candidate));
     session->active = true;
     write_current_status(session, now_ms, status);
     return WALLPAPER_REBIND_DECISION_ARM;

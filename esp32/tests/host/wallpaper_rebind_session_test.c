@@ -234,6 +234,123 @@ static void test_security_and_stale_callbacks_fail_closed(void)
         &session, &CANDIDATE_A, session.deadline_ms));
 }
 
+static void test_identity_resolution_updates_active_candidate_once(void)
+{
+    wallpaper_rebind_session_t session;
+    wallpaper_rebind_status_t status;
+    wallpaper_rebind_candidate_t resolved = CANDIDATE_A;
+    resolved.peer = CANDIDATE_B.peer;
+    wallpaper_rebind_session_init(&session);
+    arm(&session, &status, 4207U, 1000U);
+    const uint64_t deadline = session.deadline_ms;
+
+    assert(wallpaper_rebind_session_resolve_identity(
+        &session, &resolved, 2000U));
+    assert(session.identity_resolved);
+    assert(session.deadline_ms == deadline);
+    assert(session.passkey == 4207U);
+    assert(memcmp(session.nonce, REQUEST_A.nonce,
+                  sizeof(session.nonce)) == 0);
+    assert(!wallpaper_rebind_session_matches_active(
+        &session, &CANDIDATE_A, 2000U));
+    assert(wallpaper_rebind_session_matches_active(
+        &session, &resolved, 2000U));
+
+    assert(wallpaper_rebind_session_resolve_identity(
+        &session, &resolved, 3000U));
+    wallpaper_rebind_candidate_t second = resolved;
+    ++second.peer.bytes[0];
+    assert(!wallpaper_rebind_session_resolve_identity(
+        &session, &second, 3000U));
+    assert(wallpaper_rebind_session_matches_active(
+        &session, &resolved, 3000U));
+}
+
+static void test_identity_resolution_rejects_stale_invalid_and_expired(void)
+{
+    wallpaper_rebind_session_t session;
+    wallpaper_rebind_status_t status;
+    wallpaper_rebind_candidate_t resolved = CANDIDATE_A;
+    resolved.peer = CANDIDATE_B.peer;
+    wallpaper_rebind_session_init(&session);
+    arm(&session, &status, 4207U, 1000U);
+
+    wallpaper_rebind_candidate_t stale = resolved;
+    ++stale.session_epoch;
+    assert(!wallpaper_rebind_session_resolve_identity(
+        &session, &stale, 2000U));
+    stale = resolved;
+    ++stale.transport_generation;
+    assert(!wallpaper_rebind_session_resolve_identity(
+        &session, &stale, 2000U));
+    stale = resolved;
+    ++stale.connection_incarnation;
+    assert(!wallpaper_rebind_session_resolve_identity(
+        &session, &stale, 2000U));
+    stale = resolved;
+    ++stale.connection_handle;
+    assert(!wallpaper_rebind_session_resolve_identity(
+        &session, &stale, 2000U));
+    stale = resolved;
+    stale.peer.length = 0U;
+    assert(!wallpaper_rebind_session_resolve_identity(
+        &session, &stale, 2000U));
+    assert(!wallpaper_rebind_session_resolve_identity(
+        &session, &resolved, session.deadline_ms));
+    assert(!session.identity_resolved);
+    assert(wallpaper_rebind_session_matches_active(
+        &session, &CANDIDATE_A, 2000U));
+}
+
+static void test_identity_collision_is_held_without_migrating_active_candidate(void)
+{
+    wallpaper_rebind_session_t session;
+    wallpaper_rebind_status_t status;
+    wallpaper_rebind_candidate_t resolved = CANDIDATE_A;
+    resolved.peer = CANDIDATE_B.peer;
+    wallpaper_rebind_session_init(&session);
+    arm(&session, &status, 4207U, 1000U);
+    const uint64_t deadline = session.deadline_ms;
+
+    assert(wallpaper_rebind_session_hold_identity_collision(
+        &session, &resolved, 2000U));
+    assert(session.identity_collision_pending);
+    assert(session.deadline_ms == deadline);
+    assert(session.passkey == 4207U);
+    assert(wallpaper_rebind_session_matches_active(
+        &session, &CANDIDATE_A, 2000U));
+    assert(!wallpaper_rebind_session_matches_active(
+        &session, &resolved, 2000U));
+    assert(wallpaper_rebind_session_matches_identity_collision(
+        &session, &resolved));
+
+    assert(wallpaper_rebind_session_hold_identity_collision(
+        &session, &resolved, 3000U));
+    wallpaper_rebind_candidate_t second = resolved;
+    ++second.peer.bytes[0];
+    assert(!wallpaper_rebind_session_hold_identity_collision(
+        &session, &second, 3000U));
+    wallpaper_rebind_candidate_t stale = resolved;
+    ++stale.connection_incarnation;
+    assert(!wallpaper_rebind_session_hold_identity_collision(
+        &session, &stale, 3000U));
+    assert(!wallpaper_rebind_session_matches_identity_collision(
+        &session, &second));
+
+    wallpaper_rebind_session_finish(
+        &session, WALLPAPER_REBIND_STATE_ERROR,
+        WALLPAPER_REBIND_ERROR_SECURITY_FAILED, &status);
+    assert(!session.identity_collision_pending);
+    assert(!wallpaper_rebind_session_matches_identity_collision(
+        &session, &resolved));
+
+    wallpaper_rebind_session_init(&session);
+    arm(&session, &status, 4207U, 1000U);
+    assert(!wallpaper_rebind_session_hold_identity_collision(
+        &session, &resolved, session.deadline_ms));
+    assert(!session.identity_collision_pending);
+}
+
 static void test_disconnect_and_terminal_clearing(void)
 {
     wallpaper_rebind_session_t session;
@@ -252,11 +369,16 @@ static void test_disconnect_and_terminal_clearing(void)
 
     wallpaper_rebind_session_init(&session);
     arm(&session, &status, 4207U, 1000U);
+    wallpaper_rebind_candidate_t resolved = CANDIDATE_A;
+    resolved.peer = CANDIDATE_B.peer;
+    assert(wallpaper_rebind_session_resolve_identity(
+        &session, &resolved, 2000U));
     wallpaper_rebind_session_finish(
         &session, WALLPAPER_REBIND_STATE_SUCCEEDED,
         WALLPAPER_REBIND_ERROR_NONE, &status);
     assert(status.state == WALLPAPER_REBIND_STATE_SUCCEEDED);
     assert(!session.active);
+    assert(!session.identity_resolved);
     assert(session.passkey == 0U);
     assert(!wallpaper_rebind_session_matches_active(
         &session, &CANDIDATE_A, 2000U));
@@ -269,6 +391,9 @@ int main(void)
     test_passkey_bounds_and_deadline_overflow();
     test_retries_busy_and_cancel();
     test_security_and_stale_callbacks_fail_closed();
+    test_identity_resolution_updates_active_candidate_once();
+    test_identity_resolution_rejects_stale_invalid_and_expired();
+    test_identity_collision_is_held_without_migrating_active_candidate();
     test_disconnect_and_terminal_clearing();
     puts("WALLPAPER_REBIND_SESSION_TESTS_OK");
     return 0;

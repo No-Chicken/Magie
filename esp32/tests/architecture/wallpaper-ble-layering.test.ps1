@@ -80,7 +80,7 @@ $requiredConfig = @(
     'CONFIG_BT_NIMBLE_SM_LVL=3',
     'CONFIG_BT_NIMBLE_SM_SC_ONLY=1',
     'CONFIG_BT_NIMBLE_NVS_PERSIST=y',
-    'CONFIG_BT_NIMBLE_MAX_BONDS=1',
+    'CONFIG_BT_NIMBLE_MAX_BONDS=2',
     'CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1',
     'CONFIG_BT_NIMBLE_ROLE_CENTRAL=n',
     'CONFIG_BT_NIMBLE_ROLE_OBSERVER=n',
@@ -113,7 +113,9 @@ foreach ($uuid in @(
     'A7E50001-7D3B-4F62-8A71-42E0C6B2E001',
     'A7E50002-7D3B-4F62-8A71-42E0C6B2E001',
     'A7E50003-7D3B-4F62-8A71-42E0C6B2E001',
-    'A7E50004-7D3B-4F62-8A71-42E0C6B2E001'
+    'A7E50004-7D3B-4F62-8A71-42E0C6B2E001',
+    'A7E50005-7D3B-4F62-8A71-42E0C6B2E001',
+    'A7E50006-7D3B-4F62-8A71-42E0C6B2E001'
 )) {
     if (-not $allBle.Contains($uuid)) {
         throw "Wallpaper BLE UUID v1 missing: $uuid"
@@ -150,6 +152,9 @@ foreach ($callbackName in @(
         '(?i)\bnvs_',
         '(?i)\bsha(?:1|256)?\b',
         '(?i)\bwallpaper_(?:repository|transfer_service)_',
+        '(?i)\bwallpaper_owner_',
+        '(?i)\bwallpaper_rebind_(?:journal|service)_',
+        '(?i)\besp_partition_',
         '(?i)\b(?:fopen|fread|fwrite|fclose|fsync|open|read|write)\s*\(',
         '(?i)\b(?:vTaskDelay|xQueueReceive|xSemaphoreTake)\s*\(',
         '(?i)\bportMAX_DELAY\b'
@@ -233,7 +238,7 @@ foreach ($token in @(
     '-Wno-error=array-bounds'
 )) {
     if (-not $cmake.Contains($token)) {
-        throw "Pinned one-bond ESP-IDF workaround missing: $token"
+        throw "Pinned vendored ESP-IDF warning workaround missing: $token"
     }
 }
 
@@ -267,4 +272,5 @@ if (-not $mutationRejected) {
 
 Write-Output (
     'EEBADGE_WALLPAPER_BLE_LAYERING_OK callbacks=bounded ' +
-    'security=sc-only owner=persistent lifecycle=wallpaper-only')
+    'security=request-driven-sc-only bonds=2 connections=1 ' +
+    'owner=one-logical lifecycle=wallpaper-only')

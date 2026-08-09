@@ -14,6 +14,7 @@ typedef enum {
     OP_JOURNAL_WRITE,
     OP_DELETE_OLD,
     OP_ARM,
+    OP_MIGRATE_CANDIDATE,
     OP_VERIFY_CANDIDATE,
     OP_OWNER_REPLACE,
     OP_AUTHORIZE_CANDIDATE,
@@ -54,6 +55,7 @@ typedef struct {
     bool fail_delete_candidate;
     bool fail_restore;
     bool fail_arm;
+    bool fail_migrate_candidate;
     bool fail_abort;
     bool fail_reconcile;
     bool fail_disconnect;
@@ -100,6 +102,20 @@ static const wallpaper_rebind_candidate_t SAME_CANDIDATE = {
     .connection_handle = 18U,
     .peer = {.bytes = {1U, 2U, 3U}, .length = 3U},
 };
+static const wallpaper_rebind_candidate_t PRIVACY_CANDIDATE = {
+    .session_epoch = UINT64_C(13),
+    .connection_incarnation = UINT64_C(103),
+    .transport_generation = 1003U,
+    .connection_handle = 19U,
+    .peer = {.bytes = {7U, 8U, 9U}, .length = 3U},
+};
+static const wallpaper_rebind_candidate_t RESOLVED_CANDIDATE = {
+    .session_epoch = UINT64_C(13),
+    .connection_incarnation = UINT64_C(103),
+    .transport_generation = 1003U,
+    .connection_handle = 19U,
+    .peer = {.bytes = {4U, 5U, 6U}, .length = 3U},
+};
 static const wallpaper_rebind_request_t REQUEST = {
     .opcode = WALLPAPER_REBIND_OPCODE_REQUEST,
     .nonce = {9U, 8U, 7U, 6U, 5U, 4U, 3U, 2U,
@@ -117,6 +133,18 @@ static bool identities_equal(
 {
     return left.length == right.length && left.length > 0U &&
            memcmp(left.bytes, right.bytes, left.length) == 0;
+}
+
+static bool candidates_equal(
+    const wallpaper_rebind_candidate_t *left,
+    const wallpaper_rebind_candidate_t *right)
+{
+    return left != NULL && right != NULL &&
+           left->session_epoch == right->session_epoch &&
+           left->connection_incarnation == right->connection_incarnation &&
+           left->transport_generation == right->transport_generation &&
+           left->connection_handle == right->connection_handle &&
+           identities_equal(left->peer, right->peer);
 }
 
 static void record_op(fake_t *fake, operation_t op)
@@ -368,6 +396,8 @@ static bool delete_identity_bond(
             return false;
         }
         fake->old_bond_exists = false;
+        fake->candidate_bond_live = false;
+        fake->candidate_authorized = false;
         return true;
     }
     record_op(fake, OP_DELETE_CANDIDATE);
@@ -437,6 +467,29 @@ static bool arm_passkey(
     return true;
 }
 
+static bool migrate_candidate_identity(
+    void *ctx, const wallpaper_rebind_candidate_t *current_candidate,
+    const wallpaper_rebind_candidate_t *resolved_candidate)
+{
+    fake_t *fake = ctx;
+    record_op(fake, OP_MIGRATE_CANDIDATE);
+    if (fake->fail_migrate_candidate || !fake->passkey_armed ||
+        !candidates_equal(&fake->armed_candidate, current_candidate) ||
+        resolved_candidate == NULL ||
+        current_candidate->session_epoch != resolved_candidate->session_epoch ||
+        current_candidate->connection_incarnation !=
+            resolved_candidate->connection_incarnation ||
+        current_candidate->transport_generation !=
+            resolved_candidate->transport_generation ||
+        current_candidate->connection_handle !=
+            resolved_candidate->connection_handle) {
+        return false;
+    }
+    fake->armed_candidate = *resolved_candidate;
+    fake->candidate = resolved_candidate->peer;
+    return true;
+}
+
 static void clear_passkey(void *ctx)
 {
     fake_t *fake = ctx;
@@ -496,6 +549,7 @@ static wallpaper_rebind_ports_t fake_ports(fake_t *fake)
         .candidate_bond_exists = candidate_bond_exists,
         .authorize_candidate = authorize_candidate,
         .arm_passkey = arm_passkey,
+        .migrate_candidate_identity = migrate_candidate_identity,
         .clear_passkey = clear_passkey,
         .abort_staging = abort_staging,
         .reconcile_owner_bonds = reconcile_owner_bonds,
@@ -548,10 +602,14 @@ static void publish_armed(fixture_t *fixture,
     assert(armed.status_ready);
     assert(armed.status.state == WALLPAPER_REBIND_STATE_ARMED);
     assert(armed.status_token != 0U);
+    assert(armed.candidate_ready);
     const wallpaper_rebind_result_t completed =
         wallpaper_rebind_service_status_completed(
             &fixture->service, armed.status_token, true);
     assert(completed.ui_ready);
+    assert(completed.candidate_ready);
+    assert(candidates_equal(
+        &completed.candidate, &fixture->fake.armed_candidate));
     assert(strcmp(completed.passkey_text, "004207") == 0);
     assert(!completed.disconnect_after_notify);
 }
@@ -596,6 +654,9 @@ static void test_no_owner_claim_and_pairing_ui(void)
     assert(fixture.fake.armed_deadline_ms == 31000U);
     assert(memcmp(fixture.fake.armed_nonce, REQUEST.nonce,
                   sizeof(REQUEST.nonce)) == 0);
+    assert(result.candidate_ready);
+    assert(candidates_equal(
+        &result.candidate, &DISTINCT_CANDIDATE));
     publish_armed(&fixture, result);
 
     result = wallpaper_rebind_service_pairing(
@@ -618,6 +679,9 @@ static void test_no_owner_claim_and_pairing_ui(void)
     assert(result.status_ready && result.status_token != 0U);
     assert(result.status.state == WALLPAPER_REBIND_STATE_SUCCEEDED);
     assert(result.authorize_candidate);
+    assert(result.candidate_ready);
+    assert(candidates_equal(
+        &result.candidate, &DISTINCT_CANDIDATE));
     assert(wallpaper_owner_store_matches(&fixture.owners, NEW_OWNER));
 
     const wallpaper_rebind_result_t completed =
@@ -625,7 +689,355 @@ static void test_no_owner_claim_and_pairing_ui(void)
             &fixture.service, result.status_token, true);
     assert(completed.disconnect_after_notify);
     assert(completed.authorize_candidate);
+    assert(completed.candidate_ready);
+    assert(candidates_equal(
+        &completed.candidate, &DISTINCT_CANDIDATE));
     assert(fixture.fake.ops[fixture.fake.op_count - 1U] != OP_DISCONNECT);
+}
+
+static void test_distinct_identity_resolution_preserves_transaction_and_secures(void)
+{
+    fixture_t fixture;
+    fixture_init(&fixture, true, &PRIVACY_CANDIDATE);
+    const wallpaper_rebind_result_t armed = arm_request(
+        &fixture, &PRIVACY_CANDIDATE);
+    assert(armed.status_ready);
+    assert(!fixture.service.same_identity);
+    const uint64_t token = armed.status_token;
+    const uint64_t deadline = fixture.service.session.deadline_ms;
+    reset_ops(&fixture.fake);
+
+    wallpaper_rebind_result_t result =
+        wallpaper_rebind_service_identity_resolved(
+            &fixture.service, &RESOLVED_CANDIDATE, 2000U);
+    assert(!result.status_ready && !result.ui_ready);
+    const operation_t migrated_ops[] = {OP_MIGRATE_CANDIDATE};
+    expect_ops(&fixture.fake, migrated_ops, ARRAY_SIZE(migrated_ops));
+    assert(fixture.service.pending_status_token == token);
+    assert(fixture.service.session.deadline_ms == deadline);
+    assert(memcmp(fixture.service.transaction_nonce, REQUEST.nonce,
+                  sizeof(REQUEST.nonce)) == 0);
+    assert(candidates_equal(
+        &fixture.service.session.candidate, &RESOLVED_CANDIDATE));
+    assert(candidates_equal(
+        &fixture.service.transaction_candidate, &RESOLVED_CANDIDATE));
+    assert(candidates_equal(
+        &fixture.fake.armed_candidate, &RESOLVED_CANDIDATE));
+    assert(fixture.fake.passkey_armed);
+
+    result = wallpaper_rebind_service_identity_resolved(
+        &fixture.service, &RESOLVED_CANDIDATE, 2500U);
+    assert(!result.status_ready && !result.ui_ready);
+    expect_ops(&fixture.fake, migrated_ops, ARRAY_SIZE(migrated_ops));
+    publish_armed(&fixture, armed);
+
+    result = wallpaper_rebind_service_pairing(
+        &fixture.service, &PRIVACY_CANDIDATE, 3000U);
+    assert(!result.ui_ready);
+    result = wallpaper_rebind_service_pairing(
+        &fixture.service, &RESOLVED_CANDIDATE, 3000U);
+    assert(result.ui_ready);
+
+    reset_ops(&fixture.fake);
+    fixture.fake.candidate_exists = true;
+    fixture.fake.candidate_bond_live = true;
+    result = wallpaper_rebind_service_secured(
+        &fixture.service, &RESOLVED_CANDIDATE, SECURE, 3000U);
+    assert(result.status_ready);
+    assert(result.status.state == WALLPAPER_REBIND_STATE_SUCCEEDED);
+    assert(result.status.error == WALLPAPER_REBIND_ERROR_NONE);
+    assert(fixture.fake.operation_calls[OP_VERIFY_CANDIDATE] == 1U);
+    assert(fixture.fake.operation_calls[OP_AUTHORIZE_CANDIDATE] == 1U);
+    wallpaper_owner_identity_t owner = {0};
+    assert(wallpaper_owner_store_get(&fixture.owners, &owner));
+    assert(identities_equal(owner, NEW_OWNER));
+}
+
+static void test_resolution_to_previous_owner_rolls_back_fail_closed(void)
+{
+    fixture_t fixture;
+    fixture_init(&fixture, true, &PRIVACY_CANDIDATE);
+    const wallpaper_rebind_result_t armed = arm_request(
+        &fixture, &PRIVACY_CANDIDATE);
+    assert(fixture.fake.operation_calls[OP_SNAPSHOT_OLD] == 1U);
+    publish_armed(&fixture, armed);
+    wallpaper_rebind_candidate_t resolved_to_owner = PRIVACY_CANDIDATE;
+    resolved_to_owner.peer = OLD_OWNER;
+    reset_ops(&fixture.fake);
+
+    wallpaper_rebind_result_t result =
+        wallpaper_rebind_service_identity_resolved(
+            &fixture.service, &resolved_to_owner, 2000U);
+    assert(!result.status_ready && !result.ui_ready);
+    const operation_t identity_ops[] = {OP_CLEAR_PASSKEY};
+    expect_ops(&fixture.fake, identity_ops, ARRAY_SIZE(identity_ops));
+    assert(fixture.service.session.identity_collision_pending);
+    assert(fixture.service.session.active);
+    assert(fixture.fake.journal.present);
+    assert(fixture.fake.operation_calls[OP_MIGRATE_CANDIDATE] == 0U);
+    assert(fixture.fake.operation_calls[OP_ABORT_STAGING] == 0U);
+    assert(fixture.fake.operation_calls[OP_DELETE_OLD] == 0U);
+    assert(fixture.fake.operation_calls[OP_RESTORE_OLD] == 0U);
+    assert(fixture.fake.operation_calls[OP_CLEAR_JOURNAL] == 0U);
+    assert(fixture.fake.old_bond_exists);
+
+    /* Simulate NimBLE persisting the replacement keys after its callback. */
+    fixture.fake.candidate_bond_live = true;
+    reset_ops(&fixture.fake);
+    result = wallpaper_rebind_service_secured(
+        &fixture.service, &resolved_to_owner, SECURE, 2500U);
+    const operation_t barrier_ops[] = {
+        OP_DELETE_OLD, OP_RESTORE_OLD,
+        OP_RECONCILE_BONDS, OP_CLEAR_JOURNAL,
+    };
+    expect_ops(&fixture.fake, barrier_ops, ARRAY_SIZE(barrier_ops));
+    assert(result.status_ready);
+    assert(result.status.state == WALLPAPER_REBIND_STATE_ERROR);
+    assert(result.status.error == WALLPAPER_REBIND_ERROR_SECURITY_FAILED);
+    assert(result.status_token != 0U);
+    assert(!fixture.fake.candidate_bond_live);
+    assert(fixture.fake.old_bond_exists);
+    assert(!fixture.service.session.active);
+    assert(!fixture.fake.journal.present);
+    assert(identities_equal(
+        fixture.service.pending_candidate.peer, OLD_OWNER));
+    wallpaper_owner_identity_t owner = {0};
+    assert(wallpaper_owner_store_get(&fixture.owners, &owner));
+    assert(identities_equal(owner, OLD_OWNER));
+
+    const wallpaper_rebind_result_t completed =
+        wallpaper_rebind_service_status_completed(
+            &fixture.service, result.status_token, true);
+    assert(completed.ui_ready);
+    assert(completed.candidate_ready);
+    assert(candidates_equal(
+        &completed.candidate, &resolved_to_owner));
+    assert(completed.disconnect_after_notify);
+    assert(!completed.authorize_candidate);
+}
+
+static wallpaper_rebind_candidate_t begin_identity_collision(
+    fixture_t *fixture)
+{
+    fixture_init(fixture, true, &PRIVACY_CANDIDATE);
+    const wallpaper_rebind_result_t armed = arm_request(
+        fixture, &PRIVACY_CANDIDATE);
+    publish_armed(fixture, armed);
+    wallpaper_rebind_candidate_t resolved = PRIVACY_CANDIDATE;
+    resolved.peer = OLD_OWNER;
+    reset_ops(&fixture->fake);
+    const wallpaper_rebind_result_t held =
+        wallpaper_rebind_service_identity_resolved(
+            &fixture->service, &resolved, 2000U);
+    assert(!held.status_ready && !held.ui_ready);
+    const operation_t held_ops[] = {OP_CLEAR_PASSKEY};
+    expect_ops(&fixture->fake, held_ops, ARRAY_SIZE(held_ops));
+    assert(fixture->service.session.identity_collision_pending);
+    assert(fixture->fake.journal.present);
+    reset_ops(&fixture->fake);
+    return resolved;
+}
+
+static void test_identity_collision_disconnect_is_a_safe_barrier(void)
+{
+    fixture_t fixture;
+    const wallpaper_rebind_candidate_t resolved =
+        begin_identity_collision(&fixture);
+    fixture.fake.candidate_bond_live = true;
+
+    const wallpaper_rebind_result_t result =
+        wallpaper_rebind_service_disconnect(&fixture.service, &resolved);
+    const operation_t expected[] = {
+        OP_DELETE_OLD, OP_RESTORE_OLD,
+        OP_RECONCILE_BONDS, OP_CLEAR_JOURNAL,
+    };
+    expect_ops(&fixture.fake, expected, ARRAY_SIZE(expected));
+    assert(result.ui_ready);
+    assert(!result.status_ready);
+    assert(result.disconnect_recovery_ready);
+    assert(result.candidate_ready);
+    assert(candidates_equal(&result.candidate, &resolved));
+    assert(result.status.error == WALLPAPER_REBIND_ERROR_SECURITY_FAILED);
+    assert(fixture.fake.old_bond_exists);
+    assert(!fixture.fake.journal.present);
+}
+
+static void test_identity_collision_failed_armed_publication_disconnects_once(void)
+{
+    fixture_t fixture;
+    fixture_init(&fixture, true, &PRIVACY_CANDIDATE);
+    const wallpaper_rebind_result_t armed = arm_request(
+        &fixture, &PRIVACY_CANDIDATE);
+    wallpaper_rebind_candidate_t resolved = PRIVACY_CANDIDATE;
+    resolved.peer = OLD_OWNER;
+    reset_ops(&fixture.fake);
+    (void)wallpaper_rebind_service_identity_resolved(
+        &fixture.service, &resolved, 2000U);
+    reset_ops(&fixture.fake);
+
+    const wallpaper_rebind_result_t completion =
+        wallpaper_rebind_service_status_completed(
+            &fixture.service, armed.status_token, false);
+    assert(!completion.status_ready && !completion.ui_ready);
+    const operation_t disconnect_once[] = {OP_DISCONNECT};
+    expect_ops(&fixture.fake, disconnect_once,
+               ARRAY_SIZE(disconnect_once));
+    assert(candidates_equal(
+        &fixture.fake.disconnected_candidate, &resolved));
+    assert(fixture.fake.journal.present);
+    assert(fixture.service.session.identity_collision_pending);
+
+    fixture.fake.candidate_bond_live = true;
+    reset_ops(&fixture.fake);
+    const wallpaper_rebind_result_t barrier =
+        wallpaper_rebind_service_disconnect(&fixture.service, &resolved);
+    assert(barrier.ui_ready);
+    assert(barrier.status.state == WALLPAPER_REBIND_STATE_ERROR);
+    assert(barrier.status.error == WALLPAPER_REBIND_ERROR_INTERNAL);
+    assert(!fixture.fake.journal.present);
+}
+
+static void test_identity_collision_rejects_stale_barriers(void)
+{
+    fixture_t fixture;
+    const wallpaper_rebind_candidate_t resolved =
+        begin_identity_collision(&fixture);
+    fixture.fake.candidate_bond_live = true;
+    wallpaper_rebind_request_t replacement = REQUEST;
+    ++replacement.nonce[0];
+    wallpaper_rebind_result_t result = wallpaper_rebind_service_request(
+        &fixture.service, &resolved, &replacement, 999999U, 2500U);
+    assert(result.status_ready);
+    assert(result.status.state == WALLPAPER_REBIND_STATE_BUSY);
+    assert(result.status.error == WALLPAPER_REBIND_ERROR_BUSY);
+    assert(fixture.fake.op_count == 0U);
+    assert(fixture.fake.journal.present);
+    assert(fixture.service.session.identity_collision_pending);
+
+    result = wallpaper_rebind_service_secured(
+        &fixture.service, &PRIVACY_CANDIDATE, SECURE, 2500U);
+    assert(!result.status_ready && !result.ui_ready);
+    result = wallpaper_rebind_service_disconnect(
+        &fixture.service, &PRIVACY_CANDIDATE);
+    assert(!result.status_ready && !result.ui_ready);
+    assert(fixture.fake.op_count == 0U);
+    assert(fixture.fake.journal.present);
+    assert(fixture.service.session.identity_collision_pending);
+
+    wallpaper_rebind_candidate_t stale = resolved;
+    ++stale.connection_incarnation;
+
+    result = wallpaper_rebind_service_secured(
+        &fixture.service, &stale, SECURE, 2500U);
+    assert(!result.status_ready && !result.ui_ready);
+    result = wallpaper_rebind_service_disconnect(
+        &fixture.service, &stale);
+    assert(!result.status_ready && !result.ui_ready);
+    assert(fixture.fake.op_count == 0U);
+    assert(fixture.fake.journal.present);
+    assert(fixture.service.session.identity_collision_pending);
+
+    result = wallpaper_rebind_service_secured(
+        &fixture.service, &resolved, SECURE, 2500U);
+    assert(result.status_ready);
+    assert(!fixture.fake.journal.present);
+}
+
+static void test_identity_collision_timeout_cancel_and_close_wait_for_disconnect(void)
+{
+    fixture_t fixture;
+    wallpaper_rebind_candidate_t resolved =
+        begin_identity_collision(&fixture);
+    wallpaper_rebind_result_t result = wallpaper_rebind_service_poll(
+        &fixture.service, fixture.service.session.deadline_ms);
+    assert(!result.status_ready && !result.ui_ready);
+    const operation_t disconnect_only[] = {OP_DISCONNECT};
+    expect_ops(&fixture.fake, disconnect_only,
+               ARRAY_SIZE(disconnect_only));
+    assert(fixture.fake.journal.present);
+    assert(fixture.service.session.identity_collision_pending);
+    fixture.fake.candidate_bond_live = true;
+    reset_ops(&fixture.fake);
+    result = wallpaper_rebind_service_disconnect(
+        &fixture.service, &resolved);
+    assert(result.ui_ready);
+    assert(result.status.state == WALLPAPER_REBIND_STATE_EXPIRED);
+    assert(result.status.error == WALLPAPER_REBIND_ERROR_EXPIRED);
+    assert(!fixture.fake.journal.present);
+
+    resolved = begin_identity_collision(&fixture);
+    wallpaper_rebind_request_t cancel = REQUEST;
+    cancel.opcode = WALLPAPER_REBIND_OPCODE_CANCEL;
+    result = wallpaper_rebind_service_request(
+        &fixture.service, &resolved, &cancel, 0U, 2500U);
+    assert(!result.status_ready && !result.ui_ready);
+    expect_ops(&fixture.fake, disconnect_only,
+               ARRAY_SIZE(disconnect_only));
+    assert(fixture.fake.journal.present);
+    fixture.fake.candidate_bond_live = true;
+    reset_ops(&fixture.fake);
+    result = wallpaper_rebind_service_disconnect(
+        &fixture.service, &resolved);
+    assert(result.ui_ready);
+    assert(result.status.state == WALLPAPER_REBIND_STATE_CANCELED);
+    assert(result.status.error == WALLPAPER_REBIND_ERROR_NONE);
+
+    resolved = begin_identity_collision(&fixture);
+    result = wallpaper_rebind_service_close(&fixture.service);
+    assert(!result.status_ready && !result.ui_ready);
+    expect_ops(&fixture.fake, disconnect_only,
+               ARRAY_SIZE(disconnect_only));
+    assert(fixture.fake.journal.present);
+    fixture.fake.candidate_bond_live = true;
+    reset_ops(&fixture.fake);
+    result = wallpaper_rebind_service_disconnect(
+        &fixture.service, &resolved);
+    assert(result.ui_ready);
+    assert(result.status.state == WALLPAPER_REBIND_STATE_CANCELED);
+}
+
+static void test_identity_collision_cleanup_failure_retains_prepared(void)
+{
+    fixture_t fixture;
+    const wallpaper_rebind_candidate_t resolved =
+        begin_identity_collision(&fixture);
+    fixture.fake.candidate_bond_live = true;
+    fixture.fake.fail_restore = true;
+
+    const wallpaper_rebind_result_t result =
+        wallpaper_rebind_service_secured(
+            &fixture.service, &resolved, SECURE, 2500U);
+    assert(result.status_ready);
+    assert(result.status.state == WALLPAPER_REBIND_STATE_ERROR);
+    assert(result.status.error == WALLPAPER_REBIND_ERROR_INTERNAL);
+    assert(fixture.fake.journal.present);
+    assert(fixture.fake.operation_calls[OP_CLEAR_JOURNAL] == 0U);
+    assert(fixture.fake.operation_calls[OP_ABORT_STAGING] == 0U);
+
+    fixture.fake.fail_restore = false;
+    reset_ops(&fixture.fake);
+    reboot_fixture_service(&fixture);
+    assert(wallpaper_rebind_service_reconcile_boot(&fixture.service));
+    assert(fixture.fake.old_bond_exists);
+    assert(!fixture.fake.journal.present);
+
+    fixture_t disconnected_fixture;
+    const wallpaper_rebind_candidate_t disconnected_resolved =
+        begin_identity_collision(&disconnected_fixture);
+    disconnected_fixture.fake.candidate_bond_live = true;
+    disconnected_fixture.fake.fail_restore = true;
+    const wallpaper_rebind_result_t disconnected =
+        wallpaper_rebind_service_disconnect(
+            &disconnected_fixture.service, &disconnected_resolved);
+    assert(disconnected.ui_ready);
+    assert(!disconnected.disconnect_recovery_ready);
+    assert(disconnected_fixture.fake.journal.present);
+    const wallpaper_rebind_result_t duplicate_disconnect =
+        wallpaper_rebind_service_disconnect(
+            &disconnected_fixture.service,
+            &disconnected_resolved);
+    assert(!duplicate_disconnect.disconnect_recovery_ready);
+    assert(!duplicate_disconnect.candidate_ready);
 }
 
 static void test_distinct_identity_uses_second_bond_slot(void)
@@ -635,7 +1047,8 @@ static void test_distinct_identity_uses_second_bond_slot(void)
     wallpaper_rebind_result_t result = arm_request(
         &fixture, &DISTINCT_CANDIDATE);
     const operation_t request_ops[] = {
-        OP_SEQUENCE_ADVANCE, OP_JOURNAL_WRITE, OP_ARM,
+        OP_SEQUENCE_ADVANCE, OP_SNAPSHOT_OLD,
+        OP_JOURNAL_WRITE, OP_ARM,
     };
     expect_ops(&fixture.fake, request_ops, ARRAY_SIZE(request_ops));
     assert(fixture.fake.old_bond_exists);
@@ -764,6 +1177,13 @@ static void run_same_identity_terminal_failure(failure_kind_t kind)
     assert(result.status.state != WALLPAPER_REBIND_STATE_SUCCEEDED);
     assert(memcmp(result.status.nonce, REQUEST.nonce,
                   sizeof(REQUEST.nonce)) == 0);
+    if (kind == FAILURE_DISCONNECT) {
+        assert(result.disconnect_recovery_ready);
+        assert(result.candidate_ready);
+        assert(candidates_equal(&result.candidate, &SAME_CANDIDATE));
+    } else {
+        assert(!result.disconnect_recovery_ready);
+    }
     assert(wallpaper_owner_store_matches(&fixture.owners, OLD_OWNER));
     assert(fixture.fake.old_bond_exists);
     assert(!fixture.fake.journal.present);
@@ -778,6 +1198,36 @@ static void test_all_unsuccessful_paths_restore_without_aborting_staging(void)
          kind <= FAILURE_CLOSE; kind = (failure_kind_t)(kind + 1)) {
         run_same_identity_terminal_failure(kind);
     }
+}
+
+static void test_disconnect_recovery_keeps_exact_candidate_while_status_pending(void)
+{
+    fixture_t fixture;
+    fixture_init(&fixture, true, &SAME_CANDIDATE);
+    const wallpaper_rebind_result_t armed =
+        arm_request(&fixture, &SAME_CANDIDATE);
+    assert(armed.status_ready && armed.status_token != 0U);
+
+    const wallpaper_rebind_result_t disconnected =
+        wallpaper_rebind_service_disconnect(
+            &fixture.service, &SAME_CANDIDATE);
+    assert(disconnected.disconnect_recovery_ready);
+    assert(disconnected.candidate_ready);
+    assert(candidates_equal(
+        &disconnected.candidate, &SAME_CANDIDATE));
+}
+
+static void test_ordinary_disconnect_recovers_without_prepared_journal(void)
+{
+    fixture_t fixture;
+    fixture_init(&fixture, true, &DISTINCT_CANDIDATE);
+    wallpaper_rebind_result_t result =
+        wallpaper_rebind_service_disconnect(
+            &fixture.service, &DISTINCT_CANDIDATE);
+    assert(result.disconnect_recovery_ready);
+    assert(result.candidate_ready);
+    assert(candidates_equal(
+        &result.candidate, &DISTINCT_CANDIDATE));
 }
 
 static void test_candidate_or_owner_persistence_failure_rolls_back(void)
@@ -882,7 +1332,7 @@ static void test_authorization_failure_rolls_back_before_commit(void)
         OP_VERIFY_CANDIDATE, OP_OWNER_REPLACE,
         OP_AUTHORIZE_CANDIDATE, OP_CLEAR_PASSKEY,
         OP_OWNER_REPLACE, OP_DELETE_CANDIDATE,
-        OP_RECONCILE_BONDS, OP_CLEAR_JOURNAL,
+        OP_RESTORE_OLD, OP_RECONCILE_BONDS, OP_CLEAR_JOURNAL,
     };
     expect_ops(&fixture.fake, expected, ARRAY_SIZE(expected));
     assert(result.status.state == WALLPAPER_REBIND_STATE_ERROR);
@@ -908,7 +1358,7 @@ static void test_prepared_boot_rolls_back_owner_written_before_commit(void)
     reset_ops(&fixture.fake);
     assert(wallpaper_rebind_service_reconcile_boot(&fixture.service));
     const operation_t expected[] = {
-        OP_CLEAR_PASSKEY, OP_OWNER_REPLACE,
+        OP_CLEAR_PASSKEY, OP_RESTORE_OLD, OP_OWNER_REPLACE,
         OP_RECONCILE_BONDS, OP_CLEAR_JOURNAL,
     };
     expect_ops(&fixture.fake, expected, ARRAY_SIZE(expected));
@@ -1046,7 +1496,8 @@ static void test_distinct_reboot_reconciles_to_durable_owner(void)
     reset_ops(&fixture.fake);
     assert(wallpaper_rebind_service_reconcile_boot(&fixture.service));
     const operation_t before_owner[] = {
-        OP_CLEAR_PASSKEY, OP_RECONCILE_BONDS, OP_CLEAR_JOURNAL,
+        OP_CLEAR_PASSKEY, OP_RESTORE_OLD,
+        OP_RECONCILE_BONDS, OP_CLEAR_JOURNAL,
     };
     expect_ops(&fixture.fake, before_owner, ARRAY_SIZE(before_owner));
     assert(fixture.fake.old_bond_exists);
@@ -1493,6 +1944,12 @@ static void test_failed_terminal_publication_disconnects_exact_candidate(void)
     assert(identities_equal(
         fixture.fake.disconnected_candidate.peer,
         DISTINCT_CANDIDATE.peer));
+    const wallpaper_rebind_result_t duplicate =
+        wallpaper_rebind_service_status_completed(
+            &fixture.service, succeeded.status_token, false);
+    assert(!duplicate.status_ready && !duplicate.ui_ready);
+    assert(!duplicate.candidate_ready);
+    expect_ops(&fixture.fake, expected, ARRAY_SIZE(expected));
 }
 
 static void test_factory_reset_clears_owner_bond_and_journal(void)
@@ -1515,11 +1972,20 @@ static void test_factory_reset_clears_owner_bond_and_journal(void)
 int main(void)
 {
     test_no_owner_claim_and_pairing_ui();
+    test_distinct_identity_resolution_preserves_transaction_and_secures();
+    test_resolution_to_previous_owner_rolls_back_fail_closed();
+    test_identity_collision_disconnect_is_a_safe_barrier();
+    test_identity_collision_failed_armed_publication_disconnects_once();
+    test_identity_collision_rejects_stale_barriers();
+    test_identity_collision_timeout_cancel_and_close_wait_for_disconnect();
+    test_identity_collision_cleanup_failure_retains_prepared();
     test_distinct_identity_uses_second_bond_slot();
     test_same_identity_journals_before_delete_and_retry_is_idempotent();
     test_journal_failure_precedes_old_bond_deletion();
     test_old_bond_delete_failure_restores_verified_snapshot();
     test_all_unsuccessful_paths_restore_without_aborting_staging();
+    test_disconnect_recovery_keeps_exact_candidate_while_status_pending();
+    test_ordinary_disconnect_recovers_without_prepared_journal();
     test_candidate_or_owner_persistence_failure_rolls_back();
     test_authorization_failure_rolls_back_before_commit();
     test_prepared_boot_rolls_back_owner_written_before_commit();
@@ -1541,6 +2007,6 @@ int main(void)
     test_distinct_cancel_deletes_partial_candidate_bond();
     test_failed_terminal_publication_disconnects_exact_candidate();
     test_factory_reset_clears_owner_bond_and_journal();
-    puts("WALLPAPER_REBIND_SERVICE_TESTS_OK cases=27 fixed_heap=none");
+    puts("WALLPAPER_REBIND_SERVICE_TESTS_OK cases=32 fixed_heap=none");
     return 0;
 }

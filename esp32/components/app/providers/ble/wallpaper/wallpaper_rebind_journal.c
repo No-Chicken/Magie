@@ -125,10 +125,8 @@ static bool journal_record_valid(
     if (record == NULL || record->generation == 0U ||
         record->owner.length > WALLPAPER_OWNER_ID_MAX_BYTES ||
         (record->same_identity && !record->previous_owner_present) ||
-        (record->same_identity &&
-         (!record->our_sec_present || !record->peer_sec_present)) ||
-        ((record->our_sec_present || record->peer_sec_present) &&
-         (!record->previous_owner_present || !record->same_identity))) {
+        (record->our_sec_present != record->peer_sec_present) ||
+        (record->previous_owner_present != record->our_sec_present)) {
         return false;
     }
     if (record->previous_owner_present) {
@@ -253,12 +251,13 @@ static bool decode_journal(
     }
     const bool previous_owner_present = (flags & 8U) != 0U;
     const bool same_identity = (flags & 16U) != 0U;
+    const uint8_t snapshot_flags = flags & 3U;
     if ((previous_owner_present && owner_length == 0U) ||
         (!previous_owner_present && owner_length != 0U) ||
         (same_identity && !previous_owner_present) ||
-        (same_identity && (flags & 3U) != 3U) ||
-        ((flags & 3U) != 0U &&
-         (!previous_owner_present || !same_identity))) {
+        (snapshot_flags != 0U && snapshot_flags != 3U) ||
+        (previous_owner_present && snapshot_flags != 3U) ||
+        (!previous_owner_present && snapshot_flags != 0U)) {
         return false;
     }
     if (((flags & 1U) == 0U &&

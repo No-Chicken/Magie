@@ -25,6 +25,18 @@ static bool identity_equal(wallpaper_owner_identity_t left,
            memcmp(left.bytes, right.bytes, left.length) == 0;
 }
 
+static bool candidate_equal(
+    const wallpaper_rebind_candidate_t *left,
+    const wallpaper_rebind_candidate_t *right)
+{
+    return left != NULL && right != NULL &&
+           left->session_epoch == right->session_epoch &&
+           left->connection_incarnation == right->connection_incarnation &&
+           left->transport_generation == right->transport_generation &&
+           left->connection_handle == right->connection_handle &&
+           identity_equal(left->peer, right->peer);
+}
+
 static bool ports_ready(const wallpaper_rebind_ports_t *ports)
 {
     return ports != NULL && ports->snapshot_owner_bond != NULL &&
@@ -32,7 +44,9 @@ static bool ports_ready(const wallpaper_rebind_ports_t *ports)
            ports->restore_snapshot != NULL &&
            ports->candidate_bond_exists != NULL &&
            ports->authorize_candidate != NULL &&
-           ports->arm_passkey != NULL && ports->clear_passkey != NULL &&
+           ports->arm_passkey != NULL &&
+           ports->migrate_candidate_identity != NULL &&
+           ports->clear_passkey != NULL &&
            ports->abort_staging != NULL &&
            ports->reconcile_owner_bonds != NULL &&
            ports->disconnect_candidate != NULL;
@@ -68,26 +82,38 @@ static uint64_t allocate_status_token(wallpaper_rebind_service_t *service)
     return service->next_status_token;
 }
 
+static void attach_candidate(
+    wallpaper_rebind_result_t *result,
+    const wallpaper_rebind_candidate_t *candidate)
+{
+    if (result != NULL && candidate_equal(candidate, candidate)) {
+        result->candidate = *candidate;
+        result->candidate_ready = true;
+    }
+}
+
 static wallpaper_rebind_result_t publish_status(
     wallpaper_rebind_service_t *service,
     const wallpaper_rebind_status_t *status,
+    const wallpaper_rebind_candidate_t *candidate,
     uint8_t publication,
     bool authorize_candidate)
 {
     wallpaper_rebind_result_t result = empty_result();
-    if (!service_ready(service) || status == NULL) {
+    if (!service_ready(service) || status == NULL ||
+        !candidate_equal(candidate, candidate)) {
         return result;
     }
     result.status = *status;
     result.status_ready = true;
     result.authorize_candidate = authorize_candidate;
+    attach_candidate(&result, candidate);
     if (publication != PUBLICATION_REGULAR &&
         service->pending_publication != PUBLICATION_NONE) {
         if (publication == PUBLICATION_TERMINAL &&
             !service->deferred_terminal) {
             service->deferred_status = *status;
-            service->deferred_candidate =
-                service->transaction_candidate;
+            service->deferred_candidate = *candidate;
             service->deferred_authorize_candidate = authorize_candidate;
             service->deferred_terminal = true;
         }
@@ -98,7 +124,7 @@ static wallpaper_rebind_result_t publish_status(
         return result;
     }
     service->pending_status = *status;
-    service->pending_candidate = service->transaction_candidate;
+    service->pending_candidate = *candidate;
     service->pending_authorize_candidate = authorize_candidate;
     service->pending_status_token = result.status_token;
     service->pending_publication = publication;
@@ -133,6 +159,7 @@ static wallpaper_rebind_result_t promote_deferred_terminal(
     result.status_ready = true;
     result.authorize_candidate =
         service->deferred_authorize_candidate;
+    attach_candidate(&result, &service->deferred_candidate);
     result.status_token = allocate_status_token(service);
     service->pending_status = service->deferred_status;
     service->pending_candidate = service->deferred_candidate;
@@ -148,7 +175,8 @@ static wallpaper_rebind_result_t promote_deferred_terminal(
 
 static wallpaper_rebind_result_t ui_result(
     const wallpaper_rebind_status_t *status,
-    const char passkey_text[7])
+    const char passkey_text[7],
+    const wallpaper_rebind_candidate_t *candidate)
 {
     wallpaper_rebind_result_t result = empty_result();
     result.ui_ready = true;
@@ -159,6 +187,7 @@ static wallpaper_rebind_result_t ui_result(
         memcpy(result.passkey_text, passkey_text,
                sizeof(result.passkey_text));
     }
+    attach_candidate(&result, candidate);
     return result;
 }
 
@@ -175,6 +204,12 @@ static void reset_transaction(wallpaper_rebind_service_t *service)
     service->same_identity = false;
     service->passkey_live = false;
     service->old_bond_deleted = false;
+    service->identity_collision_terminal_state =
+        WALLPAPER_REBIND_STATE_IDLE;
+    service->identity_collision_terminal_error =
+        WALLPAPER_REBIND_ERROR_NONE;
+    service->identity_collision_terminal_recorded = false;
+    service->identity_collision_disconnect_requested = false;
 }
 
 static void finish_session(
@@ -291,7 +326,8 @@ static wallpaper_rebind_result_t rollback_active(
     wallpaper_rebind_service_t *service,
     wallpaper_rebind_state_t state,
     wallpaper_rebind_error_t error,
-    bool publish)
+    bool publish,
+    bool disconnect_barrier)
 {
     wallpaper_rebind_status_t status = {0};
     bool clean = true;
@@ -311,7 +347,7 @@ static wallpaper_rebind_result_t rollback_active(
             service->transaction_candidate.peer)) {
         clean = false;
     }
-    if (service->same_identity && service->snapshot_live &&
+    if (service->previous_owner_present && service->snapshot_live &&
         !service->ports.restore_snapshot(
             service->ports.ctx, &service->snapshot)) {
         clean = false;
@@ -331,14 +367,121 @@ static wallpaper_rebind_result_t rollback_active(
     }
     finish_session(service, state, error, &status);
     if (!publish) {
-        wallpaper_rebind_result_t result = ui_result(&status, NULL);
+        wallpaper_rebind_result_t result = ui_result(
+            &status, NULL, &service->transaction_candidate);
+        result.disconnect_recovery_ready = clean && disconnect_barrier;
         if (clean) {
             reset_transaction(service);
         }
         return result;
     }
     wallpaper_rebind_result_t result = publish_status(
-        service, &status, PUBLICATION_TERMINAL, false);
+        service, &status, &service->transaction_candidate,
+        PUBLICATION_TERMINAL, false);
+    result.disconnect_recovery_ready = clean && disconnect_barrier;
+    if (result.disconnect_recovery_ready) {
+        attach_candidate(&result, &service->transaction_candidate);
+    }
+    if (clean) {
+        reset_transaction(service);
+    }
+    return result;
+}
+
+static void record_identity_collision_terminal(
+    wallpaper_rebind_service_t *service,
+    wallpaper_rebind_state_t state,
+    wallpaper_rebind_error_t error)
+{
+    if (!service->identity_collision_terminal_recorded) {
+        service->identity_collision_terminal_state = state;
+        service->identity_collision_terminal_error = error;
+        service->identity_collision_terminal_recorded = true;
+    }
+}
+
+static void request_identity_collision_disconnect(
+    wallpaper_rebind_service_t *service)
+{
+    if (service->passkey_live) {
+        service->ports.clear_passkey(service->ports.ctx);
+        service->passkey_live = false;
+    }
+    if (!service->identity_collision_disconnect_requested) {
+        service->ports.disconnect_candidate(
+            service->ports.ctx,
+            &service->session.identity_collision_candidate);
+        service->identity_collision_disconnect_requested = true;
+    }
+}
+
+static wallpaper_rebind_result_t rollback_identity_collision(
+    wallpaper_rebind_service_t *service, bool publish)
+{
+    /*
+     * NimBLE publishes IDENTITY_RESOLVED before writing replacement keys.
+     * Callers reach this cleanup only through the exact SECURED/ENC_CHANGE or
+     * DISCONNECTED persistence barrier for the held resolved identity.
+     */
+    const wallpaper_rebind_candidate_t collision_candidate =
+        service->session.identity_collision_candidate;
+    wallpaper_rebind_state_t state =
+        service->identity_collision_terminal_recorded
+            ? service->identity_collision_terminal_state
+            : WALLPAPER_REBIND_STATE_ERROR;
+    wallpaper_rebind_error_t error =
+        service->identity_collision_terminal_recorded
+            ? service->identity_collision_terminal_error
+            : WALLPAPER_REBIND_ERROR_SECURITY_FAILED;
+    wallpaper_rebind_status_t status = {0};
+    bool clean = service->previous_owner_present &&
+        service->snapshot_live && service->snapshot.our_sec_present &&
+        service->snapshot.peer_sec_present;
+
+    if (service->passkey_live) {
+        service->ports.clear_passkey(service->ports.ctx);
+        service->passkey_live = false;
+    }
+    if (clean && !service->ports.delete_identity_bond(
+                     service->ports.ctx, collision_candidate.peer)) {
+        clean = false;
+    }
+    if (service->snapshot_live &&
+        !service->ports.restore_snapshot(
+            service->ports.ctx, &service->snapshot)) {
+        clean = false;
+    }
+    if (!recover_previous_owner_durable(
+            service, true, service->previous_owner)) {
+        clean = false;
+    }
+    if (!service->ports.reconcile_owner_bonds(
+            service->ports.ctx, true, service->previous_owner)) {
+        clean = false;
+    }
+    if (clean &&
+        !wallpaper_rebind_journal_clear(&service->journal_kv)) {
+        clean = false;
+    }
+    if (!clean) {
+        state = WALLPAPER_REBIND_STATE_ERROR;
+        error = WALLPAPER_REBIND_ERROR_INTERNAL;
+    }
+
+    service->transaction_candidate = collision_candidate;
+    finish_session(service, state, error, &status);
+    if (!publish) {
+        wallpaper_rebind_result_t result = ui_result(
+            &status, NULL, &collision_candidate);
+        result.disconnect_recovery_ready = clean;
+        if (clean) {
+            reset_transaction(service);
+        }
+        return result;
+    }
+    wallpaper_rebind_result_t result = publish_status(
+        service, &status, &collision_candidate,
+        PUBLICATION_TERMINAL, false);
     if (clean) {
         reset_transaction(service);
     }
@@ -353,7 +496,8 @@ static wallpaper_rebind_result_t committed_failure(
         service, WALLPAPER_REBIND_STATE_ERROR,
         WALLPAPER_REBIND_ERROR_INTERNAL, &status);
     return publish_status(
-        service, &status, PUBLICATION_TERMINAL, true);
+        service, &status, &service->transaction_candidate,
+        PUBLICATION_TERMINAL, true);
 }
 
 bool wallpaper_rebind_service_init(
@@ -393,7 +537,32 @@ wallpaper_rebind_result_t wallpaper_rebind_service_request(
             memcpy(status.nonce, request->nonce, sizeof(status.nonce));
         }
         return publish_status(
-            service, &status, PUBLICATION_REGULAR, false);
+            service, &status, candidate,
+            PUBLICATION_REGULAR, false);
+    }
+    if (service->session.identity_collision_pending) {
+        if (request != NULL &&
+            request->opcode == WALLPAPER_REBIND_OPCODE_CANCEL &&
+            wallpaper_rebind_session_matches_identity_collision(
+                &service->session, candidate) &&
+            memcmp(service->session.nonce, request->nonce,
+                   sizeof(service->session.nonce)) == 0) {
+            record_identity_collision_terminal(
+                service, WALLPAPER_REBIND_STATE_CANCELED,
+                WALLPAPER_REBIND_ERROR_NONE);
+            request_identity_collision_disconnect(service);
+            return empty_result();
+        }
+        if (request != NULL &&
+            request->opcode == WALLPAPER_REBIND_OPCODE_REQUEST) {
+            status.state = WALLPAPER_REBIND_STATE_BUSY;
+            status.error = WALLPAPER_REBIND_ERROR_BUSY;
+            memcpy(status.nonce, request->nonce, sizeof(status.nonce));
+            return publish_status(
+                service, &status, candidate,
+                PUBLICATION_REGULAR, false);
+        }
+        return empty_result();
     }
     if (!service->session.active && request != NULL &&
         request->opcode == WALLPAPER_REBIND_OPCODE_REQUEST) {
@@ -405,14 +574,16 @@ wallpaper_rebind_result_t wallpaper_rebind_service_request(
             status.error = WALLPAPER_REBIND_ERROR_PERSIST_FAILED;
             memcpy(status.nonce, request->nonce, sizeof(status.nonce));
             return publish_status(
-                service, &status, PUBLICATION_REGULAR, false);
+                service, &status, candidate,
+                PUBLICATION_REGULAR, false);
         }
         if (recovery_present) {
             status.state = WALLPAPER_REBIND_STATE_BUSY;
             status.error = WALLPAPER_REBIND_ERROR_BUSY;
             memcpy(status.nonce, request->nonce, sizeof(status.nonce));
             return publish_status(
-                service, &status, PUBLICATION_REGULAR, false);
+                service, &status, candidate,
+                PUBLICATION_REGULAR, false);
         }
     }
     const wallpaper_rebind_decision_t decision =
@@ -426,16 +597,18 @@ wallpaper_rebind_result_t wallpaper_rebind_service_request(
                     service->pending_publication == PUBLICATION_NONE
                 ? PUBLICATION_ARMED
                 : PUBLICATION_REGULAR;
-        return publish_status(service, &status, publication, false);
+        return publish_status(
+            service, &status, candidate, publication, false);
     }
     if (decision == WALLPAPER_REBIND_DECISION_CANCEL ||
         decision == WALLPAPER_REBIND_DECISION_EXPIRE) {
         return rollback_active(
-            service, status.state, status.error, true);
+            service, status.state, status.error, true, false);
     }
     if (decision != WALLPAPER_REBIND_DECISION_ARM || candidate == NULL) {
         return publish_status(
-            service, &status, PUBLICATION_REGULAR, false);
+            service, &status, candidate,
+            PUBLICATION_REGULAR, false);
     }
 
     reset_transaction(service);
@@ -452,15 +625,15 @@ wallpaper_rebind_result_t wallpaper_rebind_service_request(
             &service->journal_kv, &generation)) {
         return rollback_active(
             service, WALLPAPER_REBIND_STATE_ERROR,
-            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true);
+            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true, false);
     }
-    if (service->same_identity) {
+    if (service->previous_owner_present) {
         if (!service->ports.snapshot_owner_bond(
                 service->ports.ctx, service->previous_owner,
                 &service->snapshot)) {
             return rollback_active(
                 service, WALLPAPER_REBIND_STATE_ERROR,
-                WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true);
+                WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true, false);
         }
         service->snapshot_live = true;
     }
@@ -476,16 +649,16 @@ wallpaper_rebind_result_t wallpaper_rebind_service_request(
             &service->journal_kv, &service->snapshot)) {
         return rollback_active(
             service, WALLPAPER_REBIND_STATE_ERROR,
-            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true);
+            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true, false);
     }
-    service->snapshot_live = true;
+    service->snapshot_live = service->previous_owner_present;
     if (service->same_identity) {
         if (!service->ports.delete_identity_bond(
                 service->ports.ctx, service->previous_owner)) {
             service->old_bond_deleted = true;
             return rollback_active(
                 service, WALLPAPER_REBIND_STATE_ERROR,
-                WALLPAPER_REBIND_ERROR_INTERNAL, true);
+                WALLPAPER_REBIND_ERROR_INTERNAL, true, false);
         }
         service->old_bond_deleted = true;
     }
@@ -496,10 +669,73 @@ wallpaper_rebind_result_t wallpaper_rebind_service_request(
             service->session.passkey, service->session.deadline_ms)) {
         return rollback_active(
             service, WALLPAPER_REBIND_STATE_ERROR,
-            WALLPAPER_REBIND_ERROR_INTERNAL, true);
+            WALLPAPER_REBIND_ERROR_INTERNAL, true, false);
     }
     return publish_status(
-        service, &status, PUBLICATION_ARMED, false);
+        service, &status, &service->transaction_candidate,
+        PUBLICATION_ARMED, false);
+}
+
+static void migrate_candidate_reference(
+    wallpaper_rebind_candidate_t *reference,
+    const wallpaper_rebind_candidate_t *current_candidate,
+    const wallpaper_rebind_candidate_t *resolved_candidate)
+{
+    if (candidate_equal(reference, current_candidate)) {
+        *reference = *resolved_candidate;
+    }
+}
+
+wallpaper_rebind_result_t wallpaper_rebind_service_identity_resolved(
+    wallpaper_rebind_service_t *service,
+    const wallpaper_rebind_candidate_t *resolved_candidate,
+    uint64_t now_ms)
+{
+    if (!service_ready(service) || resolved_candidate == NULL) {
+        return empty_result();
+    }
+    if (service->previous_owner_present && !service->same_identity &&
+        identity_equal(
+            service->previous_owner, resolved_candidate->peer)) {
+        const bool already_pending =
+            service->session.identity_collision_pending;
+        if (!wallpaper_rebind_session_hold_identity_collision(
+                &service->session, resolved_candidate, now_ms)) {
+            return empty_result();
+        }
+        if (!already_pending && service->passkey_live) {
+            service->ports.clear_passkey(service->ports.ctx);
+            service->passkey_live = false;
+        }
+        return empty_result();
+    }
+    const bool already_resolved = service->session.identity_resolved;
+    const wallpaper_rebind_candidate_t current_candidate =
+        service->transaction_candidate;
+    if (!wallpaper_rebind_session_resolve_identity(
+            &service->session, resolved_candidate, now_ms)) {
+        return empty_result();
+    }
+    if (already_resolved) {
+        return empty_result();
+    }
+
+    service->transaction_candidate = *resolved_candidate;
+    migrate_candidate_reference(
+        &service->pending_candidate, &current_candidate,
+        resolved_candidate);
+    migrate_candidate_reference(
+        &service->deferred_candidate, &current_candidate,
+        resolved_candidate);
+
+    if (!service->ports.migrate_candidate_identity(
+            service->ports.ctx, &current_candidate,
+            resolved_candidate)) {
+        return rollback_active(
+            service, WALLPAPER_REBIND_STATE_ERROR,
+            WALLPAPER_REBIND_ERROR_INTERNAL, true, false);
+    }
+    return empty_result();
 }
 
 wallpaper_rebind_result_t wallpaper_rebind_service_secured(
@@ -511,6 +747,13 @@ wallpaper_rebind_result_t wallpaper_rebind_service_secured(
     if (!service_ready(service)) {
         return empty_result();
     }
+    if (service->session.identity_collision_pending) {
+        if (wallpaper_rebind_session_matches_identity_collision(
+                &service->session, candidate)) {
+            return rollback_identity_collision(service, true);
+        }
+        return empty_result();
+    }
     const bool active_match = wallpaper_rebind_session_matches_active(
         &service->session, candidate, now_ms);
     const wallpaper_rebind_decision_t decision =
@@ -518,14 +761,14 @@ wallpaper_rebind_result_t wallpaper_rebind_service_secured(
             &service->session, candidate, security, now_ms, &status);
     if (decision == WALLPAPER_REBIND_DECISION_EXPIRE) {
         return rollback_active(
-            service, status.state, status.error, true);
+            service, status.state, status.error, true, false);
     }
     if (decision != WALLPAPER_REBIND_DECISION_ACCEPT_SECURITY) {
         if (active_match &&
             status.error == WALLPAPER_REBIND_ERROR_SECURITY_FAILED) {
             return rollback_active(
                 service, WALLPAPER_REBIND_STATE_ERROR,
-                WALLPAPER_REBIND_ERROR_SECURITY_FAILED, true);
+                WALLPAPER_REBIND_ERROR_SECURITY_FAILED, true, false);
         }
         return empty_result();
     }
@@ -534,7 +777,7 @@ wallpaper_rebind_result_t wallpaper_rebind_service_secured(
             service->ports.ctx, candidate->peer)) {
         return rollback_active(
             service, WALLPAPER_REBIND_STATE_ERROR,
-            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true);
+            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true, false);
     }
     const wallpaper_owner_identity_t *expected =
         service->previous_owner_present ? &service->previous_owner : NULL;
@@ -542,19 +785,19 @@ wallpaper_rebind_result_t wallpaper_rebind_service_secured(
             service->owners, expected, &candidate->peer, security)) {
         return rollback_active(
             service, WALLPAPER_REBIND_STATE_ERROR,
-            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true);
+            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true, false);
     }
     if (!service->ports.authorize_candidate(
             service->ports.ctx, candidate->peer)) {
         return rollback_active(
             service, WALLPAPER_REBIND_STATE_ERROR,
-            WALLPAPER_REBIND_ERROR_INTERNAL, true);
+            WALLPAPER_REBIND_ERROR_INTERNAL, true, false);
     }
     if (!wallpaper_rebind_journal_mark_owner_committed_verified(
             &service->journal_kv)) {
         return rollback_active(
             service, WALLPAPER_REBIND_STATE_ERROR,
-            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true);
+            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true, false);
     }
     service->snapshot.owner_committed = true;
 
@@ -577,7 +820,8 @@ wallpaper_rebind_result_t wallpaper_rebind_service_secured(
         service, WALLPAPER_REBIND_STATE_SUCCEEDED,
         WALLPAPER_REBIND_ERROR_NONE, &status);
     wallpaper_rebind_result_t result = publish_status(
-        service, &status, PUBLICATION_TERMINAL, true);
+        service, &status, &service->transaction_candidate,
+        PUBLICATION_TERMINAL, true);
     reset_transaction(service);
     return result;
 }
@@ -588,6 +832,7 @@ wallpaper_rebind_result_t wallpaper_rebind_service_pairing(
     uint64_t now_ms)
 {
     if (!service_ready(service) ||
+        service->session.identity_collision_pending ||
         !wallpaper_rebind_session_matches_active(
             &service->session, candidate, now_ms)) {
         return empty_result();
@@ -601,7 +846,7 @@ wallpaper_rebind_result_t wallpaper_rebind_service_pairing(
     memcpy(status.nonce, service->session.nonce, sizeof(status.nonce));
     char passkey_text[7];
     format_passkey(service->session.passkey, passkey_text);
-    return ui_result(&status, passkey_text);
+    return ui_result(&status, passkey_text, candidate);
 }
 
 wallpaper_rebind_result_t wallpaper_rebind_service_status_completed(
@@ -636,10 +881,11 @@ wallpaper_rebind_result_t wallpaper_rebind_service_status_completed(
             if (service->deferred_terminal) {
                 return promote_deferred_terminal(service);
             }
-            return ui_result(&status, passkey_text);
+            return ui_result(&status, passkey_text, &candidate);
         }
         if (publication == PUBLICATION_TERMINAL) {
-            wallpaper_rebind_result_t result = ui_result(&status, NULL);
+            wallpaper_rebind_result_t result = ui_result(
+                &status, NULL, &candidate);
             result.disconnect_after_notify = true;
             result.authorize_candidate = authorize_candidate;
             return result;
@@ -649,20 +895,28 @@ wallpaper_rebind_result_t wallpaper_rebind_service_status_completed(
 
     wallpaper_rebind_result_t result = empty_result();
     if (publication == PUBLICATION_ARMED) {
-        if (service->deferred_terminal) {
+        if (service->session.identity_collision_pending) {
+            record_identity_collision_terminal(
+                service, WALLPAPER_REBIND_STATE_ERROR,
+                WALLPAPER_REBIND_ERROR_INTERNAL);
+            request_identity_collision_disconnect(service);
+        } else if (service->deferred_terminal) {
             const wallpaper_rebind_status_t deferred_status =
                 service->deferred_status;
             clear_deferred_terminal(service);
-            result = ui_result(&deferred_status, NULL);
+            result = ui_result(
+                &deferred_status, NULL, &candidate);
+            service->ports.disconnect_candidate(
+                service->ports.ctx, &candidate);
         } else {
             result = rollback_active(
                 service, WALLPAPER_REBIND_STATE_ERROR,
-                WALLPAPER_REBIND_ERROR_INTERNAL, false);
+                WALLPAPER_REBIND_ERROR_INTERNAL, false, false);
+            service->ports.disconnect_candidate(
+                service->ports.ctx, &candidate);
         }
-        service->ports.disconnect_candidate(
-            service->ports.ctx, &candidate);
     } else if (publication == PUBLICATION_TERMINAL) {
-        result = ui_result(&status, NULL);
+        result = ui_result(&status, NULL, &candidate);
         service->ports.disconnect_candidate(
             service->ports.ctx, &candidate);
     }
@@ -676,16 +930,26 @@ wallpaper_rebind_result_t wallpaper_rebind_service_poll(
     if (!service_ready(service)) {
         return empty_result();
     }
+    if (service->session.identity_collision_pending) {
+        if (now_ms >= service->session.deadline_ms) {
+            record_identity_collision_terminal(
+                service, WALLPAPER_REBIND_STATE_EXPIRED,
+                WALLPAPER_REBIND_ERROR_EXPIRED);
+            request_identity_collision_disconnect(service);
+        }
+        return empty_result();
+    }
     const wallpaper_rebind_decision_t decision =
         wallpaper_rebind_session_poll(&service->session, now_ms, &status);
     if (decision == WALLPAPER_REBIND_DECISION_EXPIRE) {
         return rollback_active(
-            service, status.state, status.error, true);
+            service, status.state, status.error, true, false);
     }
     if (service->session.active) {
         char passkey_text[7];
         format_passkey(service->session.passkey, passkey_text);
-        return ui_result(&status, passkey_text);
+        return ui_result(
+            &status, passkey_text, &service->session.candidate);
     }
     return empty_result();
 }
@@ -698,6 +962,26 @@ wallpaper_rebind_result_t wallpaper_rebind_service_disconnect(
     if (!service_ready(service)) {
         return empty_result();
     }
+    if (!service->session.active) {
+        wallpaper_rebind_journal_record_t journal = {0};
+        bool journal_present = false;
+        wallpaper_rebind_result_t result = empty_result();
+        if (candidate_equal(candidate, candidate) &&
+            wallpaper_rebind_journal_open(
+                &service->journal_kv, &journal, &journal_present) &&
+            !journal_present) {
+            attach_candidate(&result, candidate);
+            result.disconnect_recovery_ready = true;
+        }
+        return result;
+    }
+    if (service->session.identity_collision_pending) {
+        if (wallpaper_rebind_session_matches_identity_collision(
+                &service->session, candidate)) {
+            return rollback_identity_collision(service, false);
+        }
+        return empty_result();
+    }
     const wallpaper_rebind_decision_t decision =
         wallpaper_rebind_session_disconnect(
             &service->session, candidate, &status);
@@ -705,7 +989,7 @@ wallpaper_rebind_result_t wallpaper_rebind_service_disconnect(
         return empty_result();
     }
     return rollback_active(
-        service, status.state, status.error, true);
+        service, status.state, status.error, true, true);
 }
 
 wallpaper_rebind_result_t wallpaper_rebind_service_close(
@@ -714,9 +998,16 @@ wallpaper_rebind_result_t wallpaper_rebind_service_close(
     if (!service_ready(service) || !service->session.active) {
         return empty_result();
     }
+    if (service->session.identity_collision_pending) {
+        record_identity_collision_terminal(
+            service, WALLPAPER_REBIND_STATE_CANCELED,
+            WALLPAPER_REBIND_ERROR_NONE);
+        request_identity_collision_disconnect(service);
+        return empty_result();
+    }
     return rollback_active(
         service, WALLPAPER_REBIND_STATE_CANCELED,
-        WALLPAPER_REBIND_ERROR_NONE, true);
+        WALLPAPER_REBIND_ERROR_NONE, true, false);
 }
 
 static bool reconcile_current_owner_bonds(
@@ -763,14 +1054,14 @@ bool wallpaper_rebind_service_reconcile_boot(
     }
 
     if (!record.owner_committed) {
+        if (record.previous_owner_present &&
+            !service->ports.restore_snapshot(
+                service->ports.ctx, &record)) {
+            return false;
+        }
         if (!recover_previous_owner_durable(
                 service, record.previous_owner_present,
                 record.owner)) {
-            return false;
-        }
-        if (record.same_identity &&
-            !service->ports.restore_snapshot(
-                service->ports.ctx, &record)) {
             return false;
         }
         if (!service->ports.reconcile_owner_bonds(

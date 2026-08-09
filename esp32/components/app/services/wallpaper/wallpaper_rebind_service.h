@@ -27,6 +27,10 @@ typedef struct {
         void *ctx, const wallpaper_rebind_candidate_t *candidate,
         const uint8_t nonce[WALLPAPER_REBIND_NONCE_BYTES],
         uint32_t passkey, uint64_t deadline_ms);
+    bool (*migrate_candidate_identity)(
+        void *ctx,
+        const wallpaper_rebind_candidate_t *current_candidate,
+        const wallpaper_rebind_candidate_t *resolved_candidate);
     void (*clear_passkey)(void *ctx);
     bool (*abort_staging)(void *ctx);
     bool (*reconcile_owner_bonds)(
@@ -39,9 +43,12 @@ typedef struct {
 
 typedef struct {
     wallpaper_rebind_status_t status;
+    wallpaper_rebind_candidate_t candidate;
     bool status_ready;
     bool ui_ready;
+    bool candidate_ready;
     bool disconnect_after_notify;
+    bool disconnect_recovery_ready;
     bool authorize_candidate;
     uint64_t status_token;
     char passkey_text[7];
@@ -73,6 +80,10 @@ typedef struct {
     bool pending_authorize_candidate;
     bool deferred_authorize_candidate;
     bool deferred_terminal;
+    wallpaper_rebind_state_t identity_collision_terminal_state;
+    wallpaper_rebind_error_t identity_collision_terminal_error;
+    bool identity_collision_terminal_recorded;
+    bool identity_collision_disconnect_requested;
     bool initialized;
 } wallpaper_rebind_service_t;
 
@@ -86,6 +97,10 @@ wallpaper_rebind_result_t wallpaper_rebind_service_request(
     const wallpaper_rebind_candidate_t *candidate,
     const wallpaper_rebind_request_t *request,
     uint32_t passkey, uint64_t now_ms);
+wallpaper_rebind_result_t wallpaper_rebind_service_identity_resolved(
+    wallpaper_rebind_service_t *service,
+    const wallpaper_rebind_candidate_t *resolved_candidate,
+    uint64_t now_ms);
 wallpaper_rebind_result_t wallpaper_rebind_service_secured(
     wallpaper_rebind_service_t *service,
     const wallpaper_rebind_candidate_t *candidate,

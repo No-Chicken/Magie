@@ -675,7 +675,7 @@ foreach ($token in @(
     'CONFIG_BT_NIMBLE_SM_LVL=3',
     'CONFIG_BT_NIMBLE_SM_SC_ONLY=1',
     'CONFIG_BT_NIMBLE_NVS_PERSIST=y',
-    'CONFIG_BT_NIMBLE_MAX_BONDS=1',
+    'CONFIG_BT_NIMBLE_MAX_BONDS=2',
     'CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1'
 )) {
     if (-not $defaults.Contains($token)) {
