@@ -44,6 +44,9 @@ idf_component_register(
         "fonts/font_cjk_24.c"
         "fonts/font_cjk_18.c"
         "fonts/ui_fonts.c"
+        "images/img_wallpaper_1.c"
+        "images/img_wallpaper_2.c"
+        "images/img_wallpaper_3.c"
         "${UI_I18N_GEN_C}"
     INCLUDE_DIRS
         "."
@@ -51,4 +54,5 @@ idf_component_register(
         "common"
         "pages"
         "fonts"
+        "images"
     REQUIRES lvgl bsp_eebadge app_events svc)
