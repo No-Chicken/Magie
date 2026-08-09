@@ -3,5 +3,5 @@
 ## from components/. Registry dependencies are declared by those components.
 dependencies:
   lvgl/lvgl:
-    version: "9.4.*"
+    version: "9.5.*"
     public: true

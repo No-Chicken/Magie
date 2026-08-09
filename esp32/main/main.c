@@ -21,13 +21,6 @@ void app_main(void)
     ui_init();
     bsp_display_unlock();
 
-    /* 5. Bring-up diagnostics over the serial log: one line per hardware block.
-       Costs ~4 s of boot time (the WiFi scan and the RTC tick test dominate);
-       drop this call once the board is trusted. bsp_touch_monitor() is the deeper
-       probe, for when touch itself is suspect -- it waits for a human to tap. */
-    bsp_selftest_result_t results[BSP_SELFTEST_MAX_RESULTS];
-    bsp_selftest_run(results, BSP_SELFTEST_MAX_RESULTS);
-
-    /* 6. Start business tasks (they talk to the UI via app_events). */
+    /* 5. Start business tasks (they talk to the UI via app_events). */
     app_start();
 }
