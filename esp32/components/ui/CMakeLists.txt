@@ -51,4 +51,4 @@ idf_component_register(
         "common"
         "pages"
         "fonts"
-    REQUIRES lvgl bsp_eebadge app_events)
+    REQUIRES lvgl bsp_eebadge app_events svc)
