@@ -3,7 +3,8 @@
 #include "common/lv_i18n.h"
 #include "common/ui_notify.h"
 #include "pages/ui_page_startup.h"
-#include "pages/ui_page_main.h"
+#include "pages/ui_page_home.h"
+#include "pages/ui_page_home_panel.h"
 #include "pages/ui_page_settings.h"
 
 #include "app_events.h"
@@ -17,7 +18,7 @@ static void ui_poll_timer(lv_timer_t *t)
     (void)t;
     app_ui_msg_t msg;
     while (app_ui_receive(&msg, 0) == ESP_OK) {
-        (void)msg;   /* 电量的接收方在 Task 7 建好 home 面板后接上 */
+        ui_page_home_panel_set_battery(msg.battery_percent);
     }
 }
 
@@ -53,7 +54,7 @@ void ui_init(void)
 
     lv_lib_pm_init();
     lv_lib_pm_register(&ui_page_startup);
-    lv_lib_pm_register(&ui_page_main);
+    lv_lib_pm_register(&ui_page_home);
     lv_lib_pm_register(&ui_page_settings);
 
     lv_timer_create(ui_poll_timer, 50, NULL);

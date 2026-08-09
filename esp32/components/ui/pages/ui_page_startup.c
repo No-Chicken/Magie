@@ -4,7 +4,7 @@
 
 static void startup_done(void)
 {
-    lv_lib_pm_goto("main");
+    lv_lib_pm_goto("home");
 }
 
 static void build(lv_obj_t *screen)
