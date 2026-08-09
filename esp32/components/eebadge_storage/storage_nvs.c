@@ -42,6 +42,29 @@ static bool nvs_get_value(
     return nvs_get_blob(handle_of(ctx), key, value, length) == ESP_OK;
 }
 
+static eebadge_kv_probe_result_t nvs_probe_value(
+    void *ctx, const char *key, size_t *length)
+{
+    if (length == NULL) {
+        return EEBADGE_KV_PROBE_ERROR;
+    }
+    *length = 0U;
+    if (!nvs_context_is_open(ctx) || !bounded_nvs_name(key)) {
+        return EEBADGE_KV_PROBE_ERROR;
+    }
+    size_t required_length = 0U;
+    const esp_err_t result = nvs_get_blob(
+        handle_of(ctx), key, NULL, &required_length);
+    if (result == ESP_OK) {
+        *length = required_length;
+        return EEBADGE_KV_PROBE_PRESENT;
+    }
+    if (result == ESP_ERR_NVS_NOT_FOUND) {
+        return EEBADGE_KV_PROBE_ABSENT;
+    }
+    return EEBADGE_KV_PROBE_ERROR;
+}
+
 static bool nvs_set_value(
     void *ctx, const char *key, const void *value, size_t length)
 {
@@ -132,6 +155,7 @@ eebadge_kv_store_t eebadge_nvs_kv_store(eebadge_nvs_context_t *context)
         .commit = nvs_commit_value,
         .discard_pending = nvs_discard_pending,
         .ctx = context,
+        .probe = nvs_probe_value,
     };
 }
 #endif

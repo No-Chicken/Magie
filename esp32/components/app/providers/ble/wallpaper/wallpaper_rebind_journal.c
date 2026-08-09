@@ -20,7 +20,7 @@ static bool kv_ready(const eebadge_kv_store_t *kv)
 {
     return kv != NULL && kv->get != NULL && kv->set != NULL &&
            kv->erase != NULL && kv->commit != NULL &&
-           kv->discard_pending != NULL;
+           kv->discard_pending != NULL && kv->probe != NULL;
 }
 
 static uint32_t crc32_iso_hdlc(const uint8_t *bytes, size_t length)
@@ -288,18 +288,38 @@ bool wallpaper_rebind_journal_open(
     if (!kv_ready(kv) || record == NULL || present == NULL) {
         return false;
     }
-    uint8_t bytes[WALLPAPER_REBIND_JOURNAL_BYTES + 1U] = {0};
-    size_t length = sizeof(bytes);
-    if (!kv->get(
-            kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY, bytes, &length)) {
+    size_t length = 0U;
+    const eebadge_kv_probe_result_t probe = kv->probe(
+        kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY, &length);
+    if (probe == EEBADGE_KV_PROBE_ABSENT) {
+        memset(record, 0, sizeof(*record));
+        *present = false;
+        return true;
+    }
+    if (probe != EEBADGE_KV_PROBE_PRESENT) {
+        return false;
+    }
+
+    if (length != WALLPAPER_REBIND_JOURNAL_BYTES) {
+        if (!wallpaper_rebind_journal_clear(kv)) {
+            return false;
+        }
         memset(record, 0, sizeof(*record));
         *present = false;
         return true;
     }
 
+    uint8_t bytes[WALLPAPER_REBIND_JOURNAL_BYTES] = {0};
+    size_t read_length = sizeof(bytes);
+    if (!kv->get(
+            kv->ctx, WALLPAPER_REBIND_JOURNAL_KEY,
+            bytes, &read_length) ||
+        read_length != sizeof(bytes)) {
+        return false;
+    }
+
     wallpaper_rebind_journal_record_t decoded = {0};
-    if (length != WALLPAPER_REBIND_JOURNAL_BYTES ||
-        !decode_journal(&decoded, bytes)) {
+    if (!decode_journal(&decoded, bytes)) {
         if (!wallpaper_rebind_journal_clear(kv)) {
             return false;
         }

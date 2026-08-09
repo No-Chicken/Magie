@@ -26,6 +26,7 @@ typedef struct {
     bool persisted_present;
     bool working_present;
     bool fail_next_open;
+    bool fail_next_get;
     size_t open_calls;
     size_t close_calls;
     size_t commit_calls;
@@ -77,11 +78,21 @@ static esp_err_t nvs_get_blob(
     nvs_handle_t handle, const char *key, void *value, size_t *length)
 {
     (void)key;
-    if (!fake_nvs_handle_valid(handle) || length == NULL ||
-        !g_fake_nvs.working_present) {
+    if (!fake_nvs_handle_valid(handle) || length == NULL) {
+        return ESP_FAIL;
+    }
+    if (g_fake_nvs.fail_next_get) {
+        g_fake_nvs.fail_next_get = false;
+        return ESP_FAIL;
+    }
+    if (!g_fake_nvs.working_present) {
         return ESP_ERR_NVS_NOT_FOUND;
     }
-    if (value == NULL || *length < 1U) {
+    if (value == NULL) {
+        *length = 1U;
+        return ESP_OK;
+    }
+    if (*length < 1U) {
         *length = 1U;
         return ESP_FAIL;
     }
@@ -251,6 +262,58 @@ static void test_nvs_rejects_overlong_namespace_and_keys(void)
     assert(!store.set(
         store.ctx, "1234567890123456", &value, sizeof(value)));
     eebadge_nvs_close(&context);
+}
+
+static void test_nvs_probe_distinguishes_presence_absence_and_errors(void)
+{
+    memset(&g_fake_nvs, 0, sizeof(g_fake_nvs));
+    eebadge_nvs_context_t context = {0};
+    assert(eebadge_nvs_open(&context, "wallpapers"));
+    const eebadge_kv_store_t store = eebadge_nvs_kv_store(&context);
+    assert(store.probe != NULL);
+
+    size_t length = 99U;
+    assert(store.probe(store.ctx, "journal", &length) ==
+           EEBADGE_KV_PROBE_ABSENT);
+    assert(length == 0U);
+    uint8_t actual = 0U;
+    length = sizeof(actual);
+    assert(!store.get(store.ctx, "journal", &actual, &length));
+
+    const uint8_t persisted = 0x5aU;
+    assert(store.set(
+        store.ctx, "journal", &persisted, sizeof(persisted)));
+    assert(store.commit(store.ctx));
+    length = 99U;
+    assert(store.probe(store.ctx, "journal", &length) ==
+           EEBADGE_KV_PROBE_PRESENT);
+    assert(length == sizeof(persisted));
+    length = sizeof(actual);
+    assert(store.get(store.ctx, "journal", &actual, &length));
+    assert(actual == persisted);
+
+    length = 0U;
+    assert(!store.get(store.ctx, "journal", &actual, &length));
+    assert(length == sizeof(persisted));
+
+    g_fake_nvs.fail_next_get = true;
+    length = 99U;
+    assert(store.probe(store.ctx, "journal", &length) ==
+           EEBADGE_KV_PROBE_ERROR);
+    assert(length == 0U);
+
+    length = 99U;
+    assert(store.probe(store.ctx, "1234567890123456", &length) ==
+           EEBADGE_KV_PROBE_ERROR);
+    assert(length == 0U);
+    assert(store.probe(store.ctx, "journal", NULL) ==
+           EEBADGE_KV_PROBE_ERROR);
+
+    eebadge_nvs_close(&context);
+    length = 99U;
+    assert(store.probe(store.ctx, "journal", &length) ==
+           EEBADGE_KV_PROBE_ERROR);
+    assert(length == 0U);
 }
 
 static char g_test_directory[256];
@@ -983,6 +1046,7 @@ int main(void)
     test_nvs_discard_reopens_namespace_for_all_store_copies();
     test_nvs_failed_reopen_stays_closed_and_callbacks_fail_safe();
     test_nvs_rejects_overlong_namespace_and_keys();
+    test_nvs_probe_distinguishes_presence_absence_and_errors();
     test_temporary_cleanup_helper_is_idempotent_for_each_state();
     if (!initialize_test_directory()) {
         fputs("failed to initialize isolated test directory\n", stderr);
@@ -1001,6 +1065,6 @@ int main(void)
     test_directory_sequential_read_uses_one_bounded_session();
     test_verified_staging_adopt_moves_without_copying_payload();
     cleanup_test_directory();
-    puts("EEBADGE_STORAGE_ADAPTER_OK cases=16 nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
+    puts("EEBADGE_STORAGE_ADAPTER_OK cases=17 nvs_probe=tri-state nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
     return 0;
 }

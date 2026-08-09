@@ -23,11 +23,13 @@ typedef struct {
     fake_kv_slot_t owner;
     fake_kv_slot_t journal;
     unsigned gets;
+    unsigned probes;
     unsigned sets;
     unsigned erases;
     unsigned commits;
     unsigned discards;
     unsigned fail_get_call;
+    unsigned fail_probe_call;
     unsigned fail_set_call;
     unsigned fail_erase_call;
     unsigned fail_commit_call;
@@ -74,6 +76,27 @@ static bool fake_get(
     }
     *length = slot->durable_length;
     return true;
+}
+
+static eebadge_kv_probe_result_t fake_probe(
+    void *ctx, const char *key, size_t *length)
+{
+    fake_kv_t *fake = ctx;
+    fake_kv_slot_t *slot = fake_slot(fake, key);
+    if (fake == NULL || length == NULL) {
+        return EEBADGE_KV_PROBE_ERROR;
+    }
+    ++fake->probes;
+    *length = 0U;
+    if (slot == NULL ||
+        fails_on(fake->probes, fake->fail_probe_call)) {
+        return EEBADGE_KV_PROBE_ERROR;
+    }
+    if (!slot->durable_present) {
+        return EEBADGE_KV_PROBE_ABSENT;
+    }
+    *length = slot->durable_length;
+    return EEBADGE_KV_PROBE_PRESENT;
 }
 
 static bool fake_set(
@@ -161,6 +184,7 @@ static eebadge_kv_store_t fake_store(fake_kv_t *fake)
 {
     return (eebadge_kv_store_t){
         .get = fake_get,
+        .probe = fake_probe,
         .set = fake_set,
         .erase = fake_erase,
         .commit = fake_commit,
@@ -382,8 +406,44 @@ static void test_absent_journal_is_not_an_error(void)
     bool present = true;
     assert(wallpaper_rebind_journal_open(&kv, &output, &present));
     assert(!present);
+    assert(fake.probes == 1U);
+    assert(fake.gets == 0U);
     assert(fake.erases == 0U);
     assert(fake.commits == 0U);
+}
+
+static void test_probe_error_is_not_reported_as_absence(void)
+{
+    fake_kv_t fake = {.fail_probe_call = 1U};
+    const eebadge_kv_store_t kv = fake_store(&fake);
+    wallpaper_rebind_journal_record_t output;
+    wallpaper_rebind_journal_record_t unchanged;
+    memset(&output, 0xa5, sizeof(output));
+    unchanged = output;
+    bool present = true;
+    assert(!wallpaper_rebind_journal_open(&kv, &output, &present));
+    assert(present);
+    assert(memcmp(&output, &unchanged, sizeof(output)) == 0);
+    assert(fake.gets == 0U);
+    assert(fake.erases == 0U);
+}
+
+static void test_present_then_get_failure_is_an_error(void)
+{
+    fake_kv_t fake = {.fail_get_call = 1U};
+    load_valid_journal(&fake);
+    const eebadge_kv_store_t kv = fake_store(&fake);
+    wallpaper_rebind_journal_record_t output;
+    wallpaper_rebind_journal_record_t unchanged;
+    memset(&output, 0x5a, sizeof(output));
+    unchanged = output;
+    bool present = true;
+    assert(!wallpaper_rebind_journal_open(&kv, &output, &present));
+    assert(present);
+    assert(memcmp(&output, &unchanged, sizeof(output)) == 0);
+    assert(fake.probes == 1U);
+    assert(fake.gets == 1U);
+    assert(fake.erases == 0U);
 }
 
 static void test_corruption_matrix_is_erased_transactionally(void)
@@ -463,6 +523,7 @@ static void test_corruption_matrix_is_erased_transactionally(void)
         load_valid_journal(&fake);
         fake.journal.durable_length = wrong_lengths[index];
         expect_corrupt_record_is_cleared(&fake);
+        assert(fake.gets == 0U);
     }
 }
 
@@ -561,6 +622,9 @@ static void test_unknown_fake_keys_fail(void)
     const eebadge_kv_store_t kv = fake_store(&fake);
     uint8_t byte = 0U;
     size_t length = 1U;
+    assert(kv.probe(kv.ctx, "unknown", &length) ==
+           EEBADGE_KV_PROBE_ERROR);
+    assert(length == 0U);
     assert(!kv.get(kv.ctx, "unknown", &byte, &length));
     assert(!kv.set(kv.ctx, "unknown", &byte, 1U));
     assert(!kv.erase(kv.ctx, "unknown"));
@@ -570,12 +634,14 @@ int main(void)
 {
     test_exact_wire_layout_and_round_trip();
     test_absent_journal_is_not_an_error();
+    test_probe_error_is_not_reported_as_absence();
+    test_present_then_get_failure_is_an_error();
     test_corruption_matrix_is_erased_transactionally();
     test_corrupt_cleanup_failure_is_reported();
     test_invalid_records_are_rejected_before_write();
     test_write_is_committed_and_readback_verified();
     test_clear_is_transactional();
     test_unknown_fake_keys_fail();
-    puts("WALLPAPER_REBIND_JOURNAL_TESTS_OK cases=8 corruptions=28");
+    puts("WALLPAPER_REBIND_JOURNAL_TESTS_OK cases=10 corruptions=28");
     return 0;
 }

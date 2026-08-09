@@ -37,6 +37,12 @@ typedef struct {
     void *ctx;
 } eebadge_blob_store_t;
 
+typedef enum {
+    EEBADGE_KV_PROBE_PRESENT = 0,
+    EEBADGE_KV_PROBE_ABSENT,
+    EEBADGE_KV_PROBE_ERROR,
+} eebadge_kv_probe_result_t;
+
 typedef struct {
     bool (*get)(void *ctx, const char *key, void *value, size_t *length);
     bool (*set)(void *ctx, const char *key,
@@ -45,6 +51,8 @@ typedef struct {
     bool (*commit)(void *ctx);
     bool (*discard_pending)(void *ctx);
     void *ctx;
+    eebadge_kv_probe_result_t (*probe)(
+        void *ctx, const char *key, size_t *length);
 } eebadge_kv_store_t;
 
 bool eebadge_storage_key_is_valid(const char *key);
