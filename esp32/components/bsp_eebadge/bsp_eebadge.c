@@ -136,7 +136,11 @@ esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation)
     return esp_lcd_panel_io_tx_param(s_io_handle, lcd_cmd, &madctl, 1);
 }
 
-/* CO5300 requires refresh areas aligned to a 2-pixel boundary. */
+/* CO5300 requires refresh areas aligned to a 2-pixel boundary.
+   注意：只有 PARTIAL 模式会走到这里（FULL 模式下 LVGL 在派发
+   LV_EVENT_INVALIDATE_AREA 之前就直接整屏重绘了）。有 PSRAM 的板子现在是
+   FULL 模式，所以这个回调实际只在无 PSRAM 的降级路径上生效——不是死代码，
+   别删。466 本身是偶数，整屏刷出天然满足对齐要求。 */
 static void rounder_event_cb(lv_event_t *e)
 {
     lv_area_t *area = (lv_area_t *)lv_event_get_param(e);
@@ -274,7 +278,23 @@ lv_display_t *bsp_display_start(void)
 #endif
             .enable_ppa_accel = false,
         },
+        /* 渲染模式不能直接设，适配器从 tear_avoid_mode 推导
+           （display_manager_pick_render_mode）：DOUBLE_FULL -> RENDER_MODE_FULL，
+           NONE -> RENDER_MODE_PARTIAL。
+           为什么要 FULL：LVGL 的背景模糊就地读当前绘制缓冲并裁剪到 clip_area，
+           PARTIAL 的 466x50 条带会让 466 高的面板在每条边界处采样到被截断的
+           邻域，出现接缝；FULL 模式下缓冲区就是整屏。
+           代价：两个全屏缓冲 434312x2 = 868KB PSRAM，且每帧整屏重绘 + 整屏
+           刷出（约 22ms/帧 @40MHz QSPI），即便只有一个滑块在动。
+           不用 DOUBLE_DIRECT：DIRECT 的缓冲区也是整屏，但它只重绘失效区、
+           缓冲保留上一帧内容，模糊会在已模糊的像素上反复叠加，越拖越糊。
+           无 PSRAM 的板子留在 PARTIAL：868KB 装不进内部 SRAM。那条路径下
+           面板退化成纯半透明黑（见 ui_page_home_panel.c 的运行时判断）。 */
+#if CONFIG_SPIRAM
+        .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_DOUBLE_FULL,
+#else
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
+#endif
     };
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
     if (!disp) {
