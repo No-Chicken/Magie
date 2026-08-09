@@ -1,0 +1,50 @@
+/*
+ * svc_settings — 用户设置项的唯一所有者。
+ *
+ * 存在的理由：设置项是「有当前值的状态」，状态需要有唯一所有者。在此之前
+ * 亮度的唯一存储位置是面板本身，页面每次构建都要去问硬件，而且掉电即失。
+ *
+ * 本模块拥有 RAM 缓存，向下调 BSP 应用到硬件、调 NVS 持久化。调用方（UI）
+ * 因此不需要知道面板型号，也不需要知道设置存在哪里。
+ */
+#pragma once
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief 初始化服务层：初始化 NVS、读回设置、立即应用到硬件。幂等。
+ *
+ * 必须在 bsp_display_start() 之后、ui_init() 之前调用：
+ *  - 之后，因为它要写面板亮度，需要显示栈已经就绪；
+ *  - 之前，因为页面 build() 会读这里的值。
+ *
+ * 本函数拥有 nvs_flash_init()。工程里没有别处做这件事，不要假设已经有人做过。
+ */
+esp_err_t svc_init(void);
+
+/**
+ * @brief 读当前亮度百分比（5..100）。
+ *
+ * 读 RAM 缓存，不访问硬件，可在页面 build() 中直接调用。
+ * @return 当前亮度；svc 尚未初始化时返回默认值 100（而不是错误码——调用方
+ *         是页面构建代码，它需要一个能直接用的数值）。
+ */
+int svc_settings_brightness_get(void);
+
+/**
+ * @brief 设亮度：立即应用到面板，并防抖持久化到 NVS。
+ *
+ * 入参自动钳制到 5..100。可从任意任务调用（内部取显示锁，该锁是递归的，
+ * 所以从已持锁的 LVGL 回调里调用也安全）。
+ *
+ * @return 面板写入的结果；面板写失败时缓存不更新（缓存必须反映硬件真实状态）。
+ */
+esp_err_t svc_settings_brightness_set(int percent);
+
+#ifdef __cplusplus
+}
+#endif
