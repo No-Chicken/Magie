@@ -24,6 +24,8 @@ Touch: RST=40  INT=11  (复用上面的 I2C 总线)
 ┌────────────────────────────────────────────────────────┐
 │ ui / app / app_events   与芯片、引脚、能力无关            │  永不随板子变
 ├────────────────────────────────────────────────────────┤
+│ svc（业务服务层：拥有设置项状态）                          │
+├────────────────────────────────────────────────────────┤
 │ bsp_eebadge（公共 API）  稳定接口，各板一致              │
 │   └ boards/<board>/board.h   引脚 + 几何 + 装配的控制器   │
 │   └ 能力门控实现  #if CONFIG_SPIRAM / _EEBADGE_HAS_TOUCH │
@@ -35,7 +37,7 @@ Touch: RST=40  INT=11  (复用上面的 I2C 总线)
 └────────────────────────────────────────────────────────┘
 ```
 
-组件依赖（无环）：`main → {ui, app, bsp_eebadge, app_events}`；`ui → {bsp_eebadge, app_events, lvgl}`；`app → {bsp_eebadge, app_events}`；`app_events` 是叶子（只依赖 esp_event/freertos）。**ui 与 app 互不依赖**，靠 app_events 解耦。
+组件依赖（无环）：`main → {ui, app, svc, bsp_eebadge, app_events}`；`ui → {bsp_eebadge(仅 display_lock/unlock), app_events, svc, lvgl}`；`app → {bsp_eebadge, app_events}`（`app` 暂未用到 `svc`，不声明用不到的依赖）；`svc → {bsp_eebadge, nvs_flash, esp_timer}`（`svc` 刻意不依赖 lvgl，也不依赖 app_events——本次没有任何代码发送 `APP_EVT_SETTINGS_CHANGED`）；`app_events` 是叶子（只依赖 esp_event/freertos）。**ui 与 app 互不依赖**，靠 app_events 解耦。
 
 铁律：**bsp_eebadge 公共 API 之上的任何代码，都不许知道芯片型号、PSRAM 大小或引脚号。**
 
@@ -66,20 +68,22 @@ while (app_ui_receive(&m, 0) == ESP_OK) ui_page_main_set_counter(m.counter);
 如切语言、低电量、BLE 连接等。`app_event_post()` 广播，handler 在 **event loop 任务**里跑——**不是** LVGL 任务，所以 handler 里碰 LVGL **必须**先 `bsp_display_lock()`：
 
 ```c
-static void on_lang_changed_evt(void *a, esp_event_base_t b, int32_t id, void *d) {
+static void on_app_event(void *a, esp_event_base_t b, int32_t id, void *d) {
+    // app_event_id_t -> ui_notify_id_t 的映射只在这一处，页面因此不必知道
+    // 通知是从 esp_event 来的。
     bsp_display_lock(0xFFFFFFFF);   // handler 不在 LVGL 任务，必须加锁
-    lv_lib_pm_notify_lang_changed();
+    lv_lib_pm_notify(notify_id, d);
     bsp_display_unlock();
 }
 ```
 
-选择准则：**高频数据流走队列，离散广播事件走 esp_event。**
+选择准则：**高频数据流走队列，离散广播事件走 esp_event，有当前值的状态走 svc（同步调用），不要走队列**——队列是单向的，页面 `build()` 无法从队列读回当前值，只有 svc 这种"随时可查当前值"的同步接口才行（见 `ui_page_settings.c` 里 `svc_settings_brightness_get()` 的用法）。同步调用为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
 
 ## i18n 多语言
 
 词条的唯一数据源是 [components/ui/i18n/strings.csv](components/ui/i18n/strings.csv)：**一行一个键，一列一种语言**（现有 `en` / `zh` / `ja`）。构建时 [i18n/gen_i18n.py](components/ui/i18n/gen_i18n.py) 由它生成 `common/lv_i18n.h`/`.c`（`[语言][键]` 二维表 + `_(KEY)` 宏）。这两个生成文件**不进 git**（见 `components/ui/.gitignore`），别手动改——下次构建就会被覆盖。
 
-运行时行为不变：`lv_i18n_set_lang()` 切语言并广播 `APP_EVT_LANG_CHANGED`，UI 收到后 `lv_lib_pm_notify_lang_changed()` 触发当前页的 `on_lang_changed`（通常一行 `ui_retranslate(lv_screen_active())`）。
+运行时行为不变：`lv_i18n_set_lang()` 切语言并广播 `APP_EVT_LANG_CHANGED`，UI 收到后 `lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED, ...)` 触发当前页的 `on_notify`（通常一行 `ui_retranslate(lv_screen_active())`）。
 
 - **新增词条**：`strings.csv` 加一行，填满每一列。不用碰任何 `.c`/`.h`。
 - **新增语言**：表头加一列，把每一行对应格子填上。**漏填直接构建失败**，不会留到运行时才发现是空字符串。
@@ -167,7 +171,7 @@ idf.py -p <PORT> flash monitor
 
 ## 新增一个页面
 
-页面是自包含模块，实现 `build` + 可选 `destroy` / `on_lang_changed`，注册进管理器（[lv_lib_pm.h](components/ui/common/lv_lib_pm.h)）。UI 层的详细 API 说明、目录规范、与业务层通信的规则、硬性限制，见 [components/ui/README.md](components/ui/README.md)。
+页面是自包含模块，实现 `build` + 可选 `destroy` / `on_notify`，注册进管理器（[lv_lib_pm.h](components/ui/common/lv_lib_pm.h)）。UI 层的详细 API 说明、目录规范、与业务层通信的规则、硬性限制，见 [components/ui/README.md](components/ui/README.md)。
 
 1. `components/ui/pages/` 新建 `ui_page_foo.c/.h`，定义 `const lv_lib_pm_page_t ui_page_foo = { .name="foo", .build=build, ... };`
 2. [components/ui/ui.c](components/ui/ui.c) 里 `lv_lib_pm_register(&ui_page_foo);`

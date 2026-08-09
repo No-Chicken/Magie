@@ -15,8 +15,9 @@
  * its (i18n key, font role) via ui_i18n_tag(); ui_retranslate() uses that tag
  * to refresh a whole screen's text AND font in one call (see ui_fonts.h for
  * why font, not just text, may need to change with the language), so most
- * pages' on_lang_changed can be a one-liner instead of hand-listing every
- * label. ui_label() is for text that is NOT a static localized phrase (e.g.
+ * pages' on_notify handler can react to UI_NOTIFY_LANG_CHANGED with a
+ * one-liner instead of hand-listing every label. ui_label() is for text that
+ * is NOT a static localized phrase (e.g.
  * contains a formatted runtime value) — it is deliberately left untagged,
  * since ui_retranslate() would overwrite whatever dynamic content it holds.
  */
@@ -70,7 +71,8 @@ void ui_i18n_tag(lv_obj_t *label, lv_i18n_key_t key, ui_font_role_t role);
  * ui_title()/ui_i18n_label()/ui_button() or directly via ui_i18n_tag()): its
  * text to the current language's phrase, and its font/line-space to that
  * role's variant for the current language (see ui_fonts.h). Call from a
- * page's on_lang_changed with lv_screen_active() as `root`.
+ * page's on_notify handler, after checking `id == UI_NOTIFY_LANG_CHANGED`,
+ * with lv_screen_active() as `root`.
  */
 void ui_retranslate(lv_obj_t *root);
 
