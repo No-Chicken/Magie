@@ -141,7 +141,7 @@ void      lv_lib_sheet_set_state_cb(lv_obj_t *sheet, lv_lib_sheet_state_cb_t cb)
 
 `demopic2`/`demopic3` 导出时已是 `LV_COLOR_FORMAT_NATIVE`（RGB565，434KB），直接重命名使用。仅 `demopic1` 是 `NATIVE_WITH_ALPHA`（651KB），需剥离 A8 平面。
 
-`esp32/tools/` 下新增小脚本：截取前 466×466×2 字节、将 `header.cf` 改为 `LV_COLOR_FORMAT_NATIVE`，并断言结果字节数正好等于 434392。
+`esp32/tools/` 下新增小脚本：截取前 466×466×2 字节、将 `header.cf` 改为 `LV_COLOR_FORMAT_NATIVE`，并断言结果字节数正好等于 434312（= 466×466×2；含 alpha 的原文件是 651468 = 466×466×3）。
 
 脚本必须**校验 alpha 平面全为 `0xFF`** 再剥离，而不是假定如此——抽查过尾部是 `0xFF`，但未逐字节确认整个平面。若存在非 `0xFF` 字节则报错退出，由人决定如何处理（壁纸铺满全屏，本不该有透明像素；真出现说明导出设置有问题）。
 
