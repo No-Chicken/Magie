@@ -5,7 +5,12 @@
 /* A tagged label's user_data packs (key + 1) and role into one intptr_t, so
    0/NULL still means "untagged" (key 0 is a valid key, hence the +1). Role
    only needs UI_FONT_ROLE_BITS bits; grow it if UI_FONT_ROLE_COUNT ever
-   exceeds what it can hold. */
+   exceeds what it can hold.
+ *
+ * user_data 的约定：ui_i18n_tag() 只写 label 的 user_data。非 label 控件的
+ * user_data 属于创建它的模块，ui_retranslate() 不碰（靠 lv_obj_check_type()
+ * 判断），所以 common/ 里别的库可以放心用 user_data 存自己的上下文。
+ */
 #define UI_FONT_ROLE_BITS 4
 #define UI_FONT_ROLE_MASK ((1u << UI_FONT_ROLE_BITS) - 1)
 
@@ -76,7 +81,12 @@ void ui_retranslate(lv_obj_t *root)
     uint32_t child_cnt = lv_obj_get_child_count(root);
     for (uint32_t i = 0; i < child_cnt; i++) {
         lv_obj_t *child = lv_obj_get_child(root, (int32_t)i);
-        intptr_t tag = (intptr_t)lv_obj_get_user_data(child);
+        /* 只有 label 的 user_data 才是 i18n 标签。别的控件（比如 lv_lib_sheet
+           的抽屉对象）也会用 user_data 存自己的上下文，误认成标签会把上下文
+           指针当 (key, role) 解出来，再拿非 label 对象去调 lv_label_set_text()。 */
+        intptr_t tag = lv_obj_check_type(child, &lv_label_class)
+                       ? (intptr_t)lv_obj_get_user_data(child)
+                       : 0;
         if (tag) {
             lv_i18n_key_t key = (lv_i18n_key_t)((tag >> UI_FONT_ROLE_BITS) - 1);
             ui_font_role_t role = (ui_font_role_t)(tag & UI_FONT_ROLE_MASK);
