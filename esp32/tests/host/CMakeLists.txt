@@ -199,6 +199,19 @@ add_custom_target(wallpaper_rebind_protocol_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_rebind_protocol_test>
     DEPENDS wallpaper_rebind_protocol_test)
 
+add_executable(wallpaper_rebind_session_test
+    wallpaper_rebind_session_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_session.c)
+target_compile_features(wallpaper_rebind_session_test PRIVATE c_std_11)
+target_compile_options(wallpaper_rebind_session_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rebind_session_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(wallpaper_rebind_session_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_session_test>
+    DEPENDS wallpaper_rebind_session_test)
+
 add_executable(wallpaper_transfer_service_test
     wallpaper_transfer_service_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c
