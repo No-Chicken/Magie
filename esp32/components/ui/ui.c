@@ -17,7 +17,7 @@ static void ui_poll_timer(lv_timer_t *t)
     (void)t;
     app_ui_msg_t msg;
     while (app_ui_receive(&msg, 0) == ESP_OK) {
-        ui_page_main_set_counter(msg.counter);
+        (void)msg;   /* 电量的接收方在 Task 7 建好 home 面板后接上 */
     }
 }
 

@@ -28,7 +28,7 @@ extern "C" {
 
 /** Data pushed from business tasks to the UI. Extend as the app grows. */
 typedef struct {
-    int32_t counter;   /*!< demo value shown on the main page */
+    int32_t battery_percent;   /*!< 电池电量 0..100，显示在下拉栏里 */
 } app_ui_msg_t;
 
 /** Post a UI data message (business side). Non-blocking; drops if full. */
