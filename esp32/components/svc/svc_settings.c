@@ -91,8 +91,9 @@ static void persist_cb(void *arg)
     }
 
     if (err != ESP_OK) {
-        /* 保留 dirty，下个窗口重试。 */
-        ESP_LOGW(TAG, "persist failed: %s (will retry)", esp_err_to_name(err));
+        /* dirty 保留 true，待下次用户改变亮度时重新触发写入。不在此处自动重试：
+           若 NVS 持续不可用，会变成无界重试循环。采用最佳努力持久化策略。 */
+        ESP_LOGW(TAG, "persist failed: %s, brightness pending", esp_err_to_name(err));
         return;
     }
 
