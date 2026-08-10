@@ -137,8 +137,10 @@ static void build(lv_obj_t *screen)
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
     build_wallpapers(screen);
-
-    s_panel = ui_page_home_panel_create(screen);
+    
+    // sheet
+    s_sheet = lv_lib_sheet_create(screen, SCREEN_W);
+    s_panel = ui_page_home_panel_create(s_sheet);
 }
 
 static void destroy(void)
