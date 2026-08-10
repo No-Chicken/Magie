@@ -155,6 +155,7 @@ typedef struct {
     wallpaper_rebind_candidate_t stop_status_candidates[WORKER_EVENTS_MAX];
     bool stop_status_candidate_valid[WORKER_EVENTS_MAX];
     wallpaper_rebind_status_t ui_statuses[WORKER_EVENTS_MAX];
+    wallpaper_io_rebind_ui_state_t ui_rebind_states[WORKER_EVENTS_MAX];
     char ui_passkeys[WORKER_EVENTS_MAX][7];
     uint32_t random_values[8];
     size_t random_count;
@@ -188,6 +189,8 @@ typedef struct {
     wallpaper_rebind_candidate_t stop_replacement_candidate;
     bool repeat_ready_succeeds;
     bool candidate_current;
+    bool held_candidate_valid;
+    wallpaper_rebind_candidate_t held_candidate;
     bool replace_current_on_publish;
     wallpaper_rebind_candidate_t replacement_candidate;
 } worker_fake_t;
@@ -403,7 +406,7 @@ static uint32_t fake_random32(void *ctx)
     return fake->random_values[fake->random_index++];
 }
 
-static bool fake_candidate_is_current(
+static bool fake_candidate_is_active_current(
     void *ctx, const wallpaper_rebind_candidate_t *candidate)
 {
     worker_fake_t *fake = ctx;
@@ -411,14 +414,26 @@ static bool fake_candidate_is_current(
            candidates_equal(candidate, &fake->current_candidate);
 }
 
+static bool fake_candidate_ui_is_eligible(
+    void *ctx, const wallpaper_rebind_candidate_t *candidate)
+{
+    worker_fake_t *fake = ctx;
+    if (fake_candidate_is_active_current(ctx, candidate)) {
+        return true;
+    }
+    return fake->held_candidate_valid && !fake->candidate_current &&
+           candidates_equal(candidate, &fake->held_candidate);
+}
+
 static void fake_publish_ui(
     void *ctx, const wallpaper_rebind_status_t *status,
-    const char passkey[7])
+    const char passkey[7], wallpaper_io_rebind_ui_state_t rebind_state)
 {
     worker_fake_t *fake = ctx;
     assert(status != NULL);
     assert(fake->ui_count < WORKER_EVENTS_MAX);
     fake->ui_statuses[fake->ui_count] = *status;
+    fake->ui_rebind_states[fake->ui_count] = rebind_state;
     if (passkey != NULL) {
         memcpy(fake->ui_passkeys[fake->ui_count], passkey, 7U);
     }
@@ -445,7 +460,8 @@ static wallpaper_io_rebind_worker_ports_t worker_ports(worker_fake_t *fake)
         .disconnect_stop_status = fake_disconnect_stop_status,
         .clear_candidate = fake_clear_candidate,
         .random32 = fake_random32,
-        .candidate_is_current = fake_candidate_is_current,
+        .candidate_is_current = fake_candidate_is_active_current,
+        .candidate_ui_is_eligible = fake_candidate_ui_is_eligible,
         .publish_ui = fake_publish_ui,
         .ctx = fake,
     };
@@ -509,6 +525,9 @@ static void arm_worker(
     assert(fake->published_statuses[publish_before].state ==
            WALLPAPER_REBIND_STATE_ARMED);
     assert(fake->ui_count == ui_before + 1U);
+    assert(fake->ui_rebind_states[ui_before] ==
+           WALLPAPER_IO_REBIND_UI_ARMED);
+    assert(fake->ui_statuses[ui_before].remaining_seconds == 30U);
     assert(strcmp(fake->ui_passkeys[ui_before], "000007") == 0);
 }
 
@@ -532,6 +551,7 @@ static void test_boot_precedes_value_only_advertising_and_deferred_is_accepted(v
     assert(fake.random_index == 0U);
     assert(fake.ui_count == 1U);
     assert(fake.ui_statuses[0].state == WALLPAPER_REBIND_STATE_IDLE);
+    assert(fake.ui_rebind_states[0] == WALLPAPER_IO_REBIND_UI_IDLE);
     assert(fake.ui_passkeys[0][0] == '\0');
     assert(worker.advertising_requested);
     assert(!wallpaper_io_rebind_worker_teardown_complete(&worker));
@@ -721,6 +741,7 @@ static void test_decode_before_uniform_rng_and_exact_publication_completion(void
     assert(fake.published_statuses[1].state ==
            WALLPAPER_REBIND_STATE_ARMED);
 
+    const size_t ui_before_busy = fake.ui_count;
     uint8_t other_nonce[16];
     memset(other_nonce, 0x5a, sizeof(other_nonce));
     make_request_frame(retry_frame, WALLPAPER_REBIND_OPCODE_REQUEST,
@@ -730,6 +751,10 @@ static void test_decode_before_uniform_rng_and_exact_publication_completion(void
     assert(fake.random_index == 2U);
     assert(fake.published_statuses[2].state ==
            WALLPAPER_REBIND_STATE_BUSY);
+    assert(fake.ui_count == ui_before_busy);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_ARMED);
+    assert(strcmp(fake.ui_passkeys[fake.ui_count - 1U], "000007") == 0);
 
     retry_frame[0] = 'X';
     decode_worker_frame(&retry, retry_frame, sizeof(retry_frame));
@@ -741,6 +766,199 @@ static void test_decode_before_uniform_rng_and_exact_publication_completion(void
            WALLPAPER_REBIND_ERROR_BAD_FORMAT);
     assert(memcmp(fake.published_statuses[3].nonce,
                   &retry_frame[8], 16U) == 0);
+}
+
+static void test_value_only_ui_tracks_exact_pairing_and_terminal(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
+    arm_worker(&worker, &fake, &DISTINCT_CANDIDATE, 1000U);
+
+    wallpaper_io_rebind_event_t pairing = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_PASSKEY_DISPLAYED,
+        &DISTINCT_CANDIDATE);
+    const size_t ui_before_pairing = fake.ui_count;
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &pairing, true, 1001U);
+    assert(fake.ui_count == ui_before_pairing + 1U);
+    assert(fake.ui_rebind_states[ui_before_pairing] ==
+           WALLPAPER_IO_REBIND_UI_PAIRING);
+    assert(fake.ui_statuses[ui_before_pairing].remaining_seconds == 30U);
+    assert(fake.ui_statuses[ui_before_pairing].error ==
+           WALLPAPER_REBIND_ERROR_NONE);
+    assert(strcmp(fake.ui_passkeys[ui_before_pairing], "000007") == 0);
+
+    const size_t ui_before_stale = fake.ui_count;
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &pairing, false, 1002U);
+    assert(fake.ui_count == ui_before_stale);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_PAIRING);
+
+    wallpaper_io_rebind_worker_poll(&worker, 31000U);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_TERMINAL);
+    assert(fake.ui_statuses[fake.ui_count - 1U].state ==
+           WALLPAPER_REBIND_STATE_EXPIRED);
+    assert(fake.ui_statuses[fake.ui_count - 1U].error ==
+           WALLPAPER_REBIND_ERROR_EXPIRED);
+    assert(fake.ui_statuses[fake.ui_count - 1U].remaining_seconds == 0U);
+    assert(fake.ui_passkeys[fake.ui_count - 1U][0] == '\0');
+}
+
+static void test_publication_race_does_not_expose_stale_passkey(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
+    const size_t ui_before = fake.ui_count;
+
+    fake.replace_current_on_publish = true;
+    fake.replacement_candidate = SAME_CANDIDATE;
+    wallpaper_io_rebind_event_t request = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_FRAME, &DISTINCT_CANDIDATE);
+    uint8_t frame[WALLPAPER_REBIND_REQUEST_BYTES];
+    make_request_frame(
+        frame, WALLPAPER_REBIND_OPCODE_REQUEST, REQUEST.nonce);
+    decode_worker_frame(&request, frame, sizeof(frame));
+    fake.random_values[0] = UINT32_C(1000007);
+    fake.random_count = 1U;
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &request, true, 1000U);
+
+    assert(fake.publish_count == 1U);
+    assert(candidates_equal(
+        &fake.published_candidates[0], &DISTINCT_CANDIDATE));
+    assert(candidates_equal(
+        &fake.current_candidate, &SAME_CANDIDATE));
+    assert(fake.ui_count == ui_before);
+    assert(fake.ui_rebind_states[ui_before - 1U] ==
+           WALLPAPER_IO_REBIND_UI_IDLE);
+    assert(fake.ui_passkeys[ui_before - 1U][0] == '\0');
+}
+
+static void test_pairing_marker_does_not_leak_from_stale_a_to_b(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 999U);
+    arm_worker(&worker, &fake, &DISTINCT_CANDIDATE, 1000U);
+
+    wallpaper_io_rebind_event_t pairing = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_PASSKEY_DISPLAYED,
+        &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &pairing, true, 1001U);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_PAIRING);
+
+    wallpaper_rebind_candidate_t replacement = DISTINCT_CANDIDATE;
+    ++replacement.connection_incarnation;
+    ++replacement.connection_handle;
+    replacement.peer = OLD_OWNER;
+    fake.replace_current_on_publish = true;
+    fake.replacement_candidate = replacement;
+    wallpaper_io_rebind_event_t cancel = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_FRAME, &DISTINCT_CANDIDATE);
+    uint8_t cancel_frame[WALLPAPER_REBIND_REQUEST_BYTES];
+    make_request_frame(cancel_frame, WALLPAPER_REBIND_OPCODE_CANCEL,
+                       REQUEST.nonce);
+    decode_worker_frame(&cancel, cancel_frame, sizeof(cancel_frame));
+    const size_t ui_before_cancel = fake.ui_count;
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &cancel, true, 1002U);
+    assert(fake.ui_count == ui_before_cancel);
+
+    fake.recovery_released = true;
+    wallpaper_io_rebind_event_t disconnected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_DISCONNECTED,
+        &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &disconnected, true, 1003U);
+    wallpaper_io_rebind_worker_poll(&worker, 1004U);
+
+    wallpaper_io_rebind_event_t replacement_connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &replacement);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &replacement_connected, true, 1005U);
+    fake.random_index = 0U;
+    arm_worker(&worker, &fake, &replacement, 1006U);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_ARMED);
+}
+
+static void test_pairing_marker_migrates_only_with_accepted_identity(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, true, &PRIVACY_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 13U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &PRIVACY_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 999U);
+    arm_worker(&worker, &fake, &PRIVACY_CANDIDATE, 1000U);
+
+    wallpaper_io_rebind_event_t pairing = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_PASSKEY_DISPLAYED,
+        &PRIVACY_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &pairing, true, 1001U);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_PAIRING);
+
+    wallpaper_io_rebind_event_t identity = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_IDENTITY_RESOLVED,
+        &RESOLVED_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &identity, true, 1002U);
+    assert(wallpaper_io_rebind_marker_matches(
+        &worker.pairing_marker, &RESOLVED_CANDIDATE));
+
+    wallpaper_rebind_candidate_t rejected_candidate = RESOLVED_CANDIDATE;
+    rejected_candidate.peer = (wallpaper_owner_identity_t){
+        .bytes = {10U, 11U, 12U}, .length = 3U,
+    };
+    wallpaper_io_rebind_event_t rejected_identity = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_IDENTITY_RESOLVED,
+        &rejected_candidate);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &rejected_identity, true, 1003U);
+    assert(wallpaper_io_rebind_marker_matches(
+        &worker.pairing_marker, &RESOLVED_CANDIDATE));
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &identity, false, 1004U);
+    assert(wallpaper_io_rebind_marker_matches(
+        &worker.pairing_marker, &RESOLVED_CANDIDATE));
+
+    fake.current_candidate = RESOLVED_CANDIDATE;
+    wallpaper_io_rebind_event_t resolved_pairing = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_PASSKEY_DISPLAYED,
+        &RESOLVED_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &resolved_pairing, true, 1005U);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_PAIRING);
 }
 
 static void test_same_identity_repeat_readiness_follows_durable_old_bond_delete(void)
@@ -922,6 +1140,11 @@ static void test_identity_fifo_success_aborts_staging_and_uses_result_stamp(void
     assert(worker.connected_owner);
     assert(fake.published_statuses[fake.publish_count - 1U].state ==
            WALLPAPER_REBIND_STATE_SUCCEEDED);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_SUCCEEDED);
+    assert(fake.ui_statuses[fake.ui_count - 1U].error ==
+           WALLPAPER_REBIND_ERROR_NONE);
+    assert(fake.ui_passkeys[fake.ui_count - 1U][0] == '\0');
     assert(candidates_equal(
         &fake.published_candidates[fake.publish_count - 1U],
         &RESOLVED_CANDIDATE));
@@ -1049,10 +1272,68 @@ static void test_callback_busy_during_armed_cleanup_retains_internal_ui(void)
         &worker, &disconnected, true, 1004U);
     assert(!service_fixture.service.session.active);
     assert(fake.acknowledge_count == 1U);
+    assert(fake.ui_count > busy_ui_count);
     assert(fake.ui_statuses[fake.ui_count - 1U].state ==
            WALLPAPER_REBIND_STATE_ERROR);
     assert(fake.ui_statuses[fake.ui_count - 1U].error ==
            WALLPAPER_REBIND_ERROR_INTERNAL);
+}
+
+static void test_busy_ui_rechecks_candidate_after_status_and_recovery(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 100U);
+    arm_worker(&worker, &fake, &DISTINCT_CANDIDATE, 1000U);
+
+    wallpaper_rebind_candidate_t replacement = DISTINCT_CANDIDATE;
+    ++replacement.connection_incarnation;
+    ++replacement.connection_handle;
+    replacement.peer = OLD_OWNER;
+    fake.replace_current_on_publish = true;
+    fake.replacement_candidate = replacement;
+    const size_t ui_before_busy = fake.ui_count;
+    const size_t status_before_busy = fake.publish_count;
+    wallpaper_io_rebind_event_t busy = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_BUSY, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &busy, true, 1001U);
+
+    assert(fake.publish_count == status_before_busy + 1U);
+    assert(fake.published_statuses[status_before_busy].error ==
+           WALLPAPER_REBIND_ERROR_INTERNAL);
+    assert(fake.disconnect_count == 1U);
+    assert(candidates_equal(
+        &fake.disconnected_candidates[0], &DISTINCT_CANDIDATE));
+    assert(fake.ui_count == ui_before_busy);
+
+    wallpaper_io_rebind_event_t stale_disconnected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_DISCONNECTED,
+        &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &stale_disconnected, true, 1002U);
+
+    assert(fake.acknowledge_count == 1U);
+    assert(fake.ui_count == ui_before_busy);
+    assert(!worker.connected);
+    assert(candidates_equal(
+        &fake.current_candidate, &replacement));
+
+    wallpaper_io_rebind_event_t replacement_connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &replacement);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &replacement_connected, true, 1003U);
+    assert(worker.connected);
+    assert(candidates_equal(
+        &worker.connected_candidate, &replacement));
 }
 
 static void test_matching_cancel_and_a_to_b_publication_race_fail_closed(void)
@@ -1079,10 +1360,15 @@ static void test_matching_cancel_and_a_to_b_publication_race_fail_closed(void)
     make_request_frame(cancel_frame, WALLPAPER_REBIND_OPCODE_CANCEL,
                        REQUEST.nonce);
     decode_worker_frame(&cancel, cancel_frame, sizeof(cancel_frame));
+    const size_t ui_before_cancel = fake.ui_count;
     wallpaper_io_rebind_worker_handle_event(&worker, &cancel, true, 1001U);
 
     assert(fake.published_statuses[fake.publish_count - 1U].state ==
            WALLPAPER_REBIND_STATE_CANCELED);
+    assert(fake.ui_count == ui_before_cancel);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_ARMED);
+    assert(strcmp(fake.ui_passkeys[fake.ui_count - 1U], "000007") == 0);
     assert(fake.disconnect_count == 1U);
     assert(candidates_equal(
         &fake.disconnected_candidates[0], &DISTINCT_CANDIDATE));
@@ -1422,6 +1708,106 @@ static void test_queue_full_preserves_exact_disconnect_after_fifo(void)
     assert(!worker_transport_queue_take(&queue, &taken));
 }
 
+static void run_held_disconnect_backlog_case(
+    bool replacement_present, bool expect_terminal_ui)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 0U);
+    arm_worker(&worker, &fake, &DISTINCT_CANDIDATE, 0U);
+
+    worker_transport_queue_fake_t queue = {0};
+    for (size_t index = 0U;
+         index < WORKER_TRANSPORT_QUEUE_DEPTH; ++index) {
+        wallpaper_rebind_candidate_t stale_candidate =
+            DISTINCT_CANDIDATE;
+        stale_candidate.connection_handle =
+            (uint16_t)(200U + index);
+        const wallpaper_io_rebind_event_t stale = worker_event(
+            WALLPAPER_IO_REBIND_EVENT_FRAME, &stale_candidate);
+        assert(worker_transport_queue_send(&queue, &stale));
+    }
+    wallpaper_io_rebind_event_t disconnected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_DISCONNECTED,
+        &DISTINCT_CANDIDATE);
+    worker_transport_queue_hold_disconnect(&queue, &disconnected);
+    assert(queue.pending_disconnect_valid);
+    assert(!queue.pending_disconnect_delivered);
+
+    fake.held_candidate_valid = true;
+    fake.held_candidate = DISTINCT_CANDIDATE;
+    fake.candidate_current = replacement_present;
+    if (replacement_present) {
+        fake.current_candidate = DISTINCT_CANDIDATE;
+        ++fake.current_candidate.connection_incarnation;
+        ++fake.current_candidate.connection_handle;
+        fake.current_candidate.peer = OLD_OWNER;
+    }
+
+    const size_t ui_before_disconnect = fake.ui_count;
+    const size_t status_before_disconnect = fake.publish_count;
+    wallpaper_io_rebind_event_t taken;
+    assert(worker_transport_queue_take(&queue, &taken));
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &taken, false, 29999U);
+    wallpaper_io_rebind_worker_poll(&worker, 29999U);
+    assert(fake.ui_count == ui_before_disconnect);
+    assert(fake.publish_count == status_before_disconnect);
+    assert(service_fixture.service.session.active);
+
+    assert(worker_transport_queue_take(&queue, &taken));
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &taken, false, 30000U);
+    wallpaper_io_rebind_worker_poll(&worker, 30000U);
+    assert(fake.ui_count == ui_before_disconnect);
+    assert(fake.publish_count == status_before_disconnect);
+    assert(service_fixture.service.session.active);
+
+    for (size_t index = 2U;
+         index < WORKER_TRANSPORT_QUEUE_DEPTH; ++index) {
+        assert(worker_transport_queue_take(&queue, &taken));
+        assert(taken.type == WALLPAPER_IO_REBIND_EVENT_FRAME);
+    }
+    assert(worker_transport_queue_take(&queue, &taken));
+    assert(taken.type == WALLPAPER_IO_REBIND_EVENT_DISCONNECTED);
+    assert(candidates_equal(&taken.candidate, &DISTINCT_CANDIDATE));
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &taken, true, 30000U);
+
+    assert(!service_fixture.service.session.active);
+    assert(fake.publish_count == status_before_disconnect + 1U);
+    assert(fake.published_statuses[status_before_disconnect].state ==
+           WALLPAPER_REBIND_STATE_CANCELED);
+    assert(fake.acknowledge_count == 1U);
+    if (expect_terminal_ui) {
+        assert(fake.ui_count == ui_before_disconnect + 1U);
+        assert(fake.ui_rebind_states[ui_before_disconnect] ==
+               WALLPAPER_IO_REBIND_UI_TERMINAL);
+        assert(fake.ui_statuses[ui_before_disconnect].state ==
+               WALLPAPER_REBIND_STATE_CANCELED);
+    } else {
+        assert(fake.ui_count == ui_before_disconnect);
+    }
+}
+
+static void test_held_disconnect_blocks_poll_but_keeps_terminal_ui(void)
+{
+    run_held_disconnect_backlog_case(false, true);
+}
+
+static void test_held_disconnect_replacement_suppresses_stale_terminal_ui(void)
+{
+    run_held_disconnect_backlog_case(true, false);
+}
+
 static void test_worker_factory_reset_clears_owner_journal_and_all_bonds(void)
 {
     fixture_t service_fixture;
@@ -1452,6 +1838,10 @@ int main(void)
     test_only_exact_durable_owner_connection_initiates_security();
     test_durable_owner_security_failure_deauthorizes_and_disconnects_exact();
     test_decode_before_uniform_rng_and_exact_publication_completion();
+    test_value_only_ui_tracks_exact_pairing_and_terminal();
+    test_publication_race_does_not_expose_stale_passkey();
+    test_pairing_marker_does_not_leak_from_stale_a_to_b();
+    test_pairing_marker_migrates_only_with_accepted_identity();
     test_same_identity_repeat_readiness_follows_durable_old_bond_delete();
     test_failed_publication_and_repeat_readiness_roll_back();
     test_stale_events_and_polling_fail_closed();
@@ -1459,6 +1849,7 @@ int main(void)
     test_exact_disconnect_cleanup_ack_and_stale_or_acknowledged_rejection();
     test_unowned_callback_busy_is_internal_and_disconnects_after_publish();
     test_callback_busy_during_armed_cleanup_retains_internal_ui();
+    test_busy_ui_rechecks_candidate_after_status_and_recovery();
     test_matching_cancel_and_a_to_b_publication_race_fail_closed();
     test_cleanup_failure_retains_recovery_and_never_acknowledges();
     test_radio_stop_waits_for_disconnect_cleanup_before_completion();
@@ -1467,6 +1858,8 @@ int main(void)
     test_final_stop_failure_retains_teardown_ownership();
     test_persistent_resume_failure_still_releases_worker();
     test_queue_full_preserves_exact_disconnect_after_fifo();
+    test_held_disconnect_blocks_poll_but_keeps_terminal_ui();
+    test_held_disconnect_replacement_suppresses_stale_terminal_ui();
     test_worker_factory_reset_clears_owner_journal_and_all_bonds();
     puts("WALLPAPER_REBIND_WORKER_TESTS_OK");
     return 0;

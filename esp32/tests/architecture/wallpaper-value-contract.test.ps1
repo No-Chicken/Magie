@@ -10,6 +10,8 @@ $taskPaths = @(
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.h'),
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c')
 )
+$domainPath = Join-Path $projectRoot (
+    'components/app/domain/wallpaper/wallpaper_state.h')
 $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
 $wallpaperControllerHeader = Get-Content -Raw -LiteralPath (
@@ -89,7 +91,10 @@ function Get-WallpaperContractViolations {
             'uint32_t\s+playback_item_id\s*;',
             'uint32_t\s+playback_request_sequence\s*;',
             'app_ui_wallpaper_playback_permission_t\s+' +
-                'playback_permission\s*;'
+                'playback_permission\s*;',
+            'uint16_t\s+rebind_error_code\s*;',
+            'uint8_t\s+rebind_state\s*;',
+            'uint8_t\s+rebind_seconds_remaining\s*;'
         )) {
             if ($wallpaper.Groups['body'].Value -notmatch $shape) {
                 $violations.Add("STATE_SHAPE_$shape")
@@ -98,6 +103,35 @@ function Get-WallpaperContractViolations {
         if ($wallpaper.Groups['body'].Value -notmatch
             'app_ui_wallpaper_item_t\s+items\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;') {
             $violations.Add('STATE_ITEMS_SHAPE')
+        }
+        if ($wallpaper.Groups['body'].Value -notmatch (
+                'uint8_t\s+transition_active\s*;\s*' +
+                'uint16_t\s+rebind_error_code\s*;\s*' +
+                'uint8_t\s+rebind_state\s*;\s*' +
+                'uint8_t\s+rebind_seconds_remaining\s*;\s*$')) {
+            $violations.Add('STATE_REBIND_NOT_APPEND_ONLY')
+        }
+    }
+
+    $rebindEnum = [regex]::Match(
+        $State,
+        '(?s)typedef\s+enum\s*\{(?<body>.*?)\}\s*' +
+            'app_ui_wallpaper_rebind_state_t\s*;')
+    if (-not $rebindEnum.Success) {
+        $violations.Add('REBIND_ENUM_MISSING')
+    } else {
+        foreach ($mapping in @(
+            @('IDLE', '0'),
+            @('ARMED', '1'),
+            @('PAIRING', '2'),
+            @('SUCCEEDED', '3'),
+            @('TERMINAL', '4')
+        )) {
+            if ($rebindEnum.Groups['body'].Value -notmatch (
+                    'APP_UI_WALLPAPER_REBIND_' + $mapping[0] +
+                    '\s*=\s*' + $mapping[1] + '\s*(?:,|$)')) {
+                $violations.Add("REBIND_ENUM_$($mapping[0])")
+            }
         }
     }
 
@@ -153,7 +187,7 @@ if ($baseline.Count -ne 0) {
     throw "Wallpaper value contract violations: $($baseline -join ', ')"
 }
 foreach ($version in @(
-    @('APP_UI_MSG_VERSION', '9U'),
+    @('APP_UI_MSG_VERSION', '10U'),
     @('APP_UI_COMMAND_VERSION', '6U')
 )) {
     if ($state + $command -notmatch (
@@ -161,12 +195,12 @@ foreach ($version in @(
         throw "Animated wallpaper version missing: $($version[0])"
     }
 }
-foreach ($error in @(
+foreach ($errorPattern in @(
     'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001',
     'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002'
 )) {
-    if ($state -notmatch $error) {
-        throw "Animated wallpaper UI error mapping missing: $error"
+    if ($state -notmatch $errorPattern) {
+        throw "Animated wallpaper UI error mapping missing: $errorPattern"
     }
 }
 foreach ($commandName in @(
@@ -206,9 +240,50 @@ if ($itemsViolations -cnotcontains 'STATE_POINTER' -or
     throw 'State pointer mutation was not rejected'
 }
 
+$rebindPointerMutation = $state.Replace(
+    'uint16_t rebind_error_code;',
+    'uint16_t *rebind_error_code;')
+if ($rebindPointerMutation -ceq $state -or
+    @(Get-WallpaperContractViolations `
+        -State $rebindPointerMutation -Command $command) -cnotcontains
+    'STATE_POINTER') {
+    throw 'Rebind pointer mutation was not rejected'
+}
+
+$taskHeader = Get-Content -Raw -LiteralPath $taskPaths[0]
 $task = ($taskPaths | ForEach-Object {
     Get-Content -Raw -LiteralPath $_
 }) -join "`n"
+$domain = Get-Content -Raw -LiteralPath $domainPath
+$taskBleResult = [regex]::Match(
+    $taskHeader,
+    '(?s)typedef\s+struct\s*\{(?<body>.*?)\}\s*' +
+        'task_wallpaper_ble_result_t\s*;')
+if (-not $taskBleResult.Success -or
+    $taskBleResult.Groups['body'].Value.Contains('*') -or
+    $taskBleResult.Groups['body'].Value -notmatch (
+        'char\s+passkey_text\s*\[\s*APP_UI_WALLPAPER_PASSKEY_BYTES\s*\]\s*;\s*' +
+        'uint16_t\s+rebind_error_code\s*;\s*' +
+        'uint8_t\s+rebind_state\s*;\s*' +
+        'uint8_t\s+rebind_seconds_remaining\s*;\s*$')) {
+    throw 'Wallpaper BLE result must append pointer-free rebind values'
+}
+$domainState = [regex]::Match(
+    $domain,
+    '(?s)typedef\s+struct\s*\{(?<body>.*?)\}\s*wallpaper_state_t\s*;')
+if (-not $domainState.Success -or
+    $domainState.Groups['body'].Value.Contains('*') -or
+    $domainState.Groups['body'].Value -notmatch (
+        'uint32_t\s+hold_elapsed_ms\s*;\s*' +
+        'uint16_t\s+rebind_error_code\s*;\s*' +
+        'uint8_t\s+rebind_state\s*;\s*' +
+        'uint8_t\s+rebind_seconds_remaining\s*;\s*$')) {
+    throw 'Wallpaper domain state must append pointer-free rebind values'
+}
+if (($state + $taskHeader + $domain) -match
+        '(?i)#\s*include\s*[<"]wallpaper_(?:rebind_service|ble_transport)\.h[>"]') {
+    throw 'Public Wallpaper value headers expose service or transport details'
+}
 $worker = Get-Content -Raw -LiteralPath $workerPath
 foreach ($requiredPlayback in @(
     'TASK_WALLPAPER_WORKER_PLAYBACK_START',

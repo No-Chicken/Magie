@@ -350,10 +350,10 @@ bool wallpaper_state_select_item(
     return true;
 }
 
-static bool valid_passkey(const char *passkey_text)
+static bool valid_six_digit_passkey(const char *passkey_text)
 {
-    if (passkey_text == NULL || passkey_text[0] == '\0') {
-        return true;
+    if (passkey_text == NULL) {
+        return false;
     }
     for (size_t index = 0U;
          index < APP_UI_WALLPAPER_PASSKEY_BYTES - 1U;
@@ -368,23 +368,39 @@ static bool valid_passkey(const char *passkey_text)
 
 bool wallpaper_state_set_ble_status(
     wallpaper_state_t *state, uint8_t lifecycle, uint8_t status,
-    const char *passkey_text, uint16_t error_code)
+    const char *passkey_text, uint16_t error_code,
+    uint16_t rebind_error_code, uint8_t rebind_state,
+    uint8_t rebind_seconds_remaining)
 {
+    const bool shows_passkey =
+        rebind_state == APP_UI_WALLPAPER_REBIND_ARMED ||
+        rebind_state == APP_UI_WALLPAPER_REBIND_PAIRING;
     if (state == NULL ||
         lifecycle > APP_UI_WALLPAPER_BLE_STOPPING ||
         status > APP_UI_WALLPAPER_BLE_STATUS_ERROR ||
         error_code > APP_UI_WALLPAPER_ERROR_DELETE_FAILED ||
-        !valid_passkey(passkey_text)) {
+        rebind_state > APP_UI_WALLPAPER_REBIND_TERMINAL ||
+        (shows_passkey && !valid_six_digit_passkey(passkey_text))) {
         return false;
     }
     state->ble_lifecycle = lifecycle;
     state->ble_status = status;
     state->error_code = error_code;
     memset(state->passkey_text, 0, sizeof(state->passkey_text));
-    if (passkey_text != NULL && passkey_text[0] != '\0') {
+    if (shows_passkey) {
         memcpy(state->passkey_text, passkey_text,
                APP_UI_WALLPAPER_PASSKEY_BYTES - 1U);
     }
+    state->rebind_error_code =
+        rebind_state == APP_UI_WALLPAPER_REBIND_TERMINAL
+            ? rebind_error_code
+            : 0U;
+    state->rebind_state = rebind_state;
+    state->rebind_seconds_remaining = shows_passkey
+        ? (rebind_seconds_remaining > 30U
+               ? 30U
+               : rebind_seconds_remaining)
+        : 0U;
     return true;
 }
 
@@ -425,6 +441,9 @@ void wallpaper_state_clear_transient(wallpaper_state_t *state)
     state->delete_visible_index = WALLPAPER_NO_VISIBLE_INDEX;
     state->delete_refresh_pending = false;
     memset(state->passkey_text, 0, sizeof(state->passkey_text));
+    state->rebind_error_code = 0U;
+    state->rebind_state = APP_UI_WALLPAPER_REBIND_IDLE;
+    state->rebind_seconds_remaining = 0U;
     wallpaper_state_cancel_transition(state);
     wallpaper_state_cancel_hold(state);
 }

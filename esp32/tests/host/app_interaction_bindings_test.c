@@ -227,6 +227,7 @@ int main(void)
 #else
 
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -250,8 +251,8 @@ _Static_assert(
     APP_UI_COMMAND_VERSION == 6U,
     "Animated wallpaper commands require command ABI version 6");
 _Static_assert(
-    APP_UI_MSG_VERSION == 9U,
-    "Animated wallpaper state requires message ABI version 9");
+    APP_UI_MSG_VERSION == 10U,
+    "Wallpaper rebind state requires message ABI version 10");
 _Static_assert(
     APP_UI_CMD_WALLPAPER_DELETE_REVEAL == APP_UI_CMD_POMODORO_RESET + 1,
     "Wallpaper delete commands must append after the existing ABI");
@@ -285,6 +286,88 @@ _Static_assert(
     sizeof(((app_ui_wallpaper_state_t *)0)->transition_active) ==
         sizeof(uint8_t),
     "Wallpaper UI state must publish its transition lifecycle");
+_Static_assert(
+    sizeof(task_wallpaper_ble_result_t) == 16U,
+    "Wallpaper BLE result ABI must remain exact and value-only");
+_Static_assert(
+    offsetof(task_wallpaper_ble_result_t, lifecycle) == 0U,
+    "Wallpaper BLE lifecycle offset must remain stable");
+_Static_assert(
+    offsetof(task_wallpaper_ble_result_t, status) == 1U,
+    "Wallpaper BLE status offset must remain stable");
+_Static_assert(
+    offsetof(task_wallpaper_ble_result_t, error_code) == 2U,
+    "Wallpaper BLE error offset must remain stable");
+_Static_assert(
+    offsetof(task_wallpaper_ble_result_t, passkey_text) == 4U,
+    "Wallpaper BLE passkey offset must remain stable");
+_Static_assert(
+    offsetof(task_wallpaper_ble_result_t, rebind_error_code) == 12U,
+    "Wallpaper rebind error must append to the BLE result");
+_Static_assert(
+    offsetof(task_wallpaper_ble_result_t, rebind_state) == 14U,
+    "Wallpaper rebind state must append to the BLE result");
+_Static_assert(
+    offsetof(task_wallpaper_ble_result_t,
+             rebind_seconds_remaining) == 15U,
+    "Wallpaper rebind countdown must append to the BLE result");
+_Static_assert(
+    sizeof(wallpaper_state_t) == 380U,
+    "Wallpaper domain state ABI must remain exact and value-only");
+_Static_assert(offsetof(wallpaper_state_t, page) == 0U,
+               "Wallpaper domain page offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, focused_item_id) == 4U,
+               "Wallpaper domain focus ID offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, focused_visible_index) == 8U,
+               "Wallpaper domain focus index offset must remain stable");
+_Static_assert(
+    offsetof(wallpaper_state_t, transition_target_visible_index) == 10U,
+    "Wallpaper domain transition target offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, transition_direction) == 12U,
+               "Wallpaper domain direction offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, transition_active) == 13U,
+               "Wallpaper domain transition offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, delete_visible_index) == 14U,
+               "Wallpaper domain delete index offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, delete_refresh_pending) == 16U,
+               "Wallpaper domain delete refresh offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, transfer_received_bytes) == 20U,
+               "Wallpaper domain received offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, transfer_total_bytes) == 24U,
+               "Wallpaper domain total-byte offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, total_count) == 28U,
+               "Wallpaper domain count offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, custom_capacity) == 30U,
+               "Wallpaper domain capacity offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, page_offset) == 32U,
+               "Wallpaper domain page-window offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, error_code) == 34U,
+               "Wallpaper domain error offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, item_count) == 36U,
+               "Wallpaper domain item-count offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, ble_lifecycle) == 37U,
+               "Wallpaper domain lifecycle offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, ble_status) == 38U,
+               "Wallpaper domain BLE status offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, passkey_text) == 39U,
+               "Wallpaper domain passkey offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, items) == 48U,
+               "Wallpaper domain items offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, hold_active) == 368U,
+               "Wallpaper domain hold offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, hold_ready) == 369U,
+               "Wallpaper domain hold-ready offset must remain stable");
+_Static_assert(offsetof(wallpaper_state_t, hold_elapsed_ms) == 372U,
+               "Wallpaper domain hold elapsed offset must remain stable");
+_Static_assert(
+    offsetof(wallpaper_state_t, rebind_error_code) == 376U,
+    "Wallpaper domain rebind error must append after v9 fields");
+_Static_assert(
+    offsetof(wallpaper_state_t, rebind_state) == 378U,
+    "Wallpaper domain rebind state must append after its error");
+_Static_assert(
+    offsetof(wallpaper_state_t, rebind_seconds_remaining) == 379U,
+    "Wallpaper domain countdown must append after its state");
 
 const lv_font_t eepaki_font_12 = {.line_height = 12U};
 const lv_font_t eepaki_font_16 = {.line_height = 16U};

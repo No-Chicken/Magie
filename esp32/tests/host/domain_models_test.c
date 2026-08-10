@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -398,7 +399,8 @@ static void test_wallpaper_selection_and_repository(void)
     assert(!wallpaper_state_set_ble_status(
         &state, APP_UI_WALLPAPER_BLE_ACTIVE,
         APP_UI_WALLPAPER_BLE_STATUS_PAIRING, "12345",
-        APP_UI_WALLPAPER_ERROR_NONE));
+        APP_UI_WALLPAPER_ERROR_NONE, 0U,
+        APP_UI_WALLPAPER_REBIND_ARMED, 30U));
     assert(wallpaper_state_focus_next(&state));
     assert(state.transition_target_visible_index == 4U);
     assert(state.page_offset == 0U);
@@ -416,8 +418,126 @@ static void test_wallpaper_selection_and_repository(void)
     assert(!wallpaper_state_set_ble_status(
         &state, APP_UI_WALLPAPER_BLE_ACTIVE,
         APP_UI_WALLPAPER_BLE_STATUS_ERROR, "",
-        (uint16_t)(APP_UI_WALLPAPER_ERROR_DELETE_FAILED + 1U)));
+        (uint16_t)(APP_UI_WALLPAPER_ERROR_DELETE_FAILED + 1U),
+        0U, APP_UI_WALLPAPER_REBIND_IDLE, 0U));
     assert(memcmp(&state, &before_invalid_error, sizeof(state)) == 0);
+}
+
+static void test_wallpaper_rebind_reducer_validates_and_preserves_state(void)
+{
+    wallpaper_state_t state;
+    wallpaper_state_init(&state);
+    const app_ui_wallpaper_item_t items[] = {
+        {
+            .item_id = 41U,
+            .kind = APP_UI_WALLPAPER_ITEM_BUILT_IN,
+            .available = 1U,
+            .name = "EEPaki",
+        },
+        {
+            .item_id = 77U,
+            .kind = APP_UI_WALLPAPER_ITEM_CUSTOM,
+            .available = 1U,
+            .media_kind = APP_UI_WALLPAPER_MEDIA_ANIMATION,
+            .package_version = 2U,
+            .frame_count = 9U,
+            .duration_ticks = 1200U,
+            .name = "Motion",
+            .blob_key = "wp_0000004d.bin",
+        },
+    };
+    assert(wallpaper_state_set_repository_page(
+        &state, 2U, 3U, 0U, items, 2U));
+    assert(wallpaper_state_open_app(&state));
+    assert(wallpaper_state_select_item(&state, 77U));
+    assert(wallpaper_state_set_transfer_status(
+        &state, 123U, 456U, APP_UI_WALLPAPER_ERROR_NONE));
+
+    const wallpaper_state_t before_rebind = state;
+    assert(!wallpaper_state_set_ble_status(
+        &state, APP_UI_WALLPAPER_BLE_ACTIVE,
+        APP_UI_WALLPAPER_BLE_STATUS_PAIRING, "123456",
+        APP_UI_WALLPAPER_ERROR_NONE, 0U, 5U, 30U));
+    assert(memcmp(&state, &before_rebind, sizeof(state)) == 0);
+
+    static const char *const invalid_passkeys[] = {
+        "", "12345", "12345x", "1234567",
+    };
+    for (size_t index = 0U;
+         index < sizeof(invalid_passkeys) / sizeof(invalid_passkeys[0]);
+         ++index) {
+        assert(!wallpaper_state_set_ble_status(
+            &state, APP_UI_WALLPAPER_BLE_ACTIVE,
+            APP_UI_WALLPAPER_BLE_STATUS_PAIRING,
+            invalid_passkeys[index], APP_UI_WALLPAPER_ERROR_NONE,
+            10U, APP_UI_WALLPAPER_REBIND_ARMED, 30U));
+        assert(memcmp(&state, &before_rebind, sizeof(state)) == 0);
+    }
+
+    assert(wallpaper_state_set_ble_status(
+        &state, APP_UI_WALLPAPER_BLE_ACTIVE,
+        APP_UI_WALLPAPER_BLE_STATUS_PAIRING, "000042",
+        APP_UI_WALLPAPER_ERROR_NONE, 10U,
+        APP_UI_WALLPAPER_REBIND_ARMED, 31U));
+    assert(state.rebind_state == APP_UI_WALLPAPER_REBIND_ARMED);
+    assert(state.rebind_seconds_remaining == 30U);
+    assert(state.rebind_error_code == 0U);
+    assert(strcmp(state.passkey_text, "000042") == 0);
+
+    assert(wallpaper_state_set_ble_status(
+        &state, APP_UI_WALLPAPER_BLE_ACTIVE,
+        APP_UI_WALLPAPER_BLE_STATUS_PAIRING, "999999",
+        APP_UI_WALLPAPER_ERROR_NONE, 8U,
+        APP_UI_WALLPAPER_REBIND_PAIRING, 12U));
+    assert(state.rebind_state == APP_UI_WALLPAPER_REBIND_PAIRING);
+    assert(state.rebind_seconds_remaining == 12U);
+    assert(state.rebind_error_code == 0U);
+    assert(strcmp(state.passkey_text, "999999") == 0);
+
+    assert(wallpaper_state_set_ble_status(
+        &state, APP_UI_WALLPAPER_BLE_ACTIVE,
+        APP_UI_WALLPAPER_BLE_STATUS_READY, "not-used",
+        APP_UI_WALLPAPER_ERROR_NONE, 9U,
+        APP_UI_WALLPAPER_REBIND_SUCCEEDED, 30U));
+    assert(state.rebind_state == APP_UI_WALLPAPER_REBIND_SUCCEEDED);
+    assert(state.rebind_seconds_remaining == 0U);
+    assert(state.rebind_error_code == 0U);
+    assert(state.passkey_text[0] == '\0');
+
+    assert(wallpaper_state_set_ble_status(
+        &state, APP_UI_WALLPAPER_BLE_ACTIVE,
+        APP_UI_WALLPAPER_BLE_STATUS_ERROR, "123456",
+        APP_UI_WALLPAPER_ERROR_INTERNAL, 10U,
+        APP_UI_WALLPAPER_REBIND_TERMINAL, 19U));
+    assert(state.rebind_state == APP_UI_WALLPAPER_REBIND_TERMINAL);
+    assert(state.rebind_seconds_remaining == 0U);
+    assert(state.rebind_error_code == 10U);
+    assert(state.passkey_text[0] == '\0');
+
+    assert(wallpaper_state_set_ble_status(
+        &state, APP_UI_WALLPAPER_BLE_ACTIVE,
+        APP_UI_WALLPAPER_BLE_STATUS_ADVERTISING, "654321",
+        APP_UI_WALLPAPER_ERROR_NONE, 7U,
+        APP_UI_WALLPAPER_REBIND_IDLE, 29U));
+    assert(state.rebind_state == APP_UI_WALLPAPER_REBIND_IDLE);
+    assert(state.rebind_seconds_remaining == 0U);
+    assert(state.rebind_error_code == 0U);
+    assert(state.passkey_text[0] == '\0');
+
+    assert(state.total_count == before_rebind.total_count);
+    assert(state.custom_capacity == before_rebind.custom_capacity);
+    assert(state.page_offset == before_rebind.page_offset);
+    assert(state.item_count == before_rebind.item_count);
+    assert(memcmp(state.items, before_rebind.items,
+                  sizeof(state.items)) == 0);
+    assert(state.focused_item_id == before_rebind.focused_item_id);
+    assert(state.focused_visible_index ==
+           before_rebind.focused_visible_index);
+    assert(state.page == before_rebind.page);
+    assert(state.transfer_received_bytes ==
+           before_rebind.transfer_received_bytes);
+    assert(state.transfer_total_bytes ==
+           before_rebind.transfer_total_bytes);
 }
 
 static void test_wallpaper_carousel_transition_refresh_and_hold(void)
@@ -596,6 +716,8 @@ static void test_wallpaper_task_bounds_worker_results_and_refreshes_after_commit
             .lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE,
             .status = APP_UI_WALLPAPER_BLE_STATUS_PAIRING,
             .passkey_text = "000042",
+            .rebind_state = APP_UI_WALLPAPER_REBIND_ARMED,
+            .rebind_seconds_remaining = 30U,
         },
     };
     task_wallpaper_worker_result_t transfer = {
@@ -1015,6 +1137,96 @@ static void open_wallpaper_with_builtin(
         task, &current_repository));
     assert(task_wallpaper_tick(task, now_ms));
     assert(task_wallpaper_take_state(task, now_ms, message));
+}
+
+static void test_wallpaper_task_rebind_copy_is_epoch_fenced(void)
+{
+    task_wallpaper_t task;
+    app_ui_msg_t message;
+    open_wallpaper_with_builtin(&task, 1U, &message);
+    const uint64_t epoch = task_wallpaper_session_epoch(&task);
+    task.state.transfer_received_bytes = 222U;
+    task.state.transfer_total_bytes = 444U;
+    task.playback_item_id = 1U;
+    task.playback_request_sequence = 91U;
+    task.playback_permission = APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    const wallpaper_state_t before_rebind = task.state;
+
+    const task_wallpaper_worker_result_t armed = {
+        .session_epoch = epoch,
+        .type = TASK_WALLPAPER_RESULT_BLE_STATUS,
+        .payload.ble = {
+            .lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE,
+            .status = APP_UI_WALLPAPER_BLE_STATUS_PAIRING,
+            .error_code = APP_UI_WALLPAPER_ERROR_NONE,
+            .passkey_text = "123456",
+            .rebind_error_code = 10U,
+            .rebind_state = APP_UI_WALLPAPER_REBIND_ARMED,
+            .rebind_seconds_remaining = 44U,
+        },
+    };
+    assert(task_wallpaper_enqueue_worker_result(&task, &armed));
+    assert(task_wallpaper_tick(&task, 2U));
+    assert(task.state.total_count == before_rebind.total_count);
+    assert(task.state.custom_capacity == before_rebind.custom_capacity);
+    assert(task.state.item_count == before_rebind.item_count);
+    assert(memcmp(task.state.items, before_rebind.items,
+                  sizeof(task.state.items)) == 0);
+    assert(task.state.transfer_received_bytes == 222U);
+    assert(task.state.transfer_total_bytes == 444U);
+    assert(task.playback_item_id == 1U);
+    assert(task.playback_request_sequence == 91U);
+    assert(task.playback_permission ==
+           APP_UI_WALLPAPER_PLAYBACK_ALLOWED);
+    assert(task_wallpaper_take_state(&task, 2U, &message));
+    assert(message.payload.wallpaper.rebind_error_code == 0U);
+    assert(message.payload.wallpaper.rebind_state ==
+           APP_UI_WALLPAPER_REBIND_ARMED);
+    assert(message.payload.wallpaper.rebind_seconds_remaining == 30U);
+    assert(strcmp(message.payload.wallpaper.passkey_text, "123456") == 0);
+    assert(message.payload.wallpaper.total_count == 1U);
+    assert(message.payload.wallpaper.item_count == 1U);
+    assert(message.payload.wallpaper.items[0].item_id == 1U);
+    assert(message.payload.wallpaper.transfer_received_bytes == 222U);
+    assert(message.payload.wallpaper.transfer_total_bytes == 444U);
+    assert(message.payload.wallpaper.playback_item_id == 1U);
+    assert(message.payload.wallpaper.playback_request_sequence == 91U);
+    assert(message.payload.wallpaper.playback_permission ==
+           APP_UI_WALLPAPER_PLAYBACK_ALLOWED);
+
+    const app_ui_wallpaper_state_t v1_snapshot =
+        message.payload.wallpaper;
+    task_wallpaper_worker_result_t pairing = armed;
+    pairing.payload.ble.rebind_error_code = 9U;
+    pairing.payload.ble.rebind_state =
+        APP_UI_WALLPAPER_REBIND_PAIRING;
+    pairing.payload.ble.rebind_seconds_remaining = 12U;
+    assert(task_wallpaper_enqueue_worker_result(&task, &pairing));
+    assert(task_wallpaper_tick(&task, 3U));
+    assert(task_wallpaper_take_state(&task, 3U, &message));
+    assert(memcmp(
+        &message.payload.wallpaper, &v1_snapshot,
+        offsetof(app_ui_wallpaper_state_t, rebind_error_code)) == 0);
+    assert(message.payload.wallpaper.rebind_error_code == 0U);
+    assert(message.payload.wallpaper.rebind_state ==
+           APP_UI_WALLPAPER_REBIND_PAIRING);
+    assert(message.payload.wallpaper.rebind_seconds_remaining == 12U);
+
+    task_wallpaper_t stale_task;
+    open_wallpaper_with_builtin(&stale_task, 10U, &message);
+    task_wallpaper_worker_result_t stale = armed;
+    stale.session_epoch = task_wallpaper_session_epoch(&stale_task);
+    assert(task_wallpaper_enqueue_worker_result(&stale_task, &stale));
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_CLOSE_APP);
+    assert(task_wallpaper_handle_command(&stale_task, &command, 11U));
+    command.type = APP_UI_CMD_OPEN_APP;
+    assert(task_wallpaper_handle_command(&stale_task, &command, 12U));
+    assert(!task_wallpaper_tick(&stale_task, 13U));
+    assert(stale_task.state.rebind_error_code == 0U);
+    assert(stale_task.state.rebind_state == APP_UI_WALLPAPER_REBIND_IDLE);
+    assert(stale_task.state.rebind_seconds_remaining == 0U);
+    assert(stale_task.state.passkey_text[0] == '\0');
 }
 
 static void test_weather_task_uses_one_snapshot_per_open_session(void)
@@ -1868,6 +2080,7 @@ int main(void)
     test_pomodoro_start_pause_reset_and_current_phase_update();
     test_codex_demo_cache_and_formatting();
     test_wallpaper_selection_and_repository();
+    test_wallpaper_rebind_reducer_validates_and_preserves_state();
     test_wallpaper_carousel_transition_refresh_and_hold();
     test_wallpaper_task_bounds_worker_results_and_refreshes_after_commit();
     test_wallpaper_spsc_epoch_interleaving_drops_stale_work();
@@ -1876,6 +2089,7 @@ int main(void)
     test_wallpaper_command_backpressure_has_no_partial_transition();
     test_weather_task_uses_one_snapshot_per_open_session();
     test_weather_task_publishes_error_for_invalid_source();
+    test_wallpaper_task_rebind_copy_is_epoch_fenced();
     test_weather_hold_pipeline_preserves_session_snapshot();
     test_weather_release_catches_up_and_error_state_holds();
     test_pomodoro_task_commands_are_value_only();

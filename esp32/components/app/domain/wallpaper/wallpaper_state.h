@@ -38,6 +38,9 @@ typedef struct {
     bool hold_active;
     bool hold_ready;
     uint32_t hold_elapsed_ms;
+    uint16_t rebind_error_code;
+    uint8_t rebind_state;
+    uint8_t rebind_seconds_remaining;
 } wallpaper_state_t;
 
 void wallpaper_state_init(wallpaper_state_t *state);
@@ -62,7 +65,9 @@ bool wallpaper_state_finish_transition(
 void wallpaper_state_cancel_transition(wallpaper_state_t *state);
 bool wallpaper_state_set_ble_status(
     wallpaper_state_t *state, uint8_t lifecycle, uint8_t status,
-    const char *passkey_text, uint16_t error_code);
+    const char *passkey_text, uint16_t error_code,
+    uint16_t rebind_error_code, uint8_t rebind_state,
+    uint8_t rebind_seconds_remaining);
 bool wallpaper_state_set_transfer_status(
     wallpaper_state_t *state, uint32_t received_bytes,
     uint32_t total_bytes, uint16_t error_code);

@@ -1586,8 +1586,8 @@ foreach ($token in $deleteCommandTokens) {
 foreach ($contract in @(
     @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 6U\r?$';
        Failure = 'Animated wallpaper command ABI version was not advanced to 6' },
-    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 9U\r?$';
-       Failure = 'Animated wallpaper state ABI version was not advanced to 9' },
+    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 10U\r?$';
+       Failure = 'Wallpaper rebind state ABI version was not advanced to 10' },
     @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001';
        Failure = 'Wallpaper delete failure UI-only ABI value is missing' },
     @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002';
@@ -2315,6 +2315,164 @@ foreach ($token in @(
         $failures.Add("Task 6 worker/service binding missing: $token")
     }
 }
+$corePublishUiBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_publish_ui')
+$coreUiFenceBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_ui_candidate_is_eligible')
+$coreConsumeResultBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_consume_result')
+$businessPublishBody = Get-CFunctionBody -Text $worker -Name (
+    'publish_ble_state')
+$rebindBusinessAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_publish_ui')
+$coreEventBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_handle_event')
+$coreBusyBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_handle_busy')
+$corePollBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_poll')
+$workerCurrentCandidateBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_candidate_is_current')
+$workerUiCandidateBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_candidate_ui_is_eligible')
+foreach ($mapping in @(
+    @('WALLPAPER_REBIND_STATE_IDLE',
+      'WALLPAPER_IO_REBIND_UI_IDLE'),
+    @('WALLPAPER_REBIND_STATE_ARMED',
+      'WALLPAPER_IO_REBIND_UI_ARMED'),
+    @('WALLPAPER_REBIND_STATE_SUCCEEDED',
+      'WALLPAPER_IO_REBIND_UI_SUCCEEDED'),
+    @('WALLPAPER_REBIND_STATE_EXPIRED',
+      'WALLPAPER_IO_REBIND_UI_TERMINAL'),
+    @('WALLPAPER_REBIND_STATE_CANCELED',
+      'WALLPAPER_IO_REBIND_UI_TERMINAL'),
+    @('WALLPAPER_REBIND_STATE_ERROR',
+      'WALLPAPER_IO_REBIND_UI_TERMINAL')
+)) {
+    if ($corePublishUiBody -notmatch (
+            '(?s)' + $mapping[0] + '.*?' + $mapping[1])) {
+        $failures.Add(
+            "Rebind worker UI mapping missing: $($mapping[0])")
+    }
+}
+if ($corePublishUiBody -notmatch (
+        '(?s)WALLPAPER_REBIND_STATE_BUSY.*?return\s*;') -or
+    $corePublishUiBody -notmatch (
+        '(?s)pairing_marker.*?candidate.*?' +
+        'WALLPAPER_IO_REBIND_UI_PAIRING')) {
+    $failures.Add(
+        'BUSY can overwrite the active modal or PAIRING is not retained')
+}
+if ($worker -match '\bpairing_started\b' -or
+    $worker -notmatch (
+        '(?s)typedef\s+struct\s*\{\s*bool\s+valid\s*;\s*' +
+        'wallpaper_rebind_candidate_t\s+candidate\s*;\s*\}\s*' +
+        'wallpaper_io_rebind_candidate_marker_t\s*;') -or
+    $worker -notmatch (
+        'wallpaper_io_rebind_candidate_marker_t\s+pairing_marker\s*;')) {
+    $failures.Add(
+        'PAIRING UI state is not bound to one exact candidate marker')
+}
+foreach ($token in @(
+    'worker->connected',
+    'worker->connected_candidate',
+    'wallpaper_io_rebind_candidate_equal',
+    'candidate_is_current',
+    'candidate_ui_is_eligible')) {
+    if (-not $coreUiFenceBody.Contains($token)) {
+        $failures.Add("Candidate UI pre-enqueue fence missing: $token")
+    }
+}
+$uiFenceIndex = $corePublishUiBody.IndexOf(
+    'wallpaper_io_rebind_ui_candidate_is_eligible')
+$uiEnqueueIndex = $corePublishUiBody.IndexOf(
+    'worker->ports.publish_ui')
+if ($uiFenceIndex -lt 0 -or $uiEnqueueIndex -le $uiFenceIndex -or
+    $corePublishUiBody -notmatch (
+        '(?s)begin_pairing.*?pairing_marker\.candidate\s*=\s*\*candidate')) {
+    $failures.Add(
+        'Candidate UI values are not fenced and marked immediately before enqueue')
+}
+if ($coreConsumeResultBody -notmatch (
+        '(?s)result\.ui_ready.*?result\.candidate_ready.*?' +
+        'wallpaper_io_rebind_publish_ui.*?&result\.candidate')) {
+    $failures.Add(
+        'Value-only rebind UI can publish a stale result candidate')
+}
+foreach ($field in @(
+    'rebind_error_code',
+    'rebind_state',
+    'rebind_seconds_remaining'
+)) {
+    if ($businessPublishBody -notmatch (
+            '\.' + $field + '\s*=\s*' + $field)) {
+        $failures.Add(
+            "Business BLE result does not publish value-only field: $field")
+    }
+}
+foreach ($token in @(
+    'status->error',
+    'status->remaining_seconds',
+    'rebind_state',
+    'publish_ble_state(')) {
+    if (-not $rebindBusinessAdapterBody.Contains($token)) {
+        $failures.Add(
+            "Rebind business adapter loses exact value: $token")
+    }
+}
+if ($coreEventBody -notmatch (
+        '(?s)WALLPAPER_IO_REBIND_EVENT_PASSKEY_DISPLAYED.*?' +
+        'wallpaper_rebind_service_pairing\s*\(.*?' +
+        'result\.ui_ready.*?result\.candidate_ready.*?' +
+        'wallpaper_io_rebind_candidate_equal.*?' +
+        'wallpaper_io_rebind_consume_result')) {
+    $failures.Add(
+        'Exact accepted PASSKEY_DISPLAYED does not advance value UI to PAIRING')
+}
+if ($coreEventBody -notmatch (
+        '(?s)identity_accepted.*?wallpaper_io_rebind_marker_matches.*?' +
+        'pairing_marker\.candidate.*?event->candidate')) {
+    $failures.Add(
+        'Accepted identity resolution does not migrate the exact PAIRING marker')
+}
+if ($coreBusyBody -notmatch (
+        '(?s)busy_terminal_marker\.candidate.*?' +
+        'publish_rebind_status.*?wallpaper_io_rebind_publish_ui.*?' +
+        '&worker->busy_terminal_marker\.candidate')) {
+    $failures.Add(
+        'Callback BUSY UI is not re-fenced after status publication')
+}
+foreach ($token in @(
+    'worker->rebind_worker.connected',
+    'worker->rebind_worker.connected_candidate',
+    'wallpaper_io_rebind_candidate_equal',
+    'WALLPAPER_BLE_EVENT_PASSKEY_DISPLAYED')) {
+    if (-not $workerCurrentCandidateBody.Contains($token)) {
+        $failures.Add(
+            "Active candidate currentness is incomplete: $token")
+    }
+}
+foreach ($token in @(
+    'WALLPAPER_BLE_EVENT_DISCONNECTED',
+    'live_connection_candidate_valid',
+    'queued_connected_candidate_valid')) {
+    if ($workerCurrentCandidateBody.Contains($token) -or
+        -not $workerUiCandidateBody.Contains($token)) {
+        $failures.Add(
+            "Active and terminal-UI candidate currentness are not split: $token")
+    }
+}
+if ($corePollBody -notmatch (
+        '(?s)candidate_is_current.*?wallpaper_rebind_service_poll') -or
+    $corePollBody.Contains('candidate_ui_is_eligible') -or
+    $coreUiFenceBody -notmatch (
+        '(?s)WALLPAPER_REBIND_STATE_EXPIRED.*?' +
+        'WALLPAPER_REBIND_STATE_CANCELED.*?' +
+        'WALLPAPER_REBIND_STATE_ERROR.*?' +
+        'candidate_ui_is_eligible')) {
+    $failures.Add(
+        'Held DISCONNECTED currentness can still enter service polling or nonterminal UI')
+}
 foreach ($token in @(
     'wallpaper_ble_transport_snapshot_bond(',
     'wallpaper_ble_transport_delete_bond(',
@@ -2808,7 +2966,7 @@ if ($releaseQueryIndex -lt 0 -or
         'Worker does not retain teardown until exact recovery release')
 }
 if ($corePollBody -notmatch (
-        '(?s)busy_terminal_pending\s*\|\|.*?' +
+        '(?s)busy_terminal_marker\.valid\s*\|\|.*?' +
         '!worker->service->session.active.*?return')) {
     $failures.Add('BUSY terminal state can still re-enter service polling')
 }

@@ -418,8 +418,8 @@ if ($wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_HOME\b' -or
         '\bWALLPAPER_PAGE_(?:GALLERY|FULLSCREEN)\b') {
     throw 'Firmware Wallpaper page ABI is not HOME/CAROUSEL'
 }
-if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 9U\r?$') {
-    throw 'Firmware UI message ABI is not version 9'
+if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 10U\r?$') {
+    throw 'Firmware UI message ABI is not version 10'
 }
 foreach ($fieldContract in @(
     'uint32_t\s+selected_item_id\s*;',
@@ -427,10 +427,26 @@ foreach ($fieldContract in @(
     'uint16_t\s+focused_visible_index\s*;',
     'uint16_t\s+transition_target_visible_index\s*;',
     'int8_t\s+transition_direction\s*;',
-    'uint8_t\s+transition_active\s*;'
+    'uint8_t\s+transition_active\s*;',
+    'uint16_t\s+rebind_error_code\s*;',
+    'uint8_t\s+rebind_state\s*;',
+    'uint8_t\s+rebind_seconds_remaining\s*;'
 )) {
     if ($states -notmatch $fieldContract) {
         throw "Published Wallpaper ABI field missing: $fieldContract"
+    }
+}
+foreach ($rebindState in @(
+    @('IDLE', '0'),
+    @('ARMED', '1'),
+    @('PAIRING', '2'),
+    @('SUCCEEDED', '3'),
+    @('TERMINAL', '4')
+)) {
+    if ($states -notmatch (
+            'APP_UI_WALLPAPER_REBIND_' + $rebindState[0] +
+            '\s*=\s*' + $rebindState[1] + '\s*(?:,|$)')) {
+        throw "Published Wallpaper rebind state missing: $($rebindState[0])"
     }
 }
 
@@ -564,6 +580,6 @@ foreach ($firmwareTest in @(
 }
 
 Write-Output (
-    'EEBADGE_SIMULATOR_PARITY_OK source=locked abi=wallpaper-v8 ' +
+    'EEBADGE_SIMULATOR_PARITY_OK source=locked abi=wallpaper-v10 ' +
     'semantic_entries=simulator+firmware icons=3 hold_arc=420 ' +
     'direct_exit=1')

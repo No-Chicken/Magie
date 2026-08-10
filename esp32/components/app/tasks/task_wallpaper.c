@@ -539,7 +539,9 @@ static bool apply_worker_result(
         }
         return wallpaper_state_set_ble_status(
             &task->state, ble->lifecycle, ble->status,
-            ble->passkey_text, ble->error_code);
+            ble->passkey_text, ble->error_code,
+            ble->rebind_error_code, ble->rebind_state,
+            ble->rebind_seconds_remaining);
     }
     if (result->type == TASK_WALLPAPER_RESULT_TRANSFER_STATUS) {
         const task_wallpaper_transfer_result_t *transfer =
@@ -702,7 +704,8 @@ static bool open_session(task_wallpaper_t *task)
         wallpaper_state_open_app(&task->state)) {
         (void)wallpaper_state_set_ble_status(
             &task->state, APP_UI_WALLPAPER_BLE_STARTING,
-            APP_UI_WALLPAPER_BLE_STATUS_IDLE, "", 0U);
+            APP_UI_WALLPAPER_BLE_STATUS_IDLE, "", 0U, 0U,
+            APP_UI_WALLPAPER_REBIND_IDLE, 0U);
         const uint64_t epoch = advance_session_epoch(task);
         atomic_store_explicit(
             &task->session_open, true, memory_order_release);
@@ -1097,6 +1100,12 @@ bool task_wallpaper_take_state(task_wallpaper_t *task, uint64_t now_ms,
         task->state.transition_direction;
     message->payload.wallpaper.transition_active =
         task->state.transition_active ? 1U : 0U;
+    message->payload.wallpaper.rebind_error_code =
+        task->state.rebind_error_code;
+    message->payload.wallpaper.rebind_state =
+        task->state.rebind_state;
+    message->payload.wallpaper.rebind_seconds_remaining =
+        task->state.rebind_seconds_remaining;
     memcpy(message->payload.wallpaper.passkey_text,
            task->state.passkey_text,
            sizeof(message->payload.wallpaper.passkey_text));
