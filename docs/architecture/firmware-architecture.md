@@ -638,3 +638,94 @@ and frame resources. This exception does not relax any existing prohibition:
 the Wallpaper I/O worker remains the read/write transfer owner; View never
 reads storage; `app` never depends on BSP; and `task_runtime` never receives
 animation bytes or image pixels.
+
+### 15.6 Request-driven Owner rebind
+
+Wallpaper rebind keeps the existing ownership edge and specializes it as:
+
+```text
+NimBLE callback -> bounded queue -> Wallpaper I/O worker -> rebind session/coordinator -> Owner/journal/bond/staging ports
+```
+
+Callbacks only validate bounded metadata, copy the fixed frame, attach the
+session epoch, transport generation, connection incarnation, handle, and peer,
+then enqueue without waiting. They never mutate UI, NVS, SPIFFS, Owner, bond,
+or coordinator state. The Wallpaper I/O worker exclusively owns arbitration,
+the request deadline, passkey lifecycle, notification completion, transaction
+effects, recovery, and value-only UI publication. This preserves the permanent
+`BLE callback -> LVGL or Flash` prohibition.
+
+The authorization model is one logical Owner and at most two physical bonds.
+Only the persisted Owner identity passes media authorization. Two NimBLE slots
+let a distinct old Owner bond coexist with a candidate until commit; an old
+residual bond can encrypt transiently but cannot become a second logical
+Owner. The worker binds each candidate to its complete transport stamps. The
+worker may journal and arm the current connection descriptor before a later
+accepted `IDENTITY_RESOLVED` event migrates it to a distinct resolved identity
+or enters the previous-Owner collision rollback fence. Identity-dependent
+effects after that event use the migrated descriptor or remain held behind the
+collision persistence barrier. RPA identity resolution is therefore a stamped
+migration event, not a prerequisite for the earlier `PREPARED` journal and
+passkey arm.
+
+Opening Wallpaper only enables scoped advertising. Request-driven MITM begins
+only after a valid Rebind REQUEST. First-request arbitration assigns the exact
+connection/stamps/peer/nonce a fixed 30,000 ms window; same-candidate/same-nonce
+retries are idempotent, while conflicting requests report BUSY without moving
+the deadline. Passkey display and same-identity repeat pairing are accepted
+only for that unexpired candidate. The Display Only passkey remains inside the
+transport and value-only UI result; it is never serialized into GATT values.
+
+The portable recovery journal is exactly 202 bytes, version 1, heap-free, and
+CRC-32/ISO-HDLC protected. Its byte phases and layout are fixed: `EERJ` magic
+at 0..3, version at 4, phase/record flags at 5, Owner length at 6, reserved zero
+at 7, nonzero little-endian generation at 8..11, zero-padded Owner bytes at
+12..43, canonical 77-byte local and peer NimBLE security records at 44..120
+and 121..197, then CRC over 0..197 at 198..201. Flags identify local/peer
+security presence, `OWNER_COMMITTED`, previous-Owner presence, and
+same-identity; other bits fail closed. The separate 16-byte generation record
+is versioned, CRC protected, strictly monotonic, and prevents stale journal
+replay.
+
+Each canonical 77-byte security record is itself compiler-layout-independent:
+peer address type is byte 0, address 1..6, bond count 7..8, key size 9, EDIV
+10..11, RAND 12..19, LTK 20..35 and presence 36, IRK 37..52 and presence 53,
+CSRK 54..69 and presence 70, sign counter 71..74, authenticated 75, and Secure
+Connections 76. Every integer is little-endian; absent records are all zero;
+boolean wire values are only 0 or 1.
+
+Before any candidate is armed, the coordinator advances/verifies generation
+and writes/verifies a `PREPARED` journal. For a distinct identity, the old bond
+stays in the second slot. For same identity, the complete old bond snapshot
+must be written and read back before the old record is deleted and NimBLE may
+retry pairing. Owner persistence, exact current-connection authorization, and
+verified `OWNER_COMMITTED` phase transition precede deletion of a distinct old
+bond.
+
+Boot reconciliation uses the persisted Owner plus journal phase as its source
+of truth. `PREPARED` restores the prior/no Owner, restores the same-identity
+snapshot when present, removes candidate residue, reconciles physical bonds,
+and preserves staging. `OWNER_COMMITTED` retains the new Owner, reconciles away
+the old bond, performs success-only staging cleanup, then clears the journal.
+No-journal boot removes every bond not matching the current Owner. Cleanup
+failure stays recoverable and is retried; it never authorizes two Owners.
+
+Before the verified `OWNER_COMMITTED` phase, timeout, cancel, disconnect,
+page/session close, SMP failure, Owner persistence failure, authorization
+failure, or reboot rolls back or restores the prior/no Owner and preserves
+pre-existing staging. After the new Owner is durably written, the exact current
+connection is authorized, and `OWNER_COMMITTED` is verified, rollback is no
+longer permitted. Failure to delete the distinct old bond, abort staging, or
+clear the journal publishes terminal `ERROR/INTERNAL` while the persisted new
+Owner remains the sole logical authority; boot reconciliation retries that
+committed cleanup.
+
+Every path preserves committed static and animated items. The committed path
+alone performs success-only staging cleanup. Gallery/modal values remain
+bounded, pointer-free copies; the dedicated modal alone blocks Wallpaper
+interaction while the passkey is live.
+
+Allowing any nearby phone to request the visible single-connection window is
+an accepted proximity availability risk: an untrusted requester can occupy the
+connection and repeatedly present the 30-second modal. It still cannot become
+Owner without observing and confirming the device-displayed MITM passkey.

@@ -2127,6 +2127,17 @@ $animationWorker = Join-Path $projectRoot (
     'components/bsp_eebadge/bsp_wallpaper_animation.c')
 $architecturePath = Join-Path (Split-Path -Parent $projectRoot) (
     'docs/architecture/firmware-architecture.md')
+$rebindContractArtifacts = @(
+    (Join-Path (Split-Path -Parent $projectRoot) (
+        'docs/protocols/wallpaper-rebind-v1.md')),
+    (Join-Path $projectRoot (
+        'tests/architecture/wallpaper-rebind-contract.test.ps1'))
+)
+foreach ($artifact in $rebindContractArtifacts) {
+    if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
+        throw "Wallpaper rebind contract artifact is missing: $artifact"
+    }
+}
 foreach ($path in @($animationApi, $animationCore, $animationWorker)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Animated wallpaper BSP boundary is missing: $path"
