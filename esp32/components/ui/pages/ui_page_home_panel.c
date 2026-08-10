@@ -169,6 +169,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
 
     s_battery_label = lv_label_create(glass);
     lv_label_set_text(s_battery_label, "--%");
+    lv_obj_set_style_text_color(s_battery_label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     ui_apply_font(s_battery_label, UI_FONT_ROLE_BODY);
     lv_obj_set_align(s_battery_label, LV_ALIGN_TOP_MID);
     lv_obj_set_x(s_battery_label, BATTERY_LABEL_X);

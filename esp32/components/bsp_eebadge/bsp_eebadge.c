@@ -267,7 +267,7 @@ lv_display_t *bsp_display_start(void)
             .ver_res = BOARD_LCD_V_RES,
 #if CONFIG_SPIRAM
             /* PSRAM present: tall double buffer in PSRAM (fast, smooth). */
-            .buffer_height = 50,
+            .buffer_height = 128,
             .use_psram = true,
             .require_double_buffer = true,
 #else
