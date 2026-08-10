@@ -1213,6 +1213,416 @@ static void test_wallpaper_animation_five_preview_cycles_balance_tokens(void)
     }
 }
 
+static app_ui_msg_t wallpaper_pairing_message(
+    uint32_t sequence, const char *passkey, uint8_t seconds,
+    app_ui_wallpaper_rebind_state_t rebind_state)
+{
+    app_ui_msg_t message = wallpaper_full_cache_message(10U, 1U);
+    message.sequence = sequence;
+    message.payload.wallpaper.ble_status =
+        APP_UI_WALLPAPER_BLE_STATUS_PAIRING;
+    message.payload.wallpaper.rebind_state = (uint8_t)rebind_state;
+    message.payload.wallpaper.rebind_seconds_remaining = seconds;
+    if (passkey != NULL) {
+        (void)snprintf(
+            message.payload.wallpaper.passkey_text,
+            sizeof(message.payload.wallpaper.passkey_text),
+            "%s", passkey);
+    }
+    return message;
+}
+
+static lv_obj_t *wallpaper_pairing_overlay(lv_obj_t *face)
+{
+    lv_obj_t *title = fake_lvgl_find_descendant_by_text(
+        face, "Pair new device");
+    if (title == NULL || title->parent == NULL) {
+        return NULL;
+    }
+    return title->parent->parent;
+}
+
+static void assert_wallpaper_pairing_modal_text(
+    lv_obj_t *face, const char *passkey, const char *countdown)
+{
+    lv_obj_t *title = fake_lvgl_find_descendant_by_text(
+        face, "Pair new device");
+    lv_obj_t *code = fake_lvgl_find_descendant_by_text(face, passkey);
+    lv_obj_t *seconds = fake_lvgl_find_descendant_by_text(
+        face, countdown);
+    lv_obj_t *instruction = fake_lvgl_find_descendant_by_text(
+        face, "Confirm this code on your phone");
+    assert(title != NULL && code != NULL && seconds != NULL &&
+           instruction != NULL);
+    assert(fake_lvgl_is_effectively_visible(title));
+    assert(fake_lvgl_is_effectively_visible(code));
+    assert(fake_lvgl_is_effectively_visible(seconds));
+    assert(fake_lvgl_is_effectively_visible(instruction));
+}
+
+static void test_wallpaper_pairing_modal_maps_values_and_blocks_input(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    assert(face != NULL);
+
+    app_ui_msg_t state = wallpaper_full_cache_message(10U, 1U);
+    state.sequence = 100U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    assert(wallpaper_pairing_overlay(face) == NULL);
+    const uint32_t baseline_live = fake_lvgl_live_object_count();
+
+    lv_obj_t *target = wallpaper_target(face);
+    wallpaper_press(target, 220, 220);
+    wallpaper_move(target, 100, 220);
+    assert(wallpaper_view_interaction_active());
+
+    state = wallpaper_pairing_message(
+        101U, "000042", 30U, APP_UI_WALLPAPER_REBIND_ARMED);
+    state.payload.wallpaper.hold_active = 1U;
+    state.payload.wallpaper.hold_percent = 50U;
+    wallpaper_controller_state(&state);
+    lv_obj_t *overlay = wallpaper_pairing_overlay(face);
+    assert(overlay != NULL);
+    assert(!wallpaper_view_interaction_active());
+    assert(fake_lvgl_width(overlay) == 464);
+    assert(fake_lvgl_height(overlay) == 464);
+    assert((fake_lvgl_flags(overlay) & LV_OBJ_FLAG_CLICKABLE) != 0U);
+    assert(fake_lvgl_is_top_child(overlay));
+    assert(fake_lvgl_child_count(overlay) == 1U);
+    assert(fake_lvgl_child_count(
+               fake_lvgl_find_descendant_by_text(
+                   face, "Pair new device")->parent) == 4U);
+    assert_wallpaper_pairing_modal_text(face, "000042", "30s");
+    lv_obj_t *legacy_pairing = fake_lvgl_find_descendant_by_text(
+        face, "Pairing");
+    assert(legacy_pairing == NULL ||
+           !fake_lvgl_is_effectively_visible(legacy_pairing));
+    assert(fake_lvgl_live_timer_count() == 0U);
+
+    const uint32_t creates = fake_lvgl_object_create_count();
+    const uint32_t deletes = fake_lvgl_object_delete_count();
+    ++state.sequence;
+    state.payload.wallpaper.rebind_state =
+        APP_UI_WALLPAPER_REBIND_PAIRING;
+    state.payload.wallpaper.rebind_seconds_remaining = 29U;
+    wallpaper_controller_state(&state);
+    assert(wallpaper_pairing_overlay(face) == overlay);
+    assert_wallpaper_pairing_modal_text(face, "000042", "29s");
+    assert(fake_lvgl_object_create_count() == creates);
+    assert(fake_lvgl_object_delete_count() == deletes);
+    assert(fake_lvgl_live_timer_count() == 0U);
+
+    (void)snprintf(
+        state.payload.wallpaper.passkey_text,
+        sizeof(state.payload.wallpaper.passkey_text), "%s", "999999");
+    assert_wallpaper_pairing_modal_text(face, "000042", "29s");
+
+    reset_command_counts();
+    wallpaper_tap(target, 220, 220);
+    wallpaper_press(target, 220, 220);
+    wallpaper_move(target, 100, 220);
+    wallpaper_release(target, 100, 220);
+    wallpaper_press(target, 220, 220);
+    wallpaper_move(target, 220, 310);
+    wallpaper_release(target, 220, 310);
+    lv_obj_t *delete_label = fake_lvgl_find_descendant_by_text(
+        face, "Delete");
+    assert(delete_label != NULL && delete_label->parent != NULL);
+    assert(lv_obj_send_event(
+               delete_label->parent, LV_EVENT_CLICKED, NULL) ==
+           LV_RESULT_OK);
+    assert(s_command_log_count == 0U);
+
+    ++state.sequence;
+    state.payload.wallpaper.rebind_seconds_remaining = 1U;
+    (void)snprintf(
+        state.payload.wallpaper.passkey_text,
+        sizeof(state.payload.wallpaper.passkey_text), "%s", "000042");
+    wallpaper_controller_state(&state);
+    assert(wallpaper_pairing_overlay(face) == overlay);
+    assert_wallpaper_pairing_modal_text(face, "000042", "1s");
+
+    const uint32_t modal_creates =
+        fake_lvgl_live_object_count() - baseline_live;
+    state.sequence++;
+    state.payload.wallpaper.rebind_state =
+        APP_UI_WALLPAPER_REBIND_TERMINAL;
+    state.payload.wallpaper.rebind_seconds_remaining = 0U;
+    memset(
+        state.payload.wallpaper.passkey_text, 0,
+        sizeof(state.payload.wallpaper.passkey_text));
+    wallpaper_controller_state(&state);
+    assert(wallpaper_pairing_overlay(face) == NULL);
+    assert(fake_lvgl_find_descendant_by_text(face, "000042") == NULL);
+    assert(fake_lvgl_live_object_count() == baseline_live);
+    assert(fake_lvgl_object_delete_count() - deletes == modal_creates);
+    const uint32_t terminal_deletes = fake_lvgl_object_delete_count();
+    wallpaper_controller_state(&state);
+    assert(fake_lvgl_object_delete_count() == terminal_deletes);
+
+    wallpaper_controller_destroy();
+    assert(s_wallpaper_live_images == 0U);
+}
+
+static void test_wallpaper_pairing_modal_validates_and_balances_five_cycles(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    app_ui_msg_t state = wallpaper_full_cache_message(10U, 1U);
+    state.sequence = 200U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    const uint32_t baseline_live = fake_lvgl_live_object_count();
+
+    const struct {
+        const char *passkey;
+        uint8_t seconds;
+        app_ui_wallpaper_rebind_state_t rebind_state;
+    } invalid[] = {
+        {"12345", 30U, APP_UI_WALLPAPER_REBIND_ARMED},
+        {"12345A", 30U, APP_UI_WALLPAPER_REBIND_PAIRING},
+        {"123456", 0U, APP_UI_WALLPAPER_REBIND_ARMED},
+        {"123456", 31U, APP_UI_WALLPAPER_REBIND_PAIRING},
+        {"123456", 30U, APP_UI_WALLPAPER_REBIND_SUCCEEDED},
+    };
+    for (size_t index = 0U;
+         index < sizeof(invalid) / sizeof(invalid[0]); ++index) {
+        state = wallpaper_pairing_message(
+            ++state.sequence, invalid[index].passkey,
+            invalid[index].seconds, invalid[index].rebind_state);
+        wallpaper_controller_state(&state);
+        assert(wallpaper_pairing_overlay(face) == NULL);
+        assert(fake_lvgl_live_object_count() == baseline_live);
+    }
+
+    const uint32_t creates_before = fake_lvgl_object_create_count();
+    const uint32_t deletes_before = fake_lvgl_object_delete_count();
+    for (uint8_t cycle = 0U; cycle < 5U; ++cycle) {
+        state = wallpaper_pairing_message(
+            ++state.sequence, "314159", 30U,
+            APP_UI_WALLPAPER_REBIND_ARMED);
+        wallpaper_controller_state(&state);
+        lv_obj_t *overlay = wallpaper_pairing_overlay(face);
+        assert(overlay != NULL);
+        const uint32_t update_creates =
+            fake_lvgl_object_create_count();
+        const uint32_t update_deletes =
+            fake_lvgl_object_delete_count();
+        ++state.sequence;
+        state.payload.wallpaper.rebind_seconds_remaining = 29U;
+        wallpaper_controller_state(&state);
+        assert(wallpaper_pairing_overlay(face) == overlay);
+        assert(fake_lvgl_object_create_count() == update_creates);
+        assert(fake_lvgl_object_delete_count() == update_deletes);
+        ++state.sequence;
+        state.payload.wallpaper.rebind_state =
+            APP_UI_WALLPAPER_REBIND_IDLE;
+        state.payload.wallpaper.rebind_seconds_remaining = 0U;
+        memset(
+            state.payload.wallpaper.passkey_text, 0,
+            sizeof(state.payload.wallpaper.passkey_text));
+        wallpaper_controller_state(&state);
+        assert(wallpaper_pairing_overlay(face) == NULL);
+        assert(fake_lvgl_live_object_count() == baseline_live);
+        assert(fake_lvgl_live_timer_count() == 0U);
+    }
+    assert(fake_lvgl_object_create_count() - creates_before ==
+           fake_lvgl_object_delete_count() - deletes_before);
+    wallpaper_controller_destroy();
+}
+
+static void test_wallpaper_pairing_modal_hold_exit_and_stale_state_fence(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    s_direct_exit_count = 0U;
+    s_direct_exit_result = ESP_OK;
+
+    task_wallpaper_t task;
+    task_wallpaper_init(&task);
+    const app_ui_command_t open = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_OPEN_APP);
+    assert(task_wallpaper_handle_command(&task, &open, 1U));
+    task_wallpaper_worker_command_t worker_command;
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_RADIO_START);
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_LOAD_PAGE);
+    const task_wallpaper_worker_result_t repository = {
+        .session_epoch = task_wallpaper_session_epoch(&task),
+        .type = TASK_WALLPAPER_RESULT_REPOSITORY_PAGE,
+        .payload.repository = {
+            .total_count = 1U,
+            .custom_capacity = 3U,
+            .item_count = 1U,
+            .items = {{
+                .item_id = 10U,
+                .kind = APP_UI_WALLPAPER_ITEM_BUILT_IN,
+                .available = 1U,
+                .name = "EEPaki",
+            }},
+        },
+    };
+    const task_wallpaper_worker_result_t armed = {
+        .session_epoch = task_wallpaper_session_epoch(&task),
+        .type = TASK_WALLPAPER_RESULT_BLE_STATUS,
+        .payload.ble = {
+            .lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE,
+            .status = APP_UI_WALLPAPER_BLE_STATUS_PAIRING,
+            .passkey_text = "271828",
+            .rebind_state = APP_UI_WALLPAPER_REBIND_ARMED,
+            .rebind_seconds_remaining = 30U,
+        },
+    };
+    assert(task_wallpaper_enqueue_worker_result(&task, &repository));
+    assert(task_wallpaper_enqueue_worker_result(&task, &armed));
+    assert(task_wallpaper_tick(&task, 2U));
+    app_ui_msg_t pairing;
+    assert(task_wallpaper_take_state(&task, 2U, &pairing));
+
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    wallpaper_controller_state(&pairing);
+    wallpaper_finish_cache_warm();
+    lv_obj_t *overlay = wallpaper_pairing_overlay(face);
+    assert(overlay != NULL);
+    assert(fake_lvgl_event_count(overlay, LV_EVENT_PRESSED) == 1U);
+    assert(fake_lvgl_event_count(overlay, LV_EVENT_PRESSING) == 1U);
+    assert(fake_lvgl_event_count(overlay, LV_EVENT_RELEASED) == 1U);
+    assert(fake_lvgl_event_count(overlay, LV_EVENT_CLICKED) == 1U);
+    assert(fake_lvgl_event_count(overlay, LV_EVENT_PRESS_LOST) == 1U);
+    assert(fake_lvgl_event_count(overlay, LV_EVENT_INDEV_RESET) == 1U);
+    assert(fake_lvgl_event_count(overlay, LV_EVENT_CANCEL) == 1U);
+
+    /* A short press routes only the hold lifecycle and cannot exit. */
+    reset_command_counts();
+    fake_lvgl_set_point(220, 220);
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+    assert(s_command_log_count == 1U);
+    assert(s_command_log[0].type == APP_UI_CMD_HOLD_BEGIN);
+    assert(task_wallpaper_handle_command(
+        &task, &s_command_log[0], 100U));
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_command_log_count == 2U);
+    assert(s_command_log[1].type == APP_UI_CMD_HOLD_RELEASE);
+    assert(task_wallpaper_handle_command(
+        &task, &s_command_log[1], 1099U));
+    assert(!task_wallpaper_take_worker_command(
+        &task, &worker_command));
+    assert(task_wallpaper_take_state(&task, 1099U, &pairing));
+    wallpaper_controller_state(&pairing);
+    assert(wallpaper_pairing_overlay(face) == overlay);
+    assert(s_direct_exit_count == 0U);
+
+    /* Movement cancels hold without invoking gallery navigation or close. */
+    reset_command_counts();
+    fake_lvgl_set_point(220, 220);
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+    assert(task_wallpaper_handle_command(
+        &task, &s_command_log[0], 2000U));
+    fake_lvgl_set_point(250, 220);
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_PRESSING, NULL) == LV_RESULT_OK);
+    assert(s_command_log_count == 2U);
+    assert(s_command_log[0].type == APP_UI_CMD_HOLD_BEGIN);
+    assert(s_command_log[1].type == APP_UI_CMD_HOLD_CANCEL);
+    assert(task_wallpaper_handle_command(
+        &task, &s_command_log[1], 2050U));
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_command_log_count == 2U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE] == 0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST] == 0U);
+    assert(s_command_counts[APP_UI_CMD_CLOSE_APP] == 0U);
+    assert(!task_wallpaper_take_worker_command(
+        &task, &worker_command));
+    assert(task_wallpaper_take_state(&task, 2050U, &pairing));
+    wallpaper_controller_state(&pairing);
+    assert(wallpaper_pairing_overlay(face) == overlay);
+
+    /* Cancellation is also exit-only and never becomes a release. */
+    reset_command_counts();
+    fake_lvgl_set_point(220, 220);
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+    assert(task_wallpaper_handle_command(
+        &task, &s_command_log[0], 2200U));
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_CANCEL, NULL) == LV_RESULT_OK);
+    assert(s_command_log_count == 2U);
+    assert(s_command_log[1].type == APP_UI_CMD_HOLD_CANCEL);
+    assert(task_wallpaper_handle_command(
+        &task, &s_command_log[1], 2250U));
+    assert(!task_wallpaper_take_worker_command(
+        &task, &worker_command));
+    assert(task_wallpaper_take_state(&task, 2250U, &pairing));
+    wallpaper_controller_state(&pairing);
+    assert(wallpaper_pairing_overlay(face) == overlay);
+
+    /* A full 2000 ms hold closes through the real fenced task path. */
+    reset_command_counts();
+    fake_lvgl_set_point(220, 220);
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
+    assert(s_command_log_count == 1U);
+    assert(s_command_log[0].type == APP_UI_CMD_HOLD_BEGIN);
+    assert(task_wallpaper_handle_command(
+        &task, &s_command_log[0], 3000U));
+    assert(task_wallpaper_tick(&task, 5000U));
+    app_ui_msg_t progress;
+    assert(task_wallpaper_take_state(&task, 5000U, &progress));
+    assert(progress.payload.wallpaper.hold_active == 1U);
+    assert(progress.payload.wallpaper.hold_percent == 100U);
+    wallpaper_controller_state(&progress);
+    assert(wallpaper_pairing_overlay(face) == overlay);
+    assert(fake_lvgl_is_top_child(overlay));
+    assert(lv_obj_send_event(
+               overlay, LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
+    assert(s_command_log_count == 2U);
+    assert(s_command_log[1].type == APP_UI_CMD_HOLD_RELEASE);
+    assert(task_wallpaper_handle_command(
+        &task, &s_command_log[1], 5000U));
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_CANCEL_TRANSFER);
+    assert(task_wallpaper_take_worker_command(&task, &worker_command));
+    assert(worker_command.type == TASK_WALLPAPER_WORKER_RADIO_STOP);
+    assert(!task_wallpaper_take_worker_command(
+        &task, &worker_command));
+    app_ui_msg_t exited;
+    assert(task_wallpaper_take_state(&task, 5000U, &exited));
+    assert(exited.payload.wallpaper.exit_requested == 1U);
+    wallpaper_controller_state(&exited);
+    assert(wallpaper_pairing_overlay(face) == NULL);
+    assert(s_direct_exit_count == 1U);
+    wallpaper_controller_state(&progress);
+    assert(wallpaper_pairing_overlay(face) == NULL);
+
+    wallpaper_controller_destroy();
+    assert(s_command_counts[APP_UI_CMD_CLOSE_APP] == 1U);
+    assert(s_wallpaper_live_images == 0U);
+}
+
 static void test_wallpaper_animation_start_failure_restores_cover(void)
 {
     fake_lvgl_reset();
@@ -3629,11 +4039,12 @@ static void test_wallpaper_status_progress_error_and_direct_exit(void)
     assert(strcmp(
                fake_lvgl_label_text(
                    fake_lvgl_child_at(face, 2U)),
-               "Pairing") == 0);
+               "") == 0);
     assert(strcmp(
                fake_lvgl_label_text(
                    fake_lvgl_child_at(face, 3U)),
-               "Code 004207") == 0);
+               "") == 0);
+    assert(wallpaper_pairing_overlay(face) == NULL);
 
     message.payload.wallpaper.ble_status =
         APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING;
@@ -6903,6 +7314,9 @@ static void test_wallpaper_stopped_lifecycle_blocks_io_until_restart_release(
 
 int main(void)
 {
+    test_wallpaper_pairing_modal_maps_values_and_blocks_input();
+    test_wallpaper_pairing_modal_validates_and_balances_five_cycles();
+    test_wallpaper_pairing_modal_hold_exit_and_stale_state_fence();
     test_wallpaper_controller_rejects_cross_window_snapshots();
     test_wallpaper_transition_ack_allows_pressed_reversal();
     test_wallpaper_delete_reveal_post_failure_rebounds();
