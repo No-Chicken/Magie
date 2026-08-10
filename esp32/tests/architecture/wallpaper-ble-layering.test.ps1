@@ -191,11 +191,69 @@ foreach ($token in @(
     }
 }
 
-if ($worker -notmatch (
+$commandBody = Get-CFunctionBody -Text $worker -Name 'handle_worker_command'
+$rebindStartBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_radio_start')
+$rebindStartTransactionBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_handle_radio_start')
+$startAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_start_advertising')
+if ($commandBody -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_RADIO_START.*?' +
         'task_wallpaper_worker_command_is_current.*?' +
-        'wallpaper_ble_transport_start_advertising')) {
-    throw 'RADIO_START is not revalidated immediately before side effect'
+        'wallpaper_io_rebind_handle_radio_start')) {
+    throw 'RADIO_START must revalidate before entering the tested rebind core'
+}
+$radioStartBranchStart = $commandBody.IndexOf(
+    'TASK_WALLPAPER_WORKER_RADIO_START')
+$radioStartBranchEnd = $commandBody.IndexOf(
+    'TASK_WALLPAPER_WORKER_LOAD_PAGE', $radioStartBranchStart)
+$radioStartBranch = if ($radioStartBranchStart -ge 0 -and
+    $radioStartBranchEnd -gt $radioStartBranchStart) {
+    $commandBody.Substring(
+        $radioStartBranchStart,
+        $radioStartBranchEnd - $radioStartBranchStart)
+} else {
+    ''
+}
+$radioStartCurrentIndex = $radioStartBranch.IndexOf(
+    'task_wallpaper_worker_command_is_current')
+$radioStartTransactionIndex = $radioStartBranch.IndexOf(
+    'wallpaper_io_rebind_handle_radio_start')
+$radioStartMutationIndex = $radioStartBranch.IndexOf(
+    'wallpaper_io_playback_session_replace')
+if ($radioStartCurrentIndex -lt 0 -or
+    $radioStartTransactionIndex -le $radioStartCurrentIndex -or
+    $radioStartMutationIndex -ge 0) {
+    throw 'RADIO_START mutates outer playback/session before core ownership acceptance'
+}
+$transactionCoreIndex = $rebindStartTransactionBody.IndexOf(
+    'wallpaper_io_rebind_worker_radio_start')
+$transactionPlaybackIndex = $rebindStartTransactionBody.IndexOf(
+    'wallpaper_io_playback_session_replace')
+$transactionEpochIndex = $rebindStartTransactionBody.IndexOf(
+    '*outer_session_epoch = session_epoch')
+$transactionTransferIndex = $rebindStartTransactionBody.IndexOf(
+    'wallpaper_transfer_service_open')
+if ($rebindStartTransactionBody -notmatch (
+        '(?s)!command_is_current.*?' +
+        '!wallpaper_io_rebind_worker_radio_start.*?return\s+false') -or
+    $transactionCoreIndex -lt 0 -or
+    $transactionPlaybackIndex -le $transactionCoreIndex -or
+    $transactionEpochIndex -le $transactionPlaybackIndex -or
+    $transactionTransferIndex -le $transactionEpochIndex) {
+    throw 'RADIO_START transaction does not commit outer state only after core acceptance'
+}
+if ($rebindStartBody -notmatch (
+        '(?s)start_advertising\s*\(.*?false\s*,\s*0U\s*,' +
+        '\s*session_epoch\s*\).*?' +
+        'result\s*==\s*WALLPAPER_BLE_ADVERTISING_FAILED') -or
+    $rebindStartBody.Contains('WALLPAPER_BLE_ADVERTISING_DEFERRED')) {
+    throw 'Rebind core must start with pairing disabled and accept DEFERRED'
+}
+if ($startAdapterBody -notmatch
+        '\bwallpaper_ble_transport_start_advertising\s*\(') {
+    throw 'Rebind advertising adapter does not reach the BLE transport'
 }
 if ($worker -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_LOAD_PAGE.*?' +
@@ -208,11 +266,92 @@ if ($worker -notmatch (
         'wallpaper_transfer_service_close')) {
     throw 'CLOSE teardown does not cancel the active transfer'
 }
-if ($worker -notmatch (
+$rebindStopBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_radio_stop')
+$finishStopBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_finish_transport_stop')
+$stopAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_stop_advertising')
+$beginStopAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_begin_stop')
+$disconnectAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_disconnect_candidate')
+$ackAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_acknowledge_disconnect')
+$stopAckAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_acknowledge_disconnect_for_stop')
+$stopStatusAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_disconnect_stop_status')
+$transportEventBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_transport_event')
+$convertEventBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_rebind_transport_event')
+$coreEventBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_handle_event')
+$consumeResultBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_consume_result')
+$ackRecoveryCoreBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_acknowledge_recovery')
+if ($commandBody -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_RADIO_STOP.*?' +
-        'wallpaper_ble_transport_stop_advertising.*?' +
-        'wallpaper_ble_transport_disconnect')) {
-    throw 'CLOSE teardown does not stop advertising and disconnect'
+        'wallpaper_io_rebind_worker_radio_stop')) {
+    throw 'RADIO_STOP must enter the tested rebind teardown core'
+}
+if ($rebindStopBody -notmatch (
+        '(?s)ports\.begin_stop.*?' +
+        'wallpaper_rebind_service_close.*?' +
+        'ports\.disconnect_candidate.*?' +
+        'wallpaper_io_rebind_finish_transport_stop')) {
+    throw 'Rebind teardown must begin stop before service close and exact disconnect'
+}
+if ($finishStopBody -notmatch (
+        '(?s)teardown_requested.*?transport_stop_quiescent.*?' +
+        '!worker->recovery_blocked.*?transport_session_owned.*?' +
+        'ports\.stop_advertising.*?advertising_requested\s*=\s*false.*?' +
+        'transport_session_owned\s*=\s*false')) {
+    throw 'Advertising must remain held until global transport quiescence and exact recovery drain'
+}
+if ($beginStopAdapterBody -notmatch
+        '\bwallpaper_ble_transport_begin_stop\s*\(' -or
+    $stopAdapterBody -notmatch
+        '\bwallpaper_ble_transport_stop_advertising\s*\(' -or
+    $disconnectAdapterBody -notmatch
+        '\bwallpaper_ble_transport_disconnect_candidate\s*\(' -or
+    $ackAdapterBody -notmatch
+        '\bwallpaper_ble_transport_acknowledge_disconnect_recovery\s*\(' -or
+    $stopAckAdapterBody -notmatch
+        '\bwallpaper_ble_transport_acknowledge_disconnect_for_stop\s*\(' -or
+    $stopStatusAdapterBody -notmatch
+        '\bwallpaper_ble_transport_disconnect_stop_status\s*\(' -or
+    $ackRecoveryCoreBody -notmatch (
+        '(?s)teardown_requested.*?' +
+        'acknowledge_disconnect_for_stop.*?' +
+        'acknowledge_disconnect')) {
+    throw 'Rebind teardown adapters must stop and recover the exact candidate'
+}
+if ($commandBody -match '\bwallpaper_ble_transport_disconnect\s*\(' -or
+    $rebindStopBody -match '\bwallpaper_ble_transport_disconnect\s*\(') {
+    throw 'RADIO_STOP must not bypass exact teardown with generic disconnect'
+}
+if ($transportEventBody -notmatch (
+        '(?s)wallpaper_ble_transport_event_is_current.*?' +
+        'handle_rebind_transport_event') -or
+    $convertEventBody -notmatch
+        '\bwallpaper_io_rebind_worker_handle_event\s*\(' -or
+    $coreEventBody -notmatch (
+        '(?s)WALLPAPER_IO_REBIND_EVENT_DISCONNECTED.*?' +
+        'wallpaper_rebind_service_disconnect.*?' +
+        'wallpaper_io_rebind_consume_result.*?' +
+        'disconnect_requested\s*=\s*false.*?' +
+        'wallpaper_io_rebind_finish_transport_stop') -or
+    $consumeResultBody -notmatch
+        '\bwallpaper_io_rebind_acknowledge_recovery\s*\(' -or
+    $ackRecoveryCoreBody -notmatch (
+        '(?s)recovery_blocked\s*=\s*true.*?' +
+        'ports\.acknowledge_disconnect\s*\(.*?' +
+        'acknowledged_recovery_candidate\s*=\s*\*candidate.*?' +
+        'acknowledged_recovery_pending\s*=\s*true')) {
+    throw 'Disconnect recovery must drain through currentness, service, and exact ack'
 }
 
 if ($runtime -notmatch '\bwallpaper_io_worker_start\s*\(\s*&s_wallpaper\s*\)') {

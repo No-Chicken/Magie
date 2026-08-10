@@ -109,22 +109,6 @@ static void release_callback_context(
     portEXIT_CRITICAL(&transport->callback_context_lock);
 }
 
-static void release_advertising_callback_contexts(
-    wallpaper_ble_transport_t *transport)
-{
-    portENTER_CRITICAL(&transport->callback_context_lock);
-    for (size_t index = 0U;
-         index < WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT; ++index) {
-        wallpaper_ble_callback_context_t *context =
-            &transport->callback_contexts[index];
-        if (context->in_use &&
-            context->connection_incarnation == 0U) {
-            memset(context, 0, sizeof(*context));
-        }
-    }
-    portEXIT_CRITICAL(&transport->callback_context_lock);
-}
-
 static bool snapshot_connection_callback_context(
     wallpaper_ble_transport_t *transport, uint16_t connection_handle,
     wallpaper_ble_stamp_t *stamp)
@@ -158,6 +142,7 @@ static void release_connection_callback_context(
     wallpaper_ble_transport_t *transport,
     wallpaper_ble_stamp_t stamp)
 {
+    bool stop_connect_entered = false;
     portENTER_CRITICAL(&transport->callback_context_lock);
     for (size_t index = 0U;
          index < WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT; ++index) {
@@ -171,11 +156,17 @@ static void release_connection_callback_context(
                 stamp.transport_generation &&
             context->connection_handle ==
                 stamp.connection_handle) {
+            stop_connect_entered = context->stop_connect_entered;
             memset(context, 0, sizeof(*context));
             break;
         }
     }
     portEXIT_CRITICAL(&transport->callback_context_lock);
+    if (stop_connect_entered) {
+        (void)wallpaper_ble_stop_quiescence_connect_exit(
+            &transport->stop_quiescence,
+            stamp.transport_generation);
+    }
 }
 
 static bool stamp_gap_event(
@@ -362,6 +353,83 @@ static void clear_authorization(
     portEXIT_CRITICAL(&transport->authorization_lock);
 }
 
+static void release_all_callback_contexts_after_host_stop(
+    wallpaper_ble_transport_t *transport)
+{
+    portENTER_CRITICAL(&transport->callback_context_lock);
+    memset(transport->callback_contexts, 0,
+           sizeof(transport->callback_contexts));
+    portEXIT_CRITICAL(&transport->callback_context_lock);
+}
+
+static bool mark_callback_stop_connect_entry(
+    wallpaper_ble_callback_context_t *context,
+    uint32_t generation)
+{
+    if (context == NULL || context->transport == NULL) {
+        return false;
+    }
+    wallpaper_ble_transport_t *transport = context->transport;
+    bool marked = false;
+    portENTER_CRITICAL(&transport->callback_context_lock);
+    if (context->in_use &&
+        context->transport_generation == generation &&
+        !context->stop_connect_entered) {
+        context->stop_connect_entered = true;
+        marked = true;
+    }
+    portEXIT_CRITICAL(&transport->callback_context_lock);
+    return marked;
+}
+
+static bool transfer_stop_connect_entry(
+    wallpaper_ble_callback_context_t *source,
+    wallpaper_ble_callback_context_t *destination,
+    uint32_t generation)
+{
+    if (source == NULL || destination == NULL ||
+        source->transport == NULL ||
+        source->transport != destination->transport) {
+        return false;
+    }
+    wallpaper_ble_transport_t *transport = source->transport;
+    bool transferred = false;
+    portENTER_CRITICAL(&transport->callback_context_lock);
+    if (source->in_use && destination->in_use &&
+        source->transport_generation == generation &&
+        destination->transport_generation == generation &&
+        source->stop_connect_entered &&
+        !destination->stop_connect_entered) {
+        source->stop_connect_entered = false;
+        destination->stop_connect_entered = true;
+        transferred = true;
+    }
+    portEXIT_CRITICAL(&transport->callback_context_lock);
+    return transferred;
+}
+
+static void release_callback_context_and_stop_connect(
+    wallpaper_ble_callback_context_t *context,
+    uint32_t generation)
+{
+    if (context == NULL || context->transport == NULL) {
+        return;
+    }
+    wallpaper_ble_transport_t *transport = context->transport;
+    bool stop_connect_entered = false;
+    portENTER_CRITICAL(&transport->callback_context_lock);
+    if (context->in_use &&
+        context->transport_generation == generation) {
+        stop_connect_entered = context->stop_connect_entered;
+        memset(context, 0, sizeof(*context));
+    }
+    portEXIT_CRITICAL(&transport->callback_context_lock);
+    if (stop_connect_entered) {
+        (void)wallpaper_ble_stop_quiescence_connect_exit(
+            &transport->stop_quiescence, generation);
+    }
+}
+
 static void clear_rebind_subscription(
     wallpaper_ble_transport_t *transport)
 {
@@ -506,8 +574,122 @@ static wallpaper_rebind_candidate_t candidate_from_event(
     };
 }
 
+static void clear_stop_tracking_for_generation(
+    wallpaper_ble_transport_t *transport, uint32_t generation)
+{
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    if (transport->disconnect_stop_intent_valid &&
+        transport->disconnect_stop_candidate.transport_generation ==
+            generation) {
+        memset(&transport->disconnect_stop_candidate, 0,
+               sizeof(transport->disconnect_stop_candidate));
+        transport->disconnect_stop_intent_valid = false;
+    }
+    portENTER_CRITICAL(&transport->candidate_lock);
+    if (transport->live_connection_candidate_valid &&
+        transport->live_connection_candidate.transport_generation ==
+            generation) {
+        memset(&transport->live_connection_candidate, 0,
+               sizeof(transport->live_connection_candidate));
+        transport->live_connection_candidate_valid = false;
+    }
+    if (transport->queued_connected_candidate_valid &&
+        transport->queued_connected_candidate.transport_generation ==
+            generation) {
+        memset(&transport->queued_connected_candidate, 0,
+               sizeof(transport->queued_connected_candidate));
+        transport->queued_connected_candidate_valid = false;
+    }
+    portEXIT_CRITICAL(&transport->candidate_lock);
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+}
+
+static bool record_connected_candidate(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event)
+{
+    const wallpaper_rebind_candidate_t candidate =
+        candidate_from_event(event);
+    bool recorded = false;
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    portENTER_CRITICAL(&transport->candidate_lock);
+    if (candidate.session_epoch != 0U &&
+        candidate.connection_incarnation != 0U &&
+        candidate.connection_handle != BLE_HS_CONN_HANDLE_NONE &&
+        candidate.peer.length == 7U &&
+        candidate.session_epoch == atomic_load_explicit(
+            &transport->active_session_epoch, memory_order_acquire) &&
+        candidate.transport_generation == atomic_load_explicit(
+            &transport->transport_generation, memory_order_acquire)) {
+        transport->live_connection_candidate = candidate;
+        transport->live_connection_candidate_valid = true;
+        transport->queued_connected_candidate = candidate;
+        transport->queued_connected_candidate_valid = true;
+        recorded = true;
+    }
+    portEXIT_CRITICAL(&transport->candidate_lock);
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+    return recorded;
+}
+
+static void clear_queued_connected_candidate(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event)
+{
+    const wallpaper_rebind_candidate_t candidate =
+        candidate_from_event(event);
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    portENTER_CRITICAL(&transport->candidate_lock);
+    if (transport->queued_connected_candidate_valid &&
+        rebind_candidates_equal(
+            &transport->queued_connected_candidate, &candidate)) {
+        memset(&transport->queued_connected_candidate, 0,
+               sizeof(transport->queued_connected_candidate));
+        transport->queued_connected_candidate_valid = false;
+    }
+    portEXIT_CRITICAL(&transport->candidate_lock);
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+}
+
+static void clear_live_connection_candidate(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event)
+{
+    const wallpaper_rebind_candidate_t candidate =
+        candidate_from_event(event);
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    portENTER_CRITICAL(&transport->candidate_lock);
+    if (transport->live_connection_candidate_valid &&
+        rebind_candidates_equal(
+            &transport->live_connection_candidate, &candidate)) {
+        memset(&transport->live_connection_candidate, 0,
+               sizeof(transport->live_connection_candidate));
+        transport->live_connection_candidate_valid = false;
+    }
+    portEXIT_CRITICAL(&transport->candidate_lock);
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+}
+
 static void abort_advertising_start(
     void *ctx, uint32_t generation);
+
+static void clear_pending_disconnect_event_locked(
+    wallpaper_ble_transport_t *transport, uint32_t generation)
+{
+    if (wallpaper_ble_disconnect_delivery_clear(
+            &transport->disconnect_delivery, generation)) {
+        memset(&transport->pending_disconnect_event, 0,
+               sizeof(transport->pending_disconnect_event));
+    }
+}
+
+static void clear_pending_disconnect_event(
+    wallpaper_ble_transport_t *transport, uint32_t generation)
+{
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    clear_pending_disconnect_event_locked(transport, generation);
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+}
 
 static void hold_disconnect_recovery(
     wallpaper_ble_transport_t *transport,
@@ -523,9 +705,14 @@ static void hold_disconnect_recovery(
     if (!wallpaper_ble_disconnect_recovery_is_held(
             &transport->disconnect_recovery)) {
         transport->disconnect_recovery_candidate = candidate;
-        if (!wallpaper_ble_disconnect_recovery_hold(
+        if (wallpaper_ble_disconnect_recovery_hold(
                 &transport->disconnect_recovery,
+                candidate.transport_generation) &&
+            wallpaper_ble_disconnect_delivery_begin(
+                &transport->disconnect_delivery,
                 candidate.transport_generation)) {
+            transport->pending_disconnect_event = *event;
+        } else {
             memset(&transport->disconnect_recovery_candidate, 0,
                    sizeof(transport->disconnect_recovery_candidate));
         }
@@ -557,6 +744,92 @@ static void hold_disconnect_recovery(
                WALLPAPER_BLE_RECOVERY_HOLD_FAIL_CLOSED) {
         ESP_LOGE(k_tag, "disconnect fenced readiness generation rollover");
     }
+}
+
+static void complete_pending_disconnect_event_enqueue(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event, bool queued)
+{
+    const wallpaper_rebind_candidate_t candidate =
+        candidate_from_event(event);
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    if (wallpaper_ble_disconnect_recovery_is_held(
+            &transport->disconnect_recovery) &&
+        rebind_candidates_equal(
+            &transport->disconnect_recovery_candidate,
+            &candidate)) {
+        (void)wallpaper_ble_disconnect_delivery_producer_complete(
+            &transport->disconnect_delivery,
+            candidate.transport_generation, queued);
+    }
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+}
+
+static bool consume_queued_disconnect_event(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event)
+{
+    const wallpaper_rebind_candidate_t candidate =
+        candidate_from_event(event);
+    bool consumed = false;
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    const wallpaper_rebind_candidate_t pending_candidate =
+        candidate_from_event(&transport->pending_disconnect_event);
+    if (event->type == WALLPAPER_BLE_EVENT_DISCONNECTED &&
+        rebind_candidates_equal(
+            &pending_candidate,
+            &candidate) &&
+        wallpaper_ble_disconnect_recovery_is_held(
+            &transport->disconnect_recovery) &&
+        rebind_candidates_equal(
+            &transport->disconnect_recovery_candidate,
+            &candidate) &&
+        !(transport->last_acknowledged_disconnect_valid &&
+          rebind_candidates_equal(
+              &transport->last_acknowledged_disconnect,
+              &candidate))) {
+        consumed =
+            wallpaper_ble_disconnect_delivery_consume_queued(
+                &transport->disconnect_delivery,
+                candidate.transport_generation);
+    }
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+    return consumed;
+}
+
+static bool take_pending_disconnect_event(
+    wallpaper_ble_transport_t *transport,
+    uint64_t expected_session_epoch, uint32_t generation,
+    wallpaper_ble_event_t *event)
+{
+    bool taken = false;
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    const wallpaper_rebind_candidate_t pending_candidate =
+        candidate_from_event(&transport->pending_disconnect_event);
+    if (transport->pending_disconnect_event.type ==
+            WALLPAPER_BLE_EVENT_DISCONNECTED &&
+        transport->pending_disconnect_event.session_epoch ==
+            expected_session_epoch &&
+        transport->pending_disconnect_event.transport_generation ==
+            generation &&
+        wallpaper_ble_disconnect_recovery_is_held(
+            &transport->disconnect_recovery) &&
+        wallpaper_ble_disconnect_recovery_generation(
+            &transport->disconnect_recovery) == generation &&
+        rebind_candidates_equal(
+            &transport->disconnect_recovery_candidate,
+            &pending_candidate) &&
+        !(transport->last_acknowledged_disconnect_valid &&
+          rebind_candidates_equal(
+              &transport->last_acknowledged_disconnect,
+              &pending_candidate)) &&
+        wallpaper_ble_disconnect_delivery_take_pending(
+            &transport->disconnect_delivery, generation)) {
+        *event = transport->pending_disconnect_event;
+        taken = true;
+    }
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+    return taken;
 }
 
 static bool candidate_matches_event(
@@ -822,6 +1095,33 @@ int wallpaper_ble_gap_event_callback(
 
     if (event->type == BLE_GAP_EVENT_CONNECT) {
         if (event->connect.status == 0) {
+            const wallpaper_ble_stop_connect_entry_t stop_entry =
+                wallpaper_ble_stop_quiescence_connect_enter(
+                    &transport->stop_quiescence,
+                    callback_generation);
+            if (stop_entry == WALLPAPER_BLE_STOP_CONNECT_STALE ||
+                stop_entry == WALLPAPER_BLE_STOP_CONNECT_SEALED) {
+                const int termination_result = ble_gap_terminate(
+                    event->connect.conn_handle,
+                    BLE_ERR_REM_USER_CONN_TERM);
+                if (termination_result == BLE_HS_ENOTCONN) {
+                    release_callback_context(callback_context);
+                }
+                return 0;
+            }
+            if (!mark_callback_stop_connect_entry(
+                    callback_context, callback_generation)) {
+                const int termination_result = ble_gap_terminate(
+                    event->connect.conn_handle,
+                    BLE_ERR_REM_USER_CONN_TERM);
+                if (termination_result == BLE_HS_ENOTCONN) {
+                    (void)wallpaper_ble_stop_quiescence_connect_exit(
+                        &transport->stop_quiescence,
+                        callback_generation);
+                    release_callback_context(callback_context);
+                }
+                return 0;
+            }
             event_value.type = WALLPAPER_BLE_EVENT_CONNECTED;
             event_value.connection_handle = event->connect.conn_handle;
             struct ble_gap_conn_desc descriptor;
@@ -834,7 +1134,8 @@ int wallpaper_ble_gap_event_callback(
                     event->connect.conn_handle,
                     BLE_ERR_REM_USER_CONN_TERM);
                 if (termination_result == BLE_HS_ENOTCONN) {
-                    release_callback_context(callback_context);
+                    release_callback_context_and_stop_connect(
+                        callback_context, callback_generation);
                 }
                 return 0;
             }
@@ -844,7 +1145,8 @@ int wallpaper_ble_gap_event_callback(
                     event->connect.conn_handle,
                     BLE_ERR_REM_USER_CONN_TERM);
                 if (termination_result == BLE_HS_ENOTCONN) {
-                    release_callback_context(callback_context);
+                    release_callback_context_and_stop_connect(
+                        callback_context, callback_generation);
                 }
                 return 0;
             }
@@ -857,7 +1159,8 @@ int wallpaper_ble_gap_event_callback(
                     event->connect.conn_handle,
                     BLE_ERR_REM_USER_CONN_TERM);
                 if (termination_result == BLE_HS_ENOTCONN) {
-                    release_callback_context(callback_context);
+                    release_callback_context_and_stop_connect(
+                        callback_context, callback_generation);
                 }
                 return 0;
             }
@@ -868,10 +1171,16 @@ int wallpaper_ble_gap_event_callback(
                     connection_stamp.connection_incarnation,
                     connection_stamp.connection_handle);
             if (connection_context == NULL ||
+                !transfer_stop_connect_entry(
+                    callback_context, connection_context,
+                    callback_generation) ||
                 ble_gap_set_event_cb(
-                    event->connect.conn_handle,
-                    wallpaper_ble_gap_event_callback,
-                    connection_context) != 0) {
+                     event->connect.conn_handle,
+                     wallpaper_ble_gap_event_callback,
+                     connection_context) != 0) {
+                (void)transfer_stop_connect_entry(
+                    connection_context, callback_context,
+                    callback_generation);
                 release_callback_context(connection_context);
                 (void)wallpaper_ble_fence_disconnect(
                     &transport->fence, connection_stamp);
@@ -879,7 +1188,8 @@ int wallpaper_ble_gap_event_callback(
                     event->connect.conn_handle,
                     BLE_ERR_REM_USER_CONN_TERM);
                 if (termination_result == BLE_HS_ENOTCONN) {
-                    release_callback_context(callback_context);
+                    release_callback_context_and_stop_connect(
+                        callback_context, callback_generation);
                     if (callback_generation ==
                             wallpaper_ble_transport_generation(
                                 transport) &&
@@ -912,8 +1222,16 @@ int wallpaper_ble_gap_event_callback(
             atomic_store_explicit(
                 &transport->connection_session_epoch,
                 event_value.session_epoch, memory_order_release);
-            if (xQueueSend(
-                    transport->event_queue, &event_value, 0) != pdTRUE) {
+            const bool connected_recorded =
+                record_connected_candidate(transport, &event_value);
+            const bool connected_queued = connected_recorded &&
+                xQueueSend(
+                    transport->event_queue, &event_value, 0) == pdTRUE;
+            if (!connected_queued) {
+                if (connected_recorded) {
+                    clear_queued_connected_candidate(
+                        transport, &event_value);
+                }
                 record_callback_overflow(
                     transport, event_value.transport_generation);
             }
@@ -996,8 +1314,7 @@ int wallpaper_ble_gap_event_callback(
         if (!stamp_bound_gap_event(
                 callback_context, event_value.connection_handle,
                 &event_value)) {
-            release_callback_context(callback_context);
-            return 0;
+            goto disconnect_finally;
         }
         const wallpaper_ble_stamp_t disconnected_stamp = {
             .session_epoch = event_value.session_epoch,
@@ -1015,6 +1332,7 @@ int wallpaper_ble_gap_event_callback(
             wallpaper_ble_notify_guard_disconnect_begin(
                 &transport->notify_guard);
         (void)invalidate_connection_candidate(transport);
+        clear_live_connection_candidate(transport, &event_value);
         clear_authorization(transport);
         clear_rebind_subscription(transport);
         atomic_store_explicit(
@@ -1025,12 +1343,14 @@ int wallpaper_ble_gap_event_callback(
             memory_order_release);
         (void)wallpaper_ble_fence_disconnect(
             &transport->fence, disconnected_stamp);
-        if (xQueueSend(
-                transport->event_queue, &event_value, 0) != pdTRUE) {
+        const bool disconnect_queued = xQueueSend(
+            transport->event_queue, &event_value, 0) == pdTRUE;
+        complete_pending_disconnect_event_enqueue(
+            transport, &event_value, disconnect_queued);
+        if (!disconnect_queued) {
             record_callback_overflow(
                 transport, event_value.transport_generation);
         }
-        release_callback_context(callback_context);
         const bool disconnect_notification_finished =
             notify_disconnect_started &&
             wallpaper_ble_notify_guard_disconnect_finish(
@@ -1039,6 +1359,9 @@ int wallpaper_ble_gap_event_callback(
             finish_disconnect_notification_recovery(
                 transport, event_value.transport_generation);
         }
+disconnect_finally:
+        release_callback_context_and_stop_connect(
+            callback_context, callback_generation);
         return 0;
     }
     if (event->type == BLE_GAP_EVENT_SUBSCRIBE) {
@@ -1300,10 +1623,7 @@ static void abort_advertising_start(
     if (transport == NULL) {
         return;
     }
-    const int result = ble_gap_adv_stop();
-    if (result == 0) {
-        release_advertising_callback_contexts(transport);
-    }
+    (void)ble_gap_adv_stop();
 }
 
 static wallpaper_ble_advertising_result_t
@@ -1316,21 +1636,53 @@ dispatch_advertising_start(
         before_advertising_active_commit, transport);
 }
 
-static bool disconnect_recovery_session_is_current(
+static bool disconnect_recovery_lifecycle_is_current(
     const wallpaper_ble_transport_t *transport,
     const wallpaper_rebind_candidate_t *candidate)
 {
     return transport != NULL && candidate != NULL &&
-           wallpaper_ble_transport_readiness_status(
-               &transport->advertising_readiness,
-               candidate->transport_generation) !=
-               WALLPAPER_BLE_ADVERTISING_FAILED &&
            candidate->session_epoch == atomic_load_explicit(
                &transport->active_session_epoch,
                memory_order_acquire) &&
            candidate->transport_generation == atomic_load_explicit(
                &transport->transport_generation,
                memory_order_acquire);
+}
+
+static bool suppress_disconnect_recovery_resume(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *candidate)
+{
+    if (!wallpaper_ble_transport_readiness_cancel(
+            &transport->advertising_readiness,
+            candidate->transport_generation)) {
+        return false;
+    }
+    transport->disconnect_stop_candidate = *candidate;
+    transport->disconnect_stop_intent_valid = true;
+    return true;
+}
+
+static bool disconnect_recovery_resume_is_suppressed(
+    wallpaper_ble_transport_t *transport, uint32_t generation)
+{
+    bool suppressed = false;
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    if (transport->disconnect_stop_intent_valid &&
+        transport->disconnect_stop_candidate.transport_generation ==
+            generation &&
+        transport->last_acknowledged_disconnect_valid &&
+        rebind_candidates_equal(
+            &transport->disconnect_stop_candidate,
+            &transport->last_acknowledged_disconnect)) {
+        suppressed = true;
+    }
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+    if (suppressed) {
+        (void)wallpaper_ble_transport_readiness_cancel(
+            &transport->advertising_readiness, generation);
+    }
+    return suppressed;
 }
 
 static bool snapshot_disconnect_recovery_candidate(
@@ -1360,7 +1712,7 @@ static bool attempt_disconnect_recovery_completion(
     wallpaper_rebind_candidate_t candidate = {0};
     if (!snapshot_disconnect_recovery_candidate(
             transport, generation, &candidate) ||
-        !disconnect_recovery_session_is_current(
+        !disconnect_recovery_lifecycle_is_current(
             transport, &candidate)) {
         return false;
     }
@@ -1368,7 +1720,7 @@ static bool attempt_disconnect_recovery_completion(
             &transport->notify_guard)) {
         return false;
     }
-    if (!disconnect_recovery_session_is_current(
+    if (!disconnect_recovery_lifecycle_is_current(
             transport, &candidate)) {
         wallpaper_ble_notify_guard_close(&transport->notify_guard);
         return false;
@@ -1376,7 +1728,7 @@ static bool attempt_disconnect_recovery_completion(
 
     bool completed = false;
     portENTER_CRITICAL(&transport->disconnect_recovery_lock);
-    if (disconnect_recovery_session_is_current(
+    if (disconnect_recovery_lifecycle_is_current(
             transport, &candidate) &&
         rebind_candidates_equal(
             &transport->disconnect_recovery_candidate,
@@ -1406,6 +1758,10 @@ static void complete_acknowledged_disconnect_recovery(
     if (completed &&
         !wallpaper_ble_transport_readiness_recovery_release(
             &transport->advertising_readiness, generation)) {
+        return;
+    }
+    if (completed && disconnect_recovery_resume_is_suppressed(
+                         transport, generation)) {
         return;
     }
     (void)dispatch_advertising_start(transport, generation);
@@ -1453,6 +1809,35 @@ static void host_task(void *arg)
     nimble_port_freertos_deinit();
 }
 
+static void release_deinitialized_transport(
+    wallpaper_ble_transport_t *transport)
+{
+    release_all_callback_contexts_after_host_stop(transport);
+    if (transport->event_queue != NULL) {
+        vQueueDelete(transport->event_queue);
+    }
+    if (transport->bond_store_mutex != NULL) {
+        vSemaphoreDelete(transport->bond_store_mutex);
+        transport->bond_store_mutex = NULL;
+    }
+    if (s_transport == transport) {
+        s_transport = NULL;
+    }
+    memset(transport, 0, sizeof(*transport));
+}
+
+static int stop_nimble_host(void *ctx)
+{
+    (void)ctx;
+    return nimble_port_stop();
+}
+
+static int deinit_nimble_host(void *ctx)
+{
+    (void)ctx;
+    return (int)nimble_port_deinit();
+}
+
 esp_err_t wallpaper_ble_transport_init(
     wallpaper_ble_transport_t *transport)
 {
@@ -1478,6 +1863,10 @@ esp_err_t wallpaper_ble_transport_init(
     wallpaper_ble_notify_guard_init(&transport->notify_guard);
     wallpaper_ble_disconnect_recovery_init(
         &transport->disconnect_recovery);
+    wallpaper_ble_stop_quiescence_init(
+        &transport->stop_quiescence);
+    wallpaper_ble_disconnect_delivery_init(
+        &transport->disconnect_delivery);
     wallpaper_ble_transport_readiness_init(
         &transport->advertising_readiness);
     atomic_init(
@@ -1534,12 +1923,13 @@ esp_err_t wallpaper_ble_transport_init(
         ble_gatts_count_cfg(k_services) != 0 ||
         ble_gatts_add_svcs(k_services) != 0 ||
         ble_svc_gap_device_name_set("EEPaki") != 0) {
-        s_transport = NULL;
-        (void)nimble_port_deinit();
-        vQueueDelete(transport->event_queue);
-        transport->event_queue = NULL;
-        vSemaphoreDelete(transport->bond_store_mutex);
-        transport->bond_store_mutex = NULL;
+        transport->initialized = true;
+        transport->host_stopped = true;
+        error = nimble_port_deinit();
+        if (error != ESP_OK) {
+            return error;
+        }
+        release_deinitialized_transport(transport);
         return ESP_FAIL;
     }
     ble_store_config_init();
@@ -1554,26 +1944,58 @@ esp_err_t wallpaper_ble_transport_deinit(
     if (transport == NULL || !transport->initialized) {
         return ESP_OK;
     }
-    wallpaper_ble_transport_stop_advertising(transport);
-    wallpaper_ble_transport_disconnect(transport);
-    if (wallpaper_ble_notify_guard_in_flight(
+    if (atomic_load_explicit(
+            &transport->active_session_epoch,
+            memory_order_acquire) != 0U) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!transport->host_stopped &&
+        wallpaper_ble_notify_guard_in_flight(
             &transport->notify_guard) != 0U) {
         return ESP_ERR_INVALID_STATE;
     }
-    (void)nimble_port_stop();
-    (void)nimble_port_deinit();
-    if (transport->event_queue != NULL) {
-        vQueueDelete(transport->event_queue);
+    const int deinit_error = wallpaper_ble_host_deinit_attempt(
+        &transport->host_stopped, stop_nimble_host,
+        deinit_nimble_host, transport);
+    if (deinit_error != 0) {
+        return (esp_err_t)deinit_error;
     }
-    if (transport->bond_store_mutex != NULL) {
-        vSemaphoreDelete(transport->bond_store_mutex);
-        transport->bond_store_mutex = NULL;
-    }
-    if (s_transport == transport) {
-        s_transport = NULL;
-    }
-    memset(transport, 0, sizeof(*transport));
+    release_deinitialized_transport(transport);
     return ESP_OK;
+}
+
+static bool
+stop_external_state_is_quiescent(
+    wallpaper_ble_transport_t *transport,
+    uint32_t generation)
+{
+    if (transport == NULL || generation == 0U ||
+        generation != atomic_load_explicit(
+            &transport->transport_generation,
+            memory_order_acquire)) {
+        return false;
+    }
+    bool quiescent;
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
+    portENTER_CRITICAL(&transport->candidate_lock);
+    quiescent =
+        !wallpaper_ble_disconnect_recovery_is_held(
+            &transport->disconnect_recovery) &&
+        !wallpaper_ble_transport_readiness_recovery_is_held(
+            &transport->advertising_readiness, generation) &&
+        !transport->live_connection_candidate_valid &&
+        !transport->queued_connected_candidate_valid;
+    portEXIT_CRITICAL(&transport->candidate_lock);
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
+    return quiescent;
+}
+
+static bool stop_advertising_for_quiescence(void *ctx)
+{
+    (void)ctx;
+    const int result = ble_gap_adv_stop();
+    return result == 0 || result == BLE_HS_EALREADY ||
+           result == BLE_HS_ENOTCONN;
 }
 
 static wallpaper_ble_advertising_result_t
@@ -1581,8 +2003,35 @@ rollback_advertising_open(
     wallpaper_ble_transport_t *transport,
     uint32_t generation, bool guard_open)
 {
-    (void)wallpaper_ble_transport_readiness_cancel(
-        &transport->advertising_readiness, generation);
+    const bool stop_requested =
+        wallpaper_ble_stop_quiescence_request(
+            &transport->stop_quiescence, generation);
+    const bool readiness_canceled = stop_requested &&
+        wallpaper_ble_transport_readiness_cancel(
+            &transport->advertising_readiness, generation);
+    const bool advertising_stopped = readiness_canceled &&
+        wallpaper_ble_stop_quiescence_ensure_advertising_stopped(
+            &transport->stop_quiescence, generation,
+            stop_advertising_for_quiescence, transport);
+    const bool external_quiescent = advertising_stopped &&
+        stop_external_state_is_quiescent(
+            transport, generation);
+    const bool stop_sealed = external_quiescent &&
+        wallpaper_ble_stop_quiescence_try_seal(
+            &transport->stop_quiescence, generation,
+            external_quiescent);
+    const bool notify_sealed = stop_sealed &&
+        (guard_open
+             ? wallpaper_ble_notify_guard_try_seal_idle(
+                   &transport->notify_guard)
+             : wallpaper_ble_notify_guard_in_flight(
+                   &transport->notify_guard) == 0U);
+    const bool closed = notify_sealed &&
+        wallpaper_ble_stop_quiescence_finish(
+            &transport->stop_quiescence, generation);
+    if (!closed) {
+        return WALLPAPER_BLE_ADVERTISING_DEFERRED;
+    }
     if (guard_open) {
         wallpaper_ble_notify_guard_close(&transport->notify_guard);
     }
@@ -1605,21 +2054,34 @@ wallpaper_ble_transport_start_advertising(
     bool pairing_enabled, uint32_t passkey,
     uint64_t session_epoch)
 {
-    if (transport == NULL || !transport->initialized ||
-        session_epoch == 0U ||
-        (pairing_enabled && passkey > 999999U)) {
+    if (transport == NULL) {
         return WALLPAPER_BLE_ADVERTISING_FAILED;
     }
+    const uint64_t active_session_epoch = atomic_load_explicit(
+        &transport->active_session_epoch, memory_order_acquire);
     const uint32_t previous_generation = atomic_load_explicit(
         &transport->transport_generation, memory_order_acquire);
-    if (wallpaper_ble_transport_readiness_recovery_is_held(
-            &transport->advertising_readiness,
-            previous_generation)) {
+    const bool recovery_held = transport->initialized &&
+        wallpaper_ble_transport_readiness_recovery_is_held(
+            &transport->advertising_readiness, previous_generation);
+    const wallpaper_ble_start_preflight_t preflight =
+        wallpaper_ble_transport_start_preflight(
+            transport->initialized, active_session_epoch,
+            recovery_held, session_epoch, pairing_enabled, passkey);
+    if (preflight == WALLPAPER_BLE_START_PREFLIGHT_RETAINED) {
+        return WALLPAPER_BLE_ADVERTISING_DEFERRED;
+    }
+    if (preflight == WALLPAPER_BLE_START_PREFLIGHT_REJECTED) {
         return WALLPAPER_BLE_ADVERTISING_FAILED;
     }
+    clear_stop_tracking_for_generation(
+        transport, previous_generation);
+    clear_pending_disconnect_event(transport, previous_generation);
     atomic_store_explicit(
         &transport->active_session_epoch, 0U,
         memory_order_release);
+    clear_stop_tracking_for_generation(
+        transport, previous_generation);
     clear_authorization(transport);
     clear_rebind_subscription(transport);
     wallpaper_ble_transport_clear_candidate_passkey(transport);
@@ -1635,6 +2097,12 @@ wallpaper_ble_transport_start_advertising(
     atomic_store_explicit(
         &transport->transport_generation,
         transport_generation, memory_order_release);
+    if (!wallpaper_ble_stop_quiescence_begin(
+            &transport->stop_quiescence,
+            transport_generation)) {
+        return rollback_advertising_open(
+            transport, transport_generation, false);
+    }
     (void)xQueueReset(transport->event_queue);
     portENTER_CRITICAL(&transport->status_lock);
     transport->status_length = WALLPAPER_STATUS_FRAME_BYTES;
@@ -1672,20 +2140,55 @@ wallpaper_ble_transport_advertising_status(
         &transport->advertising_readiness, generation);
 }
 
-void wallpaper_ble_transport_stop_advertising(
+bool wallpaper_ble_transport_begin_stop(
+    wallpaper_ble_transport_t *transport,
+    uint64_t expected_session_epoch)
+{
+    if (transport == NULL || !transport->initialized ||
+        expected_session_epoch == 0U ||
+        expected_session_epoch != atomic_load_explicit(
+            &transport->active_session_epoch,
+            memory_order_acquire)) {
+        return false;
+    }
+    const uint32_t generation = atomic_load_explicit(
+        &transport->transport_generation, memory_order_acquire);
+    if (!wallpaper_ble_stop_quiescence_request(
+            &transport->stop_quiescence, generation)) {
+        return false;
+    }
+    if (!wallpaper_ble_transport_readiness_cancel(
+            &transport->advertising_readiness, generation)) {
+        return false;
+    }
+    return wallpaper_ble_stop_quiescence_ensure_advertising_stopped(
+        &transport->stop_quiescence, generation,
+        stop_advertising_for_quiescence, transport);
+}
+
+bool wallpaper_ble_transport_stop_advertising(
     wallpaper_ble_transport_t *transport)
 {
     if (transport == NULL || !transport->initialized) {
-        return;
+        return false;
     }
     const uint32_t stopped_generation = atomic_load_explicit(
         &transport->transport_generation, memory_order_acquire);
+    if (!wallpaper_ble_stop_quiescence_finish(
+            &transport->stop_quiescence, stopped_generation)) {
+        return false;
+    }
+    clear_stop_tracking_for_generation(
+        transport, stopped_generation);
+    clear_pending_disconnect_event(transport, stopped_generation);
     (void)wallpaper_ble_transport_readiness_cancel(
         &transport->advertising_readiness, stopped_generation);
     wallpaper_ble_notify_guard_close(&transport->notify_guard);
     atomic_store_explicit(
         &transport->active_session_epoch, 0U,
         memory_order_release);
+    clear_stop_tracking_for_generation(
+        transport, stopped_generation);
     wallpaper_ble_fence_end_session(&transport->fence);
     atomic_store_explicit(
         &transport->transport_generation,
@@ -1703,17 +2206,7 @@ void wallpaper_ble_transport_stop_advertising(
     clear_rebind_subscription(transport);
     wallpaper_ble_transport_clear_candidate_passkey(transport);
     (void)xQueueReset(transport->event_queue);
-    const int result = ble_gap_adv_stop();
-    if (result == 0) {
-        /*
-         * Legacy NimBLE's explicit adv_stop resets the procedure without
-         * emitting ADV_COMPLETE, so the application owns this reclamation.
-         */
-        release_advertising_callback_contexts(transport);
-    }
-    if (result != 0 && result != BLE_HS_EALREADY) {
-        ESP_LOGW(k_tag, "advertising stop failed: %d", result);
-    }
+    return true;
 }
 
 void wallpaper_ble_transport_disconnect(
@@ -1761,10 +2254,22 @@ bool wallpaper_ble_transport_take_event(
         wallpaper_ble_transport_generation(transport);
     while (xQueueReceive(
                transport->event_queue, event, 0) == pdTRUE) {
+        if (event->type == WALLPAPER_BLE_EVENT_CONNECTED) {
+            clear_queued_connected_candidate(transport, event);
+        }
         if (event->session_epoch == expected_session_epoch &&
             event->transport_generation == generation) {
+            if (event->type == WALLPAPER_BLE_EVENT_DISCONNECTED &&
+                !consume_queued_disconnect_event(
+                    transport, event)) {
+                continue;
+            }
             return true;
         }
+    }
+    if (take_pending_disconnect_event(
+            transport, expected_session_epoch, generation, event)) {
+        return true;
     }
     if (wallpaper_ble_fence_take_overflow(
             &transport->fence, generation)) {
@@ -1838,16 +2343,37 @@ bool wallpaper_ble_transport_event_is_current(
     if (transport == NULL || event == NULL) {
         return false;
     }
-    return wallpaper_ble_fence_is_current(
-        &transport->fence,
-        (wallpaper_ble_stamp_t){
-            .session_epoch = event->session_epoch,
-            .connection_incarnation =
-                event->connection_incarnation,
-            .transport_generation =
-                event->transport_generation,
-            .connection_handle = event->connection_handle,
-        });
+    const wallpaper_ble_stamp_t stamp = {
+        .session_epoch = event->session_epoch,
+        .connection_incarnation = event->connection_incarnation,
+        .transport_generation = event->transport_generation,
+        .connection_handle = event->connection_handle,
+    };
+    if (wallpaper_ble_fence_is_current(&transport->fence, stamp)) {
+        return true;
+    }
+    if (event->type != WALLPAPER_BLE_EVENT_DISCONNECTED) {
+        return false;
+    }
+
+    const wallpaper_rebind_candidate_t candidate =
+        candidate_from_event(event);
+    wallpaper_ble_transport_t *mutable_transport =
+        (wallpaper_ble_transport_t *)transport;
+    bool current = false;
+    portENTER_CRITICAL(&mutable_transport->disconnect_recovery_lock);
+    current = wallpaper_ble_disconnect_recovery_is_held(
+                  &transport->disconnect_recovery) &&
+        wallpaper_ble_disconnect_recovery_generation(
+            &transport->disconnect_recovery) ==
+            candidate.transport_generation &&
+        rebind_candidates_equal(
+            &transport->disconnect_recovery_candidate, &candidate) &&
+        !(transport->last_acknowledged_disconnect_valid &&
+          rebind_candidates_equal(
+              &transport->last_acknowledged_disconnect, &candidate));
+    portEXIT_CRITICAL(&mutable_transport->disconnect_recovery_lock);
+    return current;
 }
 
 static bool nonce_is_nonzero(
@@ -1923,6 +2449,7 @@ bool wallpaper_ble_transport_migrate_candidate_identity(
 
     const uint64_t now_ms = (uint64_t)now_us / 1000U;
     bool migrated = false;
+    portENTER_CRITICAL(&transport->disconnect_recovery_lock);
     portENTER_CRITICAL(&transport->candidate_lock);
     if (transport->candidate_passkey.armed &&
         transport->candidate_passkey.deadline_ms != 0U &&
@@ -1931,9 +2458,22 @@ bool wallpaper_ble_transport_migrate_candidate_identity(
             &transport->candidate_passkey.candidate,
             current_candidate)) {
         transport->candidate_passkey.candidate = *resolved_candidate;
+        if (transport->live_connection_candidate_valid &&
+            rebind_candidates_equal(
+                &transport->live_connection_candidate,
+                current_candidate)) {
+            transport->live_connection_candidate = *resolved_candidate;
+        }
+        if (transport->queued_connected_candidate_valid &&
+            rebind_candidates_equal(
+                &transport->queued_connected_candidate,
+                current_candidate)) {
+            transport->queued_connected_candidate = *resolved_candidate;
+        }
         migrated = true;
     }
     portEXIT_CRITICAL(&transport->candidate_lock);
+    portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
     return migrated;
 }
 
@@ -2158,6 +2698,16 @@ bool wallpaper_ble_transport_disconnect_candidate(
         expected_candidate->connection_handle,
         BLE_ERR_REM_USER_CONN_TERM);
     if (result == BLE_HS_ENOTCONN) {
+        const wallpaper_ble_event_t disconnected = {
+            .type = WALLPAPER_BLE_EVENT_DISCONNECTED,
+            .connection_handle = expected_candidate->connection_handle,
+            .session_epoch = expected_candidate->session_epoch,
+            .connection_incarnation =
+                expected_candidate->connection_incarnation,
+            .transport_generation =
+                expected_candidate->transport_generation,
+            .peer = expected_candidate->peer,
+        };
         const wallpaper_ble_stamp_t stamp = {
             .session_epoch = expected_candidate->session_epoch,
             .connection_incarnation =
@@ -2169,6 +2719,7 @@ bool wallpaper_ble_transport_disconnect_candidate(
         };
         (void)wallpaper_ble_fence_disconnect(
             &transport->fence, stamp);
+        clear_live_connection_candidate(transport, &disconnected);
         release_connection_callback_context(transport, stamp);
         return true;
     }
@@ -2197,9 +2748,10 @@ bool wallpaper_ble_transport_disconnect_candidate(
     return false;
 }
 
-bool wallpaper_ble_transport_acknowledge_disconnect_recovery(
+static bool acknowledge_disconnect_recovery(
     wallpaper_ble_transport_t *transport,
-    const wallpaper_rebind_candidate_t *expected_candidate)
+    const wallpaper_rebind_candidate_t *expected_candidate,
+    bool for_stop)
 {
     if (transport == NULL || !transport->initialized ||
         expected_candidate == NULL) {
@@ -2216,17 +2768,45 @@ bool wallpaper_ble_transport_acknowledge_disconnect_recovery(
         rebind_candidates_equal(
             &transport->disconnect_recovery_candidate,
             expected_candidate) &&
-        disconnect_recovery_session_is_current(
+        disconnect_recovery_lifecycle_is_current(
             transport, expected_candidate)) {
-        accepted = wallpaper_ble_disconnect_recovery_acknowledge(
-            &transport->disconnect_recovery,
-            expected_candidate->transport_generation);
+        const bool stop_intent_ready = !for_stop ||
+            suppress_disconnect_recovery_resume(
+                transport, expected_candidate);
+        accepted = stop_intent_ready &&
+            wallpaper_ble_disconnect_recovery_acknowledge(
+                &transport->disconnect_recovery,
+                expected_candidate->transport_generation);
+        if (accepted) {
+            transport->last_acknowledged_disconnect =
+                *expected_candidate;
+            transport->last_acknowledged_disconnect_valid = true;
+            clear_pending_disconnect_event_locked(
+                transport,
+                expected_candidate->transport_generation);
+        }
         completion_requested = accepted;
     } else if (transport->last_acknowledged_disconnect_valid &&
                rebind_candidates_equal(
                    &transport->last_acknowledged_disconnect,
-                   expected_candidate)) {
+                   expected_candidate) &&
+               (!for_stop ||
+                ((!wallpaper_ble_disconnect_recovery_is_held(
+                      &transport->disconnect_recovery) ||
+                  (wallpaper_ble_disconnect_recovery_generation(
+                       &transport->disconnect_recovery) ==
+                       expected_candidate->transport_generation &&
+                   rebind_candidates_equal(
+                       &transport->disconnect_recovery_candidate,
+                       expected_candidate))) &&
+                 transport->disconnect_stop_intent_valid &&
+                 rebind_candidates_equal(
+                     &transport->disconnect_stop_candidate,
+                     expected_candidate)))) {
         accepted = true;
+        clear_pending_disconnect_event_locked(
+            transport,
+            expected_candidate->transport_generation);
     }
     portEXIT_CRITICAL(&transport->disconnect_recovery_lock);
     if (completion_requested) {
@@ -2234,6 +2814,146 @@ bool wallpaper_ble_transport_acknowledge_disconnect_recovery(
             transport, expected_candidate->transport_generation);
     }
     return accepted;
+}
+
+bool wallpaper_ble_transport_acknowledge_disconnect_recovery(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *expected_candidate)
+{
+    return acknowledge_disconnect_recovery(
+        transport, expected_candidate, false);
+}
+
+bool wallpaper_ble_transport_acknowledge_disconnect_for_stop(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *expected_candidate)
+{
+    return acknowledge_disconnect_recovery(
+        transport, expected_candidate, true);
+}
+
+bool wallpaper_ble_transport_disconnect_recovery_released(
+    const wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *expected_candidate)
+{
+    if (transport == NULL || !transport->initialized ||
+        expected_candidate == NULL ||
+        expected_candidate->session_epoch != atomic_load_explicit(
+            &transport->active_session_epoch,
+            memory_order_acquire) ||
+        expected_candidate->transport_generation !=
+            atomic_load_explicit(
+                &transport->transport_generation,
+                memory_order_acquire)) {
+        return false;
+    }
+    wallpaper_ble_transport_t *mutable_transport =
+        (wallpaper_ble_transport_t *)transport;
+    if (!wallpaper_ble_notify_guard_acquire(
+            &mutable_transport->notify_guard)) {
+        return false;
+    }
+    bool released;
+    portENTER_CRITICAL(&mutable_transport->disconnect_recovery_lock);
+    released = transport->last_acknowledged_disconnect_valid &&
+        rebind_candidates_equal(
+            &transport->last_acknowledged_disconnect,
+            expected_candidate) &&
+        !wallpaper_ble_disconnect_recovery_is_held(
+            &transport->disconnect_recovery) &&
+        !wallpaper_ble_transport_readiness_recovery_is_held(
+            &transport->advertising_readiness,
+            expected_candidate->transport_generation);
+    portEXIT_CRITICAL(&mutable_transport->disconnect_recovery_lock);
+    (void)wallpaper_ble_notify_guard_release(
+        &mutable_transport->notify_guard);
+    return released;
+}
+
+static bool stop_replacement_candidate_is_valid(
+    const wallpaper_rebind_candidate_t *candidate,
+    uint64_t session_epoch, uint32_t transport_generation,
+    const wallpaper_rebind_candidate_t *stopped_candidate)
+{
+    return candidate->session_epoch == session_epoch &&
+           candidate->transport_generation == transport_generation &&
+           candidate->connection_incarnation != 0U &&
+           candidate->connection_handle != BLE_HS_CONN_HANDLE_NONE &&
+           candidate->peer.length == 7U &&
+           (stopped_candidate == NULL ||
+            !rebind_candidates_equal(candidate, stopped_candidate));
+}
+
+wallpaper_ble_disconnect_stop_status_t
+wallpaper_ble_transport_disconnect_stop_status(
+    const wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *expected_candidate,
+    wallpaper_rebind_candidate_t *replacement_candidate)
+{
+    if (transport == NULL || !transport->initialized ||
+        replacement_candidate == NULL) {
+        return WALLPAPER_BLE_DISCONNECT_STOP_BLOCKED;
+    }
+    const uint64_t session_epoch = atomic_load_explicit(
+        &transport->active_session_epoch, memory_order_acquire);
+    const uint32_t transport_generation = atomic_load_explicit(
+        &transport->transport_generation, memory_order_acquire);
+    if (session_epoch == 0U || transport_generation == 0U ||
+        (expected_candidate != NULL &&
+         (expected_candidate->session_epoch != session_epoch ||
+          expected_candidate->transport_generation !=
+              transport_generation))) {
+        return WALLPAPER_BLE_DISCONNECT_STOP_BLOCKED;
+    }
+    wallpaper_ble_transport_t *mutable_transport =
+        (wallpaper_ble_transport_t *)transport;
+    wallpaper_ble_disconnect_stop_status_t status =
+        WALLPAPER_BLE_DISCONNECT_STOP_BLOCKED;
+    memset(replacement_candidate, 0, sizeof(*replacement_candidate));
+    portENTER_CRITICAL(&mutable_transport->disconnect_recovery_lock);
+    const bool exact_stop_recovery_complete =
+        expected_candidate == NULL ||
+        (transport->disconnect_stop_intent_valid &&
+         rebind_candidates_equal(
+             &transport->disconnect_stop_candidate,
+             expected_candidate) &&
+         transport->last_acknowledged_disconnect_valid &&
+         rebind_candidates_equal(
+             &transport->last_acknowledged_disconnect,
+             expected_candidate));
+    if (exact_stop_recovery_complete &&
+        !wallpaper_ble_disconnect_recovery_is_held(
+            &transport->disconnect_recovery) &&
+        !wallpaper_ble_transport_readiness_recovery_is_held(
+            &transport->advertising_readiness,
+            transport_generation)) {
+        portENTER_CRITICAL(&mutable_transport->candidate_lock);
+        const wallpaper_rebind_candidate_t *replacement = NULL;
+        if (transport->live_connection_candidate_valid) {
+            replacement = &transport->live_connection_candidate;
+        } else if (transport->queued_connected_candidate_valid) {
+            replacement = &transport->queued_connected_candidate;
+        }
+        if (replacement != NULL) {
+            if (stop_replacement_candidate_is_valid(
+                    replacement, session_epoch,
+                    transport_generation, expected_candidate)) {
+                *replacement_candidate = *replacement;
+                status = WALLPAPER_BLE_DISCONNECT_STOP_RECONNECT;
+            } else {
+                status = WALLPAPER_BLE_DISCONNECT_STOP_BLOCKED;
+            }
+        } else if (wallpaper_ble_stop_quiescence_try_seal(
+                       &mutable_transport->stop_quiescence,
+                       transport_generation, true) &&
+                   wallpaper_ble_notify_guard_try_seal_idle(
+                       &mutable_transport->notify_guard)) {
+            status = WALLPAPER_BLE_DISCONNECT_STOP_QUIESCENT;
+        }
+        portEXIT_CRITICAL(&mutable_transport->candidate_lock);
+    }
+    portEXIT_CRITICAL(&mutable_transport->disconnect_recovery_lock);
+    return status;
 }
 
 static bool owner_identity_to_ble_addr(
@@ -2579,7 +3299,15 @@ bool wallpaper_ble_transport_factory_reset(
     if (transport == NULL || !transport->initialized) {
         return false;
     }
-    wallpaper_ble_transport_stop_advertising(transport);
+    if (atomic_load_explicit(
+            &transport->active_session_epoch,
+            memory_order_acquire) != 0U) {
+        const bool stopped =
+            wallpaper_ble_transport_stop_advertising(transport);
+        if (!stopped) {
+            return false;
+        }
+    }
     wallpaper_ble_transport_disconnect(transport);
     if (!bond_store_lock(transport)) {
         return false;

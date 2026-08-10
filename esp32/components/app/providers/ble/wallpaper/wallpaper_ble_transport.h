@@ -20,9 +20,10 @@
 
 /*
  * NimBLE host callbacks copy at most one negotiated ATT value into this
- * fixed queue and always use a zero-tick send. Queue overflow becomes one
- * coalesced WALLPAPER_BLE_EVENT_BUSY for the I/O worker; it never blocks the
- * host callback.
+ * fixed queue and always use a zero-tick send. A queue-full DISCONNECTED is
+ * retained in one fixed exact-recovery slot and delivered after the FIFO;
+ * other overflow becomes one coalesced WALLPAPER_BLE_EVENT_BUSY. The host
+ * callback never blocks.
  */
 #define WALLPAPER_BLE_CALLBACK_MAX_FRAME_BYTES 512U
 #define WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH 8U
@@ -59,6 +60,7 @@ typedef struct wallpaper_ble_callback_context_t {
     uint64_t connection_incarnation;
     uint32_t transport_generation;
     uint16_t connection_handle;
+    bool stop_connect_entered;
     bool in_use;
 } wallpaper_ble_callback_context_t;
 
@@ -70,6 +72,12 @@ typedef struct {
     bool repeat_pairing_ready;
     bool armed;
 } wallpaper_ble_candidate_passkey_t;
+
+typedef enum {
+    WALLPAPER_BLE_DISCONNECT_STOP_BLOCKED = 0,
+    WALLPAPER_BLE_DISCONNECT_STOP_RECONNECT,
+    WALLPAPER_BLE_DISCONNECT_STOP_QUIESCENT,
+} wallpaper_ble_disconnect_stop_status_t;
 
 typedef struct {
     QueueHandle_t event_queue;
@@ -83,6 +91,7 @@ typedef struct {
     wallpaper_ble_fence_t fence;
     wallpaper_ble_notify_guard_t notify_guard;
     wallpaper_ble_disconnect_recovery_t disconnect_recovery;
+    wallpaper_ble_stop_quiescence_t stop_quiescence;
     wallpaper_ble_transport_readiness_t advertising_readiness;
     _Atomic uint16_t connection_handle;
     _Atomic uint16_t authorized_connection_handle;
@@ -95,10 +104,18 @@ typedef struct {
     wallpaper_ble_candidate_passkey_t candidate_passkey;
     wallpaper_rebind_candidate_t disconnect_recovery_candidate;
     wallpaper_rebind_candidate_t last_acknowledged_disconnect;
+    wallpaper_rebind_candidate_t disconnect_stop_candidate;
+    wallpaper_rebind_candidate_t live_connection_candidate;
+    wallpaper_rebind_candidate_t queued_connected_candidate;
+    wallpaper_ble_event_t pending_disconnect_event;
+    wallpaper_ble_disconnect_delivery_t disconnect_delivery;
     bool authorized_peer_valid;
     bool status_notify_subscribed;
     bool rebind_notify_subscribed;
     bool last_acknowledged_disconnect_valid;
+    bool disconnect_stop_intent_valid;
+    bool live_connection_candidate_valid;
+    bool queued_connected_candidate_valid;
     wallpaper_ble_callback_context_t
         callback_contexts[WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT];
     uint8_t own_address_type;
@@ -111,6 +128,7 @@ typedef struct {
     uint8_t status_value[WALLPAPER_STATUS_FRAME_BYTES];
     uint8_t capabilities_value[WALLPAPER_CAPABILITIES_BYTES];
     uint16_t status_length;
+    bool host_stopped;
     bool initialized;
 } wallpaper_ble_transport_t;
 
@@ -132,8 +150,11 @@ wallpaper_ble_transport_start_advertising(
 wallpaper_ble_advertising_result_t
 wallpaper_ble_transport_advertising_status(
     const wallpaper_ble_transport_t *transport);
-void wallpaper_ble_transport_stop_advertising(
+bool wallpaper_ble_transport_stop_advertising(
     wallpaper_ble_transport_t *transport);
+bool wallpaper_ble_transport_begin_stop(
+    wallpaper_ble_transport_t *transport,
+    uint64_t expected_session_epoch);
 void wallpaper_ble_transport_disconnect(
     wallpaper_ble_transport_t *transport);
 bool wallpaper_ble_transport_disconnect_candidate(
@@ -142,6 +163,17 @@ bool wallpaper_ble_transport_disconnect_candidate(
 bool wallpaper_ble_transport_acknowledge_disconnect_recovery(
     wallpaper_ble_transport_t *transport,
     const wallpaper_rebind_candidate_t *expected_candidate);
+bool wallpaper_ble_transport_acknowledge_disconnect_for_stop(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *expected_candidate);
+bool wallpaper_ble_transport_disconnect_recovery_released(
+    const wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *expected_candidate);
+wallpaper_ble_disconnect_stop_status_t
+wallpaper_ble_transport_disconnect_stop_status(
+    const wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *expected_candidate,
+    wallpaper_rebind_candidate_t *replacement_candidate);
 bool wallpaper_ble_transport_take_event(
     wallpaper_ble_transport_t *transport,
     uint64_t expected_session_epoch,

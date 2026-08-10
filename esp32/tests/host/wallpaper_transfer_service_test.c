@@ -2169,6 +2169,52 @@ static void test_committed_item_survives_later_transfer_errors(void)
     assert(fixture.storage.abort_calls == 1U);
 }
 
+static void test_staging_only_abort_preserves_open_playback_and_repository(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_transfer_service_open(&fixture.service);
+
+    wallpaper_begin_frame_t begin = valid_begin();
+    const wallpaper_transfer_result_t accepted =
+        wallpaper_transfer_service_begin(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID, &begin, 10U);
+    assert(accepted.status_ready);
+    assert(accepted.status.opcode == WALLPAPER_OP_ACCEPTED);
+    assert(accepted.grant_token != 0U);
+    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    const uint16_t repository_count = fixture.service.repository_count;
+    const uint16_t repository_capacity = fixture.service.repository_capacity;
+    assert(fixture.service.staging_live);
+    assert(fixture.service.grant_pending);
+    assert(fixture.service.pending_grant_token != 0U);
+    assert(fixture.service.repository_count == repository_count);
+    assert(fixture.service.repository_capacity == repository_capacity);
+
+    wallpaper_transfer_service_abort_staging_only(&fixture.service);
+
+    assert(fixture.storage.abort_calls == 1U);
+    assert(!fixture.storage.live);
+    assert(!fixture.service.staging_live);
+    assert(!fixture.service.grant_pending);
+    assert(fixture.service.pending_grant_token == 0U);
+    assert(fixture.service.transfer_id == 0U);
+    assert(fixture.service.next_offset == 0U);
+    assert(fixture.service.owner_identity_length == 0U);
+    assert(fixture.service.metadata.total_length == 0U);
+    assert(fixture.service.wallpaper_open);
+    assert(fixture.service.playback_active);
+    assert(fixture.service.repository_count == repository_count);
+    assert(fixture.service.repository_capacity == repository_capacity);
+
+    wallpaper_transfer_service_abort_staging_only(&fixture.service);
+    assert(fixture.storage.abort_calls == 1U);
+    assert(fixture.service.wallpaper_open);
+    assert(fixture.service.playback_active);
+    assert(fixture.service.repository_count == repository_count);
+    assert(fixture.service.repository_capacity == repository_capacity);
+}
+
 int main(void)
 {
     test_initialization_and_adversarial_values();
@@ -2199,6 +2245,7 @@ int main(void)
     test_storage_failure_mapping_at_every_phase();
     test_sized_read_short_and_overrun_results_fail_safely();
     test_committed_item_survives_later_transfer_errors();
+    test_staging_only_abort_preserves_open_playback_and_repository();
     puts("WALLPAPER_TRANSFER_SERVICE_TESTS_OK");
     return 0;
 }

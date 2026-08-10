@@ -10,6 +10,8 @@ $fenceHeaderPath = Join-Path $projectRoot (
     'components/app/providers/ble/wallpaper/wallpaper_ble_fence.h')
 $notifyGuardHeaderPath = Join-Path $projectRoot (
     'components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.h')
+$notifyGuardPath = Join-Path $projectRoot (
+    'components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.c')
 $disconnectRecoveryPath = Join-Path $projectRoot (
     'components/app/providers/ble/wallpaper/wallpaper_ble_disconnect_recovery.c')
 $disconnectRecoveryHeaderPath = Join-Path $projectRoot (
@@ -66,6 +68,7 @@ $transport = Get-Content -Raw -LiteralPath $transportPath
 $transportHeader = Get-Content -Raw -LiteralPath $transportHeaderPath
 $fenceHeader = Get-Content -Raw -LiteralPath $fenceHeaderPath
 $notifyGuardHeader = Get-Content -Raw -LiteralPath $notifyGuardHeaderPath
+$notifyGuard = Get-Content -Raw -LiteralPath $notifyGuardPath
 $disconnectRecovery = Get-Content -Raw -LiteralPath $disconnectRecoveryPath
 $disconnectRecoveryHeader = Get-Content -Raw -LiteralPath (
     $disconnectRecoveryHeaderPath)
@@ -117,12 +120,6 @@ if ($transport -notmatch (
         'GAP callbacks can relabel an old handle with the current incarnation')
 }
 if ($transport -notmatch (
-        '(?s)wallpaper_ble_transport_stop_advertising.*?' +
-        'ble_gap_adv_stop.*?release_advertising_callback_contexts')) {
-    $failures.Add(
-        'Repeated OPEN/CLOSE can exhaust advertising callback contexts')
-}
-if ($transport -notmatch (
         '(?s)ble_gap_set_event_cb.*?!=\s*0.*?' +
         'BLE_HS_ENOTCONN.*?release_callback_context')) {
     $failures.Add(
@@ -130,11 +127,19 @@ if ($transport -notmatch (
 }
 $disconnectBody = Get-CFunctionBody -Text $transport -Name (
     'wallpaper_ble_transport_disconnect')
+$releaseConnectionBody = Get-CFunctionBody -Text $transport -Name (
+    'release_connection_callback_context')
 if ($disconnectBody -notmatch (
         '(?s)snapshot_connection_callback_context.*?' +
         'BLE_HS_ENOTCONN.*?release_connection_callback_context')) {
     $failures.Add(
         'ENOTCONN does not reclaim the exact incarnation callback context')
+}
+if ($releaseConnectionBody -notmatch (
+        '(?s)stop_connect_entered.*?memset.*?' +
+        'wallpaper_ble_stop_quiescence_connect_exit')) {
+    $failures.Add(
+        'Exact ENOTCONN context reclamation leaks stop-connect ownership')
 }
 foreach ($token in @(
     'wallpaper_ble_fence_connect',
@@ -185,11 +190,104 @@ $startBody = Get-CFunctionBody -Text $transport -Name (
     'wallpaper_ble_transport_start_advertising')
 $stopBody = Get-CFunctionBody -Text $transport -Name (
     'wallpaper_ble_transport_stop_advertising')
+$abortAdvertisingBody = Get-CFunctionBody -Text $transport -Name (
+    'abort_advertising_start')
+$rollbackAdvertisingBody = Get-CFunctionBody -Text $transport -Name (
+    'rollback_advertising_open')
+$deinitBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_deinit')
+$releaseDeinitializedBody = Get-CFunctionBody -Text $transport -Name (
+    'release_deinitialized_transport')
 if ($startBody -notmatch '\bxQueueReset\s*\(') {
     $failures.Add('OPEN does not drain stale BLE callback values')
 }
 if ($stopBody -notmatch '\bxQueueReset\s*\(') {
     $failures.Add('CLOSE does not drain stale BLE callback values')
+}
+if ($transportHeader -notmatch (
+        '\bbool\s+wallpaper_ble_transport_stop_advertising\s*\(') -or
+    $stopBody.Contains('release_advertising_callback_contexts') -or
+    $stopBody -notmatch (
+        '(?s)!wallpaper_ble_stop_quiescence_finish.*?return\s+false.*?' +
+        'clear_stop_tracking_for_generation.*?xQueueReset') -or
+    $deinitBody -notmatch (
+        '(?s)wallpaper_ble_host_deinit_attempt.*?' +
+        'release_deinitialized_transport') -or
+    $releaseDeinitializedBody -notmatch (
+        '(?s)release_all_callback_contexts_after_host_stop.*?' +
+        'vQueueDelete.*?vSemaphoreDelete.*?memset')) {
+    $failures.Add(
+        'Final stop is not sealed/closed before mutation or tombstones are reclaimed before host stop')
+}
+if ($abortAdvertisingBody.Contains(
+        'release_advertising_callback_contexts')) {
+    $failures.Add(
+        'Canceled advertising start reuses callback context before host drain')
+}
+if ($rollbackAdvertisingBody -notmatch (
+        '(?s)stop_external_state_is_quiescent.*?' +
+        'wallpaper_ble_stop_quiescence_try_seal')) {
+    $failures.Add(
+        'Advertising rollback seals without proving external transport quiescence')
+}
+$stopExternalStateBody = Get-CFunctionBody -Text $transport -Name (
+    'stop_external_state_is_quiescent')
+if (-not $rollbackAdvertisingBody.Contains(
+        'wallpaper_ble_notify_guard_in_flight')) {
+    $failures.Add(
+        'Advertising rollback lacks a never-opened notify drain proof')
+}
+$rollbackStopSealIndex = $rollbackAdvertisingBody.IndexOf(
+    'wallpaper_ble_stop_quiescence_try_seal')
+$rollbackNotifySealIndex = $rollbackAdvertisingBody.IndexOf(
+    'wallpaper_ble_notify_guard_try_seal_idle')
+if ($rollbackStopSealIndex -lt 0 -or
+    $rollbackNotifySealIndex -le $rollbackStopSealIndex) {
+    $failures.Add(
+        'Advertising rollback can idle-seal notify before CONNECT admission is sealed')
+}
+$rollbackDeferredIndex = $rollbackAdvertisingBody.IndexOf(
+    'return WALLPAPER_BLE_ADVERTISING_DEFERRED')
+$rollbackSessionClearIndex = $rollbackAdvertisingBody.IndexOf(
+    'active_session_epoch, 0U')
+$rollbackFailedIndex = $rollbackAdvertisingBody.IndexOf(
+    'return WALLPAPER_BLE_ADVERTISING_FAILED')
+if ($rollbackDeferredIndex -lt 0 -or
+    $rollbackSessionClearIndex -le $rollbackDeferredIndex -or
+    $rollbackFailedIndex -le $rollbackSessionClearIndex -or
+    [regex]::Matches(
+        $rollbackAdvertisingBody,
+        'return\s+WALLPAPER_BLE_ADVERTISING_FAILED').Count -ne 1) {
+    $failures.Add(
+        'Advertising rollback reports FAILED before CLOSED/session ownership release')
+}
+$startOwnedIndex = $startBody.IndexOf('active_session_epoch')
+$startRecoveryHeldIndex = $startBody.IndexOf(
+    'wallpaper_ble_transport_readiness_recovery_is_held')
+$startPreflightIndex = $startBody.IndexOf(
+    'wallpaper_ble_transport_start_preflight')
+$startRetainedIndex = $startBody.IndexOf(
+    'WALLPAPER_BLE_START_PREFLIGHT_RETAINED')
+$startRejectedIndex = $startBody.IndexOf(
+    'WALLPAPER_BLE_START_PREFLIGHT_REJECTED')
+$startDestructiveIndex = $startBody.IndexOf(
+    'clear_stop_tracking_for_generation')
+if ($startOwnedIndex -lt 0 -or
+    $startRecoveryHeldIndex -le $startOwnedIndex -or
+    $startPreflightIndex -le $startRecoveryHeldIndex -or
+    $startRetainedIndex -le $startPreflightIndex -or
+    $startRejectedIndex -le $startRetainedIndex -or
+    $startDestructiveIndex -le $startRejectedIndex -or
+    -not $disconnectRecovery.Contains(
+        'wallpaper_ble_transport_start_preflight')) {
+    $failures.Add(
+        'Advertising start can report FAILED or clear an already-owned transport session')
+}
+$rollbackPhysicalIndex = $rollbackAdvertisingBody.IndexOf(
+    'wallpaper_ble_stop_quiescence_ensure_advertising_stopped')
+if ($rollbackPhysicalIndex -lt 0) {
+    $failures.Add(
+        'Advertising rollback bypasses the generation-scoped physical-stop owner')
 }
 if ($transport -notmatch (
         '(?s)acquire_callback_context\s*\(.*?' +
@@ -299,7 +397,7 @@ if ($workerStartBody -notmatch (
         'initialization_error\s*!=\s*ESP_OK.*?' +
         'xSemaphoreTake\s*\(\s*worker->worker_exited.*?' +
         'cleanup_start_failure\s*\(\s*worker\s*\).*?' +
-        'return\s+initialization_error\s*;')) {
+        'cleanup_error\s*!=\s*ESP_OK.*?initialization_error')) {
     $failures.Add(
         'Initialization failure is not propagated after confirmed worker exit and cleanup')
 }
@@ -316,6 +414,19 @@ if ($cleanupStartBody -notmatch (
         'memset\s*\(\s*worker\s*,\s*0\s*,\s*sizeof\(\*worker\)\s*\)')) {
     $failures.Add(
         'Failed initialization does not release its handshake and reset retry state')
+}
+if (-not $worker.Contains('bool start_cleanup_pending;') -or
+    $cleanupStartBody -notmatch (
+        '(?s)wallpaper_io_transport_cleanup_retry.*?' +
+        'transport_error\s*!=\s*ESP_OK.*?' +
+        'start_cleanup_pending\s*=\s*true.*?' +
+        'return\s+\(esp_err_t\)transport_error.*?' +
+        'memset') -or
+    $workerStartBody -notmatch (
+        '(?s)start_cleanup_pending.*?cleanup_start_failure.*?' +
+        'cleanup_error\s*!=\s*ESP_OK.*?return\s+cleanup_error')) {
+    $failures.Add(
+        'Worker start-failure cleanup cannot retain and retry a failed transport deinit')
 }
 $startOwnerGateIndex = $workerStartBody.IndexOf(
     'task_wallpaper_io_owner')
@@ -628,15 +739,36 @@ if ($transport.Contains($migrateCandidateName)) {
         $migrateCandidateName)
     foreach ($token in @(
             'candidate_matches_current_connection',
+            'portENTER_CRITICAL(&transport->disconnect_recovery_lock)',
             'portENTER_CRITICAL(&transport->candidate_lock)',
             'transport->candidate_passkey.armed',
             'rebind_candidates_equal(',
             'transport->candidate_passkey.candidate = *resolved_candidate',
+            'transport->live_connection_candidate = *resolved_candidate',
+            'transport->queued_connected_candidate = *resolved_candidate',
             'portEXIT_CRITICAL(&transport->candidate_lock)')) {
         if (-not $migrateCandidateBody.Contains($token)) {
             $failures.Add(
                 "Candidate identity migration is not exact and locked: $token")
         }
+    }
+    $identityRecoveryLockIndex = $migrateCandidateBody.IndexOf(
+        'disconnect_recovery_lock')
+    $identityCandidateLockIndex = $migrateCandidateBody.IndexOf(
+        'candidate_lock')
+    $identityAcceptedIndex = $migrateCandidateBody.IndexOf(
+        'candidate_passkey.candidate = *resolved_candidate')
+    $identityLiveIndex = $migrateCandidateBody.IndexOf(
+        'live_connection_candidate = *resolved_candidate')
+    $identityQueuedIndex = $migrateCandidateBody.IndexOf(
+        'queued_connected_candidate = *resolved_candidate')
+    if ($identityRecoveryLockIndex -lt 0 -or
+        $identityCandidateLockIndex -le $identityRecoveryLockIndex -or
+        $identityAcceptedIndex -le $identityCandidateLockIndex -or
+        $identityLiveIndex -le $identityAcceptedIndex -or
+        $identityQueuedIndex -le $identityAcceptedIndex) {
+        $failures.Add(
+            'Accepted identity does not migrate exact live/queued mirrors under recovery-before-candidate lock order')
     }
 }
 $markRepeatReadyBody = Get-CFunctionBody -Text $transport -Name (
@@ -878,7 +1010,7 @@ if (-not $transportInitBody.Contains('xSemaphoreCreateMutexStatic(')) {
 }
 $transportDeinitBody = Get-CFunctionBody -Text $transport -Name (
     'wallpaper_ble_transport_deinit')
-if (-not $transportDeinitBody.Contains(
+if (-not $releaseDeinitializedBody.Contains(
         'vSemaphoreDelete(transport->bond_store_mutex)')) {
     $failures.Add('Transport does not release its bond-store mutex')
 }
@@ -977,13 +1109,48 @@ if ($disconnectBranchIndex -lt 0 -or
         }
     }
 }
+$eventCurrentBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_event_is_current')
+foreach ($token in @(
+        'wallpaper_ble_fence_is_current(',
+        'WALLPAPER_BLE_EVENT_DISCONNECTED',
+        'disconnect_recovery_lock',
+        'wallpaper_ble_disconnect_recovery_is_held(',
+        'disconnect_recovery_candidate',
+        'rebind_candidates_equal(',
+        'last_acknowledged_disconnect_valid',
+        'last_acknowledged_disconnect')) {
+    if (-not $eventCurrentBody.Contains($token)) {
+        $failures.Add(
+            "Disconnected event currentness is not exact/recovery-held: $token")
+    }
+}
+if ($eventCurrentBody -notmatch (
+        '(?s)if\s*\(.*?wallpaper_ble_fence_is_current.*?' +
+        'return\s+true\s*;.*?event->type\s*!=\s*' +
+        'WALLPAPER_BLE_EVENT_DISCONNECTED.*?return\s+false\s*;')) {
+    $failures.Add(
+        'Only DISCONNECTED may use the held-recovery currentness path')
+}
+$heldCurrentLockIndex = $eventCurrentBody.IndexOf(
+    'portENTER_CRITICAL(&mutable_transport->disconnect_recovery_lock)')
+$heldCurrentCompareIndex = $eventCurrentBody.IndexOf(
+    'rebind_candidates_equal(')
+$heldCurrentUnlockIndex = $eventCurrentBody.IndexOf(
+    'portEXIT_CRITICAL(&mutable_transport->disconnect_recovery_lock)')
+if ($heldCurrentLockIndex -lt 0 -or
+    $heldCurrentCompareIndex -le $heldCurrentLockIndex -or
+    $heldCurrentUnlockIndex -le $heldCurrentCompareIndex) {
+    $failures.Add(
+        'Held DISCONNECTED candidate is not compared under its recovery lock')
+}
 $disconnectAckName =
     'wallpaper_ble_transport_acknowledge_disconnect_recovery'
 if (-not $transportHeader.Contains($disconnectAckName)) {
     $failures.Add('Worker disconnect-recovery acknowledgement API is missing')
 } else {
     $disconnectAckBody = Get-CFunctionBody -Text $transport -Name (
-        $disconnectAckName)
+        'acknowledge_disconnect_recovery')
     foreach ($token in @(
             'disconnect_recovery_lock',
             'wallpaper_ble_disconnect_recovery_acknowledge(',
@@ -1290,8 +1457,44 @@ if ($deinitBody -match '\bwhile\s*\(' -or
 }
 if ($deinitBody -notmatch (
         '(?s)wallpaper_ble_notify_guard_in_flight.*?' +
-        'return\s+ESP_ERR_INVALID_STATE.*?nimble_port_deinit')) {
+        'return\s+ESP_ERR_INVALID_STATE.*?' +
+        'wallpaper_ble_host_deinit_attempt')) {
     $failures.Add('Deinit does not fail finitely before destroying active notify state')
+}
+if ($deinitBody.Contains(
+        'wallpaper_ble_transport_stop_advertising') -or
+    $deinitBody -notmatch (
+        '(?s)active_session_epoch.*?!=\s*0U.*?' +
+        'return\s+ESP_ERR_INVALID_STATE.*?' +
+        'wallpaper_ble_host_deinit_attempt')) {
+    $failures.Add(
+        'Deinit mutates an active transport before host stop has succeeded')
+}
+if (-not $transportHeader.Contains('bool host_stopped;') -or
+    $deinitBody -notmatch (
+        '(?s)wallpaper_ble_host_deinit_attempt.*?' +
+        'deinit_error\s*!=\s*0.*?return.*?' +
+        'release_deinitialized_transport') -or
+    $transport -notmatch (
+        '(?s)stop_nimble_host.*?nimble_port_stop\s*\(\s*\).*?' +
+        'deinit_nimble_host.*?nimble_port_deinit\s*\(\s*\)') -or
+    $notifyGuard -notmatch (
+        '(?s)wallpaper_ble_host_deinit_attempt.*?' +
+        '!\*host_stopped.*?stop_host.*?stop_error\s*!=\s*0.*?' +
+        'return\s+stop_error.*?\*host_stopped\s*=\s*true.*?' +
+        'return\s+deinit_host') -or
+    $releaseDeinitializedBody -notmatch (
+        '(?s)release_all_callback_contexts_after_host_stop.*?' +
+        'vQueueDelete.*?vSemaphoreDelete.*?memset')) {
+    $failures.Add(
+        'Deinit does not retain all resources across stop/deinit failure and retry its exact phase')
+}
+$initDeinitIndex = $transportInitBody.IndexOf('nimble_port_deinit')
+if ($initDeinitIndex -ge 0 -and
+    ($transportInitBody.Contains('(void)nimble_port_deinit()') -or
+     -not $transportInitBody.Contains('host_stopped'))) {
+    $failures.Add(
+        'Transport initialization failure discards a failed NimBLE deinit')
 }
 $publishTransferBody = Get-CFunctionBody -Text $worker -Name (
     'publish_transfer_result')
@@ -1870,7 +2073,7 @@ $resetTransportIndex = $performFactoryResetBody.IndexOf(
 $resetRepositoryIndex = $performFactoryResetBody.IndexOf(
     'wallpaper_repository_factory_reset')
 $resetOwnerStoreIndex = $performFactoryResetBody.IndexOf(
-    'wallpaper_owner_store_factory_reset')
+    'wallpaper_io_rebind_worker_factory_reset')
 $resetServiceIndex = $performFactoryResetBody.IndexOf(
     'wallpaper_transfer_service_factory_reset')
 $resetPublishIndex = $performFactoryResetBody.IndexOf(
@@ -1979,7 +2182,7 @@ foreach ($token in @(
     'wallpaper_io_shutdown_guard_request_stop',
     'worker_exited',
     'WALLPAPER_IO_STOP_TIMEOUT_MS',
-    'wallpaper_ble_transport_deinit'
+    'wallpaper_io_transport_cleanup_retry'
 )) {
     if (-not $workerStopBody.Contains($token)) {
         $failures.Add("Cooperative worker stop missing: $token")
@@ -2011,7 +2214,8 @@ $stopAlreadyRequestedIndex = $workerStopBody.IndexOf(
 $stopAcquireIndex = $workerStopBody.IndexOf(
     'task_wallpaper_try_acquire_closed_lifecycle')
 $waitIndex = $workerStopBody.IndexOf('xSemaphoreTake(worker->worker_exited')
-$deinitIndex = $workerStopBody.IndexOf('wallpaper_ble_transport_deinit')
+$deinitIndex = $workerStopBody.IndexOf(
+    'wallpaper_io_transport_cleanup_retry')
 if ($stopAlreadyRequestedIndex -lt 0 -or
     $stopAcquireIndex -le $stopAlreadyRequestedIndex -or
     $requestIndex -le $stopAcquireIndex -or
@@ -2019,6 +2223,27 @@ if ($stopAlreadyRequestedIndex -lt 0 -or
     $deinitIndex -le $waitIndex) {
     $failures.Add(
         'Shutdown order is not retry-check -> reserve -> stop-request -> worker-exited -> transport-deinit')
+}
+if ($workerStopBody -notmatch (
+        '(?s)if\s*\(\s*worker->transport_initialized\s*\).*?' +
+        'wallpaper_io_transport_cleanup_retry.*?' +
+        'transport_error\s*!=\s*ESP_OK.*?' +
+        'return\s+\(esp_err_t\)transport_error.*?' +
+        '\}')) {
+    $failures.Add(
+        'Worker shutdown does not retain transport ownership for a later deinit retry')
+}
+$transportCleanupAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'deinit_worker_transport')
+if (-not $transportCleanupAdapterBody.Contains(
+        'wallpaper_ble_transport_deinit') -or
+    $worker -notmatch (
+        '(?s)wallpaper_io_transport_cleanup_retry.*?' +
+        '!\*transport_initialized.*?deinit_transport.*?' +
+        'error\s*!=\s*0.*?return\s+error.*?' +
+        '\*transport_initialized\s*=\s*false')) {
+    $failures.Add(
+        'Worker deinit retry seam is not bound to the real transport result')
 }
 if ($workerStopBody -notmatch (
         '(?s)if\s*\(\s*!wallpaper_io_shutdown_guard_stop_requested' +
@@ -2072,6 +2297,538 @@ if ($rollbackBody -notmatch (
         '(?s)wallpaper_io_worker_stop\s*\(\s*\).*?' +
         'return\s+stop_error')) {
     $failures.Add('Runtime rollback does not propagate worker-stop failure')
+}
+
+foreach ($token in @(
+    'wallpaper_rebind_service_t rebind',
+    'wallpaper_io_rebind_worker_t rebind_worker',
+    'rebind_service_ports(',
+    'rebind_worker_ports(',
+    'wallpaper_rebind_service_init(',
+    'wallpaper_io_rebind_worker_reconcile_boot(',
+    'wallpaper_io_rebind_worker_radio_start(',
+    'wallpaper_io_rebind_worker_handle_event(',
+    'wallpaper_io_rebind_worker_poll(',
+    'wallpaper_transfer_service_abort_staging_only(',
+    'wallpaper_rebind_service_factory_reset(')) {
+    if (-not $worker.Contains($token)) {
+        $failures.Add("Task 6 worker/service binding missing: $token")
+    }
+}
+foreach ($token in @(
+    'wallpaper_ble_transport_snapshot_bond(',
+    'wallpaper_ble_transport_delete_bond(',
+    'wallpaper_ble_transport_restore_bond(',
+    'wallpaper_ble_transport_bond_exists(',
+    'wallpaper_ble_transport_set_candidate_passkey(',
+    'wallpaper_ble_transport_migrate_candidate_identity(',
+    'wallpaper_ble_transport_reconcile_owner_bonds(',
+    'wallpaper_ble_transport_disconnect_candidate(',
+    'wallpaper_ble_transport_publish_rebind_status(',
+    'wallpaper_ble_transport_acknowledge_disconnect_recovery(',
+    'wallpaper_ble_transport_acknowledge_disconnect_for_stop(',
+    'wallpaper_ble_transport_disconnect_recovery_released(',
+    'wallpaper_ble_transport_disconnect_stop_status(',
+    'wallpaper_ble_transport_initiate_security(',
+    'wallpaper_ble_transport_mark_repeat_pairing_ready(',
+    'wallpaper_ble_transport_advertising_status(')) {
+    if (-not $worker.Contains($token)) {
+        $failures.Add("Task 5 worker API is not bound: $token")
+    }
+}
+foreach ($token in @(
+    'pending_disconnect_event',
+    'wallpaper_ble_disconnect_delivery_t disconnect_delivery',
+    'wallpaper_ble_disconnect_delivery_begin',
+    'wallpaper_ble_disconnect_delivery_producer_complete',
+    'wallpaper_ble_disconnect_delivery_consume_queued',
+    'wallpaper_ble_disconnect_delivery_take_pending',
+    'wallpaper_ble_disconnect_delivery_clear',
+    'take_pending_disconnect_event')) {
+    if (-not ($transport + "`n" + $transportHeader).Contains($token)) {
+        $failures.Add(
+            "Exact queue-full disconnect slot is not wired: $token")
+    }
+}
+foreach ($token in @(
+    'disconnect_stop_candidate',
+    'disconnect_stop_intent_valid',
+    'live_connection_candidate',
+    'queued_connected_candidate',
+    'suppress_disconnect_recovery_resume',
+    'WALLPAPER_BLE_DISCONNECT_STOP_RECONNECT',
+    'WALLPAPER_BLE_DISCONNECT_STOP_QUIESCENT')) {
+    if (-not ($transport + "`n" + $transportHeader).Contains($token)) {
+        $failures.Add("Exact stop recovery contract missing: $token")
+    }
+}
+$stopAckWrapperBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_acknowledge_disconnect_for_stop')
+$normalAckWrapperBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_acknowledge_disconnect_recovery')
+$exactAckBody = Get-CFunctionBody -Text $transport -Name (
+    'acknowledge_disconnect_recovery')
+$suppressResumeBody = Get-CFunctionBody -Text $transport -Name (
+    'suppress_disconnect_recovery_resume')
+$completeRecoveryBody = Get-CFunctionBody -Text $transport -Name (
+    'complete_acknowledged_disconnect_recovery')
+$recoveryLifecycleBody = Get-CFunctionBody -Text $transport -Name (
+    'disconnect_recovery_lifecycle_is_current')
+$attemptRecoveryBody = Get-CFunctionBody -Text $transport -Name (
+    'attempt_disconnect_recovery_completion')
+$stopStatusBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_disconnect_stop_status')
+$beginStopBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_begin_stop')
+$finalStopBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_stop_advertising')
+$startForStopBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_start_advertising')
+$recordConnectedBody = Get-CFunctionBody -Text $transport -Name (
+    'record_connected_candidate')
+$stopGapCallbackBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_gap_event_callback')
+$stopTakeEventBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_take_event')
+$stopSeam = $disconnectRecovery + "`n" + $disconnectRecoveryHeader
+if ($transport -match
+        '\(void\)wallpaper_ble_stop_quiescence_finish') {
+    $failures.Add('Transport ignores a STOPPING-to-CLOSED transition failure')
+}
+foreach ($token in @(
+    'STOP_SEALED',
+    'STOP_CLOSED',
+    'WALLPAPER_BLE_STOP_CONNECT_SEALED',
+    'wallpaper_ble_stop_quiescence_try_seal',
+    'atomic_compare_exchange')) {
+    if (-not $stopSeam.Contains($token)) {
+        $failures.Add("Sealed stop CAS contract missing: $token")
+    }
+}
+if (-not $transportHeader.Contains('bool stop_connect_entered;')) {
+    $failures.Add(
+        'Callback context does not retain exact stop-connect entry ownership')
+}
+if (-not $transport.Contains('release_callback_context_and_stop_connect')) {
+    $failures.Add(
+        'DISCONNECT lacks a single context-release/connect-exit finally edge')
+} else {
+    $disconnectFinallyBody = Get-CFunctionBody -Text $transport -Name (
+        'release_callback_context_and_stop_connect')
+    if ($disconnectFinallyBody -notmatch (
+            '(?s)stop_connect_entered.*?memset.*?' +
+            'wallpaper_ble_stop_quiescence_connect_exit')) {
+        $failures.Add(
+            'DISCONNECT finally does not consume exact entry ownership after context release')
+    }
+}
+$disconnectBranchMatch = [regex]::Match(
+    $stopGapCallbackBody,
+    '(?s)if\s*\(event->type\s*==\s*BLE_GAP_EVENT_DISCONNECT\).*?return\s+0\s*;')
+if (-not $disconnectBranchMatch.Success -or
+    $disconnectBranchMatch.Value -notmatch (
+        '(?s)hold_disconnect_recovery.*?clear_live_connection_candidate.*?' +
+        'xQueueSend.*?finish_disconnect_notification_recovery.*?' +
+        'release_callback_context_and_stop_connect')) {
+    $failures.Add(
+        'DISCONNECT releases connect ownership before exact cleanup/enqueue finishes')
+}
+if ($stopGapCallbackBody -notmatch (
+        '(?s)WALLPAPER_BLE_STOP_CONNECT_SEALED.*?' +
+        'ble_gap_terminate.*?return\s+0') -or
+    $stopGapCallbackBody -notmatch (
+        '(?s)transfer_stop_connect_entry.*?record_connected_candidate')) {
+    $failures.Add(
+        'Late sealed CONNECT is not rejected or accepted CONNECT ownership is not transferred')
+}
+$stopAckAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_acknowledge_disconnect_for_stop')
+$stopStatusAdapterBody = Get-CFunctionBody -Text $worker -Name (
+    'rebind_worker_disconnect_stop_status')
+if ($normalAckWrapperBody -notmatch (
+        '(?s)acknowledge_disconnect_recovery\s*\(.*?false\s*\)') -or
+    $stopAckWrapperBody -notmatch (
+        '(?s)acknowledge_disconnect_recovery\s*\(.*?true\s*\)')) {
+    $failures.Add(
+        'Normal and teardown disconnect acknowledgements are not distinct')
+}
+$exactCandidateIndex = $exactAckBody.IndexOf(
+    'disconnect_recovery_candidate')
+$suppressIntentIndex = $exactAckBody.IndexOf(
+    'suppress_disconnect_recovery_resume')
+$recoveryAckIndex = $exactAckBody.IndexOf(
+    'wallpaper_ble_disconnect_recovery_acknowledge')
+if ($exactCandidateIndex -lt 0 -or $suppressIntentIndex -le $exactCandidateIndex -or
+    $recoveryAckIndex -le $suppressIntentIndex) {
+    $failures.Add(
+        'Teardown stop intent is not recorded after exact match and before ack')
+}
+$cancelResumeIndex = $suppressResumeBody.IndexOf(
+    'wallpaper_ble_transport_readiness_cancel')
+$recordStopIndex = $suppressResumeBody.IndexOf(
+    'disconnect_stop_candidate = *candidate')
+$validateStopIndex = $suppressResumeBody.IndexOf(
+    'disconnect_stop_intent_valid = true')
+if ($cancelResumeIndex -lt 0 -or $recordStopIndex -le $cancelResumeIndex -or
+    $validateStopIndex -le $recordStopIndex) {
+    $failures.Add(
+        'Exact stop intent does not cancel recovery advertising before becoming valid')
+}
+$releaseHoldIndex = $completeRecoveryBody.IndexOf(
+    'wallpaper_ble_transport_readiness_recovery_release')
+$skipResumeIndex = $completeRecoveryBody.IndexOf(
+    'disconnect_recovery_resume_is_suppressed')
+$resumeAdvertisingIndex = $completeRecoveryBody.IndexOf(
+    'dispatch_advertising_start')
+if ($releaseHoldIndex -lt 0 -or $skipResumeIndex -le $releaseHoldIndex -or
+    $resumeAdvertisingIndex -le $skipResumeIndex) {
+    $failures.Add(
+        'Recovery completion does not suppress teardown resume before generic resume')
+}
+if ($recoveryLifecycleBody.Contains(
+        'wallpaper_ble_transport_readiness_status') -or
+    -not $recoveryLifecycleBody.Contains('active_session_epoch') -or
+    -not $recoveryLifecycleBody.Contains('transport_generation') -or
+    -not $attemptRecoveryBody.Contains(
+        'disconnect_recovery_lifecycle_is_current') -or
+    -not $exactAckBody.Contains(
+        'disconnect_recovery_lifecycle_is_current')) {
+    $failures.Add(
+        'Disconnect recovery lifecycle completion still depends on advertising readiness')
+}
+foreach ($token in @(
+    'disconnect_stop_intent_valid',
+    'disconnect_stop_candidate',
+    'last_acknowledged_disconnect_valid',
+    '!wallpaper_ble_disconnect_recovery_is_held',
+    '!wallpaper_ble_transport_readiness_recovery_is_held',
+    'wallpaper_ble_notify_guard_try_seal_idle',
+    'live_connection_candidate_valid',
+    'queued_connected_candidate_valid',
+    'WALLPAPER_BLE_DISCONNECT_STOP_RECONNECT',
+    'WALLPAPER_BLE_DISCONNECT_STOP_QUIESCENT')) {
+    if (-not $stopStatusBody.Contains($token)) {
+        $failures.Add("Exact teardown release proof missing: $token")
+    }
+}
+if ($stopStatusBody.Contains('wallpaper_ble_notify_guard_acquire') -or
+    $stopStatusBody.Contains('wallpaper_ble_notify_guard_release')) {
+    $failures.Add(
+        'Teardown status uses a shared notify admission instead of an exclusive idle seal')
+}
+$stopSealIndex = $stopStatusBody.IndexOf(
+    'wallpaper_ble_stop_quiescence_try_seal')
+$notifySealIndex = $stopStatusBody.IndexOf(
+    'wallpaper_ble_notify_guard_try_seal_idle')
+if ($stopSealIndex -lt 0 -or $notifySealIndex -le $stopSealIndex) {
+    $failures.Add(
+        'Notify idle seal can strand a CONNECT callback before stop admission is sealed')
+}
+$statusRecoveryLockIndex = $stopStatusBody.IndexOf(
+    'disconnect_recovery_lock')
+$statusCandidateLockIndex = $stopStatusBody.IndexOf(
+    'candidate_lock')
+if ($statusRecoveryLockIndex -lt 0 -or
+    $statusCandidateLockIndex -le $statusRecoveryLockIndex) {
+    $failures.Add(
+        'Teardown release does not serialize recovery before live/queued connection state')
+}
+if ($recordConnectedBody -notmatch (
+        '(?s)disconnect_recovery_lock.*?candidate_lock.*?' +
+        'live_connection_candidate\s*=\s*candidate.*?' +
+        'queued_connected_candidate\s*=\s*candidate') -or
+    $stopGapCallbackBody -notmatch (
+        '(?s)BLE_GAP_EVENT_CONNECT.*?record_connected_candidate.*?' +
+        'xQueueSend') -or
+    $stopTakeEventBody -notmatch (
+        '(?s)xQueueReceive.*?WALLPAPER_BLE_EVENT_CONNECTED.*?' +
+        'clear_queued_connected_candidate')) {
+    $failures.Add(
+        'CONNECTED live/queued mirror is not atomically tracked through FIFO delivery')
+}
+if ($stopAckAdapterBody -notmatch
+        'wallpaper_ble_transport_acknowledge_disconnect_for_stop' -or
+    $stopStatusAdapterBody -notmatch (
+        '(?s)wallpaper_ble_transport_disconnect_stop_status.*?' +
+        'WALLPAPER_BLE_DISCONNECT_STOP_RECONNECT.*?' +
+        'WALLPAPER_IO_REBIND_STOP_RECONNECT.*?' +
+        'WALLPAPER_BLE_DISCONNECT_STOP_QUIESCENT.*?' +
+        'WALLPAPER_IO_REBIND_STOP_QUIESCENT')) {
+    $failures.Add('Worker teardown adapters bypass the exact stop contract')
+}
+$beginStopRequestIndex = $beginStopBody.IndexOf(
+    'wallpaper_ble_stop_quiescence_request')
+$beginStopCancelIndex = $beginStopBody.IndexOf(
+    'wallpaper_ble_transport_readiness_cancel')
+$beginStopPhysicalIndex = $beginStopBody.IndexOf(
+    'wallpaper_ble_stop_quiescence_ensure_advertising_stopped')
+if ($beginStopRequestIndex -lt 0 -or
+    $beginStopCancelIndex -le $beginStopRequestIndex -or
+    $beginStopPhysicalIndex -le $beginStopCancelIndex) {
+    $failures.Add(
+        'Begin-stop does not resume an existing stop phase before physical stop')
+}
+if ($finalStopBody.Contains('ble_gap_adv_stop')) {
+    $failures.Add(
+        'SEALED-to-CLOSED final stop repeats the physical advertising stop')
+}
+if ($transport -notmatch (
+        '(?s)stop_advertising_for_quiescence\s*\([^)]*\)\s*\{.*?' +
+        'ble_gap_adv_stop\s*\(\).*?BLE_HS_EALREADY.*?BLE_HS_ENOTCONN')) {
+    $failures.Add(
+        'Physical advertising stop does not normalize already-stopped results')
+}
+if ($beginStopBody.Contains('release_advertising_callback_contexts') -or
+    $finalStopBody.Contains('release_advertising_callback_contexts')) {
+    $failures.Add(
+        'Radio stop reclaims callback tombstones before NimBLE host drain')
+}
+foreach ($forbidden in @(
+    'active_session_epoch, 0U',
+    'wallpaper_ble_fence_end_session',
+    'xQueueReset',
+    'wallpaper_ble_notify_guard_close',
+    'wallpaper_ble_transport_disconnect(')) {
+    if ($beginStopBody.Contains($forbidden)) {
+        $failures.Add("Begin-stop prematurely ends transport ownership: $forbidden")
+    }
+}
+if ($startForStopBody -notmatch
+        'wallpaper_ble_stop_quiescence_begin' -or
+    $finalStopBody -notmatch
+        'wallpaper_ble_stop_quiescence_finish' -or
+    $stopGapCallbackBody -notmatch (
+        '(?s)BLE_GAP_EVENT_CONNECT.*?' +
+        'wallpaper_ble_stop_quiescence_connect_enter.*?' +
+        'transfer_stop_connect_entry.*?' +
+        'record_connected_candidate') -or
+    $stopGapCallbackBody -notmatch (
+        '(?s)BLE_GAP_EVENT_DISCONNECT.*?' +
+        'release_callback_context_and_stop_connect')) {
+    $failures.Add(
+        'CONNECT callbacks are not generation-linearized with begin-stop')
+}
+foreach ($token in @(
+    'wallpaper_ble_stop_quiescence_try_seal',
+    '!wallpaper_ble_disconnect_recovery_is_held',
+    '!wallpaper_ble_transport_readiness_recovery_is_held',
+    'live_connection_candidate_valid',
+    'queued_connected_candidate_valid')) {
+    if (-not $stopStatusBody.Contains($token)) {
+        $failures.Add("Global stop quiescence proof missing: $token")
+    }
+}
+$radioStopCoreBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_radio_stop')
+$stopCorePollBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_poll')
+$teardownCompleteBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_teardown_complete')
+$beginStopCoreIndex = $radioStopCoreBody.IndexOf('ports.begin_stop')
+$closeForStopIndex = $radioStopCoreBody.IndexOf(
+    'wallpaper_rebind_service_close')
+if ($beginStopCoreIndex -lt 0 -or
+    $closeForStopIndex -le $beginStopCoreIndex -or
+    $stopCorePollBody -notmatch (
+        '(?s)teardown_requested.*?!worker->stop_begin_succeeded.*?' +
+        'ports\.begin_stop.*?disconnect_stop_status\s*\(.*?NULL')) {
+    $failures.Add(
+        'Worker does not begin stop before service close and poll global quiescence')
+}
+if (-not $worker.Contains('bool transport_session_owned;') -or
+    $worker -notmatch (
+        '(?s)result\s*==\s*WALLPAPER_BLE_ADVERTISING_FAILED.*?' +
+        'return\s+false.*?' +
+        'transport_session_owned\s*=\s*true') -or
+    $teardownCompleteBody -notmatch '!worker->transport_session_owned') {
+    $failures.Add(
+        'Worker can complete teardown while an accepted transport session is still owned')
+}
+$workerInitializeBody = Get-CFunctionBody -Text $worker -Name (
+    'initialize_worker_io')
+$transportInitIndex = $workerInitializeBody.IndexOf(
+    'wallpaper_ble_transport_init')
+$rebindInitIndex = $workerInitializeBody.IndexOf(
+    'wallpaper_rebind_service_init')
+$reconcileBootIndex = $workerInitializeBody.IndexOf(
+    'wallpaper_io_rebind_worker_reconcile_boot')
+if ($transportInitIndex -lt 0 -or $rebindInitIndex -le $transportInitIndex -or
+    $reconcileBootIndex -le $rebindInitIndex) {
+    $failures.Add(
+        'Boot does not initialize transport/service then reconcile before commands')
+}
+if ($handleTransportBody -notmatch (
+        '(?s)wallpaper_ble_transport_event_is_current.*?' +
+        'handle_rebind_transport_event')) {
+    $failures.Add(
+        'Transport events do not pass the exact Task 5 currentness gate')
+}
+$handleRebindTransportBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_rebind_transport_event')
+if (-not $handleRebindTransportBody.Contains(
+        'wallpaper_io_rebind_worker_handle_event')) {
+    $failures.Add(
+        'Current transport events do not reach the tested rebind worker seam')
+}
+if ($handleTransportBody -match (
+        'event->type\s*!=\s*WALLPAPER_BLE_EVENT_DISCONNECTED.*?' +
+        'wallpaper_ble_transport_event_is_current')) {
+    $failures.Add(
+        'Worker still bypasses exact currentness for DISCONNECTED')
+}
+if ($workerTaskBody -notmatch (
+        '(?s)wallpaper_io_rebind_worker_poll.*?' +
+        'wallpaper_transfer_service_poll')) {
+    $failures.Add('Worker iteration does not poll rebind before transfer state')
+}
+if ($handleWorkerCommandBody -notmatch (
+        '(?s)TASK_WALLPAPER_WORKER_RADIO_STOP.*?' +
+        'wallpaper_io_rebind_worker_radio_stop')) {
+    $failures.Add('RADIO_STOP bypasses transactional rebind teardown')
+}
+if ($worker -notmatch (
+        '(?s)rebind_worker_random32\s*\([^)]*\)\s*\{.*?esp_random\s*\(')) {
+    $failures.Add('Accepted rebind passkeys are not sourced from hardware RNG')
+}
+
+$holdRecoveryBody = Get-CFunctionBody -Text $transport -Name (
+    'hold_disconnect_recovery')
+$gapCallbackBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_gap_event_callback')
+$takePendingBody = Get-CFunctionBody -Text $transport -Name (
+    'take_pending_disconnect_event')
+$completeEnqueueBody = Get-CFunctionBody -Text $transport -Name (
+    'complete_pending_disconnect_event_enqueue')
+$consumeQueuedBody = Get-CFunctionBody -Text $transport -Name (
+    'consume_queued_disconnect_event')
+$takeEventBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_take_event')
+$ackRecoveryBody = Get-CFunctionBody -Text $transport -Name (
+    'acknowledge_disconnect_recovery')
+$releaseRecoveryBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_disconnect_recovery_released')
+$startAdvertisingBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_start_advertising')
+$stopAdvertisingBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_stop_advertising')
+$transportDeinitBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_deinit')
+$corePollBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_poll')
+$coreEventBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_worker_handle_event')
+
+if ($holdRecoveryBody -notmatch (
+        '(?s)disconnect_recovery_hold.*?' +
+        'wallpaper_ble_disconnect_delivery_begin.*?' +
+        'pending_disconnect_event\s*=\s*\*event')) {
+    $failures.Add(
+        'Disconnect hold does not establish the fixed undelivered exact slot')
+}
+if ($gapCallbackBody -notmatch (
+        '(?s)BLE_GAP_EVENT_DISCONNECT.*?hold_disconnect_recovery.*?' +
+        'xQueueSend\s*\([^;]+?\)\s*==\s*pdTRUE.*?' +
+        'complete_pending_disconnect_event_enqueue.*?' +
+        'record_callback_overflow')) {
+    $failures.Add(
+        'Disconnect callback does not preserve queue-full recovery delivery')
+}
+foreach ($token in @(
+    'WALLPAPER_BLE_EVENT_DISCONNECTED',
+    'expected_session_epoch',
+    'generation',
+    'disconnect_recovery_candidate',
+    'last_acknowledged_disconnect',
+    'wallpaper_ble_disconnect_delivery_take_pending',
+    '*event = transport->pending_disconnect_event')) {
+    if (-not $takePendingBody.Contains($token)) {
+        $failures.Add("Synthesized exact disconnect guard missing: $token")
+    }
+}
+if (-not $completeEnqueueBody.Contains(
+        'wallpaper_ble_disconnect_delivery_producer_complete') -or
+    -not $consumeQueuedBody.Contains(
+        'wallpaper_ble_disconnect_delivery_consume_queued') -or
+    $takeEventBody -notmatch (
+        '(?s)xQueueReceive.*?WALLPAPER_BLE_EVENT_DISCONNECTED.*?' +
+        'consume_queued_disconnect_event.*?continue.*?return\s+true')) {
+    $failures.Add(
+        'Queued disconnect does not arbitrate late producer exactly once')
+}
+$queueDrainIndex = $takeEventBody.IndexOf('xQueueReceive')
+$pendingTakeIndex = $takeEventBody.IndexOf(
+    'take_pending_disconnect_event')
+$busyOverflowIndex = $takeEventBody.IndexOf(
+    'wallpaper_ble_fence_take_overflow')
+if ($queueDrainIndex -lt 0 -or $pendingTakeIndex -le $queueDrainIndex -or
+    $busyOverflowIndex -le $pendingTakeIndex) {
+    $failures.Add(
+        'Event take order is not FIFO queue -> exact disconnect -> BUSY')
+}
+if (-not $ackRecoveryBody.Contains(
+        'clear_pending_disconnect_event_locked')) {
+    $failures.Add('Exact disconnect ack does not clear the delivery slot')
+}
+foreach ($entry in @(
+    @{ Name = 'generation rollover'; Body = $startAdvertisingBody },
+    @{ Name = 'transport stop'; Body = $stopAdvertisingBody })) {
+    if (-not $entry.Body.Contains('clear_pending_disconnect_event')) {
+        $failures.Add(
+            "$($entry.Name) does not clear the exact disconnect slot")
+    }
+}
+foreach ($token in @(
+    'last_acknowledged_disconnect_valid',
+    'rebind_candidates_equal',
+    '!wallpaper_ble_disconnect_recovery_is_held',
+    '!wallpaper_ble_transport_readiness_recovery_is_held',
+    'wallpaper_ble_notify_guard_acquire',
+    'wallpaper_ble_notify_guard_release')) {
+    if (-not $releaseRecoveryBody.Contains($token)) {
+        $failures.Add("Exact recovery release proof missing: $token")
+    }
+}
+if ($releaseRecoveryBody.Contains(
+        'disconnect_recovery_session_is_current') -or
+    -not $releaseRecoveryBody.Contains('active_session_epoch') -or
+    -not $releaseRecoveryBody.Contains('transport_generation')) {
+    $failures.Add(
+        'Released query still depends on advertising readiness status')
+}
+$releaseQueryIndex = $corePollBody.IndexOf(
+    'disconnect_recovery_released')
+$clearRecoveryIndex = $corePollBody.IndexOf(
+    'worker->recovery_blocked = false')
+$finishAfterReleaseIndex = $corePollBody.IndexOf(
+    'wallpaper_io_rebind_finish_transport_stop')
+if ($releaseQueryIndex -lt 0 -or
+    $clearRecoveryIndex -le $releaseQueryIndex -or
+    $finishAfterReleaseIndex -le $clearRecoveryIndex) {
+    $failures.Add(
+        'Worker does not retain teardown until exact recovery release')
+}
+if ($corePollBody -notmatch (
+        '(?s)busy_terminal_pending\s*\|\|.*?' +
+        '!worker->service->session.active.*?return')) {
+    $failures.Add('BUSY terminal state can still re-enter service polling')
+}
+$identityAcceptedIndex = $coreEventBody.IndexOf(
+    'const bool identity_accepted')
+$identityExactIndex = $coreEventBody.IndexOf(
+    'wallpaper_io_rebind_candidate_equal', $identityAcceptedIndex)
+$identityMirrorIndex = $coreEventBody.IndexOf(
+    'if (identity_accepted && worker->connected', $identityExactIndex)
+if ($identityAcceptedIndex -lt 0 -or
+    $identityExactIndex -le $identityAcceptedIndex -or
+    $identityMirrorIndex -le $identityExactIndex) {
+    $failures.Add(
+        'Resolved identity is mirrored without explicit exact acceptance')
+}
+if ([regex]::Matches(
+        $workerTaskBody,
+        'wallpaper_io_rebind_worker_poll\s*\(').Count -lt 2) {
+    $failures.Add(
+        'Worker does not poll recovery during both shutdown and radio stop')
 }
 
 if ($failures.Count -gt 0) {
