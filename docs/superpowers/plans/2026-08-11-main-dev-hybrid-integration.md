@@ -428,7 +428,7 @@ typedef struct {
 } wallpaper_repository_space_t;
 ```
 
-Tests must cover 7 MiB and 27 MiB stores, staging reservation, abort release, commit accounting, full manifest, protected current item, minimal FIFO victim selection and the 5 MiB single-object cap. Cover `free == length + 64 KiB`, one byte below it, exactly 5 MiB and 5 MiB + 1. A 27 MiB store must advertise the larger free value without increasing the per-object cap.
+Tests must cover the production 7 MiB V1 and 23 MiB S3 v2 stores, staging reservation, abort release, commit accounting, full manifest, protected current item, minimal FIFO victim selection and the 5 MiB single-object cap. Cover `free == length + 64 KiB`, one byte below it, exactly 5 MiB and 5 MiB + 1. The 23 MiB store must advertise the larger free value without increasing the per-object cap. An additional 27 MiB fake-store case may be retained only to prove capacity is derived from runtime geometry rather than a board name or partition constant.
 
 Run: `pwsh -NoProfile -File esp32/tests/run-tests.ps1 -Suite host`
 Expected: FAIL because stats/reservation APIs are absent.
