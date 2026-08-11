@@ -566,7 +566,7 @@ Assert-Contains $session '(remaining_ms + 999U) / 1000U' `
     'Firmware countdown no longer rounds up'
 Assert-Contains $session 'now_ms >= session->deadline_ms' `
     'Firmware deadline no longer expires at the exact boundary'
-Assert-Matches $worker '(?s)wallpaper_io_rebind_worker_radio_start\s*\(.*?ports\.start_advertising\s*\(\s*worker->ports\.ctx,\s*false,\s*0U,\s*session_epoch\s*\)' `
+Assert-Matches $worker '(?s)wallpaper_io_rebind_worker_radio_start_current\s*\(.*?is_current\(current_ctx\).*?is_current\(current_ctx\).*?ports\.start_advertising\s*\(\s*worker->ports\.ctx,\s*false,\s*0U,\s*session_epoch\s*\)' `
     'Opening Wallpaper must start advertising without a passkey'
 foreach ($rollbackNeedle in @(
         'recover_previous_owner_durable(',
@@ -605,8 +605,21 @@ foreach ($entry in $characteristicFlags.GetEnumerator()) {
         throw "GATT flags changed for $($entry.Key): $($actualFlags -join ',')"
     }
 }
-Assert-Matches $transport '(?s)if\s*\(characteristic\s*==\s*7U\).*?WALLPAPER_REBIND_REQUEST_BYTES.*?xQueueSend.*?return\s+0;.*?event_value\.security\.encrypted.*?event_value\.security\.authenticated.*?connection_is_authorized' `
-    'Rebind must be the only pre-authenticated Wallpaper GATT entry'
+if ($transport -notmatch (
+        '(?s)if\s*\(characteristic\s*==\s*7U\).*?' +
+        'WALLPAPER_REBIND_REQUEST_BYTES.*?' +
+        'stamp_connection_event.*?peer_from_descriptor.*?' +
+        'enqueue_rebind_request.*?return\s+0;.*?' +
+        'event_value\.security\.encrypted.*?' +
+        'event_value\.security\.authenticated.*?' +
+        'wallpaper_ble_transport_event_is_authorized') -or
+    $transport -notmatch (
+        '(?s)static\s+bool\s+enqueue_rebind_request\s*\(.*?' +
+        'pending_rebind_request_candidate\s*=\s*candidate.*?' +
+        'pending_rebind_request_valid\s*=\s*true.*?' +
+        'xQueueSend\s*\(\s*transport->event_queue\s*,\s*event\s*,\s*0\s*\)')) {
+    throw 'Rebind must be the only pre-authenticated Wallpaper GATT entry'
+}
 foreach ($securityNeedle in @(
         'ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;',
         'ble_hs_cfg.sm_bonding = 1U;',

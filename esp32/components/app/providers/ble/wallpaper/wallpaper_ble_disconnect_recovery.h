@@ -122,6 +122,10 @@ wallpaper_ble_stop_connect_entry_t
 wallpaper_ble_stop_quiescence_connect_enter(
     wallpaper_ble_stop_quiescence_t *quiescence,
     uint32_t generation);
+wallpaper_ble_stop_connect_entry_t
+wallpaper_ble_stop_quiescence_connect_enter_reopen_seal(
+    wallpaper_ble_stop_quiescence_t *quiescence,
+    uint32_t generation);
 bool wallpaper_ble_stop_quiescence_connect_exit(
     wallpaper_ble_stop_quiescence_t *quiescence,
     uint32_t generation);

@@ -44,6 +44,8 @@ static bool ports_ready(const wallpaper_rebind_ports_t *ports)
            ports->restore_snapshot != NULL &&
            ports->candidate_bond_exists != NULL &&
            ports->authorize_candidate != NULL &&
+           ports->deauthorize_candidate != NULL &&
+           ports->candidate_is_current != NULL &&
            ports->arm_passkey != NULL &&
            ports->migrate_candidate_identity != NULL &&
            ports->clear_passkey != NULL &&
@@ -126,6 +128,28 @@ static bool journal_mark_owner_committed(
         return journal_fault(service);
     }
     return true;
+}
+
+static bool journal_confirms_active_prepared(
+    const wallpaper_rebind_service_t *service)
+{
+    wallpaper_rebind_journal_record_t durable = {0};
+    bool present = false;
+    if (service == NULL || !service->snapshot_live ||
+        !wallpaper_rebind_journal_open(
+            &service->journal_kv, &durable, &present) ||
+        !present || durable.owner_committed ||
+        durable.generation != service->snapshot.generation ||
+        durable.previous_owner_present !=
+            service->previous_owner_present ||
+        durable.same_identity != service->same_identity ||
+        !identity_equal(
+            durable.candidate_owner,
+            service->transaction_candidate.peer)) {
+        return false;
+    }
+    return !service->previous_owner_present ||
+        identity_equal(durable.owner, service->previous_owner);
 }
 
 static bool journal_clear(wallpaper_rebind_service_t *service)
@@ -291,6 +315,7 @@ static void reset_transaction(wallpaper_rebind_service_t *service)
     service->same_identity = false;
     service->passkey_live = false;
     service->old_bond_deleted = false;
+    service->candidate_authorized = false;
     service->identity_collision_terminal_state =
         WALLPAPER_REBIND_STATE_IDLE;
     service->identity_collision_terminal_error =
@@ -420,6 +445,23 @@ static wallpaper_rebind_result_t rollback_active(
     const bool candidate_cleanup_needed =
         service->passkey_live || service->old_bond_deleted;
 
+    if (service->candidate_authorized &&
+        !service->ports.deauthorize_candidate(
+            service->ports.ctx,
+            &service->transaction_candidate)) {
+        service->ports.clear_passkey(service->ports.ctx);
+        service->passkey_live = false;
+        finish_session(
+            service, WALLPAPER_REBIND_STATE_ERROR,
+            WALLPAPER_REBIND_ERROR_INTERNAL, &status);
+        /* The new Owner and PREPARED journal must remain aligned with the
+         * still-authorized candidate until terminal disconnect fences it.
+         * Boot reconciliation can then classify and finish the forward path. */
+        return publish_status(
+            service, &status, &service->transaction_candidate,
+            PUBLICATION_TERMINAL, false);
+    }
+    service->candidate_authorized = false;
     service->ports.clear_passkey(service->ports.ctx);
     service->passkey_live = false;
     if (!recover_previous_owner_durable(
@@ -594,6 +636,13 @@ static wallpaper_rebind_result_t ambiguous_owner_persist_failure(
     wallpaper_rebind_status_t status = {0};
     service->ports.clear_passkey(service->ports.ctx);
     service->passkey_live = false;
+    if (service->candidate_authorized) {
+        if (service->ports.deauthorize_candidate(
+                service->ports.ctx,
+                &service->transaction_candidate)) {
+            service->candidate_authorized = false;
+        }
+    }
     finish_session(
         service, WALLPAPER_REBIND_STATE_ERROR,
         WALLPAPER_REBIND_ERROR_PERSIST_FAILED, &status);
@@ -909,23 +958,33 @@ wallpaper_rebind_result_t wallpaper_rebind_service_secured(
         }
     }
     if (!service->ports.authorize_candidate(
-            service->ports.ctx, candidate->peer)) {
+            service->ports.ctx, candidate->peer,
+            WALLPAPER_REBIND_AUTHORIZE_RUNTIME_CONNECTION)) {
+        return rollback_active(
+            service, WALLPAPER_REBIND_STATE_ERROR,
+            WALLPAPER_REBIND_ERROR_INTERNAL, true, false);
+    }
+    service->candidate_authorized = true;
+    if (!service->ports.candidate_is_current(
+            service->ports.ctx, candidate)) {
         return rollback_active(
             service, WALLPAPER_REBIND_STATE_ERROR,
             WALLPAPER_REBIND_ERROR_INTERNAL, true, false);
     }
     if (!journal_mark_owner_committed(service)) {
-        if (!service->same_identity) {
-            /*
-             * The durable Owner already names the distinct candidate.  Keep
-             * PREPARED and both bonds intact: after reopen, reconciliation
-             * can unambiguously detect the advanced Owner and finish forward.
-             */
-            return ambiguous_owner_persist_failure(service);
+        if (service->same_identity &&
+            journal_confirms_active_prepared(service)) {
+            return rollback_active(
+                service, WALLPAPER_REBIND_STATE_ERROR,
+                WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true, false);
         }
-        return rollback_active(
-            service, WALLPAPER_REBIND_STATE_ERROR,
-            WALLPAPER_REBIND_ERROR_PERSIST_FAILED, true, false);
+        /*
+         * A failed verified mark can mean either PREPARED or a durably
+         * committed OWNER_COMMITTED record whose final readback failed.
+         * Unless the exact active PREPARED record was positively reopened,
+         * preserve bonds and journal for boot reconciliation.
+         */
+        return ambiguous_owner_persist_failure(service);
     }
     service->snapshot.owner_committed = true;
 
@@ -1084,7 +1143,8 @@ wallpaper_rebind_result_t wallpaper_rebind_service_poll(
 
 wallpaper_rebind_result_t wallpaper_rebind_service_disconnect(
     wallpaper_rebind_service_t *service,
-    const wallpaper_rebind_candidate_t *candidate)
+    const wallpaper_rebind_candidate_t *candidate,
+    uint64_t now_ms)
 {
     wallpaper_rebind_status_t status = {0};
     if (!service_ready(service)) {
@@ -1108,6 +1168,12 @@ wallpaper_rebind_result_t wallpaper_rebind_service_disconnect(
             return rollback_identity_collision(service, false);
         }
         return empty_result();
+    }
+    if (candidate_equal(&service->session.candidate, candidate) &&
+        now_ms >= service->session.deadline_ms) {
+        return rollback_active(
+            service, WALLPAPER_REBIND_STATE_EXPIRED,
+            WALLPAPER_REBIND_ERROR_EXPIRED, true, true);
     }
     const wallpaper_rebind_decision_t decision =
         wallpaper_rebind_session_disconnect(
@@ -1188,7 +1254,8 @@ bool wallpaper_rebind_service_reconcile_boot(
             identity_equal(owner, record.candidate_owner);
         if (owner_advanced) {
             if (!service->ports.authorize_candidate(
-                    service->ports.ctx, owner) ||
+                    service->ports.ctx, owner,
+                    WALLPAPER_REBIND_AUTHORIZE_BOOT_FORWARD) ||
                 (record.previous_owner_present &&
                  !record.same_identity &&
                  !service->ports.delete_identity_bond(

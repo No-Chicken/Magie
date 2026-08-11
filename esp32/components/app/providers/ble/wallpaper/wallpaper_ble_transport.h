@@ -48,7 +48,9 @@ typedef struct {
     uint16_t connection_handle;
     uint64_t session_epoch;
     uint64_t connection_incarnation;
+    uint64_t event_time_ms;
     uint32_t transport_generation;
+    uint32_t authorization_generation;
     wallpaper_owner_identity_t peer;
     wallpaper_owner_security_t security;
     wallpaper_frame_header_t wire_header;
@@ -59,6 +61,7 @@ typedef struct {
 
 typedef struct wallpaper_ble_callback_context_t {
     void *transport;
+    uint32_t callback_token;
     uint64_t session_epoch;
     uint64_t connection_incarnation;
     uint32_t transport_generation;
@@ -66,6 +69,17 @@ typedef struct wallpaper_ble_callback_context_t {
     bool stop_connect_entered;
     bool in_use;
 } wallpaper_ble_callback_context_t;
+
+typedef struct {
+    uint16_t connection_handle;
+    uint32_t callback_token;
+    uint32_t transport_generation;
+    bool resume_advertising;
+    bool rejection_confirmed;
+    bool retry_claimed;
+    bool disconnect_observed;
+    bool valid;
+} wallpaper_ble_rejected_connection_t;
 
 typedef struct {
     wallpaper_rebind_candidate_t candidate;
@@ -103,6 +117,8 @@ typedef struct {
     _Atomic uint64_t connection_session_epoch;
     _Atomic uint32_t transport_generation;
     _Atomic uint32_t connection_generation;
+    _Atomic uint32_t authorization_generation;
+    _Atomic bool advertising_stop_retry_required;
     wallpaper_ble_stamp_t authorized_stamp;
     wallpaper_owner_identity_t authorized_peer;
     wallpaper_ble_stamp_t pending_authentication_failure_stamp;
@@ -113,10 +129,14 @@ typedef struct {
     wallpaper_rebind_candidate_t disconnect_stop_candidate;
     wallpaper_rebind_candidate_t live_connection_candidate;
     wallpaper_rebind_candidate_t queued_connected_candidate;
+    wallpaper_rebind_candidate_t pending_rebind_request_candidate;
     wallpaper_ble_event_t pending_disconnect_event;
+    wallpaper_ble_event_t deferred_event;
     wallpaper_ble_disconnect_delivery_t disconnect_delivery;
     bool authorized_peer_valid;
     bool authentication_failure_pending;
+    bool authentication_failure_active;
+    bool authentication_failure_requires_revoke;
     bool status_notify_subscribed;
     bool storage_info_notify_subscribed;
     bool rebind_notify_subscribed;
@@ -124,8 +144,19 @@ typedef struct {
     bool disconnect_stop_intent_valid;
     bool live_connection_candidate_valid;
     bool queued_connected_candidate_valid;
+    bool pending_rebind_request_valid;
+    bool deferred_event_valid;
+    bool connect_registry_closed;
+    uint32_t connect_registry_generation;
+    uint8_t pending_rebind_request_count;
+    bool disconnect_completion_watermark_valid;
+    uint32_t disconnect_completion_watermark_generation;
+    uint64_t disconnect_completion_watermark_incarnation;
+    uint32_t next_callback_token;
     wallpaper_ble_callback_context_t
         callback_contexts[WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT];
+    wallpaper_ble_rejected_connection_t
+        rejected_connections[WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT];
     uint8_t own_address_type;
     uint16_t control_value_handle;
     uint16_t data_value_handle;
@@ -146,6 +177,8 @@ typedef struct {
 esp_err_t wallpaper_ble_transport_init(
     wallpaper_ble_transport_t *transport);
 esp_err_t wallpaper_ble_transport_deinit(
+    wallpaper_ble_transport_t *transport);
+bool wallpaper_ble_transport_poll(
     wallpaper_ble_transport_t *transport);
 wallpaper_ble_advertising_result_t
 wallpaper_ble_transport_start_advertising(
@@ -191,13 +224,28 @@ bool wallpaper_ble_transport_take_event(
     wallpaper_ble_event_t *event);
 uint32_t wallpaper_ble_transport_generation(
     const wallpaper_ble_transport_t *transport);
-void wallpaper_ble_transport_authorize_connection(
+bool wallpaper_ble_transport_authorize_connection(
     wallpaper_ble_transport_t *transport,
     uint16_t connection_handle, uint64_t connection_incarnation,
     wallpaper_owner_identity_t peer, bool authorized);
+bool wallpaper_ble_transport_deauthorize_candidate(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *candidate);
 bool wallpaper_ble_transport_event_is_current(
     const wallpaper_ble_transport_t *transport,
     const wallpaper_ble_event_t *event);
+bool wallpaper_ble_transport_event_is_authorized(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event);
+bool wallpaper_ble_transport_candidate_is_current(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *candidate);
+bool wallpaper_ble_transport_candidate_is_live(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *candidate);
+bool wallpaper_ble_transport_rebind_request_pending(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_rebind_candidate_t *candidate);
 bool wallpaper_ble_transport_revoke_authorized_event(
     wallpaper_ble_transport_t *transport,
     const wallpaper_ble_event_t *event);

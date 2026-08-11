@@ -12,15 +12,19 @@ typedef struct {
     unsigned sequence;
     bool reservation_active;
     bool transport_authorized;
+    bool abort_succeeds;
 } fixture_t;
 
-static void storage_abort(void *ctx)
+static bool storage_abort(void *ctx)
 {
     fixture_t *fixture = ctx;
     assert(fixture->sequence == 0U);
     fixture->sequence = 1U;
     fixture->abort_calls++;
-    fixture->reservation_active = false;
+    if (fixture->abort_succeeds) {
+        fixture->reservation_active = false;
+    }
+    return fixture->abort_succeeds;
 }
 
 static void publish_aborted(
@@ -75,6 +79,7 @@ static void test_owner_auth_loss_aborts_before_transport_revoke(void)
     fixture_t fixture = {
         .reservation_active = true,
         .transport_authorized = true,
+        .abort_succeeds = true,
     };
     wallpaper_transfer_service_t service = active_service(
         &fixture, owner, sizeof(owner));
@@ -111,9 +116,38 @@ static void test_owner_auth_loss_aborts_before_transport_revoke(void)
     assert(fixture.refresh_calls == 1U);
 }
 
+static void test_abort_failure_keeps_auth_loss_terminal_staging_for_retry(void)
+{
+    static const uint8_t owner[] = {1U, 2U, 3U, 4U, 5U, 6U, 7U};
+    fixture_t fixture = {
+        .reservation_active = true,
+        .transport_authorized = true,
+        .abort_succeeds = false,
+    };
+    wallpaper_transfer_service_t service = active_service(
+        &fixture, owner, sizeof(owner));
+    const wallpaper_io_auth_loss_port_t port = {
+        .transfer = &service,
+        .publish_aborted = publish_aborted,
+        .release_transfer_owner = release_owner,
+        .refresh_storage_info = refresh_storage_info,
+        .ctx = &fixture,
+    };
+
+    assert(!wallpaper_io_auth_loss_apply(
+        &port, owner, sizeof(owner)));
+    assert(fixture.abort_calls == 1U);
+    assert(fixture.publish_calls == 0U);
+    assert(fixture.release_calls == 0U);
+    assert(fixture.refresh_calls == 0U);
+    assert(fixture.reservation_active);
+    assert(service.staging_live);
+}
+
 int main(void)
 {
     test_owner_auth_loss_aborts_before_transport_revoke();
+    test_abort_failure_keeps_auth_loss_terminal_staging_for_retry();
     puts("WALLPAPER_IO_AUTH_LOSS_OK abort=exactly-once order=service-before-revoke peer=identity-scoped");
     return 0;
 }

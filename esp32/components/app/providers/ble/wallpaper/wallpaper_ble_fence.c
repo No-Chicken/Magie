@@ -172,6 +172,22 @@ bool wallpaper_ble_fence_is_authorized(
                memory_order_acquire) == stamp.connection_incarnation;
 }
 
+bool wallpaper_ble_fence_deauthorize(
+    wallpaper_ble_fence_t *fence, wallpaper_ble_stamp_t stamp)
+{
+    if (fence == NULL) {
+        return false;
+    }
+    uint64_t expected = stamp.connection_incarnation;
+    if (!wallpaper_ble_fence_is_current(fence, stamp) ||
+        !atomic_compare_exchange_strong_explicit(
+            &fence->authorized_incarnation, &expected, 0U,
+            memory_order_acq_rel, memory_order_acquire)) {
+        return expected == 0U;
+    }
+    return true;
+}
+
 bool wallpaper_ble_fence_disconnect(
     wallpaper_ble_fence_t *fence, wallpaper_ble_stamp_t stamp)
 {

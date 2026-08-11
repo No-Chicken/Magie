@@ -199,6 +199,19 @@ bool wallpaper_ble_transport_readiness_recovery_is_held(
            (state_flags(state) & READINESS_RECOVERY_HELD) != 0U;
 }
 
+bool wallpaper_ble_transport_readiness_start_is_claimed(
+    const wallpaper_ble_transport_readiness_t *readiness,
+    uint32_t generation)
+{
+    if (readiness == NULL || generation == 0U) {
+        return false;
+    }
+    const uint64_t state = atomic_load_explicit(
+        &readiness->state, memory_order_acquire);
+    return state_generation(state) == generation &&
+           (state_flags(state) & READINESS_START_CLAIMED) != 0U;
+}
+
 void wallpaper_ble_transport_readiness_host_reset(
     wallpaper_ble_transport_readiness_t *readiness)
 {

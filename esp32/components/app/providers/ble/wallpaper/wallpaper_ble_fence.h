@@ -35,6 +35,8 @@ bool wallpaper_ble_fence_is_current(
     const wallpaper_ble_fence_t *fence, wallpaper_ble_stamp_t stamp);
 bool wallpaper_ble_fence_authorize(
     wallpaper_ble_fence_t *fence, wallpaper_ble_stamp_t stamp);
+bool wallpaper_ble_fence_deauthorize(
+    wallpaper_ble_fence_t *fence, wallpaper_ble_stamp_t stamp);
 bool wallpaper_ble_fence_is_authorized(
     const wallpaper_ble_fence_t *fence, wallpaper_ble_stamp_t stamp);
 bool wallpaper_ble_fence_disconnect(

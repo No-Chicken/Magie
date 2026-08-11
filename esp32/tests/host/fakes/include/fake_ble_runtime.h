@@ -295,16 +295,42 @@ void ble_store_config_init(void);
 int ble_store_util_status_rr(int object_type, void *object);
 
 void fake_ble_reset(void);
+void fake_ble_set_time_us(int64_t time_us);
+void fake_ble_hook_next_time_read(
+    void (*hook)(void *ctx), void *ctx);
 void fake_ble_set_connection(uint16_t handle, uint8_t address_type,
                              const uint8_t address[6], bool secure);
 void fake_ble_emit_connect(uint16_t handle);
 void fake_ble_emit_encryption_change(uint16_t handle, int status);
 void fake_ble_emit_disconnect(uint16_t handle);
+void fake_ble_disconnect_before_next_terminate(void);
+void fake_ble_disconnect_during_next_terminate(void);
+void fake_ble_fail_next_terminates(int result, size_t count);
+void fake_ble_hook_next_terminate(
+    void (*hook)(void *ctx), void *ctx);
+size_t fake_ble_terminate_calls(void);
+bool fake_ble_pending_disconnect(void);
+void fake_ble_emit_pending_disconnect(void);
 void fake_ble_emit_subscribe(uint16_t handle, uint16_t value_handle,
                              bool notify);
 void fake_ble_fail_next_queue_send(
     void (*hook)(void *ctx), void *ctx);
 size_t fake_ble_queue_send_failure_hook_calls(void);
+void fake_ble_hook_next_queue_send_success(
+    void (*hook)(void *ctx), void *ctx);
+size_t fake_ble_queue_send_success_hook_calls(void);
+void fake_ble_hook_next_queue_receive_success(
+    void (*hook)(void *ctx), void *ctx);
+void fake_ble_hook_next_conn_find_success(
+    void (*hook)(void *ctx), void *ctx);
+void fake_ble_hook_next_adv_start_before_publish(
+    void (*hook)(void *ctx), void *ctx);
+void fake_ble_hook_next_adv_start_after_publish(
+    void (*hook)(void *ctx), void *ctx);
+void fake_ble_fail_next_adv_stops(int result, size_t count);
+size_t fake_ble_adv_stop_calls(void);
+bool fake_ble_advertising_active(void);
+void fake_ble_set_advertising_active(bool active);
 const fake_ble_registered_characteristic_t *
 fake_ble_registered_characteristic(uint8_t uuid_suffix);
 size_t fake_ble_notification_count(void);

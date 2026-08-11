@@ -685,6 +685,35 @@ static void test_stop_seal_wins_not_yet_entered_callback(void)
         &quiescence, 604U));
 }
 
+static void test_late_connect_reopens_seal_until_final_close(void)
+{
+    wallpaper_ble_stop_quiescence_t quiescence;
+    wallpaper_ble_stop_quiescence_init(&quiescence);
+    assert(wallpaper_ble_stop_quiescence_begin(
+        &quiescence, 607U));
+    assert(wallpaper_ble_stop_quiescence_request(
+        &quiescence, 607U));
+    assert(wallpaper_ble_stop_quiescence_advertising_stopped(
+        &quiescence, 607U));
+    assert(wallpaper_ble_stop_quiescence_try_seal(
+        &quiescence, 607U, true));
+
+    assert(wallpaper_ble_stop_quiescence_connect_enter_reopen_seal(
+               &quiescence, 607U) ==
+           WALLPAPER_BLE_STOP_CONNECT_STOPPING);
+    assert(!wallpaper_ble_stop_quiescence_finish(
+        &quiescence, 607U));
+    assert(wallpaper_ble_stop_quiescence_connect_exit(
+        &quiescence, 607U));
+    assert(wallpaper_ble_stop_quiescence_try_seal(
+        &quiescence, 607U, true));
+    assert(wallpaper_ble_stop_quiescence_finish(
+        &quiescence, 607U));
+    assert(wallpaper_ble_stop_quiescence_connect_enter_reopen_seal(
+               &quiescence, 607U) ==
+           WALLPAPER_BLE_STOP_CONNECT_SEALED);
+}
+
 static void test_stop_quiescence_is_generation_bound(void)
 {
     wallpaper_ble_stop_quiescence_t quiescence;
@@ -894,6 +923,7 @@ int main(void)
     test_stop_waits_for_callback_entered_after_begin();
     test_stop_terminate_failure_blocks_until_late_disconnect();
     test_stop_seal_wins_not_yet_entered_callback();
+    test_late_connect_reopens_seal_until_final_close();
     test_stop_quiescence_is_generation_bound();
     test_partial_rollback_stop_phase_is_idempotent();
     test_physical_advertising_stop_is_once_per_completed_generation();

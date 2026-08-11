@@ -345,6 +345,19 @@ static wallpaper_status_frame_t wallpaper_io_ready_status(
     };
 }
 
+static bool wallpaper_io_transfer_cleanup_requires_refresh(
+    bool staging_was_live,
+    const wallpaper_transfer_service_t *transfer,
+    const wallpaper_status_frame_t *status)
+{
+    return transfer != NULL && status != NULL &&
+        ((staging_was_live && !transfer->staging_live) ||
+         status->error_code == WALLPAPER_ERROR_TIMEOUT ||
+         (status->opcode == WALLPAPER_OP_ABORTED &&
+          status->state == WALLPAPER_STATE_ABORTED &&
+          status->error_code == WALLPAPER_ERROR_NONE));
+}
+
 #if !defined(WALLPAPER_IO_WORKER_HOST_TEST) || \
     defined(WALLPAPER_IO_REBIND_WORKER_HOST_TEST)
 
@@ -375,6 +388,8 @@ typedef struct {
     wallpaper_io_rebind_event_type_t type;
     wallpaper_rebind_candidate_t candidate;
     wallpaper_owner_security_t security;
+    uint64_t occurred_at_ms;
+    bool occurred_at_valid;
     wallpaper_rebind_request_t request;
     wallpaper_rebind_error_t frame_error;
     uint8_t malformed_nonce[WALLPAPER_REBIND_NONCE_BYTES];
@@ -418,6 +433,8 @@ typedef struct {
     uint32_t (*random32)(void *ctx);
     bool (*candidate_is_current)(
         void *ctx, const wallpaper_rebind_candidate_t *candidate);
+    bool (*rebind_request_pending)(
+        void *ctx, const wallpaper_rebind_candidate_t *candidate);
     bool (*candidate_ui_is_eligible)(
         void *ctx, const wallpaper_rebind_candidate_t *candidate);
     void (*publish_ui)(
@@ -433,6 +450,7 @@ typedef struct {
     wallpaper_io_rebind_worker_ports_t ports;
     wallpaper_rebind_candidate_t connected_candidate;
     wallpaper_rebind_candidate_t acknowledged_recovery_candidate;
+    wallpaper_rebind_candidate_t fault_recovery_candidate;
     uint64_t active_session_epoch;
     bool connected;
     bool connected_owner;
@@ -443,12 +461,17 @@ typedef struct {
     bool teardown_requested;
     bool disconnect_requested;
     bool recovery_blocked;
+    bool recovery_fault_latched;
+    bool fault_recovery_candidate_valid;
     bool acknowledged_recovery_pending;
     bool acknowledged_recovery_for_stop;
     bool stop_begin_succeeded;
     bool transport_stop_quiescent;
+    bool radio_start_failure_pending;
+    bool failed_start_cleanup_pending;
     wallpaper_io_rebind_candidate_marker_t busy_terminal_marker;
     wallpaper_io_rebind_candidate_marker_t pairing_marker;
+    wallpaper_io_rebind_candidate_marker_t disconnect_retry_marker;
 } wallpaper_io_rebind_worker_t;
 
 static bool wallpaper_io_rebind_identity_equal(
@@ -496,6 +519,27 @@ static void wallpaper_io_rebind_clear_session_markers(
     }
     wallpaper_io_rebind_clear_marker(&worker->pairing_marker);
     wallpaper_io_rebind_clear_marker(&worker->busy_terminal_marker);
+    wallpaper_io_rebind_clear_marker(&worker->disconnect_retry_marker);
+}
+
+static void wallpaper_io_rebind_request_disconnect(
+    wallpaper_io_rebind_worker_t *worker,
+    const wallpaper_rebind_candidate_t *candidate)
+{
+    if (worker == NULL || candidate == NULL ||
+        worker->disconnect_requested) {
+        return;
+    }
+    const bool accepted = worker->ports.disconnect_candidate(
+        worker->ports.ctx, candidate);
+    worker->disconnect_requested = accepted;
+    if (accepted) {
+        wallpaper_io_rebind_clear_marker(
+            &worker->disconnect_retry_marker);
+    } else {
+        worker->disconnect_retry_marker.valid = true;
+        worker->disconnect_retry_marker.candidate = *candidate;
+    }
 }
 
 static bool wallpaper_io_rebind_ports_ready(
@@ -516,6 +560,7 @@ static bool wallpaper_io_rebind_ports_ready(
            ports->disconnect_stop_status != NULL &&
            ports->clear_candidate != NULL && ports->random32 != NULL &&
            ports->candidate_is_current != NULL &&
+           ports->rebind_request_pending != NULL &&
            ports->candidate_ui_is_eligible != NULL &&
            ports->publish_ui != NULL;
 }
@@ -667,6 +712,27 @@ static void wallpaper_io_rebind_acknowledge_recovery(
     }
 }
 
+static bool wallpaper_io_rebind_acknowledge_fault_recovery_for_stop(
+    wallpaper_io_rebind_worker_t *worker)
+{
+    if (worker == NULL || !worker->teardown_requested ||
+        !worker->recovery_fault_latched ||
+        !worker->fault_recovery_candidate_valid ||
+        worker->acknowledged_recovery_pending) {
+        return false;
+    }
+    if (!worker->ports.acknowledge_disconnect_for_stop(
+            worker->ports.ctx,
+            &worker->fault_recovery_candidate)) {
+        return false;
+    }
+    worker->acknowledged_recovery_candidate =
+        worker->fault_recovery_candidate;
+    worker->acknowledged_recovery_pending = true;
+    worker->acknowledged_recovery_for_stop = true;
+    return true;
+}
+
 static void wallpaper_io_rebind_consume_result(
     wallpaper_io_rebind_worker_t *worker,
     wallpaper_rebind_result_t result, bool begin_pairing)
@@ -704,10 +770,8 @@ static void wallpaper_io_rebind_consume_result(
             &result.candidate, begin_pairing);
     }
     if (result.disconnect_after_notify && result.candidate_ready) {
-        worker->disconnect_requested =
-            worker->ports.disconnect_candidate(
-                worker->ports.ctx, &result.candidate) ||
-            worker->disconnect_requested;
+        wallpaper_io_rebind_request_disconnect(
+            worker, &result.candidate);
     }
     if (result.disconnect_recovery_ready && result.candidate_ready) {
         wallpaper_io_rebind_acknowledge_recovery(
@@ -727,77 +791,196 @@ static bool wallpaper_io_rebind_worker_reconcile_boot(
     return worker->boot_ready;
 }
 
-static bool wallpaper_io_rebind_worker_radio_start(
-    wallpaper_io_rebind_worker_t *worker, uint64_t session_epoch)
+typedef bool (*wallpaper_io_rebind_current_fn)(void *ctx);
+typedef void (*wallpaper_io_rebind_before_advertising_fn)(void *ctx);
+
+static bool wallpaper_io_rebind_always_current(void *ctx)
 {
+    (void)ctx;
+    return true;
+}
+
+static void wallpaper_io_rebind_before_advertising_noop(void *ctx)
+{
+    (void)ctx;
+}
+
+static bool wallpaper_io_rebind_worker_radio_start_current(
+    wallpaper_io_rebind_worker_t *worker, uint64_t session_epoch,
+    wallpaper_io_rebind_current_fn is_current,
+    wallpaper_io_rebind_before_advertising_fn before_advertising,
+    void *current_ctx)
+{
+    if (worker != NULL) {
+        worker->radio_start_failure_pending = false;
+    }
     if (worker == NULL || session_epoch == 0U ||
+        is_current == NULL || before_advertising == NULL ||
+        !is_current(current_ctx) ||
         !worker->boot_reconciled ||
-        worker->transport_session_owned) {
+        worker->transport_session_owned ||
+        worker->recovery_fault_latched) {
+        return false;
+    }
+    if (!worker->boot_ready) {
+        worker->radio_start_failure_pending = true;
+        return false;
+    }
+    /*
+     * This check and the controlled seam make the close-after-check race
+     * deterministic in tests.  The final check after the seam is the one
+     * immediately guarding the transport side effect.
+     */
+    if (!is_current(current_ctx)) {
+        return false;
+    }
+    before_advertising(current_ctx);
+    /* Revalidate immediately before the first transport side effect. */
+    if (!is_current(current_ctx)) {
         return false;
     }
     worker->active_session_epoch = session_epoch;
+    worker->failed_start_cleanup_pending = false;
     worker->teardown_requested = false;
     worker->disconnect_requested = false;
     worker->recovery_blocked = false;
+    worker->fault_recovery_candidate_valid = false;
     worker->acknowledged_recovery_pending = false;
     worker->acknowledged_recovery_for_stop = false;
     memset(&worker->acknowledged_recovery_candidate, 0,
            sizeof(worker->acknowledged_recovery_candidate));
+    memset(&worker->fault_recovery_candidate, 0,
+           sizeof(worker->fault_recovery_candidate));
     wallpaper_io_rebind_clear_session_markers(worker);
-    if (!worker->boot_ready) {
-        const wallpaper_rebind_status_t failure = {
-            .state = WALLPAPER_REBIND_STATE_ERROR,
-            .error = WALLPAPER_REBIND_ERROR_INTERNAL,
-        };
-        wallpaper_io_rebind_publish_ui(
-            worker, &failure, NULL, NULL, false);
-        return false;
-    }
     const wallpaper_ble_advertising_result_t result =
         worker->ports.start_advertising(
             worker->ports.ctx, false, 0U, session_epoch);
+    if (result == WALLPAPER_BLE_ADVERTISING_CLEANUP_REQUIRED) {
+        worker->advertising_requested = true;
+        worker->transport_session_owned = true;
+        worker->teardown_requested = true;
+        worker->stop_begin_succeeded = false;
+        worker->failed_start_cleanup_pending = true;
+        worker->radio_start_failure_pending = true;
+        return false;
+    }
     if (result == WALLPAPER_BLE_ADVERTISING_FAILED) {
-        const wallpaper_rebind_status_t failure = {
-            .state = WALLPAPER_REBIND_STATE_ERROR,
-            .error = WALLPAPER_REBIND_ERROR_INTERNAL,
-        };
-        wallpaper_io_rebind_publish_ui(
-            worker, &failure, NULL, NULL, false);
+        worker->active_session_epoch = 0U;
+        worker->radio_start_failure_pending = true;
         return false;
     }
     worker->advertising_requested = true;
     worker->transport_session_owned = true;
+    return true;
+}
+
+static void wallpaper_io_rebind_publish_advertising_ui(
+    wallpaper_io_rebind_worker_t *worker)
+{
     const wallpaper_rebind_status_t advertising = {
         .state = WALLPAPER_REBIND_STATE_IDLE,
         .error = WALLPAPER_REBIND_ERROR_NONE,
     };
     wallpaper_io_rebind_publish_ui(
         worker, &advertising, NULL, NULL, false);
-    return true;
+}
+
+static void wallpaper_io_rebind_publish_start_failure_ui(
+    wallpaper_io_rebind_worker_t *worker)
+{
+    const wallpaper_rebind_status_t failure = {
+        .state = WALLPAPER_REBIND_STATE_ERROR,
+        .error = WALLPAPER_REBIND_ERROR_INTERNAL,
+    };
+    wallpaper_io_rebind_publish_ui(
+        worker, &failure, NULL, NULL, false);
+    worker->radio_start_failure_pending = false;
+}
+
+static bool wallpaper_io_rebind_worker_radio_start(
+    wallpaper_io_rebind_worker_t *worker, uint64_t session_epoch)
+{
+    const bool started = wallpaper_io_rebind_worker_radio_start_current(
+        worker, session_epoch, wallpaper_io_rebind_always_current,
+        wallpaper_io_rebind_before_advertising_noop, NULL);
+    if (started) {
+        wallpaper_io_rebind_publish_advertising_ui(worker);
+    } else if (worker != NULL && worker->radio_start_failure_pending) {
+        wallpaper_io_rebind_publish_start_failure_ui(worker);
+    }
+    return started;
 }
 
 typedef bool (*wallpaper_io_rebind_publish_idle_fn)(void *ctx);
+
+static bool wallpaper_io_rebind_worker_radio_stop(
+    wallpaper_io_rebind_worker_t *worker);
 
 static bool wallpaper_io_rebind_handle_radio_start(
     wallpaper_io_rebind_worker_t *rebind_worker,
     wallpaper_transfer_service_t *transfer,
     uint64_t *outer_session_epoch,
-    uint64_t session_epoch, bool command_is_current,
+    uint64_t session_epoch,
+    wallpaper_io_rebind_current_fn is_current,
+    wallpaper_io_rebind_before_advertising_fn before_advertising,
+    void *current_ctx,
     wallpaper_io_rebind_publish_idle_fn publish_idle,
     void *publish_ctx)
 {
-    if (!command_is_current || transfer == NULL ||
-        outer_session_epoch == NULL || publish_idle == NULL ||
-        !wallpaper_io_rebind_worker_radio_start(
-            rebind_worker, session_epoch)) {
+    if (transfer == NULL || outer_session_epoch == NULL ||
+        is_current == NULL || publish_idle == NULL) {
         return false;
     }
+    const uint64_t previous_outer_session_epoch =
+        *outer_session_epoch;
+    if (!wallpaper_io_rebind_worker_radio_start_current(
+            rebind_worker, session_epoch, is_current,
+            before_advertising, current_ctx)) {
+        if (rebind_worker != NULL &&
+            rebind_worker->radio_start_failure_pending) {
+            if (is_current(current_ctx)) {
+                *outer_session_epoch = session_epoch;
+                wallpaper_io_rebind_publish_start_failure_ui(
+                    rebind_worker);
+                *outer_session_epoch = previous_outer_session_epoch;
+            } else {
+                rebind_worker->radio_start_failure_pending = false;
+            }
+        }
+        return false;
+    }
+    const bool previous_playback_active = transfer->playback_active;
+    const bool previous_wallpaper_open = transfer->wallpaper_open;
+    const uint8_t previous_protocol_version =
+        transfer->negotiated_protocol_version;
+    if (!is_current(current_ctx)) {
+        goto stale_after_advertising;
+    }
     wallpaper_io_playback_session_replace(transfer);
+    if (!is_current(current_ctx)) {
+        goto stale_after_advertising;
+    }
     *outer_session_epoch = session_epoch;
+    if (!is_current(current_ctx)) {
+        goto stale_after_advertising;
+    }
     wallpaper_transfer_service_open(transfer);
+    if (!is_current(current_ctx)) {
+        goto stale_after_advertising;
+    }
+    /* The production UI fence is valid only after the outer epoch commits. */
+    wallpaper_io_rebind_publish_advertising_ui(rebind_worker);
     /* Status delivery is best-effort and does not own transaction state. */
     (void)publish_idle(publish_ctx);
     return true;
+
+stale_after_advertising:
+    transfer->playback_active = previous_playback_active;
+    transfer->wallpaper_open = previous_wallpaper_open;
+    transfer->negotiated_protocol_version = previous_protocol_version;
+    *outer_session_epoch = previous_outer_session_epoch;
+    (void)wallpaper_io_rebind_worker_radio_stop(rebind_worker);
+    return false;
 }
 
 static void wallpaper_io_rebind_publish_malformed(
@@ -883,11 +1066,8 @@ static void wallpaper_io_rebind_handle_busy(
     wallpaper_io_rebind_publish_ui(
         worker, &status, NULL,
         &worker->busy_terminal_marker.candidate, false);
-    worker->disconnect_requested =
-        worker->ports.disconnect_candidate(
-            worker->ports.ctx,
-            &worker->busy_terminal_marker.candidate) ||
-            worker->disconnect_requested;
+    wallpaper_io_rebind_request_disconnect(
+        worker, &worker->busy_terminal_marker.candidate);
 }
 
 static void wallpaper_io_rebind_finish_transport_stop(
@@ -899,6 +1079,13 @@ static void wallpaper_io_rebind_finish_transport_stop(
         if (worker->ports.stop_advertising(worker->ports.ctx)) {
             worker->advertising_requested = false;
             worker->transport_session_owned = false;
+            if (worker->failed_start_cleanup_pending) {
+                /* The outer worker owns final epoch release.  Preserve the
+                 * completed teardown marker so RADIO_STOP/shutdown can
+                 * observe completion and keep polling any deferred terminal
+                 * or staging cleanup before clearing the epoch. */
+                worker->failed_start_cleanup_pending = false;
+            }
         }
     }
 }
@@ -917,15 +1104,20 @@ static void wallpaper_io_rebind_worker_handle_event(
         return;
     }
     if (event->type == WALLPAPER_IO_REBIND_EVENT_CONNECTED) {
+        const bool exact_duplicate = worker->connected &&
+            wallpaper_io_rebind_candidate_equal(
+                &worker->connected_candidate, &event->candidate);
         worker->connected_candidate = event->candidate;
         worker->connected = true;
         if (worker->teardown_requested) {
             worker->connected_owner = false;
             if (!worker->disconnect_requested) {
-                worker->disconnect_requested =
-                    worker->ports.disconnect_candidate(
-                        worker->ports.ctx, &event->candidate);
+                wallpaper_io_rebind_request_disconnect(
+                    worker, &event->candidate);
             }
+            return;
+        }
+        if (exact_duplicate) {
             return;
         }
         worker->connected_owner = wallpaper_owner_store_matches(
@@ -939,9 +1131,8 @@ static void wallpaper_io_rebind_worker_handle_event(
             worker->ports.authorize_connection(
                 worker->ports.ctx, &event->candidate, false);
             worker->connected_owner = false;
-            worker->disconnect_requested =
-                worker->ports.disconnect_candidate(
-                    worker->ports.ctx, &event->candidate);
+            wallpaper_io_rebind_request_disconnect(
+                worker, &event->candidate);
         }
         return;
     }
@@ -1020,30 +1211,57 @@ static void wallpaper_io_rebind_worker_handle_event(
                 worker->ports.authorize_connection(
                     worker->ports.ctx, &event->candidate, false);
                 worker->connected_owner = false;
+                if (worker->ports.rebind_request_pending(
+                        worker->ports.ctx, &event->candidate)) {
+                    /*
+                     * An exact suffix-07 request is already queued behind
+                     * terminal-first authentication failure.  Keep the
+                     * connection unauthorized so every other GATT remains
+                     * gated, but let that request establish the verified
+                     * same-identity repeat-pairing transaction.
+                     */
+                    return;
+                }
                 const wallpaper_rebind_status_t failure = {
                     .state = WALLPAPER_REBIND_STATE_ERROR,
                     .error = WALLPAPER_REBIND_ERROR_SECURITY_FAILED,
                 };
                 wallpaper_io_rebind_publish_ui(
                     worker, &failure, NULL, &event->candidate, false);
-                worker->disconnect_requested =
-                    worker->ports.disconnect_candidate(
-                        worker->ports.ctx, &event->candidate);
+                wallpaper_io_rebind_request_disconnect(
+                    worker, &event->candidate);
             }
         }
         return;
     }
     if (event->type == WALLPAPER_IO_REBIND_EVENT_DISCONNECTED) {
+        if (wallpaper_io_rebind_marker_matches(
+                &worker->disconnect_retry_marker,
+                &event->candidate)) {
+            wallpaper_io_rebind_clear_marker(
+                &worker->disconnect_retry_marker);
+        }
         const bool restore_busy_terminal =
             wallpaper_io_rebind_marker_matches(
                 &worker->busy_terminal_marker, &event->candidate);
         const wallpaper_rebind_result_t result =
             wallpaper_rebind_service_disconnect(
-                worker->service, &event->candidate);
+                worker->service, &event->candidate,
+                event->occurred_at_valid
+                    ? event->occurred_at_ms
+                    : now_ms);
         if (!result.disconnect_recovery_ready) {
             worker->recovery_blocked = true;
+            worker->recovery_fault_latched = true;
+            worker->fault_recovery_candidate = event->candidate;
+            worker->fault_recovery_candidate_valid = true;
         }
         wallpaper_io_rebind_consume_result(worker, result, false);
+        if (!result.disconnect_recovery_ready &&
+            worker->teardown_requested) {
+            (void)wallpaper_io_rebind_acknowledge_fault_recovery_for_stop(
+                worker);
+        }
         if (worker->connected && wallpaper_io_rebind_candidate_equal(
                                      &worker->connected_candidate,
                                      &event->candidate)) {
@@ -1085,9 +1303,33 @@ static void wallpaper_io_rebind_worker_poll(
             return;
         }
     }
+    if (worker->disconnect_retry_marker.valid &&
+        !worker->disconnect_requested) {
+        if (worker->connected &&
+            wallpaper_io_rebind_candidate_equal(
+                &worker->connected_candidate,
+                &worker->disconnect_retry_marker.candidate)) {
+            wallpaper_io_rebind_request_disconnect(
+                worker, &worker->disconnect_retry_marker.candidate);
+        } else {
+            wallpaper_io_rebind_clear_marker(
+                &worker->disconnect_retry_marker);
+        }
+    }
     if (worker->recovery_blocked) {
         if (!worker->acknowledged_recovery_pending) {
-            return;
+            /*
+             * A persistence fault deliberately withholds the normal
+             * disconnect acknowledgement.  Stop is the sole exception: it
+             * may release the exact volatile recovery hold while leaving the
+             * durable journal and fault latch untouched.  Retry this exact
+             * acknowledgement on every poll because transport stop intent
+             * may not yet have reached the quiescence barrier.
+             */
+            if (!wallpaper_io_rebind_acknowledge_fault_recovery_for_stop(
+                    worker)) {
+                return;
+            }
         }
         if (worker->acknowledged_recovery_for_stop) {
             wallpaper_rebind_candidate_t replacement = {0};
@@ -1109,13 +1351,33 @@ static void wallpaper_io_rebind_worker_poll(
                         &worker->acknowledged_recovery_candidate)) {
                     return;
                 }
+                /*
+                 * The exact stop acknowledgement for the old connection is
+                 * complete once the transport exposes a replacement.  Retire
+                 * it before requesting B's disconnect so a faulted B can
+                 * install and acknowledge its own exact recovery candidate.
+                 */
+                const wallpaper_rebind_candidate_t completed_candidate =
+                    worker->acknowledged_recovery_candidate;
+                worker->acknowledged_recovery_pending = false;
+                worker->acknowledged_recovery_for_stop = false;
+                memset(&worker->acknowledged_recovery_candidate, 0,
+                       sizeof(worker->acknowledged_recovery_candidate));
+                if (worker->fault_recovery_candidate_valid &&
+                    wallpaper_io_rebind_candidate_equal(
+                        &worker->fault_recovery_candidate,
+                        &completed_candidate)) {
+                    worker->fault_recovery_candidate_valid = false;
+                    memset(&worker->fault_recovery_candidate, 0,
+                           sizeof(worker->fault_recovery_candidate));
+                }
+                worker->recovery_blocked = false;
                 worker->connected_candidate = replacement;
                 worker->connected = true;
                 worker->connected_owner = false;
                 if (!worker->disconnect_requested) {
-                    worker->disconnect_requested =
-                        worker->ports.disconnect_candidate(
-                            worker->ports.ctx, &replacement);
+                    wallpaper_io_rebind_request_disconnect(
+                        worker, &replacement);
                 }
                 return;
             }
@@ -1133,6 +1395,11 @@ static void wallpaper_io_rebind_worker_poll(
         worker->acknowledged_recovery_for_stop = false;
         memset(&worker->acknowledged_recovery_candidate, 0,
                sizeof(worker->acknowledged_recovery_candidate));
+        if (stop_recovery && worker->recovery_fault_latched) {
+            worker->fault_recovery_candidate_valid = false;
+            memset(&worker->fault_recovery_candidate, 0,
+                   sizeof(worker->fault_recovery_candidate));
+        }
         worker->recovery_blocked = false;
         worker->transport_stop_quiescent =
             stop_recovery;
@@ -1155,9 +1422,8 @@ static void wallpaper_io_rebind_worker_poll(
             worker->connected = true;
             worker->connected_owner = false;
             if (!worker->disconnect_requested) {
-                worker->disconnect_requested =
-                    worker->ports.disconnect_candidate(
-                        worker->ports.ctx, &replacement);
+                wallpaper_io_rebind_request_disconnect(
+                    worker, &replacement);
             }
             return;
         }
@@ -1226,10 +1492,10 @@ static bool wallpaper_io_rebind_worker_radio_stop(
     wallpaper_io_rebind_consume_result(
         worker, wallpaper_rebind_service_close(worker->service), false);
     wallpaper_io_rebind_clear_session_markers(worker);
+    (void)wallpaper_io_rebind_acknowledge_fault_recovery_for_stop(worker);
     if (worker->connected && !worker->disconnect_requested) {
-        worker->disconnect_requested =
-            worker->ports.disconnect_candidate(
-                worker->ports.ctx, &worker->connected_candidate);
+        wallpaper_io_rebind_request_disconnect(
+            worker, &worker->connected_candidate);
     }
     wallpaper_io_rebind_finish_transport_stop(worker);
     return wallpaper_io_rebind_worker_teardown_complete(worker);
@@ -1254,14 +1520,28 @@ static bool wallpaper_io_rebind_worker_factory_reset(
     worker->teardown_requested = false;
     worker->disconnect_requested = false;
     worker->recovery_blocked = false;
+    worker->fault_recovery_candidate_valid = false;
+    worker->recovery_fault_latched = false;
     worker->acknowledged_recovery_pending = false;
     worker->acknowledged_recovery_for_stop = false;
     worker->stop_begin_succeeded = false;
     worker->transport_stop_quiescent = false;
+    worker->radio_start_failure_pending = false;
+    worker->failed_start_cleanup_pending = false;
     memset(&worker->acknowledged_recovery_candidate, 0,
            sizeof(worker->acknowledged_recovery_candidate));
+    memset(&worker->fault_recovery_candidate, 0,
+           sizeof(worker->fault_recovery_candidate));
     wallpaper_io_rebind_clear_session_markers(worker);
     return true;
+}
+
+static bool wallpaper_io_worker_shutdown_can_exit(
+    bool rebind_teardown_complete, bool staging_live,
+    bool transport_idle)
+{
+    return rebind_teardown_complete && !staging_live &&
+           transport_idle;
 }
 
 #endif
@@ -1329,6 +1609,7 @@ typedef struct {
     bool transport_initialized;
     bool worker_exit_observed;
     bool radio_stop_pending;
+    bool radio_start_compensation_pending;
     bool shutdown_teardown_started;
     bool start_cleanup_pending;
     bool started;
@@ -1587,15 +1868,22 @@ static bool storage_commit(
     return committed;
 }
 
-static void storage_abort(void *ctx)
+static bool storage_abort(void *ctx)
 {
     wallpaper_io_worker_t *worker = ctx;
-    (void)eebadge_directory_blob_stream_close(
+    const bool closed = eebadge_directory_blob_stream_close(
         &worker->upload_stream);
-    (void)eebadge_blob_remove(
+    const bool removed = eebadge_blob_remove(
         &worker->blobs, WALLPAPER_IO_UPLOAD_KEY);
-    (void)wallpaper_repository_release_reservation(
-        &worker->repository);
+    const bool reservation_released =
+        !worker->repository.reservation_active ||
+        wallpaper_repository_release_reservation(
+            &worker->repository);
+    if (!closed || !removed || !reservation_released) {
+        worker->last_storage_error = current_blob_error(worker);
+        return false;
+    }
+    return true;
 }
 
 static wallpaper_transfer_storage_error_t storage_last_error(void *ctx)
@@ -1771,6 +2059,12 @@ static bool radio_start_is_current(void *ctx)
         start->worker->business, start->command);
 }
 
+static void rebind_radio_start_before_advertising(void *ctx)
+{
+    /* Test seam for the close-between-check-and-advertise interleaving. */
+    (void)ctx;
+}
+
 static void radio_start_before_advertising(void *ctx)
 {
     const radio_start_context_t *start = ctx;
@@ -1907,19 +2201,42 @@ static bool rebind_candidate_bond_exists(
 }
 
 static bool rebind_authorize_candidate(
-    void *ctx, wallpaper_owner_identity_t identity)
+    void *ctx, wallpaper_owner_identity_t identity,
+    wallpaper_rebind_authorize_context_t context)
 {
     wallpaper_io_worker_t *worker = ctx;
+    if (context == WALLPAPER_REBIND_AUTHORIZE_BOOT_FORWARD) {
+        return wallpaper_owner_store_matches(
+            &worker->owner_store, identity);
+    }
+    if (context != WALLPAPER_REBIND_AUTHORIZE_RUNTIME_CONNECTION) {
+        return false;
+    }
     const wallpaper_rebind_candidate_t *candidate =
         &worker->rebind.transaction_candidate;
     if (!wallpaper_io_rebind_identity_equal(
             candidate->peer, identity)) {
         return false;
     }
-    wallpaper_ble_transport_authorize_connection(
+    return wallpaper_ble_transport_authorize_connection(
         &worker->transport, candidate->connection_handle,
         candidate->connection_incarnation, candidate->peer, true);
-    return true;
+}
+
+static bool rebind_deauthorize_candidate(
+    void *ctx, const wallpaper_rebind_candidate_t *candidate)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    return wallpaper_ble_transport_deauthorize_candidate(
+        &worker->transport, candidate);
+}
+
+static bool rebind_candidate_is_current(
+    void *ctx, const wallpaper_rebind_candidate_t *candidate)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    return wallpaper_ble_transport_candidate_is_current(
+        &worker->transport, candidate);
 }
 
 static bool rebind_arm_passkey(
@@ -1952,10 +2269,13 @@ static void rebind_clear_passkey(void *ctx)
 static bool rebind_abort_staging(void *ctx)
 {
     wallpaper_io_worker_t *worker = ctx;
-    wallpaper_transfer_service_abort_staging_only(&worker->transfer);
+    if (!wallpaper_transfer_service_abort_staging_only(
+            &worker->transfer)) {
+        return false;
+    }
     release_transfer_owner_if_no_staging(worker);
     const bool refreshed = refresh_storage_info(worker);
-    return !worker->transfer.staging_live && refreshed;
+    return refreshed;
 }
 
 static bool rebind_reconcile_owner_bonds(
@@ -1970,10 +2290,8 @@ static void rebind_disconnect_candidate(
     void *ctx, const wallpaper_rebind_candidate_t *candidate)
 {
     wallpaper_io_worker_t *worker = ctx;
-    worker->rebind_worker.disconnect_requested =
-        wallpaper_ble_transport_disconnect_candidate(
-            &worker->transport, candidate) ||
-        worker->rebind_worker.disconnect_requested;
+    wallpaper_io_rebind_request_disconnect(
+        &worker->rebind_worker, candidate);
 }
 
 static wallpaper_rebind_ports_t rebind_service_ports(
@@ -1985,6 +2303,8 @@ static wallpaper_rebind_ports_t rebind_service_ports(
         .restore_snapshot = rebind_restore_snapshot,
         .candidate_bond_exists = rebind_candidate_bond_exists,
         .authorize_candidate = rebind_authorize_candidate,
+        .deauthorize_candidate = rebind_deauthorize_candidate,
+        .candidate_is_current = rebind_candidate_is_current,
         .arm_passkey = rebind_arm_passkey,
         .migrate_candidate_identity = rebind_migrate_candidate_identity,
         .clear_passkey = rebind_clear_passkey,
@@ -2134,16 +2454,16 @@ static bool rebind_worker_candidate_is_current(
             &worker->rebind_worker.connected_candidate, candidate)) {
         return false;
     }
-    const wallpaper_ble_event_t event = {
-        .type = WALLPAPER_BLE_EVENT_PASSKEY_DISPLAYED,
-        .connection_handle = candidate->connection_handle,
-        .session_epoch = candidate->session_epoch,
-        .connection_incarnation = candidate->connection_incarnation,
-        .transport_generation = candidate->transport_generation,
-        .peer = candidate->peer,
-    };
-    return wallpaper_ble_transport_event_is_current(
-        &worker->transport, &event);
+    return wallpaper_ble_transport_candidate_is_live(
+        &worker->transport, candidate);
+}
+
+static bool rebind_worker_rebind_request_pending(
+    void *ctx, const wallpaper_rebind_candidate_t *candidate)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    return wallpaper_ble_transport_rebind_request_pending(
+        &worker->transport, candidate);
 }
 
 static bool rebind_worker_candidate_ui_is_eligible(
@@ -2245,6 +2565,8 @@ static wallpaper_io_rebind_worker_ports_t rebind_worker_ports(
         .clear_candidate = rebind_worker_clear_candidate,
         .random32 = rebind_worker_random32,
         .candidate_is_current = rebind_worker_candidate_is_current,
+        .rebind_request_pending =
+            rebind_worker_rebind_request_pending,
         .candidate_ui_is_eligible =
             rebind_worker_candidate_ui_is_eligible,
         .publish_ui = rebind_worker_publish_ui,
@@ -2262,6 +2584,32 @@ static void close_transfer_and_release(
     (void)wallpaper_transfer_service_close(&worker->transfer);
     release_transfer_owner_if_no_staging(worker);
     (void)refresh_storage_info(worker);
+}
+
+static void poll_transfer_cleanup(
+    wallpaper_io_worker_t *worker)
+{
+    if (worker == NULL) {
+        return;
+    }
+    const bool staging_was_live = worker->transfer.staging_live;
+    const wallpaper_status_frame_t status =
+        wallpaper_transfer_service_poll(
+            &worker->transfer, now_seconds());
+    release_transfer_owner_if_no_staging(worker);
+    const bool publishes_async_terminal =
+        status.error_code == WALLPAPER_ERROR_TIMEOUT ||
+        (status.opcode == WALLPAPER_OP_ABORTED &&
+         status.state == WALLPAPER_STATE_ABORTED &&
+         status.error_code == WALLPAPER_ERROR_NONE);
+    if (publishes_async_terminal) {
+        (void)publish_wire_status(worker, &status);
+        publish_transfer_state(worker, &status);
+    }
+    if (wallpaper_io_transfer_cleanup_requires_refresh(
+            staging_was_live, &worker->transfer, &status)) {
+        (void)refresh_storage_info(worker);
+    }
 }
 
 static void handle_control_frame(
@@ -2388,6 +2736,9 @@ static bool handle_rebind_transport_event(
     wallpaper_io_rebind_event_t rebind_event = {
         .candidate = rebind_candidate_from_transport_event(event),
         .security = event->security,
+        .occurred_at_ms = event->event_time_ms,
+        .occurred_at_valid =
+            event->type == WALLPAPER_BLE_EVENT_DISCONNECTED,
     };
     if (event->type == WALLPAPER_BLE_EVENT_CONNECTED) {
         rebind_event.type = WALLPAPER_IO_REBIND_EVENT_CONNECTED;
@@ -2452,17 +2803,59 @@ static void handle_authentication_failed(
         .refresh_storage_info = auth_loss_refresh_storage_info,
         .ctx = worker,
     };
-    (void)wallpaper_io_auth_loss_apply(
-        &port, event->peer.bytes, event->peer.length);
-    (void)wallpaper_ble_transport_revoke_authorized_event(
-        &worker->transport, event);
+    const bool auth_loss_cleanup_required =
+        worker->transfer.staging_live;
+    const bool auth_loss_cleanup_succeeded =
+        wallpaper_io_auth_loss_apply(
+            &port, event->peer.bytes, event->peer.length);
+    const bool auth_loss_cleanup_safe =
+        !auth_loss_cleanup_required ||
+        auth_loss_cleanup_succeeded;
+    const wallpaper_rebind_candidate_t candidate =
+        rebind_candidate_from_transport_event(event);
+    const bool exact_same_identity_transaction_active =
+        worker->rebind.session.active &&
+        worker->rebind.same_identity &&
+        wallpaper_io_rebind_candidate_equal(
+            &worker->rebind.transaction_candidate,
+            &candidate);
+    const bool exact_same_owner_rebind_allowed =
+        auth_loss_cleanup_safe &&
+        wallpaper_owner_store_matches(
+            &worker->owner_store, event->peer) &&
+        worker->rebind_worker.connected &&
+        wallpaper_io_rebind_candidate_equal(
+            &worker->rebind_worker.connected_candidate,
+            &candidate) &&
+        (wallpaper_ble_transport_rebind_request_pending(
+             &worker->transport, &candidate) ||
+         exact_same_identity_transaction_active);
+    if (exact_same_owner_rebind_allowed) {
+        /*
+         * The terminal latch preempts the FIFO, so retain this one exact
+         * subscribed suffix-07 request long enough to establish the
+         * journaled repeat-pairing transaction.  Revoking authorization
+         * keeps all legacy GATT traffic closed while the request runs.
+         */
+        (void)wallpaper_ble_transport_authorize_connection(
+            &worker->transport, candidate.connection_handle,
+            candidate.connection_incarnation, candidate.peer, false);
+        worker->rebind_worker.connected_owner = false;
+        return;
+    }
+    if (!wallpaper_ble_transport_revoke_authorized_event(
+            &worker->transport, event)) {
+        wallpaper_io_rebind_request_disconnect(
+            &worker->rebind_worker, &candidate);
+    }
 }
 
 static void handle_transport_event(
     wallpaper_io_worker_t *worker,
     const wallpaper_ble_event_t *event)
 {
-    if (event->session_epoch != worker->active_session_epoch ||
+    if (event->session_epoch !=
+            worker->rebind_worker.active_session_epoch ||
         event->transport_generation !=
             wallpaper_ble_transport_generation(
                 &worker->transport) ||
@@ -2471,8 +2864,22 @@ static void handle_transport_event(
          event->type !=
              WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED &&
          !wallpaper_ble_transport_event_is_current(
-             &worker->transport, event))) {
+              &worker->transport, event))) {
         return;
+    }
+    if ((event->type == WALLPAPER_BLE_EVENT_CONTROL_FRAME ||
+         event->type == WALLPAPER_BLE_EVENT_DATA_FRAME) &&
+        !wallpaper_ble_transport_event_is_authorized(
+            &worker->transport, event)) {
+        return;
+    }
+    if (event->type == WALLPAPER_BLE_EVENT_SECURED) {
+        const wallpaper_rebind_candidate_t candidate =
+            rebind_candidate_from_transport_event(event);
+        if (!wallpaper_ble_transport_candidate_is_current(
+                &worker->transport, &candidate)) {
+            return;
+        }
     }
     if (event->type ==
             WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED) {
@@ -2617,11 +3024,27 @@ static bool handle_worker_command(
                 worker->business, command)) {
             return false;
         }
-        (void)wallpaper_io_rebind_handle_radio_start(
+        radio_start_context_t start_context = {
+            .worker = worker,
+            .command = command,
+        };
+        const bool started = wallpaper_io_rebind_handle_radio_start(
             &worker->rebind_worker, &worker->transfer,
             &worker->active_session_epoch,
-            command->session_epoch, true,
+            command->session_epoch, radio_start_is_current,
+            rebind_radio_start_before_advertising, &start_context,
             publish_idle_status_for_rebind_start, worker);
+        if (!started && worker->rebind_worker.teardown_requested) {
+            const bool compensation_complete =
+                wallpaper_io_rebind_worker_teardown_complete(
+                    &worker->rebind_worker);
+            worker->radio_stop_pending = !compensation_complete;
+            worker->radio_start_compensation_pending =
+                !compensation_complete;
+            if (compensation_complete) {
+                worker->rebind_worker.active_session_epoch = 0U;
+            }
+        }
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_LOAD_PAGE) {
@@ -2730,12 +3153,16 @@ static bool handle_worker_command(
         close_transfer_and_release(worker);
         const bool complete = wallpaper_io_rebind_worker_radio_stop(
             &worker->rebind_worker);
-        worker->radio_stop_pending = !complete;
-        if (complete) {
+        const bool transfer_complete =
+            !worker->transfer.staging_live;
+        worker->radio_stop_pending =
+            !complete || !transfer_complete;
+        worker->radio_start_compensation_pending = false;
+        if (complete && transfer_complete) {
             worker->active_session_epoch = 0U;
             worker->rebind_worker.active_session_epoch = 0U;
         }
-        return complete;
+        return complete && transfer_complete;
     }
     return false;
 }
@@ -2936,6 +3363,10 @@ static void worker_task(void *arg)
         return;
     }
     for (;;) {
+        /* Raw rejected CONNECT cleanup is generation-independent and must
+         * continue even after the owning Wallpaper epoch reached zero. */
+        const bool transport_idle =
+            wallpaper_ble_transport_poll(&worker->transport);
         if (wallpaper_io_shutdown_guard_stop_requested(
                 &worker->shutdown_guard)) {
             if (!worker->shutdown_teardown_started) {
@@ -2943,22 +3374,29 @@ static void worker_task(void *arg)
                 close_transfer_and_release(worker);
                 (void)wallpaper_io_rebind_worker_radio_stop(
                     &worker->rebind_worker);
+                worker->radio_start_compensation_pending = false;
                 worker->shutdown_teardown_started = true;
             }
-            if (wallpaper_io_rebind_worker_teardown_complete(
-                    &worker->rebind_worker)) {
+            if (wallpaper_io_worker_shutdown_can_exit(
+                    wallpaper_io_rebind_worker_teardown_complete(
+                        &worker->rebind_worker),
+                    worker->transfer.staging_live,
+                    transport_idle)) {
                 break;
             }
-            if (worker->active_session_epoch != 0U) {
+            const uint64_t transport_epoch =
+                worker->rebind_worker.active_session_epoch;
+            if (transport_epoch != 0U) {
                 wallpaper_ble_event_t event;
                 if (wallpaper_ble_transport_take_event(
                         &worker->transport,
-                        worker->active_session_epoch, &event)) {
+                        transport_epoch, &event)) {
                     handle_transport_event(worker, &event);
                 }
                 wallpaper_io_rebind_worker_poll(
                     &worker->rebind_worker, now_milliseconds());
             }
+            poll_transfer_cleanup(worker);
             (void)ulTaskNotifyTake(
                 pdTRUE, pdMS_TO_TICKS(
                             WALLPAPER_IO_WORKER_COMMAND_POLL_MS));
@@ -2992,32 +3430,32 @@ static void worker_task(void *arg)
         if (!teardown &&
             !wallpaper_io_shutdown_guard_stop_requested(
                 &worker->shutdown_guard) &&
-            worker->active_session_epoch != 0U) {
+            worker->rebind_worker.active_session_epoch != 0U) {
+            const uint64_t transport_epoch =
+                worker->rebind_worker.active_session_epoch;
             wallpaper_ble_event_t event;
             if (wallpaper_ble_transport_take_event(
                     &worker->transport,
-                    worker->active_session_epoch, &event)) {
+                    transport_epoch, &event)) {
                 handle_transport_event(worker, &event);
             }
             wallpaper_io_rebind_worker_poll(
                 &worker->rebind_worker, now_milliseconds());
             if (worker->radio_stop_pending &&
                 wallpaper_io_rebind_worker_teardown_complete(
-                    &worker->rebind_worker)) {
+                    &worker->rebind_worker) &&
+                !worker->transfer.staging_live) {
+                const bool start_compensation =
+                    worker->radio_start_compensation_pending;
                 worker->radio_stop_pending = false;
-                worker->active_session_epoch = 0U;
+                worker->radio_start_compensation_pending = false;
+                if (!start_compensation) {
+                    worker->active_session_epoch = 0U;
+                }
                 worker->rebind_worker.active_session_epoch = 0U;
-                teardown = true;
+                teardown = !start_compensation;
             }
-            const wallpaper_status_frame_t timeout =
-                wallpaper_transfer_service_poll(
-                    &worker->transfer, now_seconds());
-            release_transfer_owner_if_no_staging(worker);
-            if (timeout.error_code == WALLPAPER_ERROR_TIMEOUT) {
-                (void)publish_wire_status(worker, &timeout);
-                publish_transfer_state(worker, &timeout);
-                (void)refresh_storage_info(worker);
-            }
+            poll_transfer_cleanup(worker);
         }
         (void)ulTaskNotifyTake(
             pdTRUE, pdMS_TO_TICKS(

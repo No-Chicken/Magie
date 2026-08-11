@@ -26,6 +26,33 @@ typedef struct {
     bool succeeds;
 } outer_idle_publish_fake_t;
 
+typedef struct {
+    size_t calls;
+    size_t before_advertising_calls;
+    size_t invalidate_on_call;
+    bool current;
+    bool invalidate_before_advertising;
+} command_current_fake_t;
+
+static bool fake_command_is_current(void *ctx)
+{
+    command_current_fake_t *fake = ctx;
+    ++fake->calls;
+    if (fake->invalidate_on_call == fake->calls) {
+        fake->current = false;
+    }
+    return fake->current;
+}
+
+static void fake_before_advertising(void *ctx)
+{
+    command_current_fake_t *fake = ctx;
+    ++fake->before_advertising_calls;
+    if (fake->invalidate_before_advertising) {
+        fake->current = false;
+    }
+}
+
 static bool fake_outer_idle_publish(void *ctx)
 {
     outer_idle_publish_fake_t *fake = ctx;
@@ -75,6 +102,18 @@ static void test_worker_transport_cleanup_retries_across_ticks(void)
                &transport_initialized,
                fake_worker_transport_deinit, &fake) == 0);
     assert(fake.count == 3U);
+}
+
+static void test_shutdown_exit_waits_for_transport_maintenance(void)
+{
+    assert(!wallpaper_io_worker_shutdown_can_exit(
+        true, false, false));
+    assert(!wallpaper_io_worker_shutdown_can_exit(
+        false, false, true));
+    assert(!wallpaper_io_worker_shutdown_can_exit(
+        true, true, true));
+    assert(wallpaper_io_worker_shutdown_can_exit(
+        true, false, true));
 }
 
 typedef struct {
@@ -156,6 +195,7 @@ typedef struct {
     bool stop_status_candidate_valid[WORKER_EVENTS_MAX];
     wallpaper_rebind_status_t ui_statuses[WORKER_EVENTS_MAX];
     wallpaper_io_rebind_ui_state_t ui_rebind_states[WORKER_EVENTS_MAX];
+    uint64_t ui_outer_epochs[WORKER_EVENTS_MAX];
     char ui_passkeys[WORKER_EVENTS_MAX][7];
     uint32_t random_values[8];
     size_t random_count;
@@ -189,10 +229,13 @@ typedef struct {
     wallpaper_rebind_candidate_t stop_replacement_candidate;
     bool repeat_ready_succeeds;
     bool candidate_current;
+    bool rebind_request_pending;
+    bool require_stop_ack_for_quiescent;
     bool held_candidate_valid;
     wallpaper_rebind_candidate_t held_candidate;
     bool replace_current_on_publish;
     wallpaper_rebind_candidate_t replacement_candidate;
+    const uint64_t *observed_outer_epoch;
 } worker_fake_t;
 
 static uint32_t request_crc32(const uint8_t *bytes, size_t length)
@@ -391,6 +434,10 @@ static wallpaper_io_rebind_stop_status_t fake_disconnect_stop_status(
     if (fake->stop_status == WALLPAPER_IO_REBIND_STOP_RECONNECT) {
         *replacement = fake->stop_replacement_candidate;
     }
+    if (fake->require_stop_ack_for_quiescent &&
+        fake->stop_acknowledge_count == 0U) {
+        return WALLPAPER_IO_REBIND_STOP_BLOCKED;
+    }
     return fake->stop_status;
 }
 
@@ -414,6 +461,14 @@ static bool fake_candidate_is_active_current(
            candidates_equal(candidate, &fake->current_candidate);
 }
 
+static bool fake_rebind_request_pending(
+    void *ctx, const wallpaper_rebind_candidate_t *candidate)
+{
+    worker_fake_t *fake = ctx;
+    return fake->rebind_request_pending &&
+           candidates_equal(candidate, &fake->current_candidate);
+}
+
 static bool fake_candidate_ui_is_eligible(
     void *ctx, const wallpaper_rebind_candidate_t *candidate)
 {
@@ -434,6 +489,10 @@ static void fake_publish_ui(
     assert(fake->ui_count < WORKER_EVENTS_MAX);
     fake->ui_statuses[fake->ui_count] = *status;
     fake->ui_rebind_states[fake->ui_count] = rebind_state;
+    fake->ui_outer_epochs[fake->ui_count] =
+        fake->observed_outer_epoch == NULL
+            ? 0U
+            : *fake->observed_outer_epoch;
     if (passkey != NULL) {
         memcpy(fake->ui_passkeys[fake->ui_count], passkey, 7U);
     }
@@ -461,6 +520,7 @@ static wallpaper_io_rebind_worker_ports_t worker_ports(worker_fake_t *fake)
         .clear_candidate = fake_clear_candidate,
         .random32 = fake_random32,
         .candidate_is_current = fake_candidate_is_active_current,
+        .rebind_request_pending = fake_rebind_request_pending,
         .candidate_ui_is_eligible = fake_candidate_ui_is_eligible,
         .publish_ui = fake_publish_ui,
         .ctx = fake,
@@ -618,16 +678,21 @@ static void test_radio_start_command_rejection_preserves_outer_and_old_session(v
     outer_idle_publish_fake_t idle_publish = {
         .succeeds = true,
     };
+    command_current_fake_t current = {0};
 
     assert(!wallpaper_io_rebind_handle_radio_start(
         &rebind_worker, &transfer, &outer_session_epoch,
-        12U, false, fake_outer_idle_publish, &idle_publish));
+        12U, fake_command_is_current, fake_before_advertising, &current,
+        fake_outer_idle_publish, &idle_publish));
+    current.current = true;
     assert(!wallpaper_io_rebind_handle_radio_start(
         &rebind_worker, &transfer, &outer_session_epoch,
-        11U, true, fake_outer_idle_publish, &idle_publish));
+        11U, fake_command_is_current, fake_before_advertising, &current,
+        fake_outer_idle_publish, &idle_publish));
     assert(!wallpaper_io_rebind_handle_radio_start(
         &rebind_worker, &transfer, &outer_session_epoch,
-        12U, true, fake_outer_idle_publish, &idle_publish));
+        12U, fake_command_is_current, fake_before_advertising, &current,
+        fake_outer_idle_publish, &idle_publish));
     assert(outer_session_epoch == 11U);
     assert(memcmp(&transfer, &transfer_before, sizeof(transfer)) == 0);
     assert(fake.start_calls == 1U);
@@ -645,6 +710,241 @@ static void test_radio_start_command_rejection_preserves_outer_and_old_session(v
         &fake.acknowledged_candidates[0], &DISTINCT_CANDIDATE));
 }
 
+static void test_raced_orphan_start_is_cleanup_only_and_never_opens_value_session(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false,
+        &DISTINCT_CANDIDATE);
+    fake.start_result = WALLPAPER_BLE_ADVERTISING_CLEANUP_REQUIRED;
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+
+    assert(!wallpaper_io_rebind_worker_radio_start(&worker, 17U));
+    assert(worker.transport_session_owned);
+    assert(worker.teardown_requested);
+    assert(worker.failed_start_cleanup_pending);
+    assert(worker.active_session_epoch == 17U);
+    assert(fake.ui_statuses[fake.ui_count - 1U].state ==
+           WALLPAPER_REBIND_STATE_ERROR);
+
+    fake.stop_status = WALLPAPER_IO_REBIND_STOP_QUIESCENT;
+    wallpaper_io_rebind_worker_poll(&worker, 100U);
+    assert(fake.begin_stop_calls == 1U);
+    assert(fake.stop_calls == 1U);
+    assert(!worker.transport_session_owned);
+    assert(!worker.failed_start_cleanup_pending);
+    assert(worker.teardown_requested);
+    assert(worker.active_session_epoch == 17U);
+    assert(wallpaper_io_rebind_worker_teardown_complete(&worker));
+}
+
+static void test_raced_orphan_cleanup_retains_epoch_until_terminal_drains(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false,
+        &DISTINCT_CANDIDATE);
+    fake.start_result = WALLPAPER_BLE_ADVERTISING_CLEANUP_REQUIRED;
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(!wallpaper_io_rebind_worker_radio_start(&worker, 19U));
+
+    worker.service->pending_status_token = UINT64_C(71);
+    fake.stop_status = WALLPAPER_IO_REBIND_STOP_QUIESCENT;
+    wallpaper_io_rebind_worker_poll(&worker, 100U);
+    assert(!worker.transport_session_owned);
+    assert(!worker.failed_start_cleanup_pending);
+    assert(worker.teardown_requested);
+    assert(worker.active_session_epoch == 19U);
+    assert(!wallpaper_io_rebind_worker_teardown_complete(&worker));
+
+    worker.service->pending_status_token = 0U;
+    wallpaper_io_rebind_worker_poll(&worker, 101U);
+    assert(worker.active_session_epoch == 19U);
+    assert(wallpaper_io_rebind_worker_teardown_complete(&worker));
+}
+
+static void test_radio_start_revalidates_between_entry_and_advertising(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t rebind_worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &rebind_worker, false,
+        &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&rebind_worker));
+
+    wallpaper_transfer_service_t transfer = {
+        .wallpaper_open = false,
+        .playback_active = true,
+        .negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V2,
+    };
+    const wallpaper_transfer_service_t before = transfer;
+    uint64_t outer_session_epoch = 0U;
+    outer_idle_publish_fake_t idle_publish = {.succeeds = true};
+    command_current_fake_t current = {
+        .current = true,
+        .invalidate_before_advertising = true,
+    };
+
+    assert(!wallpaper_io_rebind_handle_radio_start(
+        &rebind_worker, &transfer, &outer_session_epoch,
+        11U, fake_command_is_current, fake_before_advertising, &current,
+        fake_outer_idle_publish, &idle_publish));
+    assert(current.calls == 3U);
+    assert(current.before_advertising_calls == 1U);
+    assert(fake.start_calls == 0U);
+    assert(fake.begin_stop_calls == 0U);
+    assert(outer_session_epoch == 0U);
+    assert(memcmp(&transfer, &before, sizeof(transfer)) == 0);
+    assert(idle_publish.calls == 0U);
+}
+
+static void test_successful_radio_start_publishes_after_outer_epoch_commit(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t rebind_worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &rebind_worker, false,
+        &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&rebind_worker));
+
+    wallpaper_transfer_service_t transfer = {
+        .playback_active = true,
+        .negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V2,
+    };
+    uint64_t outer_session_epoch = 0U;
+    fake.observed_outer_epoch = &outer_session_epoch;
+    outer_idle_publish_fake_t idle_publish = {.succeeds = true};
+    command_current_fake_t current = {.current = true};
+    const size_t ui_before = fake.ui_count;
+
+    assert(wallpaper_io_rebind_handle_radio_start(
+        &rebind_worker, &transfer, &outer_session_epoch,
+        11U, fake_command_is_current, fake_before_advertising, &current,
+        fake_outer_idle_publish, &idle_publish));
+    assert(outer_session_epoch == 11U);
+    assert(fake.ui_count == ui_before + 1U);
+    assert(fake.ui_outer_epochs[ui_before] == 11U);
+    assert(fake.ui_statuses[ui_before].state ==
+           WALLPAPER_REBIND_STATE_IDLE);
+    assert(fake.ui_rebind_states[ui_before] ==
+           WALLPAPER_IO_REBIND_UI_IDLE);
+    assert(idle_publish.calls == 1U);
+}
+
+static void run_failed_radio_start_epoch_case(bool boot_failure)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t rebind_worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &rebind_worker, false,
+        &DISTINCT_CANDIDATE);
+    if (boot_failure) {
+        service_fixture.fake.fail_reconcile = true;
+        assert(!wallpaper_io_rebind_worker_reconcile_boot(&rebind_worker));
+    } else {
+        assert(wallpaper_io_rebind_worker_reconcile_boot(&rebind_worker));
+        fake.start_result = WALLPAPER_BLE_ADVERTISING_FAILED;
+    }
+
+    wallpaper_transfer_service_t transfer = {0};
+    const wallpaper_transfer_service_t before = transfer;
+    uint64_t outer_session_epoch = 0U;
+    fake.observed_outer_epoch = &outer_session_epoch;
+    outer_idle_publish_fake_t idle_publish = {.succeeds = true};
+    command_current_fake_t current = {.current = true};
+    const size_t ui_before = fake.ui_count;
+
+    assert(!wallpaper_io_rebind_handle_radio_start(
+        &rebind_worker, &transfer, &outer_session_epoch,
+        11U, fake_command_is_current, fake_before_advertising, &current,
+        fake_outer_idle_publish, &idle_publish));
+    assert(outer_session_epoch == 0U);
+    assert(rebind_worker.active_session_epoch == 0U);
+    assert(!rebind_worker.transport_session_owned);
+    assert(memcmp(&transfer, &before, sizeof(transfer)) == 0);
+    assert(fake.ui_count == ui_before + 1U);
+    assert(fake.ui_outer_epochs[ui_before] == 11U);
+    assert(fake.ui_statuses[ui_before].state ==
+           WALLPAPER_REBIND_STATE_ERROR);
+    assert(fake.ui_rebind_states[ui_before] ==
+           WALLPAPER_IO_REBIND_UI_TERMINAL);
+    assert(idle_publish.calls == 0U);
+}
+
+static void test_failed_radio_start_publishes_with_current_command_epoch(void)
+{
+    run_failed_radio_start_epoch_case(false);
+    run_failed_radio_start_epoch_case(true);
+}
+
+static void test_stale_radio_start_compensates_each_outer_commit_boundary(void)
+{
+    for (size_t invalidate_on_call = 4U;
+         invalidate_on_call <= 7U; ++invalidate_on_call) {
+        fixture_t service_fixture;
+        worker_fake_t fake;
+        wallpaper_io_rebind_worker_t rebind_worker;
+        initialize_worker_fixture(
+            &service_fixture, &fake, &rebind_worker, false,
+            &DISTINCT_CANDIDATE);
+        assert(wallpaper_io_rebind_worker_reconcile_boot(&rebind_worker));
+
+        wallpaper_transfer_service_t transfer = {
+            .wallpaper_open = false,
+            .playback_active = true,
+            .negotiated_protocol_version =
+                WALLPAPER_PROTOCOL_VERSION_V2,
+        };
+        const wallpaper_transfer_service_t before = transfer;
+        uint64_t outer_session_epoch = 0U;
+        outer_idle_publish_fake_t idle_publish = {.succeeds = true};
+        command_current_fake_t current = {
+            .invalidate_on_call = invalidate_on_call,
+            .current = true,
+        };
+        const size_t ui_before = fake.ui_count;
+
+        assert(!wallpaper_io_rebind_handle_radio_start(
+            &rebind_worker, &transfer, &outer_session_epoch,
+            92U, fake_command_is_current, fake_before_advertising, &current,
+            fake_outer_idle_publish, &idle_publish));
+        assert(fake.start_calls == 1U);
+        assert(fake.begin_stop_calls == 1U);
+        assert(outer_session_epoch == 0U);
+        assert(memcmp(&transfer, &before, sizeof(transfer)) == 0);
+        assert(idle_publish.calls == 0U);
+        assert(fake.ui_count == ui_before);
+
+        /* Compensation is a durable teardown, not a single begin-stop call. */
+        assert(!wallpaper_io_rebind_worker_teardown_complete(
+            &rebind_worker));
+        fake.stop_status = WALLPAPER_IO_REBIND_STOP_QUIESCENT;
+        wallpaper_io_rebind_worker_poll(&rebind_worker, 1U);
+        assert(fake.stop_calls == 1U);
+        assert(!rebind_worker.advertising_requested);
+        assert(!rebind_worker.transport_session_owned);
+        assert(wallpaper_io_rebind_worker_teardown_complete(
+            &rebind_worker));
+
+        /* Once compensated, a later current session can advertise normally. */
+        assert(wallpaper_io_rebind_worker_radio_start(
+            &rebind_worker, 93U));
+        assert(fake.start_calls == 2U);
+        assert(!wallpaper_io_rebind_worker_radio_stop(&rebind_worker));
+        wallpaper_io_rebind_worker_poll(&rebind_worker, 2U);
+        assert(fake.stop_calls == 2U);
+        assert(wallpaper_io_rebind_worker_teardown_complete(
+            &rebind_worker));
+    }
+}
+
 static void test_boot_recovery_failure_disables_advertising(void)
 {
     fixture_t service_fixture;
@@ -659,6 +959,31 @@ static void test_boot_recovery_failure_disables_advertising(void)
     assert(fake.start_calls == 0U);
     assert(fake.ui_count == 1U);
     assert(fake.ui_statuses[0].state == WALLPAPER_REBIND_STATE_ERROR);
+}
+
+static void test_prepared_durable_owner_boot_forward_uses_recovery_authorization(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, true, &DISTINCT_CANDIDATE);
+    publish_armed(
+        &service_fixture,
+        arm_request(&service_fixture, &DISTINCT_CANDIDATE));
+    service_fixture.fake.candidate_bond_live = true;
+    assert(wallpaper_owner_store_replace(
+        &service_fixture.owners, &OLD_OWNER, &NEW_OWNER, SECURE));
+    service_fixture.fake.strict_runtime_authorize = true;
+    reboot_fixture_service(&service_fixture);
+
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(worker.boot_ready);
+    assert(!service_fixture.fake.journal.present);
+    assert(service_fixture.fake.operation_calls[OP_AUTHORIZE_CANDIDATE] == 1U);
+    assert(service_fixture.fake.last_authorize_context ==
+           WALLPAPER_REBIND_AUTHORIZE_BOOT_FORWARD);
+    assert(service_fixture.fake.operation_calls[OP_ABORT_STAGING] == 1U);
 }
 
 static void test_only_exact_durable_owner_connection_initiates_security(void)
@@ -704,14 +1029,65 @@ static void test_durable_owner_security_failure_deauthorizes_and_disconnects_exa
     wallpaper_io_rebind_event_t secured = worker_event(
         WALLPAPER_IO_REBIND_EVENT_SECURED, &SAME_CANDIDATE);
     memset(&secured.security, 0, sizeof(secured.security));
+    fake.disconnect_succeeds = false;
     wallpaper_io_rebind_worker_handle_event(&worker, &secured, true, 101U);
 
     assert(fake.deauthorize_calls == 1U);
     assert(fake.disconnect_count == 1U);
+    assert(worker.disconnect_retry_marker.valid);
+    assert(!worker.disconnect_requested);
     assert(candidates_equal(
         &fake.disconnected_candidates[0], &SAME_CANDIDATE));
     assert(fake.ui_statuses[fake.ui_count - 1U].state ==
            WALLPAPER_REBIND_STATE_ERROR);
+
+    fake.disconnect_succeeds = true;
+    wallpaper_io_rebind_worker_poll(&worker, 102U);
+    assert(fake.disconnect_count == 2U);
+    assert(worker.disconnect_requested);
+    assert(!worker.disconnect_retry_marker.valid);
+
+    const unsigned authorize_calls = fake.authorize_calls;
+    const unsigned initiate_security_calls =
+        fake.initiate_security_calls;
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 103U);
+    assert(fake.authorize_calls == authorize_calls);
+    assert(fake.initiate_security_calls == initiate_security_calls);
+}
+
+static void test_same_identity_lost_bond_request_preempts_auth_failure_disconnect(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, true, &SAME_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 12U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &SAME_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 100U);
+    assert(fake.initiate_security_calls == 1U);
+
+    fake.rebind_request_pending = true;
+    wallpaper_io_rebind_event_t failed = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_SECURED, &SAME_CANDIDATE);
+    memset(&failed.security, 0, sizeof(failed.security));
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &failed, true, 101U);
+    assert(fake.deauthorize_calls == 1U);
+    assert(fake.disconnect_count == 0U);
+
+    fake.rebind_request_pending = false;
+    arm_worker(&worker, &fake, &SAME_CANDIDATE, 102U);
+    assert(service_fixture.service.session.active);
+    assert(!service_fixture.fake.old_bond_exists);
+    assert(fake.repeat_ready_calls == 1U);
+    assert(fake.disconnect_count == 0U);
+    assert(fake.published_statuses[fake.publish_count - 1U].state ==
+           WALLPAPER_REBIND_STATE_ARMED);
 }
 
 static void test_decode_before_uniform_rng_and_exact_publication_completion(void)
@@ -1376,7 +1752,7 @@ static void test_matching_cancel_and_a_to_b_publication_race_fail_closed(void)
         &fake.disconnected_candidates[0], &replacement));
 }
 
-static void test_cleanup_failure_retains_recovery_and_never_acknowledges(void)
+static void test_cleanup_failure_retains_fault_but_allows_fail_closed_shutdown(void)
 {
     fixture_t service_fixture;
     worker_fake_t fake;
@@ -1391,6 +1767,8 @@ static void test_cleanup_failure_retains_recovery_and_never_acknowledges(void)
         &worker, &connected, true, 999U);
     arm_worker(&worker, &fake, &DISTINCT_CANDIDATE, 1000U);
     service_fixture.fake.fail_reconcile = true;
+    fake.stop_status = WALLPAPER_IO_REBIND_STOP_QUIESCENT;
+    fake.require_stop_ack_for_quiescent = true;
     assert(!wallpaper_io_rebind_worker_radio_stop(&worker));
     assert(fake.stop_calls == 0U);
 
@@ -1400,11 +1778,146 @@ static void test_cleanup_failure_retains_recovery_and_never_acknowledges(void)
         &worker, &disconnected, true, 1001U);
 
     assert(fake.acknowledge_count == 0U);
-    assert(fake.stop_acknowledge_count == 0U);
+    assert(fake.stop_acknowledge_count == 1U);
+    assert(candidates_equal(
+        &fake.stop_acknowledged_candidates[0], &DISTINCT_CANDIDATE));
     assert(service_fixture.fake.journal.present);
     assert(!service_fixture.service.session.active);
     assert(fake.stop_calls == 0U);
     assert(!wallpaper_io_rebind_worker_teardown_complete(&worker));
+
+    /*
+     * The durable journal fault must remain fail-closed, but an already
+     * disconnected transport must still become quiescent so shutdown can
+     * deinitialize instead of timing out forever.
+     */
+    wallpaper_io_rebind_worker_poll(&worker, 1002U);
+    assert(service_fixture.fake.journal.present);
+    assert(fake.acknowledge_count == 0U);
+    assert(fake.stop_acknowledge_count == 1U);
+    assert(fake.stop_calls == 1U);
+    assert(wallpaper_io_rebind_worker_teardown_complete(&worker));
+    assert(!wallpaper_io_rebind_worker_radio_start(&worker, 12U));
+}
+
+static void test_fault_before_stop_retries_exact_stop_only_recovery(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 999U);
+    arm_worker(&worker, &fake, &DISTINCT_CANDIDATE, 1000U);
+
+    service_fixture.fake.fail_reconcile = true;
+    wallpaper_io_rebind_event_t disconnected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_DISCONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &disconnected, true, 1001U);
+    assert(worker.recovery_blocked);
+    assert(worker.recovery_fault_latched);
+    assert(fake.stop_acknowledge_count == 0U);
+    assert(service_fixture.fake.journal.present);
+
+    fake.stop_status = WALLPAPER_IO_REBIND_STOP_QUIESCENT;
+    fake.require_stop_ack_for_quiescent = true;
+    fake.stop_acknowledge_succeeds = false;
+    assert(!wallpaper_io_rebind_worker_radio_stop(&worker));
+    assert(fake.stop_acknowledge_count == 1U);
+    assert(candidates_equal(
+        &fake.stop_acknowledged_candidates[0], &DISTINCT_CANDIDATE));
+    assert(!wallpaper_io_rebind_worker_teardown_complete(&worker));
+
+    /* A transient stop-ack rejection must retry the saved exact candidate. */
+    fake.stop_acknowledge_succeeds = true;
+    wallpaper_io_rebind_worker_poll(&worker, 1002U);
+    assert(fake.stop_acknowledge_count == 2U);
+    assert(candidates_equal(
+        &fake.stop_acknowledged_candidates[1], &DISTINCT_CANDIDATE));
+    assert(fake.stop_status_query_count == 1U);
+    assert(fake.stop_status_candidate_valid[0]);
+    assert(candidates_equal(
+        &fake.stop_status_candidates[0], &DISTINCT_CANDIDATE));
+    assert(service_fixture.fake.journal.present);
+    assert(worker.recovery_fault_latched);
+    assert(wallpaper_io_rebind_worker_teardown_complete(&worker));
+    assert(!wallpaper_io_rebind_worker_radio_start(&worker, 12U));
+}
+
+static void test_fault_stop_reconnect_advances_exact_recovery_candidate(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, false, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 999U);
+    arm_worker(&worker, &fake, &DISTINCT_CANDIDATE, 1000U);
+
+    service_fixture.fake.fail_reconcile = true;
+    wallpaper_io_rebind_event_t disconnected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_DISCONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &disconnected, true, 1001U);
+    assert(worker.recovery_blocked);
+    assert(worker.recovery_fault_latched);
+    assert(service_fixture.fake.journal.present);
+
+    wallpaper_rebind_candidate_t replacement = DISTINCT_CANDIDATE;
+    ++replacement.connection_incarnation;
+    ++replacement.connection_handle;
+    replacement.peer = OLD_OWNER;
+    fake.stop_replacement_candidate = replacement;
+    fake.stop_status = WALLPAPER_IO_REBIND_STOP_RECONNECT;
+    fake.disconnect_succeeds = false;
+    assert(!wallpaper_io_rebind_worker_radio_stop(&worker));
+    assert(fake.stop_acknowledge_count == 1U);
+    const size_t disconnects_before_replacement = fake.disconnect_count;
+    wallpaper_io_rebind_worker_poll(&worker, 1002U);
+    assert(worker.connected);
+    assert(candidates_equal(&worker.connected_candidate, &replacement));
+    assert(fake.disconnect_count == disconnects_before_replacement + 1U);
+    assert(candidates_equal(
+        &fake.disconnected_candidates[fake.disconnect_count - 1U],
+        &replacement));
+    assert(!worker.disconnect_requested);
+
+    /* Generic stop polling must retry B even though durable fault stays set. */
+    fake.disconnect_succeeds = true;
+    wallpaper_io_rebind_worker_poll(&worker, 1003U);
+    assert(fake.disconnect_count == disconnects_before_replacement + 2U);
+    assert(candidates_equal(
+        &fake.disconnected_candidates[fake.disconnect_count - 1U],
+        &replacement));
+    assert(worker.disconnect_requested);
+
+    fake.stop_status = WALLPAPER_IO_REBIND_STOP_BLOCKED;
+    wallpaper_io_rebind_event_t replacement_disconnected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_DISCONNECTED, &replacement);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &replacement_disconnected, true, 1004U);
+    assert(fake.stop_acknowledge_count == 2U);
+    assert(candidates_equal(
+        &fake.stop_acknowledged_candidates[1], &replacement));
+    assert(service_fixture.fake.journal.present);
+    assert(worker.recovery_fault_latched);
+
+    fake.stop_status = WALLPAPER_IO_REBIND_STOP_QUIESCENT;
+    wallpaper_io_rebind_worker_poll(&worker, 1005U);
+    assert(fake.stop_calls == 1U);
+    assert(wallpaper_io_rebind_worker_teardown_complete(&worker));
+    assert(!wallpaper_io_rebind_worker_radio_start(&worker, 12U));
 }
 
 static void test_radio_stop_waits_for_disconnect_cleanup_before_completion(void)
@@ -1709,7 +2222,9 @@ static void test_queue_full_preserves_exact_disconnect_after_fifo(void)
 }
 
 static void run_held_disconnect_backlog_case(
-    bool replacement_present, bool expect_terminal_ui)
+    bool replacement_present, bool expect_terminal_ui,
+    uint64_t disconnect_time_ms,
+    wallpaper_rebind_state_t expected_state)
 {
     fixture_t service_fixture;
     worker_fake_t fake;
@@ -1738,6 +2253,8 @@ static void run_held_disconnect_backlog_case(
     wallpaper_io_rebind_event_t disconnected = worker_event(
         WALLPAPER_IO_REBIND_EVENT_DISCONNECTED,
         &DISTINCT_CANDIDATE);
+    disconnected.occurred_at_ms = disconnect_time_ms;
+    disconnected.occurred_at_valid = true;
     worker_transport_queue_hold_disconnect(&queue, &disconnected);
     assert(queue.pending_disconnect_valid);
     assert(!queue.pending_disconnect_delivered);
@@ -1755,23 +2272,7 @@ static void run_held_disconnect_backlog_case(
     const size_t ui_before_disconnect = fake.ui_count;
     const size_t status_before_disconnect = fake.publish_count;
     wallpaper_io_rebind_event_t taken;
-    assert(worker_transport_queue_take(&queue, &taken));
-    wallpaper_io_rebind_worker_handle_event(
-        &worker, &taken, false, 29999U);
-    wallpaper_io_rebind_worker_poll(&worker, 29999U);
-    assert(fake.ui_count == ui_before_disconnect);
-    assert(fake.publish_count == status_before_disconnect);
-    assert(service_fixture.service.session.active);
-
-    assert(worker_transport_queue_take(&queue, &taken));
-    wallpaper_io_rebind_worker_handle_event(
-        &worker, &taken, false, 30000U);
-    wallpaper_io_rebind_worker_poll(&worker, 30000U);
-    assert(fake.ui_count == ui_before_disconnect);
-    assert(fake.publish_count == status_before_disconnect);
-    assert(service_fixture.service.session.active);
-
-    for (size_t index = 2U;
+    for (size_t index = 0U;
          index < WORKER_TRANSPORT_QUEUE_DEPTH; ++index) {
         assert(worker_transport_queue_take(&queue, &taken));
         assert(taken.type == WALLPAPER_IO_REBIND_EVENT_FRAME);
@@ -1779,33 +2280,48 @@ static void run_held_disconnect_backlog_case(
     assert(worker_transport_queue_take(&queue, &taken));
     assert(taken.type == WALLPAPER_IO_REBIND_EVENT_DISCONNECTED);
     assert(candidates_equal(&taken.candidate, &DISTINCT_CANDIDATE));
+    assert(taken.occurred_at_valid);
+    assert(taken.occurred_at_ms == disconnect_time_ms);
+    /*
+     * The callback happened at 29999/30000 ms, but the worker only consumes
+     * the held event later.  Cancellation vs expiration follows occurrence
+     * time rather than the delayed queue-consumption time.
+     */
     wallpaper_io_rebind_worker_handle_event(
-        &worker, &taken, true, 30000U);
+        &worker, &taken, true, 35000U);
 
     assert(!service_fixture.service.session.active);
     assert(fake.publish_count == status_before_disconnect + 1U);
     assert(fake.published_statuses[status_before_disconnect].state ==
-           WALLPAPER_REBIND_STATE_CANCELED);
+           expected_state);
     assert(fake.acknowledge_count == 1U);
     if (expect_terminal_ui) {
         assert(fake.ui_count == ui_before_disconnect + 1U);
         assert(fake.ui_rebind_states[ui_before_disconnect] ==
                WALLPAPER_IO_REBIND_UI_TERMINAL);
         assert(fake.ui_statuses[ui_before_disconnect].state ==
-               WALLPAPER_REBIND_STATE_CANCELED);
+               expected_state);
     } else {
         assert(fake.ui_count == ui_before_disconnect);
     }
 }
 
-static void test_held_disconnect_blocks_poll_but_keeps_terminal_ui(void)
+static void test_held_disconnect_before_deadline_cancels(void)
 {
-    run_held_disconnect_backlog_case(false, true);
+    run_held_disconnect_backlog_case(
+        false, true, 29999U, WALLPAPER_REBIND_STATE_CANCELED);
+}
+
+static void test_held_disconnect_at_deadline_expires(void)
+{
+    run_held_disconnect_backlog_case(
+        false, true, 30000U, WALLPAPER_REBIND_STATE_EXPIRED);
 }
 
 static void test_held_disconnect_replacement_suppresses_stale_terminal_ui(void)
 {
-    run_held_disconnect_backlog_case(true, false);
+    run_held_disconnect_backlog_case(
+        true, false, 30000U, WALLPAPER_REBIND_STATE_EXPIRED);
 }
 
 static void test_worker_factory_reset_clears_owner_journal_and_all_bonds(void)
@@ -1818,6 +2334,7 @@ static void test_worker_factory_reset_clears_owner_journal_and_all_bonds(void)
     wallpaper_rebind_journal_record_t record =
         journal_record(OLD_OWNER, 0U);
     persist_journal_record(&service_fixture, &record);
+    worker.radio_start_failure_pending = true;
 
     assert(wallpaper_io_rebind_worker_factory_reset(&worker));
     assert(!wallpaper_owner_store_has_owner(&service_fixture.owners));
@@ -1827,16 +2344,26 @@ static void test_worker_factory_reset_clears_owner_journal_and_all_bonds(void)
     assert(!service_fixture.fake.reconciled_owner_present);
     assert(!worker.connected);
     assert(!worker.advertising_requested);
+    assert(!worker.radio_start_failure_pending);
 }
 
 int main(void)
 {
     test_worker_transport_cleanup_retries_across_ticks();
+    test_shutdown_exit_waits_for_transport_maintenance();
     test_boot_precedes_value_only_advertising_and_deferred_is_accepted();
+    test_raced_orphan_start_is_cleanup_only_and_never_opens_value_session();
+    test_raced_orphan_cleanup_retains_epoch_until_terminal_drains();
     test_radio_start_command_rejection_preserves_outer_and_old_session();
+    test_radio_start_revalidates_between_entry_and_advertising();
+    test_successful_radio_start_publishes_after_outer_epoch_commit();
+    test_failed_radio_start_publishes_with_current_command_epoch();
+    test_stale_radio_start_compensates_each_outer_commit_boundary();
     test_boot_recovery_failure_disables_advertising();
+    test_prepared_durable_owner_boot_forward_uses_recovery_authorization();
     test_only_exact_durable_owner_connection_initiates_security();
     test_durable_owner_security_failure_deauthorizes_and_disconnects_exact();
+    test_same_identity_lost_bond_request_preempts_auth_failure_disconnect();
     test_decode_before_uniform_rng_and_exact_publication_completion();
     test_value_only_ui_tracks_exact_pairing_and_terminal();
     test_publication_race_does_not_expose_stale_passkey();
@@ -1851,14 +2378,17 @@ int main(void)
     test_callback_busy_during_armed_cleanup_retains_internal_ui();
     test_busy_ui_rechecks_candidate_after_status_and_recovery();
     test_matching_cancel_and_a_to_b_publication_race_fail_closed();
-    test_cleanup_failure_retains_recovery_and_never_acknowledges();
+    test_cleanup_failure_retains_fault_but_allows_fail_closed_shutdown();
+    test_fault_before_stop_retries_exact_stop_only_recovery();
+    test_fault_stop_reconnect_advances_exact_recovery_candidate();
     test_radio_stop_waits_for_disconnect_cleanup_before_completion();
     test_radio_stop_precedes_queued_connected_and_drains_exactly();
     test_begin_stop_failure_retries_without_final_stop();
     test_final_stop_failure_retains_teardown_ownership();
     test_persistent_resume_failure_still_releases_worker();
     test_queue_full_preserves_exact_disconnect_after_fifo();
-    test_held_disconnect_blocks_poll_but_keeps_terminal_ui();
+    test_held_disconnect_before_deadline_cancels();
+    test_held_disconnect_at_deadline_expires();
     test_held_disconnect_replacement_suppresses_stale_terminal_ui();
     test_worker_factory_reset_clears_owner_journal_and_all_bonds();
     puts("WALLPAPER_REBIND_WORKER_TESTS_OK");

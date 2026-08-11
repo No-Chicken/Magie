@@ -11,6 +11,11 @@
 extern "C" {
 #endif
 
+typedef enum {
+    WALLPAPER_REBIND_AUTHORIZE_RUNTIME_CONNECTION = 0,
+    WALLPAPER_REBIND_AUTHORIZE_BOOT_FORWARD = 1,
+} wallpaper_rebind_authorize_context_t;
+
 typedef struct {
     bool (*snapshot_owner_bond)(
         void *ctx, wallpaper_owner_identity_t owner,
@@ -22,7 +27,12 @@ typedef struct {
     bool (*candidate_bond_exists)(
         void *ctx, wallpaper_owner_identity_t identity);
     bool (*authorize_candidate)(
-        void *ctx, wallpaper_owner_identity_t identity);
+        void *ctx, wallpaper_owner_identity_t identity,
+        wallpaper_rebind_authorize_context_t context);
+    bool (*deauthorize_candidate)(
+        void *ctx, const wallpaper_rebind_candidate_t *candidate);
+    bool (*candidate_is_current)(
+        void *ctx, const wallpaper_rebind_candidate_t *candidate);
     bool (*arm_passkey)(
         void *ctx, const wallpaper_rebind_candidate_t *candidate,
         const uint8_t nonce[WALLPAPER_REBIND_NONCE_BYTES],
@@ -77,6 +87,7 @@ typedef struct {
     char pending_passkey_text[7];
     bool passkey_live;
     bool old_bond_deleted;
+    bool candidate_authorized;
     bool pending_authorize_candidate;
     bool deferred_authorize_candidate;
     bool deferred_terminal;
@@ -117,7 +128,8 @@ wallpaper_rebind_result_t wallpaper_rebind_service_poll(
     wallpaper_rebind_service_t *service, uint64_t now_ms);
 wallpaper_rebind_result_t wallpaper_rebind_service_disconnect(
     wallpaper_rebind_service_t *service,
-    const wallpaper_rebind_candidate_t *candidate);
+    const wallpaper_rebind_candidate_t *candidate,
+    uint64_t now_ms);
 wallpaper_rebind_result_t wallpaper_rebind_service_close(
     wallpaper_rebind_service_t *service);
 bool wallpaper_rebind_service_reconcile_boot(

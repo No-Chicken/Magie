@@ -488,10 +488,10 @@ bool wallpaper_ble_stop_quiescence_ensure_advertising_stopped(
                quiescence, generation);
 }
 
-wallpaper_ble_stop_connect_entry_t
-wallpaper_ble_stop_quiescence_connect_enter(
+static wallpaper_ble_stop_connect_entry_t
+stop_quiescence_connect_enter(
     wallpaper_ble_stop_quiescence_t *quiescence,
-    uint32_t generation)
+    uint32_t generation, bool reopen_seal)
 {
     if (quiescence == NULL || generation == 0U) {
         return WALLPAPER_BLE_STOP_CONNECT_STALE;
@@ -505,17 +505,41 @@ wallpaper_ble_stop_quiescence_connect_enter(
                 STOP_CONNECT_COUNT_MASK) {
             return WALLPAPER_BLE_STOP_CONNECT_STALE;
         }
-        if ((flags & (STOP_SEALED | STOP_CLOSED)) != 0U) {
+        if ((flags & STOP_CLOSED) != 0U) {
             return WALLPAPER_BLE_STOP_CONNECT_SEALED;
         }
+        if ((flags & STOP_SEALED) != 0U && !reopen_seal) {
+            return WALLPAPER_BLE_STOP_CONNECT_SEALED;
+        }
+        const uint64_t unsealed_state = reopen_seal
+            ? state & ~((uint64_t)STOP_SEALED)
+            : state;
         if (atomic_compare_exchange_weak_explicit(
-                &quiescence->state, &state, state + 1U,
+                &quiescence->state, &state, unsealed_state + 1U,
                 memory_order_acq_rel, memory_order_acquire)) {
             return (flags & STOP_REQUESTED) != 0U
                        ? WALLPAPER_BLE_STOP_CONNECT_STOPPING
                        : WALLPAPER_BLE_STOP_CONNECT_RUNNING;
         }
     }
+}
+
+wallpaper_ble_stop_connect_entry_t
+wallpaper_ble_stop_quiescence_connect_enter(
+    wallpaper_ble_stop_quiescence_t *quiescence,
+    uint32_t generation)
+{
+    return stop_quiescence_connect_enter(
+        quiescence, generation, false);
+}
+
+wallpaper_ble_stop_connect_entry_t
+wallpaper_ble_stop_quiescence_connect_enter_reopen_seal(
+    wallpaper_ble_stop_quiescence_t *quiescence,
+    uint32_t generation)
+{
+    return stop_quiescence_connect_enter(
+        quiescence, generation, true);
 }
 
 bool wallpaper_ble_stop_quiescence_connect_exit(

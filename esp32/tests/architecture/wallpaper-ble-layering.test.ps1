@@ -197,7 +197,7 @@ foreach ($token in @(
 
 $commandBody = Get-CFunctionBody -Text $worker -Name 'handle_worker_command'
 $rebindStartBody = Get-CFunctionBody -Text $worker -Name (
-    'wallpaper_io_rebind_worker_radio_start')
+    'wallpaper_io_rebind_worker_radio_start_current')
 $rebindStartTransactionBody = Get-CFunctionBody -Text $worker -Name (
     'wallpaper_io_rebind_handle_radio_start')
 $startAdapterBody = Get-CFunctionBody -Text $worker -Name (
@@ -232,24 +232,86 @@ if ($radioStartCurrentIndex -lt 0 -or
     throw 'RADIO_START mutates outer playback/session before core ownership acceptance'
 }
 $transactionCoreIndex = $rebindStartTransactionBody.IndexOf(
-    'wallpaper_io_rebind_worker_radio_start')
+    'wallpaper_io_rebind_worker_radio_start_current')
 $transactionPlaybackIndex = $rebindStartTransactionBody.IndexOf(
     'wallpaper_io_playback_session_replace')
 $transactionEpochIndex = $rebindStartTransactionBody.IndexOf(
-    '*outer_session_epoch = session_epoch')
+    '*outer_session_epoch = session_epoch', $transactionPlaybackIndex)
 $transactionTransferIndex = $rebindStartTransactionBody.IndexOf(
     'wallpaper_transfer_service_open')
 if ($rebindStartTransactionBody -notmatch (
-        '(?s)!command_is_current.*?' +
-        '!wallpaper_io_rebind_worker_radio_start.*?return\s+false') -or
+        '(?s)is_current\s*==\s*NULL.*?' +
+        '!wallpaper_io_rebind_worker_radio_start_current.*?' +
+        'return\s+false') -or
     $transactionCoreIndex -lt 0 -or
     $transactionPlaybackIndex -le $transactionCoreIndex -or
     $transactionEpochIndex -le $transactionPlaybackIndex -or
     $transactionTransferIndex -le $transactionEpochIndex) {
     throw 'RADIO_START transaction does not commit outer state only after core acceptance'
 }
+if ($rebindStartTransactionBody -notmatch (
+        '(?s)wallpaper_io_rebind_worker_radio_start_current.*?' +
+        'if\s*\(\s*!is_current\(current_ctx\)\s*\).*?' +
+        'wallpaper_io_playback_session_replace.*?' +
+        'if\s*\(\s*!is_current\(current_ctx\)\s*\).*?' +
+        '\*outer_session_epoch\s*=\s*session_epoch.*?' +
+        'if\s*\(\s*!is_current\(current_ctx\)\s*\).*?' +
+        'wallpaper_transfer_service_open.*?' +
+        'if\s*\(\s*!is_current\(current_ctx\)\s*\).*?' +
+        '\(void\)publish_idle')) {
+    throw 'RADIO_START does not revalidate before every outer mutation'
+}
+if ($rebindStartTransactionBody -notmatch (
+        '(?s)stale_after_advertising:.*?' +
+        'previous_playback_active.*?previous_wallpaper_open.*?' +
+        'previous_protocol_version.*?previous_outer_session_epoch.*?' +
+        'wallpaper_io_rebind_worker_radio_stop')) {
+    throw 'RADIO_START stale compensation does not restore outer state and stop transport'
+}
+if ([regex]::Matches(
+        $rebindStartBody, 'is_current\(current_ctx\)').Count -lt 3 -or
+    $rebindStartBody -notmatch (
+        '(?s)is_current\(current_ctx\).*?' +
+        'before_advertising\(current_ctx\).*?' +
+        'is_current\(current_ctx\).*?' +
+        'ports\.start_advertising')) {
+    throw 'RADIO_START lacks the final close-between-check-and-advertise seam'
+}
+$workerTaskBody = Get-CFunctionBody -Text $worker -Name 'worker_task'
+$shutdownReadyBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_worker_shutdown_can_exit')
+$handleTransportBody = Get-CFunctionBody -Text $worker -Name (
+    'handle_transport_event')
+if ($shutdownReadyBody -notmatch (
+        '(?s)rebind_teardown_complete.*?!staging_live.*?' +
+        'transport_idle') -or
+    $workerTaskBody -notmatch (
+        '(?s)transport_idle\s*=\s*' +
+        'wallpaper_ble_transport_poll.*?' +
+        'wallpaper_io_worker_shutdown_can_exit\s*\(.*?' +
+        'transport_idle\s*\)')) {
+    throw 'Worker shutdown can exit before generation-independent BLE cleanup is idle'
+}
+if ($radioStartBranch -notmatch (
+        '(?s)!started.*?teardown_requested.*?' +
+        'wallpaper_io_rebind_worker_teardown_complete.*?' +
+        'radio_stop_pending.*?radio_start_compensation_pending') -or
+    $workerTaskBody -notmatch (
+        '(?s)rebind_worker\.active_session_epoch.*?' +
+        'wallpaper_ble_transport_take_event.*?' +
+        'wallpaper_io_rebind_worker_poll.*?' +
+        'radio_start_compensation_pending.*?' +
+        'if\s*\(\s*!start_compensation\s*\).*?' +
+        'active_session_epoch\s*=\s*0U') -or
+    $handleTransportBody -notmatch (
+        'event->session_epoch\s*!=\s*' +
+        'worker->rebind_worker\.active_session_epoch')) {
+    throw 'Stale RADIO_START compensation cannot outlive a restored outer epoch'
+}
 if ($rebindStartBody -notmatch (
-        '(?s)start_advertising\s*\(.*?false\s*,\s*0U\s*,' +
+        '(?s)!is_current\(current_ctx\).*?' +
+        'if\s*\(\s*!is_current\(current_ctx\)\s*\).*?' +
+        'start_advertising\s*\(.*?false\s*,\s*0U\s*,' +
         '\s*session_epoch\s*\).*?' +
         'result\s*==\s*WALLPAPER_BLE_ADVERTISING_FAILED') -or
     $rebindStartBody.Contains('WALLPAPER_BLE_ADVERTISING_DEFERRED')) {
@@ -278,6 +340,8 @@ if ($worker -notmatch (
 }
 $rebindStopBody = Get-CFunctionBody -Text $worker -Name (
     'wallpaper_io_rebind_worker_radio_stop')
+$requestDisconnectBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_rebind_request_disconnect')
 $finishStopBody = Get-CFunctionBody -Text $worker -Name (
     'wallpaper_io_rebind_finish_transport_stop')
 $stopAdapterBody = Get-CFunctionBody -Text $worker -Name (
@@ -302,6 +366,17 @@ $consumeResultBody = Get-CFunctionBody -Text $worker -Name (
     'wallpaper_io_rebind_consume_result')
 $ackRecoveryCoreBody = Get-CFunctionBody -Text $worker -Name (
     'wallpaper_io_rebind_acknowledge_recovery')
+$failedStartCleanupBlock = [regex]::Match(
+    $finishStopBody,
+    '(?s)if\s*\(\s*worker->failed_start_cleanup_pending\s*\)\s*\{(.*?)\}')
+if (-not $failedStartCleanupBlock.Success -or
+    $failedStartCleanupBlock.Groups[1].Value -notmatch
+        'failed_start_cleanup_pending\s*=\s*false' -or
+    $failedStartCleanupBlock.Groups[1].Value -match
+        '(?:active_session_epoch\s*=\s*0U|' +
+        'teardown_requested\s*=\s*false)') {
+    throw 'Failed START cleanup releases teardown epoch before outer finalization'
+}
 if ($commandBody -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_RADIO_STOP.*?' +
         'wallpaper_io_rebind_worker_radio_stop')) {
@@ -310,8 +385,11 @@ if ($commandBody -notmatch (
 if ($rebindStopBody -notmatch (
         '(?s)ports\.begin_stop.*?' +
         'wallpaper_rebind_service_close.*?' +
-        'ports\.disconnect_candidate.*?' +
-        'wallpaper_io_rebind_finish_transport_stop')) {
+        'wallpaper_io_rebind_request_disconnect.*?' +
+        'wallpaper_io_rebind_finish_transport_stop') -or
+    $requestDisconnectBody -notmatch (
+        '(?s)ports\.disconnect_candidate.*?' +
+        'disconnect_retry_marker')) {
     throw 'Rebind teardown must begin stop before service close and exact disconnect'
 }
 if ($finishStopBody -notmatch (

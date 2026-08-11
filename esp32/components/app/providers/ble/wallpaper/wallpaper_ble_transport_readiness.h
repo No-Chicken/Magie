@@ -10,6 +10,8 @@ typedef enum {
     WALLPAPER_BLE_ADVERTISING_DEFERRED = 1,
     /* The exact generation is physically advertising. */
     WALLPAPER_BLE_ADVERTISING_ACTIVE = 2,
+    /* The requested epoch exists only to drive fail-closed cleanup. */
+    WALLPAPER_BLE_ADVERTISING_CLEANUP_REQUIRED = 3,
 } wallpaper_ble_advertising_result_t;
 
 typedef enum {
@@ -52,6 +54,9 @@ bool wallpaper_ble_transport_readiness_recovery_release(
     wallpaper_ble_transport_readiness_t *readiness,
     uint32_t generation);
 bool wallpaper_ble_transport_readiness_recovery_is_held(
+    const wallpaper_ble_transport_readiness_t *readiness,
+    uint32_t generation);
+bool wallpaper_ble_transport_readiness_start_is_claimed(
     const wallpaper_ble_transport_readiness_t *readiness,
     uint32_t generation);
 void wallpaper_ble_transport_readiness_host_reset(

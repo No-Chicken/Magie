@@ -52,7 +52,8 @@ typedef enum {
     FAKE_FAIL_READ,
     FAKE_FAIL_READ_SHORT,
     FAKE_FAIL_READ_OVERRUN,
-    FAKE_FAIL_COMMIT
+    FAKE_FAIL_COMMIT,
+    FAKE_FAIL_ABORT,
 } fake_fail_phase_t;
 
 typedef struct {
@@ -61,6 +62,7 @@ typedef struct {
     uint32_t capacity;
     bool live;
     fake_fail_phase_t fail_phase;
+    bool fail_abort;
     wallpaper_transfer_storage_error_t failure;
     uint32_t item_id;
     unsigned begin_calls;
@@ -191,14 +193,18 @@ static bool fake_commit(
     return true;
 }
 
-static void fake_abort(void *ctx)
+static bool fake_abort(void *ctx)
 {
     fake_storage_t *storage = ctx;
     record_call(storage, 'X');
     ++storage->abort_calls;
-    assert(storage->live);
+    if (storage->fail_phase == FAKE_FAIL_ABORT ||
+        storage->fail_abort) {
+        return false;
+    }
     storage->live = false;
     storage->length = 0U;
+    return true;
 }
 
 static wallpaper_transfer_storage_error_t fake_last_error(void *ctx)
@@ -2742,7 +2748,8 @@ static void test_staging_only_abort_preserves_open_playback_and_repository(void)
     assert(fixture.service.repository_count == repository_count);
     assert(fixture.service.repository_capacity == repository_capacity);
 
-    wallpaper_transfer_service_abort_staging_only(&fixture.service);
+    assert(wallpaper_transfer_service_abort_staging_only(
+        &fixture.service));
 
     assert(fixture.storage.abort_calls == 1U);
     assert(!fixture.storage.live);
@@ -2758,12 +2765,269 @@ static void test_staging_only_abort_preserves_open_playback_and_repository(void)
     assert(fixture.service.repository_count == repository_count);
     assert(fixture.service.repository_capacity == repository_capacity);
 
-    wallpaper_transfer_service_abort_staging_only(&fixture.service);
-    assert(fixture.storage.abort_calls == 1U);
+    assert(wallpaper_transfer_service_abort_staging_only(
+        &fixture.service));
+    assert(fixture.storage.abort_calls == 2U);
     assert(fixture.service.wallpaper_open);
     assert(fixture.service.playback_active);
     assert(fixture.service.repository_count == repository_count);
     assert(fixture.service.repository_capacity == repository_capacity);
+}
+
+static void test_staging_only_abort_failure_is_retryable_across_reboot(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_transfer_service_open(&fixture.service);
+    wallpaper_begin_frame_t begin = valid_begin();
+    const wallpaper_transfer_result_t accepted =
+        wallpaper_transfer_service_begin(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID, &begin, 10U);
+    assert(accepted.status_ready);
+    assert(fixture.service.staging_live);
+    assert(fixture.storage.live);
+
+    fixture.storage.fail_phase = FAKE_FAIL_ABORT;
+    assert(!wallpaper_transfer_service_abort_staging_only(
+        &fixture.service));
+    assert(fixture.service.staging_live);
+    assert(fixture.storage.live);
+
+    fixture.storage.fail_phase = FAKE_FAIL_NONE;
+    assert(wallpaper_transfer_service_abort_staging_only(
+        &fixture.service));
+    assert(!fixture.service.staging_live);
+    assert(!fixture.storage.live);
+
+    /* Reboot loses the volatile staging bit while the physical tmp remains. */
+    fixture.storage.live = true;
+    fixture.service.staging_live = false;
+    assert(wallpaper_transfer_service_abort_staging_only(
+        &fixture.service));
+    assert(!fixture.storage.live);
+}
+
+static void test_close_abort_failure_retains_staging_until_poll_retry(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_transfer_service_open(&fixture.service);
+    wallpaper_begin_frame_t begin = valid_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+
+    fixture.storage.fail_phase = FAKE_FAIL_ABORT;
+    wallpaper_status_frame_t status =
+        wallpaper_transfer_service_close(&fixture.service);
+    assert(status.error_code != WALLPAPER_ERROR_NONE);
+    assert(fixture.service.staging_live);
+    assert(fixture.storage.live);
+    assert(!fixture.service.wallpaper_open);
+
+    status = wallpaper_transfer_service_poll(&fixture.service, 20U);
+    assert(status.error_code != WALLPAPER_ERROR_NONE);
+    assert(fixture.service.staging_live);
+    assert(fixture.storage.live);
+
+    fixture.storage.fail_phase = FAKE_FAIL_NONE;
+    status = wallpaper_transfer_service_poll(&fixture.service, 21U);
+    assert(status.opcode == WALLPAPER_OP_ABORTED);
+    assert(status.transfer_id == TEST_TRANSFER_ID);
+    assert(status.error_code == WALLPAPER_ERROR_NONE);
+    assert(!fixture.service.staging_live);
+    assert(!fixture.storage.live);
+}
+
+static void test_auth_loss_abort_failure_retries_without_auth_peer(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_transfer_service_open(&fixture.service);
+    wallpaper_begin_frame_t begin = valid_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+
+    fixture.storage.fail_phase = FAKE_FAIL_ABORT;
+    wallpaper_status_frame_t status = {0};
+    const wallpaper_transfer_peer_t owner = owner_a();
+    assert(!wallpaper_transfer_service_authentication_failed(
+        &fixture.service, owner.identity,
+        owner.identity_length, &status));
+    assert(fixture.service.staging_live);
+    assert(fixture.storage.live);
+
+    wallpaper_transfer_service_disconnect(
+        &fixture.service,
+        peer(owner.identity, owner.identity_length, false), 20U);
+    status = wallpaper_transfer_service_poll(&fixture.service, 21U);
+    assert(status.error_code != WALLPAPER_ERROR_NONE);
+    assert(fixture.service.staging_live);
+
+    fixture.storage.fail_phase = FAKE_FAIL_NONE;
+    status = wallpaper_transfer_service_poll(&fixture.service, 22U);
+    assert(status.opcode == WALLPAPER_OP_ABORTED);
+    assert(status.transfer_id == TEST_TRANSFER_ID);
+    assert(status.error_code == WALLPAPER_ERROR_NONE);
+    assert(!fixture.service.staging_live);
+    assert(!fixture.storage.live);
+}
+
+static void test_terminal_cleanup_pending_cannot_be_revived(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_begin_frame_t begin = valid_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    static const uint8_t byte = 0x5aU;
+    const wallpaper_data_frame_t frame =
+        data_frame(TEST_TRANSFER_ID, 0U, &byte, 1U);
+
+    fixture.storage.fail_phase = FAKE_FAIL_APPEND;
+    fixture.storage.fail_abort = true;
+    const wallpaper_status_frame_t failed = require_data_status(
+        wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &frame, 20U));
+    assert(failed.opcode == WALLPAPER_OP_ERROR);
+    assert(fixture.service.cleanup_pending);
+    assert(fixture.service.staging_live);
+    const wallpaper_status_frame_t original_terminal =
+        fixture.service.pending_cleanup_status;
+    const unsigned append_calls = fixture.storage.append_calls;
+    const unsigned sync_calls = fixture.storage.sync_calls;
+    const unsigned commit_calls = fixture.storage.commit_calls;
+    const unsigned abort_calls = fixture.storage.abort_calls;
+
+    fixture.storage.fail_phase = FAKE_FAIL_NONE;
+    wallpaper_status_frame_t blocked = require_data_status(
+        wallpaper_transfer_service_data(
+            &fixture.service, owner_a(), &frame, 21U));
+    assert_error(
+        blocked, TEST_TRANSFER_ID, WALLPAPER_ERROR_BUSY, 0U);
+    assert(fixture.storage.append_calls == append_calls);
+
+    fixture.service.disconnected = true;
+    const wallpaper_transfer_result_t query =
+        wallpaper_transfer_service_query(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            WALLPAPER_PROTOCOL_VERSION_V1, 22U);
+    blocked = require_status(query);
+    assert_error(
+        blocked, TEST_TRANSFER_ID, WALLPAPER_ERROR_BUSY, 0U);
+    assert(query.grant_token == 0U);
+    assert(fixture.service.disconnected);
+    assert(!wallpaper_transfer_service_status_published(
+        &fixture.service, UINT64_C(1), TEST_TRANSFER_ID, 0U));
+
+    blocked = wallpaper_transfer_service_commit(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V1, 23U);
+    assert_error(
+        blocked, TEST_TRANSFER_ID, WALLPAPER_ERROR_BUSY, 0U);
+    assert(fixture.storage.sync_calls == sync_calls);
+    assert(fixture.storage.commit_calls == commit_calls);
+    assert(fixture.storage.abort_calls == abort_calls);
+    assert(memcmp(
+               &fixture.service.pending_cleanup_status,
+               &original_terminal, sizeof(original_terminal)) == 0);
+
+    blocked = wallpaper_transfer_service_poll(
+        &fixture.service, 24U);
+    assert(blocked.opcode == WALLPAPER_OP_ERROR);
+    assert(fixture.service.cleanup_pending);
+    assert(fixture.storage.abort_calls == abort_calls + 1U);
+    assert(memcmp(
+               &fixture.service.pending_cleanup_status,
+               &original_terminal, sizeof(original_terminal)) == 0);
+
+    fixture.storage.fail_abort = false;
+    const bool staging_was_live = fixture.service.staging_live;
+    const wallpaper_status_frame_t terminal =
+        wallpaper_transfer_service_poll(&fixture.service, 25U);
+    assert(memcmp(
+               &terminal, &original_terminal,
+               sizeof(original_terminal)) == 0);
+    assert(!fixture.service.cleanup_pending);
+    assert(!fixture.service.staging_live);
+    assert(fixture.service.owner_identity_length == 0U);
+    assert(fixture.service.transfer_id == 0U);
+    assert(!fixture.storage.live);
+    assert(wallpaper_io_transfer_cleanup_requires_refresh(
+        staging_was_live, &fixture.service, &terminal));
+}
+
+static void test_complete_staging_cannot_commit_after_abort_cleanup_failure(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_begin_frame_t begin = valid_animation_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    complete_transfer_for_version(
+        &fixture, TEST_TRANSFER_ID, WALLPAPER_PROTOCOL_VERSION_V2);
+    assert(fixture.service.next_offset == begin.total_length);
+
+    fixture.storage.fail_abort = true;
+    const wallpaper_status_frame_t abort_failure =
+        wallpaper_transfer_service_abort(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            WALLPAPER_PROTOCOL_VERSION_V2, 30U);
+    assert(abort_failure.opcode == WALLPAPER_OP_ERROR);
+    assert(fixture.service.cleanup_pending);
+    const unsigned sync_calls = fixture.storage.sync_calls;
+    const unsigned read_calls = fixture.storage.read_calls;
+    const unsigned commit_calls = fixture.storage.commit_calls;
+
+    const wallpaper_status_frame_t commit =
+        wallpaper_transfer_service_commit(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            WALLPAPER_PROTOCOL_VERSION_V2, 31U);
+    assert_error(
+        commit, TEST_TRANSFER_ID, WALLPAPER_ERROR_BUSY, 0U);
+    assert(fixture.storage.sync_calls == sync_calls);
+    assert(fixture.storage.read_calls == read_calls);
+    assert(fixture.storage.commit_calls == commit_calls);
+    assert(fixture.service.cleanup_pending);
+    assert(fixture.service.staging_live);
+
+    fixture.storage.fail_abort = false;
+    const wallpaper_status_frame_t terminal =
+        wallpaper_transfer_service_poll(&fixture.service, 32U);
+    assert(terminal.opcode == WALLPAPER_OP_ABORTED);
+    assert(terminal.error_code == WALLPAPER_ERROR_NONE);
+    assert(!fixture.service.staging_live);
+}
+
+static void test_cleanup_failure_revokes_exact_unpublished_grant(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_begin_frame_t begin = valid_begin();
+    const wallpaper_transfer_result_t accepted =
+        wallpaper_transfer_service_begin(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            &begin, 10U);
+    const wallpaper_status_frame_t accepted_status =
+        require_status(accepted);
+    assert(accepted_status.opcode == WALLPAPER_OP_ACCEPTED);
+    assert(accepted.grant_token != 0U);
+    assert(fixture.service.grant_pending);
+
+    fixture.storage.fail_abort = true;
+    const wallpaper_status_frame_t abort_failure =
+        wallpaper_transfer_service_abort(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            WALLPAPER_PROTOCOL_VERSION_V1, 11U);
+    assert(abort_failure.opcode == WALLPAPER_OP_ERROR);
+    assert(fixture.service.cleanup_pending);
+    assert(!fixture.service.grant_pending);
+    assert(fixture.service.pending_grant_token == 0U);
+    assert(fixture.service.window_credits == 0U);
+    assert(!wallpaper_transfer_service_status_published(
+        &fixture.service, accepted.grant_token,
+        TEST_TRANSFER_ID, 0U));
+
+    fixture.storage.fail_abort = false;
+    const wallpaper_status_frame_t terminal =
+        wallpaper_transfer_service_poll(&fixture.service, 12U);
+    assert(terminal.opcode == WALLPAPER_OP_ABORTED);
+    assert(!fixture.service.staging_live);
 }
 
 int main(void)
@@ -2806,6 +3070,12 @@ int main(void)
     test_sized_read_short_and_overrun_results_fail_safely();
     test_committed_item_survives_later_transfer_errors();
     test_staging_only_abort_preserves_open_playback_and_repository();
+    test_staging_only_abort_failure_is_retryable_across_reboot();
+    test_close_abort_failure_retains_staging_until_poll_retry();
+    test_auth_loss_abort_failure_retries_without_auth_peer();
+    test_terminal_cleanup_pending_cannot_be_revived();
+    test_complete_staging_cannot_commit_after_abort_cleanup_failure();
+    test_cleanup_failure_revokes_exact_unpublished_grant();
     puts("WALLPAPER_TRANSFER_SERVICE_TESTS_OK");
     return 0;
 }

@@ -75,7 +75,8 @@ typedef struct {
      */
     bool (*commit)(void *ctx, const wallpaper_commit_metadata_t *metadata,
                    uint32_t *item_id);
-    void (*abort)(void *ctx);
+    /* True only when unfinished physical staging is absent. Idempotent. */
+    bool (*abort)(void *ctx);
     /*
      * Required failure discriminator. The service calls it exactly once and
      * only immediately after one of the bool callbacks returns false or a
@@ -125,12 +126,14 @@ typedef struct {
     uint64_t disconnected_at_seconds;
     uint64_t grant_token_counter;
     uint64_t pending_grant_token;
+    wallpaper_status_frame_t pending_cleanup_status;
     bool wallpaper_open;
     bool playback_active;
     bool staging_live;
     bool has_last_frame;
     bool grant_pending;
     bool disconnected;
+    bool cleanup_pending;
 } wallpaper_transfer_service_t;
 
 bool wallpaper_transfer_service_init(
@@ -189,7 +192,7 @@ wallpaper_status_frame_t wallpaper_transfer_service_abort(
  * Removes only an unfinished transfer. Wallpaper lifecycle, playback, and
  * committed repository metadata remain unchanged.
  */
-void wallpaper_transfer_service_abort_staging_only(
+bool wallpaper_transfer_service_abort_staging_only(
     wallpaper_transfer_service_t *service);
 
 void wallpaper_transfer_service_disconnect(

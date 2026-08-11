@@ -333,7 +333,7 @@ foreach ($forbidden in @(
 foreach ($ownerCheck in @(
         '!event_value.security.encrypted',
         '!event_value.security.authenticated',
-        '!connection_is_authorized(transport, &event_value)')) {
+        '!wallpaper_ble_transport_event_is_authorized(')) {
     Assert-Contains $accessBody $ownerCheck
 }
 Assert-Contains $accessBody 'characteristic == 5U'

@@ -344,18 +344,35 @@ static void clear_transaction(wallpaper_transfer_service_t *service)
     service->disconnected_at_seconds = 0U;
     service->window_credits = 0U;
     service->pending_grant_token = 0U;
+    memset(
+        &service->pending_cleanup_status, 0,
+        sizeof(service->pending_cleanup_status));
     service->staging_live = false;
     service->has_last_frame = false;
     service->grant_pending = false;
     service->disconnected = false;
+    service->cleanup_pending = false;
 }
 
-static void invalidate_staging(wallpaper_transfer_service_t *service)
+static bool invalidate_staging(
+    wallpaper_transfer_service_t *service,
+    const wallpaper_status_frame_t *terminal_status)
 {
-    if (service->staging_live) {
-        service->storage.abort(service->storage.ctx);
+    if (service->staging_live &&
+        !service->storage.abort(service->storage.ctx)) {
+        if (!service->cleanup_pending) {
+            service->cleanup_pending = true;
+            service->grant_pending = false;
+            service->pending_grant_token = 0U;
+            service->window_credits = 0U;
+            if (terminal_status != NULL) {
+                service->pending_cleanup_status = *terminal_status;
+            }
+        }
+        return false;
     }
     clear_transaction(service);
+    return true;
 }
 
 static wallpaper_status_frame_t fail_and_invalidate(
@@ -364,9 +381,14 @@ static wallpaper_status_frame_t fail_and_invalidate(
 {
     const uint32_t transfer_id = service->transfer_id;
     const uint8_t version = service_protocol_version(service);
-    invalidate_staging(service);
-    return error_status_for_version(
+    const wallpaper_status_frame_t terminal = error_status_for_version(
         service, transfer_id, error, next_offset, version);
+    if (!invalidate_staging(service, &terminal)) {
+        return error_status_for_version(
+            service, transfer_id, storage_error(service),
+            next_offset, version);
+    }
+    return terminal;
 }
 
 static bool valid_peer_identity(wallpaper_transfer_peer_t peer)
@@ -398,7 +420,14 @@ static wallpaper_error_code_t authorize_request(
         return WALLPAPER_ERROR_AUTH_REQUIRED;
     }
     if (service->staging_live) {
-        return authorize_active(service, peer);
+        const wallpaper_error_code_t authorization =
+            authorize_active(service, peer);
+        if (authorization != WALLPAPER_ERROR_NONE) {
+            return authorization;
+        }
+        return service->cleanup_pending
+                   ? WALLPAPER_ERROR_BUSY
+                   : WALLPAPER_ERROR_NONE;
     }
     return WALLPAPER_ERROR_NONE;
 }
@@ -506,9 +535,16 @@ static bool expire_if_needed(
     const uint32_t transfer_id = service->transfer_id;
     const uint32_t next_offset = service->next_offset;
     const uint8_t version = service_protocol_version(service);
-    invalidate_staging(service);
-    *status = error_status_for_version(
-        service, transfer_id, WALLPAPER_ERROR_TIMEOUT, next_offset, version);
+    const wallpaper_status_frame_t terminal = error_status_for_version(
+        service, transfer_id, WALLPAPER_ERROR_TIMEOUT,
+        next_offset, version);
+    if (!invalidate_staging(service, &terminal)) {
+        *status = error_status_for_version(
+            service, transfer_id, storage_error(service),
+            next_offset, version);
+        return true;
+    }
+    *status = terminal;
     return true;
 }
 
@@ -585,13 +621,16 @@ wallpaper_status_frame_t wallpaper_transfer_service_close(
     }
     const uint32_t transfer_id = service->transfer_id;
     const uint8_t version = service_protocol_version(service);
-    invalidate_staging(service);
     service->wallpaper_open = false;
     const wallpaper_status_frame_t status = status_with_version(status_value(
         service, WALLPAPER_OP_ABORTED, transfer_id,
         WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE,
         0U, 0U, 0U), version);
     service->negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V1;
+    if (!invalidate_staging(service, &status)) {
+        return error_status_for_version(
+            service, transfer_id, storage_error(service), 0U, version);
+    }
     return status;
 }
 
@@ -680,13 +719,6 @@ wallpaper_transfer_result_t wallpaper_transfer_service_begin(
             0U,
             requested_version), 0U);
     }
-    if (repository_count > service->repository_capacity) {
-        service->storage.abort(service->storage.ctx);
-        return status_result(error_status_for_version(
-            service, transfer_id, WALLPAPER_ERROR_INTERNAL, 0U,
-            requested_version), 0U);
-    }
-
     service->metadata = metadata;
     memcpy(service->owner_identity, peer.identity, peer.identity_length);
     service->owner_identity_length = peer.identity_length;
@@ -695,6 +727,10 @@ wallpaper_transfer_result_t wallpaper_transfer_service_begin(
     service->staging_live = true;
     service->has_last_frame = false;
     service->disconnected = false;
+    if (repository_count > service->repository_capacity) {
+        return status_result(fail_and_invalidate(
+            service, WALLPAPER_ERROR_INTERNAL, 0U), 0U);
+    }
     const uint64_t grant_token = create_pending_grant(service);
     return status_result(status_value(
         service, WALLPAPER_OP_ACCEPTED, transfer_id,
@@ -707,6 +743,7 @@ bool wallpaper_transfer_service_status_published(
     uint64_t grant_token, uint32_t transfer_id, uint32_t next_offset)
 {
     if (service == NULL || !service->staging_live ||
+        service->cleanup_pending ||
         !service->grant_pending || grant_token == 0U ||
         grant_token != service->pending_grant_token ||
         transfer_id != service->transfer_id ||
@@ -1097,19 +1134,42 @@ wallpaper_status_frame_t wallpaper_transfer_service_abort(
             WALLPAPER_ERROR_BUSY, service->next_offset);
     }
     const uint8_t version = service_protocol_version(service);
-    invalidate_staging(service);
-    return status_with_version(status_value(
+    const wallpaper_status_frame_t terminal = status_with_version(status_value(
         service, WALLPAPER_OP_ABORTED, transfer_id,
         WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE,
         0U, 0U, 0U), version);
+    if (!invalidate_staging(service, &terminal)) {
+        return error_status_for_version(
+            service, transfer_id, storage_error(service),
+            service->next_offset, version);
+    }
+    return terminal;
 }
 
-void wallpaper_transfer_service_abort_staging_only(
+bool wallpaper_transfer_service_abort_staging_only(
     wallpaper_transfer_service_t *service)
 {
-    if (service != NULL) {
-        invalidate_staging(service);
+    if (service == NULL) {
+        return false;
     }
+    const uint32_t transfer_id = service->transfer_id;
+    const uint8_t version = service_protocol_version(service);
+    const wallpaper_status_frame_t terminal = status_with_version(status_value(
+        service, WALLPAPER_OP_ABORTED, transfer_id,
+        WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE,
+        0U, 0U, 0U), version);
+    if (!service->storage.abort(service->storage.ctx)) {
+        if (service->staging_live && !service->cleanup_pending) {
+            service->cleanup_pending = true;
+            service->grant_pending = false;
+            service->pending_grant_token = 0U;
+            service->window_credits = 0U;
+            service->pending_cleanup_status = terminal;
+        }
+        return false;
+    }
+    clear_transaction(service);
+    return true;
 }
 
 void wallpaper_transfer_service_disconnect(
@@ -1118,6 +1178,7 @@ void wallpaper_transfer_service_disconnect(
 {
     if (service == NULL || !service->wallpaper_open ||
         !service->staging_live ||
+        service->cleanup_pending ||
         service->disconnected ||
         authorize_active(service, peer) != WALLPAPER_ERROR_NONE) {
         return;
@@ -1131,6 +1192,20 @@ wallpaper_status_frame_t wallpaper_transfer_service_poll(
 {
     if (service == NULL) {
         return error_status(NULL, 0U, WALLPAPER_ERROR_INTERNAL, 0U);
+    }
+    if (service->cleanup_pending) {
+        const uint32_t transfer_id = service->transfer_id;
+        const uint32_t next_offset = service->next_offset;
+        const uint8_t version = service_protocol_version(service);
+        const wallpaper_status_frame_t terminal =
+            service->pending_cleanup_status;
+        if (!service->storage.abort(service->storage.ctx)) {
+            return error_status_for_version(
+                service, transfer_id, storage_error(service),
+                next_offset, version);
+        }
+        clear_transaction(service);
+        return terminal;
     }
     wallpaper_status_frame_t expired;
     if (expire_if_needed(service, now_seconds, &expired)) {
@@ -1149,7 +1224,8 @@ bool wallpaper_transfer_service_authentication_failed(
     wallpaper_status_frame_t *status)
 {
     if (service == NULL || identity == NULL || status == NULL ||
-        !service->staging_live || identity_length == 0U ||
+        !service->staging_live || service->cleanup_pending ||
+        identity_length == 0U ||
         identity_length != service->owner_identity_length ||
         memcmp(
             identity, service->owner_identity,
@@ -1158,11 +1234,14 @@ bool wallpaper_transfer_service_authentication_failed(
     }
     const uint32_t transfer_id = service->transfer_id;
     const uint8_t version = service_protocol_version(service);
-    invalidate_staging(service);
-    *status = status_with_version(status_value(
+    const wallpaper_status_frame_t terminal = status_with_version(status_value(
         service, WALLPAPER_OP_ABORTED, transfer_id,
         WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE, 0U, 0U, 0U),
         version);
+    if (!invalidate_staging(service, &terminal)) {
+        return false;
+    }
+    *status = terminal;
     service->negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V1;
     return true;
 }
@@ -1176,7 +1255,14 @@ wallpaper_status_frame_t wallpaper_transfer_service_factory_reset(
     }
     const uint32_t transfer_id = service->transfer_id;
     const uint8_t version = service_protocol_version(service);
-    invalidate_staging(service);
+    const wallpaper_status_frame_t terminal = status_with_version(status_value(
+        service, WALLPAPER_OP_ABORTED, transfer_id,
+        WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE, 0U, 0U, 0U),
+        version);
+    if (!invalidate_staging(service, &terminal)) {
+        return error_status_for_version(
+            service, transfer_id, storage_error(service), 0U, version);
+    }
     if (repository_capacity == 0U ||
         repository_count > repository_capacity) {
         return error_status_for_version(

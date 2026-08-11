@@ -18,9 +18,32 @@ struct fake_queue {
 
 struct ble_hs_cfg_struct ble_hs_cfg;
 
+static int64_t s_fake_time_us;
+static void (*s_time_read_hook)(void *ctx);
+static void *s_time_read_hook_ctx;
+
 int64_t esp_timer_get_time(void)
 {
-    return 0;
+    if (s_time_read_hook != NULL) {
+        void (*hook)(void *) = s_time_read_hook;
+        void *hook_ctx = s_time_read_hook_ctx;
+        s_time_read_hook = NULL;
+        s_time_read_hook_ctx = NULL;
+        hook(hook_ctx);
+    }
+    return s_fake_time_us;
+}
+
+void fake_ble_set_time_us(int64_t time_us)
+{
+    s_fake_time_us = time_us;
+}
+
+void fake_ble_hook_next_time_read(
+    void (*hook)(void *ctx), void *ctx)
+{
+    s_time_read_hook = hook;
+    s_time_read_hook_ctx = ctx;
 }
 
 SemaphoreHandle_t xSemaphoreCreateMutexStatic(
@@ -113,6 +136,12 @@ static ble_gap_event_fn s_connection_callback;
 static void *s_connection_arg;
 static struct ble_gap_conn_desc s_connection;
 static bool s_connection_valid;
+static bool s_disconnect_before_next_terminate;
+static bool s_disconnect_during_next_terminate;
+static bool s_pending_disconnect_valid;
+static ble_gap_event_fn s_pending_disconnect_callback;
+static void *s_pending_disconnect_arg;
+static struct ble_gap_conn_desc s_pending_disconnect_connection;
 static size_t s_notification_count;
 static uint16_t s_last_notification_handle;
 static size_t s_last_notification_length;
@@ -120,6 +149,26 @@ static uint8_t s_last_notification[1024];
 static void (*s_queue_send_failure_hook)(void *ctx);
 static void *s_queue_send_failure_hook_ctx;
 static size_t s_queue_send_failure_hook_calls;
+static void (*s_queue_send_success_hook)(void *ctx);
+static void *s_queue_send_success_hook_ctx;
+static size_t s_queue_send_success_hook_calls;
+static void (*s_queue_receive_success_hook)(void *ctx);
+static void *s_queue_receive_success_hook_ctx;
+static void (*s_conn_find_success_hook)(void *ctx);
+static void *s_conn_find_success_hook_ctx;
+static void (*s_adv_start_before_publish_hook)(void *ctx);
+static void *s_adv_start_before_publish_hook_ctx;
+static void (*s_adv_start_after_publish_hook)(void *ctx);
+static void *s_adv_start_after_publish_hook_ctx;
+static int s_adv_stop_failure;
+static size_t s_adv_stop_failures_remaining;
+static size_t s_adv_stop_calls;
+static bool s_advertising_active;
+static int s_terminate_failure;
+static size_t s_terminate_failures_remaining;
+static size_t s_terminate_calls;
+static void (*s_terminate_hook)(void *ctx);
+static void *s_terminate_hook_ctx;
 static fake_ble_registered_characteristic_t
     s_registered_characteristics[16];
 static size_t s_registered_characteristic_count;
@@ -172,6 +221,14 @@ BaseType_t xQueueSend(
         item, queue->item_size);
     queue->tail = (queue->tail + 1U) % queue->length;
     queue->count++;
+    if (s_queue_send_success_hook != NULL) {
+        void (*hook)(void *) = s_queue_send_success_hook;
+        void *hook_ctx = s_queue_send_success_hook_ctx;
+        s_queue_send_success_hook = NULL;
+        s_queue_send_success_hook_ctx = NULL;
+        s_queue_send_success_hook_calls++;
+        hook(hook_ctx);
+    }
     return pdTRUE;
 }
 
@@ -187,6 +244,13 @@ BaseType_t xQueueReceive(
         queue->item_size);
     queue->head = (queue->head + 1U) % queue->length;
     queue->count--;
+    if (s_queue_receive_success_hook != NULL) {
+        void (*hook)(void *) = s_queue_receive_success_hook;
+        void *hook_ctx = s_queue_receive_success_hook_ctx;
+        s_queue_receive_success_hook = NULL;
+        s_queue_receive_success_hook_ctx = NULL;
+        hook(hook_ctx);
+    }
     return pdTRUE;
 }
 
@@ -208,6 +272,9 @@ void vTaskDelay(TickType_t ticks)
 
 void fake_ble_reset(void)
 {
+    s_fake_time_us = 0;
+    s_time_read_hook = NULL;
+    s_time_read_hook_ctx = NULL;
     memset(&ble_hs_cfg, 0, sizeof(ble_hs_cfg));
     s_advertising_callback = NULL;
     s_advertising_arg = NULL;
@@ -215,6 +282,13 @@ void fake_ble_reset(void)
     s_connection_arg = NULL;
     memset(&s_connection, 0, sizeof(s_connection));
     s_connection_valid = false;
+    s_disconnect_before_next_terminate = false;
+    s_disconnect_during_next_terminate = false;
+    s_pending_disconnect_valid = false;
+    s_pending_disconnect_callback = NULL;
+    s_pending_disconnect_arg = NULL;
+    memset(&s_pending_disconnect_connection, 0,
+           sizeof(s_pending_disconnect_connection));
     s_notification_count = 0U;
     s_last_notification_handle = 0U;
     s_last_notification_length = 0U;
@@ -222,6 +296,26 @@ void fake_ble_reset(void)
     s_queue_send_failure_hook = NULL;
     s_queue_send_failure_hook_ctx = NULL;
     s_queue_send_failure_hook_calls = 0U;
+    s_queue_send_success_hook = NULL;
+    s_queue_send_success_hook_ctx = NULL;
+    s_queue_send_success_hook_calls = 0U;
+    s_queue_receive_success_hook = NULL;
+    s_queue_receive_success_hook_ctx = NULL;
+    s_conn_find_success_hook = NULL;
+    s_conn_find_success_hook_ctx = NULL;
+    s_adv_start_before_publish_hook = NULL;
+    s_adv_start_before_publish_hook_ctx = NULL;
+    s_adv_start_after_publish_hook = NULL;
+    s_adv_start_after_publish_hook_ctx = NULL;
+    s_adv_stop_failure = 0;
+    s_adv_stop_failures_remaining = 0U;
+    s_adv_stop_calls = 0U;
+    s_advertising_active = false;
+    s_terminate_failure = 0;
+    s_terminate_failures_remaining = 0U;
+    s_terminate_calls = 0U;
+    s_terminate_hook = NULL;
+    s_terminate_hook_ctx = NULL;
     memset(
         s_registered_characteristics, 0,
         sizeof(s_registered_characteristics));
@@ -238,6 +332,67 @@ void fake_ble_fail_next_queue_send(
 size_t fake_ble_queue_send_failure_hook_calls(void)
 {
     return s_queue_send_failure_hook_calls;
+}
+
+void fake_ble_hook_next_queue_send_success(
+    void (*hook)(void *ctx), void *ctx)
+{
+    s_queue_send_success_hook = hook;
+    s_queue_send_success_hook_ctx = ctx;
+}
+
+void fake_ble_hook_next_queue_receive_success(
+    void (*hook)(void *ctx), void *ctx)
+{
+    s_queue_receive_success_hook = hook;
+    s_queue_receive_success_hook_ctx = ctx;
+}
+
+size_t fake_ble_queue_send_success_hook_calls(void)
+{
+    return s_queue_send_success_hook_calls;
+}
+
+void fake_ble_hook_next_conn_find_success(
+    void (*hook)(void *ctx), void *ctx)
+{
+    s_conn_find_success_hook = hook;
+    s_conn_find_success_hook_ctx = ctx;
+}
+
+void fake_ble_hook_next_adv_start_before_publish(
+    void (*hook)(void *ctx), void *ctx)
+{
+    s_adv_start_before_publish_hook = hook;
+    s_adv_start_before_publish_hook_ctx = ctx;
+}
+
+void fake_ble_hook_next_adv_start_after_publish(
+    void (*hook)(void *ctx), void *ctx)
+{
+    s_adv_start_after_publish_hook = hook;
+    s_adv_start_after_publish_hook_ctx = ctx;
+}
+
+void fake_ble_fail_next_adv_stops(int result, size_t count)
+{
+    s_adv_stop_failure = result;
+    s_adv_stop_failures_remaining = count;
+}
+
+size_t fake_ble_adv_stop_calls(void)
+{
+    return s_adv_stop_calls;
+}
+
+bool fake_ble_advertising_active(void)
+{
+    return s_advertising_active;
+}
+
+void fake_ble_set_advertising_active(bool active)
+{
+    s_advertising_active = active;
 }
 
 const fake_ble_registered_characteristic_t *
@@ -276,6 +431,7 @@ void fake_ble_emit_connect(uint16_t handle)
         .type = BLE_GAP_EVENT_CONNECT,
         .connect = {.status = 0, .conn_handle = handle},
     };
+    s_advertising_active = false;
     (void)s_advertising_callback(&event, s_advertising_arg);
 }
 
@@ -305,6 +461,39 @@ void fake_ble_emit_disconnect(uint16_t handle)
     s_connection_callback = NULL;
     s_connection_arg = NULL;
     s_connection_valid = false;
+}
+
+void fake_ble_disconnect_before_next_terminate(void)
+{
+    s_disconnect_before_next_terminate = true;
+}
+
+void fake_ble_disconnect_during_next_terminate(void)
+{
+    s_disconnect_during_next_terminate = true;
+}
+
+bool fake_ble_pending_disconnect(void)
+{
+    return s_pending_disconnect_valid;
+}
+
+void fake_ble_emit_pending_disconnect(void)
+{
+    if (!s_pending_disconnect_valid ||
+        s_pending_disconnect_callback == NULL) {
+        return;
+    }
+    struct ble_gap_event event = {
+        .type = BLE_GAP_EVENT_DISCONNECT,
+        .disconnect = {.conn = s_pending_disconnect_connection},
+    };
+    ble_gap_event_fn callback = s_pending_disconnect_callback;
+    void *arg = s_pending_disconnect_arg;
+    s_pending_disconnect_valid = false;
+    s_pending_disconnect_callback = NULL;
+    s_pending_disconnect_arg = NULL;
+    (void)callback(&event, arg);
 }
 
 void fake_ble_emit_subscribe(
@@ -365,15 +554,36 @@ int ble_gap_adv_start(
     if (params == NULL || callback == NULL) {
         return -1;
     }
+    if (s_adv_start_before_publish_hook != NULL) {
+        void (*hook)(void *) = s_adv_start_before_publish_hook;
+        void *hook_ctx = s_adv_start_before_publish_hook_ctx;
+        s_adv_start_before_publish_hook = NULL;
+        s_adv_start_before_publish_hook_ctx = NULL;
+        hook(hook_ctx);
+    }
     s_advertising_callback = callback;
     s_advertising_arg = arg;
+    s_advertising_active = true;
+    if (s_adv_start_after_publish_hook != NULL) {
+        void (*hook)(void *) = s_adv_start_after_publish_hook;
+        void *hook_ctx = s_adv_start_after_publish_hook_ctx;
+        s_adv_start_after_publish_hook = NULL;
+        s_adv_start_after_publish_hook_ctx = NULL;
+        hook(hook_ctx);
+    }
     return 0;
 }
 
 int ble_gap_adv_stop(void)
 {
+    s_adv_stop_calls++;
+    if (s_adv_stop_failures_remaining != 0U) {
+        s_adv_stop_failures_remaining--;
+        return s_adv_stop_failure;
+    }
     s_advertising_callback = NULL;
     s_advertising_arg = NULL;
+    s_advertising_active = false;
     return 0;
 }
 
@@ -396,8 +606,68 @@ int ble_gap_set_event_cb(
 int ble_gap_terminate(uint16_t connection_handle, uint8_t reason)
 {
     (void)reason;
+    s_terminate_calls++;
+    if (s_terminate_hook != NULL) {
+        void (*hook)(void *) = s_terminate_hook;
+        void *hook_ctx = s_terminate_hook_ctx;
+        s_terminate_hook = NULL;
+        s_terminate_hook_ctx = NULL;
+        hook(hook_ctx);
+    }
+    if (s_terminate_failures_remaining != 0U) {
+        s_terminate_failures_remaining--;
+        return s_terminate_failure;
+    }
+    if (s_disconnect_during_next_terminate && s_connection_valid &&
+        connection_handle == s_connection.conn_handle) {
+        s_disconnect_during_next_terminate = false;
+        const struct ble_gap_conn_desc disconnected = s_connection;
+        ble_gap_event_fn callback = s_connection_callback;
+        void *arg = s_connection_arg;
+        s_connection_callback = NULL;
+        s_connection_arg = NULL;
+        s_connection_valid = false;
+        if (callback != NULL) {
+            struct ble_gap_event event = {
+                .type = BLE_GAP_EVENT_DISCONNECT,
+                .disconnect = {.conn = disconnected},
+            };
+            (void)callback(&event, arg);
+        }
+        return BLE_HS_ENOTCONN;
+    }
+    if (s_disconnect_before_next_terminate && s_connection_valid &&
+        connection_handle == s_connection.conn_handle) {
+        s_disconnect_before_next_terminate = false;
+        s_pending_disconnect_valid = true;
+        s_pending_disconnect_callback = s_connection_callback;
+        s_pending_disconnect_arg = s_connection_arg;
+        s_pending_disconnect_connection = s_connection;
+        s_connection_callback = NULL;
+        s_connection_arg = NULL;
+        s_connection_valid = false;
+        return BLE_HS_ENOTCONN;
+    }
     return connection_handle == BLE_HS_CONN_HANDLE_NONE
                ? BLE_HS_ENOTCONN : 0;
+}
+
+void fake_ble_fail_next_terminates(int result, size_t count)
+{
+    s_terminate_failure = result;
+    s_terminate_failures_remaining = count;
+}
+
+void fake_ble_hook_next_terminate(
+    void (*hook)(void *ctx), void *ctx)
+{
+    s_terminate_hook = hook;
+    s_terminate_hook_ctx = ctx;
+}
+
+size_t fake_ble_terminate_calls(void)
+{
+    return s_terminate_calls;
 }
 
 int ble_gap_conn_find(
@@ -408,6 +678,13 @@ int ble_gap_conn_find(
         return BLE_HS_ENOTCONN;
     }
     *descriptor = s_connection;
+    if (s_conn_find_success_hook != NULL) {
+        void (*hook)(void *) = s_conn_find_success_hook;
+        void *hook_ctx = s_conn_find_success_hook_ctx;
+        s_conn_find_success_hook = NULL;
+        s_conn_find_success_hook_ctx = NULL;
+        hook(hook_ctx);
+    }
     return 0;
 }
 
