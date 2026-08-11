@@ -32,6 +32,16 @@
 #include "bsp_private.h"
 #include "boards/board_select.h"
 
+#define BSP_LCD_QSPI_FREQ_HZ    (80 * 1000 * 1000)
+#define BSP_LCD_TEAR_TE_SYNC    (0)
+
+/* Number of QSPI data lines, used for the TE transfer-window estimate. */
+#define BSP_LCD_QSPI_DATA_LINES (4)
+
+#if BSP_LCD_TEAR_TE_SYNC && !CONFIG_SPIRAM
+#error "TE sync needs a full-screen buffer (466*466*2); enable PSRAM or clear BSP_LCD_TEAR_TE_SYNC"
+#endif
+
 static const char *TAG = "bsp_eebadge";
 
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
@@ -165,6 +175,27 @@ static esp_err_t bsp_panel_init(void)
 
     esp_lcd_panel_io_spi_config_t io_config = CO5300_PANEL_IO_QSPI_CONFIG(BOARD_LCD_CS, NULL, NULL);
     io_config.trans_queue_depth = BOARD_LCD_TRANS_QUEUE_DEPTH;
+    io_config.pclk_hz = BSP_LCD_QSPI_FREQ_HZ;
+#if BSP_LCD_TEAR_TE_SYNC
+    /* Let DMA read the draw buffer straight out of PSRAM. Only TE/FULL mode
+       needs this: without it the SPI driver treats a PSRAM buffer as
+       non-DMA-capable and memcpy's every flush through a temporary buffer of
+       the same size in *internal* SRAM, and a full 466x466x16bpp frame is
+       424 KB -- more than the whole internal DRAM pool -- so it fails with
+       ESP_ERR_NO_MEM and nothing ever reaches the panel.
+
+       Deliberately NOT enabled in PARTIAL mode. Direct PSRAM DMA shares the
+       MSPI bus with everything else on it, and with SPIRAM_FETCH_INSTRUCTIONS /
+       SPIRAM_RODATA / XIP_FROM_PSRAM this app's code and rodata live there too.
+       In PARTIAL mode LVGL is also rendering the next stripe into the other
+       PSRAM buffer while DMA reads the current one, and the combined traffic
+       starves the DMA: "DMA TX underflow detected", the transfer returns
+       ESP_ERR_INVALID_STATE and the panel shows misaligned stripes. TE mode
+       gets away with it because the CPU is mostly parked waiting on the TE
+       pulse while the transfer runs. */
+    io_config.flags.psram_dma_direct = 1;
+#endif
+    ESP_LOGI(TAG, "QSPI pclk %d MHz", BSP_LCD_QSPI_FREQ_HZ / 1000000);
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_LCD_SPI_NUM,
                         &io_config, &s_io_handle), TAG, "new_panel_io_spi failed");
 
@@ -265,7 +296,14 @@ lv_display_t *bsp_display_start(void)
             .rotation = ESP_LV_ADAPTER_ROTATE_0,
             .hor_res = BOARD_LCD_H_RES,
             .ver_res = BOARD_LCD_V_RES,
-#if CONFIG_SPIRAM
+#if BSP_LCD_TEAR_TE_SYNC
+            /* TE-sync always renders whole frames, so buffer_height is ignored
+               and one full-screen buffer is enough (466*466*2 = 424 KB, PSRAM).
+               The #error above already guarantees PSRAM here. */
+            .buffer_height = BOARD_LCD_V_RES,
+            .use_psram = true,
+            .require_double_buffer = false,
+#elif CONFIG_SPIRAM
             /* PSRAM present: tall double buffer in PSRAM (fast, smooth). */
             .buffer_height = 128,
             .use_psram = true,
@@ -279,24 +317,24 @@ lv_display_t *bsp_display_start(void)
 #endif
             .enable_ppa_accel = false,
         },
-        /* 渲染模式不能直接设，适配器从 tear_avoid_mode 推导
-           （display_manager_pick_render_mode）：DOUBLE_FULL / TRIPLE_FULL /
-           TE_SYNC -> RENDER_MODE_FULL，NONE -> RENDER_MODE_PARTIAL。
-
-           这里只能填 NONE 或 TE_SYNC：display_manager_validate() 对
-           PANEL_IF_OTHER（QSPI 走的就是这条）只放行这两个，DOUBLE_FULL 之类
-           是 RGB / MIPI-DSI 专属，填了会直接注册失败（实测日志：
-           "tear mode 1 unsupported on panel interface 2"），不是警告降级，
-           而是 register_display 返回 NULL —— 板子会看门狗挂死。
-
-           TE_SYNC 也能拿到 FULL 模式（背景模糊需要它：LVGL 的模糊就地读当前
-           绘制缓冲并裁剪到 clip_area，PARTIAL 的 466x50 条带会在每条边界采样
-           到被截断的邻域而出现接缝），而且只要一个全屏缓冲。但它依赖 GPIO9 的
-           TE 走线真的接到屏上——board.h 里那行至今标着 unused yet，没人验证过，
-           TE 无脉冲会让刷新阻塞。所以先留 NONE 把板子跑起来。
-           那么现在是 PARTIAL：ui_page_home_panel_set_blur() 里的运行时判断会
-           自动不开模糊，面板显示为纯半透明黑。 */
+#if BSP_LCD_TEAR_TE_SYNC
+        .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC,
+        .te_sync = {
+            .gpio_num = BOARD_LCD_TE,
+            /* 0 = 让适配器用默认值（Tvdl 13ms / Tvdh 1ms @60Hz），下面三个参数
+               是它换算传输窗口用的。 */
+            .time_tvdl_ms = 0,
+            .time_tvdh_ms = 0,
+            .bus_freq_hz = BSP_LCD_QSPI_FREQ_HZ,
+            .data_lines = BSP_LCD_QSPI_DATA_LINES,
+            .bits_per_pixel = BOARD_LCD_BITS_PER_PIXEL,
+            .intr_type = GPIO_INTR_DISABLE,   /* 自动判边沿 */
+            .refresh_window_percent = 0,      /* 默认 66% */
+        },
+#else
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
+        .te_sync = ESP_LV_ADAPTER_TE_SYNC_DISABLED(),
+#endif
     };
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
     if (!disp) {

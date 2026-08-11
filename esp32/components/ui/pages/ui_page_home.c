@@ -137,10 +137,11 @@ static void build(lv_obj_t *screen)
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
     build_wallpapers(screen);
-    
-    // sheet
+
+    /* 抽屉是滚动视口，控件要放进它的 content 容器，不能直接挂在视口上——
+       视口的直接子对象都是吸附点。 */
     s_sheet = lv_lib_sheet_create(screen, SCREEN_W);
-    s_panel = ui_page_home_panel_create(s_sheet);
+    s_panel = ui_page_home_panel_create(lv_lib_sheet_get_content(s_sheet));
 }
 
 static void destroy(void)
@@ -163,6 +164,7 @@ static void on_notify(int id, const void *data)
     if (id != UI_NOTIFY_LANG_CHANGED) {
         return;
     }
+    
     /* 面板里全是图标和数字，没有 i18n 文本；调一下保持和其它页面一致，
        以后加了带 i18n key 的 label 也不用再想起来补。 */
     ui_retranslate(lv_screen_active());
