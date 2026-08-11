@@ -146,7 +146,7 @@ try {
         'EXCLUDE_COMPONENTS',
         'dependencies.lock.${EEBADGE_BOARD_PROFILE}',
         'partitions/partitions_16mb.csv',
-        'partitions/partitions_32mb.csv',
+        'partitions/partitions_32mb_v2.csv',
         'eebadge_validate_requested_profile()',
         'message(FATAL_ERROR'
     )) {

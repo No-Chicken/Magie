@@ -1108,7 +1108,8 @@ function Test-EEBadgeDependencyPolicy {
         app = @{
             Allowed = @(
                 'app_events', 'eebadge_storage', 'esp_timer',
-                'esp_hw_support', 'bt', 'nvs_flash', 'spiffs')
+                'esp_hw_support', 'bt', 'nvs_flash', 'spiffs',
+                'wallpaper_animation')
             Code = 'APP_ILLEGAL_DEPENDENCY'
         }
         ui = @{
@@ -1128,7 +1129,7 @@ function Test-EEBadgeDependencyPolicy {
                 'esp_driver_gpio', 'esp_driver_i2c', 'esp_driver_spi',
                 'esp_hw_support', 'esp_timer', 'spi_flash', 'nvs_flash',
                 'esp_wifi', 'esp_netif', 'esp_event', 'lwip', 'heap',
-                'eebadge_storage')
+                'eebadge_storage', 'wallpaper_animation')
             Code = 'BSP_ILLEGAL_DEPENDENCY'
         }
         eebadge_storage = @{

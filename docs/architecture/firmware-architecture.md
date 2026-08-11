@@ -531,7 +531,7 @@ and non-blocking at callback and UI publication boundaries.
 `NimBLE callbacks use zero-wait bounded copies, the Wallpaper I/O worker polls every 10 ms and performs at most one command action per iteration, and the LVGL timer polls every 20 ms`.
 `Callbacks never call LVGL or Flash`. The business runtime has a 20 ms period,
 drains at most two Wallpaper results per tick, and publishes only bounded
-typed values. `The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper I/O task`.
+typed values. `The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper read/write I/O task; a bounded read-only BSP animation decode worker is permitted only behind the public BSP animation API and terminates on preview stop`.
 
 `Wallpaper UI state is pointer-free and value-only`.
 `UI state contains values and metadata only, never image pixels or owning pointers`.
@@ -619,3 +619,22 @@ The legitimate read-only exception is exactly the Controller-to-public-BSP
 image path documented above; all other UI layering rules remain unchanged.
 
 `Normal build and flash workflows never invoke erase_flash; normal upgrades preserve NVS and SPIFFS`.
+
+### 15.5 Animated wallpaper BSP playback boundary
+
+The sole additional read-only display edge is:
+
+```text
+Wallpaper Controller -> public BSP animation API -> read-only storage
+```
+
+It is limited to loading an animated item's first frame and full-screen
+playback. The public BSP player owns exactly three fixed RGB565 PSRAM slots;
+the Controller only polls and releases borrowed descriptors in the LVGL
+context. Its decode worker reads sequentially through the public EEPA decoder,
+publishes only CRC-verified ready frames, and never calls LVGL. Preview stop
+is asynchronous and fences its generation before the worker releases storage
+and frame resources. This exception does not relax any existing prohibition:
+the Wallpaper I/O worker remains the read/write transfer owner; View never
+reads storage; `app` never depends on BSP; and `task_runtime` never receives
+animation bytes or image pixels.

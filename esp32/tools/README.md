@@ -13,6 +13,10 @@
 .\tools\debug.ps1 -StartGdb
 ```
 
+For the frozen animated-wallpaper package and v2 trace fixtures, see
+[`tools/wallpaper-animation/README.md`](wallpaper-animation/README.md). The
+offline dry-run uploader neither builds firmware nor touches Bluetooth.
+
 `flash.ps1`、`monitor.ps1` 和 `debug.ps1` 都只消费 `artifacts/build-manifest.json`
 中经过大小和 SHA-256 绑定的七项产物。源码、提交或产物变化后必须显式重新构建。
 设备脚本不会隐式构建，也不会调用 `idf.py flash`。

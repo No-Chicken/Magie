@@ -121,6 +121,38 @@ static bool enqueue_worker_command(
     return true;
 }
 
+static bool enqueue_playback_command(
+    task_wallpaper_t *task,
+    task_wallpaper_worker_command_type_t type,
+    uint32_t item_id, uint32_t request_sequence, bool critical)
+{
+    if (!command_queue_has_capacity(task, 1U, critical)) {
+        return false;
+    }
+    const uint32_t head = atomic_load_explicit(
+        &task->worker_command_queue.head, memory_order_relaxed);
+    task->worker_command_queue
+        .entries[head % TASK_WALLPAPER_WORKER_COMMAND_CAPACITY] =
+        (task_wallpaper_worker_command_t){
+            .session_epoch = atomic_load_explicit(
+                &task->session_epoch, memory_order_acquire),
+            .type = type,
+            .item_id = item_id,
+            .request_sequence = request_sequence,
+        };
+    atomic_store_explicit(
+        &task->worker_command_queue.head, head + 1U,
+        memory_order_release);
+    return true;
+}
+
+static void clear_playback_permission(task_wallpaper_t *task)
+{
+    task->playback_item_id = WALLPAPER_NO_ITEM_ID;
+    task->playback_request_sequence = 0U;
+    task->playback_permission = APP_UI_WALLPAPER_PLAYBACK_NONE;
+}
+
 void task_wallpaper_init(task_wallpaper_t *task)
 {
     if (task == NULL) {
@@ -256,7 +288,7 @@ bool task_wallpaper_enqueue_worker_result(
     const task_wallpaper_worker_result_t *result)
 {
     if (task == NULL || result == NULL ||
-        result->type > TASK_WALLPAPER_RESULT_DELETE_ITEM) {
+        result->type > TASK_WALLPAPER_RESULT_PLAYBACK_GATE) {
         return false;
     }
 
@@ -297,7 +329,8 @@ static bool worker_command_is_teardown(
     task_wallpaper_worker_command_type_t type)
 {
     return type == TASK_WALLPAPER_WORKER_CANCEL_TRANSFER ||
-           type == TASK_WALLPAPER_WORKER_RADIO_STOP;
+           type == TASK_WALLPAPER_WORKER_RADIO_STOP ||
+           type == TASK_WALLPAPER_WORKER_PLAYBACK_STOP;
 }
 
 static bool delete_result_slots_available(
@@ -318,7 +351,7 @@ bool task_wallpaper_worker_command_is_current(
     const task_wallpaper_worker_command_t *command)
 {
     if (task == NULL || command == NULL ||
-        command->type > TASK_WALLPAPER_WORKER_DELETE_ITEM) {
+        command->type > TASK_WALLPAPER_WORKER_PLAYBACK_STOP) {
         return false;
     }
     if (worker_command_is_teardown(command->type)) {
@@ -379,6 +412,24 @@ static bool apply_worker_result(
     task_wallpaper_t *task,
     const task_wallpaper_worker_result_t *result)
 {
+    if (result->type == TASK_WALLPAPER_RESULT_PLAYBACK_GATE) {
+        const task_wallpaper_playback_gate_result_t *gate =
+            &result->payload.playback_gate;
+        if (gate->item_id != task->playback_item_id ||
+            gate->request_sequence != task->playback_request_sequence ||
+            task->playback_permission !=
+                APP_UI_WALLPAPER_PLAYBACK_PENDING) {
+            return false;
+        }
+        task->playback_permission = gate->allowed
+                                        ? APP_UI_WALLPAPER_PLAYBACK_ALLOWED
+                                        : APP_UI_WALLPAPER_PLAYBACK_DENIED;
+        if (!gate->allowed) {
+            task->state.error_code =
+                APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE;
+        }
+        return true;
+    }
     if (result->type == TASK_WALLPAPER_RESULT_REPOSITORY_PAGE) {
         const task_wallpaper_repository_page_t *repository =
             &result->payload.repository;
@@ -472,6 +523,7 @@ static bool apply_worker_result(
         task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
         task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
         task->repository_refresh_pending = false;
+        clear_playback_permission(task);
         (void)release_io_owner(
             task, TASK_WALLPAPER_IO_OWNER_DELETE);
         return true;
@@ -690,6 +742,7 @@ static bool close_session(
     task->repository_refresh_pending = false;
     task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
     task->pending_delete_item_id = WALLPAPER_NO_ITEM_ID;
+    clear_playback_permission(task);
     task->exit_requested = request_exit;
     enqueue_worker_command_unchecked(
         task, TASK_WALLPAPER_WORKER_CANCEL_TRANSFER, 0U, 0U,
@@ -916,6 +969,32 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
                 changed = true;
             }
         }
+    } else if (command->type ==
+               APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) {
+        const uint32_t item_id = command->payload.wallpaper_item.item_id;
+        if (atomic_load_explicit(
+                &task->session_open, memory_order_acquire) &&
+            !(task->playback_item_id == item_id &&
+              task->playback_request_sequence == command->sequence) &&
+            enqueue_playback_command(
+                task, TASK_WALLPAPER_WORKER_PLAYBACK_START,
+                item_id, command->sequence, false)) {
+            task->playback_item_id = item_id;
+            task->playback_request_sequence = command->sequence;
+            task->playback_permission =
+                APP_UI_WALLPAPER_PLAYBACK_PENDING;
+            task->state.error_code = APP_UI_WALLPAPER_ERROR_NONE;
+            changed = true;
+        }
+    } else if (command->type == APP_UI_CMD_WALLPAPER_PLAYBACK_STOP) {
+        if (task->playback_permission != APP_UI_WALLPAPER_PLAYBACK_NONE &&
+            enqueue_playback_command(
+                task, TASK_WALLPAPER_WORKER_PLAYBACK_STOP,
+                task->playback_item_id,
+                task->playback_request_sequence, true)) {
+            clear_playback_permission(task);
+            changed = true;
+        }
     } else if (command->type == APP_UI_CMD_WALLPAPER_NEXT_PAGE) {
         changed = navigate(task, true);
     } else if (command->type ==
@@ -977,6 +1056,12 @@ bool task_wallpaper_take_state(task_wallpaper_t *task, uint64_t now_ms,
     message->timestamp_ms = now_ms;
     message->payload.wallpaper.selected_item_id =
         task->state.focused_item_id;
+    message->payload.wallpaper.playback_item_id =
+        task->playback_item_id;
+    message->payload.wallpaper.playback_request_sequence =
+        task->playback_request_sequence;
+    message->payload.wallpaper.playback_permission =
+        task->playback_permission;
     message->payload.wallpaper.transfer_received_bytes =
         task->state.transfer_received_bytes;
     message->payload.wallpaper.transfer_total_bytes =

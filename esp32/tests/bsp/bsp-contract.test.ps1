@@ -146,7 +146,7 @@ Assert-Contains $v1Defaults `
     'V1 defaults'
 Assert-Contains $s3Defaults 'CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y' 'S3 defaults'
 Assert-Contains $s3Defaults `
-    'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb.csv"' `
+    'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb_v2.csv"' `
     'S3 defaults'
 
 $targetDefaults = $targetCommonDefaults + "`n" + $s3Defaults
@@ -275,7 +275,7 @@ foreach ($token in @(
 
 foreach ($token in @(
     'CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y',
-    'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb.csv"'
+    'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb_v2.csv"'
 )) {
     if (-not $targetDefaults.Contains($token)) {
         throw "ESP32-S3 target profile does not match the 32 MB device: $token"
@@ -392,10 +392,10 @@ if ($badAlignment.Errors -notcontains
 $currentCapacity = Test-EEBadgeSpiffsIndexCapacity `
     -PartitionSize $storageBytes -PageSize $pageSize
 if (-not $currentCapacity.Valid -or
-    $currentCapacity.BlockNeed -ne 6912 -or
-    $currentCapacity.PageNeed -ne 55296 -or
-    $currentCapacity.ObjectNeed -ne 55298 -or
-    $currentCapacity.SpanNeed -ne 55295) {
+    $currentCapacity.BlockNeed -ne 5888 -or
+    $currentCapacity.PageNeed -ne 47104 -or
+    $currentCapacity.ObjectNeed -ne 47106 -or
+    $currentCapacity.SpanNeed -ne 47103) {
     $fixtureFailures.Add('missing:SPIFFS_CURRENT_CAPACITY_CONTROL')
 }
 if ($fixtureFailures.Count -ne 0) {

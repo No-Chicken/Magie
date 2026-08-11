@@ -10,6 +10,8 @@ $taskPaths = @(
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.h'),
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c')
 )
+$workerPath = Join-Path $projectRoot (
+    'components/app/services/wallpaper/wallpaper_io_worker.c')
 $wallpaperControllerHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_controller.h'))
@@ -61,6 +63,10 @@ function Get-WallpaperContractViolations {
             'uint32_t\s+item_id\s*;',
             'uint8_t\s+kind\s*;',
             'uint8_t\s+available\s*;',
+            'uint8_t\s+media_kind\s*;',
+            'uint8_t\s+package_version\s*;',
+            'uint16_t\s+frame_count\s*;',
+            'uint32_t\s+duration_ticks\s*;',
             'char\s+name\s*\[\s*APP_UI_WALLPAPER_NAME_BYTES\s*\]\s*;',
             'char\s+blob_key\s*\[\s*APP_UI_WALLPAPER_BLOB_KEY_BYTES\s*\]\s*;'
         )) {
@@ -78,6 +84,16 @@ function Get-WallpaperContractViolations {
     } else {
         if ($wallpaper.Groups['body'].Value.Contains('*')) {
             $violations.Add('STATE_POINTER')
+        }
+        foreach ($shape in @(
+            'uint32_t\s+playback_item_id\s*;',
+            'uint32_t\s+playback_request_sequence\s*;',
+            'app_ui_wallpaper_playback_permission_t\s+' +
+                'playback_permission\s*;'
+        )) {
+            if ($wallpaper.Groups['body'].Value -notmatch $shape) {
+                $violations.Add("STATE_SHAPE_$shape")
+            }
         }
         if ($wallpaper.Groups['body'].Value -notmatch
             'app_ui_wallpaper_item_t\s+items\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;') {
@@ -136,6 +152,31 @@ $baseline = @(Get-WallpaperContractViolations -State $state -Command $command)
 if ($baseline.Count -ne 0) {
     throw "Wallpaper value contract violations: $($baseline -join ', ')"
 }
+foreach ($version in @(
+    @('APP_UI_MSG_VERSION', '9U'),
+    @('APP_UI_COMMAND_VERSION', '6U')
+)) {
+    if ($state + $command -notmatch (
+            "(?m)^#define\s+$($version[0])\s+$($version[1])\s*$")) {
+        throw "Animated wallpaper version missing: $($version[0])"
+    }
+}
+foreach ($error in @(
+    'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001',
+    'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002'
+)) {
+    if ($state -notmatch $error) {
+        throw "Animated wallpaper UI error mapping missing: $error"
+    }
+}
+foreach ($commandName in @(
+    'APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST',
+    'APP_UI_CMD_WALLPAPER_PLAYBACK_STOP'
+)) {
+    if ($command -notmatch "\b$commandName\b") {
+        throw "Animated wallpaper command missing: $commandName"
+    }
+}
 
 $pointerMutation = $state.Replace(
     'char name[APP_UI_WALLPAPER_NAME_BYTES];',
@@ -168,6 +209,25 @@ if ($itemsViolations -cnotcontains 'STATE_POINTER' -or
 $task = ($taskPaths | ForEach-Object {
     Get-Content -Raw -LiteralPath $_
 }) -join "`n"
+$worker = Get-Content -Raw -LiteralPath $workerPath
+foreach ($requiredPlayback in @(
+    'TASK_WALLPAPER_WORKER_PLAYBACK_START',
+    'TASK_WALLPAPER_WORKER_PLAYBACK_STOP',
+    'TASK_WALLPAPER_RESULT_PLAYBACK_GATE',
+    'playback_request_sequence',
+    'APP_UI_WALLPAPER_PLAYBACK_PENDING',
+    'WALLPAPER_ANIMATION_FRAME_BYTES',
+    '434312U',
+    'WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES',
+    '768U',
+    'wallpaper_animation_validate',
+    'wallpaper_repository_commit_verified_media_staging',
+    'wallpaper_transfer_service_set_playback_active'
+)) {
+    if (-not ($task + $worker).Contains($requiredPlayback)) {
+        throw "Animated wallpaper handshake missing: $requiredPlayback"
+    }
+}
 foreach ($forbidden in @(
     'task_wallpaper_take_status_ready',
     'status_ready',

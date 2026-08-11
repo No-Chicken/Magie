@@ -11,6 +11,8 @@ idf_component_register(
         "bsp_display_mask.c"
         "bsp_lvgl_memory.c"
         "bsp_wallpaper_image.c"
+        "bsp_wallpaper_animation.c"
+        "bsp_wallpaper_animation_core.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "." "boards"
     REQUIRES esp_lcd esp_lcd_co5300 esp_lvgl_adapter esp_lcd_touch lvgl
@@ -21,5 +23,5 @@ idf_component_register(
                   # lwip serves the temporary WiFi connectivity check in
                   # bsp_selftest.c (it also provides esp_ping, which is not a
                   # component of its own); it can go when that block is deleted.
-                  lwip
+                  lwip wallpaper_animation
     WHOLE_ARCHIVE)

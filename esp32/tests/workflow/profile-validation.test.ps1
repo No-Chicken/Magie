@@ -3,6 +3,10 @@ $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $profileModule = Join-Path $projectRoot 'cmake/eebadge_profile.cmake'
+$legacyPartitionPath = Join-Path $projectRoot 'partitions/partitions_32mb.csv'
+$v2PartitionPath = Join-Path $projectRoot 'partitions/partitions_32mb_v2.csv'
+$s3DefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults.eebadge_s3'
+$migrationReadmePath = Join-Path $projectRoot 'README.md'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) (
     'eebadge-profile-validation-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $fixture -Force | Out-Null
@@ -125,6 +129,33 @@ file(WRITE "__RESULT_PATH__" "${registration_args}")
 }
 
 try {
+    foreach ($requiredPath in @(
+        $legacyPartitionPath, $v2PartitionPath,
+        $s3DefaultsPath, $migrationReadmePath)) {
+        if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
+            throw "Missing profile contract file: $requiredPath"
+        }
+    }
+    $legacyPartition = Get-Content -Raw -LiteralPath $legacyPartitionPath
+    $v2Partition = Get-Content -Raw -LiteralPath $v2PartitionPath
+    $s3Defaults = Get-Content -Raw -LiteralPath $s3DefaultsPath
+    $migrationReadme = Get-Content -Raw -LiteralPath $migrationReadmePath
+    if ($legacyPartition -notmatch '(?m)^factory,\s+app,\s+factory,\s+0x10000,\s+4M,' -or
+        $legacyPartition -notmatch '(?m)^storage,\s+data,\s+spiffs,\s+,\s+27M,') {
+        throw 'Legacy S3 recovery partition table must remain 4M app / 27M storage'
+    }
+    if ($v2Partition -notmatch '(?m)^# EEBadge S3 32 MB v2 layout; upgrading requires a full-device reflash\.$' -or
+        $v2Partition -notmatch '(?m)^factory,\s+app,\s+factory,\s+0x10000,\s+8M,' -or
+        $v2Partition -notmatch '(?m)^storage,\s+data,\s+spiffs,\s+,\s+23M,') {
+        throw 'S3 v2 partition table must be the versioned 8M app / 23M storage layout'
+    }
+    if (-not $s3Defaults.Contains(
+            'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb_v2.csv"')) {
+        throw 'S3 production overlay must select partitions_32mb_v2.csv'
+    }
+    if ($migrationReadme -notmatch '(?is)legacy.*partitions_32mb\.csv.*full-device reflash.*data migration') {
+        throw 'S3 v2 documentation must require full-device reflash and data migration from legacy'
+    }
     Invoke-ProfileCase -Name valid_v1 -Requested eebadge_v1 `
         -Configured eebadge_v1 -FlashMb 16 -Custom $true `
         -CustomFilename 'partitions/partitions_16mb.csv' `
@@ -134,10 +165,16 @@ try {
         -ExpectedExcluded esp_lcd_touch_cst9217
     Invoke-ProfileCase -Name valid_s3 -Requested eebadge_s3 `
         -Configured eebadge_s3 -FlashMb 32 -Custom $true `
-        -CustomFilename 'partitions/partitions_32mb.csv' `
-        -EffectiveFilename 'partitions/partitions_32mb.csv' `
+        -CustomFilename 'partitions/partitions_32mb_v2.csv' `
+        -EffectiveFilename 'partitions/partitions_32mb_v2.csv' `
         -ShouldPass $true -ExpectedDriver esp_lcd_touch_cst9217 `
         -ExpectedExcluded eebadge_touch_cst820
+    Invoke-ProfileCase -Name legacy_s3_rejected -Requested eebadge_s3 `
+        -Configured eebadge_s3 -FlashMb 32 -Custom $true `
+        -CustomFilename 'partitions/partitions_32mb.csv' `
+        -EffectiveFilename 'partitions/partitions_32mb.csv' `
+        -ShouldPass $false `
+        -ExpectedError 'requires effective partition file partitions/partitions_32mb_v2.csv'
     Invoke-ProfileCase -Name coherent_wrong_board -Requested eebadge_s3 `
         -Configured eebadge_v1 -FlashMb 16 -Custom $true `
         -CustomFilename 'partitions/partitions_16mb.csv' `
@@ -166,4 +203,4 @@ try {
 
 Write-Output (
     'EEBADGE_PROFILE_VALIDATION_OK valid=2 wrong_board_rejected=1 ' +
-    'noncustom_rejected=1 drivers=exclusive')
+    'noncustom_rejected=1 legacy_s3_rejected=1 drivers=exclusive')

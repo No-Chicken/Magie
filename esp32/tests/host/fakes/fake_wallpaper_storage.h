@@ -34,8 +34,10 @@ typedef struct {
     char key[64];
     uint8_t bytes[FAKE_WALLPAPER_BLOB_BYTES];
     size_t length;
+    size_t stored_length;
     bool occupied;
     bool durable;
+    bool zero_padded;
 } fake_wallpaper_blob_t;
 
 typedef struct {
@@ -83,6 +85,9 @@ bool fake_wallpaper_storage_corrupt_manifest(
 bool fake_wallpaper_storage_put_blob(
     fake_wallpaper_storage_t *storage, const char *key,
     const uint8_t *bytes, size_t length);
+bool fake_wallpaper_storage_stage_zero_padded_blob(
+    fake_wallpaper_storage_t *storage, const char *key,
+    const uint8_t *prefix, size_t prefix_length, size_t logical_length);
 bool fake_wallpaper_storage_resize_blob(
     fake_wallpaper_storage_t *storage, const char *key, size_t length);
 bool fake_wallpaper_storage_corrupt_blob(

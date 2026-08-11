@@ -354,6 +354,33 @@ if ($cleanupStartBody.Contains(
         'Worker start failure incorrectly releases stopped LIFECYCLE ownership')
 }
 
+foreach ($token in @(
+        'k_capabilities_uuid',
+        'capabilities_value_handle',
+        'capabilities_value[WALLPAPER_CAPABILITIES_BYTES]',
+        'wallpaper_protocol_encode_capabilities(',
+        'WALLPAPER_CAPABILITIES_BYTES'
+    )) {
+    if (-not ($transport + "`n" + $transportHeader).Contains($token)) {
+        $failures.Add("Wallpaper v2 capability contract missing: $token")
+    }
+}
+$gattAccessBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_gatt_access_callback')
+if (-not $gattAccessBody.Contains('characteristic == 5U') -or
+    -not $gattAccessBody.Contains(
+        'append_capabilities_value(transport, context->om)')) {
+    $failures.Add(
+        'Capabilities characteristic is not served by the protected GATT callback')
+}
+$transportInitBody = Get-CFunctionBody -Text $transport -Name (
+    'wallpaper_ble_transport_init')
+if (-not $transportInitBody.Contains(
+        'wallpaper_protocol_encode_capabilities(') -or
+    $transportInitBody -notmatch '!=\s*WALLPAPER_CAPABILITIES_BYTES') {
+    $failures.Add('Capabilities value is not codec-initialized fail-closed')
+}
+
 if ($transportHeader -notmatch (
         'status_value\s*\[\s*WALLPAPER_STATUS_FRAME_BYTES\s*\]')) {
     $failures.Add('Status cache is not pinned to the exact 32-byte v1 frame')
@@ -433,16 +460,22 @@ if ($publishTransferBody -notmatch (
 }
 $publishTransferStateBody = Get-CFunctionBody -Text $worker -Name (
     'publish_transfer_state')
+$transferTotalBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_transfer_total_bytes')
 if ($publishTransferStateBody -notmatch (
         '(?s)transfer_active\s*=\s*' +
         'status->state\s*==\s*WALLPAPER_STATE_RECEIVING\s*\|\|\s*' +
         'status->state\s*==\s*WALLPAPER_STATE_VERIFYING.*?' +
         'received_bytes\s*=\s*transfer_active\s*\?\s*' +
         'status->next_offset\s*:\s*0U.*?' +
-        'total_bytes\s*=\s*transfer_active\s*\?\s*' +
-        'WALLPAPER_CANONICAL_TOTAL_LENGTH\s*:\s*0U')) {
+        'total_bytes\s*=\s*wallpaper_io_transfer_total_bytes\s*\(') -or
+    $transferTotalBody -notmatch (
+        '(?s)!transfer->staging_live.*?' +
+        'status->state\s*!=\s*WALLPAPER_STATE_RECEIVING.*?' +
+        'status->state\s*!=\s*WALLPAPER_STATE_VERIFYING.*?' +
+        'return\s+transfer->metadata.total_length')) {
     $failures.Add(
-        'Terminal transfer states still publish nonzero progress bytes')
+        'Transfer progress is not terminal-zero and staging-length aware')
 }
 if ($worker -notmatch (
         '(?s)publish_idle_status\s*\(.*?WALLPAPER_STATE_IDLE.*?' +
@@ -506,12 +539,20 @@ foreach ($token in $deleteCommandTokens) {
     }
 }
 foreach ($contract in @(
-    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 5U\r?$';
-       Failure = 'Wallpaper command ABI version was not advanced to 5' },
-    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 8U\r?$';
-       Failure = 'Wallpaper carousel state ABI version was not advanced to 8' },
-    @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x000f';
-       Failure = 'Wallpaper delete failure ABI value is missing' },
+    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 6U\r?$';
+       Failure = 'Animated wallpaper command ABI version was not advanced to 6' },
+    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 9U\r?$';
+       Failure = 'Animated wallpaper state ABI version was not advanced to 9' },
+    @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001';
+       Failure = 'Wallpaper delete failure UI-only ABI value is missing' },
+    @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002';
+       Failure = 'Wallpaper animation-unavailable UI-only ABI value is missing' },
+    @{ Text = $uiState; Pattern = (
+           '(?s)APP_UI_WALLPAPER_ERROR_INTERNAL\s*=\s*0x000e\s*,\s*' +
+           '//\s*0x000f\.\.0x0011 are reserved for v2 wire-error mapping\.\s*' +
+           'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001\s*,\s*' +
+           'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002');
+       Failure = 'Task 3 wire-error range 0x000f..0x0011 is not reserved' },
     @{ Text = $taskHeader; Pattern = 'TASK_WALLPAPER_WORKER_DELETE_ITEM';
        Failure = 'Wallpaper worker delete command type is missing' },
     @{ Text = $taskHeader; Pattern = (
@@ -913,7 +954,7 @@ if ($worker -notmatch '\brelease_transfer_owner_if_no_staging\s*\(') {
 if ($controlBody -notmatch (
         '(?s)wallpaper_transfer_service_begin.*?' +
         'release_transfer_owner_if_no_staging.*?' +
-        'wallpaper_transfer_service_query.*?' +
+        'wallpaper_transfer_service_query\s*\(.*?frame\.version.*?\).*?' +
         'release_transfer_owner_if_no_staging.*?' +
         'wallpaper_transfer_service_commit.*?' +
         'release_transfer_owner_if_no_staging.*?' +

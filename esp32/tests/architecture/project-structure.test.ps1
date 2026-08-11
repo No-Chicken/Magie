@@ -913,6 +913,8 @@ function Test-WallpaperRuntimeContracts {
     $workerPath = Join-Path $appRoot (
         'services/wallpaper/wallpaper_io_worker.c')
     $runtimePath = Join-Path $appRoot 'tasks/task_runtime.c'
+    $animationWorkerPath = Join-Path $ProjectRoot (
+        'components/bsp_eebadge/bsp_wallpaper_animation.c')
     $eventsPath = Join-Path $ProjectRoot 'components/app_events/app_events.c'
     $uiStatePath = Join-Path $ProjectRoot (
         'components/app_events/include/eebadge/events/ui_state.h')
@@ -1065,6 +1067,7 @@ function Test-WallpaperRuntimeContracts {
 
     $workerFullPath = [IO.Path]::GetFullPath($workerPath)
     $runtimeFullPath = [IO.Path]::GetFullPath($runtimePath)
+    $animationWorkerFullPath = [IO.Path]::GetFullPath($animationWorkerPath)
     $taskCreatePattern = '\bxTaskCreate[A-Za-z0-9_]*\s*\('
     $knownWallpaperIoPaths =
         [Collections.Generic.HashSet[string]]::new(
@@ -1142,6 +1145,7 @@ function Test-WallpaperRuntimeContracts {
             $fullPath = [IO.Path]::GetFullPath($file.FullName)
             $isWallpaperWorker = $fullPath -ceq $workerFullPath
             $isRuntimeTask = $fullPath -ceq $runtimeFullPath
+            $isAnimationWorker = $fullPath -ceq $animationWorkerFullPath
             $inWallpaperIoDirectory =
                 @($wallpaperIoDirectories | Where-Object {
                     $fullPath.StartsWith(
@@ -1175,11 +1179,12 @@ function Test-WallpaperRuntimeContracts {
                 $ownsWallpaperIo =
                     $hasWallpaperEvidence -and $hasBlockingIo
             }
-            if ((($isWallpaperWorker -or $isRuntimeTask) -and
+            if ((($isWallpaperWorker -or $isRuntimeTask -or $isAnimationWorker) -and
                     ($count -ne 1 -or
                      $taskCode -notmatch '\bxTaskCreate\s*\(')) -or
                 (-not $isWallpaperWorker -and
                     -not $isRuntimeTask -and
+                    -not $isAnimationWorker -and
                     $count -gt 0 -and
                     $ownsWallpaperIo)) {
                 Add-RuntimeViolation -Code 'EXTRA_TASK_CREATE' `
@@ -1233,7 +1238,7 @@ $requiredWallpaperContracts = [ordered]@{
     recovery = 'Recovery selects the newest valid manifest from the two slots, cleans staging, reconciles interrupted commits, and preserves valid data across normal upgrades'
     factory_reset = 'Factory reset removes Owner, both manifests, staging, and all custom blobs; the immutable built-in remains'
     gallery = 'The physical repository provides one immutable EEPaki built-in plus three custom FIFO entries; stable item IDs remain value-owned while the current physical capacity is fixed'
-    one_worker = 'The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper I/O task'
+    one_worker = 'The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper read/write I/O task; a bounded read-only BSP animation decode worker is permitted only behind the public BSP animation API and terminates on preview stop'
     state_values = 'UI state contains values and metadata only, never image pixels or owning pointers'
     bsp_image = 'The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime'
 }
@@ -2114,4 +2119,30 @@ typedef struct {
     }
 }
 
-Write-Output 'EEBADGE_PROJECT_STRUCTURE_OK legacy_paths=0'
+$animationApi = Join-Path $projectRoot (
+    'components/bsp_eebadge/include/bsp_wallpaper_animation.h')
+$animationCore = Join-Path $projectRoot (
+    'components/bsp_eebadge/bsp_wallpaper_animation_core.c')
+$animationWorker = Join-Path $projectRoot (
+    'components/bsp_eebadge/bsp_wallpaper_animation.c')
+$architecturePath = Join-Path (Split-Path -Parent $projectRoot) (
+    'docs/architecture/firmware-architecture.md')
+foreach ($path in @($animationApi, $animationCore, $animationWorker)) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Animated wallpaper BSP boundary is missing: $path"
+    }
+}
+$animationCoreText = Get-Content -Raw -LiteralPath $animationCore
+$animationWorkerText = Get-Content -Raw -LiteralPath $animationWorker
+$architectureText = Get-Content -Raw -LiteralPath $architecturePath
+if ($animationCoreText -match '(?i)(eebadge/storage|spiffs|freertos|esp-idf|\blv_[a-z])') {
+    throw 'Animated wallpaper core must remain storage/task/LVGL-free'
+}
+if ($animationWorkerText -match '\blv_[a-zA-Z0-9_]+\s*\(') {
+    throw 'Animated wallpaper decode worker must not call LVGL'
+}
+if (-not $architectureText.Contains(
+        'Wallpaper Controller -> public BSP animation API -> read-only storage')) {
+    throw 'Architecture must document the sole public read-only animation edge'
+}
+Write-Output 'EEBADGE_PROJECT_STRUCTURE_OK legacy_paths=0 animation_bsp=bounded'

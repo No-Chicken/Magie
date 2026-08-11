@@ -56,6 +56,7 @@ add_executable(domain_models_test
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_weather.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_pomodoro.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_codex_usage.c
@@ -73,6 +74,7 @@ target_include_directories(domain_models_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
 
@@ -188,6 +190,7 @@ add_custom_target(wallpaper_protocol_test_run ALL
 
 add_executable(wallpaper_transfer_service_test
     wallpaper_transfer_service_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_transfer_service.c)
 
 target_compile_features(wallpaper_transfer_service_test PRIVATE c_std_11)
@@ -281,14 +284,16 @@ add_executable(wallpaper_repository_test
     fakes/fake_wallpaper_storage.c
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c)
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
 
 target_compile_features(wallpaper_repository_test PRIVATE c_std_11)
 target_compile_options(wallpaper_repository_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(wallpaper_repository_test PRIVATE
     fakes
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper)
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
 
 add_custom_target(wallpaper_repository_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_repository_test>
@@ -317,3 +322,43 @@ target_include_directories(spiffs_mount_test PRIVATE
 add_custom_target(spiffs_mount_test_run ALL
     COMMAND $<TARGET_FILE:spiffs_mount_test>
     DEPENDS spiffs_mount_test)
+
+add_executable(wallpaper_animation_package_test
+    wallpaper_animation_package_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
+target_compile_features(wallpaper_animation_package_test PRIVATE c_std_11)
+target_compile_options(wallpaper_animation_package_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_animation_package_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
+add_custom_target(wallpaper_animation_package_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_animation_package_test>
+    DEPENDS wallpaper_animation_package_test)
+
+add_library(wap_spiffs OBJECT
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
+target_compile_features(wap_spiffs PRIVATE c_std_11)
+target_compile_options(wap_spiffs PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wap_spiffs PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+
+add_executable(wallpaper_animation_player_test
+    wallpaper_animation_player_test.c
+    fakes/fake_runtime.c
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_animation.c
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_animation_core.c
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_image.c
+    $<TARGET_OBJECTS:wap_spiffs>
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
+target_compile_features(wallpaper_animation_player_test PRIVATE c_std_11)
+target_compile_options(wallpaper_animation_player_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_animation_player_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include)
+target_include_directories(wallpaper_animation_player_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
+add_custom_target(wallpaper_animation_player_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_animation_player_test>
+    DEPENDS wallpaper_animation_player_test)

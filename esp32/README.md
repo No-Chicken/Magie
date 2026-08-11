@@ -1,5 +1,13 @@
 # EEBadge — ESP32-S3 固件
 
+## S3 partition layout v2
+
+The legacy `partitions/partitions_32mb.csv` table is retained only for S3
+recovery. Moving a device to the production
+`partitions/partitions_32mb_v2.csv` layout requires a full-device reflash and
+data migration: preserve any needed wallpaper data before erasing the chip,
+then restore or re-upload it after flashing the v2 table.
+
 基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75C** 的 EEBadge 实机固件。
 包含 Launcher、Wallpaper、Weather 八场景、Pomodoro 和 Codex Usage 离线演示，
 严格按 `main → BSP / app_events → Domain / Provider / Task → UI Controller / View /

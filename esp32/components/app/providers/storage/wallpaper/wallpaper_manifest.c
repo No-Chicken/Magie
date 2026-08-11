@@ -6,7 +6,8 @@
 #include "eebadge/storage.h"
 
 #define WALLPAPER_MANIFEST_MAGIC UINT32_C(0x57504d46)
-#define WALLPAPER_MANIFEST_VERSION UINT16_C(1)
+#define WALLPAPER_MANIFEST_VERSION_V1 UINT16_C(1)
+#define WALLPAPER_MANIFEST_VERSION_V2 UINT16_C(2)
 
 static uint32_t crc32(const uint8_t *bytes, size_t length)
 {
@@ -97,6 +98,49 @@ static bool canonical_item_key(const char *key, uint32_t item_id)
            strcmp(key, expected) == 0;
 }
 
+static const wallpaper_repository_media_t k_static_media = {
+    .kind = WALLPAPER_MEDIA_STATIC,
+    .package_version = 0U,
+    .frame_count = 1U,
+    .duration_ticks = 0U,
+};
+
+bool wallpaper_repository_media_is_semantically_valid(
+    const wallpaper_repository_media_t *media, size_t byte_length)
+{
+    if (media == NULL || byte_length == 0U || byte_length > UINT32_MAX) {
+        return false;
+    }
+    if (media->kind == WALLPAPER_MEDIA_STATIC) {
+        return media->package_version == 0U && media->frame_count == 1U &&
+               media->duration_ticks == 0U &&
+               byte_length == WALLPAPER_REPOSITORY_STATIC_BYTES;
+    }
+    return media->kind == WALLPAPER_MEDIA_ANIMATION &&
+           media->package_version ==
+               WALLPAPER_REPOSITORY_ANIMATION_PACKAGE_VERSION &&
+           byte_length >= WALLPAPER_REPOSITORY_ANIMATION_MIN_BYTES &&
+           byte_length <= WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES &&
+           media->frame_count >=
+               WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAMES &&
+           media->frame_count <=
+               WALLPAPER_REPOSITORY_ANIMATION_MAX_FRAMES &&
+           media->duration_ticks >=
+               (uint32_t)media->frame_count *
+                   WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAME_TICKS &&
+           media->duration_ticks <=
+               WALLPAPER_REPOSITORY_ANIMATION_MAX_DURATION_TICKS;
+}
+
+static void normalize_legacy_static_media(wallpaper_manifest_t *manifest)
+{
+    for (size_t index = 0U; index < manifest->item_count; ++index) {
+        if (manifest->items[index].media.kind == 0U) {
+            manifest->items[index].media = k_static_media;
+        }
+    }
+}
+
 void wallpaper_manifest_initialize(wallpaper_manifest_t *manifest)
 {
     if (manifest != NULL) {
@@ -105,7 +149,7 @@ void wallpaper_manifest_initialize(wallpaper_manifest_t *manifest)
     }
 }
 
-bool wallpaper_manifest_is_semantically_valid(
+static bool manifest_is_semantically_valid(
     const wallpaper_manifest_t *manifest)
 {
     if (manifest == NULL ||
@@ -122,13 +166,21 @@ bool wallpaper_manifest_is_semantically_valid(
             item->byte_length == 0U ||
             !canonical_string(item->title, sizeof(item->title), false) ||
             !canonical_string(item->subtitle, sizeof(item->subtitle), true) ||
-            !canonical_item_key(item->blob_key, item->item_id)) {
+            !canonical_item_key(item->blob_key, item->item_id) ||
+            !wallpaper_repository_media_is_semantically_valid(
+                &item->media, item->byte_length)) {
             return false;
         }
         previous = item->item_id;
     }
     return manifest->item_count == 0U ||
            manifest->next_item_id > previous;
+}
+
+bool wallpaper_manifest_is_semantically_valid(
+    const wallpaper_manifest_t *manifest)
+{
+    return manifest_is_semantically_valid(manifest);
 }
 
 bool wallpaper_manifest_encode(
@@ -141,17 +193,22 @@ bool wallpaper_manifest_encode(
         *length = WALLPAPER_MANIFEST_SERIALIZED_BYTES;
         return false;
     }
-    if (!wallpaper_manifest_is_semantically_valid(manifest)) {
+    if (manifest == NULL) {
+        return false;
+    }
+    wallpaper_manifest_t encoded = *manifest;
+    normalize_legacy_static_media(&encoded);
+    if (!wallpaper_manifest_is_semantically_valid(&encoded)) {
         return false;
     }
     memset(bytes, 0, WALLPAPER_MANIFEST_SERIALIZED_BYTES);
     put_u32(&bytes[0], WALLPAPER_MANIFEST_MAGIC);
-    put_u16(&bytes[4], WALLPAPER_MANIFEST_VERSION);
-    put_u16(&bytes[6], manifest->item_count);
-    put_u64(&bytes[8], manifest->generation);
-    put_u32(&bytes[16], manifest->next_item_id);
-    for (size_t index = 0U; index < manifest->item_count; ++index) {
-        const wallpaper_manifest_item_t *item = &manifest->items[index];
+    put_u16(&bytes[4], WALLPAPER_MANIFEST_VERSION_V2);
+    put_u16(&bytes[6], encoded.item_count);
+    put_u64(&bytes[8], encoded.generation);
+    put_u32(&bytes[16], encoded.next_item_id);
+    for (size_t index = 0U; index < encoded.item_count; ++index) {
+        const wallpaper_manifest_item_t *item = &encoded.items[index];
         uint8_t *record = &bytes[
             WALLPAPER_MANIFEST_HEADER_BYTES +
             index * WALLPAPER_MANIFEST_ITEM_BYTES];
@@ -161,6 +218,10 @@ bool wallpaper_manifest_encode(
         memcpy(&record[40], item->subtitle, sizeof(item->subtitle));
         memcpy(&record[88], item->blob_key, sizeof(item->blob_key));
         memcpy(&record[120], item->digest, sizeof(item->digest));
+        record[152] = item->media.kind;
+        record[153] = item->media.package_version;
+        put_u16(&record[154], item->media.frame_count);
+        put_u32(&record[156], item->media.duration_ticks);
     }
     put_u32(
         &bytes[WALLPAPER_MANIFEST_CRC_OFFSET],
@@ -173,17 +234,26 @@ bool wallpaper_manifest_decode(
     wallpaper_manifest_t *manifest, const uint8_t *bytes, size_t length)
 {
     if (manifest == NULL || bytes == NULL ||
-        length != WALLPAPER_MANIFEST_SERIALIZED_BYTES ||
-        get_u32(&bytes[0]) != WALLPAPER_MANIFEST_MAGIC ||
-        get_u16(&bytes[4]) != WALLPAPER_MANIFEST_VERSION) {
+        length < WALLPAPER_MANIFEST_HEADER_BYTES ||
+        get_u32(&bytes[0]) != WALLPAPER_MANIFEST_MAGIC) {
+        return false;
+    }
+    const uint16_t version = get_u16(&bytes[4]);
+    const size_t item_bytes = version == WALLPAPER_MANIFEST_VERSION_V1
+        ? WALLPAPER_MANIFEST_V1_ITEM_BYTES : WALLPAPER_MANIFEST_ITEM_BYTES;
+    const size_t crc_offset = WALLPAPER_MANIFEST_HEADER_BYTES +
+        WALLPAPER_MANIFEST_MAX_ITEMS * item_bytes;
+    const size_t serialized_bytes = crc_offset + 4U;
+    if ((version != WALLPAPER_MANIFEST_VERSION_V1 &&
+         version != WALLPAPER_MANIFEST_VERSION_V2) ||
+        length != serialized_bytes) {
         return false;
     }
     uint8_t canonical[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
-    memcpy(canonical, bytes, sizeof(canonical));
-    const uint32_t expected =
-        get_u32(&canonical[WALLPAPER_MANIFEST_CRC_OFFSET]);
-    put_u32(&canonical[WALLPAPER_MANIFEST_CRC_OFFSET], 0U);
-    if (crc32(canonical, sizeof(canonical)) != expected) {
+    memcpy(canonical, bytes, serialized_bytes);
+    const uint32_t expected = get_u32(&canonical[crc_offset]);
+    put_u32(&canonical[crc_offset], 0U);
+    if (crc32(canonical, serialized_bytes) != expected) {
         return false;
     }
     wallpaper_manifest_t decoded;
@@ -196,9 +266,9 @@ bool wallpaper_manifest_decode(
     }
     const size_t unused_offset =
         WALLPAPER_MANIFEST_HEADER_BYTES +
-        decoded.item_count * WALLPAPER_MANIFEST_ITEM_BYTES;
+        decoded.item_count * item_bytes;
     for (size_t index = unused_offset;
-         index < WALLPAPER_MANIFEST_CRC_OFFSET; ++index) {
+         index < crc_offset; ++index) {
         if (bytes[index] != 0U) {
             return false;
         }
@@ -207,15 +277,23 @@ bool wallpaper_manifest_decode(
         wallpaper_manifest_item_t *item = &decoded.items[index];
         const uint8_t *record = &bytes[
             WALLPAPER_MANIFEST_HEADER_BYTES +
-            index * WALLPAPER_MANIFEST_ITEM_BYTES];
+            index * item_bytes];
         item->item_id = get_u32(&record[0]);
         item->byte_length = get_u32(&record[4]);
         memcpy(item->title, &record[8], sizeof(item->title));
         memcpy(item->subtitle, &record[40], sizeof(item->subtitle));
         memcpy(item->blob_key, &record[88], sizeof(item->blob_key));
         memcpy(item->digest, &record[120], sizeof(item->digest));
+        if (version == WALLPAPER_MANIFEST_VERSION_V1) {
+            item->media = k_static_media;
+        } else {
+            item->media.kind = record[152];
+            item->media.package_version = record[153];
+            item->media.frame_count = get_u16(&record[154]);
+            item->media.duration_ticks = get_u32(&record[156]);
+        }
     }
-    if (!wallpaper_manifest_is_semantically_valid(&decoded)) {
+    if (!manifest_is_semantically_valid(&decoded)) {
         return false;
     }
     *manifest = decoded;

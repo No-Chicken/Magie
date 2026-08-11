@@ -1,2 +1,11 @@
 esp32/components/ui/assets/** text eol=lf
 esp32/components/ui/fonts/** text eol=lf
+
+# Frozen animated-wallpaper handoff artifacts use byte-stable LF hashes.
+docs/handover/2026-08-07-animated-wallpaper-flutter-handoff.md text eol=lf
+docs/protocols/wallpaper-animation-package-v1.md text eol=lf
+docs/protocols/wallpaper-transfer-v2.md text eol=lf
+esp32/tools/README.md text eol=lf
+esp32/tools/wallpaper-animation/* text eol=lf
+esp32/tests/fixtures/wallpaper-animation/*.json text eol=lf
+esp32/tests/fixtures/wallpaper-animation/*.bin -text

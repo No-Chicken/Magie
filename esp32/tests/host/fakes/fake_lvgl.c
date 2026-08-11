@@ -30,6 +30,9 @@ static uint32_t s_next_object_id;
 static lv_obj_t *s_active_screen;
 static lv_obj_t *s_auto_delete_screen;
 static uint32_t s_timer_handler_calls;
+static uint32_t s_timer_create_count;
+static uint32_t s_timer_delete_count;
+static uint32_t s_timer_double_delete_count;
 static uint32_t s_clean_call_count;
 static uint32_t s_label_set_text_count;
 static lv_indev_t s_indev;
@@ -57,6 +60,9 @@ void fake_lvgl_reset(void)
     s_active_screen = NULL;
     s_auto_delete_screen = NULL;
     s_timer_handler_calls = 0U;
+    s_timer_create_count = 0U;
+    s_timer_delete_count = 0U;
+    s_timer_double_delete_count = 0U;
     s_clean_call_count = 0U;
     s_label_set_text_count = 0U;
     memset(s_async_calls, 0, sizeof(s_async_calls));
@@ -830,6 +836,7 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period,
             if (s_timers[index] != NULL) {
                 s_timers[index]->callback = callback;
                 s_timers[index]->period_ms = period;
+                ++s_timer_create_count;
             }
             return s_timers[index];
         }
@@ -846,7 +853,12 @@ void lv_timer_set_repeat_count(lv_timer_t *timer, int32_t repeat_count)
 void lv_timer_del(lv_timer_t *timer)
 {
     if (timer != NULL) {
+        if (timer->deleted) {
+            ++s_timer_double_delete_count;
+            return;
+        }
         timer->deleted = true;
+        ++s_timer_delete_count;
     }
 }
 
@@ -1210,6 +1222,26 @@ void fake_lvgl_finish_animations(void)
             animation.completed_cb(&completed);
         }
     }
+}
+
+uint32_t fake_lvgl_timer_create_count(void)
+{
+    return s_timer_create_count;
+}
+
+uint32_t fake_lvgl_timer_delete_count(void)
+{
+    return s_timer_delete_count;
+}
+
+uint32_t fake_lvgl_timer_double_delete_count(void)
+{
+    return s_timer_double_delete_count;
+}
+
+void fake_lvgl_complete_draw(lv_obj_t *object)
+{
+    (void)lv_obj_send_event(object, LV_EVENT_DRAW_POST, NULL);
 }
 
 const void *fake_lvgl_image_source(const lv_obj_t *object)

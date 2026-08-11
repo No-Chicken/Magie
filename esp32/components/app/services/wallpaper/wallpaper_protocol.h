@@ -8,7 +8,10 @@
 extern "C" {
 #endif
 
-#define WALLPAPER_PROTOCOL_VERSION 1U
+#define WALLPAPER_PROTOCOL_VERSION_V1 1U
+#define WALLPAPER_PROTOCOL_VERSION_V2 2U
+/* Kept for source compatibility with v1 callers. */
+#define WALLPAPER_PROTOCOL_VERSION WALLPAPER_PROTOCOL_VERSION_V1
 #define WALLPAPER_FRAME_HEADER_BYTES 12U
 #define WALLPAPER_DATA_FIXED_PAYLOAD_BYTES 12U
 #define WALLPAPER_STATUS_PAYLOAD_BYTES 20U
@@ -20,13 +23,29 @@ extern "C" {
 #define WALLPAPER_BEGIN_FRAME_MAX_BYTES \
     (WALLPAPER_FRAME_HEADER_BYTES + WALLPAPER_BEGIN_FIXED_PAYLOAD_BYTES + \
      WALLPAPER_NAME_MAX_BYTES)
+#define WALLPAPER_V2_BEGIN_FIXED_PAYLOAD_BYTES 56U
+#define WALLPAPER_V2_BEGIN_FRAME_MAX_BYTES \
+    (WALLPAPER_FRAME_HEADER_BYTES + WALLPAPER_V2_BEGIN_FIXED_PAYLOAD_BYTES + \
+     WALLPAPER_NAME_MAX_BYTES)
+#define WALLPAPER_CAPABILITIES_BYTES 32U
 
 #define WALLPAPER_CANONICAL_WIDTH 466U
 #define WALLPAPER_CANONICAL_HEIGHT 466U
 #define WALLPAPER_CANONICAL_STRIDE 932U
 #define WALLPAPER_CANONICAL_TOTAL_LENGTH UINT32_C(434312)
 #define WALLPAPER_PIXEL_FORMAT_RGB565_LE 1U
+#define WALLPAPER_ANIMATION_MAX_BYTES UINT32_C(5242880)
+#define WALLPAPER_ANIMATION_MAX_FRAMES 120U
+#define WALLPAPER_ANIMATION_MAX_DURATION_TICKS UINT32_C(12000)
+#define WALLPAPER_ANIMATION_TILE_WIDTH 16U
+#define WALLPAPER_ANIMATION_TILE_HEIGHT 16U
+#define WALLPAPER_ANIMATION_PACKAGE_VERSION 1U
 #define WALLPAPER_RESUME_LIMIT_SECONDS 300U
+
+typedef enum {
+    WALLPAPER_PROTOCOL_MEDIA_STATIC = 1,
+    WALLPAPER_PROTOCOL_MEDIA_ANIMATION = 2
+} wallpaper_protocol_media_kind_t;
 
 typedef enum {
     WALLPAPER_OP_BEGIN = 0x01,
@@ -73,7 +92,10 @@ typedef enum {
     WALLPAPER_ERROR_FLASH_IO = 0x000B,
     WALLPAPER_ERROR_TIMEOUT = 0x000C,
     WALLPAPER_ERROR_TRANSFER_NOT_FOUND = 0x000D,
-    WALLPAPER_ERROR_INTERNAL = 0x000E
+    WALLPAPER_ERROR_INTERNAL = 0x000E,
+    WALLPAPER_ERROR_UNSUPPORTED_MEDIA = 0x000F,
+    WALLPAPER_ERROR_INVALID_ANIMATION = 0x0010,
+    WALLPAPER_ERROR_RESOURCE_LIMIT = 0x0011
 } wallpaper_error_code_t;
 
 typedef enum {
@@ -98,6 +120,12 @@ typedef struct {
     uint32_t total_length;
     const uint8_t *sha256;
     wallpaper_byte_span_t name;
+    wallpaper_protocol_media_kind_t media_kind;
+    uint16_t frame_count;
+    uint8_t package_version;
+    uint32_t total_duration_ticks;
+    uint8_t tile_width;
+    uint8_t tile_height;
 } wallpaper_begin_frame_t;
 
 typedef struct {
@@ -106,6 +134,7 @@ typedef struct {
     union {
         wallpaper_begin_frame_t begin;
     } body;
+    uint8_t version;
 } wallpaper_control_frame_t;
 
 typedef struct {
@@ -113,6 +142,7 @@ typedef struct {
     uint32_t offset;
     uint32_t crc32;
     wallpaper_byte_span_t data;
+    uint8_t version;
 } wallpaper_data_frame_t;
 
 typedef struct {
@@ -125,6 +155,7 @@ typedef struct {
     uint16_t repository_count;
     uint16_t repository_capacity;
     uint32_t item_id;
+    uint8_t version;
 } wallpaper_status_frame_t;
 
 /*
@@ -140,6 +171,8 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_data(
 
 size_t wallpaper_protocol_encode_status(
     const wallpaper_status_frame_t *status, uint8_t *output, size_t capacity);
+
+size_t wallpaper_protocol_encode_capabilities(uint8_t *output, size_t capacity);
 
 #ifdef __cplusplus
 }

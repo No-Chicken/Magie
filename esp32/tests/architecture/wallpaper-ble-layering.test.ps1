@@ -199,6 +199,12 @@ if ($worker -notmatch (
     throw 'RADIO_START is not revalidated immediately before side effect'
 }
 if ($worker -notmatch (
+        '(?s)static\s+void\s+radio_start_before_advertising\s*' +
+        '\(void\s+\*ctx\)\s*\{[^}]*' +
+        'wallpaper_io_playback_session_replace')) {
+    throw 'RADIO_START does not stop prior animation after owner validation'
+}
+if ($worker -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_LOAD_PAGE.*?' +
         'task_wallpaper_worker_command_is_current.*?' +
         'wallpaper_repository_')) {

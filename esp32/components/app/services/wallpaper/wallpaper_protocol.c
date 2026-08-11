@@ -4,6 +4,7 @@
 #include <string.h>
 
 typedef struct {
+    uint8_t version;
     wallpaper_opcode_t opcode;
     uint16_t payload_length;
     uint32_t transfer_id;
@@ -58,7 +59,8 @@ static wallpaper_protocol_result_t decode_header(
     if (memcmp(bytes, "EEPW", 4U) != 0) {
         return WALLPAPER_PROTOCOL_INVALID_MAGIC;
     }
-    if (bytes[4] != WALLPAPER_PROTOCOL_VERSION) {
+    if (bytes[4] != WALLPAPER_PROTOCOL_VERSION_V1 &&
+        bytes[4] != WALLPAPER_PROTOCOL_VERSION_V2) {
         return WALLPAPER_PROTOCOL_UNSUPPORTED_VERSION;
     }
 
@@ -75,6 +77,7 @@ static wallpaper_protocol_result_t decode_header(
         return WALLPAPER_PROTOCOL_INVALID_LENGTH;
     }
 
+    header->version = bytes[4];
     header->opcode = (wallpaper_opcode_t)bytes[5];
     header->payload_length = payload_length;
     header->transfer_id = read_u32(&bytes[8]);
@@ -145,46 +148,105 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_control(
         if (header.payload_length != 0U) {
             return WALLPAPER_PROTOCOL_INVALID_LENGTH;
         }
-        output->opcode = header.opcode;
-        output->transfer_id = header.transfer_id;
+        const wallpaper_control_frame_t decoded = {
+            .version = header.version,
+            .opcode = header.opcode,
+            .transfer_id = header.transfer_id,
+        };
+        *output = decoded;
         return WALLPAPER_PROTOCOL_OK;
     }
     if (header.opcode != WALLPAPER_OP_BEGIN) {
         return WALLPAPER_PROTOCOL_INVALID_OPCODE;
     }
-    if (header.payload_length < WALLPAPER_BEGIN_FIXED_PAYLOAD_BYTES) {
-        return WALLPAPER_PROTOCOL_INVALID_LENGTH;
-    }
 
     const uint8_t *payload = &bytes[WALLPAPER_FRAME_HEADER_BYTES];
-    const uint8_t name_length = payload[7];
-    if (name_length > WALLPAPER_NAME_MAX_BYTES ||
-        header.payload_length !=
-            WALLPAPER_BEGIN_FIXED_PAYLOAD_BYTES + (uint16_t)name_length) {
-        return WALLPAPER_PROTOCOL_INVALID_LENGTH;
+    wallpaper_control_frame_t decoded = {
+        .version = header.version,
+        .opcode = header.opcode,
+        .transfer_id = header.transfer_id,
+    };
+    if (header.version == WALLPAPER_PROTOCOL_VERSION_V1) {
+        if (header.payload_length < WALLPAPER_BEGIN_FIXED_PAYLOAD_BYTES) {
+            return WALLPAPER_PROTOCOL_INVALID_LENGTH;
+        }
+        const uint8_t name_length = payload[7];
+        if (name_length > WALLPAPER_NAME_MAX_BYTES ||
+            header.payload_length != WALLPAPER_BEGIN_FIXED_PAYLOAD_BYTES +
+                                         (uint16_t)name_length) {
+            return WALLPAPER_PROTOCOL_INVALID_LENGTH;
+        }
+        if (read_u16(&payload[0]) != WALLPAPER_CANONICAL_WIDTH ||
+            read_u16(&payload[2]) != WALLPAPER_CANONICAL_HEIGHT ||
+            read_u16(&payload[4]) != WALLPAPER_CANONICAL_STRIDE ||
+            payload[6] != WALLPAPER_PIXEL_FORMAT_RGB565_LE ||
+            read_u32(&payload[8]) != WALLPAPER_CANONICAL_TOTAL_LENGTH) {
+            return WALLPAPER_PROTOCOL_INVALID_FORMAT;
+        }
+        const uint8_t *name = &payload[WALLPAPER_BEGIN_FIXED_PAYLOAD_BYTES];
+        if (!is_valid_utf8(name, name_length)) {
+            return WALLPAPER_PROTOCOL_INVALID_UTF8;
+        }
+        decoded.body.begin.width = read_u16(&payload[0]);
+        decoded.body.begin.height = read_u16(&payload[2]);
+        decoded.body.begin.stride = read_u16(&payload[4]);
+        decoded.body.begin.pixel_format = payload[6];
+        decoded.body.begin.media_kind = WALLPAPER_PROTOCOL_MEDIA_STATIC;
+        decoded.body.begin.total_length = read_u32(&payload[8]);
+        decoded.body.begin.sha256 = &payload[12];
+        decoded.body.begin.name.bytes = name;
+        decoded.body.begin.name.length = name_length;
+    } else {
+        if (header.payload_length < WALLPAPER_V2_BEGIN_FIXED_PAYLOAD_BYTES) {
+            return WALLPAPER_PROTOCOL_INVALID_LENGTH;
+        }
+        const uint8_t name_length = payload[6];
+        if (name_length > WALLPAPER_NAME_MAX_BYTES ||
+            header.payload_length != WALLPAPER_V2_BEGIN_FIXED_PAYLOAD_BYTES +
+                                         (uint16_t)name_length) {
+            return WALLPAPER_PROTOCOL_INVALID_LENGTH;
+        }
+        if (read_u16(&payload[0]) != WALLPAPER_CANONICAL_WIDTH ||
+            read_u16(&payload[2]) != WALLPAPER_CANONICAL_HEIGHT ||
+            payload[4] != WALLPAPER_PIXEL_FORMAT_RGB565_LE ||
+            payload[5] != WALLPAPER_PROTOCOL_MEDIA_ANIMATION ||
+            payload[14] != WALLPAPER_ANIMATION_PACKAGE_VERSION ||
+            payload[20] != WALLPAPER_ANIMATION_TILE_WIDTH ||
+            payload[21] != WALLPAPER_ANIMATION_TILE_HEIGHT) {
+            return WALLPAPER_PROTOCOL_INVALID_FORMAT;
+        }
+        if (payload[7] != 0U || payload[15] != 0U ||
+            read_u16(&payload[22]) != 0U) {
+            return WALLPAPER_PROTOCOL_RESERVED_NONZERO;
+        }
+        const uint32_t total_length = read_u32(&payload[8]);
+        const uint16_t frame_count = read_u16(&payload[12]);
+        const uint32_t duration_ticks = read_u32(&payload[16]);
+        if (total_length == 0U || total_length > WALLPAPER_ANIMATION_MAX_BYTES ||
+            frame_count < 2U || frame_count > WALLPAPER_ANIMATION_MAX_FRAMES ||
+            duration_ticks > WALLPAPER_ANIMATION_MAX_DURATION_TICKS) {
+            return WALLPAPER_PROTOCOL_INVALID_LENGTH;
+        }
+        const uint8_t *name =
+            &payload[WALLPAPER_V2_BEGIN_FIXED_PAYLOAD_BYTES];
+        if (!is_valid_utf8(name, name_length)) {
+            return WALLPAPER_PROTOCOL_INVALID_UTF8;
+        }
+        decoded.body.begin.width = read_u16(&payload[0]);
+        decoded.body.begin.height = read_u16(&payload[2]);
+        decoded.body.begin.pixel_format = payload[4];
+        decoded.body.begin.media_kind = (wallpaper_protocol_media_kind_t)payload[5];
+        decoded.body.begin.total_length = total_length;
+        decoded.body.begin.frame_count = frame_count;
+        decoded.body.begin.package_version = payload[14];
+        decoded.body.begin.total_duration_ticks = duration_ticks;
+        decoded.body.begin.tile_width = payload[20];
+        decoded.body.begin.tile_height = payload[21];
+        decoded.body.begin.sha256 = &payload[24];
+        decoded.body.begin.name.bytes = name;
+        decoded.body.begin.name.length = name_length;
     }
-    if (read_u16(&payload[0]) != WALLPAPER_CANONICAL_WIDTH ||
-        read_u16(&payload[2]) != WALLPAPER_CANONICAL_HEIGHT ||
-        read_u16(&payload[4]) != WALLPAPER_CANONICAL_STRIDE ||
-        payload[6] != WALLPAPER_PIXEL_FORMAT_RGB565_LE ||
-        read_u32(&payload[8]) != WALLPAPER_CANONICAL_TOTAL_LENGTH) {
-        return WALLPAPER_PROTOCOL_INVALID_FORMAT;
-    }
-    const uint8_t *name = &payload[WALLPAPER_BEGIN_FIXED_PAYLOAD_BYTES];
-    if (!is_valid_utf8(name, name_length)) {
-        return WALLPAPER_PROTOCOL_INVALID_UTF8;
-    }
-
-    output->opcode = header.opcode;
-    output->transfer_id = header.transfer_id;
-    output->body.begin.width = read_u16(&payload[0]);
-    output->body.begin.height = read_u16(&payload[2]);
-    output->body.begin.stride = read_u16(&payload[4]);
-    output->body.begin.pixel_format = payload[6];
-    output->body.begin.total_length = read_u32(&payload[8]);
-    output->body.begin.sha256 = &payload[12];
-    output->body.begin.name.bytes = name;
-    output->body.begin.name.length = name_length;
+    *output = decoded;
     return WALLPAPER_PROTOCOL_OK;
 }
 
@@ -199,6 +261,32 @@ static uint32_t crc32_ieee(const uint8_t *bytes, size_t length)
         }
     }
     return ~crc;
+}
+
+size_t wallpaper_protocol_encode_capabilities(uint8_t *output, size_t capacity)
+{
+    if (output == NULL || capacity < WALLPAPER_CAPABILITIES_BYTES) {
+        return 0U;
+    }
+
+    uint8_t encoded[WALLPAPER_CAPABILITIES_BYTES] = {0};
+    memcpy(&encoded[0], "EEPC", 4U);
+    encoded[4] = 1U;
+    encoded[5] = 0x03U;
+    encoded[6] = 0x03U;
+    encoded[7] = WALLPAPER_PIXEL_FORMAT_RGB565_LE;
+    write_u16(&encoded[8], WALLPAPER_CANONICAL_WIDTH);
+    write_u16(&encoded[10], WALLPAPER_CANONICAL_HEIGHT);
+    write_u32(&encoded[12], WALLPAPER_ANIMATION_MAX_BYTES);
+    write_u16(&encoded[16], WALLPAPER_ANIMATION_MAX_FRAMES);
+    write_u16(&encoded[18], 12U);
+    write_u32(&encoded[20], WALLPAPER_ANIMATION_MAX_DURATION_TICKS);
+    encoded[24] = WALLPAPER_ANIMATION_TILE_WIDTH;
+    encoded[25] = WALLPAPER_ANIMATION_TILE_HEIGHT;
+    encoded[26] = WALLPAPER_ANIMATION_PACKAGE_VERSION;
+    write_u32(&encoded[28], crc32_ieee(encoded, 28U));
+    memcpy(output, encoded, sizeof(encoded));
+    return sizeof(encoded);
 }
 
 wallpaper_protocol_result_t wallpaper_protocol_decode_data(
@@ -241,8 +329,11 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_data(
     if ((uint32_t)data_length > UINT32_MAX - offset) {
         return WALLPAPER_PROTOCOL_INTEGER_OVERFLOW;
     }
-    if (offset + (uint32_t)data_length >
-        WALLPAPER_CANONICAL_TOTAL_LENGTH) {
+    const uint32_t maximum_length =
+        header.version == WALLPAPER_PROTOCOL_VERSION_V1
+            ? WALLPAPER_CANONICAL_TOTAL_LENGTH
+            : WALLPAPER_ANIMATION_MAX_BYTES;
+    if (offset + (uint32_t)data_length > maximum_length) {
         return WALLPAPER_PROTOCOL_INVALID_OFFSET;
     }
 
@@ -252,11 +343,17 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_data(
         return WALLPAPER_PROTOCOL_CRC_MISMATCH;
     }
 
-    output->transfer_id = header.transfer_id;
-    output->offset = offset;
-    output->crc32 = expected_crc;
-    output->data.bytes = data;
-    output->data.length = data_length;
+    const wallpaper_data_frame_t decoded = {
+        .version = header.version,
+        .transfer_id = header.transfer_id,
+        .offset = offset,
+        .crc32 = expected_crc,
+        .data = {
+            .bytes = data,
+            .length = data_length,
+        },
+    };
+    *output = decoded;
     return WALLPAPER_PROTOCOL_OK;
 }
 
@@ -270,21 +367,26 @@ static bool is_status_opcode(wallpaper_opcode_t opcode)
            opcode == WALLPAPER_OP_ERROR;
 }
 
-static bool is_stable_error_code(wallpaper_error_code_t error_code)
+static bool is_stable_error_code(wallpaper_error_code_t error_code,
+                                 uint8_t version)
 {
     const uint32_t numeric_code = (uint32_t)error_code;
     return numeric_code >= (uint32_t)WALLPAPER_ERROR_UNSUPPORTED_VERSION &&
-           numeric_code <= (uint32_t)WALLPAPER_ERROR_INTERNAL;
+           numeric_code <=
+               (version == WALLPAPER_PROTOCOL_VERSION_V2
+                    ? (uint32_t)WALLPAPER_ERROR_RESOURCE_LIMIT
+                    : (uint32_t)WALLPAPER_ERROR_INTERNAL);
 }
 
-static bool is_defined_error_code(wallpaper_error_code_t error_code)
+static bool is_defined_error_code(wallpaper_error_code_t error_code,
+                                  uint8_t version)
 {
     return error_code == WALLPAPER_ERROR_NONE ||
-           is_stable_error_code(error_code);
+           is_stable_error_code(error_code, version);
 }
 
 static bool has_valid_status_semantics(
-    const wallpaper_status_frame_t *status)
+    const wallpaper_status_frame_t *status, uint8_t version)
 {
     if (status->opcode == WALLPAPER_OP_READY) {
         return status->state == WALLPAPER_STATE_IDLE &&
@@ -296,7 +398,7 @@ static bool has_valid_status_semantics(
     }
     if (status->opcode == WALLPAPER_OP_ERROR) {
         return status->state == WALLPAPER_STATE_ERROR &&
-               is_stable_error_code(status->error_code) &&
+               is_stable_error_code(status->error_code, version) &&
                status->item_id == 0U;
     }
     if (status->error_code != WALLPAPER_ERROR_NONE) {
@@ -323,19 +425,29 @@ static bool has_valid_status_semantics(
 size_t wallpaper_protocol_encode_status(
     const wallpaper_status_frame_t *status, uint8_t *output, size_t capacity)
 {
+    const uint8_t version =
+        status != NULL && status->version == 0U
+            ? WALLPAPER_PROTOCOL_VERSION_V1
+            : (status != NULL ? status->version : 0U);
+    const uint32_t maximum_length =
+        version == WALLPAPER_PROTOCOL_VERSION_V2
+            ? WALLPAPER_ANIMATION_MAX_BYTES
+            : WALLPAPER_CANONICAL_TOTAL_LENGTH;
     if (status == NULL || output == NULL ||
         capacity < WALLPAPER_STATUS_FRAME_BYTES ||
+        (version != WALLPAPER_PROTOCOL_VERSION_V1 &&
+         version != WALLPAPER_PROTOCOL_VERSION_V2) ||
         !is_status_opcode(status->opcode) ||
         status->state > WALLPAPER_STATE_ERROR ||
-        !is_defined_error_code(status->error_code) ||
-        status->next_offset > WALLPAPER_CANONICAL_TOTAL_LENGTH ||
+        !is_defined_error_code(status->error_code, version) ||
+        status->next_offset > maximum_length ||
         status->repository_count > status->repository_capacity ||
-        !has_valid_status_semantics(status)) {
+        !has_valid_status_semantics(status, version)) {
         return 0U;
     }
 
     memcpy(&output[0], "EEPW", 4U);
-    output[4] = WALLPAPER_PROTOCOL_VERSION;
+    output[4] = version;
     output[5] = (uint8_t)status->opcode;
     write_u16(&output[6], WALLPAPER_STATUS_PAYLOAD_BYTES);
     write_u32(&output[8], status->transfer_id);
