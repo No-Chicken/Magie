@@ -61,12 +61,14 @@ $idfPy = Join-Path $layout.IdfPath 'tools/idf.py'
 if ($Clean -and $buildExisted) {
     Invoke-EEBadgeExternal -Name 'ESP-IDF fullclean' -Command {
         & $python $idfPy -C $projectRoot -B $profile.BuildRoot `
+            -D "EEBADGE_BOARD_PROFILE=$Board" `
             -D "SDKCONFIG=$($profile.Sdkconfig)" `
             -D "SDKCONFIG_DEFAULTS=$sdkconfigDefaults" fullclean
     }
 }
 Invoke-EEBadgeExternal -Name 'ESP-IDF build' -Command {
     & $python $idfPy -C $projectRoot -B $profile.BuildRoot `
+        -D "EEBADGE_BOARD_PROFILE=$Board" `
         -D "SDKCONFIG=$($profile.Sdkconfig)" `
         -D "SDKCONFIG_DEFAULTS=$sdkconfigDefaults" build
 }

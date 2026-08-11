@@ -1,0 +1,5 @@
+description: Profile-scoped official CST816S dependency for EEBadge V1 CST820
+version: 1.0.0
+dependencies:
+  idf: '>=5.5'
+  espressif/esp_lcd_touch_cst816s: '^1.1.1'

@@ -372,7 +372,9 @@ function Get-EEBadgeComponentRegistration {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$CMakePath,
-        [string]$ProjectRoot = ''
+        [string]$ProjectRoot = '',
+        [hashtable]$PresetVariables = @{},
+        [string[]]$AllowedPreludeCommands = @()
     )
 
     if (-not (Test-Path -LiteralPath $CMakePath -PathType Leaf)) {
@@ -461,6 +463,13 @@ function Get-EEBadgeComponentRegistration {
         $variables =
             [Collections.Generic.Dictionary[string,object]]::new(
                 [StringComparer]::Ordinal)
+        foreach ($presetName in $PresetVariables.Keys) {
+            $variables[[string]$presetName] = @(
+                [pscustomobject]@{
+                    Kind = 'Bare'
+                    Value = [string]$PresetVariables[$presetName]
+                })
+        }
         $registrations = [Collections.Generic.List[object]]::new()
         $sectionNames = @(
             'SRCS', 'SRC_DIRS', 'EXCLUDE_SRCS', 'INCLUDE_DIRS',
@@ -531,6 +540,10 @@ function Get-EEBadgeComponentRegistration {
                     return New-EEBadgeInvalidRegistration -Reason 'set-mode'
                 }
                 $variables[$name] = $values
+                continue
+            }
+            if ($index -lt $lastRegistration -and
+                $AllowedPreludeCommands -ccontains $command.Name) {
                 continue
             }
             if ($command.Name -cne 'idf_component_register') {
@@ -725,15 +738,17 @@ function Test-EEBadgeComponentCMake {
     $registration = Get-EEBadgeComponentRegistration -CMakePath (
         Join-Path $componentRoot 'CMakeLists.txt') -ProjectRoot $ProjectRoot
     if ($null -eq $registration -or $registration.Invalid) {
-        if (Test-EEBadgeReviewedConditionalRegistration `
-                -ProjectRoot $ProjectRoot `
-                -CMakePath (Join-Path $componentRoot 'CMakeLists.txt')) {
+        $reviewed = Get-EEBadgeReviewedConditionalRegistration `
+            -ProjectRoot $ProjectRoot `
+            -CMakePath (Join-Path $componentRoot 'CMakeLists.txt')
+        if ($null -ne $reviewed -and -not $reviewed.Invalid) {
+            $registration = $reviewed
+        } else {
+            New-EEBadgeViolation -Code 'COMPONENT_CMAKE_DECLARATIVE' `
+                -Path (Join-Path $componentRoot 'CMakeLists.txt') `
+                -Message "$Component CMake registration is not declarative"
             return
         }
-        New-EEBadgeViolation -Code 'COMPONENT_CMAKE_DECLARATIVE' `
-            -Path (Join-Path $componentRoot 'CMakeLists.txt') `
-            -Message "$Component CMake registration is not declarative"
-        return
     }
 
     foreach ($dependency in $registration.Requires) {
@@ -759,6 +774,61 @@ function Test-EEBadgeComponentCMake {
     }
 }
 
+function Get-EEBadgeReviewedConditionalRegistration {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$CMakePath
+    )
+
+    try {
+        $root = [IO.Path]::GetFullPath(
+            (Resolve-Path -LiteralPath $ProjectRoot).Path).TrimEnd('\')
+        $fullPath = [IO.Path]::GetFullPath($CMakePath)
+        $expectedBspPath = [IO.Path]::GetFullPath(
+            (Join-Path $root 'components/bsp_eebadge/CMakeLists.txt'))
+        if ($fullPath -cne $expectedBspPath -or
+            -not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+            return New-EEBadgeInvalidRegistration -Reason 'not-reviewed-bsp'
+        }
+        $text = [IO.File]::ReadAllText($fullPath, [Text.Encoding]::UTF8)
+        foreach ($token in @(
+            'idf_build_get_property(EEBADGE_BOARD_PROFILE EEBADGE_BOARD_PROFILE)',
+            'include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/eebadge_profile.cmake)',
+            'eebadge_select_touch_driver(bsp_touch_req)',
+            '${bsp_touch_req}'
+        )) {
+            if (-not $text.Contains($token)) {
+                return New-EEBadgeInvalidRegistration `
+                    -Reason 'bsp-profile-selection'
+            }
+        }
+        if ([regex]::Matches($text, '(?m)^\s*include\(').Count -ne 1 -or
+            [regex]::Matches(
+                $text,
+                '(?m)^\s*eebadge_select_touch_driver\(').Count -ne 1 -or
+            [regex]::Matches(
+                $text, '(?m)^\s*idf_component_register\(').Count -ne 1 -or
+            $text.Contains(
+                'set(bsp_touch_reqs esp_lcd_touch_cst9217 esp_lcd_touch_cst816s)') -or
+            $text -match '(?i)(?:^|\s)(?:bt|nimble)(?:\s|$)') {
+            return New-EEBadgeInvalidRegistration -Reason 'bsp-command-shape'
+        }
+        Get-EEBadgeComponentRegistration -CMakePath $fullPath `
+            -ProjectRoot $root `
+            -PresetVariables @{
+                bsp_touch_req =
+                    'eebadge_touch_cst820;esp_lcd_touch_cst816s;esp_lcd_touch_cst9217'
+            } `
+            -AllowedPreludeCommands @(
+                'idf_build_get_property', 'include',
+                'eebadge_select_touch_driver')
+    } catch {
+        New-EEBadgeInvalidRegistration `
+            -Reason "bsp-exception:$($_.Exception.Message)"
+    }
+}
+
 function Test-EEBadgeReviewedConditionalRegistration {
     [CmdletBinding()]
     param(
@@ -773,31 +843,9 @@ function Test-EEBadgeReviewedConditionalRegistration {
         $expectedBspPath = [IO.Path]::GetFullPath(
             (Join-Path $root 'components/bsp_eebadge/CMakeLists.txt'))
         if ($fullPath -ceq $expectedBspPath) {
-            $text = [IO.File]::ReadAllText($fullPath, [Text.Encoding]::UTF8)
-            foreach ($token in @(
-                'if(CMAKE_BUILD_EARLY_EXPANSION)',
-                'set(bsp_touch_reqs esp_lcd_touch_cst9217 esp_lcd_touch_cst816s)',
-                'set(bsp_touch_reqs "")',
-                'if(CONFIG_EEBADGE_TOUCH_CST9217)',
-                'list(APPEND bsp_touch_reqs esp_lcd_touch_cst9217)',
-                'if(CONFIG_EEBADGE_TOUCH_CST820)',
-                'list(APPEND bsp_touch_reqs esp_lcd_touch_cst816s)',
-                '${bsp_touch_reqs}'
-            )) {
-                if (-not $text.Contains($token)) {
-                    return $false
-                }
-            }
-            if ([regex]::Matches($text, '(?m)^\s*if\(').Count -ne 3 -or
-                [regex]::Matches($text, '(?m)^\s*list\(').Count -ne 2 -or
-                [regex]::Matches($text, '(?m)^\s*else\(\)').Count -ne 1 -or
-                [regex]::Matches($text, '(?m)^\s*endif\(\)').Count -ne 3 -or
-                [regex]::Matches(
-                    $text, '(?m)^\s*idf_component_register\(').Count -ne 1 -or
-                $text -match '(?i)(?:^|\s)(?:bt|nimble)(?:\s|$)') {
-                return $false
-            }
-            return $true
+            $reviewed = Get-EEBadgeReviewedConditionalRegistration `
+                -ProjectRoot $root -CMakePath $fullPath
+            return $null -ne $reviewed -and -not $reviewed.Invalid
         }
         $expectedPath = [IO.Path]::GetFullPath(
             (Join-Path $root (
@@ -1076,7 +1124,7 @@ function Test-EEBadgeDependencyPolicy {
             Allowed = @(
                 'esp_lcd', 'esp_lcd_co5300', 'esp_lvgl_adapter',
                 'esp_lcd_touch', 'esp_lcd_touch_cst9217',
-                'esp_lcd_touch_cst816s', 'lvgl',
+                'esp_lcd_touch_cst816s', 'eebadge_touch_cst820', 'lvgl',
                 'esp_driver_gpio', 'esp_driver_i2c', 'esp_driver_spi',
                 'esp_hw_support', 'esp_timer', 'spi_flash', 'nvs_flash',
                 'esp_wifi', 'esp_netif', 'esp_event', 'lwip', 'heap',
@@ -1121,6 +1169,13 @@ function Test-EEBadgeDependencyPolicy {
         }
         $registration = Get-EEBadgeComponentRegistration `
             -CMakePath $localNodes[$Component] -ProjectRoot $root
+        if ($null -eq $registration -or $registration.Invalid) {
+            $reviewed = Get-EEBadgeReviewedConditionalRegistration `
+                -ProjectRoot $root -CMakePath $localNodes[$Component]
+            if ($null -ne $reviewed -and -not $reviewed.Invalid) {
+                $registration = $reviewed
+            }
+        }
         $registrations[$Component] = $registration
         $registration
     }
@@ -1187,10 +1242,6 @@ function Test-EEBadgeDependencyPolicy {
         $cmakePath = Join-Path $componentRoot 'CMakeLists.txt'
         $registration = Get-PolicyRegistration -Component $component
         if ($null -eq $registration -or $registration.Invalid) {
-            if (Test-EEBadgeReviewedConditionalRegistration `
-                    -ProjectRoot $root -CMakePath $cmakePath) {
-                continue
-            }
             New-EEBadgeViolation -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
                 -Path $cmakePath `
                 -Message (

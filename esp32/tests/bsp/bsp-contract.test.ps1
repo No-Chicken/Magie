@@ -109,6 +109,9 @@ $implementationPath = Join-Path $bspRoot 'bsp_eebadge.c'
 $boardPath = Join-Path $bspRoot 'boards/eebadge_s3/board.h'
 $kconfigPath = Join-Path $bspRoot 'Kconfig'
 $cmakePath = Join-Path $bspRoot 'CMakeLists.txt'
+$manifestPath = Join-Path $bspRoot 'idf_component.yml'
+$v1TouchManifestPath = Join-Path $componentRoot (
+    'eebadge_touch_cst820/idf_component.yml')
 $targetDefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults.esp32s3'
 $v1DefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults.eebadge_v1'
 $s3DefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults.eebadge_s3'
@@ -116,6 +119,9 @@ $implementation = Get-Content -Raw -LiteralPath $implementationPath
 $board = Get-Content -Raw -LiteralPath $boardPath
 $kconfig = Get-RequiredText -Path $kconfigPath -Context 'BSP Kconfig'
 $cmake = Get-RequiredText -Path $cmakePath -Context 'BSP CMake'
+$manifest = Get-RequiredText -Path $manifestPath -Context 'BSP manifest'
+$v1TouchManifest = Get-RequiredText `
+    -Path $v1TouchManifestPath -Context 'V1 touch dependency manifest'
 $targetCommonDefaults = Get-RequiredText `
     -Path $targetDefaultsPath -Context 'ESP32-S3 target defaults'
 $v1Defaults = Get-RequiredText -Path $v1DefaultsPath -Context 'V1 defaults'
@@ -124,12 +130,16 @@ $s3Defaults = Get-RequiredText -Path $s3DefaultsPath -Context 'S3 defaults'
 Assert-Contains $kconfig 'default EEBADGE_BOARD_EEBADGE_V1' 'BSP Kconfig'
 Assert-Contains $kconfig 'select EEBADGE_TOUCH_CST820' 'BSP Kconfig'
 Assert-Contains $kconfig 'select EEBADGE_TOUCH_CST9217' 'BSP Kconfig'
-Assert-Contains $cmake 'if(CONFIG_EEBADGE_TOUCH_CST9217)' 'BSP CMake'
-Assert-Contains $cmake 'if(CONFIG_EEBADGE_TOUCH_CST820)' 'BSP CMake'
-Assert-Contains $cmake 'if(CMAKE_BUILD_EARLY_EXPANSION)' 'BSP CMake'
-Assert-Contains $cmake `
-    'set(bsp_touch_reqs esp_lcd_touch_cst9217 esp_lcd_touch_cst816s)' `
-    'BSP CMake'
+Assert-Contains $cmake 'eebadge_select_touch_driver(bsp_touch_req)' 'BSP CMake'
+Assert-Contains $cmake '${bsp_touch_req}' 'BSP CMake'
+if ($cmake.Contains('set(bsp_touch_reqs esp_lcd_touch_cst9217 esp_lcd_touch_cst816s)')) {
+    throw 'BSP CMake must not inject both touch drivers during early expansion'
+}
+if ($manifest.Contains('espressif/esp_lcd_touch_cst816s:')) {
+    throw 'Shared BSP manifest must not inject the V1-only CST816S driver'
+}
+Assert-Contains $v1TouchManifest `
+    'espressif/esp_lcd_touch_cst816s:' 'V1 touch dependency manifest'
 Assert-Contains $v1Defaults 'CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y' 'V1 defaults'
 Assert-Contains $v1Defaults `
     'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_16mb.csv"' `
@@ -140,6 +150,34 @@ Assert-Contains $s3Defaults `
     'S3 defaults'
 
 $targetDefaults = $targetCommonDefaults + "`n" + $s3Defaults
+
+$generatedGraphs = @(
+    @{
+        Path = Join-Path $projectRoot 'build-v1/project_description.json'
+        Required = 'espressif__esp_lcd_touch_cst816s'
+        Forbidden = 'esp_lcd_touch_cst9217'
+        Profile = 'V1'
+    },
+    @{
+        Path = Join-Path $projectRoot 'build-s3/project_description.json'
+        Required = 'esp_lcd_touch_cst9217'
+        Forbidden = 'espressif__esp_lcd_touch_cst816s'
+        Profile = 'S3'
+    }
+)
+foreach ($graph in $generatedGraphs) {
+    if (-not (Test-Path -LiteralPath $graph.Path -PathType Leaf)) {
+        continue
+    }
+    $description = Get-Content -Raw -LiteralPath $graph.Path | ConvertFrom-Json
+    $components = @($description.build_components)
+    if ($components -cnotcontains $graph.Required) {
+        throw "$($graph.Profile) build graph is missing $($graph.Required)"
+    }
+    if ($components -ccontains $graph.Forbidden) {
+        throw "$($graph.Profile) build graph includes forbidden $($graph.Forbidden)"
+    }
+}
 
 $touchDepth = 0
 $guardStack = [Collections.Generic.List[bool]]::new()

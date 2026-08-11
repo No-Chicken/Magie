@@ -2,7 +2,20 @@
 # CMakeLists in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.16)
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/eebadge_profile.cmake)
+eebadge_require_known_profile()
+
+# Include only main and its transitive dependency closure. Without this, ESP-IDF
+# builds every local component it discovers, including the unselected touch
+# driver, even when no selected component requires it.
+set(COMPONENTS main)
+eebadge_select_excluded_touch_driver(EXCLUDE_COMPONENTS)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(
+    EEBADGE_BOARD_PROFILE "${EEBADGE_BOARD_PROFILE}")
+idf_build_set_property(
+    DEPENDENCIES_LOCK
+    "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.lock.${EEBADGE_BOARD_PROFILE}")
 
 # Keep components declarative for the architecture gate while preserving the
 # upstream CSV-as-source-of-truth i18n workflow.  The generated files must
@@ -27,26 +40,7 @@ endif()
 add_compile_options(-Wno-format -Wno-error=attributes)
 project(eebadge)
 
-# Reject stale or mixed generated sdkconfig files at configure time. Defaults
-# only seed a new sdkconfig; they do not overwrite an existing one, so silently
-# accepting a mismatched board/flash/partition triple can create an image for
-# the wrong physical flash device.
-if(CONFIG_EEBADGE_BOARD_EEBADGE_V1)
-    if(NOT CONFIG_ESPTOOLPY_FLASHSIZE_16MB OR
-       CONFIG_ESPTOOLPY_FLASHSIZE_32MB OR
-       NOT CONFIG_PARTITION_TABLE_CUSTOM_FILENAME STREQUAL
-           "partitions/partitions_16mb.csv")
-        message(FATAL_ERROR
-            "Invalid EEBadge profile: V1 requires 16MB flash and partitions/partitions_16mb.csv; remove or correct the selected SDKCONFIG")
-    endif()
-elseif(CONFIG_EEBADGE_BOARD_EEBADGE_S3)
-    if(NOT CONFIG_ESPTOOLPY_FLASHSIZE_32MB OR
-       CONFIG_ESPTOOLPY_FLASHSIZE_16MB OR
-       NOT CONFIG_PARTITION_TABLE_CUSTOM_FILENAME STREQUAL
-           "partitions/partitions_32mb.csv")
-        message(FATAL_ERROR
-            "Invalid EEBadge profile: S3 requires 32MB flash and partitions/partitions_32mb.csv; remove or correct the selected SDKCONFIG")
-    endif()
-else()
-    message(FATAL_ERROR "Invalid EEBadge profile: no board selected")
-endif()
+# Defaults only seed a new sdkconfig. Bind the early-expansion profile to the
+# generated Kconfig board/flash/effective-partition result so a coherent but
+# stale config for the other board cannot be mislabeled and built.
+eebadge_validate_requested_profile()

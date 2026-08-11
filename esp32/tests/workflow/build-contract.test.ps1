@@ -77,6 +77,14 @@ try {
         'generated dependency lock',
         [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText(
+        (Join-Path $fixture 'dependencies.lock.eebadge_v1'),
+        'generated V1 dependency lock',
+        [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText(
+        (Join-Path $fixture 'dependencies.lock.eebadge_s3'),
+        'generated S3 dependency lock',
+        [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText(
         (Join-Path $fixture 'sdkconfig'),
         'generated sdkconfig',
         [Text.UTF8Encoding]::new($false))
@@ -113,6 +121,7 @@ try {
         'build-v1',
         'build-s3',
         'SDKCONFIG_DEFAULTS',
+        'EEBADGE_BOARD_PROFILE=$Board',
         '$buildExisted = Test-Path -LiteralPath $profile.BuildRoot',
         'if ($Clean -and $buildExisted)'
     )) {
@@ -123,16 +132,25 @@ try {
 
     $projectCmake = [IO.File]::ReadAllText(
         (Join-Path $projectRoot 'CMakeLists.txt'), [Text.Encoding]::UTF8)
+    $profileCmake = [IO.File]::ReadAllText(
+        (Join-Path $projectRoot 'cmake/eebadge_profile.cmake'),
+        [Text.Encoding]::UTF8)
+    $profileContract = $projectCmake + "`n" + $profileCmake
     foreach ($required in @(
         'CONFIG_EEBADGE_BOARD_EEBADGE_V1',
         'CONFIG_EEBADGE_BOARD_EEBADGE_S3',
         'CONFIG_ESPTOOLPY_FLASHSIZE_16MB',
         'CONFIG_ESPTOOLPY_FLASHSIZE_32MB',
+        'CONFIG_PARTITION_TABLE_CUSTOM',
+        'CONFIG_PARTITION_TABLE_FILENAME',
+        'EXCLUDE_COMPONENTS',
+        'dependencies.lock.${EEBADGE_BOARD_PROFILE}',
         'partitions/partitions_16mb.csv',
         'partitions/partitions_32mb.csv',
+        'eebadge_validate_requested_profile()',
         'message(FATAL_ERROR'
     )) {
-        if (-not $projectCmake.Contains($required)) {
+        if (-not $profileContract.Contains($required)) {
             throw "Configure-time profile validation is missing $required"
         }
     }

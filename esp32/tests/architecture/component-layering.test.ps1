@@ -1263,6 +1263,23 @@ endif()
         'PROJECT_DEPENDENCY_GRAPH_INVALID') {
         $deferredFixtureFailures.Add('missing:FACADE_UNKNOWN_LOCAL_NODE')
     }
+    $productionBspCMake = Get-Content -Raw -LiteralPath (
+        Join-Path $projectRoot 'components/bsp_eebadge/CMakeLists.txt')
+    $forbiddenBspCMake = $productionBspCMake.Replace(
+        'eebadge_storage', 'eebadge_storage fatfs')
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/bsp_eebadge/CMakeLists.txt') `
+        -Encoding utf8 -Value $forbiddenBspCMake
+    $forbiddenBspCodes = @(
+        Test-EEBadgeArchitecture -ProjectRoot $fixture |
+            ForEach-Object { $_.Code } | Sort-Object -Unique)
+    if ($forbiddenBspCodes -cnotcontains 'BSP_ILLEGAL_DEPENDENCY') {
+        $deferredFixtureFailures.Add(
+            'missing:BSP_REVIEWED_CONDITIONAL_ALLOWLIST')
+    }
+    Set-Content -LiteralPath (
+        Join-Path $fixture 'components/bsp_eebadge/CMakeLists.txt') `
+        -Encoding utf8 -Value $productionBspCMake
     Set-Content -LiteralPath (
         Join-Path $fixture 'components/wallpaper_facade/CMakeLists.txt') `
         -Encoding utf8 -Value (

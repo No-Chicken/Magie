@@ -11,7 +11,6 @@ dependencies:
   # esp_lcd_touch_cst9217 (eebadge_s3 profile) is a LOCAL component under
   # components/, so it is auto-discovered and must not be listed here.
   #
-  # CST820 (eebadge_v1) is register-compatible with the CST816 family and is
-  # driven by the official CST816S component. No esp_lcd_touch_cst820 component
-  # exists in the registry.
-  espressif/esp_lcd_touch_cst816s: '^1.1.1'
+  # CST820 (eebadge_v1) is register-compatible with the official CST816S
+  # driver. The profile-scoped eebadge_touch_cst820 component owns that registry
+  # dependency so it is not downloaded or built for the S3 profile.

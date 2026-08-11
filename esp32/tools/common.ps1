@@ -126,7 +126,7 @@ function Get-EEBadgeSourceDigest {
     $root = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd(
         [IO.Path]::DirectorySeparatorChar,
         [IO.Path]::AltDirectorySeparatorChar)
-    $excluded = '(?i)^(?:\.git|\.toolchain|\.cache|build(?:-(?:v1|s3))?|artifacts|managed_components)(?:/|$)|^(?:dependencies\.lock|sdkconfig(?:\.(?:v1|s3))?(?:\.old)?)$'
+    $excluded = '(?i)^(?:\.git|\.toolchain|\.cache|build(?:-(?:v1|s3))?|artifacts|managed_components)(?:/|$)|^(?:dependencies\.lock(?:\.eebadge_(?:v1|s3))?|sdkconfig(?:\.(?:v1|s3))?(?:\.old)?)$'
     $paths = @(
         Get-ChildItem -LiteralPath $root -Recurse -File -Force |
             ForEach-Object {
