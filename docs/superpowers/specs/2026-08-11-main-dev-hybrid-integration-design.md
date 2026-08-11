@@ -100,7 +100,7 @@ app_main
 5. 初始化 `svc`、业务 runtime、wallpaper repository/owner/rebind。
 6. 初始化 app event 通道和 UI。
 
-组件不得重复调用 `nvs_flash_init()`。namespace 至少拆为设备设置、wallpaper owner、wallpaper rebind journal 和应用状态；每个 namespace 自带 schema version。单个记录损坏时由其拥有者返回默认值、隔离坏记录或执行 namespace 内迁移，不能擦除其他模块数据。
+组件不得重复调用 `nvs_flash_init()`。namespace 按持久化所有权拆为 `svc_settings`、`wp_repo`、`wp_auth` 和应用状态；NimBLE 保持库自己的域。owner 与 rebind journal 的键同属 `wp_auth`，因为它们需要在一个事务域内恢复；每个域自带 schema version。单个记录损坏时由其拥有者返回默认值、隔离坏记录或执行 namespace 内迁移，不能擦除其他模块数据。
 
 持久化不可用时，亮度/音量等非关键功能可以使用 RAM 默认值继续运行；owner/rebind 等安全状态读取失败必须 fail closed，并通过日志/状态事件暴露原因。
 
@@ -121,7 +121,7 @@ app_main
 - 当前可新增条目数；它由实际剩余空间和最小条目开销计算，而不是写死成某块板的槽位数。
 - 传输开始时的 reservation；写入临时文件前预留完整目标空间，commit/abort 后原子释放。
 
-16 MB 板采用约 8 MB app + 7 MB storage，32 MB 板采用约 4 MB app + 27 MB storage。实际值以选中 partition table 为准，业务代码不能根据芯片型号硬编码。BLE capability/query 返回运行时容量，使客户端按当前设备条件上传。
+16 MB 板采用约 8 MB app + 7 MB storage，32 MB 板当前采用约 4 MB app + 27 MB storage；若混合固件超过旧版 4 MB app slot，则新增版本化的 8 MB app / 23 MB storage 布局，并把整机重刷与数据迁移作为显式升级要求。实际值以选中 partition table 为准，业务代码不能根据芯片型号硬编码。冻结的 v1/v2 Status/Capabilities 保持逐字节兼容，另用可选的加密 `Storage Info` GATT characteristic 返回运行时容量；服务端在每次 BEGIN 时重新核算。
 
 内置壁纸不占 storage 配额，但参与同一轮播。损坏或暂时无法打开的上传项会被跳过并发布诊断状态；不会破坏当前正在显示的资源。
 
@@ -175,8 +175,8 @@ home 不直接维护三个静态 C 数组索引，而是订阅 wallpaper catalog
 |---|---|---|
 | I0 | 固定 refs、创建隔离分支、main 基线 | 工作树干净；main V1 baseline build 通过 |
 | I1 | 反向应用 `9154b53`，解决 17 个冲突 | 恢复 dev 文件；无 unmerged path；禁止冲突标记；最小双配置 configure/build |
-| I2 | 双板 BSP、LVGL 9.5、统一 NVS、动态容量 | V1/S3 分别编译；storage/初始化 host tests；分区边界检查 |
-| I3 | 合入 `0f5b59b` 动态壁纸增量 | protocol/repository/player/architecture tests；两板编译 |
+| I2 | 双板 BSP、LVGL 9.5、统一 NVS | V1/S3 分别编译；storage/初始化 host tests；分区边界检查 |
+| I3 | 合入 `0f5b59b` 动态壁纸增量，再实现动态容量 | protocol/repository/player/Storage Info/architecture tests；两板编译 |
 | I4 | 合入 `0256c02` rebind 增量 | rebind session/journal/service/worker/GATT tests；两板编译 |
 | I5 | home 根、统一轮播、底部 launcher、应用生命周期 | UI host/architecture tests；手势与 transition 门禁；两板编译 |
 | I6 | 完整验证与交付 | 全套自动测试、两板 clean build、两块实体板 smoke/交互测试、差异审查 |
