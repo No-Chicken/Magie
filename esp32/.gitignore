@@ -4,9 +4,11 @@ managed_components/
 sdkconfig
 sdkconfig.old
 dependencies.lock
+artifacts/
 
 # Editor / tooling
 .cache/
+.toolchain/
 .vscode/
 
 .clangd

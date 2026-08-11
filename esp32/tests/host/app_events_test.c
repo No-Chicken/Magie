@@ -1,0 +1,421 @@
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "app_events.h"
+#include "eebadge/events/app_event_ids.h"
+#include "eebadge/events/ui_command.h"
+#include "eebadge/events/ui_state.h"
+#include "fake_runtime.h"
+
+_Static_assert(APP_UI_MSG_VERSION == 8U,
+               "Wallpaper carousel message ABI must be version 8");
+_Static_assert(APP_UI_COMMAND_VERSION == 5U,
+               "Dynamic Wallpaper command ABI must be version 5");
+_Static_assert(APP_EVT_SETTINGS_CHANGED > APP_EVT_UI_COMMAND,
+               "Settings changes must remain a typed notification");
+_Static_assert(APP_UI_WALLPAPER_PAGE_ITEMS == 4U,
+               "Wallpaper pages must remain bounded");
+_Static_assert(APP_UI_WALLPAPER_NAME_BYTES == 32U,
+               "Wallpaper names must remain bounded");
+_Static_assert(APP_UI_WALLPAPER_BLOB_KEY_BYTES == 32U,
+               "Wallpaper blob keys must remain bounded");
+_Static_assert(sizeof(((app_ui_wallpaper_item_t *)0)->name) ==
+                   APP_UI_WALLPAPER_NAME_BYTES,
+               "Wallpaper names must be inline values");
+_Static_assert(sizeof(((app_ui_wallpaper_item_t *)0)->blob_key) ==
+                   APP_UI_WALLPAPER_BLOB_KEY_BYTES,
+               "Wallpaper blob keys must be inline values");
+_Static_assert(APP_UI_WALLPAPER_ERROR_NONE == 0x0000U,
+               "Wallpaper success code must remain stable");
+_Static_assert(APP_UI_WALLPAPER_ERROR_UNSUPPORTED_VERSION == 0x0001U,
+               "Wallpaper protocol errors must remain stable");
+_Static_assert(APP_UI_WALLPAPER_ERROR_INTERNAL == 0x000eU,
+               "Wallpaper internal error must remain stable");
+_Static_assert(sizeof(app_ui_wallpaper_item_t) == 72U,
+               "Wallpaper item ABI size must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, item_id) == 0U,
+               "Wallpaper item ID offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, kind) == 4U,
+               "Wallpaper item kind offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, available) == 5U,
+               "Wallpaper availability offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, name) == 6U,
+               "Wallpaper item name offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, blob_key) == 38U,
+               "Wallpaper item blob-key offset must remain exact");
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 332U,
+               "Wallpaper state ABI size must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, selected_item_id) == 0U,
+               "Wallpaper selection offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, transfer_received_bytes) == 4U,
+    "Wallpaper received-byte offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, transfer_total_bytes) == 8U,
+    "Wallpaper total-byte offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, total_count) == 12U,
+               "Wallpaper total-count offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, custom_capacity) == 14U,
+               "Wallpaper custom-capacity offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, page_offset) == 16U,
+               "Wallpaper page offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, error_code) == 18U,
+               "Wallpaper error offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, item_count) == 20U,
+               "Wallpaper item-count offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, page) == 21U,
+               "Wallpaper page offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, hold_active) == 22U,
+               "Wallpaper hold-active offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, hold_percent) == 23U,
+               "Wallpaper hold-percent offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, exit_requested) == 24U,
+               "Wallpaper exit offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, ble_lifecycle) == 25U,
+               "Wallpaper BLE lifecycle offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, ble_status) == 26U,
+               "Wallpaper BLE status offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, passkey_text) == 27U,
+               "Wallpaper passkey offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, items) == 36U,
+               "Wallpaper items offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, focused_visible_index) == 326U,
+    "Wallpaper focused index offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t,
+             transition_target_visible_index) == 328U,
+    "Wallpaper transition target offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, transition_direction) == 330U,
+    "Wallpaper transition direction offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, transition_active) == 331U,
+    "Wallpaper transition-active offset must remain exact");
+_Static_assert(sizeof(app_ui_msg_t) == 360U,
+               "UI message ABI size must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, version) == 0U,
+               "UI message version offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, size) == 2U,
+               "UI message size offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, app_id) == 4U,
+               "UI message app offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, type) == 8U,
+               "UI message type offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, sequence) == 12U,
+               "UI message sequence offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, timestamp_ms) == 16U,
+               "UI message timestamp offset must remain exact");
+_Static_assert(offsetof(app_ui_msg_t, payload) == 24U,
+               "UI message payload offset must remain exact");
+_Static_assert(sizeof(app_ui_command_t) == 32U,
+               "UI command ABI size must remain exact");
+_Static_assert(offsetof(app_ui_command_t, version) == 0U,
+               "UI command version offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, size) == 2U,
+               "UI command size offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, app_id) == 4U,
+               "UI command app offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, type) == 8U,
+               "UI command type offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, sequence) == 12U,
+               "UI command sequence offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, timestamp_ms) == 16U,
+               "UI command timestamp offset must remain exact");
+_Static_assert(offsetof(app_ui_command_t, payload) == 24U,
+               "UI command payload offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_command_t, payload.wallpaper_select.item_id) == 24U,
+    "Wallpaper selection command offset must remain exact");
+
+static unsigned s_command_count;
+static app_ui_command_t s_last_command;
+
+static void command_handler(void *arg, esp_event_base_t base,
+                            int32_t id, void *data)
+{
+    (void)arg;
+    assert(base == APP_EVENTS);
+    assert(id == APP_EVT_UI_COMMAND);
+    assert(data != NULL);
+    memcpy(&s_last_command, data, sizeof(s_last_command));
+    ++s_command_count;
+}
+
+static app_ui_msg_t counter_message(uint32_t sequence, int32_t counter)
+{
+    app_ui_msg_t message =
+        APP_UI_MSG_INITIALIZER(APP_ID_SYSTEM, APP_UI_STATE_DEMO_COUNTER);
+    message.sequence = sequence;
+    message.timestamp_ms = 1000U + sequence;
+    message.payload.demo_counter.counter = counter;
+    return message;
+}
+
+static void test_battery_is_a_typed_system_state(void)
+{
+    app_ui_msg_t message =
+        APP_UI_MSG_INITIALIZER(APP_ID_SYSTEM, APP_UI_STATE_BATTERY);
+    message.payload.battery.percent = 73;
+    assert(message.type == APP_UI_STATE_BATTERY);
+    assert(message.payload.battery.percent == 73);
+}
+
+static void test_lifecycle_is_idempotent_and_reentrant(void)
+{
+    fake_runtime_reset();
+    assert(app_events_init() == ESP_OK);
+    assert(app_events_init() == ESP_OK);
+    assert(fake_queue_create_count() == 1U);
+    assert(fake_event_loop_create_count() == 1U);
+
+    assert(app_events_deinit() == ESP_OK);
+    assert(fake_queue_delete_count() == 1U);
+    assert(fake_event_loop_delete_count() == 1U);
+    assert(app_events_deinit() == ESP_OK);
+
+    assert(app_events_init() == ESP_OK);
+    assert(fake_queue_create_count() == 2U);
+    assert(fake_event_loop_create_count() == 2U);
+    assert(app_events_deinit() == ESP_OK);
+}
+
+static void test_preexisting_event_loop_is_not_deleted(void)
+{
+    fake_runtime_reset();
+    fake_event_loop_create_result(ESP_ERR_INVALID_STATE);
+    assert(app_events_init() == ESP_OK);
+    assert(app_events_deinit() == ESP_OK);
+    assert(fake_event_loop_delete_count() == 0U);
+}
+
+static void test_failed_event_loop_creation_releases_queue(void)
+{
+    fake_runtime_reset();
+    fake_event_loop_create_result(ESP_FAIL);
+    assert(app_events_init() == ESP_FAIL);
+    assert(fake_queue_create_count() == 1U);
+    assert(fake_queue_delete_count() == 1U);
+    assert(app_events_deinit() == ESP_OK);
+}
+
+static void test_state_queue_is_fifo_and_rejects_newest_when_full(void)
+{
+    fake_runtime_reset();
+    assert(app_events_init() == ESP_OK);
+
+    for (uint32_t index = 0; index < APP_UI_QUEUE_CAPACITY; ++index) {
+        app_ui_msg_t message = counter_message(index, (int32_t)index);
+        assert(app_ui_post(&message) == ESP_OK);
+    }
+    app_ui_msg_t overflow = counter_message(999U, 999);
+    assert(app_ui_post(&overflow) == ESP_ERR_NO_MEM);
+    app_events_diagnostics_t diagnostics;
+    assert(app_events_diagnostics_get(&diagnostics) == ESP_OK);
+    assert(diagnostics.ui_posted == APP_UI_QUEUE_CAPACITY);
+    assert(diagnostics.ui_dropped_full == 1U);
+
+    for (uint32_t index = 0; index < APP_UI_QUEUE_CAPACITY; ++index) {
+        app_ui_msg_t message;
+        assert(app_ui_receive(&message, 0) == ESP_OK);
+        assert(message.version == APP_UI_MSG_VERSION);
+        assert(message.size == sizeof(message));
+        assert(message.app_id == APP_ID_SYSTEM);
+        assert(message.type == APP_UI_STATE_DEMO_COUNTER);
+        assert(message.sequence == index);
+        assert(message.payload.demo_counter.counter == (int32_t)index);
+    }
+    app_ui_msg_t empty;
+    assert(app_ui_receive(&empty, 0) == ESP_ERR_TIMEOUT);
+    assert(app_events_diagnostics_get(&diagnostics) == ESP_OK);
+    assert(diagnostics.ui_received == APP_UI_QUEUE_CAPACITY);
+    assert(app_events_deinit() == ESP_OK);
+}
+
+static void test_invalid_state_messages_are_rejected(void)
+{
+    fake_runtime_reset();
+    app_ui_msg_t message = counter_message(1U, 7);
+    assert(app_ui_post(&message) == ESP_ERR_INVALID_STATE);
+    assert(app_events_init() == ESP_OK);
+
+    message.version = 0;
+    assert(app_ui_post(&message) == ESP_ERR_INVALID_ARG);
+    message = counter_message(1U, 7);
+    message.size = 0;
+    assert(app_ui_post(&message) == ESP_ERR_INVALID_ARG);
+    message = counter_message(1U, 7);
+    message.app_id = APP_ID_COUNT;
+    assert(app_ui_post(&message) == ESP_ERR_INVALID_ARG);
+    message = counter_message(1U, 7);
+    message.type = APP_UI_STATE_COUNT;
+    assert(app_ui_post(&message) == ESP_ERR_INVALID_ARG);
+    assert(app_ui_post(NULL) == ESP_ERR_INVALID_ARG);
+    assert(app_ui_receive(NULL, 0) == ESP_ERR_INVALID_ARG);
+    app_events_diagnostics_t diagnostics;
+    assert(app_events_diagnostics_get(&diagnostics) == ESP_OK);
+    assert(diagnostics.ui_invalid == 5U);
+    assert(app_events_deinit() == ESP_OK);
+}
+
+static void test_ui_command_reaches_business_handler(void)
+{
+    fake_runtime_reset();
+    s_command_count = 0;
+    memset(&s_last_command, 0, sizeof(s_last_command));
+    assert(app_events_init() == ESP_OK);
+    assert(app_event_handler_register(
+               APP_EVT_UI_COMMAND, command_handler, NULL) == ESP_OK);
+
+    app_ui_command_t command =
+        APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER, APP_UI_CMD_REQUEST_STATE);
+    command.sequence = 42U;
+    command.timestamp_ms = 12345U;
+    assert(app_ui_command_post(&command) == ESP_OK);
+    assert(s_command_count == 1U);
+    assert(s_last_command.version == APP_UI_COMMAND_VERSION);
+    assert(s_last_command.size == sizeof(s_last_command));
+    assert(s_last_command.app_id == APP_ID_WEATHER);
+    assert(s_last_command.type == APP_UI_CMD_REQUEST_STATE);
+    assert(s_last_command.sequence == 42U);
+
+    command.version = 0;
+    assert(app_ui_command_post(&command) == ESP_ERR_INVALID_ARG);
+    assert(app_ui_command_post(NULL) == ESP_ERR_INVALID_ARG);
+    app_events_diagnostics_t diagnostics;
+    assert(app_events_diagnostics_get(&diagnostics) == ESP_OK);
+    assert(diagnostics.command_invalid == 2U);
+    assert(app_events_deinit() == ESP_OK);
+}
+
+static void test_weather_session_payload_uses_final_abi(void)
+{
+    app_ui_msg_t message =
+        APP_UI_MSG_INITIALIZER(APP_ID_WEATHER, APP_UI_STATE_WEATHER);
+    message.payload.weather.condition = 6U;
+    message.payload.weather.status = APP_UI_WEATHER_STATUS_READY;
+    message.payload.weather.temperature_c = -12;
+    message.payload.weather.humidity_percent = 93U;
+    message.payload.weather.hold_active = 1U;
+    message.payload.weather.hold_percent = 42U;
+    message.payload.weather.exit_requested = 0U;
+    memcpy(message.payload.weather.name, "Snow",
+           sizeof("Snow"));
+
+    assert(message.version == APP_UI_MSG_VERSION);
+    assert(message.payload.weather.condition == 6U);
+    assert(message.payload.weather.status == APP_UI_WEATHER_STATUS_READY);
+    assert(message.payload.weather.temperature_c == -12);
+    assert(message.payload.weather.humidity_percent == 93U);
+    assert(message.payload.weather.hold_active == 1U);
+    assert(message.payload.weather.hold_percent == 42U);
+    assert(message.payload.weather.exit_requested == 0U);
+    assert(strcmp(message.payload.weather.name, "Snow") == 0);
+
+    app_ui_command_t command =
+        APP_UI_COMMAND_INITIALIZER(APP_ID_WEATHER,
+                                   APP_UI_CMD_REQUEST_STATE);
+    assert(command.version == APP_UI_COMMAND_VERSION);
+    assert(command.type == APP_UI_CMD_REQUEST_STATE);
+}
+
+static void test_wallpaper_payload_is_a_bounded_value_contract(void)
+{
+    app_ui_msg_t message =
+        APP_UI_MSG_INITIALIZER(APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
+    app_ui_wallpaper_state_t *wallpaper = &message.payload.wallpaper;
+    wallpaper->total_count = 9U;
+    wallpaper->custom_capacity = 12U;
+    wallpaper->page_offset = 4U;
+    wallpaper->item_count = APP_UI_WALLPAPER_PAGE_ITEMS;
+    wallpaper->selected_item_id = UINT32_C(0x10203040);
+    wallpaper->focused_visible_index = 5U;
+    wallpaper->transition_target_visible_index = 6U;
+    wallpaper->transition_direction = 1;
+    wallpaper->transition_active = 1U;
+    wallpaper->ble_lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE;
+    wallpaper->ble_status = APP_UI_WALLPAPER_BLE_STATUS_READY;
+    memcpy(wallpaper->passkey_text, "042731", sizeof("042731"));
+    wallpaper->transfer_received_bytes = 1234U;
+    wallpaper->transfer_total_bytes = 434312U;
+    wallpaper->error_code = 17U;
+    wallpaper->items[0].item_id = 77U;
+    wallpaper->items[0].kind = APP_UI_WALLPAPER_ITEM_CUSTOM;
+    wallpaper->items[0].available = 1U;
+    memcpy(wallpaper->items[0].name, "Custom", sizeof("Custom"));
+    memcpy(wallpaper->items[0].blob_key, "wp_0000004d.bin",
+           sizeof("wp_0000004d.bin"));
+
+    assert(message.version == APP_UI_MSG_VERSION);
+    assert(wallpaper->selected_item_id == UINT32_C(0x10203040));
+    assert(wallpaper->focused_visible_index == 5U);
+    assert(wallpaper->transition_target_visible_index == 6U);
+    assert(wallpaper->transition_direction == 1);
+    assert(wallpaper->transition_active == 1U);
+    assert(strcmp(wallpaper->passkey_text, "042731") == 0);
+    assert(strcmp(wallpaper->items[0].name, "Custom") == 0);
+    assert(strcmp(wallpaper->items[0].blob_key, "wp_0000004d.bin") == 0);
+
+    app_ui_command_t select = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
+    select.payload.wallpaper_select.item_id = UINT32_C(0x10203040);
+    assert(select.version == APP_UI_COMMAND_VERSION);
+    assert(select.payload.wallpaper_select.item_id ==
+           UINT32_C(0x10203040));
+
+    app_ui_command_t next = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    app_ui_command_t previous = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
+    assert(next.type == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    assert(previous.type == APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
+}
+
+static void test_wallpaper_payload_round_trips_through_real_queue(void)
+{
+    fake_runtime_reset();
+    assert(app_events_init() == ESP_OK);
+    app_ui_msg_t sent =
+        APP_UI_MSG_INITIALIZER(APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
+    sent.sequence = 99U;
+    sent.timestamp_ms = UINT64_C(123456789);
+    sent.payload.wallpaper.total_count = 5U;
+    sent.payload.wallpaper.custom_capacity = 8U;
+    sent.payload.wallpaper.page_offset = 4U;
+    sent.payload.wallpaper.item_count = 1U;
+    sent.payload.wallpaper.selected_item_id = 70001U;
+    sent.payload.wallpaper.items[0].item_id = 70001U;
+    sent.payload.wallpaper.items[0].kind =
+        APP_UI_WALLPAPER_ITEM_CUSTOM;
+    sent.payload.wallpaper.items[0].available = 1U;
+    memcpy(sent.payload.wallpaper.items[0].name,
+           "Round trip", sizeof("Round trip"));
+    memcpy(sent.payload.wallpaper.items[0].blob_key,
+           "wp_00011171.bin", sizeof("wp_00011171.bin"));
+
+    assert(app_ui_post(&sent) == ESP_OK);
+    app_ui_msg_t received;
+    memset(&received, 0xa5, sizeof(received));
+    assert(app_ui_receive(&received, 0U) == ESP_OK);
+    assert(memcmp(&received, &sent, sizeof(sent)) == 0);
+    assert(app_events_deinit() == ESP_OK);
+}
+
+int main(void)
+{
+    test_battery_is_a_typed_system_state();
+    test_lifecycle_is_idempotent_and_reentrant();
+    test_preexisting_event_loop_is_not_deleted();
+    test_failed_event_loop_creation_releases_queue();
+    test_state_queue_is_fifo_and_rejects_newest_when_full();
+    test_invalid_state_messages_are_rejected();
+    test_ui_command_reaches_business_handler();
+    test_weather_session_payload_uses_final_abi();
+    test_wallpaper_payload_is_a_bounded_value_contract();
+    test_wallpaper_payload_round_trips_through_real_queue();
+    puts("EEBADGE_APP_EVENTS_HOST_OK fifo=1 full=reject_newest reinit=1 command=1");
+    return 0;
+}

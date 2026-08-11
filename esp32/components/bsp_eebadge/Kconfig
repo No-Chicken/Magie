@@ -66,4 +66,23 @@ menu "EEBadge board"
             traffic, but it works regardless of INT wiring — useful for
             bring-up, and a permanent fallback if the INT net is unusable.
 
+    config EEBADGE_TE_DIAGNOSTICS
+        bool "Measure panel TE pulse frequency"
+        depends on EEBADGE_HAS_DISPLAY
+        default n
+        help
+            Count rising edges on the board LCD TE pin and report the measured
+            frequency once per second. This is a diagnostic probe only: it
+            does not select the adapter TE synchronization render mode.
+
+    config EEBADGE_DISPLAY_DIAGNOSTICS
+        bool "Measure LVGL render and flush latency"
+        depends on EEBADGE_HAS_DISPLAY
+        default n
+        help
+            Report slow LVGL refresh cycles with render, flush submission and
+            transfer-wait timing. A separate timer reports a flush wait that
+            remains blocked for at least 250 ms. This probe is disabled in
+            production because serial logging can perturb frame timing.
+
 endmenu

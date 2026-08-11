@@ -2,10 +2,16 @@
 #include "common/lv_lib_pm.h"
 #include "common/lv_i18n.h"
 #include "common/ui_notify.h"
+#include "common/app_registry.h"
 #include "pages/ui_page_startup.h"
 #include "pages/ui_page_home.h"
 #include "pages/ui_page_home_panel.h"
 #include "pages/ui_page_settings.h"
+#include "pages/ui_page_launcher.h"
+#include "apps/wallpaper/wallpaper_app.h"
+#include "apps/weather/weather_app.h"
+#include "apps/pomodoro/pomodoro_app.h"
+#include "apps/codex_usage/codex_usage_app.h"
 
 #include "app_events.h"
 #include "bsp_eebadge.h"
@@ -18,7 +24,11 @@ static void ui_poll_timer(lv_timer_t *t)
     (void)t;
     app_ui_msg_t msg;
     while (app_ui_receive(&msg, 0) == ESP_OK) {
-        ui_page_home_panel_set_battery(msg.battery_percent);
+        if (msg.type == APP_UI_STATE_BATTERY) {
+            ui_page_home_panel_set_battery(msg.payload.battery.percent);
+            continue;
+        }
+        (void)app_registry_route_state(&msg);
     }
 }
 
@@ -53,11 +63,21 @@ void ui_init(void)
     lv_i18n_init(LV_I18N_LANG_EN);
 
     lv_lib_pm_init();
+    app_registry_init();
     lv_lib_pm_register(&ui_page_startup);
     lv_lib_pm_register(&ui_page_home);
+    lv_lib_pm_register(&ui_page_launcher);
     lv_lib_pm_register(&ui_page_settings);
+    app_registry_register(&weather_app);
+    lv_lib_pm_register(weather_app.page);
+    app_registry_register(&wallpaper_app);
+    lv_lib_pm_register(wallpaper_app.page);
+    app_registry_register(&pomodoro_app);
+    lv_lib_pm_register(pomodoro_app.page);
+    app_registry_register(&codex_usage_app);
+    lv_lib_pm_register(codex_usage_app.page);
 
-    lv_timer_create(ui_poll_timer, 50, NULL);
+    lv_timer_create(ui_poll_timer, 20, NULL);
 
     /* 注册 ANY_ID，由 on_app_event 里的 switch 决定哪些要转给页面。这样以后
        新增事件只改那个 switch，不用再加一次注册。 */

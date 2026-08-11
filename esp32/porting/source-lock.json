@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "sources": {
+    "eepakiFirmware": {
+      "description": "Validated ESP32-S3 device firmware and board integration",
+      "commit": "2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2",
+      "allowedPrefix": "firmware/esp32-s3-touch-amoled-1.75c/",
+      "rootEnvironmentVariable": "EEBADGE_EEPAKI_SOURCE_ROOT",
+      "localCandidates": [
+        "C:/EEPaki-fw"
+      ]
+    },
+    "simulator": {
+      "description": "Latest reviewed 466x466 product behavior and visual implementation",
+      "commit": "8c680fed0d8af7aadf08e38ac7f8d51e468fc04f",
+      "allowedPrefix": "simulator/",
+      "rootEnvironmentVariable": "EEBADGE_SIMULATOR_SOURCE_ROOT",
+      "localCandidates": [
+        "C:/Users/landin/Desktop/kingham/EEPaki"
+      ]
+    },
+    "pomodoroSimulator": {
+      "description": "Reviewed Pomodoro visual and interaction authority",
+      "commit": "0aa5353a5f4aba38bd76200d44fe8db16766de26",
+      "allowedPrefix": "simulator/apps/pomodoro/",
+      "rootEnvironmentVariable": "EEBADGE_SIMULATOR_SOURCE_ROOT",
+      "localCandidates": [
+        "C:/Users/landin/Desktop/kingham/EEPaki"
+      ]
+    }
+  }
+}

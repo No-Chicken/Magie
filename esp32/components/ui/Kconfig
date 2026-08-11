@@ -18,4 +18,14 @@ menu "EEBadge UI"
             depends on what is actually behind the drawer (the backdrop blur in
             particular has nothing to blur without a wallpaper).
 
+    config EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
+        bool "Open Wallpaper after startup for display diagnostics"
+        depends on EEBADGE_DISPLAY_DIAGNOSTICS
+        default n
+        help
+            Enter the Wallpaper page automatically after the startup
+            animation. This is a diagnostic-only switch used to capture
+            device rendering evidence without touch input. Keep it disabled
+            in production builds.
+
 endmenu

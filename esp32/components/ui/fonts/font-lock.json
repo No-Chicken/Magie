@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "languageMode": "english",
+  "lvFontConvVersion": "1.5.3",
+  "sourceCommit": "2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2",
+  "outputs": [
+    {
+      "path": "fonts/eepaki_font_12.c",
+      "sha256": "7caf64c228cb9bca80eb3af59e63c153461b3e3a973e83b5e18312e76d1d8679"
+    },
+    {
+      "path": "fonts/eepaki_font_16.c",
+      "sha256": "80ba0c0e2da3a6ab42381e5b77cf7d7e714ce520de8cccc5a0be0b9b74e3deed"
+    },
+    {
+      "path": "fonts/eepaki_font_18.c",
+      "sha256": "e7135fc998a8832d5126006727455524330db13ca9a8eb73094dd8e12ab5ccbe"
+    },
+    {
+      "path": "fonts/eepaki_font_20.c",
+      "sha256": "8cb90378db9ed70860a4e2e6e7a83f08008aa4541746e09b2952fe81443d72e0"
+    },
+    {
+      "path": "fonts/eepaki_font_22.c",
+      "sha256": "5676aadbd018758024e27ba60fcaf81d9415b8ce61efdd62f1fa4976958f363b"
+    },
+    {
+      "path": "fonts/eepaki_font_28.c",
+      "sha256": "2019f4598a4e2d68fc0a0da5ee1e22a04bbc9af9fd1ddcf46a5b179baecb40c1"
+    },
+    {
+      "path": "fonts/eepaki_font_36.c",
+      "sha256": "6457a919b4b0031a6af3aa0a62338c01624566542e2c283de34ad3492662e469"
+    },
+    {
+      "path": "fonts/eepaki_font_38.c",
+      "sha256": "80212333a6024038de93b7eae35669545d9d84bc4afd3767f117115e0e48765b"
+    },
+    {
+      "path": "fonts/eepaki_font_58.c",
+      "sha256": "f9390afed6fe556a888f4066ed370371126f8b91f6f6f2a2072c671df1e1e504"
+    }
+  ]
+}

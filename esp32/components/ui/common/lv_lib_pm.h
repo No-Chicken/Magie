@@ -35,8 +35,17 @@ typedef struct {
     void (*on_notify)(int id, const void *data); /*!< optional event hook, may be NULL */
 } lv_lib_pm_page_t;
 
+typedef struct {
+    void (*will_leave)(const char *page_name, void *context);
+    void (*did_enter)(const char *page_name, void *context);
+} lv_lib_pm_observer_t;
+
 /** Reset the registry. Call once before registering pages. */
 void lv_lib_pm_init(void);
+
+/** Observe accepted page lifecycle transitions without extending page types. */
+void lv_lib_pm_set_observer(const lv_lib_pm_observer_t *observer,
+                            void *context);
 
 /** Register a page. Pointer must stay valid for the app lifetime. */
 esp_err_t lv_lib_pm_register(const lv_lib_pm_page_t *page);
@@ -63,6 +72,9 @@ void lv_lib_pm_pop(void);
 /** True if lv_lib_pm_pop() would navigate somewhere (back stack is non-empty). */
 bool lv_lib_pm_can_pop(void);
 
+/** Build and show a page immediately without a slide transition. */
+esp_err_t lv_lib_pm_goto_direct(const char *name);
+
 /** Switch to the next / previous registered page (cyclic, animated). */
 void lv_lib_pm_next(void);
 void lv_lib_pm_prev(void);
@@ -78,6 +90,9 @@ const char *lv_lib_pm_current(void);
  * @param data  optional payload, may be NULL; lifetime is the caller's
  */
 void lv_lib_pm_notify(int id, const void *data);
+
+/** True while a previous screen is completing its leave animation. */
+bool lv_lib_pm_transition_active(void);
 
 #ifdef __cplusplus
 }

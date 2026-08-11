@@ -1,7 +1,62 @@
 idf_component_register(
     SRCS
         "app.c"
-        "tasks/task_demo.c"
+        "tasks/task_runtime.c"
+        "tasks/task_weather.c"
+        "tasks/task_pomodoro.c"
+        "tasks/task_codex_usage.c"
+        "tasks/task_wallpaper.c"
+        "domain/weather/weather_cache.c"
+        "domain/weather/weather_content.c"
+        "domain/weather/weather_scene.c"
+        "domain/weather/weather_state.c"
+        "domain/pomodoro/pomodoro_state.c"
+        "domain/codex_usage/codex_usage_cache.c"
+        "domain/codex_usage/codex_usage_format.c"
+        "domain/codex_usage/codex_usage_state.c"
+        "domain/wallpaper/wallpaper_state.c"
+        "providers/random/weather/weather_service_random.c"
+        "providers/random/weather/weather_random_esp32.c"
+        "providers/demo/codex_usage/codex_usage_service_fake.c"
+        "providers/ble/wallpaper/wallpaper_ble_transport.c"
+        "providers/ble/wallpaper/wallpaper_ble_fence.c"
+        "providers/ble/wallpaper/wallpaper_ble_notify_guard.c"
+        "providers/ble/wallpaper/wallpaper_owner_store.c"
+        "providers/storage/wallpaper/wallpaper_manifest.c"
+        "providers/storage/wallpaper/wallpaper_repository.c"
+        "services/wallpaper/wallpaper_protocol.c"
+        "services/wallpaper/wallpaper_io_reset_guard.c"
+        "services/wallpaper/wallpaper_io_shutdown_guard.c"
+        "services/wallpaper/wallpaper_transfer_service.c"
+        "services/wallpaper/wallpaper_io_worker.c"
     INCLUDE_DIRS "include"
-    PRIV_INCLUDE_DIRS "."
-    REQUIRES app_events)
+    PRIV_INCLUDE_DIRS
+        "."
+        "domain/weather"
+        "domain/pomodoro"
+        "domain/codex_usage"
+        "domain/wallpaper"
+        "providers/random/weather"
+        "providers/demo/codex_usage"
+        "providers/ble/wallpaper"
+        "providers/storage/wallpaper"
+        "services/wallpaper"
+    REQUIRES app_events eebadge_storage
+    PRIV_REQUIRES
+        esp_timer
+        esp_hw_support
+        bt
+        nvs_flash
+        spiffs)
+
+# ESP-IDF v5.5.4 ble_store_nvs.c compares adjacent bond records behind a
+# runtime count guard. With the product-required MAX_BONDS=1, GCC 14
+# constant-folds the one-element backing array and promotes the unreachable
+# i+1 diagnostic to -Werror=array-bounds. Keep the one-bond security contract
+# and demote only that vendored translation unit's diagnostic; do not weaken
+# warnings for application code or the rest of the Bluetooth component.
+idf_component_get_property(wallpaper_bt_component bt COMPONENT_LIB)
+set_source_files_properties(
+    "$ENV{IDF_PATH}/components/bt/host/nimble/nimble/nimble/host/store/config/src/ble_store_nvs.c"
+    TARGET_DIRECTORY ${wallpaper_bt_component}
+    PROPERTIES COMPILE_OPTIONS "-Wno-error=array-bounds")

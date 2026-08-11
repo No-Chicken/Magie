@@ -1475,4 +1475,3 @@ lv_font_t font_cjk_18 = {
 
 
 #endif /*#if FONT_CJK_18*/
-

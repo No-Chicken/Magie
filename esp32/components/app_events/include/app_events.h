@@ -16,9 +16,13 @@
  */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "esp_event.h"
+#include "eebadge/events/app_event_ids.h"
+#include "eebadge/events/ui_command.h"
+#include "eebadge/events/ui_state.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,12 +30,10 @@ extern "C" {
 
 /* ---------------- Channel 1: UI data queue ---------------- */
 
-/** Data pushed from business tasks to the UI. Extend as the app grows. */
-typedef struct {
-    int32_t battery_percent;   /*!< 电池电量 0..100，显示在下拉栏里 */
-} app_ui_msg_t;
-
-/** Post a UI data message (business side). Non-blocking; drops if full. */
+/**
+ * Post a typed UI state value (business side).
+ * Non-blocking; preserves queued FIFO values and rejects the newest if full.
+ */
 esp_err_t app_ui_post(const app_ui_msg_t *msg);
 
 /**
@@ -45,13 +47,6 @@ esp_err_t app_ui_receive(app_ui_msg_t *msg, uint32_t ticks_to_wait);
 
 ESP_EVENT_DECLARE_BASE(APP_EVENTS);
 
-/** System-wide event ids posted on the APP_EVENTS base. */
-typedef enum {
-    APP_EVT_LANG_CHANGED = 1,   /*!< UI language switched */
-    APP_EVT_LOW_BATTERY,        /*!< (placeholder) battery low */
-    APP_EVT_SETTINGS_CHANGED,   /*!< a setting changed from a non-UI source */
-} app_event_id_t;
-
 /** Post a broadcast event. Handlers run in the default event loop task. */
 esp_err_t app_event_post(app_event_id_t id, const void *data, size_t data_size);
 
@@ -59,10 +54,30 @@ esp_err_t app_event_post(app_event_id_t id, const void *data, size_t data_size);
 esp_err_t app_event_handler_register(app_event_id_t id,
                                      esp_event_handler_t handler, void *arg);
 
+/** Validate and post a typed UI-to-business command by value. */
+esp_err_t app_ui_command_post(const app_ui_command_t *command);
+
+typedef struct {
+    uint32_t ui_posted;
+    uint32_t ui_received;
+    uint32_t ui_dropped_full;
+    uint32_t ui_invalid;
+    uint32_t command_invalid;
+} app_events_diagnostics_t;
+
+/** Copy the current non-blocking queue/validation diagnostic counters. */
+esp_err_t app_events_diagnostics_get(app_events_diagnostics_t *diagnostics);
+
 /* ---------------- Lifecycle ---------------- */
 
 /** Create the UI queue and the default esp_event loop. Idempotent. */
 esp_err_t app_events_init(void);
+
+/**
+ * Delete component-owned resources. Idempotent.
+ * A default event loop that existed before init remains owned by its creator.
+ */
+esp_err_t app_events_deinit(void);
 
 #ifdef __cplusplus
 }

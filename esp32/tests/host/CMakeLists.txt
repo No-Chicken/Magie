@@ -1,0 +1,304 @@
+cmake_minimum_required(VERSION 3.16)
+project(eebadge_host_tests C)
+
+if(NOT DEFINED EEBADGE_PROJECT_ROOT)
+    message(FATAL_ERROR "EEBADGE_PROJECT_ROOT is required")
+endif()
+
+add_executable(app_events_test
+    app_events_test.c
+    fakes/fake_runtime.c
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/app_events.c)
+
+target_compile_features(app_events_test PRIVATE c_std_11)
+target_compile_options(app_events_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(app_events_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+
+add_executable(display_disc_mask_test
+    display_disc_mask_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_display_mask.c)
+target_compile_features(display_disc_mask_test PRIVATE c_std_11)
+target_compile_options(display_disc_mask_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(display_disc_mask_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include)
+add_custom_target(display_disc_mask_test_run ALL
+    COMMAND $<TARGET_FILE:display_disc_mask_test>
+    DEPENDS display_disc_mask_test)
+
+add_executable(wallpaper_rgb565_blit_test
+    wallpaper_rgb565_blit_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_rgb565_blit.c)
+target_compile_features(
+    wallpaper_rgb565_blit_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_rgb565_blit_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rgb565_blit_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper)
+add_custom_target(wallpaper_rgb565_blit_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rgb565_blit_test>
+    DEPENDS wallpaper_rgb565_blit_test)
+
+add_executable(domain_models_test
+    domain_models_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather/weather_cache.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather/weather_content.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather/weather_scene.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather/weather_state.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/pomodoro/pomodoro_state.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/codex_usage/codex_usage_cache.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/codex_usage/codex_usage_format.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/codex_usage/codex_usage_state.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/random/weather/weather_service_random.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage/codex_usage_service_fake.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_weather.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_pomodoro.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_codex_usage.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c)
+
+target_compile_features(domain_models_test PRIVATE c_std_11)
+target_compile_options(domain_models_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(domain_models_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/pomodoro
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/codex_usage
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/random/weather
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/demo/codex_usage
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+
+add_executable(page_manager_test
+    page_manager_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_pm.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/app_registry.c)
+
+target_compile_features(page_manager_test PRIVATE c_std_11)
+target_compile_options(page_manager_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(page_manager_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+
+add_executable(lvgl_timer_ownership_test
+    lvgl_timer_ownership_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_pm.c)
+
+target_compile_features(lvgl_timer_ownership_test PRIVATE c_std_11)
+target_compile_options(lvgl_timer_ownership_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(lvgl_timer_ownership_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common)
+
+add_executable(app_interaction_bindings_test
+    app_interaction_bindings_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_controller.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_controller.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_controller.c)
+
+target_compile_features(app_interaction_bindings_test PRIVATE c_std_11)
+target_compile_options(app_interaction_bindings_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(app_interaction_bindings_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/weather
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/codex_usage
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/weather
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather)
+
+add_executable(wallpaper_bsp_image_test
+    app_interaction_bindings_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_image.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
+target_compile_definitions(
+    wallpaper_bsp_image_test PRIVATE WALLPAPER_BSP_HOST_TEST=1)
+target_compile_features(wallpaper_bsp_image_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_bsp_image_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_bsp_image_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(wallpaper_bsp_image_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_bsp_image_test>
+    DEPENDS wallpaper_bsp_image_test)
+
+add_executable(pomodoro_view_test
+    pomodoro_view_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c)
+
+target_compile_features(pomodoro_view_test PRIVATE c_std_11)
+target_compile_options(pomodoro_view_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(pomodoro_view_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro)
+
+add_custom_target(pomodoro_view_test_run ALL
+    COMMAND $<TARGET_FILE:pomodoro_view_test>
+    DEPENDS pomodoro_view_test)
+
+add_executable(wallpaper_protocol_test
+    wallpaper_protocol_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c)
+
+target_compile_features(wallpaper_protocol_test PRIVATE c_std_11)
+target_compile_options(wallpaper_protocol_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_protocol_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+
+add_custom_target(wallpaper_protocol_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_protocol_test>
+    DEPENDS wallpaper_protocol_test)
+
+add_executable(wallpaper_transfer_service_test
+    wallpaper_transfer_service_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_transfer_service.c)
+
+target_compile_features(wallpaper_transfer_service_test PRIVATE c_std_11)
+target_compile_options(wallpaper_transfer_service_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_transfer_service_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+
+add_custom_target(wallpaper_transfer_service_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_transfer_service_test>
+    DEPENDS wallpaper_transfer_service_test)
+
+add_executable(wallpaper_owner_test
+    wallpaper_owner_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_owner_store.c)
+
+target_compile_features(wallpaper_owner_test PRIVATE c_std_11)
+target_compile_options(wallpaper_owner_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_owner_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+
+add_custom_target(wallpaper_owner_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_owner_test>
+    DEPENDS wallpaper_owner_test)
+
+add_executable(wallpaper_ble_fence_test
+    wallpaper_ble_fence_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_fence.c)
+target_compile_features(wallpaper_ble_fence_test PRIVATE c_std_11)
+target_compile_options(wallpaper_ble_fence_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_ble_fence_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+add_custom_target(wallpaper_ble_fence_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_ble_fence_test>
+    DEPENDS wallpaper_ble_fence_test)
+
+add_executable(wallpaper_io_reset_guard_test
+    wallpaper_io_reset_guard_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_io_reset_guard.c)
+target_compile_features(wallpaper_io_reset_guard_test PRIVATE c_std_11)
+target_compile_options(wallpaper_io_reset_guard_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_io_reset_guard_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_io_reset_guard_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_io_reset_guard_test>
+    DEPENDS wallpaper_io_reset_guard_test)
+
+add_executable(wallpaper_io_shutdown_guard_test
+    wallpaper_io_shutdown_guard_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_io_shutdown_guard.c)
+target_compile_features(wallpaper_io_shutdown_guard_test PRIVATE c_std_11)
+target_compile_options(wallpaper_io_shutdown_guard_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_io_shutdown_guard_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_io_shutdown_guard_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_io_shutdown_guard_test>
+    DEPENDS wallpaper_io_shutdown_guard_test)
+
+add_executable(wallpaper_ble_notify_guard_test
+    wallpaper_ble_notify_guard_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.c)
+target_compile_features(wallpaper_ble_notify_guard_test PRIVATE c_std_11)
+target_compile_options(wallpaper_ble_notify_guard_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_ble_notify_guard_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+add_custom_target(wallpaper_ble_notify_guard_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_ble_notify_guard_test>
+    DEPENDS wallpaper_ble_notify_guard_test)
+
+add_executable(wallpaper_repository_test
+    wallpaper_repository_test.c
+    fakes/fake_wallpaper_storage.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c)
+
+target_compile_features(wallpaper_repository_test PRIVATE c_std_11)
+target_compile_options(wallpaper_repository_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_repository_test PRIVATE
+    fakes
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper)
+
+add_custom_target(wallpaper_repository_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_repository_test>
+    DEPENDS wallpaper_repository_test)
+
+add_executable(storage_adapter_test
+    storage_adapter_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
+target_compile_features(storage_adapter_test PRIVATE c_std_11)
+target_compile_options(storage_adapter_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(storage_adapter_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(storage_adapter_test_run ALL
+    COMMAND $<TARGET_FILE:storage_adapter_test>
+    DEPENDS storage_adapter_test)
+
+add_executable(spiffs_mount_test
+    spiffs_mount_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
+target_compile_definitions(spiffs_mount_test PRIVATE ESP_PLATFORM=1)
+target_compile_features(spiffs_mount_test PRIVATE c_std_11)
+target_compile_options(spiffs_mount_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(spiffs_mount_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(spiffs_mount_test_run ALL
+    COMMAND $<TARGET_FILE:spiffs_mount_test>
+    DEPENDS spiffs_mount_test)

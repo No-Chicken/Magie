@@ -3956,4 +3956,3 @@ lv_font_t font_cjk_36 = {
 
 
 #endif /*#if FONT_CJK_36*/
-

@@ -1,0 +1,34 @@
+{
+    "schemaVersion":  1,
+    "sourceCommit":  "8c680fed0d8af7aadf08e38ac7f8d51e468fc04f",
+    "assets":  [
+                   {
+                       "path":  "assets/weather/weather_paper_assets.c",
+                       "sha256":  "ab5200519db56804633fd3a9926d6210d695ef5463dcfb079d46900af61a16f5"
+                   },
+                   {
+                       "path":  "assets/weather/weather_paper_assets.h",
+                       "sha256":  "9dd003c30808281f84b594beda17eec886b51c8c3214c8a9f11fa9fb419f15a2"
+                   },
+                   {
+                       "path":  "assets/wallpaper/wallpaper_assets.c",
+                       "sha256":  "78240d643367ad3cc0045d8fa84c69010ca9ddc87f365df862a74ce09b63270c"
+                   },
+                   {
+                       "path":  "assets/wallpaper/wallpaper_assets.h",
+                       "sha256":  "4c835e21290323ad27d434d7b7178e38d262513cd92f405c2421093387a6b95d"
+                   }
+               ],
+    "wallpaperBuiltIn":  {
+                             "name":  "eepaki",
+                             "sourcePath":  "assets/wallpaper/source/eepaki_builtin.png",
+                             "originalSourceSha256":  "281513ebc722e0a2c2e6e35cb7df93381a7315c1d6a9e954aaa5fedc0a6ffd9c",
+                             "normalizedPngSha256":  "bb85223369e5c2356016b7f617678e797289e7b2227f319a90628a979ca445e2",
+                             "rgb565LeSha256":  "62af4779776057b6d6c55a426330e4a6e537b643e5d7b577bc1b365dd9ecd15a",
+                             "width":  466,
+                             "height":  466,
+                             "rgb565ByteCount":  434312,
+                             "colorFormat":  "RGB565",
+                             "byteOrder":  "little-endian"
+                         }
+}

@@ -1,0 +1,199 @@
+#pragma once
+
+#include <stdint.h>
+#include "eebadge/events/app_event_ids.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define APP_UI_MSG_VERSION 8U
+#define APP_UI_QUEUE_CAPACITY 16U
+#define APP_UI_WALLPAPER_PAGE_ITEMS 4U
+#define APP_UI_WALLPAPER_NAME_BYTES 32U
+#define APP_UI_WALLPAPER_BLOB_KEY_BYTES 32U
+#define APP_UI_WALLPAPER_PASSKEY_BYTES 7U
+
+typedef enum {
+    APP_UI_STATE_NONE = 0,
+    APP_UI_STATE_DEMO_COUNTER,
+    APP_UI_STATE_LAUNCHER,
+    APP_UI_STATE_WALLPAPER,
+    APP_UI_STATE_WEATHER,
+    APP_UI_STATE_CODEX_USAGE,
+    APP_UI_STATE_POMODORO,
+    APP_UI_STATE_BATTERY,
+    APP_UI_STATE_COUNT
+} app_ui_state_type_t;
+
+typedef struct {
+    int32_t counter;
+} app_ui_demo_counter_state_t;
+
+typedef struct {
+    int32_t percent;
+} app_ui_battery_state_t;
+
+typedef struct {
+    uint8_t page_index;
+    uint8_t page_count;
+    uint8_t focused_app;
+    uint8_t reserved;
+} app_ui_launcher_state_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_ITEM_BUILT_IN = 0,
+    APP_UI_WALLPAPER_ITEM_CUSTOM
+} app_ui_wallpaper_item_kind_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_BLE_CLOSED = 0,
+    APP_UI_WALLPAPER_BLE_STARTING,
+    APP_UI_WALLPAPER_BLE_ACTIVE,
+    APP_UI_WALLPAPER_BLE_STOPPING
+} app_ui_wallpaper_ble_lifecycle_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_BLE_STATUS_IDLE = 0,
+    APP_UI_WALLPAPER_BLE_STATUS_ADVERTISING,
+    APP_UI_WALLPAPER_BLE_STATUS_PAIRING,
+    APP_UI_WALLPAPER_BLE_STATUS_READY,
+    APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING,
+    APP_UI_WALLPAPER_BLE_STATUS_ERROR
+} app_ui_wallpaper_ble_status_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_ERROR_NONE = 0x0000,
+    APP_UI_WALLPAPER_ERROR_UNSUPPORTED_VERSION = 0x0001,
+    APP_UI_WALLPAPER_ERROR_NOT_OWNER = 0x0002,
+    APP_UI_WALLPAPER_ERROR_AUTH_REQUIRED = 0x0003,
+    APP_UI_WALLPAPER_ERROR_BUSY = 0x0004,
+    APP_UI_WALLPAPER_ERROR_INVALID_FORMAT = 0x0005,
+    APP_UI_WALLPAPER_ERROR_INVALID_LENGTH = 0x0006,
+    APP_UI_WALLPAPER_ERROR_INVALID_OFFSET = 0x0007,
+    APP_UI_WALLPAPER_ERROR_CHUNK_CRC_MISMATCH = 0x0008,
+    APP_UI_WALLPAPER_ERROR_IMAGE_SHA_MISMATCH = 0x0009,
+    APP_UI_WALLPAPER_ERROR_FLASH_FULL = 0x000a,
+    APP_UI_WALLPAPER_ERROR_FLASH_IO = 0x000b,
+    APP_UI_WALLPAPER_ERROR_TIMEOUT = 0x000c,
+    APP_UI_WALLPAPER_ERROR_TRANSFER_NOT_FOUND = 0x000d,
+    APP_UI_WALLPAPER_ERROR_INTERNAL = 0x000e,
+    APP_UI_WALLPAPER_ERROR_DELETE_FAILED = 0x000f
+} app_ui_wallpaper_error_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_DELETE_CLOSED = 0,
+    APP_UI_WALLPAPER_DELETE_REVEALED,
+    APP_UI_WALLPAPER_DELETE_ARMED,
+    APP_UI_WALLPAPER_DELETE_PENDING
+} app_ui_wallpaper_delete_state_t;
+
+typedef struct {
+    uint32_t item_id;
+    uint8_t kind;
+    uint8_t available;
+    char name[APP_UI_WALLPAPER_NAME_BYTES];
+    char blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES];
+} app_ui_wallpaper_item_t;
+
+typedef struct {
+    uint32_t selected_item_id;
+    uint32_t transfer_received_bytes;
+    uint32_t transfer_total_bytes;
+    uint16_t total_count;
+    uint16_t custom_capacity;
+    uint16_t page_offset;
+    uint16_t error_code;
+    uint8_t item_count;
+    uint8_t page;
+    uint8_t hold_active;
+    uint8_t hold_percent;
+    uint8_t exit_requested;
+    uint8_t ble_lifecycle;
+    uint8_t ble_status;
+    char passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES];
+    app_ui_wallpaper_item_t items[APP_UI_WALLPAPER_PAGE_ITEMS];
+    uint8_t delete_state;
+    uint16_t focused_visible_index;
+    uint16_t transition_target_visible_index;
+    int8_t transition_direction;
+    uint8_t transition_active;
+} app_ui_wallpaper_state_t;
+
+typedef enum {
+    APP_UI_WEATHER_STATUS_READY = 0,
+    APP_UI_WEATHER_STATUS_ERROR
+} app_ui_weather_status_t;
+
+typedef struct {
+    uint8_t condition;
+    uint8_t theme;
+    uint8_t status;
+    uint8_t hold_active;
+    uint8_t hold_percent;
+    uint8_t exit_requested;
+    int16_t temperature_c;
+    uint16_t humidity_percent;
+    char name[24];
+    char description[48];
+    char metric[32];
+} app_ui_weather_state_t;
+
+typedef struct {
+    uint32_t session_percent;
+    uint32_t weekly_percent;
+    uint32_t cached_age_seconds;
+    uint8_t status;
+    uint8_t page;
+    uint8_t has_today;
+    uint8_t hold_active;
+    uint8_t hold_percent;
+    uint8_t exit_requested;
+    uint8_t reserved[2];
+    char plan[32];
+    char token_text[16];
+} app_ui_codex_usage_state_t;
+
+typedef struct {
+    uint32_t remaining_seconds;
+    uint32_t duration_seconds;
+    uint8_t phase;
+    uint8_t running;
+    uint8_t focus_ordinal;
+    uint8_t hold_active;
+    uint8_t hold_percent;
+    uint8_t exit_requested;
+    uint8_t reserved[2];
+} app_ui_pomodoro_state_t;
+
+typedef union {
+    app_ui_demo_counter_state_t demo_counter;
+    app_ui_battery_state_t battery;
+    app_ui_launcher_state_t launcher;
+    app_ui_wallpaper_state_t wallpaper;
+    app_ui_weather_state_t weather;
+    app_ui_codex_usage_state_t codex_usage;
+    app_ui_pomodoro_state_t pomodoro;
+} app_ui_state_payload_t;
+
+typedef struct {
+    uint16_t version;
+    uint16_t size;
+    app_id_t app_id;
+    app_ui_state_type_t type;
+    uint32_t sequence;
+    uint64_t timestamp_ms;
+    app_ui_state_payload_t payload;
+} app_ui_msg_t;
+
+#define APP_UI_MSG_INITIALIZER(app_value, type_value) \
+    {                                                  \
+        .version = APP_UI_MSG_VERSION,                 \
+        .size = (uint16_t)sizeof(app_ui_msg_t),        \
+        .app_id = (app_value),                         \
+        .type = (type_value),                          \
+    }
+
+#ifdef __cplusplus
+}
+#endif
