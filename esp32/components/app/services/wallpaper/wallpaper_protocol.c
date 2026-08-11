@@ -47,7 +47,7 @@ static bool checked_add_size(size_t left, size_t right, size_t *sum)
     return true;
 }
 
-static wallpaper_protocol_result_t decode_common_header(
+static wallpaper_protocol_result_t inspect_common_header(
     const uint8_t *bytes, size_t length, wallpaper_frame_header_t *header)
 {
     if (bytes == NULL || header == NULL) {
@@ -58,10 +58,6 @@ static wallpaper_protocol_result_t decode_common_header(
     }
     if (memcmp(bytes, "EEPW", 4U) != 0) {
         return WALLPAPER_PROTOCOL_INVALID_MAGIC;
-    }
-    if (bytes[4] != WALLPAPER_PROTOCOL_VERSION_V1 &&
-        bytes[4] != WALLPAPER_PROTOCOL_VERSION_V2) {
-        return WALLPAPER_PROTOCOL_UNSUPPORTED_VERSION;
     }
     *header = (wallpaper_frame_header_t){
         .version = bytes[4],
@@ -77,7 +73,7 @@ bool wallpaper_protocol_inspect_header(
 {
     wallpaper_frame_header_t decoded;
     if (output == NULL ||
-        decode_common_header(bytes, length, &decoded) !=
+        inspect_common_header(bytes, length, &decoded) !=
             WALLPAPER_PROTOCOL_OK) {
         return false;
     }
@@ -93,9 +89,13 @@ static wallpaper_protocol_result_t decode_header(
     }
     wallpaper_frame_header_t common;
     const wallpaper_protocol_result_t common_result =
-        decode_common_header(bytes, length, &common);
+        inspect_common_header(bytes, length, &common);
     if (common_result != WALLPAPER_PROTOCOL_OK) {
         return common_result;
+    }
+    if (common.version != WALLPAPER_PROTOCOL_VERSION_V1 &&
+        common.version != WALLPAPER_PROTOCOL_VERSION_V2) {
+        return WALLPAPER_PROTOCOL_UNSUPPORTED_VERSION;
     }
 
     size_t expected_length;

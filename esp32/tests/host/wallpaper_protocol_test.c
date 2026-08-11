@@ -267,6 +267,40 @@ static void test_control_rejects_invalid_envelopes_and_format(void)
            WALLPAPER_PROTOCOL_INVALID_LENGTH);
 }
 
+static void test_common_header_inspection_preserves_raw_identity(void)
+{
+    static const uint8_t unsupported[WALLPAPER_FRAME_HEADER_BYTES] = {
+        0x45, 0x45, 0x50, 0x57, 0x03, 0x01, 0x00, 0x00,
+        0x40, 0x30, 0x20, 0x10,
+    };
+    wallpaper_frame_header_t header;
+    memset(&header, 0xa5, sizeof(header));
+    assert(wallpaper_protocol_inspect_header(
+        unsupported, sizeof(unsupported), &header));
+    assert(header.version == 3U);
+    assert(header.opcode == WALLPAPER_OP_BEGIN);
+    assert(header.payload_length == 0U);
+    assert(header.transfer_id == UINT32_C(0x10203040));
+
+    wallpaper_control_frame_t control;
+    assert(wallpaper_protocol_decode_control(
+               unsupported, sizeof(unsupported), &control) ==
+           WALLPAPER_PROTOCOL_UNSUPPORTED_VERSION);
+
+    memset(&header, 0xa5, sizeof(header));
+    const wallpaper_frame_header_t unchanged = header;
+    assert(!wallpaper_protocol_inspect_header(
+        unsupported, sizeof(unsupported) - 1U, &header));
+    assert(memcmp(&header, &unchanged, sizeof(header)) == 0);
+
+    uint8_t bad_magic[sizeof(unsupported)];
+    memcpy(bad_magic, unsupported, sizeof(bad_magic));
+    bad_magic[0] = 0U;
+    assert(!wallpaper_protocol_inspect_header(
+        bad_magic, sizeof(bad_magic), &header));
+    assert(memcmp(&header, &unchanged, sizeof(header)) == 0);
+}
+
 static void test_data_golden_crc_and_boundaries(void)
 {
     wallpaper_data_frame_t frame;
@@ -918,6 +952,7 @@ int main(void)
     test_utf8_branch_matrix();
     test_header_only_control_vectors_and_every_opcode();
     test_control_rejects_invalid_envelopes_and_format();
+    test_common_header_inspection_preserves_raw_identity();
     test_data_golden_crc_and_boundaries();
     test_data_rejects_malformed_frames();
     test_status_golden_vectors_and_all_response_opcodes();

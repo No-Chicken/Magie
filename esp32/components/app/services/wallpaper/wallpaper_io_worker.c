@@ -222,38 +222,39 @@ static wallpaper_error_code_t protocol_error(
     return WALLPAPER_ERROR_INTERNAL;
 }
 
-static wallpaper_status_frame_t wallpaper_io_decoder_error_status(
+static bool wallpaper_io_supported_protocol_version(uint8_t version)
+{
+    return version == WALLPAPER_PROTOCOL_VERSION_V1 ||
+           version == WALLPAPER_PROTOCOL_VERSION_V2;
+}
+
+static wallpaper_status_frame_t wallpaper_io_local_error_status(
     const wallpaper_transfer_service_t *transfer,
-    bool wire_header_recognized,
-    const wallpaper_frame_header_t *wire_header,
-    wallpaper_protocol_result_t decode,
+    bool request_header_recognized,
+    const wallpaper_frame_header_t *request_header,
+    wallpaper_error_code_t error_code,
     uint16_t repository_count, uint16_t repository_capacity)
 {
     uint8_t version = WALLPAPER_PROTOCOL_VERSION_V1;
     uint32_t transfer_id = 0U;
     uint32_t next_offset = 0U;
-    bool active_session = false;
-    wallpaper_error_code_t error_code = protocol_error(decode);
     if (transfer != NULL) {
-        if (transfer->negotiated_protocol_version ==
-                WALLPAPER_PROTOCOL_VERSION_V1 ||
-            transfer->negotiated_protocol_version ==
-                WALLPAPER_PROTOCOL_VERSION_V2) {
+        if (transfer->wallpaper_open &&
+            wallpaper_io_supported_protocol_version(
+                transfer->negotiated_protocol_version)) {
             version = transfer->negotiated_protocol_version;
-            active_session = transfer->staging_live;
         }
         if (transfer->staging_live) {
+            transfer_id = transfer->transfer_id;
             next_offset = transfer->next_offset;
         }
     }
-    if (wire_header_recognized && wire_header != NULL) {
-        transfer_id = wire_header->transfer_id;
-        if (active_session) {
-            if (wire_header->version != version) {
-                error_code = WALLPAPER_ERROR_UNSUPPORTED_VERSION;
-            }
-        } else {
-            version = wire_header->version;
+    if (request_header_recognized && request_header != NULL) {
+        transfer_id = request_header->transfer_id;
+        if ((transfer == NULL || !transfer->wallpaper_open) &&
+            wallpaper_io_supported_protocol_version(
+                request_header->version)) {
+            version = request_header->version;
         }
     }
     return (wallpaper_status_frame_t){
@@ -263,6 +264,49 @@ static wallpaper_status_frame_t wallpaper_io_decoder_error_status(
         .state = WALLPAPER_STATE_ERROR,
         .error_code = error_code,
         .next_offset = next_offset,
+        .repository_count = repository_count,
+        .repository_capacity = repository_capacity,
+    };
+}
+
+static wallpaper_status_frame_t wallpaper_io_decoder_error_status(
+    const wallpaper_transfer_service_t *transfer,
+    bool wire_header_recognized,
+    const wallpaper_frame_header_t *wire_header,
+    wallpaper_protocol_result_t decode,
+    uint16_t repository_count, uint16_t repository_capacity)
+{
+    wallpaper_status_frame_t status = wallpaper_io_local_error_status(
+        transfer, wire_header_recognized, wire_header,
+        protocol_error(decode), repository_count,
+        repository_capacity);
+    if (wire_header_recognized && wire_header != NULL &&
+        transfer != NULL && transfer->wallpaper_open &&
+        wallpaper_io_supported_protocol_version(
+            transfer->negotiated_protocol_version) &&
+        wire_header->version !=
+            transfer->negotiated_protocol_version) {
+        status.error_code = WALLPAPER_ERROR_UNSUPPORTED_VERSION;
+    }
+    return status;
+}
+
+static wallpaper_status_frame_t wallpaper_io_ready_status(
+    const wallpaper_transfer_service_t *transfer,
+    bool negotiated_session,
+    uint16_t repository_count, uint16_t repository_capacity)
+{
+    uint8_t version = WALLPAPER_PROTOCOL_VERSION_V1;
+    if (negotiated_session && transfer != NULL &&
+        transfer->wallpaper_open &&
+        wallpaper_io_supported_protocol_version(
+            transfer->negotiated_protocol_version)) {
+        version = transfer->negotiated_protocol_version;
+    }
+    return (wallpaper_status_frame_t){
+        .version = version,
+        .opcode = WALLPAPER_OP_READY,
+        .state = WALLPAPER_STATE_IDLE,
         .repository_count = repository_count,
         .repository_capacity = repository_capacity,
     };
@@ -666,14 +710,12 @@ static bool publish_wire_status(
         &worker->transport, bytes, length);
 }
 
-static bool publish_idle_status(wallpaper_io_worker_t *worker)
+static bool publish_idle_status(
+    wallpaper_io_worker_t *worker, bool negotiated_session)
 {
-    const wallpaper_status_frame_t status = {
-        .opcode = WALLPAPER_OP_READY,
-        .state = WALLPAPER_STATE_IDLE,
-        .repository_count = repository_count(worker),
-        .repository_capacity = repository_capacity(worker),
-    };
+    const wallpaper_status_frame_t status = wallpaper_io_ready_status(
+        &worker->transfer, negotiated_session, repository_count(worker),
+        repository_capacity(worker));
     uint8_t bytes[WALLPAPER_STATUS_FRAME_BYTES];
     _Static_assert(
         WALLPAPER_STATUS_FRAME_BYTES == 32U,
@@ -709,7 +751,7 @@ static void radio_start_before_advertising(void *ctx)
 {
     const radio_start_context_t *start = ctx;
     wallpaper_io_playback_session_replace(&start->worker->transfer);
-    (void)publish_idle_status(start->worker);
+    (void)publish_idle_status(start->worker, false);
 }
 
 static bool radio_start_advertising(
@@ -772,23 +814,15 @@ static wallpaper_transfer_peer_t transfer_peer(
     return peer;
 }
 
-static wallpaper_status_frame_t error_status(
+static void publish_delete_busy(
     wallpaper_io_worker_t *worker,
-    wallpaper_error_code_t error)
+    bool request_header_recognized,
+    const wallpaper_frame_header_t *request_header)
 {
-    return (wallpaper_status_frame_t){
-        .opcode = WALLPAPER_OP_ERROR,
-        .state = WALLPAPER_STATE_ERROR,
-        .error_code = error,
-        .repository_count = repository_count(worker),
-        .repository_capacity = repository_capacity(worker),
-    };
-}
-
-static void publish_delete_busy(wallpaper_io_worker_t *worker)
-{
-    const wallpaper_status_frame_t status =
-        error_status(worker, WALLPAPER_ERROR_BUSY);
+    const wallpaper_status_frame_t status = wallpaper_io_local_error_status(
+        &worker->transfer, request_header_recognized, request_header,
+        WALLPAPER_ERROR_BUSY, repository_count(worker),
+        repository_capacity(worker));
     (void)publish_wire_status(worker, &status);
     publish_transfer_state(worker, &status);
 }
@@ -846,7 +880,9 @@ static void handle_control_frame(
     if ((frame.opcode == WALLPAPER_OP_BEGIN ||
          frame.opcode == WALLPAPER_OP_COMMIT) &&
         !acquire_or_hold_transfer_owner(worker)) {
-        publish_delete_busy(worker);
+        publish_delete_busy(
+            worker, event->wire_header_recognized,
+            &event->wire_header);
         return;
     }
     const wallpaper_transfer_peer_t peer = transfer_peer(event);
@@ -902,7 +938,9 @@ static void handle_data_frame(
         return;
     }
     if (!acquire_or_hold_transfer_owner(worker)) {
-        publish_delete_busy(worker);
+        publish_delete_busy(
+            worker, event->wire_header_recognized,
+            &event->wire_header);
         return;
     }
     const wallpaper_transfer_result_t result =
@@ -929,7 +967,7 @@ static void handle_secured(
         wallpaper_ble_transport_authorize_connection(
             &worker->transport, event->connection_handle,
             event->connection_incarnation, event->peer, true);
-        (void)publish_idle_status(worker);
+        (void)publish_idle_status(worker, true);
         publish_ble_state(
             worker, APP_UI_WALLPAPER_BLE_ACTIVE,
             APP_UI_WALLPAPER_BLE_STATUS_READY,
@@ -981,7 +1019,10 @@ static void handle_transport_event(
         handle_data_frame(worker, event);
     } else if (event->type == WALLPAPER_BLE_EVENT_BUSY) {
         const wallpaper_status_frame_t status =
-            error_status(worker, WALLPAPER_ERROR_BUSY);
+            wallpaper_io_local_error_status(
+                &worker->transfer, false, NULL,
+                WALLPAPER_ERROR_BUSY, repository_count(worker),
+                repository_capacity(worker));
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
     }
@@ -1265,7 +1306,7 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
             wallpaper_transfer_service_factory_reset(
                 &worker->transfer, repository_count(worker),
                 repository_capacity(worker));
-        (void)publish_idle_status(worker);
+        (void)publish_idle_status(worker, false);
         reset_succeeded =
             status.error_code == WALLPAPER_ERROR_NONE;
     }
@@ -1389,7 +1430,7 @@ static esp_err_t initialize_worker_io(wallpaper_io_worker_t *worker)
             MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
         (unsigned)heap_caps_get_largest_free_block(
             MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
-    (void)publish_idle_status(worker);
+    (void)publish_idle_status(worker, false);
     return ESP_OK;
 }
 

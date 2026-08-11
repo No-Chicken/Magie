@@ -697,7 +697,7 @@ static void test_v2_bad_chunk_crc_preserves_wire_identity(void)
     static const uint8_t expected_unrecognized[
         WALLPAPER_STATUS_FRAME_BYTES] = {
         0x45, 0x45, 0x50, 0x57, 0x02, 0xff, 0x14, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x0e, 0x00,
+        0x40, 0x30, 0x20, 0x10, 0x05, 0x00, 0x0e, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
         0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     };
@@ -812,6 +812,208 @@ static void test_v2_bad_chunk_crc_preserves_wire_identity(void)
     status = wallpaper_transfer_service_abort(
         &fixture.service, owner_a(), TEST_TRANSFER_ID,
         WALLPAPER_PROTOCOL_VERSION_V1, 22U);
+    assert(status.opcode == WALLPAPER_OP_ABORTED);
+}
+
+static void test_negotiated_v2_decoder_errors_keep_session_identity(void)
+{
+    static const uint8_t malformed_v1[] = {
+        0x45, 0x45, 0x50, 0x57, 0x01, 0x05, 0x10, 0x00,
+        0x40, 0x30, 0x20, 0x10, 0x00, 0x00, 0x00, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0xcd, 0xfb, 0x3c, 0xb6,
+        0x01, 0x02, 0x03, 0x05,
+    };
+    static const uint8_t expected_before_begin[
+        WALLPAPER_STATUS_FRAME_BYTES] = {
+        0x45, 0x45, 0x50, 0x57, 0x02, 0xff, 0x14, 0x00,
+        0x40, 0x30, 0x20, 0x10, 0x05, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    static const uint8_t expected_unsupported_active[
+        WALLPAPER_STATUS_FRAME_BYTES] = {
+        0x45, 0x45, 0x50, 0x57, 0x02, 0xff, 0x14, 0x00,
+        0x40, 0x30, 0x20, 0x10, 0x05, 0x00, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_status_frame_t status = require_status(query_version(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 1U));
+    assert(status.opcode == WALLPAPER_OP_READY);
+    assert(!fixture.service.staging_live);
+
+    wallpaper_frame_header_t header;
+    wallpaper_data_frame_t frame;
+    assert(wallpaper_protocol_inspect_header(
+        malformed_v1, sizeof(malformed_v1), &header));
+    wallpaper_protocol_result_t decode = wallpaper_protocol_decode_data(
+        malformed_v1, sizeof(malformed_v1), &frame);
+    assert(decode == WALLPAPER_PROTOCOL_CRC_MISMATCH);
+    status = wallpaper_io_decoder_error_status(
+        &fixture.service, true, &header, decode,
+        fixture.service.repository_count,
+        fixture.service.repository_capacity);
+    uint8_t encoded[WALLPAPER_STATUS_FRAME_BYTES];
+    memset(encoded, 0xa5, sizeof(encoded));
+    assert(wallpaper_protocol_encode_status(
+               &status, encoded, sizeof(encoded)) == sizeof(encoded));
+    assert(memcmp(
+               encoded, expected_before_begin,
+               sizeof(expected_before_begin)) == 0);
+    assert(!fixture.service.staging_live);
+
+    wallpaper_begin_frame_t begin = valid_animation_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    static const uint8_t zeros[4] = {0};
+    wallpaper_data_frame_t data =
+        data_frame(TEST_TRANSFER_ID, 0U, zeros, sizeof(zeros));
+    data.version = WALLPAPER_PROTOCOL_VERSION_V2;
+    assert_data_accepted_without_status(wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &data, 20U));
+    assert(fixture.service.next_offset == 4U);
+
+    uint8_t unsupported[sizeof(malformed_v1)];
+    memcpy(unsupported, malformed_v1, sizeof(unsupported));
+    unsupported[4] = 3U;
+    assert(wallpaper_protocol_inspect_header(
+        unsupported, sizeof(unsupported), &header));
+    decode = wallpaper_protocol_decode_data(
+        unsupported, sizeof(unsupported), &frame);
+    assert(decode == WALLPAPER_PROTOCOL_UNSUPPORTED_VERSION);
+    status = wallpaper_io_decoder_error_status(
+        &fixture.service, true, &header, decode,
+        fixture.service.repository_count,
+        fixture.service.repository_capacity);
+    memset(encoded, 0xa5, sizeof(encoded));
+    assert(wallpaper_protocol_encode_status(
+               &status, encoded, sizeof(encoded)) == sizeof(encoded));
+    assert(memcmp(
+               encoded, expected_unsupported_active,
+               sizeof(expected_unsupported_active)) == 0);
+    assert(fixture.service.staging_live);
+    assert(fixture.service.next_offset == 4U);
+    assert(fixture.storage.append_calls == 1U);
+
+    status = wallpaper_transfer_service_abort(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 22U);
+    assert(status.opcode == WALLPAPER_OP_ABORTED);
+}
+
+static void test_worker_owner_busy_status_uses_v2_request_identity(void)
+{
+    static const uint8_t expected_owner_busy[
+        WALLPAPER_STATUS_FRAME_BYTES] = {
+        0x45, 0x45, 0x50, 0x57, 0x02, 0xff, 0x14, 0x00,
+        0x40, 0x30, 0x20, 0x10, 0x05, 0x00, 0x04, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_status_frame_t status = require_status(query_version(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 1U));
+    assert(status.opcode == WALLPAPER_OP_READY);
+
+    const wallpaper_frame_header_t begin_request = {
+        .version = WALLPAPER_PROTOCOL_VERSION_V2,
+        .opcode = WALLPAPER_OP_BEGIN,
+        .transfer_id = TEST_TRANSFER_ID,
+    };
+    status = wallpaper_io_local_error_status(
+        &fixture.service, true, &begin_request, WALLPAPER_ERROR_BUSY,
+        fixture.service.repository_count,
+        fixture.service.repository_capacity);
+    uint8_t encoded[WALLPAPER_STATUS_FRAME_BYTES];
+    memset(encoded, 0xa5, sizeof(encoded));
+    assert(wallpaper_protocol_encode_status(
+               &status, encoded, sizeof(encoded)) == sizeof(encoded));
+    assert(memcmp(encoded, expected_owner_busy, sizeof(expected_owner_busy)) == 0);
+    assert(!fixture.service.staging_live);
+}
+
+static void test_worker_overflow_busy_uses_active_v2_transfer_identity(void)
+{
+    static const uint8_t expected_overflow_busy[
+        WALLPAPER_STATUS_FRAME_BYTES] = {
+        0x45, 0x45, 0x50, 0x57, 0x02, 0xff, 0x14, 0x00,
+        0x40, 0x30, 0x20, 0x10, 0x05, 0x00, 0x04, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_status_frame_t status = require_status(query_version(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 1U));
+    assert(status.opcode == WALLPAPER_OP_READY);
+    wallpaper_begin_frame_t begin = valid_animation_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    static const uint8_t zeros[4] = {0};
+    wallpaper_data_frame_t data =
+        data_frame(TEST_TRANSFER_ID, 0U, zeros, sizeof(zeros));
+    data.version = WALLPAPER_PROTOCOL_VERSION_V2;
+    assert_data_accepted_without_status(wallpaper_transfer_service_data(
+        &fixture.service, owner_a(), &data, 20U));
+    assert(fixture.service.next_offset == 4U);
+
+    status = wallpaper_io_local_error_status(
+        &fixture.service, false, NULL, WALLPAPER_ERROR_BUSY,
+        fixture.service.repository_count,
+        fixture.service.repository_capacity);
+    uint8_t encoded[WALLPAPER_STATUS_FRAME_BYTES];
+    memset(encoded, 0xa5, sizeof(encoded));
+    assert(wallpaper_protocol_encode_status(
+               &status, encoded, sizeof(encoded)) == sizeof(encoded));
+    assert(memcmp(
+               encoded, expected_overflow_busy,
+               sizeof(expected_overflow_busy)) == 0);
+    assert(fixture.service.staging_live);
+    assert(fixture.service.next_offset == 4U);
+    assert(fixture.storage.append_calls == 1U);
+
+    status = wallpaper_transfer_service_abort(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 22U);
+    assert(status.opcode == WALLPAPER_OP_ABORTED);
+}
+
+static void test_worker_reconnect_ready_uses_negotiated_v2(void)
+{
+    static const uint8_t expected_ready[WALLPAPER_STATUS_FRAME_BYTES] = {
+        0x45, 0x45, 0x50, 0x57, 0x02, 0x80, 0x14, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_status_frame_t status = require_status(query_version(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 1U));
+    assert(status.opcode == WALLPAPER_OP_READY);
+    wallpaper_begin_frame_t begin = valid_animation_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    assert(fixture.service.staging_live);
+
+    status = wallpaper_io_ready_status(
+        &fixture.service, true, fixture.service.repository_count,
+        fixture.service.repository_capacity);
+    uint8_t encoded[WALLPAPER_STATUS_FRAME_BYTES];
+    memset(encoded, 0xa5, sizeof(encoded));
+    assert(wallpaper_protocol_encode_status(
+               &status, encoded, sizeof(encoded)) == sizeof(encoded));
+    assert(memcmp(encoded, expected_ready, sizeof(expected_ready)) == 0);
+    assert(fixture.service.staging_live);
+    assert(fixture.service.next_offset == 0U);
+
+    status = wallpaper_transfer_service_abort(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 22U);
     assert(status.opcode == WALLPAPER_OP_ABORTED);
 }
 
@@ -2422,6 +2624,10 @@ int main(void)
     test_idle_v2_query_negotiates_exact_ready_and_resets();
     test_active_session_rejects_cross_version_mutations();
     test_v2_bad_chunk_crc_preserves_wire_identity();
+    test_negotiated_v2_decoder_errors_keep_session_identity();
+    test_worker_overflow_busy_uses_active_v2_transfer_identity();
+    test_worker_owner_busy_status_uses_v2_request_identity();
+    test_worker_reconnect_ready_uses_negotiated_v2();
     test_empty_repository_initialization_and_runtime_count();
     test_delete_count_sync_is_visible_to_status_queries();
     test_active_transfer_is_authoritative_for_delete_exclusion();

@@ -495,14 +495,17 @@ if ($publishTransferStateBody -notmatch (
     $failures.Add(
         'Transfer progress is not terminal-zero and staging-length aware')
 }
-if ($worker -notmatch (
-        '(?s)publish_idle_status\s*\(.*?WALLPAPER_STATE_IDLE.*?' +
-        'WALLPAPER_STATUS_FRAME_BYTES')) {
+$readyStatusBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_ready_status')
+$publishIdleBody = Get-CFunctionBody -Text $worker -Name (
+    'publish_idle_status')
+if ($readyStatusBody -notmatch 'WALLPAPER_STATE_IDLE' -or
+    $publishIdleBody -notmatch 'wallpaper_io_ready_status' -or
+    $publishIdleBody -notmatch 'WALLPAPER_STATUS_FRAME_BYTES') {
     $failures.Add('Worker lacks an exact 32-byte IDLE Status initializer')
 }
-if ($worker -notmatch (
-        '(?s)publish_idle_status\s*\(.*?WALLPAPER_OP_READY.*?' +
-        'wallpaper_protocol_encode_status')) {
+if ($readyStatusBody -notmatch 'WALLPAPER_OP_READY' -or
+    $publishIdleBody -notmatch 'wallpaper_protocol_encode_status') {
     $failures.Add('Initial Status bypasses production READY codec encoding')
 }
 if ($startBody -notmatch 'status_length\s*=\s*WALLPAPER_STATUS_FRAME_BYTES') {
@@ -1128,6 +1131,53 @@ if ($worker -notmatch (
         'publish_transfer_state')) {
     $failures.Add(
         'Delete transfer rejection does not publish BUSY to wire and business state')
+}
+$publishDeleteBody = Get-CFunctionBody -Text $worker -Name (
+    'publish_delete_busy')
+if ($publishDeleteBody -notmatch (
+        '(?s)wallpaper_io_local_error_status.*?' +
+        'request_header_recognized.*?request_header')) {
+    $failures.Add(
+        'Delete transfer BUSY does not preserve typed request identity')
+}
+foreach ($requestBody in @($controlBody, $dataBody)) {
+    if ($requestBody -notmatch (
+            '(?s)publish_delete_busy\s*\(\s*worker\s*,\s*' +
+            'event->wire_header_recognized\s*,\s*' +
+            '&event->wire_header\s*\)')) {
+        $failures.Add(
+            'Owner BUSY call does not pass bounded transport header identity')
+    }
+}
+if ($handleTransportBody -notmatch (
+        '(?s)WALLPAPER_BLE_EVENT_BUSY.*?' +
+        'wallpaper_io_local_error_status\s*\(\s*' +
+        '&worker->transfer\s*,\s*false\s*,\s*NULL')) {
+    $failures.Add(
+        'Callback-overflow BUSY does not use active session identity')
+}
+$securedBody = Get-CFunctionBody -Text $worker -Name 'handle_secured'
+if ($securedBody -notmatch (
+        'publish_idle_status\s*\(\s*worker\s*,\s*true\s*\)')) {
+    $failures.Add(
+        'Secured reconnect READY does not use the negotiated session version')
+}
+$radioStartBeforeBody = Get-CFunctionBody -Text $worker -Name (
+    'radio_start_before_advertising')
+$factoryResetBody = Get-CFunctionBody -Text $worker -Name (
+    'perform_factory_reset')
+$initializeWorkerBody = Get-CFunctionBody -Text $worker -Name (
+    'initialize_worker_io')
+foreach ($legacyReadyBody in @(
+    $radioStartBeforeBody,
+    $factoryResetBody,
+    $initializeWorkerBody
+)) {
+    if ($legacyReadyBody -notmatch (
+            'publish_idle_status\s*\([^,]+,\s*false\s*\)')) {
+        $failures.Add(
+            'Startup/reset READY no longer preserves the frozen v1 identity')
+    }
 }
 foreach ($token in @(
     'APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING',
