@@ -56,10 +56,15 @@ typedef struct {
     size_t info_used;
     size_t info_calls;
     char info_label[17];
+    esp_err_t unmount_result;
+    size_t unmount_calls;
+    char unmount_label[17];
 } fake_state_t;
 
 static fake_state_t g_fake;
 static uint8_t g_scan_buffer[EXPECTED_SCAN_CHUNK_BYTES];
+
+static bool check(bool condition, const char *test, const char *detail);
 
 static void copy_label(char destination[17], const char *label)
 {
@@ -86,6 +91,7 @@ static void reset_fake(void)
     g_fake.info_result = ESP_OK;
     g_fake.info_total = 23U * 1024U * 1024U;
     g_fake.info_used = 5U * 1024U * 1024U;
+    g_fake.unmount_result = ESP_OK;
 }
 
 esp_err_t esp_vfs_spiffs_register(const esp_vfs_spiffs_conf_t *config)
@@ -102,8 +108,41 @@ esp_err_t esp_vfs_spiffs_register(const esp_vfs_spiffs_conf_t *config)
 
 esp_err_t esp_vfs_spiffs_unregister(const char *partition_label)
 {
-    (void)partition_label;
-    return ESP_OK;
+    g_fake.unmount_calls++;
+    copy_label(g_fake.unmount_label, partition_label);
+    return g_fake.unmount_result;
+}
+
+static bool test_spiffs_operations_replace_stale_error(void)
+{
+    const char *test = "spiffs_operations_replace_stale_error";
+    reset_fake();
+    g_fake.mount_results[0] = ESP_OK;
+    eebadge_spiffs_context_t context;
+    if (!check(eebadge_spiffs_mount(
+                   &context, "/storage", "storage"),
+               test, "fixture mount must succeed")) {
+        return false;
+    }
+    eebadge_blob_store_t store = eebadge_spiffs_blob_store(&context);
+    context.directory.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    g_fake.info_result = ESP_FAIL;
+    eebadge_blob_space_t space;
+    if (!check(
+            !eebadge_blob_space(&store, &space) &&
+                eebadge_blob_last_error(&store) ==
+                    EEBADGE_STORAGE_ERROR_IO,
+            test, "geometry failure must replace stale FULL with IO")) {
+        return false;
+    }
+    context.directory.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    g_fake.unmount_result = ESP_FAIL;
+    return check(
+        !eebadge_spiffs_unmount(&context) &&
+            eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO &&
+            g_fake.unmount_calls == 1U &&
+            strcmp(g_fake.unmount_label, "storage") == 0,
+        test, "unmount failure must capture its own partition-local IO");
 }
 
 esp_err_t esp_spiffs_info(
@@ -622,6 +661,7 @@ static bool test_large_blob_read_is_sequential_and_cooperative(void)
 int main(void)
 {
     if (!test_directory_failure_captures_its_own_error() ||
+        !test_spiffs_operations_replace_stale_error() ||
         !test_mounted_store_reports_runtime_geometry() ||
         !test_direct_mount_success() ||
         !test_blank_partition_formats_once() ||
@@ -639,7 +679,7 @@ int main(void)
     }
     puts(
         "EEBADGE_SPIFFS_MOUNT_HOST_OK "
-        "cases=14 reads_27mib_max=6912 yield_interval_kib=64 "
+        "cases=15 reads_27mib_max=6912 yield_interval_kib=64 "
         "fail_closed=1");
     return 0;
 }

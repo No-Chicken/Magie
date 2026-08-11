@@ -27,6 +27,7 @@
 typedef enum {
     WALLPAPER_BLE_EVENT_CONNECTED = 0,
     WALLPAPER_BLE_EVENT_SECURED,
+    WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED,
     WALLPAPER_BLE_EVENT_DISCONNECTED,
     WALLPAPER_BLE_EVENT_CONTROL_FRAME,
     WALLPAPER_BLE_EVENT_DATA_FRAME,
@@ -77,7 +78,10 @@ typedef struct {
     _Atomic bool advertising_requested;
     wallpaper_ble_stamp_t authorized_stamp;
     wallpaper_owner_identity_t authorized_peer;
+    wallpaper_ble_stamp_t pending_authentication_failure_stamp;
+    wallpaper_owner_identity_t pending_authentication_failure_peer;
     bool authorized_peer_valid;
+    bool authentication_failure_pending;
     bool status_notify_subscribed;
     bool storage_info_notify_subscribed;
     wallpaper_ble_callback_context_t
@@ -121,6 +125,9 @@ void wallpaper_ble_transport_authorize_connection(
     wallpaper_owner_identity_t peer, bool authorized);
 bool wallpaper_ble_transport_event_is_current(
     const wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event);
+bool wallpaper_ble_transport_revoke_authorized_event(
+    wallpaper_ble_transport_t *transport,
     const wallpaper_ble_event_t *event);
 bool wallpaper_ble_transport_publish_status(
     wallpaper_ble_transport_t *transport,

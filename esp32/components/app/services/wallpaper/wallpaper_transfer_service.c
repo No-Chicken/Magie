@@ -1135,21 +1135,28 @@ wallpaper_status_frame_t wallpaper_transfer_service_poll(
         service, 0U, WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U);
 }
 
-wallpaper_status_frame_t wallpaper_transfer_service_authentication_failed(
-    wallpaper_transfer_service_t *service)
+bool wallpaper_transfer_service_authentication_failed(
+    wallpaper_transfer_service_t *service,
+    const uint8_t *identity, uint8_t identity_length,
+    wallpaper_status_frame_t *status)
 {
-    if (service == NULL) {
-        return error_status(NULL, 0U, WALLPAPER_ERROR_INTERNAL, 0U);
+    if (service == NULL || identity == NULL || status == NULL ||
+        !service->staging_live || identity_length == 0U ||
+        identity_length != service->owner_identity_length ||
+        memcmp(
+            identity, service->owner_identity,
+            identity_length) != 0) {
+        return false;
     }
     const uint32_t transfer_id = service->transfer_id;
     const uint8_t version = service_protocol_version(service);
     invalidate_staging(service);
-    const wallpaper_status_frame_t status = status_with_version(status_value(
+    *status = status_with_version(status_value(
         service, WALLPAPER_OP_ABORTED, transfer_id,
         WALLPAPER_STATE_ABORTED, WALLPAPER_ERROR_NONE, 0U, 0U, 0U),
         version);
     service->negotiated_protocol_version = WALLPAPER_PROTOCOL_VERSION_V1;
-    return status;
+    return true;
 }
 
 wallpaper_status_frame_t wallpaper_transfer_service_factory_reset(

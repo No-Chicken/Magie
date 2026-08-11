@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -853,6 +854,7 @@ typedef enum {
     PUBLISH_SHORT_WRITE_SUCCESS,
     PUBLISH_SHORT_WRITE_FAILURE,
     PUBLISH_FAIL_SOURCE_CLOSE,
+    PUBLISH_ZERO_ERRNO_WRITE,
 } publish_failure_t;
 
 typedef struct {
@@ -884,6 +886,11 @@ static int injected_write(
     if ((state->failure == PUBLISH_FAIL_COPY ||
          state->failure == PUBLISH_FAIL_CLEANUP_REMOVE) &&
         state->writes == 1U) {
+        return -1;
+    }
+    if (state->failure == PUBLISH_ZERO_ERRNO_WRITE &&
+        state->writes == 1U) {
+        errno = 0;
         return -1;
     }
     if (state->failure == PUBLISH_SHORT_WRITE_FAILURE &&
@@ -1101,10 +1108,102 @@ static void test_sync_requires_one_consuming_close_attempt(void)
     g_sync_close_calls = 0U;
     eebadge_directory_context_set_sync_close(
         &context, close_and_report_failure);
+    context.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    errno = ENOSPC;
     assert(!store.sync(store.ctx, "adapter_sync.bin"));
     assert(g_sync_close_calls == 1U);
+    assert(eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO);
     eebadge_directory_context_set_sync_close(&context, NULL);
     assert(store.remove(store.ctx, "adapter_sync.bin"));
+}
+
+static bool reject_sequential_chunk(
+    void *ctx, const uint8_t *bytes, size_t length)
+{
+    (void)ctx;
+    assert(bytes != NULL);
+    assert(length != 0U);
+    errno = 0;
+    return false;
+}
+
+static bool accept_sequential_chunk(
+    void *ctx, const uint8_t *bytes, size_t length)
+{
+    (void)ctx;
+    return bytes != NULL && length != 0U;
+}
+
+static void test_each_file_operation_replaces_stale_errno(void)
+{
+    static const uint8_t byte = 0x5aU;
+    uint8_t bytes[2] = {0U};
+    uint8_t scratch[2] = {0U};
+    eebadge_directory_context_t context;
+    assert(eebadge_directory_context_init(&context, g_test_directory));
+    eebadge_blob_store_t store = eebadge_directory_blob_store(&context);
+    put_store_bytes(&store, "adapter_short.bin", &byte, sizeof(byte));
+
+    context.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    errno = ENOSPC;
+    assert(!store.read(
+        store.ctx, "adapter_short.bin", 0U, bytes, sizeof(bytes)));
+    assert(eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO);
+
+    context.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    errno = ENOSPC;
+    assert(!eebadge_blob_read_sequential(
+        &store, "adapter_short.bin", 0U, sizeof(bytes),
+        scratch, sizeof(scratch), accept_sequential_chunk, NULL));
+    assert(eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO);
+
+    context.last_error = EEBADGE_STORAGE_ERROR_NONE;
+    errno = 0;
+    assert(!eebadge_blob_read_sequential(
+        &store, "adapter_short.bin", 0U, sizeof(byte),
+        scratch, sizeof(scratch), reject_sequential_chunk, NULL));
+    assert(eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO);
+
+    eebadge_directory_blob_stream_t stream = {0};
+    assert(eebadge_directory_blob_stream_open(
+        &stream, &context, "adapter_stream_short.bin", 2U));
+    stream.next_offset = 2U;
+    stream.synced = true;
+    context.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    errno = ENOSPC;
+    assert(!eebadge_directory_blob_stream_read(
+        &stream, 0U, bytes, sizeof(bytes)));
+    assert(eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO);
+    assert(eebadge_directory_blob_stream_close(&stream));
+    assert(store.remove(store.ctx, "adapter_stream_short.bin"));
+
+    put_store_bytes(&store, "adapter_adopt_source.bin", &byte, sizeof(byte));
+    put_store_bytes(&store, "adapter_adopt_target.bin", &byte, sizeof(byte));
+    context.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    errno = ENOSPC;
+    assert(!eebadge_blob_adopt(
+        &store, "adapter_adopt_source.bin", "adapter_adopt_target.bin"));
+    assert(eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO);
+    assert(store.remove(store.ctx, "adapter_adopt_source.bin"));
+    assert(store.remove(store.ctx, "adapter_adopt_target.bin"));
+
+    put_store_bytes(&store, "adapter_errno_source.bin", &byte, sizeof(byte));
+    assert(store.remove(store.ctx, "adapter_errno_target.bin"));
+    publish_failure_state_t failure = {
+        .failure = PUBLISH_ZERO_ERRNO_WRITE,
+    };
+    const eebadge_directory_publish_ops_t ops =
+        injected_publish_ops(&failure);
+    eebadge_directory_context_set_publish_ops(&context, &ops);
+    context.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    errno = ENOSPC;
+    assert(!store.rename(
+        store.ctx, "adapter_errno_source.bin", "adapter_errno_target.bin"));
+    assert(eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO);
+    eebadge_directory_context_set_publish_ops(&context, NULL);
+    assert(store.remove(store.ctx, "adapter_errno_source.bin"));
+    assert(store.remove(store.ctx, "adapter_errno_target.bin"));
+    assert(store.remove(store.ctx, "adapter_short.bin"));
 }
 
 static bool accept_entry(void *ctx, const char *key, uint32_t size)
@@ -1287,12 +1386,13 @@ int main(void)
     test_publish_failures_preserve_source_and_consume_each_close_once();
     test_read_short_write_and_source_close_callbacks();
     test_sync_requires_one_consuming_close_attempt();
+    test_each_file_operation_replaces_stale_errno();
     test_directory_errors_are_not_reported_as_absence();
     test_listing_fails_closed_on_hostile_physical_leaf();
     test_directory_stream_keeps_one_handle_for_sequential_transfer();
     test_directory_sequential_read_uses_one_bounded_session();
     test_verified_staging_adopt_moves_without_copying_payload();
     cleanup_test_directory();
-    puts("EEBADGE_STORAGE_ADAPTER_OK cases=21 nvs_probe=tri-state migration=commit-order+readback+destination-errors+retry nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
+    puts("EEBADGE_STORAGE_ADAPTER_OK cases=22 nvs_probe=tri-state migration=commit-order+readback+destination-errors+retry nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact errno=operation-local short_write=covered failures=read-copy-sync-close-remove temp=unwound");
     return 0;
 }

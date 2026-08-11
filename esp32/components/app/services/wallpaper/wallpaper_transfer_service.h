@@ -192,8 +192,10 @@ void wallpaper_transfer_service_disconnect(
 wallpaper_status_frame_t wallpaper_transfer_service_poll(
     wallpaper_transfer_service_t *service, uint64_t now_seconds);
 
-wallpaper_status_frame_t wallpaper_transfer_service_authentication_failed(
-    wallpaper_transfer_service_t *service);
+bool wallpaper_transfer_service_authentication_failed(
+    wallpaper_transfer_service_t *service,
+    const uint8_t *identity, uint8_t identity_length,
+    wallpaper_status_frame_t *status);
 
 wallpaper_status_frame_t wallpaper_transfer_service_factory_reset(
     wallpaper_transfer_service_t *service,

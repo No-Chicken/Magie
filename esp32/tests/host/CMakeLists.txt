@@ -279,6 +279,41 @@ add_custom_target(wallpaper_ble_notify_guard_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_ble_notify_guard_test>
     DEPENDS wallpaper_ble_notify_guard_test)
 
+add_executable(wallpaper_ble_transport_test
+    wallpaper_ble_transport_test.c
+    fakes/fake_ble_runtime.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_transport.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_fence.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_io_auth_loss.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_transfer_service.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c)
+target_compile_features(wallpaper_ble_transport_test PRIVATE c_std_11)
+target_compile_options(wallpaper_ble_transport_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_ble_transport_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_ble_transport_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_ble_transport_test>
+    DEPENDS wallpaper_ble_transport_test)
+
+add_executable(wallpaper_io_auth_loss_test
+    wallpaper_io_auth_loss_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_io_auth_loss.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_transfer_service.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c)
+target_compile_features(wallpaper_io_auth_loss_test PRIVATE c_std_11)
+target_compile_options(wallpaper_io_auth_loss_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_io_auth_loss_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_io_auth_loss_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_io_auth_loss_test>
+    DEPENDS wallpaper_io_auth_loss_test)
+
 add_executable(wallpaper_repository_test
     wallpaper_repository_test.c
     fakes/fake_wallpaper_storage.c

@@ -1850,8 +1850,10 @@ static void test_disconnect_resume_boundary_timeout_and_lifecycle(void)
 
     wallpaper_transfer_service_open(&fixture.service);
     begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
-    status = wallpaper_transfer_service_authentication_failed(
-        &fixture.service);
+    const wallpaper_transfer_peer_t authenticated_owner = owner_a();
+    assert(wallpaper_transfer_service_authentication_failed(
+        &fixture.service, authenticated_owner.identity,
+        authenticated_owner.identity_length, &status));
     assert(status.opcode == WALLPAPER_OP_ABORTED);
     assert(fixture.storage.abort_calls == 3U);
 
@@ -2039,6 +2041,56 @@ static void test_committed_status_uses_repository_truth_after_eviction(void)
     assert(fixture.service.repository_count == 3U);
 }
 
+static void test_identity_scoped_authentication_loss(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    wallpaper_begin_frame_t begin = valid_animation_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    const wallpaper_transfer_peer_t owner = owner_a();
+    const wallpaper_transfer_peer_t other = owner_b();
+    wallpaper_status_frame_t status;
+    memset(&status, 0xa5, sizeof(status));
+    wallpaper_status_frame_t unchanged = status;
+
+    assert(!wallpaper_transfer_service_authentication_failed(
+        &fixture.service, other.identity, other.identity_length, &status));
+    assert(memcmp(&status, &unchanged, sizeof(status)) == 0);
+    assert(fixture.service.staging_live);
+    assert(fixture.storage.abort_calls == 0U);
+
+    assert(wallpaper_transfer_service_authentication_failed(
+        &fixture.service, owner.identity, owner.identity_length, &status));
+    assert(status.opcode == WALLPAPER_OP_ABORTED);
+    assert(status.transfer_id == TEST_TRANSFER_ID);
+    assert(status.version == WALLPAPER_PROTOCOL_VERSION_V2);
+    assert(!fixture.service.staging_live);
+    assert(fixture.storage.abort_calls == 1U);
+
+    unchanged = status;
+    assert(!wallpaper_transfer_service_authentication_failed(
+        &fixture.service, owner.identity, owner.identity_length, &status));
+    assert(memcmp(&status, &unchanged, sizeof(status)) == 0);
+    assert(fixture.storage.abort_calls == 1U);
+
+    begin_transfer(&fixture, SECOND_TRANSFER_ID, &begin);
+    wallpaper_transfer_service_disconnect(
+        &fixture.service, owner, 100U);
+    const uint64_t disconnected_at =
+        fixture.service.disconnected_at_seconds;
+    unchanged = status;
+    assert(!wallpaper_transfer_service_authentication_failed(
+        &fixture.service, other.identity, other.identity_length, &status));
+    assert(memcmp(&status, &unchanged, sizeof(status)) == 0);
+    assert(fixture.service.staging_live);
+    assert(fixture.service.disconnected);
+    assert(fixture.service.disconnected_at_seconds == disconnected_at);
+    assert(fixture.storage.abort_calls == 1U);
+    assert(wallpaper_transfer_service_authentication_failed(
+        &fixture.service, owner.identity, owner.identity_length, &status));
+    assert(fixture.storage.abort_calls == 2U);
+}
+
 static void test_begin_error_status_uses_repository_truth_after_eviction(void)
 {
     fixture_t fixture;
@@ -2192,7 +2244,10 @@ static void test_v2_validation_status_and_playback_gate(void)
 
     wallpaper_transfer_service_open(&terminal.service);
     begin_transfer(&terminal, TEST_TRANSFER_ID, &animation);
-    status = wallpaper_transfer_service_authentication_failed(&terminal.service);
+    const wallpaper_transfer_peer_t terminal_owner = owner_a();
+    assert(wallpaper_transfer_service_authentication_failed(
+        &terminal.service, terminal_owner.identity,
+        terminal_owner.identity_length, &status));
     assert(status.opcode == WALLPAPER_OP_ABORTED);
     assert(status.version == WALLPAPER_PROTOCOL_VERSION_V2);
 
@@ -2687,6 +2742,7 @@ int main(void)
     test_window_credit_publication_query_and_duplicates();
     test_offsets_crc_and_exact_duplicate();
     test_disconnect_resume_boundary_timeout_and_lifecycle();
+    test_identity_scoped_authentication_loss();
     test_invalid_factory_reset_snapshot_still_invalidates_staging();
     test_caller_data_pointer_is_not_retained();
     test_repeated_disconnect_does_not_extend_deadline();

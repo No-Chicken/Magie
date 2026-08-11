@@ -28,6 +28,7 @@ idf_component_register(
         "services/wallpaper/wallpaper_io_reset_guard.c"
         "services/wallpaper/wallpaper_io_shutdown_guard.c"
         "services/wallpaper/wallpaper_io_radio_start.c"
+        "services/wallpaper/wallpaper_io_auth_loss.c"
         "services/wallpaper/wallpaper_transfer_service.c"
         "services/wallpaper/wallpaper_io_worker.c"
     INCLUDE_DIRS "include"

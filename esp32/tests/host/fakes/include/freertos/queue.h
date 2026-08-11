@@ -11,3 +11,4 @@ BaseType_t xQueueSend(QueueHandle_t queue, const void *item,
                       TickType_t ticks_to_wait);
 BaseType_t xQueueReceive(QueueHandle_t queue, void *item,
                          TickType_t ticks_to_wait);
+BaseType_t xQueueReset(QueueHandle_t queue);

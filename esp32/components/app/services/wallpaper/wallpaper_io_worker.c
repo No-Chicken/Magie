@@ -24,6 +24,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "wallpaper_ble_transport.h"
+#include "wallpaper_io_auth_loss.h"
 #include "wallpaper_io_radio_start.h"
 #include "eebadge/wallpaper_animation.h"
 #include "wallpaper_io_reset_guard.h"
@@ -1053,6 +1054,41 @@ static void handle_secured(
         APP_UI_WALLPAPER_BLE_STATUS_ERROR, error, "");
 }
 
+static void auth_loss_publish_aborted(
+    void *ctx, const wallpaper_status_frame_t *status)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    (void)publish_wire_status(worker, status);
+    publish_transfer_state(worker, status);
+}
+
+static void auth_loss_release_transfer_owner(void *ctx)
+{
+    release_transfer_owner_if_no_staging(ctx);
+}
+
+static void auth_loss_refresh_storage_info(void *ctx)
+{
+    (void)refresh_storage_info(ctx);
+}
+
+static void handle_authentication_failed(
+    wallpaper_io_worker_t *worker,
+    const wallpaper_ble_event_t *event)
+{
+    const wallpaper_io_auth_loss_port_t port = {
+        .transfer = &worker->transfer,
+        .publish_aborted = auth_loss_publish_aborted,
+        .release_transfer_owner = auth_loss_release_transfer_owner,
+        .refresh_storage_info = auth_loss_refresh_storage_info,
+        .ctx = worker,
+    };
+    (void)wallpaper_io_auth_loss_apply(
+        &port, event->peer.bytes, event->peer.length);
+    (void)wallpaper_ble_transport_revoke_authorized_event(
+        &worker->transport, event);
+}
+
 static void handle_transport_event(
     wallpaper_io_worker_t *worker,
     const wallpaper_ble_event_t *event)
@@ -1063,11 +1099,16 @@ static void handle_transport_event(
                 &worker->transport) ||
         (event->type != WALLPAPER_BLE_EVENT_BUSY &&
          event->type != WALLPAPER_BLE_EVENT_DISCONNECTED &&
+         event->type !=
+             WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED &&
          !wallpaper_ble_transport_event_is_current(
              &worker->transport, event))) {
         return;
     }
-    if (event->type == WALLPAPER_BLE_EVENT_SECURED) {
+    if (event->type ==
+            WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED) {
+        handle_authentication_failed(worker, event);
+    } else if (event->type == WALLPAPER_BLE_EVENT_SECURED) {
         handle_secured(worker, event);
     } else if (event->type == WALLPAPER_BLE_EVENT_DISCONNECTED) {
         wallpaper_transfer_service_disconnect(

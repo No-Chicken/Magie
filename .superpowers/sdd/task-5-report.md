@@ -35,6 +35,8 @@ green.
 - Expected RED: `test_minimal_fifo_reservation_skips_protected_item` failed
   because the first implementation returned `RESERVE_FULL` instead of
   publishing a victim-free manifest and reclaiming the smallest FIFO prefix.
+- GREEN command: `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_repository_test_run -j 2`.
+- GREEN result: `WALLPAPER_REPOSITORY_TESTS_OK cases=56 interruptions=29 recovery=partial-complete probe_error=closed`; reservation now publishes and reads back the smallest eligible FIFO victim-free manifest before cleanup, skips the protected item, and defers count-eight replacement until COMMIT when byte space is already sufficient.
 
 ### R3: fixed 56-byte Storage Info codec
 
@@ -83,6 +85,8 @@ green.
   contract also requires an independent cache/handle/CCCD, encrypted MITM
   Read+Notify flags, protected read path, and cache-success semantics without
   subscribers.
+- GREEN commands: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-v2-gatt.test.ps1` and `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_ble_transport_test_run -j 2`.
+- GREEN result: the architecture contract passed and the executable real-transport harness reported `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=owner-scoped+queue-full fences=owner+security+generation`; it covers encrypted MITM Owner Read, independent Status/Storage Info CCCDs, authorized SC notification, cache success without subscribers, and notification suppression for stale generation, non-Owner, insecure and unsubscribed states.
 
 ### R8: operation-local storage error classification
 
@@ -138,11 +142,51 @@ green.
 - GREEN command: the same focused build/run command.
 - GREEN result: `EEBADGE_SPIFFS_MOUNT_HOST_OK cases=14 reads_27mib_max=6912 yield_interval_kib=64 fail_closed=1`; stream read and close now clear stale state first and capture their own immediate errno as IO on failure.
 
+## Post-review RED / GREEN ledger
+
+### R15: typed, stamped authentication-loss transport event
+
+- RED command: `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_ble_transport_test_run -j 2`.
+- Expected RED: compilation failed because `WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED` did not exist; a failed ENC_CHANGE was indistinguishable from SECURED and carried an empty peer.
+- GREEN command: the same focused transport build/run.
+- GREEN result: the executable transport harness passed. A failed ENC_CHANGE for the exact authorized `{epoch, generation, incarnation, handle}` now emits a typed event with the cached Owner identity while leaving authorization intact for worker-side terminal handling; an unapproved peer's failure remains non-destructive. Exact-event revocation cannot clear or disconnect a newer authorization.
+
+### R16: identity-scoped terminal service abort
+
+- RED command: `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_transfer_service_test_run -j 2`.
+- Expected RED: the old one-argument `wallpaper_transfer_service_authentication_failed()` could only invalidate staging unconditionally and could not reject another peer or a duplicate event.
+- GREEN command: the same focused transfer-service build/run.
+- GREEN result: `WALLPAPER_TRANSFER_SERVICE_TESTS_OK`; only the captured active transfer-owner identity can invalidate staging, while other/empty/repeated identities preserve the transaction and output snapshot. Owner authentication loss preserves v2 ABORTED identity and calls storage abort exactly once.
+
+### R17: worker authentication-loss ordering and cleanup
+
+- RED command: focused configure/build of `wallpaper_io_auth_loss_test_run`.
+- Expected RED: CMake could not find `wallpaper_io_auth_loss.c`; no worker policy existed to order service abort, Status publication, I/O-owner release and Storage Info refresh before authorization revocation.
+- GREEN commands: `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_io_auth_loss_test_run -j 2` and `powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-capacity-worker.test.ps1`.
+- GREEN result: `WALLPAPER_IO_AUTH_LOSS_OK abort=exactly-once order=service-before-revoke peer=identity-scoped` and `WALLPAPER_CAPACITY_WORKER_ARCH_OK generic_geometry=1 reservation=1 storage_info=1 auth_loss=identity-scoped`. The real transfer service releases staging/reservation exactly once, then the worker publishes, releases its transfer owner and refreshes Storage Info before exact transport revocation; a later DISCONNECTED or duplicate terminal event cannot abort twice.
+
+### R18: every file operation owns its errno
+
+- RED commands: focused `storage_adapter_test_run` and `spiffs_mount_test_run`.
+- Expected REDs: after seeding ENOSPC, a zero-errno sync-close failure remained misclassified FULL; SPIFFS geometry failure likewise retained stale FULL. The same tests exercise direct/sequential/stream short reads, consumer failure, target-exists adopt and zero-errno publication write.
+- GREEN command: `cmake --build esp32/.cache/host-tests/app-events --target storage_adapter_test_run spiffs_mount_test_run -j 2`.
+- GREEN result: `EEBADGE_STORAGE_ADAPTER_OK cases=22 ... errno=operation-local ...` and `EEBADGE_SPIFFS_MOUNT_HOST_OK cases=15 ...`. Each libc operation now clears errno immediately before invocation, snapshots it immediately on failure, maps zero errno to EIO, preserves the first failing operation across cleanup, and treats only that operation's ENOSPC as FULL. Geometry and unmount failures also replace stale storage error state with IO.
+
+### R19: terminal authentication loss survives callback queue saturation
+
+- RED command: `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_ble_transport_test_run -j 2` after filling all eight callback queue slots before failed ENC_CHANGE.
+- Expected RED: `failed.type == WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED` failed because the complete Owner identity/incarnation event was dropped and only the ordinary queued DATA event remained; a later overflow BUSY has no identity and cannot abort staging.
+- GREEN command: the same focused real-transport build/run.
+- GREEN result: `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=owner-scoped+queue-full fences=owner+security+generation`. A dedicated lock-protected stamp+Owner-identity terminal slot preserves the first complete authentication-loss identity when the ordinary queue is full, drains it before ordinary traffic, clears it across session boundaries, and consumes it once without copying the 512-byte frame buffer inside the critical section. The test saturates both failed ENC_CHANGE and subsequent DISCONNECTED delivery, then drives the real auth-loss policy and transfer service to prove reservation abort/publication/owner release/Storage Info refresh exactly once; an unapproved peer's saturated security failure never creates the terminal event.
+
 ## Final verification
 
 - Focused repository: `WALLPAPER_REPOSITORY_TESTS_OK cases=56 interruptions=29 recovery=partial-complete probe_error=closed`.
 - Focused protocol: `EEBADGE_WALLPAPER_PROTOCOL_HOST_OK vectors=2 overflow=8 errors=17`.
-- Focused SPIFFS: `EEBADGE_SPIFFS_MOUNT_HOST_OK cases=14 reads_27mib_max=6912 yield_interval_kib=64 fail_closed=1`.
+- Focused storage adapter: `EEBADGE_STORAGE_ADAPTER_OK cases=22 ... errno=operation-local ...`.
+- Focused SPIFFS: `EEBADGE_SPIFFS_MOUNT_HOST_OK cases=15 reads_27mib_max=6912 yield_interval_kib=64 fail_closed=1`.
+- Focused BLE transport: `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=owner-scoped+queue-full fences=owner+security+generation`.
+- Focused authentication-loss policy: `WALLPAPER_IO_AUTH_LOSS_OK abort=exactly-once order=service-before-revoke peer=identity-scoped`.
 - Host: `EEBADGE_TESTS_OK suite=host count=2 failures=0`.
 - Architecture: `EEBADGE_TESTS_OK suite=architecture count=15 failures=0`.
 - Porting: `EEBADGE_TESTS_OK suite=porting count=4 failures=0`.
@@ -152,9 +196,9 @@ Serial clean firmware builds used the project-pinned ESP-IDF 5.5.4 checkout at c
 
 | Profile | Result | Image | App partition | Remaining | Storage partition |
 | --- | --- | ---: | ---: | ---: | ---: |
-| V1 / CST820 | PASS | `0x4023d0` (4,203,472 bytes) | `0x800000` | `0x3fdc30` | 7 MiB |
-| S3 / CST9217 | PASS | `0x4026d0` (4,204,240 bytes) | `0x800000` v2 | `0x3fd930` | 23 MiB |
+| V1 / CST820 | PASS | `0x403110` (4,206,864 bytes) | `0x800000` | `0x3fcef0` (4,181,744 bytes) | 7 MiB |
+| S3 / CST9217 | PASS | `0x403400` (4,207,616 bytes) | `0x800000` v2 | `0x3fcc00` (4,180,992 bytes) | 23 MiB |
 
-The initial V1 shell cell reached its 124-second tool timeout while its child `ninja` process was still linking. Process-tree and CPU inspection showed active compilation; no second build was started. The child completed and emitted the full image, and a same-parameter follow-up build returned exit 0. After the final stream-error correction, both profiles were full-cleaned and built again serially; the table records those final successful images.
+The initial V1 shell cell reached its 124-second tool timeout while its child `ninja` process was still linking. Process-tree and CPU inspection showed active compilation; no second build was started. The child completed and emitted the full image, and a same-parameter follow-up build returned exit 0. After the post-review terminal authentication-loss latch, both profiles were full-cleaned and built again serially; the table records those final successful images.
 
 Physical device flashing, BLE transfer, power-cut, and display testing: **NOT RUN** (no hardware was exercised).

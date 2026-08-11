@@ -26,5 +26,23 @@ Assert-Contains '.repository_count = storage_repository_count'
 Assert-Contains 'wallpaper_protocol_encode_storage_info('
 Assert-Contains 'wallpaper_ble_transport_publish_storage_info('
 Assert-Contains 'refresh_storage_info(worker)'
+Assert-Contains '#include "wallpaper_io_auth_loss.h"'
+Assert-Contains 'WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED'
+Assert-Contains 'wallpaper_io_auth_loss_apply('
+Assert-Contains 'wallpaper_ble_transport_revoke_authorized_event('
 
-Write-Output 'WALLPAPER_CAPACITY_WORKER_ARCH_OK generic_geometry=1 reservation=1 storage_info=1'
+$authHandler = [regex]::Match(
+    $source,
+    '(?s)static void handle_authentication_failed\(.*?^}',
+    [Text.RegularExpressions.RegexOptions]::Multiline)
+if (-not $authHandler.Success) {
+    throw 'Missing typed authentication-failure worker handler'
+}
+$apply = $authHandler.Value.IndexOf('wallpaper_io_auth_loss_apply(')
+$revoke = $authHandler.Value.IndexOf(
+    'wallpaper_ble_transport_revoke_authorized_event(')
+if ($apply -lt 0 -or $revoke -lt 0 -or $apply -gt $revoke) {
+    throw 'Worker must abort scoped staging before clearing authorization'
+}
+
+Write-Output 'WALLPAPER_CAPACITY_WORKER_ARCH_OK generic_geometry=1 reservation=1 storage_info=1 auth_loss=identity-scoped'

@@ -271,6 +271,79 @@ static void record_callback_overflow(
         &transport->fence, transport_generation);
 }
 
+static void latch_authentication_failure(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event)
+{
+    portENTER_CRITICAL(&transport->authorization_lock);
+    if (!transport->authentication_failure_pending) {
+        transport->pending_authentication_failure_stamp =
+            (wallpaper_ble_stamp_t){
+                .session_epoch = event->session_epoch,
+                .connection_incarnation =
+                    event->connection_incarnation,
+                .transport_generation =
+                    event->transport_generation,
+                .connection_handle = event->connection_handle,
+            };
+        transport->pending_authentication_failure_peer =
+            event->peer;
+        transport->authentication_failure_pending = true;
+    }
+    portEXIT_CRITICAL(&transport->authorization_lock);
+}
+
+static void clear_authentication_failure_latch(
+    wallpaper_ble_transport_t *transport)
+{
+    portENTER_CRITICAL(&transport->authorization_lock);
+    memset(
+        &transport->pending_authentication_failure_stamp, 0,
+        sizeof(transport->pending_authentication_failure_stamp));
+    memset(
+        &transport->pending_authentication_failure_peer, 0,
+        sizeof(transport->pending_authentication_failure_peer));
+    transport->authentication_failure_pending = false;
+    portEXIT_CRITICAL(&transport->authorization_lock);
+}
+
+static bool take_authentication_failure_latch(
+    wallpaper_ble_transport_t *transport,
+    uint64_t expected_session_epoch, uint32_t generation,
+    wallpaper_ble_event_t *event)
+{
+    wallpaper_ble_stamp_t stamp = {0};
+    wallpaper_owner_identity_t peer = {0};
+    bool available;
+    portENTER_CRITICAL(&transport->authorization_lock);
+    available = transport->authentication_failure_pending;
+    if (available) {
+        stamp = transport->pending_authentication_failure_stamp;
+        peer = transport->pending_authentication_failure_peer;
+        memset(
+            &transport->pending_authentication_failure_stamp, 0,
+            sizeof(transport->pending_authentication_failure_stamp));
+        memset(
+            &transport->pending_authentication_failure_peer, 0,
+            sizeof(transport->pending_authentication_failure_peer));
+        transport->authentication_failure_pending = false;
+    }
+    portEXIT_CRITICAL(&transport->authorization_lock);
+    if (!available ||
+        stamp.session_epoch != expected_session_epoch ||
+        stamp.transport_generation != generation) {
+        return false;
+    }
+    memset(event, 0, sizeof(*event));
+    event->type = WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED;
+    event->connection_handle = stamp.connection_handle;
+    event->session_epoch = stamp.session_epoch;
+    event->connection_incarnation = stamp.connection_incarnation;
+    event->transport_generation = stamp.transport_generation;
+    event->peer = peer;
+    return true;
+}
+
 static bool peer_from_descriptor(
     const struct ble_gap_conn_desc *descriptor,
     wallpaper_owner_identity_t *peer,
@@ -325,6 +398,28 @@ static bool connection_is_authorized(
               memcmp(
                   transport->authorized_peer.bytes,
                   event->peer.bytes, event->peer.length) == 0;
+    portEXIT_CRITICAL(&transport->authorization_lock);
+    return matches;
+}
+
+static bool snapshot_authorized_peer_for_event(
+    wallpaper_ble_transport_t *transport,
+    wallpaper_ble_event_t *event)
+{
+    bool matches;
+    portENTER_CRITICAL(&transport->authorization_lock);
+    matches = transport->authorized_peer_valid &&
+              transport->authorized_stamp.session_epoch ==
+                  event->session_epoch &&
+              transport->authorized_stamp.connection_incarnation ==
+                  event->connection_incarnation &&
+              transport->authorized_stamp.transport_generation ==
+                  event->transport_generation &&
+              transport->authorized_stamp.connection_handle ==
+                  event->connection_handle;
+    if (matches) {
+        event->peer = transport->authorized_peer;
+    }
     portEXIT_CRITICAL(&transport->authorization_lock);
     return matches;
 }
@@ -656,9 +751,18 @@ int wallpaper_ble_gap_event_callback(
                     &descriptor, &event_value.peer,
                     &event_value.security);
             }
+        } else if (snapshot_authorized_peer_for_event(
+                       transport, &event_value)) {
+            event_value.type =
+                WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED;
         }
         if (xQueueSend(
                 transport->event_queue, &event_value, 0) != pdTRUE) {
+            if (event_value.type ==
+                WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED) {
+                latch_authentication_failure(
+                    transport, &event_value);
+            }
             record_callback_overflow(
                 transport, event_value.transport_generation);
         }
@@ -1098,6 +1202,7 @@ bool wallpaper_ble_transport_start_advertising(
     atomic_store_explicit(
         &transport->transport_generation,
         transport_generation, memory_order_release);
+    clear_authentication_failure_latch(transport);
     (void)xQueueReset(transport->event_queue);
     portENTER_CRITICAL(&transport->status_lock);
     transport->status_length = WALLPAPER_STATUS_FRAME_BYTES;
@@ -1156,6 +1261,7 @@ void wallpaper_ble_transport_stop_advertising(
         &transport->connection_session_epoch, 0U,
         memory_order_release);
     clear_authorization(transport);
+    clear_authentication_failure_latch(transport);
     (void)xQueueReset(transport->event_queue);
     atomic_store_explicit(
         &transport->passkey_valid, false, memory_order_release);
@@ -1216,6 +1322,10 @@ bool wallpaper_ble_transport_take_event(
     }
     const uint32_t generation =
         wallpaper_ble_transport_generation(transport);
+    if (take_authentication_failure_latch(
+            transport, expected_session_epoch, generation, event)) {
+        return true;
+    }
     while (xQueueReceive(
                transport->event_queue, event, 0) == pdTRUE) {
         if (event->session_epoch == expected_session_epoch &&
@@ -1305,6 +1415,65 @@ bool wallpaper_ble_transport_event_is_current(
                 event->transport_generation,
             .connection_handle = event->connection_handle,
         });
+}
+
+bool wallpaper_ble_transport_revoke_authorized_event(
+    wallpaper_ble_transport_t *transport,
+    const wallpaper_ble_event_t *event)
+{
+    if (transport == NULL || event == NULL ||
+        event->type !=
+            WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED) {
+        return false;
+    }
+    const wallpaper_ble_stamp_t stamp = {
+        .session_epoch = event->session_epoch,
+        .connection_incarnation = event->connection_incarnation,
+        .transport_generation = event->transport_generation,
+        .connection_handle = event->connection_handle,
+    };
+    bool matches;
+    portENTER_CRITICAL(&transport->authorization_lock);
+    matches = transport->authorized_peer_valid &&
+              transport->authorized_stamp.session_epoch ==
+                  stamp.session_epoch &&
+              transport->authorized_stamp.connection_incarnation ==
+                  stamp.connection_incarnation &&
+              transport->authorized_stamp.transport_generation ==
+                  stamp.transport_generation &&
+              transport->authorized_stamp.connection_handle ==
+                  stamp.connection_handle &&
+              peer_identity_equal(
+                  transport->authorized_peer, event->peer);
+    if (matches) {
+        memset(
+            &transport->authorized_stamp, 0,
+            sizeof(transport->authorized_stamp));
+        memset(
+            &transport->authorized_peer, 0,
+            sizeof(transport->authorized_peer));
+        transport->authorized_peer_valid = false;
+        transport->status_notify_subscribed = false;
+        transport->storage_info_notify_subscribed = false;
+    }
+    portEXIT_CRITICAL(&transport->authorization_lock);
+    if (!matches) {
+        return false;
+    }
+    atomic_store_explicit(
+        &transport->authorized_connection_handle,
+        BLE_HS_CONN_HANDLE_NONE, memory_order_release);
+    const int result = ble_gap_terminate(
+        stamp.connection_handle, BLE_ERR_REM_USER_CONN_TERM);
+    if (result == BLE_HS_ENOTCONN) {
+        (void)wallpaper_ble_fence_disconnect(
+            &transport->fence, stamp);
+        release_connection_callback_context(transport, stamp);
+        resume_advertising_after_notification(transport);
+    } else if (result != 0) {
+        ESP_LOGW(k_tag, "auth-loss disconnect failed: %d", result);
+    }
+    return true;
 }
 
 bool wallpaper_ble_transport_publish_status(

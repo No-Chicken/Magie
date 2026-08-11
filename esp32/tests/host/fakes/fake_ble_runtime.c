@@ -1,0 +1,389 @@
+#include "fake_ble_runtime.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "freertos/queue.h"
+#include "freertos/task.h"
+
+struct fake_queue {
+    size_t length;
+    size_t item_size;
+    size_t head;
+    size_t tail;
+    size_t count;
+    uint8_t *storage;
+};
+
+struct ble_hs_cfg_struct ble_hs_cfg;
+
+static ble_gap_event_fn s_advertising_callback;
+static void *s_advertising_arg;
+static ble_gap_event_fn s_connection_callback;
+static void *s_connection_arg;
+static struct ble_gap_conn_desc s_connection;
+static bool s_connection_valid;
+static size_t s_notification_count;
+static uint16_t s_last_notification_handle;
+static size_t s_last_notification_length;
+static uint8_t s_last_notification[1024];
+
+QueueHandle_t xQueueCreate(size_t length, size_t item_size)
+{
+    if (length == 0U || item_size == 0U) {
+        return NULL;
+    }
+    struct fake_queue *queue = calloc(1U, sizeof(*queue));
+    if (queue == NULL) {
+        return NULL;
+    }
+    queue->storage = calloc(length, item_size);
+    if (queue->storage == NULL) {
+        free(queue);
+        return NULL;
+    }
+    queue->length = length;
+    queue->item_size = item_size;
+    return queue;
+}
+
+void vQueueDelete(QueueHandle_t queue)
+{
+    if (queue != NULL) {
+        free(queue->storage);
+        free(queue);
+    }
+}
+
+BaseType_t xQueueSend(
+    QueueHandle_t queue, const void *item, TickType_t ticks_to_wait)
+{
+    (void)ticks_to_wait;
+    if (queue == NULL || item == NULL || queue->count == queue->length) {
+        return pdFALSE;
+    }
+    memcpy(
+        queue->storage + queue->tail * queue->item_size,
+        item, queue->item_size);
+    queue->tail = (queue->tail + 1U) % queue->length;
+    queue->count++;
+    return pdTRUE;
+}
+
+BaseType_t xQueueReceive(
+    QueueHandle_t queue, void *item, TickType_t ticks_to_wait)
+{
+    (void)ticks_to_wait;
+    if (queue == NULL || item == NULL || queue->count == 0U) {
+        return pdFALSE;
+    }
+    memcpy(
+        item, queue->storage + queue->head * queue->item_size,
+        queue->item_size);
+    queue->head = (queue->head + 1U) % queue->length;
+    queue->count--;
+    return pdTRUE;
+}
+
+BaseType_t xQueueReset(QueueHandle_t queue)
+{
+    if (queue == NULL) {
+        return pdFALSE;
+    }
+    queue->head = 0U;
+    queue->tail = 0U;
+    queue->count = 0U;
+    return pdTRUE;
+}
+
+void vTaskDelay(TickType_t ticks)
+{
+    (void)ticks;
+}
+
+void fake_ble_reset(void)
+{
+    memset(&ble_hs_cfg, 0, sizeof(ble_hs_cfg));
+    s_advertising_callback = NULL;
+    s_advertising_arg = NULL;
+    s_connection_callback = NULL;
+    s_connection_arg = NULL;
+    memset(&s_connection, 0, sizeof(s_connection));
+    s_connection_valid = false;
+    s_notification_count = 0U;
+    s_last_notification_handle = 0U;
+    s_last_notification_length = 0U;
+    memset(s_last_notification, 0, sizeof(s_last_notification));
+}
+
+void fake_ble_set_connection(
+    uint16_t handle, uint8_t address_type,
+    const uint8_t address[6], bool secure)
+{
+    memset(&s_connection, 0, sizeof(s_connection));
+    s_connection.conn_handle = handle;
+    s_connection.peer_id_addr.type = address_type;
+    memcpy(s_connection.peer_id_addr.val, address, 6U);
+    s_connection.sec_state.encrypted = secure;
+    s_connection.sec_state.authenticated = secure;
+    s_connection.sec_state.bonded = secure;
+    s_connection_valid = true;
+}
+
+void fake_ble_emit_connect(uint16_t handle)
+{
+    if (s_advertising_callback == NULL) {
+        return;
+    }
+    struct ble_gap_event event = {
+        .type = BLE_GAP_EVENT_CONNECT,
+        .connect = {.status = 0, .conn_handle = handle},
+    };
+    (void)s_advertising_callback(&event, s_advertising_arg);
+}
+
+void fake_ble_emit_encryption_change(uint16_t handle, int status)
+{
+    if (s_connection_callback == NULL) {
+        return;
+    }
+    struct ble_gap_event event = {
+        .type = BLE_GAP_EVENT_ENC_CHANGE,
+        .enc_change = {.status = status, .conn_handle = handle},
+    };
+    (void)s_connection_callback(&event, s_connection_arg);
+}
+
+void fake_ble_emit_disconnect(uint16_t handle)
+{
+    if (s_connection_callback == NULL) {
+        return;
+    }
+    struct ble_gap_event event = {
+        .type = BLE_GAP_EVENT_DISCONNECT,
+        .disconnect = {.conn = s_connection},
+    };
+    event.disconnect.conn.conn_handle = handle;
+    (void)s_connection_callback(&event, s_connection_arg);
+    s_connection_callback = NULL;
+    s_connection_arg = NULL;
+    s_connection_valid = false;
+}
+
+void fake_ble_emit_subscribe(
+    uint16_t handle, uint16_t value_handle, bool notify)
+{
+    if (s_connection_callback == NULL) {
+        return;
+    }
+    struct ble_gap_event event = {
+        .type = BLE_GAP_EVENT_SUBSCRIBE,
+        .subscribe = {
+            .conn_handle = handle,
+            .attr_handle = value_handle,
+            .cur_notify = notify,
+        },
+    };
+    (void)s_connection_callback(&event, s_connection_arg);
+}
+
+size_t fake_ble_notification_count(void)
+{
+    return s_notification_count;
+}
+
+uint16_t fake_ble_last_notification_handle(void)
+{
+    return s_last_notification_handle;
+}
+
+size_t fake_ble_last_notification_length(void)
+{
+    return s_last_notification_length;
+}
+
+const uint8_t *fake_ble_last_notification_bytes(void)
+{
+    return s_last_notification;
+}
+
+int ble_uuid_cmp(const ble_uuid_t *left, const ble_uuid_t *right)
+{
+    return memcmp(left, right, sizeof(ble_uuid128_t));
+}
+
+int ble_gap_adv_set_fields(const struct ble_hs_adv_fields *fields)
+{
+    return fields == NULL ? -1 : 0;
+}
+
+int ble_gap_adv_start(
+    uint8_t own_addr_type, const ble_addr_t *direct_addr,
+    int32_t duration, const struct ble_gap_adv_params *params,
+    ble_gap_event_fn callback, void *arg)
+{
+    (void)own_addr_type;
+    (void)direct_addr;
+    (void)duration;
+    if (params == NULL || callback == NULL) {
+        return -1;
+    }
+    s_advertising_callback = callback;
+    s_advertising_arg = arg;
+    return 0;
+}
+
+int ble_gap_adv_stop(void)
+{
+    s_advertising_callback = NULL;
+    s_advertising_arg = NULL;
+    return 0;
+}
+
+int ble_gap_security_initiate(uint16_t connection_handle)
+{
+    return connection_handle == BLE_HS_CONN_HANDLE_NONE ? -1 : 0;
+}
+
+int ble_gap_set_event_cb(
+    uint16_t connection_handle, ble_gap_event_fn callback, void *arg)
+{
+    if (connection_handle == BLE_HS_CONN_HANDLE_NONE || callback == NULL) {
+        return -1;
+    }
+    s_connection_callback = callback;
+    s_connection_arg = arg;
+    return 0;
+}
+
+int ble_gap_terminate(uint16_t connection_handle, uint8_t reason)
+{
+    (void)reason;
+    return connection_handle == BLE_HS_CONN_HANDLE_NONE
+               ? BLE_HS_ENOTCONN : 0;
+}
+
+int ble_gap_conn_find(
+    uint16_t connection_handle, struct ble_gap_conn_desc *descriptor)
+{
+    if (!s_connection_valid || descriptor == NULL ||
+        connection_handle != s_connection.conn_handle) {
+        return BLE_HS_ENOTCONN;
+    }
+    *descriptor = s_connection;
+    return 0;
+}
+
+int ble_sm_inject_io(
+    uint16_t connection_handle, const struct ble_sm_io *input)
+{
+    return connection_handle == BLE_HS_CONN_HANDLE_NONE || input == NULL
+               ? -1 : 0;
+}
+
+int ble_att_set_preferred_mtu(uint16_t mtu)
+{
+    return mtu == 0U ? -1 : 0;
+}
+
+int ble_gatts_count_cfg(const struct ble_gatt_svc_def *services)
+{
+    return services == NULL ? -1 : 0;
+}
+
+int ble_gatts_add_svcs(const struct ble_gatt_svc_def *services)
+{
+    return services == NULL ? -1 : 0;
+}
+
+int ble_gatts_notify_custom(
+    uint16_t connection_handle, uint16_t value_handle,
+    struct os_mbuf *packet)
+{
+    if (connection_handle == BLE_HS_CONN_HANDLE_NONE ||
+        value_handle == 0U || packet == NULL) {
+        free(packet);
+        return -1;
+    }
+    s_notification_count++;
+    s_last_notification_handle = value_handle;
+    s_last_notification_length = packet->length;
+    memcpy(s_last_notification, packet->bytes, packet->length);
+    free(packet);
+    return 0;
+}
+
+int ble_svc_gap_device_name_set(const char *name)
+{
+    return name == NULL ? -1 : 0;
+}
+
+int ble_hs_id_infer_auto(int privacy, uint8_t *own_addr_type)
+{
+    (void)privacy;
+    if (own_addr_type == NULL) {
+        return -1;
+    }
+    *own_addr_type = 0U;
+    return 0;
+}
+
+struct os_mbuf *ble_hs_mbuf_from_flat(
+    const void *bytes, uint16_t length)
+{
+    if ((bytes == NULL && length != 0U) || length > 1024U) {
+        return NULL;
+    }
+    struct os_mbuf *packet = calloc(1U, sizeof(*packet));
+    if (packet != NULL && length != 0U) {
+        memcpy(packet->bytes, bytes, length);
+        packet->length = length;
+    }
+    return packet;
+}
+
+int ble_hs_mbuf_to_flat(
+    const struct os_mbuf *packet, void *bytes,
+    uint16_t maximum, uint16_t *length)
+{
+    if (packet == NULL || bytes == NULL || length == NULL ||
+        packet->length > maximum) {
+        return -1;
+    }
+    memcpy(bytes, packet->bytes, packet->length);
+    *length = packet->length;
+    return 0;
+}
+
+int os_mbuf_append(
+    struct os_mbuf *packet, const void *bytes, uint16_t length)
+{
+    if (packet == NULL || bytes == NULL ||
+        length > sizeof(packet->bytes) - packet->length) {
+        return -1;
+    }
+    memcpy(packet->bytes + packet->length, bytes, length);
+    packet->length += length;
+    return 0;
+}
+
+int nimble_port_init(void) { return ESP_OK; }
+int nimble_port_deinit(void) { return ESP_OK; }
+int nimble_port_stop(void) { return ESP_OK; }
+void nimble_port_run(void) {}
+void nimble_port_freertos_init(void (*task)(void *))
+{
+    (void)task;
+    if (ble_hs_cfg.sync_cb != NULL) {
+        ble_hs_cfg.sync_cb();
+    }
+}
+void nimble_port_freertos_deinit(void) {}
+int ble_store_clear(void) { return 0; }
+void ble_store_config_init(void) {}
+int ble_store_util_status_rr(int object_type, void *object)
+{
+    (void)object_type;
+    (void)object;
+    return 0;
+}
