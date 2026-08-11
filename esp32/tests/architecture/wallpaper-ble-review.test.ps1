@@ -21,6 +21,8 @@ $uiCommandPath = Join-Path $projectRoot (
 $uiStatePath = Join-Path $projectRoot (
     'components/app_events/include/eebadge/events/ui_state.h')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
+$animationPlayerPath = Join-Path $projectRoot (
+    'components/bsp_eebadge/bsp_wallpaper_animation.c')
 $sdkDefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults'
 
 function Get-CFunctionBody {
@@ -61,8 +63,24 @@ $taskHeader = Get-Content -Raw -LiteralPath $taskHeaderPath
 $uiCommand = Get-Content -Raw -LiteralPath $uiCommandPath
 $uiState = Get-Content -Raw -LiteralPath $uiStatePath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
+$animationPlayer = Get-Content -Raw -LiteralPath $animationPlayerPath
 $sdkDefaults = Get-Content -Raw -LiteralPath $sdkDefaultsPath
 $failures = [Collections.Generic.List[string]]::new()
+
+$releaseAnimationFrameBody = Get-CFunctionBody -Text $animationPlayer -Name (
+    'bsp_wallpaper_animation_release_frame')
+$releaseUnlockIndex = $releaseAnimationFrameBody.IndexOf('player_unlock(player)')
+$releaseNotifyIndex = $releaseAnimationFrameBody.IndexOf('xTaskNotifyGive')
+$releaseRelockIndex = $releaseAnimationFrameBody.IndexOf(
+    'player_lock(player)',
+    $releaseAnimationFrameBody.IndexOf('player_lock(player)') + 1)
+if ($releaseNotifyIndex -lt 0 -or
+    $releaseUnlockIndex -lt 0 -or
+    $releaseNotifyIndex -gt $releaseUnlockIndex -or
+    $releaseRelockIndex -gt $releaseUnlockIndex) {
+    $failures.Add(
+        'Animation frame release touches player after finalizer handoff')
+}
 
 if ($sdkDefaults -notmatch (
         '(?m)^CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=(?:[6-9]\d{3}|[1-9]\d{4,})\r?$')) {

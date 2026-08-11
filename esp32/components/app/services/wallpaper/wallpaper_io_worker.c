@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "wallpaper_transfer_service.h"
 #else
 #include "wallpaper_io_worker.h"
 
@@ -193,6 +194,78 @@ static bool wallpaper_io_commit_verified_media(
         .duration_ticks = metadata->total_duration_ticks,
     };
     return commit_media(ctx, metadata, &media, item_id);
+}
+
+static wallpaper_error_code_t protocol_error(
+    wallpaper_protocol_result_t error)
+{
+    if (error == WALLPAPER_PROTOCOL_UNSUPPORTED_VERSION) {
+        return WALLPAPER_ERROR_UNSUPPORTED_VERSION;
+    }
+    if (error == WALLPAPER_PROTOCOL_INVALID_FORMAT ||
+        error == WALLPAPER_PROTOCOL_INVALID_UTF8) {
+        return WALLPAPER_ERROR_INVALID_FORMAT;
+    }
+    if (error == WALLPAPER_PROTOCOL_INVALID_OFFSET) {
+        return WALLPAPER_ERROR_INVALID_OFFSET;
+    }
+    if (error == WALLPAPER_PROTOCOL_CRC_MISMATCH) {
+        return WALLPAPER_ERROR_CHUNK_CRC_MISMATCH;
+    }
+    if (error == WALLPAPER_PROTOCOL_INVALID_ARGUMENT ||
+        error == WALLPAPER_PROTOCOL_TRUNCATED ||
+        error == WALLPAPER_PROTOCOL_INVALID_LENGTH ||
+        error == WALLPAPER_PROTOCOL_INTEGER_OVERFLOW ||
+        error == WALLPAPER_PROTOCOL_RESERVED_NONZERO) {
+        return WALLPAPER_ERROR_INVALID_LENGTH;
+    }
+    return WALLPAPER_ERROR_INTERNAL;
+}
+
+static wallpaper_status_frame_t wallpaper_io_decoder_error_status(
+    const wallpaper_transfer_service_t *transfer,
+    bool wire_header_recognized,
+    const wallpaper_frame_header_t *wire_header,
+    wallpaper_protocol_result_t decode,
+    uint16_t repository_count, uint16_t repository_capacity)
+{
+    uint8_t version = WALLPAPER_PROTOCOL_VERSION_V1;
+    uint32_t transfer_id = 0U;
+    uint32_t next_offset = 0U;
+    bool active_session = false;
+    wallpaper_error_code_t error_code = protocol_error(decode);
+    if (transfer != NULL) {
+        if (transfer->negotiated_protocol_version ==
+                WALLPAPER_PROTOCOL_VERSION_V1 ||
+            transfer->negotiated_protocol_version ==
+                WALLPAPER_PROTOCOL_VERSION_V2) {
+            version = transfer->negotiated_protocol_version;
+            active_session = transfer->staging_live;
+        }
+        if (transfer->staging_live) {
+            next_offset = transfer->next_offset;
+        }
+    }
+    if (wire_header_recognized && wire_header != NULL) {
+        transfer_id = wire_header->transfer_id;
+        if (active_session) {
+            if (wire_header->version != version) {
+                error_code = WALLPAPER_ERROR_UNSUPPORTED_VERSION;
+            }
+        } else {
+            version = wire_header->version;
+        }
+    }
+    return (wallpaper_status_frame_t){
+        .version = version,
+        .opcode = WALLPAPER_OP_ERROR,
+        .transfer_id = transfer_id,
+        .state = WALLPAPER_STATE_ERROR,
+        .error_code = error_code,
+        .next_offset = next_offset,
+        .repository_count = repository_count,
+        .repository_capacity = repository_capacity,
+    };
 }
 
 #ifndef WALLPAPER_IO_WORKER_HOST_TEST
@@ -699,29 +772,6 @@ static wallpaper_transfer_peer_t transfer_peer(
     return peer;
 }
 
-static wallpaper_error_code_t protocol_error(
-    wallpaper_protocol_result_t error)
-{
-    if (error == WALLPAPER_PROTOCOL_UNSUPPORTED_VERSION) {
-        return WALLPAPER_ERROR_UNSUPPORTED_VERSION;
-    }
-    if (error == WALLPAPER_PROTOCOL_INVALID_FORMAT ||
-        error == WALLPAPER_PROTOCOL_INVALID_UTF8) {
-        return WALLPAPER_ERROR_INVALID_FORMAT;
-    }
-    if (error == WALLPAPER_PROTOCOL_INVALID_OFFSET) {
-        return WALLPAPER_ERROR_INVALID_OFFSET;
-    }
-    if (error == WALLPAPER_PROTOCOL_INVALID_ARGUMENT ||
-        error == WALLPAPER_PROTOCOL_TRUNCATED ||
-        error == WALLPAPER_PROTOCOL_INVALID_LENGTH ||
-        error == WALLPAPER_PROTOCOL_INTEGER_OVERFLOW ||
-        error == WALLPAPER_PROTOCOL_RESERVED_NONZERO) {
-        return WALLPAPER_ERROR_INVALID_LENGTH;
-    }
-    return WALLPAPER_ERROR_INTERNAL;
-}
-
 static wallpaper_status_frame_t error_status(
     wallpaper_io_worker_t *worker,
     wallpaper_error_code_t error)
@@ -785,7 +835,10 @@ static void handle_control_frame(
             event->frame, event->frame_length, &frame);
     if (decode != WALLPAPER_PROTOCOL_OK) {
         const wallpaper_status_frame_t status =
-            error_status(worker, protocol_error(decode));
+            wallpaper_io_decoder_error_status(
+                &worker->transfer, event->wire_header_recognized,
+                &event->wire_header, decode,
+                repository_count(worker), repository_capacity(worker));
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
         return;
@@ -815,7 +868,7 @@ static void handle_control_frame(
         const wallpaper_status_frame_t status =
             wallpaper_transfer_service_commit(
                 &worker->transfer, peer, frame.transfer_id,
-                now_seconds());
+                frame.version, now_seconds());
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
         release_transfer_owner_if_no_staging(worker);
@@ -823,7 +876,7 @@ static void handle_control_frame(
         const wallpaper_status_frame_t status =
             wallpaper_transfer_service_abort(
                 &worker->transfer, peer, frame.transfer_id,
-                now_seconds());
+                frame.version, now_seconds());
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
         release_transfer_owner_if_no_staging(worker);
@@ -840,7 +893,10 @@ static void handle_data_frame(
             event->frame, event->frame_length, &frame);
     if (decode != WALLPAPER_PROTOCOL_OK) {
         const wallpaper_status_frame_t status =
-            error_status(worker, protocol_error(decode));
+            wallpaper_io_decoder_error_status(
+                &worker->transfer, event->wire_header_recognized,
+                &event->wire_header, decode,
+                repository_count(worker), repository_capacity(worker));
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
         return;

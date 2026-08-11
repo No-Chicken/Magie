@@ -42,6 +42,8 @@ typedef struct {
     uint32_t transport_generation;
     wallpaper_owner_identity_t peer;
     wallpaper_owner_security_t security;
+    wallpaper_frame_header_t wire_header;
+    bool wire_header_recognized;
     uint16_t frame_length;
     uint8_t frame[WALLPAPER_BLE_CALLBACK_MAX_FRAME_BYTES];
 } wallpaper_ble_event_t;

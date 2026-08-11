@@ -17,6 +17,7 @@
 static uint8_t s_package[PACKAGE_BYTES];
 static uint8_t s_frame[BSP_WALLPAPER_RGB565_BYTES];
 static bsp_wallpaper_animation_player_t *s_destroy_during_read_player;
+static size_t s_worker_done_observations;
 
 static void destroy_during_read(void *context)
 {
@@ -25,6 +26,14 @@ static void destroy_during_read(void *context)
     /* Repeated deferred destroy is idempotent until the worker exits. */
     bsp_wallpaper_animation_destroy(s_destroy_during_read_player);
     s_destroy_during_read_player = NULL;
+}
+
+static void observe_worker_done_before_cleanup(void *context)
+{
+    bsp_wallpaper_animation_player_t *player = context;
+    ++s_worker_done_observations;
+    assert(!bsp_wallpaper_animation_take_stopped(player, NULL));
+    assert(fake_runtime_live_allocations() == 3U);
 }
 
 static void put_u16(uint8_t *bytes, uint32_t offset, uint16_t value)
@@ -532,6 +541,26 @@ static void test_destroy_preserves_outstanding_display_until_matching_release(vo
     assert(fake_runtime_live_allocations() == 0U);
 }
 
+static void test_take_stopped_waits_for_worker_cleanup(void)
+{
+    bsp_wallpaper_animation_player_t *player = NULL;
+    fake_runtime_reset();
+    make_package();
+    s_worker_done_observations = 0U;
+    assert(bsp_wallpaper_animation_start(
+               "wp_00000001.bin", 16U, &player) == ESP_OK);
+    fake_runtime_animation_fail_reads(true);
+    fake_runtime_animation_set_worker_done_hook(
+        observe_worker_done_before_cleanup, player);
+    fake_runtime_complete_decode();
+    assert(s_worker_done_observations == 1U);
+    assert(bsp_wallpaper_animation_take_stopped(player, NULL));
+    assert(fake_runtime_live_allocations() == 0U);
+    assert(fake_runtime_free_count() == 3U);
+    bsp_wallpaper_animation_destroy(player);
+    assert(fake_runtime_free_count() == 3U);
+}
+
 int main(void)
 {
     test_core_ownership_and_clock_regression();
@@ -544,6 +573,7 @@ int main(void)
     test_failures_and_cover_ownership();
     test_destroy_defers_release_until_active_read_returns();
     test_destroy_preserves_outstanding_display_until_matching_release();
+    test_take_stopped_waits_for_worker_cleanup();
     puts("WALLPAPER_ANIMATION_PLAYER_TESTS_OK");
     return 0;
 }

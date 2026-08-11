@@ -758,6 +758,11 @@ wallpaper_transfer_result_t wallpaper_transfer_service_data(
             service, frame->transfer_id,
             WALLPAPER_ERROR_TRANSFER_NOT_FOUND, 0U));
     }
+    if (frame->version != service_protocol_version(service)) {
+        return data_status_result(error_status(
+            service, frame->transfer_id,
+            WALLPAPER_ERROR_UNSUPPORTED_VERSION, service->next_offset));
+    }
     wallpaper_status_frame_t expired;
     if (expire_if_needed(service, now_seconds, &expired)) {
         return data_status_result(expired);
@@ -933,7 +938,7 @@ static bool staging_sha256(
 wallpaper_status_frame_t wallpaper_transfer_service_commit(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
-    uint64_t now_seconds)
+    uint8_t request_version, uint64_t now_seconds)
 {
     if (service == NULL) {
         return error_status(
@@ -949,6 +954,11 @@ wallpaper_status_frame_t wallpaper_transfer_service_commit(
         return error_status(
             service, transfer_id, WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
             0U);
+    }
+    if (request_version != service_protocol_version(service)) {
+        return error_status(
+            service, transfer_id, WALLPAPER_ERROR_UNSUPPORTED_VERSION,
+            service->next_offset);
     }
     wallpaper_status_frame_t expired;
     if (expire_if_needed(service, now_seconds, &expired)) {
@@ -1032,7 +1042,7 @@ wallpaper_status_frame_t wallpaper_transfer_service_commit(
 wallpaper_status_frame_t wallpaper_transfer_service_abort(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
-    uint64_t now_seconds)
+    uint8_t request_version, uint64_t now_seconds)
 {
     if (service == NULL) {
         return error_status(
@@ -1048,6 +1058,11 @@ wallpaper_status_frame_t wallpaper_transfer_service_abort(
         return error_status(
             service, transfer_id, WALLPAPER_ERROR_TRANSFER_NOT_FOUND,
             0U);
+    }
+    if (request_version != service_protocol_version(service)) {
+        return error_status(
+            service, transfer_id, WALLPAPER_ERROR_UNSUPPORTED_VERSION,
+            service->next_offset);
     }
     wallpaper_status_frame_t expired;
     if (expire_if_needed(service, now_seconds, &expired)) {

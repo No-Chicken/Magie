@@ -177,12 +177,12 @@ wallpaper_transfer_result_t wallpaper_transfer_service_query(
 wallpaper_status_frame_t wallpaper_transfer_service_commit(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
-    uint64_t now_seconds);
+    uint8_t request_version, uint64_t now_seconds);
 
 wallpaper_status_frame_t wallpaper_transfer_service_abort(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
-    uint64_t now_seconds);
+    uint8_t request_version, uint64_t now_seconds);
 
 void wallpaper_transfer_service_disconnect(
     wallpaper_transfer_service_t *service,

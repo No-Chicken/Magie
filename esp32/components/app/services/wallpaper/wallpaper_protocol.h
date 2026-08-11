@@ -1,6 +1,7 @@
 #ifndef EEBADGE_WALLPAPER_PROTOCOL_H
 #define EEBADGE_WALLPAPER_PROTOCOL_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -138,6 +139,13 @@ typedef struct {
 } wallpaper_control_frame_t;
 
 typedef struct {
+    uint8_t version;
+    wallpaper_opcode_t opcode;
+    uint16_t payload_length;
+    uint32_t transfer_id;
+} wallpaper_frame_header_t;
+
+typedef struct {
     uint32_t transfer_id;
     uint32_t offset;
     uint32_t crc32;
@@ -168,6 +176,14 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_control(
 
 wallpaper_protocol_result_t wallpaper_protocol_decode_data(
     const uint8_t *bytes, size_t length, wallpaper_data_frame_t *output);
+
+/*
+ * Recognizes only the fixed common header. Payload shape and frame length are
+ * deliberately not validated so decoder errors can retain wire identity.
+ * Failure leaves output unchanged.
+ */
+bool wallpaper_protocol_inspect_header(
+    const uint8_t *bytes, size_t length, wallpaper_frame_header_t *output);
 
 size_t wallpaper_protocol_encode_status(
     const wallpaper_status_frame_t *status, uint8_t *output, size_t capacity);

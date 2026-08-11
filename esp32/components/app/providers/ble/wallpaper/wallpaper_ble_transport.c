@@ -480,6 +480,10 @@ int wallpaper_ble_gatt_access_callback(
         event_value.frame_length != length) {
         return BLE_ATT_ERR_UNLIKELY;
     }
+    event_value.wire_header_recognized =
+        wallpaper_protocol_inspect_header(
+            event_value.frame, event_value.frame_length,
+            &event_value.wire_header);
     if (xQueueSend(transport->event_queue, &event_value, 0) != pdTRUE) {
         record_callback_overflow(
             transport, event_value.transport_generation);

@@ -40,6 +40,8 @@ static bool s_animation_fail_task_create;
 static bool s_animation_fail_reads;
 static fake_runtime_read_hook_t s_animation_read_hook;
 static void *s_animation_read_hook_context;
+static fake_runtime_worker_done_hook_t s_animation_worker_done_hook;
+static void *s_animation_worker_done_hook_context;
 static bool s_animation_read_active;
 static size_t s_animation_free_while_read;
 static char s_animation_expected_key[16];
@@ -73,6 +75,8 @@ void fake_runtime_reset(void)
     s_animation_fail_reads = false;
     s_animation_read_hook = NULL;
     s_animation_read_hook_context = NULL;
+    s_animation_worker_done_hook = NULL;
+    s_animation_worker_done_hook_context = NULL;
     s_animation_read_active = false;
     s_animation_free_while_read = 0U;
     memset(s_animation_expected_key, 0, sizeof(s_animation_expected_key));
@@ -110,10 +114,29 @@ void fake_runtime_animation_fail_reads(bool fail)
 }
 
 void fake_runtime_animation_set_read_hook(fake_runtime_read_hook_t hook,
-                                          void *context)
+                                           void *context)
 {
     s_animation_read_hook = hook;
     s_animation_read_hook_context = context;
+}
+
+void fake_runtime_animation_set_worker_done_hook(
+    fake_runtime_worker_done_hook_t hook, void *context)
+{
+    s_animation_worker_done_hook = hook;
+    s_animation_worker_done_hook_context = context;
+}
+
+void fake_runtime_animation_worker_done(void *context)
+{
+    if (s_animation_worker_done_hook != NULL) {
+        fake_runtime_worker_done_hook_t hook = s_animation_worker_done_hook;
+        void *hook_context = s_animation_worker_done_hook_context;
+        s_animation_worker_done_hook = NULL;
+        s_animation_worker_done_hook_context = NULL;
+        assert(context == hook_context);
+        hook(hook_context);
+    }
 }
 
 void fake_runtime_complete_decode(void)

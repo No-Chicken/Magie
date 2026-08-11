@@ -20,6 +20,7 @@ extern uint32_t fake_runtime_animation_length(void);
 extern size_t fake_runtime_animation_read_keyed(
     const char *key, uint32_t offset, uint8_t *bytes, size_t length);
 extern bool fake_runtime_animation_callback_active(void);
+extern void fake_runtime_animation_worker_done(void *context);
 extern void *bsp_wallpaper_host_alloc(size_t bytes);
 extern void bsp_wallpaper_host_free(void *pixels);
 #endif
@@ -51,6 +52,7 @@ struct bsp_wallpaper_animation_player {
     bool have_last_complete;
     bool worker_active;
     bool worker_done;
+    bool worker_finalized;
     bool cleaned;
     bool destroy_requested;
     bsp_wallpaper_animation_diagnostics_t diagnostics;
@@ -311,12 +313,24 @@ static void finish_worker(struct bsp_wallpaper_animation_player *player)
 #ifdef ESP_PLATFORM
     player->task_handle = NULL;
 #endif
+    player_unlock(player);
+#ifndef ESP_PLATFORM
+    fake_runtime_animation_worker_done(player);
+#endif
+
+    player_lock(player);
     cleanup = bsp_wallpaper_animation_core_stop_requested(&player->core) &&
               !has_borrowed_slot(player);
-    destroy = player->destroy_requested && cleanup;
+    if (!cleanup) {
+        player->worker_finalized = true;
+    }
     player_unlock(player);
     if (cleanup) {
         cleanup_slots(player);
+        player_lock(player);
+        player->worker_finalized = true;
+        destroy = player->destroy_requested;
+        player_unlock(player);
     }
     if (destroy) {
         free(player);
@@ -389,17 +403,17 @@ static bool worker_step(struct bsp_wallpaper_animation_player *player)
     return false;
 }
 
+#ifndef ESP_PLATFORM
 static void worker_outer(void *context)
 {
     struct bsp_wallpaper_animation_player *player = context;
     if (worker_step(player)) {
-#ifndef ESP_PLATFORM
         fake_runtime_animation_unregister(player);
-#endif
         finish_worker(player);
         return;
     }
 }
+#endif
 
 #ifdef ESP_PLATFORM
 static void player_worker(void *context)
@@ -589,10 +603,15 @@ void bsp_wallpaper_animation_release_frame(bsp_wallpaper_animation_player_t *pla
     }
     player_lock(player);
     bsp_wallpaper_animation_core_release(&player->core, slot, sequence);
-    const bool cleanup = player->worker_done &&
+    const bool cleanup = player->worker_finalized &&
                          bsp_wallpaper_animation_core_stop_requested(&player->core) &&
                          !has_borrowed_slot(player);
     const bool destroy = cleanup && player->destroy_requested;
+#ifdef ESP_PLATFORM
+    if (!player->worker_finalized && player->task_handle != NULL) {
+        xTaskNotifyGive(player->task_handle);
+    }
+#endif
     player_unlock(player);
     if (cleanup) {
         cleanup_slots(player);
@@ -601,11 +620,6 @@ void bsp_wallpaper_animation_release_frame(bsp_wallpaper_animation_player_t *pla
         free(player);
         return;
     }
-#ifdef ESP_PLATFORM
-    player_lock(player);
-    if (player->task_handle != NULL) { xTaskNotifyGive(player->task_handle); }
-    player_unlock(player);
-#endif
 }
 
 void bsp_wallpaper_animation_request_stop(bsp_wallpaper_animation_player_t *player)
@@ -633,7 +647,7 @@ bool bsp_wallpaper_animation_take_stopped(bsp_wallpaper_animation_player_t *play
         return false;
     }
     player_lock(player);
-    const bool stopped = player->worker_done &&
+    const bool stopped = player->worker_finalized &&
                          bsp_wallpaper_animation_core_stop_requested(&player->core);
     if (!stopped) { player_unlock(player); return false; }
     if (diagnostics != NULL) {
@@ -657,7 +671,7 @@ void bsp_wallpaper_animation_destroy(bsp_wallpaper_animation_player_t *player)
         xTaskNotifyGive(player->task_handle);
     }
 #endif
-    finalize = player->worker_done && !has_borrowed_slot(player);
+    finalize = player->worker_finalized && !has_borrowed_slot(player);
     if (finalize) {
         player->cleaned = true;
     }
