@@ -1,6 +1,38 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Assert-Contains {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Text,
+
+        [Parameter(Mandatory)]
+        [string]$Expected,
+
+        [Parameter(Mandatory)]
+        [string]$Context
+    )
+
+    if (-not $Text.Contains($Expected)) {
+        throw "$Context is missing: $Expected"
+    }
+}
+
+function Get-RequiredText {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [Parameter(Mandatory)]
+        [string]$Context
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "$Context does not exist: $Path"
+    }
+    Get-Content -Raw -LiteralPath $Path
+}
+
 function Test-EEBadgeSpiffsIndexCapacity {
     param(
         [Parameter(Mandatory)]
@@ -75,10 +107,39 @@ $componentRoot = Join-Path $projectRoot 'components'
 $bspRoot = Join-Path $componentRoot 'bsp_eebadge'
 $implementationPath = Join-Path $bspRoot 'bsp_eebadge.c'
 $boardPath = Join-Path $bspRoot 'boards/eebadge_s3/board.h'
+$kconfigPath = Join-Path $bspRoot 'Kconfig'
+$cmakePath = Join-Path $bspRoot 'CMakeLists.txt'
 $targetDefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults.esp32s3'
+$v1DefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults.eebadge_v1'
+$s3DefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults.eebadge_s3'
 $implementation = Get-Content -Raw -LiteralPath $implementationPath
 $board = Get-Content -Raw -LiteralPath $boardPath
-$targetDefaults = Get-Content -Raw -LiteralPath $targetDefaultsPath
+$kconfig = Get-RequiredText -Path $kconfigPath -Context 'BSP Kconfig'
+$cmake = Get-RequiredText -Path $cmakePath -Context 'BSP CMake'
+$targetCommonDefaults = Get-RequiredText `
+    -Path $targetDefaultsPath -Context 'ESP32-S3 target defaults'
+$v1Defaults = Get-RequiredText -Path $v1DefaultsPath -Context 'V1 defaults'
+$s3Defaults = Get-RequiredText -Path $s3DefaultsPath -Context 'S3 defaults'
+
+Assert-Contains $kconfig 'default EEBADGE_BOARD_EEBADGE_V1' 'BSP Kconfig'
+Assert-Contains $kconfig 'select EEBADGE_TOUCH_CST820' 'BSP Kconfig'
+Assert-Contains $kconfig 'select EEBADGE_TOUCH_CST9217' 'BSP Kconfig'
+Assert-Contains $cmake 'if(CONFIG_EEBADGE_TOUCH_CST9217)' 'BSP CMake'
+Assert-Contains $cmake 'if(CONFIG_EEBADGE_TOUCH_CST820)' 'BSP CMake'
+Assert-Contains $cmake 'if(CMAKE_BUILD_EARLY_EXPANSION)' 'BSP CMake'
+Assert-Contains $cmake `
+    'set(bsp_touch_reqs esp_lcd_touch_cst9217 esp_lcd_touch_cst816s)' `
+    'BSP CMake'
+Assert-Contains $v1Defaults 'CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y' 'V1 defaults'
+Assert-Contains $v1Defaults `
+    'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_16mb.csv"' `
+    'V1 defaults'
+Assert-Contains $s3Defaults 'CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y' 'S3 defaults'
+Assert-Contains $s3Defaults `
+    'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb.csv"' `
+    'S3 defaults'
+
+$targetDefaults = $targetCommonDefaults + "`n" + $s3Defaults
 
 $touchDepth = 0
 $guardStack = [Collections.Generic.List[bool]]::new()
@@ -129,7 +190,9 @@ foreach ($token in @(
     '#define BOARD_LCD_DATA3',
     '#define BOARD_LCD_RST',
     '#define BOARD_LCD_TOUCH_RST',
-    '#define BOARD_LCD_TOUCH_INT'
+    '#define BOARD_LCD_TOUCH_INT',
+    '#define BOARD_I2C_ADDR_TOUCH',
+    '#define BOARD_I2C_DEVICES'
 )) {
     if (-not $board.Contains($token)) {
         throw "Board profile is missing hardware fact: $token"

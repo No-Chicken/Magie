@@ -80,6 +80,16 @@ try {
         (Join-Path $fixture 'sdkconfig'),
         'generated sdkconfig',
         [Text.UTF8Encoding]::new($false))
+    New-Item -ItemType Directory -Path (Join-Path $fixture 'build-v1') -Force |
+        Out-Null
+    [IO.File]::WriteAllText(
+        (Join-Path $fixture 'build-v1/generated'),
+        'profile build output',
+        [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText(
+        (Join-Path $fixture 'sdkconfig.v1'),
+        'generated V1 sdkconfig',
+        [Text.UTF8Encoding]::new($false))
     $digestAfterGeneratedFiles = Get-EEBadgeSourceDigest -ProjectRoot $fixture
     if ($digestBeforeGeneratedFiles -cne $digestAfterGeneratedFiles) {
         throw 'Generated Git/IDF files changed the source digest'
@@ -94,10 +104,36 @@ try {
     foreach ($required in @(
         'Get-EEBadgeSourceDigest',
         'New-EEBadgeBuildManifest',
-        'Enter-EEBadgeIdfEnvironment'
+        'Enter-EEBadgeIdfEnvironment',
+        '[ValidateSet(''eebadge_v1'', ''eebadge_s3'')]',
+        'sdkconfig.defaults.eebadge_v1',
+        'sdkconfig.defaults.eebadge_s3',
+        'sdkconfig.v1',
+        'sdkconfig.s3',
+        'build-v1',
+        'build-s3',
+        'SDKCONFIG_DEFAULTS',
+        '$buildExisted = Test-Path -LiteralPath $profile.BuildRoot',
+        'if ($Clean -and $buildExisted)'
     )) {
         if (-not $buildText.Contains($required)) {
             throw "Build workflow is missing $required"
+        }
+    }
+
+    $projectCmake = [IO.File]::ReadAllText(
+        (Join-Path $projectRoot 'CMakeLists.txt'), [Text.Encoding]::UTF8)
+    foreach ($required in @(
+        'CONFIG_EEBADGE_BOARD_EEBADGE_V1',
+        'CONFIG_EEBADGE_BOARD_EEBADGE_S3',
+        'CONFIG_ESPTOOLPY_FLASHSIZE_16MB',
+        'CONFIG_ESPTOOLPY_FLASHSIZE_32MB',
+        'partitions/partitions_16mb.csv',
+        'partitions/partitions_32mb.csv',
+        'message(FATAL_ERROR'
+    )) {
+        if (-not $projectCmake.Contains($required)) {
+            throw "Configure-time profile validation is missing $required"
         }
     }
 } finally {

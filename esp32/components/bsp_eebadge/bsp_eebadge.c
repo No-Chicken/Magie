@@ -3,9 +3,9 @@
  * (boards/<board>/board.h); this file only knows capability flags.
  *
  * The CO5300 init command sequence, the panel gap (0x06), the invalidate-area
- * rounder (2-pixel alignment required by the panel) and the touch mirror flags
- * are reproduced exactly from the original board bring-up; do not "optimize"
- * these values or the panel will not display correctly.
+ * rounder (2-pixel alignment required by the panel) and each profile's touch
+ * orientation are reproduced exactly from board bring-up; do not "optimize"
+ * these values or the panel/touch mapping will not work correctly.
  */
 #include "sdkconfig.h"
 #include <inttypes.h>

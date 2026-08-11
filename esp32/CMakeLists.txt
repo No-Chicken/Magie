@@ -26,3 +26,27 @@ endif()
 
 add_compile_options(-Wno-format -Wno-error=attributes)
 project(eebadge)
+
+# Reject stale or mixed generated sdkconfig files at configure time. Defaults
+# only seed a new sdkconfig; they do not overwrite an existing one, so silently
+# accepting a mismatched board/flash/partition triple can create an image for
+# the wrong physical flash device.
+if(CONFIG_EEBADGE_BOARD_EEBADGE_V1)
+    if(NOT CONFIG_ESPTOOLPY_FLASHSIZE_16MB OR
+       CONFIG_ESPTOOLPY_FLASHSIZE_32MB OR
+       NOT CONFIG_PARTITION_TABLE_CUSTOM_FILENAME STREQUAL
+           "partitions/partitions_16mb.csv")
+        message(FATAL_ERROR
+            "Invalid EEBadge profile: V1 requires 16MB flash and partitions/partitions_16mb.csv; remove or correct the selected SDKCONFIG")
+    endif()
+elseif(CONFIG_EEBADGE_BOARD_EEBADGE_S3)
+    if(NOT CONFIG_ESPTOOLPY_FLASHSIZE_32MB OR
+       CONFIG_ESPTOOLPY_FLASHSIZE_16MB OR
+       NOT CONFIG_PARTITION_TABLE_CUSTOM_FILENAME STREQUAL
+           "partitions/partitions_32mb.csv")
+        message(FATAL_ERROR
+            "Invalid EEBadge profile: S3 requires 32MB flash and partitions/partitions_32mb.csv; remove or correct the selected SDKCONFIG")
+    endif()
+else()
+    message(FATAL_ERROR "Invalid EEBadge profile: no board selected")
+endif()

@@ -29,6 +29,9 @@
 #define BOARD_I2C_SDA              (GPIO_NUM_15)
 #define BOARD_I2C_SCL              (GPIO_NUM_14)
 #define BOARD_I2C_CLK_SPEED_HZ     (400000)
+#define BOARD_I2C_ADDR_TOUCH       (0x5A)
+#define BOARD_I2C_DEVICES                                  \
+    { "Touch CST9217", BOARD_I2C_ADDR_TOUCH, true },
 
 /* ---- LCD: CO5300 over QSPI (SPI2_HOST) ---- */
 #define BOARD_LCD_SPI_NUM          (SPI2_HOST)
@@ -45,3 +48,7 @@
 /* ---- Touch: CST9217 (on the I2C bus above) ---- */
 #define BOARD_LCD_TOUCH_RST        (GPIO_NUM_2)
 #define BOARD_LCD_TOUCH_INT        (GPIO_NUM_11)
+/* Orientation measured for the Waveshare 1.75C touch overlay. */
+#define BOARD_LCD_TOUCH_SWAP_XY    (0)
+#define BOARD_LCD_TOUCH_MIRROR_X   (1)
+#define BOARD_LCD_TOUCH_MIRROR_Y   (1)

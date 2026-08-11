@@ -1,8 +1,14 @@
 # ESP-IDF build artifacts
 build/
+build-v1/
+build-s3/
 managed_components/
 sdkconfig
 sdkconfig.old
+sdkconfig.v1
+sdkconfig.v1.old
+sdkconfig.s3
+sdkconfig.s3.old
 dependencies.lock
 artifacts/
 

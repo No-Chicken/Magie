@@ -19,7 +19,6 @@ CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_OBJ_STYLE_CACHE=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
-CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y
 # Montserrat sizes must match the roles in components/ui/fonts/ui_fonts.c
 # (TITLE 36 / BODY 24 / CAPTION 18) -- they are the Latin-script fonts, and also
 # the -DUI_NO_CJK_FONT fallback, so both paths need all three. A role whose size
@@ -57,11 +56,8 @@ CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=512
 CONFIG_BT_NIMBLE_GAP_SERVICE=y
 
-# --- Touch: CST820 driven by the CST816S component ---
-# The CST820 clock-gates its I2C block and only answers after a touch event, so
-# reading the chip-ID register during init fails on a board that nobody is
-# touching. Skip that read; the driver works fine without it.
-CONFIG_ESP_LCD_TOUCH_CST816S_DISABLE_READ_ID=y
+# Board choice, flash size, partition table and controller-specific defaults
+# are supplied by exactly one sdkconfig.defaults.eebadge_* overlay.
 
 # --- Experimental features (required by some managed components) ---
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y

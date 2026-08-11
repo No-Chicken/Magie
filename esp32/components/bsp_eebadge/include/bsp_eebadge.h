@@ -1,9 +1,9 @@
 /*
- * BSP for EEBadge (Waveshare ESP32-S3-Touch-AMOLED-1.75 hardware)
+ * Board-agnostic BSP facade for EEBadge V1 and Waveshare 1.75C hardware.
  *
  * Self-written board support package: brings up the QSPI bus, the CO5300 AMOLED
- * panel, the CST9217 capacitive touch controller and the LVGL adapter, then
- * exposes a small high-level API. Does not depend on the Waveshare BSP.
+ * panel, the selected capacitive touch controller and the LVGL adapter, then
+ * exposes one high-level API for either board profile.
  */
 #pragma once
 
@@ -40,7 +40,8 @@ typedef void (*bsp_display_rgb565_pre_submit_cb_t)(
 /**
  * @brief Initialize the whole display stack and start LVGL.
  *
- * Brings up QSPI, CO5300 panel, CST9217 touch and the LVGL adapter task.
+ * Brings up QSPI, the CO5300 panel, the profile-selected touch controller and
+ * the LVGL adapter task.
  * @return the LVGL display handle, or NULL on failure.
  */
 lv_display_t *bsp_display_start(void);

@@ -415,6 +415,8 @@ $wallpaperController = Get-Content -Raw -LiteralPath (
         'components/ui/apps/wallpaper/wallpaper_controller.c'))
 $board = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'boards/eebadge_s3/board.h')
+$v1Board = Get-Content -Raw -LiteralPath (
+    Join-Path $bspRoot 'boards/eebadge_v1/board.h')
 $bspKconfig = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'Kconfig')
 $defaults = Get-Content -Raw -LiteralPath (
@@ -430,11 +432,27 @@ foreach ($token in @(
     '#define BOARD_LCD_BUFFER_COUNT        (2)',
     '#define BOARD_LCD_SPI_TRANSFER_ROWS   (8)',
     '#define BOARD_LCD_TRANS_QUEUE_DEPTH   (2)',
-    '#define BOARD_LVGL_TASK_STACK_BYTES   (16384)',
-    '#define BOARD_LCD_TE               (GPIO_NUM_13)'
+    '#define BOARD_LVGL_TASK_STACK_BYTES   (16384)'
 )) {
-    if (-not $board.Contains($token)) {
-        throw "Board display performance profile is missing: $token"
+    foreach ($profile in @{
+        eebadge_v1 = $v1Board
+        eebadge_s3 = $board
+    }.GetEnumerator()) {
+        if (-not $profile.Value.Contains($token)) {
+            throw "$($profile.Key) display performance profile is missing: $token"
+        }
+    }
+}
+if (-not $board.Contains('#define BOARD_LCD_TE               (GPIO_NUM_13)')) {
+    throw 'eebadge_s3 display profile lost its measured TE pin'
+}
+
+foreach ($orientation in @(
+    @{ Text = $v1Board; Token = '#define BOARD_LCD_TOUCH_MIRROR_X   (0)'; Name = 'eebadge_v1' },
+    @{ Text = $board; Token = '#define BOARD_LCD_TOUCH_MIRROR_X   (1)'; Name = 'eebadge_s3' }
+)) {
+    if (-not $orientation.Text.Contains($orientation.Token)) {
+        throw "$($orientation.Name) touch orientation is missing: $($orientation.Token)"
     }
 }
 
@@ -629,6 +647,11 @@ foreach ($token in @(
 if ($defaults.Contains('CONFIG_LV_USE_CLIB_MALLOC=y')) {
     throw 'LVGL must not compete with DMA and task stacks for internal RAM'
 }
+if ($defaults.Contains('CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y')) {
+    throw (
+        'LVGL 9.5 fast-memory placement pushes xt_debugexception beyond ' +
+        'the ESP32-S3 exception vector jump range')
+}
 foreach ($token in @(
     'lv_malloc_core',
     'lv_realloc_core',
@@ -683,18 +706,37 @@ foreach ($token in @(
     }
 }
 
-$generatedPath = Join-Path $projectRoot 'sdkconfig'
-if (Test-Path -LiteralPath $generatedPath -PathType Leaf) {
-    $generated = Get-Content -Raw -LiteralPath $generatedPath
+$generatedProfiles = @(
+    @{
+        Path = Join-Path $projectRoot 'sdkconfig.v1'
+        Board = 'CONFIG_EEBADGE_BOARD_EEBADGE_V1=y'
+        Flash = 'CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y'
+        Partition = 'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_16mb.csv"'
+    },
+    @{
+        Path = Join-Path $projectRoot 'sdkconfig.s3'
+        Board = 'CONFIG_EEBADGE_BOARD_EEBADGE_S3=y'
+        Flash = 'CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y'
+        Partition = 'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb.csv"'
+    }
+)
+foreach ($profile in $generatedProfiles) {
+    if (-not (Test-Path -LiteralPath $profile.Path -PathType Leaf)) {
+        continue
+    }
+    $generated = Get-Content -Raw -LiteralPath $profile.Path
     foreach ($token in @(
         'CONFIG_BT_ENABLED=y',
         'CONFIG_BT_NIMBLE_ENABLED=y',
         'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y',
         'CONFIG_BT_NIMBLE_SECURITY_ENABLE=y',
-        'CONFIG_BT_NIMBLE_SM_SC_ONLY=1'
+        'CONFIG_BT_NIMBLE_SM_SC_ONLY=1',
+        $profile.Board,
+        $profile.Flash,
+        $profile.Partition
     )) {
         if (-not $generated.Contains($token)) {
-            throw "Generated firmware configuration lost secure NimBLE setting: $token"
+            throw "Generated profile configuration $($profile.Path) is missing: $token"
         }
     }
     if (-not $generated.Contains(

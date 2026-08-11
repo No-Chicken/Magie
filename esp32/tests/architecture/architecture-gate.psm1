@@ -725,6 +725,11 @@ function Test-EEBadgeComponentCMake {
     $registration = Get-EEBadgeComponentRegistration -CMakePath (
         Join-Path $componentRoot 'CMakeLists.txt') -ProjectRoot $ProjectRoot
     if ($null -eq $registration -or $registration.Invalid) {
+        if (Test-EEBadgeReviewedConditionalRegistration `
+                -ProjectRoot $ProjectRoot `
+                -CMakePath (Join-Path $componentRoot 'CMakeLists.txt')) {
+            return
+        }
         New-EEBadgeViolation -Code 'COMPONENT_CMAKE_DECLARATIVE' `
             -Path (Join-Path $componentRoot 'CMakeLists.txt') `
             -Message "$Component CMake registration is not declarative"
@@ -765,6 +770,35 @@ function Test-EEBadgeReviewedConditionalRegistration {
         $root = [IO.Path]::GetFullPath(
             (Resolve-Path -LiteralPath $ProjectRoot).Path).TrimEnd('\')
         $fullPath = [IO.Path]::GetFullPath($CMakePath)
+        $expectedBspPath = [IO.Path]::GetFullPath(
+            (Join-Path $root 'components/bsp_eebadge/CMakeLists.txt'))
+        if ($fullPath -ceq $expectedBspPath) {
+            $text = [IO.File]::ReadAllText($fullPath, [Text.Encoding]::UTF8)
+            foreach ($token in @(
+                'if(CMAKE_BUILD_EARLY_EXPANSION)',
+                'set(bsp_touch_reqs esp_lcd_touch_cst9217 esp_lcd_touch_cst816s)',
+                'set(bsp_touch_reqs "")',
+                'if(CONFIG_EEBADGE_TOUCH_CST9217)',
+                'list(APPEND bsp_touch_reqs esp_lcd_touch_cst9217)',
+                'if(CONFIG_EEBADGE_TOUCH_CST820)',
+                'list(APPEND bsp_touch_reqs esp_lcd_touch_cst816s)',
+                '${bsp_touch_reqs}'
+            )) {
+                if (-not $text.Contains($token)) {
+                    return $false
+                }
+            }
+            if ([regex]::Matches($text, '(?m)^\s*if\(').Count -ne 3 -or
+                [regex]::Matches($text, '(?m)^\s*list\(').Count -ne 2 -or
+                [regex]::Matches($text, '(?m)^\s*else\(\)').Count -ne 1 -or
+                [regex]::Matches($text, '(?m)^\s*endif\(\)').Count -ne 3 -or
+                [regex]::Matches(
+                    $text, '(?m)^\s*idf_component_register\(').Count -ne 1 -or
+                $text -match '(?i)(?:^|\s)(?:bt|nimble)(?:\s|$)') {
+                return $false
+            }
+            return $true
+        }
         $expectedPath = [IO.Path]::GetFullPath(
             (Join-Path $root (
                 'components/esp_lcd_touch_cst9217/CMakeLists.txt')))
@@ -1153,6 +1187,10 @@ function Test-EEBadgeDependencyPolicy {
         $cmakePath = Join-Path $componentRoot 'CMakeLists.txt'
         $registration = Get-PolicyRegistration -Component $component
         if ($null -eq $registration -or $registration.Invalid) {
+            if (Test-EEBadgeReviewedConditionalRegistration `
+                    -ProjectRoot $root -CMakePath $cmakePath) {
+                continue
+            }
             New-EEBadgeViolation -Code 'PROJECT_DEPENDENCY_GRAPH_INVALID' `
                 -Path $cmakePath `
                 -Message (
