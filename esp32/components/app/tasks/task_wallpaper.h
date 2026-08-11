@@ -145,6 +145,7 @@ typedef struct {
     _Atomic uint64_t session_epoch;
     _Atomic bool session_open;
     _Atomic(task_wallpaper_io_owner_t) io_owner;
+    _Atomic uint32_t selected_item_id;
     uint16_t repository_refresh_offset;
     uint8_t worker_results_per_tick;
     uint8_t delete_state;
@@ -157,6 +158,8 @@ void task_wallpaper_init(task_wallpaper_t *task);
 uint64_t task_wallpaper_session_epoch(
     const task_wallpaper_t *task);
 task_wallpaper_io_owner_t task_wallpaper_io_owner(
+    const task_wallpaper_t *task);
+uint32_t task_wallpaper_selected_item_id(
     const task_wallpaper_t *task);
 bool task_wallpaper_try_acquire_transfer(task_wallpaper_t *task);
 bool task_wallpaper_release_transfer(task_wallpaper_t *task);

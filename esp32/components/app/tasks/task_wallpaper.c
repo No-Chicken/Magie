@@ -168,8 +168,19 @@ void task_wallpaper_init(task_wallpaper_t *task)
     atomic_init(&task->session_open, false);
     atomic_init(
         &task->io_owner, TASK_WALLPAPER_IO_OWNER_IDLE);
+    atomic_init(
+        &task->selected_item_id, task->state.focused_item_id);
     task->worker_results_per_tick =
         TASK_WALLPAPER_DEFAULT_RESULTS_PER_TICK;
+}
+
+uint32_t task_wallpaper_selected_item_id(
+    const task_wallpaper_t *task)
+{
+    return task == NULL
+               ? 0U
+               : atomic_load_explicit(
+                     &task->selected_item_id, memory_order_acquire);
 }
 
 uint64_t task_wallpaper_session_epoch(
@@ -659,6 +670,9 @@ bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms)
         return false;
     }
     bool changed = drain_worker_results(task);
+    atomic_store_explicit(
+        &task->selected_item_id, task->state.focused_item_id,
+        memory_order_release);
     changed = retry_repository_refresh(task) || changed;
     if (!task->state.hold_active) {
         task->dirty = task->dirty || changed;
@@ -1040,6 +1054,9 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         task->exit_requested = false;
         changed = close_session(task, false);
     }
+    atomic_store_explicit(
+        &task->selected_item_id, task->state.focused_item_id,
+        memory_order_release);
     task->dirty = task->dirty || changed;
     return changed;
 }

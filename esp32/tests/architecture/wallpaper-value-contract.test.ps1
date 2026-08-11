@@ -287,8 +287,8 @@ if ($wallpaperControllerHeader -match '\bwallpaper_image_slot_t\b' -or
 if ($wallpaperRepositoryHeader -notmatch (
         '(?m)^#define\s+WALLPAPER_REPOSITORY_BUILTIN_COUNT\s+1U\s*$') -or
     $wallpaperRepository -notmatch
-        'config->custom_capacity\s*=\s*3U\s*;') {
-    throw 'Wallpaper repository must remain one built-in plus three custom'
+        'config->custom_capacity\s*=\s*WALLPAPER_MANIFEST_MAX_ITEMS\s*;') {
+    throw 'Wallpaper durable repository must remain one built-in plus eight custom'
 }
 if ($wallpaperController -notmatch (
         '(?s)state->total_count\s*>\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +

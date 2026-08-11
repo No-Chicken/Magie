@@ -945,8 +945,80 @@ static void test_zero_repository_count_status_contract(void)
                &committed, output, sizeof(output)) == 0U);
 }
 
+static void test_storage_info_golden_crc_and_atomic_failures(void)
+{
+    static const uint8_t expected[WALLPAPER_STORAGE_INFO_BYTES] = {
+        0x45, 0x45, 0x50, 0x53, 0x01, 0x07, 0x38, 0x00,
+        0x00, 0x00, 0x70, 0x00, 0x56, 0x34, 0x12, 0x00,
+        0xaa, 0xcb, 0x5d, 0x00, 0x00, 0x00, 0x02, 0x00,
+        0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x78, 0x56, 0x34, 0x12, 0x67, 0x45, 0x03, 0x00,
+        0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01,
+        0x03, 0x00, 0x08, 0x00, 0x84, 0xbf, 0xb2, 0x32,
+    };
+    const wallpaper_storage_info_t info = {
+        .geometry_valid = true,
+        .reservation_active = true,
+        .cleanup_pending = true,
+        .total_bytes = UINT64_C(0x700000),
+        .used_bytes = UINT64_C(0x123456),
+        .free_bytes = UINT64_C(0x5dcbaa),
+        .reclaimable_bytes = UINT64_C(0x20000),
+        .max_acceptable_bytes = UINT64_C(0x500000),
+        .reserve_bytes = UINT64_C(0x10000),
+        .staging_expected_bytes = UINT64_C(0x12345678),
+        .committed_blob_bytes = UINT64_C(0x34567),
+        .generation = UINT64_C(0x0102030405060708),
+        .custom_count = 3U,
+        .custom_limit = 8U,
+    };
+    uint8_t output[WALLPAPER_STORAGE_INFO_BYTES];
+    memset(output, 0xa5, sizeof(output));
+    assert(wallpaper_protocol_encode_storage_info(
+               &info, output, sizeof(output)) == sizeof(output));
+    assert(memcmp(output, expected, sizeof(expected)) == 0);
+
+    memset(output, 0xa5, sizeof(output));
+    assert(wallpaper_protocol_encode_storage_info(
+               &info, output, sizeof(output) - 1U) == 0U);
+    for (size_t index = 0U; index < sizeof(output); ++index) {
+        assert(output[index] == 0xa5);
+    }
+    wallpaper_storage_info_t overflow = info;
+    uint64_t *const counters[] = {
+        &overflow.total_bytes,
+        &overflow.used_bytes,
+        &overflow.free_bytes,
+        &overflow.reclaimable_bytes,
+        &overflow.max_acceptable_bytes,
+        &overflow.reserve_bytes,
+        &overflow.staging_expected_bytes,
+        &overflow.committed_blob_bytes,
+    };
+    for (size_t field = 0U;
+         field < sizeof(counters) / sizeof(counters[0]); ++field) {
+        overflow = info;
+        *counters[field] = (uint64_t)UINT32_MAX + 1U;
+        memset(output, 0xa5, sizeof(output));
+        assert(wallpaper_protocol_encode_storage_info(
+                   &overflow, output, sizeof(output)) == 0U);
+        for (size_t index = 0U; index < sizeof(output); ++index) {
+            assert(output[index] == 0xa5);
+        }
+    }
+    wallpaper_storage_info_t invalid_contract = info;
+    invalid_contract.reserve_bytes--;
+    assert(wallpaper_protocol_encode_storage_info(
+               &invalid_contract, output, sizeof(output)) == 0U);
+    invalid_contract = info;
+    invalid_contract.custom_limit--;
+    assert(wallpaper_protocol_encode_storage_info(
+               &invalid_contract, output, sizeof(output)) == 0U);
+}
+
 int main(void)
 {
+    test_storage_info_golden_crc_and_atomic_failures();
     test_begin_golden_and_caller_owned_spans();
     test_begin_name_boundaries_and_utf8();
     test_utf8_branch_matrix();
@@ -964,6 +1036,6 @@ int main(void)
     test_v2_capabilities_golden_and_atomic_failures();
     test_v2_control_golden_and_validation();
     test_v2_status_golden_and_invalid_version_is_atomic();
-    puts("EEBADGE_WALLPAPER_PROTOCOL_HOST_OK vectors=2 overflow=1 errors=17");
+    puts("EEBADGE_WALLPAPER_PROTOCOL_HOST_OK vectors=2 overflow=8 errors=17");
     return 0;
 }

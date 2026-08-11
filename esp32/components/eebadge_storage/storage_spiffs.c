@@ -141,6 +141,33 @@ bool eebadge_blob_list(
            store->list(store->ctx, visitor, visitor_ctx);
 }
 
+bool eebadge_blob_space(
+    const eebadge_blob_store_t *store, eebadge_blob_space_t *space)
+{
+    if (store == NULL || store->space == NULL || space == NULL) {
+        return false;
+    }
+    eebadge_blob_space_t measured;
+    if (!store->space(store->ctx, &measured) ||
+        measured.used_bytes > measured.total_bytes) {
+        return false;
+    }
+    *space = measured;
+    return true;
+}
+
+eebadge_blob_last_error_t eebadge_blob_last_error(
+    const eebadge_blob_store_t *store)
+{
+    if (store == NULL || store->last_error == NULL) {
+        return EEBADGE_STORAGE_ERROR_IO;
+    }
+    const eebadge_blob_last_error_t error =
+        store->last_error(store->ctx);
+    return error <= EEBADGE_STORAGE_ERROR_IO
+               ? error : EEBADGE_STORAGE_ERROR_IO;
+}
+
 bool eebadge_blob_store_directory_matches(
     const eebadge_blob_store_t *store, const char *directory)
 {
@@ -160,6 +187,29 @@ static bool make_path(
     const int written = snprintf(
         path, capacity, "%s/%s", context->base_path, key);
     return written > 0 && (size_t)written < capacity;
+}
+
+static void directory_clear_error(eebadge_directory_context_t *context)
+{
+    if (context != NULL) {
+        context->last_error = EEBADGE_STORAGE_ERROR_NONE;
+    }
+}
+
+static void directory_capture_error(
+    eebadge_directory_context_t *context, int error)
+{
+    if (context != NULL) {
+        context->last_error = error == ENOSPC
+                                  ? EEBADGE_STORAGE_ERROR_FULL
+                                  : EEBADGE_STORAGE_ERROR_IO;
+    }
+}
+
+static eebadge_blob_last_error_t directory_last_error(void *ctx)
+{
+    const eebadge_directory_context_t *context = ctx;
+    return context == NULL ? EEBADGE_STORAGE_ERROR_IO : context->last_error;
 }
 
 static int default_sync_close(void *file)
@@ -230,21 +280,28 @@ static eebadge_directory_publish_ops_t default_publish_ops(void)
 static bool directory_open(void *ctx, const char *key, uint32_t size)
 {
     (void)size;
+    eebadge_directory_context_t *context = ctx;
+    directory_clear_error(context);
     if (!eebadge_storage_key_is_valid(key)) {
+        directory_capture_error(context, EINVAL);
         return false;
     }
-    eebadge_directory_context_t *context = ctx;
     char path[256];
     if (!make_path(context, key, path, sizeof(path))) {
+        directory_capture_error(context, ENAMETOOLONG);
         return false;
     }
     context->filesystem_calls++;
     FILE *file = fopen(path, "wb");
     if (file == NULL) {
+        directory_capture_error(context, errno);
         return false;
     }
     context->filesystem_calls++;
     const bool ok = fclose(file) == 0;
+    if (!ok) {
+        directory_capture_error(context, errno);
+    }
     return ok;
 }
 
@@ -252,30 +309,40 @@ static bool directory_append(
     void *ctx, const char *key, uint32_t offset,
     const uint8_t *bytes, size_t length)
 {
+    eebadge_directory_context_t *context = ctx;
+    directory_clear_error(context);
     if (!eebadge_storage_key_is_valid(key) ||
         (bytes == NULL && length != 0U)) {
+        directory_capture_error(context, EINVAL);
         return false;
     }
-    eebadge_directory_context_t *context = ctx;
     char path[256];
     if (!make_path(context, key, path, sizeof(path))) {
+        directory_capture_error(context, ENAMETOOLONG);
         return false;
     }
     context->filesystem_calls++;
     FILE *file = fopen(path, "r+b");
     if (file == NULL) {
+        directory_capture_error(context, errno);
         return false;
     }
     context->filesystem_calls++;
     if (fseek(file, (long)offset, SEEK_SET) != 0) {
+        const int operation_error = errno;
         context->filesystem_calls++;
         fclose(file);
+        directory_capture_error(context, operation_error);
         return false;
     }
     context->filesystem_calls++;
     const bool written = fwrite(bytes, 1U, length, file) == length;
+    const int write_error = written ? 0 : errno;
     context->filesystem_calls++;
     const bool closed = fclose(file) == 0;
+    if (!written || !closed) {
+        directory_capture_error(context, !written ? write_error : errno);
+    }
     return written && closed;
 }
 
@@ -366,21 +433,26 @@ static bool directory_read_sequential(
 
 static bool directory_sync(void *ctx, const char *key)
 {
+    eebadge_directory_context_t *context = ctx;
+    directory_clear_error(context);
     if (!eebadge_storage_key_is_valid(key)) {
+        directory_capture_error(context, EINVAL);
         return false;
     }
-    eebadge_directory_context_t *context = ctx;
     char path[256];
     if (!make_path(context, key, path, sizeof(path))) {
+        directory_capture_error(context, ENAMETOOLONG);
         return false;
     }
     context->filesystem_calls++;
     FILE *file = fopen(path, "r+b");
     if (file == NULL) {
+        directory_capture_error(context, errno);
         return false;
     }
     context->filesystem_calls++;
     const bool flushed = fflush(file) == 0;
+    int operation_error = flushed ? 0 : errno;
     context->filesystem_calls++;
     const bool synced = flushed &&
 #ifdef _WIN32
@@ -388,8 +460,15 @@ static bool directory_sync(void *ctx, const char *key)
 #else
         fsync(fileno(file)) == 0;
 #endif
+    if (!synced && operation_error == 0) {
+        operation_error = errno;
+    }
     context->filesystem_calls++;
     const bool closed = context->sync_close(file) == 0;
+    if (!synced || !closed) {
+        directory_capture_error(
+            context, !synced ? operation_error : errno);
+    }
     return synced && closed;
 }
 
@@ -398,17 +477,21 @@ bool eebadge_directory_blob_stream_open(
     eebadge_directory_context_t *context,
     const char *key, uint32_t expected_size)
 {
+    directory_clear_error(context);
     if (stream == NULL || context == NULL || stream->file != NULL ||
         !eebadge_storage_key_is_valid(key) || expected_size == 0U) {
+        directory_capture_error(context, EINVAL);
         return false;
     }
     char path[256];
     if (!make_path(context, key, path, sizeof(path))) {
+        directory_capture_error(context, ENAMETOOLONG);
         return false;
     }
     context->filesystem_calls++;
     FILE *file = fopen(path, "wb+");
     if (file == NULL) {
+        directory_capture_error(context, errno);
         return false;
     }
     stream->directory = context;
@@ -423,14 +506,21 @@ bool eebadge_directory_blob_stream_append(
     eebadge_directory_blob_stream_t *stream, uint32_t offset,
     const uint8_t *bytes, size_t length)
 {
+    if (stream != NULL) {
+        directory_clear_error(stream->directory);
+    }
     if (stream == NULL || stream->directory == NULL ||
         stream->file == NULL || bytes == NULL || length == 0U ||
         offset != stream->next_offset ||
         length > (size_t)(stream->expected_size - stream->next_offset)) {
+        if (stream != NULL) {
+            directory_capture_error(stream->directory, EINVAL);
+        }
         return false;
     }
     stream->directory->filesystem_calls++;
     if (fwrite(bytes, 1U, length, (FILE *)stream->file) != length) {
+        directory_capture_error(stream->directory, errno);
         return false;
     }
     stream->next_offset += (uint32_t)length;
@@ -441,14 +531,21 @@ bool eebadge_directory_blob_stream_append(
 bool eebadge_directory_blob_stream_sync(
     eebadge_directory_blob_stream_t *stream)
 {
+    if (stream != NULL) {
+        directory_clear_error(stream->directory);
+    }
     if (stream == NULL || stream->directory == NULL ||
         stream->file == NULL ||
         stream->next_offset != stream->expected_size) {
+        if (stream != NULL) {
+            directory_capture_error(stream->directory, EINVAL);
+        }
         return false;
     }
     FILE *file = (FILE *)stream->file;
     stream->directory->filesystem_calls++;
     const bool flushed = fflush(file) == 0;
+    int operation_error = flushed ? 0 : errno;
     stream->directory->filesystem_calls++;
     const bool synced = flushed &&
 #ifdef _WIN32
@@ -456,7 +553,13 @@ bool eebadge_directory_blob_stream_sync(
 #else
         fsync(fileno(file)) == 0;
 #endif
+    if (!synced && operation_error == 0) {
+        operation_error = errno;
+    }
     stream->synced = synced;
+    if (!synced) {
+        directory_capture_error(stream->directory, operation_error);
+    }
     return synced;
 }
 
@@ -464,19 +567,30 @@ bool eebadge_directory_blob_stream_read(
     eebadge_directory_blob_stream_t *stream, uint32_t offset,
     uint8_t *bytes, size_t length)
 {
+    if (stream != NULL) {
+        directory_clear_error(stream->directory);
+    }
     if (stream == NULL || stream->directory == NULL ||
         stream->file == NULL || !stream->synced || bytes == NULL ||
         length == 0U || offset > stream->next_offset ||
         length > (size_t)(stream->next_offset - offset)) {
+        if (stream != NULL) {
+            directory_capture_error(stream->directory, EINVAL);
+        }
         return false;
     }
     FILE *file = (FILE *)stream->file;
     stream->directory->filesystem_calls++;
     if (fseek(file, (long)offset, SEEK_SET) != 0) {
+        directory_capture_error(stream->directory, errno);
         return false;
     }
     stream->directory->filesystem_calls++;
-    return fread(bytes, 1U, length, file) == length;
+    const bool read = fread(bytes, 1U, length, file) == length;
+    if (!read) {
+        directory_capture_error(stream->directory, errno);
+    }
+    return read;
 }
 
 bool eebadge_directory_blob_stream_close(
@@ -485,6 +599,7 @@ bool eebadge_directory_blob_stream_close(
     if (stream == NULL) {
         return false;
     }
+    directory_clear_error(stream->directory);
     if (stream->file == NULL) {
         return true;
     }
@@ -498,7 +613,11 @@ bool eebadge_directory_blob_stream_close(
     if (directory != NULL) {
         directory->filesystem_calls++;
     }
-    return fclose(file) == 0;
+    const bool closed = fclose(file) == 0;
+    if (!closed) {
+        directory_capture_error(directory, errno);
+    }
+    return closed;
 }
 
 void eebadge_directory_context_set_sync_close(
@@ -624,34 +743,45 @@ static bool directory_rename(void *ctx, const char *from, const char *to)
 
 static bool directory_adopt(void *ctx, const char *from, const char *to)
 {
+    eebadge_directory_context_t *context = ctx;
+    directory_clear_error(context);
     if (!eebadge_storage_key_is_valid(from) ||
         !eebadge_storage_key_is_valid(to)) {
+        directory_capture_error(context, EINVAL);
         return false;
     }
-    eebadge_directory_context_t *context = ctx;
     char source[256];
     char target[256];
     if (!make_path(context, from, source, sizeof(source)) ||
         !make_path(context, to, target, sizeof(target))) {
+        directory_capture_error(context, ENAMETOOLONG);
         return false;
     }
     struct stat target_status;
     context->filesystem_calls++;
     if (stat(target, &target_status) == 0 || errno != ENOENT) {
+        directory_capture_error(context, errno == 0 ? EEXIST : errno);
         return false;
     }
     context->filesystem_calls++;
-    return rename(source, target) == 0;
+    const bool adopted = rename(source, target) == 0;
+    if (!adopted) {
+        directory_capture_error(context, errno);
+    }
+    return adopted;
 }
 
 static bool directory_remove(void *ctx, const char *key)
 {
+    eebadge_directory_context_t *context = ctx;
+    directory_clear_error(context);
     if (!eebadge_storage_key_is_valid(key)) {
+        directory_capture_error(context, EINVAL);
         return false;
     }
-    eebadge_directory_context_t *context = ctx;
     char path[256];
     if (!make_path(context, key, path, sizeof(path))) {
+        directory_capture_error(context, ENAMETOOLONG);
         return false;
     }
     context->filesystem_calls++;
@@ -659,7 +789,11 @@ static bool directory_remove(void *ctx, const char *key)
         return true;
     }
     const int error = errno;
-    return error == ENOENT;
+    if (error == ENOENT) {
+        return true;
+    }
+    directory_capture_error(context, error);
+    return false;
 }
 
 static bool directory_list(
@@ -746,6 +880,7 @@ eebadge_blob_store_t eebadge_directory_blob_store(
         .adopt = directory_adopt,
         .remove = directory_remove,
         .list = directory_list,
+        .last_error = directory_last_error,
         .directory = context == NULL ? NULL : context->base_path,
         .ctx = context,
     };
@@ -826,6 +961,18 @@ bool eebadge_spiffs_mount(
         partition_label == NULL || partition_label[0] == '\0'
             ? NULL
             : partition_label;
+    memset(
+        context->directory.partition_label, 0,
+        sizeof(context->directory.partition_label));
+    if (selected_partition != NULL) {
+        const size_t label_length = strlen(selected_partition);
+        if (label_length >= sizeof(context->directory.partition_label)) {
+            return false;
+        }
+        memcpy(
+            context->directory.partition_label, selected_partition,
+            label_length + 1U);
+    }
     esp_vfs_spiffs_conf_t config = {
         .base_path = context->directory.base_path,
         .partition_label = selected_partition,
@@ -842,10 +989,43 @@ bool eebadge_spiffs_mount(
     return esp_vfs_spiffs_register(&config) == ESP_OK;
 }
 
+static bool spiffs_space(void *ctx, eebadge_blob_space_t *space)
+{
+    eebadge_directory_context_t *directory = ctx;
+    if (directory == NULL || space == NULL) {
+        return false;
+    }
+    size_t total = 0U;
+    size_t used = 0U;
+    const char *label = directory->partition_label[0] == '\0'
+                            ? NULL : directory->partition_label;
+    if (esp_spiffs_info(label, &total, &used) != ESP_OK || used > total) {
+        return false;
+    }
+    *space = (eebadge_blob_space_t){
+        .total_bytes = total,
+        .used_bytes = used,
+    };
+    return true;
+}
+
 eebadge_blob_store_t eebadge_spiffs_blob_store(
     eebadge_spiffs_context_t *context)
 {
-    return eebadge_directory_blob_store(
+    eebadge_blob_store_t store = eebadge_directory_blob_store(
         context == NULL ? NULL : &context->directory);
+    if (context != NULL) {
+        store.space = spiffs_space;
+    }
+    return store;
+}
+
+bool eebadge_spiffs_unmount(eebadge_spiffs_context_t *context)
+{
+    if (context == NULL || context->directory.partition_label[0] == '\0') {
+        return false;
+    }
+    return esp_vfs_spiffs_unregister(
+               context->directory.partition_label) == ESP_OK;
 }
 #endif

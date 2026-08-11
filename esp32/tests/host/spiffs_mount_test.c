@@ -51,6 +51,11 @@ typedef struct {
     bool delay_ticks_valid;
     size_t reads_at_last_delay;
     size_t maximum_reads_between_delays;
+    esp_err_t info_result;
+    size_t info_total;
+    size_t info_used;
+    size_t info_calls;
+    char info_label[17];
 } fake_state_t;
 
 static fake_state_t g_fake;
@@ -78,6 +83,9 @@ static void reset_fake(void)
     g_fake.allocation_request_valid = true;
     g_fake.free_valid = true;
     g_fake.delay_ticks_valid = true;
+    g_fake.info_result = ESP_OK;
+    g_fake.info_total = 23U * 1024U * 1024U;
+    g_fake.info_used = 5U * 1024U * 1024U;
 }
 
 esp_err_t esp_vfs_spiffs_register(const esp_vfs_spiffs_conf_t *config)
@@ -90,6 +98,27 @@ esp_err_t esp_vfs_spiffs_register(const esp_vfs_spiffs_conf_t *config)
     g_fake.mount_label_null[call] = config->partition_label == NULL;
     copy_label(g_fake.mount_label[call], config->partition_label);
     return g_fake.mount_results[call];
+}
+
+esp_err_t esp_vfs_spiffs_unregister(const char *partition_label)
+{
+    (void)partition_label;
+    return ESP_OK;
+}
+
+esp_err_t esp_spiffs_info(
+    const char *partition_label, size_t *total_bytes, size_t *used_bytes)
+{
+    g_fake.info_calls++;
+    copy_label(g_fake.info_label, partition_label);
+    if (g_fake.info_result != ESP_OK ||
+        total_bytes == NULL || used_bytes == NULL) {
+        return g_fake.info_result == ESP_OK
+                   ? ESP_ERR_INVALID_ARG : g_fake.info_result;
+    }
+    *total_bytes = g_fake.info_total;
+    *used_bytes = g_fake.info_used;
+    return ESP_OK;
 }
 
 const esp_partition_t *esp_partition_find_first(
@@ -221,6 +250,62 @@ static bool test_direct_mount_success(void)
             g_fake.read_calls == 0U,
         test,
         "successful initial mount must not scan or format");
+}
+
+static bool test_mounted_store_reports_runtime_geometry(void)
+{
+    const char *test = "mounted_store_reports_runtime_geometry";
+    reset_fake();
+    g_fake.mount_results[0] = ESP_OK;
+    eebadge_spiffs_context_t context;
+    if (!check(eebadge_spiffs_mount(
+                   &context, "/storage", "storage"),
+               test, "fixture mount must succeed")) {
+        return false;
+    }
+    const eebadge_blob_store_t store =
+        eebadge_spiffs_blob_store(&context);
+    eebadge_blob_space_t space = {0};
+    if (!check(eebadge_blob_space(&store, &space), test,
+               "mounted store must expose SPIFFS geometry")) {
+        return false;
+    }
+    return check(
+        space.total_bytes == g_fake.info_total &&
+            space.used_bytes == g_fake.info_used &&
+            g_fake.info_calls == 1U &&
+            strcmp(g_fake.info_label, "storage") == 0,
+        test, "geometry must come from the mounted partition label");
+}
+
+static bool test_directory_failure_captures_its_own_error(void)
+{
+    const char *test = "directory_failure_captures_its_own_error";
+    eebadge_directory_context_t context;
+    if (!check(eebadge_directory_context_init(
+                   &context, "Z:/eebadge/path/that/does/not/exist"),
+               test, "context initialization must be lexical")) {
+        return false;
+    }
+    const eebadge_blob_store_t store =
+        eebadge_directory_blob_store(&context);
+    if (!check(
+        store.last_error != NULL &&
+            !eebadge_blob_open_staging(&store, "upload.tmp", 1U) &&
+            eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO,
+        test, "failing operation must expose its immediately captured error")) {
+        return false;
+    }
+    context.last_error = EEBADGE_STORAGE_ERROR_FULL;
+    eebadge_directory_blob_stream_t stream = {
+        .directory = &context,
+    };
+    uint8_t byte = 0U;
+    return check(
+        !eebadge_directory_blob_stream_read(
+            &stream, 0U, &byte, sizeof(byte)) &&
+            eebadge_blob_last_error(&store) == EEBADGE_STORAGE_ERROR_IO,
+        test, "stream read must replace a stale error with its own failure");
 }
 
 static bool test_blank_partition_formats_once(void)
@@ -536,7 +621,9 @@ static bool test_large_blob_read_is_sequential_and_cooperative(void)
 
 int main(void)
 {
-    if (!test_direct_mount_success() ||
+    if (!test_directory_failure_captures_its_own_error() ||
+        !test_mounted_store_reports_runtime_geometry() ||
+        !test_direct_mount_success() ||
         !test_blank_partition_formats_once() ||
         !test_large_blank_partition_scans_cooperatively() ||
         !test_nonblank_partition_never_formats() ||
@@ -552,7 +639,7 @@ int main(void)
     }
     puts(
         "EEBADGE_SPIFFS_MOUNT_HOST_OK "
-        "cases=12 reads_27mib_max=6912 yield_interval_kib=64 "
+        "cases=14 reads_27mib_max=6912 yield_interval_kib=64 "
         "fail_closed=1");
     return 0;
 }

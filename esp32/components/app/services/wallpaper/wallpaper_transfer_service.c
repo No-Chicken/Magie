@@ -532,7 +532,9 @@ bool wallpaper_transfer_service_init(
         storage->sync == NULL || storage->read == NULL ||
         storage->cooperate == NULL ||
         storage->commit == NULL || storage->abort == NULL ||
-        storage->last_error == NULL || config->logical_window == 0U ||
+        storage->last_error == NULL ||
+        storage->repository_count == NULL ||
+        config->logical_window == 0U ||
         config->repository_capacity == 0U ||
         config->repository_count > config->repository_capacity) {
         return false;
@@ -662,10 +664,26 @@ wallpaper_transfer_result_t wallpaper_transfer_service_begin(
     if (metadata.name_length != 0U) {
         memcpy(metadata.name, frame->name.bytes, metadata.name_length);
     }
-    if (!service->storage.begin(
-            service->storage.ctx, transfer_id, frame->total_length)) {
+    const bool begun = service->storage.begin(
+        service->storage.ctx, transfer_id, frame->total_length);
+    const uint16_t repository_count =
+        service->storage.repository_count(service->storage.ctx);
+    if (repository_count <= service->repository_capacity) {
+        service->repository_count = repository_count;
+    }
+    if (!begun) {
+        const wallpaper_error_code_t begin_error = storage_error(service);
         return status_result(error_status_for_version(
-            service, transfer_id, storage_error(service), 0U,
+            service, transfer_id,
+            repository_count <= service->repository_capacity
+                ? begin_error : WALLPAPER_ERROR_INTERNAL,
+            0U,
+            requested_version), 0U);
+    }
+    if (repository_count > service->repository_capacity) {
+        service->storage.abort(service->storage.ctx);
+        return status_result(error_status_for_version(
+            service, transfer_id, WALLPAPER_ERROR_INTERNAL, 0U,
             requested_version), 0U);
     }
 
@@ -1030,9 +1048,14 @@ wallpaper_status_frame_t wallpaper_transfer_service_commit(
             service, committed_transfer_id,
             WALLPAPER_ERROR_INTERNAL, next_offset, committed_version);
     }
-    if (service->repository_count < service->repository_capacity) {
-        ++service->repository_count;
+    const uint16_t repository_count =
+        service->storage.repository_count(service->storage.ctx);
+    if (repository_count > service->repository_capacity) {
+        return error_status_for_version(
+            service, committed_transfer_id,
+            WALLPAPER_ERROR_INTERNAL, next_offset, committed_version);
     }
+    service->repository_count = repository_count;
     return status_with_version(status_value(
         service, WALLPAPER_OP_COMMITTED, committed_transfer_id,
         WALLPAPER_STATE_COMMITTED, WALLPAPER_ERROR_NONE,

@@ -24,6 +24,7 @@
  * A7E50003-7D3B-4F62-8A71-42E0C6B2E001 Status
  * A7E50004-7D3B-4F62-8A71-42E0C6B2E001 Device Info
  * A7E50005-7D3B-4F62-8A71-42E0C6B2E001 Capabilities
+ * A7E50006-7D3B-4F62-8A71-42E0C6B2E001 Storage Info
  */
 static const ble_uuid128_t k_service_uuid = BLE_UUID128_INIT(
     0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
@@ -43,6 +44,9 @@ static const ble_uuid128_t k_device_info_uuid = BLE_UUID128_INIT(
 static const ble_uuid128_t k_capabilities_uuid = BLE_UUID128_INIT(
     0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
     0x62, 0x4f, 0x3b, 0x7d, 0x05, 0x00, 0xe5, 0xa7);
+static const ble_uuid128_t k_storage_info_uuid = BLE_UUID128_INIT(
+    0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
+    0x62, 0x4f, 0x3b, 0x7d, 0x06, 0x00, 0xe5, 0xa7);
 
 static const char k_device_info[] = "EEPaki Wallpaper Transfer v1";
 static const char *const k_tag = "wallpaper_ble";
@@ -340,24 +344,45 @@ static void clear_authorization(
         sizeof(transport->authorized_peer));
     transport->authorized_peer_valid = false;
     transport->status_notify_subscribed = false;
+    transport->storage_info_notify_subscribed = false;
     portEXIT_CRITICAL(&transport->authorization_lock);
 }
 
 static bool snapshot_authorized_notification(
     wallpaper_ble_transport_t *transport,
     wallpaper_ble_stamp_t *stamp,
-    wallpaper_owner_identity_t *peer)
+    wallpaper_owner_identity_t *peer, bool storage_info)
 {
     bool valid;
     portENTER_CRITICAL(&transport->authorization_lock);
     valid = transport->authorized_peer_valid &&
-            transport->status_notify_subscribed;
+            (storage_info
+                 ? transport->storage_info_notify_subscribed
+                 : transport->status_notify_subscribed);
     if (valid) {
         *stamp = transport->authorized_stamp;
         *peer = transport->authorized_peer;
     }
     portEXIT_CRITICAL(&transport->authorization_lock);
     return valid;
+}
+
+static int append_storage_info_value(
+    wallpaper_ble_transport_t *transport, struct os_mbuf *output)
+{
+    uint8_t value[WALLPAPER_STORAGE_INFO_BYTES];
+    bool valid;
+    portENTER_CRITICAL(&transport->storage_info_lock);
+    valid = transport->storage_info_valid;
+    if (valid) {
+        memcpy(value, transport->storage_info_value, sizeof(value));
+    }
+    portEXIT_CRITICAL(&transport->storage_info_lock);
+    if (!valid) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    return os_mbuf_append(output, value, sizeof(value)) == 0
+               ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
 static bool peer_identity_equal(
@@ -456,6 +481,15 @@ int wallpaper_ble_gatt_access_callback(
                     transport, event_value.transport_generation);
             }
             return append_capabilities_value(transport, context->om);
+        }
+        if (characteristic == 6U) {
+            event_value.type = WALLPAPER_BLE_EVENT_CONNECTED;
+            if (xQueueSend(
+                    transport->event_queue, &event_value, 0) != pdTRUE) {
+                record_callback_overflow(
+                    transport, event_value.transport_generation);
+            }
+            return append_storage_info_value(transport, context->om);
         }
         return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
     }
@@ -694,6 +728,15 @@ int wallpaper_ble_gap_event_callback(
             transport->status_notify_subscribed =
                 event->subscribe.cur_notify != 0U;
             portEXIT_CRITICAL(&transport->authorization_lock);
+        } else if (event->subscribe.attr_handle ==
+                       transport->storage_info_value_handle &&
+                   stamp_bound_gap_event(
+                       callback_context, subscribed.connection_handle,
+                       &subscribed)) {
+            portENTER_CRITICAL(&transport->authorization_lock);
+            transport->storage_info_notify_subscribed =
+                event->subscribe.cur_notify != 0U;
+            portEXIT_CRITICAL(&transport->authorization_lock);
         }
         return 0;
     }
@@ -778,6 +821,15 @@ static const struct ble_gatt_chr_def k_characteristics[] = {
                  BLE_GATT_CHR_F_READ_AUTHEN,
         .val_handle = NULL,
     },
+    {
+        .uuid = &k_storage_info_uuid.u,
+        .access_cb = wallpaper_ble_gatt_access_callback,
+        .arg = (void *)(uintptr_t)6U,
+        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY |
+                 BLE_GATT_CHR_F_READ_ENC |
+                 BLE_GATT_CHR_F_READ_AUTHEN,
+        .val_handle = NULL,
+    },
     {0},
 };
 
@@ -815,6 +867,10 @@ static void register_callback(
                    context->chr.chr_def->uuid,
                    &k_capabilities_uuid.u) == 0) {
         transport->capabilities_value_handle = context->chr.val_handle;
+    } else if (ble_uuid_cmp(
+                   context->chr.chr_def->uuid,
+                   &k_storage_info_uuid.u) == 0) {
+        transport->storage_info_value_handle = context->chr.val_handle;
     }
 }
 
@@ -920,6 +976,8 @@ esp_err_t wallpaper_ble_transport_init(
     }
     memset(transport, 0, sizeof(*transport));
     transport->status_lock = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+    transport->storage_info_lock =
+        (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
     transport->authorization_lock =
         (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
     transport->callback_context_lock =
@@ -1275,7 +1333,7 @@ bool wallpaper_ble_transport_publish_status(
     wallpaper_owner_security_t security = {0};
     if (transport->status_value_handle != 0U &&
         snapshot_authorized_notification(
-            transport, &authorized_stamp, &authorized_peer) &&
+            transport, &authorized_stamp, &authorized_peer, false) &&
         wallpaper_ble_fence_is_authorized(
             &transport->fence, authorized_stamp) &&
         ble_gap_conn_find(
@@ -1301,6 +1359,55 @@ bool wallpaper_ble_transport_publish_status(
         resume_advertising_after_notification(transport);
     }
     return notified;
+}
+
+bool wallpaper_ble_transport_publish_storage_info(
+    wallpaper_ble_transport_t *transport,
+    const uint8_t *bytes, size_t length)
+{
+    if (transport == NULL || bytes == NULL ||
+        length != WALLPAPER_STORAGE_INFO_BYTES) {
+        return false;
+    }
+    portENTER_CRITICAL(&transport->storage_info_lock);
+    memcpy(transport->storage_info_value, bytes, length);
+    transport->storage_info_valid = true;
+    portEXIT_CRITICAL(&transport->storage_info_lock);
+
+    if (!wallpaper_ble_notify_guard_acquire(
+            &transport->notify_guard)) {
+        return true;
+    }
+    wallpaper_ble_stamp_t authorized_stamp = {0};
+    wallpaper_owner_identity_t authorized_peer = {0};
+    struct ble_gap_conn_desc descriptor;
+    wallpaper_owner_identity_t current_peer = {0};
+    wallpaper_owner_security_t security = {0};
+    if (transport->storage_info_value_handle != 0U &&
+        snapshot_authorized_notification(
+            transport, &authorized_stamp, &authorized_peer, true) &&
+        wallpaper_ble_fence_is_authorized(
+            &transport->fence, authorized_stamp) &&
+        ble_gap_conn_find(
+            authorized_stamp.connection_handle, &descriptor) == 0 &&
+        peer_from_descriptor(
+            &descriptor, &current_peer, &security) &&
+        security.encrypted && security.authenticated && security.bonded &&
+        security.secure_connections &&
+        peer_identity_equal(authorized_peer, current_peer)) {
+        struct os_mbuf *packet = ble_hs_mbuf_from_flat(
+            bytes, (uint16_t)length);
+        if (packet != NULL) {
+            (void)ble_gatts_notify_custom(
+                authorized_stamp.connection_handle,
+                transport->storage_info_value_handle, packet);
+        }
+    }
+    if (wallpaper_ble_notify_guard_release(
+            &transport->notify_guard)) {
+        resume_advertising_after_notification(transport);
+    }
+    return true;
 }
 
 bool wallpaper_ble_transport_factory_reset(

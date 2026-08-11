@@ -28,6 +28,10 @@ typedef enum {
     FAKE_WALLPAPER_FAIL_IMMUTABLE_SOURCE_DELETE,
     FAKE_WALLPAPER_FAIL_DISCARD_REOPEN,
     FAKE_WALLPAPER_FAIL_KV_PROBE,
+    FAKE_WALLPAPER_FAIL_OPEN_FULL,
+    FAKE_WALLPAPER_FAIL_APPEND_FULL,
+    FAKE_WALLPAPER_FAIL_SYNC_FULL,
+    FAKE_WALLPAPER_FAIL_ADOPT_FULL,
 } fake_wallpaper_failure_t;
 
 typedef struct {
@@ -62,10 +66,14 @@ typedef struct {
     bool kv_open;
     size_t failure_list_calls;
     size_t discard_calls;
+    uint64_t total_bytes;
+    eebadge_blob_last_error_t blob_last_error;
     char last_kv_key[EEBADGE_PERSISTED_KEY_MAX_CHARS + 1U];
 } fake_wallpaper_storage_t;
 
 void fake_wallpaper_storage_init(fake_wallpaper_storage_t *storage);
+void fake_wallpaper_storage_set_geometry(
+    fake_wallpaper_storage_t *storage, uint64_t total_bytes);
 eebadge_blob_store_t fake_wallpaper_blob_store(
     fake_wallpaper_storage_t *storage);
 eebadge_kv_store_t fake_wallpaper_kv_store(

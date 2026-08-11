@@ -77,6 +77,8 @@ typedef struct {
     char sequence[4096];
     size_t sequence_length;
     wallpaper_commit_metadata_t committed_metadata;
+    uint16_t repository_count_truth;
+    uint16_t repository_count_after_commit;
 } fake_storage_t;
 
 typedef struct {
@@ -183,6 +185,8 @@ static bool fake_commit(
     }
     storage->committed_metadata = *metadata;
     storage->live = false;
+    storage->repository_count_truth =
+        storage->repository_count_after_commit;
     *item_id = storage->item_id;
     return true;
 }
@@ -202,6 +206,11 @@ static wallpaper_transfer_storage_error_t fake_last_error(void *ctx)
     fake_storage_t *storage = ctx;
     ++storage->last_error_calls;
     return storage->failure;
+}
+
+static uint16_t fake_repository_count(void *ctx)
+{
+    return ((fake_storage_t *)ctx)->repository_count_truth;
 }
 
 static wallpaper_media_validation_result_t fake_validate_media(
@@ -233,6 +242,7 @@ static wallpaper_transfer_storage_port_t storage_port(fake_storage_t *storage)
         .commit = fake_commit,
         .abort = fake_abort,
         .last_error = fake_last_error,
+        .repository_count = fake_repository_count,
         .ctx = storage,
     };
     return port;
@@ -330,6 +340,8 @@ static void initialize_fixture_with_window(
     memset(fixture, 0, sizeof(*fixture));
     fixture->storage.failure = WALLPAPER_TRANSFER_STORAGE_IO;
     fixture->storage.item_id = TEST_ITEM_ID;
+    fixture->storage.repository_count_truth = 1U;
+    fixture->storage.repository_count_after_commit = 2U;
     const wallpaper_transfer_storage_port_t port =
         storage_port(&fixture->storage);
     const wallpaper_transfer_config_t config = {
@@ -2010,6 +2022,41 @@ static void test_valid_commit_sequence_metadata_lifetime_and_publication(void)
     assert(sync < read && read < commit);
 }
 
+static void test_committed_status_uses_repository_truth_after_eviction(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    fixture.service.repository_count = 6U;
+    fixture.service.repository_capacity = 9U;
+    fixture.storage.repository_count_after_commit = 3U;
+    wallpaper_begin_frame_t begin = valid_begin();
+    begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
+    send_complete_zero_image(&fixture, TEST_TRANSFER_ID);
+    const wallpaper_status_frame_t status =
+        commit_transfer(&fixture, TEST_TRANSFER_ID);
+    assert(status.opcode == WALLPAPER_OP_COMMITTED);
+    assert(status.repository_count == 3U);
+    assert(fixture.service.repository_count == 3U);
+}
+
+static void test_begin_error_status_uses_repository_truth_after_eviction(void)
+{
+    fixture_t fixture;
+    initialize_fixture(&fixture);
+    fixture.service.repository_count = 6U;
+    fixture.service.repository_capacity = 9U;
+    fixture.storage.repository_count_truth = 3U;
+    fixture.storage.fail_phase = FAKE_FAIL_BEGIN;
+    fixture.storage.failure = WALLPAPER_TRANSFER_STORAGE_FULL;
+    wallpaper_begin_frame_t begin = valid_begin();
+    const wallpaper_status_frame_t status = begin_status(
+        &fixture.service, owner_a(), TEST_TRANSFER_ID, &begin, 0U);
+    assert_error(
+        status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_FULL, 0U);
+    assert(status.repository_count == 3U);
+    assert(fixture.service.repository_count == 3U);
+}
+
 static void test_v2_validation_status_and_playback_gate(void)
 {
     static fixture_t fixture;
@@ -2645,6 +2692,8 @@ int main(void)
     test_repeated_disconnect_does_not_extend_deadline();
     test_commit_before_complete_and_sha_mismatch();
     test_valid_commit_sequence_metadata_lifetime_and_publication();
+    test_committed_status_uses_repository_truth_after_eviction();
+    test_begin_error_status_uses_repository_truth_after_eviction();
     test_v2_validation_status_and_playback_gate();
     test_worker_playback_seam_preserves_staging();
     test_worker_progress_uses_staging_total_length();

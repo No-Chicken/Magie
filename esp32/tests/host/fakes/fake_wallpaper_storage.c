@@ -85,8 +85,14 @@ static bool blob_open(void *ctx, const char *key, uint32_t size)
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->blob_backend_calls++;
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_NONE;
+    if (fail(storage, FAKE_WALLPAPER_FAIL_OPEN_FULL)) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_FULL;
+        return false;
+    }
     fake_wallpaper_blob_t *blob = find_blob(storage, key, true);
     if (blob == NULL || size > sizeof(blob->bytes)) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_IO;
         return false;
     }
     blob->length = 0U;
@@ -101,9 +107,15 @@ static bool blob_append(void *ctx, const char *key, uint32_t offset,
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->blob_backend_calls++;
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_NONE;
+    if (fail(storage, FAKE_WALLPAPER_FAIL_APPEND_FULL)) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_FULL;
+        return false;
+    }
     fake_wallpaper_blob_t *blob = find_blob(storage, key, false);
     if (blob == NULL || blob->zero_padded || offset != blob->length ||
         length > sizeof(blob->bytes) - blob->stored_length) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_IO;
         return false;
     }
     memcpy(&blob->bytes[blob->stored_length], bytes, length);
@@ -144,8 +156,14 @@ static bool blob_sync(void *ctx, const char *key)
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->blob_backend_calls++;
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_NONE;
+    if (fail(storage, FAKE_WALLPAPER_FAIL_SYNC_FULL)) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_FULL;
+        return false;
+    }
     fake_wallpaper_blob_t *blob = find_blob(storage, key, false);
     if (blob == NULL || fail(storage, FAKE_WALLPAPER_FAIL_STAGING_SYNC)) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_IO;
         return false;
     }
     blob->durable = true;
@@ -156,12 +174,19 @@ static bool blob_rename(void *ctx, const char *from, const char *to)
 {
     fake_wallpaper_storage_t *storage = ctx;
     storage->blob_backend_calls++;
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_NONE;
+    if (fail(storage, FAKE_WALLPAPER_FAIL_ADOPT_FULL)) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_FULL;
+        return false;
+    }
     if (fail(storage, FAKE_WALLPAPER_FAIL_IMMUTABLE_RENAME)) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_IO;
         return false;
     }
     fake_wallpaper_blob_t *source = find_blob(storage, from, false);
     if (source == NULL || strlen(to) >= sizeof(source->key) ||
         find_blob(storage, to, false) != NULL) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_IO;
         return false;
     }
     if (fail(storage, FAKE_WALLPAPER_FAIL_IMMUTABLE_PARTIAL)) {
@@ -173,6 +198,7 @@ static bool blob_rename(void *ctx, const char *from, const char *to)
             target->durable = false;
             target->zero_padded = false;
         }
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_IO;
         return false;
     }
     if (fail(storage, FAKE_WALLPAPER_FAIL_IMMUTABLE_SOURCE_DELETE)) {
@@ -185,6 +211,7 @@ static bool blob_rename(void *ctx, const char *from, const char *to)
             target->durable = true;
             target->zero_padded = source->zero_padded;
         }
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_IO;
         return false;
     }
     memset(source->key, 0, sizeof(source->key));
@@ -233,6 +260,32 @@ static bool blob_list(
         }
     }
     return true;
+}
+
+static bool blob_space(void *ctx, eebadge_blob_space_t *space)
+{
+    fake_wallpaper_storage_t *storage = ctx;
+    if (space == NULL || storage->total_bytes == 0U) {
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_IO;
+        return false;
+    }
+    uint64_t used = 0U;
+    for (size_t index = 0U; index < FAKE_WALLPAPER_BLOB_LIMIT; ++index) {
+        if (storage->blobs[index].occupied) {
+            used += storage->blobs[index].length;
+        }
+    }
+    *space = (eebadge_blob_space_t){
+        .total_bytes = storage->total_bytes,
+        .used_bytes = used,
+    };
+    storage->blob_last_error = EEBADGE_STORAGE_ERROR_NONE;
+    return true;
+}
+
+static eebadge_blob_last_error_t blob_last_error(void *ctx)
+{
+    return ((fake_wallpaper_storage_t *)ctx)->blob_last_error;
 }
 
 static eebadge_kv_probe_result_t kv_probe(void *ctx, const char *key)
@@ -346,6 +399,13 @@ void fake_wallpaper_storage_init(fake_wallpaper_storage_t *storage)
 {
     memset(storage, 0, sizeof(*storage));
     storage->kv_open = true;
+    storage->total_bytes = UINT64_C(7) * 1024U * 1024U;
+}
+
+void fake_wallpaper_storage_set_geometry(
+    fake_wallpaper_storage_t *storage, uint64_t total_bytes)
+{
+    storage->total_bytes = total_bytes;
 }
 
 eebadge_blob_store_t fake_wallpaper_blob_store(
@@ -360,6 +420,8 @@ eebadge_blob_store_t fake_wallpaper_blob_store(
         .adopt = blob_rename,
         .remove = blob_remove,
         .list = blob_list,
+        .space = blob_space,
+        .last_error = blob_last_error,
         .directory = "/wallpapers",
         .ctx = storage,
     };

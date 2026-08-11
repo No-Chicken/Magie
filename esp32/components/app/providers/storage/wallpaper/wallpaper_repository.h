@@ -11,6 +11,7 @@
 #define WALLPAPER_REPOSITORY_BUILTIN_ID_BASE UINT32_C(0x80000000)
 #define WALLPAPER_REPOSITORY_SHA256_BYTES 32U
 #define WALLPAPER_REPOSITORY_STAGING_KEY "wp_staging.bin"
+#define WALLPAPER_REPOSITORY_RESERVE_BYTES UINT64_C(65536)
 
 typedef struct {
     uint32_t item_id;
@@ -35,6 +36,30 @@ typedef enum {
     WALLPAPER_REPOSITORY_DELETE_STORAGE_IO,
 } wallpaper_repository_delete_result_t;
 
+typedef enum {
+    WALLPAPER_REPOSITORY_RESERVE_OK = 0,
+    WALLPAPER_REPOSITORY_RESERVE_BUSY,
+    WALLPAPER_REPOSITORY_RESERVE_FULL,
+    WALLPAPER_REPOSITORY_RESERVE_IO,
+    WALLPAPER_REPOSITORY_RESERVE_INVALID,
+} wallpaper_repository_reserve_result_t;
+
+typedef struct {
+    uint64_t total_bytes;
+    uint64_t used_bytes;
+    uint64_t free_bytes;
+    uint64_t reclaimable_bytes;
+    uint64_t max_acceptable_bytes;
+    uint64_t generation;
+    uint64_t staging_expected_bytes;
+    uint64_t committed_blob_bytes;
+    uint16_t item_count;
+    uint16_t item_limit;
+    bool geometry_valid;
+    bool reservation_active;
+    bool cleanup_pending;
+} wallpaper_repository_space_t;
+
 typedef struct {
     eebadge_blob_store_t blobs;
     eebadge_kv_store_t kv;
@@ -45,6 +70,9 @@ typedef struct {
     uint8_t active_manifest_slot;
     bool item_id_exhausted;
     bool cleanup_pending;
+    bool reservation_active;
+    uint32_t reservation_expected_bytes;
+    uint32_t reservation_protected_item_id;
 } wallpaper_repository_t;
 
 void wallpaper_repository_default_config(
@@ -54,6 +82,13 @@ bool wallpaper_repository_open(
     const eebadge_blob_store_t *blobs,
     const eebadge_kv_store_t *kv,
     const wallpaper_repository_config_t *config);
+wallpaper_repository_space_t wallpaper_repository_space(
+    const wallpaper_repository_t *repository, uint32_t protected_item_id);
+wallpaper_repository_reserve_result_t wallpaper_repository_reserve(
+    wallpaper_repository_t *repository, uint32_t incoming_bytes,
+    uint32_t protected_item_id);
+bool wallpaper_repository_release_reservation(
+    wallpaper_repository_t *repository);
 bool wallpaper_repository_add(
     wallpaper_repository_t *repository, const char *title,
     const uint8_t *bytes, size_t length,

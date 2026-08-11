@@ -83,6 +83,7 @@ typedef struct {
      * WALLPAPER_ERROR_INTERNAL.
      */
     wallpaper_transfer_storage_error_t (*last_error)(void *ctx);
+    uint16_t (*repository_count)(void *ctx);
     void *ctx;
 } wallpaper_transfer_storage_port_t;
 

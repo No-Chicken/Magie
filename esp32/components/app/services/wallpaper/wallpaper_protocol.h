@@ -29,6 +29,9 @@ extern "C" {
     (WALLPAPER_FRAME_HEADER_BYTES + WALLPAPER_V2_BEGIN_FIXED_PAYLOAD_BYTES + \
      WALLPAPER_NAME_MAX_BYTES)
 #define WALLPAPER_CAPABILITIES_BYTES 32U
+#define WALLPAPER_STORAGE_INFO_BYTES 56U
+#define WALLPAPER_STORAGE_INFO_RESERVE_BYTES UINT64_C(65536)
+#define WALLPAPER_STORAGE_INFO_CUSTOM_LIMIT 8U
 
 #define WALLPAPER_CANONICAL_WIDTH 466U
 #define WALLPAPER_CANONICAL_HEIGHT 466U
@@ -166,6 +169,23 @@ typedef struct {
     uint8_t version;
 } wallpaper_status_frame_t;
 
+typedef struct {
+    uint64_t total_bytes;
+    uint64_t used_bytes;
+    uint64_t free_bytes;
+    uint64_t reclaimable_bytes;
+    uint64_t max_acceptable_bytes;
+    uint64_t reserve_bytes;
+    uint64_t staging_expected_bytes;
+    uint64_t committed_blob_bytes;
+    uint64_t generation;
+    uint16_t custom_count;
+    uint16_t custom_limit;
+    bool geometry_valid;
+    bool reservation_active;
+    bool cleanup_pending;
+} wallpaper_storage_info_t;
+
 /*
  * Successful decodes return spans/pointers into bytes. The caller must keep
  * that input unchanged and alive while using them. Decode failure leaves
@@ -189,6 +209,9 @@ size_t wallpaper_protocol_encode_status(
     const wallpaper_status_frame_t *status, uint8_t *output, size_t capacity);
 
 size_t wallpaper_protocol_encode_capabilities(uint8_t *output, size_t capacity);
+size_t wallpaper_protocol_encode_storage_info(
+    const wallpaper_storage_info_t *info,
+    uint8_t *output, size_t capacity);
 
 #ifdef __cplusplus
 }

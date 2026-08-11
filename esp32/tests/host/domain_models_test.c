@@ -907,6 +907,8 @@ static void test_wallpaper_command_backpressure_has_no_partial_transition(void)
     };
     assert(task_wallpaper_enqueue_worker_result(&task, &repository));
     assert(task_wallpaper_tick(&task, 2U));
+    assert(task_wallpaper_selected_item_id(&task) ==
+           task.state.focused_item_id);
 
     for (uint64_t now_ms = 3U; now_ms <= 6U; ++now_ms) {
         command.type = APP_UI_CMD_WALLPAPER_NEXT_PAGE;
@@ -918,6 +920,8 @@ static void test_wallpaper_command_backpressure_has_no_partial_transition(void)
             task.state.focused_item_id;
         assert(task_wallpaper_handle_command(
             &task, &command, now_ms));
+        assert(task_wallpaper_selected_item_id(&task) ==
+               command.payload.wallpaper_select.item_id);
         assert(!task.state.transition_active);
     }
     const wallpaper_state_t state_before_full = task.state;

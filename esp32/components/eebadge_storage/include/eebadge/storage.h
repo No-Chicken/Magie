@@ -19,6 +19,17 @@ typedef bool (*eebadge_blob_chunk_consumer_t)(
     void *ctx, const uint8_t *bytes, size_t length);
 
 typedef struct {
+    uint64_t total_bytes;
+    uint64_t used_bytes;
+} eebadge_blob_space_t;
+
+typedef enum {
+    EEBADGE_STORAGE_ERROR_NONE = 0,
+    EEBADGE_STORAGE_ERROR_FULL,
+    EEBADGE_STORAGE_ERROR_IO,
+} eebadge_blob_last_error_t;
+
+typedef struct {
     bool (*open_staging)(void *ctx, const char *key, uint32_t size);
     bool (*append)(void *ctx, const char *key, uint32_t offset,
                    const uint8_t *bytes, size_t length);
@@ -33,6 +44,8 @@ typedef struct {
     bool (*adopt)(void *ctx, const char *from, const char *to);
     bool (*remove)(void *ctx, const char *key);
     bool (*list)(void *ctx, eebadge_blob_visitor_t visitor, void *visitor_ctx);
+    bool (*space)(void *ctx, eebadge_blob_space_t *space);
+    eebadge_blob_last_error_t (*last_error)(void *ctx);
     const char *directory;
     void *ctx;
 } eebadge_blob_store_t;
@@ -83,6 +96,10 @@ bool eebadge_blob_remove(
 bool eebadge_blob_list(
     const eebadge_blob_store_t *store,
     eebadge_blob_visitor_t visitor, void *visitor_ctx);
+bool eebadge_blob_space(
+    const eebadge_blob_store_t *store, eebadge_blob_space_t *space);
+eebadge_blob_last_error_t eebadge_blob_last_error(
+    const eebadge_blob_store_t *store);
 bool eebadge_blob_store_directory_matches(
     const eebadge_blob_store_t *store, const char *directory);
 
@@ -108,6 +125,8 @@ typedef struct {
 
 typedef struct {
     char base_path[128];
+    char partition_label[17];
+    eebadge_blob_last_error_t last_error;
     size_t filesystem_calls;
     eebadge_directory_close_fn_t sync_close;
     eebadge_directory_publish_ops_t publish_ops;
@@ -160,6 +179,7 @@ typedef struct {
 bool eebadge_spiffs_mount(
     eebadge_spiffs_context_t *context, const char *base_path,
     const char *partition_label);
+bool eebadge_spiffs_unmount(eebadge_spiffs_context_t *context);
 eebadge_blob_store_t eebadge_spiffs_blob_store(
     eebadge_spiffs_context_t *context);
 

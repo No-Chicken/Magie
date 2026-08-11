@@ -60,6 +60,7 @@ typedef struct wallpaper_ble_callback_context_t {
 typedef struct {
     QueueHandle_t event_queue;
     portMUX_TYPE status_lock;
+    portMUX_TYPE storage_info_lock;
     portMUX_TYPE authorization_lock;
     portMUX_TYPE callback_context_lock;
     wallpaper_ble_fence_t fence;
@@ -78,6 +79,7 @@ typedef struct {
     wallpaper_owner_identity_t authorized_peer;
     bool authorized_peer_valid;
     bool status_notify_subscribed;
+    bool storage_info_notify_subscribed;
     wallpaper_ble_callback_context_t
         callback_contexts[WALLPAPER_BLE_CALLBACK_CONTEXT_COUNT];
     uint8_t own_address_type;
@@ -86,9 +88,12 @@ typedef struct {
     uint16_t status_value_handle;
     uint16_t device_info_value_handle;
     uint16_t capabilities_value_handle;
+    uint16_t storage_info_value_handle;
     uint8_t status_value[WALLPAPER_STATUS_FRAME_BYTES];
     uint8_t capabilities_value[WALLPAPER_CAPABILITIES_BYTES];
+    uint8_t storage_info_value[WALLPAPER_STORAGE_INFO_BYTES];
     uint16_t status_length;
+    bool storage_info_valid;
     bool initialized;
 } wallpaper_ble_transport_t;
 
@@ -118,6 +123,9 @@ bool wallpaper_ble_transport_event_is_current(
     const wallpaper_ble_transport_t *transport,
     const wallpaper_ble_event_t *event);
 bool wallpaper_ble_transport_publish_status(
+    wallpaper_ble_transport_t *transport,
+    const uint8_t *bytes, size_t length);
+bool wallpaper_ble_transport_publish_storage_info(
     wallpaper_ble_transport_t *transport,
     const uint8_t *bytes, size_t length);
 bool wallpaper_ble_transport_factory_reset(

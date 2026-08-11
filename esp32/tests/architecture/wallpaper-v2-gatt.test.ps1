@@ -113,7 +113,8 @@ $uuidArrays = @(
     @{ Name = 'k_data_uuid'; Suffix = 0x02 },
     @{ Name = 'k_status_uuid'; Suffix = 0x03 },
     @{ Name = 'k_device_info_uuid'; Suffix = 0x04 },
-    @{ Name = 'k_capabilities_uuid'; Suffix = 0x05 }
+    @{ Name = 'k_capabilities_uuid'; Suffix = 0x05 },
+    @{ Name = 'k_storage_info_uuid'; Suffix = 0x06 }
 )
 foreach ($uuid in $uuidArrays) {
     $expected = [byte[]] @($uuidPrefix + @(
@@ -141,6 +142,9 @@ Assert-Contains $source 'k_capabilities_uuid'
 Assert-Contains $source 'wallpaper_protocol_encode_capabilities('
 Assert-Contains $header 'uint16_t capabilities_value_handle;'
 Assert-Contains $header 'uint8_t capabilities_value[WALLPAPER_CAPABILITIES_BYTES];'
+Assert-Contains $header 'uint16_t storage_info_value_handle;'
+Assert-Contains $header 'uint8_t storage_info_value[WALLPAPER_STORAGE_INFO_BYTES];'
+Assert-Contains $header 'bool storage_info_notify_subscribed;'
 
 if ([regex]::Matches(
         $source, '\bwallpaper_protocol_encode_capabilities\s*\(').Count -ne 1) {
@@ -168,6 +172,26 @@ foreach ($required in @(
         '(void *)(uintptr_t)5U')) {
     Assert-Contains $capabilitiesBlock $required
 }
+$storageInfoIndex = $characteristicsBody.IndexOf('&k_storage_info_uuid.u')
+if ($storageInfoIndex -le $capabilitiesIndex) {
+    throw 'Storage Info characteristic must be appended after frozen UUID 05'
+}
+$storageInfoBlock = $characteristicsBody.Substring(
+    $storageInfoIndex,
+    $characteristicsBody.IndexOf('},', $storageInfoIndex) - $storageInfoIndex)
+foreach ($required in @(
+        'BLE_GATT_CHR_F_READ',
+        'BLE_GATT_CHR_F_NOTIFY',
+        'BLE_GATT_CHR_F_READ_ENC',
+        'BLE_GATT_CHR_F_READ_AUTHEN',
+        '(void *)(uintptr_t)6U')) {
+    Assert-Contains $storageInfoBlock $required
+}
+foreach ($forbidden in @('BLE_GATT_CHR_F_WRITE', 'BLE_GATT_CHR_F_INDICATE')) {
+    if ($storageInfoBlock.Contains($forbidden)) {
+        throw "Storage Info has forbidden GATT flag: $forbidden"
+    }
+}
 foreach ($forbidden in @('BLE_GATT_CHR_F_WRITE', 'BLE_GATT_CHR_F_NOTIFY', 'BLE_GATT_CHR_F_INDICATE')) {
     if ($capabilitiesBlock.Contains($forbidden)) {
         throw "Capabilities must be read-only: $forbidden"
@@ -183,6 +207,8 @@ foreach ($ownerCheck in @(
 }
 Assert-Contains $accessBody 'characteristic == 5U'
 Assert-Contains $accessBody 'append_capabilities_value(transport, context->om)'
+Assert-Contains $accessBody 'characteristic == 6U'
+Assert-Contains $accessBody 'append_storage_info_value(transport, context->om)'
 
 $initBody = Get-CFunctionBody $source 'wallpaper_ble_transport_init'
 Assert-Contains $initBody 'wallpaper_protocol_encode_capabilities('
@@ -194,6 +220,13 @@ Assert-Contains $initBody 'return ESP_FAIL;'
 $publishBody = Get-CFunctionBody $source 'wallpaper_ble_transport_publish_status'
 if ($publishBody -match 'bytes\s*\[\s*4\s*\]\s*=|status_value\s*\[\s*4\s*\]\s*=') {
     throw 'BLE transport must publish encoder-supplied Status bytes verbatim'
+}
+$publishStorageBody = Get-CFunctionBody $source 'wallpaper_ble_transport_publish_storage_info'
+Assert-Contains $publishStorageBody 'length != WALLPAPER_STORAGE_INFO_BYTES'
+Assert-Contains $publishStorageBody 'snapshot_authorized_notification('
+Assert-Contains $publishStorageBody '&authorized_peer, true'
+if ($publishStorageBody -match 'return\s+notified\s*;') {
+    throw 'Storage Info cache refresh must succeed without a subscriber'
 }
 
 Write-Output (

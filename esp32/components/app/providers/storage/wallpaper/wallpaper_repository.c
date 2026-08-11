@@ -563,9 +563,152 @@ void wallpaper_repository_default_config(
     wallpaper_repository_config_t *config)
 {
     if (config != NULL) {
-        config->custom_capacity = 3U;
+        config->custom_capacity = WALLPAPER_MANIFEST_MAX_ITEMS;
         config->blob_directory = "/wallpapers";
     }
+}
+
+wallpaper_repository_space_t wallpaper_repository_space(
+    const wallpaper_repository_t *repository, uint32_t protected_item_id)
+{
+    wallpaper_repository_space_t result = {0};
+    if (repository == NULL) {
+        return result;
+    }
+    result.generation = repository->manifest.generation;
+    result.item_count = repository->manifest.item_count;
+    result.item_limit = WALLPAPER_MANIFEST_MAX_ITEMS;
+    result.reservation_active = repository->reservation_active;
+    result.staging_expected_bytes =
+        repository->reservation_active
+            ? repository->reservation_expected_bytes : 0U;
+    result.cleanup_pending = repository->cleanup_pending;
+    for (size_t index = 0U; index < repository->manifest.item_count; ++index) {
+        const wallpaper_manifest_item_t *item =
+            &repository->manifest.items[index];
+        result.committed_blob_bytes += item->byte_length;
+        if (item->item_id != protected_item_id) {
+            result.reclaimable_bytes += item->byte_length;
+        }
+    }
+    eebadge_blob_space_t measured;
+    if (!eebadge_blob_space(&repository->blobs, &measured)) {
+        return result;
+    }
+    result.geometry_valid = true;
+    result.total_bytes = measured.total_bytes;
+    result.used_bytes = measured.used_bytes;
+    result.free_bytes = measured.total_bytes - measured.used_bytes;
+    uint64_t available = result.free_bytes;
+    if (UINT64_MAX - available < result.reclaimable_bytes) {
+        available = UINT64_MAX;
+    } else {
+        available += result.reclaimable_bytes;
+    }
+    if (available > WALLPAPER_REPOSITORY_RESERVE_BYTES) {
+        available -= WALLPAPER_REPOSITORY_RESERVE_BYTES;
+    } else {
+        available = 0U;
+    }
+    result.max_acceptable_bytes =
+        available < WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES
+            ? available : WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES;
+    return result;
+}
+
+wallpaper_repository_reserve_result_t wallpaper_repository_reserve(
+    wallpaper_repository_t *repository, uint32_t incoming_bytes,
+    uint32_t protected_item_id)
+{
+    if (repository == NULL || incoming_bytes == 0U ||
+        incoming_bytes > WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES) {
+        return WALLPAPER_REPOSITORY_RESERVE_INVALID;
+    }
+    if (repository->reservation_active) {
+        return WALLPAPER_REPOSITORY_RESERVE_BUSY;
+    }
+    if (!cleanup_namespace(repository, &repository->manifest, NULL, NULL)) {
+        repository->cleanup_pending = true;
+        return WALLPAPER_REPOSITORY_RESERVE_IO;
+    }
+    const wallpaper_repository_space_t space =
+        wallpaper_repository_space(repository, protected_item_id);
+    if (!space.geometry_valid) {
+        return WALLPAPER_REPOSITORY_RESERVE_IO;
+    }
+    const uint64_t required =
+        (uint64_t)incoming_bytes + WALLPAPER_REPOSITORY_RESERVE_BYTES;
+    if (space.free_bytes < required) {
+        bool victims[WALLPAPER_MANIFEST_MAX_ITEMS] = {false};
+        uint64_t reclaimed = 0U;
+        for (size_t index = 0U;
+             index < repository->manifest.item_count; ++index) {
+            const wallpaper_manifest_item_t *item =
+                &repository->manifest.items[index];
+            if (item->item_id == protected_item_id) {
+                continue;
+            }
+            victims[index] = true;
+            reclaimed += item->byte_length;
+            if (reclaimed >= required - space.free_bytes) {
+                break;
+            }
+        }
+        if (reclaimed < required - space.free_bytes) {
+            return WALLPAPER_REPOSITORY_RESERVE_FULL;
+        }
+        if (repository->manifest.generation == UINT64_MAX) {
+            return WALLPAPER_REPOSITORY_RESERVE_IO;
+        }
+        wallpaper_manifest_t proposed = repository->manifest;
+        proposed.item_count = 0U;
+        for (size_t index = 0U;
+             index < repository->manifest.item_count; ++index) {
+            if (!victims[index]) {
+                proposed.items[proposed.item_count++] =
+                    repository->manifest.items[index];
+            }
+        }
+        memset(
+            &proposed.items[proposed.item_count], 0,
+            (WALLPAPER_MANIFEST_MAX_ITEMS - proposed.item_count) *
+                sizeof(proposed.items[0]));
+        proposed.generation++;
+        if (!publish_manifest(repository, &proposed)) {
+            return WALLPAPER_REPOSITORY_RESERVE_IO;
+        }
+        repository->manifest = proposed;
+        publish_committed_entries(repository, 0U);
+        repository->cleanup_pending = !cleanup_namespace(
+            repository, &repository->manifest, NULL, NULL);
+        if (repository->cleanup_pending) {
+            return WALLPAPER_REPOSITORY_RESERVE_IO;
+        }
+        const wallpaper_repository_space_t after =
+            wallpaper_repository_space(repository, protected_item_id);
+        if (!after.geometry_valid || after.free_bytes < required) {
+            repository->cleanup_pending = !after.geometry_valid;
+            return after.geometry_valid
+                       ? WALLPAPER_REPOSITORY_RESERVE_FULL
+                       : WALLPAPER_REPOSITORY_RESERVE_IO;
+        }
+    }
+    repository->reservation_active = true;
+    repository->reservation_expected_bytes = incoming_bytes;
+    repository->reservation_protected_item_id = protected_item_id;
+    return WALLPAPER_REPOSITORY_RESERVE_OK;
+}
+
+bool wallpaper_repository_release_reservation(
+    wallpaper_repository_t *repository)
+{
+    if (repository == NULL || !repository->reservation_active) {
+        return false;
+    }
+    repository->reservation_active = false;
+    repository->reservation_expected_bytes = 0U;
+    repository->reservation_protected_item_id = 0U;
+    return true;
 }
 
 bool wallpaper_repository_open(
@@ -720,8 +863,18 @@ static bool commit_verified_staging(
     wallpaper_manifest_t proposed = repository->manifest;
     const size_t capacity = repository->config.custom_capacity;
     while (proposed.item_count >= capacity) {
-        memmove(&proposed.items[0], &proposed.items[1],
-                (proposed.item_count - 1U) * sizeof(proposed.items[0]));
+        size_t victim = 0U;
+        while (victim < proposed.item_count &&
+               proposed.items[victim].item_id ==
+                   repository->reservation_protected_item_id) {
+            ++victim;
+        }
+        if (victim == proposed.item_count) {
+            return false;
+        }
+        memmove(&proposed.items[victim], &proposed.items[victim + 1U],
+                (proposed.item_count - victim - 1U) *
+                    sizeof(proposed.items[0]));
         proposed.item_count--;
     }
     wallpaper_manifest_item_t *entry =
@@ -743,6 +896,9 @@ static bool commit_verified_staging(
     *item_id = next_id;
     repository->cleanup_pending = !cleanup_namespace(
         repository, &repository->manifest, NULL, NULL);
+    if (repository->reservation_active) {
+        (void)wallpaper_repository_release_reservation(repository);
+    }
     return true;
 }
 
@@ -954,6 +1110,9 @@ bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository)
     wallpaper_manifest_initialize(&repository->manifest);
     repository->item_id_exhausted = false;
     repository->cleanup_pending = false;
+    repository->reservation_active = false;
+    repository->reservation_expected_bytes = 0U;
+    repository->reservation_protected_item_id = 0U;
     repository->hidden_builtin_mask = 0U;
     repository->active_manifest_slot = 0U;
     memset(repository->custom, 0, sizeof(repository->custom));

@@ -47,6 +47,13 @@ static bool checked_add_size(size_t left, size_t right, size_t *sum)
     return true;
 }
 
+static void write_u64(uint8_t *bytes, uint64_t value)
+{
+    for (unsigned index = 0U; index < 8U; ++index) {
+        bytes[index] = (uint8_t)(value >> (index * 8U));
+    }
+}
+
 static wallpaper_protocol_result_t inspect_common_header(
     const uint8_t *bytes, size_t length, wallpaper_frame_header_t *header)
 {
@@ -294,6 +301,49 @@ static uint32_t crc32_ieee(const uint8_t *bytes, size_t length)
         }
     }
     return ~crc;
+}
+
+size_t wallpaper_protocol_encode_storage_info(
+    const wallpaper_storage_info_t *info,
+    uint8_t *output, size_t capacity)
+{
+    if (info == NULL || output == NULL ||
+        capacity < WALLPAPER_STORAGE_INFO_BYTES ||
+        info->total_bytes > UINT32_MAX ||
+        info->used_bytes > UINT32_MAX ||
+        info->free_bytes > UINT32_MAX ||
+        info->reclaimable_bytes > UINT32_MAX ||
+        info->max_acceptable_bytes > UINT32_MAX ||
+        info->reserve_bytes > UINT32_MAX ||
+        info->staging_expected_bytes > UINT32_MAX ||
+        info->committed_blob_bytes > UINT32_MAX ||
+        info->reserve_bytes != WALLPAPER_STORAGE_INFO_RESERVE_BYTES ||
+        info->custom_limit != WALLPAPER_STORAGE_INFO_CUSTOM_LIMIT ||
+        info->custom_count > info->custom_limit) {
+        return 0U;
+    }
+    uint8_t encoded[WALLPAPER_STORAGE_INFO_BYTES] = {0};
+    memcpy(encoded, "EEPS", 4U);
+    encoded[4] = 1U;
+    encoded[5] =
+        (uint8_t)((info->geometry_valid ? 0x01U : 0U) |
+                  (info->reservation_active ? 0x02U : 0U) |
+                  (info->cleanup_pending ? 0x04U : 0U));
+    write_u16(&encoded[6], WALLPAPER_STORAGE_INFO_BYTES);
+    write_u32(&encoded[8], (uint32_t)info->total_bytes);
+    write_u32(&encoded[12], (uint32_t)info->used_bytes);
+    write_u32(&encoded[16], (uint32_t)info->free_bytes);
+    write_u32(&encoded[20], (uint32_t)info->reclaimable_bytes);
+    write_u32(&encoded[24], (uint32_t)info->max_acceptable_bytes);
+    write_u32(&encoded[28], (uint32_t)info->reserve_bytes);
+    write_u32(&encoded[32], (uint32_t)info->staging_expected_bytes);
+    write_u32(&encoded[36], (uint32_t)info->committed_blob_bytes);
+    write_u64(&encoded[40], info->generation);
+    write_u16(&encoded[48], info->custom_count);
+    write_u16(&encoded[50], info->custom_limit);
+    write_u32(&encoded[52], crc32_ieee(encoded, 52U));
+    memcpy(output, encoded, sizeof(encoded));
+    return sizeof(encoded);
 }
 
 size_t wallpaper_protocol_encode_capabilities(uint8_t *output, size_t capacity)
