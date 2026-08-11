@@ -214,6 +214,21 @@ add_custom_target(wallpaper_owner_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_owner_test>
     DEPENDS wallpaper_owner_test)
 
+add_executable(wallpaper_io_radio_start_test
+    wallpaper_io_radio_start_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_io_radio_start.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_owner_store.c)
+target_compile_features(wallpaper_io_radio_start_test PRIVATE c_std_11)
+target_compile_options(wallpaper_io_radio_start_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_io_radio_start_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_io_radio_start_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_io_radio_start_test>
+    DEPENDS wallpaper_io_radio_start_test)
+
 add_executable(wallpaper_ble_fence_test
     wallpaper_ble_fence_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_fence.c)

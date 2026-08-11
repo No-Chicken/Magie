@@ -12,13 +12,15 @@ $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
 $workerHeaderPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.h')
+$radioStartPath = Join-Path $projectRoot (
+    'components/app/services/wallpaper/wallpaper_io_radio_start.c')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
 $configPath = Join-Path $projectRoot 'sdkconfig.defaults'
 $cmakePath = Join-Path $projectRoot 'components/app/CMakeLists.txt'
 
 foreach ($path in @(
         $transportPath, $transportHeaderPath, $ownerPath,
-        $workerPath, $workerHeaderPath)) {
+        $workerPath, $workerHeaderPath, $radioStartPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Missing Wallpaper BLE production file: $path"
     }
@@ -99,6 +101,7 @@ $transportHeader = Get-Content -Raw -LiteralPath $transportHeaderPath
 $owner = Get-Content -Raw -LiteralPath $ownerPath
 $worker = Get-Content -Raw -LiteralPath $workerPath
 $workerHeader = Get-Content -Raw -LiteralPath $workerHeaderPath
+$radioStart = Get-Content -Raw -LiteralPath $radioStartPath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
 $cmake = Get-Content -Raw -LiteralPath $cmakePath
 $allBle = $transport + "`n" + $transportHeader
@@ -189,7 +192,10 @@ foreach ($token in @(
 if ($worker -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_RADIO_START.*?' +
         'task_wallpaper_worker_command_is_current.*?' +
-        'wallpaper_ble_transport_start_advertising')) {
+        'wallpaper_io_radio_start_execute') -or
+    $radioStart -notmatch (
+        '(?s)is_current.*?before_advertising.*?' +
+        'is_current.*?start_advertising')) {
     throw 'RADIO_START is not revalidated immediately before side effect'
 }
 if ($worker -notmatch (

@@ -155,6 +155,8 @@ static void test_first_secure_peer_claims_and_persists(void)
     wallpaper_owner_store_t store;
     assert(wallpaper_owner_store_open(&store, &kv));
     assert(!wallpaper_owner_store_has_owner(&store));
+    assert(wallpaper_owner_store_status(&store) ==
+           WALLPAPER_OWNER_STORE_UNOWNED);
 
     const wallpaper_owner_identity_t owner =
         identity(owner_bytes, sizeof(owner_bytes));
@@ -162,6 +164,8 @@ static void test_first_secure_peer_claims_and_persists(void)
                &store, owner, secure_bond()) ==
            WALLPAPER_OWNER_DECISION_CLAIMED);
     assert(wallpaper_owner_store_has_owner(&store));
+    assert(wallpaper_owner_store_status(&store) ==
+           WALLPAPER_OWNER_STORE_OWNED);
     assert(wallpaper_owner_store_matches(&store, owner));
     assert(fake.commits == 1U);
 
@@ -225,6 +229,8 @@ static void test_failed_claim_never_leaks_and_faults_until_reopen(void)
                secure_bond()) ==
            WALLPAPER_OWNER_DECISION_STORAGE_ERROR);
     assert(!wallpaper_owner_store_has_owner(&store));
+    assert(wallpaper_owner_store_status(&store) ==
+           WALLPAPER_OWNER_STORE_UNUSABLE);
     assert(fake.discards == 1U);
     assert(!fake.pending_present);
 

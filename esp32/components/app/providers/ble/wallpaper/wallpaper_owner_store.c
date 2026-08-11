@@ -24,6 +24,7 @@ static void fault_after_mutation(wallpaper_owner_store_t *store)
     (void)store->kv.discard_pending(store->kv.ctx);
     memset(&store->owner, 0, sizeof(store->owner));
     store->has_owner = false;
+    store->usable = false;
     store->faulted = true;
 }
 
@@ -121,6 +122,7 @@ bool wallpaper_owner_store_open(
     const eebadge_kv_probe_result_t probe = store->kv.probe(
         store->kv.ctx, WALLPAPER_OWNER_STORE_KEY);
     if (probe == EEBADGE_PROBE_ABSENT) {
+        store->usable = true;
         return true;
     }
     if (probe != EEBADGE_PROBE_PRESENT ||
@@ -135,20 +137,34 @@ bool wallpaper_owner_store_open(
         return false;
     }
     store->has_owner = true;
+    store->usable = true;
     return true;
 }
 
 bool wallpaper_owner_store_has_owner(
     const wallpaper_owner_store_t *store)
 {
-    return store != NULL && !store->faulted && store->has_owner;
+    return wallpaper_owner_store_status(store) ==
+           WALLPAPER_OWNER_STORE_OWNED;
+}
+
+wallpaper_owner_store_status_t wallpaper_owner_store_status(
+    const wallpaper_owner_store_t *store)
+{
+    if (store == NULL || !store->usable || store->faulted) {
+        return WALLPAPER_OWNER_STORE_UNUSABLE;
+    }
+    return store->has_owner
+               ? WALLPAPER_OWNER_STORE_OWNED
+               : WALLPAPER_OWNER_STORE_UNOWNED;
 }
 
 bool wallpaper_owner_store_matches(
     const wallpaper_owner_store_t *store,
     wallpaper_owner_identity_t identity)
 {
-    return store != NULL && !store->faulted && store->has_owner &&
+    return wallpaper_owner_store_status(store) ==
+               WALLPAPER_OWNER_STORE_OWNED &&
            identity_valid(identity) &&
            identity.length == store->owner.length &&
            memcmp(
@@ -164,7 +180,8 @@ wallpaper_owner_decision_t wallpaper_owner_store_authorize(
     if (store == NULL) {
         return WALLPAPER_OWNER_DECISION_AUTH_REQUIRED;
     }
-    if (store->faulted) {
+    if (wallpaper_owner_store_status(store) ==
+        WALLPAPER_OWNER_STORE_UNUSABLE) {
         return WALLPAPER_OWNER_DECISION_STORAGE_ERROR;
     }
     if (!identity_valid(identity) ||
@@ -196,7 +213,8 @@ wallpaper_owner_decision_t wallpaper_owner_store_authorize(
 
 bool wallpaper_owner_store_factory_reset(wallpaper_owner_store_t *store)
 {
-    if (store == NULL || store->faulted) {
+    if (store == NULL || wallpaper_owner_store_status(store) ==
+                             WALLPAPER_OWNER_STORE_UNUSABLE) {
         return false;
     }
     if (!store->kv.erase(store->kv.ctx, WALLPAPER_OWNER_STORE_KEY)) {

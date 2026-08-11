@@ -19,6 +19,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "wallpaper_ble_transport.h"
+#include "wallpaper_io_radio_start.h"
 #include "wallpaper_io_reset_guard.h"
 #include "wallpaper_io_shutdown_guard.h"
 #include "wallpaper_owner_store.h"
@@ -374,6 +375,59 @@ static bool publish_idle_status(wallpaper_io_worker_t *worker)
         &worker->transport, bytes, length);
 }
 
+typedef struct {
+    wallpaper_io_worker_t *worker;
+    const task_wallpaper_worker_command_t *command;
+} radio_start_context_t;
+
+static uint32_t radio_start_random(void *ctx)
+{
+    (void)ctx;
+    return esp_random();
+}
+
+static bool radio_start_is_current(void *ctx)
+{
+    const radio_start_context_t *start = ctx;
+    return task_wallpaper_worker_command_is_current(
+        start->worker->business, start->command);
+}
+
+static void radio_start_before_advertising(void *ctx)
+{
+    const radio_start_context_t *start = ctx;
+    (void)publish_idle_status(start->worker);
+}
+
+static bool radio_start_advertising(
+    void *ctx, bool pairing, uint32_t passkey,
+    uint64_t session_epoch)
+{
+    const radio_start_context_t *start = ctx;
+    return wallpaper_ble_transport_start_advertising(
+        &start->worker->transport, pairing, passkey, session_epoch);
+}
+
+static void radio_start_stop_advertising(void *ctx)
+{
+    const radio_start_context_t *start = ctx;
+    wallpaper_ble_transport_stop_advertising(
+        &start->worker->transport);
+}
+
+static wallpaper_io_radio_start_port_t radio_start_port(
+    radio_start_context_t *start)
+{
+    return (wallpaper_io_radio_start_port_t){
+        .ctx = start,
+        .random = radio_start_random,
+        .is_current = radio_start_is_current,
+        .before_advertising = radio_start_before_advertising,
+        .start_advertising = radio_start_advertising,
+        .stop_advertising = radio_start_stop_advertising,
+    };
+}
+
 static void publish_transfer_result(
     wallpaper_io_worker_t *worker,
     const wallpaper_transfer_result_t *result)
@@ -691,27 +745,25 @@ static bool handle_worker_command(
     const task_wallpaper_worker_command_t *command)
 {
     if (command->type == TASK_WALLPAPER_WORKER_RADIO_START) {
-        const bool pairing =
-            !wallpaper_owner_store_has_owner(&worker->owner_store);
-        const uint32_t passkey = pairing
-                                     ? esp_random() % UINT32_C(1000000)
-                                     : 0U;
-        char passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES] = {0};
-        if (pairing) {
-            (void)snprintf(
-                passkey_text, sizeof(passkey_text),
-                "%06" PRIu32, passkey);
-        }
         if (!task_wallpaper_worker_command_is_current(
                 worker->business, command)) {
             return false;
         }
-        (void)publish_idle_status(worker);
-        if (!wallpaper_ble_transport_start_advertising(
-                &worker->transport, pairing, passkey,
-                command->session_epoch)) {
-            wallpaper_ble_transport_stop_advertising(
-                &worker->transport);
+        radio_start_context_t start_context = {
+            .worker = worker,
+            .command = command,
+        };
+        const wallpaper_io_radio_start_port_t port =
+            radio_start_port(&start_context);
+        wallpaper_io_radio_start_output_t output;
+        const wallpaper_io_radio_start_result_t start_result =
+            wallpaper_io_radio_start_execute(
+                &worker->owner_store, &port,
+                command->session_epoch, &output);
+        if (start_result == WALLPAPER_IO_RADIO_START_STALE) {
+            return false;
+        }
+        if (start_result != WALLPAPER_IO_RADIO_START_OK) {
             worker->active_session_epoch = command->session_epoch;
             publish_ble_state(
                 worker, APP_UI_WALLPAPER_BLE_ACTIVE,
@@ -719,12 +771,18 @@ static bool handle_worker_command(
                 APP_UI_WALLPAPER_ERROR_INTERNAL, "");
             return false;
         }
+        char passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES] = {0};
+        if (output.pairing) {
+            (void)snprintf(
+                passkey_text, sizeof(passkey_text),
+                "%06" PRIu32, output.passkey);
+        }
         worker->active_session_epoch = command->session_epoch;
         wallpaper_transfer_service_open(&worker->transfer);
         publish_ble_state(
             worker, APP_UI_WALLPAPER_BLE_ACTIVE,
-            pairing ? APP_UI_WALLPAPER_BLE_STATUS_PAIRING
-                    : APP_UI_WALLPAPER_BLE_STATUS_ADVERTISING,
+            output.pairing ? APP_UI_WALLPAPER_BLE_STATUS_PAIRING
+                           : APP_UI_WALLPAPER_BLE_STATUS_ADVERTISING,
             APP_UI_WALLPAPER_ERROR_NONE, passkey_text);
         return false;
     }
