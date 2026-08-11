@@ -327,6 +327,10 @@ git commit -m "refactor(storage): centralize persistent initialization"
 **Files:**
 - Merge source: `feature/animated-wallpaper@0f5b59b`
 - Resolve only paths reported by Git; preserve Task 2-3 APIs.
+- Create when the merged image exceeds 4 MiB: `esp32/partitions/partitions_32mb_v2.csv`
+- Modify when the merged image exceeds 4 MiB: `esp32/sdkconfig.defaults.eebadge_s3`
+- Modify: `esp32/cmake/eebadge_profile.cmake`
+- Modify: `esp32/tests/workflow/profile-validation.test.ps1`
 
 **Interfaces:**
 - Consumes: dual-board/NVS foundation and dev static wallpaper pipeline.
@@ -343,6 +347,19 @@ git merge --no-ff --no-commit 0f5b59bfd6de6051604ea00d82417166ebcd0aed
 ```
 
 Resolve reported conflicts by retaining Task 2 dual-board CMake, Task 3 centralized NVS ownership, and all animated media validation.
+
+The S3 baseline has only `0x23d0` bytes left in its legacy 4 MiB app slot, so measure the merged image before accepting the build. If it no longer fits, add a versioned 32 MiB layout instead of silently editing the legacy CSV:
+
+```csv
+# EEBadge S3 32 MB v2 layout; upgrading requires a full-device reflash.
+# Name,   Type, SubType, Offset,   Size, Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+factory,  app,  factory, 0x10000,  8M,
+storage,  data, spiffs,  ,         23M,
+```
+
+Point only the S3 overlay/profile validator at `partitions_32mb_v2.csv`; retain `partitions_32mb.csv` for legacy recovery. Add executable profile tests and record that changing from the legacy table requires full-chip reflash/data migration.
 
 - [ ] **Step 3: Run animation-specific gates**
 
