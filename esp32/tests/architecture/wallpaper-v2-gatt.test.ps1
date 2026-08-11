@@ -104,6 +104,42 @@ function Assert-UuidArray {
     }
 }
 
+function Get-CharacteristicBlock {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text,
+        [Parameter(Mandatory = $true)][string]$UuidName
+    )
+
+    $start = $Text.IndexOf("&$UuidName.u")
+    if ($start -lt 0) {
+        throw "Missing characteristic UUID: $UuidName"
+    }
+    $end = $Text.IndexOf('},', $start)
+    if ($end -lt 0) {
+        throw "Unterminated characteristic: $UuidName"
+    }
+    $Text.Substring($start, $end - $start)
+}
+
+function Assert-ExactCharacteristicFlags {
+    param(
+        [Parameter(Mandatory = $true)][string]$Block,
+        [Parameter(Mandatory = $true)][string[]]$Expected,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+
+    $actual = @(
+        [regex]::Matches($Block, 'BLE_GATT_CHR_F_[A-Z0-9_]+') |
+            ForEach-Object { $_.Value } |
+            Sort-Object)
+    $wanted = @($Expected | Sort-Object)
+    if (($actual -join ',') -cne ($wanted -join ',')) {
+        throw (
+            "Frozen flags changed for $Name; expected=" +
+            ($wanted -join ',') + ' actual=' + ($actual -join ','))
+    }
+}
+
 $uuidPrefix = [byte[]] @(
     0x01, 0xe0, 0xb2, 0xc6, 0xe0, 0x42, 0x71, 0x8a,
     0x62, 0x4f, 0x3b, 0x7d)
@@ -114,7 +150,8 @@ $uuidArrays = @(
     @{ Name = 'k_status_uuid'; Suffix = 0x03 },
     @{ Name = 'k_device_info_uuid'; Suffix = 0x04 },
     @{ Name = 'k_capabilities_uuid'; Suffix = 0x05 },
-    @{ Name = 'k_storage_info_uuid'; Suffix = 0x06 }
+    @{ Name = 'k_storage_info_uuid'; Suffix = 0x06 },
+    @{ Name = 'k_rebind_uuid'; Suffix = 0x07 }
 )
 foreach ($uuid in $uuidArrays) {
     $expected = [byte[]] @($uuidPrefix + @(
@@ -152,6 +189,63 @@ if ([regex]::Matches(
 }
 
 $characteristicsBody = Get-CInitializerBody $source 'k_characteristics'
+$frozenCharacteristics = @(
+    @{
+        Uuid = 'k_control_uuid'; Name = 'Control';
+        Flags = @(
+            'BLE_GATT_CHR_F_WRITE',
+            'BLE_GATT_CHR_F_INDICATE',
+            'BLE_GATT_CHR_F_WRITE_ENC',
+            'BLE_GATT_CHR_F_WRITE_AUTHEN')
+    },
+    @{
+        Uuid = 'k_data_uuid'; Name = 'Data';
+        Flags = @(
+            'BLE_GATT_CHR_F_WRITE_NO_RSP',
+            'BLE_GATT_CHR_F_WRITE_ENC',
+            'BLE_GATT_CHR_F_WRITE_AUTHEN')
+    },
+    @{
+        Uuid = 'k_status_uuid'; Name = 'Status';
+        Flags = @(
+            'BLE_GATT_CHR_F_READ',
+            'BLE_GATT_CHR_F_NOTIFY',
+            'BLE_GATT_CHR_F_READ_ENC',
+            'BLE_GATT_CHR_F_READ_AUTHEN')
+    },
+    @{
+        Uuid = 'k_device_info_uuid'; Name = 'Device Info';
+        Flags = @(
+            'BLE_GATT_CHR_F_READ',
+            'BLE_GATT_CHR_F_READ_ENC',
+            'BLE_GATT_CHR_F_READ_AUTHEN')
+    },
+    @{
+        Uuid = 'k_capabilities_uuid'; Name = 'Capabilities';
+        Flags = @(
+            'BLE_GATT_CHR_F_READ',
+            'BLE_GATT_CHR_F_READ_ENC',
+            'BLE_GATT_CHR_F_READ_AUTHEN')
+    },
+    @{
+        Uuid = 'k_rebind_uuid'; Name = 'Rebind';
+        Flags = @(
+            'BLE_GATT_CHR_F_WRITE',
+            'BLE_GATT_CHR_F_NOTIFY')
+    }
+)
+foreach ($characteristic in $frozenCharacteristics) {
+    $block = Get-CharacteristicBlock `
+        -Text $characteristicsBody -UuidName $characteristic.Uuid
+    Assert-ExactCharacteristicFlags `
+        -Block $block -Expected $characteristic.Flags `
+        -Name $characteristic.Name
+}
+if ([regex]::Matches(
+        $characteristicsBody,
+        '(?m)^\s*\.uuid\s*=\s*&k_[a-z_]+_uuid\.u\s*,').Count -ne 7) {
+    throw 'Wallpaper service must expose frozen 00..05 plus Storage Info 06 and Rebind 07'
+}
 $deviceInfoIndex = $characteristicsBody.IndexOf('&k_device_info_uuid.u')
 $capabilitiesIndex = $characteristicsBody.IndexOf('&k_capabilities_uuid.u')
 if ($deviceInfoIndex -lt 0 -or $capabilitiesIndex -le $deviceInfoIndex) {
@@ -199,6 +293,43 @@ foreach ($forbidden in @('BLE_GATT_CHR_F_WRITE', 'BLE_GATT_CHR_F_NOTIFY', 'BLE_G
 }
 
 $accessBody = Get-CFunctionBody $source 'wallpaper_ble_gatt_access_callback'
+$rebindGateIndex = $accessBody.IndexOf('characteristic == 7U')
+$ownerGateIndex = $accessBody.IndexOf('!event_value.security.encrypted')
+if ($rebindGateIndex -lt 0 -or
+    $ownerGateIndex -le $rebindGateIndex) {
+    throw 'Unauthenticated Rebind dispatch must precede the Owner security gate'
+}
+foreach ($token in @(
+        'WALLPAPER_BLE_EVENT_REBIND_FRAME',
+        'WALLPAPER_REBIND_REQUEST_BYTES',
+        'length != WALLPAPER_REBIND_REQUEST_BYTES',
+        'event_value.connection_handle = connection_handle',
+        'stamp_connection_event(',
+        '&event_value.peer',
+        'xQueueSend(transport->event_queue, &event_value, 0)')) {
+    Assert-Contains $accessBody $token
+}
+if ($accessBody -notmatch (
+        '(?s)ble_hs_mbuf_to_flat\s*\(\s*context->om\s*,\s*' +
+        'event_value\.frame\s*,\s*WALLPAPER_REBIND_REQUEST_BYTES\s*,\s*' +
+        '&event_value\.frame_length\s*\).*?' +
+        'event_value\.frame_length\s*!=\s*' +
+        'WALLPAPER_REBIND_REQUEST_BYTES')) {
+    throw 'Rebind callback copy is not bounded to exactly 28 bytes'
+}
+$rebindGate = $accessBody.Substring(
+    $rebindGateIndex, $ownerGateIndex - $rebindGateIndex)
+if ($rebindGate -notmatch (
+        'context->op\s*!=\s*BLE_GATT_ACCESS_OP_WRITE_CHR')) {
+    throw 'Rebind must accept Write With Response only'
+}
+foreach ($forbidden in @(
+        'wallpaper_owner_', 'wallpaper_rebind_journal_',
+        'wallpaper_rebind_service_', 'nvs_', 'esp_partition_', 'lv_')) {
+    if ($accessBody -match "(?i)\b$([regex]::Escape($forbidden))") {
+        throw "GATT callback contains forbidden side effect: $forbidden"
+    }
+}
 foreach ($ownerCheck in @(
         '!event_value.security.encrypted',
         '!event_value.security.authenticated',
@@ -230,5 +361,6 @@ if ($publishStorageBody -match 'return\s+notified\s*;') {
 }
 
 Write-Output (
-    'EEBADGE_WALLPAPER_V2_GATT_OK v1=frozen capabilities=encrypted-mitm-read ' +
+    'EEBADGE_WALLPAPER_V2_GATT_OK v1=frozen characteristics=7 ' +
+    'rebind=write-notify-unauthenticated-28-byte capabilities=encrypted-mitm-read ' +
     'codec=init-only status=verbatim mutation=shared-prefix-rejected')

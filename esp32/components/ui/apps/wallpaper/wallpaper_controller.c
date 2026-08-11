@@ -1096,6 +1096,17 @@ static bool six_digit_passkey(const char *passkey)
     return passkey[6] == '\0';
 }
 
+static bool pairing_visible_for(
+    const app_ui_wallpaper_state_t *state)
+{
+    return state != NULL &&
+           (state->rebind_state == APP_UI_WALLPAPER_REBIND_ARMED ||
+            state->rebind_state == APP_UI_WALLPAPER_REBIND_PAIRING) &&
+           state->rebind_seconds_remaining >= 1U &&
+           state->rebind_seconds_remaining <= 30U &&
+           six_digit_passkey(state->passkey_text);
+}
+
 static void format_status(
     wallpaper_view_render_data_t *data)
 {
@@ -1132,18 +1143,6 @@ static void format_status(
         status = "Stopping";
         detail = "Closing Bluetooth";
         data->status_visible = true;
-    } else if (s_state.ble_status ==
-               APP_UI_WALLPAPER_BLE_STATUS_PAIRING) {
-        status = "Pairing";
-        data->status_visible = true;
-        if (six_digit_passkey(s_state.passkey_text)) {
-            (void)snprintf(
-                data->detail, sizeof(data->detail),
-                "Code %.6s", s_state.passkey_text);
-            detail = data->detail;
-        } else {
-            detail = "Check EEPaki";
-        }
     } else if (s_state.ble_status ==
                APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING) {
         status = "Transferring";
@@ -1605,14 +1604,24 @@ static void render(void)
             s_state.transition_active != 0U,
         .neighbor_failed = neighbor_failed,
         .cache_loading = s_cache.warming,
-        .input_enabled =
-            !s_cache.warming &&
-            (s_state.total_count == 0U ||
-             current != NULL),
-        .mode = s_preview_active
-                    ? WALLPAPER_VIEW_MODE_PREVIEW
-                    : WALLPAPER_VIEW_MODE_GALLERY,
+        .mode = pairing_visible_for(&s_state)
+                    ? WALLPAPER_VIEW_MODE_GALLERY
+                    : s_preview_active
+                          ? WALLPAPER_VIEW_MODE_PREVIEW
+                          : WALLPAPER_VIEW_MODE_GALLERY,
     };
+    data.pairing.visible = pairing_visible_for(&s_state);
+    data.input_enabled =
+        !data.pairing.visible &&
+        !s_cache.warming &&
+        (s_state.total_count == 0U || current != NULL);
+    if (data.pairing.visible) {
+        data.pairing.seconds_remaining =
+            s_state.rebind_seconds_remaining;
+        (void)snprintf(
+            data.pairing.passkey, sizeof(data.pairing.passkey),
+            "%s", s_state.passkey_text);
+    }
     (void)snprintf(
         data.title, sizeof(data.title), "%s",
         current_metadata == NULL ||
@@ -1751,6 +1760,9 @@ static void apply_state_message(const app_ui_msg_t *message)
             &comparable_next, &comparable_current,
             sizeof(comparable_next)) != 0;
     s_state = next;
+    if (pairing_visible_for(&s_state) && s_preview_active) {
+        preview_stop();
+    }
     const app_ui_wallpaper_item_t *active_preview_item =
         preview_item();
     if (s_preview_active &&
@@ -1813,9 +1825,21 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
         }
         s_reentry_requires_newer = false;
     }
+    const uint32_t sequence_baseline =
+        s_deferred_state_valid
+            ? s_deferred_state.sequence
+            : s_state_sequence;
+    if (s_state_seen &&
+        !state_sequence_at_or_after(
+            message->sequence, sequence_baseline)) {
+        return;
+    }
     const app_ui_wallpaper_state_t *next =
         &message->payload.wallpaper;
+    const bool pairing_transition =
+        pairing_visible_for(next) || pairing_visible_for(&s_state);
     if (wallpaper_view_interaction_active() &&
+        !pairing_transition &&
         next->exit_requested == 0U && next->page != 0U) {
         const uint32_t baseline =
             s_deferred_state_valid
@@ -1837,6 +1861,7 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
         return;
     }
     s_deferred_state_valid = false;
+    memset(&s_deferred_state, 0, sizeof(s_deferred_state));
     apply_state_message(message);
 }
 

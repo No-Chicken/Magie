@@ -188,6 +188,48 @@ add_custom_target(wallpaper_protocol_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_protocol_test>
     DEPENDS wallpaper_protocol_test)
 
+add_executable(wallpaper_rebind_protocol_test
+    wallpaper_rebind_protocol_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_protocol.c)
+target_compile_features(wallpaper_rebind_protocol_test PRIVATE c_std_11)
+target_compile_options(wallpaper_rebind_protocol_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rebind_protocol_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_rebind_protocol_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_protocol_test>
+    DEPENDS wallpaper_rebind_protocol_test)
+
+add_executable(wallpaper_rebind_session_test
+    wallpaper_rebind_session_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_session.c)
+target_compile_features(wallpaper_rebind_session_test PRIVATE c_std_11)
+target_compile_options(wallpaper_rebind_session_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rebind_session_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(wallpaper_rebind_session_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_session_test>
+    DEPENDS wallpaper_rebind_session_test)
+
+add_executable(wallpaper_rebind_service_test
+    wallpaper_rebind_service_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_protocol.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_session.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_service.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_owner_store.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_rebind_journal.c)
+target_compile_features(wallpaper_rebind_service_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_rebind_service_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rebind_service_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_rebind_service_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_service_test>
+    DEPENDS wallpaper_rebind_service_test)
+
 add_executable(wallpaper_transfer_service_test
     wallpaper_transfer_service_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c
@@ -202,6 +244,28 @@ target_include_directories(wallpaper_transfer_service_test PRIVATE
 add_custom_target(wallpaper_transfer_service_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_transfer_service_test>
     DEPENDS wallpaper_transfer_service_test)
+
+add_executable(wallpaper_rebind_worker_test
+    wallpaper_rebind_worker_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_transfer_service.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_protocol.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_session.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_service.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_owner_store.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_rebind_journal.c)
+target_compile_features(wallpaper_rebind_worker_test PRIVATE c_std_11)
+target_compile_options(wallpaper_rebind_worker_test PRIVATE
+    -Wall -Wextra -Werror -Wno-unused-function)
+target_include_directories(wallpaper_rebind_worker_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+add_custom_target(wallpaper_rebind_worker_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_worker_test>
+    DEPENDS wallpaper_rebind_worker_test)
 
 add_executable(wallpaper_owner_test
     wallpaper_owner_test.c
@@ -231,6 +295,19 @@ target_include_directories(wallpaper_io_radio_start_test PRIVATE
 add_custom_target(wallpaper_io_radio_start_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_io_radio_start_test>
     DEPENDS wallpaper_io_radio_start_test)
+
+add_executable(wallpaper_rebind_journal_test
+    wallpaper_rebind_journal_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_rebind_journal.c)
+target_compile_features(wallpaper_rebind_journal_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_rebind_journal_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rebind_journal_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+add_custom_target(wallpaper_rebind_journal_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_journal_test>
+    DEPENDS wallpaper_rebind_journal_test)
 
 add_executable(wallpaper_ble_fence_test
     wallpaper_ble_fence_test.c
@@ -279,12 +356,15 @@ add_custom_target(wallpaper_ble_notify_guard_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_ble_notify_guard_test>
     DEPENDS wallpaper_ble_notify_guard_test)
 
+find_package(Threads REQUIRED)
 add_executable(wallpaper_ble_transport_test
     wallpaper_ble_transport_test.c
     fakes/fake_ble_runtime.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_transport.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_fence.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_disconnect_recovery.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_transport_readiness.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_io_auth_loss.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_transfer_service.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c)
@@ -296,6 +376,7 @@ target_include_directories(wallpaper_ble_transport_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+target_link_libraries(wallpaper_ble_transport_test PRIVATE Threads::Threads)
 add_custom_target(wallpaper_ble_transport_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_ble_transport_test>
     DEPENDS wallpaper_ble_transport_test)
@@ -313,6 +394,38 @@ target_include_directories(wallpaper_io_auth_loss_test PRIVATE
 add_custom_target(wallpaper_io_auth_loss_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_io_auth_loss_test>
     DEPENDS wallpaper_io_auth_loss_test)
+
+target_link_libraries(wallpaper_ble_notify_guard_test PRIVATE
+    Threads::Threads)
+add_executable(wallpaper_ble_disconnect_recovery_test
+    wallpaper_ble_disconnect_recovery_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_disconnect_recovery.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_notify_guard.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_transport_readiness.c)
+target_compile_features(wallpaper_ble_disconnect_recovery_test PRIVATE c_std_11)
+target_compile_options(wallpaper_ble_disconnect_recovery_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_ble_disconnect_recovery_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+target_link_libraries(wallpaper_ble_disconnect_recovery_test PRIVATE
+    Threads::Threads)
+add_custom_target(wallpaper_ble_disconnect_recovery_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_ble_disconnect_recovery_test>
+    DEPENDS wallpaper_ble_disconnect_recovery_test)
+
+add_executable(wallpaper_ble_transport_readiness_test
+    wallpaper_ble_transport_readiness_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_ble_transport_readiness.c)
+target_compile_features(wallpaper_ble_transport_readiness_test PRIVATE c_std_11)
+target_compile_options(wallpaper_ble_transport_readiness_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_ble_transport_readiness_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper)
+target_link_libraries(wallpaper_ble_transport_readiness_test PRIVATE
+    Threads::Threads)
+add_custom_target(wallpaper_ble_transport_readiness_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_ble_transport_readiness_test>
+    DEPENDS wallpaper_ble_transport_readiness_test)
 
 add_executable(wallpaper_repository_test
     wallpaper_repository_test.c

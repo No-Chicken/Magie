@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "esp_err.h"
 
@@ -22,6 +23,17 @@ typedef struct {
     uint8_t type;
     uint8_t val[6];
 } ble_addr_t;
+
+#define BLE_ADDR_PUBLIC 0
+#define BLE_ADDR_RANDOM 1
+
+static inline int ble_addr_cmp(
+    const ble_addr_t *left, const ble_addr_t *right)
+{
+    return left->type != right->type
+               ? (int)left->type - (int)right->type
+               : memcmp(left->val, right->val, sizeof(left->val));
+}
 
 struct ble_gap_sec_state {
     uint8_t encrypted;
@@ -60,6 +72,13 @@ struct ble_gap_event {
                 uint8_t action;
             } params;
         } passkey;
+        struct {
+            uint16_t conn_handle;
+            ble_addr_t peer_id_addr;
+        } identity_resolved;
+        struct {
+            uint16_t conn_handle;
+        } repeat_pairing;
     };
 };
 
@@ -153,7 +172,9 @@ extern struct ble_hs_cfg_struct ble_hs_cfg;
 #define BLE_GAP_EVENT_SUBSCRIBE 4
 #define BLE_GAP_EVENT_PASSKEY_ACTION 5
 #define BLE_GAP_EVENT_REPEAT_PAIRING 6
+#define BLE_GAP_EVENT_IDENTITY_RESOLVED 7
 #define BLE_GAP_REPEAT_PAIRING_IGNORE 7
+#define BLE_GAP_REPEAT_PAIRING_RETRY 8
 #define BLE_GAP_CONN_MODE_UND 1
 #define BLE_GAP_DISC_MODE_GEN 1
 #define BLE_HS_ADV_F_DISC_GEN 0x02
@@ -162,6 +183,9 @@ extern struct ble_hs_cfg_struct ble_hs_cfg;
 #define BLE_HS_FOREVER INT32_C(0x7fffffff)
 #define BLE_HS_EALREADY 2
 #define BLE_HS_ENOTCONN 3
+#define BLE_HS_EAUTHOR 4
+#define BLE_HS_ENOMEM 5
+#define BLE_HS_EINVAL 6
 #define BLE_HS_IO_DISPLAY_ONLY 1
 #define BLE_ERR_REM_USER_CONN_TERM 0x13
 #define BLE_SM_IOACT_DISP 1
@@ -187,6 +211,40 @@ extern struct ble_hs_cfg_struct ble_hs_cfg;
 #define BLE_ATT_ERR_REQ_NOT_SUPPORTED 5
 #define BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN 6
 #define OS_MBUF_PKTLEN(mbuf) ((mbuf)->length)
+#define CONFIG_BT_NIMBLE_MAX_BONDS 2
+#define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 1
+
+#define BLE_STORE_OBJ_TYPE_OUR_SEC 1
+#define BLE_STORE_OBJ_TYPE_PEER_SEC 2
+
+struct ble_store_key_sec {
+    ble_addr_t peer_addr;
+    uint8_t idx;
+};
+
+struct ble_store_value_sec {
+    ble_addr_t peer_addr;
+    uint16_t bond_count;
+    uint8_t key_size;
+    uint16_t ediv;
+    uint64_t rand_num;
+    uint8_t ltk[16];
+    uint8_t ltk_present;
+    uint8_t irk[16];
+    uint8_t irk_present;
+    uint8_t csrk[16];
+    uint8_t csrk_present;
+    uint32_t sign_counter;
+    unsigned authenticated;
+    uint8_t sc;
+};
+
+union ble_store_value {
+    struct ble_store_value_sec sec;
+};
+
+typedef int ble_store_iterator_fn(
+    int object_type, union ble_store_value *value, void *cookie);
 
 int ble_uuid_cmp(const ble_uuid_t *left, const ble_uuid_t *right);
 int ble_gap_adv_set_fields(const struct ble_hs_adv_fields *fields);
@@ -220,6 +278,19 @@ void nimble_port_run(void);
 void nimble_port_freertos_init(void (*task)(void *));
 void nimble_port_freertos_deinit(void);
 int ble_store_clear(void);
+int ble_store_read_our_sec(
+    const struct ble_store_key_sec *key,
+    struct ble_store_value_sec *value);
+int ble_store_write_our_sec(
+    const struct ble_store_value_sec *value);
+int ble_store_read_peer_sec(
+    const struct ble_store_key_sec *key,
+    struct ble_store_value_sec *value);
+int ble_store_write_peer_sec(
+    const struct ble_store_value_sec *value);
+int ble_store_iterate(
+    int object_type, ble_store_iterator_fn *callback, void *cookie);
+int ble_store_util_delete_peer(const ble_addr_t *peer);
 void ble_store_config_init(void);
 int ble_store_util_status_rr(int object_type, void *object);
 

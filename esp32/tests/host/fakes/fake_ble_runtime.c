@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 struct fake_queue {
@@ -16,6 +17,95 @@ struct fake_queue {
 };
 
 struct ble_hs_cfg_struct ble_hs_cfg;
+
+int64_t esp_timer_get_time(void)
+{
+    return 0;
+}
+
+SemaphoreHandle_t xSemaphoreCreateMutexStatic(
+    StaticSemaphore_t *storage)
+{
+    if (storage == NULL) {
+        return NULL;
+    }
+    storage->available = true;
+    return storage;
+}
+
+BaseType_t xSemaphoreTake(
+    SemaphoreHandle_t semaphore, TickType_t ticks_to_wait)
+{
+    (void)ticks_to_wait;
+    if (semaphore == NULL || !semaphore->available) {
+        return pdFALSE;
+    }
+    semaphore->available = false;
+    return pdTRUE;
+}
+
+BaseType_t xSemaphoreGive(SemaphoreHandle_t semaphore)
+{
+    if (semaphore == NULL || semaphore->available) {
+        return pdFALSE;
+    }
+    semaphore->available = true;
+    return pdTRUE;
+}
+
+void vSemaphoreDelete(SemaphoreHandle_t semaphore)
+{
+    if (semaphore != NULL) {
+        semaphore->available = false;
+    }
+}
+
+int ble_store_read_our_sec(
+    const struct ble_store_key_sec *key,
+    struct ble_store_value_sec *value)
+{
+    (void)key;
+    (void)value;
+    return BLE_HS_ENOTCONN;
+}
+
+int ble_store_write_our_sec(
+    const struct ble_store_value_sec *value)
+{
+    (void)value;
+    return 0;
+}
+
+int ble_store_read_peer_sec(
+    const struct ble_store_key_sec *key,
+    struct ble_store_value_sec *value)
+{
+    (void)key;
+    (void)value;
+    return BLE_HS_ENOTCONN;
+}
+
+int ble_store_write_peer_sec(
+    const struct ble_store_value_sec *value)
+{
+    (void)value;
+    return 0;
+}
+
+int ble_store_iterate(
+    int object_type, ble_store_iterator_fn *callback, void *cookie)
+{
+    (void)object_type;
+    (void)callback;
+    (void)cookie;
+    return 0;
+}
+
+int ble_store_util_delete_peer(const ble_addr_t *peer)
+{
+    (void)peer;
+    return 0;
+}
 
 static ble_gap_event_fn s_advertising_callback;
 static void *s_advertising_arg;

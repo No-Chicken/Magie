@@ -58,6 +58,9 @@ typedef struct {
     uint8_t status;
     uint16_t error_code;
     char passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES];
+    uint16_t rebind_error_code;
+    uint8_t rebind_state;
+    uint8_t rebind_seconds_remaining;
 } task_wallpaper_ble_result_t;
 
 typedef struct {

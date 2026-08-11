@@ -27,6 +27,9 @@ static lv_anim_t s_animations[FAKE_LVGL_MAX_ANIMATIONS];
 static bool s_animation_active[FAKE_LVGL_MAX_ANIMATIONS];
 static uint32_t s_async_call_count;
 static uint32_t s_next_object_id;
+static uint32_t s_next_z_order;
+static uint32_t s_object_create_count;
+static uint32_t s_object_delete_count;
 static lv_obj_t *s_active_screen;
 static lv_obj_t *s_auto_delete_screen;
 static uint32_t s_timer_handler_calls;
@@ -57,6 +60,9 @@ void fake_lvgl_reset(void)
         s_timers[index] = NULL;
     }
     s_next_object_id = 0U;
+    s_next_z_order = 0U;
+    s_object_create_count = 0U;
+    s_object_delete_count = 0U;
     s_active_screen = NULL;
     s_auto_delete_screen = NULL;
     s_timer_handler_calls = 0U;
@@ -89,7 +95,9 @@ lv_obj_t *lv_obj_create(lv_obj_t *parent)
             s_objects[index] = calloc(1U, sizeof(*s_objects[index]));
             if (s_objects[index] != NULL) {
                 s_objects[index]->id = ++s_next_object_id;
+                s_objects[index]->z_order = ++s_next_z_order;
                 s_objects[index]->parent = parent;
+                ++s_object_create_count;
             }
             return s_objects[index];
         }
@@ -145,6 +153,7 @@ static void delete_object(lv_obj_t *object)
     }
     object->deleted = true;
     object->deleting = false;
+    ++s_object_delete_count;
 }
 
 void lv_obj_delete(lv_obj_t *object)
@@ -309,7 +318,9 @@ void lv_obj_remove_style(lv_obj_t *object, const void *style,
 
 void lv_obj_move_foreground(lv_obj_t *object)
 {
-    (void)object;
+    if (lv_obj_is_valid(object)) {
+        object->z_order = ++s_next_z_order;
+    }
 }
 
 void lv_obj_set_scroll_snap_y(lv_obj_t *object, int32_t snap)
@@ -894,6 +905,16 @@ uint32_t fake_lvgl_live_object_count(void)
     return count;
 }
 
+uint32_t fake_lvgl_object_create_count(void)
+{
+    return s_object_create_count;
+}
+
+uint32_t fake_lvgl_object_delete_count(void)
+{
+    return s_object_delete_count;
+}
+
 uint32_t fake_lvgl_live_timer_count(void)
 {
     uint32_t count = 0U;
@@ -951,6 +972,78 @@ lv_obj_t *fake_lvgl_child_at(lv_obj_t *parent, size_t index)
         }
         if (found++ == index) {
             return s_objects[slot];
+        }
+    }
+    return NULL;
+}
+
+size_t fake_lvgl_child_count(const lv_obj_t *parent)
+{
+    size_t count = 0U;
+    for (size_t slot = 0U; slot < FAKE_LVGL_MAX_OBJECTS; ++slot) {
+        if (s_objects[slot] != NULL && !s_objects[slot]->deleted &&
+            s_objects[slot]->parent == parent) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool fake_lvgl_is_top_child(const lv_obj_t *object)
+{
+    if (!lv_obj_is_valid(object)) {
+        return false;
+    }
+    for (size_t slot = 0U; slot < FAKE_LVGL_MAX_OBJECTS; ++slot) {
+        const lv_obj_t *candidate = s_objects[slot];
+        if (candidate != NULL && !candidate->deleted &&
+            candidate->parent == object->parent &&
+            candidate->z_order > object->z_order) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool fake_lvgl_is_effectively_visible(const lv_obj_t *object)
+{
+    if (!lv_obj_is_valid(object)) {
+        return false;
+    }
+    for (const lv_obj_t *current = object;
+         current != NULL; current = current->parent) {
+        if (!lv_obj_is_valid(current) ||
+            (current->flags & LV_OBJ_FLAG_HIDDEN) != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool descendant_of(
+    const lv_obj_t *object, const lv_obj_t *ancestor)
+{
+    for (const lv_obj_t *current = object;
+         current != NULL; current = current->parent) {
+        if (current->parent == ancestor) {
+            return true;
+        }
+    }
+    return false;
+}
+
+lv_obj_t *fake_lvgl_find_descendant_by_text(
+    const lv_obj_t *parent, const char *text)
+{
+    if (parent == NULL || text == NULL) {
+        return NULL;
+    }
+    for (size_t slot = 0U; slot < FAKE_LVGL_MAX_OBJECTS; ++slot) {
+        lv_obj_t *candidate = s_objects[slot];
+        if (lv_obj_is_valid(candidate) &&
+            descendant_of(candidate, parent) &&
+            strcmp(candidate->text, text) == 0) {
+            return candidate;
         }
     }
     return NULL;

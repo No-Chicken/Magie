@@ -10,8 +10,8 @@
 #include "eebadge/events/ui_state.h"
 #include "fake_runtime.h"
 
-_Static_assert(APP_UI_MSG_VERSION == 9U,
-               "Animated wallpaper message ABI must be version 9");
+_Static_assert(APP_UI_MSG_VERSION == 10U,
+               "Wallpaper rebind message ABI must be version 10");
 _Static_assert(APP_UI_COMMAND_VERSION == 6U,
                "Animated wallpaper command ABI must be version 6");
 _Static_assert(APP_EVT_SETTINGS_CHANGED > APP_EVT_UI_COMMAND,
@@ -38,6 +38,16 @@ _Static_assert(APP_UI_WALLPAPER_ERROR_DELETE_FAILED == 0x8001U,
                "UI-only delete failure must not alias wire errors");
 _Static_assert(APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE == 0x8002U,
                "Animation availability must be a UI-only error");
+_Static_assert(APP_UI_WALLPAPER_REBIND_IDLE == 0,
+               "Wallpaper rebind IDLE value must remain stable");
+_Static_assert(APP_UI_WALLPAPER_REBIND_ARMED == 1,
+               "Wallpaper rebind ARMED value must remain stable");
+_Static_assert(APP_UI_WALLPAPER_REBIND_PAIRING == 2,
+               "Wallpaper rebind PAIRING value must remain stable");
+_Static_assert(APP_UI_WALLPAPER_REBIND_SUCCEEDED == 3,
+               "Wallpaper rebind SUCCEEDED value must remain stable");
+_Static_assert(APP_UI_WALLPAPER_REBIND_TERMINAL == 4,
+               "Wallpaper rebind TERMINAL value must remain stable");
 _Static_assert(sizeof(app_ui_wallpaper_item_t) == 80U,
                "Wallpaper item ABI size must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_item_t, item_id) == 0U,
@@ -58,7 +68,7 @@ _Static_assert(offsetof(app_ui_wallpaper_item_t, name) == 16U,
                "Wallpaper item name offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_item_t, blob_key) == 48U,
                "Wallpaper item blob-key offset must remain exact");
-_Static_assert(sizeof(app_ui_wallpaper_state_t) == 376U,
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 380U,
                "Wallpaper state ABI size must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t, selected_item_id) == 0U,
                "Wallpaper selection offset must remain exact");
@@ -102,6 +112,8 @@ _Static_assert(offsetof(app_ui_wallpaper_state_t, passkey_text) == 39U,
                "Wallpaper passkey offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t, items) == 48U,
                "Wallpaper items offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, delete_state) == 368U,
+               "Wallpaper delete-state offset must remain exact");
 _Static_assert(
     offsetof(app_ui_wallpaper_state_t, focused_visible_index) == 370U,
     "Wallpaper focused index offset must remain exact");
@@ -115,7 +127,16 @@ _Static_assert(
 _Static_assert(
     offsetof(app_ui_wallpaper_state_t, transition_active) == 375U,
     "Wallpaper transition-active offset must remain exact");
-_Static_assert(sizeof(app_ui_msg_t) == 400U,
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, rebind_error_code) == 376U,
+    "Wallpaper rebind error must append after v9 fields");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, rebind_state) == 378U,
+    "Wallpaper rebind state must append after its error");
+_Static_assert(
+    offsetof(app_ui_wallpaper_state_t, rebind_seconds_remaining) == 379U,
+    "Wallpaper rebind countdown must append after its state");
+_Static_assert(sizeof(app_ui_msg_t) == 408U,
                "UI message ABI size must remain exact");
 _Static_assert(offsetof(app_ui_msg_t, version) == 0U,
                "UI message version offset must remain exact");
@@ -359,6 +380,9 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     wallpaper->ble_lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE;
     wallpaper->ble_status = APP_UI_WALLPAPER_BLE_STATUS_READY;
     memcpy(wallpaper->passkey_text, "042731", sizeof("042731"));
+    wallpaper->rebind_error_code = 0U;
+    wallpaper->rebind_state = APP_UI_WALLPAPER_REBIND_PAIRING;
+    wallpaper->rebind_seconds_remaining = 17U;
     wallpaper->transfer_received_bytes = 1234U;
     wallpaper->transfer_total_bytes = 434312U;
     wallpaper->error_code = 17U;
@@ -380,6 +404,10 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     assert(wallpaper->transition_direction == 1);
     assert(wallpaper->transition_active == 1U);
     assert(strcmp(wallpaper->passkey_text, "042731") == 0);
+    assert(wallpaper->rebind_error_code == 0U);
+    assert(wallpaper->rebind_state ==
+           APP_UI_WALLPAPER_REBIND_PAIRING);
+    assert(wallpaper->rebind_seconds_remaining == 17U);
     assert(strcmp(wallpaper->items[0].name, "Custom") == 0);
     assert(strcmp(wallpaper->items[0].blob_key, "wp_0000004d.bin") == 0);
     assert(wallpaper->items[0].media_kind ==
@@ -421,6 +449,10 @@ static void test_wallpaper_payload_round_trips_through_real_queue(void)
     sent.payload.wallpaper.page_offset = 4U;
     sent.payload.wallpaper.item_count = 1U;
     sent.payload.wallpaper.selected_item_id = 70001U;
+    sent.payload.wallpaper.rebind_error_code = 10U;
+    sent.payload.wallpaper.rebind_state =
+        APP_UI_WALLPAPER_REBIND_TERMINAL;
+    sent.payload.wallpaper.rebind_seconds_remaining = 0U;
     sent.payload.wallpaper.items[0].item_id = 70001U;
     sent.payload.wallpaper.items[0].kind =
         APP_UI_WALLPAPER_ITEM_CUSTOM;

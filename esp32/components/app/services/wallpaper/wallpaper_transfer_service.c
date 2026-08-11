@@ -1104,6 +1104,14 @@ wallpaper_status_frame_t wallpaper_transfer_service_abort(
         0U, 0U, 0U), version);
 }
 
+void wallpaper_transfer_service_abort_staging_only(
+    wallpaper_transfer_service_t *service)
+{
+    if (service != NULL) {
+        invalidate_staging(service);
+    }
+}
+
 void wallpaper_transfer_service_disconnect(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint64_t now_seconds)

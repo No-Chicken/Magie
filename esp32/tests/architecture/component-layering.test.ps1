@@ -396,24 +396,61 @@ function Test-WallpaperProductionEdges {
                 $candidates =
                     [Collections.Generic.HashSet[string]]::new(
                         [StringComparer]::OrdinalIgnoreCase)
+                $approvedValueTypeInclude = $false
                 $direct = [IO.Path]::GetFullPath(
                     (Join-Path (Split-Path -Parent $path) $relativeInclude))
                 if ((Test-Path -LiteralPath $direct -PathType Leaf) -and
                     (Test-EdgeCanonicalHeader -Path $direct)) {
                     [void]$candidates.Add($direct)
                 } else {
-                    foreach ($header in $headers) {
-                        $headerPath = [IO.Path]::GetFullPath($header.FullName)
-                        if ($headerPath.EndsWith(
-                                $suffix,
-                                [StringComparison]::OrdinalIgnoreCase) -and
-                            (Test-EdgeCanonicalHeader -Path $headerPath)) {
-                            [void]$candidates.Add($headerPath)
+                    if ($include -ceq 'eebadge/storage.h') {
+                        $valueTypeHeader = [IO.Path]::GetFullPath(
+                            (Join-Path $ProjectRoot (
+                                'components/eebadge_storage/include/' +
+                                'eebadge/storage.h')))
+                        $valueTypeHeaderText = if (
+                            (Test-Path -LiteralPath $valueTypeHeader -PathType Leaf) -and
+                            (Test-EdgeCanonicalHeader -Path $valueTypeHeader)) {
+                            Read-EdgeFile -Path $valueTypeHeader
+                        } else {
+                            ''
+                        }
+                        if ([IO.Path]::GetFileName($entryFull) -ceq
+                            'wallpaper_ble_transport.c') {
+                            $valueTypeReferences = @(
+                                [regex]::Matches(
+                                    (Remove-CCommentsAndLiterals -Text (
+                                        $activeIncludes.ActiveText)),
+                                    '\beebadge_[A-Za-z0-9_]+\b') |
+                                    ForEach-Object { $_.Value } |
+                                    Sort-Object -Unique)
+                            $approvedValueTypeInclude =
+                                $valueTypeHeaderText -match (
+                                    '(?s)typedef\s+struct\s*\{.*?\}\s*' +
+                                    'eebadge_kv_store_t\s*;') -and
+                                $valueTypeReferences.Count -gt 0 -and
+                                @($valueTypeReferences | Where-Object {
+                                    $_ -cne 'eebadge_kv_store_t'
+                                }).Count -eq 0
+                        } elseif ($valueTypeHeaderText.Length -ne 0) {
+                            [void]$candidates.Add($valueTypeHeader)
+                        }
+                    } else {
+                        foreach ($header in $headers) {
+                            $headerPath = [IO.Path]::GetFullPath($header.FullName)
+                            if ($headerPath.EndsWith(
+                                    $suffix,
+                                    [StringComparison]::OrdinalIgnoreCase) -and
+                                (Test-EdgeCanonicalHeader -Path $headerPath)) {
+                                [void]$candidates.Add($headerPath)
+                            }
                         }
                     }
                 }
                 if ($candidates.Count -eq 1) {
                     $pending.Enqueue(@($candidates)[0])
+                } elseif ($approvedValueTypeInclude) {
+                    continue
                 } elseif ($candidates.Count -gt 1 -or
                     ($include -notmatch
                         '^(?:esp_[A-Za-z0-9_./-]+|' +
@@ -677,6 +714,34 @@ function Test-WallpaperProductionEdges {
         }
         $workerWithoutApprovedFrames = [regex]::Replace(
             $workerWithoutApprovedFrames, $approvedCallPattern, '')
+    }
+    if ($workerWithoutApprovedFrames.Contains(
+            'WALLPAPER_BLE_EVENT_REBIND_FRAME')) {
+        $approvedRebindDecode =
+            '(?s)\bwallpaper_rebind_decode_request\s*\(\s*' +
+            'event\s*->\s*frame\s*,\s*event\s*->\s*frame_length\s*,\s*' +
+            '&rebind_event\.request\s*\)'
+        if ([regex]::Matches(
+                $workerWithoutApprovedFrames,
+                $approvedRebindDecode).Count -ne 1) {
+            $approvedFrameCallsValid = $false
+        }
+        $workerWithoutApprovedFrames = [regex]::Replace(
+            $workerWithoutApprovedFrames, $approvedRebindDecode, '')
+        $approvedMalformedNonceEcho =
+            '(?s)if\s*\(\s*event\s*->\s*frame_length\s*==\s*' +
+            'WALLPAPER_REBIND_REQUEST_BYTES\s*\)\s*\{\s*' +
+            'memcpy\s*\(\s*rebind_event\.malformed_nonce\s*,\s*' +
+            '&event\s*->\s*frame\s*\[\s*8\s*\]\s*,\s*' +
+            'sizeof\s*\(\s*rebind_event\.malformed_nonce\s*\)\s*\)' +
+            '\s*;\s*\}'
+        if ([regex]::Matches(
+                $workerWithoutApprovedFrames,
+                $approvedMalformedNonceEcho).Count -ne 1) {
+            $approvedFrameCallsValid = $false
+        }
+        $workerWithoutApprovedFrames = [regex]::Replace(
+            $workerWithoutApprovedFrames, $approvedMalformedNonceEcho, '')
     }
     $workerHeaderClosure = Get-EdgeQuotedProjectHeaders `
         -EntryPath $workerPath -Root $ProjectRoot `

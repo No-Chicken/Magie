@@ -102,6 +102,26 @@ static wallpaper_ble_event_t connect_and_authorize_owner(
     return event;
 }
 
+static esp_err_t deinit_after_fenced_active_session(
+    wallpaper_ble_transport_t *transport)
+{
+    esp_err_t result = wallpaper_ble_transport_deinit(transport);
+    if (result == ESP_ERR_INVALID_STATE) {
+        /*
+         * Active transports must be stopped by the worker's quiescence
+         * protocol.  These transport-unit cases exercise callbacks rather
+         * than that worker protocol, so fence the session before cleanup.
+         */
+        atomic_store_explicit(
+            &transport->active_session_epoch, 0U,
+            memory_order_release);
+        result = wallpaper_ble_transport_deinit(transport);
+    }
+    return result;
+}
+
+#define wallpaper_ble_transport_deinit deinit_after_fenced_active_session
+
 static void test_storage_info_transport_behavior(void)
 {
     fake_ble_reset();
@@ -225,6 +245,156 @@ static void test_storage_info_transport_behavior(void)
     fake_ble_set_connection(
         TEST_CONNECTION_HANDLE, 1U, k_owner_address, true);
     assert(owner.peer.length == 7U);
+    assert(wallpaper_ble_transport_deinit(&transport) == ESP_OK);
+}
+
+static void test_status_storage_and_rebind_cccds_are_independent(void)
+{
+    fake_ble_reset();
+    wallpaper_ble_transport_t transport;
+    assert(wallpaper_ble_transport_init(&transport) == ESP_OK);
+    const fake_ble_registered_characteristic_t *status =
+        fake_ble_registered_characteristic(3U);
+    const fake_ble_registered_characteristic_t *storage =
+        fake_ble_registered_characteristic(6U);
+    const fake_ble_registered_characteristic_t *rebind =
+        fake_ble_registered_characteristic(7U);
+    assert(status != NULL && storage != NULL && rebind != NULL);
+    assert(status->value_handle != storage->value_handle);
+    assert(status->value_handle != rebind->value_handle);
+    assert(storage->value_handle != rebind->value_handle);
+    assert(status->cccd_handle != storage->cccd_handle);
+    assert(status->cccd_handle != rebind->cccd_handle);
+    assert(storage->cccd_handle != rebind->cccd_handle);
+    assert(rebind->flags ==
+           (BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY));
+    assert(transport.rebind_value_handle == rebind->value_handle);
+    assert(wallpaper_ble_transport_start_advertising(
+        &transport, false, 0U, TEST_SESSION_EPOCH));
+    const wallpaper_ble_event_t owner =
+        connect_and_authorize_owner(&transport);
+
+    fake_ble_emit_subscribe(
+        TEST_CONNECTION_HANDLE, status->value_handle, true);
+    assert(transport.status_notify_subscribed);
+    assert(!transport.storage_info_notify_subscribed);
+    assert(!transport.rebind_notify_subscribed);
+    fake_ble_emit_subscribe(
+        TEST_CONNECTION_HANDLE, storage->value_handle, true);
+    assert(transport.status_notify_subscribed);
+    assert(transport.storage_info_notify_subscribed);
+    assert(!transport.rebind_notify_subscribed);
+    fake_ble_emit_subscribe(
+        TEST_CONNECTION_HANDLE, rebind->value_handle, true);
+    assert(transport.status_notify_subscribed);
+    assert(transport.storage_info_notify_subscribed);
+    assert(transport.rebind_notify_subscribed);
+
+    fake_ble_emit_subscribe(
+        TEST_CONNECTION_HANDLE, status->value_handle, false);
+    assert(!transport.status_notify_subscribed);
+    assert(transport.storage_info_notify_subscribed);
+    assert(transport.rebind_notify_subscribed);
+    fake_ble_emit_subscribe(
+        TEST_CONNECTION_HANDLE, storage->value_handle, false);
+    assert(!transport.status_notify_subscribed);
+    assert(!transport.storage_info_notify_subscribed);
+    assert(transport.rebind_notify_subscribed);
+
+    const wallpaper_rebind_candidate_t candidate = {
+        .session_epoch = owner.session_epoch,
+        .connection_incarnation = owner.connection_incarnation,
+        .transport_generation = owner.transport_generation,
+        .connection_handle = owner.connection_handle,
+        .peer = owner.peer,
+    };
+    const uint8_t rebind_status[WALLPAPER_REBIND_STATUS_BYTES] = {0};
+    assert(wallpaper_ble_transport_publish_rebind_status(
+        &transport, &candidate, rebind_status));
+    assert(fake_ble_notification_count() == 1U);
+    assert(fake_ble_last_notification_handle() == rebind->value_handle);
+
+    uint8_t storage_info[WALLPAPER_STORAGE_INFO_BYTES] = {0};
+    fake_ble_emit_subscribe(
+        TEST_CONNECTION_HANDLE, storage->value_handle, true);
+    assert(transport.storage_info_notify_subscribed);
+    assert(transport.rebind_notify_subscribed);
+    assert(wallpaper_ble_transport_publish_storage_info(
+        &transport, storage_info, sizeof(storage_info)));
+    assert(fake_ble_notification_count() == 2U);
+    assert(fake_ble_last_notification_handle() == storage->value_handle);
+
+    fake_ble_emit_subscribe(
+        TEST_CONNECTION_HANDLE, rebind->value_handle, false);
+    assert(transport.storage_info_notify_subscribed);
+    assert(!transport.rebind_notify_subscribed);
+    assert(wallpaper_ble_transport_publish_storage_info(
+        &transport, storage_info, sizeof(storage_info)));
+    assert(fake_ble_notification_count() == 3U);
+    assert(wallpaper_ble_transport_deinit(&transport) == ESP_OK);
+}
+
+static void test_suffix07_exact_request_precedes_owner_gate(void)
+{
+    static const uint8_t request[WALLPAPER_REBIND_REQUEST_BYTES] = {
+        0x45U, 0x45U, 0x50U, 0x52U, 0x01U, 0x01U, 0x10U, 0x00U,
+        0x01U, 0x02U, 0x03U, 0x04U, 0x05U, 0x06U, 0x07U, 0x08U,
+        0x09U, 0x0aU, 0x0bU, 0x0cU, 0x0dU, 0x0eU, 0x0fU, 0x10U,
+        0xdeU, 0x82U, 0x72U, 0xb2U,
+    };
+    fake_ble_reset();
+    wallpaper_ble_transport_t transport;
+    assert(wallpaper_ble_transport_init(&transport) == ESP_OK);
+    const fake_ble_registered_characteristic_t *control =
+        fake_ble_registered_characteristic(1U);
+    const fake_ble_registered_characteristic_t *rebind =
+        fake_ble_registered_characteristic(7U);
+    assert(control != NULL && rebind != NULL);
+    assert(wallpaper_ble_transport_start_advertising(
+        &transport, false, 0U, TEST_SESSION_EPOCH));
+
+    fake_ble_set_connection(
+        TEST_CONNECTION_HANDLE, 1U, k_other_address, false);
+    fake_ble_emit_connect(TEST_CONNECTION_HANDLE);
+    const wallpaper_ble_event_t connected = take_event(&transport);
+    assert(connected.type == WALLPAPER_BLE_EVENT_CONNECTED);
+    assert(!connected.security.encrypted);
+
+    struct os_mbuf input = {.length = sizeof(request)};
+    memcpy(input.bytes, request, sizeof(request));
+    struct ble_gatt_access_ctxt write = {
+        .op = BLE_GATT_ACCESS_OP_WRITE_CHR,
+        .om = &input,
+    };
+    assert(rebind->access_cb(
+               TEST_CONNECTION_HANDLE, rebind->value_handle,
+               &write, rebind->arg) == 0);
+    const wallpaper_ble_event_t frame = take_event(&transport);
+    assert(frame.type == WALLPAPER_BLE_EVENT_REBIND_FRAME);
+    assert(frame.frame_length == WALLPAPER_REBIND_REQUEST_BYTES);
+    assert(memcmp(frame.frame, request, sizeof(request)) == 0);
+    assert(frame.session_epoch == connected.session_epoch);
+    assert(frame.transport_generation == connected.transport_generation);
+    assert(frame.connection_incarnation ==
+           connected.connection_incarnation);
+    assert(frame.connection_handle == connected.connection_handle);
+    assert(frame.peer.length == connected.peer.length);
+    assert(memcmp(frame.peer.bytes, connected.peer.bytes,
+                  connected.peer.length) == 0);
+
+    input.length = WALLPAPER_REBIND_REQUEST_BYTES - 1U;
+    assert(rebind->access_cb(
+               TEST_CONNECTION_HANDLE, rebind->value_handle,
+               &write, rebind->arg) ==
+           BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN);
+    wallpaper_ble_event_t no_event = {0};
+    assert(!wallpaper_ble_transport_take_event(
+        &transport, TEST_SESSION_EPOCH, &no_event));
+    input.length = sizeof(request);
+    assert(control->access_cb(
+               TEST_CONNECTION_HANDLE, control->value_handle,
+               &write, control->arg) ==
+           BLE_ATT_ERR_INSUFFICIENT_AUTHEN);
     assert(wallpaper_ble_transport_deinit(&transport) == ESP_OK);
 }
 
@@ -467,12 +637,14 @@ static void test_duplicate_authentication_failure_is_coalesced(void)
 int main(void)
 {
     test_storage_info_transport_behavior();
+    test_status_storage_and_rebind_cccds_are_independent();
+    test_suffix07_exact_request_precedes_owner_gate();
     test_authentication_failure_is_identity_scoped();
     test_authentication_failure_survives_full_callback_queue();
     test_authentication_failure_is_terminal_first();
     test_current_authentication_failure_replaces_stale_terminal();
     test_authentication_failure_never_uses_frame_queue();
     test_duplicate_authentication_failure_is_coalesced();
-    puts("WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=terminal-first+owner-scoped+queue-full fences=owner+security+generation");
+    puts("WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify cccds=03+06+07-independent rebind07=exact28+pre-owner auth_loss=terminal-first+owner-scoped+queue-full fences=owner+security+generation");
     return 0;
 }

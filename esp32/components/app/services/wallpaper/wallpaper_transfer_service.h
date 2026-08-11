@@ -185,6 +185,13 @@ wallpaper_status_frame_t wallpaper_transfer_service_abort(
     wallpaper_transfer_peer_t peer, uint32_t transfer_id,
     uint8_t request_version, uint64_t now_seconds);
 
+/*
+ * Removes only an unfinished transfer. Wallpaper lifecycle, playback, and
+ * committed repository metadata remain unchanged.
+ */
+void wallpaper_transfer_service_abort_staging_only(
+    wallpaper_transfer_service_t *service);
+
 void wallpaper_transfer_service_disconnect(
     wallpaper_transfer_service_t *service,
     wallpaper_transfer_peer_t peer, uint64_t now_seconds);

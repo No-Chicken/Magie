@@ -369,13 +369,51 @@ foreach ($delete in @(
     }
 }
 foreach ($copy in @(
-    '"Pairing"', '"Transferring"',
+    '"Pair new device"',
+    '"Confirm this code on your phone"',
+    '"Transferring"',
     '"Storage full"', '"Wallpaper unavailable"',
     '"No wallpapers"', '"Add from EEPaki"'
 )) {
     if (-not $uiWallpaper.Contains($copy)) {
         throw "Wallpaper bounded English UI state missing: $copy"
     }
+}
+foreach ($token in @(
+    'wallpaper_view_pairing_t',
+    'char passkey[APP_UI_WALLPAPER_PASSKEY_BYTES]',
+    'wallpaper_view_pairing_t pairing',
+    's_pairing_overlay',
+    'pairing_overlay_event_cb',
+    'register_pairing_overlay_events',
+    'lv_obj_add_flag(s_pairing_overlay, LV_OBJ_FLAG_CLICKABLE)',
+    'lv_obj_move_foreground(s_pairing_overlay)',
+    'lv_obj_delete(s_pairing_overlay)',
+    'if (s_data.pairing.visible)',
+    'data.pairing.visible',
+    '!data.pairing.visible'
+)) {
+    if (-not $uiWallpaper.Contains($token)) {
+        throw "Wallpaper dedicated pairing-modal boundary missing: $token"
+    }
+}
+foreach ($forbiddenPairingCopy in @(
+    'status = "Pairing"',
+    '"Code %.6s"'
+)) {
+    if ($controller.Contains($forbiddenPairingCopy)) {
+        throw (
+            'Wallpaper pairing code escaped the dedicated modal: ' +
+            $forbiddenPairingCopy)
+    }
+}
+if ($controller -notmatch (
+        '(?s)APP_UI_WALLPAPER_REBIND_ARMED.*?' +
+        'APP_UI_WALLPAPER_REBIND_PAIRING.*?' +
+        'rebind_seconds_remaining\s*>=\s*1U.*?' +
+        'rebind_seconds_remaining\s*<=\s*30U.*?' +
+        'six_digit_passkey\s*\(\s*state->passkey_text\s*\)')) {
+    throw 'Wallpaper controller can expose an invalid pairing-modal value'
 }
 if ($controller -notmatch (
         '(?s)transfer_total_bytes\s*==\s*0U.*?' +

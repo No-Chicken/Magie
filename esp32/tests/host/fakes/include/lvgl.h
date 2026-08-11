@@ -70,6 +70,7 @@ struct lv_event_dsc_t {
 
 struct lv_obj_t {
     uint32_t id;
+    uint32_t z_order;
     bool deleted;
     bool deleting;
     lv_obj_t *parent;
@@ -309,6 +310,8 @@ void fake_lvgl_reset(void);
 void fake_lvgl_fail_create_after(uint32_t successful_creates);
 void fake_lvgl_fire_timers(void);
 uint32_t fake_lvgl_live_object_count(void);
+uint32_t fake_lvgl_object_create_count(void);
+uint32_t fake_lvgl_object_delete_count(void);
 uint32_t fake_lvgl_live_timer_count(void);
 uint32_t fake_lvgl_live_timer_period_ms(void);
 uint32_t fake_lvgl_timer_create_count(void);
@@ -323,6 +326,11 @@ uint32_t fake_lvgl_registered_callback_count(void);
 uint32_t fake_lvgl_clean_call_count(void);
 uint32_t fake_lvgl_label_set_text_count(void);
 lv_obj_t *fake_lvgl_child_at(lv_obj_t *parent, size_t index);
+size_t fake_lvgl_child_count(const lv_obj_t *parent);
+bool fake_lvgl_is_top_child(const lv_obj_t *object);
+bool fake_lvgl_is_effectively_visible(const lv_obj_t *object);
+lv_obj_t *fake_lvgl_find_descendant_by_text(
+    const lv_obj_t *parent, const char *text);
 size_t fake_lvgl_event_count(const lv_obj_t *object,
                              lv_event_code_t filter);
 int32_t fake_lvgl_width(const lv_obj_t *object);

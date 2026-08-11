@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 9U
+#define APP_UI_MSG_VERSION 10U
 #define APP_UI_QUEUE_CAPACITY 16U
 #define APP_UI_WALLPAPER_PAGE_ITEMS 4U
 #define APP_UI_WALLPAPER_NAME_BYTES 32U
@@ -96,6 +96,14 @@ typedef enum {
 } app_ui_wallpaper_playback_permission_t;
 
 typedef enum {
+    APP_UI_WALLPAPER_REBIND_IDLE = 0,
+    APP_UI_WALLPAPER_REBIND_ARMED = 1,
+    APP_UI_WALLPAPER_REBIND_PAIRING = 2,
+    APP_UI_WALLPAPER_REBIND_SUCCEEDED = 3,
+    APP_UI_WALLPAPER_REBIND_TERMINAL = 4,
+} app_ui_wallpaper_rebind_state_t;
+
+typedef enum {
     APP_UI_WALLPAPER_DELETE_CLOSED = 0,
     APP_UI_WALLPAPER_DELETE_REVEALED,
     APP_UI_WALLPAPER_DELETE_ARMED,
@@ -139,6 +147,9 @@ typedef struct {
     uint16_t transition_target_visible_index;
     int8_t transition_direction;
     uint8_t transition_active;
+    uint16_t rebind_error_code;
+    uint8_t rebind_state;
+    uint8_t rebind_seconds_remaining;
 } app_ui_wallpaper_state_t;
 
 typedef enum {

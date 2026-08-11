@@ -22,8 +22,6 @@ static bool kv_ready(const eebadge_kv_store_t *kv)
 static void fault_after_mutation(wallpaper_owner_store_t *store)
 {
     (void)store->kv.discard_pending(store->kv.ctx);
-    memset(&store->owner, 0, sizeof(store->owner));
-    store->has_owner = false;
     store->usable = false;
     store->faulted = true;
 }
@@ -172,6 +170,70 @@ bool wallpaper_owner_store_matches(
                identity.length) == 0;
 }
 
+bool wallpaper_owner_store_get(
+    const wallpaper_owner_store_t *store,
+    wallpaper_owner_identity_t *owner)
+{
+    if (owner == NULL || wallpaper_owner_store_status(store) !=
+                             WALLPAPER_OWNER_STORE_OWNED) {
+        return false;
+    }
+    *owner = store->owner;
+    return true;
+}
+
+bool wallpaper_owner_store_replace(
+    wallpaper_owner_store_t *store,
+    const wallpaper_owner_identity_t *expected_owner,
+    const wallpaper_owner_identity_t *new_owner,
+    wallpaper_owner_security_t security)
+{
+    if (wallpaper_owner_store_status(store) ==
+            WALLPAPER_OWNER_STORE_UNUSABLE ||
+        new_owner == NULL ||
+        !identity_valid(*new_owner) || !security_valid(security)) {
+        return false;
+    }
+    if (store->has_owner) {
+        if (expected_owner == NULL ||
+            !wallpaper_owner_store_matches(store, *expected_owner)) {
+            return false;
+        }
+    } else if (expected_owner != NULL) {
+        return false;
+    }
+
+    uint8_t record[WALLPAPER_OWNER_RECORD_BYTES];
+    encode_record(record, *new_owner);
+    uint8_t readback[WALLPAPER_OWNER_RECORD_BYTES] = {0};
+    size_t readback_length = sizeof(readback);
+    if (!store->kv.set(
+            store->kv.ctx, WALLPAPER_OWNER_STORE_KEY,
+            record, sizeof(record)) ||
+        !store->kv.get(
+            store->kv.ctx, WALLPAPER_OWNER_STORE_KEY,
+            readback, &readback_length) ||
+        readback_length != sizeof(readback) ||
+        memcmp(readback, record, sizeof(record)) != 0 ||
+        !store->kv.commit(store->kv.ctx)) {
+        fault_after_mutation(store);
+        return false;
+    }
+    memset(readback, 0, sizeof(readback));
+    readback_length = sizeof(readback);
+    if (!store->kv.get(
+            store->kv.ctx, WALLPAPER_OWNER_STORE_KEY,
+            readback, &readback_length) ||
+        readback_length != sizeof(readback) ||
+        memcmp(readback, record, sizeof(record)) != 0) {
+        fault_after_mutation(store);
+        return false;
+    }
+    store->owner = *new_owner;
+    store->has_owner = true;
+    return true;
+}
+
 wallpaper_owner_decision_t wallpaper_owner_store_authorize(
     wallpaper_owner_store_t *store,
     wallpaper_owner_identity_t identity,
@@ -194,20 +256,10 @@ wallpaper_owner_decision_t wallpaper_owner_store_authorize(
                    : WALLPAPER_OWNER_DECISION_NOT_OWNER;
     }
 
-    uint8_t record[WALLPAPER_OWNER_RECORD_BYTES];
-    encode_record(record, identity);
-    if (!store->kv.set(
-            store->kv.ctx, WALLPAPER_OWNER_STORE_KEY,
-            record, sizeof(record))) {
-        fault_after_mutation(store);
+    if (!wallpaper_owner_store_replace(
+            store, NULL, &identity, security)) {
         return WALLPAPER_OWNER_DECISION_STORAGE_ERROR;
     }
-    if (!store->kv.commit(store->kv.ctx)) {
-        fault_after_mutation(store);
-        return WALLPAPER_OWNER_DECISION_STORAGE_ERROR;
-    }
-    store->owner = identity;
-    store->has_owner = true;
     return WALLPAPER_OWNER_DECISION_CLAIMED;
 }
 
@@ -222,6 +274,11 @@ bool wallpaper_owner_store_factory_reset(wallpaper_owner_store_t *store)
         return false;
     }
     if (!store->kv.commit(store->kv.ctx)) {
+        fault_after_mutation(store);
+        return false;
+    }
+    if (store->kv.probe(store->kv.ctx, WALLPAPER_OWNER_STORE_KEY) !=
+        EEBADGE_PROBE_ABSENT) {
         fault_after_mutation(store);
         return false;
     }
