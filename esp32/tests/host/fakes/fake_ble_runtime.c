@@ -27,6 +27,12 @@ static size_t s_notification_count;
 static uint16_t s_last_notification_handle;
 static size_t s_last_notification_length;
 static uint8_t s_last_notification[1024];
+static void (*s_queue_send_failure_hook)(void *ctx);
+static void *s_queue_send_failure_hook_ctx;
+static size_t s_queue_send_failure_hook_calls;
+static fake_ble_registered_characteristic_t
+    s_registered_characteristics[16];
+static size_t s_registered_characteristic_count;
 
 QueueHandle_t xQueueCreate(size_t length, size_t item_size)
 {
@@ -60,6 +66,15 @@ BaseType_t xQueueSend(
 {
     (void)ticks_to_wait;
     if (queue == NULL || item == NULL || queue->count == queue->length) {
+        return pdFALSE;
+    }
+    if (s_queue_send_failure_hook != NULL) {
+        void (*hook)(void *) = s_queue_send_failure_hook;
+        void *hook_ctx = s_queue_send_failure_hook_ctx;
+        s_queue_send_failure_hook = NULL;
+        s_queue_send_failure_hook_ctx = NULL;
+        s_queue_send_failure_hook_calls++;
+        hook(hook_ctx);
         return pdFALSE;
     }
     memcpy(
@@ -114,6 +129,38 @@ void fake_ble_reset(void)
     s_last_notification_handle = 0U;
     s_last_notification_length = 0U;
     memset(s_last_notification, 0, sizeof(s_last_notification));
+    s_queue_send_failure_hook = NULL;
+    s_queue_send_failure_hook_ctx = NULL;
+    s_queue_send_failure_hook_calls = 0U;
+    memset(
+        s_registered_characteristics, 0,
+        sizeof(s_registered_characteristics));
+    s_registered_characteristic_count = 0U;
+}
+
+void fake_ble_fail_next_queue_send(
+    void (*hook)(void *ctx), void *ctx)
+{
+    s_queue_send_failure_hook = hook;
+    s_queue_send_failure_hook_ctx = ctx;
+}
+
+size_t fake_ble_queue_send_failure_hook_calls(void)
+{
+    return s_queue_send_failure_hook_calls;
+}
+
+const fake_ble_registered_characteristic_t *
+fake_ble_registered_characteristic(uint8_t uuid_suffix)
+{
+    for (size_t index = 0U;
+         index < s_registered_characteristic_count; ++index) {
+        if (s_registered_characteristics[index].uuid_suffix ==
+            uuid_suffix) {
+            return &s_registered_characteristics[index];
+        }
+    }
+    return NULL;
 }
 
 void fake_ble_set_connection(
@@ -293,7 +340,68 @@ int ble_gatts_count_cfg(const struct ble_gatt_svc_def *services)
 
 int ble_gatts_add_svcs(const struct ble_gatt_svc_def *services)
 {
-    return services == NULL ? -1 : 0;
+    if (services == NULL) {
+        return -1;
+    }
+
+    memset(
+        s_registered_characteristics, 0,
+        sizeof(s_registered_characteristics));
+    s_registered_characteristic_count = 0U;
+    uint16_t next_handle = 1U;
+
+    for (const struct ble_gatt_svc_def *service = services;
+         service->type != 0U; ++service) {
+        next_handle++;
+        if (service->characteristics == NULL) {
+            continue;
+        }
+        for (const struct ble_gatt_chr_def *characteristic =
+                 service->characteristics;
+             characteristic->uuid != NULL; ++characteristic) {
+            if (s_registered_characteristic_count >=
+                sizeof(s_registered_characteristics) /
+                    sizeof(s_registered_characteristics[0])) {
+                return -1;
+            }
+
+            fake_ble_registered_characteristic_t *registered =
+                &s_registered_characteristics[
+                    s_registered_characteristic_count++];
+            registered->uuid = characteristic->uuid;
+            registered->access_cb = characteristic->access_cb;
+            registered->arg = characteristic->arg;
+            registered->flags = characteristic->flags;
+            registered->declaration_handle = next_handle++;
+            registered->value_handle = next_handle++;
+            if ((characteristic->flags &
+                 (BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_INDICATE)) !=
+                0U) {
+                registered->cccd_handle = next_handle++;
+            }
+            if (characteristic->uuid->type == 128U) {
+                registered->uuid_suffix =
+                    ((const ble_uuid128_t *)characteristic->uuid)
+                        ->value[12];
+            }
+            if (characteristic->val_handle != NULL) {
+                *characteristic->val_handle = registered->value_handle;
+            }
+            if (ble_hs_cfg.gatts_register_cb != NULL) {
+                struct ble_gatt_register_ctxt context = {
+                    .op = BLE_GATT_REGISTER_OP_CHR,
+                    .chr = {
+                        .chr_def = characteristic,
+                        .def_handle = registered->declaration_handle,
+                        .val_handle = registered->value_handle,
+                    },
+                };
+                ble_hs_cfg.gatts_register_cb(
+                    &context, ble_hs_cfg.gatts_register_arg);
+            }
+        }
+    }
+    return 0;
 }
 
 int ble_gatts_notify_custom(

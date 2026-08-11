@@ -86,7 +86,7 @@ green.
   Read+Notify flags, protected read path, and cache-success semantics without
   subscribers.
 - GREEN commands: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-v2-gatt.test.ps1` and `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_ble_transport_test_run -j 2`.
-- GREEN result: the architecture contract passed and the executable real-transport harness reported `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=owner-scoped+queue-full fences=owner+security+generation`; it covers encrypted MITM Owner Read, independent Status/Storage Info CCCDs, authorized SC notification, cache success without subscribers, and notification suppression for stale generation, non-Owner, insecure and unsubscribed states.
+- GREEN result: the architecture contract passed and the executable real-transport harness reported `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=terminal-first+owner-scoped+queue-full fences=owner+security+generation`; it covers encrypted MITM Owner Read, independent Status/Storage Info CCCDs, authorized SC notification, cache success without subscribers, and notification suppression for stale generation, non-Owner, insecure and unsubscribed states.
 
 ### R8: operation-local storage error classification
 
@@ -177,7 +177,21 @@ green.
 - RED command: `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_ble_transport_test_run -j 2` after filling all eight callback queue slots before failed ENC_CHANGE.
 - Expected RED: `failed.type == WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED` failed because the complete Owner identity/incarnation event was dropped and only the ordinary queued DATA event remained; a later overflow BUSY has no identity and cannot abort staging.
 - GREEN command: the same focused real-transport build/run.
-- GREEN result: `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=owner-scoped+queue-full fences=owner+security+generation`. A dedicated lock-protected stamp+Owner-identity terminal slot preserves the first complete authentication-loss identity when the ordinary queue is full, drains it before ordinary traffic, clears it across session boundaries, and consumes it once without copying the 512-byte frame buffer inside the critical section. The test saturates both failed ENC_CHANGE and subsequent DISCONNECTED delivery, then drives the real auth-loss policy and transfer service to prove reservation abort/publication/owner release/Storage Info refresh exactly once; an unapproved peer's saturated security failure never creates the terminal event.
+- GREEN result: `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=terminal-first+owner-scoped+queue-full fences=owner+security+generation`. A dedicated lock-protected stamp+Owner-identity terminal slot preserves the first complete authentication-loss identity when the ordinary queue is full, drains it before ordinary traffic, clears it across session boundaries, and consumes it once without copying the 512-byte frame buffer inside the critical section. The test saturates both failed ENC_CHANGE and subsequent DISCONNECTED delivery, then drives the real auth-loss policy and transfer service to prove reservation abort/publication/owner release/Storage Info refresh exactly once; an unapproved peer's saturated security failure never creates the terminal event.
+
+### R20: authentication loss is always a direct terminal event
+
+- RED command: `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_ble_transport_test_run -j 2` after preloading one ordinary DATA event.
+- Expected RED: `event.type == WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED` failed at `wallpaper_ble_transport_test.c:357`; AUTH_FAILED was only latched after an ordinary queue-send failure, so a non-full queue returned DATA first and copied the large ordinary event through the queue.
+- GREEN command: the same focused real-transport build/run command.
+- GREEN result: `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=terminal-first+owner-scoped+queue-full fences=owner+security+generation`. An exact Owner failure now writes only the compact terminal stamp and identity, never calls the ordinary queue, and returns before ordinary security handling. Under `authorization_lock` it revalidates the active epoch/generation and exact authorization stamp, replaces a stale-generation pending slot with the current terminal, and preserves the first terminal within one generation. Executable cases cover ordinary queue depths one and seven, a full queue, stale pending replacement, a queue-send interleave hook that remains uncalled, duplicate failure, subsequent DISCONNECTED, and another peer; consumption remains terminal-first and exactly once.
+
+### R21: Storage Info behavior uses the real registered GATT table
+
+- RED command: `cmake --build esp32/.cache/host-tests/app-events --target wallpaper_ble_transport_test_run -j 2` after removing manual value handles and direct characteristic-number callback calls.
+- Expected RED: `status_characteristic != NULL` failed at `wallpaper_ble_transport_test.c:114`; the host fake's `ble_gatts_add_svcs()` accepted the table without traversing it, assigning handles, or invoking the production registration callback.
+- GREEN command: the same focused real-transport build/run command.
+- GREEN result: the fake now traverses the production service/characteristic definitions, allocates distinct declaration/value and auto-CCCD handles, writes each `val_handle`, and invokes `ble_hs_cfg.gatts_register_cb`. The test discovers suffix 03 and suffix 06 from those real definitions, verifies distinct value/CCCD handles and exact Storage Info flags, and drives Owner+ENC+MITM Read, independent subscription, cache-without-subscriber, authorized SC notification, and all notification suppression cases through the registered callback/argument and registered value handle.
 
 ## Final verification
 
@@ -185,7 +199,7 @@ green.
 - Focused protocol: `EEBADGE_WALLPAPER_PROTOCOL_HOST_OK vectors=2 overflow=8 errors=17`.
 - Focused storage adapter: `EEBADGE_STORAGE_ADAPTER_OK cases=22 ... errno=operation-local ...`.
 - Focused SPIFFS: `EEBADGE_SPIFFS_MOUNT_HOST_OK cases=15 reads_27mib_max=6912 yield_interval_kib=64 fail_closed=1`.
-- Focused BLE transport: `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=owner-scoped+queue-full fences=owner+security+generation`.
+- Focused BLE transport: `WALLPAPER_BLE_TRANSPORT_TESTS_OK storage_info=read+cccd+notify auth_loss=terminal-first+owner-scoped+queue-full fences=owner+security+generation`.
 - Focused authentication-loss policy: `WALLPAPER_IO_AUTH_LOSS_OK abort=exactly-once order=service-before-revoke peer=identity-scoped`.
 - Host: `EEBADGE_TESTS_OK suite=host count=2 failures=0`.
 - Architecture: `EEBADGE_TESTS_OK suite=architecture count=15 failures=0`.
@@ -196,9 +210,9 @@ Serial clean firmware builds used the project-pinned ESP-IDF 5.5.4 checkout at c
 
 | Profile | Result | Image | App partition | Remaining | Storage partition |
 | --- | --- | ---: | ---: | ---: | ---: |
-| V1 / CST820 | PASS | `0x403110` (4,206,864 bytes) | `0x800000` | `0x3fcef0` (4,181,744 bytes) | 7 MiB |
-| S3 / CST9217 | PASS | `0x403400` (4,207,616 bytes) | `0x800000` v2 | `0x3fcc00` (4,180,992 bytes) | 23 MiB |
+| V1 / CST820 | PASS | `0x403130` (4,206,896 bytes) | `0x800000` | `0x3fced0` (4,181,712 bytes) | 7 MiB |
+| S3 / CST9217 | PASS | `0x403420` (4,207,648 bytes) | `0x800000` v2 | `0x3fcbe0` (4,180,960 bytes) | 23 MiB |
 
-The initial V1 shell cell reached its 124-second tool timeout while its child `ninja` process was still linking. Process-tree and CPU inspection showed active compilation; no second build was started. The child completed and emitted the full image, and a same-parameter follow-up build returned exit 0. After the post-review terminal authentication-loss latch, both profiles were full-cleaned and built again serially; the table records those final successful images.
+The initial V1 shell cell reached its 124-second tool timeout while its child `ninja` process was still linking. Process-tree and CPU inspection showed active compilation; no second build was started. The child completed and emitted the full image, and a same-parameter follow-up build returned exit 0. After the final direct-terminal and real-GATT-registration changes, both profiles were full-cleaned and built again serially; the table records those final successful images.
 
 Physical device flashing, BLE transfer, power-cut, and display testing: **NOT RUN** (no hardware was exercised).

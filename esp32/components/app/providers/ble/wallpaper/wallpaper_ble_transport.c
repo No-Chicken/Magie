@@ -271,12 +271,36 @@ static void record_callback_overflow(
         &transport->fence, transport_generation);
 }
 
-static void latch_authentication_failure(
+static bool latch_authentication_failure(
     wallpaper_ble_transport_t *transport,
     const wallpaper_ble_event_t *event)
 {
+    bool accepted = false;
     portENTER_CRITICAL(&transport->authorization_lock);
-    if (!transport->authentication_failure_pending) {
+    const bool current_authorization =
+        event->session_epoch != 0U &&
+        event->session_epoch == atomic_load_explicit(
+            &transport->active_session_epoch,
+            memory_order_acquire) &&
+        event->transport_generation == atomic_load_explicit(
+            &transport->transport_generation,
+            memory_order_acquire) &&
+        transport->authorized_peer_valid &&
+        transport->authorized_stamp.session_epoch ==
+            event->session_epoch &&
+        transport->authorized_stamp.connection_incarnation ==
+            event->connection_incarnation &&
+        transport->authorized_stamp.transport_generation ==
+            event->transport_generation &&
+        transport->authorized_stamp.connection_handle ==
+            event->connection_handle;
+    if (current_authorization &&
+        (!transport->authentication_failure_pending ||
+         transport->pending_authentication_failure_stamp.session_epoch !=
+             event->session_epoch ||
+         transport->pending_authentication_failure_stamp
+                 .transport_generation !=
+             event->transport_generation)) {
         transport->pending_authentication_failure_stamp =
             (wallpaper_ble_stamp_t){
                 .session_epoch = event->session_epoch,
@@ -287,10 +311,12 @@ static void latch_authentication_failure(
                 .connection_handle = event->connection_handle,
             };
         transport->pending_authentication_failure_peer =
-            event->peer;
+            transport->authorized_peer;
         transport->authentication_failure_pending = true;
     }
+    accepted = current_authorization;
     portEXIT_CRITICAL(&transport->authorization_lock);
+    return accepted;
 }
 
 static void clear_authentication_failure_latch(
@@ -398,28 +424,6 @@ static bool connection_is_authorized(
               memcmp(
                   transport->authorized_peer.bytes,
                   event->peer.bytes, event->peer.length) == 0;
-    portEXIT_CRITICAL(&transport->authorization_lock);
-    return matches;
-}
-
-static bool snapshot_authorized_peer_for_event(
-    wallpaper_ble_transport_t *transport,
-    wallpaper_ble_event_t *event)
-{
-    bool matches;
-    portENTER_CRITICAL(&transport->authorization_lock);
-    matches = transport->authorized_peer_valid &&
-              transport->authorized_stamp.session_epoch ==
-                  event->session_epoch &&
-              transport->authorized_stamp.connection_incarnation ==
-                  event->connection_incarnation &&
-              transport->authorized_stamp.transport_generation ==
-                  event->transport_generation &&
-              transport->authorized_stamp.connection_handle ==
-                  event->connection_handle;
-    if (matches) {
-        event->peer = transport->authorized_peer;
-    }
     portEXIT_CRITICAL(&transport->authorization_lock);
     return matches;
 }
@@ -751,18 +755,12 @@ int wallpaper_ble_gap_event_callback(
                     &descriptor, &event_value.peer,
                     &event_value.security);
             }
-        } else if (snapshot_authorized_peer_for_event(
+        } else if (latch_authentication_failure(
                        transport, &event_value)) {
-            event_value.type =
-                WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED;
+            return 0;
         }
         if (xQueueSend(
                 transport->event_queue, &event_value, 0) != pdTRUE) {
-            if (event_value.type ==
-                WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED) {
-                latch_authentication_failure(
-                    transport, &event_value);
-            }
             record_callback_overflow(
                 transport, event_value.transport_generation);
         }

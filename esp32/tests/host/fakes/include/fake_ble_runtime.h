@@ -84,6 +84,18 @@ struct ble_gatt_chr_def {
     uint16_t *val_handle;
 };
 
+typedef struct {
+    const ble_uuid_t *uuid;
+    int (*access_cb)(uint16_t, uint16_t,
+                     struct ble_gatt_access_ctxt *, void *);
+    void *arg;
+    uint16_t flags;
+    uint16_t declaration_handle;
+    uint16_t value_handle;
+    uint16_t cccd_handle;
+    uint8_t uuid_suffix;
+} fake_ble_registered_characteristic_t;
+
 struct ble_gatt_svc_def {
     uint8_t type;
     const ble_uuid_t *uuid;
@@ -94,6 +106,7 @@ struct ble_gatt_register_ctxt {
     uint8_t op;
     struct {
         const struct ble_gatt_chr_def *chr_def;
+        uint16_t def_handle;
         uint16_t val_handle;
     } chr;
 };
@@ -218,6 +231,11 @@ void fake_ble_emit_encryption_change(uint16_t handle, int status);
 void fake_ble_emit_disconnect(uint16_t handle);
 void fake_ble_emit_subscribe(uint16_t handle, uint16_t value_handle,
                              bool notify);
+void fake_ble_fail_next_queue_send(
+    void (*hook)(void *ctx), void *ctx);
+size_t fake_ble_queue_send_failure_hook_calls(void);
+const fake_ble_registered_characteristic_t *
+fake_ble_registered_characteristic(uint8_t uuid_suffix);
 size_t fake_ble_notification_count(void);
 uint16_t fake_ble_last_notification_handle(void);
 size_t fake_ble_last_notification_length(void);
