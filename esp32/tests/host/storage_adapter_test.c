@@ -288,8 +288,12 @@ typedef struct {
         uint8_t value;
         bool present;
     } persisted[3], working[3];
+    bool fail_probe;
+    bool fail_get;
+    bool fail_set;
     bool fail_commit;
     size_t commit_calls;
+    size_t discard_calls;
 } migration_kv_t;
 
 static int migration_find(
@@ -316,7 +320,11 @@ static int migration_find(
 static eebadge_kv_probe_result_t migration_probe(
     void *ctx, const char *key)
 {
-    return migration_find(ctx, key, false) >= 0
+    migration_kv_t *kv = ctx;
+    if (kv->fail_probe) {
+        return EEBADGE_PROBE_ERROR;
+    }
+    return migration_find(kv, key, false) >= 0
                ? EEBADGE_PROBE_PRESENT : EEBADGE_PROBE_ABSENT;
 }
 
@@ -325,7 +333,8 @@ static bool migration_get(
 {
     migration_kv_t *kv = ctx;
     const int index = migration_find(kv, key, false);
-    if (index < 0 || value == NULL || length == NULL || *length < 1U) {
+    if (kv->fail_get || index < 0 || value == NULL || length == NULL ||
+        *length < 1U) {
         return false;
     }
     *(uint8_t *)value = kv->working[index].value;
@@ -337,6 +346,9 @@ static bool migration_set(
     void *ctx, const char *key, const void *value, size_t length)
 {
     migration_kv_t *kv = ctx;
+    if (kv->fail_set) {
+        return false;
+    }
     const int index = migration_find(kv, key, true);
     if (index < 0 || value == NULL || length != 1U) {
         return false;
@@ -369,6 +381,7 @@ static bool migration_commit(void *ctx)
 static bool migration_discard(void *ctx)
 {
     migration_kv_t *kv = ctx;
+    kv->discard_calls++;
     memcpy(kv->working, kv->persisted, sizeof(kv->working));
     return true;
 }
@@ -454,6 +467,77 @@ static void test_kv_migration_failure_keeps_legacy_and_retry_is_idempotent(void)
         value, readback, sizeof(value)));
     assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_ABSENT);
     assert(migration_probe(&legacy, "wp_owner_v1") == EEBADGE_PROBE_ABSENT);
+}
+
+static void test_kv_migration_readback_failure_keeps_legacy_and_retries(void)
+{
+    migration_kv_t legacy = {0};
+    migration_kv_t repo = {0};
+    migration_kv_t auth = {.fail_get = true};
+    migration_seed(&legacy, "wp_manifest_0", 0x51U);
+    migration_seed(&legacy, "wp_owner_v1", 0x62U);
+    eebadge_kv_store_t legacy_store = migration_store(&legacy);
+    eebadge_kv_store_t repo_store = migration_store(&repo);
+    eebadge_kv_store_t auth_store = migration_store(&auth);
+    const eebadge_kv_migration_key_t keys[] = {
+        {.key = "wp_manifest_0", .destination = &repo_store},
+        {.key = "wp_owner_v1", .destination = &auth_store},
+    };
+    uint8_t value[8];
+    uint8_t readback[8];
+
+    assert(!eebadge_kv_migrate(
+        &legacy_store, keys, 2U,
+        value, readback, sizeof(value)));
+    assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_PRESENT);
+    assert(migration_probe(&legacy, "wp_owner_v1") == EEBADGE_PROBE_PRESENT);
+    assert(migration_probe(&repo, "wp_manifest_0") == EEBADGE_PROBE_ABSENT);
+    assert(migration_probe(&auth, "wp_owner_v1") == EEBADGE_PROBE_ABSENT);
+    assert(repo.discard_calls == 1U);
+    assert(auth.discard_calls == 1U);
+
+    auth.fail_get = false;
+    assert(eebadge_kv_migrate(
+        &legacy_store, keys, 2U,
+        value, readback, sizeof(value)));
+    assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_ABSENT);
+    assert(migration_probe(&legacy, "wp_owner_v1") == EEBADGE_PROBE_ABSENT);
+    assert(migration_probe(&repo, "wp_manifest_0") == EEBADGE_PROBE_PRESENT);
+    assert(migration_probe(&auth, "wp_owner_v1") == EEBADGE_PROBE_PRESENT);
+}
+
+static void test_kv_migration_destination_errors_keep_legacy(void)
+{
+    migration_kv_t legacy = {0};
+    migration_kv_t repo = {.fail_probe = true};
+    migration_seed(&legacy, "wp_manifest_0", 0x71U);
+    eebadge_kv_store_t legacy_store = migration_store(&legacy);
+    eebadge_kv_store_t repo_store = migration_store(&repo);
+    const eebadge_kv_migration_key_t keys[] = {
+        {.key = "wp_manifest_0", .destination = &repo_store},
+    };
+    uint8_t value[8];
+    uint8_t readback[8];
+
+    assert(!eebadge_kv_migrate(
+        &legacy_store, keys, 1U,
+        value, readback, sizeof(value)));
+    assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_PRESENT);
+    assert(repo.discard_calls == 1U);
+
+    repo.fail_probe = false;
+    repo.fail_set = true;
+    assert(!eebadge_kv_migrate(
+        &legacy_store, keys, 1U,
+        value, readback, sizeof(value)));
+    assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_PRESENT);
+    assert(repo.discard_calls == 2U);
+
+    repo.fail_set = false;
+    assert(eebadge_kv_migrate(
+        &legacy_store, keys, 1U,
+        value, readback, sizeof(value)));
+    assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_ABSENT);
 }
 
 static char g_test_directory[256];
@@ -1189,6 +1273,8 @@ int main(void)
     test_nvs_probe_distinguishes_present_absent_and_error();
     test_kv_migration_commits_new_domains_before_legacy_delete();
     test_kv_migration_failure_keeps_legacy_and_retry_is_idempotent();
+    test_kv_migration_readback_failure_keeps_legacy_and_retries();
+    test_kv_migration_destination_errors_keep_legacy();
     test_temporary_cleanup_helper_is_idempotent_for_each_state();
     if (!initialize_test_directory()) {
         fputs("failed to initialize isolated test directory\n", stderr);
@@ -1207,6 +1293,6 @@ int main(void)
     test_directory_sequential_read_uses_one_bounded_session();
     test_verified_staging_adopt_moves_without_copying_payload();
     cleanup_test_directory();
-    puts("EEBADGE_STORAGE_ADAPTER_OK cases=19 nvs_probe=tri-state migration=commit-order+retry nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
+    puts("EEBADGE_STORAGE_ADAPTER_OK cases=21 nvs_probe=tri-state migration=commit-order+readback+destination-errors+retry nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
     return 0;
 }

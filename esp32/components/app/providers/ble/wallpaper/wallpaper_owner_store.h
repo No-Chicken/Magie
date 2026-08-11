@@ -32,6 +32,7 @@ typedef struct {
     eebadge_kv_store_t kv;
     wallpaper_owner_identity_t owner;
     bool has_owner;
+    bool faulted;
 } wallpaper_owner_store_t;
 
 bool wallpaper_owner_store_open(

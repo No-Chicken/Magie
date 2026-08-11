@@ -15,7 +15,16 @@ static bool kv_ready(const eebadge_kv_store_t *kv)
 {
     return kv != NULL && kv->probe != NULL && kv->get != NULL &&
            kv->set != NULL &&
-           kv->erase != NULL && kv->commit != NULL;
+           kv->erase != NULL && kv->commit != NULL &&
+           kv->discard_pending != NULL;
+}
+
+static void fault_after_mutation(wallpaper_owner_store_t *store)
+{
+    (void)store->kv.discard_pending(store->kv.ctx);
+    memset(&store->owner, 0, sizeof(store->owner));
+    store->has_owner = false;
+    store->faulted = true;
 }
 
 static uint32_t crc32_iso_hdlc(const uint8_t *bytes, size_t length)
@@ -132,14 +141,14 @@ bool wallpaper_owner_store_open(
 bool wallpaper_owner_store_has_owner(
     const wallpaper_owner_store_t *store)
 {
-    return store != NULL && store->has_owner;
+    return store != NULL && !store->faulted && store->has_owner;
 }
 
 bool wallpaper_owner_store_matches(
     const wallpaper_owner_store_t *store,
     wallpaper_owner_identity_t identity)
 {
-    return store != NULL && store->has_owner &&
+    return store != NULL && !store->faulted && store->has_owner &&
            identity_valid(identity) &&
            identity.length == store->owner.length &&
            memcmp(
@@ -152,7 +161,13 @@ wallpaper_owner_decision_t wallpaper_owner_store_authorize(
     wallpaper_owner_identity_t identity,
     wallpaper_owner_security_t security)
 {
-    if (store == NULL || !identity_valid(identity) ||
+    if (store == NULL) {
+        return WALLPAPER_OWNER_DECISION_AUTH_REQUIRED;
+    }
+    if (store->faulted) {
+        return WALLPAPER_OWNER_DECISION_STORAGE_ERROR;
+    }
+    if (!identity_valid(identity) ||
         !security_valid(security)) {
         return WALLPAPER_OWNER_DECISION_AUTH_REQUIRED;
     }
@@ -166,8 +181,12 @@ wallpaper_owner_decision_t wallpaper_owner_store_authorize(
     encode_record(record, identity);
     if (!store->kv.set(
             store->kv.ctx, WALLPAPER_OWNER_STORE_KEY,
-            record, sizeof(record)) ||
-        !store->kv.commit(store->kv.ctx)) {
+            record, sizeof(record))) {
+        fault_after_mutation(store);
+        return WALLPAPER_OWNER_DECISION_STORAGE_ERROR;
+    }
+    if (!store->kv.commit(store->kv.ctx)) {
+        fault_after_mutation(store);
         return WALLPAPER_OWNER_DECISION_STORAGE_ERROR;
     }
     store->owner = identity;
@@ -177,9 +196,15 @@ wallpaper_owner_decision_t wallpaper_owner_store_authorize(
 
 bool wallpaper_owner_store_factory_reset(wallpaper_owner_store_t *store)
 {
-    if (store == NULL ||
-        !store->kv.erase(store->kv.ctx, WALLPAPER_OWNER_STORE_KEY) ||
-        !store->kv.commit(store->kv.ctx)) {
+    if (store == NULL || store->faulted) {
+        return false;
+    }
+    if (!store->kv.erase(store->kv.ctx, WALLPAPER_OWNER_STORE_KEY)) {
+        fault_after_mutation(store);
+        return false;
+    }
+    if (!store->kv.commit(store->kv.ctx)) {
+        fault_after_mutation(store);
         return false;
     }
     memset(&store->owner, 0, sizeof(store->owner));

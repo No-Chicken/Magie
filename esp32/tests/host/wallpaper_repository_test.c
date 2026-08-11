@@ -1438,6 +1438,34 @@ static void test_repository_probe_error_fails_closed(void)
     assert(!try_open_fixture(&fixture, 3U));
 }
 
+static void test_manifest_startup_matrix(void)
+{
+    fixture_t fixture;
+    fake_wallpaper_storage_init(&fixture.storage);
+    assert(try_open_fixture(&fixture, 3U));
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 0U);
+
+    fake_wallpaper_storage_init(&fixture.storage);
+    wallpaper_manifest_t valid;
+    wallpaper_manifest_initialize(&valid);
+    valid.generation = 7U;
+    seed_manifest(&fixture.storage, 0U, &valid);
+    wallpaper_manifest_t corrupt;
+    wallpaper_manifest_initialize(&corrupt);
+    corrupt.generation = 8U;
+    seed_manifest(&fixture.storage, 1U, &corrupt);
+    assert(fake_wallpaper_storage_corrupt_manifest(
+        &fixture.storage, 1U, WALLPAPER_MANIFEST_CRC_OFFSET));
+    assert(try_open_fixture(&fixture, 3U));
+    assert(fixture.repository.manifest.generation == 7U);
+
+    fake_wallpaper_storage_init(&fixture.storage);
+    seed_manifest(&fixture.storage, 0U, &corrupt);
+    assert(fake_wallpaper_storage_corrupt_manifest(
+        &fixture.storage, 0U, WALLPAPER_MANIFEST_CRC_OFFSET));
+    assert(!try_open_fixture(&fixture, 3U));
+}
+
 int main(void)
 {
     test_storage_rejects_hostile_keys_before_backend_calls();
@@ -1482,6 +1510,7 @@ int main(void)
     test_verified_upload_with_optional_empty_name_uses_default_title();
     test_zero_digest_is_canonical_metadata();
     test_repository_probe_error_fails_closed();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=42 interruptions=21 recovery=partial-complete probe_error=closed");
+    test_manifest_startup_matrix();
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=43 interruptions=21 recovery=partial-complete probe_error=closed");
     return 0;
 }

@@ -534,9 +534,12 @@ bool wallpaper_repository_open(
     } else if (valid1) {
         repository->manifest = slots[1];
         repository->active_manifest_slot = 1U;
-    } else {
+    } else if (load0 == MANIFEST_LOAD_ABSENT &&
+               load1 == MANIFEST_LOAD_ABSENT) {
         wallpaper_manifest_initialize(&repository->manifest);
         repository->active_manifest_slot = 0U;
+    } else {
+        return false;
     }
     if (!load_hidden_builtins(
             kv, &repository->hidden_builtin_mask)) {
