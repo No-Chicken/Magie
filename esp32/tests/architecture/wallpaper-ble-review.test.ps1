@@ -237,8 +237,11 @@ if ($initializationCallCount -ne 2) {
     $failures.Add(
         'initialize_worker_io must have exactly one production call site')
 }
+if ($worker -match '\bnvs_flash_init\s*\(') {
+    $failures.Add(
+        'Wallpaper IO worker must not own global NVS initialization')
+}
 foreach ($forbiddenStartupCall in @(
-    'nvs_flash_init',
     'eebadge_spiffs_mount',
     'eebadge_nvs_open',
     'wallpaper_owner_store_open',

@@ -17,7 +17,6 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "nvs_flash.h"
 #include "wallpaper_ble_transport.h"
 #include "wallpaper_io_reset_guard.h"
 #include "wallpaper_io_shutdown_guard.h"
@@ -843,10 +842,6 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
 
 static esp_err_t initialize_worker_io(wallpaper_io_worker_t *worker)
 {
-    const esp_err_t nvs_error = nvs_flash_init();
-    if (nvs_error != ESP_OK) {
-        return nvs_error;
-    }
     if (!eebadge_spiffs_mount(
             &worker->spiffs, WALLPAPER_IO_BLOB_PATH,
             WALLPAPER_IO_BLOB_PARTITION)) {
