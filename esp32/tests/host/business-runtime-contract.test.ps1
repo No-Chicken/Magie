@@ -66,7 +66,8 @@ if ($handler.Value -match 'task_(?:weather|pomodoro|codex_usage|wallpaper)_') {
 
 $startup = [regex]::Match(
     $runtime,
-    '(?s)esp_err_t\s+task_runtime_start\s*\(\s*void\s*\).*?^}',
+    '(?s)esp_err_t\s+task_runtime_start\s*\(\s*' +
+        'bool\s+persistence_available\s*\).*?^}',
     [Text.RegularExpressions.RegexOptions]::Multiline)
 if (-not $startup.Success) {
     throw 'Could not locate task_runtime_start'

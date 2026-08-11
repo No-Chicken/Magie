@@ -210,7 +210,9 @@ if ($worker -notmatch (
     throw 'CLOSE teardown does not stop advertising and disconnect'
 }
 
-if ($runtime -notmatch '\bwallpaper_io_worker_start\s*\(\s*&s_wallpaper\s*\)') {
+if ($runtime -notmatch (
+        '\bwallpaper_io_worker_start\s*\(\s*&s_wallpaper\s*,\s*' +
+        'persistence_available\s*\)')) {
     throw 'Business runtime does not wire its private Wallpaper task to worker'
 }
 foreach ($source in @(

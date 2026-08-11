@@ -166,7 +166,8 @@ typedef struct {
 
 static bool kv_ready(const eebadge_kv_store_t *kv)
 {
-    return kv != NULL && kv->get != NULL && kv->set != NULL &&
+    return kv != NULL && kv->probe != NULL && kv->get != NULL &&
+           kv->set != NULL &&
            kv->erase != NULL && kv->commit != NULL &&
            kv->discard_pending != NULL;
 }
@@ -258,13 +259,31 @@ static bool scan_namespace(
     return eebadge_blob_list(blobs, scan_blob, scan);
 }
 
-static bool load_manifest(
+typedef enum {
+    MANIFEST_LOAD_VALID = 0,
+    MANIFEST_LOAD_ABSENT,
+    MANIFEST_LOAD_INVALID,
+    MANIFEST_LOAD_ERROR,
+} manifest_load_result_t;
+
+static manifest_load_result_t load_manifest(
     const eebadge_kv_store_t *kv, unsigned slot, wallpaper_manifest_t *out)
 {
+    const eebadge_kv_probe_result_t probe =
+        kv->probe(kv->ctx, k_manifest_keys[slot]);
+    if (probe == EEBADGE_PROBE_ABSENT) {
+        return MANIFEST_LOAD_ABSENT;
+    }
+    if (probe != EEBADGE_PROBE_PRESENT) {
+        return MANIFEST_LOAD_ERROR;
+    }
     uint8_t bytes[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
     size_t length = sizeof(bytes);
-    return kv->get(kv->ctx, k_manifest_keys[slot], bytes, &length) &&
-           wallpaper_manifest_decode(out, bytes, length);
+    if (!kv->get(kv->ctx, k_manifest_keys[slot], bytes, &length)) {
+        return MANIFEST_LOAD_ERROR;
+    }
+    return wallpaper_manifest_decode(out, bytes, length)
+               ? MANIFEST_LOAD_VALID : MANIFEST_LOAD_INVALID;
 }
 
 static void discard_pending(wallpaper_repository_t *repository)
@@ -283,20 +302,31 @@ static void encode_hidden_builtins(
     out[7] = (uint8_t)((mask >> 24U) & 0xffU);
 }
 
-static uint32_t load_hidden_builtins(const eebadge_kv_store_t *kv)
+static bool load_hidden_builtins(
+    const eebadge_kv_store_t *kv, uint32_t *mask)
 {
+    const eebadge_kv_probe_result_t probe =
+        kv->probe(kv->ctx, k_hidden_builtins_key);
+    if (probe == EEBADGE_PROBE_ABSENT) {
+        *mask = 0U;
+        return true;
+    }
+    if (probe != EEBADGE_PROBE_PRESENT) {
+        return false;
+    }
     uint8_t bytes[WALLPAPER_BUILTIN_VISIBILITY_BYTES];
     size_t length = sizeof(bytes);
     if (!kv->get(kv->ctx, k_hidden_builtins_key, bytes, &length) ||
         length != sizeof(bytes) ||
         bytes[0] != WALLPAPER_BUILTIN_VISIBILITY_VERSION ||
         bytes[1] != 0U || bytes[2] != 0U || bytes[3] != 0U) {
-        return 0U;
+        return false;
     }
-    return (uint32_t)bytes[4] |
-           ((uint32_t)bytes[5] << 8U) |
-           ((uint32_t)bytes[6] << 16U) |
-           ((uint32_t)bytes[7] << 24U);
+    *mask = (uint32_t)bytes[4] |
+            ((uint32_t)bytes[5] << 8U) |
+            ((uint32_t)bytes[6] << 16U) |
+            ((uint32_t)bytes[7] << 24U);
+    return true;
 }
 
 static bool publish_hidden_builtins(
@@ -488,8 +518,16 @@ bool wallpaper_repository_open(
     repository->kv = *kv;
     repository->config = *config;
     wallpaper_manifest_t slots[2];
-    const bool valid0 = load_manifest(kv, 0U, &slots[0]);
-    const bool valid1 = load_manifest(kv, 1U, &slots[1]);
+    const manifest_load_result_t load0 =
+        load_manifest(kv, 0U, &slots[0]);
+    const manifest_load_result_t load1 =
+        load_manifest(kv, 1U, &slots[1]);
+    if (load0 == MANIFEST_LOAD_ERROR ||
+        load1 == MANIFEST_LOAD_ERROR) {
+        return false;
+    }
+    const bool valid0 = load0 == MANIFEST_LOAD_VALID;
+    const bool valid1 = load1 == MANIFEST_LOAD_VALID;
     if (valid0 && (!valid1 || slots[0].generation >= slots[1].generation)) {
         repository->manifest = slots[0];
         repository->active_manifest_slot = 0U;
@@ -500,7 +538,10 @@ bool wallpaper_repository_open(
         wallpaper_manifest_initialize(&repository->manifest);
         repository->active_manifest_slot = 0U;
     }
-    repository->hidden_builtin_mask = load_hidden_builtins(kv);
+    if (!load_hidden_builtins(
+            kv, &repository->hidden_builtin_mask)) {
+        return false;
+    }
 
     namespace_scan_t initial;
     if (!scan_namespace(blobs, &repository->manifest, &initial)) {

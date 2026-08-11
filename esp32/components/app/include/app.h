@@ -7,12 +7,17 @@
  */
 #pragma once
 
+#include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /** Start all business tasks. Call after app_events_init() and ui_init(). */
 void app_start(void);
+
+/** Set once at boot before app_start(). */
+void app_set_persistence_available(bool available);
 
 #ifdef __cplusplus
 }

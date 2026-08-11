@@ -25,7 +25,6 @@
 #include "esp_wifi.h"
 #include "esp_netif.h"
 #include "esp_event.h"
-#include "nvs_flash.h"
 #include "driver/i2c_master.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
@@ -638,17 +637,6 @@ static size_t check_wireless(bsp_selftest_result_t *out, size_t max, size_t n)
     static char sta_detail[48];
     static char scan_detail[32];
 
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        err = nvs_flash_init();
-    }
-    if (err != ESP_OK) {
-        n = push(out, max, n, "NVS", BSP_SELFTEST_FAIL, esp_err_to_name(err));
-        return push(out, max, n, "WiFi radio", BSP_SELFTEST_SKIP, "NVS unavailable");
-    }
-    n = push(out, max, n, "NVS", BSP_SELFTEST_PASS, "mounted");
-
     uint8_t mac[6] = {0};
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
         snprintf(sta_detail, sizeof(sta_detail), "MAC %02X:%02X:%02X:%02X:%02X:%02X",
@@ -665,7 +653,7 @@ static size_t check_wireless(bsp_selftest_result_t *out, size_t max, size_t n)
     }
 
     /* Scan test: proves the radio actually transmits and receives. */
-    err = esp_netif_init();
+    esp_err_t err = esp_netif_init();
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         return push(out, max, n, "WiFi scan", BSP_SELFTEST_FAIL, "netif init failed");
     }

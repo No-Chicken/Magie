@@ -13,7 +13,8 @@ static const uint8_t k_owner_magic[4] = {
 
 static bool kv_ready(const eebadge_kv_store_t *kv)
 {
-    return kv != NULL && kv->get != NULL && kv->set != NULL &&
+    return kv != NULL && kv->probe != NULL && kv->get != NULL &&
+           kv->set != NULL &&
            kv->erase != NULL && kv->commit != NULL;
 }
 
@@ -108,9 +109,16 @@ bool wallpaper_owner_store_open(
 
     uint8_t record[WALLPAPER_OWNER_RECORD_BYTES] = {0};
     size_t length = sizeof(record);
-    if (!store->kv.get(
-            store->kv.ctx, WALLPAPER_OWNER_STORE_KEY, record, &length)) {
+    const eebadge_kv_probe_result_t probe = store->kv.probe(
+        store->kv.ctx, WALLPAPER_OWNER_STORE_KEY);
+    if (probe == EEBADGE_PROBE_ABSENT) {
         return true;
+    }
+    if (probe != EEBADGE_PROBE_PRESENT ||
+        !store->kv.get(
+            store->kv.ctx, WALLPAPER_OWNER_STORE_KEY, record, &length)) {
+        memset(store, 0, sizeof(*store));
+        return false;
     }
     if (length != sizeof(record) ||
         !decode_record(&store->owner, record)) {

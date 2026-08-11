@@ -37,7 +37,14 @@ typedef struct {
     void *ctx;
 } eebadge_blob_store_t;
 
+typedef enum {
+    EEBADGE_PROBE_PRESENT = 0,
+    EEBADGE_PROBE_ABSENT,
+    EEBADGE_PROBE_ERROR,
+} eebadge_kv_probe_result_t;
+
 typedef struct {
+    eebadge_kv_probe_result_t (*probe)(void *ctx, const char *key);
     bool (*get)(void *ctx, const char *key, void *value, size_t *length);
     bool (*set)(void *ctx, const char *key,
                 const void *value, size_t length);

@@ -231,6 +231,8 @@ $workerStartBody = Get-CFunctionBody -Text $worker -Name (
     'wallpaper_io_worker_start_locked')
 $workerInitializeBody = Get-CFunctionBody -Text $worker -Name (
     'initialize_worker_io')
+$workerMigrationBody = Get-CFunctionBody -Text $worker -Name (
+    'migrate_legacy_wallpaper_nvs')
 $initializationCallCount = [regex]::Matches(
     $worker, '\binitialize_worker_io\s*\(').Count
 if ($initializationCallCount -ne 2) {
@@ -243,7 +245,6 @@ if ($worker -match '\bnvs_flash_init\s*\(') {
 }
 foreach ($forbiddenStartupCall in @(
     'eebadge_spiffs_mount',
-    'eebadge_nvs_open',
     'wallpaper_owner_store_open',
     'wallpaper_repository_open',
     'wallpaper_transfer_service_init',
@@ -263,6 +264,14 @@ foreach ($forbiddenStartupCall in @(
             "Caller task still performs worker-owned initialization: " +
             $forbiddenStartupCall)
     }
+}
+$nvsOpenPattern = '\beebadge_nvs_open\s*\('
+if ([regex]::Matches($worker, $nvsOpenPattern).Count -ne 3 -or
+    [regex]::Matches($workerInitializeBody, $nvsOpenPattern).Count -ne 2 -or
+    [regex]::Matches($workerMigrationBody, $nvsOpenPattern).Count -ne 1 -or
+    $workerStartBody -match $nvsOpenPattern) {
+    $failures.Add(
+        'Wallpaper NVS domains must open only in worker initialization/migration')
 }
 if ($workerTaskBody -notmatch (
         '(?s)worker->initialization_error\s*=\s*' +

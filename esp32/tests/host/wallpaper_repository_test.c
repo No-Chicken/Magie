@@ -1429,6 +1429,15 @@ static void test_bad_digest_never_publishes(void)
     assert(wallpaper_repository_custom_count(&fixture.repository) == 0U);
 }
 
+static void test_repository_probe_error_fails_closed(void)
+{
+    fixture_t fixture;
+    fake_wallpaper_storage_init(&fixture.storage);
+    fake_wallpaper_storage_fail_once(
+        &fixture.storage, FAKE_WALLPAPER_FAIL_KV_PROBE);
+    assert(!try_open_fixture(&fixture, 3U));
+}
+
 int main(void)
 {
     test_storage_rejects_hostile_keys_before_backend_calls();
@@ -1472,6 +1481,7 @@ int main(void)
     test_verified_upload_is_adopted_without_copy_or_readback();
     test_verified_upload_with_optional_empty_name_uses_default_title();
     test_zero_digest_is_canonical_metadata();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=41 interruptions=21 recovery=partial-complete");
+    test_repository_probe_error_fails_closed();
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=42 interruptions=21 recovery=partial-complete probe_error=closed");
     return 0;
 }

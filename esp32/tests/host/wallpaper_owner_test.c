@@ -16,15 +16,25 @@ typedef struct {
     bool pending_present;
     bool erase_pending;
     bool fail_commit;
+    bool fail_read;
     unsigned commits;
 } fake_kv_t;
+
+static eebadge_kv_probe_result_t fake_probe(
+    void *ctx, const char *key)
+{
+    fake_kv_t *fake = ctx;
+    assert(strcmp(key, WALLPAPER_OWNER_STORE_KEY) == 0);
+    return fake->durable_present
+               ? EEBADGE_PROBE_PRESENT : EEBADGE_PROBE_ABSENT;
+}
 
 static bool fake_get(
     void *ctx, const char *key, void *value, size_t *length)
 {
     fake_kv_t *fake = ctx;
     assert(strcmp(key, WALLPAPER_OWNER_STORE_KEY) == 0);
-    if (!fake->durable_present || length == NULL ||
+    if (fake->fail_read || !fake->durable_present || length == NULL ||
         *length < fake->durable_length) {
         return false;
     }
@@ -81,6 +91,7 @@ static bool fake_commit(void *ctx)
 static eebadge_kv_store_t fake_store(fake_kv_t *fake)
 {
     return (eebadge_kv_store_t){
+        .probe = fake_probe,
         .get = fake_get,
         .set = fake_set,
         .erase = fake_erase,
@@ -224,6 +235,19 @@ static void test_corrupt_owner_record_fails_closed(void)
     assert(!wallpaper_owner_store_open(&store, &kv));
 }
 
+static void test_owner_read_error_fails_closed_instead_of_claimable(void)
+{
+    fake_kv_t fake = {
+        .durable = {0x45U},
+        .durable_length = 1U,
+        .durable_present = true,
+        .fail_read = true,
+    };
+    const eebadge_kv_store_t kv = fake_store(&fake);
+    wallpaper_owner_store_t store;
+    assert(!wallpaper_owner_store_open(&store, &kv));
+}
+
 int main(void)
 {
     test_first_secure_peer_claims_and_persists();
@@ -231,6 +255,7 @@ int main(void)
     test_failed_claim_commit_does_not_claim_in_memory();
     test_factory_reset_removes_owner();
     test_corrupt_owner_record_fails_closed();
-    puts("WALLPAPER_OWNER_TESTS_OK cases=5 persistence=reboot+upgrade");
+    test_owner_read_error_fails_closed_instead_of_claimable();
+    puts("WALLPAPER_OWNER_TESTS_OK cases=6 persistence=reboot+upgrade read_error=closed");
     return 0;
 }

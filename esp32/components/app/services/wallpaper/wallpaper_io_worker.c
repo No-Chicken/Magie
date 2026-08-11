@@ -13,6 +13,7 @@
 #include "esp_random.h"
 #include "esp_spiffs.h"
 #include "esp_timer.h"
+#include "eebadge/storage_nvs_migration.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -25,7 +26,9 @@
 #include "wallpaper_repository.h"
 #include "wallpaper_transfer_service.h"
 
-#define WALLPAPER_IO_NVS_NAMESPACE "wallpaper"
+#define WALLPAPER_IO_LEGACY_NVS_NAMESPACE "wallpaper"
+#define WALLPAPER_IO_REPOSITORY_NVS_NAMESPACE "wp_repo"
+#define WALLPAPER_IO_AUTH_NVS_NAMESPACE "wp_auth"
 #define WALLPAPER_IO_BLOB_PATH "/wallpapers"
 #define WALLPAPER_IO_BLOB_PARTITION "storage"
 #define WALLPAPER_IO_UPLOAD_KEY "wp_upload.tmp"
@@ -44,10 +47,13 @@ typedef struct {
     wallpaper_transfer_service_t transfer;
     wallpaper_repository_config_t repository_config;
     eebadge_spiffs_context_t spiffs;
-    eebadge_nvs_context_t nvs;
+    eebadge_nvs_context_t legacy_nvs;
+    eebadge_nvs_context_t repository_nvs;
+    eebadge_nvs_context_t auth_nvs;
     eebadge_blob_store_t blobs;
     eebadge_directory_blob_stream_t upload_stream;
-    eebadge_kv_store_t kv;
+    eebadge_kv_store_t repository_kv;
+    eebadge_kv_store_t auth_kv;
     wallpaper_transfer_storage_error_t last_storage_error;
     TaskHandle_t task_handle;
     QueueHandle_t reset_queue;
@@ -60,7 +66,10 @@ typedef struct {
     wallpaper_io_reset_guard_t reset_guard;
     wallpaper_io_shutdown_guard_t shutdown_guard;
     bool spiffs_mounted;
-    bool nvs_open;
+    bool legacy_nvs_open;
+    bool repository_nvs_open;
+    bool auth_nvs_open;
+    bool persistence_available;
     bool transport_initialized;
     bool worker_exit_observed;
     bool started;
@@ -840,8 +849,58 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
     return reset_succeeded;
 }
 
+static void close_worker_nvs(wallpaper_io_worker_t *worker)
+{
+    if (worker->legacy_nvs_open) {
+        eebadge_nvs_close(&worker->legacy_nvs);
+        worker->legacy_nvs_open = false;
+    }
+    if (worker->repository_nvs_open) {
+        eebadge_nvs_close(&worker->repository_nvs);
+        worker->repository_nvs_open = false;
+    }
+    if (worker->auth_nvs_open) {
+        eebadge_nvs_close(&worker->auth_nvs);
+        worker->auth_nvs_open = false;
+    }
+}
+
+static bool migrate_legacy_wallpaper_nvs(wallpaper_io_worker_t *worker)
+{
+    if (!eebadge_nvs_open(
+            &worker->legacy_nvs,
+            WALLPAPER_IO_LEGACY_NVS_NAMESPACE)) {
+        return false;
+    }
+    worker->legacy_nvs_open = true;
+    const eebadge_kv_store_t legacy =
+        eebadge_nvs_kv_store(&worker->legacy_nvs);
+    const eebadge_kv_migration_key_t keys[] = {
+        {.key = "wp_manifest_0",
+         .destination = &worker->repository_kv},
+        {.key = "wp_manifest_1",
+         .destination = &worker->repository_kv},
+        {.key = "wp_bi_hidden",
+         .destination = &worker->repository_kv},
+        {.key = WALLPAPER_OWNER_STORE_KEY,
+         .destination = &worker->auth_kv},
+    };
+    uint8_t value[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
+    uint8_t readback[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
+    const bool migrated = eebadge_kv_migrate(
+        &legacy, keys, sizeof(keys) / sizeof(keys[0]),
+        value, readback, sizeof(value));
+    eebadge_nvs_close(&worker->legacy_nvs);
+    worker->legacy_nvs_open = false;
+    return migrated;
+}
+
 static esp_err_t initialize_worker_io(wallpaper_io_worker_t *worker)
 {
+    if (!worker->persistence_available) {
+        ESP_LOGE("wallpaper_io", "persistence unavailable; refusing unowned state");
+        return ESP_ERR_INVALID_STATE;
+    }
     if (!eebadge_spiffs_mount(
             &worker->spiffs, WALLPAPER_IO_BLOB_PATH,
             WALLPAPER_IO_BLOB_PARTITION)) {
@@ -849,20 +908,33 @@ static esp_err_t initialize_worker_io(wallpaper_io_worker_t *worker)
     }
     worker->spiffs_mounted = true;
     if (!eebadge_nvs_open(
-            &worker->nvs, WALLPAPER_IO_NVS_NAMESPACE)) {
+            &worker->repository_nvs,
+            WALLPAPER_IO_REPOSITORY_NVS_NAMESPACE)) {
         return ESP_FAIL;
     }
-    worker->nvs_open = true;
+    worker->repository_nvs_open = true;
+    if (!eebadge_nvs_open(
+            &worker->auth_nvs,
+            WALLPAPER_IO_AUTH_NVS_NAMESPACE)) {
+        return ESP_FAIL;
+    }
+    worker->auth_nvs_open = true;
     worker->blobs = eebadge_spiffs_blob_store(&worker->spiffs);
-    worker->kv = eebadge_nvs_kv_store(&worker->nvs);
+    worker->repository_kv =
+        eebadge_nvs_kv_store(&worker->repository_nvs);
+    worker->auth_kv = eebadge_nvs_kv_store(&worker->auth_nvs);
+    if (!migrate_legacy_wallpaper_nvs(worker)) {
+        ESP_LOGE("wallpaper_io", "legacy NVS migration failed; security closed");
+        return ESP_FAIL;
+    }
     wallpaper_repository_default_config(&worker->repository_config);
     worker->repository_config.blob_directory =
         WALLPAPER_IO_BLOB_PATH;
     if (!wallpaper_owner_store_open(
-            &worker->owner_store, &worker->kv) ||
+            &worker->owner_store, &worker->auth_kv) ||
         !wallpaper_repository_open(
             &worker->repository, &worker->blobs,
-            &worker->kv, &worker->repository_config)) {
+            &worker->repository_kv, &worker->repository_config)) {
         return ESP_FAIL;
     }
     const wallpaper_transfer_storage_port_t port =
@@ -999,10 +1071,7 @@ static void cleanup_start_failure(wallpaper_io_worker_t *worker)
     if (worker->reset_queue != NULL) {
         vQueueDelete(worker->reset_queue);
     }
-    if (worker->nvs_open) {
-        eebadge_nvs_close(&worker->nvs);
-        worker->nvs_open = false;
-    }
+    close_worker_nvs(worker);
     (void)eebadge_directory_blob_stream_close(
         &worker->upload_stream);
     if (worker->spiffs_mounted) {
@@ -1014,7 +1083,7 @@ static void cleanup_start_failure(wallpaper_io_worker_t *worker)
 }
 
 static esp_err_t wallpaper_io_worker_start_locked(
-    task_wallpaper_t *business)
+    task_wallpaper_t *business, bool persistence_available)
 {
     wallpaper_io_worker_t *worker = &s_worker;
     if (business == NULL) {
@@ -1022,6 +1091,8 @@ static esp_err_t wallpaper_io_worker_start_locked(
     }
     if (worker->started) {
         return worker->business == business &&
+                       worker->persistence_available ==
+                           persistence_available &&
                        !wallpaper_io_shutdown_guard_stop_requested(
                            &worker->shutdown_guard)
                    ? ESP_OK : ESP_ERR_INVALID_STATE;
@@ -1036,6 +1107,7 @@ static esp_err_t wallpaper_io_worker_start_locked(
         owner == TASK_WALLPAPER_IO_OWNER_LIFECYCLE;
     memset(worker, 0, sizeof(*worker));
     worker->business = business;
+    worker->persistence_available = persistence_available;
     wallpaper_io_reset_guard_init(&worker->reset_guard);
     wallpaper_io_shutdown_guard_init(&worker->shutdown_guard);
     worker->reset_queue = xQueueCreate(
@@ -1164,10 +1236,7 @@ static esp_err_t wallpaper_io_worker_stop_locked(void)
     if (worker->reset_queue != NULL) {
         vQueueDelete(worker->reset_queue);
     }
-    if (worker->nvs_open) {
-        eebadge_nvs_close(&worker->nvs);
-        worker->nvs_open = false;
-    }
+    close_worker_nvs(worker);
     (void)eebadge_directory_blob_stream_close(
         &worker->upload_stream);
     if (worker->spiffs_mounted) {
@@ -1179,7 +1248,8 @@ static esp_err_t wallpaper_io_worker_stop_locked(void)
     return ESP_OK;
 }
 
-esp_err_t wallpaper_io_worker_start(task_wallpaper_t *business)
+esp_err_t wallpaper_io_worker_start(
+    task_wallpaper_t *business, bool persistence_available)
 {
     const esp_err_t lock_error = ensure_lifecycle_lock();
     if (lock_error != ESP_OK) {
@@ -1190,7 +1260,8 @@ esp_err_t wallpaper_io_worker_start(task_wallpaper_t *business)
         return ESP_FAIL;
     }
     const esp_err_t result =
-        wallpaper_io_worker_start_locked(business);
+        wallpaper_io_worker_start_locked(
+            business, persistence_available);
     (void)xSemaphoreGive(s_lifecycle_lock);
     return result;
 }

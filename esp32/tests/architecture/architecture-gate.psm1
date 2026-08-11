@@ -1137,7 +1137,9 @@ function Test-EEBadgeDependencyPolicy {
             Code = 'STORAGE_ILLEGAL_DEPENDENCY'
         }
         main = @{
-            Allowed = @('bsp_eebadge', 'ui', 'app', 'app_events', 'svc')
+            Allowed = @(
+                'bsp_eebadge', 'ui', 'app', 'app_events', 'svc',
+                'nvs_flash')
             Code = 'MAIN_DEPENDS_ON_FORBIDDEN_COMPONENT'
         }
     }
@@ -1369,7 +1371,7 @@ function Test-EEBadgeArchitecture {
         @{
             Component = 'main'
             Forbidden = @{
-                '^(?!ui$|app$|bsp_eebadge$|app_events$|svc$).+' = 'MAIN_DEPENDS_ON_FORBIDDEN_COMPONENT'
+                '^(?!ui$|app$|bsp_eebadge$|app_events$|svc$|nvs_flash$).+' = 'MAIN_DEPENDS_ON_FORBIDDEN_COMPONENT'
             }
         }
     )

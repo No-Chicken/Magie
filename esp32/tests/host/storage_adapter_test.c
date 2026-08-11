@@ -9,6 +9,7 @@
 
 #define ESP_PLATFORM 1
 #include "eebadge/storage.h"
+#include "eebadge/storage_nvs_migration.h"
 
 typedef uintptr_t nvs_handle_t;
 typedef int esp_err_t;
@@ -26,6 +27,7 @@ typedef struct {
     bool persisted_present;
     bool working_present;
     bool fail_next_open;
+    esp_err_t next_get_result;
     size_t open_calls;
     size_t close_calls;
     size_t commit_calls;
@@ -77,11 +79,20 @@ static esp_err_t nvs_get_blob(
     nvs_handle_t handle, const char *key, void *value, size_t *length)
 {
     (void)key;
+    if (g_fake_nvs.next_get_result != ESP_OK) {
+        const esp_err_t result = g_fake_nvs.next_get_result;
+        g_fake_nvs.next_get_result = ESP_OK;
+        return result;
+    }
     if (!fake_nvs_handle_valid(handle) || length == NULL ||
         !g_fake_nvs.working_present) {
         return ESP_ERR_NVS_NOT_FOUND;
     }
-    if (value == NULL || *length < 1U) {
+    if (value == NULL) {
+        *length = 1U;
+        return ESP_OK;
+    }
+    if (*length < 1U) {
         *length = 1U;
         return ESP_FAIL;
     }
@@ -251,6 +262,198 @@ static void test_nvs_rejects_overlong_namespace_and_keys(void)
     assert(!store.set(
         store.ctx, "1234567890123456", &value, sizeof(value)));
     eebadge_nvs_close(&context);
+}
+
+static void test_nvs_probe_distinguishes_present_absent_and_error(void)
+{
+    memset(&g_fake_nvs, 0, sizeof(g_fake_nvs));
+    eebadge_nvs_context_t context = {0};
+    assert(eebadge_nvs_open(&context, "wp_auth"));
+    const eebadge_kv_store_t store = eebadge_nvs_kv_store(&context);
+
+    assert(store.probe(store.ctx, "owner") == EEBADGE_PROBE_ABSENT);
+    const uint8_t owner = 0x5aU;
+    assert(store.set(store.ctx, "owner", &owner, sizeof(owner)));
+    assert(store.commit(store.ctx));
+    assert(store.probe(store.ctx, "owner") == EEBADGE_PROBE_PRESENT);
+
+    g_fake_nvs.next_get_result = ESP_FAIL;
+    assert(store.probe(store.ctx, "owner") == EEBADGE_PROBE_ERROR);
+    eebadge_nvs_close(&context);
+}
+
+typedef struct {
+    struct {
+        char key[EEBADGE_PERSISTED_KEY_MAX_CHARS + 1U];
+        uint8_t value;
+        bool present;
+    } persisted[3], working[3];
+    bool fail_commit;
+    size_t commit_calls;
+} migration_kv_t;
+
+static int migration_find(
+    migration_kv_t *kv, const char *key, bool create)
+{
+    for (int index = 0; index < 3; ++index) {
+        if (kv->working[index].present &&
+            strcmp(kv->working[index].key, key) == 0) {
+            return index;
+        }
+    }
+    if (create) {
+        for (int index = 0; index < 3; ++index) {
+            if (!kv->working[index].present) {
+                strcpy(kv->working[index].key, key);
+                kv->working[index].present = true;
+                return index;
+            }
+        }
+    }
+    return -1;
+}
+
+static eebadge_kv_probe_result_t migration_probe(
+    void *ctx, const char *key)
+{
+    return migration_find(ctx, key, false) >= 0
+               ? EEBADGE_PROBE_PRESENT : EEBADGE_PROBE_ABSENT;
+}
+
+static bool migration_get(
+    void *ctx, const char *key, void *value, size_t *length)
+{
+    migration_kv_t *kv = ctx;
+    const int index = migration_find(kv, key, false);
+    if (index < 0 || value == NULL || length == NULL || *length < 1U) {
+        return false;
+    }
+    *(uint8_t *)value = kv->working[index].value;
+    *length = 1U;
+    return true;
+}
+
+static bool migration_set(
+    void *ctx, const char *key, const void *value, size_t length)
+{
+    migration_kv_t *kv = ctx;
+    const int index = migration_find(kv, key, true);
+    if (index < 0 || value == NULL || length != 1U) {
+        return false;
+    }
+    kv->working[index].value = *(const uint8_t *)value;
+    return true;
+}
+
+static bool migration_erase(void *ctx, const char *key)
+{
+    migration_kv_t *kv = ctx;
+    const int index = migration_find(kv, key, false);
+    if (index >= 0) {
+        memset(&kv->working[index], 0, sizeof(kv->working[index]));
+    }
+    return true;
+}
+
+static bool migration_commit(void *ctx)
+{
+    migration_kv_t *kv = ctx;
+    kv->commit_calls++;
+    if (kv->fail_commit) {
+        return false;
+    }
+    memcpy(kv->persisted, kv->working, sizeof(kv->persisted));
+    return true;
+}
+
+static bool migration_discard(void *ctx)
+{
+    migration_kv_t *kv = ctx;
+    memcpy(kv->working, kv->persisted, sizeof(kv->working));
+    return true;
+}
+
+static eebadge_kv_store_t migration_store(migration_kv_t *kv)
+{
+    return (eebadge_kv_store_t){
+        .probe = migration_probe,
+        .get = migration_get,
+        .set = migration_set,
+        .erase = migration_erase,
+        .commit = migration_commit,
+        .discard_pending = migration_discard,
+        .ctx = kv,
+    };
+}
+
+static void migration_seed(
+    migration_kv_t *kv, const char *key, uint8_t value)
+{
+    const int index = migration_find(kv, key, true);
+    assert(index >= 0);
+    kv->working[index].value = value;
+    assert(migration_commit(kv));
+    kv->commit_calls = 0U;
+}
+
+static void test_kv_migration_commits_new_domains_before_legacy_delete(void)
+{
+    migration_kv_t legacy = {0};
+    migration_kv_t repo = {0};
+    migration_kv_t auth = {0};
+    migration_seed(&legacy, "wp_manifest_0", 0x11U);
+    migration_seed(&legacy, "wp_owner_v1", 0x22U);
+    eebadge_kv_store_t legacy_store = migration_store(&legacy);
+    eebadge_kv_store_t repo_store = migration_store(&repo);
+    eebadge_kv_store_t auth_store = migration_store(&auth);
+    const eebadge_kv_migration_key_t keys[] = {
+        {.key = "wp_manifest_0", .destination = &repo_store},
+        {.key = "wp_owner_v1", .destination = &auth_store},
+    };
+    uint8_t value[8];
+    uint8_t readback[8];
+
+    assert(eebadge_kv_migrate(
+        &legacy_store, keys, 2U,
+        value, readback, sizeof(value)));
+    assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_ABSENT);
+    assert(migration_probe(&legacy, "wp_owner_v1") == EEBADGE_PROBE_ABSENT);
+    assert(migration_probe(&repo, "wp_manifest_0") == EEBADGE_PROBE_PRESENT);
+    assert(migration_probe(&auth, "wp_owner_v1") == EEBADGE_PROBE_PRESENT);
+    assert(repo.commit_calls == 1U);
+    assert(auth.commit_calls == 1U);
+    assert(legacy.commit_calls == 1U);
+}
+
+static void test_kv_migration_failure_keeps_legacy_and_retry_is_idempotent(void)
+{
+    migration_kv_t legacy = {0};
+    migration_kv_t repo = {0};
+    migration_kv_t auth = {.fail_commit = true};
+    migration_seed(&legacy, "wp_manifest_0", 0x31U);
+    migration_seed(&legacy, "wp_owner_v1", 0x42U);
+    eebadge_kv_store_t legacy_store = migration_store(&legacy);
+    eebadge_kv_store_t repo_store = migration_store(&repo);
+    eebadge_kv_store_t auth_store = migration_store(&auth);
+    const eebadge_kv_migration_key_t keys[] = {
+        {.key = "wp_manifest_0", .destination = &repo_store},
+        {.key = "wp_owner_v1", .destination = &auth_store},
+    };
+    uint8_t value[8];
+    uint8_t readback[8];
+
+    assert(!eebadge_kv_migrate(
+        &legacy_store, keys, 2U,
+        value, readback, sizeof(value)));
+    assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_PRESENT);
+    assert(migration_probe(&legacy, "wp_owner_v1") == EEBADGE_PROBE_PRESENT);
+
+    auth.fail_commit = false;
+    assert(eebadge_kv_migrate(
+        &legacy_store, keys, 2U,
+        value, readback, sizeof(value)));
+    assert(migration_probe(&legacy, "wp_manifest_0") == EEBADGE_PROBE_ABSENT);
+    assert(migration_probe(&legacy, "wp_owner_v1") == EEBADGE_PROBE_ABSENT);
 }
 
 static char g_test_directory[256];
@@ -983,6 +1186,9 @@ int main(void)
     test_nvs_discard_reopens_namespace_for_all_store_copies();
     test_nvs_failed_reopen_stays_closed_and_callbacks_fail_safe();
     test_nvs_rejects_overlong_namespace_and_keys();
+    test_nvs_probe_distinguishes_present_absent_and_error();
+    test_kv_migration_commits_new_domains_before_legacy_delete();
+    test_kv_migration_failure_keeps_legacy_and_retry_is_idempotent();
     test_temporary_cleanup_helper_is_idempotent_for_each_state();
     if (!initialize_test_directory()) {
         fputs("failed to initialize isolated test directory\n", stderr);
@@ -1001,6 +1207,6 @@ int main(void)
     test_directory_sequential_read_uses_one_bounded_session();
     test_verified_staging_adopt_moves_without_copying_payload();
     cleanup_test_directory();
-    puts("EEBADGE_STORAGE_ADAPTER_OK cases=16 nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
+    puts("EEBADGE_STORAGE_ADAPTER_OK cases=19 nvs_probe=tri-state migration=commit-order+retry nvs_discard=reopen-fail-closed key_limit=15 chunk=512 sequential=single-handle multi=exact short_write=covered failures=read-copy-sync-close-remove temp=unwound");
     return 0;
 }

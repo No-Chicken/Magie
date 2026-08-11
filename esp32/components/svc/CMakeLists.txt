@@ -9,4 +9,4 @@
 idf_component_register(
     SRCS "svc_settings.c" "svc_power.c"
     INCLUDE_DIRS "include"
-    PRIV_REQUIRES bsp_eebadge nvs_flash esp_timer esp_hw_support)
+    PRIV_REQUIRES bsp_eebadge eebadge_storage esp_timer esp_hw_support)

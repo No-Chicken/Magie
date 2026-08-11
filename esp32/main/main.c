@@ -4,11 +4,27 @@
 #include "app.h"
 #include "svc_settings.h"
 #include "esp_log.h"
+#include "nvs_flash.h"
 
 static const char *TAG = "main";
 
+static esp_err_t init_persistence(void)
+{
+    const esp_err_t err = nvs_flash_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS init failed: %s; preserving partition",
+                 esp_err_to_name(err));
+    }
+    return err;
+}
+
 void app_main(void)
 {
+    const esp_err_t persistence_status = init_persistence();
+    const bool persistence_available = persistence_status == ESP_OK;
+    app_set_persistence_available(persistence_available);
+    svc_set_persistence_available(persistence_available);
+
     /* 1. Display stack (QSPI + panel + touch + LVGL; models per board profile). */
     if (bsp_display_start() == NULL) {
         /* 没有 display 就不能建 UI：lv_lib_pm_goto() 最终会走到

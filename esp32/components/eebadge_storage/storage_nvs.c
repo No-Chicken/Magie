@@ -1,4 +1,5 @@
 #include "eebadge/storage.h"
+#include "eebadge/storage_nvs_migration.h"
 
 #include <string.h>
 
@@ -27,9 +28,138 @@ static bool nvs_context_is_open(const void *ctx)
            ((const eebadge_nvs_context_t *)ctx)->handle != NULL;
 }
 
+static bool kv_migration_ready(const eebadge_kv_store_t *kv)
+{
+    return kv != NULL && kv->probe != NULL && kv->get != NULL &&
+           kv->set != NULL && kv->erase != NULL &&
+           kv->commit != NULL && kv->discard_pending != NULL;
+}
+
+static bool first_destination_occurrence(
+    const eebadge_kv_migration_key_t *keys, size_t index)
+{
+    for (size_t previous = 0U; previous < index; ++previous) {
+        if (keys[previous].destination == keys[index].destination) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void discard_migration_destinations(
+    const eebadge_kv_migration_key_t *keys, size_t key_count)
+{
+    for (size_t index = 0U; index < key_count; ++index) {
+        if (first_destination_occurrence(keys, index) &&
+            kv_migration_ready(keys[index].destination)) {
+            (void)keys[index].destination->discard_pending(
+                keys[index].destination->ctx);
+        }
+    }
+}
+
+bool eebadge_kv_migrate(
+    const eebadge_kv_store_t *legacy,
+    const eebadge_kv_migration_key_t *keys, size_t key_count,
+    uint8_t *value, uint8_t *readback, size_t capacity)
+{
+    if (!kv_migration_ready(legacy) || keys == NULL || key_count == 0U ||
+        value == NULL || readback == NULL || capacity == 0U) {
+        return false;
+    }
+
+    bool legacy_present = false;
+    for (size_t index = 0U; index < key_count; ++index) {
+        const eebadge_kv_store_t *destination = keys[index].destination;
+        if (!bounded_nvs_name(keys[index].key) ||
+            !kv_migration_ready(destination)) {
+            discard_migration_destinations(keys, key_count);
+            return false;
+        }
+        const eebadge_kv_probe_result_t source_probe =
+            legacy->probe(legacy->ctx, keys[index].key);
+        if (source_probe == EEBADGE_PROBE_ERROR) {
+            discard_migration_destinations(keys, key_count);
+            return false;
+        }
+        if (source_probe == EEBADGE_PROBE_ABSENT) {
+            continue;
+        }
+        legacy_present = true;
+        size_t length = capacity;
+        if (!legacy->get(
+                legacy->ctx, keys[index].key, value, &length) ||
+            length > capacity) {
+            discard_migration_destinations(keys, key_count);
+            return false;
+        }
+
+        const eebadge_kv_probe_result_t destination_probe =
+            destination->probe(destination->ctx, keys[index].key);
+        if (destination_probe == EEBADGE_PROBE_ERROR) {
+            discard_migration_destinations(keys, key_count);
+            return false;
+        }
+        if (destination_probe == EEBADGE_PROBE_ABSENT &&
+            !destination->set(
+                destination->ctx, keys[index].key, value, length)) {
+            discard_migration_destinations(keys, key_count);
+            return false;
+        }
+        size_t readback_length = capacity;
+        if (!destination->get(
+                destination->ctx, keys[index].key,
+                readback, &readback_length) ||
+            readback_length != length ||
+            memcmp(readback, value, length) != 0) {
+            discard_migration_destinations(keys, key_count);
+            return false;
+        }
+    }
+
+    if (!legacy_present) {
+        return true;
+    }
+    for (size_t index = 0U; index < key_count; ++index) {
+        if (first_destination_occurrence(keys, index) &&
+            !keys[index].destination->commit(
+                keys[index].destination->ctx)) {
+            discard_migration_destinations(keys, key_count);
+            return false;
+        }
+    }
+    for (size_t index = 0U; index < key_count; ++index) {
+        if (!legacy->erase(legacy->ctx, keys[index].key)) {
+            (void)legacy->discard_pending(legacy->ctx);
+            return false;
+        }
+    }
+    if (!legacy->commit(legacy->ctx)) {
+        (void)legacy->discard_pending(legacy->ctx);
+        return false;
+    }
+    return true;
+}
+
 static nvs_handle_t handle_of(void *ctx)
 {
     return (nvs_handle_t)(uintptr_t)((eebadge_nvs_context_t *)ctx)->handle;
+}
+
+static eebadge_kv_probe_result_t nvs_probe_value(
+    void *ctx, const char *key)
+{
+    if (!nvs_context_is_open(ctx) || !bounded_nvs_name(key)) {
+        return EEBADGE_PROBE_ERROR;
+    }
+    size_t length = 0U;
+    const esp_err_t result =
+        nvs_get_blob(handle_of(ctx), key, NULL, &length);
+    if (result == ESP_OK) {
+        return EEBADGE_PROBE_PRESENT;
+    }
+    return result == ESP_ERR_NVS_NOT_FOUND
+               ? EEBADGE_PROBE_ABSENT : EEBADGE_PROBE_ERROR;
 }
 
 static bool nvs_get_value(
@@ -126,6 +256,7 @@ void eebadge_nvs_close(eebadge_nvs_context_t *context)
 eebadge_kv_store_t eebadge_nvs_kv_store(eebadge_nvs_context_t *context)
 {
     return (eebadge_kv_store_t){
+        .probe = nvs_probe_value,
         .get = nvs_get_value,
         .set = nvs_set_value,
         .erase = nvs_erase_value,

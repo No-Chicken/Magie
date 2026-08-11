@@ -139,7 +139,7 @@ static esp_err_t rollback_runtime_start(void)
     return stop_error;
 }
 
-esp_err_t task_runtime_start(void)
+esp_err_t task_runtime_start(bool persistence_available)
 {
     if (s_started) {
         return ESP_OK;
@@ -183,7 +183,8 @@ esp_err_t task_runtime_start(void)
         return rollback_error == ESP_OK
                    ? ESP_ERR_NO_MEM : rollback_error;
     }
-    error = wallpaper_io_worker_start(&s_wallpaper);
+    error = wallpaper_io_worker_start(
+        &s_wallpaper, persistence_available);
     if (error != ESP_OK) {
         const esp_err_t rollback_error =
             rollback_runtime_start();

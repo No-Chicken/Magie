@@ -216,6 +216,19 @@ static bool blob_list(
     return true;
 }
 
+static eebadge_kv_probe_result_t kv_probe(void *ctx, const char *key)
+{
+    fake_wallpaper_storage_t *storage = ctx;
+    storage->kv_backend_calls++;
+    if (!storage->kv_open || !valid_kv_key(key) ||
+        fail(storage, FAKE_WALLPAPER_FAIL_KV_PROBE)) {
+        return EEBADGE_PROBE_ERROR;
+    }
+    remember_kv_key(storage, key);
+    return find_kv(storage->working, key, false) != NULL
+               ? EEBADGE_PROBE_PRESENT : EEBADGE_PROBE_ABSENT;
+}
+
 static bool kv_get(void *ctx, const char *key, void *value, size_t *length)
 {
     fake_wallpaper_storage_t *storage = ctx;
@@ -338,6 +351,7 @@ eebadge_kv_store_t fake_wallpaper_kv_store(
     fake_wallpaper_storage_t *storage)
 {
     eebadge_kv_store_t store = {
+        .probe = kv_probe,
         .get = kv_get,
         .set = kv_set,
         .erase = kv_erase,

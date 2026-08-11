@@ -4,14 +4,12 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "nvs.h"
-#include "nvs_flash.h"
-
 #include "bsp_eebadge.h"
+#include "eebadge/storage.h"
 
 static const char *TAG = "svc_settings";
 
-#define SVC_NVS_NAMESPACE        "eebadge"
+#define SVC_NVS_NAMESPACE        "svc_settings"
 #define SVC_NVS_KEY_BRIGHTNESS   "brightness"
 #define SVC_NVS_KEY_VOLUME       "volume"
 
@@ -39,11 +37,20 @@ static const char *TAG = "svc_settings";
 static SemaphoreHandle_t s_lock;
 static esp_timer_handle_t s_persist_timer;
 static bool s_ready;
+static bool s_persistence_available;
+static bool s_nvs_open;
+static eebadge_nvs_context_t s_nvs;
+static eebadge_kv_store_t s_kv;
 
 static int  s_brightness = SVC_BRIGHTNESS_DEFAULT;
 static bool s_brightness_dirty;
 static int  s_volume = SVC_VOLUME_DEFAULT;
 static bool s_volume_dirty;
+
+void svc_set_persistence_available(bool available)
+{
+    s_persistence_available = available;
+}
 
 static int clamp_brightness(int percent)
 {
@@ -91,6 +98,10 @@ static void persist_cb(void *arg)
 {
     (void)arg;
 
+    if (!s_persistence_available || !s_nvs_open) {
+        return;
+    }
+
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool bright_dirty = s_brightness_dirty;
     bool vol_dirty    = s_volume_dirty;
@@ -102,39 +113,29 @@ static void persist_cb(void *arg)
         return;
     }
 
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "persist failed: %s, settings pending", esp_err_to_name(err));
-        return;
-    }
+    const bool bright_ok = !bright_dirty || s_kv.set(
+        s_kv.ctx, SVC_NVS_KEY_BRIGHTNESS,
+        &bright_value, sizeof(bright_value));
+    const bool volume_ok = !vol_dirty || s_kv.set(
+        s_kv.ctx, SVC_NVS_KEY_VOLUME,
+        &vol_value, sizeof(vol_value));
 
-    esp_err_t bright_err = ESP_OK;
-    esp_err_t vol_err    = ESP_OK;
-    if (bright_dirty) {
-        bright_err = nvs_set_i32(handle, SVC_NVS_KEY_BRIGHTNESS, bright_value);
-    }
-    if (vol_dirty) {
-        vol_err = nvs_set_i32(handle, SVC_NVS_KEY_VOLUME, vol_value);
-    }
-    err = nvs_commit(handle);
-    nvs_close(handle);
-
-    if (err != ESP_OK) {
+    if (!bright_ok || !volume_ok || !s_kv.commit(s_kv.ctx)) {
+        (void)s_kv.discard_pending(s_kv.ctx);
         /* dirty 保留 true，待下次用户改动时重新触发写入。不在此处自动重试：
            若 NVS 持续不可用，会变成无界重试循环。采用最佳努力持久化策略。 */
-        ESP_LOGW(TAG, "commit failed: %s, settings pending", esp_err_to_name(err));
+        ESP_LOGW(TAG, "persist failed, settings pending");
         return;
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     /* 只在值没再变过时清 dirty：写盘期间用户可能又拖了滑块，
        那份新值还欠一次写入。 */
-    if (bright_dirty && bright_err == ESP_OK && s_brightness == bright_value) {
+    if (bright_dirty && s_brightness == bright_value) {
         s_brightness_dirty = false;
         ESP_LOGI(TAG, "persisted brightness=%d", bright_value);
     }
-    if (vol_dirty && vol_err == ESP_OK && s_volume == vol_value) {
+    if (vol_dirty && s_volume == vol_value) {
         s_volume_dirty = false;
         ESP_LOGI(TAG, "persisted volume=%d", vol_value);
     }
@@ -148,20 +149,7 @@ esp_err_t svc_init(void)
         return ESP_OK;
     }
 
-    /* NVS 由本模块负责初始化：工程里没有别处做这件事。 */
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_LOGW(TAG, "nvs unusable (%s), reformatting", esp_err_to_name(err));
-        err = nvs_flash_erase();
-        if (err == ESP_OK) {
-            err = nvs_flash_init();
-        }
-    }
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nvs init failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
+    /* Runtime initialization is boot-owned; this service only opens its domain. */
     s_lock = xSemaphoreCreateMutex();
     if (s_lock == NULL) {
         return ESP_ERR_NO_MEM;
@@ -172,7 +160,7 @@ esp_err_t svc_init(void)
         .name            = "svc_persist",
         .dispatch_method = ESP_TIMER_TASK,
     };
-    err = esp_timer_create(&timer_args, &s_persist_timer);
+    esp_err_t err = esp_timer_create(&timer_args, &s_persist_timer);
     if (err != ESP_OK) {
         vSemaphoreDelete(s_lock);
         s_lock = NULL;
@@ -183,23 +171,39 @@ esp_err_t svc_init(void)
     /* 读回。键不存在是首次开机，不是错误。 */
     int32_t stored_bright = SVC_BRIGHTNESS_DEFAULT;
     int32_t stored_vol    = SVC_VOLUME_DEFAULT;
-    nvs_handle_t handle;
-    if (nvs_open(SVC_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
-        int32_t value = 0;
-        if (nvs_get_i32(handle, SVC_NVS_KEY_BRIGHTNESS, &value) == ESP_OK) {
-            stored_bright = value;
-        } else {
-            ESP_LOGI(TAG, "no stored brightness, using default %d",
-                     SVC_BRIGHTNESS_DEFAULT);
+    if (s_persistence_available &&
+        eebadge_nvs_open(&s_nvs, SVC_NVS_NAMESPACE)) {
+        s_nvs_open = true;
+        s_kv = eebadge_nvs_kv_store(&s_nvs);
+        const eebadge_kv_probe_result_t bright_probe =
+            s_kv.probe(s_kv.ctx, SVC_NVS_KEY_BRIGHTNESS);
+        const eebadge_kv_probe_result_t volume_probe =
+            s_kv.probe(s_kv.ctx, SVC_NVS_KEY_VOLUME);
+        size_t bright_length = sizeof(stored_bright);
+        size_t volume_length = sizeof(stored_vol);
+        const bool bright_ok = bright_probe == EEBADGE_PROBE_ABSENT ||
+            (bright_probe == EEBADGE_PROBE_PRESENT &&
+             s_kv.get(s_kv.ctx, SVC_NVS_KEY_BRIGHTNESS,
+                      &stored_bright, &bright_length) &&
+             bright_length == sizeof(stored_bright));
+        const bool volume_ok = volume_probe == EEBADGE_PROBE_ABSENT ||
+            (volume_probe == EEBADGE_PROBE_PRESENT &&
+             s_kv.get(s_kv.ctx, SVC_NVS_KEY_VOLUME,
+                      &stored_vol, &volume_length) &&
+             volume_length == sizeof(stored_vol));
+        if (!bright_ok || !volume_ok) {
+            ESP_LOGW(TAG, "settings read failed, using RAM defaults");
+            stored_bright = SVC_BRIGHTNESS_DEFAULT;
+            stored_vol = SVC_VOLUME_DEFAULT;
+            eebadge_nvs_close(&s_nvs);
+            s_nvs_open = false;
+            s_persistence_available = false;
         }
-        if (nvs_get_i32(handle, SVC_NVS_KEY_VOLUME, &value) == ESP_OK) {
-            stored_vol = value;
-        } else {
-            ESP_LOGI(TAG, "no stored volume, using default %d", SVC_VOLUME_DEFAULT);
-        }
-        nvs_close(handle);
+    } else if (s_persistence_available) {
+        ESP_LOGW(TAG, "settings namespace unavailable, using RAM defaults");
+        s_persistence_available = false;
     } else {
-        ESP_LOGW(TAG, "nvs namespace unavailable, using defaults");
+        ESP_LOGW(TAG, "persistence unavailable, using RAM defaults");
     }
 
     s_brightness       = clamp_brightness((int)stored_bright);
@@ -250,12 +254,12 @@ esp_err_t svc_settings_brightness_set(int percent)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool changed = (value != s_brightness);
     s_brightness = value;
-    if (changed) {
+    if (changed && s_persistence_available && s_nvs_open) {
         s_brightness_dirty = true;
     }
     xSemaphoreGive(s_lock);
 
-    if (changed) {
+    if (changed && s_persistence_available && s_nvs_open) {
         /* 每次变化都重置窗口：只有停稳的值才会落盘。
            定时器没在跑时 esp_timer_stop 返回 INVALID_STATE，无需处理。 */
         esp_timer_stop(s_persist_timer);
@@ -291,12 +295,12 @@ esp_err_t svc_settings_volume_set(int percent)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool changed = (value != s_volume);
     s_volume = value;
-    if (changed) {
+    if (changed && s_persistence_available && s_nvs_open) {
         s_volume_dirty = true;
     }
     xSemaphoreGive(s_lock);
 
-    if (changed) {
+    if (changed && s_persistence_available && s_nvs_open) {
         esp_timer_stop(s_persist_timer);
         esp_timer_start_once(s_persist_timer, SVC_PERSIST_DEBOUNCE_US);
     }

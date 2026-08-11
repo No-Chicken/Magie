@@ -9,6 +9,8 @@
  */
 #pragma once
 
+#include <stdbool.h>
+
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -22,9 +24,13 @@ extern "C" {
  *  - 之后，因为它要写面板亮度，需要显示栈已经就绪；
  *  - 之前，因为页面 build() 会读这里的值。
  *
- * 本函数拥有 nvs_flash_init()。工程里没有别处做这件事，不要假设已经有人做过。
+ * Runtime NVS initialization is owned by app_main. If it failed, this service
+ * remains usable with RAM defaults and simply does not persist changes.
  */
 esp_err_t svc_init(void);
+
+/** Set once at boot before svc_init(). */
+void svc_set_persistence_available(bool available);
 
 /**
  * @brief 读当前亮度百分比（5..100）。
