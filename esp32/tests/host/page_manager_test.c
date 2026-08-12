@@ -5,6 +5,7 @@
 #include "app_registry.h"
 #include "lv_lib_pm.h"
 #include "lvgl.h"
+#include "ui_page_lifecycle.h"
 
 static int s_events[32];
 static size_t s_event_count;
@@ -25,6 +26,14 @@ static void build_b(lv_obj_t *screen) { assert(screen != NULL); record(3); }
 static void enter_b(void) { record(6); }
 static void leave_b(void) { record(8); }
 static void destroy_b(void) { record(11); }
+static void build_home(lv_obj_t *screen)
+{
+    assert(screen != NULL);
+    record(20);
+}
+static void destroy_home(void) { record(23); }
+static void enter_home(void) { record(21); }
+static void leave_home(void) { record(22); }
 static void notify_a(int id, const void *data)
 {
     assert(id == 77);
@@ -60,6 +69,18 @@ static const lv_lib_pm_page_t s_page_b = {
     .name = "b",
     .build = build_b,
     .destroy = destroy_b,
+};
+
+static const lv_lib_pm_page_t s_page_home = {
+    .name = "home",
+    .build = build_home,
+    .destroy = destroy_home,
+};
+
+static const ui_page_lifecycle_resident_t s_home_lifecycle = {
+    .page_name = "home",
+    .will_leave = leave_home,
+    .did_enter = enter_home,
 };
 
 static const ui_app_descriptor_t s_app_a = {
@@ -180,6 +201,34 @@ int main(void)
     lv_lib_pm_notify(77, &s_a_states);
     assert(s_event_count == 19U && s_events[18] == 12);
 
-    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=observer transition=pending-destroy direct=immediate");
+    fake_lvgl_reset();
+    s_event_count = 0U;
+    lv_lib_pm_init();
+    app_registry_init();
+    assert(lv_lib_pm_register(&s_page_home) == ESP_OK);
+    assert(lv_lib_pm_register(&s_page_a) == ESP_OK);
+    assert(app_registry_register(&s_app_a) == ESP_OK);
+    ui_page_lifecycle_install(&s_home_lifecycle);
+
+    assert(lv_lib_pm_goto("home") == ESP_OK);
+    assert(s_event_count == 2U);
+    assert(s_events[0] == 20 && s_events[1] == 21);
+    assert(lv_lib_pm_goto("a") == ESP_OK);
+    assert(s_event_count == 5U);
+    assert(s_events[2] == 1);
+    assert(s_events[3] == 22);
+    assert(s_events[4] == 2);
+    fake_lvgl_fire_timers();
+    assert(s_event_count == 6U && s_events[5] == 23);
+
+    assert(lv_lib_pm_goto("home") == ESP_OK);
+    assert(s_event_count == 9U);
+    assert(s_events[6] == 20);
+    assert(s_events[7] == 4);
+    assert(s_events[8] == 21);
+    fake_lvgl_fire_timers();
+    assert(s_event_count == 10U && s_events[9] == 7);
+
+    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=composite home=resident transition=pending-destroy");
     return 0;
 }

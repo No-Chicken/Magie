@@ -41,7 +41,6 @@ function Get-WallpaperContractViolations {
 
     $violations = [Collections.Generic.List[string]]::new()
     foreach ($macro in @(
-        @('APP_UI_WALLPAPER_PAGE_ITEMS', '4U'),
         @('APP_UI_WALLPAPER_NAME_BYTES', '32U'),
         @('APP_UI_WALLPAPER_BLOB_KEY_BYTES', '32U'),
         @('APP_UI_WALLPAPER_PASSKEY_BYTES', '7U')
@@ -69,6 +68,7 @@ function Get-WallpaperContractViolations {
             'uint8_t\s+package_version\s*;',
             'uint16_t\s+frame_count\s*;',
             'uint32_t\s+duration_ticks\s*;',
+            'uint32_t\s+byte_length\s*;',
             'char\s+name\s*\[\s*APP_UI_WALLPAPER_NAME_BYTES\s*\]\s*;',
             'char\s+blob_key\s*\[\s*APP_UI_WALLPAPER_BLOB_KEY_BYTES\s*\]\s*;'
         )) {
@@ -88,6 +88,7 @@ function Get-WallpaperContractViolations {
             $violations.Add('STATE_POINTER')
         }
         foreach ($shape in @(
+            'app_ui_wallpaper_carousel_state_t\s+carousel\s*;',
             'uint32_t\s+playback_item_id\s*;',
             'uint32_t\s+playback_request_sequence\s*;',
             'app_ui_wallpaper_playback_permission_t\s+' +
@@ -100,16 +101,50 @@ function Get-WallpaperContractViolations {
                 $violations.Add("STATE_SHAPE_$shape")
             }
         }
-        if ($wallpaper.Groups['body'].Value -notmatch
-            'app_ui_wallpaper_item_t\s+items\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;') {
-            $violations.Add('STATE_ITEMS_SHAPE')
-        }
         if ($wallpaper.Groups['body'].Value -notmatch (
-                'uint8_t\s+transition_active\s*;\s*' +
+                'uint8_t\s+delete_state\s*;\s*' +
                 'uint16_t\s+rebind_error_code\s*;\s*' +
                 'uint8_t\s+rebind_state\s*;\s*' +
                 'uint8_t\s+rebind_seconds_remaining\s*;\s*$')) {
             $violations.Add('STATE_REBIND_NOT_APPEND_ONLY')
+        }
+    }
+
+    $slot = [regex]::Match(
+        $State,
+        '(?s)typedef\s+struct\s*\{(?<body>[^{}]*' +
+            'app_ui_wallpaper_item_t\s+item\s*;[^{}]*)\}\s*' +
+            'app_ui_wallpaper_slot_t\s*;')
+    if (-not $slot.Success -or $slot.Groups['body'].Value.Contains('*') -or
+        $slot.Groups['body'].Value -notmatch 'uint16_t\s+visible_index\s*;' -or
+        $slot.Groups['body'].Value -notmatch 'uint8_t\s+valid\s*;') {
+        $violations.Add('SLOT_SHAPE')
+    }
+    $carousel = [regex]::Match(
+        $State,
+        '(?s)typedef\s+struct\s*\{(?<body>[^{}]*' +
+            'app_ui_wallpaper_slot_t\s+previous\s*;[^{}]*)\}\s*' +
+            'app_ui_wallpaper_carousel_state_t\s*;')
+    if (-not $carousel.Success -or
+        $carousel.Groups['body'].Value.Contains('*')) {
+        $violations.Add('CAROUSEL_SHAPE')
+    } else {
+        foreach ($shape in @(
+            'uint32_t\s+catalog_revision\s*;',
+            'uint32_t\s+selected_item_id\s*;',
+            'uint16_t\s+selected_visible_index\s*;',
+            'uint16_t\s+total_count\s*;',
+            'app_ui_wallpaper_slot_t\s+previous\s*;',
+            'app_ui_wallpaper_slot_t\s+current\s*;',
+            'app_ui_wallpaper_slot_t\s+next\s*;',
+            'uint32_t\s+transition_target_item_id\s*;',
+            'uint16_t\s+transition_target_visible_index\s*;',
+            'int8_t\s+transition_direction\s*;',
+            'uint8_t\s+transition_active\s*;'
+        )) {
+            if ($carousel.Groups['body'].Value -notmatch $shape) {
+                $violations.Add("CAROUSEL_SHAPE_$shape")
+            }
         }
     }
 
@@ -135,9 +170,9 @@ function Get-WallpaperContractViolations {
         }
     }
 
-    if ($State -match '\bselected_index\b|\bslot\b' -or
-        $Command -match '\bselected_index\b|\bslot\b|wallpaper_select\s*\.\s*index') {
-        $violations.Add('INDEX_OR_SLOT_API')
+    if ($State -match '\bselected_index\b' -or
+        $Command -match '\bselected_index\b|wallpaper_select\s*\.\s*index') {
+        $violations.Add('LEGACY_INDEX_API')
     }
     return @($violations)
 }
@@ -187,8 +222,8 @@ if ($baseline.Count -ne 0) {
     throw "Wallpaper value contract violations: $($baseline -join ', ')"
 }
 foreach ($version in @(
-    @('APP_UI_MSG_VERSION', '10U'),
-    @('APP_UI_COMMAND_VERSION', '6U')
+    @('APP_UI_MSG_VERSION', '11U'),
+    @('APP_UI_COMMAND_VERSION', '7U')
 )) {
     if ($state + $command -notmatch (
             "(?m)^#define\s+$($version[0])\s+$($version[1])\s*$")) {
@@ -205,7 +240,10 @@ foreach ($errorPattern in @(
 }
 foreach ($commandName in @(
     'APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST',
-    'APP_UI_CMD_WALLPAPER_PLAYBACK_STOP'
+    'APP_UI_CMD_WALLPAPER_PLAYBACK_STOP',
+    'APP_UI_CMD_WALLPAPER_CATALOG_REQUEST',
+    'APP_UI_CMD_WALLPAPER_RADIO_START',
+    'APP_UI_CMD_WALLPAPER_RADIO_STOP'
 )) {
     if ($command -notmatch "\b$commandName\b") {
         throw "Animated wallpaper command missing: $commandName"
@@ -230,14 +268,14 @@ if (@(Get-WallpaperContractViolations `
     throw 'Size mutation was not rejected'
 }
 
-$itemsMutation = $state.Replace(
-    'app_ui_wallpaper_item_t items[APP_UI_WALLPAPER_PAGE_ITEMS];',
-    'app_ui_wallpaper_item_t *items;')
-$itemsViolations = @(Get-WallpaperContractViolations `
-    -State $itemsMutation -Command $command)
-if ($itemsViolations -cnotcontains 'STATE_POINTER' -or
-    $itemsViolations -cnotcontains 'STATE_ITEMS_SHAPE') {
-    throw 'State pointer mutation was not rejected'
+$carouselMutation = $state.Replace(
+    'app_ui_wallpaper_carousel_state_t carousel;',
+    'app_ui_wallpaper_carousel_state_t *carousel;')
+$carouselViolations = @(Get-WallpaperContractViolations `
+    -State $carouselMutation -Command $command)
+if ($carouselMutation -ceq $state -or
+    $carouselViolations -cnotcontains 'STATE_POINTER') {
+    throw 'Carousel pointer mutation was not rejected'
 }
 
 $rebindPointerMutation = $state.Replace(
@@ -322,25 +360,26 @@ foreach ($required in @(
     'atomic_store_explicit',
     'memory_order_acquire',
     'memory_order_release',
-    'session_epoch',
-    'task_wallpaper_worker_command_is_current',
-    'at most one in-flight',
-    'eventual teardown'
+    'catalog_epoch',
+    'radio_epoch',
+    'task_wallpaper_worker_command_is_current'
 )) {
     if (-not $task.Contains($required)) {
         throw "Wallpaper SPSC contract missing: $required"
     }
 }
-if ($task -notmatch '_Atomic\s+uint64_t\s+session_epoch\s*;') {
-    throw 'Wallpaper session epoch must be atomic uint64_t'
+if ($task -notmatch '_Atomic\s+uint64_t\s+catalog_epoch\s*;' -or
+    $task -notmatch '_Atomic\s+uint64_t\s+radio_epoch\s*;') {
+    throw 'Wallpaper catalog/radio epochs must be separate atomic uint64_t values'
 }
-if ($task -notmatch '_Atomic\s+bool\s+session_open\s*;') {
-    throw 'Wallpaper session-open flag must be atomic'
+if ($task -notmatch '_Atomic\s+bool\s+catalog_open\s*;' -or
+    $task -notmatch '_Atomic\s+bool\s+radio_open\s*;') {
+    throw 'Wallpaper catalog/radio open flags must be separate atomics'
 }
 
 foreach ($shape in @(
-    'wallpaper_cache_entry_t\s+entries\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
-    'uint32_t\s+desired_item_ids\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
+    'wallpaper_cache_entry_t\s+entries\s*\[\s*3U\s*\]\s*;',
+    'uint32_t\s+desired_item_ids\s*\[\s*3U\s*\]\s*;',
     'uint8_t\s+desired_count\s*;',
     'uint8_t\s+warm_cursor\s*;',
     'uint32_t\s+generation\s*;',
@@ -354,39 +393,85 @@ foreach ($shape in @(
 }
 if ($wallpaperControllerHeader -match '\bwallpaper_image_slot_t\b' -or
     $wallpaperControllerHeader -notmatch
-        'APP_UI_WALLPAPER_PAGE_ITEMS\s*==\s*4U' -or
-    $wallpaperControllerHeader -notmatch
         'BSP_WALLPAPER_RGB565_BYTES\s*==\s*434312U') {
     throw 'Wallpaper cache bounds or retired two-slot type regressed'
 }
 if ($wallpaperRepositoryHeader -notmatch (
-        '(?m)^#define\s+WALLPAPER_REPOSITORY_BUILTIN_COUNT\s+1U\s*$') -or
+        '(?m)^#define\s+WALLPAPER_REPOSITORY_BUILTIN_COUNT\s+4U\s*$') -or
     $wallpaperRepository -notmatch
         'config->custom_capacity\s*=\s*WALLPAPER_MANIFEST_MAX_ITEMS\s*;') {
-    throw 'Wallpaper durable repository must remain one built-in plus eight custom'
+    throw 'Wallpaper repository must expose four built-ins plus dynamic custom capacity'
 }
-if ($wallpaperController -notmatch (
-        '(?s)state->total_count\s*>\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +
-        'state->page_offset\s*!=\s*0U.*?' +
-        'state->item_count\s*!=\s*state->total_count')) {
-    throw 'Wallpaper full cache must reject paging or partial identity sets'
+if ($wallpaperController -notmatch
+        '(?s)static\s+bool\s+cache_state_is_bounded\s*\(.*?' +
+        'state->carousel\.previous\.valid.*?' +
+        'state->carousel\.current\.valid.*?' +
+        'state->carousel\.next\.valid') {
+    throw 'Wallpaper cache must consume the typed three-slot carousel window'
 }
 foreach ($identityFence in @(
-    'built_in_count\s*>\s*1U',
-    'custom_count\s*>\s*3U',
-    'item->item_id\s*==\s*prior->item_id',
-    'item->blob_key\s*,\s*prior->blob_key'
+    '(?m)^#define\s+WALLPAPER_CAROUSEL_SLOTS\s+3U\s*$',
+    'entry->item_id\s*!=\s*item->item_id',
+    'entry->blob_key\s*,\s*item->blob_key'
 )) {
     if ($wallpaperController -notmatch $identityFence) {
         throw "Wallpaper full-cache identity fence missing: $identityFence"
     }
 }
-if ($wallpaperController -match
-        'built_in_count\s*(?:!=\s*1U|==\s*0U|<\s*1U)' -or
-    $wallpaperController -match (
-        'items\s*\[\s*0U?\s*\]\s*\.\s*kind\s*!=\s*' +
-        'APP_UI_WALLPAPER_ITEM_BUILT_IN')) {
-    throw 'Wallpaper visible cache must allow zero built-ins and any order'
+if ($wallpaperController -match '\bAPP_UI_WALLPAPER_PAGE_ITEMS\b' -or
+    $wallpaperController -match '\bpage_offset\b|\bitem_count\b') {
+    throw 'Wallpaper controller retained the legacy full-page cache contract'
+}
+foreach ($invalidationFence in @(
+    'TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED',
+    'TASK_WALLPAPER_CATALOG_INVALIDATED_RESERVE_EVICTION',
+    'TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT',
+    'TASK_WALLPAPER_CATALOG_INVALIDATED_FACTORY_RESET',
+    'wallpaper_io_catalog_invalidation_latch',
+    'publish_catalog_invalidation'
+)) {
+    if (-not ($task + $worker).Contains($invalidationFence)) {
+        throw "Wallpaper catalog invalidation fence missing: $invalidationFence"
+    }
+}
+if ($task -notmatch (
+        '(?s)static\s+void\s+schedule_catalog_refresh\s*\(.*?' +
+        'if\s*\(\s*!enqueue_catalog_request\s*\(.*?' +
+        'catalog_refresh_pending\s*=\s*true') -or
+    $task -notmatch (
+        '(?s)static\s+bool\s+retry_catalog_refresh\s*\(.*?' +
+        '!enqueue_catalog_request\s*\(.*?return\s+false\s*;.*?' +
+        'catalog_refresh_pending\s*=\s*false') -or
+    $task -notmatch (
+        '(?s)bool\s+task_wallpaper_tick\s*\(.*?' +
+        'retry_catalog_refresh\s*\(\s*task\s*\)') -or
+    $task -notmatch (
+        '(?s)TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED.*?' +
+        'latest_catalog_request_sequence\s*=\s*0U\s*;.*?' +
+        'schedule_catalog_refresh')) {
+    throw 'Task-side catalog refresh is not retryable under command backpressure'
+}
+if ($worker -notmatch (
+        '(?s)static\s+bool\s+publish_catalog_invalidation\s*\(.*?' +
+        'if\s*\(\s*!publish_catalog_result\s*\(.*?' +
+        'return\s+false\s*;.*?' +
+        'wallpaper_io_catalog_invalidation_delivered') -or
+    $worker -notmatch (
+        '(?s)static\s+void\s+worker_task\s*\(.*?' +
+        'publish_catalog_invalidation\s*\(\s*worker\s*\)') -or
+    $worker -notmatch (
+        '(?s)static\s+bool\s+storage_begin\s*\(.*?' +
+        'revision_before.*?wallpaper_repository_reserve.*?' +
+        'revision_after.*?wallpaper_io_catalog_invalidation_latch') -or
+    $worker -notmatch (
+        '(?s)static\s+void\s+publish_transfer_state\s*\(.*?' +
+        'TASK_WALLPAPER_RESULT_COMMIT_COMPLETE.*?' +
+        'wallpaper_io_catalog_commit_delivery_complete') -or
+    $worker -notmatch (
+        '(?s)static\s+bool\s+perform_factory_reset\s*\(.*?' +
+        'wallpaper_repository_factory_reset.*?' +
+        'WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET')) {
+    throw 'Worker catalog invalidation is not latched and retried until delivery'
 }
 $timerViolations = @(
     Get-WallpaperTimerContractViolations `
@@ -474,5 +559,5 @@ foreach ($behavior in @(
 }
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +
-    'adversarial=6 spsc=atomic epoch=uint64 structure=bounded-full-cache ' +
-    'capacity=3-custom/4-total borrowed=1 timer-fenced=20ms values=locked')
+    'adversarial=6 spsc=atomic epochs=catalog/radio structure=typed-3-slot ' +
+    'builtins=4 capacity=dynamic borrowed=1 timer-fenced=20ms values=locked')

@@ -1147,9 +1147,9 @@ $requiredWallpaperContracts = [ordered]@{
     storage_leaf = 'eebadge_storage is the generic NVS/SPIFFS persistence leaf'
     spiffs_initialization = 'eebadge_storage alone owns SPIFFS mount, erased-partition detection, and first initialization'
     spiffs_scan_schedule = 'SPIFFS erased-partition scans use a 4 KiB bounded heap buffer and delay one FreeRTOS tick after each 64 KiB while data remains'
-    responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, Controller, View, and BSP image responsibilities remain separate'
-    dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> Controller/View'
-    image_read = 'Controller -> BSP image API -> eebadge_storage (read-only blob)'
+    responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, resident Home presenter, global rebind modal, Controller, View, and BSP image responsibilities remain separate'
+    dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> resident Home/global modal/current Controller'
+    image_read = 'Home or Controller -> BSP image API -> eebadge_storage (read-only blob)'
     callback_rule = 'Callbacks never call LVGL or Flash'
     ui_value_rule = 'Wallpaper UI state is pointer-free and value-only'
     worker_startup_owner = 'NVS, SPIFFS, repository, transfer-service, and BLE initialization execute on the 12,288-byte Wallpaper I/O worker stack'
@@ -1184,6 +1184,41 @@ if ($viewText -match
     $viewText -match
     '(?i)\b(?:wallpaper_repository|wallpaper_ble|ble_gap|ble_gatt)_\w+\s*\(') {
     throw 'Wallpaper View bypasses the Controller'
+}
+$homeWallpaperText = [IO.File]::ReadAllText(
+    (Join-Path $projectRoot (
+        'components/ui/pages/ui_page_home_wallpaper.c')),
+    [Text.Encoding]::UTF8)
+$rebindModalText = [IO.File]::ReadAllText(
+    (Join-Path $projectRoot (
+        'components/ui/pages/ui_wallpaper_rebind_modal.c')),
+    [Text.Encoding]::UTF8)
+$uiSourceText = [IO.File]::ReadAllText(
+    (Join-Path $projectRoot 'components/ui/ui.c'),
+    [Text.Encoding]::UTF8)
+if (-not $homeWallpaperText.Contains('app_ui_command_post(') -or
+    -not $homeWallpaperText.Contains(
+        'APP_UI_CMD_WALLPAPER_CATALOG_REQUEST') -or
+    -not $homeWallpaperText.Contains(
+        'bsp_wallpaper_image_load_rgb565(') -or
+    -not $homeWallpaperText.Contains('bsp_wallpaper_image_release(') -or
+    $homeWallpaperText -match
+        '(?i)wallpaper_(?:repository|transfer_service|ble_transport)_') {
+    throw 'Resident Home presenter bypasses typed events or the BSP image API'
+}
+if ($rebindModalText -match
+        '(?i)bsp_wallpaper|wallpaper_(?:repository|transfer_service|' +
+        'ble_transport|radio)|eebadge_(?:blob|kv|nvs|spiffs)' -or
+    $rebindModalText -notmatch 'APP_UI_CMD_HOLD_BEGIN' -or
+    $rebindModalText -notmatch 'APP_UI_CMD_HOLD_RELEASE' -or
+    $rebindModalText -notmatch 'APP_UI_CMD_HOLD_CANCEL') {
+    throw 'Global rebind modal crossed its typed value/hold-command boundary'
+}
+if ($uiSourceText -notmatch (
+        '(?s)ui_page_home_state\s*\(\s*&msg\s*\).*?' +
+        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\).*?' +
+        'app_registry_route_state\s*\(\s*&msg\s*\)')) {
+    throw 'Resident Home/global modal routing does not precede current-app routing'
 }
 
 $taskRuntimeText = [IO.File]::ReadAllText(

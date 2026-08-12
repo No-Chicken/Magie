@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include "app_events.h"
 #include "lv_lib_pm.h"
 
 #ifdef __cplusplus
@@ -14,6 +15,7 @@ extern "C" {
 #endif
 
 extern const lv_lib_pm_page_t ui_page_home;
+void ui_page_home_state(const app_ui_msg_t *message);
 
 #ifdef __cplusplus
 }

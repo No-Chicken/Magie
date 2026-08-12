@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "app.c"
         "tasks/task_runtime.c"
+        "tasks/task_runtime_command_router.c"
         "tasks/task_weather.c"
         "tasks/task_pomodoro.c"
         "tasks/task_codex_usage.c"

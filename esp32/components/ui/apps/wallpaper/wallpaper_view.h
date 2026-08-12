@@ -38,12 +38,6 @@ typedef enum {
 } wallpaper_view_mode_t;
 
 typedef struct {
-    bool visible;
-    uint8_t seconds_remaining;
-    char passkey[APP_UI_WALLPAPER_PASSKEY_BYTES];
-} wallpaper_view_pairing_t;
-
-typedef struct {
     const lv_image_dsc_t *current_image;
     const lv_image_dsc_t *neighbor_image;
     uint32_t current_item_id;
@@ -66,7 +60,6 @@ typedef struct {
     char title[WALLPAPER_VIEW_TITLE_BYTES];
     char status[WALLPAPER_VIEW_STATUS_BYTES];
     char detail[WALLPAPER_VIEW_DETAIL_BYTES];
-    wallpaper_view_pairing_t pairing;
 } wallpaper_view_render_data_t;
 
 typedef struct {

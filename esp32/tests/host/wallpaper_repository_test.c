@@ -514,14 +514,90 @@ static void test_storage_rejects_hostile_keys_before_backend_calls(void)
     assert(fake.blob_backend_calls == 0U);
 }
 
+static void test_four_product_builtins_have_stable_ids_and_asset_keys(void)
+{
+    static const char *const expected_ids[] = {
+        "eepaki",
+        "home_wallpaper_1",
+        "home_wallpaper_2",
+        "home_wallpaper_3",
+    };
+    static const char *const expected_asset_keys[] = {
+        "builtin/eepaki",
+        "builtin/home-1",
+        "builtin/home-2",
+        "builtin/home-3",
+    };
+
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    assert(WALLPAPER_REPOSITORY_BUILTIN_COUNT == 4U);
+    assert(wallpaper_repository_count() == 4U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
+    for (size_t index = 0U; index < 4U; ++index) {
+        const wallpaper_entry_t *entry =
+            wallpaper_repository_at(&fixture.repository, index);
+        assert(entry != NULL);
+        assert(entry->built_in);
+        assert(entry->available);
+        assert(entry->item_id ==
+               WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + index + 1U);
+        assert(strcmp(entry->id, expected_ids[index]) == 0);
+        assert(strcmp(entry->blob_key, expected_asset_keys[index]) == 0);
+    }
+}
+
+static void test_visible_catalog_filters_without_changing_durable_counts(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    const uint32_t opened_revision =
+        wallpaper_repository_catalog_revision(&fixture.repository);
+    assert(opened_revision != 0U);
+    assert(wallpaper_repository_catalog_count(&fixture.repository) == 4U);
+
+    assert(wallpaper_repository_delete(
+               &fixture.repository,
+               WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U) ==
+           WALLPAPER_REPOSITORY_DELETE_OK);
+    assert(wallpaper_repository_catalog_revision(&fixture.repository) !=
+           opened_revision);
+    assert(wallpaper_repository_catalog_count(&fixture.repository) == 3U);
+    assert(wallpaper_repository_catalog_at(&fixture.repository, 0U)->item_id ==
+           WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 2U);
+
+    uint32_t custom_id = 0U;
+    const uint32_t before_add =
+        wallpaper_repository_catalog_revision(&fixture.repository);
+    assert(add(&fixture, "Visible", "one", k_one_digest, &custom_id));
+    assert(wallpaper_repository_catalog_revision(&fixture.repository) !=
+           before_add);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
+    assert(wallpaper_repository_catalog_count(&fixture.repository) == 4U);
+    assert(wallpaper_repository_catalog_at(&fixture.repository, 3U)->item_id ==
+           custom_id);
+
+    fixture.repository.custom[0].available = false;
+    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
+    assert(wallpaper_repository_catalog_count(&fixture.repository) == 3U);
+    assert(wallpaper_repository_catalog_at(&fixture.repository, 3U) == NULL);
+    const uint32_t before_read =
+        wallpaper_repository_catalog_revision(&fixture.repository);
+    uint8_t byte = 0U;
+    assert(!wallpaper_repository_read(
+        &fixture.repository, custom_id, 0U, &byte, 1U));
+    assert(wallpaper_repository_catalog_revision(&fixture.repository) ==
+           before_read);
+}
+
 static void test_empty_repository_and_immutable_builtins(void)
 {
     fixture_t fixture;
     open_fixture(&fixture, 3U);
-    assert(WALLPAPER_REPOSITORY_BUILTIN_COUNT == 1U);
-    assert(wallpaper_repository_count() == 1U);
+    assert(WALLPAPER_REPOSITORY_BUILTIN_COUNT == 4U);
+    assert(wallpaper_repository_count() == 4U);
     assert(wallpaper_repository_custom_count(&fixture.repository) == 0U);
-    assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
     const wallpaper_entry_t *first =
         wallpaper_repository_at(&fixture.repository, 0U);
     assert(first != NULL);
@@ -531,27 +607,28 @@ static void test_empty_repository_and_immutable_builtins(void)
     assert(strcmp(first->title, "EEPaki") == 0);
     assert(strcmp(first->subtitle, "Built-in wallpaper") == 0);
     assert(wallpaper_repository_get(0U) == first);
-    assert(wallpaper_repository_get(1U) == NULL);
-    assert(wallpaper_repository_at(&fixture.repository, 1U) == NULL);
+    assert(wallpaper_repository_get(3U) != NULL);
+    assert(wallpaper_repository_get(4U) == NULL);
+    assert(wallpaper_repository_at(&fixture.repository, 4U) == NULL);
 }
 
 static void test_total_count_tracks_dynamic_custom_items(void)
 {
     fixture_t fixture;
     open_fixture(&fixture, 3U);
-    assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
 
     uint32_t ignored = 0U;
     assert(add(&fixture, "One", "one", k_one_digest, &ignored));
     assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
-    assert(wallpaper_repository_total_count(&fixture.repository) == 2U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 5U);
 
     assert(add(&fixture, "Two", "two", k_two_digest, &ignored));
     assert(add(&fixture, "Three", "three", k_three_digest, &ignored));
     assert(wallpaper_repository_custom_count(&fixture.repository) == 3U);
-    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 7U);
     assert(wallpaper_repository_at(&fixture.repository, 0U)->built_in);
-    for (size_t index = 1U; index < 4U; ++index) {
+    for (size_t index = 4U; index < 7U; ++index) {
         const wallpaper_entry_t *entry =
             wallpaper_repository_at(&fixture.repository, index);
         assert(entry != NULL);
@@ -1593,8 +1670,9 @@ static void test_builtin_delete_persists_and_factory_reset_restores(void)
                &fixture.repository, builtin_id) ==
            WALLPAPER_REPOSITORY_DELETE_OK);
     assert(fixture.repository.hidden_builtin_mask == UINT32_C(1));
-    assert(wallpaper_repository_total_count(&fixture.repository) == 0U);
-    assert(wallpaper_repository_at(&fixture.repository, 0U) == NULL);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 3U);
+    assert(wallpaper_repository_at(&fixture.repository, 0U)->item_id ==
+           WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 2U);
     assert(fixture.repository.config.custom_capacity == capacity);
     const eebadge_kv_store_t kv =
         fake_wallpaper_kv_store(&fixture.storage);
@@ -1613,14 +1691,14 @@ static void test_builtin_delete_persists_and_factory_reset_restores(void)
 
     reboot_fixture(&fixture, 3U);
     assert(fixture.repository.hidden_builtin_mask == UINT32_C(1));
-    assert(wallpaper_repository_total_count(&fixture.repository) == 0U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 3U);
     assert(wallpaper_repository_factory_reset(&fixture.repository));
     assert(fixture.repository.hidden_builtin_mask == 0U);
-    assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
     assert(fixture.repository.config.custom_capacity == capacity);
 
     reboot_fixture(&fixture, 3U);
-    assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
     assert(wallpaper_repository_at(&fixture.repository, 0U)->item_id ==
            builtin_id);
 }
@@ -1645,11 +1723,11 @@ static void test_builtin_delete_storage_failures_preserve_memory_and_disk(void)
                WALLPAPER_REPOSITORY_DELETE_STORAGE_IO);
         assert(fixture.storage.discard_calls == 1U);
         assert(fixture.repository.hidden_builtin_mask == 0U);
-        assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+        assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
 
         reboot_fixture(&fixture, 3U);
         assert(fixture.repository.hidden_builtin_mask == 0U);
-        assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+        assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
     }
 }
 
@@ -1760,7 +1838,7 @@ static void test_failed_custom_delete_is_not_committed_by_later_kv_commit(void)
     reboot_fixture(&fixture, 3U);
     assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
     assert(custom_at(&fixture, 0U)->item_id == item_id);
-    assert(wallpaper_repository_total_count(&fixture.repository) == 1U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 4U);
 }
 
 static void test_failed_delete_discards_pending_before_shared_commit(void)
@@ -1847,7 +1925,7 @@ static void test_failed_builtin_delete_is_not_committed_by_later_kv_commit(void)
     assert(add(&fixture, "One", "one", k_one_digest, &item_id));
 
     reboot_fixture(&fixture, 3U);
-    assert(wallpaper_repository_total_count(&fixture.repository) == 2U);
+    assert(wallpaper_repository_total_count(&fixture.repository) == 5U);
     assert(wallpaper_repository_at(&fixture.repository, 0U)->item_id ==
            builtin_id);
 }
@@ -2469,6 +2547,8 @@ int main(void)
     test_minimal_fifo_reservation_skips_protected_item();
     test_full_manifest_defers_replacement_and_protects_selection();
     test_storage_rejects_hostile_keys_before_backend_calls();
+    test_four_product_builtins_have_stable_ids_and_asset_keys();
+    test_visible_catalog_filters_without_changing_durable_counts();
     test_empty_repository_and_immutable_builtins();
     test_total_count_tracks_dynamic_custom_items();
     test_default_and_dynamic_capacity_append_order_and_ids();
@@ -2519,6 +2599,6 @@ int main(void)
     test_mixed_media_fifo_and_v1_recovery_preserve_static_blob();
     test_v1_open_normalization_is_manifest_read_only();
     test_v1_high_watermark_survives_read_only_reboot();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=56 interruptions=29 recovery=partial-complete probe_error=closed");
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=57 interruptions=29 recovery=partial-complete probe_error=closed");
     return 0;
 }

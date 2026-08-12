@@ -472,7 +472,7 @@ remaining byte count. Scheduling delays do not relax the complete all-`0xFF`
 requirement: a missing or zero-size partition, allocation/read failure, or any
 non-erased byte still prevents formatting.
 
-`protocol, transfer service, BLE provider, repository, business task, Controller, View, and BSP image responsibilities remain separate`:
+`protocol, transfer service, BLE provider, repository, business task, resident Home presenter, global rebind modal, Controller, View, and BSP image responsibilities remain separate`:
 
 - the protocol owns byte codecs and semantic validation;
 - the transfer service owns the transfer state machine and validation;
@@ -509,13 +509,13 @@ the Simulator is a compile-time or runtime firmware dependency.
 The only transfer and UI dataflow is:
 
 ```text
-NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> Controller/View
+NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> resident Home/global modal/current Controller
 ```
 
 The sole read-only display exception is:
 
 ```text
-Controller -> BSP image API -> eebadge_storage (read-only blob)
+Home or Controller -> BSP image API -> eebadge_storage (read-only blob)
 ```
 
 This exception does not permit any other UI dependency on app providers,
@@ -547,41 +547,43 @@ The two manifest slots are generation-ordered, checksummed records.
 Unreferenced or partial committed blobs are reconciled without exposing an
 invalid gallery entry.
 
-`Factory reset removes Owner, both manifests, staging, and all custom blobs; the immutable built-in remains`.
-`The physical repository provides one immutable EEPaki built-in plus three custom FIFO entries; stable item IDs remain value-owned while the current physical capacity is fixed`.
-The physical repository is currently hard-bounded to at most three custom
-entries and four total entries. A hidden or deleted built-in remains compiled
-but is omitted from repository enumeration, so a visible nonempty set may
-contain zero or one built-in in any position and at most three custom
-identities. The Wallpaper UI accepts one
-complete, unpaged identity set only: `page_offset == 0`,
-`item_count == total_count`, and `total_count <=
-APP_UI_WALLPAPER_PAGE_ITEMS`. Increasing that product capacity requires a
-coordinated repository, UI cache, PSRAM-budget, and architecture-test change.
-The complete set contains at most one built-in and at most three custom
-identities. Unknown kinds, duplicate item IDs, duplicate custom blob keys,
-multiple built-ins, and a fourth custom identity fail closed before any image
-allocation or asynchronous warmup.
+`Factory reset removes Owner, both manifests, staging, and all custom blobs; the four immutable compiled built-ins remain`.
+`The repository provides four immutable compiled built-ins plus dynamically reported custom capacity; the UI publishes only a pointer-free previous/current/next carousel window while stable item IDs remain value-owned`.
+The four compiled descriptors are resolved only by the UI asset registry from
+stable built-in asset keys. Hidden built-ins and unavailable or corrupt custom
+entries remain part of durable repository accounting where required, but are
+omitted from the visible catalog. Custom capacity comes from the repository
+and Storage Info contract rather than a UI constant.
+
+Catalog state carries an independent nonzero revision and a typed three-slot
+window around the stable selected item. The zero-, one-, and two-item cases
+degrade explicitly; three or more visible items materialize only previous,
+current, and next. Commit, FIFO reserve eviction, delete, availability change,
+and factory reset refresh this window without implicitly selecting a newly
+uploaded item. Catalog and radio traffic have separate epochs, so stopping
+advertising cannot invalidate carousel or playback results.
 
 ### 15.4 BSP image ownership and forbidden edges
 
 `The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime`.
-The Controller owns a bounded cache for the complete current visible identity
-set: zero or one built-in plus at most three custom images, four total. It
-materializes metadata first, retains matching ready entries by stable item ID,
-and warms only missing custom images, one per `lv_async_call`. While warmup is
-active, `cache_loading` and `input_enabled` make loading authoritative and
-disable finger navigation, so a drag never performs Flash I/O.
+Home and the Wallpaper management Controller each consume the same typed
+three-slot carousel contract and never materialize more than three custom
+surfaces. They materialize metadata first, retain matching ready entries by
+stable item ID and blob key, and warm only missing custom images, one per
+generation-fenced LVGL timer tick. Management defers warmup while the Home
+transition is active, so the outgoing Home screen releases its borrowed
+surfaces before management allocates replacements; the global live custom
+surface peak therefore remains three.
 
-Every asynchronous warmup callback carries the current Controller generation
+Every asynchronous warmup callback carries the current presenter generation
 token. Build replacement, leave, destroy, direct exit, and identity
-replacement cancel the scheduled callback with `lv_async_call_cancel`,
-advance the generation, detach the View, and release Controller-owned custom
-buffers through `bsp_wallpaper_image_release`. Removed identities become
-stale, remain borrowed through the current render, and are released only after
-the View has received replacement descriptors. Failed identities are not
-retried by unrelated sequence or status updates; leaving and re-entering
-creates a fresh bounded cache and is the retry path.
+replacement cancel the scheduled timer, advance the generation, detach the
+View, and release presenter-owned custom buffers through
+`bsp_wallpaper_image_release`. Removed identities become stale, remain
+borrowed through the current render, and are released only after replacement
+descriptors are installed. Failed identities are not retried by unrelated
+sequence or status updates; leaving and re-entering creates a fresh bounded
+cache and is the retry path.
 
 The View receives only borrowed `const lv_image_dsc_t *` descriptors for the
 duration of the Controller-owned cache. It never owns or releases pixel
@@ -727,8 +729,9 @@ committed cleanup.
 
 Every path preserves committed static and animated items. The committed path
 alone performs success-only staging cleanup. Gallery/modal values remain
-bounded, pointer-free copies; the dedicated modal alone blocks Wallpaper
-interaction while the passkey is live.
+bounded, pointer-free copies. The rebind modal is a global `lv_layer_top()`
+overlay routed before the active app, and it alone blocks interaction and
+animation playback while the passkey is live.
 
 Allowing any nearby phone to request the visible single-connection window is
 an accepted proximity availability risk: an untrusted requester can occupy the

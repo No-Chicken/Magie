@@ -2347,14 +2347,11 @@ static void test_worker_playback_seam_preserves_staging(void)
     assert(!fixture.service.playback_active);
     wallpaper_transfer_service_set_playback_active(&fixture.service, true);
     wallpaper_io_playback_close(&fixture.service);
-    assert(!fixture.service.playback_active);
-    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    assert(fixture.service.playback_active);
     wallpaper_io_playback_radio_stop(&fixture.service);
-    assert(!fixture.service.playback_active);
-    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    assert(fixture.service.playback_active);
     wallpaper_io_playback_session_replace(&fixture.service);
-    assert(!fixture.service.playback_active);
-    wallpaper_transfer_service_set_playback_active(&fixture.service, true);
+    assert(fixture.service.playback_active);
     wallpaper_io_playback_teardown(&fixture.service);
     assert(!fixture.service.playback_active);
 }
@@ -2774,6 +2771,53 @@ static void test_staging_only_abort_preserves_open_playback_and_repository(void)
     assert(fixture.service.repository_capacity == repository_capacity);
 }
 
+static void test_catalog_invalidation_latch_coalesces_until_delivery(void)
+{
+    wallpaper_io_catalog_invalidation_t invalidation = {0};
+    assert(!wallpaper_io_catalog_invalidation_pending(&invalidation));
+
+    wallpaper_io_catalog_invalidation_latch(
+        &invalidation,
+        WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION, 7U);
+    assert(wallpaper_io_catalog_invalidation_pending(&invalidation));
+    assert(invalidation.reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION);
+    assert(invalidation.catalog_revision == 7U);
+
+    wallpaper_io_catalog_invalidation_latch(
+        &invalidation,
+        WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION, 9U);
+    assert(invalidation.catalog_revision == 9U);
+    wallpaper_io_catalog_commit_delivery_complete(
+        &invalidation, 12U, false);
+    assert(invalidation.reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT);
+    assert(invalidation.catalog_revision == 12U);
+    wallpaper_io_catalog_invalidation_latch(
+        &invalidation,
+        WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET, 10U);
+    wallpaper_io_catalog_invalidation_latch(
+        &invalidation,
+        WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION, 11U);
+    assert(invalidation.reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET);
+    assert(invalidation.catalog_revision == 10U);
+
+    wallpaper_io_catalog_invalidation_delivered(&invalidation);
+    assert(!wallpaper_io_catalog_invalidation_pending(&invalidation));
+
+    wallpaper_io_catalog_commit_delivery_complete(
+        &invalidation, 13U, true);
+    assert(!wallpaper_io_catalog_invalidation_pending(&invalidation));
+
+    wallpaper_io_catalog_commit_delivery_complete(
+        &invalidation, 14U, false);
+    assert(wallpaper_io_catalog_invalidation_pending(&invalidation));
+    wallpaper_io_catalog_commit_delivery_complete(
+        &invalidation, 14U, true);
+    assert(!wallpaper_io_catalog_invalidation_pending(&invalidation));
+}
+
 static void test_staging_only_abort_failure_is_retryable_across_reboot(void)
 {
     fixture_t fixture;
@@ -3063,6 +3107,7 @@ int main(void)
     test_v2_validation_status_and_playback_gate();
     test_worker_playback_seam_preserves_staging();
     test_worker_progress_uses_staging_total_length();
+    test_catalog_invalidation_latch_coalesces_until_delivery();
     test_worker_validator_seam_budgets_maps_and_releases();
     test_worker_commit_seam_routes_v1_and_verified_v2_media();
     test_successful_commit_with_zero_item_id_is_not_published();

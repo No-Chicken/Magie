@@ -1889,10 +1889,10 @@ foreach ($token in $deleteCommandTokens) {
     }
 }
 foreach ($contract in @(
-    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 6U\r?$';
-       Failure = 'Animated wallpaper command ABI version was not advanced to 6' },
-    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 10U\r?$';
-       Failure = 'Wallpaper rebind state ABI version was not advanced to 10' },
+    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 7U\r?$';
+       Failure = 'Wallpaper catalog/radio command ABI version was not advanced to 7' },
+    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 11U\r?$';
+       Failure = 'Wallpaper typed-carousel state ABI version was not advanced to 11' },
     @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001';
        Failure = 'Wallpaper delete failure UI-only ABI value is missing' },
     @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002';
@@ -1947,7 +1947,7 @@ $deleteCountIndex = $deleteWorkerBody.IndexOf(
 $deleteResultIndex = $deleteWorkerBody.IndexOf(
     'TASK_WALLPAPER_RESULT_DELETE_ITEM', $deleteRepositoryIndex)
 $deleteRefreshIndex = $deleteWorkerBody.IndexOf(
-    'publish_repository_page', $deleteResultIndex)
+    'refresh_storage_info', $deleteCountIndex)
 if ($activeDeleteGuardIndex -lt 0 -or
     $activeDeleteGuardIndex -ge $deleteRepositoryIndex -or
     $deleteWorkerBody -notmatch (
@@ -1955,39 +1955,35 @@ if ($activeDeleteGuardIndex -lt 0 -or
         'TASK_WALLPAPER_RESULT_DELETE_ITEM.*?' +
         '\.result\s*=\s*map_delete_result\s*\(\s*' +
         'WALLPAPER_REPOSITORY_DELETE_STORAGE_IO\s*\).*?' +
-        'publish_business_result.*?return\s+false\s*;.*?' +
+        'publish_catalog_result.*?return\s+false\s*;.*?' +
         'wallpaper_repository_delete')) {
     $failures.Add(
         'Authoritative active-transfer guard does not fail before deletion')
 }
 if ($deleteRepositoryIndex -lt 0 -or
     $deleteCountIndex -le $deleteRepositoryIndex -or
-    $deleteResultIndex -le $deleteCountIndex -or
-    $deleteRefreshIndex -le $deleteResultIndex) {
+    $deleteRefreshIndex -le $deleteCountIndex -or
+    $deleteResultIndex -le $deleteRefreshIndex) {
     $failures.Add(
-        'Delete order is not repository -> count -> typed result -> refresh')
+        'Delete order is not repository -> count/storage-info -> typed result')
 }
 if ($deleteWorkerBody -notmatch (
         '(?s)if\s*\(\s*delete_result\s*==\s*' +
         'WALLPAPER_REPOSITORY_DELETE_OK\s*\)\s*\{.*?' +
         'wallpaper_transfer_service_set_repository_count.*?' +
+        'refresh_storage_info.*?' +
         'TASK_WALLPAPER_RESULT_DELETE_ITEM.*?' +
-        'if\s*\(\s*delete_result\s*==\s*' +
-        'WALLPAPER_REPOSITORY_DELETE_OK\s*&&\s*' +
-        'delete_result_published\s*\)\s*\{.*?' +
-        'publish_repository_page\s*\(\s*worker\s*,\s*0U')) {
+        'publish_catalog_result')) {
     $failures.Add(
-        'Delete count/window publication is not success-only at offset 0')
+        'Delete count/storage-info update is not success-only before typed result')
 }
 if ($deleteWorkerBody -match (
-        '\(void\)\s*publish_business_result\s*\(') -or
+        '\(void\)\s*publish_catalog_result\s*\(') -or
     $deleteWorkerBody -notmatch (
         '(?s)delete_result_published\s*=\s*' +
-        'publish_business_result.*?' +
-        'delete_result\s*==\s*WALLPAPER_REPOSITORY_DELETE_OK\s*&&\s*' +
-        'delete_result_published.*?publish_repository_page')) {
+        'publish_catalog_result')) {
     $failures.Add(
-        'Delete result/page delivery is not checked after slot reservation')
+        'Delete result delivery is not retained after slot reservation')
 }
 if ($deleteWorkerBody -match (
         '\(void\)\s*wallpaper_transfer_service_set_repository_count') -or
@@ -1996,7 +1992,7 @@ if ($deleteWorkerBody -match (
         'wallpaper_transfer_service_set_repository_count.*?' +
         'if\s*\(\s*!repository_count_synced\s*\).*?ESP_LOGE.*?' +
         '\.result\s*=\s*delete_result_code\s*,.*?' +
-        'publish_repository_page')) {
+        'publish_catalog_result')) {
     $failures.Add(
         'Post-delete repository-count invariant result is ignored')
 }
@@ -2192,54 +2188,49 @@ if ($taskHeader -notmatch (
     $closedLifecycleAcquireIndex = $closedLifecycleBody.IndexOf(
         'task_wallpaper_try_acquire_lifecycle')
     $closedLifecycleSessionIndex = $closedLifecycleBody.IndexOf(
-        '&task->session_open')
+        '&task->radio_open')
     $closedLifecycleRollbackIndex = $closedLifecycleBody.IndexOf(
         'task_wallpaper_rollback_lifecycle')
     if ($closedLifecycleAcquireIndex -lt 0 -or
         $closedLifecycleSessionIndex -le $closedLifecycleAcquireIndex -or
         $closedLifecycleRollbackIndex -le $closedLifecycleSessionIndex -or
         $closedLifecycleBody -notmatch (
-            '(?s)atomic_load_explicit\s*\(\s*&task->session_open\s*,\s*' +
+            '(?s)atomic_load_explicit\s*\(\s*&task->radio_open\s*,\s*' +
             'memory_order_acquire\s*\).*?' +
             'task_wallpaper_rollback_lifecycle\s*\(\s*' +
             'task\s*,\s*\*previous_owner\s*\).*?return\s+false\s*;')) {
         $failures.Add(
-            'Closed lifecycle admission does not CAS before session check and exact rollback')
+            'Closed lifecycle admission does not CAS before radio check and exact rollback')
     }
 }
-$openSessionBody = Get-CFunctionBody -Text $task -Name 'open_session'
-$openOwnerIndex = $openSessionBody.IndexOf(
-    'try_acquire_io_owner')
-$openStateMutationIndex = $openSessionBody.IndexOf(
-    'wallpaper_state_open_app')
-$openLastEnqueueIndex = $openSessionBody.LastIndexOf(
-    'enqueue_worker_command_unchecked')
-$openOwnerReleaseIndex = $openSessionBody.IndexOf(
-    'release_io_owner')
-$openFinalReturnIndex = $openSessionBody.LastIndexOf(
-    'return opened;')
-$openOwnerReleaseCount = [regex]::Matches(
-    $openSessionBody, '\brelease_io_owner\s*\(').Count
-$openReturnCount = [regex]::Matches(
-    $openSessionBody, '\breturn\b').Count
-if ($openOwnerIndex -lt 0 -or
-    $openStateMutationIndex -le $openOwnerIndex -or
-    $openLastEnqueueIndex -le $openStateMutationIndex -or
-    $openOwnerReleaseIndex -le $openLastEnqueueIndex -or
-    $openFinalReturnIndex -le $openOwnerReleaseIndex -or
-    $openOwnerReleaseCount -ne 1 -or
-    $openReturnCount -ne 2 -or
-    $openSessionBody -notmatch (
-        '(?s)if\s*\(\s*!try_acquire_io_owner\s*\(\s*task\s*,\s*' +
-        'TASK_WALLPAPER_IO_OWNER_LIFECYCLE\s*\)\s*\)\s*\{\s*' +
-        'return\s+false\s*;\s*\}')) {
+$requestCatalogBody = Get-CFunctionBody -Text $task -Name 'request_catalog'
+if ($requestCatalogBody -notmatch (
+        '(?s)command_queue_has_capacity.*?catalog_open.*?' +
+        'advance_epoch\s*\(\s*&task->catalog_epoch\s*\).*?' +
+        'catalog_open\s*,\s*true.*?enqueue_catalog_request') -or
+    $requestCatalogBody -match 'try_acquire_io_owner|radio_open') {
     $failures.Add(
-        'OPEN does not hold an IDLE-to-LIFECYCLE CAS through its final enqueue')
+        'Resident catalog request is not independent from radio/I/O ownership')
 }
-$closeSessionBody = Get-CFunctionBody -Text $task -Name 'close_session'
-if ($closeSessionBody.Contains('release_io_owner')) {
+$startRadioBody = Get-CFunctionBody -Text $task -Name 'try_start_radio'
+if ($startRadioBody -notmatch (
+        '(?s)radio_start_pending.*?WALLPAPER_PAGE_CAROUSEL.*?radio_open.*?' +
+        'command_queue_has_capacity.*?' +
+        'advance_epoch\s*\(\s*&task->radio_epoch\s*\).*?' +
+        'radio_open\s*,\s*true.*?' +
+        'TASK_WALLPAPER_WORKER_RADIO_START')) {
+    $failures.Add('Explicit radio start lacks its own epoch and command admission')
+}
+$stopRadioBody = Get-CFunctionBody -Text $task -Name 'stop_radio'
+if ($stopRadioBody -notmatch (
+        '(?s)radio_open.*?command_queue_has_capacity\s*\(\s*task\s*,\s*' +
+        '2U\s*,\s*true\s*\).*?radio_open\s*,\s*false.*?' +
+        'TASK_WALLPAPER_WORKER_CANCEL_TRANSFER.*?' +
+        'TASK_WALLPAPER_WORKER_RADIO_STOP') -or
+    $stopRadioBody -match
+        'release_io_owner|clear_playback_permission|catalog_open') {
     $failures.Add(
-        'Session close clears ownership before the worker closes transfer I/O')
+        'Radio stop clears catalog/playback/ownership before worker teardown')
 }
 
 $controlBody = Get-CFunctionBody -Text $worker -Name (
@@ -2386,7 +2377,7 @@ $resetAcquireIndex = $performFactoryResetBody.IndexOf(
 $resetCloseIndex = $performFactoryResetBody.IndexOf(
     'wallpaper_transfer_service_close')
 $resetEpochIndex = $performFactoryResetBody.IndexOf(
-    'worker->active_session_epoch = 0U')
+    'worker->active_radio_epoch = 0U')
 $resetTransportIndex = $performFactoryResetBody.IndexOf(
     'wallpaper_ble_transport_factory_reset')
 $resetRepositoryIndex = $performFactoryResetBody.IndexOf(
@@ -2401,7 +2392,7 @@ $resetReleaseIndex = $performFactoryResetBody.IndexOf(
     'task_wallpaper_release_lifecycle')
 foreach ($resetSideEffect in @(
     @{ Name = 'transfer close'; Index = $resetCloseIndex },
-    @{ Name = 'session epoch reset'; Index = $resetEpochIndex },
+    @{ Name = 'radio epoch reset'; Index = $resetEpochIndex },
     @{ Name = 'transport reset'; Index = $resetTransportIndex },
     @{ Name = 'repository reset'; Index = $resetRepositoryIndex },
     @{ Name = 'owner reset'; Index = $resetOwnerStoreIndex },
@@ -2447,7 +2438,7 @@ if (-not $cleanupStartBody.Contains('close_transfer_and_release')) {
 $workerExitCloseIndex = $workerTaskBody.LastIndexOf(
     'close_transfer_and_release')
 $workerExitEpochIndex = $workerTaskBody.LastIndexOf(
-    'worker->active_session_epoch = 0U')
+    'worker->active_catalog_epoch = 0U')
 if ($workerExitCloseIndex -lt 0 -or
     $workerExitEpochIndex -le $workerExitCloseIndex) {
     $failures.Add(
@@ -2533,7 +2524,7 @@ foreach ($token in @(
 if ($task -notmatch (
         '(?s)TASK_WALLPAPER_RESULT_DELETE_ITEM.*?' +
         'APP_UI_WALLPAPER_ERROR_DELETE_FAILED.*?' +
-        'TASK_WALLPAPER_WORKER_LOAD_PAGE')) {
+        'schedule_catalog_refresh')) {
     $failures.Add(
         'Failed or stale deletion does not request repository reconciliation')
 }

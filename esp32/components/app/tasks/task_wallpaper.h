@@ -22,36 +22,36 @@ typedef enum {
     TASK_WALLPAPER_WORKER_RADIO_START = 0,
     TASK_WALLPAPER_WORKER_RADIO_STOP,
     TASK_WALLPAPER_WORKER_CANCEL_TRANSFER,
-    TASK_WALLPAPER_WORKER_LOAD_PAGE,
+    TASK_WALLPAPER_WORKER_LOAD_CAROUSEL,
     TASK_WALLPAPER_WORKER_DELETE_ITEM,
     TASK_WALLPAPER_WORKER_PLAYBACK_START,
     TASK_WALLPAPER_WORKER_PLAYBACK_STOP
 } task_wallpaper_worker_command_type_t;
 
 typedef struct {
-    uint64_t session_epoch;
+    uint64_t catalog_epoch;
+    uint64_t radio_epoch;
     task_wallpaper_worker_command_type_t type;
-    uint16_t page_offset;
+    uint16_t selected_visible_index;
     uint32_t item_id;
     uint32_t request_sequence;
 } task_wallpaper_worker_command_t;
 
 typedef enum {
-    TASK_WALLPAPER_RESULT_REPOSITORY_PAGE = 0,
+    TASK_WALLPAPER_RESULT_CATALOG = 0,
     TASK_WALLPAPER_RESULT_BLE_STATUS,
     TASK_WALLPAPER_RESULT_TRANSFER_STATUS,
     TASK_WALLPAPER_RESULT_COMMIT_COMPLETE,
     TASK_WALLPAPER_RESULT_DELETE_ITEM,
-    TASK_WALLPAPER_RESULT_PLAYBACK_GATE
+    TASK_WALLPAPER_RESULT_PLAYBACK_GATE,
+    TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED
 } task_wallpaper_worker_result_type_t;
 
 typedef struct {
-    uint16_t total_count;
+    uint32_t request_sequence;
     uint16_t custom_capacity;
-    uint16_t page_offset;
-    uint8_t item_count;
-    app_ui_wallpaper_item_t items[APP_UI_WALLPAPER_PAGE_ITEMS];
-} task_wallpaper_repository_page_t;
+    app_ui_wallpaper_carousel_state_t carousel;
+} task_wallpaper_catalog_result_t;
 
 typedef struct {
     uint8_t lifecycle;
@@ -90,36 +90,37 @@ typedef struct {
     bool allowed;
 } task_wallpaper_playback_gate_result_t;
 
+typedef enum {
+    TASK_WALLPAPER_CATALOG_INVALIDATED_RESERVE_EVICTION = 0,
+    TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT,
+    TASK_WALLPAPER_CATALOG_INVALIDATED_FACTORY_RESET,
+} task_wallpaper_catalog_invalidation_reason_t;
+
 typedef struct {
-    uint64_t session_epoch;
+    task_wallpaper_catalog_invalidation_reason_t reason;
+    uint32_t catalog_revision;
+} task_wallpaper_catalog_invalidation_result_t;
+
+typedef struct {
+    uint64_t catalog_epoch;
+    uint64_t radio_epoch;
     task_wallpaper_worker_result_type_t type;
     union {
-        task_wallpaper_repository_page_t repository;
+        task_wallpaper_catalog_result_t catalog;
         task_wallpaper_ble_result_t ble;
         task_wallpaper_transfer_result_t transfer;
         task_wallpaper_commit_result_t commit;
         task_wallpaper_delete_result_t delete_item;
         task_wallpaper_playback_gate_result_t playback_gate;
+        task_wallpaper_catalog_invalidation_result_t
+            catalog_invalidation;
     } payload;
 } task_wallpaper_worker_result_t;
 
 /*
- * C11 SPSC channels:
- * - worker_result_queue producer: Wallpaper I/O worker
- * - worker_result_queue consumer: business runtime task
- * - worker_command_queue producer: business runtime task
- * - worker_command_queue consumer: Wallpaper I/O worker
- *
- * Head and tail are monotonic sequence counters. Neither task resets the
- * other task's live counter. The producer publishes an entry with a release
- * store to head; the consumer observes head with an acquire load, then frees
- * the entry with a release store to tail.
- *
- * Worker integration permits at most one in-flight command action. The worker
- * revalidates RADIO_START and LOAD_PAGE immediately before their side effect.
- * CANCEL_TRANSFER and RADIO_STOP are never epoch-discarded, which preserves
- * FIFO and eventual teardown before commands from a later OPEN. Worker
- * results remain fenced by both session_open and session_epoch.
+ * C11 SPSC channels. Catalog/delete/playback traffic is fenced by
+ * catalog_epoch; BLE/transfer/Rebind traffic is fenced by radio_epoch.
+ * CANCEL_TRANSFER, RADIO_STOP, and PLAYBACK_STOP are non-discardable.
  */
 typedef struct {
     task_wallpaper_worker_result_t
@@ -143,23 +144,32 @@ typedef struct {
     uint32_t sequence;
     uint32_t playback_item_id;
     uint32_t playback_request_sequence;
+    uint32_t pending_playback_item_id;
+    uint32_t pending_playback_request_sequence;
     app_ui_wallpaper_playback_permission_t playback_permission;
     uint32_t pending_delete_item_id;
-    _Atomic uint64_t session_epoch;
-    _Atomic bool session_open;
+    _Atomic uint64_t catalog_epoch;
+    _Atomic uint64_t radio_epoch;
+    _Atomic bool catalog_open;
+    _Atomic bool radio_open;
     _Atomic(task_wallpaper_io_owner_t) io_owner;
     _Atomic uint32_t selected_item_id;
-    uint16_t repository_refresh_offset;
+    uint32_t catalog_request_sequence;
+    uint32_t latest_catalog_request_sequence;
+    uint32_t refresh_item_id;
+    uint16_t refresh_visible_index;
     uint8_t worker_results_per_tick;
     uint8_t delete_state;
     bool dirty;
     bool exit_requested;
-    bool repository_refresh_pending;
+    bool catalog_refresh_pending;
+    bool radio_start_pending;
+    bool playback_start_pending;
 } task_wallpaper_t;
 
 void task_wallpaper_init(task_wallpaper_t *task);
-uint64_t task_wallpaper_session_epoch(
-    const task_wallpaper_t *task);
+uint64_t task_wallpaper_catalog_epoch(const task_wallpaper_t *task);
+uint64_t task_wallpaper_radio_epoch(const task_wallpaper_t *task);
 task_wallpaper_io_owner_t task_wallpaper_io_owner(
     const task_wallpaper_t *task);
 uint32_t task_wallpaper_selected_item_id(

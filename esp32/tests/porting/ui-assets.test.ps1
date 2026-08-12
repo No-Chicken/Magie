@@ -120,9 +120,13 @@ $wallpaperGeneratorPath = Join-Path $uiRoot (
 $wallpaperViewPath = Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c'
 $wallpaperControllerPath = Join-Path $uiRoot (
     'apps/wallpaper/wallpaper_controller.c')
+$wallpaperRegistryPath = Join-Path $uiRoot (
+    'assets/wallpaper/wallpaper_asset_registry.c')
+$uiImagesHeaderPath = Join-Path $uiRoot 'images/ui_images.h'
 foreach ($required in @(
     $wallpaperPngPath, $wallpaperGeneratorPath, $wallpaperViewPath,
-    $wallpaperControllerPath
+    $wallpaperControllerPath, $wallpaperRegistryPath,
+    $uiImagesHeaderPath
 )) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Missing reproducible built-in Wallpaper input/tool: $required"
@@ -132,6 +136,8 @@ foreach ($required in @(
 $obsoleteWallpaperNames = @('aurora', 'sunset', 'ocean', 'bloom')
 $wallpaperView = Get-Content -Raw -LiteralPath $wallpaperViewPath
 $wallpaperController = Get-Content -Raw -LiteralPath $wallpaperControllerPath
+$wallpaperRegistry = Get-Content -Raw -LiteralPath $wallpaperRegistryPath
+$uiImagesHeader = Get-Content -Raw -LiteralPath $uiImagesHeaderPath
 if ($wallpaperView -match
     '(?im)^\s*#\s*include\s*[<"]wallpaper_assets\.h[>"]') {
     throw 'Wallpaper View must not include the Wallpaper asset header'
@@ -186,30 +192,55 @@ if ($descriptorMatches.Count -ne 1 -or
 $controllerAssetReferences = @(
     [regex]::Matches(
         $wallpaperController,
-        '\b(?<name>wallpaper_asset_[A-Za-z0-9_]+)\b') |
+        '\b(?<name>wallpaper_asset_(?!registry(?:_|\b))[A-Za-z0-9_]+)\b') |
         ForEach-Object { $_.Groups['name'].Value } |
         Sort-Object -Unique
 )
-if ($controllerAssetReferences.Count -ne 1 -or
-    $controllerAssetReferences[0] -cne
-        'wallpaper_asset_eepaki') {
-    throw 'Wallpaper Controller must resolve only the EEPaki built-in descriptor'
+if ($controllerAssetReferences.Count -ne 0 -or
+    $wallpaperController -notmatch
+        '\bwallpaper_asset_registry_find\s*\(') {
+    throw 'Wallpaper Controller must resolve built-ins only through the asset registry'
 }
 if ($wallpaperView -match '&wallpaper_asset_[A-Za-z0-9_]+') {
     throw 'Wallpaper View must consume only Controller-provided descriptors'
 }
-$declaredAssetNames = @(
-    $declarationMatches |
-        ForEach-Object {
-            [regex]::Match(
-                $_.Value,
-                'LV_IMAGE_DECLARE\((?<name>wallpaper_asset_[A-Za-z0-9_]+)\)'
-            ).Groups['name'].Value
-        }
+$registryDescriptorReferences = @(
+    [regex]::Matches(
+        $wallpaperRegistry,
+        '&(?<name>(?:wallpaper_asset_eepaki|img_wallpaper_[123]))\b') |
+        ForEach-Object { $_.Groups['name'].Value } |
+        Sort-Object -Unique
 )
-if ($declaredAssetNames -cnotcontains
-    $controllerAssetReferences[0]) {
-    throw 'Wallpaper Controller references an asset symbol absent from its header'
+$expectedRegistryDescriptors = @(
+    'img_wallpaper_1',
+    'img_wallpaper_2',
+    'img_wallpaper_3',
+    'wallpaper_asset_eepaki'
+)
+if ($registryDescriptorReferences.Count -ne
+        $expectedRegistryDescriptors.Count) {
+    throw 'Wallpaper registry must resolve exactly four built-in descriptors'
+}
+foreach ($descriptor in $expectedRegistryDescriptors) {
+    if ($registryDescriptorReferences -cnotcontains $descriptor) {
+        throw "Wallpaper registry descriptor missing: $descriptor"
+    }
+}
+foreach ($mapping in @(
+        '"builtin/eepaki", &wallpaper_asset_eepaki',
+        '"builtin/home-1", &img_wallpaper_1',
+        '"builtin/home-2", &img_wallpaper_2',
+        '"builtin/home-3", &img_wallpaper_3')) {
+    if (-not $wallpaperRegistry.Contains($mapping)) {
+        throw "Wallpaper registry mapping missing: $mapping"
+    }
+}
+foreach ($mainDescriptor in @(
+        'img_wallpaper_1', 'img_wallpaper_2', 'img_wallpaper_3')) {
+    if (-not $uiImagesHeader.Contains(
+            "LV_IMAGE_DECLARE($mainDescriptor);")) {
+        throw "Main Wallpaper declaration missing: $mainDescriptor"
+    }
 }
 if (-not $wallpaperSource.Contains(
         '.w = 466, .h = 466, .stride = 932') -or

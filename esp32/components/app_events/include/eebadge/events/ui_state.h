@@ -7,9 +7,8 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 10U
+#define APP_UI_MSG_VERSION 11U
 #define APP_UI_QUEUE_CAPACITY 16U
-#define APP_UI_WALLPAPER_PAGE_ITEMS 4U
 #define APP_UI_WALLPAPER_NAME_BYTES 32U
 #define APP_UI_WALLPAPER_BLOB_KEY_BYTES 32U
 #define APP_UI_WALLPAPER_PASSKEY_BYTES 7U
@@ -118,22 +117,41 @@ typedef struct {
     uint8_t package_version;
     uint16_t frame_count;
     uint32_t duration_ticks;
+    uint32_t byte_length;
     char name[APP_UI_WALLPAPER_NAME_BYTES];
     char blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES];
 } app_ui_wallpaper_item_t;
 
 typedef struct {
+    uint16_t visible_index;
+    uint8_t valid;
+    uint8_t reserved;
+    app_ui_wallpaper_item_t item;
+} app_ui_wallpaper_slot_t;
+
+typedef struct {
+    uint32_t catalog_revision;
     uint32_t selected_item_id;
+    uint16_t selected_visible_index;
+    uint16_t total_count;
+    app_ui_wallpaper_slot_t previous;
+    app_ui_wallpaper_slot_t current;
+    app_ui_wallpaper_slot_t next;
+    uint32_t transition_target_item_id;
+    uint16_t transition_target_visible_index;
+    int8_t transition_direction;
+    uint8_t transition_active;
+} app_ui_wallpaper_carousel_state_t;
+
+typedef struct {
+    app_ui_wallpaper_carousel_state_t carousel;
     uint32_t playback_item_id;
     uint32_t playback_request_sequence;
     app_ui_wallpaper_playback_permission_t playback_permission;
     uint32_t transfer_received_bytes;
     uint32_t transfer_total_bytes;
-    uint16_t total_count;
     uint16_t custom_capacity;
-    uint16_t page_offset;
     uint16_t error_code;
-    uint8_t item_count;
     uint8_t page;
     uint8_t hold_active;
     uint8_t hold_percent;
@@ -141,12 +159,7 @@ typedef struct {
     uint8_t ble_lifecycle;
     uint8_t ble_status;
     char passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES];
-    app_ui_wallpaper_item_t items[APP_UI_WALLPAPER_PAGE_ITEMS];
     uint8_t delete_state;
-    uint16_t focused_visible_index;
-    uint16_t transition_target_visible_index;
-    int8_t transition_direction;
-    uint8_t transition_active;
     uint16_t rebind_error_code;
     uint8_t rebind_state;
     uint8_t rebind_seconds_remaining;

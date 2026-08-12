@@ -7,7 +7,7 @@
 #include "eebadge/storage.h"
 #include "wallpaper_manifest.h"
 
-#define WALLPAPER_REPOSITORY_BUILTIN_COUNT 1U
+#define WALLPAPER_REPOSITORY_BUILTIN_COUNT 4U
 #define WALLPAPER_REPOSITORY_BUILTIN_ID_BASE UINT32_C(0x80000000)
 #define WALLPAPER_REPOSITORY_SHA256_BYTES 32U
 #define WALLPAPER_REPOSITORY_STAGING_KEY "wp_staging.bin"
@@ -73,6 +73,7 @@ typedef struct {
     bool reservation_active;
     uint32_t reservation_expected_bytes;
     uint32_t reservation_protected_item_id;
+    uint32_t catalog_revision;
 } wallpaper_repository_t;
 
 void wallpaper_repository_default_config(
@@ -117,6 +118,12 @@ const wallpaper_entry_t *wallpaper_repository_custom_at(
     const wallpaper_repository_t *repository, size_t index);
 const wallpaper_entry_t *wallpaper_repository_at(
     const wallpaper_repository_t *repository, size_t index);
+uint32_t wallpaper_repository_catalog_revision(
+    const wallpaper_repository_t *repository);
+size_t wallpaper_repository_catalog_count(
+    const wallpaper_repository_t *repository);
+const wallpaper_entry_t *wallpaper_repository_catalog_at(
+    const wallpaper_repository_t *repository, size_t visible_index);
 bool wallpaper_repository_read(
     const wallpaper_repository_t *repository, uint32_t item_id,
     uint32_t offset, uint8_t *bytes, size_t length);

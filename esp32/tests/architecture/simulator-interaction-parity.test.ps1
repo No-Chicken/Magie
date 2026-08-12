@@ -418,13 +418,21 @@ if ($wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_HOME\b' -or
         '\bWALLPAPER_PAGE_(?:GALLERY|FULLSCREEN)\b') {
     throw 'Firmware Wallpaper page ABI is not HOME/CAROUSEL'
 }
-if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 10U\r?$') {
-    throw 'Firmware UI message ABI is not version 10'
+if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 11U\r?$' -or
+    $commands -notmatch '(?m)^#define APP_UI_COMMAND_VERSION 7U\r?$') {
+    throw 'Firmware UI message/command ABI is not version 11/7'
 }
 foreach ($fieldContract in @(
+    'uint32_t\s+byte_length\s*;',
+    'app_ui_wallpaper_carousel_state_t\s+carousel\s*;',
+    'uint32_t\s+catalog_revision\s*;',
     'uint32_t\s+selected_item_id\s*;',
+    'uint16_t\s+selected_visible_index\s*;',
     'uint16_t\s+total_count\s*;',
-    'uint16_t\s+focused_visible_index\s*;',
+    'app_ui_wallpaper_slot_t\s+previous\s*;',
+    'app_ui_wallpaper_slot_t\s+current\s*;',
+    'app_ui_wallpaper_slot_t\s+next\s*;',
+    'uint32_t\s+transition_target_item_id\s*;',
     'uint16_t\s+transition_target_visible_index\s*;',
     'int8_t\s+transition_direction\s*;',
     'uint8_t\s+transition_active\s*;',
@@ -434,6 +442,15 @@ foreach ($fieldContract in @(
 )) {
     if ($states -notmatch $fieldContract) {
         throw "Published Wallpaper ABI field missing: $fieldContract"
+    }
+}
+foreach ($commandContract in @(
+    'APP_UI_CMD_WALLPAPER_CATALOG_REQUEST',
+    'APP_UI_CMD_WALLPAPER_RADIO_START',
+    'APP_UI_CMD_WALLPAPER_RADIO_STOP'
+)) {
+    if ($commands -notmatch "\b$commandContract\b") {
+        throw "Published Wallpaper command missing: $commandContract"
     }
 }
 foreach ($rebindState in @(
@@ -552,6 +569,21 @@ foreach ($entry in @(
         Pattern = (
             '(?s)add_executable\s*\(\s*' +
             'app_interaction_bindings_test\b')
+    },
+    @{
+        Name = 'Firmware wallpaper_catalog_task_test'
+        Text = $hostCMake
+        Pattern = '(?s)add_executable\s*\(\s*wallpaper_catalog_task_test\b'
+    },
+    @{
+        Name = 'Firmware home_wallpaper_test'
+        Text = $hostCMake
+        Pattern = '(?s)add_executable\s*\(\s*home_wallpaper_test\b'
+    },
+    @{
+        Name = 'Firmware wallpaper_rebind_modal_test'
+        Text = $hostCMake
+        Pattern = '(?s)add_executable\s*\(\s*wallpaper_rebind_modal_test\b'
     }
 )) {
     if ($entry.Text -notmatch $entry.Pattern) {
@@ -571,7 +603,10 @@ foreach ($simulatorTest in @(
 }
 foreach ($firmwareTest in @(
     'domain_models_test.c',
-    'app_interaction_bindings_test.c'
+    'app_interaction_bindings_test.c',
+    'wallpaper_catalog_task_test.c',
+    'home_wallpaper_test.c',
+    'wallpaper_rebind_modal_test.c'
 )) {
     if (-not (Test-Path -LiteralPath (
             Join-Path $hostTestsRoot $firmwareTest) -PathType Leaf)) {
@@ -580,6 +615,6 @@ foreach ($firmwareTest in @(
 }
 
 Write-Output (
-    'EEBADGE_SIMULATOR_PARITY_OK source=locked abi=wallpaper-v10 ' +
+    'EEBADGE_SIMULATOR_PARITY_OK source=locked abi=wallpaper-v11-command-v7 ' +
     'semantic_entries=simulator+firmware icons=3 hold_arc=420 ' +
     'direct_exit=1')

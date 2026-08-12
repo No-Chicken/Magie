@@ -4,26 +4,126 @@
 #include <stddef.h>
 #include <string.h>
 
-static void clear_page_items(wallpaper_state_t *state)
+static bool item_is_valid(const app_ui_wallpaper_item_t *item)
 {
-    state->item_count = 0U;
-    memset(state->items, 0, sizeof(state->items));
+    return item != NULL && item->item_id != WALLPAPER_NO_ITEM_ID &&
+           item->available != 0U &&
+           item->kind <= APP_UI_WALLPAPER_ITEM_CUSTOM &&
+           (item->media_kind == APP_UI_WALLPAPER_MEDIA_STATIC ||
+            item->media_kind == APP_UI_WALLPAPER_MEDIA_ANIMATION);
 }
 
-static void clear_transition(wallpaper_state_t *state)
+static bool slot_is_valid(
+    const app_ui_wallpaper_slot_t *slot, uint16_t total_count)
 {
-    state->transition_direction = 0;
-    state->transition_active = false;
-    state->transition_target_visible_index =
-        state->total_count == 0U
-            ? WALLPAPER_NO_VISIBLE_INDEX
-            : state->focused_visible_index;
+    return slot != NULL && slot->valid == 1U &&
+           slot->reserved == 0U &&
+           slot->visible_index < total_count &&
+           item_is_valid(&slot->item);
 }
 
-static void clear_focus(wallpaper_state_t *state)
+static bool slot_identity_equal(
+    const app_ui_wallpaper_slot_t *left,
+    const app_ui_wallpaper_slot_t *right)
 {
-    state->focused_item_id = WALLPAPER_NO_ITEM_ID;
-    state->focused_visible_index = 0U;
+    return left->visible_index == right->visible_index &&
+           left->item.item_id == right->item.item_id;
+}
+
+static bool carousel_is_valid(
+    const app_ui_wallpaper_carousel_state_t *carousel)
+{
+    if (carousel == NULL) {
+        return false;
+    }
+    if (carousel->total_count == 0U) {
+        return carousel->previous.valid == 0U &&
+               carousel->current.valid == 0U &&
+               carousel->next.valid == 0U &&
+               carousel->selected_item_id == WALLPAPER_NO_ITEM_ID &&
+               carousel->transition_active == 0U;
+    }
+    if (carousel->catalog_revision == 0U ||
+        !slot_is_valid(&carousel->previous, carousel->total_count) ||
+        !slot_is_valid(&carousel->current, carousel->total_count) ||
+        !slot_is_valid(&carousel->next, carousel->total_count) ||
+        carousel->selected_item_id != carousel->current.item.item_id ||
+        carousel->selected_visible_index !=
+            carousel->current.visible_index) {
+        return false;
+    }
+
+    const uint16_t selected = carousel->selected_visible_index;
+    const uint16_t expected_previous = (uint16_t)(
+        (selected + carousel->total_count - 1U) %
+        carousel->total_count);
+    const uint16_t expected_next = (uint16_t)(
+        (selected + 1U) % carousel->total_count);
+    if (carousel->previous.visible_index != expected_previous ||
+        carousel->next.visible_index != expected_next) {
+        return false;
+    }
+    if (carousel->total_count == 1U) {
+        if (!slot_identity_equal(&carousel->previous,
+                                 &carousel->current) ||
+            !slot_identity_equal(&carousel->next,
+                                 &carousel->current)) {
+            return false;
+        }
+    } else if (carousel->total_count == 2U) {
+        if (!slot_identity_equal(&carousel->previous,
+                                 &carousel->next) ||
+            slot_identity_equal(&carousel->previous,
+                                &carousel->current)) {
+            return false;
+        }
+    } else if (slot_identity_equal(&carousel->previous,
+                                   &carousel->current) ||
+               slot_identity_equal(&carousel->next,
+                                   &carousel->current) ||
+               slot_identity_equal(&carousel->previous,
+                                   &carousel->next)) {
+        return false;
+    }
+
+    if (carousel->transition_active != 0U) {
+        const app_ui_wallpaper_slot_t *target = NULL;
+        if (carousel->transition_direction == 1) {
+            target = &carousel->next;
+        } else if (carousel->transition_direction == -1) {
+            target = &carousel->previous;
+        } else {
+            return false;
+        }
+        return carousel->transition_target_item_id ==
+                   target->item.item_id &&
+               carousel->transition_target_visible_index ==
+                   target->visible_index;
+    }
+    return carousel->transition_direction == 0 &&
+           carousel->transition_target_item_id ==
+               carousel->selected_item_id &&
+           carousel->transition_target_visible_index ==
+               carousel->selected_visible_index;
+}
+
+static void normalize_carousel(
+    app_ui_wallpaper_carousel_state_t *carousel)
+{
+    if (carousel->total_count == 0U) {
+        carousel->selected_visible_index =
+            WALLPAPER_NO_VISIBLE_INDEX;
+        carousel->transition_target_visible_index =
+            WALLPAPER_NO_VISIBLE_INDEX;
+        return;
+    }
+    app_ui_wallpaper_slot_t *slots[] = {
+        &carousel->previous, &carousel->current, &carousel->next};
+    for (size_t index = 0U; index < 3U; ++index) {
+        slots[index]->item.name[APP_UI_WALLPAPER_NAME_BYTES - 1U] = '\0';
+        slots[index]->item
+            .blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES - 1U] = '\0';
+    }
 }
 
 void wallpaper_state_init(wallpaper_state_t *state)
@@ -33,7 +133,9 @@ void wallpaper_state_init(wallpaper_state_t *state)
     }
     memset(state, 0, sizeof(*state));
     state->page = WALLPAPER_PAGE_HOME;
-    state->transition_target_visible_index =
+    state->carousel.selected_visible_index =
+        WALLPAPER_NO_VISIBLE_INDEX;
+    state->carousel.transition_target_visible_index =
         WALLPAPER_NO_VISIBLE_INDEX;
     state->delete_visible_index = WALLPAPER_NO_VISIBLE_INDEX;
     state->ble_lifecycle = APP_UI_WALLPAPER_BLE_CLOSED;
@@ -42,200 +144,19 @@ void wallpaper_state_init(wallpaper_state_t *state)
 
 bool wallpaper_state_is_empty(const wallpaper_state_t *state)
 {
-    return state == NULL || state->total_count == 0U;
+    return state == NULL || state->carousel.total_count == 0U;
 }
 
-static bool item_is_focusable(
-    const app_ui_wallpaper_item_t *item)
+bool wallpaper_state_set_carousel(
+    wallpaper_state_t *state,
+    const app_ui_wallpaper_carousel_state_t *carousel)
 {
-    return item != NULL &&
-           item->item_id != WALLPAPER_NO_ITEM_ID &&
-           item->available != 0U;
-}
-
-static bool find_item(
-    const app_ui_wallpaper_item_t *items, size_t item_count,
-    uint32_t item_id, size_t *index_out)
-{
-    if (items == NULL || item_id == WALLPAPER_NO_ITEM_ID) {
+    if (state == NULL || !carousel_is_valid(carousel)) {
         return false;
     }
-    for (size_t index = 0U; index < item_count; ++index) {
-        if (item_is_focusable(&items[index]) &&
-            items[index].item_id == item_id) {
-            if (index_out != NULL) {
-                *index_out = index;
-            }
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool find_first_available(
-    const app_ui_wallpaper_item_t *items, size_t item_count,
-    size_t *index_out)
-{
-    if (items == NULL) {
-        return false;
-    }
-    for (size_t index = 0U; index < item_count; ++index) {
-        if (item_is_focusable(&items[index])) {
-            if (index_out != NULL) {
-                *index_out = index;
-            }
-            return true;
-        }
-    }
-    return false;
-}
-
-bool wallpaper_state_set_repository_page(
-    wallpaper_state_t *state, uint16_t total_count,
-    uint16_t custom_capacity, uint16_t page_offset,
-    const app_ui_wallpaper_item_t *items, size_t item_count)
-{
-    if (state == NULL ||
-        item_count > APP_UI_WALLPAPER_PAGE_ITEMS ||
-        (item_count != 0U && items == NULL) ||
-        page_offset > total_count ||
-        item_count > (size_t)(total_count - page_offset)) {
-        return false;
-    }
-
-    app_ui_wallpaper_item_t bounded[APP_UI_WALLPAPER_PAGE_ITEMS] = {0};
-    for (size_t index = 0U; index < item_count; ++index) {
-        bounded[index] = items[index];
-        bounded[index].name[APP_UI_WALLPAPER_NAME_BYTES - 1U] = '\0';
-        bounded[index]
-            .blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES - 1U] = '\0';
-    }
-
-    if (total_count == 0U) {
-        state->total_count = 0U;
-        state->custom_capacity = custom_capacity;
-        state->page_offset = 0U;
-        clear_page_items(state);
-        clear_focus(state);
-        clear_transition(state);
-        return true;
-    }
-
-    if (state->transition_active &&
-        state->transition_target_visible_index < total_count) {
-        const uint16_t target_page_offset = (uint16_t)(
-            state->transition_target_visible_index -
-            state->transition_target_visible_index %
-                APP_UI_WALLPAPER_PAGE_ITEMS);
-        if (page_offset != target_page_offset) {
-            return false;
-        }
-        if (state->transition_target_visible_index < page_offset) {
-            return false;
-        }
-        const uint16_t target_window_index = (uint16_t)(
-            state->transition_target_visible_index - page_offset);
-        if (target_window_index >= item_count ||
-            !item_is_focusable(&bounded[target_window_index])) {
-            return false;
-        }
-    }
-
-    size_t focused_window_index = 0U;
-    const bool retains_focus = find_item(
-        bounded, item_count, state->focused_item_id,
-        &focused_window_index);
-    size_t first_available_index = 0U;
-    const bool has_first_available = find_first_available(
-        bounded, item_count, &first_available_index);
-    const bool transition_target_valid =
-        state->transition_active &&
-        state->transition_target_visible_index < total_count;
-    if ((!state->transition_active ||
-         !transition_target_valid) &&
-        !retains_focus && !has_first_available) {
-        return false;
-    }
-
-    state->total_count = total_count;
-    state->custom_capacity = custom_capacity;
-    state->page_offset = page_offset;
-    clear_page_items(state);
-    memcpy(state->items, bounded, sizeof(bounded));
-    state->item_count = (uint8_t)item_count;
-
-    if (state->transition_active) {
-        if (state->transition_target_visible_index >= total_count) {
-            clear_transition(state);
-            if (retains_focus) {
-                state->focused_visible_index =
-                    (uint16_t)(page_offset + focused_window_index);
-            } else {
-                state->focused_item_id =
-                    bounded[first_available_index].item_id;
-                state->focused_visible_index =
-                    (uint16_t)(page_offset + first_available_index);
-                clear_transition(state);
-            }
-        }
-        return true;
-    }
-
-    state->focused_item_id =
-        bounded[retains_focus
-                    ? focused_window_index
-                    : first_available_index]
-            .item_id;
-    state->focused_visible_index =
-        (uint16_t)(
-            page_offset +
-            (retains_focus
-                 ? focused_window_index
-                 : first_available_index));
-    clear_transition(state);
-    return true;
-}
-
-bool wallpaper_state_set_repository_page_after_delete(
-    wallpaper_state_t *state, uint16_t deleted_visible_index,
-    uint16_t total_count, uint16_t custom_capacity,
-    uint16_t page_offset,
-    const app_ui_wallpaper_item_t *items, size_t item_count)
-{
-    if (state == NULL) {
-        return false;
-    }
-    if (total_count == 0U) {
-        return wallpaper_state_set_repository_page(
-            state, total_count, custom_capacity, page_offset,
-            items, item_count);
-    }
-    const uint16_t focused_index =
-        deleted_visible_index < total_count
-            ? deleted_visible_index
-            : (uint16_t)(total_count - 1U);
-    if (focused_index < page_offset) {
-        return false;
-    }
-    const uint16_t relative_index =
-        (uint16_t)(focused_index - page_offset);
-    if (relative_index >= item_count ||
-        items == NULL ||
-        !item_is_focusable(&items[relative_index])) {
-        return false;
-    }
-    wallpaper_state_t next = *state;
-    next.focused_item_id = WALLPAPER_NO_ITEM_ID;
-    next.transition_active = false;
-    if (!wallpaper_state_set_repository_page(
-            &next, total_count, custom_capacity, page_offset,
-            items, item_count)) {
-        return false;
-    }
-    next.focused_item_id = next.items[relative_index].item_id;
-    next.focused_visible_index = focused_index;
-    clear_transition(&next);
-    *state = next;
+    app_ui_wallpaper_carousel_state_t next = *carousel;
+    normalize_carousel(&next);
+    state->carousel = next;
     return true;
 }
 
@@ -261,22 +182,22 @@ bool wallpaper_state_back_home(wallpaper_state_t *state)
 
 static bool focus(wallpaper_state_t *state, int8_t direction)
 {
-    if (state == NULL || state->page != WALLPAPER_PAGE_CAROUSEL ||
-        wallpaper_state_is_empty(state) || state->transition_active) {
+    if (state == NULL || wallpaper_state_is_empty(state) ||
+        state->carousel.transition_active != 0U ||
+        (direction != -1 && direction != 1)) {
+        return false;
+    }
+    const app_ui_wallpaper_slot_t *target = direction > 0
+        ? &state->carousel.next : &state->carousel.previous;
+    if (target->valid == 0U) {
         return false;
     }
     wallpaper_state_cancel_hold(state);
-    state->transition_target_visible_index =
-        direction > 0
-            ? (uint16_t)(
-                  (state->focused_visible_index + 1U) %
-                  state->total_count)
-            : (uint16_t)(
-                  (state->focused_visible_index +
-                   state->total_count - 1U) %
-                  state->total_count);
-    state->transition_direction = direction;
-    state->transition_active = true;
+    state->carousel.transition_target_item_id = target->item.item_id;
+    state->carousel.transition_target_visible_index =
+        target->visible_index;
+    state->carousel.transition_direction = direction;
+    state->carousel.transition_active = 1U;
     return true;
 }
 
@@ -293,25 +214,9 @@ bool wallpaper_state_focus_previous(wallpaper_state_t *state)
 bool wallpaper_state_finish_transition(
     wallpaper_state_t *state, uint32_t target_item_id)
 {
-    if (state == NULL || !state->transition_active ||
-        target_item_id == WALLPAPER_NO_ITEM_ID ||
-        state->transition_target_visible_index <
-            state->page_offset) {
-        return false;
-    }
-    const uint16_t relative_index = (uint16_t)(
-        state->transition_target_visible_index -
-        state->page_offset);
-    if (relative_index >= state->item_count ||
-        !item_is_focusable(&state->items[relative_index]) ||
-        state->items[relative_index].item_id != target_item_id) {
-        return false;
-    }
-    state->focused_item_id = target_item_id;
-    state->focused_visible_index =
-        state->transition_target_visible_index;
-    clear_transition(state);
-    return true;
+    return state != NULL && state->carousel.transition_active != 0U &&
+           target_item_id != WALLPAPER_NO_ITEM_ID &&
+           state->carousel.transition_target_item_id == target_item_id;
 }
 
 void wallpaper_state_cancel_transition(wallpaper_state_t *state)
@@ -319,35 +224,29 @@ void wallpaper_state_cancel_transition(wallpaper_state_t *state)
     if (state == NULL) {
         return;
     }
-    clear_transition(state);
+    state->carousel.transition_active = 0U;
+    state->carousel.transition_direction = 0;
+    state->carousel.transition_target_item_id =
+        state->carousel.selected_item_id;
+    state->carousel.transition_target_visible_index =
+        state->carousel.total_count == 0U
+            ? WALLPAPER_NO_VISIBLE_INDEX
+            : state->carousel.selected_visible_index;
 }
 
 bool wallpaper_state_select_item(
     wallpaper_state_t *state, uint32_t item_id)
 {
-    if (state == NULL || state->page != WALLPAPER_PAGE_CAROUSEL ||
-        item_id == WALLPAPER_NO_ITEM_ID) {
+    if (state == NULL || item_id == WALLPAPER_NO_ITEM_ID ||
+        wallpaper_state_is_empty(state)) {
         return false;
     }
-    if (state->transition_active) {
-        if (item_id == state->focused_item_id) {
-            wallpaper_state_cancel_transition(state);
-            return true;
-        }
-        return wallpaper_state_finish_transition(state, item_id);
+    if (item_id == state->carousel.selected_item_id) {
+        const bool changed = state->carousel.transition_active != 0U;
+        wallpaper_state_cancel_transition(state);
+        return changed;
     }
-    size_t item_index = 0U;
-    if (!find_item(
-            state->items, state->item_count, item_id,
-            &item_index)) {
-        return false;
-    }
-    state->focused_item_id = item_id;
-    state->focused_visible_index =
-        (uint16_t)(state->page_offset + item_index);
-    clear_transition(state);
-    wallpaper_state_cancel_hold(state);
-    return true;
+    return wallpaper_state_finish_transition(state, item_id);
 }
 
 static bool valid_six_digit_passkey(const char *passkey_text)
@@ -356,14 +255,28 @@ static bool valid_six_digit_passkey(const char *passkey_text)
         return false;
     }
     for (size_t index = 0U;
-         index < APP_UI_WALLPAPER_PASSKEY_BYTES - 1U;
-         ++index) {
+         index < APP_UI_WALLPAPER_PASSKEY_BYTES - 1U; ++index) {
         if (passkey_text[index] == '\0' ||
             !isdigit((unsigned char)passkey_text[index])) {
             return false;
         }
     }
     return passkey_text[APP_UI_WALLPAPER_PASSKEY_BYTES - 1U] == '\0';
+}
+
+static bool error_is_ui_local(uint16_t error_code)
+{
+    return error_code == APP_UI_WALLPAPER_ERROR_DELETE_FAILED ||
+           error_code ==
+               APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE;
+}
+
+static void set_radio_error(
+    wallpaper_state_t *state, uint16_t error_code)
+{
+    if (!error_is_ui_local(state->error_code)) {
+        state->error_code = error_code;
+    }
 }
 
 bool wallpaper_state_set_ble_status(
@@ -375,17 +288,19 @@ bool wallpaper_state_set_ble_status(
     const bool shows_passkey =
         rebind_state == APP_UI_WALLPAPER_REBIND_ARMED ||
         rebind_state == APP_UI_WALLPAPER_REBIND_PAIRING;
-    if (state == NULL ||
-        lifecycle > APP_UI_WALLPAPER_BLE_STOPPING ||
+    if (state == NULL || lifecycle > APP_UI_WALLPAPER_BLE_STOPPING ||
         status > APP_UI_WALLPAPER_BLE_STATUS_ERROR ||
-        error_code > APP_UI_WALLPAPER_ERROR_DELETE_FAILED ||
+        error_code > APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE ||
         rebind_state > APP_UI_WALLPAPER_REBIND_TERMINAL ||
-        (shows_passkey && !valid_six_digit_passkey(passkey_text))) {
+        (shows_passkey &&
+         (!valid_six_digit_passkey(passkey_text) ||
+          rebind_seconds_remaining == 0U ||
+          rebind_seconds_remaining > 30U))) {
         return false;
     }
     state->ble_lifecycle = lifecycle;
     state->ble_status = status;
-    state->error_code = error_code;
+    set_radio_error(state, error_code);
     memset(state->passkey_text, 0, sizeof(state->passkey_text));
     if (shows_passkey) {
         memcpy(state->passkey_text, passkey_text,
@@ -393,14 +308,10 @@ bool wallpaper_state_set_ble_status(
     }
     state->rebind_error_code =
         rebind_state == APP_UI_WALLPAPER_REBIND_TERMINAL
-            ? rebind_error_code
-            : 0U;
+            ? rebind_error_code : 0U;
     state->rebind_state = rebind_state;
-    state->rebind_seconds_remaining = shows_passkey
-        ? (rebind_seconds_remaining > 30U
-               ? 30U
-               : rebind_seconds_remaining)
-        : 0U;
+    state->rebind_seconds_remaining =
+        shows_passkey ? rebind_seconds_remaining : 0U;
     return true;
 }
 
@@ -409,42 +320,46 @@ bool wallpaper_state_set_transfer_status(
     uint32_t total_bytes, uint16_t error_code)
 {
     if (state == NULL ||
-        error_code > APP_UI_WALLPAPER_ERROR_DELETE_FAILED ||
+        error_code > APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE ||
         (total_bytes == 0U && received_bytes != 0U) ||
         received_bytes > total_bytes) {
         return false;
     }
     state->transfer_received_bytes = received_bytes;
     state->transfer_total_bytes = total_bytes;
-    state->error_code = error_code;
-    if (error_code != APP_UI_WALLPAPER_ERROR_NONE) {
-        state->ble_status = APP_UI_WALLPAPER_BLE_STATUS_ERROR;
-    } else {
-        state->ble_status =
-            total_bytes == 0U
-                ? APP_UI_WALLPAPER_BLE_STATUS_READY
-                : APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING;
-    }
+    set_radio_error(state, error_code);
+    state->ble_status = error_code != APP_UI_WALLPAPER_ERROR_NONE
+        ? APP_UI_WALLPAPER_BLE_STATUS_ERROR
+        : (total_bytes == 0U
+               ? APP_UI_WALLPAPER_BLE_STATUS_READY
+               : APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING);
     return true;
 }
 
-void wallpaper_state_clear_transient(wallpaper_state_t *state)
+void wallpaper_state_clear_radio(wallpaper_state_t *state)
 {
     if (state == NULL) {
         return;
     }
     state->ble_lifecycle = APP_UI_WALLPAPER_BLE_CLOSED;
     state->ble_status = APP_UI_WALLPAPER_BLE_STATUS_IDLE;
-    state->error_code = APP_UI_WALLPAPER_ERROR_NONE;
+    set_radio_error(state, APP_UI_WALLPAPER_ERROR_NONE);
     state->transfer_received_bytes = 0U;
     state->transfer_total_bytes = 0U;
-    state->delete_visible_index = WALLPAPER_NO_VISIBLE_INDEX;
-    state->delete_refresh_pending = false;
     memset(state->passkey_text, 0, sizeof(state->passkey_text));
     state->rebind_error_code = 0U;
     state->rebind_state = APP_UI_WALLPAPER_REBIND_IDLE;
     state->rebind_seconds_remaining = 0U;
-    wallpaper_state_cancel_transition(state);
+}
+
+void wallpaper_state_clear_transient(wallpaper_state_t *state)
+{
+    wallpaper_state_clear_radio(state);
+    if (state == NULL) {
+        return;
+    }
+    state->delete_visible_index = WALLPAPER_NO_VISIBLE_INDEX;
+    state->delete_refresh_pending = false;
     wallpaper_state_cancel_hold(state);
 }
 
@@ -463,14 +378,11 @@ bool wallpaper_state_begin_hold(wallpaper_state_t *state)
 bool wallpaper_state_update_hold(wallpaper_state_t *state,
                                  uint32_t elapsed_ms)
 {
-    if (state == NULL || state->page != WALLPAPER_PAGE_CAROUSEL ||
-        !state->hold_active) {
+    if (state == NULL || !state->hold_active) {
         return false;
     }
-    state->hold_elapsed_ms =
-        elapsed_ms < WALLPAPER_HOLD_DURATION_MS
-            ? elapsed_ms
-            : WALLPAPER_HOLD_DURATION_MS;
+    state->hold_elapsed_ms = elapsed_ms < WALLPAPER_HOLD_DURATION_MS
+        ? elapsed_ms : WALLPAPER_HOLD_DURATION_MS;
     state->hold_ready = elapsed_ms >= WALLPAPER_HOLD_DURATION_MS;
     return true;
 }
@@ -514,7 +426,7 @@ uint8_t wallpaper_state_hold_percent(const wallpaper_state_t *state)
         return 0U;
     }
     return state->hold_elapsed_ms >= WALLPAPER_HOLD_DURATION_MS
-               ? 100U
-               : (uint8_t)((state->hold_elapsed_ms * 100U) /
-                           WALLPAPER_HOLD_DURATION_MS);
+        ? 100U
+        : (uint8_t)((state->hold_elapsed_ms * 100U) /
+                    WALLPAPER_HOLD_DURATION_MS);
 }

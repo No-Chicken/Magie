@@ -19,6 +19,34 @@ static const wallpaper_entry_t k_builtins[WALLPAPER_REPOSITORY_BUILTIN_COUNT] = 
     {.item_id = WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 1U,
      .id = "eepaki", .title = "EEPaki",
      .subtitle = "Built-in wallpaper",
+     .blob_key = "builtin/eepaki",
+     .media = {.kind = WALLPAPER_MEDIA_STATIC,
+               .package_version = 0U,
+               .frame_count = 1U,
+               .duration_ticks = 0U},
+     .built_in = true, .available = true},
+    {.item_id = WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 2U,
+     .id = "home_wallpaper_1", .title = "Wallpaper 1",
+     .subtitle = "Built-in wallpaper",
+     .blob_key = "builtin/home-1",
+     .media = {.kind = WALLPAPER_MEDIA_STATIC,
+               .package_version = 0U,
+               .frame_count = 1U,
+               .duration_ticks = 0U},
+     .built_in = true, .available = true},
+    {.item_id = WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 3U,
+     .id = "home_wallpaper_2", .title = "Wallpaper 2",
+     .subtitle = "Built-in wallpaper",
+     .blob_key = "builtin/home-2",
+     .media = {.kind = WALLPAPER_MEDIA_STATIC,
+               .package_version = 0U,
+               .frame_count = 1U,
+               .duration_ticks = 0U},
+     .built_in = true, .available = true},
+    {.item_id = WALLPAPER_REPOSITORY_BUILTIN_ID_BASE + 4U,
+     .id = "home_wallpaper_3", .title = "Wallpaper 3",
+     .subtitle = "Built-in wallpaper",
+     .blob_key = "builtin/home-3",
      .media = {.kind = WALLPAPER_MEDIA_STATIC,
                .package_version = 0U,
                .frame_count = 1U,
@@ -32,6 +60,19 @@ static const wallpaper_repository_media_t k_static_media = {
     .frame_count = 1U,
     .duration_ticks = 0U,
 };
+
+static void advance_catalog_revision(wallpaper_repository_t *repository)
+{
+    if (repository == NULL) {
+        return;
+    }
+    repository->catalog_revision =
+        repository->catalog_revision == UINT32_MAX
+            ? 1U : repository->catalog_revision + 1U;
+    if (repository->catalog_revision == 0U) {
+        repository->catalog_revision = 1U;
+    }
+}
 
 typedef struct {
     uint32_t state[8];
@@ -679,6 +720,7 @@ wallpaper_repository_reserve_result_t wallpaper_repository_reserve(
         }
         repository->manifest = proposed;
         publish_committed_entries(repository, 0U);
+        advance_catalog_revision(repository);
         repository->cleanup_pending = !cleanup_namespace(
             repository, &repository->manifest, NULL, NULL);
         if (repository->cleanup_pending) {
@@ -822,6 +864,7 @@ bool wallpaper_repository_open(
     }
     build_entries(repository, &confirmed);
     repository->cleanup_pending = false;
+    repository->catalog_revision = 1U;
     return true;
 }
 
@@ -893,6 +936,7 @@ static bool commit_verified_staging(
     }
     repository->manifest = proposed;
     publish_committed_entries(repository, next_id);
+    advance_catalog_revision(repository);
     *item_id = next_id;
     repository->cleanup_pending = !cleanup_namespace(
         repository, &repository->manifest, NULL, NULL);
@@ -1012,6 +1056,54 @@ const wallpaper_entry_t *wallpaper_repository_at(
         repository, index - visible_builtins);
 }
 
+uint32_t wallpaper_repository_catalog_revision(
+    const wallpaper_repository_t *repository)
+{
+    return repository == NULL ? 0U : repository->catalog_revision;
+}
+
+size_t wallpaper_repository_catalog_count(
+    const wallpaper_repository_t *repository)
+{
+    if (repository == NULL) {
+        return 0U;
+    }
+    const size_t durable_count =
+        wallpaper_repository_total_count(repository);
+    size_t visible_count = 0U;
+    for (size_t index = 0U; index < durable_count; ++index) {
+        const wallpaper_entry_t *entry =
+            wallpaper_repository_at(repository, index);
+        if (entry != NULL && entry->available) {
+            ++visible_count;
+        }
+    }
+    return visible_count;
+}
+
+const wallpaper_entry_t *wallpaper_repository_catalog_at(
+    const wallpaper_repository_t *repository, size_t visible_index)
+{
+    if (repository == NULL) {
+        return NULL;
+    }
+    const size_t durable_count =
+        wallpaper_repository_total_count(repository);
+    size_t visible = 0U;
+    for (size_t index = 0U; index < durable_count; ++index) {
+        const wallpaper_entry_t *entry =
+            wallpaper_repository_at(repository, index);
+        if (entry == NULL || !entry->available) {
+            continue;
+        }
+        if (visible == visible_index) {
+            return entry;
+        }
+        ++visible;
+    }
+    return NULL;
+}
+
 bool wallpaper_repository_read(
     const wallpaper_repository_t *repository, uint32_t item_id,
     uint32_t offset, uint8_t *bytes, size_t length)
@@ -1050,6 +1142,7 @@ wallpaper_repository_delete_result_t wallpaper_repository_delete(
             return WALLPAPER_REPOSITORY_DELETE_STORAGE_IO;
         }
         repository->hidden_builtin_mask = proposed;
+        advance_catalog_revision(repository);
         return WALLPAPER_REPOSITORY_DELETE_OK;
     }
 
@@ -1084,6 +1177,7 @@ wallpaper_repository_delete_result_t wallpaper_repository_delete(
 
     repository->manifest = proposed;
     publish_committed_entries(repository, 0U);
+    advance_catalog_revision(repository);
     repository->cleanup_pending = !cleanup_namespace(
         repository, &repository->manifest, NULL, NULL);
     return WALLPAPER_REPOSITORY_DELETE_OK;
@@ -1116,6 +1210,7 @@ bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository)
     repository->hidden_builtin_mask = 0U;
     repository->active_manifest_slot = 0U;
     memset(repository->custom, 0, sizeof(repository->custom));
+    advance_catalog_revision(repository);
     return true;
 }
 

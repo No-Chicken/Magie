@@ -10,14 +10,12 @@
 #include "eebadge/events/ui_state.h"
 #include "fake_runtime.h"
 
-_Static_assert(APP_UI_MSG_VERSION == 10U,
-               "Wallpaper rebind message ABI must be version 10");
-_Static_assert(APP_UI_COMMAND_VERSION == 6U,
-               "Animated wallpaper command ABI must be version 6");
+_Static_assert(APP_UI_MSG_VERSION == 11U,
+               "Typed carousel message ABI must be version 11");
+_Static_assert(APP_UI_COMMAND_VERSION == 7U,
+               "Catalog/radio command ABI must be version 7");
 _Static_assert(APP_EVT_SETTINGS_CHANGED > APP_EVT_UI_COMMAND,
                "Settings changes must remain a typed notification");
-_Static_assert(APP_UI_WALLPAPER_PAGE_ITEMS == 4U,
-               "Wallpaper pages must remain bounded");
 _Static_assert(APP_UI_WALLPAPER_NAME_BYTES == 32U,
                "Wallpaper names must remain bounded");
 _Static_assert(APP_UI_WALLPAPER_BLOB_KEY_BYTES == 32U,
@@ -48,7 +46,7 @@ _Static_assert(APP_UI_WALLPAPER_REBIND_SUCCEEDED == 3,
                "Wallpaper rebind SUCCEEDED value must remain stable");
 _Static_assert(APP_UI_WALLPAPER_REBIND_TERMINAL == 4,
                "Wallpaper rebind TERMINAL value must remain stable");
-_Static_assert(sizeof(app_ui_wallpaper_item_t) == 80U,
+_Static_assert(sizeof(app_ui_wallpaper_item_t) == 84U,
                "Wallpaper item ABI size must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_item_t, item_id) == 0U,
                "Wallpaper item ID offset must remain exact");
@@ -64,79 +62,77 @@ _Static_assert(offsetof(app_ui_wallpaper_item_t, frame_count) == 8U,
                "Wallpaper frame count must be value-owned");
 _Static_assert(offsetof(app_ui_wallpaper_item_t, duration_ticks) == 12U,
                "Wallpaper duration must be value-owned");
-_Static_assert(offsetof(app_ui_wallpaper_item_t, name) == 16U,
+_Static_assert(offsetof(app_ui_wallpaper_item_t, byte_length) == 16U,
+               "Wallpaper byte length must be value-owned");
+_Static_assert(offsetof(app_ui_wallpaper_item_t, name) == 20U,
                "Wallpaper item name offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_item_t, blob_key) == 48U,
+_Static_assert(offsetof(app_ui_wallpaper_item_t, blob_key) == 52U,
                "Wallpaper item blob-key offset must remain exact");
-_Static_assert(sizeof(app_ui_wallpaper_state_t) == 380U,
+_Static_assert(sizeof(app_ui_wallpaper_slot_t) == 88U,
+               "Wallpaper slots must remain bounded values");
+_Static_assert(offsetof(app_ui_wallpaper_slot_t, visible_index) == 0U,
+               "Wallpaper slot index offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_slot_t, item) == 4U,
+               "Wallpaper slot item offset must remain exact");
+_Static_assert(sizeof(app_ui_wallpaper_carousel_state_t) == 284U,
+               "Wallpaper carousel must remain exactly three slots");
+_Static_assert(
+    offsetof(app_ui_wallpaper_carousel_state_t, catalog_revision) == 0U,
+    "Wallpaper catalog revision offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_carousel_state_t, selected_item_id) == 4U,
+    "Wallpaper selection offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_carousel_state_t, previous) == 12U,
+    "Wallpaper previous slot offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_carousel_state_t, current) == 100U,
+    "Wallpaper current slot offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_carousel_state_t, next) == 188U,
+    "Wallpaper next slot offset must remain exact");
+_Static_assert(
+    offsetof(app_ui_wallpaper_carousel_state_t,
+             transition_target_item_id) == 276U,
+    "Wallpaper transition item offset must remain exact");
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 328U,
                "Wallpaper state ABI size must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, selected_item_id) == 0U,
-               "Wallpaper selection offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, playback_item_id) == 4U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, carousel) == 0U,
+               "Wallpaper carousel offset must remain exact");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, playback_item_id) == 284U,
                "Wallpaper playback item offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t,
-                        playback_request_sequence) == 8U,
+                        playback_request_sequence) == 288U,
                "Wallpaper playback sequence offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t,
-                        playback_permission) == 12U,
+                        playback_permission) == 292U,
                "Wallpaper playback permission offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, transfer_received_bytes) == 16U,
+    offsetof(app_ui_wallpaper_state_t, transfer_received_bytes) == 296U,
     "Wallpaper received-byte offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, transfer_total_bytes) == 20U,
+    offsetof(app_ui_wallpaper_state_t, transfer_total_bytes) == 300U,
     "Wallpaper total-byte offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, total_count) == 24U,
-               "Wallpaper total-count offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, custom_capacity) == 26U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, custom_capacity) == 304U,
                "Wallpaper custom-capacity offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, page_offset) == 28U,
-               "Wallpaper page offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, error_code) == 30U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, error_code) == 306U,
                "Wallpaper error offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, item_count) == 32U,
-               "Wallpaper item-count offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, page) == 33U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, page) == 308U,
                "Wallpaper page offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, hold_active) == 34U,
-               "Wallpaper hold-active offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, hold_percent) == 35U,
-               "Wallpaper hold-percent offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, exit_requested) == 36U,
-               "Wallpaper exit offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, ble_lifecycle) == 37U,
-               "Wallpaper BLE lifecycle offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, ble_status) == 38U,
-               "Wallpaper BLE status offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, passkey_text) == 39U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, passkey_text) == 314U,
                "Wallpaper passkey offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, items) == 48U,
-               "Wallpaper items offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, delete_state) == 368U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, delete_state) == 321U,
                "Wallpaper delete-state offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, focused_visible_index) == 370U,
-    "Wallpaper focused index offset must remain exact");
+    offsetof(app_ui_wallpaper_state_t, rebind_error_code) == 322U,
+    "Wallpaper rebind error offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t,
-             transition_target_visible_index) == 372U,
-    "Wallpaper transition target offset must remain exact");
+    offsetof(app_ui_wallpaper_state_t, rebind_state) == 324U,
+    "Wallpaper rebind state offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, transition_direction) == 374U,
-    "Wallpaper transition direction offset must remain exact");
-_Static_assert(
-    offsetof(app_ui_wallpaper_state_t, transition_active) == 375U,
-    "Wallpaper transition-active offset must remain exact");
-_Static_assert(
-    offsetof(app_ui_wallpaper_state_t, rebind_error_code) == 376U,
-    "Wallpaper rebind error must append after v9 fields");
-_Static_assert(
-    offsetof(app_ui_wallpaper_state_t, rebind_state) == 378U,
-    "Wallpaper rebind state must append after its error");
-_Static_assert(
-    offsetof(app_ui_wallpaper_state_t, rebind_seconds_remaining) == 379U,
-    "Wallpaper rebind countdown must append after its state");
-_Static_assert(sizeof(app_ui_msg_t) == 408U,
+    offsetof(app_ui_wallpaper_state_t, rebind_seconds_remaining) == 325U,
+    "Wallpaper rebind countdown offset must remain exact");
+_Static_assert(sizeof(app_ui_msg_t) == 352U,
                "UI message ABI size must remain exact");
 _Static_assert(offsetof(app_ui_msg_t, version) == 0U,
                "UI message version offset must remain exact");
@@ -368,15 +364,15 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     app_ui_msg_t message =
         APP_UI_MSG_INITIALIZER(APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
     app_ui_wallpaper_state_t *wallpaper = &message.payload.wallpaper;
-    wallpaper->total_count = 9U;
+    wallpaper->carousel.catalog_revision = 41U;
+    wallpaper->carousel.total_count = 9U;
     wallpaper->custom_capacity = 12U;
-    wallpaper->page_offset = 4U;
-    wallpaper->item_count = APP_UI_WALLPAPER_PAGE_ITEMS;
-    wallpaper->selected_item_id = UINT32_C(0x10203040);
-    wallpaper->focused_visible_index = 5U;
-    wallpaper->transition_target_visible_index = 6U;
-    wallpaper->transition_direction = 1;
-    wallpaper->transition_active = 1U;
+    wallpaper->carousel.selected_item_id = UINT32_C(0x10203040);
+    wallpaper->carousel.selected_visible_index = 5U;
+    wallpaper->carousel.transition_target_item_id = 77U;
+    wallpaper->carousel.transition_target_visible_index = 6U;
+    wallpaper->carousel.transition_direction = 1;
+    wallpaper->carousel.transition_active = 1U;
     wallpaper->ble_lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE;
     wallpaper->ble_status = APP_UI_WALLPAPER_BLE_STATUS_READY;
     memcpy(wallpaper->passkey_text, "042731", sizeof("042731"));
@@ -386,35 +382,40 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     wallpaper->transfer_received_bytes = 1234U;
     wallpaper->transfer_total_bytes = 434312U;
     wallpaper->error_code = 17U;
-    wallpaper->items[0].item_id = 77U;
-    wallpaper->items[0].kind = APP_UI_WALLPAPER_ITEM_CUSTOM;
-    wallpaper->items[0].available = 1U;
-    wallpaper->items[0].media_kind = APP_UI_WALLPAPER_MEDIA_ANIMATION;
-    wallpaper->items[0].package_version = 1U;
-    wallpaper->items[0].frame_count = 2U;
-    wallpaper->items[0].duration_ticks = 200U;
-    memcpy(wallpaper->items[0].name, "Custom", sizeof("Custom"));
-    memcpy(wallpaper->items[0].blob_key, "wp_0000004d.bin",
+    wallpaper->carousel.current.valid = 1U;
+    wallpaper->carousel.current.visible_index = 5U;
+    app_ui_wallpaper_item_t *item = &wallpaper->carousel.current.item;
+    item->item_id = 77U;
+    item->kind = APP_UI_WALLPAPER_ITEM_CUSTOM;
+    item->available = 1U;
+    item->media_kind = APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    item->package_version = 1U;
+    item->frame_count = 2U;
+    item->duration_ticks = 200U;
+    item->byte_length = 434312U;
+    memcpy(item->name, "Custom", sizeof("Custom"));
+    memcpy(item->blob_key, "wp_0000004d.bin",
            sizeof("wp_0000004d.bin"));
 
     assert(message.version == APP_UI_MSG_VERSION);
-    assert(wallpaper->selected_item_id == UINT32_C(0x10203040));
-    assert(wallpaper->focused_visible_index == 5U);
-    assert(wallpaper->transition_target_visible_index == 6U);
-    assert(wallpaper->transition_direction == 1);
-    assert(wallpaper->transition_active == 1U);
+    assert(wallpaper->carousel.selected_item_id == UINT32_C(0x10203040));
+    assert(wallpaper->carousel.selected_visible_index == 5U);
+    assert(wallpaper->carousel.transition_target_visible_index == 6U);
+    assert(wallpaper->carousel.transition_direction == 1);
+    assert(wallpaper->carousel.transition_active == 1U);
     assert(strcmp(wallpaper->passkey_text, "042731") == 0);
     assert(wallpaper->rebind_error_code == 0U);
     assert(wallpaper->rebind_state ==
            APP_UI_WALLPAPER_REBIND_PAIRING);
     assert(wallpaper->rebind_seconds_remaining == 17U);
-    assert(strcmp(wallpaper->items[0].name, "Custom") == 0);
-    assert(strcmp(wallpaper->items[0].blob_key, "wp_0000004d.bin") == 0);
-    assert(wallpaper->items[0].media_kind ==
+    assert(strcmp(item->name, "Custom") == 0);
+    assert(strcmp(item->blob_key, "wp_0000004d.bin") == 0);
+    assert(item->media_kind ==
            APP_UI_WALLPAPER_MEDIA_ANIMATION);
-    assert(wallpaper->items[0].package_version == 1U);
-    assert(wallpaper->items[0].frame_count == 2U);
-    assert(wallpaper->items[0].duration_ticks == 200U);
+    assert(item->package_version == 1U);
+    assert(item->frame_count == 2U);
+    assert(item->duration_ticks == 200U);
+    assert(item->byte_length == 434312U);
 
     app_ui_command_t select = APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
@@ -429,11 +430,20 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
         APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
     app_ui_command_t playback = APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST);
+    app_ui_command_t catalog = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
+    app_ui_command_t radio_start = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_RADIO_START);
+    app_ui_command_t radio_stop = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_RADIO_STOP);
     playback.payload.wallpaper_item.item_id = UINT32_C(0x10203040);
     assert(next.type == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
     assert(previous.type == APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
     assert(playback.payload.wallpaper_item.item_id ==
            UINT32_C(0x10203040));
+    assert(catalog.type == APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
+    assert(radio_start.type == APP_UI_CMD_WALLPAPER_RADIO_START);
+    assert(radio_stop.type == APP_UI_CMD_WALLPAPER_RADIO_STOP);
 }
 
 static void test_wallpaper_payload_round_trips_through_real_queue(void)
@@ -444,27 +454,32 @@ static void test_wallpaper_payload_round_trips_through_real_queue(void)
         APP_UI_MSG_INITIALIZER(APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
     sent.sequence = 99U;
     sent.timestamp_ms = UINT64_C(123456789);
-    sent.payload.wallpaper.total_count = 5U;
+    sent.payload.wallpaper.carousel.catalog_revision = 55U;
+    sent.payload.wallpaper.carousel.total_count = 5U;
     sent.payload.wallpaper.custom_capacity = 8U;
-    sent.payload.wallpaper.page_offset = 4U;
-    sent.payload.wallpaper.item_count = 1U;
-    sent.payload.wallpaper.selected_item_id = 70001U;
+    sent.payload.wallpaper.carousel.selected_item_id = 70001U;
+    sent.payload.wallpaper.carousel.selected_visible_index = 4U;
     sent.payload.wallpaper.rebind_error_code = 10U;
     sent.payload.wallpaper.rebind_state =
         APP_UI_WALLPAPER_REBIND_TERMINAL;
     sent.payload.wallpaper.rebind_seconds_remaining = 0U;
-    sent.payload.wallpaper.items[0].item_id = 70001U;
-    sent.payload.wallpaper.items[0].kind =
+    sent.payload.wallpaper.carousel.current.valid = 1U;
+    sent.payload.wallpaper.carousel.current.visible_index = 4U;
+    app_ui_wallpaper_item_t *sent_item =
+        &sent.payload.wallpaper.carousel.current.item;
+    sent_item->item_id = 70001U;
+    sent_item->kind =
         APP_UI_WALLPAPER_ITEM_CUSTOM;
-    sent.payload.wallpaper.items[0].available = 1U;
-    sent.payload.wallpaper.items[0].media_kind =
+    sent_item->available = 1U;
+    sent_item->media_kind =
         APP_UI_WALLPAPER_MEDIA_ANIMATION;
-    sent.payload.wallpaper.items[0].package_version = 1U;
-    sent.payload.wallpaper.items[0].frame_count = 2U;
-    sent.payload.wallpaper.items[0].duration_ticks = 200U;
-    memcpy(sent.payload.wallpaper.items[0].name,
+    sent_item->package_version = 1U;
+    sent_item->frame_count = 2U;
+    sent_item->duration_ticks = 200U;
+    sent_item->byte_length = 434312U;
+    memcpy(sent_item->name,
            "Round trip", sizeof("Round trip"));
-    memcpy(sent.payload.wallpaper.items[0].blob_key,
+    memcpy(sent_item->blob_key,
            "wp_00011171.bin", sizeof("wp_00011171.bin"));
 
     assert(app_ui_post(&sent) == ESP_OK);

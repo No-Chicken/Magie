@@ -27,8 +27,8 @@ typedef struct {
 } wallpaper_cache_entry_t;
 
 typedef struct {
-    wallpaper_cache_entry_t entries[APP_UI_WALLPAPER_PAGE_ITEMS];
-    uint32_t desired_item_ids[APP_UI_WALLPAPER_PAGE_ITEMS];
+    wallpaper_cache_entry_t entries[3U];
+    uint32_t desired_item_ids[3U];
     uint8_t desired_count;
     uint8_t warm_cursor;
     uint32_t generation;
@@ -37,9 +37,6 @@ typedef struct {
     bool any_failed;
 } wallpaper_image_cache_t;
 
-_Static_assert(
-    APP_UI_WALLPAPER_PAGE_ITEMS == 4U,
-    "wallpaper full cache assumes four total visible items");
 _Static_assert(
     BSP_WALLPAPER_RGB565_BYTES == 434312U,
     "wallpaper PSRAM budget assumes canonical RGB565 size");

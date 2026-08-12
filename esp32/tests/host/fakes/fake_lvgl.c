@@ -32,10 +32,12 @@ static uint32_t s_object_create_count;
 static uint32_t s_object_delete_count;
 static lv_obj_t *s_active_screen;
 static lv_obj_t *s_auto_delete_screen;
+static lv_obj_t *s_layer_top;
 static uint32_t s_timer_handler_calls;
 static uint32_t s_timer_create_count;
 static uint32_t s_timer_delete_count;
 static uint32_t s_timer_double_delete_count;
+static bool s_fail_next_timer_create;
 static uint32_t s_clean_call_count;
 static uint32_t s_label_set_text_count;
 static lv_indev_t s_indev;
@@ -65,10 +67,12 @@ void fake_lvgl_reset(void)
     s_object_delete_count = 0U;
     s_active_screen = NULL;
     s_auto_delete_screen = NULL;
+    s_layer_top = NULL;
     s_timer_handler_calls = 0U;
     s_timer_create_count = 0U;
     s_timer_delete_count = 0U;
     s_timer_double_delete_count = 0U;
+    s_fail_next_timer_create = false;
     s_clean_call_count = 0U;
     s_label_set_text_count = 0U;
     memset(s_async_calls, 0, sizeof(s_async_calls));
@@ -813,6 +817,14 @@ lv_obj_t *lv_screen_active(void)
     return s_active_screen;
 }
 
+lv_obj_t *lv_layer_top(void)
+{
+    if (!lv_obj_is_valid(s_layer_top)) {
+        s_layer_top = lv_obj_create(NULL);
+    }
+    return s_layer_top;
+}
+
 void lv_screen_load(lv_obj_t *screen)
 {
     s_active_screen = screen;
@@ -841,6 +853,10 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period,
 {
     (void)period;
     (void)user_data;
+    if (s_fail_next_timer_create) {
+        s_fail_next_timer_create = false;
+        return NULL;
+    }
     for (size_t index = 0U; index < FAKE_LVGL_MAX_TIMERS; ++index) {
         if (s_timers[index] == NULL) {
             s_timers[index] = calloc(1U, sizeof(*s_timers[index]));
@@ -853,6 +869,11 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period,
         }
     }
     return NULL;
+}
+
+void fake_lvgl_fail_next_timer_create(void)
+{
+    s_fail_next_timer_create = true;
 }
 
 void lv_timer_set_repeat_count(lv_timer_t *timer, int32_t repeat_count)

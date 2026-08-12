@@ -298,6 +298,7 @@ int32_t lv_anim_path_ease_out(const lv_anim_t *animation);
 void *lv_malloc(size_t size);
 void lv_free(void *pointer);
 lv_obj_t *lv_screen_active(void);
+lv_obj_t *lv_layer_top(void);
 void lv_screen_load(lv_obj_t *screen);
 void lv_screen_load_anim(lv_obj_t *screen, lv_screen_load_anim_t animation,
                          uint32_t time, uint32_t delay, bool auto_delete);
@@ -308,6 +309,7 @@ void lv_timer_del(lv_timer_t *timer);
 
 void fake_lvgl_reset(void);
 void fake_lvgl_fail_create_after(uint32_t successful_creates);
+void fake_lvgl_fail_next_timer_create(void);
 void fake_lvgl_fire_timers(void);
 uint32_t fake_lvgl_live_object_count(void);
 uint32_t fake_lvgl_object_create_count(void);

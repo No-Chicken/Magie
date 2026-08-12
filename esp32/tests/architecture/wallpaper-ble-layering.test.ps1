@@ -107,6 +107,18 @@ $cmake = Get-Content -Raw -LiteralPath $cmakePath
 $allBle = $transport + "`n" + $transportHeader
 Assert-BleSecurityContract -Text $transport
 
+$runtimeHandler = Get-CFunctionBody -Text $runtime -Name 'command_event_handler'
+if ($runtimeHandler -match '\(void\)\s*xQueueSend\s*\(' -or
+    $runtime -notmatch '\bxQueueOverwrite\s*\(' -or
+    $runtime -notmatch '\bs_wallpaper_page_queue\b' -or
+    $runtime -notmatch '\bs_wallpaper_selection_queue\b' -or
+    $runtime -notmatch '\bs_playback_stop_queue\b' -or
+    $runtime -notmatch '\bs_playback_lifecycle_queue\b' -or
+    $runtime -notmatch '\bs_radio_stop_queue\b' -or
+    $runtime -notmatch '\bs_radio_lifecycle_queue\b') {
+    throw 'Runtime must retain Wallpaper lifecycle through latest-wins mailboxes'
+}
+
 if (-not $workerHeader.Contains('#include "tasks/task_wallpaper.h"')) {
     throw 'Wallpaper worker header must use the component-root task include'
 }
@@ -185,7 +197,7 @@ foreach ($token in @(
     'TASK_WALLPAPER_WORKER_RADIO_START',
     'TASK_WALLPAPER_WORKER_RADIO_STOP',
     'TASK_WALLPAPER_WORKER_CANCEL_TRANSFER',
-    'TASK_WALLPAPER_WORKER_LOAD_PAGE',
+    'TASK_WALLPAPER_WORKER_LOAD_CAROUSEL',
     'wallpaper_transfer_service_status_published',
     'task_wallpaper_enqueue_worker_result'
 )) {
@@ -211,7 +223,7 @@ if ($commandBody -notmatch (
 $radioStartBranchStart = $commandBody.IndexOf(
     'TASK_WALLPAPER_WORKER_RADIO_START')
 $radioStartBranchEnd = $commandBody.IndexOf(
-    'TASK_WALLPAPER_WORKER_LOAD_PAGE', $radioStartBranchStart)
+    'TASK_WALLPAPER_WORKER_LOAD_CAROUSEL', $radioStartBranchStart)
 $radioStartBranch = if ($radioStartBranchStart -ge 0 -and
     $radioStartBranchEnd -gt $radioStartBranchStart) {
     $commandBody.Substring(
@@ -321,17 +333,22 @@ if ($startAdapterBody -notmatch
         '\bwallpaper_ble_transport_start_advertising\s*\(') {
     throw 'Rebind advertising adapter does not reach the BLE transport'
 }
-if ($worker -notmatch (
-        '(?s)static\s+void\s+radio_start_before_advertising\s*' +
-        '\(void\s+\*ctx\)\s*\{[^}]*' +
-        'wallpaper_io_playback_session_replace')) {
-    throw 'RADIO_START does not stop prior animation after owner validation'
+$playbackSessionReplaceBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_playback_session_replace')
+$playbackRadioStopBody = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_playback_radio_stop')
+foreach ($preservePlaybackBody in @(
+        $playbackSessionReplaceBody, $playbackRadioStopBody)) {
+    if ($preservePlaybackBody -notmatch
+        '(?s)^\{\s*\(void\)transfer;\s*\}$') {
+        throw 'Radio lifecycle mutates the independent playback domain'
+    }
 }
 if ($worker -notmatch (
-        '(?s)TASK_WALLPAPER_WORKER_LOAD_PAGE.*?' +
+        '(?s)TASK_WALLPAPER_WORKER_LOAD_CAROUSEL.*?' +
         'task_wallpaper_worker_command_is_current.*?' +
-        'wallpaper_repository_')) {
-    throw 'LOAD_PAGE is not revalidated immediately before side effect'
+        'publish_carousel')) {
+    throw 'LOAD_CAROUSEL is not revalidated immediately before side effect'
 }
 if ($worker -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_CANCEL_TRANSFER.*?' +

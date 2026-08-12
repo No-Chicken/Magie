@@ -3,9 +3,12 @@
 #include "common/lv_i18n.h"
 #include "common/ui_notify.h"
 #include "common/app_registry.h"
+#include "common/ui_page_lifecycle.h"
 #include "pages/ui_page_startup.h"
 #include "pages/ui_page_home.h"
+#include "pages/ui_page_home_wallpaper.h"
 #include "pages/ui_page_home_panel.h"
+#include "pages/ui_wallpaper_rebind_modal.h"
 #include "pages/ui_page_settings.h"
 #include "pages/ui_page_launcher.h"
 #include "apps/wallpaper/wallpaper_app.h"
@@ -28,9 +31,21 @@ static void ui_poll_timer(lv_timer_t *t)
             ui_page_home_panel_set_battery(msg.payload.battery.percent);
             continue;
         }
+        if (msg.type == APP_UI_STATE_WALLPAPER) {
+            ui_page_home_state(&msg);
+            ui_wallpaper_rebind_modal_state(&msg);
+            ui_page_home_wallpaper_set_rebind_visible(
+                ui_wallpaper_rebind_modal_visible());
+        }
         (void)app_registry_route_state(&msg);
     }
 }
+
+static const ui_page_lifecycle_resident_t s_home_lifecycle = {
+    .page_name = "home",
+    .will_leave = ui_page_home_wallpaper_will_leave,
+    .did_enter = ui_page_home_wallpaper_did_enter,
+};
 
 /* Channel 2: 广播事件 -> 当前页。这个 handler 跑在 event loop 任务里
    （不是 LVGL 任务），所以碰 LVGL 之前必须先取显示锁。
@@ -76,6 +91,7 @@ void ui_init(void)
     lv_lib_pm_register(pomodoro_app.page);
     app_registry_register(&codex_usage_app);
     lv_lib_pm_register(codex_usage_app.page);
+    ui_page_lifecycle_install(&s_home_lifecycle);
 
     lv_timer_create(ui_poll_timer, 20, NULL);
 

@@ -40,15 +40,6 @@ static lv_obj_t *s_empty_icon;
 static lv_obj_t *s_empty_title;
 static lv_obj_t *s_empty_detail;
 static lv_obj_t *s_hold_arc;
-static lv_obj_t *s_pairing_overlay;
-static lv_obj_t *s_pairing_pane;
-static lv_obj_t *s_pairing_title;
-static lv_obj_t *s_pairing_code;
-static lv_obj_t *s_pairing_countdown;
-static lv_obj_t *s_pairing_instruction;
-static wallpaper_view_drag_t s_pairing_hold_drag;
-static bool s_pairing_hold_pressed;
-static bool s_pairing_hold_cancelled;
 static lv_timer_t *s_ack_timer;
 static lv_timer_t *s_delete_ack_timer;
 static lv_timer_t *s_close_retry_timer;
@@ -947,9 +938,6 @@ static void read_point(lv_point_t *point)
 
 static bool input_blocked(void)
 {
-    if (s_data.pairing.visible) {
-        return true;
-    }
     if (s_data.mode == WALLPAPER_VIEW_MODE_PREVIEW) {
         return false;
     }
@@ -1334,209 +1322,6 @@ static bool create_hold_arc(lv_obj_t *parent)
     lv_obj_set_style_arc_rounded(
         s_hold_arc, true, LV_PART_INDICATOR);
     lv_obj_add_flag(s_hold_arc, LV_OBJ_FLAG_HIDDEN);
-    return true;
-}
-
-static void reset_pairing_hold(bool notify_cancel)
-{
-    if (notify_cancel && s_pairing_hold_pressed &&
-        !s_pairing_hold_cancelled && s_callbacks != NULL &&
-        s_callbacks->hold_cancel != NULL) {
-        s_callbacks->hold_cancel(s_callbacks->context);
-    }
-    memset(&s_pairing_hold_drag, 0, sizeof(s_pairing_hold_drag));
-    s_pairing_hold_pressed = false;
-    s_pairing_hold_cancelled = false;
-}
-
-static void cancel_pairing_hold(void)
-{
-    if (!s_pairing_hold_pressed || s_pairing_hold_cancelled) {
-        return;
-    }
-    if (s_callbacks != NULL && s_callbacks->hold_cancel != NULL) {
-        s_callbacks->hold_cancel(s_callbacks->context);
-    }
-    s_pairing_hold_cancelled = true;
-}
-
-static void pairing_overlay_event_cb(lv_event_t *event)
-{
-    if (event == NULL || s_callbacks == NULL) {
-        return;
-    }
-    const lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_PRESSED) {
-        if (s_pairing_hold_pressed) {
-            return;
-        }
-        lv_point_t point;
-        read_point(&point);
-        wallpaper_view_drag_begin(
-            &s_pairing_hold_drag, point.x, point.y);
-        s_pairing_hold_pressed = true;
-        s_pairing_hold_cancelled = false;
-        if (s_callbacks->hold_begin != NULL) {
-            s_callbacks->hold_begin(s_callbacks->context);
-        }
-        return;
-    }
-    if (code == LV_EVENT_PRESSING) {
-        if (!s_pairing_hold_pressed || s_pairing_hold_cancelled) {
-            return;
-        }
-        lv_point_t point;
-        read_point(&point);
-        if (wallpaper_view_drag_update(
-                &s_pairing_hold_drag, point.x, point.y) !=
-            WALLPAPER_VIEW_DRAG_UNDECIDED) {
-            cancel_pairing_hold();
-        }
-        return;
-    }
-    if (code == LV_EVENT_RELEASED) {
-        if (!s_pairing_hold_pressed) {
-            return;
-        }
-        if (!s_pairing_hold_cancelled &&
-            s_callbacks->hold_release != NULL) {
-            s_callbacks->hold_release(s_callbacks->context);
-        }
-        reset_pairing_hold(false);
-        return;
-    }
-    if (code == LV_EVENT_PRESS_LOST ||
-        code == LV_EVENT_INDEV_RESET || code == LV_EVENT_CANCEL) {
-        cancel_pairing_hold();
-        reset_pairing_hold(false);
-    }
-}
-
-static void register_pairing_overlay_events(void)
-{
-    static const lv_event_code_t events[] = {
-        LV_EVENT_PRESSED,
-        LV_EVENT_PRESSING,
-        LV_EVENT_RELEASED,
-        LV_EVENT_CLICKED,
-        LV_EVENT_PRESS_LOST,
-        LV_EVENT_INDEV_RESET,
-        LV_EVENT_CANCEL,
-    };
-    for (size_t index = 0U;
-         index < sizeof(events) / sizeof(events[0]); ++index) {
-        lv_obj_add_event_cb(
-            s_pairing_overlay, pairing_overlay_event_cb,
-            events[index], NULL);
-    }
-}
-
-static void destroy_pairing_modal(void)
-{
-    reset_pairing_hold(true);
-    if (valid(s_pairing_title)) {
-        lv_label_set_text(s_pairing_title, "");
-    }
-    if (valid(s_pairing_code)) {
-        lv_label_set_text(s_pairing_code, "");
-    }
-    if (valid(s_pairing_countdown)) {
-        lv_label_set_text(s_pairing_countdown, "");
-    }
-    if (valid(s_pairing_instruction)) {
-        lv_label_set_text(s_pairing_instruction, "");
-    }
-    if (valid(s_pairing_overlay)) {
-        lv_obj_delete(s_pairing_overlay);
-    }
-    s_pairing_overlay = NULL;
-    s_pairing_pane = NULL;
-    s_pairing_title = NULL;
-    s_pairing_code = NULL;
-    s_pairing_countdown = NULL;
-    s_pairing_instruction = NULL;
-}
-
-static bool create_pairing_modal(lv_obj_t *parent)
-{
-    if (valid(s_pairing_overlay)) {
-        return true;
-    }
-    destroy_pairing_modal();
-    s_pairing_overlay = lv_obj_create(parent);
-    if (s_pairing_overlay == NULL) {
-        return false;
-    }
-    lv_obj_set_size(
-        s_pairing_overlay, WALLPAPER_VIEW_IMAGE_PX,
-        WALLPAPER_VIEW_IMAGE_PX);
-    lv_obj_center(s_pairing_overlay);
-    lv_obj_remove_flag(s_pairing_overlay, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_pairing_overlay, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(s_pairing_overlay, 0, 0);
-    lv_obj_set_style_clip_corner(s_pairing_overlay, false, 0);
-    lv_obj_set_style_bg_color(
-        s_pairing_overlay, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(s_pairing_overlay, LV_OPA_80, 0);
-    lv_obj_set_style_border_width(s_pairing_overlay, 0, 0);
-    lv_obj_set_style_pad_all(s_pairing_overlay, 0, 0);
-    register_pairing_overlay_events();
-
-    s_pairing_pane = lv_obj_create(s_pairing_overlay);
-    if (s_pairing_pane == NULL) {
-        destroy_pairing_modal();
-        return false;
-    }
-    lv_obj_set_size(s_pairing_pane, 360, 250);
-    lv_obj_center(s_pairing_pane);
-    lv_obj_remove_flag(
-        s_pairing_pane,
-        LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(s_pairing_pane, 28, 0);
-    lv_obj_set_style_bg_color(
-        s_pairing_pane, lv_color_hex(0x121B2E), 0);
-    lv_obj_set_style_bg_opa(s_pairing_pane, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_pairing_pane, 0, 0);
-    lv_obj_set_style_pad_all(s_pairing_pane, 0, 0);
-
-    s_pairing_title = text(
-        s_pairing_pane, "Pair new device", UI_FONT_22,
-        320, 28, 0xFFFFFF);
-    s_pairing_code = text(
-        s_pairing_pane, "", UI_FONT_22,
-        320, 84, 0x8CB9FF);
-    s_pairing_countdown = text(
-        s_pairing_pane, "", UI_FONT_16,
-        320, 132, 0xFFFFFF);
-    s_pairing_instruction = text(
-        s_pairing_pane, "Confirm this code on your phone",
-        UI_FONT_16, 320, 174, 0xB9C5DC);
-    if (s_pairing_title == NULL || s_pairing_code == NULL ||
-        s_pairing_countdown == NULL ||
-        s_pairing_instruction == NULL) {
-        destroy_pairing_modal();
-        return false;
-    }
-    lv_obj_move_foreground(s_pairing_overlay);
-    return true;
-}
-
-static bool update_pairing_modal(void)
-{
-    if (!s_data.pairing.visible) {
-        destroy_pairing_modal();
-        return true;
-    }
-    if (!create_pairing_modal(s_parent)) {
-        return false;
-    }
-    char countdown[8];
-    (void)snprintf(
-        countdown, sizeof(countdown), "%us",
-        (unsigned)s_data.pairing.seconds_remaining);
-    lv_label_set_text(s_pairing_code, s_data.pairing.passkey);
-    lv_label_set_text(s_pairing_countdown, countdown);
-    lv_obj_move_foreground(s_pairing_overlay);
     return true;
 }
 
@@ -2001,10 +1786,7 @@ bool wallpaper_view_render_carousel(
             APP_UI_WALLPAPER_DELETE_PENDING &&
         s_data.delete_state !=
             APP_UI_WALLPAPER_DELETE_PENDING;
-    const bool entering_pairing =
-        data->pairing.visible && !s_data.pairing.visible;
-    const bool entering_blocked =
-        entering_pending || entering_pairing;
+    const bool entering_blocked = entering_pending;
     const bool reveal_open =
         data->delete_state ==
             APP_UI_WALLPAPER_DELETE_REVEALED ||
@@ -2098,9 +1880,6 @@ bool wallpaper_view_render_carousel(
     }
     s_callbacks = callbacks;
     s_data = *data;
-    if (!update_pairing_modal()) {
-        return false;
-    }
     if (ensure_close) {
         try_close_recovery_admission();
     }
@@ -2155,9 +1934,6 @@ bool wallpaper_view_render_carousel(
                 s_data.current_item_id,
                 s_callbacks->context);
         }
-        if (entering_pairing) {
-            complete_interaction();
-        }
     }
     update_view();
     return true;
@@ -2172,13 +1948,6 @@ void wallpaper_view_set_hold_progress(bool active, uint8_t percent)
         percent = 100U;
     }
     lv_arc_set_value(s_hold_arc, percent);
-    if (s_data.pairing.visible) {
-        show(s_hold_arc, false);
-        if (valid(s_pairing_overlay)) {
-            lv_obj_move_foreground(s_pairing_overlay);
-        }
-        return;
-    }
     show(s_hold_arc, active);
     if (active) {
         lv_obj_move_foreground(s_hold_arc);
@@ -2227,8 +1996,6 @@ void wallpaper_view_stop(void)
     delete_reveal_ack_timer();
     delete_close_retry_timer();
     cancel_animations();
-    reset_pairing_hold(false);
-    destroy_pairing_modal();
     s_parent = NULL;
     s_input_target = NULL;
     s_current_image = NULL;

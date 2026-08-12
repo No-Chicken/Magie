@@ -129,19 +129,19 @@ static uint32_t wallpaper_io_transfer_total_bytes(
 static void wallpaper_io_playback_close(
     wallpaper_transfer_service_t *transfer)
 {
-    wallpaper_io_playback_stop(transfer);
+    (void)transfer;
 }
 
 static void wallpaper_io_playback_radio_stop(
     wallpaper_transfer_service_t *transfer)
 {
-    wallpaper_io_playback_stop(transfer);
+    (void)transfer;
 }
 
 static void wallpaper_io_playback_session_replace(
     wallpaper_transfer_service_t *transfer)
 {
-    wallpaper_io_playback_stop(transfer);
+    (void)transfer;
 }
 
 static void wallpaper_io_playback_teardown(
@@ -1546,6 +1546,73 @@ static bool wallpaper_io_worker_shutdown_can_exit(
 
 #endif
 
+#ifndef WALLPAPER_IO_REBIND_WORKER_HOST_TEST
+typedef enum {
+    WALLPAPER_IO_CATALOG_INVALIDATION_NONE = 0,
+    WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION,
+    WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT,
+    WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET,
+} wallpaper_io_catalog_invalidation_reason_t;
+
+typedef struct {
+    wallpaper_io_catalog_invalidation_reason_t reason;
+    uint32_t catalog_revision;
+} wallpaper_io_catalog_invalidation_t;
+
+static bool wallpaper_io_catalog_invalidation_pending(
+    const wallpaper_io_catalog_invalidation_t *invalidation)
+{
+    return invalidation != NULL &&
+           invalidation->reason !=
+               WALLPAPER_IO_CATALOG_INVALIDATION_NONE;
+}
+
+static void wallpaper_io_catalog_invalidation_latch(
+    wallpaper_io_catalog_invalidation_t *invalidation,
+    wallpaper_io_catalog_invalidation_reason_t reason,
+    uint32_t catalog_revision)
+{
+    if (invalidation == NULL ||
+        reason == WALLPAPER_IO_CATALOG_INVALIDATION_NONE ||
+        catalog_revision == 0U) {
+        return;
+    }
+    if (invalidation->reason ==
+            WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET &&
+        reason != WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET) {
+        return;
+    }
+    invalidation->reason = reason;
+    invalidation->catalog_revision = catalog_revision;
+}
+
+static void wallpaper_io_catalog_invalidation_delivered(
+    wallpaper_io_catalog_invalidation_t *invalidation)
+{
+    if (invalidation == NULL) {
+        return;
+    }
+    invalidation->reason = WALLPAPER_IO_CATALOG_INVALIDATION_NONE;
+    invalidation->catalog_revision = 0U;
+}
+
+static void wallpaper_io_catalog_commit_delivery_complete(
+    wallpaper_io_catalog_invalidation_t *invalidation,
+    uint32_t catalog_revision, bool delivered)
+{
+    if (delivered && invalidation != NULL &&
+        invalidation->reason ==
+            WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT &&
+        invalidation->catalog_revision <= catalog_revision) {
+        wallpaper_io_catalog_invalidation_delivered(invalidation);
+    } else if (!delivered) {
+        wallpaper_io_catalog_invalidation_latch(
+            invalidation, WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT,
+            catalog_revision);
+    }
+}
+#endif
+
 #ifndef WALLPAPER_IO_WORKER_HOST_TEST
 
 #define WALLPAPER_IO_LEGACY_NVS_NAMESPACE "wallpaper"
@@ -1555,7 +1622,6 @@ static bool wallpaper_io_worker_shutdown_can_exit(
 #define WALLPAPER_IO_BLOB_PARTITION "storage"
 #define WALLPAPER_IO_UPLOAD_KEY "wp_upload.tmp"
 #define WALLPAPER_IO_LOGICAL_WINDOW 4U
-#define WALLPAPER_IO_BUILTIN_ID_BASE UINT32_C(0x80000000)
 #define WALLPAPER_IO_RESET_QUEUE_DEPTH 1U
 #define WALLPAPER_IO_RESET_TIMEOUT_MS 5000U
 #define WALLPAPER_IO_STOP_TIMEOUT_MS 5000U
@@ -1598,7 +1664,9 @@ typedef struct {
     SemaphoreHandle_t initialization_done;
     SemaphoreHandle_t worker_exited;
     esp_err_t initialization_error;
-    uint64_t active_session_epoch;
+    uint64_t active_catalog_epoch;
+    uint64_t active_radio_epoch;
+    wallpaper_io_catalog_invalidation_t catalog_invalidation;
     wallpaper_io_reset_guard_t reset_guard;
     wallpaper_io_shutdown_guard_t shutdown_guard;
     bool spiffs_mounted;
@@ -1711,10 +1779,22 @@ static bool storage_begin(
         worker->last_storage_error = current_blob_error(worker);
         return false;
     }
+    const uint32_t revision_before =
+        wallpaper_repository_catalog_revision(
+            &worker->repository);
     const wallpaper_repository_reserve_result_t reserved =
         wallpaper_repository_reserve(
             &worker->repository, total_length,
             task_wallpaper_selected_item_id(worker->business));
+    const uint32_t revision_after =
+        wallpaper_repository_catalog_revision(
+            &worker->repository);
+    if (revision_after != revision_before) {
+        wallpaper_io_catalog_invalidation_latch(
+            &worker->catalog_invalidation,
+            WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION,
+            revision_after);
+    }
     if (reserved != WALLPAPER_REPOSITORY_RESERVE_OK) {
         worker->last_storage_error =
             reserved == WALLPAPER_REPOSITORY_RESERVE_FULL
@@ -1909,12 +1989,51 @@ static wallpaper_transfer_storage_port_t storage_port(
     };
 }
 
-static bool publish_business_result(
+static bool publish_catalog_result(
     wallpaper_io_worker_t *worker,
     task_wallpaper_worker_result_t *result)
 {
-    result->session_epoch = worker->active_session_epoch;
-    return worker->active_session_epoch != 0U &&
+    result->catalog_epoch = worker->active_catalog_epoch;
+    return worker->active_catalog_epoch != 0U &&
+           task_wallpaper_enqueue_worker_result(
+               worker->business, result);
+}
+
+static bool publish_catalog_invalidation(
+    wallpaper_io_worker_t *worker)
+{
+    if (!wallpaper_io_catalog_invalidation_pending(
+            &worker->catalog_invalidation)) {
+        return true;
+    }
+    task_wallpaper_worker_result_t result = {
+        .type = TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
+        .payload.catalog_invalidation = {
+            .reason = worker->catalog_invalidation.reason ==
+                    WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET
+                ? TASK_WALLPAPER_CATALOG_INVALIDATED_FACTORY_RESET
+                : worker->catalog_invalidation.reason ==
+                          WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT
+                      ? TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT
+                      : TASK_WALLPAPER_CATALOG_INVALIDATED_RESERVE_EVICTION,
+            .catalog_revision =
+                worker->catalog_invalidation.catalog_revision,
+        },
+    };
+    if (!publish_catalog_result(worker, &result)) {
+        return false;
+    }
+    wallpaper_io_catalog_invalidation_delivered(
+        &worker->catalog_invalidation);
+    return true;
+}
+
+static bool publish_radio_result(
+    wallpaper_io_worker_t *worker,
+    task_wallpaper_worker_result_t *result)
+{
+    result->radio_epoch = worker->active_radio_epoch;
+    return worker->active_radio_epoch != 0U &&
            task_wallpaper_enqueue_worker_result(
                worker->business, result);
 }
@@ -1941,7 +2060,7 @@ static void publish_ble_state(
             result.payload.ble.passkey_text,
             sizeof(result.payload.ble.passkey_text), "%s", passkey);
     }
-    (void)publish_business_result(worker, &result);
+    (void)publish_radio_result(worker, &result);
 }
 
 static void publish_transfer_state(
@@ -1961,14 +2080,20 @@ static void publish_transfer_state(
             .error_code = status->error_code,
         },
     };
-    (void)publish_business_result(worker, &result);
+    (void)publish_radio_result(worker, &result);
     if (status->state == WALLPAPER_STATE_COMMITTED &&
         status->item_id != 0U) {
         task_wallpaper_worker_result_t committed = {
             .type = TASK_WALLPAPER_RESULT_COMMIT_COMPLETE,
             .payload.commit = {.item_id = status->item_id},
         };
-        (void)publish_business_result(worker, &committed);
+        const bool delivered =
+            publish_catalog_result(worker, &committed);
+        wallpaper_io_catalog_commit_delivery_complete(
+            &worker->catalog_invalidation,
+            wallpaper_repository_catalog_revision(
+                &worker->repository),
+            delivered);
     }
 }
 
@@ -2580,7 +2705,6 @@ static void close_transfer_and_release(
     if (worker == NULL) {
         return;
     }
-    wallpaper_io_playback_teardown(&worker->transfer);
     (void)wallpaper_transfer_service_close(&worker->transfer);
     release_transfer_owner_if_no_staging(worker);
     (void)refresh_storage_info(worker);
@@ -2918,17 +3042,13 @@ static void handle_transport_event(
 
 static void copy_entry(
     app_ui_wallpaper_item_t *item,
-    const wallpaper_entry_t *entry, size_t repository_index)
+    const wallpaper_entry_t *entry)
 {
     memset(item, 0, sizeof(*item));
     if (entry == NULL) {
         return;
     }
-    item->item_id =
-        entry->built_in
-            ? WALLPAPER_IO_BUILTIN_ID_BASE |
-                  ((uint32_t)repository_index + 1U)
-            : entry->item_id;
+    item->item_id = entry->item_id;
     item->kind = entry->built_in
                      ? APP_UI_WALLPAPER_ITEM_BUILT_IN
                      : APP_UI_WALLPAPER_ITEM_CUSTOM;
@@ -2937,6 +3057,7 @@ static void copy_entry(
     item->package_version = entry->media.package_version;
     item->frame_count = entry->media.frame_count;
     item->duration_ticks = entry->media.duration_ticks;
+    item->byte_length = entry->byte_length;
     (void)snprintf(item->name, sizeof(item->name), "%s", entry->title);
     (void)snprintf(
         item->blob_key, sizeof(item->blob_key), "%s", entry->blob_key);
@@ -2945,17 +3066,13 @@ static void copy_entry(
 static bool animation_item_is_available(
     const wallpaper_io_worker_t *worker, uint32_t item_id)
 {
-    const size_t total = wallpaper_repository_total_count(&worker->repository);
+    const size_t total =
+        wallpaper_repository_catalog_count(&worker->repository);
     for (size_t index = 0U; index < total; ++index) {
         const wallpaper_entry_t *entry =
-            wallpaper_repository_at(&worker->repository, index);
-        const uint32_t resolved_item_id =
-            entry != NULL && entry->built_in
-                ? WALLPAPER_IO_BUILTIN_ID_BASE | ((uint32_t)index + 1U)
-                : entry != NULL ? entry->item_id : 0U;
-        if (resolved_item_id == item_id) {
-            return entry->available &&
-                   entry->media.kind == WALLPAPER_MEDIA_ANIMATION;
+            wallpaper_repository_catalog_at(&worker->repository, index);
+        if (entry != NULL && entry->item_id == item_id) {
+            return entry->media.kind == WALLPAPER_MEDIA_ANIMATION;
         }
     }
     return false;
@@ -2979,35 +3096,99 @@ static bool publish_playback_gate(
             .allowed = allowed,
         },
     };
-    return publish_business_result(worker, &result);
+    return publish_catalog_result(worker, &result);
 }
 
-static bool publish_repository_page(
-    wallpaper_io_worker_t *worker, uint16_t page_offset,
-    size_t total)
+static bool find_catalog_item(
+    const wallpaper_io_worker_t *worker, uint32_t item_id,
+    size_t *visible_index)
 {
+    if (visible_index == NULL || item_id == WALLPAPER_NO_ITEM_ID) {
+        return false;
+    }
+    const size_t total =
+        wallpaper_repository_catalog_count(&worker->repository);
+    for (size_t index = 0U; index < total; ++index) {
+        const wallpaper_entry_t *entry =
+            wallpaper_repository_catalog_at(&worker->repository, index);
+        if (entry != NULL && entry->item_id == item_id) {
+            *visible_index = index;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void fill_catalog_slot(
+    wallpaper_io_worker_t *worker, app_ui_wallpaper_slot_t *slot,
+    size_t visible_index)
+{
+    memset(slot, 0, sizeof(*slot));
+    const wallpaper_entry_t *entry =
+        wallpaper_repository_catalog_at(
+            &worker->repository, visible_index);
+    if (entry == NULL || visible_index > UINT16_MAX) {
+        return;
+    }
+    slot->visible_index = (uint16_t)visible_index;
+    slot->valid = 1U;
+    copy_entry(&slot->item, entry);
+}
+
+static bool publish_carousel(
+    wallpaper_io_worker_t *worker,
+    const task_wallpaper_worker_command_t *command)
+{
+    const size_t total =
+        wallpaper_repository_catalog_count(&worker->repository);
     task_wallpaper_worker_result_t result = {
-        .type = TASK_WALLPAPER_RESULT_REPOSITORY_PAGE,
-        .payload.repository = {
-            .total_count =
-                total > UINT16_MAX ? UINT16_MAX : (uint16_t)total,
+        .catalog_epoch = command->catalog_epoch,
+        .type = TASK_WALLPAPER_RESULT_CATALOG,
+        .payload.catalog = {
+            .request_sequence = command->request_sequence,
             .custom_capacity =
                 worker->repository_config.custom_capacity,
-            .page_offset = page_offset,
+            .carousel = {
+                .catalog_revision =
+                    wallpaper_repository_catalog_revision(
+                        &worker->repository),
+                .selected_visible_index =
+                    WALLPAPER_NO_VISIBLE_INDEX,
+                .transition_target_visible_index =
+                    WALLPAPER_NO_VISIBLE_INDEX,
+            },
         },
     };
-    for (size_t index = 0U;
-         index < APP_UI_WALLPAPER_PAGE_ITEMS &&
-         (size_t)page_offset + index < total;
-         ++index) {
-        copy_entry(
-            &result.payload.repository.items[index],
-            wallpaper_repository_at(
-                &worker->repository, (size_t)page_offset + index),
-            (size_t)page_offset + index);
-        ++result.payload.repository.item_count;
+    if (total == 0U) {
+        return task_wallpaper_enqueue_worker_result(
+            worker->business, &result);
     }
-    return publish_business_result(worker, &result);
+
+    size_t selected = 0U;
+    if (!find_catalog_item(worker, command->item_id, &selected) &&
+        !find_catalog_item(
+            worker, task_wallpaper_selected_item_id(worker->business),
+            &selected) &&
+        command->selected_visible_index < total) {
+        selected = command->selected_visible_index;
+    }
+    const size_t previous = (selected + total - 1U) % total;
+    const size_t next = (selected + 1U) % total;
+    app_ui_wallpaper_carousel_state_t *carousel =
+        &result.payload.catalog.carousel;
+    carousel->total_count =
+        total > UINT16_MAX ? UINT16_MAX : (uint16_t)total;
+    fill_catalog_slot(worker, &carousel->previous, previous);
+    fill_catalog_slot(worker, &carousel->current, selected);
+    fill_catalog_slot(worker, &carousel->next, next);
+    carousel->selected_item_id = carousel->current.item.item_id;
+    carousel->selected_visible_index = carousel->current.visible_index;
+    carousel->transition_target_item_id =
+        carousel->selected_item_id;
+    carousel->transition_target_visible_index =
+        carousel->selected_visible_index;
+    return task_wallpaper_enqueue_worker_result(
+        worker->business, &result);
 }
 
 static bool publish_idle_status_for_rebind_start(void *ctx)
@@ -3030,8 +3211,8 @@ static bool handle_worker_command(
         };
         const bool started = wallpaper_io_rebind_handle_radio_start(
             &worker->rebind_worker, &worker->transfer,
-            &worker->active_session_epoch,
-            command->session_epoch, radio_start_is_current,
+            &worker->active_radio_epoch,
+            command->radio_epoch, radio_start_is_current,
             rebind_radio_start_before_advertising, &start_context,
             publish_idle_status_for_rebind_start, worker);
         if (!started && worker->rebind_worker.teardown_requested) {
@@ -3047,15 +3228,14 @@ static bool handle_worker_command(
         }
         return false;
     }
-    if (command->type == TASK_WALLPAPER_WORKER_LOAD_PAGE) {
+    if (command->type == TASK_WALLPAPER_WORKER_LOAD_CAROUSEL) {
         if (!task_wallpaper_worker_command_is_current(
                 worker->business, command)) {
             return false;
         }
-        const size_t total =
-            wallpaper_repository_total_count(&worker->repository);
-        (void)publish_repository_page(
-            worker, command->page_offset, total);
+        worker->active_catalog_epoch = command->catalog_epoch;
+        (void)publish_carousel(worker, command);
+        (void)publish_catalog_invalidation(worker);
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_DELETE_ITEM) {
@@ -3074,7 +3254,8 @@ static bool handle_worker_command(
                         WALLPAPER_REPOSITORY_DELETE_STORAGE_IO),
                 },
             };
-            if (!publish_business_result(
+            worker->active_catalog_epoch = command->catalog_epoch;
+            if (!publish_catalog_result(
                     worker, &active_transfer)) {
                 ESP_LOGD(
                     "wallpaper_io",
@@ -3105,19 +3286,10 @@ static bool handle_worker_command(
                 .result = delete_result_code,
             },
         };
+        worker->active_catalog_epoch = command->catalog_epoch;
         const bool delete_result_published =
-            publish_business_result(worker, &result);
-        if (delete_result == WALLPAPER_REPOSITORY_DELETE_OK &&
-            delete_result_published) {
-            const size_t total =
-                wallpaper_repository_total_count(
-                    &worker->repository);
-            if (!publish_repository_page(worker, 0U, total)) {
-                ESP_LOGD(
-                    "wallpaper_io",
-                    "Delete refresh dropped after session close");
-            }
-        }
+            publish_catalog_result(worker, &result);
+        (void)delete_result_published;
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_PLAYBACK_START) {
@@ -3125,6 +3297,7 @@ static bool handle_worker_command(
                 worker->business, command)) {
             return false;
         }
+        worker->active_catalog_epoch = command->catalog_epoch;
         wallpaper_io_playback_gate_t gate;
         if (!wallpaper_io_playback_start(
                 &worker->transfer, animation_item_is_available_for_gate,
@@ -3159,7 +3332,7 @@ static bool handle_worker_command(
             !complete || !transfer_complete;
         worker->radio_start_compensation_pending = false;
         if (complete && transfer_complete) {
-            worker->active_session_epoch = 0U;
+            worker->active_radio_epoch = 0U;
             worker->rebind_worker.active_session_epoch = 0U;
         }
         return complete && transfer_complete;
@@ -3176,17 +3349,30 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
         return false;
     }
 
-    wallpaper_io_playback_session_replace(&worker->transfer);
+    wallpaper_io_playback_teardown(&worker->transfer);
     (void)wallpaper_transfer_service_close(&worker->transfer);
-    worker->active_session_epoch = 0U;
+    worker->active_radio_epoch = 0U;
     worker->rebind_worker.active_session_epoch = 0U;
     bool reset_succeeded =
         wallpaper_io_rebind_worker_factory_reset(
-            &worker->rebind_worker) &&
-        wallpaper_ble_transport_factory_reset(
-            &worker->transport) &&
-        wallpaper_repository_factory_reset(
+            &worker->rebind_worker);
+    if (reset_succeeded) {
+        reset_succeeded = wallpaper_ble_transport_factory_reset(
+            &worker->transport);
+    }
+    bool repository_reset = false;
+    if (reset_succeeded) {
+        repository_reset = wallpaper_repository_factory_reset(
             &worker->repository);
+        reset_succeeded = repository_reset;
+    }
+    if (repository_reset) {
+        wallpaper_io_catalog_invalidation_latch(
+            &worker->catalog_invalidation,
+            WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET,
+            wallpaper_repository_catalog_revision(
+                &worker->repository));
+    }
     if (reset_succeeded) {
         reset_succeeded =
             wallpaper_io_rebind_worker_reconcile_boot(
@@ -3203,6 +3389,7 @@ static bool perform_factory_reset(wallpaper_io_worker_t *worker)
             status.error_code == WALLPAPER_ERROR_NONE;
     }
     (void)task_wallpaper_release_lifecycle(worker->business);
+    (void)publish_catalog_invalidation(worker);
     return reset_succeeded;
 }
 
@@ -3402,6 +3589,7 @@ static void worker_task(void *arg)
                             WALLPAPER_IO_WORKER_COMMAND_POLL_MS));
             continue;
         }
+        (void)publish_catalog_invalidation(worker);
         uint8_t reset_request;
         if (xQueueReceive(
                 worker->reset_queue, &reset_request, 0) == pdTRUE) {
@@ -3450,7 +3638,7 @@ static void worker_task(void *arg)
                 worker->radio_stop_pending = false;
                 worker->radio_start_compensation_pending = false;
                 if (!start_compensation) {
-                    worker->active_session_epoch = 0U;
+                    worker->active_radio_epoch = 0U;
                 }
                 worker->rebind_worker.active_session_epoch = 0U;
                 teardown = !start_compensation;
@@ -3461,8 +3649,10 @@ static void worker_task(void *arg)
             pdTRUE, pdMS_TO_TICKS(
                         WALLPAPER_IO_WORKER_COMMAND_POLL_MS));
     }
+    wallpaper_io_playback_teardown(&worker->transfer);
     close_transfer_and_release(worker);
-    worker->active_session_epoch = 0U;
+    worker->active_catalog_epoch = 0U;
+    worker->active_radio_epoch = 0U;
     worker->rebind_worker.active_session_epoch = 0U;
     atomic_store_explicit(
         &s_worker_task_identity, 0U, memory_order_release);
@@ -3480,6 +3670,7 @@ static int deinit_worker_transport(void *ctx)
 
 static esp_err_t cleanup_start_failure(wallpaper_io_worker_t *worker)
 {
+    wallpaper_io_playback_teardown(&worker->transfer);
     close_transfer_and_release(worker);
     if (worker->transport_initialized) {
         const int transport_error =

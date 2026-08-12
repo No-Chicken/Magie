@@ -11,7 +11,15 @@ $runtime = Get-Content -Raw -LiteralPath $runtimePath
 $compact = $runtime -replace '\s+', ' '
 foreach ($token in @(
     '#define TASK_RUNTIME_PERIOD_MS 20U',
-    'xQueueSend(s_command_queue, command, 0)',
+    'task_runtime_route_ui_command(command, &sinks)',
+    'xQueueOverwrite((QueueHandle_t)context, command)',
+    's_wallpaper_page_queue, &command, 0) == pdTRUE',
+    's_wallpaper_selection_queue, &command, 0) == pdTRUE',
+    's_playback_stop_queue, &playback_stop, 0) == pdTRUE',
+    's_playback_lifecycle_queue, &playback_intent, 0) == pdTRUE',
+    's_radio_stop_queue, &radio_stop, 0) == pdTRUE',
+    's_radio_lifecycle_queue, &radio_intent, 0) == pdTRUE',
+    'task_runtime_command_order_after(',
     'task_weather_tick(&s_weather, now_ms)',
     'task_pomodoro_tick(&s_pomodoro, now_ms)',
     'task_codex_usage_tick(&s_codex_usage, now_ms)',
@@ -22,6 +30,19 @@ foreach ($token in @(
     if (-not $compact.Contains(($token -replace '\s+', ' '))) {
         throw "Business runtime is missing non-blocking behavior: $token"
     }
+}
+if ($runtime -match '\(void\)\s*xQueueSend\s*\(') {
+    throw 'Business runtime must not silently drop a lifecycle command'
+}
+$pageReceive = $compact.IndexOf(
+    's_wallpaper_page_queue, &command, 0) == pdTRUE')
+$selectionReceive = $compact.IndexOf(
+    's_wallpaper_selection_queue, &command, 0) == pdTRUE')
+if ($pageReceive -lt 0 -or $selectionReceive -lt 0 -or
+    $pageReceive -gt $selectionReceive -or
+    ([regex]::Matches(
+        $runtime, 'task_runtime_command_order_after\s*\(').Count -lt 2)) {
+    throw 'Wallpaper lifecycle must preserve page and domain event order'
 }
 
 $weatherPaths = @(

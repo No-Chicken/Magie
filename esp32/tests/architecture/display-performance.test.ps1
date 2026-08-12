@@ -2,103 +2,108 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$viewHeaderPath = Join-Path $projectRoot (
-    'components/ui/apps/wallpaper/wallpaper_view.h')
-$viewPath = Join-Path $projectRoot (
-    'components/ui/apps/wallpaper/wallpaper_view.c')
-$controllerPath = Join-Path $projectRoot (
-    'components/ui/apps/wallpaper/wallpaper_controller.c')
-$viewHeader = Get-Content -Raw -LiteralPath $viewHeaderPath
-$view = Get-Content -Raw -LiteralPath $viewPath
-$controller = Get-Content -Raw -LiteralPath $controllerPath
+$modal = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+    'components/ui/pages/ui_wallpaper_rebind_modal.c'))
+$homeWallpaper = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+    'components/ui/pages/ui_page_home_wallpaper.c'))
+$uiSource = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+    'components/ui/ui.c'))
+$controller = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+    'components/ui/apps/wallpaper/wallpaper_controller.c'))
+$managementView = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+    'components/ui/apps/wallpaper/wallpaper_view.c'))
+$managementHeader = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+    'components/ui/apps/wallpaper/wallpaper_view.h'))
 
 foreach ($token in @(
-    'wallpaper_view_pairing_t',
-    'bool visible;',
-    'uint8_t seconds_remaining;',
-    'char passkey[APP_UI_WALLPAPER_PASSKEY_BYTES];',
-    'wallpaper_view_pairing_t pairing;'
-)) {
-    if (-not $viewHeader.Contains($token)) {
-        throw "Wallpaper pairing render contract is missing: $token"
-    }
-}
-
-foreach ($token in @(
-    's_pairing_overlay',
+    'lv_obj_create(lv_layer_top())',
+    'REBIND_MODAL_SIZE_PX 466',
+    'lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_CLICKABLE)',
+    'lv_obj_move_foreground(s_overlay)',
+    'lv_obj_delete(s_overlay)',
     'Pair new device',
-    'Confirm this code on your phone',
-    'pairing_overlay_event_cb',
-    'register_pairing_overlay_events',
-    'lv_obj_move_foreground(s_pairing_overlay)',
-    'lv_obj_delete(s_pairing_overlay)',
-    's_data.pairing.visible'
+    'Confirm this code on your phone'
 )) {
-    if (-not $view.Contains($token)) {
-        throw "Wallpaper dedicated pairing modal is missing: $token"
+    if (-not $modal.Contains($token)) {
+        throw "Wallpaper global pairing modal is missing: $token"
     }
 }
-$pairingEventMatch = [regex]::Match(
-    $view,
-    '(?s)static\s+void\s+reset_pairing_hold\s*\(.*?' +
-    '(?=static\s+void\s+register_pairing_overlay_events)')
-if (-not $pairingEventMatch.Success) {
-    throw 'Wallpaper pairing overlay event boundary is missing'
+if ($modal -notmatch (
+        '(?s)static\s+bool\s+state_visible\s*\(.*?' +
+        'APP_UI_WALLPAPER_REBIND_ARMED.*?' +
+        'APP_UI_WALLPAPER_REBIND_PAIRING.*?' +
+        'rebind_seconds_remaining\s*>=\s*1U.*?' +
+        'rebind_seconds_remaining\s*<=\s*30U.*?' +
+        'passkey_valid\s*\(\s*state->passkey_text\s*\)')) {
+    throw 'Wallpaper global modal does not validate typed pairing values'
 }
-$pairingEvent = $pairingEventMatch.Value
-foreach ($token in @(
-    'hold_begin',
-    'hold_release',
-    'hold_cancel'
+$modalEventMatch = [regex]::Match(
+    $modal,
+    '(?s)static\s+void\s+overlay_event_cb\s*\(.*?' +
+        '(?=static\s+lv_obj_t\s*\*\s*create_label)')
+if (-not $modalEventMatch.Success) {
+    throw 'Wallpaper global modal event boundary is missing'
+}
+$modalEvent = $modalEventMatch.Value
+foreach ($command in @(
+    'APP_UI_CMD_HOLD_BEGIN',
+    'APP_UI_CMD_HOLD_RELEASE',
+    'APP_UI_CMD_HOLD_CANCEL'
 )) {
-    if (-not $pairingEvent.Contains($token)) {
-        throw "Wallpaper pairing exit lifecycle is missing: $token"
-    }
-}
-foreach ($forbiddenCallback in @(
-    'swipe_begin',
-    'transition_complete',
-    'transition_cancel',
-    'delete_reveal',
-    'delete_tap',
-    'delete_close',
-    'preview_request',
-    'preview_close',
-    'frame_draw_complete',
-    'interaction_complete'
-)) {
-    if ($pairingEvent.Contains($forbiddenCallback)) {
-        throw (
-            'Wallpaper pairing overlay invokes a gallery callback: ' +
-            $forbiddenCallback)
-    }
-}
-if ($view -match '\bs_pairing_(?:timer|deadline|candidate|message)\b') {
-    throw 'Wallpaper modal must remain value-only and timer-free'
-}
-
-foreach ($token in @(
-    'data.pairing.visible',
-    'data.pairing.seconds_remaining',
-    'data.pairing.passkey',
-    '!data.pairing.visible'
-)) {
-    if (-not $controller.Contains($token)) {
-        throw "Wallpaper controller pairing mapping is missing: $token"
+    if (-not $modal.Contains($command)) {
+        throw "Wallpaper global modal hold lifecycle is missing: $command"
     }
 }
 foreach ($forbidden in @(
-    'status = "Pairing"',
-    '"Code %.6s"'
+    'WALLPAPER_SELECT',
+    'WALLPAPER_NEXT_PAGE',
+    'WALLPAPER_PREVIOUS_PAGE',
+    'WALLPAPER_RADIO_START',
+    'wallpaper_repository',
+    'bsp_wallpaper',
+    'lv_timer_'
 )) {
+    if (($forbidden -like 'WALLPAPER_*' -and
+         $modalEvent.Contains($forbidden)) -or
+        ($forbidden -notlike 'WALLPAPER_*' -and
+         $modal.Contains($forbidden))) {
+        throw "Wallpaper global modal crossed its value-only boundary: $forbidden"
+    }
+}
+if ($modal -notmatch
+        '(?s)REBIND_MODAL_MOVE_CANCEL_PX\s+12.*?' +
+        'dx\s*>\s*REBIND_MODAL_MOVE_CANCEL_PX.*?cancel_hold\s*\(\s*\)') {
+    throw 'Wallpaper global modal move-cancel threshold regressed'
+}
+if (($managementView + $managementHeader + $controller) -match
+        's_pairing_overlay|wallpaper_view_pairing_t|' +
+        'pairing_overlay_event_cb') {
+    throw 'Wallpaper management view/controller still owns the pairing modal'
+}
+foreach ($forbidden in @('status = "Pairing"', '"Code %.6s"')) {
     if ($controller.Contains($forbidden)) {
         throw "Wallpaper still renders the pairing code inline: $forbidden"
     }
+}
+if ($uiSource -notmatch (
+        '(?s)ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\).*?' +
+        'ui_page_home_wallpaper_set_rebind_visible\s*\(.*?' +
+        'app_registry_route_state\s*\(\s*&msg\s*\)')) {
+    throw 'Global modal is not routed independently of the active page'
+}
+if ($homeWallpaper -notmatch (
+        '(?s)ui_page_home_wallpaper_set_rebind_visible\s*\(.*?' +
+        'update_obscured\s*\(\s*\)') -or
+    $homeWallpaper -notmatch (
+        '(?s)static\s+void\s+update_obscured\s*\(.*?' +
+        's_rebind_obscured.*?if\s*\(\s*obscured\s*\).*?' +
+        'preview_stop\s*\(\s*\)')) {
+    throw 'Visible global modal does not obscure Home animation playback'
 }
 
 & (Join-Path (Split-Path -Parent $PSScriptRoot) (
     'bsp/display-performance.test.ps1'))
 
 Write-Output (
-    'EEBADGE_WALLPAPER_PAIRING_MODAL_OK ' +
-    'overlay=fixed input=blocked exit=hold-only ownership=balanced')
+    'EEBADGE_WALLPAPER_PAIRING_MODAL_OK parent=layer_top input=blocked ' +
+    'exit=hold-only route=global ownership=balanced')

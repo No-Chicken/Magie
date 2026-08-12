@@ -1,23 +1,5 @@
 menu "EEBadge UI"
 
-    config EEBADGE_UI_DEMO_WALLPAPERS
-        bool "Build in the three demo wallpapers"
-        default y
-        help
-            The three 466x466 RGB565 demo wallpapers are compiled into the
-            firmware and cost ~1.27 MB of flash (434312 bytes each), which
-            dominates both build and flash time.
-
-            Turn this off to iterate on UI layout/logic quickly: the home page
-            then draws a flat dark background instead of a wallpaper, and the
-            left/right swipe carousel is compiled out (there is nothing to
-            cycle through). Everything else -- the drawer, sliders, battery
-            readout, buttons -- behaves identically.
-
-            Turn it back on before shipping, or before judging anything that
-            depends on what is actually behind the drawer (the backdrop blur in
-            particular has nothing to blur without a wallpaper).
-
     config EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
         bool "Open Wallpaper after startup for display diagnostics"
         depends on EEBADGE_DISPLAY_DIAGNOSTICS

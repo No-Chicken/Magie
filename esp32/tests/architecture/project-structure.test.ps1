@@ -1236,8 +1236,8 @@ $requiredWallpaperContracts = [ordered]@{
     time_budgets = 'NimBLE callbacks use zero-wait bounded copies, the Wallpaper I/O worker polls every 10 ms and performs at most one command action per iteration, and the LVGL timer polls every 20 ms'
     persistence = 'NVS owns the Wallpaper Owner record and both manifest slots; SPIFFS owns the staging blob and committed custom blobs'
     recovery = 'Recovery selects the newest valid manifest from the two slots, cleans staging, reconciles interrupted commits, and preserves valid data across normal upgrades'
-    factory_reset = 'Factory reset removes Owner, both manifests, staging, and all custom blobs; the immutable built-in remains'
-    gallery = 'The physical repository provides one immutable EEPaki built-in plus three custom FIFO entries; stable item IDs remain value-owned while the current physical capacity is fixed'
+    factory_reset = 'Factory reset removes Owner, both manifests, staging, and all custom blobs; the four immutable compiled built-ins remain'
+    gallery = 'The repository provides four immutable compiled built-ins plus dynamically reported custom capacity; the UI publishes only a pointer-free previous/current/next carousel window while stable item IDs remain value-owned'
     one_worker = 'The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper read/write I/O task; a bounded read-only BSP animation decode worker is permitted only behind the public BSP animation API and terminates on preview stop'
     state_values = 'UI state contains values and metadata only, never image pixels or owning pointers'
     bsp_image = 'The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime'
@@ -1257,6 +1257,10 @@ $requiredWallpaperFiles = @(
     'components/app/tasks/task_wallpaper.c',
     'components/ui/apps/wallpaper/wallpaper_controller.c',
     'components/ui/apps/wallpaper/wallpaper_view.c',
+    'components/ui/pages/ui_page_home_wallpaper.c',
+    'components/ui/pages/ui_wallpaper_rebind_modal.c',
+    'components/ui/assets/wallpaper/wallpaper_asset_registry.c',
+    'components/ui/common/ui_page_lifecycle.c',
     'components/bsp_eebadge/bsp_wallpaper_image.c'
 )
 foreach ($relativePath in $requiredWallpaperFiles) {
@@ -1289,7 +1293,8 @@ if ($bleHeader -notmatch
 }
 $wallpaperState = [regex]::Match(
     $uiStateHeader,
-    '(?s)typedef struct \{\s*uint32_t selected_item_id;.*?' +
+    '(?s)typedef struct \{\s*' +
+    'app_ui_wallpaper_carousel_state_t carousel;.*?' +
     '\}\s*app_ui_wallpaper_state_t;')
 if (-not $wallpaperState.Success -or
     $wallpaperState.Value.Contains('*') -or

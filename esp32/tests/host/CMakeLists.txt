@@ -40,6 +40,70 @@ add_custom_target(wallpaper_rgb565_blit_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_rgb565_blit_test>
     DEPENDS wallpaper_rgb565_blit_test)
 
+add_executable(home_wallpaper_test
+    home_wallpaper_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_home_wallpaper.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper/wallpaper_asset_registry.c)
+target_compile_features(home_wallpaper_test PRIVATE c_std_11)
+target_compile_options(home_wallpaper_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(home_wallpaper_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages
+    ${EEBADGE_PROJECT_ROOT}/components/ui/images
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper)
+add_custom_target(home_wallpaper_test_run ALL
+    COMMAND $<TARGET_FILE:home_wallpaper_test>
+    DEPENDS home_wallpaper_test)
+
+add_executable(wallpaper_rebind_modal_test
+    wallpaper_rebind_modal_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_wallpaper_rebind_modal.c)
+target_compile_features(wallpaper_rebind_modal_test PRIVATE c_std_11)
+target_compile_options(wallpaper_rebind_modal_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_rebind_modal_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages)
+add_custom_target(wallpaper_rebind_modal_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_rebind_modal_test>
+    DEPENDS wallpaper_rebind_modal_test)
+
+add_executable(wallpaper_catalog_task_test
+    wallpaper_catalog_task_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c)
+target_compile_features(wallpaper_catalog_task_test PRIVATE c_std_11)
+target_compile_options(wallpaper_catalog_task_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_catalog_task_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+add_custom_target(wallpaper_catalog_task_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_catalog_task_test>
+    DEPENDS wallpaper_catalog_task_test)
+
+add_executable(task_runtime_command_router_test
+    task_runtime_command_router_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_runtime_command_router.c)
+target_compile_features(task_runtime_command_router_test PRIVATE c_std_11)
+target_compile_options(task_runtime_command_router_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(task_runtime_command_router_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+add_custom_target(task_runtime_command_router_test_run ALL
+    COMMAND $<TARGET_FILE:task_runtime_command_router_test>
+    DEPENDS task_runtime_command_router_test)
+
 add_executable(domain_models_test
     domain_models_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/weather/weather_cache.c
@@ -82,7 +146,8 @@ add_executable(page_manager_test
     page_manager_test.c
     fakes/fake_lvgl.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_pm.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/common/app_registry.c)
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/app_registry.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_page_lifecycle.c)
 
 target_compile_features(page_manager_test PRIVATE c_std_11)
 target_compile_options(page_manager_test PRIVATE -Wall -Wextra -Werror)
@@ -108,6 +173,7 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper/wallpaper_asset_registry.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
@@ -130,6 +196,7 @@ target_include_directories(app_interaction_bindings_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/images
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/weather
     ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro

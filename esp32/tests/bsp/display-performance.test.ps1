@@ -413,6 +413,9 @@ $wallpaperView = Get-Content -Raw -LiteralPath (
 $wallpaperController = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_controller.c'))
+$homeWallpaper = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/pages/ui_page_home_wallpaper.c'))
 $board = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'boards/eebadge_s3/board.h')
 $v1Board = Get-Content -Raw -LiteralPath (
@@ -618,6 +621,23 @@ if ($wallpaperView.Contains(
     throw (
         'Wallpaper carousel still applies an expensive software radius mask ' +
         'to every full-screen drag frame')
+}
+foreach ($token in @(
+    '#define HOME_WALLPAPER_SLOT_COUNT 3U',
+    '#define HOME_WALLPAPER_MAX_OUTSTANDING_FRAMES 3U',
+    'bsp_wallpaper_image_load_rgb565(',
+    'bsp_wallpaper_image_release(',
+    's_sheet_obscured || s_rebind_obscured || s_leaving',
+    'preview_stop();'
+)) {
+    if (-not $homeWallpaper.Contains($token)) {
+        throw "Home wallpaper bounded performance contract missing: $token"
+    }
+}
+if ($homeWallpaper -match
+        'LV_IMAGE_ALIGN_COVER|LV_RADIUS_CIRCLE|' +
+        'lv_obj_set_style_clip_corner\s*\([^,]+,\s*true') {
+    throw 'Home wallpaper reintroduced full-screen scaling or software circle clipping'
 }
 
 foreach ($forbidden in @(
@@ -1000,4 +1020,4 @@ foreach ($token in @(
         throw "Bounded animation player is missing: $token"
     }
 }
-Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral animation=3slots'
+Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral animation=3slots home=3surfaces'

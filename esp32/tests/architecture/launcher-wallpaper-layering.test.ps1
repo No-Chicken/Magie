@@ -22,6 +22,15 @@ $view = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c')
 $viewHeader = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.h')
+$homePage = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'pages/ui_page_home.c')
+$homeWallpaper = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'pages/ui_page_home_wallpaper.c')
+$assetRegistry = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'assets/wallpaper/wallpaper_asset_registry.c')
+$rebindModal = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'pages/ui_wallpaper_rebind_modal.c')
+$uiSource = Get-Content -Raw -LiteralPath (Join-Path $uiRoot 'ui.c')
 $bspWallpaperHeaderPath = Join-Path $bspRoot 'include/bsp_wallpaper_image.h'
 $bspWallpaperSourcePath = Join-Path $bspRoot 'bsp_wallpaper_image.c'
 $bspHeaderPath = Join-Path $bspRoot 'include/bsp_eebadge.h'
@@ -119,7 +128,9 @@ if ($controller -match '#\s*include\s*[<"]esp_timer\.h[>"]' -and
 if ($view -match 'app_events|app_ui_command|wallpaper_state|wallpaper_repository') {
     throw 'Wallpaper View crosses into Controller or business state'
 }
-$uiWallpaper = $controller + "`n" + $view + "`n" + $viewHeader
+$uiWallpaper = $controller + "`n" + $view + "`n" + $viewHeader +
+    "`n" + $homeWallpaper + "`n" + $rebindModal +
+    "`n" + $assetRegistry
 if ($uiWallpaper -match (
         '(?i)#\s*include\s*[<"][^>"]*' +
         '(?:storage|repository|transfer|protocol|nimble|nvs|spiffs|' +
@@ -180,8 +191,8 @@ if ($bspCmake -notmatch 'bsp_wallpaper_image\.c' -or
     throw 'BSP Wallpaper image source is not bound to the storage leaf'
 }
 foreach ($shape in @(
-    'wallpaper_cache_entry_t\s+entries\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
-    'uint32_t\s+desired_item_ids\s*\[\s*APP_UI_WALLPAPER_PAGE_ITEMS\s*\]\s*;',
+    'wallpaper_cache_entry_t\s+entries\s*\[\s*3U\s*\]\s*;',
+    'uint32_t\s+desired_item_ids\s*\[\s*3U\s*\]\s*;',
     'uint8_t\s+desired_count\s*;',
     'uint8_t\s+warm_cursor\s*;',
     'uint32_t\s+generation\s*;',
@@ -196,33 +207,28 @@ foreach ($shape in @(
 }
 if ($controllerHeader -match '\bwallpaper_image_slot_t\b' -or
     $controllerHeader -notmatch
-        'APP_UI_WALLPAPER_PAGE_ITEMS\s*==\s*4U' -or
-    $controllerHeader -notmatch
         'BSP_WALLPAPER_RGB565_BYTES\s*==\s*434312U') {
     throw 'Wallpaper cache bounds or retired two-slot type regressed'
 }
 if ($controller -notmatch (
-        '(?s)state->total_count\s*>\s*APP_UI_WALLPAPER_PAGE_ITEMS.*?' +
-        'state->page_offset\s*!=\s*0U.*?' +
-        'state->item_count\s*!=\s*state->total_count')) {
-    throw 'Wallpaper cache must accept only one bounded complete identity set'
+        '(?s)static\s+bool\s+cache_state_is_bounded\s*\(.*?' +
+        'state->carousel\.previous\.valid.*?' +
+        'state->carousel\.current\.valid.*?' +
+        'state->carousel\.next\.valid')) {
+    throw 'Wallpaper cache must accept only the typed three-slot carousel window'
 }
 foreach ($identityFence in @(
-    'built_in_count\s*>\s*1U',
-    'custom_count\s*>\s*3U',
-    'item->item_id\s*==\s*prior->item_id',
-    'item->blob_key\s*,\s*prior->blob_key'
+    '(?m)^#define\s+WALLPAPER_CAROUSEL_SLOTS\s+3U\s*$',
+    'entry->item_id\s*!=\s*item->item_id',
+    'entry->blob_key\s*,\s*item->blob_key'
 )) {
     if ($controller -notmatch $identityFence) {
         throw "Wallpaper identity-set fence missing: $identityFence"
     }
 }
-if ($controller -match
-        'built_in_count\s*(?:!=\s*1U|==\s*0U|<\s*1U)' -or
-    $controller -match (
-        'items\s*\[\s*0U?\s*\]\s*\.\s*kind\s*!=\s*' +
-        'APP_UI_WALLPAPER_ITEM_BUILT_IN')) {
-    throw 'Wallpaper visible identity set must allow a hidden built-in'
+if ($controller -match '\bAPP_UI_WALLPAPER_PAGE_ITEMS\b' -or
+    $controller -match '\bpage_offset\b|\bitem_count\b') {
+    throw 'Wallpaper controller retained the legacy full-page identity set'
 }
 if ($controller -match
         '\bwallpaper_view_render_(?:gallery|fullscreen)\b' -or
@@ -243,13 +249,17 @@ foreach ($lifetime in @(
     }
 }
 if ($controller -notmatch (
-        '(?s)if\s*\(\s*entry->custom\s*\).*?' +
-        'entry->state\s*=\s*WALLPAPER_CACHE_EMPTY.*?' +
-        'entry->descriptor\s*=\s*&wallpaper_asset_eepaki') -or
+        '(?s)if\s*\(\s*entry->custom\s*\).*?else\s*\{.*?' +
+        'wallpaper_asset_registry_find\s*\(\s*item->blob_key\s*\)') -or
     $controller -notmatch (
         '(?s)if\s*\(\s*entry->custom\s*&&.*?' +
         'bsp_wallpaper_image_release')) {
-    throw 'Compiled/custom image ownership branches are not explicit'
+    throw 'Registry/custom image ownership branches are not explicit'
+}
+if ($controller -notmatch (
+        '(?s)if\s*\(\s*lv_lib_pm_transition_active\s*\(\s*\)\s*\).*?' +
+        'schedule_cache_warm\s*\(\s*\).*?return\s*;')) {
+    throw 'Management cache does not defer warming until Home releases its surfaces'
 }
 $timerViolations = @(
     Get-WallpaperTimerContractViolations -Controller $controller)
@@ -380,21 +390,17 @@ foreach ($copy in @(
     }
 }
 foreach ($token in @(
-    'wallpaper_view_pairing_t',
-    'char passkey[APP_UI_WALLPAPER_PASSKEY_BYTES]',
-    'wallpaper_view_pairing_t pairing',
-    's_pairing_overlay',
-    'pairing_overlay_event_cb',
-    'register_pairing_overlay_events',
-    'lv_obj_add_flag(s_pairing_overlay, LV_OBJ_FLAG_CLICKABLE)',
-    'lv_obj_move_foreground(s_pairing_overlay)',
-    'lv_obj_delete(s_pairing_overlay)',
-    'if (s_data.pairing.visible)',
-    'data.pairing.visible',
-    '!data.pairing.visible'
+    'ui_wallpaper_rebind_modal_state',
+    'lv_obj_create(lv_layer_top())',
+    'lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_CLICKABLE)',
+    'lv_obj_move_foreground(s_overlay)',
+    'lv_obj_delete(s_overlay)',
+    'APP_UI_CMD_HOLD_BEGIN',
+    'APP_UI_CMD_HOLD_RELEASE',
+    'APP_UI_CMD_HOLD_CANCEL'
 )) {
-    if (-not $uiWallpaper.Contains($token)) {
-        throw "Wallpaper dedicated pairing-modal boundary missing: $token"
+    if (-not $rebindModal.Contains($token)) {
+        throw "Wallpaper global pairing-modal boundary missing: $token"
     }
 }
 foreach ($forbiddenPairingCopy in @(
@@ -407,19 +413,91 @@ foreach ($forbiddenPairingCopy in @(
             $forbiddenPairingCopy)
     }
 }
-if ($controller -notmatch (
+if ($rebindModal -notmatch (
         '(?s)APP_UI_WALLPAPER_REBIND_ARMED.*?' +
         'APP_UI_WALLPAPER_REBIND_PAIRING.*?' +
         'rebind_seconds_remaining\s*>=\s*1U.*?' +
         'rebind_seconds_remaining\s*<=\s*30U.*?' +
-        'six_digit_passkey\s*\(\s*state->passkey_text\s*\)')) {
-    throw 'Wallpaper controller can expose an invalid pairing-modal value'
+        'passkey_valid\s*\(\s*state->passkey_text\s*\)')) {
+    throw 'Wallpaper global modal can expose an invalid pairing value'
+}
+if (($controller + $view + $viewHeader + $controllerHeader) -match
+        's_pairing_overlay|wallpaper_view_pairing_t|pairing_overlay_event_cb') {
+    throw 'Wallpaper management controller/view still owns the pairing modal'
+}
+if ($uiSource -notmatch (
+        '(?s)ui_page_home_state\s*\(\s*&msg\s*\).*?' +
+        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\).*?' +
+        'app_registry_route_state\s*\(\s*&msg\s*\)')) {
+    throw 'Wallpaper resident Home/modal state must route before the active app'
 }
 if ($controller -notmatch (
         '(?s)transfer_total_bytes\s*==\s*0U.*?' +
         '\(uint64_t\).*?transfer_received_bytes.*?/\s*' +
         '(?:state->)?transfer_total_bytes')) {
     throw 'Wallpaper transfer progress lacks zero/overflow guards'
+}
+$homeBuild = [regex]::Match(
+    $homeWallpaper,
+    '(?s)bool\s+ui_page_home_wallpaper_build\s*\(.*?' +
+        '(?=void\s+ui_page_home_wallpaper_destroy)')
+if (-not $homeBuild.Success -or
+    -not $homeBuild.Value.Contains(
+        'APP_UI_CMD_WALLPAPER_CATALOG_REQUEST') -or
+    $homeBuild.Value -match
+        'APP_UI_CMD_OPEN_APP|APP_UI_CMD_WALLPAPER_RADIO_START') {
+    throw 'Home mount must request only the resident Wallpaper catalog'
+}
+if (($homePage + $homeWallpaper) -match
+        '\bWALLPAPER_COUNT\b|\bs_wallpaper_idx\b|\bwallpaper_at\s*\(') {
+    throw 'Home retained its legacy hard-coded wallpaper carousel'
+}
+foreach ($asset in @(
+    '&wallpaper_asset_eepaki',
+    '&img_wallpaper_1',
+    '&img_wallpaper_2',
+    '&img_wallpaper_3'
+)) {
+    if (-not $assetRegistry.Contains($asset)) {
+        throw "Wallpaper built-in asset registry is incomplete: $asset"
+    }
+}
+if ([regex]::Matches(
+        $assetRegistry, '\{"builtin/[^"\r\n]+",\s*&').Count -ne 4) {
+    throw 'Wallpaper asset registry must contain exactly four stable built-ins'
+}
+foreach ($source in @(
+    'assets/wallpaper/wallpaper_asset_registry.c',
+    'common/ui_page_lifecycle.c',
+    'pages/ui_page_home_wallpaper.c',
+    'pages/ui_wallpaper_rebind_modal.c'
+)) {
+    if (-not $uiCmake.Contains($source)) {
+        throw "Task 7 UI source is not registered: $source"
+    }
+}
+$managementEnter = [regex]::Match(
+    $controller,
+    '(?s)void\s+wallpaper_controller_enter\s*\(.*?' +
+        '(?=void\s+wallpaper_controller_leave)')
+$managementLeave = [regex]::Match(
+    $controller,
+        '(?s)void\s+wallpaper_controller_leave\s*\(.*?' +
+        '(?=static\s+void\s+apply_state_message)')
+$radioStopHelper = [regex]::Match(
+    $controller,
+    '(?s)static\s+bool\s+post_radio_stop\s*\(.*?' +
+        '(?=static\s+void\s+radio_stop_retry_timer_cb)')
+if (-not $managementEnter.Success -or
+    $managementEnter.Value -notmatch
+        '(?s)APP_UI_CMD_OPEN_APP.*?APP_UI_CMD_WALLPAPER_RADIO_START' -or
+    -not $managementLeave.Success -or
+    $managementLeave.Value -notmatch
+        '(?s)post_radio_stop.*?APP_UI_CMD_CLOSE_APP' -or
+    -not $radioStopHelper.Success -or
+    $radioStopHelper.Value -notmatch
+        'APP_UI_CMD_WALLPAPER_RADIO_STOP') {
+    throw 'Wallpaper management does not explicitly own its radio lifecycle'
 }
 foreach ($event in @(
     'LV_EVENT_PRESSED',
@@ -474,5 +552,5 @@ if (-not $uiCmake.Contains('apps/wallpaper/wallpaper_rgb565_blit.c')) {
 }
 
 Write-Output (
-    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 structure=bounded-full-cache ' +
-    'input_hooks=1 layout_evidence=structural')
+    'EEBADGE_LAUNCHER_WALLPAPER_OK layering=1 structure=typed-3-slot ' +
+    'home=resident modal=global assets=4 input_hooks=1 layout_evidence=structural')
