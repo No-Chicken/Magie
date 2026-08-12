@@ -234,6 +234,7 @@ void lv_lib_sheet_drag_begin(lv_obj_t *sheet, int32_t origin_y)
     ctx->press_open = ctx->target_open;
     ctx->origin_y = origin_y;
     ctx->press_scroll_y = lv_obj_get_scroll_y(sheet);
+    notify(sheet, ctx, LV_LIB_SHEET_DRAGGING);
 }
 
 void lv_lib_sheet_drag_update(lv_obj_t *sheet, int32_t point_y)
@@ -249,7 +250,7 @@ void lv_lib_sheet_drag_update(lv_obj_t *sheet, int32_t point_y)
         offset = closed_scroll_y(ctx);
     }
     lv_obj_scroll_to_y(sheet, offset, LV_ANIM_OFF);
-    notify_offset(sheet, ctx, offset);
+    notify(sheet, ctx, LV_LIB_SHEET_DRAGGING);
 }
 
 void lv_lib_sheet_drag_end(lv_obj_t *sheet, bool cancelled)

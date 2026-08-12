@@ -19,6 +19,10 @@ static uint32_t s_wallpaper_moves;
 static int8_t s_last_wallpaper_direction;
 static bool s_wallpaper_locked;
 static bool s_wallpaper_build_result;
+static bool s_obscured_trace[32];
+static size_t s_obscured_trace_count;
+static lv_lib_sheet_state_t s_sheet_state_trace[32];
+static size_t s_sheet_state_trace_count;
 static bool s_modal_visible;
 static bool s_transition_active;
 static uint32_t s_push_count;
@@ -100,7 +104,9 @@ bool ui_page_home_wallpaper_input_locked(void)
 
 void ui_page_home_wallpaper_set_obscured(bool obscured)
 {
-    (void)obscured;
+    assert(s_obscured_trace_count <
+           sizeof(s_obscured_trace) / sizeof(s_obscured_trace[0]));
+    s_obscured_trace[s_obscured_trace_count++] = obscured;
 }
 
 void ui_page_home_wallpaper_did_hide(void) {}
@@ -172,6 +178,8 @@ static void reset_navigation_fakes(void)
     s_last_wallpaper_direction = 0;
     s_wallpaper_locked = false;
     s_wallpaper_build_result = true;
+    memset(s_obscured_trace, 0, sizeof(s_obscured_trace));
+    s_obscured_trace_count = 0U;
     s_modal_visible = false;
     s_transition_active = false;
     s_push_count = 0U;
@@ -190,6 +198,72 @@ static void send_pointer(
 {
     fake_lvgl_set_point(x, y);
     assert(lv_obj_send_event(target, code, NULL) == LV_RESULT_OK);
+}
+
+static void trace_sheet_state(
+    lv_obj_t *sheet, lv_lib_sheet_state_t state)
+{
+    assert(sheet != NULL);
+    assert(s_sheet_state_trace_count <
+           sizeof(s_sheet_state_trace) /
+               sizeof(s_sheet_state_trace[0]));
+    s_sheet_state_trace[s_sheet_state_trace_count++] = state;
+}
+
+static void assert_sheet_trace_is_dragging(void)
+{
+    assert(s_sheet_state_trace_count > 0U);
+    for (size_t index = 0U;
+         index < s_sheet_state_trace_count; ++index) {
+        assert(s_sheet_state_trace[index] == LV_LIB_SHEET_DRAGGING);
+    }
+}
+
+static void test_sheet_notifies_settled_only_after_release_animation(void)
+{
+    fake_lvgl_reset();
+    memset(s_sheet_state_trace, 0, sizeof(s_sheet_state_trace));
+    s_sheet_state_trace_count = 0U;
+
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    lv_obj_t *sheet = lv_lib_sheet_create(screen, 400);
+    assert(sheet != NULL);
+    lv_lib_sheet_set_state_cb(sheet, trace_sheet_state);
+    lv_lib_sheet_set_open(sheet, true, false);
+    assert(s_sheet_state_trace_count == 1U);
+    assert(s_sheet_state_trace[0] == LV_LIB_SHEET_SETTLED_OPEN);
+    s_sheet_state_trace_count = 0U;
+
+    lv_lib_sheet_drag_begin(sheet, 200);
+    assert(s_sheet_state_trace_count == 1U);
+    assert_sheet_trace_is_dragging();
+
+    lv_lib_sheet_drag_update(sheet, -200);
+    assert(lv_obj_get_scroll_y(sheet) == 400);
+    assert(s_sheet_state_trace_count == 2U);
+    assert_sheet_trace_is_dragging();
+
+    lv_lib_sheet_drag_update(sheet, -50);
+    assert(lv_obj_get_scroll_y(sheet) == 250);
+    assert(s_sheet_state_trace_count == 3U);
+    assert_sheet_trace_is_dragging();
+
+    lv_lib_sheet_drag_end(sheet, false);
+    assert(lv_lib_sheet_is_dragging(sheet));
+    assert_sheet_trace_is_dragging();
+    fake_lvgl_finish_animations();
+    assert(!lv_lib_sheet_is_dragging(sheet));
+    assert(!lv_lib_sheet_is_open(sheet));
+    assert(s_sheet_state_trace_count >= 4U);
+    for (size_t index = 0U;
+         index + 1U < s_sheet_state_trace_count; ++index) {
+        assert(s_sheet_state_trace[index] == LV_LIB_SHEET_DRAGGING);
+    }
+    assert(s_sheet_state_trace[s_sheet_state_trace_count - 1U] ==
+           LV_LIB_SHEET_SETTLED_CLOSED);
+
+    lv_obj_delete(screen);
 }
 
 static void test_sheet_membership_and_home_arena(void)
@@ -218,12 +292,51 @@ static void test_sheet_membership_and_home_arena(void)
     assert(lv_obj_get_y(sheet_content) == 0);
     assert(fake_lvgl_height(sheet_spacer) == 400);
     assert(lv_obj_get_y(sheet_spacer) == 400);
+    lv_obj_scroll_to_y(sheet, -1, LV_ANIM_OFF);
+    assert(lv_obj_get_scroll_y(sheet) == 0);
+    lv_obj_scroll_to_y(sheet, 401, LV_ANIM_OFF);
+    assert(lv_obj_get_scroll_y(sheet) == 400);
+    lv_obj_scroll_to_y(sheet, 400, LV_ANIM_OFF);
     assert(s_panel_control != NULL);
     assert(lv_lib_sheet_control_hit(sheet, s_panel_control));
 
     lv_obj_t *outside = lv_button_create(screen);
     assert(outside != NULL);
     assert(!lv_lib_sheet_control_hit(sheet, outside));
+
+    lv_lib_sheet_set_open(sheet, true, false);
+    assert(s_obscured_trace_count == 1U);
+    assert(s_obscured_trace[0]);
+    s_obscured_trace_count = 0U;
+
+    send_pointer(screen, LV_EVENT_PRESSED, 180, 200);
+    assert(s_obscured_trace_count == 1U);
+    assert(s_obscured_trace[0]);
+
+    send_pointer(screen, LV_EVENT_PRESSING, 180, -200);
+    assert(lv_obj_get_scroll_y(sheet) == 400);
+    assert(s_obscured_trace_count == 2U);
+    assert(s_obscured_trace[1]);
+
+    send_pointer(screen, LV_EVENT_PRESSING, 180, -50);
+    assert(lv_obj_get_scroll_y(sheet) == 250);
+    assert(s_obscured_trace_count == 3U);
+    assert(s_obscured_trace[2]);
+
+    const size_t trace_before_release = s_obscured_trace_count;
+    send_pointer(screen, LV_EVENT_RELEASED, 180, -50);
+    assert(lv_lib_sheet_is_dragging(sheet));
+    assert(s_obscured_trace_count > trace_before_release);
+    for (size_t index = trace_before_release;
+         index < s_obscured_trace_count; ++index) {
+        assert(s_obscured_trace[index]);
+    }
+    fake_lvgl_finish_animations();
+    assert(!lv_lib_sheet_is_dragging(sheet));
+    assert(!lv_lib_sheet_is_open(sheet));
+    assert(s_obscured_trace_count > trace_before_release);
+    assert(!s_obscured_trace[s_obscured_trace_count - 1U]);
+    s_obscured_trace_count = 0U;
 
     send_pointer(screen, LV_EVENT_PRESSED, 180, 200);
     send_pointer(screen, LV_EVENT_PRESSING, 191, 200);
@@ -471,6 +584,7 @@ static void test_transition_distance_tracks_runtime_width(void)
 
 int main(void)
 {
+    test_sheet_notifies_settled_only_after_release_animation();
     test_sheet_membership_and_home_arena();
     test_launcher_uses_same_press_owner_release_arena();
     test_home_wallpaper_failure_degrades_without_bricking_shell();

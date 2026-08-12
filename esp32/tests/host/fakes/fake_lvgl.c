@@ -243,6 +243,24 @@ void lv_obj_scroll_to_y(lv_obj_t *object, int32_t y, int32_t animation)
 {
     (void)animation;
     if (lv_obj_is_valid(object)) {
+        int32_t maximum = 0;
+        for (size_t index = 0U;
+             index < FAKE_LVGL_MAX_OBJECTS; ++index) {
+            const lv_obj_t *child = s_objects[index];
+            if (!lv_obj_is_valid(child) || child->parent != object) {
+                continue;
+            }
+            const int32_t child_extent =
+                child->align_y + child->height - object->height;
+            if (child_extent > maximum) {
+                maximum = child_extent;
+            }
+        }
+        if (y < 0) {
+            y = 0;
+        } else if (y > maximum) {
+            y = maximum;
+        }
         object->scroll_y = y;
         ++s_scroll_to_y_count;
     }
