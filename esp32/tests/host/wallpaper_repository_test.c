@@ -1013,7 +1013,7 @@ static void test_three_max_animation_cold_open_is_header_bounded(void)
     for (size_t index = 0U; index < 3U; ++index) {
         assert(custom_at(&fixture, index)->available);
     }
-    fprintf(stderr,
+    fprintf(stdout,
             "animation_cold_open random_calls=%zu random_bytes=%zu "
             "sequential_calls=%zu sequential_bytes=%zu\n",
             s_animation_cold_read_calls, s_animation_cold_read_bytes,

@@ -5,6 +5,13 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $sourceRoot = Join-Path $projectRoot 'tests/host'
 $buildRoot = Join-Path $projectRoot '.cache/host-tests/app-events'
 
+$repositoryTestSource = Get-Content -Raw -LiteralPath `
+    (Join-Path $sourceRoot 'wallpaper_repository_test.c')
+if ($repositoryTestSource -match `
+    '(?s)fprintf\s*\(\s*stderr\s*,\s*"animation_cold_open') {
+    throw 'Successful animation cold-open metrics must not be written to stderr'
+}
+
 function Test-OwnedPointer {
     param([Parameter(Mandatory = $true)][string]$Text)
     return $Text -match '(?m)\b[A-Za-z_][A-Za-z0-9_]*\s*\*+\s*[A-Za-z_][A-Za-z0-9_]*\s*;'
