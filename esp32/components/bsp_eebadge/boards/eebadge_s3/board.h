@@ -22,6 +22,7 @@
 #define BOARD_LCD_BUFFER_HEIGHT       BOARD_LCD_V_RES
 #define BOARD_LCD_BUFFER_COUNT        (2)
 #define BOARD_LCD_SPI_TRANSFER_ROWS   (8)
+#define BOARD_LCD_QSPI_FREQ_HZ        (40 * 1000 * 1000)
 #define BOARD_LVGL_TASK_STACK_BYTES   (16384)
 
 /* ---- I2C (shared: touch) ---- */

@@ -204,7 +204,20 @@ static void test_sheet_membership_and_home_arena(void)
     lv_obj_t *sheet = fake_lvgl_child_at(screen, 0U);
     assert(sheet != NULL);
     assert(fake_lvgl_height(sheet) == 400);
-    assert(lv_obj_get_y(sheet) == -400);
+    assert(lv_obj_get_y(sheet) == 0);
+    assert(lv_obj_get_scroll_y(sheet) == 400);
+    assert(!lv_obj_has_flag(sheet, LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_t *sheet_content = lv_lib_sheet_get_content(sheet);
+    assert(sheet_content != NULL);
+    assert(lv_obj_get_parent(lv_obj_get_parent(s_panel_control)) ==
+           sheet_content);
+    assert(fake_lvgl_child_at(sheet, 0U) == sheet_content);
+    lv_obj_t *sheet_spacer = fake_lvgl_child_at(sheet, 1U);
+    assert(sheet_spacer != NULL);
+    assert(fake_lvgl_height(sheet_content) == 400);
+    assert(lv_obj_get_y(sheet_content) == 0);
+    assert(fake_lvgl_height(sheet_spacer) == 400);
+    assert(lv_obj_get_y(sheet_spacer) == 400);
     assert(s_panel_control != NULL);
     assert(lv_lib_sheet_control_hit(sheet, s_panel_control));
 
@@ -237,11 +250,17 @@ static void test_sheet_membership_and_home_arena(void)
     send_pointer(screen, LV_EVENT_PRESSED, 180, 5);
     send_pointer(screen, LV_EVENT_PRESSING, 180, 220);
     assert(lv_lib_sheet_is_dragging(sheet));
-    assert(lv_obj_get_y(sheet) == -185);
+    assert(lv_obj_get_y(sheet) == 0);
+    assert(lv_obj_get_scroll_y(sheet) == 185);
     send_pointer(screen, LV_EVENT_RELEASED, 180, 220);
     assert(lv_lib_sheet_is_open(sheet));
+    assert(lv_lib_sheet_is_dragging(sheet));
+    assert(fake_lvgl_all_animations_have_duration(
+        LV_LIB_SHEET_ANIM_MS));
     fake_lvgl_finish_animations();
     assert(lv_obj_get_y(sheet) == 0);
+    assert(lv_obj_get_scroll_y(sheet) == 0);
+    assert(!lv_lib_sheet_is_dragging(sheet));
 
     send_pointer(screen, LV_EVENT_PRESSED, 180, 200);
     send_pointer(screen, LV_EVENT_PRESSING, 220, 200);
@@ -253,7 +272,8 @@ static void test_sheet_membership_and_home_arena(void)
     send_pointer(s_panel_control, LV_EVENT_PRESSING, 180, 240);
     send_pointer(s_panel_control, LV_EVENT_RELEASED, 180, 240);
     assert(!lv_lib_sheet_is_dragging(sheet));
-    assert(lv_obj_get_y(sheet) == -400);
+    assert(lv_obj_get_y(sheet) == 0);
+    assert(lv_obj_get_scroll_y(sheet) == 400);
     assert(s_wallpaper_moves == 1U);
     assert(s_push_count == 1U);
 
@@ -279,7 +299,9 @@ static void test_sheet_membership_and_home_arena(void)
     send_pointer(screen, LV_EVENT_CANCEL, 180, 100);
     fake_lvgl_finish_animations();
     assert(!lv_lib_sheet_is_open(sheet));
-    assert(lv_obj_get_y(sheet) == -400);
+    assert(lv_obj_get_y(sheet) == 0);
+    assert(lv_obj_get_scroll_y(sheet) == 400);
+    assert(fake_lvgl_scroll_to_y_count() > 0U);
     send_pointer(screen, LV_EVENT_PRESSED, 180, 390);
     send_pointer(screen, LV_EVENT_PRESSING, 180, 378);
     send_pointer(screen, LV_EVENT_RELEASED, 180, 378);

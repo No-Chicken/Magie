@@ -446,6 +446,27 @@ foreach ($token in @(
         }
     }
 }
+foreach ($profile in @(
+    @{
+        Name = 'eebadge_v1'
+        Text = $v1Board
+        Frequency = '80 * 1000 * 1000'
+    },
+    @{
+        Name = 'eebadge_s3'
+        Text = $board
+        Frequency = '40 * 1000 * 1000'
+    }
+)) {
+    $frequencyPattern =
+        '#define\s+BOARD_LCD_QSPI_FREQ_HZ\s+\(\s*' +
+        [regex]::Escape($profile.Frequency) + '\s*\)'
+    if ($profile.Text -notmatch $frequencyPattern) {
+        throw (
+            "$($profile.Name) display profile is missing its validated " +
+            "QSPI frequency: $($profile.Frequency)")
+    }
+}
 if (-not $board.Contains('#define BOARD_LCD_TE               (GPIO_NUM_13)')) {
     throw 'eebadge_s3 display profile lost its measured TE pin'
 }
@@ -482,6 +503,17 @@ foreach ($token in @(
 if (-not $implementationCompact.Contains(
         'BOARD_LCD_H_RES * BOARD_LCD_SPI_TRANSFER_ROWS * BOARD_LCD_BITS_PER_PIXEL / 8')) {
     throw 'Display implementation does not size the SPI transaction from the board profile'
+}
+if ($implementation -notmatch
+        'io_config\.pclk_hz\s*=\s*BOARD_LCD_QSPI_FREQ_HZ\s*;') {
+    throw 'Display implementation does not select QSPI frequency from the board profile'
+}
+if ($implementation -notmatch
+        'BOARD_LCD_QSPI_FREQ_HZ\s*/\s*1000000') {
+    throw 'Display implementation does not log the selected QSPI MHz'
+}
+if ($implementation -match '\bpsram_dma_direct\b') {
+    throw 'Production display must not enable unsupported direct PSRAM DMA'
 }
 
 if ($bspKconfig -notmatch (

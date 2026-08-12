@@ -48,6 +48,7 @@ static uint32_t s_successful_creates_before_failure;
 static bool s_create_failure_armed;
 static lv_screen_load_anim_t s_last_screen_load_anim;
 static uint32_t s_wait_release_count;
+static uint32_t s_scroll_to_y_count;
 
 static void delete_object(lv_obj_t *object);
 
@@ -88,6 +89,7 @@ void fake_lvgl_reset(void)
     s_create_failure_armed = false;
     s_last_screen_load_anim = LV_SCR_LOAD_ANIM_NONE;
     s_wait_release_count = 0U;
+    s_scroll_to_y_count = 0U;
     memset(&s_indev, 0, sizeof(s_indev));
     s_display = (lv_display_t){
         .horizontal_resolution = 466,
@@ -235,6 +237,20 @@ void lv_obj_set_y(lv_obj_t *object, int32_t y)
 int32_t lv_obj_get_y(const lv_obj_t *object)
 {
     return lv_obj_is_valid(object) ? object->align_y : 0;
+}
+
+void lv_obj_scroll_to_y(lv_obj_t *object, int32_t y, int32_t animation)
+{
+    (void)animation;
+    if (lv_obj_is_valid(object)) {
+        object->scroll_y = y;
+        ++s_scroll_to_y_count;
+    }
+}
+
+int32_t lv_obj_get_scroll_y(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->scroll_y : 0;
 }
 
 lv_obj_t *lv_obj_get_parent(const lv_obj_t *object)
@@ -1438,6 +1454,11 @@ lv_result_t fake_lvgl_roller_press_lost(
 int32_t fake_lvgl_scroll_snap_y(const lv_obj_t *object)
 {
     return lv_obj_is_valid(object) ? object->scroll_snap_y : 0;
+}
+
+uint32_t fake_lvgl_scroll_to_y_count(void)
+{
+    return s_scroll_to_y_count;
 }
 
 bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state)

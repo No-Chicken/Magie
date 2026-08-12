@@ -108,6 +108,7 @@ struct lv_obj_t {
     uint32_t roller_option_count;
     int32_t roller_mode;
     uint32_t roller_visible_rows;
+    int32_t scroll_y;
     int32_t scroll_snap_y;
     uint32_t states;
     uint32_t anim_duration;
@@ -189,6 +190,7 @@ typedef enum {
 #define LV_ROLLER_MODE_NORMAL 0
 #define LV_ROLLER_MODE_INFINITE 1
 #define LV_ANIM_OFF 0
+#define LV_ANIM_ON 1
 #define LV_SCROLL_SNAP_NONE 0
 #define LV_SCROLL_SNAP_CENTER 1
 #define LV_IMAGE_ALIGN_CENTER 9
@@ -215,6 +217,8 @@ void lv_obj_set_pos(lv_obj_t *object, int32_t x, int32_t y);
 void lv_obj_set_x(lv_obj_t *object, int32_t x);
 void lv_obj_set_y(lv_obj_t *object, int32_t y);
 int32_t lv_obj_get_y(const lv_obj_t *object);
+void lv_obj_scroll_to_y(lv_obj_t *object, int32_t y, int32_t animation);
+int32_t lv_obj_get_scroll_y(const lv_obj_t *object);
 lv_obj_t *lv_obj_get_parent(const lv_obj_t *object);
 bool lv_obj_has_flag(const lv_obj_t *object, uint32_t flag);
 void lv_obj_align(lv_obj_t *object, int32_t align, int32_t x, int32_t y);
@@ -404,6 +408,7 @@ lv_result_t fake_lvgl_roller_release(
 lv_result_t fake_lvgl_roller_press_lost(
     lv_obj_t *object, uint32_t selected);
 int32_t fake_lvgl_scroll_snap_y(const lv_obj_t *object);
+uint32_t fake_lvgl_scroll_to_y_count(void);
 bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state);
 void fake_lvgl_set_gesture_dir(lv_dir_t direction);
 void fake_lvgl_set_point(int32_t x, int32_t y);

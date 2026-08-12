@@ -602,6 +602,9 @@ static esp_err_t bsp_panel_init(void)
 
     esp_lcd_panel_io_spi_config_t io_config = CO5300_PANEL_IO_QSPI_CONFIG(BOARD_LCD_CS, NULL, NULL);
     io_config.trans_queue_depth = BOARD_LCD_TRANS_QUEUE_DEPTH;
+    io_config.pclk_hz = BOARD_LCD_QSPI_FREQ_HZ;
+    ESP_LOGI(TAG, "QSPI pclk %u MHz",
+             (unsigned)(BOARD_LCD_QSPI_FREQ_HZ / 1000000));
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_LCD_SPI_NUM,
                         &io_config, &s_io_handle), TAG, "new_panel_io_spi failed");
 
