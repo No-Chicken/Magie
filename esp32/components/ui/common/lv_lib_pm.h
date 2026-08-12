@@ -2,10 +2,10 @@
  * lv_lib_pm — lightweight LVGL page manager.
  *
  * Each page is a self-contained module described by a lv_lib_pm_page_t. The
- * manager keeps a registry, builds a fresh screen for the target page on
- * switch, loads it (optionally animated), and tears down the previous page
- * afterwards so only the visible page's widgets stay allocated (RAM-friendly
- * on the MCU).
+ * manager keeps a registry, loads targets with an optional directional
+ * transition, and tears down ordinary pages after they leave. One separately
+ * selected root may retain its screen without extending the four-field page
+ * descriptor.
  */
 #pragma once
 
@@ -40,6 +40,14 @@ typedef struct {
     void (*did_enter)(const char *page_name, void *context);
 } lv_lib_pm_observer_t;
 
+typedef enum {
+    LV_LIB_PM_TRANSITION_NONE = 0,
+    LV_LIB_PM_TRANSITION_LEFT,
+    LV_LIB_PM_TRANSITION_RIGHT,
+    LV_LIB_PM_TRANSITION_UP,
+    LV_LIB_PM_TRANSITION_DOWN,
+} lv_lib_pm_transition_t;
+
 /** Reset the registry. Call once before registering pages. */
 void lv_lib_pm_init(void);
 
@@ -51,6 +59,14 @@ void lv_lib_pm_set_observer(const lv_lib_pm_observer_t *observer,
 esp_err_t lv_lib_pm_register(const lv_lib_pm_page_t *page);
 
 /**
+ * Retain one registered root screen across navigation. Call after registering
+ * the page and before the first page is loaded. This policy is deliberately
+ * separate from lv_lib_pm_page_t so that its four-field ABI stays frozen.
+ */
+esp_err_t lv_lib_pm_set_resident_root(
+    const char *name, void (*did_hide)(void));
+
+/**
  * Build and show the page with the given name (animated if a page is shown).
  * Does NOT touch the back stack: use for lateral moves (tabs, startup->main)
  * where "back" should not return to the page you came from. Also clears any
@@ -58,16 +74,27 @@ esp_err_t lv_lib_pm_register(const lv_lib_pm_page_t *page);
  */
 esp_err_t lv_lib_pm_goto(const char *name);
 
+/** Replace the navigation root and clear the back stack. */
+esp_err_t lv_lib_pm_goto_root_ex(
+    const char *name, lv_lib_pm_transition_t transition);
+
 /**
  * Push the current page onto the back stack, then show the named page.
  * Use for drilling into a sub-page (e.g. settings -> settings/network).
  */
 esp_err_t lv_lib_pm_push(const char *name);
 
+/** Push with an explicit directional transition. */
+esp_err_t lv_lib_pm_push_ex(
+    const char *name, lv_lib_pm_transition_t transition);
+
 /**
  * Pop the back stack and show the previous page. No-op if the stack is empty.
  */
 void lv_lib_pm_pop(void);
+
+/** Pop with an explicit directional transition. */
+esp_err_t lv_lib_pm_pop_ex(lv_lib_pm_transition_t transition);
 
 /** True if lv_lib_pm_pop() would navigate somewhere (back stack is non-empty). */
 bool lv_lib_pm_can_pop(void);

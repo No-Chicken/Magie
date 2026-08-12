@@ -390,6 +390,7 @@ static void test_builtin_asset_registry_is_stable_and_complete(void)
 static void test_home_mount_and_typed_carousel(void)
 {
     fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(320, 360);
     s_command_count = 0U;
     s_live_images = 0U;
     lv_obj_t *screen = lv_obj_create(NULL);
@@ -434,7 +435,7 @@ static void test_home_mount_and_typed_carousel(void)
     fake_lvgl_fire_timers();
     assert(fake_lvgl_image_source(incoming) == &img_wallpaper_1);
     assert(fake_lvgl_align_x(incoming) == 0);
-    assert(fake_lvgl_align_x(image) == -466);
+    assert(fake_lvgl_align_x(image) == -320);
 
     ui_page_home_wallpaper_destroy();
 }
@@ -458,6 +459,21 @@ static void test_background_catalog_warms_after_build_and_leaves_safely(void)
 
     ui_page_home_wallpaper_will_leave();
     assert(s_live_images == 3U);
+    lv_obj_t *current = fake_lvgl_child_at(screen, 0U);
+    lv_obj_t *incoming = fake_lvgl_child_at(screen, 1U);
+    assert(current != NULL && incoming != NULL);
+    ui_page_home_wallpaper_did_hide();
+    assert(s_live_images == 0U);
+    assert(fake_lvgl_image_source(current) == NULL);
+    assert(fake_lvgl_image_source(incoming) == NULL);
+
+    ui_page_home_wallpaper_did_enter();
+    for (uint8_t index = 0U; index < 3U; ++index) {
+        fake_lvgl_fire_timers();
+    }
+    assert(s_live_images == 3U);
+    assert(fake_lvgl_child_at(screen, 0U) == current);
+    assert(fake_lvgl_child_at(screen, 1U) == incoming);
     ui_page_home_wallpaper_destroy();
     assert(s_live_images == 0U);
 }

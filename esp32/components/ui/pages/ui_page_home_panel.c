@@ -4,8 +4,8 @@
 #include "svc_settings.h"
 #include "svc_power.h"
 #include "ui_helpers.h"
+#include "ui_metrics.h"
 
-#define PANEL_SIZE          (466)
 #define PANEL_BG_OPA        (196)     /* 半透明才能看见背后被模糊的壁纸 */
 
 #define BTN_SIZE            (80)
@@ -54,6 +54,7 @@ static lv_obj_t *make_slider(lv_obj_t *parent, int32_t x, int32_t min, int32_t m
                              int32_t value, const char *icon, lv_event_cb_t cb)
 {
     lv_obj_t *slider = lv_slider_create(parent);
+    lv_obj_add_flag(slider, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_slider_set_orientation(slider, LV_SLIDER_ORIENTATION_VERTICAL);
     lv_slider_set_range(slider, min, max);
     lv_slider_set_value(slider, value, LV_ANIM_OFF);
@@ -91,6 +92,7 @@ static lv_obj_t *make_slider(lv_obj_t *parent, int32_t x, int32_t min, int32_t m
     lv_obj_set_align(label, LV_ALIGN_CENTER);
     lv_obj_set_y(label, SLIDER_ICON_Y);
     lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(label, LV_OBJ_FLAG_EVENT_BUBBLE);
 
     return slider;
 }
@@ -99,6 +101,7 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, int32_t y, const char *icon,
                                   lv_event_cb_t cb, bool checkable)
 {
     lv_obj_t *btn = lv_button_create(parent);
+    lv_obj_add_flag(btn, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_size(btn, BTN_SIZE, BTN_SIZE);
     lv_obj_set_align(btn, LV_ALIGN_CENTER);
     lv_obj_set_x(btn, BTN_X);
@@ -127,6 +130,7 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, int32_t y, const char *icon,
     }
 
     lv_obj_t *label = lv_label_create(btn);
+    lv_obj_add_flag(label, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_label_set_text(label, icon);
     lv_obj_set_style_text_font(label, &font_icon_32, LV_PART_MAIN);
     lv_obj_center(label);
@@ -140,7 +144,8 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
     }
 
     lv_obj_t *glass = lv_obj_create(content);
-    lv_obj_set_size(glass, PANEL_SIZE, PANEL_SIZE);
+    lv_obj_set_size(
+        glass, ui_metrics_width(), ui_metrics_height());
     lv_obj_set_align(glass, LV_ALIGN_CENTER);
     lv_obj_remove_flag(glass, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(glass, lv_color_hex(0x000000), LV_PART_MAIN);
@@ -149,6 +154,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
     lv_obj_set_style_radius(glass, 0, LV_PART_MAIN);
     /* 背板本身不吃触摸：空白处下滑要能冒泡到抽屉去关闭它。 */
     lv_obj_remove_flag(glass, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(glass, LV_OBJ_FLAG_EVENT_BUBBLE);
 
     make_icon_button(glass, BTN_BLUETOOTH_Y, UI_ICON_BLUETOOTH, NULL, true);
     make_icon_button(glass, BTN_POWER_Y, UI_ICON_POWER, power_cb, false);

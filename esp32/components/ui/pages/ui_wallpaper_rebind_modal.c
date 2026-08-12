@@ -6,9 +6,11 @@
 #include <string.h>
 
 #include "lvgl.h"
+#include "gesture_router.h"
+#include "ui_metrics.h"
 
-#define REBIND_MODAL_SIZE_PX 466
-#define REBIND_MODAL_MOVE_CANCEL_PX 12
+#define REBIND_MODAL_MOVE_CANCEL_PX \
+    GESTURE_ROUTER_DIRECTION_LOCK_PX
 
 static lv_obj_t *s_overlay;
 static lv_obj_t *s_code;
@@ -117,10 +119,10 @@ static void overlay_event_cb(lv_event_t *event)
         lv_indev_get_point(lv_indev_active(), &point);
         const int32_t dx = point.x - s_press_point.x;
         const int32_t dy = point.y - s_press_point.y;
-        if (dx > REBIND_MODAL_MOVE_CANCEL_PX ||
-            dx < -REBIND_MODAL_MOVE_CANCEL_PX ||
-            dy > REBIND_MODAL_MOVE_CANCEL_PX ||
-            dy < -REBIND_MODAL_MOVE_CANCEL_PX) {
+        if (dx >= REBIND_MODAL_MOVE_CANCEL_PX ||
+            dx <= -REBIND_MODAL_MOVE_CANCEL_PX ||
+            dy >= REBIND_MODAL_MOVE_CANCEL_PX ||
+            dy <= -REBIND_MODAL_MOVE_CANCEL_PX) {
             cancel_hold();
         }
         return;
@@ -177,7 +179,8 @@ static bool create_modal(void)
     if (s_overlay == NULL) {
         return false;
     }
-    lv_obj_set_size(s_overlay, REBIND_MODAL_SIZE_PX, REBIND_MODAL_SIZE_PX);
+    lv_obj_set_size(
+        s_overlay, ui_metrics_width(), ui_metrics_height());
     lv_obj_center(s_overlay);
     lv_obj_remove_flag(s_overlay, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_CLICKABLE);

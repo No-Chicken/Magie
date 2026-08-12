@@ -244,9 +244,10 @@ Wallpaper、Weather、Pomodoro 和 Codex Usage 的当前 Simulator 是视觉与�
 `PRESS_LOST`、`INDEV_RESET`、`CANCEL`、`on_leave` 或 `destroy` 必须取消未完成或
 待确认的长按，并将进度复位，页面保持在当前 App。
 
-普通 Launcher 卡片导航、打开 App 和普通页面间导航继续使用带动画的 `pm_goto()`；
-完成确认的嵌入式 App 退出只能使用 `pm_goto_direct("launcher")`。Wallpaper 全屏预览
-完成后必须先返回其图库；只有从 App Home/图库完成确认的长按才返回 Launcher。
+`home` 是启动页之后唯一常驻根页面；从底部上滑 push Launcher，从 Launcher 打开 App
+继续 push。完成确认的嵌入式 App 退出使用向右 pop；仅当返回栈为空时才回退到
+`goto_root("home")`。Wallpaper 全屏预览完成后必须先返回其图库；只有从 App
+Home/图库完成确认的长按才退出当前 App。页面 push/pop 的方向由 Page Manager 统一拥有。
 
 交互职责必须保持如下分层：
 

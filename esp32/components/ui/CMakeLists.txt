@@ -5,6 +5,7 @@ idf_component_register(
         "common/lv_lib_animation.c"
         "common/ui_page_lifecycle.c"
         "common/ui_helpers.c"
+        "common/ui_metrics.c"
         "common/lv_lib_sheet.c"
         "common/app_registry.c"
         "common/gesture_router.c"

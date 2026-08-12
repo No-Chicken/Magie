@@ -44,6 +44,7 @@ add_executable(home_wallpaper_test
     home_wallpaper_test.c
     fakes/fake_lvgl.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_home_wallpaper.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper/wallpaper_asset_registry.c)
 target_compile_features(home_wallpaper_test PRIVATE c_std_11)
 target_compile_options(home_wallpaper_test PRIVATE -Wall -Wextra -Werror)
@@ -62,6 +63,7 @@ add_custom_target(home_wallpaper_test_run ALL
 add_executable(wallpaper_rebind_modal_test
     wallpaper_rebind_modal_test.c
     fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_wallpaper_rebind_modal.c)
 target_compile_features(wallpaper_rebind_modal_test PRIVATE c_std_11)
 target_compile_options(wallpaper_rebind_modal_test PRIVATE
@@ -69,6 +71,7 @@ target_compile_options(wallpaper_rebind_modal_test PRIVATE
 target_include_directories(wallpaper_rebind_modal_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages)
 add_custom_target(wallpaper_rebind_modal_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_rebind_modal_test>
@@ -156,6 +159,45 @@ target_include_directories(page_manager_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
 
+add_executable(gesture_arena_test
+    gesture_arena_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c)
+
+target_compile_features(gesture_arena_test PRIVATE c_std_11)
+target_compile_options(gesture_arena_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(gesture_arena_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common)
+
+add_custom_target(gesture_arena_test_run ALL
+    COMMAND $<TARGET_FILE:gesture_arena_test>
+    DEPENDS gesture_arena_test)
+
+add_executable(home_navigation_test
+    home_navigation_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_home.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_launcher.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_sheet.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/common/page_transition.c)
+
+target_compile_features(home_navigation_test PRIVATE c_std_11)
+target_compile_options(home_navigation_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(home_navigation_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/ui/animations/common
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts)
+
+add_custom_target(home_navigation_test_run ALL
+    COMMAND $<TARGET_FILE:home_navigation_test>
+    DEPENDS home_navigation_test)
+
 add_executable(lvgl_timer_ownership_test
     lvgl_timer_ownership_test.c
     fakes/fake_lvgl.c
@@ -173,6 +215,7 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper/wallpaper_asset_registry.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
@@ -227,13 +270,15 @@ add_custom_target(wallpaper_bsp_image_test_run ALL
 add_executable(pomodoro_view_test
     pomodoro_view_test.c
     fakes/fake_lvgl.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c)
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c)
 
 target_compile_features(pomodoro_view_test PRIVATE c_std_11)
 target_compile_options(pomodoro_view_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(pomodoro_view_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
     ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro)

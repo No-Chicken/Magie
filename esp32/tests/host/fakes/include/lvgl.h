@@ -6,6 +6,7 @@
 
 typedef uint32_t lv_color_t;
 typedef uint8_t lv_opa_t;
+typedef uint32_t lv_style_selector_t;
 
 typedef struct {
     uint16_t line_height;
@@ -29,6 +30,7 @@ typedef enum {
     LV_EVENT_VALUE_CHANGED,
     LV_EVENT_SCROLL_BEGIN,
     LV_EVENT_DRAW_POST,
+    LV_EVENT_SCREEN_UNLOADED,
 } lv_event_code_t;
 
 typedef enum {
@@ -48,6 +50,7 @@ typedef struct lv_obj_t lv_obj_t;
 typedef struct lv_event_t lv_event_t;
 typedef struct lv_event_dsc_t lv_event_dsc_t;
 typedef struct lv_indev_t lv_indev_t;
+typedef struct lv_display_t lv_display_t;
 typedef struct lv_anim_t lv_anim_t;
 typedef void (*lv_event_cb_t)(lv_event_t *event);
 typedef void (*lv_async_cb_t)(void *user_data);
@@ -125,6 +128,11 @@ struct lv_indev_t {
     lv_point_t point;
 };
 
+struct lv_display_t {
+    int32_t horizontal_resolution;
+    int32_t vertical_resolution;
+};
+
 struct lv_anim_t {
     void *var;
     lv_anim_exec_xcb_t exec_cb;
@@ -141,6 +149,8 @@ typedef enum {
     LV_SCR_LOAD_ANIM_NONE = 0,
     LV_SCR_LOAD_ANIM_MOVE_LEFT,
     LV_SCR_LOAD_ANIM_MOVE_RIGHT,
+    LV_SCR_LOAD_ANIM_MOVE_TOP,
+    LV_SCR_LOAD_ANIM_MOVE_BOTTOM,
 } lv_screen_load_anim_t;
 
 #define LV_OBJ_FLAG_SCROLLABLE (1U << 0)
@@ -149,6 +159,9 @@ typedef enum {
 #define LV_OBJ_FLAG_OVERFLOW_VISIBLE (1U << 3)
 #define LV_OBJ_FLAG_SCROLL_MOMENTUM (1U << 4)
 #define LV_OBJ_FLAG_SCROLL_ELASTIC (1U << 5)
+#define LV_OBJ_FLAG_EVENT_BUBBLE (1U << 6)
+#define LV_OBJ_FLAG_GESTURE_BUBBLE (1U << 7)
+#define LV_OBJ_FLAG_CHECKABLE (1U << 8)
 
 #define LV_PART_MAIN (1U << 0)
 #define LV_PART_INDICATOR (1U << 1)
@@ -180,9 +193,11 @@ typedef enum {
 #define LV_SCROLL_SNAP_CENTER 1
 #define LV_IMAGE_ALIGN_CENTER 9
 #define LV_IMAGE_ALIGN_COVER 14
+#define LV_GRAD_DIR_VER 1
 
 #define LV_IMAGE_DECLARE(name) extern const lv_image_dsc_t name
 #define LV_FONT_DECLARE(name) extern const lv_font_t name
+#define lv_pct(value) (value)
 
 lv_obj_t *lv_obj_create(lv_obj_t *parent);
 lv_obj_t *lv_button_create(lv_obj_t *parent);
@@ -199,18 +214,26 @@ void lv_obj_set_height(lv_obj_t *object, int32_t height);
 void lv_obj_set_pos(lv_obj_t *object, int32_t x, int32_t y);
 void lv_obj_set_x(lv_obj_t *object, int32_t x);
 void lv_obj_set_y(lv_obj_t *object, int32_t y);
+int32_t lv_obj_get_y(const lv_obj_t *object);
+lv_obj_t *lv_obj_get_parent(const lv_obj_t *object);
+bool lv_obj_has_flag(const lv_obj_t *object, uint32_t flag);
 void lv_obj_align(lv_obj_t *object, int32_t align, int32_t x, int32_t y);
 void lv_obj_center(lv_obj_t *object);
 void lv_obj_add_flag(lv_obj_t *object, uint32_t flags);
 void lv_obj_remove_flag(lv_obj_t *object, uint32_t flags);
 void lv_obj_remove_style(lv_obj_t *object, const void *style,
                          uint32_t selector);
+void lv_obj_remove_style_all(lv_obj_t *object);
 void lv_obj_set_style_radius(lv_obj_t *object, int32_t radius,
                              uint32_t selector);
 void lv_obj_set_style_bg_color(lv_obj_t *object, lv_color_t color,
                                uint32_t selector);
 void lv_obj_set_style_bg_opa(lv_obj_t *object, lv_opa_t opacity,
                              uint32_t selector);
+void lv_obj_set_style_bg_grad_color(
+    lv_obj_t *object, lv_color_t color, uint32_t selector);
+void lv_obj_set_style_bg_grad_dir(
+    lv_obj_t *object, int32_t direction, uint32_t selector);
 void lv_obj_set_style_border_color(lv_obj_t *object, lv_color_t color,
                                    uint32_t selector);
 void lv_obj_set_style_border_width(lv_obj_t *object, int32_t width,
@@ -233,6 +256,10 @@ void lv_obj_set_style_anim_duration(lv_obj_t *object, uint32_t duration,
                                     uint32_t selector);
 void lv_obj_set_style_shadow_width(lv_obj_t *object, int32_t width,
                                    uint32_t selector);
+void lv_obj_set_style_shadow_color(
+    lv_obj_t *object, lv_color_t color, uint32_t selector);
+void lv_obj_set_style_shadow_opa(
+    lv_obj_t *object, lv_opa_t opacity, uint32_t selector);
 void lv_obj_set_style_arc_width(lv_obj_t *object, int32_t width,
                                 uint32_t selector);
 void lv_obj_set_style_arc_color(lv_obj_t *object, lv_color_t color,
@@ -281,6 +308,9 @@ lv_result_t lv_async_call_cancel(
 lv_indev_t *lv_indev_active(void);
 lv_dir_t lv_indev_get_gesture_dir(const lv_indev_t *indev);
 void lv_indev_get_point(const lv_indev_t *indev, lv_point_t *point);
+void lv_indev_wait_release(lv_indev_t *indev);
+int32_t lv_display_get_horizontal_resolution(const lv_display_t *display);
+int32_t lv_display_get_vertical_resolution(const lv_display_t *display);
 void lv_anim_init(lv_anim_t *animation);
 void lv_anim_set_var(lv_anim_t *animation, void *variable);
 void lv_anim_set_exec_cb(
@@ -292,12 +322,16 @@ void lv_anim_set_path_cb(
     lv_anim_t *animation, int32_t (*callback)(const lv_anim_t *));
 void lv_anim_set_ready_cb(
     lv_anim_t *animation, lv_anim_completed_cb_t callback);
+#define lv_anim_set_completed_cb lv_anim_set_ready_cb
 lv_anim_t *lv_anim_start(const lv_anim_t *animation);
 bool lv_anim_delete(void *variable, lv_anim_exec_xcb_t callback);
 int32_t lv_anim_path_ease_out(const lv_anim_t *animation);
 void *lv_malloc(size_t size);
 void lv_free(void *pointer);
 lv_obj_t *lv_screen_active(void);
+lv_obj_t *lv_display_get_screen_loading(lv_display_t *display);
+lv_obj_t *lv_display_get_screen_prev(lv_display_t *display);
+void lv_anim_refr_now(void);
 lv_obj_t *lv_layer_top(void);
 void lv_screen_load(lv_obj_t *screen);
 void lv_screen_load_anim(lv_obj_t *screen, lv_screen_load_anim_t animation,
@@ -310,6 +344,8 @@ void lv_timer_del(lv_timer_t *timer);
 void fake_lvgl_reset(void);
 void fake_lvgl_fail_create_after(uint32_t successful_creates);
 void fake_lvgl_fail_next_timer_create(void);
+void fake_lvgl_fire_timers_before_screen_transition(void);
+void fake_lvgl_complete_screen_transition(void);
 void fake_lvgl_fire_timers(void);
 uint32_t fake_lvgl_live_object_count(void);
 uint32_t fake_lvgl_object_create_count(void);
@@ -327,6 +363,7 @@ uint32_t fake_lvgl_cancel_async(
 uint32_t fake_lvgl_registered_callback_count(void);
 uint32_t fake_lvgl_clean_call_count(void);
 uint32_t fake_lvgl_label_set_text_count(void);
+uint32_t fake_lvgl_wait_release_count(void);
 lv_obj_t *fake_lvgl_child_at(lv_obj_t *parent, size_t index);
 size_t fake_lvgl_child_count(const lv_obj_t *parent);
 bool fake_lvgl_is_top_child(const lv_obj_t *object);
@@ -370,6 +407,8 @@ int32_t fake_lvgl_scroll_snap_y(const lv_obj_t *object);
 bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state);
 void fake_lvgl_set_gesture_dir(lv_dir_t direction);
 void fake_lvgl_set_point(int32_t x, int32_t y);
+void fake_lvgl_set_display_resolution(int32_t width, int32_t height);
+lv_screen_load_anim_t fake_lvgl_last_screen_load_anim(void);
 size_t fake_lvgl_active_animation_count(void);
 bool fake_lvgl_all_animations_have_duration(uint32_t duration);
 void fake_lvgl_finish_animations(void);

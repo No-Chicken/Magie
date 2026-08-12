@@ -1,21 +1,26 @@
 #include "ui_page_startup.h"
-#include "ui_helpers.h"
+
 #include "lv_lib_animation.h"
+#include "ui_helpers.h"
 
 #define WALLPAPER_AUTOSTART_DELAY_MS 5000U
 
-#if CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
+#if defined(CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS) && \
+    CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
 static void wallpaper_autostart_cb(lv_timer_t *timer)
 {
     (void)timer;
-    (void)lv_lib_pm_goto("wallpaper");
+    (void)lv_lib_pm_goto_root_ex(
+        "wallpaper", LV_LIB_PM_TRANSITION_LEFT);
 }
 #endif
 
 static void startup_done(void)
 {
-    lv_lib_pm_goto("home");
-#if CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
+    (void)lv_lib_pm_goto_root_ex(
+        "home", LV_LIB_PM_TRANSITION_NONE);
+#if defined(CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS) && \
+    CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
     lv_timer_t *timer = lv_timer_create(
         wallpaper_autostart_cb,
         WALLPAPER_AUTOSTART_DELAY_MS, NULL);
@@ -28,11 +33,8 @@ static void startup_done(void)
 static void build(lv_obj_t *screen)
 {
     ui_style_screen(screen);
-
     lv_obj_t *title = ui_title(screen, LV_I18N_APP_TITLE);
     lv_obj_center(title);
-
-    /* Fade the title in; jump to the Home root when the animation finishes. */
     lv_lib_anim_startup(title, startup_done);
 }
 

@@ -1,4 +1,5 @@
 #include "ui_page_home_wallpaper.h"
+#include "ui_metrics.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -12,7 +13,6 @@
 
 #define HOME_WALLPAPER_SLOT_COUNT 3U
 #define HOME_WALLPAPER_SLIDE_MS 250U
-#define HOME_WALLPAPER_SCREEN_WIDTH 466
 #define HOME_WALLPAPER_LOAD_DELAY_MS 20U
 #define HOME_WALLPAPER_FRAME_DELAY_MS 16U
 #define HOME_WALLPAPER_RETIRE_DELAY_MS 20U
@@ -195,7 +195,7 @@ static void rollback_pending_selection(void)
     if (s_incoming_image != NULL) {
         lv_obj_set_x(
             s_incoming_image,
-            s_pending_direction * HOME_WALLPAPER_SCREEN_WIDTH);
+            s_pending_direction * ui_metrics_width());
     }
     s_pending_item_id = 0U;
     s_pending_direction = 0;
@@ -577,6 +577,9 @@ static void maybe_start_preview(void)
 
 static bool render_selected(void)
 {
+    if (s_leaving) {
+        return false;
+    }
     const uint32_t selected = s_state.carousel.selected_item_id;
     home_cache_entry_t *entry = cache_find(selected);
     if (s_current_image == NULL || entry == NULL ||
@@ -649,7 +652,8 @@ static void load_timer_cb(lv_timer_t *timer)
 
 static void schedule_load(void)
 {
-    if (s_load_timer != NULL || s_current_image == NULL) {
+    if (s_leaving || s_load_timer != NULL ||
+        s_current_image == NULL) {
         return;
     }
     for (uint8_t index = 0U; index < HOME_WALLPAPER_SLOT_COUNT;
@@ -837,7 +841,7 @@ bool ui_page_home_wallpaper_build(lv_obj_t *screen)
     }
     lv_obj_align(s_current_image, LV_ALIGN_CENTER, 0, 0);
     lv_obj_align(s_incoming_image, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_x(s_incoming_image, HOME_WALLPAPER_SCREEN_WIDTH);
+    lv_obj_set_x(s_incoming_image, ui_metrics_width());
     lv_obj_remove_flag(
         s_current_image,
         LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
@@ -961,10 +965,18 @@ bool ui_page_home_wallpaper_move(int8_t direction)
     lv_image_set_src(s_incoming_image, entry->descriptor);
     lv_lib_anim_slide_swap(
         s_current_image, s_incoming_image,
-        direction > 0 ? HOME_WALLPAPER_SCREEN_WIDTH
-                      : -HOME_WALLPAPER_SCREEN_WIDTH,
+        direction > 0 ? ui_metrics_width()
+                      : -ui_metrics_width(),
         HOME_WALLPAPER_SLIDE_MS, slide_done_cb);
     return true;
+}
+
+bool ui_page_home_wallpaper_input_locked(void)
+{
+    return s_sliding || s_pending_item_id != 0U ||
+           s_state.carousel.transition_active != 0U ||
+           command_retry_pending() || s_obscured ||
+           s_current_image == NULL || s_incoming_image == NULL;
 }
 
 void ui_page_home_wallpaper_set_obscured(bool obscured)
@@ -985,9 +997,38 @@ void ui_page_home_wallpaper_will_leave(void)
     update_obscured();
 }
 
+void ui_page_home_wallpaper_did_hide(void)
+{
+    if (s_current_image == NULL || s_incoming_image == NULL) {
+        return;
+    }
+    if (s_load_timer != NULL) {
+        lv_timer_del(s_load_timer);
+        s_load_timer = NULL;
+    }
+    ++s_cache_generation;
+    if (s_cache_generation == 0U) {
+        ++s_cache_generation;
+    }
+    /* SCREEN_UNLOADED means the retained Home screen is no longer borrowed
+     * by the display. Clear player/cache-backed descriptors before releasing
+     * their storage, then allow the asynchronous STOP retire timer to finish. */
+    lv_image_set_src(s_current_image, NULL);
+    lv_image_set_src(s_incoming_image, NULL);
+    release_retired_frames_for(s_current_image);
+    release_retired_frames_for(s_incoming_image);
+    release_frame(&s_current_frame);
+    destroy_player_if_stopped();
+    if (s_player == NULL) {
+        cancel_preview_retire_timer();
+    }
+    cache_release_all();
+    s_presented_item_id = 0U;
+}
+
 void ui_page_home_wallpaper_did_enter(void)
 {
     s_leaving = false;
     update_obscured();
-    schedule_load();
+    reconcile_cache();
 }

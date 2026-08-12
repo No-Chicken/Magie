@@ -5,6 +5,7 @@
 
 #include "pomodoro_animation.h"
 #include "ui_fonts.h"
+#include "ui_metrics.h"
 
 enum {
     COLOR_BACKGROUND = 0x080D18,
@@ -401,7 +402,9 @@ static bool create_settings_overlay(pomodoro_view_t *view)
     if (view->settings_overlay == NULL) {
         return false;
     }
-    lv_obj_set_size(view->settings_overlay, 464, 464);
+    const int32_t safe_size = ui_metrics_round_safe_size();
+    lv_obj_set_size(
+        view->settings_overlay, safe_size, safe_size);
     lv_obj_center(view->settings_overlay);
     style_plain(view->settings_overlay);
     lv_obj_add_flag(
@@ -492,7 +495,8 @@ bool pomodoro_view_create(
         *view = (pomodoro_view_t){0};
         return false;
     }
-    lv_obj_set_size(view->surface, 464, 464);
+    const int32_t safe_size = ui_metrics_round_safe_size();
+    lv_obj_set_size(view->surface, safe_size, safe_size);
     lv_obj_center(view->surface);
     style_plain(view->surface);
     lv_obj_add_flag(view->surface, LV_OBJ_FLAG_CLICKABLE);

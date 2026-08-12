@@ -81,6 +81,8 @@ void ui_init(void)
     app_registry_init();
     lv_lib_pm_register(&ui_page_startup);
     lv_lib_pm_register(&ui_page_home);
+    ESP_ERROR_CHECK(lv_lib_pm_set_resident_root(
+        "home", ui_page_home_wallpaper_did_hide));
     lv_lib_pm_register(&ui_page_launcher);
     lv_lib_pm_register(&ui_page_settings);
     app_registry_register(&weather_app);

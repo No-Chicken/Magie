@@ -114,8 +114,8 @@ if ($uiKconfig -notmatch (
         '(?m)^#define\s+WALLPAPER_AUTOSTART_DELAY_MS\s+5000U\s*$') -or
     $startup -notmatch (
         '(?s)wallpaper_autostart_cb.*?' +
-        'lv_lib_pm_goto\s*\(\s*"wallpaper"\s*\).*?' +
-        'lv_lib_pm_goto\s*\(\s*"home"\s*\).*?' +
+        'lv_lib_pm_goto_root_ex\s*\(\s*"wallpaper".*?' +
+        'lv_lib_pm_goto_root_ex\s*\(\s*"home".*?' +
         'lv_timer_create\s*\(\s*wallpaper_autostart_cb\s*,\s*' +
         'WALLPAPER_AUTOSTART_DELAY_MS\s*,.*?' +
         'lv_timer_set_repeat_count\s*\(.*?,\s*1\s*\)')) {
@@ -356,7 +356,7 @@ if ($controller -notmatch (
     throw 'Wallpaper leave/destroy/direct-exit stale-state fence regressed'
 }
 foreach ($gesture in @(
-    'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',
+    'WALLPAPER_VIEW_DIRECTION_LOCK_PX GESTURE_ROUTER_DIRECTION_LOCK_PX',
     'WALLPAPER_VIEW_SETTLE_MS 220U',
     'wallpaper_view_drag_begin',
     'wallpaper_view_drag_update',
@@ -402,6 +402,12 @@ foreach ($token in @(
     if (-not $rebindModal.Contains($token)) {
         throw "Wallpaper global pairing-modal boundary missing: $token"
     }
+}
+if ($viewHeader -notmatch '#include\s+"gesture_router\.h"' -or
+    (Get-Content -Raw -LiteralPath (
+        Join-Path $uiRoot 'common/gesture_router.h')) -notmatch
+        'GESTURE_ROUTER_DIRECTION_LOCK_PX\s+12') {
+    throw 'Wallpaper gesture lock is not backed by the shared 12px arena threshold'
 }
 foreach ($forbiddenPairingCopy in @(
     'status = "Pairing"',
@@ -511,8 +517,10 @@ foreach ($event in @(
     }
 }
 if ($controller -notmatch
-    '\blv_lib_pm_goto_direct\s*\(\s*"launcher"\s*\)') {
-    throw 'Wallpaper direct hold-complete exit regressed'
+    '\blv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_RIGHT' -or
+    $controller -notmatch
+    '\blv_lib_pm_goto_root_ex\s*\(\s*"home"') {
+    throw 'Wallpaper hold-complete exit must pop right or fall back to Home'
 }
 if ($view -match 'LV_EVENT_GESTURE') {
     throw 'Wallpaper View retains a legacy gesture bypass'

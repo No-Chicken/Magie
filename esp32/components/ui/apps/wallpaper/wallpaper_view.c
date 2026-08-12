@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "ui_fonts.h"
+#include "ui_metrics.h"
 #include "wallpaper_rgb565_blit.h"
 
 #ifdef ESP_PLATFORM
@@ -20,8 +21,6 @@ static const char *TAG = "wallpaper_view";
 #else
 #define WALLPAPER_INPUT_LOG(...) ((void)0)
 #endif
-
-#define WALLPAPER_VIEW_IMAGE_PX 464
 
 static lv_obj_t *s_parent;
 static lv_obj_t *s_input_target;
@@ -88,6 +87,11 @@ static uint32_t s_max_position_gap_ms;
 #ifdef ESP_PLATFORM
 static uint8_t s_blit_diagnostic_count;
 #endif
+
+static int32_t wallpaper_view_extent(void)
+{
+    return ui_metrics_round_safe_size();
+}
 
 static void delete_ack_timer(void)
 {
@@ -430,8 +434,8 @@ static void cancel_hold(void)
 static int32_t neighbor_origin(void)
 {
     return s_drag.navigation_direction > 0
-               ? WALLPAPER_VIEW_IMAGE_PX
-               : -WALLPAPER_VIEW_IMAGE_PX;
+               ? wallpaper_view_extent()
+               : -wallpaper_view_extent();
 }
 
 static void position_horizontal(int32_t offset)
@@ -507,8 +511,8 @@ static bool bind_horizontal_neighbor(
     lv_obj_set_pos(
         s_neighbor_image,
         neighbor->direction > 0
-            ? WALLPAPER_VIEW_IMAGE_PX
-            : -WALLPAPER_VIEW_IMAGE_PX,
+            ? wallpaper_view_extent()
+            : -wallpaper_view_extent(),
         0);
     return true;
 }
@@ -528,8 +532,8 @@ static void position_vertical(int32_t offset)
                 : s_drag.navigation_direction;
         const int32_t origin =
             direction > 0
-                ? WALLPAPER_VIEW_IMAGE_PX
-                : -WALLPAPER_VIEW_IMAGE_PX;
+                ? wallpaper_view_extent()
+                : -wallpaper_view_extent();
         lv_obj_set_pos(s_neighbor_image, origin, position);
     }
 }
@@ -640,8 +644,8 @@ static void begin_horizontal_settle(bool commit)
         start_animation(
             s_current_image, set_image_x, current_start,
             s_drag.navigation_direction > 0
-                ? -WALLPAPER_VIEW_IMAGE_PX
-                : WALLPAPER_VIEW_IMAGE_PX,
+                ? -wallpaper_view_extent()
+                : wallpaper_view_extent(),
             settle_ready);
     } else {
         if (s_navigation_accepted &&
@@ -912,8 +916,8 @@ static void interrupt_settle_for_new_gesture(void)
             s_data.neighbor_image == NULL
                 ? 0
                 : (s_data.neighbor_direction > 0
-                       ? WALLPAPER_VIEW_IMAGE_PX
-                       : -WALLPAPER_VIEW_IMAGE_PX);
+                       ? wallpaper_view_extent()
+                       : -wallpaper_view_extent());
         lv_obj_set_pos(s_neighbor_image, origin, 0);
     }
     if (cancel_transition && s_callbacks != NULL &&
@@ -1336,8 +1340,8 @@ static lv_obj_t *create_image(lv_obj_t *parent)
         return NULL;
     }
     lv_obj_set_size(
-        image, WALLPAPER_VIEW_IMAGE_PX,
-        WALLPAPER_VIEW_IMAGE_PX);
+        image, wallpaper_view_extent(),
+        wallpaper_view_extent());
 #if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
     lv_obj_remove_flag(
         image, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -1371,8 +1375,8 @@ static bool create_view(lv_obj_t *parent)
         return false;
     }
     lv_obj_set_size(
-        s_input_target, WALLPAPER_VIEW_IMAGE_PX,
-        WALLPAPER_VIEW_IMAGE_PX);
+        s_input_target, wallpaper_view_extent(),
+        wallpaper_view_extent());
     lv_obj_center(s_input_target);
     lv_obj_remove_flag(s_input_target, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_input_target, LV_OBJ_FLAG_CLICKABLE);
@@ -1503,8 +1507,8 @@ static void update_view(void)
             s_data.neighbor_image == NULL
                 ? 0
                 : (s_data.neighbor_direction > 0
-                       ? WALLPAPER_VIEW_IMAGE_PX
-                       : -WALLPAPER_VIEW_IMAGE_PX);
+                       ? wallpaper_view_extent()
+                       : -wallpaper_view_extent());
         lv_obj_set_pos(s_neighbor_image, origin, 0);
     } else if (
         s_pressed &&
@@ -1923,8 +1927,8 @@ bool wallpaper_view_render_carousel(
                 s_data.neighbor_image == NULL
                     ? 0
                     : (s_data.neighbor_direction > 0
-                           ? WALLPAPER_VIEW_IMAGE_PX
-                           : -WALLPAPER_VIEW_IMAGE_PX);
+                           ? wallpaper_view_extent()
+                           : -wallpaper_view_extent());
             lv_obj_set_pos(s_neighbor_image, origin, 0);
         }
         if (cancel_transition &&

@@ -35,6 +35,7 @@ static app_ui_msg_t pairing_state(
 static void test_modal_is_global_validated_and_command_only(void)
 {
     fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
     s_command_count = 0U;
     lv_obj_t *ordinary_screen = lv_obj_create(NULL);
     lv_screen_load(ordinary_screen);
@@ -48,6 +49,8 @@ static void test_modal_is_global_validated_and_command_only(void)
     assert(fake_lvgl_child_count(top) == 1U);
     lv_obj_t *overlay = fake_lvgl_child_at(top, 0U);
     assert(overlay != NULL);
+    assert(fake_lvgl_width(overlay) == 360);
+    assert(fake_lvgl_height(overlay) == 400);
     assert((fake_lvgl_flags(overlay) & LV_OBJ_FLAG_CLICKABLE) != 0U);
     assert(fake_lvgl_is_top_child(overlay));
     assert(fake_lvgl_find_descendant_by_text(overlay, "123456") != NULL);
@@ -91,6 +94,22 @@ static void test_modal_is_global_validated_and_command_only(void)
     ui_wallpaper_rebind_modal_state(&state);
     overlay = fake_lvgl_child_at(top, 0U);
     assert(overlay != NULL);
+    fake_lvgl_set_point(1, 1);
+    (void)lv_obj_send_event(overlay, LV_EVENT_PRESSED, NULL);
+    fake_lvgl_set_point(12, 1);
+    (void)lv_obj_send_event(overlay, LV_EVENT_PRESSING, NULL);
+    (void)lv_obj_send_event(overlay, LV_EVENT_RELEASED, NULL);
+    assert(s_commands[s_command_count - 1U].type ==
+           APP_UI_CMD_HOLD_RELEASE);
+
+    fake_lvgl_set_point(1, 1);
+    (void)lv_obj_send_event(overlay, LV_EVENT_PRESSED, NULL);
+    fake_lvgl_set_point(13, 1);
+    (void)lv_obj_send_event(overlay, LV_EVENT_PRESSING, NULL);
+    (void)lv_obj_send_event(overlay, LV_EVENT_RELEASED, NULL);
+    assert(s_commands[s_command_count - 1U].type ==
+           APP_UI_CMD_HOLD_CANCEL);
+
     fake_lvgl_set_point(1, 1);
     (void)lv_obj_send_event(overlay, LV_EVENT_PRESSED, NULL);
     fake_lvgl_set_point(30, 1);

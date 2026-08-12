@@ -17,7 +17,8 @@ $managementHeader = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
 
 foreach ($token in @(
     'lv_obj_create(lv_layer_top())',
-    'REBIND_MODAL_SIZE_PX 466',
+    'ui_metrics_width()',
+    'ui_metrics_height()',
     'lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_CLICKABLE)',
     'lv_obj_move_foreground(s_overlay)',
     'lv_obj_delete(s_overlay)',
@@ -71,8 +72,11 @@ foreach ($forbidden in @(
     }
 }
 if ($modal -notmatch
-        '(?s)REBIND_MODAL_MOVE_CANCEL_PX\s+12.*?' +
-        'dx\s*>\s*REBIND_MODAL_MOVE_CANCEL_PX.*?cancel_hold\s*\(\s*\)') {
+        '(?s)REBIND_MODAL_MOVE_CANCEL_PX\s+\\?\s*' +
+        'GESTURE_ROUTER_DIRECTION_LOCK_PX.*?' +
+        'dx\s*>=\s*REBIND_MODAL_MOVE_CANCEL_PX.*?' +
+        'dy\s*>=\s*REBIND_MODAL_MOVE_CANCEL_PX.*?' +
+        'cancel_hold\s*\(\s*\)') {
     throw 'Wallpaper global modal move-cancel threshold regressed'
 }
 if (($managementView + $managementHeader + $controller) -match

@@ -79,12 +79,15 @@ if ($view.Contains('LV_EVENT_LONG_PRESSED') -or
 if ($view -match 'lv_timer|elapsed|tick_get|now_ms|hold_started') {
     throw 'Weather View must not own timers or elapsed-time arithmetic'
 }
-if ($controller -notmatch 'lv_lib_pm_goto_direct\s*\(\s*"launcher"\s*\)') {
-    throw 'Weather confirmed exit must navigate directly to Launcher'
+if ($controller -notmatch
+    'lv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_RIGHT' -or
+    $controller -notmatch
+    'lv_lib_pm_goto_root_ex\s*\(\s*"home"') {
+    throw 'Weather confirmed exit must pop right or fall back to Home root'
 }
 if (($controller | Select-String -Pattern 'APP_UI_CMD_HOLD_CANCEL' -AllMatches).
-    Matches.Count -lt 3) {
-    throw 'Weather Controller must cancel hold from callback, leave, and destroy'
+    Matches.Count -lt 2) {
+    throw 'Weather Controller must cancel hold from callback and leave'
 }
 if ($controller -notmatch
     '(?s)if\s*\(\s*content_changed\s*\).*?render\s*\(\s*\).*?else\s*\{.*?weather_view_set_hold_progress') {

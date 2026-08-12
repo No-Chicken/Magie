@@ -7,10 +7,24 @@
 #include "lvgl.h"
 #include "ui_page_lifecycle.h"
 
-static int s_events[32];
+static int s_events[96];
 static size_t s_event_count;
 static uint32_t s_a_states;
 static uint32_t s_b_states;
+static uint32_t s_a_builds;
+static uint32_t s_a_enters;
+static uint32_t s_a_leaves;
+static uint32_t s_a_destroys;
+static uint32_t s_b_builds;
+static uint32_t s_b_enters;
+static uint32_t s_b_leaves;
+static uint32_t s_b_destroys;
+static uint32_t s_home_builds;
+static uint32_t s_home_enters;
+static uint32_t s_home_leaves;
+static uint32_t s_home_destroys;
+static uint32_t s_home_hidden;
+static lv_obj_t *s_home_screen;
 
 static void record(int event)
 {
@@ -18,22 +32,40 @@ static void record(int event)
     s_events[s_event_count++] = event;
 }
 
-static void build_a(lv_obj_t *screen) { assert(screen != NULL); record(1); }
-static void enter_a(void) { record(2); }
-static void leave_a(void) { record(4); }
-static void destroy_a(void) { record(7); }
-static void build_b(lv_obj_t *screen) { assert(screen != NULL); record(3); }
-static void enter_b(void) { record(6); }
-static void leave_b(void) { record(8); }
-static void destroy_b(void) { record(11); }
+static void build_a(lv_obj_t *screen)
+{
+    assert(screen != NULL);
+    ++s_a_builds;
+    record(1);
+}
+static void enter_a(void) { ++s_a_enters; record(2); }
+static void leave_a(void) { ++s_a_leaves; record(4); }
+static void destroy_a(void) { ++s_a_destroys; record(7); }
+static void build_b(lv_obj_t *screen)
+{
+    assert(screen != NULL);
+    ++s_b_builds;
+    record(3);
+}
+static void enter_b(void) { ++s_b_enters; record(6); }
+static void leave_b(void) { ++s_b_leaves; record(8); }
+static void destroy_b(void) { ++s_b_destroys; record(11); }
+
+static void home_did_hide(void)
+{
+    ++s_home_hidden;
+}
+
 static void build_home(lv_obj_t *screen)
 {
     assert(screen != NULL);
+    ++s_home_builds;
+    s_home_screen = screen;
     record(20);
 }
-static void destroy_home(void) { record(23); }
-static void enter_home(void) { record(21); }
-static void leave_home(void) { record(22); }
+static void destroy_home(void) { ++s_home_destroys; record(23); }
+static void enter_home(void) { ++s_home_enters; record(21); }
+static void leave_home(void) { ++s_home_leaves; record(22); }
 static void notify_a(int id, const void *data)
 {
     assert(id == 77);
@@ -103,6 +135,24 @@ static const ui_app_descriptor_t s_app_b = {
     .deactivate = leave_b,
 };
 
+static void reset_lifecycle_counters(void)
+{
+    s_a_builds = 0U;
+    s_a_enters = 0U;
+    s_a_leaves = 0U;
+    s_a_destroys = 0U;
+    s_b_builds = 0U;
+    s_b_enters = 0U;
+    s_b_leaves = 0U;
+    s_b_destroys = 0U;
+    s_home_builds = 0U;
+    s_home_enters = 0U;
+    s_home_leaves = 0U;
+    s_home_destroys = 0U;
+    s_home_hidden = 0U;
+    s_home_screen = NULL;
+}
+
 int main(void)
 {
     fake_lvgl_reset();
@@ -121,6 +171,7 @@ int main(void)
     assert(lv_lib_pm_register(&s_page_b) == ESP_OK);
     assert(app_registry_register(&s_app_a) == ESP_OK);
     assert(app_registry_register(&s_app_b) == ESP_OK);
+    ui_page_lifecycle_install(NULL);
     assert(app_registry_count() == 2U);
     assert(app_registry_at(0U) == &s_app_a);
 
@@ -203,14 +254,22 @@ int main(void)
 
     fake_lvgl_reset();
     s_event_count = 0U;
+    reset_lifecycle_counters();
     lv_lib_pm_init();
     app_registry_init();
     assert(lv_lib_pm_register(&s_page_home) == ESP_OK);
     assert(lv_lib_pm_register(&s_page_a) == ESP_OK);
+    assert(lv_lib_pm_set_resident_root(
+               "missing", home_did_hide) == ESP_ERR_NOT_FOUND);
+    assert(lv_lib_pm_set_resident_root(
+               "home", home_did_hide) == ESP_OK);
     assert(app_registry_register(&s_app_a) == ESP_OK);
     ui_page_lifecycle_install(&s_home_lifecycle);
 
     assert(lv_lib_pm_goto("home") == ESP_OK);
+    lv_obj_t *const resident_home_screen = s_home_screen;
+    assert(resident_home_screen != NULL);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
     assert(s_event_count == 2U);
     assert(s_events[0] == 20 && s_events[1] == 21);
     assert(lv_lib_pm_goto("a") == ESP_OK);
@@ -218,17 +277,205 @@ int main(void)
     assert(s_events[2] == 1);
     assert(s_events[3] == 22);
     assert(s_events[4] == 2);
-    fake_lvgl_fire_timers();
-    assert(s_event_count == 6U && s_events[5] == 23);
+    /* The PM completion timer and LVGL animation share a timer list. If the
+     * PM timer runs first, retained Home resources must keep the transition
+     * fence active until SCREEN_UNLOADED completes their handoff. */
+    fake_lvgl_fire_timers_before_screen_transition();
+    assert(s_home_hidden == 0U);
+    assert(lv_lib_pm_transition_active());
+    fake_lvgl_complete_screen_transition();
+    assert(!lv_lib_pm_transition_active());
+    assert(s_event_count == 5U);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+    assert(s_home_hidden == 1U);
+    assert(fake_lvgl_live_object_count() == 2U);
 
     assert(lv_lib_pm_goto("home") == ESP_OK);
-    assert(s_event_count == 9U);
-    assert(s_events[6] == 20);
-    assert(s_events[7] == 4);
-    assert(s_events[8] == 21);
+    assert(s_event_count == 7U);
+    assert(s_events[5] == 4);
+    assert(s_events[6] == 21);
+    assert(lv_display_get_screen_loading(NULL) == resident_home_screen);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
     fake_lvgl_fire_timers();
-    assert(s_event_count == 10U && s_events[9] == 7);
+    assert(s_event_count == 8U && s_events[7] == 7);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+    assert(lv_screen_active() == resident_home_screen);
+    assert(fake_lvgl_live_object_count() == 1U);
 
-    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=composite home=resident transition=pending-destroy");
+    /* Directional root/stack flow: home -> launcher/app analog -> home. */
+    fake_lvgl_reset();
+    s_event_count = 0U;
+    reset_lifecycle_counters();
+    lv_lib_pm_init();
+    app_registry_init();
+    assert(lv_lib_pm_register(&s_page_home) == ESP_OK);
+    assert(lv_lib_pm_register(&s_page_a) == ESP_OK);
+    assert(lv_lib_pm_register(&s_page_b) == ESP_OK);
+    assert(lv_lib_pm_set_resident_root(
+               "home", home_did_hide) == ESP_OK);
+    assert(app_registry_register(&s_app_a) == ESP_OK);
+    assert(app_registry_register(&s_app_b) == ESP_OK);
+    ui_page_lifecycle_install(NULL);
+    ui_page_lifecycle_install(&s_home_lifecycle);
+
+    assert(lv_lib_pm_goto_root_ex(
+               "home", LV_LIB_PM_TRANSITION_NONE) == ESP_OK);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+    const size_t root_events = s_event_count;
+    assert(lv_lib_pm_push_ex(
+               "home", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    assert(s_event_count == root_events);
+    assert(!lv_lib_pm_can_pop());
+
+    /* Transition bookkeeping must exist before a navigation is accepted. */
+    fake_lvgl_fail_next_timer_create();
+    const size_t before_timer_failure = s_event_count;
+    assert(lv_lib_pm_push_ex(
+               "a", LV_LIB_PM_TRANSITION_UP) == ESP_ERR_NO_MEM);
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(!lv_lib_pm_can_pop());
+    assert(!lv_lib_pm_transition_active());
+    assert(s_event_count == before_timer_failure);
+    assert(s_a_builds == 0U && s_a_enters == 0U &&
+           s_a_leaves == 0U && s_a_destroys == 0U);
+    assert(s_home_leaves == 0U && s_home_destroys == 0U);
+
+    /* Before LVGL's first animation tick, active is still Home and A is the
+     * loading screen. A rapid pop must reverse to the retained Home instead
+     * of being ignored by LVGL's active==target early return. */
+    assert(lv_lib_pm_push_ex(
+               "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    assert(lv_screen_active() == s_home_screen);
+    assert(lv_display_get_screen_loading(NULL) != NULL);
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(lv_display_get_screen_loading(NULL) == s_home_screen);
+    fake_lvgl_fire_timers();
+    assert(lv_screen_active() == s_home_screen);
+    assert(lv_display_get_screen_loading(NULL) == NULL);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+    assert(s_home_hidden == 0U);
+    assert(s_a_builds == 1U && s_a_enters == 1U &&
+           s_a_leaves == 1U && s_a_destroys == 1U);
+    assert(!lv_lib_pm_can_pop());
+
+    /* A rapid Home -> A -> B can supersede Home's LVGL unload event. The PM
+     * completion fence still settles retained resources exactly once. */
+    assert(lv_lib_pm_push_ex(
+               "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    assert(lv_lib_pm_push_ex(
+               "b", LV_LIB_PM_TRANSITION_LEFT) == ESP_OK);
+    assert(s_home_hidden == 1U);
+    fake_lvgl_fire_timers();
+    assert(s_home_hidden == 1U);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+    assert(s_a_destroys == 2U);
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK);
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(s_home_hidden == 1U);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+    const uint32_t hidden_before_direct = s_home_hidden;
+    assert(lv_lib_pm_push_ex(
+               "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    assert(lv_lib_pm_goto_direct("b") == ESP_OK);
+    assert(strcmp(lv_lib_pm_current(), "b") == 0);
+    assert(lv_obj_is_valid(s_home_screen));
+    assert(s_home_hidden == hidden_before_direct + 1U);
+    fake_lvgl_fire_timers();
+    assert(s_home_hidden == hidden_before_direct + 1U);
+    assert(lv_obj_is_valid(s_home_screen));
+    assert(s_home_destroys == 0U);
+    assert(lv_lib_pm_goto_root_ex(
+               "home", LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+    assert(lv_lib_pm_push_ex(
+               "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    assert(lv_lib_pm_push_ex(
+               "b", LV_LIB_PM_TRANSITION_NONE) == ESP_OK);
+    assert(strcmp(lv_lib_pm_current(), "b") == 0);
+    assert(lv_obj_is_valid(s_home_screen));
+    assert(lv_lib_pm_goto_root_ex(
+               "home", LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+
+    assert(lv_lib_pm_push_ex(
+               "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    assert(fake_lvgl_last_screen_load_anim() ==
+           LV_SCR_LOAD_ANIM_MOVE_TOP);
+    assert(lv_lib_pm_push_ex(
+               "b", LV_LIB_PM_TRANSITION_LEFT) == ESP_OK);
+    assert(fake_lvgl_last_screen_load_anim() ==
+           LV_SCR_LOAD_ANIM_MOVE_LEFT);
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK);
+    assert(strcmp(lv_lib_pm_current(), "a") == 0);
+    assert(fake_lvgl_last_screen_load_anim() ==
+           LV_SCR_LOAD_ANIM_MOVE_RIGHT);
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(fake_lvgl_last_screen_load_anim() ==
+           LV_SCR_LOAD_ANIM_MOVE_BOTTOM);
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) ==
+           ESP_ERR_NOT_FOUND);
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    fake_lvgl_fire_timers();
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+
+    /* Programmatic rapid A -> B -> A keeps exact observer/destroy ownership. */
+    s_a_builds = 0U;
+    s_a_enters = 0U;
+    s_a_leaves = 0U;
+    s_a_destroys = 0U;
+    s_b_builds = 0U;
+    s_b_enters = 0U;
+    s_b_leaves = 0U;
+    s_b_destroys = 0U;
+    assert(lv_lib_pm_push_ex(
+               "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    assert(lv_lib_pm_push_ex(
+               "b", LV_LIB_PM_TRANSITION_LEFT) == ESP_OK);
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(s_a_builds == 2U && s_a_enters == 2U);
+    assert(s_a_leaves == 1U && s_a_destroys == 1U);
+    assert(s_b_builds == 1U && s_b_enters == 1U);
+    assert(s_b_leaves == 1U && s_b_destroys == 1U);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+
+    /* Legacy next/prev clear a valid back stack only after a successful load. */
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(lv_lib_pm_push_ex(
+               "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(lv_lib_pm_can_pop());
+    fake_lvgl_fail_create_after(0U);
+    lv_lib_pm_next();
+    assert(strcmp(lv_lib_pm_current(), "a") == 0);
+    assert(lv_lib_pm_can_pop());
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+
+    assert(lv_lib_pm_push_ex(
+               "b", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(lv_lib_pm_can_pop());
+    fake_lvgl_fail_create_after(0U);
+    lv_lib_pm_prev();
+    assert(strcmp(lv_lib_pm_current(), "b") == 0);
+    assert(lv_lib_pm_can_pop());
+    assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+    fake_lvgl_fire_timers();
+    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(s_home_builds == 1U && s_home_destroys == 0U);
+
+    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=composite home=root transition=directional pending-destroy=flushed");
     return 0;
 }

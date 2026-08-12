@@ -467,14 +467,17 @@ foreach ($rebindState in @(
     }
 }
 
-if ($pageManager -notmatch '\blv_lib_pm_goto_direct\s*\(') {
-    throw 'Page manager lacks an explicit no-transition return API'
+if ($pageManager -notmatch '\blv_lib_pm_pop_ex\s*\(' -or
+    $pageManager -notmatch '\blv_lib_pm_goto_root_ex\s*\(') {
+    throw 'Page manager lacks directional stack/root APIs'
 }
 foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
     $controller = $controllers[$name]
     if ($controller -notmatch
-        '\blv_lib_pm_goto_direct\s*\(\s*"launcher"\s*\)') {
-        throw 'App controller does not return directly to Launcher'
+        '\blv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_RIGHT' -or
+        $controller -notmatch
+        '\blv_lib_pm_goto_root_ex\s*\(\s*"home"') {
+        throw 'App controller does not pop right with Home fallback'
     }
     if ($controller -match
         '\blv_lib_pm_goto\s*\(\s*"launcher"\s*\)') {
@@ -492,12 +495,15 @@ foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
             throw "$name controller does not publish $command"
         }
     }
-    foreach ($lifecycle in @('leave', 'destroy')) {
-        $pattern =
-            "void\s+${name}_controller_${lifecycle}\s*\(\s*void\s*\)\s*\{[^}]*APP_UI_CMD_HOLD_CANCEL"
-        if ($controller -notmatch $pattern) {
-            throw "$name controller $lifecycle path does not cancel pending hold"
-        }
+    $leavePattern =
+        "void\s+${name}_controller_leave\s*\(\s*void\s*\)\s*\{[^}]*APP_UI_CMD_HOLD_CANCEL"
+    $destroyPattern =
+        "void\s+${name}_controller_destroy\s*\(\s*void\s*\)\s*\{(?<Body>[^}]*)\}"
+    $destroy = [regex]::Match($controller, $destroyPattern)
+    if ($controller -notmatch $leavePattern -or
+        -not $destroy.Success -or
+        $destroy.Groups['Body'].Value -match 'APP_UI_CMD_') {
+        throw "$name controller must cancel on leave and keep destroy resource-only"
     }
     if ($name -eq 'pomodoro') {
         if ($controller -notmatch

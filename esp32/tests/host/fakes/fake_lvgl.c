@@ -31,7 +31,9 @@ static uint32_t s_next_z_order;
 static uint32_t s_object_create_count;
 static uint32_t s_object_delete_count;
 static lv_obj_t *s_active_screen;
-static lv_obj_t *s_auto_delete_screen;
+static lv_obj_t *s_loading_screen;
+static lv_obj_t *s_previous_screen;
+static bool s_delete_previous;
 static lv_obj_t *s_layer_top;
 static uint32_t s_timer_handler_calls;
 static uint32_t s_timer_create_count;
@@ -41,8 +43,11 @@ static bool s_fail_next_timer_create;
 static uint32_t s_clean_call_count;
 static uint32_t s_label_set_text_count;
 static lv_indev_t s_indev;
+static lv_display_t s_display;
 static uint32_t s_successful_creates_before_failure;
 static bool s_create_failure_armed;
+static lv_screen_load_anim_t s_last_screen_load_anim;
+static uint32_t s_wait_release_count;
 
 static void delete_object(lv_obj_t *object);
 
@@ -66,7 +71,9 @@ void fake_lvgl_reset(void)
     s_object_create_count = 0U;
     s_object_delete_count = 0U;
     s_active_screen = NULL;
-    s_auto_delete_screen = NULL;
+    s_loading_screen = NULL;
+    s_previous_screen = NULL;
+    s_delete_previous = false;
     s_layer_top = NULL;
     s_timer_handler_calls = 0U;
     s_timer_create_count = 0U;
@@ -79,7 +86,13 @@ void fake_lvgl_reset(void)
     s_async_call_count = 0U;
     s_successful_creates_before_failure = 0U;
     s_create_failure_armed = false;
+    s_last_screen_load_anim = LV_SCR_LOAD_ANIM_NONE;
+    s_wait_release_count = 0U;
     memset(&s_indev, 0, sizeof(s_indev));
+    s_display = (lv_display_t){
+        .horizontal_resolution = 466,
+        .vertical_resolution = 466,
+    };
     memset(s_animations, 0, sizeof(s_animations));
     memset(s_animation_active, 0, sizeof(s_animation_active));
 }
@@ -117,7 +130,11 @@ void fake_lvgl_fail_create_after(uint32_t successful_creates)
 
 lv_obj_t *lv_button_create(lv_obj_t *parent)
 {
-    return lv_obj_create(parent);
+    lv_obj_t *button = lv_obj_create(parent);
+    if (button != NULL) {
+        button->flags |= LV_OBJ_FLAG_CLICKABLE;
+    }
+    return button;
 }
 
 lv_obj_t *lv_label_create(lv_obj_t *parent)
@@ -215,6 +232,22 @@ void lv_obj_set_y(lv_obj_t *object, int32_t y)
     }
 }
 
+int32_t lv_obj_get_y(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->align_y : 0;
+}
+
+lv_obj_t *lv_obj_get_parent(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->parent : NULL;
+}
+
+bool lv_obj_has_flag(const lv_obj_t *object, uint32_t flag)
+{
+    return lv_obj_is_valid(object) &&
+           (object->flags & flag) == flag;
+}
+
 void lv_obj_set_style_radius(lv_obj_t *object, int32_t radius,
                              uint32_t selector)
 {
@@ -242,6 +275,8 @@ void lv_obj_set_style_bg_color(lv_obj_t *object, lv_color_t color,
     }
 
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_border_color, lv_color_t, uint32_t)
+FAKE_NOOP_OBJECT_3(lv_obj_set_style_bg_grad_color, lv_color_t, uint32_t)
+FAKE_NOOP_OBJECT_3(lv_obj_set_style_bg_grad_dir, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_border_width, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_border_opa, lv_opa_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_pad_all, int32_t, uint32_t)
@@ -250,6 +285,8 @@ FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_font, const lv_font_t *, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_align, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_text_line_space, int32_t, uint32_t)
 FAKE_NOOP_OBJECT_3(lv_obj_set_style_arc_rounded, bool, uint32_t)
+FAKE_NOOP_OBJECT_3(lv_obj_set_style_shadow_color, lv_color_t, uint32_t)
+FAKE_NOOP_OBJECT_3(lv_obj_set_style_shadow_opa, lv_opa_t, uint32_t)
 
 void lv_obj_set_style_anim_duration(lv_obj_t *object, uint32_t duration,
                                     uint32_t selector)
@@ -310,6 +347,11 @@ void lv_obj_remove_flag(lv_obj_t *object, uint32_t flags)
     if (lv_obj_is_valid(object)) {
         object->flags &= ~flags;
     }
+}
+
+void lv_obj_remove_style_all(lv_obj_t *object)
+{
+    (void)object;
 }
 
 void lv_obj_remove_style(lv_obj_t *object, const void *style,
@@ -455,16 +497,17 @@ uint32_t lv_obj_remove_event_cb_with_user_data(
     return removed;
 }
 
-lv_result_t lv_obj_send_event(lv_obj_t *object, lv_event_code_t code,
-                              void *parameter)
+static lv_result_t send_event_to_current(
+    lv_obj_t *original, lv_obj_t *current, lv_event_code_t code,
+    void *parameter)
 {
     (void)parameter;
-    if (!lv_obj_is_valid(object)) {
+    if (!lv_obj_is_valid(original) || !lv_obj_is_valid(current)) {
         return LV_RESULT_INVALID;
     }
-    const size_t event_count = object->event_count;
+    const size_t event_count = current->event_count;
     for (size_t index = 0U; index < event_count; ++index) {
-        const lv_event_dsc_t descriptor = object->events[index];
+        const lv_event_dsc_t descriptor = current->events[index];
         if (descriptor.callback == NULL ||
             (descriptor.filter != LV_EVENT_ALL &&
              descriptor.filter != code)) {
@@ -472,13 +515,29 @@ lv_result_t lv_obj_send_event(lv_obj_t *object, lv_event_code_t code,
         }
         lv_event_t event = {
             .code = code,
-            .target = object,
-            .current_target = object,
+            .target = original,
+            .current_target = current,
             .user_data = descriptor.user_data,
         };
         descriptor.callback(&event);
     }
+
+    const bool can_bubble = code != LV_EVENT_DELETE &&
+                            code != LV_EVENT_DRAW_POST &&
+                            lv_obj_is_valid(current) &&
+                            (current->flags & LV_OBJ_FLAG_EVENT_BUBBLE) != 0U;
+    lv_obj_t *parent = can_bubble ? current->parent : NULL;
+    if (lv_obj_is_valid(parent)) {
+        return send_event_to_current(
+            original, parent, code, parameter);
+    }
     return LV_RESULT_OK;
+}
+
+lv_result_t lv_obj_send_event(lv_obj_t *object, lv_event_code_t code,
+                              void *parameter)
+{
+    return send_event_to_current(object, object, code, parameter);
 }
 
 lv_event_code_t lv_event_get_code(const lv_event_t *event)
@@ -817,6 +876,92 @@ lv_obj_t *lv_screen_active(void)
     return s_active_screen;
 }
 
+lv_obj_t *lv_display_get_screen_loading(lv_display_t *display)
+{
+    (void)display;
+    return lv_obj_is_valid(s_loading_screen)
+        ? s_loading_screen : NULL;
+}
+
+lv_obj_t *lv_display_get_screen_prev(lv_display_t *display)
+{
+    (void)display;
+    return lv_obj_is_valid(s_previous_screen)
+        ? s_previous_screen : NULL;
+}
+
+static void start_screen_transition(void)
+{
+    if (!lv_obj_is_valid(s_loading_screen) ||
+        s_active_screen == s_loading_screen) {
+        return;
+    }
+    s_previous_screen = s_active_screen;
+    s_active_screen = s_loading_screen;
+}
+
+void lv_anim_refr_now(void)
+{
+    start_screen_transition();
+}
+
+static void complete_screen_transition(void)
+{
+    start_screen_transition();
+    lv_obj_t *previous = s_previous_screen;
+    const bool auto_delete = s_delete_previous;
+    s_loading_screen = NULL;
+    s_previous_screen = NULL;
+    s_delete_previous = false;
+    if (!lv_obj_is_valid(previous)) {
+        return;
+    }
+    (void)lv_obj_send_event(
+        previous, LV_EVENT_SCREEN_UNLOADED, NULL);
+    if (auto_delete && lv_obj_is_valid(previous)) {
+        lv_obj_delete(previous);
+    }
+}
+
+static void force_load_pending_screen(void)
+{
+    if (!lv_obj_is_valid(s_loading_screen) ||
+        s_active_screen == s_loading_screen) {
+        return;
+    }
+    lv_obj_t *old_active = s_active_screen;
+    s_previous_screen = old_active;
+    s_active_screen = s_loading_screen;
+    s_loading_screen = NULL;
+    if (lv_obj_is_valid(old_active)) {
+        (void)lv_obj_send_event(
+            old_active, LV_EVENT_SCREEN_UNLOADED, NULL);
+    }
+}
+
+void lv_indev_wait_release(lv_indev_t *indev)
+{
+    (void)indev;
+    ++s_wait_release_count;
+}
+
+uint32_t fake_lvgl_wait_release_count(void)
+{
+    return s_wait_release_count;
+}
+
+int32_t lv_display_get_horizontal_resolution(const lv_display_t *display)
+{
+    const lv_display_t *selected = display != NULL ? display : &s_display;
+    return selected->horizontal_resolution;
+}
+
+int32_t lv_display_get_vertical_resolution(const lv_display_t *display)
+{
+    const lv_display_t *selected = display != NULL ? display : &s_display;
+    return selected->vertical_resolution;
+}
+
 lv_obj_t *lv_layer_top(void)
 {
     if (!lv_obj_is_valid(s_layer_top)) {
@@ -827,25 +972,43 @@ lv_obj_t *lv_layer_top(void)
 
 void lv_screen_load(lv_obj_t *screen)
 {
-    s_active_screen = screen;
+    lv_screen_load_anim(
+        screen, LV_SCR_LOAD_ANIM_NONE, 0U, 0U, false);
 }
 
 void lv_screen_load_anim(lv_obj_t *screen, lv_screen_load_anim_t animation,
                          uint32_t time, uint32_t delay, bool auto_delete)
 {
-    (void)animation;
+    s_last_screen_load_anim = animation;
     (void)time;
     (void)delay;
-    if (auto_delete) {
-        /* A second navigation supersedes the prior fake animation. LVGL owns
-           and deletes both outgoing screens; do not overwrite that ownership
-           record and leak the older screen in rapid A -> B -> A tests. */
-        if (s_auto_delete_screen != NULL) {
-            lv_obj_delete(s_auto_delete_screen);
-        }
-        s_auto_delete_screen = s_active_screen;
+    if (screen == s_active_screen || screen == s_loading_screen) {
+        return;
     }
-    s_active_screen = screen;
+    if (lv_obj_is_valid(s_loading_screen) &&
+        s_active_screen != s_loading_screen) {
+        force_load_pending_screen();
+    }
+    if (lv_obj_is_valid(s_previous_screen) && s_delete_previous) {
+        lv_obj_delete(s_previous_screen);
+    }
+    s_previous_screen = NULL;
+    if (time == 0U && delay == 0U) {
+        lv_obj_t *old_active = s_active_screen;
+        s_active_screen = screen;
+        s_loading_screen = NULL;
+        s_delete_previous = false;
+        if (lv_obj_is_valid(old_active)) {
+            (void)lv_obj_send_event(
+                old_active, LV_EVENT_SCREEN_UNLOADED, NULL);
+        }
+        if (auto_delete && lv_obj_is_valid(old_active)) {
+            lv_obj_delete(old_active);
+        }
+    } else {
+        s_loading_screen = screen;
+        s_delete_previous = auto_delete;
+    }
 }
 
 lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period,
@@ -894,14 +1057,10 @@ void lv_timer_del(lv_timer_t *timer)
     }
 }
 
-void fake_lvgl_fire_timers(void)
+static void fire_ready_timers(void)
 {
     lv_timer_t *ready[FAKE_LVGL_MAX_TIMERS];
     memcpy(ready, s_timers, sizeof(ready));
-    if (s_auto_delete_screen != NULL) {
-        lv_obj_delete(s_auto_delete_screen);
-        s_auto_delete_screen = NULL;
-    }
     for (size_t index = 0U; index < FAKE_LVGL_MAX_TIMERS; ++index) {
         lv_timer_t *timer = s_timers[index];
         if (timer != NULL && timer == ready[index] &&
@@ -913,6 +1072,22 @@ void fake_lvgl_fire_timers(void)
             s_timers[index] = NULL;
         }
     }
+}
+
+void fake_lvgl_fire_timers_before_screen_transition(void)
+{
+    fire_ready_timers();
+}
+
+void fake_lvgl_complete_screen_transition(void)
+{
+    complete_screen_transition();
+}
+
+void fake_lvgl_fire_timers(void)
+{
+    complete_screen_transition();
+    fire_ready_timers();
 }
 
 uint32_t fake_lvgl_live_object_count(void)
@@ -1281,6 +1456,17 @@ void fake_lvgl_set_point(int32_t x, int32_t y)
         .x = x,
         .y = y,
     };
+}
+
+void fake_lvgl_set_display_resolution(int32_t width, int32_t height)
+{
+    s_display.horizontal_resolution = width;
+    s_display.vertical_resolution = height;
+}
+
+lv_screen_load_anim_t fake_lvgl_last_screen_load_anim(void)
+{
+    return s_last_screen_load_anim;
 }
 
 size_t fake_lvgl_active_animation_count(void)

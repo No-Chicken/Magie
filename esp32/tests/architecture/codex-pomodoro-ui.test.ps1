@@ -23,9 +23,10 @@ foreach ($copy in @(
     }
 }
 
-$pomodoroContract = $pomodoroViewHeader + "`n" + $pomodoroView
+$pomodoroContract = $pomodoroViewHeader + "`n" + $pomodoroView +
+    "`n" + $pomodoroController
 foreach ($assertion in @(
-    @{ Name = '464 x 464 surface'; Pattern = 'lv_obj_set_size\s*\([^;]*,\s*464\s*,\s*464\s*\)' },
+    @{ Name = 'runtime round-safe surface'; Pattern = 'ui_metrics_round_safe_size\s*\(\s*\)' },
     @{ Name = 'background color'; Pattern = '0x080D18' },
     @{ Name = 'track color'; Pattern = '0x24354F' },
     @{ Name = 'card color'; Pattern = '0x17243A' },
@@ -100,7 +101,7 @@ if ($pomodoroOwnerCount -ne 1 -or $pomodoroCreateCount -ne 1 -or
     $pomodoroController -notmatch 'APP_UI_CMD_POMODORO_PAUSE' -or
     $pomodoroController -notmatch 'APP_UI_CMD_POMODORO_SET_DURATION' -or
     $pomodoroController -notmatch
-        'lv_lib_pm_goto_direct\s*\(\s*"launcher"\s*\)') {
+        'lv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_RIGHT') {
     throw 'Pomodoro Controller must own and update one persistent typed View'
 }
 if ($pomodoroController -match
@@ -120,11 +121,11 @@ if (-not $leaveHandler.Success -or
     $leaveHandler.Groups['Body'].Value -notmatch
         'APP_UI_CMD_HOLD_CANCEL' -or
     -not $destroyHandler.Success -or
-    $destroyHandler.Groups['Body'].Value -notmatch
+    $destroyHandler.Groups['Body'].Value -match
         'APP_UI_CMD_HOLD_CANCEL' -or
     $destroyHandler.Groups['Body'].Value -notmatch
         '\bdestroy_owned_face\s*\(\s*\)') {
-    throw 'Pomodoro lifecycle must cancel hold and destroy its View once'
+    throw 'Pomodoro lifecycle must cancel on leave and destroy only its View'
 }
 
 $ownedFaceDestroy = [regex]::Match(

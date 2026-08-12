@@ -2,8 +2,9 @@
 
 #include <stddef.h>
 
+#include "ui_metrics.h"
+
 #define UI_PAGE_TRANSITION_DURATION_MS 200U
-#define UI_PAGE_TRANSITION_DISTANCE_PX 466
 
 uint32_t ui_page_transition_duration_ms(void)
 {
@@ -24,8 +25,8 @@ bool ui_page_transition_sample(ui_page_transition_direction_t direction,
     }
     const int32_t distance =
         direction == UI_PAGE_TRANSITION_LEFT
-            ? UI_PAGE_TRANSITION_DISTANCE_PX
-            : -UI_PAGE_TRANSITION_DISTANCE_PX;
+            ? ui_metrics_width()
+            : -ui_metrics_width();
     const int32_t progressed =
         (int32_t)(((int64_t)distance * elapsed_ms) /
                   UI_PAGE_TRANSITION_DURATION_MS);

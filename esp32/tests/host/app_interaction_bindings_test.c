@@ -651,8 +651,10 @@ static uint32_t s_command_counts[APP_UI_CMD_COUNT];
 static app_ui_command_t s_command_log[64];
 static size_t s_command_log_count;
 static uint32_t s_weather_animation_start_count;
-static uint32_t s_direct_exit_count;
-static esp_err_t s_direct_exit_result = ESP_OK;
+static uint32_t s_pop_exit_count;
+static uint32_t s_root_exit_count;
+static esp_err_t s_pop_exit_result = ESP_OK;
+static esp_err_t s_root_exit_result = ESP_OK;
 static esp_err_t s_command_post_result = ESP_OK;
 static bool s_pm_transition_active;
 
@@ -668,12 +670,21 @@ esp_err_t app_ui_command_post(const app_ui_command_t *command)
     return s_command_post_result;
 }
 
-esp_err_t lv_lib_pm_goto_direct(const char *name)
+esp_err_t lv_lib_pm_pop_ex(lv_lib_pm_transition_t transition)
+{
+    assert(transition == LV_LIB_PM_TRANSITION_RIGHT);
+    ++s_pop_exit_count;
+    return s_pop_exit_result;
+}
+
+esp_err_t lv_lib_pm_goto_root_ex(
+    const char *name, lv_lib_pm_transition_t transition)
 {
     assert(name != NULL);
-    assert(strcmp(name, "launcher") == 0);
-    ++s_direct_exit_count;
-    return s_direct_exit_result;
+    assert(strcmp(name, "home") == 0);
+    assert(transition == LV_LIB_PM_TRANSITION_RIGHT);
+    ++s_root_exit_count;
+    return s_root_exit_result;
 }
 
 bool lv_lib_pm_transition_active(void)
@@ -716,6 +727,14 @@ static void reset_command_counts(void)
     memset(s_command_log, 0, sizeof(s_command_log));
     s_command_log_count = 0U;
     s_command_post_result = ESP_OK;
+}
+
+static void reset_exit_navigation_fake(void)
+{
+    s_pop_exit_count = 0U;
+    s_root_exit_count = 0U;
+    s_pop_exit_result = ESP_OK;
+    s_root_exit_result = ESP_OK;
 }
 
 static void reset_wallpaper_image_fake(void)
@@ -1125,6 +1144,7 @@ static void test_wallpaper_animation_preview_waits_for_matching_permission(void)
     wallpaper_controller_state(&state);
     assert(s_wallpaper_animation_start_count == 1U);
     assert(fake_lvgl_live_timer_count() == 1U);
+    wallpaper_controller_leave();
     wallpaper_controller_destroy();
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_RADIO_STOP] == 1U);
@@ -1198,6 +1218,7 @@ static void test_wallpaper_animation_frame_release_waits_for_draw_complete(void)
     assert(s_wallpaper_animation_release_frame_count == 0U);
     fake_lvgl_complete_draw(wallpaper_current_visual(target));
     assert(s_wallpaper_animation_release_frame_count == 1U);
+    wallpaper_controller_leave();
     wallpaper_controller_destroy();
     assert(s_wallpaper_animation_release_frame_count == 2U);
     assert(s_wallpaper_animation_borrows == 0U);
@@ -1236,9 +1257,10 @@ static void test_wallpaper_animation_stopped_borrow_releases_before_destroy(void
     fake_lvgl_fire_timers();
     assert(s_wallpaper_animation_borrows == 1U);
 
-    /* Task 7 permits destroy only after DISPLAY returns this borrow. */
+    /* WILL_LEAVE returns the DISPLAY borrow before delayed destroy. */
     const uint32_t creates = fake_lvgl_timer_create_count();
     const uint32_t deletes = fake_lvgl_timer_delete_count();
+    wallpaper_controller_leave();
     wallpaper_controller_destroy();
     assert(s_wallpaper_animation_release_frame_count == 1U);
     assert(s_wallpaper_animation_borrows == 0U);
@@ -1283,6 +1305,16 @@ static void test_wallpaper_animation_retire_timer_has_single_owner(void)
     wallpaper_controller_leave();
     assert(s_wallpaper_animation_borrows == 0U);
     assert(fake_lvgl_live_timer_count() == 1U);
+    const size_t commands_after_leave = s_command_log_count;
+    const uint32_t creates_after_leave = fake_lvgl_timer_create_count();
+    const uint32_t deletes_after_leave = fake_lvgl_timer_delete_count();
+    wallpaper_controller_destroy();
+    wallpaper_controller_destroy();
+    assert(s_command_log_count == commands_after_leave);
+    assert(fake_lvgl_timer_create_count() == creates_after_leave);
+    assert(fake_lvgl_timer_delete_count() == deletes_after_leave);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_timer_double_delete_count() == 0U);
     s_wallpaper_animation_stopped_observable = true;
     fake_lvgl_fire_timers();
     assert(fake_lvgl_timer_create_count() == creates + 1U);
@@ -1290,7 +1322,6 @@ static void test_wallpaper_animation_retire_timer_has_single_owner(void)
     assert(fake_lvgl_timer_double_delete_count() == 0U);
     assert(s_wallpaper_animation_destroy_count == 1U);
     assert(s_wallpaper_animation_free_count == 1U);
-    wallpaper_controller_destroy();
 }
 
 static void test_wallpaper_animation_rejects_unaccepted_frame_tokens(void)
@@ -1350,6 +1381,7 @@ static void test_wallpaper_animation_rejects_unaccepted_frame_tokens(void)
     fake_lvgl_complete_draw(wallpaper_current_visual(target));
     assert(s_wallpaper_animation_release_frame_count == 3U);
 
+    wallpaper_controller_leave();
     wallpaper_controller_destroy();
     assert(s_wallpaper_animation_destroy_count == 1U);
     assert(s_wallpaper_animation_free_count == 1U);
@@ -1383,6 +1415,7 @@ static void test_wallpaper_animation_five_preview_cycles_balance_tokens(void)
         s_wallpaper_animation_frame_slot = cycle % 3U;
         s_wallpaper_animation_frame_ready = true;
         fake_lvgl_fire_timers();
+        wallpaper_controller_leave();
         wallpaper_controller_destroy();
         assert(s_wallpaper_animation_borrows == 0U);
         assert(s_wallpaper_animation_destroy_count == 1U);
@@ -1624,8 +1657,10 @@ static void test_wallpaper_pairing_modal_hold_exit_and_stale_state_fence(void)
     fake_lvgl_reset();
     reset_command_counts();
     reset_wallpaper_image_fake();
-    s_direct_exit_count = 0U;
-    s_direct_exit_result = ESP_OK;
+    s_pop_exit_count = 0U;
+    s_root_exit_count = 0U;
+    s_pop_exit_result = ESP_OK;
+    s_root_exit_result = ESP_OK;
 
     task_wallpaper_t task;
     task_wallpaper_init(&task);
@@ -1706,7 +1741,7 @@ static void test_wallpaper_pairing_modal_hold_exit_and_stale_state_fence(void)
     assert(task_wallpaper_take_state(&task, 1099U, &pairing));
     wallpaper_controller_state(&pairing);
     assert(wallpaper_pairing_overlay(face) == overlay);
-    assert(s_direct_exit_count == 0U);
+    assert(s_pop_exit_count == 0U);
 
     /* Movement cancels hold without invoking gallery navigation or close. */
     reset_command_counts();
@@ -1792,7 +1827,7 @@ static void test_wallpaper_pairing_modal_hold_exit_and_stale_state_fence(void)
     assert(exited.payload.wallpaper.exit_requested == 1U);
     wallpaper_controller_state(&exited);
     assert(wallpaper_pairing_overlay(face) == NULL);
-    assert(s_direct_exit_count == 1U);
+    assert(s_pop_exit_count == 1U);
     wallpaper_controller_state(&progress);
     assert(wallpaper_pairing_overlay(face) == NULL);
 
@@ -2009,6 +2044,7 @@ static void test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_onc
     wallpaper_tap(target, 220, 220);
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST] == 2U);
+    wallpaper_controller_leave();
     wallpaper_controller_destroy();
 }
 
@@ -2056,6 +2092,7 @@ static void test_wallpaper_animation_ignores_stale_denied_permission(void)
     wallpaper_controller_state(&state);
     assert(s_command_counts[APP_UI_CMD_WALLPAPER_PLAYBACK_STOP] == 0U);
     assert(fake_lvgl_live_timer_count() == 1U);
+    wallpaper_controller_leave();
     wallpaper_controller_destroy();
 }
 
@@ -3225,8 +3262,10 @@ static void test_wallpaper_direct_exit_requires_strictly_newer_reentry(void)
     fake_lvgl_reset();
     reset_command_counts();
     reset_wallpaper_image_fake();
-    s_direct_exit_count = 0U;
-    s_direct_exit_result = ESP_OK;
+    s_pop_exit_count = 0U;
+    s_root_exit_count = 0U;
+    s_pop_exit_result = ESP_OK;
+    s_root_exit_result = ESP_OK;
     lv_obj_t *screen = lv_obj_create(NULL);
     wallpaper_controller_build(screen);
     app_ui_msg_t state = wallpaper_full_cache_message(10U, 1U);
@@ -3239,7 +3278,7 @@ static void test_wallpaper_direct_exit_requires_strictly_newer_reentry(void)
     exit_state.sequence = 501U;
     exit_state.payload.wallpaper.page = 0U;
     wallpaper_controller_state(&exit_state);
-    assert(s_direct_exit_count == 1U);
+    assert(s_pop_exit_count == 1U);
     assert(s_wallpaper_release_count == 1U);
     assert(s_wallpaper_live_images == 0U);
     state.sequence = 502U;
@@ -3745,6 +3784,7 @@ static void test_wallpaper_legacy_gesture_cannot_bypass_thresholds(void)
 static void test_wallpaper_layout_contract_is_round_safe(void)
 {
     fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
     reset_command_counts();
     reset_wallpaper_image_fake();
     lv_obj_t *screen = lv_obj_create(NULL);
@@ -3754,6 +3794,14 @@ static void test_wallpaper_layout_contract_is_round_safe(void)
         wallpaper_carousel_message(100U, 0U, 2U);
     wallpaper_controller_state(&message);
     wallpaper_finish_cache_warm();
+
+    lv_obj_t *target = wallpaper_target(face);
+    assert(fake_lvgl_width(face) == 358);
+    assert(fake_lvgl_height(face) == 358);
+    assert(fake_lvgl_width(target) == 358);
+    assert(fake_lvgl_height(target) == 358);
+    assert(fake_lvgl_width(wallpaper_current_visual(target)) == 358);
+    assert(fake_lvgl_height(wallpaper_current_visual(target)) == 358);
 
     lv_obj_t *footer = fake_lvgl_child_at(face, 1U);
     lv_obj_t *status = fake_lvgl_child_at(face, 2U);
@@ -3950,6 +3998,7 @@ static void test_wallpaper_carousel_delete_refresh_empty_leave_destroy(void)
         wallpaper_carousel_message(100U, 0U, 3U);
     wallpaper_controller_state(&message);
     wallpaper_finish_cache_warm();
+
     const app_ui_wallpaper_item_t surviving_current =
         message.payload.wallpaper.carousel.next.item;
     const app_ui_wallpaper_item_t surviving_neighbor =
@@ -4126,8 +4175,7 @@ static void test_wallpaper_status_progress_error_and_direct_exit(void)
     fake_lvgl_reset();
     reset_command_counts();
     reset_wallpaper_image_fake();
-    s_direct_exit_count = 0U;
-    s_direct_exit_result = ESP_OK;
+    reset_exit_navigation_fake();
     lv_obj_t *screen = lv_obj_create(NULL);
     wallpaper_controller_build(screen);
     lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
@@ -4190,18 +4238,25 @@ static void test_wallpaper_status_progress_error_and_direct_exit(void)
     lv_obj_t *target = fake_lvgl_child_at(face, 0U);
     assert_hold_lifecycle_once(target);
     message.payload.wallpaper.exit_requested = 1U;
-    s_direct_exit_result = ESP_ERR_INVALID_STATE;
+    s_pop_exit_result = ESP_ERR_INVALID_STATE;
     wallpaper_controller_state(&message);
-    assert(s_direct_exit_count == 1U);
+    assert(s_pop_exit_count == 1U);
+    assert(s_root_exit_count == 0U);
     assert(s_wallpaper_live_images == 1U);
     assert(lv_obj_is_valid(target));
 
-    s_direct_exit_result = ESP_OK;
+    s_pop_exit_result = ESP_ERR_NOT_FOUND;
+    s_root_exit_result = ESP_OK;
     wallpaper_controller_state(&message);
-    assert(s_direct_exit_count == 2U);
+    assert(s_pop_exit_count == 2U);
+    assert(s_root_exit_count == 1U);
     assert(s_wallpaper_live_images == 0U);
+    wallpaper_controller_state(&message);
+    assert(s_pop_exit_count == 2U);
+    assert(s_root_exit_count == 1U);
     wallpaper_controller_destroy();
     assert(s_wallpaper_load_count == s_wallpaper_release_count);
+    reset_exit_navigation_fake();
 }
 
 static void test_wallpaper_missing_custom_has_bounded_local_error(void)
@@ -4609,13 +4664,18 @@ static void assert_pomodoro_cancel_event(
 static void test_pomodoro_controller_owns_one_stable_view(void)
 {
     fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
     reset_command_counts();
-    s_direct_exit_count = 0U;
-    s_direct_exit_result = ESP_OK;
+    reset_exit_navigation_fake();
     lv_obj_t *screen = lv_obj_create(NULL);
     const uint32_t before_build = fake_lvgl_live_object_count();
     pomodoro_controller_build(screen);
     lv_obj_t *surface = pomodoro_surface(screen);
+    lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
+    assert(fake_lvgl_width(face) == 358);
+    assert(fake_lvgl_height(face) == 358);
+    assert(fake_lvgl_width(surface) == 358);
+    assert(fake_lvgl_height(surface) == 358);
     const uint32_t built_objects = fake_lvgl_live_object_count();
     const uint32_t built_callbacks =
         fake_lvgl_registered_callback_count();
@@ -4669,6 +4729,9 @@ static void test_pomodoro_controller_owns_one_stable_view(void)
     assert(fake_lvgl_pending_async_count() == 0U);
 
     lv_obj_t *panel = pomodoro_settings_panel(surface);
+    lv_obj_t *settings_overlay = fake_lvgl_child_at(surface, 14U);
+    assert(fake_lvgl_width(settings_overlay) == 358);
+    assert(fake_lvgl_height(settings_overlay) == 358);
     lv_obj_t *cancel = fake_lvgl_child_at(panel, 7U);
     assert(cancel != NULL);
     reset_command_counts();
@@ -4711,19 +4774,24 @@ static void test_pomodoro_controller_owns_one_stable_view(void)
 
     app_ui_msg_t exit_message = pomodoro_message(1200U, 0U, 2U);
     exit_message.payload.pomodoro.exit_requested = 1U;
-    s_direct_exit_result = ESP_ERR_INVALID_STATE;
+    s_pop_exit_result = ESP_ERR_INVALID_STATE;
     pomodoro_controller_state(&exit_message);
-    assert(s_direct_exit_count == 1U);
-    s_direct_exit_result = ESP_OK;
+    assert(s_pop_exit_count == 1U);
+    assert(s_root_exit_count == 0U);
+    s_pop_exit_result = ESP_ERR_NOT_FOUND;
+    s_root_exit_result = ESP_OK;
     pomodoro_controller_state(&exit_message);
-    assert(s_direct_exit_count == 2U);
+    assert(s_pop_exit_count == 2U);
+    assert(s_root_exit_count == 1U);
     pomodoro_controller_state(&exit_message);
-    assert(s_direct_exit_count == 2U);
+    assert(s_pop_exit_count == 2U);
+    assert(s_root_exit_count == 1U);
     exit_message.payload.pomodoro.exit_requested = 0U;
     pomodoro_controller_state(&exit_message);
     exit_message.payload.pomodoro.exit_requested = 1U;
     pomodoro_controller_state(&exit_message);
-    assert(s_direct_exit_count == 3U);
+    assert(s_pop_exit_count == 3U);
+    assert(s_root_exit_count == 2U);
 
     reset_command_counts();
     pomodoro_controller_leave();
@@ -4734,8 +4802,7 @@ static void test_pomodoro_controller_owns_one_stable_view(void)
 
     reset_command_counts();
     pomodoro_controller_destroy();
-    assert(s_command_log_count == 1U);
-    assert_command_at(0U, APP_UI_CMD_HOLD_CANCEL);
+    assert(s_command_log_count == 0U);
     assert(fake_lvgl_live_object_count() == before_build);
     assert(fake_lvgl_pending_async_count() == 0U);
     pomodoro_controller_destroy();
@@ -4750,6 +4817,7 @@ static void test_pomodoro_controller_owns_one_stable_view(void)
     assert(fake_lvgl_pending_async_count() == 0U);
     pomodoro_controller_destroy();
     fake_lvgl_reset();
+    reset_exit_navigation_fake();
 }
 
 static void test_pomodoro_hold_and_settings_regression_matrix(void)
@@ -4864,8 +4932,7 @@ static void test_pomodoro_hold_and_settings_regression_matrix(void)
     assert_command_at(0U, APP_UI_CMD_HOLD_CANCEL);
     reset_command_counts();
     pomodoro_controller_destroy();
-    assert(s_command_log_count == 1U);
-    assert_command_at(0U, APP_UI_CMD_HOLD_CANCEL);
+    assert(s_command_log_count == 0U);
     fake_lvgl_reset();
 }
 
@@ -5032,6 +5099,41 @@ static void test_codex_bindings_and_gesture_do_not_accumulate(void)
     fake_lvgl_reset();
 }
 
+static void test_codex_empty_stack_falls_back_once(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_exit_navigation_fake();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    codex_usage_controller_build(screen);
+
+    app_ui_msg_t message = APP_UI_MSG_INITIALIZER(
+        APP_ID_CODEX_USAGE, APP_UI_STATE_CODEX_USAGE);
+    message.payload.codex_usage.exit_requested = 1U;
+    s_pop_exit_result = ESP_ERR_INVALID_STATE;
+    codex_usage_controller_state(&message);
+    assert(s_pop_exit_count == 1U);
+    assert(s_root_exit_count == 0U);
+    message.payload.codex_usage.exit_requested = 0U;
+    codex_usage_controller_state(&message);
+    message.payload.codex_usage.exit_requested = 1U;
+    s_pop_exit_result = ESP_ERR_NOT_FOUND;
+    s_root_exit_result = ESP_OK;
+    codex_usage_controller_state(&message);
+    codex_usage_controller_state(&message);
+    assert(s_pop_exit_count == 2U);
+    assert(s_root_exit_count == 1U);
+
+    message.payload.codex_usage.exit_requested = 0U;
+    codex_usage_controller_state(&message);
+    message.payload.codex_usage.exit_requested = 1U;
+    codex_usage_controller_state(&message);
+    assert(s_pop_exit_count == 3U);
+    assert(s_root_exit_count == 2U);
+    codex_usage_controller_destroy();
+    reset_exit_navigation_fake();
+}
+
 static void assert_weather_cancel_event(
     lv_obj_t *face, lv_event_code_t event)
 {
@@ -5047,7 +5149,7 @@ static void test_weather_hold_updates_are_in_place(void)
     fake_lvgl_reset();
     reset_command_counts();
     s_weather_animation_start_count = 0U;
-    s_direct_exit_count = 0U;
+    reset_exit_navigation_fake();
     lv_obj_t *screen = lv_obj_create(NULL);
     weather_controller_build(screen);
     lv_obj_t *face = fake_lvgl_child_at(screen, 0U);
@@ -5094,23 +5196,35 @@ static void test_weather_hold_updates_are_in_place(void)
     assert_weather_cancel_event(face, LV_EVENT_CANCEL);
 
     message.payload.weather.exit_requested = 1U;
+    s_pop_exit_result = ESP_ERR_INVALID_STATE;
+    weather_controller_state(&message);
+    assert(s_pop_exit_count == 1U);
+    assert(s_root_exit_count == 0U);
+    message.payload.weather.exit_requested = 0U;
+    weather_controller_state(&message);
+    message.payload.weather.exit_requested = 1U;
+    s_pop_exit_result = ESP_ERR_NOT_FOUND;
+    s_root_exit_result = ESP_OK;
     weather_controller_state(&message);
     weather_controller_state(&message);
-    assert(s_direct_exit_count == 1U);
+    assert(s_pop_exit_count == 2U);
+    assert(s_root_exit_count == 1U);
 
     message.payload.weather.exit_requested = 0U;
     weather_controller_state(&message);
     message.payload.weather.exit_requested = 1U;
     weather_controller_state(&message);
-    assert(s_direct_exit_count == 2U);
+    assert(s_pop_exit_count == 3U);
+    assert(s_root_exit_count == 2U);
 
     reset_command_counts();
     weather_controller_leave();
     assert(s_command_counts[APP_UI_CMD_HOLD_CANCEL] == 1U);
     reset_command_counts();
     weather_controller_destroy();
-    assert(s_command_counts[APP_UI_CMD_HOLD_CANCEL] == 1U);
+    assert(s_command_counts[APP_UI_CMD_HOLD_CANCEL] == 0U);
     fake_lvgl_reset();
+    reset_exit_navigation_fake();
 }
 
 static void test_weather_partial_overlay_failure_retries_cleanly(void)
@@ -7515,6 +7629,7 @@ int main(void)
     test_pomodoro_outer_face_failure_is_retryable();
     test_pomodoro_inner_view_failure_is_retryable();
     test_codex_bindings_and_gesture_do_not_accumulate();
+    test_codex_empty_stack_falls_back_once();
     test_weather_partial_overlay_failure_retries_cleanly();
     test_weather_hold_updates_are_in_place();
 #if 0 /* Covered by Task 7 catalog/domain focused tests. */

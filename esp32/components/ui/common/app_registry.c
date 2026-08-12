@@ -7,46 +7,9 @@
 static const ui_app_descriptor_t *s_apps[APP_REGISTRY_CAPACITY];
 static size_t s_app_count;
 
-static const ui_app_descriptor_t *find_page(const char *page_name)
-{
-    if (page_name == NULL) {
-        return NULL;
-    }
-    for (size_t index = 0U; index < s_app_count; ++index) {
-        if (strcmp(s_apps[index]->page->name, page_name) == 0) {
-            return s_apps[index];
-        }
-    }
-    return NULL;
-}
-
-static void will_leave(const char *page_name, void *context)
-{
-    (void)context;
-    const ui_app_descriptor_t *descriptor = find_page(page_name);
-    if (descriptor != NULL && descriptor->deactivate != NULL) {
-        descriptor->deactivate();
-    }
-}
-
-static void did_enter(const char *page_name, void *context)
-{
-    (void)context;
-    const ui_app_descriptor_t *descriptor = find_page(page_name);
-    if (descriptor != NULL && descriptor->activate != NULL) {
-        descriptor->activate();
-    }
-}
-
-static const lv_lib_pm_observer_t s_page_observer = {
-    .will_leave = will_leave,
-    .did_enter = did_enter,
-};
-
 void app_registry_init(void)
 {
     s_app_count = 0U;
-    lv_lib_pm_set_observer(&s_page_observer, NULL);
 }
 
 const ui_app_descriptor_t *app_registry_find(app_id_t app_id)

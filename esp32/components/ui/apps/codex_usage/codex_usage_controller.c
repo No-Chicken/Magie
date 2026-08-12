@@ -1,4 +1,5 @@
 #include "codex_usage_controller.h"
+#include "ui_metrics.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 static lv_obj_t *s_face;
 static app_ui_codex_usage_state_t s_state;
 static bool s_rendered;
+static bool s_exit_navigation_requested;
 
 static void post(app_ui_command_type_t type)
 {
@@ -74,7 +76,8 @@ void codex_usage_controller_build(lv_obj_t *screen)
 {
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     s_face = lv_obj_create(screen);
-    lv_obj_set_size(s_face, 464, 464);
+    const int32_t safe_size = ui_metrics_round_safe_size();
+    lv_obj_set_size(s_face, safe_size, safe_size);
     lv_obj_center(s_face);
     lv_obj_remove_flag(s_face, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_face, LV_OBJ_FLAG_CLICKABLE);
@@ -84,16 +87,20 @@ void codex_usage_controller_build(lv_obj_t *screen)
     lv_obj_set_style_border_width(s_face, 0, 0);
     lv_obj_set_style_pad_all(s_face, 0, 0);
     s_rendered = false;
+    s_exit_navigation_requested = false;
 }
 
 void codex_usage_controller_destroy(void)
 {
-    post(APP_UI_CMD_HOLD_CANCEL);
-    codex_usage_view_stop();
     s_face = NULL;
     s_rendered = false;
+    s_exit_navigation_requested = false;
 }
-void codex_usage_controller_enter(void) { post(APP_UI_CMD_REQUEST_STATE); }
+void codex_usage_controller_enter(void)
+{
+    s_exit_navigation_requested = false;
+    post(APP_UI_CMD_REQUEST_STATE);
+}
 void codex_usage_controller_leave(void)
 {
     post(APP_UI_CMD_HOLD_CANCEL);
@@ -106,9 +113,19 @@ void codex_usage_controller_state(const app_ui_msg_t *message)
     const app_ui_codex_usage_state_t next =
         message->payload.codex_usage;
     if (next.exit_requested != 0U) {
-        (void)lv_lib_pm_goto_direct("launcher");
+        if (!s_exit_navigation_requested) {
+            const esp_err_t result = lv_lib_pm_pop_ex(
+                LV_LIB_PM_TRANSITION_RIGHT);
+            s_exit_navigation_requested = result == ESP_OK;
+            if (result == ESP_ERR_NOT_FOUND) {
+                s_exit_navigation_requested =
+                    lv_lib_pm_goto_root_ex(
+                        "home", LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK;
+            }
+        }
         return;
     }
+    s_exit_navigation_requested = false;
     const bool content_changed =
         !s_rendered ||
         next.session_percent != s_state.session_percent ||

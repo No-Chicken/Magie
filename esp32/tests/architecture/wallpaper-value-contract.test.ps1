@@ -26,6 +26,8 @@ $wallpaperViewHeader = Get-Content -Raw -LiteralPath (
 $wallpaperView = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_view.c'))
+$gestureRouterHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/common/gesture_router.h')
 $wallpaperRepositoryHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/app/providers/storage/wallpaper/wallpaper_repository.h'))
@@ -550,12 +552,16 @@ foreach ($atomicFence in @(
     }
 }
 foreach ($behavior in @(
-    'WALLPAPER_VIEW_DIRECTION_LOCK_PX 12',
+    'WALLPAPER_VIEW_DIRECTION_LOCK_PX GESTURE_ROUTER_DIRECTION_LOCK_PX',
     'WALLPAPER_VIEW_SETTLE_MS 220U'
 )) {
     if (-not $wallpaperViewHeader.Contains($behavior)) {
         throw "Wallpaper gesture value missing: $behavior"
     }
+}
+if ($wallpaperViewHeader -notmatch '#include\s+"gesture_router\.h"' -or
+    $gestureRouterHeader -notmatch 'GESTURE_ROUTER_DIRECTION_LOCK_PX\s+12') {
+    throw 'Wallpaper gesture lock is not backed by the shared 12px arena threshold'
 }
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +
