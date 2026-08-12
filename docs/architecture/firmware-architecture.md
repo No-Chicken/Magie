@@ -8,8 +8,15 @@
 
 当前架构基线：
 
-- 合成基线：`origin/main@4607e3aed1e18c39fee147a89a2b85a9c7550782`
-- 混合集成实现：`codex/integrate-main-dev-hybrid@75acc35d06d4dc631aadc2cb0867cc9978a86ecb`
+- 合成基线：`origin/main@0e1d59259baba7eb5a5e699e00e611bb3c8b73c5`
+- 最终候选：`codex/integrate-main-dev-hybrid@HEAD`。文档提交前的生产实现
+  tip 是 `7ab09d13ae2d5453f0d02a62cea9e90ae9f472e8`，其后的测试基础设施
+  修复是 `14ca98b100582623472ade5d9fd63dafb75ba062`；文档不能用未知的自身
+  提交哈希替代 `HEAD`。
+- 最新 main 合并：`d896dac58f8e16cde2d2966aa806942e4b0973b1`，父提交按顺序为
+  `c99ae646676986a2d7b6c285319ce8cbb230cc5b` 与
+  `0e1d59259baba7eb5a5e699e00e611bb3c8b73c5`；Sheet 状态时序修复为
+  `7ab09d13ae2d5453f0d02a62cea9e90ae9f472e8`。
 - 固定增量：animated
   `0f5b59bfd6de6051604ea00d82417166ebcd0aed`、rebind
   `0256c02b292109ae31419ad97f32296f7e45a74a`
@@ -25,7 +32,8 @@
 `42b58821b3ab2f9824b03448c97286295c3a1f6a` 的 dev 功能。因此本架构不是从
 `main` 到 `landin-dev` 的简单快进：集成分支以 `main` 的 Home/Sheet/svc/BSP
 为外壳，语义恢复 dev 的 typed runtime、应用、存储和测试，再显式合入动画与
-Rebind 历史并完成统一 Home 导航。
+Rebind 历史并完成统一 Home 导航。随后又语义合入 `0e1d592` 的 UI/BSP 更新，
+而不是覆盖已经评审的双板、Home、Wallpaper、Rebind 与存储合同。
 
 EEPaki 和 `simulator/` 只作为功能、视觉和资源来源。目标固件不能在编译期引用它们，
 迁移过程中也不得修改 `simulator/`。
@@ -144,9 +152,13 @@ components/bsp_eebadge/boards/<board>/board.h
 刷新区域对齐、PPA 和撕裂规避全部由 BSP 管理。
 
 当前两个一等 profile 共用公共 BSP API：默认 `eebadge_v1` 是 16 MiB Flash、
-CST820；可选 `eebadge_s3` 是 32 MiB Flash、CST9217。两者都使用 466×466
-RGB565、双全屏 PSRAM buffer、8 行 SPI transfer 和 64 KiB 内部内存保留；板型
-只通过 Kconfig/profile 与各自 `board.h` 进入 BSP。
+CST820；可选 `eebadge_s3` 是 32 MiB Flash、CST9217。V1 的 CO5300 LCD QSPI
+pixel clock 是经上游板卡验证的 80 MHz；S3 保持 40 MHz，直到 S3 专属信号完整性
+测试证明 80 MHz 安全。两者都使用 466×466 RGB565、双全屏 PSRAM buffer、深度
+为 2 的传输队列、8 行有界 SPI transfer 和 64 KiB 内部 DMA/控制内存保留；板型
+只通过 Kconfig/profile 与各自 `board.h` 进入 BSP。构建工件里的
+`flash_freq=80m` 是外部 Flash 总线参数，与 LCD QSPI pixel clock 是两个独立合同，
+不得据此把 S3 LCD 提升到 80 MHz。
 
 ### 4.3 `app_events`
 
@@ -376,6 +388,14 @@ LVGL 不是线程安全的：
 
 任何优化不得把驱动细节泄漏到 UI，也不得通过增加第二个 LVGL timer handler 获得
 表面帧率。
+
+当前生产显示路径固定使用两个全屏 PSRAM draw buffer、QSPI transaction queue
+depth 2、最多 8 行的有界 DMA transfer 和 64 KiB 内部内存保留。物理圆形 mask、
+pre-submit composition callback、render/flush/TE diagnostics 必须保留。当前
+`tear_avoid_mode` 是 `ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE`；TE sync 与 direct
+PSRAM DMA 均未启用，生产 BSP 不得设置 `psram_dma_direct`。只有在固定 ESP-IDF
+版本支持相应字段、双板实测 TE 走线/时序和 DMA 稳定性，并重新评审内存余量后，
+才能更改这些约束。
 
 ## 9. 迁移与来源管理
 
@@ -820,6 +840,20 @@ be stolen before RELEASE, PRESS_LOST, CANCEL or input reset, and one release
 causes at most one navigation. Navigation and edge geometry come from runtime
 display metrics rather than literal 464/466 values; fixed 466×466 image/BSP
 contracts remain valid.
+
+Settings Sheet is a passive, single-arena surface rather than a native LVGL
+indev scroll recognizer. Its viewport remains fixed at `y == 0`; open and closed
+are scroll offsets `0` and runtime Sheet height. The content child is at offset
+0 and an equal-height spacer is at offset `height`, so all drag and settle
+motion is expressed through scroll offset without moving the viewport. Home's
+page-owned gesture arena calls the Sheet drag API. A release from an intermediate
+offset uses a 250 ms LVGL animation; an endpoint release may settle immediately.
+Press begin and every drag update (including a clamped endpoint) publish
+`DRAGGING`, and Wallpaper remains obscured until release and through any in-flight
+settle. `SETTLED_OPEN` or `SETTLED_CLOSED` is published only after release,
+immediately at an endpoint or when the animation completes. Sheet controls stay
+under the Sheet content object, while the Sheet itself remains non-scrollable to
+input and cannot become a second gesture owner.
 
 The global Rebind modal lives on `lv_layer_top()` and wins gesture capture.
 Drawer motion, modal visibility and Home `WILL_LEAVE` stop animation playback.

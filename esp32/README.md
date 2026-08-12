@@ -9,11 +9,16 @@
 
 | Profile | 默认 | Flash / 分区 | 触摸 | 显示 |
 |---|---:|---|---|---|
-| `eebadge_v1` | 是 | 16 MiB；8 MiB app + 7 MiB SPIFFS | CST820（CST816S 兼容驱动） | CO5300，466×466 RGB565 |
-| `eebadge_s3` | 否 | 32 MiB；8 MiB app + 23 MiB SPIFFS v2 | CST9217 | CO5300，466×466 RGB565 |
+| `eebadge_v1` | 是 | 16 MiB；8 MiB app + 7 MiB SPIFFS | CST820（CST816S 兼容驱动） | CO5300，466×466 RGB565，LCD QSPI 80 MHz |
+| `eebadge_s3` | 否 | 32 MiB；8 MiB app + 23 MiB SPIFFS v2 | CST9217 | CO5300，466×466 RGB565，LCD QSPI 40 MHz |
 
 两块板都使用 ESP32-S3、8 MiB octal PSRAM、PSRAM 双全屏 LVGL buffer 和
-固定 64 KiB 内部 DMA/控制内存保留。引脚、方向和装配控制器分别定义在
+深度为 2 的 QSPI transaction queue、最多 8 行的有界 transfer，以及固定
+64 KiB 内部 DMA/控制内存保留。V1 的 LCD 80 MHz 来自已验证的上游板卡更新；S3
+保持 40 MHz，必须完成 S3 信号完整性实测后才能提高。构建/烧录参数中的
+`flash_freq=80m` 描述外部 Flash 总线，不是 LCD QSPI pixel clock。当前显示路径
+使用 `ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE`，不启用 TE sync 或 direct PSRAM DMA。
+引脚、方向和装配控制器分别定义在
 [V1 profile](components/bsp_eebadge/boards/eebadge_v1/board.h) 与
 [S3 profile](components/bsp_eebadge/boards/eebadge_s3/board.h)，上层不得读取
 板级私有定义。
@@ -173,6 +178,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 Weather、Pomodoro、Codex Usage 或 Wallpaper 管理页，返回按方向 pop，最终回到
 Home。Wallpaper 管理页显式拥有 BLE radio，Home 挂载本身不会启动 BLE。
 
+Settings Sheet 由 Home 唯一的手势 arena 驱动，不注册原生 indev scroll recognizer。
+viewport 固定在 `y=0`，以 `0`/运行时高度作为开/关 scroll offset，content 后放置
+等高 spacer。中间位置释放时使用 250 ms scroll settle；端点释放可立即 settled。
+按下和拖动期间始终保持壁纸 obscured，释放后若有动画则保持到 settle 完成；只有
+释放后的最终 settled 状态才能解除。
+
 Wallpaper 单对象上限为 5 MiB，保留 64 KiB 安全余量，上传 manifest 最多八项；
 可接收容量、FIFO 回收量和 Storage Info 均由运行时 SPIFFS 几何计算，不按板名硬编码。
 完整自动化结果及尚未执行的双板实机矩阵见
@@ -205,7 +216,9 @@ Wallpaper 单对象上限为 5 MiB，保留 64 KiB 安全余量，上传 manifes
 
 ## 新增一个 App
 
-页面是自包含模块，实现 `build` + 可选 `destroy` / `on_notify`，注册进管理器（[lv_lib_pm.h](components/ui/common/lv_lib_pm.h)）。UI 层的详细 API 说明、目录规范、与业务层通信的规则、硬性限制，见 [components/ui/README.md](components/ui/README.md)。
+页面是自包含模块，实现 `build` + 可选 `destroy` / `on_notify`，注册进管理器
+（[lv_lib_pm.h](components/ui/common/lv_lib_pm.h)）。UI 层的生命周期、依赖方向、
+手势所有权与业务通信规则见[固件架构规范](../docs/architecture/firmware-architecture.md)。
 1. 在 `components/app/domain|providers|tasks` 实现纯业务和快照发布。
 2. 在 `components/ui/apps/<app>/` 分离公开描述符、Controller 与 View；动画放到
    `components/ui/animations/<app>/`。
@@ -215,7 +228,7 @@ Wallpaper 单对象上限为 5 MiB，保留 64 KiB 安全余量，上传 manifes
 5. 在 `ui.c` 注册公开 `ui_app_descriptor_t` 和页面；Launcher 不 include 私有头。
 
 页面生命周期、返回栈、i18n 生成器、字体角色和命名规范见
-[`components/ui/README.md`](components/ui/README.md)。
+[固件架构规范](../docs/architecture/firmware-architecture.md)。
 
 ## 新增一个业务任务
 
