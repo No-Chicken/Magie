@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Port,
+    [ValidateSet('eebadge_v1', 'eebadge_s3')]
+    [string]$Board = 'eebadge_v1',
     [int]$Baud = 460800
 )
 
@@ -11,10 +13,12 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Get-EEBadgeProjectRoot
 $lock = Read-EEBadgeEnvironmentLock -ProjectRoot $projectRoot
 $layout = Get-EEBadgeEnvironmentLayout -ProjectRoot $projectRoot
+$profile = Get-EEBadgeBoardProfile -ProjectRoot $projectRoot -Board $Board
 $commit = Get-EEBadgeGitCommit -ProjectRoot $projectRoot
 $sourceDigest = Get-EEBadgeSourceDigest -ProjectRoot $projectRoot
 $manifest = Get-ValidatedEEBadgeBuildManifest `
-    -ManifestPath $layout.ManifestPath -ExpectedProjectRoot $projectRoot `
+    -ManifestPath $profile.ManifestPath -ExpectedProjectRoot $projectRoot `
+    -ExpectedBuildRoot $profile.BuildRoot `
     -ExpectedGitCommit $commit -ExpectedSourceDigest $sourceDigest
 
 $device = Resolve-EEBadgeSerialPort -RequestedPort $Port `
@@ -74,7 +78,7 @@ if ($flashEntries.Count -ne 3) {
 }
 foreach ($entry in $flashEntries) {
     $image = Assert-EEBadgeWorkspacePath -ProjectRoot $projectRoot `
-        -Path (Join-Path $layout.BuildRoot ([string]$entry.Value))
+        -Path (Join-Path $profile.BuildRoot ([string]$entry.Value))
     if (-not (Test-Path -LiteralPath $image -PathType Leaf)) {
         throw "Missing flash image: $image"
     }
@@ -85,4 +89,4 @@ foreach ($entry in $flashEntries) {
 Invoke-EEBadgeExternal -Name 'esptool flash' -Command {
     & $python -m esptool @arguments
 }
-Write-Output "EEBADGE_FLASH_OK port=$($device.Port) commit=$commit"
+Write-Output "EEBADGE_FLASH_OK board=$Board port=$($device.Port) commit=$commit"

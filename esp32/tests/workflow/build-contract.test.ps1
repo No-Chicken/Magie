@@ -32,6 +32,19 @@ try {
         [IO.File]::WriteAllText($path, $entry.Value, [Text.UTF8Encoding]::new($false))
     }
 
+    $alternateBuild = Join-Path $fixture 'build-other'
+    foreach ($path in @(
+        $alternateBuild,
+        (Join-Path $alternateBuild 'bootloader'),
+        (Join-Path $alternateBuild 'partition_table')
+    )) {
+        New-Item -ItemType Directory -Path $path -Force | Out-Null
+    }
+    foreach ($entry in $files.GetEnumerator()) {
+        $path = Join-Path $alternateBuild $entry.Key
+        [IO.File]::WriteAllText($path, $entry.Value, [Text.UTF8Encoding]::new($false))
+    }
+
     $manifestPath = Join-Path $artifacts 'build-manifest.json'
     New-EEBadgeBuildManifest -ProjectRoot $fixture -BuildRoot $build `
         -GitCommit '0123456789abcdef' -SourceDigest 'feedface' `
@@ -42,9 +55,34 @@ try {
 
     $validated = Get-ValidatedEEBadgeBuildManifest `
         -ManifestPath $manifestPath -ExpectedProjectRoot $fixture `
+        -ExpectedBuildRoot $build `
         -ExpectedGitCommit '0123456789abcdef' -ExpectedSourceDigest 'feedface'
     if ($validated.artifacts.Count -ne 7) {
         throw 'Manifest must bind all seven required build artifacts'
+    }
+
+    $crosswiredManifestPath = Join-Path $artifacts 'build-manifest-crosswired.json'
+    New-EEBadgeBuildManifest -ProjectRoot $fixture -BuildRoot $alternateBuild `
+        -GitCommit '0123456789abcdef' -SourceDigest 'feedface' `
+        -OutputPath $crosswiredManifestPath | Out-Null
+    $crosswiredArguments = @{
+        ManifestPath = $crosswiredManifestPath
+        ExpectedProjectRoot = $fixture
+        ExpectedGitCommit = '0123456789abcdef'
+        ExpectedSourceDigest = 'feedface'
+    }
+    if ((Get-Command Get-ValidatedEEBadgeBuildManifest).Parameters.ContainsKey(
+            'ExpectedBuildRoot')) {
+        $crosswiredArguments.ExpectedBuildRoot = $build
+    }
+    $crosswiredRejected = $false
+    try {
+        Get-ValidatedEEBadgeBuildManifest @crosswiredArguments | Out-Null
+    } catch {
+        $crosswiredRejected = $_.Exception.Message -match 'build root|provenance'
+    }
+    if (-not $crosswiredRejected) {
+        throw 'Manifest validation accepted a cross-wired profile build root'
     }
 
     [IO.File]::AppendAllText(
@@ -53,6 +91,7 @@ try {
     try {
         Get-ValidatedEEBadgeBuildManifest `
             -ManifestPath $manifestPath -ExpectedProjectRoot $fixture `
+            -ExpectedBuildRoot $build `
             -ExpectedGitCommit '0123456789abcdef' `
             -ExpectedSourceDigest 'feedface' | Out-Null
     } catch {
@@ -109,9 +148,14 @@ try {
     }
     $buildText = [IO.File]::ReadAllText(
         $buildScript, [Text.Encoding]::UTF8)
+    $commonText = [IO.File]::ReadAllText(
+        (Join-Path $projectRoot 'tools/common.ps1'), [Text.Encoding]::UTF8)
+    $buildWorkflowText = $buildText + "`n" + $commonText
     foreach ($required in @(
         'Get-EEBadgeSourceDigest',
+        'Get-EEBadgeBoardProfile',
         'New-EEBadgeBuildManifest',
+        '-ExpectedBuildRoot $profile.BuildRoot',
         'Enter-EEBadgeIdfEnvironment',
         '[ValidateSet(''eebadge_v1'', ''eebadge_s3'')]',
         'sdkconfig.defaults.eebadge_v1',
@@ -125,8 +169,36 @@ try {
         '$buildExisted = Test-Path -LiteralPath $profile.BuildRoot',
         'if ($Clean -and $buildExisted)'
     )) {
-        if (-not $buildText.Contains($required)) {
+        if (-not $buildWorkflowText.Contains($required)) {
             throw "Build workflow is missing $required"
+        }
+    }
+
+    $v1Profile = Get-EEBadgeBoardProfile `
+        -ProjectRoot $projectRoot -Board eebadge_v1
+    $s3Profile = Get-EEBadgeBoardProfile `
+        -ProjectRoot $projectRoot -Board eebadge_s3
+    foreach ($case in @(
+        [pscustomobject]@{
+            Actual = $v1Profile
+            Build = 'build-v1'
+            Sdkconfig = 'sdkconfig.v1'
+            Overlay = 'sdkconfig.defaults.eebadge_v1'
+            Manifest = 'build-manifest-v1.json'
+        },
+        [pscustomobject]@{
+            Actual = $s3Profile
+            Build = 'build-s3'
+            Sdkconfig = 'sdkconfig.s3'
+            Overlay = 'sdkconfig.defaults.eebadge_s3'
+            Manifest = 'build-manifest-s3.json'
+        }
+    )) {
+        if ((Split-Path -Leaf $case.Actual.BuildRoot) -cne $case.Build -or
+            (Split-Path -Leaf $case.Actual.Sdkconfig) -cne $case.Sdkconfig -or
+            (Split-Path -Leaf $case.Actual.Overlay) -cne $case.Overlay -or
+            (Split-Path -Leaf $case.Actual.ManifestPath) -cne $case.Manifest) {
+            throw "Board profile artifact paths are not coherent for $($case.Build)"
         }
     }
 
@@ -163,4 +235,4 @@ try {
     }
 }
 
-Write-Output 'EEBADGE_BUILD_CONTRACT_OK artifacts=7 tamper_rejected=1'
+Write-Output 'EEBADGE_BUILD_CONTRACT_OK artifacts=7 tamper_rejected=1 crosswired_rejected=1'

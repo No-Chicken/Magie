@@ -75,6 +75,27 @@ foreach ($scriptName in @('flash.ps1', 'monitor.ps1', 'debug.ps1')) {
     if ($text -match '(?i)\berase_flash\b') {
         throw "$scriptName must preserve NVS and SPIFFS during normal upgrades"
     }
+    foreach ($required in @(
+        '[ValidateSet(''eebadge_v1'', ''eebadge_s3'')]',
+        'Get-EEBadgeBoardProfile',
+        '-Board $Board',
+        '$profile.ManifestPath',
+        '-ExpectedBuildRoot $profile.BuildRoot'
+    )) {
+        if (-not $text.Contains($required)) {
+            throw "$scriptName must select profile artifacts through $required"
+        }
+    }
+    if ($text.Contains('$layout.ManifestPath')) {
+        throw "$scriptName still consumes the obsolete single-profile manifest"
+    }
+}
+
+$flashText = [IO.File]::ReadAllText(
+    (Join-Path $projectRoot 'tools/flash.ps1'), [Text.Encoding]::UTF8)
+if (-not $flashText.Contains('$profile.BuildRoot') -or
+    $flashText.Contains('$layout.BuildRoot')) {
+    throw 'flash.ps1 must resolve relative flash entries from the selected profile build'
 }
 
 foreach ($scriptName in @(

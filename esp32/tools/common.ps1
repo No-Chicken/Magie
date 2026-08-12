@@ -87,6 +87,49 @@ function Get-EEBadgeEnvironmentLayout {
     }
 }
 
+function Get-EEBadgeBoardProfile {
+    param(
+        [string]$ProjectRoot = (Get-EEBadgeProjectRoot),
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('eebadge_v1', 'eebadge_s3')]
+        [string]$Board
+    )
+
+    $root = [IO.Path]::GetFullPath($ProjectRoot)
+    $layout = Get-EEBadgeEnvironmentLayout -ProjectRoot $root
+    $settings = switch ($Board) {
+        'eebadge_v1' {
+            @{
+                Build = 'build-v1'
+                Sdkconfig = 'sdkconfig.v1'
+                Overlay = 'sdkconfig.defaults.eebadge_v1'
+                Manifest = 'build-manifest-v1.json'
+            }
+        }
+        'eebadge_s3' {
+            @{
+                Build = 'build-s3'
+                Sdkconfig = 'sdkconfig.s3'
+                Overlay = 'sdkconfig.defaults.eebadge_s3'
+                Manifest = 'build-manifest-s3.json'
+            }
+        }
+    }
+
+    [pscustomobject]@{
+        Board = $Board
+        BuildRoot = Assert-EEBadgeWorkspacePath `
+            -ProjectRoot $root -Path (Join-Path $root $settings.Build)
+        Sdkconfig = Assert-EEBadgeWorkspacePath `
+            -ProjectRoot $root -Path (Join-Path $root $settings.Sdkconfig)
+        Overlay = Assert-EEBadgeWorkspacePath `
+            -ProjectRoot $root -Path (Join-Path $root $settings.Overlay)
+        ManifestPath = Assert-EEBadgeWorkspacePath `
+            -ProjectRoot $root `
+            -Path (Join-Path $layout.ArtifactsRoot $settings.Manifest)
+    }
+}
+
 function New-EEBadgeWorkspaceDirectory {
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
@@ -233,11 +276,14 @@ function Get-ValidatedEEBadgeBuildManifest {
     param(
         [Parameter(Mandatory = $true)][string]$ManifestPath,
         [Parameter(Mandatory = $true)][string]$ExpectedProjectRoot,
+        [Parameter(Mandatory = $true)][string]$ExpectedBuildRoot,
         [Parameter(Mandatory = $true)][string]$ExpectedGitCommit,
         [Parameter(Mandatory = $true)][string]$ExpectedSourceDigest
     )
 
     $root = [IO.Path]::GetFullPath($ExpectedProjectRoot)
+    $expectedBuild = Assert-EEBadgeWorkspacePath `
+        -ProjectRoot $root -Path $ExpectedBuildRoot
     $path = Assert-EEBadgeWorkspacePath `
         -ProjectRoot $root -Path $ManifestPath
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -260,6 +306,9 @@ function Get-ValidatedEEBadgeBuildManifest {
     }
     $buildRoot = Assert-EEBadgeWorkspacePath `
         -ProjectRoot $root -Path ([string]$manifest.buildRoot)
+    if ($buildRoot -cne $expectedBuild) {
+        throw 'Build manifest build root does not match the selected profile'
+    }
     foreach ($relative in $expected) {
         $expectedPath = [IO.Path]::GetFullPath((Join-Path $buildRoot $relative))
         $records = @(

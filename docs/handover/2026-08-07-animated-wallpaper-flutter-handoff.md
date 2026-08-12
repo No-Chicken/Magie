@@ -81,7 +81,7 @@ all exercised.
 | --- | --- |
 | `docs/protocols/wallpaper-animation-package-v1.md` | `5519ed85e6bae81894ea0bf8295bd545d5150557f34d980b68c7246177f46123` |
 | `docs/protocols/wallpaper-transfer-v2.md` | `4c387c698b2ff2deaf1186bb94264daf3cbee9bc36a5aa2a9a1f0c324c428a07` |
-| `esp32/tools/README.md` | `bc8f5d7572c28ab7063bbc49fd237c773f8b00d8387ac38114644776edf62c91` |
+| `esp32/tools/README.md` | `b119d9fcaa1d085ec7e3f9f92afcb79f5f58c7f4790ecc87d230d5a9b6fd722d` |
 | `esp32/tools/wallpaper-animation/README.md` | `ee799df56bd035cc7bc06dc145c4b28607b6edd147818ac7fefa6911dab884b4` |
 | `esp32/tools/wallpaper-animation/eepa_conformance.py` | `0700b772f7a46a558a95dd8a650ee64492c11d838369c2168763ac78686bfce9` |
 | `esp32/tools/wallpaper-animation/ble_upload.ps1` | `0c21adb330397f1b14c2dc3b2de559c2c586bc8d3a04d38d768990bd70e6734f` |

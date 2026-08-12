@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Port,
+    [ValidateSet('eebadge_v1', 'eebadge_s3')]
+    [string]$Board = 'eebadge_v1',
     [int]$Baud = 115200
 )
 
@@ -11,10 +13,12 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Get-EEBadgeProjectRoot
 $lock = Read-EEBadgeEnvironmentLock -ProjectRoot $projectRoot
 $layout = Get-EEBadgeEnvironmentLayout -ProjectRoot $projectRoot
+$profile = Get-EEBadgeBoardProfile -ProjectRoot $projectRoot -Board $Board
 $commit = Get-EEBadgeGitCommit -ProjectRoot $projectRoot
 $sourceDigest = Get-EEBadgeSourceDigest -ProjectRoot $projectRoot
 $manifest = Get-ValidatedEEBadgeBuildManifest `
-    -ManifestPath $layout.ManifestPath -ExpectedProjectRoot $projectRoot `
+    -ManifestPath $profile.ManifestPath -ExpectedProjectRoot $projectRoot `
+    -ExpectedBuildRoot $profile.BuildRoot `
     -ExpectedGitCommit $commit -ExpectedSourceDigest $sourceDigest
 $device = Resolve-EEBadgeSerialPort -RequestedPort $Port `
     -Candidates @(Get-EEBadgeSerialCandidates)
