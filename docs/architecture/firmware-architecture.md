@@ -8,13 +8,24 @@
 
 当前架构基线：
 
-- EEBadge 上游：`main@6e2ea1a3dabcdaa7b24280ebcc3853bec5bd6569`
+- 合成基线：`origin/main@4607e3aed1e18c39fee147a89a2b85a9c7550782`
+- 混合集成实现：`codex/integrate-main-dev-hybrid@75acc35d06d4dc631aadc2cb0867cc9978a86ecb`
+- 固定增量：animated
+  `0f5b59bfd6de6051604ea00d82417166ebcd0aed`、rebind
+  `0256c02b292109ae31419ad97f32296f7e45a74a`
 - 实机功能来源：EEPaki
   `2e0e6af7a3f4e065b4a0da4cb6090fe983ff0ca2`
 - 视觉与交互来源：Simulator
   `8c680fed0d8af7aadf08e38ac7f8d51e468fc04f`
-- 目标硬件：Waveshare ESP32-S3-Touch-AMOLED-1.75C
-- 目标系统：ESP-IDF 5.5.x、FreeRTOS、LVGL 9.x
+- 目标硬件：EEBadge V1（16 MiB/CST820）与 EEBadge S3 / Waveshare
+  ESP32-S3-Touch-AMOLED-1.75C（32 MiB/CST9217）
+- 目标系统：ESP-IDF 5.5.4、FreeRTOS、LVGL 9.5.0
+
+`main` 在 `9154b535dccc44b19bcb6fce51d3ab267e3c86c2` 反向删除过
+`42b58821b3ab2f9824b03448c97286295c3a1f6a` 的 dev 功能。因此本架构不是从
+`main` 到 `landin-dev` 的简单快进：集成分支以 `main` 的 Home/Sheet/svc/BSP
+为外壳，语义恢复 dev 的 typed runtime、应用、存储和测试，再显式合入动画与
+Rebind 历史并完成统一 Home 导航。
 
 EEPaki 和 `simulator/` 只作为功能、视觉和资源来源。目标固件不能在编译期引用它们，
 迁移过程中也不得修改 `simulator/`。
@@ -30,8 +41,11 @@ EEBadge/
 │   ├── components/
 │   │   ├── bsp_eebadge/         板级能力与显示、触摸、存储
 │   │   ├── esp_lcd_touch_cst9217/
+│   │   ├── eebadge_storage/      通用 NVS/SPIFFS 适配器
+│   │   ├── wallpaper_animation/  有界 EEPA 解码器
 │   │   ├── app_events/          跨任务、跨组件通信
 │   │   ├── app/                 业务状态、服务、Provider、任务
+│   │   ├── svc/                  设置等同步业务服务
 │   │   └── ui/                  LVGL 页面、视图、动画和资源
 │   ├── partitions/              Flash 容量布局
 │   ├── tests/                   架构、主机与设备契约测试
@@ -51,22 +65,34 @@ EEBadge/
 main
  ├── ui
  ├── app
+ ├── svc
  ├── bsp_eebadge
  └── app_events
 
 ui
  ├── bsp_eebadge
  ├── app_events
+ ├── svc
  └── lvgl
 
 app
  ├── app_events
+ ├── eebadge_storage
+ ├── wallpaper_animation
  └── ESP-IDF/FreeRTOS 的非 UI 基础组件
+
+svc
+ ├── bsp_eebadge
+ ├── eebadge_storage
+ ├── esp_timer
+ └── esp_hw_support
 
 bsp_eebadge
  ├── ESP-IDF 硬件驱动
  ├── Espressif LCD/LVGL adapter
- └── esp_lcd_touch_cst9217
+ └── profile-scoped touch driver
+      ├── V1: eebadge_touch_cst820 + esp_lcd_touch_cst816s
+      └── S3: esp_lcd_touch_cst9217
 
 app_events
  ├── freertos
@@ -91,10 +117,12 @@ app_events
 
 `app_main()` 只执行以下启动顺序：
 
-1. 启动 `bsp_eebadge` 显示、触摸和 LVGL adapter。
-2. 初始化 `app_events`。
-3. 持有 LVGL 锁调用 `ui_init()`。
-4. 调用 `app_start()` 启动业务任务。
+1. 唯一一次调用 `nvs_flash_init()`，把可用性结果显式交给 `app` 与 `svc`；失败
+   只记录并降级，绝不全局擦除 NVS。
+2. 启动 `bsp_eebadge` 显示、触摸和 LVGL adapter。
+3. 初始化 `app_events`，再初始化 `svc` 以恢复同步设置状态。
+4. 持有 LVGL 锁调用 `ui_init()`。
+5. 调用 `app_start()` 启动业务任务。
 
 失败必须记录明确阶段和错误码。`main` 不负责重试策略、页面跳转或 Demo 数据生成。
 
@@ -114,6 +142,11 @@ components/bsp_eebadge/boards/<board>/board.h
 
 上层代码只能检查稳定能力，不能检查芯片型号或 GPIO。显示缓冲、DMA、PSRAM、
 刷新区域对齐、PPA 和撕裂规避全部由 BSP 管理。
+
+当前两个一等 profile 共用公共 BSP API：默认 `eebadge_v1` 是 16 MiB Flash、
+CST820；可选 `eebadge_s3` 是 32 MiB Flash、CST9217。两者都使用 466×466
+RGB565、双全屏 PSRAM buffer、8 行 SPI transfer 和 64 KiB 内部内存保留；板型
+只通过 Kconfig/profile 与各自 `board.h` 进入 BSP。
 
 ### 4.3 `app_events`
 
@@ -181,22 +214,20 @@ components/ui/
 
 ## 5. 页面生命周期
 
-页面描述符至少包含：
+通用页面描述符固定为且只能为四个字段：
 
 ```text
 name
 build
 destroy
-on_enter
-on_leave
-on_lang_changed
+on_notify
 ```
 
 规则：
 
 - `build` 只创建当前页面对象和页面本地 LVGL timer。
-- `on_enter` 订阅或请求当前页面需要的状态。
-- `on_leave` 停止输入和动画，取消页面本地订阅。
+- App 的 activate/deactivate 不进入通用页面描述符；由 page-manager observer
+  转发给 `app_registry`，Home 的同步离场停止也通过同一 composite observer。
 - `destroy` 清空静态 widget 指针并释放页面拥有的非 LVGL 资源。
 - 页面切换动画完成后才能销毁上一页状态。
 - 回调不得持有已经随 screen 删除的 LVGL 对象。
@@ -205,12 +236,16 @@ on_lang_changed
 Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 Pico 模式，
 但生命周期必须通过上述接口实现。
 
-页面管理器采用单一在途切换模型：
+页面管理器采用常驻根页面与单一在途切换模型：
 
-- 首次进入按 `build → on_enter` 执行；离开页面按 `on_leave → destroy` 执行。
+- Startup 只进入 `home`；Home screen/widgets 构建一次并常驻，离开显示管线后通过
+  `did_hide` 释放壁纸 frame/cache，而不是销毁根页面。
+- Home 底部上滑 `MOVE_TOP` push Launcher；Launcher 下滑 `MOVE_BOTTOM` pop；
+  Launcher 进入 App 用 `MOVE_LEFT`，App 返回用 `MOVE_RIGHT`。空栈只回 Home。
 - 有动画的切换先构建目标页并通知旧页离开，目标页进入后，旧页的 `destroy`
   必须等待屏幕切换动画结束。
-- 动画未结束时拒绝第二次导航，不能覆盖待销毁页面描述符或复用其 timer。
+- 快速反向/覆盖导航必须保留 `flush_pending_destroy()` 的 exact-once ownership，
+  不能覆盖待销毁页面描述符或错误删除常驻 Home。
 - 页面拥有的手势绑定随页面根对象删除而释放。页面 `destroy` 必须清空所有静态
   widget/timer 指针，下一次进入只能从新建 screen 重建。
 - `app_registry` 只保存公开的 `ui_app_descriptor_t`，Launcher 和状态路由不得包含
@@ -273,8 +308,8 @@ Pomodoro 恢复后的职责边界固定如下：
   强类型回调转换为命令，以及把已发布快照原位交给该 View。
 - View 只拥有持久 LVGL 控件、事件绑定和设置弹层中的临时 roller 候选值；候选值
   不是业务计时状态。
-- Page Manager 独占带动画和直接两种页面生命周期；导航到当前页必须为 no-op，
-  确认退出只使用直接返回 Launcher。
+- Page Manager 独占带动画和直接两种页面生命周期；导航到当前页必须为 no-op。
+  确认退出使用向右 `pop` 返回 Launcher；仅当返回栈为空时才回退到根页面 Home。
 
 禁止按 tick 重建 View、在 Controller 中计算经过时间、通过异步渲染队列更新页面，
 或恢复旧 View bridge。打开设置必须先取消退出长按，并且仅在计时运行时暂停；
@@ -368,14 +403,16 @@ LVGL 不是线程安全的：
 - 页面生命周期、Timer 所有权和事件负载测试。
 - 466×466 framebuffer 圆盘边界与关键页面截图检查。
 - ESP-IDF clean build。
-- COM3 烧录、启动日志和重启原因检查。
+- 对目标板显式烧录、启动日志和重启原因检查；没有实际执行时必须标为
+  `NOT RUN`，不得由 host fault injection 或 clean build 推断为实机 PASS。
 - Launcher、Weather 单会话快照稳定性与八种视觉 condition、Pomodoro 设置滑动、
   Codex 和 Wallpaper 实机交互验收。Weather 的 tick、滑动和 `REQUEST_STATE`
   不得重新生成数据，只有 close 后再次 open 才能生成新快照。
 
 ## 11. Git 与发布边界
 
-- 本地开发分支：`feature/eebadge-firmware-port`。
+- 当前集成交接分支：`codex/integrate-main-dev-hybrid`；这是自动化隔离工作树的
+  精确 branch-policy 例外，不改变普通人工开发分支的命名规则。
 - 所有本地开发分支必须使用 `feature/`、`fix/`、`docs/`、`refactor/` 等功能语义
   前缀；分支名不得包含 `codex`、`agent`、`agents` 或其他自动化工具、模型身份
   字样。
@@ -453,6 +490,16 @@ path. It documents existing ownership and does not grant new dependencies.
 generic key/value and blob operations and contains no Wallpaper, BLE, UI, BSP,
 business, or application policy. NVS is the metadata boundary; SPIFFS is the
 blob boundary.
+
+`app_main` is the sole owner of `nvs_flash_init()`. It publishes one explicit
+persistence-availability result before service/application startup; no component
+may retry initialization or call global `nvs_flash_erase()`. Independent NVS
+domains are `svc_settings`, `wp_repo`, `wp_auth`, NimBLE's library-owned domain,
+and the reserved `app_state`. Owner and Rebind journal intentionally share
+`wp_auth` because they participate in one fail-closed transaction. The legacy
+`wallpaper` namespace is migrated by verified destination writes and commits
+before legacy deletion; uncertainty preserves the old data and stops security
+startup rather than manufacturing defaults.
 
 `eebadge_storage alone owns SPIFFS mount, erased-partition detection, and first initialization`.
 Every mount first calls ESP-IDF with formatting disabled. Only after that
@@ -623,7 +670,25 @@ image path documented above; all other UI layering rules remain unchanged.
 
 `Normal build and flash workflows never invoke erase_flash; normal upgrades preserve NVS and SPIFFS`.
 
-### 15.5 Animated wallpaper BSP playback boundary
+### 15.5 Runtime capacity and board partition contract
+
+Wallpaper capacity comes only from `esp_spiffs_info()` through the generic
+blob-store geometry API. The repository reserves 65,536 bytes, accepts at most
+5,242,880 bytes for one static/animated object, and keeps at most eight uploaded
+manifest entries. It protects the selected item, chooses the minimal FIFO victim
+set when reclamation is required, persists and verifies the new manifest before
+unlinking victim blobs, and releases the single active staging reservation exactly
+once on commit or abort. V1's production storage partition is 7 MiB; S3 v2 is
+23 MiB. These sizes affect available capacity but never raise the per-object cap.
+
+The 32 MiB S3 layout is versioned as `partitions_32mb_v2.csv`: 8 MiB factory
+application followed by 23 MiB SPIFFS. The retained legacy
+`partitions_32mb.csv` used 4 MiB app plus 27 MiB SPIFFS. Crossing those offsets
+requires a full-device reflash and explicit data migration; it is not a normal
+in-place upgrade. V1 remains `partitions_16mb.csv` with 8 MiB app and 7 MiB
+SPIFFS.
+
+### 15.6 Animated wallpaper BSP playback boundary
 
 The sole additional read-only display edge is:
 
@@ -642,7 +707,7 @@ the Wallpaper I/O worker remains the read/write transfer owner; View never
 reads storage; `app` never depends on BSP; and `task_runtime` never receives
 animation bytes or image pixels.
 
-### 15.6 Request-driven Owner rebind
+### 15.7 Request-driven Owner rebind
 
 Wallpaper rebind keeps the existing ownership edge and specializes it as:
 
@@ -738,3 +803,27 @@ Allowing any nearby phone to request the visible single-connection window is
 an accepted proximity availability risk: an untrusted requester can occupy the
 connection and repeatedly present the 30-second modal. It still cannot become
 Owner without observing and confirming the device-displayed MITM passkey.
+
+## 16. Resident Home, unified catalog, and gesture ownership
+
+Home is the sole resident root. One typed Wallpaper stream carries the four
+compiled built-ins plus uploaded static and animated entries as a bounded
+previous/current/next window. Stable item ID is repository truth; Home and the
+Wallpaper management app do not own parallel indexes. Catalog and radio use
+separate epochs. Home mount requests catalog state only and cannot start BLE;
+the management page explicitly owns `RADIO_START`/`RADIO_STOP`.
+
+One gesture arena owns every press sequence at a 12-pixel direction lock. The
+priority is modal/current capture, Sheet control/open/top edge, bottom-edge
+Launcher, horizontal Wallpaper, page-local input, then tap. Ownership cannot
+be stolen before RELEASE, PRESS_LOST, CANCEL or input reset, and one release
+causes at most one navigation. Navigation and edge geometry come from runtime
+display metrics rather than literal 464/466 values; fixed 466×466 image/BSP
+contracts remain valid.
+
+The global Rebind modal lives on `lv_layer_top()` and wins gesture capture.
+Drawer motion, modal visibility and Home `WILL_LEAVE` stop animation playback.
+Home and management presenters together materialize at most three uploaded
+surfaces; transition fences prevent both caches warming at once. All UI state
+remains pointer-free, and neither Home nor the modal gains access to Provider,
+repository, storage or BLE internals.

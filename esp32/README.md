@@ -1,33 +1,55 @@
 # EEBadge — ESP32-S3 固件
 
-## S3 partition layout v2
+这是 `main / landin-dev` 混合集成后的固件：保留 `main` 的 LVGL 9.5、Home、
+顶部 Settings Sheet 和服务层，同时恢复 typed events、四个应用、Wallpaper
+存储/动画/BLE/Rebind 能力。Home 是常驻根页面；左右滑动统一壁纸轮播、底部上滑
+进入 Launcher，只有 Wallpaper 管理页会显式启停 BLE。
 
-The legacy `partitions/partitions_32mb.csv` table is retained only for S3
-recovery. Moving a device to the production
-`partitions/partitions_32mb_v2.csv` layout requires a full-device reflash and
-data migration: preserve any needed wallpaper data before erasing the chip,
-then restore or re-upload it after flashing the v2 table.
+## 支持的板卡
 
-基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75C** 的 EEBadge 实机固件。
-包含 Launcher、Wallpaper、Weather 八场景、Pomodoro 和 Codex Usage 离线演示，
-严格按 `main → BSP / app_events → Domain / Provider / Task → UI Controller / View /
-Animation` 分层。
+| Profile | 默认 | Flash / 分区 | 触摸 | 显示 |
+|---|---:|---|---|---|
+| `eebadge_v1` | 是 | 16 MiB；8 MiB app + 7 MiB SPIFFS | CST820（CST816S 兼容驱动） | CO5300，466×466 RGB565 |
+| `eebadge_s3` | 否 | 32 MiB；8 MiB app + 23 MiB SPIFFS v2 | CST9217 | CO5300，466×466 RGB565 |
 
-## 硬件规格
+两块板都使用 ESP32-S3、8 MiB octal PSRAM、PSRAM 双全屏 LVGL buffer 和
+固定 64 KiB 内部 DMA/控制内存保留。引脚、方向和装配控制器分别定义在
+[V1 profile](components/bsp_eebadge/boards/eebadge_v1/board.h) 与
+[S3 profile](components/bsp_eebadge/boards/eebadge_s3/board.h)，上层不得读取
+板级私有定义。
 
-| 项目 | 参数 |
-|------|------|
-| MCU | ESP32-S3（八线 PSRAM 8MB，Flash 32MB，240MHz） |
-| 屏幕 | 1.75" AMOLED，466×466，控制器 **CO5300**，QSPI 接口，RGB565 |
-| 触摸 | 电容触摸，控制器 **CST9217**，I2C |
+### S3 分区迁移
 
-引脚/几何/控制器定义在**板级 profile** [components/bsp_eebadge/boards/eebadge_s3/board.h](components/bsp_eebadge/boards/eebadge_s3/board.h)（不再散落在公共头文件里）：
+Legacy recovery uses `partitions/partitions_32mb.csv`; moving to v2 requires a
+full-device reflash, explicit storage erase, and data migration.
 
+`partitions/partitions_32mb.csv` 只保留作旧版恢复；生产 S3 profile 使用版本化的
+`partitions/partitions_32mb_v2.csv`。旧布局是 4 MiB app + 27 MiB storage，v2
+改为 8 MiB app + 23 MiB storage，因此升级必须做整片重刷和数据迁移。先备份需
+保留的壁纸并把设备置于下载模式；再在 `esp32/` 的**同一个 PowerShell** 中加载
+项目锁定环境并选择以下一种擦除方式：
+
+```powershell
+. .\tools\common.ps1
+$projectRoot = Get-EEBadgeProjectRoot
+$lock = Read-EEBadgeEnvironmentLock -ProjectRoot $projectRoot
+$layout = Get-EEBadgeEnvironmentLayout -ProjectRoot $projectRoot
+Enter-EEBadgeIdfEnvironment -ProjectRoot $projectRoot -Lock $lock -Layout $layout
+$python = (Get-Command python.exe -ErrorAction Stop).Source
+
+# 二选一：整片擦除，或只擦完整 v2 storage
+& $python -m esptool --chip esp32s3 --port <PORT> erase_flash
+& $python -m esptool --chip esp32s3 --port <PORT> erase_region 0x810000 0x1700000
 ```
-I2C:   SDA=15  SCL=14  (port 1, 400kHz)
-LCD:   QSPI SPI2_HOST  CS=12 PCLK=38 D0~3=4/5/6/7 RST=1
-Touch: RST=2  INT=11  (复用上面的 I2C 总线)
-```
+
+精确区间是 `[0x810000, 0x1f10000)`。擦除后重新生成 S3 profile 工件并运行
+`tools/flash.ps1 -Board eebadge_s3 -Port <PORT>`，最后恢复或重新上传数据。
+
+这是从旧分区迁移到 v2 的一次性例外。普通 `flash.ps1` 只写 bootloader、分区表和
+app，不会擦除 storage，也不得隐式 `erase_flash`。仅普通刷写会在新 storage 区间
+留下旧 SPIFFS 数据，而 fail-closed mount 不会替用户格式化这些非空数据。
+整片擦除还会清除 NVS 中的 Owner、bond、设置与认证状态，完成后必须重新配置并
+按 Owner 流程配对；仅精确擦 storage 可保留 NVS。
 
 ## 架构分层
 
@@ -48,8 +70,13 @@ Touch: RST=2  INT=11  (复用上面的 I2C 总线)
 └────────────────────────────────────────────────────────┘
 ```
 
-组件依赖（无环）：`main → {ui, app, svc, bsp_eebadge, app_events}`；`ui → {bsp_eebadge(仅 display_lock/unlock), app_events, svc, lvgl}`；`app → {bsp_eebadge, app_events}`（`app` 暂未用到 `svc`，不声明用不到的依赖）；`svc → {bsp_eebadge, nvs_flash, esp_timer}`（`svc` 刻意不依赖 lvgl，也不依赖 app_events——本次没有任何代码发送 `APP_EVT_SETTINGS_CHANGED`）；`app_events` 是叶子（只依赖 esp_event/freertos）。**ui 与 app 互不依赖**，靠 app_events 解耦。
-组件依赖（无环）：`main → {ui, app, bsp_eebadge, app_events}`；`ui → {bsp_eebadge, app_events, lvgl}`；`app → {app_events}`；`app_events` 是叶子（只依赖 esp_event/freertos）。**ui 与 app 互不依赖**，靠 app_events 解耦。
+组件依赖保持无环：`main → {ui, app, svc, bsp_eebadge, app_events}`；
+`ui → {bsp_eebadge（仅公共显示/壁纸读取 API）, app_events, svc, lvgl}`；
+`app → {app_events, eebadge_storage, wallpaper_animation}`；
+`svc → {bsp_eebadge, eebadge_storage, esp_timer, esp_hw_support}`；
+`bsp_eebadge` 按 profile 只选择 V1 的 `eebadge_touch_cst820`（registry
+`esp_lcd_touch_cst816s`）或 S3 的 `esp_lcd_touch_cst9217`；`app_events` 是叶子。
+**ui 与 app 互不依赖**，靠固定长度 typed values 解耦；`app` 不依赖 BSP。
 
 铁律：**bsp_eebadge 公共 API 之上的任何代码，都不许知道芯片型号、PSRAM 大小或引脚号。**
 
@@ -58,6 +85,7 @@ Touch: RST=2  INT=11  (复用上面的 I2C 总线)
 | 部件 | 来源 |
 |------|------|
 | CO5300 屏 | `espressif/esp_lcd_co5300`（官方 registry） |
+| CST820 触摸 | `espressif/esp_lcd_touch_cst816s`（profile-scoped registry 依赖） |
 | CST9217 触摸 | 本地 vendored 于 `components/esp_lcd_touch_cst9217`（官方无，Apache-2.0，去 waveshare 前缀） |
 | LVGL 对接 | `espressif/esp_lvgl_adapter`（官方） |
 | 板级 glue | 自写 `bsp_eebadge` |
@@ -108,26 +136,47 @@ cd components/ui && python i18n/gen_i18n.py i18n/strings.csv common
 .\tools\fonts\verify-fonts.ps1
 ```
 
-## 构建 / 烧录
+## 构建、测试与烧录
 
-> ⚠️ 这块板是 ESP32-**S3**。首次务必先 `set-target`，否则默认成 esp32、目标不匹配导致依赖解析失败。
+项目锁定 ESP-IDF `v5.5.4`（commit
+`735507283d5b2f9fb363a1901172dbd9e847945d`）。Windows 控制台需启用 UTF-8；
+V1/S3 的 Component Manager 共享 `managed_components/`，所以两个 profile 必须
+串行构建。
 
 ```powershell
 cd EEBadge\esp32
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
 .\tools\bootstrap.ps1
-.\tools\doctor.ps1 -Port COM3
-.\tools\build.ps1 -Clean
-.\tools\flash.ps1 -Port COM3
-.\tools\monitor.ps1 -Port COM3
+
+# 默认板：V1 / 16 MiB / CST820
+.\tools\build.ps1 -Board eebadge_v1 -Clean
+
+# 可选板：S3 / 32 MiB v2 / CST9217
+.\tools\build.ps1 -Board eebadge_s3 -Clean
+
+# 完整自动化门禁
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File tests\run-tests.ps1 -Suite all
 ```
 
-工具链、缓存、构建产物和内容寻址 manifest 都保存在 `esp32/` 内。烧录、监视和
-调试不会隐式重建；源码或产物发生变化时必须重新执行 `build.ps1`。
+`build.ps1` 为两个 profile 分别生成 `build-v1`/`build-s3`、
+`sdkconfig.v1`/`sdkconfig.s3` 和内容寻址 manifest，并在配置阶段拒绝板型、Flash
+容量和分区表混搭。`flash.ps1`、`monitor.ps1` 与调试工具不会隐式重建；源码变化后
+必须先重新执行对应 profile 的 build。烧录前用 `doctor.ps1 -Port COMx` 核对设备，
+再显式选择同一 profile，例如
+`.\tools\flash.ps1 -Board eebadge_v1 -Port COMx`；S3 则改为
+`-Board eebadge_s3`。每个设备工具都会拒绝提交、源码摘要或哈希不匹配的产物。
 
-上电流程：启动淡入 → Launcher。左右滑动只切换 App 卡片并等待触摸释放，独立点击
-才进入 App，长按 App 圆面返回。Weather 使用最新 Simulator 沉浸式大图标，每 7 秒
-自动轮转并支持左右手动切换；Pomodoro 的时间 roller 只在释放时
-提交；Codex Usage 的 Refresh 在四组离线数据间切换，不启动 Wi-Fi/蓝牙。
+上电流程：启动淡入 → 常驻 Home。Home 顶部下拉 Settings Sheet，左右切换四张
+内置及已上传静态/动画壁纸，底部上滑进入 Launcher；Launcher 点击进入
+Weather、Pomodoro、Codex Usage 或 Wallpaper 管理页，返回按方向 pop，最终回到
+Home。Wallpaper 管理页显式拥有 BLE radio，Home 挂载本身不会启动 BLE。
+
+Wallpaper 单对象上限为 5 MiB，保留 64 KiB 安全余量，上传 manifest 最多八项；
+可接收容量、FIFO 回收量和 Storage Info 均由运行时 SPIFFS 几何计算，不按板名硬编码。
+完整自动化结果及尚未执行的双板实机矩阵见
+[集成交接](../docs/handover/2026-08-11-main-dev-hybrid-integration.md)。
 
 ## 多板 / 多芯片移植
 
