@@ -6,16 +6,26 @@
 
 | 项目 | 参数 |
 |------|------|
-| MCU | ESP32-S3（八线 PSRAM 16MB，Flash 16MB，240MHz） |
+| MCU | ESP32-S3**R8**（八线 PSRAM 8MB，W25Q128 Flash 16MB，240MHz） |
 | 屏幕 | 1.75" AMOLED，466×466，控制器 **CO5300**，QSPI 接口，RGB565 |
-| 触摸 | 电容触摸，控制器 **CST9217**，I2C |
+| 触摸 | 电容触摸，控制器 **CST820**，I2C（用 CST816S 驱动，寄存器兼容） |
+| PMIC | **AXP2101**（电量/充电/VBUS/关机） |
+| IMU | **QMI8658A**（6 轴，INT 未接线，只能轮询） |
+| RTC | **PCF8563**（INT 未接线，闹钟不能唤醒系统） |
+| 音频 | **ES8311** codec + **NS4150B** 功放，I2S |
+| 其它 | BL24C02 EEPROM；用户键 SW1→GPIO0；SW2 只接 PMIC 的 PWRON，ESP32 看不到 |
 
-引脚/几何/控制器定义在**板级 profile** [components/bsp_eebadge/boards/eebadge_s3/board.h](components/bsp_eebadge/boards/eebadge_s3/board.h)（不再散落在公共头文件里）：
+microSD 的网络在原理图上存在，但标注了「IO 不够」且没有分配 GPIO，所以没做。
+
+引脚/几何/控制器定义在**板级 profile** [components/bsp_eebadge/boards/eebadge_v1/board.h](components/bsp_eebadge/boards/eebadge_v1/board.h)（不再散落在公共头文件里）：
 
 ```
-I2C:   SDA=15  SCL=14  (port 1, 400kHz)
-LCD:   QSPI SPI2_HOST  CS=12 PCLK=38 D0~3=4/5/6/7 RST=39
-Touch: RST=40  INT=11  (复用上面的 I2C 总线)
+I2C:   SDA=18  SCL=17  (port 0, 400kHz)   六个器件共用这一条总线
+       touch 0x15  PMIC 0x34  codec 0x18  EEPROM 0x50  RTC 0x51  IMU 0x6B
+LCD:   QSPI SPI2_HOST  CS=15 PCLK=12 D0~3=14/13/10/11 RST=16 TE=9
+Touch: RST=38  INT=21   (复用上面的 I2C 总线)
+I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
+按键:  SW1=GPIO0（低有效，硬件 RC 消抖）   PMIC_IRQ=45（有网络但未启用，见 board.h）
 ```
 
 ## 架构分层
@@ -41,14 +51,70 @@ Touch: RST=40  INT=11  (复用上面的 I2C 总线)
 
 铁律：**bsp_eebadge 公共 API 之上的任何代码，都不许知道芯片型号、PSRAM 大小或引脚号。**
 
+## 边界：谁能碰硬件，数据往哪边走
+
+上面的依赖图说的是「谁可以 include 谁」，不等于「谁应该做什么」。加一个外设时真正会走错的是后者，所以规则单独列在这里。
+
+### R1 — 谁能调 BSP
+
+| 层 | 能调什么 | 为什么 |
+|---|---|---|
+| `main` | init 类（`bsp_display_start()`…） | 开机顺序只有它知道 |
+| `svc` | 设置类（`bsp_display_brightness_set()`、`bsp_audio_set_volume()`…） | 它是硬件设置的持有者 |
+| `app` | 读取类（`bsp_imu_read()`、`bsp_pmic_get_status()`…） | 它是硬件数据的采集者 |
+| `ui` | **只有** `bsp_display_lock()` / `bsp_display_unlock()` | 见 [components/ui/README.md](components/ui/README.md) 硬性限制第 1 条 |
+
+### R2 — 方向决定路线
+
+| 方向 | 语义 | 路线 | 本项目的例子 |
+|---|---|---|---|
+| UI → 硬件 | **设置**（有当前值，用户会改） | ui 同步调 `svc_*`，svc 内部调 bsp | 亮度、音量 |
+| UI → 硬件 | **一次性动作** | 同上 | `svc_power_off()` |
+| 硬件 → UI | **持续刷新的数值** | app 任务读 bsp → `app_ui_post()` 队列 | 电量百分比（现成通路）、IMU 姿态、计步 |
+| 硬件 → UI | **离散状态变化** | app 读 bsp → `app_event_post()` 广播 | 插拔充电器、按键短按/长按 |
+| 硬件 → 所有人 | **系统设施** | bsp 在 init 时装进标准库，之后谁都直接用 | RTC：`bsp_rtc_init()` 已 `settimeofday()`，用标准 `time()` 即可 |
+
+最后一行值得特别注意：**不是每个外设都需要一个 svc API**。时间已经进了系统时钟，为了「符合分层」再造一个 `svc_time_get()` 只是多一层无意义的转发。
+
+### R3 — 该归 svc 还是 app？判据是「真值在谁手里」
+
+- 真值在**用户意图**里、掉电要记住 → **`svc`**：持有状态、写 NVS、防抖。
+- 真值在**硬件**里、每次都得重新读 → **`app`**：只搬运，不持有。
+
+两条推论，违反了就是走错了层：
+
+1. **`svc` 的 getter 只读自己的变量，永远不发 I2C。** `svc_settings_brightness_get()` 返回的是内存里的 `s_brightness`，不是去问屏幕。
+2. **`app` 不持有状态，读完立刻发走。** 想在 app 里缓存电量「省点 I2C」的时候要停一下——那说明这个值其实该有个所有者，先想清楚是谁。
+
+### R4 — 禁令
+
+1. **UI 不许 poll `svc` 来拿会自己变的数据。** 那等于把 I2C 读搬进了 LVGL 任务，撞上 ui/README 硬性限制第 5 条（`build()` 里不做耗时操作）。会变的数据一律等 app 推过来。
+2. **`app` 不许直接调 UI 函数**，只能走 `app_events`（`ui` 与 `app` 互不依赖是靠这个维持的）。
+3. **任何层都不许绕过 BSP 直接碰 `i2c_master_*` / `gpio_*` / `i2s_*`。** 共享 I2C 总线的句柄故意是 BSP 私有的（`bsp_private.h`），六个器件挂在同一条总线上，谁都自己开一个 bus 就会冲突。
+4. **`svc` 不依赖 `app_events`**（现状，见 [components/svc/CMakeLists.txt](components/svc/CMakeLists.txt) 的注释）。哪天 svc 真要广播 `APP_EVT_SETTINGS_CHANGED`，这条才解除——但那时要重新确认不会形成环。
+
+### 新增一个外设时按什么顺序做
+
+1. `boards/<board>/board.h`：加引脚 + `BOARD_HAS_<PART>` 开关。
+2. `components/bsp_eebadge/bsp_<part>.c`：一个外设一个文件，挂在 `bsp_priv_i2c_bus()` 上，不新建总线。芯片未装配（`BOARD_HAS_*` 为 0）时返回 `ESP_ERR_NOT_SUPPORTED`，而不是编译失败——别的板型 profile 才不用改代码。
+3. `include/bsp_eebadge.h`：加板级无关的 API（不漏引脚、不漏地址、不漏第三方驱动的类型）。
+4. `bsp_selftest.c`：加一项能区分「器件不在」和「总线挂了」的检查。
+5. 按 R2 决定上层怎么接：设置类 → 加 `svc` API；数据类 → 加 `app` 任务；系统设施类 → 什么都不用加。
+
 ## 驱动策略
 
 | 部件 | 来源 |
 |------|------|
 | CO5300 屏 | `espressif/esp_lcd_co5300`（官方 registry） |
-| CST9217 触摸 | 本地 vendored 于 `components/esp_lcd_touch_cst9217`（官方无，Apache-2.0，去 waveshare 前缀） |
+| CST820 触摸 | `espressif/esp_lcd_touch_cst816s`（官方，寄存器兼容 CST820） |
 | LVGL 对接 | `espressif/esp_lvgl_adapter`（官方） |
+| QMI8658A IMU | `waveshare/qmi8658`（纯 C，收 `i2c_master_bus_handle_t`，能用我们的共享总线） |
+| ES8311 codec | `espressif/esp_codec_dev`（官方；独立的 `espressif/es8311` 排除，它用 legacy `driver/i2c.h`，和我们的新驱动总线冲突） |
+| AXP2101 PMIC | `cube32esp/xpowerslib`（XPowersLib 的第三方搬运；作者本人无 registry namespace。逐字节比对过上游 master，`src/` 只差一行，见 board.h 里 `BOARD_PMIC_IRQ_GPIO` 的注释） |
+| PCF8563 RTC | **本地手写** [components/pcf8563/](components/pcf8563/)（registry 里的都不可用：`esp-idf-lib/pcf8563` 依赖 legacy i2cdev；`zorxx/rtci2c` 自建总线且 PCF8563 在它枚举里是注释掉的） |
 | 板级 glue | 自写 `bsp_eebadge` |
+
+BSP 内部一个外设一个文件：`bsp_display.c` / `bsp_imu.c` / `bsp_rtc.c` / `bsp_audio.c` / `bsp_pmic.cpp` / `bsp_button.c`，外加 `bsp_i2c.c`（六个器件共用的那条总线，谁先 init 谁负责拉起来）和 `bsp_selftest.c`。`bsp_pmic.cpp` 是本工程唯一的 C++ 源文件——XPowersLib 是 C++ 模板库，用一层 `extern "C"` 薄壳把它包成 C API。
 
 ## 多任务通信（关键）
 
@@ -59,9 +125,9 @@ LVGL **不是线程安全**的：同一时刻只能一个任务碰它。`esp_lvg
 
 ```c
 // 业务任务：只塞数据，不碰 LVGL
-app_ui_msg_t m = { .counter = n }; app_ui_post(&m);
+app_ui_msg_t m = { .battery_percent = p }; app_ui_post(&m);
 // ui.c 的 lv_timer 回调（LVGL 上下文，无需锁）
-while (app_ui_receive(&m, 0) == ESP_OK) ui_page_main_set_counter(m.counter);
+while (app_ui_receive(&m, 0) == ESP_OK) ui_page_home_panel_set_battery(m.battery_percent);
 ```
 
 **通道 2 — esp_event（系统级/广播事件）**
@@ -77,7 +143,7 @@ static void on_app_event(void *a, esp_event_base_t b, int32_t id, void *d) {
 }
 ```
 
-选择准则：**高频数据流走队列，离散广播事件走 esp_event，有当前值的状态走 svc（同步调用），不要走队列**——队列是单向的，页面 `build()` 无法从队列读回当前值，只有 svc 这种"随时可查当前值"的同步接口才行（见 `ui_page_settings.c` 里 `svc_settings_brightness_get()` 的用法）。同步调用为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
+选择准则（这是上面 R2 表格的同一件事，从通信机制那一侧看）：**高频数据流走队列，离散广播事件走 esp_event，有当前值的状态走 svc（同步调用），不要走队列**——队列是单向的，页面 `build()` 无法从队列读回当前值，只有 svc 这种"随时可查当前值"的同步接口才行（见 `ui_page_settings.c` 里 `svc_settings_brightness_get()` 的用法）。同步调用为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
 
 ## i18n 多语言
 
@@ -142,7 +208,7 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（计数每秒跳，验证队列通道）+ Settings 按钮 → 设置页：拖滑条实时调背光、点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）、Back 返回。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字每秒变化，验证队列通道；目前数据源还是 `task_demo` 的假曲线）→ 抽屉里拖滑条实时调背光、按关机键真断电 → 设置页点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）。
 
 ## 多板 / 多芯片移植
 
@@ -153,13 +219,18 @@ idf.py -p <PORT> flash monitor
 | 芯片 + PSRAM + cache | `sdkconfig.defaults.<target>` | IDF 按 `IDF_TARGET` 自动合并 |
 | flash 容量布局 | `partitions/*.csv` | `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` |
 | 引脚 + 装配的控制器 | `boards/<board>/board.h` | Kconfig 板子选择 |
-| 能力（有无 PSRAM/触摸…） | Kconfig 标志 | 代码 `#if` 门控 |
+| 能力（有无 PSRAM/触摸…） | Kconfig 标志 或 `BOARD_HAS_*` | 代码 `#if` 门控 |
 
 **能力驱动，而非芯片驱动**：BSP 里 LVGL 缓冲按 `#if CONFIG_SPIRAM` 决定 PSRAM 大双缓冲还是内部 SRAM 小单缓冲；触摸按 `#if CONFIG_EEBADGE_HAS_TOUCH` 决定是否初始化。这样无 PSRAM 的芯片、无触摸的板子都能启动。
 
+门控标志有两种，**加新外设用后者**：
+
+- `CONFIG_EEBADGE_*`（Kconfig）：屏和触摸在用。因为要在 `CMakeLists.txt` 里按它决定 `REQUIRES` 哪个触摸驱动组件——CMake 读得到 Kconfig，读不到 `board.h`。
+- `BOARD_HAS_*`（board.h 里的宏）：IMU/RTC/codec/PMIC/按键在用。纯 C 层门控，不需要 CMake 参与，就不必为每个器件都增设一个 Kconfig 项。芯片未装配时对应的 `bsp_*_init()` 返回 `ESP_ERR_NOT_SUPPORTED`，而不是让链接失败。
+
 ### 新增一块板
 
-1. 建 [components/bsp_eebadge/boards/](components/bsp_eebadge/boards/)`<新板>/board.h`，照 `eebadge_s3/board.h` 填引脚/几何/`BOARD_HAS_*` 宏。
+1. 建 [components/bsp_eebadge/boards/](components/bsp_eebadge/boards/)`<新板>/board.h`，照 `eebadge_v1/board.h` 填引脚/几何/`BOARD_HAS_*` 宏。
 2. 在 [components/bsp_eebadge/Kconfig](components/bsp_eebadge/Kconfig) 的 `choice` 加一项，`select` 出它的能力标志。
 3. 在 [boards/board_select.h](components/bsp_eebadge/boards/board_select.h) 加一个 `#elif CONFIG_EEBADGE_BOARD_<新板>` 分支。
 4. flash 布局不同就加 `partitions/partitions_<n>mb.csv`，在对应 `sdkconfig.defaults.<target>` 指过去。
@@ -187,7 +258,7 @@ idf.py -p <PORT> flash monitor
 |------|------|------|
 | `lv_lib_*` | 自研的、基于 LVGL 但独立于官方 API 的可复用库 | `lv_lib_pm`（页面管理器）、`lv_lib_anim`（动画封装） |
 | `lv_i18n_*` | i18n 多语言专用 | `lv_i18n_get`、`lv_i18n_set_lang` |
-| `ui_page_*` | UI 层具体页面模块 | `ui_page_main`、`ui_page_settings` |
+| `ui_page_*` | UI 层具体页面模块 | `ui_page_home`、`ui_page_settings` |
 | `app_*` / `task_*` | 业务层 | `app_ui_post`、`task_demo_start` |
 | `bsp_*` | 板级支持包稳定 API | `bsp_display_start` |
 
@@ -208,4 +279,10 @@ idf.py -p <PORT> flash monitor
   - 显示用图片：BLE 任务收完一帧写入 flash（`storage` 分区）后，`app_event_post()` 广播一个新事件（如 `APP_EVT_IMAGE_UPDATED`，带文件路径/id），对应页面在 handler 里（需要 `bsp_display_lock`）用 `lv_img` 读文件刷新，走事件总线而非数据队列，因为这是低频状态变化通知。
   - 固件/资源包：走独立的 OTA/资源更新流程，与 UI 无关；如果要显示传输进度条，因为是高频更新，走 `app_ui_post` 数据队列（这也是上面提到的 tagged union 要解决的场景之一）。
 - **SPIFFS → LittleFS**：当前 `storage` 分区是 SPIFFS（见 `partitions/partitions_16mb.csv`）。如果蓝牙图传会导致频繁的大文件写入/覆盖，SPIFFS 的擦写寿命和无目录树开销会成为问题，建议评估换成 LittleFS（wear leveling 更好，ESP-IDF 有 `esp_littlefs` managed component），只需要改分区类型和存取图片的组件，不影响上层 UI/业务代码。
+- **把新外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
+  - **音量 → `svc`**：[svc_settings.c](components/svc/svc_settings.c) 里 `svc_settings_volume_set()` 有个 `TODO(audio)`，把 value 传给 `bsp_audio_set_volume()` 就通了。API、NVS 持久化、防抖都已经在了，只差这一行。
+  - **电量 → `app`，通路已经在跑**：[task_demo.c](components/app/tasks/task_demo.c) 现在产生一条假的锯齿曲线喂 `app_ui_post()`，UI 侧 `ui.c` → `ui_page_home_panel_set_battery()` 整条链路是真的。把它换成 `bsp_pmic_get_status()` 的真实读数（顺便把轮询间隔从 1 s 放宽到 30 s 量级，电量不需要秒级刷新），**UI 侧一行都不用改**——这正是当初写成假数据源而不是留空的目的。充电/VBUS 是离散状态，按 R2 该走 `app_event_post()` 广播，不要塞进这条队列。
+  - **IMU → `app`**：新建 `task_imu.c`，`bsp_imu_read()` 后走 `app_ui_post()` 队列（高频）——这正是上面「`app_ui_msg_t` 改成 tagged union」要先解决的场景。
+  - **按键 → `app`**：`bsp_button_init()` 的回调里 `app_event_post()`。回调跑在 BSP 自己的按键任务里，不是 LVGL 任务，所以绝对不能在里面碰 LVGL。
+  - **RTC → 不用接**：`bsp_rtc_init()` 已经 `settimeofday()`，UI 直接用标准 `time()`/`localtime()`。只有将来要做「设置里改时间」的页面，才需要加一个 svc 写接口。
 - **`pages/` 按功能分子目录**：页面规模扩大到 10+ 且需要分组菜单（如"设置"下面挂多个二级页）时，建议把 `pages/` 从当前的扁平结构改成按功能分子目录（如 `pages/settings/`、`pages/gallery/`），每个页面仍然只需要导出一个 `const lv_lib_pm_page_t ui_page_xxx`，在 `ui.c` 统一 `lv_lib_pm_register`；这是纯组织性调整，可以随着页面增加逐步迁移，不需要一次性搬完。
