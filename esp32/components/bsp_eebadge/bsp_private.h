@@ -1,7 +1,8 @@
 /*
  * BSP-internal API. NOT part of the public interface: only files inside
- * components/bsp_eebadge may include this. Exists so bsp_selftest.c can reach
- * state owned by bsp_eebadge.c without exposing bus handles to callers.
+ * components/bsp_eebadge may include this. Exists so the peripheral wrappers
+ * and bsp_selftest.c can reach the shared bus and the panel state without
+ * exposing either to callers above the BSP.
  */
 #pragma once
 

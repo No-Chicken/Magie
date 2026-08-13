@@ -15,11 +15,17 @@
 #pragma once
 
 #include "driver/gpio.h"
+#include "driver/i2s_types.h"
 #include "hal/spi_types.h"
 
 /* ---- Fitted controllers (drive conditional compilation in the BSP) ---- */
 #define BOARD_HAS_DISPLAY_CO5300   1
 #define BOARD_HAS_TOUCH_CST820     1
+#define BOARD_HAS_IMU_QMI8658A     1
+#define BOARD_HAS_RTC_PCF8563      1
+#define BOARD_HAS_CODEC_ES8311     1
+#define BOARD_HAS_PMIC_AXP2101     1
+#define BOARD_HAS_BUTTON           1
 
 /* ---- Display geometry ---- */
 #define BOARD_LCD_H_RES            (466)
@@ -64,7 +70,7 @@
 #define BOARD_LCD_DATA2            (GPIO_NUM_10)
 #define BOARD_LCD_DATA3            (GPIO_NUM_11)
 #define BOARD_LCD_RST              (GPIO_NUM_16)
-#define BOARD_LCD_TE               (GPIO_NUM_9)   /* tearing effect, unused yet */
+#define BOARD_LCD_TE               (GPIO_NUM_9)   /* tearing effect; see BSP_LCD_TEAR_TE_SYNC */
 #define BOARD_LCD_TRANS_QUEUE_DEPTH (10)
 
 /* ---- Touch: CST820 (on the I2C bus above) ---- */
@@ -81,12 +87,47 @@
 
 /* ---- Misc ---- */
 #define BOARD_LED_GPIO             (GPIO_NUM_2)
+
+/*
+ * User key SW1 ("Key1" on schematic p.1, drawn on p.6). Wired to GPIO0 with a
+ * 10K pull-up (R39) to 3V3 and an RC debounce cap (C60), so it reads low while
+ * held. GPIO0 is a strapping pin but is only sampled at reset -- driving it as a
+ * plain input afterwards is fine.
+ *
+ * The board's other button, SW2, pulls the AXP2101's PWRON pin low through a
+ * 510R resistor. It never reaches the ESP32, so the BSP cannot see it; its press
+ * events would have to come from the PMIC's interrupt, which this BSP does not
+ * use (see BOARD_PMIC_IRQ_GPIO).
+ */
+#define BOARD_BUTTON_GPIO          (GPIO_NUM_0)
+#define BOARD_BUTTON_ACTIVE_LEVEL  (0)
+
+/*
+ * AXP2101 IRQ. The net is real (schematic p.3: PMIC_IRQ -> GPIO45), but the BSP
+ * does not install a handler on it: the pinned XPowersLib version returns
+ * getIrqStatus() with INTSTS1 and INTSTS3 swapped, so every isXxxIrq() built on
+ * top of it decodes garbage. PMIC state is polled instead. Once the fix lands in
+ * a released version (upstream commit d6997586, unreleased as of 2026-08-13),
+ * bump cube32esp/xpowerslib and this pin can become an interrupt source.
+ */
 #define BOARD_PMIC_IRQ_GPIO        (GPIO_NUM_45)
 
-/* ---- Audio: ES8311 over I2S (codec control is on the I2C bus above) ---- */
-#define BOARD_I2S_MCLK             (GPIO_NUM_4)
-#define BOARD_I2S_BCLK             (GPIO_NUM_5)
-#define BOARD_I2S_WS               (GPIO_NUM_7)
-#define BOARD_I2S_DIN              (GPIO_NUM_6)   /* codec -> ESP32 (mic)   */
-#define BOARD_I2S_DOUT             (GPIO_NUM_8)   /* ESP32 -> codec (spkr)  */
-#define BOARD_AUDIO_PA_CTRL        (GPIO_NUM_1)   /* NS4150B enable         */
+/* The IMU's INT1/INT2 and the RTC's INT carry no net on the schematic -- both
+ * parts are polled, and the RTC alarm cannot wake the system. */
+#define BOARD_IMU_INT              (GPIO_NUM_NC)
+#define BOARD_RTC_INT              (GPIO_NUM_NC)
+
+/* ---- Audio: ES8311 over I2S (codec control is on the I2C bus above) ----
+ * Checked against the ESP32 pin table on schematic p.3 (2026-08-13): four of
+ * these six were wrong before -- BCLK/WS/DIN/DOUT were 5/7/6/8. */
+#define BOARD_I2S_NUM              (I2S_NUM_0)
+#define BOARD_I2S_MCLK             (GPIO_NUM_4)   /* I2S_MCK                */
+#define BOARD_I2S_BCLK             (GPIO_NUM_8)   /* I2S_BCK                */
+#define BOARD_I2S_WS               (GPIO_NUM_6)   /* I2S_WS                 */
+#define BOARD_I2S_DIN              (GPIO_NUM_7)   /* I2S_DI, codec -> ESP32 */
+#define BOARD_I2S_DOUT             (GPIO_NUM_5)   /* I2S_DO, ESP32 -> codec */
+#define BOARD_AUDIO_PA_CTRL        (GPIO_NUM_1)   /* PA_CTRL, NS4150B enable */
+
+/* ES8311 master clock ratio. 256*fs is the codec's default and what its
+ * coefficient table is tuned for. */
+#define BOARD_I2S_MCLK_MULTIPLE    (256)

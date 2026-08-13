@@ -175,118 +175,92 @@ static size_t check_i2c(bsp_selftest_result_t *out, size_t max, size_t n)
  * Guarded per address macro because not every board profile defines them.
  */
 
-#ifdef BOARD_I2C_ADDR_PMIC
+#if BOARD_HAS_PMIC_AXP2101
 /*
- * AXP2101 (marked TG28 on this board's U4). Chip ID lives at 0x03; the two
- * status registers below say what the PMIC currently sees on its inputs, which
- * is the part worth reading -- an ID match only proves the die is addressable,
- * whereas the status bytes change with USB and battery, so they prove the
- * analog front end is actually measuring something.
+ * AXP2101 (marked TG28 on this board's U4). Goes through bsp_pmic rather than
+ * reading the status registers raw: bsp_pmic_init() already verifies the chip
+ * ID and, more to the point, turns on the ADC channels. Without those the
+ * voltage reads back as zero, so a raw status dump cannot tell a healthy PMIC
+ * from one whose analog front end never started -- which is the interesting
+ * failure. Reporting the battery and charger state also gives the operator
+ * something they can check against reality by plugging the USB cable in.
  */
-#define AXP2101_REG_STATUS1    (0x00)
-#define AXP2101_REG_STATUS2    (0x01)
-#define AXP2101_REG_CHIP_ID    (0x03)
-#define AXP2101_CHIP_ID_VAL    (0x4A)
-
 static size_t check_pmic(bsp_selftest_result_t *out, size_t max, size_t n)
 {
-    static char id_detail[40];
-    static char st_detail[48];
+    static char detail[64];
 
-    uint8_t id = 0;
-    if (i2c_read_reg(BOARD_I2C_ADDR_PMIC, AXP2101_REG_CHIP_ID, &id, 1) != ESP_OK) {
-        return push(out, max, n, "PMIC id", BSP_SELFTEST_FAIL, "chip ID read failed");
+    esp_err_t err = bsp_pmic_init();
+    if (err != ESP_OK) {
+        return push(out, max, n, "PMIC AXP2101/TG28", BSP_SELFTEST_FAIL,
+                    err == ESP_ERR_NOT_FOUND ? "wrong or missing chip ID" : esp_err_to_name(err));
     }
-    snprintf(id_detail, sizeof(id_detail), "chip ID 0x%02X", id);
-    /* Report the value either way: a mismatch here means the part is a variant
-       or a different die, not necessarily a fault, so it is not a hard FAIL. */
-    n = push(out, max, n, "PMIC AXP2101/TG28 id",
-             id == AXP2101_CHIP_ID_VAL ? BSP_SELFTEST_PASS : BSP_SELFTEST_UNKNOWN, id_detail);
+    n = push(out, max, n, "PMIC AXP2101/TG28", BSP_SELFTEST_PASS, "chip ID OK, ADC enabled");
 
-    uint8_t st1 = 0, st2 = 0;
-    if (i2c_read_reg(BOARD_I2C_ADDR_PMIC, AXP2101_REG_STATUS1, &st1, 1) != ESP_OK ||
-        i2c_read_reg(BOARD_I2C_ADDR_PMIC, AXP2101_REG_STATUS2, &st2, 1) != ESP_OK) {
+    bsp_pmic_status_t st;
+    if (bsp_pmic_get_status(&st) != ESP_OK) {
         return push(out, max, n, "PMIC status", BSP_SELFTEST_FAIL, "status read failed");
     }
-    snprintf(st_detail, sizeof(st_detail), "status 0x%02X 0x%02X", st1, st2);
-    /* All-zero on both would mean the register file is not being driven. */
+
+    if (!st.battery_connected) {
+        /* Running from USB with no cell fitted is a perfectly normal bench
+           setup, so this cannot be a failure. */
+        snprintf(detail, sizeof(detail), "no battery, VBUS %s",
+                 st.vbus_present ? "present" : "absent");
+        return push(out, max, n, "PMIC status", BSP_SELFTEST_UNKNOWN, detail);
+    }
+
+    snprintf(detail, sizeof(detail), "%d%% %dmV%s%s", st.battery_percent, st.battery_mv,
+             st.vbus_present ? ", VBUS" : "", st.charging ? ", charging" : "");
+    /* A connected cell that measures 0 mV means the ADC is not converting; a
+       real Li-ion sits somewhere between 3.0 and 4.3 V. */
+    bool plausible = (st.battery_mv > 2500 && st.battery_mv < 4500);
     return push(out, max, n, "PMIC status",
-                (st1 == 0 && st2 == 0) ? BSP_SELFTEST_FAIL : BSP_SELFTEST_PASS, st_detail);
+                plausible ? BSP_SELFTEST_PASS : BSP_SELFTEST_FAIL, detail);
 }
-#endif /* BOARD_I2C_ADDR_PMIC */
+#endif /* BOARD_HAS_PMIC_AXP2101 */
 
-#ifdef BOARD_I2C_ADDR_IMU
-/* QMI8658A: WHO_AM_I always reads 0x05; accelerometer output registers follow. */
-#define QMI8658_REG_WHO_AM_I   (0x00)
-#define QMI8658_REG_CTRL1      (0x02)
-#define QMI8658_REG_CTRL2      (0x03)
-#define QMI8658_REG_CTRL7      (0x08)
-#define QMI8658_REG_AX_L       (0x35)
-#define QMI8658_WHO_AM_I_VAL   (0x05)
-
+#if BOARD_HAS_IMU_QMI8658A
+/*
+ * QMI8658A. Goes through bsp_imu, which checks WHO_AM_I itself. This used to
+ * poke CTRL1/CTRL2/CTRL7 directly to get one sample out; it must not, now that
+ * a driver owns the part -- the self-test would silently leave the IMU on a
+ * range and rate the driver never asked for.
+ */
 static size_t check_imu(bsp_selftest_result_t *out, size_t max, size_t n)
 {
-    static char id_detail[40];
-    static char acc_detail[48];
+    static char detail[56];
 
-    uint8_t id = 0;
-    esp_err_t err = i2c_read_reg(BOARD_I2C_ADDR_IMU, QMI8658_REG_WHO_AM_I, &id, 1);
+    esp_err_t err = bsp_imu_init();
     if (err != ESP_OK) {
-        return push(out, max, n, "IMU id", BSP_SELFTEST_FAIL, "WHO_AM_I read failed");
+        return push(out, max, n, "IMU QMI8658A", BSP_SELFTEST_FAIL,
+                    err == ESP_ERR_NOT_FOUND ? "wrong WHO_AM_I" : esp_err_to_name(err));
     }
-    if (id != QMI8658_WHO_AM_I_VAL) {
-        snprintf(id_detail, sizeof(id_detail), "WHO_AM_I 0x%02X, expected 0x%02X",
-                 id, QMI8658_WHO_AM_I_VAL);
-        n = push(out, max, n, "IMU id", BSP_SELFTEST_FAIL, id_detail);
-        return n;
-    }
-    n = push(out, max, n, "IMU id", BSP_SELFTEST_PASS, "QMI8658A (WHO_AM_I 0x05)");
+    n = push(out, max, n, "IMU QMI8658A", BSP_SELFTEST_PASS, "WHO_AM_I OK, configured");
 
-    /* Enable the accelerometer: CTRL1 sets address auto-increment, CTRL2 picks
-       +/-8g at 1000 Hz, CTRL7 turns the sensor on. Values from the datasheet's
-       minimal start-up sequence; the driver proper will configure this properly. */
-    uint8_t seq[][2] = {
-        { QMI8658_REG_CTRL1, 0x60 },
-        { QMI8658_REG_CTRL2, 0x24 },
-        { QMI8658_REG_CTRL7, 0x01 },
-    };
-    i2c_master_bus_handle_t bus = bsp_priv_i2c_bus();
-    const i2c_device_config_t dev_cfg = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address  = BOARD_I2C_ADDR_IMU,
-        .scl_speed_hz    = BOARD_I2C_CLK_SPEED_HZ,
-    };
-    i2c_master_dev_handle_t dev = NULL;
-    if (bus == NULL || i2c_master_bus_add_device(bus, &dev_cfg, &dev) != ESP_OK) {
-        return push(out, max, n, "IMU data", BSP_SELFTEST_UNKNOWN, "could not open device");
-    }
-    for (size_t i = 0; i < sizeof(seq) / sizeof(seq[0]); i++) {
-        i2c_master_transmit(dev, seq[i], 2, SELFTEST_I2C_TIMEOUT_MS);
-    }
-    i2c_master_bus_rm_device(dev);
-    vTaskDelay(pdMS_TO_TICKS(50));      /* let one sample land */
+    vTaskDelay(pdMS_TO_TICKS(50));      /* let one sample land at 62.5 Hz */
 
-    /* Six bytes: ax, ay, az as little-endian signed 16-bit. */
-    uint8_t raw[6] = {0};
-    err = i2c_read_reg(BOARD_I2C_ADDR_IMU, QMI8658_REG_AX_L, raw, sizeof(raw));
-    if (err != ESP_OK) {
-        return push(out, max, n, "IMU data", BSP_SELFTEST_FAIL, "accel read failed");
+    bsp_imu_data_t d;
+    if (bsp_imu_read(&d) != ESP_OK) {
+        return push(out, max, n, "IMU data", BSP_SELFTEST_FAIL, "sample read failed");
     }
-    int16_t ax = (int16_t)((raw[1] << 8) | raw[0]);
-    int16_t ay = (int16_t)((raw[3] << 8) | raw[2]);
-    int16_t az = (int16_t)((raw[5] << 8) | raw[4]);
 
-    /* At rest exactly one g acts on the device, so the vector magnitude must be
-       non-trivial. All-zero means the sensor is not converting. Full-scale is
-       +/-8 g over 32768 counts, so 1 g is ~4096 counts. */
-    int32_t mag_sq = (int32_t)ax * ax + (int32_t)ay * ay + (int32_t)az * az;
-    snprintf(acc_detail, sizeof(acc_detail), "ax=%d ay=%d az=%d", ax, ay, az);
-    if (mag_sq == 0) {
-        return push(out, max, n, "IMU data", BSP_SELFTEST_FAIL, "all axes zero");
+    /* Reported in milli-g so this never needs float formatting, which the
+       nano printf the project links against does not provide. */
+    int mgx = (int)(d.accel_x * 1000.0f);
+    int mgy = (int)(d.accel_y * 1000.0f);
+    int mgz = (int)(d.accel_z * 1000.0f);
+    snprintf(detail, sizeof(detail), "%d/%d/%d mg", mgx, mgy, mgz);
+
+    /* At rest exactly one g acts on the device however it is oriented, so the
+       vector magnitude has to land near 1000 mg. All-zero means the sensor is
+       not converting; the window is wide because the board may be in motion. */
+    int32_t mag_sq = (int32_t)mgx * mgx + (int32_t)mgy * mgy + (int32_t)mgz * mgz;
+    if (mag_sq < 300L * 300L || mag_sq > 3000L * 3000L) {
+        return push(out, max, n, "IMU data", BSP_SELFTEST_FAIL, detail);
     }
-    return push(out, max, n, "IMU data", BSP_SELFTEST_PASS, acc_detail);
+    return push(out, max, n, "IMU data", BSP_SELFTEST_PASS, detail);
 }
-#endif /* BOARD_I2C_ADDR_IMU */
+#endif /* BOARD_HAS_IMU_QMI8658A */
 
 #ifdef BOARD_I2C_ADDR_RTC
 /* PCF8563: control/status 2 holds the voltage-low flag; seconds register 0x02
@@ -803,10 +777,10 @@ size_t bsp_selftest_run(bsp_selftest_result_t *out, size_t max)
     size_t n = 0;
     n = check_display(out, max, n);
     n = check_i2c(out, max, n);
-#ifdef BOARD_I2C_ADDR_PMIC
+#if BOARD_HAS_PMIC_AXP2101
     n = check_pmic(out, max, n);
 #endif
-#ifdef BOARD_I2C_ADDR_IMU
+#if BOARD_HAS_IMU_QMI8658A
     n = check_imu(out, max, n);
 #endif
 #ifdef BOARD_I2C_ADDR_RTC
