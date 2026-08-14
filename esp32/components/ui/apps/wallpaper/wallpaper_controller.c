@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "lv_lib_pm.h"
+#include "wallpaper_app.h"
 #include "wallpaper_view.h"
 
 #define WALLPAPER_RADIO_STOP_RETRY_DELAY_MS 20U
@@ -756,10 +757,13 @@ void wallpaper_controller_build(lv_obj_t *screen)
         s_state_sequence = snapshot.state_sequence;
         s_state_seen = snapshot.state_seen;
     }
+    wallpaper_runtime_set_obscured(
+        &s_runtime, rebind_active_for(&s_state));
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     s_face = lv_obj_create(screen);
     if (s_face == NULL) {
+        wallpaper_runtime_set_obscured(&s_runtime, true);
         wallpaper_runtime_detach(
             &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
         s_session_active = false;
@@ -785,6 +789,7 @@ void wallpaper_controller_destroy(void)
 {
     wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
     deactivate_session();
+    wallpaper_runtime_set_obscured(&s_runtime, true);
     preview_stop();
     wallpaper_runtime_detach(
         &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
@@ -800,6 +805,8 @@ void wallpaper_controller_enter(void)
         s_session_active = false;
         return;
     }
+    wallpaper_runtime_set_obscured(
+        &s_runtime, rebind_active_for(&s_state));
     if (s_face != NULL && lv_obj_is_valid(s_face)) {
         wallpaper_runtime_set_cache_observer(
             &s_runtime, runtime_cache_changed, NULL);
@@ -825,6 +832,7 @@ void wallpaper_controller_leave(void)
 {
     wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
     deactivate_session();
+    wallpaper_runtime_set_obscured(&s_runtime, true);
     post_command(APP_UI_CMD_HOLD_CANCEL, 0U);
     preview_stop();
     wallpaper_runtime_detach(
@@ -839,8 +847,7 @@ void wallpaper_controller_leave(void)
 
 static void apply_state_message(const app_ui_msg_t *message)
 {
-    if (message == NULL ||
-        message->type != APP_UI_STATE_WALLPAPER) {
+    if (!wallpaper_app_state_valid(message)) {
         return;
     }
     const app_ui_wallpaper_state_t incoming =
@@ -852,6 +859,8 @@ static void apply_state_message(const app_ui_msg_t *message)
         snapshot.state_sequence != message->sequence) {
         return;
     }
+    wallpaper_runtime_set_obscured(
+        &s_runtime, rebind_active_for(&snapshot.state));
     if (incoming.exit_requested != 0U || incoming.page == 0U) {
         s_state = snapshot.state;
         s_state_sequence = snapshot.state_sequence;
@@ -906,8 +915,7 @@ static void apply_state_message(const app_ui_msg_t *message)
 
 void wallpaper_controller_state(const app_ui_msg_t *message)
 {
-    if (message == NULL ||
-        message->type != APP_UI_STATE_WALLPAPER) {
+    if (!wallpaper_app_state_valid(message)) {
         return;
     }
     if (!s_session_active) {

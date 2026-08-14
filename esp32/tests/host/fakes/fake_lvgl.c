@@ -150,6 +150,31 @@ lv_obj_t *lv_arc_create(lv_obj_t *parent)
     return lv_obj_create(parent);
 }
 
+lv_obj_t *lv_slider_create(lv_obj_t *parent)
+{
+    return lv_obj_create(parent);
+}
+
+void lv_slider_set_range(lv_obj_t *object, int32_t minimum, int32_t maximum)
+{
+    (void)object;
+    (void)minimum;
+    (void)maximum;
+}
+
+void lv_slider_set_value(lv_obj_t *object, int32_t value, int32_t animation)
+{
+    (void)animation;
+    if (object != NULL) {
+        object->value = (uint32_t)value;
+    }
+}
+
+int32_t lv_slider_get_value(const lv_obj_t *object)
+{
+    return object != NULL ? (int32_t)object->value : 0;
+}
+
 lv_obj_t *lv_image_create(lv_obj_t *parent)
 {
     return lv_obj_create(parent);

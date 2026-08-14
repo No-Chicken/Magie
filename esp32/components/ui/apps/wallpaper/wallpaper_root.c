@@ -33,8 +33,15 @@ static void request_catalog(void)
 
 static void update_obscured(void)
 {
-    wallpaper_runtime_set_obscured(
-        runtime(), s_leaving || s_rebind_visible || !s_attached);
+    wallpaper_runtime_t *shared = runtime();
+    bool obscured = true;
+    if (shared->presentation == WALLPAPER_PRESENTATION_BROWSE) {
+        obscured = s_leaving || s_rebind_visible || !s_attached;
+    } else if (shared->presentation ==
+               WALLPAPER_PRESENTATION_MANAGEMENT) {
+        obscured = s_rebind_visible;
+    }
+    wallpaper_runtime_set_obscured(shared, obscured);
 }
 
 static gesture_router_input_t gesture_input(lv_indev_t *indev)

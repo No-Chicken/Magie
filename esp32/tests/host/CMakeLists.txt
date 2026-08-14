@@ -255,6 +255,22 @@ add_custom_target(home_navigation_test_run ALL
     COMMAND $<TARGET_FILE:home_navigation_test>
     DEPENDS home_navigation_test)
 
+add_executable(settings_navigation_test
+    settings_navigation_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_settings.c)
+target_compile_features(settings_navigation_test PRIVATE c_std_11)
+target_compile_options(settings_navigation_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(settings_navigation_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/svc/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages)
+add_custom_target(settings_navigation_test_run ALL
+    COMMAND $<TARGET_FILE:settings_navigation_test>
+    DEPENDS settings_navigation_test)
+
 add_executable(lvgl_timer_ownership_test
     lvgl_timer_ownership_test.c
     fakes/fake_lvgl.c
@@ -277,6 +293,7 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper/wallpaper_asset_registry.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_root.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_runtime.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_surface.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c

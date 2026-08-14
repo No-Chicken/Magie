@@ -23,7 +23,7 @@ static void lang_toggle_cb(lv_event_t *e)
 static void goto_main_cb(lv_event_t *e)
 {
     (void)e;
-    lv_lib_pm_goto("home");
+    lv_lib_pm_goto("wallpaper");
 }
 
 static void build(lv_obj_t *screen)

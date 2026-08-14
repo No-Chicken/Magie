@@ -181,10 +181,9 @@ static app_ui_wallpaper_item_t item(uint32_t id, const char *blob_key)
 
 static app_ui_msg_t catalog(void)
 {
-    app_ui_msg_t message = {
-        .type = APP_UI_STATE_WALLPAPER,
-        .sequence = 10U,
-    };
+    app_ui_msg_t message = APP_UI_MSG_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
+    message.sequence = 10U;
     message.payload.wallpaper.page = 1U;
     message.payload.wallpaper.carousel.catalog_revision = 1U;
     message.payload.wallpaper.carousel.total_count = 3U;
@@ -341,6 +340,45 @@ static void test_app_descriptor_is_management_and_state_feeds_runtime(void)
     wallpaper_runtime_deinit(wallpaper_runtime_shared());
 }
 
+static void test_app_ingress_rejects_invalid_envelopes_without_mutation(void)
+{
+    reset_fixture();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_root_page.build(screen);
+    const app_ui_msg_t valid = catalog();
+    wallpaper_app_state(&valid);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    wallpaper_runtime_snapshot_t baseline = {0};
+    assert(wallpaper_runtime_snapshot(
+        wallpaper_runtime_shared(), &baseline));
+    assert(surface_has_centered_source(
+        screen, baseline.current_descriptor));
+
+    app_ui_msg_t invalid[] = {valid, valid, valid, valid};
+    invalid[0].sequence = 100U;
+    invalid[0].app_id = APP_ID_WEATHER;
+    invalid[1].sequence = 101U;
+    invalid[1].version = APP_UI_MSG_VERSION + 1U;
+    invalid[2].sequence = 102U;
+    invalid[2].size = (uint16_t)(sizeof(invalid[2]) - 1U);
+    invalid[3].sequence = 103U;
+    invalid[3].type = APP_UI_STATE_WEATHER;
+    for (size_t index = 0U;
+         index < sizeof(invalid) / sizeof(invalid[0]); ++index) {
+        wallpaper_app_state(&invalid[index]);
+        wallpaper_runtime_snapshot_t after = {0};
+        assert(wallpaper_runtime_snapshot(
+            wallpaper_runtime_shared(), &after));
+        assert(memcmp(&after, &baseline, sizeof(after)) == 0);
+        assert(surface_has_centered_source(
+            screen, baseline.current_descriptor));
+    }
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(wallpaper_runtime_shared());
+}
+
 static void test_hide_and_enter_reuse_resident_surface_and_cache(void)
 {
     reset_fixture();
@@ -425,6 +463,7 @@ static void test_surface_allocation_failure_keeps_navigation(void)
 int main(void)
 {
     test_app_descriptor_is_management_and_state_feeds_runtime();
+    test_app_ingress_rejects_invalid_envelopes_without_mutation();
     test_browse_uses_shared_runtime_and_typed_carousel();
     test_hide_and_enter_reuse_resident_surface_and_cache();
     test_bottom_launcher_and_modal_input_lock();

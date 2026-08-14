@@ -11,7 +11,7 @@ static const lv_lib_pm_page_t s_page = {
 
 void wallpaper_app_state(const app_ui_msg_t *message)
 {
-    if (message == NULL || message->type != APP_UI_STATE_WALLPAPER) {
+    if (!wallpaper_app_state_valid(message)) {
         return;
     }
     wallpaper_runtime_t *runtime = wallpaper_runtime_shared();

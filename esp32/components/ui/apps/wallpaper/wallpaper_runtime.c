@@ -1054,7 +1054,7 @@ static void preview_poll_timer_cb(lv_timer_t *timer)
     wallpaper_runtime_t *runtime = lv_timer_get_user_data(timer);
     if (runtime == NULL || timer != runtime->preview_timer ||
         !runtime->preview_active ||
-        runtime->animation_player == NULL) {
+        runtime->animation_player == NULL || runtime->obscured) {
         return;
     }
     bsp_wallpaper_animation_frame_t frame = {0};
