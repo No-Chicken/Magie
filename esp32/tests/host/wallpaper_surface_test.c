@@ -67,6 +67,12 @@ static void test_build_and_render(void)
     assert(surface.current_image != NULL);
     assert(surface.incoming_image != NULL);
     assert(surface.frame_image != NULL);
+    assert(fake_lvgl_image_inner_align(surface.current_image) ==
+           LV_IMAGE_ALIGN_CENTER);
+    assert(fake_lvgl_image_inner_align(surface.incoming_image) ==
+           LV_IMAGE_ALIGN_CENTER);
+    assert(fake_lvgl_image_inner_align(surface.frame_image) ==
+           LV_IMAGE_ALIGN_CENTER);
 
     const lv_image_dsc_t current = {.reserved = 1U};
     const lv_image_dsc_t incoming = {.reserved = 2U};
@@ -106,7 +112,7 @@ static void test_slide_commits_only_on_completion(void)
     wallpaper_surface_destroy(&surface);
 }
 
-static void test_frame_retires_only_from_its_owner(void)
+static void test_frame_retires_only_from_its_owner_draw(void)
 {
     wallpaper_surface_t surface;
     retire_log_t retired;
@@ -120,6 +126,10 @@ static void test_frame_retires_only_from_its_owner(void)
            LV_RESULT_OK);
     assert(retired.count == 0U);
     assert(lv_obj_send_event(
+               surface.current_image, LV_EVENT_DELETE, NULL) ==
+           LV_RESULT_OK);
+    assert(retired.count == 0U);
+    assert(lv_obj_send_event(
                surface.incoming_image, LV_EVENT_DRAW_POST, NULL) ==
            LV_RESULT_OK);
     assert(retired.count == 0U);
@@ -129,6 +139,21 @@ static void test_frame_retires_only_from_its_owner(void)
     assert(retired.count == 1U);
     assert(retired.slot == 2U && retired.sequence == 17U);
     assert(!surface.frame_borrowed);
+    wallpaper_surface_destroy(&surface);
+    assert(retired.count == 1U);
+}
+
+static void test_frame_owner_delete_retires_once(void)
+{
+    wallpaper_surface_t surface;
+    retire_log_t retired;
+    lv_obj_t *screen;
+    reset_and_build(&surface, &retired, &screen);
+    const lv_image_dsc_t frame = {.reserved = 9U};
+    assert(wallpaper_surface_set_frame(&surface, &frame, 1U, 25U));
+    lv_obj_delete(surface.frame_image);
+    assert(retired.count == 1U);
+    assert(retired.slot == 1U && retired.sequence == 25U);
     wallpaper_surface_destroy(&surface);
     assert(retired.count == 1U);
 }
@@ -171,11 +196,24 @@ static void test_obscured_cancels_animation_without_clearing_sources(void)
     assert(wallpaper_surface_render(&surface, &render));
     assert(wallpaper_surface_slide(&surface, -1));
     assert(fake_lvgl_active_animation_count() == 2U);
+    lv_obj_set_x(surface.current_image, -137);
+    lv_obj_set_x(surface.incoming_image, 211);
     wallpaper_surface_set_obscured(&surface, true);
     assert(wallpaper_surface_obscured(&surface));
     assert(fake_lvgl_active_animation_count() == 0U);
     assert(fake_lvgl_image_source(surface.current_image) == &current);
     assert(fake_lvgl_image_source(surface.incoming_image) == &incoming);
+    assert(fake_lvgl_align_x(surface.current_image) == 0);
+    assert(fake_lvgl_align_x(surface.incoming_image) ==
+           -lv_display_get_horizontal_resolution(NULL));
+
+    wallpaper_surface_set_obscured(&surface, false);
+    lv_obj_set_x(surface.current_image, -19);
+    lv_obj_set_x(surface.incoming_image, 23);
+    assert(wallpaper_surface_render(&surface, &render));
+    assert(fake_lvgl_align_x(surface.current_image) == 0);
+    assert(fake_lvgl_align_x(surface.incoming_image) ==
+           -lv_display_get_horizontal_resolution(NULL));
     wallpaper_surface_destroy(&surface);
 }
 
@@ -183,7 +221,8 @@ int main(void)
 {
     test_build_and_render();
     test_slide_commits_only_on_completion();
-    test_frame_retires_only_from_its_owner();
+    test_frame_retires_only_from_its_owner_draw();
+    test_frame_owner_delete_retires_once();
     test_destroy_and_timeout_retire_once();
     test_obscured_cancels_animation_without_clearing_sources();
     return 0;

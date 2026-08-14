@@ -657,8 +657,9 @@ void lv_image_set_scale(lv_obj_t *object, uint32_t scale)
 
 void lv_image_set_inner_align(lv_obj_t *object, int32_t align)
 {
-    (void)object;
-    (void)align;
+    if (lv_obj_is_valid(object)) {
+        object->image_inner_align = align;
+    }
 }
 
 void lv_roller_set_options(lv_obj_t *object, const char *options,
@@ -1588,4 +1589,11 @@ const void *fake_lvgl_image_source(const lv_obj_t *object)
     return lv_obj_is_valid(object)
         ? object->image_source
         : NULL;
+}
+
+int32_t fake_lvgl_image_inner_align(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object)
+        ? object->image_inner_align
+        : 0;
 }

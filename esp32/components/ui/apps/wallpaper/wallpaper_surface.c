@@ -11,6 +11,7 @@ typedef struct wallpaper_surface_state {
     wallpaper_surface_t *surface;
     lv_timer_t *retire_timer;
     bool sliding;
+    int8_t slide_direction;
     struct wallpaper_surface_state *next;
 } wallpaper_surface_state_t;
 
@@ -122,6 +123,7 @@ static void slide_done_cb(lv_anim_t *animation)
     surface->current_image = surface->incoming_image;
     surface->incoming_image = old_current;
     state->sliding = false;
+    state->slide_direction = 0;
 }
 
 static void configure_image(
@@ -184,6 +186,7 @@ bool wallpaper_surface_render(
     }
     lv_image_set_src(surface->current_image, render->current);
     lv_image_set_src(surface->incoming_image, render->incoming);
+    lv_obj_set_x(surface->current_image, 0);
     lv_obj_set_x(surface->incoming_image,
                  render->incoming_direction *
                  lv_display_get_horizontal_resolution(NULL));
@@ -198,6 +201,7 @@ bool wallpaper_surface_slide(wallpaper_surface_t *surface, int8_t direction)
         return false;
     }
     state->sliding = true;
+    state->slide_direction = direction;
     lv_lib_anim_slide_swap(
         surface->current_image, surface->incoming_image,
         direction * lv_display_get_horizontal_resolution(NULL),
@@ -216,7 +220,14 @@ void wallpaper_surface_set_obscured(
     if (obscured) {
         (void)lv_anim_delete(surface->current_image, NULL);
         (void)lv_anim_delete(surface->incoming_image, NULL);
+        if (state->sliding) {
+            lv_obj_set_x(surface->current_image, 0);
+            lv_obj_set_x(surface->incoming_image,
+                         state->slide_direction *
+                         lv_display_get_horizontal_resolution(NULL));
+        }
         state->sliding = false;
+        state->slide_direction = 0;
     }
 }
 

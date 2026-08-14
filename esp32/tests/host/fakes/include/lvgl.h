@@ -113,6 +113,7 @@ struct lv_obj_t {
     uint32_t states;
     uint32_t anim_duration;
     const void *image_source;
+    int32_t image_inner_align;
     lv_event_dsc_t events[FAKE_LVGL_MAX_EVENTS_PER_OBJECT];
     size_t event_count;
 };
@@ -419,3 +420,4 @@ bool fake_lvgl_all_animations_have_duration(uint32_t duration);
 void fake_lvgl_finish_animations(void);
 void fake_lvgl_complete_draw(lv_obj_t *object);
 const void *fake_lvgl_image_source(const lv_obj_t *object);
+int32_t fake_lvgl_image_inner_align(const lv_obj_t *object);
