@@ -304,6 +304,17 @@ static const app_ui_command_t *last_command(
     return NULL;
 }
 
+static size_t command_count(app_ui_command_type_t type)
+{
+    size_t count = 0U;
+    for (size_t index = 0U; index < s_command_count; ++index) {
+        if (s_commands[index].type == type) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 static void queue_animation_frame(uint8_t slot, uint32_t sequence)
 {
     assert(!s_animation_frame_ready);
@@ -587,6 +598,117 @@ static void test_static_and_obscured_root_do_not_start_preview(void)
     wallpaper_runtime_deinit(wallpaper_runtime_shared());
 }
 
+static void test_animation_failure_is_fenced_per_item_and_generation(void)
+{
+    reset_fixture();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_root_page.build(screen);
+    app_ui_msg_t state_a = catalog();
+    state_a.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    state_a.payload.wallpaper.carousel.next.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    wallpaper_app_state(&state_a);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    const app_ui_command_t *request_a = last_command(
+        APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST);
+    assert(request_a != NULL);
+    const uint32_t request_a_sequence = request_a->sequence;
+    assert(request_a->payload.wallpaper_item.item_id == 22U);
+    assert(command_count(
+               APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) == 1U);
+    wallpaper_runtime_snapshot_t failed_generation_snapshot = {0};
+    assert(wallpaper_runtime_snapshot(
+        wallpaper_runtime_shared(), &failed_generation_snapshot));
+
+    ++state_a.sequence;
+    state_a.payload.wallpaper.playback_item_id = 22U;
+    state_a.payload.wallpaper.playback_request_sequence =
+        request_a_sequence;
+    state_a.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_DENIED;
+    wallpaper_app_state(&state_a);
+    wallpaper_runtime_preview_snapshot_t preview = {0};
+    assert(wallpaper_runtime_preview_snapshot(
+        wallpaper_runtime_shared(), &preview));
+    assert(preview.failure && !preview.active);
+    ++state_a.sequence;
+    wallpaper_app_state(&state_a);
+    assert(command_count(
+               APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) == 1U);
+
+    app_ui_msg_t state_b = next_final(&state_a);
+    state_b.sequence = state_a.sequence + 1U;
+    wallpaper_app_state(&state_b);
+    const app_ui_command_t *request_b = last_command(
+        APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST);
+    assert(request_b != NULL);
+    const uint32_t request_b_sequence = request_b->sequence;
+    assert(request_b->payload.wallpaper_item.item_id == 33U);
+    assert(command_count(
+               APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) == 2U);
+    ++state_b.sequence;
+    state_b.payload.wallpaper.playback_item_id = 33U;
+    state_b.payload.wallpaper.playback_request_sequence =
+        request_b_sequence;
+    state_b.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    wallpaper_app_state(&state_b);
+    assert(s_animation_start_calls == 1U);
+    queue_animation_frame(0U, 71U);
+    fake_lvgl_fire_timers();
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    assert(shared->surface != NULL && shared->surface->frame_borrowed);
+    assert(lv_obj_send_event(
+               shared->surface->frame_image,
+               LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
+    assert(s_animation_release_calls == 1U);
+
+    app_ui_msg_t state_a_again = catalog();
+    state_a_again.sequence = state_b.sequence + 1U;
+    state_a_again.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    state_a_again.payload.wallpaper.carousel.next.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    state_a_again.payload.wallpaper.playback_item_id = 33U;
+    state_a_again.payload.wallpaper.playback_request_sequence =
+        request_b_sequence;
+    state_a_again.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    wallpaper_app_state(&state_a_again);
+    wallpaper_runtime_snapshot_t retried_generation_snapshot = {0};
+    assert(wallpaper_runtime_snapshot(
+        wallpaper_runtime_shared(), &retried_generation_snapshot));
+    assert(retried_generation_snapshot.cache_generation !=
+           failed_generation_snapshot.cache_generation);
+    const app_ui_command_t *request_a_again = last_command(
+        APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST);
+    assert(request_a_again != NULL);
+    const uint32_t request_a_again_sequence =
+        request_a_again->sequence;
+    assert(request_a_again->payload.wallpaper_item.item_id == 22U);
+    assert(request_a_again_sequence != request_a_sequence);
+    assert(command_count(
+               APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) == 3U);
+
+    ++state_a_again.sequence;
+    state_a_again.payload.wallpaper.playback_item_id = 22U;
+    state_a_again.payload.wallpaper.playback_request_sequence =
+        request_a_again_sequence;
+    state_a_again.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_DENIED;
+    wallpaper_app_state(&state_a_again);
+    ++state_a_again.sequence;
+    wallpaper_app_state(&state_a_again);
+    assert(command_count(
+               APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) == 3U);
+
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(shared);
+}
+
 static void test_bottom_launcher_and_modal_input_lock(void)
 {
     reset_fixture();
@@ -642,6 +764,7 @@ int main(void)
     test_hide_and_enter_reuse_resident_surface_and_cache();
     test_root_automatically_owns_animation_preview_lifecycle();
     test_static_and_obscured_root_do_not_start_preview();
+    test_animation_failure_is_fenced_per_item_and_generation();
     test_bottom_launcher_and_modal_input_lock();
     test_surface_allocation_failure_keeps_navigation();
     puts("EEBADGE_WALLPAPER_ROOT_OK root=resident cache=shared gesture=12px");

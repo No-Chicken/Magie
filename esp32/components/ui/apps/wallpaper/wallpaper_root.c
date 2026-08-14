@@ -15,6 +15,14 @@ static bool s_leaving;
 static bool s_rebind_visible;
 static bool s_observing_runtime;
 static bool s_preview_syncing;
+typedef struct {
+    uint32_t item_id;
+    uint32_t request_sequence;
+    uint32_t cache_generation;
+    bool valid;
+} wallpaper_root_failed_preview_t;
+
+static wallpaper_root_failed_preview_t s_failed_preview;
 
 static wallpaper_runtime_t *runtime(void)
 {
@@ -112,14 +120,36 @@ static void sync_preview(void *context)
     wallpaper_runtime_preview_snapshot_t preview = {0};
     wallpaper_runtime_snapshot_t snapshot = {0};
     if (!wallpaper_runtime_preview_snapshot(shared, &preview) ||
-        preview.active || preview.failure ||
         !wallpaper_runtime_snapshot(shared, &snapshot)) {
+        return;
+    }
+    if (preview.failure &&
+        snapshot.state.playback_item_id != 0U &&
+        snapshot.state.playback_item_id == snapshot.selected_item_id &&
+        snapshot.state.playback_request_sequence != 0U) {
+        s_failed_preview.item_id =
+            snapshot.state.playback_item_id;
+        s_failed_preview.request_sequence =
+            snapshot.state.playback_request_sequence;
+        s_failed_preview.cache_generation =
+            snapshot.cache_generation;
+        s_failed_preview.valid = true;
+    }
+    if (preview.active) {
         return;
     }
     const app_ui_wallpaper_item_t *item = selected_item(&snapshot);
     if (item == NULL ||
         item->media_kind != APP_UI_WALLPAPER_MEDIA_ANIMATION ||
         !selected_cache_ready(&snapshot, item->item_id)) {
+        return;
+    }
+    if (s_failed_preview.valid &&
+        s_failed_preview.item_id == item->item_id &&
+        s_failed_preview.request_sequence ==
+            snapshot.state.playback_request_sequence &&
+        s_failed_preview.cache_generation ==
+            snapshot.cache_generation) {
         return;
     }
     s_preview_syncing = true;
@@ -279,6 +309,7 @@ static void destroy(void)
     }
     s_surface_ready = false;
     s_leaving = false;
+    s_failed_preview = (wallpaper_root_failed_preview_t){0};
     gesture_router_cancel(&s_router);
 }
 
