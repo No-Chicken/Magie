@@ -1008,6 +1008,57 @@ static void test_fallback_cannot_post_inside_active_transaction(void)
     wallpaper_runtime_deinit(&runtime);
 }
 
+static void test_expired_active_ack_cannot_post_fallback_select(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    assert(wallpaper_runtime_management_move(
+        &runtime, 1, &neighbor));
+
+    fake.clock_ms = WALLPAPER_RUNTIME_ACK_TIMEOUT_MS;
+    fake.fail_item_id = 22U;
+    app_ui_msg_t ack = transition_ack(&initial, 8U);
+    (void)snprintf(
+        ack.payload.wallpaper.carousel.current.item.blob_key,
+        sizeof(ack.payload.wallpaper.carousel.current.item.blob_key),
+        "%s", "wp_00000022_broken.bin");
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
+    assert(runtime.state.carousel.transition_active != 0U);
+    assert(runtime.fallback_item_id == 33U);
+    assert(fake.post_calls == 1U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+
+    fake.post_result = false;
+    app_ui_msg_t settled = ack;
+    settled.sequence = 9U;
+    settled.payload.wallpaper.carousel.transition_active = 0U;
+    settled.payload.wallpaper.carousel.transition_direction = 0;
+    wallpaper_runtime_state(&runtime, &settled);
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[1] == 33U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+
+    fake.post_result = true;
+    fake_lvgl_fire_timers();
+    assert(fake.post_calls == 3U);
+    assert(fake.posted_types[2] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[2] == 33U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_runtime_state(&runtime, &settled);
+    assert(fake.post_calls == 3U);
+    wallpaper_runtime_deinit(&runtime);
+}
+
 static void test_fallback_retry_after_move_expiry_is_out_of_band(void)
 {
     fake_lvgl_reset();
@@ -1328,6 +1379,9 @@ static void test_slide_completion_before_final_state_is_stable(void)
     const app_ui_msg_t ack = transition_ack(&initial, 8U);
     wallpaper_runtime_state(&runtime, &ack);
     fake_lvgl_finish_animations();
+    assert(fake.post_calls == 2U);
+    assert(fake_lvgl_image_source(surface.current_image) ==
+           before.next_descriptor);
 
     const app_ui_msg_t final = final_next_state(&initial, 9U);
     wallpaper_runtime_state(&runtime, &final);
@@ -1960,6 +2014,7 @@ int main(void)
     test_deferred_catalog_cancels_stale_fallback_retry();
     test_management_detach_cancels_recreated_fallback_timer();
     test_fallback_cannot_post_inside_active_transaction();
+    test_expired_active_ack_cannot_post_fallback_select();
     test_fallback_retry_after_move_expiry_is_out_of_band();
     test_management_detach_settles_committed_deferred_final();
     test_runtime_snapshot_owns_failed_selection_fallback();

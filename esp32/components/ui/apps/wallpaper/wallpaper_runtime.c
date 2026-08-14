@@ -68,6 +68,19 @@ static void surface_slide_complete(int8_t direction, void *context)
     runtime->slide_active = false;
     runtime->slide_visual_committed = true;
     if (runtime->state_reconcile_pending) {
+        const app_ui_wallpaper_state_t *state =
+            &runtime->accepted_state.payload.wallpaper;
+        const bool matching_transition =
+            runtime->pending_item_id != 0U &&
+            state->carousel.selected_item_id != runtime->pending_item_id &&
+            state->carousel.transition_active != 0U &&
+            state->carousel.transition_direction ==
+                runtime->pending_direction &&
+            state->carousel.transition_target_item_id ==
+                runtime->pending_item_id;
+        if (matching_transition) {
+            return;
+        }
         runtime->slide_visual_committed = false;
         apply_state_now(runtime, &runtime->accepted_state);
     }
@@ -548,6 +561,7 @@ static void fallback_retry_timer_cb(lv_timer_t *timer)
     if (!runtime->initialized ||
         runtime->presentation != WALLPAPER_PRESENTATION_MANAGEMENT ||
         runtime->transaction_phase != WALLPAPER_TRANSACTION_IDLE ||
+        runtime->state.carousel.transition_active != 0U ||
         runtime->fallback_item_id == 0U ||
         runtime->fallback_select_posted) {
         return;
@@ -562,6 +576,7 @@ static void fallback_retry_timer_cb(lv_timer_t *timer)
 static bool schedule_fallback_retry(wallpaper_runtime_t *runtime)
 {
     if (runtime == NULL || runtime->fallback_retry_timer != NULL ||
+        runtime->state.carousel.transition_active != 0U ||
         runtime->fallback_item_id == 0U ||
         runtime->fallback_select_posted) {
         return false;
@@ -619,6 +634,7 @@ static void update_fallback(wallpaper_runtime_t *runtime)
     }
     if (runtime->presentation == WALLPAPER_PRESENTATION_MANAGEMENT &&
         runtime->transaction_phase == WALLPAPER_TRANSACTION_IDLE &&
+        runtime->state.carousel.transition_active == 0U &&
         !runtime->fallback_select_posted &&
         runtime->fallback_retry_timer == NULL) {
         runtime->fallback_select_posted = post_select(
