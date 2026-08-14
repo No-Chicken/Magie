@@ -72,6 +72,28 @@ add_custom_target(wallpaper_runtime_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_runtime_test>
     DEPENDS wallpaper_runtime_test)
 
+add_executable(wallpaper_root_test
+    wallpaper_root_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_app.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_root.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_runtime.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_surface.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c)
+target_compile_features(wallpaper_root_test PRIVATE c_std_11)
+target_compile_options(wallpaper_root_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_root_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common)
+add_custom_target(wallpaper_root_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_root_test>
+    DEPENDS wallpaper_root_test)
+
 add_executable(home_wallpaper_test
     home_wallpaper_test.c
     fakes/fake_lvgl.c
@@ -190,6 +212,9 @@ target_include_directories(page_manager_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+add_custom_target(page_manager_test_run
+    COMMAND $<TARGET_FILE:page_manager_test>
+    DEPENDS page_manager_test)
 
 add_executable(gesture_arena_test
     gesture_arena_test.c

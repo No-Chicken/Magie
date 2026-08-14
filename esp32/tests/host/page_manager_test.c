@@ -104,13 +104,13 @@ static const lv_lib_pm_page_t s_page_b = {
 };
 
 static const lv_lib_pm_page_t s_page_home = {
-    .name = "home",
+    .name = "wallpaper",
     .build = build_home,
     .destroy = destroy_home,
 };
 
 static const ui_page_lifecycle_resident_t s_home_lifecycle = {
-    .page_name = "home",
+    .page_name = "wallpaper",
     .will_leave = leave_home,
     .did_enter = enter_home,
 };
@@ -262,11 +262,11 @@ int main(void)
     assert(lv_lib_pm_set_resident_root(
                "missing", home_did_hide) == ESP_ERR_NOT_FOUND);
     assert(lv_lib_pm_set_resident_root(
-               "home", home_did_hide) == ESP_OK);
+               "wallpaper", home_did_hide) == ESP_OK);
     assert(app_registry_register(&s_app_a) == ESP_OK);
     ui_page_lifecycle_install(&s_home_lifecycle);
 
-    assert(lv_lib_pm_goto("home") == ESP_OK);
+    assert(lv_lib_pm_goto("wallpaper") == ESP_OK);
     lv_obj_t *const resident_home_screen = s_home_screen;
     assert(resident_home_screen != NULL);
     assert(s_home_builds == 1U && s_home_destroys == 0U);
@@ -290,7 +290,7 @@ int main(void)
     assert(s_home_hidden == 1U);
     assert(fake_lvgl_live_object_count() == 2U);
 
-    assert(lv_lib_pm_goto("home") == ESP_OK);
+    assert(lv_lib_pm_goto("wallpaper") == ESP_OK);
     assert(s_event_count == 7U);
     assert(s_events[5] == 4);
     assert(s_events[6] == 21);
@@ -302,7 +302,7 @@ int main(void)
     assert(lv_screen_active() == resident_home_screen);
     assert(fake_lvgl_live_object_count() == 1U);
 
-    /* Directional root/stack flow: home -> launcher/app analog -> home. */
+    /* Directional root/stack flow: wallpaper -> launcher/app -> wallpaper. */
     fake_lvgl_reset();
     s_event_count = 0U;
     reset_lifecycle_counters();
@@ -312,18 +312,18 @@ int main(void)
     assert(lv_lib_pm_register(&s_page_a) == ESP_OK);
     assert(lv_lib_pm_register(&s_page_b) == ESP_OK);
     assert(lv_lib_pm_set_resident_root(
-               "home", home_did_hide) == ESP_OK);
+               "wallpaper", home_did_hide) == ESP_OK);
     assert(app_registry_register(&s_app_a) == ESP_OK);
     assert(app_registry_register(&s_app_b) == ESP_OK);
     ui_page_lifecycle_install(NULL);
     ui_page_lifecycle_install(&s_home_lifecycle);
 
     assert(lv_lib_pm_goto_root_ex(
-               "home", LV_LIB_PM_TRANSITION_NONE) == ESP_OK);
+               "wallpaper", LV_LIB_PM_TRANSITION_NONE) == ESP_OK);
     assert(s_home_builds == 1U && s_home_destroys == 0U);
     const size_t root_events = s_event_count;
     assert(lv_lib_pm_push_ex(
-               "home", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
+               "wallpaper", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
     assert(s_event_count == root_events);
     assert(!lv_lib_pm_can_pop());
 
@@ -332,7 +332,7 @@ int main(void)
     const size_t before_timer_failure = s_event_count;
     assert(lv_lib_pm_push_ex(
                "a", LV_LIB_PM_TRANSITION_UP) == ESP_ERR_NO_MEM);
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     assert(!lv_lib_pm_can_pop());
     assert(!lv_lib_pm_transition_active());
     assert(s_event_count == before_timer_failure);
@@ -348,7 +348,7 @@ int main(void)
     assert(lv_screen_active() == s_home_screen);
     assert(lv_display_get_screen_loading(NULL) != NULL);
     assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     assert(lv_display_get_screen_loading(NULL) == s_home_screen);
     fake_lvgl_fire_timers();
     assert(lv_screen_active() == s_home_screen);
@@ -373,7 +373,7 @@ int main(void)
     assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK);
     assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
     fake_lvgl_fire_timers();
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     assert(s_home_hidden == 1U);
     assert(s_home_builds == 1U && s_home_destroys == 0U);
     const uint32_t hidden_before_direct = s_home_hidden;
@@ -388,9 +388,9 @@ int main(void)
     assert(lv_obj_is_valid(s_home_screen));
     assert(s_home_destroys == 0U);
     assert(lv_lib_pm_goto_root_ex(
-               "home", LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+               "wallpaper", LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
     fake_lvgl_fire_timers();
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     assert(s_home_builds == 1U && s_home_destroys == 0U);
     assert(lv_lib_pm_push_ex(
                "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
@@ -399,9 +399,9 @@ int main(void)
     assert(strcmp(lv_lib_pm_current(), "b") == 0);
     assert(lv_obj_is_valid(s_home_screen));
     assert(lv_lib_pm_goto_root_ex(
-               "home", LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
+               "wallpaper", LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
     fake_lvgl_fire_timers();
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     assert(s_home_builds == 1U && s_home_destroys == 0U);
 
     assert(lv_lib_pm_push_ex(
@@ -417,12 +417,12 @@ int main(void)
     assert(fake_lvgl_last_screen_load_anim() ==
            LV_SCR_LOAD_ANIM_MOVE_RIGHT);
     assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     assert(fake_lvgl_last_screen_load_anim() ==
            LV_SCR_LOAD_ANIM_MOVE_BOTTOM);
     assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) ==
            ESP_ERR_NOT_FOUND);
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     fake_lvgl_fire_timers();
     assert(s_home_builds == 1U && s_home_destroys == 0U);
 
@@ -450,7 +450,7 @@ int main(void)
     /* Legacy next/prev clear a valid back stack only after a successful load. */
     assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
     fake_lvgl_fire_timers();
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     assert(lv_lib_pm_push_ex(
                "a", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
     fake_lvgl_fire_timers();
@@ -461,7 +461,7 @@ int main(void)
     assert(lv_lib_pm_can_pop());
     assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
     fake_lvgl_fire_timers();
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
 
     assert(lv_lib_pm_push_ex(
                "b", LV_LIB_PM_TRANSITION_UP) == ESP_OK);
@@ -473,9 +473,9 @@ int main(void)
     assert(lv_lib_pm_can_pop());
     assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN) == ESP_OK);
     fake_lvgl_fire_timers();
-    assert(strcmp(lv_lib_pm_current(), "home") == 0);
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
     assert(s_home_builds == 1U && s_home_destroys == 0U);
 
-    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=composite home=root transition=directional pending-destroy=flushed");
+    puts("EEBADGE_PAGE_MANAGER_OK lifecycle=composite wallpaper=root transition=directional pending-destroy=flushed");
     return 0;
 }

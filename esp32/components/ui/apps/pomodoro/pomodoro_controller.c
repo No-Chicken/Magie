@@ -149,7 +149,7 @@ void pomodoro_controller_state(const app_ui_msg_t *message)
             s_exit_handled = result == ESP_OK;
             if (result == ESP_ERR_NOT_FOUND) {
                 s_exit_handled = lv_lib_pm_goto_root_ex(
-                    "home", LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK;
+                    "wallpaper", LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK;
             }
         }
         return;

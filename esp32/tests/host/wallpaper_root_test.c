@@ -1,0 +1,434 @@
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "wallpaper_app.h"
+#include "wallpaper_root.h"
+#include "wallpaper_runtime.h"
+
+static app_ui_command_t s_commands[16];
+static size_t s_command_count;
+static uint8_t s_pixels[WALLPAPER_RUNTIME_CACHE_SLOTS];
+static unsigned s_load_calls;
+static unsigned s_release_calls;
+static unsigned s_push_calls;
+static const char *s_push_page;
+static lv_lib_pm_transition_t s_push_transition;
+
+void wallpaper_controller_build(lv_obj_t *screen) { (void)screen; }
+void wallpaper_controller_destroy(void) {}
+void wallpaper_controller_enter(void) {}
+void wallpaper_controller_leave(void) {}
+void wallpaper_controller_state(const app_ui_msg_t *message) { (void)message; }
+bool wallpaper_controller_render_icon(lv_obj_t *parent)
+{
+    return parent != NULL;
+}
+
+struct bsp_wallpaper_animation_player {
+    bool stopped;
+};
+
+esp_err_t app_ui_command_post(const app_ui_command_t *command)
+{
+    assert(command != NULL);
+    assert(s_command_count < sizeof(s_commands) / sizeof(s_commands[0]));
+    s_commands[s_command_count++] = *command;
+    return ESP_OK;
+}
+
+esp_err_t bsp_wallpaper_image_load_rgb565(
+    const char *blob_key, bsp_wallpaper_image_t *image)
+{
+    (void)blob_key;
+    assert(image != NULL);
+    assert(s_load_calls < WALLPAPER_RUNTIME_CACHE_SLOTS);
+    image->pixels = &s_pixels[s_load_calls];
+    image->bytes = BSP_WALLPAPER_RGB565_BYTES;
+    image->descriptor.reserved = (uint32_t)(s_load_calls + 1U);
+    ++s_load_calls;
+    return ESP_OK;
+}
+
+void bsp_wallpaper_image_release(bsp_wallpaper_image_t *image)
+{
+    if (image != NULL && image->pixels != NULL) {
+        ++s_release_calls;
+    }
+    if (image != NULL) {
+        memset(image, 0, sizeof(*image));
+    }
+}
+
+esp_err_t bsp_wallpaper_animation_cover_load(
+    const char *blob_key, bsp_wallpaper_image_t *cover)
+{
+    return bsp_wallpaper_image_load_rgb565(blob_key, cover);
+}
+
+esp_err_t bsp_wallpaper_animation_start(
+    const char *blob_key, uint32_t generation,
+    bsp_wallpaper_animation_player_t **player)
+{
+    (void)blob_key;
+    (void)generation;
+    (void)player;
+    return ESP_FAIL;
+}
+
+bool bsp_wallpaper_animation_poll_frame(
+    bsp_wallpaper_animation_player_t *player, uint64_t now_us,
+    bsp_wallpaper_animation_frame_t *frame)
+{
+    (void)player;
+    (void)now_us;
+    (void)frame;
+    return false;
+}
+
+void bsp_wallpaper_animation_release_frame(
+    bsp_wallpaper_animation_player_t *player,
+    uint8_t slot, uint32_t sequence)
+{
+    (void)player;
+    (void)slot;
+    (void)sequence;
+}
+
+void bsp_wallpaper_animation_request_stop(
+    bsp_wallpaper_animation_player_t *player)
+{
+    if (player != NULL) {
+        player->stopped = true;
+    }
+}
+
+bool bsp_wallpaper_animation_take_stopped(
+    bsp_wallpaper_animation_player_t *player,
+    bsp_wallpaper_animation_diagnostics_t *diagnostics)
+{
+    (void)diagnostics;
+    return player != NULL && player->stopped;
+}
+
+void bsp_wallpaper_animation_destroy(
+    bsp_wallpaper_animation_player_t *player)
+{
+    (void)player;
+}
+
+const lv_image_dsc_t *wallpaper_asset_registry_find(const char *asset_key)
+{
+    (void)asset_key;
+    return NULL;
+}
+
+uint64_t wallpaper_runtime_host_now_us(void)
+{
+    return 0U;
+}
+
+bool lv_lib_pm_transition_active(void)
+{
+    return false;
+}
+
+esp_err_t lv_lib_pm_push_ex(
+    const char *name, lv_lib_pm_transition_t transition)
+{
+    ++s_push_calls;
+    s_push_page = name;
+    s_push_transition = transition;
+    return ESP_OK;
+}
+
+static void slide_x(void *object, int32_t value)
+{
+    lv_obj_set_x(object, value);
+}
+
+void lv_lib_anim_slide_swap(
+    lv_obj_t *out, lv_obj_t *in, int32_t distance,
+    uint32_t duration_ms, lv_anim_completed_cb_t done_cb)
+{
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_duration(&animation, duration_ms);
+    lv_anim_set_exec_cb(&animation, slide_x);
+    lv_anim_set_var(&animation, out);
+    lv_anim_set_values(&animation, 0, -distance);
+    (void)lv_anim_start(&animation);
+    lv_anim_set_var(&animation, in);
+    lv_anim_set_values(&animation, distance, 0);
+    lv_anim_set_ready_cb(&animation, done_cb);
+    (void)lv_anim_start(&animation);
+}
+
+static app_ui_wallpaper_item_t item(uint32_t id, const char *blob_key)
+{
+    app_ui_wallpaper_item_t value = {
+        .item_id = id,
+        .kind = APP_UI_WALLPAPER_ITEM_CUSTOM,
+        .available = 1U,
+        .media_kind = APP_UI_WALLPAPER_MEDIA_STATIC,
+    };
+    (void)snprintf(value.name, sizeof(value.name), "Wallpaper %lu",
+                   (unsigned long)id);
+    (void)snprintf(value.blob_key, sizeof(value.blob_key), "%s", blob_key);
+    return value;
+}
+
+static app_ui_msg_t catalog(void)
+{
+    app_ui_msg_t message = {
+        .type = APP_UI_STATE_WALLPAPER,
+        .sequence = 10U,
+    };
+    message.payload.wallpaper.page = 1U;
+    message.payload.wallpaper.carousel.catalog_revision = 1U;
+    message.payload.wallpaper.carousel.total_count = 3U;
+    message.payload.wallpaper.carousel.selected_item_id = 22U;
+    message.payload.wallpaper.carousel.selected_visible_index = 1U;
+    message.payload.wallpaper.carousel.previous = (app_ui_wallpaper_slot_t){
+        .visible_index = 0U, .valid = 1U,
+        .item = item(11U, "wp_00000011.bin")};
+    message.payload.wallpaper.carousel.current = (app_ui_wallpaper_slot_t){
+        .visible_index = 1U, .valid = 1U,
+        .item = item(22U, "wp_00000022.bin")};
+    message.payload.wallpaper.carousel.next = (app_ui_wallpaper_slot_t){
+        .visible_index = 2U, .valid = 1U,
+        .item = item(33U, "wp_00000033.bin")};
+    return message;
+}
+
+static app_ui_msg_t next_ack(const app_ui_msg_t *initial)
+{
+    app_ui_msg_t message = *initial;
+    message.sequence = initial->sequence + 1U;
+    message.payload.wallpaper.carousel.transition_active = 1U;
+    message.payload.wallpaper.carousel.transition_direction = 1;
+    message.payload.wallpaper.carousel.transition_target_item_id = 33U;
+    message.payload.wallpaper.carousel.transition_target_visible_index = 2U;
+    return message;
+}
+
+static app_ui_msg_t next_final(const app_ui_msg_t *initial)
+{
+    app_ui_msg_t message = *initial;
+    message.sequence = initial->sequence + 2U;
+    const app_ui_wallpaper_slot_t previous =
+        message.payload.wallpaper.carousel.previous;
+    message.payload.wallpaper.carousel.previous =
+        message.payload.wallpaper.carousel.current;
+    message.payload.wallpaper.carousel.current =
+        message.payload.wallpaper.carousel.next;
+    message.payload.wallpaper.carousel.next = previous;
+    message.payload.wallpaper.carousel.selected_item_id = 33U;
+    message.payload.wallpaper.carousel.selected_visible_index = 2U;
+    message.payload.wallpaper.carousel.transition_active = 0U;
+    message.payload.wallpaper.carousel.transition_direction = 0;
+    return message;
+}
+
+static void send_pointer(
+    lv_obj_t *target, lv_event_code_t code, int32_t x, int32_t y)
+{
+    fake_lvgl_set_point(x, y);
+    assert(lv_obj_send_event(target, code, NULL) == LV_RESULT_OK);
+}
+
+static void reset_fixture(void)
+{
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    if (shared->initialized) {
+        wallpaper_runtime_deinit(shared);
+    }
+    fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
+    memset(s_commands, 0, sizeof(s_commands));
+    s_command_count = 0U;
+    s_load_calls = 0U;
+    s_release_calls = 0U;
+    s_push_calls = 0U;
+    s_push_page = NULL;
+    s_push_transition = LV_LIB_PM_TRANSITION_NONE;
+    wallpaper_root_set_rebind_visible(false);
+}
+
+static bool surface_has_centered_source(
+    lv_obj_t *screen, const lv_image_dsc_t *descriptor)
+{
+    lv_obj_t *surface_root = fake_lvgl_child_at(screen, 0U);
+    if (surface_root == NULL) {
+        return false;
+    }
+    for (size_t index = 0U;
+         index < fake_lvgl_child_count(surface_root); ++index) {
+        lv_obj_t *image = fake_lvgl_child_at(surface_root, index);
+        if (fake_lvgl_image_source(image) == descriptor &&
+            fake_lvgl_align_x(image) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_browse_uses_shared_runtime_and_typed_carousel(void)
+{
+    reset_fixture();
+    assert(strcmp(wallpaper_root_page.name, "wallpaper") == 0);
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    wallpaper_root_page.build(screen);
+    assert(s_command_count == 1U);
+    assert(s_commands[0].type == APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
+    lv_obj_t *surface_root = fake_lvgl_child_at(screen, 0U);
+    assert(surface_root != NULL);
+    for (size_t index = 0U; index < 3U; ++index) {
+        assert(fake_lvgl_align_was_set(
+            fake_lvgl_child_at(surface_root, index)));
+        assert(fake_lvgl_align(
+                   fake_lvgl_child_at(surface_root, index)) ==
+               LV_ALIGN_CENTER);
+    }
+    wallpaper_root_did_enter();
+    assert(s_command_count == 1U);
+
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    app_ui_msg_t initial = catalog();
+    wallpaper_runtime_state(shared, &initial);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    wallpaper_runtime_snapshot_t before = {0};
+    assert(wallpaper_runtime_snapshot(shared, &before));
+    assert(before.current_descriptor != NULL);
+    assert(surface_has_centered_source(screen, before.current_descriptor));
+
+    send_pointer(screen, LV_EVENT_PRESSED, 240, 200);
+    send_pointer(screen, LV_EVENT_PRESSING, 200, 200);
+    send_pointer(screen, LV_EVENT_RELEASED, 200, 200);
+    assert(s_command_count == 2U);
+    assert(s_commands[1].type == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+
+    app_ui_msg_t ack = next_ack(&initial);
+    wallpaper_runtime_state(shared, &ack);
+    assert(s_command_count == 3U);
+    assert(s_commands[2].type == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(s_commands[2].payload.wallpaper_item.item_id == 33U);
+    fake_lvgl_finish_animations();
+    app_ui_msg_t final = next_final(&initial);
+    wallpaper_runtime_state(shared, &final);
+    wallpaper_runtime_snapshot_t after = {0};
+    assert(wallpaper_runtime_snapshot(shared, &after));
+    assert(after.selected_item_id == 33U);
+    assert(surface_has_centered_source(screen, after.current_descriptor));
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(shared);
+}
+
+static void test_app_descriptor_is_management_and_state_feeds_runtime(void)
+{
+    reset_fixture();
+    assert(strcmp(wallpaper_app.page->name, "wallpaper_manage") == 0);
+    const app_ui_msg_t message = catalog();
+    wallpaper_app_state(&message);
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    assert(wallpaper_runtime_snapshot(
+        wallpaper_runtime_shared(), &snapshot));
+    assert(snapshot.state_sequence == message.sequence);
+    wallpaper_runtime_deinit(wallpaper_runtime_shared());
+}
+
+static void test_hide_and_enter_reuse_resident_surface_and_cache(void)
+{
+    reset_fixture();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_root_page.build(screen);
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    const app_ui_msg_t message = catalog();
+    wallpaper_runtime_state(shared, &message);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    wallpaper_runtime_snapshot_t before = {0};
+    assert(wallpaper_runtime_snapshot(shared, &before));
+    const uint32_t creates = fake_lvgl_object_create_count();
+    const unsigned loads = s_load_calls;
+
+    wallpaper_root_will_leave();
+    wallpaper_root_did_hide();
+    assert(lv_obj_is_valid(screen));
+    assert(shared->presentation == WALLPAPER_PRESENTATION_NONE);
+    wallpaper_root_did_enter();
+    wallpaper_runtime_snapshot_t after = {0};
+    assert(wallpaper_runtime_snapshot(shared, &after));
+    assert(shared->presentation == WALLPAPER_PRESENTATION_BROWSE);
+    assert(after.selected_item_id == before.selected_item_id);
+    assert(after.current_descriptor == before.current_descriptor);
+    assert(after.cache_generation == before.cache_generation);
+    assert(s_load_calls == loads);
+    assert(fake_lvgl_object_create_count() == creates);
+    assert(surface_has_centered_source(screen, after.current_descriptor));
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(shared);
+}
+
+static void test_bottom_launcher_and_modal_input_lock(void)
+{
+    reset_fixture();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_root_page.build(screen);
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    const app_ui_msg_t message = catalog();
+    wallpaper_runtime_state(shared, &message);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    const size_t commands_before = s_command_count;
+
+    wallpaper_root_set_rebind_visible(true);
+    send_pointer(screen, LV_EVENT_PRESSED, 240, 200);
+    send_pointer(screen, LV_EVENT_PRESSING, 200, 200);
+    send_pointer(screen, LV_EVENT_RELEASED, 200, 200);
+    assert(s_command_count == commands_before);
+    wallpaper_root_set_rebind_visible(false);
+
+    send_pointer(screen, LV_EVENT_PRESSED, 180, 390);
+    send_pointer(screen, LV_EVENT_PRESSING, 180, 350);
+    send_pointer(screen, LV_EVENT_RELEASED, 180, 350);
+    assert(s_push_calls == 1U);
+    assert(strcmp(s_push_page, "launcher") == 0);
+    assert(s_push_transition == LV_LIB_PM_TRANSITION_UP);
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(shared);
+}
+
+static void test_surface_allocation_failure_keeps_navigation(void)
+{
+    reset_fixture();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    fake_lvgl_fail_create_after(0U);
+    wallpaper_root_page.build(screen);
+    assert(fake_lvgl_find_descendant_by_text(
+               screen, "Wallpaper unavailable") != NULL);
+    send_pointer(screen, LV_EVENT_PRESSED, 180, 390);
+    send_pointer(screen, LV_EVENT_PRESSING, 180, 350);
+    send_pointer(screen, LV_EVENT_RELEASED, 180, 350);
+    assert(s_push_calls == 1U);
+    assert(strcmp(s_push_page, "launcher") == 0);
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(wallpaper_runtime_shared());
+}
+
+int main(void)
+{
+    test_app_descriptor_is_management_and_state_feeds_runtime();
+    test_browse_uses_shared_runtime_and_typed_carousel();
+    test_hide_and_enter_reuse_resident_surface_and_cache();
+    test_bottom_launcher_and_modal_input_lock();
+    test_surface_allocation_failure_keeps_navigation();
+    puts("EEBADGE_WALLPAPER_ROOT_OK root=resident cache=shared gesture=12px");
+    return 0;
+}

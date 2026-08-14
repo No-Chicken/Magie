@@ -154,7 +154,7 @@ static void input_event_cb(lv_event_t *event)
                 lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN);
             if (result == ESP_ERR_NOT_FOUND) {
                 (void)lv_lib_pm_goto_root_ex(
-                    "home", LV_LIB_PM_TRANSITION_DOWN);
+                    "wallpaper", LV_LIB_PM_TRANSITION_DOWN);
             }
         } else if (owner == GESTURE_OWNER_WALLPAPER) {
             const size_t count = app_registry_count();

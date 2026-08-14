@@ -84,6 +84,7 @@ struct lv_obj_t {
     int32_t align;
     int32_t align_x;
     int32_t align_y;
+    bool align_set;
     int32_t radius;
     uint32_t flags;
     lv_color_t bg_color;
@@ -381,6 +382,7 @@ size_t fake_lvgl_event_count(const lv_obj_t *object,
 int32_t fake_lvgl_width(const lv_obj_t *object);
 int32_t fake_lvgl_height(const lv_obj_t *object);
 int32_t fake_lvgl_align(const lv_obj_t *object);
+bool fake_lvgl_align_was_set(const lv_obj_t *object);
 int32_t fake_lvgl_align_x(const lv_obj_t *object);
 int32_t fake_lvgl_align_y(const lv_obj_t *object);
 int32_t fake_lvgl_radius(const lv_obj_t *object);

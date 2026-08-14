@@ -5,13 +5,12 @@
 #include "common/app_registry.h"
 #include "common/ui_page_lifecycle.h"
 #include "pages/ui_page_startup.h"
-#include "pages/ui_page_home.h"
-#include "pages/ui_page_home_wallpaper.h"
 #include "pages/ui_page_home_panel.h"
 #include "pages/ui_wallpaper_rebind_modal.h"
 #include "pages/ui_page_settings.h"
 #include "pages/ui_page_launcher.h"
 #include "apps/wallpaper/wallpaper_app.h"
+#include "apps/wallpaper/wallpaper_root.h"
 #include "apps/weather/weather_app.h"
 #include "apps/pomodoro/pomodoro_app.h"
 #include "apps/codex_usage/codex_usage_app.h"
@@ -32,19 +31,22 @@ static void ui_poll_timer(lv_timer_t *t)
             continue;
         }
         if (msg.type == APP_UI_STATE_WALLPAPER) {
-            ui_page_home_state(&msg);
+            if (!app_registry_route_state(&msg)) {
+                wallpaper_app_state(&msg);
+            }
             ui_wallpaper_rebind_modal_state(&msg);
-            ui_page_home_wallpaper_set_rebind_visible(
+            wallpaper_root_set_rebind_visible(
                 ui_wallpaper_rebind_modal_visible());
+            continue;
         }
         (void)app_registry_route_state(&msg);
     }
 }
 
-static const ui_page_lifecycle_resident_t s_home_lifecycle = {
-    .page_name = "home",
-    .will_leave = ui_page_home_wallpaper_will_leave,
-    .did_enter = ui_page_home_wallpaper_did_enter,
+static const ui_page_lifecycle_resident_t s_wallpaper_lifecycle = {
+    .page_name = "wallpaper",
+    .will_leave = wallpaper_root_will_leave,
+    .did_enter = wallpaper_root_did_enter,
 };
 
 /* Channel 2: 广播事件 -> 当前页。这个 handler 跑在 event loop 任务里
@@ -80,9 +82,9 @@ void ui_init(void)
     lv_lib_pm_init();
     app_registry_init();
     lv_lib_pm_register(&ui_page_startup);
-    lv_lib_pm_register(&ui_page_home);
+    lv_lib_pm_register(&wallpaper_root_page);
     ESP_ERROR_CHECK(lv_lib_pm_set_resident_root(
-        "home", ui_page_home_wallpaper_did_hide));
+        "wallpaper", wallpaper_root_did_hide));
     lv_lib_pm_register(&ui_page_launcher);
     lv_lib_pm_register(&ui_page_settings);
     app_registry_register(&weather_app);
@@ -93,7 +95,7 @@ void ui_init(void)
     lv_lib_pm_register(pomodoro_app.page);
     app_registry_register(&codex_usage_app);
     lv_lib_pm_register(codex_usage_app.page);
-    ui_page_lifecycle_install(&s_home_lifecycle);
+    ui_page_lifecycle_install(&s_wallpaper_lifecycle);
 
     lv_timer_create(ui_poll_timer, 20, NULL);
 

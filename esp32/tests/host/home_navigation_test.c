@@ -474,7 +474,7 @@ static void test_launcher_uses_same_press_owner_release_arena(void)
     send_pointer(button, LV_EVENT_RELEASED, 180, 212);
     assert(s_pop_count == 2U);
     assert(s_root_count == 1U);
-    assert(strcmp(s_last_page, "home") == 0);
+    assert(strcmp(s_last_page, "wallpaper") == 0);
     assert(s_last_transition == LV_LIB_PM_TRANSITION_DOWN);
     send_pointer(button, LV_EVENT_RELEASED, 180, 212);
     assert(s_pop_count == 2U);

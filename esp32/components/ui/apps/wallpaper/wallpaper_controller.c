@@ -862,7 +862,7 @@ static void apply_state_message(const app_ui_msg_t *message)
         const bool navigated = pop_result == ESP_OK ||
             (pop_result == ESP_ERR_NOT_FOUND &&
              lv_lib_pm_goto_root_ex(
-                 "home", LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK);
+                 "wallpaper", LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK);
         if (!s_exit_dispatched && navigated) {
             wallpaper_runtime_set_cache_observer(
                 &s_runtime, NULL, NULL);

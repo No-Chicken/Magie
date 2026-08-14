@@ -681,7 +681,7 @@ esp_err_t lv_lib_pm_goto_root_ex(
     const char *name, lv_lib_pm_transition_t transition)
 {
     assert(name != NULL);
-    assert(strcmp(name, "home") == 0);
+    assert(strcmp(name, "wallpaper") == 0);
     assert(transition == LV_LIB_PM_TRANSITION_RIGHT);
     ++s_root_exit_count;
     return s_root_exit_result;

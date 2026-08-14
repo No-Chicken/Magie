@@ -1,0 +1,213 @@
+#include "wallpaper_root.h"
+
+#include "app_events.h"
+#include "gesture_router.h"
+#include "ui_metrics.h"
+#include "wallpaper_runtime.h"
+#include "wallpaper_surface.h"
+
+static wallpaper_surface_t s_surface;
+static gesture_router_t s_router;
+static lv_point_t s_press_origin;
+static bool s_surface_ready;
+static bool s_attached;
+static bool s_leaving;
+static bool s_rebind_visible;
+
+static wallpaper_runtime_t *runtime(void)
+{
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    if (!wallpaper_runtime_snapshot(shared, &snapshot)) {
+        (void)wallpaper_runtime_init(shared, NULL);
+    }
+    return shared;
+}
+
+static void request_catalog(void)
+{
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
+    (void)app_ui_command_post(&command);
+}
+
+static void update_obscured(void)
+{
+    wallpaper_runtime_set_obscured(
+        runtime(), s_leaving || s_rebind_visible || !s_attached);
+}
+
+static gesture_router_input_t gesture_input(lv_indev_t *indev)
+{
+    gesture_router_input_t input = {
+        .origin = s_press_origin,
+        .point = s_press_origin,
+        .display_width = ui_metrics_width(),
+        .display_height = ui_metrics_height(),
+        .top_edge_px = ui_metrics_top_edge(),
+        .bottom_edge_px = ui_metrics_bottom_edge(),
+        .modal_capture = s_rebind_visible,
+        .transition_active = lv_lib_pm_transition_active(),
+    };
+    if (indev != NULL) {
+        lv_indev_get_point(indev, &input.point);
+    }
+    return input;
+}
+
+static void input_event_cb(lv_event_t *event)
+{
+    lv_indev_t *indev = lv_indev_active();
+    if (indev == NULL) {
+        return;
+    }
+    const lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESSED) {
+        lv_indev_get_point(indev, &s_press_origin);
+        gesture_router_input_t input = gesture_input(indev);
+        input.origin = s_press_origin;
+        (void)gesture_router_press(&s_router, &input);
+        return;
+    }
+    if (code == LV_EVENT_PRESSING) {
+        gesture_router_input_t input = gesture_input(indev);
+        (void)gesture_router_update(&s_router, &input);
+        return;
+    }
+    if (code == LV_EVENT_RELEASED) {
+        const lv_point_t point = gesture_input(indev).point;
+        const gesture_owner_t owner = gesture_router_release(&s_router);
+        if (owner != GESTURE_OWNER_NONE) {
+            lv_indev_wait_release(indev);
+        }
+        if (owner == GESTURE_OWNER_LAUNCHER) {
+            (void)lv_lib_pm_push_ex(
+                "launcher", LV_LIB_PM_TRANSITION_UP);
+        } else if (owner == GESTURE_OWNER_WALLPAPER) {
+            (void)wallpaper_runtime_move(
+                runtime(), point.x < s_press_origin.x ? 1 : -1);
+        }
+        return;
+    }
+    if (code == LV_EVENT_PRESS_LOST) {
+        gesture_router_press_lost(&s_router);
+    } else if (code == LV_EVENT_INDEV_RESET) {
+        gesture_router_indev_reset(&s_router);
+    } else if (code == LV_EVENT_CANCEL) {
+        gesture_router_cancel(&s_router);
+    }
+}
+
+static void build(lv_obj_t *screen)
+{
+    if (screen == NULL) {
+        return;
+    }
+    lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(screen, LV_OBJ_FLAG_CLICKABLE);
+    gesture_router_init(&s_router);
+    lv_obj_add_event_cb(screen, input_event_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(screen, input_event_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(screen, input_event_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(screen, input_event_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(screen, input_event_cb, LV_EVENT_INDEV_RESET, NULL);
+    lv_obj_add_event_cb(screen, input_event_cb, LV_EVENT_CANCEL, NULL);
+
+    s_surface_ready = wallpaper_surface_build(&s_surface, screen, NULL);
+    if (s_surface_ready) {
+        lv_obj_set_size(
+            s_surface.root, ui_metrics_width(), ui_metrics_height());
+        lv_obj_center(s_surface.root);
+        lv_obj_remove_flag(
+            s_surface.root, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(s_surface.root, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(s_surface.root, 0, 0);
+        lv_obj_set_style_pad_all(s_surface.root, 0, 0);
+        lv_obj_center(s_surface.current_image);
+        lv_obj_center(s_surface.incoming_image);
+        lv_obj_center(s_surface.frame_image);
+        s_attached = wallpaper_runtime_attach(
+            runtime(), WALLPAPER_PRESENTATION_BROWSE, &s_surface);
+        if (!s_attached) {
+            wallpaper_surface_destroy(&s_surface);
+            s_surface_ready = false;
+        }
+    }
+    if (!s_surface_ready) {
+        lv_obj_t *fallback = lv_label_create(screen);
+        if (fallback != NULL) {
+            lv_label_set_text(fallback, "Wallpaper unavailable");
+            lv_obj_set_style_text_color(fallback, lv_color_white(), 0);
+            lv_obj_center(fallback);
+        }
+    }
+    s_leaving = false;
+    update_obscured();
+    request_catalog();
+}
+
+static void destroy(void)
+{
+    if (s_attached) {
+        wallpaper_runtime_detach(
+            runtime(), WALLPAPER_PRESENTATION_BROWSE);
+    }
+    s_attached = false;
+    if (s_surface_ready) {
+        wallpaper_surface_destroy(&s_surface);
+    }
+    s_surface_ready = false;
+    s_leaving = false;
+    gesture_router_cancel(&s_router);
+}
+
+void wallpaper_root_will_leave(void)
+{
+    s_leaving = true;
+    gesture_router_cancel(&s_router);
+    update_obscured();
+}
+
+void wallpaper_root_did_hide(void)
+{
+    s_leaving = true;
+    update_obscured();
+    if (s_attached) {
+        wallpaper_runtime_detach(
+            runtime(), WALLPAPER_PRESENTATION_BROWSE);
+        s_attached = false;
+    }
+}
+
+void wallpaper_root_did_enter(void)
+{
+    s_leaving = false;
+    bool reattached = false;
+    if (s_surface_ready && !s_attached) {
+        s_attached = wallpaper_runtime_attach(
+            runtime(), WALLPAPER_PRESENTATION_BROWSE, &s_surface);
+        reattached = s_attached;
+    }
+    update_obscured();
+    if (reattached) {
+        request_catalog();
+    }
+}
+
+void wallpaper_root_set_rebind_visible(bool visible)
+{
+    s_rebind_visible = visible;
+    if (visible) {
+        gesture_router_cancel(&s_router);
+    }
+    update_obscured();
+}
+
+const lv_lib_pm_page_t wallpaper_root_page = {
+    .name = "wallpaper",
+    .build = build,
+    .destroy = destroy,
+    .on_notify = NULL,
+};

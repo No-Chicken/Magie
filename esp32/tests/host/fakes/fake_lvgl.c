@@ -362,6 +362,7 @@ void lv_obj_align(lv_obj_t *object, int32_t align, int32_t x, int32_t y)
         object->align = align;
         object->align_x = x;
         object->align_y = y;
+        object->align_set = true;
     }
 }
 
@@ -1314,6 +1315,11 @@ int32_t fake_lvgl_height(const lv_obj_t *object)
 int32_t fake_lvgl_align(const lv_obj_t *object)
 {
     return lv_obj_is_valid(object) ? object->align : 0;
+}
+
+bool fake_lvgl_align_was_set(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) && object->align_set;
 }
 
 int32_t fake_lvgl_align_x(const lv_obj_t *object)

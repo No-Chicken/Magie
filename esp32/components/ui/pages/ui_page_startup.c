@@ -18,7 +18,7 @@ static void wallpaper_autostart_cb(lv_timer_t *timer)
 static void startup_done(void)
 {
     (void)lv_lib_pm_goto_root_ex(
-        "home", LV_LIB_PM_TRANSITION_NONE);
+        "wallpaper", LV_LIB_PM_TRANSITION_NONE);
 #if defined(CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS) && \
     CONFIG_EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS
     lv_timer_t *timer = lv_timer_create(
