@@ -176,6 +176,10 @@ static void original_slide_complete(int8_t direction, void *context)
 }
 
 static app_ui_msg_t catalog_message(void);
+static app_ui_msg_t transition_ack(
+    const app_ui_msg_t *initial, uint32_t sequence);
+static app_ui_msg_t final_next_state(
+    const app_ui_msg_t *initial, uint32_t sequence);
 static void build_surface(
     wallpaper_surface_t *surface, lv_obj_t **screen);
 static wallpaper_runtime_ports_t fake_runtime_ports(
@@ -663,6 +667,9 @@ static void test_logical_management_attachment_enforces_exclusive_owner(void)
     const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
     assert(wallpaper_runtime_init(&runtime, &ports));
 
+    assert(!wallpaper_runtime_attach(
+        &runtime, (wallpaper_presentation_t)99, NULL));
+
     assert(wallpaper_runtime_attach(
         &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
     assert(wallpaper_runtime_attach(
@@ -716,6 +723,13 @@ static void test_management_intent_and_ack_are_runtime_owned(void)
     assert(fake.posted_types[0] ==
            APP_UI_CMD_WALLPAPER_NEXT_PAGE);
 
+    wallpaper_runtime_neighbor_t reversed = {0};
+    assert(!wallpaper_runtime_management_move(
+        &runtime, -1, &reversed));
+    assert(fake.post_calls == 1U);
+    assert(runtime.pending_item_id == 33U);
+    assert(runtime.pending_direction == 1);
+
     ++message.sequence;
     message.payload.wallpaper.carousel.transition_active = 1U;
     message.payload.wallpaper.carousel.transition_direction = 1;
@@ -729,6 +743,308 @@ static void test_management_intent_and_ack_are_runtime_owned(void)
         &runtime, 33U, true));
     assert(fake.post_calls == 2U);
 
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_failed_management_cancel_retries_original_on_ack(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    assert(wallpaper_runtime_management_move(
+        &runtime, 1, &neighbor));
+    fake.post_result = false;
+    assert(!wallpaper_runtime_management_transition(
+        &runtime, 22U, false));
+    assert(fake.post_calls == 2U);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_PENDING);
+
+    fake.post_result = true;
+    const app_ui_msg_t ack = transition_ack(&initial, 8U);
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(fake.post_calls == 3U);
+    assert(fake.posted_types[2] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[2] == 22U);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_POSTED);
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(fake.post_calls == 3U);
+
+    app_ui_msg_t cancelled = initial;
+    cancelled.sequence = 9U;
+    wallpaper_runtime_state(&runtime, &cancelled);
+    assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
+    assert(wallpaper_runtime_management_move(
+        &runtime, -1, &neighbor));
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_timeout_cancel_failure_survives_equal_state_until_retry(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    assert(wallpaper_runtime_management_move(
+        &runtime, 1, &neighbor));
+
+    fake.clock_ms = WALLPAPER_RUNTIME_ACK_TIMEOUT_MS;
+    fake.post_result = false;
+    assert(!wallpaper_runtime_management_transition(
+        &runtime, 22U, false));
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_PENDING);
+    assert(runtime.cancel_item_id == 22U);
+
+    fake.post_result = true;
+    wallpaper_runtime_state(&runtime, &initial);
+    assert(fake.post_calls == 3U);
+    assert(fake.posted_types[2] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[2] == 22U);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_POSTED);
+
+    const app_ui_msg_t ack = transition_ack(&initial, 8U);
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(fake.post_calls == 3U);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_POSTED);
+    app_ui_msg_t cancelled = initial;
+    cancelled.sequence = 9U;
+    wallpaper_runtime_state(&runtime, &cancelled);
+    assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_cancel_waits_past_intermediate_target_final(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    assert(wallpaper_runtime_management_move(
+        &runtime, 1, &neighbor));
+    const app_ui_msg_t ack = transition_ack(&initial, 8U);
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(fake.posted_item_ids[1] == 33U);
+    assert(wallpaper_runtime_management_transition(
+        &runtime, 22U, false));
+    assert(fake.posted_item_ids[2] == 22U);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_POSTED);
+
+    const app_ui_msg_t target_final =
+        final_next_state(&initial, 9U);
+    wallpaper_runtime_state(&runtime, &target_final);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_POSTED);
+    assert(!wallpaper_runtime_management_move(
+        &runtime, -1, &neighbor));
+
+    app_ui_msg_t cancel_final = initial;
+    cancel_final.sequence = 10U;
+    wallpaper_runtime_state(&runtime, &cancel_final);
+    assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
+    assert(wallpaper_runtime_management_move(
+        &runtime, -1, &neighbor));
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_failed_fallback_select_fences_gesture_until_ack(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {
+        .post_result = false,
+        .fail_item_id = 22U,
+    };
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t state = catalog_message();
+    wallpaper_runtime_state(&runtime, &state);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    assert(fake.post_calls == 1U);
+    assert(fake.posted_item_ids[0] == 33U);
+
+    fake.post_result = true;
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    assert(!wallpaper_runtime_management_move(
+        &runtime, 1, &neighbor));
+    assert(fake.post_calls == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[1] == 33U);
+
+    ++state.sequence;
+    rotate_to_item(&state, 1U);
+    wallpaper_runtime_state(&runtime, &state);
+    assert(wallpaper_runtime_management_move(
+        &runtime, 1, &neighbor));
+    assert(fake.posted_types[2] == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_deferred_catalog_cancels_stale_fallback_retry(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {
+        .post_result = false,
+        .fail_item_id = 22U,
+    };
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    assert(fake.post_calls == 1U);
+    assert(fake.posted_item_ids[0] == 33U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+
+    app_ui_msg_t disjoint = initial;
+    disjoint.sequence = 8U;
+    disjoint.payload.wallpaper.carousel.catalog_revision = 4U;
+    disjoint.payload.wallpaper.carousel.selected_item_id = 55U;
+    disjoint.payload.wallpaper.carousel.previous.item =
+        item(44U, "wp_00000044.bin");
+    disjoint.payload.wallpaper.carousel.current.item =
+        item(55U, "wp_00000055.bin");
+    disjoint.payload.wallpaper.carousel.next.item =
+        item(66U, "wp_00000066.bin");
+    wallpaper_runtime_state_deferred(&runtime, &disjoint);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    fake.post_result = true;
+    fake_lvgl_fire_timers();
+    assert(fake.post_calls == 1U);
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
+    assert(snapshot.state_sequence == 8U);
+    assert(snapshot.selected_item_id == 55U);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_management_detach_cancels_recreated_fallback_timer(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {
+        .post_result = false,
+        .fail_item_id = 22U,
+    };
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t state = catalog_message();
+    wallpaper_runtime_state(&runtime, &state);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    assert(fake_lvgl_live_timer_count() == 1U);
+
+    ++state.sequence;
+    state.payload.wallpaper.ble_status =
+        APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING;
+    wallpaper_runtime_state_deferred(&runtime, &state);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_runtime_detach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_fallback_cannot_post_inside_active_transaction(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    assert(wallpaper_runtime_management_move(
+        &runtime, 1, &neighbor));
+
+    fake.fail_item_id = 22U;
+    app_ui_msg_t ack = transition_ack(&initial, 8U);
+    (void)snprintf(
+        ack.payload.wallpaper.carousel.current.item.blob_key,
+        sizeof(ack.payload.wallpaper.carousel.current.item.blob_key),
+        "%s", "wp_00000022_broken.bin");
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_SELECT_POSTED);
+    assert(runtime.fallback_item_id == 33U);
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_types[0] ==
+           APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[1] == 33U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_fallback_retry_after_move_expiry_is_out_of_band(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    assert(wallpaper_runtime_management_move(
+        &runtime, 1, &neighbor));
+
+    fake.fail_item_id = 22U;
+    app_ui_msg_t failed = initial;
+    failed.sequence = 8U;
+    (void)snprintf(
+        failed.payload.wallpaper.carousel.current.item.blob_key,
+        sizeof(failed.payload.wallpaper.carousel.current.item.blob_key),
+        "%s", "wp_00000022_broken.bin");
+    wallpaper_runtime_state(&runtime, &failed);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_MOVE_PENDING);
+    assert(runtime.fallback_item_id == 33U);
+    assert(fake.post_calls == 1U);
+
+    fake.clock_ms = WALLPAPER_RUNTIME_ACK_TIMEOUT_MS;
+    assert(!wallpaper_runtime_management_move(
+        &runtime, -1, &neighbor));
+    assert(fake.post_calls == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[1] == 33U);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -884,10 +1200,35 @@ static void test_transition_ack_posts_one_typed_selection_commit(void)
     message.payload.wallpaper.carousel.transition_direction = 1;
     message.payload.wallpaper.carousel.transition_target_item_id = 33U;
     message.payload.wallpaper.carousel.transition_target_visible_index = 2U;
+    message.payload.wallpaper.ble_status =
+        APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING;
+    message.payload.wallpaper.transfer_received_bytes = 123U;
+    message.payload.wallpaper.transfer_total_bytes = 456U;
+    message.payload.wallpaper.playback_item_id = 33U;
+    message.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    message.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_REVEALED;
+    message.payload.wallpaper.error_code =
+        APP_UI_WALLPAPER_ERROR_BUSY;
     wallpaper_runtime_state(&runtime, &message);
     assert(fake.post_calls == 2U);
     assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
     assert(fake.posted_item_ids[1] == 33U);
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
+    assert(snapshot.state_sequence == 8U);
+    assert(snapshot.state.ble_status ==
+           APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING);
+    assert(snapshot.state.transfer_received_bytes == 123U);
+    assert(snapshot.state.transfer_total_bytes == 456U);
+    assert(snapshot.state.playback_item_id == 33U);
+    assert(snapshot.state.playback_permission ==
+           APP_UI_WALLPAPER_PLAYBACK_ALLOWED);
+    assert(snapshot.state.delete_state ==
+           APP_UI_WALLPAPER_DELETE_REVEALED);
+    assert(snapshot.state.error_code ==
+           APP_UI_WALLPAPER_ERROR_BUSY);
 
     message.sequence = 9U;
     wallpaper_runtime_state(&runtime, &message);
@@ -1092,7 +1433,16 @@ static void test_ack_expiry_boundary_precedes_matching(void)
         assert(fake.post_calls == (elapsed == 499U ? 2U : 1U));
         assert(runtime.pending_item_id ==
                (elapsed == 499U ? 33U : 0U));
+        fake.clock_ms = 500U;
+        assert(!wallpaper_runtime_move(&runtime, -1));
+        assert(fake.post_calls == (elapsed == 499U ? 2U : 1U));
 
+        const app_ui_msg_t final = final_next_state(&initial, 9U);
+        wallpaper_runtime_state(&runtime, &final);
+        assert(wallpaper_runtime_move(&runtime, -1));
+        assert(fake.post_calls == (elapsed == 499U ? 3U : 2U));
+
+        fake_lvgl_finish_animations();
         wallpaper_runtime_detach(
             &runtime, WALLPAPER_PRESENTATION_BROWSE);
         wallpaper_surface_destroy(&surface);
@@ -1158,6 +1508,78 @@ static void test_removed_target_cannot_accept_stale_matching_ack(void)
     assert(runtime.pending_item_id == 0U);
 
     fake_lvgl_finish_animations();
+    wallpaper_runtime_detach(
+        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_surface_destroy(&surface);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_authoritative_cancel_reopens_acknowledged_transaction(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    wallpaper_surface_t surface = {0};
+    lv_obj_t *screen = NULL;
+    build_surface(&surface, &screen);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
+    assert(wallpaper_runtime_move(&runtime, 1));
+    fake_lvgl_finish_animations();
+    fake.clock_ms = 499U;
+    const app_ui_msg_t ack = transition_ack(&initial, 8U);
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_SELECT_POSTED);
+    assert(!wallpaper_runtime_move(&runtime, -1));
+
+    app_ui_msg_t cancelled = initial;
+    cancelled.sequence = 9U;
+    wallpaper_runtime_state(&runtime, &cancelled);
+    assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
+    assert(wallpaper_runtime_move(&runtime, -1));
+    fake_lvgl_finish_animations();
+    wallpaper_runtime_detach(
+        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_surface_destroy(&surface);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_acknowledged_select_post_failure_stays_fail_closed(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    wallpaper_surface_t surface = {0};
+    lv_obj_t *screen = NULL;
+    build_surface(&surface, &screen);
+    assert(wallpaper_runtime_attach(
+        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
+    assert(wallpaper_runtime_move(&runtime, 1));
+    fake_lvgl_finish_animations();
+    fake.clock_ms = 499U;
+    fake.post_result = false;
+    const app_ui_msg_t ack = transition_ack(&initial, 8U);
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_ACKNOWLEDGED);
+    fake.clock_ms = 1000U;
+    assert(!wallpaper_runtime_move(&runtime, -1));
+    assert(runtime.pending_item_id == 33U);
+
+    fake.post_result = true;
+    wallpaper_runtime_state(&runtime, &ack);
+    assert(runtime.transaction_phase ==
+           WALLPAPER_TRANSACTION_SELECT_POSTED);
+    assert(fake.post_calls == 3U);
     wallpaper_runtime_detach(
         &runtime, WALLPAPER_PRESENTATION_BROWSE);
     wallpaper_surface_destroy(&surface);
@@ -1402,6 +1824,87 @@ static void test_paced_stack_runtime_warms_one_entry_per_tick(void)
     wallpaper_runtime_deinit(&runtime);
 }
 
+static void test_deferred_state_rebases_paced_warm_atomically(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {0};
+    wallpaper_runtime_t runtime = {0};
+    wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    ports.paced_materialization = true;
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    fake_lvgl_fire_timers();
+    assert(fake.materialize_calls == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+
+    app_ui_msg_t disjoint = initial;
+    disjoint.sequence = 8U;
+    disjoint.payload.wallpaper.carousel.catalog_revision = 4U;
+    disjoint.payload.wallpaper.carousel.selected_item_id = 55U;
+    disjoint.payload.wallpaper.carousel.previous.item =
+        item(44U, "wp_00000044.bin");
+    disjoint.payload.wallpaper.carousel.current.item =
+        item(55U, "wp_00000055.bin");
+    disjoint.payload.wallpaper.carousel.next.item =
+        item(66U, "wp_00000066.bin");
+    wallpaper_runtime_state_deferred(&runtime, &disjoint);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    fake_lvgl_fire_timers();
+    assert(fake.materialize_calls == 1U);
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
+    assert(snapshot.state_sequence == 8U);
+    assert(snapshot.state.carousel.selected_item_id == 55U);
+    assert(snapshot.cache[0].item_id != 44U &&
+           snapshot.cache[1].item_id != 44U &&
+           snapshot.cache[2].item_id != 44U);
+
+    wallpaper_runtime_state(&runtime, &disjoint);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(fake.materialize_calls == 2U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(fake.materialize_calls == 3U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(fake.materialize_calls == 4U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
+    assert(snapshot.state.carousel.selected_item_id == 55U);
+    wallpaper_runtime_deinit(&runtime);
+
+    fake_lvgl_reset();
+    fake = (fake_runtime_t){0};
+    runtime = (wallpaper_runtime_t){0};
+    ports = fake_runtime_ports(&fake);
+    ports.paced_materialization = true;
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+    fake_lvgl_fire_timers();
+    assert(fake.materialize_calls == 1U);
+    app_ui_msg_t replaced = initial;
+    replaced.sequence = 8U;
+    (void)snprintf(
+        replaced.payload.wallpaper.carousel.current.item.blob_key,
+        sizeof(replaced.payload.wallpaper.carousel.current.item.blob_key),
+        "%s", "wp_00000022_v2.bin");
+    wallpaper_runtime_state_deferred(&runtime, &replaced);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(fake.materialize_calls == 1U);
+    assert(fake.release_calls == 0U);
+    wallpaper_runtime_state(&runtime, &replaced);
+    assert(fake.release_calls == 1U);
+    fake_lvgl_fire_timers();
+    assert(fake.materialize_calls == 2U);
+    assert(runtime.image_cache.entries[0].item_id == 22U);
+    assert(strcmp(runtime.image_cache.entries[0].blob_key,
+                  "wp_00000022_v2.bin") == 0);
+    wallpaper_runtime_deinit(&runtime);
+}
+
 static void test_browse_attach_retries_paced_failure_without_management(void)
 {
     fake_lvgl_reset();
@@ -1450,6 +1953,14 @@ int main(void)
     test_surface_attach_collision_is_fail_closed();
     test_logical_management_attachment_enforces_exclusive_owner();
     test_management_intent_and_ack_are_runtime_owned();
+    test_failed_management_cancel_retries_original_on_ack();
+    test_timeout_cancel_failure_survives_equal_state_until_retry();
+    test_cancel_waits_past_intermediate_target_final();
+    test_failed_fallback_select_fences_gesture_until_ack();
+    test_deferred_catalog_cancels_stale_fallback_retry();
+    test_management_detach_cancels_recreated_fallback_timer();
+    test_fallback_cannot_post_inside_active_transaction();
+    test_fallback_retry_after_move_expiry_is_out_of_band();
     test_management_detach_settles_committed_deferred_final();
     test_runtime_snapshot_owns_failed_selection_fallback();
     test_catalog_invalidation_cancels_backpressured_intent();
@@ -1462,6 +1973,8 @@ int main(void)
     test_ack_expiry_boundary_precedes_matching();
     test_ack_timeout_clock_wrap_is_safe();
     test_removed_target_cannot_accept_stale_matching_ack();
+    test_authoritative_cancel_reopens_acknowledged_transaction();
+    test_acknowledged_select_post_failure_stays_fail_closed();
     test_sequence_wrap_accepts_zero_after_uint32_max();
     test_attach_restores_callbacks_and_rejects_borrowed_surface();
     test_snapshot_is_read_only_at_expiry_boundary();
@@ -1469,6 +1982,7 @@ int main(void)
     test_detach_mid_slide_settles_runtime();
     test_completion_then_late_ack_does_not_snap_back();
     test_paced_stack_runtime_warms_one_entry_per_tick();
+    test_deferred_state_rebases_paced_warm_atomically();
     test_browse_attach_retries_paced_failure_without_management();
     return 0;
 }

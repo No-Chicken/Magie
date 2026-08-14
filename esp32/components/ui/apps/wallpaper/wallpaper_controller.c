@@ -795,6 +795,11 @@ void wallpaper_controller_destroy(void)
 
 void wallpaper_controller_enter(void)
 {
+    if (!wallpaper_runtime_attach(
+            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL)) {
+        s_session_active = false;
+        return;
+    }
     if (s_face != NULL && lv_obj_is_valid(s_face)) {
         wallpaper_runtime_set_cache_observer(
             &s_runtime, runtime_cache_changed, NULL);
@@ -840,7 +845,17 @@ static void apply_state_message(const app_ui_msg_t *message)
     }
     const app_ui_wallpaper_state_t incoming =
         message->payload.wallpaper;
+    app_ui_wallpaper_state_t comparable_current = s_state;
+    wallpaper_runtime_state(&s_runtime, message);
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    if (!wallpaper_runtime_snapshot(&s_runtime, &snapshot) ||
+        snapshot.state_sequence != message->sequence) {
+        return;
+    }
     if (incoming.exit_requested != 0U || incoming.page == 0U) {
+        s_state = snapshot.state;
+        s_state_sequence = snapshot.state_sequence;
+        s_state_seen = true;
         const esp_err_t pop_result = s_exit_dispatched
             ? ESP_ERR_INVALID_STATE
             : lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_RIGHT);
@@ -859,14 +874,6 @@ static void apply_state_message(const app_ui_msg_t *message)
             s_exit_dispatched = true;
             deactivate_session();
         }
-        return;
-    }
-
-    app_ui_wallpaper_state_t comparable_current = s_state;
-    wallpaper_runtime_state(&s_runtime, message);
-    wallpaper_runtime_snapshot_t snapshot = {0};
-    if (!wallpaper_runtime_snapshot(&s_runtime, &snapshot) ||
-        snapshot.state_sequence != message->sequence) {
         return;
     }
     const bool sequence_changed =

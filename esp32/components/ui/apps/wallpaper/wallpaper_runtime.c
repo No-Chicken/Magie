@@ -25,17 +25,14 @@ static bool schedule_warm(wallpaper_runtime_t *runtime);
 static void preview_reconcile_state(wallpaper_runtime_t *runtime);
 static void update_fallback(wallpaper_runtime_t *runtime);
 static void retry_failed(wallpaper_runtime_t *runtime);
+static bool schedule_fallback_retry(wallpaper_runtime_t *runtime);
 
 static void settle_cancelled_slide(wallpaper_runtime_t *runtime)
 {
     runtime->slide_active = false;
     runtime->slide_visual_committed = false;
-    if (runtime->slide_deferred_state_valid) {
-        const app_ui_msg_t deferred = runtime->slide_deferred_state;
-        runtime->slide_deferred_state_valid = false;
-        memset(&runtime->slide_deferred_state, 0,
-               sizeof(runtime->slide_deferred_state));
-        apply_state_now(runtime, &deferred);
+    if (runtime->state_reconcile_pending) {
+        apply_state_now(runtime, &runtime->accepted_state);
     }
 }
 
@@ -70,13 +67,9 @@ static void surface_slide_complete(int8_t direction, void *context)
     }
     runtime->slide_active = false;
     runtime->slide_visual_committed = true;
-    if (runtime->slide_deferred_state_valid) {
-        const app_ui_msg_t deferred = runtime->slide_deferred_state;
+    if (runtime->state_reconcile_pending) {
         runtime->slide_visual_committed = false;
-        runtime->slide_deferred_state_valid = false;
-        memset(&runtime->slide_deferred_state, 0,
-               sizeof(runtime->slide_deferred_state));
-        apply_state_now(runtime, &deferred);
+        apply_state_now(runtime, &runtime->accepted_state);
     }
 }
 
@@ -84,6 +77,12 @@ static bool sequence_before(uint32_t candidate, uint32_t baseline)
 {
     return candidate != baseline &&
            (uint32_t)(candidate - baseline) >= 0x80000000U;
+}
+
+static bool sequence_after(uint32_t candidate, uint32_t baseline)
+{
+    return candidate != baseline &&
+           !sequence_before(candidate, baseline);
 }
 
 static const app_ui_wallpaper_slot_t *slot_at(
@@ -333,15 +332,19 @@ static void refresh_surface(wallpaper_runtime_t *runtime)
 static void clear_pending(wallpaper_runtime_t *runtime)
 {
     runtime->pending_item_id = 0U;
+    runtime->cancel_item_id = 0U;
+    runtime->cancel_started_sequence = 0U;
     runtime->pending_direction = 0;
     runtime->pending_started_ms = 0U;
-    runtime->pending_select_posted = false;
+    runtime->transaction_phase = WALLPAPER_TRANSACTION_IDLE;
     runtime->management_visual_committed = false;
 }
 
 static void expire_pending(wallpaper_runtime_t *runtime)
 {
-    if (runtime == NULL || runtime->pending_item_id == 0U) {
+    if (runtime == NULL || runtime->pending_item_id == 0U ||
+        runtime->transaction_phase !=
+            WALLPAPER_TRANSACTION_MOVE_PENDING) {
         return;
     }
     const uint64_t elapsed =
@@ -351,6 +354,11 @@ static void expire_pending(wallpaper_runtime_t *runtime)
         return;
     }
     clear_pending(runtime);
+    if (runtime->presentation == WALLPAPER_PRESENTATION_MANAGEMENT &&
+        runtime->fallback_item_id != 0U &&
+        !runtime->fallback_select_posted) {
+        (void)schedule_fallback_retry(runtime);
+    }
     refresh_surface(runtime);
 }
 
@@ -393,6 +401,35 @@ static void accept_pending_state(
     const app_ui_wallpaper_state_t *state)
 {
     if (runtime->pending_item_id == 0U) {
+        if (runtime->transaction_phase !=
+                WALLPAPER_TRANSACTION_CANCEL_PENDING &&
+            runtime->transaction_phase !=
+                WALLPAPER_TRANSACTION_CANCEL_POSTED) {
+            return;
+        }
+    }
+    const bool cancellation_terminal =
+        state->carousel.transition_active == 0U &&
+        sequence_after(runtime->state_sequence,
+                       runtime->cancel_started_sequence) &&
+        (state->carousel.selected_item_id == runtime->cancel_item_id ||
+         (bounded_state(state) &&
+          !state_desires_item(state, runtime->cancel_item_id)));
+    if (runtime->transaction_phase ==
+            WALLPAPER_TRANSACTION_CANCEL_PENDING) {
+        if (cancellation_terminal) {
+            clear_pending(runtime);
+        } else if (post_select(runtime, runtime->cancel_item_id)) {
+            runtime->transaction_phase =
+                WALLPAPER_TRANSACTION_CANCEL_POSTED;
+        }
+        return;
+    }
+    if (runtime->transaction_phase ==
+            WALLPAPER_TRANSACTION_CANCEL_POSTED) {
+        if (cancellation_terminal) {
+            clear_pending(runtime);
+        }
         return;
     }
     if (state->carousel.selected_item_id == runtime->pending_item_id ||
@@ -400,7 +437,18 @@ static void accept_pending_state(
         clear_pending(runtime);
         return;
     }
-    if (runtime->pending_select_posted ||
+    if ((runtime->transaction_phase ==
+             WALLPAPER_TRANSACTION_ACKNOWLEDGED ||
+         runtime->transaction_phase ==
+             WALLPAPER_TRANSACTION_SELECT_POSTED) &&
+        state->carousel.transition_active == 0U) {
+        clear_pending(runtime);
+        return;
+    }
+    if ((runtime->transaction_phase !=
+             WALLPAPER_TRANSACTION_MOVE_PENDING &&
+         runtime->transaction_phase !=
+             WALLPAPER_TRANSACTION_ACKNOWLEDGED) ||
         state->carousel.transition_active == 0U ||
         state->carousel.transition_direction !=
             runtime->pending_direction ||
@@ -408,8 +456,11 @@ static void accept_pending_state(
             runtime->pending_item_id) {
         return;
     }
-    runtime->pending_select_posted = post_select(
-        runtime, runtime->pending_item_id);
+    runtime->transaction_phase = WALLPAPER_TRANSACTION_ACKNOWLEDGED;
+    if (post_select(runtime, runtime->pending_item_id)) {
+        runtime->transaction_phase =
+            WALLPAPER_TRANSACTION_SELECT_POSTED;
+    }
 }
 
 static void prepare_entry(
@@ -475,10 +526,54 @@ static const app_ui_wallpaper_slot_t *slot_for_visible_index(
 
 static void clear_fallback(wallpaper_runtime_t *runtime)
 {
+    if (runtime->fallback_retry_timer != NULL) {
+        lv_timer_del(runtime->fallback_retry_timer);
+        runtime->fallback_retry_timer = NULL;
+    }
     runtime->fallback_item_id = 0U;
     runtime->fallback_source_item_id = 0U;
     runtime->fallback_visible_index = 0U;
     runtime->fallback_select_posted = false;
+}
+
+static void fallback_retry_timer_cb(lv_timer_t *timer)
+{
+    wallpaper_runtime_t *runtime = lv_timer_get_user_data(timer);
+    if (runtime == NULL || timer != runtime->fallback_retry_timer) {
+        lv_timer_del(timer);
+        return;
+    }
+    runtime->fallback_retry_timer = NULL;
+    lv_timer_del(timer);
+    if (!runtime->initialized ||
+        runtime->presentation != WALLPAPER_PRESENTATION_MANAGEMENT ||
+        runtime->transaction_phase != WALLPAPER_TRANSACTION_IDLE ||
+        runtime->fallback_item_id == 0U ||
+        runtime->fallback_select_posted) {
+        return;
+    }
+    runtime->fallback_select_posted = post_select(
+        runtime, runtime->fallback_item_id);
+    if (!runtime->fallback_select_posted) {
+        (void)schedule_fallback_retry(runtime);
+    }
+}
+
+static bool schedule_fallback_retry(wallpaper_runtime_t *runtime)
+{
+    if (runtime == NULL || runtime->fallback_retry_timer != NULL ||
+        runtime->fallback_item_id == 0U ||
+        runtime->fallback_select_posted) {
+        return false;
+    }
+    runtime->fallback_retry_timer = lv_timer_create(
+        fallback_retry_timer_cb,
+        WALLPAPER_RUNTIME_WARM_DELAY_MS, runtime);
+    if (runtime->fallback_retry_timer == NULL) {
+        return false;
+    }
+    lv_timer_set_repeat_count(runtime->fallback_retry_timer, 1);
+    return true;
 }
 
 static void update_fallback(wallpaper_runtime_t *runtime)
@@ -523,9 +618,14 @@ static void update_fallback(wallpaper_runtime_t *runtime)
         runtime->fallback_select_posted = false;
     }
     if (runtime->presentation == WALLPAPER_PRESENTATION_MANAGEMENT &&
-        !runtime->fallback_select_posted) {
+        runtime->transaction_phase == WALLPAPER_TRANSACTION_IDLE &&
+        !runtime->fallback_select_posted &&
+        runtime->fallback_retry_timer == NULL) {
         runtime->fallback_select_posted = post_select(
             runtime, runtime->fallback_item_id);
+        if (!runtime->fallback_select_posted) {
+            (void)schedule_fallback_retry(runtime);
+        }
     }
 }
 
@@ -1176,6 +1276,7 @@ void wallpaper_runtime_deinit(wallpaper_runtime_t *runtime)
         runtime->cache_warm_timer = NULL;
         runtime->image_cache.warm_scheduled = false;
     }
+    clear_fallback(runtime);
     release_all(runtime);
     memset(runtime, 0, sizeof(*runtime));
 }
@@ -1191,7 +1292,8 @@ bool wallpaper_runtime_attach(
     wallpaper_surface_t *surface)
 {
     if (runtime == NULL || !runtime->initialized ||
-        presentation == WALLPAPER_PRESENTATION_NONE ||
+        presentation <= WALLPAPER_PRESENTATION_NONE ||
+        presentation > WALLPAPER_PRESENTATION_MANAGEMENT ||
         (presentation == WALLPAPER_PRESENTATION_BROWSE &&
          surface == NULL) ||
         (surface != NULL &&
@@ -1212,9 +1314,7 @@ bool wallpaper_runtime_attach(
     } else {
         runtime->presentation = presentation;
         if (runtime->state_reconcile_pending) {
-            runtime->state_reconcile_pending = false;
-            reconcile(runtime);
-            preview_reconcile_state(runtime);
+            apply_state_now(runtime, &runtime->accepted_state);
         }
         if (presentation == WALLPAPER_PRESENTATION_BROWSE ||
             surface == NULL) {
@@ -1246,6 +1346,13 @@ void wallpaper_runtime_detach(
         return;
     }
     if (presentation == WALLPAPER_PRESENTATION_MANAGEMENT) {
+        if (runtime->state_reconcile_pending) {
+            apply_state_now(runtime, &runtime->accepted_state);
+        }
+        if (runtime->fallback_retry_timer != NULL) {
+            lv_timer_del(runtime->fallback_retry_timer);
+            runtime->fallback_retry_timer = NULL;
+        }
         runtime->management_visual_committed = false;
         if (runtime->pending_item_id != 0U &&
             runtime->state.carousel.selected_item_id ==
@@ -1297,6 +1404,11 @@ static void accept_state(
     }
     runtime->state_sequence = message->sequence;
     runtime->state_seen = true;
+    runtime->accepted_state = *message;
+    if (runtime->fallback_retry_timer != NULL) {
+        lv_timer_del(runtime->fallback_retry_timer);
+        runtime->fallback_retry_timer = NULL;
+    }
     const app_ui_wallpaper_state_t *next = &message->payload.wallpaper;
     const bool matching_transition =
         runtime->pending_item_id != 0U &&
@@ -1315,19 +1427,32 @@ static void accept_state(
     }
     if (runtime->slide_active || runtime->slide_visual_committed) {
         if (matching_transition) {
+            runtime->state_reconcile_pending = true;
+            if (runtime->cache_warm_timer != NULL) {
+                lv_timer_del(runtime->cache_warm_timer);
+                runtime->cache_warm_timer = NULL;
+                runtime->image_cache.warm_scheduled = false;
+            }
             return;
         }
         if (runtime->slide_active) {
-            runtime->slide_deferred_state = *message;
-            runtime->slide_deferred_state_valid = true;
+            runtime->state_reconcile_pending = true;
+            if (runtime->cache_warm_timer != NULL) {
+                lv_timer_del(runtime->cache_warm_timer);
+                runtime->cache_warm_timer = NULL;
+                runtime->image_cache.warm_scheduled = false;
+            }
             return;
         }
         runtime->slide_visual_committed = false;
     }
     if (defer_reconcile) {
-        runtime->state = message->payload.wallpaper;
         runtime->state_reconcile_pending = true;
-        preview_reconcile_state(runtime);
+        if (runtime->cache_warm_timer != NULL) {
+            lv_timer_del(runtime->cache_warm_timer);
+            runtime->cache_warm_timer = NULL;
+            runtime->image_cache.warm_scheduled = false;
+        }
         return;
     }
     apply_state_now(runtime, message);
@@ -1354,7 +1479,8 @@ bool wallpaper_runtime_move(
         return false;
     }
     expire_pending(runtime);
-    if (runtime->pending_item_id != 0U ||
+    if (runtime->transaction_phase != WALLPAPER_TRANSACTION_IDLE ||
+        runtime->state.carousel.transition_active != 0U ||
         runtime->state.carousel.total_count <= 1U ||
         runtime->obscured ||
         !wallpaper_surface_can_slide(runtime->surface)) {
@@ -1384,7 +1510,7 @@ bool wallpaper_runtime_move(
     }
     runtime->pending_item_id = entry->item_id;
     runtime->pending_direction = direction;
-    runtime->pending_select_posted = false;
+    runtime->transaction_phase = WALLPAPER_TRANSACTION_MOVE_PENDING;
     runtime->pending_started_ms =
         runtime->ports.now_ms(runtime->ports.context);
     refresh_surface(runtime);
@@ -1410,11 +1536,12 @@ bool wallpaper_runtime_management_move(
         return false;
     }
     expire_pending(runtime);
-    if ((runtime->pending_item_id != 0U &&
-         runtime->pending_direction == direction) ||
+    if (runtime->transaction_phase != WALLPAPER_TRANSACTION_IDLE ||
+        runtime->state.carousel.transition_active != 0U ||
         runtime->obscured ||
         runtime->image_cache.warming ||
-        runtime->state.carousel.total_count <= 1U) {
+        runtime->state.carousel.total_count <= 1U ||
+        runtime->fallback_item_id != 0U) {
         return false;
     }
     const uint16_t focused =
@@ -1447,7 +1574,7 @@ bool wallpaper_runtime_management_move(
     }
     runtime->pending_item_id = entry->item_id;
     runtime->pending_direction = direction;
-    runtime->pending_select_posted = false;
+    runtime->transaction_phase = WALLPAPER_TRANSACTION_MOVE_PENDING;
     runtime->pending_started_ms =
         runtime->ports.now_ms(runtime->ports.context);
     *neighbor = (wallpaper_runtime_neighbor_t){
@@ -1470,19 +1597,18 @@ bool wallpaper_runtime_management_transition(
         if (runtime->pending_item_id != item_id) {
             return false;
         }
-        if (!runtime->pending_select_posted) {
-            runtime->pending_select_posted = post_select(
-                runtime, item_id);
-        }
-        if (runtime->pending_select_posted) {
-            runtime->management_visual_committed = true;
-        }
-        return runtime->pending_select_posted;
+        runtime->management_visual_committed = true;
+        return true;
     }
+    runtime->cancel_item_id = item_id;
+    runtime->cancel_started_sequence = runtime->state_sequence;
+    runtime->transaction_phase =
+        WALLPAPER_TRANSACTION_CANCEL_PENDING;
     if (!post_select(runtime, item_id)) {
         return false;
     }
-    clear_pending(runtime);
+    runtime->transaction_phase =
+        WALLPAPER_TRANSACTION_CANCEL_POSTED;
     return true;
 }
 
@@ -1504,12 +1630,15 @@ bool wallpaper_runtime_snapshot(
         find_ready(runtime, ids[1]);
     const wallpaper_cache_entry_t *next =
         find_ready(runtime, ids[2]);
-    app_ui_wallpaper_state_t presentation_state = runtime->state;
+    app_ui_wallpaper_state_t presentation_state =
+        runtime->state_reconcile_pending
+            ? runtime->accepted_state.payload.wallpaper
+            : runtime->state;
     const app_ui_wallpaper_slot_t *committed_slot = NULL;
     if (runtime->management_visual_committed &&
-        (runtime->state.carousel.selected_item_id !=
+        (presentation_state.carousel.selected_item_id !=
              runtime->pending_item_id ||
-         runtime->state.carousel.current.item.item_id !=
+         presentation_state.carousel.current.item.item_id !=
              runtime->pending_item_id)) {
         for (uint8_t index = 0U;
              index < WALLPAPER_RUNTIME_CACHE_SLOTS; ++index) {
@@ -1589,7 +1718,8 @@ bool wallpaper_runtime_snapshot(
         .current_descriptor = current != NULL
             ? current->descriptor : NULL,
         .next_descriptor = next != NULL ? next->descriptor : NULL,
-        .selected_item_id = runtime->state.carousel.selected_item_id,
+        .selected_item_id =
+            presentation_state.carousel.selected_item_id,
         .state_sequence = runtime->state_sequence,
         .cache_generation = runtime->image_cache.generation,
         .state = presentation_state,

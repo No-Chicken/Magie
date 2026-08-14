@@ -22,6 +22,15 @@ typedef enum {
 } wallpaper_presentation_t;
 
 typedef enum {
+    WALLPAPER_TRANSACTION_IDLE = 0,
+    WALLPAPER_TRANSACTION_MOVE_PENDING,
+    WALLPAPER_TRANSACTION_ACKNOWLEDGED,
+    WALLPAPER_TRANSACTION_SELECT_POSTED,
+    WALLPAPER_TRANSACTION_CANCEL_PENDING,
+    WALLPAPER_TRANSACTION_CANCEL_POSTED,
+} wallpaper_transaction_phase_t;
+
+typedef enum {
     WALLPAPER_CACHE_EMPTY = 0,
     WALLPAPER_CACHE_LOADING,
     WALLPAPER_CACHE_READY,
@@ -129,30 +138,32 @@ typedef struct {
     wallpaper_runtime_ports_t ports;
     wallpaper_image_cache_t image_cache;
     app_ui_wallpaper_state_t state;
-    app_ui_msg_t slide_deferred_state;
+    app_ui_msg_t accepted_state;
     wallpaper_surface_t *surface;
     wallpaper_surface_callbacks_t replaced_surface_callbacks;
     uint32_t state_sequence;
     uint32_t command_sequence;
     uint32_t pending_item_id;
+    uint32_t cancel_item_id;
+    uint32_t cancel_started_sequence;
     uint32_t fallback_item_id;
     uint32_t fallback_source_item_id;
     uint64_t pending_started_ms;
     uint16_t fallback_visible_index;
     wallpaper_presentation_t presentation;
+    wallpaper_transaction_phase_t transaction_phase;
     int8_t pending_direction;
     bool initialized;
     bool state_seen;
     bool state_reconcile_pending;
     bool obscured;
-    bool pending_select_posted;
     bool fallback_select_posted;
     bool management_visual_committed;
     bool slide_active;
     bool slide_visual_committed;
-    bool slide_deferred_state_valid;
     bool local_image_error;
     lv_timer_t *cache_warm_timer;
+    lv_timer_t *fallback_retry_timer;
     uint32_t cache_warm_timer_generation;
     wallpaper_runtime_cache_observer_t cache_observer;
     void *cache_observer_context;
