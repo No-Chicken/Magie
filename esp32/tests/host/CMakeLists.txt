@@ -40,6 +40,20 @@ add_custom_target(wallpaper_rgb565_blit_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_rgb565_blit_test>
     DEPENDS wallpaper_rgb565_blit_test)
 
+add_executable(wallpaper_surface_test
+    wallpaper_surface_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_surface.c)
+target_compile_features(wallpaper_surface_test PRIVATE c_std_11)
+target_compile_options(wallpaper_surface_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_surface_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common)
+add_custom_target(wallpaper_surface_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_surface_test>
+    DEPENDS wallpaper_surface_test)
+
 add_executable(home_wallpaper_test
     home_wallpaper_test.c
     fakes/fake_lvgl.c
