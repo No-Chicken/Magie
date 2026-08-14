@@ -344,6 +344,7 @@ void lv_screen_load_anim(lv_obj_t *screen, lv_screen_load_anim_t animation,
 lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period,
                             void *user_data);
 void lv_timer_set_repeat_count(lv_timer_t *timer, int32_t repeat_count);
+void *lv_timer_get_user_data(lv_timer_t *timer);
 void lv_timer_del(lv_timer_t *timer);
 
 void fake_lvgl_reset(void);

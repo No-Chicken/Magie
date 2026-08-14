@@ -253,6 +253,7 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_runtime.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_surface.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_view.c

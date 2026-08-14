@@ -119,11 +119,17 @@ static void slide_done_cb(lv_anim_t *animation)
         return;
     }
     wallpaper_surface_t *surface = state->surface;
+    const int8_t completed_direction = state->slide_direction;
     lv_obj_t *old_current = surface->current_image;
     surface->current_image = surface->incoming_image;
     surface->incoming_image = old_current;
     state->sliding = false;
     state->slide_direction = 0;
+    if (surface->callbacks.slide_complete != NULL) {
+        surface->callbacks.slide_complete(
+            completed_direction,
+            surface->callbacks.context);
+    }
 }
 
 static void configure_image(
@@ -207,6 +213,12 @@ bool wallpaper_surface_slide(wallpaper_surface_t *surface, int8_t direction)
         direction * lv_display_get_horizontal_resolution(NULL),
         WALLPAPER_SURFACE_SLIDE_MS, slide_done_cb);
     return true;
+}
+
+bool wallpaper_surface_can_slide(const wallpaper_surface_t *surface)
+{
+    const wallpaper_surface_state_t *state = find_state(surface);
+    return state != NULL && !surface->obscured && !state->sliding;
 }
 
 void wallpaper_surface_set_obscured(

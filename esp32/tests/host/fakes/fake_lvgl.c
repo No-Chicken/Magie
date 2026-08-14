@@ -7,6 +7,7 @@
 struct lv_timer_t {
     lv_timer_cb_t callback;
     uint32_t period_ms;
+    void *user_data;
     bool deleted;
 };
 
@@ -1050,7 +1051,6 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period,
                             void *user_data)
 {
     (void)period;
-    (void)user_data;
     if (s_fail_next_timer_create) {
         s_fail_next_timer_create = false;
         return NULL;
@@ -1061,6 +1061,7 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period,
             if (s_timers[index] != NULL) {
                 s_timers[index]->callback = callback;
                 s_timers[index]->period_ms = period;
+                s_timers[index]->user_data = user_data;
                 ++s_timer_create_count;
             }
             return s_timers[index];
@@ -1107,6 +1108,11 @@ static void fire_ready_timers(void)
             s_timers[index] = NULL;
         }
     }
+}
+
+void *lv_timer_get_user_data(lv_timer_t *timer)
+{
+    return timer != NULL ? timer->user_data : NULL;
 }
 
 void fake_lvgl_fire_timers_before_screen_transition(void)

@@ -7,8 +7,10 @@
 
 typedef struct {
     unsigned count;
+    unsigned slide_count;
     uint8_t slot;
     uint32_t sequence;
+    int8_t slide_direction;
 } retire_log_t;
 
 static void retire(uint8_t slot, uint32_t sequence, void *context)
@@ -17,6 +19,13 @@ static void retire(uint8_t slot, uint32_t sequence, void *context)
     ++log->count;
     log->slot = slot;
     log->sequence = sequence;
+}
+
+static void slide_complete(int8_t direction, void *context)
+{
+    retire_log_t *log = context;
+    ++log->slide_count;
+    log->slide_direction = direction;
 }
 
 static void slide_x(void *object, int32_t value)
@@ -52,6 +61,7 @@ static void reset_and_build(
     *retired = (retire_log_t){0};
     const wallpaper_surface_callbacks_t callbacks = {
         .frame_retired = retire,
+        .slide_complete = slide_complete,
         .context = retired,
     };
     assert(wallpaper_surface_build(surface, *screen, &callbacks));
@@ -107,6 +117,8 @@ static void test_slide_commits_only_on_completion(void)
     assert(fake_lvgl_image_source(surface.current_image) == &current);
     assert(fake_lvgl_image_source(surface.incoming_image) == &incoming);
     fake_lvgl_finish_animations();
+    assert(retired.slide_count == 1U);
+    assert(retired.slide_direction == 1);
     assert(fake_lvgl_image_source(surface.current_image) == &incoming);
     assert(fake_lvgl_image_source(surface.incoming_image) == &current);
     wallpaper_surface_destroy(&surface);

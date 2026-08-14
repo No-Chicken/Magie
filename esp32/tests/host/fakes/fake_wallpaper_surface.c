@@ -1,22 +1,23 @@
-#include "wallpaper_surface.h"
+#include "lv_lib_animation.h"
 
-bool wallpaper_surface_render(
-    wallpaper_surface_t *surface,
-    const wallpaper_surface_render_t *render)
+static void slide_x(void *object, int32_t value)
 {
-    return surface != NULL && render != NULL;
+    lv_obj_set_x(object, value);
 }
 
-bool wallpaper_surface_slide(
-    wallpaper_surface_t *surface, int8_t direction)
+void lv_lib_anim_slide_swap(
+    lv_obj_t *out, lv_obj_t *in, int32_t distance,
+    uint32_t duration_ms, lv_anim_completed_cb_t done_cb)
 {
-    return surface != NULL && (direction == -1 || direction == 1);
-}
-
-void wallpaper_surface_set_obscured(
-    wallpaper_surface_t *surface, bool obscured)
-{
-    if (surface != NULL) {
-        surface->obscured = obscured;
-    }
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_duration(&animation, duration_ms);
+    lv_anim_set_exec_cb(&animation, slide_x);
+    lv_anim_set_var(&animation, out);
+    lv_anim_set_values(&animation, 0, -distance);
+    (void)lv_anim_start(&animation);
+    lv_anim_set_var(&animation, in);
+    lv_anim_set_values(&animation, distance, 0);
+    lv_anim_set_ready_cb(&animation, done_cb);
+    (void)lv_anim_start(&animation);
 }
