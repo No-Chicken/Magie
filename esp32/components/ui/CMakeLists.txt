@@ -22,6 +22,7 @@ idf_component_register(
         "pages/ui_page_settings.c"
         "apps/wallpaper/wallpaper_app.c"
         "apps/wallpaper/wallpaper_controller.c"
+        "apps/wallpaper/wallpaper_runtime.c"
         "apps/wallpaper/wallpaper_surface.c"
         "apps/wallpaper/wallpaper_view.c"
         "apps/wallpaper/wallpaper_rgb565_blit.c"

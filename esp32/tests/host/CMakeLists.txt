@@ -54,6 +54,24 @@ add_custom_target(wallpaper_surface_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_surface_test>
     DEPENDS wallpaper_surface_test)
 
+add_executable(wallpaper_runtime_test
+    wallpaper_runtime_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_runtime.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_surface.c)
+target_compile_features(wallpaper_runtime_test PRIVATE c_std_11)
+target_compile_options(wallpaper_runtime_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_runtime_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common)
+add_custom_target(wallpaper_runtime_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_runtime_test>
+    DEPENDS wallpaper_runtime_test)
+
 add_executable(home_wallpaper_test
     home_wallpaper_test.c
     fakes/fake_lvgl.c
@@ -226,6 +244,7 @@ target_include_directories(lvgl_timer_ownership_test PRIVATE
 add_executable(app_interaction_bindings_test
     app_interaction_bindings_test.c
     fakes/fake_lvgl.c
+    fakes/fake_wallpaper_surface.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
@@ -233,6 +252,7 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper/wallpaper_asset_registry.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_runtime.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_view.c
@@ -263,6 +283,10 @@ target_include_directories(app_interaction_bindings_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather)
+
+add_custom_target(app_interaction_bindings_test_run
+    COMMAND $<TARGET_FILE:app_interaction_bindings_test>
+    DEPENDS app_interaction_bindings_test)
 
 add_executable(wallpaper_bsp_image_test
     app_interaction_bindings_test.c

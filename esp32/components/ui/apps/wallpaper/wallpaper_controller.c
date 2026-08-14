@@ -30,50 +30,53 @@ extern uint64_t wallpaper_controller_host_now_us(void);
 #define WALLPAPER_CAROUSEL_SLOTS 3U
 
 static lv_obj_t *s_face;
-static app_ui_wallpaper_state_t s_state;
-static wallpaper_image_cache_t s_cache;
-static uint32_t s_presented_current_item_id;
-static uint32_t s_presented_neighbor_id;
-static int8_t s_presented_neighbor_direction;
-static bool s_rendered;
-static bool s_exit_dispatched;
-static bool s_local_image_error;
-static uint32_t s_state_sequence;
-static app_ui_msg_t s_deferred_state;
-static bool s_deferred_state_valid;
-static bool s_session_active;
-static bool s_state_seen;
-static bool s_reentry_requires_newer;
-static bool s_session_sequence_floor_valid;
-static uint32_t s_session_sequence_floor;
-static lv_timer_t *s_cache_warm_timer;
-static uint32_t s_cache_warm_timer_generation;
-static uint32_t s_fallback_item_id;
-static uint32_t s_fallback_source_item_id;
-static uint16_t s_fallback_visible_index;
-static uint32_t s_fallback_select_pending_id;
-static uint32_t s_fallback_select_pending_source_id;
-static uint32_t s_committed_select_pending_id;
-static bsp_wallpaper_animation_player_t *s_animation_player;
-static lv_timer_t *s_preview_timer;
-static lv_timer_t *s_preview_retire_timer;
-static uint32_t s_preview_generation;
-static uint32_t s_preview_item_id;
-static uint32_t s_preview_stop_item_id;
-static uint32_t s_preview_request_sequence;
-static uint32_t s_playback_command_sequence;
-static bool s_preview_active;
-static bool s_preview_stop_posted;
-static bool s_preview_failure;
+/* Runtime-owned state; the remaining globals below are management chrome. */
+#define s_runtime (*wallpaper_runtime_shared())
+#define s_state (s_runtime.state)
+#define s_cache (s_runtime.image_cache)
+#define s_presented_current_item_id (s_runtime.presented_current_item_id)
+#define s_presented_neighbor_id (s_runtime.presented_neighbor_id)
+#define s_presented_neighbor_direction \
+    (s_runtime.presented_neighbor_direction)
+#define s_rendered (s_runtime.rendered)
+#define s_exit_dispatched (s_runtime.exit_dispatched)
+#define s_local_image_error (s_runtime.local_image_error)
+#define s_state_sequence (s_runtime.state_sequence)
+#define s_deferred_state (s_runtime.deferred_state)
+#define s_deferred_state_valid (s_runtime.deferred_state_valid)
+#define s_session_active (s_runtime.session_active)
+#define s_state_seen (s_runtime.state_seen)
+#define s_reentry_requires_newer (s_runtime.reentry_requires_newer)
+#define s_session_sequence_floor_valid \
+    (s_runtime.session_sequence_floor_valid)
+#define s_session_sequence_floor (s_runtime.session_sequence_floor)
+#define s_cache_warm_timer (s_runtime.cache_warm_timer)
+#define s_cache_warm_timer_generation \
+    (s_runtime.cache_warm_timer_generation)
+#define s_fallback_item_id (s_runtime.fallback_item_id)
+#define s_fallback_source_item_id (s_runtime.fallback_source_item_id)
+#define s_fallback_visible_index (s_runtime.fallback_visible_index)
+#define s_fallback_select_pending_id \
+    (s_runtime.fallback_select_pending_id)
+#define s_fallback_select_pending_source_id \
+    (s_runtime.fallback_select_pending_source_id)
+#define s_committed_select_pending_id \
+    (s_runtime.committed_select_pending_id)
+#define s_animation_player (s_runtime.animation_player)
+#define s_preview_timer (s_runtime.preview_timer)
+#define s_preview_retire_timer (s_runtime.preview_retire_timer)
+#define s_preview_generation (s_runtime.preview_generation)
+#define s_preview_item_id (s_runtime.preview_item_id)
+#define s_preview_stop_item_id (s_runtime.preview_stop_item_id)
+#define s_preview_request_sequence (s_runtime.preview_request_sequence)
+#define s_playback_command_sequence (s_runtime.playback_command_sequence)
+#define s_preview_active (s_runtime.preview_active)
+#define s_preview_stop_posted (s_runtime.preview_stop_posted)
+#define s_preview_failure (s_runtime.preview_failure)
+#define s_preview_frame_tokens (s_runtime.preview_frame_tokens)
+#define s_preview_frame_token_count (s_runtime.preview_frame_token_count)
 static bool s_radio_requested;
 static lv_timer_t *s_radio_stop_retry_timer;
-typedef struct {
-    uint8_t slot;
-    uint32_t sequence;
-} preview_frame_token_t;
-static preview_frame_token_t s_preview_frame_tokens[
-    WALLPAPER_PREVIEW_MAX_OUTSTANDING_FRAMES];
-static uint8_t s_preview_frame_token_count;
 
 static void render(void);
 static void cache_warm_next(void *raw_generation);
@@ -203,7 +206,8 @@ static bool preview_frame_token_add(uint8_t slot, uint32_t sequence)
         }
     }
     s_preview_frame_tokens[s_preview_frame_token_count++] =
-        (preview_frame_token_t){.slot = slot, .sequence = sequence};
+        (wallpaper_runtime_frame_token_t){
+            .slot = slot, .sequence = sequence};
     return true;
 }
 
@@ -1025,6 +1029,7 @@ static void cache_warm_next(void *raw_generation)
     }
 
     entry->state = WALLPAPER_CACHE_LOADING;
+    entry->attempt_sequence = s_state_sequence;
 #ifdef ESP_PLATFORM
     const int64_t started_us = esp_timer_get_time();
 #endif
@@ -1656,6 +1661,7 @@ static void render(void)
         }
     }
     wallpaper_view_render_data_t data = {
+        .presentation = WALLPAPER_PRESENTATION_MANAGEMENT,
         .current_image =
             current != NULL ? current->descriptor : NULL,
         .neighbor_image =
@@ -1705,6 +1711,10 @@ void wallpaper_controller_build(lv_obj_t *screen)
     if (screen == NULL) {
         return;
     }
+    if (!s_runtime.initialized) {
+        (void)wallpaper_runtime_init(&s_runtime, NULL);
+    }
+    s_runtime.management_warm_scheduler = true;
     cancel_cache_warm();
     preview_stop();
     clean_view();
@@ -1883,6 +1893,11 @@ static void apply_state_message(const app_ui_msg_t *message)
             s_state.hold_active != 0U,
             s_state.hold_percent);
     }
+    /* Keep the shared runtime as the authoritative typed-message ingress.
+       The legacy management renderer above still schedules warm work, while
+       runtime reconciliation observes the same cache entries and therefore
+       cannot create a second materialization. */
+    wallpaper_runtime_state(&s_runtime, message);
 }
 
 void wallpaper_controller_state(const app_ui_msg_t *message)

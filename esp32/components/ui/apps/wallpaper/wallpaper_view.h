@@ -7,6 +7,7 @@
 #include "app_events.h"
 #include "gesture_router.h"
 #include "lvgl.h"
+#include "wallpaper_runtime.h"
 
 #define WALLPAPER_VIEW_TITLE_BYTES 32U
 #define WALLPAPER_VIEW_STATUS_BYTES 24U
@@ -39,6 +40,7 @@ typedef enum {
 } wallpaper_view_mode_t;
 
 typedef struct {
+    wallpaper_presentation_t presentation;
     const lv_image_dsc_t *current_image;
     const lv_image_dsc_t *neighbor_image;
     uint32_t current_item_id;
