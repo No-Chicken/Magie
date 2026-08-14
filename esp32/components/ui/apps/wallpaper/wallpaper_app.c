@@ -1,6 +1,7 @@
 #include "wallpaper_app.h"
 
 #include "wallpaper_controller.h"
+#include "wallpaper_root.h"
 #include "wallpaper_runtime.h"
 
 static const lv_lib_pm_page_t s_page = {
@@ -20,6 +21,7 @@ void wallpaper_app_state(const app_ui_msg_t *message)
         (void)wallpaper_runtime_init(runtime, NULL);
     }
     wallpaper_runtime_state(runtime, message);
+    wallpaper_root_state_applied();
 }
 
 const ui_app_descriptor_t wallpaper_app = {

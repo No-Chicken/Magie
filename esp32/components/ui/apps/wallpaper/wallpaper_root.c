@@ -13,6 +13,8 @@ static bool s_surface_ready;
 static bool s_attached;
 static bool s_leaving;
 static bool s_rebind_visible;
+static bool s_observing_runtime;
+static bool s_preview_syncing;
 
 static wallpaper_runtime_t *runtime(void)
 {
@@ -42,6 +44,107 @@ static void update_obscured(void)
         obscured = s_rebind_visible;
     }
     wallpaper_runtime_set_obscured(shared, obscured);
+}
+
+static const app_ui_wallpaper_item_t *selected_item(
+    const wallpaper_runtime_snapshot_t *snapshot)
+{
+    if (snapshot == NULL || snapshot->selected_item_id == 0U) {
+        return NULL;
+    }
+    const app_ui_wallpaper_slot_t *slots[] = {
+        &snapshot->state.carousel.previous,
+        &snapshot->state.carousel.current,
+        &snapshot->state.carousel.next,
+    };
+    for (size_t index = 0U;
+         index < sizeof(slots) / sizeof(slots[0]); ++index) {
+        if (slots[index]->valid != 0U &&
+            slots[index]->item.available != 0U &&
+            slots[index]->item.item_id == snapshot->selected_item_id) {
+            return &slots[index]->item;
+        }
+    }
+    return NULL;
+}
+
+static bool selected_cache_ready(
+    const wallpaper_runtime_snapshot_t *snapshot, uint32_t item_id)
+{
+    if (snapshot == NULL || item_id == 0U) {
+        return false;
+    }
+    for (uint8_t index = 0U;
+         index < WALLPAPER_RUNTIME_CACHE_SLOTS; ++index) {
+        if (snapshot->cache[index].item_id == item_id &&
+            snapshot->cache[index].state == WALLPAPER_CACHE_READY &&
+            snapshot->cache[index].descriptor != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool present_preview_frame(
+    const lv_image_dsc_t *descriptor,
+    uint8_t slot, uint32_t sequence, void *context)
+{
+    wallpaper_runtime_t *shared = runtime();
+    return context == &s_surface && descriptor != NULL &&
+           s_surface_ready && s_attached && !s_leaving &&
+           !s_rebind_visible && !shared->obscured &&
+           shared->presentation == WALLPAPER_PRESENTATION_BROWSE &&
+           shared->surface == &s_surface &&
+           wallpaper_surface_set_frame(
+               &s_surface, descriptor, slot, sequence);
+}
+
+static void sync_preview(void *context)
+{
+    (void)context;
+    wallpaper_runtime_t *shared = runtime();
+    if (s_preview_syncing || !s_surface_ready || !s_attached ||
+        s_leaving || s_rebind_visible || shared->obscured ||
+        shared->presentation != WALLPAPER_PRESENTATION_BROWSE ||
+        shared->surface != &s_surface) {
+        return;
+    }
+    wallpaper_runtime_preview_snapshot_t preview = {0};
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    if (!wallpaper_runtime_preview_snapshot(shared, &preview) ||
+        preview.active || preview.failure ||
+        !wallpaper_runtime_snapshot(shared, &snapshot)) {
+        return;
+    }
+    const app_ui_wallpaper_item_t *item = selected_item(&snapshot);
+    if (item == NULL ||
+        item->media_kind != APP_UI_WALLPAPER_MEDIA_ANIMATION ||
+        !selected_cache_ready(&snapshot, item->item_id)) {
+        return;
+    }
+    s_preview_syncing = true;
+    (void)wallpaper_runtime_preview_request(
+        shared, item->item_id, present_preview_frame, &s_surface);
+    s_preview_syncing = false;
+}
+
+static void observe_runtime(void)
+{
+    if (!s_observing_runtime) {
+        wallpaper_runtime_set_cache_observer(
+            runtime(), sync_preview, NULL);
+        s_observing_runtime = true;
+    }
+    sync_preview(NULL);
+}
+
+static void stop_observing_runtime(void)
+{
+    if (!s_observing_runtime) {
+        return;
+    }
+    wallpaper_runtime_set_cache_observer(runtime(), NULL, NULL);
+    s_observing_runtime = false;
 }
 
 static gesture_router_input_t gesture_input(lv_indev_t *indev)
@@ -152,16 +255,25 @@ static void build(lv_obj_t *screen)
     }
     s_leaving = false;
     update_obscured();
+    if (s_attached) {
+        observe_runtime();
+    }
     request_catalog();
 }
 
 static void destroy(void)
 {
+    wallpaper_runtime_t *shared = runtime();
+    stop_observing_runtime();
+    wallpaper_runtime_set_obscured(shared, true);
     if (s_attached) {
         wallpaper_runtime_detach(
-            runtime(), WALLPAPER_PRESENTATION_BROWSE);
+            shared, WALLPAPER_PRESENTATION_BROWSE);
     }
     s_attached = false;
+    if (shared->frame_present_context == &s_surface) {
+        wallpaper_runtime_preview_stop(shared);
+    }
     if (s_surface_ready) {
         wallpaper_surface_destroy(&s_surface);
     }
@@ -180,6 +292,7 @@ void wallpaper_root_will_leave(void)
 void wallpaper_root_did_hide(void)
 {
     s_leaving = true;
+    stop_observing_runtime();
     update_obscured();
     if (s_attached) {
         wallpaper_runtime_detach(
@@ -201,6 +314,9 @@ void wallpaper_root_did_enter(void)
     if (reattached) {
         request_catalog();
     }
+    if (s_attached) {
+        observe_runtime();
+    }
 }
 
 void wallpaper_root_set_rebind_visible(bool visible)
@@ -210,6 +326,14 @@ void wallpaper_root_set_rebind_visible(bool visible)
         gesture_router_cancel(&s_router);
     }
     update_obscured();
+    if (!visible) {
+        sync_preview(NULL);
+    }
+}
+
+void wallpaper_root_state_applied(void)
+{
+    sync_preview(NULL);
 }
 
 const lv_lib_pm_page_t wallpaper_root_page = {

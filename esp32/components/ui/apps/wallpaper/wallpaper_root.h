@@ -13,6 +13,7 @@ void wallpaper_root_will_leave(void);
 void wallpaper_root_did_hide(void);
 void wallpaper_root_did_enter(void);
 void wallpaper_root_set_rebind_visible(bool visible);
+void wallpaper_root_state_applied(void);
 
 #ifdef __cplusplus
 }
