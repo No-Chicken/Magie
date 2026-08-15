@@ -116,10 +116,13 @@ if ($globalSettings -notmatch
     throw 'Global Settings does not own the top-layer 12px gesture sensor'
 }
 if ($uiSource -notmatch
-        'ui_global_settings_sheet_init\s*\(' -or
+        '(?s)ui_global_settings_sheet_init\s*\(\s*ui_global_settings_bridge_callbacks\s*\(\s*\)\s*\)' -or
     $globalSettingsBridge -notmatch
         '(?s)obscured_changed.*?wallpaper_root_set_settings_obscured.*?wallpaper_controller_set_settings_obscured') {
     throw 'ui_init does not install global Settings with attached Wallpaper obscuring'
+}
+if ($uiCmake -notmatch '"pages/ui_global_settings_bridge\.c"') {
+    throw 'UI component does not compile the global Settings bridge'
 }
 if ($modal -notmatch
         'ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)' -or
