@@ -1198,10 +1198,6 @@ if ($viewText -match
     '(?i)\b(?:wallpaper_repository|wallpaper_ble|ble_gap|ble_gatt)_\w+\s*\(') {
     throw 'Wallpaper View bypasses the Controller'
 }
-$wallpaperRootText = [IO.File]::ReadAllText(
-    (Join-Path $projectRoot (
-        'components/ui/apps/wallpaper/wallpaper_root.c')),
-    [Text.Encoding]::UTF8)
 $rebindModalText = [IO.File]::ReadAllText(
     (Join-Path $projectRoot (
         'components/ui/pages/ui_wallpaper_rebind_modal.c')),
@@ -1209,14 +1205,6 @@ $rebindModalText = [IO.File]::ReadAllText(
 $uiSourceText = [IO.File]::ReadAllText(
     (Join-Path $projectRoot 'components/ui/ui.c'),
     [Text.Encoding]::UTF8)
-if (-not $wallpaperRootText.Contains('app_ui_command_post(') -or
-    -not $wallpaperRootText.Contains(
-        'APP_UI_CMD_WALLPAPER_CATALOG_REQUEST') -or
-    -not $wallpaperRootText.Contains('WALLPAPER_PRESENTATION_BROWSE') -or
-    $wallpaperRootText -match
-        '(?i)wallpaper_(?:repository|transfer_service|ble_transport)_') {
-    throw 'Resident Wallpaper root bypasses typed events or the shared runtime'
-}
 if ($rebindModalText -match
         '(?i)bsp_wallpaper|wallpaper_(?:repository|transfer_service|' +
         'ble_transport|radio)|eebadge_(?:blob|kv|nvs|spiffs)' -or
@@ -1227,9 +1215,9 @@ if ($rebindModalText -match
 }
 if ($uiSourceText -notmatch (
         '(?s)app_registry_route_state\s*\(\s*&msg\s*\).*?' +
-        'wallpaper_app_state\s*\(\s*&msg\s*\).*?' +
-        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)')) {
-    throw 'Wallpaper state does not reach the active presentation and global modal'
+        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)') -or
+    $uiSourceText -match '\bwallpaper_app_state\s*\(') {
+    throw 'Wallpaper state does not use active app routing plus the global modal'
 }
 
 $taskRuntimeText = [IO.File]::ReadAllText(

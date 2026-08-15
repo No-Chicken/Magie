@@ -32,6 +32,7 @@ static uint32_t s_next_object_id;
 static uint32_t s_next_z_order;
 static uint32_t s_object_create_count;
 static uint32_t s_object_delete_count;
+static uint32_t s_invalidate_count;
 static lv_obj_t *s_active_screen;
 static lv_obj_t *s_loading_screen;
 static lv_obj_t *s_previous_screen;
@@ -76,6 +77,7 @@ void fake_lvgl_reset(void)
     s_next_z_order = 0U;
     s_object_create_count = 0U;
     s_object_delete_count = 0U;
+    s_invalidate_count = 0U;
     s_active_screen = NULL;
     s_loading_screen = NULL;
     s_previous_screen = NULL;
@@ -275,6 +277,13 @@ void lv_obj_set_y(lv_obj_t *object, int32_t y)
     if (lv_obj_is_valid(object)) {
         object->align_y = y;
     }
+}
+
+void lv_obj_invalidate(lv_obj_t *object)
+{
+    assert(object != NULL);
+    assert(!object->deleted);
+    ++s_invalidate_count;
 }
 
 void lv_obj_set_align(lv_obj_t *object, int32_t align)
@@ -1241,6 +1250,11 @@ uint32_t fake_lvgl_object_create_count(void)
 uint32_t fake_lvgl_object_delete_count(void)
 {
     return s_object_delete_count;
+}
+
+uint32_t fake_lvgl_invalidate_count(void)
+{
+    return s_invalidate_count;
 }
 
 uint32_t fake_lvgl_live_timer_count(void)

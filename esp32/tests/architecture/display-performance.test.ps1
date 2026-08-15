@@ -4,8 +4,6 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $modal = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
     'components/ui/pages/ui_wallpaper_rebind_modal.c'))
-$wallpaperRoot = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
-    'components/ui/apps/wallpaper/wallpaper_root.c'))
 $globalSettings = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
     'components/ui/pages/ui_global_settings_sheet.c'))
 $uiSource = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
@@ -94,14 +92,13 @@ foreach ($forbidden in @('status = "Pairing"', '"Code %.6s"')) {
 if ($uiSource -notmatch (
         '(?s)if\s*\(\s*msg\.type\s*==\s*APP_UI_STATE_WALLPAPER\s*\)' +
         '.*?app_registry_route_state\s*\(\s*&msg\s*\).*?' +
-        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\).*?' +
-        'wallpaper_root_set_rebind_visible\s*\(')) {
+        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)')) {
     throw 'Global modal is not routed independently of the active page'
 }
 if ($modal -notmatch
         'ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)' -or
-    $wallpaperRoot -notmatch
-        '(?s)wallpaper_root_set_rebind_visible\s*\(.*?update_obscured\s*\(\s*\)') {
+    $controller -notmatch
+        '(?s)management_obscured\s*\(.*?rebind_active_for\s*\(') {
     throw 'Visible global modal does not obscure the active Wallpaper presentation'
 }
 if ($globalSettings -notmatch

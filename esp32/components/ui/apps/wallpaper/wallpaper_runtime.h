@@ -16,12 +16,6 @@ extern "C" {
 #define WALLPAPER_RUNTIME_ACK_TIMEOUT_MS 500U
 
 typedef enum {
-    WALLPAPER_PRESENTATION_NONE = 0,
-    WALLPAPER_PRESENTATION_BROWSE,
-    WALLPAPER_PRESENTATION_MANAGEMENT,
-} wallpaper_presentation_t;
-
-typedef enum {
     WALLPAPER_TRANSACTION_IDLE = 0,
     WALLPAPER_TRANSACTION_MOVE_PENDING,
     WALLPAPER_TRANSACTION_ACKNOWLEDGED,
@@ -150,7 +144,6 @@ typedef struct {
     uint32_t fallback_source_item_id;
     uint64_t pending_started_ms;
     uint16_t fallback_visible_index;
-    wallpaper_presentation_t presentation;
     wallpaper_transaction_phase_t transaction_phase;
     int8_t pending_direction;
     bool initialized;
@@ -159,8 +152,6 @@ typedef struct {
     bool obscured;
     bool fallback_select_posted;
     bool management_visual_committed;
-    bool slide_active;
-    bool slide_visual_committed;
     bool local_image_error;
     lv_timer_t *cache_warm_timer;
     lv_timer_t *fallback_retry_timer;
@@ -193,22 +184,16 @@ bool wallpaper_runtime_init(
 void wallpaper_runtime_deinit(wallpaper_runtime_t *runtime);
 wallpaper_runtime_t *wallpaper_runtime_shared(void);
 bool wallpaper_runtime_attach(
-    wallpaper_runtime_t *runtime,
-    wallpaper_presentation_t presentation,
-    wallpaper_surface_t *surface);
-void wallpaper_runtime_detach(
-    wallpaper_runtime_t *runtime,
-    wallpaper_presentation_t presentation);
+    wallpaper_runtime_t *runtime, wallpaper_surface_t *surface);
+void wallpaper_runtime_detach(wallpaper_runtime_t *runtime);
 void wallpaper_runtime_state(
     wallpaper_runtime_t *runtime, const app_ui_msg_t *message);
 void wallpaper_runtime_state_deferred(
     wallpaper_runtime_t *runtime, const app_ui_msg_t *message);
 bool wallpaper_runtime_move(
-    wallpaper_runtime_t *runtime, int8_t direction);
-bool wallpaper_runtime_management_move(
     wallpaper_runtime_t *runtime, int8_t direction,
     wallpaper_runtime_neighbor_t *neighbor);
-bool wallpaper_runtime_management_transition(
+bool wallpaper_runtime_transition(
     wallpaper_runtime_t *runtime, uint32_t item_id, bool committed);
 bool wallpaper_runtime_snapshot(
     const wallpaper_runtime_t *runtime,

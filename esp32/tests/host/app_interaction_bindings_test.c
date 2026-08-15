@@ -244,7 +244,6 @@ int main(void)
 #include "ui_global_settings_sheet.h"
 #include "wallpaper_assets.h"
 #include "wallpaper_controller.h"
-#include "wallpaper_root.h"
 #include "wallpaper_view.h"
 #include "weather_animation.h"
 #include "weather_controller.h"
@@ -1225,8 +1224,7 @@ static void test_wallpaper_animation_preview_waits_for_matching_permission(void)
     assert(s_wallpaper_animation_start_count == 1U);
     assert(fake_lvgl_live_timer_count() == 1U);
     wallpaper_controller_leave();
-    assert(wallpaper_runtime_shared()->presentation ==
-           WALLPAPER_PRESENTATION_NONE);
+    assert(wallpaper_runtime_shared()->surface == NULL);
     wallpaper_controller_destroy();
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_RADIO_STOP] == 1U);

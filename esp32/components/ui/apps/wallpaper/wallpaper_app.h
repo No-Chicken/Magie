@@ -12,4 +12,3 @@ static inline bool wallpaper_app_state_valid(const app_ui_msg_t *message)
 }
 
 extern const ui_app_descriptor_t wallpaper_app;
-void wallpaper_app_state(const app_ui_msg_t *message);

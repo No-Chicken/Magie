@@ -65,7 +65,6 @@ $startup = Read-UiFile 'pages/ui_page_startup.c'
 $controller = Read-UiFile 'apps/wallpaper/wallpaper_controller.c'
 $runtime = Read-UiFile 'apps/wallpaper/wallpaper_runtime.c'
 $runtimeHeader = Read-UiFile 'apps/wallpaper/wallpaper_runtime.h'
-$root = Read-UiFile 'apps/wallpaper/wallpaper_root.c'
 $surface = Read-UiFile 'apps/wallpaper/wallpaper_surface.c'
 $view = Read-UiFile 'apps/wallpaper/wallpaper_view.c'
 $wallpaperApp = Read-UiFile 'apps/wallpaper/wallpaper_app.c'
@@ -77,8 +76,10 @@ $uiSource = Read-UiFile 'ui.c'
 $uiCmake = Read-UiFile 'CMakeLists.txt'
 $hostNavigation = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'tests/host/home_navigation_test.c')
-$wallpaperRootTest = Get-Content -Raw -LiteralPath (
-    Join-Path $projectRoot 'tests/host/wallpaper_root_test.c')
+$hostCmake = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'tests/host/CMakeLists.txt')
+$runtimeTest = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'tests/host/wallpaper_runtime_test.c')
 $architectureDocPaths = @(
     (Join-Path $repoRoot 'docs/architecture/firmware-architecture.md'),
     (Join-Path $repoRoot 'docs/handover/2026-08-11-main-dev-hybrid-integration.md'),
@@ -123,19 +124,21 @@ foreach ($hostContract in @(
     }
 }
 
-if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper"' -or
-    $wallpaperApp -match 'wallpaper_manage') {
-    throw 'Wallpaper app is not the sole ordinary wallpaper page'
+if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper"') {
+    throw 'Single Wallpaper page identity missing'
 }
-if ($uiSource -match
-        'lv_lib_pm_register\s*\(\s*&?\s*wallpaper_root_page') {
-    throw 'Dead compatibility Wallpaper root is still registered'
+if ($uiSource -match 'wallpaper_root' -or
+    $uiCmake -match 'wallpaper_root\.c' -or
+    $hostCmake -match
+        'wallpaper_root_test|wallpaper_root\.c|fake_wallpaper_surface' -or
+    ($runtime + $runtimeHeader + $controller + $view) -match
+        'WALLPAPER_PRESENTATION_|wallpaper_manage') {
+    throw 'Compiled dual Wallpaper topology remains'
 }
-if ([regex]::Matches($surface, 'lv_image_create\s*\(').Count -lt 3 -or
-    $view -notmatch 'wallpaper_surface_build\s*\(' -or
-    $view -notmatch 'wallpaper_surface_render\s*\(' -or
-    $view -notmatch 'wallpaper_surface_set_frame\s*\(') {
-    throw 'Browse and management do not share the native three-image surface'
+if ([regex]::Matches($surface, 'lv_image_create\s*\(').Count -ne 3 -or
+    $surface -notmatch 'lv_image_set_src\s*\(' -or
+    $surface -notmatch 'lv_obj_invalidate\s*\(') {
+    throw 'Wallpaper native LVGL refresh path is incomplete'
 }
 
 $bindings = Get-Content -Raw `
@@ -164,11 +167,64 @@ if ([regex]::Matches(
     throw 'Only helper body and three failed-build injections may call raw build'
 }
 
-if ($uiSource -match '\bwallpaper_app_state\s*\(') {
-    throw 'Production state pump still bypasses active app routing'
+$runtimeProduction = @(
+    (Read-UiFile 'apps/wallpaper/wallpaper_runtime.c'),
+    (Read-UiFile 'apps/wallpaper/wallpaper_controller.c')
+) -join "`n"
+if ([regex]::IsMatch(
+        $runtimeTest + "`n" + $runtimeProduction,
+        'wallpaper_runtime_attach\s*\([^;]{0,180}NULL\s*\)')) {
+    throw 'Final Wallpaper runtime/controller retains a logical NULL attach'
 }
-if ($wallpaperRootTest -notmatch '\bwallpaper_app_state\s*\(') {
-    throw 'Task 2 compatibility adapter lost its only caller early'
+if ([regex]::Matches(
+        $runtimeTest,
+        '\bbuild_and_attach_runtime_surface\s*\(').Count -ne 13) {
+    throw 'Twelve NULL-attach tests plus helper definition were not migrated'
+}
+
+$runtimeConsumers = @(
+    (Read-UiFile 'apps/wallpaper/wallpaper_runtime.h'),
+    (Read-UiFile 'apps/wallpaper/wallpaper_runtime.c'),
+    (Read-UiFile 'apps/wallpaper/wallpaper_controller.c'),
+    $runtimeTest,
+    $bindings
+) -join "`n"
+foreach ($retired in @(
+    'WALLPAPER_PRESENTATION_',
+    'wallpaper_runtime_compat_',
+    'wallpaper_runtime_management_move',
+    'wallpaper_runtime_management_transition'
+)) {
+    if ($runtimeConsumers.Contains($retired)) {
+        throw "Retired Wallpaper presentation API remains: $retired"
+    }
+}
+if ([regex]::IsMatch(
+        $runtimeConsumers,
+        'wallpaper_runtime_attach\s*\([^;]*WALLPAPER_PRESENTATION_')) {
+    throw 'Wallpaper attach still receives a presentation argument'
+}
+if ([regex]::IsMatch(
+        $runtimeConsumers,
+        'wallpaper_runtime_move\s*\(\s*&?[A-Za-z_][A-Za-z0-9_]*\s*,\s*-?[A-Za-z0-9_]+\s*\)')) {
+    throw 'Two-argument Wallpaper runtime move remains'
+}
+
+$slideAudit = & rg -n `
+    '\b(slide_complete|slide_active|slide_visual_committed|slide_count|slide_direction|slides|wallpaper_surface_can_slide|wallpaper_surface_slide)\b|surface_slide_complete|original_slide_complete|test_obscured_cancels_animation_without_clearing_sources' `
+    (Join-Path $uiRoot 'apps/wallpaper') `
+    (Join-Path $projectRoot 'tests/host/wallpaper_runtime_test.c') `
+    (Join-Path $projectRoot 'tests/host/wallpaper_surface_test.c')
+$slideExit = $LASTEXITCODE
+if ($slideExit -eq 0 -or $slideAudit) {
+    throw "Retired surface slide API/test remains:`n$slideAudit"
+}
+if ($slideExit -ne 1) {
+    throw "rg slide audit failed with exit $slideExit"
+}
+
+if (($uiSource + $wallpaperApp) -match '\bwallpaper_app_state\s*\(') {
+    throw 'Wallpaper state compatibility adapter remains'
 }
 
 foreach ($shape in @(
@@ -200,7 +256,7 @@ if ($controller -match
     throw 'Management Controller bypasses the shared runtime/typed-event boundary'
 }
 
-$productionWallpaper = $controller + "`n" + $runtime + "`n" + $root +
+$productionWallpaper = $controller + "`n" + $runtime +
     "`n" + $surface + "`n" + $view
 foreach ($retiredToken in @(
     'bsp_display_set_rgb565_pre_submit_callback',
@@ -228,7 +284,6 @@ if ($uiSource -notmatch
 }
 foreach ($source in @(
     'apps/wallpaper/wallpaper_runtime.c',
-    'apps/wallpaper/wallpaper_root.c',
     'apps/wallpaper/wallpaper_surface.c',
     'pages/ui_settings_panel.c',
     'pages/ui_global_settings_sheet.c'

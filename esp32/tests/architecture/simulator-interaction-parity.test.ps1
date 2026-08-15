@@ -267,11 +267,12 @@ if ($wallpaperView -match
 }
 if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper"' -or
     $wallpaperApp -match 'wallpaper_manage' -or
-    [regex]::Matches($wallpaperSurface, 'lv_image_create\s*\(').Count -lt 3 -or
+    [regex]::Matches($wallpaperSurface, 'lv_image_create\s*\(').Count -ne 3 -or
+    $wallpaperSurface -notmatch 'lv_obj_invalidate\s*\(' -or
     $wallpaperView -notmatch 'wallpaper_surface_build\s*\(' -or
     $wallpaperView -notmatch 'wallpaper_surface_render\s*\(' -or
     $wallpaperView -notmatch 'wallpaper_surface_set_frame\s*\(') {
-    throw 'Wallpaper management does not share the native LVGL surface'
+    throw 'Single Wallpaper does not own the native LVGL surface'
 }
 if ($wallpaperView -match
         'bsp_display_set_rgb565_pre_submit_callback|compose_rgb565_before_submit|wallpaper_rgb565_blit') {
@@ -606,11 +607,6 @@ foreach ($entry in @(
         Name = 'Firmware wallpaper_catalog_task_test'
         Text = $hostCMake
         Pattern = '(?s)add_executable\s*\(\s*wallpaper_catalog_task_test\b'
-    },
-    @{
-        Name = 'Firmware wallpaper_root_test'
-        Text = $hostCMake
-        Pattern = '(?s)add_executable\s*\(\s*wallpaper_root_test\b'
     },
     @{
         Name = 'Firmware wallpaper_rebind_modal_test'

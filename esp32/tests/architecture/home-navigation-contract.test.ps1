@@ -44,8 +44,6 @@ $gestureHeader = Get-Content -Raw (Join-Path $ui 'common/gesture_router.h')
 $gestureSource = Get-Content -Raw (Join-Path $ui 'common/gesture_router.c')
 $metricsHeader = Get-Content -Raw (Join-Path $ui 'common/ui_metrics.h')
 $metricsSource = Get-Content -Raw (Join-Path $ui 'common/ui_metrics.c')
-$wallpaperRoot = Get-Content -Raw (
-    Join-Path $ui 'apps/wallpaper/wallpaper_root.c')
 $wallpaperSurface = Get-Content -Raw (
     Join-Path $ui 'apps/wallpaper/wallpaper_surface.c')
 $wallpaperController = Get-Content -Raw (
@@ -147,7 +145,8 @@ if ($globalSettings -notmatch
 if ($uiSource -notmatch
         '(?s)ui_global_settings_sheet_init\s*\(\s*ui_global_settings_bridge_callbacks\s*\(\s*\)\s*\)' -or
     $globalSettingsBridge -notmatch
-        '(?s)obscured_changed.*?wallpaper_root_set_settings_obscured.*?wallpaper_controller_set_settings_obscured') {
+        '(?s)obscured_changed.*?wallpaper_controller_visit_active\s*\(.*?wallpaper_controller_set_settings_obscured' -or
+    $globalSettingsBridge -match 'wallpaper_root') {
     throw 'ui_init does not install global Settings with attached Wallpaper obscuring'
 }
 if ($uiCmake -notmatch '"pages/ui_global_settings_bridge\.c"') {
@@ -185,13 +184,6 @@ if (-not $uiCmake.Contains('common/ui_metrics.c')) {
 
 if ($startup -notmatch 'lv_lib_pm_goto_root_ex\s*\(\s*"launcher"') {
     throw 'Startup does not finish at Launcher'
-}
-if ($wallpaperRoot -notmatch '(?s)GESTURE_OWNER_LAUNCHER.*?lv_lib_pm_push_ex\s*\(\s*"launcher"\s*,\s*LV_LIB_PM_TRANSITION_UP') {
-    throw 'Wallpaper bottom swipe does not push Launcher upward'
-}
-if ($wallpaperRoot -notmatch 'Wallpaper unavailable' -or
-    $wallpaperRoot -notmatch 's_surface_ready\s*=\s*wallpaper_surface_build') {
-    throw 'Wallpaper root build failure does not visibly degrade'
 }
 if ($launcher -notmatch '(?s)lv_lib_pm_push_ex\s*\(.*?LV_LIB_PM_TRANSITION_LEFT') {
     throw 'Launcher does not push apps left'
@@ -253,8 +245,8 @@ if ($wallpaperView -match
 }
 if ([regex]::Matches($wallpaperSurface, 'lv_image_create\s*\(').Count -lt 3 -or
     $wallpaperController -notmatch
-        '(?s)wallpaper_view_surface\s*\(.*?wallpaper_runtime_attach\s*\(.*?WALLPAPER_PRESENTATION_MANAGEMENT') {
-    throw 'Wallpaper management is not physically attached to three native LVGL images'
+        '(?s)wallpaper_view_surface\s*\(.*?wallpaper_runtime_attach\s*\(\s*&s_runtime\s*,\s*wallpaper_view_surface\s*\(\s*\)') {
+    throw 'Wallpaper is not physically attached to three native LVGL images'
 }
 if ($lifecycle -notmatch '(?s)will_leave.*?deactivate' -or
     $lifecycle -notmatch '(?s)did_enter.*?activate') {
@@ -274,7 +266,7 @@ if ($appRegistry -match 'lv_lib_pm_set_observer\s*\(') {
 }
 
 $sheet = Get-Content -Raw (Join-Path $ui 'common/lv_lib_sheet.c')
-$navigationText = $pmSource + $gestureSource + $wallpaperRoot + $launcher +
+$navigationText = $pmSource + $gestureSource + $launcher +
     $startup + $lifecycle + $sheet + $globalSettings + $wallpaperSurface + $modal +
     $wallpaperView + $pomodoroView + $pageTransition
 if ($navigationText -match '(?<![0-9])(?:464|466)(?![0-9])') {

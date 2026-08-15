@@ -1257,7 +1257,6 @@ $requiredWallpaperFiles = @(
     'components/app/tasks/task_wallpaper.c',
     'components/ui/apps/wallpaper/wallpaper_controller.c',
     'components/ui/apps/wallpaper/wallpaper_runtime.c',
-    'components/ui/apps/wallpaper/wallpaper_root.c',
     'components/ui/apps/wallpaper/wallpaper_surface.c',
     'components/ui/apps/wallpaper/wallpaper_view.c',
     'components/ui/pages/ui_global_settings_sheet.c',

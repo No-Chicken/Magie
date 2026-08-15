@@ -113,28 +113,6 @@ uint64_t wallpaper_runtime_host_now_us(void)
     return 0U;
 }
 
-static void slide_x(void *object, int32_t value)
-{
-    lv_obj_set_x(object, value);
-}
-
-void lv_lib_anim_slide_swap(
-    lv_obj_t *out, lv_obj_t *in, int32_t distance,
-    uint32_t duration_ms, lv_anim_completed_cb_t done_cb)
-{
-    lv_anim_t animation;
-    lv_anim_init(&animation);
-    lv_anim_set_duration(&animation, duration_ms);
-    lv_anim_set_exec_cb(&animation, slide_x);
-    lv_anim_set_var(&animation, out);
-    lv_anim_set_values(&animation, 0, -distance);
-    (void)lv_anim_start(&animation);
-    lv_anim_set_var(&animation, in);
-    lv_anim_set_values(&animation, distance, 0);
-    lv_anim_set_ready_cb(&animation, done_cb);
-    (void)lv_anim_start(&animation);
-}
-
 typedef struct {
     unsigned materialize_calls;
     unsigned release_calls;
@@ -153,10 +131,8 @@ typedef struct {
 
 typedef struct {
     unsigned retired;
-    unsigned slides;
     uint8_t slot;
     uint32_t sequence;
-    int8_t direction;
 } surface_callback_log_t;
 
 static void original_frame_retired(
@@ -166,13 +142,6 @@ static void original_frame_retired(
     ++log->retired;
     log->slot = slot;
     log->sequence = sequence;
-}
-
-static void original_slide_complete(int8_t direction, void *context)
-{
-    surface_callback_log_t *log = context;
-    ++log->slides;
-    log->direction = direction;
 }
 
 static app_ui_msg_t catalog_message(void);
@@ -397,13 +366,12 @@ static void test_detach_retires_borrowed_animation_frame(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
+        &runtime, &surface));
     const lv_image_dsc_t frame = {.reserved = 91U};
     assert(wallpaper_runtime_borrow_frame(&runtime, 2U, 41U));
     assert(wallpaper_surface_set_frame(&surface, &frame, 2U, 41U));
 
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     assert(!surface.frame_borrowed);
     assert(fake.release_frame_calls == 1U);
     assert(fake.released_frame_slot == 2U);
@@ -483,50 +451,81 @@ static void build_surface(wallpaper_surface_t *surface, lv_obj_t **screen)
     assert(wallpaper_surface_build(surface, *screen, NULL));
 }
 
-static void test_presentation_handoff_keeps_shared_cache_identity(void)
+typedef struct {
+    wallpaper_surface_t surface;
+    lv_obj_t *screen;
+    bool attached;
+} runtime_surface_fixture_t;
+
+static void build_and_attach_runtime_surface(
+    wallpaper_runtime_t *runtime,
+    runtime_surface_fixture_t *fixture)
 {
-    fake_lvgl_reset();
-    fake_runtime_t fake = {0};
-    wallpaper_runtime_t runtime = {0};
+    assert(runtime != NULL);
+    assert(fixture != NULL);
+    memset(fixture, 0, sizeof(*fixture));
+    build_surface(&fixture->surface, &fixture->screen);
+    assert(wallpaper_runtime_attach(runtime, &fixture->surface));
+    fixture->attached = true;
+}
+
+static void detach_and_destroy_runtime_surface(
+    wallpaper_runtime_t *runtime,
+    runtime_surface_fixture_t *fixture)
+{
+    assert(runtime != NULL);
+    assert(fixture != NULL);
+    if (fixture->attached) {
+        wallpaper_runtime_detach(runtime);
+        fixture->attached = false;
+    }
+    wallpaper_surface_destroy(&fixture->surface);
+    lv_obj_delete(fixture->screen);
+    fixture->screen = NULL;
+}
+
+static bool runtime_move_and_commit(
+    wallpaper_runtime_t *runtime, int8_t direction)
+{
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    if (!wallpaper_runtime_move(runtime, direction, &neighbor)) {
+        return false;
+    }
+    return wallpaper_runtime_transition(
+        runtime, neighbor.item_id, true);
+}
+
+static void test_single_visit_attach_move_and_detach(void)
+{
+    fake_runtime_t fake = {.post_result = true};
     const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    wallpaper_runtime_t runtime = {0};
+    wallpaper_surface_t surface = {0};
+    lv_obj_t *screen = NULL;
+    app_ui_msg_t message = catalog_message();
     assert(wallpaper_runtime_init(&runtime, &ports));
-
-    const app_ui_msg_t message = catalog_message();
+    build_surface(&surface, &screen);
+    assert(wallpaper_runtime_attach(
+        &runtime, &surface));
     wallpaper_runtime_state(&runtime, &message);
+    fake_lvgl_fire_timers();
 
-    wallpaper_surface_t browse_surface = {0};
-    lv_obj_t *browse_screen = NULL;
-    build_surface(&browse_surface, &browse_screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &browse_surface));
-    wallpaper_runtime_snapshot_t browse = {0};
-    assert(wallpaper_runtime_snapshot(&runtime, &browse));
-    assert(browse.current_descriptor != NULL);
-    const unsigned materialized = fake.materialize_calls;
+    wallpaper_runtime_neighbor_t neighbor = {0};
+    assert(wallpaper_runtime_move(
+        &runtime, 1, &neighbor));
+    assert(neighbor.item_id ==
+           message.payload.wallpaper.carousel.next.item.item_id);
+    assert(wallpaper_runtime_transition(
+        &runtime, neighbor.item_id, true));
 
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    wallpaper_surface_t management_surface = {0};
-    lv_obj_t *management_screen = NULL;
-    build_surface(&management_surface, &management_screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT,
-        &management_surface));
-    wallpaper_runtime_snapshot_t management = {0};
-    assert(wallpaper_runtime_snapshot(&runtime, &management));
-
-    assert(management.current_descriptor == browse.current_descriptor);
-    assert(management.cache_generation == browse.cache_generation);
-    assert(management.selected_item_id == browse.selected_item_id);
-    assert(fake.materialize_calls == materialized);
-
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
-    wallpaper_surface_destroy(&management_surface);
-    wallpaper_surface_destroy(&browse_surface);
+    wallpaper_runtime_detach(&runtime);
+    wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
     assert(fake.release_calls == 3U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    lv_obj_delete(screen);
 }
+
 
 static void test_failed_neighbor_is_fail_closed_and_reattachable(void)
 {
@@ -542,28 +541,26 @@ static void test_failed_neighbor_is_fail_closed_and_reattachable(void)
     lv_obj_t *browse_screen = NULL;
     build_surface(&browse, &browse_screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &browse));
+        &runtime, &browse));
     wallpaper_runtime_snapshot_t snapshot = {0};
     assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
     assert(snapshot.current_descriptor != NULL);
     assert(snapshot.next_descriptor == NULL);
-    assert(!wallpaper_runtime_move(&runtime, 1));
+    assert(!runtime_move_and_commit(&runtime, 1));
     const unsigned attempts = fake.materialize_calls;
 
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_t management = {0};
     lv_obj_t *management_screen = NULL;
     build_surface(&management, &management_screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, &management));
+        &runtime, &management));
     assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
     assert(snapshot.current_descriptor != NULL);
     assert(snapshot.next_descriptor == NULL);
-    assert(fake.materialize_calls == attempts);
+    assert(fake.materialize_calls == attempts + 1U);
 
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&management);
     wallpaper_surface_destroy(&browse);
     wallpaper_runtime_deinit(&runtime);
@@ -609,98 +606,24 @@ static void test_command_failure_rolls_back_and_ack_timeout_reopens_move(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
+        &runtime, &surface));
 
-    assert(!wallpaper_runtime_move(&runtime, 1));
+    assert(!runtime_move_and_commit(&runtime, 1));
     fake.post_result = true;
-    assert(wallpaper_runtime_move(&runtime, 1));
+    assert(runtime_move_and_commit(&runtime, 1));
     fake_lvgl_finish_animations();
-    assert(!wallpaper_runtime_move(&runtime, -1));
+    assert(!runtime_move_and_commit(&runtime, -1));
     fake.clock_ms = WALLPAPER_RUNTIME_ACK_TIMEOUT_MS + 1U;
-    assert(wallpaper_runtime_move(&runtime, -1));
+    assert(runtime_move_and_commit(&runtime, -1));
     assert(fake.post_calls == 3U);
 
     fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
 
-static void test_surface_attach_collision_is_fail_closed(void)
-{
-    fake_lvgl_reset();
-    fake_runtime_t fake = {0};
-    wallpaper_runtime_t runtime = {0};
-    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
-    assert(wallpaper_runtime_init(&runtime, &ports));
-    wallpaper_surface_t browse = {0};
-    wallpaper_surface_t management = {0};
-    lv_obj_t *browse_screen = NULL;
-    lv_obj_t *management_screen = NULL;
-    build_surface(&browse, &browse_screen);
-    build_surface(&management, &management_screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &browse));
-    assert(!wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, &management));
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
-    assert(!wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, &management));
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, &management));
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
-    wallpaper_surface_destroy(&management);
-    wallpaper_surface_destroy(&browse);
-    wallpaper_runtime_deinit(&runtime);
-}
 
-static void test_logical_management_attachment_enforces_exclusive_owner(void)
-{
-    fake_lvgl_reset();
-    fake_runtime_t fake = {0};
-    wallpaper_runtime_t runtime = {0};
-    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
-    assert(wallpaper_runtime_init(&runtime, &ports));
-
-    assert(!wallpaper_runtime_attach(
-        &runtime, (wallpaper_presentation_t)99, NULL));
-
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
-    wallpaper_surface_t browse = {0};
-    wallpaper_surface_t management = {0};
-    lv_obj_t *browse_screen = NULL;
-    lv_obj_t *management_screen = NULL;
-    build_surface(&browse, &browse_screen);
-    build_surface(&management, &management_screen);
-    assert(!wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &browse));
-
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    assert(!wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &browse));
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, &management));
-    assert(runtime.surface == &management);
-
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &browse));
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    wallpaper_surface_destroy(&management);
-    wallpaper_surface_destroy(&browse);
-    wallpaper_runtime_deinit(&runtime);
-}
 
 static void test_management_intent_and_ack_are_runtime_owned(void)
 {
@@ -711,11 +634,11 @@ static void test_management_intent_and_ack_are_runtime_owned(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     app_ui_msg_t message = catalog_message();
     wallpaper_runtime_state(&runtime, &message);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
 
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
     assert(neighbor.item_id == 33U);
     assert(neighbor.descriptor != NULL);
@@ -724,7 +647,7 @@ static void test_management_intent_and_ack_are_runtime_owned(void)
            APP_UI_CMD_WALLPAPER_NEXT_PAGE);
 
     wallpaper_runtime_neighbor_t reversed = {0};
-    assert(!wallpaper_runtime_management_move(
+    assert(!wallpaper_runtime_move(
         &runtime, -1, &reversed));
     assert(fake.post_calls == 1U);
     assert(runtime.pending_item_id == 33U);
@@ -739,10 +662,11 @@ static void test_management_intent_and_ack_are_runtime_owned(void)
     assert(fake.post_calls == 2U);
     assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
     assert(fake.posted_item_ids[1] == 33U);
-    assert(wallpaper_runtime_management_transition(
+    assert(wallpaper_runtime_transition(
         &runtime, 33U, true));
     assert(fake.post_calls == 2U);
 
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -755,13 +679,13 @@ static void test_failed_management_cancel_retries_original_on_ack(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     const app_ui_msg_t initial = catalog_message();
     wallpaper_runtime_state(&runtime, &initial);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
     fake.post_result = false;
-    assert(!wallpaper_runtime_management_transition(
+    assert(!wallpaper_runtime_transition(
         &runtime, 22U, false));
     assert(fake.post_calls == 2U);
     assert(runtime.transaction_phase ==
@@ -782,8 +706,9 @@ static void test_failed_management_cancel_retries_original_on_ack(void)
     cancelled.sequence = 9U;
     wallpaper_runtime_state(&runtime, &cancelled);
     assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, -1, &neighbor));
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -796,15 +721,15 @@ static void test_timeout_cancel_failure_survives_equal_state_until_retry(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     const app_ui_msg_t initial = catalog_message();
     wallpaper_runtime_state(&runtime, &initial);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
 
     fake.clock_ms = WALLPAPER_RUNTIME_ACK_TIMEOUT_MS;
     fake.post_result = false;
-    assert(!wallpaper_runtime_management_transition(
+    assert(!wallpaper_runtime_transition(
         &runtime, 22U, false));
     assert(runtime.transaction_phase ==
            WALLPAPER_TRANSACTION_CANCEL_PENDING);
@@ -827,6 +752,7 @@ static void test_timeout_cancel_failure_survives_equal_state_until_retry(void)
     cancelled.sequence = 9U;
     wallpaper_runtime_state(&runtime, &cancelled);
     assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -839,15 +765,15 @@ static void test_cancel_waits_past_intermediate_target_final(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     const app_ui_msg_t initial = catalog_message();
     wallpaper_runtime_state(&runtime, &initial);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
     const app_ui_msg_t ack = transition_ack(&initial, 8U);
     wallpaper_runtime_state(&runtime, &ack);
     assert(fake.posted_item_ids[1] == 33U);
-    assert(wallpaper_runtime_management_transition(
+    assert(wallpaper_runtime_transition(
         &runtime, 22U, false));
     assert(fake.posted_item_ids[2] == 22U);
     assert(runtime.transaction_phase ==
@@ -858,15 +784,16 @@ static void test_cancel_waits_past_intermediate_target_final(void)
     wallpaper_runtime_state(&runtime, &target_final);
     assert(runtime.transaction_phase ==
            WALLPAPER_TRANSACTION_CANCEL_POSTED);
-    assert(!wallpaper_runtime_management_move(
+    assert(!wallpaper_runtime_move(
         &runtime, -1, &neighbor));
 
     app_ui_msg_t cancel_final = initial;
     cancel_final.sequence = 10U;
     wallpaper_runtime_state(&runtime, &cancel_final);
     assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, -1, &neighbor));
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -882,28 +809,29 @@ static void test_failed_fallback_select_fences_gesture_until_ack(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     app_ui_msg_t state = catalog_message();
     wallpaper_runtime_state(&runtime, &state);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
-    assert(fake.post_calls == 1U);
-    assert(fake.posted_item_ids[0] == 33U);
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_item_ids[1] == 33U);
 
     fake.post_result = true;
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(!wallpaper_runtime_management_move(
+    assert(!wallpaper_runtime_move(
         &runtime, 1, &neighbor));
-    assert(fake.post_calls == 1U);
+    assert(fake.post_calls == 2U);
     assert(fake_lvgl_live_timer_count() == 1U);
     fake_lvgl_fire_timers();
-    assert(fake.post_calls == 2U);
-    assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
-    assert(fake.posted_item_ids[1] == 33U);
+    assert(fake.post_calls == 3U);
+    assert(fake.posted_types[2] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[2] == 33U);
 
     ++state.sequence;
     rotate_to_item(&state, 1U);
     wallpaper_runtime_state(&runtime, &state);
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
-    assert(fake.posted_types[2] == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    assert(fake.posted_types[3] == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -919,10 +847,10 @@ static void test_deferred_catalog_cancels_stale_fallback_retry(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     const app_ui_msg_t initial = catalog_message();
     wallpaper_runtime_state(&runtime, &initial);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
-    assert(fake.post_calls == 1U);
-    assert(fake.posted_item_ids[0] == 33U);
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_item_ids[1] == 33U);
     assert(fake_lvgl_live_timer_count() == 1U);
 
     app_ui_msg_t disjoint = initial;
@@ -939,11 +867,12 @@ static void test_deferred_catalog_cancels_stale_fallback_retry(void)
     assert(fake_lvgl_live_timer_count() == 0U);
     fake.post_result = true;
     fake_lvgl_fire_timers();
-    assert(fake.post_calls == 1U);
+    assert(fake.post_calls == 2U);
     wallpaper_runtime_snapshot_t snapshot = {0};
     assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
     assert(snapshot.state_sequence == 8U);
     assert(snapshot.selected_item_id == 55U);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -959,8 +888,8 @@ static void test_management_detach_cancels_recreated_fallback_timer(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     app_ui_msg_t state = catalog_message();
     wallpaper_runtime_state(&runtime, &state);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
     assert(fake_lvgl_live_timer_count() == 1U);
 
     ++state.sequence;
@@ -968,8 +897,7 @@ static void test_management_detach_cancels_recreated_fallback_timer(void)
         APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING;
     wallpaper_runtime_state_deferred(&runtime, &state);
     assert(fake_lvgl_live_timer_count() == 0U);
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     assert(fake_lvgl_live_timer_count() == 0U);
     wallpaper_runtime_deinit(&runtime);
 }
@@ -983,10 +911,10 @@ static void test_fallback_cannot_post_inside_active_transaction(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     const app_ui_msg_t initial = catalog_message();
     wallpaper_runtime_state(&runtime, &initial);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
 
     fake.fail_item_id = 22U;
@@ -1005,6 +933,7 @@ static void test_fallback_cannot_post_inside_active_transaction(void)
     assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
     assert(fake.posted_item_ids[1] == 33U);
     assert(fake_lvgl_live_timer_count() == 0U);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -1017,10 +946,10 @@ static void test_expired_active_ack_cannot_post_fallback_select(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     const app_ui_msg_t initial = catalog_message();
     wallpaper_runtime_state(&runtime, &initial);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
 
     fake.clock_ms = WALLPAPER_RUNTIME_ACK_TIMEOUT_MS;
@@ -1056,6 +985,7 @@ static void test_expired_active_ack_cannot_post_fallback_select(void)
     assert(fake_lvgl_live_timer_count() == 0U);
     wallpaper_runtime_state(&runtime, &settled);
     assert(fake.post_calls == 3U);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -1068,10 +998,10 @@ static void test_fallback_retry_after_move_expiry_is_out_of_band(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     const app_ui_msg_t initial = catalog_message();
     wallpaper_runtime_state(&runtime, &initial);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
 
     fake.fail_item_id = 22U;
@@ -1088,7 +1018,7 @@ static void test_fallback_retry_after_move_expiry_is_out_of_band(void)
     assert(fake.post_calls == 1U);
 
     fake.clock_ms = WALLPAPER_RUNTIME_ACK_TIMEOUT_MS;
-    assert(!wallpaper_runtime_management_move(
+    assert(!wallpaper_runtime_move(
         &runtime, -1, &neighbor));
     assert(fake.post_calls == 1U);
     assert(fake_lvgl_live_timer_count() == 1U);
@@ -1096,6 +1026,7 @@ static void test_fallback_retry_after_move_expiry_is_out_of_band(void)
     assert(fake.post_calls == 2U);
     assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
     assert(fake.posted_item_ids[1] == 33U);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -1108,13 +1039,13 @@ static void test_management_detach_settles_committed_deferred_final(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     app_ui_msg_t message = catalog_message();
     wallpaper_runtime_state(&runtime, &message);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_neighbor_t neighbor = {0};
-    assert(wallpaper_runtime_management_move(
+    assert(wallpaper_runtime_move(
         &runtime, 1, &neighbor));
     assert(neighbor.item_id == 33U);
-    assert(wallpaper_runtime_management_transition(
+    assert(wallpaper_runtime_transition(
         &runtime, 33U, true));
 
     ++message.sequence;
@@ -1124,22 +1055,20 @@ static void test_management_detach_settles_committed_deferred_final(void)
     assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
     assert(snapshot.selected_item_id == 33U);
     assert(snapshot.state.carousel.current.item.item_id == 33U);
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_surface_t browse = {0};
     lv_obj_t *screen = NULL;
     build_surface(&browse, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &browse));
+        &runtime, &browse));
     assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
     assert(snapshot.selected_item_id == 33U);
     assert(snapshot.state.carousel.current.item.item_id == 33U);
     assert(snapshot.current_descriptor != NULL);
-    assert(wallpaper_runtime_move(&runtime, 1));
+    assert(runtime_move_and_commit(&runtime, 1));
 
     fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&browse);
     wallpaper_runtime_deinit(&runtime);
 }
@@ -1156,8 +1085,8 @@ static void test_runtime_snapshot_owns_failed_selection_fallback(void)
     assert(wallpaper_runtime_init(&runtime, &ports));
     const app_ui_msg_t message = catalog_message();
     wallpaper_runtime_state(&runtime, &message);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
 
     wallpaper_runtime_snapshot_t snapshot = {0};
     assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
@@ -1166,9 +1095,10 @@ static void test_runtime_snapshot_owns_failed_selection_fallback(void)
     assert(snapshot.display_item_id == 33U);
     assert(snapshot.display_visible_index == 2U);
     assert(snapshot.display_descriptor != NULL);
-    assert(fake.post_calls == 1U);
-    assert(fake.posted_types[0] == APP_UI_CMD_WALLPAPER_SELECT);
-    assert(fake.posted_item_ids[0] == 33U);
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_types[1] == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(fake.posted_item_ids[1] == 33U);
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
     wallpaper_runtime_deinit(&runtime);
 }
 
@@ -1185,8 +1115,8 @@ static void test_catalog_invalidation_cancels_backpressured_intent(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
+        &runtime, &surface));
+    assert(runtime_move_and_commit(&runtime, 1));
     fake_lvgl_finish_animations();
 
     message.sequence = 8U;
@@ -1197,12 +1127,11 @@ static void test_catalog_invalidation_cancels_backpressured_intent(void)
     wallpaper_runtime_snapshot_t snapshot = {0};
     assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
     assert(snapshot.next_descriptor != NULL);
-    assert(wallpaper_runtime_move(&runtime, 1));
+    assert(runtime_move_and_commit(&runtime, 1));
     assert(fake.post_calls == 2U);
 
     fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
@@ -1242,8 +1171,8 @@ static void test_transition_ack_posts_one_typed_selection_commit(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
+        &runtime, &surface));
+    assert(runtime_move_and_commit(&runtime, 1));
     assert(fake.posted_types[0] == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
 
     message.sequence = 8U;
@@ -1286,8 +1215,7 @@ static void test_transition_ack_posts_one_typed_selection_commit(void)
     assert(fake.post_calls == 2U);
 
     fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
@@ -1317,88 +1245,7 @@ static app_ui_msg_t final_next_state(
     return final;
 }
 
-static void test_final_state_waits_for_slide_completion(void)
-{
-    fake_lvgl_reset();
-    fake_runtime_t fake = {.post_result = true};
-    wallpaper_runtime_t runtime = {0};
-    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
-    assert(wallpaper_runtime_init(&runtime, &ports));
-    const app_ui_msg_t initial = catalog_message();
-    wallpaper_runtime_state(&runtime, &initial);
-    wallpaper_runtime_snapshot_t before = {0};
-    assert(wallpaper_runtime_snapshot(&runtime, &before));
-    wallpaper_surface_t surface = {0};
-    lv_obj_t *screen = NULL;
-    build_surface(&surface, &screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
 
-    const app_ui_msg_t ack = transition_ack(&initial, 8U);
-    wallpaper_runtime_state(&runtime, &ack);
-    const app_ui_msg_t final = final_next_state(&initial, 9U);
-    wallpaper_runtime_state(&runtime, &final);
-    assert(fake.post_calls == 2U);
-    assert(fake_lvgl_image_source(surface.current_image) ==
-           before.current_descriptor);
-
-    fake_lvgl_finish_animations();
-    wallpaper_runtime_snapshot_t after = {0};
-    assert(wallpaper_runtime_snapshot(&runtime, &after));
-    assert(after.selected_item_id == 33U);
-    assert(after.current_descriptor == before.next_descriptor);
-    assert(fake_lvgl_image_source(surface.current_image) ==
-           after.current_descriptor);
-    assert(fake_lvgl_align_x(surface.current_image) == 0);
-    assert(fake.post_calls == 2U);
-
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    wallpaper_surface_destroy(&surface);
-    wallpaper_runtime_deinit(&runtime);
-}
-
-static void test_slide_completion_before_final_state_is_stable(void)
-{
-    fake_lvgl_reset();
-    fake_runtime_t fake = {.post_result = true};
-    wallpaper_runtime_t runtime = {0};
-    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
-    assert(wallpaper_runtime_init(&runtime, &ports));
-    const app_ui_msg_t initial = catalog_message();
-    wallpaper_runtime_state(&runtime, &initial);
-    wallpaper_runtime_snapshot_t before = {0};
-    assert(wallpaper_runtime_snapshot(&runtime, &before));
-    wallpaper_surface_t surface = {0};
-    lv_obj_t *screen = NULL;
-    build_surface(&surface, &screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
-    const app_ui_msg_t ack = transition_ack(&initial, 8U);
-    wallpaper_runtime_state(&runtime, &ack);
-    fake_lvgl_finish_animations();
-    assert(fake.post_calls == 2U);
-    assert(fake_lvgl_image_source(surface.current_image) ==
-           before.next_descriptor);
-
-    const app_ui_msg_t final = final_next_state(&initial, 9U);
-    wallpaper_runtime_state(&runtime, &final);
-    wallpaper_runtime_snapshot_t after = {0};
-    assert(wallpaper_runtime_snapshot(&runtime, &after));
-    assert(after.selected_item_id == 33U);
-    assert(after.current_descriptor == before.next_descriptor);
-    assert(fake_lvgl_image_source(surface.current_image) ==
-           after.current_descriptor);
-    assert(fake_lvgl_align_x(surface.current_image) == 0);
-    assert(fake.post_calls == 2U);
-
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    wallpaper_surface_destroy(&surface);
-    wallpaper_runtime_deinit(&runtime);
-}
 
 static void test_obscured_move_has_no_business_side_effect(void)
 {
@@ -1413,55 +1260,23 @@ static void test_obscured_move_has_no_business_side_effect(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
+        &runtime, &surface));
     const void *current = fake_lvgl_image_source(surface.current_image);
     const void *incoming = fake_lvgl_image_source(surface.incoming_image);
     wallpaper_runtime_set_obscured(&runtime, true);
 
-    assert(!wallpaper_runtime_move(&runtime, 1));
+    assert(!runtime_move_and_commit(&runtime, 1));
     assert(fake.post_calls == 0U);
+    assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
     assert(runtime.pending_item_id == 0U);
-    assert(!runtime.slide_active);
     assert(fake_lvgl_image_source(surface.current_image) == current);
     assert(fake_lvgl_image_source(surface.incoming_image) == incoming);
 
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
 
-static void test_busy_surface_rejects_before_business_post(void)
-{
-    fake_lvgl_reset();
-    fake_runtime_t fake = {.post_result = true};
-    wallpaper_runtime_t runtime = {0};
-    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
-    assert(wallpaper_runtime_init(&runtime, &ports));
-    const app_ui_msg_t initial = catalog_message();
-    wallpaper_runtime_state(&runtime, &initial);
-    wallpaper_surface_t surface = {0};
-    lv_obj_t *screen = NULL;
-    build_surface(&surface, &screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_surface_slide(&surface, 1));
-    const void *current = fake_lvgl_image_source(surface.current_image);
-    const void *incoming = fake_lvgl_image_source(surface.incoming_image);
-
-    assert(!wallpaper_runtime_move(&runtime, 1));
-    assert(fake.post_calls == 0U);
-    assert(runtime.pending_item_id == 0U);
-    assert(!runtime.slide_active);
-    assert(fake_lvgl_image_source(surface.current_image) == current);
-    assert(fake_lvgl_image_source(surface.incoming_image) == incoming);
-
-    fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    wallpaper_surface_destroy(&surface);
-    wallpaper_runtime_deinit(&runtime);
-}
 
 static void test_ack_expiry_boundary_precedes_matching(void)
 {
@@ -1477,9 +1292,9 @@ static void test_ack_expiry_boundary_precedes_matching(void)
         wallpaper_surface_t surface = {0};
         lv_obj_t *screen = NULL;
         build_surface(&surface, &screen);
-        assert(wallpaper_runtime_attach(
-            &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-        assert(wallpaper_runtime_move(&runtime, 1));
+    assert(wallpaper_runtime_attach(
+            &runtime, &surface));
+        assert(runtime_move_and_commit(&runtime, 1));
         fake_lvgl_finish_animations();
         fake.clock_ms = elapsed;
         const app_ui_msg_t ack = transition_ack(&initial, 8U);
@@ -1488,17 +1303,16 @@ static void test_ack_expiry_boundary_precedes_matching(void)
         assert(runtime.pending_item_id ==
                (elapsed == 499U ? 33U : 0U));
         fake.clock_ms = 500U;
-        assert(!wallpaper_runtime_move(&runtime, -1));
+        assert(!runtime_move_and_commit(&runtime, -1));
         assert(fake.post_calls == (elapsed == 499U ? 2U : 1U));
 
         const app_ui_msg_t final = final_next_state(&initial, 9U);
         wallpaper_runtime_state(&runtime, &final);
-        assert(wallpaper_runtime_move(&runtime, -1));
+        assert(runtime_move_and_commit(&runtime, -1));
         assert(fake.post_calls == (elapsed == 499U ? 3U : 2U));
 
         fake_lvgl_finish_animations();
-        wallpaper_runtime_detach(
-            &runtime, WALLPAPER_PRESENTATION_BROWSE);
+        wallpaper_runtime_detach(&runtime);
         wallpaper_surface_destroy(&surface);
         wallpaper_runtime_deinit(&runtime);
     }
@@ -1521,17 +1335,16 @@ static void test_ack_timeout_clock_wrap_is_safe(void)
         wallpaper_surface_t surface = {0};
         lv_obj_t *screen = NULL;
         build_surface(&surface, &screen);
-        assert(wallpaper_runtime_attach(
-            &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-        assert(wallpaper_runtime_move(&runtime, 1));
+    assert(wallpaper_runtime_attach(
+            &runtime, &surface));
+        assert(runtime_move_and_commit(&runtime, 1));
         fake_lvgl_finish_animations();
         fake.clock_ms = elapsed - 201U;
         const app_ui_msg_t ack = transition_ack(&initial, 8U);
         wallpaper_runtime_state(&runtime, &ack);
         assert(fake.post_calls == (elapsed == 499U ? 2U : 1U));
 
-        wallpaper_runtime_detach(
-            &runtime, WALLPAPER_PRESENTATION_BROWSE);
+        wallpaper_runtime_detach(&runtime);
         wallpaper_surface_destroy(&surface);
         wallpaper_runtime_deinit(&runtime);
     }
@@ -1550,8 +1363,8 @@ static void test_removed_target_cannot_accept_stale_matching_ack(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
+        &runtime, &surface));
+    assert(runtime_move_and_commit(&runtime, 1));
 
     app_ui_msg_t removed = transition_ack(&initial, 8U);
     removed.payload.wallpaper.carousel.catalog_revision = 4U;
@@ -1562,8 +1375,7 @@ static void test_removed_target_cannot_accept_stale_matching_ack(void)
     assert(runtime.pending_item_id == 0U);
 
     fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
@@ -1581,24 +1393,23 @@ static void test_authoritative_cancel_reopens_acknowledged_transaction(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
+        &runtime, &surface));
+    assert(runtime_move_and_commit(&runtime, 1));
     fake_lvgl_finish_animations();
     fake.clock_ms = 499U;
     const app_ui_msg_t ack = transition_ack(&initial, 8U);
     wallpaper_runtime_state(&runtime, &ack);
     assert(runtime.transaction_phase ==
            WALLPAPER_TRANSACTION_SELECT_POSTED);
-    assert(!wallpaper_runtime_move(&runtime, -1));
+    assert(!runtime_move_and_commit(&runtime, -1));
 
     app_ui_msg_t cancelled = initial;
     cancelled.sequence = 9U;
     wallpaper_runtime_state(&runtime, &cancelled);
     assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
-    assert(wallpaper_runtime_move(&runtime, -1));
+    assert(runtime_move_and_commit(&runtime, -1));
     fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
@@ -1616,8 +1427,8 @@ static void test_acknowledged_select_post_failure_stays_fail_closed(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
+        &runtime, &surface));
+    assert(runtime_move_and_commit(&runtime, 1));
     fake_lvgl_finish_animations();
     fake.clock_ms = 499U;
     fake.post_result = false;
@@ -1626,7 +1437,7 @@ static void test_acknowledged_select_post_failure_stays_fail_closed(void)
     assert(runtime.transaction_phase ==
            WALLPAPER_TRANSACTION_ACKNOWLEDGED);
     fake.clock_ms = 1000U;
-    assert(!wallpaper_runtime_move(&runtime, -1));
+    assert(!runtime_move_and_commit(&runtime, -1));
     assert(runtime.pending_item_id == 33U);
 
     fake.post_result = true;
@@ -1634,8 +1445,7 @@ static void test_acknowledged_select_post_failure_stays_fail_closed(void)
     assert(runtime.transaction_phase ==
            WALLPAPER_TRANSACTION_SELECT_POSTED);
     assert(fake.post_calls == 3U);
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
@@ -1666,7 +1476,7 @@ static void test_sequence_wrap_accepts_zero_after_uint32_max(void)
     wallpaper_runtime_deinit(&runtime);
 }
 
-static void test_attach_restores_callbacks_and_rejects_borrowed_surface(void)
+static void test_attach_restores_frame_callback_and_rejects_borrowed_surface(void)
 {
     fake_lvgl_reset();
     fake_runtime_t fake = {0};
@@ -1676,27 +1486,23 @@ static void test_attach_restores_callbacks_and_rejects_borrowed_surface(void)
     surface_callback_log_t original_log = {0};
     const wallpaper_surface_callbacks_t original = {
         .frame_retired = original_frame_retired,
-        .slide_complete = original_slide_complete,
         .context = &original_log,
     };
     wallpaper_surface_t surface = {0};
     lv_obj_t *screen = lv_obj_create(NULL);
     assert(wallpaper_surface_build(&surface, screen, &original));
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
+        &runtime, &surface));
     assert(surface.callbacks.context == &runtime);
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     assert(surface.callbacks.frame_retired == original.frame_retired);
-    assert(surface.callbacks.slide_complete == original.slide_complete);
     assert(surface.callbacks.context == original.context);
 
     const lv_image_dsc_t frame = {.reserved = 73U};
     assert(wallpaper_surface_set_frame(&surface, &frame, 1U, 73U));
     assert(!wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
+        &runtime, &surface));
     assert(surface.callbacks.frame_retired == original.frame_retired);
-    assert(surface.callbacks.slide_complete == original.slide_complete);
     assert(surface.callbacks.context == original.context);
     assert(lv_obj_send_event(
                surface.frame_image, LV_EVENT_DRAW_POST, NULL) ==
@@ -1706,6 +1512,7 @@ static void test_attach_restores_callbacks_and_rejects_borrowed_surface(void)
     assert(fake.release_frame_calls == 0U);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
+    lv_obj_delete(screen);
 }
 
 static void test_snapshot_is_read_only_at_expiry_boundary(void)
@@ -1721,8 +1528,8 @@ static void test_snapshot_is_read_only_at_expiry_boundary(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
+        &runtime, &surface));
+    assert(runtime_move_and_commit(&runtime, 1));
     fake_lvgl_finish_animations();
     fake.clock_ms = WALLPAPER_RUNTIME_ACK_TIMEOUT_MS;
     const uint32_t pending = runtime.pending_item_id;
@@ -1741,118 +1548,13 @@ static void test_snapshot_is_read_only_at_expiry_boundary(void)
     ingress.sequence = 8U;
     wallpaper_runtime_state(&runtime, &ingress);
     assert(runtime.pending_item_id == 0U);
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
 
-static void test_obscure_mid_slide_settles_runtime(void)
-{
-    fake_lvgl_reset();
-    fake_runtime_t fake = {.post_result = true};
-    wallpaper_runtime_t runtime = {0};
-    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
-    assert(wallpaper_runtime_init(&runtime, &ports));
-    const app_ui_msg_t initial = catalog_message();
-    wallpaper_runtime_state(&runtime, &initial);
-    wallpaper_surface_t surface = {0};
-    lv_obj_t *screen = NULL;
-    build_surface(&surface, &screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
-    wallpaper_runtime_set_obscured(&runtime, true);
-    assert(!runtime.slide_active);
-    assert(fake_lvgl_active_animation_count() == 0U);
 
-    const app_ui_msg_t final = final_next_state(&initial, 8U);
-    wallpaper_runtime_state(&runtime, &final);
-    wallpaper_runtime_set_obscured(&runtime, false);
-    wallpaper_runtime_snapshot_t snapshot = {0};
-    assert(wallpaper_runtime_snapshot(&runtime, &snapshot));
-    assert(snapshot.selected_item_id == 33U);
-    assert(wallpaper_runtime_move(&runtime, -1));
-    fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    wallpaper_surface_destroy(&surface);
-    wallpaper_runtime_deinit(&runtime);
-}
 
-static void test_detach_mid_slide_settles_runtime(void)
-{
-    fake_lvgl_reset();
-    fake_runtime_t fake = {.post_result = true};
-    wallpaper_runtime_t runtime = {0};
-    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
-    assert(wallpaper_runtime_init(&runtime, &ports));
-    const app_ui_msg_t initial = catalog_message();
-    wallpaper_runtime_state(&runtime, &initial);
-    wallpaper_surface_t first = {0};
-    lv_obj_t *first_screen = NULL;
-    build_surface(&first, &first_screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &first));
-    assert(wallpaper_runtime_move(&runtime, 1));
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    assert(!runtime.slide_active);
-    assert(fake_lvgl_active_animation_count() == 0U);
-
-    wallpaper_surface_t second = {0};
-    lv_obj_t *second_screen = lv_obj_create(NULL);
-    assert(wallpaper_surface_build(&second, second_screen, NULL));
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &second));
-    const app_ui_msg_t final = final_next_state(&initial, 8U);
-    wallpaper_runtime_state(&runtime, &final);
-    assert(wallpaper_runtime_move(&runtime, -1));
-    fake_lvgl_finish_animations();
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    wallpaper_surface_destroy(&second);
-    wallpaper_surface_destroy(&first);
-    wallpaper_runtime_deinit(&runtime);
-}
-
-static void test_completion_then_late_ack_does_not_snap_back(void)
-{
-    fake_lvgl_reset();
-    fake_runtime_t fake = {.post_result = true};
-    wallpaper_runtime_t runtime = {0};
-    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
-    assert(wallpaper_runtime_init(&runtime, &ports));
-    const app_ui_msg_t initial = catalog_message();
-    wallpaper_runtime_state(&runtime, &initial);
-    wallpaper_runtime_snapshot_t before = {0};
-    assert(wallpaper_runtime_snapshot(&runtime, &before));
-    wallpaper_surface_t surface = {0};
-    lv_obj_t *screen = NULL;
-    build_surface(&surface, &screen);
-    assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
-    assert(wallpaper_runtime_move(&runtime, 1));
-    fake_lvgl_finish_animations();
-    assert(fake_lvgl_image_source(surface.current_image) ==
-           before.next_descriptor);
-
-    const app_ui_msg_t ack = transition_ack(&initial, 8U);
-    wallpaper_runtime_state(&runtime, &ack);
-    assert(fake.post_calls == 2U);
-    assert(fake_lvgl_image_source(surface.current_image) ==
-           before.next_descriptor);
-    const app_ui_msg_t final = final_next_state(&initial, 9U);
-    wallpaper_runtime_state(&runtime, &final);
-    assert(fake_lvgl_image_source(surface.current_image) ==
-           before.next_descriptor);
-    assert(fake.post_calls == 2U);
-
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
-    wallpaper_surface_destroy(&surface);
-    wallpaper_runtime_deinit(&runtime);
-}
 
 static void test_paced_stack_runtime_warms_one_entry_per_tick(void)
 {
@@ -1981,15 +1683,14 @@ static void test_browse_attach_retries_paced_failure_without_management(void)
     lv_obj_t *screen = NULL;
     build_surface(&surface, &screen);
     assert(wallpaper_runtime_attach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE, &surface));
+        &runtime, &surface));
     assert(fake_lvgl_live_timer_count() == 1U);
     fake_lvgl_fire_timers();
     wallpaper_runtime_snapshot_t recovered = {0};
     assert(wallpaper_runtime_snapshot(&runtime, &recovered));
     assert(recovered.next_descriptor != NULL);
     assert(recovered.current_descriptor == failed.current_descriptor);
-    wallpaper_runtime_detach(
-        &runtime, WALLPAPER_PRESENTATION_BROWSE);
+    wallpaper_runtime_detach(&runtime);
     wallpaper_surface_destroy(&surface);
     wallpaper_runtime_deinit(&runtime);
 }
@@ -1999,13 +1700,10 @@ int main(void)
     test_deinit_terminally_retires_preview_owner();
     test_preview_identity_change_stops_old_player();
     test_retirement_timer_failure_hands_off_player_owner();
-    test_presentation_handoff_keeps_shared_cache_identity();
     test_detach_retires_borrowed_animation_frame();
     test_failed_neighbor_is_fail_closed_and_reattachable();
     test_stale_state_is_rejected_without_cache_churn();
     test_command_failure_rolls_back_and_ack_timeout_reopens_move();
-    test_surface_attach_collision_is_fail_closed();
-    test_logical_management_attachment_enforces_exclusive_owner();
     test_management_intent_and_ack_are_runtime_owned();
     test_failed_management_cancel_retries_original_on_ack();
     test_timeout_cancel_failure_survives_equal_state_until_retry();
@@ -2021,23 +1719,18 @@ int main(void)
     test_catalog_invalidation_cancels_backpressured_intent();
     test_newer_state_retries_failed_materialization();
     test_transition_ack_posts_one_typed_selection_commit();
-    test_final_state_waits_for_slide_completion();
-    test_slide_completion_before_final_state_is_stable();
     test_obscured_move_has_no_business_side_effect();
-    test_busy_surface_rejects_before_business_post();
     test_ack_expiry_boundary_precedes_matching();
     test_ack_timeout_clock_wrap_is_safe();
     test_removed_target_cannot_accept_stale_matching_ack();
     test_authoritative_cancel_reopens_acknowledged_transaction();
     test_acknowledged_select_post_failure_stays_fail_closed();
     test_sequence_wrap_accepts_zero_after_uint32_max();
-    test_attach_restores_callbacks_and_rejects_borrowed_surface();
+    test_attach_restores_frame_callback_and_rejects_borrowed_surface();
     test_snapshot_is_read_only_at_expiry_boundary();
-    test_obscure_mid_slide_settles_runtime();
-    test_detach_mid_slide_settles_runtime();
-    test_completion_then_late_ack_does_not_snap_back();
     test_paced_stack_runtime_warms_one_entry_per_tick();
     test_deferred_state_rebases_paced_warm_atomically();
     test_browse_attach_retries_paced_failure_without_management();
+    test_single_visit_attach_move_and_detach();
     return 0;
 }

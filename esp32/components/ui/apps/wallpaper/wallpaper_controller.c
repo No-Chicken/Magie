@@ -16,8 +16,8 @@
 
 static lv_obj_t *s_face;
 #define s_runtime (*wallpaper_runtime_shared())
-/* Management-only presentation state. The runtime owns accepted business
-   state, cache, preview player, and frame tokens. */
+/* The runtime owns accepted business state, cache, preview player,
+   and frame tokens for the active Wallpaper visit. */
 static app_ui_wallpaper_state_t s_state;
 static app_ui_msg_t s_deferred_state;
 static uint32_t s_state_sequence;
@@ -571,17 +571,19 @@ static bool swipe_begin(
             APP_UI_CMD_WALLPAPER_DELETE_CLOSE,
             effective_selected_item_id());
     }
-    wallpaper_runtime_neighbor_t admitted = {0};
-    if (!wallpaper_runtime_management_move(
-            &s_runtime, direction, &admitted)) {
+    wallpaper_runtime_neighbor_t runtime_neighbor = {0};
+    if (!wallpaper_runtime_move(
+            &s_runtime, direction, &runtime_neighbor)) {
         clear_presented_neighbor();
         return false;
     }
-    s_presented_neighbor_id = admitted.item_id;
+    s_presented_neighbor_id = runtime_neighbor.item_id;
     s_presented_neighbor_direction = direction;
-    neighbor->image = admitted.descriptor;
-    neighbor->item_id = admitted.item_id;
-    neighbor->direction = direction;
+    *neighbor = (wallpaper_view_neighbor_t){
+        .image = runtime_neighbor.descriptor,
+        .item_id = runtime_neighbor.item_id,
+        .direction = runtime_neighbor.direction,
+    };
     return true;
 }
 
@@ -589,7 +591,7 @@ static void transition_complete(
     uint32_t item_id, void *context)
 {
     (void)context;
-    (void)wallpaper_runtime_management_transition(
+    (void)wallpaper_runtime_transition(
         &s_runtime, item_id, true);
 }
 
@@ -598,7 +600,7 @@ static void transition_cancel(
 {
     (void)context;
     if (item_id != 0U) {
-        (void)wallpaper_runtime_management_transition(
+        (void)wallpaper_runtime_transition(
             &s_runtime, item_id, false);
     }
 }
@@ -710,11 +712,9 @@ static const wallpaper_view_callbacks_t s_callbacks = {
 static void clean_view(void)
 {
     wallpaper_surface_t *surface = wallpaper_view_surface();
-    if (surface != NULL && s_runtime.surface == surface &&
-        s_runtime.presentation == WALLPAPER_PRESENTATION_MANAGEMENT) {
+    if (surface != NULL && s_runtime.surface == surface) {
         wallpaper_runtime_set_obscured(&s_runtime, true);
-        wallpaper_runtime_detach(
-            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+        wallpaper_runtime_detach(&s_runtime);
     }
     wallpaper_view_stop();
     if (s_face != NULL && lv_obj_is_valid(s_face)) {
@@ -785,7 +785,6 @@ static void render(void)
         }
     }
     wallpaper_view_render_data_t data = {
-        .presentation = WALLPAPER_PRESENTATION_MANAGEMENT,
         .current_image =
             current,
         .neighbor_image =
@@ -832,18 +831,9 @@ static void render(void)
     s_rendered = wallpaper_view_render_carousel(
         s_face, &data, &s_callbacks);
     wallpaper_surface_t *surface = wallpaper_view_surface();
-    bool attached_surface = false;
-    if (s_rendered && surface != NULL && s_runtime.surface == NULL) {
-        s_rendered = wallpaper_runtime_attach(
-            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT, surface);
-        attached_surface = s_rendered;
-    }
     if (s_rendered &&
         (surface == NULL || s_runtime.surface != surface)) {
         s_rendered = false;
-    }
-    if (s_rendered && attached_surface) {
-        s_rendered = wallpaper_view_sync_surface();
     }
     if (!s_rendered) {
         clean_view();
@@ -878,8 +868,7 @@ static void teardown_owned_visit(
     }
     preview_stop();
     wallpaper_runtime_set_obscured(&s_runtime, true);
-    wallpaper_runtime_detach(
-        &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+    wallpaper_runtime_detach(&s_runtime);
     if (terminal_commands && s_radio_requested) {
         (void)post_command(APP_UI_CMD_WALLPAPER_RADIO_STOP, 0U);
     }
@@ -949,7 +938,6 @@ void wallpaper_controller_build(lv_obj_t *screen)
     lv_obj_set_style_pad_all(s_face, 0, 0);
 
     wallpaper_view_render_data_t initial = {
-        .presentation = WALLPAPER_PRESENTATION_MANAGEMENT,
         .empty = true,
         .input_enabled = false,
         .mode = WALLPAPER_VIEW_MODE_GALLERY,
@@ -962,8 +950,7 @@ void wallpaper_controller_build(lv_obj_t *screen)
     }
     if (!wallpaper_runtime_init(&s_runtime, NULL) ||
         !wallpaper_runtime_attach(
-            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT,
-            wallpaper_view_surface())) {
+            &s_runtime, wallpaper_view_surface())) {
         wallpaper_view_stop();
         show_wallpaper_unavailable(s_face);
         return;
@@ -1048,8 +1035,7 @@ static void apply_state_message(const app_ui_msg_t *message)
             wallpaper_runtime_set_cache_observer(
                 &s_runtime, NULL, NULL);
             preview_stop();
-            wallpaper_runtime_detach(
-                &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+            wallpaper_runtime_detach(&s_runtime);
             clean_view();
             s_rendered = false;
             s_exit_dispatched = true;

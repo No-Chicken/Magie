@@ -41,7 +41,6 @@ typedef enum {
 } wallpaper_view_mode_t;
 
 typedef struct {
-    wallpaper_presentation_t presentation;
     const lv_image_dsc_t *current_image;
     const lv_image_dsc_t *neighbor_image;
     uint32_t current_item_id;
