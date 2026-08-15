@@ -513,7 +513,7 @@ foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
     }
     $leavePattern = if ($name -eq 'wallpaper') {
         'void\s+wallpaper_controller_leave\s*\(\s*void\s*\)\s*\{[^}]*' +
-            'teardown_owned_visit\s*\(\s*generation\s*,\s*true\s*\)'
+            'teardown_owned_visit\s*\(\s*visit_token\s*,\s*true\s*\)'
     } else {
         "void\s+${name}_controller_leave\s*\(\s*void\s*\)\s*\{[^}]*APP_UI_CMD_HOLD_CANCEL"
     }
@@ -524,7 +524,7 @@ foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
         $controller -match
             '(?s)teardown_owned_visit\s*\([^)]*terminal_commands[^)]*\).*?terminal_commands.*?APP_UI_CMD_HOLD_CANCEL' -and
         $controller -match
-            '(?s)wallpaper_controller_destroy\s*\([^)]*\).*?teardown_owned_visit\s*\(\s*s_owned_visit_generation\s*,\s*false\s*\)')
+            '(?s)wallpaper_controller_destroy\s*\([^)]*\).*?teardown_owned_visit\s*\(\s*s_owned_visit_token\s*,\s*false\s*\)')
     if ($controller -notmatch $leavePattern -or
         -not $wallpaperTerminalBoundary -or
         -not $destroy.Success -or

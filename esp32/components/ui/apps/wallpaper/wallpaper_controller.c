@@ -14,6 +14,10 @@
 #define WALLPAPER_CATALOG_MAX_ATTEMPTS 3U
 #define WALLPAPER_CAROUSEL_SLOTS 3U
 
+typedef struct {
+    uint64_t visit_token;
+} wallpaper_catalog_retry_cookie_t;
+
 static lv_obj_t *s_face;
 #define s_runtime (*wallpaper_runtime_shared())
 /* Management-only presentation state. The runtime owns accepted business
@@ -34,9 +38,12 @@ static bool s_session_sequence_floor_valid;
 static bool s_radio_requested;
 static bool s_settings_obscured;
 static lv_timer_t *s_catalog_retry_timer;
-static uint32_t s_visit_generation;
+static wallpaper_catalog_retry_cookie_t s_catalog_retry_cookies[2];
+static wallpaper_catalog_retry_cookie_t *s_catalog_retry_cookie;
+static uint8_t s_catalog_retry_cookie_cursor;
+static uint64_t s_visit_token;
 static uint8_t s_catalog_attempts;
-static uint32_t s_owned_visit_generation;
+static uint64_t s_owned_visit_token;
 static uint32_t s_stale_destroy_callbacks;
 static bool s_visit_built;
 static bool s_visit_active;
@@ -54,7 +61,7 @@ static void catalog_retry_timer_cb(lv_timer_t *timer);
 static void show_catalog_unavailable(void);
 static void show_wallpaper_unavailable(lv_obj_t *face);
 static void teardown_owned_visit(
-    uint32_t generation, bool terminal_commands);
+    uint64_t visit_token, bool terminal_commands);
 static bool post_command(
     app_ui_command_type_t type, uint32_t item_id);
 static bool rebind_active_for(
@@ -78,8 +85,25 @@ static bool post_command(
 bool wallpaper_controller_visit_active(void)
 {
     return s_visit_owned && s_visit_active && s_visit_built &&
-        s_owned_visit_generation == s_visit_generation &&
+        s_owned_visit_token == s_visit_token &&
         s_runtime.initialized;
+}
+
+#if !defined(ESP_PLATFORM)
+void wallpaper_controller_test_seed_visit_token(uint64_t token)
+{
+    s_visit_token = token;
+}
+#endif
+
+static wallpaper_catalog_retry_cookie_t *next_catalog_retry_cookie(void)
+{
+    wallpaper_catalog_retry_cookie_t *const cookie =
+        &s_catalog_retry_cookies[s_catalog_retry_cookie_cursor];
+    s_catalog_retry_cookie_cursor =
+        (uint8_t)((s_catalog_retry_cookie_cursor + 1U) % 2U);
+    cookie->visit_token = s_visit_token;
+    return cookie;
 }
 
 static void cancel_catalog_retry(void)
@@ -87,6 +111,7 @@ static void cancel_catalog_retry(void)
     if (s_catalog_retry_timer != NULL) {
         lv_timer_t *const timer = s_catalog_retry_timer;
         s_catalog_retry_timer = NULL;
+        s_catalog_retry_cookie = NULL;
         lv_timer_del(timer);
     }
 }
@@ -94,6 +119,7 @@ static void cancel_catalog_retry(void)
 static bool post_catalog_for_visit(void)
 {
     if (!wallpaper_controller_visit_active() || s_catalog_posted ||
+        s_catalog_unavailable ||
         s_catalog_attempts >= WALLPAPER_CATALOG_MAX_ATTEMPTS ||
         s_catalog_retry_timer != NULL) {
         return false;
@@ -112,10 +138,12 @@ static bool post_catalog_for_visit(void)
         show_catalog_unavailable();
         return false;
     }
+    s_catalog_retry_cookie = next_catalog_retry_cookie();
     s_catalog_retry_timer = lv_timer_create(
         catalog_retry_timer_cb, WALLPAPER_CATALOG_RETRY_DELAY_MS,
-        (void *)(uintptr_t)s_visit_generation);
+        s_catalog_retry_cookie);
     if (s_catalog_retry_timer == NULL) {
+        s_catalog_retry_cookie = NULL;
         show_catalog_unavailable();
     }
     return false;
@@ -126,13 +154,15 @@ static void catalog_retry_timer_cb(lv_timer_t *timer)
     if (timer == NULL || timer != s_catalog_retry_timer) {
         return;
     }
-    const uint32_t generation =
-        (uint32_t)(uintptr_t)lv_timer_get_user_data(timer);
-    if (generation != s_visit_generation ||
+    wallpaper_catalog_retry_cookie_t *const cookie =
+        lv_timer_get_user_data(timer);
+    if (cookie == NULL || cookie != s_catalog_retry_cookie ||
+        cookie->visit_token != s_visit_token ||
         !wallpaper_controller_visit_active()) {
         return;
     }
     s_catalog_retry_timer = NULL;
+    s_catalog_retry_cookie = NULL;
     lv_timer_del(timer);
     (void)post_catalog_for_visit();
 }
@@ -824,10 +854,10 @@ static void runtime_cache_changed(void *context)
 }
 
 static void teardown_owned_visit(
-    uint32_t generation, bool terminal_commands)
+    uint64_t visit_token, bool terminal_commands)
 {
-    if (!s_visit_owned || generation == 0U ||
-        generation != s_owned_visit_generation) {
+    if (!s_visit_owned || visit_token == 0U ||
+        visit_token != s_owned_visit_token) {
         return;
     }
     s_visit_owned = false;
@@ -855,7 +885,7 @@ static void teardown_owned_visit(
     s_face = NULL;
     s_rendered = false;
     s_catalog_unavailable = false;
-    s_owned_visit_generation = 0U;
+    s_owned_visit_token = 0U;
 }
 
 void wallpaper_controller_build(lv_obj_t *screen)
@@ -864,15 +894,15 @@ void wallpaper_controller_build(lv_obj_t *screen)
         return;
     }
     if (s_destroy_callback_due) {
-        teardown_owned_visit(s_owned_visit_generation, false);
+        teardown_owned_visit(s_owned_visit_token, false);
         ++s_stale_destroy_callbacks;
         s_destroy_callback_due = false;
     }
-    s_visit_generation = s_visit_generation + 1U;
-    if (s_visit_generation == 0U) {
-        s_visit_generation = 1U;
+    s_visit_token = s_visit_token + 1U;
+    if (s_visit_token == 0U) {
+        s_visit_token = 1U;
     }
-    s_owned_visit_generation = s_visit_generation;
+    s_owned_visit_token = s_visit_token;
     s_visit_owned = true;
     s_destroy_callback_due = true;
     s_visit_built = false;
@@ -945,13 +975,13 @@ void wallpaper_controller_destroy(void)
         return;
     }
     s_destroy_callback_due = false;
-    teardown_owned_visit(s_owned_visit_generation, false);
+    teardown_owned_visit(s_owned_visit_token, false);
 }
 
 void wallpaper_controller_enter(void)
 {
     s_visit_active = s_visit_owned && s_visit_built &&
-        s_owned_visit_generation == s_visit_generation;
+        s_owned_visit_token == s_visit_token;
     if (!wallpaper_controller_visit_active()) {
         return;
     }
@@ -976,8 +1006,8 @@ void wallpaper_controller_set_settings_obscured(bool obscured)
 
 void wallpaper_controller_leave(void)
 {
-    const uint32_t generation = s_owned_visit_generation;
-    teardown_owned_visit(generation, true);
+    const uint64_t visit_token = s_owned_visit_token;
+    teardown_owned_visit(visit_token, true);
 }
 
 static void apply_state_message(const app_ui_msg_t *message)
@@ -1051,6 +1081,7 @@ static void apply_state_message(const app_ui_msg_t *message)
 void wallpaper_controller_state(const app_ui_msg_t *message)
 {
     if (!wallpaper_controller_visit_active() ||
+        s_catalog_unavailable ||
         !wallpaper_app_state_valid(message)) {
         return;
     }

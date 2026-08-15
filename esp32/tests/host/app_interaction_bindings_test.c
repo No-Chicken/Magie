@@ -250,6 +250,8 @@ int main(void)
 #include "weather_controller.h"
 #include "weather_paper_assets.h"
 
+void wallpaper_controller_test_seed_visit_token(uint64_t token);
+
 _Static_assert(
     APP_UI_COMMAND_VERSION == 7U,
     "Catalog/radio commands require command ABI version 7");
@@ -7914,6 +7916,54 @@ static void test_wallpaper_catalog_exhaustion_keeps_shell_inert(void)
     lv_obj_delete(screen);
 }
 
+static void test_catalog_timer_create_failure_is_terminal_for_visit(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    s_catalog_post_failures_remaining = 1U;
+    fake_lvgl_fail_next_timer_create();
+    lv_obj_t *const failed = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(failed);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_find_descendant_by_text(
+               failed, "Catalog unavailable") != NULL);
+    const uint32_t unavailable_labels =
+        fake_lvgl_label_set_text_count();
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(s_command_counts[APP_UI_CMD_OPEN_APP] == 0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_RADIO_START] == 0U);
+
+    wallpaper_controller_enter();
+    app_ui_msg_t state = wallpaper_full_cache_message(10U, 3U);
+    state.sequence = 700U;
+    wallpaper_controller_state(&state);
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_label_set_text_count() == unavailable_labels);
+    assert(s_wallpaper_load_count == 0U);
+    assert(s_wallpaper_animation_start_count == 0U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(s_command_counts[APP_UI_CMD_OPEN_APP] == 0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_RADIO_START] == 0U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(failed);
+
+    reset_command_counts();
+    lv_obj_t *const fresh = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(fresh);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(s_command_counts[APP_UI_CMD_OPEN_APP] == 1U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_RADIO_START] == 1U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(fresh);
+}
+
 static void test_wallpaper_old_catalog_callback_cannot_mutate_new_visit(void)
 {
     fake_lvgl_reset();
@@ -7945,6 +7995,44 @@ static void test_wallpaper_old_catalog_callback_cannot_mutate_new_visit(void)
     wallpaper_controller_leave();
     wallpaper_controller_destroy();
     lv_obj_delete(second);
+}
+
+static void test_catalog_visit_token_wrap_rejects_old_callback(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    wallpaper_controller_test_seed_visit_token(6U);
+    s_catalog_post_failures_remaining = 1U;
+    lv_obj_t *const first = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(first);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_capture_next_deleted_timer();
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(first);
+
+    reset_command_counts();
+    wallpaper_controller_test_seed_visit_token(
+        (uint64_t)UINT32_MAX + 7U);
+    s_catalog_post_failures_remaining = 1U;
+    lv_obj_t *const wrapped = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(wrapped);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_replay_last_deleted_timer_on_only_live_timer();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 2U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(wrapped);
 }
 
 static void test_catalog_first_success_has_no_duplicate_after_back(void)
@@ -8135,7 +8223,9 @@ int main(void)
     test_failed_build_allows_fresh_visit_only();
     test_wallpaper_visit_is_deferred_and_retries_catalog_three_times();
     test_wallpaper_catalog_exhaustion_keeps_shell_inert();
+    test_catalog_timer_create_failure_is_terminal_for_visit();
     test_wallpaper_old_catalog_callback_cannot_mutate_new_visit();
+    test_catalog_visit_token_wrap_rejects_old_callback();
     test_catalog_first_success_has_no_duplicate_after_back();
     test_failed_build_posts_nothing_and_reentry_is_fresh();
     test_old_destroy_cannot_release_successor_visit();
