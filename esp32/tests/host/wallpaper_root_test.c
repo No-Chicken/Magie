@@ -6,6 +6,8 @@
 #include "wallpaper_app.h"
 #include "wallpaper_root.h"
 #include "wallpaper_runtime.h"
+#include "ui_global_settings_bridge.h"
+#include "ui_global_settings_sheet.h"
 
 static app_ui_command_t s_commands[16];
 static size_t s_command_count;
@@ -31,6 +33,10 @@ void wallpaper_controller_destroy(void) {}
 void wallpaper_controller_enter(void) {}
 void wallpaper_controller_leave(void) {}
 void wallpaper_controller_state(const app_ui_msg_t *message) { (void)message; }
+void wallpaper_controller_set_settings_obscured(bool obscured)
+{
+    (void)obscured;
+}
 bool wallpaper_controller_render_icon(lv_obj_t *parent)
 {
     return parent != NULL;
@@ -269,6 +275,7 @@ static void send_pointer(
 
 static void reset_fixture(void)
 {
+    ui_global_settings_sheet_deinit();
     wallpaper_runtime_t *shared = wallpaper_runtime_shared();
     if (shared->initialized) {
         wallpaper_runtime_deinit(shared);
@@ -292,6 +299,29 @@ static void reset_fixture(void)
     s_animation_player = (struct bsp_wallpaper_animation_player){0};
     wallpaper_root_set_rebind_visible(false);
     wallpaper_root_set_settings_obscured(false);
+}
+
+static void open_settings_sheet_from_top_edge(void)
+{
+    assert(ui_global_settings_sheet_init(
+        ui_global_settings_bridge_callbacks()));
+    lv_obj_t *sensor = ui_global_settings_sheet_sensor();
+    send_pointer(sensor, LV_EVENT_PRESSED, 180, 5);
+    send_pointer(sensor, LV_EVENT_PRESSING, 180, 17);
+    send_pointer(sensor, LV_EVENT_PRESSING, 180, 110);
+    send_pointer(sensor, LV_EVENT_RELEASED, 180, 110);
+    fake_lvgl_finish_animations();
+    assert(ui_global_settings_sheet_visible());
+}
+
+static void close_settings_sheet_in_place(void)
+{
+    lv_obj_t *capture = ui_global_settings_sheet_capture();
+    send_pointer(capture, LV_EVENT_PRESSED, 180, 110);
+    send_pointer(capture, LV_EVENT_PRESSING, 180, 0);
+    send_pointer(capture, LV_EVENT_RELEASED, 180, 0);
+    fake_lvgl_finish_animations();
+    assert(!ui_global_settings_sheet_visible());
 }
 
 static const app_ui_command_t *last_command(
@@ -525,6 +555,24 @@ static void test_root_automatically_owns_animation_preview_lifecycle(void)
     assert(wallpaper_runtime_preview_snapshot(shared, &preview));
     assert(preview.outstanding_frames == 1U);
     assert(s_animation_borrows == 1U);
+    wallpaper_runtime_snapshot_t before_sheet = {0};
+    assert(wallpaper_runtime_snapshot(shared, &before_sheet));
+    const unsigned loads_before_sheet = s_load_calls;
+    const lv_image_dsc_t *const descriptor_before_sheet =
+        before_sheet.current_descriptor;
+
+    open_settings_sheet_from_top_edge();
+    assert(shared->obscured);
+    assert(wallpaper_runtime_preview_snapshot(shared, &preview));
+    assert(preview.active && preview.player_active &&
+           preview.poll_timer_active && preview.outstanding_frames == 1U);
+    wallpaper_runtime_snapshot_t while_sheet = {0};
+    assert(wallpaper_runtime_snapshot(shared, &while_sheet));
+    assert(while_sheet.selected_item_id == before_sheet.selected_item_id);
+    assert(while_sheet.cache_generation == before_sheet.cache_generation);
+    assert(while_sheet.current_descriptor == descriptor_before_sheet);
+    assert(s_load_calls == loads_before_sheet);
+
     assert(lv_obj_send_event(
                shared->surface->frame_image,
                LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
@@ -537,15 +585,43 @@ static void test_root_automatically_owns_animation_preview_lifecycle(void)
 
     queue_animation_frame(1U, 42U);
     fake_lvgl_fire_timers();
+    assert(s_animation_borrows == 0U);
+    close_settings_sheet_in_place();
+    assert(!shared->obscured);
+    assert(wallpaper_runtime_preview_snapshot(shared, &preview));
+    assert(preview.active && preview.player_active &&
+           preview.poll_timer_active);
+    wallpaper_runtime_snapshot_t after_sheet = {0};
+    assert(wallpaper_runtime_snapshot(shared, &after_sheet));
+    assert(after_sheet.selected_item_id == before_sheet.selected_item_id);
+    assert(after_sheet.cache_generation == before_sheet.cache_generation);
+    assert(after_sheet.current_descriptor == descriptor_before_sheet);
+    assert(s_load_calls == loads_before_sheet);
+    fake_lvgl_fire_timers();
+    assert(s_animation_borrows == 1U);
+    assert(fake_lvgl_image_source(shared->surface->frame_image) ==
+           &s_animation_frame_descriptor);
+    assert(lv_obj_send_event(
+               shared->surface->frame_image,
+               LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
+    assert(s_animation_release_calls == 2U);
+    assert(s_animation_borrows == 0U);
+    assert(lv_obj_send_event(
+               shared->surface->frame_image,
+               LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
+    assert(s_animation_release_calls == 2U);
+
+    queue_animation_frame(2U, 43U);
+    fake_lvgl_fire_timers();
     assert(s_animation_borrows == 1U);
     wallpaper_root_will_leave();
     wallpaper_root_did_hide();
-    assert(s_animation_release_calls == 2U);
+    assert(s_animation_release_calls == 3U);
     assert(s_animation_borrows == 0U);
     assert(wallpaper_runtime_preview_snapshot(shared, &preview));
     assert(preview.active && preview.player_active);
 
-    queue_animation_frame(2U, 43U);
+    queue_animation_frame(3U, 44U);
     fake_lvgl_fire_timers();
     assert(s_animation_borrows == 0U);
     wallpaper_root_did_enter();
@@ -554,14 +630,14 @@ static void test_root_automatically_owns_animation_preview_lifecycle(void)
     assert(shared->surface != NULL && shared->surface->frame_borrowed);
 
     wallpaper_root_page.destroy();
-    assert(s_animation_release_calls == 3U);
+    assert(s_animation_release_calls == 4U);
     assert(s_animation_borrows == 0U);
     assert(s_animation_destroy_calls == 1U);
     assert(wallpaper_runtime_preview_snapshot(shared, &preview));
     assert(!preview.active && !preview.player_active &&
            preview.outstanding_frames == 0U);
     wallpaper_runtime_deinit(shared);
-    assert(s_animation_release_calls == 3U);
+    assert(s_animation_release_calls == 4U);
     assert(s_animation_destroy_calls == 1U);
 }
 
@@ -740,6 +816,40 @@ static void test_bottom_launcher_and_modal_input_lock(void)
     wallpaper_runtime_deinit(shared);
 }
 
+static void test_pending_local_gesture_is_cancelled_by_leave_and_destroy(void)
+{
+    reset_fixture();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_root_page.build(screen);
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    const app_ui_msg_t message = catalog();
+    wallpaper_runtime_state(shared, &message);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+
+    const size_t commands_before = s_command_count;
+    send_pointer(screen, LV_EVENT_PRESSED, 240, 200);
+    send_pointer(screen, LV_EVENT_PRESSING, 200, 200);
+    wallpaper_root_will_leave();
+    wallpaper_root_did_hide();
+    send_pointer(screen, LV_EVENT_RELEASED, 160, 200);
+    fake_lvgl_fire_timers();
+    assert(s_command_count == commands_before);
+    assert(s_push_calls == 0U);
+
+    wallpaper_root_did_enter();
+    const size_t commands_after_enter = s_command_count;
+    send_pointer(screen, LV_EVENT_PRESSED, 180, 390);
+    send_pointer(screen, LV_EVENT_PRESSING, 180, 350);
+    wallpaper_root_page.destroy();
+    send_pointer(screen, LV_EVENT_RELEASED, 180, 320);
+    fake_lvgl_fire_timers();
+    assert(s_command_count == commands_after_enter);
+    assert(s_push_calls == 0U);
+    wallpaper_runtime_deinit(shared);
+}
+
 static void test_surface_allocation_failure_keeps_navigation(void)
 {
     reset_fixture();
@@ -787,6 +897,7 @@ int main(void)
     test_static_and_obscured_root_do_not_start_preview();
     test_animation_failure_is_fenced_per_item_and_generation();
     test_bottom_launcher_and_modal_input_lock();
+    test_pending_local_gesture_is_cancelled_by_leave_and_destroy();
     test_surface_allocation_failure_keeps_navigation();
     test_settings_obscured_reason_survives_root_reentry();
     puts("EEBADGE_WALLPAPER_ROOT_OK root=resident cache=shared gesture=12px");

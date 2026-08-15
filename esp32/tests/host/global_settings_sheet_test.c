@@ -99,6 +99,27 @@ static void drag_top_edge_down(int32_t from_y, int32_t to_y)
     fake_lvgl_finish_animations();
 }
 
+static void release_top_edge_down_without_settling(
+    int32_t from_y, int32_t to_y)
+{
+    lv_obj_t *sensor = ui_global_settings_sheet_sensor();
+    send_pointer(sensor, LV_EVENT_PRESSED, 180, from_y);
+    send_pointer(sensor, LV_EVENT_PRESSING, 180, from_y + 12);
+    send_pointer(sensor, LV_EVENT_PRESSING, 180, to_y);
+    send_pointer(sensor, LV_EVENT_RELEASED, 180, to_y);
+    assert(fake_lvgl_active_animation_count() > 0U);
+}
+
+static void release_sheet_up_without_settling(
+    int32_t from_y, int32_t to_y)
+{
+    lv_obj_t *capture = ui_global_settings_sheet_capture();
+    send_pointer(capture, LV_EVENT_PRESSED, 180, from_y);
+    send_pointer(capture, LV_EVENT_PRESSING, 180, to_y);
+    send_pointer(capture, LV_EVENT_RELEASED, 180, to_y);
+    assert(fake_lvgl_active_animation_count() > 0U);
+}
+
 static void drag_sheet_up(int32_t from_y, int32_t to_y)
 {
     lv_obj_t *capture = ui_global_settings_sheet_capture();
@@ -532,6 +553,75 @@ static void test_explicit_lifecycle_preserves_every_covered_page(void)
     assert(s_obscured_calls == 14U);
 }
 
+static void test_navigation_during_sheet_settle_closes_and_restores_owner(void)
+{
+    reset_fixture();
+    memset(s_page_probes, 0, sizeof(s_page_probes));
+    lv_lib_pm_init();
+    app_registry_init();
+    assert(lv_lib_pm_register(&s_wallpaper_page) == ESP_OK);
+    assert(lv_lib_pm_register(&s_weather_page) == ESP_OK);
+    assert(lv_lib_pm_register(&s_pomodoro_page) == ESP_OK);
+    assert(lv_lib_pm_register(&s_codex_usage_page) == ESP_OK);
+    assert(app_registry_register(&s_weather_app) == ESP_OK);
+    assert(app_registry_register(&s_pomodoro_app) == ESP_OK);
+    assert(app_registry_register(&s_codex_usage_app) == ESP_OK);
+    const ui_page_lifecycle_global_t global = {
+        .will_leave = global_page_will_leave,
+        .did_enter = NULL,
+        .context = s_page_probes,
+    };
+    ui_page_lifecycle_install_global(&global);
+    assert(ui_global_settings_sheet_init(&s_callbacks));
+
+    assert(lv_lib_pm_goto_direct("weather") == ESP_OK);
+    const uint32_t weather_build =
+        s_page_probes[COVERED_WEATHER].build_count;
+    const uint32_t weather_activate =
+        s_page_probes[COVERED_WEATHER].activate_count;
+    release_top_edge_down_without_settling(5, 110);
+    assert(ui_global_settings_sheet_visible());
+    assert(ui_global_settings_sheet_input_captured());
+    assert(lv_lib_pm_goto_direct("pomodoro") == ESP_OK);
+    fake_lvgl_finish_animations();
+    fake_lvgl_fire_timers();
+    assert(strcmp(lv_lib_pm_current(), "pomodoro") == 0);
+    assert(s_page_probes[COVERED_WEATHER].build_count == weather_build);
+    assert(s_page_probes[COVERED_WEATHER].activate_count ==
+           weather_activate);
+    assert(s_page_probes[COVERED_WEATHER].deactivate_count == 1U);
+    assert(s_page_probes[COVERED_POMODORO].build_count == 1U);
+    assert(s_page_probes[COVERED_POMODORO].activate_count == 1U);
+    assert(!ui_global_settings_sheet_visible());
+    assert(!ui_global_settings_sheet_input_captured());
+    assert(fake_lvgl_is_effectively_visible(
+        ui_global_settings_sheet_sensor()));
+
+    assert(ui_global_settings_sheet_open());
+    fake_lvgl_finish_animations();
+    const uint32_t pomodoro_build =
+        s_page_probes[COVERED_POMODORO].build_count;
+    const uint32_t pomodoro_activate =
+        s_page_probes[COVERED_POMODORO].activate_count;
+    release_sheet_up_without_settling(110, 0);
+    assert(ui_global_settings_sheet_visible());
+    assert(lv_lib_pm_goto_direct("codex_usage") == ESP_OK);
+    fake_lvgl_finish_animations();
+    fake_lvgl_fire_timers();
+    assert(strcmp(lv_lib_pm_current(), "codex_usage") == 0);
+    assert(s_page_probes[COVERED_POMODORO].build_count == pomodoro_build);
+    assert(s_page_probes[COVERED_POMODORO].activate_count ==
+           pomodoro_activate);
+    assert(s_page_probes[COVERED_POMODORO].deactivate_count == 1U);
+    assert(s_page_probes[COVERED_CODEX_USAGE].build_count == 1U);
+    assert(s_page_probes[COVERED_CODEX_USAGE].activate_count == 1U);
+    assert(!ui_global_settings_sheet_visible());
+    assert(!ui_global_settings_sheet_input_captured());
+    assert(fake_lvgl_is_effectively_visible(
+        ui_global_settings_sheet_sensor()));
+    assert(s_last_obscured == false);
+}
+
 int main(void)
 {
     test_sensor_and_sheet_open_close();
@@ -541,6 +631,7 @@ int main(void)
     test_lazy_construction_failure_is_clean_and_retryable();
     test_modal_block_has_priority_and_closes_drag_once();
     test_explicit_lifecycle_preserves_every_covered_page();
+    test_navigation_during_sheet_settle_closes_and_restores_owner();
     ui_global_settings_sheet_deinit();
     puts("EEBADGE_GLOBAL_SETTINGS_SHEET_OK layer=top panel=shared restore=in-place");
     return 0;

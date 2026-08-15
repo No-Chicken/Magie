@@ -6,6 +6,7 @@
 #include "common/ui_page_lifecycle.h"
 #include "pages/ui_page_startup.h"
 #include "pages/ui_global_settings_sheet.h"
+#include "pages/ui_global_settings_bridge.h"
 #include "pages/ui_wallpaper_rebind_modal.h"
 #include "pages/ui_page_settings.h"
 #include "pages/ui_page_launcher.h"
@@ -19,20 +20,6 @@
 #include "app_events.h"
 #include "bsp_eebadge.h"
 #include "lvgl.h"
-
-static void global_settings_obscured_changed(
-    bool obscured, void *context)
-{
-    (void)context;
-    wallpaper_root_set_settings_obscured(obscured);
-    wallpaper_controller_set_settings_obscured(obscured);
-}
-
-static const ui_global_settings_sheet_callbacks_t
-    s_global_settings_callbacks = {
-        .obscured_changed = global_settings_obscured_changed,
-        .context = NULL,
-    };
 
 static void global_settings_page_will_leave(
     const char *page_name, void *context)
@@ -52,7 +39,7 @@ static void ensure_global_settings(void)
 {
     if (ui_global_settings_sheet_sensor() == NULL) {
         (void)ui_global_settings_sheet_init(
-            &s_global_settings_callbacks);
+            ui_global_settings_bridge_callbacks());
     }
 }
 

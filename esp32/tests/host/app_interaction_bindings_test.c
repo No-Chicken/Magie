@@ -240,6 +240,8 @@ int main(void)
 #include "pomodoro_animation.h"
 #include "pomodoro_controller.h"
 #include "task_wallpaper.h"
+#include "ui_global_settings_bridge.h"
+#include "ui_global_settings_sheet.h"
 #include "wallpaper_assets.h"
 #include "wallpaper_controller.h"
 #include "wallpaper_root.h"
@@ -1064,6 +1066,37 @@ static void test_wallpaper_three_slot_cache_yields_between_images(void)
     assert(s_wallpaper_live_images == 0U);
 }
 
+static void settings_pointer(
+    lv_obj_t *target, lv_event_code_t code, int32_t x, int32_t y)
+{
+    assert(target != NULL);
+    fake_lvgl_set_point(x, y);
+    assert(lv_obj_send_event(target, code, NULL) == LV_RESULT_OK);
+}
+
+static void settings_sheet_open_from_top_edge(void)
+{
+    assert(ui_global_settings_sheet_init(
+        ui_global_settings_bridge_callbacks()));
+    lv_obj_t *sensor = ui_global_settings_sheet_sensor();
+    settings_pointer(sensor, LV_EVENT_PRESSED, 180, 5);
+    settings_pointer(sensor, LV_EVENT_PRESSING, 180, 17);
+    settings_pointer(sensor, LV_EVENT_PRESSING, 180, 110);
+    settings_pointer(sensor, LV_EVENT_RELEASED, 180, 110);
+    fake_lvgl_finish_animations();
+    assert(ui_global_settings_sheet_visible());
+}
+
+static void settings_sheet_close_in_place(void)
+{
+    lv_obj_t *capture = ui_global_settings_sheet_capture();
+    settings_pointer(capture, LV_EVENT_PRESSED, 180, 110);
+    settings_pointer(capture, LV_EVENT_PRESSING, 180, 0);
+    settings_pointer(capture, LV_EVENT_RELEASED, 180, 0);
+    fake_lvgl_finish_animations();
+    assert(!ui_global_settings_sheet_visible());
+}
+
 static bool present_runtime_frame_on_surface(
     const lv_image_dsc_t *descriptor, uint8_t slot,
     uint32_t sequence, void *context);
@@ -1254,17 +1287,64 @@ static void test_wallpaper_animation_native_frame_retirement_is_exactly_once(voi
     s_wallpaper_animation_frame_slot = 0U;
     s_wallpaper_animation_frame_ready = true;
     fake_lvgl_fire_timers();
+    assert(s_wallpaper_animation_borrows == 1U);
+    wallpaper_runtime_t *runtime = wallpaper_runtime_shared();
+    wallpaper_runtime_snapshot_t before_sheet = {0};
+    assert(wallpaper_runtime_snapshot(runtime, &before_sheet));
+    const size_t loads_before_sheet = s_wallpaper_load_count;
+    const lv_image_dsc_t *const descriptor_before_sheet =
+        before_sheet.current_descriptor;
+    assert(fake_lvgl_image_source(wallpaper_frame_visual(target)) ==
+           &s_wallpaper_animation_frame_descriptors[1]);
+
+    settings_sheet_open_from_top_edge();
+    assert(runtime->obscured);
+    assert(wallpaper_runtime_preview_snapshot(runtime, &preview));
+    assert(preview.active && preview.player_active &&
+           preview.poll_timer_active && preview.outstanding_frames == 1U);
+    wallpaper_runtime_snapshot_t while_sheet = {0};
+    assert(wallpaper_runtime_snapshot(runtime, &while_sheet));
+    assert(while_sheet.selected_item_id == before_sheet.selected_item_id);
+    assert(while_sheet.cache_generation == before_sheet.cache_generation);
+    assert(while_sheet.current_descriptor == descriptor_before_sheet);
+    assert(s_wallpaper_load_count == loads_before_sheet);
+
+    fake_lvgl_fire_timers();
+    assert(s_wallpaper_animation_release_frame_count == 1U);
+    assert(s_wallpaper_animation_borrows == 0U);
+    fake_lvgl_complete_draw(wallpaper_frame_visual(target));
+    assert(s_wallpaper_animation_release_frame_count == 1U);
+
     s_wallpaper_animation_frame_sequence = 2U;
     s_wallpaper_animation_frame_slot = 1U;
     s_wallpaper_animation_frame_ready = true;
     s_wallpaper_animation_now_us = 1000U;
     fake_lvgl_fire_timers();
+    assert(s_wallpaper_animation_borrows == 0U);
+    settings_sheet_close_in_place();
+    assert(!runtime->obscured);
+    assert(wallpaper_runtime_preview_snapshot(runtime, &preview));
+    assert(preview.active && preview.player_active &&
+           preview.poll_timer_active);
+    wallpaper_runtime_snapshot_t after_sheet = {0};
+    assert(wallpaper_runtime_snapshot(runtime, &after_sheet));
+    assert(after_sheet.selected_item_id == before_sheet.selected_item_id);
+    assert(after_sheet.cache_generation == before_sheet.cache_generation);
+    assert(after_sheet.current_descriptor == descriptor_before_sheet);
+    assert(s_wallpaper_load_count == loads_before_sheet);
+
+    fake_lvgl_fire_timers();
+    assert(s_wallpaper_animation_borrows == 1U);
+    assert(fake_lvgl_image_source(wallpaper_frame_visual(target)) ==
+           &s_wallpaper_animation_frame_descriptors[0]);
+    fake_lvgl_fire_timers();
     assert(wallpaper_runtime_preview_snapshot(
-        wallpaper_runtime_shared(), &preview));
+        runtime, &preview));
     assert(preview.outstanding_frames == 0U);
     assert(s_wallpaper_animation_release_frame_count == 2U);
     fake_lvgl_complete_draw(wallpaper_frame_visual(target));
     assert(s_wallpaper_animation_release_frame_count == 2U);
+    ui_global_settings_sheet_deinit();
     wallpaper_controller_leave();
     wallpaper_controller_destroy();
     assert(wallpaper_runtime_preview_snapshot(

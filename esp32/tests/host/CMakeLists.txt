@@ -75,21 +75,30 @@ add_custom_target(wallpaper_runtime_test_run ALL
 add_executable(wallpaper_root_test
     wallpaper_root_test.c
     fakes/fake_lvgl.c
+    fakes/fake_ui_settings_services.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_app.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_root.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_runtime.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_surface.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c)
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_sheet.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_global_settings_bridge.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_global_settings_sheet.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_settings_panel.c)
 target_compile_features(wallpaper_root_test PRIVATE c_std_11)
 target_compile_options(wallpaper_root_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(wallpaper_root_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/svc/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/ui/common)
+target_include_directories(wallpaper_root_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages)
 add_custom_target(wallpaper_root_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_root_test>
     DEPENDS wallpaper_root_test)
@@ -310,16 +319,21 @@ add_executable(app_interaction_bindings_test
     app_interaction_bindings_test.c
     fakes/fake_lvgl.c
     fakes/fake_wallpaper_surface.c
+    fakes/fake_ui_settings_services.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_sheet.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper/wallpaper_asset_registry.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_root.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_runtime.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_surface.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_global_settings_bridge.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_global_settings_sheet.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_settings_panel.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_view.c
@@ -338,9 +352,11 @@ target_include_directories(app_interaction_bindings_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/svc/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
     ${EEBADGE_PROJECT_ROOT}/components/ui/images
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/weather
     ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro

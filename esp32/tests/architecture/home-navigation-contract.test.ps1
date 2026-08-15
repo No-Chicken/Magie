@@ -25,6 +25,8 @@ $lifecycle = Get-Content -Raw (Join-Path $ui 'common/ui_page_lifecycle.c')
 $uiSource = Get-Content -Raw (Join-Path $ui 'ui.c')
 $globalSettings = Get-Content -Raw (
     Join-Path $ui 'pages/ui_global_settings_sheet.c')
+$globalSettingsBridge = Get-Content -Raw (
+    Join-Path $ui 'pages/ui_global_settings_bridge.c')
 $uiCmake = Get-Content -Raw (Join-Path $ui 'CMakeLists.txt')
 $appRegistry = Get-Content -Raw (Join-Path $ui 'common/app_registry.c')
 $homeWallpaper = Get-Content -Raw (
@@ -115,7 +117,7 @@ if ($globalSettings -notmatch
 }
 if ($uiSource -notmatch
         'ui_global_settings_sheet_init\s*\(' -or
-    $uiSource -notmatch
+    $globalSettingsBridge -notmatch
         '(?s)obscured_changed.*?wallpaper_root_set_settings_obscured.*?wallpaper_controller_set_settings_obscured') {
     throw 'ui_init does not install global Settings with attached Wallpaper obscuring'
 }
