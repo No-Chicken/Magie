@@ -119,7 +119,7 @@ puts("EEBADGE_HOME_NAVIGATION_OK root=launcher "
 
 - [ ] **Step 2: Write the resident-screen RED assertion**
 
-In `page_manager_test.c`, rename the existing `s_page_home` fixture page name and lifecycle page name to `launcher`. In `main()`, replace the existing `/* Directional root/stack flow */` setup and first round trip with this block, using its existing `s_home_*` counters:
+In `page_manager_test.c`, rename the existing `s_page_home` fixture page name and lifecycle page name to `launcher`. Replace the entire resident fixture block currently spanning lines 255-303, not only the later directional block:
 
 ```c
 static const lv_lib_pm_page_t s_page_home = {
@@ -133,22 +133,56 @@ static const ui_page_lifecycle_resident_t s_home_lifecycle = {
     .did_enter = enter_home,
 };
 
+fake_lvgl_reset();
+s_event_count = 0U;
+reset_lifecycle_counters();
+lv_lib_pm_init();
+app_registry_init();
 assert(lv_lib_pm_register(&s_page_home) == ESP_OK);
 assert(lv_lib_pm_register(&s_page_a) == ESP_OK);
-assert(lv_lib_pm_set_resident_root("launcher", NULL) == ESP_OK);
-assert(lv_lib_pm_goto_root_ex(
-           "launcher", LV_LIB_PM_TRANSITION_NONE) == ESP_OK);
-lv_obj_t *const launcher_screen = s_home_screen;
-assert(lv_lib_pm_push_ex("a", LV_LIB_PM_TRANSITION_LEFT) == ESP_OK);
+assert(lv_lib_pm_set_resident_root(
+           "missing", home_did_hide) == ESP_ERR_NOT_FOUND);
+assert(lv_lib_pm_set_resident_root(
+           "launcher", home_did_hide) == ESP_OK);
+assert(app_registry_register(&s_app_a) == ESP_OK);
+ui_page_lifecycle_install(&s_home_lifecycle);
+
+assert(lv_lib_pm_goto("launcher") == ESP_OK);
+lv_obj_t *const resident_launcher_screen = s_home_screen;
+assert(resident_launcher_screen != NULL);
+assert(s_home_builds == 1U && s_home_destroys == 0U);
+assert(s_event_count == 2U);
+assert(s_events[0] == 20 && s_events[1] == 21);
+assert(lv_lib_pm_goto("a") == ESP_OK);
+assert(s_event_count == 5U);
+assert(s_events[2] == 1 && s_events[3] == 22 && s_events[4] == 2);
+fake_lvgl_fire_timers_before_screen_transition();
+assert(s_home_hidden == 0U);
+assert(lv_lib_pm_transition_active());
+fake_lvgl_complete_screen_transition();
+assert(!lv_lib_pm_transition_active());
+assert(s_home_builds == 1U && s_home_destroys == 0U);
+assert(s_home_hidden == 1U);
+assert(fake_lvgl_live_object_count() == 2U);
+
+assert(lv_lib_pm_goto("launcher") == ESP_OK);
+assert(s_events[5] == 4 && s_events[6] == 21);
+assert(lv_display_get_screen_loading(NULL) == resident_launcher_screen);
 fake_lvgl_fire_timers();
-assert(lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK);
-fake_lvgl_fire_timers();
-assert(s_home_builds == 1U);
-assert(s_home_destroys == 0U);
-assert(s_home_screen == launcher_screen);
+assert(s_event_count == 8U && s_events[7] == 7);
+assert(s_home_builds == 1U && s_home_destroys == 0U);
+assert(lv_screen_active() == resident_launcher_screen);
+assert(fake_lvgl_live_object_count() == 1U);
 ```
 
-Keep the remaining transition cases in the same `main()` and change every expected current/root string in that block from `wallpaper` to `launcher`; change the sentinel's `wallpaper=root` field to `launcher=root`. This avoids inventing a second runner or reset path.
+Then migrate the lines 305-end directional block mechanically: every root/current literal `"wallpaper"` becomes `"launcher"`, the comment becomes `launcher -> app -> launcher`, and the final `puts` is exactly:
+
+```c
+puts("EEBADGE_PAGE_MANAGER_OK lifecycle=composite launcher=root "
+     "transition=directional pending-destroy=flushed");
+```
+
+This code remains in the existing `page_manager_test.c::main()` and `page_manager_test_run` CMake target.
 
 - [ ] **Step 3: Run the focused RED gate**
 
@@ -304,7 +338,36 @@ Review gate: independent spec reviewer verifies Goal lines 19, 30-31, 45-51, and
 
 - [ ] **Step 1: Add the catalog-post failure control**
 
-Add these production-path cases to `app_interaction_bindings_test.c`. Extend the existing command-post fake with a catalog-only failure budget so unrelated commands keep their current result:
+First add the one controller setup helper used by every successful-build test:
+
+```c
+static void build_and_enter_wallpaper_controller(lv_obj_t *screen)
+{
+    assert(screen != NULL);
+    wallpaper_controller_build(screen);
+    wallpaper_controller_enter();
+    assert(wallpaper_controller_visit_active());
+}
+```
+
+Mechanically migrate all 79 pre-existing `wallpaper_controller_build(...)` call sites in `app_interaction_bindings_test.c`: 77 successful-build sites become one helper call and any adjacent explicit `wallpaper_controller_enter()` is removed. Keep raw calls only for the failed second build inside `test_failed_rebuild_cannot_strand_runtime_preview()`, `test_failed_management_build_cannot_block_direct_browse_warm()`, and the new `test_failed_build_posts_nothing_and_reentry_is_fresh()` failure injection; none may deliver state or access a view after failed build. Every successful new Task 2 test uses the helper.
+
+Add this executable audit to `launcher-wallpaper-layering.test.ps1`:
+
+```powershell
+$bindings = Get-Content -Raw `
+    (Join-Path $projectRoot 'tests/host/app_interaction_bindings_test.c')
+if ([regex]::Matches(
+        $bindings, '\bbuild_and_enter_wallpaper_controller\s*\(').Count -lt 78) {
+    throw 'Successful Wallpaper controller builds did not migrate to enter helper'
+}
+if ([regex]::Matches(
+        $bindings, '\bwallpaper_controller_build\s*\(').Count -ne 4) {
+    throw 'Only helper body and three failed-build injections may call raw build'
+}
+```
+
+Then extend the existing command-post fake with a catalog-only failure budget so unrelated commands keep their current result:
 
 ```c
 static uint8_t s_catalog_post_failures_remaining;
@@ -347,8 +410,7 @@ static void test_wallpaper_visit_is_deferred_and_retries_catalog_three_times(voi
     assert(wallpaper_view_surface() == NULL);
 
     lv_obj_t *const screen = lv_obj_create(NULL);
-    wallpaper_controller_build(screen);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(screen);
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
     assert(fake_lvgl_live_timer_period_ms() == 20U);
@@ -378,8 +440,7 @@ static void test_wallpaper_catalog_exhaustion_keeps_shell_inert(void)
     reset_wallpaper_image_fake();
     s_catalog_post_failures_remaining = 3U;
     lv_obj_t *const screen = lv_obj_create(NULL);
-    wallpaper_controller_build(screen);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(screen);
     fake_lvgl_fire_timers();
     fake_lvgl_fire_timers();
     assert(s_command_counts[
@@ -459,8 +520,7 @@ static void test_wallpaper_old_catalog_callback_cannot_mutate_new_visit(void)
     reset_wallpaper_image_fake();
     s_catalog_post_failures_remaining = 1U;
     lv_obj_t *const first = lv_obj_create(NULL);
-    wallpaper_controller_build(first);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(first);
     assert(fake_lvgl_live_timer_count() == 1U);
     fake_lvgl_capture_next_deleted_timer();
     wallpaper_controller_leave();
@@ -470,8 +530,7 @@ static void test_wallpaper_old_catalog_callback_cannot_mutate_new_visit(void)
     reset_command_counts();
     s_catalog_post_failures_remaining = 1U;
     lv_obj_t *const second = lv_obj_create(NULL);
-    wallpaper_controller_build(second);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(second);
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
     assert(fake_lvgl_live_timer_count() == 1U);
@@ -497,8 +556,7 @@ static void test_catalog_first_success_has_no_duplicate_after_back(void)
     reset_command_counts();
     reset_wallpaper_image_fake();
     lv_obj_t *const screen = lv_obj_create(NULL);
-    wallpaper_controller_build(screen);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(screen);
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
     assert(fake_lvgl_live_timer_count() == 0U);
@@ -518,15 +576,14 @@ static void test_failed_build_posts_nothing_and_reentry_is_fresh(void)
     fake_lvgl_fail_create_after(1U);
     lv_obj_t *const failed = lv_obj_create(NULL);
     wallpaper_controller_build(failed);
-    wallpaper_controller_enter();
+    assert(!wallpaper_controller_visit_active());
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 0U);
     assert(fake_lvgl_live_timer_count() == 0U);
     wallpaper_controller_destroy();
 
     lv_obj_t *const fresh = lv_obj_create(NULL);
-    wallpaper_controller_build(fresh);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(fresh);
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
     wallpaper_controller_leave();
@@ -553,8 +610,7 @@ static void test_wallpaper_leave_never_keeps_radio_stop_timer(void)
     reset_command_counts();
     reset_wallpaper_image_fake();
     lv_obj_t *const screen = lv_obj_create(NULL);
-    wallpaper_controller_build(screen);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(screen);
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_RADIO_START] == 1U);
     s_command_post_result = ESP_FAIL;
@@ -880,13 +936,11 @@ static void test_old_destroy_cannot_release_successor_visit(void)
     reset_command_counts();
     reset_wallpaper_image_fake();
     lv_obj_t *const first = lv_obj_create(NULL);
-    wallpaper_controller_build(first);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(first);
     wallpaper_controller_leave();
 
     lv_obj_t *const second = lv_obj_create(NULL);
-    wallpaper_controller_build(second);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(second);
     wallpaper_surface_t *const successor = wallpaper_view_surface();
     assert(successor != NULL);
     assert(wallpaper_controller_visit_active());
@@ -1178,7 +1232,133 @@ return true;
 
 Detach retires any borrowed frame through the surface owner, obscures it, clears callbacks, nulls `runtime->surface`, cancels visit timers owned by the runtime, and leaves descriptor release to `wallpaper_runtime_deinit()` after the view clears/deletes its images.
 
-Convert the body of `wallpaper_runtime_management_move()` to the new `wallpaper_runtime_move()` and `wallpaper_runtime_management_transition()` to `wallpaper_runtime_transition()`. Delete the old browse `wallpaper_runtime_move(runtime, direction)` that directly called `wallpaper_surface_slide()`.
+Use this compile-safe migration sequence; do not delete or rename a public symbol before every surviving caller has crossed the temporary bridge:
+
+1. Add five temporary, explicitly named wrappers to `wallpaper_runtime.h/.c` while the old presentation API still exists:
+
+   ```c
+   bool wallpaper_runtime_single_attach(
+       wallpaper_runtime_t *runtime, wallpaper_surface_t *surface)
+   {
+       return wallpaper_runtime_attach(
+           runtime, WALLPAPER_PRESENTATION_MANAGEMENT, surface);
+   }
+
+   void wallpaper_runtime_single_detach(wallpaper_runtime_t *runtime)
+   {
+       wallpaper_runtime_detach(
+           runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+   }
+
+   bool wallpaper_runtime_single_move(
+       wallpaper_runtime_t *runtime, int8_t direction,
+       wallpaper_runtime_neighbor_t *neighbor)
+   {
+       return wallpaper_runtime_management_move(
+           runtime, direction, neighbor);
+   }
+
+   bool wallpaper_runtime_single_transition(
+       wallpaper_runtime_t *runtime, uint32_t item_id, bool committed)
+   {
+       return wallpaper_runtime_management_transition(
+           runtime, item_id, committed);
+   }
+
+   bool wallpaper_runtime_single_step(
+       wallpaper_runtime_t *runtime, int8_t direction)
+   {
+       wallpaper_runtime_neighbor_t neighbor = {0};
+       return wallpaper_runtime_single_move(
+                  runtime, direction, &neighbor) &&
+              wallpaper_runtime_single_transition(
+                  runtime, neighbor.item_id, true);
+   }
+   ```
+
+2. Apply this mechanical table to every production and host-test call before removing the old declarations. In `wallpaper_runtime_test.c`, delete the complete functions and `main()` calls for `test_presentation_handoff_keeps_shared_cache_identity()`, `test_surface_attach_collision_is_fail_closed()`, and `test_logical_management_attachment_enforces_exclusive_owner()` because they assert two presentation owners. Also delete the obsolete surface-slide functions and runner calls `test_final_state_waits_for_slide_completion()`, `test_slide_completion_before_final_state_is_stable()`, `test_busy_surface_rejects_before_business_post()`, `test_obscure_mid_slide_settles_runtime()`, `test_detach_mid_slide_settles_runtime()`, and `test_completion_then_late_ack_does_not_snap_back()`; Task 3 Steps 1-3 replace their presentation/slide coverage with single-visit transaction and native view/frame coverage.
+
+   | Existing call in `wallpaper_controller.c`, `wallpaper_runtime_test.c`, or `app_interaction_bindings_test.c` | Intermediate call | Final call |
+   |---|---|---|
+   | `wallpaper_runtime_attach(r, WALLPAPER_PRESENTATION_MANAGEMENT, s)` or `wallpaper_runtime_attach(r, WALLPAPER_PRESENTATION_BROWSE, s)` in every surviving function | `wallpaper_runtime_single_attach(r, s)` | `wallpaper_runtime_attach(r, s)` |
+   | `wallpaper_runtime_detach(r, WALLPAPER_PRESENTATION_MANAGEMENT)` or `wallpaper_runtime_detach(r, WALLPAPER_PRESENTATION_BROWSE)` in every surviving function | `wallpaper_runtime_single_detach(r)` | `wallpaper_runtime_detach(r)` |
+   | `wallpaper_runtime_management_move(r, d, n)` | `wallpaper_runtime_single_move(r, d, n)` | `wallpaper_runtime_move(r, d, n)` |
+   | `wallpaper_runtime_management_transition(r, id, committed)` | `wallpaper_runtime_single_transition(r, id, committed)` | `wallpaper_runtime_transition(r, id, committed)` |
+   | Old two-argument `wallpaper_runtime_move(r, d)` in a surviving runtime test | `runtime_move_and_commit(r, d)` using the temporary single API below | Keep `runtime_move_and_commit(r, d)`, implemented with final `move/transition` |
+   | Old attach/detach calls in still-compiled `wallpaper_root.c` | `_single_attach/_single_detach`; old two-argument move becomes `_single_step` | File and `_single_step` declaration/definition are removed together in Step 8 |
+
+   Add this test-only adapter above the first migrated case. It provides an explicit neighbor and completion decision, so no two-argument call is hidden behind a production macro:
+
+   ```c
+   static bool runtime_move_and_commit(
+       wallpaper_runtime_t *runtime, int8_t direction)
+   {
+       wallpaper_runtime_neighbor_t neighbor = {0};
+       if (!wallpaper_runtime_single_move(
+               runtime, direction, &neighbor)) {
+           return false;
+       }
+       return wallpaper_runtime_single_transition(
+           runtime, neighbor.item_id, true);
+   }
+   ```
+
+   For a surviving test that needs to inspect the pending/ack fence before commit, replace the old call with the two statements explicitly rather than the adapter:
+
+   ```c
+   wallpaper_runtime_neighbor_t neighbor = {0};
+   assert(wallpaper_runtime_single_move(
+       &runtime, direction, &neighbor));
+   /* retain the test's existing pending/ack assertions here */
+   assert(wallpaper_runtime_single_transition(
+       &runtime, neighbor.item_id, true));
+   ```
+
+   This explicit form is required in `test_command_failure_rolls_back_and_ack_timeout_reopens_move()`, `test_ack_expiry_boundary_precedes_matching()`, `test_ack_timeout_clock_wrap_is_safe()`, `test_removed_target_cannot_accept_stale_matching_ack()`, `test_authoritative_cancel_reopens_acknowledged_transaction()`, `test_acknowledged_select_post_failure_stays_fail_closed()`, and `test_snapshot_is_read_only_at_expiry_boundary()`. It preserves their pre-commit assertions and 499/500 ms ordering. Every other surviving old two-argument call uses `runtime_move_and_commit()`.
+
+3. With every surviving caller using `_single_*`, build the two direct consumers and the app interaction target before changing the ABI:
+
+   ```powershell
+   cmake --build esp32/.cache/host-tests/app-events --target wallpaper_runtime_test_run app_interaction_bindings_test_run
+   ```
+
+   Expected: both exit 0. This is the in-task compatibility checkpoint; a failure here means a caller was missed and the old API must not yet be removed.
+
+4. Move the body of `wallpaper_runtime_management_move()` into `wallpaper_runtime_single_move()` and the body of `wallpaper_runtime_management_transition()` into `wallpaper_runtime_single_transition()`. Replace their internal management-only attach/detach calls with `_single_attach/_single_detach`; `_single_step` now calls these moved bodies. Delete the old browse `wallpaper_runtime_move(runtime, direction)` body that called `wallpaper_surface_slide()`, then delete `wallpaper_presentation_t`, the old attach/detach declarations, and both `management_*` declarations. At this point `wallpaper_root.c` still compiles solely through `_single_attach/_single_detach/_single_step`.
+
+5. Rename the four temporary symbols in the header, implementation, controller, and both tests: `_single_attach` to `attach`, `_single_detach` to `detach`, `_single_move` to `move`, and `_single_transition` to `transition`, including both calls inside `runtime_move_and_commit()`. The resulting declarations are exactly the four signatures above. Add this final no-legacy audit to `launcher-wallpaper-layering.test.ps1`:
+
+   ```powershell
+   $runtimeConsumers = @(
+       (Read-UiFile 'apps/wallpaper/wallpaper_runtime.h'),
+       (Read-UiFile 'apps/wallpaper/wallpaper_runtime.c'),
+       (Read-UiFile 'apps/wallpaper/wallpaper_controller.c'),
+       (Get-Content -Raw (Join-Path $projectRoot 'tests/host/wallpaper_runtime_test.c')),
+       (Get-Content -Raw (Join-Path $projectRoot 'tests/host/app_interaction_bindings_test.c'))
+   ) -join "`n"
+   foreach ($retired in @(
+       'WALLPAPER_PRESENTATION_',
+       'wallpaper_runtime_single_',
+       'wallpaper_runtime_management_move',
+       'wallpaper_runtime_management_transition'
+   )) {
+       if ($runtimeConsumers.Contains($retired)) {
+           throw "Retired Wallpaper presentation API remains: $retired"
+       }
+   }
+   if ([regex]::IsMatch(
+           $runtimeConsumers,
+           'wallpaper_runtime_attach\s*\([^;]*WALLPAPER_PRESENTATION_')) {
+       throw 'Wallpaper attach still receives a presentation argument'
+   }
+   if ([regex]::IsMatch(
+           $runtimeConsumers,
+           'wallpaper_runtime_move\s*\(\s*&?[A-Za-z_][A-Za-z0-9_]*\s*,\s*-?[A-Za-z0-9_]+\s*\)')) {
+       throw 'Two-argument Wallpaper runtime move remains'
+   }
+   ```
+
+This order keeps `wallpaper_runtime_test_run`, `app_interaction_bindings_test_run`, and the firmware `ui` component compilable at every ABI boundary rather than relying on a simultaneous unreviewable rename.
 
 - [ ] **Step 6: Reduce the surface to native binding and frame ownership**
 
@@ -1269,7 +1449,7 @@ ui_global_settings_bridge_callbacks(void)
 }
 ```
 
-Then delete `wallpaper_app_state()` from `wallpaper_app.c/.h`, remove `apps/wallpaper/wallpaper_root.c` from `esp32/components/ui/CMakeLists.txt`, remove the complete `wallpaper_root_test` executable/custom target from host CMake, and remove `wallpaper_root.c` plus `fakes/fake_wallpaper_surface.c` from `app_interaction_bindings_test`. Remove `#include "wallpaper_root.h"` and root-only test functions/calls from `app_interaction_bindings_test.c`. Do not physically delete the four now-unreferenced files until Task 5.
+Then delete `wallpaper_app_state()` from `wallpaper_app.c/.h`, remove `apps/wallpaper/wallpaper_root.c` from `esp32/components/ui/CMakeLists.txt`, remove the complete `wallpaper_root_test` executable/custom target from host CMake, and remove `wallpaper_root.c` plus `fakes/fake_wallpaper_surface.c` from `app_interaction_bindings_test`. Remove `#include "wallpaper_root.h"` and root-only test functions/calls from `app_interaction_bindings_test.c`. In the same edit, delete the now-unreferenced `wallpaper_runtime_single_step()` declaration and definition. Do not physically delete the four now-unreferenced files until Task 5.
 
 Before running tests, prove the link boundary is complete:
 
@@ -1388,8 +1568,7 @@ static void test_wallpaper_non_top_down_owns_delete(void)
     reset_command_counts();
     reset_wallpaper_image_fake();
     lv_obj_t *const screen = lv_obj_create(NULL);
-    wallpaper_controller_build(screen);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(screen);
     app_ui_msg_t state = wallpaper_carousel_message(100U, 0U, 3U);
     wallpaper_controller_state(&state);
     wallpaper_finish_cache_warm();
@@ -1424,31 +1603,62 @@ Keep the already executable `gesture_arena_test.c` functions `test_threshold_tie
 ```powershell
 $wallpaperView = Read-UiFile 'apps/wallpaper/wallpaper_view.c'
 
-function Assert-WallpaperOriginReservation {
+function Assert-WallpaperOriginBehavior {
     param([Parameter(Mandatory = $true)][string]$Text)
-    foreach ($token in @(
-        'WALLPAPER_ORIGIN_RESERVED_TOP',
-        'WALLPAPER_ORIGIN_LOCAL',
-        's_origin_owner',
-        'ui_metrics_top_edge'
+    $pressed = [regex]::Match(
+        $Text, '(?s)case\s+LV_EVENT_PRESSED\s*:.*?break\s*;').Value
+    $pressing = [regex]::Match(
+        $Text, '(?s)case\s+LV_EVENT_PRESSING\s*:.*?break\s*;').Value
+    $classifier = [regex]::Match(
+        $Text,
+        '(?s)static\s+void\s+reserve_origin_owner\s*\(int32_t\s+origin_y\).*?\r?\n}').Value
+    if (-not $pressed.Contains('reserve_origin_owner(point.y);')) {
+        throw 'PRESSED does not classify the immutable origin owner'
+    }
+    if ($classifier -notmatch
+        'origin_y\s*>=\s*0\s*&&\s*origin_y\s*<\s*ui_metrics_top_edge\s*\(\)' -or
+        -not $classifier.Contains('WALLPAPER_ORIGIN_RESERVED_TOP') -or
+        -not $classifier.Contains('WALLPAPER_ORIGIN_LOCAL')) {
+        throw 'Origin classifier does not reserve only y below top edge'
+    }
+    if ($pressing -match 'reserve_origin_owner|s_origin_owner\s*=') {
+        throw 'PRESSING reclassifies the immutable origin owner'
+    }
+    foreach ($terminal in @(
+        'LV_EVENT_RELEASED', 'LV_EVENT_PRESS_LOST',
+        'LV_EVENT_CANCEL', 'LV_EVENT_DELETE'
     )) {
-        if (-not $Text.Contains($token)) {
-            throw "Wallpaper origin reservation missing: $token"
+        $body = [regex]::Match(
+            $Text, "(?s)case\s+$terminal\s*:.*?break\s*;").Value
+        if (-not $body.Contains('clear_origin_owner();')) {
+            throw "$terminal does not clear the origin owner"
         }
     }
 }
 
-Assert-WallpaperOriginReservation -Text $wallpaperView
-$mutated = $wallpaperView.Replace(
-    'WALLPAPER_ORIGIN_RESERVED_TOP', 'WALLPAPER_ORIGIN_NONE')
-$rejected = $false
-try {
-    Assert-WallpaperOriginReservation -Text $mutated
-} catch {
-    $rejected = $true
-}
-if (-not $rejected) {
-    throw 'Origin reservation mutation escaped the gate'
+Assert-WallpaperOriginBehavior -Text $wallpaperView
+$behaviorMutations = @(
+    $wallpaperView.Replace(
+        'reserve_origin_owner(point.y);',
+        's_origin_owner = WALLPAPER_ORIGIN_LOCAL;'),
+    $wallpaperView.Replace(
+        'origin_y < ui_metrics_top_edge()',
+        'origin_y >= ui_metrics_top_edge()'),
+    $wallpaperView.Replace(
+        'case LV_EVENT_PRESSING:',
+        "case LV_EVENT_PRESSING:`n        s_origin_owner = WALLPAPER_ORIGIN_LOCAL;"),
+    $wallpaperView.Replace('clear_origin_owner();', '')
+)
+foreach ($mutated in $behaviorMutations) {
+    $rejected = $false
+    try {
+        Assert-WallpaperOriginBehavior -Text $mutated
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw 'Wallpaper origin behavior mutation escaped the gate'
+    }
 }
 ```
 
@@ -1496,15 +1706,26 @@ typedef enum {
 } wallpaper_origin_owner_t;
 
 static wallpaper_origin_owner_t s_origin_owner;
+
+static void reserve_origin_owner(int32_t origin_y)
+{
+    assert(s_origin_owner == WALLPAPER_ORIGIN_NONE);
+    s_origin_owner =
+        origin_y >= 0 && origin_y < ui_metrics_top_edge()
+            ? WALLPAPER_ORIGIN_RESERVED_TOP
+            : WALLPAPER_ORIGIN_LOCAL;
+}
+
+static void clear_origin_owner(void)
+{
+    s_origin_owner = WALLPAPER_ORIGIN_NONE;
+}
 ```
 
 On `LV_EVENT_PRESSED`, classify once before any hold/delete/carousel mutation:
 
 ```c
-s_origin_owner =
-    point.y >= 0 && point.y < ui_metrics_top_edge()
-        ? WALLPAPER_ORIGIN_RESERVED_TOP
-        : WALLPAPER_ORIGIN_LOCAL;
+reserve_origin_owner(point.y);
 if (s_origin_owner == WALLPAPER_ORIGIN_RESERVED_TOP) {
     s_pressed = false;
     s_interaction_active = false;
@@ -1514,7 +1735,7 @@ if (s_origin_owner == WALLPAPER_ORIGIN_RESERVED_TOP) {
 }
 ```
 
-Only `WALLPAPER_ORIGIN_LOCAL` may enter `wallpaper_view_drag_begin/update`, hold, horizontal move, or vertical delete. Release/lost/reset/cancel/view stop sets `s_origin_owner = WALLPAPER_ORIGIN_NONE` exactly once and never redispatches the press.
+Only `WALLPAPER_ORIGIN_LOCAL` may enter `wallpaper_view_drag_begin/update`, hold, horizontal move, or vertical delete. The `LV_EVENT_PRESSING` case reads `s_origin_owner` but contains neither an assignment to it nor a call to `reserve_origin_owner()`. The `LV_EVENT_RELEASED`, `LV_EVENT_PRESS_LOST`, `LV_EVENT_CANCEL`, and `LV_EVENT_DELETE` cases each call `clear_origin_owner()` before returning. Reset and view stop call the same helper. No terminal path redispatches the press.
 
 - [ ] **Step 6: Preserve global capture and modal precedence**
 
@@ -1525,7 +1746,7 @@ const bool horizontal = abs(dx) >= abs(dy);
 if (horizontal) {
     s_axis_cancelled = true;
 } else if (dy >= GESTURE_ROUTER_DIRECTION_LOCK_PX) {
-    begin_sheet_drag();
+    begin_sheet_drag(s_press_origin.y);
 }
 ```
 
@@ -1533,41 +1754,274 @@ if (horizontal) {
 
 - [ ] **Step 7: Prove in-place restoration and animation pause/resume**
 
-Adapt the existing `covered_page_probe_t` harness: remove `COVERED_WALLPAPER_MANAGE`, add `destroy_count`, give `DEFINE_PROBE_PAGE` a destroy callback, register `launcher` as resident and `wallpaper` as the ordinary Wallpaper app. Use this exact final list:
+Replace the existing six-page probe block and `test_explicit_lifecycle_preserves_every_covered_page()` in `global_settings_sheet_test.c` with this complete five-page enum, page/app registry, state-type, and lifecycle mapping. Launcher is the only page without an app ID/state type because it is the resident registry owner; every other row has exactly one descriptor and routed state type.
 
 ```c
-static const char *const page_names[] = {
-    "launcher", "wallpaper", "weather", "pomodoro", "codex_usage",
+typedef struct {
+    uint32_t build_count;
+    uint32_t destroy_count;
+    uint32_t activate_count;
+    uint32_t deactivate_count;
+    uint32_t state_value;
+    lv_obj_t *screen;
+} covered_page_probe_t;
+
+typedef enum {
+    COVERED_LAUNCHER = 0,
+    COVERED_WALLPAPER,
+    COVERED_WEATHER,
+    COVERED_POMODORO,
+    COVERED_CODEX_USAGE,
+    COVERED_PAGE_COUNT,
+} covered_page_index_t;
+
+static covered_page_probe_t s_page_probes[COVERED_PAGE_COUNT];
+
+#define DEFINE_PROBE_PAGE(symbol, page_index, page_name)                 \
+    static void symbol##_build(lv_obj_t *screen)                         \
+    {                                                                    \
+        ++s_page_probes[page_index].build_count;                         \
+        s_page_probes[page_index].screen = screen;                       \
+    }                                                                    \
+    static void symbol##_destroy(void)                                   \
+    {                                                                    \
+        ++s_page_probes[page_index].destroy_count;                       \
+        s_page_probes[page_index].screen = NULL;                         \
+    }                                                                    \
+    static const lv_lib_pm_page_t symbol = {                             \
+        .name = page_name,                                               \
+        .build = symbol##_build,                                         \
+        .destroy = symbol##_destroy,                                     \
+    }
+
+DEFINE_PROBE_PAGE(s_launcher_page, COVERED_LAUNCHER, "launcher");
+DEFINE_PROBE_PAGE(s_wallpaper_page, COVERED_WALLPAPER, "wallpaper");
+DEFINE_PROBE_PAGE(s_weather_page, COVERED_WEATHER, "weather");
+DEFINE_PROBE_PAGE(s_pomodoro_page, COVERED_POMODORO, "pomodoro");
+DEFINE_PROBE_PAGE(
+    s_codex_usage_page, COVERED_CODEX_USAGE, "codex_usage");
+
+static bool probe_icon(lv_obj_t *parent)
+{
+    return parent != NULL;
+}
+
+static void probe_state(const app_ui_msg_t *message)
+{
+    assert(message != NULL);
+    covered_page_index_t index = COVERED_PAGE_COUNT;
+    switch (message->app_id) {
+    case APP_ID_WALLPAPER:
+        assert(message->type == APP_UI_STATE_WALLPAPER);
+        index = COVERED_WALLPAPER;
+        break;
+    case APP_ID_WEATHER:
+        assert(message->type == APP_UI_STATE_WEATHER);
+        index = COVERED_WEATHER;
+        break;
+    case APP_ID_POMODORO:
+        assert(message->type == APP_UI_STATE_POMODORO);
+        index = COVERED_POMODORO;
+        break;
+    case APP_ID_CODEX_USAGE:
+        assert(message->type == APP_UI_STATE_CODEX_USAGE);
+        index = COVERED_CODEX_USAGE;
+        break;
+    default:
+        assert(false);
+    }
+    s_page_probes[index].state_value = message->sequence;
+}
+
+#define DEFINE_PROBE_APP(symbol, app_identifier, page_symbol, page_index) \
+    static void symbol##_activate(void)                                  \
+    {                                                                    \
+        ++s_page_probes[page_index].activate_count;                      \
+    }                                                                    \
+    static void symbol##_deactivate(void)                                \
+    {                                                                    \
+        ++s_page_probes[page_index].deactivate_count;                    \
+    }                                                                    \
+    static const ui_app_descriptor_t symbol = {                          \
+        .app_id = app_identifier,                                        \
+        .display_name = #symbol,                                         \
+        .page = &page_symbol,                                            \
+        .render_launcher_icon = probe_icon,                              \
+        .on_state = probe_state,                                         \
+        .activate = symbol##_activate,                                   \
+        .deactivate = symbol##_deactivate,                               \
+    }
+
+DEFINE_PROBE_APP(
+    s_wallpaper_app, APP_ID_WALLPAPER, s_wallpaper_page,
+    COVERED_WALLPAPER);
+DEFINE_PROBE_APP(
+    s_weather_app, APP_ID_WEATHER, s_weather_page, COVERED_WEATHER);
+DEFINE_PROBE_APP(
+    s_pomodoro_app, APP_ID_POMODORO, s_pomodoro_page,
+    COVERED_POMODORO);
+DEFINE_PROBE_APP(
+    s_codex_usage_app, APP_ID_CODEX_USAGE, s_codex_usage_page,
+    COVERED_CODEX_USAGE);
+
+typedef struct {
+    covered_page_index_t index;
+    app_id_t app_id;
+    app_ui_state_type_t state_type;
+    const ui_app_descriptor_t *descriptor;
+} covered_app_case_t;
+
+static const covered_app_case_t s_covered_apps[] = {
+    {COVERED_WALLPAPER, APP_ID_WALLPAPER,
+     APP_UI_STATE_WALLPAPER, &s_wallpaper_app},
+    {COVERED_WEATHER, APP_ID_WEATHER,
+     APP_UI_STATE_WEATHER, &s_weather_app},
+    {COVERED_POMODORO, APP_ID_POMODORO,
+     APP_UI_STATE_POMODORO, &s_pomodoro_app},
+    {COVERED_CODEX_USAGE, APP_ID_CODEX_USAGE,
+     APP_UI_STATE_CODEX_USAGE, &s_codex_usage_app},
 };
+
+static const char *const s_covered_page_names[COVERED_PAGE_COUNT] = {
+    [COVERED_LAUNCHER] = "launcher",
+    [COVERED_WALLPAPER] = "wallpaper",
+    [COVERED_WEATHER] = "weather",
+    [COVERED_POMODORO] = "pomodoro",
+    [COVERED_CODEX_USAGE] = "codex_usage",
+};
+
+static const lv_lib_pm_page_t *const
+s_covered_pages[COVERED_PAGE_COUNT] = {
+    [COVERED_LAUNCHER] = &s_launcher_page,
+    [COVERED_WALLPAPER] = &s_wallpaper_page,
+    [COVERED_WEATHER] = &s_weather_page,
+    [COVERED_POMODORO] = &s_pomodoro_page,
+    [COVERED_CODEX_USAGE] = &s_codex_usage_page,
+};
+
+static void launcher_will_leave(void)
+{
+    ++s_page_probes[COVERED_LAUNCHER].deactivate_count;
+}
+
+static void launcher_did_enter(void)
+{
+    ++s_page_probes[COVERED_LAUNCHER].activate_count;
+}
+
+static void launcher_did_hide(void) {}
+
+static const ui_page_lifecycle_resident_t s_launcher_lifecycle = {
+    .page_name = "launcher",
+    .will_leave = launcher_will_leave,
+    .did_enter = launcher_did_enter,
+};
+
+static void global_page_will_leave(const char *page_name, void *context)
+{
+    assert(page_name != NULL);
+    assert(context == s_page_probes);
+    ui_global_settings_sheet_close();
+}
+
+static void test_explicit_lifecycle_preserves_every_covered_page(void)
+{
+    reset_fixture();
+    memset(s_page_probes, 0, sizeof(s_page_probes));
+    lv_lib_pm_init();
+    app_registry_init();
+    for (size_t index = 0U; index < COVERED_PAGE_COUNT; ++index) {
+        assert(lv_lib_pm_register(s_covered_pages[index]) == ESP_OK);
+    }
+    for (size_t index = 0U;
+         index < sizeof(s_covered_apps) / sizeof(s_covered_apps[0]);
+         ++index) {
+        assert(app_registry_register(
+                   s_covered_apps[index].descriptor) == ESP_OK);
+    }
+    ui_page_lifecycle_install(&s_launcher_lifecycle);
+    const ui_page_lifecycle_global_t global = {
+        .will_leave = global_page_will_leave,
+        .did_enter = NULL,
+        .context = s_page_probes,
+    };
+    ui_page_lifecycle_install_global(&global);
+    assert(lv_lib_pm_set_resident_root(
+               "launcher", launcher_did_hide) == ESP_OK);
+    assert(ui_global_settings_sheet_init(&s_callbacks));
+
+    for (size_t index = 0U; index < COVERED_PAGE_COUNT; ++index) {
+        assert(lv_lib_pm_goto_direct(
+                   s_covered_page_names[index]) == ESP_OK);
+        fake_lvgl_finish_animations();
+        fake_lvgl_fire_timers();
+        if (index != COVERED_LAUNCHER) {
+            const covered_app_case_t *app_case = NULL;
+            for (size_t app_index = 0U;
+                 app_index < sizeof(s_covered_apps) /
+                                 sizeof(s_covered_apps[0]);
+                 ++app_index) {
+                if (s_covered_apps[app_index].index == index) {
+                    app_case = &s_covered_apps[app_index];
+                    break;
+                }
+            }
+            assert(app_case != NULL);
+            app_ui_msg_t state = APP_UI_MSG_INITIALIZER(
+                app_case->app_id, app_case->state_type);
+            state.sequence = 0xA500U + (uint32_t)index;
+            assert(app_registry_route_state(&state));
+        }
+
+        char current_name[24];
+        (void)snprintf(current_name, sizeof(current_name), "%s",
+                       lv_lib_pm_current());
+        lv_obj_t *const screen_before = lv_screen_active();
+        const covered_page_probe_t before = s_page_probes[index];
+        lv_obj_set_x(screen_before, 7 + (int32_t)index);
+
+        drag_top_edge_down(5, 110);
+        fake_lvgl_finish_animations();
+        assert(ui_global_settings_sheet_visible());
+        drag_sheet_up(110, 0);
+        fake_lvgl_finish_animations();
+        assert(strcmp(lv_lib_pm_current(), current_name) == 0);
+        assert(lv_screen_active() == screen_before);
+        assert(s_page_probes[index].screen == before.screen);
+        assert(s_page_probes[index].build_count == before.build_count);
+        assert(s_page_probes[index].destroy_count == before.destroy_count);
+        assert(s_page_probes[index].activate_count == before.activate_count);
+        assert(s_page_probes[index].deactivate_count ==
+               before.deactivate_count);
+        assert(s_page_probes[index].state_value == before.state_value);
+        assert(lv_obj_get_x(screen_before) == 7 + (int32_t)index);
+    }
+
+    ui_global_settings_sheet_deinit();
+}
 ```
 
-Inside the existing loop, snapshot the real probe fields and page-manager observables, then use these assertions after Sheet close:
+Register the complete replacement in the existing runner; retain the other existing cases and add the Task 4 boundary case exactly here:
 
 ```c
-char current_name[24];
-(void)snprintf(
-    current_name, sizeof(current_name), "%s", lv_lib_pm_current());
-lv_obj_t *const screen_before = lv_screen_active();
-const uint32_t build_before = s_page_probes[index].build_count;
-const uint32_t destroy_before = s_page_probes[index].destroy_count;
-const uint32_t activate_before = s_page_probes[index].activate_count;
-const uint32_t deactivate_before = s_page_probes[index].deactivate_count;
-const uint32_t state_before = s_page_probes[index].state_value;
-
-drag_top_edge_down(5, 110);
-fake_lvgl_finish_animations();
-drag_sheet_up(110, 0);
-fake_lvgl_finish_animations();
-assert(strcmp(lv_lib_pm_current(), current_name) == 0);
-assert(lv_screen_active() == screen_before);
-assert(s_page_probes[index].build_count == build_before);
-assert(s_page_probes[index].destroy_count == destroy_before);
-assert(s_page_probes[index].activate_count == activate_before);
-assert(s_page_probes[index].deactivate_count == deactivate_before);
-assert(s_page_probes[index].state_value == state_before);
+int main(void)
+{
+    test_sensor_and_sheet_open_close();
+    test_top_edge_minus_one_owns_settings();
+    test_panel_controls_and_battery_are_persistent();
+    test_reserved_tap_axis_cancel_and_terminal_cleanup();
+    test_controls_win_and_open_sheet_captures_full_screen();
+    test_lazy_construction_failure_is_clean_and_retryable();
+    test_modal_block_has_priority_and_closes_drag_once();
+    test_explicit_lifecycle_preserves_every_covered_page();
+    test_navigation_during_sheet_settle_closes_and_restores_owner();
+    ui_global_settings_sheet_deinit();
+    puts("EEBADGE_GLOBAL_SETTINGS_SHEET_OK layer=top panel=shared restore=in-place");
+    return 0;
+}
 ```
 
-Do not invent a stack-depth API. The unchanged `lv_lib_pm_current()`, active screen, and lifecycle counters, combined with Task 1's Launcher selection assertion after a real app pop, prove in-place Sheet restoration and normal app return.
+This remains in the existing `global_settings_sheet_test_run` target in `esp32/tests/host/CMakeLists.txt`; no target or source-list change is made. Do not invent a stack-depth API. The unchanged `lv_lib_pm_current()`, active screen, build/destroy/activate/deactivate counters, and state value, combined with Task 1's Launcher selection assertion after a real app pop, prove in-place Sheet restoration and normal app return.
 
 Add and register this complete pending-slide case in `app_interaction_bindings_test.c`:
 
@@ -1578,8 +2032,7 @@ static void test_settings_round_trip_preserves_pending_wallpaper_slide(void)
     reset_command_counts();
     reset_wallpaper_image_fake();
     lv_obj_t *const screen = lv_obj_create(NULL);
-    wallpaper_controller_build(screen);
-    wallpaper_controller_enter();
+    build_and_enter_wallpaper_controller(screen);
     app_ui_msg_t state = wallpaper_full_cache_message(20U, 1U);
     wallpaper_controller_state(&state);
     wallpaper_finish_cache_warm();
