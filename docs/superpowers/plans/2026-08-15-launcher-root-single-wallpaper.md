@@ -362,6 +362,8 @@ The old controller tests encode the retired reusable-management session. Replace
 | `test_wallpaper_carousel_delete_refresh_empty_leave_destroy()` | `test_carousel_release_and_fresh_visit_are_balanced()` |
 | `test_failed_rebuild_cannot_strand_runtime_preview()` | `test_failed_build_after_preview_has_no_runtime_access()` |
 | `test_failed_management_build_cannot_block_direct_browse_warm()` | `test_failed_build_allows_fresh_visit_only()` |
+| `test_wallpaper_destroy_rejects_all_late_state()` | `test_destroy_deinits_and_rejects_all_late_state()` |
+| `test_wallpaper_direct_exit_requires_strictly_newer_reentry()` | `test_direct_exit_reentry_requires_fresh_build_and_enter()` |
 
 Use these complete replacements; there is no direct Browse attach and every leave is followed by destroy plus a new screen/build/enter before state is accepted:
 
@@ -552,6 +554,99 @@ test_failed_build_after_preview_has_no_runtime_access();
 test_failed_build_allows_fresh_visit_only();
 ```
 
+Replace the final two retired reusable-session tests with these complete lifecycle cases. Destroy owns deinit and release; no test may read a runtime snapshot after destroy. Direct exit is completed with leave/destroy, and reentry is a different screen plus a fresh build/enter:
+
+```c
+static void test_destroy_deinits_and_rejects_all_late_state(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_full_cache_message(10U, 1U);
+    state.sequence = 400U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    assert(s_wallpaper_live_images == 1U);
+
+    wallpaper_controller_destroy();
+    assert(!wallpaper_controller_visit_active());
+    assert(!wallpaper_runtime_shared()->initialized);
+    assert(s_wallpaper_live_images == 0U);
+    assert(s_wallpaper_load_count == s_wallpaper_release_count);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    const size_t loads = s_wallpaper_load_count;
+    const size_t releases = s_wallpaper_release_count;
+    const size_t commands = s_command_log_count;
+
+    state.sequence = 401U;
+    wallpaper_controller_state(&state);
+    assert(s_wallpaper_load_count == loads);
+    assert(s_wallpaper_release_count == releases);
+    assert(s_command_log_count == commands);
+    assert(fake_lvgl_pending_async_count() == 0U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(!wallpaper_runtime_shared()->initialized);
+    lv_obj_delete(screen);
+}
+
+static void test_direct_exit_reentry_requires_fresh_build_and_enter(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    s_pop_exit_count = 0U;
+    s_pop_exit_result = ESP_OK;
+    lv_obj_t *const first = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(first);
+    app_ui_msg_t state = wallpaper_full_cache_message(10U, 1U);
+    state.sequence = 500U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+
+    app_ui_msg_t exit_state = state;
+    exit_state.sequence = 501U;
+    exit_state.payload.wallpaper.page = 0U;
+    wallpaper_controller_state(&exit_state);
+    assert(s_pop_exit_count == 1U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    assert(!wallpaper_controller_visit_active());
+    assert(!wallpaper_runtime_shared()->initialized);
+    assert(s_wallpaper_live_images == 0U);
+    assert(s_wallpaper_load_count == s_wallpaper_release_count);
+    lv_obj_delete(first);
+
+    const size_t commands_after_destroy = s_command_log_count;
+    state.sequence = 502U;
+    wallpaper_controller_state(&state);
+    assert(s_command_log_count == commands_after_destroy);
+    assert(fake_lvgl_pending_async_count() == 0U);
+
+    lv_obj_t *const second = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(second);
+    state.sequence = 503U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    assert(wallpaper_runtime_snapshot(
+        wallpaper_runtime_shared(), &snapshot));
+    assert(snapshot.state_sequence == 503U);
+    assert(snapshot.selected_item_id == 10U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    assert(s_wallpaper_live_images == 0U);
+    assert(s_wallpaper_load_count == s_wallpaper_release_count);
+    lv_obj_delete(second);
+}
+
+test_destroy_deinits_and_rejects_all_late_state();
+test_direct_exit_reentry_requires_fresh_build_and_enter();
+```
+
+Delete both old function bodies and both old `main()` calls; do not retain `test_wallpaper_destroy_rejects_all_late_state` or `test_wallpaper_direct_exit_requires_strictly_newer_reentry` as aliases.
+
 The full `rg` audit also finds six later root/direct-Browse handoff functions in the same target. Delete these complete functions in Task 2, together with their six consecutive `main()` calls; do not defer them to Task 3 and do not attach a runtime after controller leave/destroy/deinit:
 
 ```text
@@ -572,7 +667,9 @@ foreach ($retiredTestToken in @(
     'wallpaper_root_',
     'WALLPAPER_PRESENTATION_BROWSE',
     'test_wallpaper_controller_handoff_retains_shared_runtime',
-    'test_management_delayed_destroy_cannot_mutate_new_presentation'
+    'test_management_delayed_destroy_cannot_mutate_new_presentation',
+    'test_wallpaper_destroy_rejects_all_late_state',
+    'test_wallpaper_direct_exit_requires_strictly_newer_reentry'
 )) {
     if ($bindings.Contains($retiredTestToken)) {
         throw "Task 2 app test retains root/direct-Browse handoff: $retiredTestToken"
@@ -1405,6 +1502,40 @@ Publish source clearing in `wallpaper_surface.h` before the test is compiled:
 void wallpaper_surface_clear_sources(wallpaper_surface_t *surface);
 ```
 
+At the same RED-test edit boundary, remove the obsolete slide callback fixture from `wallpaper_surface_test.c`: delete `#include "lv_lib_animation.h"`, `retire_log_t.slide_count`, `retire_log_t.slide_direction`, `slide_complete()`, `slide_x()`, and the local `lv_lib_anim_slide_swap()` stub. Replace the callback initializer in `reset_and_build()` with this complete native/frame-only fixture:
+
+```c
+typedef struct {
+    unsigned count;
+    uint8_t slot;
+    uint32_t sequence;
+} retire_log_t;
+
+static void retire(uint8_t slot, uint32_t sequence, void *context)
+{
+    retire_log_t *log = context;
+    ++log->count;
+    log->slot = slot;
+    log->sequence = sequence;
+}
+
+static void reset_and_build(
+    wallpaper_surface_t *surface, retire_log_t *retired,
+    lv_obj_t **screen)
+{
+    fake_lvgl_reset();
+    *screen = lv_obj_create(NULL);
+    assert(*screen != NULL);
+    *surface = (wallpaper_surface_t){0};
+    *retired = (retire_log_t){0};
+    const wallpaper_surface_callbacks_t callbacks = {
+        .frame_retired = retire,
+        .context = retired,
+    };
+    assert(wallpaper_surface_build(surface, *screen, &callbacks));
+}
+```
+
 - [ ] **Step 3: Adapt the frame-safety RED matrix**
 
 Keep `test_frame_retires_only_from_its_owner_draw()` and `test_frame_owner_delete_retires_once()` unchanged. Replace the old destroy/timeout function with this complete source-clear/once assertion:
@@ -1476,12 +1607,79 @@ static void test_obscured_preserves_native_sources_and_resets_position(void)
 test_obscured_preserves_native_sources_and_resets_position();
 ```
 
+In `wallpaper_runtime_test.c`, delete `test_attach_restores_callbacks_and_rejects_borrowed_surface()` and its runner call, then replace its callback log and attach-restore coverage rather than leaving slide-only fields behind:
+
+```c
+typedef struct {
+    unsigned retired;
+    uint8_t slot;
+    uint32_t sequence;
+} surface_callback_log_t;
+
+static void original_frame_retired(
+    uint8_t slot, uint32_t sequence, void *context)
+{
+    surface_callback_log_t *log = context;
+    ++log->retired;
+    log->slot = slot;
+    log->sequence = sequence;
+}
+
+static void test_attach_restores_frame_callback_and_rejects_borrowed_surface(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {0};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    surface_callback_log_t original_log = {0};
+    const wallpaper_surface_callbacks_t original = {
+        .frame_retired = original_frame_retired,
+        .context = &original_log,
+    };
+    wallpaper_surface_t surface = {0};
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(wallpaper_surface_build(&surface, screen, &original));
+    assert(wallpaper_runtime_attach(&runtime, &surface));
+    assert(surface.callbacks.context == &runtime);
+    wallpaper_runtime_detach(&runtime);
+    assert(surface.callbacks.frame_retired == original.frame_retired);
+    assert(surface.callbacks.context == original.context);
+
+    const lv_image_dsc_t frame = {.reserved = 73U};
+    assert(wallpaper_surface_set_frame(&surface, &frame, 1U, 73U));
+    assert(!wallpaper_runtime_attach(&runtime, &surface));
+    assert(surface.callbacks.frame_retired == original.frame_retired);
+    assert(surface.callbacks.context == original.context);
+    assert(lv_obj_send_event(
+               surface.frame_image, LV_EVENT_DRAW_POST, NULL) ==
+           LV_RESULT_OK);
+    assert(original_log.retired == 1U);
+    assert(original_log.slot == 1U && original_log.sequence == 73U);
+    assert(fake.release_frame_calls == 0U);
+    wallpaper_surface_destroy(&surface);
+    wallpaper_runtime_deinit(&runtime);
+    lv_obj_delete(screen);
+}
+```
+
+Rename its runner call to `test_attach_restores_frame_callback_and_rejects_borrowed_surface();` and delete `original_slide_complete()`. In retained `test_obscured_move_has_no_business_side_effect()`, replace `assert(!runtime.slide_active);` with:
+
+```c
+assert(runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE);
+assert(runtime.pending_item_id == 0U);
+```
+
+The complete functions and runner calls deleted in Step 5, including `test_busy_surface_rejects_before_business_post`, `test_obscure_mid_slide_settles_runtime`, and `test_detach_mid_slide_settles_runtime`, are the removal boundary for their `runtime.slide_active` and surface-slide assertions; do not copy those assertions into replacements.
+
 After the old runtime Browse move and the two surface slide tests are gone, add this zero-call-site gate:
 
 ```powershell
 $slideAudit = rg -n `
-    'wallpaper_surface_(slide|can_slide)|test_obscured_cancels_animation_without_clearing_sources' `
-    esp32/components esp32/tests/host
+    '\b(slide_complete|slide_active|slide_visual_committed|slide_count|slide_direction|slides|wallpaper_surface_can_slide|wallpaper_surface_slide)\b|surface_slide_complete|original_slide_complete|test_obscured_cancels_animation_without_clearing_sources' `
+    esp32/components/ui/apps/wallpaper `
+    esp32/tests/host/wallpaper_runtime_test.c `
+    esp32/tests/host/wallpaper_surface_test.c
 if ($LASTEXITCODE -eq 0 -or $slideAudit) {
     throw "Retired surface slide API/test remains:`n$slideAudit"
 }
@@ -1555,7 +1753,7 @@ Use this compile-safe migration sequence; do not delete or rename a public symbo
 
    The invalid-enum attach in `test_logical_management_attachment_enforces_exclusive_owner()` is renamed to `wallpaper_runtime_compat_attach()` with `(wallpaper_presentation_t)99` unchanged. Do not map Browse to Management at this checkpoint.
 
-   The Step 1 RED function `test_single_visit_attach_move_and_detach()` already uses the future signatures, so give only that function these temporary checkpoint calls before building; all four are converted back to final names in Steps 4-5:
+   The Step 1 RED function `test_single_visit_attach_move_and_detach()` and Step 3 replacement `test_attach_restores_frame_callback_and_rejects_borrowed_surface()` already use the future signatures. Give both functions temporary checkpoint calls before building; every temporary call is converted back to the final name/signature in Steps 4-5:
 
    ```c
    assert(wallpaper_runtime_compat_attach(
@@ -1569,6 +1767,14 @@ Use this compile-safe migration sequence; do not delete or rename a public symbo
        &runtime, neighbor.item_id, true));
    wallpaper_runtime_compat_detach(
        &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+
+   /* In test_attach_restores_frame_callback_and_rejects_borrowed_surface. */
+   assert(wallpaper_runtime_compat_attach(
+       &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, &surface));
+   wallpaper_runtime_compat_detach(
+       &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+   assert(!wallpaper_runtime_compat_attach(
+       &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, &surface));
    ```
 
 2. Build the unchanged presentation behavior before deleting either mode:
@@ -1969,7 +2175,7 @@ Review gate: independent spec reviewer checks native refresh lines 77-102, one-c
 
 **Interfaces:**
 - Consumes: Task 3 `wallpaper_controller_visit_active()`, single runtime/view, global sheet callbacks, modal-block API, `ui_metrics_top_edge()`, shared 12-pixel threshold.
-- Produces: explicit Wallpaper origin owner `{NONE, RESERVED_TOP, LOCAL}`; `wallpaper_view_cancel_input()`, `wallpaper_controller_cancel_input()`, and `ui_global_settings_bridge_cancel_wallpaper_input()` modal preemption chain; active-only controller obscuration guard; global restoration matrix for `launcher`, `wallpaper`, `weather`, `pomodoro`, and `codex_usage`. Task 3 already made the bridge root-free and active-controller-only.
+- Produces: explicit Wallpaper origin owner `{NONE, RESERVED_TOP, LOCAL}`; `wallpaper_view_cancel_input()`, `bool wallpaper_controller_prepare_modal_preemption()`, and `bool ui_global_settings_bridge_prepare_wallpaper_modal()` settle-before-show chain; active-only controller obscuration guard; global restoration matrix for `launcher`, `wallpaper`, `weather`, `pomodoro`, and `codex_usage`. Task 3 already made the bridge root-free and active-controller-only.
 
 - [ ] **Step 1: Add the global top-edge boundary RED test**
 
@@ -2038,7 +2244,7 @@ static void test_wallpaper_non_top_down_owns_delete(void)
 test_wallpaper_non_top_down_owns_delete();
 ```
 
-Add `#include "ui_wallpaper_rebind_modal.h"` and this real integration case to `app_interaction_bindings_test.c`; register its call immediately after the non-top test. It starts a local below-threshold gesture, presents the real modal, and proves both preemption and trailing-release fencing:
+Add `#include "ui_wallpaper_rebind_modal.h"` and these two real integration cases to `app_interaction_bindings_test.c`; register them immediately after the non-top test. They begin from business-admitted states, so a local-only clear cannot make them pass:
 
 ```c
 static size_t wallpaper_delete_carousel_command_count(void)
@@ -2052,9 +2258,22 @@ static size_t wallpaper_delete_carousel_command_count(void)
            s_command_counts[APP_UI_CMD_WALLPAPER_DELETE];
 }
 
-static void test_rebind_modal_preempts_local_wallpaper_gesture(void)
+static app_ui_msg_t armed_rebind_state(app_ui_msg_t state, uint32_t sequence)
+{
+    state.sequence = sequence;
+    state.payload.wallpaper.rebind_state =
+        APP_UI_WALLPAPER_REBIND_ARMED;
+    state.payload.wallpaper.rebind_seconds_remaining = 30U;
+    (void)snprintf(
+        state.payload.wallpaper.passkey_text,
+        sizeof(state.payload.wallpaper.passkey_text), "%s", "123456");
+    return state;
+}
+
+static void test_rebind_modal_settles_admitted_horizontal_move(void)
 {
     fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
     reset_command_counts();
     reset_wallpaper_image_fake();
     lv_obj_t *const screen = lv_obj_create(NULL);
@@ -2064,59 +2283,144 @@ static void test_rebind_modal_preempts_local_wallpaper_gesture(void)
     wallpaper_controller_state(&state);
     wallpaper_finish_cache_warm();
     wallpaper_surface_t *const surface = wallpaper_view_surface();
-    assert(surface != NULL);
-
     reset_command_counts();
-    wallpaper_press(surface->root, 180, 150);
-    wallpaper_move(surface->root, 185, 155);
+    wallpaper_press(surface->root, 200, 200);
+    wallpaper_move(surface->root, 120, 200);
     assert(wallpaper_view_interaction_active());
-    assert(wallpaper_delete_carousel_command_count() == 0U);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_MOVE_PENDING);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 1U);
 
-    app_ui_msg_t modal = APP_UI_MSG_INITIALIZER(
-        APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
-    modal.sequence = 601U;
-    modal.payload.wallpaper.rebind_state =
-        APP_UI_WALLPAPER_REBIND_ARMED;
-    modal.payload.wallpaper.rebind_seconds_remaining = 30U;
-    (void)snprintf(
-        modal.payload.wallpaper.passkey_text,
-        sizeof(modal.payload.wallpaper.passkey_text), "%s", "123456");
+    app_ui_msg_t modal = armed_rebind_state(state, 601U);
     ui_wallpaper_rebind_modal_state(&modal);
-    assert(ui_wallpaper_rebind_modal_visible());
+    assert(!ui_wallpaper_rebind_modal_visible());
     assert(!wallpaper_view_interaction_active());
-    assert(wallpaper_delete_carousel_command_count() == 0U);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_POSTED);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    const size_t after_cancel = wallpaper_delete_carousel_command_count();
 
-    wallpaper_release(surface->root, 185, 155);
+    wallpaper_release(surface->root, 120, 200);
     fake_lvgl_finish_animations();
-    assert(wallpaper_delete_carousel_command_count() == 0U);
+    assert(wallpaper_delete_carousel_command_count() == after_cancel);
+    app_ui_msg_t settled = armed_rebind_state(state, 602U);
+    settled.payload.wallpaper.carousel.transition_active = 0U;
+    wallpaper_controller_state(&settled);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
     assert(!wallpaper_view_interaction_active());
+    assert(wallpaper_controller_prepare_modal_preemption());
+    ui_wallpaper_rebind_modal_state(&settled);
+    assert(ui_wallpaper_rebind_modal_visible());
+
+    const size_t before_late = wallpaper_delete_carousel_command_count();
+    app_ui_msg_t late = settled;
+    late.sequence = 601U;
+    late.payload.wallpaper.carousel.transition_active = 1U;
+    wallpaper_controller_state(&late);
+    wallpaper_release(surface->root, 120, 200);
+    assert(wallpaper_delete_carousel_command_count() == before_late);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
     ui_wallpaper_rebind_modal_reset();
     wallpaper_controller_leave();
     wallpaper_controller_destroy();
     lv_obj_delete(screen);
 }
 
-test_rebind_modal_preempts_local_wallpaper_gesture();
+static void test_rebind_modal_closes_admitted_delete_reveal(void)
+{
+    fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(200U, 0U, 3U);
+    state.sequence = 700U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    reset_command_counts();
+    wallpaper_press(surface->root, 180, 150);
+    wallpaper_move(surface->root, 180, 222);
+    assert(wallpaper_view_delete_revealed());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 1U);
+
+    app_ui_msg_t modal = armed_rebind_state(state, 701U);
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(!wallpaper_view_interaction_active());
+    assert(!wallpaper_view_delete_revealed());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 1U);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
+    const size_t after_close = wallpaper_delete_carousel_command_count();
+    wallpaper_release(surface->root, 180, 222);
+    assert(wallpaper_delete_carousel_command_count() == after_close);
+
+    app_ui_msg_t closed = armed_rebind_state(state, 702U);
+    closed.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_CLOSED;
+    wallpaper_controller_state(&closed);
+    assert(wallpaper_controller_prepare_modal_preemption());
+    ui_wallpaper_rebind_modal_state(&closed);
+    assert(ui_wallpaper_rebind_modal_visible());
+    assert(!wallpaper_view_interaction_active());
+    assert(!wallpaper_view_delete_revealed());
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
+
+    const size_t before_late = wallpaper_delete_carousel_command_count();
+    app_ui_msg_t late = closed;
+    late.sequence = 701U;
+    late.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_REVEALED;
+    wallpaper_controller_state(&late);
+    wallpaper_release(surface->root, 180, 222);
+    assert(wallpaper_delete_carousel_command_count() == before_late);
+    ui_wallpaper_rebind_modal_reset();
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
+}
+
+test_rebind_modal_settles_admitted_horizontal_move();
+test_rebind_modal_closes_admitted_delete_reveal();
 ```
 
 Add `ui_wallpaper_rebind_modal.c` to `app_interaction_bindings_test` in `esp32/tests/host/CMakeLists.txt`. In `wallpaper_rebind_modal_test.c`, add a focused bridge fake and assert exactly one preemption for each accepted visible state before the modal exists:
 
 ```c
 static uint32_t s_wallpaper_preemptions;
+static bool s_wallpaper_preemption_ready;
 
-void ui_global_settings_bridge_cancel_wallpaper_input(void)
+bool ui_global_settings_bridge_prepare_wallpaper_modal(void)
 {
     ++s_wallpaper_preemptions;
+    return s_wallpaper_preemption_ready;
 }
 
 /* At fixture reset. */
 s_wallpaper_preemptions = 0U;
+s_wallpaper_preemption_ready = false;
 
-/* Immediately after the first valid visible state. */
+/* First accepted visible state waits; no overlay exists. */
 assert(s_wallpaper_preemptions == 1U);
+assert(!ui_wallpaper_rebind_modal_visible());
 
-/* Unrelated, stale, invalid, and terminal states do not preempt. */
-assert(s_wallpaper_preemptions == 1U);
+/* A later accepted visible state retries after business settlement. */
+s_wallpaper_preemption_ready = true;
+app_ui_msg_t newer_visible_state = state;
+newer_visible_state.sequence = state.sequence + 1U;
+ui_wallpaper_rebind_modal_state(&newer_visible_state);
+assert(s_wallpaper_preemptions == 2U);
+assert(ui_wallpaper_rebind_modal_visible());
+
+/* Once visible, unrelated/stale/invalid/terminal states never re-preempt. */
+assert(s_wallpaper_preemptions == 2U);
 ```
 
 Keep the already executable `gesture_arena_test.c` functions `test_threshold_tie_and_one_time_axis_lock()`, `test_priority_edges_and_suppression()`, and `test_modal_current_capture_and_cancel_cleanup()` in its existing `main()`; they cover 11/12 pixels, equality, reversal, lost/reset/cancel, transition, and modal precedence. Add this mutation-sensitive reservation contract to `launcher-wallpaper-layering.test.ps1` so RED observes the currently missing private origin state rather than already-working gestures:
@@ -2229,45 +2533,95 @@ void wallpaper_controller_set_settings_obscured(bool obscured)
 
 Leave resets `s_settings_obscured` only after stopping presentation. Open/close never pushes, pops, builds, destroys, activates, or deactivates the covered page.
 
-Publish and implement the real modal-preemption chain; it is not a test-only callback:
+Publish and implement the real modal-preemption chain; it is not a test-only callback. Add controller-owned delete-close settlement state next to the visit generation and clear both fields in build failure, enter initialization, leave, and destroy:
 
 ```c
 /* wallpaper_controller.h */
-void wallpaper_controller_cancel_input(void);
+bool wallpaper_controller_prepare_modal_preemption(void);
 
 /* wallpaper_controller.c */
-void wallpaper_controller_cancel_input(void)
+static bool s_modal_delete_close_pending;
+static uint32_t s_modal_delete_close_started_sequence;
+
+static bool modal_business_idle(void)
+{
+    return s_runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE &&
+           !s_modal_delete_close_pending &&
+           s_state.delete_state == APP_UI_WALLPAPER_DELETE_CLOSED;
+}
+
+bool wallpaper_controller_prepare_modal_preemption(void)
 {
     if (!wallpaper_controller_visit_active()) {
-        return;
+        return true;
     }
+
+    const bool local_delete = wallpaper_view_delete_revealed();
+    const uint32_t cancel_item_id = effective_selected_item_id();
+    const wallpaper_transaction_phase_t phase =
+        s_runtime.transaction_phase;
     wallpaper_view_cancel_input();
+
+    if ((phase == WALLPAPER_TRANSACTION_MOVE_PENDING ||
+         phase == WALLPAPER_TRANSACTION_ACKNOWLEDGED) &&
+        cancel_item_id != 0U) {
+        (void)wallpaper_runtime_transition(
+            &s_runtime, cancel_item_id, false);
+    }
+    if ((local_delete ||
+         s_state.delete_state != APP_UI_WALLPAPER_DELETE_CLOSED) &&
+        !s_modal_delete_close_pending && delete_close(NULL)) {
+        s_modal_delete_close_pending = true;
+        s_modal_delete_close_started_sequence = s_state_sequence;
+    }
+
+    return modal_business_idle() &&
+           !wallpaper_view_interaction_active() &&
+           !wallpaper_view_delete_revealed();
 }
 
 /* ui_global_settings_bridge.h */
-void ui_global_settings_bridge_cancel_wallpaper_input(void);
+bool ui_global_settings_bridge_prepare_wallpaper_modal(void);
 
 /* ui_global_settings_bridge.c */
-void ui_global_settings_bridge_cancel_wallpaper_input(void)
+bool ui_global_settings_bridge_prepare_wallpaper_modal(void)
 {
-    if (wallpaper_controller_visit_active()) {
-        wallpaper_controller_cancel_input();
-    }
+    return !wallpaper_controller_visit_active() ||
+           wallpaper_controller_prepare_modal_preemption();
 }
 ```
 
-In `ui_wallpaper_rebind_modal.c`, include `ui_global_settings_bridge.h`. On an accepted visible state, block Settings, cancel the current local Wallpaper gesture, and only then construct/foreground the overlay:
+After `wallpaper_runtime_state()` accepts a controller state, clear the delete barrier only from a strictly newer authoritative CLOSED state; an equal or older reveal acknowledgement cannot settle it:
+
+```c
+if (s_modal_delete_close_pending &&
+    state_sequence_after(
+        message->sequence,
+        s_modal_delete_close_started_sequence) &&
+    message->payload.wallpaper.delete_state ==
+        APP_UI_WALLPAPER_DELETE_CLOSED) {
+    s_modal_delete_close_pending = false;
+    s_modal_delete_close_started_sequence = 0U;
+}
+```
+
+`WALLPAPER_TRANSACTION_CANCEL_PENDING/CANCEL_POSTED` is owned by the runtime and clears only through its existing typed select/cancel acknowledgement path. A committed `SELECT_POSTED` transaction is not reversed: the prepare function returns false until its authoritative state makes the runtime idle. Thus repeated visible states are idempotent: they do not repost an existing runtime cancellation or delete close.
+
+In `ui_wallpaper_rebind_modal.c`, include `ui_global_settings_bridge.h`. On an accepted visible state, block Settings, request settlement only while the overlay does not exist, and construct/foreground it only after both business and view report idle:
 
 ```c
 ui_global_settings_sheet_set_modal_blocked(true);
-ui_global_settings_bridge_cancel_wallpaper_input();
+if (s_modal == NULL &&
+    !ui_global_settings_bridge_prepare_wallpaper_modal()) {
+    return;
+}
 if (!create_modal()) {
     ui_global_settings_sheet_set_modal_blocked(false);
     return;
 }
 ```
 
-Invalid, stale, terminal, and reset paths do not call the preemption bridge. Allocation failure leaves the gesture cancelled and releases the Settings modal block.
+The normal `ui.c` ordering remains controller state first and modal state second. Therefore the newer cancel/CLOSED acknowledgement that makes business idle also retries modal creation in the same message dispatch. Invalid, stale, terminal, and reset paths do not call the preemption bridge. Allocation failure occurs only after settlement, leaves input cancelled, and releases the Settings modal block.
 
 - [ ] **Step 5: Make Wallpaper origin ownership explicit and immutable**
 
@@ -2338,7 +2692,7 @@ void wallpaper_view_cancel_input(void)
 }
 ```
 
-`cancel_hold()` may emit the existing generic `APP_UI_CMD_HOLD_CANCEL`; the integration test deliberately asserts that no Wallpaper select/next/previous/delete command is emitted. Because `s_pressed` is false and the owner is cleared before modal presentation returns, a later release sent to the old surface is inert.
+`wallpaper_view_cancel_input()` itself emits no Wallpaper select/next/previous/delete callback. The controller separately emits exactly the typed settlement required by already-admitted business state: one select/cancel for `MOVE_PENDING`, or one delete-close for an admitted reveal. Because local pressed/owner state is cleared before either settlement waits for acknowledgement, a trailing release sent to the old surface is inert and emits no additional command.
 
 On `LV_EVENT_PRESSED`, classify once before any hold/delete/carousel mutation:
 
@@ -2368,7 +2722,7 @@ if (horizontal) {
 }
 ```
 
-`ui_wallpaper_rebind_modal_state()` calls `ui_global_settings_sheet_set_modal_blocked(true)` before modal construction and calls `false` on invalid/terminal/reset/allocation-failure paths. Modal appearance closes/settles Sheet and cancels local Wallpaper input; no trailing press is replayed.
+`ui_wallpaper_rebind_modal_state()` calls `ui_global_settings_sheet_set_modal_blocked(true)` before settlement/construction and calls `false` on invalid/terminal/reset/allocation-failure paths. The overlay remains absent while a runtime cancellation or delete-close is pending; it appears only after Sheet is settled and controller business plus view input are idle. No trailing press is replayed.
 
 - [ ] **Step 7: Prove in-place restoration and animation pause/resume**
 
@@ -2641,10 +2995,10 @@ int main(void)
 
 This remains in the existing `global_settings_sheet_test_run` target in `esp32/tests/host/CMakeLists.txt`; no target or source-list change is made. Do not invent a stack-depth API. The unchanged `lv_lib_pm_current()`, active screen, build/destroy/activate/deactivate counters, and state value, combined with Task 1's Launcher selection assertion after a real app pop, prove in-place Sheet restoration and normal app return.
 
-Add and register this complete pending-slide case in `app_interaction_bindings_test.c`:
+Add and register this complete pending native-move case in `app_interaction_bindings_test.c`:
 
 ```c
-static void test_settings_round_trip_preserves_pending_wallpaper_slide(void)
+static void test_settings_round_trip_preserves_pending_wallpaper_move(void)
 {
     fake_lvgl_reset();
     reset_command_counts();
@@ -2679,7 +3033,7 @@ static void test_settings_round_trip_preserves_pending_wallpaper_slide(void)
     lv_obj_delete(screen);
 }
 
-test_settings_round_trip_preserves_pending_wallpaper_slide();
+test_settings_round_trip_preserves_pending_wallpaper_move();
 test_wallpaper_animation_native_frame_retirement_is_exactly_once();
 ```
 
@@ -2690,11 +3044,11 @@ The already complete animation function retains cover descriptor/cache generatio
 ```powershell
 $requiredHeaders = @{
     'esp32/components/ui/apps/wallpaper/wallpaper_controller.h' =
-        'bool wallpaper_controller_visit_active(void);'
+        'bool wallpaper_controller_prepare_modal_preemption(void);'
     'esp32/components/ui/apps/wallpaper/wallpaper_view.h' =
         'void wallpaper_view_cancel_input(void);'
     'esp32/components/ui/pages/ui_global_settings_bridge.h' =
-        'void ui_global_settings_bridge_cancel_wallpaper_input(void);'
+        'bool ui_global_settings_bridge_prepare_wallpaper_modal(void);'
 }
 foreach ($entry in $requiredHeaders.GetEnumerator()) {
     if (-not (Get-Content -Raw $entry.Key).Contains($entry.Value)) {
@@ -2713,7 +3067,10 @@ if (-not $surfaceHeader.Contains(
         'void wallpaper_surface_clear_sources(wallpaper_surface_t *surface);') -or
     -not $fakeLvglHeader.Contains('void lv_obj_invalidate(lv_obj_t *object);') -or
     -not $appBindings.Contains('#include "ui_metrics.h"') -or
-    -not $wallpaperView.Contains('#include <assert.h>')) {
+    -not $wallpaperView.Contains('#include <assert.h>') -or
+    -not (Get-Content -Raw `
+        'esp32/components/ui/apps/wallpaper/wallpaper_controller.h').Contains(
+            'bool wallpaper_controller_visit_active(void);')) {
     throw 'Task 2-4 public declaration/include audit failed'
 }
 cmake --build esp32/.cache/host-tests/app-events --target gesture_arena_test_run global_settings_sheet_test_run app_interaction_bindings_test_run wallpaper_rebind_modal_test_run home_navigation_test_run wallpaper_runtime_test_run wallpaper_surface_test_run
@@ -3154,6 +3511,7 @@ Expected final state: the reviewed Task 5 implementation commit remains HEAD unl
 - Task 2 retains `wallpaper_app_state()` only for the still-built root host test; firmware state routing cannot call it. Task 3 removes adapter, root test target, bridge root include/call, UI/host CMake references, and root-dependent app tests before its GREEN link gate.
 - Task 3 publishes the final untyped `attach`, `detach`, `move`, and `transition` signatures; Tasks 4-6 use only those signatures.
 - `wallpaper_controller_visit_active()` is introduced once in Task 2 and is the sole active-page predicate used by the Task 3 settings bridge and Task 5 architecture gate.
+- Task 4's bool modal-preemption bridge opens no overlay until the final runtime transaction is `IDLE`, authoritative delete state is `CLOSED`, the controller's close barrier is clear, and view input/reveal state is idle; late acknowledgements and releases cannot add commands.
 - Catalog retry callbacks validate timer identity plus visit generation, then clear their owner pointer and explicitly delete themselves. Radio stop has no retry helper or timer; leave posts it once on the terminal path.
 - Controller ownership uses `s_owned_visit_generation`, `s_destroy_callback_due`, and `s_stale_destroy_callbacks`; the single guarded teardown makes failed build, repeated leave/destroy, and delayed old destroy converge without releasing a successor visit.
 - The view owns LVGL objects/gesture positions; runtime owns descriptors/cache/player/timers/tokens; surface owns image binding and frame visual retirement. No task assigns one resource to two owners.
