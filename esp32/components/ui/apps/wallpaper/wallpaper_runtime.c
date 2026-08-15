@@ -1310,10 +1310,13 @@ void wallpaper_runtime_detach(wallpaper_runtime_t *runtime)
             runtime->pending_item_id) {
         clear_pending(runtime);
     }
-    wallpaper_surface_retire_frame(runtime->surface);
-    wallpaper_surface_set_obscured(runtime->surface, true);
-    runtime->surface->callbacks =
-        runtime->replaced_surface_callbacks;
+    wallpaper_surface_t *const surface = runtime->surface;
+    if (surface->root != NULL && lv_obj_is_valid(surface->root)) {
+        wallpaper_surface_clear_sources(surface);
+        wallpaper_surface_retire_frame(surface);
+        wallpaper_surface_set_obscured(surface, true);
+        surface->callbacks = runtime->replaced_surface_callbacks;
+    }
     runtime->replaced_surface_callbacks =
         (wallpaper_surface_callbacks_t){0};
     runtime->surface = NULL;

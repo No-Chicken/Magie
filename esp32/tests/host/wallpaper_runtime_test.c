@@ -127,6 +127,7 @@ typedef struct {
     app_ui_command_type_t posted_types[16];
     uint32_t posted_item_ids[16];
     uint32_t posted_sequences[16];
+    uint32_t released_item_ids[16];
     uint8_t pixels[16];
     wallpaper_surface_t *release_surface;
     const lv_image_dsc_t *expected_current_release;
@@ -181,6 +182,9 @@ static void release_image(
     fake_runtime_t *fake = context;
     if (image != NULL && image->pixels != NULL) {
         const lv_image_dsc_t *const descriptor = &image->descriptor;
+        assert(fake->release_calls < 16U);
+        fake->released_item_ids[fake->release_calls] =
+            descriptor->reserved;
         if (fake->release_surface != NULL) {
             wallpaper_surface_t *const surface = fake->release_surface;
             const void *const current_source =
@@ -376,6 +380,138 @@ static wallpaper_runtime_ports_t fake_runtime_ports(
         .now_ms = now_ms,
         .context = fake,
     };
+}
+
+static unsigned release_count_for_item(
+    const fake_runtime_t *fake, uint32_t item_id)
+{
+    unsigned count = 0U;
+    for (unsigned index = 0U;
+         index < fake->release_calls; ++index) {
+        if (fake->released_item_ids[index] == item_id) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+static void test_attached_direct_deinit_unbinds_before_release(void)
+{
+    fake_lvgl_reset();
+    s_preview_stop_immediate = false;
+    s_preview_destroy_calls = 0U;
+    s_preview_stop_requests = 0U;
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t message = catalog_message();
+    message.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    wallpaper_runtime_state(&runtime, &message);
+
+    wallpaper_surface_t surface = {0};
+    lv_obj_t *screen = NULL;
+    build_surface(&surface, &screen);
+    assert(wallpaper_runtime_attach(&runtime, &surface));
+    const lv_image_dsc_t *const current =
+        fake_lvgl_image_source(surface.current_image);
+    const lv_image_dsc_t *const incoming =
+        fake_lvgl_image_source(surface.incoming_image);
+    assert(current != NULL && current->reserved == 22U);
+    assert(incoming != NULL && incoming->reserved == 33U);
+    fake.release_surface = &surface;
+    fake.expected_current_release = current;
+    fake.expected_incoming_release = incoming;
+
+    assert(wallpaper_runtime_preview_request(
+        &runtime, 22U, accept_preview_frame, NULL));
+    ++message.sequence;
+    message.payload.wallpaper.playback_item_id = 22U;
+    message.payload.wallpaper.playback_request_sequence =
+        fake.posted_sequences[0];
+    message.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    wallpaper_runtime_state(&runtime, &message);
+    const lv_image_dsc_t frame = {.reserved = 91U};
+    assert(wallpaper_runtime_borrow_frame(&runtime, 1U, 77U));
+    assert(wallpaper_surface_set_frame(
+        &surface, &frame, 1U, 77U));
+    wallpaper_runtime_preview_snapshot_t preview = {0};
+    assert(wallpaper_runtime_preview_snapshot(&runtime, &preview));
+    assert(preview.active && preview.player_active);
+    assert(preview.poll_timer_active && !preview.retire_timer_active);
+    assert(preview.outstanding_frames == 1U);
+
+    wallpaper_runtime_deinit(&runtime);
+
+    assert(!runtime.initialized && runtime.surface == NULL);
+    assert(fake.release_calls == 3U);
+    assert(release_count_for_item(&fake, 11U) == 1U);
+    assert(release_count_for_item(&fake, 22U) == 1U);
+    assert(release_count_for_item(&fake, 33U) == 1U);
+    assert(fake.release_source_checks == 2U);
+    assert(fake_lvgl_image_source(surface.current_image) == NULL);
+    assert(fake_lvgl_image_source(surface.incoming_image) == NULL);
+    assert(fake_lvgl_image_source(surface.frame_image) == NULL);
+    assert(lv_obj_has_flag(
+        surface.current_image, LV_OBJ_FLAG_HIDDEN));
+    assert(lv_obj_has_flag(
+        surface.incoming_image, LV_OBJ_FLAG_HIDDEN));
+    assert(lv_obj_has_flag(
+        surface.frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(!surface.frame_borrowed);
+    assert(fake.release_frame_calls == 1U);
+    assert(fake.released_frame_slot == 1U);
+    assert(fake.released_frame_sequence == 77U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(s_preview_stop_requests >= 1U);
+    assert(s_preview_destroy_calls == 1U);
+
+    wallpaper_runtime_deinit(&runtime);
+    fake_lvgl_fire_timers();
+    assert(fake.release_calls == 3U);
+    assert(fake.release_frame_calls == 1U);
+    assert(s_preview_destroy_calls == 1U);
+    fake.release_surface = NULL;
+    wallpaper_surface_destroy(&surface);
+    lv_obj_delete(screen);
+    s_preview_stop_immediate = true;
+}
+
+static void test_detach_does_not_touch_destroyed_attached_surface(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {0};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    const app_ui_msg_t message = catalog_message();
+    wallpaper_runtime_state(&runtime, &message);
+
+    surface_callback_log_t retired = {0};
+    const wallpaper_surface_callbacks_t callbacks = {
+        .frame_retired = original_frame_retired,
+        .context = &retired,
+    };
+    wallpaper_surface_t surface = {0};
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    assert(wallpaper_surface_build(
+        &surface, screen, &callbacks));
+    assert(wallpaper_runtime_attach(&runtime, &surface));
+    wallpaper_surface_destroy(&surface);
+    assert(surface.root == NULL);
+    assert(surface.callbacks.frame_retired == NULL);
+
+    wallpaper_runtime_detach(&runtime);
+
+    assert(runtime.surface == NULL);
+    assert(surface.callbacks.frame_retired == NULL);
+    assert(surface.callbacks.context == NULL);
+    wallpaper_runtime_deinit(&runtime);
+    assert(fake.release_calls == 3U);
+    lv_obj_delete(screen);
 }
 
 static void test_detach_retires_borrowed_animation_frame(void)
@@ -1785,6 +1921,8 @@ static void test_reconcile_unbinds_live_sources_before_descriptor_release(void)
 
 int main(void)
 {
+    test_attached_direct_deinit_unbinds_before_release();
+    test_detach_does_not_touch_destroyed_attached_surface();
     test_deinit_terminally_retires_preview_owner();
     test_preview_identity_change_stops_old_player();
     test_retirement_timer_failure_hands_off_player_owner();
