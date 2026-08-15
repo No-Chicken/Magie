@@ -552,6 +552,37 @@ test_failed_build_after_preview_has_no_runtime_access();
 test_failed_build_allows_fresh_visit_only();
 ```
 
+The full `rg` audit also finds six later root/direct-Browse handoff functions in the same target. Delete these complete functions in Task 2, together with their six consecutive `main()` calls; do not defer them to Task 3 and do not attach a runtime after controller leave/destroy/deinit:
+
+```text
+test_wallpaper_controller_handoff_retains_shared_runtime
+test_root_to_management_handoff_reopens_typed_move
+test_management_native_surface_reuses_root_cache_and_delete_reveal
+test_deferred_management_state_reaches_runtime_before_destroy
+test_shared_runtime_owns_production_frame_retirement
+test_management_delayed_destroy_cannot_mutate_new_presentation
+```
+
+`test_old_destroy_cannot_release_successor_visit()` below is the visit-scoped replacement for the delayed-destroy case: it performs a new `build_and_enter_wallpaper_controller(second)`, never directly attaches a surface, and proves the old destroy callback cannot mutate the new visit. The new swipe, frame-retirement, state-routing, and fresh-visit tests above replace the other five. Add this exact Task 2 audit to `launcher-wallpaper-layering.test.ps1`:
+
+```powershell
+$bindings = Get-Content -Raw `
+    (Join-Path $projectRoot 'tests/host/app_interaction_bindings_test.c')
+foreach ($retiredTestToken in @(
+    'wallpaper_root_',
+    'WALLPAPER_PRESENTATION_BROWSE',
+    'test_wallpaper_controller_handoff_retains_shared_runtime',
+    'test_management_delayed_destroy_cannot_mutate_new_presentation'
+)) {
+    if ($bindings.Contains($retiredTestToken)) {
+        throw "Task 2 app test retains root/direct-Browse handoff: $retiredTestToken"
+    }
+}
+if ($bindings -match '\bwallpaper_runtime_attach\s*\(') {
+    throw 'App test directly attaches a runtime instead of a fresh visit'
+}
+```
+
 Add this executable audit to `launcher-wallpaper-layering.test.ps1`:
 
 ```powershell
@@ -944,6 +975,12 @@ bool wallpaper_controller_visit_active(void)
 }
 ```
 
+Publish the predicate in `wallpaper_controller.h` in the same Task 2 edit:
+
+```c
+bool wallpaper_controller_visit_active(void);
+```
+
 Implement one-shot generation-bound retry. A successful catalog post starts the existing app/radio session once; a failed third post renders unavailable chrome and stops:
 
 ```c
@@ -1309,6 +1346,7 @@ Add one global invalidation observable to the existing LVGL fake and reset `s_in
 ```c
 /* fakes/include/lvgl.h */
 uint32_t fake_lvgl_invalidate_count(void);
+void lv_obj_invalidate(lv_obj_t *object);
 
 /* fakes/fake_lvgl.c */
 static uint32_t s_invalidate_count;
@@ -1327,7 +1365,7 @@ uint32_t fake_lvgl_invalidate_count(void)
 
 ```
 
-Replace the old slide-only surface case with this complete test and register it in `wallpaper_surface_test.c::main()`:
+Delete `test_slide_commits_only_on_completion()` and its `main()` call. Add this complete test and register its call in the same position in `wallpaper_surface_test.c::main()`:
 
 ```c
 static void test_native_sources_invalidate_and_clear_before_release(void)
@@ -1361,6 +1399,12 @@ static void test_native_sources_invalidate_and_clear_before_release(void)
 test_native_sources_invalidate_and_clear_before_release();
 ```
 
+Publish source clearing in `wallpaper_surface.h` before the test is compiled:
+
+```c
+void wallpaper_surface_clear_sources(wallpaper_surface_t *surface);
+```
+
 - [ ] **Step 3: Adapt the frame-safety RED matrix**
 
 Keep `test_frame_retires_only_from_its_owner_draw()` and `test_frame_owner_delete_retires_once()` unchanged. Replace the old destroy/timeout function with this complete source-clear/once assertion:
@@ -1390,6 +1434,60 @@ static void test_frame_destroy_and_timeout_each_retire_once(void)
 test_frame_retires_only_from_its_owner_draw();
 test_frame_owner_delete_retires_once();
 test_frame_destroy_and_timeout_each_retire_once();
+```
+
+Delete `test_obscured_cancels_animation_without_clearing_sources()` and its `main()` call before deleting `wallpaper_surface_slide()`. Replace it with this native-source case and register the new call in the same position:
+
+```c
+static void test_obscured_preserves_native_sources_and_resets_position(void)
+{
+    wallpaper_surface_t surface;
+    retire_log_t retired;
+    lv_obj_t *screen;
+    reset_and_build(&surface, &retired, &screen);
+    const lv_image_dsc_t current = {.reserved = 7U};
+    const lv_image_dsc_t incoming = {.reserved = 8U};
+    const wallpaper_surface_render_t render = {
+        .current = &current,
+        .incoming = &incoming,
+        .incoming_direction = -1,
+    };
+    assert(wallpaper_surface_render(&surface, &render));
+    lv_obj_set_x(surface.current_image, -137);
+    lv_obj_set_x(surface.incoming_image, 211);
+
+    wallpaper_surface_set_obscured(&surface, true);
+    assert(wallpaper_surface_obscured(&surface));
+    assert(fake_lvgl_active_animation_count() == 0U);
+    assert(fake_lvgl_image_source(surface.current_image) == &current);
+    assert(fake_lvgl_image_source(surface.incoming_image) == &incoming);
+    assert(fake_lvgl_align_x(surface.current_image) == 0);
+    assert(fake_lvgl_align_x(surface.incoming_image) ==
+           -lv_display_get_horizontal_resolution(NULL));
+
+    wallpaper_surface_set_obscured(&surface, false);
+    assert(wallpaper_surface_render(&surface, &render));
+    assert(fake_lvgl_image_source(surface.current_image) == &current);
+    assert(fake_lvgl_image_source(surface.incoming_image) == &incoming);
+    wallpaper_surface_destroy(&surface);
+    lv_obj_delete(screen);
+}
+
+test_obscured_preserves_native_sources_and_resets_position();
+```
+
+After the old runtime Browse move and the two surface slide tests are gone, add this zero-call-site gate:
+
+```powershell
+$slideAudit = rg -n `
+    'wallpaper_surface_(slide|can_slide)|test_obscured_cancels_animation_without_clearing_sources' `
+    esp32/components esp32/tests/host
+if ($LASTEXITCODE -eq 0 -or $slideAudit) {
+    throw "Retired surface slide API/test remains:`n$slideAudit"
+}
+if ($LASTEXITCODE -ne 1) {
+    throw "rg slide audit failed with exit $LASTEXITCODE"
+}
 ```
 
 Keep the existing runtime functions for paced materialization, stale sequences, move/select/cancel ordering, 499/500 ms fences, failed neighbors, cover restoration, and timer failure in `wallpaper_runtime_test.c::main()`. All functions remain in the existing `wallpaper_surface_test_run` or `wallpaper_runtime_test_run` CMake targets listed in the RED command below.
@@ -1540,6 +1638,91 @@ Use this compile-safe migration sequence; do not delete or rename a public symbo
    ```
 
    This is a direct signature/body migration of `wallpaper_runtime_compat_attach/detach`: remove the presentation validation, logical `surface == NULL` attach, repeated Management attach, `presentation` assignment/branches, and `slide_complete` callback; retain initialized/surface/frame guards, state reconciliation, retry/fallback update, frame retirement, obscuring, callback restoration, pending settlement, and timer cancellation.
+
+   The approved logical model is one page-scoped, built surface; `NULL` is never a valid final attachment. The repository-wide `rg -U 'wallpaper_runtime_attach\s*\([^;]{0,180}NULL\s*\)'` audit finds thirteen Management tests. `test_logical_management_attachment_enforces_exclusive_owner()` is deleted in item 3. Mechanically migrate the other twelve functions to a real fake-LVGL surface:
+
+   ```text
+   test_management_intent_and_ack_are_runtime_owned
+   test_failed_management_cancel_retries_original_on_ack
+   test_timeout_cancel_failure_survives_equal_state_until_retry
+   test_cancel_waits_past_intermediate_target_final
+   test_failed_fallback_select_fences_gesture_until_ack
+   test_deferred_catalog_cancels_stale_fallback_retry
+   test_management_detach_cancels_recreated_fallback_timer
+   test_fallback_cannot_post_inside_active_transaction
+   test_expired_active_ack_cannot_post_fallback_select
+   test_fallback_retry_after_move_expiry_is_out_of_band
+   test_management_detach_settles_committed_deferred_final
+   test_runtime_snapshot_owns_failed_selection_fallback
+   ```
+
+   Add these complete test helpers beside the existing `build_surface()` helper:
+
+   ```c
+   typedef struct {
+       wallpaper_surface_t surface;
+       lv_obj_t *screen;
+       bool attached;
+   } runtime_surface_fixture_t;
+
+   static void build_and_attach_runtime_surface(
+       wallpaper_runtime_t *runtime,
+       runtime_surface_fixture_t *fixture)
+   {
+       assert(runtime != NULL);
+       assert(fixture != NULL);
+       memset(fixture, 0, sizeof(*fixture));
+       build_surface(&fixture->surface, &fixture->screen);
+       assert(wallpaper_runtime_attach(
+           runtime, &fixture->surface));
+       fixture->attached = true;
+   }
+
+   static void detach_and_destroy_runtime_surface(
+       wallpaper_runtime_t *runtime,
+       runtime_surface_fixture_t *fixture)
+   {
+       assert(runtime != NULL);
+       assert(fixture != NULL);
+       if (fixture->attached) {
+           wallpaper_runtime_detach(runtime);
+           fixture->attached = false;
+       }
+       wallpaper_surface_destroy(&fixture->surface);
+       lv_obj_delete(fixture->screen);
+       fixture->screen = NULL;
+   }
+   ```
+
+   In each of the twelve named functions, replace the old `attach(...MANAGEMENT, NULL)` with:
+
+   ```c
+   runtime_surface_fixture_t fixture = {0};
+   build_and_attach_runtime_surface(&runtime, &fixture);
+   ```
+
+   Call `detach_and_destroy_runtime_surface(&runtime, &fixture);` at the old detach point, or immediately before `wallpaper_runtime_deinit(&runtime)` when the old test relied on deinit. No function may destroy its screen before detach. Add this mechanical post-migration audit to `launcher-wallpaper-layering.test.ps1`:
+
+   The same repository audit finds two production `NULL` attaches in the pre-Task-2 `wallpaper_controller_build()` and `wallpaper_controller_enter()`. Task 2 Step 7 already replaces build with `attach(..., wallpaper_view_surface())` after successful view construction and makes enter activation-only. In Task 3, rename that surviving build call to the final two-argument attach; do not add an attach back to enter.
+
+   ```powershell
+   $runtimeTest = Get-Content -Raw `
+       (Join-Path $projectRoot 'tests/host/wallpaper_runtime_test.c')
+   $runtimeProduction = @(
+       (Read-UiFile 'apps/wallpaper/wallpaper_runtime.c'),
+       (Read-UiFile 'apps/wallpaper/wallpaper_controller.c')
+   ) -join "`n"
+   if ([regex]::IsMatch(
+           $runtimeTest + "`n" + $runtimeProduction,
+           'wallpaper_runtime_attach\s*\([^;]{0,180}NULL\s*\)')) {
+       throw 'Final Wallpaper runtime/controller retains a logical NULL attach'
+   }
+   if ([regex]::Matches(
+           $runtimeTest,
+           '\bbuild_and_attach_runtime_surface\s*\(').Count -ne 13) {
+       throw 'Twelve NULL-attach tests plus helper definition were not migrated'
+   }
+   ```
 
 5. Move the body of `wallpaper_runtime_management_move()` directly to the final three-argument `wallpaper_runtime_move()`, and the body of `wallpaper_runtime_management_transition()` directly to `wallpaper_runtime_transition()`. Delete the old two-argument Browse move body. Migrate every surviving management caller by name substitution. Change the still-compiled root attach/detach calls to the final two-argument/one-argument functions and change its old two-argument move to this temporary helper; Step 8 removes the root and helper together:
 
@@ -1696,7 +1879,7 @@ ui_global_settings_bridge_callbacks(void)
 }
 ```
 
-Then delete `wallpaper_app_state()` from `wallpaper_app.c/.h`, remove `apps/wallpaper/wallpaper_root.c` from `esp32/components/ui/CMakeLists.txt`, remove the complete `wallpaper_root_test` executable/custom target from host CMake, and remove `wallpaper_root.c` plus `fakes/fake_wallpaper_surface.c` from `app_interaction_bindings_test`. Remove `#include "wallpaper_root.h"`. Delete these complete root/direct-Browse handoff functions from `app_interaction_bindings_test.c`: `test_wallpaper_controller_handoff_retains_shared_runtime()`, `test_root_to_management_handoff_reopens_typed_move()`, `test_management_native_surface_reuses_root_cache_and_delete_reveal()`, `test_deferred_management_state_reaches_runtime_before_destroy()`, and `test_shared_runtime_owns_production_frame_retirement()`. Delete the same five calls from `main()`—currently consecutive calls in that order—and rely on the single-visit/controller and native frame tests added in Steps 1-3. In the same edit, delete the now-unreferenced `wallpaper_runtime_single_step()` declaration and definition. Do not physically delete the four now-unreferenced files until Task 5.
+Then delete `wallpaper_app_state()` from `wallpaper_app.c/.h`, remove `apps/wallpaper/wallpaper_root.c` from `esp32/components/ui/CMakeLists.txt`, remove the complete `wallpaper_root_test` executable/custom target from host CMake, and remove `wallpaper_root.c` plus `fakes/fake_wallpaper_surface.c` from `app_interaction_bindings_test`. Remove `#include "wallpaper_root.h"`; Task 2 already deleted every root/direct-Browse function and runner call from that test, so Task 3 changes only its source list/include. In the same edit, delete the now-unreferenced `wallpaper_runtime_single_step()` declaration and definition. Do not physically delete the four now-unreferenced files until Task 5.
 
 Before running tests, prove the link boundary is complete:
 
@@ -1771,8 +1954,12 @@ Review gate: independent spec reviewer checks native refresh lines 77-102, one-c
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_controller.c`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_controller.h`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_view.c`
+- Modify: `esp32/components/ui/apps/wallpaper/wallpaper_view.h`
 - Modify: `esp32/components/ui/pages/ui_global_settings_sheet.c`
+- Modify: `esp32/components/ui/pages/ui_global_settings_bridge.c`
+- Modify: `esp32/components/ui/pages/ui_global_settings_bridge.h`
 - Modify: `esp32/components/ui/pages/ui_wallpaper_rebind_modal.c`
+- Modify: `esp32/tests/host/CMakeLists.txt`
 - Modify: `esp32/tests/host/gesture_arena_test.c`
 - Modify: `esp32/tests/host/global_settings_sheet_test.c`
 - Modify: `esp32/tests/host/app_interaction_bindings_test.c`
@@ -1782,7 +1969,7 @@ Review gate: independent spec reviewer checks native refresh lines 77-102, one-c
 
 **Interfaces:**
 - Consumes: Task 3 `wallpaper_controller_visit_active()`, single runtime/view, global sheet callbacks, modal-block API, `ui_metrics_top_edge()`, shared 12-pixel threshold.
-- Produces: explicit Wallpaper origin owner `{NONE, RESERVED_TOP, LOCAL}`; active-only controller obscuration guard; global restoration matrix for `launcher`, `wallpaper`, `weather`, `pomodoro`, and `codex_usage`. Task 3 already made the bridge root-free and active-controller-only.
+- Produces: explicit Wallpaper origin owner `{NONE, RESERVED_TOP, LOCAL}`; `wallpaper_view_cancel_input()`, `wallpaper_controller_cancel_input()`, and `ui_global_settings_bridge_cancel_wallpaper_input()` modal preemption chain; active-only controller obscuration guard; global restoration matrix for `launcher`, `wallpaper`, `weather`, `pomodoro`, and `codex_usage`. Task 3 already made the bridge root-free and active-controller-only.
 
 - [ ] **Step 1: Add the global top-edge boundary RED test**
 
@@ -1806,7 +1993,11 @@ test_top_edge_minus_one_owns_settings();
 
 - [ ] **Step 2: Add local boundary/equality RED tests**
 
-In `app_interaction_bindings_test.c`, build and enter one Wallpaper visit with `wallpaper_carousel_message()`, finish its cache warm, then use the existing local pointer helpers:
+In `app_interaction_bindings_test.c`, add the metrics declaration used by the boundary test, then build and enter one Wallpaper visit with `wallpaper_carousel_message()`, finish its cache warm, and use the existing local pointer helpers:
+
+```c
+#include "ui_metrics.h"
+```
 
 ```c
 static void test_wallpaper_non_top_down_owns_delete(void)
@@ -1845,6 +2036,87 @@ static void test_wallpaper_non_top_down_owns_delete(void)
 }
 
 test_wallpaper_non_top_down_owns_delete();
+```
+
+Add `#include "ui_wallpaper_rebind_modal.h"` and this real integration case to `app_interaction_bindings_test.c`; register its call immediately after the non-top test. It starts a local below-threshold gesture, presents the real modal, and proves both preemption and trailing-release fencing:
+
+```c
+static size_t wallpaper_delete_carousel_command_count(void)
+{
+    return s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] +
+           s_command_counts[APP_UI_CMD_WALLPAPER_NEXT_PAGE] +
+           s_command_counts[APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE] +
+           s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_REVEAL] +
+           s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_ARM] +
+           s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_CLOSE] +
+           s_command_counts[APP_UI_CMD_WALLPAPER_DELETE];
+}
+
+static void test_rebind_modal_preempts_local_wallpaper_gesture(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(100U, 0U, 3U);
+    state.sequence = 600U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    assert(surface != NULL);
+
+    reset_command_counts();
+    wallpaper_press(surface->root, 180, 150);
+    wallpaper_move(surface->root, 185, 155);
+    assert(wallpaper_view_interaction_active());
+    assert(wallpaper_delete_carousel_command_count() == 0U);
+
+    app_ui_msg_t modal = APP_UI_MSG_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
+    modal.sequence = 601U;
+    modal.payload.wallpaper.rebind_state =
+        APP_UI_WALLPAPER_REBIND_ARMED;
+    modal.payload.wallpaper.rebind_seconds_remaining = 30U;
+    (void)snprintf(
+        modal.payload.wallpaper.passkey_text,
+        sizeof(modal.payload.wallpaper.passkey_text), "%s", "123456");
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(ui_wallpaper_rebind_modal_visible());
+    assert(!wallpaper_view_interaction_active());
+    assert(wallpaper_delete_carousel_command_count() == 0U);
+
+    wallpaper_release(surface->root, 185, 155);
+    fake_lvgl_finish_animations();
+    assert(wallpaper_delete_carousel_command_count() == 0U);
+    assert(!wallpaper_view_interaction_active());
+    ui_wallpaper_rebind_modal_reset();
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
+}
+
+test_rebind_modal_preempts_local_wallpaper_gesture();
+```
+
+Add `ui_wallpaper_rebind_modal.c` to `app_interaction_bindings_test` in `esp32/tests/host/CMakeLists.txt`. In `wallpaper_rebind_modal_test.c`, add a focused bridge fake and assert exactly one preemption for each accepted visible state before the modal exists:
+
+```c
+static uint32_t s_wallpaper_preemptions;
+
+void ui_global_settings_bridge_cancel_wallpaper_input(void)
+{
+    ++s_wallpaper_preemptions;
+}
+
+/* At fixture reset. */
+s_wallpaper_preemptions = 0U;
+
+/* Immediately after the first valid visible state. */
+assert(s_wallpaper_preemptions == 1U);
+
+/* Unrelated, stale, invalid, and terminal states do not preempt. */
+assert(s_wallpaper_preemptions == 1U);
 ```
 
 Keep the already executable `gesture_arena_test.c` functions `test_threshold_tie_and_one_time_axis_lock()`, `test_priority_edges_and_suppression()`, and `test_modal_current_capture_and_cancel_cleanup()` in its existing `main()`; they cover 11/12 pixels, equality, reversal, lost/reset/cancel, transition, and modal precedence. Add this mutation-sensitive reservation contract to `launcher-wallpaper-layering.test.ps1` so RED observes the currently missing private origin state rather than already-working gestures:
@@ -1934,7 +2206,7 @@ cmake --build esp32/.cache/host-tests/app-events --target gesture_arena_test_run
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
 ```
 
-Expected: the existing host targets pass; the architecture gate fails with `PRESSED does not classify the immutable origin owner` because the current `if (code == LV_EVENT_PRESSED)` branch has only an inline top-edge guard and no immutable owner reservation. After GREEN, each classifier, PRESSING-reassignment, and cleanup mutation is rejected.
+Expected: `app_interaction_bindings_test_run`/`wallpaper_rebind_modal_test_run` fail to link because the modal-preemption bridge/controller/view APIs do not exist; the other existing host targets pass. The architecture gate fails with `PRESSED does not classify the immutable origin owner` because the current `if (code == LV_EVENT_PRESSED)` branch has only an inline top-edge guard and no immutable owner reservation. After GREEN, each classifier, PRESSING-reassignment, and cleanup mutation is rejected.
 
 - [ ] **Step 4: Guard late Settings callbacks in the active controller**
 
@@ -1957,11 +2229,53 @@ void wallpaper_controller_set_settings_obscured(bool obscured)
 
 Leave resets `s_settings_obscured` only after stopping presentation. Open/close never pushes, pops, builds, destroys, activates, or deactivates the covered page.
 
-- [ ] **Step 5: Make Wallpaper origin ownership explicit and immutable**
-
-Add this private state to `wallpaper_view.c`:
+Publish and implement the real modal-preemption chain; it is not a test-only callback:
 
 ```c
+/* wallpaper_controller.h */
+void wallpaper_controller_cancel_input(void);
+
+/* wallpaper_controller.c */
+void wallpaper_controller_cancel_input(void)
+{
+    if (!wallpaper_controller_visit_active()) {
+        return;
+    }
+    wallpaper_view_cancel_input();
+}
+
+/* ui_global_settings_bridge.h */
+void ui_global_settings_bridge_cancel_wallpaper_input(void);
+
+/* ui_global_settings_bridge.c */
+void ui_global_settings_bridge_cancel_wallpaper_input(void)
+{
+    if (wallpaper_controller_visit_active()) {
+        wallpaper_controller_cancel_input();
+    }
+}
+```
+
+In `ui_wallpaper_rebind_modal.c`, include `ui_global_settings_bridge.h`. On an accepted visible state, block Settings, cancel the current local Wallpaper gesture, and only then construct/foreground the overlay:
+
+```c
+ui_global_settings_sheet_set_modal_blocked(true);
+ui_global_settings_bridge_cancel_wallpaper_input();
+if (!create_modal()) {
+    ui_global_settings_sheet_set_modal_blocked(false);
+    return;
+}
+```
+
+Invalid, stale, terminal, and reset paths do not call the preemption bridge. Allocation failure leaves the gesture cancelled and releases the Settings modal block.
+
+- [ ] **Step 5: Make Wallpaper origin ownership explicit and immutable**
+
+Add the assertion declaration and this private state to `wallpaper_view.c`:
+
+```c
+#include <assert.h>
+
 typedef enum {
     WALLPAPER_ORIGIN_NONE = 0,
     WALLPAPER_ORIGIN_RESERVED_TOP,
@@ -1984,6 +2298,47 @@ static void clear_origin_owner(void)
     s_origin_owner = WALLPAPER_ORIGIN_NONE;
 }
 ```
+
+Publish `void wallpaper_view_cancel_input(void);` in `wallpaper_view.h` and implement it in `wallpaper_view.c` without invoking swipe, transition, delete-reveal, delete-close, or delete callbacks:
+
+```c
+void wallpaper_view_cancel_input(void)
+{
+    if (s_origin_owner != WALLPAPER_ORIGIN_LOCAL &&
+        !s_pressed && !s_interaction_active) {
+        clear_origin_owner();
+        return;
+    }
+    delete_ack_timer();
+    delete_reveal_ack_timer();
+    delete_close_retry_timer();
+    cancel_animations();
+    cancel_hold();
+    s_pressed = false;
+    s_interaction_active = false;
+    s_consume_trailing_click = true;
+    s_navigation_requested = false;
+    s_navigation_accepted = false;
+    s_delete_reveal_requested = false;
+    s_release_pending = false;
+    s_release_wants_commit = false;
+    s_settling = false;
+    s_vertical_settling = false;
+    s_settle_commits = false;
+    s_settle_select_current = false;
+    s_reveal_intent = WALLPAPER_REVEAL_INTENT_IDLE;
+    s_reveal_latched = false;
+    clear_horizontal_neighbor();
+    if (valid(s_current_image)) {
+        lv_obj_set_pos(s_current_image, 0, 0);
+    }
+    s_current_y = 0;
+    memset(&s_drag, 0, sizeof(s_drag));
+    clear_origin_owner();
+}
+```
+
+`cancel_hold()` may emit the existing generic `APP_UI_CMD_HOLD_CANCEL`; the integration test deliberately asserts that no Wallpaper select/next/previous/delete command is emitted. Because `s_pressed` is false and the owner is cleared before modal presentation returns, a later release sent to the old surface is inert.
 
 On `LV_EVENT_PRESSED`, classify once before any hold/delete/carousel mutation:
 
@@ -2333,6 +2688,34 @@ The already complete animation function retains cover descriptor/cache generatio
 - [ ] **Step 8: Run GREEN**
 
 ```powershell
+$requiredHeaders = @{
+    'esp32/components/ui/apps/wallpaper/wallpaper_controller.h' =
+        'bool wallpaper_controller_visit_active(void);'
+    'esp32/components/ui/apps/wallpaper/wallpaper_view.h' =
+        'void wallpaper_view_cancel_input(void);'
+    'esp32/components/ui/pages/ui_global_settings_bridge.h' =
+        'void ui_global_settings_bridge_cancel_wallpaper_input(void);'
+}
+foreach ($entry in $requiredHeaders.GetEnumerator()) {
+    if (-not (Get-Content -Raw $entry.Key).Contains($entry.Value)) {
+        throw "Missing header contract $($entry.Value) in $($entry.Key)"
+    }
+}
+$surfaceHeader = Get-Content -Raw `
+    esp32/components/ui/apps/wallpaper/wallpaper_surface.h
+$fakeLvglHeader = Get-Content -Raw `
+    esp32/tests/host/fakes/include/lvgl.h
+$appBindings = Get-Content -Raw `
+    esp32/tests/host/app_interaction_bindings_test.c
+$wallpaperView = Get-Content -Raw `
+    esp32/components/ui/apps/wallpaper/wallpaper_view.c
+if (-not $surfaceHeader.Contains(
+        'void wallpaper_surface_clear_sources(wallpaper_surface_t *surface);') -or
+    -not $fakeLvglHeader.Contains('void lv_obj_invalidate(lv_obj_t *object);') -or
+    -not $appBindings.Contains('#include "ui_metrics.h"') -or
+    -not $wallpaperView.Contains('#include <assert.h>')) {
+    throw 'Task 2-4 public declaration/include audit failed'
+}
 cmake --build esp32/.cache/host-tests/app-events --target gesture_arena_test_run global_settings_sheet_test_run app_interaction_bindings_test_run wallpaper_rebind_modal_test_run home_navigation_test_run wallpaper_runtime_test_run wallpaper_surface_test_run
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/home-navigation-contract.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
@@ -2343,7 +2726,7 @@ Expected: all exit 0; top-edge Settings works on five current pages; top Wallpap
 - [ ] **Step 9: Commit Task 4**
 
 ```powershell
-git add -- esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/pages/ui_global_settings_sheet.c esp32/components/ui/pages/ui_wallpaper_rebind_modal.c esp32/tests/host/gesture_arena_test.c esp32/tests/host/global_settings_sheet_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/wallpaper_rebind_modal_test.c esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
+git add -- esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/apps/wallpaper/wallpaper_view.h esp32/components/ui/pages/ui_global_settings_sheet.c esp32/components/ui/pages/ui_global_settings_bridge.c esp32/components/ui/pages/ui_global_settings_bridge.h esp32/components/ui/pages/ui_wallpaper_rebind_modal.c esp32/tests/host/CMakeLists.txt esp32/tests/host/gesture_arena_test.c esp32/tests/host/global_settings_sheet_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/wallpaper_rebind_modal_test.c esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
 git diff --cached --check
 git commit -m "fix(ui): arbitrate wallpaper settings and delete"
 ```
