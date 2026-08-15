@@ -165,12 +165,8 @@ foreach ($controllerPath in @(
         $controller,
         "(?ms)^void ${destroyName}_controller_destroy\s*\([^)]*\)\s*\{" +
         '(?<Body>.*?)^\}')
-    $destroyBusinessPattern = if ($controllerPath -eq
-            'apps/wallpaper/wallpaper_controller.c') {
-        'APP_UI_CMD_|post_radio_stop\s*\('
-    } else {
+    $destroyBusinessPattern =
         'APP_UI_CMD_|deactivate_session\s*\(|post_radio_stop\s*\(|preview_stop\s*\('
-    }
     if (-not $destroy.Success -or
         $destroy.Groups['Body'].Value -match $destroyBusinessPattern) {
         throw "Delayed destroy still performs app business lifecycle: $controllerPath"

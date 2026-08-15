@@ -807,12 +807,14 @@ void wallpaper_controller_build(lv_obj_t *screen)
 
 void wallpaper_controller_destroy(void)
 {
-    wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
-    deactivate_session();
-    wallpaper_runtime_set_obscured(&s_runtime, true);
-    preview_stop();
-    wallpaper_runtime_detach(
-        &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+    wallpaper_surface_t *surface = wallpaper_view_surface();
+    const bool owns_management_surface =
+        surface != NULL && s_runtime.surface == surface &&
+        s_runtime.presentation == WALLPAPER_PRESENTATION_MANAGEMENT;
+    if (owns_management_surface &&
+        s_runtime.cache_observer == runtime_cache_changed) {
+        wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
+    }
     clean_view();
     s_face = NULL;
     s_rendered = false;

@@ -53,7 +53,7 @@ static void surface_frame_retired(
 {
     wallpaper_runtime_t *runtime = context;
     if (runtime != NULL && runtime->initialized) {
-        (void)wallpaper_runtime_retire_frame(
+        wallpaper_runtime_preview_frame_draw_complete(
             runtime, slot, sequence);
     }
 }
