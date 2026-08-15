@@ -413,9 +413,18 @@ $wallpaperView = Get-Content -Raw -LiteralPath (
 $wallpaperController = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_controller.c'))
-$homeWallpaper = Get-Content -Raw -LiteralPath (
+$wallpaperSurface = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
-        'components/ui/pages/ui_page_home_wallpaper.c'))
+        'components/ui/apps/wallpaper/wallpaper_surface.c'))
+$wallpaperRuntime = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_runtime.c'))
+$wallpaperRuntimeHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_runtime.h'))
+$wallpaperRoot = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_root.c'))
 $board = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'boards/eebadge_s3/board.h')
 $v1Board = Get-Content -Raw -LiteralPath (
@@ -619,13 +628,13 @@ if ($wallpaperController.Contains(
         'mask to every full-screen face fill')
 }
 
-if (-not $wallpaperView.Contains(
+if (-not $wallpaperSurface.Contains(
         'lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CENTER);')) {
     throw (
         'Wallpaper carousel must render cached RGB565 source pixels 1:1 ' +
         'instead of resampling both full-screen images during every drag frame')
 }
-if ($wallpaperView.Contains(
+if ($wallpaperSurface.Contains(
         'lv_image_set_inner_align(image, LV_IMAGE_ALIGN_COVER);')) {
     throw (
         'Wallpaper carousel still enables per-frame full-screen COVER scaling')
@@ -655,21 +664,24 @@ if ($wallpaperView.Contains(
         'to every full-screen drag frame')
 }
 foreach ($token in @(
-    '#define HOME_WALLPAPER_SLOT_COUNT 3U',
-    '#define HOME_WALLPAPER_MAX_OUTSTANDING_FRAMES 3U',
+    '#define WALLPAPER_RUNTIME_CACHE_SLOTS 3U',
+    'wallpaper_runtime_frame_token_t preview_frame_tokens[3U]',
     'bsp_wallpaper_image_load_rgb565(',
     'bsp_wallpaper_image_release(',
-    's_sheet_obscured || s_rebind_obscured || s_leaving',
-    'preview_stop();'
+    'wallpaper_runtime_preview_stop(runtime);'
 )) {
-    if (-not $homeWallpaper.Contains($token)) {
-        throw "Home wallpaper bounded performance contract missing: $token"
+    if (-not ($wallpaperRuntimeHeader + $wallpaperRuntime).Contains($token)) {
+        throw "Wallpaper runtime bounded performance contract missing: $token"
     }
 }
-if ($homeWallpaper -match
+if (($wallpaperRoot + $wallpaperSurface) -match
         'LV_IMAGE_ALIGN_COVER|LV_RADIUS_CIRCLE|' +
         'lv_obj_set_style_clip_corner\s*\([^,]+,\s*true') {
-    throw 'Home wallpaper reintroduced full-screen scaling or software circle clipping'
+    throw 'Wallpaper root reintroduced full-screen scaling or software circle clipping'
+}
+if ($wallpaperRoot -notmatch
+        's_rebind_visible\s*\|\|\s*s_settings_obscured') {
+    throw 'Wallpaper root does not pause rendering for retained global overlays'
 }
 
 foreach ($forbidden in @(
@@ -1052,4 +1064,4 @@ foreach ($token in @(
         throw "Bounded animation player is missing: $token"
     }
 }
-Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral animation=3slots home=3surfaces'
+Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral animation=3slots wallpaper=3surfaces'

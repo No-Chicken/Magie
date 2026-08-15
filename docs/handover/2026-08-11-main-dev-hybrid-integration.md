@@ -29,23 +29,23 @@ source digest before any device command is allowed.
 
 `main` reverted the typed dev runtime in
 `9154b535dccc44b19bcb6fce51d3ab267e3c86c2`, then evolved its V1 BSP,
-LVGL Home/Sheet and services. The hybrid branch therefore preserved main's
+LVGL Wallpaper/Sheet and services. The hybrid branch therefore preserved main's
 newer shell and board work while semantically restoring the dev runtime,
 applications, storage and tests. It subsequently integrated the reviewed
 animated Wallpaper and Owner Rebind histories, added dual-board support,
-centralized persistence initialization, unified Home/catalog/navigation, and
+centralized persistence initialization, unified Wallpaper/catalog/navigation, and
 bound device tools to board-specific artifacts.
 
 While final verification was being prepared, remote main advanced again. The
 new Kingham commit `0e1d59259baba7eb5a5e699e00e611bb3c8b73c5`
-(`更新UI+BSP`) modified BSP display setup, Sheet and Home files. That increment
+(`更新UI+BSP`) modified BSP display setup, Sheet and Wallpaper files. That increment
 was merged semantically rather than copied wholesale:
 
 | Checkpoint | Commit | Meaning |
 |---|---|---|
 | Prior handoff | `c99ae646676986a2d7b6c285319ce8cbb230cc5b` | Complete hybrid before latest-main increment |
 | Latest-main merge | `d896dac58f8e16cde2d2966aa806942e4b0973b1` | Merge `0e1d592` UI/BSP intent |
-| Sheet review fix | `7ab09d13ae2d5453f0d02a62cea9e90ae9f472e8` | Keep Home obscured until Sheet settle completes |
+| Sheet review fix | `7ab09d13ae2d5453f0d02a62cea9e90ae9f472e8` | Keep Wallpaper obscured until Sheet settle completes |
 | Test harness fix | `14ca98b100582623472ade5d9fd63dafb75ba062` | Keep successful diagnostics on stdout |
 
 Merge `d896dac` has exact ordered parents
@@ -71,10 +71,10 @@ handoff and in `.superpowers/sdd/progress.md`.
 - `app_main` is the sole `nvs_flash_init()` owner. `svc_settings`, `wp_repo`,
   `wp_auth` and NimBLE storage are separate domains. Production never performs
   a global `nvs_flash_erase()` recovery.
-- Home is the resident root. Horizontal gesture changes the shared built-in /
+- Wallpaper is the resident root. Horizontal gesture changes the shared built-in /
   uploaded static / uploaded animated Wallpaper carousel; bottom-up pushes
   Launcher; top pull opens Settings Sheet.
-- Home catalog mount is radio-independent. Only explicit Wallpaper management
+- Wallpaper root catalog mount is radio-independent. Only explicit `wallpaper_manage`
   starts and stops BLE. Rebind uses the global request-driven modal and its
   reviewed session, transport, journal and recovery fences.
 - Capacity is runtime-derived: one object is at most 5 MiB, the repository
@@ -87,10 +87,10 @@ handoff and in `.superpowers/sdd/progress.md`.
 |---|---|---|
 | V1 BSP | LCD QSPI pixel clock raised to 80 MHz and logged | Dual-board profile selection, bounded display pipeline and diagnostics |
 | S3 BSP | Common profile frequency hook | LCD QSPI remains 40 MHz until S3 signal-integrity validation |
-| Display pipeline | Profile-driven `pclk_hz` | Two full-screen PSRAM buffers, queue depth 2, 8-row bounded transfers, 64 KiB internal reserve, mask/pre-submit composition |
+| Display pipeline | Profile-driven `pclk_hz` | Two full-screen PSRAM buffers, queue depth 2, 8-row bounded transfers, 64 KiB internal reserve, physical mask and native LVGL images |
 | Tear/DMA | None without physical and pinned-IDF proof | `ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE`; TE sync and direct PSRAM DMA remain off; no production `psram_dma_direct` field |
-| Settings Sheet | Offset-based motion and 250 ms settle | Passive API and Home's one page-owned gesture arena |
-| Home | No conflicting upstream demo/root behavior restored | Resident root, runtime metrics, unified carousel, bottom launcher and global Rebind modal |
+| Settings Sheet | Offset-based motion and 250 ms settle | One global top-layer sensor; close restores every covered page in place |
+| Wallpaper | Unified browse/management runtime | Resident root, native `lv_image` surface, bottom Launcher and global Rebind modal |
 
 The `flash_freq=80m` value in generated flasher metadata controls the external
 Flash bus. It is not the CO5300 LCD QSPI pixel clock and does not justify raising
@@ -101,8 +101,8 @@ S3's LCD clock.
 The Sheet viewport stays fixed at `y == 0`. Open and closed are scroll offsets
 `0` and the runtime Sheet height. Its content begins at offset `0`; an
 equal-height spacer begins at `height`. The Sheet itself has its scrollable flag
-removed and never becomes a native indev gesture recognizer. Home's single
-12-pixel gesture arena calls the manual Sheet drag API.
+removed and never becomes a native indev gesture recognizer. The global
+top-layer 12-pixel sensor calls the manual Sheet drag API on every page.
 
 Press begin and every drag update publish `DRAGGING`, including updates clamped
 at an endpoint. A release from an intermediate offset begins a 250 ms animation;

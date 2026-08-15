@@ -82,8 +82,8 @@ if ($view -match 'lv_timer|elapsed|tick_get|now_ms|hold_started') {
 if ($controller -notmatch
     'lv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_RIGHT' -or
     $controller -notmatch
-    'lv_lib_pm_goto_root_ex\s*\(\s*"home"') {
-    throw 'Weather confirmed exit must pop right or fall back to Home root'
+    'lv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"') {
+    throw 'Weather confirmed exit must pop right or fall back to Wallpaper root'
 }
 if (($controller | Select-String -Pattern 'APP_UI_CMD_HOLD_CANCEL' -AllMatches).
     Matches.Count -lt 2) {

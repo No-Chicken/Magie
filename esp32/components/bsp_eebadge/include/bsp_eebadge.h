@@ -31,12 +31,6 @@ typedef enum {
     BSP_DISPLAY_ROTATE_270 = 3,
 } bsp_display_rotation_t;
 
-typedef void (*bsp_display_rgb565_pre_submit_cb_t)(
-    uint16_t *pixels,
-    int32_t x_start, int32_t y_start,
-    int32_t x_end, int32_t y_end,
-    void *user_ctx);
-
 /**
  * @brief Initialize the whole display stack and start LVGL.
  *
@@ -135,17 +129,6 @@ int bsp_i2c_scan(void);
  */
 int bsp_touch_monitor(int seconds);
 #endif
-
-/**
- * @brief Register a synchronous RGB565 compositor before panel submission.
- *
- * The callback runs in the LVGL display task after normal draw tasks finish
- * and before the physical round-screen mask is applied. Pass NULL to clear
- * the callback before releasing any referenced pixel sources.
- */
-esp_err_t bsp_display_set_rgb565_pre_submit_callback(
-    bsp_display_rgb565_pre_submit_cb_t callback,
-    void *user_ctx);
 
 #ifdef __cplusplus
 }

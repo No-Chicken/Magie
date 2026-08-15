@@ -597,9 +597,9 @@ foreach ($entry in @(
         Pattern = '(?s)add_executable\s*\(\s*wallpaper_catalog_task_test\b'
     },
     @{
-        Name = 'Firmware home_wallpaper_test'
+        Name = 'Firmware wallpaper_root_test'
         Text = $hostCMake
-        Pattern = '(?s)add_executable\s*\(\s*home_wallpaper_test\b'
+        Pattern = '(?s)add_executable\s*\(\s*wallpaper_root_test\b'
     },
     @{
         Name = 'Firmware wallpaper_rebind_modal_test'
@@ -626,7 +626,7 @@ foreach ($firmwareTest in @(
     'domain_models_test.c',
     'app_interaction_bindings_test.c',
     'wallpaper_catalog_task_test.c',
-    'home_wallpaper_test.c',
+    'wallpaper_root_test.c',
     'wallpaper_rebind_modal_test.c'
 )) {
     if (-not (Test-Path -LiteralPath (

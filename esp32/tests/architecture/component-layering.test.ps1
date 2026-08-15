@@ -543,6 +543,8 @@ function Test-WallpaperProductionEdges {
     $eventsPath = Join-Path $ProjectRoot 'components/app_events/app_events.c'
     $controllerPath = Join-Path $uiRoot (
         'apps/wallpaper/wallpaper_controller.c')
+    $wallpaperRuntimePath = Join-Path $uiRoot (
+        'apps/wallpaper/wallpaper_runtime.c')
     $bspPath = Join-Path $ProjectRoot (
         'components/bsp_eebadge/bsp_wallpaper_image.c')
     $appRegistration = Get-EEBadgeComponentRegistration -CMakePath (
@@ -762,6 +764,7 @@ function Test-WallpaperProductionEdges {
     $runtime = Read-EdgeFile -Path $runtimePath
     $events = Read-EdgeFile -Path $eventsPath
     $controller = Read-EdgeFile -Path $controllerPath
+    $wallpaperRuntime = Read-EdgeFile -Path $wallpaperRuntimePath
     $bsp = Read-EdgeFile -Path $bspPath
     $bspCMakePath = Join-Path $ProjectRoot (
         'components/bsp_eebadge/CMakeLists.txt')
@@ -777,10 +780,11 @@ function Test-WallpaperProductionEdges {
         $runtime -match '\btask_wallpaper_take_state\s*\(' -and
         $runtime -match '\bapp_ui_post\s*\(' -and
         $events -match '\bapp_ui_post\s*\(' -and
-        $controller -match
-            '(?m)^\s*#\s*include\s*"bsp_wallpaper_image\.h"' -and
-        $controller -match '\bbsp_wallpaper_image_load_rgb565\s*\(' -and
-        $controller -match '\bbsp_wallpaper_image_release\s*\(' -and
+        $wallpaperRuntime -match
+            '(?m)^\s*#\s*include\s*"wallpaper_runtime\.h"' -and
+        $wallpaperRuntime -match '\bbsp_wallpaper_image_load_rgb565\s*\(' -and
+        $wallpaperRuntime -match '\bbsp_wallpaper_image_release\s*\(' -and
+        $controller -notmatch '\bbsp_wallpaper_image_(?:load_rgb565|release)\s*\(' -and
         $bsp -match
             '(?m)^\s*#\s*include\s*"eebadge/storage\.h"' -and
         $bsp -match '\beebadge_blob_read\s*\(' -and
@@ -1147,9 +1151,9 @@ $requiredWallpaperContracts = [ordered]@{
     storage_leaf = 'eebadge_storage is the generic NVS/SPIFFS persistence leaf'
     spiffs_initialization = 'eebadge_storage alone owns SPIFFS mount, erased-partition detection, and first initialization'
     spiffs_scan_schedule = 'SPIFFS erased-partition scans use a 4 KiB bounded heap buffer and delay one FreeRTOS tick after each 64 KiB while data remains'
-    responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, resident Home presenter, global rebind modal, Controller, View, and BSP image responsibilities remain separate'
-    dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> resident Home/global modal/current Controller'
-    image_read = 'Home or Controller -> BSP image API -> eebadge_storage (read-only blob)'
+    responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, shared Wallpaper runtime, resident Wallpaper root, global rebind modal, Controller, View, and BSP image responsibilities remain separate'
+    dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> shared Wallpaper runtime -> resident root or current management presentation'
+    image_read = 'Wallpaper runtime -> BSP image API -> eebadge_storage (read-only blob)'
     callback_rule = 'Callbacks never call LVGL or Flash'
     ui_value_rule = 'Wallpaper UI state is pointer-free and value-only'
     worker_startup_owner = 'NVS, SPIFFS, repository, transfer-service, and BLE initialization execute on the 12,288-byte Wallpaper I/O worker stack'
@@ -1169,9 +1173,18 @@ $controllerText = [IO.File]::ReadAllText(
 $viewText = [IO.File]::ReadAllText(
     (Join-Path $wallpaperUiRoot 'wallpaper_view.c'),
     [Text.Encoding]::UTF8)
-if (-not $controllerText.Contains('#include "bsp_wallpaper_image.h"') -or
-    -not $controllerText.Contains('bsp_wallpaper_image_load_rgb565(')) {
-    throw 'Wallpaper Controller must use the public BSP image API'
+$wallpaperRuntimeText = [IO.File]::ReadAllText(
+    (Join-Path $wallpaperUiRoot 'wallpaper_runtime.c'),
+    [Text.Encoding]::UTF8)
+$wallpaperRuntimeHeaderText = [IO.File]::ReadAllText(
+    (Join-Path $wallpaperUiRoot 'wallpaper_runtime.h'),
+    [Text.Encoding]::UTF8)
+if (-not $wallpaperRuntimeHeaderText.Contains('#include "bsp_wallpaper_image.h"') -or
+    -not $wallpaperRuntimeText.Contains('bsp_wallpaper_image_load_rgb565(') -or
+    -not $wallpaperRuntimeText.Contains('bsp_wallpaper_image_release(') -or
+    $controllerText -match
+        '\bbsp_wallpaper_image_(?:load_rgb565|release)\s*\(') {
+    throw 'Wallpaper Runtime must solely own the public BSP image API'
 }
 if ($controllerText -match
     '(?im)^\s*#include\s+"(?:wallpaper_(?:protocol|repository|ble)[^"]*|eebadge/storage\.h)"' -or
@@ -1185,9 +1198,9 @@ if ($viewText -match
     '(?i)\b(?:wallpaper_repository|wallpaper_ble|ble_gap|ble_gatt)_\w+\s*\(') {
     throw 'Wallpaper View bypasses the Controller'
 }
-$homeWallpaperText = [IO.File]::ReadAllText(
+$wallpaperRootText = [IO.File]::ReadAllText(
     (Join-Path $projectRoot (
-        'components/ui/pages/ui_page_home_wallpaper.c')),
+        'components/ui/apps/wallpaper/wallpaper_root.c')),
     [Text.Encoding]::UTF8)
 $rebindModalText = [IO.File]::ReadAllText(
     (Join-Path $projectRoot (
@@ -1196,15 +1209,13 @@ $rebindModalText = [IO.File]::ReadAllText(
 $uiSourceText = [IO.File]::ReadAllText(
     (Join-Path $projectRoot 'components/ui/ui.c'),
     [Text.Encoding]::UTF8)
-if (-not $homeWallpaperText.Contains('app_ui_command_post(') -or
-    -not $homeWallpaperText.Contains(
+if (-not $wallpaperRootText.Contains('app_ui_command_post(') -or
+    -not $wallpaperRootText.Contains(
         'APP_UI_CMD_WALLPAPER_CATALOG_REQUEST') -or
-    -not $homeWallpaperText.Contains(
-        'bsp_wallpaper_image_load_rgb565(') -or
-    -not $homeWallpaperText.Contains('bsp_wallpaper_image_release(') -or
-    $homeWallpaperText -match
+    -not $wallpaperRootText.Contains('WALLPAPER_PRESENTATION_BROWSE') -or
+    $wallpaperRootText -match
         '(?i)wallpaper_(?:repository|transfer_service|ble_transport)_') {
-    throw 'Resident Home presenter bypasses typed events or the BSP image API'
+    throw 'Resident Wallpaper root bypasses typed events or the shared runtime'
 }
 if ($rebindModalText -match
         '(?i)bsp_wallpaper|wallpaper_(?:repository|transfer_service|' +
@@ -1215,10 +1226,10 @@ if ($rebindModalText -match
     throw 'Global rebind modal crossed its typed value/hold-command boundary'
 }
 if ($uiSourceText -notmatch (
-        '(?s)ui_page_home_state\s*\(\s*&msg\s*\).*?' +
-        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\).*?' +
-        'app_registry_route_state\s*\(\s*&msg\s*\)')) {
-    throw 'Resident Home/global modal routing does not precede current-app routing'
+        '(?s)app_registry_route_state\s*\(\s*&msg\s*\).*?' +
+        'wallpaper_app_state\s*\(\s*&msg\s*\).*?' +
+        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)')) {
+    throw 'Wallpaper state does not reach the active presentation and global modal'
 }
 
 $taskRuntimeText = [IO.File]::ReadAllText(

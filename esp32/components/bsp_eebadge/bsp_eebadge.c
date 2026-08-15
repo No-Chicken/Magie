@@ -38,10 +38,6 @@
 #include "boards/board_select.h"
 
 static const char *TAG = "bsp_eebadge";
-static bsp_display_rgb565_pre_submit_cb_t
-    s_rgb565_pre_submit_callback;
-static void *s_rgb565_pre_submit_user_ctx;
-
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static uint8_t                 s_brightness = 0;
@@ -365,12 +361,6 @@ static esp_err_t display_draw_bitmap(
 #if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
     int64_t started_us = esp_timer_get_time();
 #endif
-    if (s_rgb565_pre_submit_callback != NULL) {
-        s_rgb565_pre_submit_callback(
-            (uint16_t *)color_map,
-            x_start, y_start, x_end, y_end,
-            s_rgb565_pre_submit_user_ctx);
-    }
     (void)bsp_display_mask_outside_disc_rgb565(
         (uint16_t *)color_map,
         x_start, y_start, x_end, y_end,
@@ -403,16 +393,6 @@ static esp_err_t display_draw_bitmap(
         esp_timer_get_time(), started_us);
 #endif
     return err;
-}
-
-esp_err_t bsp_display_set_rgb565_pre_submit_callback(
-    bsp_display_rgb565_pre_submit_cb_t callback,
-    void *user_ctx)
-{
-    s_rgb565_pre_submit_callback = callback;
-    s_rgb565_pre_submit_user_ctx =
-        callback != NULL ? user_ctx : NULL;
-    return ESP_OK;
 }
 
 _Static_assert(BOARD_LCD_BUFFER_HEIGHT == BOARD_LCD_V_RES,
@@ -733,8 +713,8 @@ lv_display_t *bsp_display_start(void)
            到被截断的邻域而出现接缝），而且只要一个全屏缓冲。但它依赖 GPIO9 的
            TE 走线真的接到屏上——board.h 里那行至今标着 unused yet，没人验证过，
            TE 无脉冲会让刷新阻塞。所以先留 NONE 把板子跑起来。
-           那么现在是 PARTIAL：ui_page_home_panel_set_blur() 里的运行时判断会
-           自动不开模糊，面板显示为纯半透明黑。 */
+           全局 Settings Sheet 使用原生 LVGL 半透明控件，不依赖读取当前 draw
+           buffer，也不需要 Wallpaper pre-submit 合成回调。 */
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
     };
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);

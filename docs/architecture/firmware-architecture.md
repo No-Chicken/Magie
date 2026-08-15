@@ -30,10 +30,10 @@
 
 `main` 在 `9154b535dccc44b19bcb6fce51d3ab267e3c86c2` 反向删除过
 `42b58821b3ab2f9824b03448c97286295c3a1f6a` 的 dev 功能。因此本架构不是从
-`main` 到 `landin-dev` 的简单快进：集成分支以 `main` 的 Home/Sheet/svc/BSP
+`main` 到 `landin-dev` 的简单快进：集成分支以 `main` 的 Wallpaper/Sheet/svc/BSP
 为外壳，语义恢复 dev 的 typed runtime、应用、存储和测试，再显式合入动画与
-Rebind 历史并完成统一 Home 导航。随后又语义合入 `0e1d592` 的 UI/BSP 更新，
-而不是覆盖已经评审的双板、Home、Wallpaper、Rebind 与存储合同。
+Rebind 历史并完成统一 Wallpaper 导航。随后又语义合入 `0e1d592` 的 UI/BSP 更新，
+而不是覆盖已经评审的双板、Wallpaper、Rebind 与存储合同。
 
 EEPaki 和 `simulator/` 只作为功能、视觉和资源来源。目标固件不能在编译期引用它们，
 迁移过程中也不得修改 `simulator/`。
@@ -239,7 +239,7 @@ on_notify
 
 - `build` 只创建当前页面对象和页面本地 LVGL timer。
 - App 的 activate/deactivate 不进入通用页面描述符；由 page-manager observer
-  转发给 `app_registry`，Home 的同步离场停止也通过同一 composite observer。
+  转发给 `app_registry`，Wallpaper 的同步离场停止也通过同一 composite observer。
 - `destroy` 清空静态 widget 指针并释放页面拥有的非 LVGL 资源。
 - 页面切换动画完成后才能销毁上一页状态。
 - 回调不得持有已经随 screen 删除的 LVGL 对象。
@@ -250,14 +250,14 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
 
 页面管理器采用常驻根页面与单一在途切换模型：
 
-- Startup 只进入 `home`；Home screen/widgets 构建一次并常驻，离开显示管线后通过
+- Startup 只进入 `wallpaper`；Wallpaper screen/widgets 构建一次并常驻，离开显示管线后通过
   `did_hide` 释放壁纸 frame/cache，而不是销毁根页面。
-- Home 底部上滑 `MOVE_TOP` push Launcher；Launcher 下滑 `MOVE_BOTTOM` pop；
-  Launcher 进入 App 用 `MOVE_LEFT`，App 返回用 `MOVE_RIGHT`。空栈只回 Home。
+- Wallpaper 底部上滑 `MOVE_TOP` push Launcher；Launcher 下滑 `MOVE_BOTTOM` pop；
+  Launcher 进入 App 用 `MOVE_LEFT`，App 返回用 `MOVE_RIGHT`。空栈只回 Wallpaper。
 - 有动画的切换先构建目标页并通知旧页离开，目标页进入后，旧页的 `destroy`
   必须等待屏幕切换动画结束。
 - 快速反向/覆盖导航必须保留 `flush_pending_destroy()` 的 exact-once ownership，
-  不能覆盖待销毁页面描述符或错误删除常驻 Home。
+  不能覆盖待销毁页面描述符或错误删除常驻 Wallpaper。
 - 页面拥有的手势绑定随页面根对象删除而释放。页面 `destroy` 必须清空所有静态
   widget/timer 指针，下一次进入只能从新建 screen 重建。
 - `app_registry` 只保存公开的 `ui_app_descriptor_t`，Launcher 和状态路由不得包含
@@ -294,7 +294,7 @@ Wallpaper、Weather、Pomodoro 和 Codex Usage 的当前 Simulator 是视觉与�
 `home` 是启动页之后唯一常驻根页面；从底部上滑 push Launcher，从 Launcher 打开 App
 继续 push。完成确认的嵌入式 App 退出使用向右 pop；仅当返回栈为空时才回退到
 `goto_root("home")`。Wallpaper 全屏预览完成后必须先返回其图库；只有从 App
-Home/图库完成确认的长按才退出当前 App。页面 push/pop 的方向由 Page Manager 统一拥有。
+Wallpaper/图库完成确认的长按才退出当前 App。页面 push/pop 的方向由 Page Manager 统一拥有。
 
 交互职责必须保持如下分层：
 
@@ -321,7 +321,7 @@ Pomodoro 恢复后的职责边界固定如下：
 - View 只拥有持久 LVGL 控件、事件绑定和设置弹层中的临时 roller 候选值；候选值
   不是业务计时状态。
 - Page Manager 独占带动画和直接两种页面生命周期；导航到当前页必须为 no-op。
-  确认退出使用向右 `pop` 返回 Launcher；仅当返回栈为空时才回退到根页面 Home。
+  确认退出使用向右 `pop` 返回 Launcher；仅当返回栈为空时才回退到根页面 Wallpaper。
 
 禁止按 tick 重建 View、在 Controller 中计算经过时间、通过异步渲染队列更新页面，
 或恢复旧 View bridge。打开设置必须先取消退出长按，并且仅在计时运行时暂停；
@@ -390,8 +390,9 @@ LVGL 不是线程安全的：
 表面帧率。
 
 当前生产显示路径固定使用两个全屏 PSRAM draw buffer、QSPI transaction queue
-depth 2、最多 8 行的有界 DMA transfer 和 64 KiB 内部内存保留。物理圆形 mask、
-pre-submit composition callback、render/flush/TE diagnostics 必须保留。当前
+depth 2、最多 8 行的有界 DMA transfer 和 64 KiB 内部内存保留。原生 `lv_image`
+合成、物理圆形 mask、render/flush/TE diagnostics 必须保留；旧的 Wallpaper
+pre-submit composition callback 已移除。当前
 `tear_avoid_mode` 是 `ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE`；TE sync 与 direct
 PSRAM DMA 均未启用，生产 BSP 不得设置 `psram_dma_direct`。只有在固定 ESP-IDF
 版本支持相应字段、双板实测 TE 走线/时序和 DMA 稳定性，并重新评审内存余量后，
@@ -540,7 +541,7 @@ remaining byte count. Scheduling delays do not relax the complete all-`0xFF`
 requirement: a missing or zero-size partition, allocation/read failure, or any
 non-erased byte still prevents formatting.
 
-`protocol, transfer service, BLE provider, repository, business task, resident Home presenter, global rebind modal, Controller, View, and BSP image responsibilities remain separate`:
+`protocol, transfer service, BLE provider, repository, business task, shared Wallpaper runtime, resident Wallpaper root, global rebind modal, Controller, View, and BSP image responsibilities remain separate`:
 
 - the protocol owns byte codecs and semantic validation;
 - the transfer service owns the transfer state machine and validation;
@@ -577,13 +578,13 @@ the Simulator is a compile-time or runtime firmware dependency.
 The only transfer and UI dataflow is:
 
 ```text
-NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> resident Home/global modal/current Controller
+NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> shared Wallpaper runtime -> resident root or current management presentation
 ```
 
 The sole read-only display exception is:
 
 ```text
-Home or Controller -> BSP image API -> eebadge_storage (read-only blob)
+Wallpaper runtime -> BSP image API -> eebadge_storage (read-only blob)
 ```
 
 This exception does not permit any other UI dependency on app providers,
@@ -634,20 +635,19 @@ advertising cannot invalidate carousel or playback results.
 ### 15.4 BSP image ownership and forbidden edges
 
 `The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime`.
-Home and the Wallpaper management Controller each consume the same typed
-three-slot carousel contract and never materialize more than three custom
-surfaces. They materialize metadata first, retain matching ready entries by
-stable item ID and blob key, and warm only missing custom images, one per
-generation-fenced LVGL timer tick. Management defers warmup while the Home
-transition is active, so the outgoing Home screen releases its borrowed
-surfaces before management allocates replacements; the global live custom
-surface peak therefore remains three.
+The shared Wallpaper runtime consumes the typed three-slot carousel contract
+and never materializes more than three custom surfaces. It retains matching
+ready entries by stable item ID and blob key and warms only missing custom
+images, one per generation-fenced 20 ms LVGL timer tick. Resident browse and
+`wallpaper_manage` attach exclusively to the same runtime and native
+`wallpaper_surface`, so handoff preserves descriptor identity and the global
+live custom-surface peak remains three.
 
-Every asynchronous warmup callback carries the current presenter generation
-token. Build replacement, leave, destroy, direct exit, and identity
-replacement cancel the scheduled timer, advance the generation, detach the
-View, and release presenter-owned custom buffers through
-`bsp_wallpaper_image_release`. Removed identities become stale, remain
+Every asynchronous warmup callback carries the shared runtime generation
+token. Identity replacement cancels the scheduled timer, advances the
+generation, and releases runtime-owned custom buffers through
+`bsp_wallpaper_image_release`; presentation leave only detaches rendering and
+preserves the cache. Removed identities become stale, remain
 borrowed through the current render, and are released only after replacement
 descriptors are installed. Failed identities are not retried by unrelated
 sequence or status updates; leaving and re-entering creates a fresh bounded
@@ -824,13 +824,13 @@ an accepted proximity availability risk: an untrusted requester can occupy the
 connection and repeatedly present the 30-second modal. It still cannot become
 Owner without observing and confirming the device-displayed MITM passkey.
 
-## 16. Resident Home, unified catalog, and gesture ownership
+## 16. Resident Wallpaper, unified catalog, and gesture ownership
 
-Home is the sole resident root. One typed Wallpaper stream carries the four
+Wallpaper is the sole resident root. One typed Wallpaper stream carries the four
 compiled built-ins plus uploaded static and animated entries as a bounded
-previous/current/next window. Stable item ID is repository truth; Home and the
+previous/current/next window. Stable item ID is repository truth; browse and the
 Wallpaper management app do not own parallel indexes. Catalog and radio use
-separate epochs. Home mount requests catalog state only and cannot start BLE;
+separate epochs. Root mount requests catalog state only and cannot start BLE;
 the management page explicitly owns `RADIO_START`/`RADIO_STOP`.
 
 One gesture arena owns every press sequence at a 12-pixel direction lock. The
@@ -845,8 +845,8 @@ Settings Sheet is a passive, single-arena surface rather than a native LVGL
 indev scroll recognizer. Its viewport remains fixed at `y == 0`; open and closed
 are scroll offsets `0` and runtime Sheet height. The content child is at offset
 0 and an equal-height spacer is at offset `height`, so all drag and settle
-motion is expressed through scroll offset without moving the viewport. Home's
-page-owned gesture arena calls the Sheet drag API. A release from an intermediate
+motion is expressed through scroll offset without moving the viewport. A single
+top-layer 12-pixel sensor calls the Sheet drag API. A release from an intermediate
 offset uses a 250 ms LVGL animation; an endpoint release may settle immediately.
 Press begin and every drag update (including a clamped endpoint) publish
 `DRAGGING`, and Wallpaper remains obscured until release and through any in-flight
@@ -856,8 +856,7 @@ under the Sheet content object, while the Sheet itself remains non-scrollable to
 input and cannot become a second gesture owner.
 
 The global Rebind modal lives on `lv_layer_top()` and wins gesture capture.
-Drawer motion, modal visibility and Home `WILL_LEAVE` stop animation playback.
-Home and management presenters together materialize at most three uploaded
-surfaces; transition fences prevent both caches warming at once. All UI state
-remains pointer-free, and neither Home nor the modal gains access to Provider,
+Sheet motion, modal visibility and Wallpaper `WILL_LEAVE` pause animation playback.
+The shared runtime materializes at most three uploaded surfaces. All UI state
+remains pointer-free, and neither the root nor the modal gains access to Provider,
 repository, storage or BLE internals.

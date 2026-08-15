@@ -27,19 +27,6 @@ add_custom_target(display_disc_mask_test_run ALL
     COMMAND $<TARGET_FILE:display_disc_mask_test>
     DEPENDS display_disc_mask_test)
 
-add_executable(wallpaper_rgb565_blit_test
-    wallpaper_rgb565_blit_test.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_rgb565_blit.c)
-target_compile_features(
-    wallpaper_rgb565_blit_test PRIVATE c_std_11)
-target_compile_options(
-    wallpaper_rgb565_blit_test PRIVATE -Wall -Wextra -Werror)
-target_include_directories(wallpaper_rgb565_blit_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper)
-add_custom_target(wallpaper_rgb565_blit_test_run ALL
-    COMMAND $<TARGET_FILE:wallpaper_rgb565_blit_test>
-    DEPENDS wallpaper_rgb565_blit_test)
-
 add_executable(wallpaper_surface_test
     wallpaper_surface_test.c
     fakes/fake_lvgl.c
@@ -102,26 +89,6 @@ target_include_directories(wallpaper_root_test PRIVATE
 add_custom_target(wallpaper_root_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_root_test>
     DEPENDS wallpaper_root_test)
-
-add_executable(home_wallpaper_test
-    home_wallpaper_test.c
-    fakes/fake_lvgl.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_home_wallpaper.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper/wallpaper_asset_registry.c)
-target_compile_features(home_wallpaper_test PRIVATE c_std_11)
-target_compile_options(home_wallpaper_test PRIVATE -Wall -Wextra -Werror)
-target_include_directories(home_wallpaper_test PRIVATE
-    fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
-    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
-    ${EEBADGE_PROJECT_ROOT}/components/ui/common
-    ${EEBADGE_PROJECT_ROOT}/components/ui/pages
-    ${EEBADGE_PROJECT_ROOT}/components/ui/images
-    ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper)
-add_custom_target(home_wallpaper_test_run ALL
-    COMMAND $<TARGET_FILE:home_wallpaper_test>
-    DEPENDS home_wallpaper_test)
 
 add_executable(wallpaper_rebind_modal_test
     wallpaper_rebind_modal_test.c
@@ -267,9 +234,7 @@ add_custom_target(gesture_arena_test_run ALL
 add_executable(home_navigation_test
     home_navigation_test.c
     fakes/fake_lvgl.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_home.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_launcher.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_sheet.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/gesture_router.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/animations/common/page_transition.c)
@@ -287,22 +252,6 @@ target_include_directories(home_navigation_test PRIVATE
 add_custom_target(home_navigation_test_run ALL
     COMMAND $<TARGET_FILE:home_navigation_test>
     DEPENDS home_navigation_test)
-
-add_executable(settings_navigation_test
-    settings_navigation_test.c
-    fakes/fake_lvgl.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_page_settings.c)
-target_compile_features(settings_navigation_test PRIVATE c_std_11)
-target_compile_options(settings_navigation_test PRIVATE -Wall -Wextra -Werror)
-target_include_directories(settings_navigation_test PRIVATE
-    fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/svc/include
-    ${EEBADGE_PROJECT_ROOT}/components/ui/common
-    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
-    ${EEBADGE_PROJECT_ROOT}/components/ui/pages)
-add_custom_target(settings_navigation_test_run ALL
-    COMMAND $<TARGET_FILE:settings_navigation_test>
-    DEPENDS settings_navigation_test)
 
 add_executable(lvgl_timer_ownership_test
     lvgl_timer_ownership_test.c

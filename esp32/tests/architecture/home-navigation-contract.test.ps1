@@ -4,13 +4,46 @@ $ErrorActionPreference = 'Stop'
 $esp32 = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $ui = Join-Path $esp32 'components/ui'
 
+$retiredPaths = @(
+    'pages/ui_page_home.c',
+    'pages/ui_page_home.h',
+    'pages/ui_page_home_wallpaper.c',
+    'pages/ui_page_home_wallpaper.h',
+    'pages/ui_page_home_panel.c',
+    'pages/ui_page_home_panel.h',
+    'pages/ui_page_settings.c',
+    'pages/ui_page_settings.h',
+    'apps/wallpaper/wallpaper_rgb565_blit.c',
+    'apps/wallpaper/wallpaper_rgb565_blit.h'
+)
+foreach ($relativePath in $retiredPaths) {
+    if (Test-Path -LiteralPath (Join-Path $ui $relativePath)) {
+        throw "Retired Home/Settings/compositor path remains: $relativePath"
+    }
+}
+
+$productionUi = @(
+    Get-ChildItem -LiteralPath (Join-Path $esp32 'components') -Recurse -File |
+        Where-Object { $_.Extension -in @('.c', '.h') } |
+        ForEach-Object {
+            Get-Content -Raw -LiteralPath $_.FullName
+        }
+) -join "`n"
+foreach ($retiredToken in @(
+    'bsp_display_set_rgb565_pre_submit_callback',
+    'wallpaper_rgb565_copy_rect_under_nonzero'
+)) {
+    if ($productionUi.Contains($retiredToken)) {
+        throw "Retired Wallpaper compositor token remains: $retiredToken"
+    }
+}
+
 $pmHeader = Get-Content -Raw (Join-Path $ui 'common/lv_lib_pm.h')
 $pmSource = Get-Content -Raw (Join-Path $ui 'common/lv_lib_pm.c')
 $gestureHeader = Get-Content -Raw (Join-Path $ui 'common/gesture_router.h')
 $gestureSource = Get-Content -Raw (Join-Path $ui 'common/gesture_router.c')
 $metricsHeader = Get-Content -Raw (Join-Path $ui 'common/ui_metrics.h')
 $metricsSource = Get-Content -Raw (Join-Path $ui 'common/ui_metrics.c')
-$homeSource = Get-Content -Raw (Join-Path $ui 'pages/ui_page_home.c')
 $wallpaperRoot = Get-Content -Raw (
     Join-Path $ui 'apps/wallpaper/wallpaper_root.c')
 $wallpaperSurface = Get-Content -Raw (
@@ -29,10 +62,6 @@ $globalSettingsBridge = Get-Content -Raw (
     Join-Path $ui 'pages/ui_global_settings_bridge.c')
 $uiCmake = Get-Content -Raw (Join-Path $ui 'CMakeLists.txt')
 $appRegistry = Get-Content -Raw (Join-Path $ui 'common/app_registry.c')
-$homeWallpaper = Get-Content -Raw (
-    Join-Path $ui 'pages/ui_page_home_wallpaper.c')
-$homePanel = Get-Content -Raw (
-    Join-Path $ui 'pages/ui_page_home_panel.c')
 $modal = Get-Content -Raw (
     Join-Path $ui 'pages/ui_wallpaper_rebind_modal.c')
 $wallpaperView = Get-Content -Raw (
@@ -242,7 +271,7 @@ if ($appRegistry -match 'lv_lib_pm_set_observer\s*\(') {
 
 $sheet = Get-Content -Raw (Join-Path $ui 'common/lv_lib_sheet.c')
 $navigationText = $pmSource + $gestureSource + $wallpaperRoot + $launcher +
-    $startup + $lifecycle + $sheet + $homeWallpaper + $homePanel + $modal +
+    $startup + $lifecycle + $sheet + $globalSettings + $wallpaperSurface + $modal +
     $wallpaperView + $pomodoroView + $pageTransition
 if ($navigationText -match '(?<![0-9])(?:464|466)(?![0-9])') {
     throw 'Navigation/gesture code retains a literal 464/466 metric'

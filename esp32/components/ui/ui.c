@@ -8,7 +8,6 @@
 #include "pages/ui_global_settings_sheet.h"
 #include "pages/ui_global_settings_bridge.h"
 #include "pages/ui_wallpaper_rebind_modal.h"
-#include "pages/ui_page_settings.h"
 #include "pages/ui_page_launcher.h"
 #include "apps/wallpaper/wallpaper_app.h"
 #include "apps/wallpaper/wallpaper_controller.h"
@@ -112,7 +111,6 @@ void ui_init(void)
     ESP_ERROR_CHECK(lv_lib_pm_set_resident_root(
         "wallpaper", wallpaper_root_did_hide));
     lv_lib_pm_register(&ui_page_launcher);
-    lv_lib_pm_register(&ui_page_settings);
     app_registry_register(&weather_app);
     lv_lib_pm_register(weather_app.page);
     app_registry_register(&wallpaper_app);

@@ -18,8 +18,10 @@ components/ui/
 │   └── gen_i18n.py        构建时把 strings.csv 生成 common/lv_i18n.*
 ├── pages/                — 具体页面，每个页面一个 .c/.h
 │   ├── ui_page_startup.*  开机页
-│   ├── ui_page_main.*     主页
-│   └── ui_page_settings.* 设置页
+│   ├── ui_page_launcher.*         Launcher
+│   ├── ui_global_settings_sheet.* 全局设置 Sheet
+│   └── ui_settings_panel.*        设置控件面板
+├── apps/wallpaper/       — 常驻 Wallpaper 根、共享 runtime/surface 与管理页
 └── fonts/                — 字体资源（CJK 子集 + role×script 选择表）
 ```
 
@@ -33,7 +35,7 @@ components/ui/
 |------|--------|------|
 | `lv_lib_*` | `common/` 里自研的、基于 LVGL 但独立于官方 API 的可复用库 | `lv_lib_pm_goto`、`lv_lib_anim_fade_in` |
 | `lv_i18n_*` | i18n 专用 | `lv_i18n_get`、`lv_i18n_set_lang` |
-| `ui_page_*` | `pages/` 下的具体页面模块，对外只暴露 `lv_lib_pm_page_t` 实例和必要的 setter | `ui_page_main`、`ui_page_main_set_counter` |
+| `ui_page_*` | `pages/` 下的具体页面模块，对外只暴露 `lv_lib_pm_page_t` 实例和必要的 setter | `ui_page_launcher` |
 | `ui_*`（不带 `page_`） | `common/ui_helpers.*` 的页面工厂函数，以及 UI 层唯一的入口 `ui_init` | `ui_title`、`ui_button`、`ui_init` |
 
 `lv_lib_*` 特意不用裸 `lv_` 前缀（会让人误以为是 LVGL 官方 API），也特意不叫 `pm_*`（和 ESP-IDF 电源管理的标准缩写 `esp_pm_*` 太像，容易读错/误补全）。新增 `common/` 库时延续这个前缀方式；新增页面时只用 `ui_page_` 前缀，不要发明新前缀。
@@ -106,11 +108,11 @@ BACK,Back,返回,戻る
 - `ui_style_screen(screen)` — 统一的深色背景 + 默认字体/文字颜色，每个页面的 `build()` 第一行都应该调用它。
 - `ui_title(parent, key)` — 居中标题 label，`key` 是 `lv_i18n_key_t`。
 - `ui_i18n_label(parent, key)` — 静态的多语言文本 label（比如"亮度"这种固定短语），效果等价于 `ui_label(parent, lv_i18n_get(key))`，但会额外打标签，让 `ui_retranslate()` 能自动刷新它。**只要文字是纯粹由某个 i18n key 决定的固定短语，就应该用它而不是 `ui_label`**。
-- `ui_label(parent, text)` — 普通文本 label，传原始字符串。**专门给"运行时拼出来的动态文本"用**（比如把 i18n 短语和一个变化的数字拼在一起，见 `ui_page_main.c` 的计数器 label）——这种混合内容没法被自动刷新，页面必须自己在 `on_notify` 里（判断到 `UI_NOTIFY_LANG_CHANGED` 后）重新拼一次，所以它故意不打标签，避免被 `ui_retranslate()` 覆盖掉。
+- `ui_label(parent, text)` — 普通文本 label，传原始字符串。**专门给"运行时拼出来的动态文本"用**（比如把 i18n 短语和变化数字组合）——这种混合内容没法被自动刷新，页面必须自己在 `on_notify` 里重新拼一次，所以它故意不打标签，避免被 `ui_retranslate()` 覆盖掉。
 - `ui_button(parent, key, cb, user)` — 160x56 的按钮，居中文字来自 `key`，点击回调 `cb`。
 - `ui_apply_font(label, role)` — 把 `role` 在当前语言对应 script 下的 `{font, line_space}`（见下面 `ui_fonts` 一节）应用到 `label`。工厂函数内部都调它；手写控件想用某个 role 的字体（包括工厂函数没有专用包装的 role）时，直接调它就行，不用重复 `ui_font_get()` 查表这段逻辑。
 - `ui_i18n_tag(label, key, role)` — 打标签的原语，`ui_title`/`ui_i18n_label`/`ui_button` 内部都是调它。自己拼的、样式完全自定义的 label 只要调一下这个，就能纳入 `ui_retranslate()` 的自动刷新范围（文字 + 字体一起刷新），不需要为了"要被自动翻译"而委曲求全用工厂函数的默认样式。
-- `ui_retranslate(root)` — 递归遍历 `root` 下所有子孙节点，把每个打过标签（不管是工厂函数打的还是手动 `ui_i18n_tag` 打的）的 label 刷新成当前语言的文字 + 对应 role 的字体/行距。**页面的 `on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时应该优先调这个**，而不是手动维护一堆 `static lv_obj_t *` 指针 + 一条条 `if (ptr) lv_label_set_text(...)`——后者随着页面标签变多会线性膨胀，还容易在新增控件时忘记同步（编译不报错，运行时那个控件就是切不了语言）。调用方式固定是 `ui_retranslate(lv_screen_active())`（`lv_screen_active()` 拿到的就是当前正在显示的这个页面的 screen，因为 `on_notify` 只会在这个页面是当前页时被触发）。参考 `ui_page_settings.c` 的写法。
+- `ui_retranslate(root)` — 递归遍历 `root` 下所有子孙节点，把每个打过标签（不管是工厂函数打的还是手动 `ui_i18n_tag` 打的）的 label 刷新成当前语言的文字 + 对应 role 的字体/行距。**页面的 `on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时应该优先调这个**，而不是手动维护一堆 `static lv_obj_t *` 指针 + 一条条 `if (ptr) lv_label_set_text(...)`——后者随着页面标签变多会线性膨胀，还容易在新增控件时忘记同步。调用方式固定是 `ui_retranslate(lv_screen_active())`。
 
 新增页面通用样式（按钮尺寸、背景色）要改，改这几个函数就行，不要在各页面里各自为政——但这仅限于"默认值本身要调整"，不是要求所有控件都必须套这个默认值。
 
@@ -156,8 +158,8 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 ## 新增一个页面（速查）
 
 1. `pages/` 下新建 `ui_page_foo.c/.h`，`.h` 里只 `extern const lv_lib_pm_page_t ui_page_foo;`（+ 需要的话，页面自己的 setter 声明）。
-2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_notify`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。纯静态文本一律用 `ui_title`/`ui_i18n_label`/`ui_button`（会自动打标签），`on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时直接写 `ui_retranslate(lv_screen_active());` 一行即可；只有运行时动态拼字符串的 label（用了 `ui_label`）才需要在 `on_notify` 里手动补一行刷新逻辑，此时也不再需要为其它静态 label 保留 `static` 指针（可以删掉 `destroy`，参考 `ui_page_settings.c`）。
-3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_notify = on_notify };`（没有的钩子填 `NULL`）。`on_notify` 里先判断 `id`，再决定要不要动作，参考 `pages/ui_page_main.c`（`on_notify` 里判断 `id != UI_NOTIFY_LANG_CHANGED` 就直接返回）和 `pages/ui_page_settings.c`（同样只处理 `UI_NOTIFY_LANG_CHANGED`）的实际写法：
+2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_notify`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。纯静态文本一律用 `ui_title`/`ui_i18n_label`/`ui_button`（会自动打标签），`on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时直接写 `ui_retranslate(lv_screen_active());` 一行即可；只有运行时动态拼字符串的 label（用了 `ui_label`）才需要在 `on_notify` 里手动补一行刷新逻辑。
+3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_notify = on_notify };`（没有的钩子填 `NULL`）。`on_notify` 里先判断 `id`，再决定要不要动作：
    ```c
    static void on_notify(int id, const void *data)
    {

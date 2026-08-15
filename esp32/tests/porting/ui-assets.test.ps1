@@ -118,14 +118,14 @@ $wallpaperPngPath = Join-Path $uiRoot (
 $wallpaperGeneratorPath = Join-Path $uiRoot (
     'assets/wallpaper/tools/generate_wallpaper_asset.ps1')
 $wallpaperViewPath = Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c'
-$wallpaperControllerPath = Join-Path $uiRoot (
-    'apps/wallpaper/wallpaper_controller.c')
+$wallpaperRuntimePath = Join-Path $uiRoot (
+    'apps/wallpaper/wallpaper_runtime.c')
 $wallpaperRegistryPath = Join-Path $uiRoot (
     'assets/wallpaper/wallpaper_asset_registry.c')
 $uiImagesHeaderPath = Join-Path $uiRoot 'images/ui_images.h'
 foreach ($required in @(
     $wallpaperPngPath, $wallpaperGeneratorPath, $wallpaperViewPath,
-    $wallpaperControllerPath, $wallpaperRegistryPath,
+    $wallpaperRuntimePath, $wallpaperRegistryPath,
     $uiImagesHeaderPath
 )) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -135,7 +135,7 @@ foreach ($required in @(
 
 $obsoleteWallpaperNames = @('aurora', 'sunset', 'ocean', 'bloom')
 $wallpaperView = Get-Content -Raw -LiteralPath $wallpaperViewPath
-$wallpaperController = Get-Content -Raw -LiteralPath $wallpaperControllerPath
+$wallpaperRuntime = Get-Content -Raw -LiteralPath $wallpaperRuntimePath
 $wallpaperRegistry = Get-Content -Raw -LiteralPath $wallpaperRegistryPath
 $uiImagesHeader = Get-Content -Raw -LiteralPath $uiImagesHeaderPath
 if ($wallpaperView -match
@@ -165,7 +165,7 @@ foreach ($escape in @(
 foreach ($name in $obsoleteWallpaperNames) {
     if ($wallpaperHeader -match "(?i)wallpaper_asset_$name" -or
         $wallpaperSource -match "(?i)wallpaper_asset_$name" -or
-        $wallpaperController -match "(?i)wallpaper_asset_$name" -or
+        $wallpaperRuntime -match "(?i)wallpaper_asset_$name" -or
         $wallpaperView -match "(?i)wallpaper_asset_$name") {
         throw "Obsolete built-in Wallpaper remains in the asset contract: $name"
     }
@@ -189,20 +189,20 @@ if ($descriptorMatches.Count -ne 1 -or
         'LV_IMAGE_DECLARE(wallpaper_asset_eepaki);')) {
     throw 'Wallpaper asset contract must expose exactly one EEPaki descriptor'
 }
-$controllerAssetReferences = @(
+$runtimeAssetReferences = @(
     [regex]::Matches(
-        $wallpaperController,
+        $wallpaperRuntime,
         '\b(?<name>wallpaper_asset_(?!registry(?:_|\b))[A-Za-z0-9_]+)\b') |
         ForEach-Object { $_.Groups['name'].Value } |
         Sort-Object -Unique
 )
-if ($controllerAssetReferences.Count -ne 0 -or
-    $wallpaperController -notmatch
+if ($runtimeAssetReferences.Count -ne 0 -or
+    $wallpaperRuntime -notmatch
         '\bwallpaper_asset_registry_find\s*\(') {
-    throw 'Wallpaper Controller must resolve built-ins only through the asset registry'
+    throw 'Wallpaper Runtime must resolve built-ins only through the asset registry'
 }
 if ($wallpaperView -match '&wallpaper_asset_[A-Za-z0-9_]+') {
-    throw 'Wallpaper View must consume only Controller-provided descriptors'
+    throw 'Wallpaper View must consume only Runtime-provided descriptors'
 }
 $registryDescriptorReferences = @(
     [regex]::Matches(
