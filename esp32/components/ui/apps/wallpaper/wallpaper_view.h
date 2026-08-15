@@ -117,5 +117,6 @@ bool wallpaper_view_set_preview_frame(
 wallpaper_surface_t *wallpaper_view_surface(void);
 bool wallpaper_view_sync_surface(void);
 bool wallpaper_view_delete_revealed(void);
+bool wallpaper_view_delete_reveal_pending(void);
 void wallpaper_view_cancel_input(void);
 void wallpaper_view_stop(void);

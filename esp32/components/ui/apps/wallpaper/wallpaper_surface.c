@@ -7,6 +7,10 @@
 typedef struct wallpaper_surface_state {
     wallpaper_surface_t *surface;
     lv_timer_t *retire_timer;
+    const lv_image_dsc_t *current_source;
+    const lv_image_dsc_t *incoming_source;
+    bool current_restore_visible;
+    bool incoming_restore_visible;
     int8_t incoming_direction;
     struct wallpaper_surface_state *next;
 } wallpaper_surface_state_t;
@@ -177,6 +181,16 @@ bool wallpaper_surface_render(
     }
     lv_image_set_src(surface->current_image, render->current);
     lv_image_set_src(surface->incoming_image, render->incoming);
+    state->current_source = render->current;
+    state->incoming_source = render->incoming;
+    if (render->current != NULL && state->current_restore_visible) {
+        lv_obj_remove_flag(surface->current_image, LV_OBJ_FLAG_HIDDEN);
+        state->current_restore_visible = false;
+    }
+    if (render->incoming != NULL && state->incoming_restore_visible) {
+        lv_obj_remove_flag(surface->incoming_image, LV_OBJ_FLAG_HIDDEN);
+        state->incoming_restore_visible = false;
+    }
     state->incoming_direction = render->incoming_direction;
     lv_obj_set_x(surface->current_image, 0);
     lv_obj_set_x(surface->incoming_image,
@@ -242,9 +256,33 @@ void wallpaper_surface_retire_frame(wallpaper_surface_t *surface)
     retire_frame(surface, true);
 }
 
+void wallpaper_surface_unbind_descriptor(
+    wallpaper_surface_t *surface, const lv_image_dsc_t *descriptor)
+{
+    wallpaper_surface_state_t *state = find_state(surface);
+    if (state == NULL || descriptor == NULL) {
+        return;
+    }
+    if (state->current_source == descriptor) {
+        state->current_restore_visible = !lv_obj_has_flag(
+            surface->current_image, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(surface->current_image, LV_OBJ_FLAG_HIDDEN);
+        lv_image_set_src(surface->current_image, NULL);
+        state->current_source = NULL;
+    }
+    if (state->incoming_source == descriptor) {
+        state->incoming_restore_visible = !lv_obj_has_flag(
+            surface->incoming_image, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(surface->incoming_image, LV_OBJ_FLAG_HIDDEN);
+        lv_image_set_src(surface->incoming_image, NULL);
+        state->incoming_source = NULL;
+    }
+}
+
 void wallpaper_surface_clear_sources(wallpaper_surface_t *surface)
 {
-    if (find_state(surface) == NULL) {
+    wallpaper_surface_state_t *state = find_state(surface);
+    if (state == NULL) {
         return;
     }
     lv_obj_add_flag(surface->current_image, LV_OBJ_FLAG_HIDDEN);
@@ -253,6 +291,10 @@ void wallpaper_surface_clear_sources(wallpaper_surface_t *surface)
     lv_image_set_src(surface->current_image, NULL);
     lv_image_set_src(surface->incoming_image, NULL);
     lv_image_set_src(surface->frame_image, NULL);
+    state->current_source = NULL;
+    state->incoming_source = NULL;
+    state->current_restore_visible = false;
+    state->incoming_restore_visible = false;
 }
 
 void wallpaper_surface_destroy(wallpaper_surface_t *surface)

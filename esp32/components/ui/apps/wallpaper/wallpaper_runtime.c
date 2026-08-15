@@ -206,6 +206,8 @@ static void release_entry(
         return;
     }
     if (entry->custom && bsp_wallpaper_image_is_loaded(&entry->image)) {
+        wallpaper_surface_unbind_descriptor(
+            runtime->surface, entry->descriptor);
         runtime->ports.release_image(
             &entry->image, runtime->ports.context);
     }

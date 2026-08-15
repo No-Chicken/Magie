@@ -1825,6 +1825,11 @@ bool wallpaper_view_delete_revealed(void)
             s_reveal_intent != WALLPAPER_REVEAL_INTENT_IDLE);
 }
 
+bool wallpaper_view_delete_reveal_pending(void)
+{
+    return s_reveal_intent != WALLPAPER_REVEAL_INTENT_IDLE;
+}
+
 void wallpaper_view_cancel_input(void)
 {
     if (s_origin_owner != WALLPAPER_ORIGIN_LOCAL &&

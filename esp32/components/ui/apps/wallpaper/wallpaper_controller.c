@@ -1326,6 +1326,8 @@ bool wallpaper_controller_prepare_modal_preemption(void)
     }
 
     const bool local_delete = wallpaper_view_delete_revealed();
+    const bool business_delete =
+        wallpaper_view_delete_reveal_pending();
     const uint32_t cancel_item_id = effective_selected_item_id();
     const wallpaper_transaction_phase_t phase =
         s_runtime.transaction_phase;
@@ -1342,7 +1344,7 @@ bool wallpaper_controller_prepare_modal_preemption(void)
         s_modal_move_cancel_started_sequence = s_runtime.state_sequence;
     }
     if (!s_modal_delete_close_pending &&
-        (local_delete ||
+        (local_delete || business_delete ||
          (s_state.delete_state != APP_UI_WALLPAPER_DELETE_CLOSED &&
           s_state.delete_state != APP_UI_WALLPAPER_DELETE_PENDING))) {
         s_modal_delete_close_pending = true;

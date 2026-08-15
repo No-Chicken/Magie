@@ -1286,6 +1286,98 @@ static void test_rebind_modal_closes_authoritatively_open_delete(void)
     lv_obj_delete(screen);
 }
 
+static void test_rebind_modal_closes_admitted_reveal_after_reverse_drag(void)
+{
+    fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(350U, 0U, 3U);
+    state.sequence = 2000U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    assert(surface != NULL);
+    reset_command_counts();
+
+    wallpaper_press(surface->root, 180, 150);
+    wallpaper_move(surface->root, 180, 222);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 1U);
+    app_ui_msg_t revealed = state;
+    revealed.sequence = 2001U;
+    revealed.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_REVEALED;
+    wallpaper_controller_state(&revealed);
+    wallpaper_move(surface->root, 180, 200);
+    assert(wallpaper_view_interaction_active());
+    assert(!wallpaper_view_delete_revealed());
+
+    s_command_post_result = ESP_FAIL;
+    app_ui_msg_t modal = armed_rebind_state(revealed, 2002U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(!wallpaper_view_interaction_active());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_live_timer_period_ms() == 20U);
+
+    const size_t after_preemption =
+        wallpaper_delete_carousel_command_count();
+    wallpaper_release(surface->root, 180, 200);
+    assert(wallpaper_delete_carousel_command_count() == after_preemption);
+
+    app_ui_msg_t late_revealed = armed_rebind_state(revealed, 2003U);
+    wallpaper_controller_state(&late_revealed);
+    ui_wallpaper_rebind_modal_state(&late_revealed);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 1U);
+
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 2U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_live_timer_period_ms() == 20U);
+    s_command_post_result = ESP_OK;
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 3U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+
+    app_ui_msg_t equal_closed = late_revealed;
+    equal_closed.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_CLOSED;
+    wallpaper_controller_state(&equal_closed);
+    ui_wallpaper_rebind_modal_state(&equal_closed);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 3U);
+
+    app_ui_msg_t newer_closed = equal_closed;
+    newer_closed.sequence = 2004U;
+    wallpaper_controller_state(&newer_closed);
+    ui_wallpaper_rebind_modal_state(&newer_closed);
+    assert(ui_wallpaper_rebind_modal_visible());
+    const size_t after_closed = wallpaper_delete_carousel_command_count();
+
+    wallpaper_controller_state(&late_revealed);
+    ui_wallpaper_rebind_modal_state(&late_revealed);
+    wallpaper_release(surface->root, 180, 200);
+    assert(wallpaper_delete_carousel_command_count() == after_closed);
+    assert(ui_wallpaper_rebind_modal_visible());
+
+    ui_wallpaper_rebind_modal_reset();
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
+}
+
 static lv_obj_t *modal_settings_sensor(void)
 {
     assert(ui_global_settings_sheet_init(
@@ -8910,6 +9002,7 @@ int main(void)
     test_rebind_modal_settles_admitted_horizontal_move();
     test_rebind_modal_closes_admitted_delete_reveal();
     test_rebind_modal_closes_authoritatively_open_delete();
+    test_rebind_modal_closes_admitted_reveal_after_reverse_drag();
     test_rebind_move_cancel_retries_then_waits_for_idle();
     test_rebind_move_retry_preserves_select_posted();
     test_rebind_move_retry_accepts_authoritative_idle();

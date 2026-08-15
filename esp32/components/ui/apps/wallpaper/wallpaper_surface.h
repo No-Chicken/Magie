@@ -44,6 +44,8 @@ bool wallpaper_surface_set_frame(
     wallpaper_surface_t *surface, const lv_image_dsc_t *frame,
     uint8_t slot, uint32_t sequence);
 void wallpaper_surface_retire_frame(wallpaper_surface_t *surface);
+void wallpaper_surface_unbind_descriptor(
+    wallpaper_surface_t *surface, const lv_image_dsc_t *descriptor);
 void wallpaper_surface_clear_sources(wallpaper_surface_t *surface);
 void wallpaper_surface_destroy(wallpaper_surface_t *surface);
 

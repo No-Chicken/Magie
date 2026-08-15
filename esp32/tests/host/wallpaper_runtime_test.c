@@ -116,6 +116,7 @@ uint64_t wallpaper_runtime_host_now_us(void)
 typedef struct {
     unsigned materialize_calls;
     unsigned release_calls;
+    unsigned release_source_checks;
     unsigned release_frame_calls;
     uint8_t released_frame_slot;
     uint32_t released_frame_sequence;
@@ -127,6 +128,9 @@ typedef struct {
     uint32_t posted_item_ids[16];
     uint32_t posted_sequences[16];
     uint8_t pixels[16];
+    wallpaper_surface_t *release_surface;
+    const lv_image_dsc_t *expected_current_release;
+    const lv_image_dsc_t *expected_incoming_release;
 } fake_runtime_t;
 
 typedef struct {
@@ -176,6 +180,28 @@ static void release_image(
 {
     fake_runtime_t *fake = context;
     if (image != NULL && image->pixels != NULL) {
+        const lv_image_dsc_t *const descriptor = &image->descriptor;
+        if (fake->release_surface != NULL) {
+            wallpaper_surface_t *const surface = fake->release_surface;
+            const void *const current_source =
+                fake_lvgl_image_source(surface->current_image);
+            const void *const incoming_source =
+                fake_lvgl_image_source(surface->incoming_image);
+            assert(current_source != descriptor);
+            assert(incoming_source != descriptor);
+            if (descriptor == fake->expected_current_release) {
+                assert(current_source == NULL);
+                assert(lv_obj_has_flag(
+                    surface->current_image, LV_OBJ_FLAG_HIDDEN));
+                ++fake->release_source_checks;
+            }
+            if (descriptor == fake->expected_incoming_release) {
+                assert(incoming_source == NULL);
+                assert(lv_obj_has_flag(
+                    surface->incoming_image, LV_OBJ_FLAG_HIDDEN));
+                ++fake->release_source_checks;
+            }
+        }
         ++fake->release_calls;
     }
     if (image != NULL) {
@@ -1695,6 +1721,68 @@ static void test_browse_attach_retries_paced_failure_without_management(void)
     wallpaper_runtime_deinit(&runtime);
 }
 
+static void test_reconcile_unbinds_live_sources_before_descriptor_release(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {0};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t initial = catalog_message();
+    wallpaper_runtime_state(&runtime, &initial);
+
+    wallpaper_surface_t surface = {0};
+    lv_obj_t *screen = NULL;
+    build_surface(&surface, &screen);
+    assert(wallpaper_runtime_attach(&runtime, &surface));
+    const lv_image_dsc_t *const current =
+        fake_lvgl_image_source(surface.current_image);
+    const lv_image_dsc_t *const incoming =
+        fake_lvgl_image_source(surface.incoming_image);
+    assert(current != NULL && current->reserved == 22U);
+    assert(incoming != NULL && incoming->reserved == 33U);
+
+    fake.release_surface = &surface;
+    fake.expected_current_release = current;
+    fake.expected_incoming_release = incoming;
+    app_ui_msg_t replacement = initial;
+    replacement.sequence = 8U;
+    replacement.payload.wallpaper.carousel.catalog_revision = 4U;
+    replacement.payload.wallpaper.carousel.selected_item_id = 55U;
+    replacement.payload.wallpaper.carousel.previous.item =
+        item(44U, "wp_00000044.bin");
+    replacement.payload.wallpaper.carousel.current.item =
+        item(55U, "wp_00000055.bin");
+    replacement.payload.wallpaper.carousel.next.item =
+        item(66U, "wp_00000066.bin");
+    wallpaper_runtime_state(&runtime, &replacement);
+
+    assert(fake.release_calls == 3U);
+    assert(fake.release_source_checks == 2U);
+    const lv_image_dsc_t *const refreshed_current =
+        fake_lvgl_image_source(surface.current_image);
+    const lv_image_dsc_t *const refreshed_incoming =
+        fake_lvgl_image_source(surface.incoming_image);
+    assert(refreshed_current != NULL &&
+           refreshed_current->reserved == 55U);
+    assert(refreshed_incoming != NULL &&
+           refreshed_incoming->reserved == 66U);
+    assert(!lv_obj_has_flag(
+        surface.current_image, LV_OBJ_FLAG_HIDDEN));
+    assert(!lv_obj_has_flag(
+        surface.incoming_image, LV_OBJ_FLAG_HIDDEN));
+    assert(!surface.frame_borrowed);
+    assert(fake.release_frame_calls == 0U);
+
+    fake.release_surface = NULL;
+    wallpaper_runtime_detach(&runtime);
+    wallpaper_surface_clear_sources(&surface);
+    wallpaper_surface_destroy(&surface);
+    wallpaper_runtime_deinit(&runtime);
+    assert(fake.release_calls == 6U);
+    lv_obj_delete(screen);
+}
+
 int main(void)
 {
     test_deinit_terminally_retires_preview_owner();
@@ -1731,6 +1819,7 @@ int main(void)
     test_paced_stack_runtime_warms_one_entry_per_tick();
     test_deferred_state_rebases_paced_warm_atomically();
     test_browse_attach_retries_paced_failure_without_management();
+    test_reconcile_unbinds_live_sources_before_descriptor_release();
     test_single_visit_attach_move_and_detach();
     return 0;
 }

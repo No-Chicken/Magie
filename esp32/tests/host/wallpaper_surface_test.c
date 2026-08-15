@@ -96,6 +96,70 @@ static void test_native_sources_invalidate_and_clear_before_release(void)
     lv_obj_delete(screen);
 }
 
+static void test_unbound_source_restores_after_delayed_replacement(void)
+{
+    wallpaper_surface_t surface;
+    retire_log_t retired;
+    lv_obj_t *screen;
+    reset_and_build(&surface, &retired, &screen);
+    const lv_image_dsc_t current = {.reserved = 1U};
+    const lv_image_dsc_t incoming = {.reserved = 2U};
+    const wallpaper_surface_render_t initial = {
+        .current = &current,
+        .incoming = &incoming,
+        .incoming_direction = 1,
+    };
+    assert(wallpaper_surface_render(&surface, &initial));
+
+    wallpaper_surface_unbind_descriptor(&surface, &current);
+    assert(fake_lvgl_image_source(surface.current_image) == NULL);
+    assert(lv_obj_has_flag(
+        surface.current_image, LV_OBJ_FLAG_HIDDEN));
+    const wallpaper_surface_render_t unavailable = {
+        .current = NULL,
+        .incoming = &incoming,
+        .incoming_direction = 1,
+    };
+    assert(wallpaper_surface_render(&surface, &unavailable));
+    assert(lv_obj_has_flag(
+        surface.current_image, LV_OBJ_FLAG_HIDDEN));
+
+    const lv_image_dsc_t replacement = {.reserved = 3U};
+    const wallpaper_surface_render_t recovered = {
+        .current = &replacement,
+        .incoming = &incoming,
+        .incoming_direction = 1,
+    };
+    assert(wallpaper_surface_render(&surface, &recovered));
+    assert(fake_lvgl_image_source(surface.current_image) == &replacement);
+    assert(!lv_obj_has_flag(
+        surface.current_image, LV_OBJ_FLAG_HIDDEN));
+
+    lv_obj_add_flag(surface.incoming_image, LV_OBJ_FLAG_HIDDEN);
+    wallpaper_surface_unbind_descriptor(&surface, &incoming);
+    assert(fake_lvgl_image_source(surface.incoming_image) == NULL);
+    const wallpaper_surface_render_t no_incoming = {
+        .current = &replacement,
+        .incoming = NULL,
+        .incoming_direction = 1,
+    };
+    assert(wallpaper_surface_render(&surface, &no_incoming));
+    const lv_image_dsc_t replacement_incoming = {.reserved = 4U};
+    const wallpaper_surface_render_t incoming_recovered = {
+        .current = &replacement,
+        .incoming = &replacement_incoming,
+        .incoming_direction = 1,
+    };
+    assert(wallpaper_surface_render(&surface, &incoming_recovered));
+    assert(fake_lvgl_image_source(surface.incoming_image) ==
+           &replacement_incoming);
+    assert(lv_obj_has_flag(
+        surface.incoming_image, LV_OBJ_FLAG_HIDDEN));
+
+    wallpaper_surface_destroy(&surface);
+    lv_obj_delete(screen);
+}
+
 static void test_frame_retires_only_from_its_owner_draw(void)
 {
     wallpaper_surface_t surface;
@@ -220,6 +284,7 @@ int main(void)
 {
     test_build_and_render();
     test_native_sources_invalidate_and_clear_before_release();
+    test_unbound_source_restores_after_delayed_replacement();
     test_frame_retires_only_from_its_owner_draw();
     test_frame_owner_delete_retires_once();
     test_frame_destroy_and_timeout_each_retire_once();
