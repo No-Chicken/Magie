@@ -67,6 +67,7 @@ $runtime = Read-UiFile 'apps/wallpaper/wallpaper_runtime.c'
 $runtimeHeader = Read-UiFile 'apps/wallpaper/wallpaper_runtime.h'
 $surface = Read-UiFile 'apps/wallpaper/wallpaper_surface.c'
 $view = Read-UiFile 'apps/wallpaper/wallpaper_view.c'
+$wallpaperView = Read-UiFile 'apps/wallpaper/wallpaper_view.c'
 $wallpaperApp = Read-UiFile 'apps/wallpaper/wallpaper_app.c'
 $globalSettings = Read-UiFile 'pages/ui_global_settings_sheet.c'
 $settingsPanel = Read-UiFile 'pages/ui_settings_panel.c'
@@ -94,6 +95,78 @@ $uiKconfig = if (Test-Path -LiteralPath $uiKconfigPath) {
     Get-Content -Raw -LiteralPath $uiKconfigPath
 } else {
     ''
+}
+
+function Assert-WallpaperOriginBehavior {
+    param([Parameter(Mandatory = $true)][string]$Text)
+    $pressed = [regex]::Match(
+        $Text,
+        '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_PRESSED\s*\).*?(?=const\s+bool\s+cancel_event)').Value
+    $pressing = [regex]::Match(
+        $Text,
+        '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_PRESSING\s*\).*?(?=if\s*\(\s*code\s*==\s*LV_EVENT_RELEASED)').Value
+    $released = [regex]::Match(
+        $Text,
+        '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_RELEASED\s*\).*?(?=if\s*\(\s*cancel_event\s*\))').Value
+    $cancelBlocks = [regex]::Matches(
+        $Text, '(?s)if\s*\(\s*cancel_event\s*\).*?\r?\n\s*}')
+    $cancelled = if ($cancelBlocks.Count -eq 0) {
+        ''
+    } else {
+        $cancelBlocks[$cancelBlocks.Count - 1].Value
+    }
+    $classifier = [regex]::Match(
+        $Text,
+        '(?s)static\s+void\s+reserve_origin_owner\s*\(int32_t\s+origin_y\).*?\r?\n}').Value
+    if (-not $pressed.Contains('reserve_origin_owner(point.y);')) {
+        throw 'PRESSED does not classify the immutable origin owner'
+    }
+    if ($classifier -notmatch
+        'origin_y\s*>=\s*0\s*&&\s*origin_y\s*<\s*ui_metrics_top_edge\s*\(\)' -or
+        -not $classifier.Contains('WALLPAPER_ORIGIN_RESERVED_TOP') -or
+        -not $classifier.Contains('WALLPAPER_ORIGIN_LOCAL')) {
+        throw 'Origin classifier does not reserve only y below top edge'
+    }
+    if ($pressing -match 'reserve_origin_owner|s_origin_owner\s*=') {
+        throw 'PRESSING reclassifies the immutable origin owner'
+    }
+    if (-not $released.Contains('clear_origin_owner();')) {
+        throw 'RELEASED does not clear the origin owner'
+    }
+    foreach ($cancelCode in @(
+        'LV_EVENT_PRESS_LOST', 'LV_EVENT_INDEV_RESET', 'LV_EVENT_CANCEL')) {
+        if (-not $Text.Contains("code == $cancelCode")) {
+            throw "Cancel classification missing: $cancelCode"
+        }
+    }
+    if (-not $cancelled.Contains('clear_origin_owner();')) {
+        throw 'Cancel path does not clear the origin owner'
+    }
+}
+
+Assert-WallpaperOriginBehavior -Text $wallpaperView
+$behaviorMutations = @(
+    $wallpaperView.Replace(
+        'reserve_origin_owner(point.y);',
+        's_origin_owner = WALLPAPER_ORIGIN_LOCAL;'),
+    $wallpaperView.Replace(
+        'origin_y < ui_metrics_top_edge()',
+        'origin_y >= ui_metrics_top_edge()'),
+    $wallpaperView.Replace(
+        'if (code == LV_EVENT_PRESSING) {',
+        "if (code == LV_EVENT_PRESSING) {`n        s_origin_owner = WALLPAPER_ORIGIN_LOCAL;"),
+    $wallpaperView.Replace('clear_origin_owner();', '')
+)
+foreach ($mutated in $behaviorMutations) {
+    $rejected = $false
+    try {
+        Assert-WallpaperOriginBehavior -Text $mutated
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw 'Wallpaper origin behavior mutation escaped the gate'
+    }
 }
 
 if ($launcher -notmatch '\bapp_registry_(?:count|at)\b' -or

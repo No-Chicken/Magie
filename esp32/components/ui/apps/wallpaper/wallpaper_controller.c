@@ -40,6 +40,8 @@ static uint64_t s_catalog_retry_visit_token;
 static uint64_t s_visit_token;
 static uint8_t s_catalog_attempts;
 static uint64_t s_owned_visit_token;
+static bool s_modal_delete_close_pending;
+static uint32_t s_modal_delete_close_started_sequence;
 static uint32_t s_stale_destroy_callbacks;
 static bool s_visit_built;
 static bool s_visit_active;
@@ -877,6 +879,9 @@ static void teardown_owned_visit(
         (void)post_command(APP_UI_CMD_CLOSE_APP, 0U);
     }
     clean_view();
+    s_settings_obscured = false;
+    s_modal_delete_close_pending = false;
+    s_modal_delete_close_started_sequence = 0U;
     wallpaper_runtime_deinit(&s_runtime);
     s_face = NULL;
     s_rendered = false;
@@ -915,6 +920,8 @@ void wallpaper_controller_build(lv_obj_t *screen)
     s_session_sequence_floor = 0U;
     s_state_sequence = 0U;
     s_state_seen = false;
+    s_modal_delete_close_pending = false;
+    s_modal_delete_close_started_sequence = 0U;
     memset(&s_state, 0, sizeof(s_state));
     memset(&s_deferred_state, 0, sizeof(s_deferred_state));
     s_deferred_state_valid = false;
@@ -974,6 +981,8 @@ void wallpaper_controller_destroy(void)
 
 void wallpaper_controller_enter(void)
 {
+    s_modal_delete_close_pending = false;
+    s_modal_delete_close_started_sequence = 0U;
     s_visit_active = s_visit_owned && s_visit_built &&
         s_owned_visit_token == s_visit_token;
     if (!wallpaper_controller_visit_active()) {
@@ -991,11 +1000,52 @@ void wallpaper_controller_enter(void)
 
 void wallpaper_controller_set_settings_obscured(bool obscured)
 {
-    s_settings_obscured = obscured;
-    if (wallpaper_controller_visit_active()) {
-        wallpaper_runtime_set_obscured(
-            &s_runtime, management_obscured(&s_state));
+    if (!wallpaper_controller_visit_active()) {
+        return;
     }
+    s_settings_obscured = obscured;
+    wallpaper_runtime_set_obscured(
+        &s_runtime, obscured || rebind_active_for(&s_state));
+    if (!obscured) {
+        render();
+    }
+}
+
+static bool modal_business_idle(void)
+{
+    return s_runtime.transaction_phase == WALLPAPER_TRANSACTION_IDLE &&
+           !s_modal_delete_close_pending &&
+           s_state.delete_state == APP_UI_WALLPAPER_DELETE_CLOSED;
+}
+
+bool wallpaper_controller_prepare_modal_preemption(void)
+{
+    if (!wallpaper_controller_visit_active()) {
+        return true;
+    }
+
+    const bool local_delete = wallpaper_view_delete_revealed();
+    const uint32_t cancel_item_id = effective_selected_item_id();
+    const wallpaper_transaction_phase_t phase =
+        s_runtime.transaction_phase;
+    wallpaper_view_cancel_input();
+
+    if ((phase == WALLPAPER_TRANSACTION_MOVE_PENDING ||
+         phase == WALLPAPER_TRANSACTION_ACKNOWLEDGED) &&
+        cancel_item_id != 0U) {
+        (void)wallpaper_runtime_transition(
+            &s_runtime, cancel_item_id, false);
+    }
+    if ((local_delete ||
+         s_state.delete_state != APP_UI_WALLPAPER_DELETE_CLOSED) &&
+        !s_modal_delete_close_pending && delete_close(NULL)) {
+        s_modal_delete_close_pending = true;
+        s_modal_delete_close_started_sequence = s_state_sequence;
+    }
+
+    return modal_business_idle() &&
+           !wallpaper_view_interaction_active() &&
+           !wallpaper_view_delete_revealed();
 }
 
 void wallpaper_controller_leave(void)
@@ -1017,6 +1067,15 @@ static void apply_state_message(const app_ui_msg_t *message)
     if (!wallpaper_runtime_snapshot(&s_runtime, &snapshot) ||
         snapshot.state_sequence != message->sequence) {
         return;
+    }
+    if (s_modal_delete_close_pending &&
+        state_sequence_after(
+            message->sequence,
+            s_modal_delete_close_started_sequence) &&
+        message->payload.wallpaper.delete_state ==
+            APP_UI_WALLPAPER_DELETE_CLOSED) {
+        s_modal_delete_close_pending = false;
+        s_modal_delete_close_started_sequence = 0U;
     }
     wallpaper_runtime_set_obscured(
         &s_runtime, management_obscured(&snapshot.state));

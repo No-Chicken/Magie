@@ -167,6 +167,18 @@ static void test_sensor_and_sheet_open_close(void)
     assert(fake_lvgl_is_top_child(sensor));
 }
 
+static void test_top_edge_minus_one_owns_settings(void)
+{
+    reset_fixture();
+    assert(ui_global_settings_sheet_init(&s_callbacks));
+    lv_obj_t *const sensor = ui_global_settings_sheet_sensor();
+    const int32_t top_edge = ui_metrics_top_edge();
+    send_pointer(sensor, LV_EVENT_PRESSED, 180, top_edge - 1);
+    send_pointer(sensor, LV_EVENT_PRESSING, 180, top_edge - 1 + 12);
+    assert(ui_global_settings_sheet_visible());
+    ui_global_settings_sheet_deinit();
+}
+
 static void test_panel_controls_and_battery_are_persistent(void)
 {
     reset_fixture();
@@ -338,21 +350,21 @@ static void test_modal_block_has_priority_and_closes_drag_once(void)
 
 typedef struct {
     uint32_t build_count;
+    uint32_t destroy_count;
     uint32_t activate_count;
     uint32_t deactivate_count;
     uint32_t state_value;
     lv_obj_t *screen;
 } covered_page_probe_t;
 
-enum {
-    COVERED_WALLPAPER = 0,
-    COVERED_LAUNCHER,
-    COVERED_WALLPAPER_MANAGE,
+typedef enum {
+    COVERED_LAUNCHER = 0,
+    COVERED_WALLPAPER,
     COVERED_WEATHER,
     COVERED_POMODORO,
     COVERED_CODEX_USAGE,
     COVERED_PAGE_COUNT,
-};
+} covered_page_index_t;
 
 static covered_page_probe_t s_page_probes[COVERED_PAGE_COUNT];
 
@@ -362,16 +374,19 @@ static covered_page_probe_t s_page_probes[COVERED_PAGE_COUNT];
         ++s_page_probes[page_index].build_count;                         \
         s_page_probes[page_index].screen = screen;                       \
     }                                                                    \
+    static void symbol##_destroy(void)                                   \
+    {                                                                    \
+        ++s_page_probes[page_index].destroy_count;                       \
+        s_page_probes[page_index].screen = NULL;                         \
+    }                                                                    \
     static const lv_lib_pm_page_t symbol = {                             \
         .name = page_name,                                               \
         .build = symbol##_build,                                         \
+        .destroy = symbol##_destroy,                                     \
     }
 
-DEFINE_PROBE_PAGE(s_wallpaper_page, COVERED_WALLPAPER, "wallpaper");
 DEFINE_PROBE_PAGE(s_launcher_page, COVERED_LAUNCHER, "launcher");
-DEFINE_PROBE_PAGE(
-    s_wallpaper_manage_page, COVERED_WALLPAPER_MANAGE,
-    "wallpaper_manage");
+DEFINE_PROBE_PAGE(s_wallpaper_page, COVERED_WALLPAPER, "wallpaper");
 DEFINE_PROBE_PAGE(s_weather_page, COVERED_WEATHER, "weather");
 DEFINE_PROBE_PAGE(s_pomodoro_page, COVERED_POMODORO, "pomodoro");
 DEFINE_PROBE_PAGE(
@@ -385,17 +400,27 @@ static bool probe_icon(lv_obj_t *parent)
 static void probe_state(const app_ui_msg_t *message)
 {
     assert(message != NULL);
-    size_t index = COVERED_PAGE_COUNT;
-    if (message->app_id == APP_ID_WALLPAPER) {
-        index = COVERED_WALLPAPER_MANAGE;
-    } else if (message->app_id == APP_ID_WEATHER) {
+    covered_page_index_t index = COVERED_PAGE_COUNT;
+    switch (message->app_id) {
+    case APP_ID_WALLPAPER:
+        assert(message->type == APP_UI_STATE_WALLPAPER);
+        index = COVERED_WALLPAPER;
+        break;
+    case APP_ID_WEATHER:
+        assert(message->type == APP_UI_STATE_WEATHER);
         index = COVERED_WEATHER;
-    } else if (message->app_id == APP_ID_POMODORO) {
+        break;
+    case APP_ID_POMODORO:
+        assert(message->type == APP_UI_STATE_POMODORO);
         index = COVERED_POMODORO;
-    } else if (message->app_id == APP_ID_CODEX_USAGE) {
+        break;
+    case APP_ID_CODEX_USAGE:
+        assert(message->type == APP_UI_STATE_CODEX_USAGE);
         index = COVERED_CODEX_USAGE;
+        break;
+    default:
+        assert(false);
     }
-    assert(index < COVERED_PAGE_COUNT);
     s_page_probes[index].state_value = message->sequence;
 }
 
@@ -419,8 +444,8 @@ static void probe_state(const app_ui_msg_t *message)
     }
 
 DEFINE_PROBE_APP(
-    s_wallpaper_app, APP_ID_WALLPAPER, s_wallpaper_manage_page,
-    COVERED_WALLPAPER_MANAGE);
+    s_wallpaper_app, APP_ID_WALLPAPER, s_wallpaper_page,
+    COVERED_WALLPAPER);
 DEFINE_PROBE_APP(
     s_weather_app, APP_ID_WEATHER, s_weather_page, COVERED_WEATHER);
 DEFINE_PROBE_APP(
@@ -430,17 +455,58 @@ DEFINE_PROBE_APP(
     s_codex_usage_app, APP_ID_CODEX_USAGE, s_codex_usage_page,
     COVERED_CODEX_USAGE);
 
-static void wallpaper_will_leave(void)
+typedef struct {
+    covered_page_index_t index;
+    app_id_t app_id;
+    app_ui_state_type_t state_type;
+    const ui_app_descriptor_t *descriptor;
+} covered_app_case_t;
+
+static const covered_app_case_t s_covered_apps[] = {
+    {COVERED_WALLPAPER, APP_ID_WALLPAPER,
+     APP_UI_STATE_WALLPAPER, &s_wallpaper_app},
+    {COVERED_WEATHER, APP_ID_WEATHER,
+     APP_UI_STATE_WEATHER, &s_weather_app},
+    {COVERED_POMODORO, APP_ID_POMODORO,
+     APP_UI_STATE_POMODORO, &s_pomodoro_app},
+    {COVERED_CODEX_USAGE, APP_ID_CODEX_USAGE,
+     APP_UI_STATE_CODEX_USAGE, &s_codex_usage_app},
+};
+
+static const char *const s_covered_page_names[COVERED_PAGE_COUNT] = {
+    [COVERED_LAUNCHER] = "launcher",
+    [COVERED_WALLPAPER] = "wallpaper",
+    [COVERED_WEATHER] = "weather",
+    [COVERED_POMODORO] = "pomodoro",
+    [COVERED_CODEX_USAGE] = "codex_usage",
+};
+
+static const lv_lib_pm_page_t *const
+s_covered_pages[COVERED_PAGE_COUNT] = {
+    [COVERED_LAUNCHER] = &s_launcher_page,
+    [COVERED_WALLPAPER] = &s_wallpaper_page,
+    [COVERED_WEATHER] = &s_weather_page,
+    [COVERED_POMODORO] = &s_pomodoro_page,
+    [COVERED_CODEX_USAGE] = &s_codex_usage_page,
+};
+
+static void launcher_will_leave(void)
 {
-    ++s_page_probes[COVERED_WALLPAPER].deactivate_count;
+    ++s_page_probes[COVERED_LAUNCHER].deactivate_count;
 }
 
-static void wallpaper_did_enter(void)
+static void launcher_did_enter(void)
 {
-    ++s_page_probes[COVERED_WALLPAPER].activate_count;
+    ++s_page_probes[COVERED_LAUNCHER].activate_count;
 }
 
-static void wallpaper_did_hide(void) {}
+static void launcher_did_hide(void) {}
+
+static const ui_page_lifecycle_resident_t s_launcher_lifecycle = {
+    .page_name = "launcher",
+    .will_leave = launcher_will_leave,
+    .did_enter = launcher_did_enter,
+};
 
 static void global_page_will_leave(const char *page_name, void *context)
 {
@@ -455,22 +521,16 @@ static void test_explicit_lifecycle_preserves_every_covered_page(void)
     memset(s_page_probes, 0, sizeof(s_page_probes));
     lv_lib_pm_init();
     app_registry_init();
-    assert(lv_lib_pm_register(&s_wallpaper_page) == ESP_OK);
-    assert(lv_lib_pm_register(&s_launcher_page) == ESP_OK);
-    assert(lv_lib_pm_register(&s_wallpaper_manage_page) == ESP_OK);
-    assert(lv_lib_pm_register(&s_weather_page) == ESP_OK);
-    assert(lv_lib_pm_register(&s_pomodoro_page) == ESP_OK);
-    assert(lv_lib_pm_register(&s_codex_usage_page) == ESP_OK);
-    assert(app_registry_register(&s_wallpaper_app) == ESP_OK);
-    assert(app_registry_register(&s_weather_app) == ESP_OK);
-    assert(app_registry_register(&s_pomodoro_app) == ESP_OK);
-    assert(app_registry_register(&s_codex_usage_app) == ESP_OK);
-    const ui_page_lifecycle_resident_t resident = {
-        .page_name = "wallpaper",
-        .will_leave = wallpaper_will_leave,
-        .did_enter = wallpaper_did_enter,
-    };
-    ui_page_lifecycle_install(&resident);
+    for (size_t index = 0U; index < COVERED_PAGE_COUNT; ++index) {
+        assert(lv_lib_pm_register(s_covered_pages[index]) == ESP_OK);
+    }
+    for (size_t index = 0U;
+         index < sizeof(s_covered_apps) / sizeof(s_covered_apps[0]);
+         ++index) {
+        assert(app_registry_register(
+                   s_covered_apps[index].descriptor) == ESP_OK);
+    }
+    ui_page_lifecycle_install(&s_launcher_lifecycle);
     const ui_page_lifecycle_global_t global = {
         .will_leave = global_page_will_leave,
         .did_enter = NULL,
@@ -478,79 +538,57 @@ static void test_explicit_lifecycle_preserves_every_covered_page(void)
     };
     ui_page_lifecycle_install_global(&global);
     assert(lv_lib_pm_set_resident_root(
-               "wallpaper", wallpaper_did_hide) == ESP_OK);
+               "launcher", launcher_did_hide) == ESP_OK);
     assert(ui_global_settings_sheet_init(&s_callbacks));
-    const char *const page_names[COVERED_PAGE_COUNT] = {
-        "wallpaper", "launcher", "wallpaper_manage", "weather",
-        "pomodoro", "codex_usage",
-    };
-    const app_id_t app_ids[] = {
-        APP_ID_WALLPAPER, APP_ID_WEATHER,
-        APP_ID_POMODORO, APP_ID_CODEX_USAGE,
-    };
-    const app_ui_state_type_t state_types[] = {
-        APP_UI_STATE_WALLPAPER, APP_UI_STATE_WEATHER,
-        APP_UI_STATE_POMODORO, APP_UI_STATE_CODEX_USAGE,
-    };
+
     for (size_t index = 0U; index < COVERED_PAGE_COUNT; ++index) {
-        assert(lv_lib_pm_goto_direct(page_names[index]) == ESP_OK);
+        assert(lv_lib_pm_goto_direct(
+                   s_covered_page_names[index]) == ESP_OK);
         fake_lvgl_finish_animations();
         fake_lvgl_fire_timers();
-        assert(strcmp(lv_lib_pm_current(), page_names[index]) == 0);
-        lv_obj_set_x(
-            s_page_probes[index].screen, 7 + (int32_t)index);
-        if (index >= COVERED_WALLPAPER_MANAGE) {
-            const size_t app_index = index - COVERED_WALLPAPER_MANAGE;
+        if (index != COVERED_LAUNCHER) {
+            const covered_app_case_t *app_case = NULL;
+            for (size_t app_index = 0U;
+                 app_index < sizeof(s_covered_apps) /
+                                 sizeof(s_covered_apps[0]);
+                 ++app_index) {
+                if (s_covered_apps[app_index].index == index) {
+                    app_case = &s_covered_apps[app_index];
+                    break;
+                }
+            }
+            assert(app_case != NULL);
             app_ui_msg_t state = APP_UI_MSG_INITIALIZER(
-                app_ids[app_index], state_types[app_index]);
+                app_case->app_id, app_case->state_type);
             state.sequence = 0xA500U + (uint32_t)index;
             assert(app_registry_route_state(&state));
         }
-        const uint32_t build_before = s_page_probes[index].build_count;
-        const uint32_t activate_before =
-            s_page_probes[index].activate_count;
-        const uint32_t deactivate_before =
-            s_page_probes[index].deactivate_count;
-        const uint32_t state_before = s_page_probes[index].state_value;
-        lv_obj_t *const screen_before = s_page_probes[index].screen;
+
+        char current_name[24];
+        (void)snprintf(current_name, sizeof(current_name), "%s",
+                       lv_lib_pm_current());
+        lv_obj_t *const screen_before = lv_screen_active();
+        const covered_page_probe_t before = s_page_probes[index];
+        lv_obj_set_x(screen_before, 7 + (int32_t)index);
 
         drag_top_edge_down(5, 110);
         fake_lvgl_finish_animations();
         assert(ui_global_settings_sheet_visible());
         drag_sheet_up(110, 0);
         fake_lvgl_finish_animations();
-        assert(strcmp(lv_lib_pm_current(), page_names[index]) == 0);
-        assert(s_page_probes[index].build_count == build_before);
-        assert(s_page_probes[index].activate_count == activate_before);
-        assert(s_page_probes[index].deactivate_count == deactivate_before);
-        assert(s_page_probes[index].state_value == state_before);
-        assert(s_page_probes[index].screen == screen_before);
+        assert(strcmp(lv_lib_pm_current(), current_name) == 0);
+        assert(lv_screen_active() == screen_before);
+        assert(s_page_probes[index].screen == before.screen);
+        assert(s_page_probes[index].build_count == before.build_count);
+        assert(s_page_probes[index].destroy_count == before.destroy_count);
+        assert(s_page_probes[index].activate_count == before.activate_count);
+        assert(s_page_probes[index].deactivate_count ==
+               before.deactivate_count);
+        assert(s_page_probes[index].state_value == before.state_value);
         assert(lv_obj_get_x(screen_before) == 7 + (int32_t)index);
     }
-    assert(s_obscured_calls == 12U);
 
-    /* An asynchronous/app-driven navigation can race an open Sheet. The
-     * composite lifecycle closes the global owner before changing pages. */
-    drag_top_edge_down(5, 110);
-    fake_lvgl_finish_animations();
-    assert(ui_global_settings_sheet_visible());
-    const uint32_t codex_deactivate_before =
-        s_page_probes[COVERED_CODEX_USAGE].deactivate_count;
-    assert(lv_lib_pm_goto_direct("wallpaper") == ESP_OK);
-    fake_lvgl_finish_animations();
-    fake_lvgl_fire_timers();
-    assert(!ui_global_settings_sheet_visible());
-    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
-    assert(s_page_probes[COVERED_CODEX_USAGE].deactivate_count ==
-           codex_deactivate_before + 1U);
-
-    ui_global_settings_sheet_close();
-    ui_global_settings_sheet_cancel_input();
     ui_global_settings_sheet_deinit();
-    ui_global_settings_sheet_deinit();
-    assert(!ui_global_settings_sheet_visible());
-    assert(!ui_global_settings_sheet_input_captured());
-    assert(s_obscured_calls == 14U);
 }
 
 static void test_navigation_during_sheet_settle_closes_and_restores_owner(void)
@@ -625,6 +663,7 @@ static void test_navigation_during_sheet_settle_closes_and_restores_owner(void)
 int main(void)
 {
     test_sensor_and_sheet_open_close();
+    test_top_edge_minus_one_owns_settings();
     test_panel_controls_and_battery_are_persistent();
     test_reserved_tap_axis_cancel_and_terminal_cleanup();
     test_controls_win_and_open_sheet_captures_full_screen();

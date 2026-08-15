@@ -158,6 +158,18 @@ if ($modal -notmatch
         'ui_global_settings_sheet_set_modal_blocked\s*\(\s*false\s*\)') {
     throw 'Rebind modal does not explicitly outrank the global Settings sensor'
 }
+if ($uiSource -notmatch
+        '(?s)msg\.type\s*==\s*APP_UI_STATE_WALLPAPER.*?app_registry_route_state\s*\(\s*&msg\s*\).*?ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)' -or
+    $modal -notmatch
+        '(?s)ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)\s*;\s*if\s*\(\s*!valid\s*\(\s*s_overlay\s*\)\s*&&\s*!ui_global_settings_bridge_prepare_wallpaper_modal\s*\(\s*\)\s*\).*?if\s*\(\s*!create_modal\s*\(\s*\)\s*\)' -or
+    $globalSettingsBridge -notmatch
+        '(?s)ui_global_settings_bridge_prepare_wallpaper_modal.*?wallpaper_controller_visit_active\s*\(\s*\).*?wallpaper_controller_prepare_modal_preemption\s*\(\s*\)') {
+    throw 'Wallpaper state must settle controller/view before modal construction'
+}
+if ($wallpaperController -notmatch
+        '(?s)wallpaper_controller_set_settings_obscured\s*\([^)]*\)\s*\{\s*if\s*\(\s*!wallpaper_controller_visit_active\s*\(\s*\)\s*\)\s*\{\s*return\s*;') {
+    throw 'Late Settings callback can still obscure an inactive Wallpaper visit'
+}
 if ($wallpaperView -notmatch
         'ui_metrics_top_edge\s*\(\s*\)') {
     throw 'Wallpaper management does not reject reserved top-band fallthrough'

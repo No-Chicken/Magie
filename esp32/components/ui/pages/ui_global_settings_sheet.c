@@ -219,12 +219,17 @@ static void sensor_event_cb(lv_event_t *event)
             return;
         }
         if (!s_sheet_dragging) {
-            if (dy < GESTURE_ROUTER_DIRECTION_LOCK_PX ||
-                abs_x >= abs_y || !valid(s_sheet)) {
+            const bool horizontal = abs(dx) >= abs(dy);
+            if (horizontal) {
+                s_axis_cancelled = true;
+                return;
+            } else if (dy >= GESTURE_ROUTER_DIRECTION_LOCK_PX &&
+                       valid(s_sheet)) {
+                begin_sheet_drag(s_press_origin.y);
+            } else {
                 s_axis_cancelled = true;
                 return;
             }
-            begin_sheet_drag(s_press_origin.y);
         }
         lv_lib_sheet_drag_update(s_sheet, point.y);
         return;

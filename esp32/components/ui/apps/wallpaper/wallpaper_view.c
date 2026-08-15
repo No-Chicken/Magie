@@ -1,5 +1,6 @@
 #include "wallpaper_view.h"
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -72,6 +73,28 @@ static bool s_consume_trailing_click;
 static uint16_t s_horizontal_position_updates;
 static uint32_t s_last_position_tick;
 static uint32_t s_max_position_gap_ms;
+
+typedef enum {
+    WALLPAPER_ORIGIN_NONE = 0,
+    WALLPAPER_ORIGIN_RESERVED_TOP,
+    WALLPAPER_ORIGIN_LOCAL,
+} wallpaper_origin_owner_t;
+
+static wallpaper_origin_owner_t s_origin_owner;
+
+static void reserve_origin_owner(int32_t origin_y)
+{
+    assert(s_origin_owner == WALLPAPER_ORIGIN_NONE);
+    s_origin_owner =
+        origin_y >= 0 && origin_y < ui_metrics_top_edge()
+            ? WALLPAPER_ORIGIN_RESERVED_TOP
+            : WALLPAPER_ORIGIN_LOCAL;
+}
+
+static void clear_origin_owner(void)
+{
+    s_origin_owner = WALLPAPER_ORIGIN_NONE;
+}
 
 static int32_t wallpaper_view_extent(void)
 {
@@ -793,6 +816,16 @@ static void input_event_cb(lv_event_t *event)
         return;
     }
     if (code == LV_EVENT_PRESSED) {
+        lv_point_t point;
+        read_point(&point);
+        reserve_origin_owner(point.y);
+        if (s_origin_owner == WALLPAPER_ORIGIN_RESERVED_TOP) {
+            s_pressed = false;
+            s_interaction_active = false;
+            s_consume_trailing_click = true;
+            lv_indev_wait_release(lv_indev_active());
+            return;
+        }
         if (input_blocked()) {
             s_pressed = false;
             return;
@@ -800,18 +833,6 @@ static void input_event_cb(lv_event_t *event)
         interrupt_delete_ack_for_new_gesture();
         interrupt_ack_for_new_gesture();
         interrupt_settle_for_new_gesture();
-        lv_point_t point;
-        read_point(&point);
-        if (point.y >= 0 && point.y < ui_metrics_top_edge()) {
-            /* The retained top-layer Settings sensor owns this reserved
-             * band. Fail closed if LVGL bubbles or replays the press to the
-             * management surface; it must never become delete/hold input. */
-            s_pressed = false;
-            s_interaction_active = false;
-            s_consume_trailing_click = true;
-            lv_indev_wait_release(lv_indev_active());
-            return;
-        }
         wallpaper_view_drag_begin(&s_drag, point.x, point.y);
         s_consume_trailing_click = false;
         s_drag_base_y = s_current_y;
@@ -838,6 +859,7 @@ static void input_event_cb(lv_event_t *event)
         code == LV_EVENT_INDEV_RESET ||
         code == LV_EVENT_CANCEL;
     if (cancel_event) {
+        clear_origin_owner();
         s_consume_trailing_click = false;
         WALLPAPER_INPUT_LOG(
             "cancel code=%d axis=%u offset=%ld total=%u "
@@ -865,11 +887,14 @@ static void input_event_cb(lv_event_t *event)
             return;
         }
     }
-    if (!s_pressed ||
+    if ((!s_pressed && code != LV_EVENT_RELEASED && !cancel_event) ||
         (input_blocked() && code == LV_EVENT_PRESSING)) {
         return;
     }
     if (code == LV_EVENT_PRESSING) {
+        if (s_origin_owner != WALLPAPER_ORIGIN_LOCAL) {
+            return;
+        }
         if (s_data.mode == WALLPAPER_VIEW_MODE_PREVIEW) {
             return;
         }
@@ -963,6 +988,10 @@ static void input_event_cb(lv_event_t *event)
         return;
     }
     if (code == LV_EVENT_RELEASED) {
+        clear_origin_owner();
+        if (!s_pressed) {
+            return;
+        }
         s_pressed = false;
         s_consume_trailing_click =
             s_drag.axis != WALLPAPER_VIEW_DRAG_UNDECIDED;
@@ -1050,6 +1079,7 @@ static void input_event_cb(lv_event_t *event)
         return;
     }
     if (cancel_event) {
+        clear_origin_owner();
         s_pressed = false;
         cancel_hold();
         if (s_data.mode == WALLPAPER_VIEW_MODE_PREVIEW &&
@@ -1795,6 +1825,42 @@ bool wallpaper_view_delete_revealed(void)
             s_reveal_intent != WALLPAPER_REVEAL_INTENT_IDLE);
 }
 
+void wallpaper_view_cancel_input(void)
+{
+    if (s_origin_owner != WALLPAPER_ORIGIN_LOCAL &&
+        !s_pressed && !s_interaction_active &&
+        !wallpaper_view_delete_revealed()) {
+        clear_origin_owner();
+        return;
+    }
+    delete_ack_timer();
+    delete_reveal_ack_timer();
+    delete_close_retry_timer();
+    cancel_animations();
+    cancel_hold();
+    s_pressed = false;
+    s_interaction_active = false;
+    s_consume_trailing_click = true;
+    s_navigation_requested = false;
+    s_navigation_accepted = false;
+    s_delete_reveal_requested = false;
+    s_release_pending = false;
+    s_release_wants_commit = false;
+    s_settling = false;
+    s_vertical_settling = false;
+    s_settle_commits = false;
+    s_settle_select_current = false;
+    s_reveal_intent = WALLPAPER_REVEAL_INTENT_IDLE;
+    s_reveal_latched = false;
+    clear_horizontal_neighbor();
+    if (valid(s_current_image)) {
+        lv_obj_set_pos(s_current_image, 0, 0);
+    }
+    s_current_y = 0;
+    memset(&s_drag, 0, sizeof(s_drag));
+    clear_origin_owner();
+}
+
 void wallpaper_view_stop(void)
 {
     unregister_input_events();
@@ -1847,4 +1913,5 @@ void wallpaper_view_stop(void)
     s_horizontal_position_updates = 0U;
     s_last_position_tick = 0U;
     s_max_position_gap_ms = 0U;
+    clear_origin_owner();
 }

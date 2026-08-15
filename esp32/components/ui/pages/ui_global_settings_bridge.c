@@ -20,3 +20,9 @@ ui_global_settings_bridge_callbacks(void)
 {
     return &s_callbacks;
 }
+
+bool ui_global_settings_bridge_prepare_wallpaper_modal(void)
+{
+    return !wallpaper_controller_visit_active() ||
+           wallpaper_controller_prepare_modal_preemption();
+}

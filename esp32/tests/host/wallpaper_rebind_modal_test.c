@@ -9,6 +9,14 @@
 static app_ui_command_t s_commands[8];
 static size_t s_command_count;
 static bool s_settings_modal_blocked;
+static uint32_t s_wallpaper_preemptions;
+static bool s_wallpaper_preemption_ready;
+
+bool ui_global_settings_bridge_prepare_wallpaper_modal(void)
+{
+    ++s_wallpaper_preemptions;
+    return s_wallpaper_preemption_ready;
+}
 
 void ui_global_settings_sheet_set_modal_blocked(bool blocked)
 {
@@ -39,12 +47,64 @@ static app_ui_msg_t pairing_state(
     return message;
 }
 
-static void test_modal_is_global_validated_and_command_only(void)
+static void reset_fixture(void)
 {
+    ui_wallpaper_rebind_modal_reset();
     fake_lvgl_reset();
     fake_lvgl_set_display_resolution(360, 400);
     s_command_count = 0U;
     s_settings_modal_blocked = false;
+    s_wallpaper_preemptions = 0U;
+    s_wallpaper_preemption_ready = false;
+}
+
+static void test_modal_waits_for_wallpaper_preemption(void)
+{
+    reset_fixture();
+    lv_obj_t *ordinary_screen = lv_obj_create(NULL);
+    lv_screen_load(ordinary_screen);
+    app_ui_msg_t state = pairing_state(
+        APP_UI_WALLPAPER_REBIND_ARMED, "123456", 30U);
+    state.sequence = 20U;
+    ui_wallpaper_rebind_modal_state(&state);
+    assert(s_wallpaper_preemptions == 1U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+
+    s_wallpaper_preemption_ready = true;
+    app_ui_msg_t newer_visible_state = state;
+    newer_visible_state.sequence = state.sequence + 1U;
+    ui_wallpaper_rebind_modal_state(&newer_visible_state);
+    assert(s_wallpaper_preemptions == 2U);
+    assert(ui_wallpaper_rebind_modal_visible());
+
+    app_ui_msg_t unrelated = APP_UI_MSG_INITIALIZER(
+        APP_ID_SYSTEM, APP_UI_STATE_BATTERY);
+    unrelated.sequence = newer_visible_state.sequence + 1U;
+    ui_wallpaper_rebind_modal_state(&unrelated);
+    app_ui_msg_t stale = state;
+    ui_wallpaper_rebind_modal_state(&stale);
+    assert(s_wallpaper_preemptions == 2U);
+
+    app_ui_msg_t invalid = pairing_state(
+        APP_UI_WALLPAPER_REBIND_PAIRING, "12x456", 20U);
+    invalid.sequence = newer_visible_state.sequence + 1U;
+    ui_wallpaper_rebind_modal_state(&invalid);
+    assert(s_wallpaper_preemptions == 2U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(!s_settings_modal_blocked);
+
+    app_ui_msg_t terminal = pairing_state(
+        APP_UI_WALLPAPER_REBIND_TERMINAL, "", 0U);
+    terminal.sequence = invalid.sequence + 1U;
+    ui_wallpaper_rebind_modal_state(&terminal);
+    assert(s_wallpaper_preemptions == 2U);
+    ui_wallpaper_rebind_modal_reset();
+}
+
+static void test_modal_is_global_validated_and_command_only(void)
+{
+    reset_fixture();
+    s_wallpaper_preemption_ready = true;
     lv_obj_t *ordinary_screen = lv_obj_create(NULL);
     lv_screen_load(ordinary_screen);
     app_ui_msg_t state = pairing_state(
@@ -140,6 +200,7 @@ static void test_modal_is_global_validated_and_command_only(void)
 
 int main(void)
 {
+    test_modal_waits_for_wallpaper_preemption();
     test_modal_is_global_validated_and_command_only();
     puts("EEBADGE_REBIND_MODAL_OK parent=layer_top typed=only hold=commands");
     return 0;

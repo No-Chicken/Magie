@@ -15,6 +15,7 @@ void wallpaper_controller_destroy(void);
 void wallpaper_controller_enter(void);
 void wallpaper_controller_leave(void);
 bool wallpaper_controller_visit_active(void);
+bool wallpaper_controller_prepare_modal_preemption(void);
 void wallpaper_controller_state(const app_ui_msg_t *message);
 void wallpaper_controller_set_settings_obscured(bool obscured);
 bool wallpaper_controller_render_icon(lv_obj_t *parent);

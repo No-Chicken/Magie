@@ -7,6 +7,7 @@
 
 #include "lvgl.h"
 #include "gesture_router.h"
+#include "ui_global_settings_bridge.h"
 #include "ui_global_settings_sheet.h"
 #include "ui_metrics.h"
 
@@ -238,6 +239,10 @@ void ui_wallpaper_rebind_modal_state(const app_ui_msg_t *message)
         return;
     }
     ui_global_settings_sheet_set_modal_blocked(true);
+    if (!valid(s_overlay) &&
+        !ui_global_settings_bridge_prepare_wallpaper_modal()) {
+        return;
+    }
     if (!create_modal()) {
         ui_global_settings_sheet_set_modal_blocked(false);
         return;

@@ -250,6 +250,7 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_global_settings_bridge.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_global_settings_sheet.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_settings_panel.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_wallpaper_rebind_modal.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/pomodoro/pomodoro_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_view.c
