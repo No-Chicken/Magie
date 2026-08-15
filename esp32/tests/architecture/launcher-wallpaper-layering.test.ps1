@@ -77,6 +77,8 @@ $uiSource = Read-UiFile 'ui.c'
 $uiCmake = Read-UiFile 'CMakeLists.txt'
 $hostNavigation = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'tests/host/home_navigation_test.c')
+$wallpaperRootTest = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'tests/host/wallpaper_root_test.c')
 $architectureDocPaths = @(
     (Join-Path $repoRoot 'docs/architecture/firmware-architecture.md'),
     (Join-Path $repoRoot 'docs/handover/2026-08-11-main-dev-hybrid-integration.md'),
@@ -121,19 +123,52 @@ foreach ($hostContract in @(
     }
 }
 
-if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper_manage"') {
-    throw 'Task 1 transitional Wallpaper page identity changed early'
+if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper"' -or
+    $wallpaperApp -match 'wallpaper_manage') {
+    throw 'Wallpaper app is not the sole ordinary wallpaper page'
 }
-if ($root -notmatch '\.name\s*=\s*"wallpaper"' -or
-    $root -notmatch
-        '(?s)wallpaper_runtime_attach\s*\(.*?WALLPAPER_PRESENTATION_BROWSE') {
-    throw 'Wallpaper browse presentation is not the resident native root'
+if ($uiSource -match
+        'lv_lib_pm_register\s*\(\s*&?\s*wallpaper_root_page') {
+    throw 'Dead compatibility Wallpaper root is still registered'
 }
 if ([regex]::Matches($surface, 'lv_image_create\s*\(').Count -lt 3 -or
     $view -notmatch 'wallpaper_surface_build\s*\(' -or
     $view -notmatch 'wallpaper_surface_render\s*\(' -or
     $view -notmatch 'wallpaper_surface_set_frame\s*\(') {
     throw 'Browse and management do not share the native three-image surface'
+}
+
+$bindings = Get-Content -Raw `
+    (Join-Path $projectRoot 'tests/host/app_interaction_bindings_test.c')
+foreach ($retiredTestToken in @(
+    'wallpaper_root_',
+    'WALLPAPER_PRESENTATION_BROWSE',
+    'test_wallpaper_controller_handoff_retains_shared_runtime',
+    'test_management_delayed_destroy_cannot_mutate_new_presentation',
+    'test_wallpaper_destroy_rejects_all_late_state',
+    'test_wallpaper_direct_exit_requires_strictly_newer_reentry'
+)) {
+    if ($bindings.Contains($retiredTestToken)) {
+        throw "Task 2 app test retains root/direct-Browse handoff: $retiredTestToken"
+    }
+}
+if ($bindings -match '\bwallpaper_runtime_attach\s*\(') {
+    throw 'App test directly attaches a runtime instead of a fresh visit'
+}
+if ([regex]::Matches(
+        $bindings, '\bbuild_and_enter_wallpaper_controller\s*\(').Count -lt 78) {
+    throw 'Successful Wallpaper controller builds did not migrate to enter helper'
+}
+if ([regex]::Matches(
+        $bindings, '\bwallpaper_controller_build\s*\(').Count -ne 4) {
+    throw 'Only helper body and three failed-build injections may call raw build'
+}
+
+if ($uiSource -match '\bwallpaper_app_state\s*\(') {
+    throw 'Production state pump still bypasses active app routing'
+}
+if ($wallpaperRootTest -notmatch '\bwallpaper_app_state\s*\(') {
+    throw 'Task 2 compatibility adapter lost its only caller early'
 }
 
 foreach ($shape in @(
@@ -279,6 +314,6 @@ if ([regex]::Matches(
 }
 
 Write-Output (
-    'EEBADGE_LAUNCHER_WALLPAPER_OK root=launcher management=wallpaper_manage ' +
+    'EEBADGE_LAUNCHER_WALLPAPER_OK root=launcher page=wallpaper ' +
     'runtime=typed-3-slot surface=lv_image settings=global+sole+mutation ' +
     'launcher=integration legacy=absent')

@@ -55,9 +55,7 @@ static void ui_poll_timer(lv_timer_t *t)
             continue;
         }
         if (msg.type == APP_UI_STATE_WALLPAPER) {
-            if (!app_registry_route_state(&msg)) {
-                wallpaper_app_state(&msg);
-            }
+            (void)app_registry_route_state(&msg);
             ui_wallpaper_rebind_modal_state(&msg);
             continue;
         }

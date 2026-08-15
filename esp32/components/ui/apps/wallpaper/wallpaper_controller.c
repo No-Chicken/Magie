@@ -10,7 +10,8 @@
 #include "wallpaper_app.h"
 #include "wallpaper_view.h"
 
-#define WALLPAPER_RADIO_STOP_RETRY_DELAY_MS 20U
+#define WALLPAPER_CATALOG_RETRY_DELAY_MS 20U
+#define WALLPAPER_CATALOG_MAX_ATTEMPTS 3U
 #define WALLPAPER_CAROUSEL_SLOTS 3U
 
 static lv_obj_t *s_face;
@@ -32,14 +33,28 @@ static bool s_reentry_requires_newer;
 static bool s_session_sequence_floor_valid;
 static bool s_radio_requested;
 static bool s_settings_obscured;
-static lv_timer_t *s_radio_stop_retry_timer;
+static lv_timer_t *s_catalog_retry_timer;
+static uint32_t s_visit_generation;
+static uint8_t s_catalog_attempts;
+static uint32_t s_owned_visit_generation;
+static uint32_t s_stale_destroy_callbacks;
+static bool s_visit_built;
+static bool s_visit_active;
+static bool s_visit_owned;
+static bool s_destroy_callback_due;
+static bool s_catalog_posted;
+static bool s_catalog_unavailable;
 
 static void render(void);
 static void apply_state_message(const app_ui_msg_t *message);
 static const app_ui_wallpaper_item_t *resolve_visible_index(
     uint16_t visible_index);
 static void preview_stop(void);
-static void radio_stop_retry_timer_cb(lv_timer_t *timer);
+static void catalog_retry_timer_cb(lv_timer_t *timer);
+static void show_catalog_unavailable(void);
+static void show_wallpaper_unavailable(lv_obj_t *face);
+static void teardown_owned_visit(
+    uint32_t generation, bool terminal_commands);
 static bool post_command(
     app_ui_command_type_t type, uint32_t item_id);
 static bool rebind_active_for(
@@ -51,40 +66,6 @@ static bool management_obscured(
     return s_settings_obscured || rebind_active_for(state);
 }
 
-static void cancel_radio_stop_retry(void)
-{
-    if (s_radio_stop_retry_timer != NULL) {
-        lv_timer_del(s_radio_stop_retry_timer);
-        s_radio_stop_retry_timer = NULL;
-    }
-}
-
-static bool post_radio_stop(void)
-{
-    if (!s_radio_requested) {
-        cancel_radio_stop_retry();
-        return true;
-    }
-    if (post_command(APP_UI_CMD_WALLPAPER_RADIO_STOP, 0U)) {
-        s_radio_requested = false;
-        cancel_radio_stop_retry();
-        return true;
-    }
-    if (s_radio_stop_retry_timer == NULL) {
-        s_radio_stop_retry_timer = lv_timer_create(
-            radio_stop_retry_timer_cb,
-            WALLPAPER_RADIO_STOP_RETRY_DELAY_MS, NULL);
-    }
-    return false;
-}
-
-static void radio_stop_retry_timer_cb(lv_timer_t *timer)
-{
-    if (timer == s_radio_stop_retry_timer) {
-        (void)post_radio_stop();
-    }
-}
-
 static bool post_command(
     app_ui_command_type_t type, uint32_t item_id)
 {
@@ -92,6 +73,68 @@ static bool post_command(
         APP_UI_COMMAND_INITIALIZER(APP_ID_WALLPAPER, type);
     command.payload.wallpaper_item.item_id = item_id;
     return app_ui_command_post(&command) == ESP_OK;
+}
+
+bool wallpaper_controller_visit_active(void)
+{
+    return s_visit_owned && s_visit_active && s_visit_built &&
+        s_owned_visit_generation == s_visit_generation &&
+        s_runtime.initialized;
+}
+
+static void cancel_catalog_retry(void)
+{
+    if (s_catalog_retry_timer != NULL) {
+        lv_timer_t *const timer = s_catalog_retry_timer;
+        s_catalog_retry_timer = NULL;
+        lv_timer_del(timer);
+    }
+}
+
+static bool post_catalog_for_visit(void)
+{
+    if (!wallpaper_controller_visit_active() || s_catalog_posted ||
+        s_catalog_attempts >= WALLPAPER_CATALOG_MAX_ATTEMPTS ||
+        s_catalog_retry_timer != NULL) {
+        return false;
+    }
+    ++s_catalog_attempts;
+    if (post_command(APP_UI_CMD_WALLPAPER_CATALOG_REQUEST, 0U)) {
+        s_catalog_posted = true;
+        cancel_catalog_retry();
+        post_command(APP_UI_CMD_OPEN_APP, 0U);
+        if (post_command(APP_UI_CMD_WALLPAPER_RADIO_START, 0U)) {
+            s_radio_requested = true;
+        }
+        return true;
+    }
+    if (s_catalog_attempts == WALLPAPER_CATALOG_MAX_ATTEMPTS) {
+        show_catalog_unavailable();
+        return false;
+    }
+    s_catalog_retry_timer = lv_timer_create(
+        catalog_retry_timer_cb, WALLPAPER_CATALOG_RETRY_DELAY_MS,
+        (void *)(uintptr_t)s_visit_generation);
+    if (s_catalog_retry_timer == NULL) {
+        show_catalog_unavailable();
+    }
+    return false;
+}
+
+static void catalog_retry_timer_cb(lv_timer_t *timer)
+{
+    if (timer == NULL || timer != s_catalog_retry_timer) {
+        return;
+    }
+    const uint32_t generation =
+        (uint32_t)(uintptr_t)lv_timer_get_user_data(timer);
+    if (generation != s_visit_generation ||
+        !wallpaper_controller_visit_active()) {
+        return;
+    }
+    s_catalog_retry_timer = NULL;
+    lv_timer_del(timer);
+    (void)post_catalog_for_visit();
 }
 
 static wallpaper_runtime_preview_snapshot_t preview_snapshot(void)
@@ -642,6 +685,28 @@ static void clean_view(void)
     }
 }
 
+static void show_wallpaper_unavailable(lv_obj_t *face)
+{
+    if (face == NULL || !lv_obj_is_valid(face)) {
+        return;
+    }
+    lv_obj_clean(face);
+    lv_obj_t *const label = lv_label_create(face);
+    if (label != NULL) {
+        lv_label_set_text(label, "Wallpaper unavailable");
+        lv_obj_center(label);
+    }
+}
+
+static void show_catalog_unavailable(void)
+{
+    if (!wallpaper_controller_visit_active()) {
+        return;
+    }
+    s_catalog_unavailable = true;
+    render();
+}
+
 static void render(void)
 {
     if (s_face == NULL) {
@@ -719,6 +784,14 @@ static void render(void)
             ? "Wallpaper"
             : current_metadata->name);
     format_status(&data, &runtime_snapshot);
+    if (s_catalog_unavailable) {
+        data.empty = true;
+        data.input_enabled = false;
+        data.status_visible = true;
+        (void)snprintf(
+            data.status, sizeof(data.status), "Catalog unavailable");
+        data.detail[0] = '\0';
+    }
     s_rendered = wallpaper_view_render_carousel(
         s_face, &data, &s_callbacks);
     wallpaper_surface_t *surface = wallpaper_view_surface();
@@ -750,44 +823,80 @@ static void runtime_cache_changed(void *context)
     }
 }
 
+static void teardown_owned_visit(
+    uint32_t generation, bool terminal_commands)
+{
+    if (!s_visit_owned || generation == 0U ||
+        generation != s_owned_visit_generation) {
+        return;
+    }
+    s_visit_owned = false;
+    s_visit_active = false;
+    s_visit_built = false;
+    cancel_catalog_retry();
+    wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
+    deactivate_session();
+    if (terminal_commands) {
+        (void)post_command(APP_UI_CMD_HOLD_CANCEL, 0U);
+    }
+    preview_stop();
+    wallpaper_runtime_set_obscured(&s_runtime, true);
+    wallpaper_runtime_detach(
+        &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+    if (terminal_commands && s_radio_requested) {
+        (void)post_command(APP_UI_CMD_WALLPAPER_RADIO_STOP, 0U);
+    }
+    s_radio_requested = false;
+    if (terminal_commands) {
+        (void)post_command(APP_UI_CMD_CLOSE_APP, 0U);
+    }
+    clean_view();
+    wallpaper_runtime_deinit(&s_runtime);
+    s_face = NULL;
+    s_rendered = false;
+    s_catalog_unavailable = false;
+    s_owned_visit_generation = 0U;
+}
+
 void wallpaper_controller_build(lv_obj_t *screen)
 {
     if (screen == NULL) {
         return;
     }
-    wallpaper_runtime_snapshot_t snapshot = {0};
-    if (!wallpaper_runtime_snapshot(&s_runtime, &snapshot)) {
-        (void)wallpaper_runtime_init(&s_runtime, NULL);
+    if (s_destroy_callback_due) {
+        teardown_owned_visit(s_owned_visit_generation, false);
+        ++s_stale_destroy_callbacks;
+        s_destroy_callback_due = false;
     }
-    clean_view();
-    if (!wallpaper_runtime_attach(
-            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL)) {
-        return;
+    s_visit_generation = s_visit_generation + 1U;
+    if (s_visit_generation == 0U) {
+        s_visit_generation = 1U;
     }
-    wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
-    preview_stop();
-    memset(&s_deferred_state, 0, sizeof(s_deferred_state));
-    s_deferred_state_valid = false;
-    s_session_active = true;
+    s_owned_visit_generation = s_visit_generation;
+    s_visit_owned = true;
+    s_destroy_callback_due = true;
+    s_visit_built = false;
+    s_visit_active = false;
+    s_catalog_attempts = 0U;
+    s_catalog_posted = false;
+    s_catalog_unavailable = false;
+    s_radio_requested = false;
+    s_rendered = false;
+    s_exit_dispatched = false;
+    s_session_active = false;
     s_reentry_requires_newer = false;
     s_session_sequence_floor_valid = false;
     s_session_sequence_floor = 0U;
-    s_exit_dispatched = false;
-    if (wallpaper_runtime_snapshot(&s_runtime, &snapshot)) {
-        s_state = snapshot.state;
-        s_state_sequence = snapshot.state_sequence;
-        s_state_seen = snapshot.state_seen;
-    }
-    wallpaper_runtime_set_obscured(
-        &s_runtime, management_obscured(&s_state));
+    s_state_sequence = 0U;
+    s_state_seen = false;
+    memset(&s_state, 0, sizeof(s_state));
+    memset(&s_deferred_state, 0, sizeof(s_deferred_state));
+    s_deferred_state_valid = false;
+
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     s_face = lv_obj_create(screen);
     if (s_face == NULL) {
-        wallpaper_runtime_set_obscured(&s_runtime, true);
-        wallpaper_runtime_detach(
-            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
-        s_session_active = false;
         return;
     }
     const int32_t safe_size = ui_metrics_round_safe_size();
@@ -801,69 +910,65 @@ void wallpaper_controller_build(lv_obj_t *screen)
     lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_face, 0, 0);
     lv_obj_set_style_pad_all(s_face, 0, 0);
-    s_rendered = false;
-    wallpaper_runtime_set_cache_observer(
-        &s_runtime, runtime_cache_changed, NULL);
-    render();
-    if (!s_rendered) {
-        wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
-        wallpaper_runtime_set_obscured(&s_runtime, true);
-        wallpaper_runtime_detach(
-            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
-        s_session_active = false;
+
+    wallpaper_view_render_data_t initial = {
+        .presentation = WALLPAPER_PRESENTATION_MANAGEMENT,
+        .empty = true,
+        .input_enabled = false,
+        .mode = WALLPAPER_VIEW_MODE_GALLERY,
+    };
+    (void)snprintf(initial.title, sizeof(initial.title), "Wallpaper");
+    if (!wallpaper_view_render_carousel(
+            s_face, &initial, &s_callbacks)) {
+        show_wallpaper_unavailable(s_face);
+        return;
     }
+    if (!wallpaper_runtime_init(&s_runtime, NULL) ||
+        !wallpaper_runtime_attach(
+            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT,
+            wallpaper_view_surface())) {
+        wallpaper_view_stop();
+        show_wallpaper_unavailable(s_face);
+        return;
+    }
+    s_rendered = true;
+    s_visit_built = true;
 }
 
 void wallpaper_controller_destroy(void)
 {
-    wallpaper_surface_t *surface = wallpaper_view_surface();
-    const bool owns_management_surface =
-        surface != NULL && s_runtime.surface == surface &&
-        s_runtime.presentation == WALLPAPER_PRESENTATION_MANAGEMENT;
-    if (owns_management_surface &&
-        s_runtime.cache_observer == runtime_cache_changed) {
-        wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
+    if (s_stale_destroy_callbacks > 0U) {
+        --s_stale_destroy_callbacks;
+        return;
     }
-    clean_view();
-    s_face = NULL;
-    s_rendered = false;
+    if (!s_destroy_callback_due) {
+        return;
+    }
+    s_destroy_callback_due = false;
+    teardown_owned_visit(s_owned_visit_generation, false);
 }
 
 void wallpaper_controller_enter(void)
 {
-    if (!wallpaper_runtime_attach(
-            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL)) {
-        s_session_active = false;
+    s_visit_active = s_visit_owned && s_visit_built &&
+        s_owned_visit_generation == s_visit_generation;
+    if (!wallpaper_controller_visit_active()) {
         return;
     }
+    s_session_active = true;
+    s_reentry_requires_newer = false;
+    s_session_sequence_floor_valid = false;
+    wallpaper_runtime_set_cache_observer(
+        &s_runtime, runtime_cache_changed, NULL);
     wallpaper_runtime_set_obscured(
         &s_runtime, management_obscured(&s_state));
-    if (s_face != NULL && lv_obj_is_valid(s_face)) {
-        wallpaper_runtime_set_cache_observer(
-            &s_runtime, runtime_cache_changed, NULL);
-    }
-    if (s_radio_requested) {
-        cancel_radio_stop_retry();
-    }
-    if (!s_session_active) {
-        s_session_active = true;
-        s_reentry_requires_newer =
-            s_session_sequence_floor_valid;
-    }
-    post_command(APP_UI_CMD_WALLPAPER_CATALOG_REQUEST, 0U);
-    post_command(APP_UI_CMD_OPEN_APP, 0U);
-    if (!s_radio_requested &&
-        post_command(APP_UI_CMD_WALLPAPER_RADIO_START, 0U)) {
-        s_radio_requested = true;
-        cancel_radio_stop_retry();
-    }
+    (void)post_catalog_for_visit();
 }
 
 void wallpaper_controller_set_settings_obscured(bool obscured)
 {
     s_settings_obscured = obscured;
-    if (s_runtime.initialized &&
-        s_runtime.presentation == WALLPAPER_PRESENTATION_MANAGEMENT) {
+    if (wallpaper_controller_visit_active()) {
         wallpaper_runtime_set_obscured(
             &s_runtime, management_obscured(&s_state));
     }
@@ -871,19 +976,8 @@ void wallpaper_controller_set_settings_obscured(bool obscured)
 
 void wallpaper_controller_leave(void)
 {
-    wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
-    deactivate_session();
-    wallpaper_runtime_set_obscured(&s_runtime, true);
-    post_command(APP_UI_CMD_HOLD_CANCEL, 0U);
-    preview_stop();
-    wallpaper_runtime_detach(
-        &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
-    if (s_radio_requested) {
-        (void)post_radio_stop();
-    }
-    post_command(APP_UI_CMD_CLOSE_APP, 0U);
-    clean_view();
-    s_rendered = false;
+    const uint32_t generation = s_owned_visit_generation;
+    teardown_owned_visit(generation, true);
 }
 
 static void apply_state_message(const app_ui_msg_t *message)
@@ -956,7 +1050,8 @@ static void apply_state_message(const app_ui_msg_t *message)
 
 void wallpaper_controller_state(const app_ui_msg_t *message)
 {
-    if (!wallpaper_app_state_valid(message)) {
+    if (!wallpaper_controller_visit_active() ||
+        !wallpaper_app_state_valid(message)) {
         return;
     }
     if (!s_session_active) {

@@ -481,10 +481,10 @@ static void test_browse_uses_shared_runtime_and_typed_carousel(void)
     wallpaper_runtime_deinit(shared);
 }
 
-static void test_app_descriptor_is_management_and_state_feeds_runtime(void)
+static void test_app_descriptor_is_wallpaper_and_state_feeds_compat_runtime(void)
 {
     reset_fixture();
-    assert(strcmp(wallpaper_app.page->name, "wallpaper_manage") == 0);
+    assert(strcmp(wallpaper_app.page->name, "wallpaper") == 0);
     const app_ui_msg_t message = catalog();
     wallpaper_app_state(&message);
     wallpaper_runtime_snapshot_t snapshot = {0};
@@ -1051,7 +1051,7 @@ static void test_settings_obscured_reason_survives_root_reentry(void)
 
 int main(void)
 {
-    test_app_descriptor_is_management_and_state_feeds_runtime();
+    test_app_descriptor_is_wallpaper_and_state_feeds_compat_runtime();
     test_app_ingress_rejects_invalid_envelopes_without_mutation();
     test_browse_uses_shared_runtime_and_typed_carousel();
     test_hide_and_enter_reuse_resident_surface_and_cache();

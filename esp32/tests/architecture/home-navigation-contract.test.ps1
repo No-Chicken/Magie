@@ -236,8 +236,9 @@ foreach ($controllerPath in @(
         throw "Delayed destroy still performs app business lifecycle: $controllerPath"
     }
 }
-if ($wallpaperApp -notmatch '(?s)\.name\s*=\s*"wallpaper_manage".*?\.build\s*=\s*wallpaper_controller_build') {
-    throw 'Task 1 transitional Wallpaper page identity changed early'
+if ($wallpaperApp -notmatch '(?s)\.name\s*=\s*"wallpaper".*?\.build\s*=\s*wallpaper_controller_build' -or
+    $wallpaperApp -match 'wallpaper_manage') {
+    throw 'Wallpaper app is not the ordinary single page'
 }
 foreach ($nativeToken in @(
     'wallpaper_surface_build', 'wallpaper_surface_render',

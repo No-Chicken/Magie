@@ -1,5 +1,6 @@
 #include "lvgl.h"
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,6 +42,9 @@ static uint32_t s_timer_create_count;
 static uint32_t s_timer_delete_count;
 static uint32_t s_timer_double_delete_count;
 static bool s_fail_next_timer_create;
+static bool s_capture_next_deleted_timer;
+static lv_timer_cb_t s_last_deleted_timer_cb;
+static void *s_last_deleted_timer_user_data;
 static uint32_t s_clean_call_count;
 static uint32_t s_label_set_text_count;
 static lv_indev_t s_indev;
@@ -82,6 +86,9 @@ void fake_lvgl_reset(void)
     s_timer_delete_count = 0U;
     s_timer_double_delete_count = 0U;
     s_fail_next_timer_create = false;
+    s_capture_next_deleted_timer = false;
+    s_last_deleted_timer_cb = NULL;
+    s_last_deleted_timer_user_data = NULL;
     s_clean_call_count = 0U;
     s_label_set_text_count = 0U;
     memset(s_async_calls, 0, sizeof(s_async_calls));
@@ -1124,6 +1131,11 @@ void fake_lvgl_fail_next_timer_create(void)
     s_fail_next_timer_create = true;
 }
 
+void fake_lvgl_capture_next_deleted_timer(void)
+{
+    s_capture_next_deleted_timer = true;
+}
+
 void lv_timer_set_repeat_count(lv_timer_t *timer, int32_t repeat_count)
 {
     (void)timer;
@@ -1136,6 +1148,11 @@ void lv_timer_del(lv_timer_t *timer)
         if (timer->deleted) {
             ++s_timer_double_delete_count;
             return;
+        }
+        if (s_capture_next_deleted_timer) {
+            s_capture_next_deleted_timer = false;
+            s_last_deleted_timer_cb = timer->callback;
+            s_last_deleted_timer_user_data = timer->user_data;
         }
         timer->deleted = true;
         ++s_timer_delete_count;
@@ -1156,6 +1173,31 @@ static void fire_ready_timers(void)
             free(timer);
             s_timers[index] = NULL;
         }
+    }
+}
+
+static lv_timer_t *only_live_timer(void)
+{
+    lv_timer_t *result = NULL;
+    for (size_t index = 0U; index < FAKE_LVGL_MAX_TIMERS; ++index) {
+        if (s_timers[index] != NULL && !s_timers[index]->deleted) {
+            assert(result == NULL);
+            result = s_timers[index];
+        }
+    }
+    return result;
+}
+
+void fake_lvgl_replay_last_deleted_timer_on_only_live_timer(void)
+{
+    lv_timer_t *live = only_live_timer();
+    assert(live != NULL);
+    assert(s_last_deleted_timer_cb != NULL);
+    void *const current = live->user_data;
+    live->user_data = s_last_deleted_timer_user_data;
+    s_last_deleted_timer_cb(live);
+    if (!live->deleted) {
+        live->user_data = current;
     }
 }
 

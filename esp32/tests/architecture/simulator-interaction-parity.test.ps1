@@ -265,7 +265,8 @@ if ($wallpaperView -match
     'lv_image_set_src\s*\(\s*image\s*,\s*s_images\[0\]') {
     throw 'Wallpaper launcher icon must not use the first wallpaper thumbnail'
 }
-if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper_manage"' -or
+if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper"' -or
+    $wallpaperApp -match 'wallpaper_manage' -or
     [regex]::Matches($wallpaperSurface, 'lv_image_create\s*\(').Count -lt 3 -or
     $wallpaperView -notmatch 'wallpaper_surface_build\s*\(' -or
     $wallpaperView -notmatch 'wallpaper_surface_render\s*\(' -or
@@ -491,8 +492,8 @@ foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
     if ($controller -notmatch
         '\blv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_RIGHT' -or
         $controller -notmatch
-        '\blv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"') {
-        throw 'App controller does not pop right with Wallpaper fallback'
+        '\blv_lib_pm_goto_root_ex\s*\(\s*"launcher"') {
+        throw 'App controller does not pop right with Launcher fallback'
     }
     if ($controller -match
         '\blv_lib_pm_goto\s*\(\s*"launcher"\s*\)') {
@@ -510,12 +511,22 @@ foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
             throw "$name controller does not publish $command"
         }
     }
-    $leavePattern =
+    $leavePattern = if ($name -eq 'wallpaper') {
+        'void\s+wallpaper_controller_leave\s*\(\s*void\s*\)\s*\{[^}]*' +
+            'teardown_owned_visit\s*\(\s*generation\s*,\s*true\s*\)'
+    } else {
         "void\s+${name}_controller_leave\s*\(\s*void\s*\)\s*\{[^}]*APP_UI_CMD_HOLD_CANCEL"
+    }
     $destroyPattern =
         "void\s+${name}_controller_destroy\s*\(\s*void\s*\)\s*\{(?<Body>[^}]*)\}"
     $destroy = [regex]::Match($controller, $destroyPattern)
+    $wallpaperTerminalBoundary = ($name -ne 'wallpaper') -or (
+        $controller -match
+            '(?s)teardown_owned_visit\s*\([^)]*terminal_commands[^)]*\).*?terminal_commands.*?APP_UI_CMD_HOLD_CANCEL' -and
+        $controller -match
+            '(?s)wallpaper_controller_destroy\s*\([^)]*\).*?teardown_owned_visit\s*\(\s*s_owned_visit_generation\s*,\s*false\s*\)')
     if ($controller -notmatch $leavePattern -or
+        -not $wallpaperTerminalBoundary -or
         -not $destroy.Success -or
         $destroy.Groups['Body'].Value -match 'APP_UI_CMD_') {
         throw "$name controller must cancel on leave and keep destroy resource-only"

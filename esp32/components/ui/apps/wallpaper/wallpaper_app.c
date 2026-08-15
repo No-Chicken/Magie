@@ -5,7 +5,7 @@
 #include "wallpaper_runtime.h"
 
 static const lv_lib_pm_page_t s_page = {
-    .name = "wallpaper_manage",
+    .name = "wallpaper",
     .build = wallpaper_controller_build,
     .destroy = wallpaper_controller_destroy,
 };

@@ -358,6 +358,8 @@ void *lv_timer_get_user_data(lv_timer_t *timer);
 void lv_timer_del(lv_timer_t *timer);
 
 void fake_lvgl_reset(void);
+void fake_lvgl_capture_next_deleted_timer(void);
+void fake_lvgl_replay_last_deleted_timer_on_only_live_timer(void);
 void fake_lvgl_fail_create_after(uint32_t successful_creates);
 void fake_lvgl_fail_next_timer_create(void);
 void fake_lvgl_fire_timers_before_screen_transition(void);
