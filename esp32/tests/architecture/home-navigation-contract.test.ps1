@@ -241,8 +241,12 @@ foreach ($controllerPath in @(
     }
 }
 if ($wallpaperApp -notmatch '(?s)\.name\s*=\s*"wallpaper".*?\.build\s*=\s*wallpaper_controller_build' -or
-    $wallpaperApp -match 'wallpaper_manage') {
+    $wallpaperApp.Contains(('wallpaper_' + 'manage'))) {
     throw 'Wallpaper app is not the ordinary single page'
+}
+if ($uiSource -match '\bwallpaper_app_state\s*\(' -or
+    $wallpaperController -notmatch '\bwallpaper_controller_visit_active\s*\(') {
+    throw 'Wallpaper inactive state can reach page runtime'
 }
 foreach ($nativeToken in @(
     'wallpaper_surface_build', 'wallpaper_surface_render',

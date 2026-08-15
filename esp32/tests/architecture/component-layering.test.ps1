@@ -1151,8 +1151,8 @@ $requiredWallpaperContracts = [ordered]@{
     storage_leaf = 'eebadge_storage is the generic NVS/SPIFFS persistence leaf'
     spiffs_initialization = 'eebadge_storage alone owns SPIFFS mount, erased-partition detection, and first initialization'
     spiffs_scan_schedule = 'SPIFFS erased-partition scans use a 4 KiB bounded heap buffer and delay one FreeRTOS tick after each 64 KiB while data remains'
-    responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, shared Wallpaper runtime, resident Wallpaper root, global rebind modal, Controller, View, and BSP image responsibilities remain separate'
-    dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> shared Wallpaper runtime -> resident root or current management presentation'
+    responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, single-visit Wallpaper runtime, global rebind modal, Controller, View, native surface, and BSP image responsibilities remain separate'
+    dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> active Wallpaper app -> single-visit runtime -> native surface'
     image_read = 'Wallpaper runtime -> BSP image API -> eebadge_storage (read-only blob)'
     callback_rule = 'Callbacks never call LVGL or Flash'
     ui_value_rule = 'Wallpaper UI state is pointer-free and value-only'
@@ -1205,6 +1205,10 @@ $rebindModalText = [IO.File]::ReadAllText(
 $uiSourceText = [IO.File]::ReadAllText(
     (Join-Path $projectRoot 'components/ui/ui.c'),
     [Text.Encoding]::UTF8)
+$settingsBridgeText = [IO.File]::ReadAllText(
+    (Join-Path $projectRoot (
+        'components/ui/pages/ui_global_settings_bridge.c')),
+    [Text.Encoding]::UTF8)
 if ($rebindModalText -match
         '(?i)bsp_wallpaper|wallpaper_(?:repository|transfer_service|' +
         'ble_transport|radio)|eebadge_(?:blob|kv|nvs|spiffs)' -or
@@ -1216,7 +1220,10 @@ if ($rebindModalText -match
 if ($uiSourceText -notmatch (
         '(?s)app_registry_route_state\s*\(\s*&msg\s*\).*?' +
         'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)') -or
-    $uiSourceText -match '\bwallpaper_app_state\s*\(') {
+    $uiSourceText -match '\bwallpaper_app_state\s*\(' -or
+    $controllerText -notmatch '\bwallpaper_controller_visit_active\s*\(' -or
+    $settingsBridgeText -match 'wallpaper_root' -or
+    $settingsBridgeText -notmatch '\bwallpaper_controller_visit_active\s*\(') {
     throw 'Wallpaper state does not use active app routing plus the global modal'
 }
 

@@ -10,9 +10,9 @@ $uiSource = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
     'components/ui/ui.c'))
 $controller = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
     'components/ui/apps/wallpaper/wallpaper_controller.c'))
-$managementView = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+$wallpaperView = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
     'components/ui/apps/wallpaper/wallpaper_view.c'))
-$managementHeader = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+$wallpaperHeader = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
     'components/ui/apps/wallpaper/wallpaper_view.h'))
 
 foreach ($token in @(
@@ -79,10 +79,10 @@ if ($modal -notmatch
         'cancel_hold\s*\(\s*\)') {
     throw 'Wallpaper global modal move-cancel threshold regressed'
 }
-if (($managementView + $managementHeader + $controller) -match
+if (($wallpaperView + $wallpaperHeader + $controller) -match
         's_pairing_overlay|wallpaper_view_pairing_t|' +
         'pairing_overlay_event_cb') {
-    throw 'Wallpaper management view/controller still owns the pairing modal'
+    throw 'Single Wallpaper view/controller still owns the pairing modal'
 }
 foreach ($forbidden in @('status = "Pairing"', '"Code %.6s"')) {
     if ($controller.Contains($forbidden)) {
@@ -98,8 +98,9 @@ if ($uiSource -notmatch (
 if ($modal -notmatch
         'ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)' -or
     $controller -notmatch
-        '(?s)management_obscured\s*\(.*?rebind_active_for\s*\(') {
-    throw 'Visible global modal does not obscure the active Wallpaper presentation'
+        '(?s)management_obscured\s*\(.*?rebind_active_for\s*\(' -or
+    $controller -notmatch 'wallpaper_controller_visit_active\s*\(') {
+    throw 'Visible global modal does not obscure only the active Wallpaper visit'
 }
 if ($globalSettings -notmatch
         '(?s)ui_global_settings_sheet_set_modal_blocked\s*\(.*?cancel_gesture\s*\(\s*true\s*\).*?LV_OBJ_FLAG_HIDDEN') {

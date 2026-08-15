@@ -71,12 +71,10 @@ handoff and in `.superpowers/sdd/progress.md`.
 - `app_main` is the sole `nvs_flash_init()` owner. `svc_settings`, `wp_repo`,
   `wp_auth` and NimBLE storage are separate domains. Production never performs
   a global `nvs_flash_erase()` recovery.
-- Wallpaper is the resident root. Horizontal gesture changes the shared built-in /
-  uploaded static / uploaded animated Wallpaper carousel; bottom-up pushes
-  Launcher; top pull opens Settings Sheet.
-- Wallpaper root catalog mount is radio-independent. Only explicit `wallpaper_manage`
-  starts and stops BLE. Rebind uses the global request-driven modal and its
-  reviewed session, transport, journal and recovery fences.
+- Launcher is the only resident root. The single Wallpaper app visit owns the
+  built-in/uploaded static/animated carousel and explicit BLE radio lifecycle.
+  Rebind uses the global request-driven modal and its reviewed session,
+  transport, journal and recovery fences.
 - Capacity is runtime-derived: one object is at most 5 MiB, the repository
   reserves 64 KiB, protects the selected item, and uses minimal FIFO recovery.
   V1 exposes 7 MiB storage and S3 v2 exposes 23 MiB.
@@ -90,7 +88,25 @@ handoff and in `.superpowers/sdd/progress.md`.
 | Display pipeline | Profile-driven `pclk_hz` | Two full-screen PSRAM buffers, queue depth 2, 8-row bounded transfers, 64 KiB internal reserve, physical mask and native LVGL images |
 | Tear/DMA | None without physical and pinned-IDF proof | `ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE`; TE sync and direct PSRAM DMA remain off; no production `psram_dma_direct` field |
 | Settings Sheet | Offset-based motion and 250 ms settle | One global top-layer sensor; close restores every covered page in place |
-| Wallpaper | Unified browse/management runtime | Resident root, native `lv_image` surface, bottom Launcher and global Rebind modal |
+| Wallpaper | One page-scoped runtime visit | Native `lv_image` surface, non-top delete and global Rebind modal |
+
+The active topology is:
+
+```text
+startup -> launcher (only resident root)
+launcher -> wallpaper / weather / pomodoro / codex_usage
+app back -> launcher at the same selected item
+top-edge down on any page -> one global Settings Sheet overlay
+non-top down on wallpaper -> delete menu
+```
+
+Each Wallpaper entry creates one native View/Runtime visit, posts a fresh
+catalog request, and warms at most one of three slots per paced tick. Leave
+hides images, clears sources, and destroys cache, player, timers, frame tokens,
+and the visit. `wallpaper_surface` is a private native image/lifetime helper,
+not a page or second presentation. The current corrective design is
+[`2026-08-15-launcher-root-single-wallpaper-design.md`](../superpowers/specs/2026-08-15-launcher-root-single-wallpaper-design.md);
+the older Wallpaper-root design remains frozen historical material.
 
 The `flash_freq=80m` value in generated flasher metadata controls the external
 Flash bus. It is not the CO5300 LCD QSPI pixel clock and does not justify raising
@@ -204,7 +220,7 @@ No physical board was flashed or operated, so all 24 rows remain `NOT RUN`.
 | V1 | CO5300 at LCD QSPI 80 MHz: SI, mask, transitions, flush/TE diagnostics | **NOT RUN** |
 | V1 | Top Sheet drag, endpoint, 250 ms settle and control capture | **NOT RUN** |
 | V1 | Horizontal unified static/animated carousel | **NOT RUN** |
-| V1 | Bottom-up Launcher and app return stack | **NOT RUN** |
+| V1 | Launcher boot, single Wallpaper entry and same-item app return | **NOT RUN** |
 | V1 | BLE static upload and reboot persistence | **NOT RUN** |
 | V1 | BLE animation upload, playback, stop and reboot persistence | **NOT RUN** |
 | V1 | Request-driven Rebind, passkey and reboot recovery | **NOT RUN** |
@@ -213,7 +229,7 @@ No physical board was flashed or operated, so all 24 rows remain `NOT RUN`.
 | S3 | CO5300 at LCD QSPI 40 MHz: SI, mask, transitions, flush/TE diagnostics | **NOT RUN** |
 | S3 | Top Sheet drag, endpoint, 250 ms settle and control capture | **NOT RUN** |
 | S3 | Horizontal unified static/animated carousel | **NOT RUN** |
-| S3 | Bottom-up Launcher and app return stack | **NOT RUN** |
+| S3 | Launcher boot, single Wallpaper entry and same-item app return | **NOT RUN** |
 | S3 | BLE static upload and reboot persistence | **NOT RUN** |
 | S3 | BLE animation upload, playback, stop and reboot persistence | **NOT RUN** |
 | S3 | Request-driven Rebind, passkey and reboot recovery | **NOT RUN** |

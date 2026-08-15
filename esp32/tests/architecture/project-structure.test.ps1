@@ -1222,6 +1222,16 @@ function Test-WallpaperRuntimeContracts {
 }
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+foreach ($relativePath in @(
+    'components/ui/apps/wallpaper/wallpaper_root.c',
+    'components/ui/apps/wallpaper/wallpaper_root.h',
+    'tests/host/wallpaper_root_test.c',
+    'tests/host/fakes/fake_wallpaper_surface.c'
+)) {
+    if (Test-Path -LiteralPath (Join-Path $projectRoot $relativePath)) {
+        throw "Superseded Wallpaper artifact remains: $relativePath"
+    }
+}
 $violations = @(Test-EEBadgeProjectStructure -ProjectRoot $projectRoot)
 if ($violations.Count -ne 0) {
     throw "Project structure violations: $($violations.Code -join ', ')"

@@ -21,9 +21,30 @@ components/ui/
 │   ├── ui_page_launcher.*         Launcher
 │   ├── ui_global_settings_sheet.* 全局设置 Sheet
 │   └── ui_settings_panel.*        设置控件面板
-├── apps/wallpaper/       — 常驻 Wallpaper 根、共享 runtime/surface 与管理页
+├── apps/wallpaper/       — 单一 Wallpaper 页、visit runtime 与私有 native surface
 └── fonts/                — 字体资源（CJK 子集 + role×script 选择表）
 ```
+
+当前页面拓扑：
+
+```text
+startup -> launcher (only resident root)
+launcher -> wallpaper / weather / pomodoro / codex_usage
+app back -> launcher at the same selected item
+top-edge down on any page -> one global Settings Sheet overlay
+non-top down on wallpaper -> delete menu
+```
+
+Launcher 是唯一 resident root。每次 Wallpaper entry 创建一个 View 和一个 Runtime
+visit，发送新的 catalog 请求，并由 paced timer 每个 tick 最多预热三个 cache slots
+中的一个。leave/destroy 先隐藏 image、清空 `lv_image` source，再销毁 cache、player、
+timers 与 frame tokens。`wallpaper_surface` 只封装该 View 的 native `lv_image` 和
+lifetime，不是 page、runtime 或第二种 presentation。全局 Settings Sheet 是
+`lv_layer_top()` 上唯一的 Settings owner；Wallpaper 只保留非顶部下拉的 delete。
+
+当前纠正设计是
+[`2026-08-15-launcher-root-single-wallpaper-design.md`](../../../docs/superpowers/specs/2026-08-15-launcher-root-single-wallpaper-design.md)；
+旧 Wallpaper-root 设计是冻结的历史材料。
 
 **规矩**：`common/` 里的东西不能反过来 include `pages/` 下的具体页面——`common` 是给 `pages` 用的基础设施，依赖方向只能是单向的 `pages → common`。`pages/` 之间也不要互相 include 对方的 `.c`；页面之间只通过 `lv_lib_pm_goto`/`lv_lib_pm_push` 用字符串名字跳转，不要直接拿别的页面的符号。
 

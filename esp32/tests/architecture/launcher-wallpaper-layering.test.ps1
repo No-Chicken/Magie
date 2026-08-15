@@ -5,6 +5,17 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $repoRoot = Split-Path -Parent $projectRoot
 $uiRoot = Join-Path $projectRoot 'components/ui'
 
+foreach ($relativePath in @(
+    'components/ui/apps/wallpaper/wallpaper_root.c',
+    'components/ui/apps/wallpaper/wallpaper_root.h',
+    'tests/host/wallpaper_root_test.c',
+    'tests/host/fakes/fake_wallpaper_surface.c'
+)) {
+    if (Test-Path -LiteralPath (Join-Path $projectRoot $relativePath)) {
+        throw "Superseded Wallpaper artifact remains: $relativePath"
+    }
+}
+
 function Read-UiFile {
     param([Parameter(Mandatory = $true)][string]$RelativePath)
     Get-Content -Raw -LiteralPath (Join-Path $uiRoot $RelativePath)
@@ -40,6 +51,19 @@ function Assert-SoleGlobalSettingsPanelCall {
     if ($sites.Count -ne 1 -or
         -not $sites[0].StartsWith('pages/ui_global_settings_sheet.c@')) {
         throw "Settings panel must have exactly one production call site in the global sheet; found: $($sites -join ', ')"
+    }
+}
+
+function Assert-NoDualWallpaperTopology {
+    param([Parameter(Mandatory = $true)][string]$Text)
+    foreach ($token in @(
+        ('wallpaper_root_' + 'page'), ('wallpaper_' + 'manage'),
+        ('WALLPAPER_PRESENTATION_' + 'BROWSE'),
+        ('WALLPAPER_PRESENTATION_' + 'MANAGEMENT')
+    )) {
+        if ($Text.Contains($token)) {
+            throw "Superseded Wallpaper topology remains: $token"
+        }
     }
 }
 
@@ -90,11 +114,52 @@ $architectureDocPaths = @(
 $architectureDocs = ($architectureDocPaths | ForEach-Object {
     Get-Content -Raw -LiteralPath $_
 }) -join "`n"
+$topologyLines = @(
+    'startup -> launcher (only resident root)',
+    'launcher -> wallpaper / weather / pomodoro / codex_usage',
+    'app back -> launcher at the same selected item',
+    'top-edge down on any page -> one global Settings Sheet overlay',
+    'non-top down on wallpaper -> delete menu'
+)
+foreach ($architectureDocPath in $architectureDocPaths) {
+    $activeDocument = Get-Content -Raw -LiteralPath $architectureDocPath
+    foreach ($topologyLine in $topologyLines) {
+        if (-not $activeDocument.Contains($topologyLine)) {
+            throw "Active topology documentation missing in $architectureDocPath`: $topologyLine"
+        }
+    }
+    if (-not $activeDocument.Contains(
+            '2026-08-15-launcher-root-single-wallpaper-design.md')) {
+        throw "Current corrective design link missing in $architectureDocPath"
+    }
+}
 $uiKconfigPath = Join-Path $uiRoot 'Kconfig'
 $uiKconfig = if (Test-Path -LiteralPath $uiKconfigPath) {
     Get-Content -Raw -LiteralPath $uiKconfigPath
 } else {
     ''
+}
+
+$production = (Get-ChildItem $uiRoot -Recurse -File -Include *.c,*.h |
+    ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }) -join "`n"
+Assert-NoDualWallpaperTopology -Text $production
+foreach ($mutation in @(
+    $production + "`n.name = `"wallpaper_$('manage')`";",
+    $production + "`nWALLPAPER_PRESENTATION_$('BROWSE')"
+)) {
+    $rejected = $false
+    try {
+        Assert-NoDualWallpaperTopology -Text $mutation
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw 'Dual-Wallpaper topology mutation escaped the gate'
+    }
+}
+if ([regex]::Matches(
+        $wallpaperApp, 'static\s+const\s+lv_lib_pm_page_t').Count -ne 1) {
+    throw 'Wallpaper must register exactly one app page descriptor'
 }
 
 function Assert-WallpaperOriginBehavior {
@@ -205,7 +270,8 @@ if ($uiSource -match 'wallpaper_root' -or
     $hostCmake -match
         'wallpaper_root_test|wallpaper_root\.c|fake_wallpaper_surface' -or
     ($runtime + $runtimeHeader + $controller + $view) -match
-        'WALLPAPER_PRESENTATION_|wallpaper_manage') {
+        (('WALLPAPER_' + 'PRESENTATION_') + '|' +
+         ('wallpaper_' + 'manage'))) {
     throw 'Compiled dual Wallpaper topology remains'
 }
 if ([regex]::Matches($surface, 'lv_image_create\s*\(').Count -ne 3 -or
@@ -218,7 +284,7 @@ $bindings = Get-Content -Raw `
     (Join-Path $projectRoot 'tests/host/app_interaction_bindings_test.c')
 foreach ($retiredTestToken in @(
     'wallpaper_root_',
-    'WALLPAPER_PRESENTATION_BROWSE',
+    ('WALLPAPER_PRESENTATION_' + 'BROWSE'),
     'test_wallpaper_controller_handoff_retains_shared_runtime',
     'test_management_delayed_destroy_cannot_mutate_new_presentation',
     'test_wallpaper_destroy_rejects_all_late_state',
@@ -263,7 +329,7 @@ $runtimeConsumers = @(
     $bindings
 ) -join "`n"
 foreach ($retired in @(
-    'WALLPAPER_PRESENTATION_',
+    ('WALLPAPER_' + 'PRESENTATION_'),
     'wallpaper_runtime_compat_',
     'wallpaper_runtime_management_move',
     'wallpaper_runtime_management_transition'
@@ -274,7 +340,8 @@ foreach ($retired in @(
 }
 if ([regex]::IsMatch(
         $runtimeConsumers,
-        'wallpaper_runtime_attach\s*\([^;]*WALLPAPER_PRESENTATION_')) {
+        ('wallpaper_runtime_attach\s*\([^;]*' +
+         ('WALLPAPER_' + 'PRESENTATION_')))) {
     throw 'Wallpaper attach still receives a presentation argument'
 }
 if ([regex]::IsMatch(
@@ -428,8 +495,9 @@ foreach ($retiredDocPattern in @(
     }
 }
 foreach ($currentDocPattern in @(
-    'Wallpaper is the sole resident root',
-    'presentation leave only detaches rendering\s+and\s+preserves the cache',
+    'Launcher is the only resident root',
+    'posts a fresh\s+catalog request',
+    'wallpaper_surface.+private native image/lifetime helper',
     'Wallpaper runtime -> BSP image API -> eebadge_storage \(read-only blob\)'
 )) {
     if ($architectureDocs -notmatch $currentDocPattern) {

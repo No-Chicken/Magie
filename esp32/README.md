@@ -2,8 +2,8 @@
 
 这是 `main / landin-dev` 混合集成后的固件：保留 `main` 的 LVGL 9.5、
 全局 Settings Sheet 和服务层，同时恢复 typed events、四个应用、Wallpaper
-存储/动画/BLE/Rebind 能力。Wallpaper 是常驻根页面；左右滑动统一壁纸轮播、
-底部上滑进入 Launcher，只有 `wallpaper_manage` 管理页会显式启停 BLE。
+存储/动画/BLE/Rebind 能力。Launcher 是唯一常驻根页面，Launcher 的 Wallpaper
+入口创建唯一的 Wallpaper 页面。
 
 ## 支持的板卡
 
@@ -173,16 +173,32 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 `.\tools\flash.ps1 -Board eebadge_v1 -Port COMx`；S3 则改为
 `-Board eebadge_s3`。每个设备工具都会拒绝提交、源码摘要或哈希不匹配的产物。
 
-上电流程：启动淡入 → 常驻 Wallpaper。全局顶部下拉 Settings Sheet，左右切换四张
-内置及已上传静态/动画壁纸，底部上滑进入 Launcher；Launcher 点击进入
-Weather、Pomodoro、Codex Usage 或 Wallpaper 管理页，返回按方向 pop，最终回到
-Wallpaper。`wallpaper_manage` 显式拥有 BLE radio，根页面挂载本身不会启动 BLE。
+当前页面拓扑：
+
+```text
+startup -> launcher (only resident root)
+launcher -> wallpaper / weather / pomodoro / codex_usage
+app back -> launcher at the same selected item
+top-edge down on any page -> one global Settings Sheet overlay
+non-top down on wallpaper -> delete menu
+```
+
+每次从 Launcher 进入 Wallpaper 都创建一个原生 View 和一个 page-scoped Runtime
+visit，立即发送一次新的 catalog 请求，并由 paced timer 每个 tick 最多预热三个槽位
+中的一个。离开时先隐藏 native `lv_image` 并把 source 清为 `NULL`，再销毁 cache、
+player、timers 和 frame tokens。`wallpaper_surface` 只是 View 私有的 native image /
+lifetime helper，不是页面、常驻根或第二种 presentation。Wallpaper visit 显式拥有
+BLE radio；页面未激活时不会构造 UI Runtime 或预热资源。
 
 Settings Sheet 由 `lv_layer_top()` 的全局 12px 手势传感器驱动，不注册页面私有的 indev scroll recognizer。
 viewport 固定在 `y=0`，以 `0`/运行时高度作为开/关 scroll offset，content 后放置
 等高 spacer。中间位置释放时使用 250 ms scroll settle；端点释放可立即 settled。
 按下和拖动期间始终保持壁纸 obscured，释放后若有动画则保持到 settle 完成；只有
 释放后的最终 settled 状态才能解除。
+
+当前纠正设计见
+[`2026-08-15-launcher-root-single-wallpaper-design.md`](../docs/superpowers/specs/2026-08-15-launcher-root-single-wallpaper-design.md)；
+较早的 Wallpaper-root 设计仅作为历史记录保留。
 
 Wallpaper 单对象上限为 5 MiB，保留 64 KiB 安全余量，上传 manifest 最多八项；
 可接收容量、FIFO 回收量和 Storage Info 均由运行时 SPIFFS 几何计算，不按板名硬编码。

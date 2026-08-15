@@ -422,9 +422,6 @@ $wallpaperRuntime = Get-Content -Raw -LiteralPath (
 $wallpaperRuntimeHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_runtime.h'))
-$wallpaperRoot = Get-Content -Raw -LiteralPath (
-    Join-Path $projectRoot (
-        'components/ui/apps/wallpaper/wallpaper_root.c'))
 $board = Get-Content -Raw -LiteralPath (
     Join-Path $bspRoot 'boards/eebadge_s3/board.h')
 $v1Board = Get-Content -Raw -LiteralPath (
@@ -674,14 +671,16 @@ foreach ($token in @(
         throw "Wallpaper runtime bounded performance contract missing: $token"
     }
 }
-if (($wallpaperRoot + $wallpaperSurface) -match
+if ($wallpaperSurface -match
         'LV_IMAGE_ALIGN_COVER|LV_RADIUS_CIRCLE|' +
         'lv_obj_set_style_clip_corner\s*\([^,]+,\s*true') {
-    throw 'Wallpaper root reintroduced full-screen scaling or software circle clipping'
+    throw 'Wallpaper native surface reintroduced full-screen scaling or software circle clipping'
 }
-if ($wallpaperRoot -notmatch
-        's_rebind_visible\s*\|\|\s*s_settings_obscured') {
-    throw 'Wallpaper root does not pause rendering for retained global overlays'
+if ($wallpaperController -notmatch
+        '(?s)wallpaper_controller_set_settings_obscured\s*\([^)]*\)\s*\{\s*if\s*\(\s*!wallpaper_controller_visit_active\s*\(\s*\)\s*\)\s*\{\s*return\s*;' -or
+    $wallpaperController -notmatch
+        'wallpaper_runtime_set_obscured\s*\(') {
+    throw 'Active Wallpaper visit does not pause native rendering for global overlays'
 }
 
 foreach ($forbidden in @(

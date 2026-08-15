@@ -20,6 +20,9 @@ $wallpaperControllerHeader = Get-Content -Raw -LiteralPath (
 $wallpaperController = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_controller.c'))
+$wallpaperApp = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/wallpaper_app.c'))
 $wallpaperRuntimeHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_runtime.h'))
@@ -428,6 +431,12 @@ foreach ($identityFence in @(
 if (($wallpaperController + $wallpaperRuntime) -match
         '\bAPP_UI_WALLPAPER_PAGE_ITEMS\b|\bpage_offset\b') {
     throw 'Wallpaper controller retained the legacy full-page cache contract'
+}
+if ([regex]::Matches(
+        $wallpaperApp, 'static\s+const\s+lv_lib_pm_page_t').Count -ne 1 -or
+    $wallpaperApp -notmatch '\.name\s*=\s*"wallpaper"' -or
+    $wallpaperController -notmatch '\bwallpaper_controller_visit_active\s*\(') {
+    throw 'Wallpaper values are not scoped to one active app page visit'
 }
 foreach ($invalidationFence in @(
     'TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED',

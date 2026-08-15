@@ -120,12 +120,14 @@ $wallpaperGeneratorPath = Join-Path $uiRoot (
 $wallpaperViewPath = Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c'
 $wallpaperRuntimePath = Join-Path $uiRoot (
     'apps/wallpaper/wallpaper_runtime.c')
+$wallpaperSurfacePath = Join-Path $uiRoot (
+    'apps/wallpaper/wallpaper_surface.c')
 $wallpaperRegistryPath = Join-Path $uiRoot (
     'assets/wallpaper/wallpaper_asset_registry.c')
 $uiImagesHeaderPath = Join-Path $uiRoot 'images/ui_images.h'
 foreach ($required in @(
     $wallpaperPngPath, $wallpaperGeneratorPath, $wallpaperViewPath,
-    $wallpaperRuntimePath, $wallpaperRegistryPath,
+    $wallpaperRuntimePath, $wallpaperSurfacePath, $wallpaperRegistryPath,
     $uiImagesHeaderPath
 )) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -136,6 +138,7 @@ foreach ($required in @(
 $obsoleteWallpaperNames = @('aurora', 'sunset', 'ocean', 'bloom')
 $wallpaperView = Get-Content -Raw -LiteralPath $wallpaperViewPath
 $wallpaperRuntime = Get-Content -Raw -LiteralPath $wallpaperRuntimePath
+$wallpaperSurface = Get-Content -Raw -LiteralPath $wallpaperSurfacePath
 $wallpaperRegistry = Get-Content -Raw -LiteralPath $wallpaperRegistryPath
 $uiImagesHeader = Get-Content -Raw -LiteralPath $uiImagesHeaderPath
 if ($wallpaperView -match
@@ -203,6 +206,45 @@ if ($runtimeAssetReferences.Count -ne 0 -or
 }
 if ($wallpaperView -match '&wallpaper_asset_[A-Za-z0-9_]+') {
     throw 'Wallpaper View must consume only Runtime-provided descriptors'
+}
+function Assert-WallpaperNativeAssetOwnership {
+    param(
+        [Parameter(Mandatory = $true)][string]$Runtime,
+        [Parameter(Mandatory = $true)][string]$View,
+        [Parameter(Mandatory = $true)][string]$Surface
+    )
+    if ($Runtime -notmatch '\bwallpaper_asset_registry_find\s*\(' -or
+        [regex]::Matches($Surface, '\blv_image_create\s*\(').Count -ne 3 -or
+        $Surface -notmatch '\blv_image_set_src\s*\(' -or
+        $Surface -notmatch '\blv_obj_invalidate\s*\(' -or
+        $View -match '\bwallpaper_asset_[A-Za-z0-9_]+\b' -or
+        $Surface -match '\bwallpaper_asset_registry_find\s*\(') {
+        throw 'Wallpaper assets must flow through Runtime into one native surface'
+    }
+}
+Assert-WallpaperNativeAssetOwnership `
+    -Runtime $wallpaperRuntime -View $wallpaperView -Surface $wallpaperSurface
+foreach ($mutation in @(
+    @{
+        Runtime = $wallpaperRuntime
+        View = $wallpaperView + "`nwallpaper_asset_eepaki"
+        Surface = $wallpaperSurface
+    },
+    @{
+        Runtime = $wallpaperRuntime
+        View = $wallpaperView
+        Surface = $wallpaperSurface + "`nwallpaper_asset_registry_find(key);"
+    }
+)) {
+    $rejected = $false
+    try {
+        Assert-WallpaperNativeAssetOwnership @mutation
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw 'Wallpaper native asset ownership mutation escaped the gate'
+    }
 }
 $registryDescriptorReferences = @(
     [regex]::Matches(

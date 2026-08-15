@@ -250,16 +250,15 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
 
 页面管理器采用常驻根页面与单一在途切换模型：
 
-- Startup 只进入 `wallpaper`；Wallpaper screen/widgets 构建一次并常驻，离开显示管线后
-  `did_hide` 只分离当前 drawing surface，不销毁根页面，也不释放 shared runtime 持有的
-  cache、animation player 或 frame token。若 surface 仍借用一帧，detach 必须先按
-  `wallpaper_surface` 的 draw-complete/retire 规则归还该帧，再移除 surface callback。
-- Wallpaper 底部上滑 `MOVE_TOP` push Launcher；Launcher 下滑 `MOVE_BOTTOM` pop；
-  Launcher 进入 App 用 `MOVE_LEFT`，App 返回用 `MOVE_RIGHT`。空栈只回 Wallpaper。
+- Startup 只进入 `launcher`；Launcher screen 是唯一 resident root。
+- Launcher 进入 App 用 `MOVE_LEFT`，App 返回用 `MOVE_RIGHT`。空栈 fallback 只回
+  Launcher，并且只有 `ESP_ERR_NOT_FOUND` 触发 fallback。
+- 每次进入 Wallpaper 都创建一个新的 View/Runtime visit 并请求当前 catalog；离开
+  Wallpaper 会清理全部 page-scoped native image、cache、player、timer 和 token。
 - 有动画的切换先构建目标页并通知旧页离开，目标页进入后，旧页的 `destroy`
   必须等待屏幕切换动画结束。
 - 快速反向/覆盖导航必须保留 `flush_pending_destroy()` 的 exact-once ownership，
-  不能覆盖待销毁页面描述符或错误删除常驻 Wallpaper。
+  不能覆盖待销毁页面描述符或错误删除常驻 Launcher。
 - 页面拥有的手势绑定随页面根对象删除而释放。页面 `destroy` 必须清空所有静态
   widget/timer 指针，下一次进入只能从新建 screen 重建。
 - `app_registry` 只保存公开的 `ui_app_descriptor_t`，Launcher 和状态路由不得包含
@@ -293,10 +292,10 @@ Wallpaper、Weather、Pomodoro 和 Codex Usage 的当前 Simulator 是视觉与�
 `PRESS_LOST`、`INDEV_RESET`、`CANCEL`、`on_leave` 或 `destroy` 必须取消未完成或
 待确认的长按，并将进度复位，页面保持在当前 App。
 
-`wallpaper` 是启动页之后唯一常驻根页面；从底部上滑 push Launcher，从 Launcher 打开 App
-继续 push。完成确认的嵌入式 App 退出使用向右 pop；仅当返回栈为空时才回退到
-`goto_root("wallpaper")`。Wallpaper 全屏预览完成后必须先返回其图库；只有从 App
-Wallpaper/图库完成确认的长按才退出当前 App。页面 push/pop 的方向由 Page Manager 统一拥有。
+`launcher` 是启动页之后唯一常驻根页面；从 Launcher 打开 Wallpaper 或其他 App
+只执行一次普通 push。完成确认的嵌入式 App 退出使用向右 pop；仅当返回栈为空且
+返回 `ESP_ERR_NOT_FOUND` 时才回退到 `goto_root("launcher")`。Wallpaper 的图库、
+预览和退出均属于同一个 App visit。页面 push/pop 的方向由 Page Manager 统一拥有。
 
 交互职责必须保持如下分层：
 
@@ -323,7 +322,7 @@ Pomodoro 恢复后的职责边界固定如下：
 - View 只拥有持久 LVGL 控件、事件绑定和设置弹层中的临时 roller 候选值；候选值
   不是业务计时状态。
 - Page Manager 独占带动画和直接两种页面生命周期；导航到当前页必须为 no-op。
-  确认退出使用向右 `pop` 返回 Launcher；仅当返回栈为空时才回退到根页面 Wallpaper。
+  确认退出使用向右 `pop` 返回 Launcher；仅当返回栈为空时才回退到根页面 Launcher。
 
 禁止按 tick 重建 View、在 Controller 中计算经过时间、通过异步渲染队列更新页面，
 或恢复旧 View bridge。打开设置必须先取消退出长按，并且仅在计时运行时暂停；
@@ -543,7 +542,7 @@ remaining byte count. Scheduling delays do not relax the complete all-`0xFF`
 requirement: a missing or zero-size partition, allocation/read failure, or any
 non-erased byte still prevents formatting.
 
-`protocol, transfer service, BLE provider, repository, business task, shared Wallpaper runtime, resident Wallpaper root, global rebind modal, Controller, View, and BSP image responsibilities remain separate`:
+`protocol, transfer service, BLE provider, repository, business task, single-visit Wallpaper runtime, global rebind modal, Controller, View, native surface, and BSP image responsibilities remain separate`:
 
 - the protocol owns byte codecs and semantic validation;
 - the transfer service owns the transfer state machine and validation;
@@ -556,10 +555,12 @@ non-erased byte still prevents formatting.
   `app_events` values;
 - the Controller maps typed UI events and state without loading or releasing
   BSP images;
-- the shared Wallpaper runtime is the sole UI owner of the public BSP static
+- the single-visit Wallpaper runtime is the sole UI owner of the public BSP static
   image and animation APIs, cache, player, and frame-token lifecycle;
 - the View owns LVGL objects and rendering and knows nothing about the
   protocol, NimBLE, repository, or storage;
+- `wallpaper_surface` is the View's private native image/lifetime helper, not
+  a page, runtime, resident root, or second presentation;
 - the BSP image implementation alone loads custom RGB565 pixels and owns the
   loaded image descriptor and buffer lifetime.
 
@@ -582,7 +583,7 @@ the Simulator is a compile-time or runtime firmware dependency.
 The only transfer and UI dataflow is:
 
 ```text
-NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> shared Wallpaper runtime -> resident root or current management presentation
+NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> active Wallpaper app -> single-visit runtime -> native surface
 ```
 
 The sole read-only display exception is:
@@ -639,24 +640,21 @@ advertising cannot invalidate carousel or playback results.
 ### 15.4 BSP image ownership and forbidden edges
 
 `The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime`.
-The shared Wallpaper runtime consumes the typed three-slot carousel contract
+The single-visit Wallpaper runtime consumes the typed three-slot carousel contract
 and never materializes more than three custom surfaces. It retains matching
 ready entries by stable item ID and blob key and warms only missing custom
-images, one per generation-fenced 20 ms LVGL timer tick. Resident browse and
-`wallpaper_manage` attach exclusively to the same runtime and native
-`wallpaper_surface`, so handoff preserves descriptor identity and the global
-live custom-surface peak remains three.
+images, one per generation-fenced 20 ms LVGL timer tick. Every successful page
+entry creates one native View/Runtime visit, posts a fresh catalog request, and
+attaches exactly one private `wallpaper_surface`; the live custom-surface peak
+remains three.
 
 Every asynchronous warmup callback carries the shared runtime generation
 token. Identity replacement cancels the scheduled timer, advances the
 generation, and releases runtime-owned custom buffers through
-`bsp_wallpaper_image_release`; presentation leave only detaches rendering and
-preserves the cache. Removed identities become stale, remain
+`bsp_wallpaper_image_release`. Removed identities become stale, remain
 borrowed through the current render, and are released only after replacement
 descriptors are installed. Failed identities are not retried by unrelated
-sequence or status updates. Presentation detach preserves the bounded cache;
-an explicit reattach may retry failed or missing entries without creating a
-parallel cache.
+sequence or status updates.
 
 The View receives only borrowed `const lv_image_dsc_t *` descriptors for the
 duration of the Runtime-owned cache. It never owns or releases pixel
@@ -673,11 +671,11 @@ clears the borrowed neighbor and keeps the current image at `x == 0`.
 
 During that interval the Runtime retains only the newest value snapshot,
 using wrap-safe sequence comparison, and applies it once after the View reports
-interaction completion. Presentation detach settles any pending interaction,
-retires the surface borrow, and disconnects drawing; it does not reset the
-accepted sequence or destroy Runtime cache/player state. Typed state may keep
-reconciling while no surface is attached, older sequences remain rejected, and
-reattach renders the current Runtime snapshot and cache.
+interaction completion. Leave settles any pending interaction, hides each
+native image and clears its source, retires surface borrows, then destroys the
+cache, player, timers, tokens, surface, and visit Runtime. Typed Wallpaper state
+received while the page is inactive cannot materialize or refresh page assets;
+a later entry starts a fresh visit and posts a fresh catalog request.
 
 The permanent rejected edges are:
 
@@ -725,11 +723,11 @@ Wallpaper runtime -> public BSP animation API -> read-only storage
 
 It is limited to loading an animated item's first frame and full-screen
 playback. The public BSP player owns exactly three fixed RGB565 PSRAM slots;
-the shared Runtime owns the player and frame tokens, polls borrowed descriptors
+the active visit Runtime owns the player and frame tokens, polls borrowed descriptors
 in the LVGL context, and releases them only after `wallpaper_surface` reports
-draw completion or retirement. Presentation detach first retires any frame still
-borrowed by the surface, then removes drawing callbacks while retaining Runtime
-cache/player ownership. Its decode worker reads sequentially through the public EEPA decoder,
+draw completion or retirement. Leave first clears each native image source and
+retires any frame still borrowed by the surface, then destroys Runtime cache and
+player ownership. Its decode worker reads sequentially through the public EEPA decoder,
 publishes only CRC-verified ready frames, and never calls LVGL. Preview stop
 is asynchronous and fences its generation before the worker releases storage
 and frame resources. This exception does not relax any existing prohibition:
@@ -834,18 +832,27 @@ an accepted proximity availability risk: an untrusted requester can occupy the
 connection and repeatedly present the 30-second modal. It still cannot become
 Owner without observing and confirming the device-displayed MITM passkey.
 
-## 16. Resident Wallpaper, unified catalog, and gesture ownership
+## 16. Launcher root, single Wallpaper, and gesture ownership
 
-Wallpaper is the sole resident root. One typed Wallpaper stream carries the four
-compiled built-ins plus uploaded static and animated entries as a bounded
-previous/current/next window. Stable item ID is repository truth; browse and the
-Wallpaper management app do not own parallel indexes. Catalog and radio use
-separate epochs. Root mount requests catalog state only and cannot start BLE;
-the management page explicitly owns `RADIO_START`/`RADIO_STOP`.
+The current page topology is:
+
+```text
+startup -> launcher (only resident root)
+launcher -> wallpaper / weather / pomodoro / codex_usage
+app back -> launcher at the same selected item
+top-edge down on any page -> one global Settings Sheet overlay
+non-top down on wallpaper -> delete menu
+```
+
+One typed Wallpaper stream carries the four compiled built-ins plus uploaded
+static and animated entries as a bounded previous/current/next window. Stable
+item ID is repository truth. Each Wallpaper visit posts a fresh catalog request,
+warms at most one of three slots per tick, and owns radio only for that visit.
+There is no background Wallpaper root or second presentation.
 
 One gesture arena owns every press sequence at a 12-pixel direction lock. The
-priority is modal/current capture, Sheet control/open/top edge, bottom-edge
-Launcher, horizontal Wallpaper, page-local input, then tap. Ownership cannot
+priority is modal/current capture, Sheet control/open/top edge, non-top
+Wallpaper-local input, page-local input, then tap. Ownership cannot
 be stolen before RELEASE, PRESS_LOST, CANCEL or input reset, and one release
 causes at most one navigation. Navigation and edge geometry come from runtime
 display metrics rather than literal 464/466 values; fixed 466×466 image/BSP
@@ -867,6 +874,11 @@ input and cannot become a second gesture owner.
 
 The global Rebind modal lives on `lv_layer_top()` and wins gesture capture.
 Sheet motion, modal visibility and Wallpaper `WILL_LEAVE` pause animation playback.
-The shared runtime materializes at most three uploaded surfaces. All UI state
-remains pointer-free, and neither the root nor the modal gains access to Provider,
-repository, storage or BLE internals.
+The active visit runtime materializes at most three uploaded surfaces. All UI
+state remains pointer-free, and neither Launcher nor the modal gains access to
+Provider, repository, storage or BLE internals.
+
+The current corrective design is
+[`2026-08-15-launcher-root-single-wallpaper-design.md`](../superpowers/specs/2026-08-15-launcher-root-single-wallpaper-design.md).
+The older Wallpaper-root/global-settings design remains frozen historical
+material and is not an active architecture contract.

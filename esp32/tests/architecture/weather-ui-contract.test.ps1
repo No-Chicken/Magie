@@ -8,6 +8,12 @@ $viewHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/weather/weather_view.h')
 $controller = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/weather/weather_controller.c')
+$uiSource = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/ui.c')
+$startup = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/pages/ui_page_startup.c')
+$wallpaperApp = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/apps/wallpaper/wallpaper_app.c')
 $stateHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_state.h')
 $commandHeader = Get-Content -Raw -LiteralPath (
@@ -84,6 +90,12 @@ if ($controller -notmatch
     $controller -notmatch
     'lv_lib_pm_goto_root_ex\s*\(\s*"launcher"') {
     throw 'Weather confirmed exit must pop right or fall back to Launcher root'
+}
+if ($uiSource -notmatch
+        'lv_lib_pm_set_resident_root\s*\(\s*"launcher"\s*,\s*NULL' -or
+    $startup -notmatch 'goto_root_ex\s*\(\s*"launcher"' -or
+    $wallpaperApp -notmatch '\.name\s*=\s*"wallpaper"') {
+    throw 'Weather does not share the Launcher-root single-Wallpaper shell'
 }
 if (($controller | Select-String -Pattern 'APP_UI_CMD_HOLD_CANCEL' -AllMatches).
     Matches.Count -lt 2) {

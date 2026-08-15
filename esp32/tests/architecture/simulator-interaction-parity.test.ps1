@@ -266,8 +266,9 @@ if ($wallpaperView -match
     throw 'Wallpaper launcher icon must not use the first wallpaper thumbnail'
 }
 if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper"' -or
-    $wallpaperApp -match 'wallpaper_manage' -or
+    $wallpaperApp.Contains(('wallpaper_' + 'manage')) -or
     [regex]::Matches($wallpaperSurface, 'lv_image_create\s*\(').Count -ne 3 -or
+    $wallpaperSurface -notmatch 'lv_image_set_src\s*\(' -or
     $wallpaperSurface -notmatch 'lv_obj_invalidate\s*\(' -or
     $wallpaperView -notmatch 'wallpaper_surface_build\s*\(' -or
     $wallpaperView -notmatch 'wallpaper_surface_render\s*\(' -or
@@ -633,7 +634,8 @@ foreach ($firmwareTest in @(
     'domain_models_test.c',
     'app_interaction_bindings_test.c',
     'wallpaper_catalog_task_test.c',
-    'wallpaper_root_test.c',
+    'wallpaper_runtime_test.c',
+    'wallpaper_surface_test.c',
     'wallpaper_rebind_modal_test.c'
 )) {
     if (-not (Test-Path -LiteralPath (
