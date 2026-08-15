@@ -217,6 +217,16 @@ chosen first; the 12-pixel movement then locks the axis and direction:
 - an unsupported direction is consumed or cancelled by its origin owner and
   never transferred to another owner.
 
+Axis equality is deliberately horizontal-first, preserving the current
+router contract: once either absolute delta reaches 12 pixels,
+`abs(dx) >= abs(dy)` locks horizontal, including exact diagonal equality;
+vertical locks only when `abs(dy) > abs(dx)`. For a top-edge origin, an equal
+diagonal therefore remains owned and consumed by the global Settings sensor,
+but horizontal classification cancels the Settings candidate: it does not open
+the Sheet and cannot transfer to the page, carousel, or delete. For a non-top
+Wallpaper origin, the same equal diagonal locks the horizontal carousel and
+cannot become delete.
+
 After axis lock, ownership is immutable. In particular, a top-edge press may
 never fall through to Wallpaper delete, even if the Sheet fails to build or
 the finger later leaves the edge band. A non-top press may never open Settings.
@@ -234,8 +244,8 @@ and axis lock; it is not the delete commit threshold.
 
 1. The user selects Wallpaper in Launcher and Launcher pushes `wallpaper`.
 2. The page builds one native Wallpaper view. No duplicate root screen exists.
-3. App activation initializes and attaches the runtime for this visit, then
-   posts `APP_UI_CMD_WALLPAPER_CATALOG_REQUEST` once.
+3. After the view build succeeds, the visit-scoped controller initializes and
+   attaches the runtime and immediately makes catalog post attempt 1.
 4. `task_wallpaper` publishes the current typed carousel state.
 5. Active Wallpaper state ingress rejects stale sequences and reconciles the
    three desired slots.
@@ -299,9 +309,23 @@ and axis lock; it is not the delete commit threshold.
 - If native image creation fails, show `Wallpaper unavailable` on the single
   page while keeping Settings and Back usable. Teardown any partial surface;
   retry only on a later clean entry.
-- If the catalog request cannot be posted, retain the page shell, show a
-  recoverable unavailable/loading status, and use the existing bounded retry
-  policy. Do not materialize stale state from a previous visit.
+- The Wallpaper controller owns a visit-scoped catalog-post retry, with fixed
+  constants of 20 ms between attempts and three total attempts. A successful
+  view build makes attempt 1 immediately. Only a post failure creates the
+  one-shot 20 ms retry timer for attempt 2 or 3. Success cancels the timer and
+  forbids duplicate requests for that visit. Every timer carries the visit
+  generation/token and rejects a callback that does not match the active
+  visit.
+- If all three catalog post attempts fail, retain the page shell and show
+  `Catalog unavailable` in the existing empty/status chrome. Do not start cache
+  warming, descriptor materialization, an animation player, or Wallpaper radio
+  ownership. The page remains usable for Settings and Back; this exhausted
+  visit does not restart the retry. A later new entry creates a new visit
+  generation and receives its own three-attempt allowance.
+- Back, leave, destroy, and any failed or partial view build cancel the catalog
+  retry timer. A callback already queued from an old generation performs no
+  post and no UI mutation. Stale state from a previous visit is not
+  materialized.
 - If one descriptor fails to materialize, mark only that cache slot failed.
   Keep the last stable current descriptor visible and reject a move to the
   failed neighbor.
@@ -377,8 +401,15 @@ mechanism only, not a page to restore.
 - Before Wallpaper entry, spies observe zero catalog requests from the UI
   visit, zero materializations, zero player creations, zero cache/player
   timers, and zero `lv_image_set_src()` Wallpaper refreshes.
-- Entry posts one catalog request, creates one native surface, warms at most one
-  slot per paced tick, and renders the authoritative selected item.
+- Entry creates one native surface and makes catalog attempt 1 immediately
+  after successful build. A failed post retries after 20 ms, for three total
+  attempts; the first success stops retry. State then warms at most one slot
+  per paced tick and renders the authoritative selected item.
+- Catalog retry tests cover attempts 1 and 2 failing with attempt 3 succeeding;
+  all three attempts failing with unavailable chrome and zero
+  cache/player/radio start; Back and failed build producing zero late posts;
+  re-entry rejecting the old visit timer while granting the new visit its own
+  three attempts; and first-attempt success producing no duplicate post.
 - Back destroys the active runtime/cache/player/surface and returns to the same
   Launcher selected app. Re-entry makes a fresh catalog request and does not
   reuse descriptor pointers from the destroyed visit.
@@ -394,6 +425,10 @@ mechanism only, not a page to restore.
   pixels, diagonal equality, reversal after lock, finger movement across the
   band, press lost, input reset, cancel, trailing click, transition start, and
   modal preemption.
+- Exact diagonal equality is asserted horizontal-first: a top-edge equality is
+  consumed by the Settings sensor but cancels without opening or falling
+  through, while a non-top Wallpaper equality routes to carousel and never to
+  delete.
 - Settings open during static display, slide, pending acknowledgement, and
   animation pauses safely and resumes or settles without rebuilding the page.
 - Partial image, runtime, Sheet, and player construction failures leave Back
