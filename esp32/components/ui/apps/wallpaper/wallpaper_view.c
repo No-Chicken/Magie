@@ -1,6 +1,5 @@
 #include "wallpaper_view.h"
 
-#include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,13 +8,8 @@
 
 #include "ui_fonts.h"
 #include "ui_metrics.h"
-#include "wallpaper_rgb565_blit.h"
-
 #ifdef ESP_PLATFORM
-#include "bsp_display_mask.h"
-#include "bsp_eebadge.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 static const char *TAG = "wallpaper_view";
 #define WALLPAPER_INPUT_LOG(...) ESP_LOGI(TAG, __VA_ARGS__)
 #else
@@ -23,11 +17,10 @@ static const char *TAG = "wallpaper_view";
 #endif
 
 static lv_obj_t *s_parent;
+static wallpaper_surface_t s_surface;
 static lv_obj_t *s_input_target;
 static lv_obj_t *s_current_image;
 static lv_obj_t *s_neighbor_image;
-static const lv_image_dsc_t *s_current_source;
-static const lv_image_dsc_t *s_neighbor_source;
 static lv_obj_t *s_footer;
 static lv_obj_t *s_status;
 static lv_obj_t *s_detail;
@@ -76,17 +69,9 @@ static int32_t s_current_y;
 static int32_t s_vertical_settle_target;
 static bool s_reveal_latched;
 static bool s_consume_trailing_click;
-static uint8_t s_preview_slot;
-static uint32_t s_preview_sequence;
-static uint8_t s_preview_retired_slots[3];
-static uint32_t s_preview_retired_sequences[3];
-static uint8_t s_preview_retired_count;
 static uint16_t s_horizontal_position_updates;
 static uint32_t s_last_position_tick;
 static uint32_t s_max_position_gap_ms;
-#ifdef ESP_PLATFORM
-static uint8_t s_blit_diagnostic_count;
-#endif
 
 static int32_t wallpaper_view_extent(void)
 {
@@ -193,199 +178,6 @@ static bool valid(lv_obj_t *object)
     return object != NULL && lv_obj_is_valid(object);
 }
 
-#ifdef ESP_PLATFORM
-static size_t composite_rgb565_surface(
-    uint16_t *pixels,
-    int32_t x_start, int32_t y_start,
-    int32_t x_end, int32_t y_end,
-    lv_obj_t *surface,
-    const lv_image_dsc_t *source_descriptor)
-{
-    if (pixels == NULL || !valid(surface) ||
-        lv_obj_has_flag(surface, LV_OBJ_FLAG_HIDDEN) ||
-        source_descriptor == NULL ||
-        source_descriptor->data == NULL ||
-        source_descriptor->header.cf != LV_COLOR_FORMAT_RGB565 ||
-        source_descriptor->header.w == 0U ||
-        source_descriptor->header.h == 0U ||
-        (source_descriptor->header.stride & 1U) != 0U ||
-        x_start < 0 || y_start < 0 ||
-        x_end <= x_start || y_end <= y_start ||
-        x_end - x_start > UINT16_MAX ||
-        y_end - y_start > UINT16_MAX) {
-        return 0U;
-    }
-
-    lv_area_t surface_area;
-    lv_obj_get_coords(surface, &surface_area);
-    lv_area_t copy_area = {
-        .x1 = surface_area.x1 > x_start
-                  ? surface_area.x1 : x_start,
-        .y1 = surface_area.y1 > y_start
-                  ? surface_area.y1 : y_start,
-        .x2 = surface_area.x2 < x_end - 1
-                  ? surface_area.x2 : x_end - 1,
-        .y2 = surface_area.y2 < y_end - 1
-                  ? surface_area.y2 : y_end - 1,
-    };
-    if (copy_area.x1 > copy_area.x2 ||
-        copy_area.y1 > copy_area.y2) {
-        return 0U;
-    }
-
-    wallpaper_rgb565_target_t target = {
-        .pixels = pixels,
-        .stride_pixels = (size_t)(x_end - x_start),
-        .width = (uint16_t)(x_end - x_start),
-        .height = (uint16_t)(y_end - y_start),
-    };
-    const wallpaper_rgb565_source_t source = {
-        .pixels = (const uint16_t *)source_descriptor->data,
-        .stride_pixels = source_descriptor->header.stride / 2U,
-        .width = source_descriptor->header.w,
-        .height = source_descriptor->header.h,
-    };
-    const int32_t surface_width =
-        surface_area.x2 - surface_area.x1 + 1;
-    const int32_t surface_height =
-        surface_area.y2 - surface_area.y1 + 1;
-    const int32_t source_origin_x =
-        ((int32_t)source.width - surface_width) / 2;
-    const int32_t source_origin_y =
-        ((int32_t)source.height - surface_height) / 2;
-    size_t copied_pixels = 0U;
-    for (int32_t y = copy_area.y1; y <= copy_area.y2; ++y) {
-        int32_t disc_left = 0;
-        int32_t disc_right = 0;
-        if (!bsp_display_disc_row_span(
-                y, source.width, source.height,
-                &disc_left, &disc_right)) {
-            continue;
-        }
-        const int32_t row_left =
-            copy_area.x1 > disc_left
-                ? copy_area.x1 : disc_left;
-        const int32_t row_right =
-            copy_area.x2 + 1 < disc_right
-                ? copy_area.x2 + 1 : disc_right;
-        if (row_left >= row_right) {
-            continue;
-        }
-        if ((source_descriptor->header.flags &
-                LV_IMAGE_FLAGS_USER1) != 0U) {
-            copied_pixels +=
-                wallpaper_rgb565_copy_rect_under_nonzero(
-                    &target,
-                    row_left - x_start,
-                    y - y_start,
-                    &source,
-                    source_origin_x +
-                        row_left - surface_area.x1,
-                    source_origin_y + y - surface_area.y1,
-                    (uint16_t)(row_right - row_left),
-                    1U);
-        } else {
-            copied_pixels +=
-                wallpaper_rgb565_copy_rect_under_nonzero_swapped(
-                    &target,
-                    row_left - x_start,
-                    y - y_start,
-                    &source,
-                    source_origin_x +
-                        row_left - surface_area.x1,
-                    source_origin_y + y - surface_area.y1,
-                    (uint16_t)(row_right - row_left),
-                    1U);
-        }
-    }
-    return copied_pixels;
-}
-
-static void compose_rgb565_before_submit(
-    uint16_t *pixels,
-    int32_t x_start, int32_t y_start,
-    int32_t x_end, int32_t y_end,
-    void *user_ctx)
-{
-    (void)user_ctx;
-    const int64_t started_us = esp_timer_get_time();
-    size_t copied_pixels = composite_rgb565_surface(
-        pixels, x_start, y_start, x_end, y_end,
-        s_current_image, s_current_source);
-    copied_pixels += composite_rgb565_surface(
-        pixels, x_start, y_start, x_end, y_end,
-        s_neighbor_image, s_neighbor_source);
-    if (s_blit_diagnostic_count < 8U) {
-        ESP_LOGI(
-            TAG,
-            "EEBADGE_WALLPAPER_COMPOSE seq=%u copied=%u "
-            "elapsed_us=%" PRId64 " area=%d,%d..%d,%d",
-            (unsigned)s_blit_diagnostic_count++,
-            (unsigned)copied_pixels,
-            esp_timer_get_time() - started_us,
-            x_start, y_start, x_end, y_end);
-    }
-}
-#endif
-
-static void set_image_source(
-    lv_obj_t *image,
-    const lv_image_dsc_t **slot,
-    const lv_image_dsc_t *source)
-{
-    if (!valid(image) || slot == NULL || *slot == source) {
-        return;
-    }
-#if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
-    lv_obj_invalidate(image);
-    *slot = source;
-    lv_obj_invalidate(image);
-#else
-    *slot = source;
-    lv_image_set_src(image, source);
-#endif
-}
-
-static void release_preview_frames(void)
-{
-    if (s_callbacks != NULL &&
-        s_callbacks->frame_draw_complete != NULL) {
-        if (s_preview_sequence != 0U) {
-            s_callbacks->frame_draw_complete(
-                s_preview_slot, s_preview_sequence,
-                s_callbacks->context);
-        }
-        for (uint8_t index = 0U;
-             index < s_preview_retired_count; ++index) {
-            s_callbacks->frame_draw_complete(
-                s_preview_retired_slots[index],
-                s_preview_retired_sequences[index],
-                s_callbacks->context);
-        }
-    }
-    s_preview_slot = 0U;
-    s_preview_sequence = 0U;
-    s_preview_retired_count = 0U;
-}
-
-static void preview_draw_post_cb(lv_event_t *event)
-{
-    (void)event;
-    if (s_preview_retired_count == 0U ||
-        s_callbacks == NULL ||
-        s_callbacks->frame_draw_complete == NULL) {
-        return;
-    }
-    for (uint8_t index = 0U;
-         index < s_preview_retired_count; ++index) {
-        s_callbacks->frame_draw_complete(
-            s_preview_retired_slots[index],
-            s_preview_retired_sequences[index],
-            s_callbacks->context);
-    }
-    s_preview_retired_count = 0U;
-}
-
 static void show(lv_obj_t *object, bool visible)
 {
     if (!valid(object)) {
@@ -396,6 +188,19 @@ static void show(lv_obj_t *object, bool visible)
     } else {
         lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+static bool render_surface_sources(void)
+{
+    return wallpaper_surface_render(
+        &s_surface,
+        &(wallpaper_surface_render_t){
+            .current = s_data.current_image,
+            .incoming = s_data.neighbor_image,
+            .incoming_direction =
+                s_data.neighbor_image != NULL
+                    ? s_data.neighbor_direction : 0,
+        });
 }
 
 static void reset_horizontal_position_diagnostic(void)
@@ -474,8 +279,7 @@ static void clear_horizontal_neighbor(void)
         lv_obj_set_pos(s_current_image, 0, 0);
     }
     if (valid(s_neighbor_image)) {
-        set_image_source(
-            s_neighbor_image, &s_neighbor_source, NULL);
+        (void)render_surface_sources();
         show(s_neighbor_image, false);
         lv_obj_set_pos(s_neighbor_image, 0, 0);
     }
@@ -505,8 +309,10 @@ static bool bind_horizontal_neighbor(
     s_data.neighbor_item_id = neighbor->item_id;
     s_data.neighbor_direction = neighbor->direction;
     s_data.neighbor_failed = false;
-    set_image_source(
-        s_neighbor_image, &s_neighbor_source, neighbor->image);
+    if (!render_surface_sources()) {
+        clear_horizontal_neighbor();
+        return false;
+    }
     show(s_neighbor_image, true);
     lv_obj_set_pos(
         s_neighbor_image,
@@ -1329,32 +1135,6 @@ static bool create_hold_arc(lv_obj_t *parent)
     return true;
 }
 
-static lv_obj_t *create_image(lv_obj_t *parent)
-{
-#if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
-    lv_obj_t *image = lv_obj_create(parent);
-#else
-    lv_obj_t *image = lv_image_create(parent);
-#endif
-    if (image == NULL) {
-        return NULL;
-    }
-    lv_obj_set_size(
-        image, wallpaper_view_extent(),
-        wallpaper_view_extent());
-#if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
-    lv_obj_remove_flag(
-        image, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_opa(image, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(image, 0, 0);
-    lv_obj_set_style_pad_all(image, 0, 0);
-#else
-    lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CENTER);
-#endif
-    lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
-    return image;
-}
-
 static bool create_empty_icon(lv_obj_t *parent)
 {
     s_empty_icon = lv_obj_create(parent);
@@ -1370,10 +1150,12 @@ static bool create_empty_icon(lv_obj_t *parent)
 
 static bool create_view(lv_obj_t *parent)
 {
-    s_input_target = lv_obj_create(parent);
-    if (s_input_target == NULL) {
+    if (!wallpaper_surface_build(&s_surface, parent, NULL)) {
         return false;
     }
+    s_input_target = s_surface.root;
+    s_current_image = s_surface.current_image;
+    s_neighbor_image = s_surface.incoming_image;
     lv_obj_set_size(
         s_input_target, wallpaper_view_extent(),
         wallpaper_view_extent());
@@ -1388,13 +1170,18 @@ static bool create_view(lv_obj_t *parent)
         s_input_target, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_input_target, 0, 0);
     lv_obj_set_style_pad_all(s_input_target, 0, 0);
-    s_current_image = create_image(s_input_target);
-    s_neighbor_image = create_image(s_input_target);
-    if (s_current_image == NULL || s_neighbor_image == NULL) {
-        return false;
+    lv_obj_t *images[] = {
+        s_surface.current_image,
+        s_surface.incoming_image,
+        s_surface.frame_image,
+    };
+    for (size_t index = 0U;
+         index < sizeof(images) / sizeof(images[0]); ++index) {
+        lv_obj_set_size(
+            images[index], wallpaper_view_extent(),
+            wallpaper_view_extent());
     }
-    lv_obj_add_event_cb(
-        s_current_image, preview_draw_post_cb, LV_EVENT_DRAW_POST, NULL);
+    show(s_surface.frame_image, false);
     register_input_events();
 
     s_footer = text(
@@ -1462,13 +1249,6 @@ static bool create_view(lv_obj_t *parent)
         !create_hold_arc(parent)) {
         return false;
     }
-#if defined(LV_IMAGE_HEADER_MAGIC) && defined(ESP_PLATFORM)
-    WALLPAPER_INPUT_LOG("EEBADGE_WALLPAPER_COMPOSE create_view");
-    if (bsp_display_set_rgb565_pre_submit_callback(
-            compose_rgb565_before_submit, NULL) != ESP_OK) {
-        return false;
-    }
-#endif
     return true;
 }
 
@@ -1477,19 +1257,17 @@ static void update_view(void)
     if (!valid(s_input_target)) {
         return;
     }
-    if (s_data.mode != WALLPAPER_VIEW_MODE_PREVIEW) {
-        release_preview_frames();
-    }
-    set_image_source(
-        s_current_image, &s_current_source, s_data.current_image);
+    (void)render_surface_sources();
     show(
         s_current_image,
         !s_data.cache_loading && s_data.current_image != NULL);
-    set_image_source(
-        s_neighbor_image, &s_neighbor_source, s_data.neighbor_image);
     show(
         s_neighbor_image,
         !s_data.cache_loading && s_data.neighbor_image != NULL);
+    show(
+        s_surface.frame_image,
+        s_data.mode == WALLPAPER_VIEW_MODE_PREVIEW &&
+            s_surface.frame_borrowed);
 
     if (!s_pressed && !s_settling &&
         !s_release_pending &&
@@ -1962,25 +1740,14 @@ bool wallpaper_view_set_preview_frame(
     const lv_image_dsc_t *image, uint8_t slot, uint32_t sequence)
 {
     if (s_data.mode != WALLPAPER_VIEW_MODE_PREVIEW ||
-        !valid(s_current_image) || image == NULL || sequence == 0U) {
+        !valid(s_surface.frame_image) || image == NULL || sequence == 0U) {
         return false;
     }
-    if (s_preview_sequence != 0U) {
-        if (s_preview_retired_count >=
-            sizeof(s_preview_retired_slots) /
-                sizeof(s_preview_retired_slots[0])) {
-            return false;
-        }
-        s_preview_retired_slots[s_preview_retired_count] =
-            s_preview_slot;
-        s_preview_retired_sequences[s_preview_retired_count++] =
-            s_preview_sequence;
+    if (!wallpaper_surface_set_frame(
+            &s_surface, image, slot, sequence)) {
+        return false;
     }
-    s_preview_slot = slot;
-    s_preview_sequence = sequence;
-    s_data.current_image = image;
-    set_image_source(s_current_image, &s_current_source, image);
-    show(s_current_image, true);
+    show(s_surface.frame_image, true);
     return true;
 }
 
@@ -1989,26 +1756,47 @@ bool wallpaper_view_interaction_active(void)
     return s_interaction_active;
 }
 
+wallpaper_surface_t *wallpaper_view_surface(void)
+{
+    return s_surface.root != NULL ? &s_surface : NULL;
+}
+
+bool wallpaper_view_sync_surface(void)
+{
+    if (!render_surface_sources()) {
+        return false;
+    }
+    lv_obj_set_pos(s_current_image, 0, s_current_y);
+    lv_obj_set_pos(
+        s_neighbor_image,
+        s_data.neighbor_image == NULL
+            ? 0
+            : (s_data.neighbor_direction > 0
+                   ? wallpaper_view_extent()
+                   : -wallpaper_view_extent()),
+        s_current_y);
+    return true;
+}
+
+bool wallpaper_view_delete_revealed(void)
+{
+    return s_current_y >= WALLPAPER_VIEW_DELETE_REVEAL_PX &&
+           (s_delete_reveal_requested || s_reveal_latched ||
+            s_reveal_intent != WALLPAPER_REVEAL_INTENT_IDLE);
+}
+
 void wallpaper_view_stop(void)
 {
-#ifdef ESP_PLATFORM
-    (void)bsp_display_set_rgb565_pre_submit_callback(NULL, NULL);
-#endif
-    release_preview_frames();
     unregister_input_events();
     delete_ack_timer();
     delete_reveal_ack_timer();
     delete_close_retry_timer();
     cancel_animations();
+    wallpaper_surface_destroy(&s_surface);
     s_parent = NULL;
     s_input_target = NULL;
     s_current_image = NULL;
     s_neighbor_image = NULL;
-    s_current_source = NULL;
-    s_neighbor_source = NULL;
-#ifdef ESP_PLATFORM
-    s_blit_diagnostic_count = 0U;
-#endif
     s_footer = NULL;
     s_status = NULL;
     s_detail = NULL;
@@ -2046,9 +1834,6 @@ void wallpaper_view_stop(void)
     s_vertical_settle_target = 0;
     s_reveal_latched = false;
     s_consume_trailing_click = false;
-    s_preview_slot = 0U;
-    s_preview_sequence = 0U;
-    s_preview_retired_count = 0U;
     s_horizontal_position_updates = 0U;
     s_last_position_tick = 0U;
     s_max_position_gap_ms = 0U;

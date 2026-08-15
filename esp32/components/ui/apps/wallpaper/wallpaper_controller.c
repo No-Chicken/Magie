@@ -122,14 +122,6 @@ static void preview_close(void *context)
     render();
 }
 
-static void preview_frame_draw_complete(
-    uint8_t slot, uint32_t sequence, void *context)
-{
-    (void)context;
-    wallpaper_runtime_preview_frame_draw_complete(
-        &s_runtime, slot, sequence);
-}
-
 static const app_ui_wallpaper_slot_t *carousel_slot_at(
     const app_ui_wallpaper_state_t *state, uint8_t index)
 {
@@ -623,12 +615,18 @@ static const wallpaper_view_callbacks_t s_callbacks = {
     .hold_cancel = hold_cancel,
     .preview_request = preview_request,
     .preview_close = preview_close,
-    .frame_draw_complete = preview_frame_draw_complete,
     .interaction_complete = interaction_complete,
 };
 
 static void clean_view(void)
 {
+    wallpaper_surface_t *surface = wallpaper_view_surface();
+    if (surface != NULL && s_runtime.surface == surface &&
+        s_runtime.presentation == WALLPAPER_PRESENTATION_MANAGEMENT) {
+        wallpaper_runtime_set_obscured(&s_runtime, true);
+        wallpaper_runtime_detach(
+            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+    }
     wallpaper_view_stop();
     if (s_face != NULL && lv_obj_is_valid(s_face)) {
         lv_obj_clean(s_face);
@@ -714,6 +712,20 @@ static void render(void)
     format_status(&data, &runtime_snapshot);
     s_rendered = wallpaper_view_render_carousel(
         s_face, &data, &s_callbacks);
+    wallpaper_surface_t *surface = wallpaper_view_surface();
+    bool attached_surface = false;
+    if (s_rendered && surface != NULL && s_runtime.surface == NULL) {
+        s_rendered = wallpaper_runtime_attach(
+            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT, surface);
+        attached_surface = s_rendered;
+    }
+    if (s_rendered &&
+        (surface == NULL || s_runtime.surface != surface)) {
+        s_rendered = false;
+    }
+    if (s_rendered && attached_surface) {
+        s_rendered = wallpaper_view_sync_surface();
+    }
     if (!s_rendered) {
         clean_view();
     }
@@ -738,13 +750,13 @@ void wallpaper_controller_build(lv_obj_t *screen)
     if (!wallpaper_runtime_snapshot(&s_runtime, &snapshot)) {
         (void)wallpaper_runtime_init(&s_runtime, NULL);
     }
+    clean_view();
     if (!wallpaper_runtime_attach(
             &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT, NULL)) {
         return;
     }
     wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
     preview_stop();
-    clean_view();
     memset(&s_deferred_state, 0, sizeof(s_deferred_state));
     s_deferred_state_valid = false;
     s_session_active = true;
@@ -783,6 +795,14 @@ void wallpaper_controller_build(lv_obj_t *screen)
     s_rendered = false;
     wallpaper_runtime_set_cache_observer(
         &s_runtime, runtime_cache_changed, NULL);
+    render();
+    if (!s_rendered) {
+        wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
+        wallpaper_runtime_set_obscured(&s_runtime, true);
+        wallpaper_runtime_detach(
+            &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+        s_session_active = false;
+    }
 }
 
 void wallpaper_controller_destroy(void)

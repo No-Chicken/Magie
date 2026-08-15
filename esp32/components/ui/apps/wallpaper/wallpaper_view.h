@@ -8,6 +8,7 @@
 #include "gesture_router.h"
 #include "lvgl.h"
 #include "wallpaper_runtime.h"
+#include "wallpaper_surface.h"
 
 #define WALLPAPER_VIEW_TITLE_BYTES 32U
 #define WALLPAPER_VIEW_STATUS_BYTES 24U
@@ -96,8 +97,6 @@ typedef struct {
     void (*hold_cancel)(void *context);
     bool (*preview_request)(uint32_t item_id, void *context);
     void (*preview_close)(void *context);
-    void (*frame_draw_complete)(
-        uint8_t slot, uint32_t sequence, void *context);
     void (*interaction_complete)(void *context);
     void *context;
 } wallpaper_view_callbacks_t;
@@ -116,4 +115,7 @@ void wallpaper_view_apply_semantic_ack(
 void wallpaper_view_set_hold_progress(bool active, uint8_t percent);
 bool wallpaper_view_set_preview_frame(
     const lv_image_dsc_t *image, uint8_t slot, uint32_t sequence);
+wallpaper_surface_t *wallpaper_view_surface(void);
+bool wallpaper_view_sync_surface(void);
+bool wallpaper_view_delete_revealed(void);
 void wallpaper_view_stop(void);

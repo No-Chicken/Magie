@@ -11,6 +11,14 @@ $gestureSource = Get-Content -Raw (Join-Path $ui 'common/gesture_router.c')
 $metricsHeader = Get-Content -Raw (Join-Path $ui 'common/ui_metrics.h')
 $metricsSource = Get-Content -Raw (Join-Path $ui 'common/ui_metrics.c')
 $homeSource = Get-Content -Raw (Join-Path $ui 'pages/ui_page_home.c')
+$wallpaperRoot = Get-Content -Raw (
+    Join-Path $ui 'apps/wallpaper/wallpaper_root.c')
+$wallpaperSurface = Get-Content -Raw (
+    Join-Path $ui 'apps/wallpaper/wallpaper_surface.c')
+$wallpaperController = Get-Content -Raw (
+    Join-Path $ui 'apps/wallpaper/wallpaper_controller.c')
+$wallpaperApp = Get-Content -Raw (
+    Join-Path $ui 'apps/wallpaper/wallpaper_app.c')
 $launcher = Get-Content -Raw (Join-Path $ui 'pages/ui_page_launcher.c')
 $startup = Get-Content -Raw (Join-Path $ui 'pages/ui_page_startup.c')
 $lifecycle = Get-Content -Raw (Join-Path $ui 'common/ui_page_lifecycle.c')
@@ -65,8 +73,8 @@ if ($pmHeader -notmatch 'lv_lib_pm_set_resident_root\s*\(' -or
     $pmSource -notmatch 'LV_EVENT_SCREEN_UNLOADED' -or
     $pmSource -notmatch 's_resident_hide_owed' -or
     $uiSource -notmatch
-        'lv_lib_pm_set_resident_root\s*\(\s*"home"\s*,\s*ui_page_home_wallpaper_did_hide') {
-    throw 'Home is not retained as the sole screen root with deferred hide cleanup'
+        'lv_lib_pm_set_resident_root\s*\(\s*"wallpaper"\s*,\s*wallpaper_root_did_hide') {
+    throw 'Wallpaper is not retained as the sole screen root with deferred hide cleanup'
 }
 if ($pmSource -notmatch
         '(?s)bool\s+lv_lib_pm_transition_active\s*\([^)]*\)\s*\{.*?s_destroy_timer\s*!=\s*NULL\s*\|\|\s*s_resident_hide_owed') {
@@ -114,20 +122,19 @@ if (-not $uiCmake.Contains('common/ui_metrics.c')) {
     throw 'ui_metrics.c is not registered in the UI component'
 }
 
-if ($startup -notmatch 'lv_lib_pm_goto_root_ex\s*\(\s*"home"') {
-    throw 'Startup does not install Home as the root'
+if ($startup -notmatch 'lv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"') {
+    throw 'Startup does not install Wallpaper as the root'
 }
-if ($homeSource -notmatch '(?s)GESTURE_OWNER_LAUNCHER.*?lv_lib_pm_push_ex\s*\(\s*"launcher"\s*,\s*LV_LIB_PM_TRANSITION_UP') {
-    throw 'Home bottom swipe does not push Launcher upward'
+if ($wallpaperRoot -notmatch '(?s)GESTURE_OWNER_LAUNCHER.*?lv_lib_pm_push_ex\s*\(\s*"launcher"\s*,\s*LV_LIB_PM_TRANSITION_UP') {
+    throw 'Wallpaper bottom swipe does not push Launcher upward'
 }
-if ($homeSource -notmatch 'Wallpaper unavailable' -or
-    $homeSource -notmatch
-        's_wallpaper_available\s*&&\s*ui_page_home_wallpaper_input_locked') {
-    throw 'Wallpaper build failure does not visibly degrade while preserving Home shell input'
+if ($wallpaperRoot -notmatch 'Wallpaper unavailable' -or
+    $wallpaperRoot -notmatch 's_surface_ready\s*=\s*wallpaper_surface_build') {
+    throw 'Wallpaper root build failure does not visibly degrade'
 }
 if ($launcher -notmatch '(?s)lv_lib_pm_push_ex\s*\(.*?LV_LIB_PM_TRANSITION_LEFT' -or
     $launcher -notmatch 'lv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_DOWN') {
-    throw 'Launcher does not push apps left and pop down to Home'
+    throw 'Launcher does not push apps left and pop down to Wallpaper'
 }
 if ($launcher -notmatch '(?s)owner\s*!=\s*GESTURE_OWNER_NONE.*?s_consume_trailing_click\s*=\s*true.*?lv_indev_wait_release') {
     throw 'Launcher axis-lock sequences can still fall through to app CLICKED'
@@ -149,8 +156,8 @@ foreach ($controllerPath in @(
     if ($controller -notmatch
             'ESP_ERR_NOT_FOUND' -or
         $controller -notmatch
-            'lv_lib_pm_goto_root_ex\s*\(\s*"home"') {
-        throw "Empty app stack does not fall back to Home: $controllerPath"
+            'lv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"') {
+        throw "Empty app stack does not fall back to Wallpaper: $controllerPath"
     }
     $destroyName = [IO.Path]::GetFileNameWithoutExtension($controllerPath)
     $destroyName = $destroyName -replace '_controller$', ''
@@ -158,11 +165,35 @@ foreach ($controllerPath in @(
         $controller,
         "(?ms)^void ${destroyName}_controller_destroy\s*\([^)]*\)\s*\{" +
         '(?<Body>.*?)^\}')
+    $destroyBusinessPattern = if ($controllerPath -eq
+            'apps/wallpaper/wallpaper_controller.c') {
+        'APP_UI_CMD_|post_radio_stop\s*\('
+    } else {
+        'APP_UI_CMD_|deactivate_session\s*\(|post_radio_stop\s*\(|preview_stop\s*\('
+    }
     if (-not $destroy.Success -or
-        $destroy.Groups['Body'].Value -match
-            'APP_UI_CMD_|deactivate_session\s*\(|post_radio_stop\s*\(|preview_stop\s*\(') {
+        $destroy.Groups['Body'].Value -match $destroyBusinessPattern) {
         throw "Delayed destroy still performs app business lifecycle: $controllerPath"
     }
+}
+if ($wallpaperApp -notmatch '(?s)\.name\s*=\s*"wallpaper_manage".*?\.build\s*=\s*wallpaper_controller_build') {
+    throw 'Launcher Wallpaper page is not the management presentation'
+}
+foreach ($nativeToken in @(
+    'wallpaper_surface_build', 'wallpaper_surface_render',
+    'wallpaper_surface_set_frame')) {
+    if (-not $wallpaperView.Contains($nativeToken)) {
+        throw "Wallpaper management does not use native surface API: $nativeToken"
+    }
+}
+if ($wallpaperView -match
+        'bsp_display_set_rgb565_pre_submit_callback|compose_rgb565_before_submit|wallpaper_rgb565_blit') {
+    throw 'Wallpaper management retains the display pre-submit compositor'
+}
+if ([regex]::Matches($wallpaperSurface, 'lv_image_create\s*\(').Count -lt 3 -or
+    $wallpaperController -notmatch
+        '(?s)wallpaper_view_surface\s*\(.*?wallpaper_runtime_attach\s*\(.*?WALLPAPER_PRESENTATION_MANAGEMENT') {
+    throw 'Wallpaper management is not physically attached to three native LVGL images'
 }
 if ($lifecycle -notmatch '(?s)will_leave.*?deactivate' -or
     $lifecycle -notmatch '(?s)did_enter.*?activate') {
@@ -176,11 +207,11 @@ if ($appRegistry -match 'lv_lib_pm_set_observer\s*\(') {
 }
 
 $sheet = Get-Content -Raw (Join-Path $ui 'common/lv_lib_sheet.c')
-$navigationText = $pmSource + $gestureSource + $homeSource + $launcher +
+$navigationText = $pmSource + $gestureSource + $wallpaperRoot + $launcher +
     $startup + $lifecycle + $sheet + $homeWallpaper + $homePanel + $modal +
     $wallpaperView + $pomodoroView + $pageTransition
 if ($navigationText -match '(?<![0-9])(?:464|466)(?![0-9])') {
     throw 'Navigation/gesture code retains a literal 464/466 metric'
 }
 
-Write-Output 'EEBADGE_HOME_NAVIGATION_OK root=home stack=launcher+app transitions=4 arena=single threshold=12 metrics=runtime'
+Write-Output 'EEBADGE_HOME_NAVIGATION_OK root=wallpaper stack=launcher+app transitions=4 arena=single threshold=12 metrics=runtime management=native'

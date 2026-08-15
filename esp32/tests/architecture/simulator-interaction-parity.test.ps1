@@ -13,6 +13,10 @@ $wallpaperView = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.c')
 $wallpaperHeader = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/wallpaper/wallpaper_view.h')
+$wallpaperSurface = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'apps/wallpaper/wallpaper_surface.c')
+$wallpaperApp = Get-Content -Raw -LiteralPath (
+    Join-Path $uiRoot 'apps/wallpaper/wallpaper_app.c')
 $pomodoroView = Get-Content -Raw -LiteralPath (
     Join-Path $uiRoot 'apps/pomodoro/pomodoro_view.c')
 $pomodoroHeader = Get-Content -Raw -LiteralPath (
@@ -261,6 +265,17 @@ if ($wallpaperView -match
     'lv_image_set_src\s*\(\s*image\s*,\s*s_images\[0\]') {
     throw 'Wallpaper launcher icon must not use the first wallpaper thumbnail'
 }
+if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper_manage"' -or
+    [regex]::Matches($wallpaperSurface, 'lv_image_create\s*\(').Count -lt 3 -or
+    $wallpaperView -notmatch 'wallpaper_surface_build\s*\(' -or
+    $wallpaperView -notmatch 'wallpaper_surface_render\s*\(' -or
+    $wallpaperView -notmatch 'wallpaper_surface_set_frame\s*\(') {
+    throw 'Wallpaper management does not share the native LVGL surface'
+}
+if ($wallpaperView -match
+        'bsp_display_set_rgb565_pre_submit_callback|compose_rgb565_before_submit|wallpaper_rgb565_blit') {
+    throw 'Wallpaper management retains the firmware-only compositor path'
+}
 
 foreach ($token in @(
     'lv_obj_set_size(tile, 112, 112)',
@@ -476,8 +491,8 @@ foreach ($name in @('wallpaper', 'pomodoro', 'codex_usage')) {
     if ($controller -notmatch
         '\blv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_RIGHT' -or
         $controller -notmatch
-        '\blv_lib_pm_goto_root_ex\s*\(\s*"home"') {
-        throw 'App controller does not pop right with Home fallback'
+        '\blv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"') {
+        throw 'App controller does not pop right with Wallpaper fallback'
     }
     if ($controller -match
         '\blv_lib_pm_goto\s*\(\s*"launcher"\s*\)') {
