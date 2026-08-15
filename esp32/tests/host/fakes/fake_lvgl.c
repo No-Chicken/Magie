@@ -152,7 +152,11 @@ lv_obj_t *lv_arc_create(lv_obj_t *parent)
 
 lv_obj_t *lv_slider_create(lv_obj_t *parent)
 {
-    return lv_obj_create(parent);
+    lv_obj_t *slider = lv_obj_create(parent);
+    if (slider != NULL) {
+        slider->flags |= LV_OBJ_FLAG_CLICKABLE;
+    }
+    return slider;
 }
 
 void lv_slider_set_range(lv_obj_t *object, int32_t minimum, int32_t maximum)
@@ -160,6 +164,12 @@ void lv_slider_set_range(lv_obj_t *object, int32_t minimum, int32_t maximum)
     (void)object;
     (void)minimum;
     (void)maximum;
+}
+
+void lv_slider_set_orientation(lv_obj_t *object, int32_t orientation)
+{
+    (void)object;
+    (void)orientation;
 }
 
 void lv_slider_set_value(lv_obj_t *object, int32_t value, int32_t animation)
@@ -257,6 +267,14 @@ void lv_obj_set_y(lv_obj_t *object, int32_t y)
 {
     if (lv_obj_is_valid(object)) {
         object->align_y = y;
+    }
+}
+
+void lv_obj_set_align(lv_obj_t *object, int32_t align)
+{
+    if (lv_obj_is_valid(object)) {
+        object->align = align;
+        object->align_set = true;
     }
 }
 

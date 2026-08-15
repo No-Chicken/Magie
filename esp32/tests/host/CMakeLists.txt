@@ -131,6 +131,26 @@ add_custom_target(wallpaper_rebind_modal_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_rebind_modal_test>
     DEPENDS wallpaper_rebind_modal_test)
 
+add_executable(global_settings_sheet_test
+    global_settings_sheet_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_sheet.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_global_settings_sheet.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_settings_panel.c)
+target_compile_features(global_settings_sheet_test PRIVATE c_std_11)
+target_compile_options(global_settings_sheet_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(global_settings_sheet_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/svc/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/pages)
+add_custom_target(global_settings_sheet_test_run ALL
+    COMMAND $<TARGET_FILE:global_settings_sheet_test>
+    DEPENDS global_settings_sheet_test)
+
 add_executable(wallpaper_catalog_task_test
     wallpaper_catalog_task_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c

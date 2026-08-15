@@ -18,6 +18,8 @@ idf_component_register(
         "pages/ui_page_home_wallpaper.c"
         "pages/ui_wallpaper_rebind_modal.c"
         "pages/ui_page_home_panel.c"
+        "pages/ui_settings_panel.c"
+        "pages/ui_global_settings_sheet.c"
         "pages/ui_page_launcher.c"
         "pages/ui_page_settings.c"
         "apps/wallpaper/wallpaper_app.c"

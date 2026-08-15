@@ -5,7 +5,7 @@
 #include "common/app_registry.h"
 #include "common/ui_page_lifecycle.h"
 #include "pages/ui_page_startup.h"
-#include "pages/ui_page_home_panel.h"
+#include "pages/ui_global_settings_sheet.h"
 #include "pages/ui_wallpaper_rebind_modal.h"
 #include "pages/ui_page_settings.h"
 #include "pages/ui_page_launcher.h"
@@ -27,7 +27,8 @@ static void ui_poll_timer(lv_timer_t *t)
     app_ui_msg_t msg;
     while (app_ui_receive(&msg, 0) == ESP_OK) {
         if (msg.type == APP_UI_STATE_BATTERY) {
-            ui_page_home_panel_set_battery(msg.payload.battery.percent);
+            ui_global_settings_sheet_set_battery(
+                msg.payload.battery.percent);
             continue;
         }
         if (msg.type == APP_UI_STATE_WALLPAPER) {

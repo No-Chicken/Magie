@@ -173,6 +173,7 @@ typedef enum {
 #define LV_STATE_ANY (1U << 8)
 #define LV_STATE_PRESSED (1U << 9)
 #define LV_STATE_DISABLED (1U << 10)
+#define LV_STATE_CHECKED (1U << 11)
 
 #define LV_ALIGN_CENTER 0
 #define LV_ALIGN_TOP_MID 1
@@ -198,6 +199,7 @@ typedef enum {
 #define LV_IMAGE_ALIGN_CENTER 9
 #define LV_IMAGE_ALIGN_COVER 14
 #define LV_GRAD_DIR_VER 1
+#define LV_SLIDER_ORIENTATION_VERTICAL 1
 
 #define LV_IMAGE_DECLARE(name) extern const lv_image_dsc_t name
 #define LV_FONT_DECLARE(name) extern const lv_font_t name
@@ -211,6 +213,7 @@ lv_obj_t *lv_slider_create(lv_obj_t *parent);
 lv_obj_t *lv_image_create(lv_obj_t *parent);
 lv_obj_t *lv_roller_create(lv_obj_t *parent);
 void lv_slider_set_range(lv_obj_t *object, int32_t minimum, int32_t maximum);
+void lv_slider_set_orientation(lv_obj_t *object, int32_t orientation);
 void lv_slider_set_value(lv_obj_t *object, int32_t value, int32_t animation);
 int32_t lv_slider_get_value(const lv_obj_t *object);
 void lv_obj_delete(lv_obj_t *object);
@@ -222,6 +225,7 @@ void lv_obj_set_height(lv_obj_t *object, int32_t height);
 void lv_obj_set_pos(lv_obj_t *object, int32_t x, int32_t y);
 void lv_obj_set_x(lv_obj_t *object, int32_t x);
 void lv_obj_set_y(lv_obj_t *object, int32_t y);
+void lv_obj_set_align(lv_obj_t *object, int32_t align);
 int32_t lv_obj_get_y(const lv_obj_t *object);
 void lv_obj_scroll_to_y(lv_obj_t *object, int32_t y, int32_t animation);
 int32_t lv_obj_get_scroll_y(const lv_obj_t *object);
