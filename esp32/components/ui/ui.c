@@ -10,6 +10,7 @@
 #include "pages/ui_page_settings.h"
 #include "pages/ui_page_launcher.h"
 #include "apps/wallpaper/wallpaper_app.h"
+#include "apps/wallpaper/wallpaper_controller.h"
 #include "apps/wallpaper/wallpaper_root.h"
 #include "apps/weather/weather_app.h"
 #include "apps/pomodoro/pomodoro_app.h"
@@ -19,11 +20,48 @@
 #include "bsp_eebadge.h"
 #include "lvgl.h"
 
+static void global_settings_obscured_changed(
+    bool obscured, void *context)
+{
+    (void)context;
+    wallpaper_root_set_settings_obscured(obscured);
+    wallpaper_controller_set_settings_obscured(obscured);
+}
+
+static const ui_global_settings_sheet_callbacks_t
+    s_global_settings_callbacks = {
+        .obscured_changed = global_settings_obscured_changed,
+        .context = NULL,
+    };
+
+static void global_settings_page_will_leave(
+    const char *page_name, void *context)
+{
+    (void)page_name;
+    (void)context;
+    ui_global_settings_sheet_close();
+}
+
+static const ui_page_lifecycle_global_t s_global_page_lifecycle = {
+    .will_leave = global_settings_page_will_leave,
+    .did_enter = NULL,
+    .context = NULL,
+};
+
+static void ensure_global_settings(void)
+{
+    if (ui_global_settings_sheet_sensor() == NULL) {
+        (void)ui_global_settings_sheet_init(
+            &s_global_settings_callbacks);
+    }
+}
+
 /* Channel 1: drain the business->UI data queue. This timer callback runs in
    the LVGL task, so updating widgets here needs no display lock. */
 static void ui_poll_timer(lv_timer_t *t)
 {
     (void)t;
+    ensure_global_settings();
     app_ui_msg_t msg;
     while (app_ui_receive(&msg, 0) == ESP_OK) {
         if (msg.type == APP_UI_STATE_BATTERY) {
@@ -97,6 +135,8 @@ void ui_init(void)
     app_registry_register(&codex_usage_app);
     lv_lib_pm_register(codex_usage_app.page);
     ui_page_lifecycle_install(&s_wallpaper_lifecycle);
+    ui_page_lifecycle_install_global(&s_global_page_lifecycle);
+    ensure_global_settings();
 
     lv_timer_create(ui_poll_timer, 20, NULL);
 

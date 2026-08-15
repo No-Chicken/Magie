@@ -4,11 +4,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_registry.h"
+#include "lv_lib_pm.h"
 #include "svc_power.h"
 #include "svc_settings.h"
 #include "ui_global_settings_sheet.h"
 #include "ui_helpers.h"
 #include "ui_metrics.h"
+#include "ui_page_lifecycle.h"
 #include "ui_settings_panel.h"
 
 const lv_font_t font_icon_32 = {.line_height = 32U};
@@ -313,38 +316,212 @@ static void test_modal_block_has_priority_and_closes_drag_once(void)
 }
 
 typedef struct {
-    const char *name;
     uint32_t build_count;
     uint32_t activate_count;
     uint32_t deactivate_count;
-    int32_t scroll;
-    int32_t selection;
-    uint32_t animation_token;
-    bool player_active;
+    uint32_t state_value;
+    lv_obj_t *screen;
 } covered_page_probe_t;
+
+enum {
+    COVERED_WALLPAPER = 0,
+    COVERED_LAUNCHER,
+    COVERED_WALLPAPER_MANAGE,
+    COVERED_WEATHER,
+    COVERED_POMODORO,
+    COVERED_CODEX_USAGE,
+    COVERED_PAGE_COUNT,
+};
+
+static covered_page_probe_t s_page_probes[COVERED_PAGE_COUNT];
+
+#define DEFINE_PROBE_PAGE(symbol, page_index, page_name)                 \
+    static void symbol##_build(lv_obj_t *screen)                         \
+    {                                                                    \
+        ++s_page_probes[page_index].build_count;                         \
+        s_page_probes[page_index].screen = screen;                       \
+    }                                                                    \
+    static const lv_lib_pm_page_t symbol = {                             \
+        .name = page_name,                                               \
+        .build = symbol##_build,                                         \
+    }
+
+DEFINE_PROBE_PAGE(s_wallpaper_page, COVERED_WALLPAPER, "wallpaper");
+DEFINE_PROBE_PAGE(s_launcher_page, COVERED_LAUNCHER, "launcher");
+DEFINE_PROBE_PAGE(
+    s_wallpaper_manage_page, COVERED_WALLPAPER_MANAGE,
+    "wallpaper_manage");
+DEFINE_PROBE_PAGE(s_weather_page, COVERED_WEATHER, "weather");
+DEFINE_PROBE_PAGE(s_pomodoro_page, COVERED_POMODORO, "pomodoro");
+DEFINE_PROBE_PAGE(
+    s_codex_usage_page, COVERED_CODEX_USAGE, "codex_usage");
+
+static bool probe_icon(lv_obj_t *parent)
+{
+    return parent != NULL;
+}
+
+static void probe_state(const app_ui_msg_t *message)
+{
+    assert(message != NULL);
+    size_t index = COVERED_PAGE_COUNT;
+    if (message->app_id == APP_ID_WALLPAPER) {
+        index = COVERED_WALLPAPER_MANAGE;
+    } else if (message->app_id == APP_ID_WEATHER) {
+        index = COVERED_WEATHER;
+    } else if (message->app_id == APP_ID_POMODORO) {
+        index = COVERED_POMODORO;
+    } else if (message->app_id == APP_ID_CODEX_USAGE) {
+        index = COVERED_CODEX_USAGE;
+    }
+    assert(index < COVERED_PAGE_COUNT);
+    s_page_probes[index].state_value = message->sequence;
+}
+
+#define DEFINE_PROBE_APP(symbol, app_identifier, page_symbol, page_index) \
+    static void symbol##_activate(void)                                  \
+    {                                                                    \
+        ++s_page_probes[page_index].activate_count;                      \
+    }                                                                    \
+    static void symbol##_deactivate(void)                                \
+    {                                                                    \
+        ++s_page_probes[page_index].deactivate_count;                    \
+    }                                                                    \
+    static const ui_app_descriptor_t symbol = {                          \
+        .app_id = app_identifier,                                        \
+        .display_name = #symbol,                                         \
+        .page = &page_symbol,                                            \
+        .render_launcher_icon = probe_icon,                              \
+        .on_state = probe_state,                                         \
+        .activate = symbol##_activate,                                   \
+        .deactivate = symbol##_deactivate,                               \
+    }
+
+DEFINE_PROBE_APP(
+    s_wallpaper_app, APP_ID_WALLPAPER, s_wallpaper_manage_page,
+    COVERED_WALLPAPER_MANAGE);
+DEFINE_PROBE_APP(
+    s_weather_app, APP_ID_WEATHER, s_weather_page, COVERED_WEATHER);
+DEFINE_PROBE_APP(
+    s_pomodoro_app, APP_ID_POMODORO, s_pomodoro_page,
+    COVERED_POMODORO);
+DEFINE_PROBE_APP(
+    s_codex_usage_app, APP_ID_CODEX_USAGE, s_codex_usage_page,
+    COVERED_CODEX_USAGE);
+
+static void wallpaper_will_leave(void)
+{
+    ++s_page_probes[COVERED_WALLPAPER].deactivate_count;
+}
+
+static void wallpaper_did_enter(void)
+{
+    ++s_page_probes[COVERED_WALLPAPER].activate_count;
+}
+
+static void wallpaper_did_hide(void) {}
+
+static void global_page_will_leave(const char *page_name, void *context)
+{
+    assert(page_name != NULL);
+    assert(context == s_page_probes);
+    ui_global_settings_sheet_close();
+}
 
 static void test_explicit_lifecycle_preserves_every_covered_page(void)
 {
     reset_fixture();
-    assert(ui_global_settings_sheet_init(&s_callbacks));
-    covered_page_probe_t pages[] = {
-        {"wallpaper", 1U, 1U, 0U, 17, 2, 91U, true},
-        {"launcher", 1U, 1U, 0U, 33, 1, 0U, false},
-        {"wallpaper_manage", 1U, 1U, 0U, 8, 3, 72U, true},
-        {"weather", 1U, 1U, 0U, 61, 4, 0U, false},
-        {"pomodoro", 1U, 1U, 0U, 12, 5, 0U, true},
-        {"codex_usage", 1U, 1U, 0U, 49, 6, 0U, false},
+    memset(s_page_probes, 0, sizeof(s_page_probes));
+    lv_lib_pm_init();
+    app_registry_init();
+    assert(lv_lib_pm_register(&s_wallpaper_page) == ESP_OK);
+    assert(lv_lib_pm_register(&s_launcher_page) == ESP_OK);
+    assert(lv_lib_pm_register(&s_wallpaper_manage_page) == ESP_OK);
+    assert(lv_lib_pm_register(&s_weather_page) == ESP_OK);
+    assert(lv_lib_pm_register(&s_pomodoro_page) == ESP_OK);
+    assert(lv_lib_pm_register(&s_codex_usage_page) == ESP_OK);
+    assert(app_registry_register(&s_wallpaper_app) == ESP_OK);
+    assert(app_registry_register(&s_weather_app) == ESP_OK);
+    assert(app_registry_register(&s_pomodoro_app) == ESP_OK);
+    assert(app_registry_register(&s_codex_usage_app) == ESP_OK);
+    const ui_page_lifecycle_resident_t resident = {
+        .page_name = "wallpaper",
+        .will_leave = wallpaper_will_leave,
+        .did_enter = wallpaper_did_enter,
     };
-    for (size_t index = 0U;
-         index < sizeof(pages) / sizeof(pages[0]); ++index) {
-        covered_page_probe_t before = pages[index];
-        assert(ui_global_settings_sheet_open());
+    ui_page_lifecycle_install(&resident);
+    const ui_page_lifecycle_global_t global = {
+        .will_leave = global_page_will_leave,
+        .did_enter = NULL,
+        .context = s_page_probes,
+    };
+    ui_page_lifecycle_install_global(&global);
+    assert(lv_lib_pm_set_resident_root(
+               "wallpaper", wallpaper_did_hide) == ESP_OK);
+    assert(ui_global_settings_sheet_init(&s_callbacks));
+    const char *const page_names[COVERED_PAGE_COUNT] = {
+        "wallpaper", "launcher", "wallpaper_manage", "weather",
+        "pomodoro", "codex_usage",
+    };
+    const app_id_t app_ids[] = {
+        APP_ID_WALLPAPER, APP_ID_WEATHER,
+        APP_ID_POMODORO, APP_ID_CODEX_USAGE,
+    };
+    const app_ui_state_type_t state_types[] = {
+        APP_UI_STATE_WALLPAPER, APP_UI_STATE_WEATHER,
+        APP_UI_STATE_POMODORO, APP_UI_STATE_CODEX_USAGE,
+    };
+    for (size_t index = 0U; index < COVERED_PAGE_COUNT; ++index) {
+        assert(lv_lib_pm_goto_direct(page_names[index]) == ESP_OK);
         fake_lvgl_finish_animations();
-        ui_global_settings_sheet_close();
+        fake_lvgl_fire_timers();
+        assert(strcmp(lv_lib_pm_current(), page_names[index]) == 0);
+        lv_obj_set_x(
+            s_page_probes[index].screen, 7 + (int32_t)index);
+        if (index >= COVERED_WALLPAPER_MANAGE) {
+            const size_t app_index = index - COVERED_WALLPAPER_MANAGE;
+            app_ui_msg_t state = APP_UI_MSG_INITIALIZER(
+                app_ids[app_index], state_types[app_index]);
+            state.sequence = 0xA500U + (uint32_t)index;
+            assert(app_registry_route_state(&state));
+        }
+        const uint32_t build_before = s_page_probes[index].build_count;
+        const uint32_t activate_before =
+            s_page_probes[index].activate_count;
+        const uint32_t deactivate_before =
+            s_page_probes[index].deactivate_count;
+        const uint32_t state_before = s_page_probes[index].state_value;
+        lv_obj_t *const screen_before = s_page_probes[index].screen;
+
+        drag_top_edge_down(5, 110);
         fake_lvgl_finish_animations();
-        assert(memcmp(&pages[index], &before, sizeof(before)) == 0);
+        assert(ui_global_settings_sheet_visible());
+        drag_sheet_up(110, 0);
+        fake_lvgl_finish_animations();
+        assert(strcmp(lv_lib_pm_current(), page_names[index]) == 0);
+        assert(s_page_probes[index].build_count == build_before);
+        assert(s_page_probes[index].activate_count == activate_before);
+        assert(s_page_probes[index].deactivate_count == deactivate_before);
+        assert(s_page_probes[index].state_value == state_before);
+        assert(s_page_probes[index].screen == screen_before);
+        assert(lv_obj_get_x(screen_before) == 7 + (int32_t)index);
     }
     assert(s_obscured_calls == 12U);
+
+    /* An asynchronous/app-driven navigation can race an open Sheet. The
+     * composite lifecycle closes the global owner before changing pages. */
+    drag_top_edge_down(5, 110);
+    fake_lvgl_finish_animations();
+    assert(ui_global_settings_sheet_visible());
+    const uint32_t codex_deactivate_before =
+        s_page_probes[COVERED_CODEX_USAGE].deactivate_count;
+    assert(lv_lib_pm_goto_direct("wallpaper") == ESP_OK);
+    fake_lvgl_finish_animations();
+    fake_lvgl_fire_timers();
+    assert(!ui_global_settings_sheet_visible());
+    assert(strcmp(lv_lib_pm_current(), "wallpaper") == 0);
+    assert(s_page_probes[COVERED_CODEX_USAGE].deactivate_count ==
+           codex_deactivate_before + 1U);
 
     ui_global_settings_sheet_close();
     ui_global_settings_sheet_cancel_input();
@@ -352,7 +529,7 @@ static void test_explicit_lifecycle_preserves_every_covered_page(void)
     ui_global_settings_sheet_deinit();
     assert(!ui_global_settings_sheet_visible());
     assert(!ui_global_settings_sheet_input_captured());
-    assert(s_obscured_calls == 12U);
+    assert(s_obscured_calls == 14U);
 }
 
 int main(void)

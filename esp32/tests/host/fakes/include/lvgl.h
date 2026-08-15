@@ -226,6 +226,7 @@ void lv_obj_set_pos(lv_obj_t *object, int32_t x, int32_t y);
 void lv_obj_set_x(lv_obj_t *object, int32_t x);
 void lv_obj_set_y(lv_obj_t *object, int32_t y);
 void lv_obj_set_align(lv_obj_t *object, int32_t align);
+int32_t lv_obj_get_x(const lv_obj_t *object);
 int32_t lv_obj_get_y(const lv_obj_t *object);
 void lv_obj_scroll_to_y(lv_obj_t *object, int32_t y, int32_t animation);
 int32_t lv_obj_get_scroll_y(const lv_obj_t *object);

@@ -23,6 +23,8 @@ $launcher = Get-Content -Raw (Join-Path $ui 'pages/ui_page_launcher.c')
 $startup = Get-Content -Raw (Join-Path $ui 'pages/ui_page_startup.c')
 $lifecycle = Get-Content -Raw (Join-Path $ui 'common/ui_page_lifecycle.c')
 $uiSource = Get-Content -Raw (Join-Path $ui 'ui.c')
+$globalSettings = Get-Content -Raw (
+    Join-Path $ui 'pages/ui_global_settings_sheet.c')
 $uiCmake = Get-Content -Raw (Join-Path $ui 'CMakeLists.txt')
 $appRegistry = Get-Content -Raw (Join-Path $ui 'common/app_registry.c')
 $homeWallpaper = Get-Content -Raw (
@@ -99,8 +101,33 @@ foreach ($arena in @(
         throw "Single-owner gesture arena missing: $arena"
     }
 }
-if ($gestureSource -notmatch '(?s)modal_capture.*?current_capture.*?sheet_control_hit.*?sheet_open.*?started_in_top.*?started_in_bottom.*?GESTURE_OWNER_WALLPAPER.*?GESTURE_OWNER_PAGE') {
+if ($gestureSource -notmatch '(?s)modal_capture.*?current_capture.*?sheet_control_hit.*?sheet_open.*?started_in_bottom.*?GESTURE_OWNER_WALLPAPER.*?GESTURE_OWNER_PAGE') {
     throw 'Gesture arena priority is not explicit and ordered'
+}
+if ($gestureSource -match 'started_in_top') {
+    throw 'Page-local gesture router still competes with global top-edge Settings ownership'
+}
+if ($globalSettings -notmatch
+        '(?s)lv_obj_t\s*\*top\s*=\s*lv_layer_top\s*\(\s*\).*?s_sensor\s*=\s*lv_obj_create\s*\(\s*top\s*\)' -or
+    $globalSettings -notmatch
+        'GESTURE_ROUTER_DIRECTION_LOCK_PX') {
+    throw 'Global Settings does not own the top-layer 12px gesture sensor'
+}
+if ($uiSource -notmatch
+        'ui_global_settings_sheet_init\s*\(' -or
+    $uiSource -notmatch
+        '(?s)obscured_changed.*?wallpaper_root_set_settings_obscured.*?wallpaper_controller_set_settings_obscured') {
+    throw 'ui_init does not install global Settings with attached Wallpaper obscuring'
+}
+if ($modal -notmatch
+        'ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)' -or
+    $modal -notmatch
+        'ui_global_settings_sheet_set_modal_blocked\s*\(\s*false\s*\)') {
+    throw 'Rebind modal does not explicitly outrank the global Settings sensor'
+}
+if ($wallpaperView -notmatch
+        'ui_metrics_top_edge\s*\(\s*\)') {
+    throw 'Wallpaper management does not reject reserved top-band fallthrough'
 }
 if ($wallpaperViewHeader -notmatch
         'WALLPAPER_VIEW_DIRECTION_LOCK_PX\s+GESTURE_ROUTER_DIRECTION_LOCK_PX') {
@@ -194,6 +221,12 @@ if ([regex]::Matches($wallpaperSurface, 'lv_image_create\s*\(').Count -lt 3 -or
 if ($lifecycle -notmatch '(?s)will_leave.*?deactivate' -or
     $lifecycle -notmatch '(?s)did_enter.*?activate') {
     throw 'Composite lifecycle observer no longer owns app activation'
+}
+if ($lifecycle -notmatch
+        '(?s)s_global\.will_leave.*?s_resident\.will_leave.*?deactivate' -or
+    $uiSource -notmatch
+        '(?s)global_settings_page_will_leave.*?ui_global_settings_sheet_close.*?ui_page_lifecycle_install_global') {
+    throw 'Page transition does not settle global Settings before local lifecycle'
 }
 if ($uiSource -match 'lv_lib_pm_set_observer\s*\(') {
     throw 'ui.c installed a competing page-manager observer'

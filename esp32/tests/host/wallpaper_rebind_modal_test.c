@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -7,6 +8,12 @@
 
 static app_ui_command_t s_commands[8];
 static size_t s_command_count;
+static bool s_settings_modal_blocked;
+
+void ui_global_settings_sheet_set_modal_blocked(bool blocked)
+{
+    s_settings_modal_blocked = blocked;
+}
 
 esp_err_t app_ui_command_post(const app_ui_command_t *command)
 {
@@ -37,12 +44,14 @@ static void test_modal_is_global_validated_and_command_only(void)
     fake_lvgl_reset();
     fake_lvgl_set_display_resolution(360, 400);
     s_command_count = 0U;
+    s_settings_modal_blocked = false;
     lv_obj_t *ordinary_screen = lv_obj_create(NULL);
     lv_screen_load(ordinary_screen);
     app_ui_msg_t state = pairing_state(
         APP_UI_WALLPAPER_REBIND_ARMED, "123456", 30U);
     state.sequence = 20U;
     ui_wallpaper_rebind_modal_state(&state);
+    assert(s_settings_modal_blocked);
 
     lv_obj_t *top = lv_layer_top();
     assert(top != NULL);
@@ -81,6 +90,7 @@ static void test_modal_is_global_validated_and_command_only(void)
     state.sequence = 21U;
     ui_wallpaper_rebind_modal_state(&state);
     assert(fake_lvgl_child_count(top) == 0U);
+    assert(!s_settings_modal_blocked);
 
     state = pairing_state(
         APP_UI_WALLPAPER_REBIND_PAIRING, "654321", 0U);
@@ -94,6 +104,7 @@ static void test_modal_is_global_validated_and_command_only(void)
     ui_wallpaper_rebind_modal_state(&state);
     overlay = fake_lvgl_child_at(top, 0U);
     assert(overlay != NULL);
+    assert(s_settings_modal_blocked);
     fake_lvgl_set_point(1, 1);
     (void)lv_obj_send_event(overlay, LV_EVENT_PRESSED, NULL);
     fake_lvgl_set_point(12, 1);
@@ -123,6 +134,7 @@ static void test_modal_is_global_validated_and_command_only(void)
     state.sequence = 24U;
     ui_wallpaper_rebind_modal_state(&state);
     assert(fake_lvgl_child_count(top) == 0U);
+    assert(!s_settings_modal_blocked);
     ui_wallpaper_rebind_modal_reset();
 }
 

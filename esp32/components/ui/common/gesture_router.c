@@ -17,13 +17,6 @@ void gesture_router_init(gesture_router_t *router)
     reset_router(router);
 }
 
-static bool started_in_top(const gesture_router_t *router,
-                           const gesture_router_input_t *input)
-{
-    return router->origin.y >= 0 &&
-           router->origin.y < input->top_edge_px;
-}
-
 static bool started_in_bottom(const gesture_router_t *router,
                               const gesture_router_input_t *input)
 {
@@ -74,9 +67,7 @@ gesture_owner_t gesture_router_update(
     }
 
     const bool horizontal = adx >= ady;
-    if (!horizontal && dy > 0 && started_in_top(router, input)) {
-        router->owner = GESTURE_OWNER_SETTINGS_SHEET;
-    } else if (!horizontal && dy < 0 &&
+    if (!horizontal && dy < 0 &&
                started_in_bottom(router, input)) {
         router->owner = GESTURE_OWNER_LAUNCHER;
     } else if (horizontal) {

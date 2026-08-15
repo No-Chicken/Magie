@@ -278,6 +278,11 @@ void lv_obj_set_align(lv_obj_t *object, int32_t align)
     }
 }
 
+int32_t lv_obj_get_x(const lv_obj_t *object)
+{
+    return lv_obj_is_valid(object) ? object->align_x : 0;
+}
+
 int32_t lv_obj_get_y(const lv_obj_t *object)
 {
     return lv_obj_is_valid(object) ? object->align_y : 0;

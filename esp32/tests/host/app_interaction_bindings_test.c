@@ -809,12 +809,14 @@ static void assert_hold_lifecycle_once(lv_obj_t *face)
     assert(fake_lvgl_event_count(face, LV_EVENT_INDEV_RESET) == 1U);
     assert(fake_lvgl_event_count(face, LV_EVENT_CANCEL) == 1U);
     reset_command_counts();
+    fake_lvgl_set_point(200, 200);
     assert(lv_obj_send_event(face, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
     assert(s_command_counts[APP_UI_CMD_HOLD_BEGIN] == 1U);
     assert(lv_obj_send_event(face, LV_EVENT_RELEASED, NULL) == LV_RESULT_OK);
     assert(s_command_counts[APP_UI_CMD_HOLD_RELEASE] == 1U);
 
     reset_command_counts();
+    fake_lvgl_set_point(200, 200);
     assert(lv_obj_send_event(face, LV_EVENT_PRESSED, NULL) == LV_RESULT_OK);
     assert(s_command_counts[APP_UI_CMD_HOLD_BEGIN] == 1U);
     assert(lv_obj_send_event(face, LV_EVENT_CANCEL, NULL) == LV_RESULT_OK);
@@ -7987,6 +7989,26 @@ static void test_management_native_surface_reuses_root_cache_and_delete_reveal(v
     assert(s_wallpaper_load_count == warm_loads);
     assert(fake_lvgl_image_source(surface->current_image) ==
            warm_descriptor);
+
+    wallpaper_controller_set_settings_obscured(true);
+    assert(runtime->obscured);
+    ++state.sequence;
+    wallpaper_controller_state(&state);
+    assert(runtime->obscured);
+    wallpaper_controller_set_settings_obscured(false);
+    assert(!runtime->obscured);
+
+    /* The top band belongs exclusively to the global Settings Sheet. Even
+     * when a stale/bubbled event reaches management, it must not reveal the
+     * delete surface or post page-local commands. */
+    reset_command_counts();
+    wallpaper_press(surface->root, 180, 5);
+    wallpaper_move(surface->root, 180, 100);
+    wallpaper_release(surface->root, 180, 100);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 0U);
+    assert(!wallpaper_view_delete_revealed());
+    assert(fake_lvgl_align_y(surface->current_image) == 0);
 
     reset_command_counts();
     wallpaper_press(surface->root, 180, 150);

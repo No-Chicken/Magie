@@ -4,8 +4,10 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $modal = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
     'components/ui/pages/ui_wallpaper_rebind_modal.c'))
-$homeWallpaper = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
-    'components/ui/pages/ui_page_home_wallpaper.c'))
+$wallpaperRoot = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+    'components/ui/apps/wallpaper/wallpaper_root.c'))
+$globalSettings = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
+    'components/ui/pages/ui_global_settings_sheet.c'))
 $uiSource = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
     'components/ui/ui.c'))
 $controller = Get-Content -Raw -LiteralPath (Join-Path $projectRoot (
@@ -90,19 +92,21 @@ foreach ($forbidden in @('status = "Pairing"', '"Code %.6s"')) {
     }
 }
 if ($uiSource -notmatch (
-        '(?s)ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\).*?' +
-        'ui_page_home_wallpaper_set_rebind_visible\s*\(.*?' +
-        'app_registry_route_state\s*\(\s*&msg\s*\)')) {
+        '(?s)if\s*\(\s*msg\.type\s*==\s*APP_UI_STATE_WALLPAPER\s*\)' +
+        '.*?app_registry_route_state\s*\(\s*&msg\s*\).*?' +
+        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\).*?' +
+        'wallpaper_root_set_rebind_visible\s*\(')) {
     throw 'Global modal is not routed independently of the active page'
 }
-if ($homeWallpaper -notmatch (
-        '(?s)ui_page_home_wallpaper_set_rebind_visible\s*\(.*?' +
-        'update_obscured\s*\(\s*\)') -or
-    $homeWallpaper -notmatch (
-        '(?s)static\s+void\s+update_obscured\s*\(.*?' +
-        's_rebind_obscured.*?if\s*\(\s*obscured\s*\).*?' +
-        'preview_stop\s*\(\s*\)')) {
-    throw 'Visible global modal does not obscure Home animation playback'
+if ($modal -notmatch
+        'ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)' -or
+    $wallpaperRoot -notmatch
+        '(?s)wallpaper_root_set_rebind_visible\s*\(.*?update_obscured\s*\(\s*\)') {
+    throw 'Visible global modal does not obscure the active Wallpaper presentation'
+}
+if ($globalSettings -notmatch
+        '(?s)ui_global_settings_sheet_set_modal_blocked\s*\(.*?cancel_gesture\s*\(\s*true\s*\).*?LV_OBJ_FLAG_HIDDEN') {
+    throw 'Rebind modal does not cancel and hide global Settings input first'
 }
 
 & (Join-Path (Split-Path -Parent $PSScriptRoot) (

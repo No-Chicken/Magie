@@ -291,6 +291,7 @@ static void reset_fixture(void)
     s_animation_frame_sequence = 0U;
     s_animation_player = (struct bsp_wallpaper_animation_player){0};
     wallpaper_root_set_rebind_visible(false);
+    wallpaper_root_set_settings_obscured(false);
 }
 
 static const app_ui_command_t *last_command(
@@ -756,6 +757,26 @@ static void test_surface_allocation_failure_keeps_navigation(void)
     wallpaper_runtime_deinit(wallpaper_runtime_shared());
 }
 
+static void test_settings_obscured_reason_survives_root_reentry(void)
+{
+    reset_fixture();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    wallpaper_root_page.build(screen);
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    assert(shared->presentation == WALLPAPER_PRESENTATION_BROWSE);
+
+    wallpaper_root_set_settings_obscured(true);
+    assert(shared->obscured);
+    wallpaper_root_did_enter();
+    assert(shared->obscured);
+
+    wallpaper_root_set_settings_obscured(false);
+    assert(!shared->obscured);
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(shared);
+}
+
 int main(void)
 {
     test_app_descriptor_is_management_and_state_feeds_runtime();
@@ -767,6 +788,7 @@ int main(void)
     test_animation_failure_is_fenced_per_item_and_generation();
     test_bottom_launcher_and_modal_input_lock();
     test_surface_allocation_failure_keeps_navigation();
+    test_settings_obscured_reason_survives_root_reentry();
     puts("EEBADGE_WALLPAPER_ROOT_OK root=resident cache=shared gesture=12px");
     return 0;
 }

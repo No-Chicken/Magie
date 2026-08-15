@@ -13,6 +13,7 @@ static bool s_surface_ready;
 static bool s_attached;
 static bool s_leaving;
 static bool s_rebind_visible;
+static bool s_settings_obscured;
 static bool s_observing_runtime;
 static bool s_preview_syncing;
 typedef struct {
@@ -46,10 +47,11 @@ static void update_obscured(void)
     wallpaper_runtime_t *shared = runtime();
     bool obscured = true;
     if (shared->presentation == WALLPAPER_PRESENTATION_BROWSE) {
-        obscured = s_leaving || s_rebind_visible || !s_attached;
+        obscured = s_leaving || s_rebind_visible ||
+                   s_settings_obscured || !s_attached;
     } else if (shared->presentation ==
                WALLPAPER_PRESENTATION_MANAGEMENT) {
-        obscured = s_rebind_visible;
+        obscured = s_rebind_visible || s_settings_obscured;
     }
     wallpaper_runtime_set_obscured(shared, obscured);
 }
@@ -358,6 +360,15 @@ void wallpaper_root_set_rebind_visible(bool visible)
     }
     update_obscured();
     if (!visible) {
+        sync_preview(NULL);
+    }
+}
+
+void wallpaper_root_set_settings_obscured(bool obscured)
+{
+    s_settings_obscured = obscured;
+    update_obscured();
+    if (!obscured) {
         sync_preview(NULL);
     }
 }

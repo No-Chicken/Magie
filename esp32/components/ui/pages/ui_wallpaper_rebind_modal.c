@@ -7,6 +7,7 @@
 
 #include "lvgl.h"
 #include "gesture_router.h"
+#include "ui_global_settings_sheet.h"
 #include "ui_metrics.h"
 
 #define REBIND_MODAL_MOVE_CANCEL_PX \
@@ -233,9 +234,12 @@ void ui_wallpaper_rebind_modal_state(const app_ui_msg_t *message)
     const app_ui_wallpaper_state_t *state = &message->payload.wallpaper;
     if (!state_visible(state)) {
         destroy_modal();
+        ui_global_settings_sheet_set_modal_blocked(false);
         return;
     }
+    ui_global_settings_sheet_set_modal_blocked(true);
     if (!create_modal()) {
+        ui_global_settings_sheet_set_modal_blocked(false);
         return;
     }
     char countdown[8];
@@ -249,6 +253,7 @@ void ui_wallpaper_rebind_modal_state(const app_ui_msg_t *message)
 void ui_wallpaper_rebind_modal_reset(void)
 {
     destroy_modal();
+    ui_global_settings_sheet_set_modal_blocked(false);
     s_state_sequence = 0U;
     s_state_seen = false;
 }

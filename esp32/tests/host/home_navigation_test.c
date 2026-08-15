@@ -362,23 +362,19 @@ static void test_sheet_membership_and_home_arena(void)
 
     send_pointer(screen, LV_EVENT_PRESSED, 180, 5);
     send_pointer(screen, LV_EVENT_PRESSING, 180, 220);
-    assert(lv_lib_sheet_is_dragging(sheet));
-    assert(lv_obj_get_y(sheet) == 0);
-    assert(lv_obj_get_scroll_y(sheet) == 185);
-    send_pointer(screen, LV_EVENT_RELEASED, 180, 220);
-    assert(lv_lib_sheet_is_open(sheet));
-    assert(lv_lib_sheet_is_dragging(sheet));
-    assert(fake_lvgl_all_animations_have_duration(
-        LV_LIB_SHEET_ANIM_MS));
-    fake_lvgl_finish_animations();
-    assert(lv_obj_get_y(sheet) == 0);
-    assert(lv_obj_get_scroll_y(sheet) == 0);
     assert(!lv_lib_sheet_is_dragging(sheet));
+    assert(lv_obj_get_y(sheet) == 0);
+    assert(lv_obj_get_scroll_y(sheet) == 400);
+    send_pointer(screen, LV_EVENT_RELEASED, 180, 220);
+    assert(!lv_lib_sheet_is_open(sheet));
+    assert(!lv_lib_sheet_is_dragging(sheet));
+    assert(lv_obj_get_y(sheet) == 0);
+    assert(lv_obj_get_scroll_y(sheet) == 400);
 
     send_pointer(screen, LV_EVENT_PRESSED, 180, 200);
     send_pointer(screen, LV_EVENT_PRESSING, 220, 200);
     send_pointer(screen, LV_EVENT_RELEASED, 220, 200);
-    assert(s_wallpaper_moves == 1U);
+    assert(s_wallpaper_moves == 2U);
 
     lv_lib_sheet_set_open(sheet, false, false);
     send_pointer(s_panel_control, LV_EVENT_PRESSED, 180, 10);
@@ -387,7 +383,7 @@ static void test_sheet_membership_and_home_arena(void)
     assert(!lv_lib_sheet_is_dragging(sheet));
     assert(lv_obj_get_y(sheet) == 0);
     assert(lv_obj_get_scroll_y(sheet) == 400);
-    assert(s_wallpaper_moves == 1U);
+    assert(s_wallpaper_moves == 2U);
     assert(s_push_count == 1U);
 
     s_modal_visible = true;
@@ -404,7 +400,7 @@ static void test_sheet_membership_and_home_arena(void)
     send_pointer(screen, LV_EVENT_PRESSED, 180, 200);
     send_pointer(screen, LV_EVENT_PRESSING, 200, 200);
     send_pointer(screen, LV_EVENT_RELEASED, 200, 200);
-    assert(s_wallpaper_moves == 1U);
+    assert(s_wallpaper_moves == 2U);
 
     s_transition_active = false;
     send_pointer(screen, LV_EVENT_PRESSED, 180, 5);
@@ -560,7 +556,7 @@ static void test_home_wallpaper_failure_degrades_without_bricking_shell(void)
     send_pointer(screen, LV_EVENT_PRESSED, 180, 5);
     send_pointer(screen, LV_EVENT_PRESSING, 180, 220);
     send_pointer(screen, LV_EVENT_RELEASED, 180, 220);
-    assert(lv_lib_sheet_is_open(sheet));
+    assert(!lv_lib_sheet_is_open(sheet));
 
     ui_page_home.destroy();
     lv_obj_delete(screen);

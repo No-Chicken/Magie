@@ -802,6 +802,16 @@ static void input_event_cb(lv_event_t *event)
         interrupt_settle_for_new_gesture();
         lv_point_t point;
         read_point(&point);
+        if (point.y >= 0 && point.y < ui_metrics_top_edge()) {
+            /* The retained top-layer Settings sensor owns this reserved
+             * band. Fail closed if LVGL bubbles or replays the press to the
+             * management surface; it must never become delete/hold input. */
+            s_pressed = false;
+            s_interaction_active = false;
+            s_consume_trailing_click = true;
+            lv_indev_wait_release(lv_indev_active());
+            return;
+        }
         wallpaper_view_drag_begin(&s_drag, point.x, point.y);
         s_consume_trailing_click = false;
         s_drag_base_y = s_current_y;

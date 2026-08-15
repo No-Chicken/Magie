@@ -134,7 +134,10 @@ add_custom_target(wallpaper_rebind_modal_test_run ALL
 add_executable(global_settings_sheet_test
     global_settings_sheet_test.c
     fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/app_registry.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_pm.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/lv_lib_sheet.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_page_lifecycle.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_global_settings_sheet.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages/ui_settings_panel.c)
@@ -143,6 +146,7 @@ target_compile_options(global_settings_sheet_test PRIVATE
     -Wall -Wextra -Werror)
 target_include_directories(global_settings_sheet_test PRIVATE
     fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
     ${EEBADGE_PROJECT_ROOT}/components/svc/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts

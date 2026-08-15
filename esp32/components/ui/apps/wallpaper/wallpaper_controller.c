@@ -31,6 +31,7 @@ static bool s_state_seen;
 static bool s_reentry_requires_newer;
 static bool s_session_sequence_floor_valid;
 static bool s_radio_requested;
+static bool s_settings_obscured;
 static lv_timer_t *s_radio_stop_retry_timer;
 
 static void render(void);
@@ -41,6 +42,14 @@ static void preview_stop(void);
 static void radio_stop_retry_timer_cb(lv_timer_t *timer);
 static bool post_command(
     app_ui_command_type_t type, uint32_t item_id);
+static bool rebind_active_for(
+    const app_ui_wallpaper_state_t *state);
+
+static bool management_obscured(
+    const app_ui_wallpaper_state_t *state)
+{
+    return s_settings_obscured || rebind_active_for(state);
+}
 
 static void cancel_radio_stop_retry(void)
 {
@@ -770,7 +779,7 @@ void wallpaper_controller_build(lv_obj_t *screen)
         s_state_seen = snapshot.state_seen;
     }
     wallpaper_runtime_set_obscured(
-        &s_runtime, rebind_active_for(&s_state));
+        &s_runtime, management_obscured(&s_state));
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     s_face = lv_obj_create(screen);
@@ -828,7 +837,7 @@ void wallpaper_controller_enter(void)
         return;
     }
     wallpaper_runtime_set_obscured(
-        &s_runtime, rebind_active_for(&s_state));
+        &s_runtime, management_obscured(&s_state));
     if (s_face != NULL && lv_obj_is_valid(s_face)) {
         wallpaper_runtime_set_cache_observer(
             &s_runtime, runtime_cache_changed, NULL);
@@ -847,6 +856,16 @@ void wallpaper_controller_enter(void)
         post_command(APP_UI_CMD_WALLPAPER_RADIO_START, 0U)) {
         s_radio_requested = true;
         cancel_radio_stop_retry();
+    }
+}
+
+void wallpaper_controller_set_settings_obscured(bool obscured)
+{
+    s_settings_obscured = obscured;
+    if (s_runtime.initialized &&
+        s_runtime.presentation == WALLPAPER_PRESENTATION_MANAGEMENT) {
+        wallpaper_runtime_set_obscured(
+            &s_runtime, management_obscured(&s_state));
     }
 }
 
@@ -882,7 +901,7 @@ static void apply_state_message(const app_ui_msg_t *message)
         return;
     }
     wallpaper_runtime_set_obscured(
-        &s_runtime, rebind_active_for(&snapshot.state));
+        &s_runtime, management_obscured(&snapshot.state));
     if (incoming.exit_requested != 0U || incoming.page == 0U) {
         s_state = snapshot.state;
         s_state_sequence = snapshot.state_sequence;

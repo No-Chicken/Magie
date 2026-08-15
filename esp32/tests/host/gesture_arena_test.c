@@ -50,7 +50,17 @@ static void test_priority_edges_and_suppression(void)
     assert(gesture_router_press(&router, &input) == GESTURE_OWNER_NONE);
     input.point.y += 12;
     assert(gesture_router_update(&router, &input) ==
-           GESTURE_OWNER_SETTINGS_SHEET);
+           GESTURE_OWNER_NONE);
+    gesture_router_cancel(&router);
+
+    /* The global top-layer sensor owns top-edge discovery. A page-local
+     * router must never independently claim the same press sequence. */
+    input = input_at(233, 20);
+    input.page_local = true;
+    assert(gesture_router_press(&router, &input) == GESTURE_OWNER_NONE);
+    input.point.y += 80;
+    assert(gesture_router_update(&router, &input) ==
+           GESTURE_OWNER_PAGE);
     gesture_router_cancel(&router);
 
     input = input_at(233, 233);
@@ -174,6 +184,6 @@ int main(void)
     test_threshold_tie_and_one_time_axis_lock();
     test_priority_edges_and_suppression();
     test_modal_current_capture_and_cancel_cleanup();
-    puts("EEBADGE_GESTURE_ARENA_OK threshold=12 owner=single edges=top+bottom cleanup=4");
+    puts("EEBADGE_GESTURE_ARENA_OK threshold=12 owner=single edges=global-top+local-bottom cleanup=4");
     return 0;
 }
