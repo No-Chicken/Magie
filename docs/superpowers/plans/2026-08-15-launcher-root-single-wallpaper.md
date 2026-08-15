@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Work only in `C:\Users\landin\Desktop\kingham\EEBadge-fw-integration-main-dev`; Task 1 starts from fixed HEAD `56145c9` and every later task starts from the reviewed commit produced by the preceding task.
+- Work only in `C:\Users\landin\Desktop\kingham\EEBadge-fw-integration-main-dev`. The execution base is the commit that contains the final reviewed version of this plan: before Task 1, require `git rev-parse HEAD` to equal `git log -1 --format=%H -- docs/superpowers/plans/2026-08-15-launcher-root-single-wallpaper.md`. Every later task starts from the reviewed commit produced by the preceding task.
 - Do not edit, stage, restore, or commit `.superpowers/sdd/progress.md`; its pre-existing modification belongs to the parent workflow.
 - Launcher is the only default and resident root. Startup and every `ESP_ERR_NOT_FOUND` app fallback target the exact page name `launcher`.
 - The Launcher descriptor `Wallpaper` opens exactly one ordinary page named `wallpaper`; no registered or navigable `wallpaper_manage` page may remain after Task 2.
@@ -31,14 +31,14 @@
 
 | Task | Required base | Reviewable boundary | Next-task handoff |
 | --- | --- | --- | --- |
-| 1 | `56145c9` | Launcher root/startup/fallback and selection persistence only | A resident `launcher`; Wallpaper is still temporarily named `wallpaper_manage` and dead `wallpaper_root.*` remains compiled but unregistered. |
-| 2 | reviewed Task 1 commit | One registered `wallpaper`, active-only state ingress, fresh visit lifecycle, bounded catalog retry | `wallpaper_controller` owns one visit; obsolete root/presentation types still exist only as compatibility debt. |
+| 1 | final reviewed plan commit verified by the command above | Launcher root/startup/fallback and selection persistence only | A resident `launcher`; Wallpaper is still temporarily named `wallpaper_manage` and dead `wallpaper_root.*` remains compiled but unregistered. |
+| 2 | reviewed Task 1 commit | One registered `wallpaper`, active-only production state ingress, fresh visit lifecycle, bounded catalog retry | `wallpaper_controller` owns one visit; `wallpaper_app_state()` remains as an uncalled compatibility adapter only for the still-built `wallpaper_root_test`; obsolete root/presentation types remain Task 3 debt. |
 | 3 | reviewed Task 2 commit | One native runtime/view/surface path, no compiled root or dual presentation | Exact single-page runtime/surface interfaces consumed by gesture work. |
 | 4 | reviewed Task 3 commit | Global top origin versus Wallpaper non-top delete, modal/transition cancellation | Final input ownership and active-controller Settings bridge. |
 | 5 | reviewed Task 4 commit | Physical deletion and contract/document cleanup | Repository-wide final topology with all focused and architecture gates green. |
 | 6 | reviewed Task 5 commit | Fresh suites, serial board builds, manifest/device/physical evidence | Verification report; no source commit unless a focused defect fix is required. |
 
-Task 1 intentionally leaves two named cleanup debts: the app page remains `wallpaper_manage`, and `wallpaper_root.*` remains in the UI component although it is not registered or navigable. Task 2 closes the page-name and inactive-runtime debt. Task 3 closes the compiled root and presentation-mode debt. Task 5 deletes the now-unreferenced files and rewrites active documentation. No other intermediate gate debt is permitted.
+Task 1 intentionally leaves two named cleanup debts: the app page remains `wallpaper_manage`, and `wallpaper_root.*` remains in the UI component although it is not registered or navigable. Task 2 closes the page-name and production inactive-runtime debt but keeps `wallpaper_app_state()` reachable only from `wallpaper_root_test` so that the intermediate host tree links and stays green. Task 3 removes that adapter, its root-test target, every compiled root reference, the bridge's root dependency, and presentation modes in one linkable commit. Task 5 deletes the now-unreferenced files and rewrites active documentation. No other intermediate gate debt is permitted.
 
 ---
 
@@ -65,7 +65,7 @@ Task 1 intentionally leaves two named cleanup debts: the app page remains `wallp
 
 - [ ] **Step 1: Write the Launcher-root RED assertions**
 
-Replace `test_launcher_returns_to_wallpaper_root` in `esp32/tests/host/home_navigation_test.c` with an executable root-stability case and add startup/page-manager assertions:
+Replace `test_launcher_returns_to_wallpaper_root` in `esp32/tests/host/home_navigation_test.c` with this executable root-stability case:
 
 ```c
 static void test_launcher_is_terminal_root_and_selection_survives_app(void)
@@ -108,7 +108,18 @@ static void test_launcher_is_terminal_root_and_selection_survives_app(void)
 }
 ```
 
-In `page_manager_test.c`, rename the existing `s_page_home` fixture page name and lifecycle page name to `launcher`, then assert one resident build across an app round trip using its existing `s_home_*` counters:
+Replace the old call in `main()` and update its exact sentinel:
+
+```c
+test_launcher_is_terminal_root_and_selection_survives_app();
+puts("EEBADGE_HOME_NAVIGATION_OK root=launcher "
+     "fallback=not-found-only transition=fenced single=stable "
+     "vertical=consumed release=once geometry=runtime");
+```
+
+- [ ] **Step 2: Write the resident-screen RED assertion**
+
+In `page_manager_test.c`, rename the existing `s_page_home` fixture page name and lifecycle page name to `launcher`. In `main()`, replace the existing `/* Directional root/stack flow */` setup and first round trip with this block, using its existing `s_home_*` counters:
 
 ```c
 static const lv_lib_pm_page_t s_page_home = {
@@ -137,7 +148,9 @@ assert(s_home_destroys == 0U);
 assert(s_home_screen == launcher_screen);
 ```
 
-- [ ] **Step 2: Run the focused RED gate**
+Keep the remaining transition cases in the same `main()` and change every expected current/root string in that block from `wallpaper` to `launcher`; change the sentinel's `wallpaper=root` field to `launcher=root`. This avoids inventing a second runner or reset path.
+
+- [ ] **Step 3: Run the focused RED gate**
 
 Run:
 
@@ -148,7 +161,7 @@ cmake --build esp32/.cache/host-tests/app-events --target page_manager_test_run 
 
 Expected: `home_navigation_test_run` fails because a downward Launcher owner still calls `lv_lib_pm_pop_ex(...DOWN)`/fallback `wallpaper`, and the page-manager fixture still identifies Wallpaper as resident.
 
-- [ ] **Step 3: Register Launcher and remove root-exit navigation**
+- [ ] **Step 4: Register Launcher and remove root-exit navigation**
 
 Use this registration order in `ui_init()`; keep `ui_page_lifecycle_install(NULL)` so the composite observer still activates/deactivates ordinary apps:
 
@@ -203,7 +216,7 @@ if (s_selected >= count) {
 }
 ```
 
-- [ ] **Step 4: Point every empty-stack fallback to Launcher**
+- [ ] **Step 5: Point every empty-stack fallback to Launcher**
 
 In Wallpaper, Weather, Pomodoro, and Codex Usage exit handlers, preserve `pop(RIGHT)` and replace only the NOT_FOUND destination:
 
@@ -218,7 +231,7 @@ const bool navigated = pop_result == ESP_OK ||
 
 Do not fall back for `ESP_ERR_INVALID_STATE`, `ESP_ERR_NO_MEM`, or a transition already in progress.
 
-- [ ] **Step 5: Reverse the transitional architecture contracts**
+- [ ] **Step 6: Reverse the transitional architecture contracts**
 
 Make the three listed PowerShell gates assert these exact Task 1 facts while retaining the explicitly named Task 2/3 debt:
 
@@ -243,7 +256,7 @@ if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper_manage"') {
 }
 ```
 
-- [ ] **Step 6: Run GREEN and the task review gate**
+- [ ] **Step 7: Run GREEN and the task review gate**
 
 Run:
 
@@ -256,7 +269,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture
 
 Expected: all commands exit 0; output identifies `launcher` as resident/root, preserves left-push/right-pop, shows zero Launcher downward navigation, and restores the selected Wallpaper tile after return.
 
-- [ ] **Step 7: Commit Task 1**
+- [ ] **Step 8: Commit Task 1**
 
 ```powershell
 git add -- esp32/components/ui/ui.c esp32/components/ui/pages/ui_page_startup.c esp32/components/ui/pages/ui_page_launcher.c esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/weather/weather_controller.c esp32/components/ui/apps/pomodoro/pomodoro_controller.c esp32/components/ui/apps/codex_usage/codex_usage_controller.c esp32/tests/host/page_manager_test.c esp32/tests/host/home_navigation_test.c esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/weather-ui-contract.test.ps1
@@ -277,7 +290,8 @@ Review gate: independent spec reviewer verifies Goal lines 19, 30-31, 45-51, and
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_controller.h`
 - Modify: `esp32/components/ui/ui.c`
 - Modify: `esp32/tests/host/app_interaction_bindings_test.c`
-- Modify: `esp32/tests/host/CMakeLists.txt`
+- Modify: `esp32/tests/host/fakes/fake_lvgl.c`
+- Modify: `esp32/tests/host/fakes/include/lvgl.h`
 - Modify: `esp32/tests/architecture/home-navigation-contract.test.ps1`
 - Modify: `esp32/tests/architecture/launcher-wallpaper-layering.test.ps1`
 - Modify: `esp32/tests/architecture/simulator-interaction-parity.test.ps1`
@@ -285,9 +299,9 @@ Review gate: independent spec reviewer verifies Goal lines 19, 30-31, 45-51, and
 **Interfaces:**
 - Consumes: Task 1 resident Launcher; `app_registry_route_state()` active-page filter; `wallpaper_runtime_init/deinit`; existing `wallpaper_view_render_carousel`, `wallpaper_view_surface`, typed command posting, and one-shot LVGL timers.
 - Produces: sole registered descriptor `.name = "wallpaper"`; `bool wallpaper_controller_visit_active(void)`; visit generation; immediate catalog attempt plus 20 ms attempts 2/3; active-only state forwarding; source-clear/view teardown before runtime deinit.
-- Known handoff debt: runtime/view still carry `WALLPAPER_PRESENTATION_MANAGEMENT`, and dead `wallpaper_root.*` remains compiled but unregistered. Task 3 removes those types and build references.
+- Known handoff debt: runtime/view still carry `WALLPAPER_PRESENTATION_MANAGEMENT`; dead `wallpaper_root.*` remains compiled but unregistered; `wallpaper_app_state()` remains defined and is called only by `wallpaper_root_test`. Production `ui.c` no longer calls that adapter. Task 3 removes the adapter, root target/build references, bridge dependency, and presentation types together.
 
-- [ ] **Step 1: Add RED lifecycle and catalog-retry coverage**
+- [ ] **Step 1: Add the catalog-post failure control**
 
 Add these production-path cases to `app_interaction_bindings_test.c`. Extend the existing command-post fake with a catalog-only failure budget so unrelated commands keep their current result:
 
@@ -308,6 +322,15 @@ esp_err_t app_ui_command_post(const app_ui_command_t *command)
     }
     return s_command_post_result;
 }
+```
+
+Add `s_catalog_post_failures_remaining = 0U;` to `reset_command_counts()` so every test owns its failure sequence.
+
+- [ ] **Step 2: Add the inactive/three-attempt RED test**
+
+Add this complete production-path case to `app_interaction_bindings_test.c`:
+
+```c
 
 static void test_wallpaper_visit_is_deferred_and_retries_catalog_three_times(void)
 {
@@ -336,23 +359,176 @@ static void test_wallpaper_visit_is_deferred_and_retries_catalog_three_times(voi
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 3U);
     assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
 }
 ```
 
-Reset `s_catalog_post_failures_remaining` to zero in `reset_command_counts()`. Add separate cases for first-attempt success, all-three failure, Back before retry, failed view construction, stale timer after re-entry, inactive typed state, re-entry fresh catalog, and teardown order. The fake timer's period assertion proves the 20 ms spacing; two explicit fires prove the bounded attempt count. The all-failure case must assert:
+- [ ] **Step 3: Add the exhausted-visit RED test**
+
+Add this complete failure case; it proves the shell remains usable while cache/player/radio/open stay absent:
 
 ```c
-assert(fake_lvgl_find_descendant_by_text(
-           screen, "Catalog unavailable") != NULL);
-assert(s_wallpaper_load_count == 0U);
-assert(s_wallpaper_animation_start_count == 0U);
-assert(s_command_counts[APP_UI_CMD_WALLPAPER_RADIO_START] == 0U);
-assert(s_command_counts[APP_UI_CMD_OPEN_APP] == 0U);
+static void test_wallpaper_catalog_exhaustion_keeps_shell_inert(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    s_catalog_post_failures_remaining = 3U;
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    wallpaper_controller_enter();
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 3U);
+    assert(fake_lvgl_find_descendant_by_text(
+               screen, "Catalog unavailable") != NULL);
+    assert(s_wallpaper_load_count == 0U);
+    assert(s_wallpaper_animation_start_count == 0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_RADIO_START] == 0U);
+    assert(s_command_counts[APP_UI_CMD_OPEN_APP] == 0U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
+}
 ```
 
-The teardown case must assert all timers are gone, images have null sources before `release_image`, every borrowed token retires once, and a later entry obtains a new runtime/cache generation and posts a new catalog request.
+- [ ] **Step 4: Add stale-callback and runner registration RED coverage**
 
-- [ ] **Step 2: Run RED**
+Extend the LVGL fake with an armed first-deletion snapshot. The helper temporarily substitutes the captured old user data into the only live timer and invokes the captured callback. This drives the controller's generation guard with a pointer equal to the new owner:
+
+```c
+/* fakes/include/lvgl.h */
+void fake_lvgl_capture_next_deleted_timer(void);
+void fake_lvgl_replay_last_deleted_timer_on_only_live_timer(void);
+
+/* fakes/fake_lvgl.c: additions to lv_timer_del and the new helper */
+static bool s_capture_next_deleted_timer;
+static lv_timer_cb_t s_last_deleted_timer_cb;
+static void *s_last_deleted_timer_user_data;
+
+void fake_lvgl_capture_next_deleted_timer(void)
+{
+    s_capture_next_deleted_timer = true;
+}
+
+/* inside lv_timer_del(), before timer->deleted = true */
+if (s_capture_next_deleted_timer) {
+    s_capture_next_deleted_timer = false;
+    s_last_deleted_timer_cb = timer->callback;
+    s_last_deleted_timer_user_data = timer->user_data;
+}
+
+static lv_timer_t *only_live_timer(void)
+{
+    lv_timer_t *result = NULL;
+    for (size_t index = 0U; index < FAKE_LVGL_MAX_TIMERS; ++index) {
+        if (s_timers[index] != NULL && !s_timers[index]->deleted) {
+            assert(result == NULL);
+            result = s_timers[index];
+        }
+    }
+    return result;
+}
+
+void fake_lvgl_replay_last_deleted_timer_on_only_live_timer(void)
+{
+    lv_timer_t *live = only_live_timer();
+    assert(live != NULL);
+    assert(s_last_deleted_timer_cb != NULL);
+    void *const current = live->user_data;
+    live->user_data = s_last_deleted_timer_user_data;
+    s_last_deleted_timer_cb(live);
+    if (!live->deleted) {
+        live->user_data = current;
+    }
+}
+```
+
+Add this complete stale-generation test. It captures the first deletion because `cancel_catalog_retry()` is the first timer cleanup in the required leave order:
+
+```c
+static void test_wallpaper_old_catalog_callback_cannot_mutate_new_visit(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    s_catalog_post_failures_remaining = 1U;
+    lv_obj_t *const first = lv_obj_create(NULL);
+    wallpaper_controller_build(first);
+    wallpaper_controller_enter();
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_capture_next_deleted_timer();
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(first);
+
+    reset_command_counts();
+    s_catalog_post_failures_remaining = 1U;
+    lv_obj_t *const second = lv_obj_create(NULL);
+    wallpaper_controller_build(second);
+    wallpaper_controller_enter();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_replay_last_deleted_timer_on_only_live_timer();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 2U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(second);
+}
+```
+
+Add focused cases in the same file for first-attempt success, Back before retry, failed view construction, inactive state, fresh re-entry, and source-clear/release ordering. Register the three catalog retry tests in the existing `main()`:
+
+```c
+test_wallpaper_visit_is_deferred_and_retries_catalog_three_times();
+test_wallpaper_catalog_exhaustion_keeps_shell_inert();
+test_wallpaper_old_catalog_callback_cannot_mutate_new_visit();
+```
+
+Replace `test_management_radio_stop_retries_synchronous_post_failure()` with the terminal-boundary assertion below and register the new name in `main()`:
+
+```c
+static void test_wallpaper_leave_never_keeps_radio_stop_timer(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    wallpaper_controller_enter();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_RADIO_START] == 1U);
+    s_command_post_result = ESP_FAIL;
+    wallpaper_controller_leave();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_RADIO_STOP] == 1U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    s_command_post_result = ESP_OK;
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_RADIO_STOP] == 1U);
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
+}
+
+test_wallpaper_leave_never_keeps_radio_stop_timer();
+```
+
+Keep the tests in the existing `app_interaction_bindings_test_run` CMake target; its existing sources already include both `app_interaction_bindings_test.c` and `fakes/fake_lvgl.c`, so Task 2 does not edit host CMake or create a second executable.
+
+The teardown case asserts all timers are gone, images have null sources before `release_image`, every borrowed token retires once, and a later entry obtains a new runtime/cache generation and posts a new catalog request.
+
+- [ ] **Step 5: Run RED**
 
 Run:
 
@@ -363,9 +539,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture
 
 Expected: compilation fails because `wallpaper_controller_visit_active` does not exist, then the architecture gate fails because the app is still named `wallpaper_manage` and inactive `wallpaper_app_state()` initializes the shared runtime.
 
-- [ ] **Step 3: Make the app descriptor and state ingress singular**
+- [ ] **Step 6: Make the production descriptor and state ingress singular**
 
-Use this descriptor and remove `wallpaper_app_state()` from both app files:
+Use this descriptor for the only registered page:
 
 ```c
 static const lv_lib_pm_page_t s_page = {
@@ -397,7 +573,20 @@ if (msg.type == APP_UI_STATE_WALLPAPER) {
 
 This block must not call `wallpaper_runtime_shared()`, `wallpaper_runtime_init()`, the controller, a loader, or an image setter when the current page is not `wallpaper`.
 
-- [ ] **Step 4: Add visit and retry ownership to the controller**
+Do not delete `wallpaper_app_state()` yet. Keep its current declaration/body unchanged as a compatibility adapter for `wallpaper_root_test.c` only, and add an architecture assertion that `ui.c` contains no call to it:
+
+```powershell
+$wallpaperRootTest = Get-Content -Raw `
+    (Join-Path $projectRoot 'tests/host/wallpaper_root_test.c')
+if ($uiSource -match '\bwallpaper_app_state\s*\(') {
+    throw 'Production state pump still bypasses active app routing'
+}
+if ($wallpaperRootTest -notmatch '\bwallpaper_app_state\s*\(') {
+    throw 'Task 2 compatibility adapter lost its only caller early'
+}
+```
+
+- [ ] **Step 7: Add visit and retry ownership to the controller**
 
 Add exact constants/state and the public active query:
 
@@ -413,6 +602,10 @@ static bool s_visit_active;
 static bool s_catalog_posted;
 static bool s_catalog_unavailable;
 
+static void catalog_retry_timer_cb(lv_timer_t *timer);
+static void show_catalog_unavailable(void);
+static void show_wallpaper_unavailable(lv_obj_t *face);
+
 bool wallpaper_controller_visit_active(void)
 {
     return s_visit_active && s_visit_built && s_runtime.initialized;
@@ -425,15 +618,17 @@ Implement one-shot generation-bound retry. A successful catalog post starts the 
 static void cancel_catalog_retry(void)
 {
     if (s_catalog_retry_timer != NULL) {
-        lv_timer_del(s_catalog_retry_timer);
+        lv_timer_t *const timer = s_catalog_retry_timer;
         s_catalog_retry_timer = NULL;
+        lv_timer_del(timer);
     }
 }
 
 static bool post_catalog_for_visit(void)
 {
     if (!wallpaper_controller_visit_active() || s_catalog_posted ||
-        s_catalog_attempts >= WALLPAPER_CATALOG_MAX_ATTEMPTS) {
+        s_catalog_attempts >= WALLPAPER_CATALOG_MAX_ATTEMPTS ||
+        s_catalog_retry_timer != NULL) {
         return false;
     }
     ++s_catalog_attempts;
@@ -447,39 +642,90 @@ static bool post_catalog_for_visit(void)
         return true;
     }
     if (s_catalog_attempts == WALLPAPER_CATALOG_MAX_ATTEMPTS) {
-        s_catalog_unavailable = true;
-        render();
+        show_catalog_unavailable();
         return false;
     }
     s_catalog_retry_timer = lv_timer_create(
         catalog_retry_timer_cb, WALLPAPER_CATALOG_RETRY_DELAY_MS,
         (void *)(uintptr_t)s_visit_generation);
-    if (s_catalog_retry_timer != NULL) {
-        lv_timer_set_repeat_count(s_catalog_retry_timer, 1);
-    } else {
-        s_catalog_unavailable = true;
-        render();
+    if (s_catalog_retry_timer == NULL) {
+        show_catalog_unavailable();
     }
     return false;
 }
 
 static void catalog_retry_timer_cb(lv_timer_t *timer)
 {
+    if (timer == NULL || timer != s_catalog_retry_timer) {
+        return;
+    }
     const uint32_t generation =
         (uint32_t)(uintptr_t)lv_timer_get_user_data(timer);
-    if (timer == s_catalog_retry_timer) {
-        s_catalog_retry_timer = NULL;
+    if (generation != s_visit_generation ||
+        !wallpaper_controller_visit_active()) {
+        return;
     }
-    if (generation == s_visit_generation &&
-        wallpaper_controller_visit_active()) {
-        (void)post_catalog_for_visit();
-    }
+    s_catalog_retry_timer = NULL;
+    lv_timer_del(timer);
+    (void)post_catalog_for_visit();
 }
 ```
 
-If timer creation fails before attempt 3, set unavailable immediately; do not perform a synchronous extra post because that would violate the fixed 20 ms spacing.
+The callback validates both owner identity and visit generation before clearing the owner pointer and explicitly deleting the timer. It does not use `lv_timer_set_repeat_count()` or fake behavior for one-shot semantics. If timer creation fails before attempt 3, show unavailable immediately; do not perform a synchronous extra post because that would violate the fixed 20 ms spacing.
 
-- [ ] **Step 5: Make build/enter/leave a fresh page-scoped lifecycle**
+Apply the same owner/generation/explicit-delete pattern to the existing radio-stop retry while the visit is active:
+
+```c
+static void radio_stop_retry_timer_cb(lv_timer_t *timer);
+
+static void cancel_radio_stop_retry(void)
+{
+    if (s_radio_stop_retry_timer != NULL) {
+        lv_timer_t *const timer = s_radio_stop_retry_timer;
+        s_radio_stop_retry_timer = NULL;
+        lv_timer_del(timer);
+    }
+}
+
+static bool post_radio_stop_for_active_visit(void)
+{
+    if (!wallpaper_controller_visit_active()) {
+        return false;
+    }
+    if (post_command(APP_UI_CMD_WALLPAPER_RADIO_STOP, 0U)) {
+        cancel_radio_stop_retry();
+        s_radio_requested = false;
+        return true;
+    }
+    if (s_radio_stop_retry_timer == NULL) {
+        s_radio_stop_retry_timer = lv_timer_create(
+            radio_stop_retry_timer_cb,
+            WALLPAPER_RADIO_STOP_RETRY_DELAY_MS,
+            (void *)(uintptr_t)s_visit_generation);
+    }
+    return false;
+}
+
+static void radio_stop_retry_timer_cb(lv_timer_t *timer)
+{
+    if (timer == NULL || timer != s_radio_stop_retry_timer) {
+        return;
+    }
+    const uint32_t generation =
+        (uint32_t)(uintptr_t)lv_timer_get_user_data(timer);
+    if (generation != s_visit_generation ||
+        !wallpaper_controller_visit_active()) {
+        return;
+    }
+    s_radio_stop_retry_timer = NULL;
+    lv_timer_del(timer);
+    (void)post_radio_stop_for_active_visit();
+}
+```
+
+`post_radio_stop_for_active_visit()` may create one 20 ms one-shot retry only while `wallpaper_controller_visit_active()` and stores `s_visit_generation` as timer user data. Leave/destroy always call `cancel_radio_stop_retry()`. Radio stop after leave is explicitly a single best-effort terminal `post_command(APP_UI_CMD_WALLPAPER_RADIO_STOP, 0U)` with no retry allocation; reliable radio ownership remains with authoritative `task_wallpaper`, so the plan does not leave a UI timer or claim delivery beyond the queue-post result after the visit ends.
+
+- [ ] **Step 8: Make build/enter/leave a fresh page-scoped lifecycle**
 
 Refactor `wallpaper_controller_build()` so it first builds the face and native view shell, then initializes/attaches the runtime. The initial render data is a real complete struct:
 
@@ -529,6 +775,7 @@ On leave, use this terminal order: block input; cancel visit retry; stop busines
 ```c
 s_visit_active = false;
 cancel_catalog_retry();
+cancel_radio_stop_retry();
 wallpaper_runtime_set_cache_observer(&s_runtime, NULL, NULL);
 deactivate_session();
 post_command(APP_UI_CMD_HOLD_CANCEL, 0U);
@@ -537,7 +784,8 @@ wallpaper_runtime_set_obscured(&s_runtime, true);
 wallpaper_runtime_detach(
     &s_runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
 if (s_radio_requested) {
-    (void)post_radio_stop();
+    (void)post_command(APP_UI_CMD_WALLPAPER_RADIO_STOP, 0U);
+    s_radio_requested = false;
 }
 post_command(APP_UI_CMD_CLOSE_APP, 0U);
 clean_view();
@@ -547,9 +795,35 @@ s_visit_built = false;
 
 `destroy()` performs only idempotent UI cleanup for its own still-built visit. It must not stop/deinit a later visit or post business commands.
 
-- [ ] **Step 6: Render the explicit failure states**
+- [ ] **Step 9: Render the explicit failure states**
 
-When native view construction fails, create the exact label `Wallpaper unavailable`. When retry exhaustion occurs, preserve the built page and override the normal empty/status chrome:
+Define both helpers declared in Step 7. Build failure owns only the partially created face; catalog failure mutates only the active built visit through the normal render path:
+
+```c
+static void show_wallpaper_unavailable(lv_obj_t *face)
+{
+    if (face == NULL || !lv_obj_is_valid(face)) {
+        return;
+    }
+    lv_obj_clean(face);
+    lv_obj_t *const label = lv_label_create(face);
+    if (label != NULL) {
+        lv_label_set_text(label, "Wallpaper unavailable");
+        lv_obj_center(label);
+    }
+}
+
+static void show_catalog_unavailable(void)
+{
+    if (!wallpaper_controller_visit_active()) {
+        return;
+    }
+    s_catalog_unavailable = true;
+    render();
+}
+```
+
+Clear `s_catalog_unavailable = false` when a new generation is initialized and again during idempotent leave cleanup. When native view construction fails, create the exact label `Wallpaper unavailable`. When retry exhaustion occurs, preserve the built page and override the normal empty/status chrome:
 
 ```c
 if (s_catalog_unavailable) {
@@ -564,10 +838,10 @@ if (s_catalog_unavailable) {
 
 Settings remains available through the top-layer sensor. Typed exit/Back still pops right to Launcher.
 
-- [ ] **Step 7: Run focused GREEN**
+- [ ] **Step 10: Run focused GREEN**
 
 ```powershell
-cmake --build esp32/.cache/host-tests/app-events --target app_interaction_bindings_test_run wallpaper_runtime_test_run wallpaper_surface_test_run home_navigation_test_run wallpaper_catalog_task_test_run
+cmake --build esp32/.cache/host-tests/app-events --target app_interaction_bindings_test_run wallpaper_root_test_run wallpaper_runtime_test_run wallpaper_surface_test_run home_navigation_test_run wallpaper_catalog_task_test_run
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/home-navigation-contract.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/simulator-interaction-parity.test.ps1
@@ -575,10 +849,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture
 
 Expected: all exit 0; one page named `wallpaper`; zero UI-side work before entry; attempt counts/times `1@0 ms`, `2@20 ms`, `3@40 ms`; first success stops retry; failure starts no radio/cache/player; leave has zero live timers and a later visit starts fresh.
 
-- [ ] **Step 8: Commit Task 2**
+- [ ] **Step 11: Commit Task 2**
 
 ```powershell
-git add -- esp32/components/ui/apps/wallpaper/wallpaper_app.c esp32/components/ui/apps/wallpaper/wallpaper_app.h esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/ui.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/CMakeLists.txt esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/simulator-interaction-parity.test.ps1
+git add -- esp32/components/ui/apps/wallpaper/wallpaper_app.c esp32/components/ui/apps/wallpaper/wallpaper_app.h esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/ui.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/fakes/fake_lvgl.c esp32/tests/host/fakes/include/lvgl.h esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/simulator-interaction-parity.test.ps1
 git diff --cached --check
 git commit -m "fix(ui): scope wallpaper to launcher visits"
 ```
@@ -590,6 +864,8 @@ Review gate: independent spec reviewer checks Goal lines 20-22, 53-75, 144-174, 
 ### Task 3: Collapse runtime/view/surface to one native LVGL presentation
 
 **Files:**
+- Modify: `esp32/components/ui/apps/wallpaper/wallpaper_app.c`
+- Modify: `esp32/components/ui/apps/wallpaper/wallpaper_app.h`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_runtime.h`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_runtime.c`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_controller.c`
@@ -597,6 +873,8 @@ Review gate: independent spec reviewer checks Goal lines 20-22, 53-75, 144-174, 
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_view.c`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_surface.h`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_surface.c`
+- Modify: `esp32/components/ui/pages/ui_global_settings_bridge.c`
+- Modify: `esp32/components/ui/pages/ui_global_settings_bridge.h`
 - Modify: `esp32/components/ui/CMakeLists.txt`
 - Modify: `esp32/tests/host/CMakeLists.txt`
 - Modify: `esp32/tests/host/wallpaper_runtime_test.c`
@@ -615,7 +893,7 @@ Review gate: independent spec reviewer checks Goal lines 20-22, 53-75, 144-174, 
 **Interfaces:**
 - Consumes: Task 2 active visit and catalog retry; existing three-slot state/transaction/player logic; native view surface.
 - Produces: `wallpaper_runtime_attach(wallpaper_runtime_t *, wallpaper_surface_t *)`, `wallpaper_runtime_detach(wallpaper_runtime_t *)`, `wallpaper_runtime_move(wallpaper_runtime_t *, int8_t, wallpaper_runtime_neighbor_t *)`, `wallpaper_runtime_transition(wallpaper_runtime_t *, uint32_t, bool)`; frame-only surface callback; one current/incoming/frame image owner.
-- Handoff: no production compile/reference to `wallpaper_root`, `wallpaper_manage`, or `WALLPAPER_PRESENTATION_*`; Task 5 physically deletes the unreferenced root/test files and active-document text.
+- Handoff: `wallpaper_app_state()` compatibility adapter and `wallpaper_root_test` target are removed; the bridge includes/calls only the active controller; no production compile/reference remains to `wallpaper_root`, `wallpaper_manage`, or `WALLPAPER_PRESENTATION_*`. Task 5 physically deletes the four unreferenced source/test/fake files and active-document text.
 
 - [ ] **Step 1: Replace dual-presentation tests with single-visit RED tests**
 
@@ -652,7 +930,15 @@ static void test_single_visit_attach_move_and_detach(void)
 }
 ```
 
-Add one global invalidation observable to the existing LVGL fake, reset it in `fake_lvgl_reset()`, then strengthen `wallpaper_surface_test.c` with native and release-order assertions:
+Replace the removed dual-mode calls in `wallpaper_runtime_test.c::main()` with:
+
+```c
+test_single_visit_attach_move_and_detach();
+```
+
+- [ ] **Step 2: Add native invalidation/source-clear RED coverage**
+
+Add one global invalidation observable to the existing LVGL fake and reset `s_invalidate_count = 0U;` in `fake_lvgl_reset()`:
 
 ```c
 /* fakes/include/lvgl.h */
@@ -673,20 +959,47 @@ uint32_t fake_lvgl_invalidate_count(void)
     return s_invalidate_count;
 }
 
-/* wallpaper_surface_test.c */
-assert(fake_lvgl_image_source(surface.current_image) == current);
-const uint32_t invalidations_before = fake_lvgl_invalidate_count();
-assert(wallpaper_surface_set_frame(&surface, frame, 1U, 7U));
-assert(fake_lvgl_invalidate_count() == invalidations_before + 1U);
-wallpaper_surface_clear_sources(&surface);
-assert(fake_lvgl_image_source(surface.current_image) == NULL);
-assert(fake_lvgl_image_source(surface.incoming_image) == NULL);
-assert(fake_lvgl_image_source(surface.frame_image) == NULL);
 ```
 
-Keep and adapt tests for paced one-per-tick materialization, stale sequences, move/select/cancel ordering, 499/500 ms fences, failed neighbors, frame draw-post/delete/timeout/detach/destroy exactly-once retirement, cover restoration, and timer failure.
+Replace the old slide-only surface case with this complete test and register it in `wallpaper_surface_test.c::main()`:
 
-- [ ] **Step 2: Run RED**
+```c
+static void test_native_sources_invalidate_and_clear_before_release(void)
+{
+    wallpaper_surface_t surface;
+    retire_log_t retired;
+    lv_obj_t *screen;
+    reset_and_build(&surface, &retired, &screen);
+    const lv_image_dsc_t current = {.reserved = 1U};
+    const lv_image_dsc_t incoming = {.reserved = 2U};
+    const lv_image_dsc_t frame = {.reserved = 3U};
+    const wallpaper_surface_render_t render = {
+        .current = &current,
+        .incoming = &incoming,
+        .incoming_direction = 1,
+    };
+    assert(wallpaper_surface_render(&surface, &render));
+    assert(fake_lvgl_image_source(surface.current_image) == &current);
+    const uint32_t before = fake_lvgl_invalidate_count();
+    assert(wallpaper_surface_set_frame(&surface, &frame, 1U, 7U));
+    assert(fake_lvgl_invalidate_count() == before + 1U);
+    wallpaper_surface_clear_sources(&surface);
+    assert(fake_lvgl_image_source(surface.current_image) == NULL);
+    assert(fake_lvgl_image_source(surface.incoming_image) == NULL);
+    assert(fake_lvgl_image_source(surface.frame_image) == NULL);
+    wallpaper_surface_destroy(&surface);
+    assert(retired.count == 1U);
+    lv_obj_delete(screen);
+}
+
+test_native_sources_invalidate_and_clear_before_release();
+```
+
+- [ ] **Step 3: Adapt the frame-safety RED matrix**
+
+Rename and adapt the existing focused functions rather than collapsing them: `test_frame_retires_only_from_its_owner_draw`, `test_frame_owner_delete_retires_once`, `test_destroy_and_timeout_retire_once`, runtime paced one-per-tick materialization, stale sequences, move/select/cancel ordering, 499/500 ms fences, failed neighbors, cover restoration, and timer failure. Keep each call in its existing file's `main()`; only dual-presentation and surface-slide-only calls are removed.
+
+- [ ] **Step 4: Run RED**
 
 ```powershell
 cmake --build esp32/.cache/host-tests/app-events --target wallpaper_runtime_test_run wallpaper_surface_test_run app_interaction_bindings_test_run
@@ -694,7 +1007,7 @@ cmake --build esp32/.cache/host-tests/app-events --target wallpaper_runtime_test
 
 Expected: compilation fails because the single-presentation attach/move/transition signatures and `wallpaper_surface_clear_sources()` do not exist; old tests still observe `WALLPAPER_PRESENTATION_BROWSE/MANAGEMENT`.
 
-- [ ] **Step 3: Remove the presentation type and rename the sole transaction API**
+- [ ] **Step 5: Remove the presentation type and rename the sole transaction API**
 
 Delete `wallpaper_presentation_t`, the runtime `presentation`, replaced surface callback, browse slide fields, render-data `presentation`, and every mode branch. Publish these exact signatures:
 
@@ -726,7 +1039,7 @@ Detach retires any borrowed frame through the surface owner, obscures it, clears
 
 Convert the body of `wallpaper_runtime_management_move()` to the new `wallpaper_runtime_move()` and `wallpaper_runtime_management_transition()` to `wallpaper_runtime_transition()`. Delete the old browse `wallpaper_runtime_move(runtime, direction)` that directly called `wallpaper_surface_slide()`.
 
-- [ ] **Step 4: Reduce the surface to native binding and frame ownership**
+- [ ] **Step 6: Reduce the surface to native binding and frame ownership**
 
 Remove `slide_complete` from callbacks and remove `wallpaper_surface_slide()`/`wallpaper_surface_can_slide()` plus their private slide state. Keep exactly three images. Add source clearing and explicit frame invalidation:
 
@@ -755,7 +1068,7 @@ lv_obj_remove_flag(surface->frame_image, LV_OBJ_FLAG_HIDDEN);
 
 `wallpaper_surface_destroy()` calls `retire_frame(surface, true)`, then `wallpaper_surface_clear_sources(surface)`, then deletes the root. Draw-post, image delete, timeout, explicit stop, detach, and destroy continue to clear the visual before invoking `frame_retired` exactly once.
 
-- [ ] **Step 5: Adapt the sole controller/view to the new interfaces**
+- [ ] **Step 7: Adapt the sole controller/view to the new interfaces**
 
 Use the actual view surface immediately after successful shell creation:
 
@@ -786,9 +1099,49 @@ return true;
 
 Completion/cancel call `wallpaper_runtime_transition(&s_runtime, item_id, true/false)`. Remove `.presentation` from every view render initializer. Preserve view-owned LVGL position animations, 72-pixel delete reveal, preview/status/rebind chrome, and typed semantic acknowledgements.
 
-- [ ] **Step 6: Remove the root from compiled topology**
+- [ ] **Step 8: Remove the root from compiled topology**
 
-Remove `apps/wallpaper/wallpaper_root.c` from `esp32/components/ui/CMakeLists.txt`, remove the `wallpaper_root_test` target and `wallpaper_root.c` link from host CMake, and remove root/fake dependencies from `app_interaction_bindings_test`. Do not physically delete the three now-unreferenced files until Task 5.
+First make `ui_global_settings_bridge.c` independent of the root, while `wallpaper_controller.c` is still linked:
+
+```c
+#include "ui_global_settings_bridge.h"
+
+#include "wallpaper_controller.h"
+
+static void settings_obscured_changed(bool obscured, void *context)
+{
+    (void)context;
+    if (wallpaper_controller_visit_active()) {
+        wallpaper_controller_set_settings_obscured(obscured);
+    }
+}
+
+static const ui_global_settings_sheet_callbacks_t s_callbacks = {
+    .obscured_changed = settings_obscured_changed,
+    .context = NULL,
+};
+
+const ui_global_settings_sheet_callbacks_t *
+ui_global_settings_bridge_callbacks(void)
+{
+    return &s_callbacks;
+}
+```
+
+Then delete `wallpaper_app_state()` from `wallpaper_app.c/.h`, remove `apps/wallpaper/wallpaper_root.c` from `esp32/components/ui/CMakeLists.txt`, remove the complete `wallpaper_root_test` executable/custom target from host CMake, and remove `wallpaper_root.c` plus `fakes/fake_wallpaper_surface.c` from `app_interaction_bindings_test`. Remove `#include "wallpaper_root.h"` and root-only test functions/calls from `app_interaction_bindings_test.c`. Do not physically delete the four now-unreferenced files until Task 5.
+
+Before running tests, prove the link boundary is complete:
+
+```powershell
+$bridge = Get-Content -Raw esp32/components/ui/pages/ui_global_settings_bridge.c
+$uiCmake = Get-Content -Raw esp32/components/ui/CMakeLists.txt
+$hostCmake = Get-Content -Raw esp32/tests/host/CMakeLists.txt
+if ($bridge -match 'wallpaper_root' -or
+    $uiCmake -match 'wallpaper_root\.c' -or
+    $hostCmake -match 'wallpaper_root_test|wallpaper_root\.c|fake_wallpaper_surface') {
+    throw 'Task 3 root/bridge compiled dependency remains'
+}
+```
 
 Reverse the listed architecture gates to assert one app page descriptor and no compiled/runtime presentation symbols:
 
@@ -809,7 +1162,7 @@ if ([regex]::Matches($surface, 'lv_image_create\s*\(').Count -ne 3 -or
 }
 ```
 
-- [ ] **Step 7: Run focused and architecture GREEN**
+- [ ] **Step 9: Run focused and architecture GREEN**
 
 ```powershell
 cmake --build esp32/.cache/host-tests/app-events --target wallpaper_runtime_test_run wallpaper_surface_test_run app_interaction_bindings_test_run wallpaper_animation_player_test_run home_navigation_test_run
@@ -820,14 +1173,22 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/project-structure.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/simulator-interaction-parity.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-value-contract.test.ps1
+Push-Location esp32
+try {
+    powershell.exe -NoProfile -ExecutionPolicy Bypass `
+        -File tools/build.ps1 -Board eebadge_v1
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    Pop-Location
+}
 ```
 
-Expected: all exit 0; one active cache/surface/player; no compiled root or dual mode; three native images; static/slide/frame refresh uses LVGL; all frame tokens retire exactly once after visual source clearing.
+Expected: all exit 0; `app_interaction_bindings_test` and the V1 firmware both link with the controller-only bridge and no root object; one active cache/surface/player; no dual mode; three native images; static/slide/frame refresh uses LVGL; all frame tokens retire exactly once after visual source clearing.
 
-- [ ] **Step 8: Commit Task 3**
+- [ ] **Step 10: Commit Task 3**
 
 ```powershell
-git add -- esp32/components/ui/apps/wallpaper/wallpaper_runtime.h esp32/components/ui/apps/wallpaper/wallpaper_runtime.c esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_view.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/apps/wallpaper/wallpaper_surface.h esp32/components/ui/apps/wallpaper/wallpaper_surface.c esp32/components/ui/CMakeLists.txt esp32/tests/host/CMakeLists.txt esp32/tests/host/wallpaper_runtime_test.c esp32/tests/host/wallpaper_surface_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/fakes/fake_lvgl.c esp32/tests/host/fakes/include/lvgl.h esp32/tests/architecture/component-layering.test.ps1 esp32/tests/architecture/display-performance.test.ps1 esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/project-structure.test.ps1 esp32/tests/architecture/simulator-interaction-parity.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1
+git add -- esp32/components/ui/apps/wallpaper/wallpaper_app.c esp32/components/ui/apps/wallpaper/wallpaper_app.h esp32/components/ui/apps/wallpaper/wallpaper_runtime.h esp32/components/ui/apps/wallpaper/wallpaper_runtime.c esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_view.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/apps/wallpaper/wallpaper_surface.h esp32/components/ui/apps/wallpaper/wallpaper_surface.c esp32/components/ui/pages/ui_global_settings_bridge.c esp32/components/ui/pages/ui_global_settings_bridge.h esp32/components/ui/CMakeLists.txt esp32/tests/host/CMakeLists.txt esp32/tests/host/wallpaper_runtime_test.c esp32/tests/host/wallpaper_surface_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/fakes/fake_lvgl.c esp32/tests/host/fakes/include/lvgl.h esp32/tests/architecture/component-layering.test.ps1 esp32/tests/architecture/display-performance.test.ps1 esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/project-structure.test.ps1 esp32/tests/architecture/simulator-interaction-parity.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1
 git diff --cached --check
 git commit -m "refactor(ui): unify wallpaper native presentation"
 ```
@@ -839,7 +1200,6 @@ Review gate: independent spec reviewer checks native refresh lines 77-102, one-c
 ### Task 4: Enforce global top Settings and non-top Wallpaper delete ownership
 
 **Files:**
-- Modify: `esp32/components/ui/pages/ui_global_settings_bridge.c`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_controller.c`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_controller.h`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_view.c`
@@ -854,66 +1214,83 @@ Review gate: independent spec reviewer checks native refresh lines 77-102, one-c
 
 **Interfaces:**
 - Consumes: Task 3 `wallpaper_controller_visit_active()`, single runtime/view, global sheet callbacks, modal-block API, `ui_metrics_top_edge()`, shared 12-pixel threshold.
-- Produces: Settings bridge targets only the active controller; explicit Wallpaper origin owner `{NONE, RESERVED_TOP, LOCAL}`; global restoration matrix for `launcher`, `wallpaper`, `weather`, `pomodoro`, and `codex_usage`.
+- Produces: explicit Wallpaper origin owner `{NONE, RESERVED_TOP, LOCAL}`; active-only controller obscuration guard; global restoration matrix for `launcher`, `wallpaper`, `weather`, `pomodoro`, and `codex_usage`. Task 3 already made the bridge root-free and active-controller-only.
 
-- [ ] **Step 1: Add the origin-boundary RED matrix**
+- [ ] **Step 1: Add the global top-edge boundary RED test**
 
-Add table-driven host cases for origin `top_edge - 1` and `top_edge`, 11/12 pixels, exact diagonal equality, reversal after lock, crossing the band, press lost/reset/cancel, trailing click, transition start, and modal preemption. Use the existing `send_pointer()` helper in `global_settings_sheet_test.c` for the transparent global sensor, and `wallpaper_press/move/release()` in `app_interaction_bindings_test.c` for the local surface. The decisive assertions are:
-
-```c
-send_pointer(sensor, LV_EVENT_PRESSED, 180, top_edge - 1);
-send_pointer(sensor, LV_EVENT_PRESSING, 180, top_edge - 1 + 12);
-assert(ui_global_settings_sheet_visible());
-
-wallpaper_surface_t *const surface = wallpaper_view_surface();
-assert(surface != NULL);
-reset_command_counts();
-wallpaper_press(surface->root, 180, top_edge);
-wallpaper_move(surface->root, 180, top_edge + 72);
-assert(!ui_global_settings_sheet_visible());
-assert(s_command_counts[
-           APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 1U);
-```
-
-For equality:
+Add this complete sensor case to `global_settings_sheet_test.c` using its existing fixture and pointer helper:
 
 ```c
-send_pointer(sensor, LV_EVENT_PRESSED, 180, 5);
-send_pointer(sensor, LV_EVENT_PRESSING, 192, 17);
-assert(!ui_global_settings_sheet_visible());
+static void test_top_edge_minus_one_owns_settings(void)
+{
+    reset_fixture();
+    assert(ui_global_settings_sheet_init(&s_callbacks));
+    lv_obj_t *const sensor = ui_global_settings_sheet_sensor();
+    const int32_t top_edge = ui_metrics_top_edge();
+    send_pointer(sensor, LV_EVENT_PRESSED, 180, top_edge - 1);
+    send_pointer(sensor, LV_EVENT_PRESSING, 180, top_edge - 1 + 12);
+    assert(ui_global_settings_sheet_visible());
+    ui_global_settings_sheet_deinit();
+}
 
-reset_command_counts();
-wallpaper_press(surface->root, 180, 150);
-wallpaper_move(surface->root, 192, 162);
-assert(s_command_counts[APP_UI_CMD_WALLPAPER_NEXT_PAGE] +
-       s_command_counts[APP_UI_CMD_WALLPAPER_PREV_PAGE] == 1U);
-assert(s_command_counts[
-           APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 0U);
+test_top_edge_minus_one_owns_settings();
 ```
 
-- [ ] **Step 2: Run RED**
+- [ ] **Step 2: Add local boundary/equality RED tests**
+
+In `app_interaction_bindings_test.c`, build and enter one Wallpaper visit with `wallpaper_carousel_message()`, finish its cache warm, then use the existing local pointer helpers:
+
+```c
+static void test_wallpaper_non_top_down_owns_delete(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    wallpaper_controller_build(screen);
+    wallpaper_controller_enter();
+    app_ui_msg_t state = wallpaper_carousel_message(100U, 0U, 3U);
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    assert(surface != NULL);
+    const int32_t top_edge = ui_metrics_top_edge();
+
+    reset_command_counts();
+    wallpaper_press(surface->root, 180, top_edge);
+    wallpaper_move(surface->root, 180, top_edge + 72);
+    assert(!ui_global_settings_sheet_visible());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 1U);
+
+    reset_command_counts();
+    wallpaper_press(surface->root, 180, 150);
+    wallpaper_move(surface->root, 192, 162);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_NEXT_PAGE] +
+           s_command_counts[APP_UI_CMD_WALLPAPER_PREV_PAGE] == 1U);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 0U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
+}
+
+test_wallpaper_non_top_down_owns_delete();
+```
+
+Add adjacent table rows for 11/12 pixels, reversal after lock, crossing the band, press lost/reset/cancel, trailing click, transition start, and modal preemption. Register each row through the existing `main()` of `gesture_arena_test`, `global_settings_sheet_test`, `app_interaction_bindings_test`, or `wallpaper_rebind_modal_test`; do not create a new CMake target.
+
+- [ ] **Step 3: Run RED**
 
 ```powershell
 cmake --build esp32/.cache/host-tests/app-events --target gesture_arena_test_run global_settings_sheet_test_run app_interaction_bindings_test_run wallpaper_rebind_modal_test_run
 ```
 
-Expected: the updated bridge/active-controller assertion fails because the bridge still names the retired root; explicit local origin-owner observability is absent.
+Expected: origin-boundary/equality cases fail because explicit local origin-owner observability and immutable cancellation are absent.
 
-- [ ] **Step 3: Bind Settings only to the active Wallpaper controller**
+- [ ] **Step 4: Guard late Settings callbacks in the active controller**
 
-Use this complete bridge callback and remove the root include/call:
-
-```c
-static void settings_obscured_changed(bool obscured, void *context)
-{
-    (void)context;
-    if (wallpaper_controller_visit_active()) {
-        wallpaper_controller_set_settings_obscured(obscured);
-    }
-}
-```
-
-`wallpaper_controller_set_settings_obscured()` must also fail closed if a late callback arrives after leave:
+Assert the Task 3 bridge contains `wallpaper_controller_visit_active()` and no `wallpaper_root` token. Then make the controller itself reject a late callback after leave:
 
 ```c
 void wallpaper_controller_set_settings_obscured(bool obscured)
@@ -932,7 +1309,7 @@ void wallpaper_controller_set_settings_obscured(bool obscured)
 
 Leave resets `s_settings_obscured` only after stopping presentation. Open/close never pushes, pops, builds, destroys, activates, or deactivates the covered page.
 
-- [ ] **Step 4: Make Wallpaper origin ownership explicit and immutable**
+- [ ] **Step 5: Make Wallpaper origin ownership explicit and immutable**
 
 Add this private state to `wallpaper_view.c`:
 
@@ -964,7 +1341,7 @@ if (s_origin_owner == WALLPAPER_ORIGIN_RESERVED_TOP) {
 
 Only `WALLPAPER_ORIGIN_LOCAL` may enter `wallpaper_view_drag_begin/update`, hold, horizontal move, or vertical delete. Release/lost/reset/cancel/view stop sets `s_origin_owner = WALLPAPER_ORIGIN_NONE` exactly once and never redispatches the press.
 
-- [ ] **Step 5: Preserve global capture and modal precedence**
+- [ ] **Step 6: Preserve global capture and modal precedence**
 
 Keep the Sheet sensor on `lv_layer_top()`, height `ui_metrics_top_edge()`, and axis lock `GESTURE_ROUTER_DIRECTION_LOCK_PX`. Confirm the code computes:
 
@@ -979,9 +1356,9 @@ if (horizontal) {
 
 `ui_wallpaper_rebind_modal_state()` calls `ui_global_settings_sheet_set_modal_blocked(true)` before modal construction and calls `false` on invalid/terminal/reset/allocation-failure paths. Modal appearance closes/settles Sheet and cancels local Wallpaper input; no trailing press is replayed.
 
-- [ ] **Step 6: Prove in-place restoration and animation pause/resume**
+- [ ] **Step 7: Prove in-place restoration and animation pause/resume**
 
-Update the global Sheet real-page matrix to exactly:
+Adapt the existing `covered_page_probe_t` harness: remove `COVERED_WALLPAPER_MANAGE`, add `destroy_count`, give `DEFINE_PROBE_PAGE` a destroy callback, register `launcher` as resident and `wallpaper` as the ordinary Wallpaper app. Use this exact final list:
 
 ```c
 static const char *const page_names[] = {
@@ -989,9 +1366,35 @@ static const char *const page_names[] = {
 };
 ```
 
-For every page record current name, stack depth, screen identity, build count, activate/deactivate count, and one page-local state value. Open/close the real Sheet and assert every value unchanged. Add Wallpaper cases for static display, in-flight slide, pending semantic acknowledgement, and live animation. The animation case must retain cover descriptor/cache generation/player identity, pause frame polling while obscured, resume after close, and retire each pre/post-close frame once.
+Inside the existing loop, snapshot the real probe fields and page-manager observables, then use these assertions after Sheet close:
 
-- [ ] **Step 7: Run GREEN**
+```c
+char current_name[24];
+(void)snprintf(
+    current_name, sizeof(current_name), "%s", lv_lib_pm_current());
+lv_obj_t *const screen_before = lv_screen_active();
+const uint32_t build_before = s_page_probes[index].build_count;
+const uint32_t destroy_before = s_page_probes[index].destroy_count;
+const uint32_t activate_before = s_page_probes[index].activate_count;
+const uint32_t deactivate_before = s_page_probes[index].deactivate_count;
+const uint32_t state_before = s_page_probes[index].state_value;
+
+drag_top_edge_down(5, 110);
+fake_lvgl_finish_animations();
+drag_sheet_up(110, 0);
+fake_lvgl_finish_animations();
+assert(strcmp(lv_lib_pm_current(), current_name) == 0);
+assert(lv_screen_active() == screen_before);
+assert(s_page_probes[index].build_count == build_before);
+assert(s_page_probes[index].destroy_count == destroy_before);
+assert(s_page_probes[index].activate_count == activate_before);
+assert(s_page_probes[index].deactivate_count == deactivate_before);
+assert(s_page_probes[index].state_value == state_before);
+```
+
+Do not invent a stack-depth API. The unchanged `lv_lib_pm_current()`, active screen, and lifecycle counters, combined with Task 1's Launcher selection assertion after a real app pop, prove in-place Sheet restoration and normal app return. Add Wallpaper cases for static display, in-flight slide, pending semantic acknowledgement, and live animation. The animation case retains cover descriptor/cache generation/player identity, pauses frame polling while obscured, resumes after close, and retires each pre/post-close frame once.
+
+- [ ] **Step 8: Run GREEN**
 
 ```powershell
 cmake --build esp32/.cache/host-tests/app-events --target gesture_arena_test_run global_settings_sheet_test_run app_interaction_bindings_test_run wallpaper_rebind_modal_test_run home_navigation_test_run wallpaper_runtime_test_run wallpaper_surface_test_run
@@ -1001,10 +1404,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture
 
 Expected: all exit 0; top-edge Settings works on five current pages; top Wallpaper origin never deletes; non-top down reveals delete and never opens Settings; exact diagonal behavior is horizontal-first; modal/transition/terminal events produce one owner and one cleanup.
 
-- [ ] **Step 8: Commit Task 4**
+- [ ] **Step 9: Commit Task 4**
 
 ```powershell
-git add -- esp32/components/ui/pages/ui_global_settings_bridge.c esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/pages/ui_global_settings_sheet.c esp32/components/ui/pages/ui_wallpaper_rebind_modal.c esp32/tests/host/gesture_arena_test.c esp32/tests/host/global_settings_sheet_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/wallpaper_rebind_modal_test.c esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
+git add -- esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/pages/ui_global_settings_sheet.c esp32/components/ui/pages/ui_wallpaper_rebind_modal.c esp32/tests/host/gesture_arena_test.c esp32/tests/host/global_settings_sheet_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/wallpaper_rebind_modal_test.c esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
 git diff --cached --check
 git commit -m "fix(ui): arbitrate wallpaper settings and delete"
 ```
@@ -1045,11 +1448,13 @@ At the beginning of `launcher-wallpaper-layering.test.ps1`, assert physical abse
 
 ```powershell
 foreach ($relativePath in @(
-    'apps/wallpaper/wallpaper_root.c',
-    'apps/wallpaper/wallpaper_root.h'
+    'components/ui/apps/wallpaper/wallpaper_root.c',
+    'components/ui/apps/wallpaper/wallpaper_root.h',
+    'tests/host/wallpaper_root_test.c',
+    'tests/host/fakes/fake_wallpaper_surface.c'
 )) {
-    if (Test-Path -LiteralPath (Join-Path $uiRoot $relativePath)) {
-        throw "Superseded Wallpaper root remains: $relativePath"
+    if (Test-Path -LiteralPath (Join-Path $projectRoot $relativePath)) {
+        throw "Superseded Wallpaper artifact remains: $relativePath"
     }
 }
 $production = (Get-ChildItem $uiRoot -Recurse -File -Include *.c,*.h |
@@ -1108,7 +1513,7 @@ foreach ($mutation in @(
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
 ```
 
-Expected: fails because `wallpaper_root.c/.h` and their host test still exist on disk even though Task 3 removed them from compiled topology.
+Expected: fails because `wallpaper_root.c/.h`, `wallpaper_root_test.c`, and `fake_wallpaper_surface.c` still exist on disk even though Task 3 removed them from compiled topology.
 
 - [ ] **Step 3: Delete the four unreferenced artifacts**
 
@@ -1125,6 +1530,12 @@ foreach ($token in @(
         throw "Task 3 compiled-reference debt remains: $token"
     }
 }
+```
+
+Delete only the validated paths:
+
+```powershell
+git rm -- esp32/components/ui/apps/wallpaper/wallpaper_root.c esp32/components/ui/apps/wallpaper/wallpaper_root.h esp32/tests/host/wallpaper_root_test.c esp32/tests/host/fakes/fake_wallpaper_surface.c
 ```
 
 After deletion, `Test-Path -LiteralPath` must return false for each path; do not add replacement production code or a second test double. The Task 3 single-visit tests remain the coverage for native surface, visit teardown/re-entry, typed move/select/cancel, delete, preview/player/token ownership, radio/rebind state, and delayed destroy.
@@ -1182,7 +1593,7 @@ Expected: architecture exits 0 with its full count; all focused targets pass; fi
 - [ ] **Step 7: Commit Task 5**
 
 ```powershell
-git add -A -- esp32/components/ui/apps/wallpaper/wallpaper_root.c esp32/components/ui/apps/wallpaper/wallpaper_root.h esp32/tests/host/wallpaper_root_test.c esp32/tests/host/fakes/fake_wallpaper_surface.c esp32/tests/architecture esp32/README.md esp32/components/ui/README.md docs/architecture/firmware-architecture.md docs/handover/2026-08-11-main-dev-hybrid-integration.md
+git add -A -- esp32/components/ui/apps/wallpaper/wallpaper_root.c esp32/components/ui/apps/wallpaper/wallpaper_root.h esp32/tests/host/wallpaper_root_test.c esp32/tests/host/fakes/fake_wallpaper_surface.c esp32/tests/architecture/component-layering.test.ps1 esp32/tests/architecture/display-performance.test.ps1 esp32/tests/architecture/home-navigation-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/project-structure.test.ps1 esp32/tests/architecture/simulator-interaction-parity.test.ps1 esp32/tests/architecture/ui-assets.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1 esp32/tests/architecture/weather-ui-contract.test.ps1 esp32/README.md esp32/components/ui/README.md docs/architecture/firmware-architecture.md docs/handover/2026-08-11-main-dev-hybrid-integration.md
 git diff --cached --check
 git diff --cached --name-only | Select-String -SimpleMatch '.superpowers/sdd/progress.md' | ForEach-Object { throw 'progress.md was staged' }
 git commit -m "refactor(ui): remove superseded wallpaper root"
@@ -1238,8 +1649,15 @@ $proc = Start-Process powershell.exe -Wait -PassThru -NoNewWindow `
     -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',
                   'esp32/tests/run-tests.ps1','-Suite','all' `
     -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
-Select-String -LiteralPath $stdout -Pattern '^EEBADGE_TESTS_OK suite=all count=[0-9]+ failures=0$'
+if ($proc.ExitCode -ne 0) {
+    Get-Content -LiteralPath $stderr -Tail 80
+    throw "Authoritative all suite failed: exit=$($proc.ExitCode)"
+}
+$sentinels = @(Select-String -LiteralPath $stdout `
+    -Pattern '^EEBADGE_TESTS_OK suite=all count=[0-9]+ failures=0$')
+if ($sentinels.Count -ne 1) {
+    throw "Expected exactly one all-suite sentinel, found $($sentinels.Count)"
+}
 ```
 
 Expected: every suite exits 0 and stdout contains exactly one terminal aggregate sentinel with `failures=0`.
@@ -1298,19 +1716,78 @@ Expected: no diff error, unmerged path, conflict marker, retired topology/compos
 
 - [ ] **Step 5: Identify hardware read-only and flash only a matching validated profile**
 
-Enumerate serial ports and run read-only chip/flash identification before any flash. Match 16 MB+CST820-compatible device to `eebadge_v1`; match 32 MB+CST9217 device to `eebadge_s3`. For a confirmed V1 on `COM4`, the mutation command is:
+For the confirmed V1 acceptance device on `COM4`, enumerate the PnP identity, enter the repository-pinned ESP-IDF environment, and run read-only chip/flash commands before flashing:
 
 ```powershell
+$port = 'COM4'
+$ports = @(Get-PnpDevice -PresentOnly -Class Ports |
+    Select-Object Status, FriendlyName, InstanceId)
+$ports | Format-Table -AutoSize
+if (@($ports | Where-Object {
+            $_.FriendlyName -match "\($([regex]::Escape($port))\)"
+        }).Count -ne 1) {
+    throw "Expected exactly one present PnP device for $port"
+}
+
 Push-Location esp32
 try {
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/flash.ps1 -Board eebadge_v1 -Port COM4
+    . ./tools/common.ps1
+    $root = Get-EEBadgeProjectRoot
+    $lock = Read-EEBadgeEnvironmentLock -ProjectRoot $root
+    $layout = Get-EEBadgeEnvironmentLayout -ProjectRoot $root
+    Assert-EEBadgeIdfCheckout -Lock $lock -Layout $layout
+    Enter-EEBadgeIdfEnvironment -ProjectRoot $root `
+        -Lock $lock -Layout $layout
+    $python = (Get-Command python.exe -ErrorAction Stop).Source
+
+    $chipId = (& $python -m esptool --chip esp32s3 `
+        --port $port chip_id 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { throw $chipId }
+    $flashId = (& $python -m esptool --chip esp32s3 `
+        --port $port flash_id 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { throw $flashId }
+    Write-Output $chipId
+    Write-Output $flashId
+    if ($chipId -notmatch 'ESP32-S3' -or
+        $flashId -notmatch '(?i)(16\s*MB|128\s*Mbit)') {
+        throw 'COM4 is not the confirmed 16 MB ESP32-S3 V1 target'
+    }
+
+    $profile = Get-EEBadgeBoardProfile `
+        -ProjectRoot $root -Board eebadge_v1
+    $head = Get-EEBadgeGitCommit -ProjectRoot $root
+    $digest = Get-EEBadgeSourceDigest -ProjectRoot $root
+    $manifest = Get-ValidatedEEBadgeBuildManifest `
+        -ManifestPath $profile.ManifestPath `
+        -ExpectedProjectRoot $root `
+        -ExpectedBuildRoot $profile.BuildRoot `
+        -ExpectedGitCommit $head `
+        -ExpectedSourceDigest $digest
+    if (@($manifest.artifacts).Count -ne 7) {
+        throw 'Validated V1 manifest must contain seven artifacts'
+    }
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass `
+        -File tools/flash.ps1 -Board eebadge_v1 -Port $port
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $bootloader = Join-Path $profile.BuildRoot 'bootloader/bootloader.bin'
+    $partitions = Join-Path $profile.BuildRoot `
+        'partition_table/partition-table.bin'
+    $application = Join-Path $profile.BuildRoot 'eebadge.bin'
+    & $python -m esptool --chip esp32s3 --port $port verify_flash `
+        0x0 $bootloader 0x8000 $partitions 0x10000 $application
+    if ($LASTEXITCODE -ne 0) { throw 'V1 verify_flash failed' }
+
+    $bootLog = & ./tools/serial_capture.ps1 `
+        -Port $port -Seconds 25 -Baud 115200
+    $bootLog | Select-Object -Last 120
 } finally {
     Pop-Location
 }
 ```
 
-Use the actual detected port instead of assuming `COM4`. Do not erase the chip or storage/NVS. Use the manifest-selected bootloader, partition table, and application only. Run read-only `verify_flash` for those exact offsets/artifacts and capture bounded serial boot output. If only one supported board is present, flash only its matching profile and mark the other board physical rows `NOT RUN`; never infer S3 hardware success from its clean build.
+Expected: PnP resolves exactly one `COM4`; `chip_id` reports ESP32-S3; `flash_id` reports 16 MB/128 Mbit; manifest validation succeeds at final HEAD/source digest; `flash.ps1` selects `eebadge_v1`; `verify_flash` succeeds at `0x0`, `0x8000`, and `0x10000`; the bounded 25-second boot log reaches Launcher without a reset loop. Confirm CST820 from the V1 hardware/BOM and physical touch acceptance, not from flash size alone. Do not erase chip, NVS, or storage. If COM4 is absent, flash size is not 16 MB, or the board is not physically confirmed V1/CST820, stop and record V1 as `NOT RUN`. Never run `-Board eebadge_s3` against this V1 device; an S3 clean build is not permission to flash it.
 
 - [ ] **Step 6: Perform the physical acceptance matrix**
 
@@ -1331,7 +1808,11 @@ Record each row as `PASS`, `FAIL`, or `NOT RUN` with board, port, firmware hash,
 
 Create `.superpowers/sdd/launcher-root-single-wallpaper-report.md` containing every command, exit code, suite count, focused sentinel, image size/headroom/hash, seven manifest artifacts per board, connected-board identity, exact flash offsets, boot diagnostics, physical matrix, and explicit NOT-RUN reason. Because `.superpowers/sdd` is ignored and parent-owned workflow state lives there, do not stage the report or `progress.md`.
 
-If any verification exposes a defect, stop the acceptance claim, add a focused failing test, implement the minimum fix, commit only the responsible source/test files with a defect-specific message, obtain both reviews, and rerun every affected focused suite plus fresh aggregate and both clean builds. If verification is green and changes no tracked source, create no empty commit.
+- [ ] **Step 8: Obtain independent final reviews and repair any failure**
+
+Dispatch one fresh specification reviewer with only the final diff, approved spec, this plan, and ignored report. Require an explicit pass/fail mapping for every acceptance bullet and every `PASS/FAIL/NOT RUN` claim. After spec PASS, dispatch a different fresh code-quality reviewer to audit timer/source/token ownership, bridge/root link closure, command retry termination, gate mutation sensitivity, manifest/flash matching, and unexplained worktree changes.
+
+If either review or any verification exposes a defect, stop the acceptance claim, add a focused failing test, implement the minimum fix, commit only the explicitly named responsible source/test files with a defect-specific message, rerun every affected focused suite plus the fresh authoritative aggregate and both clean builds, update the ignored report, then repeat both independent reviews. If verification and both reviews are green and tracked source did not change, create no empty commit.
 
 Expected final state: the reviewed Task 5 implementation commit remains HEAD unless a proven defect fix was required; manifests match that exact HEAD and source digest; hardware claims do not exceed direct evidence.
 
@@ -1351,9 +1832,19 @@ Expected final state: the reviewed Task 5 implementation commit remains HEAD unl
 ### Interface consistency
 
 - Task 2 alone temporarily consumes the old presentation-typed attach API.
+- Task 2 retains `wallpaper_app_state()` only for the still-built root host test; firmware state routing cannot call it. Task 3 removes adapter, root test target, bridge root include/call, UI/host CMake references, and root-dependent app tests before its GREEN link gate.
 - Task 3 publishes the final untyped `attach`, `detach`, `move`, and `transition` signatures; Tasks 4-6 use only those signatures.
-- `wallpaper_controller_visit_active()` is introduced once in Task 2 and is the sole active-page predicate used by the Task 4 settings bridge and Task 5 architecture gate.
+- `wallpaper_controller_visit_active()` is introduced once in Task 2 and is the sole active-page predicate used by the Task 3 settings bridge and Task 5 architecture gate.
+- Catalog and active radio-stop retry callbacks validate timer identity plus visit generation, then clear their owner pointer and explicitly delete themselves. Leave/destroy cancel both; terminal radio stop allocates no timer.
 - The view owns LVGL objects/gesture positions; runtime owns descriptors/cache/player/timers/tokens; surface owns image binding and frame visual retirement. No task assigns one resource to two owners.
+
+### Task-end compilability
+
+- Task 1 keeps the old Wallpaper root/test/app adapter compiled and runs `app_interaction_bindings_test` alongside Launcher gates.
+- Task 2 keeps the adapter/root test linked and adds `wallpaper_root_test_run` to GREEN while production routes only through the active app descriptor.
+- Task 3 changes the Settings bridge before removing root sources/targets and runs firmware-equivalent app bindings plus runtime/surface tests with no root symbol.
+- Tasks 4 and 5 consume only Task 3 final interfaces; Task 5 deletes files only after its compiled-reference precheck proves Task 3 debt is closed.
+- Task 6 rebuilds every host/architecture target from an empty cache before serial firmware builds.
 
 ### Execution handoff
 
