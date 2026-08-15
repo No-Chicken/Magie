@@ -23,6 +23,8 @@ static bool s_cancelled;
 static uint32_t s_command_sequence;
 static uint32_t s_state_sequence;
 static bool s_state_seen;
+static bool s_preemption_waiting;
+static bool s_preemption_aborted;
 
 static bool valid(const lv_obj_t *object)
 {
@@ -223,6 +225,20 @@ static bool create_modal(void)
     return true;
 }
 
+static void wallpaper_preemption_aborted(void *context)
+{
+    (void)context;
+    if (!s_preemption_waiting) {
+        return;
+    }
+    s_preemption_waiting = false;
+    s_preemption_aborted = true;
+    ui_global_settings_bridge_set_wallpaper_modal_abort_callback(
+        NULL, NULL);
+    destroy_modal();
+    ui_global_settings_sheet_set_modal_blocked(false);
+}
+
 void ui_wallpaper_rebind_modal_state(const app_ui_msg_t *message)
 {
     if (!message_valid(message) ||
@@ -234,15 +250,34 @@ void ui_wallpaper_rebind_modal_state(const app_ui_msg_t *message)
     s_state_seen = true;
     const app_ui_wallpaper_state_t *state = &message->payload.wallpaper;
     if (!state_visible(state)) {
+        s_preemption_waiting = false;
+        s_preemption_aborted = false;
+        ui_global_settings_bridge_set_wallpaper_modal_abort_callback(
+            NULL, NULL);
         destroy_modal();
         ui_global_settings_sheet_set_modal_blocked(false);
         return;
+    }
+    if (s_preemption_aborted) {
+        ui_global_settings_sheet_set_modal_blocked(false);
+        return;
+    }
+    if (!valid(s_overlay)) {
+        s_preemption_waiting = true;
+        ui_global_settings_bridge_set_wallpaper_modal_abort_callback(
+            wallpaper_preemption_aborted, NULL);
+        if (s_preemption_aborted) {
+            return;
+        }
     }
     ui_global_settings_sheet_set_modal_blocked(true);
     if (!valid(s_overlay) &&
         !ui_global_settings_bridge_prepare_wallpaper_modal()) {
         return;
     }
+    s_preemption_waiting = false;
+    ui_global_settings_bridge_set_wallpaper_modal_abort_callback(
+        NULL, NULL);
     if (!create_modal()) {
         ui_global_settings_sheet_set_modal_blocked(false);
         return;
@@ -257,6 +292,10 @@ void ui_wallpaper_rebind_modal_state(const app_ui_msg_t *message)
 
 void ui_wallpaper_rebind_modal_reset(void)
 {
+    s_preemption_waiting = false;
+    s_preemption_aborted = false;
+    ui_global_settings_bridge_set_wallpaper_modal_abort_callback(
+        NULL, NULL);
     destroy_modal();
     ui_global_settings_sheet_set_modal_blocked(false);
     s_state_sequence = 0U;

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "lvgl.h"
+#include "ui_global_settings_bridge.h"
 #include "ui_wallpaper_rebind_modal.h"
 
 static app_ui_command_t s_commands[8];
@@ -11,11 +12,20 @@ static size_t s_command_count;
 static bool s_settings_modal_blocked;
 static uint32_t s_wallpaper_preemptions;
 static bool s_wallpaper_preemption_ready;
+static void (*s_wallpaper_preemption_abort_callback)(void *context);
+static void *s_wallpaper_preemption_abort_context;
 
 bool ui_global_settings_bridge_prepare_wallpaper_modal(void)
 {
     ++s_wallpaper_preemptions;
     return s_wallpaper_preemption_ready;
+}
+
+void ui_global_settings_bridge_set_wallpaper_modal_abort_callback(
+    void (*callback)(void *context), void *context)
+{
+    s_wallpaper_preemption_abort_callback = callback;
+    s_wallpaper_preemption_abort_context = context;
 }
 
 void ui_global_settings_sheet_set_modal_blocked(bool blocked)
@@ -56,6 +66,8 @@ static void reset_fixture(void)
     s_settings_modal_blocked = false;
     s_wallpaper_preemptions = 0U;
     s_wallpaper_preemption_ready = false;
+    s_wallpaper_preemption_abort_callback = NULL;
+    s_wallpaper_preemption_abort_context = NULL;
 }
 
 static void test_modal_waits_for_wallpaper_preemption(void)
@@ -98,6 +110,49 @@ static void test_modal_waits_for_wallpaper_preemption(void)
     terminal.sequence = invalid.sequence + 1U;
     ui_wallpaper_rebind_modal_state(&terminal);
     assert(s_wallpaper_preemptions == 2U);
+    ui_wallpaper_rebind_modal_reset();
+}
+
+static void test_modal_abort_terminates_current_presentation(void)
+{
+    reset_fixture();
+    lv_obj_t *ordinary_screen = lv_obj_create(NULL);
+    lv_screen_load(ordinary_screen);
+    app_ui_msg_t state = pairing_state(
+        APP_UI_WALLPAPER_REBIND_ARMED, "123456", 30U);
+    state.sequence = 40U;
+    ui_wallpaper_rebind_modal_state(&state);
+    assert(s_wallpaper_preemptions == 1U);
+    assert(s_settings_modal_blocked);
+    assert(s_wallpaper_preemption_abort_callback != NULL);
+
+    void (*const abort_callback)(void *context) =
+        s_wallpaper_preemption_abort_callback;
+    void *const abort_context =
+        s_wallpaper_preemption_abort_context;
+    abort_callback(abort_context);
+    assert(!s_settings_modal_blocked);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(s_wallpaper_preemption_abort_callback == NULL);
+
+    app_ui_msg_t repeated = state;
+    repeated.sequence++;
+    s_wallpaper_preemption_ready = true;
+    ui_wallpaper_rebind_modal_state(&repeated);
+    assert(s_wallpaper_preemptions == 1U);
+    assert(!s_settings_modal_blocked);
+    assert(!ui_wallpaper_rebind_modal_visible());
+
+    app_ui_msg_t terminal = pairing_state(
+        APP_UI_WALLPAPER_REBIND_TERMINAL, "", 0U);
+    terminal.sequence = repeated.sequence + 1U;
+    ui_wallpaper_rebind_modal_state(&terminal);
+    app_ui_msg_t next = state;
+    next.sequence = terminal.sequence + 1U;
+    ui_wallpaper_rebind_modal_state(&next);
+    assert(s_wallpaper_preemptions == 2U);
+    assert(s_settings_modal_blocked);
+    assert(ui_wallpaper_rebind_modal_visible());
     ui_wallpaper_rebind_modal_reset();
 }
 
@@ -201,6 +256,7 @@ static void test_modal_is_global_validated_and_command_only(void)
 int main(void)
 {
     test_modal_waits_for_wallpaper_preemption();
+    test_modal_abort_terminates_current_presentation();
     test_modal_is_global_validated_and_command_only();
     puts("EEBADGE_REBIND_MODAL_OK parent=layer_top typed=only hold=commands");
     return 0;

@@ -26,3 +26,10 @@ bool ui_global_settings_bridge_prepare_wallpaper_modal(void)
     return !wallpaper_controller_visit_active() ||
            wallpaper_controller_prepare_modal_preemption();
 }
+
+void ui_global_settings_bridge_set_wallpaper_modal_abort_callback(
+    void (*callback)(void *context), void *context)
+{
+    wallpaper_controller_set_modal_preemption_abort_callback(
+        callback, context);
+}

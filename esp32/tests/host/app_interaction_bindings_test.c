@@ -1286,6 +1286,323 @@ static void test_rebind_modal_closes_authoritatively_open_delete(void)
     lv_obj_delete(screen);
 }
 
+static lv_obj_t *modal_settings_sensor(void)
+{
+    assert(ui_global_settings_sheet_init(
+        ui_global_settings_bridge_callbacks()));
+    lv_obj_t *const sensor = ui_global_settings_sheet_sensor();
+    assert(sensor != NULL);
+    return sensor;
+}
+
+static bool modal_settings_blocked(const lv_obj_t *sensor)
+{
+    return sensor != NULL &&
+           (fake_lvgl_flags(sensor) & LV_OBJ_FLAG_HIDDEN) != 0U;
+}
+
+static void finish_rebind_settlement_test(
+    lv_obj_t *screen)
+{
+    ui_wallpaper_rebind_modal_reset();
+    ui_global_settings_sheet_deinit();
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
+}
+
+static void test_rebind_move_cancel_retries_then_waits_for_idle(void)
+{
+    fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(400U, 0U, 3U);
+    state.sequence = 900U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    lv_obj_t *const sensor = modal_settings_sensor();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    reset_command_counts();
+    wallpaper_press(surface->root, 200, 200);
+    wallpaper_move(surface->root, 120, 200);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_MOVE_PENDING);
+
+    s_command_post_result = ESP_FAIL;
+    app_ui_msg_t modal = armed_rebind_state(state, 901U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(sensor));
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_live_timer_period_ms() == 20U);
+
+    s_command_post_result = ESP_OK;
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 2U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_CANCEL_POSTED);
+    assert(!ui_wallpaper_rebind_modal_visible());
+
+    app_ui_msg_t settled = armed_rebind_state(state, 902U);
+    settled.payload.wallpaper.carousel.transition_active = 0U;
+    wallpaper_controller_state(&settled);
+    ui_wallpaper_rebind_modal_state(&settled);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
+    assert(ui_wallpaper_rebind_modal_visible());
+    finish_rebind_settlement_test(screen);
+}
+
+static void test_rebind_delete_close_retries_and_rejects_late_revealed(void)
+{
+    fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(500U, 0U, 3U);
+    state.sequence = 1000U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    lv_obj_t *const sensor = modal_settings_sensor();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    reset_command_counts();
+    wallpaper_press(surface->root, 180, 150);
+    wallpaper_move(surface->root, 180, 222);
+    assert(wallpaper_view_delete_revealed());
+
+    s_command_post_result = ESP_FAIL;
+    app_ui_msg_t modal = armed_rebind_state(state, 1001U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(sensor));
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_live_timer_period_ms() == 20U);
+
+    app_ui_msg_t late_revealed = armed_rebind_state(state, 1002U);
+    late_revealed.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_REVEALED;
+    wallpaper_controller_state(&late_revealed);
+    ui_wallpaper_rebind_modal_state(&late_revealed);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 1U);
+
+    s_command_post_result = ESP_OK;
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 2U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+
+    app_ui_msg_t closed = armed_rebind_state(state, 1003U);
+    closed.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_CLOSED;
+    wallpaper_controller_state(&closed);
+    ui_wallpaper_rebind_modal_state(&closed);
+    assert(ui_wallpaper_rebind_modal_visible());
+    finish_rebind_settlement_test(screen);
+}
+
+static void test_rebind_move_cancel_retry_exhaustion_aborts_request(void)
+{
+    fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(600U, 0U, 3U);
+    state.sequence = 1100U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    lv_obj_t *const sensor = modal_settings_sensor();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    reset_command_counts();
+    wallpaper_press(surface->root, 200, 200);
+    wallpaper_move(surface->root, 120, 200);
+
+    s_command_post_result = ESP_FAIL;
+    app_ui_msg_t modal = armed_rebind_state(state, 1101U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 3U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(!modal_settings_blocked(sensor));
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
+    const size_t after_abort =
+        wallpaper_delete_carousel_command_count();
+    wallpaper_release(surface->root, 120, 200);
+    assert(wallpaper_delete_carousel_command_count() == after_abort);
+
+    s_command_post_result = ESP_OK;
+    modal.sequence++;
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 3U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(!modal_settings_blocked(sensor));
+
+    app_ui_msg_t terminal = modal;
+    terminal.sequence++;
+    terminal.payload.wallpaper.rebind_state =
+        APP_UI_WALLPAPER_REBIND_TERMINAL;
+    terminal.payload.wallpaper.rebind_seconds_remaining = 0U;
+    wallpaper_controller_state(&terminal);
+    ui_wallpaper_rebind_modal_state(&terminal);
+    app_ui_msg_t next_presentation = armed_rebind_state(
+        state, terminal.sequence + 1U);
+    wallpaper_controller_state(&next_presentation);
+    ui_wallpaper_rebind_modal_state(&next_presentation);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 3U);
+    assert(ui_wallpaper_rebind_modal_visible());
+    finish_rebind_settlement_test(screen);
+}
+
+static void test_rebind_delete_close_retry_exhaustion_aborts_request(void)
+{
+    fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(700U, 0U, 3U);
+    state.sequence = 1200U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    lv_obj_t *const sensor = modal_settings_sensor();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    reset_command_counts();
+    wallpaper_press(surface->root, 180, 150);
+    wallpaper_move(surface->root, 180, 222);
+
+    s_command_post_result = ESP_FAIL;
+    app_ui_msg_t modal = armed_rebind_state(state, 1201U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 3U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(!modal_settings_blocked(sensor));
+    const size_t after_abort =
+        wallpaper_delete_carousel_command_count();
+    wallpaper_release(surface->root, 180, 222);
+    assert(wallpaper_delete_carousel_command_count() == after_abort);
+
+    s_command_post_result = ESP_OK;
+    modal.sequence++;
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 3U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(!modal_settings_blocked(sensor));
+    finish_rebind_settlement_test(screen);
+}
+
+static void test_rebind_settlement_retry_lifecycle_rejects_late_timer(void)
+{
+    for (uint8_t lifecycle_case = 0U;
+         lifecycle_case < 2U; ++lifecycle_case) {
+        fake_lvgl_reset();
+        ui_wallpaper_rebind_modal_reset();
+        reset_command_counts();
+        reset_wallpaper_image_fake();
+        lv_obj_t *const old_screen = lv_obj_create(NULL);
+        build_and_enter_wallpaper_controller(old_screen);
+        app_ui_msg_t old_state = wallpaper_carousel_message(
+            800U + lifecycle_case * 100U, 0U, 3U);
+        old_state.sequence = 1300U + lifecycle_case * 100U;
+        wallpaper_controller_state(&old_state);
+        wallpaper_finish_cache_warm();
+        lv_obj_t *const old_sensor = modal_settings_sensor();
+        wallpaper_surface_t *const old_surface = wallpaper_view_surface();
+        reset_command_counts();
+        if (lifecycle_case == 0U) {
+            wallpaper_press(old_surface->root, 200, 200);
+            wallpaper_move(old_surface->root, 120, 200);
+        } else {
+            wallpaper_press(old_surface->root, 180, 150);
+            wallpaper_move(old_surface->root, 180, 222);
+        }
+        s_command_post_result = ESP_FAIL;
+        app_ui_msg_t old_modal = armed_rebind_state(
+            old_state, old_state.sequence + 1U);
+        wallpaper_controller_state(&old_modal);
+        ui_wallpaper_rebind_modal_state(&old_modal);
+        assert(fake_lvgl_live_timer_count() == 1U);
+        assert(modal_settings_blocked(old_sensor));
+        fake_lvgl_capture_next_deleted_timer();
+        if (lifecycle_case == 0U) {
+            wallpaper_controller_leave();
+            wallpaper_controller_destroy();
+        } else {
+            wallpaper_controller_destroy();
+        }
+        assert(fake_lvgl_live_timer_count() == 0U);
+        assert(!ui_wallpaper_rebind_modal_visible());
+        assert(!modal_settings_blocked(old_sensor));
+        ui_wallpaper_rebind_modal_reset();
+        ui_global_settings_sheet_deinit();
+        lv_obj_delete(old_screen);
+
+        reset_command_counts();
+        reset_wallpaper_image_fake();
+        lv_obj_t *const fresh_screen = lv_obj_create(NULL);
+        build_and_enter_wallpaper_controller(fresh_screen);
+        app_ui_msg_t fresh_state = wallpaper_carousel_message(
+            1000U + lifecycle_case * 100U, 0U, 3U);
+        fresh_state.sequence = 1500U + lifecycle_case * 100U;
+        wallpaper_controller_state(&fresh_state);
+        wallpaper_finish_cache_warm();
+        (void)modal_settings_sensor();
+        wallpaper_surface_t *const fresh_surface =
+            wallpaper_view_surface();
+        reset_command_counts();
+        wallpaper_press(fresh_surface->root, 200, 200);
+        wallpaper_move(fresh_surface->root, 120, 200);
+        s_command_post_result = ESP_FAIL;
+        app_ui_msg_t fresh_modal = armed_rebind_state(
+            fresh_state, fresh_state.sequence + 1U);
+        wallpaper_controller_state(&fresh_modal);
+        ui_wallpaper_rebind_modal_state(&fresh_modal);
+        assert(fake_lvgl_live_timer_count() == 1U);
+        const uint32_t select_count =
+            s_command_counts[APP_UI_CMD_WALLPAPER_SELECT];
+        fake_lvgl_replay_last_deleted_timer_on_only_live_timer();
+        assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] ==
+               select_count);
+        assert(fake_lvgl_live_timer_count() == 1U);
+
+        s_command_post_result = ESP_OK;
+        finish_rebind_settlement_test(fresh_screen);
+        fake_lvgl_fire_timers();
+        assert(fake_lvgl_live_timer_count() == 0U);
+    }
+}
+
 static void test_wallpaper_three_slot_cache_yields_between_images(void)
 {
     fake_lvgl_reset();
@@ -8472,6 +8789,11 @@ int main(void)
     test_rebind_modal_settles_admitted_horizontal_move();
     test_rebind_modal_closes_admitted_delete_reveal();
     test_rebind_modal_closes_authoritatively_open_delete();
+    test_rebind_move_cancel_retries_then_waits_for_idle();
+    test_rebind_delete_close_retries_and_rejects_late_revealed();
+    test_rebind_move_cancel_retry_exhaustion_aborts_request();
+    test_rebind_delete_close_retry_exhaustion_aborts_request();
+    test_rebind_settlement_retry_lifecycle_rejects_late_timer();
     test_wallpaper_three_slot_cache_yields_between_images();
     test_management_warm_waits_for_home_transition_destroy();
     test_wallpaper_animation_gallery_uses_cover_without_player();
