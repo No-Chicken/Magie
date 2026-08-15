@@ -2292,6 +2292,7 @@ static void test_rebind_modal_settles_admitted_horizontal_move(void)
     assert(s_command_counts[APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 1U);
 
     app_ui_msg_t modal = armed_rebind_state(state, 601U);
+    wallpaper_controller_state(&modal);
     ui_wallpaper_rebind_modal_state(&modal);
     assert(!ui_wallpaper_rebind_modal_visible());
     assert(!wallpaper_view_interaction_active());
@@ -2309,7 +2310,6 @@ static void test_rebind_modal_settles_admitted_horizontal_move(void)
     assert(wallpaper_runtime_shared()->transaction_phase ==
            WALLPAPER_TRANSACTION_IDLE);
     assert(!wallpaper_view_interaction_active());
-    assert(wallpaper_controller_prepare_modal_preemption());
     ui_wallpaper_rebind_modal_state(&settled);
     assert(ui_wallpaper_rebind_modal_visible());
 
@@ -2349,6 +2349,7 @@ static void test_rebind_modal_closes_admitted_delete_reveal(void)
                APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 1U);
 
     app_ui_msg_t modal = armed_rebind_state(state, 701U);
+    wallpaper_controller_state(&modal);
     ui_wallpaper_rebind_modal_state(&modal);
     assert(!ui_wallpaper_rebind_modal_visible());
     assert(!wallpaper_view_interaction_active());
@@ -2357,6 +2358,10 @@ static void test_rebind_modal_closes_admitted_delete_reveal(void)
                APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 1U);
     assert(wallpaper_runtime_shared()->transaction_phase ==
            WALLPAPER_TRANSACTION_IDLE);
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_DELETE_CLOSE] == 1U);
     const size_t after_close = wallpaper_delete_carousel_command_count();
     wallpaper_release(surface->root, 180, 222);
     assert(wallpaper_delete_carousel_command_count() == after_close);
@@ -2365,7 +2370,6 @@ static void test_rebind_modal_closes_admitted_delete_reveal(void)
     closed.payload.wallpaper.delete_state =
         APP_UI_WALLPAPER_DELETE_CLOSED;
     wallpaper_controller_state(&closed);
-    assert(wallpaper_controller_prepare_modal_preemption());
     ui_wallpaper_rebind_modal_state(&closed);
     assert(ui_wallpaper_rebind_modal_visible());
     assert(!wallpaper_view_interaction_active());
@@ -2611,7 +2615,7 @@ In `ui_wallpaper_rebind_modal.c`, include `ui_global_settings_bridge.h`. On an a
 
 ```c
 ui_global_settings_sheet_set_modal_blocked(true);
-if (s_modal == NULL &&
+if (!valid(s_overlay) &&
     !ui_global_settings_bridge_prepare_wallpaper_modal()) {
     return;
 }
