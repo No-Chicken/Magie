@@ -193,7 +193,7 @@ cmake -S esp32/tests/host -B esp32/.cache/host-tests/app-events -G 'MinGW Makefi
 cmake --build esp32/.cache/host-tests/app-events --target page_manager_test_run home_navigation_test_run
 ```
 
-Expected: `home_navigation_test_run` fails because a downward Launcher owner still calls `lv_lib_pm_pop_ex(...DOWN)`/fallback `wallpaper`, and the page-manager fixture still identifies Wallpaper as resident.
+Expected: `page_manager_test_run` passes with the migrated Launcher fixture; `home_navigation_test_run` fails because production still routes a downward Launcher owner through `lv_lib_pm_pop_ex(...DOWN)` and still falls back to `wallpaper` instead of `launcher`.
 
 - [ ] **Step 4: Register Launcher and remove root-exit navigation**
 
@@ -350,7 +350,207 @@ static void build_and_enter_wallpaper_controller(lv_obj_t *screen)
 }
 ```
 
-Mechanically migrate all 79 pre-existing `wallpaper_controller_build(...)` call sites in `app_interaction_bindings_test.c`: 77 successful-build sites become one helper call and any adjacent explicit `wallpaper_controller_enter()` is removed. Keep raw calls only for the failed second build inside `test_failed_rebuild_cannot_strand_runtime_preview()`, `test_failed_management_build_cannot_block_direct_browse_warm()`, and the new `test_failed_build_posts_nothing_and_reentry_is_fresh()` failure injection; none may deliver state or access a view after failed build. Every successful new Task 2 test uses the helper.
+Mechanically migrate all 79 pre-existing `wallpaper_controller_build(...)` call sites in `app_interaction_bindings_test.c`: 77 successful-build sites become one helper call and any adjacent explicit `wallpaper_controller_enter()` is removed. Keep raw calls only in `test_failed_build_after_preview_has_no_runtime_access()`, `test_failed_build_allows_fresh_visit_only()`, and `test_failed_build_posts_nothing_and_reentry_is_fresh()`; after each failed call, assertions are limited to controller/activity, command-count, timer-count, and teardown observables until a separate successful build+enter. Every successful new Task 2 test uses the helper.
+
+The old controller tests encode the retired reusable-management session. Replace these functions and their same-position `main()` calls one-for-one:
+
+| Remove old function and runner call | Add visit-scoped function and runner call |
+|---|---|
+| `test_wallpaper_reentry_collision_is_fail_closed()` | `test_leave_requires_fresh_build_and_enter()` |
+| `test_wallpaper_reentry_reclaims_management_for_swipe()` | `test_new_visit_build_reclaims_swipe()` |
+| `test_wallpaper_leave_fences_stale_state_until_newer_reentry()` | `test_leave_rejects_state_until_fresh_visit()` |
+| `test_wallpaper_carousel_delete_refresh_empty_leave_destroy()` | `test_carousel_release_and_fresh_visit_are_balanced()` |
+| `test_failed_rebuild_cannot_strand_runtime_preview()` | `test_failed_build_after_preview_has_no_runtime_access()` |
+| `test_failed_management_build_cannot_block_direct_browse_warm()` | `test_failed_build_allows_fresh_visit_only()` |
+
+Use these complete replacements; there is no direct Browse attach and every leave is followed by destroy plus a new screen/build/enter before state is accepted:
+
+```c
+static void test_leave_requires_fresh_build_and_enter(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const first = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(first);
+    assert(wallpaper_controller_visit_active());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    wallpaper_controller_leave();
+    assert(!wallpaper_controller_visit_active());
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    wallpaper_controller_destroy();
+    lv_obj_delete(first);
+
+    lv_obj_t *const second = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(second);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 2U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(second);
+}
+
+static void test_new_visit_build_reclaims_swipe(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const first = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(first);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(first);
+
+    lv_obj_t *const second = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(second);
+    app_ui_msg_t state = wallpaper_full_cache_message(10U, 3U);
+    state.sequence = 461U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    assert(surface != NULL);
+    reset_command_counts();
+    wallpaper_press(surface->root, 200, 200);
+    wallpaper_move(surface->root, 120, 200);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_NEXT_PAGE] == 1U);
+    wallpaper_release(surface->root, 120, 200);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(second);
+}
+
+static void test_leave_rejects_state_until_fresh_visit(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const first = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(first);
+    app_ui_msg_t state = wallpaper_full_cache_message(10U, 1U);
+    state.sequence = 500U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_controller_leave();
+    ++state.sequence;
+    wallpaper_controller_state(&state);
+    assert(fake_lvgl_pending_async_count() == 0U);
+    assert(!wallpaper_controller_visit_active());
+    wallpaper_controller_destroy();
+    lv_obj_delete(first);
+
+    lv_obj_t *const second = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(second);
+    ++state.sequence;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    assert(wallpaper_runtime_snapshot(
+        wallpaper_runtime_shared(), &snapshot));
+    assert(snapshot.state_sequence == 502U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(second);
+}
+
+static void test_carousel_release_and_fresh_visit_are_balanced(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const first = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(first);
+    app_ui_msg_t state = wallpaper_carousel_message(100U, 0U, 3U);
+    state.sequence = 510U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    assert(s_wallpaper_live_images == 3U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    assert(s_wallpaper_live_images == 0U);
+    assert(s_wallpaper_load_count == s_wallpaper_release_count);
+    lv_obj_delete(first);
+
+    lv_obj_t *const second = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(second);
+    state = wallpaper_carousel_message(200U, 0U, 1U);
+    state.sequence = 511U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    assert(s_wallpaper_live_images == 1U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    assert(s_wallpaper_live_images == 0U);
+    assert(s_wallpaper_load_count == s_wallpaper_release_count);
+    lv_obj_delete(second);
+}
+
+static void test_failed_build_after_preview_has_no_runtime_access(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const active = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(active);
+    app_ui_msg_t state = wallpaper_full_cache_message(20U, 1U);
+    state.sequence = 520U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(s_wallpaper_load_count == s_wallpaper_release_count);
+    lv_obj_delete(active);
+
+    lv_obj_t *const failed = lv_obj_create(NULL);
+    fake_lvgl_fail_create_after(0U);
+    wallpaper_controller_build(failed);
+    assert(!wallpaper_controller_visit_active());
+    assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_controller_destroy();
+    lv_obj_delete(failed);
+}
+
+static void test_failed_build_allows_fresh_visit_only(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const failed = lv_obj_create(NULL);
+    fake_lvgl_fail_create_after(0U);
+    wallpaper_controller_build(failed);
+    assert(!wallpaper_controller_visit_active());
+    assert(s_command_log_count == 0U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_controller_destroy();
+    lv_obj_delete(failed);
+
+    lv_obj_t *const fresh = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(fresh);
+    app_ui_msg_t state = wallpaper_carousel_message(300U, 0U, 3U);
+    state.sequence = 530U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    wallpaper_runtime_snapshot_t snapshot = {0};
+    assert(wallpaper_runtime_snapshot(
+        wallpaper_runtime_shared(), &snapshot));
+    assert(snapshot.state_sequence == 530U);
+    assert(snapshot.selected_item_id == 300U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    assert(s_wallpaper_load_count == s_wallpaper_release_count);
+    lv_obj_delete(fresh);
+}
+
+test_leave_requires_fresh_build_and_enter();
+test_new_visit_build_reclaims_swipe();
+test_leave_rejects_state_until_fresh_visit();
+test_carousel_release_and_fresh_visit_are_balanced();
+test_failed_build_after_preview_has_no_runtime_access();
+test_failed_build_allows_fresh_visit_only();
+```
 
 Add this executable audit to `launcher-wallpaper-layering.test.ps1`:
 
@@ -1061,9 +1261,9 @@ Review gate: independent spec reviewer checks Goal lines 20-22, 53-75, 144-174, 
 - Produces: `wallpaper_runtime_attach(wallpaper_runtime_t *, wallpaper_surface_t *)`, `wallpaper_runtime_detach(wallpaper_runtime_t *)`, `wallpaper_runtime_move(wallpaper_runtime_t *, int8_t, wallpaper_runtime_neighbor_t *)`, `wallpaper_runtime_transition(wallpaper_runtime_t *, uint32_t, bool)`; frame-only surface callback; one current/incoming/frame image owner.
 - Handoff: `wallpaper_app_state()` compatibility adapter and `wallpaper_root_test` target are removed; the bridge includes/calls only the active controller; no production compile/reference remains to `wallpaper_root`, `wallpaper_manage`, or `WALLPAPER_PRESENTATION_*`. Task 5 physically deletes the four unreferenced source/test/fake files and active-document text.
 
-- [ ] **Step 1: Replace dual-presentation tests with single-visit RED tests**
+- [ ] **Step 1: Add the single-visit RED test before compatibility migration**
 
-Delete runtime cases named around browse/management handoff, logical management attachment, root reuse, and root-to-management transfer. Add these tests instead:
+Keep `test_presentation_handoff_keeps_shared_cache_identity()`, `test_surface_attach_collision_is_fail_closed()`, and `test_logical_management_attachment_enforces_exclusive_owner()` and their `main()` calls through the compatibility checkpoint in Step 5. Add this final-API test now; Step 5 temporarily maps only this new function to the compatibility names, proves the old suite green, then deletes the three dual-presentation functions explicitly:
 
 ```c
 static void test_single_visit_attach_move_and_detach(void)
@@ -1096,7 +1296,7 @@ static void test_single_visit_attach_move_and_detach(void)
 }
 ```
 
-Replace the removed dual-mode calls in `wallpaper_runtime_test.c::main()` with:
+Append this call to `wallpaper_runtime_test.c::main()` while retaining the three compatibility cases until Step 5:
 
 ```c
 test_single_visit_attach_move_and_detach();
@@ -1234,99 +1434,146 @@ Detach retires any borrowed frame through the surface owner, obscures it, clears
 
 Use this compile-safe migration sequence; do not delete or rename a public symbol before every surviving caller has crossed the temporary bridge:
 
-1. Add five temporary, explicitly named wrappers to `wallpaper_runtime.h/.c` while the old presentation API still exists:
+1. Create a behavior-preserving compatibility checkpoint by renaming the existing attach/detach declarations, definitions, and calls—not wrapping them—and retaining their presentation argument and function bodies verbatim:
 
    ```c
-   bool wallpaper_runtime_single_attach(
+   bool wallpaper_runtime_compat_attach(
+       wallpaper_runtime_t *runtime,
+       wallpaper_presentation_t presentation,
+       wallpaper_surface_t *surface);
+   void wallpaper_runtime_compat_detach(
+       wallpaper_runtime_t *runtime,
+       wallpaper_presentation_t presentation);
+   ```
+
+   Apply this exact mapping in `wallpaper_runtime.c`, `wallpaper_controller.c`, `wallpaper_root.c`, `wallpaper_runtime_test.c`, and `app_interaction_bindings_test.c`:
+
+   | Old call | Compatibility-checkpoint call |
+   |---|---|
+   | `wallpaper_runtime_attach(r, WALLPAPER_PRESENTATION_BROWSE, s)` | `wallpaper_runtime_compat_attach(r, WALLPAPER_PRESENTATION_BROWSE, s)` |
+   | `wallpaper_runtime_attach(r, WALLPAPER_PRESENTATION_MANAGEMENT, s)` | `wallpaper_runtime_compat_attach(r, WALLPAPER_PRESENTATION_MANAGEMENT, s)` |
+   | `wallpaper_runtime_detach(r, WALLPAPER_PRESENTATION_BROWSE)` | `wallpaper_runtime_compat_detach(r, WALLPAPER_PRESENTATION_BROWSE)` |
+   | `wallpaper_runtime_detach(r, WALLPAPER_PRESENTATION_MANAGEMENT)` | `wallpaper_runtime_compat_detach(r, WALLPAPER_PRESENTATION_MANAGEMENT)` |
+
+   The invalid-enum attach in `test_logical_management_attachment_enforces_exclusive_owner()` is renamed to `wallpaper_runtime_compat_attach()` with `(wallpaper_presentation_t)99` unchanged. Do not map Browse to Management at this checkpoint.
+
+   The Step 1 RED function `test_single_visit_attach_move_and_detach()` already uses the future signatures, so give only that function these temporary checkpoint calls before building; all four are converted back to final names in Steps 4-5:
+
+   ```c
+   assert(wallpaper_runtime_compat_attach(
+       &runtime, WALLPAPER_PRESENTATION_MANAGEMENT, &surface));
+   wallpaper_runtime_state(&runtime, &message);
+   fake_lvgl_fire_timers();
+   wallpaper_runtime_neighbor_t neighbor = {0};
+   assert(wallpaper_runtime_management_move(
+       &runtime, 1, &neighbor));
+   assert(wallpaper_runtime_management_transition(
+       &runtime, neighbor.item_id, true));
+   wallpaper_runtime_compat_detach(
+       &runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+   ```
+
+2. Build the unchanged presentation behavior before deleting either mode:
+
+   ```powershell
+   cmake --build esp32/.cache/host-tests/app-events --target wallpaper_runtime_test_run app_interaction_bindings_test_run
+   ```
+
+   Expected: both exit 0 with all Browse calls still attached as Browse and all Management calls still attached as Management. A failure means a rename missed a declaration/caller; do not begin the ABI collapse.
+
+3. Delete the complete runtime functions and their exact `main()` calls for `test_presentation_handoff_keeps_shared_cache_identity()`, `test_surface_attach_collision_is_fail_closed()`, and `test_logical_management_attachment_enforces_exclusive_owner()`. Delete the complete obsolete surface-slide functions and runner calls `test_final_state_waits_for_slide_completion()`, `test_slide_completion_before_final_state_is_stable()`, `test_busy_surface_rejects_before_business_post()`, `test_obscure_mid_slide_settles_runtime()`, `test_detach_mid_slide_settles_runtime()`, and `test_completion_then_late_ack_does_not_snap_back()`. Steps 1-3 already add their single-visit transaction and native frame/source replacements.
+
+4. Directly change the renamed old attach/detach function definitions into the final API. Do not leave a compatibility wrapper and do not have either final function call an old attach/detach symbol. Delete `runtime->presentation`; keep `runtime->surface` as the sole attachment owner and `runtime->replaced_surface_callbacks` solely for restoring the caller's frame callback:
+
+   ```c
+   bool wallpaper_runtime_attach(
        wallpaper_runtime_t *runtime, wallpaper_surface_t *surface)
    {
-       return wallpaper_runtime_attach(
-           runtime, WALLPAPER_PRESENTATION_MANAGEMENT, surface);
+       if (runtime == NULL || !runtime->initialized || surface == NULL ||
+           surface->root == NULL || surface->frame_borrowed ||
+           runtime->surface != NULL) {
+           return false;
+       }
+       if (runtime->state_reconcile_pending) {
+           apply_state_now(runtime, &runtime->accepted_state);
+       }
+       retry_failed(runtime);
+       update_fallback(runtime);
+       runtime->surface = surface;
+       runtime->replaced_surface_callbacks = surface->callbacks;
+       surface->callbacks = (wallpaper_surface_callbacks_t){
+           .frame_retired = surface_frame_retired,
+           .context = runtime,
+       };
+       wallpaper_surface_set_obscured(surface, runtime->obscured);
+       refresh_surface(runtime);
+       return true;
    }
 
-   void wallpaper_runtime_single_detach(wallpaper_runtime_t *runtime)
+   void wallpaper_runtime_detach(wallpaper_runtime_t *runtime)
    {
-       wallpaper_runtime_detach(
-           runtime, WALLPAPER_PRESENTATION_MANAGEMENT);
+       if (runtime == NULL || !runtime->initialized ||
+           runtime->surface == NULL) {
+           return;
+       }
+       if (runtime->state_reconcile_pending) {
+           apply_state_now(runtime, &runtime->accepted_state);
+       }
+       if (runtime->fallback_retry_timer != NULL) {
+           lv_timer_del(runtime->fallback_retry_timer);
+           runtime->fallback_retry_timer = NULL;
+       }
+       runtime->management_visual_committed = false;
+       if (runtime->pending_item_id != 0U &&
+           runtime->state.carousel.selected_item_id ==
+               runtime->pending_item_id) {
+           clear_pending(runtime);
+       }
+       wallpaper_surface_retire_frame(runtime->surface);
+       wallpaper_surface_set_obscured(runtime->surface, true);
+       runtime->surface->callbacks =
+           runtime->replaced_surface_callbacks;
+       runtime->replaced_surface_callbacks =
+           (wallpaper_surface_callbacks_t){0};
+       runtime->surface = NULL;
    }
+   ```
 
-   bool wallpaper_runtime_single_move(
-       wallpaper_runtime_t *runtime, int8_t direction,
-       wallpaper_runtime_neighbor_t *neighbor)
-   {
-       return wallpaper_runtime_management_move(
-           runtime, direction, neighbor);
-   }
+   This is a direct signature/body migration of `wallpaper_runtime_compat_attach/detach`: remove the presentation validation, logical `surface == NULL` attach, repeated Management attach, `presentation` assignment/branches, and `slide_complete` callback; retain initialized/surface/frame guards, state reconciliation, retry/fallback update, frame retirement, obscuring, callback restoration, pending settlement, and timer cancellation.
 
-   bool wallpaper_runtime_single_transition(
-       wallpaper_runtime_t *runtime, uint32_t item_id, bool committed)
-   {
-       return wallpaper_runtime_management_transition(
-           runtime, item_id, committed);
-   }
+5. Move the body of `wallpaper_runtime_management_move()` directly to the final three-argument `wallpaper_runtime_move()`, and the body of `wallpaper_runtime_management_transition()` directly to `wallpaper_runtime_transition()`. Delete the old two-argument Browse move body. Migrate every surviving management caller by name substitution. Change the still-compiled root attach/detach calls to the final two-argument/one-argument functions and change its old two-argument move to this temporary helper; Step 8 removes the root and helper together:
 
+   ```c
    bool wallpaper_runtime_single_step(
        wallpaper_runtime_t *runtime, int8_t direction)
    {
        wallpaper_runtime_neighbor_t neighbor = {0};
-       return wallpaper_runtime_single_move(
-                  runtime, direction, &neighbor) &&
-              wallpaper_runtime_single_transition(
-                  runtime, neighbor.item_id, true);
+       if (!wallpaper_runtime_move(
+               runtime, direction, &neighbor)) {
+           return false;
+       }
+       return wallpaper_runtime_transition(
+           runtime, neighbor.item_id, true);
    }
    ```
 
-2. Apply this mechanical table to every production and host-test call before removing the old declarations. In `wallpaper_runtime_test.c`, delete the complete functions and `main()` calls for `test_presentation_handoff_keeps_shared_cache_identity()`, `test_surface_attach_collision_is_fail_closed()`, and `test_logical_management_attachment_enforces_exclusive_owner()` because they assert two presentation owners. Also delete the obsolete surface-slide functions and runner calls `test_final_state_waits_for_slide_completion()`, `test_slide_completion_before_final_state_is_stable()`, `test_busy_surface_rejects_before_business_post()`, `test_obscure_mid_slide_settles_runtime()`, `test_detach_mid_slide_settles_runtime()`, and `test_completion_then_late_ack_does_not_snap_back()`; Task 3 Steps 1-3 replace their presentation/slide coverage with single-visit transaction and native view/frame coverage.
-
-   | Existing call in `wallpaper_controller.c`, `wallpaper_runtime_test.c`, or `app_interaction_bindings_test.c` | Intermediate call | Final call |
-   |---|---|---|
-   | `wallpaper_runtime_attach(r, WALLPAPER_PRESENTATION_MANAGEMENT, s)` or `wallpaper_runtime_attach(r, WALLPAPER_PRESENTATION_BROWSE, s)` in every surviving function | `wallpaper_runtime_single_attach(r, s)` | `wallpaper_runtime_attach(r, s)` |
-   | `wallpaper_runtime_detach(r, WALLPAPER_PRESENTATION_MANAGEMENT)` or `wallpaper_runtime_detach(r, WALLPAPER_PRESENTATION_BROWSE)` in every surviving function | `wallpaper_runtime_single_detach(r)` | `wallpaper_runtime_detach(r)` |
-   | `wallpaper_runtime_management_move(r, d, n)` | `wallpaper_runtime_single_move(r, d, n)` | `wallpaper_runtime_move(r, d, n)` |
-   | `wallpaper_runtime_management_transition(r, id, committed)` | `wallpaper_runtime_single_transition(r, id, committed)` | `wallpaper_runtime_transition(r, id, committed)` |
-   | Old two-argument `wallpaper_runtime_move(r, d)` in a surviving runtime test | `runtime_move_and_commit(r, d)` using the temporary single API below | Keep `runtime_move_and_commit(r, d)`, implemented with final `move/transition` |
-   | Old attach/detach calls in still-compiled `wallpaper_root.c` | `_single_attach/_single_detach`; old two-argument move becomes `_single_step` | File and `_single_step` declaration/definition are removed together in Step 8 |
-
-   Add this test-only adapter above the first migrated case. It provides an explicit neighbor and completion decision, so no two-argument call is hidden behind a production macro:
+   Declare `bool wallpaper_runtime_single_step(wallpaper_runtime_t *, int8_t);` in `wallpaper_runtime.h` until Step 8. In `wallpaper_runtime_test.c`, replace every surviving two-argument `wallpaper_runtime_move(&runtime, direction)` with this final-API test helper. The nine presentation/slide-only functions deleted in Step 3 have no replacement call; every other old move therefore compiles against the three-argument API:
 
    ```c
    static bool runtime_move_and_commit(
        wallpaper_runtime_t *runtime, int8_t direction)
    {
        wallpaper_runtime_neighbor_t neighbor = {0};
-       if (!wallpaper_runtime_single_move(
+       if (!wallpaper_runtime_move(
                runtime, direction, &neighbor)) {
            return false;
        }
-       return wallpaper_runtime_single_transition(
+       return wallpaper_runtime_transition(
            runtime, neighbor.item_id, true);
    }
    ```
 
-   For a surviving test that needs to inspect the pending/ack fence before commit, replace the old call with the two statements explicitly rather than the adapter:
-
-   ```c
-   wallpaper_runtime_neighbor_t neighbor = {0};
-   assert(wallpaper_runtime_single_move(
-       &runtime, direction, &neighbor));
-   /* retain the test's existing pending/ack assertions here */
-   assert(wallpaper_runtime_single_transition(
-       &runtime, neighbor.item_id, true));
-   ```
-
-   This explicit form is required in `test_command_failure_rolls_back_and_ack_timeout_reopens_move()`, `test_ack_expiry_boundary_precedes_matching()`, `test_ack_timeout_clock_wrap_is_safe()`, `test_removed_target_cannot_accept_stale_matching_ack()`, `test_authoritative_cancel_reopens_acknowledged_transaction()`, `test_acknowledged_select_post_failure_stays_fail_closed()`, and `test_snapshot_is_read_only_at_expiry_boundary()`. It preserves their pre-commit assertions and 499/500 ms ordering. Every other surviving old two-argument call uses `runtime_move_and_commit()`.
-
-3. With every surviving caller using `_single_*`, build the two direct consumers and the app interaction target before changing the ABI:
-
-   ```powershell
-   cmake --build esp32/.cache/host-tests/app-events --target wallpaper_runtime_test_run app_interaction_bindings_test_run
-   ```
-
-   Expected: both exit 0. This is the in-task compatibility checkpoint; a failure here means a caller was missed and the old API must not yet be removed.
-
-4. Move the body of `wallpaper_runtime_management_move()` into `wallpaper_runtime_single_move()` and the body of `wallpaper_runtime_management_transition()` into `wallpaper_runtime_single_transition()`. Replace their internal management-only attach/detach calls with `_single_attach/_single_detach`; `_single_step` now calls these moved bodies. Delete the old browse `wallpaper_runtime_move(runtime, direction)` body that called `wallpaper_surface_slide()`, then delete `wallpaper_presentation_t`, the old attach/detach declarations, and both `management_*` declarations. At this point `wallpaper_root.c` still compiles solely through `_single_attach/_single_detach/_single_step`.
-
-5. Rename the four temporary symbols in the header, implementation, controller, and both tests: `_single_attach` to `attach`, `_single_detach` to `detach`, `_single_move` to `move`, and `_single_transition` to `transition`, including both calls inside `runtime_move_and_commit()`. The resulting declarations are exactly the four signatures above. Add this final no-legacy audit to `launcher-wallpaper-layering.test.ps1`:
+   Add this final no-legacy audit to `launcher-wallpaper-layering.test.ps1`:
 
    ```powershell
    $runtimeConsumers = @(
@@ -1338,7 +1585,7 @@ Use this compile-safe migration sequence; do not delete or rename a public symbo
    ) -join "`n"
    foreach ($retired in @(
        'WALLPAPER_PRESENTATION_',
-       'wallpaper_runtime_single_',
+       'wallpaper_runtime_compat_',
        'wallpaper_runtime_management_move',
        'wallpaper_runtime_management_transition'
    )) {
@@ -1449,7 +1696,7 @@ ui_global_settings_bridge_callbacks(void)
 }
 ```
 
-Then delete `wallpaper_app_state()` from `wallpaper_app.c/.h`, remove `apps/wallpaper/wallpaper_root.c` from `esp32/components/ui/CMakeLists.txt`, remove the complete `wallpaper_root_test` executable/custom target from host CMake, and remove `wallpaper_root.c` plus `fakes/fake_wallpaper_surface.c` from `app_interaction_bindings_test`. Remove `#include "wallpaper_root.h"` and root-only test functions/calls from `app_interaction_bindings_test.c`. In the same edit, delete the now-unreferenced `wallpaper_runtime_single_step()` declaration and definition. Do not physically delete the four now-unreferenced files until Task 5.
+Then delete `wallpaper_app_state()` from `wallpaper_app.c/.h`, remove `apps/wallpaper/wallpaper_root.c` from `esp32/components/ui/CMakeLists.txt`, remove the complete `wallpaper_root_test` executable/custom target from host CMake, and remove `wallpaper_root.c` plus `fakes/fake_wallpaper_surface.c` from `app_interaction_bindings_test`. Remove `#include "wallpaper_root.h"`. Delete these complete root/direct-Browse handoff functions from `app_interaction_bindings_test.c`: `test_wallpaper_controller_handoff_retains_shared_runtime()`, `test_root_to_management_handoff_reopens_typed_move()`, `test_management_native_surface_reuses_root_cache_and_delete_reveal()`, `test_deferred_management_state_reaches_runtime_before_destroy()`, and `test_shared_runtime_owns_production_frame_retirement()`. Delete the same five calls from `main()`—currently consecutive calls in that order—and rely on the single-visit/controller and native frame tests added in Steps 1-3. In the same edit, delete the now-unreferenced `wallpaper_runtime_single_step()` declaration and definition. Do not physically delete the four now-unreferenced files until Task 5.
 
 Before running tests, prove the link boundary is complete:
 
@@ -1582,6 +1829,8 @@ static void test_wallpaper_non_top_down_owns_delete(void)
     assert(!ui_global_settings_sheet_visible());
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_DELETE_REVEAL] == 1U);
+    wallpaper_release(surface->root, 180, top_edge + 72);
+    fake_lvgl_finish_animations();
 
     reset_command_counts();
     wallpaper_press(surface->root, 180, 150);
@@ -1606,9 +1855,21 @@ $wallpaperView = Read-UiFile 'apps/wallpaper/wallpaper_view.c'
 function Assert-WallpaperOriginBehavior {
     param([Parameter(Mandatory = $true)][string]$Text)
     $pressed = [regex]::Match(
-        $Text, '(?s)case\s+LV_EVENT_PRESSED\s*:.*?break\s*;').Value
+        $Text,
+        '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_PRESSED\s*\).*?(?=const\s+bool\s+cancel_event)').Value
     $pressing = [regex]::Match(
-        $Text, '(?s)case\s+LV_EVENT_PRESSING\s*:.*?break\s*;').Value
+        $Text,
+        '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_PRESSING\s*\).*?(?=if\s*\(\s*code\s*==\s*LV_EVENT_RELEASED)').Value
+    $released = [regex]::Match(
+        $Text,
+        '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_RELEASED\s*\).*?(?=if\s*\(\s*cancel_event\s*\))').Value
+    $cancelBlocks = [regex]::Matches(
+        $Text, '(?s)if\s*\(\s*cancel_event\s*\).*?\r?\n\s*}')
+    $cancelled = if ($cancelBlocks.Count -eq 0) {
+        ''
+    } else {
+        $cancelBlocks[$cancelBlocks.Count - 1].Value
+    }
     $classifier = [regex]::Match(
         $Text,
         '(?s)static\s+void\s+reserve_origin_owner\s*\(int32_t\s+origin_y\).*?\r?\n}').Value
@@ -1624,15 +1885,17 @@ function Assert-WallpaperOriginBehavior {
     if ($pressing -match 'reserve_origin_owner|s_origin_owner\s*=') {
         throw 'PRESSING reclassifies the immutable origin owner'
     }
-    foreach ($terminal in @(
-        'LV_EVENT_RELEASED', 'LV_EVENT_PRESS_LOST',
-        'LV_EVENT_CANCEL', 'LV_EVENT_DELETE'
-    )) {
-        $body = [regex]::Match(
-            $Text, "(?s)case\s+$terminal\s*:.*?break\s*;").Value
-        if (-not $body.Contains('clear_origin_owner();')) {
-            throw "$terminal does not clear the origin owner"
+    if (-not $released.Contains('clear_origin_owner();')) {
+        throw 'RELEASED does not clear the origin owner'
+    }
+    foreach ($cancelCode in @(
+        'LV_EVENT_PRESS_LOST', 'LV_EVENT_INDEV_RESET', 'LV_EVENT_CANCEL')) {
+        if (-not $Text.Contains("code == $cancelCode")) {
+            throw "Cancel classification missing: $cancelCode"
         }
+    }
+    if (-not $cancelled.Contains('clear_origin_owner();')) {
+        throw 'Cancel path does not clear the origin owner'
     }
 }
 
@@ -1645,8 +1908,8 @@ $behaviorMutations = @(
         'origin_y < ui_metrics_top_edge()',
         'origin_y >= ui_metrics_top_edge()'),
     $wallpaperView.Replace(
-        'case LV_EVENT_PRESSING:',
-        "case LV_EVENT_PRESSING:`n        s_origin_owner = WALLPAPER_ORIGIN_LOCAL;"),
+        'if (code == LV_EVENT_PRESSING) {',
+        "if (code == LV_EVENT_PRESSING) {`n        s_origin_owner = WALLPAPER_ORIGIN_LOCAL;"),
     $wallpaperView.Replace('clear_origin_owner();', '')
 )
 foreach ($mutated in $behaviorMutations) {
@@ -1671,7 +1934,7 @@ cmake --build esp32/.cache/host-tests/app-events --target gesture_arena_test_run
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/launcher-wallpaper-layering.test.ps1
 ```
 
-Expected: host regression targets pass or expose a behavioral regression; the architecture gate fails specifically with `Wallpaper origin reservation missing: WALLPAPER_ORIGIN_RESERVED_TOP` until Step 5 adds the private immutable owner state. Its mutation fixture must also reject removal after GREEN.
+Expected: the existing host targets pass; the architecture gate fails with `PRESSED does not classify the immutable origin owner` because the current `if (code == LV_EVENT_PRESSED)` branch has only an inline top-edge guard and no immutable owner reservation. After GREEN, each classifier, PRESSING-reassignment, and cleanup mutation is rejected.
 
 - [ ] **Step 4: Guard late Settings callbacks in the active controller**
 
@@ -1735,7 +1998,7 @@ if (s_origin_owner == WALLPAPER_ORIGIN_RESERVED_TOP) {
 }
 ```
 
-Only `WALLPAPER_ORIGIN_LOCAL` may enter `wallpaper_view_drag_begin/update`, hold, horizontal move, or vertical delete. The `LV_EVENT_PRESSING` case reads `s_origin_owner` but contains neither an assignment to it nor a call to `reserve_origin_owner()`. The `LV_EVENT_RELEASED`, `LV_EVENT_PRESS_LOST`, `LV_EVENT_CANCEL`, and `LV_EVENT_DELETE` cases each call `clear_origin_owner()` before returning. Reset and view stop call the same helper. No terminal path redispatches the press.
+Keep `input_event_cb()` in its existing `if (code == ...)` form. Only `WALLPAPER_ORIGIN_LOCAL` may enter `wallpaper_view_drag_begin/update`, hold, horizontal move, or vertical delete. The `if (code == LV_EVENT_PRESSING)` block reads `s_origin_owner` but contains neither an assignment to it nor a call to `reserve_origin_owner()`. The `if (code == LV_EVENT_RELEASED)` block calls `clear_origin_owner()` before returning. The final `if (cancel_event)` block—where `cancel_event` remains the OR of `LV_EVENT_PRESS_LOST`, `LV_EVENT_INDEV_RESET`, and `LV_EVENT_CANCEL`—also calls it before any early return. Reset and view stop call the same helper. No terminal path redispatches the press.
 
 - [ ] **Step 6: Preserve global capture and modal precedence**
 
