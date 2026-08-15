@@ -16,6 +16,7 @@ static const char *s_last_page;
 static lv_lib_pm_transition_t s_last_transition;
 static esp_err_t s_pop_result;
 static bool s_transition_active;
+static size_t s_app_count;
 
 static const lv_lib_pm_page_t s_page_one = {.name = "app-one"};
 static const lv_lib_pm_page_t s_page_two = {.name = "app-two"};
@@ -42,7 +43,7 @@ static const ui_app_descriptor_t s_apps[] = {
 
 size_t app_registry_count(void)
 {
-    return sizeof(s_apps) / sizeof(s_apps[0]);
+    return s_app_count;
 }
 
 const ui_app_descriptor_t *app_registry_at(size_t index)
@@ -111,6 +112,7 @@ static void reset_fakes(void)
     s_last_transition = LV_LIB_PM_TRANSITION_NONE;
     s_pop_result = ESP_OK;
     s_transition_active = false;
+    s_app_count = sizeof(s_apps) / sizeof(s_apps[0]);
 }
 
 static void test_launcher_returns_to_wallpaper_root(void)
@@ -174,6 +176,134 @@ static void test_launcher_carousel_and_open(void)
     lv_obj_delete(screen);
 }
 
+static void test_invalid_state_does_not_fallback(void)
+{
+    fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
+    reset_fakes();
+
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    ui_page_launcher.build(screen);
+    lv_obj_t *button = launcher_button(fake_lvgl_child_at(screen, 0U));
+
+    s_pop_result = ESP_ERR_INVALID_STATE;
+    send_pointer(button, LV_EVENT_PRESSED, 180, 200);
+    send_pointer(button, LV_EVENT_PRESSING, 180, 212);
+    send_pointer(button, LV_EVENT_RELEASED, 180, 212);
+    assert(s_pop_count == 1U);
+    assert(s_root_count == 0U);
+    assert(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_push_count == 0U);
+
+    ui_page_launcher.destroy();
+    lv_obj_delete(screen);
+}
+
+static void test_transition_active_blocks_navigation(void)
+{
+    fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
+    reset_fakes();
+
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    ui_page_launcher.build(screen);
+    lv_obj_t *button = launcher_button(fake_lvgl_child_at(screen, 0U));
+
+    s_transition_active = true;
+    send_pointer(button, LV_EVENT_PRESSED, 180, 200);
+    send_pointer(button, LV_EVENT_PRESSING, 180, 212);
+    send_pointer(button, LV_EVENT_RELEASED, 180, 212);
+    assert(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_pop_count == 0U);
+    assert(s_root_count == 0U);
+    assert(s_push_count == 0U);
+
+    ui_page_launcher.destroy();
+    lv_obj_delete(screen);
+}
+
+static void test_single_app_swipe_is_stable(void)
+{
+    fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
+    reset_fakes();
+    s_app_count = 1U;
+
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    ui_page_launcher.build(screen);
+    lv_obj_t *surface = fake_lvgl_child_at(screen, 0U);
+    assert(fake_lvgl_find_descendant_by_text(surface, "One") != NULL);
+    lv_obj_t *button = launcher_button(surface);
+
+    send_pointer(button, LV_EVENT_PRESSED, 180, 200);
+    send_pointer(button, LV_EVENT_PRESSING, 168, 200);
+    send_pointer(button, LV_EVENT_RELEASED, 168, 200);
+    assert(fake_lvgl_find_descendant_by_text(surface, "One") != NULL);
+    assert(fake_lvgl_wait_release_count() == 1U);
+    assert(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_push_count == 0U);
+
+    button = launcher_button(surface);
+    send_pointer(button, LV_EVENT_PRESSED, 180, 200);
+    send_pointer(button, LV_EVENT_RELEASED, 180, 200);
+    assert(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_push_count == 1U);
+    assert(strcmp(s_last_page, "app-one") == 0);
+
+    ui_page_launcher.destroy();
+    lv_obj_delete(screen);
+}
+
+static void test_reverse_vertical_gesture_consumes_click(void)
+{
+    fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
+    reset_fakes();
+
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    ui_page_launcher.build(screen);
+    lv_obj_t *button = launcher_button(fake_lvgl_child_at(screen, 0U));
+
+    send_pointer(button, LV_EVENT_PRESSED, 180, 200);
+    send_pointer(button, LV_EVENT_PRESSING, 180, 188);
+    send_pointer(button, LV_EVENT_RELEASED, 180, 188);
+    assert(fake_lvgl_wait_release_count() == 1U);
+    assert(s_pop_count == 0U);
+    assert(s_root_count == 0U);
+    assert(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_push_count == 0U);
+
+    ui_page_launcher.destroy();
+    lv_obj_delete(screen);
+}
+
+static void test_duplicate_release_navigates_once(void)
+{
+    fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(360, 400);
+    reset_fakes();
+
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    ui_page_launcher.build(screen);
+    lv_obj_t *button = launcher_button(fake_lvgl_child_at(screen, 0U));
+
+    s_pop_result = ESP_ERR_NOT_FOUND;
+    send_pointer(button, LV_EVENT_PRESSED, 180, 200);
+    send_pointer(button, LV_EVENT_PRESSING, 180, 212);
+    send_pointer(button, LV_EVENT_RELEASED, 180, 212);
+    send_pointer(button, LV_EVENT_RELEASED, 180, 212);
+    assert(s_pop_count == 1U);
+    assert(s_root_count == 1U);
+
+    ui_page_launcher.destroy();
+    lv_obj_delete(screen);
+}
+
 static void test_transition_distance_tracks_runtime_width(void)
 {
     fake_lvgl_reset();
@@ -186,11 +316,35 @@ static void test_transition_distance_tracks_runtime_width(void)
     assert(sample.incoming_x == 0);
 }
 
+static void test_right_transition_tracks_runtime_width(void)
+{
+    fake_lvgl_reset();
+    fake_lvgl_set_display_resolution(320, 360);
+    ui_page_transition_sample_t sample = {0};
+    assert(ui_page_transition_sample(
+        UI_PAGE_TRANSITION_RIGHT, 0U, &sample));
+    assert(sample.outgoing_x == 0);
+    assert(sample.incoming_x == -320);
+    assert(ui_page_transition_sample(
+        UI_PAGE_TRANSITION_RIGHT,
+        ui_page_transition_duration_ms(), &sample));
+    assert(sample.outgoing_x == 320);
+    assert(sample.incoming_x == 0);
+}
+
 int main(void)
 {
     test_launcher_returns_to_wallpaper_root();
     test_launcher_carousel_and_open();
+    test_invalid_state_does_not_fallback();
+    test_transition_active_blocks_navigation();
+    test_single_app_swipe_is_stable();
+    test_reverse_vertical_gesture_consumes_click();
+    test_duplicate_release_navigates_once();
     test_transition_distance_tracks_runtime_width();
-    puts("EEBADGE_HOME_NAVIGATION_OK root=wallpaper launcher=return+carousel");
+    test_right_transition_tracks_runtime_width();
+    puts("EEBADGE_HOME_NAVIGATION_OK root=wallpaper fallback=not-found-only "
+         "transition=fenced single=stable vertical=consumed release=once "
+         "geometry=runtime");
     return 0;
 }

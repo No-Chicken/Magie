@@ -133,3 +133,62 @@ Static integrity checks:
   name; it now exercises the current Wallpaper-root navigation contract.
 - Parent-owned `.superpowers/sdd/progress.md` was not edited by Task 7 and must
   remain unstaged/uncommitted.
+
+## Independent review fix (0 critical / 3 important)
+
+The first independent review failed Task 7 with three important findings. The
+follow-up uses a separate fix commit and does not modify production behavior.
+
+### I1: contradictory legacy architecture text
+
+RED evidence:
+
+- the new documentation gate first rejected `goto_root("home")`;
+- after the first cleanup pass, the expanded gate rejected the remaining
+  `after the Controller resolves ...` cache-owner wording;
+- the first full architecture rerun then exposed a second stale gate in
+  `project-structure.test.ps1` that still required
+  `Wallpaper Controller -> public BSP animation API`.
+
+GREEN contract:
+
+- `wallpaper` is the sole resident root and NOT_FOUND fallback target;
+- resident-root `did_hide` detaches only the current drawing surface;
+- the shared Runtime retains the image cache, animation player, and frame
+  tokens, and is the only UI caller of the public BSP static/animation APIs;
+- detach retires a surface-borrowed frame through the surface draw-complete
+  callback before removing that surface's callbacks;
+- architecture, handover, ESP32 README, and UI README contain none of the
+  rejected old ownership/root tokens.
+
+### I2: Settings panel owner gate was not global
+
+The gate now scans every production UI `.c` file, excludes the panel function
+definition, and requires exactly one call in
+`pages/ui_global_settings_sheet.c`. A temporary mutation fixture adds a second
+production call and must be rejected by the same assertion. The focused gate
+reports `settings=global+sole+mutation`.
+
+### I3: Launcher integration coverage was over-deleted
+
+The architecture coverage gate went RED on the first absent integration case,
+`test_invalid_state_does_not_fallback`. The restored host integration tests run
+the production Launcher and verify:
+
+- `ESP_ERR_INVALID_STATE` does not fall back to the root;
+- an active page transition blocks click and gesture navigation;
+- a one-app carousel does not move and its swipe cannot click through;
+- the reverse vertical gesture consumes the trailing click;
+- duplicate release performs navigation exactly once;
+- rightward page-transition geometry uses the runtime display width.
+
+Focused host output:
+
+```text
+EEBADGE_HOME_NAVIGATION_OK root=wallpaper fallback=not-found-only transition=fenced single=stable vertical=consumed release=once geometry=runtime
+```
+
+No Launcher production bug was exposed; the defect was missing executable
+coverage after the legacy-host-test deletion. The full architecture rerun after
+updating the stale project-structure gate passed 18/18. The final aggregate
+rerun passed `EEBADGE_TESTS_OK suite=all count=32 failures=0`.

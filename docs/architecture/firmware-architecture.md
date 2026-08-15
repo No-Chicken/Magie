@@ -250,8 +250,10 @@ Launcher、Weather、Pomodoro、Codex Usage 和 Wallpaper 的触控路径沿用 
 
 页面管理器采用常驻根页面与单一在途切换模型：
 
-- Startup 只进入 `wallpaper`；Wallpaper screen/widgets 构建一次并常驻，离开显示管线后通过
-  `did_hide` 释放壁纸 frame/cache，而不是销毁根页面。
+- Startup 只进入 `wallpaper`；Wallpaper screen/widgets 构建一次并常驻，离开显示管线后
+  `did_hide` 只分离当前 drawing surface，不销毁根页面，也不释放 shared runtime 持有的
+  cache、animation player 或 frame token。若 surface 仍借用一帧，detach 必须先按
+  `wallpaper_surface` 的 draw-complete/retire 规则归还该帧，再移除 surface callback。
 - Wallpaper 底部上滑 `MOVE_TOP` push Launcher；Launcher 下滑 `MOVE_BOTTOM` pop；
   Launcher 进入 App 用 `MOVE_LEFT`，App 返回用 `MOVE_RIGHT`。空栈只回 Wallpaper。
 - 有动画的切换先构建目标页并通知旧页离开，目标页进入后，旧页的 `destroy`
@@ -291,9 +293,9 @@ Wallpaper、Weather、Pomodoro 和 Codex Usage 的当前 Simulator 是视觉与�
 `PRESS_LOST`、`INDEV_RESET`、`CANCEL`、`on_leave` 或 `destroy` 必须取消未完成或
 待确认的长按，并将进度复位，页面保持在当前 App。
 
-`home` 是启动页之后唯一常驻根页面；从底部上滑 push Launcher，从 Launcher 打开 App
+`wallpaper` 是启动页之后唯一常驻根页面；从底部上滑 push Launcher，从 Launcher 打开 App
 继续 push。完成确认的嵌入式 App 退出使用向右 pop；仅当返回栈为空时才回退到
-`goto_root("home")`。Wallpaper 全屏预览完成后必须先返回其图库；只有从 App
+`goto_root("wallpaper")`。Wallpaper 全屏预览完成后必须先返回其图库；只有从 App
 Wallpaper/图库完成确认的长按才退出当前 App。页面 push/pop 的方向由 Page Manager 统一拥有。
 
 交互职责必须保持如下分层：
@@ -552,8 +554,10 @@ non-erased byte still prevents formatting.
 - the Wallpaper I/O worker owns blocking persistence and transfer I/O;
 - `task_wallpaper` owns business state and maps worker results to typed
   `app_events` values;
-- the Controller maps typed UI events and state, and may use only the public
-  BSP Wallpaper image API for custom-image reads;
+- the Controller maps typed UI events and state without loading or releasing
+  BSP images;
+- the shared Wallpaper runtime is the sole UI owner of the public BSP static
+  image and animation APIs, cache, player, and frame-token lifecycle;
 - the View owns LVGL objects and rendering and knows nothing about the
   protocol, NimBLE, repository, or storage;
 - the BSP image implementation alone loads custom RGB565 pixels and owns the
@@ -650,28 +654,30 @@ generation, and releases runtime-owned custom buffers through
 preserves the cache. Removed identities become stale, remain
 borrowed through the current render, and are released only after replacement
 descriptors are installed. Failed identities are not retried by unrelated
-sequence or status updates; leaving and re-entering creates a fresh bounded
-cache and is the retry path.
+sequence or status updates. Presentation detach preserves the bounded cache;
+an explicit reattach may retry failed or missing entries without creating a
+parallel cache.
 
 The View receives only borrowed `const lv_image_dsc_t *` descriptors for the
-duration of the Controller-owned cache. It never owns or releases pixel
+duration of the Runtime-owned cache. It never owns or releases pixel
 buffers, performs Flash I/O, or interprets blob keys.
 
 Wallpaper interaction is an atomic descriptor-borrowing interval. From
 `PRESSED` through authoritative acknowledgement, release, and settle
-completion, the Controller does not reconcile identities, load or release
+completion, the shared Runtime does not reconcile identities, load or release
 images, allocate a replacement render tree, or rewrite labels. The View may
 receive only a lightweight semantic acknowledgement for transition and delete
-state. A horizontal drag is admitted only after the Controller resolves a
+state. A horizontal drag is admitted only after the Runtime resolves a
 ready cached target and successfully posts the navigation command; failure
 clears the borrowed neighbor and keeps the current image at `x == 0`.
 
-During that interval the Controller retains only the newest value snapshot,
+During that interval the Runtime retains only the newest value snapshot,
 using wrap-safe sequence comparison, and applies it once after the View reports
-interaction completion. `leave`, `destroy`, and successful direct exit cancel
-that deferred snapshot, close the UI session, and record a sequence floor.
-Late state cannot recreate the View or warm the cache while closed. After an
-explicit re-entry, only a state strictly newer than that floor may render.
+interaction completion. Presentation detach settles any pending interaction,
+retires the surface borrow, and disconnects drawing; it does not reset the
+accepted sequence or destroy Runtime cache/player state. Typed state may keep
+reconciling while no surface is attached, older sequences remain rejected, and
+reattach renders the current Runtime snapshot and cache.
 
 The permanent rejected edges are:
 
@@ -685,8 +691,9 @@ normal flash workflow -> erase_flash
 ```
 
 Equivalently, `ui -> app/provider/service/storage; app -> bsp_eebadge; BLE callback -> LVGL or Flash; View -> protocol/NimBLE/repository; task_runtime -> raw BLE frame or image pixels`.
-The legitimate read-only exception is exactly the Controller-to-public-BSP
-image path documented above; all other UI layering rules remain unchanged.
+The legitimate read-only exception is exactly the shared-Runtime-to-public-BSP
+image and animation path documented above; all other UI layering rules remain
+unchanged.
 
 `Normal build and flash workflows never invoke erase_flash; normal upgrades preserve NVS and SPIFFS`.
 
@@ -713,13 +720,16 @@ SPIFFS.
 The sole additional read-only display edge is:
 
 ```text
-Wallpaper Controller -> public BSP animation API -> read-only storage
+Wallpaper runtime -> public BSP animation API -> read-only storage
 ```
 
 It is limited to loading an animated item's first frame and full-screen
 playback. The public BSP player owns exactly three fixed RGB565 PSRAM slots;
-the Controller only polls and releases borrowed descriptors in the LVGL
-context. Its decode worker reads sequentially through the public EEPA decoder,
+the shared Runtime owns the player and frame tokens, polls borrowed descriptors
+in the LVGL context, and releases them only after `wallpaper_surface` reports
+draw completion or retirement. Presentation detach first retires any frame still
+borrowed by the surface, then removes drawing callbacks while retaining Runtime
+cache/player ownership. Its decode worker reads sequentially through the public EEPA decoder,
 publishes only CRC-verified ready frames, and never calls LVGL. Preview stop
 is asynchronous and fences its generation before the worker releases storage
 and frame resources. This exception does not relax any existing prohibition:

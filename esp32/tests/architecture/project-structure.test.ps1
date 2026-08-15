@@ -2162,7 +2162,7 @@ if ($animationWorkerText -match '\blv_[a-zA-Z0-9_]+\s*\(') {
     throw 'Animated wallpaper decode worker must not call LVGL'
 }
 if (-not $architectureText.Contains(
-        'Wallpaper Controller -> public BSP animation API -> read-only storage')) {
+        'Wallpaper runtime -> public BSP animation API -> read-only storage')) {
     throw 'Architecture must document the sole public read-only animation edge'
 }
 Write-Output 'EEBADGE_PROJECT_STRUCTURE_OK legacy_paths=0 animation_bsp=bounded'

@@ -2,11 +2,45 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$repoRoot = Split-Path -Parent $projectRoot
 $uiRoot = Join-Path $projectRoot 'components/ui'
 
 function Read-UiFile {
     param([Parameter(Mandatory = $true)][string]$RelativePath)
     Get-Content -Raw -LiteralPath (Join-Path $uiRoot $RelativePath)
+}
+
+function Get-SettingsPanelCallSites {
+    param([Parameter(Mandatory = $true)][string]$Root)
+
+    $sites = @()
+    $resolvedRoot = (Resolve-Path -LiteralPath $Root).Path.TrimEnd('\', '/')
+    foreach ($sourceFile in Get-ChildItem -LiteralPath $Root -Recurse -File -Filter '*.c') {
+        $relativePath = $sourceFile.FullName.Substring($resolvedRoot.Length).
+            TrimStart('\', '/').Replace('\', '/')
+        $source = Get-Content -Raw -LiteralPath $sourceFile.FullName
+        foreach ($match in [regex]::Matches(
+                $source, '\bui_settings_panel_create\s*\(')) {
+            if ($relativePath -eq 'pages/ui_settings_panel.c') {
+                $prefix = $source.Substring(0, $match.Index)
+                if ($prefix -match 'lv_obj_t\s*\*\s*$') {
+                    continue
+                }
+            }
+            $sites += "$relativePath@$($match.Index)"
+        }
+    }
+    return @($sites)
+}
+
+function Assert-SoleGlobalSettingsPanelCall {
+    param([Parameter(Mandatory = $true)][string]$Root)
+
+    $sites = @(Get-SettingsPanelCallSites -Root $Root)
+    if ($sites.Count -ne 1 -or
+        -not $sites[0].StartsWith('pages/ui_global_settings_sheet.c@')) {
+        throw "Settings panel must have exactly one production call site in the global sheet; found: $($sites -join ', ')"
+    }
 }
 
 foreach ($relativePath in @(
@@ -41,6 +75,17 @@ $rebindModal = Read-UiFile 'pages/ui_wallpaper_rebind_modal.c'
 $assetRegistry = Read-UiFile 'assets/wallpaper/wallpaper_asset_registry.c'
 $uiSource = Read-UiFile 'ui.c'
 $uiCmake = Read-UiFile 'CMakeLists.txt'
+$hostNavigation = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'tests/host/home_navigation_test.c')
+$architectureDocPaths = @(
+    (Join-Path $repoRoot 'docs/architecture/firmware-architecture.md'),
+    (Join-Path $repoRoot 'docs/handover/2026-08-11-main-dev-hybrid-integration.md'),
+    (Join-Path $projectRoot 'README.md'),
+    (Join-Path $uiRoot 'README.md')
+)
+$architectureDocs = ($architectureDocPaths | ForEach-Object {
+    Get-Content -Raw -LiteralPath $_
+}) -join "`n"
 $uiKconfigPath = Join-Path $uiRoot 'Kconfig'
 $uiKconfig = if (Test-Path -LiteralPath $uiKconfigPath) {
     Get-Content -Raw -LiteralPath $uiKconfigPath
@@ -61,6 +106,19 @@ if ($launcher -notmatch 'LV_OBJ_FLAG_GESTURE_BUBBLE' -or
     $launcher -notmatch
         'lv_obj_set_style_clip_corner\s*\(\s*s_surface\s*,\s*true') {
     throw 'Launcher round-screen input boundary regressed'
+}
+
+foreach ($hostContract in @(
+    'test_invalid_state_does_not_fallback',
+    'test_transition_active_blocks_navigation',
+    'test_single_app_swipe_is_stable',
+    'test_reverse_vertical_gesture_consumes_click',
+    'test_duplicate_release_navigates_once',
+    'test_right_transition_tracks_runtime_width'
+)) {
+    if (-not $hostNavigation.Contains($hostContract)) {
+        throw "Launcher host integration coverage missing: $hostContract"
+    }
 }
 
 if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper_manage"') {
@@ -148,11 +206,72 @@ if ($uiCmake -match
         'ui_page_home|ui_page_settings|wallpaper_rgb565_blit') {
     throw 'UI component still registers a retired implementation'
 }
-if ($globalSettings -notmatch 'ui_settings_panel_create\s*\(' -or
-    $settingsPanel -notmatch 'svc_settings_brightness_get\s*\(' -or
+Assert-SoleGlobalSettingsPanelCall -Root $uiRoot
+if ($settingsPanel -notmatch 'svc_settings_brightness_get\s*\(' -or
     $rebindModal -notmatch
         'ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)') {
     throw 'Global Settings panel or modal ownership is incomplete'
+}
+
+$mutationRoot = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-settings-owner-' + [guid]::NewGuid().ToString('N'))
+try {
+    $mutationPages = Join-Path $mutationRoot 'pages'
+    New-Item -ItemType Directory -Path $mutationPages -Force | Out-Null
+    Copy-Item -LiteralPath (
+        Join-Path $uiRoot 'pages/ui_global_settings_sheet.c') -Destination $mutationPages
+    Copy-Item -LiteralPath (
+        Join-Path $uiRoot 'pages/ui_settings_panel.c') -Destination $mutationPages
+    Add-Content -LiteralPath (
+        Join-Path $mutationPages 'ui_settings_panel.c') -Value @'
+void second_owner(void)
+{
+    (void)ui_settings_panel_create(0);
+}
+'@
+    $mutationRejected = $false
+    try {
+        Assert-SoleGlobalSettingsPanelCall -Root $mutationRoot
+    } catch {
+        if ($_.Exception.Message -notlike
+                'Settings panel must have exactly one production call site*') {
+            throw
+        }
+        $mutationRejected = $true
+    }
+    if (-not $mutationRejected) {
+        throw 'Settings panel second-owner mutation was accepted'
+    }
+} finally {
+    if (Test-Path -LiteralPath $mutationRoot) {
+        Remove-Item -LiteralPath $mutationRoot -Recurse -Force
+    }
+}
+
+foreach ($retiredDocPattern in @(
+    'goto_root\("home"\)',
+    'did_hide.+frame/cache',
+    'Controller-owned cache',
+    'Controller-to-public-BSP',
+    'Wallpaper Controller -> public BSP animation API',
+    'Controller only polls and releases borrowed descriptors',
+    'after the Controller resolves a',
+    'During that interval the Controller retains',
+    'record a sequence floor',
+    'strictly newer than that floor'
+)) {
+    if ($architectureDocs -match $retiredDocPattern) {
+        throw "Retired Wallpaper architecture documentation remains: $retiredDocPattern"
+    }
+}
+foreach ($currentDocPattern in @(
+    'Wallpaper is the sole resident root',
+    'presentation leave only detaches rendering\s+and\s+preserves the cache',
+    'Wallpaper runtime -> BSP image API -> eebadge_storage \(read-only blob\)'
+)) {
+    if ($architectureDocs -notmatch $currentDocPattern) {
+        throw "Current Wallpaper architecture documentation missing: $currentDocPattern"
+    }
 }
 if ([regex]::Matches(
         $assetRegistry, '\{"builtin/[^"\r\n]+",\s*&').Count -ne 4) {
@@ -161,4 +280,5 @@ if ([regex]::Matches(
 
 Write-Output (
     'EEBADGE_LAUNCHER_WALLPAPER_OK root=wallpaper management=wallpaper_manage ' +
-    'runtime=typed-3-slot surface=lv_image settings=global legacy=absent')
+    'runtime=typed-3-slot surface=lv_image settings=global+sole+mutation ' +
+    'launcher=integration legacy=absent')
