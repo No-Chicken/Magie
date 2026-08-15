@@ -14,10 +14,6 @@
 #define WALLPAPER_CATALOG_MAX_ATTEMPTS 3U
 #define WALLPAPER_CAROUSEL_SLOTS 3U
 
-typedef struct {
-    uint64_t visit_token;
-} wallpaper_catalog_retry_cookie_t;
-
 static lv_obj_t *s_face;
 #define s_runtime (*wallpaper_runtime_shared())
 /* Management-only presentation state. The runtime owns accepted business
@@ -38,9 +34,9 @@ static bool s_session_sequence_floor_valid;
 static bool s_radio_requested;
 static bool s_settings_obscured;
 static lv_timer_t *s_catalog_retry_timer;
-static wallpaper_catalog_retry_cookie_t s_catalog_retry_cookies[2];
-static wallpaper_catalog_retry_cookie_t *s_catalog_retry_cookie;
-static uint8_t s_catalog_retry_cookie_cursor;
+static uintptr_t s_catalog_retry_identity_counter;
+static uintptr_t s_catalog_retry_identity;
+static uint64_t s_catalog_retry_visit_token;
 static uint64_t s_visit_token;
 static uint8_t s_catalog_attempts;
 static uint64_t s_owned_visit_token;
@@ -96,14 +92,15 @@ void wallpaper_controller_test_seed_visit_token(uint64_t token)
 }
 #endif
 
-static wallpaper_catalog_retry_cookie_t *next_catalog_retry_cookie(void)
+static bool next_catalog_retry_identity(uintptr_t *identity)
 {
-    wallpaper_catalog_retry_cookie_t *const cookie =
-        &s_catalog_retry_cookies[s_catalog_retry_cookie_cursor];
-    s_catalog_retry_cookie_cursor =
-        (uint8_t)((s_catalog_retry_cookie_cursor + 1U) % 2U);
-    cookie->visit_token = s_visit_token;
-    return cookie;
+    if (identity == NULL ||
+        s_catalog_retry_identity_counter == UINTPTR_MAX) {
+        return false;
+    }
+    ++s_catalog_retry_identity_counter;
+    *identity = s_catalog_retry_identity_counter;
+    return true;
 }
 
 static void cancel_catalog_retry(void)
@@ -111,7 +108,8 @@ static void cancel_catalog_retry(void)
     if (s_catalog_retry_timer != NULL) {
         lv_timer_t *const timer = s_catalog_retry_timer;
         s_catalog_retry_timer = NULL;
-        s_catalog_retry_cookie = NULL;
+        s_catalog_retry_identity = 0U;
+        s_catalog_retry_visit_token = 0U;
         lv_timer_del(timer);
     }
 }
@@ -138,12 +136,19 @@ static bool post_catalog_for_visit(void)
         show_catalog_unavailable();
         return false;
     }
-    s_catalog_retry_cookie = next_catalog_retry_cookie();
+    uintptr_t retry_identity = 0U;
+    if (!next_catalog_retry_identity(&retry_identity)) {
+        show_catalog_unavailable();
+        return false;
+    }
+    s_catalog_retry_identity = retry_identity;
+    s_catalog_retry_visit_token = s_visit_token;
     s_catalog_retry_timer = lv_timer_create(
         catalog_retry_timer_cb, WALLPAPER_CATALOG_RETRY_DELAY_MS,
-        s_catalog_retry_cookie);
+        (void *)retry_identity);
     if (s_catalog_retry_timer == NULL) {
-        s_catalog_retry_cookie = NULL;
+        s_catalog_retry_identity = 0U;
+        s_catalog_retry_visit_token = 0U;
         show_catalog_unavailable();
     }
     return false;
@@ -154,15 +159,17 @@ static void catalog_retry_timer_cb(lv_timer_t *timer)
     if (timer == NULL || timer != s_catalog_retry_timer) {
         return;
     }
-    wallpaper_catalog_retry_cookie_t *const cookie =
-        lv_timer_get_user_data(timer);
-    if (cookie == NULL || cookie != s_catalog_retry_cookie ||
-        cookie->visit_token != s_visit_token ||
+    const uintptr_t retry_identity =
+        (uintptr_t)lv_timer_get_user_data(timer);
+    if (retry_identity == 0U ||
+        retry_identity != s_catalog_retry_identity ||
+        s_catalog_retry_visit_token != s_visit_token ||
         !wallpaper_controller_visit_active()) {
         return;
     }
     s_catalog_retry_timer = NULL;
-    s_catalog_retry_cookie = NULL;
+    s_catalog_retry_identity = 0U;
+    s_catalog_retry_visit_token = 0U;
     lv_timer_del(timer);
     (void)post_catalog_for_visit();
 }

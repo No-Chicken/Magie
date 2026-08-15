@@ -7997,6 +7997,49 @@ static void test_wallpaper_old_catalog_callback_cannot_mutate_new_visit(void)
     lv_obj_delete(second);
 }
 
+static void test_catalog_retry_identity_is_not_reused_by_third_visit(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    s_catalog_post_failures_remaining = 1U;
+    lv_obj_t *const first = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(first);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_capture_next_deleted_timer();
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(first);
+
+    reset_command_counts();
+    s_catalog_post_failures_remaining = 1U;
+    lv_obj_t *const second = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(second);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(second);
+
+    reset_command_counts();
+    s_catalog_post_failures_remaining = 1U;
+    lv_obj_t *const third = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(third);
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_replay_last_deleted_timer_on_only_live_timer();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[
+               APP_UI_CMD_WALLPAPER_CATALOG_REQUEST] == 2U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(third);
+}
+
 static void test_catalog_visit_token_wrap_rejects_old_callback(void)
 {
     fake_lvgl_reset();
@@ -8225,6 +8268,7 @@ int main(void)
     test_wallpaper_catalog_exhaustion_keeps_shell_inert();
     test_catalog_timer_create_failure_is_terminal_for_visit();
     test_wallpaper_old_catalog_callback_cannot_mutate_new_visit();
+    test_catalog_retry_identity_is_not_reused_by_third_visit();
     test_catalog_visit_token_wrap_rejects_old_callback();
     test_catalog_first_success_has_no_duplicate_after_back();
     test_failed_build_posts_nothing_and_reentry_is_fresh();
