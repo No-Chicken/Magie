@@ -1014,6 +1014,9 @@ void wallpaper_runtime_preview_stop(wallpaper_runtime_t *runtime)
         return;
     }
     cancel_preview_poll(runtime);
+    if (runtime->surface != NULL) {
+        wallpaper_surface_retire_frame(runtime->surface);
+    }
     ++runtime->preview_generation;
     if (runtime->preview_generation == 0U) {
         ++runtime->preview_generation;
@@ -1376,12 +1379,8 @@ void wallpaper_runtime_detach(
             clear_pending(runtime);
         }
     }
-    if (runtime->surface != NULL &&
-        runtime->surface->frame_borrowed &&
-        runtime->surface->frame_image != NULL) {
-        (void)lv_obj_send_event(
-            runtime->surface->frame_image,
-            LV_EVENT_DRAW_POST, NULL);
+    if (runtime->surface != NULL) {
+        wallpaper_surface_retire_frame(runtime->surface);
     }
     if (runtime->surface != NULL) {
         wallpaper_surface_set_obscured(runtime->surface, true);

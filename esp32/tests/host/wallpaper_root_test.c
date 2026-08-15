@@ -354,6 +354,61 @@ static void queue_animation_frame(uint8_t slot, uint32_t sequence)
     s_animation_frame_ready = true;
 }
 
+static app_ui_msg_t build_root_with_animation_frame(
+    lv_obj_t **screen_out, uint32_t frame_sequence)
+{
+    reset_fixture();
+    lv_obj_t *screen = lv_obj_create(NULL);
+    assert(screen != NULL);
+    wallpaper_root_page.build(screen);
+    app_ui_msg_t state = catalog();
+    state.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    state.payload.wallpaper.carousel.previous.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    wallpaper_app_state(&state);
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+    fake_lvgl_fire_timers();
+
+    const app_ui_command_t *request = last_command(
+        APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST);
+    assert(request != NULL);
+    assert(request->payload.wallpaper_item.item_id == 22U);
+    ++state.sequence;
+    state.payload.wallpaper.playback_item_id = 22U;
+    state.payload.wallpaper.playback_request_sequence = request->sequence;
+    state.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    wallpaper_app_state(&state);
+    assert(s_animation_start_calls == 1U);
+
+    queue_animation_frame(0U, frame_sequence);
+    fake_lvgl_fire_timers();
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+    assert(shared->surface != NULL && shared->surface->frame_borrowed);
+    assert(!lv_obj_has_flag(
+        shared->surface->frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(shared->surface->frame_image) ==
+           &s_animation_frame_descriptor);
+    assert(s_animation_borrows == 1U);
+    *screen_out = screen;
+    return state;
+}
+
+static void assert_root_frame_visual_cleared(
+    wallpaper_runtime_t *shared)
+{
+    assert(shared != NULL && shared->surface != NULL);
+    assert(!shared->surface->frame_borrowed);
+    assert(lv_obj_has_flag(
+        shared->surface->frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(shared->surface->frame_image) == NULL);
+    assert(!lv_obj_has_flag(
+        shared->surface->current_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(shared->surface->current_image) != NULL);
+}
+
 static bool surface_has_centered_source(
     lv_obj_t *screen, const lv_image_dsc_t *descriptor)
 {
@@ -578,6 +633,9 @@ static void test_root_automatically_owns_animation_preview_lifecycle(void)
                LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
     assert(s_animation_release_calls == 1U);
     assert(s_animation_borrows == 0U);
+    assert(lv_obj_has_flag(
+        shared->surface->frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(shared->surface->frame_image) == NULL);
     assert(lv_obj_send_event(
                shared->surface->frame_image,
                LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
@@ -614,10 +672,18 @@ static void test_root_automatically_owns_animation_preview_lifecycle(void)
     queue_animation_frame(2U, 43U);
     fake_lvgl_fire_timers();
     assert(s_animation_borrows == 1U);
+    wallpaper_surface_t *const attached_surface = shared->surface;
     wallpaper_root_will_leave();
     wallpaper_root_did_hide();
     assert(s_animation_release_calls == 3U);
     assert(s_animation_borrows == 0U);
+    assert(lv_obj_has_flag(
+        attached_surface->frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(attached_surface->frame_image) == NULL);
+    assert(lv_obj_send_event(
+               attached_surface->frame_image,
+               LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
+    assert(s_animation_release_calls == 3U);
     assert(wallpaper_runtime_preview_snapshot(shared, &preview));
     assert(preview.active && preview.player_active);
 
@@ -628,17 +694,113 @@ static void test_root_automatically_owns_animation_preview_lifecycle(void)
     fake_lvgl_fire_timers();
     assert(s_animation_borrows == 1U);
     assert(shared->surface != NULL && shared->surface->frame_borrowed);
+    assert(!lv_obj_has_flag(
+        shared->surface->frame_image, LV_OBJ_FLAG_HIDDEN));
+    lv_obj_t *const frame_before_destroy =
+        shared->surface->frame_image;
 
     wallpaper_root_page.destroy();
     assert(s_animation_release_calls == 4U);
     assert(s_animation_borrows == 0U);
     assert(s_animation_destroy_calls == 1U);
+    assert(!lv_obj_is_valid(frame_before_destroy));
     assert(wallpaper_runtime_preview_snapshot(shared, &preview));
     assert(!preview.active && !preview.player_active &&
            preview.outstanding_frames == 0U);
     wallpaper_runtime_deinit(shared);
     assert(s_animation_release_calls == 4U);
     assert(s_animation_destroy_calls == 1U);
+}
+
+static void test_root_retires_frame_visual_on_preview_terminal_paths(void)
+{
+    lv_obj_t *screen = NULL;
+    app_ui_msg_t state = build_root_with_animation_frame(&screen, 81U);
+    wallpaper_runtime_t *shared = wallpaper_runtime_shared();
+
+    app_ui_msg_t static_state = next_final(&state);
+    static_state.payload.wallpaper.playback_item_id = 0U;
+    static_state.payload.wallpaper.playback_request_sequence = 0U;
+    static_state.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_NONE;
+    wallpaper_app_state(&static_state);
+    assert_root_frame_visual_cleared(shared);
+    assert(s_animation_release_calls == 1U);
+    assert(s_animation_destroy_calls == 1U);
+    assert(s_animation_borrows == 0U);
+    assert(lv_obj_send_event(
+               shared->surface->frame_image,
+               LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
+    assert(s_animation_release_calls == 1U);
+
+    app_ui_msg_t next_animation = next_final(&static_state);
+    next_animation.payload.wallpaper.carousel.selected_item_id = 11U;
+    next_animation.payload.wallpaper.carousel.selected_visible_index =
+        next_animation.payload.wallpaper.carousel.current.visible_index;
+    wallpaper_app_state(&next_animation);
+    const app_ui_command_t *next_request = last_command(
+        APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST);
+    assert(next_request != NULL);
+    assert(next_request->payload.wallpaper_item.item_id == 11U);
+    ++next_animation.sequence;
+    next_animation.payload.wallpaper.playback_item_id = 11U;
+    next_animation.payload.wallpaper.playback_request_sequence =
+        next_request->sequence;
+    next_animation.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    next_animation.payload.wallpaper.error_code =
+        APP_UI_WALLPAPER_ERROR_NONE;
+    wallpaper_app_state(&next_animation);
+    queue_animation_frame(1U, 82U);
+    fake_lvgl_fire_timers();
+    assert(shared->surface->frame_borrowed);
+    assert(!lv_obj_has_flag(
+        shared->surface->frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(shared->surface->frame_image) ==
+           &s_animation_frame_descriptor);
+
+    wallpaper_runtime_preview_stop(shared);
+    assert_root_frame_visual_cleared(shared);
+    assert(s_animation_release_calls == 2U);
+    assert(s_animation_destroy_calls == 2U);
+    assert(lv_obj_send_event(
+               shared->surface->frame_image,
+               LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
+    assert(s_animation_release_calls == 2U);
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(shared);
+
+    state = build_root_with_animation_frame(&screen, 83U);
+    shared = wallpaper_runtime_shared();
+    ++state.sequence;
+    state.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_DENIED;
+    wallpaper_app_state(&state);
+    assert_root_frame_visual_cleared(shared);
+    assert(s_animation_release_calls == 1U);
+    assert(s_animation_destroy_calls == 1U);
+    assert(lv_obj_send_event(
+               shared->surface->frame_image,
+               LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
+    assert(s_animation_release_calls == 1U);
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(shared);
+
+    state = build_root_with_animation_frame(&screen, 84U);
+    shared = wallpaper_runtime_shared();
+    ++state.sequence;
+    state.payload.wallpaper.error_code =
+        APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE;
+    wallpaper_app_state(&state);
+    assert_root_frame_visual_cleared(shared);
+    assert(s_animation_release_calls == 1U);
+    assert(s_animation_destroy_calls == 1U);
+    assert(lv_obj_send_event(
+               shared->surface->frame_image,
+               LV_EVENT_DRAW_POST, NULL) == LV_RESULT_OK);
+    assert(s_animation_release_calls == 1U);
+    wallpaper_root_page.destroy();
+    wallpaper_runtime_deinit(shared);
 }
 
 static void test_static_and_obscured_root_do_not_start_preview(void)
@@ -894,6 +1056,7 @@ int main(void)
     test_browse_uses_shared_runtime_and_typed_carousel();
     test_hide_and_enter_reuse_resident_surface_and_cache();
     test_root_automatically_owns_animation_preview_lifecycle();
+    test_root_retires_frame_visual_on_preview_terminal_paths();
     test_static_and_obscured_root_do_not_start_preview();
     test_animation_failure_is_fenced_per_item_and_generation();
     test_bottom_launcher_and_modal_input_lock();

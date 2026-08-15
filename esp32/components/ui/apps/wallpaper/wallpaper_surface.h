@@ -46,6 +46,7 @@ bool wallpaper_surface_obscured(const wallpaper_surface_t *surface);
 bool wallpaper_surface_set_frame(
     wallpaper_surface_t *surface, const lv_image_dsc_t *frame,
     uint8_t slot, uint32_t sequence);
+void wallpaper_surface_retire_frame(wallpaper_surface_t *surface);
 void wallpaper_surface_destroy(wallpaper_surface_t *surface);
 
 #ifdef __cplusplus

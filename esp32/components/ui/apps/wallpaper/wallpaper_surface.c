@@ -65,15 +65,32 @@ static void remove_state(wallpaper_surface_state_t *state)
     lv_free(state);
 }
 
-static void retire_frame(wallpaper_surface_t *surface)
+static void conceal_frame(wallpaper_surface_t *surface)
 {
-    wallpaper_surface_state_t *state = find_state(surface);
-    if (surface == NULL || !surface->frame_borrowed) {
+    if (surface == NULL || surface->frame_image == NULL ||
+        !lv_obj_is_valid(surface->frame_image)) {
         return;
     }
+    lv_obj_add_flag(surface->frame_image, LV_OBJ_FLAG_HIDDEN);
+    lv_image_set_src(surface->frame_image, NULL);
+}
+
+static void retire_frame(
+    wallpaper_surface_t *surface, bool conceal_visual)
+{
+    if (surface == NULL) {
+        return;
+    }
+    wallpaper_surface_state_t *state = find_state(surface);
     if (state != NULL && state->retire_timer != NULL) {
         lv_timer_del(state->retire_timer);
         state->retire_timer = NULL;
+    }
+    if (conceal_visual) {
+        conceal_frame(surface);
+    }
+    if (!surface->frame_borrowed) {
+        return;
     }
     const uint8_t slot = surface->borrowed_slot;
     const uint32_t sequence = surface->borrowed_sequence;
@@ -94,7 +111,7 @@ static void retirement_timer_cb(lv_timer_t *timer)
         return;
     }
     state->retire_timer = NULL;
-    retire_frame(state->surface);
+    retire_frame(state->surface, true);
     lv_timer_del(timer);
 }
 
@@ -106,8 +123,10 @@ static void image_event_cb(lv_event_t *event)
         return;
     }
     const lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_DRAW_POST || code == LV_EVENT_DELETE) {
-        retire_frame(state->surface);
+    if (code == LV_EVENT_DRAW_POST) {
+        retire_frame(state->surface, true);
+    } else if (code == LV_EVENT_DELETE) {
+        retire_frame(state->surface, false);
     }
 }
 
@@ -177,6 +196,7 @@ bool wallpaper_surface_build(
     configure_image(surface->current_image, state);
     configure_image(surface->incoming_image, state);
     configure_image(surface->frame_image, state);
+    conceal_frame(surface);
     return true;
 }
 
@@ -267,7 +287,16 @@ bool wallpaper_surface_set_frame(
     surface->borrowed_sequence = sequence;
     surface->frame_borrowed = true;
     lv_image_set_src(surface->frame_image, frame);
+    lv_obj_remove_flag(surface->frame_image, LV_OBJ_FLAG_HIDDEN);
     return true;
+}
+
+void wallpaper_surface_retire_frame(wallpaper_surface_t *surface)
+{
+    if (find_state(surface) == NULL) {
+        return;
+    }
+    retire_frame(surface, true);
 }
 
 void wallpaper_surface_destroy(wallpaper_surface_t *surface)
@@ -276,7 +305,7 @@ void wallpaper_surface_destroy(wallpaper_surface_t *surface)
     if (state == NULL) {
         return;
     }
-    retire_frame(surface);
+    retire_frame(surface, true);
     if (surface->root != NULL && lv_obj_is_valid(surface->root)) {
         lv_obj_delete(surface->root);
     }

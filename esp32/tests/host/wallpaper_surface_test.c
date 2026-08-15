@@ -77,6 +77,8 @@ static void test_build_and_render(void)
     assert(surface.current_image != NULL);
     assert(surface.incoming_image != NULL);
     assert(surface.frame_image != NULL);
+    assert(lv_obj_has_flag(surface.frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(surface.frame_image) == NULL);
     assert(fake_lvgl_image_inner_align(surface.current_image) ==
            LV_IMAGE_ALIGN_CENTER);
     assert(fake_lvgl_image_inner_align(surface.incoming_image) ==
@@ -133,6 +135,7 @@ static void test_frame_retires_only_from_its_owner_draw(void)
     const lv_image_dsc_t frame = {.reserved = 5U};
     assert(wallpaper_surface_set_frame(&surface, &frame, 2U, 17U));
     assert(fake_lvgl_image_source(surface.frame_image) == &frame);
+    assert(!lv_obj_has_flag(surface.frame_image, LV_OBJ_FLAG_HIDDEN));
     assert(lv_obj_send_event(
                surface.current_image, LV_EVENT_DRAW_POST, NULL) ==
            LV_RESULT_OK);
@@ -151,8 +154,26 @@ static void test_frame_retires_only_from_its_owner_draw(void)
     assert(retired.count == 1U);
     assert(retired.slot == 2U && retired.sequence == 17U);
     assert(!surface.frame_borrowed);
-    wallpaper_surface_destroy(&surface);
+    assert(lv_obj_has_flag(surface.frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(surface.frame_image) == NULL);
+    assert(lv_obj_send_event(
+               surface.frame_image, LV_EVENT_DRAW_POST, NULL) ==
+           LV_RESULT_OK);
     assert(retired.count == 1U);
+
+    const lv_image_dsc_t next_frame = {.reserved = 6U};
+    assert(wallpaper_surface_set_frame(
+        &surface, &next_frame, 1U, 18U));
+    assert(!lv_obj_has_flag(surface.frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(surface.frame_image) == &next_frame);
+    assert(lv_obj_send_event(
+               surface.frame_image, LV_EVENT_DRAW_POST, NULL) ==
+           LV_RESULT_OK);
+    assert(retired.count == 2U);
+    assert(lv_obj_has_flag(surface.frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(surface.frame_image) == NULL);
+    wallpaper_surface_destroy(&surface);
+    assert(retired.count == 2U);
 }
 
 static void test_frame_owner_delete_retires_once(void)
@@ -188,6 +209,8 @@ static void test_destroy_and_timeout_retire_once(void)
     assert(retired.count == 1U);
     assert(retired.slot == 0U && retired.sequence == 24U);
     assert(!surface.frame_borrowed);
+    assert(lv_obj_has_flag(surface.frame_image, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(surface.frame_image) == NULL);
     wallpaper_surface_destroy(&surface);
     assert(retired.count == 1U);
 }

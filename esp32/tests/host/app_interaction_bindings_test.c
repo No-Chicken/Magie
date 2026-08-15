@@ -1392,14 +1392,18 @@ static void test_wallpaper_animation_stopped_borrow_releases_before_destroy(void
     /* WILL_LEAVE returns the DISPLAY borrow before delayed destroy. */
     const uint32_t creates = fake_lvgl_timer_create_count();
     const uint32_t deletes = fake_lvgl_timer_delete_count();
-    wallpaper_controller_leave();
-    wallpaper_controller_destroy();
+    lv_obj_t *const frame_visual = wallpaper_frame_visual(target);
+    wallpaper_runtime_preview_stop(wallpaper_runtime_shared());
     assert(s_wallpaper_animation_release_frame_count == 1U);
     assert(s_wallpaper_animation_borrows == 0U);
     assert(s_wallpaper_animation_destroy_count == 1U);
     assert(s_wallpaper_animation_free_count == 1U);
-    assert(fake_lvgl_timer_create_count() == creates + 1U);
-    assert(fake_lvgl_timer_delete_count() == deletes + 3U);
+    assert(lv_obj_has_flag(frame_visual, LV_OBJ_FLAG_HIDDEN));
+    assert(fake_lvgl_image_source(frame_visual) == NULL);
+    assert(fake_lvgl_timer_create_count() == creates);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    assert(fake_lvgl_timer_delete_count() == deletes + 2U);
     assert(fake_lvgl_timer_double_delete_count() == 0U);
 }
 
@@ -2201,13 +2205,17 @@ static void test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_onc
     s_wallpaper_animation_frame_ready = true;
     fake_lvgl_fire_timers();
     assert(fake_lvgl_image_source(
-               wallpaper_frame_visual(target)) == first);
+               wallpaper_frame_visual(target)) == NULL);
+    assert(lv_obj_has_flag(
+        wallpaper_frame_visual(target), LV_OBJ_FLAG_HIDDEN));
     s_wallpaper_animation_now_us = 1000U;
     fake_lvgl_fire_timers();
     assert(s_wallpaper_animation_last_poll_us == 1000U);
     assert(fake_lvgl_image_source(
                wallpaper_frame_visual(target)) ==
            &s_wallpaper_animation_frame_descriptors[0]);
+    assert(!lv_obj_has_flag(
+        wallpaper_frame_visual(target), LV_OBJ_FLAG_HIDDEN));
 
     s_wallpaper_animation_frame_sequence = 3U;
     s_wallpaper_animation_frame_slot = 2U;
@@ -2215,8 +2223,9 @@ static void test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_onc
     s_wallpaper_animation_now_us = 2000U;
     fake_lvgl_fire_timers();
     assert(fake_lvgl_image_source(
-               wallpaper_frame_visual(target)) ==
-           &s_wallpaper_animation_frame_descriptors[0]);
+               wallpaper_frame_visual(target)) == NULL);
+    assert(lv_obj_has_flag(
+        wallpaper_frame_visual(target), LV_OBJ_FLAG_HIDDEN));
     assert(s_wallpaper_animation_release_frame_count == 3U);
 
     wallpaper_tap(target, 220, 220);
