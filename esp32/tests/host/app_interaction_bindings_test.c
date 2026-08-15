@@ -1395,7 +1395,7 @@ static void test_rebind_move_retry_preserves_select_posted(void)
     assert(wallpaper_runtime_shared()->transaction_phase ==
            WALLPAPER_TRANSACTION_SELECT_POSTED);
     assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 2U);
-    assert(fake_lvgl_live_timer_count() == 1U);
+    assert(fake_lvgl_live_timer_count() == 0U);
     ui_wallpaper_rebind_modal_state(&transition);
     assert(!ui_wallpaper_rebind_modal_visible());
 
@@ -1463,9 +1463,10 @@ static void test_rebind_move_retry_accepts_authoritative_idle(void)
     wallpaper_controller_state(&authoritative_idle);
     assert(wallpaper_runtime_shared()->transaction_phase ==
            WALLPAPER_TRANSACTION_IDLE);
-    assert(fake_lvgl_live_timer_count() == 1U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    assert(fake_lvgl_live_timer_count() == 0U);
     ui_wallpaper_rebind_modal_state(&authoritative_idle);
-    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(ui_wallpaper_rebind_modal_visible());
 
     const uint32_t select_count =
         s_command_counts[APP_UI_CMD_WALLPAPER_SELECT];
@@ -1475,7 +1476,6 @@ static void test_rebind_move_retry_accepts_authoritative_idle(void)
     assert(wallpaper_runtime_shared()->transaction_phase ==
            WALLPAPER_TRANSACTION_IDLE);
     assert(fake_lvgl_live_timer_count() == 0U);
-    ui_wallpaper_rebind_modal_state(&authoritative_idle);
     assert(ui_wallpaper_rebind_modal_visible());
     finish_rebind_settlement_test(screen);
 }
@@ -8911,8 +8911,8 @@ int main(void)
     test_rebind_modal_closes_admitted_delete_reveal();
     test_rebind_modal_closes_authoritatively_open_delete();
     test_rebind_move_cancel_retries_then_waits_for_idle();
-    test_rebind_move_retry_accepts_authoritative_idle();
     test_rebind_move_retry_preserves_select_posted();
+    test_rebind_move_retry_accepts_authoritative_idle();
     test_rebind_delete_close_retries_and_rejects_late_revealed();
     test_rebind_move_cancel_retry_exhaustion_aborts_request();
     test_rebind_delete_close_retry_exhaustion_aborts_request();

@@ -582,6 +582,38 @@ static void wait_for_authoritative_modal_move_idle(void)
     s_modal_settlement_attempts = 0U;
 }
 
+static bool settle_modal_move_without_cancel(
+    bool require_newer_idle)
+{
+    switch (s_runtime.transaction_phase) {
+        case WALLPAPER_TRANSACTION_MOVE_PENDING:
+        case WALLPAPER_TRANSACTION_ACKNOWLEDGED:
+            return false;
+        case WALLPAPER_TRANSACTION_SELECT_POSTED:
+        case WALLPAPER_TRANSACTION_CANCEL_PENDING:
+        case WALLPAPER_TRANSACTION_CANCEL_POSTED:
+            cancel_modal_settlement_retry();
+            wait_for_authoritative_modal_move_idle();
+            return true;
+        case WALLPAPER_TRANSACTION_IDLE:
+            if (require_newer_idle &&
+                !state_sequence_after(
+                    s_runtime.state_sequence,
+                    s_modal_move_cancel_started_sequence)) {
+                return true;
+            }
+            cancel_modal_settlement_retry();
+            clear_modal_move_barrier();
+            s_modal_settlement_retry_kind =
+                WALLPAPER_MODAL_SETTLEMENT_NONE;
+            s_modal_settlement_attempts = 0U;
+            advance_modal_preemption();
+            return true;
+        default:
+            return true;
+    }
+}
+
 static wallpaper_modal_settlement_kind_t
 pending_modal_settlement_kind(void)
 {
@@ -686,26 +718,9 @@ static void advance_modal_preemption(void)
         s_modal_settlement_retry_kind = kind;
         s_modal_settlement_attempts = 0U;
     }
-    if (kind == WALLPAPER_MODAL_SETTLEMENT_MOVE_CANCEL) {
-        switch (s_runtime.transaction_phase) {
-            case WALLPAPER_TRANSACTION_MOVE_PENDING:
-            case WALLPAPER_TRANSACTION_ACKNOWLEDGED:
-                break;
-            case WALLPAPER_TRANSACTION_SELECT_POSTED:
-            case WALLPAPER_TRANSACTION_CANCEL_PENDING:
-            case WALLPAPER_TRANSACTION_CANCEL_POSTED:
-                wait_for_authoritative_modal_move_idle();
-                return;
-            case WALLPAPER_TRANSACTION_IDLE:
-                clear_modal_move_barrier();
-                s_modal_settlement_retry_kind =
-                    WALLPAPER_MODAL_SETTLEMENT_NONE;
-                s_modal_settlement_attempts = 0U;
-                advance_modal_preemption();
-                return;
-            default:
-                return;
-        }
+    if (kind == WALLPAPER_MODAL_SETTLEMENT_MOVE_CANCEL &&
+        settle_modal_move_without_cancel(false)) {
+        return;
     }
     ++s_modal_settlement_attempts;
     const bool posted =
@@ -1382,6 +1397,13 @@ static void apply_state_message(const app_ui_msg_t *message)
     if (!wallpaper_runtime_snapshot(&s_runtime, &snapshot) ||
         snapshot.state_sequence != message->sequence) {
         return;
+    }
+    if (s_modal_move_cancel_pending &&
+        !s_modal_move_cancel_posted &&
+        s_modal_settlement_retry_timer != NULL &&
+        s_modal_settlement_retry_kind ==
+            WALLPAPER_MODAL_SETTLEMENT_MOVE_CANCEL) {
+        (void)settle_modal_move_without_cancel(true);
     }
     if (s_modal_move_cancel_pending &&
         s_modal_move_cancel_posted &&
