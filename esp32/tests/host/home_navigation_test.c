@@ -115,32 +115,43 @@ static void reset_fakes(void)
     s_app_count = sizeof(s_apps) / sizeof(s_apps[0]);
 }
 
-static void test_launcher_returns_to_wallpaper_root(void)
+static void test_launcher_is_terminal_root_and_selection_survives_app(void)
 {
     fake_lvgl_reset();
     fake_lvgl_set_display_resolution(360, 400);
     reset_fakes();
+    lv_obj_t *first_screen = lv_obj_create(NULL);
+    ui_page_launcher.build(first_screen);
+    lv_obj_t *first_surface = fake_lvgl_child_at(first_screen, 0U);
+    lv_obj_t *button = launcher_button(first_surface);
+    send_pointer(button, LV_EVENT_PRESSED, 180, 200);
+    send_pointer(button, LV_EVENT_PRESSING, 168, 200);
+    send_pointer(button, LV_EVENT_RELEASED, 168, 200);
+    assert(fake_lvgl_find_descendant_by_text(first_surface, "Two") != NULL);
+    button = launcher_button(first_surface);
+    send_pointer(button, LV_EVENT_PRESSED, 180, 200);
+    send_pointer(button, LV_EVENT_RELEASED, 180, 200);
+    assert(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
+    assert(s_push_count == 1U);
+    assert(strcmp(s_last_page, "app-two") == 0);
+    ui_page_launcher.destroy();
 
-    lv_obj_t *screen = lv_obj_create(NULL);
-    assert(screen != NULL);
-    ui_page_launcher.build(screen);
-    lv_obj_t *surface = fake_lvgl_child_at(screen, 0U);
-    assert(surface != NULL);
-
-    lv_obj_t *button = launcher_button(surface);
-    s_pop_result = ESP_ERR_NOT_FOUND;
+    lv_obj_t *second_screen = lv_obj_create(NULL);
+    ui_page_launcher.build(second_screen);
+    lv_obj_t *second_surface = fake_lvgl_child_at(second_screen, 0U);
+    assert(fake_lvgl_find_descendant_by_text(second_surface, "Two") != NULL);
+    button = launcher_button(second_surface);
     send_pointer(button, LV_EVENT_PRESSED, 180, 200);
     send_pointer(button, LV_EVENT_PRESSING, 180, 212);
     send_pointer(button, LV_EVENT_RELEASED, 180, 212);
-    assert(s_pop_count == 1U);
-    assert(s_root_count == 1U);
-    assert(strcmp(s_last_page, "wallpaper") == 0);
-    assert(s_last_transition == LV_LIB_PM_TRANSITION_DOWN);
+    assert(s_pop_count == 0U);
+    assert(s_root_count == 0U);
     assert(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
-    assert(s_push_count == 0U);
+    assert(s_push_count == 1U);
 
     ui_page_launcher.destroy();
-    lv_obj_delete(screen);
+    lv_obj_delete(second_screen);
+    lv_obj_delete(first_screen);
 }
 
 static void test_launcher_carousel_and_open(void)
@@ -191,7 +202,7 @@ static void test_invalid_state_does_not_fallback(void)
     send_pointer(button, LV_EVENT_PRESSED, 180, 200);
     send_pointer(button, LV_EVENT_PRESSING, 180, 212);
     send_pointer(button, LV_EVENT_RELEASED, 180, 212);
-    assert(s_pop_count == 1U);
+    assert(s_pop_count == 0U);
     assert(s_root_count == 0U);
     assert(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL) == LV_RESULT_OK);
     assert(s_push_count == 0U);
@@ -297,8 +308,8 @@ static void test_duplicate_release_navigates_once(void)
     send_pointer(button, LV_EVENT_PRESSING, 180, 212);
     send_pointer(button, LV_EVENT_RELEASED, 180, 212);
     send_pointer(button, LV_EVENT_RELEASED, 180, 212);
-    assert(s_pop_count == 1U);
-    assert(s_root_count == 1U);
+    assert(s_pop_count == 0U);
+    assert(s_root_count == 0U);
 
     ui_page_launcher.destroy();
     lv_obj_delete(screen);
@@ -334,17 +345,17 @@ static void test_right_transition_tracks_runtime_width(void)
 
 int main(void)
 {
-    test_launcher_returns_to_wallpaper_root();
     test_launcher_carousel_and_open();
     test_invalid_state_does_not_fallback();
     test_transition_active_blocks_navigation();
     test_single_app_swipe_is_stable();
     test_reverse_vertical_gesture_consumes_click();
     test_duplicate_release_navigates_once();
+    test_launcher_is_terminal_root_and_selection_survives_app();
     test_transition_distance_tracks_runtime_width();
     test_right_transition_tracks_runtime_width();
-    puts("EEBADGE_HOME_NAVIGATION_OK root=wallpaper fallback=not-found-only "
-         "transition=fenced single=stable vertical=consumed release=once "
-         "geometry=runtime");
+    puts("EEBADGE_HOME_NAVIGATION_OK root=launcher "
+         "fallback=not-found-only transition=fenced single=stable "
+         "vertical=consumed release=once geometry=runtime");
     return 0;
 }

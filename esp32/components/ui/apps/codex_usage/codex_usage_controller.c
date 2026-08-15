@@ -120,7 +120,7 @@ void codex_usage_controller_state(const app_ui_msg_t *message)
             if (result == ESP_ERR_NOT_FOUND) {
                 s_exit_navigation_requested =
                     lv_lib_pm_goto_root_ex(
-                        "wallpaper", LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK;
+                        "launcher", LV_LIB_PM_TRANSITION_RIGHT) == ESP_OK;
             }
         }
         return;

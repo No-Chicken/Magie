@@ -98,9 +98,9 @@ if ($launcher -notmatch '\bapp_registry_(?:count|at)\b' -or
     throw 'Launcher must use only public App descriptors'
 }
 if ($launcher -notmatch '\blv_indev_wait_release\s*\(' -or
-    $launcher -notmatch
-        'lv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"') {
-    throw 'Launcher input does not suppress click and return to Wallpaper root'
+    $launcher -match 'lv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_DOWN' -or
+    $launcher -match 'goto_root_ex\s*\(\s*"wallpaper"') {
+    throw 'Launcher input does not suppress click as the terminal root'
 }
 if ($launcher -notmatch 'LV_OBJ_FLAG_GESTURE_BUBBLE' -or
     $launcher -notmatch
@@ -122,7 +122,7 @@ foreach ($hostContract in @(
 }
 
 if ($wallpaperApp -notmatch '\.name\s*=\s*"wallpaper_manage"') {
-    throw 'Launcher Wallpaper descriptor is not the management presentation'
+    throw 'Task 1 transitional Wallpaper page identity changed early'
 }
 if ($root -notmatch '\.name\s*=\s*"wallpaper"' -or
     $root -notmatch
@@ -179,17 +179,17 @@ foreach ($retiredToken in @(
 }
 
 if ($startup -notmatch
-        'lv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"\s*,\s*LV_LIB_PM_TRANSITION_NONE' -or
+        'lv_lib_pm_goto_root_ex\s*\(\s*"launcher"\s*,\s*LV_LIB_PM_TRANSITION_NONE' -or
     ($startup + $uiKconfig) -match
         'WALLPAPER_AUTOSTART|EEBADGE_WALLPAPER_AUTOSTART_DIAGNOSTICS') {
-    throw 'Startup must enter Wallpaper directly without diagnostic autostart'
+    throw 'Startup must finish at Launcher without diagnostic autostart'
 }
 if ($uiSource -notmatch
-        'lv_lib_pm_set_resident_root\s*\(\s*"wallpaper"' -or
+        'lv_lib_pm_set_resident_root\s*\(\s*"launcher"\s*,\s*NULL' -or
     $uiSource -match 'ui_page_(?:home|settings)' -or
     $uiSource -notmatch
         'ui_global_settings_sheet_init\s*\(\s*ui_global_settings_bridge_callbacks') {
-    throw 'UI registration retains a legacy Home/Settings owner'
+    throw 'UI registration does not retain Launcher as the sole root owner'
 }
 foreach ($source in @(
     'apps/wallpaper/wallpaper_runtime.c',
@@ -279,6 +279,6 @@ if ([regex]::Matches(
 }
 
 Write-Output (
-    'EEBADGE_LAUNCHER_WALLPAPER_OK root=wallpaper management=wallpaper_manage ' +
+    'EEBADGE_LAUNCHER_WALLPAPER_OK root=launcher management=wallpaper_manage ' +
     'runtime=typed-3-slot surface=lv_image settings=global+sole+mutation ' +
     'launcher=integration legacy=absent')

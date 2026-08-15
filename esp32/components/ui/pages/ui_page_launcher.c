@@ -148,15 +148,7 @@ static void input_event_cb(lv_event_t *event)
             s_consume_trailing_click = true;
             lv_indev_wait_release(indev);
         }
-        if (owner == GESTURE_OWNER_PAGE &&
-            point.y - s_press_origin.y > 0) {
-            const esp_err_t result =
-                lv_lib_pm_pop_ex(LV_LIB_PM_TRANSITION_DOWN);
-            if (result == ESP_ERR_NOT_FOUND) {
-                (void)lv_lib_pm_goto_root_ex(
-                    "wallpaper", LV_LIB_PM_TRANSITION_DOWN);
-            }
-        } else if (owner == GESTURE_OWNER_WALLPAPER) {
+        if (owner == GESTURE_OWNER_WALLPAPER) {
             const size_t count = app_registry_count();
             if (count >= 2U) {
                 const int32_t dx = point.x - s_press_origin.x;

@@ -6,7 +6,7 @@
 static void startup_done(void)
 {
     (void)lv_lib_pm_goto_root_ex(
-        "wallpaper", LV_LIB_PM_TRANSITION_NONE);
+        "launcher", LV_LIB_PM_TRANSITION_NONE);
 }
 
 static void build(lv_obj_t *screen)

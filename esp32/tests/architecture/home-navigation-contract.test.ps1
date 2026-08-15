@@ -106,8 +106,8 @@ if ($pmHeader -notmatch 'lv_lib_pm_set_resident_root\s*\(' -or
     $pmSource -notmatch 'LV_EVENT_SCREEN_UNLOADED' -or
     $pmSource -notmatch 's_resident_hide_owed' -or
     $uiSource -notmatch
-        'lv_lib_pm_set_resident_root\s*\(\s*"wallpaper"\s*,\s*wallpaper_root_did_hide') {
-    throw 'Wallpaper is not retained as the sole screen root with deferred hide cleanup'
+        'lv_lib_pm_set_resident_root\s*\(\s*"launcher"\s*,\s*NULL') {
+    throw 'Launcher is not the resident root'
 }
 if ($pmSource -notmatch
         '(?s)bool\s+lv_lib_pm_transition_active\s*\([^)]*\)\s*\{.*?s_destroy_timer\s*!=\s*NULL\s*\|\|\s*s_resident_hide_owed') {
@@ -183,8 +183,8 @@ if (-not $uiCmake.Contains('common/ui_metrics.c')) {
     throw 'ui_metrics.c is not registered in the UI component'
 }
 
-if ($startup -notmatch 'lv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"') {
-    throw 'Startup does not install Wallpaper as the root'
+if ($startup -notmatch 'lv_lib_pm_goto_root_ex\s*\(\s*"launcher"') {
+    throw 'Startup does not finish at Launcher'
 }
 if ($wallpaperRoot -notmatch '(?s)GESTURE_OWNER_LAUNCHER.*?lv_lib_pm_push_ex\s*\(\s*"launcher"\s*,\s*LV_LIB_PM_TRANSITION_UP') {
     throw 'Wallpaper bottom swipe does not push Launcher upward'
@@ -193,9 +193,12 @@ if ($wallpaperRoot -notmatch 'Wallpaper unavailable' -or
     $wallpaperRoot -notmatch 's_surface_ready\s*=\s*wallpaper_surface_build') {
     throw 'Wallpaper root build failure does not visibly degrade'
 }
-if ($launcher -notmatch '(?s)lv_lib_pm_push_ex\s*\(.*?LV_LIB_PM_TRANSITION_LEFT' -or
-    $launcher -notmatch 'lv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_DOWN') {
-    throw 'Launcher does not push apps left and pop down to Wallpaper'
+if ($launcher -notmatch '(?s)lv_lib_pm_push_ex\s*\(.*?LV_LIB_PM_TRANSITION_LEFT') {
+    throw 'Launcher does not push apps left'
+}
+if ($launcher -match 'lv_lib_pm_pop_ex\s*\(\s*LV_LIB_PM_TRANSITION_DOWN' -or
+    $launcher -match 'goto_root_ex\s*\(\s*"wallpaper"') {
+    throw 'Launcher still exits downward to a Wallpaper root'
 }
 if ($launcher -notmatch '(?s)owner\s*!=\s*GESTURE_OWNER_NONE.*?s_consume_trailing_click\s*=\s*true.*?lv_indev_wait_release') {
     throw 'Launcher axis-lock sequences can still fall through to app CLICKED'
@@ -217,8 +220,8 @@ foreach ($controllerPath in @(
     if ($controller -notmatch
             'ESP_ERR_NOT_FOUND' -or
         $controller -notmatch
-            'lv_lib_pm_goto_root_ex\s*\(\s*"wallpaper"') {
-        throw "Empty app stack does not fall back to Wallpaper: $controllerPath"
+            'lv_lib_pm_goto_root_ex\s*\(\s*"launcher"') {
+        throw "App NOT_FOUND fallback is not Launcher: $controllerPath"
     }
     $destroyName = [IO.Path]::GetFileNameWithoutExtension($controllerPath)
     $destroyName = $destroyName -replace '_controller$', ''
@@ -234,7 +237,7 @@ foreach ($controllerPath in @(
     }
 }
 if ($wallpaperApp -notmatch '(?s)\.name\s*=\s*"wallpaper_manage".*?\.build\s*=\s*wallpaper_controller_build') {
-    throw 'Launcher Wallpaper page is not the management presentation'
+    throw 'Task 1 transitional Wallpaper page identity changed early'
 }
 foreach ($nativeToken in @(
     'wallpaper_surface_build', 'wallpaper_surface_render',
@@ -277,4 +280,4 @@ if ($navigationText -match '(?<![0-9])(?:464|466)(?![0-9])') {
     throw 'Navigation/gesture code retains a literal 464/466 metric'
 }
 
-Write-Output 'EEBADGE_HOME_NAVIGATION_OK root=wallpaper stack=launcher+app transitions=4 arena=single threshold=12 metrics=runtime management=native'
+Write-Output 'EEBADGE_HOME_NAVIGATION_OK root=launcher stack=app transitions=4 arena=single threshold=12 metrics=runtime management=native'

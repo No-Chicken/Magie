@@ -11,7 +11,6 @@
 #include "pages/ui_page_launcher.h"
 #include "apps/wallpaper/wallpaper_app.h"
 #include "apps/wallpaper/wallpaper_controller.h"
-#include "apps/wallpaper/wallpaper_root.h"
 #include "apps/weather/weather_app.h"
 #include "apps/pomodoro/pomodoro_app.h"
 #include "apps/codex_usage/codex_usage_app.h"
@@ -60,19 +59,11 @@ static void ui_poll_timer(lv_timer_t *t)
                 wallpaper_app_state(&msg);
             }
             ui_wallpaper_rebind_modal_state(&msg);
-            wallpaper_root_set_rebind_visible(
-                ui_wallpaper_rebind_modal_visible());
             continue;
         }
         (void)app_registry_route_state(&msg);
     }
 }
-
-static const ui_page_lifecycle_resident_t s_wallpaper_lifecycle = {
-    .page_name = "wallpaper",
-    .will_leave = wallpaper_root_will_leave,
-    .did_enter = wallpaper_root_did_enter,
-};
 
 /* Channel 2: 广播事件 -> 当前页。这个 handler 跑在 event loop 任务里
    （不是 LVGL 任务），所以碰 LVGL 之前必须先取显示锁。
@@ -107,10 +98,8 @@ void ui_init(void)
     lv_lib_pm_init();
     app_registry_init();
     lv_lib_pm_register(&ui_page_startup);
-    lv_lib_pm_register(&wallpaper_root_page);
-    ESP_ERROR_CHECK(lv_lib_pm_set_resident_root(
-        "wallpaper", wallpaper_root_did_hide));
     lv_lib_pm_register(&ui_page_launcher);
+    ESP_ERROR_CHECK(lv_lib_pm_set_resident_root("launcher", NULL));
     app_registry_register(&weather_app);
     lv_lib_pm_register(weather_app.page);
     app_registry_register(&wallpaper_app);
@@ -119,7 +108,7 @@ void ui_init(void)
     lv_lib_pm_register(pomodoro_app.page);
     app_registry_register(&codex_usage_app);
     lv_lib_pm_register(codex_usage_app.page);
-    ui_page_lifecycle_install(&s_wallpaper_lifecycle);
+    ui_page_lifecycle_install(NULL);
     ui_page_lifecycle_install_global(&s_global_page_lifecycle);
     ensure_global_settings();
 
