@@ -1359,6 +1359,127 @@ static void test_rebind_move_cancel_retries_then_waits_for_idle(void)
     finish_rebind_settlement_test(screen);
 }
 
+static void test_rebind_move_retry_preserves_select_posted(void)
+{
+    fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(410U, 0U, 3U);
+    state.sequence = 920U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    (void)modal_settings_sensor();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    reset_command_counts();
+    wallpaper_press(surface->root, 200, 200);
+    wallpaper_move(surface->root, 120, 200);
+
+    s_command_post_result = ESP_FAIL;
+    app_ui_msg_t modal = armed_rebind_state(state, 921U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+
+    s_command_post_result = ESP_OK;
+    app_ui_msg_t transition = armed_rebind_state(state, 922U);
+    transition.payload.wallpaper.carousel.transition_active = 1U;
+    transition.payload.wallpaper.carousel.transition_direction = 1;
+    transition.payload.wallpaper.carousel.transition_target_item_id = 101U;
+    transition.payload.wallpaper.carousel.transition_target_visible_index =
+        1U;
+    wallpaper_controller_state(&transition);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_SELECT_POSTED);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 2U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    ui_wallpaper_rebind_modal_state(&transition);
+    assert(!ui_wallpaper_rebind_modal_visible());
+
+    const uint32_t select_count =
+        s_command_counts[APP_UI_CMD_WALLPAPER_SELECT];
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] ==
+           select_count);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_SELECT_POSTED);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+
+    app_ui_msg_t idle = armed_rebind_state(state, 923U);
+    wallpaper_controller_state(&idle);
+    ui_wallpaper_rebind_modal_state(&idle);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] ==
+           select_count);
+    assert(ui_wallpaper_rebind_modal_visible());
+    finish_rebind_settlement_test(screen);
+}
+
+static void test_rebind_move_retry_accepts_authoritative_idle(void)
+{
+    fake_lvgl_reset();
+    ui_wallpaper_rebind_modal_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    app_ui_msg_t state = wallpaper_carousel_message(420U, 0U, 3U);
+    state.sequence = 940U;
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    (void)modal_settings_sensor();
+    wallpaper_surface_t *const surface = wallpaper_view_surface();
+    reset_command_counts();
+    wallpaper_press(surface->root, 200, 200);
+    wallpaper_move(surface->root, 120, 200);
+
+    s_command_post_result = ESP_FAIL;
+    app_ui_msg_t modal = armed_rebind_state(state, 941U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+
+    s_command_post_result = ESP_OK;
+    app_ui_msg_t authoritative_idle = armed_rebind_state(state, 942U);
+    authoritative_idle.payload.wallpaper.carousel.previous =
+        state.payload.wallpaper.carousel.current;
+    authoritative_idle.payload.wallpaper.carousel.current =
+        state.payload.wallpaper.carousel.next;
+    authoritative_idle.payload.wallpaper.carousel.next =
+        state.payload.wallpaper.carousel.previous;
+    authoritative_idle.payload.wallpaper.carousel.selected_item_id = 101U;
+    authoritative_idle.payload.wallpaper.carousel.selected_visible_index =
+        1U;
+    authoritative_idle.payload.wallpaper.carousel.transition_target_item_id =
+        101U;
+    authoritative_idle.payload.wallpaper.carousel
+        .transition_target_visible_index = 1U;
+    wallpaper_controller_state(&authoritative_idle);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    ui_wallpaper_rebind_modal_state(&authoritative_idle);
+    assert(!ui_wallpaper_rebind_modal_visible());
+
+    const uint32_t select_count =
+        s_command_counts[APP_UI_CMD_WALLPAPER_SELECT];
+    fake_lvgl_fire_timers();
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] ==
+           select_count);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
+    assert(fake_lvgl_live_timer_count() == 0U);
+    ui_wallpaper_rebind_modal_state(&authoritative_idle);
+    assert(ui_wallpaper_rebind_modal_visible());
+    finish_rebind_settlement_test(screen);
+}
+
 static void test_rebind_delete_close_retries_and_rejects_late_revealed(void)
 {
     fake_lvgl_reset();
@@ -8790,6 +8911,8 @@ int main(void)
     test_rebind_modal_closes_admitted_delete_reveal();
     test_rebind_modal_closes_authoritatively_open_delete();
     test_rebind_move_cancel_retries_then_waits_for_idle();
+    test_rebind_move_retry_accepts_authoritative_idle();
+    test_rebind_move_retry_preserves_select_posted();
     test_rebind_delete_close_retries_and_rejects_late_revealed();
     test_rebind_move_cancel_retry_exhaustion_aborts_request();
     test_rebind_delete_close_retry_exhaustion_aborts_request();
