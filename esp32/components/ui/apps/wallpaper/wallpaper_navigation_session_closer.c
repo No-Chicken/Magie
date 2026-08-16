@@ -73,6 +73,7 @@ static void attempt_begin(uint64_t now_ms)
             attempt_end(now_ms);
             return;
         }
+        s_state.ending_epoch = 0U;
         s_state.phase = WALLPAPER_SESSION_CLOSER_WAIT_BEGIN_ECHO;
         arm_deadline(deadline_after(
             now_ms, WALLPAPER_SESSION_CLOSER_ECHO_MS));
@@ -125,6 +126,16 @@ static void attempt_end(uint64_t now_ms)
         now_ms, WALLPAPER_SESSION_CLOSER_RETRY_MS));
 }
 
+static void transfer_begin_to_end(
+    uint64_t ending_epoch, uint64_t now_ms)
+{
+    s_state.ending_epoch = ending_epoch;
+    s_state.successor_epoch = 0U;
+    s_state.phase = WALLPAPER_SESSION_CLOSER_END_RETRY;
+    s_state.attempts = 0U;
+    attempt_end(now_ms);
+}
+
 void wallpaper_navigation_session_closer_init(void)
 {
     memset(&s_state, 0, sizeof(s_state));
@@ -141,35 +152,74 @@ bool wallpaper_navigation_session_closer_request_end(
     if (ending_epoch == 0U) {
         return false;
     }
-    if (s_state.ending_epoch != 0U) {
-        return s_state.ending_epoch == ending_epoch;
-    }
-    if (s_state.phase == WALLPAPER_SESSION_CLOSER_BEGIN_RETRY &&
-        s_state.successor_epoch == ending_epoch) {
-        s_state.ending_epoch = ending_epoch;
-        s_closing_begin_epoch = ending_epoch;
-        s_state.successor_epoch = 0U;
+    switch (s_state.phase) {
+    case WALLPAPER_SESSION_CLOSER_IDLE:
+        if (s_state.ending_epoch != 0U) {
+            return s_state.ending_epoch == ending_epoch;
+        }
+        if (s_state.successor_epoch != 0U) {
+            return false;
+        }
+        transfer_begin_to_end(ending_epoch, now_ms);
         return true;
-    }
-    if ((s_state.phase == WALLPAPER_SESSION_CLOSER_WAIT_BEGIN_ECHO ||
-         s_state.phase == WALLPAPER_SESSION_CLOSER_UNAVAILABLE) &&
-        s_state.successor_epoch == ending_epoch) {
-        s_state.ending_epoch = ending_epoch;
-        s_state.successor_epoch = 0U;
-        s_state.phase = WALLPAPER_SESSION_CLOSER_END_RETRY;
-        s_state.attempts = 0U;
-        attempt_end(now_ms);
+
+    case WALLPAPER_SESSION_CLOSER_END_RETRY:
+        if (s_state.ending_epoch == ending_epoch) {
+            return true;
+        }
+        if (s_state.successor_epoch == ending_epoch) {
+            s_state.successor_epoch = 0U;
+            return true;
+        }
+        return false;
+
+    case WALLPAPER_SESSION_CLOSER_BEGIN_RETRY:
+        if (s_closing_begin_epoch != 0U) {
+            if (s_closing_begin_epoch == ending_epoch) {
+                return true;
+            }
+            if (s_state.successor_epoch == ending_epoch) {
+                s_state.successor_epoch = 0U;
+                return true;
+            }
+            return false;
+        }
+        if (s_state.successor_epoch == ending_epoch) {
+            s_state.ending_epoch = ending_epoch;
+            s_closing_begin_epoch = ending_epoch;
+            s_state.successor_epoch = 0U;
+            return true;
+        }
+        return s_state.ending_epoch != 0U &&
+               s_state.ending_epoch == ending_epoch;
+
+    case WALLPAPER_SESSION_CLOSER_WAIT_BEGIN_ECHO:
+        if (s_state.successor_epoch != ending_epoch) {
+            return false;
+        }
+        transfer_begin_to_end(ending_epoch, now_ms);
         return true;
-    }
-    if (s_state.phase != WALLPAPER_SESSION_CLOSER_IDLE ||
-        s_state.successor_epoch != 0U) {
+
+    case WALLPAPER_SESSION_CLOSER_UNAVAILABLE:
+        if (s_state.ending_epoch != 0U) {
+            if (s_state.ending_epoch == ending_epoch) {
+                return true;
+            }
+            if (s_state.successor_epoch == ending_epoch) {
+                s_state.successor_epoch = 0U;
+                return true;
+            }
+            return false;
+        }
+        if (s_state.successor_epoch != ending_epoch) {
+            return false;
+        }
+        transfer_begin_to_end(ending_epoch, now_ms);
+        return true;
+
+    default:
         return false;
     }
-    s_state.ending_epoch = ending_epoch;
-    s_state.phase = WALLPAPER_SESSION_CLOSER_END_RETRY;
-    s_state.attempts = 0U;
-    attempt_end(now_ms);
-    return true;
 }
 
 bool wallpaper_navigation_session_closer_request_begin(
