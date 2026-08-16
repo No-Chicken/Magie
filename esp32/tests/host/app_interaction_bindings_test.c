@@ -9796,6 +9796,194 @@ static void test_terminal_callback_reentry_preserves_new_presentation(void)
     lv_obj_delete(screen);
 }
 
+typedef struct {
+    lv_obj_t *root;
+    lv_image_dsc_t current_descriptor;
+    lv_image_dsc_t first_target_descriptor;
+    lv_image_dsc_t second_target_descriptor;
+    uint64_t session_epoch;
+    uint32_t gestures[2];
+    uint32_t presentations[2];
+    uint64_t terminal_sessions[2];
+    uint32_t terminal_gestures[2];
+    uint32_t terminal_presentations[2];
+    wallpaper_navigation_presentation_result_t terminals[2];
+    uint32_t release_calls;
+    uint32_t terminal_calls;
+} view_deferred_fifo_log_t;
+
+static wallpaper_navigation_preview_result_t view_deferred_fifo_preview(
+    uint32_t gesture_id, int8_t direction,
+    wallpaper_navigation_preview_t *preview, void *context)
+{
+    view_deferred_fifo_log_t *log = context;
+    assert(log->release_calls < 2U);
+    assert(direction == 1);
+    *preview = (wallpaper_navigation_preview_t){
+        .result = WALLPAPER_NAV_PREVIEW_DEFERRED,
+        .neighbor = {
+            .item_id = 20U + log->release_calls,
+            .catalog_revision = 31U,
+            .cache_generation = 41U,
+            .visible_index = (uint16_t)(1U + log->release_calls),
+            .direction = direction,
+        },
+        .session_epoch = log->session_epoch,
+        .selection_generation = 51U,
+    };
+    (void)gesture_id;
+    return WALLPAPER_NAV_PREVIEW_DEFERRED;
+}
+
+static wallpaper_navigation_release_result_t view_deferred_fifo_release(
+    uint32_t gesture_id, int8_t direction,
+    const wallpaper_navigation_preview_t *preview,
+    uint32_t presentation_generation, uint64_t release_ms,
+    void *context)
+{
+    view_deferred_fifo_log_t *log = context;
+    assert(log->release_calls < 2U);
+    assert(direction == 1);
+    assert(preview != NULL);
+    assert(preview->result == WALLPAPER_NAV_PREVIEW_DEFERRED);
+    assert(preview->session_epoch == log->session_epoch);
+    assert(gesture_id != 0U);
+    assert(presentation_generation != 0U);
+    assert(release_ms == 1234U);
+    const uint32_t index = log->release_calls++;
+    log->gestures[index] = gesture_id;
+    log->presentations[index] = presentation_generation;
+    return WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED;
+}
+
+static void view_deferred_fifo_terminal(
+    uint64_t session_epoch, uint32_t gesture_id,
+    uint32_t presentation_generation,
+    wallpaper_navigation_presentation_result_t result,
+    void *context)
+{
+    view_deferred_fifo_log_t *log = context;
+    assert(log->terminal_calls < 2U);
+    const uint32_t index = log->terminal_calls++;
+    log->terminal_sessions[index] = session_epoch;
+    log->terminal_gestures[index] = gesture_id;
+    log->terminal_presentations[index] = presentation_generation;
+    log->terminals[index] = result;
+}
+
+static void render_deferred_fifo_view(
+    lv_obj_t *screen, view_deferred_fifo_log_t *log,
+    wallpaper_view_callbacks_t *callbacks)
+{
+    *callbacks = (wallpaper_view_callbacks_t){
+        .navigation_preview = view_deferred_fifo_preview,
+        .navigation_release = view_deferred_fifo_release,
+        .navigation_presentation_terminal = view_deferred_fifo_terminal,
+        .context = log,
+    };
+    const wallpaper_view_render_data_t data = {
+        .current_image = &log->current_descriptor,
+        .current_item_id = 10U,
+        .focused_index = 0U,
+        .total_count = 3U,
+        .input_enabled = true,
+    };
+    assert(wallpaper_view_render_carousel(screen, &data, callbacks));
+    log->root = wallpaper_view_surface()->root;
+}
+
+static void release_deferred_gesture(
+    view_deferred_fifo_log_t *log, bool press_first)
+{
+    if (press_first) {
+        wallpaper_press(log->root, 200, 200);
+    }
+    wallpaper_move(log->root, 188, 200);
+    wallpaper_move(log->root, 120, 200);
+    wallpaper_release(log->root, 120, 200);
+}
+
+static void run_deferred_fifo_order_case(bool interrupt_first_recenter)
+{
+    fake_lvgl_reset();
+    fake_lvgl_set_tick(1234U);
+    lv_obj_t *screen = lv_obj_create(NULL);
+    view_deferred_fifo_log_t log = {
+        .session_epoch = interrupt_first_recenter ? 9102U : 9101U,
+    };
+    wallpaper_view_callbacks_t callbacks;
+    render_deferred_fifo_view(screen, &log, &callbacks);
+
+    release_deferred_gesture(&log, true);
+    assert(log.release_calls == 1U);
+    assert(log.terminal_calls == 0U);
+    if (interrupt_first_recenter) {
+        assert(fake_lvgl_capture_active_animation_callbacks() == 1U);
+        wallpaper_press(log.root, 200, 200);
+        release_deferred_gesture(&log, false);
+    } else {
+        fake_lvgl_finish_animations();
+        assert(lv_obj_get_x(wallpaper_current_visual(log.root)) == 0);
+        release_deferred_gesture(&log, true);
+    }
+    assert(log.release_calls == 2U);
+    fake_lvgl_finish_animations();
+    assert(log.terminal_calls == 0U);
+    assert(lv_obj_get_x(wallpaper_current_visual(log.root)) == 0);
+
+    const wallpaper_view_navigation_presentation_t first =
+        view_direct_presentation(
+            log.session_epoch, log.gestures[0], log.presentations[0],
+            &log.first_target_descriptor, 20U);
+    const wallpaper_view_navigation_presentation_t second =
+        view_direct_presentation(
+            log.session_epoch, log.gestures[1], log.presentations[1],
+            &log.second_target_descriptor, 21U);
+
+    assert(wallpaper_view_present_queued(&first));
+    if (interrupt_first_recenter) {
+        fake_lvgl_fire_captured_animation_callbacks();
+        assert(log.terminal_calls == 0U);
+        assert(wallpaper_view_interaction_active());
+        assert(fake_lvgl_image_source(
+                   wallpaper_current_visual(log.root)) ==
+               &log.current_descriptor);
+        assert(fake_lvgl_image_source(
+                   wallpaper_neighbor_visual(log.root)) ==
+               &log.first_target_descriptor);
+    }
+    fake_lvgl_finish_animations();
+    assert(log.terminal_calls == 1U);
+    assert(log.terminal_sessions[0] == log.session_epoch);
+    assert(log.terminal_gestures[0] == log.gestures[0]);
+    assert(log.terminal_presentations[0] == log.presentations[0]);
+    assert(log.terminals[0] == WALLPAPER_NAV_PRESENTATION_COMPLETED);
+    assert(fake_lvgl_image_source(wallpaper_current_visual(log.root)) ==
+           &log.first_target_descriptor);
+
+    assert(wallpaper_view_present_queued(&second));
+    fake_lvgl_finish_animations();
+    assert(log.terminal_calls == 2U);
+    assert(log.terminal_sessions[1] == log.session_epoch);
+    assert(log.terminal_gestures[1] == log.gestures[1]);
+    assert(log.terminal_presentations[1] == log.presentations[1]);
+    assert(log.terminals[1] == WALLPAPER_NAV_PRESENTATION_COMPLETED);
+    assert(fake_lvgl_image_source(wallpaper_current_visual(log.root)) ==
+           &log.second_target_descriptor);
+    wallpaper_view_stop();
+    lv_obj_delete(screen);
+}
+
+static void test_deferred_fifo_order_after_recenter_completion(void)
+{
+    run_deferred_fifo_order_case(false);
+}
+
+static void test_deferred_fifo_order_after_recenter_interruption(void)
+{
+    run_deferred_fifo_order_case(true);
+}
+
 int main(void)
 {
 #if 0 /* Page-window/delete controller cases are superseded by v11 tests. */
@@ -9881,6 +10069,8 @@ int main(void)
     test_navigation_tuple_replay_and_uint32_wrap_are_fenced();
     test_navigation_callback_compares_each_tuple_field();
     test_terminal_callback_reentry_preserves_new_presentation();
+    test_deferred_fifo_order_after_recenter_interruption();
+    test_deferred_fifo_order_after_recenter_completion();
     test_wallpaper_real_vertical_delete_and_pending_precedence();
     test_wallpaper_drag_trailing_click_preserves_reveal();
     test_wallpaper_carousel_initial_full_cache();

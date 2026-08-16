@@ -685,6 +685,7 @@ static void settle_ready(lv_anim_t *animation)
         s_settling = false;
         s_settle_commits = false;
         s_settle_select_current = false;
+        navigation_clear_active();
         clear_horizontal_neighbor();
         position_horizontal(0);
         complete_interaction();
@@ -1304,6 +1305,7 @@ static void interrupt_settle_for_new_gesture(void)
                 WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED,
                 true);
         } else {
+            navigation_clear_active();
             navigation_stop_local(false, NULL);
             complete_interaction();
         }
