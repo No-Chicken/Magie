@@ -17,6 +17,7 @@ struct fake_queue {
 
 static size_t s_queue_creates;
 static size_t s_queue_deletes;
+static size_t s_queue_fail_create_after = SIZE_MAX;
 static size_t s_event_loop_creates;
 static size_t s_event_loop_deletes;
 static esp_err_t s_event_loop_create_result;
@@ -52,6 +53,7 @@ void fake_runtime_reset(void)
 {
     s_queue_creates = 0;
     s_queue_deletes = 0;
+    s_queue_fail_create_after = SIZE_MAX;
     s_event_loop_creates = 0;
     s_event_loop_deletes = 0;
     s_event_loop_create_result = ESP_OK;
@@ -261,6 +263,11 @@ void fake_event_loop_create_result(esp_err_t result)
     s_event_loop_create_result = result;
 }
 
+void fake_queue_fail_create_after(size_t successful_creates)
+{
+    s_queue_fail_create_after = successful_creates;
+}
+
 size_t fake_queue_create_count(void) { return s_queue_creates; }
 size_t fake_queue_delete_count(void) { return s_queue_deletes; }
 size_t fake_event_loop_create_count(void) { return s_event_loop_creates; }
@@ -268,6 +275,9 @@ size_t fake_event_loop_delete_count(void) { return s_event_loop_deletes; }
 
 QueueHandle_t xQueueCreate(size_t length, size_t item_size)
 {
+    if (s_queue_creates >= s_queue_fail_create_after) {
+        return NULL;
+    }
     struct fake_queue *queue = calloc(1, sizeof(*queue));
     if (queue == NULL) {
         return NULL;

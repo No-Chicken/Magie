@@ -7,6 +7,7 @@
 
 void fake_runtime_reset(void);
 void fake_event_loop_create_result(esp_err_t result);
+void fake_queue_fail_create_after(size_t successful_creates);
 size_t fake_queue_create_count(void);
 size_t fake_queue_delete_count(void);
 size_t fake_event_loop_create_count(void);

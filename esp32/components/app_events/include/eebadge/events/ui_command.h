@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_COMMAND_VERSION 7U
+#define APP_UI_COMMAND_VERSION 8U
 
 typedef enum {
     APP_UI_CMD_NONE = 0,
@@ -37,8 +37,35 @@ typedef enum {
     APP_UI_CMD_WALLPAPER_CATALOG_REQUEST,
     APP_UI_CMD_WALLPAPER_RADIO_START,
     APP_UI_CMD_WALLPAPER_RADIO_STOP,
-    APP_UI_CMD_COUNT
+    APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN = 27,
+    APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END = 28,
+    APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT = 29,
+    APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS = 30,
+    APP_UI_CMD_COUNT = 31
 } app_ui_command_type_t;
+
+typedef struct {
+    uint64_t session_epoch;
+} app_ui_wallpaper_navigation_session_command_t;
+
+typedef struct {
+    uint64_t session_epoch;
+    uint32_t source_item_id;
+    uint32_t target_item_id;
+    uint32_t source_catalog_revision;
+    uint16_t source_visible_index;
+    uint16_t target_visible_index;
+    int8_t direction;
+    uint8_t reserved[7];
+} app_ui_wallpaper_navigation_command_t;
+
+typedef struct {
+    uint64_t session_epoch;
+    uint32_t request_sequence;
+    uint32_t payload_digest;
+    uint32_t query_nonce;
+    uint8_t reserved[4];
+} app_ui_wallpaper_navigation_status_command_t;
 
 typedef union {
     struct {
@@ -55,6 +82,11 @@ typedef union {
         uint8_t reserved[3];
         uint32_t seconds;
     } pomodoro_duration;
+    app_ui_wallpaper_navigation_session_command_t
+        wallpaper_navigation_session;
+    app_ui_wallpaper_navigation_command_t wallpaper_navigation;
+    app_ui_wallpaper_navigation_status_command_t
+        wallpaper_navigation_status;
 } app_ui_command_payload_t;
 
 typedef struct {

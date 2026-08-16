@@ -436,9 +436,9 @@ if ($wallpaperStateHeader -notmatch '\bWALLPAPER_PAGE_HOME\b' -or
         '\bWALLPAPER_PAGE_(?:GALLERY|FULLSCREEN)\b') {
     throw 'Firmware Wallpaper page ABI is not HOME/CAROUSEL'
 }
-if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 11U\r?$' -or
-    $commands -notmatch '(?m)^#define APP_UI_COMMAND_VERSION 7U\r?$') {
-    throw 'Firmware UI message/command ABI is not version 11/7'
+if ($states -notmatch '(?m)^#define APP_UI_MSG_VERSION 12U\r?$' -or
+    $commands -notmatch '(?m)^#define APP_UI_COMMAND_VERSION 8U\r?$') {
+    throw 'Firmware UI message/command ABI is not version 12/8'
 }
 foreach ($fieldContract in @(
     'uint32_t\s+byte_length\s*;',
@@ -645,6 +645,6 @@ foreach ($firmwareTest in @(
 }
 
 Write-Output (
-    'EEBADGE_SIMULATOR_PARITY_OK source=locked abi=wallpaper-v11-command-v7 ' +
+    'EEBADGE_SIMULATOR_PARITY_OK source=locked abi=wallpaper-v12-command-v8 ' +
     'semantic_entries=simulator+firmware icons=3 hold_arc=420 ' +
     'direct_exit=1')

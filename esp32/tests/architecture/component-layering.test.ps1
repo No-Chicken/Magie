@@ -1235,6 +1235,18 @@ if ($taskRuntimeText -match
     throw 'task_runtime contains raw Wallpaper transport or image details'
 }
 
+$sessionCloserText = [IO.File]::ReadAllText(
+    (Join-Path $projectRoot (
+        'components/ui/apps/wallpaper/' +
+        'wallpaper_navigation_session_closer.c')),
+    [Text.Encoding]::UTF8)
+if ($sessionCloserText -match
+        '(?im)^\s*#include\s+[<"](?:task_wallpaper|task_runtime)\.h[>"]' -or
+    $sessionCloserText -notmatch
+        '\bapp_wallpaper_navigation_enqueue\s*\(') {
+    throw 'Wallpaper session closer crossed the public app_events boundary'
+}
+
 $transportText = [IO.File]::ReadAllText(
     (Join-Path $projectRoot (
         'components/app/providers/ble/wallpaper/' +

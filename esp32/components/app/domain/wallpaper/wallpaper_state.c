@@ -140,6 +140,32 @@ void wallpaper_state_init(wallpaper_state_t *state)
     state->delete_visible_index = WALLPAPER_NO_VISIBLE_INDEX;
     state->ble_lifecycle = APP_UI_WALLPAPER_BLE_CLOSED;
     state->ble_status = APP_UI_WALLPAPER_BLE_STATUS_IDLE;
+    state->navigation.selection.visible_index =
+        WALLPAPER_NO_VISIBLE_INDEX;
+    state->navigation.selection.reason =
+        APP_UI_WALLPAPER_SELECTION_INITIAL;
+    state->navigation.selection.reserved = 0U;
+    state->navigation.receipt.target_visible_index =
+        WALLPAPER_NO_VISIBLE_INDEX;
+    state->navigation.receipt.projecting = 0U;
+    state->navigation.receipt.result = APP_UI_WALLPAPER_NAV_NONE;
+    state->navigation.receipt.reason =
+        APP_UI_WALLPAPER_NAV_REASON_NONE;
+    state->navigation.receipt.observed_reason =
+        APP_UI_WALLPAPER_NAV_REASON_NONE;
+    state->navigation.receipt.reserved = 0U;
+    state->navigation.projection.current_visible_index =
+        WALLPAPER_NO_VISIBLE_INDEX;
+    state->navigation.projection.status =
+        APP_UI_WALLPAPER_PROJECTION_NONE;
+    state->navigation.projection.reason =
+        APP_UI_WALLPAPER_NAV_REASON_NONE;
+    state->navigation.query.result =
+        APP_UI_WALLPAPER_NAV_QUERY_NONE;
+    state->navigation.query.reason =
+        APP_UI_WALLPAPER_NAV_REASON_NONE;
+    state->navigation.query.reserved[0] = 0U;
+    state->navigation.query.reserved[1] = 0U;
 }
 
 bool wallpaper_state_is_empty(const wallpaper_state_t *state)
@@ -157,6 +183,22 @@ bool wallpaper_state_set_carousel(
     app_ui_wallpaper_carousel_state_t next = *carousel;
     normalize_carousel(&next);
     state->carousel = next;
+    app_ui_wallpaper_committed_selection_t *selection =
+        &state->navigation.selection;
+    const bool identity_changed =
+        selection->item_id != next.selected_item_id;
+    if (identity_changed && next.total_count != 0U) {
+        ++selection->generation;
+        if (selection->generation == 0U) {
+            ++selection->generation;
+        }
+    }
+    selection->item_id = next.selected_item_id;
+    selection->catalog_revision = next.catalog_revision;
+    selection->visible_index = next.total_count == 0U
+        ? WALLPAPER_NO_VISIBLE_INDEX : next.selected_visible_index;
+    selection->reason = APP_UI_WALLPAPER_SELECTION_INITIAL;
+    selection->reserved = 0U;
     return true;
 }
 

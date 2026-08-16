@@ -11,6 +11,7 @@
 #include "pages/ui_page_launcher.h"
 #include "apps/wallpaper/wallpaper_app.h"
 #include "apps/wallpaper/wallpaper_controller.h"
+#include "apps/wallpaper/wallpaper_navigation_session_closer.h"
 #include "apps/weather/weather_app.h"
 #include "apps/pomodoro/pomodoro_app.h"
 #include "apps/codex_usage/codex_usage_app.h"
@@ -91,6 +92,7 @@ static void on_app_event(void *arg, esp_event_base_t base,
 
 void ui_init(void)
 {
+    wallpaper_navigation_session_closer_init();
     lv_i18n_init(LV_I18N_LANG_EN);
 
     lv_lib_pm_init();

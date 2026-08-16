@@ -43,6 +43,13 @@ esp_err_t app_ui_post(const app_ui_msg_t *msg);
  */
 esp_err_t app_ui_receive(app_ui_msg_t *msg, uint32_t ticks_to_wait);
 
+/* Durable, non-overwrite Wallpaper navigation protocol lane. */
+#define APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY 8U
+esp_err_t app_wallpaper_navigation_enqueue(
+    const app_ui_command_t *command);
+esp_err_t app_wallpaper_navigation_take(
+    app_ui_command_t *command, uint32_t ticks_to_wait);
+
 /* ---------------- Channel 2: esp_event broadcast bus ---------------- */
 
 ESP_EVENT_DECLARE_BASE(APP_EVENTS);
@@ -70,7 +77,7 @@ esp_err_t app_events_diagnostics_get(app_events_diagnostics_t *diagnostics);
 
 /* ---------------- Lifecycle ---------------- */
 
-/** Create the UI queue and the default esp_event loop. Idempotent. */
+/** Create the UI queues and the default esp_event loop. Idempotent. */
 esp_err_t app_events_init(void);
 
 /**

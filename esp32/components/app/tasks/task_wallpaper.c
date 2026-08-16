@@ -823,6 +823,94 @@ static bool select_item(task_wallpaper_t *task, uint32_t item_id)
     return true;
 }
 
+static bool handle_navigation_begin(
+    task_wallpaper_t *task,
+    const app_ui_wallpaper_navigation_session_command_t *session)
+{
+    if (session == NULL || session->session_epoch == 0U ||
+        session->session_epoch < task->latest_navigation_session_epoch) {
+        return false;
+    }
+    if (session->session_epoch ==
+        task->latest_navigation_session_epoch) {
+        return task->state.navigation.active_session_epoch ==
+            session->session_epoch;
+    }
+    task->latest_navigation_session_epoch = session->session_epoch;
+    task->state.navigation.active_session_epoch = session->session_epoch;
+    task->state.navigation.query =
+        (app_ui_wallpaper_navigation_query_state_t){
+            .result = APP_UI_WALLPAPER_NAV_QUERY_NONE,
+            .reason = APP_UI_WALLPAPER_NAV_REASON_NONE,
+            .reserved = {0U, 0U},
+        };
+    return true;
+}
+
+static bool handle_navigation_end(
+    task_wallpaper_t *task,
+    const app_ui_wallpaper_navigation_session_command_t *session)
+{
+    if (session == NULL || session->session_epoch == 0U ||
+        task->state.navigation.active_session_epoch !=
+            session->session_epoch) {
+        return false;
+    }
+    task->state.navigation.active_session_epoch = 0U;
+    return true;
+}
+
+static bool status_reserved_zero(
+    const app_ui_wallpaper_navigation_status_command_t *status)
+{
+    for (size_t index = 0U; index < sizeof(status->reserved); ++index) {
+        if (status->reserved[index] != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool handle_navigation_status(
+    task_wallpaper_t *task,
+    const app_ui_wallpaper_navigation_status_command_t *status)
+{
+    if (status == NULL || status->session_epoch == 0U ||
+        status->request_sequence == 0U || status->query_nonce == 0U ||
+        !status_reserved_zero(status)) {
+        return false;
+    }
+    const app_ui_wallpaper_navigation_receipt_t *receipt =
+        &task->state.navigation.receipt;
+    app_ui_wallpaper_navigation_query_state_t query = {
+        .session_epoch = status->session_epoch,
+        .query_nonce = status->query_nonce,
+        .request_sequence = status->request_sequence,
+        .requested_digest = status->payload_digest,
+        .canonical_digest = receipt->payload_digest,
+        .result = APP_UI_WALLPAPER_NAV_QUERY_NONE,
+        .reason = APP_UI_WALLPAPER_NAV_REASON_NONE,
+        .reserved = {0U, 0U},
+    };
+    if (status->session_epoch !=
+        task->state.navigation.active_session_epoch) {
+        query.result = APP_UI_WALLPAPER_NAV_QUERY_SESSION_MISMATCH;
+        query.reason = APP_UI_WALLPAPER_NAV_REASON_SESSION_MISMATCH;
+    } else if (receipt->result == APP_UI_WALLPAPER_NAV_NONE ||
+               receipt->session_epoch != status->session_epoch ||
+               receipt->request_sequence != status->request_sequence) {
+        query.result = APP_UI_WALLPAPER_NAV_QUERY_NOT_HANDLED;
+    } else if (receipt->payload_digest != status->payload_digest) {
+        query.result = APP_UI_WALLPAPER_NAV_QUERY_DIGEST_CONFLICT;
+        query.reason = APP_UI_WALLPAPER_NAV_REASON_SEQUENCE_CONFLICT;
+    } else {
+        query.result = APP_UI_WALLPAPER_NAV_QUERY_MATCH;
+        query.reason = (uint8_t)receipt->reason;
+    }
+    task->state.navigation.query = query;
+    return true;
+}
+
 bool task_wallpaper_handle_command(task_wallpaper_t *task,
                                    const app_ui_command_t *command,
                                    uint64_t now_ms)
@@ -841,6 +929,21 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
     }
     if (command->type == APP_UI_CMD_WALLPAPER_CATALOG_REQUEST) {
         changed = request_catalog(task);
+    } else if (command->type ==
+               APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN) {
+        changed = handle_navigation_begin(
+            task, &command->payload.wallpaper_navigation_session);
+    } else if (command->type ==
+               APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END) {
+        changed = handle_navigation_end(
+            task, &command->payload.wallpaper_navigation_session);
+    } else if (command->type ==
+               APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS) {
+        changed = handle_navigation_status(
+            task, &command->payload.wallpaper_navigation_status);
+    } else if (command->type ==
+               APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT) {
+        changed = false;
     } else if (command->type == APP_UI_CMD_OPEN_APP) {
         task->exit_requested = false;
         changed = wallpaper_state_open_app(&task->state);
@@ -989,6 +1092,7 @@ bool task_wallpaper_take_state(task_wallpaper_t *task, uint64_t now_ms,
     output->rebind_state = task->state.rebind_state;
     output->rebind_seconds_remaining =
         task->state.rebind_seconds_remaining;
+    output->navigation = task->state.navigation;
     task->dirty = false;
     task->exit_requested = false;
     return true;

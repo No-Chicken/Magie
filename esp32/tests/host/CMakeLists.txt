@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 project(eebadge_host_tests C)
 
+# Keep generated MinGW dependency paths below the legacy Windows limit even
+# when this linked worktree has a long absolute name.
+set(CMAKE_OBJECT_PATH_MAX 240)
+
 if(NOT DEFINED EEBADGE_PROJECT_ROOT)
     message(FATAL_ERROR "EEBADGE_PROJECT_ROOT is required")
 endif()
@@ -9,12 +13,34 @@ add_executable(app_events_test
     app_events_test.c
     fakes/fake_runtime.c
     ${EEBADGE_PROJECT_ROOT}/components/app_events/app_events.c)
+target_sources(app_events_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
 
 target_compile_features(app_events_test PRIVATE c_std_11)
 target_compile_options(app_events_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(app_events_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+add_custom_target(app_events_test_run
+    COMMAND $<TARGET_FILE:app_events_test>
+    DEPENDS app_events_test)
+
+add_executable(wallpaper_navigation_session_closer_test
+    wallpaper_navigation_session_closer_test.c)
+target_sources(wallpaper_navigation_session_closer_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c)
+target_compile_features(
+    wallpaper_navigation_session_closer_test PRIVATE c_std_11)
+target_compile_options(
+    wallpaper_navigation_session_closer_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(
+    wallpaper_navigation_session_closer_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper)
+add_custom_target(wallpaper_navigation_session_closer_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_navigation_session_closer_test>
+    DEPENDS wallpaper_navigation_session_closer_test)
 
 add_executable(display_disc_mask_test
     display_disc_mask_test.c
@@ -104,6 +130,8 @@ add_executable(wallpaper_catalog_task_test
     wallpaper_catalog_task_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c)
+target_sources(wallpaper_catalog_task_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
 target_compile_features(wallpaper_catalog_task_test PRIVATE c_std_11)
 target_compile_options(wallpaper_catalog_task_test PRIVATE
     -Wall -Wextra -Werror)
@@ -151,6 +179,8 @@ add_executable(domain_models_test
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_pomodoro.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_codex_usage.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c)
+target_sources(domain_models_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
 
 target_compile_features(domain_models_test PRIVATE c_std_11)
 target_compile_options(domain_models_test PRIVATE -Wall -Wextra -Werror)
@@ -167,6 +197,9 @@ target_include_directories(domain_models_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+add_custom_target(domain_models_test_run
+    COMMAND $<TARGET_FILE:domain_models_test>
+    DEPENDS domain_models_test)
 
 add_executable(page_manager_test
     page_manager_test.c
@@ -257,6 +290,8 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/codex_usage/codex_usage_controller.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_controller.c)
+target_sources(app_interaction_bindings_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
 
 target_compile_features(app_interaction_bindings_test PRIVATE c_std_11)
 target_compile_options(app_interaction_bindings_test PRIVATE

@@ -8,12 +8,13 @@
 #include "eebadge/events/app_event_ids.h"
 #include "eebadge/events/ui_command.h"
 #include "eebadge/events/ui_state.h"
+#include "eebadge/events/wallpaper_navigation.h"
 #include "fake_runtime.h"
 
-_Static_assert(APP_UI_MSG_VERSION == 11U,
-               "Typed carousel message ABI must be version 11");
-_Static_assert(APP_UI_COMMAND_VERSION == 7U,
-               "Catalog/radio command ABI must be version 7");
+_Static_assert(APP_UI_MSG_VERSION == 12U,
+               "Navigation state ABI must be version 12");
+_Static_assert(APP_UI_COMMAND_VERSION == 8U,
+               "Navigation command ABI must be version 8");
 _Static_assert(APP_EVT_SETTINGS_CHANGED > APP_EVT_UI_COMMAND,
                "Settings changes must remain a typed notification");
 _Static_assert(APP_UI_WALLPAPER_NAME_BYTES == 32U,
@@ -95,7 +96,46 @@ _Static_assert(
     offsetof(app_ui_wallpaper_carousel_state_t,
              transition_target_item_id) == 276U,
     "Wallpaper transition item offset must remain exact");
-_Static_assert(sizeof(app_ui_wallpaper_state_t) == 328U,
+_Static_assert(sizeof(app_ui_wallpaper_navigation_session_command_t) == 8U,
+               "session payload ABI");
+_Static_assert(sizeof(app_ui_wallpaper_navigation_command_t) == 32U,
+               "commit payload ABI");
+_Static_assert(sizeof(app_ui_wallpaper_navigation_status_command_t) == 24U,
+               "status payload ABI");
+_Static_assert(offsetof(app_ui_wallpaper_navigation_command_t,
+                        session_epoch) == 0U,
+               "commit epoch offset");
+_Static_assert(offsetof(app_ui_wallpaper_navigation_command_t,
+                        source_item_id) == 8U,
+               "commit source offset");
+_Static_assert(offsetof(app_ui_wallpaper_navigation_command_t,
+                        target_item_id) == 12U,
+               "commit target offset");
+_Static_assert(offsetof(app_ui_wallpaper_navigation_command_t,
+                        source_catalog_revision) == 16U,
+               "commit revision offset");
+_Static_assert(offsetof(app_ui_wallpaper_navigation_command_t,
+                        source_visible_index) == 20U,
+               "commit source index offset");
+_Static_assert(offsetof(app_ui_wallpaper_navigation_command_t,
+                        target_visible_index) == 22U,
+               "commit target index offset");
+_Static_assert(offsetof(app_ui_wallpaper_navigation_command_t,
+                        direction) == 24U,
+               "commit direction offset");
+_Static_assert(sizeof(app_ui_wallpaper_committed_selection_t) == 16U,
+               "selection ABI");
+_Static_assert(sizeof(app_ui_wallpaper_navigation_receipt_t) == 40U,
+               "receipt ABI");
+_Static_assert(sizeof(app_ui_wallpaper_projection_state_t) == 24U,
+               "projection ABI");
+_Static_assert(sizeof(app_ui_wallpaper_navigation_query_state_t) == 32U,
+               "query ABI");
+_Static_assert(sizeof(app_ui_wallpaper_navigation_state_t) == 120U,
+               "navigation state ABI");
+_Static_assert(offsetof(app_ui_wallpaper_state_t, navigation) == 328U,
+               "navigation append offset");
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 448U,
                "Wallpaper state ABI size must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t, carousel) == 0U,
                "Wallpaper carousel offset must remain exact");
@@ -132,7 +172,7 @@ _Static_assert(
 _Static_assert(
     offsetof(app_ui_wallpaper_state_t, rebind_seconds_remaining) == 325U,
     "Wallpaper rebind countdown offset must remain exact");
-_Static_assert(sizeof(app_ui_msg_t) == 352U,
+_Static_assert(sizeof(app_ui_msg_t) == 472U,
                "UI message ABI size must remain exact");
 _Static_assert(offsetof(app_ui_msg_t, version) == 0U,
                "UI message version offset must remain exact");
@@ -148,7 +188,7 @@ _Static_assert(offsetof(app_ui_msg_t, timestamp_ms) == 16U,
                "UI message timestamp offset must remain exact");
 _Static_assert(offsetof(app_ui_msg_t, payload) == 24U,
                "UI message payload offset must remain exact");
-_Static_assert(sizeof(app_ui_command_t) == 32U,
+_Static_assert(sizeof(app_ui_command_t) == 56U,
                "UI command ABI size must remain exact");
 _Static_assert(offsetof(app_ui_command_t, version) == 0U,
                "UI command version offset must remain exact");
@@ -206,16 +246,16 @@ static void test_lifecycle_is_idempotent_and_reentrant(void)
     fake_runtime_reset();
     assert(app_events_init() == ESP_OK);
     assert(app_events_init() == ESP_OK);
-    assert(fake_queue_create_count() == 1U);
+    assert(fake_queue_create_count() == 2U);
     assert(fake_event_loop_create_count() == 1U);
 
     assert(app_events_deinit() == ESP_OK);
-    assert(fake_queue_delete_count() == 1U);
+    assert(fake_queue_delete_count() == 2U);
     assert(fake_event_loop_delete_count() == 1U);
     assert(app_events_deinit() == ESP_OK);
 
     assert(app_events_init() == ESP_OK);
-    assert(fake_queue_create_count() == 2U);
+    assert(fake_queue_create_count() == 4U);
     assert(fake_event_loop_create_count() == 2U);
     assert(app_events_deinit() == ESP_OK);
 }
@@ -234,8 +274,219 @@ static void test_failed_event_loop_creation_releases_queue(void)
     fake_runtime_reset();
     fake_event_loop_create_result(ESP_FAIL);
     assert(app_events_init() == ESP_FAIL);
+    assert(fake_queue_create_count() == 2U);
+    assert(fake_queue_delete_count() == 2U);
+    assert(app_events_deinit() == ESP_OK);
+}
+
+static void test_navigation_queue_create_failure_releases_ui_queue(void)
+{
+    fake_runtime_reset();
+    fake_queue_fail_create_after(1U);
+    assert(app_events_init() == ESP_ERR_NO_MEM);
     assert(fake_queue_create_count() == 1U);
     assert(fake_queue_delete_count() == 1U);
+    assert(fake_event_loop_create_count() == 0U);
+    assert(app_events_deinit() == ESP_OK);
+
+    fake_queue_fail_create_after(SIZE_MAX);
+    assert(app_events_init() == ESP_OK);
+    assert(fake_queue_create_count() == 3U);
+    assert(fake_event_loop_create_count() == 1U);
+    assert(app_events_deinit() == ESP_OK);
+    assert(fake_queue_delete_count() == 3U);
+}
+
+static void test_wallpaper_navigation_digest_vectors(void)
+{
+    app_ui_wallpaper_navigation_command_t a = {
+        .session_epoch = 1U,
+        .source_item_id = 1U,
+        .target_item_id = 2U,
+        .source_catalog_revision = 1U,
+        .source_visible_index = 0U,
+        .target_visible_index = 1U,
+        .direction = 1,
+    };
+    assert(app_wallpaper_navigation_payload_digest(&a) ==
+           UINT32_C(0x6fee536a));
+    app_ui_wallpaper_navigation_command_t b = {
+        .session_epoch = UINT64_C(0x0102030405060708),
+        .source_item_id = UINT32_C(0x11223344),
+        .target_item_id = UINT32_C(0x55667788),
+        .source_catalog_revision = UINT32_C(0x99aabbcc),
+        .source_visible_index = UINT16_C(0x1234),
+        .target_visible_index = UINT16_C(0xabcd),
+        .direction = -1,
+    };
+    assert(app_wallpaper_navigation_payload_digest(&b) ==
+           UINT32_C(0x7a121514));
+    assert(app_wallpaper_navigation_payload_digest(NULL) == 0U);
+}
+
+static void test_wallpaper_navigation_payload_validation(void)
+{
+    app_ui_wallpaper_navigation_command_t payload = {
+        .session_epoch = 7U,
+        .source_item_id = 100U,
+        .target_item_id = 101U,
+        .source_catalog_revision = 9U,
+        .source_visible_index = 0U,
+        .target_visible_index = 1U,
+        .direction = 1,
+    };
+    assert(app_wallpaper_navigation_command_payload_valid(&payload));
+    assert(!app_wallpaper_navigation_command_payload_valid(NULL));
+
+    app_ui_wallpaper_navigation_command_t invalid = payload;
+    invalid.session_epoch = 0U;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+    invalid = payload;
+    invalid.source_item_id = 0U;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+    invalid = payload;
+    invalid.target_item_id = 0U;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+    invalid = payload;
+    invalid.source_catalog_revision = 0U;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+    invalid = payload;
+    invalid.source_visible_index = UINT16_MAX;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+    invalid = payload;
+    invalid.target_visible_index = UINT16_MAX;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+    invalid = payload;
+    invalid.direction = 0;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+    invalid = payload;
+    invalid.direction = 2;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+    invalid = payload;
+    invalid.reserved[6] = 1U;
+    assert(!app_wallpaper_navigation_command_payload_valid(&invalid));
+}
+
+static app_ui_command_t navigation_command(
+    app_ui_command_type_t type, uint32_t sequence)
+{
+    app_ui_command_t command =
+        APP_UI_COMMAND_INITIALIZER(APP_ID_WALLPAPER, type);
+    command.sequence = sequence;
+    command.payload.wallpaper_navigation_session.session_epoch = 7U;
+    if (type == APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT) {
+        command.payload.wallpaper_navigation =
+            (app_ui_wallpaper_navigation_command_t){
+                .session_epoch = 7U,
+                .source_item_id = 100U,
+                .target_item_id = 101U,
+                .source_catalog_revision = 9U,
+                .source_visible_index = 0U,
+                .target_visible_index = 1U,
+                .direction = 1,
+            };
+    } else if (type ==
+               APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS) {
+        command.payload.wallpaper_navigation_status =
+            (app_ui_wallpaper_navigation_status_command_t){
+                .session_epoch = 7U,
+                .request_sequence = 1U,
+                .payload_digest = UINT32_C(0x1234),
+                .query_nonce = 1U,
+            };
+    }
+    return command;
+}
+
+static void test_wallpaper_navigation_lane_is_fifo_and_non_overwrite(void)
+{
+    fake_runtime_reset();
+    app_ui_command_t command = navigation_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN, 0U);
+    assert(app_wallpaper_navigation_enqueue(&command) ==
+           ESP_ERR_INVALID_STATE);
+    assert(app_events_init() == ESP_OK);
+    for (uint32_t i = 0U;
+         i < APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY; ++i) {
+        command = navigation_command(
+            APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT, i + 1U);
+        assert(app_wallpaper_navigation_enqueue(&command) == ESP_OK);
+    }
+    command.sequence = 99U;
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_NO_MEM);
+    for (uint32_t i = 0U;
+         i < APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY; ++i) {
+        app_ui_command_t taken = {0};
+        assert(app_wallpaper_navigation_take(&taken, 0U) == ESP_OK);
+        assert(taken.sequence == i + 1U);
+    }
+    assert(app_wallpaper_navigation_take(&command, 0U) == ESP_ERR_TIMEOUT);
+    command = navigation_command(APP_UI_CMD_WALLPAPER_NEXT_PAGE, 1U);
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
+    assert(app_events_deinit() == ESP_OK);
+    assert(app_wallpaper_navigation_take(&command, 0U) ==
+           ESP_ERR_INVALID_STATE);
+}
+
+static void test_wallpaper_navigation_lane_rejects_invalid_values(void)
+{
+    fake_runtime_reset();
+    assert(app_events_init() == ESP_OK);
+    app_ui_command_t command = navigation_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT, 1U);
+
+    command.app_id = APP_ID_WEATHER;
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
+    command = navigation_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT, 1U);
+    command.version = 0U;
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
+    command = navigation_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT, 1U);
+    command.size = 0U;
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
+    command = navigation_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT, 0U);
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
+    command = navigation_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT, 1U);
+    command.payload.wallpaper_navigation.reserved[0] = 1U;
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
+    command = navigation_command(
+        APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS, 0U);
+    command.payload.wallpaper_navigation_status.query_nonce = 0U;
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
+    command.payload.wallpaper_navigation_status.query_nonce = 1U;
+    command.payload.wallpaper_navigation_status.reserved[0] = 1U;
+    assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
+    assert(app_wallpaper_navigation_enqueue(NULL) == ESP_ERR_INVALID_ARG);
+    assert(app_wallpaper_navigation_take(NULL, 0U) == ESP_ERR_INVALID_ARG);
+    assert(app_events_deinit() == ESP_OK);
+}
+
+static void test_wallpaper_navigation_lane_preserves_protocol_order(void)
+{
+    fake_runtime_reset();
+    assert(app_events_init() == ESP_OK);
+    const app_ui_command_type_t types[] = {
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN,
+        APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT,
+        APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS,
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END,
+    };
+    for (size_t index = 0U; index < sizeof(types) / sizeof(types[0]);
+         ++index) {
+        app_ui_command_t command = navigation_command(
+            types[index], types[index] ==
+                APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT ? 1U : 0U);
+        assert(app_wallpaper_navigation_enqueue(&command) == ESP_OK);
+    }
+    for (size_t index = 0U; index < sizeof(types) / sizeof(types[0]);
+         ++index) {
+        app_ui_command_t command = {0};
+        assert(app_wallpaper_navigation_take(&command, 0U) == ESP_OK);
+        assert(command.type == types[index]);
+    }
     assert(app_events_deinit() == ESP_OK);
 }
 
@@ -496,6 +747,12 @@ int main(void)
     test_lifecycle_is_idempotent_and_reentrant();
     test_preexisting_event_loop_is_not_deleted();
     test_failed_event_loop_creation_releases_queue();
+    test_navigation_queue_create_failure_releases_ui_queue();
+    test_wallpaper_navigation_digest_vectors();
+    test_wallpaper_navigation_payload_validation();
+    test_wallpaper_navigation_lane_is_fifo_and_non_overwrite();
+    test_wallpaper_navigation_lane_rejects_invalid_values();
+    test_wallpaper_navigation_lane_preserves_protocol_order();
     test_state_queue_is_fifo_and_rejects_newest_when_full();
     test_invalid_state_messages_are_rejected();
     test_ui_command_reaches_business_handler();

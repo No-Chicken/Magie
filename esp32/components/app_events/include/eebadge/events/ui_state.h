@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define APP_UI_MSG_VERSION 11U
+#define APP_UI_MSG_VERSION 12U
 #define APP_UI_QUEUE_CAPACITY 16U
 #define APP_UI_WALLPAPER_NAME_BYTES 32U
 #define APP_UI_WALLPAPER_BLOB_KEY_BYTES 32U
@@ -143,6 +143,88 @@ typedef struct {
     uint8_t transition_active;
 } app_ui_wallpaper_carousel_state_t;
 
+typedef enum {
+    APP_UI_WALLPAPER_NAV_NONE = 0,
+    APP_UI_WALLPAPER_NAV_ACCEPTED,
+    APP_UI_WALLPAPER_NAV_APPLIED,
+    APP_UI_WALLPAPER_NAV_REJECTED,
+    APP_UI_WALLPAPER_NAV_DEGRADED,
+} app_ui_wallpaper_navigation_result_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_NAV_REASON_NONE = 0,
+    APP_UI_WALLPAPER_NAV_REASON_INVALID_COMMAND,
+    APP_UI_WALLPAPER_NAV_REASON_SESSION_MISMATCH,
+    APP_UI_WALLPAPER_NAV_REASON_SEQUENCE_CONFLICT,
+    APP_UI_WALLPAPER_NAV_REASON_STALE_SOURCE,
+    APP_UI_WALLPAPER_NAV_REASON_BUSY,
+    APP_UI_WALLPAPER_NAV_REASON_DELETE_BUSY,
+    APP_UI_WALLPAPER_NAV_REASON_WORKER_TIMEOUT,
+    APP_UI_WALLPAPER_NAV_REASON_TARGET_REPLACED,
+    APP_UI_WALLPAPER_NAV_REASON_FACTORY_RESET,
+} app_ui_wallpaper_navigation_reason_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_NAV_QUERY_NONE = 0,
+    APP_UI_WALLPAPER_NAV_QUERY_MATCH,
+    APP_UI_WALLPAPER_NAV_QUERY_NOT_HANDLED,
+    APP_UI_WALLPAPER_NAV_QUERY_DIGEST_CONFLICT,
+    APP_UI_WALLPAPER_NAV_QUERY_SESSION_MISMATCH,
+} app_ui_wallpaper_navigation_query_result_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_SELECTION_INITIAL = 0,
+    APP_UI_WALLPAPER_SELECTION_NAVIGATION,
+    APP_UI_WALLPAPER_SELECTION_RESERVE_EVICTION,
+    APP_UI_WALLPAPER_SELECTION_DELETE_REPLACEMENT,
+    APP_UI_WALLPAPER_SELECTION_FACTORY_RESET,
+    APP_UI_WALLPAPER_SELECTION_REORDER,
+} app_ui_wallpaper_selection_reason_t;
+
+typedef enum {
+    APP_UI_WALLPAPER_PROJECTION_NONE = 0,
+    APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT,
+    APP_UI_WALLPAPER_PROJECTION_READY,
+    APP_UI_WALLPAPER_PROJECTION_DEGRADED,
+} app_ui_wallpaper_projection_status_t;
+
+typedef struct {
+    uint32_t generation, item_id, catalog_revision;
+    uint16_t visible_index;
+    uint8_t reason, reserved;
+} app_ui_wallpaper_committed_selection_t;
+
+typedef struct {
+    uint64_t session_epoch;
+    uint32_t request_sequence, payload_digest, target_item_id;
+    uint32_t observed_request_sequence, observed_payload_digest;
+    uint16_t target_visible_index;
+    int8_t direction;
+    uint8_t projecting, result, reason, observed_reason, reserved;
+} app_ui_wallpaper_navigation_receipt_t;
+
+typedef struct {
+    uint32_t generation, navigation_request_sequence;
+    uint32_t worker_request_sequence, catalog_revision, current_item_id;
+    uint16_t current_visible_index;
+    uint8_t status, reason;
+} app_ui_wallpaper_projection_state_t;
+
+typedef struct {
+    uint64_t session_epoch;
+    uint32_t query_nonce, request_sequence;
+    uint32_t requested_digest, canonical_digest;
+    uint8_t result, reason, reserved[2];
+} app_ui_wallpaper_navigation_query_state_t;
+
+typedef struct {
+    uint64_t active_session_epoch;
+    app_ui_wallpaper_committed_selection_t selection;
+    app_ui_wallpaper_navigation_receipt_t receipt;
+    app_ui_wallpaper_projection_state_t projection;
+    app_ui_wallpaper_navigation_query_state_t query;
+} app_ui_wallpaper_navigation_state_t;
+
 typedef struct {
     app_ui_wallpaper_carousel_state_t carousel;
     uint32_t playback_item_id;
@@ -163,6 +245,7 @@ typedef struct {
     uint16_t rebind_error_code;
     uint8_t rebind_state;
     uint8_t rebind_seconds_remaining;
+    app_ui_wallpaper_navigation_state_t navigation;
 } app_ui_wallpaper_state_t;
 
 typedef enum {

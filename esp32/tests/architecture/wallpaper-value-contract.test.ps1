@@ -6,6 +6,11 @@ $statePath = Join-Path $projectRoot (
     'components/app_events/include/eebadge/events/ui_state.h')
 $commandPath = Join-Path $projectRoot (
     'components/app_events/include/eebadge/events/ui_command.h')
+$navigationPath = Join-Path $projectRoot (
+    'components/app_events/include/eebadge/events/wallpaper_navigation.h')
+$navigationSourcePath = Join-Path $projectRoot (
+    'components/app_events/wallpaper_navigation.c')
+$appEventsTestPath = Join-Path $projectRoot 'tests/host/app_events_test.c'
 $taskPaths = @(
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.h'),
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c')
@@ -106,7 +111,8 @@ function Get-WallpaperContractViolations {
                 'playback_permission\s*;',
             'uint16_t\s+rebind_error_code\s*;',
             'uint8_t\s+rebind_state\s*;',
-            'uint8_t\s+rebind_seconds_remaining\s*;'
+            'uint8_t\s+rebind_seconds_remaining\s*;',
+            'app_ui_wallpaper_navigation_state_t\s+navigation\s*;'
         )) {
             if ($wallpaper.Groups['body'].Value -notmatch $shape) {
                 $violations.Add("STATE_SHAPE_$shape")
@@ -116,7 +122,8 @@ function Get-WallpaperContractViolations {
                 'uint8_t\s+delete_state\s*;\s*' +
                 'uint16_t\s+rebind_error_code\s*;\s*' +
                 'uint8_t\s+rebind_state\s*;\s*' +
-                'uint8_t\s+rebind_seconds_remaining\s*;\s*$')) {
+                'uint8_t\s+rebind_seconds_remaining\s*;\s*' +
+                'app_ui_wallpaper_navigation_state_t\s+navigation\s*;\s*$')) {
             $violations.Add('STATE_REBIND_NOT_APPEND_ONLY')
         }
     }
@@ -232,12 +239,109 @@ if ($baseline.Count -ne 0) {
     throw "Wallpaper value contract violations: $($baseline -join ', ')"
 }
 foreach ($version in @(
-    @('APP_UI_MSG_VERSION', '11U'),
-    @('APP_UI_COMMAND_VERSION', '7U')
+    @('APP_UI_MSG_VERSION', '12U'),
+    @('APP_UI_COMMAND_VERSION', '8U')
 )) {
     if ($state + $command -notmatch (
             "(?m)^#define\s+$($version[0])\s+$($version[1])\s*$")) {
         throw "Animated wallpaper version missing: $($version[0])"
+    }
+}
+
+$navigationHeader = Get-Content -Raw -LiteralPath $navigationPath
+$navigationSource = Get-Content -Raw -LiteralPath $navigationSourcePath
+$appEventsTest = Get-Content -Raw -LiteralPath $appEventsTestPath
+foreach ($mapping in @(
+    @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN', '27'),
+    @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END', '28'),
+    @('APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT', '29'),
+    @('APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS', '30'),
+    @('APP_UI_CMD_COUNT', '31')
+)) {
+    if ($command -notmatch (
+            '\b' + $mapping[0] + '\s*=\s*' + $mapping[1] + '\b')) {
+        throw "Wallpaper navigation command value missing: $($mapping[0])"
+    }
+}
+foreach ($record in @(
+    'app_ui_wallpaper_navigation_session_command_t',
+    'app_ui_wallpaper_navigation_command_t',
+    'app_ui_wallpaper_navigation_status_command_t',
+    'app_ui_wallpaper_committed_selection_t',
+    'app_ui_wallpaper_navigation_receipt_t',
+    'app_ui_wallpaper_projection_state_t',
+    'app_ui_wallpaper_navigation_query_state_t',
+    'app_ui_wallpaper_navigation_state_t'
+)) {
+    $recordMatch = [regex]::Match(
+        $state + "`n" + $command,
+        '(?s)typedef\s+struct\s*\{(?<body>[^{}]*)\}\s*' +
+            [regex]::Escape($record) + '\s*;')
+    if (-not $recordMatch.Success -or
+        $recordMatch.Groups['body'].Value.Contains('*')) {
+        throw "Wallpaper navigation record is missing or pointer-owned: $record"
+    }
+}
+foreach ($shape in @(
+    'uint8_t\s+reserved\s*\[\s*7\s*\]\s*;',
+    'uint8_t\s+reserved\s*\[\s*4\s*\]\s*;',
+    'uint8_t\s+reason\s*,\s*reserved\s*;',
+    'uint8_t\s+projecting\s*,\s*result\s*,\s*reason\s*,\s*observed_reason\s*,\s*reserved\s*;',
+    'uint8_t\s+result\s*,\s*reason\s*,\s*reserved\s*\[\s*2\s*\]\s*;'
+)) {
+    if ($state + "`n" + $command -notmatch $shape) {
+        throw "Wallpaper navigation reserved-byte contract missing: $shape"
+    }
+}
+foreach ($enumContract in @(
+    'APP_UI_WALLPAPER_NAV_NONE\s*=\s*0[\s\S]*APP_UI_WALLPAPER_NAV_DEGRADED',
+    'APP_UI_WALLPAPER_NAV_REASON_NONE\s*=\s*0[\s\S]*APP_UI_WALLPAPER_NAV_REASON_FACTORY_RESET',
+    'APP_UI_WALLPAPER_NAV_QUERY_NONE\s*=\s*0[\s\S]*APP_UI_WALLPAPER_NAV_QUERY_SESSION_MISMATCH',
+    'APP_UI_WALLPAPER_SELECTION_INITIAL\s*=\s*0[\s\S]*APP_UI_WALLPAPER_SELECTION_REORDER',
+    'APP_UI_WALLPAPER_PROJECTION_NONE\s*=\s*0[\s\S]*APP_UI_WALLPAPER_PROJECTION_DEGRADED'
+)) {
+    if ($state -notmatch $enumContract) {
+        throw "Wallpaper navigation enum range missing: $enumContract"
+    }
+}
+foreach ($layout in @(
+    'sizeof\(app_ui_wallpaper_navigation_session_command_t\)\s*==\s*8U',
+    'sizeof\(app_ui_wallpaper_navigation_command_t\)\s*==\s*32U',
+    'sizeof\(app_ui_wallpaper_navigation_status_command_t\)\s*==\s*24U',
+    'offsetof\(app_ui_wallpaper_navigation_command_t,\s*session_epoch\)\s*==\s*0U',
+    'offsetof\(app_ui_wallpaper_navigation_command_t,\s*source_item_id\)\s*==\s*8U',
+    'offsetof\(app_ui_wallpaper_navigation_command_t,\s*target_item_id\)\s*==\s*12U',
+    'offsetof\(app_ui_wallpaper_navigation_command_t,\s*source_catalog_revision\)\s*==\s*16U',
+    'offsetof\(app_ui_wallpaper_navigation_command_t,\s*source_visible_index\)\s*==\s*20U',
+    'offsetof\(app_ui_wallpaper_navigation_command_t,\s*target_visible_index\)\s*==\s*22U',
+    'offsetof\(app_ui_wallpaper_navigation_command_t,\s*direction\)\s*==\s*24U',
+    'sizeof\(app_ui_wallpaper_committed_selection_t\)\s*==\s*16U',
+    'sizeof\(app_ui_wallpaper_navigation_receipt_t\)\s*==\s*40U',
+    'sizeof\(app_ui_wallpaper_projection_state_t\)\s*==\s*24U',
+    'sizeof\(app_ui_wallpaper_navigation_query_state_t\)\s*==\s*32U',
+    'sizeof\(app_ui_wallpaper_navigation_state_t\)\s*==\s*120U',
+    'offsetof\(app_ui_wallpaper_state_t,\s*navigation\)\s*==\s*328U',
+    'sizeof\(app_ui_wallpaper_state_t\)\s*==\s*448U',
+    'sizeof\(app_ui_command_t\)\s*==\s*56U',
+    'sizeof\(app_ui_msg_t\)\s*==\s*472U'
+)) {
+    if ($appEventsTest -notmatch $layout) {
+        throw "Wallpaper navigation ABI assertion missing: $layout"
+    }
+}
+if ($navigationHeader -notmatch
+        '\bapp_wallpaper_navigation_payload_digest\s*\(' -or
+    $navigationHeader -notmatch
+        '\bapp_wallpaper_navigation_command_payload_valid\s*\(' -or
+    $navigationSource -notmatch '\b2166136261U\b' -or
+    $navigationSource -notmatch '\b16777619U\b' -or
+    $navigationSource -match
+        '(?s)payload_digest.*?sizeof\s*\(\s*\*?\s*payload\s*\)') {
+    throw 'Wallpaper navigation shared digest is missing or hashes struct padding'
+}
+foreach ($vector in @('0x6fee536a', '0x7a121514')) {
+    if ($appEventsTest -notmatch [regex]::Escape($vector)) {
+        throw "Wallpaper navigation digest golden vector missing: $vector"
     }
 }
 foreach ($errorPattern in @(
@@ -325,7 +429,8 @@ if (-not $domainState.Success -or
         'uint32_t\s+hold_elapsed_ms\s*;\s*' +
         'uint16_t\s+rebind_error_code\s*;\s*' +
         'uint8_t\s+rebind_state\s*;\s*' +
-        'uint8_t\s+rebind_seconds_remaining\s*;\s*$')) {
+        'uint8_t\s+rebind_seconds_remaining\s*;\s*' +
+        'app_ui_wallpaper_navigation_state_t\s+navigation\s*;\s*$')) {
     throw 'Wallpaper domain state must append pointer-free rebind values'
 }
 if (($state + $taskHeader + $domain) -match
@@ -580,4 +685,5 @@ if ($wallpaperViewHeader -notmatch '#include\s+"gesture_router\.h"' -or
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +
     'adversarial=6 spsc=atomic epochs=catalog/radio structure=typed-3-slot ' +
-    'builtins=4 capacity=dynamic borrowed=1 timer-fenced=20ms values=locked')
+    'navigation=abi-v8/v12 digest=fnv1a-le25 builtins=4 capacity=dynamic ' +
+    'borrowed=1 timer-fenced=20ms values=locked')

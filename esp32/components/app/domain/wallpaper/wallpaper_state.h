@@ -32,6 +32,7 @@ typedef struct {
     uint16_t rebind_error_code;
     uint8_t rebind_state;
     uint8_t rebind_seconds_remaining;
+    app_ui_wallpaper_navigation_state_t navigation;
 } wallpaper_state_t;
 
 void wallpaper_state_init(wallpaper_state_t *state);

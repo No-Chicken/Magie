@@ -146,6 +146,26 @@ int main(void)
         .lifecycle_order_context = &sinks,
     };
 
+    const app_ui_command_type_t dedicated_types[] = {
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN,
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END,
+        APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT,
+        APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS,
+    };
+    for (size_t index = 0U;
+         index < sizeof(dedicated_types) / sizeof(dedicated_types[0]);
+         ++index) {
+        app_ui_command_t dedicated = command(dedicated_types[index]);
+        assert(!task_runtime_route_ui_command(&dedicated, &routes));
+    }
+    assert(sinks.normal_count == 0U);
+    assert(!sinks.page_valid);
+    assert(!sinks.selection_valid);
+    assert(!sinks.playback_valid);
+    assert(!sinks.playback_stop_valid);
+    assert(!sinks.radio_valid);
+    assert(!sinks.radio_stop_valid);
+
     app_ui_command_t value = command(APP_UI_CMD_WALLPAPER_NEXT_PAGE);
     assert(task_runtime_route_ui_command(&value, &routes));
     assert(task_runtime_route_ui_command(&value, &routes));

@@ -254,11 +254,11 @@ int main(void)
 void wallpaper_controller_test_seed_visit_token(uint64_t token);
 
 _Static_assert(
-    APP_UI_COMMAND_VERSION == 7U,
-    "Catalog/radio commands require command ABI version 7");
+    APP_UI_COMMAND_VERSION == 8U,
+    "Navigation commands require command ABI version 8");
 _Static_assert(
-    APP_UI_MSG_VERSION == 11U,
-    "Typed wallpaper carousel requires message ABI version 11");
+    APP_UI_MSG_VERSION == 12U,
+    "Typed wallpaper navigation requires message ABI version 12");
 _Static_assert(
     APP_UI_CMD_WALLPAPER_DELETE_REVEAL == APP_UI_CMD_POMODORO_RESET + 1,
     "Wallpaper delete commands must append after the existing ABI");
@@ -379,8 +379,10 @@ _Static_assert(
     offsetof(wallpaper_state_t, rebind_seconds_remaining) == 379U,
     "Wallpaper domain countdown must append after its state");
 #endif
-_Static_assert(sizeof(wallpaper_state_t) == 324U,
+_Static_assert(sizeof(wallpaper_state_t) == 448U,
                "Wallpaper domain carousel ABI must remain value-only");
+_Static_assert(offsetof(wallpaper_state_t, navigation) == 328U,
+               "Wallpaper navigation state must append to the domain ABI");
 _Static_assert(offsetof(wallpaper_state_t, page) == 0U,
                "Wallpaper domain page offset must remain stable");
 _Static_assert(offsetof(wallpaper_state_t, carousel) == 4U,

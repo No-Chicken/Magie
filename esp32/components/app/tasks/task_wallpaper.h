@@ -141,6 +141,7 @@ typedef struct {
     task_wallpaper_worker_result_queue_t worker_result_queue;
     task_wallpaper_worker_command_queue_t worker_command_queue;
     uint64_t hold_started_ms;
+    uint64_t latest_navigation_session_epoch;
     uint32_t sequence;
     uint32_t playback_item_id;
     uint32_t playback_request_sequence;

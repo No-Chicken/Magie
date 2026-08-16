@@ -28,6 +28,15 @@ bool task_runtime_route_ui_command(
         return false;
     }
     const bool wallpaper = command->app_id == APP_ID_WALLPAPER;
+    if (wallpaper &&
+        (command->type ==
+             APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN ||
+         command->type == APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END ||
+         command->type == APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT ||
+         command->type ==
+             APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS)) {
+        return false;
+    }
     const bool page_lifecycle =
         wallpaper &&
         (command->type == APP_UI_CMD_OPEN_APP ||

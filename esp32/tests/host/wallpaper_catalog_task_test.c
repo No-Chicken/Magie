@@ -4,9 +4,10 @@
 
 #include "task_wallpaper.h"
 
-_Static_assert(APP_UI_MSG_VERSION == 11U, "Task 7 state ABI must be v11");
-_Static_assert(APP_UI_COMMAND_VERSION == 7U,
-               "Task 7 command ABI must be v7");
+_Static_assert(APP_UI_MSG_VERSION == 12U,
+               "Navigation state ABI must be v12");
+_Static_assert(APP_UI_COMMAND_VERSION == 8U,
+               "Navigation command ABI must be v8");
 _Static_assert(sizeof(((app_ui_wallpaper_item_t *)0)->byte_length) ==
                    sizeof(uint32_t),
                "Wallpaper items carry byte length by value");
@@ -67,6 +68,193 @@ static app_ui_wallpaper_carousel_state_t three_item_carousel(void)
         .transition_target_item_id = 32U,
         .transition_target_visible_index = 1U,
     };
+}
+
+static app_ui_msg_t handle_navigation_and_take(
+    task_wallpaper_t *task, const app_ui_command_t *command,
+    uint64_t now_ms)
+{
+    assert(task_wallpaper_handle_command(task, command, now_ms));
+    app_ui_msg_t message = {0};
+    assert(task_wallpaper_take_state(task, now_ms, &message));
+    assert(message.type == APP_UI_STATE_WALLPAPER);
+    return message;
+}
+
+static app_ui_command_t navigation_session_command(
+    app_ui_command_type_t type, uint64_t session_epoch)
+{
+    app_ui_command_t command =
+        APP_UI_COMMAND_INITIALIZER(APP_ID_WALLPAPER, type);
+    command.payload.wallpaper_navigation_session.session_epoch =
+        session_epoch;
+    return command;
+}
+
+static void assert_navigation_reserved_zero(
+    const app_ui_wallpaper_navigation_state_t *navigation)
+{
+    assert(navigation->selection.reserved == 0U);
+    assert(navigation->receipt.reserved == 0U);
+    assert(navigation->query.reserved[0] == 0U);
+    assert(navigation->query.reserved[1] == 0U);
+}
+
+static void test_navigation_session_and_status_scaffold(void)
+{
+    task_wallpaper_t task;
+    task_wallpaper_init(&task);
+
+    app_ui_command_t command = navigation_session_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN, 11U);
+    app_ui_msg_t message = handle_navigation_and_take(
+        &task, &command, 1U);
+    const app_ui_wallpaper_navigation_state_t *navigation =
+        &message.payload.wallpaper.navigation;
+    assert(navigation->active_session_epoch == 11U);
+    assert(navigation->receipt.result == APP_UI_WALLPAPER_NAV_NONE);
+    assert(navigation->receipt.reason ==
+           APP_UI_WALLPAPER_NAV_REASON_NONE);
+    assert(navigation->receipt.observed_reason ==
+           APP_UI_WALLPAPER_NAV_REASON_NONE);
+    assert(navigation->receipt.target_visible_index == UINT16_MAX);
+    assert(navigation->projection.status ==
+           APP_UI_WALLPAPER_PROJECTION_NONE);
+    assert(navigation->projection.reason ==
+           APP_UI_WALLPAPER_NAV_REASON_NONE);
+    assert(navigation->projection.current_visible_index == UINT16_MAX);
+    assert(navigation->query.result == APP_UI_WALLPAPER_NAV_QUERY_NONE);
+    assert(navigation->query.reason ==
+           APP_UI_WALLPAPER_NAV_REASON_NONE);
+    assert_navigation_reserved_zero(navigation);
+
+    message = handle_navigation_and_take(&task, &command, 2U);
+    assert(message.payload.wallpaper.navigation.active_session_epoch == 11U);
+
+    command = navigation_session_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN, 10U);
+    assert(!task_wallpaper_handle_command(&task, &command, 3U));
+    assert(!task_wallpaper_take_state(&task, 3U, &message));
+    command.payload.wallpaper_navigation_session.session_epoch = 0U;
+    assert(!task_wallpaper_handle_command(&task, &command, 4U));
+    assert(!task_wallpaper_take_state(&task, 4U, &message));
+
+    command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER,
+        APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS);
+    command.payload.wallpaper_navigation_status =
+        (app_ui_wallpaper_navigation_status_command_t){
+            .session_epoch = 11U,
+            .request_sequence = 41U,
+            .payload_digest = UINT32_C(0x1234),
+            .query_nonce = 7U,
+        };
+    message = handle_navigation_and_take(&task, &command, 5U);
+    navigation = &message.payload.wallpaper.navigation;
+    assert(navigation->active_session_epoch == 11U);
+    assert(navigation->query.session_epoch == 11U);
+    assert(navigation->query.request_sequence == 41U);
+    assert(navigation->query.requested_digest == UINT32_C(0x1234));
+    assert(navigation->query.canonical_digest == 0U);
+    assert(navigation->query.query_nonce == 7U);
+    assert(navigation->query.result ==
+           APP_UI_WALLPAPER_NAV_QUERY_NOT_HANDLED);
+    assert(navigation->query.reason ==
+           APP_UI_WALLPAPER_NAV_REASON_NONE);
+    assert(navigation->receipt.result == APP_UI_WALLPAPER_NAV_NONE);
+    assert(navigation->projection.status ==
+           APP_UI_WALLPAPER_PROJECTION_NONE);
+    assert_navigation_reserved_zero(navigation);
+
+    task.state.navigation.receipt =
+        (app_ui_wallpaper_navigation_receipt_t){
+            .session_epoch = 11U,
+            .request_sequence = 41U,
+            .payload_digest = UINT32_C(0x1234),
+            .target_item_id = 101U,
+            .target_visible_index = 1U,
+            .direction = 1,
+            .projecting = 1U,
+            .result = APP_UI_WALLPAPER_NAV_ACCEPTED,
+            .reason = APP_UI_WALLPAPER_NAV_REASON_NONE,
+            .observed_reason = APP_UI_WALLPAPER_NAV_REASON_NONE,
+            .reserved = 0U,
+        };
+    const app_ui_wallpaper_navigation_receipt_t canonical =
+        task.state.navigation.receipt;
+    message = handle_navigation_and_take(&task, &command, 6U);
+    navigation = &message.payload.wallpaper.navigation;
+    assert(navigation->query.result == APP_UI_WALLPAPER_NAV_QUERY_MATCH);
+    assert(navigation->query.reason == APP_UI_WALLPAPER_NAV_REASON_NONE);
+    assert(memcmp(&navigation->receipt, &canonical, sizeof(canonical)) == 0);
+
+    command.payload.wallpaper_navigation_status.payload_digest =
+        UINT32_C(0x5678);
+    message = handle_navigation_and_take(&task, &command, 7U);
+    navigation = &message.payload.wallpaper.navigation;
+    assert(navigation->query.result ==
+           APP_UI_WALLPAPER_NAV_QUERY_DIGEST_CONFLICT);
+    assert(navigation->query.reason ==
+           APP_UI_WALLPAPER_NAV_REASON_SEQUENCE_CONFLICT);
+    assert(memcmp(&navigation->receipt, &canonical, sizeof(canonical)) == 0);
+
+    command.payload.wallpaper_navigation_status.payload_digest =
+        UINT32_C(0x1234);
+    command.payload.wallpaper_navigation_status.session_epoch = 12U;
+    message = handle_navigation_and_take(&task, &command, 8U);
+    navigation = &message.payload.wallpaper.navigation;
+    assert(navigation->query.result ==
+           APP_UI_WALLPAPER_NAV_QUERY_SESSION_MISMATCH);
+    assert(navigation->query.reason ==
+           APP_UI_WALLPAPER_NAV_REASON_SESSION_MISMATCH);
+    assert(memcmp(&navigation->receipt, &canonical, sizeof(canonical)) == 0);
+
+    command.payload.wallpaper_navigation_status.session_epoch = 11U;
+    command.payload.wallpaper_navigation_status.request_sequence = 42U;
+    message = handle_navigation_and_take(&task, &command, 9U);
+    navigation = &message.payload.wallpaper.navigation;
+    assert(navigation->query.result ==
+           APP_UI_WALLPAPER_NAV_QUERY_NOT_HANDLED);
+    assert(navigation->query.canonical_digest == UINT32_C(0x1234));
+    assert(memcmp(&navigation->receipt, &canonical, sizeof(canonical)) == 0);
+
+    command.payload.wallpaper_navigation_status.reserved[0] = 1U;
+    assert(!task_wallpaper_handle_command(&task, &command, 10U));
+    assert(!task_wallpaper_take_state(&task, 10U, &message));
+
+    command = navigation_session_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END, 10U);
+    assert(!task_wallpaper_handle_command(&task, &command, 11U));
+    assert(!task_wallpaper_take_state(&task, 11U, &message));
+    command.payload.wallpaper_navigation_session.session_epoch = 11U;
+    message = handle_navigation_and_take(&task, &command, 12U);
+    assert(message.payload.wallpaper.navigation.active_session_epoch == 0U);
+
+    command = navigation_session_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN, 10U);
+    assert(!task_wallpaper_handle_command(&task, &command, 13U));
+    assert(!task_wallpaper_take_state(&task, 13U, &message));
+
+    command = navigation_session_command(
+        APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN, 12U);
+    message = handle_navigation_and_take(&task, &command, 14U);
+    assert(message.payload.wallpaper.navigation.active_session_epoch == 12U);
+
+    command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT);
+    command.sequence = 1U;
+    command.payload.wallpaper_navigation =
+        (app_ui_wallpaper_navigation_command_t){
+            .session_epoch = 12U,
+            .source_item_id = 1U,
+            .target_item_id = 2U,
+            .source_catalog_revision = 1U,
+            .source_visible_index = 0U,
+            .target_visible_index = 1U,
+            .direction = 1,
+        };
+    assert(!task_wallpaper_handle_command(&task, &command, 15U));
+    assert(!task_wallpaper_take_state(&task, 15U, &message));
 }
 
 static void test_carousel_degeneracy_and_transition_contract(void)
@@ -644,6 +832,7 @@ static void test_playback_request_retries_after_stop_backpressure(void)
 
 int main(void)
 {
+    test_navigation_session_and_status_scaffold();
     test_carousel_degeneracy_and_transition_contract();
     test_catalog_and_radio_lifecycles_are_independent();
     test_commit_refresh_retains_selected_item();

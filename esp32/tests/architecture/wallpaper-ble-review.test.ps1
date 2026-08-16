@@ -1889,10 +1889,10 @@ foreach ($token in $deleteCommandTokens) {
     }
 }
 foreach ($contract in @(
-    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 7U\r?$';
-       Failure = 'Wallpaper catalog/radio command ABI version was not advanced to 7' },
-    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 11U\r?$';
-       Failure = 'Wallpaper typed-carousel state ABI version was not advanced to 11' },
+    @{ Text = $uiCommand; Pattern = '(?m)^#define APP_UI_COMMAND_VERSION 8U\r?$';
+       Failure = 'Wallpaper navigation command ABI version was not advanced to 8' },
+    @{ Text = $uiState; Pattern = '(?m)^#define APP_UI_MSG_VERSION 12U\r?$';
+       Failure = 'Wallpaper navigation state ABI version was not advanced to 12' },
     @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_DELETE_FAILED\s*=\s*0x8001';
        Failure = 'Wallpaper delete failure UI-only ABI value is missing' },
     @{ Text = $uiState; Pattern = 'APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE\s*=\s*0x8002';

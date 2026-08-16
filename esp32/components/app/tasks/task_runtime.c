@@ -157,6 +157,10 @@ static void runtime_task(void *arg)
     for (;;) {
         app_ui_command_t command;
         now_ms = runtime_now_ms();
+        while (app_wallpaper_navigation_take(&command, 0U) == ESP_OK) {
+            (void)task_wallpaper_handle_command(
+                &s_wallpaper, &command, now_ms);
+        }
         while (xQueueReceive(s_command_queue, &command, 0) == pdTRUE) {
             handle_command(&command, now_ms);
         }

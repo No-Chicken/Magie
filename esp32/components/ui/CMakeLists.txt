@@ -21,6 +21,7 @@ idf_component_register(
         "pages/ui_page_launcher.c"
         "apps/wallpaper/wallpaper_app.c"
         "apps/wallpaper/wallpaper_controller.c"
+        "apps/wallpaper/wallpaper_navigation_session_closer.c"
         "apps/wallpaper/wallpaper_runtime.c"
         "apps/wallpaper/wallpaper_surface.c"
         "apps/wallpaper/wallpaper_view.c"
