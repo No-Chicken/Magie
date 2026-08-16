@@ -960,22 +960,22 @@ wallpaper_navigation_presentation_result_t
 wallpaper_view_cancel_navigation_presentation(
     wallpaper_navigation_preempt_reason_t reason)
 {
-    (void)reason;
     if (!s_navigation_active.valid) {
         return WALLPAPER_NAV_PRESENTATION_PREEMPTED;
     }
     const wallpaper_navigation_tuple_t captured =
         s_navigation_active.tuple;
-    const wallpaper_navigation_terminal_notification_t notification =
-        navigation_terminal_once(
-            &captured, WALLPAPER_NAV_PRESENTATION_PREEMPTED);
+    const bool promote =
+        s_settle_commits &&
+        (reason == WALLPAPER_NAV_PREEMPT_SETTINGS ||
+         reason == WALLPAPER_NAV_PREEMPT_REBIND_MODAL);
+    const wallpaper_navigation_presentation_result_t result = promote
+        ? WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED
+        : WALLPAPER_NAV_PRESENTATION_PREEMPTED;
     (void)next_horizontal_settle_generation();
     cancel_animations();
-    navigation_clear_active();
-    navigation_stop_local(false, NULL);
-    complete_interaction();
-    navigation_dispatch_terminal(&notification);
-    return WALLPAPER_NAV_PRESENTATION_PREEMPTED;
+    navigation_finish_active(&captured, result, promote);
+    return result;
 }
 
 static void vertical_settle_ready(lv_anim_t *animation)

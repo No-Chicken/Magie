@@ -48,28 +48,49 @@ if($LASTEXITCODE-ne 0){throw 'Real trace host configure failed'}
 & cmake --build $hostBuild --target app_interaction_bindings_test *> $null
 if($LASTEXITCODE-ne 0){throw 'Real trace host build failed'}
 $captureExecutable=Join-Path $hostBuild 'app_interaction_bindings_test.exe'
-$capturePath=Join-Path $temp 'real-production-capture.log'
-$oldCapture=[Environment]::GetEnvironmentVariable('EEBADGE_NAV_TRACE_CAPTURE_ONLY')
-try {
-    $env:EEBADGE_NAV_TRACE_CAPTURE_ONLY='1'
-    & $captureExecutable 2>&1 | Set-Content -LiteralPath $capturePath -Encoding UTF8
-    if($LASTEXITCODE-ne 0){throw 'Real trace producer fixture failed'}
-} finally {
-    if($null-eq $oldCapture){Remove-Item Env:EEBADGE_NAV_TRACE_CAPTURE_ONLY -ErrorAction SilentlyContinue}
-    else{$env:EEBADGE_NAV_TRACE_CAPTURE_ONLY=$oldCapture}
+function Invoke-RealCapture(
+    [string]$Mode,[int]$Qualified,[int]$Applied,[int]$Rejected) {
+    $capturePath=Join-Path $temp "real-production-$Mode.log"
+    $oldCapture=[Environment]::GetEnvironmentVariable('EEBADGE_NAV_TRACE_CAPTURE_ONLY')
+    try {
+        $env:EEBADGE_NAV_TRACE_CAPTURE_ONLY=$Mode
+        & $captureExecutable 2>&1 | Set-Content -LiteralPath $capturePath -Encoding UTF8
+        if($LASTEXITCODE-ne 0){throw "Real trace producer fixture failed: $Mode"}
+    } finally {
+        if($null-eq $oldCapture){Remove-Item Env:EEBADGE_NAV_TRACE_CAPTURE_ONLY -ErrorAction SilentlyContinue}
+        else{$env:EEBADGE_NAV_TRACE_CAPTURE_ONLY=$oldCapture}
+    }
+    Invoke-Parser $capturePath $Qualified $Applied $Rejected $true
+    return @(Get-Content -LiteralPath $capturePath)
 }
-Invoke-Parser $capturePath 1 1 0 $true
-$laterLocalReject=@(
-    'EEBADGE_NAV_GESTURE session=12 gesture=51 dir=1 outcome=submitted_ready',
-    'EEBADGE_NAV_SUBMIT session=12 gesture=51 request=71 digest=00000071',
-    'EEBADGE_NAV_GESTURE session=12 gesture=52 dir=-1 outcome=queued_deferred',
-    'EEBADGE_NAV_SUMMARY qualified=2 submitted=1 queued=1 rejected=2 task_applied=0 task_rejected=0 task_degraded=0 presented=0 pending=0'
-)
-Invoke-Parser (Write-Lines later-local-reject $laterLocalReject) 2 0 2 $true
+$animationFirst=Invoke-RealCapture animation-first 1 1 0
+$workerFirst=Invoke-RealCapture worker-first 1 1 0
+$laterLocalReject=Invoke-RealCapture later-local-reject 1 0 1
+$animationPresent=[Array]::FindIndex($animationFirst,[Predicate[string]]{param($line)$line -match 'EEBADGE_NAV_PRESENT '})
+$animationApplied=[Array]::FindIndex($animationFirst,[Predicate[string]]{param($line)$line -match 'result=applied '})
+$workerPresent=[Array]::FindIndex($workerFirst,[Predicate[string]]{param($line)$line -match 'EEBADGE_NAV_PRESENT '})
+$workerApplied=[Array]::FindIndex($workerFirst,[Predicate[string]]{param($line)$line -match 'result=applied '})
+if($animationPresent-lt 0-or $animationPresent-ge $animationApplied){throw 'Animation-first producer order not captured'}
+if($workerApplied-lt 0-or $workerApplied-ge $workerPresent){throw 'Worker-first producer order not captured'}
+if(@($laterLocalReject|Where-Object{$_ -match 'result=applied '}).Count-ne 0 -or
+   @($laterLocalReject|Where-Object{$_ -match 'EEBADGE_NAV_SUBMIT '}).Count-ne 1 -or
+   -not ($laterLocalReject|Where-Object{$_ -match 'PROJECTION session=\d+ .*navigation_request=0 '})) {
+    throw 'Later-local-reject producer profile is incomplete'
+}
 $normal=New-ValidTrace 20 20 0
 $overflow=New-ValidTrace 34 33 1
 Invoke-Parser (Write-Lines normal $normal) 20 20 0 $true
 Invoke-Parser (Write-Lines overflow $overflow) 34 33 1 $true
+$terminalBeforeFinal=@(
+    'EEBADGE_NAV_GESTURE session=17 gesture=81 dir=1 outcome=submitted_ready',
+    'EEBADGE_NAV_SUBMIT session=17 gesture=81 request=91 digest=00000091',
+    'EEBADGE_NAV_TASK session=17 request=91 digest=00000091 result=accepted reason=none',
+    'EEBADGE_NAV_PRESENT session=17 gesture=81 request=91 result=completed',
+    'EEBADGE_NAV_SUMMARY qualified=1 submitted=1 queued=0 rejected=0 task_applied=0 task_rejected=0 task_degraded=0 presented=0 pending=1',
+    'EEBADGE_NAV_TASK session=17 request=91 digest=00000091 result=applied reason=none',
+    'EEBADGE_NAV_SUMMARY qualified=1 submitted=1 queued=0 rejected=0 task_applied=1 task_rejected=0 task_degraded=0 presented=1 pending=0'
+)
+Invoke-Parser (Write-Lines terminal-before-final-summary $terminalBeforeFinal) 1 1 0 $true
 $nonOneBase=New-ValidTrace 20 20 0 4001 9
 Invoke-Parser (Write-Lines non-one-gesture-base $nonOneBase) 20 20 0 $true
 $multipleSummary=@($normal[0..4]) +
@@ -153,7 +174,11 @@ $taskDegraded=@(
     'EEBADGE_NAV_SUMMARY qualified=1 submitted=1 queued=0 rejected=0 task_applied=0 task_rejected=0 task_degraded=1 presented=0 pending=0'
 )
 Invoke-Parser (Write-Lines task-degraded $taskDegraded) 1 0 0 $false
-$badStartup=@('EEBADGE_NAV_PROJECTION session=7 generation=1 navigation_request=0 worker_request=1 status=ready reason=none') + @($normal)
-Invoke-Parser (Write-Lines bad-startup-session $badStartup) 20 20 0 $false
+$unknownRefresh=@('EEBADGE_NAV_PROJECTION session=999 generation=1 navigation_request=0 worker_request=1 status=ready reason=none') + @($normal)
+Invoke-Parser (Write-Lines unknown-refresh-session $unknownRefresh) 20 20 0 $false
+$duplicateRealPresent=@($animationFirst)
+$realPresentIndex=[Array]::FindIndex($duplicateRealPresent,[Predicate[string]]{param($line)$line -match 'EEBADGE_NAV_PRESENT '})
+$duplicateRealPresent=$duplicateRealPresent[0..$realPresentIndex]+$duplicateRealPresent[$realPresentIndex]+$duplicateRealPresent[($realPresentIndex+1)..($duplicateRealPresent.Count-1)]
+Invoke-Parser (Write-Lines duplicate-real-present $duplicateRealPresent) 1 1 0 $false
 Remove-Item -LiteralPath $temp -Recurse -Force
-Write-Output 'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=1 pass=7 mutations=21 prefix=esp_logi'
+Write-Output 'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=3 pass=7 mutations=22 prefix=esp_logi'

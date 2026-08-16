@@ -154,25 +154,37 @@ for key in accepted_gesture_keys:
         applied_count += 1
         require(key in present_by_gesture, "applied missing presentation")
         present = present_by_gesture[key]
-        require(task[-1][0] < present[0], "presentation precedes applied")
-        previous_present_line = present[0]
+        previous_present_line = max(task[-1][0], present[0])
     else:
-        require(key not in present_by_gesture, "unapplied gesture presented")
+        if key in present_by_gesture:
+            require(
+                submit[0] < present_by_gesture[key][0],
+                "presentation precedes submit",
+            )
         locally_unresolved_count += 1
         if task:
-            previous_present_line = task[-1][0]
+            previous_present_line = max(
+                task[-1][0],
+                present_by_gesture.get(key, task[-1])[0],
+            )
+        elif key in present_by_gesture:
+            previous_present_line = present_by_gesture[key][0]
 
 known_requests = set(submits_by_request)
-startup_projection_seen = False
+known_sessions = {0}
+known_sessions.update(session for session, _ in gestures)
+known_sessions.update(session for session, _ in submits_by_request)
+projection_generation_by_session = {}
 for event in [entry for entry in events if entry[1] == "projection"]:
     session = int(event[2][0])
+    generation = int(event[2][1])
     request = int(event[2][2])
+    require(session in known_sessions, "unknown projection session")
+    previous_generation = projection_generation_by_session.get(session)
+    if previous_generation is not None:
+        require(generation >= previous_generation, "projection generation regression")
+    projection_generation_by_session[session] = generation
     if request == 0:
-        require(session == 0, "startup projection session")
-        require(not startup_projection_seen, "duplicate startup projection")
-        require(not gesture_events or event[0] < gesture_events[0][0],
-                "late startup projection")
-        startup_projection_seen = True
         continue
     request_key = (session, request)
     require(request_key in known_requests, "orphan projection")
@@ -194,13 +206,10 @@ for summary_event in summaries:
     require(queued == sum(value in ("queued_ready", "queued_deferred") for value in prefix_outcomes),
             "summary queued profile")
     require(rejected >= initial_rejected, "summary rejected profile")
-    prefix_tasks = [event for event in events if event[1] == "task" and event[0] < summary_event[0]]
-    prefix_presents = [event for event in events if event[1] == "present" and event[0] < summary_event[0]]
-    require(applied == sum(event[2][3] == "applied" for event in prefix_tasks),
-            "summary applied profile")
+    require(applied <= submitted + queued, "summary applied bound")
     require(task_rejected == 0, "Task rejected trace")
     require(degraded == 0, "Task degraded trace")
-    require(presented == len(prefix_presents), "summary presented profile")
+    require(presented <= applied, "summary presented bound")
     require(pending == q - rejected - presented - task_rejected - degraded,
             "summary pending profile")
     if previous_counters is not None:

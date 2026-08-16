@@ -625,6 +625,18 @@ static bool navigation_input_may_enable(void)
            !visually_preempted_active;
 }
 
+static bool navigation_promoted_visual_is_pending(void)
+{
+    const wallpaper_navigation_active_head_t *active =
+        &s_controller.navigation.active;
+    return active->phase != WALLPAPER_NAV_HEAD_IDLE &&
+           active->presentation_terminal_seen &&
+           (active->presentation_result ==
+                WALLPAPER_NAV_PRESENTATION_COMPLETED ||
+            active->presentation_result ==
+                WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED);
+}
+
 static void navigation_cancel_visual_to_authoritative_cover(
     wallpaper_navigation_preempt_reason_t reason)
 {
@@ -925,7 +937,9 @@ static void navigation_transition(
             }
             break;
         case WALLPAPER_NAV_HEAD_POSTING:
-            if (event == NAV_EVENT_POST_OK) {
+            if (event == NAV_EVENT_TASK_REPLACED) {
+                rebase_and_reject_descendants(state, now_ms);
+            } else if (event == NAV_EVENT_POST_OK) {
                 begin_admission(now_ms + WALLPAPER_NAVIGATION_ADMISSION_MS);
             } else if (
                 event == NAV_EVENT_POST_NO_MEM &&
@@ -970,7 +984,9 @@ static void navigation_transition(
             }
             break;
         case WALLPAPER_NAV_HEAD_UNCERTAIN:
-            if (
+            if (event == NAV_EVENT_TASK_REPLACED) {
+                rebase_and_reject_descendants(state, now_ms);
+            } else if (
                 event == NAV_EVENT_RECEIPT_ACCEPTED ||
                 event == NAV_EVENT_RECEIPT_APPLIED ||
                 event == NAV_EVENT_RECEIPT_REJECTED ||
@@ -1170,9 +1186,13 @@ static void rebase_and_reject_descendants(
     n->selection_generation = state->selection.generation;
     n->selection_lineage_generation = state->selection.generation;
     navigation_reset_local_anchor();
-    if (state->receipt.result == APP_UI_WALLPAPER_NAV_REJECTED) {
+    const bool task_replaced =
+        state->selection.reason != APP_UI_WALLPAPER_SELECTION_NAVIGATION;
+    if (task_replaced) {
+        navigation_counter_add(&n->rejected, 1U);
+    } else if (state->receipt.result == APP_UI_WALLPAPER_NAV_REJECTED) {
         navigation_counter_add(&n->task_rejected, 1U);
-    } else {
+    } else if (state->receipt.result == APP_UI_WALLPAPER_NAV_DEGRADED) {
         navigation_counter_add(&n->task_degraded, 1U);
     }
     reject_fifo_entries();
@@ -1443,6 +1463,11 @@ static void navigation_observe_accepted_state(
     const app_ui_wallpaper_state_t *wallpaper = &message->payload.wallpaper;
     navigation_observe_session(
         wallpaper->navigation.active_session_epoch, now_ms);
+    const bool authoritative_replacement =
+        wallpaper->navigation.selection.generation !=
+            n->selection_generation &&
+        wallpaper->navigation.selection.reason !=
+            APP_UI_WALLPAPER_SELECTION_NAVIGATION;
     navigation_observe_task_state(&wallpaper->navigation, now_ms);
     if (
         n->active.phase == WALLPAPER_NAV_HEAD_IDLE &&
@@ -1465,6 +1490,7 @@ static void navigation_observe_accepted_state(
         navigation_reset_local_anchor();
     }
     if (
+        !authoritative_replacement &&
         wallpaper->navigation.receipt.result != APP_UI_WALLPAPER_NAV_NONE &&
         (n->traced_receipt_request !=
              wallpaper->navigation.receipt.request_sequence ||
@@ -1472,6 +1498,13 @@ static void navigation_observe_accepted_state(
              wallpaper->navigation.receipt.payload_digest ||
          n->traced_receipt_result != wallpaper->navigation.receipt.result)) {
         navigation_trace_task(&wallpaper->navigation);
+        n->traced_receipt_request =
+            wallpaper->navigation.receipt.request_sequence;
+        n->traced_receipt_digest = wallpaper->navigation.receipt.payload_digest;
+        n->traced_receipt_result = wallpaper->navigation.receipt.result;
+    } else if (
+        authoritative_replacement &&
+        wallpaper->navigation.receipt.result != APP_UI_WALLPAPER_NAV_NONE) {
         n->traced_receipt_request =
             wallpaper->navigation.receipt.request_sequence;
         n->traced_receipt_digest = wallpaper->navigation.receipt.payload_digest;
@@ -2357,6 +2390,11 @@ static void runtime_cache_changed(void *context)
     (void)context;
     const wallpaper_navigation_controller_private_t *n =
         &s_controller.navigation;
+    if (
+        management_obscured(&s_state) &&
+        navigation_promoted_visual_is_pending()) {
+        return;
+    }
     if (!wallpaper_view_interaction_active() ||
         (n->active.phase == WALLPAPER_NAV_HEAD_IDLE &&
          n->fifo_count == 0U)) {
@@ -2540,8 +2578,14 @@ void wallpaper_controller_preempt_navigation(
     wallpaper_navigation_presentation_result_t presentation_result =
         WALLPAPER_NAV_PRESENTATION_PREEMPTED;
     if (phase != WALLPAPER_NAV_HEAD_IDLE) {
-        presentation_result =
-            wallpaper_view_cancel_navigation_presentation(reason);
+        if (n->active.presentation_terminal_seen) {
+            presentation_result =
+                (wallpaper_navigation_presentation_result_t)
+                    n->active.presentation_result;
+        } else {
+            presentation_result =
+                wallpaper_view_cancel_navigation_presentation(reason);
+        }
     }
     wallpaper_view_cancel_input();
     n->input_enabled = false;
@@ -2574,8 +2618,21 @@ void wallpaper_controller_preempt_navigation(
         clear_active_head();
         navigation_reset_local_anchor();
     } else if (n->active_commit_payload_valid) {
-        navigation_reset_local_anchor();
-        n->local_anchor_resolved = false;
+        if (
+            presentation_result == WALLPAPER_NAV_PRESENTATION_COMPLETED ||
+            presentation_result ==
+                WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED) {
+            n->local_anchor_item_id =
+                n->active_commit_payload.target_item_id;
+            n->local_anchor_visible_index =
+                n->active_commit_payload.target_visible_index;
+            n->local_anchor_catalog_revision =
+                n->active_commit_payload.source_catalog_revision;
+            n->local_anchor_resolved = true;
+        } else {
+            navigation_reset_local_anchor();
+            n->local_anchor_resolved = false;
+        }
     }
     n->suppress_drain = false;
 }
@@ -2637,6 +2694,19 @@ static void apply_state_message(const app_ui_msg_t *message)
             s_modal_preemption_aborted = false;
         }
     }
+    if (
+        rebind_active_for(&incoming) &&
+        navigation_promoted_visual_is_pending()) {
+        wallpaper_runtime_state_deferred(&s_runtime, message);
+        s_state = incoming;
+        s_state_sequence = message->sequence;
+        s_state_seen = true;
+        if (preview_snapshot().active) {
+            preview_stop();
+        }
+        wallpaper_runtime_set_obscured(&s_runtime, true);
+        return;
+    }
     wallpaper_runtime_state(&s_runtime, message);
     wallpaper_runtime_snapshot_t snapshot = {0};
     if (!wallpaper_runtime_snapshot(&s_runtime, &snapshot) ||
@@ -2686,7 +2756,11 @@ static void apply_state_message(const app_ui_msg_t *message)
     if (rebind_active_for(&s_state) && preview_snapshot().active) {
         preview_stop();
     }
-    render();
+    if (!(
+            rebind_active_for(&s_state) &&
+            navigation_promoted_visual_is_pending())) {
+        render();
+    }
 }
 
 void wallpaper_controller_state(const app_ui_msg_t *message)
@@ -2710,6 +2784,12 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
     if (s_state_seen &&
         !state_sequence_after(message->sequence, s_state_sequence)) {
         return;
+    }
+    if (
+        rebind_active_for(&message->payload.wallpaper) &&
+        !rebind_active_for(&s_state)) {
+        wallpaper_controller_preempt_navigation(
+            WALLPAPER_NAV_PREEMPT_REBIND_MODAL);
     }
     s_state = message->payload.wallpaper;
     s_state_sequence = message->sequence;

@@ -176,6 +176,15 @@ if ($wallpaperView -notmatch '\bnavigation_terminal_once\s*\(' -or
     $wallpaperView -notmatch '\blv_tick_get\s*\(') {
     throw 'Task 3 View local presentation seam is incomplete'
 }
+foreach ($committedSettleReason in @(
+    'WALLPAPER_NAV_PREEMPT_SETTINGS',
+    'WALLPAPER_NAV_PREEMPT_REBIND_MODAL')) {
+    if ($wallpaperView -notmatch
+            ([regex]::Escape($committedSettleReason) +
+             '(?s:.{0,240})WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED')) {
+        throw "Committed settle no longer promotes for $committedSettleReason"
+    }
+}
 foreach ($identityFence in @(
     'wallpaper_navigation_tuple_t',
     's_navigation_active',
@@ -321,7 +330,10 @@ function Assert-ProductionModelRunner([string]$Source) {
         'test_navigation_catalog_size_matrix_twenty_releases();',
         'test_navigation_capacity_thirty_three_and_rejects_thirty_four();',
         'test_navigation_deadline_and_uncertainty_matrix();',
-        'test_navigation_preemption_invalidation_and_reentry_matrix();')) {
+        'test_navigation_preemption_invalidation_and_reentry_matrix();',
+        'test_navigation_rebind_promotes_committed_settle_and_next_preview();',
+        'test_navigation_replacement_retires_post_retry_before_receipt();',
+        'test_navigation_replacement_retires_uncertain_status_before_receipt();')) {
         if(-not $runner.Groups['Body'].Value.Contains($required)) {
             throw "Task 4 production model runner omitted: $required"
         }
@@ -352,20 +364,51 @@ foreach($enabledRegression in @(
     'test_wallpaper_layout_contract_is_round_safe();',
     'test_wallpaper_delete_second_tap_only_and_busy_suppression();',
     'test_wallpaper_empty_compiled_swipe_and_hold_routes();',
-    'test_wallpaper_failed_selected_falls_forward_to_ready();')) {
+    'test_wallpaper_failed_selected_falls_forward_to_ready();',
+    'test_wallpaper_carousel_initial_full_cache();',
+    'test_carousel_release_and_fresh_visit_are_balanced();',
+    'test_wallpaper_deferred_failed_selection_deletes_visible_fallback();')) {
     if($wallpaperBindings -notmatch ('(?m)^\s{4}'+[regex]::Escape($enabledRegression)+'\s*$')) {
         throw "Required enabled regression is not called: $enabledRegression"
     }
 }
-if($wallpaperBindings -notmatch 's_task5_compat_tests\[\]' -or
+if($wallpaperBindings -notmatch 's_task4_legacy_dispositions\[\]' -or
+   $wallpaperBindings -match 'task5_compat_test_fn_t' -or
    $wallpaperBindings -match 'if\s*\(\s*false\s*\)') {
-    throw 'Task 5 compatibility tests are not individually mapped'
+    throw 'Legacy tests do not have explicit Task 4 dispositions'
+}
+$dispositions=[regex]::Matches($wallpaperBindings,
+    '\{"[^"]+",(TASK4_LEGACY_TEST_(?:ENABLED|MIGRATED|TASK5_POSITIVE_DEPENDENCY)),"([^"]+)","([^"]+)"\},')
+if($dispositions.Count-ne 41) {
+    throw "Expected 41 truthful legacy test dispositions, found $($dispositions.Count)"
+}
+foreach($disposition in $dispositions) {
+    $kind=$disposition.Groups[1].Value
+    $legacy=$disposition.Groups[2].Value
+    $evidence=$disposition.Groups[3].Value
+    if($kind-ne 'TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY') {
+        if($wallpaperBindings -notmatch
+            ('(?m)^\s{4}'+[regex]::Escape($evidence)+'\(\);\s*$')) {
+            throw "Enabled/migrated legacy coverage is not called: $legacy -> $evidence"
+        }
+        continue
+    }
+    $legacyBody=[regex]::Match($wallpaperBindings,
+        ('(?s)static\s+void\s+'+[regex]::Escape($legacy)+'\s*\([^)]*\)\s*\{.*?^\}'),
+        [Text.RegularExpressions.RegexOptions]::Multiline)
+    if(-not $legacyBody.Success -or
+       -not $legacyBody.Value.Contains($evidence) -or
+       $legacyBody.Value -notmatch
+          '(?:s_command_counts\s*\[|\.type\s*==|assert_only_wallpaper_item_command)') {
+        throw "Task 5 disposition lacks an exact positive old-token dependency: $legacy -> $evidence"
+    }
 }
 function Assert-TraceParserContract([string]$Source) {
     foreach($constraint in @(
-        'startup projection session',
+        'unknown projection session',
         'projection precedes accepted',
         'invalid task chain',
+        'summary applied bound',
         'local rejection/pending partition')) {
         if(-not $Source.Contains($constraint)) {
             throw "Trace parser semantic constraint missing: $constraint"
@@ -383,8 +426,12 @@ if(-not $parserMutationRejected) {
 }
 foreach($realTraceSeam in @(
     'EEBADGE_NAV_TRACE_CAPTURE_ONLY',
-    'real-production-capture',
+    'real-production-$Mode',
+    'animation-first',
+    'worker-first',
     'later-local-reject',
+    'terminal-before-final-summary',
+    'duplicate-real-present',
     'applied-without-accepted',
     'task-rejected',
     'task-degraded')) {
@@ -396,7 +443,7 @@ $traceWorkflowOutput=& powershell.exe -NoProfile -ExecutionPolicy Bypass `
     -File $traceWorkflowPath
 if($LASTEXITCODE-ne 0 -or
    ($traceWorkflowOutput -join "`n") -notmatch
-       'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=1 pass=7 mutations=21') {
+       'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=3 pass=7 mutations=22') {
     throw 'Architecture gate did not execute the real trace producer/parser mutations'
 }
 $preemptStart = $wallpaperController.IndexOf(
