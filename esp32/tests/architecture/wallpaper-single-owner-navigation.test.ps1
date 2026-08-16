@@ -10,6 +10,8 @@ $runtime = Get-Content -Raw (
     "$projectRoot/components/app/tasks/task_runtime.c")
 $router = Get-Content -Raw (
     "$projectRoot/components/app/tasks/task_runtime_command_router.c")
+$wallpaperTask = Get-Content -Raw (
+    "$projectRoot/components/app/tasks/task_wallpaper.c")
 $ui = (Get-ChildItem "$projectRoot/components/ui" -Recurse -File `
     -Include *.c,*.h | ForEach-Object {
         Get-Content -Raw $_.FullName
@@ -85,6 +87,41 @@ if ($runtime -notmatch 'app_wallpaper_navigation_take' -or
     throw 'Navigation lane crossed the app_events boundary'
 }
 
+foreach ($owned in @(
+    'handle_navigation_begin',
+    'handle_navigation_end',
+    'handle_navigation_commit',
+    'handle_navigation_status',
+    'install_selection',
+    'publish_accepted_receipt',
+    'terminalize_accepted_navigation',
+    'app_wallpaper_navigation_payload_digest'
+)) {
+    if (-not $wallpaperTask.Contains($owned)) {
+        throw "Wallpaper Task ownership contract missing: $owned"
+    }
+}
+$commitHandler = [regex]::Match(
+    $wallpaperTask,
+    '(?s)static\s+bool\s+handle_navigation_commit\s*\(.*?^}',
+    [Text.RegularExpressions.RegexOptions]::Multiline)
+if (-not $commitHandler.Success) {
+    throw 'Wallpaper Task authoritative COMMIT handler is missing'
+}
+$reserve = $commitHandler.Value.IndexOf('reserve_worker_slot(')
+$install = $commitHandler.Value.IndexOf('install_selection(')
+$receipt = $commitHandler.Value.IndexOf('publish_accepted_receipt(')
+$commitQueue = $commitHandler.Value.IndexOf('commit_reserved_worker_slot(')
+if ($reserve -lt 0 -or $install -lt 0 -or $receipt -lt 0 -or
+    $commitQueue -lt 0 -or $reserve -gt $install -or
+    $install -gt $receipt -or $receipt -gt $commitQueue) {
+    throw 'Wallpaper COMMIT admission is not reserve/install/receipt/queue atomic'
+}
+if ($ui -match '\bAPP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT\b' -or
+    $ui -match 'navigation\.receipt\s*=') {
+    throw 'Task 2 UI must not originate COMMIT or own canonical receipts'
+}
+
 $closer = Get-Content -Raw (
     "$projectRoot/components/ui/apps/wallpaper/" +
     'wallpaper_navigation_session_closer.c')
@@ -96,4 +133,4 @@ if ($closer -notmatch '\bapp_wallpaper_navigation_enqueue\s*\(' -or
 
 Write-Output (
     'EEBADGE_WALLPAPER_SINGLE_OWNER_NAVIGATION_OK ' +
-    'lane=8 fifo=durable owner=app_events ui_boundary=public')
+    'lane=8 fifo=durable owner=task atomic=reserve-first ui_boundary=public')

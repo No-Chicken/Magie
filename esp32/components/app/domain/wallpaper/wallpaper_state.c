@@ -177,28 +177,39 @@ bool wallpaper_state_set_carousel(
     wallpaper_state_t *state,
     const app_ui_wallpaper_carousel_state_t *carousel)
 {
+    if (!wallpaper_state_set_projected_carousel(state, carousel)) {
+        return false;
+    }
+    app_ui_wallpaper_committed_selection_t *selection =
+        &state->navigation.selection;
+    const bool identity_changed =
+        selection->item_id != state->carousel.selected_item_id;
+    if (identity_changed && state->carousel.total_count != 0U) {
+        ++selection->generation;
+        if (selection->generation == 0U) {
+            ++selection->generation;
+        }
+    }
+    selection->item_id = state->carousel.selected_item_id;
+    selection->catalog_revision = state->carousel.catalog_revision;
+    selection->visible_index = state->carousel.total_count == 0U
+        ? WALLPAPER_NO_VISIBLE_INDEX
+        : state->carousel.selected_visible_index;
+    selection->reason = APP_UI_WALLPAPER_SELECTION_INITIAL;
+    selection->reserved = 0U;
+    return true;
+}
+
+bool wallpaper_state_set_projected_carousel(
+    wallpaper_state_t *state,
+    const app_ui_wallpaper_carousel_state_t *carousel)
+{
     if (state == NULL || !carousel_is_valid(carousel)) {
         return false;
     }
     app_ui_wallpaper_carousel_state_t next = *carousel;
     normalize_carousel(&next);
     state->carousel = next;
-    app_ui_wallpaper_committed_selection_t *selection =
-        &state->navigation.selection;
-    const bool identity_changed =
-        selection->item_id != next.selected_item_id;
-    if (identity_changed && next.total_count != 0U) {
-        ++selection->generation;
-        if (selection->generation == 0U) {
-            ++selection->generation;
-        }
-    }
-    selection->item_id = next.selected_item_id;
-    selection->catalog_revision = next.catalog_revision;
-    selection->visible_index = next.total_count == 0U
-        ? WALLPAPER_NO_VISIBLE_INDEX : next.selected_visible_index;
-    selection->reason = APP_UI_WALLPAPER_SELECTION_INITIAL;
-    selection->reserved = 0U;
     return true;
 }
 

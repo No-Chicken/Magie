@@ -38,6 +38,7 @@ idf_component_register(
         "services/wallpaper/wallpaper_io_auth_loss.c"
         "services/wallpaper/wallpaper_transfer_service.c"
         "services/wallpaper/wallpaper_io_worker.c"
+        "services/wallpaper/wallpaper_projection_normalizer.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS
         "."

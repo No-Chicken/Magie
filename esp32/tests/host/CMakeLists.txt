@@ -147,6 +147,23 @@ add_custom_target(wallpaper_catalog_task_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_catalog_task_test>
     DEPENDS wallpaper_catalog_task_test)
 
+add_executable(wallpaper_projection_normalizer_test
+    wallpaper_projection_normalizer_test.c)
+target_sources(wallpaper_projection_normalizer_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_projection_normalizer.c)
+target_compile_features(wallpaper_projection_normalizer_test PRIVATE c_std_11)
+target_compile_options(wallpaper_projection_normalizer_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_projection_normalizer_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/app
+    ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+add_custom_target(wallpaper_projection_normalizer_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_projection_normalizer_test>
+    DEPENDS wallpaper_projection_normalizer_test)
+
 add_executable(task_runtime_command_router_test
     task_runtime_command_router_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_runtime_command_router.c)

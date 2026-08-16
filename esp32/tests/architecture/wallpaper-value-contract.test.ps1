@@ -492,6 +492,67 @@ if ($task -notmatch '_Atomic\s+bool\s+catalog_open\s*;' -or
     throw 'Wallpaper catalog/radio open flags must be separate atomics'
 }
 
+$normalizedProjection = [regex]::Match(
+    $taskHeader,
+    '(?s)typedef\s+struct\s*\{(?<body>[^{}]*)\}\s*' +
+        'task_wallpaper_normalized_projection_result_t\s*;')
+if (-not $normalizedProjection.Success -or
+    $normalizedProjection.Groups['body'].Value.Contains('*')) {
+    throw 'Wallpaper normalized projection result is missing or pointer-owned'
+}
+foreach ($field in @(
+    'worker_request_sequence',
+    'projection_generation',
+    'validated_catalog_revision',
+    'requested_item_id',
+    'selected_item_id',
+    'replacement_item_id',
+    'requested_former_visible_index',
+    'selected_visible_index',
+    'replacement_visible_index',
+    'total_count',
+    'custom_capacity',
+    'normalization_reason',
+    'reserved',
+    'previous',
+    'current',
+    'next'
+)) {
+    if ($normalizedProjection.Groups['body'].Value -notmatch
+            ('\b' + $field + '\b')) {
+        throw "Wallpaper normalized projection field missing: $field"
+    }
+}
+foreach ($workerIdentity in @(
+    'uint32_t\s+request_sequence\s*;',
+    'uint32_t\s+projection_generation\s*;',
+    'uint32_t\s+navigation_request_sequence\s*;',
+    'uint16_t\s+selected_visible_index\s*;'
+)) {
+    if ($taskHeader -notmatch $workerIdentity) {
+        throw "Wallpaper worker projection identity missing: $workerIdentity"
+    }
+}
+foreach ($projectionFence in @(
+    '(?m)^#define\s+TASK_WALLPAPER_NAV_PROJECTION_ATTEMPT_MS\s+1500U\s*$',
+    '(?m)^#define\s+TASK_WALLPAPER_NAV_PROJECTION_MAX_ATTEMPTS\s+3U\s*$',
+    'navigation_projection_started_ms',
+    'navigation_projection_exhausted_worker_sequence',
+    'reserve_worker_slot',
+    'publish_accepted_receipt',
+    'publish_conflict_observation',
+    'app_wallpaper_navigation_payload_digest'
+)) {
+    if ($task -notmatch $projectionFence) {
+        throw "Wallpaper Task-owned navigation fence missing: $projectionFence"
+    }
+}
+if ($taskHeader -notmatch
+        'task_wallpaper_normalized_projection_result_t\s+normalized_projection\s*;' -or
+    $task -match '\.payload\.catalog\s*=') {
+    throw 'Wallpaper worker result retained the pre-normalized catalog payload'
+}
+
 foreach ($shape in @(
     'wallpaper_cache_entry_t\s+entries\s*\[\s*WALLPAPER_RUNTIME_CACHE_SLOTS\s*\]\s*;',
     'uint32_t\s+desired_item_ids\s*\[\s*WALLPAPER_RUNTIME_CACHE_SLOTS\s*\]\s*;',
@@ -565,7 +626,7 @@ if ($task -notmatch (
         'catalog_refresh_pending\s*=\s*false') -or
     $task -notmatch (
         '(?s)bool\s+task_wallpaper_tick\s*\(.*?' +
-        'retry_catalog_refresh\s*\(\s*task\s*\)') -or
+        'retry_catalog_refresh\s*\(\s*task\s*,\s*now_ms\s*\)') -or
     $task -notmatch (
         '(?s)TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED.*?' +
         'latest_catalog_request_sequence\s*=\s*0U\s*;.*?' +

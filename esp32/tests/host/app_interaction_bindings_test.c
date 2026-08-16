@@ -888,6 +888,43 @@ static app_ui_msg_t wallpaper_carousel_message(
     return message;
 }
 
+static task_wallpaper_worker_result_t normalized_fixture_result(
+    const task_wallpaper_worker_command_t *request,
+    const app_ui_msg_t *message)
+{
+    const app_ui_wallpaper_carousel_state_t *c =
+        &message->payload.wallpaper.carousel;
+    task_wallpaper_worker_result_t result = {
+        .catalog_epoch = request->catalog_epoch,
+        .type = TASK_WALLPAPER_RESULT_CATALOG,
+        .payload.normalized_projection = {
+            .worker_request_sequence = request->request_sequence,
+            .projection_generation = request->projection_generation,
+            .validated_catalog_revision = c->catalog_revision,
+            .requested_item_id = request->item_id,
+            .selected_item_id = c->current.item.item_id,
+            .requested_former_visible_index = request->selected_visible_index,
+            .selected_visible_index = c->current.visible_index,
+            .replacement_visible_index = UINT16_MAX,
+            .total_count = c->total_count,
+            .custom_capacity = 8U,
+            .normalization_reason =
+                c->current.item.item_id == request->item_id
+                    ? TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM
+                    : TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX,
+            .previous = c->previous, .current = c->current, .next = c->next,
+        },
+    };
+    if (result.payload.normalized_projection.normalization_reason !=
+        TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM) {
+        result.payload.normalized_projection.replacement_item_id =
+            c->current.item.item_id;
+        result.payload.normalized_projection.replacement_visible_index =
+            c->current.visible_index;
+    }
+    return result;
+}
+
 static app_ui_wallpaper_slot_t *wallpaper_test_slot_at(
     app_ui_msg_t *message, uint16_t visible_index)
 {
@@ -8552,15 +8589,8 @@ static void test_wallpaper_task_runtime_direction_reversal_fence(void)
     assert(task_wallpaper_handle_command(&task, &open, 2U));
     const app_ui_msg_t fixture =
         wallpaper_carousel_message(100U, 0U, 3U);
-    const task_wallpaper_worker_result_t catalog = {
-        .catalog_epoch = worker.catalog_epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = worker.request_sequence,
-            .custom_capacity = 8U,
-            .carousel = fixture.payload.wallpaper.carousel,
-        },
-    };
+    const task_wallpaper_worker_result_t catalog =
+        normalized_fixture_result(&worker, &fixture);
     assert(task_wallpaper_enqueue_worker_result(&task, &catalog));
     assert(task_wallpaper_tick(&task, 3U));
     app_ui_msg_t state = {0};
@@ -8619,15 +8649,8 @@ static void test_wallpaper_task_runtime_direction_reversal_fence(void)
         wallpaper_carousel_message(admitted_target, 1U, 3U);
     settled.payload.wallpaper.carousel.catalog_revision =
         state.payload.wallpaper.carousel.catalog_revision + 1U;
-    const task_wallpaper_worker_result_t final_catalog = {
-        .catalog_epoch = refresh.catalog_epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = refresh.request_sequence,
-            .custom_capacity = 8U,
-            .carousel = settled.payload.wallpaper.carousel,
-        },
-    };
+    const task_wallpaper_worker_result_t final_catalog =
+        normalized_fixture_result(&refresh, &settled);
     assert(task_wallpaper_enqueue_worker_result(
         &task, &final_catalog));
     assert(task_wallpaper_tick(&task, 6U));
@@ -8716,15 +8739,8 @@ static void complete_wallpaper_repeat_transaction(
         admitted_target, admitted_index, 3U);
     settled.payload.wallpaper.carousel.catalog_revision =
         state.payload.wallpaper.carousel.catalog_revision + 1U;
-    const task_wallpaper_worker_result_t final_catalog = {
-        .catalog_epoch = refresh.catalog_epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = refresh.request_sequence,
-            .custom_capacity = 8U,
-            .carousel = settled.payload.wallpaper.carousel,
-        },
-    };
+    const task_wallpaper_worker_result_t final_catalog =
+        normalized_fixture_result(&refresh, &settled);
     assert(task_wallpaper_enqueue_worker_result(task, &final_catalog));
     assert(task_wallpaper_tick(task, ++*now_ms));
     assert(task_wallpaper_take_state(task, *now_ms, &state));
@@ -8769,15 +8785,8 @@ static void test_wallpaper_task_runtime_repeated_swipes_reopen(void)
     assert(task_wallpaper_handle_command(&task, &open, 2U));
     const app_ui_msg_t fixture =
         wallpaper_carousel_message(100U, 0U, 3U);
-    const task_wallpaper_worker_result_t catalog = {
-        .catalog_epoch = worker.catalog_epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = worker.request_sequence,
-            .custom_capacity = 8U,
-            .carousel = fixture.payload.wallpaper.carousel,
-        },
-    };
+    const task_wallpaper_worker_result_t catalog =
+        normalized_fixture_result(&worker, &fixture);
     assert(task_wallpaper_enqueue_worker_result(&task, &catalog));
     assert(task_wallpaper_tick(&task, 3U));
     app_ui_msg_t state = {0};
@@ -8832,15 +8841,8 @@ static void run_wallpaper_press_during_commit_settle_order(
     assert(task_wallpaper_handle_command(&task, &open, 2U));
     const app_ui_msg_t fixture =
         wallpaper_carousel_message(100U, 0U, 3U);
-    const task_wallpaper_worker_result_t catalog = {
-        .catalog_epoch = worker.catalog_epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = worker.request_sequence,
-            .custom_capacity = 8U,
-            .carousel = fixture.payload.wallpaper.carousel,
-        },
-    };
+    const task_wallpaper_worker_result_t catalog =
+        normalized_fixture_result(&worker, &fixture);
     assert(task_wallpaper_enqueue_worker_result(&task, &catalog));
     assert(task_wallpaper_tick(&task, 3U));
     app_ui_msg_t state = {0};
@@ -8887,15 +8889,8 @@ static void run_wallpaper_press_during_commit_settle_order(
         admitted_target, refresh.selected_visible_index, 3U);
     settled.payload.wallpaper.carousel.catalog_revision =
         state.payload.wallpaper.carousel.catalog_revision + 1U;
-    const task_wallpaper_worker_result_t final_catalog = {
-        .catalog_epoch = refresh.catalog_epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = refresh.request_sequence,
-            .custom_capacity = 8U,
-            .carousel = settled.payload.wallpaper.carousel,
-        },
-    };
+    const task_wallpaper_worker_result_t final_catalog =
+        normalized_fixture_result(&refresh, &settled);
     assert(task_wallpaper_enqueue_worker_result(&task, &final_catalog));
     assert(task_wallpaper_tick(&task, 6U));
     assert(task_wallpaper_take_state(&task, 6U, &state));

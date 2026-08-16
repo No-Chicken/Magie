@@ -37,6 +37,7 @@
 #include "wallpaper_io_reset_guard.h"
 #include "wallpaper_io_shutdown_guard.h"
 #include "wallpaper_owner_store.h"
+#include "wallpaper_projection_normalizer.h"
 #include "wallpaper_protocol.h"
 #include "wallpaper_rebind_protocol.h"
 #include "wallpaper_rebind_service.h"
@@ -3099,40 +3100,25 @@ static bool publish_playback_gate(
     return publish_catalog_result(worker, &result);
 }
 
-static bool find_catalog_item(
-    const wallpaper_io_worker_t *worker, uint32_t item_id,
-    size_t *visible_index)
+static bool projection_slot_at(
+    void *context, uint16_t visible_index,
+    app_ui_wallpaper_slot_t *slot)
 {
-    if (visible_index == NULL || item_id == WALLPAPER_NO_ITEM_ID) {
+    wallpaper_io_worker_t *worker = context;
+    if (worker == NULL || slot == NULL) {
         return false;
     }
-    const size_t total =
-        wallpaper_repository_catalog_count(&worker->repository);
-    for (size_t index = 0U; index < total; ++index) {
-        const wallpaper_entry_t *entry =
-            wallpaper_repository_catalog_at(&worker->repository, index);
-        if (entry != NULL && entry->item_id == item_id) {
-            *visible_index = index;
-            return true;
-        }
-    }
-    return false;
-}
-
-static void fill_catalog_slot(
-    wallpaper_io_worker_t *worker, app_ui_wallpaper_slot_t *slot,
-    size_t visible_index)
-{
     memset(slot, 0, sizeof(*slot));
     const wallpaper_entry_t *entry =
         wallpaper_repository_catalog_at(
             &worker->repository, visible_index);
-    if (entry == NULL || visible_index > UINT16_MAX) {
-        return;
+    if (entry == NULL) {
+        return false;
     }
-    slot->visible_index = (uint16_t)visible_index;
+    slot->visible_index = visible_index;
     slot->valid = 1U;
     copy_entry(&slot->item, entry);
+    return true;
 }
 
 static bool publish_carousel(
@@ -3141,52 +3127,25 @@ static bool publish_carousel(
 {
     const size_t total =
         wallpaper_repository_catalog_count(&worker->repository);
+    if (total > UINT16_MAX) {
+        return false;
+    }
     task_wallpaper_worker_result_t result = {
         .catalog_epoch = command->catalog_epoch,
         .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = command->request_sequence,
-            .custom_capacity =
-                worker->repository_config.custom_capacity,
-            .carousel = {
-                .catalog_revision =
-                    wallpaper_repository_catalog_revision(
-                        &worker->repository),
-                .selected_visible_index =
-                    WALLPAPER_NO_VISIBLE_INDEX,
-                .transition_target_visible_index =
-                    WALLPAPER_NO_VISIBLE_INDEX,
-            },
-        },
     };
-    if (total == 0U) {
-        return task_wallpaper_enqueue_worker_result(
-            worker->business, &result);
+    const wallpaper_projection_catalog_view_t view = {
+        .catalog_revision = wallpaper_repository_catalog_revision(
+            &worker->repository),
+        .total_count = (uint16_t)total,
+        .custom_capacity = worker->repository_config.custom_capacity,
+        .context = worker,
+        .slot_at = projection_slot_at,
+    };
+    if (!wallpaper_projection_normalize(
+            &view, command, &result.payload.normalized_projection)) {
+        return false;
     }
-
-    size_t selected = 0U;
-    if (!find_catalog_item(worker, command->item_id, &selected) &&
-        !find_catalog_item(
-            worker, task_wallpaper_selected_item_id(worker->business),
-            &selected) &&
-        command->selected_visible_index < total) {
-        selected = command->selected_visible_index;
-    }
-    const size_t previous = (selected + total - 1U) % total;
-    const size_t next = (selected + 1U) % total;
-    app_ui_wallpaper_carousel_state_t *carousel =
-        &result.payload.catalog.carousel;
-    carousel->total_count =
-        total > UINT16_MAX ? UINT16_MAX : (uint16_t)total;
-    fill_catalog_slot(worker, &carousel->previous, previous);
-    fill_catalog_slot(worker, &carousel->current, selected);
-    fill_catalog_slot(worker, &carousel->next, next);
-    carousel->selected_item_id = carousel->current.item.item_id;
-    carousel->selected_visible_index = carousel->current.visible_index;
-    carousel->transition_target_item_id =
-        carousel->selected_item_id;
-    carousel->transition_target_visible_index =
-        carousel->selected_visible_index;
     return task_wallpaper_enqueue_worker_result(
         worker->business, &result);
 }

@@ -1287,6 +1287,43 @@ static app_ui_wallpaper_carousel_state_t wallpaper_single_carousel(
     };
 }
 
+static task_wallpaper_worker_result_t wallpaper_normalized_result(
+    const task_wallpaper_worker_command_t *request, uint16_t custom_capacity,
+    const app_ui_wallpaper_carousel_state_t *carousel)
+{
+    task_wallpaper_worker_result_t result = {
+        .catalog_epoch = request->catalog_epoch,
+        .type = TASK_WALLPAPER_RESULT_CATALOG,
+        .payload.normalized_projection = {
+            .worker_request_sequence = request->request_sequence,
+            .projection_generation = request->projection_generation,
+            .validated_catalog_revision = carousel->catalog_revision,
+            .requested_item_id = request->item_id,
+            .selected_item_id = carousel->current.item.item_id,
+            .requested_former_visible_index = request->selected_visible_index,
+            .selected_visible_index = carousel->current.visible_index,
+            .replacement_visible_index = UINT16_MAX,
+            .total_count = carousel->total_count,
+            .custom_capacity = custom_capacity,
+            .normalization_reason =
+                carousel->current.item.item_id == request->item_id
+                    ? TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM
+                    : TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX,
+            .previous = carousel->previous,
+            .current = carousel->current,
+            .next = carousel->next,
+        },
+    };
+    if (result.payload.normalized_projection.normalization_reason !=
+        TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM) {
+        result.payload.normalized_projection.replacement_item_id =
+            carousel->current.item.item_id;
+        result.payload.normalized_projection.replacement_visible_index =
+            carousel->current.visible_index;
+    }
+    return result;
+}
+
 static app_ui_wallpaper_carousel_state_t wallpaper_three_carousel(void)
 {
     const app_ui_wallpaper_slot_t previous = {
@@ -1376,16 +1413,10 @@ static void open_wallpaper_with_builtin(
     task_wallpaper_worker_command_t worker_command;
     assert(task_wallpaper_take_worker_command(task, &worker_command));
     assert(worker_command.type == TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
-    const task_wallpaper_worker_result_t catalog = {
-        .catalog_epoch = task_wallpaper_catalog_epoch(task),
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = worker_command.request_sequence,
-            .custom_capacity = 8U,
-            .carousel = wallpaper_single_carousel(
-                1U, 1U, APP_UI_WALLPAPER_MEDIA_STATIC),
-        },
-    };
+    const app_ui_wallpaper_carousel_state_t carousel =
+        wallpaper_single_carousel(1U, 1U, APP_UI_WALLPAPER_MEDIA_STATIC);
+    const task_wallpaper_worker_result_t catalog =
+        wallpaper_normalized_result(&worker_command, 8U, &carousel);
     assert(task_wallpaper_enqueue_worker_result(task, &catalog));
     assert(task_wallpaper_tick(task, now_ms));
 
@@ -2212,20 +2243,14 @@ static void test_wallpaper_playback_handshake_is_sequence_matched(void)
     assert(task_wallpaper_handle_command(&task, &command, 1U));
     assert(task_wallpaper_take_worker_command(&task, &worker_command));
     assert(worker_command.type == TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
-    const uint64_t epoch = task_wallpaper_catalog_epoch(&task);
-    const uint32_t request_sequence = worker_command.request_sequence;
+    const uint64_t epoch = worker_command.catalog_epoch;
     command.type = APP_UI_CMD_OPEN_APP;
     assert(task_wallpaper_handle_command(&task, &command, 1U));
-    const task_wallpaper_worker_result_t repository = {
-        .catalog_epoch = epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-        .payload.catalog = {
-            .request_sequence = request_sequence,
-            .custom_capacity = 3U,
-            .carousel = wallpaper_single_carousel(
-                1U, 77U, APP_UI_WALLPAPER_MEDIA_ANIMATION),
-        },
-    };
+    const app_ui_wallpaper_carousel_state_t carousel =
+        wallpaper_single_carousel(
+            1U, 77U, APP_UI_WALLPAPER_MEDIA_ANIMATION);
+    const task_wallpaper_worker_result_t repository =
+        wallpaper_normalized_result(&worker_command, 3U, &carousel);
     assert(task_wallpaper_enqueue_worker_result(&task, &repository));
     assert(task_wallpaper_tick(&task, 2U));
     assert(task_wallpaper_take_state(&task, 2U, &message));

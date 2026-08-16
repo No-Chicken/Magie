@@ -40,6 +40,9 @@ bool wallpaper_state_is_empty(const wallpaper_state_t *state);
 bool wallpaper_state_set_carousel(
     wallpaper_state_t *state,
     const app_ui_wallpaper_carousel_state_t *carousel);
+bool wallpaper_state_set_projected_carousel(
+    wallpaper_state_t *state,
+    const app_ui_wallpaper_carousel_state_t *carousel);
 bool wallpaper_state_open_app(wallpaper_state_t *state);
 bool wallpaper_state_back_home(wallpaper_state_t *state);
 bool wallpaper_state_select_item(

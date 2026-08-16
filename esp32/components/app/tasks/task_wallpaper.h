@@ -10,6 +10,8 @@
 #define TASK_WALLPAPER_WORKER_RESULT_CAPACITY 8U
 #define TASK_WALLPAPER_WORKER_COMMAND_CAPACITY 8U
 #define TASK_WALLPAPER_DEFAULT_RESULTS_PER_TICK 2U
+#define TASK_WALLPAPER_NAV_PROJECTION_ATTEMPT_MS 1500U
+#define TASK_WALLPAPER_NAV_PROJECTION_MAX_ATTEMPTS 3U
 
 typedef enum {
     TASK_WALLPAPER_IO_OWNER_IDLE = 0,
@@ -32,9 +34,11 @@ typedef struct {
     uint64_t catalog_epoch;
     uint64_t radio_epoch;
     task_wallpaper_worker_command_type_t type;
-    uint16_t selected_visible_index;
     uint32_t item_id;
     uint32_t request_sequence;
+    uint32_t projection_generation;
+    uint32_t navigation_request_sequence;
+    uint16_t selected_visible_index;
 } task_wallpaper_worker_command_t;
 
 typedef enum {
@@ -47,11 +51,22 @@ typedef enum {
     TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED
 } task_wallpaper_worker_result_type_t;
 
+typedef enum {
+    TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM = 0,
+    TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX,
+    TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_LAST_INDEX,
+    TASK_WALLPAPER_NORMALIZATION_EMPTY,
+} task_wallpaper_normalization_reason_t;
+
 typedef struct {
-    uint32_t request_sequence;
-    uint16_t custom_capacity;
-    app_ui_wallpaper_carousel_state_t carousel;
-} task_wallpaper_catalog_result_t;
+    uint32_t worker_request_sequence, projection_generation;
+    uint32_t validated_catalog_revision, requested_item_id;
+    uint32_t selected_item_id, replacement_item_id;
+    uint16_t requested_former_visible_index, selected_visible_index;
+    uint16_t replacement_visible_index, total_count, custom_capacity;
+    uint8_t normalization_reason, reserved;
+    app_ui_wallpaper_slot_t previous, current, next;
+} task_wallpaper_normalized_projection_result_t;
 
 typedef struct {
     uint8_t lifecycle;
@@ -106,7 +121,7 @@ typedef struct {
     uint64_t radio_epoch;
     task_wallpaper_worker_result_type_t type;
     union {
-        task_wallpaper_catalog_result_t catalog;
+        task_wallpaper_normalized_projection_result_t normalized_projection;
         task_wallpaper_ble_result_t ble;
         task_wallpaper_transfer_result_t transfer;
         task_wallpaper_commit_result_t commit;
@@ -155,10 +170,19 @@ typedef struct {
     _Atomic bool radio_open;
     _Atomic(task_wallpaper_io_owner_t) io_owner;
     _Atomic uint32_t selected_item_id;
-    uint32_t catalog_request_sequence;
+    uint64_t navigation_projection_started_ms;
+    uint32_t navigation_projection_requested_item_id;
+    uint32_t navigation_projection_exhausted_worker_sequence;
+    uint16_t navigation_projection_requested_former_index;
+    uint8_t navigation_projection_attempts;
+    uint8_t navigation_projection_selection_reason;
+    uint32_t worker_request_sequence;
     uint32_t latest_catalog_request_sequence;
     uint32_t refresh_item_id;
+    uint32_t refresh_navigation_request_sequence;
     uint16_t refresh_visible_index;
+    uint8_t refresh_selection_reason;
+    bool refresh_reuse_projection_generation;
     uint8_t worker_results_per_tick;
     uint8_t delete_state;
     bool dirty;
