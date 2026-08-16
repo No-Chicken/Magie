@@ -145,7 +145,7 @@ static wallpaper_cache_entry_t *find_entry(
     return NULL;
 }
 
-static const wallpaper_cache_entry_t *find_entry_const(
+static const wallpaper_cache_entry_t *find_cache_entry_const(
     const wallpaper_runtime_t *runtime, uint32_t item_id)
 {
     if (runtime == NULL || item_id == 0U) {
@@ -501,6 +501,17 @@ static const app_ui_wallpaper_slot_t *slot_for_visible_index(
         }
     }
     return NULL;
+}
+
+static const app_ui_wallpaper_slot_t *projected_slot_at(
+    const wallpaper_runtime_t *runtime, size_t index)
+{
+    if (runtime == NULL || index >= WALLPAPER_RUNTIME_CACHE_SLOTS) {
+        return NULL;
+    }
+    const app_ui_wallpaper_slot_t *slot =
+        slot_at(&runtime->state, (uint8_t)index);
+    return slot != NULL && slot->valid != 0U ? slot : NULL;
 }
 
 static void clear_fallback(wallpaper_runtime_t *runtime)
@@ -1123,7 +1134,7 @@ bool wallpaper_runtime_preview_request(
         return false;
     }
     const wallpaper_cache_entry_t *entry =
-        find_entry_const(runtime, item_id);
+        find_cache_entry_const(runtime, item_id);
     if (entry == NULL || entry->state != WALLPAPER_CACHE_READY ||
         entry->media_kind != APP_UI_WALLPAPER_MEDIA_ANIMATION) {
         return false;
@@ -1386,6 +1397,90 @@ void wallpaper_runtime_state_deferred(
     accept_state(runtime, message, true);
 }
 
+static wallpaper_runtime_neighbor_result_t resolve_slot(
+    const wallpaper_runtime_t *runtime,
+    const app_ui_wallpaper_slot_t *slot,
+    int8_t direction, wallpaper_runtime_neighbor_t *out)
+{
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+    if (runtime == NULL || out == NULL || slot == NULL ||
+        slot->valid == 0U) {
+        return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    }
+    out->item_id = slot->item.item_id;
+    out->catalog_revision = runtime->state.carousel.catalog_revision;
+    out->cache_generation = runtime->image_cache.generation;
+    out->visible_index = slot->visible_index;
+    out->direction = direction;
+    const wallpaper_cache_entry_t *entry =
+        find_cache_entry_const(runtime, out->item_id);
+    if (entry == NULL || entry->state == WALLPAPER_CACHE_EMPTY ||
+        entry->state == WALLPAPER_CACHE_STALE) {
+        return WALLPAPER_RUNTIME_NEIGHBOR_LOADING;
+    }
+    if (entry->state == WALLPAPER_CACHE_FAILED) {
+        return WALLPAPER_RUNTIME_NEIGHBOR_FAILED;
+    }
+    if (entry->state != WALLPAPER_CACHE_READY ||
+        entry->descriptor == NULL) {
+        return WALLPAPER_RUNTIME_NEIGHBOR_LOADING;
+    }
+    out->descriptor = entry->descriptor;
+    return WALLPAPER_RUNTIME_NEIGHBOR_READY;
+}
+
+wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_neighbor(
+    const wallpaper_runtime_t *runtime, uint32_t anchor_item_id,
+    uint16_t anchor_visible_index, int8_t direction,
+    wallpaper_runtime_neighbor_t *out)
+{
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+    if (runtime == NULL || out == NULL || !runtime->state_seen ||
+        runtime->obscured || (direction != -1 && direction != 1) ||
+        runtime->state.navigation.projection.status !=
+            APP_UI_WALLPAPER_PROJECTION_READY ||
+        runtime->state.navigation.selection.item_id != anchor_item_id ||
+        runtime->state.navigation.selection.visible_index !=
+            anchor_visible_index ||
+        runtime->state.carousel.current.item.item_id != anchor_item_id ||
+        runtime->state.carousel.current.visible_index !=
+            anchor_visible_index ||
+        runtime->state.carousel.total_count < 2U) {
+        return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    }
+    const app_ui_wallpaper_slot_t *slot = direction > 0
+        ? &runtime->state.carousel.next
+        : &runtime->state.carousel.previous;
+    return resolve_slot(runtime, slot, direction, out);
+}
+
+wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_item(
+    const wallpaper_runtime_t *runtime, uint32_t item_id,
+    wallpaper_runtime_neighbor_t *out)
+{
+    if (out == NULL) {
+        return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    }
+    memset(out, 0, sizeof(*out));
+    if (runtime == NULL || !runtime->state_seen || runtime->obscured ||
+        item_id == 0U) {
+        return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    }
+    for (size_t index = 0U;
+         index < WALLPAPER_RUNTIME_CACHE_SLOTS; ++index) {
+        const app_ui_wallpaper_slot_t *slot =
+            projected_slot_at(runtime, index);
+        if (slot != NULL && slot->item.item_id == item_id) {
+            return resolve_slot(runtime, slot, 0, out);
+        }
+    }
+    return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+}
+
 
 bool wallpaper_runtime_move(
     wallpaper_runtime_t *runtime, int8_t direction,
@@ -1569,7 +1664,7 @@ bool wallpaper_runtime_snapshot(
             break;
         }
         any_visible = true;
-        const wallpaper_cache_entry_t *entry = find_entry_const(
+        const wallpaper_cache_entry_t *entry = find_cache_entry_const(
             runtime, item->item_id);
         if (entry == NULL || entry->state != WALLPAPER_CACHE_FAILED) {
             all_visible_failed = false;

@@ -12,6 +12,16 @@ $router = Get-Content -Raw (
     "$projectRoot/components/app/tasks/task_runtime_command_router.c")
 $wallpaperTask = Get-Content -Raw (
     "$projectRoot/components/app/tasks/task_wallpaper.c")
+$wallpaperRuntime = Get-Content -Raw (
+    "$projectRoot/components/ui/apps/wallpaper/wallpaper_runtime.c")
+$wallpaperRuntimeHeader = Get-Content -Raw (
+    "$projectRoot/components/ui/apps/wallpaper/wallpaper_runtime.h")
+$wallpaperView = Get-Content -Raw (
+    "$projectRoot/components/ui/apps/wallpaper/wallpaper_view.c")
+$wallpaperViewHeader = Get-Content -Raw (
+    "$projectRoot/components/ui/apps/wallpaper/wallpaper_view.h")
+$wallpaperController = Get-Content -Raw (
+    "$projectRoot/components/ui/apps/wallpaper/wallpaper_controller.c")
 $ui = (Get-ChildItem "$projectRoot/components/ui" -Recurse -File `
     -Include *.c,*.h | ForEach-Object {
         Get-Content -Raw $_.FullName
@@ -131,6 +141,56 @@ if ($closer -notmatch '\bapp_wallpaper_navigation_enqueue\s*\(' -or
     throw 'Session closer bypassed its public app_events boundary'
 }
 
+if ($wallpaperRuntimeHeader -notmatch
+        'wallpaper_runtime_neighbor_result_t\s+wallpaper_runtime_resolve_neighbor' -or
+    $wallpaperRuntimeHeader -notmatch
+        'wallpaper_runtime_neighbor_result_t\s+wallpaper_runtime_resolve_item' -or
+    $wallpaperRuntime -notmatch
+        'static\s+wallpaper_runtime_neighbor_result_t\s+resolve_slot' -or
+    $wallpaperRuntime -notmatch '\bfind_cache_entry_const\s*\(' -or
+    $wallpaperRuntime -notmatch '\bprojected_slot_at\s*\(') {
+    throw 'Task 3 Runtime pure lookup seam is incomplete'
+}
+foreach ($viewTerminal in @(
+    'WALLPAPER_NAV_PRESENTATION_COMPLETED',
+    'WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED',
+    'WALLPAPER_NAV_PRESENTATION_ALLOCATION_FAILED',
+    'WALLPAPER_NAV_PRESENTATION_PREEMPTED',
+    'WALLPAPER_NAV_PRESENTATION_TIMEOUT_RECOVERED'
+)) {
+    if (-not $wallpaperViewHeader.Contains($viewTerminal)) {
+        throw "Task 3 View terminal contract missing: $viewTerminal"
+    }
+}
+if ($wallpaperView -notmatch '\bnavigation_terminal_once\s*\(' -or
+    $wallpaperView -notmatch '\bwallpaper_view_present_queued\s*\(' -or
+    $wallpaperView -notmatch
+        '\bwallpaper_view_cancel_navigation_presentation\s*\(' -or
+    $wallpaperView -notmatch '\blv_tick_get\s*\(') {
+    throw 'Task 3 View local presentation seam is incomplete'
+}
+foreach ($compatibilityContract in @(
+    'swipe_begin', 'transition_complete', 'transition_cancel'
+)) {
+    if (-not $wallpaperViewHeader.Contains($compatibilityContract)) {
+        throw "Task 3 removed compatibility before the Controller switch: $compatibilityContract"
+    }
+}
+foreach ($compatibilityContract in @(
+    'wallpaper_runtime_move', 'wallpaper_runtime_transition'
+)) {
+    if (-not $wallpaperRuntimeHeader.Contains($compatibilityContract)) {
+        throw "Task 3 removed compatibility before the Controller switch: $compatibilityContract"
+    }
+}
+if ($wallpaperController -match
+        'navigation_preview|navigation_release|wallpaper_view_present_queued|' +
+        'wallpaper_runtime_resolve_neighbor|wallpaper_runtime_resolve_item') {
+    throw 'Task 3 production Controller switched before Task 4'
+}
+
 Write-Output (
     'EEBADGE_WALLPAPER_SINGLE_OWNER_NAVIGATION_OK ' +
-    'lane=8 fifo=durable owner=task atomic=reserve-first ui_boundary=public')
+    'lane=8 fifo=durable owner=task atomic=reserve-first ' +
+    'runtime=lookup-pure view=presentation-local compatibility=retained ' +
+    'ui_boundary=public')

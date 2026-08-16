@@ -91,6 +91,7 @@ $runtime = Read-UiFile 'apps/wallpaper/wallpaper_runtime.c'
 $runtimeHeader = Read-UiFile 'apps/wallpaper/wallpaper_runtime.h'
 $surface = Read-UiFile 'apps/wallpaper/wallpaper_surface.c'
 $view = Read-UiFile 'apps/wallpaper/wallpaper_view.c'
+$viewHeader = Read-UiFile 'apps/wallpaper/wallpaper_view.h'
 $wallpaperView = Read-UiFile 'apps/wallpaper/wallpaper_view.c'
 $wallpaperApp = Read-UiFile 'apps/wallpaper/wallpaper_app.c'
 $globalSettings = Read-UiFile 'pages/ui_global_settings_sheet.c'
@@ -164,17 +165,22 @@ if ([regex]::Matches(
 
 function Assert-WallpaperOriginBehavior {
     param([Parameter(Mandatory = $true)][string]$Text)
+    $handlerStart = $Text.IndexOf('static void input_event_cb')
+    if ($handlerStart -lt 0) {
+        throw 'Wallpaper input handler is missing'
+    }
+    $handler = $Text.Substring($handlerStart)
     $pressed = [regex]::Match(
-        $Text,
+        $handler,
         '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_PRESSED\s*\).*?(?=const\s+bool\s+cancel_event)').Value
     $pressing = [regex]::Match(
-        $Text,
+        $handler,
         '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_PRESSING\s*\).*?(?=if\s*\(\s*code\s*==\s*LV_EVENT_RELEASED)').Value
     $released = [regex]::Match(
-        $Text,
+        $handler,
         '(?s)if\s*\(\s*code\s*==\s*LV_EVENT_RELEASED\s*\).*?(?=if\s*\(\s*cancel_event\s*\))').Value
     $cancelBlocks = [regex]::Matches(
-        $Text, '(?s)if\s*\(\s*cancel_event\s*\).*?\r?\n\s*}')
+        $handler, '(?s)if\s*\(\s*cancel_event\s*\).*?\r?\n\s*}')
     $cancelled = if ($cancelBlocks.Count -eq 0) {
         ''
     } else {
@@ -192,7 +198,7 @@ function Assert-WallpaperOriginBehavior {
         -not $classifier.Contains('WALLPAPER_ORIGIN_LOCAL')) {
         throw 'Origin classifier does not reserve only y below top edge'
     }
-    if ($pressing -match 'reserve_origin_owner|s_origin_owner\s*=') {
+    if ($pressing -match 'reserve_origin_owner|s_origin_owner\s*=(?!=)') {
         throw 'PRESSING reclassifies the immutable origin owner'
     }
     if (-not $released.Contains('clear_origin_owner();')) {
@@ -396,6 +402,64 @@ if ($controller -match
     throw 'Management Controller bypasses the shared runtime/typed-event boundary'
 }
 
+foreach ($runtimeContract in @(
+    'WALLPAPER_RUNTIME_NEIGHBOR_READY',
+    'WALLPAPER_RUNTIME_NEIGHBOR_LOADING',
+    'WALLPAPER_RUNTIME_NEIGHBOR_FAILED',
+    'WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE',
+    'wallpaper_runtime_resolve_neighbor',
+    'wallpaper_runtime_resolve_item',
+    'catalog_revision',
+    'cache_generation',
+    'visible_index'
+)) {
+    if (-not $runtimeHeader.Contains($runtimeContract)) {
+        throw "Final Runtime lookup contract missing: $runtimeContract"
+    }
+}
+$lookupStart = $runtime.IndexOf(
+    'wallpaper_runtime_resolve_neighbor(')
+$lookupEnd = $runtime.IndexOf(
+    'bool wallpaper_runtime_move(', $lookupStart)
+if ($lookupStart -lt 0 -or $lookupEnd -le $lookupStart) {
+    throw 'Final Runtime lookup implementation region is missing'
+}
+$lookupRegion = $runtime.Substring($lookupStart, $lookupEnd - $lookupStart)
+if ($lookupRegion -match
+        '\b(?:post_command|materialize|release_image|lv_timer_create|expire_pending)\s*\(') {
+    throw 'Runtime pure lookup performs a transaction/resource side effect'
+}
+
+foreach ($viewContract in @(
+    'WALLPAPER_NAV_PREVIEW_READY',
+    'WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED',
+    'WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED',
+    'WALLPAPER_NAV_PRESENTATION_TIMEOUT_RECOVERED',
+    'navigation_preview',
+    'navigation_release',
+    'navigation_presentation_terminal',
+    'wallpaper_view_present_queued',
+    'wallpaper_view_cancel_navigation_presentation'
+)) {
+    if (-not ($viewHeader + "`n" + $view).Contains($viewContract)) {
+        throw "Final View presentation contract missing: $viewContract"
+    }
+}
+foreach ($compatibilityContract in @(
+    'swipe_begin', 'transition_complete', 'transition_cancel',
+    'wallpaper_runtime_move', 'wallpaper_runtime_transition'
+)) {
+    if (-not ($runtimeHeader + "`n" + $viewHeader).Contains(
+            $compatibilityContract)) {
+        throw "Task 3 compatibility contract removed early: $compatibilityContract"
+    }
+}
+if ($controller -match
+        'navigation_preview|navigation_release|wallpaper_view_present_queued|' +
+        'wallpaper_runtime_resolve_neighbor|wallpaper_runtime_resolve_item') {
+    throw 'Task 3 switched the production Controller before Task 4'
+}
+
 $productionWallpaper = $controller + "`n" + $runtime +
     "`n" + $surface + "`n" + $view
 foreach ($retiredToken in @(
@@ -511,5 +575,6 @@ if ([regex]::Matches(
 
 Write-Output (
     'EEBADGE_LAUNCHER_WALLPAPER_OK root=launcher page=wallpaper ' +
-    'runtime=typed-3-slot surface=lv_image settings=global+sole+mutation ' +
+    'runtime=typed-3-slot+pure-lookup surface=lv_image ' +
+    'view=local-presentation+compat settings=global+sole+mutation ' +
     'launcher=integration legacy=absent')

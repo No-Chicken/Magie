@@ -230,6 +230,7 @@ int main(void)
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "app_events.h"
@@ -9287,6 +9288,209 @@ static void test_failed_build_allows_fresh_visit_only(void)
     lv_obj_delete(fresh);
 }
 
+typedef struct {
+    int16_t drag_x;
+    wallpaper_navigation_preview_result_t preview;
+    bool fail_animation_start;
+    bool second_press;
+    bool cancel;
+    uint32_t release_calls;
+    uint32_t queued_calls;
+    uint32_t terminal_calls;
+    wallpaper_navigation_presentation_result_t terminal;
+} view_navigation_case_t;
+
+static const view_navigation_case_t k_view_cases[] = {
+    {79, WALLPAPER_NAV_PREVIEW_READY, false, false, false, 0, 0, 0, 0},
+    {80, WALLPAPER_NAV_PREVIEW_READY, false, false, false, 1, 0, 1,
+     WALLPAPER_NAV_PRESENTATION_COMPLETED},
+    {80, WALLPAPER_NAV_PREVIEW_DEFERRED, false, false, false, 1, 1, 1,
+     WALLPAPER_NAV_PRESENTATION_COMPLETED},
+    {80, WALLPAPER_NAV_PREVIEW_DEFERRED, true, false, false, 1, 1, 0, 0},
+    {80, WALLPAPER_NAV_PREVIEW_READY, false, true, false, 1, 0, 1,
+     WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED},
+    {80, WALLPAPER_NAV_PREVIEW_READY, false, false, true, 1, 0, 1,
+     WALLPAPER_NAV_PRESENTATION_PREEMPTED},
+};
+
+typedef struct {
+    const view_navigation_case_t *test;
+    lv_image_dsc_t descriptor;
+    uint64_t session;
+    uint32_t gesture;
+    uint32_t presentation;
+    uint32_t release_calls;
+    uint32_t queued_calls;
+    uint32_t terminal_calls;
+    wallpaper_navigation_presentation_result_t terminal;
+} view_navigation_log_t;
+
+static wallpaper_navigation_preview_result_t view_case_preview(
+    uint32_t gesture, int8_t direction,
+    wallpaper_navigation_preview_t *preview, void *context)
+{
+    view_navigation_log_t *log = context;
+    log->gesture = gesture;
+    memset(preview, 0, sizeof(*preview));
+    preview->result = log->test->preview;
+    preview->session_epoch = 7U;
+    preview->selection_generation = 9U;
+    preview->neighbor.descriptor =
+        log->test->preview == WALLPAPER_NAV_PREVIEW_READY
+            ? &log->descriptor : NULL;
+    preview->neighbor.item_id = 20U;
+    preview->neighbor.visible_index = 1U;
+    preview->neighbor.catalog_revision = 3U;
+    preview->neighbor.direction = direction;
+    return preview->result;
+}
+
+static wallpaper_navigation_release_result_t view_case_release(
+    uint32_t gesture, int8_t direction,
+    const wallpaper_navigation_preview_t *preview,
+    uint32_t presentation, uint64_t release_ms, void *context)
+{
+    view_navigation_log_t *log = context;
+    (void)direction;
+    assert(release_ms == 1234U);
+    assert(gesture == log->gesture && gesture != 0U && presentation != 0U);
+    assert(preview->session_epoch == 7U);
+    ++log->release_calls;
+    log->session = preview->session_epoch;
+    log->presentation = presentation;
+    return preview->result == WALLPAPER_NAV_PREVIEW_DEFERRED
+        ? WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED
+        : WALLPAPER_NAV_RELEASE_SUBMITTED_READY;
+}
+
+static void view_case_terminal(
+    uint64_t session, uint32_t gesture,
+    uint32_t presentation,
+    wallpaper_navigation_presentation_result_t result,
+    void *context)
+{
+    view_navigation_log_t *log = context;
+    assert(session == log->session && gesture == log->gesture &&
+           presentation == log->presentation);
+    ++log->terminal_calls;
+    log->terminal = result;
+}
+
+static void no_op_animation(void *variable, int32_t value)
+{
+    (void)variable;
+    (void)value;
+}
+
+static void occupy_all_fake_animation_slots(void)
+{
+    static int variables[64];
+    for (size_t index = 0U; index < 64U; ++index) {
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, &variables[index]);
+        lv_anim_set_exec_cb(&animation, no_op_animation);
+        lv_anim_set_values(&animation, 0, 1);
+        lv_anim_set_duration(&animation, 1000U);
+        if (lv_anim_start(&animation) == NULL) {
+            break;
+        }
+    }
+}
+
+static void run_view_navigation_case(
+    const view_navigation_case_t *test,
+    int lock_px, int elastic_px, int commit_px, int settle_ms)
+{
+    fake_lvgl_reset();
+    view_navigation_log_t log = {.test = test};
+    fake_lvgl_set_tick(1234U);
+    lv_obj_t *screen = lv_obj_create(NULL);
+    wallpaper_view_callbacks_t callbacks = {
+        .navigation_preview = view_case_preview,
+        .navigation_release = view_case_release,
+        .navigation_presentation_terminal = view_case_terminal,
+        .context = &log,
+    };
+    wallpaper_view_render_data_t data = {
+        .current_image = &log.descriptor,
+        .current_item_id = 10U,
+        .focused_index = 0U,
+        .total_count = 3U,
+        .input_enabled = true,
+    };
+    assert(wallpaper_view_render_carousel(screen, &data, &callbacks));
+    lv_obj_t *root = wallpaper_view_surface()->root;
+    wallpaper_press(root, 200, 200);
+    wallpaper_move(root, 200 - lock_px, 200);
+    wallpaper_move(root, 200 - test->drag_x, 200);
+    if (test->preview == WALLPAPER_NAV_PREVIEW_DEFERRED) {
+        assert(abs((int)lv_obj_get_x(wallpaper_neighbor_visual(root))) <=
+               elastic_px);
+    }
+    wallpaper_release(root, 200 - test->drag_x, 200);
+    assert(log.release_calls == test->release_calls);
+    if (test->preview == WALLPAPER_NAV_PREVIEW_DEFERRED &&
+        test->drag_x >= commit_px) {
+        wallpaper_view_navigation_presentation_t presentation = {
+            .session_epoch = 7U,
+            .gesture_id = log.gesture,
+            .presentation_generation = log.presentation,
+            .target = {
+                .descriptor = &log.descriptor,
+                .item_id = 20U,
+                .catalog_revision = 3U,
+                .cache_generation = 4U,
+                .visible_index = 1U,
+                .direction = 1,
+            },
+        };
+        if (test->fail_animation_start) {
+            occupy_all_fake_animation_slots();
+        }
+        ++log.queued_calls;
+        const bool queued = wallpaper_view_present_queued(&presentation);
+        assert(queued != test->fail_animation_start);
+    }
+    if (!test->fail_animation_start &&
+        (test->second_press || test->cancel)) {
+        assert(fake_lvgl_capture_active_animation_callbacks() >= 1U);
+    }
+    if (test->second_press) {
+        wallpaper_press(root, 200, 200);
+    }
+    if (test->cancel) {
+        assert(wallpaper_view_cancel_navigation_presentation(
+                   WALLPAPER_NAV_PREEMPT_SETTINGS) ==
+               WALLPAPER_NAV_PRESENTATION_PREEMPTED);
+    }
+    if (!test->fail_animation_start && !test->second_press && !test->cancel &&
+        test->drag_x >= commit_px) {
+        assert(fake_lvgl_all_animations_have_duration((uint32_t)settle_ms));
+        assert(fake_lvgl_capture_active_animation_callbacks() >= 1U);
+        fake_lvgl_finish_animations();
+    }
+    assert(log.terminal_calls == test->terminal_calls);
+    assert(log.queued_calls == test->queued_calls);
+    if (test->terminal_calls != 0U) {
+        assert(log.terminal == test->terminal);
+    }
+    assert(lv_obj_get_x(wallpaper_current_visual(root)) == 0);
+    fake_lvgl_fire_captured_animation_callbacks();
+    assert(log.terminal_calls == test->terminal_calls);
+    wallpaper_view_stop();
+    lv_obj_delete(screen);
+}
+
+static void test_wallpaper_view_navigation_matrix(void)
+{
+    for (size_t index = 0U;
+         index < sizeof(k_view_cases) / sizeof(k_view_cases[0]); ++index) {
+        run_view_navigation_case(
+            &k_view_cases[index], 12, 40, 80, 220);
+    }
+}
+
 int main(void)
 {
 #if 0 /* Page-window/delete controller cases are superseded by v11 tests. */
@@ -9367,6 +9571,7 @@ int main(void)
     test_wallpaper_task_runtime_direction_reversal_fence();
     test_wallpaper_task_runtime_repeated_swipes_reopen();
     test_wallpaper_task_runtime_press_during_commit_settle_reopens();
+    test_wallpaper_view_navigation_matrix();
     test_wallpaper_real_vertical_delete_and_pending_precedence();
     test_wallpaper_drag_trailing_click_preserves_reveal();
     test_wallpaper_carousel_initial_full_cache();

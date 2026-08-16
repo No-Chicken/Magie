@@ -1919,8 +1919,215 @@ static void test_reconcile_unbinds_live_sources_before_descriptor_release(void)
     lv_obj_delete(screen);
 }
 
+typedef struct {
+    uint16_t total;
+    uint16_t anchor_index;
+    uint32_t anchor_id;
+    int8_t direction;
+    wallpaper_cache_entry_state_t cache_state;
+    bool state_seen;
+    bool obscured;
+    wallpaper_runtime_neighbor_result_t expected;
+    uint32_t expected_id;
+    uint16_t expected_index;
+} lookup_case_t;
+
+static const lookup_case_t k_lookup_cases[] = {
+    {3, 1, 20, -1, WALLPAPER_CACHE_READY, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_READY, 10, 0},
+    {3, 1, 20, +1, WALLPAPER_CACHE_READY, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_READY, 30, 2},
+    {3, 1, 20, +1, WALLPAPER_CACHE_LOADING, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_LOADING, 30, 2},
+    {3, 1, 20, +1, WALLPAPER_CACHE_FAILED, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_FAILED, 30, 2},
+    {2, 0, 10, -1, WALLPAPER_CACHE_READY, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_READY, 20, 1},
+    {2, 0, 10, +1, WALLPAPER_CACHE_READY, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_READY, 20, 1},
+    {3, 0, 99, +1, WALLPAPER_CACHE_READY, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE, 0, UINT16_MAX},
+    {3, 1, 20, +1, WALLPAPER_CACHE_READY, false, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE, 0, UINT16_MAX},
+    {3, 1, 20, +1, WALLPAPER_CACHE_READY, true, true,
+     WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE, 0, UINT16_MAX},
+};
+
+static void lookup_slot(
+    app_ui_wallpaper_slot_t *slot,
+    uint32_t item_id, uint16_t visible_index)
+{
+    memset(slot, 0, sizeof(*slot));
+    slot->valid = 1U;
+    slot->visible_index = visible_index;
+    slot->item.item_id = item_id;
+    slot->item.available = 1U;
+    slot->item.kind = APP_UI_WALLPAPER_ITEM_BUILT_IN;
+}
+
+static void assert_lookup_case_is_byte_pure(const lookup_case_t *test)
+{
+    static lv_image_dsc_t descriptors[3];
+    fake_runtime_t fake = {0};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    runtime.state_seen = test->state_seen;
+    runtime.obscured = test->obscured;
+    runtime.state.navigation.projection.status =
+        APP_UI_WALLPAPER_PROJECTION_READY;
+    runtime.state.navigation.selection.item_id = 20U;
+    runtime.state.navigation.selection.visible_index = 1U;
+    runtime.state.carousel.catalog_revision = 77U;
+    runtime.state.carousel.total_count = test->total;
+    if (test->total == 2U) {
+        runtime.state.navigation.selection.item_id = 10U;
+        runtime.state.navigation.selection.visible_index = 0U;
+        lookup_slot(&runtime.state.carousel.previous, 20U, 1U);
+        lookup_slot(&runtime.state.carousel.current, 10U, 0U);
+        lookup_slot(&runtime.state.carousel.next, 20U, 1U);
+    } else {
+        lookup_slot(&runtime.state.carousel.previous, 10U, 0U);
+        lookup_slot(&runtime.state.carousel.current, 20U, 1U);
+        lookup_slot(&runtime.state.carousel.next, 30U, 2U);
+    }
+    runtime.image_cache.generation = 55U;
+    wallpaper_cache_entry_t *entry = &runtime.image_cache.entries[0];
+    entry->item_id = test->expected_id != 0U ? test->expected_id : 30U;
+    entry->state = test->cache_state;
+    entry->descriptor = test->cache_state == WALLPAPER_CACHE_READY
+        ? &descriptors[0] : NULL;
+    const wallpaper_runtime_t before = runtime;
+    const fake_runtime_t fake_before = fake;
+    const unsigned destroy_before = s_preview_destroy_calls;
+    const unsigned stop_before = s_preview_stop_requests;
+    const size_t timers_before = fake_lvgl_live_timer_count();
+    wallpaper_runtime_neighbor_t out;
+    memset(&out, 0xa5, sizeof(out));
+    const wallpaper_runtime_neighbor_result_t actual =
+        wallpaper_runtime_resolve_neighbor(
+            &runtime, test->anchor_id, test->anchor_index,
+            test->direction, &out);
+    assert(actual == test->expected);
+    assert(memcmp(&before, &runtime, sizeof(runtime)) == 0);
+    assert(memcmp(&fake_before, &fake, sizeof(fake)) == 0);
+    assert(s_preview_destroy_calls == destroy_before);
+    assert(s_preview_stop_requests == stop_before);
+    assert(fake_lvgl_live_timer_count() == timers_before);
+    if (actual == WALLPAPER_RUNTIME_NEIGHBOR_READY) {
+        assert(out.descriptor == &descriptors[0]);
+        assert(out.item_id == test->expected_id &&
+               out.visible_index == test->expected_index);
+        assert(out.catalog_revision == 77U &&
+               out.cache_generation == 55U);
+        assert(out.direction == test->direction);
+    } else if (actual == WALLPAPER_RUNTIME_NEIGHBOR_LOADING ||
+               actual == WALLPAPER_RUNTIME_NEIGHBOR_FAILED) {
+        assert(out.descriptor == NULL && out.item_id == test->expected_id);
+        assert(out.visible_index == test->expected_index &&
+               out.catalog_revision == 77U &&
+               out.direction == test->direction);
+    } else {
+        assert(out.descriptor == NULL);
+    }
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_wallpaper_runtime_lookup_is_pure(void)
+{
+    for (size_t index = 0U;
+         index < sizeof(k_lookup_cases) / sizeof(k_lookup_cases[0]);
+         ++index) {
+        assert_lookup_case_is_byte_pure(&k_lookup_cases[index]);
+    }
+}
+
+typedef struct {
+    uint32_t item_id;
+    wallpaper_cache_entry_state_t cache_state;
+    bool state_seen;
+    bool obscured;
+    wallpaper_runtime_neighbor_result_t expected;
+} item_lookup_case_t;
+
+static const item_lookup_case_t k_item_lookup_cases[] = {
+    {20U, WALLPAPER_CACHE_READY, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_READY},
+    {20U, WALLPAPER_CACHE_LOADING, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_LOADING},
+    {20U, WALLPAPER_CACHE_FAILED, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_FAILED},
+    {99U, WALLPAPER_CACHE_READY, true, false,
+     WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE},
+    {20U, WALLPAPER_CACHE_READY, true, true,
+     WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE},
+};
+
+static void assert_item_lookup_case_is_byte_pure(
+    const item_lookup_case_t *test)
+{
+    static lv_image_dsc_t descriptor;
+    fake_runtime_t fake = {0};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    runtime.state_seen = test->state_seen;
+    runtime.obscured = test->obscured;
+    runtime.state.carousel.catalog_revision = 77U;
+    runtime.state.carousel.total_count = 3U;
+    lookup_slot(&runtime.state.carousel.previous, 10U, 0U);
+    lookup_slot(&runtime.state.carousel.current, 20U, 1U);
+    lookup_slot(&runtime.state.carousel.next, 30U, 2U);
+    runtime.image_cache.generation = 55U;
+    runtime.image_cache.entries[0].item_id = 20U;
+    runtime.image_cache.entries[0].state = test->cache_state;
+    runtime.image_cache.entries[0].descriptor =
+        test->cache_state == WALLPAPER_CACHE_READY ? &descriptor : NULL;
+    const wallpaper_runtime_t before = runtime;
+    const fake_runtime_t fake_before = fake;
+    const unsigned destroy_before = s_preview_destroy_calls;
+    const unsigned stop_before = s_preview_stop_requests;
+    const size_t timers_before = fake_lvgl_live_timer_count();
+    wallpaper_runtime_neighbor_t out;
+    memset(&out, 0xa5, sizeof(out));
+    const wallpaper_runtime_neighbor_result_t actual =
+        wallpaper_runtime_resolve_item(&runtime, test->item_id, &out);
+    assert(actual == test->expected);
+    assert(memcmp(&before, &runtime, sizeof(runtime)) == 0);
+    assert(memcmp(&fake_before, &fake, sizeof(fake)) == 0);
+    assert(s_preview_destroy_calls == destroy_before);
+    assert(s_preview_stop_requests == stop_before);
+    assert(fake_lvgl_live_timer_count() == timers_before);
+    if (actual == WALLPAPER_RUNTIME_NEIGHBOR_READY) {
+        assert(out.descriptor == &descriptor && out.item_id == 20U);
+        assert(out.visible_index == 1U && out.catalog_revision == 77U);
+        assert(out.cache_generation == 55U && out.direction == 0);
+    } else if (actual == WALLPAPER_RUNTIME_NEIGHBOR_LOADING ||
+               actual == WALLPAPER_RUNTIME_NEIGHBOR_FAILED) {
+        assert(out.descriptor == NULL && out.item_id == 20U);
+        assert(out.visible_index == 1U && out.catalog_revision == 77U);
+        assert(out.cache_generation == 55U && out.direction == 0);
+    } else {
+        const wallpaper_runtime_neighbor_t zero = {0};
+        assert(memcmp(&out, &zero, sizeof(out)) == 0);
+    }
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_wallpaper_runtime_resolve_item_is_pure(void)
+{
+    for (size_t index = 0U;
+         index < sizeof(k_item_lookup_cases) /
+                     sizeof(k_item_lookup_cases[0]);
+         ++index) {
+        assert_item_lookup_case_is_byte_pure(&k_item_lookup_cases[index]);
+    }
+}
+
 int main(void)
 {
+    test_wallpaper_runtime_lookup_is_pure();
+    test_wallpaper_runtime_resolve_item_is_pure();
     test_attached_direct_deinit_unbinds_before_release();
     test_detach_does_not_touch_destroyed_attached_surface();
     test_deinit_terminally_retires_preview_owner();

@@ -102,10 +102,21 @@ typedef struct {
     char name[APP_UI_WALLPAPER_NAME_BYTES];
 } wallpaper_runtime_cache_snapshot_t;
 
+typedef enum {
+    WALLPAPER_RUNTIME_NEIGHBOR_READY = 0,
+    WALLPAPER_RUNTIME_NEIGHBOR_LOADING,
+    WALLPAPER_RUNTIME_NEIGHBOR_FAILED,
+    WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE,
+} wallpaper_runtime_neighbor_result_t;
+
 typedef struct {
     const lv_image_dsc_t *descriptor;
     uint32_t item_id;
+    uint32_t catalog_revision;
+    uint32_t cache_generation;
+    uint16_t visible_index;
     int8_t direction;
+    uint8_t reserved;
 } wallpaper_runtime_neighbor_t;
 
 typedef struct {
@@ -190,6 +201,13 @@ void wallpaper_runtime_state(
     wallpaper_runtime_t *runtime, const app_ui_msg_t *message);
 void wallpaper_runtime_state_deferred(
     wallpaper_runtime_t *runtime, const app_ui_msg_t *message);
+wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_neighbor(
+    const wallpaper_runtime_t *runtime,
+    uint32_t anchor_item_id, uint16_t anchor_visible_index,
+    int8_t direction, wallpaper_runtime_neighbor_t *neighbor);
+wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_item(
+    const wallpaper_runtime_t *runtime, uint32_t item_id,
+    wallpaper_runtime_neighbor_t *item);
 bool wallpaper_runtime_move(
     wallpaper_runtime_t *runtime, int8_t direction,
     wallpaper_runtime_neighbor_t *neighbor);

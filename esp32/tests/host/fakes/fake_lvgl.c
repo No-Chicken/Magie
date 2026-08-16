@@ -57,6 +57,7 @@ static bool s_create_failure_armed;
 static lv_screen_load_anim_t s_last_screen_load_anim;
 static uint32_t s_wait_release_count;
 static uint32_t s_scroll_to_y_count;
+static uint32_t s_tick;
 
 static void delete_object(lv_obj_t *object);
 
@@ -102,6 +103,7 @@ void fake_lvgl_reset(void)
     s_last_screen_load_anim = LV_SCR_LOAD_ANIM_NONE;
     s_wait_release_count = 0U;
     s_scroll_to_y_count = 0U;
+    s_tick = 0U;
     memset(&s_indev, 0, sizeof(s_indev));
     s_display = (lv_display_t){
         .horizontal_resolution = 466,
@@ -1628,6 +1630,16 @@ void fake_lvgl_set_point(int32_t x, int32_t y)
         .x = x,
         .y = y,
     };
+}
+
+uint32_t lv_tick_get(void)
+{
+    return s_tick;
+}
+
+void fake_lvgl_set_tick(uint32_t tick)
+{
+    s_tick = tick;
 }
 
 void fake_lvgl_set_display_resolution(int32_t width, int32_t height)

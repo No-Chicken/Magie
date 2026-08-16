@@ -328,6 +328,7 @@ void lv_indev_get_point(const lv_indev_t *indev, lv_point_t *point);
 void lv_indev_wait_release(lv_indev_t *indev);
 int32_t lv_display_get_horizontal_resolution(const lv_display_t *display);
 int32_t lv_display_get_vertical_resolution(const lv_display_t *display);
+uint32_t lv_tick_get(void);
 void lv_anim_init(lv_anim_t *animation);
 void lv_anim_set_var(lv_anim_t *animation, void *variable);
 void lv_anim_set_exec_cb(
@@ -432,6 +433,7 @@ uint32_t fake_lvgl_scroll_to_y_count(void);
 bool fake_lvgl_has_state(const lv_obj_t *object, uint32_t state);
 void fake_lvgl_set_gesture_dir(lv_dir_t direction);
 void fake_lvgl_set_point(int32_t x, int32_t y);
+void fake_lvgl_set_tick(uint32_t tick);
 void fake_lvgl_set_display_resolution(int32_t width, int32_t height);
 lv_screen_load_anim_t fake_lvgl_last_screen_load_anim(void);
 size_t fake_lvgl_active_animation_count(void);

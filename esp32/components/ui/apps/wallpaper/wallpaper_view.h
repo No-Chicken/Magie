@@ -83,7 +83,64 @@ typedef struct {
     bool neighbor_failed;
 } wallpaper_view_semantic_ack_t;
 
+typedef enum {
+    WALLPAPER_NAV_PREVIEW_READY = 0,
+    WALLPAPER_NAV_PREVIEW_DEFERRED,
+    WALLPAPER_NAV_PREVIEW_REJECTED,
+} wallpaper_navigation_preview_result_t;
+
 typedef struct {
+    wallpaper_navigation_preview_result_t result;
+    wallpaper_runtime_neighbor_t neighbor;
+    uint64_t session_epoch;
+    uint32_t selection_generation;
+} wallpaper_navigation_preview_t;
+
+typedef enum {
+    WALLPAPER_NAV_RELEASE_SUBMITTED_READY = 0,
+    WALLPAPER_NAV_RELEASE_QUEUED_READY,
+    WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED,
+    WALLPAPER_NAV_RELEASE_REJECTED_FULL,
+    WALLPAPER_NAV_RELEASE_REJECTED_BLOCKED,
+    WALLPAPER_NAV_RELEASE_REJECTED_STALE,
+} wallpaper_navigation_release_result_t;
+
+typedef enum {
+    WALLPAPER_NAV_PRESENTATION_COMPLETED = 0,
+    WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED,
+    WALLPAPER_NAV_PRESENTATION_ALLOCATION_FAILED,
+    WALLPAPER_NAV_PRESENTATION_PREEMPTED,
+    WALLPAPER_NAV_PRESENTATION_TIMEOUT_RECOVERED,
+} wallpaper_navigation_presentation_result_t;
+
+typedef enum {
+    WALLPAPER_NAV_PREEMPT_SETTINGS = 0,
+    WALLPAPER_NAV_PREEMPT_REBIND_MODAL,
+    WALLPAPER_NAV_PREEMPT_DELETE,
+    WALLPAPER_NAV_PREEMPT_LEAVE,
+} wallpaper_navigation_preempt_reason_t;
+
+typedef struct {
+    uint64_t session_epoch;
+    uint32_t gesture_id;
+    uint32_t presentation_generation;
+    wallpaper_runtime_neighbor_t target;
+} wallpaper_view_navigation_presentation_t;
+
+typedef struct {
+    wallpaper_navigation_preview_result_t (*navigation_preview)(
+        uint32_t gesture_id, int8_t direction,
+        wallpaper_navigation_preview_t *preview, void *context);
+    wallpaper_navigation_release_result_t (*navigation_release)(
+        uint32_t gesture_id, int8_t direction,
+        const wallpaper_navigation_preview_t *preview,
+        uint32_t presentation_generation, uint64_t release_ms,
+        void *context);
+    void (*navigation_presentation_terminal)(
+        uint64_t session_epoch, uint32_t gesture_id,
+        uint32_t presentation_generation,
+        wallpaper_navigation_presentation_result_t result,
+        void *context);
     bool (*swipe_begin)(
         int8_t direction, wallpaper_view_neighbor_t *neighbor,
         void *context);
@@ -112,6 +169,11 @@ bool wallpaper_view_render_carousel(
 bool wallpaper_view_interaction_active(void);
 void wallpaper_view_apply_semantic_ack(
     const wallpaper_view_semantic_ack_t *ack);
+bool wallpaper_view_present_queued(
+    const wallpaper_view_navigation_presentation_t *presentation);
+wallpaper_navigation_presentation_result_t
+wallpaper_view_cancel_navigation_presentation(
+    wallpaper_navigation_preempt_reason_t reason);
 void wallpaper_view_set_hold_progress(bool active, uint8_t percent);
 bool wallpaper_view_set_preview_frame(
     const lv_image_dsc_t *image, uint8_t slot, uint32_t sequence);
