@@ -930,6 +930,8 @@ Review gate: spec reviewer maps every admission condition, receipt transition, d
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_runtime.c`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_view.h`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_view.c`
+- Modify: `esp32/tests/host/fakes/include/lvgl.h`
+- Modify: `esp32/tests/host/fakes/fake_lvgl.c`
 - Modify: `esp32/tests/host/wallpaper_runtime_test.c`
 - Modify: `esp32/tests/host/app_interaction_bindings_test.c`
 - Modify: `esp32/tests/architecture/launcher-wallpaper-layering.test.ps1`
@@ -1182,6 +1184,7 @@ static void occupy_all_fake_animation_slots(void) {
 static void run_view_navigation_case(const view_navigation_case_t *test,
     int lock_px, int elastic_px, int commit_px, int settle_ms) {
     fake_lvgl_reset(); view_navigation_log_t log = {.test=test};
+    fake_lvgl_set_tick(1234U);
     lv_obj_t *screen = lv_obj_create(NULL);
     wallpaper_view_callbacks_t cb = {.navigation_preview=view_case_preview,
         .navigation_release=view_case_release,
@@ -1229,6 +1232,22 @@ static void test_wallpaper_view_navigation_matrix(void) {
         run_view_navigation_case(&k_view_cases[i], 12, 40, 80, 220);
 }
 ```
+
+The host LVGL fake currently has no tick symbol. Add these exact declarations to `fakes/include/lvgl.h`:
+
+```c
+uint32_t lv_tick_get(void);
+void fake_lvgl_set_tick(uint32_t tick);
+```
+
+Add `static uint32_t s_tick;` beside the other fake counters in `fake_lvgl.c`, set `s_tick=0U;` in `fake_lvgl_reset`, and add these complete bodies:
+
+```c
+uint32_t lv_tick_get(void) { return s_tick; }
+void fake_lvgl_set_tick(uint32_t tick) { s_tick=tick; }
+```
+
+In `view_case_release`, replace `(void)release_ms` with `assert(release_ms==1234U);`. Both Task 3 host targets already compile `fakes/fake_lvgl.c`; no CMake source, include-directory, or link change is required.
 
 The helper above uses the fake's captured callbacks because that fake completes animations explicitly rather than advancing a wall clock; it separately asserts every active settle duration is exactly 220 ms. The allocation-failure row exhausts fake animation slots, requires `wallpaper_view_present_queued` to return false, and expects no View terminal—the Task 4 Controller converts that synchronous false to ALLOCATION_FAILED.
 
@@ -1641,7 +1660,7 @@ Expected: direct final API tests pass; old Controller still emits only old comma
 - [ ] **Step 8: Commit and review Task 3**
 
 ```powershell
-git add -- esp32/components/ui/apps/wallpaper/wallpaper_runtime.h esp32/components/ui/apps/wallpaper/wallpaper_runtime.c esp32/components/ui/apps/wallpaper/wallpaper_view.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/tests/host/wallpaper_runtime_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
+git add -- esp32/components/ui/apps/wallpaper/wallpaper_runtime.h esp32/components/ui/apps/wallpaper/wallpaper_runtime.c esp32/components/ui/apps/wallpaper/wallpaper_view.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/tests/host/fakes/include/lvgl.h esp32/tests/host/fakes/fake_lvgl.c esp32/tests/host/wallpaper_runtime_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
 git diff --cached --check
 git commit -m "feat(ui): add single-owner wallpaper presentation APIs"
 ```
@@ -3724,7 +3743,19 @@ bool wallpaper_state_select_item(wallpaper_state_t *state,uint32_t item_id) {
 }
 ```
 
-In `task_wallpaper.h`, delete `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE`, `task_wallpaper_commit_result_t`, and the worker-result union member `commit`; `TASK_WALLPAPER_RESULT_CATALOG` with `normalized_projection` is the sole catalog/projection final. In `task_wallpaper.c`, delete the complete static definitions `navigate` and the old compatibility `select_item`, plus the `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE` branch in `apply_worker_result`. The function already uses an `if/else if` chain; insert the final navigation handlers immediately after RADIO_STOP and before PLAYBACK_REQUEST with this complete chain segment (do not introduce bare `case` labels or convert the surrounding function to a partial switch):
+In `task_wallpaper.h`, delete `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE`, `task_wallpaper_commit_result_t`, and the worker-result union member `commit`; `TASK_WALLPAPER_RESULT_CATALOG` with `normalized_projection` is the sole catalog/projection final. In `task_wallpaper.c`, first delete this entire contiguous old handler range, from the NEXT branch opener through the SELECT call's final `);`; leave the following shared `} else if (command->type == APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) {` line in place for the replacement below:
+
+```c
+    } else if (command->type == APP_UI_CMD_WALLPAPER_NEXT_PAGE) {
+        changed = navigate(task, true);
+    } else if (command->type == APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE) {
+        changed = navigate(task, false);
+    } else if (command->type == APP_UI_CMD_WALLPAPER_SELECT) {
+        changed = select_item(
+            task, command->payload.wallpaper_select.item_id);
+```
+
+After that deletion, RADIO_STOP closes immediately against PLAYBACK_REQUEST. Delete the complete static definitions `navigate` and the old compatibility `select_item`, plus the `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE` branch in `apply_worker_result`; only then delete the three enum identifiers and `wallpaper_select` union member. Replace the now-adjacent PLAYBACK_REQUEST condition line with the final navigation chain below. The function remains an `if/else if` chain; do not introduce bare `case` labels or convert it to a partial switch:
 
 ```c
     } else if(command->type==
@@ -3746,7 +3777,9 @@ In `task_wallpaper.h`, delete `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE`, `task_wal
 
 Replace the original `} else if (command->type == APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) {` line with this block. The first line closes RADIO_STOP; the last line opens the same PLAYBACK_REQUEST branch, whose complete original body and playback/delete/hold tail remain directly below it.
 
-Replace the three remaining old COMMIT_COMPLETE fixtures at `domain_models_test.c:760`, `domain_models_test.c:1062`, and `app_interaction_bindings_test.c:6666` with the helper and LOAD/final driver below. Put both complete static definitions in `domain_models_test.c` and independently put both complete static definitions in `app_interaction_bindings_test.c`; neither translation unit references a static helper from the other:
+Only `test_wallpaper_task_bounds_worker_results_and_refreshes_after_commit` remains after the Task 5 test migration and needs a normalized final helper. `test_wallpaper_command_backpressure_has_no_partial_transition` is deleted as a complete function by Step 3 and has no final-fixture edit. `test_wallpaper_delete_business_serialization` has only a DELETE_ITEM request and no projection LOAD; remove its `commit_during_delete` initializer/enqueue/tick block and retain the immediately following `assert(!task_wallpaper_take_worker_command(&pending,&worker_command));` plus `assert(wallpaper_delete_owner_active(&pending));`. Do not create a normalized final in that delete-owner test.
+
+Add these complete definitions only to `domain_models_test.c`:
 
 ```c
 static task_wallpaper_worker_result_t final_projection_result(
@@ -3787,39 +3820,30 @@ static void finish_captured_load(task_wallpaper_t *task,
 }
 ```
 
-Use these exact call sites in the two translation units; do not synthesize a final without a LOAD identity:
+In `test_wallpaper_task_bounds_worker_results_and_refreshes_after_commit`, keep the first call that consumes the upload-refresh LOAD and capture the value immediately. Replace its old assertion/final section with this exact order; `finish_captured_load` receives that saved value and never calls `task_wallpaper_take_worker_command`:
 
 ```c
-/* domain_models_test.c: result-drain fixture formerly at line 760 */
-task_wallpaper_worker_command_t domain_load_one={0};
-assert(task_wallpaper_take_worker_command(&task,&domain_load_one));
-assert(domain_load_one.type==TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
-app_ui_msg_t domain_projection_one=APP_UI_MSG_INITIALIZER(
+const task_wallpaper_worker_result_t upload_invalidated={
+    .catalog_epoch=task_wallpaper_catalog_epoch(&task),
+    .type=TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
+    .payload.catalog_invalidation={
+        .reason=TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT,
+        .catalog_revision=message.payload.wallpaper.carousel.catalog_revision+1U}};
+assert(task_wallpaper_enqueue_worker_result(&task,&upload_invalidated));
+assert(task_wallpaper_tick(&task,4U));
+assert(task_wallpaper_take_worker_command(&task,&worker_command));
+assert(worker_command.type==TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
+const task_wallpaper_worker_command_t upload_refresh_load=worker_command;
+app_ui_msg_t upload_projection=APP_UI_MSG_INITIALIZER(
     APP_ID_WALLPAPER,APP_UI_STATE_WALLPAPER);
-domain_projection_one.payload.wallpaper.carousel=task.state.carousel;
+upload_projection.payload.wallpaper.carousel=task.state.carousel;
+upload_projection.payload.wallpaper.carousel.catalog_revision=
+    upload_invalidated.payload.catalog_invalidation.catalog_revision;
 finish_captured_load(
-    &task,&domain_load_one,&domain_projection_one,4U);
-
-/* domain_models_test.c: backpressure fixture formerly at line 1062 */
-task_wallpaper_worker_command_t domain_load_two={0};
-assert(task_wallpaper_take_worker_command(&task,&domain_load_two));
-assert(domain_load_two.type==TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
-app_ui_msg_t domain_projection_two=APP_UI_MSG_INITIALIZER(
-    APP_ID_WALLPAPER,APP_UI_STATE_WALLPAPER);
-domain_projection_two.payload.wallpaper.carousel=task.state.carousel;
-finish_captured_load(
-    &task,&domain_load_two,&domain_projection_two,8U);
-
-/* app_interaction_bindings_test.c: delete-owner fixture, local pending scope */
-task_wallpaper_worker_command_t interaction_load={0};
-assert(task_wallpaper_take_worker_command(&pending,&interaction_load));
-assert(interaction_load.type==TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
-app_ui_msg_t interaction_projection=APP_UI_MSG_INITIALIZER(
-    APP_ID_WALLPAPER,APP_UI_STATE_WALLPAPER);
-interaction_projection.payload.wallpaper.carousel=pending.state.carousel;
-finish_captured_load(
-    &pending,&interaction_load,&interaction_projection,13U);
+    &task,&upload_refresh_load,&upload_projection,5U);
 ```
+
+Continue the test with CLOSE_APP at 6U and its state assertion at 6U; the old second COMMIT_COMPLETE enqueue/tick is deleted.
 
 Remove `s_wallpaper_selection_queue` from its declaration, init failure predicate, `xQueueCreate`, cleanup, delete, drain, and sink initializer in `task_runtime.c`. The final start of every Runtime tick and final event-router sink table are:
 
@@ -3920,7 +3944,7 @@ $mustBeAbsent=@{
 'esp32/components/app/domain/wallpaper/wallpaper_state.h'=@('wallpaper_state_focus_next','wallpaper_state_focus_previous','wallpaper_state_finish_transition','wallpaper_state_cancel_transition');
 'esp32/components/app/domain/wallpaper/wallpaper_state.c'=@('wallpaper_state_focus_next','wallpaper_state_focus_previous','wallpaper_state_finish_transition','wallpaper_state_cancel_transition');
 'esp32/components/app/tasks/task_wallpaper.h'=@('TASK_WALLPAPER_RESULT_COMMIT_COMPLETE','task_wallpaper_commit_result_t');
-'esp32/components/app/tasks/task_wallpaper.c'=@('static bool navigate(','static bool select_item(','TASK_WALLPAPER_RESULT_COMMIT_COMPLETE','APP_UI_CMD_WALLPAPER_NEXT_PAGE','APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE');
+'esp32/components/app/tasks/task_wallpaper.c'=@('static bool navigate(','static bool select_item(','TASK_WALLPAPER_RESULT_COMMIT_COMPLETE','APP_UI_CMD_WALLPAPER_NEXT_PAGE','APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE','APP_UI_CMD_WALLPAPER_SELECT');
 'esp32/components/app/tasks/task_runtime.c'=@('s_wallpaper_selection_queue','selection_overwrite');
 'esp32/components/app/tasks/task_runtime_command_router.h'=@('selection_overwrite','selection_context');
 'esp32/components/app/tasks/task_runtime_command_router.c'=@('selection_overwrite','APP_UI_CMD_WALLPAPER_SELECT');
@@ -3928,7 +3952,10 @@ $mustBeAbsent=@{
 'esp32/components/ui/apps/wallpaper/wallpaper_runtime.c'=@('post_select(','schedule_fallback_retry(','wallpaper_runtime_move(','wallpaper_runtime_transition(');
 'esp32/components/ui/apps/wallpaper/wallpaper_view.h'=@('WALLPAPER_VIEW_ACK_TIMEOUT_MS','wallpaper_view_semantic_ack_t','transition_complete','transition_cancel','wallpaper_view_apply_semantic_ack');
 'esp32/components/ui/apps/wallpaper/wallpaper_view.c'=@('ack_timeout_cb(','start_ack_timer(','interrupt_ack_for_new_gesture(','wallpaper_view_apply_semantic_ack(');
-'esp32/components/ui/apps/wallpaper/wallpaper_controller.c'=@('wallpaper_runtime_move(','wallpaper_runtime_transition(','wallpaper_view_apply_semantic_ack(','static void transition_complete(','static void transition_cancel(')
+'esp32/components/ui/apps/wallpaper/wallpaper_controller.c'=@('wallpaper_runtime_move(','wallpaper_runtime_transition(','wallpaper_view_apply_semantic_ack(','static void transition_complete(','static void transition_cancel(');
+'esp32/tests/host/domain_models_test.c'=@('TASK_WALLPAPER_RESULT_COMMIT_COMPLETE','APP_UI_CMD_WALLPAPER_NEXT_PAGE','APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE','APP_UI_CMD_WALLPAPER_SELECT');
+'esp32/tests/host/wallpaper_catalog_task_test.c'=@('TASK_WALLPAPER_RESULT_COMMIT_COMPLETE','APP_UI_CMD_WALLPAPER_NEXT_PAGE','APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE','APP_UI_CMD_WALLPAPER_SELECT');
+'esp32/tests/host/app_interaction_bindings_test.c'=@('TASK_WALLPAPER_RESULT_COMMIT_COMPLETE','APP_UI_CMD_WALLPAPER_NEXT_PAGE','APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE','APP_UI_CMD_WALLPAPER_SELECT')
 }
 foreach($entry in $mustBeAbsent.GetEnumerator()) {
     $text=Get-Content -Raw -LiteralPath $entry.Key
