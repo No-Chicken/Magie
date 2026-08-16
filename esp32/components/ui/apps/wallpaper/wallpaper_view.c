@@ -44,6 +44,7 @@ static bool s_interaction_active;
 static bool s_hold_cancelled;
 static bool s_navigation_requested;
 static bool s_navigation_accepted;
+static bool s_navigation_target_selected;
 static bool s_delete_reveal_requested;
 typedef enum {
     WALLPAPER_REVEAL_INTENT_IDLE = 0,
@@ -674,7 +675,7 @@ static void resolve_release(void)
         begin_horizontal_settle(false);
         return;
     }
-    if (s_data.transition_active &&
+    if ((s_data.transition_active || s_navigation_target_selected) &&
         s_data.neighbor_image != NULL) {
         begin_horizontal_settle(true);
     } else if (
@@ -841,6 +842,7 @@ static void input_event_cb(lv_event_t *event)
         s_hold_cancelled = false;
         s_navigation_requested = false;
         s_navigation_accepted = false;
+        s_navigation_target_selected = false;
         s_delete_reveal_requested = false;
         s_release_pending = false;
         s_release_wants_commit = false;
@@ -1542,6 +1544,7 @@ void wallpaper_view_apply_semantic_ack(
         s_data.neighbor_item_id = ack->neighbor_item_id;
         s_data.neighbor_direction = ack->neighbor_direction;
         s_data.transition_active = ack->transition_active;
+        s_navigation_target_selected = ack->target_selected;
         s_data.neighbor_failed = ack->neighbor_failed;
         if (s_navigation_accepted &&
             s_drag.axis ==
@@ -1848,6 +1851,7 @@ void wallpaper_view_cancel_input(void)
     s_consume_trailing_click = true;
     s_navigation_requested = false;
     s_navigation_accepted = false;
+    s_navigation_target_selected = false;
     s_delete_reveal_requested = false;
     s_release_pending = false;
     s_release_wants_commit = false;
@@ -1897,6 +1901,7 @@ void wallpaper_view_stop(void)
     s_hold_cancelled = false;
     s_navigation_requested = false;
     s_navigation_accepted = false;
+    s_navigation_target_selected = false;
     s_delete_reveal_requested = false;
     s_reveal_intent = WALLPAPER_REVEAL_INTENT_IDLE;
     s_reveal_generation = 0U;

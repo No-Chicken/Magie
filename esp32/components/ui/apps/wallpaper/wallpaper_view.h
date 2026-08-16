@@ -79,6 +79,7 @@ typedef struct {
     app_ui_wallpaper_delete_state_t delete_state;
     bool delete_blocked;
     bool transition_active;
+    bool target_selected;
     bool neighbor_failed;
 } wallpaper_view_semantic_ack_t;
 

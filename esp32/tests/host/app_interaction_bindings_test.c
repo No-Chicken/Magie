@@ -8649,6 +8649,165 @@ static void test_wallpaper_task_runtime_direction_reversal_fence(void)
     wallpaper_controller_destroy();
 }
 
+typedef enum {
+    WALLPAPER_REPEAT_ACK_BEFORE_RELEASE = 0,
+    WALLPAPER_REPEAT_RELEASE_BEFORE_ACK,
+    WALLPAPER_REPEAT_FINAL_BEFORE_RELEASE,
+} wallpaper_repeat_order_t;
+
+static void complete_wallpaper_repeat_transaction(
+    task_wallpaper_t *task, lv_obj_t *target, int8_t direction,
+    wallpaper_repeat_order_t order, uint64_t *now_ms)
+{
+    assert(task != NULL);
+    assert(target != NULL);
+    assert(direction == -1 || direction == 1);
+    assert(now_ms != NULL);
+    const app_ui_command_type_t move_type = direction > 0
+        ? APP_UI_CMD_WALLPAPER_NEXT_PAGE
+        : APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE;
+    const app_ui_command_type_t opposite_type = direction > 0
+        ? APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE
+        : APP_UI_CMD_WALLPAPER_NEXT_PAGE;
+    const int32_t release_x = direction > 0 ? 80 : 320;
+
+    reset_command_counts();
+    wallpaper_press(target, 200, 200);
+    wallpaper_move(target, release_x, 200);
+    assert(s_command_counts[move_type] == 1U);
+    assert(s_command_counts[opposite_type] == 0U);
+    const app_ui_command_t move =
+        s_command_log[s_command_log_count - 1U];
+    assert(move.type == move_type);
+    if (order == WALLPAPER_REPEAT_RELEASE_BEFORE_ACK) {
+        wallpaper_release(target, release_x, 200);
+        assert(wallpaper_view_interaction_active());
+    }
+
+    assert(task_wallpaper_handle_command(task, &move, ++*now_ms));
+    app_ui_msg_t state = {0};
+    assert(task_wallpaper_take_state(task, *now_ms, &state));
+    assert(state.payload.wallpaper.carousel.transition_active == 1U);
+    assert(state.payload.wallpaper.carousel.transition_direction ==
+           direction);
+    const uint32_t admitted_target =
+        state.payload.wallpaper.carousel.transition_target_item_id;
+    const uint16_t admitted_index =
+        state.payload.wallpaper.carousel.transition_target_visible_index;
+    wallpaper_controller_state(&state);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    const app_ui_command_t select =
+        s_command_log[s_command_log_count - 1U];
+    assert(select.type == APP_UI_CMD_WALLPAPER_SELECT);
+    assert(select.payload.wallpaper_select.item_id == admitted_target);
+
+    if (order == WALLPAPER_REPEAT_ACK_BEFORE_RELEASE) {
+        wallpaper_release(target, release_x, 200);
+    }
+    assert(task_wallpaper_handle_command(task, &select, ++*now_ms));
+    task_wallpaper_worker_command_t refresh = {0};
+    assert(task_wallpaper_take_worker_command(task, &refresh));
+    assert(refresh.type == TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
+    assert(refresh.item_id == admitted_target);
+    assert(refresh.selected_visible_index == admitted_index);
+    app_ui_msg_t settled = wallpaper_carousel_message(
+        admitted_target, admitted_index, 3U);
+    settled.payload.wallpaper.carousel.catalog_revision =
+        state.payload.wallpaper.carousel.catalog_revision + 1U;
+    const task_wallpaper_worker_result_t final_catalog = {
+        .catalog_epoch = refresh.catalog_epoch,
+        .type = TASK_WALLPAPER_RESULT_CATALOG,
+        .payload.catalog = {
+            .request_sequence = refresh.request_sequence,
+            .custom_capacity = 8U,
+            .carousel = settled.payload.wallpaper.carousel,
+        },
+    };
+    assert(task_wallpaper_enqueue_worker_result(task, &final_catalog));
+    assert(task_wallpaper_tick(task, ++*now_ms));
+    assert(task_wallpaper_take_state(task, *now_ms, &state));
+    assert(state.payload.wallpaper.carousel.transition_active == 0U);
+    assert(state.payload.wallpaper.carousel.selected_item_id ==
+           admitted_target);
+    wallpaper_controller_state(&state);
+
+    if (order == WALLPAPER_REPEAT_FINAL_BEFORE_RELEASE) {
+        assert(wallpaper_view_interaction_active());
+        assert(wallpaper_runtime_shared()->transaction_phase ==
+               WALLPAPER_TRANSACTION_SELECT_POSTED);
+        wallpaper_release(target, release_x, 200);
+        assert(fake_lvgl_active_animation_count() == 2U);
+    }
+    fake_lvgl_finish_animations();
+    assert(s_command_counts[move_type] == 1U);
+    assert(s_command_counts[opposite_type] == 0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 1U);
+    assert(!wallpaper_view_interaction_active());
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           WALLPAPER_TRANSACTION_IDLE);
+}
+
+static void test_wallpaper_task_runtime_repeated_swipes_reopen(void)
+{
+    fake_lvgl_reset();
+    reset_command_counts();
+    reset_wallpaper_image_fake();
+    task_wallpaper_t task;
+    task_wallpaper_init(&task);
+    app_ui_command_t request = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
+    request.sequence = 1U;
+    assert(task_wallpaper_handle_command(&task, &request, 1U));
+    task_wallpaper_worker_command_t worker = {0};
+    assert(task_wallpaper_take_worker_command(&task, &worker));
+    assert(worker.type == TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
+    app_ui_command_t open = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_OPEN_APP);
+    open.sequence = 2U;
+    assert(task_wallpaper_handle_command(&task, &open, 2U));
+    const app_ui_msg_t fixture =
+        wallpaper_carousel_message(100U, 0U, 3U);
+    const task_wallpaper_worker_result_t catalog = {
+        .catalog_epoch = worker.catalog_epoch,
+        .type = TASK_WALLPAPER_RESULT_CATALOG,
+        .payload.catalog = {
+            .request_sequence = worker.request_sequence,
+            .custom_capacity = 8U,
+            .carousel = fixture.payload.wallpaper.carousel,
+        },
+    };
+    assert(task_wallpaper_enqueue_worker_result(&task, &catalog));
+    assert(task_wallpaper_tick(&task, 3U));
+    app_ui_msg_t state = {0};
+    assert(task_wallpaper_take_state(&task, 3U, &state));
+
+    lv_obj_t *const screen = lv_obj_create(NULL);
+    build_and_enter_wallpaper_controller(screen);
+    wallpaper_controller_state(&state);
+    wallpaper_finish_cache_warm();
+    lv_obj_t *const face = fake_lvgl_child_at(screen, 0U);
+    lv_obj_t *const target = wallpaper_target(face);
+    const size_t loads_before = s_wallpaper_load_count;
+    const size_t releases_before = s_wallpaper_release_count;
+    uint64_t now_ms = 3U;
+
+    complete_wallpaper_repeat_transaction(
+        &task, target, 1, WALLPAPER_REPEAT_ACK_BEFORE_RELEASE,
+        &now_ms);
+    complete_wallpaper_repeat_transaction(
+        &task, target, -1, WALLPAPER_REPEAT_RELEASE_BEFORE_ACK,
+        &now_ms);
+    complete_wallpaper_repeat_transaction(
+        &task, target, 1, WALLPAPER_REPEAT_FINAL_BEFORE_RELEASE,
+        &now_ms);
+
+    assert(s_wallpaper_load_count == loads_before);
+    assert(s_wallpaper_release_count == releases_before);
+    wallpaper_controller_leave();
+    wallpaper_controller_destroy();
+    lv_obj_delete(screen);
+}
+
 static void test_management_destroy_without_build_is_idempotent(void)
 {
     fake_lvgl_reset();
@@ -9058,6 +9217,7 @@ int main(void)
     test_wallpaper_ack_timer_lifecycle_is_idempotent();
     test_wallpaper_real_direction_reversal_rebounds();
     test_wallpaper_task_runtime_direction_reversal_fence();
+    test_wallpaper_task_runtime_repeated_swipes_reopen();
     test_wallpaper_real_vertical_delete_and_pending_precedence();
     test_wallpaper_drag_trailing_click_preserves_reveal();
     test_wallpaper_carousel_initial_full_cache();

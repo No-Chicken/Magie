@@ -797,6 +797,13 @@ static void apply_interaction_semantic_ack(
         .transition_active =
             state->carousel.transition_active != 0U,
     };
+    ack.target_selected =
+        !ack.transition_active && s_presented_neighbor_id != 0U &&
+        s_runtime.transaction_phase ==
+            WALLPAPER_TRANSACTION_SELECT_POSTED &&
+        s_runtime.pending_item_id == s_presented_neighbor_id &&
+        state->carousel.selected_item_id == s_presented_neighbor_id &&
+        state->carousel.current.item.item_id == s_presented_neighbor_id;
     if (ack.transition_active) {
         const app_ui_wallpaper_item_t *target =
             resolve_visible_index_from(
