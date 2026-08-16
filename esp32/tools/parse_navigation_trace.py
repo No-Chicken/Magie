@@ -209,7 +209,12 @@ for summary_event in summaries:
     require(applied <= submitted + queued, "summary applied bound")
     require(task_rejected == 0, "Task rejected trace")
     require(degraded == 0, "Task degraded trace")
-    require(presented <= applied, "summary presented bound")
+    prefix_presents = [
+        event
+        for event in events
+        if event[1] == "present" and event[0] < summary_event[0]
+    ]
+    require(presented == len(prefix_presents), "summary presented profile")
     require(pending == q - rejected - presented - task_rejected - degraded,
             "summary pending profile")
     if previous_counters is not None:

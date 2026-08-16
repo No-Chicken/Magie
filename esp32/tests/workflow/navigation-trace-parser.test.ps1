@@ -86,11 +86,14 @@ $terminalBeforeFinal=@(
     'EEBADGE_NAV_SUBMIT session=17 gesture=81 request=91 digest=00000091',
     'EEBADGE_NAV_TASK session=17 request=91 digest=00000091 result=accepted reason=none',
     'EEBADGE_NAV_PRESENT session=17 gesture=81 request=91 result=completed',
-    'EEBADGE_NAV_SUMMARY qualified=1 submitted=1 queued=0 rejected=0 task_applied=0 task_rejected=0 task_degraded=0 presented=0 pending=1',
+    'EEBADGE_NAV_SUMMARY qualified=1 submitted=1 queued=0 rejected=0 task_applied=1 task_rejected=0 task_degraded=0 presented=1 pending=0',
     'EEBADGE_NAV_TASK session=17 request=91 digest=00000091 result=applied reason=none',
     'EEBADGE_NAV_SUMMARY qualified=1 submitted=1 queued=0 rejected=0 task_applied=1 task_rejected=0 task_degraded=0 presented=1 pending=0'
 )
 Invoke-Parser (Write-Lines terminal-before-final-summary $terminalBeforeFinal) 1 1 0 $true
+$badPresentedPrefix=@($terminalBeforeFinal)
+$badPresentedPrefix[4]=$badPresentedPrefix[4] -replace 'presented=1 pending=0','presented=0 pending=1'
+Invoke-Parser (Write-Lines summary-presented-prefix $badPresentedPrefix) 1 1 0 $false
 $nonOneBase=New-ValidTrace 20 20 0 4001 9
 Invoke-Parser (Write-Lines non-one-gesture-base $nonOneBase) 20 20 0 $true
 $multipleSummary=@($normal[0..4]) +
@@ -181,4 +184,4 @@ $realPresentIndex=[Array]::FindIndex($duplicateRealPresent,[Predicate[string]]{p
 $duplicateRealPresent=$duplicateRealPresent[0..$realPresentIndex]+$duplicateRealPresent[$realPresentIndex]+$duplicateRealPresent[($realPresentIndex+1)..($duplicateRealPresent.Count-1)]
 Invoke-Parser (Write-Lines duplicate-real-present $duplicateRealPresent) 1 1 0 $false
 Remove-Item -LiteralPath $temp -Recurse -Force
-Write-Output 'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=3 pass=7 mutations=22 prefix=esp_logi'
+Write-Output 'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=3 pass=7 mutations=23 prefix=esp_logi'

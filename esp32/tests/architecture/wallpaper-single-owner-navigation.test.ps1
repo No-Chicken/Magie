@@ -367,7 +367,9 @@ foreach($enabledRegression in @(
     'test_wallpaper_failed_selected_falls_forward_to_ready();',
     'test_wallpaper_carousel_initial_full_cache();',
     'test_carousel_release_and_fresh_visit_are_balanced();',
-    'test_wallpaper_deferred_failed_selection_deletes_visible_fallback();')) {
+    'test_wallpaper_deferred_failed_selection_deletes_visible_fallback();',
+    'test_navigation_new_visit_build_reclaims_commit();',
+    'test_navigation_one_item_rebounds_without_commit();')) {
     if($wallpaperBindings -notmatch ('(?m)^\s{4}'+[regex]::Escape($enabledRegression)+'\s*$')) {
         throw "Required enabled regression is not called: $enabledRegression"
     }
@@ -382,24 +384,110 @@ $dispositions=[regex]::Matches($wallpaperBindings,
 if($dispositions.Count-ne 41) {
     throw "Expected 41 truthful legacy test dispositions, found $($dispositions.Count)"
 }
+$expectedLegacyTests=@(
+    'test_rebind_modal_closes_admitted_delete_reveal',
+    'test_rebind_modal_closes_authoritatively_open_delete',
+    'test_rebind_modal_closes_admitted_reveal_after_reverse_drag',
+    'test_rebind_move_cancel_retries_then_waits_for_idle',
+    'test_rebind_move_retry_preserves_select_posted',
+    'test_rebind_move_retry_accepts_authoritative_idle',
+    'test_rebind_delete_close_retries_and_rejects_late_revealed',
+    'test_rebind_move_cancel_retry_exhaustion_aborts_request',
+    'test_rebind_delete_close_retry_exhaustion_aborts_request',
+    'test_rebind_settlement_retry_lifecycle_rejects_late_timer',
+    'test_wallpaper_real_horizontal_cached_event_chain',
+    'test_wallpaper_cached_drag_has_no_loader_calls',
+    'test_wallpaper_real_horizontal_cancel_and_new_gesture',
+    'test_wallpaper_real_one_item_and_load_failure_rebound',
+    'test_wallpaper_horizontal_requires_ready_admitted_neighbor',
+    'test_wallpaper_authoritative_mismatch_rebounds_fail_closed',
+    'test_wallpaper_ready_authoritative_mismatch_rebinds_from_cache',
+    'test_wallpaper_uncached_authoritative_identity_fails_closed',
+    'test_wallpaper_cached_reverse_gesture_has_no_loader_calls',
+    'test_wallpaper_commit_keeps_target_visible_until_select_ack',
+    'test_wallpaper_interaction_fence_defers_latest_cache_state',
+    'test_wallpaper_interaction_fence_preserves_delete_ack',
+    'test_wallpaper_delete_pending_waits_for_real_settle',
+    'test_new_visit_build_reclaims_swipe',
+    'test_wallpaper_cancel_post_failure_retries_before_move_ack',
+    'test_wallpaper_cancel_is_queued_before_task_snapshot',
+    'test_wallpaper_commit_waits_for_task_snapshot',
+    'test_wallpaper_ack_timeout_rebounds_silent_transition',
+    'test_wallpaper_ack_timer_lifecycle_is_idempotent',
+    'test_wallpaper_real_direction_reversal_rebounds',
+    'test_wallpaper_task_runtime_direction_reversal_fence',
+    'test_wallpaper_task_runtime_repeated_swipes_reopen',
+    'test_wallpaper_task_runtime_press_during_commit_settle_reopens',
+    'test_wallpaper_real_vertical_delete_and_pending_precedence',
+    'test_wallpaper_drag_trailing_click_preserves_reveal',
+    'test_wallpaper_carousel_initial_full_cache',
+    'test_wallpaper_legacy_gesture_cannot_bypass_thresholds',
+    'test_wallpaper_carousel_neighbor_complete_and_cancel',
+    'test_wallpaper_carousel_repeated_wrap_stays_bounded',
+    'test_carousel_release_and_fresh_visit_are_balanced',
+    'test_wallpaper_deferred_failed_selection_deletes_visible_fallback')
+$actualLegacyTests=@($dispositions|ForEach-Object{$_.Groups[2].Value})
+if(@($actualLegacyTests|Select-Object -Unique).Count-ne 41 -or
+   @(Compare-Object $expectedLegacyTests $actualLegacyTests).Count-ne 0) {
+    throw 'Legacy dispositions are not a one-to-one mapping of the original 41 tests'
+}
+function Get-StaticVoidBody([string]$Name) {
+    $body=[regex]::Match($wallpaperBindings,
+        ('(?ms)^static\s+void\s+'+[regex]::Escape($Name)+
+         '\s*\([^)]*\)\s*\{.*?^\}'))
+    if($body.Success){return $body.Value}
+    return ''
+}
+function Test-PositiveDeletedTokenDependency(
+    [string]$Legacy,[string]$Token) {
+    if($Token-notin @(
+        'APP_UI_CMD_WALLPAPER_NEXT_PAGE',
+        'APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE',
+        'APP_UI_CMD_WALLPAPER_SELECT')) {
+        return $false
+    }
+    $root=Get-StaticVoidBody $Legacy
+    if([string]::IsNullOrEmpty($root)){return $false}
+    $scopes=@($root)
+    foreach($call in @([regex]::Matches($root,'\b([A-Za-z_]\w*)\s*\(')|
+            ForEach-Object{$_.Groups[1].Value}|Select-Object -Unique)) {
+        $helper=Get-StaticVoidBody $call
+        if(-not [string]::IsNullOrEmpty($helper)){$scopes+=$helper}
+    }
+    $escaped=[regex]::Escape($Token)
+    foreach($scope in $scopes) {
+        if(-not $scope.Contains($Token)){continue}
+        if($scope-match
+            ('(?s)(?:s_command_counts\s*\[\s*'+$escaped+
+             '\s*\]\s*(?:==|>=|>)\s*[1-9]\d*U|\.type\s*==\s*'+
+             $escaped+'|assert_only_wallpaper_item_command\s*\(\s*'+
+             $escaped+')')) {
+            return $true
+        }
+        if($scope-match ('(?s)(?:\?|:)\s*'+$escaped+'\b') -and
+           $scope-match
+              's_command_counts\s*\[\s*move_type\s*\]\s*==\s*1U' -and
+           $scope-match '\.type\s*==\s*move_type') {
+            return $true
+        }
+    }
+    return $false
+}
 foreach($disposition in $dispositions) {
     $kind=$disposition.Groups[1].Value
     $legacy=$disposition.Groups[2].Value
     $evidence=$disposition.Groups[3].Value
     if($kind-ne 'TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY') {
+        if(($kind-eq 'TASK4_LEGACY_TEST_ENABLED') -ne ($legacy-eq $evidence)) {
+            throw "Legacy disposition kind/evidence mismatch: $legacy -> $evidence"
+        }
         if($wallpaperBindings -notmatch
             ('(?m)^\s{4}'+[regex]::Escape($evidence)+'\(\);\s*$')) {
             throw "Enabled/migrated legacy coverage is not called: $legacy -> $evidence"
         }
         continue
     }
-    $legacyBody=[regex]::Match($wallpaperBindings,
-        ('(?s)static\s+void\s+'+[regex]::Escape($legacy)+'\s*\([^)]*\)\s*\{.*?^\}'),
-        [Text.RegularExpressions.RegexOptions]::Multiline)
-    if(-not $legacyBody.Success -or
-       -not $legacyBody.Value.Contains($evidence) -or
-       $legacyBody.Value -notmatch
-          '(?:s_command_counts\s*\[|\.type\s*==|assert_only_wallpaper_item_command)') {
+    if(-not (Test-PositiveDeletedTokenDependency $legacy $evidence)) {
         throw "Task 5 disposition lacks an exact positive old-token dependency: $legacy -> $evidence"
     }
 }
@@ -431,6 +519,7 @@ foreach($realTraceSeam in @(
     'worker-first',
     'later-local-reject',
     'terminal-before-final-summary',
+    'summary-presented-prefix',
     'duplicate-real-present',
     'applied-without-accepted',
     'task-rejected',
@@ -443,7 +532,7 @@ $traceWorkflowOutput=& powershell.exe -NoProfile -ExecutionPolicy Bypass `
     -File $traceWorkflowPath
 if($LASTEXITCODE-ne 0 -or
    ($traceWorkflowOutput -join "`n") -notmatch
-       'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=3 pass=7 mutations=22') {
+       'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=3 pass=7 mutations=23') {
     throw 'Architecture gate did not execute the real trace producer/parser mutations'
 }
 $preemptStart = $wallpaperController.IndexOf(

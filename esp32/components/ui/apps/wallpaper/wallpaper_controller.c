@@ -2562,7 +2562,9 @@ void wallpaper_controller_set_settings_obscured(bool obscured)
         wallpaper_navigation_controller_private_t *n =
             &s_controller.navigation;
         n->input_enabled = navigation_input_may_enable();
-        render();
+        if (!navigation_promoted_visual_is_pending()) {
+            render();
+        }
         consider_fifo(n->last_now_ms);
     }
 }
@@ -2695,8 +2697,8 @@ static void apply_state_message(const app_ui_msg_t *message)
         }
     }
     if (
-        rebind_active_for(&incoming) &&
-        navigation_promoted_visual_is_pending()) {
+        navigation_promoted_visual_is_pending() &&
+        incoming.exit_requested == 0U && incoming.page != 0U) {
         wallpaper_runtime_state_deferred(&s_runtime, message);
         s_state = incoming;
         s_state_sequence = message->sequence;
@@ -2704,7 +2706,8 @@ static void apply_state_message(const app_ui_msg_t *message)
         if (preview_snapshot().active) {
             preview_stop();
         }
-        wallpaper_runtime_set_obscured(&s_runtime, true);
+        wallpaper_runtime_set_obscured(
+            &s_runtime, management_obscured(&incoming));
         return;
     }
     wallpaper_runtime_state(&s_runtime, message);
