@@ -95,6 +95,7 @@ $viewHeader = Read-UiFile 'apps/wallpaper/wallpaper_view.h'
 $wallpaperView = Read-UiFile 'apps/wallpaper/wallpaper_view.c'
 $wallpaperApp = Read-UiFile 'apps/wallpaper/wallpaper_app.c'
 $globalSettings = Read-UiFile 'pages/ui_global_settings_sheet.c'
+$settingsBridge = Read-UiFile 'pages/ui_global_settings_bridge.c'
 $settingsPanel = Read-UiFile 'pages/ui_settings_panel.c'
 $rebindModal = Read-UiFile 'pages/ui_wallpaper_rebind_modal.c'
 $assetRegistry = Read-UiFile 'assets/wallpaper/wallpaper_asset_registry.c'
@@ -479,10 +480,50 @@ foreach ($compatibilityContract in @(
         throw "Task 3 compatibility contract removed early: $compatibilityContract"
     }
 }
-if ($controller -match
-        'navigation_preview|navigation_release|wallpaper_view_present_queued|' +
-        'wallpaper_runtime_resolve_neighbor|wallpaper_runtime_resolve_item') {
-    throw 'Task 3 switched the production Controller before Task 4'
+foreach ($controllerContract in @(
+    '.navigation_preview = navigation_preview',
+    '.navigation_release = navigation_release',
+    '.navigation_presentation_terminal = navigation_presentation_terminal',
+    'wallpaper_runtime_resolve_neighbor',
+    'wallpaper_runtime_resolve_item',
+    'wallpaper_view_present_queued',
+    'APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT',
+    'APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS')) {
+    if (-not $controller.Contains($controllerContract)) {
+        throw "Task 4 Controller switch missing: $controllerContract"
+    }
+}
+foreach ($oldCaller in @(
+    ('wallpaper_runtime_' + 'move'),
+    ('wallpaper_runtime_' + 'transition'),
+    ('transition_' + 'complete'),
+    ('transition_' + 'cancel'))) {
+    if ($controller.Contains($oldCaller)) {
+        throw "Task 4 Controller still calls split navigation: $oldCaller"
+    }
+}
+
+$routeState = $uiSource.IndexOf('app_registry_route_state(&message)')
+$rebindState = $uiSource.IndexOf('ui_wallpaper_rebind_modal_state(&message)')
+$closerTick = $uiSource.IndexOf('wallpaper_navigation_session_closer_tick(now_ms)')
+$controllerTick = $uiSource.IndexOf('wallpaper_controller_navigation_tick(now_ms)')
+if ($routeState -lt 0 -or $rebindState -lt 0 -or $closerTick -lt 0 -or
+    $controllerTick -lt 0 -or $routeState -gt $rebindState -or
+    $rebindState -gt $closerTick -or $closerTick -gt $controllerTick) {
+    throw 'UI poll is not state-first, session-closer-next, Controller-tick-last'
+}
+if ($settingsBridge.IndexOf('wallpaper_controller_preempt_navigation') -lt 0 -or
+    $settingsBridge.IndexOf('wallpaper_controller_preempt_navigation') -gt
+        $settingsBridge.IndexOf('wallpaper_controller_set_settings_obscured')) {
+    throw 'Settings bridge does not preempt navigation before obscuring Runtime'
+}
+if ($rebindModal -notmatch
+        'message->sequence\s*-\s*s_state_sequence\)\s*<=\s*0') {
+    throw 'Rebind modal does not reject equal/stale state before preemption'
+}
+if ($uiCmake -notmatch
+        'EEBADGE_NAVIGATION_TRACE\s*=\s*1') {
+    throw 'Firmware UI component omitted navigation trace production'
 }
 
 $productionWallpaper = $controller + "`n" + $runtime +

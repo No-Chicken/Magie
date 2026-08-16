@@ -328,11 +328,15 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_controller.c)
 target_sources(app_interaction_bindings_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_runtime_command_router.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c)
 
 target_compile_features(app_interaction_bindings_test PRIVATE c_std_11)
 target_compile_options(app_interaction_bindings_test PRIVATE
     -Wall -Wextra -Werror)
+target_compile_definitions(app_interaction_bindings_test PRIVATE
+    EEBADGE_NAVIGATION_TRACE=1)
 target_include_directories(app_interaction_bindings_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include

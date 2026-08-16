@@ -5,9 +5,14 @@
 static void settings_obscured_changed(bool obscured, void *context)
 {
     (void)context;
-    if (wallpaper_controller_visit_active()) {
-        wallpaper_controller_set_settings_obscured(obscured);
+    if (!wallpaper_controller_visit_active()) {
+        return;
     }
+    if (obscured) {
+        wallpaper_controller_preempt_navigation(
+            WALLPAPER_NAV_PREEMPT_SETTINGS);
+    }
+    wallpaper_controller_set_settings_obscured(obscured);
 }
 
 static const ui_global_settings_sheet_callbacks_t s_callbacks = {

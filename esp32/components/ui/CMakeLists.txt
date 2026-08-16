@@ -77,6 +77,9 @@ idf_component_register(
     REQUIRES lvgl bsp_eebadge app_events svc
     PRIV_REQUIRES esp_timer)
 
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    EEBADGE_NAVIGATION_TRACE=1)
+
 # lv_i18n.h/.c are generated from i18n/strings.csv. Keep registration above
 # literal/declarative for the architecture gate and perform generation only in
 # ESP-IDF's real build pass.

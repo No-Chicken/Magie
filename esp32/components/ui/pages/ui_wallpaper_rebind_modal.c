@@ -243,7 +243,7 @@ void ui_wallpaper_rebind_modal_state(const app_ui_msg_t *message)
 {
     if (!message_valid(message) ||
         (s_state_seen &&
-         (int32_t)(message->sequence - s_state_sequence) < 0)) {
+         (int32_t)(message->sequence - s_state_sequence) <= 0)) {
         return;
     }
     s_state_sequence = message->sequence;

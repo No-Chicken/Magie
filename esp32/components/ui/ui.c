@@ -18,6 +18,7 @@
 
 #include "app_events.h"
 #include "bsp_eebadge.h"
+#include "esp_timer.h"
 #include "lvgl.h"
 
 static void global_settings_page_will_leave(
@@ -44,24 +45,26 @@ static void ensure_global_settings(void)
 
 /* Channel 1: drain the business->UI data queue. This timer callback runs in
    the LVGL task, so updating widgets here needs no display lock. */
-static void ui_poll_timer(lv_timer_t *t)
+static void ui_poll_timer(lv_timer_t *timer)
 {
-    (void)t;
+    (void)timer;
     ensure_global_settings();
-    app_ui_msg_t msg;
-    while (app_ui_receive(&msg, 0) == ESP_OK) {
-        if (msg.type == APP_UI_STATE_BATTERY) {
+    app_ui_msg_t message;
+    while (app_ui_receive(&message, 0U) == ESP_OK) {
+        if (message.type == APP_UI_STATE_BATTERY) {
             ui_global_settings_sheet_set_battery(
-                msg.payload.battery.percent);
+                message.payload.battery.percent);
             continue;
         }
-        if (msg.type == APP_UI_STATE_WALLPAPER) {
-            (void)app_registry_route_state(&msg);
-            ui_wallpaper_rebind_modal_state(&msg);
-            continue;
+        (void)app_registry_route_state(&message);
+        if (message.type == APP_UI_STATE_WALLPAPER) {
+            ui_wallpaper_rebind_modal_state(&message);
         }
-        (void)app_registry_route_state(&msg);
     }
+    const uint64_t now_ms =
+        (uint64_t)esp_timer_get_time() / 1000U;
+    wallpaper_navigation_session_closer_tick(now_ms);
+    wallpaper_controller_navigation_tick(now_ms);
 }
 
 /* Channel 2: 广播事件 -> 当前页。这个 handler 跑在 event loop 任务里

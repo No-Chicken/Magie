@@ -129,9 +129,8 @@ if ($reserve -lt 0 -or $install -lt 0 -or $receipt -lt 0 -or
     $install -gt $receipt -or $receipt -gt $commitQueue) {
     throw 'Wallpaper COMMIT admission is not reserve/install/receipt/queue atomic'
 }
-if ($ui -match '\bAPP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT\b' -or
-    $ui -match 'navigation\.receipt\s*=') {
-    throw 'Task 2 UI must not originate COMMIT or own canonical receipts'
+if ($ui -match 'navigation\.receipt\s*=') {
+    throw 'UI must not own canonical navigation receipts'
 }
 
 $closer = Get-Content -Raw (
@@ -210,15 +209,92 @@ foreach ($compatibilityContract in @(
         throw "Task 3 removed compatibility before the Controller switch: $compatibilityContract"
     }
 }
-if ($wallpaperController -match
-        'navigation_preview|navigation_release|wallpaper_view_present_queued|' +
-        'wallpaper_runtime_resolve_neighbor|wallpaper_runtime_resolve_item') {
-    throw 'Task 3 production Controller switched before Task 4'
+function Assert-Task4ControllerText {
+    param([Parameter(Mandatory = $true)][string]$Source)
+
+    foreach ($required in @(
+            '.navigation_preview = navigation_preview',
+            '.navigation_release = navigation_release',
+            '.navigation_presentation_terminal = navigation_presentation_terminal',
+            'active_commit_payload_valid',
+            'WALLPAPER_NAVIGATION_QUEUE_CAPACITY',
+            'wallpaper_controller_navigation_tick',
+            'wallpaper_controller_navigation_snapshot',
+            'wallpaper_navigation_session_closer_request_begin',
+            'wallpaper_navigation_session_closer_request_end',
+            'APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT',
+            'APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS')) {
+        if (-not $Source.Contains($required)) {
+            throw "Task 4 Controller ownership seam missing: $required"
+        }
+    }
+    foreach ($forbidden in @(
+            ('wallpaper_runtime_' + 'move'),
+            ('wallpaper_runtime_' + 'transition'),
+            ('transition_' + 'complete'),
+            ('transition_' + 'cancel'),
+            'APP_UI_CMD_WALLPAPER_NEXT_PAGE',
+            'APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE',
+            'APP_UI_CMD_WALLPAPER_SELECT')) {
+        if ($Source.Contains($forbidden)) {
+            throw "Task 4 Controller retained a split navigation caller: $forbidden"
+        }
+    }
+}
+
+Assert-Task4ControllerText -Source $wallpaperController
+foreach ($mutatedController in @(
+        $wallpaperController.Replace(
+            '.navigation_release = navigation_release',
+            '.navigation_release = NULL'),
+        ($wallpaperController + "`nwallpaper_runtime_$('move')();"),
+        ($wallpaperController + "`nAPP_UI_CMD_WALLPAPER_NEXT_PAGE;"))) {
+    $rejected = $false
+    try {
+        Assert-Task4ControllerText -Source $mutatedController
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw 'Task 4 Controller ownership mutation escaped the gate'
+    }
+}
+
+$controllerRelative = 'apps/wallpaper/wallpaper_controller.c'
+foreach ($commandType in @(
+        'APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT',
+        'APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS')) {
+    $producers = @()
+    $resolvedUiRoot = (Resolve-Path -LiteralPath (
+        Join-Path $projectRoot 'components/ui')).Path.TrimEnd('\', '/')
+    foreach ($sourceFile in Get-ChildItem -LiteralPath $resolvedUiRoot `
+            -Recurse -File -Filter '*.c') {
+        $source = Get-Content -Raw -LiteralPath $sourceFile.FullName
+        if ($source.Contains($commandType)) {
+            $relative = $sourceFile.FullName.Substring(
+                $resolvedUiRoot.Length).TrimStart('\', '/').Replace('\', '/')
+            $producers += $relative
+        }
+    }
+    if ($producers.Count -ne 1 -or $producers[0] -ne $controllerRelative) {
+        throw "Controller is not sole UI producer for $commandType`: $($producers -join ', ')"
+    }
+}
+
+foreach ($modelTest in @(
+        'test_navigation_two_contact_topological_orders',
+        'test_navigation_catalog_size_matrix_twenty_releases',
+        'test_navigation_capacity_thirty_three_and_rejects_thirty_four',
+        'test_navigation_deadline_and_uncertainty_matrix',
+        'test_navigation_preemption_invalidation_and_reentry_matrix')) {
+    if (-not $wallpaperBindings.Contains($modelTest)) {
+        throw "Task 4 production-coupled model coverage missing: $modelTest"
+    }
 }
 
 Write-Output (
     'EEBADGE_WALLPAPER_SINGLE_OWNER_NAVIGATION_OK ' +
     'lane=8 fifo=durable owner=task atomic=reserve-first ' +
-    'runtime=lookup-pure view=presentation-local+tuple-token-fenced ' +
-    'compatibility=retained ' +
+    'controller=serializer+sole-producer runtime=lookup-pure ' +
+    'view=presentation-local+tuple-token-fenced compatibility=dormant ' +
     'ui_boundary=public')

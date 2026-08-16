@@ -81,6 +81,9 @@ static void test_modal_waits_for_wallpaper_preemption(void)
     ui_wallpaper_rebind_modal_state(&state);
     assert(s_wallpaper_preemptions == 1U);
     assert(!ui_wallpaper_rebind_modal_visible());
+    ui_wallpaper_rebind_modal_state(&state);
+    assert(s_wallpaper_preemptions == 1U);
+    assert(!ui_wallpaper_rebind_modal_visible());
 
     s_wallpaper_preemption_ready = true;
     app_ui_msg_t newer_visible_state = state;
