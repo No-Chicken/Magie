@@ -16,7 +16,7 @@
 - Launcher remains the only startup/resident root; Wallpaper remains one Launcher-opened page; Back returns to Launcher at its preserved selected item.
 - Global top-edge down remains Settings on every page. Wallpaper non-top down remains the existing 12-pixel horizontal-first axis lock and 72-pixel delete reveal.
 - Preserve exactly three paced cache entries, native `lv_image_create()` / `lv_image_set_src()`, source-clear-before-release, and draw/delete/20 ms timeout frame retirement.
-- Task alone changes committed Wallpaper identity. Controller alone posts BEGIN/COMMIT/STATUS/END. Runtime/View never post navigation or synthesize an old-item rollback.
+- Task alone changes committed Wallpaper identity. Controller alone posts COMMIT/STATUS; the process-lifetime closer alone posts BEGIN/END. Runtime/View never post navigation or synthesize an old-item rollback.
 - `APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY == 8U` is a transport bound. `WALLPAPER_NAVIGATION_QUEUE_CAPACITY == 32U` plus one active head is the independent 33-user-intent bound.
 - Request IDs, gesture IDs, presentation generations, query nonces, timer identities, and 64-bit session epochs skip zero and use wrap-safe comparisons. Session epochs and timer identities never reset on page entry.
 - COMMIT posting retries at 20 ms for three total attempts. Admission is 500 ms. STATUS posting retries at 20 ms for three total attempts and has a second 500 ms deadline. Queue expiry is 10000 ms. Task projection attempts are 1500 ms each, at most three. Presentation is 500 ms. Native settle remains 220 ms.
@@ -36,6 +36,7 @@
 | `components/app/tasks/task_wallpaper.*` | Session, committed identity, idempotent admission, receipt/query, normalized projection, watchdog. |
 | `components/app/domain/wallpaper/wallpaper_state.*` | Projection-only carousel and preserved delete/radio/hold domain values. |
 | `components/app/services/wallpaper/wallpaper_io_worker.c` | Repository-normalized requested/replacement result construction. |
+| `components/app/services/wallpaper/wallpaper_projection_normalizer.*` | Pure repository-view-to-normalized-result seam shared by worker and host tests. |
 | `components/ui/apps/wallpaper/wallpaper_navigation_session_closer.*` | Process-lifetime END retry and successor BEGIN gate. |
 | `components/ui/apps/wallpaper/wallpaper_controller.*` | One active head, 32 FIFO intents, timers, uncertainty, anchor, preemption, tracing. |
 | `components/ui/apps/wallpaper/wallpaper_runtime.*` | Cache/player/frame lifetime and pure item/neighbor lookup only. |
@@ -74,9 +75,12 @@
 - Modify: `esp32/tests/host/fakes/include/fake_runtime.h`
 - Modify: `esp32/tests/host/wallpaper_catalog_task_test.c`
 - Modify: `esp32/tests/host/task_runtime_command_router_test.c`
+- Modify: `esp32/tests/host/app_interaction_bindings_test.c`
 - Modify: `esp32/tests/host/CMakeLists.txt`
 - Modify: `esp32/tests/architecture/component-layering.test.ps1`
 - Modify: `esp32/tests/architecture/wallpaper-value-contract.test.ps1`
+- Modify: `esp32/tests/architecture/simulator-interaction-parity.test.ps1`
+- Modify: `esp32/tests/architecture/wallpaper-ble-review.test.ps1`
 
 **Interfaces:**
 - Consumes: current ABI versions 7/11, `app_events_init/deinit`, `task_wallpaper_handle_command`, and old navigation protocol unchanged.
@@ -202,7 +206,7 @@ static void test_end_retry_gates_successor_begin(void)
 
 Also test END and BEGIN exhaustion after exactly three attempts at `t, t+20, t+40`; 499/500 ms echo deadline; equal request idempotence; different ending/successor refusal; UNAVAILABLE retains diagnostics; and a late echo cannot silently re-enable the failed visit.
 
-In host CMake add executable/custom run targets for `app_events_test`, `domain_models_test`, and the closer test so every later `*_run` command executes rather than only compiles:
+For RED, add executable/custom run targets for `app_events_test`, `domain_models_test`, and the closer test, but initially compile the closer test source alone. This lets CMake generate and makes the named target reach the expected missing-header/API compile failure instead of failing on a nonexistent production `.c`. The closer run target is `ALL` so the final `app-events-host.test.ps1` executes it during every host/all suite:
 
 ```cmake
 add_custom_target(app_events_test_run
@@ -210,27 +214,28 @@ add_custom_target(app_events_test_run
 add_custom_target(domain_models_test_run
     COMMAND $<TARGET_FILE:domain_models_test> DEPENDS domain_models_test)
 add_executable(wallpaper_navigation_session_closer_test
-    wallpaper_navigation_session_closer_test.c
-    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c)
+    wallpaper_navigation_session_closer_test.c)
 target_compile_features(wallpaper_navigation_session_closer_test PRIVATE c_std_11)
 target_compile_options(wallpaper_navigation_session_closer_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(wallpaper_navigation_session_closer_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app_events/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper)
-add_custom_target(wallpaper_navigation_session_closer_test_run
+add_custom_target(wallpaper_navigation_session_closer_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_navigation_session_closer_test>
     DEPENDS wallpaper_navigation_session_closer_test)
 ```
+
+In the same RED commit boundary, change only the ABI assertions at `app_interaction_bindings_test.c:256`, `simulator-interaction-parity.test.ps1`, and `wallpaper-ble-review.test.ps1` from 7/11 to 8/12. Retain all old transition/selection-queue assertions until Task 5; this keeps Task 1 and Task 2 linkable without prematurely claiming protocol removal.
 
 - [ ] **Step 3: Run RED**
 
 ```powershell
 cmake -S esp32/tests/host -B esp32/.cache/host-tests/app-events -G 'MinGW Makefiles' '-DEEBADGE_PROJECT_ROOT=C:/Users/landin/Desktop/kingham/EEBadge-fw-integration-main-dev/esp32'
-cmake --build esp32/.cache/host-tests/app-events --target app_events_test wallpaper_catalog_task_test_run task_runtime_command_router_test_run
+cmake --build esp32/.cache/host-tests/app-events --target app_events_test wallpaper_navigation_session_closer_test_run wallpaper_catalog_task_test_run task_runtime_command_router_test_run app_interaction_bindings_test_run
 ```
 
-Expected: compile failures name the missing new structs, digest, lane functions, and closer API. The old tests must not be edited merely to suppress these failures.
+Expected: CMake generation succeeds; the named closer target reaches compilation and fails on the missing closer header/API, while the other targets name missing structs, digest, and lane functions. The old tests must not be edited merely to suppress these failures.
 
 - [ ] **Step 4: Add the exact command/state ABI and shared digest**
 
@@ -357,6 +362,19 @@ bool app_wallpaper_navigation_command_payload_valid(
 
 Implement the digest by explicitly appending 8/4/4/4/2/2/1 little-endian bytes and applying FNV-1a initial `2166136261U`, multiplier `16777619U`; never hash a C struct or padding. Validation requires nonzero epoch/item IDs/revision, direction exactly -1/+1, all seven reserved bytes zero, and indices not `UINT16_MAX`.
 
+Now that `wallpaper_navigation.c` exists, add it exactly once to every host executable that links `task_wallpaper.c` or calls the digest:
+
+```cmake
+target_sources(app_events_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
+target_sources(wallpaper_catalog_task_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
+target_sources(domain_models_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
+target_sources(app_interaction_bindings_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
+```
+
 - [ ] **Step 5: Implement the app_events-owned durable queue and Task Runtime drain**
 
 Declare this public boundary in `app_events.h`:
@@ -396,6 +414,13 @@ static bool handle_navigation_status(task_wallpaper_t *task,
 BEGIN accepts only nonzero newer/equal epochs; END clears only exact active epoch; STATUS emits the exact query nonce and MATCH/NOT_HANDLED/DIGEST_CONFLICT/SESSION_MISMATCH without altering a canonical receipt. COMMIT still returns false in Task 1.
 
 Create the closer header with exactly the approved enum, state struct, and six signatures. Its `.c` owns one static state plus one process-lifetime monotonic timer counter, uses only `app_wallpaper_navigation_enqueue`, performs attempts at 0/20/40 ms, starts the 500 ms echo deadline only after BEGIN enqueue success, and never posts successor BEGIN before END success/exhaustion. Add the closer source to the UI component and call `wallpaper_navigation_session_closer_init()` once near the start of `ui_init()`; do not include `task_runtime.h` or any app-private header.
+
+After creating the closer `.c`, complete the already-existing RED target without duplicating it:
+
+```cmake
+target_sources(wallpaper_navigation_session_closer_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c)
+```
 
 ```c
 typedef enum {
@@ -445,10 +470,12 @@ if ($runtime -notmatch 'app_wallpaper_navigation_take' -or
 Extend `wallpaper-value-contract.test.ps1` for versions 8/12, exact sizes/offsets, pointer-free records, enum ranges, reserved bytes, digest vectors, and old compatibility fields still present. Run:
 
 ```powershell
-cmake --build esp32/.cache/host-tests/app-events --target app_events_test_run wallpaper_navigation_session_closer_test_run wallpaper_catalog_task_test_run task_runtime_command_router_test_run domain_models_test_run
+cmake --build esp32/.cache/host-tests/app-events --target app_events_test_run wallpaper_navigation_session_closer_test_run wallpaper_catalog_task_test_run task_runtime_command_router_test_run domain_models_test_run app_interaction_bindings_test_run
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/component-layering.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-value-contract.test.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/simulator-interaction-parity.test.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-ble-review.test.ps1
 ```
 
 Expected: all exit 0; queue create/delete counts account for both app_events queues; BEGIN/END/STATUS are FIFO and never enter esp-event overwrite/normal lanes; all legacy focused tests remain green.
@@ -456,7 +483,7 @@ Expected: all exit 0; queue create/delete counts account for both app_events que
 - [ ] **Step 8: Commit and review Task 1**
 
 ```powershell
-git add -- esp32/components/app_events/include/eebadge/events/wallpaper_navigation.h esp32/components/app_events/wallpaper_navigation.c esp32/components/app_events/include/eebadge/events/ui_command.h esp32/components/app_events/include/eebadge/events/ui_state.h esp32/components/app_events/include/app_events.h esp32/components/app_events/app_events.c esp32/components/app_events/CMakeLists.txt esp32/components/app/domain/wallpaper/wallpaper_state.h esp32/components/app/domain/wallpaper/wallpaper_state.c esp32/components/app/tasks/task_wallpaper.h esp32/components/app/tasks/task_wallpaper.c esp32/components/app/tasks/task_runtime.c esp32/components/app/tasks/task_runtime_command_router.c esp32/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.h esp32/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c esp32/components/ui/CMakeLists.txt esp32/components/ui/ui.c esp32/tests/host/app_events_test.c esp32/tests/host/fakes/fake_runtime.c esp32/tests/host/fakes/include/fake_runtime.h esp32/tests/host/wallpaper_navigation_session_closer_test.c esp32/tests/host/wallpaper_catalog_task_test.c esp32/tests/host/task_runtime_command_router_test.c esp32/tests/host/CMakeLists.txt esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1 esp32/tests/architecture/component-layering.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1
+git add -- esp32/components/app_events/include/eebadge/events/wallpaper_navigation.h esp32/components/app_events/wallpaper_navigation.c esp32/components/app_events/include/eebadge/events/ui_command.h esp32/components/app_events/include/eebadge/events/ui_state.h esp32/components/app_events/include/app_events.h esp32/components/app_events/app_events.c esp32/components/app_events/CMakeLists.txt esp32/components/app/domain/wallpaper/wallpaper_state.h esp32/components/app/domain/wallpaper/wallpaper_state.c esp32/components/app/tasks/task_wallpaper.h esp32/components/app/tasks/task_wallpaper.c esp32/components/app/tasks/task_runtime.c esp32/components/app/tasks/task_runtime_command_router.c esp32/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.h esp32/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c esp32/components/ui/CMakeLists.txt esp32/components/ui/ui.c esp32/tests/host/app_events_test.c esp32/tests/host/fakes/fake_runtime.c esp32/tests/host/fakes/include/fake_runtime.h esp32/tests/host/wallpaper_navigation_session_closer_test.c esp32/tests/host/wallpaper_catalog_task_test.c esp32/tests/host/task_runtime_command_router_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/CMakeLists.txt esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1 esp32/tests/architecture/component-layering.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1 esp32/tests/architecture/simulator-interaction-parity.test.ps1 esp32/tests/architecture/wallpaper-ble-review.test.ps1
 git diff --cached --check
 git commit -m "feat(events): add durable wallpaper navigation protocol"
 ```
@@ -468,14 +495,18 @@ Review gate: spec reviewer checks all ABI offsets, lane return semantics/order, 
 ### Task 2: Make Task authoritative and normalize every worker projection
 
 **Files:**
+- Create: `esp32/components/app/services/wallpaper/wallpaper_projection_normalizer.h`
+- Create: `esp32/components/app/services/wallpaper/wallpaper_projection_normalizer.c`
+- Create: `esp32/tests/host/wallpaper_projection_normalizer_test.c`
 - Modify: `esp32/components/app/tasks/task_wallpaper.h`
 - Modify: `esp32/components/app/tasks/task_wallpaper.c`
 - Modify: `esp32/components/app/domain/wallpaper/wallpaper_state.h`
 - Modify: `esp32/components/app/domain/wallpaper/wallpaper_state.c`
 - Modify: `esp32/components/app/services/wallpaper/wallpaper_io_worker.c`
+- Modify: `esp32/components/app/CMakeLists.txt`
 - Modify: `esp32/tests/host/wallpaper_catalog_task_test.c`
 - Modify: `esp32/tests/host/domain_models_test.c`
-- Modify: `esp32/tests/host/wallpaper_transfer_service_test.c`
+- Modify: `esp32/tests/host/CMakeLists.txt`
 - Modify: `esp32/tests/architecture/wallpaper-capacity-worker.test.ps1`
 - Modify: `esp32/tests/architecture/wallpaper-value-contract.test.ps1`
 - Modify: `esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1`
@@ -548,9 +579,22 @@ Write cases for valid COMMIT: state is immediately `ACCEPTED/projecting=1`, comm
 
 Drive deadlines at 1499/1500 ms: latest final available at 1500 wins; absence creates attempts 2 and 3 with new worker sequences; third expiry publishes immutable DEGRADED while retaining target; late exhausted final is ignored; a later explicit catalog request creates a repair projection READY without changing DEGRADED receipt; STATUS MATCH before/after repair returns identical digest/result/reason.
 
+Add and invoke these exact tests from `main`; each uses a fresh Task and checks the entire `navigation` value plus worker queue count before/after:
+
+```c
+test_navigation_commit_atomic_accept_and_worker_identity();
+test_navigation_duplicate_republish_and_digest_conflict();
+test_navigation_rejection_matrix_without_selection_mutation();
+test_navigation_projection_deadline_1499_1500_and_three_attempts();
+test_navigation_degraded_receipt_is_immutable_during_repair();
+test_navigation_status_before_and_after_terminal_repair();
+```
+
+`test_navigation_rejection_matrix_without_selection_mutation` loops `{zero/old session, zero sequence, bad reserved, direction 0/2, stale source id/index/revision, non-modulo target, delete busy, IO busy, projection busy, worker queue full}` and asserts one named REJECTED receipt, byte-identical pre/post committed selection, and zero new worker entry. The atomic test first forces worker reservation failure and asserts no generation/receipt/selection mutation, then frees one slot and asserts one ACCEPTED receipt, one generation increment, one LOAD carrying request/projection/worker identities, and committed target visible before delivering any worker result.
+
 - [ ] **Step 2: Write RED normalized replacement/invalidation matrix**
 
-In `wallpaper_transfer_service_test.c` (which includes the real worker), directly call the worker's LOAD path for catalogs of 0/2/3/5 items and assert the exact result:
+Do not use `wallpaper_transfer_service_test.c` to reach LOAD: it defines `WALLPAPER_IO_WORKER_HOST_TEST`, and the real worker LOAD path is intentionally excluded. Keep its transfer coverage unchanged. Instead create a pure production seam `wallpaper_projection_normalizer.*` and a dedicated `wallpaper_projection_normalizer_test.c`; the real worker and the host test both call the same exported function. Run catalogs of 0/2/3/5 items and assert:
 
 - requested present => `REQUESTED_ITEM`, replacement `0/UINT16_MAX`;
 - requested removed, former index in range => `REPLACED_AT_FORMER_INDEX`;
@@ -558,15 +602,42 @@ In `wallpaper_transfer_service_test.c` (which includes the real worker), directl
 - empty => ids 0, both indices `UINT16_MAX`, invalid zeroed slots, `EMPTY`;
 - previous/current/next are exact modulo identities/indices and `validated_catalog_revision` is the repository revision.
 
-In `wallpaper_catalog_task_test.c`, cover every approved invalidation table row at NONE/APPLIED, ACCEPTED, and DEGRADED. Assert selection generation stays stable for identity-preserving revision/reorder, increments for reserve/delete/reset replacement with the exact reason, ACCEPTED becomes DEGRADED/TARGET_REPLACED, and malformed/stale normalization never installs a ghost target.
+In `wallpaper_catalog_task_test.c`, drive the explicit invalidation matrix reproduced in Step 6. Assert selection generation stays stable for identity-preserving revision/reorder, increments for reserve/delete/reset replacement with the exact reason, ACCEPTED becomes DEGRADED/TARGET_REPLACED, and malformed/stale normalization never installs a ghost target.
+
+Add and invoke these exact matrix tests:
+
+```c
+test_normalizer_requested_former_last_empty_and_modulo();
+test_invalidation_identity_survives_none_accepted_degraded();
+test_invalidation_replacement_none_accepted_degraded();
+test_invalidation_delete_factory_reset_and_malformed_results();
+```
+
+The normalizer test table contains `{total=0,2,3,5} x {requested present, former valid, former past end}`; it checks every scalar/reserved byte and three exact slots. The Task matrix contains the eight rows in Step 6 crossed with receipt phase `{NONE, ACCEPTED, DEGRADED}` and asserts expected selection generation delta `{0 or 1}`, terminal receipt/reason, projection generation/status, latest worker identity, and whether Controller must invalidate prior-generation entries.
+
+Add the RED normalizer executable from the test source alone so CMake generates and compilation fails on the missing production header/API, not an unknown target:
+
+```cmake
+add_executable(wallpaper_projection_normalizer_test
+    wallpaper_projection_normalizer_test.c)
+target_compile_features(wallpaper_projection_normalizer_test PRIVATE c_std_11)
+target_compile_options(wallpaper_projection_normalizer_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_projection_normalizer_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+add_custom_target(wallpaper_projection_normalizer_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_projection_normalizer_test>
+    DEPENDS wallpaper_projection_normalizer_test)
+```
 
 - [ ] **Step 3: Run RED**
 
 ```powershell
-cmake --build esp32/.cache/host-tests/app-events --target wallpaper_catalog_task_test_run domain_models_test_run wallpaper_transfer_service_test_run
+cmake --build esp32/.cache/host-tests/app-events --target wallpaper_catalog_task_test_run domain_models_test_run wallpaper_projection_normalizer_test_run wallpaper_transfer_service_test_run
 ```
 
-Expected: compile fails on missing normalized result fields and Task navigation ownership; after declarations alone, behavioral assertions fail because old Task changes selection through transition MOVE/SELECT.
+Expected: the named normalizer target reaches compilation and fails on its missing header/API; catalog/domain tests fail on missing normalized result fields and Task navigation ownership; after declarations alone, behavioral assertions fail because old Task changes selection through transition MOVE/SELECT.
 
 - [ ] **Step 4: Add exact normalized command/result and structural validator**
 
@@ -601,6 +672,101 @@ uint16_t selected_visible_index;        /* requested former index */
 
 Keep `catalog_epoch`, `radio_epoch`, `type`, and `item_id`. The worker chooses requested identity, else former index, else last index, and fills the exact normalized struct. Task validates epoch, projection generation, latest worker request, reason/identity/index relationship, zero reserved, total/custom bounds, nonempty current, and exact modulo slots before installing anything.
 
+Create the production/test seam with these exact declarations and implementation core:
+
+```c
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "tasks/task_wallpaper.h"
+typedef bool (*wallpaper_projection_slot_at_fn)(
+    void *context, uint16_t index, app_ui_wallpaper_slot_t *slot);
+typedef struct {
+    uint32_t catalog_revision;
+    uint16_t total_count;
+    uint16_t custom_capacity;
+    void *context;
+    wallpaper_projection_slot_at_fn slot_at;
+} wallpaper_projection_catalog_view_t;
+bool wallpaper_projection_normalize(
+    const wallpaper_projection_catalog_view_t *catalog,
+    const task_wallpaper_worker_command_t *command,
+    task_wallpaper_normalized_projection_result_t *result);
+
+/* wallpaper_projection_normalizer.c includes the header and <string.h>. */
+bool wallpaper_projection_normalize(
+    const wallpaper_projection_catalog_view_t *catalog,
+    const task_wallpaper_worker_command_t *command,
+    task_wallpaper_normalized_projection_result_t *result)
+{
+    if (catalog == NULL || command == NULL || result == NULL ||
+        catalog->slot_at == NULL) return false;
+    memset(result, 0, sizeof(*result));
+    result->worker_request_sequence = command->request_sequence;
+    result->projection_generation = command->projection_generation;
+    result->validated_catalog_revision = catalog->catalog_revision;
+    result->requested_item_id = command->item_id;
+    result->requested_former_visible_index = command->selected_visible_index;
+    result->custom_capacity = catalog->custom_capacity;
+    result->total_count = catalog->total_count;
+    result->selected_visible_index = UINT16_MAX;
+    result->replacement_visible_index = UINT16_MAX;
+    if (catalog->total_count == 0U) {
+        result->normalization_reason = TASK_WALLPAPER_NORMALIZATION_EMPTY;
+        return true;
+    }
+
+    uint16_t selected = UINT16_MAX;
+    for (uint16_t i = 0U; i < catalog->total_count; ++i) {
+        app_ui_wallpaper_slot_t slot = {0};
+        if (!catalog->slot_at(catalog->context, i, &slot)) return false;
+        if (slot.valid && slot.visible_index == i &&
+            slot.item.item_id == command->item_id) { selected = i; break; }
+    }
+    if (selected != UINT16_MAX) {
+        result->normalization_reason =
+            TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM;
+    } else if (command->selected_visible_index < catalog->total_count) {
+        selected = command->selected_visible_index;
+        result->normalization_reason =
+            TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX;
+    } else {
+        selected = (uint16_t)(catalog->total_count - 1U);
+        result->normalization_reason =
+            TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_LAST_INDEX;
+    }
+    const uint16_t previous = (uint16_t)(
+        (selected + catalog->total_count - 1U) % catalog->total_count);
+    const uint16_t next = (uint16_t)((selected + 1U) % catalog->total_count);
+    if (!catalog->slot_at(catalog->context, previous, &result->previous) ||
+        !catalog->slot_at(catalog->context, selected, &result->current) ||
+        !catalog->slot_at(catalog->context, next, &result->next) ||
+        !result->previous.valid || result->previous.visible_index != previous ||
+        !result->current.valid || result->current.visible_index != selected ||
+        !result->next.valid || result->next.visible_index != next ||
+        result->previous.item.item_id == 0U ||
+        result->current.item.item_id == 0U || result->next.item.item_id == 0U) {
+        memset(result, 0, sizeof(*result));
+        return false;
+    }
+    result->selected_visible_index = selected;
+    result->selected_item_id = result->current.item.item_id;
+    if (result->normalization_reason !=
+        TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM) {
+        result->replacement_item_id = result->selected_item_id;
+        result->replacement_visible_index = selected;
+    }
+    return true;
+}
+```
+
+The worker supplies `slot_at` through a repository wrapper that zeroes the output, calls `wallpaper_repository_catalog_at`, sets the exact visible index, and reuses `copy_entry`. `publish_carousel` constructs the catalog view, calls this function, and enqueues its result; no normalization branch remains duplicated in the guarded worker body. Add `"services/wallpaper/wallpaper_projection_normalizer.c"` immediately after `wallpaper_io_worker.c` in `components/app/CMakeLists.txt`. Complete the existing RED host target:
+
+```cmake
+target_sources(wallpaper_projection_normalizer_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_projection_normalizer.c)
+```
+
 - [ ] **Step 5: Implement committed selection, canonical receipt, query, and atomic admission**
 
 Add these Task constants/private fields:
@@ -616,18 +782,69 @@ uint16_t navigation_projection_requested_former_index;
 uint8_t navigation_projection_attempts;
 ```
 
-Admission first validates session, size/version/reserved/direction/digest, source generation/revision/identity/index, modulo target slot, delete/IO state, no projection in flight, and one command slot. Only then, in one non-failing block: record receipt/digest; increment selection generation with NAVIGATION; store committed target atomically; enqueue LOAD; increment projection generation; set IN_FLIGHT; publish `ACCEPTED/projecting=1`; mark dirty. Every failed check emits a named REJECTED receipt without changing selection. Exact duplicates only dirty/republish; conflicts populate observed proof and never replace the canonical digest.
+Admission first validates session, size/version/reserved/direction/digest, source revision/identity/index, modulo target slot, delete/IO state, no projection in flight, and one command slot. Only then, in one non-failing block: record receipt/digest; increment selection generation with NAVIGATION; store committed target atomically; enqueue LOAD; increment projection generation; set IN_FLIGHT; publish `ACCEPTED/projecting=1`; mark dirty. Every failed check emits a named REJECTED receipt without changing selection. Exact duplicates only dirty/republish; conflicts populate observed proof and never replace the canonical digest.
 
-Task drains all worker results before evaluating watchdogs. Valid target final publishes carousel projection plus `APPLIED/projecting=0`; replacement final publishes DEGRADED/TARGET_REPLACED, installs worker-owned replacement and a new selection generation; third timeout publishes DEGRADED/WORKER_TIMEOUT and advances/fences the exhausted worker identity. Repairs mutate only `projection`, never a terminal receipt.
+Implement admission with this ordered decision skeleton; `reserve_worker_slot()` must reserve without publishing, `commit_reserved_worker_slot()` cannot fail, and `cancel_reserved_worker_slot()` restores the exact prior queue state:
+
+```c
+static bool handle_navigation_commit(task_wallpaper_t *task,
+    const app_ui_command_t *command, uint64_t now_ms)
+{
+    const app_ui_wallpaper_navigation_command_t *p =
+        &command->payload.wallpaper_navigation;
+    const uint32_t digest = app_wallpaper_navigation_payload_digest(p);
+    if (canonical_is_exact_duplicate(task, command->sequence, digest))
+        return republish_canonical(task);
+    if (canonical_sequence_conflicts(task, command->sequence, digest))
+        return publish_conflict_observation(task, command->sequence, digest);
+    app_ui_wallpaper_navigation_reason_t reject =
+        validate_commit_without_mutation(task, command, digest);
+    task_wallpaper_worker_command_t *load = NULL;
+    if (reject == APP_UI_WALLPAPER_NAV_REASON_NONE &&
+        !reserve_worker_slot(task, &load))
+        reject = APP_UI_WALLPAPER_NAV_REASON_BUSY;
+    if (reject != APP_UI_WALLPAPER_NAV_REASON_NONE) {
+        cancel_reserved_worker_slot(task, load);
+        return publish_rejected_receipt(task, p, command->sequence,
+                                        digest, reject);
+    }
+    const uint32_t projection = next_nonzero_u32(
+        &task->state.navigation.projection.generation);
+    const uint32_t worker = next_nonzero_u32(&task->worker_request_sequence);
+    *load = make_projection_load(task, p->target_item_id,
+        p->target_visible_index, command->sequence, projection, worker);
+    install_selection(task, p->target_item_id, p->target_visible_index,
+        p->source_catalog_revision, APP_UI_WALLPAPER_SELECTION_NAVIGATION);
+    publish_accepted_receipt(task, p, command->sequence, digest);
+    begin_projection(task, projection, worker, command->sequence,
+        p->target_item_id, p->target_visible_index, now_ms);
+    commit_reserved_worker_slot(task, load);
+    task->dirty = true;
+    return true;
+}
+```
+
+Task drains all worker results before evaluating watchdogs. Valid target final publishes carousel projection plus `APPLIED/projecting=0`; replacement final publishes DEGRADED/TARGET_REPLACED, installs worker-owned replacement and a new selection generation; third timeout publishes DEGRADED/WORKER_TIMEOUT and advances/fences the exhausted worker identity. Repairs mutate only `projection`, never a terminal receipt. Task validates source revision/identity/index; it does not validate a nonexistent source-generation field because COMMIT carries no such field.
 
 - [ ] **Step 6: Isolate the old compatibility path and complete invalidation behavior**
 
-Guard old `navigate()`/`select_item()` against any new IN_FLIGHT projection. When the old compatibility path's normalized final completes, mirror current identity/index/revision into committed selection and increment generation only if identity changed; keep receipt NONE and projection READY. Route upload commit, reserve eviction, reorder, delete refresh, and factory reset through the same normalized projection path and exact approved replacement table; Controller never chooses a replacement.
+Guard old `navigate()`/`select_item()` against any new IN_FLIGHT projection. When the old compatibility path's normalized final completes, mirror current identity/index/revision into committed selection and increment generation only if identity changed; keep receipt NONE and projection READY. Route upload commit, reserve eviction, reorder, delete refresh, and factory reset through the same normalized projection path. Implement and test every row in this explicit table; Controller never chooses a replacement:
+
+| Event/result | NONE/APPLIED/REJECTED | ACCEPTED | DEGRADED | Controller/FIFO consequence |
+| --- | --- | --- | --- | --- |
+| ordinary revision, identity survives | keep generation; newer projection | same target; supersede worker attempt | newer repair only | keep predecessor chain; re-resolve after terminal |
+| reorder, identity survives/new index | update index/revision; keep generation | same target/new index; retry | newer repair only | discard resolved tuple; direction-rebase after terminal |
+| reserve eviction, identity survives | ordinary revision rule | ordinary revision rule | ordinary revision rule | same-generation rebase only after terminal |
+| reserve eviction removes target | install worker replacement; increment generation | terminal DEGRADED/TARGET_REPLACED; install replacement | receipt immutable; repair replacement | reject active presentation/prior-generation FIFO |
+| delete removes target | install normalized replacement after delete fence | protocol-invalid; keep navigation | delete remains blocked | no entry survives delete admission |
+| factory reset | install normalized built-in/empty; increment generation | DEGRADED/FACTORY_RESET then install | receipt immutable; reset repair | reject all prior-generation entries |
+| normalized reply replaces missing target | install replacement; increment generation | DEGRADED/TARGET_REPLACED then install | receipt immutable; READY repair | reject ghost target and prior-generation entries |
+| malformed/stale normalized reply | discard; new fenced attempt | consume bounded attempt; third => DEGRADED | bounded repair then projection DEGRADED | derive no rebase from untrusted value |
 
 - [ ] **Step 7: Run GREEN and architecture gates**
 
 ```powershell
-cmake --build esp32/.cache/host-tests/app-events --target wallpaper_catalog_task_test_run domain_models_test_run wallpaper_transfer_service_test_run app_interaction_bindings_test_run wallpaper_owner_test_run wallpaper_io_reset_guard_test_run
+cmake --build esp32/.cache/host-tests/app-events --target wallpaper_catalog_task_test_run domain_models_test_run wallpaper_projection_normalizer_test_run wallpaper_transfer_service_test_run app_interaction_bindings_test_run wallpaper_owner_test_run wallpaper_io_reset_guard_test_run
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-capacity-worker.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-value-contract.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
@@ -638,7 +855,7 @@ Expected: immediate ACCEPTED, one immutable terminal, exact retry timing/priorit
 - [ ] **Step 8: Commit and review Task 2**
 
 ```powershell
-git add -- esp32/components/app/tasks/task_wallpaper.h esp32/components/app/tasks/task_wallpaper.c esp32/components/app/domain/wallpaper/wallpaper_state.h esp32/components/app/domain/wallpaper/wallpaper_state.c esp32/components/app/services/wallpaper/wallpaper_io_worker.c esp32/tests/host/wallpaper_catalog_task_test.c esp32/tests/host/domain_models_test.c esp32/tests/host/wallpaper_transfer_service_test.c esp32/tests/architecture/wallpaper-capacity-worker.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
+git add -- esp32/components/app/tasks/task_wallpaper.h esp32/components/app/tasks/task_wallpaper.c esp32/components/app/domain/wallpaper/wallpaper_state.h esp32/components/app/domain/wallpaper/wallpaper_state.c esp32/components/app/services/wallpaper/wallpaper_io_worker.c esp32/components/app/services/wallpaper/wallpaper_projection_normalizer.h esp32/components/app/services/wallpaper/wallpaper_projection_normalizer.c esp32/components/app/CMakeLists.txt esp32/tests/host/wallpaper_catalog_task_test.c esp32/tests/host/domain_models_test.c esp32/tests/host/wallpaper_projection_normalizer_test.c esp32/tests/host/CMakeLists.txt esp32/tests/architecture/wallpaper-capacity-worker.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
 git diff --cached --check
 git commit -m "feat(app): make wallpaper selection task-owned"
 ```
@@ -668,11 +885,62 @@ Review gate: spec reviewer maps every admission condition, receipt transition, d
 
 - [ ] **Step 1: Write RED pure-lookup tests**
 
-In `wallpaper_runtime_test.c`, load/warm a 3-slot projection and call `wallpaper_runtime_resolve_neighbor()` for -1/+1 and `resolve_item()` for current. Snapshot the entire Runtime byte/value observables before/after and assert no command, allocation, timer, cache generation, player, phase, or descriptor ownership changes. Add LOADING, FAILED, UNAVAILABLE, two-item equal-neighbor/different-direction, stale anchor, and obscured cases. READY must return non-NULL descriptor plus item, revision, cache generation, visible index, direction.
+In `wallpaper_runtime_test.c`, load/warm a 3-slot projection and call `wallpaper_runtime_resolve_neighbor()` for -1/+1 and `resolve_item()` for current. Before each call copy `wallpaper_runtime_t before = runtime`, command/materialize/release/timer/player fake counters, and all three descriptor pointers; afterwards require `memcmp(&before, &runtime, sizeof(runtime)) == 0` and identical counters/pointers. Drive this complete case table and call the test from `main`:
+
+```c
+static const struct {
+    uint16_t total, anchor_index;
+    uint32_t anchor_id;
+    int8_t direction;
+    wallpaper_cache_entry_state_t cache_state;
+    bool state_seen, obscured;
+    wallpaper_runtime_neighbor_result_t expected;
+    uint32_t expected_id;
+    uint16_t expected_index;
+} k_lookup_cases[] = {
+    {3, 1, 20, -1, WALLPAPER_CACHE_READY,   true, false, WALLPAPER_RUNTIME_NEIGHBOR_READY,       10, 0},
+    {3, 1, 20, +1, WALLPAPER_CACHE_READY,   true, false, WALLPAPER_RUNTIME_NEIGHBOR_READY,       30, 2},
+    {3, 1, 20, +1, WALLPAPER_CACHE_LOADING, true, false, WALLPAPER_RUNTIME_NEIGHBOR_LOADING,     30, 2},
+    {3, 1, 20, +1, WALLPAPER_CACHE_FAILED,  true, false, WALLPAPER_RUNTIME_NEIGHBOR_FAILED,      30, 2},
+    {2, 0, 10, -1, WALLPAPER_CACHE_READY,   true, false, WALLPAPER_RUNTIME_NEIGHBOR_READY,       20, 1},
+    {2, 0, 10, +1, WALLPAPER_CACHE_READY,   true, false, WALLPAPER_RUNTIME_NEIGHBOR_READY,       20, 1},
+    {3, 0, 99, +1, WALLPAPER_CACHE_READY,   true, false, WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE,  0, UINT16_MAX},
+    {3, 1, 20, +1, WALLPAPER_CACHE_READY,  false, false, WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE,  0, UINT16_MAX},
+    {3, 1, 20, +1, WALLPAPER_CACHE_READY,   true,  true, WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE,  0, UINT16_MAX},
+};
+static void test_wallpaper_runtime_lookup_is_pure(void) {
+    for (size_t i = 0; i < sizeof(k_lookup_cases)/sizeof(k_lookup_cases[0]); ++i)
+        assert_lookup_case_is_byte_pure(&k_lookup_cases[i]);
+}
+```
 
 - [ ] **Step 2: Write RED View presentation tests**
 
-In `app_interaction_bindings_test.c`, build View with only the new callbacks populated. Test a qualifying release calls `navigation_release` exactly once with nonzero gesture/presentation IDs; below 80 px calls none; DEFERRED caps elastic offset at 40 and recenters; queued presentation runs one 220 ms native slide; a second press promotes an already committed shown neighbor and emits `INTERRUPTED_PROMOTED`, never transition_cancel; old captured animation completion is ignored; synchronous construction failure returns false; cancel returns exactly one terminal and suppresses late async completion.
+In `app_interaction_bindings_test.c`, build View with only the new callbacks populated and run this exact matrix through the existing pointer/animation fake; each row starts from a rebuilt View and is called from `main`:
+
+```c
+typedef struct {
+    int16_t drag_x;
+    wallpaper_navigation_preview_result_t preview;
+    bool fail_animation_start, second_press, cancel;
+    uint32_t release_calls, queued_calls, terminal_calls;
+    wallpaper_navigation_presentation_result_t terminal;
+} view_navigation_case_t;
+static const view_navigation_case_t k_view_cases[] = {
+    { 79, WALLPAPER_NAV_PREVIEW_READY,    false, false, false, 0, 0, 0, 0 },
+    { 80, WALLPAPER_NAV_PREVIEW_READY,    false, false, false, 1, 0, 1, WALLPAPER_NAV_PRESENTATION_COMPLETED },
+    { 80, WALLPAPER_NAV_PREVIEW_DEFERRED, false, false, false, 1, 1, 1, WALLPAPER_NAV_PRESENTATION_COMPLETED },
+    { 80, WALLPAPER_NAV_PREVIEW_DEFERRED, true,  false, false, 1, 1, 1, WALLPAPER_NAV_PRESENTATION_ALLOCATION_FAILED },
+    { 80, WALLPAPER_NAV_PREVIEW_READY,    false, true,  false, 1, 0, 1, WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED },
+    { 80, WALLPAPER_NAV_PREVIEW_READY,    false, false, true,  1, 0, 1, WALLPAPER_NAV_PRESENTATION_PREEMPTED },
+};
+static void test_wallpaper_view_navigation_matrix(void) {
+    for (size_t i = 0; i < sizeof(k_view_cases)/sizeof(k_view_cases[0]); ++i)
+        run_view_navigation_case(&k_view_cases[i], 12, 40, 80, 220);
+}
+```
+
+`run_view_navigation_case` performs DOWN/MOVE/UP, advances fake LVGL to 219 then 220 ms, asserts a nonzero unique gesture/presentation generation, exact call counts/result, `abs(image_x) <= 40` for DEFERRED, final centered image, and then invokes the captured old animation callback to prove terminal count remains one. For the deferred success row it supplies a READY descriptor to `wallpaper_view_present_queued` after release; no other row calls that API.
 
 - [ ] **Step 3: Run RED**
 
@@ -780,11 +1048,77 @@ wallpaper_view_cancel_navigation_presentation(
 
 - [ ] **Step 5: Implement pure lookup without transaction side effects**
 
-`resolve_item` searches the three accepted projected slots, maps cache entry state to READY/LOADING/FAILED, and returns UNAVAILABLE if no exact projected identity. `resolve_neighbor` validates anchor identity/index/revision against the accepted projection, calculates modulo index from total count and direction, requires the requested slot to exist in the three-slot projection, then delegates descriptor state lookup. Both are `const`, allocate/post/start nothing, and do not invoke fallback.
+Implement `resolve_item` and `resolve_neighbor` with this exact pure core; `find_cache_entry_const` is a const three-entry loop and `projected_slot_at` returns only previous/current/next when valid:
+
+```c
+static wallpaper_runtime_neighbor_result_t resolve_slot(
+    const wallpaper_runtime_t *runtime, const app_ui_wallpaper_slot_t *slot,
+    int8_t direction, wallpaper_runtime_neighbor_t *out)
+{
+    if (runtime == NULL || out == NULL || slot == NULL || !slot->valid)
+        return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    memset(out, 0, sizeof(*out));
+    out->item_id = slot->item.item_id;
+    out->catalog_revision = runtime->state.carousel.catalog_revision;
+    out->cache_generation = runtime->image_cache.generation;
+    out->visible_index = slot->visible_index;
+    out->direction = direction;
+    const wallpaper_cache_entry_t *entry =
+        find_cache_entry_const(runtime, out->item_id);
+    if (entry == NULL || entry->state == WALLPAPER_CACHE_EMPTY ||
+        entry->state == WALLPAPER_CACHE_STALE)
+        return WALLPAPER_RUNTIME_NEIGHBOR_LOADING;
+    if (entry->state == WALLPAPER_CACHE_FAILED)
+        return WALLPAPER_RUNTIME_NEIGHBOR_FAILED;
+    if (entry->state != WALLPAPER_CACHE_READY || entry->descriptor == NULL)
+        return WALLPAPER_RUNTIME_NEIGHBOR_LOADING;
+    out->descriptor = entry->descriptor;
+    return WALLPAPER_RUNTIME_NEIGHBOR_READY;
+}
+
+wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_neighbor(
+    const wallpaper_runtime_t *runtime, uint32_t anchor_item_id,
+    uint16_t anchor_visible_index, int8_t direction,
+    wallpaper_runtime_neighbor_t *out)
+{
+    if (runtime == NULL || out == NULL || !runtime->state_seen ||
+        runtime->obscured || (direction != -1 && direction != 1) ||
+        runtime->state.navigation.projection.status !=
+            APP_UI_WALLPAPER_PROJECTION_READY ||
+        runtime->state.navigation.selection.item_id != anchor_item_id ||
+        runtime->state.navigation.selection.visible_index != anchor_visible_index ||
+        runtime->state.carousel.current.item.item_id != anchor_item_id ||
+        runtime->state.carousel.current.visible_index != anchor_visible_index ||
+        runtime->state.carousel.total_count < 2U) {
+        if (out != NULL) memset(out, 0, sizeof(*out));
+        return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    }
+    const app_ui_wallpaper_slot_t *slot = direction > 0
+        ? &runtime->state.carousel.next : &runtime->state.carousel.previous;
+    return resolve_slot(runtime, slot, direction, out);
+}
+
+wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_item(
+    const wallpaper_runtime_t *runtime, uint32_t item_id,
+    wallpaper_runtime_neighbor_t *out)
+{
+    if (out == NULL) return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    memset(out, 0, sizeof(*out));
+    if (runtime == NULL || !runtime->state_seen || runtime->obscured || item_id == 0U)
+        return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    const app_ui_wallpaper_slot_t *slots[3] = {
+        &runtime->state.carousel.previous, &runtime->state.carousel.current,
+        &runtime->state.carousel.next };
+    for (size_t i = 0; i < 3U; ++i)
+        if (slots[i]->valid && slots[i]->item.item_id == item_id)
+            return resolve_slot(runtime, slots[i], 0, out);
+    return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+}
+```
 
 - [ ] **Step 6: Implement isolated local presentation state**
 
-Add View-only `gesture_id`, `presentation_generation`, `settle_generation`, target descriptor/identity, and one terminal-seen flag. Zero is skipped. New callbacks never call old transition callbacks. Deferred drag binds no fabricated source, caps at 40 px, and recenters. `wallpaper_view_present_queued()` binds the supplied Runtime-owned descriptor and starts the normal 220 ms generation-fenced native slide. Cancellation invalidates the async generation and returns the synchronous terminal result exactly once. Keep delete/hold/preview and source lifetime unchanged.
+Add View-only `gesture_id`, `presentation_generation`, `settle_generation`, target descriptor/identity, and one terminal-seen flag. Zero is skipped. Implement one `navigation_terminal_once(result)` helper: compare the captured session/gesture/presentation generation, return immediately when `terminal_seen`, otherwise set it before invoking `navigation_presentation_terminal`. DOWN increments gesture and settle generation; qualifying UP increments presentation generation and calls `navigation_release` exactly once. DEFERRED never binds a descriptor and clamps `x` to [-40,40]. `wallpaper_view_present_queued()` rejects NULL/zero identity/NULL descriptor or another active generation, binds the supplied Runtime-owned descriptor, and starts the normal 220 ms generation-fenced native slide. Animation-ready calls `navigation_terminal_once(COMPLETED)` only for the captured generation. Cancellation increments settle generation before centering/clearing sources and calls `navigation_terminal_once(PREEMPTED)`; promotion uses `INTERRUPTED_PROMOTED`. Keep delete/hold/preview and source lifetime unchanged.
 
 - [ ] **Step 7: Run GREEN and compatibility gate**
 
@@ -821,17 +1155,25 @@ Review gate: spec reviewer checks exact signatures and local visual semantics. Q
 - Modify: `esp32/components/ui/pages/ui_wallpaper_rebind_modal.c`
 - Modify: `esp32/tests/host/app_interaction_bindings_test.c`
 - Modify: `esp32/tests/host/wallpaper_rebind_modal_test.c`
+- Modify: `esp32/tests/host/CMakeLists.txt`
 - Modify: `esp32/tests/architecture/launcher-wallpaper-layering.test.ps1`
 - Modify: `esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1`
 
 **Interfaces:**
 - Consumes: Task 2 command/receipt/projection, Task 3 pure lookup/local presentation, Task 1 closer/lane.
-- Produces: exact active-head/intent/visit enums and records; `WALLPAPER_NAVIGATION_QUEUE_CAPACITY 32U`; exact preempt/modal/tick APIs; sole production COMMIT producer; state-first/tick-last ordering; bounded traces/parser.
+- Produces: exact active-head/intent/visit enums and records; `WALLPAPER_NAVIGATION_QUEUE_CAPACITY 32U`; exact preempt/modal/tick APIs; sole production COMMIT/STATUS producer while closer remains sole BEGIN/END producer; state-first/tick-last ordering; bounded traces/parser.
 - Compatibility: dormant old Runtime/Task/View symbols remain compiled only for focused legacy tests until Task 5. No firmware caller reaches them after this commit.
 
 - [ ] **Step 1: Write the production-coupled RED model before changing production**
 
-Extend `app_interaction_bindings_test.c`'s existing real Task/Controller/Runtime/View/Surface fixture with an eight-value fake `app_wallpaper_navigation_enqueue` lane and helpers `navigation_pump_lane_to_task`, `navigation_publish_task_state`, and `navigation_deliver_normalized_final`. Do not mock Controller, Runtime, View, or Task.
+Extend `app_interaction_bindings_test.c`'s existing real Task/Controller/Runtime/View/Surface fixture with an eight-value fake `app_wallpaper_navigation_enqueue` lane and helpers `navigation_pump_lane_to_task`, `navigation_publish_task_state`, and `navigation_deliver_normalized_final`. Do not mock Controller, Runtime, View, Task, or the command router. Wire the exact real sources into the existing target:
+
+```cmake
+# wallpaper_navigation.c remains in this target from Task 1.
+target_sources(app_interaction_bindings_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_runtime_command_router.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c)
+```
 
 Add these named cases and runner calls:
 
@@ -842,6 +1184,117 @@ test_navigation_capacity_thirty_three_and_rejects_thirty_four();
 test_navigation_deadline_and_uncertainty_matrix();
 test_navigation_preemption_invalidation_and_reentry_matrix();
 ```
+
+Use this exact value-lane fixture; `navigation_pump_lane_to_task` drains FIFO into the real `task_wallpaper_handle_command`, and `navigation_publish_task_state` repeatedly takes Task state and calls the same Runtime then Controller observer sequence as `ui_poll_timer`:
+
+```c
+static app_ui_command_t s_navigation_lane[8];
+static uint8_t s_navigation_head, s_navigation_count;
+esp_err_t app_wallpaper_navigation_enqueue(const app_ui_command_t *command) {
+    if (command == NULL) return ESP_ERR_INVALID_ARG;
+    if (s_navigation_count == 8U) return ESP_ERR_NO_MEM;
+    s_navigation_lane[(s_navigation_head + s_navigation_count) % 8U] = *command;
+    ++s_navigation_count;
+    return ESP_OK;
+}
+static void navigation_pump_lane_to_task(uint64_t now_ms) {
+    while (s_navigation_count != 0U) {
+        const app_ui_command_t command = s_navigation_lane[s_navigation_head];
+        s_navigation_head = (uint8_t)((s_navigation_head + 1U) % 8U);
+        --s_navigation_count;
+        assert(task_wallpaper_handle_command(&s_wallpaper_task, &command, now_ms));
+    }
+}
+static void navigation_publish_task_state(void) {
+    app_ui_msg_t message;
+    while (task_wallpaper_take_state(&s_wallpaper_task, &message)) {
+        wallpaper_runtime_state(wallpaper_runtime_shared(), &message);
+        wallpaper_controller_state(&message);
+    }
+}
+```
+
+Implement the five model bodies exactly as follows; fixture `release(direction, now)` drives DOWN, the 12-pixel crossing MOVE, the 80-pixel MOVE, and UP through the real View, while `finish_worker(now)` returns the latest real Task LOAD identity as a structurally valid normalized result and then performs `navigation_publish_task_state()`:
+
+```c
+static void test_navigation_two_contact_topological_orders(void) {
+    for (uint8_t second = 0; second < 3; ++second)
+    for (uint8_t animation = 0; animation < 4; ++animation)
+    for (uint8_t duplicate = 0; duplicate < 3; ++duplicate) {
+        fixture_open(4); release(+1, 0);
+        if (second == 0) release(-1, 1);                 /* before ACCEPTED */
+        navigation_pump_lane_to_task(2); navigation_publish_task_state();
+        if (second == 1) release(-1, 3);                 /* ACCEPTED..final */
+        if (animation == 0) finish_animation(4);
+        finish_worker(5);
+        if (second == 2) release(-1, 6);                 /* after final */
+        if (animation == 1) finish_animation(7);
+        replay_state_variant(duplicate);                 /* none/equal/stale */
+        if (animation >= 2) finish_animation(8);
+        finish_all_navigation(20);
+        assert_exact_request_and_terminal_per_release(2);
+        assert_no_old_item_command(); assert_navigation_idle_empty();
+        invoke_all_captured_old_animation_callbacks();
+        assert_navigation_idle_empty();
+        fixture_close();
+    }
+}
+static void test_navigation_catalog_size_matrix_twenty_releases(void) {
+    const uint8_t totals[] = {2,3,4,7}, holds[] = {1,2,3,20};
+    for (size_t t=0;t<4;++t) for (uint8_t alternating=0;alternating<2;++alternating)
+    for (size_t h=0;h<4;++h) {
+        fixture_open(totals[t]); uint16_t model=0;
+        for (uint32_t g=1;g<=20;++g) {
+            const int8_t d = alternating && !(g&1U) ? -1 : +1;
+            release(d, g); model=(uint16_t)((model+totals[t]+d)%totals[t]);
+            if (g == holds[h]) hold_worker_finals();
+        }
+        release_worker_finals_in_order(); finish_all_navigation(2000);
+        assert_committed_index(model); assert_task_applied_count(20);
+        assert_projection_degraded_count(0); assert_navigation_idle_empty();
+        assert_view_centered_interactive(); fixture_close();
+    }
+}
+static void test_navigation_capacity_thirty_three_and_rejects_thirty_four(void) {
+    for (uint8_t alternating=0;alternating<2;++alternating) {
+        fixture_open(7); hold_worker_finals();
+        for (uint32_t g=1;g<=33;++g)
+            assert(release(alternating && !(g&1U) ? -1 : +1, g) !=
+                   WALLPAPER_NAV_RELEASE_REJECTED_FULL);
+        assert(release(+1, 34) == WALLPAPER_NAV_RELEASE_REJECTED_FULL);
+        wallpaper_controller_navigation_snapshot_t s;
+        assert(wallpaper_controller_navigation_snapshot(&s));
+        assert(s.phase != WALLPAPER_NAV_HEAD_IDLE && s.fifo_count == 32U);
+        assert_no_lane_or_presentation_for_gesture(34);
+        release_worker_finals_in_order(); finish_all_navigation(4000);
+        assert_task_applied_count(33); assert_navigation_idle_empty(); fixture_close();
+    }
+}
+static void test_navigation_deadline_and_uncertainty_matrix(void) {
+    run_post_attempt_case(1, ESP_OK, false); run_post_attempt_case(2, ESP_OK, false);
+    run_post_attempt_case(3, ESP_OK, false); run_post_attempt_case(3, ESP_ERR_NO_MEM, true);
+    run_deadline_edge(499, false); run_deadline_edge(500, true);
+    run_status_case(APP_UI_WALLPAPER_NAV_QUERY_MATCH, WALLPAPER_NAVIGATION_VISIT_READY);
+    run_status_case(APP_UI_WALLPAPER_NAV_QUERY_NOT_HANDLED, WALLPAPER_NAVIGATION_VISIT_READY);
+    run_status_case(APP_UI_WALLPAPER_NAV_QUERY_DIGEST_CONFLICT, WALLPAPER_NAVIGATION_FENCED_UNCERTAIN);
+    run_status_case(APP_UI_WALLPAPER_NAV_QUERY_SESSION_MISMATCH, WALLPAPER_NAVIGATION_FENCED_UNCERTAIN);
+    run_status_exhaustion_case(); run_second_500ms_timeout_case();
+    run_presentation_deadline_edge(499, false); run_presentation_deadline_edge(500, true);
+}
+static void test_navigation_preemption_invalidation_and_reentry_matrix(void) {
+    const wallpaper_navigation_preempt_reason_t p[] = {
+        WALLPAPER_NAV_PREEMPT_SETTINGS, WALLPAPER_NAV_PREEMPT_REBIND_MODAL,
+        WALLPAPER_NAV_PREEMPT_DELETE, WALLPAPER_NAV_PREEMPT_LEAVE };
+    for (size_t i=0;i<4;++i) for (int phase=WALLPAPER_NAV_HEAD_POSTING;
+         phase<=WALLPAPER_NAV_HEAD_UNCERTAIN;++phase)
+        run_preempt_case(p[i], (wallpaper_navigation_head_phase_t)phase);
+    run_identity_survives_revision_case(); run_identity_survives_reorder_case();
+    run_reserve_replacement_case(); run_factory_reset_replacement_case();
+    run_leave_begin_end_reentry_case(); run_late_old_session_callback_case();
+}
+```
+
+The deadline helpers set the fake enqueue return sequence explicitly and call tick at 0/19/20/39/40 ms; attempt 1/2/3 success must enter ADMISSION and a third `ESP_ERR_NO_MEM` must reject without STATUS. `run_deadline_edge` delivers the canonical receipt immediately before or after the state-first poll at 499/500. STATUS helpers pump the real command through Task and deliver the exact nonce; conflict/mismatch/exhaustion/second-timeout require `FENCED_UNCERTAIN`, zero live timer, empty FIFO, and an immutable diagnostic snapshot. Presentation edge helpers deliver the terminal before or after the 499/500 state-first poll. Preemption helpers assert POSTING unposted work is locally rejected, ADMISSION/PROJECTION/UNCERTAIN remains submitted diagnostic, PRESENTATION gets exactly one View terminal, every timer identity is invalidated, Settings/rebind/delete behavior is preserved, and leave/re-entry observes END(A) before BEGIN(B).
 
 The two-contact model enumerates second press/release before admission, between ACCEPTED/final, and after final; animation completion before/after each; equal duplicate/stale state at every boundary; and late captured animation completion. Each order asserts no old-item post, one request per qualifying release, terminal Task receipt, exact presentation terminal, and empty/explicitly-unposted queue.
 
@@ -889,12 +1342,22 @@ typedef struct {
 typedef struct {
     wallpaper_navigation_intent_t intent;
     wallpaper_navigation_head_phase_t phase;
+    app_ui_wallpaper_navigation_command_t commit_payload;
     uint32_t request_sequence, payload_digest, query_nonce;
     uint32_t presentation_generation;
     uint8_t post_attempts, status_post_attempts;
     uint8_t presentation_terminal_seen, presentation_result;
 } wallpaper_navigation_active_head_t;
+typedef struct {
+    wallpaper_navigation_head_phase_t phase;
+    wallpaper_navigation_visit_mode_t visit_mode;
+    uint8_t fifo_count, fifo_head, fifo_tail, reserved;
+    uint32_t anchor_item_id, active_request_sequence, active_payload_digest;
+    uint32_t active_target_item_id, active_presentation_generation;
+} wallpaper_controller_navigation_snapshot_t;
 ```
+
+`commit_payload` is frozen once on IDLE->POSTING; all three COMMIT attempts copy that exact struct and retain the same request sequence/digest. STATUS copies proof from the frozen payload/digest. Add `bool wallpaper_controller_navigation_snapshot(wallpaper_controller_navigation_snapshot_t *snapshot);`; it is a read-only value-copy seam used by the production-coupled 20/33/34 tests and returns false only for NULL.
 
 Add these exact constants:
 
@@ -919,6 +1382,8 @@ void wallpaper_controller_preempt_navigation(
     wallpaper_navigation_preempt_reason_t reason);
 bool wallpaper_controller_prepare_modal_preemption(void);
 void wallpaper_controller_navigation_tick(uint64_t now_ms);
+bool wallpaper_controller_navigation_snapshot(
+    wallpaper_controller_navigation_snapshot_t *snapshot);
 ```
 
 - [ ] **Step 4: Integrate session closer and implement preview/release admission**
@@ -929,7 +1394,61 @@ Build allocates a new nonzero session epoch and calls closer `request_begin`; ho
 
 - [ ] **Step 5: Implement POSTING/ADMISSION/PROJECTION/PRESENTATION/UNCERTAIN exactly**
 
-Use the approved transition table verbatim. Allocate target identity only when the head is resolvable against the latest authoritative projection. POSTING retries only `ESP_ERR_NO_MEM`; invalid arg/state is terminal local proof. Successful post starts admission. A matching receipt drives ACCEPTED/APPLIED/REJECTED/DEGRADED. Admission timeout clears queued intents and runs exact STATUS query; only NOT_HANDLED proves uncommitted; conflict/mismatch/exhaustion/second timeout stores unresolved diagnostic and fences the visit.
+Use the explicit transition switch reproduced below. Allocate target identity only when the head is resolvable against the latest authoritative projection. POSTING retries only `ESP_ERR_NO_MEM`; invalid arg/state is terminal local proof. Successful post starts admission. A matching receipt drives ACCEPTED/APPLIED/REJECTED/DEGRADED. Admission timeout clears queued intents and runs exact STATUS query; only NOT_HANDLED proves uncommitted; conflict/mismatch/exhaustion/second timeout stores unresolved diagnostic and fences the visit.
+
+```c
+static void navigation_transition(navigation_event_t event,
+    const app_ui_wallpaper_navigation_state_t *state, uint64_t now_ms)
+{
+    switch (s_controller.navigation.active.phase) {
+    case WALLPAPER_NAV_HEAD_IDLE:
+        if (event == NAV_EVENT_RESOLVABLE) begin_posting_from_fifo(now_ms);
+        break;
+    case WALLPAPER_NAV_HEAD_POSTING:
+        if (event == NAV_EVENT_POST_OK) begin_admission(now_ms + 500U);
+        else if (event == NAV_EVENT_POST_NO_MEM && active.post_attempts < 3U)
+            arm_post_retry(now_ms + 20U);
+        else if (event == NAV_EVENT_POST_NO_MEM || event == NAV_EVENT_POST_INVALID)
+            reject_unposted_head_and_descendants();
+        break;
+    case WALLPAPER_NAV_HEAD_ADMISSION:
+        if (event == NAV_EVENT_RECEIPT_ACCEPTED) enter_projection();
+        else if (event == NAV_EVENT_RECEIPT_APPLIED) enter_or_finish_presentation(state, now_ms);
+        else if (event == NAV_EVENT_RECEIPT_REJECTED || event == NAV_EVENT_RECEIPT_DEGRADED)
+            rebase_and_reject_descendants(state);
+        else if (event == NAV_EVENT_ADMISSION_DEADLINE) begin_status_uncertainty(now_ms);
+        break;
+    case WALLPAPER_NAV_HEAD_PROJECTION:
+        if (event == NAV_EVENT_RECEIPT_APPLIED) enter_or_finish_presentation(state, now_ms);
+        else if (event == NAV_EVENT_RECEIPT_REJECTED ||
+                 event == NAV_EVENT_RECEIPT_DEGRADED ||
+                 event == NAV_EVENT_TASK_REPLACED)
+            rebase_and_reject_descendants(state);
+        break;
+    case WALLPAPER_NAV_HEAD_PRESENTATION:
+        if (event == NAV_EVENT_PRESENTATION_TERMINAL)
+            finish_presented_head_and_consider_fifo();
+        else if (event == NAV_EVENT_PRESENTATION_DEADLINE)
+            cancel_generation_center_cover_and_finish_timeout();
+        break;
+    case WALLPAPER_NAV_HEAD_UNCERTAIN:
+        if (event == NAV_EVENT_RECEIPT_ACCEPTED || event == NAV_EVENT_RECEIPT_APPLIED ||
+            event == NAV_EVENT_RECEIPT_REJECTED || event == NAV_EVENT_RECEIPT_DEGRADED ||
+            event == NAV_EVENT_QUERY_MATCH)
+            replay_canonical_receipt_once(state, now_ms);
+        else if (event == NAV_EVENT_QUERY_NOT_HANDLED)
+            reject_proven_uncommitted_and_clear();
+        else if (event == NAV_EVENT_QUERY_CONFLICT ||
+                 event == NAV_EVENT_QUERY_SESSION_MISMATCH ||
+                 event == NAV_EVENT_STATUS_EXHAUSTED ||
+                 event == NAV_EVENT_STATUS_DEADLINE)
+            store_unresolved_clear_and_fence_visit();
+        break;
+    }
+}
+```
+
+Every helper above clears its timer identity before changing phase; every terminal helper zeroes active storage only after copying immutable diagnostics and then runs one `consider_fifo(now_ms)`. `begin_status_uncertainty` first rejects all unposted FIFO entries, freezes the active COMMIT proof, allocates one nonzero nonce, and applies the same 0/20/40 ms three-attempt rule to STATUS. Receipt/query matching requires exact session/request/digest/nonce as applicable. A Task replacement never enters local rejection for an already submitted request.
 
 APPLIED advances the anchor but does not drain until the matching presentation terminal. Retain early terminals by session/gesture/presentation generation. QUEUED_READY never presents twice; QUEUED_DEFERRED calls `wallpaper_view_present_queued` only after APPLIED and descriptor READY. Loading waits under the 500 ms presentation watchdog; failure/allocation maps ALLOCATION_FAILED; timeout generation-cancels and maps TIMEOUT_RECOVERED.
 
@@ -956,9 +1475,91 @@ No timer callback directly mutates Task selection.
 
 - [ ] **Step 8: Add trace production and strict parser**
 
-Emit the six approved `EEBADGE_NAV_*` formats exactly at ownership boundaries. Saturate counters. Delay PRESENT logging until request is assigned. Equal duplicate state does not log twice. Summary is emitted at visit terminal and after an explicit test diagnostic request.
+Emit these six formats exactly at ownership boundaries. Saturate counters. Delay PRESENT logging until request is assigned. Equal duplicate state does not log twice. Summary is emitted at visit terminal and after an explicit test diagnostic request.
 
-Implement `parse_navigation_trace.py` with arguments `--input`, `--qualified`, `--applied`, `--rejected`. It parses IDs/digests, requires contiguous unique gestures, one GESTURE each, rejected gestures with no later line, one-to-one ordered SUBMIT->ACCEPTED->APPLIED->PRESENT for applied gestures, and exact final summary with degraded/rejected/pending zero. Workflow fixtures include normal 20 PASS, overflow 34/33/1 PASS, duplicate TASK fail, missing PRESENT fail, rejected-with-SUBMIT fail, reordered request fail, and cosmetically correct final item with missing gesture fail.
+```text
+EEBADGE_NAV_GESTURE session=<u64> gesture=<u32> dir=<-1|1> outcome=<submitted_ready|queued_ready|queued_deferred|rejected_*>
+EEBADGE_NAV_SUBMIT session=<u64> gesture=<u32> request=<u32> digest=<hex32>
+EEBADGE_NAV_TASK session=<u64> request=<u32> digest=<hex32> result=<accepted|applied|rejected|degraded> reason=<name>
+EEBADGE_NAV_PROJECTION generation=<u32> navigation_request=<u32> worker_request=<u32> status=<in_flight|ready|degraded> reason=<name>
+EEBADGE_NAV_PRESENT session=<u64> gesture=<u32> request=<u32> result=<completed|interrupted_promoted|allocation_failed|preempted|timeout_recovered>
+EEBADGE_NAV_SUMMARY qualified=<u32> submitted=<u32> queued=<u32> rejected=<u32> task_applied=<u32> task_rejected=<u32> task_degraded=<u32> presented=<u32> pending=<u32>
+```
+
+Implement `parse_navigation_trace.py` with arguments `--input`, `--qualified`, `--applied`, `--rejected` and these complete parsing invariants:
+
+```python
+import argparse, re
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("--input", required=True, type=Path)
+parser.add_argument("--qualified", required=True, type=int)
+parser.add_argument("--applied", required=True, type=int)
+parser.add_argument("--rejected", required=True, type=int)
+args = parser.parse_args()
+def require(condition, reason):
+    if not condition: raise SystemExit(reason)
+def index_unique(source, kind, key_group):
+    result = {}
+    for event in source:
+        if event[1] != kind: continue
+        key = int(event[2][key_group])
+        require(key not in result, f"duplicate {kind} {key}")
+        result[key] = event
+    return result
+def task_events_for(source, request, digest):
+    return [e for e in source if e[1] == "task" and
+            e[2][1] == request and e[2][2].lower() == digest]
+def present_events_for(source, gesture, request):
+    return [e for e in source if e[1] == "present" and
+            int(e[2][1]) == gesture and e[2][2] == request]
+def later_present(source, gesture):
+    return any(e[1] == "present" and int(e[2][1]) == gesture for e in source)
+PATTERNS = {
+ "gesture": re.compile(r"^EEBADGE_NAV_GESTURE session=(\d+) gesture=(\d+) dir=(-1|1) outcome=([a-z_]+)$"),
+ "submit": re.compile(r"^EEBADGE_NAV_SUBMIT session=(\d+) gesture=(\d+) request=(\d+) digest=([0-9a-fA-F]{8})$"),
+ "task": re.compile(r"^EEBADGE_NAV_TASK session=(\d+) request=(\d+) digest=([0-9a-fA-F]{8}) result=(accepted|applied|rejected|degraded) reason=([a-z_]+)$"),
+ "projection": re.compile(r"^EEBADGE_NAV_PROJECTION generation=(\d+) navigation_request=(\d+) worker_request=(\d+) status=(in_flight|ready|degraded) reason=([a-z_]+)$"),
+ "present": re.compile(r"^EEBADGE_NAV_PRESENT session=(\d+) gesture=(\d+) request=(\d+) result=(completed|interrupted_promoted|allocation_failed|preempted|timeout_recovered)$"),
+ "summary": re.compile(r"^EEBADGE_NAV_SUMMARY qualified=(\d+) submitted=(\d+) queued=(\d+) rejected=(\d+) task_applied=(\d+) task_rejected=(\d+) task_degraded=(\d+) presented=(\d+) pending=(\d+)$"),
+}
+events = []
+for line_no, line in enumerate(args.input.read_text(encoding="utf-8").splitlines(), 1):
+    matched = False
+    for kind, pattern in PATTERNS.items():
+        match = pattern.fullmatch(line.strip())
+        if match:
+            events.append((line_no, kind, match.groups())); matched = True; break
+    require(matched or not line.strip().startswith("EEBADGE_NAV_"),
+            f"malformed navigation line {line_no}")
+summaries = [event for event in events if event[1] == "summary"]
+require(len(summaries) == 1, "exactly one summary")
+gestures = index_unique(events, "gesture", key_group=1)
+require(sorted(gestures) == list(range(1, args.qualified + 1)), "contiguous gestures")
+submits = index_unique(events, "submit", key_group=1)
+requests = index_unique(events, "submit", key_group=2)
+for gesture, (_, _, fields) in gestures.items():
+    outcome = fields[3]
+    if outcome.startswith("rejected_"):
+        require(gesture not in submits and not later_present(events, gesture), "rejected has ownership line")
+    else:
+        require(gesture in submits, "accepted gesture missing submit")
+for gesture, submit_event in submits.items():
+    submit = submit_event[2]
+    request, digest = submit[2], submit[3].lower()
+    task = task_events_for(events, request, digest)
+    require([entry[2][3] for entry in task] == ["accepted", "applied"], "task chain")
+    present = present_events_for(events, gesture, request)
+    require(len(present) == 1 and submit_event[0] < task[0][0] <
+            task[1][0] < present[0][0], "ordered terminal chain")
+summary = tuple(map(int, summaries[0][2]))
+q, submitted, queued, rejected, applied, task_rejected, degraded, presented, pending = summary
+require(q == args.qualified == submitted + queued + rejected, "summary partition")
+require(applied == presented == args.applied == len(submits), "applied/presented count")
+require(rejected == args.rejected and task_rejected == degraded == pending == 0, "terminal summary")
+```
+
+`index_unique` rejects duplicate keys and preserves line numbers; the filter helpers require exact request/digest/gesture tuples. Ignore unrelated serial lines, but reject any line beginning `EEBADGE_NAV_` that matches none of the six regexes. Workflow builds normal 20 and overflow 34 fixtures in loops with request `1000 + gesture`, digest `'{0:x8}' -f $gesture`, and accepted/applied/present in order with exact summaries. Clone those fixture arrays to create six failures: duplicate accepted TASK, missing PRESENT, rejected gesture 34 with SUBMIT, APPLIED before ACCEPTED, remove gesture 10 while keeping summary, and duplicate gesture ID. Invoke parser for the two PASS fixtures and require nonzero for every mutation; the script itself is registered by its `.test.ps1` suffix.
 
 - [ ] **Step 9: Run GREEN model, focused tests, workflow, and architecture gates**
 
@@ -974,7 +1575,7 @@ Expected: all two-contact orders and 2/3/4/7-item 20-release cases pass; 33 FIFO
 - [ ] **Step 10: Commit and review Task 4**
 
 ```powershell
-git add -- esp32/tools/parse_navigation_trace.py esp32/tests/workflow/navigation-trace-parser.test.ps1 esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/ui.c esp32/components/ui/pages/ui_global_settings_bridge.c esp32/components/ui/pages/ui_wallpaper_rebind_modal.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/wallpaper_rebind_modal_test.c esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
+git add -- esp32/tools/parse_navigation_trace.py esp32/tests/workflow/navigation-trace-parser.test.ps1 esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/ui.c esp32/components/ui/pages/ui_global_settings_bridge.c esp32/components/ui/pages/ui_wallpaper_rebind_modal.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/wallpaper_rebind_modal_test.c esp32/tests/host/CMakeLists.txt esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
 git diff --cached --check
 git commit -m "refactor(ui): serialize wallpaper navigation intents"
 ```
@@ -1010,6 +1611,10 @@ Review gate: spec reviewer checks every head-table edge, capacity/deadline, earl
 - Modify: `esp32/tests/architecture/launcher-wallpaper-layering.test.ps1`
 - Modify: `esp32/tests/architecture/wallpaper-value-contract.test.ps1`
 - Modify: `esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1`
+- Modify: `esp32/tests/architecture/simulator-interaction-parity.test.ps1`
+- Modify: `esp32/tests/architecture/wallpaper-ble-review.test.ps1`
+- Modify: `esp32/tests/architecture/wallpaper-ble-layering.test.ps1`
+- Modify: `esp32/tests/host/business-runtime-contract.test.ps1`
 - Modify: `esp32/README.md`
 - Modify: `esp32/components/ui/README.md`
 - Modify: `docs/architecture/firmware-architecture.md`
@@ -1021,7 +1626,32 @@ Review gate: spec reviewer checks every head-table edge, capacity/deadline, earl
 
 - [ ] **Step 1: Add the final retired-token RED gate**
 
-In the single-owner architecture gate, scan `esp32/components`, `esp32/tests`, active README/architecture/handover files and fail on each exact retired token. Exclude only frozen `docs/superpowers`, `.superpowers/sdd`, and historical evidence. Add mutation fixtures that append every retired token and prove each is rejected. Also assert Runtime pure lookup declarations exist, Controller is sole COMMIT producer, lane commands do not appear in router/overwrite paths, and active docs cite the 2026-08-16 design.
+In the single-owner architecture gate, construct every retired token from split fragments so the gate never contains a contiguous self-match, scan `esp32/components`, all `esp32/tests`, active README/architecture/handover files, and fail on each reconstructed token. Exclude only frozen `docs/superpowers`, `.superpowers/sdd`, and historical evidence. Mutation fixtures stay in memory and append each reconstructed value to `"clean\n"`; call `Assert-NoRetiredToken -Text $mutant -Path '<mutation>'` and require one rejection per token. Also assert Runtime pure lookup declarations exist, Controller is sole COMMIT producer, lane commands do not appear in router/overwrite paths, and active docs cite the 2026-08-16 design.
+
+Use this exact non-self-poisoning pattern in the gate and in the final audit:
+
+```powershell
+$retired = @(
+    ('APP_UI_CMD_WALLPAPER_' + 'NEXT_PAGE'),
+    ('APP_UI_CMD_WALLPAPER_' + 'PREVIOUS_PAGE'),
+    ('APP_UI_CMD_WALLPAPER_' + 'SELECT'),
+    ('WALLPAPER_TRANSACTION_' + 'MOVE_PENDING'),
+    ('WALLPAPER_TRANSACTION_' + 'ACKNOWLEDGED'),
+    ('WALLPAPER_TRANSACTION_' + 'SELECT_POSTED'),
+    ('WALLPAPER_TRANSACTION_' + 'CANCEL_PENDING'),
+    ('WALLPAPER_TRANSACTION_' + 'CANCEL_POSTED'),
+    ('wallpaper_runtime_' + 'move'),
+    ('wallpaper_runtime_' + 'transition'),
+    ('transition_' + 'complete'),
+    ('transition_' + 'cancel'),
+    ('target_' + 'selected')
+)
+function Assert-NoRetiredToken([string]$Text, [string]$Path) {
+    foreach ($token in $retired) {
+        if ($Text.Contains($token)) { throw "Retired token '$token' in $Path" }
+    }
+}
+```
 
 - [ ] **Step 2: Run RED**
 
@@ -1045,24 +1675,45 @@ Delete `WALLPAPER_RUNTIME_ACK_TIMEOUT_MS`, transaction enum/fields, `wallpaper_r
 
 - [ ] **Step 6: Reverse active docs and architecture contracts**
 
-Document Task committed identity, Controller 1+32 FIFO, app_events 8 transport lane, Runtime pure lookup, View local native presentation, status uncertainty, and immutable degraded receipt/repair separation. Preserve Launcher/Settings/delete/native-image topology and cite `docs/superpowers/specs/2026-08-16-wallpaper-single-owner-navigation-design.md` as the navigation correction.
+Document Task committed identity, Controller 1+32 FIFO, app_events 8 transport lane, Runtime pure lookup, View local native presentation, status uncertainty, and immutable degraded receipt/repair separation. Preserve Launcher/Settings/delete/native-image topology and cite `docs/superpowers/specs/2026-08-16-wallpaper-single-owner-navigation-design.md` as the navigation correction. In `simulator-interaction-parity.test.ps1`, replace transition-field checks with committed-selection/navigation-state and final Runtime/View interface checks. In `wallpaper-ble-review.test.ps1`, retain 8/12 ABI checks and remove old transition assumptions. In `wallpaper-ble-layering.test.ps1`, require `app_wallpaper_navigation_take` and forbid `s_wallpaper_selection_queue`. In `business-runtime-contract.test.ps1`, replace selection-queue presence/order with a required durable-lane drain before page/normal queues and keep all lifecycle/playback/radio ordering checks.
 
 - [ ] **Step 7: Run repository-wide GREEN and retired-token audit**
 
 ```powershell
-cmake --build esp32/.cache/host-tests/app-events --target app_events_test_run task_runtime_command_router_test_run domain_models_test_run wallpaper_catalog_task_test_run wallpaper_runtime_test_run wallpaper_surface_test_run app_interaction_bindings_test_run wallpaper_rebind_modal_test_run global_settings_sheet_test_run gesture_arena_test_run home_navigation_test_run
+cmake --build esp32/.cache/host-tests/app-events --target app_events_test_run wallpaper_navigation_session_closer_test_run task_runtime_command_router_test_run domain_models_test_run wallpaper_catalog_task_test_run wallpaper_projection_normalizer_test_run wallpaper_runtime_test_run wallpaper_surface_test_run app_interaction_bindings_test_run wallpaper_rebind_modal_test_run global_settings_sheet_test_run gesture_arena_test_run home_navigation_test_run
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/run-tests.ps1 -Suite architecture
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/host/business-runtime-contract.test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/workflow/navigation-trace-parser.test.ps1
-$retired = rg -n 'APP_UI_CMD_WALLPAPER_NEXT_PAGE|APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE|APP_UI_CMD_WALLPAPER_SELECT|WALLPAPER_TRANSACTION_MOVE_PENDING|WALLPAPER_TRANSACTION_ACKNOWLEDGED|WALLPAPER_TRANSACTION_SELECT_POSTED|WALLPAPER_TRANSACTION_CANCEL_PENDING|WALLPAPER_TRANSACTION_CANCEL_POSTED|wallpaper_runtime_move|wallpaper_runtime_transition|transition_complete|transition_cancel|target_selected' esp32/components esp32/tests esp32/README.md docs/architecture docs/handover
-if ($LASTEXITCODE -eq 0) { throw $retired }
+$retired = @(
+    ('APP_UI_CMD_WALLPAPER_'+'NEXT_PAGE'),('APP_UI_CMD_WALLPAPER_'+'PREVIOUS_PAGE'),
+    ('APP_UI_CMD_WALLPAPER_'+'SELECT'),('WALLPAPER_TRANSACTION_'+'MOVE_PENDING'),
+    ('WALLPAPER_TRANSACTION_'+'ACKNOWLEDGED'),('WALLPAPER_TRANSACTION_'+'SELECT_POSTED'),
+    ('WALLPAPER_TRANSACTION_'+'CANCEL_PENDING'),('WALLPAPER_TRANSACTION_'+'CANCEL_POSTED'),
+    ('wallpaper_runtime_'+'move'),('wallpaper_runtime_'+'transition'),
+    ('transition_'+'complete'),('transition_'+'cancel'),('target_'+'selected'))
+function Assert-NoRetiredToken([string]$Text,[string]$Path) {
+    foreach($token in $retired) { if($Text.Contains($token)) { throw "$token in $Path" } }
+}
+$scanFiles = @(
+    Get-ChildItem -Path @('esp32/components','esp32/tests') -Recurse -File |
+        Where-Object Extension -in @('.c','.h','.ps1')
+    Get-Item -LiteralPath @(
+        'esp32/README.md',
+        'esp32/components/ui/README.md',
+        'docs/architecture/firmware-architecture.md',
+        'docs/handover/2026-08-11-main-dev-hybrid-integration.md')
+)
+foreach ($file in $scanFiles) {
+    Assert-NoRetiredToken (Get-Content -Raw -LiteralPath $file.FullName) $file.FullName
+}
 ```
 
-Expected: all exit 0; final `rg` exits 1; frozen plans/specs/evidence are untouched.
+Expected: all commands exit 0; the split-token scan finds no retired value; frozen plans/specs/evidence are untouched.
 
 - [ ] **Step 8: Commit and review Task 5**
 
 ```powershell
-git add -- esp32/components/app_events/include/eebadge/events/ui_command.h esp32/components/app_events/include/eebadge/events/ui_state.h esp32/components/app/domain/wallpaper/wallpaper_state.h esp32/components/app/domain/wallpaper/wallpaper_state.c esp32/components/app/tasks/task_wallpaper.h esp32/components/app/tasks/task_wallpaper.c esp32/components/app/tasks/task_runtime.c esp32/components/app/tasks/task_runtime_command_router.h esp32/components/app/tasks/task_runtime_command_router.c esp32/components/ui/apps/wallpaper/wallpaper_runtime.h esp32/components/ui/apps/wallpaper/wallpaper_runtime.c esp32/components/ui/apps/wallpaper/wallpaper_view.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/tests/host/app_events_test.c esp32/tests/host/task_runtime_command_router_test.c esp32/tests/host/domain_models_test.c esp32/tests/host/wallpaper_catalog_task_test.c esp32/tests/host/wallpaper_runtime_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/CMakeLists.txt esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1 esp32/README.md esp32/components/ui/README.md docs/architecture/firmware-architecture.md docs/handover/2026-08-11-main-dev-hybrid-integration.md
+git add -- esp32/components/app_events/include/eebadge/events/ui_command.h esp32/components/app_events/include/eebadge/events/ui_state.h esp32/components/app/domain/wallpaper/wallpaper_state.h esp32/components/app/domain/wallpaper/wallpaper_state.c esp32/components/app/tasks/task_wallpaper.h esp32/components/app/tasks/task_wallpaper.c esp32/components/app/tasks/task_runtime.c esp32/components/app/tasks/task_runtime_command_router.h esp32/components/app/tasks/task_runtime_command_router.c esp32/components/ui/apps/wallpaper/wallpaper_runtime.h esp32/components/ui/apps/wallpaper/wallpaper_runtime.c esp32/components/ui/apps/wallpaper/wallpaper_view.h esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/tests/host/app_events_test.c esp32/tests/host/task_runtime_command_router_test.c esp32/tests/host/domain_models_test.c esp32/tests/host/wallpaper_catalog_task_test.c esp32/tests/host/wallpaper_runtime_test.c esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/CMakeLists.txt esp32/tests/host/business-runtime-contract.test.ps1 esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/wallpaper-value-contract.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1 esp32/tests/architecture/simulator-interaction-parity.test.ps1 esp32/tests/architecture/wallpaper-ble-review.test.ps1 esp32/tests/architecture/wallpaper-ble-layering.test.ps1 esp32/README.md esp32/components/ui/README.md docs/architecture/firmware-architecture.md docs/handover/2026-08-11-main-dev-hybrid-integration.md
 git diff --cached --check
 git commit -m "refactor(ui): remove wallpaper rollback protocol"
 ```
@@ -1083,23 +1734,123 @@ Review gate: spec reviewer maps the complete protocol-removal list and every pre
 
 - [ ] **Step 1: Move the host cache safely and run a fresh authoritative all suite in a hidden process**
 
-Validate the exact cache is inside `esp32/.cache`, move it to a timestamped sibling, then:
+Run this exact block from repository root; it verifies the resolved cache containment before moving and requires the final runner count produced by the new architecture and workflow test files:
 
 ```powershell
-$logRoot = Join-Path $env:TEMP ('eebadge-nav-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $logRoot | Out-Null
-$proc = Start-Process powershell.exe -WindowStyle Hidden -Wait -PassThru `
-  -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','esp32/tests/run-tests.ps1','-Suite','all' `
-  -RedirectStandardOutput (Join-Path $logRoot 'all.stdout.log') `
-  -RedirectStandardError (Join-Path $logRoot 'all.stderr.log')
-if ($proc.ExitCode -ne 0) { throw "all suite failed: $($proc.ExitCode)" }
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path 'C:\Users\landin\Desktop\kingham\EEBadge-fw-integration-main-dev').Path
+$cacheRoot = [IO.Path]::GetFullPath((Join-Path $repo 'esp32/.cache'))
+$hostCache = [IO.Path]::GetFullPath((Join-Path $cacheRoot 'host-tests'))
+$cachePrefix = $cacheRoot.TrimEnd(
+    [IO.Path]::DirectorySeparatorChar,
+    [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+if (-not $hostCache.StartsWith($cachePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Unsafe host cache path: $hostCache"
+}
+if (Test-Path -LiteralPath $hostCache) {
+    $cacheBackup = [IO.Path]::GetFullPath((Join-Path $cacheRoot (
+        'host-tests-nav-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))))
+    if (-not $cacheBackup.StartsWith($cachePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+        (Test-Path -LiteralPath $cacheBackup)) { throw "Unsafe cache backup: $cacheBackup" }
+    Move-Item -LiteralPath $hostCache -Destination $cacheBackup
+}
+$logRoot = Join-Path $env:TEMP ('eebadge-nav-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -LiteralPath $logRoot | Out-Null
+$powerShell = (Get-Command powershell.exe -ErrorAction Stop).Source
+$allOut = Join-Path $logRoot 'all.stdout.log'
+$allErr = Join-Path $logRoot 'all.stderr.log'
+$allProc = Start-Process $powerShell -WindowStyle Hidden -Wait -PassThru `
+    -WorkingDirectory $repo `
+    -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass',
+        '-File','esp32/tests/run-tests.ps1','-Suite','all') `
+    -RedirectStandardOutput $allOut -RedirectStandardError $allErr
+if ($allProc.ExitCode -ne 0) { throw "all suite failed: $($allProc.ExitCode)" }
+$sentinels = @(Select-String -LiteralPath $allOut `
+    -Pattern '^EEBADGE_TESTS_OK suite=all count=[0-9]+ failures=0$')
+if ($sentinels.Count -ne 1 -or
+    $sentinels[0].Line -cne 'EEBADGE_TESTS_OK suite=all count=34 failures=0') {
+    throw "Wrong final all sentinel: $($sentinels.Line -join ', ')"
+}
+$hostBuild = [IO.Path]::GetFullPath((Join-Path $repo 'esp32/.cache/host-tests/app-events'))
+$focusedTargets = @(
+    'app_events_test_run','wallpaper_catalog_task_test_run',
+    'wallpaper_runtime_test_run','wallpaper_surface_test_run',
+    'app_interaction_bindings_test_run','wallpaper_rebind_modal_test_run',
+    'global_settings_sheet_test_run','wallpaper_navigation_session_closer_test_run',
+    'wallpaper_projection_normalizer_test_run','task_runtime_command_router_test_run',
+    'domain_models_test_run')
+$focusOut = Join-Path $logRoot 'focused.stdout.log'
+$focusErr = Join-Path $logRoot 'focused.stderr.log'
+$focusProc = Start-Process (Get-Command cmake.exe).Source -WindowStyle Hidden -Wait -PassThru `
+    -WorkingDirectory $repo `
+    -ArgumentList (@('--build',$hostBuild,'--target') + $focusedTargets) `
+    -RedirectStandardOutput $focusOut -RedirectStandardError $focusErr
+if ($focusProc.ExitCode -ne 0) { throw "focused tests failed: $($focusProc.ExitCode)" }
 ```
 
-Require exactly one `EEBADGE_TESTS_OK suite=all count=<N> failures=0`, and separately rerun the seven focused targets: app events, catalog Task, Runtime, Surface, app interaction, rebind modal, global Settings.
+The first seven entries are the acceptance set; closer, normalizer, real command-router, and domain targets are the four protocol-ownership additions. The closer and normalizer run targets are also `ALL`, so `app-events-host.test.ps1` executes them inside the 34-test aggregate.
 
 - [ ] **Step 2: Run V1 then S3 clean builds serially and validate seven-artifact manifests**
 
-Run `tools/build.ps1 -Board eebadge_v1 -Clean` to completion before `eebadge_s3 -Clean`, each via hidden `Start-Process` with separate stdout/stderr. Use `Get-ValidatedEEBadgeBuildManifest` against exact final HEAD/source digest/build root and require seven artifacts. Record image size/SHA/headroom. V1 must be 16 MB/CST820/QSPI80; S3 32 MB/CST9217/QSPI40; both fit the 8 MiB app slot.
+```powershell
+$esp32Root = Join-Path $repo 'esp32'
+$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
+foreach ($board in @('eebadge_v1','eebadge_s3')) {
+    $out = Join-Path $logRoot "$board-build.stdout.log"
+    $err = Join-Path $logRoot "$board-build.stderr.log"
+    $proc = Start-Process $powerShell -WindowStyle Hidden -Wait -PassThru `
+        -WorkingDirectory $esp32Root `
+        -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass',
+            '-File','tools/build.ps1','-Board',$board,'-Clean') `
+        -RedirectStandardOutput $out -RedirectStandardError $err
+    if ($proc.ExitCode -ne 0) { throw "$board build failed: $($proc.ExitCode)" }
+}
+. (Join-Path $esp32Root 'tools/common.ps1')
+$projectRoot = Get-EEBadgeProjectRoot
+$finalHead = Get-EEBadgeGitCommit -ProjectRoot $projectRoot
+$finalDigest = Get-EEBadgeSourceDigest -ProjectRoot $projectRoot
+$appSlotBytes = [int64](8 * 1024 * 1024)
+$expect = @{
+    eebadge_v1 = @{ Flash='16MB'; Touch='BOARD_HAS_TOUCH_CST820\s+1';
+        Qspi='BOARD_LCD_QSPI_FREQ_HZ\s+\(80 \* 1000 \* 1000\)';
+        Header='components/bsp_eebadge/boards/eebadge_v1/board.h' }
+    eebadge_s3 = @{ Flash='32MB'; Touch='BOARD_HAS_TOUCH_CST9217\s+1';
+        Qspi='BOARD_LCD_QSPI_FREQ_HZ\s+\(40 \* 1000 \* 1000\)';
+        Header='components/bsp_eebadge/boards/eebadge_s3/board.h' }
+}
+$manifestEvidence = foreach ($board in @('eebadge_v1','eebadge_s3')) {
+    $profile = Get-EEBadgeBoardProfile -ProjectRoot $projectRoot -Board $board
+    $manifest = Get-ValidatedEEBadgeBuildManifest `
+        -ManifestPath $profile.ManifestPath `
+        -ExpectedProjectRoot $projectRoot `
+        -ExpectedBuildRoot $profile.BuildRoot `
+        -ExpectedGitCommit $finalHead `
+        -ExpectedSourceDigest $finalDigest
+    if (@($manifest.artifacts).Count -ne 7) { throw "$board artifact count" }
+    $app = @($manifest.artifacts | Where-Object {
+        (Split-Path -Leaf ([string]$_.path)) -ceq 'eebadge.bin' })
+    $flasherRecord = @($manifest.artifacts | Where-Object {
+        (Split-Path -Leaf ([string]$_.path)) -ceq 'flasher_args.json' })
+    if ($app.Count -ne 1 -or $flasherRecord.Count -ne 1) { throw "$board manifest identity" }
+    $headroom = $appSlotBytes - [int64]$app[0].size
+    if ($headroom -lt 0) { throw "$board exceeds 8 MiB slot" }
+    $flasher = [IO.File]::ReadAllText([string]$flasherRecord[0].path) | ConvertFrom-Json
+    if ([string]$flasher.flash_settings.flash_size -cne $expect[$board].Flash) {
+        throw "$board flash-size mismatch"
+    }
+    $header = [IO.File]::ReadAllText((Join-Path $projectRoot $expect[$board].Header))
+    if ($header -notmatch $expect[$board].Touch -or $header -notmatch $expect[$board].Qspi) {
+        throw "$board touch/LCD-QSPI mismatch"
+    }
+    [pscustomobject]@{ Board=$board; Head=$finalHead; SourceDigest=$finalDigest;
+        Manifest=$profile.ManifestPath; Artifacts=7; AppBytes=[int64]$app[0].size;
+        HeadroomBytes=$headroom; AppSha256=[string]$app[0].sha256 }
+}
+$manifestEvidence | Format-List
+```
+
+Do not use `flasher_args.json.flash_freq` as the LCD-QSPI proof; both esptool profiles currently use 80m. The QSPI80/QSPI40 evidence is the board header macro checked above.
 
 - [ ] **Step 3: Run final integrity checks**
 
@@ -1115,15 +1866,76 @@ Expected: only `.superpowers/sdd/progress.md` is unrelated/unstaged; no retired 
 
 - [ ] **Step 4: Identify COM4 read-only, flash only matching V1, verify exact offsets, and capture boot hidden**
 
-Require exactly one present COM4, `chip_id` ESP32-S3, `flash_id` 16 MB/128 Mbit, and physically known V1/CST820. Validate V1 manifest at current HEAD/digest, then run hidden `tools/flash.ps1 -Board eebadge_v1 -Port COM4`; never erase chip/NVS/storage. Verify only:
+Create and launch this one hidden hardware script only after the user/fixture record confirms the connected 16 MB unit is V1/CST820. The script performs read-only PnP/chip/flash probes first, revalidates V1 provenance, flashes only V1 with no erase/NVS/storage argument, verifies exactly three offsets, then captures 25 seconds:
 
-```text
-0x0     bootloader/bootloader.bin
-0x8000  partition_table/partition-table.bin
-0x10000 eebadge.bin
+```powershell
+$hardwareScript = Join-Path $logRoot 'v1-com4-hardware.ps1'
+$bootLog = Join-Path $logRoot 'v1-boot-25s.log'
+$hardwareSource = @'
+param([string]$Repo,[string]$Port,[string]$BootLog,[switch]$PhysicalV1Confirmed)
+Set-StrictMode -Version Latest; $ErrorActionPreference='Stop'
+if (-not $PhysicalV1Confirmed) { throw 'Physical V1/CST820 confirmation required' }
+$esp32Root = Join-Path $Repo 'esp32'
+. (Join-Path $esp32Root 'tools/common.ps1')
+$pnp = @(Get-PnpDevice -PresentOnly -Class Ports | Where-Object {
+    [string]$_.FriendlyName -match "\($([regex]::Escape($Port))\)" })
+if ($pnp.Count -ne 1) { throw "Expected exactly one present $Port" }
+$device = Resolve-EEBadgeSerialPort -RequestedPort $Port `
+    -Candidates @(Get-EEBadgeSerialCandidates)
+if ($device.Port -cne $Port) { throw "Resolved wrong port: $($device.Port)" }
+$root = Get-EEBadgeProjectRoot
+$lock = Read-EEBadgeEnvironmentLock -ProjectRoot $root
+$layout = Get-EEBadgeEnvironmentLayout -ProjectRoot $root
+Assert-EEBadgeIdfCheckout -Lock $lock -Layout $layout
+Enter-EEBadgeIdfEnvironment -ProjectRoot $root -Lock $lock -Layout $layout
+$python = (Get-Command python.exe -ErrorAction Stop).Source
+$chip = (& $python -m esptool --chip esp32s3 --port $Port chip_id 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or $chip -notmatch 'ESP32-S3') { throw "chip_id: $chip" }
+$flash = (& $python -m esptool --chip esp32s3 --port $Port flash_id 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or $flash -notmatch '(?i)(16\s*MB|128\s*Mbit)') {
+    throw "flash_id: $flash"
+}
+$profile = Get-EEBadgeBoardProfile -ProjectRoot $root -Board eebadge_v1
+$head = Get-EEBadgeGitCommit -ProjectRoot $root
+$digest = Get-EEBadgeSourceDigest -ProjectRoot $root
+$manifest = Get-ValidatedEEBadgeBuildManifest `
+    -ManifestPath $profile.ManifestPath -ExpectedProjectRoot $root `
+    -ExpectedBuildRoot $profile.BuildRoot -ExpectedGitCommit $head `
+    -ExpectedSourceDigest $digest
+if (@($manifest.artifacts).Count -ne 7) { throw 'V1 manifest artifact count' }
+& (Join-Path $esp32Root 'tools/flash.ps1') `
+    -Board eebadge_v1 -Port $Port -Baud 460800
+if ($LASTEXITCODE -ne 0) { throw 'V1 flash failed' }
+$bootloader = Join-Path $profile.BuildRoot 'bootloader/bootloader.bin'
+$partitions = Join-Path $profile.BuildRoot 'partition_table/partition-table.bin'
+$application = Join-Path $profile.BuildRoot 'eebadge.bin'
+& $python -m esptool --chip esp32s3 --port $Port verify_flash `
+    0x0 $bootloader 0x8000 $partitions 0x10000 $application
+if ($LASTEXITCODE -ne 0) { throw 'verify_flash failed' }
+$serial = & (Join-Path $esp32Root 'tools/serial_capture.ps1') `
+    -Port $Port -Seconds 25 -Baud 115200 2>&1
+$serial | Set-Content -LiteralPath $BootLog -Encoding UTF8
+if ($LASTEXITCODE -ne 0) { throw 'serial capture failed' }
+$fatal = @(Select-String -LiteralPath $BootLog -Pattern (
+    "(?i)(Guru Meditation Error|panic'ed|assert failed|abort\(\)|Backtrace:|" +
+    "EEBADGE_WALLPAPER_COMPOSE|wallpaper.*(?:cache|source).*(?:failed|error))"))
+if ($fatal.Count) { throw ($fatal | Out-String) }
+$boots = @(Select-String -LiteralPath $BootLog -Pattern '^ESP-ROM:')
+if ($boots.Count -gt 1) { throw "reset loop: $($boots.Count) ROM boots" }
+Write-Output 'EEBADGE_COM4_V1_PROBE_FLASH_VERIFY_BOOT_OK offsets=0x0,0x8000,0x10000'
+'@
+[IO.File]::WriteAllText($hardwareScript,$hardwareSource,[Text.UTF8Encoding]::new($false))
+$hardwareOut = Join-Path $logRoot 'v1-hardware.stdout.log'
+$hardwareErr = Join-Path $logRoot 'v1-hardware.stderr.log'
+$hardwareProc = Start-Process $powerShell -WindowStyle Hidden -Wait -PassThru `
+    -WorkingDirectory $repo `
+    -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$hardwareScript,
+        '-Repo',$repo,'-Port','COM4','-BootLog',$bootLog,'-PhysicalV1Confirmed') `
+    -RedirectStandardOutput $hardwareOut -RedirectStandardError $hardwareErr
+if ($hardwareProc.ExitCode -ne 0) { throw "V1 hardware step failed: $($hardwareProc.ExitCode)" }
 ```
 
-Capture 25 seconds serial in a hidden process and require Launcher boot with no panic, reset loop, cache/source error, or compositor trace. Never flash the S3 build to this V1 device.
+There is no Launcher-ready serial sentinel. The automated boot result proves only no fatal/reset/compositor/cache-source signature; the report records Launcher-visible boot as `NEEDS_USER_ACTION` until the user confirms the screen. Never pass S3 artifacts to this script.
 
 - [ ] **Step 5: Run physical rapid-swipe traces and parse direct evidence**
 
@@ -1135,12 +1947,52 @@ Perform at least:
 4. Back/re-entry and continued navigation from Task's committed item.
 5. If practical, hold worker progress and perform 34 releases for overflow; otherwise record hardware overflow `NOT RUN` while host overflow remains PASS.
 
-Capture serial and run:
+Capture same/alternating logs and run this hidden parser block. Overflow parsing occurs only when a real log exists; otherwise it is explicitly NOT RUN and no undefined path is parsed:
+
+Before each `Invoke-HiddenPhysicalCapture`, tell the user which physical profile is next and start its 60-second hidden capture only after the user says ready; the command never opens a foreground terminal.
 
 ```powershell
-python esp32/tools/parse_navigation_trace.py --input $sameLog --qualified 20 --applied 20 --rejected 0
-python esp32/tools/parse_navigation_trace.py --input $alternatingLog --qualified 20 --applied 20 --rejected 0
-python esp32/tools/parse_navigation_trace.py --input $overflowLog --qualified 34 --applied 33 --rejected 1
+$traceParser = Join-Path $repo 'esp32/tools/parse_navigation_trace.py'
+$sameLog = Join-Path $logRoot 'navigation-same-20.log'
+$alternatingLog = Join-Path $logRoot 'navigation-alternating-20.log'
+$overflowLog = Join-Path $logRoot 'navigation-overflow-34.log'
+$parserPython = (Get-Command python.exe -ErrorAction Stop).Source
+function Invoke-HiddenPhysicalCapture([string]$Output,[string]$Name) {
+    $err=Join-Path $logRoot "$Name-capture.stderr.log"
+    $proc=Start-Process $powerShell -WindowStyle Hidden -PassThru `
+        -WorkingDirectory $esp32Root `
+        -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',
+            'tools/serial_capture.ps1','-Port','COM4','-Seconds','60','-Baud','115200') `
+        -RedirectStandardOutput $Output -RedirectStandardError $err
+    Write-Output "EEBADGE_PHYSICAL_ACTION_REQUIRED profile=$Name window_seconds=60"
+    Wait-Process -Id $proc.Id
+    $proc.Refresh()
+    if ($proc.ExitCode -ne 0) { throw "$Name capture failed: $($proc.ExitCode)" }
+}
+Invoke-HiddenPhysicalCapture $sameLog 'same-20'
+Invoke-HiddenPhysicalCapture $alternatingLog 'alternating-20'
+function Invoke-HiddenTraceParser([string]$InputPath,[int]$Qualified,
+    [int]$Applied,[int]$Rejected,[string]$Name) {
+    if (-not (Test-Path -LiteralPath $InputPath -PathType Leaf)) {
+        throw "Required trace missing: $InputPath"
+    }
+    $out=Join-Path $logRoot "$Name-parser.stdout.log"
+    $err=Join-Path $logRoot "$Name-parser.stderr.log"
+    $proc=Start-Process $parserPython -WindowStyle Hidden -Wait -PassThru `
+        -WorkingDirectory $repo `
+        -ArgumentList @($traceParser,'--input',$InputPath,'--qualified',"$Qualified",
+            '--applied',"$Applied",'--rejected',"$Rejected") `
+        -RedirectStandardOutput $out -RedirectStandardError $err
+    if ($proc.ExitCode -ne 0) { throw "$Name trace failed: $($proc.ExitCode)" }
+}
+Invoke-HiddenTraceParser $sameLog 20 20 0 'same-20'
+Invoke-HiddenTraceParser $alternatingLog 20 20 0 'alternating-20'
+if (Test-Path -LiteralPath $overflowLog -PathType Leaf) {
+    Invoke-HiddenTraceParser $overflowLog 34 33 1 'overflow-34'
+    'EEBADGE_PHYSICAL_OVERFLOW_PASS'
+} else {
+    'EEBADGE_PHYSICAL_OVERFLOW_NOT_RUN reason=no_worker-hold_trace host_model_required_pass=1'
+}
 ```
 
 Do not infer pass from final modulo item. Each normal log must prove 20 unique GESTURE/SUBMIT/ACCEPTED/APPLIED/PRESENT chains and pending 0. Overflow requires gesture 34 rejected_full with no later ownership line.
