@@ -90,7 +90,8 @@ committed target; no old-item select is synthesized.
 
 `wallpaper_controller` owns one visit-scoped navigation serializer:
 
-- at most one posted command awaiting Task admission or projection;
+- exactly one active user-intent head spanning post/admission/projection/
+  presentation/uncertainty, independent of transport occupancy;
 - a fixed FIFO of at most 32 unposted directional intents;
 - monotonic command identities and timer identities;
 - the presentation anchor used while Task's three-slot projection lags;
@@ -322,22 +323,30 @@ APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT
 APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS
 ```
 
-The dedicated lane exposes an unambiguous post result:
+The dedicated lane is a public `app_events` boundary, not a UI dependency on
+`app/tasks`. Add these exact declarations to
+`esp32/components/app_events/include/app_events.h` and implement them in
+`esp32/components/app_events/app_events.c`:
 
 ```c
-typedef enum {
-    TASK_RUNTIME_WALLPAPER_NAV_POST_ENQUEUED = 0,
-    TASK_RUNTIME_WALLPAPER_NAV_POST_NOT_ENQUEUED,
-} task_runtime_wallpaper_navigation_post_result_t;
+#define APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY 8U
 
-task_runtime_wallpaper_navigation_post_result_t
-task_runtime_wallpaper_navigation_post(const app_ui_command_t *command);
+esp_err_t app_wallpaper_navigation_enqueue(
+    const app_ui_command_t *command);
+esp_err_t app_wallpaper_navigation_take(
+    app_ui_command_t *command, uint32_t ticks_to_wait);
 ```
 
-Only ENQUEUED means the Task might handle the command. NOT_ENQUEUED is atomic
-proof that no command bytes entered the durable lane; there is no
-ambiguous transport return. Admission uncertainty begins only after ENQUEUED
-when the matching Task receipt is not observed.
+`app_events.c` owns one static eight-slot FreeRTOS queue, creates it in
+`app_events_init()`, and deletes it in `app_events_deinit()`. Enqueue validates
+that the command is exactly BEGIN/COMMIT/STATUS/END. It returns ESP_OK only after
+`xQueueSend(..., 0)` copied the complete command, ESP_ERR_NO_MEM if full,
+ESP_ERR_INVALID_ARG for an invalid command, and ESP_ERR_INVALID_STATE if the
+component is not initialized. Every non-OK enqueue result is atomic proof that
+no bytes entered this queue. Take returns ESP_OK for one dequeued value,
+ESP_ERR_TIMEOUT when empty, and ESP_ERR_INVALID_STATE when unavailable.
+Admission uncertainty begins only after enqueue returned ESP_OK and the
+matching Task receipt was not observed.
 
 Their payloads are exact and pointer-free:
 
@@ -388,29 +397,79 @@ The canonical payload digest is 32-bit FNV-1a over an explicit little-endian
 reserved bytes, the command header, timestamp, and request sequence are not
 hashed. Controller and Task use the same shared pure helper and golden vectors.
 
-The app command ABI version increments once. These four commands use a new
-non-overwrite `task_runtime` FIFO named the Wallpaper navigation lane with
-`TASK_RUNTIME_WALLPAPER_NAVIGATION_CAPACITY == 8U`. BEGIN, COMMIT, STATUS, and
-END preserve post order in this one lane. Full returns failure to the poster;
-no `xQueueOverwrite`, selection-overwrite lane, normal lane, oldest drop, or
-cross-session replacement is allowed. Task Runtime drains this lane FIFO and
-passes each complete command to `task_wallpaper` exactly once per dequeue.
+The app command ABI version increments once. BEGIN, COMMIT, STATUS, and END
+preserve post order in the `app_events` queue. No `xQueueOverwrite`,
+selection-overwrite lane, normal lane, oldest drop, or cross-session replacement
+is allowed. Wallpaper Controller includes only public `app_events.h` and calls
+only `app_wallpaper_navigation_enqueue()`. App-side `task_runtime.c`, which
+already depends on `app_events`, calls `app_wallpaper_navigation_take(..., 0)`
+and dispatches each dequeued value to `task_wallpaper` exactly once. Neither
+`app_events` nor UI includes `task_runtime.h` or any private app header.
+Architecture gates assert this include/dependency direction, the exact owner in
+`app_events.c`, capacity 8, and absence of the four commands from the existing
+esp-event command router and overwrite lanes.
 
 ### Session boundary
 
-Controller posts BEGIN before enabling horizontal navigation for a visit and
-waits until state echoes that exact `active_session_epoch`. Equal BEGIN is
-idempotent; a wrap, zero, or older epoch is rejected. END is enqueued on leave
-after every previously posted COMMIT/STATUS from that visit. Equal END clears
-the active UI session; an END for an older epoch cannot close a newer one.
-BEGIN and END each use a 20 ms retry with three total post attempts and an
-immutable timer identity. A successor BEGIN is not attempted until the prior
-END has either posted successfully or exhausted those attempts; BEGIN
-exhaustion leaves the new visit's navigation unavailable with no COMMIT. After
-a successful BEGIN post, Controller waits 500 ms for the exact active-session
-echo; expiry also sets NAVIGATION_SESSION_UNAVAILABLE, cancels the timer, and
-posts no COMMIT. A later echo may update diagnostics but does not silently
-enable a visit that missed its explicit session gate.
+END retry ownership outlives the page Controller. Add exact files
+`esp32/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.h` and
+`.c`. The `.c` file owns one UI-process-lifetime singleton initialized once by
+UI startup and deinitialized only after all pages are gone and before
+`app_events_deinit()`:
+
+```c
+typedef enum {
+    WALLPAPER_SESSION_CLOSER_IDLE = 0,
+    WALLPAPER_SESSION_CLOSER_END_RETRY,
+    WALLPAPER_SESSION_CLOSER_BEGIN_RETRY,
+    WALLPAPER_SESSION_CLOSER_WAIT_BEGIN_ECHO,
+    WALLPAPER_SESSION_CLOSER_UNAVAILABLE,
+} wallpaper_navigation_session_closer_phase_t;
+
+typedef struct {
+    wallpaper_navigation_session_closer_phase_t phase;
+    uint64_t ending_epoch;
+    uint64_t successor_epoch;
+    uint64_t timer_identity;
+    uint64_t next_due_ms;
+    uint8_t attempts;
+    uint8_t reserved[7];
+} wallpaper_navigation_session_closer_state_t;
+
+void wallpaper_navigation_session_closer_init(void);
+bool wallpaper_navigation_session_closer_request_end(
+    uint64_t ending_epoch, uint64_t now_ms);
+bool wallpaper_navigation_session_closer_request_begin(
+    uint64_t successor_epoch, uint64_t now_ms);
+void wallpaper_navigation_session_closer_tick(uint64_t now_ms);
+void wallpaper_navigation_session_closer_observe_active(
+    uint64_t active_session_epoch, uint64_t now_ms);
+wallpaper_navigation_session_closer_state_t
+wallpaper_navigation_session_closer_get_state(void);
+```
+
+The closer calls only `app_wallpaper_navigation_enqueue()`. `request_end()`
+copies the old epoch before Controller teardown and owns its 20 ms/three-attempt
+retry thereafter. `request_begin()` records one successor epoch but never posts
+it while END is retrying. END success or third-attempt exhaustion gates the
+successor into BEGIN_RETRY; BEGIN also has 20 ms/three attempts. A successful
+BEGIN starts the 500 ms echo deadline in WAIT_BEGIN_ECHO. Exact echo makes the
+closer IDLE and enables that Controller visit; deadline or BEGIN exhaustion
+makes it UNAVAILABLE. The singleton retains the terminal state for a newly
+constructed Controller to query, so destruction cannot orphan a timer, attempt
+counter, or successor gate. Equal end/begin requests are idempotent; a different
+ending or second successor while one is retained returns false without replacing
+state. A new begin after UNAVAILABLE requires an explicit new epoch and resets
+only after the caller has observed the terminal diagnostic.
+
+Controller requests BEGIN through the closer before enabling horizontal
+navigation and waits until state echoes that exact `active_session_epoch`.
+Equal BEGIN is idempotent; a wrap, zero, or older epoch is rejected. On leave it
+hands END to the closer after every previously enqueued COMMIT/STATUS from that
+visit, then may destroy immediately. Equal END clears the active UI session; an
+END for an older epoch cannot close a newer one. A later echo after UNAVAILABLE
+may update diagnostics but does not silently enable a visit that missed its
+explicit session gate.
 
 If visit A has a submitted but not-yet-admitted COMMIT when leave occurs, the
 durable lane order is `COMMIT(A), END(A), BEGIN(B)`. Task therefore either
@@ -419,16 +478,17 @@ failed-post proof that A never entered the lane; B can never overwrite it or
 make it execute as a B request. A worker projection already
 accepted for A retains its own navigation session/request fence and may finish
 after BEGIN(B); B may display it but cannot submit another commit until that
-authoritative projection terminates. A failed END post is harmless to ordering
-because a later BEGIN(B) is still ordered after all successfully posted A
-commands and atomically replaces only Task's active UI session, not an accepted
-projection. If BEGIN(B) cannot be posted or echoed, B keeps navigation disabled.
+authoritative projection terminates. The closer owns an END failure across A's
+destruction and gates BEGIN(B); after END exhaustion, BEGIN(B) is still enqueued
+after all successfully enqueued A commands and atomically replaces only Task's
+active UI session, not an accepted projection. If BEGIN(B) cannot be enqueued or
+echoed, B keeps navigation disabled.
 
 ### Canonical navigation state
 
-The Wallpaper state ABI gains three separate pointer-free records so selection
-authority, the last handled COMMIT, and a status-query answer cannot overwrite
-one another:
+The Wallpaper state ABI gains four separate pointer-free records so selection
+authority, the last handled COMMIT, later projection repair, and a status-query
+answer cannot overwrite one another:
 
 ```c
 typedef enum {
@@ -494,6 +554,24 @@ typedef struct {
     uint8_t reserved;
 } app_ui_wallpaper_navigation_receipt_t;
 
+typedef enum {
+    APP_UI_WALLPAPER_PROJECTION_NONE = 0,
+    APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT,
+    APP_UI_WALLPAPER_PROJECTION_READY,
+    APP_UI_WALLPAPER_PROJECTION_DEGRADED,
+} app_ui_wallpaper_projection_status_t;
+
+typedef struct {
+    uint32_t generation;
+    uint32_t navigation_request_sequence;
+    uint32_t worker_request_sequence;
+    uint32_t catalog_revision;
+    uint32_t current_item_id;
+    uint16_t current_visible_index;
+    uint8_t status;
+    uint8_t reason;
+} app_ui_wallpaper_projection_state_t;
+
 typedef struct {
     uint64_t session_epoch;
     uint32_t query_nonce;
@@ -509,6 +587,7 @@ typedef struct {
     uint64_t active_session_epoch;
     app_ui_wallpaper_committed_selection_t selection;
     app_ui_wallpaper_navigation_receipt_t receipt;
+    app_ui_wallpaper_projection_state_t projection;
     app_ui_wallpaper_navigation_query_state_t query;
 } app_ui_wallpaper_navigation_state_t;
 ```
@@ -527,6 +606,18 @@ The canonical receipt has these semantics:
 | `APPLIED` | 0 | The carousel projection current equals committed selection. |
 | `REJECTED` | 0 | The named request was not committed; `reason` is mandatory. |
 | `DEGRADED` | 0 | Projection terminated without a valid neighborhood; committed selection remains Task-owned. |
+
+An unadmitted request starts terminal REJECTED. ACCEPTED may change exactly once
+to APPLIED or DEGRADED; those results are immutable terminals for that
+navigation request. In particular,
+DEGRADED never later becomes APPLIED and STATUS MATCH always returns that same
+terminal receipt. The independent projection record owns catalog repair:
+`generation` increments for every initial or repair projection;
+`navigation_request_sequence` keeps the originating COMMIT for diagnostics (or
+zero for non-navigation refresh); IN_FLIGHT changes once to READY or
+PROJECTION_DEGRADED. A repair may change a newer projection generation from
+IN_FLIGHT to READY without modifying the canonical DEGRADED receipt or emitting
+a second navigation terminal trace.
 
 Every dequeued COMMIT dirties Task state, including rejection and an idempotent
 duplicate. An exact duplicate republishes the canonical receipt and never
@@ -555,7 +646,7 @@ stable current/previous/next projection and never an intermediate move.
 Task admits a commit only when all of the following are true:
 
 - Wallpaper's catalog is open and contains at least two visible items;
-- no navigation is currently projecting;
+- no worker projection generation (initial or repair) is currently IN_FLIGHT;
 - delete state is `CLOSED`, delete refresh is not pending, and the IO owner is
   not DELETE or LIFECYCLE;
 - command version, size, reserved bytes, nonzero sequence, direction, source,
@@ -565,8 +656,8 @@ Task admits a commit only when all of the following are true:
 Admission is atomic: Task records the command, committed target, and
 `ACCEPTED/projecting=1`, increments committed selection generation with reason
 NAVIGATION, stores the target in its atomic selected identity, enqueues
-`LOAD_CAROUSEL` for that target, and marks state dirty. If any check or
-reservation fails, Task leaves selection unchanged and publishes
+`LOAD_CAROUSEL` for that target, increments projection generation into
+IN_FLIGHT, and marks state dirty. If any check or reservation fails, Task leaves selection unchanged and publishes
 `REJECTED/projecting=0` for that request.
 
 The catalog worker request carries the navigation request sequence as well as
@@ -586,26 +677,66 @@ watchdog:
   retrying in that visit.
 
 A later **new** explicit catalog request, catalog invalidation, or fresh
-Wallpaper entry allocates a new worker request identity around Task's committed
-selection. Only a valid result for that new identity can convert DEGRADED to
-APPLIED; a late final from the exhausted request cannot. Failure retains the
-durable cover and DEGRADED. Task never restores the source identity merely
-because projection timed out.
+Wallpaper entry allocates a new projection generation and worker request
+identity around Task's committed selection. A valid repair result makes only
+that projection generation READY; the canonical navigation receipt remains
+terminal DEGRADED forever. Failure makes the repair projection DEGRADED and
+retains the durable cover. A late final from the exhausted identity cannot
+change either record. Task never restores the source identity merely because
+projection timed out.
 
 ### Catalog invalidation and replacement table
 
-Worker invalidation/delete results are extended with repository-authoritative
-`catalog_revision`, `removed_item_id`, `replacement_item_id`, and
-`replacement_visible_index`. Replacement is mandatory when the committed item
-was removed; an empty repository uses item 0 and `UINT16_MAX`. Controller never
-chooses a replacement. Task validates the tuple against the returned catalog.
-If an otherwise valid authoritative catalog proves removal but omits or
-misstates the tuple, Task uses its own deterministic normalization rule: keep
-the removed item's former visible index when that index still exists, otherwise
-use the new last visible index, or use the canonical empty selection. Task
-atomically installs that replacement before publishing the new revision and
-also records a protocol-invalid diagnostic. It never keeps an identity that the
-authoritative catalog proved removed.
+Task does not own the repository, total count, or arbitrary catalog lookup, so
+it never invents a replacement from a malformed tuple. Every LOAD_CAROUSEL,
+delete refresh, reserve eviction, commit invalidation, reorder, and factory reset
+returns this exact repository-normalized worker value in
+`esp32/components/app/tasks/task_wallpaper.h`:
+
+```c
+typedef enum {
+    TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM = 0,
+    TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX,
+    TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_LAST_INDEX,
+    TASK_WALLPAPER_NORMALIZATION_EMPTY,
+} task_wallpaper_normalization_reason_t;
+
+typedef struct {
+    uint32_t worker_request_sequence;
+    uint32_t projection_generation;
+    uint32_t validated_catalog_revision;
+    uint32_t requested_item_id;
+    uint32_t selected_item_id;
+    uint32_t replacement_item_id;
+    uint16_t requested_former_visible_index;
+    uint16_t selected_visible_index;
+    uint16_t replacement_visible_index;
+    uint16_t total_count;
+    uint16_t custom_capacity;
+    uint8_t normalization_reason;
+    uint8_t reserved;
+    app_ui_wallpaper_slot_t previous;
+    app_ui_wallpaper_slot_t current;
+    app_ui_wallpaper_slot_t next;
+} task_wallpaper_normalized_projection_result_t;
+```
+
+The repository worker chooses the requested identity when present. Otherwise it
+chooses the former index when still in range, else the last index; an empty
+repository uses selected/replacement item 0, both indices UINT16_MAX, three
+invalid zeroed slots, and EMPTY. REQUESTED_ITEM requires selected=requested and
+the replacement tuple 0/UINT16_MAX; either replacement reason requires
+selected identity/index to equal the nonzero replacement tuple.
+For nonempty replies current is valid and matches selected identity/index;
+previous/current/next indices and identities are the exact modulo neighbors for
+the validated `total_count`; reason must match whether requested equals selected.
+Task accepts only the current catalog epoch, current projection generation, and
+latest worker sequence, then structurally validates all of those invariants and
+zero reserved bytes before atomically installing selection and projection. A
+malformed or stale reply is never authoritative: Task consumes one bounded
+attempt and issues a newly fenced LOAD_CAROUSEL normalization request with the
+same requested identity/former index. Only a validated reply can prove removal
+or install replacement. Controller never chooses a replacement.
 
 Every Controller FIFO entry stores `selection_generation` and
 `catalog_revision` from release. Direction is preserved, but target identity is
@@ -613,14 +744,14 @@ not guessed. The complete transition table is:
 
 | Invalidation/result | Task at NONE/APPLIED/REJECTED | Task at ACCEPTED | Task at DEGRADED | Active head and queued intents |
 | --- | --- | --- | --- | --- |
-| Upload COMMIT or ordinary catalog revision; committed identity survives | Keep selection generation; load a new projection and update visible index/revision on success. | Keep admitted target and request; supersede the worker attempt with a new fenced attempt for the same target. | Start a new request identity for the same committed target. | Active request remains. Entries whose predecessor chain still matches are direction-rebased only after APPLIED; their old revision/index is never used as a target. |
-| REORDER; committed identity survives at a new index | Task updates committed index and revision from the worker result without changing selection generation, then projects. | Same target remains committed; retry projection using its new index. | New request around the same identity/index. | A matching predecessor chain remains FIFO and rebases after APPLIED. Any already resolved but unposted target is discarded and resolved again. |
+| Upload COMMIT or ordinary catalog revision; committed identity survives | Keep selection generation; load a new projection and update visible index/revision on success. | Keep admitted target and request; supersede the worker attempt with a new fenced attempt for the same target. | Start a new repair projection generation for the same committed target; canonical receipt remains DEGRADED. | Active request remains. Entries whose predecessor chain still matches are direction-rebased only after APPLIED; their old revision/index is never used as a target. |
+| REORDER; committed identity survives at a new index | Task updates committed index and revision from the validated worker result without changing selection generation, then projects. | Same target remains committed; retry projection using its new index. | New repair projection generation around the same identity/index; receipt remains DEGRADED. | A matching predecessor chain remains FIFO and rebases after APPLIED. Any already resolved but unposted target is discarded and resolved again. |
 | RESERVE_EVICTION; committed identity survives | Same as ordinary revision. | Same as ordinary revision. | Same as ordinary revision. | Same-generation rebase is allowed only after terminal projection. |
-| RESERVE_EVICTION removes committed target | Atomically install Task-provided replacement, increment selection generation, and project it. | Terminate the admitted receipt as DEGRADED/TARGET_REPLACED, atomically install replacement, increment generation, and start replacement projection under a new worker identity. | Atomically install replacement, increment generation, and start a new projection. | Controller re-renders replacement and rejects active presentation plus every FIFO entry anchored to the prior generation. |
-| DELETE success removes committed target | Delete admission already requires navigation IDLE and Controller FIFO empty. Task installs delete-result replacement, increments generation, and projects it. | Impossible by admission invariant; if observed, reject the delete result as protocol-invalid and keep navigation. | Delete remains blocked until a fresh projection is terminal. | No navigation entry survives delete admission. |
-| FACTORY_RESET | Atomically install the Task-provided built-in replacement (or canonical empty selection), increment generation, cancel old loads, and project the reset revision. | Terminate receipt as DEGRADED/FACTORY_RESET, install replacement, increment generation, and fence old worker results. | Install replacement, increment generation, and issue a new reset projection. | Reject active presentation and all FIFO entries from the old generation; no old identity may be displayed after source cleanup. |
-| Valid authoritative worker result omits the committed target and has a missing/invalid replacement | Task computes and atomically installs the deterministic Task-owned replacement, increments generation, records protocol-invalid, and projects it; never retain the removed identity. | Terminalize the admitted receipt as DEGRADED/TARGET_REPLACED, install the deterministic replacement, increment generation, and project under a new worker identity. | Install the deterministic replacement, increment generation, and issue a new projection. | Reject active presentation and every prior-generation FIFO entry; Controller receives no false APPLIED and cannot resolve a ghost target. |
-| Structurally invalid or stale worker result cannot authoritatively prove a revision/removal | Discard it without changing selection; request a fresh catalog. | Consume one bounded attempt while retaining the admitted target. | Keep DEGRADED until a new explicit request. | No selection or queue rebase is derived from untrusted data. |
+| RESERVE_EVICTION removes committed target | Atomically install worker-validated replacement, increment selection generation, and project it. | Terminate the admitted receipt as DEGRADED/TARGET_REPLACED, atomically install validated replacement, increment generation, and start a replacement projection generation. | Atomically install validated replacement, increment generation, and publish/update only the repair projection; receipt stays DEGRADED. | Controller re-renders replacement and rejects active presentation plus every FIFO entry anchored to the prior generation. |
+| DELETE success removes committed target | Delete admission already requires navigation IDLE and Controller FIFO empty. Task waits for the fenced normalized refresh, installs its validated replacement, increments generation, and publishes projection. | Impossible by admission invariant; if observed, reject the delete result as protocol-invalid and keep navigation. | Delete remains blocked until a fresh normalized projection is terminal. | No navigation entry survives delete admission. |
+| FACTORY_RESET | Atomically install the worker-validated built-in replacement (or canonical empty selection), increment generation, cancel old loads, and project the reset revision. | Terminate receipt as DEGRADED/FACTORY_RESET, install validated replacement, increment generation, and fence old worker results. | Install validated replacement, increment generation, and issue a new repair projection while receipt stays DEGRADED. | Reject active presentation and all FIFO entries from the old generation; no old identity may be displayed after source cleanup. |
+| Valid normalized worker reply selects a replacement because requested target is absent | Atomically install the worker-validated replacement, increment selection generation, and publish READY projection; never retain the removed identity. | Terminalize the admitted receipt as DEGRADED/TARGET_REPLACED, install the validated replacement, increment selection generation, and start a new projection generation. | Install the validated replacement, increment selection generation, and publish READY for the repair generation while receipt stays DEGRADED. | Reject active presentation and every prior-generation FIFO entry; Controller receives no false APPLIED and cannot resolve a ghost target. |
+| Structurally invalid or stale normalized reply | Discard it without changing selection; issue a newly fenced normalization attempt. | Consume one bounded attempt while retaining the admitted target; third failure terminalizes receipt DEGRADED. | Keep receipt DEGRADED and make only the repair projection DEGRADED after its bounded attempts. | No selection or queue rebase is derived from untrusted data. |
 
 Task selection generation plus Controller predecessor identity, never visible
 index alone, decides whether queue rebase is safe. The expected NAVIGATION
@@ -640,8 +771,9 @@ available at exactly 1500 ms wins and publishes APPLIED; only absence of that
 result triggers the next attempt or third-attempt DEGRADED. When the third
 deadline wins, Task advances the worker request generation and records the
 exhausted identity before publishing DEGRADED. Every later final for that
-identity is discarded permanently. DEGRADED can become APPLIED only through a
-new explicit catalog/invalidation/re-entry request identity.
+identity is discarded permanently. A new explicit catalog/invalidation/re-entry
+request may make a newer projection generation READY, but the exhausted
+navigation receipt remains DEGRADED.
 
 On the UI side, `ui_poll_timer` drains and routes all typed state first, lets
 Runtime reconcile/cache observers run second, and calls
@@ -739,18 +871,24 @@ PROJECTION, or UNCERTAIN.
 
 ### Capacity and ordering
 
-The Controller has one in-flight slot and exactly 32 FIFO queue slots:
+The Controller has exactly one active user-intent head and 32 UI intent FIFO
+slots:
 
 ```text
 WALLPAPER_NAVIGATION_QUEUE_CAPACITY == 32U
-maximum outstanding user intents = 1 posted + 32 unposted
+maximum outstanding user intents = 1 active + 32 queued
 ```
+
+The active head counts in POSTING, ADMISSION, PROJECTION, PRESENTATION, or
+UNCERTAIN, whether or not its command has reached transport. The separate
+eight-slot `app_events` transport queue carries protocol commands, is not user
+intent capacity, and never increases the 33-intent admission bound.
 
 The first resolvable intent is posted immediately. A second rapid release is
 queued. A third rapid release is appended behind it with the same FIFO rule;
 this is the explicit third-intent policy. The same rule admits releases 4
-through 33, counting the one in-flight request. A 34th release while all 32
-queue entries plus the in-flight request are occupied is rejected
+through 33, counting the one active head. A 34th release while all 32 queue
+entries plus the active head are occupied is rejected
 synchronously: Controller returns `REJECTED_FULL`, View does not mark that
 gesture committed, and the native preview bounces to its stable cover without
 emitting a Task command. No latest-wins replacement, direction coalescing,
@@ -805,11 +943,14 @@ All timers carry both an immutable monotonic timer identity and the full
 identities never wrap or reuse; exhaustion rejects
 new local intents for that visit.
 
-- A NOT_ENQUEUED result from `task_runtime_wallpaper_navigation_post()` is
-  retried after exactly 20 ms, with at most
+- An ESP_ERR_NO_MEM result from `app_wallpaper_navigation_enqueue()` is retried
+  after exactly 20 ms, with at most
   three total post attempts. Exhaustion explicitly rejects that head and then
   rejects the remaining queue, because their source projection may no longer
   match the user's visible anchor.
+- ESP_ERR_INVALID_ARG or ESP_ERR_INVALID_STATE is terminal local post failure:
+  neither can have enqueued the command, so Controller rejects the head/derived
+  queue, cancels timers, and records the exact error without entering UNCERTAIN.
 - After a successful COMMIT post, Controller enters ADMISSION and waits exactly
   `WALLPAPER_NAVIGATION_ADMISSION_MS == 500U` for a matching canonical receipt.
   The timer is an admission-observation deadline, not a MOVE or visual
@@ -842,7 +983,7 @@ new local intents for that visit.
   timer and relies on Task's bounded projection watchdog. It keeps the queued
   intents but does not drain them until `APPLIED`, `REJECTED`, or `DEGRADED`.
 - `APPLIED` advances the presentation anchor; the FIFO drains only after the
-  matching presentation is terminal (or was already recorded terminal).
+matching presentation is terminal (or was already recorded terminal).
   `REJECTED` restores the Task-projected stable cover and rejects queued
   entries derived from the rejected anchor. `DEGRADED` keeps the committed
   target cover when available and rejects the queue because the next
@@ -855,7 +996,11 @@ acknowledgement for that identity: `COMPLETED`, `INTERRUPTED_PROMOTED`,
 that arrives while the head is still ADMISSION/PROJECTION is retained; when
 APPLIED arrives, Controller either finishes immediately or enters
 PRESENTATION. A deferred queue entry starts its native slide only after APPLIED
-and descriptor READY.
+and descriptor READY. QUEUED_READY is different: View already ran its native
+commit settle at release and Controller retained its terminal result in the
+queue record. When that request later reaches APPLIED, Controller consumes the
+retained terminal and never calls `wallpaper_view_present_queued()` a second
+time. That function is used only for QUEUED_DEFERRED.
 
 `wallpaper_view_present_queued()` returns false synchronously if LVGL animation
 allocation/start fails; Controller converts that result to ALLOCATION_FAILED,
@@ -985,12 +1130,14 @@ Back and leave use the current page-manager behavior and return to Launcher.
 Teardown order is:
 
 1. stop new input and invalidate View animation generations;
-2. reject and clear unposted navigation entries and cancel Controller timers;
+2. reject and clear unposted navigation entries and cancel Controller-owned
+   timers; the process-lifetime session closer is not deinitialized;
 3. record POSTING as locally rejected only if no COMMIT post ever succeeded;
    preserve ADMISSION/PROJECTION/UNCERTAIN as submitted diagnostics without
    inventing rejection;
-4. enqueue `NAVIGATION_SESSION_END` after every successfully posted navigation
-   command from this session in the durable FIFO;
+4. hand `NAVIGATION_SESSION_END` and current time to the session closer after
+   every successfully enqueued navigation command from this session; closer
+   owns enqueue/retry after this point;
 5. clear Runtime observers, stop preview, obscure/detach Runtime;
 6. clear native image sources and destroy View;
 7. deinitialize Runtime cache/player/frame ownership;
@@ -998,7 +1145,8 @@ Teardown order is:
 
 Late Controller timers require the old session epoch and are inert. Late Task or
 worker results remain session/request/epoch fenced in Task. A fresh entry
-allocates a new 64-bit session epoch, successfully posts/observes BEGIN, then
+allocates a new 64-bit session epoch, requests BEGIN through the closer,
+successfully enqueues/observes it, then
 posts one catalog request around Task's committed identity and accepts only
 state newer than the prior visit floor. If A's accepted projection is still
 active, B waits for its terminal receipt before navigation. No queued
@@ -1009,16 +1157,18 @@ visits.
 
 - No View or Runtime path can post a navigation command.
 - No production navigation command can name an old item as cancellation.
-- Task has at most one projecting navigation request.
-- Controller has at most one posted request and 32 unposted intents.
+- Task has at most one worker projection generation in flight; navigation
+  receipt ownership and later repair projection status remain separate.
+- Controller has at most one active user intent and 32 queued user intents;
+  app_events' eight protocol slots are an independent transport bound.
 - Every handled request sequence owns one canonical receipt record. That record
   may evolve once from ACCEPTED to one terminal result, but it never forks;
   retries are idempotent and do not enqueue duplicate worker work.
 - `APPLIED` implies carousel current identity/index equals Task committed
   identity/index.
-- `DEGRADED` retains Task's authoritative committed selection (the admitted
-  target or a mandatory Task-owned replacement) and has no live projection
-  retry timer.
+- A canonical `DEGRADED` receipt is immutable and retains Task's authoritative
+  committed selection. A later repair has a new projection generation/status
+  and cannot alter or re-terminalize that receipt.
 - Queue expiry, Settings, rebind, delete, leave, build failure, catalog
   unavailable, cache failure, and post exhaustion leave no live queue timer or
   stale callback capable of submitting a later visit's command.
@@ -1091,12 +1241,18 @@ Tests cover:
 - projection result before 1499 ms, retry at 1500 ms, success on attempts 2/3,
   and degraded completion after attempt 3;
 - worker-final-at-deadline wins over timeout; a final after DEGRADED is stale;
-  a new explicit request can later apply;
+  a new explicit request can make a new projection generation READY while the
+  original receipt and one-terminal trace remain DEGRADED;
+- STATUS MATCH before and after that repair returns the identical canonical
+  DEGRADED receipt/digest/reason and never the repair READY status;
 - APPLIED before/after visual completion, queued presentation allocation
   failure, lost completion callback, 499/500 ms presentation watchdog, and
   Settings/modal interruption all terminalize the matching presentation once;
 - session A COMMIT-before-admission then END and session B BEGIN, with all lane
   capacity/failure orders, proves no overwrite and no A command executes as B;
+- session A's first END enqueue fails, Controller A is destroyed immediately,
+  B is constructed before the 20 ms retry, and the process-lifetime closer
+  proves END retry/exhaustion gates BEGIN(B) without orphaned timers;
 - every catalog invalidation/replacement table row at NONE/APPLIED, ACCEPTED,
   and DEGRADED, including identity-preserving reorder and mandatory Task-owned
   replacement;
@@ -1124,6 +1280,7 @@ ownership boundary:
 EEBADGE_NAV_GESTURE session=<u64> gesture=<u32> dir=<-1|1> outcome=<submitted_ready|queued_ready|queued_deferred|rejected_*>
 EEBADGE_NAV_SUBMIT session=<u64> gesture=<u32> request=<u32> digest=<hex32>
 EEBADGE_NAV_TASK session=<u64> request=<u32> digest=<hex32> result=<accepted|applied|rejected|degraded> reason=<name>
+EEBADGE_NAV_PROJECTION generation=<u32> navigation_request=<u32> worker_request=<u32> status=<in_flight|ready|degraded> reason=<name>
 EEBADGE_NAV_PRESENT session=<u64> gesture=<u32> request=<u32> result=<completed|interrupted_promoted|allocation_failed|preempted|timeout_recovered>
 EEBADGE_NAV_SUMMARY qualified=<u32> submitted=<u32> queued=<u32> rejected=<u32> task_applied=<u32> task_rejected=<u32> task_degraded=<u32> presented=<u32> pending=<u32>
 ```
@@ -1136,25 +1293,28 @@ request identity is assigned, so `request=0` is never used. TASK lines and
 counters are emitted only on canonical ACCEPTED or terminal transitions; equal
 duplicate state delivery does not create a second trace boundary. Summary
 `submitted` and `queued` count the mutually exclusive initial GESTURE outcomes,
-not later FIFO-to-Task submission. The physical 20-swipe run passes only if a
-captured trace proves:
+not later FIFO-to-Task submission. PROJECTION traces may record later repair but
+never increment TASK applied/degraded twice. The parser is parameterized as
+`parse_navigation_trace --qualified N --applied A --rejected R`. For every run
+it requires exactly N unique contiguous qualifying gesture IDs, exactly one
+GESTURE outcome per ID, `qualified = submitted + queued + rejected = N`, exactly
+A one-to-one SUBMIT/request/digest -> ACCEPTED -> APPLIED -> PRESENT paths, no
+duplicate/reordered/unmatched ID, exactly R rejected gestures with no later
+ownership-boundary line, and `task_degraded = task_rejected = pending = 0`.
 
-1. exactly 20 unique contiguous gesture IDs have a qualifying release;
-2. each has exactly one non-rejected queue outcome and exactly one unique
-   request identity/digest, even when submission is delayed;
-3. each request has exactly one ACCEPTED and one APPLIED canonical Task path,
-   with zero REJECTED/DEGRADED/CONFLICT;
-4. each gesture has exactly one terminal presentation result, and ordinary
-   acceptance contains no allocation/preemption/timeout failure;
-5. summary equations are `qualified = submitted + queued + rejected`,
-   `qualified = task_applied = presented = 20`, `rejected = 0`, and
-   `pending = 0`.
+The normal profile is `N=20, A=20, R=0`: all 20 outcomes are non-rejected, each
+has one unique request identity/digest and one terminal presentation, and the
+summary is `qualified=20`, `task_applied=presented=20`, `rejected=0`,
+`pending=0`.
 
-The parser fails on a missing, duplicate, reordered, or unmatched ID even if
-the final modulo item looks correct. The same proof is mandatory for 33/34 on
-hardware if that row is claimed; otherwise 33/34 remains a mandatory
-production-coupled host PASS and an explicit physical NOT RUN, never an
-inferred pass.
+The overflow profile is `N=34, A=33, R=1`: gestures 1-33 preserve order and each
+has SUBMIT, ACCEPTED, APPLIED, and PRESENT; gesture 34 has exactly
+`outcome=rejected_full` and has no SUBMIT, TASK, or PRESENT line. Its summary is
+`qualified=34`, `submitted=1`, `queued=32`, `rejected=1`,
+`task_applied=presented=33`, and `pending=0`. The parser fails even if the final
+modulo item looks correct. This proof is mandatory on hardware if the overflow
+row is claimed; otherwise overflow remains a mandatory production-coupled host
+PASS and explicit physical NOT RUN, never an inferred pass.
 
 ## Protocol removal and migration boundary
 
@@ -1192,15 +1352,17 @@ Implementation is split so every task ends with a compiling, green tree and an
 independent specification and quality review:
 
 1. **Add ABI, durable lane, and session scaffolding.** Add the four new command
-   payloads, canonical navigation state, digest helper/golden tests, dedicated
-   eight-entry non-overwrite router lane, and Task BEGIN/END/STATUS handling.
+   payloads, canonical navigation/projection state, digest helper/golden tests,
+   exact public `app_events.h` enqueue/take API with its app_events-owned
+   eight-entry non-overwrite queue, and Task BEGIN/END/STATUS handling.
    Preserve every old navigation enum/field/function and production caller.
    New state fields initialize from the existing selected carousel; all current
    host/firmware callers compile and remain green.
 2. **Make Task authoritative for the new command in parallel.** Implement
    idempotent COMMIT admission, committed selection generation, canonical
-   receipt/query proof, invalidation/replacement table, worker session/request
-   fences, same-tick priority, and 1500 ms/three-attempt watchdog. Keep old
+   receipt/query proof, independent repair projection state, normalized worker
+   result/invalidation table, worker session/request/generation fences,
+   same-tick priority, and 1500 ms/three-attempt watchdog. Keep old
    NEXT/PREV/SELECT handlers and transition fields as an isolated compatibility
    path used by the still-old Controller/tests. When that adapter completes an
    old SELECT it mirrors the resulting carousel current into committed
@@ -1217,7 +1379,8 @@ independent specification and quality review:
    tests for the final APIs. Controller is unchanged in this task, so there is
    no claim yet that it exclusively emits COMMIT.
 4. **Switch Controller and View atomically to single ownership.** Implement the
-   one-plus-32 FIFO, six active-head phases, durable session lifecycle,
+   one-active-plus-32 FIFO, six active-head phases, process-lifetime session
+   closer and durable session lifecycle,
    POSTING/STATUS/presentation timers, presentation anchor, invalidation rebase,
    Settings/modal/delete/leave preemption, and production-coupled model. In the
    same commit change View's active gesture path to the new callbacks and pure
