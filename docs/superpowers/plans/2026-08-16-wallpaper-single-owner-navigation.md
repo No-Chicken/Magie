@@ -1520,7 +1520,7 @@ wallpaper_view_cancel_navigation_presentation(wallpaper_navigation_preempt_reaso
 }
 ```
 
-Include `esp_timer.h` and call this complete final-callback branch before the old branch in `input_event_cb`; return when it reports handled:
+Use the already-linked LVGL clock (`lv_tick_get`) and call this complete final-callback branch before the old branch in `input_event_cb`; Task 3 adds no `esp_timer` include or host fake dependency:
 
 ```c
 static bool handle_final_navigation_event(lv_event_code_t code) {
@@ -1528,6 +1528,7 @@ static bool handle_final_navigation_event(lv_event_code_t code) {
        s_callbacks->navigation_release==NULL) return false;
     lv_point_t point;read_point(&point);
     if(code==LV_EVENT_PRESSED) {
+        interrupt_settle_for_new_gesture();
         ++s_navigation_gesture_id;if(s_navigation_gesture_id==0U)++s_navigation_gesture_id;
         s_navigation_preview=(wallpaper_navigation_preview_t){0};
         s_navigation_preview_valid=false;s_release_pending=false;
@@ -1556,7 +1557,7 @@ static bool handle_final_navigation_event(lv_event_code_t code) {
         s_release_wants_commit=code==LV_EVENT_RELEASED&&
             abs(s_drag.offset)>=WALLPAPER_VIEW_COMMIT_PX&&s_navigation_preview_valid&&
             s_navigation_preview.result!=WALLPAPER_NAV_PREVIEW_REJECTED;
-        s_navigation_release_ms=(uint64_t)esp_timer_get_time()/1000U;
+        s_navigation_release_ms=(uint64_t)lv_tick_get();
         resolve_release();return true;
     }
     return false;
@@ -1656,7 +1657,6 @@ Review gate: spec reviewer checks exact signatures and local visual semantics. Q
 - Create: `esp32/tests/workflow/navigation-trace-parser.test.ps1`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_controller.h`
 - Modify: `esp32/components/ui/apps/wallpaper/wallpaper_controller.c`
-- Modify: `esp32/components/ui/apps/wallpaper/wallpaper_view.c`
 - Modify: `esp32/components/ui/ui.c`
 - Modify: `esp32/components/ui/pages/ui_global_settings_bridge.c`
 - Modify: `esp32/components/ui/pages/ui_wallpaper_rebind_modal.c`
@@ -2936,7 +2936,7 @@ APPLIED advances the anchor but does not drain until the matching presentation t
 
 At each 10000 ms queue deadline, make one last pure READY resolution first. At each 500 ms presentation deadline, consume an already recorded acknowledgement first. Expiry/rejection removes the named entry and all descendants whose predecessor chain is no longer provable.
 
-- [ ] **Step 6: Switch View active callbacks atomically and remove all production rollback calls**
+- [ ] **Step 6: Switch Controller callback wiring atomically and remove Controller rollback calls**
 
 Store early/late View terminals in the active head or exact FIFO record, then use only the final callbacks in production:
 
@@ -2980,110 +2980,9 @@ static const wallpaper_view_callbacks_t s_callbacks={
     .interaction_complete=interaction_complete,.context=NULL};
 ```
 
-In View, replace `resolve_release`, `settle_ready`, and the horizontal part of `interrupt_settle_for_new_gesture` with these exact terminal rules; the existing `begin_horizontal_settle` remains the only 220 ms native animator:
+Task 4 makes no edit to `wallpaper_view.c`: Task 3 already compiled the only View implementation and the only storage names (`s_navigation_preview`, `s_navigation_release_ms`, `s_navigation_gesture_id`, `s_navigation_presentation_generation`, `s_navigation_terminal_seen`). The Controller callback table above is the atomic activation seam. Consequently Task 4 does not redeclare View storage, does not replace `resolve_release`, `settle_ready`, `interrupt_settle_for_new_gesture`, `wallpaper_view_present_queued`, or `wallpaper_view_cancel_navigation_presentation`, and does not add a second gesture handler. `PRESSED` reaches Task 3's `interrupt_settle_for_new_gesture()` before incrementing `s_navigation_gesture_id`, so an active committed settle emits exactly one `INTERRUPTED_PROMOTED` before the new preview.
 
-```c
-static wallpaper_navigation_preview_t s_navigation_preview;
-static uint64_t s_release_ms;
-static uint32_t s_gesture_id,s_presentation_generation;
-static bool s_navigation_terminal_seen;
-static void navigation_terminal_once(wallpaper_navigation_presentation_result_t result) {
-    if(s_navigation_terminal_seen||s_callbacks==NULL||
-       s_callbacks->navigation_presentation_terminal==NULL||
-       s_navigation_preview.session_epoch==0U||s_gesture_id==0U||
-       s_presentation_generation==0U) return;
-    s_navigation_terminal_seen=true;
-    s_callbacks->navigation_presentation_terminal(
-        s_navigation_preview.session_epoch,s_gesture_id,
-        s_presentation_generation,result,s_callbacks->context);
-}
-static void resolve_release(void) {
-    if(!s_release_pending) return;
-    if(!s_release_wants_commit) { begin_horizontal_settle(false);return; }
-    if(s_callbacks==NULL||s_callbacks->navigation_release==NULL) {
-        begin_horizontal_settle(false);return;
-    }
-    ++s_presentation_generation;if(s_presentation_generation==0U)++s_presentation_generation;
-    s_navigation_terminal_seen=false;
-    const wallpaper_navigation_release_result_t result=
-        s_callbacks->navigation_release(s_gesture_id,s_drag.navigation_direction,
-            &s_navigation_preview,s_presentation_generation,
-            s_release_ms,s_callbacks->context);
-    if(result==WALLPAPER_NAV_RELEASE_SUBMITTED_READY||
-       result==WALLPAPER_NAV_RELEASE_QUEUED_READY) begin_horizontal_settle(true);
-    else begin_horizontal_settle(false); /* deferred is elastic recenter; rejection bounces */
-}
-static void settle_ready(lv_anim_t *animation) {
-    const uint32_t generation=(uint32_t)(uintptr_t)lv_anim_get_user_data(animation);
-    if(generation==0U||generation!=s_active_horizontal_settle_generation) return;
-    s_active_horizontal_settle_generation=0U;const bool committed=s_settle_commits;
-    s_settling=false;s_settle_commits=false;s_settle_select_current=false;
-    if(committed) navigation_terminal_once(WALLPAPER_NAV_PRESENTATION_COMPLETED);
-    complete_interaction();
-}
-static void interrupt_settle_for_new_gesture(void) {
-    if(!s_settling||s_vertical_settling) return;
-    const bool committed=s_settle_commits;cancel_animations();s_settling=false;
-    s_settle_commits=false;s_settle_select_current=false;
-    if(committed) navigation_terminal_once(
-        WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED);
-    complete_interaction();
-}
-```
-
-Use this allocation-observable queued path and synchronous cancellation:
-
-```c
-static bool start_queued_x_animation(lv_obj_t *object,int32_t from,int32_t to,
-    lv_anim_completed_cb_t ready,uint32_t generation) {
-    lv_anim_t animation;lv_anim_init(&animation);lv_anim_set_var(&animation,object);
-    lv_anim_set_exec_cb(&animation,set_image_x);lv_anim_set_values(&animation,from,to);
-    lv_anim_set_duration(&animation,WALLPAPER_VIEW_SETTLE_MS);
-    lv_anim_set_path_cb(&animation,lv_anim_path_ease_out);
-    lv_anim_set_ready_cb(&animation,ready);
-    lv_anim_set_user_data(&animation,(void *)(uintptr_t)generation);
-    return lv_anim_start(&animation)!=NULL;
-}
-bool wallpaper_view_present_queued(
-    const wallpaper_view_navigation_presentation_t *presentation) {
-    if(presentation==NULL||presentation->session_epoch==0U||
-       presentation->gesture_id==0U||presentation->presentation_generation==0U||
-       presentation->target.descriptor==NULL||presentation->target.item_id==0U||
-       (presentation->target.direction!=-1&&presentation->target.direction!=1)||
-       s_settling) return false;
-    const wallpaper_view_neighbor_t neighbor={
-        .image=presentation->target.descriptor,.item_id=presentation->target.item_id,
-        .direction=presentation->target.direction};
-    if(!bind_horizontal_neighbor(&neighbor)) return false;
-    s_navigation_preview=(wallpaper_navigation_preview_t){
-        .result=WALLPAPER_NAV_PREVIEW_READY,.neighbor=presentation->target,
-        .session_epoch=presentation->session_epoch};
-    s_gesture_id=presentation->gesture_id;
-    s_presentation_generation=presentation->presentation_generation;
-    s_navigation_terminal_seen=false;s_settling=true;s_settle_commits=true;
-    s_active_horizontal_settle_generation=next_horizontal_settle_generation();
-    const int32_t extent=wallpaper_view_extent();
-    const int32_t origin=presentation->target.direction>0?extent:-extent;
-    if(!start_queued_x_animation(s_neighbor_image,origin,0,NULL,0U)||
-       !start_queued_x_animation(s_current_image,0,
-           presentation->target.direction>0?-extent:extent,settle_ready,
-           s_active_horizontal_settle_generation)) {
-        cancel_animations();s_settling=false;s_settle_commits=false;
-        clear_horizontal_neighbor();position_horizontal(0);return false;
-    }
-    return true;
-}
-wallpaper_navigation_presentation_result_t
-wallpaper_view_cancel_navigation_presentation(
-    wallpaper_navigation_preempt_reason_t reason) {
-    (void)reason;cancel_animations();s_settling=false;s_settle_commits=false;
-    position_horizontal(0);clear_horizontal_neighbor();
-    navigation_terminal_once(WALLPAPER_NAV_PRESENTATION_PREEMPTED);
-    return WALLPAPER_NAV_PRESENTATION_PREEMPTED;
-}
-```
-
-The architecture gate scans production Controller/View/Runtime and fails if it finds calls to the split strings `('wallpaper_runtime_'+'move')`, `('wallpaper_runtime_'+'transition')`, `('transition_'+'complete')`, `('transition_'+'cancel')`, or any `APP_UI_CMD_WALLPAPER_` old navigation producer.
+At the Task 4 boundary, the architecture gate scans Controller call sites and requires the final callback table plus zero Controller calls to the split strings `('wallpaper_runtime_'+'move')`, `('wallpaper_runtime_'+'transition')`, `('transition_'+'complete')`, or `('transition_'+'cancel')`. It records the dormant compatibility definitions inside Runtime/View as Task 5 debt and does not treat those definitions as active callers. It also rejects every old `APP_UI_CMD_WALLPAPER_` navigation producer in Controller. Task 5 widens the gate to forbid the definitions repository-wide.
 
 - [ ] **Step 7: Rework Settings, modal, delete, leave, and UI poll ordering**
 
@@ -3404,14 +3303,17 @@ PATTERNS = {
  "summary": re.compile(r"^EEBADGE_NAV_SUMMARY qualified=(\d+) submitted=(\d+) queued=(\d+) rejected=(\d+) task_applied=(\d+) task_rejected=(\d+) task_degraded=(\d+) presented=(\d+) pending=(\d+)$"),
 }
 events = []
-for line_no, line in enumerate(args.input.read_text(encoding="utf-8").splitlines(), 1):
+for line_no, raw in enumerate(args.input.read_text(encoding="utf-8").splitlines(), 1):
+    marker = raw.find("EEBADGE_NAV_")
+    if marker < 0:
+        continue
+    line = raw[marker:].strip()
     matched = False
     for kind, pattern in PATTERNS.items():
         match = pattern.fullmatch(line.strip())
         if match:
             events.append((line_no, kind, match.groups())); matched = True; break
-    require(matched or not line.strip().startswith("EEBADGE_NAV_"),
-            f"malformed navigation line {line_no}")
+    require(matched, f"malformed navigation line {line_no}")
 summaries = [event for event in events if event[1] == "summary"]
 require(len(summaries) == 1, "exactly one summary")
 gestures = index_unique(events, "gesture", key_group=1)
@@ -3439,7 +3341,7 @@ require(applied == presented == args.applied == len(submits), "applied/presented
 require(rejected == args.rejected and task_rejected == degraded == pending == 0, "terminal summary")
 ```
 
-`index_unique` rejects duplicate keys and preserves line numbers; the filter helpers require exact request/digest/gesture tuples. Ignore unrelated serial lines, but reject any line beginning `EEBADGE_NAV_` that matches none of the six regexes. Workflow builds normal 20 and overflow 34 fixtures in loops with request `1000 + gesture`, digest `'{0:x8}' -f $gesture`, and accepted/applied/present in order with exact summaries. Clone those fixture arrays to create six failures: duplicate accepted TASK, missing PRESENT, rejected gesture 34 with SUBMIT, APPLIED before ACCEPTED, remove gesture 10 while keeping summary, and duplicate gesture ID. Invoke parser for the two PASS fixtures and require nonzero for every mutation; the script itself is registered by its `.test.ps1` suffix.
+`index_unique` rejects duplicate keys and preserves line numbers; the filter helpers require exact request/digest/gesture tuples. Ignore unrelated serial lines, strip everything before the first `EEBADGE_NAV_` marker, and reject every marker-bearing line that matches none of the six regexes. Workflow builds normal 20 and overflow 34 fixtures in loops with request `1000 + gesture`, digest `'{0:x8}' -f $gesture`, and accepted/applied/present in order with exact summaries. A third PASS fixture wraps every normal line in the real ESP-IDF prefix `I (12345) wallpaper_nav: `. Clone the raw fixture arrays to create six failures: duplicate accepted TASK, missing PRESENT, rejected gesture 34 with SUBMIT, APPLIED before ACCEPTED, remove gesture 10 while keeping summary, and duplicate gesture ID. Require zero for all three PASS fixtures and nonzero for every mutation; the script itself is registered by its `.test.ps1` suffix.
 
 Write `navigation-trace-parser.test.ps1` with this complete runner:
 
@@ -3482,6 +3384,8 @@ $normal=New-ValidTrace 20 20 0
 $overflow=New-ValidTrace 34 33 1
 Invoke-Parser (Write-Lines normal $normal) 20 20 0 $true
 Invoke-Parser (Write-Lines overflow $overflow) 34 33 1 $true
+$prefixed=@($normal|ForEach-Object{"I (12345) wallpaper_nav: $_"})
+Invoke-Parser (Write-Lines esp-log-prefix $prefixed) 20 20 0 $true
 $duplicateTask=@($normal); $duplicateTask=$duplicateTask[0..2]+$duplicateTask[2]+$duplicateTask[3..($duplicateTask.Count-1)]
 Invoke-Parser (Write-Lines duplicate-task $duplicateTask) 20 20 0 $false
 $missingPresent=@($normal|Where-Object{$_-notmatch 'PRESENT session=7 gesture=10 '})
@@ -3501,7 +3405,7 @@ Invoke-Parser (Write-Lines missing-gesture $missingGesture) 20 20 0 $false
 $duplicateGesture = @($normal[0]) + @($normal)
 Invoke-Parser (Write-Lines duplicate-gesture $duplicateGesture) 20 20 0 $false
 Remove-Item -LiteralPath $temp -Recurse -Force
-Write-Output 'EEBADGE_NAVIGATION_TRACE_PARSER_OK pass=2 mutations=6'
+Write-Output 'EEBADGE_NAVIGATION_TRACE_PARSER_OK pass=3 mutations=6 prefix=esp_logi'
 ```
 
 - [ ] **Step 9: Run GREEN model, focused tests, workflow, and architecture gates**
@@ -3513,12 +3417,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
 ```
 
-Expected: all two-contact orders and 2/3/4/7-item 20-release cases pass; 33 FIFO entries preserve order and 34 rejects; deadline/preemption/reentry matrices converge; production Controller is the only COMMIT producer; production View/Runtime contain no old navigation call site.
+Expected: all two-contact orders and 2/3/4/7-item 20-release cases pass; 33 FIFO entries preserve order and 34 rejects; deadline/preemption/reentry matrices converge; production Controller is the only COMMIT producer and has no old Runtime/View navigation call; dormant compatibility definitions remain unreachable until Task 5 removes them.
 
 - [ ] **Step 10: Commit and review Task 4**
 
 ```powershell
-git add -- esp32/tools/parse_navigation_trace.py esp32/tests/workflow/navigation-trace-parser.test.ps1 esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/apps/wallpaper/wallpaper_view.c esp32/components/ui/ui.c esp32/components/ui/pages/ui_global_settings_bridge.c esp32/components/ui/pages/ui_wallpaper_rebind_modal.c esp32/components/ui/CMakeLists.txt esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/wallpaper_rebind_modal_test.c esp32/tests/host/CMakeLists.txt esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
+git add -- esp32/tools/parse_navigation_trace.py esp32/tests/workflow/navigation-trace-parser.test.ps1 esp32/components/ui/apps/wallpaper/wallpaper_controller.h esp32/components/ui/apps/wallpaper/wallpaper_controller.c esp32/components/ui/ui.c esp32/components/ui/pages/ui_global_settings_bridge.c esp32/components/ui/pages/ui_wallpaper_rebind_modal.c esp32/components/ui/CMakeLists.txt esp32/tests/host/app_interaction_bindings_test.c esp32/tests/host/wallpaper_rebind_modal_test.c esp32/tests/host/CMakeLists.txt esp32/tests/architecture/launcher-wallpaper-layering.test.ps1 esp32/tests/architecture/wallpaper-single-owner-navigation.test.ps1
 git diff --cached --check
 git commit -m "refactor(ui): serialize wallpaper navigation intents"
 ```
@@ -3820,20 +3724,101 @@ bool wallpaper_state_select_item(wallpaper_state_t *state,uint32_t item_id) {
 }
 ```
 
-In `task_wallpaper.h`, delete `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE`, `task_wallpaper_commit_result_t`, and the worker-result union member `commit`; `TASK_WALLPAPER_RESULT_CATALOG` with `normalized_projection` is the sole catalog/projection final. In `task_wallpaper.c`, delete the complete static definitions `navigate` and the old compatibility `select_item`, the `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE` branch in `apply_worker_result`, and switch cases for numeric values 4/5/6. Replace the three remaining old COMMIT_COMPLETE fixtures at `domain_models_test.c:760`, `domain_models_test.c:1062`, and `app_interaction_bindings_test.c:6666` with `normalized_fixture_result(&worker,&fixture)`; the complete helper is defined in Task 2 and remains in both affected test translation units. Assert `payload.normalized_projection.worker_request_sequence`, `projection_generation`, and `selected_item_id` match the immediately preceding LOAD. The only navigation cases in `task_wallpaper_handle_command` are:
+In `task_wallpaper.h`, delete `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE`, `task_wallpaper_commit_result_t`, and the worker-result union member `commit`; `TASK_WALLPAPER_RESULT_CATALOG` with `normalized_projection` is the sole catalog/projection final. In `task_wallpaper.c`, delete the complete static definitions `navigate` and the old compatibility `select_item`, plus the `TASK_WALLPAPER_RESULT_COMMIT_COMPLETE` branch in `apply_worker_result`. The function already uses an `if/else if` chain; insert the final navigation handlers immediately after RADIO_STOP and before PLAYBACK_REQUEST with this complete chain segment (do not introduce bare `case` labels or convert the surrounding function to a partial switch):
 
 ```c
-case APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN:
-    changed=handle_navigation_begin(task,
-        &command->payload.wallpaper_navigation_session);break;
-case APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END:
-    changed=handle_navigation_end(task,
-        &command->payload.wallpaper_navigation_session);break;
-case APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT:
-    changed=handle_navigation_commit(task,command,now_ms);break;
-case APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS:
-    changed=handle_navigation_status(task,
-        &command->payload.wallpaper_navigation_status);break;
+    } else if(command->type==
+              APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN) {
+        changed=handle_navigation_begin(
+            task,&command->payload.wallpaper_navigation_session);
+    } else if(command->type==
+              APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END) {
+        changed=handle_navigation_end(
+            task,&command->payload.wallpaper_navigation_session);
+    } else if(command->type==APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT) {
+        changed=handle_navigation_commit(task,command,now_ms);
+    } else if(command->type==
+              APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS) {
+        changed=handle_navigation_status(
+            task,&command->payload.wallpaper_navigation_status);
+    } else if(command->type==APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) {
+```
+
+Replace the original `} else if (command->type == APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) {` line with this block. The first line closes RADIO_STOP; the last line opens the same PLAYBACK_REQUEST branch, whose complete original body and playback/delete/hold tail remain directly below it.
+
+Replace the three remaining old COMMIT_COMPLETE fixtures at `domain_models_test.c:760`, `domain_models_test.c:1062`, and `app_interaction_bindings_test.c:6666` with the helper and LOAD/final driver below. Put both complete static definitions in `domain_models_test.c` and independently put both complete static definitions in `app_interaction_bindings_test.c`; neither translation unit references a static helper from the other:
+
+```c
+static task_wallpaper_worker_result_t final_projection_result(
+    const task_wallpaper_worker_command_t *request,const app_ui_msg_t *fixture) {
+    const app_ui_wallpaper_carousel_state_t *c=&fixture->payload.wallpaper.carousel;
+    task_wallpaper_worker_result_t result={
+        .catalog_epoch=request->catalog_epoch,
+        .type=TASK_WALLPAPER_RESULT_CATALOG,
+        .payload.normalized_projection={
+            .worker_request_sequence=request->request_sequence,
+            .projection_generation=request->projection_generation,
+            .validated_catalog_revision=c->catalog_revision,
+            .requested_item_id=request->item_id,
+            .selected_item_id=c->current.item.item_id,
+            .requested_former_visible_index=request->selected_visible_index,
+            .selected_visible_index=c->current.visible_index,
+            .replacement_visible_index=UINT16_MAX,.total_count=c->total_count,
+            .custom_capacity=8U,
+            .normalization_reason=TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM,
+            .previous=c->previous,.current=c->current,.next=c->next}};
+    return result;
+}
+static void finish_captured_load(task_wallpaper_t *task,
+    const task_wallpaper_worker_command_t *load,const app_ui_msg_t *fixture,
+    uint64_t now_ms) {
+    assert(task!=NULL&&load!=NULL&&fixture!=NULL);
+    assert(load->type==TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
+    const task_wallpaper_worker_result_t final=
+        final_projection_result(load,fixture);
+    assert(final.payload.normalized_projection.worker_request_sequence==
+           load->request_sequence);
+    assert(final.payload.normalized_projection.projection_generation==
+           load->projection_generation);
+    assert(final.payload.normalized_projection.selected_item_id==
+           fixture->payload.wallpaper.carousel.current.item.item_id);
+    assert(task_wallpaper_enqueue_worker_result(task,&final));
+    assert(task_wallpaper_tick(task,now_ms));
+}
+```
+
+Use these exact call sites in the two translation units; do not synthesize a final without a LOAD identity:
+
+```c
+/* domain_models_test.c: result-drain fixture formerly at line 760 */
+task_wallpaper_worker_command_t domain_load_one={0};
+assert(task_wallpaper_take_worker_command(&task,&domain_load_one));
+assert(domain_load_one.type==TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
+app_ui_msg_t domain_projection_one=APP_UI_MSG_INITIALIZER(
+    APP_ID_WALLPAPER,APP_UI_STATE_WALLPAPER);
+domain_projection_one.payload.wallpaper.carousel=task.state.carousel;
+finish_captured_load(
+    &task,&domain_load_one,&domain_projection_one,4U);
+
+/* domain_models_test.c: backpressure fixture formerly at line 1062 */
+task_wallpaper_worker_command_t domain_load_two={0};
+assert(task_wallpaper_take_worker_command(&task,&domain_load_two));
+assert(domain_load_two.type==TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
+app_ui_msg_t domain_projection_two=APP_UI_MSG_INITIALIZER(
+    APP_ID_WALLPAPER,APP_UI_STATE_WALLPAPER);
+domain_projection_two.payload.wallpaper.carousel=task.state.carousel;
+finish_captured_load(
+    &task,&domain_load_two,&domain_projection_two,8U);
+
+/* app_interaction_bindings_test.c: delete-owner fixture, local pending scope */
+task_wallpaper_worker_command_t interaction_load={0};
+assert(task_wallpaper_take_worker_command(&pending,&interaction_load));
+assert(interaction_load.type==TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
+app_ui_msg_t interaction_projection=APP_UI_MSG_INITIALIZER(
+    APP_ID_WALLPAPER,APP_UI_STATE_WALLPAPER);
+interaction_projection.payload.wallpaper.carousel=pending.state.carousel;
+finish_captured_load(
+    &pending,&interaction_load,&interaction_projection,13U);
 ```
 
 Remove `s_wallpaper_selection_queue` from its declaration, init failure predicate, `xQueueCreate`, cleanup, delete, drain, and sink initializer in `task_runtime.c`. The final start of every Runtime tick and final event-router sink table are:
