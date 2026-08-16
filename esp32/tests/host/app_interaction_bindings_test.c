@@ -10082,8 +10082,9 @@ int64_t esp_timer_get_time(void)
     return (int64_t)(s_navigation_now_ms * 1000U);
 }
 
-static void navigation_fixture_reset(void) {
-    fake_lvgl_reset(); reset_command_counts(); reset_wallpaper_image_fake();
+static void navigation_fixture_reset(bool reset_lvgl) {
+    if(reset_lvgl) fake_lvgl_reset();
+    reset_command_counts(); reset_wallpaper_image_fake();
     memset(&s_wallpaper_task,0,sizeof(s_wallpaper_task));
     memset(s_navigation_lane,0,sizeof(s_navigation_lane));
     memset(s_navigation_commit_log,0,sizeof(s_navigation_commit_log));
@@ -10157,8 +10158,13 @@ static void fixture_projection_message(app_ui_msg_t *message,
     navigation_fill_slot(&c->next,100U+n,n); c->selected_item_id=100U+selected;
     c->selected_visible_index=selected;
 }
-static void fixture_open(uint16_t total) {
-    assert(total>=1U); navigation_fixture_reset(); s_fixture_total=total;
+static void fixture_open_internal(
+    uint16_t total,uint32_t fail_item_id,bool reset_lvgl) {
+    assert(total>=1U); navigation_fixture_reset(reset_lvgl); s_fixture_total=total;
+    if(fail_item_id!=0U) {
+        (void)snprintf(s_wallpaper_fail_key,sizeof(s_wallpaper_fail_key),
+            "wp_%08u.bin",(unsigned)fail_item_id);
+    }
     task_wallpaper_init(&s_wallpaper_task);
     s_fixture_screen=lv_obj_create(NULL);
     build_and_enter_wallpaper_controller(s_fixture_screen);
@@ -10185,6 +10191,16 @@ static void fixture_open(uint16_t total) {
     wallpaper_controller_navigation_snapshot_t ready;
     assert(wallpaper_controller_navigation_snapshot(&ready));
     assert(ready.visit_mode==WALLPAPER_NAVIGATION_VISIT_READY&&ready.input_enabled);
+}
+static void fixture_open(uint16_t total) {
+    fixture_open_internal(total,0U,true);
+}
+static void fixture_open_preserving_stale_callbacks(uint16_t total) {
+    fixture_open_internal(total,0U,false);
+}
+static void fixture_open_with_materialization_failure(
+    uint16_t total,uint32_t fail_item_id) {
+    fixture_open_internal(total,fail_item_id,true);
 }
 static wallpaper_navigation_release_result_t release(int8_t direction,uint64_t now_ms) {
     s_navigation_now_ms=now_ms; wallpaper_surface_t *surface=wallpaper_view_surface();
@@ -10283,7 +10299,7 @@ static void test_navigation_new_visit_build_reclaims_commit(void) {
     }
 }
 
-static void test_navigation_one_item_rebounds_without_commit(void) {
+static void test_navigation_one_item_and_load_failure_rebound(void) {
     fixture_open(1);
     wallpaper_surface_t *surface=wallpaper_view_surface();
     const void *authoritative=fake_lvgl_image_source(surface->current_image);
@@ -10298,6 +10314,132 @@ static void test_navigation_one_item_rebounds_without_commit(void) {
     assert(wallpaper_controller_navigation_snapshot(&state));
     assert(state.phase==WALLPAPER_NAV_HEAD_IDLE&&state.fifo_count==0U);
     assert(fake_lvgl_image_source(surface->current_image)==authoritative);
+    fixture_close();
+
+    fixture_open_with_materialization_failure(2,101U);
+    surface=wallpaper_view_surface();
+    authoritative=fake_lvgl_image_source(surface->current_image);
+    assert(authoritative!=NULL);
+    assert(fake_lvgl_find_descendant_by_text(
+        s_fixture_screen,"Wallpaper unavailable")!=NULL);
+    const size_t failed_load_count=s_wallpaper_load_count;
+    const size_t failed_commit_count=s_navigation_commit_log_count;
+    wallpaper_press(surface->root,200,200);
+    wallpaper_move(surface->root,120,200);
+    wallpaper_release(surface->root,120,200);
+    wallpaper_controller_navigation_tick(10U);
+    fake_lvgl_finish_animations();
+    assert(s_navigation_commit_log_count==failed_commit_count);
+    assert(fake_lvgl_image_source(surface->current_image)==authoritative);
+    assert(fake_lvgl_find_descendant_by_text(
+        s_fixture_screen,"Wallpaper unavailable")!=NULL);
+    s_wallpaper_fail_key[0]='\0';
+    wallpaper_press(surface->root,200,200);
+    wallpaper_move(surface->root,120,200);
+    wallpaper_release(surface->root,120,200);
+    wallpaper_controller_navigation_tick(20U);
+    fake_lvgl_finish_animations();
+    assert(s_wallpaper_load_count==failed_load_count);
+    assert(s_navigation_commit_log_count==failed_commit_count);
+    assert(fake_lvgl_image_source(surface->current_image)==authoritative);
+    assert(fake_lvgl_find_descendant_by_text(
+        s_fixture_screen,"Wallpaper unavailable")!=NULL);
+    fixture_close();
+}
+
+static void test_navigation_rebind_settlement_retry_lifecycle(void) {
+    ui_wallpaper_rebind_modal_reset();
+    fixture_open(3);
+    (void)modal_settings_sensor();
+    assert(release(+1,10U)==WALLPAPER_NAV_RELEASE_SUBMITTED_READY);
+    assert(fake_lvgl_capture_active_animation_callbacks()!=0U);
+    wallpaper_runtime_neighbor_t promoted={0};
+    assert(wallpaper_runtime_resolve_item(
+        wallpaper_runtime_shared(),101U,&promoted)==
+        WALLPAPER_RUNTIME_NEIGHBOR_READY);
+    app_ui_msg_t modal=armed_rebind_state(
+        s_navigation_last_message,s_navigation_last_message.sequence+1U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    wallpaper_controller_navigation_snapshot_t navigation;
+    assert(wallpaper_controller_navigation_snapshot(&navigation));
+    assert(navigation.active.presentation_terminal_seen==1U&&
+           navigation.active.presentation_result==
+               WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED);
+    assert(fake_lvgl_image_source(wallpaper_view_surface()->current_image)==
+           promoted.descriptor);
+    fixture_close();
+    ui_wallpaper_rebind_modal_reset();
+    ui_global_settings_sheet_deinit();
+    fixture_open_preserving_stale_callbacks(3);
+    wallpaper_surface_t *fresh_surface=wallpaper_view_surface();
+    const void *fresh_authoritative=
+        fake_lvgl_image_source(fresh_surface->current_image);
+    assert(fresh_authoritative!=NULL);
+    fake_lvgl_fire_captured_animation_callbacks();
+    assert(fake_lvgl_image_source(fresh_surface->current_image)==
+           fresh_authoritative);
+    assert(wallpaper_controller_navigation_snapshot(&navigation));
+    assert(navigation.phase==WALLPAPER_NAV_HEAD_IDLE&&
+           navigation.fifo_count==0U&&navigation.input_enabled);
+    fixture_close();
+
+    ui_wallpaper_rebind_modal_reset();
+    fixture_open(3);
+    (void)modal_settings_sensor();
+    wallpaper_surface_t *old_surface=wallpaper_view_surface();
+    wallpaper_press(old_surface->root,180,150);
+    wallpaper_move(old_surface->root,180,222);
+    s_command_post_result=ESP_FAIL;
+    modal=armed_rebind_state(
+        s_navigation_last_message,s_navigation_last_message.sequence+1U);
+    wallpaper_controller_state(&modal);
+    ui_wallpaper_rebind_modal_state(&modal);
+    assert(fake_lvgl_live_timer_count()==1U);
+    assert(fake_lvgl_live_timer_period_ms()==20U);
+    fake_lvgl_capture_next_deleted_timer();
+    fixture_close();
+    ui_wallpaper_rebind_modal_reset();
+    ui_global_settings_sheet_deinit();
+
+    fixture_open_preserving_stale_callbacks(3);
+    lv_obj_t *fresh_sensor=modal_settings_sensor();
+    fresh_surface=wallpaper_view_surface();
+    wallpaper_press(fresh_surface->root,180,150);
+    wallpaper_move(fresh_surface->root,180,222);
+    s_command_post_result=ESP_FAIL;
+    app_ui_msg_t fresh_modal=armed_rebind_state(
+        s_navigation_last_message,s_navigation_last_message.sequence+1U);
+    wallpaper_controller_state(&fresh_modal);
+    ui_wallpaper_rebind_modal_state(&fresh_modal);
+    assert(fake_lvgl_live_timer_count()==1U);
+    const uint32_t close_count=
+        s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_CLOSE];
+    fresh_authoritative=
+        fake_lvgl_image_source(fresh_surface->current_image);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(fresh_sensor));
+    fake_lvgl_replay_last_deleted_timer_on_only_live_timer();
+    assert(fake_lvgl_live_timer_count()==1U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_CLOSE]==close_count);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(fresh_sensor));
+    assert(fake_lvgl_image_source(fresh_surface->current_image)==
+           fresh_authoritative);
+    app_ui_msg_t revealed=fresh_modal;
+    ++revealed.sequence;
+    revealed.payload.wallpaper.delete_state=
+        APP_UI_WALLPAPER_DELETE_REVEALED;
+    wallpaper_controller_state(&revealed);
+    ui_wallpaper_rebind_modal_state(&revealed);
+    assert(fake_lvgl_live_timer_count()==1U);
+    s_command_post_result=ESP_OK;
+    fake_lvgl_fire_timers();
+    assert(fake_lvgl_live_timer_count()==0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_CLOSE]==close_count+1U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(fresh_sensor));
+    ui_wallpaper_rebind_modal_reset();
     fixture_close();
 }
 
@@ -11265,7 +11407,8 @@ static void test_navigation_preemption_invalidation_and_reentry_matrix(void) {
 
 static void run_task4_navigation_production_model(void) {
     test_navigation_new_visit_build_reclaims_commit();
-    test_navigation_one_item_rebounds_without_commit();
+    test_navigation_one_item_and_load_failure_rebound();
+    test_navigation_rebind_settlement_retry_lifecycle();
     test_navigation_rapid_preview_chain_matches_commit_targets();
     test_navigation_presentation_replacement_precedes_matching_receipt();
     test_navigation_synchronous_post_failure_rolls_back_release();
@@ -11343,11 +11486,11 @@ static const task4_legacy_test_disposition_t s_task4_legacy_dispositions[]
     {"rebind delete close retry",TASK4_LEGACY_TEST_MIGRATED,"test_rebind_delete_close_retries_and_rejects_late_revealed","test_navigation_preemption_invalidation_and_reentry_matrix"},
     {"rebind move exhaustion",TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY,"test_rebind_move_cancel_retry_exhaustion_aborts_request","APP_UI_CMD_WALLPAPER_SELECT"},
     {"rebind close exhaustion",TASK4_LEGACY_TEST_MIGRATED,"test_rebind_delete_close_retry_exhaustion_aborts_request","test_navigation_preemption_invalidation_and_reentry_matrix"},
-    {"rebind stale settlement timer",TASK4_LEGACY_TEST_MIGRATED,"test_rebind_settlement_retry_lifecycle_rejects_late_timer","test_navigation_retry_exhaustion_rolls_back_active_settle"},
+    {"rebind stale settlement timer",TASK4_LEGACY_TEST_MIGRATED,"test_rebind_settlement_retry_lifecycle_rejects_late_timer","test_navigation_rebind_settlement_retry_lifecycle"},
     {"cached event chain",TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY,"test_wallpaper_real_horizontal_cached_event_chain","APP_UI_CMD_WALLPAPER_NEXT_PAGE"},
     {"cached drag loader",TASK4_LEGACY_TEST_MIGRATED,"test_wallpaper_cached_drag_has_no_loader_calls","test_navigation_rapid_preview_chain_matches_commit_targets"},
     {"cancel then gesture",TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY,"test_wallpaper_real_horizontal_cancel_and_new_gesture","APP_UI_CMD_WALLPAPER_NEXT_PAGE"},
-    {"one item rebound",TASK4_LEGACY_TEST_MIGRATED,"test_wallpaper_real_one_item_and_load_failure_rebound","test_navigation_one_item_rebounds_without_commit"},
+    {"one item rebound",TASK4_LEGACY_TEST_MIGRATED,"test_wallpaper_real_one_item_and_load_failure_rebound","test_navigation_one_item_and_load_failure_rebound"},
     {"ready neighbor admission",TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY,"test_wallpaper_horizontal_requires_ready_admitted_neighbor","APP_UI_CMD_WALLPAPER_NEXT_PAGE"},
     {"authoritative mismatch",TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY,"test_wallpaper_authoritative_mismatch_rebounds_fail_closed","APP_UI_CMD_WALLPAPER_NEXT_PAGE"},
     {"ready mismatch rebind",TASK4_LEGACY_TEST_MIGRATED,"test_wallpaper_ready_authoritative_mismatch_rebinds_from_cache","test_navigation_queued_ready_cache_expiry_rolls_back_cover"},
