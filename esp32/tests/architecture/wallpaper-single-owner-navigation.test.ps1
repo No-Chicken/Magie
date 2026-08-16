@@ -24,6 +24,10 @@ $wallpaperController = Get-Content -Raw (
     "$projectRoot/components/ui/apps/wallpaper/wallpaper_controller.c")
 $wallpaperBindings = Get-Content -Raw (
     "$projectRoot/tests/host/app_interaction_bindings_test.c")
+$traceParser = Get-Content -Raw (
+    "$projectRoot/tools/parse_navigation_trace.py")
+$traceWorkflow = Get-Content -Raw (
+    "$projectRoot/tests/workflow/navigation-trace-parser.test.ps1")
 $ui = (Get-ChildItem "$projectRoot/components/ui" -Recurse -File `
     -Include *.c,*.h | ForEach-Object {
         Get-Content -Raw $_.FullName
@@ -185,6 +189,16 @@ foreach ($identityFence in @(
 if ($wallpaperView.Contains('s_navigation_terminal_seen')) {
     throw 'Task 3 View retained mutable terminal-only generation fence'
 }
+$queuedPresentationStart = $wallpaperView.IndexOf(
+    'bool wallpaper_view_present_queued(')
+$queuedPresentationEnd = $wallpaperView.IndexOf(
+    'wallpaper_view_cancel_navigation_presentation(', $queuedPresentationStart)
+$queuedPresentationBody = $wallpaperView.Substring(
+    $queuedPresentationStart,
+    $queuedPresentationEnd - $queuedPresentationStart)
+if ($queuedPresentationBody -match 's_navigation_gesture_id\s*=') {
+    throw 'Queued presentation rewinds the process-lifetime gesture id'
+}
 foreach ($identityTest in @(
     'test_failed_queued_presentation_retires_identity',
     'test_navigation_tuple_replay_and_uint32_wrap_are_fenced',
@@ -243,6 +257,78 @@ function Assert-Task4ControllerText {
 }
 
 Assert-Task4ControllerText -Source $wallpaperController
+$fallback = [regex]::Match(
+    $wallpaperRuntime,
+    '(?s)static void update_fallback\s*\([^)]*\)\s*\{(?<Body>.*?)\n\}')
+if (-not $fallback.Success -or
+    $fallback.Groups['Body'].Value -match
+        '\b(?:post_select|APP_UI_CMD_WALLPAPER_(?:SELECT|NEXT_PAGE|PREVIOUS_PAGE))\b') {
+    throw 'Runtime fallback still produces legacy navigation commands'
+}
+if ([regex]::Matches($wallpaperRuntime,
+        'APP_UI_CMD_WALLPAPER_(?:NEXT_PAGE|PREVIOUS_PAGE)').Count -ne 2 -or
+    [regex]::Matches($wallpaperRuntime,
+        'APP_UI_CMD_WALLPAPER_SELECT').Count -ne 1) {
+    throw 'Runtime legacy navigation symbols escaped the Task 5 compatibility allowlist'
+}
+if ($wallpaperController -match 'head->release_ms' -or
+    $wallpaperController -notmatch 'fifo_admitted_ms' -or
+    $wallpaperController -notmatch 'navigation_clock_observe') {
+    throw 'Controller queue deadline is not owned by one 64-bit monotonic clock'
+}
+$releaseStart = $wallpaperController.IndexOf(
+    'static wallpaper_navigation_release_result_t navigation_release(')
+$releaseEnd = $wallpaperController.IndexOf(
+    'static bool navigation_begin_visit(', $releaseStart)
+$releaseBody = $wallpaperController.Substring(
+    $releaseStart, $releaseEnd - $releaseStart)
+if ($releaseBody.IndexOf('navigation_trace_gesture(') -gt
+        $releaseBody.LastIndexOf('navigation_trace_submit(') -or
+    $wallpaperController -notmatch
+        'EEBADGE_NAV_PROJECTION session=%" PRIu64') {
+    throw 'Production trace does not establish gesture-before-submit session tuples'
+}
+foreach ($traceConstraint in @(
+        'global FIFO submit order',
+        'summary submitted profile',
+        'summary queued profile',
+        'non-monotonic process gesture sequence',
+        'orphan projection')) {
+    if (-not $traceParser.Contains($traceConstraint)) {
+        throw "Trace parser constraint missing: $traceConstraint"
+    }
+}
+foreach ($traceMutation in @(
+        'session-tuple-mismatch',
+        'submit-before-gesture',
+        'global-fifo-reorder',
+        'submitted-queued-profile',
+        'multiple-consistent-summaries',
+        'malformed-prefixed-line')) {
+    if (-not $traceWorkflow.Contains($traceMutation)) {
+        throw "Trace workflow mutation missing: $traceMutation"
+    }
+}
+$preemptStart = $wallpaperController.IndexOf(
+    'void wallpaper_controller_preempt_navigation(')
+$preemptEnd = $wallpaperController.IndexOf(
+    'bool wallpaper_controller_prepare_modal_preemption(', $preemptStart)
+if ($preemptStart -lt 0 -or $preemptEnd -le $preemptStart) {
+    throw 'Task 4 Controller preemption body is missing'
+}
+$preemptBody = $wallpaperController.Substring(
+    $preemptStart, $preemptEnd - $preemptStart)
+$suppress = $preemptBody.IndexOf('n->suppress_drain = true')
+$rejectFifo = $preemptBody.IndexOf('reject_fifo_entries()')
+$cancelPresentation = $preemptBody.IndexOf(
+    'wallpaper_view_cancel_navigation_presentation(reason)')
+$cancelInput = $preemptBody.IndexOf('wallpaper_view_cancel_input()')
+if ($suppress -lt 0 -or $rejectFifo -lt 0 -or
+    $cancelPresentation -lt 0 -or $cancelInput -lt 0 -or
+    $suppress -gt $rejectFifo -or $rejectFifo -gt $cancelPresentation -or
+    $cancelPresentation -gt $cancelInput) {
+    throw 'Task 4 preemption can reentrantly drain a rejected FIFO descendant'
+}
 foreach ($mutatedController in @(
         $wallpaperController.Replace(
             '.navigation_release = navigation_release',

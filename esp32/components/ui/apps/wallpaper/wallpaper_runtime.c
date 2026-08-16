@@ -25,7 +25,6 @@ static bool schedule_warm(wallpaper_runtime_t *runtime);
 static void preview_reconcile_state(wallpaper_runtime_t *runtime);
 static void update_fallback(wallpaper_runtime_t *runtime);
 static void retry_failed(wallpaper_runtime_t *runtime);
-static bool schedule_fallback_retry(wallpaper_runtime_t *runtime);
 
 
 static void release_frame_now(
@@ -334,10 +333,6 @@ static void expire_pending(wallpaper_runtime_t *runtime)
         return;
     }
     clear_pending(runtime);
-    if (runtime->fallback_item_id != 0U &&
-        !runtime->fallback_select_posted) {
-        (void)schedule_fallback_retry(runtime);
-    }
     refresh_surface(runtime);
 }
 
@@ -526,47 +521,6 @@ static void clear_fallback(wallpaper_runtime_t *runtime)
     runtime->fallback_select_posted = false;
 }
 
-static void fallback_retry_timer_cb(lv_timer_t *timer)
-{
-    wallpaper_runtime_t *runtime = lv_timer_get_user_data(timer);
-    if (runtime == NULL || timer != runtime->fallback_retry_timer) {
-        lv_timer_del(timer);
-        return;
-    }
-    runtime->fallback_retry_timer = NULL;
-    lv_timer_del(timer);
-    if (!runtime->initialized ||
-        runtime->transaction_phase != WALLPAPER_TRANSACTION_IDLE ||
-        runtime->state.carousel.transition_active != 0U ||
-        runtime->fallback_item_id == 0U ||
-        runtime->fallback_select_posted) {
-        return;
-    }
-    runtime->fallback_select_posted = post_select(
-        runtime, runtime->fallback_item_id);
-    if (!runtime->fallback_select_posted) {
-        (void)schedule_fallback_retry(runtime);
-    }
-}
-
-static bool schedule_fallback_retry(wallpaper_runtime_t *runtime)
-{
-    if (runtime == NULL || runtime->fallback_retry_timer != NULL ||
-        runtime->state.carousel.transition_active != 0U ||
-        runtime->fallback_item_id == 0U ||
-        runtime->fallback_select_posted) {
-        return false;
-    }
-    runtime->fallback_retry_timer = lv_timer_create(
-        fallback_retry_timer_cb,
-        WALLPAPER_RUNTIME_WARM_DELAY_MS, runtime);
-    if (runtime->fallback_retry_timer == NULL) {
-        return false;
-    }
-    lv_timer_set_repeat_count(runtime->fallback_retry_timer, 1);
-    return true;
-}
-
 static void update_fallback(wallpaper_runtime_t *runtime)
 {
     const uint32_t selected =
@@ -607,16 +561,6 @@ static void update_fallback(wallpaper_runtime_t *runtime)
     runtime->fallback_visible_index = fallback_slot->visible_index;
     if (changed) {
         runtime->fallback_select_posted = false;
-    }
-    if (runtime->transaction_phase == WALLPAPER_TRANSACTION_IDLE &&
-        runtime->state.carousel.transition_active == 0U &&
-        !runtime->fallback_select_posted &&
-        runtime->fallback_retry_timer == NULL) {
-        runtime->fallback_select_posted = post_select(
-            runtime, runtime->fallback_item_id);
-        if (!runtime->fallback_select_posted) {
-            (void)schedule_fallback_retry(runtime);
-        }
     }
 }
 
@@ -1443,19 +1387,23 @@ wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_neighbor(
         runtime->obscured || (direction != -1 && direction != 1) ||
         runtime->state.navigation.projection.status !=
             APP_UI_WALLPAPER_PROJECTION_READY ||
-        runtime->state.navigation.selection.item_id != anchor_item_id ||
-        runtime->state.navigation.selection.visible_index !=
-            anchor_visible_index ||
-        runtime->state.carousel.current.item.item_id != anchor_item_id ||
-        runtime->state.carousel.current.visible_index !=
-            anchor_visible_index ||
         runtime->state.carousel.total_count < 2U) {
         return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
     }
-    const app_ui_wallpaper_slot_t *slot = direction > 0
-        ? &runtime->state.carousel.next
-        : &runtime->state.carousel.previous;
-    return resolve_slot(runtime, slot, direction, out);
+    const app_ui_wallpaper_slot_t *anchor = slot_for_visible_index(
+        &runtime->state, anchor_visible_index);
+    if (anchor == NULL || anchor->item.item_id != anchor_item_id) {
+        return WALLPAPER_RUNTIME_NEIGHBOR_UNAVAILABLE;
+    }
+    const uint16_t total = runtime->state.carousel.total_count;
+    const uint16_t target_visible_index = direction > 0
+        ? (uint16_t)((anchor_visible_index + 1U) % total)
+        : (uint16_t)((anchor_visible_index + total - 1U) % total);
+    return resolve_slot(
+        runtime,
+        slot_for_visible_index(&runtime->state, target_visible_index),
+        direction,
+        out);
 }
 
 wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_item(

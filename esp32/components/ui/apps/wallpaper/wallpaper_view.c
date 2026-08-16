@@ -929,7 +929,6 @@ bool wallpaper_view_present_queued(
         .session_epoch = presentation->session_epoch,
     };
     s_navigation_preview_valid = true;
-    s_navigation_gesture_id = presentation->gesture_id;
     s_navigation_presentation_generation =
         presentation->presentation_generation;
     s_navigation_accepted = true;

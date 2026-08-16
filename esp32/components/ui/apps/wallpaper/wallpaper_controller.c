@@ -56,6 +56,7 @@ typedef struct {
     bool active_commit_payload_valid;
     bool active_presentation_started;
     wallpaper_navigation_intent_t fifo[WALLPAPER_NAVIGATION_QUEUE_CAPACITY];
+    uint64_t fifo_admitted_ms[WALLPAPER_NAVIGATION_QUEUE_CAPACITY];
     uint8_t fifo_head;
     uint8_t fifo_tail;
     uint8_t fifo_count;
@@ -73,10 +74,16 @@ typedef struct {
     uint32_t anchor_catalog_revision;
     uint32_t selection_generation;
     uint16_t anchor_visible_index;
+    uint32_t local_anchor_item_id;
+    uint32_t local_anchor_catalog_revision;
+    uint16_t local_anchor_visible_index;
     wallpaper_navigation_active_head_t unresolved_active;
     app_ui_wallpaper_navigation_command_t unresolved_payload;
     bool unresolved_valid;
     bool input_enabled;
+    bool suppress_drain;
+    bool release_trace_in_progress;
+    bool active_submit_traced;
     uint32_t qualified;
     uint32_t submitted;
     uint32_t queued;
@@ -228,6 +235,15 @@ static bool navigation_next_u64(uint64_t *counter, uint64_t *value)
     }
     *value = ++*counter;
     return *value != 0U;
+}
+
+static uint64_t navigation_clock_observe(uint64_t observed_ms)
+{
+    wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
+    if (observed_ms > n->last_now_ms) {
+        n->last_now_ms = observed_ms;
+    }
+    return n->last_now_ms;
 }
 
 static const char *navigation_reason_name(uint8_t value)
@@ -387,20 +403,24 @@ static void navigation_trace_task(
 }
 
 static void navigation_trace_projection(
+    uint64_t session,
     const app_ui_wallpaper_projection_state_t *projection)
 {
 #if EEBADGE_NAVIGATION_TRACE
     ESP_LOGI(
         "wallpaper_nav",
-        "EEBADGE_NAV_PROJECTION generation=%" PRIu32
+        "EEBADGE_NAV_PROJECTION session=%" PRIu64
+        " generation=%" PRIu32
         " navigation_request=%" PRIu32 " worker_request=%" PRIu32
         " status=%s reason=%s",
+        session,
         projection->generation,
         projection->navigation_request_sequence,
         projection->worker_request_sequence,
         navigation_projection_name(projection->status),
         navigation_reason_name(projection->reason));
 #else
+    (void)session;
     (void)projection;
 #endif
 }
@@ -427,6 +447,9 @@ static void navigation_trace_summary(void)
 #if EEBADGE_NAVIGATION_TRACE
     const wallpaper_navigation_controller_private_t *n =
         &s_controller.navigation;
+    if (n->release_trace_in_progress) {
+        return;
+    }
     const uint32_t pending =
         (n->active.phase == WALLPAPER_NAV_HEAD_IDLE ? 0U : 1U) +
         n->fifo_count;
@@ -464,6 +487,45 @@ static uint32_t navigation_predecessor_gesture(void)
         : n->active.intent.gesture_id;
 }
 
+static bool navigation_contains_gesture(uint32_t gesture_id)
+{
+    const wallpaper_navigation_controller_private_t *n =
+        &s_controller.navigation;
+    if (
+        n->active.phase != WALLPAPER_NAV_HEAD_IDLE &&
+        n->active.intent.gesture_id == gesture_id) {
+        return true;
+    }
+    for (uint8_t index = 0U; index < n->fifo_count; ++index) {
+        if (
+            n->fifo[(n->fifo_head + index) %
+                    WALLPAPER_NAVIGATION_QUEUE_CAPACITY]
+                    .gesture_id == gesture_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void navigation_reset_local_anchor(void)
+{
+    wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
+    n->local_anchor_item_id = n->anchor_item_id;
+    n->local_anchor_visible_index = n->anchor_visible_index;
+    n->local_anchor_catalog_revision = n->anchor_catalog_revision;
+}
+
+static void navigation_cancel_visual_to_authoritative_cover(
+    wallpaper_navigation_preempt_reason_t reason)
+{
+    wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
+    const bool previous_suppression = n->suppress_drain;
+    n->suppress_drain = true;
+    (void)wallpaper_view_cancel_navigation_presentation(reason);
+    wallpaper_view_cancel_input();
+    n->suppress_drain = previous_suppression;
+}
+
 static wallpaper_navigation_preview_result_t navigation_preview(
     uint32_t gesture_id,
     int8_t direction,
@@ -489,8 +551,8 @@ static wallpaper_navigation_preview_result_t navigation_preview(
     const wallpaper_runtime_neighbor_result_t resolved =
         wallpaper_runtime_resolve_neighbor(
             &s_runtime,
-            n->anchor_item_id,
-            n->anchor_visible_index,
+            n->local_anchor_item_id,
+            n->local_anchor_visible_index,
             direction,
             &preview->neighbor);
     if (resolved == WALLPAPER_RUNTIME_NEIGHBOR_READY) {
@@ -513,6 +575,8 @@ static wallpaper_navigation_release_result_t navigation_release(
 {
     (void)context;
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
+    const uint64_t admitted_ms = navigation_clock_observe(
+        (uint64_t)esp_timer_get_time() / 1000U);
     if (n->qualified != UINT32_MAX) {
         ++n->qualified;
     }
@@ -543,17 +607,24 @@ static wallpaper_navigation_release_result_t navigation_release(
         .gesture_id = gesture_id,
         .predecessor_gesture_id = navigation_predecessor_gesture(),
         .selection_generation = preview->selection_generation,
-        .catalog_revision = n->anchor_catalog_revision,
-        .anchor_item_id = n->anchor_item_id,
-        .anchor_visible_index = n->anchor_visible_index,
+        .catalog_revision = n->local_anchor_catalog_revision,
+        .anchor_item_id = n->local_anchor_item_id,
+        .anchor_visible_index = n->local_anchor_visible_index,
         .direction = direction,
         .preview_result = (uint8_t)preview->result,
         .presentation_generation = presentation_generation,
     };
     n->fifo[n->fifo_tail] = intent;
+    n->fifo_admitted_ms[n->fifo_tail] = admitted_ms;
     n->fifo_tail = (uint8_t)(
         (n->fifo_tail + 1U) % WALLPAPER_NAVIGATION_QUEUE_CAPACITY);
     ++n->fifo_count;
+    if (preview->neighbor.item_id != 0U) {
+        n->local_anchor_item_id = preview->neighbor.item_id;
+        n->local_anchor_visible_index = preview->neighbor.visible_index;
+        n->local_anchor_catalog_revision =
+            preview->neighbor.catalog_revision;
+    }
     const bool submits_now =
         n->active.phase == WALLPAPER_NAV_HEAD_IDLE && n->fifo_count == 1U;
     wallpaper_navigation_release_result_t accepted;
@@ -564,6 +635,19 @@ static wallpaper_navigation_release_result_t navigation_release(
     } else {
         accepted = WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED;
     }
+    n->release_trace_in_progress = true;
+    consider_fifo(admitted_ms);
+    n->release_trace_in_progress = false;
+    if (submits_now && !navigation_contains_gesture(gesture_id)) {
+        n->last_release_result = WALLPAPER_NAV_RELEASE_REJECTED_BLOCKED;
+        navigation_trace_gesture(
+            n->session_epoch,
+            gesture_id,
+            direction,
+            WALLPAPER_NAV_RELEASE_REJECTED_BLOCKED);
+        navigation_trace_summary();
+        return WALLPAPER_NAV_RELEASE_REJECTED_BLOCKED;
+    }
     if (accepted == WALLPAPER_NAV_RELEASE_SUBMITTED_READY) {
         if (n->submitted != UINT32_MAX) {
             ++n->submitted;
@@ -572,8 +656,15 @@ static wallpaper_navigation_release_result_t navigation_release(
         ++n->queued;
     }
     n->last_release_result = (uint8_t)accepted;
-    consider_fifo(release_ms);
     navigation_trace_gesture(n->session_epoch, gesture_id, direction, accepted);
+    if (
+        n->active.phase != WALLPAPER_NAV_HEAD_IDLE &&
+        n->active.intent.gesture_id == gesture_id &&
+        !n->active_submit_traced &&
+        n->active.phase != WALLPAPER_NAV_HEAD_POSTING) {
+        navigation_trace_submit(&n->active);
+        n->active_submit_traced = true;
+    }
     return accepted;
 
 reject:
@@ -596,12 +687,15 @@ static bool navigation_begin_visit(uint64_t now_ms)
     }
     memset(&n->active, 0, sizeof(n->active));
     memset(n->fifo, 0, sizeof(n->fifo));
+    memset(n->fifo_admitted_ms, 0, sizeof(n->fifo_admitted_ms));
     n->fifo_head = n->fifo_tail = n->fifo_count = 0U;
+    n->last_now_ms = now_ms;
     n->session_epoch = epoch;
     n->visit_mode = WALLPAPER_NAVIGATION_VISIT_READY;
     n->input_enabled = false;
     n->active_commit_payload_valid = false;
     n->active_presentation_started = false;
+    n->active_submit_traced = false;
     n->unresolved_valid = false;
     if (!wallpaper_navigation_session_closer_request_begin(epoch, now_ms)) {
         n->visit_mode = WALLPAPER_NAVIGATION_SESSION_UNAVAILABLE;
@@ -623,6 +717,7 @@ static void navigation_observe_session(uint64_t active_epoch, uint64_t now_ms)
 static void navigation_end_visit(uint64_t now_ms)
 {
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
+    now_ms = navigation_clock_observe(now_ms);
     n->input_enabled = false;
     wallpaper_controller_preempt_navigation(WALLPAPER_NAV_PREEMPT_LEAVE);
     (void)wallpaper_navigation_session_closer_request_end(
@@ -682,6 +777,7 @@ static void reject_fifo_entries(void)
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
     navigation_counter_add(&n->rejected, n->fifo_count);
     memset(n->fifo, 0, sizeof(n->fifo));
+    memset(n->fifo_admitted_ms, 0, sizeof(n->fifo_admitted_ms));
     n->fifo_head = n->fifo_tail = n->fifo_count = 0U;
 }
 
@@ -693,6 +789,7 @@ static void clear_active_head(void)
     memset(&n->active_commit_payload, 0, sizeof(n->active_commit_payload));
     n->active_commit_payload_valid = false;
     n->active_presentation_started = false;
+    n->active_submit_traced = false;
 }
 
 static void navigation_transition(
@@ -745,7 +842,9 @@ static void navigation_transition(
             }
             break;
         case WALLPAPER_NAV_HEAD_PRESENTATION:
-            if (event == NAV_EVENT_PRESENTATION_TERMINAL) {
+            if (event == NAV_EVENT_TASK_REPLACED) {
+                rebase_and_reject_descendants(state, now_ms);
+            } else if (event == NAV_EVENT_PRESENTATION_TERMINAL) {
                 finish_presented_head_and_consider_fifo(now_ms);
             } else if (event == NAV_EVENT_PRESENTATION_DEADLINE) {
                 cancel_generation_center_cover_and_finish_timeout(now_ms);
@@ -788,6 +887,7 @@ static void begin_posting_from_fifo(uint64_t now_ms)
             &target) == WALLPAPER_RUNTIME_NEIGHBOR_READY);
     n->active.intent = candidate;
     n->fifo[n->fifo_head] = (wallpaper_navigation_intent_t){0};
+    n->fifo_admitted_ms[n->fifo_head] = 0U;
     n->fifo_head = (uint8_t)(
         (n->fifo_head + 1U) % WALLPAPER_NAVIGATION_QUEUE_CAPACITY);
     --n->fifo_count;
@@ -832,7 +932,10 @@ static void begin_admission(uint64_t due_ms)
 {
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
     n->active.phase = WALLPAPER_NAV_HEAD_ADMISSION;
-    navigation_trace_submit(&n->active);
+    if (!n->release_trace_in_progress && !n->active_submit_traced) {
+        navigation_trace_submit(&n->active);
+        n->active_submit_traced = true;
+    }
     if (!arm_navigation_timer(WALLPAPER_NAV_TIMER_ADMISSION, due_ms)) {
         store_unresolved_clear_and_fence_visit(
             due_ms - WALLPAPER_NAVIGATION_ADMISSION_MS);
@@ -850,11 +953,16 @@ static void arm_post_retry(uint64_t due_ms)
 static void reject_unposted_head_and_descendants(uint64_t now_ms)
 {
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
+    navigation_cancel_visual_to_authoritative_cover(
+        WALLPAPER_NAV_PREEMPT_LEAVE);
     navigation_counter_add(&n->rejected, 1U);
     reject_fifo_entries();
     clear_active_head();
+    navigation_reset_local_anchor();
+    render();
     consider_fifo(now_ms);
-    if (n->active.phase == WALLPAPER_NAV_HEAD_IDLE && n->fifo_count == 0U) {
+    if (!n->release_trace_in_progress &&
+        n->active.phase == WALLPAPER_NAV_HEAD_IDLE && n->fifo_count == 0U) {
         navigation_trace_summary();
     }
 }
@@ -887,6 +995,7 @@ static bool try_start_deferred_presentation(void)
             WALLPAPER_NAV_PRESENTATION_ALLOCATION_FAILED;
         return true;
     }
+    target.direction = n->active_commit_payload.direction;
     const wallpaper_view_navigation_presentation_t presentation = {
         .session_epoch = n->session_epoch,
         .gesture_id = n->active.intent.gesture_id,
@@ -934,10 +1043,13 @@ static void rebase_and_reject_descendants(
 {
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
     assert(state != NULL);
+    navigation_cancel_visual_to_authoritative_cover(
+        WALLPAPER_NAV_PREEMPT_LEAVE);
     n->anchor_item_id = state->selection.item_id;
     n->anchor_visible_index = state->selection.visible_index;
     n->anchor_catalog_revision = state->selection.catalog_revision;
     n->selection_generation = state->selection.generation;
+    navigation_reset_local_anchor();
     if (state->receipt.result == APP_UI_WALLPAPER_NAV_REJECTED) {
         navigation_counter_add(&n->task_rejected, 1U);
     } else {
@@ -945,6 +1057,7 @@ static void rebase_and_reject_descendants(
     }
     reject_fifo_entries();
     clear_active_head();
+    render();
     consider_fifo(now_ms);
     if (n->active.phase == WALLPAPER_NAV_HEAD_IDLE && n->fifo_count == 0U) {
         navigation_trace_summary();
@@ -1009,7 +1122,9 @@ static void finish_presented_head_and_consider_fifo(uint64_t now_ms)
     navigation_counter_add(&n->presented, 1U);
     navigation_trace_present(&n->active);
     clear_active_head();
-    consider_fifo(now_ms);
+    if (!n->suppress_drain) {
+        consider_fifo(now_ms);
+    }
     if (n->active.phase == WALLPAPER_NAV_HEAD_IDLE && n->fifo_count == 0U) {
         navigation_trace_summary();
     }
@@ -1052,6 +1167,7 @@ static void reject_proven_uncommitted_and_clear(uint64_t now_ms)
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
     navigation_counter_add(&n->rejected, 1U);
     clear_active_head();
+    navigation_reset_local_anchor();
     consider_fifo(now_ms);
     if (n->active.phase == WALLPAPER_NAV_HEAD_IDLE && n->fifo_count == 0U) {
         navigation_trace_summary();
@@ -1067,6 +1183,7 @@ static void store_unresolved_clear_and_fence_visit(uint64_t now_ms)
     n->unresolved_valid = true;
     reject_fifo_entries();
     clear_active_head();
+    navigation_reset_local_anchor();
     n->visit_mode = WALLPAPER_NAVIGATION_FENCED_UNCERTAIN;
     n->input_enabled = false;
     if (n->active.phase == WALLPAPER_NAV_HEAD_IDLE && n->fifo_count == 0U) {
@@ -1095,10 +1212,17 @@ static void consider_fifo(uint64_t now_ms)
         navigation_transition(NAV_EVENT_RESOLVABLE, NULL, now_ms);
         return;
     }
+    const uint64_t admitted_ms = n->fifo_admitted_ms[n->fifo_head];
     if (
         result == WALLPAPER_RUNTIME_NEIGHBOR_FAILED ||
-        now_ms - head->release_ms >= WALLPAPER_NAVIGATION_QUEUE_DEADLINE_MS) {
+        (now_ms >= admitted_ms &&
+         now_ms - admitted_ms >= WALLPAPER_NAVIGATION_QUEUE_DEADLINE_MS)) {
+        navigation_cancel_visual_to_authoritative_cover(
+            WALLPAPER_NAV_PREEMPT_LEAVE);
         reject_fifo_entries();
+        navigation_reset_local_anchor();
+        render();
+        navigation_trace_summary();
     }
 }
 
@@ -1107,6 +1231,12 @@ static void navigation_observe_task_state(
 {
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
     if (state == NULL || n->active.phase == WALLPAPER_NAV_HEAD_IDLE) {
+        return;
+    }
+    if (
+        state->selection.generation != n->selection_generation &&
+        state->selection.reason != APP_UI_WALLPAPER_SELECTION_NAVIGATION) {
+        navigation_transition(NAV_EVENT_TASK_REPLACED, state, now_ms);
         return;
     }
     const bool receipt_match =
@@ -1143,17 +1273,13 @@ static void navigation_observe_task_state(
         navigation_transition(event, state, now_ms);
         return;
     }
-    if (
-        state->selection.generation != n->selection_generation &&
-        state->selection.reason != APP_UI_WALLPAPER_SELECTION_NAVIGATION) {
-        navigation_transition(NAV_EVENT_TASK_REPLACED, state, now_ms);
-    }
 }
 
 static void navigation_observe_accepted_state(
     const app_ui_msg_t *message, uint64_t now_ms)
 {
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
+    now_ms = navigation_clock_observe(now_ms);
     const app_ui_wallpaper_state_t *wallpaper = &message->payload.wallpaper;
     navigation_observe_session(
         wallpaper->navigation.active_session_epoch, now_ms);
@@ -1172,6 +1298,7 @@ static void navigation_observe_accepted_state(
         n->anchor_catalog_revision =
             wallpaper->navigation.selection.catalog_revision;
         n->selection_generation = wallpaper->navigation.selection.generation;
+        navigation_reset_local_anchor();
     }
     if (
         wallpaper->navigation.receipt.result != APP_UI_WALLPAPER_NAV_NONE &&
@@ -1193,7 +1320,9 @@ static void navigation_observe_accepted_state(
              wallpaper->navigation.projection.generation ||
          n->traced_projection_status !=
              wallpaper->navigation.projection.status)) {
-        navigation_trace_projection(&wallpaper->navigation.projection);
+        navigation_trace_projection(
+            wallpaper->navigation.active_session_epoch,
+            &wallpaper->navigation.projection);
         n->traced_projection_generation =
             wallpaper->navigation.projection.generation;
         n->traced_projection_status =
@@ -1205,7 +1334,7 @@ static void navigation_observe_accepted_state(
 void wallpaper_controller_navigation_tick(uint64_t now_ms)
 {
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
-    n->last_now_ms = now_ms;
+    now_ms = navigation_clock_observe(now_ms);
     if (
         n->active.phase == WALLPAPER_NAV_HEAD_PRESENTATION &&
         n->active.intent.preview_result == WALLPAPER_NAV_PREVIEW_DEFERRED &&
@@ -2059,7 +2188,11 @@ static void render(void)
 static void runtime_cache_changed(void *context)
 {
     (void)context;
-    if (!wallpaper_view_interaction_active()) {
+    const wallpaper_navigation_controller_private_t *n =
+        &s_controller.navigation;
+    if (!wallpaper_view_interaction_active() ||
+        (n->active.phase == WALLPAPER_NAV_HEAD_IDLE &&
+         n->fifo_count == 0U)) {
         render();
     }
 }
@@ -2236,23 +2369,35 @@ void wallpaper_controller_preempt_navigation(
 {
     wallpaper_navigation_controller_private_t *n = &s_controller.navigation;
     n->input_enabled = false;
+    n->suppress_drain = true;
+    reject_fifo_entries();
+    const wallpaper_navigation_head_phase_t phase = n->active.phase;
     wallpaper_navigation_presentation_result_t presentation_result =
         WALLPAPER_NAV_PRESENTATION_PREEMPTED;
-    if (n->active.phase != WALLPAPER_NAV_HEAD_IDLE) {
+    if (phase != WALLPAPER_NAV_HEAD_IDLE) {
         presentation_result =
             wallpaper_view_cancel_navigation_presentation(reason);
     }
     wallpaper_view_cancel_input();
-    reject_fifo_entries();
-    if (n->active.phase == WALLPAPER_NAV_HEAD_POSTING) {
-        reject_unposted_head_and_descendants(n->last_now_ms);
+    n->input_enabled = false;
+    if (phase == WALLPAPER_NAV_HEAD_POSTING) {
+        navigation_counter_add(&n->rejected, 1U);
+        clear_active_head();
+        navigation_reset_local_anchor();
+        render();
+        navigation_trace_summary();
+        n->suppress_drain = false;
         return;
     }
-    if (n->active.phase == WALLPAPER_NAV_HEAD_PRESENTATION) {
-        n->active.presentation_terminal_seen = 1U;
-        n->active.presentation_result = (uint8_t)presentation_result;
-        navigation_transition(
-            NAV_EVENT_PRESENTATION_TERMINAL, NULL, n->last_now_ms);
+    if (phase == WALLPAPER_NAV_HEAD_PRESENTATION) {
+        if (n->active.phase == WALLPAPER_NAV_HEAD_PRESENTATION) {
+            n->active.presentation_terminal_seen = 1U;
+            n->active.presentation_result = (uint8_t)presentation_result;
+            navigation_transition(
+                NAV_EVENT_PRESENTATION_TERMINAL, NULL, n->last_now_ms);
+        }
+        navigation_reset_local_anchor();
+        n->suppress_drain = false;
         return;
     }
     if (
@@ -2262,7 +2407,15 @@ void wallpaper_controller_preempt_navigation(
         n->unresolved_payload = n->active_commit_payload;
         n->unresolved_valid = true;
         clear_active_head();
+        navigation_reset_local_anchor();
+    } else if (n->active_commit_payload_valid) {
+        n->local_anchor_item_id = n->active_commit_payload.target_item_id;
+        n->local_anchor_visible_index =
+            n->active_commit_payload.target_visible_index;
+        n->local_anchor_catalog_revision =
+            n->active_commit_payload.source_catalog_revision;
     }
+    n->suppress_drain = false;
 }
 
 bool wallpaper_controller_prepare_modal_preemption(void)
@@ -2328,6 +2481,8 @@ static void apply_state_message(const app_ui_msg_t *message)
         snapshot.state_sequence != message->sequence) {
         return;
     }
+    navigation_observe_accepted_state(
+        message, (uint64_t)esp_timer_get_time() / 1000U);
     if (s_modal_delete_close_pending &&
         s_modal_delete_close_posted &&
         state_sequence_after(

@@ -324,8 +324,8 @@ if ([regex]::IsMatch(
 }
 if ([regex]::Matches(
         $runtimeTest,
-        '\bbuild_and_attach_runtime_surface\s*\(').Count -ne 13) {
-    throw 'Twelve NULL-attach tests plus helper definition were not migrated'
+        '\bbuild_and_attach_runtime_surface\s*\(').Count -ne 14) {
+    throw 'Thirteen NULL-attach tests plus helper definition were not migrated'
 }
 
 $runtimeConsumers = @(
