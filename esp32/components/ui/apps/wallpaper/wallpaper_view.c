@@ -66,6 +66,8 @@ static bool s_settling;
 static bool s_vertical_settling;
 static bool s_settle_commits;
 static bool s_settle_select_current;
+static uint32_t s_horizontal_settle_generation;
+static uint32_t s_active_horizontal_settle_generation;
 static int32_t s_drag_base_y;
 static int32_t s_current_y;
 static int32_t s_vertical_settle_target;
@@ -383,6 +385,7 @@ static void set_image_y(void *object, int32_t value)
 
 static void cancel_animations(void)
 {
+    s_active_horizontal_settle_generation = 0U;
     if (valid(s_current_image)) {
         (void)lv_anim_delete(s_current_image, set_image_x);
         (void)lv_anim_delete(s_current_image, set_image_y);
@@ -405,9 +408,24 @@ static void complete_interaction(void)
     }
 }
 
+static uint32_t next_horizontal_settle_generation(void)
+{
+    ++s_horizontal_settle_generation;
+    if (s_horizontal_settle_generation == 0U) {
+        ++s_horizontal_settle_generation;
+    }
+    return s_horizontal_settle_generation;
+}
+
 static void settle_ready(lv_anim_t *animation)
 {
-    (void)animation;
+    const uint32_t generation =
+        (uint32_t)(uintptr_t)lv_anim_get_user_data(animation);
+    if (generation == 0U ||
+        generation != s_active_horizontal_settle_generation) {
+        return;
+    }
+    s_active_horizontal_settle_generation = 0U;
     const bool commit = s_settle_commits;
     const bool select_current = s_settle_select_current;
     s_settling = false;
@@ -433,7 +451,8 @@ static void settle_ready(lv_anim_t *animation)
 static void start_animation(
     lv_obj_t *object, lv_anim_exec_xcb_t exec,
     int32_t start, int32_t end,
-    lv_anim_completed_cb_t ready)
+    lv_anim_completed_cb_t ready,
+    uint32_t ready_generation)
 {
     lv_anim_t animation;
     lv_anim_init(&animation);
@@ -444,6 +463,8 @@ static void start_animation(
     lv_anim_set_path_cb(&animation, lv_anim_path_ease_out);
     if (ready != NULL) {
         lv_anim_set_ready_cb(&animation, ready);
+        lv_anim_set_user_data(
+            &animation, (void *)(uintptr_t)ready_generation);
     }
     (void)lv_anim_start(&animation);
 }
@@ -455,6 +476,8 @@ static void begin_horizontal_settle(bool commit)
     s_release_pending = false;
     s_settling = true;
     s_vertical_settling = false;
+    s_active_horizontal_settle_generation =
+        next_horizontal_settle_generation();
     s_settle_commits = commit;
     s_settle_select_current =
         !commit && s_navigation_accepted;
@@ -470,24 +493,26 @@ static void begin_horizontal_settle(bool commit)
         const int32_t origin = neighbor_origin();
         start_animation(
             s_neighbor_image, set_image_x,
-            origin + current_start, 0, NULL);
+            origin + current_start, 0, NULL, 0U);
         start_animation(
             s_current_image, set_image_x, current_start,
             s_drag.navigation_direction > 0
                 ? -wallpaper_view_extent()
                 : wallpaper_view_extent(),
-            settle_ready);
+            settle_ready,
+            s_active_horizontal_settle_generation);
     } else {
         if (s_navigation_accepted &&
             s_data.neighbor_image != NULL) {
             const int32_t origin = neighbor_origin();
             start_animation(
                 s_neighbor_image, set_image_x,
-                origin + current_start, origin, NULL);
+                origin + current_start, origin, NULL, 0U);
         }
         start_animation(
             s_current_image, set_image_x,
-            current_start, 0, settle_ready);
+            current_start, 0, settle_ready,
+            s_active_horizontal_settle_generation);
     }
 }
 
@@ -510,7 +535,7 @@ static void begin_vertical_settle(int32_t target)
     s_vertical_settle_target = target;
     start_animation(
         s_current_image, set_image_y,
-        s_current_y, target, vertical_settle_ready);
+        s_current_y, target, vertical_settle_ready, 0U);
 }
 
 static bool state_sequence_after(

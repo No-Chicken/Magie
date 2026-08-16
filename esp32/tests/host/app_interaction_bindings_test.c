@@ -8868,6 +8868,7 @@ static void run_wallpaper_press_during_commit_settle_order(
     if (replay_states) {
         wallpaper_controller_state(&active);
     }
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 1U);
     const app_ui_command_t select =
         s_command_log[s_command_log_count - 1U];
     assert(select.type == APP_UI_CMD_WALLPAPER_SELECT);
@@ -8907,6 +8908,7 @@ static void run_wallpaper_press_during_commit_settle_order(
     assert(fake_lvgl_active_animation_count() == 2U);
     assert(wallpaper_runtime_shared()->transaction_phase ==
            WALLPAPER_TRANSACTION_SELECT_POSTED);
+    assert(fake_lvgl_capture_active_animation_callbacks() == 1U);
     if (fire_timer_before_press) {
         fake_lvgl_fire_timers();
         assert(fake_lvgl_active_animation_count() == 2U);
@@ -8914,9 +8916,21 @@ static void run_wallpaper_press_during_commit_settle_order(
 
     reset_command_counts();
     wallpaper_press(target, 200, 200);
+    assert(fake_lvgl_active_animation_count() == 0U);
     assert(wallpaper_runtime_shared()->transaction_phase ==
            WALLPAPER_TRANSACTION_IDLE);
     assert(s_command_counts[APP_UI_CMD_WALLPAPER_SELECT] == 0U);
+    const size_t commands_before_late_callback = s_command_log_count;
+    const wallpaper_transaction_phase_t phase_before_late_callback =
+        wallpaper_runtime_shared()->transaction_phase;
+    const bool interaction_before_late_callback =
+        wallpaper_view_interaction_active();
+    fake_lvgl_fire_captured_animation_callbacks();
+    assert(s_command_log_count == commands_before_late_callback);
+    assert(wallpaper_runtime_shared()->transaction_phase ==
+           phase_before_late_callback);
+    assert(wallpaper_view_interaction_active() ==
+           interaction_before_late_callback);
     wallpaper_move(target, 320, 200);
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE] == 1U);

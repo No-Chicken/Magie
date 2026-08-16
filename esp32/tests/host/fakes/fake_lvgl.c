@@ -27,6 +27,8 @@ static lv_timer_t *s_timers[FAKE_LVGL_MAX_TIMERS];
 static fake_async_call_t s_async_calls[FAKE_LVGL_MAX_ASYNC_CALLS];
 static lv_anim_t s_animations[FAKE_LVGL_MAX_ANIMATIONS];
 static bool s_animation_active[FAKE_LVGL_MAX_ANIMATIONS];
+static lv_anim_t s_captured_animations[FAKE_LVGL_MAX_ANIMATIONS];
+static size_t s_captured_animation_count;
 static uint32_t s_async_call_count;
 static uint32_t s_next_object_id;
 static uint32_t s_next_z_order;
@@ -107,6 +109,8 @@ void fake_lvgl_reset(void)
     };
     memset(s_animations, 0, sizeof(s_animations));
     memset(s_animation_active, 0, sizeof(s_animation_active));
+    memset(s_captured_animations, 0, sizeof(s_captured_animations));
+    s_captured_animation_count = 0U;
 }
 
 lv_obj_t *lv_obj_create(lv_obj_t *parent)
@@ -920,6 +924,18 @@ void lv_anim_set_ready_cb(
     }
 }
 
+void lv_anim_set_user_data(lv_anim_t *animation, void *user_data)
+{
+    if (animation != NULL) {
+        animation->user_data = user_data;
+    }
+}
+
+void *lv_anim_get_user_data(const lv_anim_t *animation)
+{
+    return animation != NULL ? animation->user_data : NULL;
+}
+
 lv_anim_t *lv_anim_start(const lv_anim_t *animation)
 {
     if (animation == NULL || animation->var == NULL ||
@@ -1651,6 +1667,34 @@ bool fake_lvgl_all_animations_have_duration(uint32_t duration)
         }
     }
     return found;
+}
+
+size_t fake_lvgl_capture_active_animation_callbacks(void)
+{
+    memset(s_captured_animations, 0, sizeof(s_captured_animations));
+    s_captured_animation_count = 0U;
+    for (size_t index = 0U;
+         index < FAKE_LVGL_MAX_ANIMATIONS; ++index) {
+        if (!s_animation_active[index] ||
+            s_animations[index].completed_cb == NULL) {
+            continue;
+        }
+        s_captured_animations[s_captured_animation_count++] =
+            s_animations[index];
+    }
+    return s_captured_animation_count;
+}
+
+void fake_lvgl_fire_captured_animation_callbacks(void)
+{
+    lv_anim_t captured[FAKE_LVGL_MAX_ANIMATIONS];
+    const size_t count = s_captured_animation_count;
+    memcpy(captured, s_captured_animations, sizeof(captured));
+    memset(s_captured_animations, 0, sizeof(s_captured_animations));
+    s_captured_animation_count = 0U;
+    for (size_t index = 0U; index < count; ++index) {
+        captured[index].completed_cb(&captured[index]);
+    }
 }
 
 void fake_lvgl_finish_animations(void)
