@@ -728,8 +728,12 @@ static void interrupt_settle_for_new_gesture(void)
         return;
     }
     const bool vertical_settle = s_vertical_settling;
+    const bool authoritative_commit =
+        !vertical_settle && s_settle_commits &&
+        s_navigation_target_selected;
     const bool cancel_transition =
-        s_settle_commits || s_settle_select_current;
+        !authoritative_commit &&
+        (s_settle_commits || s_settle_select_current);
     cancel_animations();
     s_settling = false;
     s_vertical_settling = false;
@@ -750,7 +754,9 @@ static void interrupt_settle_for_new_gesture(void)
                        : -wallpaper_view_extent());
         lv_obj_set_pos(s_neighbor_image, origin, 0);
     }
-    if (cancel_transition && s_callbacks != NULL &&
+    if (authoritative_commit) {
+        complete_interaction();
+    } else if (cancel_transition && s_callbacks != NULL &&
         s_callbacks->transition_cancel != NULL &&
         s_data.current_item_id != 0U) {
         s_callbacks->transition_cancel(
@@ -1537,6 +1543,7 @@ void wallpaper_view_apply_semantic_ack(
     s_data.state_sequence = ack->state_sequence;
     s_data.delete_state = ack->delete_state;
     s_data.delete_blocked = ack->delete_blocked;
+    s_navigation_target_selected = ack->target_selected;
     if (!s_settling &&
         ack->delete_state !=
             APP_UI_WALLPAPER_DELETE_PENDING) {
@@ -1544,7 +1551,6 @@ void wallpaper_view_apply_semantic_ack(
         s_data.neighbor_item_id = ack->neighbor_item_id;
         s_data.neighbor_direction = ack->neighbor_direction;
         s_data.transition_active = ack->transition_active;
-        s_navigation_target_selected = ack->target_selected;
         s_data.neighbor_failed = ack->neighbor_failed;
         if (s_navigation_accepted &&
             s_drag.axis ==
