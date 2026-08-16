@@ -33,6 +33,9 @@ target_compile_features(
     wallpaper_navigation_session_closer_test PRIVATE c_std_11)
 target_compile_options(
     wallpaper_navigation_session_closer_test PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(
+    wallpaper_navigation_session_closer_test PRIVATE
+    WALLPAPER_SESSION_CLOSER_TEST=1)
 target_include_directories(
     wallpaper_navigation_session_closer_test PRIVATE
     fakes/include

@@ -157,6 +157,8 @@ int main(void)
          ++index) {
         app_ui_command_t dedicated = command(dedicated_types[index]);
         assert(!task_runtime_route_ui_command(&dedicated, &routes));
+        dedicated.app_id = APP_ID_WEATHER;
+        assert(!task_runtime_route_ui_command(&dedicated, &routes));
     }
     assert(sinks.normal_count == 0U);
     assert(!sinks.page_valid);

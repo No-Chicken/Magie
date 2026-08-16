@@ -20,6 +20,14 @@ static app_ui_command_t ordered_command(
     return routed;
 }
 
+static bool is_dedicated_navigation_type(app_ui_command_type_t type)
+{
+    return type == APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN ||
+           type == APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END ||
+           type == APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT ||
+           type == APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS;
+}
+
 bool task_runtime_route_ui_command(
     const app_ui_command_t *command,
     const task_runtime_command_sinks_t *sinks)
@@ -27,16 +35,10 @@ bool task_runtime_route_ui_command(
     if (command == NULL || sinks == NULL) {
         return false;
     }
-    const bool wallpaper = command->app_id == APP_ID_WALLPAPER;
-    if (wallpaper &&
-        (command->type ==
-             APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN ||
-         command->type == APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END ||
-         command->type == APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT ||
-         command->type ==
-             APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS)) {
+    if (is_dedicated_navigation_type(command->type)) {
         return false;
     }
+    const bool wallpaper = command->app_id == APP_ID_WALLPAPER;
     const bool page_lifecycle =
         wallpaper &&
         (command->type == APP_UI_CMD_OPEN_APP ||

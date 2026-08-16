@@ -9,6 +9,9 @@
 
 #define LOG_CAPACITY 32U
 
+void wallpaper_navigation_session_closer_test_seed_timer_identity(
+    uint64_t timer_identity);
+
 static app_ui_command_t s_log[LOG_CAPACITY];
 static size_t s_count;
 static size_t s_failures_remaining;
@@ -66,6 +69,97 @@ static void test_end_retry_gates_successor_begin(void)
     wallpaper_navigation_session_closer_observe_active(12U, 121U);
     assert(wallpaper_navigation_session_closer_get_state().phase ==
            WALLPAPER_SESSION_CLOSER_IDLE);
+}
+
+static void test_leave_during_begin_retry_closes_before_reentry(void)
+{
+    reset_fake();
+    wallpaper_navigation_session_closer_init();
+    s_failures_remaining = 1U;
+    assert(wallpaper_navigation_session_closer_request_begin(13U, 100U));
+    assert(s_count == 1U);
+    assert(s_log[0].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(wallpaper_navigation_session_closer_request_end(13U, 101U));
+    assert(wallpaper_navigation_session_closer_request_begin(14U, 101U));
+
+    wallpaper_navigation_session_closer_state_t state =
+        wallpaper_navigation_session_closer_get_state();
+    assert(state.phase == WALLPAPER_SESSION_CLOSER_BEGIN_RETRY);
+    assert(state.ending_epoch == 13U);
+    assert(state.successor_epoch == 14U);
+
+    wallpaper_navigation_session_closer_tick(119U);
+    assert(s_count == 1U);
+    wallpaper_navigation_session_closer_tick(120U);
+    assert(s_count == 4U);
+    assert(s_log[1].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(s_log[1].payload.wallpaper_navigation_session.session_epoch ==
+           13U);
+    assert(s_log[2].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END);
+    assert(s_log[2].payload.wallpaper_navigation_session.session_epoch ==
+           13U);
+    assert(s_log[3].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(s_log[3].payload.wallpaper_navigation_session.session_epoch ==
+           14U);
+    wallpaper_navigation_session_closer_observe_active(14U, 121U);
+    assert(wallpaper_navigation_session_closer_get_state().phase ==
+           WALLPAPER_SESSION_CLOSER_IDLE);
+}
+
+static void test_leave_during_begin_echo_closes_before_reentry(void)
+{
+    reset_fake();
+    wallpaper_navigation_session_closer_init();
+    assert(wallpaper_navigation_session_closer_request_begin(23U, 100U));
+    s_failures_remaining = 1U;
+    assert(wallpaper_navigation_session_closer_request_end(23U, 101U));
+    assert(wallpaper_navigation_session_closer_request_begin(24U, 101U));
+    assert(s_count == 2U);
+    assert(s_log[0].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(s_log[1].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END);
+
+    wallpaper_navigation_session_closer_tick(120U);
+    assert(s_count == 2U);
+    wallpaper_navigation_session_closer_tick(121U);
+    assert(s_count == 4U);
+    assert(s_log[2].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END);
+    assert(s_log[2].payload.wallpaper_navigation_session.session_epoch ==
+           23U);
+    assert(s_log[3].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(s_log[3].payload.wallpaper_navigation_session.session_epoch ==
+           24U);
+}
+
+static void test_echo_timeout_destroy_and_reentry_closes_old_visit(void)
+{
+    reset_fake();
+    wallpaper_navigation_session_closer_init();
+    assert(wallpaper_navigation_session_closer_request_begin(33U, 100U));
+    wallpaper_navigation_session_closer_tick(600U);
+    assert(wallpaper_navigation_session_closer_get_state().phase ==
+           WALLPAPER_SESSION_CLOSER_UNAVAILABLE);
+
+    assert(wallpaper_navigation_session_closer_request_end(33U, 600U));
+    assert(wallpaper_navigation_session_closer_request_begin(34U, 600U));
+    assert(s_count == 3U);
+    assert(s_log[0].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(s_log[1].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END);
+    assert(s_log[1].payload.wallpaper_navigation_session.session_epoch ==
+           33U);
+    assert(s_log[2].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(s_log[2].payload.wallpaper_navigation_session.session_epoch ==
+           34U);
 }
 
 static void test_end_exhaustion_still_gates_successor(void)
@@ -147,6 +241,25 @@ static void test_begin_echo_deadline_is_500_ms(void)
     assert(state.next_due_ms == 600U);
 }
 
+static void test_begin_echo_at_500_ms_times_out_in_either_order(void)
+{
+    reset_fake();
+    wallpaper_navigation_session_closer_init();
+    assert(wallpaper_navigation_session_closer_request_begin(43U, 100U));
+    wallpaper_navigation_session_closer_observe_active(43U, 600U);
+    wallpaper_navigation_session_closer_tick(600U);
+    assert(wallpaper_navigation_session_closer_get_state().phase ==
+           WALLPAPER_SESSION_CLOSER_UNAVAILABLE);
+
+    reset_fake();
+    wallpaper_navigation_session_closer_init();
+    assert(wallpaper_navigation_session_closer_request_begin(44U, 100U));
+    wallpaper_navigation_session_closer_tick(600U);
+    wallpaper_navigation_session_closer_observe_active(44U, 600U);
+    assert(wallpaper_navigation_session_closer_get_state().phase ==
+           WALLPAPER_SESSION_CLOSER_UNAVAILABLE);
+}
+
 static void test_equal_requests_are_idempotent_and_different_are_refused(void)
 {
     reset_fake();
@@ -222,15 +335,59 @@ static void test_timer_identity_is_process_lifetime_monotonic(void)
     assert(second > first);
 }
 
+static void test_timer_identity_exhaustion_is_permanent_and_aba_safe(void)
+{
+    reset_fake();
+    wallpaper_navigation_session_closer_init();
+    wallpaper_navigation_session_closer_test_seed_timer_identity(
+        UINT64_MAX - 1U);
+    s_failures_remaining = 1U;
+    assert(wallpaper_navigation_session_closer_request_begin(91U, 100U));
+    wallpaper_navigation_session_closer_state_t state =
+        wallpaper_navigation_session_closer_get_state();
+    assert(state.phase == WALLPAPER_SESSION_CLOSER_BEGIN_RETRY);
+    assert(state.timer_identity == UINT64_MAX);
+    assert(state.timer_identity != 1U);
+
+    wallpaper_navigation_session_closer_tick(120U);
+    state = wallpaper_navigation_session_closer_get_state();
+    assert(s_count == 2U);
+    assert(state.phase == WALLPAPER_SESSION_CLOSER_UNAVAILABLE);
+    assert(state.timer_identity == UINT64_MAX);
+    assert(state.timer_identity != 1U);
+
+    assert(wallpaper_navigation_session_closer_request_end(91U, 121U));
+    assert(s_count == 3U);
+    assert(s_log[2].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END);
+    assert(!wallpaper_navigation_session_closer_request_begin(92U, 121U));
+
+    wallpaper_navigation_session_closer_init();
+    state = wallpaper_navigation_session_closer_get_state();
+    assert(state.phase == WALLPAPER_SESSION_CLOSER_UNAVAILABLE);
+    wallpaper_navigation_session_closer_tick(120U);
+    wallpaper_navigation_session_closer_observe_active(91U, 120U);
+    assert(!wallpaper_navigation_session_closer_request_begin(93U, 122U));
+    state = wallpaper_navigation_session_closer_get_state();
+    assert(state.phase == WALLPAPER_SESSION_CLOSER_UNAVAILABLE);
+    assert(state.timer_identity != 1U);
+    assert(s_count == 3U);
+}
+
 int main(void)
 {
     test_end_retry_gates_successor_begin();
+    test_leave_during_begin_retry_closes_before_reentry();
+    test_leave_during_begin_echo_closes_before_reentry();
+    test_echo_timeout_destroy_and_reentry_closes_old_visit();
     test_end_exhaustion_still_gates_successor();
     test_begin_exhaustion_uses_exact_retry_schedule();
     test_begin_echo_deadline_is_500_ms();
+    test_begin_echo_at_500_ms_times_out_in_either_order();
     test_equal_requests_are_idempotent_and_different_are_refused();
     test_unavailable_retains_diagnostics_and_late_echo_is_inert();
     test_timer_identity_is_process_lifetime_monotonic();
+    test_timer_identity_exhaustion_is_permanent_and_aba_safe();
     puts("EEBADGE_WALLPAPER_SESSION_CLOSER_OK retries=3 cadence=20ms echo=500ms");
     return 0;
 }

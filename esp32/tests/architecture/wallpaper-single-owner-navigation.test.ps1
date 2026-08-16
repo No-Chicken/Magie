@@ -15,6 +15,57 @@ $ui = (Get-ChildItem "$projectRoot/components/ui" -Recurse -File `
         Get-Content -Raw $_.FullName
     }) -join "`n"
 
+function Get-NavigationRouterViolations {
+    param([string]$Source)
+
+    $violations = @()
+    $helper = [regex]::Match(
+        $Source,
+        '(?s)static bool is_dedicated_navigation_type\s*\([^)]*\)' +
+            '\s*\{(?<Body>.*?)\n\}')
+    if (-not $helper.Success) {
+        $violations += 'missing dedicated navigation type classifier'
+        return $violations
+    }
+    foreach ($type in @(
+            'APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN',
+            'APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END',
+            'APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT',
+            'APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS')) {
+        if ($helper.Groups['Body'].Value -notmatch "\b$type\b") {
+            $violations += "classifier omitted $type"
+        }
+    }
+    if ($helper.Groups['Body'].Value -match '\b(?:app_id|APP_ID_)') {
+        $violations += 'classifier depends on app identity'
+    }
+    $guardIndex = $Source.IndexOf(
+        'if (is_dedicated_navigation_type(command->type))')
+    $appIdIndex = $Source.IndexOf(
+        'const bool wallpaper = command->app_id == APP_ID_WALLPAPER;')
+    if ($guardIndex -lt 0 -or $appIdIndex -lt 0 -or
+        $guardIndex -gt $appIdIndex) {
+        $violations += 'dedicated type guard is not before app-id routing'
+    }
+    return $violations
+}
+
+$routerViolations = @(Get-NavigationRouterViolations -Source $router)
+if ($routerViolations.Count -ne 0) {
+    throw ('Dedicated navigation commands can reach normal sinks: ' +
+        ($routerViolations -join '; '))
+}
+
+$mutatedRouter = $router -replace
+    'return type == (APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN)',
+    'return command->app_id == APP_ID_WALLPAPER && type == $1'
+if ($mutatedRouter -eq $router) {
+    throw 'Navigation router mutation setup did not match production source'
+}
+if (@(Get-NavigationRouterViolations -Source $mutatedRouter).Count -eq 0) {
+    throw 'Navigation router architecture gate survived app-id mutation'
+}
+
 if ($eventsHeader -notmatch
         'APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY\s+8U' -or
     $events -notmatch
