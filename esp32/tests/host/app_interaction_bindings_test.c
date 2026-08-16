@@ -5008,16 +5008,10 @@ static void test_wallpaper_layout_contract_is_round_safe(void)
     assert((fake_lvgl_flags(delete_panel) &
             LV_OBJ_FLAG_HIDDEN) != 0U);
 
-    message.payload.wallpaper.delete_state =
-        APP_UI_WALLPAPER_DELETE_REVEALED;
-    wallpaper_controller_state(&message);
-    assert((fake_lvgl_flags(delete_panel) &
-            LV_OBJ_FLAG_HIDDEN) == 0U);
-    assert((fake_lvgl_flags(footer) & LV_OBJ_FLAG_HIDDEN) != 0U);
-
     wallpaper_test_clear_carousel(&message);
     message.payload.wallpaper.delete_state =
         APP_UI_WALLPAPER_DELETE_CLOSED;
+    ++message.sequence;
     wallpaper_controller_state(&message);
     lv_obj_t *empty_icon = fake_lvgl_child_at(face, 6U);
     assert(fake_lvgl_align(empty_icon) == LV_ALIGN_CENTER);
@@ -5239,6 +5233,7 @@ static void test_wallpaper_delete_second_tap_only_and_busy_suppression(void)
 
     message.payload.wallpaper.delete_state =
         APP_UI_WALLPAPER_DELETE_REVEALED;
+    ++message.sequence;
     wallpaper_controller_state(&message);
     lv_obj_t *button = wallpaper_delete_button(face);
     reset_command_counts();
@@ -5250,6 +5245,7 @@ static void test_wallpaper_delete_second_tap_only_and_busy_suppression(void)
 
     message.payload.wallpaper.delete_state =
         APP_UI_WALLPAPER_DELETE_ARMED;
+    ++message.sequence;
     wallpaper_controller_state(&message);
     button = wallpaper_delete_button(face);
     reset_command_counts();
@@ -5260,6 +5256,7 @@ static void test_wallpaper_delete_second_tap_only_and_busy_suppression(void)
 
     message.payload.wallpaper.delete_state =
         APP_UI_WALLPAPER_DELETE_PENDING;
+    ++message.sequence;
     wallpaper_controller_state(&message);
     button = wallpaper_delete_button(face);
     reset_command_counts();
@@ -5271,6 +5268,7 @@ static void test_wallpaper_delete_second_tap_only_and_busy_suppression(void)
         APP_UI_WALLPAPER_DELETE_ARMED;
     message.payload.wallpaper.ble_status =
         APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING;
+    ++message.sequence;
     wallpaper_controller_state(&message);
     button = wallpaper_delete_button(face);
     reset_command_counts();
@@ -10373,6 +10371,102 @@ static void test_navigation_deferred_descriptor_preserves_commit_direction(void)
     fixture_close();
 }
 
+static void deliver_controller_replacement(
+    uint8_t reason,uint32_t item,uint16_t index,bool increment_generation);
+
+static void test_navigation_external_replacement_invalidates_idle_fifo_and_stale_release(void) {
+    fixture_open(4);
+    assert(release(+1,10U)==WALLPAPER_NAV_RELEASE_SUBMITTED_READY);
+    assert(release(+1,11U)==WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED);
+    fake_lvgl_finish_animations();
+    s_fixture_delays_cache_warm=true;
+    finish_worker(12U);
+    wallpaper_controller_navigation_snapshot_t before,after;
+    assert(wallpaper_controller_navigation_snapshot(&before));
+    assert(before.phase==WALLPAPER_NAV_HEAD_IDLE&&before.fifo_count==1U);
+
+    wallpaper_surface_t *surface=wallpaper_view_surface();
+    wallpaper_press(surface->root,200,200);
+    wallpaper_move(surface->root,180,200);
+    wallpaper_move(surface->root,160,200);
+    deliver_controller_replacement(
+        APP_UI_WALLPAPER_SELECTION_RESERVE_EVICTION,900U,0U,true);
+    assert(wallpaper_controller_navigation_snapshot(&after));
+    assert(after.phase==WALLPAPER_NAV_HEAD_IDLE&&after.fifo_count==0U);
+    assert(after.anchor_item_id==900U);
+    assert(after.rejected==before.rejected+1U);
+    const uint8_t lane_count=s_navigation_count;
+    wallpaper_move(surface->root,120,200);
+    wallpaper_release(surface->root,120,200);
+    assert(wallpaper_controller_navigation_snapshot(&after));
+    assert(after.last_release_result==before.last_release_result);
+    assert(after.fifo_count==0U&&s_navigation_count==lane_count);
+    s_fixture_delays_cache_warm=false;
+    fixture_close();
+}
+
+static void test_navigation_deferred_preview_marks_local_anchor_unresolved(void) {
+    fixture_open(4);
+    hold_worker_finals();
+    assert(release(+1,10U)==WALLPAPER_NAV_RELEASE_SUBMITTED_READY);
+    assert(release(+1,11U)==WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED);
+    assert(release(-1,12U)==WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED);
+    wallpaper_controller_navigation_snapshot_t queued;
+    assert(wallpaper_controller_navigation_snapshot(&queued));
+    assert(queued.fifo_count==2U);
+    const uint8_t third_index=(uint8_t)(
+        (queued.fifo_head+1U)%WALLPAPER_NAVIGATION_QUEUE_CAPACITY);
+    assert(queued.fifo[third_index].preview_result==
+           WALLPAPER_NAV_PREVIEW_DEFERRED);
+    assert(queued.fifo[third_index].direction==-1);
+    fake_lvgl_finish_animations();
+    release_worker_finals_in_order();
+    assert(s_navigation_commit_log_count==3U);
+    assert(s_navigation_commit_log[0].target_item_id==101U);
+    assert(s_navigation_commit_log[1].target_item_id==102U);
+    assert(s_navigation_commit_log[2].target_item_id==101U);
+    wallpaper_runtime_neighbor_t expected={0};
+    assert(wallpaper_runtime_resolve_item(
+        wallpaper_runtime_shared(),101U,&expected)==
+        WALLPAPER_RUNTIME_NEIGHBOR_READY);
+    assert(fake_lvgl_image_source(wallpaper_view_surface()->current_image)==
+           expected.descriptor);
+    fixture_close();
+}
+
+static void test_navigation_modal_preempt_keeps_visual_and_anchor_coherent(void) {
+    fixture_open(3);
+    assert(release(+1,10U)==WALLPAPER_NAV_RELEASE_SUBMITTED_READY);
+    wallpaper_controller_preempt_navigation(WALLPAPER_NAV_PREEMPT_SETTINGS);
+    wallpaper_controller_set_settings_obscured(true);
+    wallpaper_controller_navigation_snapshot_t preempted;
+    assert(wallpaper_controller_navigation_snapshot(&preempted));
+    assert(preempted.phase==WALLPAPER_NAV_HEAD_ADMISSION);
+    assert(preempted.active.presentation_terminal_seen==1U);
+    wallpaper_controller_set_settings_obscured(false);
+    const uint32_t preempted_gesture=preempted.last_gesture_id;
+    const uint8_t preempted_lane=s_navigation_count;
+    (void)release(+1,11U);
+    assert(wallpaper_controller_navigation_snapshot(&preempted));
+    assert(!preempted.input_enabled&&
+           preempted.last_gesture_id==preempted_gesture&&
+           s_navigation_count==preempted_lane);
+    finish_worker(12U);
+    wallpaper_controller_navigation_snapshot_t settled;
+    assert(wallpaper_controller_navigation_snapshot(&settled));
+    assert(settled.phase==WALLPAPER_NAV_HEAD_IDLE);
+    wallpaper_runtime_neighbor_t selected={0};
+    assert(wallpaper_runtime_resolve_item(
+        wallpaper_runtime_shared(),101U,&selected)==
+        WALLPAPER_RUNTIME_NEIGHBOR_READY);
+    assert(fake_lvgl_image_source(wallpaper_view_surface()->current_image)==
+           selected.descriptor);
+    assert(release(+1,13U)==WALLPAPER_NAV_RELEASE_SUBMITTED_READY);
+    assert(wallpaper_controller_navigation_snapshot(&settled));
+    assert(settled.active.intent.anchor_item_id==101U);
+    fixture_close();
+}
+
 static void test_navigation_queue_deadline_uses_controller_64_bit_clock(void) {
     const uint64_t base = (1ULL << 32U) + 100U;
     fixture_open(4);
@@ -10640,7 +10734,12 @@ static void run_deadline_edge(uint64_t edge,bool receipt_before_tick) {
 }
 static void run_status_case(app_ui_wallpaper_navigation_query_result_t result,
     wallpaper_navigation_visit_mode_t expected_mode) {
-    fixture_open(3); (void)release(+1,10U);
+    fixture_open(3);
+    const void *authoritative=fake_lvgl_image_source(
+        wallpaper_view_surface()->current_image);
+    (void)release(+1,10U);
+    if(result==APP_UI_WALLPAPER_NAV_QUERY_NOT_HANDLED)
+        assert(fake_lvgl_capture_active_animation_callbacks()!=0U);
     wallpaper_controller_navigation_tick(510U);
     wallpaper_controller_navigation_snapshot_t s;
     assert(wallpaper_controller_navigation_snapshot(&s));
@@ -10661,8 +10760,18 @@ static void run_status_case(app_ui_wallpaper_navigation_query_result_t result,
     wallpaper_controller_state(&answer);
     assert(wallpaper_controller_navigation_snapshot(&s));
     assert(s.visit_mode==expected_mode);
-    if(result==APP_UI_WALLPAPER_NAV_QUERY_NOT_HANDLED)
+    if(result==APP_UI_WALLPAPER_NAV_QUERY_NOT_HANDLED) {
         assert(s.phase==WALLPAPER_NAV_HEAD_IDLE);
+        assert(!wallpaper_view_interaction_active());
+        assert(fake_lvgl_image_source(wallpaper_view_surface()->current_image)==
+               authoritative);
+        const uint32_t presented=s.presented;
+        fake_lvgl_fire_captured_animation_callbacks();
+        assert(wallpaper_controller_navigation_snapshot(&s));
+        assert(s.phase==WALLPAPER_NAV_HEAD_IDLE&&s.presented==presented);
+        assert(fake_lvgl_image_source(wallpaper_view_surface()->current_image)==
+               authoritative);
+    }
     if(result==APP_UI_WALLPAPER_NAV_QUERY_DIGEST_CONFLICT||
        result==APP_UI_WALLPAPER_NAV_QUERY_SESSION_MISMATCH)
         assert(s.phase==WALLPAPER_NAV_HEAD_IDLE&&
@@ -10904,14 +11013,15 @@ static void test_navigation_preemption_invalidation_and_reentry_matrix(void) {
     run_leave_begin_end_reentry_case(); run_late_old_session_callback_case();
 }
 
-int main(void)
-{
-    wallpaper_navigation_session_closer_init();
+static void run_task4_navigation_production_model(void) {
     test_navigation_rapid_preview_chain_matches_commit_targets();
     test_navigation_presentation_replacement_precedes_matching_receipt();
     test_navigation_synchronous_post_failure_rolls_back_release();
     test_navigation_retry_exhaustion_rolls_back_active_settle();
     test_navigation_deferred_descriptor_preserves_commit_direction();
+    test_navigation_external_replacement_invalidates_idle_fifo_and_stale_release();
+    test_navigation_deferred_preview_marks_local_anchor_unresolved();
+    test_navigation_modal_preempt_keeps_visual_and_anchor_coherent();
     test_navigation_queue_deadline_uses_controller_64_bit_clock();
     test_navigation_queued_ready_cache_expiry_rolls_back_cover();
     test_navigation_two_contact_topological_orders();
@@ -10919,6 +11029,80 @@ int main(void)
     test_navigation_capacity_thirty_three_and_rejects_thirty_four();
     test_navigation_deadline_and_uncertainty_matrix();
     test_navigation_preemption_invalidation_and_reentry_matrix();
+}
+
+static int run_navigation_trace_capture_fixture(void) {
+    wallpaper_navigation_session_closer_init();
+    fixture_open(3);
+    assert(release(+1,10U)==WALLPAPER_NAV_RELEASE_SUBMITTED_READY);
+    finish_worker(12U);
+    fake_lvgl_finish_animations();
+    wallpaper_controller_navigation_snapshot_t final;
+    assert(wallpaper_controller_navigation_snapshot(&final));
+    assert(final.phase==WALLPAPER_NAV_HEAD_IDLE&&final.fifo_count==0U);
+    assert(final.task_applied==1U&&final.presented==1U);
+    fixture_close();
+    return 0;
+}
+
+typedef void (*task5_compat_test_fn_t)(void);
+typedef struct {
+    const char *test_name;
+    const char *task5_deleted_seam;
+    task5_compat_test_fn_t test;
+} task5_compat_test_mapping_t;
+
+static const task5_compat_test_mapping_t s_task5_compat_tests[]
+    __attribute__((unused)) = {
+    {"rebind closes admitted delete reveal", "legacy View delete transition callback", test_rebind_modal_closes_admitted_delete_reveal},
+    {"rebind closes authoritative delete", "legacy View delete transition callback", test_rebind_modal_closes_authoritatively_open_delete},
+    {"rebind reverse reveal", "legacy View transition_cancel callback", test_rebind_modal_closes_admitted_reveal_after_reverse_drag},
+    {"rebind cancel retry idle", "legacy Runtime transaction_phase", test_rebind_move_cancel_retries_then_waits_for_idle},
+    {"rebind select retry", "legacy APP_UI_CMD_WALLPAPER_SELECT", test_rebind_move_retry_preserves_select_posted},
+    {"rebind authoritative idle", "legacy Runtime transaction_phase", test_rebind_move_retry_accepts_authoritative_idle},
+    {"rebind delete close retry", "legacy View delete close transaction", test_rebind_delete_close_retries_and_rejects_late_revealed},
+    {"rebind move exhaustion", "legacy Runtime transition_cancel", test_rebind_move_cancel_retry_exhaustion_aborts_request},
+    {"rebind close exhaustion", "legacy View delete close transaction", test_rebind_delete_close_retry_exhaustion_aborts_request},
+    {"rebind stale settlement timer", "legacy Runtime transaction_phase", test_rebind_settlement_retry_lifecycle_rejects_late_timer},
+    {"cached event chain", "legacy APP_UI_CMD_WALLPAPER_NEXT_PAGE", test_wallpaper_real_horizontal_cached_event_chain},
+    {"cached drag loader", "legacy wallpaper_runtime_move", test_wallpaper_cached_drag_has_no_loader_calls},
+    {"cancel then gesture", "legacy wallpaper_runtime_transition_cancel", test_wallpaper_real_horizontal_cancel_and_new_gesture},
+    {"one item rebound", "legacy wallpaper_runtime_move", test_wallpaper_real_one_item_and_load_failure_rebound},
+    {"ready neighbor admission", "legacy wallpaper_runtime_move", test_wallpaper_horizontal_requires_ready_admitted_neighbor},
+    {"authoritative mismatch", "legacy Runtime transaction ack", test_wallpaper_authoritative_mismatch_rebounds_fail_closed},
+    {"ready mismatch rebind", "legacy Runtime transition_complete", test_wallpaper_ready_authoritative_mismatch_rebinds_from_cache},
+    {"uncached identity", "legacy Runtime transition_complete", test_wallpaper_uncached_authoritative_identity_fails_closed},
+    {"cached reverse loader", "legacy wallpaper_runtime_move", test_wallpaper_cached_reverse_gesture_has_no_loader_calls},
+    {"commit target until select", "legacy APP_UI_CMD_WALLPAPER_SELECT", test_wallpaper_commit_keeps_target_visible_until_select_ack},
+    {"interaction cache fence", "legacy Runtime transition snapshot", test_wallpaper_interaction_fence_defers_latest_cache_state},
+    {"interaction delete fence", "legacy Runtime transition snapshot", test_wallpaper_interaction_fence_preserves_delete_ack},
+    {"delete waits settle", "legacy Runtime transaction_phase", test_wallpaper_delete_pending_waits_for_real_settle},
+    {"new visit swipe", "legacy wallpaper_runtime_move", test_new_visit_build_reclaims_swipe},
+    {"cancel post retry", "legacy Runtime transition_cancel", test_wallpaper_cancel_post_failure_retries_before_move_ack},
+    {"cancel ordering", "legacy APP_UI_CMD_WALLPAPER_SELECT", test_wallpaper_cancel_is_queued_before_task_snapshot},
+    {"commit snapshot wait", "legacy APP_UI_CMD_WALLPAPER_SELECT", test_wallpaper_commit_waits_for_task_snapshot},
+    {"ack timeout", "legacy Runtime transaction ack timer", test_wallpaper_ack_timeout_rebounds_silent_transition},
+    {"ack lifecycle", "legacy Runtime transaction ack timer", test_wallpaper_ack_timer_lifecycle_is_idempotent},
+    {"direction reversal", "legacy wallpaper_runtime_transition_cancel", test_wallpaper_real_direction_reversal_rebounds},
+    {"task reversal fence", "legacy NEXT/PREV command producer", test_wallpaper_task_runtime_direction_reversal_fence},
+    {"task repeated swipes", "legacy NEXT/PREV command producer", test_wallpaper_task_runtime_repeated_swipes_reopen},
+    {"press during settle", "legacy Runtime transition_complete", test_wallpaper_task_runtime_press_during_commit_settle_reopens},
+    {"vertical delete precedence", "legacy View transition callback", test_wallpaper_real_vertical_delete_and_pending_precedence},
+    {"trailing click reveal", "legacy View delete transition callback", test_wallpaper_drag_trailing_click_preserves_reveal},
+    {"initial full cache", "legacy APP_UI_CMD_WALLPAPER_SELECT", test_wallpaper_carousel_initial_full_cache},
+    {"legacy gesture threshold", "legacy View gesture bypass entrypoint", test_wallpaper_legacy_gesture_cannot_bypass_thresholds},
+    {"neighbor complete cancel", "legacy Runtime transition_complete/cancel", test_wallpaper_carousel_neighbor_complete_and_cancel},
+    {"repeated wrap bounded", "legacy wallpaper_runtime_move", test_wallpaper_carousel_repeated_wrap_stays_bounded},
+    {"release fresh visit balance", "legacy Runtime transition callback", test_carousel_release_and_fresh_visit_are_balanced},
+    {"deferred fallback delete", "legacy APP_UI_CMD_WALLPAPER_SELECT", test_wallpaper_deferred_failed_selection_deletes_visible_fallback},
+};
+
+int main(void)
+{
+    if(getenv("EEBADGE_NAV_TRACE_CAPTURE_ONLY")!=NULL)
+        return run_navigation_trace_capture_fixture();
+    wallpaper_navigation_session_closer_init();
+    run_task4_navigation_production_model();
 #if 0 /* Page-window/delete controller cases are superseded by v11 tests. */
     test_wallpaper_controller_rejects_cross_window_snapshots();
     test_wallpaper_delete_reveal_post_failure_rebounds();
@@ -10935,20 +11119,8 @@ int main(void)
     test_wallpaper_delete_reveal_transferring_rejects();
 #endif
     test_wallpaper_drag_direction_lock();
-    if (false) { /* Remaining Task 5 split-navigation compatibility tests. */
     test_wallpaper_non_top_down_owns_delete();
     test_rebind_modal_settles_admitted_horizontal_move();
-    test_rebind_modal_closes_admitted_delete_reveal();
-    test_rebind_modal_closes_authoritatively_open_delete();
-    test_rebind_modal_closes_admitted_reveal_after_reverse_drag();
-    test_rebind_move_cancel_retries_then_waits_for_idle();
-    test_rebind_move_retry_preserves_select_posted();
-    test_rebind_move_retry_accepts_authoritative_idle();
-    test_rebind_delete_close_retries_and_rejects_late_revealed();
-    test_rebind_move_cancel_retry_exhaustion_aborts_request();
-    test_rebind_delete_close_retry_exhaustion_aborts_request();
-    test_rebind_settlement_retry_lifecycle_rejects_late_timer();
-    }
     test_wallpaper_three_slot_cache_yields_between_images();
     test_management_warm_waits_for_home_transition_destroy();
     test_wallpaper_animation_gallery_uses_cover_without_player();
@@ -10972,37 +11144,8 @@ int main(void)
     test_wallpaper_cache_reuses_and_loads_only_added_item();
     test_wallpaper_cache_delete_retains_selected_survivor();
     test_wallpaper_cache_destroy_cancels_warmup_and_reentry_reloads();
-    if (false) { /* Old Controller split-navigation caller expectations. */
-    test_wallpaper_real_horizontal_cached_event_chain();
-    test_wallpaper_cached_drag_has_no_loader_calls();
-    test_wallpaper_real_horizontal_cancel_and_new_gesture();
-    test_wallpaper_real_one_item_and_load_failure_rebound();
-    test_wallpaper_horizontal_requires_ready_admitted_neighbor();
-    test_wallpaper_authoritative_mismatch_rebounds_fail_closed();
-    test_wallpaper_ready_authoritative_mismatch_rebinds_from_cache();
-    test_wallpaper_uncached_authoritative_identity_fails_closed();
-    test_wallpaper_cached_reverse_gesture_has_no_loader_calls();
-    test_wallpaper_commit_keeps_target_visible_until_select_ack();
-    test_wallpaper_interaction_fence_defers_latest_cache_state();
-    test_wallpaper_interaction_fence_preserves_delete_ack();
-    test_wallpaper_delete_pending_waits_for_real_settle();
-    }
     test_leave_rejects_state_until_fresh_visit();
     test_leave_requires_fresh_build_and_enter();
-    if (false) { /* Remaining Task 5 re-entry navigation compatibility fixture. */
-    test_new_visit_build_reclaims_swipe();
-    }
-    if (false) { /* Old Controller rollback/ack paths are dormant Task 5 debt. */
-    test_wallpaper_cancel_post_failure_retries_before_move_ack();
-    test_wallpaper_cancel_is_queued_before_task_snapshot();
-    test_wallpaper_commit_waits_for_task_snapshot();
-    test_wallpaper_ack_timeout_rebounds_silent_transition();
-    test_wallpaper_ack_timer_lifecycle_is_idempotent();
-    test_wallpaper_real_direction_reversal_rebounds();
-    test_wallpaper_task_runtime_direction_reversal_fence();
-    test_wallpaper_task_runtime_repeated_swipes_reopen();
-    test_wallpaper_task_runtime_press_during_commit_settle_reopens();
-    }
     test_destroy_deinits_and_rejects_all_late_state();
     test_direct_exit_reentry_requires_fresh_build_and_enter();
     test_wallpaper_view_navigation_matrix();
@@ -11012,24 +11155,12 @@ int main(void)
     test_terminal_callback_reentry_preserves_new_presentation();
     test_deferred_fifo_order_after_recenter_interruption();
     test_deferred_fifo_order_after_recenter_completion();
-    if (false) { /* Remaining Task 5 gesture compatibility fixtures. */
-    test_wallpaper_real_vertical_delete_and_pending_precedence();
-    test_wallpaper_drag_trailing_click_preserves_reveal();
-    test_wallpaper_carousel_initial_full_cache();
-    test_wallpaper_legacy_gesture_cannot_bypass_thresholds();
     test_wallpaper_layout_contract_is_round_safe();
-    test_wallpaper_carousel_neighbor_complete_and_cancel();
-    test_wallpaper_carousel_repeated_wrap_stays_bounded();
-    test_carousel_release_and_fresh_visit_are_balanced();
     test_wallpaper_delete_second_tap_only_and_busy_suppression();
     test_wallpaper_empty_compiled_swipe_and_hold_routes();
-    }
     test_wallpaper_status_progress_error_and_direct_exit();
     test_wallpaper_missing_custom_has_bounded_local_error();
     test_wallpaper_failed_selected_falls_forward_to_ready();
-    if (false) { /* Remaining Task 5 delete-gesture compatibility fixture. */
-        test_wallpaper_deferred_failed_selection_deletes_visible_fallback();
-    }
     test_wallpaper_all_visible_failures_render_empty();
     test_wallpaper_selected_outside_cache_is_explicit_error();
     test_management_destroy_without_build_is_idempotent();

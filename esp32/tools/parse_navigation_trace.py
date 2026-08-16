@@ -104,12 +104,13 @@ for event in gesture_events:
     if outcome.startswith("rejected_"):
         require(key not in submits_by_gesture, "rejected gesture submitted")
     else:
-        require(key in submits_by_gesture, "accepted gesture missing submit")
         accepted_gesture_keys.append(key)
+        if outcome == "submitted_ready":
+            require(key in submits_by_gesture, "submitted gesture missing submit")
 
 require(
     [(int(event[2][0]), int(event[2][1])) for event in submit_events]
-    == accepted_gesture_keys,
+    == [key for key in accepted_gesture_keys if key in submits_by_gesture],
     "global FIFO submit order",
 )
 
@@ -133,18 +134,23 @@ for event in [entry for entry in events if entry[1] == "present"]:
     present_by_gesture[key] = event
 
 previous_present_line = None
-applied_count = task_rejected_count = degraded_count = 0
+applied_count = 0
+locally_unresolved_count = sum(
+    key not in submits_by_gesture for key in accepted_gesture_keys
+)
 for key in accepted_gesture_keys:
+    if key not in submits_by_gesture:
+        continue
     submit = submits_by_gesture[key]
     request_key = (key[0], int(submit[2][2]))
     task = task_by_request.get(request_key, [])
     results = [entry[2][3] for entry in task]
-    require(results in (["accepted", "applied"], ["applied"], ["rejected"], ["degraded"]),
+    require(results in (["accepted", "applied"], ["accepted"], []),
             f"invalid task chain {request_key}")
     require(all(submit[0] < entry[0] for entry in task), "task precedes submit")
     if previous_present_line is not None:
         require(previous_present_line < submit[0], "global FIFO overlap")
-    if results[-1] == "applied":
+    if results and results[-1] == "applied":
         applied_count += 1
         require(key in present_by_gesture, "applied missing presentation")
         present = present_by_gesture[key]
@@ -152,36 +158,48 @@ for key in accepted_gesture_keys:
         previous_present_line = present[0]
     else:
         require(key not in present_by_gesture, "unapplied gesture presented")
-        task_rejected_count += results[-1] == "rejected"
-        degraded_count += results[-1] == "degraded"
-        previous_present_line = task[-1][0]
+        locally_unresolved_count += 1
+        if task:
+            previous_present_line = task[-1][0]
 
 known_requests = set(submits_by_request)
+startup_projection_seen = False
 for event in [entry for entry in events if entry[1] == "projection"]:
-    request_key = (int(event[2][0]), int(event[2][2]))
+    session = int(event[2][0])
+    request = int(event[2][2])
+    if request == 0:
+        require(session == 0, "startup projection session")
+        require(not startup_projection_seen, "duplicate startup projection")
+        require(not gesture_events or event[0] < gesture_events[0][0],
+                "late startup projection")
+        startup_projection_seen = True
+        continue
+    request_key = (session, request)
     require(request_key in known_requests, "orphan projection")
+    task = task_by_request.get(request_key, [])
+    accepted = [entry for entry in task if entry[2][3] == "accepted"]
+    require(accepted and accepted[0][0] < event[0],
+            "projection precedes accepted")
 
 previous_counters = None
 for summary_event in summaries:
     counters = tuple(map(int, summary_event[2]))
     q, submitted, queued, rejected, applied, task_rejected, degraded, presented, pending = counters
-    require(q == submitted + queued + rejected, "summary partition")
     prefix_gestures = [event for event in gesture_events if event[0] < summary_event[0]]
     prefix_outcomes = [event[2][3] for event in prefix_gestures]
+    initial_rejected = sum(value.startswith("rejected_") for value in prefix_outcomes)
+    require(q == submitted + queued + initial_rejected, "summary admission partition")
     require(q == len(prefix_gestures), "summary qualified profile")
     require(submitted == prefix_outcomes.count("submitted_ready"), "summary submitted profile")
     require(queued == sum(value in ("queued_ready", "queued_deferred") for value in prefix_outcomes),
             "summary queued profile")
-    require(rejected == sum(value.startswith("rejected_") for value in prefix_outcomes),
-            "summary rejected profile")
+    require(rejected >= initial_rejected, "summary rejected profile")
     prefix_tasks = [event for event in events if event[1] == "task" and event[0] < summary_event[0]]
     prefix_presents = [event for event in events if event[1] == "present" and event[0] < summary_event[0]]
     require(applied == sum(event[2][3] == "applied" for event in prefix_tasks),
             "summary applied profile")
-    require(task_rejected == sum(event[2][3] == "rejected" for event in prefix_tasks),
-            "summary task rejected profile")
-    require(degraded == sum(event[2][3] == "degraded" for event in prefix_tasks),
-            "summary degraded profile")
+    require(task_rejected == 0, "Task rejected trace")
+    require(degraded == 0, "Task degraded trace")
     require(presented == len(prefix_presents), "summary presented profile")
     require(pending == q - rejected - presented - task_rejected - degraded,
             "summary pending profile")
@@ -195,5 +213,10 @@ q, submitted, queued, rejected, applied, task_rejected, degraded, presented, pen
 require(q == args.qualified, "final qualified")
 require(applied == presented == args.applied == applied_count, "final applied/presented")
 require(rejected == args.rejected, "final rejected")
-require(task_rejected == task_rejected_count and degraded == degraded_count and pending == 0,
+initial_rejected = sum(event[2][3].startswith("rejected_") for event in gesture_events)
+later_local_rejected = rejected - initial_rejected
+require(later_local_rejected >= 0, "negative local rejection partition")
+require(locally_unresolved_count == later_local_rejected + pending,
+        "local rejection/pending partition")
+require(task_rejected == 0 and degraded == 0 and pending == 0,
         "nonterminal final summary")

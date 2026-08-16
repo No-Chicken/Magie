@@ -28,6 +28,8 @@ $traceParser = Get-Content -Raw (
     "$projectRoot/tools/parse_navigation_trace.py")
 $traceWorkflow = Get-Content -Raw (
     "$projectRoot/tests/workflow/navigation-trace-parser.test.ps1")
+$traceWorkflowPath =
+    "$projectRoot/tests/workflow/navigation-trace-parser.test.ps1"
 $ui = (Get-ChildItem "$projectRoot/components/ui" -Recurse -File `
     -Include *.c,*.h | ForEach-Object {
         Get-Content -Raw $_.FullName
@@ -272,8 +274,10 @@ if ([regex]::Matches($wallpaperRuntime,
     throw 'Runtime legacy navigation symbols escaped the Task 5 compatibility allowlist'
 }
 if ($wallpaperController -match 'head->release_ms' -or
-    $wallpaperController -notmatch 'fifo_admitted_ms' -or
-    $wallpaperController -notmatch 'navigation_clock_observe') {
+    $wallpaperController -match 'fifo_admitted_ms' -or
+    $wallpaperController -notmatch 'navigation_clock_observe' -or
+    $wallpaperController -notmatch
+        'sizeof\(\(\(wallpaper_navigation_controller_private_t \*\)0\)->fifo\) == 1536U') {
     throw 'Controller queue deadline is not owned by one 64-bit monotonic clock'
 }
 $releaseStart = $wallpaperController.IndexOf(
@@ -308,6 +312,92 @@ foreach ($traceMutation in @(
     if (-not $traceWorkflow.Contains($traceMutation)) {
         throw "Trace workflow mutation missing: $traceMutation"
     }
+}
+function Assert-ProductionModelRunner([string]$Source) {
+    $runner=[regex]::Match($Source,
+        '(?s)static void run_task4_navigation_production_model\s*\(void\)\s*\{(?<Body>.*?)\n\}')
+    if(-not $runner.Success){throw 'Task 4 production model runner is missing'}
+    foreach($required in @(
+        'test_navigation_catalog_size_matrix_twenty_releases();',
+        'test_navigation_capacity_thirty_three_and_rejects_thirty_four();',
+        'test_navigation_deadline_and_uncertainty_matrix();',
+        'test_navigation_preemption_invalidation_and_reentry_matrix();')) {
+        if(-not $runner.Groups['Body'].Value.Contains($required)) {
+            throw "Task 4 production model runner omitted: $required"
+        }
+    }
+    $main=[regex]::Match($Source,'(?s)int main\s*\(void\)\s*\{(?<Body>.*)\}\s*#endif')
+    if(-not $main.Success -or
+       $main.Groups['Body'].Value -notmatch
+           '(?m)^\s{4}run_task4_navigation_production_model\(\);\s*$' -or
+       $main.Groups['Body'].Value -match
+           '(?s)if\s*\(\s*false\s*\).*run_task4_navigation_production_model') {
+        throw 'Task 4 production model runner is not unconditionally called'
+    }
+}
+Assert-ProductionModelRunner $wallpaperBindings
+$wrappedModel=$wallpaperBindings.Replace(
+    '    run_task4_navigation_production_model();',
+    '    if (false) { run_task4_navigation_production_model(); }')
+$modelMutationRejected=$false
+try { Assert-ProductionModelRunner $wrappedModel }
+catch { $modelMutationRejected=$true }
+if(-not $modelMutationRejected) {
+    throw 'Task 4 model if(false) mutation escaped the architecture gate'
+}
+foreach($enabledRegression in @(
+    'test_wallpaper_non_top_down_owns_delete();',
+    'test_rebind_modal_settles_admitted_horizontal_move();',
+    'test_wallpaper_full_cache_warms_before_input();',
+    'test_wallpaper_layout_contract_is_round_safe();',
+    'test_wallpaper_delete_second_tap_only_and_busy_suppression();',
+    'test_wallpaper_empty_compiled_swipe_and_hold_routes();',
+    'test_wallpaper_failed_selected_falls_forward_to_ready();')) {
+    if($wallpaperBindings -notmatch ('(?m)^\s{4}'+[regex]::Escape($enabledRegression)+'\s*$')) {
+        throw "Required enabled regression is not called: $enabledRegression"
+    }
+}
+if($wallpaperBindings -notmatch 's_task5_compat_tests\[\]' -or
+   $wallpaperBindings -match 'if\s*\(\s*false\s*\)') {
+    throw 'Task 5 compatibility tests are not individually mapped'
+}
+function Assert-TraceParserContract([string]$Source) {
+    foreach($constraint in @(
+        'startup projection session',
+        'projection precedes accepted',
+        'invalid task chain',
+        'local rejection/pending partition')) {
+        if(-not $Source.Contains($constraint)) {
+            throw "Trace parser semantic constraint missing: $constraint"
+        }
+    }
+}
+Assert-TraceParserContract $traceParser
+$weakenedParser=$traceParser.Replace(
+    'local rejection/pending partition','weakened partition')
+$parserMutationRejected=$false
+try { Assert-TraceParserContract $weakenedParser }
+catch { $parserMutationRejected=$true }
+if(-not $parserMutationRejected) {
+    throw 'Weakened trace parser mutation escaped the architecture gate'
+}
+foreach($realTraceSeam in @(
+    'EEBADGE_NAV_TRACE_CAPTURE_ONLY',
+    'real-production-capture',
+    'later-local-reject',
+    'applied-without-accepted',
+    'task-rejected',
+    'task-degraded')) {
+    if(-not $traceWorkflow.Contains($realTraceSeam)) {
+        throw "Real trace workflow seam missing: $realTraceSeam"
+    }
+}
+$traceWorkflowOutput=& powershell.exe -NoProfile -ExecutionPolicy Bypass `
+    -File $traceWorkflowPath
+if($LASTEXITCODE-ne 0 -or
+   ($traceWorkflowOutput -join "`n") -notmatch
+       'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=1 pass=7 mutations=21') {
+    throw 'Architecture gate did not execute the real trace producer/parser mutations'
 }
 $preemptStart = $wallpaperController.IndexOf(
     'void wallpaper_controller_preempt_navigation(')

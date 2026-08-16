@@ -40,6 +40,32 @@ function Invoke-Parser([string]$Path,[int]$Q,[int]$A,[int]$R,[bool]$Pass) {
     if($Pass-and $exit-ne 0){throw "Expected parser PASS: $Path"}
     if(-not $Pass-and $exit-eq 0){throw "Expected parser FAIL: $Path"}
 }
+$hostSource=Join-Path $projectRoot 'tests/host'
+$hostBuild=Join-Path $projectRoot '.cache/host-tests/app-events'
+& cmake -S $hostSource -B $hostBuild -G 'MinGW Makefiles' `
+    "-DEEBADGE_PROJECT_ROOT=$projectRoot" *> $null
+if($LASTEXITCODE-ne 0){throw 'Real trace host configure failed'}
+& cmake --build $hostBuild --target app_interaction_bindings_test *> $null
+if($LASTEXITCODE-ne 0){throw 'Real trace host build failed'}
+$captureExecutable=Join-Path $hostBuild 'app_interaction_bindings_test.exe'
+$capturePath=Join-Path $temp 'real-production-capture.log'
+$oldCapture=[Environment]::GetEnvironmentVariable('EEBADGE_NAV_TRACE_CAPTURE_ONLY')
+try {
+    $env:EEBADGE_NAV_TRACE_CAPTURE_ONLY='1'
+    & $captureExecutable 2>&1 | Set-Content -LiteralPath $capturePath -Encoding UTF8
+    if($LASTEXITCODE-ne 0){throw 'Real trace producer fixture failed'}
+} finally {
+    if($null-eq $oldCapture){Remove-Item Env:EEBADGE_NAV_TRACE_CAPTURE_ONLY -ErrorAction SilentlyContinue}
+    else{$env:EEBADGE_NAV_TRACE_CAPTURE_ONLY=$oldCapture}
+}
+Invoke-Parser $capturePath 1 1 0 $true
+$laterLocalReject=@(
+    'EEBADGE_NAV_GESTURE session=12 gesture=51 dir=1 outcome=submitted_ready',
+    'EEBADGE_NAV_SUBMIT session=12 gesture=51 request=71 digest=00000071',
+    'EEBADGE_NAV_GESTURE session=12 gesture=52 dir=-1 outcome=queued_deferred',
+    'EEBADGE_NAV_SUMMARY qualified=2 submitted=1 queued=1 rejected=2 task_applied=0 task_rejected=0 task_degraded=0 presented=0 pending=0'
+)
+Invoke-Parser (Write-Lines later-local-reject $laterLocalReject) 2 0 2 $true
 $normal=New-ValidTrace 20 20 0
 $overflow=New-ValidTrace 34 33 1
 Invoke-Parser (Write-Lines normal $normal) 20 20 0 $true
@@ -111,5 +137,23 @@ Invoke-Parser (Write-Lines orphan-projection $orphanProjection) 20 20 0 $false
 $malformedPrefix=@($normal)
 $malformedPrefix[0]='I (12345) wallpaper_nav: EEBADGE_NAV_GESTURE session=7 gesture=1 dir=0 outcome=submitted_ready'
 Invoke-Parser (Write-Lines malformed-prefixed-line $malformedPrefix) 20 20 0 $false
+$appliedWithoutAccepted=@($normal|Where-Object{$_-ne 'EEBADGE_NAV_TASK session=7 request=1001 digest=00000001 result=accepted reason=none'})
+Invoke-Parser (Write-Lines applied-without-accepted $appliedWithoutAccepted) 20 20 0 $false
+$taskRejected=@(
+    'EEBADGE_NAV_GESTURE session=14 gesture=61 dir=1 outcome=submitted_ready',
+    'EEBADGE_NAV_SUBMIT session=14 gesture=61 request=81 digest=00000081',
+    'EEBADGE_NAV_TASK session=14 request=81 digest=00000081 result=rejected reason=busy',
+    'EEBADGE_NAV_SUMMARY qualified=1 submitted=1 queued=0 rejected=0 task_applied=0 task_rejected=1 task_degraded=0 presented=0 pending=0'
+)
+Invoke-Parser (Write-Lines task-rejected $taskRejected) 1 0 0 $false
+$taskDegraded=@(
+    'EEBADGE_NAV_GESTURE session=15 gesture=62 dir=1 outcome=submitted_ready',
+    'EEBADGE_NAV_SUBMIT session=15 gesture=62 request=82 digest=00000082',
+    'EEBADGE_NAV_TASK session=15 request=82 digest=00000082 result=degraded reason=worker_timeout',
+    'EEBADGE_NAV_SUMMARY qualified=1 submitted=1 queued=0 rejected=0 task_applied=0 task_rejected=0 task_degraded=1 presented=0 pending=0'
+)
+Invoke-Parser (Write-Lines task-degraded $taskDegraded) 1 0 0 $false
+$badStartup=@('EEBADGE_NAV_PROJECTION session=7 generation=1 navigation_request=0 worker_request=1 status=ready reason=none') + @($normal)
+Invoke-Parser (Write-Lines bad-startup-session $badStartup) 20 20 0 $false
 Remove-Item -LiteralPath $temp -Recurse -Force
-Write-Output 'EEBADGE_NAVIGATION_TRACE_PARSER_OK pass=6 mutations=17 prefix=esp_logi'
+Write-Output 'EEBADGE_NAVIGATION_TRACE_PARSER_OK real=1 pass=7 mutations=21 prefix=esp_logi'
