@@ -282,6 +282,26 @@ uint64_t task_wallpaper_radio_epoch(const task_wallpaper_t *task)
         &task->radio_epoch, memory_order_acquire);
 }
 
+bool task_wallpaper_catalog_epoch_is_current(
+    const task_wallpaper_t *task, uint64_t catalog_epoch)
+{
+    return task != NULL && catalog_epoch != 0U &&
+           atomic_load_explicit(
+               &task->catalog_open, memory_order_acquire) &&
+           catalog_epoch == atomic_load_explicit(
+               &task->catalog_epoch, memory_order_acquire);
+}
+
+bool task_wallpaper_radio_epoch_is_current(
+    const task_wallpaper_t *task, uint64_t radio_epoch)
+{
+    return task != NULL && radio_epoch != 0U &&
+           atomic_load_explicit(
+               &task->radio_open, memory_order_acquire) &&
+           radio_epoch == atomic_load_explicit(
+               &task->radio_epoch, memory_order_acquire);
+}
+
 uint32_t task_wallpaper_selected_item_id(
     const task_wallpaper_t *task)
 {
@@ -519,21 +539,15 @@ bool task_wallpaper_take_worker_command(
         const task_wallpaper_worker_command_t candidate =
             task->worker_command_queue.entries[
                 tail % TASK_WALLPAPER_WORKER_COMMAND_CAPACITY];
-        const bool current =
-            task_wallpaper_worker_command_is_current(
-                task, &candidate);
-        if (current &&
-            candidate.type == TASK_WALLPAPER_WORKER_DELETE_ITEM &&
+        if (candidate.type == TASK_WALLPAPER_WORKER_DELETE_ITEM &&
             !delete_result_slots_available(task)) {
             return false;
         }
         atomic_store_explicit(
             &task->worker_command_queue.tail, tail + 1U,
             memory_order_release);
-        if (current) {
-            *command = candidate;
-            return true;
-        }
+        *command = candidate;
+        return true;
     }
 }
 
@@ -554,6 +568,16 @@ static void schedule_catalog_refresh(
             task, item_id, visible_index,
             navigation_request_sequence, selection_reason,
             reuse_projection_generation, now_ms)) {
+        const uint32_t projection_generation = next_nonzero_u32(
+            &task->state.navigation.projection.generation);
+        const uint32_t worker_request_sequence = next_nonzero_u32(
+            &task->worker_request_sequence);
+        begin_projection(
+            task, projection_generation, worker_request_sequence,
+            navigation_request_sequence, item_id, visible_index,
+            selection_reason, now_ms);
+        task->navigation_projection_attempts = 0U;
+        task->refresh_reuse_projection_generation = true;
         task->catalog_refresh_pending = true;
     }
 }
@@ -641,12 +665,22 @@ static bool normalized_projection_is_valid(
             return false;
         }
     } else {
+        const bool former = projection->normalization_reason ==
+            TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX;
+        const bool former_in_range =
+            projection->requested_former_visible_index <
+            projection->total_count;
+        const uint16_t expected_index = former_in_range
+            ? projection->requested_former_visible_index
+            : (uint16_t)(projection->total_count - 1U);
         if (projection->requested_item_id ==
                 projection->selected_item_id ||
             projection->replacement_item_id !=
                 projection->selected_item_id ||
             projection->replacement_visible_index !=
-                projection->selected_visible_index) {
+                projection->selected_visible_index ||
+            projection->selected_visible_index != expected_index ||
+            former != former_in_range) {
             return false;
         }
     }
@@ -706,6 +740,8 @@ static void terminalize_accepted_navigation(
 
 static void degrade_current_projection(task_wallpaper_t *task)
 {
+    task->navigation_projection_exhausted_generation =
+        task->state.navigation.projection.generation;
     const uint32_t exhausted =
         task->state.navigation.projection.worker_request_sequence;
     task->navigation_projection_exhausted_worker_sequence = exhausted;
@@ -756,8 +792,10 @@ static bool apply_normalized_projection(
 {
     if (task->state.navigation.projection.status !=
             APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT ||
-        projection->worker_request_sequence ==
-            task->navigation_projection_exhausted_worker_sequence ||
+        (projection->projection_generation ==
+             task->navigation_projection_exhausted_generation &&
+         projection->worker_request_sequence ==
+             task->navigation_projection_exhausted_worker_sequence) ||
         projection->worker_request_sequence !=
             task->state.navigation.projection.worker_request_sequence) {
         return false;
@@ -991,6 +1029,55 @@ static bool drain_worker_results(
     return changed;
 }
 
+static bool projection_deadline_due(
+    const task_wallpaper_t *task, uint64_t now_ms)
+{
+    return task->state.navigation.projection.status ==
+               APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT &&
+           now_ms >= task->navigation_projection_started_ms &&
+           now_ms - task->navigation_projection_started_ms >=
+               TASK_WALLPAPER_NAV_PROJECTION_ATTEMPT_MS;
+}
+
+static bool drain_deadline_projection_result(
+    task_wallpaper_t *task, uint64_t now_ms)
+{
+    const uint32_t expected_generation =
+        task->state.navigation.projection.generation;
+    const uint32_t expected_worker_sequence =
+        task->state.navigation.projection.worker_request_sequence;
+    const uint32_t head_snapshot = atomic_load_explicit(
+        &task->worker_result_queue.head, memory_order_acquire);
+    bool changed = false;
+    for (;;) {
+        const uint32_t tail = atomic_load_explicit(
+            &task->worker_result_queue.tail, memory_order_relaxed);
+        if (tail == head_snapshot) {
+            break;
+        }
+        const task_wallpaper_worker_result_t result =
+            task->worker_result_queue.entries[
+                tail % TASK_WALLPAPER_WORKER_RESULT_CAPACITY];
+        atomic_store_explicit(
+            &task->worker_result_queue.tail, tail + 1U,
+            memory_order_release);
+        const bool current_projection =
+            result.type == TASK_WALLPAPER_RESULT_CATALOG &&
+            result.payload.normalized_projection.projection_generation ==
+                expected_generation &&
+            result.payload.normalized_projection.worker_request_sequence ==
+                expected_worker_sequence &&
+            result_is_current(task, &result);
+        if (result_is_current(task, &result)) {
+            changed = apply_worker_result(task, &result, now_ms) || changed;
+        }
+        if (current_projection) {
+            break;
+        }
+    }
+    return changed;
+}
+
 static bool retry_catalog_refresh(
     task_wallpaper_t *task, uint64_t now_ms)
 {
@@ -1034,14 +1121,13 @@ bool task_wallpaper_tick(task_wallpaper_t *task, uint64_t now_ms)
         return false;
     }
     bool changed = drain_worker_results(task, now_ms);
+    if (projection_deadline_due(task, now_ms)) {
+        changed = drain_deadline_projection_result(task, now_ms) || changed;
+    }
     changed = retry_catalog_refresh(task, now_ms) || changed;
     changed = retry_playback_start(task) || changed;
     changed = try_start_radio(task) || changed;
-    if (task->state.navigation.projection.status ==
-            APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT &&
-        now_ms >= task->navigation_projection_started_ms &&
-        now_ms - task->navigation_projection_started_ms >=
-            TASK_WALLPAPER_NAV_PROJECTION_ATTEMPT_MS) {
+    if (projection_deadline_due(task, now_ms)) {
         changed = retry_current_projection(task, now_ms) || changed;
     }
     if (task->state.hold_active) {
@@ -1070,9 +1156,15 @@ static bool request_catalog(task_wallpaper_t *task, uint64_t now_ms)
         atomic_store_explicit(
             &task->catalog_open, true, memory_order_release);
     }
+    const uint16_t requested_visible_index =
+        task->state.navigation.selection.item_id ==
+                WALLPAPER_NO_ITEM_ID &&
+            task->state.navigation.selection.visible_index ==
+                WALLPAPER_NO_VISIBLE_INDEX
+        ? 0U : task->state.navigation.selection.visible_index;
     return enqueue_catalog_request(
         task, task->state.navigation.selection.item_id,
-        task->state.navigation.selection.visible_index,
+        requested_visible_index,
         0U, task->state.navigation.selection.reason, false, now_ms);
 }
 
@@ -1272,25 +1364,40 @@ static bool handle_navigation_end(
 }
 
 static bool canonical_is_exact_duplicate(
-    const task_wallpaper_t *task, uint32_t request_sequence,
+    const task_wallpaper_t *task, const app_ui_command_t *command,
     uint32_t digest)
 {
     const app_ui_wallpaper_navigation_receipt_t *receipt =
         &task->state.navigation.receipt;
+    const app_ui_wallpaper_navigation_command_t *payload =
+        &command->payload.wallpaper_navigation;
     return receipt->result != APP_UI_WALLPAPER_NAV_NONE &&
-           receipt->request_sequence == request_sequence &&
-           receipt->payload_digest == digest;
+           receipt->request_sequence == command->sequence &&
+           receipt->payload_digest == digest &&
+           receipt->session_epoch == payload->session_epoch &&
+           receipt->target_item_id == payload->target_item_id &&
+           receipt->target_visible_index ==
+               payload->target_visible_index &&
+           receipt->direction == payload->direction;
 }
 
-static bool canonical_sequence_conflicts(
-    const task_wallpaper_t *task, uint32_t request_sequence,
-    uint32_t digest)
+static bool canonical_sequence_exists(
+    const task_wallpaper_t *task, uint32_t request_sequence)
 {
     const app_ui_wallpaper_navigation_receipt_t *receipt =
         &task->state.navigation.receipt;
     return receipt->result != APP_UI_WALLPAPER_NAV_NONE &&
-           receipt->request_sequence == request_sequence &&
-           receipt->payload_digest != digest;
+           receipt->request_sequence == request_sequence;
+}
+
+static bool navigation_commit_structurally_valid(
+    const app_ui_command_t *command)
+{
+    return command->version == APP_UI_COMMAND_VERSION &&
+           command->size == sizeof(*command) &&
+           command->sequence != 0U &&
+           app_wallpaper_navigation_command_payload_valid(
+               &command->payload.wallpaper_navigation);
 }
 
 static bool republish_canonical(task_wallpaper_t *task)
@@ -1301,13 +1408,13 @@ static bool republish_canonical(task_wallpaper_t *task)
 
 static bool publish_conflict_observation(
     task_wallpaper_t *task, uint32_t request_sequence,
-    uint32_t digest)
+    uint32_t digest, app_ui_wallpaper_navigation_reason_t reason)
 {
     task->state.navigation.receipt.observed_request_sequence =
         request_sequence;
     task->state.navigation.receipt.observed_payload_digest = digest;
     task->state.navigation.receipt.observed_reason =
-        APP_UI_WALLPAPER_NAV_REASON_SEQUENCE_CONFLICT;
+        (uint8_t)reason;
     task->dirty = true;
     return true;
 }
@@ -1342,6 +1449,11 @@ validate_commit_without_mutation(
         task->state.carousel.total_count < 2U) {
         return APP_UI_WALLPAPER_NAV_REASON_BUSY;
     }
+    if (task->state.navigation.projection.status ==
+            APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT ||
+        task->state.carousel.transition_active != 0U) {
+        return APP_UI_WALLPAPER_NAV_REASON_BUSY;
+    }
     const app_ui_wallpaper_committed_selection_t *selection =
         &task->state.navigation.selection;
     if (payload->source_item_id != selection->item_id ||
@@ -1373,9 +1485,7 @@ validate_commit_without_mutation(
         return APP_UI_WALLPAPER_NAV_REASON_DELETE_BUSY;
     }
     if (task_wallpaper_io_owner(task) !=
-            TASK_WALLPAPER_IO_OWNER_IDLE ||
-        task->state.navigation.projection.status ==
-            APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT) {
+            TASK_WALLPAPER_IO_OWNER_IDLE) {
         return APP_UI_WALLPAPER_NAV_REASON_BUSY;
     }
     return APP_UI_WALLPAPER_NAV_REASON_NONE;
@@ -1434,14 +1544,18 @@ static bool handle_navigation_commit(
         &command->payload.wallpaper_navigation;
     const uint32_t digest =
         app_wallpaper_navigation_payload_digest(payload);
-    if (canonical_is_exact_duplicate(
-            task, command->sequence, digest)) {
-        return republish_canonical(task);
-    }
-    if (canonical_sequence_conflicts(
-            task, command->sequence, digest)) {
+    const bool structurally_valid =
+        navigation_commit_structurally_valid(command);
+    if (canonical_sequence_exists(task, command->sequence)) {
+        if (structurally_valid && canonical_is_exact_duplicate(
+                task, command, digest)) {
+            return republish_canonical(task);
+        }
         return publish_conflict_observation(
-            task, command->sequence, digest);
+            task, command->sequence, digest,
+            structurally_valid
+                ? APP_UI_WALLPAPER_NAV_REASON_SEQUENCE_CONFLICT
+                : APP_UI_WALLPAPER_NAV_REASON_INVALID_COMMAND);
     }
     app_ui_wallpaper_navigation_reason_t reject =
         validate_commit_without_mutation(task, command, digest);
@@ -1452,6 +1566,10 @@ static bool handle_navigation_commit(
     }
     if (reject != APP_UI_WALLPAPER_NAV_REASON_NONE) {
         cancel_reserved_worker_slot(task, load);
+        if (canonical_projection_is_active(task)) {
+            return publish_conflict_observation(
+                task, command->sequence, digest, reject);
+        }
         return publish_rejected_receipt(
             task, payload, command->sequence, digest, reject);
     }

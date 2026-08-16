@@ -14,9 +14,10 @@
  * - poll: WALLPAPER_IO_WORKER_COMMAND_POLL_MS
  *
  * NimBLE callback overflow is coalesced to BUSY. The worker executes at most
- * one command action per iteration and revalidates every normal command
- * immediately before its side effect. Teardown commands retain Task 5 FIFO
- * semantics.
+ * one immutable command action per iteration. The worker only consults atomic
+ * epoch snapshots before radio/storage side effects; normalized LOAD results
+ * are admitted against Task-owned generation and request identity. Teardown
+ * commands retain Task 5 FIFO semantics.
  */
 #define WALLPAPER_IO_WORKER_STACK_BYTES 12288U
 #define WALLPAPER_IO_WORKER_PRIORITY 3U

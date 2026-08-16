@@ -32,12 +32,12 @@
 #include "freertos/task.h"
 #include "wallpaper_ble_transport.h"
 #include "wallpaper_io_auth_loss.h"
+#include "wallpaper_io_worker_projection.h"
 #include "wallpaper_io_radio_start.h"
 #include "eebadge/wallpaper_animation.h"
 #include "wallpaper_io_reset_guard.h"
 #include "wallpaper_io_shutdown_guard.h"
 #include "wallpaper_owner_store.h"
-#include "wallpaper_projection_normalizer.h"
 #include "wallpaper_protocol.h"
 #include "wallpaper_rebind_protocol.h"
 #include "wallpaper_rebind_service.h"
@@ -2181,8 +2181,8 @@ static uint32_t radio_start_random(void *ctx)
 static bool radio_start_is_current(void *ctx)
 {
     const radio_start_context_t *start = ctx;
-    return task_wallpaper_worker_command_is_current(
-        start->worker->business, start->command);
+    return task_wallpaper_radio_epoch_is_current(
+        start->worker->business, start->command->radio_epoch);
 }
 
 static void rebind_radio_start_before_advertising(void *ctx)
@@ -3130,10 +3130,6 @@ static bool publish_carousel(
     if (total > UINT16_MAX) {
         return false;
     }
-    task_wallpaper_worker_result_t result = {
-        .catalog_epoch = command->catalog_epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG,
-    };
     const wallpaper_projection_catalog_view_t view = {
         .catalog_revision = wallpaper_repository_catalog_revision(
             &worker->repository),
@@ -3142,8 +3138,9 @@ static bool publish_carousel(
         .context = worker,
         .slot_at = projection_slot_at,
     };
-    if (!wallpaper_projection_normalize(
-            &view, command, &result.payload.normalized_projection)) {
+    task_wallpaper_worker_result_t result;
+    if (!wallpaper_io_worker_projection_build_result(
+            &view, command, &result)) {
         return false;
     }
     return task_wallpaper_enqueue_worker_result(
@@ -3160,8 +3157,8 @@ static bool handle_worker_command(
     const task_wallpaper_worker_command_t *command)
 {
     if (command->type == TASK_WALLPAPER_WORKER_RADIO_START) {
-        if (!task_wallpaper_worker_command_is_current(
-                worker->business, command)) {
+        if (!task_wallpaper_radio_epoch_is_current(
+                worker->business, command->radio_epoch)) {
             return false;
         }
         radio_start_context_t start_context = {
@@ -3188,18 +3185,14 @@ static bool handle_worker_command(
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_LOAD_CAROUSEL) {
-        if (!task_wallpaper_worker_command_is_current(
-                worker->business, command)) {
-            return false;
-        }
         worker->active_catalog_epoch = command->catalog_epoch;
         (void)publish_carousel(worker, command);
         (void)publish_catalog_invalidation(worker);
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_DELETE_ITEM) {
-        if (!task_wallpaper_worker_command_is_current(
-                worker->business, command)) {
+        if (!task_wallpaper_catalog_epoch_is_current(
+                worker->business, command->catalog_epoch)) {
             return false;
         }
         if (task_wallpaper_io_owner(worker->business) !=
@@ -3252,8 +3245,8 @@ static bool handle_worker_command(
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_PLAYBACK_START) {
-        if (!task_wallpaper_worker_command_is_current(
-                worker->business, command)) {
+        if (!task_wallpaper_catalog_epoch_is_current(
+                worker->business, command->catalog_epoch)) {
             return false;
         }
         worker->active_catalog_epoch = command->catalog_epoch;

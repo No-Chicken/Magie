@@ -477,7 +477,8 @@ foreach ($required in @(
     'memory_order_release',
     'catalog_epoch',
     'radio_epoch',
-    'task_wallpaper_worker_command_is_current'
+    'task_wallpaper_catalog_epoch_is_current',
+    'task_wallpaper_radio_epoch_is_current'
 )) {
     if (-not $task.Contains($required)) {
         throw "Wallpaper SPSC contract missing: $required"
@@ -537,6 +538,7 @@ foreach ($projectionFence in @(
     '(?m)^#define\s+TASK_WALLPAPER_NAV_PROJECTION_ATTEMPT_MS\s+1500U\s*$',
     '(?m)^#define\s+TASK_WALLPAPER_NAV_PROJECTION_MAX_ATTEMPTS\s+3U\s*$',
     'navigation_projection_started_ms',
+    'navigation_projection_exhausted_generation',
     'navigation_projection_exhausted_worker_sequence',
     'reserve_worker_slot',
     'publish_accepted_receipt',

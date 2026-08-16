@@ -172,6 +172,7 @@ typedef struct {
     _Atomic uint32_t selected_item_id;
     uint64_t navigation_projection_started_ms;
     uint32_t navigation_projection_requested_item_id;
+    uint32_t navigation_projection_exhausted_generation;
     uint32_t navigation_projection_exhausted_worker_sequence;
     uint16_t navigation_projection_requested_former_index;
     uint8_t navigation_projection_attempts;
@@ -195,6 +196,10 @@ typedef struct {
 void task_wallpaper_init(task_wallpaper_t *task);
 uint64_t task_wallpaper_catalog_epoch(const task_wallpaper_t *task);
 uint64_t task_wallpaper_radio_epoch(const task_wallpaper_t *task);
+bool task_wallpaper_catalog_epoch_is_current(
+    const task_wallpaper_t *task, uint64_t catalog_epoch);
+bool task_wallpaper_radio_epoch_is_current(
+    const task_wallpaper_t *task, uint64_t radio_epoch);
 task_wallpaper_io_owner_t task_wallpaper_io_owner(
     const task_wallpaper_t *task);
 uint32_t task_wallpaper_selected_item_id(

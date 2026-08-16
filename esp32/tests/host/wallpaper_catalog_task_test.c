@@ -163,6 +163,14 @@ static uint32_t worker_queue_count(const task_wallpaper_t *task)
                &task->worker_command_queue.tail, memory_order_acquire);
 }
 
+static uint32_t worker_result_queue_count(const task_wallpaper_t *task)
+{
+    return atomic_load_explicit(
+               &task->worker_result_queue.head, memory_order_acquire) -
+           atomic_load_explicit(
+               &task->worker_result_queue.tail, memory_order_acquire);
+}
+
 static void prepare_navigation_task(
     task_wallpaper_t *task, uint64_t session_epoch)
 {
@@ -535,7 +543,7 @@ static void test_navigation_commit_atomic_accept_and_worker_identity(void)
     assert(memcmp(&task.state.navigation.receipt, &rejected_receipt,
                   sizeof(rejected_receipt)) == 0);
 
-    atomic_store_explicit(&task.worker_command_queue.tail, 1U,
+    atomic_store_explicit(&task.worker_command_queue.tail, 5U,
                           memory_order_release);
     const uint32_t before_count = worker_queue_count(&task);
     const app_ui_command_t accepted = nav_commit(
@@ -624,6 +632,150 @@ static void test_navigation_duplicate_republish_and_digest_conflict(void)
     assert(receipt->observed_payload_digest == conflict_digest);
     assert(receipt->observed_reason ==
            APP_UI_WALLPAPER_NAV_REASON_SEQUENCE_CONFLICT);
+}
+
+static void assert_receipt_core_equal(
+    const app_ui_wallpaper_navigation_receipt_t *actual,
+    const app_ui_wallpaper_navigation_receipt_t *expected)
+{
+    assert(actual->session_epoch == expected->session_epoch);
+    assert(actual->request_sequence == expected->request_sequence);
+    assert(actual->payload_digest == expected->payload_digest);
+    assert(actual->target_item_id == expected->target_item_id);
+    assert(actual->target_visible_index == expected->target_visible_index);
+    assert(actual->direction == expected->direction);
+    assert(actual->projecting == expected->projecting);
+    assert(actual->result == expected->result);
+    assert(actual->reason == expected->reason);
+    assert(actual->reserved == expected->reserved);
+}
+
+static void test_invalid_duplicate_cannot_replay_canonical_receipt(void)
+{
+    for (uint8_t variant = 0U; variant < 3U; ++variant) {
+        task_wallpaper_t task;
+        prepare_navigation_task(&task, 11U);
+        app_ui_command_t accepted = nav_commit(
+            11U, 41U, 32U, 1U, 33U, 2U, 1, 9U);
+        const uint32_t digest = app_wallpaper_navigation_payload_digest(
+            &accepted.payload.wallpaper_navigation);
+        assert(task_wallpaper_handle_command(&task, &accepted, 10U));
+        task_wallpaper_worker_command_t worker = {0};
+        assert(task_wallpaper_take_worker_command(&task, &worker));
+        const app_ui_wallpaper_navigation_receipt_t canonical =
+            task.state.navigation.receipt;
+
+        app_ui_command_t malformed = accepted;
+        if (variant == 0U) {
+            malformed.payload.wallpaper_navigation.reserved[0] = 1U;
+        } else if (variant == 1U) {
+            malformed.version = APP_UI_COMMAND_VERSION - 1U;
+        } else {
+            malformed.size = (uint16_t)(sizeof(malformed) - 1U);
+        }
+        assert(task_wallpaper_handle_command(&task, &malformed, 11U));
+        assert_receipt_core_equal(
+            &task.state.navigation.receipt, &canonical);
+        assert(task.state.navigation.receipt.observed_request_sequence ==
+               accepted.sequence);
+        assert(task.state.navigation.receipt.observed_payload_digest ==
+               digest);
+        assert(task.state.navigation.receipt.observed_reason ==
+               APP_UI_WALLPAPER_NAV_REASON_INVALID_COMMAND);
+        assert(worker_queue_count(&task) == 0U);
+    }
+}
+
+static void test_busy_commit_observes_without_overwriting_accepted(void)
+{
+    task_wallpaper_t task;
+    prepare_navigation_task(&task, 11U);
+    const app_ui_command_t first = nav_commit(
+        11U, 41U, 32U, 1U, 33U, 2U, 1, 9U);
+    const uint32_t first_digest = app_wallpaper_navigation_payload_digest(
+        &first.payload.wallpaper_navigation);
+    assert(task_wallpaper_handle_command(&task, &first, 10U));
+    task_wallpaper_worker_command_t first_load = {0};
+    assert(task_wallpaper_take_worker_command(&task, &first_load));
+    const app_ui_wallpaper_navigation_receipt_t accepted =
+        task.state.navigation.receipt;
+    const app_ui_wallpaper_committed_selection_t committed =
+        task.state.navigation.selection;
+    const app_ui_wallpaper_projection_state_t projection =
+        task.state.navigation.projection;
+
+    const app_ui_command_t busy = nav_commit(
+        11U, 42U, 32U, 1U, 31U, 0U, -1, 9U);
+    const uint32_t busy_digest = app_wallpaper_navigation_payload_digest(
+        &busy.payload.wallpaper_navigation);
+    assert(task_wallpaper_handle_command(&task, &busy, 11U));
+    assert_receipt_core_equal(
+        &task.state.navigation.receipt, &accepted);
+    assert(task.state.navigation.receipt.observed_request_sequence == 42U);
+    assert(task.state.navigation.receipt.observed_payload_digest ==
+           busy_digest);
+    assert(task.state.navigation.receipt.observed_reason ==
+           APP_UI_WALLPAPER_NAV_REASON_BUSY);
+    assert(memcmp(&task.state.navigation.selection, &committed,
+                  sizeof(committed)) == 0);
+    assert(memcmp(&task.state.navigation.projection, &projection,
+                  sizeof(projection)) == 0);
+    assert(worker_queue_count(&task) == 0U);
+
+    const app_ui_command_t status = navigation_status_command(
+        11U, 41U, first_digest, 2U);
+    assert(task_wallpaper_handle_command(&task, &status, 12U));
+    assert(task.state.navigation.query.result ==
+           APP_UI_WALLPAPER_NAV_QUERY_MATCH);
+    assert_receipt_core_equal(
+        &task.state.navigation.receipt, &accepted);
+
+    const task_wallpaper_normalized_projection_result_t normalized =
+        normalized_ring(
+            &first_load, 10U, 32U, 33U, 31U, 2U, 3U);
+    const task_wallpaper_worker_result_t final =
+        normalized_worker_result(first_load.catalog_epoch, &normalized);
+    assert(task_wallpaper_enqueue_worker_result(&task, &final));
+    assert(task_wallpaper_tick(&task, 13U));
+    assert(task.state.navigation.receipt.request_sequence == 41U);
+    assert(task.state.navigation.receipt.payload_digest == first_digest);
+    assert(task.state.navigation.receipt.result ==
+           APP_UI_WALLPAPER_NAV_APPLIED);
+    assert(task.state.navigation.receipt.observed_request_sequence == 42U);
+    assert(task.state.navigation.receipt.observed_reason ==
+           APP_UI_WALLPAPER_NAV_REASON_BUSY);
+}
+
+static void test_new_commit_rejects_active_legacy_transition(void)
+{
+    task_wallpaper_t task;
+    prepare_navigation_task(&task, 11U);
+    const app_ui_command_t legacy = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+    assert(task_wallpaper_handle_command(&task, &legacy, 10U));
+    assert(task.state.carousel.transition_active == 1U);
+    const app_ui_wallpaper_committed_selection_t committed =
+        task.state.navigation.selection;
+    const app_ui_wallpaper_projection_state_t projection =
+        task.state.navigation.projection;
+    const app_ui_wallpaper_carousel_state_t carousel = task.state.carousel;
+    const uint32_t selected = task_wallpaper_selected_item_id(&task);
+    const uint32_t queue_count = worker_queue_count(&task);
+
+    const app_ui_command_t commit = nav_commit(
+        11U, 51U, 32U, 1U, 33U, 2U, 1, 9U);
+    assert(task_wallpaper_handle_command(&task, &commit, 11U));
+    assert(task.state.navigation.receipt.result ==
+           APP_UI_WALLPAPER_NAV_REJECTED);
+    assert(task.state.navigation.receipt.reason ==
+           APP_UI_WALLPAPER_NAV_REASON_BUSY);
+    assert(memcmp(&task.state.navigation.selection, &committed,
+                  sizeof(committed)) == 0);
+    assert(memcmp(&task.state.navigation.projection, &projection,
+                  sizeof(projection)) == 0);
+    assert(memcmp(&task.state.carousel, &carousel, sizeof(carousel)) == 0);
+    assert(task_wallpaper_selected_item_id(&task) == selected);
+    assert(worker_queue_count(&task) == queue_count);
 }
 
 static void test_navigation_rejection_matrix_without_selection_mutation(void)
@@ -1200,6 +1352,228 @@ static void test_invalidation_delete_factory_reset_and_malformed_results(void)
     assert(empty.state.carousel.current.valid == 0U);
 }
 
+static void test_normalization_reason_index_contract(void)
+{
+    for (uint8_t variant = 0U; variant < 2U; ++variant) {
+        task_wallpaper_t task;
+        prepare_navigation_task(&task, 11U);
+        const task_wallpaper_worker_command_t request =
+            accept_navigation(&task, 61U + variant, 100U);
+        const app_ui_wallpaper_committed_selection_t committed =
+            task.state.navigation.selection;
+        const app_ui_wallpaper_carousel_state_t projected =
+            task.state.carousel;
+        task_wallpaper_normalized_projection_result_t forged =
+            variant == 0U
+                ? replacement_ring(
+                      &request, 10U, 30U, 31U, 32U, 0U, 3U,
+                      TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX)
+                : replacement_ring(
+                      &request, 10U, 32U, 30U, 31U, 2U, 3U,
+                      TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_LAST_INDEX);
+        const task_wallpaper_worker_result_t result =
+            normalized_worker_result(request.catalog_epoch, &forged);
+        assert(task_wallpaper_enqueue_worker_result(&task, &result));
+        assert(task_wallpaper_tick(&task, 101U));
+        assert(memcmp(&task.state.navigation.selection, &committed,
+                      sizeof(committed)) == 0);
+        assert(memcmp(&task.state.carousel, &projected,
+                      sizeof(projected)) == 0);
+        assert(task.state.navigation.receipt.result ==
+               APP_UI_WALLPAPER_NAV_ACCEPTED);
+        task_wallpaper_worker_command_t retry = {0};
+        assert(task_wallpaper_take_worker_command(&task, &retry));
+        assert(retry.request_sequence != request.request_sequence);
+        assert(retry.projection_generation ==
+               request.projection_generation);
+        assert(retry.item_id == request.item_id);
+        assert(retry.selected_visible_index ==
+               request.selected_visible_index);
+    }
+}
+
+static void test_projection_deadline_drains_current_final_behind_backlog(void)
+{
+    task_wallpaper_t task;
+    prepare_navigation_task(&task, 11U);
+    assert(task_wallpaper_configure_result_drain_limit(&task, 2U));
+    const task_wallpaper_worker_command_t request =
+        accept_navigation(&task, 71U, 0U);
+    assert(!task_wallpaper_tick(
+        &task, TASK_WALLPAPER_NAV_PROJECTION_ATTEMPT_MS - 1U));
+    assert(task.state.navigation.receipt.result ==
+           APP_UI_WALLPAPER_NAV_ACCEPTED);
+
+    for (uint32_t sequence = 1U; sequence <= 2U; ++sequence) {
+        const task_wallpaper_worker_result_t unrelated = {
+            .catalog_epoch = request.catalog_epoch,
+            .type = TASK_WALLPAPER_RESULT_PLAYBACK_GATE,
+            .payload.playback_gate = {
+                .item_id = 900U + sequence,
+                .request_sequence = sequence,
+                .allowed = false,
+            },
+        };
+        assert(task_wallpaper_enqueue_worker_result(&task, &unrelated));
+    }
+    const task_wallpaper_normalized_projection_result_t normalized =
+        normalized_ring(
+            &request, 10U, 32U, 33U, 31U, 2U, 3U);
+    const task_wallpaper_worker_result_t current =
+        normalized_worker_result(request.catalog_epoch, &normalized);
+    assert(task_wallpaper_enqueue_worker_result(&task, &current));
+
+    assert(task_wallpaper_tick(
+        &task, TASK_WALLPAPER_NAV_PROJECTION_ATTEMPT_MS));
+    assert(task.state.navigation.receipt.result ==
+           APP_UI_WALLPAPER_NAV_APPLIED);
+    assert(task.state.navigation.receipt.projecting == 0U);
+    assert(task.state.navigation.projection.status ==
+           APP_UI_WALLPAPER_PROJECTION_READY);
+    assert(task.state.navigation.projection.worker_request_sequence ==
+           request.request_sequence);
+    assert(worker_result_queue_count(&task) == 0U);
+    task_wallpaper_worker_command_t retry = {0};
+    assert(!task_wallpaper_take_worker_command(&task, &retry));
+}
+
+static void test_invalidation_backpressure_fences_old_projection(void)
+{
+    for (uint8_t variant = 0U; variant < 3U; ++variant) {
+        task_wallpaper_t task;
+        prepare_navigation_task(&task, 11U);
+        const task_wallpaper_worker_command_t old =
+            accept_navigation(&task, 81U + variant, 0U);
+        const uint32_t old_generation =
+            task.state.navigation.projection.generation;
+        const app_ui_wallpaper_committed_selection_t committed =
+            task.state.navigation.selection;
+        const app_ui_wallpaper_carousel_state_t carousel =
+            task.state.carousel;
+        const uint32_t tail = atomic_load_explicit(
+            &task.worker_command_queue.tail, memory_order_acquire);
+        atomic_store_explicit(
+            &task.worker_command_queue.head, tail + 5U,
+            memory_order_release);
+
+        task_wallpaper_worker_result_t invalidation = {
+            .catalog_epoch = old.catalog_epoch,
+            .type = variant == 0U
+                ? TASK_WALLPAPER_RESULT_COMMIT_COMPLETE
+                : TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
+        };
+        if (variant != 0U) {
+            invalidation.payload.catalog_invalidation.reason =
+                variant == 1U
+                    ? TASK_WALLPAPER_CATALOG_INVALIDATED_RESERVE_EVICTION
+                    : TASK_WALLPAPER_CATALOG_INVALIDATED_FACTORY_RESET;
+            invalidation.payload.catalog_invalidation.catalog_revision =
+                10U + variant;
+        }
+        assert(task_wallpaper_enqueue_worker_result(
+            &task, &invalidation));
+        assert(task_wallpaper_tick(&task, 1U));
+        assert(task.catalog_refresh_pending);
+        assert(task.state.navigation.projection.generation !=
+               old_generation);
+        assert(task.state.navigation.projection.worker_request_sequence !=
+               old.request_sequence);
+        assert(task.state.navigation.projection.status ==
+               APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT);
+        assert(memcmp(&task.state.navigation.selection, &committed,
+                      sizeof(committed)) == 0);
+        assert(memcmp(&task.state.carousel, &carousel,
+                      sizeof(carousel)) == 0);
+        if (variant == 2U) {
+            assert(task.state.navigation.receipt.result ==
+                   APP_UI_WALLPAPER_NAV_DEGRADED);
+            assert(task.state.navigation.receipt.reason ==
+                   APP_UI_WALLPAPER_NAV_REASON_FACTORY_RESET);
+        } else {
+            assert(task.state.navigation.receipt.result ==
+                   APP_UI_WALLPAPER_NAV_ACCEPTED);
+        }
+        const app_ui_wallpaper_navigation_receipt_t receipt =
+            task.state.navigation.receipt;
+        const app_ui_wallpaper_projection_state_t fenced =
+            task.state.navigation.projection;
+
+        const task_wallpaper_normalized_projection_result_t normalized =
+            normalized_ring(&old, 20U, 32U, 33U, 31U, 2U, 3U);
+        const task_wallpaper_worker_result_t late =
+            normalized_worker_result(old.catalog_epoch, &normalized);
+        assert(task_wallpaper_enqueue_worker_result(&task, &late));
+        assert(!task_wallpaper_tick(&task, 2U));
+        assert(memcmp(&task.state.navigation.selection, &committed,
+                      sizeof(committed)) == 0);
+        assert(memcmp(&task.state.carousel, &carousel,
+                      sizeof(carousel)) == 0);
+        assert(memcmp(&task.state.navigation.receipt, &receipt,
+                      sizeof(receipt)) == 0);
+        assert(memcmp(&task.state.navigation.projection, &fenced,
+                      sizeof(fenced)) == 0);
+    }
+}
+
+static void test_exhausted_fence_uses_generation_and_worker_sequence(void)
+{
+    task_wallpaper_t task;
+    const task_wallpaper_worker_command_t exhausted =
+        degrade_navigation(&task, 91U);
+    assert(task.navigation_projection_exhausted_generation ==
+           exhausted.projection_generation);
+    assert(task.navigation_projection_exhausted_worker_sequence ==
+           exhausted.request_sequence);
+    const app_ui_wallpaper_navigation_receipt_t receipt =
+        task.state.navigation.receipt;
+
+    task.worker_request_sequence = exhausted.request_sequence - 1U;
+    const app_ui_command_t request = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
+    assert(task_wallpaper_handle_command(&task, &request, 5000U));
+    task_wallpaper_worker_command_t repair = {0};
+    assert(task_wallpaper_take_worker_command(&task, &repair));
+    assert(repair.request_sequence == exhausted.request_sequence);
+    assert(repair.projection_generation !=
+           exhausted.projection_generation);
+
+    const task_wallpaper_normalized_projection_result_t normalized =
+        normalized_ring(&repair, 20U, 32U, 33U, 31U, 2U, 3U);
+    const task_wallpaper_worker_result_t final =
+        normalized_worker_result(repair.catalog_epoch, &normalized);
+    assert(task_wallpaper_enqueue_worker_result(&task, &final));
+    assert(task_wallpaper_tick(&task, 5001U));
+    assert(task.state.navigation.projection.status ==
+           APP_UI_WALLPAPER_PROJECTION_READY);
+    assert(task.state.navigation.projection.generation ==
+           repair.projection_generation);
+    assert(memcmp(&task.state.navigation.receipt, &receipt,
+                  sizeof(receipt)) == 0);
+}
+
+static void test_worker_dequeue_uses_immutable_command_only(void)
+{
+    task_wallpaper_t task;
+    task_wallpaper_init(&task);
+    const app_ui_command_t request = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
+    assert(task_wallpaper_handle_command(&task, &request, 1U));
+    const task_wallpaper_worker_command_t queued =
+        task.worker_command_queue.entries[0];
+    assert(queued.type == TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
+
+    task.state.navigation.projection.status =
+        APP_UI_WALLPAPER_PROJECTION_READY;
+    task.state.navigation.projection.generation =
+        queued.projection_generation + 1U;
+    task.state.navigation.projection.worker_request_sequence =
+        queued.request_sequence + 1U;
+    task_wallpaper_worker_command_t dequeued = {0};
+    assert(task_wallpaper_take_worker_command(&task, &dequeued));
+    assert(memcmp(&dequeued, &queued, sizeof(queued)) == 0);
+    assert(!task_wallpaper_take_worker_command(&task, &dequeued));
+}
+
 static void test_carousel_degeneracy_and_transition_contract(void)
 {
     wallpaper_state_t state;
@@ -1438,7 +1812,7 @@ static void test_radio_updates_preserve_ui_local_errors(void)
     assert(state.error_code == APP_UI_WALLPAPER_ERROR_DELETE_FAILED);
 }
 
-static void test_stale_delete_skips_result_slot_backpressure(void)
+static void test_immutable_delete_preserves_result_slot_backpressure(void)
 {
     task_wallpaper_t task;
     task_wallpaper_init(&task);
@@ -1460,6 +1834,14 @@ static void test_stale_delete_skips_result_slot_backpressure(void)
         memory_order_release);
 
     task_wallpaper_worker_command_t command;
+    assert(!task_wallpaper_take_worker_command(&task, &command));
+    assert(atomic_load_explicit(
+               &task.worker_command_queue.tail,
+               memory_order_acquire) == 0U);
+    atomic_store_explicit(
+        &task.worker_result_queue.tail, 1U, memory_order_release);
+    assert(task_wallpaper_take_worker_command(&task, &command));
+    assert(command.type == TASK_WALLPAPER_WORKER_DELETE_ITEM);
     assert(task_wallpaper_take_worker_command(&task, &command));
     assert(command.type == TASK_WALLPAPER_WORKER_RADIO_STOP);
     assert(atomic_load_explicit(
@@ -1734,7 +2116,9 @@ static void test_radio_start_retries_after_critical_teardown_backpressure(void)
     assert(!atomic_load_explicit(&task.radio_open, memory_order_acquire));
 
     task_wallpaper_worker_command_t worker;
-    assert(task_wallpaper_take_worker_command(&task, &worker));
+    for (size_t index = 0U; index < 4U; ++index) {
+        assert(task_wallpaper_take_worker_command(&task, &worker));
+    }
     assert(task_wallpaper_tick(&task, 6U));
     assert(!task.radio_start_pending);
     assert(atomic_load_explicit(&task.radio_open, memory_order_acquire));
@@ -1806,6 +2190,9 @@ int main(void)
     test_navigation_session_and_status_scaffold();
     test_navigation_commit_atomic_accept_and_worker_identity();
     test_navigation_duplicate_republish_and_digest_conflict();
+    test_invalid_duplicate_cannot_replay_canonical_receipt();
+    test_busy_commit_observes_without_overwriting_accepted();
+    test_new_commit_rejects_active_legacy_transition();
     test_navigation_rejection_matrix_without_selection_mutation();
     test_navigation_projection_deadline_1499_1500_and_three_attempts();
     test_navigation_degraded_receipt_is_immutable_during_repair();
@@ -1813,11 +2200,16 @@ int main(void)
     test_invalidation_identity_survives_none_accepted_degraded();
     test_invalidation_replacement_none_accepted_degraded();
     test_invalidation_delete_factory_reset_and_malformed_results();
+    test_normalization_reason_index_contract();
+    test_projection_deadline_drains_current_final_behind_backlog();
+    test_invalidation_backpressure_fences_old_projection();
+    test_exhausted_fence_uses_generation_and_worker_sequence();
+    test_worker_dequeue_uses_immutable_command_only();
     test_carousel_degeneracy_and_transition_contract();
     test_catalog_and_radio_lifecycles_are_independent();
     test_commit_refresh_retains_selected_item();
     test_radio_updates_preserve_ui_local_errors();
-    test_stale_delete_skips_result_slot_backpressure();
+    test_immutable_delete_preserves_result_slot_backpressure();
     test_lifecycle_owner_rejects_unknown_state();
     test_select_enqueue_failure_preserves_authoritative_transition();
     test_catalog_invalidation_preserves_selection_and_reloads();

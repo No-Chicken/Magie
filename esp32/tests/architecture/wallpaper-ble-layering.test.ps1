@@ -193,11 +193,12 @@ foreach ($token in @(
     'WALLPAPER_IO_WORKER_COMMAND_POLL_MS',
     'at most one command action',
     'task_wallpaper_take_worker_command',
-    'task_wallpaper_worker_command_is_current',
+    'task_wallpaper_radio_epoch_is_current',
     'TASK_WALLPAPER_WORKER_RADIO_START',
     'TASK_WALLPAPER_WORKER_RADIO_STOP',
     'TASK_WALLPAPER_WORKER_CANCEL_TRANSFER',
     'TASK_WALLPAPER_WORKER_LOAD_CAROUSEL',
+    'wallpaper_io_worker_projection_build_result',
     'wallpaper_transfer_service_status_published',
     'task_wallpaper_enqueue_worker_result'
 )) {
@@ -216,9 +217,9 @@ $startAdapterBody = Get-CFunctionBody -Text $worker -Name (
     'rebind_worker_start_advertising')
 if ($commandBody -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_RADIO_START.*?' +
-        'task_wallpaper_worker_command_is_current.*?' +
+        'task_wallpaper_radio_epoch_is_current.*?' +
         'wallpaper_io_rebind_handle_radio_start')) {
-    throw 'RADIO_START must revalidate before entering the tested rebind core'
+    throw 'RADIO_START must check its atomic epoch before entering the tested rebind core'
 }
 $radioStartBranchStart = $commandBody.IndexOf(
     'TASK_WALLPAPER_WORKER_RADIO_START')
@@ -233,7 +234,7 @@ $radioStartBranch = if ($radioStartBranchStart -ge 0 -and
     ''
 }
 $radioStartCurrentIndex = $radioStartBranch.IndexOf(
-    'task_wallpaper_worker_command_is_current')
+    'task_wallpaper_radio_epoch_is_current')
 $radioStartTransactionIndex = $radioStartBranch.IndexOf(
     'wallpaper_io_rebind_handle_radio_start')
 $radioStartMutationIndex = $radioStartBranch.IndexOf(
@@ -346,9 +347,9 @@ foreach ($preservePlaybackBody in @(
 }
 if ($worker -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_LOAD_CAROUSEL.*?' +
-        'task_wallpaper_worker_command_is_current.*?' +
-        'publish_carousel')) {
-    throw 'LOAD_CAROUSEL is not revalidated immediately before side effect'
+        'publish_carousel') -or
+    $worker -match '\btask_wallpaper_worker_command_is_current\s*\(') {
+    throw 'LOAD_CAROUSEL must publish an immutable result for Task-owned admission'
 }
 if ($worker -notmatch (
         '(?s)TASK_WALLPAPER_WORKER_CANCEL_TRANSFER.*?' +

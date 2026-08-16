@@ -1308,7 +1308,10 @@ static task_wallpaper_worker_result_t wallpaper_normalized_result(
             .normalization_reason =
                 carousel->current.item.item_id == request->item_id
                     ? TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM
-                    : TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX,
+                    : request->selected_visible_index <
+                              carousel->total_count
+                          ? TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX
+                          : TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_LAST_INDEX,
             .previous = carousel->previous,
             .current = carousel->current,
             .next = carousel->next,

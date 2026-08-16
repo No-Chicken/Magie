@@ -911,7 +911,9 @@ static task_wallpaper_worker_result_t normalized_fixture_result(
             .normalization_reason =
                 c->current.item.item_id == request->item_id
                     ? TASK_WALLPAPER_NORMALIZATION_REQUESTED_ITEM
-                    : TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX,
+                    : request->selected_visible_index < c->total_count
+                          ? TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_FORMER_INDEX
+                          : TASK_WALLPAPER_NORMALIZATION_REPLACED_AT_LAST_INDEX,
             .previous = c->previous, .current = c->current, .next = c->next,
         },
     };

@@ -5,6 +5,12 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
 $source = Get-Content -Raw -LiteralPath $workerPath
+$taskPath = Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c'
+$taskSource = Get-Content -Raw -LiteralPath $taskPath
+$appCMakePath = Join-Path $projectRoot 'components/app/CMakeLists.txt'
+$appCMake = Get-Content -Raw -LiteralPath $appCMakePath
+$hostCMakePath = Join-Path $projectRoot 'tests/host/CMakeLists.txt'
+$hostCMake = Get-Content -Raw -LiteralPath $hostCMakePath
 $normalizerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_projection_normalizer.c')
 $normalizerHeaderPath = Join-Path $projectRoot (
@@ -27,10 +33,10 @@ if ($source.Contains('#include "esp_spiffs.h"') -or
 Assert-Contains 'wallpaper_repository_reserve('
 Assert-Contains 'task_wallpaper_selected_item_id(worker->business)'
 Assert-Contains 'wallpaper_repository_release_reservation('
-Assert-Contains '#include "wallpaper_projection_normalizer.h"'
+Assert-Contains '#include "wallpaper_io_worker_projection.h"'
 Assert-Contains 'static bool projection_slot_at('
 Assert-Contains '.slot_at = projection_slot_at'
-Assert-Contains 'wallpaper_projection_normalize('
+Assert-Contains 'wallpaper_io_worker_projection_build_result('
 Assert-Contains 'eebadge_blob_last_error(&worker->blobs)'
 Assert-Contains '.repository_count = storage_repository_count'
 Assert-Contains 'wallpaper_protocol_encode_storage_info('
@@ -59,6 +65,31 @@ if ($source -match '\bfind_catalog_item\s*\(' -or
     $normalizer -notmatch 'TASK_WALLPAPER_NORMALIZATION_EMPTY') {
     throw 'Worker retained fallback selection or bypassed shared normalization'
 }
+if (-not $appCMake.Contains(
+        'services/wallpaper/wallpaper_io_worker_projection.c') -or
+    -not $hostCMake.Contains(
+        'wallpaper_io_worker_projection_test_run') -or
+    -not $hostCMake.Contains(
+        'services/wallpaper/wallpaper_io_worker_projection.c')) {
+    throw 'Production LOAD projection source must compile in IDF and host targets'
+}
+if ($source -match '\btask_wallpaper_worker_command_is_current\s*\(') {
+    throw 'Worker must not read non-atomic Task projection state'
+}
+$takeCommand = [regex]::Match(
+    $taskSource,
+    '(?s)bool\s+task_wallpaper_take_worker_command\s*\(.*?^}',
+    [Text.RegularExpressions.RegexOptions]::Multiline)
+if (-not $takeCommand.Success -or
+    $takeCommand.Value -match
+        '\btask_wallpaper_worker_command_is_current\s*\(') {
+    throw 'Worker dequeue must return immutable commands without Task-state filtering'
+}
+if ($taskSource -notmatch (
+        '(?s)static\s+bool\s+apply_normalized_projection\s*\(.*?' +
+        'projection_generation.*?worker_request_sequence')) {
+    throw 'Normalized worker-result admission must remain Task-owned'
+}
 
 $authHandler = [regex]::Match(
     $source,
@@ -74,4 +105,4 @@ if ($apply -lt 0 -or $revoke -lt 0 -or $apply -gt $revoke) {
     throw 'Worker must abort scoped staging before clearing authorization'
 }
 
-Write-Output 'WALLPAPER_CAPACITY_WORKER_ARCH_OK generic_geometry=1 reservation=1 storage_info=1 auth_loss=identity-scoped projection=normalized'
+Write-Output 'WALLPAPER_CAPACITY_WORKER_ARCH_OK generic_geometry=1 reservation=1 storage_info=1 auth_loss=identity-scoped projection=production-host-compiled concurrency=task-admission'
