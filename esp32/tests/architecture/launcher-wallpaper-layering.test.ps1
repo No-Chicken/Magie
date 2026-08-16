@@ -445,6 +445,31 @@ foreach ($viewContract in @(
         throw "Final View presentation contract missing: $viewContract"
     }
 }
+foreach ($identityFence in @(
+    'wallpaper_navigation_tuple_t',
+    's_navigation_active',
+    's_navigation_last_terminal',
+    's_navigation_animation_token',
+    'navigation_animation_context_matches',
+    'navigation_animation_deleted'
+)) {
+    if (-not $view.Contains($identityFence)) {
+        throw "Final View tuple/token identity fence missing: $identityFence"
+    }
+}
+if ($view.Contains('s_navigation_terminal_seen')) {
+    throw 'Final View retained mutable terminal-only generation fence'
+}
+foreach ($identityTest in @(
+    'test_failed_queued_presentation_retires_identity',
+    'test_navigation_tuple_replay_and_uint32_wrap_are_fenced',
+    'test_navigation_callback_compares_each_tuple_field',
+    'test_terminal_callback_reentry_preserves_new_presentation'
+)) {
+    if (-not $bindings.Contains($identityTest)) {
+        throw "Final View identity regression coverage missing: $identityTest"
+    }
+}
 foreach ($compatibilityContract in @(
     'swipe_begin', 'transition_complete', 'transition_cancel',
     'wallpaper_runtime_move', 'wallpaper_runtime_transition'
@@ -576,5 +601,6 @@ if ([regex]::Matches(
 Write-Output (
     'EEBADGE_LAUNCHER_WALLPAPER_OK root=launcher page=wallpaper ' +
     'runtime=typed-3-slot+pure-lookup surface=lv_image ' +
-    'view=local-presentation+compat settings=global+sole+mutation ' +
+    'view=local-presentation+tuple-token-fenced+compat ' +
+    'settings=global+sole+mutation ' +
     'launcher=integration legacy=absent')

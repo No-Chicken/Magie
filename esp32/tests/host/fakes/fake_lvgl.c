@@ -16,6 +16,7 @@ struct lv_timer_t {
 #define FAKE_LVGL_MAX_TIMERS 16U
 #define FAKE_LVGL_MAX_ASYNC_CALLS 32U
 #define FAKE_LVGL_MAX_ANIMATIONS 16U
+#define FAKE_LVGL_CAPTURE_USER_DATA_BYTES 64U
 
 typedef struct {
     lv_async_cb_t callback;
@@ -28,7 +29,14 @@ static fake_async_call_t s_async_calls[FAKE_LVGL_MAX_ASYNC_CALLS];
 static lv_anim_t s_animations[FAKE_LVGL_MAX_ANIMATIONS];
 static bool s_animation_active[FAKE_LVGL_MAX_ANIMATIONS];
 static lv_anim_t s_captured_animations[FAKE_LVGL_MAX_ANIMATIONS];
+static unsigned char s_captured_animation_user_data
+    [FAKE_LVGL_MAX_ANIMATIONS][FAKE_LVGL_CAPTURE_USER_DATA_BYTES];
+static size_t s_captured_animation_user_data_sizes
+    [FAKE_LVGL_MAX_ANIMATIONS];
 static size_t s_captured_animation_count;
+static size_t s_deleted_animation_capture_user_data_size;
+static uint32_t s_successful_animation_starts_before_failure;
+static bool s_animation_start_failure_armed;
 static uint32_t s_async_call_count;
 static uint32_t s_next_object_id;
 static uint32_t s_next_z_order;
@@ -112,7 +120,14 @@ void fake_lvgl_reset(void)
     memset(s_animations, 0, sizeof(s_animations));
     memset(s_animation_active, 0, sizeof(s_animation_active));
     memset(s_captured_animations, 0, sizeof(s_captured_animations));
+    memset(s_captured_animation_user_data, 0,
+           sizeof(s_captured_animation_user_data));
+    memset(s_captured_animation_user_data_sizes, 0,
+           sizeof(s_captured_animation_user_data_sizes));
     s_captured_animation_count = 0U;
+    s_deleted_animation_capture_user_data_size = 0U;
+    s_successful_animation_starts_before_failure = 0U;
+    s_animation_start_failure_armed = false;
 }
 
 lv_obj_t *lv_obj_create(lv_obj_t *parent)
@@ -926,6 +941,14 @@ void lv_anim_set_ready_cb(
     }
 }
 
+void lv_anim_set_deleted_cb(
+    lv_anim_t *animation, lv_anim_deleted_cb_t callback)
+{
+    if (animation != NULL) {
+        animation->deleted_cb = callback;
+    }
+}
+
 void lv_anim_set_user_data(lv_anim_t *animation, void *user_data)
 {
     if (animation != NULL) {
@@ -945,6 +968,13 @@ lv_anim_t *lv_anim_start(const lv_anim_t *animation)
         return NULL;
     }
     (void)lv_anim_delete(animation->var, animation->exec_cb);
+    if (s_animation_start_failure_armed) {
+        if (s_successful_animation_starts_before_failure == 0U) {
+            s_animation_start_failure_armed = false;
+            return NULL;
+        }
+        --s_successful_animation_starts_before_failure;
+    }
     for (size_t index = 0U;
          index < FAKE_LVGL_MAX_ANIMATIONS; ++index) {
         if (!s_animation_active[index]) {
@@ -967,8 +997,32 @@ bool lv_anim_delete(void *variable, lv_anim_exec_xcb_t callback)
             s_animations[index].var == variable &&
             (callback == NULL ||
              s_animations[index].exec_cb == callback)) {
+            lv_anim_t deleted = s_animations[index];
             s_animation_active[index] = false;
             s_animations[index] = (lv_anim_t){0};
+            if (s_deleted_animation_capture_user_data_size != 0U &&
+                deleted.completed_cb != NULL &&
+                s_captured_animation_count <
+                    FAKE_LVGL_MAX_ANIMATIONS) {
+                const size_t captured_index =
+                    s_captured_animation_count++;
+                s_captured_animations[captured_index] = deleted;
+                assert(s_deleted_animation_capture_user_data_size <=
+                       FAKE_LVGL_CAPTURE_USER_DATA_BYTES);
+                if (deleted.user_data != NULL) {
+                    memcpy(
+                        s_captured_animation_user_data[captured_index],
+                        deleted.user_data,
+                        s_deleted_animation_capture_user_data_size);
+                    s_captured_animation_user_data_sizes[captured_index] =
+                        s_deleted_animation_capture_user_data_size;
+                    s_captured_animations[captured_index].user_data =
+                        s_captured_animation_user_data[captured_index];
+                }
+            }
+            if (deleted.deleted_cb != NULL) {
+                deleted.deleted_cb(&deleted);
+            }
             removed = true;
         }
     }
@@ -1683,7 +1737,18 @@ bool fake_lvgl_all_animations_have_duration(uint32_t duration)
 
 size_t fake_lvgl_capture_active_animation_callbacks(void)
 {
+    return fake_lvgl_capture_active_animation_callbacks_with_user_data(0U);
+}
+
+size_t fake_lvgl_capture_active_animation_callbacks_with_user_data(
+    size_t user_data_size)
+{
+    assert(user_data_size <= FAKE_LVGL_CAPTURE_USER_DATA_BYTES);
     memset(s_captured_animations, 0, sizeof(s_captured_animations));
+    memset(s_captured_animation_user_data, 0,
+           sizeof(s_captured_animation_user_data));
+    memset(s_captured_animation_user_data_sizes, 0,
+           sizeof(s_captured_animation_user_data_sizes));
     s_captured_animation_count = 0U;
     for (size_t index = 0U;
          index < FAKE_LVGL_MAX_ANIMATIONS; ++index) {
@@ -1691,19 +1756,64 @@ size_t fake_lvgl_capture_active_animation_callbacks(void)
             s_animations[index].completed_cb == NULL) {
             continue;
         }
-        s_captured_animations[s_captured_animation_count++] =
-            s_animations[index];
+        const size_t captured_index = s_captured_animation_count++;
+        s_captured_animations[captured_index] = s_animations[index];
+        if (user_data_size != 0U &&
+            s_animations[index].user_data != NULL) {
+            memcpy(s_captured_animation_user_data[captured_index],
+                   s_animations[index].user_data, user_data_size);
+            s_captured_animation_user_data_sizes[captured_index] =
+                user_data_size;
+            s_captured_animations[captured_index].user_data =
+                s_captured_animation_user_data[captured_index];
+        }
     }
+    return s_captured_animation_count;
+}
+
+void fake_lvgl_capture_deleted_animation_callbacks_with_user_data(
+    size_t user_data_size)
+{
+    assert(user_data_size <= FAKE_LVGL_CAPTURE_USER_DATA_BYTES);
+    memset(s_captured_animations, 0, sizeof(s_captured_animations));
+    memset(s_captured_animation_user_data, 0,
+           sizeof(s_captured_animation_user_data));
+    memset(s_captured_animation_user_data_sizes, 0,
+           sizeof(s_captured_animation_user_data_sizes));
+    s_captured_animation_count = 0U;
+    s_deleted_animation_capture_user_data_size = user_data_size;
+}
+
+size_t fake_lvgl_captured_animation_callback_count(void)
+{
     return s_captured_animation_count;
 }
 
 void fake_lvgl_fire_captured_animation_callbacks(void)
 {
     lv_anim_t captured[FAKE_LVGL_MAX_ANIMATIONS];
+    unsigned char captured_user_data
+        [FAKE_LVGL_MAX_ANIMATIONS][FAKE_LVGL_CAPTURE_USER_DATA_BYTES];
+    size_t captured_user_data_sizes[FAKE_LVGL_MAX_ANIMATIONS];
     const size_t count = s_captured_animation_count;
     memcpy(captured, s_captured_animations, sizeof(captured));
+    memcpy(captured_user_data, s_captured_animation_user_data,
+           sizeof(captured_user_data));
+    memcpy(captured_user_data_sizes,
+           s_captured_animation_user_data_sizes,
+           sizeof(captured_user_data_sizes));
+    for (size_t index = 0U; index < count; ++index) {
+        if (captured_user_data_sizes[index] != 0U) {
+            captured[index].user_data = captured_user_data[index];
+        }
+    }
     memset(s_captured_animations, 0, sizeof(s_captured_animations));
+    memset(s_captured_animation_user_data, 0,
+           sizeof(s_captured_animation_user_data));
+    memset(s_captured_animation_user_data_sizes, 0,
+           sizeof(s_captured_animation_user_data_sizes));
     s_captured_animation_count = 0U;
+    s_deleted_animation_capture_user_data_size = 0U;
     for (size_t index = 0U; index < count; ++index) {
         captured[index].completed_cb(&captured[index]);
     }
@@ -1733,7 +1843,17 @@ void fake_lvgl_finish_animations(void)
             lv_anim_t completed = animation;
             animation.completed_cb(&completed);
         }
+        if (animation.deleted_cb != NULL) {
+            lv_anim_t deleted = animation;
+            animation.deleted_cb(&deleted);
+        }
     }
+}
+
+void fake_lvgl_fail_animation_start_after(uint32_t successful_starts)
+{
+    s_successful_animation_starts_before_failure = successful_starts;
+    s_animation_start_failure_armed = true;
 }
 
 uint32_t fake_lvgl_timer_create_count(void)

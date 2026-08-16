@@ -56,6 +56,7 @@ typedef void (*lv_event_cb_t)(lv_event_t *event);
 typedef void (*lv_async_cb_t)(void *user_data);
 typedef void (*lv_anim_exec_xcb_t)(void *variable, int32_t value);
 typedef void (*lv_anim_completed_cb_t)(lv_anim_t *animation);
+typedef void (*lv_anim_deleted_cb_t)(lv_anim_t *animation);
 
 typedef struct {
     int32_t x;
@@ -141,6 +142,7 @@ struct lv_anim_t {
     void *user_data;
     lv_anim_exec_xcb_t exec_cb;
     lv_anim_completed_cb_t completed_cb;
+    lv_anim_deleted_cb_t deleted_cb;
     int32_t start_value;
     int32_t end_value;
     uint32_t duration;
@@ -340,6 +342,8 @@ void lv_anim_set_path_cb(
     lv_anim_t *animation, int32_t (*callback)(const lv_anim_t *));
 void lv_anim_set_ready_cb(
     lv_anim_t *animation, lv_anim_completed_cb_t callback);
+void lv_anim_set_deleted_cb(
+    lv_anim_t *animation, lv_anim_deleted_cb_t callback);
 void lv_anim_set_user_data(lv_anim_t *animation, void *user_data);
 void *lv_anim_get_user_data(const lv_anim_t *animation);
 #define lv_anim_set_completed_cb lv_anim_set_ready_cb
@@ -439,8 +443,14 @@ lv_screen_load_anim_t fake_lvgl_last_screen_load_anim(void);
 size_t fake_lvgl_active_animation_count(void);
 bool fake_lvgl_all_animations_have_duration(uint32_t duration);
 size_t fake_lvgl_capture_active_animation_callbacks(void);
+size_t fake_lvgl_capture_active_animation_callbacks_with_user_data(
+    size_t user_data_size);
+void fake_lvgl_capture_deleted_animation_callbacks_with_user_data(
+    size_t user_data_size);
+size_t fake_lvgl_captured_animation_callback_count(void);
 void fake_lvgl_fire_captured_animation_callbacks(void);
 void fake_lvgl_finish_animations(void);
+void fake_lvgl_fail_animation_start_after(uint32_t successful_starts);
 void fake_lvgl_complete_draw(lv_obj_t *object);
 const void *fake_lvgl_image_source(const lv_obj_t *object);
 int32_t fake_lvgl_image_inner_align(const lv_obj_t *object);

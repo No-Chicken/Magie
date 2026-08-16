@@ -17,6 +17,39 @@ static const char *TAG = "wallpaper_view";
 #define WALLPAPER_INPUT_LOG(...) ((void)0)
 #endif
 
+typedef struct {
+    uint64_t session_epoch;
+    uint32_t gesture_id;
+    uint32_t presentation_generation;
+} wallpaper_navigation_tuple_t;
+
+typedef struct {
+    wallpaper_navigation_tuple_t tuple;
+    wallpaper_runtime_neighbor_t target;
+    bool valid;
+} wallpaper_navigation_active_t;
+
+typedef struct {
+    uint64_t session_epoch;
+    uint64_t internal_token;
+    uint32_t gesture_id;
+    uint32_t presentation_generation;
+} wallpaper_navigation_animation_context_t;
+
+typedef void (*wallpaper_navigation_terminal_cb_t)(
+    uint64_t session_epoch, uint32_t gesture_id,
+    uint32_t presentation_generation,
+    wallpaper_navigation_presentation_result_t result,
+    void *context);
+
+typedef struct {
+    wallpaper_navigation_terminal_cb_t callback;
+    void *context;
+    wallpaper_navigation_tuple_t tuple;
+    wallpaper_navigation_presentation_result_t result;
+    bool dispatch;
+} wallpaper_navigation_terminal_notification_t;
+
 static lv_obj_t *s_parent;
 static wallpaper_surface_t s_surface;
 static lv_obj_t *s_input_target;
@@ -72,9 +105,13 @@ static wallpaper_navigation_preview_t s_navigation_preview;
 static uint64_t s_navigation_release_ms;
 static uint32_t s_navigation_gesture_id;
 static uint32_t s_navigation_presentation_generation;
-static bool s_navigation_terminal_seen;
 static bool s_navigation_preview_valid;
 static bool s_navigation_gesture_active;
+static wallpaper_navigation_active_t s_navigation_active;
+static wallpaper_navigation_tuple_t s_navigation_last_terminal;
+static bool s_navigation_last_terminal_valid;
+static uint64_t s_navigation_animation_token;
+static uint64_t s_active_navigation_animation_token;
 static int32_t s_drag_base_y;
 static int32_t s_current_y;
 static int32_t s_vertical_settle_target;
@@ -424,38 +461,214 @@ static uint32_t next_horizontal_settle_generation(void)
     return s_horizontal_settle_generation;
 }
 
-static void navigation_terminal_once(
-    wallpaper_navigation_presentation_result_t result)
+static bool navigation_tuple_valid(
+    const wallpaper_navigation_tuple_t *tuple)
 {
-    if (s_navigation_terminal_seen || s_callbacks == NULL ||
-        s_callbacks->navigation_presentation_terminal == NULL ||
-        s_navigation_preview.session_epoch == 0U ||
-        s_navigation_gesture_id == 0U ||
-        s_navigation_presentation_generation == 0U) {
-        return;
-    }
-    s_navigation_terminal_seen = true;
-    s_callbacks->navigation_presentation_terminal(
-        s_navigation_preview.session_epoch,
-        s_navigation_gesture_id,
-        s_navigation_presentation_generation,
-        result, s_callbacks->context);
+    return tuple != NULL && tuple->session_epoch != 0U &&
+           tuple->gesture_id != 0U &&
+           tuple->presentation_generation != 0U;
 }
 
-static void promote_navigation_target(void)
+static bool navigation_tuple_equal(
+    const wallpaper_navigation_tuple_t *left,
+    const wallpaper_navigation_tuple_t *right)
 {
-    if (s_data.neighbor_image != NULL &&
-        s_data.neighbor_item_id != 0U) {
-        s_data.current_image = s_data.neighbor_image;
-        s_data.current_item_id = s_data.neighbor_item_id;
-        if (s_navigation_preview.neighbor.item_id ==
-            s_data.neighbor_item_id) {
-            s_data.focused_index =
-                s_navigation_preview.neighbor.visible_index;
-        }
+    return left != NULL && right != NULL &&
+           left->session_epoch == right->session_epoch &&
+           left->gesture_id == right->gesture_id &&
+           left->presentation_generation ==
+               right->presentation_generation;
+}
+
+static wallpaper_navigation_tuple_t navigation_tuple_from_presentation(
+    const wallpaper_view_navigation_presentation_t *presentation)
+{
+    return (wallpaper_navigation_tuple_t){
+        .session_epoch = presentation->session_epoch,
+        .gesture_id = presentation->gesture_id,
+        .presentation_generation =
+            presentation->presentation_generation,
+    };
+}
+
+static bool navigation_active_matches(
+    const wallpaper_navigation_tuple_t *tuple)
+{
+    return s_navigation_active.valid &&
+           navigation_tuple_equal(&s_navigation_active.tuple, tuple);
+}
+
+static void navigation_set_active(
+    const wallpaper_navigation_tuple_t *tuple,
+    const wallpaper_runtime_neighbor_t *target)
+{
+    s_navigation_active = (wallpaper_navigation_active_t){
+        .tuple = *tuple,
+        .target = target != NULL
+            ? *target : (wallpaper_runtime_neighbor_t){0},
+        .valid = true,
+    };
+}
+
+static void navigation_clear_active(void)
+{
+    s_navigation_active = (wallpaper_navigation_active_t){0};
+    s_active_navigation_animation_token = 0U;
+}
+
+static uint64_t next_navigation_animation_token(void)
+{
+    ++s_navigation_animation_token;
+    if (s_navigation_animation_token == 0U) {
+        ++s_navigation_animation_token;
+    }
+    return s_navigation_animation_token;
+}
+
+static wallpaper_navigation_terminal_notification_t
+navigation_terminal_once(
+    const wallpaper_navigation_tuple_t *captured,
+    wallpaper_navigation_presentation_result_t result)
+{
+    wallpaper_navigation_terminal_notification_t notification = {0};
+    if (!navigation_tuple_valid(captured) ||
+        (s_navigation_last_terminal_valid &&
+         navigation_tuple_equal(
+             &s_navigation_last_terminal, captured))) {
+        return notification;
+    }
+    s_navigation_last_terminal = *captured;
+    s_navigation_last_terminal_valid = true;
+    notification.tuple = *captured;
+    notification.result = result;
+    notification.dispatch =
+        s_callbacks != NULL &&
+        s_callbacks->navigation_presentation_terminal != NULL;
+    if (notification.dispatch) {
+        notification.callback =
+            s_callbacks->navigation_presentation_terminal;
+        notification.context = s_callbacks->context;
+    }
+    return notification;
+}
+
+static void navigation_dispatch_terminal(
+    const wallpaper_navigation_terminal_notification_t *notification)
+{
+    if (notification == NULL || !notification->dispatch ||
+        notification->callback == NULL) {
+        return;
+    }
+    notification->callback(
+        notification->tuple.session_epoch,
+        notification->tuple.gesture_id,
+        notification->tuple.presentation_generation,
+        notification->result, notification->context);
+}
+
+static void promote_navigation_target(
+    const wallpaper_runtime_neighbor_t *target)
+{
+    if (target != NULL && target->descriptor != NULL &&
+        target->item_id != 0U) {
+        s_data.current_image = target->descriptor;
+        s_data.current_item_id = target->item_id;
+        s_data.focused_index = target->visible_index;
     }
     clear_horizontal_neighbor();
     position_horizontal(0);
+}
+
+static void navigation_retire_without_terminal(
+    const wallpaper_navigation_tuple_t *captured)
+{
+    if (navigation_tuple_valid(captured)) {
+        s_navigation_last_terminal = *captured;
+        s_navigation_last_terminal_valid = true;
+    }
+    navigation_clear_active();
+}
+
+static void navigation_stop_local(bool promote,
+    const wallpaper_runtime_neighbor_t *target)
+{
+    s_active_horizontal_settle_generation = 0U;
+    s_settling = false;
+    s_vertical_settling = false;
+    s_settle_commits = false;
+    s_settle_select_current = false;
+    s_release_pending = false;
+    s_release_wants_commit = false;
+    s_navigation_requested = false;
+    s_navigation_accepted = false;
+    s_navigation_preview_valid = false;
+    if (promote) {
+        promote_navigation_target(target);
+    } else {
+        clear_horizontal_neighbor();
+        position_horizontal(0);
+    }
+}
+
+static void navigation_finish_active(
+    const wallpaper_navigation_tuple_t *captured,
+    wallpaper_navigation_presentation_result_t result,
+    bool promote)
+{
+    if (!navigation_active_matches(captured)) {
+        return;
+    }
+    const wallpaper_runtime_neighbor_t target =
+        s_navigation_active.target;
+    const wallpaper_navigation_terminal_notification_t notification =
+        navigation_terminal_once(captured, result);
+    navigation_clear_active();
+    navigation_stop_local(promote, &target);
+    complete_interaction();
+    navigation_dispatch_terminal(&notification);
+}
+
+static bool navigation_animation_context_matches(
+    const wallpaper_navigation_animation_context_t *context)
+{
+    if (context == NULL || context->internal_token == 0U ||
+        context->internal_token !=
+            s_active_navigation_animation_token) {
+        return false;
+    }
+    const wallpaper_navigation_tuple_t captured = {
+        .session_epoch = context->session_epoch,
+        .gesture_id = context->gesture_id,
+        .presentation_generation =
+            context->presentation_generation,
+    };
+    return navigation_active_matches(&captured);
+}
+
+static void navigation_animation_deleted(lv_anim_t *animation)
+{
+    if (animation != NULL) {
+        lv_free(lv_anim_get_user_data(animation));
+        lv_anim_set_user_data(animation, NULL);
+    }
+}
+
+static void navigation_settle_ready(lv_anim_t *animation)
+{
+    const wallpaper_navigation_animation_context_t *context =
+        animation != NULL
+            ? lv_anim_get_user_data(animation) : NULL;
+    if (!navigation_animation_context_matches(context)) {
+        return;
+    }
+    const wallpaper_navigation_tuple_t captured = {
+        .session_epoch = context->session_epoch,
+        .gesture_id = context->gesture_id,
+        .presentation_generation =
+            context->presentation_generation,
+    };
+    navigation_finish_active(
+        &captured, WALLPAPER_NAV_PRESENTATION_COMPLETED, true);
 }
 
 static void settle_ready(lv_anim_t *animation)
@@ -469,18 +682,11 @@ static void settle_ready(lv_anim_t *animation)
     if (s_callbacks != NULL &&
         s_callbacks->navigation_presentation_terminal != NULL) {
         s_active_horizontal_settle_generation = 0U;
-        const bool committed = s_settle_commits;
         s_settling = false;
         s_settle_commits = false;
         s_settle_select_current = false;
-        if (committed) {
-            promote_navigation_target();
-            navigation_terminal_once(
-                WALLPAPER_NAV_PRESENTATION_COMPLETED);
-        } else {
-            clear_horizontal_neighbor();
-            position_horizontal(0);
-        }
+        clear_horizontal_neighbor();
+        position_horizontal(0);
         complete_interaction();
         return;
     }
@@ -528,6 +734,12 @@ static void start_animation(
     (void)lv_anim_start(&animation);
 }
 
+static bool start_navigation_completion_animation(
+    lv_obj_t *object, int32_t from, int32_t to);
+static bool start_queued_x_animation(
+    lv_obj_t *object, int32_t from, int32_t to,
+    lv_anim_completed_cb_t ready, uint32_t generation);
+
 static void begin_horizontal_settle(bool commit)
 {
     delete_ack_timer();
@@ -550,6 +762,29 @@ static void begin_horizontal_settle(bool commit)
         has_neighbor ? s_drag.offset : 0;
     if (commit && s_data.neighbor_image != NULL) {
         const int32_t origin = neighbor_origin();
+        if (s_callbacks != NULL &&
+            s_callbacks->navigation_presentation_terminal != NULL &&
+            s_navigation_active.valid) {
+            const wallpaper_navigation_tuple_t captured =
+                s_navigation_active.tuple;
+            s_active_navigation_animation_token =
+                next_navigation_animation_token();
+            if (!start_navigation_completion_animation(
+                    s_current_image, current_start,
+                    s_drag.navigation_direction > 0
+                        ? -wallpaper_view_extent()
+                        : wallpaper_view_extent()) ||
+                !start_queued_x_animation(
+                    s_neighbor_image, origin + current_start,
+                    0, NULL, 0U)) {
+                cancel_animations();
+                navigation_finish_active(
+                    &captured,
+                    WALLPAPER_NAV_PRESENTATION_ALLOCATION_FAILED,
+                    false);
+            }
+            return;
+        }
         start_animation(
             s_neighbor_image, set_image_x,
             origin + current_start, 0, NULL, 0U);
@@ -592,6 +827,51 @@ static bool start_queued_x_animation(
     return lv_anim_start(&animation) != NULL;
 }
 
+static bool start_navigation_completion_animation(
+    lv_obj_t *object, int32_t from, int32_t to)
+{
+    if (!s_navigation_active.valid ||
+        s_active_navigation_animation_token == 0U) {
+        return false;
+    }
+    wallpaper_navigation_animation_context_t *context =
+        lv_malloc(sizeof(*context));
+    if (context == NULL) {
+        return false;
+    }
+    *context = (wallpaper_navigation_animation_context_t){
+        .session_epoch = s_navigation_active.tuple.session_epoch,
+        .internal_token = s_active_navigation_animation_token,
+        .gesture_id = s_navigation_active.tuple.gesture_id,
+        .presentation_generation =
+            s_navigation_active.tuple.presentation_generation,
+    };
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_var(&animation, object);
+    lv_anim_set_exec_cb(&animation, set_image_x);
+    lv_anim_set_values(&animation, from, to);
+    lv_anim_set_duration(&animation, WALLPAPER_VIEW_SETTLE_MS);
+    lv_anim_set_path_cb(&animation, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&animation, navigation_settle_ready);
+    lv_anim_set_deleted_cb(&animation, navigation_animation_deleted);
+    lv_anim_set_user_data(&animation, context);
+    if (lv_anim_start(&animation) == NULL) {
+        lv_free(context);
+        return false;
+    }
+    return true;
+}
+
+static void navigation_fail_queued_start(
+    const wallpaper_navigation_tuple_t *captured)
+{
+    cancel_animations();
+    navigation_retire_without_terminal(captured);
+    navigation_stop_local(false, NULL);
+    complete_interaction();
+}
+
 bool wallpaper_view_present_queued(
     const wallpaper_view_navigation_presentation_t *presentation)
 {
@@ -601,19 +881,22 @@ bool wallpaper_view_present_queued(
         presentation->target.descriptor == NULL ||
         presentation->target.item_id == 0U ||
         (presentation->target.direction != -1 &&
-         presentation->target.direction != 1) ||
-        (s_settling && (s_vertical_settling || s_settle_commits))) {
+         presentation->target.direction != 1)) {
+        return false;
+    }
+    const wallpaper_navigation_tuple_t captured =
+        navigation_tuple_from_presentation(presentation);
+    if ((s_navigation_last_terminal_valid &&
+         navigation_tuple_equal(
+             &s_navigation_last_terminal, &captured)) ||
+        (s_settling &&
+         (s_vertical_settling || s_settle_commits))) {
         return false;
     }
     if (s_settling) {
         if (s_navigation_preview.result !=
                 WALLPAPER_NAV_PREVIEW_DEFERRED ||
-            s_navigation_terminal_seen ||
-            presentation->session_epoch !=
-                s_navigation_preview.session_epoch ||
-            presentation->gesture_id != s_navigation_gesture_id ||
-            presentation->presentation_generation !=
-                s_navigation_presentation_generation) {
+            !navigation_active_matches(&captured)) {
             return false;
         }
         cancel_animations();
@@ -622,6 +905,12 @@ bool wallpaper_view_present_queued(
         s_settle_select_current = false;
         clear_horizontal_neighbor();
         position_horizontal(0);
+    } else if (s_navigation_active.valid &&
+               !navigation_active_matches(&captured)) {
+        return false;
+    }
+    if (!s_navigation_active.valid) {
+        navigation_set_active(&captured, &presentation->target);
     }
     const wallpaper_view_neighbor_t neighbor = {
         .image = presentation->target.descriptor,
@@ -629,8 +918,10 @@ bool wallpaper_view_present_queued(
         .direction = presentation->target.direction,
     };
     if (!bind_horizontal_neighbor(&neighbor)) {
+        navigation_fail_queued_start(&captured);
         return false;
     }
+    navigation_set_active(&captured, &presentation->target);
     s_navigation_preview = (wallpaper_navigation_preview_t){
         .result = WALLPAPER_NAV_PREVIEW_READY,
         .neighbor = presentation->target,
@@ -640,7 +931,6 @@ bool wallpaper_view_present_queued(
     s_navigation_gesture_id = presentation->gesture_id;
     s_navigation_presentation_generation =
         presentation->presentation_generation;
-    s_navigation_terminal_seen = false;
     s_navigation_accepted = true;
     s_release_pending = false;
     s_settling = true;
@@ -650,21 +940,17 @@ bool wallpaper_view_present_queued(
     s_interaction_active = true;
     s_active_horizontal_settle_generation =
         next_horizontal_settle_generation();
+    s_active_navigation_animation_token =
+        next_navigation_animation_token();
     const int32_t extent = wallpaper_view_extent();
     const int32_t origin = presentation->target.direction > 0
         ? extent : -extent;
-    if (!start_queued_x_animation(
-            s_neighbor_image, origin, 0, NULL, 0U) ||
-        !start_queued_x_animation(
+    if (!start_navigation_completion_animation(
             s_current_image, 0,
-            presentation->target.direction > 0 ? -extent : extent,
-            settle_ready, s_active_horizontal_settle_generation)) {
-        cancel_animations();
-        s_settling = false;
-        s_settle_commits = false;
-        s_settle_select_current = false;
-        clear_horizontal_neighbor();
-        position_horizontal(0);
+            presentation->target.direction > 0 ? -extent : extent) ||
+        !start_queued_x_animation(
+            s_neighbor_image, origin, 0, NULL, 0U)) {
+        navigation_fail_queued_start(&captured);
         return false;
     }
     return true;
@@ -675,16 +961,20 @@ wallpaper_view_cancel_navigation_presentation(
     wallpaper_navigation_preempt_reason_t reason)
 {
     (void)reason;
+    if (!s_navigation_active.valid) {
+        return WALLPAPER_NAV_PRESENTATION_PREEMPTED;
+    }
+    const wallpaper_navigation_tuple_t captured =
+        s_navigation_active.tuple;
+    const wallpaper_navigation_terminal_notification_t notification =
+        navigation_terminal_once(
+            &captured, WALLPAPER_NAV_PRESENTATION_PREEMPTED);
     (void)next_horizontal_settle_generation();
     cancel_animations();
-    s_settling = false;
-    s_vertical_settling = false;
-    s_settle_commits = false;
-    s_settle_select_current = false;
-    position_horizontal(0);
-    clear_horizontal_neighbor();
-    navigation_terminal_once(WALLPAPER_NAV_PRESENTATION_PREEMPTED);
+    navigation_clear_active();
+    navigation_stop_local(false, NULL);
     complete_interaction();
+    navigation_dispatch_terminal(&notification);
     return WALLPAPER_NAV_PRESENTATION_PREEMPTED;
 }
 
@@ -907,7 +1197,14 @@ static void resolve_navigation_release(void)
     if (s_navigation_presentation_generation == 0U) {
         ++s_navigation_presentation_generation;
     }
-    s_navigation_terminal_seen = false;
+    const wallpaper_navigation_tuple_t captured = {
+        .session_epoch = s_navigation_preview.session_epoch,
+        .gesture_id = s_navigation_gesture_id,
+        .presentation_generation =
+            s_navigation_presentation_generation,
+    };
+    navigation_set_active(
+        &captured, &s_navigation_preview.neighbor);
     const wallpaper_navigation_release_result_t result =
         s_callbacks->navigation_release(
             s_navigation_gesture_id,
@@ -919,7 +1216,11 @@ static void resolve_navigation_release(void)
     if (result == WALLPAPER_NAV_RELEASE_SUBMITTED_READY ||
         result == WALLPAPER_NAV_RELEASE_QUEUED_READY) {
         begin_horizontal_settle(true);
+    } else if (result ==
+               WALLPAPER_NAV_RELEASE_QUEUED_DEFERRED) {
+        begin_horizontal_settle(false);
     } else {
+        navigation_retire_without_terminal(&captured);
         begin_horizontal_settle(false);
     }
 }
@@ -995,18 +1296,17 @@ static void interrupt_settle_for_new_gesture(void)
         !s_vertical_settling) {
         const bool committed = s_settle_commits;
         cancel_animations();
-        s_settling = false;
-        s_settle_commits = false;
-        s_settle_select_current = false;
-        if (committed) {
-            promote_navigation_target();
-            navigation_terminal_once(
-                WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED);
+        if (committed && s_navigation_active.valid) {
+            const wallpaper_navigation_tuple_t captured =
+                s_navigation_active.tuple;
+            navigation_finish_active(
+                &captured,
+                WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED,
+                true);
         } else {
-            clear_horizontal_neighbor();
-            position_horizontal(0);
+            navigation_stop_local(false, NULL);
+            complete_interaction();
         }
-        complete_interaction();
         return;
     }
     const bool vertical_settle = s_vertical_settling;
@@ -2259,7 +2559,7 @@ void wallpaper_view_cancel_input(void)
     s_navigation_preview_valid = false;
     s_navigation_gesture_active = false;
     s_navigation_release_ms = 0U;
-    s_navigation_terminal_seen = true;
+    navigation_clear_active();
     s_delete_reveal_requested = false;
     s_release_pending = false;
     s_release_wants_commit = false;
@@ -2314,7 +2614,7 @@ void wallpaper_view_stop(void)
     s_navigation_preview_valid = false;
     s_navigation_gesture_active = false;
     s_navigation_release_ms = 0U;
-    s_navigation_terminal_seen = true;
+    navigation_clear_active();
     s_delete_reveal_requested = false;
     s_reveal_intent = WALLPAPER_REVEAL_INTENT_IDLE;
     s_reveal_generation = 0U;

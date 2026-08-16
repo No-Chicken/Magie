@@ -22,6 +22,8 @@ $wallpaperViewHeader = Get-Content -Raw (
     "$projectRoot/components/ui/apps/wallpaper/wallpaper_view.h")
 $wallpaperController = Get-Content -Raw (
     "$projectRoot/components/ui/apps/wallpaper/wallpaper_controller.c")
+$wallpaperBindings = Get-Content -Raw (
+    "$projectRoot/tests/host/app_interaction_bindings_test.c")
 $ui = (Get-ChildItem "$projectRoot/components/ui" -Recurse -File `
     -Include *.c,*.h | ForEach-Object {
         Get-Content -Raw $_.FullName
@@ -169,6 +171,31 @@ if ($wallpaperView -notmatch '\bnavigation_terminal_once\s*\(' -or
     $wallpaperView -notmatch '\blv_tick_get\s*\(') {
     throw 'Task 3 View local presentation seam is incomplete'
 }
+foreach ($identityFence in @(
+    'wallpaper_navigation_tuple_t',
+    's_navigation_active',
+    's_navigation_last_terminal',
+    's_navigation_animation_token',
+    'navigation_animation_context_matches',
+    'navigation_animation_deleted'
+)) {
+    if (-not $wallpaperView.Contains($identityFence)) {
+        throw "Task 3 View tuple/token identity fence missing: $identityFence"
+    }
+}
+if ($wallpaperView.Contains('s_navigation_terminal_seen')) {
+    throw 'Task 3 View retained mutable terminal-only generation fence'
+}
+foreach ($identityTest in @(
+    'test_failed_queued_presentation_retires_identity',
+    'test_navigation_tuple_replay_and_uint32_wrap_are_fenced',
+    'test_navigation_callback_compares_each_tuple_field',
+    'test_terminal_callback_reentry_preserves_new_presentation'
+)) {
+    if (-not $wallpaperBindings.Contains($identityTest)) {
+        throw "Task 3 View identity regression coverage missing: $identityTest"
+    }
+}
 foreach ($compatibilityContract in @(
     'swipe_begin', 'transition_complete', 'transition_cancel'
 )) {
@@ -192,5 +219,6 @@ if ($wallpaperController -match
 Write-Output (
     'EEBADGE_WALLPAPER_SINGLE_OWNER_NAVIGATION_OK ' +
     'lane=8 fifo=durable owner=task atomic=reserve-first ' +
-    'runtime=lookup-pure view=presentation-local compatibility=retained ' +
+    'runtime=lookup-pure view=presentation-local+tuple-token-fenced ' +
+    'compatibility=retained ' +
     'ui_boundary=public')
