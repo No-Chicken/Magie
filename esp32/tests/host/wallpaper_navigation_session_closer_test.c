@@ -71,6 +71,42 @@ static void test_end_retry_gates_successor_begin(void)
            WALLPAPER_SESSION_CLOSER_IDLE);
 }
 
+static void test_delayed_successor_can_end_after_predecessor_terminal(void)
+{
+    reset_fake();
+    wallpaper_navigation_session_closer_init();
+    assert(wallpaper_navigation_session_closer_request_begin(11U, 100U));
+    wallpaper_navigation_session_closer_observe_active(11U, 101U);
+    assert(wallpaper_navigation_session_closer_request_end(11U, 102U));
+    wallpaper_navigation_session_closer_state_t state =
+        wallpaper_navigation_session_closer_get_state();
+    assert(state.phase == WALLPAPER_SESSION_CLOSER_IDLE);
+    assert(state.ending_epoch == 11U);
+    assert(state.successor_epoch == 0U);
+
+    assert(wallpaper_navigation_session_closer_request_begin(12U, 200U));
+    const bool accepted =
+        wallpaper_navigation_session_closer_request_end(12U, 201U);
+    assert(s_count == 4U);
+    assert(accepted);
+    assert(s_log[0].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(s_log[0].payload.wallpaper_navigation_session.session_epoch ==
+           11U);
+    assert(s_log[1].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END);
+    assert(s_log[1].payload.wallpaper_navigation_session.session_epoch ==
+           11U);
+    assert(s_log[2].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN);
+    assert(s_log[2].payload.wallpaper_navigation_session.session_epoch ==
+           12U);
+    assert(s_log[3].type ==
+           APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END);
+    assert(s_log[3].payload.wallpaper_navigation_session.session_epoch ==
+           12U);
+}
+
 static void test_leave_during_begin_retry_closes_before_reentry(void)
 {
     reset_fake();
@@ -377,6 +413,7 @@ static void test_timer_identity_exhaustion_is_permanent_and_aba_safe(void)
 int main(void)
 {
     test_end_retry_gates_successor_begin();
+    test_delayed_successor_can_end_after_predecessor_terminal();
     test_leave_during_begin_retry_closes_before_reentry();
     test_leave_during_begin_echo_closes_before_reentry();
     test_echo_timeout_destroy_and_reentry_closes_old_visit();

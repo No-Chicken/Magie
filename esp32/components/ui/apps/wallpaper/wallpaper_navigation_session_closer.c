@@ -204,6 +204,7 @@ bool wallpaper_navigation_session_closer_request_begin(
     if (s_state.phase != WALLPAPER_SESSION_CLOSER_IDLE) {
         return false;
     }
+    s_state.ending_epoch = 0U;
     s_state.successor_epoch = successor_epoch;
     s_state.phase = WALLPAPER_SESSION_CLOSER_BEGIN_RETRY;
     s_state.attempts = 0U;
