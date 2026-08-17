@@ -10443,6 +10443,71 @@ static void test_navigation_rebind_settlement_retry_lifecycle(void) {
     fixture_close();
 }
 
+static void test_navigation_rebind_destroy_only_retry_lifecycle(void) {
+    ui_wallpaper_rebind_modal_reset();
+    fixture_open(3);
+    lv_obj_t *old_sensor=modal_settings_sensor();
+    wallpaper_surface_t *old_surface=wallpaper_view_surface();
+    wallpaper_press(old_surface->root,180,150);
+    wallpaper_move(old_surface->root,180,222);
+    s_command_post_result=ESP_FAIL;
+    app_ui_msg_t old_modal=armed_rebind_state(
+        s_navigation_last_message,s_navigation_last_message.sequence+1U);
+    wallpaper_controller_state(&old_modal);
+    ui_wallpaper_rebind_modal_state(&old_modal);
+    assert(fake_lvgl_live_timer_count()==1U);
+    assert(fake_lvgl_live_timer_period_ms()==20U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(old_sensor));
+    fake_lvgl_capture_next_deleted_timer();
+
+    wallpaper_controller_destroy();
+    assert(fake_lvgl_live_timer_count()==0U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(!modal_settings_blocked(old_sensor));
+    lv_obj_delete(s_fixture_screen);
+    s_fixture_screen=NULL;
+    ui_wallpaper_rebind_modal_reset();
+    ui_global_settings_sheet_deinit();
+
+    fixture_open_preserving_stale_callbacks(3);
+    lv_obj_t *fresh_sensor=modal_settings_sensor();
+    wallpaper_surface_t *fresh_surface=wallpaper_view_surface();
+    wallpaper_press(fresh_surface->root,180,150);
+    wallpaper_move(fresh_surface->root,180,222);
+    s_command_post_result=ESP_FAIL;
+    app_ui_msg_t fresh_modal=armed_rebind_state(
+        s_navigation_last_message,s_navigation_last_message.sequence+1U);
+    wallpaper_controller_state(&fresh_modal);
+    ui_wallpaper_rebind_modal_state(&fresh_modal);
+    assert(fake_lvgl_live_timer_count()==1U);
+    assert(fake_lvgl_live_timer_period_ms()==20U);
+    const uint32_t close_count=
+        s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_CLOSE];
+    const void *fresh_cover=
+        fake_lvgl_image_source(fresh_surface->current_image);
+    assert(fresh_cover!=NULL);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(fresh_sensor));
+
+    fake_lvgl_replay_last_deleted_timer_on_only_live_timer();
+    assert(fake_lvgl_live_timer_count()==1U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_CLOSE]==close_count);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(fresh_sensor));
+    assert(fake_lvgl_image_source(fresh_surface->current_image)==fresh_cover);
+
+    s_command_post_result=ESP_OK;
+    fake_lvgl_fire_timers();
+    assert(fake_lvgl_live_timer_count()==0U);
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_DELETE_CLOSE]==close_count+1U);
+    assert(!ui_wallpaper_rebind_modal_visible());
+    assert(modal_settings_blocked(fresh_sensor));
+    assert(fake_lvgl_image_source(fresh_surface->current_image)==fresh_cover);
+    ui_wallpaper_rebind_modal_reset();
+    fixture_close();
+}
+
 static void test_navigation_rapid_preview_chain_matches_commit_targets(void) {
     const int8_t second_directions[] = {+1,-1};
     for(size_t case_index=0U;case_index<2U;++case_index) {
@@ -11409,6 +11474,7 @@ static void run_task4_navigation_production_model(void) {
     test_navigation_new_visit_build_reclaims_commit();
     test_navigation_one_item_and_load_failure_rebound();
     test_navigation_rebind_settlement_retry_lifecycle();
+    test_navigation_rebind_destroy_only_retry_lifecycle();
     test_navigation_rapid_preview_chain_matches_commit_targets();
     test_navigation_presentation_replacement_precedes_matching_receipt();
     test_navigation_synchronous_post_failure_rolls_back_release();
@@ -11486,7 +11552,7 @@ static const task4_legacy_test_disposition_t s_task4_legacy_dispositions[]
     {"rebind delete close retry",TASK4_LEGACY_TEST_MIGRATED,"test_rebind_delete_close_retries_and_rejects_late_revealed","test_navigation_preemption_invalidation_and_reentry_matrix"},
     {"rebind move exhaustion",TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY,"test_rebind_move_cancel_retry_exhaustion_aborts_request","APP_UI_CMD_WALLPAPER_SELECT"},
     {"rebind close exhaustion",TASK4_LEGACY_TEST_MIGRATED,"test_rebind_delete_close_retry_exhaustion_aborts_request","test_navigation_preemption_invalidation_and_reentry_matrix"},
-    {"rebind stale settlement timer",TASK4_LEGACY_TEST_MIGRATED,"test_rebind_settlement_retry_lifecycle_rejects_late_timer","test_navigation_rebind_settlement_retry_lifecycle"},
+    {"rebind stale settlement timer",TASK4_LEGACY_TEST_MIGRATED,"test_rebind_settlement_retry_lifecycle_rejects_late_timer","test_navigation_rebind_destroy_only_retry_lifecycle"},
     {"cached event chain",TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY,"test_wallpaper_real_horizontal_cached_event_chain","APP_UI_CMD_WALLPAPER_NEXT_PAGE"},
     {"cached drag loader",TASK4_LEGACY_TEST_MIGRATED,"test_wallpaper_cached_drag_has_no_loader_calls","test_navigation_rapid_preview_chain_matches_commit_targets"},
     {"cancel then gesture",TASK4_LEGACY_TEST_TASK5_POSITIVE_DEPENDENCY,"test_wallpaper_real_horizontal_cancel_and_new_gesture","APP_UI_CMD_WALLPAPER_NEXT_PAGE"},

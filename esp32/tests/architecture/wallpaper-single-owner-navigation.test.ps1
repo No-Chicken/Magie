@@ -332,6 +332,7 @@ function Assert-ProductionModelRunner([string]$Source) {
         'test_navigation_deadline_and_uncertainty_matrix();',
         'test_navigation_preemption_invalidation_and_reentry_matrix();',
         'test_navigation_rebind_settlement_retry_lifecycle();',
+        'test_navigation_rebind_destroy_only_retry_lifecycle();',
         'test_navigation_one_item_and_load_failure_rebound();',
         'test_navigation_rebind_promotes_committed_settle_and_next_preview();',
         'test_navigation_replacement_retires_post_retry_before_receipt();',
@@ -372,7 +373,8 @@ foreach($enabledRegression in @(
     'test_wallpaper_deferred_failed_selection_deletes_visible_fallback();',
     'test_navigation_new_visit_build_reclaims_commit();',
     'test_navigation_one_item_and_load_failure_rebound();',
-    'test_navigation_rebind_settlement_retry_lifecycle();')) {
+    'test_navigation_rebind_settlement_retry_lifecycle();',
+    'test_navigation_rebind_destroy_only_retry_lifecycle();')) {
     if($wallpaperBindings -notmatch ('(?m)^\s{4}'+[regex]::Escape($enabledRegression)+'\s*$')) {
         throw "Required enabled regression is not called: $enabledRegression"
     }
@@ -436,7 +438,7 @@ if(@($actualLegacyTests|Select-Object -Unique).Count-ne 41 -or
 }
 $requiredExactMigrations=@{
     'test_rebind_settlement_retry_lifecycle_rejects_late_timer'=
-        'test_navigation_rebind_settlement_retry_lifecycle'
+        'test_navigation_rebind_destroy_only_retry_lifecycle'
     'test_wallpaper_real_one_item_and_load_failure_rebound'=
         'test_navigation_one_item_and_load_failure_rebound'
 }
