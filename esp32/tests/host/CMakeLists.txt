@@ -332,6 +332,21 @@ target_sources(app_interaction_bindings_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_runtime_command_router.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c)
 
+get_target_property(APP_INTERACTION_SOURCES app_interaction_bindings_test SOURCES)
+list(FIND APP_INTERACTION_SOURCES
+    "${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_controller.c"
+    CONTROLLER_SOURCE_INDEX)
+list(FIND APP_INTERACTION_SOURCES
+    "${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c"
+    CLOSER_SOURCE_INDEX)
+list(FIND APP_INTERACTION_SOURCES
+    "${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c"
+    DIGEST_SOURCE_INDEX)
+if(CONTROLLER_SOURCE_INDEX LESS 0 OR CLOSER_SOURCE_INDEX LESS 0 OR
+   DIGEST_SOURCE_INDEX LESS 0)
+    message(FATAL_ERROR "app_interaction must link real controller/closer/digest")
+endif()
+
 target_compile_features(app_interaction_bindings_test PRIVATE c_std_11)
 target_compile_options(app_interaction_bindings_test PRIVATE
     -Wall -Wextra -Werror)

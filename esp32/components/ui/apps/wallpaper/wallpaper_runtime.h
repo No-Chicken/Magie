@@ -13,16 +13,6 @@ extern "C" {
 #endif
 
 #define WALLPAPER_RUNTIME_CACHE_SLOTS 3U
-#define WALLPAPER_RUNTIME_ACK_TIMEOUT_MS 500U
-
-typedef enum {
-    WALLPAPER_TRANSACTION_IDLE = 0,
-    WALLPAPER_TRANSACTION_MOVE_PENDING,
-    WALLPAPER_TRANSACTION_ACKNOWLEDGED,
-    WALLPAPER_TRANSACTION_SELECT_POSTED,
-    WALLPAPER_TRANSACTION_CANCEL_PENDING,
-    WALLPAPER_TRANSACTION_CANCEL_POSTED,
-} wallpaper_transaction_phase_t;
 
 typedef enum {
     WALLPAPER_CACHE_EMPTY = 0,
@@ -147,25 +137,12 @@ typedef struct {
     wallpaper_surface_t *surface;
     wallpaper_surface_callbacks_t replaced_surface_callbacks;
     uint32_t state_sequence;
-    uint32_t command_sequence;
-    uint32_t pending_item_id;
-    uint32_t cancel_item_id;
-    uint32_t cancel_started_sequence;
-    uint32_t fallback_item_id;
-    uint32_t fallback_source_item_id;
-    uint64_t pending_started_ms;
-    uint16_t fallback_visible_index;
-    wallpaper_transaction_phase_t transaction_phase;
-    int8_t pending_direction;
     bool initialized;
     bool state_seen;
     bool state_reconcile_pending;
     bool obscured;
-    bool fallback_select_posted;
-    bool management_visual_committed;
     bool local_image_error;
     lv_timer_t *cache_warm_timer;
-    lv_timer_t *fallback_retry_timer;
     uint32_t cache_warm_timer_generation;
     wallpaper_runtime_cache_observer_t cache_observer;
     void *cache_observer_context;
@@ -208,11 +185,6 @@ wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_neighbor(
 wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_item(
     const wallpaper_runtime_t *runtime, uint32_t item_id,
     wallpaper_runtime_neighbor_t *item);
-bool wallpaper_runtime_move(
-    wallpaper_runtime_t *runtime, int8_t direction,
-    wallpaper_runtime_neighbor_t *neighbor);
-bool wallpaper_runtime_transition(
-    wallpaper_runtime_t *runtime, uint32_t item_id, bool committed);
 bool wallpaper_runtime_snapshot(
     const wallpaper_runtime_t *runtime,
     wallpaper_runtime_snapshot_t *snapshot);

@@ -47,11 +47,6 @@ bool wallpaper_state_open_app(wallpaper_state_t *state);
 bool wallpaper_state_back_home(wallpaper_state_t *state);
 bool wallpaper_state_select_item(
     wallpaper_state_t *state, uint32_t item_id);
-bool wallpaper_state_focus_next(wallpaper_state_t *state);
-bool wallpaper_state_focus_previous(wallpaper_state_t *state);
-bool wallpaper_state_finish_transition(
-    wallpaper_state_t *state, uint32_t target_item_id);
-void wallpaper_state_cancel_transition(wallpaper_state_t *state);
 bool wallpaper_state_set_ble_status(
     wallpaper_state_t *state, uint8_t lifecycle, uint8_t status,
     const char *passkey_text, uint16_t error_code,

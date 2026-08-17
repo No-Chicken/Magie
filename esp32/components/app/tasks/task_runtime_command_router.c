@@ -47,11 +47,6 @@ bool task_runtime_route_ui_command(
         return sinks->page_overwrite != NULL &&
                sinks->page_overwrite(sinks->page_context, command);
     }
-    if (wallpaper && command->type == APP_UI_CMD_WALLPAPER_SELECT) {
-        return sinks->selection_overwrite != NULL &&
-               sinks->selection_overwrite(
-                   sinks->selection_context, command);
-    }
     if (wallpaper &&
         command->type == APP_UI_CMD_WALLPAPER_PLAYBACK_STOP) {
         const app_ui_command_t routed = ordered_command(command, sinks);

@@ -1063,6 +1063,27 @@ set_source_files_properties(
         -Invalid $true `
         -RelativePath 'components/other/components/app/CMakeLists.txt' `
         -CMake $postCommandFixture
+    $uiTracePostFixture = @'
+idf_component_register(SRCS ui.c REQUIRES lvgl)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    EEBADGE_NAVIGATION_TRACE=1)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    idf_build_get_property(python PYTHON)
+    add_custom_command(OUTPUT generated.c COMMAND ${python} generate.py)
+endif()
+'@
+    Test-RegistrationFixture -Name 'ui-reviewed-trace-post-command' `
+        -Invalid $false -Sources @('ui.c') -Requires @('lvgl') `
+        -RelativePath 'components/ui/CMakeLists.txt' `
+        -CMake $uiTracePostFixture
+    Test-RegistrationFixture -Name 'ui-mutated-trace-post-command' `
+        -Invalid $true -RelativePath 'components/ui/CMakeLists.txt' `
+        -CMake ($uiTracePostFixture.Replace(
+            'EEBADGE_NAVIGATION_TRACE=1',
+            'EEBADGE_NAVIGATION_TRACE=0'))
+    Test-RegistrationFixture -Name 'ui-unreviewed-post-command' `
+        -Invalid $true -RelativePath 'components/ui/CMakeLists.txt' `
+        -CMake ($uiTracePostFixture + "`nadd_library(unreviewed STATIC bad.c)")
     foreach ($invalidFixture in @(
         @{ Name = 'conditional'; Text = @'
 if(CONFIG_WALLPAPER)
@@ -1218,8 +1239,8 @@ if ($rebindModalText -match
     throw 'Global rebind modal crossed its typed value/hold-command boundary'
 }
 if ($uiSourceText -notmatch (
-        '(?s)app_registry_route_state\s*\(\s*&msg\s*\).*?' +
-        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)') -or
+        '(?s)app_registry_route_state\s*\(\s*&(?:msg|message)\s*\).*?' +
+        'ui_wallpaper_rebind_modal_state\s*\(\s*&(?:msg|message)\s*\)') -or
     $uiSourceText -match '\bwallpaper_app_state\s*\(' -or
     $controllerText -notmatch '\bwallpaper_controller_visit_active\s*\(' -or
     $settingsBridgeText -match 'wallpaper_root' -or

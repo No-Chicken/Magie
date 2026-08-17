@@ -882,3 +882,9 @@ The current corrective design is
 [`2026-08-15-launcher-root-single-wallpaper-design.md`](../superpowers/specs/2026-08-15-launcher-root-single-wallpaper-design.md).
 The older Wallpaper-root/global-settings design remains frozen historical
 material and is not an active architecture contract.
+
+## Wallpaper navigation final contract
+
+COMMIT and STATUS cross the durable lane. Admission/status uncertainty is serialized by Controller; Task receipt truth is immutable, while projection repair is reported separately as READY or DEGRADED.
+
+Design: [`2026-08-16-wallpaper-single-owner-navigation-design.md`](../superpowers/specs/2026-08-16-wallpaper-single-owner-navigation-design.md).

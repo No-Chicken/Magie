@@ -305,7 +305,7 @@ if ($bindings -match '\bwallpaper_runtime_attach\s*\(') {
     throw 'App test directly attaches a runtime instead of a fresh visit'
 }
 if ([regex]::Matches(
-        $bindings, '\bbuild_and_enter_wallpaper_controller\s*\(').Count -lt 78) {
+        $bindings, '\bbuild_and_enter_wallpaper_controller\s*\(').Count -ne 63) {
     throw 'Successful Wallpaper controller builds did not migrate to enter helper'
 }
 if ([regex]::Matches(
@@ -324,8 +324,8 @@ if ([regex]::IsMatch(
 }
 if ([regex]::Matches(
         $runtimeTest,
-        '\bbuild_and_attach_runtime_surface\s*\(').Count -ne 14) {
-    throw 'Thirteen NULL-attach tests plus helper definition were not migrated'
+        '\bbuild_and_attach_runtime_surface\s*\(').Count -ne 3) {
+    throw 'Final Runtime surface fixtures did not retain explicit attach ownership'
 }
 
 $runtimeConsumers = @(
@@ -351,12 +351,6 @@ if ([regex]::IsMatch(
          ('WALLPAPER_' + 'PRESENTATION_')))) {
     throw 'Wallpaper attach still receives a presentation argument'
 }
-if ([regex]::IsMatch(
-        $runtimeConsumers,
-        'wallpaper_runtime_move\s*\(\s*&?[A-Za-z_][A-Za-z0-9_]*\s*,\s*-?[A-Za-z0-9_]+\s*\)')) {
-    throw 'Two-argument Wallpaper runtime move remains'
-}
-
 $slideAudit = & rg -n `
     '\b(slide_complete|slide_active|slide_visual_committed|slide_count|slide_direction|slides|wallpaper_surface_can_slide|wallpaper_surface_slide)\b|surface_slide_complete|original_slide_complete|test_obscured_cancels_animation_without_clearing_sources' `
     (Join-Path $uiRoot 'apps/wallpaper') `
@@ -421,7 +415,7 @@ foreach ($runtimeContract in @(
 $lookupStart = $runtime.IndexOf(
     'wallpaper_runtime_resolve_neighbor(')
 $lookupEnd = $runtime.IndexOf(
-    'bool wallpaper_runtime_move(', $lookupStart)
+    'bool wallpaper_runtime_snapshot(', $lookupStart)
 if ($lookupStart -lt 0 -or $lookupEnd -le $lookupStart) {
     throw 'Final Runtime lookup implementation region is missing'
 }
@@ -471,15 +465,6 @@ foreach ($identityTest in @(
         throw "Final View identity regression coverage missing: $identityTest"
     }
 }
-foreach ($compatibilityContract in @(
-    'swipe_begin', 'transition_complete', 'transition_cancel',
-    'wallpaper_runtime_move', 'wallpaper_runtime_transition'
-)) {
-    if (-not ($runtimeHeader + "`n" + $viewHeader).Contains(
-            $compatibilityContract)) {
-        throw "Task 3 compatibility contract removed early: $compatibilityContract"
-    }
-}
 foreach ($controllerContract in @(
     '.navigation_preview = navigation_preview',
     '.navigation_release = navigation_release',
@@ -492,6 +477,12 @@ foreach ($controllerContract in @(
     if (-not $controller.Contains($controllerContract)) {
         throw "Task 4 Controller switch missing: $controllerContract"
     }
+}
+if ($controller -notmatch 'wallpaper_controller_prepare_modal_preemption' -or
+    $controller -notmatch 'wallpaper_controller_preempt_navigation' -or
+    $view -notmatch
+        'WALLPAPER_NAV_PREEMPT_SETTINGS|WALLPAPER_NAV_PREEMPT_DELETE') {
+    throw 'Launcher/Settings/delete preemption topology regressed'
 }
 foreach ($oldCaller in @(
     ('wallpaper_runtime_' + 'move'),
@@ -642,6 +633,6 @@ if ([regex]::Matches(
 Write-Output (
     'EEBADGE_LAUNCHER_WALLPAPER_OK root=launcher page=wallpaper ' +
     'runtime=typed-3-slot+pure-lookup surface=lv_image ' +
-    'view=local-presentation+tuple-token-fenced+compat ' +
+    'view=local-presentation+tuple-token-fenced compatibility=removed ' +
     'settings=global+sole+mutation ' +
     'launcher=integration legacy=absent')

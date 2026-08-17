@@ -17,7 +17,7 @@
 #define WALLPAPER_VIEW_COMMIT_PX 80
 #define WALLPAPER_VIEW_DELETE_REVEAL_PX 72
 #define WALLPAPER_VIEW_SETTLE_MS 220U
-#define WALLPAPER_VIEW_ACK_TIMEOUT_MS 500U
+#define WALLPAPER_VIEW_DELETE_ACK_TIMEOUT_MS 500U
 #define WALLPAPER_VIEW_CLOSE_RETRY_MS 100U
 #define WALLPAPER_VIEW_CLOSE_RETRY_LIMIT 3U
 
@@ -54,7 +54,6 @@ typedef struct {
     bool transfer_visible;
     bool empty;
     bool delete_blocked;
-    bool transition_active;
     bool neighbor_failed;
     bool status_visible;
     bool cache_loading;
@@ -70,18 +69,6 @@ typedef struct {
     uint32_t item_id;
     int8_t direction;
 } wallpaper_view_neighbor_t;
-
-typedef struct {
-    const lv_image_dsc_t *neighbor_image;
-    uint32_t neighbor_item_id;
-    uint32_t state_sequence;
-    int8_t neighbor_direction;
-    app_ui_wallpaper_delete_state_t delete_state;
-    bool delete_blocked;
-    bool transition_active;
-    bool target_selected;
-    bool neighbor_failed;
-} wallpaper_view_semantic_ack_t;
 
 typedef enum {
     WALLPAPER_NAV_PREVIEW_READY = 0,
@@ -141,11 +128,6 @@ typedef struct {
         uint32_t presentation_generation,
         wallpaper_navigation_presentation_result_t result,
         void *context);
-    bool (*swipe_begin)(
-        int8_t direction, wallpaper_view_neighbor_t *neighbor,
-        void *context);
-    void (*transition_complete)(uint32_t item_id, void *context);
-    void (*transition_cancel)(uint32_t item_id, void *context);
     bool (*delete_reveal)(void *context);
     void (*delete_tap)(void *context);
     bool (*delete_close)(void *context);
@@ -167,8 +149,6 @@ bool wallpaper_view_render_carousel(
     lv_obj_t *parent, const wallpaper_view_render_data_t *data,
     const wallpaper_view_callbacks_t *callbacks);
 bool wallpaper_view_interaction_active(void);
-void wallpaper_view_apply_semantic_ack(
-    const wallpaper_view_semantic_ack_t *ack);
 bool wallpaper_view_present_queued(
     const wallpaper_view_navigation_presentation_t *presentation);
 wallpaper_navigation_presentation_result_t

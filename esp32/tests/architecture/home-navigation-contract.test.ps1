@@ -159,7 +159,7 @@ if ($modal -notmatch
     throw 'Rebind modal does not explicitly outrank the global Settings sensor'
 }
 if ($uiSource -notmatch
-        '(?s)msg\.type\s*==\s*APP_UI_STATE_WALLPAPER.*?app_registry_route_state\s*\(\s*&msg\s*\).*?ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)' -or
+        '(?s)app_registry_route_state\s*\(\s*&(?:msg|message)\s*\).*?(?:msg|message)\.type\s*==\s*APP_UI_STATE_WALLPAPER.*?ui_wallpaper_rebind_modal_state\s*\(\s*&(?:msg|message)\s*\)' -or
     $modal -notmatch
         '(?s)ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)\s*;\s*if\s*\(\s*!valid\s*\(\s*s_overlay\s*\)\s*&&\s*!ui_global_settings_bridge_prepare_wallpaper_modal\s*\(\s*\)\s*\).*?if\s*\(\s*!create_modal\s*\(\s*\)\s*\)' -or
     $globalSettingsBridge -notmatch

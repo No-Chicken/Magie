@@ -90,9 +90,9 @@ foreach ($forbidden in @('status = "Pairing"', '"Code %.6s"')) {
     }
 }
 if ($uiSource -notmatch (
-        '(?s)if\s*\(\s*msg\.type\s*==\s*APP_UI_STATE_WALLPAPER\s*\)' +
-        '.*?app_registry_route_state\s*\(\s*&msg\s*\).*?' +
-        'ui_wallpaper_rebind_modal_state\s*\(\s*&msg\s*\)')) {
+        '(?s)app_registry_route_state\s*\(\s*&(?:msg|message)\s*\).*?' +
+        'if\s*\(\s*(?:msg|message)\.type\s*==\s*APP_UI_STATE_WALLPAPER\s*\).*?' +
+        'ui_wallpaper_rebind_modal_state\s*\(\s*&(?:msg|message)\s*\)')) {
     throw 'Global modal is not routed independently of the active page'
 }
 if ($modal -notmatch

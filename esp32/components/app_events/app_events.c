@@ -43,12 +43,15 @@ static bool ui_state_is_valid(const app_ui_msg_t *message)
 
 static bool ui_command_is_valid(const app_ui_command_t *command)
 {
-    return command != NULL &&
-           command->version == APP_UI_COMMAND_VERSION &&
+    if (command == NULL) {
+        return false;
+    }
+    const int type = (int)command->type;
+    return command->version == APP_UI_COMMAND_VERSION &&
            command->size == sizeof(*command) &&
            app_id_is_valid(command->app_id) &&
-           command->type > APP_UI_CMD_NONE &&
-           command->type < APP_UI_CMD_COUNT;
+           type > APP_UI_CMD_NONE && type < APP_UI_CMD_COUNT &&
+           type != 4 && type != 5 && type != 6;
 }
 
 static bool bytes_are_zero(const uint8_t *bytes, size_t byte_count)

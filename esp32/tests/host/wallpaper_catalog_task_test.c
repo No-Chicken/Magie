@@ -51,8 +51,6 @@ static app_ui_wallpaper_carousel_state_t one_item_carousel(
         .previous = only,
         .current = only,
         .next = only,
-        .transition_target_item_id = id,
-        .transition_target_visible_index = 0U,
     };
 }
 
@@ -66,9 +64,31 @@ static app_ui_wallpaper_carousel_state_t three_item_carousel(void)
         .previous = slot(0U, 31U),
         .current = slot(1U, 32U),
         .next = slot(2U, 33U),
-        .transition_target_item_id = 32U,
-        .transition_target_visible_index = 1U,
     };
+}
+
+static void test_carousel_degeneracy_is_stable_projection(void)
+{
+    wallpaper_state_t state;
+    wallpaper_state_init(&state);
+    const app_ui_wallpaper_carousel_state_t one =
+        one_item_carousel(1U, 21U);
+    assert(wallpaper_state_set_carousel(&state, &one));
+    assert(memcmp(&state.carousel, &one, sizeof(one)) == 0);
+
+    const app_ui_wallpaper_slot_t first = slot(0U, 31U);
+    const app_ui_wallpaper_slot_t second = slot(1U, 32U);
+    const app_ui_wallpaper_carousel_state_t two = {
+        .catalog_revision = 2U,
+        .selected_item_id = 32U,
+        .selected_visible_index = 1U,
+        .total_count = 2U,
+        .previous = first,
+        .current = second,
+        .next = first,
+    };
+    assert(wallpaper_state_set_carousel(&state, &two));
+    assert(memcmp(&state.carousel, &two, sizeof(two)) == 0);
 }
 
 static app_ui_msg_t handle_navigation_and_take(
@@ -746,37 +766,6 @@ static void test_busy_commit_observes_without_overwriting_accepted(void)
            APP_UI_WALLPAPER_NAV_REASON_BUSY);
 }
 
-static void test_new_commit_rejects_active_legacy_transition(void)
-{
-    task_wallpaper_t task;
-    prepare_navigation_task(&task, 11U);
-    const app_ui_command_t legacy = APP_UI_COMMAND_INITIALIZER(
-        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_NEXT_PAGE);
-    assert(task_wallpaper_handle_command(&task, &legacy, 10U));
-    assert(task.state.carousel.transition_active == 1U);
-    const app_ui_wallpaper_committed_selection_t committed =
-        task.state.navigation.selection;
-    const app_ui_wallpaper_projection_state_t projection =
-        task.state.navigation.projection;
-    const app_ui_wallpaper_carousel_state_t carousel = task.state.carousel;
-    const uint32_t selected = task_wallpaper_selected_item_id(&task);
-    const uint32_t queue_count = worker_queue_count(&task);
-
-    const app_ui_command_t commit = nav_commit(
-        11U, 51U, 32U, 1U, 33U, 2U, 1, 9U);
-    assert(task_wallpaper_handle_command(&task, &commit, 11U));
-    assert(task.state.navigation.receipt.result ==
-           APP_UI_WALLPAPER_NAV_REJECTED);
-    assert(task.state.navigation.receipt.reason ==
-           APP_UI_WALLPAPER_NAV_REASON_BUSY);
-    assert(memcmp(&task.state.navigation.selection, &committed,
-                  sizeof(committed)) == 0);
-    assert(memcmp(&task.state.navigation.projection, &projection,
-                  sizeof(projection)) == 0);
-    assert(memcmp(&task.state.carousel, &carousel, sizeof(carousel)) == 0);
-    assert(task_wallpaper_selected_item_id(&task) == selected);
-    assert(worker_queue_count(&task) == queue_count);
-}
 
 static void test_navigation_rejection_matrix_without_selection_mutation(void)
 {
@@ -1458,18 +1447,15 @@ static void test_invalidation_backpressure_fences_old_projection(void)
 
         task_wallpaper_worker_result_t invalidation = {
             .catalog_epoch = old.catalog_epoch,
-            .type = variant == 0U
-                ? TASK_WALLPAPER_RESULT_COMMIT_COMPLETE
-                : TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
+            .type = TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
         };
-        if (variant != 0U) {
-            invalidation.payload.catalog_invalidation.reason =
-                variant == 1U
-                    ? TASK_WALLPAPER_CATALOG_INVALIDATED_RESERVE_EVICTION
-                    : TASK_WALLPAPER_CATALOG_INVALIDATED_FACTORY_RESET;
-            invalidation.payload.catalog_invalidation.catalog_revision =
-                10U + variant;
-        }
+        invalidation.payload.catalog_invalidation.reason = variant == 0U
+            ? TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT
+            : variant == 1U
+                ? TASK_WALLPAPER_CATALOG_INVALIDATED_RESERVE_EVICTION
+                : TASK_WALLPAPER_CATALOG_INVALIDATED_FACTORY_RESET;
+        invalidation.payload.catalog_invalidation.catalog_revision =
+            10U + variant;
         assert(task_wallpaper_enqueue_worker_result(
             &task, &invalidation));
         assert(task_wallpaper_tick(&task, 1U));
@@ -1574,65 +1560,6 @@ static void test_worker_dequeue_uses_immutable_command_only(void)
     assert(!task_wallpaper_take_worker_command(&task, &dequeued));
 }
 
-static void test_carousel_degeneracy_and_transition_contract(void)
-{
-    wallpaper_state_t state;
-    wallpaper_state_init(&state);
-    assert(state.carousel.total_count == 0U);
-    assert(state.carousel.previous.valid == 0U);
-    assert(state.carousel.current.valid == 0U);
-    assert(state.carousel.next.valid == 0U);
-
-    app_ui_wallpaper_carousel_state_t one = one_item_carousel(7U, 11U);
-    assert(wallpaper_state_set_carousel(&state, &one));
-    assert(state.carousel.catalog_revision == 7U);
-    assert(state.carousel.previous.item.item_id == 11U);
-    assert(state.carousel.current.item.item_id == 11U);
-    assert(state.carousel.next.item.item_id == 11U);
-
-    app_ui_wallpaper_carousel_state_t invalid_one = one;
-    invalid_one.next.item.item_id = 12U;
-    const wallpaper_state_t before_invalid = state;
-    assert(!wallpaper_state_set_carousel(&state, &invalid_one));
-    assert(memcmp(&state, &before_invalid, sizeof(state)) == 0);
-
-    app_ui_wallpaper_carousel_state_t two = {
-        .catalog_revision = 8U,
-        .selected_item_id = 21U,
-        .selected_visible_index = 0U,
-        .total_count = 2U,
-        .previous = slot(1U, 22U),
-        .current = slot(0U, 21U),
-        .next = slot(1U, 22U),
-        .transition_target_item_id = 21U,
-        .transition_target_visible_index = 0U,
-    };
-    assert(wallpaper_state_set_carousel(&state, &two));
-    assert(wallpaper_state_focus_next(&state));
-    assert(state.carousel.transition_active == 1U);
-    assert(state.carousel.transition_direction == 1);
-    assert(state.carousel.transition_target_item_id == 22U);
-    assert(state.carousel.catalog_revision == 8U);
-    assert(!wallpaper_state_finish_transition(&state, 21U));
-    assert(wallpaper_state_finish_transition(&state, 22U));
-    assert(state.carousel.catalog_revision == 8U);
-
-    app_ui_wallpaper_carousel_state_t three = {
-        .catalog_revision = 9U,
-        .selected_item_id = 32U,
-        .selected_visible_index = 1U,
-        .total_count = 3U,
-        .previous = slot(0U, 31U),
-        .current = slot(1U, 32U),
-        .next = slot(2U, 33U),
-        .transition_target_item_id = 32U,
-        .transition_target_visible_index = 1U,
-    };
-    assert(wallpaper_state_set_carousel(&state, &three));
-    assert(wallpaper_state_focus_previous(&state));
-    assert(state.carousel.transition_target_item_id == 31U);
-    assert(state.carousel.transition_target_visible_index == 0U);
-}
 
 static task_wallpaper_worker_result_t catalog_result(
     const task_wallpaper_worker_command_t *request,
@@ -1776,8 +1703,11 @@ static void test_commit_refresh_retains_selected_item(void)
     const uint64_t epoch = open_catalog_with_selected(&task, 77U);
     const task_wallpaper_worker_result_t committed = {
         .catalog_epoch = epoch,
-        .type = TASK_WALLPAPER_RESULT_COMMIT_COMPLETE,
-        .payload.commit = {.item_id = 99U},
+        .type = TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
+        .payload.catalog_invalidation = {
+            .reason = TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT,
+            .catalog_revision = 10U,
+        },
     };
     assert(task_wallpaper_enqueue_worker_result(&task, &committed));
     assert(task_wallpaper_tick(&task, 3U));
@@ -1862,38 +1792,6 @@ static void test_lifecycle_owner_rejects_unknown_state(void)
            (task_wallpaper_io_owner_t)99);
 }
 
-static void test_select_enqueue_failure_preserves_authoritative_transition(void)
-{
-    task_wallpaper_t task;
-    task_wallpaper_init(&task);
-    const app_ui_wallpaper_carousel_state_t carousel =
-        three_item_carousel();
-    assert(wallpaper_state_set_carousel(&task.state, &carousel));
-    atomic_store_explicit(&task.catalog_epoch, 1U, memory_order_release);
-    atomic_store_explicit(&task.catalog_open, true, memory_order_release);
-
-    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
-        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_NEXT_PAGE);
-    assert(task_wallpaper_handle_command(&task, &command, 1U));
-    const app_ui_wallpaper_carousel_state_t before_select =
-        task.state.carousel;
-    atomic_store_explicit(
-        &task.worker_command_queue.head, 6U, memory_order_release);
-    atomic_store_explicit(
-        &task.worker_command_queue.tail, 0U, memory_order_release);
-    command.type = APP_UI_CMD_WALLPAPER_SELECT;
-    command.payload.wallpaper_select.item_id = 33U;
-    assert(!task_wallpaper_handle_command(&task, &command, 2U));
-    assert(memcmp(&task.state.carousel, &before_select,
-                  sizeof(before_select)) == 0);
-
-    /* A later authoritative cancel must be accepted even while catalog
-     * refresh traffic is saturated; it does not need a worker command. */
-    command.payload.wallpaper_select.item_id =
-        task.state.carousel.selected_item_id;
-    assert(task_wallpaper_handle_command(&task, &command, 3U));
-    assert(task.state.carousel.transition_active == 0U);
-}
 
 static void test_catalog_invalidation_preserves_selection_and_reloads(void)
 {
@@ -1921,29 +1819,6 @@ static void test_catalog_invalidation_preserves_selection_and_reloads(void)
     assert(task.state.carousel.selected_item_id == 77U);
 }
 
-static void test_commit_invalidation_preserves_selection_and_reloads(void)
-{
-    task_wallpaper_t task;
-    task_wallpaper_init(&task);
-    const uint64_t epoch = open_catalog_with_selected(&task, 77U);
-    const task_wallpaper_worker_result_t invalidated = {
-        .catalog_epoch = epoch,
-        .type = TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
-        .payload.catalog_invalidation = {
-            .reason = TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT,
-            .catalog_revision = 10U,
-        },
-    };
-    assert(task_wallpaper_enqueue_worker_result(&task, &invalidated));
-    assert(task_wallpaper_tick(&task, 3U));
-
-    task_wallpaper_worker_command_t refresh;
-    assert(task_wallpaper_take_worker_command(&task, &refresh));
-    assert(refresh.type == TASK_WALLPAPER_WORKER_LOAD_CAROUSEL);
-    assert(refresh.item_id == 77U);
-    assert(refresh.selected_visible_index == 0U);
-    assert(task.state.carousel.selected_item_id == 77U);
-}
 
 static void test_factory_reset_invalidation_clears_catalog_and_playback(void)
 {
@@ -2192,7 +2067,6 @@ int main(void)
     test_navigation_duplicate_republish_and_digest_conflict();
     test_invalid_duplicate_cannot_replay_canonical_receipt();
     test_busy_commit_observes_without_overwriting_accepted();
-    test_new_commit_rejects_active_legacy_transition();
     test_navigation_rejection_matrix_without_selection_mutation();
     test_navigation_projection_deadline_1499_1500_and_three_attempts();
     test_navigation_degraded_receipt_is_immutable_during_repair();
@@ -2205,15 +2079,13 @@ int main(void)
     test_invalidation_backpressure_fences_old_projection();
     test_exhausted_fence_uses_generation_and_worker_sequence();
     test_worker_dequeue_uses_immutable_command_only();
-    test_carousel_degeneracy_and_transition_contract();
+    test_carousel_degeneracy_is_stable_projection();
     test_catalog_and_radio_lifecycles_are_independent();
     test_commit_refresh_retains_selected_item();
     test_radio_updates_preserve_ui_local_errors();
     test_immutable_delete_preserves_result_slot_backpressure();
     test_lifecycle_owner_rejects_unknown_state();
-    test_select_enqueue_failure_preserves_authoritative_transition();
     test_catalog_invalidation_preserves_selection_and_reloads();
-    test_commit_invalidation_preserves_selection_and_reloads();
     test_factory_reset_invalidation_clears_catalog_and_playback();
     test_factory_invalidation_fences_old_catalog_under_backpressure();
     test_leave_reserves_playback_and_radio_teardown_commands();

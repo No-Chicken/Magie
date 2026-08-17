@@ -10,8 +10,6 @@ typedef struct {
     size_t normal_count;
     app_ui_command_t page;
     bool page_valid;
-    app_ui_command_t selection;
-    bool selection_valid;
     app_ui_command_t playback;
     bool playback_valid;
     app_ui_command_t playback_stop;
@@ -75,15 +73,6 @@ static bool page_overwrite(
     return true;
 }
 
-static bool selection_overwrite(
-    void *context, const app_ui_command_t *command)
-{
-    fake_sinks_t *sinks = context;
-    sinks->selection = *command;
-    sinks->selection_valid = true;
-    return true;
-}
-
 static bool playback_overwrite(
     void *context, const app_ui_command_t *command)
 {
@@ -124,63 +113,57 @@ static uint64_t next_lifecycle_order(void *context)
     return ++sinks->next_order;
 }
 
-int main(void)
+static task_runtime_command_sinks_t final_routes(fake_sinks_t *sinks)
 {
-    fake_sinks_t sinks = {0};
-    const task_runtime_command_sinks_t routes = {
+    return (task_runtime_command_sinks_t){
         .normal_enqueue = normal_enqueue,
-        .normal_context = &sinks,
+        .normal_context = sinks,
         .page_overwrite = page_overwrite,
-        .page_context = &sinks,
-        .selection_overwrite = selection_overwrite,
-        .selection_context = &sinks,
+        .page_context = sinks,
         .playback_overwrite = playback_overwrite,
-        .playback_context = &sinks,
+        .playback_context = sinks,
         .playback_stop_overwrite = playback_stop_overwrite,
-        .playback_stop_context = &sinks,
+        .playback_stop_context = sinks,
         .radio_overwrite = radio_overwrite,
-        .radio_context = &sinks,
+        .radio_context = sinks,
         .radio_stop_overwrite = radio_stop_overwrite,
-        .radio_stop_context = &sinks,
+        .radio_stop_context = sinks,
         .next_lifecycle_order = next_lifecycle_order,
-        .lifecycle_order_context = &sinks,
+        .lifecycle_order_context = sinks,
     };
+}
 
-    const app_ui_command_type_t dedicated_types[] = {
+static void test_navigation_lane_commands_bypass_event_router(void)
+{
+    const app_ui_command_type_t types[] = {
         APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN,
         APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END,
         APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT,
         APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS,
     };
     for (size_t index = 0U;
-         index < sizeof(dedicated_types) / sizeof(dedicated_types[0]);
-         ++index) {
-        app_ui_command_t dedicated = command(dedicated_types[index]);
-        assert(!task_runtime_route_ui_command(&dedicated, &routes));
-        dedicated.app_id = APP_ID_WEATHER;
-        assert(!task_runtime_route_ui_command(&dedicated, &routes));
+         index < sizeof(types) / sizeof(types[0]); ++index) {
+        fake_sinks_t log = {0};
+        const task_runtime_command_sinks_t routes = final_routes(&log);
+        app_ui_command_t value = command(types[index]);
+        assert(!task_runtime_route_ui_command(&value, &routes));
+        assert(log.normal_count == 0U && !log.page_valid &&
+               !log.playback_valid && !log.playback_stop_valid &&
+               !log.radio_valid && !log.radio_stop_valid);
     }
-    assert(sinks.normal_count == 0U);
-    assert(!sinks.page_valid);
-    assert(!sinks.selection_valid);
-    assert(!sinks.playback_valid);
-    assert(!sinks.playback_stop_valid);
-    assert(!sinks.radio_valid);
-    assert(!sinks.radio_stop_valid);
+}
 
-    app_ui_command_t value = command(APP_UI_CMD_WALLPAPER_NEXT_PAGE);
+int main(void)
+{
+    test_navigation_lane_commands_bypass_event_router();
+    fake_sinks_t sinks = {0};
+    const task_runtime_command_sinks_t routes = final_routes(&sinks);
+
+    app_ui_command_t value = command(APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
     assert(task_runtime_route_ui_command(&value, &routes));
     assert(task_runtime_route_ui_command(&value, &routes));
     assert(!task_runtime_route_ui_command(&value, &routes));
     assert(sinks.normal_count == 2U);
-
-    /* NEXT/PREV are advisory motion intents; SELECT is the authoritative
-     * completion/cancellation and must survive normal queue saturation. */
-    value = command(APP_UI_CMD_WALLPAPER_SELECT);
-    value.payload.wallpaper_select.item_id = 101U;
-    assert(task_runtime_route_ui_command(&value, &routes));
-    assert(sinks.selection_valid);
-    assert(sinks.selection.payload.wallpaper_select.item_id == 101U);
 
     /* Wallpaper page intent survives normal-queue overflow so RADIO_START
      * cannot be retained while its required OPEN_APP predecessor is lost. */
@@ -256,24 +239,8 @@ int main(void)
     assert(drained.radio_open);
 
     fake_sinks_t leave_sinks = {0};
-    const task_runtime_command_sinks_t leave_routes = {
-        .normal_enqueue = normal_enqueue,
-        .normal_context = &leave_sinks,
-        .page_overwrite = page_overwrite,
-        .page_context = &leave_sinks,
-        .selection_overwrite = selection_overwrite,
-        .selection_context = &leave_sinks,
-        .playback_overwrite = playback_overwrite,
-        .playback_context = &leave_sinks,
-        .playback_stop_overwrite = playback_stop_overwrite,
-        .playback_stop_context = &leave_sinks,
-        .radio_overwrite = radio_overwrite,
-        .radio_context = &leave_sinks,
-        .radio_stop_overwrite = radio_stop_overwrite,
-        .radio_stop_context = &leave_sinks,
-        .next_lifecycle_order = next_lifecycle_order,
-        .lifecycle_order_context = &leave_sinks,
-    };
+    const task_runtime_command_sinks_t leave_routes =
+        final_routes(&leave_sinks);
     value = command(APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST);
     assert(task_runtime_route_ui_command(&value, &leave_routes));
     value = command(APP_UI_CMD_WALLPAPER_PLAYBACK_STOP);
@@ -293,6 +260,6 @@ int main(void)
     assert(sinks.page.type == APP_UI_CMD_OPEN_APP);
     assert(sinks.radio.type == APP_UI_CMD_WALLPAPER_RADIO_START);
 
-    puts("EEBADGE_TASK_RUNTIME_ROUTER_OK page=latest selection=reliable playback=ordered radio=ordered normal_overflow=isolated");
+    puts("EEBADGE_TASK_RUNTIME_ROUTER_OK page=latest navigation=dedicated playback=ordered radio=ordered normal_overflow=isolated");
     return 0;
 }

@@ -154,11 +154,7 @@ function Get-WallpaperContractViolations {
             'uint16_t\s+total_count\s*;',
             'app_ui_wallpaper_slot_t\s+previous\s*;',
             'app_ui_wallpaper_slot_t\s+current\s*;',
-            'app_ui_wallpaper_slot_t\s+next\s*;',
-            'uint32_t\s+transition_target_item_id\s*;',
-            'uint16_t\s+transition_target_visible_index\s*;',
-            'int8_t\s+transition_direction\s*;',
-            'uint8_t\s+transition_active\s*;'
+            'app_ui_wallpaper_slot_t\s+next\s*;'
         )) {
             if ($carousel.Groups['body'].Value -notmatch $shape) {
                 $violations.Add("CAROUSEL_SHAPE_$shape")
@@ -320,10 +316,10 @@ foreach ($layout in @(
     'sizeof\(app_ui_wallpaper_projection_state_t\)\s*==\s*24U',
     'sizeof\(app_ui_wallpaper_navigation_query_state_t\)\s*==\s*32U',
     'sizeof\(app_ui_wallpaper_navigation_state_t\)\s*==\s*120U',
-    'offsetof\(app_ui_wallpaper_state_t,\s*navigation\)\s*==\s*328U',
-    'sizeof\(app_ui_wallpaper_state_t\)\s*==\s*448U',
+    'offsetof\(app_ui_wallpaper_state_t,\s*navigation\)\s*==\s*320U',
+    'sizeof\(app_ui_wallpaper_state_t\)\s*==\s*440U',
     'sizeof\(app_ui_command_t\)\s*==\s*56U',
-    'sizeof\(app_ui_msg_t\)\s*==\s*472U'
+    'sizeof\(app_ui_msg_t\)\s*==\s*464U'
 )) {
     if ($appEventsTest -notmatch $layout) {
         throw "Wallpaper navigation ABI assertion missing: $layout"
@@ -649,7 +645,9 @@ if ($worker -notmatch (
         'revision_after.*?wallpaper_io_catalog_invalidation_latch') -or
     $worker -notmatch (
         '(?s)static\s+void\s+publish_transfer_state\s*\(.*?' +
-        'TASK_WALLPAPER_RESULT_COMMIT_COMPLETE.*?' +
+        'wallpaper_repository_catalog_revision.*?' +
+        'TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED.*?' +
+        'TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT.*?' +
         'wallpaper_io_catalog_commit_delivery_complete') -or
     $worker -notmatch (
         '(?s)static\s+bool\s+perform_factory_reset\s*\(.*?' +
@@ -701,7 +699,7 @@ if ($brokenCancelMutation -ceq $wallpaperRuntime -or
 foreach ($borrowed in @(
     'const\s+lv_image_dsc_t\s*\*\s*current_image\s*;',
     'const\s+lv_image_dsc_t\s*\*\s*neighbor_image\s*;',
-    'wallpaper_view_neighbor_t\s*\*\s*neighbor',
+    'wallpaper_navigation_preview_t\s*\*\s*preview',
     'bool\s+cache_loading\s*;',
     'bool\s+input_enabled\s*;'
 )) {
@@ -713,14 +711,16 @@ if ($wallpaperView -match
         '\bbsp_wallpaper_image_(?:load_rgb565|release)\s*\(' -or
     $wallpaperView -match '\bblob_key\b' -or
     $wallpaperController -notmatch (
-        '(?s)\.current_image\s*=\s*current\s*,.*?' +
-        '\.neighbor_image\s*=.*?neighbor->descriptor')) {
+        '(?s)wallpaper_runtime_resolve_neighbor\s*\(.*?' +
+        '&preview->neighbor')) {
     throw 'Wallpaper View must borrow descriptors without image ownership'
 }
 foreach ($atomicFence in @(
     'wallpaper_view_interaction_active',
-    'wallpaper_view_apply_semantic_ack',
-    'wallpaper_view_semantic_ack_t',
+    'wallpaper_view_present_queued',
+    'navigation_preview',
+    'navigation_release',
+    'navigation_presentation_terminal',
     's_deferred_state_valid',
     'interaction_complete',
     'deactivate_session',
@@ -744,6 +744,10 @@ foreach ($behavior in @(
 if ($wallpaperViewHeader -notmatch '#include\s+"gesture_router\.h"' -or
     $gestureRouterHeader -notmatch 'GESTURE_ROUTER_DIRECTION_LOCK_PX\s+12') {
     throw 'Wallpaper gesture lock is not backed by the shared 12px arena threshold'
+}
+if($command -notmatch 'APP_UI_CMD_COUNT\s*=\s*31' -or
+   $state -notmatch 'app_ui_wallpaper_navigation_state_t\s+navigation'){
+ throw 'final navigation value contract missing'
 }
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +

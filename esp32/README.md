@@ -251,3 +251,9 @@ Wallpaper 单对象上限为 5 MiB，保留 64 KiB 安全余量，上传 manifes
 1. `components/app/tasks/` 新建纯 task 模块，不自行创建 FreeRTOS task。
 2. 在 `task_runtime.c` 的统一 20 ms loop 中调度并非阻塞发布快照。
 3. 事件 handler 只允许 `xQueueSend(..., 0)`，业务 task 不得调用 LVGL。
+
+## Wallpaper navigation final contract
+
+Wallpaper navigation uses the app_events-owned durable capacity-8 lane; Task owns committed selection and immutable receipts, and Controller owns one active request plus a capacity-32 intent FIFO.
+
+Design: `docs/superpowers/specs/2026-08-16-wallpaper-single-owner-navigation-design.md`.

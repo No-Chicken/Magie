@@ -451,13 +451,15 @@ function Get-EEBadgeComponentRegistration {
             return New-EEBadgeInvalidRegistration -Reason 'post-sequence'
         }
         if ($postRegistrationKind -ceq 'ui' -and
-            ($postCommandCount -ne 4 -or
-             $commands[$lastRegistration + 1].Name -cne 'if' -or
-             $commands[$lastRegistration + 2].Name -cne
-                'idf_build_get_property' -or
+            ($postCommandCount -ne 5 -or
+             $commands[$lastRegistration + 1].Name -cne
+                'target_compile_definitions' -or
+             $commands[$lastRegistration + 2].Name -cne 'if' -or
              $commands[$lastRegistration + 3].Name -cne
-                'add_custom_command' -or
-             $commands[$lastRegistration + 4].Name -cne 'endif')) {
+                 'idf_build_get_property' -or
+             $commands[$lastRegistration + 4].Name -cne
+                 'add_custom_command' -or
+             $commands[$lastRegistration + 5].Name -cne 'endif')) {
             return New-EEBadgeInvalidRegistration -Reason 'post-sequence'
         }
         $variables =
@@ -479,6 +481,20 @@ function Get-EEBadgeComponentRegistration {
             $command = $commands[$index]
             if ($index -gt $lastRegistration) {
                 if ($postRegistrationKind -ceq 'ui') {
+                    if ($index -eq $lastRegistration + 1) {
+                        $post = @($command.Arguments)
+                        if ($post.Count -ne 3 -or
+                            @($post | Where-Object {
+                                $_.Kind -cne 'Bare'
+                            }).Count -gt 0 -or
+                            [string]$post[0].Value -cne '${COMPONENT_LIB}' -or
+                            [string]$post[1].Value -cne 'PRIVATE' -or
+                            [string]$post[2].Value -cne
+                                'EEBADGE_NAVIGATION_TRACE=1') {
+                            return New-EEBadgeInvalidRegistration `
+                                -Reason 'post-ui-trace-definition'
+                        }
+                    }
                     continue
                 }
                 if ($command.Name -ceq 'idf_component_get_property') {

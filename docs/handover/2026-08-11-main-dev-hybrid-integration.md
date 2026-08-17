@@ -262,3 +262,7 @@ Before merge, push or any device command, run from final documentation `HEAD`:
 Do not reuse the historical `7ab09d1` manifests after this docs commit. Keep
 the isolated branch/worktree intact until the user chooses local merge, push/
 pull request, branch retention or discard.
+
+## Wallpaper navigation final contract
+
+The navigation correction is docs/superpowers/specs/2026-08-16-wallpaper-single-owner-navigation-design.md. Launcher remains home, top-edge down opens global Settings, other downward gestures retain delete behavior, and Wallpaper uses native lv_image sources.

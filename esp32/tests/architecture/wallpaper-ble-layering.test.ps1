@@ -15,6 +15,9 @@ $workerHeaderPath = Join-Path $projectRoot (
 $radioStartPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_radio_start.c')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
+$routerPath = Join-Path $projectRoot (
+    'components/app/tasks/task_runtime_command_router.c')
+$eventsPath = Join-Path $projectRoot 'components/app_events/app_events.c'
 $configPath = Join-Path $projectRoot 'sdkconfig.defaults'
 $cmakePath = Join-Path $projectRoot 'components/app/CMakeLists.txt'
 
@@ -103,20 +106,42 @@ $worker = Get-Content -Raw -LiteralPath $workerPath
 $workerHeader = Get-Content -Raw -LiteralPath $workerHeaderPath
 $radioStart = Get-Content -Raw -LiteralPath $radioStartPath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
+$router = Get-Content -Raw -LiteralPath $routerPath
+$events = Get-Content -Raw -LiteralPath $eventsPath
 $cmake = Get-Content -Raw -LiteralPath $cmakePath
 $allBle = $transport + "`n" + $transportHeader
 Assert-BleSecurityContract -Text $transport
 
 $runtimeHandler = Get-CFunctionBody -Text $runtime -Name 'command_event_handler'
-if ($runtimeHandler -match '\(void\)\s*xQueueSend\s*\(' -or
-    $runtime -notmatch '\bxQueueOverwrite\s*\(' -or
-    $runtime -notmatch '\bs_wallpaper_page_queue\b' -or
-    $runtime -notmatch '\bs_wallpaper_selection_queue\b' -or
-    $runtime -notmatch '\bs_playback_stop_queue\b' -or
-    $runtime -notmatch '\bs_playback_lifecycle_queue\b' -or
-    $runtime -notmatch '\bs_radio_stop_queue\b' -or
-    $runtime -notmatch '\bs_radio_lifecycle_queue\b') {
-    throw 'Runtime must retain Wallpaper lifecycle through latest-wins mailboxes'
+if ($runtimeHandler -match '\(void\)\s*xQueueSend\s*\(') {
+    throw 'Runtime must handle command backpressure explicitly'
+}
+if($events -notmatch 'APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY' -or
+   $runtime -notmatch 'app_wallpaper_navigation_take\s*\('){throw 'durable lane missing'}
+if(($runtime+"`n"+$router) -match 's_wallpaper_selection_queue|selection_overwrite'){
+ throw 'selection overwrite lane retained'
+}
+$take=$runtime.IndexOf('app_wallpaper_navigation_take')
+$normalMatch=[regex]::Match($runtime,'xQueueReceive\s*\(\s*s_command_queue')
+$pageMatch=[regex]::Match($runtime,'xQueueReceive\s*\(\s*s_wallpaper_page_queue')
+if(-not $normalMatch.Success -or -not $pageMatch.Success){throw 'runtime drains missing'}
+$normal=$normalMatch.Index;$page=$pageMatch.Index
+if($take -lt 0 -or
+   $take -gt $normal -or $take -gt $page){throw 'durable lane drain order regressed'}
+
+$retiredCommitResult = 'TASK_WALLPAPER_RESULT_' + 'COMMIT_COMPLETE'
+if($worker.Contains($retiredCommitResult)) {
+    throw 'Wallpaper worker retained the legacy commit-complete result'
+}
+$committedStatus = [regex]::Match(
+    $worker,
+    '(?s)status->state\s*==\s*WALLPAPER_STATE_COMMITTED.*?' +
+    'publish_catalog_result\s*\(\s*worker\s*,\s*&invalidated\s*\)')
+if(-not $committedStatus.Success -or
+   $committedStatus.Value -notmatch 'TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED' -or
+   $committedStatus.Value -notmatch 'TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT' -or
+   $committedStatus.Value -notmatch 'wallpaper_repository_catalog_revision') {
+    throw 'Committed upload must publish repository-revision catalog invalidation'
 }
 
 if (-not $workerHeader.Contains('#include "tasks/task_wallpaper.h"')) {

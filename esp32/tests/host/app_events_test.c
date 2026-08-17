@@ -75,7 +75,7 @@ _Static_assert(offsetof(app_ui_wallpaper_slot_t, visible_index) == 0U,
                "Wallpaper slot index offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_slot_t, item) == 4U,
                "Wallpaper slot item offset must remain exact");
-_Static_assert(sizeof(app_ui_wallpaper_carousel_state_t) == 284U,
+_Static_assert(sizeof(app_ui_wallpaper_carousel_state_t) == 276U,
                "Wallpaper carousel must remain exactly three slots");
 _Static_assert(
     offsetof(app_ui_wallpaper_carousel_state_t, catalog_revision) == 0U,
@@ -92,10 +92,6 @@ _Static_assert(
 _Static_assert(
     offsetof(app_ui_wallpaper_carousel_state_t, next) == 188U,
     "Wallpaper next slot offset must remain exact");
-_Static_assert(
-    offsetof(app_ui_wallpaper_carousel_state_t,
-             transition_target_item_id) == 276U,
-    "Wallpaper transition item offset must remain exact");
 _Static_assert(sizeof(app_ui_wallpaper_navigation_session_command_t) == 8U,
                "session payload ABI");
 _Static_assert(sizeof(app_ui_wallpaper_navigation_command_t) == 32U,
@@ -133,46 +129,46 @@ _Static_assert(sizeof(app_ui_wallpaper_navigation_query_state_t) == 32U,
                "query ABI");
 _Static_assert(sizeof(app_ui_wallpaper_navigation_state_t) == 120U,
                "navigation state ABI");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, navigation) == 328U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, navigation) == 320U,
                "navigation append offset");
-_Static_assert(sizeof(app_ui_wallpaper_state_t) == 448U,
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 440U,
                "Wallpaper state ABI size must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t, carousel) == 0U,
                "Wallpaper carousel offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, playback_item_id) == 284U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, playback_item_id) == 276U,
                "Wallpaper playback item offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t,
-                        playback_request_sequence) == 288U,
+                        playback_request_sequence) == 280U,
                "Wallpaper playback sequence offset must remain exact");
 _Static_assert(offsetof(app_ui_wallpaper_state_t,
-                        playback_permission) == 292U,
+                        playback_permission) == 284U,
                "Wallpaper playback permission offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, transfer_received_bytes) == 296U,
+    offsetof(app_ui_wallpaper_state_t, transfer_received_bytes) == 288U,
     "Wallpaper received-byte offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, transfer_total_bytes) == 300U,
+    offsetof(app_ui_wallpaper_state_t, transfer_total_bytes) == 292U,
     "Wallpaper total-byte offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, custom_capacity) == 304U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, custom_capacity) == 296U,
                "Wallpaper custom-capacity offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, error_code) == 306U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, error_code) == 298U,
                "Wallpaper error offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, page) == 308U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, page) == 300U,
                "Wallpaper page offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, passkey_text) == 314U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, passkey_text) == 306U,
                "Wallpaper passkey offset must remain exact");
-_Static_assert(offsetof(app_ui_wallpaper_state_t, delete_state) == 321U,
+_Static_assert(offsetof(app_ui_wallpaper_state_t, delete_state) == 313U,
                "Wallpaper delete-state offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, rebind_error_code) == 322U,
+    offsetof(app_ui_wallpaper_state_t, rebind_error_code) == 314U,
     "Wallpaper rebind error offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, rebind_state) == 324U,
+    offsetof(app_ui_wallpaper_state_t, rebind_state) == 316U,
     "Wallpaper rebind state offset must remain exact");
 _Static_assert(
-    offsetof(app_ui_wallpaper_state_t, rebind_seconds_remaining) == 325U,
+    offsetof(app_ui_wallpaper_state_t, rebind_seconds_remaining) == 317U,
     "Wallpaper rebind countdown offset must remain exact");
-_Static_assert(sizeof(app_ui_msg_t) == 472U,
+_Static_assert(sizeof(app_ui_msg_t) == 464U,
                "UI message ABI size must remain exact");
 _Static_assert(offsetof(app_ui_msg_t, version) == 0U,
                "UI message version offset must remain exact");
@@ -204,9 +200,6 @@ _Static_assert(offsetof(app_ui_command_t, timestamp_ms) == 16U,
                "UI command timestamp offset must remain exact");
 _Static_assert(offsetof(app_ui_command_t, payload) == 24U,
                "UI command payload offset must remain exact");
-_Static_assert(
-    offsetof(app_ui_command_t, payload.wallpaper_select.item_id) == 24U,
-    "Wallpaper selection command offset must remain exact");
 
 static unsigned s_command_count;
 static app_ui_command_t s_last_command;
@@ -421,7 +414,8 @@ static void test_wallpaper_navigation_lane_is_fifo_and_non_overwrite(void)
         assert(taken.sequence == i + 1U);
     }
     assert(app_wallpaper_navigation_take(&command, 0U) == ESP_ERR_TIMEOUT);
-    command = navigation_command(APP_UI_CMD_WALLPAPER_NEXT_PAGE, 1U);
+    command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, (app_ui_command_type_t)4);
     assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
     assert(app_events_deinit() == ESP_OK);
     assert(app_wallpaper_navigation_take(&command, 0U) ==
@@ -620,10 +614,15 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     wallpaper->custom_capacity = 12U;
     wallpaper->carousel.selected_item_id = UINT32_C(0x10203040);
     wallpaper->carousel.selected_visible_index = 5U;
-    wallpaper->carousel.transition_target_item_id = 77U;
-    wallpaper->carousel.transition_target_visible_index = 6U;
-    wallpaper->carousel.transition_direction = 1;
-    wallpaper->carousel.transition_active = 1U;
+    wallpaper->navigation.active_session_epoch = UINT64_C(0x1020304050607080);
+    wallpaper->navigation.selection =
+        (app_ui_wallpaper_committed_selection_t){
+            .generation = 9U,
+            .item_id = UINT32_C(0x10203040),
+            .catalog_revision = 55U,
+            .visible_index = 5U,
+            .reason = APP_UI_WALLPAPER_SELECTION_NAVIGATION,
+        };
     wallpaper->ble_lifecycle = APP_UI_WALLPAPER_BLE_ACTIVE;
     wallpaper->ble_status = APP_UI_WALLPAPER_BLE_STATUS_READY;
     memcpy(wallpaper->passkey_text, "042731", sizeof("042731"));
@@ -651,9 +650,10 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     assert(message.version == APP_UI_MSG_VERSION);
     assert(wallpaper->carousel.selected_item_id == UINT32_C(0x10203040));
     assert(wallpaper->carousel.selected_visible_index == 5U);
-    assert(wallpaper->carousel.transition_target_visible_index == 6U);
-    assert(wallpaper->carousel.transition_direction == 1);
-    assert(wallpaper->carousel.transition_active == 1U);
+    assert(wallpaper->navigation.active_session_epoch ==
+           UINT64_C(0x1020304050607080));
+    assert(wallpaper->navigation.selection.item_id ==
+           UINT32_C(0x10203040));
     assert(strcmp(wallpaper->passkey_text, "042731") == 0);
     assert(wallpaper->rebind_error_code == 0U);
     assert(wallpaper->rebind_state ==
@@ -668,17 +668,6 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     assert(item->duration_ticks == 200U);
     assert(item->byte_length == 434312U);
 
-    app_ui_command_t select = APP_UI_COMMAND_INITIALIZER(
-        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_SELECT);
-    select.payload.wallpaper_select.item_id = UINT32_C(0x10203040);
-    assert(select.version == APP_UI_COMMAND_VERSION);
-    assert(select.payload.wallpaper_select.item_id ==
-           UINT32_C(0x10203040));
-
-    app_ui_command_t next = APP_UI_COMMAND_INITIALIZER(
-        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_NEXT_PAGE);
-    app_ui_command_t previous = APP_UI_COMMAND_INITIALIZER(
-        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
     app_ui_command_t playback = APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST);
     app_ui_command_t catalog = APP_UI_COMMAND_INITIALIZER(
@@ -688,8 +677,6 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
     app_ui_command_t radio_stop = APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_RADIO_STOP);
     playback.payload.wallpaper_item.item_id = UINT32_C(0x10203040);
-    assert(next.type == APP_UI_CMD_WALLPAPER_NEXT_PAGE);
-    assert(previous.type == APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE);
     assert(playback.payload.wallpaper_item.item_id ==
            UINT32_C(0x10203040));
     assert(catalog.type == APP_UI_CMD_WALLPAPER_CATALOG_REQUEST);
@@ -710,6 +697,10 @@ static void test_wallpaper_payload_round_trips_through_real_queue(void)
     sent.payload.wallpaper.custom_capacity = 8U;
     sent.payload.wallpaper.carousel.selected_item_id = 70001U;
     sent.payload.wallpaper.carousel.selected_visible_index = 4U;
+    sent.payload.wallpaper.navigation.selection.item_id = 70001U;
+    sent.payload.wallpaper.navigation.selection.visible_index = 4U;
+    sent.payload.wallpaper.navigation.selection.catalog_revision = 55U;
+    sent.payload.wallpaper.navigation.selection.generation = 3U;
     sent.payload.wallpaper.rebind_error_code = 10U;
     sent.payload.wallpaper.rebind_state =
         APP_UI_WALLPAPER_REBIND_TERMINAL;
@@ -741,6 +732,22 @@ static void test_wallpaper_payload_round_trips_through_real_queue(void)
     assert(app_events_deinit() == ESP_OK);
 }
 
+static void test_reserved_command_holes_are_invalid(void)
+{
+    fake_runtime_reset();
+    assert(app_events_init() == ESP_OK);
+    for (int value = 4; value <= 6; ++value) {
+        app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+            APP_ID_WALLPAPER, (app_ui_command_type_t)value);
+        assert(app_ui_command_post(&command) == ESP_ERR_INVALID_ARG);
+    }
+    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN == 27);
+    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END == 28);
+    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT == 29);
+    assert(APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS == 30);
+    assert(app_events_deinit() == ESP_OK);
+}
+
 int main(void)
 {
     test_battery_is_a_typed_system_state();
@@ -759,6 +766,7 @@ int main(void)
     test_weather_session_payload_uses_final_abi();
     test_wallpaper_payload_is_a_bounded_value_contract();
     test_wallpaper_payload_round_trips_through_real_queue();
+    test_reserved_command_holes_are_invalid();
     puts("EEBADGE_APP_EVENTS_HOST_OK fifo=1 full=reject_newest reinit=1 command=1");
     return 0;
 }

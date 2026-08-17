@@ -40,8 +40,7 @@ static bool carousel_is_valid(
         return carousel->previous.valid == 0U &&
                carousel->current.valid == 0U &&
                carousel->next.valid == 0U &&
-               carousel->selected_item_id == WALLPAPER_NO_ITEM_ID &&
-               carousel->transition_active == 0U;
+               carousel->selected_item_id == WALLPAPER_NO_ITEM_ID;
     }
     if (carousel->catalog_revision == 0U ||
         !slot_is_valid(&carousel->previous, carousel->total_count) ||
@@ -86,25 +85,7 @@ static bool carousel_is_valid(
         return false;
     }
 
-    if (carousel->transition_active != 0U) {
-        const app_ui_wallpaper_slot_t *target = NULL;
-        if (carousel->transition_direction == 1) {
-            target = &carousel->next;
-        } else if (carousel->transition_direction == -1) {
-            target = &carousel->previous;
-        } else {
-            return false;
-        }
-        return carousel->transition_target_item_id ==
-                   target->item.item_id &&
-               carousel->transition_target_visible_index ==
-                   target->visible_index;
-    }
-    return carousel->transition_direction == 0 &&
-           carousel->transition_target_item_id ==
-               carousel->selected_item_id &&
-           carousel->transition_target_visible_index ==
-               carousel->selected_visible_index;
+    return true;
 }
 
 static void normalize_carousel(
@@ -112,8 +93,6 @@ static void normalize_carousel(
 {
     if (carousel->total_count == 0U) {
         carousel->selected_visible_index =
-            WALLPAPER_NO_VISIBLE_INDEX;
-        carousel->transition_target_visible_index =
             WALLPAPER_NO_VISIBLE_INDEX;
         return;
     }
@@ -134,8 +113,6 @@ void wallpaper_state_init(wallpaper_state_t *state)
     memset(state, 0, sizeof(*state));
     state->page = WALLPAPER_PAGE_HOME;
     state->carousel.selected_visible_index =
-        WALLPAPER_NO_VISIBLE_INDEX;
-    state->carousel.transition_target_visible_index =
         WALLPAPER_NO_VISIBLE_INDEX;
     state->delete_visible_index = WALLPAPER_NO_VISIBLE_INDEX;
     state->ble_lifecycle = APP_UI_WALLPAPER_BLE_CLOSED;
@@ -228,78 +205,32 @@ bool wallpaper_state_back_home(wallpaper_state_t *state)
         return false;
     }
     state->page = WALLPAPER_PAGE_HOME;
-    wallpaper_state_cancel_transition(state);
     wallpaper_state_cancel_hold(state);
     return true;
-}
-
-static bool focus(wallpaper_state_t *state, int8_t direction)
-{
-    if (state == NULL || wallpaper_state_is_empty(state) ||
-        state->carousel.transition_active != 0U ||
-        (direction != -1 && direction != 1)) {
-        return false;
-    }
-    const app_ui_wallpaper_slot_t *target = direction > 0
-        ? &state->carousel.next : &state->carousel.previous;
-    if (target->valid == 0U) {
-        return false;
-    }
-    wallpaper_state_cancel_hold(state);
-    state->carousel.transition_target_item_id = target->item.item_id;
-    state->carousel.transition_target_visible_index =
-        target->visible_index;
-    state->carousel.transition_direction = direction;
-    state->carousel.transition_active = 1U;
-    return true;
-}
-
-bool wallpaper_state_focus_next(wallpaper_state_t *state)
-{
-    return focus(state, 1);
-}
-
-bool wallpaper_state_focus_previous(wallpaper_state_t *state)
-{
-    return focus(state, -1);
-}
-
-bool wallpaper_state_finish_transition(
-    wallpaper_state_t *state, uint32_t target_item_id)
-{
-    return state != NULL && state->carousel.transition_active != 0U &&
-           target_item_id != WALLPAPER_NO_ITEM_ID &&
-           state->carousel.transition_target_item_id == target_item_id;
-}
-
-void wallpaper_state_cancel_transition(wallpaper_state_t *state)
-{
-    if (state == NULL) {
-        return;
-    }
-    state->carousel.transition_active = 0U;
-    state->carousel.transition_direction = 0;
-    state->carousel.transition_target_item_id =
-        state->carousel.selected_item_id;
-    state->carousel.transition_target_visible_index =
-        state->carousel.total_count == 0U
-            ? WALLPAPER_NO_VISIBLE_INDEX
-            : state->carousel.selected_visible_index;
 }
 
 bool wallpaper_state_select_item(
     wallpaper_state_t *state, uint32_t item_id)
 {
-    if (state == NULL || item_id == WALLPAPER_NO_ITEM_ID ||
-        wallpaper_state_is_empty(state)) {
+    if (state == NULL || item_id == WALLPAPER_NO_ITEM_ID) {
         return false;
     }
-    if (item_id == state->carousel.selected_item_id) {
-        const bool changed = state->carousel.transition_active != 0U;
-        wallpaper_state_cancel_transition(state);
-        return changed;
+    const app_ui_wallpaper_slot_t *slots[3] = {
+        &state->carousel.previous,
+        &state->carousel.current,
+        &state->carousel.next,
+    };
+    for (size_t index = 0U; index < 3U; ++index) {
+        if (slots[index]->valid == 0U ||
+            slots[index]->item.item_id != item_id) {
+            continue;
+        }
+        state->carousel.selected_item_id = item_id;
+        state->carousel.selected_visible_index =
+            slots[index]->visible_index;
+        return true;
     }
-    return wallpaper_state_finish_transition(state, item_id);
+    return false;
 }
 
 static bool valid_six_digit_passkey(const char *passkey_text)

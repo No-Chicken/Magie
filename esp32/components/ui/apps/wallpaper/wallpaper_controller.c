@@ -2345,7 +2345,6 @@ static void render(void)
             (!runtime_snapshot.cache_warming &&
              runtime_snapshot.all_visible_failed),
         .delete_blocked = delete_blocked(),
-        .transition_active = false,
         .neighbor_failed = false,
         .cache_loading = runtime_snapshot.cache_warming,
         .mode = preview_snapshot().active

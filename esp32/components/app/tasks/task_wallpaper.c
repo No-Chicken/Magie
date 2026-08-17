@@ -411,7 +411,6 @@ static bool result_is_catalog_domain(
     task_wallpaper_worker_result_type_t type)
 {
     return type == TASK_WALLPAPER_RESULT_CATALOG ||
-           type == TASK_WALLPAPER_RESULT_COMMIT_COMPLETE ||
            type == TASK_WALLPAPER_RESULT_DELETE_ITEM ||
            type == TASK_WALLPAPER_RESULT_PLAYBACK_GATE ||
            type == TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED;
@@ -629,15 +628,10 @@ static bool normalized_projection_is_valid(
     carousel->previous = projection->previous;
     carousel->current = projection->current;
     carousel->next = projection->next;
-    carousel->transition_target_item_id = projection->selected_item_id;
-    carousel->transition_target_visible_index =
-        projection->selected_visible_index;
 
     if (projection->normalization_reason ==
         TASK_WALLPAPER_NORMALIZATION_EMPTY) {
         carousel->selected_visible_index = WALLPAPER_NO_VISIBLE_INDEX;
-        carousel->transition_target_visible_index =
-            WALLPAPER_NO_VISIBLE_INDEX;
         return projection->total_count == 0U &&
                projection->selected_item_id == 0U &&
                projection->replacement_item_id == 0U &&
@@ -958,16 +952,6 @@ static bool apply_worker_result(
             now_ms);
         return true;
     }
-    if (result->type == TASK_WALLPAPER_RESULT_COMMIT_COMPLETE) {
-        const bool accepted = canonical_projection_is_active(task);
-        schedule_catalog_refresh(
-            task, task->state.navigation.selection.item_id,
-            task->state.navigation.selection.visible_index,
-            accepted
-                ? task->state.navigation.receipt.request_sequence : 0U,
-            task->state.navigation.selection.reason, accepted, now_ms);
-        return true;
-    }
     if (result->type == TASK_WALLPAPER_RESULT_DELETE_ITEM) {
         const task_wallpaper_delete_result_t *deleted =
             &result->payload.delete_item;
@@ -1219,26 +1203,6 @@ static bool stop_radio(task_wallpaper_t *task)
     return true;
 }
 
-static bool navigate(task_wallpaper_t *task, bool forward)
-{
-    if (task->delete_state == APP_UI_WALLPAPER_DELETE_PENDING ||
-        wallpaper_state_is_empty(&task->state) ||
-        task->state.navigation.projection.status ==
-            APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT) {
-        return false;
-    }
-    if (task->state.carousel.transition_active != 0U) {
-        return false;
-    }
-    const bool changed = forward
-        ? wallpaper_state_focus_next(&task->state)
-        : wallpaper_state_focus_previous(&task->state);
-    if (changed) {
-        task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
-    }
-    return changed;
-}
-
 static const app_ui_wallpaper_slot_t *find_visible_slot(
     const task_wallpaper_t *task, uint32_t item_id)
 {
@@ -1295,34 +1259,6 @@ static bool enqueue_delete(task_wallpaper_t *task, uint32_t item_id)
             .item_id = item_id,
         });
     task->delete_state = APP_UI_WALLPAPER_DELETE_PENDING;
-    return true;
-}
-
-static bool select_item(
-    task_wallpaper_t *task, uint32_t item_id, uint64_t now_ms)
-{
-    if (task->delete_state == APP_UI_WALLPAPER_DELETE_PENDING ||
-        item_id == WALLPAPER_NO_ITEM_ID ||
-        task->state.navigation.projection.status ==
-            APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT) {
-        return false;
-    }
-    if (item_id == task->state.carousel.selected_item_id) {
-        const bool changed =
-            task->state.carousel.transition_active != 0U;
-        wallpaper_state_cancel_transition(&task->state);
-        return changed;
-    }
-    if (!wallpaper_state_finish_transition(&task->state, item_id)) {
-        return false;
-    }
-    const uint16_t target_index =
-        task->state.carousel.transition_target_visible_index;
-    if (!enqueue_catalog_request(
-            task, item_id, target_index, 0U,
-            APP_UI_WALLPAPER_SELECTION_NAVIGATION, false, now_ms)) {
-        return false;
-    }
     return true;
 }
 
@@ -1450,8 +1386,7 @@ validate_commit_without_mutation(
         return APP_UI_WALLPAPER_NAV_REASON_BUSY;
     }
     if (task->state.navigation.projection.status ==
-            APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT ||
-        task->state.carousel.transition_active != 0U) {
+            APP_UI_WALLPAPER_PROJECTION_IN_FLIGHT) {
         return APP_UI_WALLPAPER_NAV_REASON_BUSY;
     }
     const app_ui_wallpaper_committed_selection_t *selection =
@@ -1700,14 +1635,6 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         changed = try_start_radio(task) || !was_pending;
     } else if (command->type == APP_UI_CMD_WALLPAPER_RADIO_STOP) {
         changed = stop_radio(task);
-    } else if (command->type == APP_UI_CMD_WALLPAPER_NEXT_PAGE) {
-        changed = navigate(task, true);
-    } else if (command->type ==
-               APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE) {
-        changed = navigate(task, false);
-    } else if (command->type == APP_UI_CMD_WALLPAPER_SELECT) {
-        changed = select_item(
-            task, command->payload.wallpaper_select.item_id, now_ms);
     } else if (command->type ==
                APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) {
         const uint32_t item_id =

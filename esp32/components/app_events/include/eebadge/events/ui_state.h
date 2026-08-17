@@ -137,10 +137,6 @@ typedef struct {
     app_ui_wallpaper_slot_t previous;
     app_ui_wallpaper_slot_t current;
     app_ui_wallpaper_slot_t next;
-    uint32_t transition_target_item_id;
-    uint16_t transition_target_visible_index;
-    int8_t transition_direction;
-    uint8_t transition_active;
 } app_ui_wallpaper_carousel_state_t;
 
 typedef enum {

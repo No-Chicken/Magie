@@ -56,12 +56,6 @@ static bool sequence_before(uint32_t candidate, uint32_t baseline)
            (uint32_t)(candidate - baseline) >= 0x80000000U;
 }
 
-static bool sequence_after(uint32_t candidate, uint32_t baseline)
-{
-    return candidate != baseline &&
-           !sequence_before(candidate, baseline);
-}
-
 static const app_ui_wallpaper_slot_t *slot_at(
     const app_ui_wallpaper_state_t *state, uint8_t index)
 {
@@ -289,152 +283,18 @@ static void refresh_surface(wallpaper_runtime_t *runtime)
     }
     const wallpaper_cache_entry_t *current = find_ready(
         runtime, runtime->state.carousel.selected_item_id);
-    uint32_t incoming_id = runtime->pending_item_id;
-    int8_t direction = runtime->pending_direction;
-    if (incoming_id == 0U) {
-        const app_ui_wallpaper_slot_t *next =
-            &runtime->state.carousel.next;
-        incoming_id = next->valid != 0U
-            ? next->item.item_id : 0U;
-        direction = incoming_id != 0U ? 1 : 0;
-    }
+    const app_ui_wallpaper_slot_t *next =
+        &runtime->state.carousel.next;
+    const uint32_t incoming_id = next->valid != 0U
+        ? next->item.item_id : 0U;
     const wallpaper_cache_entry_t *incoming =
         find_ready(runtime, incoming_id);
     const wallpaper_surface_render_t render = {
         .current = current != NULL ? current->descriptor : NULL,
         .incoming = incoming != NULL ? incoming->descriptor : NULL,
-        .incoming_direction = incoming != NULL ? direction : 0,
+        .incoming_direction = incoming != NULL ? 1 : 0,
     };
     (void)wallpaper_surface_render(runtime->surface, &render);
-}
-
-static void clear_pending(wallpaper_runtime_t *runtime)
-{
-    runtime->pending_item_id = 0U;
-    runtime->cancel_item_id = 0U;
-    runtime->cancel_started_sequence = 0U;
-    runtime->pending_direction = 0;
-    runtime->pending_started_ms = 0U;
-    runtime->transaction_phase = WALLPAPER_TRANSACTION_IDLE;
-    runtime->management_visual_committed = false;
-}
-
-static void expire_pending(wallpaper_runtime_t *runtime)
-{
-    if (runtime == NULL || runtime->pending_item_id == 0U ||
-        runtime->transaction_phase !=
-            WALLPAPER_TRANSACTION_MOVE_PENDING) {
-        return;
-    }
-    const uint64_t elapsed =
-        runtime->ports.now_ms(runtime->ports.context) -
-        runtime->pending_started_ms;
-    if (elapsed < WALLPAPER_RUNTIME_ACK_TIMEOUT_MS) {
-        return;
-    }
-    clear_pending(runtime);
-    refresh_surface(runtime);
-}
-
-static bool state_desires_item(
-    const app_ui_wallpaper_state_t *state, uint32_t item_id)
-{
-    if (item_id == 0U || !bounded_state(state)) {
-        return false;
-    }
-    for (uint8_t index = 0U;
-         index < WALLPAPER_RUNTIME_CACHE_SLOTS; ++index) {
-        const app_ui_wallpaper_item_t *item = desired_at(state, index);
-        if (item == NULL) {
-            return false;
-        }
-        if (item->item_id == item_id) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool post_select(
-    wallpaper_runtime_t *runtime, uint32_t item_id)
-{
-    if (item_id == 0U) {
-        return false;
-    }
-    ++runtime->command_sequence;
-    if (runtime->command_sequence == 0U) {
-        ++runtime->command_sequence;
-    }
-    return runtime->ports.post_command(
-        APP_UI_CMD_WALLPAPER_SELECT, item_id,
-        runtime->command_sequence, runtime->ports.context);
-}
-
-static void accept_pending_state(
-    wallpaper_runtime_t *runtime,
-    const app_ui_wallpaper_state_t *state)
-{
-    if (runtime->pending_item_id == 0U) {
-        if (runtime->transaction_phase !=
-                WALLPAPER_TRANSACTION_CANCEL_PENDING &&
-            runtime->transaction_phase !=
-                WALLPAPER_TRANSACTION_CANCEL_POSTED) {
-            return;
-        }
-    }
-    const bool cancellation_terminal =
-        state->carousel.transition_active == 0U &&
-        sequence_after(runtime->state_sequence,
-                       runtime->cancel_started_sequence) &&
-        (state->carousel.selected_item_id == runtime->cancel_item_id ||
-         (bounded_state(state) &&
-          !state_desires_item(state, runtime->cancel_item_id)));
-    if (runtime->transaction_phase ==
-            WALLPAPER_TRANSACTION_CANCEL_PENDING) {
-        if (cancellation_terminal) {
-            clear_pending(runtime);
-        } else if (post_select(runtime, runtime->cancel_item_id)) {
-            runtime->transaction_phase =
-                WALLPAPER_TRANSACTION_CANCEL_POSTED;
-        }
-        return;
-    }
-    if (runtime->transaction_phase ==
-            WALLPAPER_TRANSACTION_CANCEL_POSTED) {
-        if (cancellation_terminal) {
-            clear_pending(runtime);
-        }
-        return;
-    }
-    if (state->carousel.selected_item_id == runtime->pending_item_id ||
-        !state_desires_item(state, runtime->pending_item_id)) {
-        clear_pending(runtime);
-        return;
-    }
-    if ((runtime->transaction_phase ==
-             WALLPAPER_TRANSACTION_ACKNOWLEDGED ||
-         runtime->transaction_phase ==
-             WALLPAPER_TRANSACTION_SELECT_POSTED) &&
-        state->carousel.transition_active == 0U) {
-        clear_pending(runtime);
-        return;
-    }
-    if ((runtime->transaction_phase !=
-             WALLPAPER_TRANSACTION_MOVE_PENDING &&
-         runtime->transaction_phase !=
-             WALLPAPER_TRANSACTION_ACKNOWLEDGED) ||
-        state->carousel.transition_active == 0U ||
-        state->carousel.transition_direction !=
-            runtime->pending_direction ||
-        state->carousel.transition_target_item_id !=
-            runtime->pending_item_id) {
-        return;
-    }
-    runtime->transaction_phase = WALLPAPER_TRANSACTION_ACKNOWLEDGED;
-    if (post_select(runtime, runtime->pending_item_id)) {
-        runtime->transaction_phase =
-            WALLPAPER_TRANSACTION_SELECT_POSTED;
-    }
 }
 
 static void prepare_entry(
@@ -511,57 +371,18 @@ static const app_ui_wallpaper_slot_t *projected_slot_at(
 
 static void clear_fallback(wallpaper_runtime_t *runtime)
 {
-    if (runtime->fallback_retry_timer != NULL) {
-        lv_timer_del(runtime->fallback_retry_timer);
-        runtime->fallback_retry_timer = NULL;
-    }
-    runtime->fallback_item_id = 0U;
-    runtime->fallback_source_item_id = 0U;
-    runtime->fallback_visible_index = 0U;
-    runtime->fallback_select_posted = false;
+    runtime->local_image_error = false;
 }
 
 static void update_fallback(wallpaper_runtime_t *runtime)
 {
-    const uint32_t selected =
-        runtime->state.carousel.selected_item_id;
-    const wallpaper_cache_entry_t *current = find_entry(
-        runtime, selected);
-    if (selected == runtime->fallback_item_id ||
-        current == NULL || current->state != WALLPAPER_CACHE_FAILED ||
-        runtime->image_cache.warming ||
-        runtime->state.carousel.total_count <= 1U) {
-        clear_fallback(runtime);
+    if (runtime == NULL || !runtime->state_seen) {
         return;
     }
-    const app_ui_wallpaper_slot_t *candidates[2] = {
-        &runtime->state.carousel.next,
-        &runtime->state.carousel.previous,
-    };
-    const app_ui_wallpaper_slot_t *fallback_slot = NULL;
-    const wallpaper_cache_entry_t *fallback = NULL;
-    for (uint8_t index = 0U; index < 2U; ++index) {
-        const app_ui_wallpaper_slot_t *slot = candidates[index];
-        fallback = slot->valid != 0U
-            ? find_ready(runtime, slot->item.item_id) : NULL;
-        if (fallback != NULL) {
-            fallback_slot = slot;
-            break;
-        }
-    }
-    if (fallback == NULL || fallback_slot == NULL) {
-        clear_fallback(runtime);
-        return;
-    }
-    const bool changed =
-        runtime->fallback_item_id != fallback->item_id ||
-        runtime->fallback_source_item_id != selected;
-    runtime->fallback_item_id = fallback->item_id;
-    runtime->fallback_source_item_id = selected;
-    runtime->fallback_visible_index = fallback_slot->visible_index;
-    if (changed) {
-        runtime->fallback_select_posted = false;
-    }
+    const wallpaper_cache_entry_t *current = find_cache_entry_const(
+        runtime, runtime->state.carousel.current.item.item_id);
+    runtime->local_image_error = current != NULL &&
+        current->state == WALLPAPER_CACHE_FAILED;
 }
 
 static void fail_unscheduled_warm(wallpaper_runtime_t *runtime)
@@ -1255,16 +1076,6 @@ void wallpaper_runtime_detach(wallpaper_runtime_t *runtime)
     if (runtime->state_reconcile_pending) {
         apply_state_now(runtime, &runtime->accepted_state);
     }
-    if (runtime->fallback_retry_timer != NULL) {
-        lv_timer_del(runtime->fallback_retry_timer);
-        runtime->fallback_retry_timer = NULL;
-    }
-    runtime->management_visual_committed = false;
-    if (runtime->pending_item_id != 0U &&
-        runtime->state.carousel.selected_item_id ==
-            runtime->pending_item_id) {
-        clear_pending(runtime);
-    }
     wallpaper_surface_t *const surface = runtime->surface;
     if (surface->root != NULL && lv_obj_is_valid(surface->root)) {
         wallpaper_surface_clear_sources(surface);
@@ -1297,7 +1108,6 @@ static void accept_state(
         message->type != APP_UI_STATE_WALLPAPER) {
         return;
     }
-    expire_pending(runtime);
     if (runtime->state_seen &&
         sequence_before(message->sequence, runtime->state_sequence)) {
         return;
@@ -1305,18 +1115,6 @@ static void accept_state(
     runtime->state_sequence = message->sequence;
     runtime->state_seen = true;
     runtime->accepted_state = *message;
-    if (runtime->fallback_retry_timer != NULL) {
-        lv_timer_del(runtime->fallback_retry_timer);
-        runtime->fallback_retry_timer = NULL;
-    }
-    const app_ui_wallpaper_state_t *next = &message->payload.wallpaper;
-    const bool preserve_management_final =
-        defer_reconcile &&
-        runtime->pending_item_id != 0U &&
-        next->carousel.selected_item_id == runtime->pending_item_id;
-    if (!preserve_management_final) {
-        accept_pending_state(runtime, next);
-    }
     if (defer_reconcile) {
         runtime->state_reconcile_pending = true;
         if (runtime->cache_warm_timer != NULL) {
@@ -1430,94 +1228,6 @@ wallpaper_runtime_neighbor_result_t wallpaper_runtime_resolve_item(
 }
 
 
-bool wallpaper_runtime_move(
-    wallpaper_runtime_t *runtime, int8_t direction,
-    wallpaper_runtime_neighbor_t *neighbor)
-{
-    if (neighbor != NULL) {
-        *neighbor = (wallpaper_runtime_neighbor_t){0};
-    }
-    if (runtime == NULL || !runtime->initialized || neighbor == NULL ||
-        (direction != -1 && direction != 1)) {
-        return false;
-    }
-    expire_pending(runtime);
-    if (runtime->transaction_phase != WALLPAPER_TRANSACTION_IDLE ||
-        runtime->state.carousel.transition_active != 0U ||
-        runtime->obscured ||
-        runtime->image_cache.warming ||
-        runtime->state.carousel.total_count <= 1U ||
-        runtime->fallback_item_id != 0U) {
-        return false;
-    }
-    const uint16_t focused =
-        runtime->fallback_item_id != 0U &&
-                runtime->fallback_source_item_id ==
-                    runtime->state.carousel.selected_item_id
-            ? runtime->fallback_visible_index
-            : runtime->state.carousel.selected_visible_index;
-    const uint16_t total = runtime->state.carousel.total_count;
-    const uint16_t target_index = direction > 0
-        ? (uint16_t)((focused + 1U) % total)
-        : (uint16_t)((focused + total - 1U) % total);
-    const app_ui_wallpaper_slot_t *target = slot_for_visible_index(
-        &runtime->state, target_index);
-    const wallpaper_cache_entry_t *entry = target != NULL
-        ? find_ready(runtime, target->item.item_id) : NULL;
-    if (entry == NULL || entry->descriptor == NULL) {
-        return false;
-    }
-    ++runtime->command_sequence;
-    if (runtime->command_sequence == 0U) {
-        ++runtime->command_sequence;
-    }
-    if (!runtime->ports.post_command(
-            direction > 0 ? APP_UI_CMD_WALLPAPER_NEXT_PAGE
-                          : APP_UI_CMD_WALLPAPER_PREVIOUS_PAGE,
-            0U, runtime->command_sequence,
-            runtime->ports.context)) {
-        return false;
-    }
-    runtime->pending_item_id = entry->item_id;
-    runtime->pending_direction = direction;
-    runtime->transaction_phase = WALLPAPER_TRANSACTION_MOVE_PENDING;
-    runtime->pending_started_ms =
-        runtime->ports.now_ms(runtime->ports.context);
-    *neighbor = (wallpaper_runtime_neighbor_t){
-        .descriptor = entry->descriptor,
-        .item_id = entry->item_id,
-        .direction = direction,
-    };
-    return true;
-}
-
-bool wallpaper_runtime_transition(
-    wallpaper_runtime_t *runtime, uint32_t item_id, bool committed)
-{
-    if (runtime == NULL || !runtime->initialized || item_id == 0U) {
-        return false;
-    }
-    expire_pending(runtime);
-    if (committed) {
-        if (runtime->pending_item_id != item_id) {
-            return false;
-        }
-        runtime->management_visual_committed = true;
-        return true;
-    }
-    runtime->cancel_item_id = item_id;
-    runtime->cancel_started_sequence = runtime->state_sequence;
-    runtime->transaction_phase =
-        WALLPAPER_TRANSACTION_CANCEL_PENDING;
-    if (!post_select(runtime, item_id)) {
-        return false;
-    }
-    runtime->transaction_phase =
-        WALLPAPER_TRANSACTION_CANCEL_POSTED;
-    return true;
-}
-
-
 bool wallpaper_runtime_snapshot(
     const wallpaper_runtime_t *runtime,
     wallpaper_runtime_snapshot_t *snapshot)
@@ -1540,68 +1250,28 @@ bool wallpaper_runtime_snapshot(
         runtime->state_reconcile_pending
             ? runtime->accepted_state.payload.wallpaper
             : runtime->state;
-    const app_ui_wallpaper_slot_t *committed_slot = NULL;
-    if (runtime->management_visual_committed &&
-        (presentation_state.carousel.selected_item_id !=
-             runtime->pending_item_id ||
-         presentation_state.carousel.current.item.item_id !=
-             runtime->pending_item_id)) {
-        for (uint8_t index = 0U;
-             index < WALLPAPER_RUNTIME_CACHE_SLOTS; ++index) {
-            const app_ui_wallpaper_slot_t *slot = slot_at(
-                &runtime->state, index);
-            if (slot != NULL && slot->valid != 0U &&
-                slot->item.item_id == runtime->pending_item_id) {
-                committed_slot = slot;
+    const wallpaper_cache_entry_t *display = current;
+    uint16_t display_visible_index =
+        presentation_state.carousel.selected_visible_index;
+    bool display_is_fallback = false;
+    if (display == NULL && runtime->local_image_error) {
+        const app_ui_wallpaper_slot_t *fallback_slots[2] = {
+            &runtime->state.carousel.next,
+            &runtime->state.carousel.previous,
+        };
+        for (size_t index = 0U; index < 2U; ++index) {
+            const app_ui_wallpaper_slot_t *slot = fallback_slots[index];
+            const wallpaper_cache_entry_t *candidate =
+                slot->valid != 0U
+                    ? find_ready(runtime, slot->item.item_id) : NULL;
+            if (candidate != NULL) {
+                display = candidate;
+                display_visible_index = slot->visible_index;
+                display_is_fallback = true;
                 break;
             }
         }
     }
-    if (committed_slot != NULL &&
-        committed_slot->item.item_id == runtime->pending_item_id) {
-        const app_ui_wallpaper_slot_t old_previous =
-            presentation_state.carousel.previous;
-        const app_ui_wallpaper_slot_t old_current =
-            presentation_state.carousel.current;
-        const app_ui_wallpaper_slot_t old_next =
-            presentation_state.carousel.next;
-        if (runtime->pending_direction > 0) {
-            presentation_state.carousel.previous = old_current;
-            presentation_state.carousel.current = old_next;
-            presentation_state.carousel.next =
-                presentation_state.carousel.total_count == 2U
-                    ? old_current : old_previous;
-        } else {
-            presentation_state.carousel.next = old_current;
-            presentation_state.carousel.current = old_previous;
-            presentation_state.carousel.previous =
-                presentation_state.carousel.total_count == 2U
-                    ? old_current : old_next;
-        }
-        presentation_state.carousel.selected_item_id =
-            runtime->pending_item_id;
-        presentation_state.carousel.selected_visible_index =
-            presentation_state.carousel.current.visible_index;
-        presentation_state.carousel.transition_direction = 0;
-        presentation_state.carousel.transition_active = 0U;
-        presentation_state.carousel.transition_target_item_id =
-            runtime->pending_item_id;
-        presentation_state.carousel.transition_target_visible_index =
-            presentation_state.carousel.selected_visible_index;
-    }
-    const bool display_is_committed =
-        presentation_state.carousel.selected_item_id !=
-            runtime->state.carousel.selected_item_id;
-    const bool display_is_fallback = !display_is_committed &&
-        runtime->fallback_item_id != 0U &&
-        runtime->fallback_source_item_id ==
-            runtime->state.carousel.selected_item_id;
-    const wallpaper_cache_entry_t *display = display_is_committed
-        ? find_ready(runtime,
-              presentation_state.carousel.selected_item_id)
-        : (display_is_fallback
-            ? find_ready(runtime, runtime->fallback_item_id)
-            : current);
     bool any_visible = false;
     bool all_visible_failed = true;
     for (uint8_t index = 0U;
@@ -1632,9 +1302,7 @@ bool wallpaper_runtime_snapshot(
         .display_descriptor = display != NULL
             ? display->descriptor : NULL,
         .display_item_id = display != NULL ? display->item_id : 0U,
-        .display_visible_index = display_is_fallback
-            ? runtime->fallback_visible_index
-            : presentation_state.carousel.selected_visible_index,
+        .display_visible_index = display_visible_index,
         .state_seen = runtime->state_seen,
         .local_image_error = runtime->local_image_error,
         .cache_warming = runtime->image_cache.warming,

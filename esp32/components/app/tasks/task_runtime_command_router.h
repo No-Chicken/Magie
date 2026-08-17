@@ -13,8 +13,6 @@ typedef struct {
     void *normal_context;
     task_runtime_command_sink_fn page_overwrite;
     void *page_context;
-    task_runtime_command_sink_fn selection_overwrite;
-    void *selection_context;
     task_runtime_command_sink_fn playback_overwrite;
     void *playback_context;
     task_runtime_command_sink_fn playback_stop_overwrite;

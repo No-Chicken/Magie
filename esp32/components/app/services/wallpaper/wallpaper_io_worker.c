@@ -2084,17 +2084,21 @@ static void publish_transfer_state(
     (void)publish_radio_result(worker, &result);
     if (status->state == WALLPAPER_STATE_COMMITTED &&
         status->item_id != 0U) {
-        task_wallpaper_worker_result_t committed = {
-            .type = TASK_WALLPAPER_RESULT_COMMIT_COMPLETE,
-            .payload.commit = {.item_id = status->item_id},
+        const uint32_t catalog_revision =
+            wallpaper_repository_catalog_revision(
+                &worker->repository);
+        task_wallpaper_worker_result_t invalidated = {
+            .type = TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
+            .payload.catalog_invalidation = {
+                .reason = TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT,
+                .catalog_revision = catalog_revision,
+            },
         };
         const bool delivered =
-            publish_catalog_result(worker, &committed);
+            publish_catalog_result(worker, &invalidated);
         wallpaper_io_catalog_commit_delivery_complete(
             &worker->catalog_invalidation,
-            wallpaper_repository_catalog_revision(
-                &worker->repository),
-            delivered);
+            catalog_revision, delivered);
     }
 }
 

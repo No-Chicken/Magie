@@ -417,13 +417,7 @@ foreach ($stateHeader in @(
             '(?m)^#define\s+WALLPAPER_HOLD_DURATION_MS\s+2000U\r?$')) {
         throw 'Wallpaper hold duration ABI differs from 2000 ms'
     }
-    foreach ($operation in @(
-        'wallpaper_state_focus_next',
-        'wallpaper_state_focus_previous',
-        'wallpaper_state_finish_transition',
-        'wallpaper_state_cancel_transition',
-        'wallpaper_state_is_empty'
-    )) {
+    foreach ($operation in @('wallpaper_state_is_empty')) {
         if ($stateHeader -notmatch "\b${operation}\s*\(") {
             throw "Wallpaper public state operation missing: $operation"
         }
@@ -450,10 +444,6 @@ foreach ($fieldContract in @(
     'app_ui_wallpaper_slot_t\s+previous\s*;',
     'app_ui_wallpaper_slot_t\s+current\s*;',
     'app_ui_wallpaper_slot_t\s+next\s*;',
-    'uint32_t\s+transition_target_item_id\s*;',
-    'uint16_t\s+transition_target_visible_index\s*;',
-    'int8_t\s+transition_direction\s*;',
-    'uint8_t\s+transition_active\s*;',
     'uint16_t\s+rebind_error_code\s*;',
     'uint8_t\s+rebind_state\s*;',
     'uint8_t\s+rebind_seconds_remaining\s*;'
@@ -642,6 +632,20 @@ foreach ($firmwareTest in @(
             Join-Path $hostTestsRoot $firmwareTest) -PathType Leaf)) {
         throw "Firmware semantic test source is missing: $firmwareTest"
     }
+}
+
+$state=Get-Content -Raw "$projectRoot/components/app_events/include/eebadge/events/ui_state.h"
+$runtimeHeader=Get-Content -Raw "$projectRoot/components/ui/apps/wallpaper/wallpaper_runtime.h"
+$viewHeader=Get-Content -Raw "$projectRoot/components/ui/apps/wallpaper/wallpaper_view.h"
+$required=@('app_ui_wallpaper_committed_selection_t','app_ui_wallpaper_navigation_state_t',
+'wallpaper_runtime_resolve_neighbor','wallpaper_runtime_resolve_item',
+'navigation_preview','navigation_release','navigation_presentation_terminal',
+'wallpaper_view_present_queued')
+$joined=$state+"`n"+$runtimeHeader+"`n"+$viewHeader
+foreach($token in $required){if(-not $joined.Contains($token)){throw "missing final parity token $token"}}
+foreach($token in @('transition_target_item_id','transition_target_visible_index',
+'transition_direction','transition_active','wallpaper_view_semantic_ack_t')){
+ if($joined.Contains($token)){throw "retired parity token $token"}
 }
 
 Write-Output (

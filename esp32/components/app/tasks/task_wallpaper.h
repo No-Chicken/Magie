@@ -45,7 +45,6 @@ typedef enum {
     TASK_WALLPAPER_RESULT_CATALOG = 0,
     TASK_WALLPAPER_RESULT_BLE_STATUS,
     TASK_WALLPAPER_RESULT_TRANSFER_STATUS,
-    TASK_WALLPAPER_RESULT_COMMIT_COMPLETE,
     TASK_WALLPAPER_RESULT_DELETE_ITEM,
     TASK_WALLPAPER_RESULT_PLAYBACK_GATE,
     TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED
@@ -84,10 +83,6 @@ typedef struct {
     uint16_t error_code;
 } task_wallpaper_transfer_result_t;
 
-typedef struct {
-    uint32_t item_id;
-} task_wallpaper_commit_result_t;
-
 typedef enum {
     TASK_WALLPAPER_DELETE_RESULT_OK = 0,
     TASK_WALLPAPER_DELETE_RESULT_NOT_FOUND,
@@ -124,7 +119,6 @@ typedef struct {
         task_wallpaper_normalized_projection_result_t normalized_projection;
         task_wallpaper_ble_result_t ble;
         task_wallpaper_transfer_result_t transfer;
-        task_wallpaper_commit_result_t commit;
         task_wallpaper_delete_result_t delete_item;
         task_wallpaper_playback_gate_result_t playback_gate;
         task_wallpaper_catalog_invalidation_result_t

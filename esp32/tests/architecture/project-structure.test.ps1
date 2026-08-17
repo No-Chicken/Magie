@@ -971,7 +971,7 @@ function Test-WallpaperRuntimeContracts {
         $events -notmatch
             '(?s)\bxQueueSend\s*\([^;]*?,\s*0\s*\)' -or
         $ui -notmatch
-            '(?s)\bapp_ui_receive\s*\([^;]*?,\s*0\s*\)') {
+            '(?s)\bapp_ui_receive\s*\([^;]*?,\s*0U?\s*\)') {
         Add-RuntimeViolation -Code 'APP_UI_QUEUE_NOT_WIRED' -Path $eventsPath
     }
 

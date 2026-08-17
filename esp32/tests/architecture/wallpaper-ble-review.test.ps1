@@ -3436,6 +3436,20 @@ if ($failures.Count -gt 0) {
     throw "Task 6 review regressions ($($failures.Count)):`n$($failures -join "`n")"
 }
 
+$command=Get-Content -Raw "$projectRoot/components/app_events/include/eebadge/events/ui_command.h"
+$state=Get-Content -Raw "$projectRoot/components/app_events/include/eebadge/events/ui_state.h"
+if($command -notmatch '#define\s+APP_UI_COMMAND_VERSION\s+8U' -or
+   $state -notmatch '#define\s+APP_UI_MSG_VERSION\s+12U'){throw 'final ABI version mismatch'}
+foreach($pair in @(@('SESSION_BEGIN','27'),@('SESSION_END','28'),
+ @('COMMIT','29'),@('REQUEST_NAVIGATION_STATUS','30'))){
+ if($command -notmatch ("APP_UI_CMD_WALLPAPER_(?:NAVIGATION_)?"+$pair[0]+"\s*=\s*"+$pair[1])){
+  throw "navigation ABI mismatch $($pair[0])"
+ }
+}
+foreach($token in @('transition_target_item_id','transition_active')){
+ if($state.Contains($token)){throw "BLE review retained $token"}
+}
+
 Write-Output (
     'EEBADGE_WALLPAPER_BLE_REVIEW_OK generations=session+transport ' +
     'ownership=cas-staging-stopped-lifecycle reset=closed-serialized status=32-byte-idle ' +

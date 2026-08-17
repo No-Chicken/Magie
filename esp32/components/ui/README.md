@@ -194,3 +194,9 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 4. [ui.c](ui.c) 的 `ui_init()` 里 `lv_lib_pm_register(&ui_page_foo);`。
 5. [CMakeLists.txt](CMakeLists.txt) 的 `SRCS` 加 `"pages/ui_page_foo.c"`。
 6. 别的页面用 `lv_lib_pm_goto("foo")`（横向）或 `lv_lib_pm_push("foo")`（钻取子菜单，对应加个"返回"按钮调 `lv_lib_pm_pop()`）跳过来。
+
+## Wallpaper navigation final contract
+
+Wallpaper Runtime performs const neighbor/item lookup only. Wallpaper View owns the 220 ms lv_image presentation and reports one generation-fenced terminal result; it never posts selection commands.
+
+Design: `docs/superpowers/specs/2026-08-16-wallpaper-single-owner-navigation-design.md`.

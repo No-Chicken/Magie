@@ -23,7 +23,6 @@
 
 static QueueHandle_t s_command_queue;
 static QueueHandle_t s_wallpaper_page_queue;
-static QueueHandle_t s_wallpaper_selection_queue;
 static QueueHandle_t s_playback_stop_queue;
 static QueueHandle_t s_playback_lifecycle_queue;
 static QueueHandle_t s_radio_stop_queue;
@@ -77,7 +76,6 @@ static void command_event_handler(void *arg, esp_event_base_t base,
     if (base != APP_EVENTS || id != APP_EVT_UI_COMMAND ||
         data == NULL || s_command_queue == NULL ||
         s_wallpaper_page_queue == NULL ||
-        s_wallpaper_selection_queue == NULL ||
         s_playback_stop_queue == NULL ||
         s_playback_lifecycle_queue == NULL ||
         s_radio_stop_queue == NULL ||
@@ -90,8 +88,6 @@ static void command_event_handler(void *arg, esp_event_base_t base,
         .normal_context = s_command_queue,
         .page_overwrite = overwrite_lifecycle_command,
         .page_context = s_wallpaper_page_queue,
-        .selection_overwrite = overwrite_lifecycle_command,
-        .selection_context = s_wallpaper_selection_queue,
         .playback_overwrite = overwrite_lifecycle_command,
         .playback_context = s_playback_lifecycle_queue,
         .playback_stop_overwrite = overwrite_lifecycle_command,
@@ -171,10 +167,6 @@ static void runtime_task(void *arg)
                 s_wallpaper_page_queue, &command, 0) == pdTRUE) {
             handle_command(&command, now_ms);
         }
-        if (xQueueReceive(
-                s_wallpaper_selection_queue, &command, 0) == pdTRUE) {
-            handle_command(&command, now_ms);
-        }
         /* STOP and the latest desired intent use independent one-slot
          * mailboxes so teardown cannot be overwritten. The stamped order
          * restores callback order in either STOP->START or START->STOP. */
@@ -252,10 +244,6 @@ static esp_err_t rollback_runtime_start(void)
         vQueueDelete(s_wallpaper_page_queue);
         s_wallpaper_page_queue = NULL;
     }
-    if (s_wallpaper_selection_queue != NULL) {
-        vQueueDelete(s_wallpaper_selection_queue);
-        s_wallpaper_selection_queue = NULL;
-    }
     if (s_playback_stop_queue != NULL) {
         vQueueDelete(s_playback_stop_queue);
         s_playback_stop_queue = NULL;
@@ -290,7 +278,6 @@ esp_err_t task_runtime_start(bool persistence_available)
     if (s_command_handler_registered ||
         s_command_queue != NULL ||
         s_wallpaper_page_queue != NULL ||
-        s_wallpaper_selection_queue != NULL ||
         s_playback_stop_queue != NULL ||
         s_playback_lifecycle_queue != NULL ||
         s_radio_stop_queue != NULL ||
@@ -319,13 +306,6 @@ esp_err_t task_runtime_start(bool persistence_available)
     if (s_wallpaper_page_queue == NULL) {
         const esp_err_t rollback_error =
             rollback_runtime_start();
-        return rollback_error == ESP_OK
-                   ? ESP_ERR_NO_MEM : rollback_error;
-    }
-    s_wallpaper_selection_queue = xQueueCreate(
-        1U, sizeof(app_ui_command_t));
-    if (s_wallpaper_selection_queue == NULL) {
-        const esp_err_t rollback_error = rollback_runtime_start();
         return rollback_error == ESP_OK
                    ? ESP_ERR_NO_MEM : rollback_error;
     }
