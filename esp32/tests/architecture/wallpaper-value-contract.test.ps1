@@ -11,6 +11,8 @@ $navigationPath = Join-Path $projectRoot (
 $navigationSourcePath = Join-Path $projectRoot (
     'components/app_events/wallpaper_navigation.c')
 $appEventsTestPath = Join-Path $projectRoot 'tests/host/app_events_test.c'
+$singleOwnerGatePath = Join-Path $projectRoot (
+    'tests/architecture/wallpaper-single-owner-navigation.test.ps1')
 $taskPaths = @(
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.h'),
     (Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c')
@@ -748,6 +750,44 @@ if ($wallpaperViewHeader -notmatch '#include\s+"gesture_router\.h"' -or
 if($command -notmatch 'APP_UI_CMD_COUNT\s*=\s*31' -or
    $state -notmatch 'app_ui_wallpaper_navigation_state_t\s+navigation'){
  throw 'final navigation value contract missing'
+}
+$abiFences = @(
+    @($state, 'sizeof\s*\(\s*app_ui_wallpaper_carousel_state_t\s*\)\s*==\s*276U'),
+    @($state, 'offsetof\s*\(\s*app_ui_wallpaper_state_t\s*,\s*navigation\s*\)\s*==\s*320U'),
+    @($state, 'sizeof\s*\(\s*app_ui_wallpaper_state_t\s*\)\s*==\s*440U'),
+    @($state, 'sizeof\s*\(\s*app_ui_msg_t\s*\)\s*==\s*464U'),
+    @($command, 'sizeof\s*\(\s*app_ui_command_t\s*\)\s*==\s*56U')
+)
+foreach ($fence in $abiFences) {
+    foreach ($assertion in @('static_assert', '_Static_assert')) {
+        if ($fence[0] -notmatch (
+                '(?<![A-Za-z0-9_])' + [regex]::Escape($assertion) +
+                '\s*\(\s*' + $fence[1])) {
+            throw "Firmware ABI fence missing: $assertion($($fence[1]))"
+        }
+    }
+}
+$appEventsTest = Get-Content -Raw -LiteralPath $appEventsTestPath
+if ($appEventsTest -notmatch (
+        'app_ui_command_t\s+expected\s*\[' +
+        '\s*APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY\s*\]') -or
+    $appEventsTest -notmatch (
+        'memcmp\s*\(\s*&taken\s*,\s*&expected\s*\[\s*i\s*\]\s*,' +
+        '\s*sizeof\s*\(\s*taken\s*\)\s*\)\s*==\s*0')) {
+    throw 'Navigation lane FIFO must byte-compare eight full commands'
+}
+$singleOwnerGate = Get-Content -Raw -LiteralPath $singleOwnerGatePath
+foreach ($coverage in @(
+        'Test-RetiredTextFilePath',
+        '<mutation.c>',
+        '<mutation.h>',
+        '<mutation.ps1>',
+        '<mutation.psm1>',
+        '<mutation.py>',
+        '<mutation.CMakeLists.txt>')) {
+    if (-not $singleOwnerGate.Contains($coverage)) {
+        throw "Retired-token text scanner coverage missing: $coverage"
+    }
 }
 Write-Output (
     'EEBADGE_WALLPAPER_VALUE_CONTRACT_OK abi=exact pointer_free=1 ' +

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include "eebadge/events/app_event_ids.h"
 
@@ -139,6 +140,14 @@ typedef struct {
     app_ui_wallpaper_slot_t next;
 } app_ui_wallpaper_carousel_state_t;
 
+#if defined(__cplusplus)
+static_assert(sizeof(app_ui_wallpaper_carousel_state_t) == 276U,
+              "wallpaper carousel ABI changed");
+#else
+_Static_assert(sizeof(app_ui_wallpaper_carousel_state_t) == 276U,
+               "wallpaper carousel ABI changed");
+#endif
+
 typedef enum {
     APP_UI_WALLPAPER_NAV_NONE = 0,
     APP_UI_WALLPAPER_NAV_ACCEPTED,
@@ -244,6 +253,18 @@ typedef struct {
     app_ui_wallpaper_navigation_state_t navigation;
 } app_ui_wallpaper_state_t;
 
+#if defined(__cplusplus)
+static_assert(offsetof(app_ui_wallpaper_state_t, navigation) == 320U,
+              "wallpaper navigation offset changed");
+static_assert(sizeof(app_ui_wallpaper_state_t) == 440U,
+              "wallpaper state ABI changed");
+#else
+_Static_assert(offsetof(app_ui_wallpaper_state_t, navigation) == 320U,
+               "wallpaper navigation offset changed");
+_Static_assert(sizeof(app_ui_wallpaper_state_t) == 440U,
+               "wallpaper state ABI changed");
+#endif
+
 typedef enum {
     APP_UI_WEATHER_STATUS_READY = 0,
     APP_UI_WEATHER_STATUS_ERROR
@@ -309,6 +330,14 @@ typedef struct {
     uint64_t timestamp_ms;
     app_ui_state_payload_t payload;
 } app_ui_msg_t;
+
+#if defined(__cplusplus)
+static_assert(sizeof(app_ui_msg_t) == 464U,
+              "app_ui_msg_t ABI changed");
+#else
+_Static_assert(sizeof(app_ui_msg_t) == 464U,
+               "app_ui_msg_t ABI changed");
+#endif
 
 #define APP_UI_MSG_INITIALIZER(app_value, type_value) \
     {                                                  \

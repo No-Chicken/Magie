@@ -93,6 +93,14 @@ typedef struct {
     app_ui_command_payload_t payload;
 } app_ui_command_t;
 
+#if defined(__cplusplus)
+static_assert(sizeof(app_ui_command_t) == 56U,
+              "app_ui_command_t ABI changed");
+#else
+_Static_assert(sizeof(app_ui_command_t) == 56U,
+               "app_ui_command_t ABI changed");
+#endif
+
 #define APP_UI_COMMAND_INITIALIZER(app_value, type_value) \
     {                                                      \
         .version = APP_UI_COMMAND_VERSION,                 \

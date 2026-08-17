@@ -399,19 +399,70 @@ static void test_wallpaper_navigation_lane_is_fifo_and_non_overwrite(void)
     assert(app_wallpaper_navigation_enqueue(&command) ==
            ESP_ERR_INVALID_STATE);
     assert(app_events_init() == ESP_OK);
+    app_ui_command_t expected[
+        APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY] = {0};
+    const app_ui_command_type_t types[
+        APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY] = {
+            APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN,
+            APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT,
+            APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS,
+            APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END,
+            APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT,
+            APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN,
+            APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS,
+            APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END,
+        };
     for (uint32_t i = 0U;
          i < APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY; ++i) {
-        command = navigation_command(
-            APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT, i + 1U);
-        assert(app_wallpaper_navigation_enqueue(&command) == ESP_OK);
+        expected[i] = navigation_command(types[i], i + 1U);
+        expected[i].timestamp_ms = UINT64_C(1000000) +
+            (uint64_t)i * UINT64_C(101);
+        if (types[i] ==
+                APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN ||
+            types[i] ==
+                APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END) {
+            expected[i].payload.wallpaper_navigation_session.session_epoch =
+                UINT64_C(7000) + i;
+        } else if (types[i] ==
+                   APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT) {
+            expected[i].payload.wallpaper_navigation.session_epoch =
+                UINT64_C(8000) + i;
+            expected[i].payload.wallpaper_navigation.source_item_id =
+                100U + i;
+            expected[i].payload.wallpaper_navigation.target_item_id =
+                200U + i;
+            expected[i].payload.wallpaper_navigation
+                .source_catalog_revision = 300U + i;
+            expected[i].payload.wallpaper_navigation
+                .source_visible_index = (uint16_t)(10U + i);
+            expected[i].payload.wallpaper_navigation
+                .target_visible_index = (uint16_t)(20U + i);
+            expected[i].payload.wallpaper_navigation.direction =
+                (i & 1U) == 0U ? -1 : 1;
+        } else {
+            expected[i].payload.wallpaper_navigation_status.session_epoch =
+                UINT64_C(9000) + i;
+            expected[i].payload.wallpaper_navigation_status
+                .request_sequence = 400U + i;
+            expected[i].payload.wallpaper_navigation_status.payload_digest =
+                UINT32_C(0x12340000) + i;
+            expected[i].payload.wallpaper_navigation_status.query_nonce =
+                500U + i;
+        }
+        assert(expected[i].version != 0U);
+        assert(expected[i].size != 0U);
+        assert(expected[i].type != APP_UI_CMD_NONE);
+        assert(expected[i].timestamp_ms != 0U);
+        assert(app_wallpaper_navigation_enqueue(&expected[i]) == ESP_OK);
     }
+    command = expected[APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY - 1U];
     command.sequence = 99U;
     assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_NO_MEM);
     for (uint32_t i = 0U;
          i < APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY; ++i) {
         app_ui_command_t taken = {0};
         assert(app_wallpaper_navigation_take(&taken, 0U) == ESP_OK);
-        assert(taken.sequence == i + 1U);
+        assert(memcmp(&taken, &expected[i], sizeof(taken)) == 0);
     }
     assert(app_wallpaper_navigation_take(&command, 0U) == ESP_ERR_TIMEOUT);
     command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(

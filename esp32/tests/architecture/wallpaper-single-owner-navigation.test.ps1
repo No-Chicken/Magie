@@ -480,6 +480,37 @@ function Assert-NoRetiredToken([string]$Text, [string]$Path) {
         if ($Text.Contains($token)) { throw "Retired token '$token' in $Path" }
     }
 }
+function Test-RetiredTextFilePath([string]$Path) {
+    $normalized = $Path.Replace('\', '/')
+    foreach ($excludedSegment in @(
+            '/.cache/', '/build/', '/build-', '/__pycache__/',
+            '/managed_components/', '/generated/', '/out/', '/dist/')) {
+        if ($normalized.Contains($excludedSegment)) {
+            return $false
+        }
+    }
+    $name = [IO.Path]::GetFileName($Path)
+    if ($name -in @(
+            'CMakeLists.txt', 'Kconfig', 'Kconfig.projbuild',
+            'sdkconfig.defaults', 'LICENSE')) {
+        return $true
+    }
+    return [IO.Path]::GetExtension($Path).ToLowerInvariant() -in @(
+        '.c', '.h', '.cc', '.cpp', '.cxx', '.hpp',
+        '.ps1', '.psm1', '.py', '.cmake', '.txt', '.md',
+        '.yml', '.yaml', '.json', '.toml', '.sh', '.csv',
+        '.ini', '.cfg', '.conf', '.xml')
+}
+foreach ($excludedFixture in @(
+        'root\.cache\mutation.py',
+        'root/build/mutation.psm1',
+        'root/generated/CMakeLists.txt',
+        'root/out/mutation.c',
+        'root/dist/mutation.yaml')) {
+    if (Test-RetiredTextFilePath -Path $excludedFixture) {
+        throw "Retired-token scanner admitted generated/cache fixture: $excludedFixture"
+    }
+}
 Assert-NoRetiredToken -Text "clean`n" -Path '<clean-control>'
 $mutationRejects = 0
 foreach ($token in $retired) {
@@ -496,6 +527,34 @@ foreach ($token in $retired) {
 if ($mutationRejects -ne $retired.Count) {
     throw "Mutation rejection count $mutationRejects != $($retired.Count)"
 }
+$representativeMutations = @(
+    @('mutation.c', '<mutation.c>'),
+    @('mutation.h', '<mutation.h>'),
+    @('mutation.ps1', '<mutation.ps1>'),
+    @('mutation.psm1', '<mutation.psm1>'),
+    @('mutation.py', '<mutation.py>'),
+    @('CMakeLists.txt', '<mutation.CMakeLists.txt>'))
+$representativeMutationRejects = 0
+foreach ($fixture in $representativeMutations) {
+    if (-not (Test-RetiredTextFilePath -Path $fixture[0])) {
+        throw "Retired-token scanner skipped representative text: $($fixture[0])"
+    }
+    $rejected = $false
+    try {
+        Assert-NoRetiredToken -Text ("clean`n" + $retired[0]) `
+            -Path $fixture[1]
+    } catch {
+        if (-not $_.Exception.Message.Contains($retired[0])) { throw }
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw "Representative mutation was not rejected: $($fixture[1])"
+    }
+    ++$representativeMutationRejects
+}
+if ($representativeMutationRejects -ne $representativeMutations.Count) {
+    throw 'Representative retired-token mutation coverage is incomplete'
+}
 $activeDocs = @(
     (Join-Path $projectRoot 'README.md'),
     (Join-Path $projectRoot 'components/ui/README.md'),
@@ -505,7 +564,9 @@ $scanFiles = @(
     Get-ChildItem -Path @(
         (Join-Path $projectRoot 'components'),
         (Join-Path $projectRoot 'tests')) -Recurse -File |
-        Where-Object Extension -in @('.c', '.h', '.ps1')
+        Where-Object {
+            Test-RetiredTextFilePath -Path $_.FullName
+        }
     Get-Item -LiteralPath $activeDocs
 )
 foreach ($file in $scanFiles) {
