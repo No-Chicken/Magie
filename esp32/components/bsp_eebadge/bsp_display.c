@@ -34,7 +34,7 @@
 #include "bsp_private.h"
 #include "boards/board_select.h"
 
-#define BSP_LCD_QSPI_FREQ_HZ    (80 * 1000 * 1000)
+#define BSP_LCD_QSPI_FREQ_HZ    (60 * 1000 * 1000)
 #define BSP_LCD_TEAR_TE_SYNC    (0)
 
 /* Number of QSPI data lines, used for the TE transfer-window estimate. */
