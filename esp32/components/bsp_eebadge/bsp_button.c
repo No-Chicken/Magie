@@ -12,6 +12,12 @@
  * One task samples all keys. They share a poll interval and a debounce window, so
  * per-key tasks would only multiply stacks and context switches for nothing.
  *
+ * Recognizes three gestures: short press, double press, long press, exactly one
+ * per physical gesture. Long and double fire while the key is still down, since
+ * by then the user has committed; a short press is the only one that has to wait,
+ * and it waits out the double-click window because until that expires it might
+ * turn out to be the first half of a double.
+ *
  * Which keys exist, their active level and whether they need an internal pull all
  * come from the board profile -- see board.h, where the power key's inverted
  * sense is worked through.
@@ -58,16 +64,26 @@ typedef struct {
        hardware, so the threshold would never be reached with the firmware still
        running. Reporting a long press there would be a lie. */
     bool            wants_long;
+    /* Per-key, because enabling it costs this key's short press the whole
+       double-click window in latency. Worth it on the key that drives the UI,
+       not on the power key, where a tap should register the instant it happens
+       and the PMIC is watching the same contact anyway. */
+    bool            wants_double;
     const char     *name;          /* for the bring-up log only */
 } button_desc_t;
 
 /* Debounce and timing state for one key. */
 typedef struct {
-    bool stable;       /* debounced level: true == held down        */
-    bool candidate;    /* level we are currently trying to confirm  */
-    int  same_count;   /* consecutive samples agreeing with it      */
-    int  held_ticks;   /* how long `stable` has been true           */
-    bool long_fired;   /* long press already reported for this hold */
+    bool stable;        /* debounced level: true == held down            */
+    bool candidate;     /* level we are currently trying to confirm      */
+    int  same_count;    /* consecutive samples agreeing with it          */
+    int  held_ticks;    /* how long `stable` has been true               */
+    /* This press has already produced its event (long or double), so its release
+       must stay silent. Named for the rule rather than for one event, because
+       both gestures that fire while the key is still down need it. */
+    bool reported;
+    bool click_pending; /* a release is waiting out the double-click window */
+    int  click_ticks;   /* how long it has been waiting                  */
 } button_state_t;
 
 static const button_desc_t s_desc[] = {
@@ -78,6 +94,7 @@ static const button_desc_t s_desc[] = {
         .active_level  = BOARD_BUTTON_ACTIVE_LEVEL,
         .internal_pull = BOARD_BUTTON_INTERNAL_PULL,
         .wants_long    = true,
+        .wants_double  = true,
         .name          = "user",
     },
 #endif
@@ -88,6 +105,7 @@ static const button_desc_t s_desc[] = {
         .active_level  = BOARD_BUTTON_POWER_ACTIVE_LEVEL,
         .internal_pull = BOARD_BUTTON_POWER_INTERNAL_PULL,
         .wants_long    = false,
+        .wants_double  = false,
         .name          = "power",
     },
 #endif
@@ -96,10 +114,13 @@ static const button_desc_t s_desc[] = {
 #define BUTTON_N  (sizeof(s_desc) / sizeof(s_desc[0]))
 
 static button_state_t  s_state[BUTTON_N];
-static bsp_button_cb_t s_cb          = NULL;
-static void           *s_user_data   = NULL;
-static TaskHandle_t    s_task        = NULL;
-static int             s_long_ticks  = 0;
+static bsp_button_cb_t s_cb           = NULL;
+static void           *s_user_data    = NULL;
+static TaskHandle_t    s_task         = NULL;
+static int             s_long_ticks   = 0;
+/* 0 means double-click detection is off entirely, which is also what keeps the
+   short press firing on release with no added latency. */
+static int             s_click_ticks  = 0;
 /* Indexed by bsp_button_id_t, not by table slot, so bsp_button_is_pressed() can
    answer for a key this board does not fit without a lookup that could fail.
    Written only by the button task, read by anyone: a bool write is atomic on
@@ -131,25 +152,54 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
         st->same_count++;
     }
 
+    const bool doubles = d->wants_double && s_click_ticks > 0;
+
     /* Only a level that has held steady long enough moves the state. */
     if (st->same_count >= BUTTON_DEBOUNCE_TICKS && st->candidate != st->stable) {
-        st->stable          = st->candidate;
-        s_pressed[d->id]    = st->stable;
+        st->stable       = st->candidate;
+        s_pressed[d->id] = st->stable;
         if (st->stable) {
             st->held_ticks = 0;
-            st->long_fired = false;
-        } else if (!st->long_fired) {
-            /* Released before the long threshold: that was a short press. A hold
-               that already fired long produces nothing here, so the two events
-               are mutually exclusive. */
-            emit(d->id, BSP_BUTTON_EVENT_SHORT_PRESS);
+            if (st->click_pending) {
+                /* Second press inside the window: the gesture is a double click,
+                   and it fires now rather than on release for the same reason the
+                   long press does -- the user has already committed. `reported`
+                   then suppresses both the short press this release would
+                   otherwise produce and any long press from holding it down, so
+                   one physical gesture always yields exactly one event. */
+                st->click_pending = false;
+                st->reported      = true;
+                emit(d->id, BSP_BUTTON_EVENT_DOUBLE_PRESS);
+            } else {
+                st->reported = false;
+            }
+        } else if (!st->reported) {
+            if (doubles) {
+                /* Cannot classify it yet: a second press may still be coming.
+                   Hold it and let the timer below decide. */
+                st->click_pending = true;
+                st->click_ticks   = 0;
+            } else {
+                /* Released before the long threshold and nothing to wait for:
+                   that was a short press. */
+                emit(d->id, BSP_BUTTON_EVENT_SHORT_PRESS);
+            }
         }
         return;
     }
 
-    if (d->wants_long && st->stable && !st->long_fired) {
+    if (st->click_pending && !st->stable) {
+        /* Window expired with no second press, so it was a single click after
+           all. This is the latency the double-click gesture costs. */
+        if (++st->click_ticks >= s_click_ticks) {
+            st->click_pending = false;
+            emit(d->id, BSP_BUTTON_EVENT_SHORT_PRESS);
+        }
+    }
+
+    if (d->wants_long && st->stable && !st->reported) {
         if (++st->held_ticks >= s_long_ticks) {
-            st->long_fired = true;
+            st->reported = true;
             emit(d->id, BSP_BUTTON_EVENT_LONG_PRESS);
         }
     }
@@ -168,12 +218,12 @@ static void button_task(void *arg)
 }
 
 esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
-                          void *user_data)
+                          uint32_t double_click_ms, void *user_data)
 {
     if (s_task) {
         /* Re-arming with a different handler is legitimate; restarting the task
-           is not, so just swap the callback. The threshold is left alone --
-           changing it mid-hold would make the current press ambiguous. */
+           is not, so just swap the callback. The thresholds are left alone --
+           changing them mid-press would make the current gesture ambiguous. */
         s_cb        = cb;
         s_user_data = user_data;
         return ESP_OK;
@@ -185,6 +235,18 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
     /* Round up, so a threshold shorter than one poll interval still needs a
        whole sample rather than firing on the press itself. */
     s_long_ticks = (int)((long_press_ms + BUTTON_POLL_MS - 1) / BUTTON_POLL_MS);
+    /* 0 stays 0: that is the documented way to turn the gesture off, and it must
+       not round up to one tick and start deferring short presses.
+
+       The window is measured to the point where the second press is *debounced*,
+       not to the contact closing, so the usable window is BUTTON_DEBOUNCE_MS
+       shorter than the number asked for -- 300 ms here behaves like ~260 ms. That
+       is deliberate: the alternative is timing from a raw edge that might be
+       bounce, and the short press it would race is the one gesture that has to
+       stay reliable. */
+    s_click_ticks = double_click_ms
+                        ? (int)((double_click_ms + BUTTON_POLL_MS - 1) / BUTTON_POLL_MS)
+                        : 0;
 
     uint64_t pin_mask       = 0;
     uint64_t pull_up_mask   = 0;
@@ -241,10 +303,9 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
             .candidate  = now,
             .same_count = BUTTON_DEBOUNCE_TICKS,
             .held_ticks = 0,
-            /* Suppress the long press for a key held through init: we do not
-               know how long it has been down, and the hold predates any
-               handler. */
-            .long_fired = now,
+            /* Suppress the event for a key held through init: we do not know how
+               long it has been down, and the hold predates any handler. */
+            .reported   = now,
         };
         s_pressed[s_desc[i].id] = now;
     }
@@ -259,13 +320,14 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
     }
 
     for (size_t i = 0; i < BUTTON_N; i++) {
-        ESP_LOGI(TAG, "key '%s' on GPIO%d, active %s, long press %s",
+        ESP_LOGI(TAG, "key '%s' on GPIO%d, active %s, long press %s, double click %s",
                  s_desc[i].name, (int)s_desc[i].gpio,
                  s_desc[i].active_level ? "high" : "low",
-                 s_desc[i].wants_long ? "enabled" : "n/a (PMIC owns the hold)");
+                 s_desc[i].wants_long ? "enabled" : "n/a (PMIC owns the hold)",
+                 (s_desc[i].wants_double && s_click_ticks > 0) ? "enabled" : "off");
     }
-    ESP_LOGI(TAG, "%d key(s) ready (long press at %u ms)",
-             (int)BUTTON_N, (unsigned)long_press_ms);
+    ESP_LOGI(TAG, "%d key(s) ready (long press at %u ms, double click window %u ms)",
+             (int)BUTTON_N, (unsigned)long_press_ms, (unsigned)double_click_ms);
     return ESP_OK;
 }
 
@@ -280,9 +342,9 @@ bool bsp_button_is_pressed(bsp_button_id_t id)
 #else /* no keys fitted */
 
 esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
-                          void *user_data)
+                          uint32_t double_click_ms, void *user_data)
 {
-    (void)cb; (void)long_press_ms; (void)user_data;
+    (void)cb; (void)long_press_ms; (void)double_click_ms; (void)user_data;
     ESP_LOGD(TAG, "no keys on this board profile");
     return ESP_ERR_NOT_SUPPORTED;
 }

@@ -51,6 +51,9 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_BUTTON_SHORT:
         ESP_LOGI(TAG, "button: short press");
         return;
+    case APP_EVT_BUTTON_DOUBLE:
+        ESP_LOGI(TAG, "button: double press");
+        return;
     case APP_EVT_BUTTON_LONG:
         ESP_LOGI(TAG, "button: long press");
         return;

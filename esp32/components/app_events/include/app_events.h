@@ -58,7 +58,8 @@ typedef enum {
     APP_EVT_LANG_CHANGED = 1,   /*!< UI language switched */
     APP_EVT_LOW_BATTERY,        /*!< (placeholder) battery low */
     APP_EVT_SETTINGS_CHANGED,   /*!< a setting changed from a non-UI source */
-    APP_EVT_BUTTON_SHORT,       /*!< user key: short press (on release)     */
+    APP_EVT_BUTTON_SHORT,       /*!< user key: single press, confirmed no double */
+    APP_EVT_BUTTON_DOUBLE,      /*!< user key: two presses inside the window   */
     APP_EVT_BUTTON_LONG,        /*!< user key: held past the long threshold */
     /*!< power key tapped. Its own id rather than a payload on the two above,
          because it means something different: the key that owns power-off was

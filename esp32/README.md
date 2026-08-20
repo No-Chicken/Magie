@@ -75,7 +75,7 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 | UI → 硬件 | **一次性动作** | 同上 | `svc_power_off()` |
 | 硬件 → UI | **每个值都要送到**的数值 | app 任务读 bsp → `app_ui_post()` 队列 | 电量百分比（现成通路）、计步数 |
 | 硬件 → UI | **只要最新一个**的连续数据 | app 任务读 bsp → `app_motion_publish()` 快照，消费者自己按需取 | IMU 姿态（重力球等游戏） |
-| 硬件 → UI | **离散状态变化** | app 读 bsp → `app_event_post()` 广播 | 插拔充电器、按键短按/长按、摇一摇 |
+| 硬件 → UI | **离散状态变化** | app 读 bsp → `app_event_post()` 广播 | 插拔充电器、按键短按/双击/长按、摇一摇 |
 | 硬件 → 所有人 | **系统设施** | bsp 在 init 时装进标准库，之后谁都直接用 | RTC：`bsp_rtc_init()` 已 `settimeofday()`，用标准 `time()` 即可 |
 
 第 3、4 行的区别是这套通信机制里最容易搞错的一处，判据是**漏掉一个值算不算出错**：电量每一个采样都该显示出来（漏了就是数字跳变），走队列；而游戏要的是「我这一帧画的时候板子朝哪」，上一帧的姿态漏掉了完全无所谓——这种数据走队列反而是错的，62 Hz 的生产者会把 16 格的队列冲垮，消费者拿到的是一批过期样本，动画看起来像在追赶。详见下面「通道 3」。
@@ -137,7 +137,7 @@ while (app_ui_receive(&m, 0) == ESP_OK) ui_page_home_panel_set_battery(m.battery
 ```
 
 **通道 2 — esp_event（系统级/广播事件）**
-如切语言、按键短按/长按、摇一摇、低电量、BLE 连接等。`app_event_post()` 广播，handler 在 **event loop 任务**里跑——**不是** LVGL 任务，所以 handler 里碰 LVGL **必须**先 `bsp_display_lock()`：
+如切语言、按键短按/双击/长按、摇一摇、低电量、BLE 连接等。`app_event_post()` 广播，handler 在 **event loop 任务**里跑——**不是** LVGL 任务，所以 handler 里碰 LVGL **必须**先 `bsp_display_lock()`：
 
 ```c
 static void on_app_event(void *a, esp_event_base_t b, int32_t id, void *d) {
@@ -314,7 +314,8 @@ idf.py -p <PORT> flash monitor
   - **电量 → `app`，通路已经在跑**：[task_demo.c](components/app/tasks/task_demo.c) 现在产生一条假的锯齿曲线喂 `app_ui_post()`，UI 侧 `ui.c` → `ui_page_home_panel_set_battery()` 整条链路是真的。把它换成 `bsp_pmic_get_status()` 的真实读数（顺便把轮询间隔从 1 s 放宽到 30 s 量级，电量不需要秒级刷新），**UI 侧一行都不用改**——这正是当初写成假数据源而不是留空的目的。充电/VBUS 是离散状态，按 R2 该走 `app_event_post()` 广播，不要塞进这条队列。
   - **RTC → 不用接**：`bsp_rtc_init()` 已经 `settimeofday()`，UI 直接用标准 `time()`/`localtime()`。只有将来要做「设置里改时间」的页面，才需要加一个 svc 写接口。
   - **IMU 和用户键都已经实测通过**（见下条），剩的是拿掉临时的 LOG、换成真正的页面行为。
-- **把按键/摇一摇接到具体功能**。现在 [ui.c](components/ui/ui.c) 的 `on_app_event` 收到 `APP_EVT_BUTTON_SHORT` / `APP_EVT_BUTTON_LONG` / `APP_EVT_BUTTON_POWER` / `APP_EVT_SHAKE` 只打一条 LOG，用来验证「BSP → app → app_events → UI」这条链路。接到功能时：在 [common/ui_notify.h](components/ui/common/ui_notify.h) 加对应的 `UI_NOTIFY_*` id，把那几个 `case` 从「打 LOG 然后 return」改成设 `notify_id` 落到下面已有的 `bsp_display_lock` + `lv_lib_pm_notify` 里，页面在自己的 `on_notify` 里响应（比如短按 = `lv_lib_pm_pop()` 返回上一级）。**不要**在 `on_app_event` 里直接操作 widget——那是页面自己的事，而且绕过了「页面才知道自己是不是当前页」这个前提。
+- **把按键/摇一摇接到具体功能**。现在 [ui.c](components/ui/ui.c) 的 `on_app_event` 收到 `APP_EVT_BUTTON_SHORT` / `APP_EVT_BUTTON_DOUBLE` / `APP_EVT_BUTTON_LONG` / `APP_EVT_BUTTON_POWER` / `APP_EVT_SHAKE` 只打一条 LOG，用来验证「BSP → app → app_events → UI」这条链路。接到功能时：在 [common/ui_notify.h](components/ui/common/ui_notify.h) 加对应的 `UI_NOTIFY_*` id，把那几个 `case` 从「打 LOG 然后 return」改成设 `notify_id` 落到下面已有的 `bsp_display_lock` + `lv_lib_pm_notify` 里，页面在自己的 `on_notify` 里响应（比如短按 = `lv_lib_pm_pop()` 返回上一级）。**不要**在 `on_app_event` 里直接操作 widget——那是页面自己的事，而且绕过了「页面才知道自己是不是当前页」这个前提。
+  - 用户键（SW1）现在给三个手势：**短按 / 双击 / 长按**，一次物理操作只出一个事件。代价是双击带来的：短按不再在松手瞬间上报，要等满双击窗口（`app_button.c` 里 `APP_BUTTON_DOUBLE_CLICK_MS`，现在 300 ms）确认没有第二下才发。长按和双击都在**按下时**就发（用户已经表达完意图，再等松手会显得迟钝）。不想要这个延迟就把那个宏改成 0，双击随之关闭、短按回到松手即报。
   - 电源键：**固件读不到**，`BOARD_HAS_BUTTON_POWER=0`。原理图上有一条经 Q1 到 GPIO3 的读取支路，实测 PMIC_PWRON 静态只有 0.98 V、卡在 2N7002 的栅极阈值以下，Q1 永不导通，GPIO3 恒高（详见 [board.h](components/bsp_eebadge/boards/eebadge_v1/board.h) 里 SW2 那段的实测记录）。长按关机是 AXP2101 的硬件行为、不需要固件参与，所以功能上不缺东西，缺的只是「短按电源键」这个交互。BSP 侧多键支持已经写好也测过（SW1 走的就是同一套代码），硬件修好后把那个宏改成 1 就行。`APP_EVT_BUTTON_POWER` 这个 id 予留在 `app_events.h` 里。
 - **IMU 按需降速/关闭**。现在 [task_imu.c](components/app/tasks/task_imu.c) 无条件常开采样，但挂坠大部分时间停在表盘页，那时只有摇一摇需要数据（~5 Hz 的手势，`BSP_IMU_RATE_LOW` 就够），只有游戏页才需要 `NORMAL`/`HIGH`。BSP 侧的钩子已经有了（`bsp_imu_set_rate()` / `bsp_imu_enable(false)`），缺的是**谁来通知**：游戏页在 `ui` 层，不能直接叫 `app`（R4 第 2 条），所以要么加一个「请求高采样率」的广播事件让 `task_imu` 订阅，要么 `task_imu` 自己分两档（空闲 `LOW`，收到某个信号切 `NORMAL`）。这是省电项，不影响功能，所以放在硬件实测之后再定。
 - **重力球一类游戏页面**：数据侧已经就绪，[task_imu.c](components/app/tasks/task_imu.c) 以 `IMU_RATE`（默认 `BSP_IMU_RATE_NORMAL`，约 62 Hz）往 `app_motion_publish()` 覆盖写。游戏页面在自己的 `lv_timer` 里 `app_motion_get()` 取当前姿态即可（timer 回调在 LVGL 任务内，不用加锁）。不要为此改成往 UI 队列推数据，原因见上面「通道 3」。

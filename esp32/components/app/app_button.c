@@ -16,9 +16,16 @@
 
 static const char *TAG = "app_button";
 
-/* How long a hold counts as a long press. Lives here, not in the BSP: it is a
-   feel decision, not a property of the board. */
-#define APP_BUTTON_LONG_PRESS_MS  (1000)
+/* Both thresholds live here, not in the BSP: they are feel decisions, not
+   properties of the board.
+
+   The double-click window is the one with a cost attached -- every single click
+   is held back this long before it is reported, because until the window closes
+   it might be the first half of a double. 300 ms is short enough that a tap still
+   feels immediate and long enough for a deliberate double click to land. Set it
+   to 0 to trade the gesture away and get short presses back on release. */
+#define APP_BUTTON_LONG_PRESS_MS    (1000)
+#define APP_BUTTON_DOUBLE_CLICK_MS  (300)
 
 static void on_button(bsp_button_id_t id, bsp_button_event_t event,
                       void *user_data)
@@ -28,13 +35,19 @@ static void on_button(bsp_button_id_t id, bsp_button_event_t event,
     app_event_id_t evt;
     switch (id) {
     case BSP_BUTTON_USER:
-        evt = (event == BSP_BUTTON_EVENT_LONG_PRESS) ? APP_EVT_BUTTON_LONG
-                                                     : APP_EVT_BUTTON_SHORT;
+        switch (event) {
+        case BSP_BUTTON_EVENT_DOUBLE_PRESS: evt = APP_EVT_BUTTON_DOUBLE; break;
+        case BSP_BUTTON_EVENT_LONG_PRESS:   evt = APP_EVT_BUTTON_LONG;   break;
+        case BSP_BUTTON_EVENT_SHORT_PRESS:  evt = APP_EVT_BUTTON_SHORT;  break;
+        default:
+            ESP_LOGW(TAG, "unknown event %d on user key", (int)event);
+            return;
+        }
         break;
     case BSP_BUTTON_POWER:
-        /* The BSP never reports a long press on this key -- a hold is the PMIC's
-           hardware power-off. If one somehow arrives, treat it as a tap rather
-           than dropping it: the user did press the key. */
+        /* The BSP never reports a long press or a double on this key. If one
+           somehow arrives, treat it as a tap rather than dropping it: the user
+           did press the key. */
         evt = APP_EVT_BUTTON_POWER;
         break;
     default:
@@ -50,7 +63,8 @@ static void on_button(bsp_button_id_t id, bsp_button_event_t event,
 
 esp_err_t app_button_start(void)
 {
-    esp_err_t err = bsp_button_init(on_button, APP_BUTTON_LONG_PRESS_MS, NULL);
+    esp_err_t err = bsp_button_init(on_button, APP_BUTTON_LONG_PRESS_MS,
+                                    APP_BUTTON_DOUBLE_CLICK_MS, NULL);
     if (err == ESP_ERR_NOT_SUPPORTED) {
         /* A board profile with no keys is a valid board, not a failure. */
         ESP_LOGI(TAG, "no keys on this board");
