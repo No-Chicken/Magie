@@ -1,6 +1,7 @@
 #include "app_events.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 
 ESP_EVENT_DEFINE_BASE(APP_EVENTS);
@@ -12,6 +13,14 @@ static const char *TAG = "app_events";
 static QueueHandle_t s_ui_queue = NULL;
 static bool s_initialized = false;
 
+/* Channel 3. The struct is 28 bytes, so a reader could otherwise see half of
+   one sample and half of the next -- an accel vector that never existed, which
+   for a tilt-controlled game would read as a jerk. Held for a struct copy only,
+   so neither side ever waits measurably. */
+static SemaphoreHandle_t s_motion_lock = NULL;
+static app_motion_t      s_motion;
+static bool              s_motion_valid = false;
+
 esp_err_t app_events_init(void)
 {
     if (s_initialized) {
@@ -21,6 +30,14 @@ esp_err_t app_events_init(void)
     s_ui_queue = xQueueCreate(APP_UI_QUEUE_LEN, sizeof(app_ui_msg_t));
     if (!s_ui_queue) {
         ESP_LOGE(TAG, "failed to create UI queue");
+        return ESP_ERR_NO_MEM;
+    }
+
+    s_motion_lock = xSemaphoreCreateMutex();
+    if (!s_motion_lock) {
+        vQueueDelete(s_ui_queue);
+        s_ui_queue = NULL;
+        ESP_LOGE(TAG, "failed to create motion lock");
         return ESP_ERR_NO_MEM;
     }
 
@@ -61,4 +78,30 @@ esp_err_t app_event_handler_register(app_event_id_t id,
                                      esp_event_handler_t handler, void *arg)
 {
     return esp_event_handler_register(APP_EVENTS, id, handler, arg);
+}
+
+esp_err_t app_motion_publish(const app_motion_t *sample)
+{
+    if (!s_motion_lock || !sample) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_motion_lock, portMAX_DELAY);
+    s_motion       = *sample;
+    s_motion_valid = true;
+    xSemaphoreGive(s_motion_lock);
+    return ESP_OK;
+}
+
+esp_err_t app_motion_get(app_motion_t *out)
+{
+    if (!s_motion_lock || !out) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_motion_lock, portMAX_DELAY);
+    bool valid = s_motion_valid;
+    if (valid) {
+        *out = s_motion;
+    }
+    xSemaphoreGive(s_motion_lock);
+    return valid ? ESP_OK : ESP_ERR_NOT_FOUND;
 }

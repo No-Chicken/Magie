@@ -155,16 +155,63 @@ typedef struct {
 } bsp_imu_data_t;
 
 /**
- * @brief Bring up the IMU. Idempotent.
+ * @brief Output data rate. Discrete because these are the chip's own steps, not
+ *        a free-running divider -- asking for 40 Hz would silently become one of
+ *        these anyway, so the API does not pretend otherwise.
  *
- * Verifies the part answers with the expected WHO_AM_I, then configures it for
- * the badge's needs: a low output data rate, since nothing here needs more than
- * orientation and gross motion, and the board leaves the IMU's interrupt pins
- * unconnected so samples have to be polled anyway.
+ * Pick by what reads the data, and remember the chip must sample at least as
+ * fast as the caller polls or the same sample gets read twice:
+ *   LOW    ~31 Hz  - shake detection, step counting, orientation
+ *   NORMAL ~62 Hz  - tilt-controlled games; the default
+ *   HIGH  ~125 Hz  - fast gestures, anything integrating the gyro
+ * Current rises with rate, which on a battery-powered badge is the reason not to
+ * simply leave it at the chip's 1000 Hz reset default.
  */
-esp_err_t bsp_imu_init(void);
+typedef enum {
+    BSP_IMU_RATE_LOW = 0,
+    BSP_IMU_RATE_NORMAL,
+    BSP_IMU_RATE_HIGH,
+} bsp_imu_rate_t;
 
-/** @brief Read one sample. Fails with ESP_ERR_INVALID_STATE before init. */
+/** @brief Nominal sample rate in Hz for @p rate, for a caller sizing its poll
+ *         interval. Returns 0 for an invalid rate. */
+int bsp_imu_rate_to_hz(bsp_imu_rate_t rate);
+
+/**
+ * @brief Bring up the IMU at @p rate, with both sensors running. Idempotent.
+ *
+ * Verifies the part answers with the expected WHO_AM_I, then configures range and
+ * output data rate. The board leaves the IMU's interrupt pins unconnected, so
+ * samples have to be polled -- there is no interrupt mode to select.
+ *
+ * Calling this again while already up only applies @p rate, so a caller may use
+ * it to change rate without tearing anything down.
+ */
+esp_err_t bsp_imu_init(bsp_imu_rate_t rate);
+
+/**
+ * @brief Change the output data rate on a running IMU.
+ *
+ * Takes effect on the next sample. Does not disturb the enabled/disabled state,
+ * so setting a rate on a disabled IMU stores it for the next enable.
+ */
+esp_err_t bsp_imu_set_rate(bsp_imu_rate_t rate);
+
+/**
+ * @brief Power the accelerometer and gyroscope down or back up.
+ *
+ * Disabling stops the chip converting, which is where the current goes; the
+ * device stays configured and on the bus, so re-enabling is a single register
+ * write and does not repeat the WHO_AM_I check. Use this rather than
+ * re-initializing when, say, leaving a game page.
+ *
+ * While disabled bsp_imu_read() fails with ESP_ERR_INVALID_STATE rather than
+ * handing back a stale sample that would look like a motionless badge.
+ */
+esp_err_t bsp_imu_enable(bool enable);
+
+/** @brief Read one sample. Fails with ESP_ERR_INVALID_STATE before init or while
+ *         disabled. */
 esp_err_t bsp_imu_read(bsp_imu_data_t *out);
 
 /* ---- RTC ---- */
@@ -248,18 +295,41 @@ esp_err_t bsp_pmic_get_status(bsp_pmic_status_t *out);
  */
 esp_err_t bsp_pmic_shutdown(void);
 
-/* ---- User key ---- */
+/* ---- User keys ---- */
 
 /**
- * @brief What the key did.
+ * @brief Which key. Board-agnostic identity, never a pin number.
  *
- * Only these two. A press is classified on release for a short press, but a long
- * press fires the moment the hold threshold passes, while the key is still down
- * -- waiting for release would make the UI feel unresponsive. A press that
- * becomes long therefore never also produces a short event.
+ * BSP_BUTTON_POWER is also the PMIC's power-on key: holding it makes the PMIC
+ * cut power in hardware, with no firmware involvement and no way to veto it.
+ * Firmware therefore only ever sees short presses on it -- see
+ * BSP_BUTTON_EVENT_LONG_PRESS.
+ */
+typedef enum {
+    BSP_BUTTON_USER = 0,   /**< The general-purpose key.                  */
+    BSP_BUTTON_POWER,      /**< Doubles as the PMIC power key.            */
+    BSP_BUTTON_COUNT,
+} bsp_button_id_t;
+
+/**
+ * @brief What a key did.
+ *
+ * A long press fires the moment the hold threshold passes, while the key is
+ * still down -- waiting for release would make the UI feel unresponsive. A press
+ * that becomes long therefore never also produces a short event.
+ *
+ * SHORT and DOUBLE are mutually exclusive too, and this is where the cost of
+ * double-click lives: with detection enabled, a short press cannot be reported on
+ * release, because a second press might still be coming. It is held back until
+ * the double-click window expires. Pass double_click_ms = 0 to
+ * bsp_button_init() when that latency matters more than the gesture does.
+ *
+ * A key the board does not fit reports nothing at all rather than reporting
+ * "never pressed", so a handler needs no per-board special cases.
  */
 typedef enum {
     BSP_BUTTON_EVENT_SHORT_PRESS = 0,
+    BSP_BUTTON_EVENT_DOUBLE_PRESS,
     BSP_BUTTON_EVENT_LONG_PRESS,
 } bsp_button_event_t;
 
@@ -269,23 +339,45 @@ typedef enum {
  * Runs on the BSP's own button task, not in interrupt context, so it may block
  * and use I2C. It must still take the LVGL mutex (bsp_display_lock()) before
  * touching any LVGL object.
+ *
+ * @param id    which key
+ * @param event what it did
  */
-typedef void (*bsp_button_cb_t)(bsp_button_event_t event, void *user_data);
+typedef void (*bsp_button_cb_t)(bsp_button_id_t id, bsp_button_event_t event,
+                                void *user_data);
 
 /**
- * @brief Start watching the user key.
+ * @brief Start watching every key the board fits.
  *
- * Note that the board's other button is wired straight to the PMIC's power-on
- * pin and never reaches the SoC, so it cannot be reported here.
+ * Sampling interval and debounce are fixed by the hardware (the keys have RC
+ * filters on them) and are not tunable. The two thresholds below are, because
+ * they are feel decisions rather than properties of the board.
  *
- * @param cb        called for each recognized event; NULL to just enable
- *                  bsp_button_is_pressed()
- * @param user_data passed back to @p cb unchanged
+ * Calling this again replaces the callback without restarting the sampler, so a
+ * later caller can take over the keys. The thresholds are not re-read.
+ *
+ * @param cb              called for each recognized event; NULL to just enable
+ *                        bsp_button_is_pressed()
+ * @param long_press_ms   hold time that counts as a long press; 0 selects the
+ *                        BSP default (1000 ms)
+ * @param double_click_ms how long to wait after a release for a second press
+ *                        before deciding it was a single one. **0 disables
+ *                        double-click entirely**, which makes short presses fire
+ *                        on release with no added latency. 300 ms is a
+ *                        reasonable starting point when it is wanted.
+ * @param user_data       passed back to @p cb unchanged
  */
-esp_err_t bsp_button_init(bsp_button_cb_t cb, void *user_data);
+esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
+                          uint32_t double_click_ms, void *user_data);
 
-/** @brief True while the key is physically held down. */
-bool bsp_button_is_pressed(void);
+/**
+ * @brief True while @p id is physically held down.
+ *
+ * Answers from the same debounced state the events come from, so it will not
+ * disagree with them. False for a key this board does not fit, and false before
+ * bsp_button_init().
+ */
+bool bsp_button_is_pressed(bsp_button_id_t id);
 
 #ifdef __cplusplus
 }

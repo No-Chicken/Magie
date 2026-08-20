@@ -230,14 +230,17 @@ static size_t check_imu(bsp_selftest_result_t *out, size_t max, size_t n)
 {
     static char detail[56];
 
-    esp_err_t err = bsp_imu_init();
+    /* NORMAL, not whatever the app wants: if the IMU is already up this only
+       re-applies a rate, and the self-test has no business deciding the rate the
+       app runs at. A task that cares sets its own afterwards. */
+    esp_err_t err = bsp_imu_init(BSP_IMU_RATE_NORMAL);
     if (err != ESP_OK) {
         return push(out, max, n, "IMU QMI8658A", BSP_SELFTEST_FAIL,
                     err == ESP_ERR_NOT_FOUND ? "wrong WHO_AM_I" : esp_err_to_name(err));
     }
     n = push(out, max, n, "IMU QMI8658A", BSP_SELFTEST_PASS, "WHO_AM_I OK, configured");
 
-    vTaskDelay(pdMS_TO_TICKS(50));      /* let one sample land at 62.5 Hz */
+    vTaskDelay(pdMS_TO_TICKS(50));      /* let one sample land at 62 Hz */
 
     bsp_imu_data_t d;
     if (bsp_imu_read(&d) != ESP_OK) {

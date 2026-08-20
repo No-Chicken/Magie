@@ -9,7 +9,10 @@
 
 #include "app_events.h"
 #include "bsp_eebadge.h"
+#include "esp_log.h"
 #include "lvgl.h"
+
+static const char *TAG = "ui";
 
 /* Channel 1: drain the business->UI data queue. This timer callback runs in
    the LVGL task, so updating widgets here needs no display lock. */
@@ -39,6 +42,24 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_SETTINGS_CHANGED:
         notify_id = UI_NOTIFY_SETTINGS_CHANGED;
         break;
+    /* 硬件输入。目前只打 LOG 验证「BSP -> app -> app_events -> UI」这条链路是
+       通的，还没有页面消费它们，所以直接 return，不往页面投递。
+       接到具体功能时（短按返回上一页、摇一摇触发动画）把这里改成
+       notify_id = UI_NOTIFY_xxx 并在 ui_notify.h 加对应的 id。
+       注意这里在 event loop 任务里，日志之外的任何 LVGL 操作都必须走下面的
+       bsp_display_lock。 */
+    case APP_EVT_BUTTON_SHORT:
+        ESP_LOGI(TAG, "button: short press");
+        return;
+    case APP_EVT_BUTTON_LONG:
+        ESP_LOGI(TAG, "button: long press");
+        return;
+    case APP_EVT_BUTTON_POWER:
+        ESP_LOGI(TAG, "button: power key tapped");
+        return;
+    case APP_EVT_SHAKE:
+        ESP_LOGI(TAG, "shake detected");
+        return;
     default:
         return;              /* 没有页面关心的事件，直接忽略 */
     }

@@ -26,6 +26,13 @@
 #define BOARD_HAS_CODEC_ES8311     1
 #define BOARD_HAS_PMIC_AXP2101     1
 #define BOARD_HAS_BUTTON           1
+/*
+ * 0, deliberately: the schematic routes the power key to GPIO3 but that path
+ * does not work on real hardware. See the SW2 block near the bottom of this file
+ * for the measurement. The BSP support is written and tested, so flipping this to
+ * 1 is all it takes once the hardware is fixed.
+ */
+#define BOARD_HAS_BUTTON_POWER     0
 
 /* ---- Display geometry ---- */
 #define BOARD_LCD_H_RES            (466)
@@ -93,14 +100,57 @@
  * 10K pull-up (R39) to 3V3 and an RC debounce cap (C60), so it reads low while
  * held. GPIO0 is a strapping pin but is only sampled at reset -- driving it as a
  * plain input afterwards is fine.
- *
- * The board's other button, SW2, pulls the AXP2101's PWRON pin low through a
- * 510R resistor. It never reaches the ESP32, so the BSP cannot see it; its press
- * events would have to come from the PMIC's interrupt, which this BSP does not
- * use (see BOARD_PMIC_IRQ_GPIO).
  */
 #define BOARD_BUTTON_GPIO          (GPIO_NUM_0)
 #define BOARD_BUTTON_ACTIVE_LEVEL  (0)
+/* Enable the internal pull too, so the key still reads "released" rather than
+ * floating on a board where R39 was left unfitted. */
+#define BOARD_BUTTON_INTERNAL_PULL (1)
+
+/*
+ * Power key SW2 (schematic p.6). BOARD_HAS_BUTTON_POWER is 0 -- the firmware
+ * cannot read this key on real hardware. Kept here, with the pins and the
+ * measurement, because the fault is in the board and not in the code.
+ *
+ * SW2's primary job works fine and needs no firmware at all: pressing it pulls
+ * PMIC_PWRON low through R38 (510R), and a long hold makes the AXP2101 cut power
+ * in hardware. Power-off is therefore not affected by any of the below.
+ *
+ * The board additionally tries to let the SoC see the key, by routing that same
+ * node through R40 (1K) to the gate of Q1 (2N7002, N-channel MOSFET) whose drain
+ * sits on GPIO3, pulled up to 3V3 by R37 (10K):
+ *
+ *     3V3 -- R37(10K) --+-- GPIO3
+ *                       |
+ *                       +-- Q1 drain      Q1 source -- GND
+ *     PMIC_PWRON -- R40(1K) -- Q1 gate
+ *
+ * The intent is: released -> PWRON idles high -> Q1 conducts -> GPIO3 low;
+ * pressed -> PWRON grounded -> Q1 off -> R37 pulls GPIO3 high. That requires
+ * PWRON to idle at a clean 3V3.
+ *
+ * MEASURED 2026-08-20: PMIC_PWRON idles at 0.98 V, not 3V3. The 2N7002's gate
+ * threshold is 1.0-2.5 V, so the gate sits just below it and Q1 never conducts
+ * at all -- GPIO3 is held high by R37 permanently. Firmware confirms it: GPIO3
+ * reads 1 whether or not the key is down, with no edge at 10 ms sampling, while
+ * SW1 on GPIO0 shows clean edges under identical conditions.
+ *
+ * The AXP2101's PWRON is an active-low input with only a weak internal pull-up,
+ * which is why it cannot hold 3V3 into R40 plus the gate leakage. This is not
+ * fixable from the PMIC side: XPowersLib exposes power-key *behaviour* registers
+ * (press-off time, long-press action) but nothing that changes the pin's idle
+ * level or pull strength, because that is a property of the pin.
+ *
+ * To revive the path the board has to change -- a smaller R40, or an external
+ * pull-up on PWRON to 3V3. Note that this node is the PMIC's power-off input, so
+ * anything done to it affects shutdown behaviour.
+ */
+#define BOARD_BUTTON_POWER_GPIO         (GPIO_NUM_3)
+#define BOARD_BUTTON_POWER_ACTIVE_LEVEL (1)
+/* No internal pull-down: Q1 would tie the pin to ground while the key is
+ * released, and an internal pull would fight R37 while it is pressed. Moot while
+ * BOARD_HAS_BUTTON_POWER is 0. */
+#define BOARD_BUTTON_POWER_INTERNAL_PULL (0)
 
 /*
  * AXP2101 IRQ. The net is real (schematic p.3: PMIC_IRQ -> GPIO45), but the BSP

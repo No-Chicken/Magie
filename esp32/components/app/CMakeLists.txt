@@ -1,7 +1,13 @@
 idf_component_register(
     SRCS
         "app.c"
+        "app_button.c"
         "tasks/task_demo.c"
+        "tasks/task_imu.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
-    REQUIRES app_events)
+    # bsp_eebadge because the tasks read the hardware (IMU samples, key events)
+    # -- app is the only layer allowed to do the read class of BSP calls, see the
+    # boundary rules in the root README.
+    REQUIRES app_events
+    PRIV_REQUIRES bsp_eebadge esp_timer)

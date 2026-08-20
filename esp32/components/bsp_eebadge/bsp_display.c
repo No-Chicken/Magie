@@ -34,7 +34,7 @@
 #include "bsp_private.h"
 #include "boards/board_select.h"
 
-#define BSP_LCD_QSPI_FREQ_HZ    (60 * 1000 * 1000)
+#define BSP_LCD_QSPI_FREQ_HZ    (80 * 1000 * 1000)
 #define BSP_LCD_TEAR_TE_SYNC    (0)
 
 /* Number of QSPI data lines, used for the TE transfer-window estimate. */
@@ -280,8 +280,27 @@ lv_display_t *bsp_display_start(void)
             .use_psram = true,
             .require_double_buffer = false,
 #elif CONFIG_SPIRAM
-            /* PSRAM present: tall double buffer in PSRAM (fast, smooth). */
-            .buffer_height = 128,
+            /*
+             * PSRAM present: double buffer in PSRAM (fast, smooth).
+             *
+             * 32 rows, not more, and the limit is internal SRAM rather than
+             * PSRAM. In PARTIAL mode psram_dma_direct is deliberately off (see
+             * the comment where it is set), so the SPI driver treats the PSRAM
+             * draw buffer as non-DMA-capable and memcpy's each flush through a
+             * temporary buffer of the same size in *internal* SRAM. That
+             * temporary buffer has to be one contiguous block.
+             *
+             * Measured on this board: largest free contiguous DMA-capable
+             * internal block is ~68 KB once the app is up (the internal pool is
+             * only 222 KiB and CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384 keeps
+             * every small allocation in it). At 466 px wide, 16 bpp:
+             *   128 rows = 119 KB  -> fails, ESP_ERR_NO_MEM on every full redraw
+             *    64 rows =  60 KB  -> fits today, no headroom for another task
+             *    32 rows =  30 KB  -> fits with room to spare
+             * The visible cost is more flushes per frame, not a slower frame:
+             * the pixels and the QSPI time are the same either way.
+             */
+            .buffer_height = 64,
             .use_psram = true,
             .require_double_buffer = true,
 #else

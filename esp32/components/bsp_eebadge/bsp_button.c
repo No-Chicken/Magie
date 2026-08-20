@@ -1,16 +1,20 @@
 /*
- * User key block of the BSP: the single button the SoC can actually read.
+ * User key block of the BSP: every button the SoC can read.
  *
- * Polled from a dedicated task rather than driven by a GPIO interrupt. Two
- * reasons: the public callback is documented as being allowed to block and to
- * use I2C, which rules out running it from an ISR, so an interrupt would only
- * ever notify this same task; and the key already has an RC filter on it, so
- * there is no burst of edges an interrupt would help absorb. Polling also makes
- * bsp_button_is_pressed() answer from the same debounced state the events come
- * from, instead of from a racy raw read.
+ * Polled from one task rather than driven by GPIO interrupts. Three reasons: the
+ * public callback is documented as being allowed to block and to use I2C, which
+ * rules out running it from an ISR, so an interrupt would only ever notify this
+ * same task; the keys already have RC filters on them, so there is no burst of
+ * edges an interrupt would help absorb; and polling makes bsp_button_is_pressed()
+ * answer from the same debounced state the events come from, instead of from a
+ * racy raw read.
  *
- * The board's second button is wired to the PMIC's power-on pin and never
- * reaches the SoC, so it cannot appear here -- see board.h.
+ * One task samples all keys. They share a poll interval and a debounce window, so
+ * per-key tasks would only multiply stacks and context switches for nothing.
+ *
+ * Which keys exist, their active level and whether they need an internal pull all
+ * come from the board profile -- see board.h, where the power key's inverted
+ * sense is worked through.
  */
 #include "sdkconfig.h"
 
@@ -27,38 +31,127 @@
 
 static const char *TAG = "bsp_button";
 
-#if BOARD_HAS_BUTTON
+/* A board profile that fits neither key still compiles: the table below just
+   comes out empty and every entry point turns into a no-op. */
+#if BOARD_HAS_BUTTON || BOARD_HAS_BUTTON_POWER
 
 /* 20 ms between samples: fast enough that no human press is missed, slow
    enough that the task is invisible in a CPU profile. */
-#define BUTTON_POLL_MS         (20)
-/* A level has to survive this long to count. The RC filter on the key already
+#define BUTTON_POLL_MS          (20)
+/* A level has to survive this long to count. The RC filter on each key already
    kills most of the bounce; this covers the rest. */
-#define BUTTON_DEBOUNCE_MS     (40)
-/* Held this long and it is a long press. Fires immediately at the threshold,
-   while the key is still down -- see the header. */
-#define BUTTON_LONG_PRESS_MS   (1000)
+#define BUTTON_DEBOUNCE_MS      (40)
+/* Used when the caller passes 0. Not a board property -- how long a hold has to
+   last before it feels deliberate is a UX decision, so the caller may override
+   it via bsp_button_init(). */
+#define BUTTON_LONG_PRESS_MS    (1000)
 
-#define BUTTON_DEBOUNCE_TICKS  (BUTTON_DEBOUNCE_MS   / BUTTON_POLL_MS)
-#define BUTTON_LONG_TICKS      (BUTTON_LONG_PRESS_MS / BUTTON_POLL_MS)
+#define BUTTON_DEBOUNCE_TICKS   (BUTTON_DEBOUNCE_MS / BUTTON_POLL_MS)
 
-static bsp_button_cb_t s_cb        = NULL;
-static void           *s_user_data = NULL;
-static TaskHandle_t    s_task      = NULL;
-/* Written only by the button task, read by anyone. A bool write is atomic on
+/* Fixed description of one key, straight from the board profile. */
+typedef struct {
+    bsp_button_id_t id;
+    gpio_num_t      gpio;
+    int             active_level;
+    bool            internal_pull;
+    /* False for the power key: a long hold is the PMIC cutting power in
+       hardware, so the threshold would never be reached with the firmware still
+       running. Reporting a long press there would be a lie. */
+    bool            wants_long;
+    const char     *name;          /* for the bring-up log only */
+} button_desc_t;
+
+/* Debounce and timing state for one key. */
+typedef struct {
+    bool stable;       /* debounced level: true == held down        */
+    bool candidate;    /* level we are currently trying to confirm  */
+    int  same_count;   /* consecutive samples agreeing with it      */
+    int  held_ticks;   /* how long `stable` has been true           */
+    bool long_fired;   /* long press already reported for this hold */
+} button_state_t;
+
+static const button_desc_t s_desc[] = {
+#if BOARD_HAS_BUTTON
+    {
+        .id            = BSP_BUTTON_USER,
+        .gpio          = BOARD_BUTTON_GPIO,
+        .active_level  = BOARD_BUTTON_ACTIVE_LEVEL,
+        .internal_pull = BOARD_BUTTON_INTERNAL_PULL,
+        .wants_long    = true,
+        .name          = "user",
+    },
+#endif
+#if BOARD_HAS_BUTTON_POWER
+    {
+        .id            = BSP_BUTTON_POWER,
+        .gpio          = BOARD_BUTTON_POWER_GPIO,
+        .active_level  = BOARD_BUTTON_POWER_ACTIVE_LEVEL,
+        .internal_pull = BOARD_BUTTON_POWER_INTERNAL_PULL,
+        .wants_long    = false,
+        .name          = "power",
+    },
+#endif
+};
+
+#define BUTTON_N  (sizeof(s_desc) / sizeof(s_desc[0]))
+
+static button_state_t  s_state[BUTTON_N];
+static bsp_button_cb_t s_cb          = NULL;
+static void           *s_user_data   = NULL;
+static TaskHandle_t    s_task        = NULL;
+static int             s_long_ticks  = 0;
+/* Indexed by bsp_button_id_t, not by table slot, so bsp_button_is_pressed() can
+   answer for a key this board does not fit without a lookup that could fail.
+   Written only by the button task, read by anyone: a bool write is atomic on
    this target, and a reader racing the task just gets the previous sample --
    which is what it would have got a few microseconds earlier anyway. */
-static volatile bool   s_pressed   = false;
+static volatile bool   s_pressed[BSP_BUTTON_COUNT];
 
-static inline bool read_raw(void)
+static inline bool read_raw(const button_desc_t *d)
 {
-    return gpio_get_level(BOARD_BUTTON_GPIO) == BOARD_BUTTON_ACTIVE_LEVEL;
+    return gpio_get_level(d->gpio) == d->active_level;
 }
 
-static void emit(bsp_button_event_t event)
+static void emit(bsp_button_id_t id, bsp_button_event_t event)
 {
     if (s_cb) {
-        s_cb(event, s_user_data);
+        s_cb(id, event, s_user_data);
+    }
+}
+
+/* Advance one key by one sample. Split out of the loop so the per-key state
+   machine reads the same as it did when there was only one key. */
+static void button_poll_one(const button_desc_t *d, button_state_t *st)
+{
+    const bool raw = read_raw(d);
+    if (raw != st->candidate) {
+        st->candidate  = raw;
+        st->same_count = 1;
+    } else if (st->same_count < BUTTON_DEBOUNCE_TICKS) {
+        st->same_count++;
+    }
+
+    /* Only a level that has held steady long enough moves the state. */
+    if (st->same_count >= BUTTON_DEBOUNCE_TICKS && st->candidate != st->stable) {
+        st->stable          = st->candidate;
+        s_pressed[d->id]    = st->stable;
+        if (st->stable) {
+            st->held_ticks = 0;
+            st->long_fired = false;
+        } else if (!st->long_fired) {
+            /* Released before the long threshold: that was a short press. A hold
+               that already fired long produces nothing here, so the two events
+               are mutually exclusive. */
+            emit(d->id, BSP_BUTTON_EVENT_SHORT_PRESS);
+        }
+        return;
+    }
+
+    if (d->wants_long && st->stable && !st->long_fired) {
+        if (++st->held_ticks >= s_long_ticks) {
+            st->long_fired = true;
+            emit(d->id, BSP_BUTTON_EVENT_LONG_PRESS);
+        }
     }
 }
 
@@ -66,73 +159,95 @@ static void button_task(void *arg)
 {
     (void)arg;
 
-    bool stable      = false;  /* debounced level: true == held down        */
-    bool candidate   = false;  /* level we are currently trying to confirm  */
-    int  same_count  = 0;      /* consecutive samples agreeing with it      */
-    int  held_ticks  = 0;      /* how long `stable` has been true           */
-    bool long_fired  = false;  /* long press already reported for this hold */
-
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
-
-        const bool raw = read_raw();
-        if (raw != candidate) {
-            candidate  = raw;
-            same_count = 1;
-        } else if (same_count < BUTTON_DEBOUNCE_TICKS) {
-            same_count++;
-        }
-
-        /* Only a level that has held steady long enough moves the state. */
-        if (same_count >= BUTTON_DEBOUNCE_TICKS && candidate != stable) {
-            stable    = candidate;
-            s_pressed = stable;
-            if (stable) {
-                held_ticks = 0;
-                long_fired = false;
-            } else if (!long_fired) {
-                /* Released before the long threshold: that was a short press.
-                   A hold that already fired long produces nothing here, so the
-                   two events are mutually exclusive. */
-                emit(BSP_BUTTON_EVENT_SHORT_PRESS);
-            }
-            continue;
-        }
-
-        if (stable && !long_fired) {
-            if (++held_ticks >= BUTTON_LONG_TICKS) {
-                long_fired = true;
-                emit(BSP_BUTTON_EVENT_LONG_PRESS);
-            }
+        for (size_t i = 0; i < BUTTON_N; i++) {
+            button_poll_one(&s_desc[i], &s_state[i]);
         }
     }
 }
 
-esp_err_t bsp_button_init(bsp_button_cb_t cb, void *user_data)
+esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
+                          void *user_data)
 {
     if (s_task) {
         /* Re-arming with a different handler is legitimate; restarting the task
-           is not, so just swap the callback. */
+           is not, so just swap the callback. The threshold is left alone --
+           changing it mid-hold would make the current press ambiguous. */
         s_cb        = cb;
         s_user_data = user_data;
         return ESP_OK;
     }
 
-    const gpio_config_t cfg = {
-        .pin_bit_mask = 1ULL << BOARD_BUTTON_GPIO,
-        .mode         = GPIO_MODE_INPUT,
-        /* The key has an external pull-up; the internal one is enabled anyway
-           so a board without the resistor fitted still reads as "not pressed"
-           rather than floating. */
-        .pull_up_en   = BOARD_BUTTON_ACTIVE_LEVEL == 0 ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
-        .pull_down_en = BOARD_BUTTON_ACTIVE_LEVEL == 0 ? GPIO_PULLDOWN_DISABLE : GPIO_PULLDOWN_ENABLE,
-        .intr_type    = GPIO_INTR_DISABLE,
+    if (long_press_ms == 0) {
+        long_press_ms = BUTTON_LONG_PRESS_MS;
+    }
+    /* Round up, so a threshold shorter than one poll interval still needs a
+       whole sample rather than firing on the press itself. */
+    s_long_ticks = (int)((long_press_ms + BUTTON_POLL_MS - 1) / BUTTON_POLL_MS);
+
+    uint64_t pin_mask       = 0;
+    uint64_t pull_up_mask   = 0;
+    uint64_t pull_down_mask = 0;
+    for (size_t i = 0; i < BUTTON_N; i++) {
+        const uint64_t bit = 1ULL << s_desc[i].gpio;
+        pin_mask |= bit;
+        if (s_desc[i].internal_pull) {
+            /* Pull towards the idle level, i.e. away from the active one. */
+            if (s_desc[i].active_level == 0) {
+                pull_up_mask |= bit;
+            } else {
+                pull_down_mask |= bit;
+            }
+        }
+    }
+
+    /* Three gpio_config() calls rather than one, because pull_up_en and
+       pull_down_en apply to every pin in the mask and the keys disagree about
+       them. Pins needing no internal pull are configured first. */
+    const uint64_t no_pull_mask = pin_mask & ~(pull_up_mask | pull_down_mask);
+    const struct {
+        uint64_t          mask;
+        gpio_pullup_t     up;
+        gpio_pulldown_t   down;
+    } groups[] = {
+        { no_pull_mask,   GPIO_PULLUP_DISABLE, GPIO_PULLDOWN_DISABLE },
+        { pull_up_mask,   GPIO_PULLUP_ENABLE,  GPIO_PULLDOWN_DISABLE },
+        { pull_down_mask, GPIO_PULLUP_DISABLE, GPIO_PULLDOWN_ENABLE  },
     };
-    ESP_RETURN_ON_ERROR(gpio_config(&cfg), TAG, "button gpio config failed");
+    for (size_t g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
+        if (groups[g].mask == 0) {
+            continue;
+        }
+        const gpio_config_t cfg = {
+            .pin_bit_mask = groups[g].mask,
+            .mode         = GPIO_MODE_INPUT,
+            .pull_up_en   = groups[g].up,
+            .pull_down_en = groups[g].down,
+            .intr_type    = GPIO_INTR_DISABLE,
+        };
+        ESP_RETURN_ON_ERROR(gpio_config(&cfg), TAG, "button gpio config failed");
+    }
 
     s_cb        = cb;
     s_user_data = user_data;
-    s_pressed   = read_raw();
+
+    /* Seed each key from its current level, so a key already held at startup is
+       not mistaken for a fresh press on the first sample. */
+    for (size_t i = 0; i < BUTTON_N; i++) {
+        const bool now = read_raw(&s_desc[i]);
+        s_state[i] = (button_state_t){
+            .stable     = now,
+            .candidate  = now,
+            .same_count = BUTTON_DEBOUNCE_TICKS,
+            .held_ticks = 0,
+            /* Suppress the long press for a key held through init: we do not
+               know how long it has been down, and the hold predates any
+               handler. */
+            .long_fired = now,
+        };
+        s_pressed[s_desc[i].id] = now;
+    }
 
     /* The callback may take the LVGL mutex and talk to I2C, so this needs a
        real stack, not a minimal one. */
@@ -143,24 +258,35 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, void *user_data)
         ESP_RETURN_ON_FALSE(false, ESP_ERR_NO_MEM, TAG, "button task create failed");
     }
 
-    ESP_LOGI(TAG, "user key ready (long press at %d ms)", BUTTON_LONG_PRESS_MS);
+    for (size_t i = 0; i < BUTTON_N; i++) {
+        ESP_LOGI(TAG, "key '%s' on GPIO%d, active %s, long press %s",
+                 s_desc[i].name, (int)s_desc[i].gpio,
+                 s_desc[i].active_level ? "high" : "low",
+                 s_desc[i].wants_long ? "enabled" : "n/a (PMIC owns the hold)");
+    }
+    ESP_LOGI(TAG, "%d key(s) ready (long press at %u ms)",
+             (int)BUTTON_N, (unsigned)long_press_ms);
     return ESP_OK;
 }
 
-bool bsp_button_is_pressed(void)
+bool bsp_button_is_pressed(bsp_button_id_t id)
 {
-    return s_pressed;
+    if ((unsigned)id >= BSP_BUTTON_COUNT) {
+        return false;
+    }
+    return s_pressed[id];
 }
 
-#else /* !BOARD_HAS_BUTTON */
+#else /* no keys fitted */
 
-esp_err_t bsp_button_init(bsp_button_cb_t cb, void *user_data)
+esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
+                          void *user_data)
 {
-    (void)cb; (void)user_data;
-    ESP_LOGD(TAG, "no user key on this board profile");
+    (void)cb; (void)long_press_ms; (void)user_data;
+    ESP_LOGD(TAG, "no keys on this board profile");
     return ESP_ERR_NOT_SUPPORTED;
 }
 
-bool bsp_button_is_pressed(void) { return false; }
+bool bsp_button_is_pressed(bsp_button_id_t id) { (void)id; return false; }
 
-#endif /* BOARD_HAS_BUTTON */
+#endif
