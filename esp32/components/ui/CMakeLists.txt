@@ -70,4 +70,4 @@ idf_component_register(
         "pages"
         "fonts"
         "images"
-    REQUIRES lvgl bsp_eebadge app_events svc)
+    REQUIRES lvgl bsp_eebadge app_bridge svc)

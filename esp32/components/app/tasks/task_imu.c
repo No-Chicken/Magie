@@ -27,7 +27,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "bsp_eebadge.h"
 #include "esp_log.h"
 #include "esp_timer.h"

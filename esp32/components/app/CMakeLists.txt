@@ -9,5 +9,5 @@ idf_component_register(
     # bsp_eebadge because the tasks read the hardware (IMU samples, key events)
     # -- app is the only layer allowed to do the read class of BSP calls, see the
     # boundary rules in the root README.
-    REQUIRES app_events
+    REQUIRES app_bridge
     PRIV_REQUIRES bsp_eebadge esp_timer)

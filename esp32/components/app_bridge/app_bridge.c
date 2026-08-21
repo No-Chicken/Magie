@@ -1,4 +1,4 @@
-#include "app_events.h"
+#include "app_bridge.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -6,7 +6,7 @@
 
 ESP_EVENT_DEFINE_BASE(APP_EVENTS);
 
-static const char *TAG = "app_events";
+static const char *TAG = "app_bridge";
 
 #define APP_UI_QUEUE_LEN 16
 
@@ -21,7 +21,7 @@ static SemaphoreHandle_t s_motion_lock = NULL;
 static app_motion_t      s_motion;
 static bool              s_motion_valid = false;
 
-esp_err_t app_events_init(void)
+esp_err_t app_bridge_init(void)
 {
     if (s_initialized) {
         return ESP_OK;

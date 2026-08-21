@@ -1,5 +1,10 @@
 /*
- * app_events — decoupling layer between business tasks and the UI.
+ * app_bridge — decoupling layer between business tasks and the UI.
+ *
+ * Named for what it is rather than for one of its channels: this was called
+ * app_events back when the esp_event bus was all it had, but two of the three
+ * channels below are not events at all. Anything both `app` and `ui` need to
+ * agree on belongs here; nothing else does.
  *
  * Three channels, deliberately separate (see README):
  *
@@ -113,7 +118,7 @@ esp_err_t app_motion_get(app_motion_t *out);
 
 /** Create the UI queue, the snapshot lock and the default esp_event loop.
  *  Idempotent. */
-esp_err_t app_events_init(void);
+esp_err_t app_bridge_init(void);
 
 #ifdef __cplusplus
 }

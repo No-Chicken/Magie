@@ -3,7 +3,7 @@
 #include "esp_err.h"
 
 /*
- * Route user-key presses onto the app_events broadcast bus as APP_EVT_BUTTON_SHORT
+ * Route user-key presses onto the app_bridge broadcast bus as APP_EVT_BUTTON_SHORT
  * / APP_EVT_BUTTON_DOUBLE / APP_EVT_BUTTON_LONG.
  *
  * Spawns nothing -- the BSP owns the polling task; this only registers the

@@ -1,5 +1,5 @@
 /*
- * Keys -> app_events.
+ * Keys -> app_bridge.
  *
  * Deliberately not a task and deliberately not under tasks/: the BSP already
  * runs the sampling task, so all this does is decide where its events go. Adding
@@ -10,7 +10,7 @@
  */
 #include "app_button.h"
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "bsp_eebadge.h"
 #include "esp_log.h"
 

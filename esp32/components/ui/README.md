@@ -1,6 +1,6 @@
 # `components/ui` — UI 层
 
-这份文档只讲 UI 层内部的规矩：目录怎么分、每个模块的 API 怎么用、页面怎么写、UI 和外部（业务层）怎么通信、有哪些硬性限制。整机架构（`app`/`app_events`/`bsp_eebadge` 怎么和这里配合）看仓库根目录的 [../../README.md](../../README.md)，这里不重复。
+这份文档只讲 UI 层内部的规矩：目录怎么分、每个模块的 API 怎么用、页面怎么写、UI 和外部（业务层）怎么通信、有哪些硬性限制。整机架构（`app`/`app_bridge`/`bsp_eebadge` 怎么和这里配合）看仓库根目录的 [../../README.md](../../README.md)，这里不重复。
 
 ## 目录结构
 
@@ -100,7 +100,7 @@ BACK,Back,返回,戻る
 
 字体这一侧不是按语言选，是按**文字系统（script）**选（见 [fonts/ui_fonts.c](fonts/ui_fonts.c) 的 `ui_font_script_t`）：现在 `en` 归 `UI_FONT_SCRIPT_DEFAULT`（拉丁字母），`zh`/`ja` 共用 `UI_FONT_SCRIPT_CJK`（同一份 Han/假名字体）——多种语言只要写字用的是同一套字形，就可以共享一个 script、不用各自生成字体。加一种新语言时，先判断它该归到已有 script 还是需要新开一个：归已有 script 只需要在 `ui_fonts.c` 的 `s_lang_script` 表里补一行；确实需要新 script（比如以后的韩语、泰语）才需要新增枚举值 + 生成专属字体。RTL（阿拉伯语）、复杂连字整形（印地语天城文）这类语言，字体子集这套机制解决不了，需要另外引入 FreeType/HarfBuzz 之类的运行时整形。
 
-`lv_i18n_set_lang()` 切换语言并广播 `APP_EVT_LANG_CHANGED`（这是 UI 唯一会主动往 `app_events` 发的东西，其余都是业务层往 UI 发）；UI 侧收到后统一走 `lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED, ...)`，不需要页面自己订阅事件。
+`lv_i18n_set_lang()` 切换语言并广播 `APP_EVT_LANG_CHANGED`（这是 UI 唯一会主动往 `app_bridge` 发的东西，其余都是业务层往 UI 发）；UI 侧收到后统一走 `lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED, ...)`，不需要页面自己订阅事件。
 
 ### `ui_helpers` — 页面组件工厂（[ui_helpers.h](common/ui_helpers.h)）
 
@@ -138,23 +138,23 @@ BACK,Back,返回,戻る
 
 ## 与外部（业务层）通信
 
-UI 层只能通过 `app_events` 组件和 `app`/业务任务打交道，**永远不允许 `#include` 任何 `app`/`task_*` 的头文件**，也不允许反过来被 `app` include（`ui` 和 `app` 是兄弟组件，互不知道对方存在，只共同认识 `app_events`）。
+UI 层只能通过 `app_bridge` 组件和 `app`/业务任务打交道，**永远不允许 `#include` 任何 `app`/`task_*` 的头文件**，也不允许反过来被 `app` include（`ui` 和 `app` 是兄弟组件，互不知道对方存在，只共同认识 `app_bridge`）。
 
 三条通道，选哪条看数据语义：
 
 - **每个值都要送到（队列）**：业务侧 `app_ui_post(&msg)`，UI 侧 `ui.c` 里的 `lv_timer`（`ui_poll_timer`）每 50ms `app_ui_receive()` 抽干队列，回调**跑在 LVGL 任务里**，直接改 widget 不用加锁。新增一种这类数据：在 `app_ui_msg_t` 里加字段（目前只有一个 `battery_percent`，多种数据并存时的方案见根 README 的 TODO），在 `ui_poll_timer` 里加对应的 `ui_page_xxx_set_yyy()` 调用。
-- **只要最新一个（快照）**：连续变化的传感器数据（IMU 姿态）。业务侧 `app_motion_publish()` 覆盖写，页面在自己的 `lv_timer` 里 `app_motion_get()` 取当前值——**由消费者决定什么时候读**，这是它和队列的根本区别。重力控制小球这类场景走这条：游戏只关心「画这一帧时板子朝哪」，漏掉的样本没有意义，而 62 Hz 的生产者塞进 16 格队列必然溢出。首次采样落地前返回 `ESP_ERR_NOT_FOUND`，这是正常状态，页面应该当「还没数据」处理而不是报错。注意这条通道**不违反**下面硬性限制第 1 条：读的是内存里的一个结构体，不是去 poll `svc` 发 I2C。也**不构成** `ui → app` 依赖：`app_motion_get()` 属于 `app_events`（`ui` 和 `app` 都依赖它的那个叶子组件），依赖边是 `ui → app_events ← app`，详见根 [../../README.md](../../README.md)「通道 3」。
-- **离散广播（事件）**：业务侧 `app_event_post(id, data, size)`，UI 侧 `app_event_handler_register()` 注册的 handler **跑在 esp_event loop 任务**，不是 LVGL 任务——handler 里只要碰 LVGL API，**必须**先 `bsp_display_lock(0xFFFFFFFF)`，用完 `bsp_display_unlock()`，参考 `ui.c` 里 `on_app_event` 的写法。新增一种广播事件：在 `app_events.h` 的 `app_event_id_t` 加一个 id，在 `common/ui_notify.h` 的 `ui_notify_id_t` 加对应的通知 id，在 `ui.c` 的 `on_app_event` switch 里把两者接上，在 `ui_init()` 里 `app_event_handler_register()`（如果还没注册）。用户键短按/双击/长按、电源键短按、摇一摇走的是这条。
+- **只要最新一个（快照）**：连续变化的传感器数据（IMU 姿态）。业务侧 `app_motion_publish()` 覆盖写，页面在自己的 `lv_timer` 里 `app_motion_get()` 取当前值——**由消费者决定什么时候读**，这是它和队列的根本区别。重力控制小球这类场景走这条：游戏只关心「画这一帧时板子朝哪」，漏掉的样本没有意义，而 62 Hz 的生产者塞进 16 格队列必然溢出。首次采样落地前返回 `ESP_ERR_NOT_FOUND`，这是正常状态，页面应该当「还没数据」处理而不是报错。注意这条通道**不违反**下面硬性限制第 1 条：读的是内存里的一个结构体，不是去 poll `svc` 发 I2C。也**不构成** `ui → app` 依赖：`app_motion_get()` 属于 `app_bridge`（`ui` 和 `app` 都依赖它的那个叶子组件），依赖边是 `ui → app_bridge ← app`，详见根 [../../README.md](../../README.md)「通道 3」。
+- **离散广播（事件）**：业务侧 `app_event_post(id, data, size)`，UI 侧 `app_event_handler_register()` 注册的 handler **跑在 esp_event loop 任务**，不是 LVGL 任务——handler 里只要碰 LVGL API，**必须**先 `bsp_display_lock(0xFFFFFFFF)`，用完 `bsp_display_unlock()`，参考 `ui.c` 里 `on_app_event` 的写法。新增一种广播事件：在 `app_bridge.h` 的 `app_event_id_t` 加一个 id，在 `common/ui_notify.h` 的 `ui_notify_id_t` 加对应的通知 id，在 `ui.c` 的 `on_app_event` switch 里把两者接上，在 `ui_init()` 里 `app_event_handler_register()`（如果还没注册）。用户键短按/双击/长按、电源键短按、摇一摇走的是这条。
 
 UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `app_event_post(APP_EVT_LANG_CHANGED, ...)`。除此之外 UI 是纯被动的——只消费业务层发来的数据/事件，不主动触发业务逻辑（按钮点击如果需要触发业务动作，也应该走 `app_event_post`，不要指望 UI 直接调用业务函数）。
 
 ## UI 层的硬性限制
 
-1. **不知道芯片/引脚/板子信息**。UI 允许使用的 BSP 接口只有 `bsp_display_lock()` / `bsp_display_unlock()`；一切硬件设置类调用走 `svc`（如亮度调节，见 `svc_settings_brightness_set()`），不能 include `boards/*/board.h`，不能出现具体引脚号或芯片型号判断。反过来，**会自己变的硬件数据（电量、姿态、按键）不许由 UI 去 poll `svc` 拿**——那等于把 I2C 读搬进 LVGL 任务，撞上下面第 5 条；这类数据一律由业务层通过 `app_events` 的三条通道之一交过来（IMU 姿态那条是页面主动 `app_motion_get()` 读的，但读的是内存里的快照结构体、不发 I2C，所以不违反这一条）。完整的分层边界规则见根 [../../README.md](../../README.md) 的「边界」一节。
-2. **不直接调用业务层代码**，只通过 `app_events` 通信（见上）。
+1. **不知道芯片/引脚/板子信息**。UI 允许使用的 BSP 接口只有 `bsp_display_lock()` / `bsp_display_unlock()`；一切硬件设置类调用走 `svc`（如亮度调节，见 `svc_settings_brightness_set()`），不能 include `boards/*/board.h`，不能出现具体引脚号或芯片型号判断。反过来，**会自己变的硬件数据（电量、姿态、按键）不许由 UI 去 poll `svc` 拿**——那等于把 I2C 读搬进 LVGL 任务，撞上下面第 5 条；这类数据一律由业务层通过 `app_bridge` 的三条通道之一交过来（IMU 姿态那条是页面主动 `app_motion_get()` 读的，但读的是内存里的快照结构体、不发 I2C，所以不违反这一条）。完整的分层边界规则见根 [../../README.md](../../README.md) 的「边界」一节。
+2. **不直接调用业务层代码**，只通过 `app_bridge` 通信（见上）。
 3. **LVGL 不是线程安全的**：只有 `ui.c` 的 `ui_poll_timer` 回调和 `ui_init()` 本身（在 `bsp_display_lock` 保护下调用，见 `main.c`）能默认假设自己在 LVGL 任务里；任何从 esp_event handler 或别的任务碰 LVGL 的代码都必须显式 `bsp_display_lock`。
 4. **页面之间不共享可变状态**。页面内的 `static` 变量只在该页面当前显示期间有效，`destroy()` 钩子必须清空指向已销毁 widget 的指针；不要用页面级 `static` 存"应该属于业务层"的数据（比如设置项的值），那种数据的持久化应该在 `app` 层做（NVS 等），UI 只负责显示当前值。
-5. **`build()` 里不做耗时操作**。页面切换动画期间 `build()` 是同步跑在 LVGL 任务里的，塞文件 IO、网络请求等阻塞操作会卡住整个界面刷新；耗时操作应该放业务任务里做，做完通过 `app_events` 通知 UI 再来更新界面。
+5. **`build()` 里不做耗时操作**。页面切换动画期间 `build()` 是同步跑在 LVGL 任务里的，塞文件 IO、网络请求等阻塞操作会卡住整个界面刷新；耗时操作应该放业务任务里做，做完通过 `app_bridge` 通知 UI 再来更新界面。
 6. **注册表和返回栈都是定长的**（`LV_LIB_PM_MAX_PAGES=24`、`LV_LIB_PM_MAX_STACK=8`），页面/菜单层级规划超过这个量级时记得先调大常量，不要指望它们会自动扩容（不会，是静态数组）。
 
 ## 新增一个页面（速查）
