@@ -11,15 +11,7 @@ void app_main(void)
 {
     /* 1. Display stack (QSPI + panel + touch + LVGL; models per board profile). */
     if (bsp_display_start() == NULL) {
-        /* 没有 display 就不能建 UI：lv_lib_pm_goto() 最终会走到
-           lv_obj_create(NULL)，那在没有默认 display 的情况下不会返回，表现为
-           看门狗超时而不是一条错误日志。真正的原因（比如 tear 模式不被面板
-           接口支持）已经由 bsp 层打在上面了，这里只负责别把它掩盖掉。
-           故意不 return：业务任务不依赖 UI，让串口和自检还能用，方便排查。 */
         ESP_LOGE(TAG, "display init failed, skipping UI");
-        app_bridge_init();
-        svc_init();
-        app_start();
         return;
     }
 
