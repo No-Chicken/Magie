@@ -29,6 +29,10 @@
 #include "esp_lv_adapter.h"
 #include "esp_lv_adapter_display.h"
 #include "esp_lv_adapter_input.h"
+#if CONFIG_LV_USE_PERF_MONITOR
+/* For disp->perf_label; see bsp_display_place_perf_monitor(). */
+#include "display/lv_display_private.h"
+#endif
 
 #include "bsp_eebadge.h"
 #include "bsp_private.h"
@@ -244,6 +248,34 @@ static esp_err_t bsp_touch_init(void)
 }
 #endif /* CONFIG_EEBADGE_HAS_TOUCH */
 
+/* ---- LVGL performance monitor placement ---- */
+#if CONFIG_LV_USE_PERF_MONITOR
+
+#define BSP_PERF_CARD_INSET_PX  (54)
+
+static void bsp_display_place_perf_monitor(lv_display_t *disp)
+{
+    if (!disp) {
+        return;
+    }
+    if (esp_lv_adapter_lock(-1) != ESP_OK) {
+        ESP_LOGW(TAG, "perf monitor placement skipped: LVGL lock failed");
+        return;
+    }
+    if (disp->perf_label) {
+        lv_obj_align(disp->perf_label, LV_ALIGN_BOTTOM_MID, 0, -BSP_PERF_CARD_INSET_PX);
+        /* The stock card is transparent-on-transparent, which is illegible over
+           a photo wallpaper. It is a diagnostic overlay, so give it a backdrop. */
+        lv_obj_set_style_bg_opa(disp->perf_label, LV_OPA_70, 0);
+        lv_obj_set_style_bg_color(disp->perf_label, lv_color_black(), 0);
+        lv_obj_set_style_text_color(disp->perf_label, lv_color_white(), 0);
+        lv_obj_set_style_pad_all(disp->perf_label, 4, 0);
+        lv_obj_set_style_radius(disp->perf_label, 6, 0);
+    }
+    esp_lv_adapter_unlock();
+}
+#endif /* CONFIG_LV_USE_PERF_MONITOR */
+
 /* ---- Public API ---- */
 lv_display_t *bsp_display_start(void)
 {
@@ -280,26 +312,6 @@ lv_display_t *bsp_display_start(void)
             .use_psram = true,
             .require_double_buffer = false,
 #elif CONFIG_SPIRAM
-            /*
-             * PSRAM present: double buffer in PSRAM (fast, smooth).
-             *
-             * 32 rows, not more, and the limit is internal SRAM rather than
-             * PSRAM. In PARTIAL mode psram_dma_direct is deliberately off (see
-             * the comment where it is set), so the SPI driver treats the PSRAM
-             * draw buffer as non-DMA-capable and memcpy's each flush through a
-             * temporary buffer of the same size in *internal* SRAM. That
-             * temporary buffer has to be one contiguous block.
-             *
-             * Measured on this board: largest free contiguous DMA-capable
-             * internal block is ~68 KB once the app is up (the internal pool is
-             * only 222 KiB and CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384 keeps
-             * every small allocation in it). At 466 px wide, 16 bpp:
-             *   128 rows = 119 KB  -> fails, ESP_ERR_NO_MEM on every full redraw
-             *    64 rows =  60 KB  -> fits today, no headroom for another task
-             *    32 rows =  30 KB  -> fits with room to spare
-             * The visible cost is more flushes per frame, not a slower frame:
-             * the pixels and the QSPI time are the same either way.
-             */
             .buffer_height = 64,
             .use_psram = true,
             .require_double_buffer = true,
@@ -349,6 +361,13 @@ lv_display_t *bsp_display_start(void)
 
     bsp_display_brightness_set(100);
     esp_lv_adapter_start();
+
+#if CONFIG_LV_USE_PERF_MONITOR
+    /* After esp_lv_adapter_start(): the card is created by lv_display_create(),
+       so it already exists, and the call takes the LVGL lock itself. */
+    bsp_display_place_perf_monitor(disp);
+#endif
+
     return disp;
 }
 
