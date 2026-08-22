@@ -13,18 +13,29 @@ static const char *TAG = "app_bridge";
 static QueueHandle_t s_ui_queue = NULL;
 static bool s_initialized = false;
 
-/* Channel 3. One lock for both snapshots: they are published from different tasks
-   but each is only ever held for a struct copy, so contention is immeasurable and
-   two locks would only be two things to get wrong.
+/* Channel 3. Everything the snapshot lock protects lives inside this struct, and
+   nothing outside it does -- containment says what a comment would otherwise have
+   to be trusted to say.
+
+   One lock for all snapshots: they are published from different tasks but each is
+   only ever held for a struct copy, so contention is immeasurable and two locks
+   would only be two things to get wrong.
 
    The motion struct is 28 bytes, so without a lock a reader could see half of one
    sample and half of the next -- an accel vector that never existed, which for a
-   tilt-controlled game would read as a jerk. */
-static SemaphoreHandle_t s_snapshot_lock = NULL;
-static app_motion_t      s_motion;
-static bool              s_motion_valid = false;
-static app_battery_t     s_battery;
-static bool              s_battery_valid = false;
+   tilt-controlled game would read as a jerk.
+
+   The values stay SEPARATE fields with their own valid flags rather than merging
+   into one published struct, because they do not become valid together: motion
+   lands ~16 ms after boot, battery ~5 s. A single valid flag would either make the
+   game wait for the PMIC or push the per-field check back onto every consumer. */
+static struct {
+    SemaphoreHandle_t lock;
+    app_motion_t      motion;
+    bool              motion_valid;
+    app_battery_t     battery;
+    bool              battery_valid;
+} s_snap;
 
 esp_err_t app_bridge_init(void)
 {
@@ -38,8 +49,8 @@ esp_err_t app_bridge_init(void)
         return ESP_ERR_NO_MEM;
     }
 
-    s_snapshot_lock = xSemaphoreCreateMutex();
-    if (!s_snapshot_lock) {
+    s_snap.lock = xSemaphoreCreateMutex();
+    if (!s_snap.lock) {
         vQueueDelete(s_ui_queue);
         s_ui_queue = NULL;
         ESP_LOGE(TAG, "failed to create snapshot lock");
@@ -87,52 +98,52 @@ esp_err_t app_event_handler_register(app_event_id_t id,
 
 esp_err_t app_snapshot_motion_publish(const app_motion_t *sample)
 {
-    if (!s_snapshot_lock || !sample) {
+    if (!s_snap.lock || !sample) {
         return ESP_ERR_INVALID_STATE;
     }
-    xSemaphoreTake(s_snapshot_lock, portMAX_DELAY);
-    s_motion       = *sample;
-    s_motion_valid = true;
-    xSemaphoreGive(s_snapshot_lock);
+    xSemaphoreTake(s_snap.lock, portMAX_DELAY);
+    s_snap.motion       = *sample;
+    s_snap.motion_valid = true;
+    xSemaphoreGive(s_snap.lock);
     return ESP_OK;
 }
 
 esp_err_t app_snapshot_motion_get(app_motion_t *out)
 {
-    if (!s_snapshot_lock || !out) {
+    if (!s_snap.lock || !out) {
         return ESP_ERR_INVALID_STATE;
     }
-    xSemaphoreTake(s_snapshot_lock, portMAX_DELAY);
-    bool valid = s_motion_valid;
+    xSemaphoreTake(s_snap.lock, portMAX_DELAY);
+    bool valid = s_snap.motion_valid;
     if (valid) {
-        *out = s_motion;
+        *out = s_snap.motion;
     }
-    xSemaphoreGive(s_snapshot_lock);
+    xSemaphoreGive(s_snap.lock);
     return valid ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t app_snapshot_battery_publish(const app_battery_t *sample)
 {
-    if (!s_snapshot_lock || !sample) {
+    if (!s_snap.lock || !sample) {
         return ESP_ERR_INVALID_STATE;
     }
-    xSemaphoreTake(s_snapshot_lock, portMAX_DELAY);
-    s_battery       = *sample;
-    s_battery_valid = true;
-    xSemaphoreGive(s_snapshot_lock);
+    xSemaphoreTake(s_snap.lock, portMAX_DELAY);
+    s_snap.battery       = *sample;
+    s_snap.battery_valid = true;
+    xSemaphoreGive(s_snap.lock);
     return ESP_OK;
 }
 
 esp_err_t app_snapshot_battery_get(app_battery_t *out)
 {
-    if (!s_snapshot_lock || !out) {
+    if (!s_snap.lock || !out) {
         return ESP_ERR_INVALID_STATE;
     }
-    xSemaphoreTake(s_snapshot_lock, portMAX_DELAY);
-    bool valid = s_battery_valid;
+    xSemaphoreTake(s_snap.lock, portMAX_DELAY);
+    bool valid = s_snap.battery_valid;
     if (valid) {
-        *out = s_battery;
+        *out = s_snap.battery;
     }
-    xSemaphoreGive(s_snapshot_lock);
+    xSemaphoreGive(s_snap.lock);
     return valid ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
