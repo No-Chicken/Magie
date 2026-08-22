@@ -78,7 +78,7 @@
 #define BOARD_LCD_DATA3            (GPIO_NUM_11)
 #define BOARD_LCD_RST              (GPIO_NUM_16)
 #define BOARD_LCD_TE               (GPIO_NUM_9)   /* tearing effect; see BSP_LCD_TEAR_TE_SYNC */
-#define BOARD_LCD_TRANS_QUEUE_DEPTH (10)
+#define BOARD_LCD_TRANS_QUEUE_DEPTH (8)
 
 /* ---- Touch: CST820 (on the I2C bus above) ---- */
 #define BOARD_LCD_TOUCH_RST        (GPIO_NUM_38)
