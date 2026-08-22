@@ -1,4 +1,5 @@
 #include "svc_settings.h"
+#include "svc_time.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -213,6 +214,13 @@ esp_err_t svc_init(void)
         ESP_LOGW(TAG, "could not apply restored brightness");
     }
     ESP_LOGI(TAG, "ready, brightness=%d volume=%d", s_brightness, s_volume);
+
+    /* 时间：单独一个模块，但入口共用 svc_init()，因为调用方只该记一个初始化
+       函数。放在最后是因为它不依赖上面任何东西（自己拉 I2C），而且失败不该
+       影响已经恢复好的亮度——没有 RTC 的板子照样要能用。 */
+    if (svc_time_init() != ESP_OK) {
+        ESP_LOGW(TAG, "time service unavailable, clock will not persist");
+    }
     return ESP_OK;
 }
 
