@@ -168,9 +168,102 @@ static void test_footer_is_hidden_until_swipe_settles_then_fades(void)
     fixture_close(&fixture);
 }
 
+static void finish_rebound(footer_fixture_t *fixture)
+{
+    horizontal_swipe(fixture, 40);
+    fake_lvgl_finish_animations();
+    assert((fake_lvgl_flags(fixture->footer) & LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+}
+
+static void test_footer_rearms_and_rejects_stale_callbacks(void)
+{
+    footer_fixture_t fixture;
+    fixture_open(&fixture);
+    finish_rebound(&fixture);
+
+    fake_lvgl_capture_next_deleted_timer();
+    pointer_event(fixture.root, LV_EVENT_PRESSED, 200, 200);
+    pointer_event(fixture.root, LV_EVENT_PRESSING, 188, 200);
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) != 0U);
+    pointer_event(fixture.root, LV_EVENT_RELEASED, 188, 200);
+    fake_lvgl_finish_animations();
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_replay_last_deleted_timer_on_only_live_timer();
+    assert(fake_lvgl_live_timer_count() == 1U);
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) == 0U);
+
+    fake_lvgl_fire_timers();
+    assert(fake_lvgl_capture_active_animation_callbacks() == 1U);
+    pointer_event(fixture.root, LV_EVENT_PRESSED, 200, 200);
+    pointer_event(fixture.root, LV_EVENT_PRESSING, 188, 200);
+    pointer_event(fixture.root, LV_EVENT_RELEASED, 188, 200);
+    fake_lvgl_finish_animations();
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_captured_animation_callbacks();
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+
+    wallpaper_view_cancel_input();
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) != 0U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+
+    pointer_event(fixture.root, LV_EVENT_PRESSED, 200, 200);
+    pointer_event(fixture.root, LV_EVENT_PRESSING, 200, 212);
+    pointer_event(fixture.root, LV_EVENT_RELEASED, 200, 212);
+    fake_lvgl_finish_animations();
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) != 0U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+
+    finish_rebound(&fixture);
+    wallpaper_view_stop();
+    assert(fake_lvgl_live_timer_count() == 0U);
+    assert(fake_lvgl_active_animation_count() == 0U);
+    lv_obj_delete(fixture.screen);
+}
+
+static void test_ineligible_states_hide_only_the_footer(void)
+{
+    footer_fixture_t fixture;
+    fixture_open(&fixture);
+    finish_rebound(&fixture);
+    lv_obj_t *status = fake_lvgl_child_at(fixture.screen, 2U);
+    assert(status != NULL);
+
+    fixture.data.status_visible = true;
+    (void)snprintf(
+        fixture.data.status, sizeof(fixture.data.status), "Uploading");
+    assert(wallpaper_view_render_carousel(
+        fixture.screen, &fixture.data, &fixture.callbacks));
+    assert((fake_lvgl_flags(status) & LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) == 0U);
+
+    fixture.data.empty = true;
+    assert(wallpaper_view_render_carousel(
+        fixture.screen, &fixture.data, &fixture.callbacks));
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) != 0U);
+    assert((fake_lvgl_flags(status) & LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+
+    fixture.data.empty = false;
+    fixture.data.mode = WALLPAPER_VIEW_MODE_PREVIEW;
+    assert(wallpaper_view_render_carousel(
+        fixture.screen, &fixture.data, &fixture.callbacks));
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) != 0U);
+
+    fixture.data.mode = WALLPAPER_VIEW_MODE_GALLERY;
+    fixture.data.delete_state = APP_UI_WALLPAPER_DELETE_REVEALED;
+    assert(wallpaper_view_render_carousel(
+        fixture.screen, &fixture.data, &fixture.callbacks));
+    assert((fake_lvgl_flags(fixture.footer) & LV_OBJ_FLAG_HIDDEN) != 0U);
+    fixture_close(&fixture);
+}
+
 int main(void)
 {
     test_footer_is_hidden_until_swipe_settles_then_fades();
-    puts("EEBADGE_WALLPAPER_VIEW_FOOTER_OK cases=1");
+    test_footer_rearms_and_rejects_stale_callbacks();
+    test_ineligible_states_hide_only_the_footer();
+    puts("EEBADGE_WALLPAPER_VIEW_FOOTER_OK cases=3");
     return 0;
 }

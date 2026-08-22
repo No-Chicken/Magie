@@ -118,6 +118,7 @@ static uint16_t s_horizontal_position_updates;
 static uint32_t s_last_position_tick;
 static uint32_t s_max_position_gap_ms;
 static bool s_footer_visible;
+static uint32_t s_footer_generation;
 
 typedef enum {
     WALLPAPER_ORIGIN_NONE = 0,
@@ -263,8 +264,18 @@ static void set_footer_opa(void *object, int32_t value)
     lv_obj_set_style_opa((lv_obj_t *)object, (lv_opa_t)value, 0);
 }
 
+static uint32_t next_footer_generation(void)
+{
+    ++s_footer_generation;
+    if (s_footer_generation == 0U) {
+        ++s_footer_generation;
+    }
+    return s_footer_generation;
+}
+
 static void footer_cancel(bool hide_footer)
 {
+    (void)next_footer_generation();
     if (s_footer_hide_timer != NULL) {
         lv_timer_del(s_footer_hide_timer);
         s_footer_hide_timer = NULL;
@@ -281,7 +292,13 @@ static void footer_cancel(bool hide_footer)
 
 static void footer_fade_ready(lv_anim_t *animation)
 {
-    (void)animation;
+    const uint32_t generation =
+        animation != NULL
+            ? (uint32_t)(uintptr_t)lv_anim_get_user_data(animation)
+            : 0U;
+    if (generation == 0U || generation != s_footer_generation) {
+        return;
+    }
     s_footer_visible = false;
     if (valid(s_footer)) {
         lv_obj_set_style_opa(s_footer, LV_OPA_COVER, 0);
@@ -291,7 +308,12 @@ static void footer_fade_ready(lv_anim_t *animation)
 
 static void footer_timeout_cb(lv_timer_t *timer)
 {
-    if (timer != s_footer_hide_timer) {
+    const uint32_t generation =
+        timer != NULL
+            ? (uint32_t)(uintptr_t)lv_timer_get_user_data(timer)
+            : 0U;
+    if (timer != s_footer_hide_timer || generation == 0U ||
+        generation != s_footer_generation) {
         return;
     }
     s_footer_hide_timer = NULL;
@@ -307,6 +329,8 @@ static void footer_timeout_cb(lv_timer_t *timer)
     lv_anim_set_values(&animation, LV_OPA_COVER, LV_OPA_TRANSP);
     lv_anim_set_duration(&animation, WALLPAPER_VIEW_FOOTER_FADE_MS);
     lv_anim_set_ready_cb(&animation, footer_fade_ready);
+    lv_anim_set_user_data(
+        &animation, (void *)(uintptr_t)generation);
     if (lv_anim_start(&animation) == NULL) {
         footer_cancel(true);
     }
@@ -322,7 +346,8 @@ static void footer_show_after_horizontal_settle(void)
     lv_obj_set_style_opa(s_footer, LV_OPA_COVER, 0);
     show(s_footer, true);
     s_footer_hide_timer = lv_timer_create(
-        footer_timeout_cb, WALLPAPER_VIEW_FOOTER_VISIBLE_MS, NULL);
+        footer_timeout_cb, WALLPAPER_VIEW_FOOTER_VISIBLE_MS,
+        (void *)(uintptr_t)s_footer_generation);
     if (s_footer_hide_timer == NULL) {
         footer_cancel(true);
         return;
