@@ -11,7 +11,7 @@ void app_main(void)
 {
     /* 1. 显示栈（QSPI + 面板 + 触摸 + LVGL；具体型号由板型决定）。 */
     if (bsp_display_start() == NULL) {
-        ESP_LOGE(TAG, "display init failed, skipping UI");
+        ESP_LOGE(TAG, "display init failed, skip");
         return;
     }
 
