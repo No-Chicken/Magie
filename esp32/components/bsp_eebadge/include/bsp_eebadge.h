@@ -272,6 +272,22 @@ esp_err_t bsp_audio_set_volume(int volume_percent);
 
 /* ---- PMIC (battery / charger) ---- */
 
+/**
+ * @brief Which stage of charging the PMIC is in.
+ *
+ * Reported separately from bsp_pmic_status_t::charging because that flag cannot
+ * distinguish "full" from "unplugged" -- it goes false in both cases, and a UI
+ * wants a different icon for each.
+ */
+typedef enum {
+    BSP_PMIC_CHARGE_NONE = 0,  /**< Not charging (unplugged, or inhibited). */
+    BSP_PMIC_CHARGE_TRICKLE,   /**< Trickle: battery was deeply discharged. */
+    BSP_PMIC_CHARGE_PRE,       /**< Pre-charge.                            */
+    BSP_PMIC_CHARGE_CC,        /**< Constant current: the bulk of the fill. */
+    BSP_PMIC_CHARGE_CV,        /**< Constant voltage: nearly full.         */
+    BSP_PMIC_CHARGE_DONE,      /**< Full.                                  */
+} bsp_pmic_charge_state_t;
+
 /** @brief Battery and charger state, as read from the PMIC. */
 typedef struct {
     int  battery_percent;   /**< 0..100, or -1 when no battery is detected. */
@@ -279,6 +295,7 @@ typedef struct {
     bool charging;          /**< Actively charging right now.               */
     bool vbus_present;      /**< USB power is plugged in.                   */
     bool battery_connected;
+    bsp_pmic_charge_state_t charge_state;
 } bsp_pmic_status_t;
 
 /** @brief Bring up the PMIC and enable its measurement channels. Idempotent. */
@@ -287,11 +304,84 @@ esp_err_t bsp_pmic_init(void);
 /** @brief Read the current battery and charger state. */
 esp_err_t bsp_pmic_get_status(bsp_pmic_status_t *out);
 
+/** @brief Human-readable name for a charge state, for UI/log use. */
+const char *bsp_pmic_charge_state_str(bsp_pmic_charge_state_t state);
+
+/**
+ * @brief Arm the PMIC's own low-battery protection.
+ *
+ * Both limits are enforced by the chip in hardware, so they still work if the
+ * firmware hangs -- which is the point. Over-discharging a lithium cell is
+ * irreversible damage, and a polling task is not a safety mechanism.
+ *
+ * @param warn_percent      raise the warning IRQ below this; clamped to 5..20.
+ * @param shutdown_percent  the PMIC cuts power below this; clamped to 0..15.
+ *                          0 disables the shutdown limit.
+ */
+esp_err_t bsp_pmic_set_battery_protection(int warn_percent, int shutdown_percent);
+
+/**
+ * @brief How long the power key must be held. Board-agnostic, chip's own steps.
+ *
+ * These are the AXP2101's discrete register values, not a free-running timer.
+ * The key is wired straight to the PMIC, so both thresholds are enforced in
+ * hardware with no firmware involvement -- which is why they keep working even
+ * when the firmware cannot read the key at all (see BSP_BUTTON_POWER).
+ */
+typedef enum {
+    BSP_PMIC_PRESS_ON_128MS = 0,
+    BSP_PMIC_PRESS_ON_512MS,
+    BSP_PMIC_PRESS_ON_1S,
+    BSP_PMIC_PRESS_ON_2S,
+} bsp_pmic_press_on_t;
+
+typedef enum {
+    BSP_PMIC_PRESS_OFF_4S = 0,
+    BSP_PMIC_PRESS_OFF_6S,
+    BSP_PMIC_PRESS_OFF_8S,
+    BSP_PMIC_PRESS_OFF_10S,
+} bsp_pmic_press_off_t;
+
+/**
+ * @brief Set the power key's hold thresholds.
+ *
+ * Both are persisted in the PMIC's registers, which keep their value across a
+ * power-off (the PMIC stays alive on VRTC) but reset when the battery is
+ * physically disconnected. Call this from bring-up rather than relying on it
+ * having been set once.
+ */
+esp_err_t bsp_pmic_set_key_timing(bsp_pmic_press_on_t on, bsp_pmic_press_off_t off);
+
+/**
+ * @brief Read back the key hold thresholds. Either pointer may be NULL.
+ */
+esp_err_t bsp_pmic_get_key_timing(bsp_pmic_press_on_t *on, bsp_pmic_press_off_t *off);
+
+/**
+ * @brief Set the charge current limit, in mA.
+ *
+ * Rounded DOWN to the chip's nearest step (100..1000 mA in uneven increments),
+ * because rounding up would exceed a limit the caller chose for a reason -- a
+ * small cell's datasheet maximum. Values below 100 mA disable charging.
+ *
+ * Match this to the cell: charging a small pouch cell at 1 A is how they swell.
+ *
+ * @param milliamps  0, or 100..1000.
+ */
+esp_err_t bsp_pmic_set_charge_current(int milliamps);
+
+/** @brief Read back the charge current limit in mA, or -1 on failure. */
+int bsp_pmic_get_charge_current(void);
+
 /**
  * @brief Cut power to the board. Does not return when it works.
  *
  * This is a real power-off, not a sleep: the PMIC opens the battery FET and the
- * system stays down until the power button or a charger wakes it.
+ * system stays down until the power key or a charger wakes it.
+ *
+ * On this board the power key is readable only by the PMIC, not by firmware, so
+ * a hold of bsp_pmic_set_key_timing()'s on-threshold is the only way back up
+ * besides plugging in a charger.
  */
 esp_err_t bsp_pmic_shutdown(void);
 

@@ -6,6 +6,10 @@
  */
 #pragma once
 
+#include <stdbool.h>
+
+#include "esp_err.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -21,6 +25,37 @@ extern "C" {
  * （见 components/ui/README.md 的硬性限制第 1 条）。
  */
 void svc_power_off(void);
+
+/**
+ * @brief 电池与充电器状态，给 UI 画图标用。
+ *
+ * 刻意不是 BSP 的 bsp_pmic_status_t：UI 层不许包 BSP 头（见
+ * components/ui/README.md 的硬性限制第 1 条），而且这里少了几个 UI 用不上的
+ * 字段。充电阶段做成字符串而不是枚举，因为 UI 只是拿去显示，不需要判断。
+ */
+typedef struct {
+    int  percent;       /**< 0..100，-1 表示没检测到电池（只插 USB 跑）。 */
+    int  millivolts;    /**< 电池电压 mV，读不到时为 0。可以用来交叉验证
+                             上面那个百分比——它是芯片估的，不是量的。     */
+    bool charging;      /**< 正在充。充满后变 false，所以和 usb_present
+                             不是同一个问题。                             */
+    bool usb_present;   /**< USB 插着。                                   */
+    bool battery_present;
+    const char *stage;  /**< 充电阶段的可读名（"恒流"/"充满"/…）。永不为
+                             NULL，静态字符串，不用释放。                 */
+} svc_battery_t;
+
+/**
+ * @brief 读一次电池状态。
+ *
+ * 每次调用都真的走 I2C 读 PMIC，所以不要放进每帧都跑的 LVGL 回调里——
+ * 这条总线上还挂着触摸控制器。要连续显示的话，用 task_pmic 已经在推的
+ * 那条队列通道（电量）和 APP_EVT_CHARGING_CHANGED 广播（充电状态），
+ * 这个函数留给「打开某个页面时读一次」的场景。
+ *
+ * @return PMIC 不在或没初始化时返回错误，此时 @p out 不被修改。
+ */
+esp_err_t svc_power_battery_get(svc_battery_t *out);
 
 #ifdef __cplusplus
 }

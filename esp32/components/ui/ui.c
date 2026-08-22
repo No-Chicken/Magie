@@ -63,6 +63,22 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_SHAKE:
         ESP_LOGI(TAG, "shake detected");
         return;
+    case APP_EVT_LOW_BATTERY:
+        ESP_LOGW(TAG, "battery low");
+        return;
+    /* 充电器插拔。payload 是 app_charging_t，状态直接带过来了，不用再去问
+       svc。同样先只打 LOG：接到功能时该投一个 UI_NOTIFY_CHARGING_CHANGED，
+       让当前页面自己换电池图标。
+       注意 usb_present 和 charging 是两个问题——充满之后 charging 变 false 但
+       线还插着，图标该显示"已充满"而不是"未充电"。 */
+    case APP_EVT_CHARGING_CHANGED: {
+        const app_charging_t *chg = (const app_charging_t *)data;
+        if (chg) {
+            ESP_LOGI(TAG, "charger %s, %s", chg->usb_present ? "in" : "out",
+                     chg->charging ? "charging" : "not charging");
+        }
+        return;
+    }
     default:
         return;              /* 没有页面关心的事件，直接忽略 */
     }

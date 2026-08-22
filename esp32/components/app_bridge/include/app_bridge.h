@@ -61,7 +61,12 @@ ESP_EVENT_DECLARE_BASE(APP_EVENTS);
 /** System-wide event ids posted on the APP_EVENTS base. */
 typedef enum {
     APP_EVT_LANG_CHANGED = 1,   /*!< UI language switched */
-    APP_EVT_LOW_BATTERY,        /*!< (placeholder) battery low */
+    APP_EVT_LOW_BATTERY,        /*!< battery fell past the warning level */
+    /*!< charger plugged in or unplugged. A broadcast rather than a queue field
+         because it is a discrete state change, not a stream of values: the UI
+         wants to swap an icon once, not to be told the same thing every poll.
+         Payload is an app_charging_t. */
+    APP_EVT_CHARGING_CHANGED,
     APP_EVT_SETTINGS_CHANGED,   /*!< a setting changed from a non-UI source */
     APP_EVT_BUTTON_SHORT,       /*!< user key: single press, confirmed no double */
     APP_EVT_BUTTON_DOUBLE,      /*!< user key: two presses inside the window   */
@@ -73,6 +78,18 @@ typedef enum {
     APP_EVT_BUTTON_POWER,
     APP_EVT_SHAKE,              /*!< IMU detected a deliberate shake        */
 } app_event_id_t;
+
+/**
+ * Payload for APP_EVT_CHARGING_CHANGED.
+ *
+ * Carries the state rather than making the handler go and ask, so a UI that only
+ * wants to swap an icon needs no access to the power service at all.
+ */
+typedef struct {
+    bool usb_present;   /*!< charger is plugged in                        */
+    bool charging;      /*!< actively charging -- false once full, so this
+                             is not the same question as usb_present      */
+} app_charging_t;
 
 /** Post a broadcast event. Handlers run in the default event loop task. */
 esp_err_t app_event_post(app_event_id_t id, const void *data, size_t data_size);

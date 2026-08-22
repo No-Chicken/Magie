@@ -162,6 +162,22 @@
  */
 #define BOARD_PMIC_IRQ_GPIO        (GPIO_NUM_45)
 
+/*
+ * The AXP2101 on this board is strapped for SWITCHING (SW) charging, not linear.
+ * Recorded here because it is a board property that nothing in software can read
+ * back: XPowersLib sets the charge current purely as a register field
+ * (ICC_CHG_SET bits 4:0) and has no linear/switching branch, so the full
+ * 100..1000 mA ladder is writable either way and a wrong assumption fails
+ * thermally rather than visibly.
+ *
+ * What it changes: a linear charger dissipates (Vbus - Vbat) x Ichg inside the
+ * PMIC package, which forces a low current limit regardless of what the cell
+ * could accept. In switching mode that loss is small, so the upper steps are
+ * genuinely usable and the cell's own rating is the only limit that matters.
+ * The value picked is in task_pmic.c, where the product decisions live.
+ */
+#define BOARD_PMIC_CHARGER_IS_SWITCHING  1
+
 /* The IMU's INT1/INT2 and the RTC's INT carry no net on the schematic -- both
  * parts are polled, and the RTC alarm cannot wake the system. */
 #define BOARD_IMU_INT              (GPIO_NUM_NC)

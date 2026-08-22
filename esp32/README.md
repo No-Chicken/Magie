@@ -238,7 +238,7 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字每秒变化，验证队列通道；目前数据源还是 `task_demo` 的假曲线）→ 抽屉里拖滑条实时调背光、按关机键真断电 → 设置页点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证队列通道）→ 抽屉里拖滑条实时调背光、按关机键真断电 → 设置页点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）。
 
 ## 多板 / 多芯片移植
 
@@ -291,7 +291,7 @@ idf.py -p <PORT> flash monitor
 | `lv_lib_*` | 自研的、基于 LVGL 但独立于官方 API 的可复用库 | `lv_lib_pm`（页面管理器）、`lv_lib_anim`（动画封装） |
 | `lv_i18n_*` | i18n 多语言专用 | `lv_i18n_get`、`lv_i18n_set_lang` |
 | `ui_page_*` | UI 层具体页面模块 | `ui_page_home`、`ui_page_settings` |
-| `app_*` / `task_*` | 业务层 | `app_ui_post`、`task_demo_start` |
+| `app_*` / `task_*` | 业务层 | `app_ui_post`、`task_pmic_start` |
 | `bsp_*` | 板级支持包稳定 API | `bsp_display_start` |
 
 `lv_lib_*` 不用裸 `lv_` 前缀，是为了不让人误以为是 LVGL 官方 API；也特意不叫 `pm_*`，因为它和 ESP-IDF 电源管理的标准缩写 `esp_pm_*` 太像，容易读错、补全时混在一起。
@@ -313,7 +313,10 @@ idf.py -p <PORT> flash monitor
 - **SPIFFS → LittleFS**：当前 `storage` 分区是 SPIFFS（见 `partitions/partitions_16mb.csv`）。如果蓝牙图传会导致频繁的大文件写入/覆盖，SPIFFS 的擦写寿命和无目录树开销会成为问题，建议评估换成 LittleFS（wear leveling 更好，ESP-IDF 有 `esp_littlefs` managed component），只需要改分区类型和存取图片的组件，不影响上层 UI/业务代码。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
   - **音量 → `svc`**：[svc_settings.c](components/svc/svc_settings.c) 里 `svc_settings_volume_set()` 有个 `TODO(audio)`，把 value 传给 `bsp_audio_set_volume()` 就通了。API、NVS 持久化、防抖都已经在了，只差这一行。
-  - **电量 → `app`，通路已经在跑**：[task_demo.c](components/app/tasks/task_demo.c) 现在产生一条假的锯齿曲线喂 `app_ui_post()`，UI 侧 `ui.c` → `ui_page_home_panel_set_battery()` 整条链路是真的。把它换成 `bsp_pmic_get_status()` 的真实读数（顺便把轮询间隔从 1 s 放宽到 30 s 量级，电量不需要秒级刷新），**UI 侧一行都不用改**——这正是当初写成假数据源而不是留空的目的。充电/VBUS 是离散状态，按 R2 该走 `app_event_post()` 广播，不要塞进这条队列。
+  - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比喂 `app_ui_post()`，UI 侧 `ui.c` → `ui_page_home_panel_set_battery()` 一行没改——这正是当初写成假数据源（原 `task_demo`）而不是留空的目的。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。
+    - 要「打开页面时读一次完整状态」的场景用 [svc_power.h](components/svc/include/svc_power.h) 的 `svc_power_battery_get()`：返回电量、电压 mV、充电中、USB 在位、充电阶段中文名。它每次都真走 I2C，**不要放进每帧都跑的 LVGL 回调**——这条总线上还挂着触摸控制器。持续显示用上面那两条通道。
+    - PMIC 的 DIY 参数（充电电流、电源键长按时长、低电保护阈值）在 `task_pmic.c` 顶部，由这个任务在启动时写一次。放这里而不是 BSP，因为「装了多大的电池」「长按多久算长」是产品决策，不是芯片属性。这些寄存器掉电不丢（PMIC 靠 VRTC 常电），但拆电池会复位，所以每次开机重写而不是手动设一次。
+    - 充电模式是**开关（SW）而非线性**（`board.h` 的 `BOARD_PMIC_CHARGER_IS_SWITCHING`）。这条软件读不回来，但决定了限流上限能开多大：线性充会在 PMIC 封装里烧掉 (Vbus−Vbat)×I，上面几档用不了；开关充没这个损耗，所以约束只剩电池本身的额定值。当前 300 mA 是保守值，因为仓库里没记录电池容量，按 0.5C 对应 600 mAh 以上——知道实际容量后改 `PMIC_CHARGE_CURRENT_MA`。
   - **RTC → 不用接**：`bsp_rtc_init()` 已经 `settimeofday()`，UI 直接用标准 `time()`/`localtime()`。只有将来要做「设置里改时间」的页面，才需要加一个 svc 写接口。
   - **IMU 和用户键都已经实测通过**（见下条），剩的是拿掉临时的 LOG、换成真正的页面行为。
 - **把按键/摇一摇接到具体功能**。现在 [ui.c](components/ui/ui.c) 的 `on_app_event` 收到 `APP_EVT_BUTTON_SHORT` / `APP_EVT_BUTTON_DOUBLE` / `APP_EVT_BUTTON_LONG` / `APP_EVT_BUTTON_POWER` / `APP_EVT_SHAKE` 只打一条 LOG，用来验证「BSP → app → app_bridge → UI」这条链路。接到功能时：在 [common/ui_notify.h](components/ui/common/ui_notify.h) 加对应的 `UI_NOTIFY_*` id，把那几个 `case` 从「打 LOG 然后 return」改成设 `notify_id` 落到下面已有的 `bsp_display_lock` + `lv_lib_pm_notify` 里，页面在自己的 `on_notify` 里响应（比如短按 = `lv_lib_pm_pop()` 返回上一级）。**不要**在 `on_app_event` 里直接操作 widget——那是页面自己的事，而且绕过了「页面才知道自己是不是当前页」这个前提。

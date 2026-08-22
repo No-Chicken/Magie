@@ -2,8 +2,8 @@ idf_component_register(
     SRCS
         "app.c"
         "app_button.c"
-        "tasks/task_demo.c"
         "tasks/task_imu.c"
+        "tasks/task_pmic.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # bsp_eebadge because the tasks read the hardware (IMU samples, key events)
