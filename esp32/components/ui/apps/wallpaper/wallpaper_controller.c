@@ -621,7 +621,7 @@ static bool navigation_input_may_enable(void)
         n->active.presentation_result == WALLPAPER_NAV_PRESENTATION_PREEMPTED;
     return n->visit_mode == WALLPAPER_NAVIGATION_VISIT_READY &&
            s_state.navigation.active_session_epoch == n->session_epoch &&
-           !s_settings_obscured && !rebind_active_for(&s_state) &&
+           !s_settings_obscured &&
            !visually_preempted_active;
 }
 
@@ -1662,7 +1662,8 @@ bool wallpaper_controller_navigation_snapshot(
 static bool management_obscured(
     const app_ui_wallpaper_state_t *state)
 {
-    return s_settings_obscured || rebind_active_for(state);
+    (void)state;
+    return s_settings_obscured;
 }
 
 static bool post_command(
@@ -2556,7 +2557,7 @@ void wallpaper_controller_set_settings_obscured(bool obscured)
     }
     s_settings_obscured = obscured;
     wallpaper_runtime_set_obscured(
-        &s_runtime, obscured || rebind_active_for(&s_state));
+        &s_runtime, obscured);
     if (!obscured) {
         wallpaper_navigation_controller_private_t *n =
             &s_controller.navigation;
@@ -2755,14 +2756,7 @@ static void apply_state_message(const app_ui_msg_t *message)
     s_state_sequence = snapshot.state_sequence;
     s_state_seen = true;
     s_exit_dispatched = false;
-    if (rebind_active_for(&s_state) && preview_snapshot().active) {
-        preview_stop();
-    }
-    if (!(
-            rebind_active_for(&s_state) &&
-            navigation_promoted_visual_is_pending())) {
-        render();
-    }
+    render();
 }
 
 void wallpaper_controller_state(const app_ui_msg_t *message)
@@ -2786,12 +2780,6 @@ void wallpaper_controller_state(const app_ui_msg_t *message)
     if (s_state_seen &&
         !state_sequence_after(message->sequence, s_state_sequence)) {
         return;
-    }
-    if (
-        rebind_active_for(&message->payload.wallpaper) &&
-        !rebind_active_for(&s_state)) {
-        wallpaper_controller_preempt_navigation(
-            WALLPAPER_NAV_PREEMPT_REBIND_MODAL);
     }
     s_state = message->payload.wallpaper;
     s_state_sequence = message->sequence;

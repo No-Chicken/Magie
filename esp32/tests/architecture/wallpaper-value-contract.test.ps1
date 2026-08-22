@@ -254,7 +254,8 @@ foreach ($mapping in @(
     @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END', '28'),
     @('APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT', '29'),
     @('APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS', '30'),
-    @('APP_UI_CMD_COUNT', '31')
+    @('APP_UI_CMD_WALLPAPER_REBIND_CANCEL', '31'),
+    @('APP_UI_CMD_COUNT', '32')
 )) {
     if ($command -notmatch (
             '\b' + $mapping[0] + '\s*=\s*' + $mapping[1] + '\b')) {
@@ -439,6 +440,7 @@ $worker = Get-Content -Raw -LiteralPath $workerPath
 foreach ($requiredPlayback in @(
     'TASK_WALLPAPER_WORKER_PLAYBACK_START',
     'TASK_WALLPAPER_WORKER_PLAYBACK_STOP',
+    'TASK_WALLPAPER_WORKER_REBIND_CANCEL',
     'TASK_WALLPAPER_RESULT_PLAYBACK_GATE',
     'playback_request_sequence',
     'APP_UI_WALLPAPER_PLAYBACK_PENDING',
@@ -747,7 +749,7 @@ if ($wallpaperViewHeader -notmatch '#include\s+"gesture_router\.h"' -or
     $gestureRouterHeader -notmatch 'GESTURE_ROUTER_DIRECTION_LOCK_PX\s+12') {
     throw 'Wallpaper gesture lock is not backed by the shared 12px arena threshold'
 }
-if($command -notmatch 'APP_UI_CMD_COUNT\s*=\s*31' -or
+if($command -notmatch 'APP_UI_CMD_COUNT\s*=\s*32' -or
    $state -notmatch 'app_ui_wallpaper_navigation_state_t\s+navigation'){
  throw 'final navigation value contract missing'
 }

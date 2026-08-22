@@ -152,19 +152,15 @@ if ($uiSource -notmatch
 if ($uiCmake -notmatch '"pages/ui_global_settings_bridge\.c"') {
     throw 'UI component does not compile the global Settings bridge'
 }
-if ($modal -notmatch
-        'ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)' -or
-    $modal -notmatch
-        'ui_global_settings_sheet_set_modal_blocked\s*\(\s*false\s*\)') {
-    throw 'Rebind modal does not explicitly outrank the global Settings sensor'
+if ($modal -match
+        'ui_global_settings_sheet_set_modal_blocked|ui_global_settings_bridge_prepare_wallpaper_modal') {
+    throw 'Rebind popup still blocks or preempts the global Settings sensor'
 }
 if ($uiSource -notmatch
         '(?s)app_registry_route_state\s*\(\s*&(?:msg|message)\s*\).*?(?:msg|message)\.type\s*==\s*APP_UI_STATE_WALLPAPER.*?ui_wallpaper_rebind_modal_state\s*\(\s*&(?:msg|message)\s*\)' -or
     $modal -notmatch
-        '(?s)ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)\s*;\s*if\s*\(\s*!valid\s*\(\s*s_overlay\s*\)\s*&&\s*!ui_global_settings_bridge_prepare_wallpaper_modal\s*\(\s*\)\s*\).*?if\s*\(\s*!create_modal\s*\(\s*\)\s*\)' -or
-    $globalSettingsBridge -notmatch
-        '(?s)ui_global_settings_bridge_prepare_wallpaper_modal.*?wallpaper_controller_visit_active\s*\(\s*\).*?wallpaper_controller_prepare_modal_preemption\s*\(\s*\)') {
-    throw 'Wallpaper state must settle controller/view before modal construction'
+        '(?s)APP_UI_CMD_WALLPAPER_REBIND_CANCEL.*?LV_OBJ_FLAG_HIDDEN') {
+    throw 'Wallpaper pairing popup routing or typed cancellation is missing'
 }
 if ($wallpaperController -notmatch
         '(?s)wallpaper_controller_set_settings_obscured\s*\([^)]*\)\s*\{\s*if\s*\(\s*!wallpaper_controller_visit_active\s*\(\s*\)\s*\)\s*\{\s*return\s*;') {

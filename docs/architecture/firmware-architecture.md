@@ -770,7 +770,10 @@ Opening Wallpaper only enables scoped advertising. Request-driven MITM begins
 only after a valid Rebind REQUEST. First-request arbitration assigns the exact
 connection/stamps/peer/nonce a fixed 30,000 ms window; same-candidate/same-nonce
 retries are idempotent, while conflicting requests report BUSY without moving
-the deadline. Passkey display and same-identity repeat pairing are accepted
+the deadline. A persisted Owner does not make the device busy: a distinct phone
+may start a replacement whenever no media upload staging or staging cleanup is
+active. An active upload/cleanup rejects a new REQUEST with `BUSY/BUSY` and
+leaves both Owner and transfer untouched. Passkey display and same-identity repeat pairing are accepted
 only for that unexpired candidate. The Display Only passkey remains inside the
 transport and value-only UI result; it is never serialized into GATT values.
 
@@ -823,9 +826,11 @@ committed cleanup.
 
 Every path preserves committed static and animated items. The committed path
 alone performs success-only staging cleanup. Gallery/modal values remain
-bounded, pointer-free copies. The rebind modal is a global `lv_layer_top()`
-overlay routed before the active app, and it alone blocks interaction and
-animation playback while the passkey is live.
+bounded, pointer-free copies. Rebind presentation is a compact transparent
+`lv_layer_top()` popup routed before the active app. It does not obscure or
+preempt Wallpaper navigation/playback. Its × control posts a typed local cancel;
+the worker publishes `CANCELED`, disconnects the exact candidate, and keeps
+Wallpaper advertising available for a later attempt.
 
 Allowing any nearby phone to request the visible single-connection window is
 an accepted proximity availability risk: an untrusted requester can occupy the
@@ -872,10 +877,11 @@ immediately at an endpoint or when the animation completes. Sheet controls stay
 under the Sheet content object, while the Sheet itself remains non-scrollable to
 input and cannot become a second gesture owner.
 
-The global Rebind modal lives on `lv_layer_top()` and wins gesture capture.
-Sheet motion, modal visibility and Wallpaper `WILL_LEAVE` pause animation playback.
+The global Rebind popup lives on `lv_layer_top()`; only its compact card and ×
+control are interactive, while the transparent remainder does not capture the
+Wallpaper gesture arena. Sheet motion and Wallpaper `WILL_LEAVE` pause animation playback.
 The active visit runtime materializes at most three uploaded surfaces. All UI
-state remains pointer-free, and neither Launcher nor the modal gains access to
+state remains pointer-free, and neither Launcher nor the popup gains access to
 Provider, repository, storage or BLE internals.
 
 The current corrective design is

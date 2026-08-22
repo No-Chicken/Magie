@@ -47,6 +47,13 @@
 
 #if !defined(WALLPAPER_IO_WORKER_HOST_TEST) || \
     defined(WALLPAPER_IO_REBIND_WORKER_HOST_TEST)
+#ifdef WALLPAPER_IO_WORKER_HOST_TEST
+#define WALLPAPER_REBIND_DIAG(...) ((void)0)
+#else
+#define WALLPAPER_REBIND_DIAG(...) \
+    ESP_LOGI("wallpaper_rebind", __VA_ARGS__)
+#endif
+
 typedef int (*wallpaper_io_transport_deinit_fn)(void *ctx);
 
 static int wallpaper_io_transport_cleanup_retry(
@@ -393,6 +400,7 @@ typedef struct {
     bool occurred_at_valid;
     wallpaper_rebind_request_t request;
     wallpaper_rebind_error_t frame_error;
+    bool admission_busy;
     uint8_t malformed_nonce[WALLPAPER_REBIND_NONCE_BYTES];
 } wallpaper_io_rebind_event_t;
 
@@ -753,6 +761,16 @@ static void wallpaper_io_rebind_consume_result(
             wallpaper_rebind_encode_status(&result.status, bytes) &&
             worker->ports.publish_rebind_status(
                 worker->ports.ctx, &result.candidate, bytes);
+        WALLPAPER_REBIND_DIAG(
+            "status state=%u error=%u token=%llu notify=%u active=%u "
+            "pending=%u deferred=%u",
+            (unsigned)result.status.state,
+            (unsigned)result.status.error,
+            (unsigned long long)result.status_token,
+            published ? 1U : 0U,
+            worker->service->session.active ? 1U : 0U,
+            (unsigned)worker->service->pending_publication,
+            worker->service->deferred_terminal ? 1U : 0U);
         wallpaper_rebind_result_t completed = {0};
         if (result.status_token != 0U) {
             completed = wallpaper_rebind_service_status_completed(
@@ -766,6 +784,11 @@ static void wallpaper_io_rebind_consume_result(
         return;
     }
     if (result.ui_ready && result.candidate_ready) {
+        WALLPAPER_REBIND_DIAG(
+            "ui state=%u error=%u begin_pairing=%u",
+            (unsigned)result.status.state,
+            (unsigned)result.status.error,
+            begin_pairing ? 1U : 0U);
         wallpaper_io_rebind_publish_ui(
             worker, &result.status, result.passkey_text,
             &result.candidate, begin_pairing);
@@ -1001,6 +1024,22 @@ static void wallpaper_io_rebind_publish_malformed(
     }
 }
 
+static void wallpaper_io_rebind_publish_busy(
+    wallpaper_io_rebind_worker_t *worker,
+    const wallpaper_io_rebind_event_t *event)
+{
+    wallpaper_rebind_status_t status = {
+        .state = WALLPAPER_REBIND_STATE_BUSY,
+        .error = WALLPAPER_REBIND_ERROR_BUSY,
+    };
+    memcpy(status.nonce, event->request.nonce, sizeof(status.nonce));
+    uint8_t bytes[WALLPAPER_REBIND_STATUS_BYTES];
+    if (wallpaper_rebind_encode_status(&status, bytes)) {
+        (void)worker->ports.publish_rebind_status(
+            worker->ports.ctx, &event->candidate, bytes);
+    }
+}
+
 static void wallpaper_io_rebind_handle_frame(
     wallpaper_io_rebind_worker_t *worker,
     const wallpaper_io_rebind_event_t *event, uint64_t now_ms)
@@ -1010,6 +1049,12 @@ static void wallpaper_io_rebind_handle_frame(
             worker, event, event->frame_error);
         return;
     }
+    if (event->request.opcode == WALLPAPER_REBIND_OPCODE_REQUEST &&
+        event->admission_busy) {
+        WALLPAPER_REBIND_DIAG("request rejected: transfer active");
+        wallpaper_io_rebind_publish_busy(worker, event);
+        return;
+    }
     uint32_t passkey = 0U;
     if (wallpaper_io_request_needs_passkey(
             worker->service, &event->request)) {
@@ -1017,6 +1062,17 @@ static void wallpaper_io_rebind_handle_frame(
     } else if (worker->service->session.active) {
         passkey = worker->service->session.passkey;
     }
+    WALLPAPER_REBIND_DIAG(
+        "request opcode=%u frame_error=%u connected=%u owner=%u active=%u "
+        "collision=%u pending=%u deferred=%u",
+        (unsigned)event->request.opcode,
+        (unsigned)event->frame_error,
+        worker->connected ? 1U : 0U,
+        worker->connected_owner ? 1U : 0U,
+        worker->service->session.active ? 1U : 0U,
+        worker->service->session.identity_collision_pending ? 1U : 0U,
+        (unsigned)worker->service->pending_publication,
+        worker->service->deferred_terminal ? 1U : 0U);
     const wallpaper_rebind_result_t result =
         wallpaper_rebind_service_request(
             worker->service, &event->candidate, &event->request,
@@ -1291,6 +1347,18 @@ static void wallpaper_io_rebind_worker_handle_event(
     }
 }
 
+static void wallpaper_io_rebind_worker_cancel_active(
+    wallpaper_io_rebind_worker_t *worker)
+{
+    if (worker == NULL || worker->service == NULL ||
+        worker->teardown_requested) {
+        return;
+    }
+    WALLPAPER_REBIND_DIAG("local cancel requested");
+    wallpaper_io_rebind_consume_result(
+        worker, wallpaper_rebind_service_close(worker->service), false);
+}
+
 static void wallpaper_io_rebind_worker_poll(
     wallpaper_io_rebind_worker_t *worker, uint64_t now_ms)
 {
@@ -1486,6 +1554,13 @@ static bool wallpaper_io_rebind_worker_radio_stop(
     if (worker == NULL) {
         return false;
     }
+    WALLPAPER_REBIND_DIAG(
+        "radio_stop active=%u collision=%u pending=%u deferred=%u connected=%u",
+        worker->service->session.active ? 1U : 0U,
+        worker->service->session.identity_collision_pending ? 1U : 0U,
+        (unsigned)worker->service->pending_publication,
+        worker->service->deferred_terminal ? 1U : 0U,
+        worker->connected ? 1U : 0U);
     worker->teardown_requested = true;
     worker->stop_begin_succeeded = worker->ports.begin_stop(
         worker->ports.ctx, worker->active_session_epoch);
@@ -2888,6 +2963,9 @@ static bool handle_rebind_transport_event(
                 rebind_event.malformed_nonce, &event->frame[8],
                 sizeof(rebind_event.malformed_nonce));
         }
+        rebind_event.admission_busy =
+            worker->transfer.staging_live ||
+            worker->transfer.cleanup_pending;
     } else if (event->type == WALLPAPER_BLE_EVENT_BUSY) {
         rebind_event.type = WALLPAPER_IO_REBIND_EVENT_BUSY;
         if (worker->rebind_worker.connected) {
@@ -3269,6 +3347,11 @@ static bool handle_worker_command(
     }
     if (command->type == TASK_WALLPAPER_WORKER_PLAYBACK_STOP) {
         wallpaper_io_playback_stop(&worker->transfer);
+        return false;
+    }
+    if (command->type == TASK_WALLPAPER_WORKER_REBIND_CANCEL) {
+        wallpaper_io_rebind_worker_cancel_active(
+            &worker->rebind_worker);
         return false;
     }
     if (command->type == TASK_WALLPAPER_WORKER_CANCEL_TRANSFER) {

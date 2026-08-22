@@ -559,9 +559,10 @@ if ($uiCmake -match
 }
 Assert-SoleGlobalSettingsPanelCall -Root $uiRoot
 if ($settingsPanel -notmatch 'svc_settings_brightness_get\s*\(' -or
-    $rebindModal -notmatch
-        'ui_global_settings_sheet_set_modal_blocked\s*\(\s*true\s*\)') {
-    throw 'Global Settings panel or modal ownership is incomplete'
+    $rebindModal -notmatch 'APP_UI_CMD_WALLPAPER_REBIND_CANCEL' -or
+    $rebindModal -match
+        'ui_global_settings_sheet_set_modal_blocked|ui_global_settings_bridge_prepare_wallpaper_modal') {
+    throw 'Global Settings panel or nonblocking rebind popup ownership is incomplete'
 }
 
 $mutationRoot = Join-Path ([IO.Path]::GetTempPath()) (

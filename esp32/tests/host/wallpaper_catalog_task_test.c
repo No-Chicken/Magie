@@ -2060,6 +2060,28 @@ static void test_playback_request_retries_after_stop_backpressure(void)
     assert(!task.playback_start_pending);
 }
 
+static void test_rebind_cancel_is_fenced_to_active_radio_epoch(void)
+{
+    task_wallpaper_t task;
+    task_wallpaper_init(&task);
+    atomic_store_explicit(&task.radio_epoch, 7U, memory_order_release);
+    atomic_store_explicit(&task.radio_open, true, memory_order_release);
+    app_ui_command_t cancel = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_REBIND_CANCEL);
+    assert(task_wallpaper_handle_command(&task, &cancel, 1U));
+
+    task_wallpaper_worker_command_t worker;
+    assert(task_wallpaper_take_worker_command(&task, &worker));
+    assert(worker.type == TASK_WALLPAPER_WORKER_REBIND_CANCEL);
+    assert(worker.radio_epoch == 7U);
+    assert(task_wallpaper_worker_command_is_current(&task, &worker));
+
+    atomic_store_explicit(&task.radio_epoch, 8U, memory_order_release);
+    assert(!task_wallpaper_worker_command_is_current(&task, &worker));
+    atomic_store_explicit(&task.radio_open, false, memory_order_release);
+    assert(!task_wallpaper_handle_command(&task, &cancel, 2U));
+}
+
 int main(void)
 {
     test_navigation_session_and_status_scaffold();
@@ -2091,6 +2113,7 @@ int main(void)
     test_leave_reserves_playback_and_radio_teardown_commands();
     test_radio_start_retries_after_critical_teardown_backpressure();
     test_playback_request_retries_after_stop_backpressure();
+    test_rebind_cancel_is_fenced_to_active_radio_epoch();
     puts("EEBADGE_WALLPAPER_CATALOG_TASK_OK slots=3 epochs=2 stale=closed");
     return 0;
 }

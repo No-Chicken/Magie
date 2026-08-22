@@ -591,6 +591,83 @@ static void arm_worker(
     assert(strcmp(fake->ui_passkeys[ui_before], "000007") == 0);
 }
 
+static void test_existing_owner_allows_idle_rebind_but_transfer_is_busy(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, true, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 100U);
+
+    wallpaper_io_rebind_event_t request = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_FRAME, &DISTINCT_CANDIDATE);
+    uint8_t frame[WALLPAPER_REBIND_REQUEST_BYTES];
+    make_request_frame(frame, WALLPAPER_REBIND_OPCODE_REQUEST,
+                       REQUEST.nonce);
+    decode_worker_frame(&request, frame, sizeof(frame));
+    request.admission_busy = true;
+    const size_t publish_before = fake.publish_count;
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &request, true, 1000U);
+    assert(fake.publish_count == publish_before + 1U);
+    assert(fake.published_statuses[publish_before].state ==
+           WALLPAPER_REBIND_STATE_BUSY);
+    assert(fake.published_statuses[publish_before].error ==
+           WALLPAPER_REBIND_ERROR_BUSY);
+    assert(memcmp(fake.published_statuses[publish_before].nonce,
+                  REQUEST.nonce, WALLPAPER_REBIND_NONCE_BYTES) == 0);
+    assert(!service_fixture.service.session.active);
+    assert(fake.random_index == 0U);
+
+    request.admission_busy = false;
+    fake.random_values[0] = 0U;
+    fake.random_values[1] = UINT32_C(1000007);
+    fake.random_count = 2U;
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &request, true, 1001U);
+    assert(service_fixture.service.session.active);
+    assert(fake.published_statuses[publish_before + 1U].state ==
+           WALLPAPER_REBIND_STATE_ARMED);
+    assert(fake.ui_rebind_states[fake.ui_count - 1U] ==
+           WALLPAPER_IO_REBIND_UI_ARMED);
+}
+
+static void test_local_cancel_publishes_terminal_and_disconnects_candidate(void)
+{
+    fixture_t service_fixture;
+    worker_fake_t fake;
+    wallpaper_io_rebind_worker_t worker;
+    initialize_worker_fixture(
+        &service_fixture, &fake, &worker, true, &DISTINCT_CANDIDATE);
+    assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 12U));
+    wallpaper_io_rebind_event_t connected = worker_event(
+        WALLPAPER_IO_REBIND_EVENT_CONNECTED, &DISTINCT_CANDIDATE);
+    wallpaper_io_rebind_worker_handle_event(
+        &worker, &connected, true, 100U);
+    arm_worker(&worker, &fake, &DISTINCT_CANDIDATE, 1000U);
+    const size_t publish_before = fake.publish_count;
+    const size_t ui_before = fake.ui_count;
+    const size_t disconnect_before = fake.disconnect_count;
+
+    wallpaper_io_rebind_worker_cancel_active(&worker);
+
+    assert(!service_fixture.service.session.active);
+    assert(fake.publish_count == publish_before + 1U);
+    assert(fake.published_statuses[publish_before].state ==
+           WALLPAPER_REBIND_STATE_CANCELED);
+    assert(fake.ui_count == ui_before + 1U);
+    assert(fake.ui_rebind_states[ui_before] ==
+           WALLPAPER_IO_REBIND_UI_TERMINAL);
+    assert(fake.disconnect_count == disconnect_before + 1U);
+}
+
 static void test_boot_precedes_value_only_advertising_and_deferred_is_accepted(void)
 {
     fixture_t service_fixture;
@@ -2352,6 +2429,8 @@ int main(void)
     test_worker_transport_cleanup_retries_across_ticks();
     test_shutdown_exit_waits_for_transport_maintenance();
     test_boot_precedes_value_only_advertising_and_deferred_is_accepted();
+    test_existing_owner_allows_idle_rebind_but_transfer_is_busy();
+    test_local_cancel_publishes_terminal_and_disconnects_candidate();
     test_raced_orphan_start_is_cleanup_only_and_never_opens_value_session();
     test_raced_orphan_cleanup_retains_epoch_until_terminal_drains();
     test_radio_start_command_rejection_preserves_outer_and_old_session();

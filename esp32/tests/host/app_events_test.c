@@ -796,6 +796,7 @@ static void test_reserved_command_holes_are_invalid(void)
     assert(APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END == 28);
     assert(APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT == 29);
     assert(APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS == 30);
+    assert(APP_UI_CMD_WALLPAPER_REBIND_CANCEL == 31);
     assert(app_events_deinit() == ESP_OK);
 }
 

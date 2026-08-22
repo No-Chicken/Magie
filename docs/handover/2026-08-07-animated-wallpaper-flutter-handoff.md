@@ -122,6 +122,13 @@ change the device Owner. Timeout, cancel, disconnect, security failure, and
 pre-commit persistence/authorization failure preserve or restore the old Owner
 and its bond.
 
+An existing device Owner is not itself busy. A distinct phone may receive
+`ARMED` and replace it whenever no media upload/cleanup is active; active media
+transfer returns matching `BUSY/BUSY`. Playback alone remains eligible. The
+six-digit code appears in a compact device popup. If the user taps its ×, the
+device publishes `CANCELED` when possible and disconnects the candidate, so the
+APP must terminate that attempt and may retry after reconnecting.
+
 The six-digit passkey is visible only on the EEPaki display. Never expect it in
 REQUEST, status, another read, or a notification. Start the 30-second UX timer
 from matching `ARMED`, but treat the device's original monotonic deadline as
@@ -236,6 +243,6 @@ updated together only after the bound source is final.
 
 | Source path | SHA-256 |
 | --- | --- |
-| `esp32/components/app/services/wallpaper/wallpaper_rebind_protocol.h` | `29e300b8fbe2a5af20ace35b3d6cd002f3b5f5a1aeb515d1a30e0747d7276dbf` |
-| `esp32/components/app/services/wallpaper/wallpaper_rebind_protocol.c` | `5f6fee47559a221dfbbbb5c11b2d117ca2382a4f348a896976a80f9660e64398` |
-| `docs/protocols/wallpaper-rebind-v1.md` | `3f87e2182b98df3a2f471f5667eb6ae9ee9c5d0e17aca135b0e5b2fbbb2b78fb` |
+| `esp32/components/app/services/wallpaper/wallpaper_rebind_protocol.h` | `8ea3ff91782b7ebed5a94356dd96e74643a29f087aa6c377cf30315f34174f38` |
+| `esp32/components/app/services/wallpaper/wallpaper_rebind_protocol.c` | `37e6c3aac0edfabb2cff7a7e14e26b6f5162f0c470c31d9d6f64d721c7587eba` |
+| `docs/protocols/wallpaper-rebind-v1.md` | `d5b57bb66e2876661352d90335bc9300c75dc9df86da130e4dfc1a523eff49e2` |

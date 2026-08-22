@@ -27,7 +27,8 @@ typedef enum {
     TASK_WALLPAPER_WORKER_LOAD_CAROUSEL,
     TASK_WALLPAPER_WORKER_DELETE_ITEM,
     TASK_WALLPAPER_WORKER_PLAYBACK_START,
-    TASK_WALLPAPER_WORKER_PLAYBACK_STOP
+    TASK_WALLPAPER_WORKER_PLAYBACK_STOP,
+    TASK_WALLPAPER_WORKER_REBIND_CANCEL
 } task_wallpaper_worker_command_type_t;
 
 typedef struct {
@@ -130,6 +131,7 @@ typedef struct {
  * C11 SPSC channels. Catalog/delete/playback traffic is fenced by
  * catalog_epoch; BLE/transfer/Rebind traffic is fenced by radio_epoch.
  * CANCEL_TRANSFER, RADIO_STOP, and PLAYBACK_STOP are non-discardable.
+ * REBIND_CANCEL is fenced to the active radio epoch.
  */
 typedef struct {
     task_wallpaper_worker_result_t

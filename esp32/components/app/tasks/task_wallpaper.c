@@ -475,13 +475,20 @@ bool task_wallpaper_worker_command_is_current(
     const task_wallpaper_worker_command_t *command)
 {
     if (task == NULL || command == NULL ||
-        command->type > TASK_WALLPAPER_WORKER_PLAYBACK_STOP) {
+        command->type > TASK_WALLPAPER_WORKER_REBIND_CANCEL) {
         return false;
     }
     if (worker_command_is_teardown(command->type)) {
         return true;
     }
     if (command->type == TASK_WALLPAPER_WORKER_RADIO_START) {
+        return atomic_load_explicit(&task->radio_open,
+                                    memory_order_acquire) &&
+               command->radio_epoch != 0U &&
+               command->radio_epoch == atomic_load_explicit(
+                   &task->radio_epoch, memory_order_acquire);
+    }
+    if (command->type == TASK_WALLPAPER_WORKER_REBIND_CANCEL) {
         return atomic_load_explicit(&task->radio_open,
                                     memory_order_acquire) &&
                command->radio_epoch != 0U &&
@@ -1203,6 +1210,24 @@ static bool stop_radio(task_wallpaper_t *task)
     return true;
 }
 
+static bool cancel_rebind(task_wallpaper_t *task)
+{
+    if (task == NULL ||
+        !atomic_load_explicit(&task->radio_open,
+                              memory_order_acquire) ||
+        !command_queue_has_capacity(task, 1U, true)) {
+        return false;
+    }
+    enqueue_worker_command_unchecked(
+        task,
+        &(task_wallpaper_worker_command_t){
+            .radio_epoch = atomic_load_explicit(
+                &task->radio_epoch, memory_order_acquire),
+            .type = TASK_WALLPAPER_WORKER_REBIND_CANCEL,
+        });
+    return true;
+}
+
 static const app_ui_wallpaper_slot_t *find_visible_slot(
     const task_wallpaper_t *task, uint32_t item_id)
 {
@@ -1635,6 +1660,9 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         changed = try_start_radio(task) || !was_pending;
     } else if (command->type == APP_UI_CMD_WALLPAPER_RADIO_STOP) {
         changed = stop_radio(task);
+    } else if (command->type ==
+               APP_UI_CMD_WALLPAPER_REBIND_CANCEL) {
+        changed = cancel_rebind(task);
     } else if (command->type ==
                APP_UI_CMD_WALLPAPER_PLAYBACK_REQUEST) {
         const uint32_t item_id =

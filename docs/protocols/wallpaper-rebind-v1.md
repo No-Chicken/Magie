@@ -149,6 +149,13 @@ unable to connect while the candidate occupies it; `BUSY/BUSY` covers a
 conflicting nonce on the active connection. The APP maps the competing
 connection failure to `device busy or Wallpaper not open`.
 
+The existence of a persisted Owner is not a BUSY condition. With no active
+Rebind window, a new phone's REQUEST may arm a replacement when media upload
+staging and staging cleanup are both inactive. While either is active, the
+firmware returns `BUSY/BUSY` with the incoming REQUEST nonce and does not create
+a passkey window, mutate Owner state, or disturb the transfer. Animation
+playback by itself is not a Bluetooth-transfer BUSY condition.
+
 The original deadline is accepted-at plus 30,000 ms and is never extended.
 The countdown is `ceil((deadline-now)/1000)` clamped to `0..30`. At 29,999 ms
 the request is still live; at exactly 30,000 ms it is expired. The countdown
@@ -163,6 +170,11 @@ matching `CANCEL` requests disconnect/rollback, a `REQUEST` returns `BUSY`, and
 other requests may be suppressed before session arbitration. Leaving
 Wallpaper, session replacement, disconnect, SMP failure, timeout, close, or
 reboot cancels or recovers the attempt.
+
+The device UI also exposes a compact passkey popup with ×. Tapping × performs a
+local close equivalent for the active transaction: it publishes `CANCELED`,
+disconnects that exact candidate, and leaves scoped advertising enabled for a
+later attempt.
 
 Before durable Owner commit, timeout, cancel, disconnect, pairing/security
 failure, and persistence/authorization failure preserve or restore the old

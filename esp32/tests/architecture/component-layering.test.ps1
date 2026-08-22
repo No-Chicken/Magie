@@ -1233,10 +1233,10 @@ $settingsBridgeText = [IO.File]::ReadAllText(
 if ($rebindModalText -match
         '(?i)bsp_wallpaper|wallpaper_(?:repository|transfer_service|' +
         'ble_transport|radio)|eebadge_(?:blob|kv|nvs|spiffs)' -or
-    $rebindModalText -notmatch 'APP_UI_CMD_HOLD_BEGIN' -or
-    $rebindModalText -notmatch 'APP_UI_CMD_HOLD_RELEASE' -or
-    $rebindModalText -notmatch 'APP_UI_CMD_HOLD_CANCEL') {
-    throw 'Global rebind modal crossed its typed value/hold-command boundary'
+    $rebindModalText -notmatch 'APP_UI_CMD_WALLPAPER_REBIND_CANCEL' -or
+    $rebindModalText -match
+        'APP_UI_CMD_HOLD_BEGIN|APP_UI_CMD_HOLD_RELEASE|APP_UI_CMD_HOLD_CANCEL') {
+    throw 'Global rebind popup crossed its typed value/cancel-command boundary'
 }
 if ($uiSourceText -notmatch (
         '(?s)app_registry_route_state\s*\(\s*&(?:msg|message)\s*\).*?' +
@@ -1245,7 +1245,7 @@ if ($uiSourceText -notmatch (
     $controllerText -notmatch '\bwallpaper_controller_visit_active\s*\(' -or
     $settingsBridgeText -match 'wallpaper_root' -or
     $settingsBridgeText -notmatch '\bwallpaper_controller_visit_active\s*\(') {
-    throw 'Wallpaper state does not use active app routing plus the global modal'
+    throw 'Wallpaper state does not use active app routing plus the global popup'
 }
 
 $taskRuntimeText = [IO.File]::ReadAllText(
