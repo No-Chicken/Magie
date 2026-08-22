@@ -50,8 +50,9 @@ typedef struct {
  *
  * 每次调用都真的走 I2C 读 PMIC，所以不要放进每帧都跑的 LVGL 回调里——
  * 这条总线上还挂着触摸控制器。要连续显示的话，用 task_pmic 已经在推的
- * 那条队列通道（电量）和 APP_EVT_CHARGING_CHANGED 广播（充电状态），
- * 这个函数留给「打开某个页面时读一次」的场景。
+ * 那条快照通道（电量，`app_snapshot_battery_get()`）和
+ * APP_EVT_CHARGING_CHANGED 广播（充电状态），这个函数留给「打开某个页面时
+ * 读一次」的场景。
  *
  * @return PMIC 不在或没初始化时返回错误，此时 @p out 不被修改。
  */

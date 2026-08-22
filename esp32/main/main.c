@@ -15,7 +15,7 @@ void app_main(void)
         return;
     }
 
-    /* 2. Decoupling layer (UI data queue + esp_event loop). */
+    /* 2. Decoupling layer (UI data queue + esp_event loop + snapshot lock). */
     app_bridge_init();
 
     /* 3. 服务层：拥有设置项状态。必须在 ui_init() 之前 —— 页面 build() 会

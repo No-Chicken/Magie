@@ -270,6 +270,26 @@ idf.py -p <PORT> flash monitor
 
 上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电 → 设置页点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）。
 
+### 硬件验证状态
+
+代码写完不等于验证过。下表按「在板子上真的跑过吗」记录，避免把「编译通过」当成「能用」。
+
+| 部件 | 验证到哪一步 | 还缺什么 |
+|---|---|---|
+| 屏 CO5300 / 触摸 CST820 | ✅ 实测可用 | — |
+| Flash / PSRAM | ✅ 自检读到容量 | — |
+| 用户键 SW1（短按/双击/长按） | ✅ 实测三个手势各出一次 | 接到具体页面行为 |
+| IMU QMI8658A | ✅ 实测出数、摇一摇能触发 | — |
+| **PMIC AXP2101** | ⚠️ 自检读到状态 | **电量百分比准不准、充电/VBUS 状态位对不对、`set_charge_current` 等配置是否生效**。[task_pmic.c](components/app/tasks/task_pmic.c) 的 `PMIC_LOG_PERIOD_MS` 就是为这次测试留的，确认后设 0 |
+| **RTC PCF8563** | ⚠️ 自检读到时间 | **断电走时**——纽扣电池/超容是否真在供电，断电几分钟再上电时间对不对。这是 RTC 唯一的存在理由 |
+| **音频 ES8311 + NS4150B** | ❌ 只验证了 I2C 芯片 ID | **整条 I2S 通路没跑过**：`bsp_audio_write()` 从未被调用，功放使能脚极性、时钟/数据接线、音量映射全未知。这也卡着 [svc_settings.c](components/svc/svc_settings.c) 里 `svc_settings_volume_set()` 的 `TODO(audio)` |
+| EEPROM BL24C02F | ✅ I2C 应答 | 刻意不做读写测试——可能存着出厂标定/序列号 |
+| 电源键 SW2 读取支路 | ❌ 硬件坏的，不必再测 | 无解，见上面引脚表和 board.h。长按关机是 PMIC 硬件行为，功能不缺 |
+
+建议顺序：音频（唯一的功能空白，且卡着音量那一行）→ PMIC 电量读数（卡着状态栏的可信度）→ RTC 断电走时（一次断电就测完）。
+
+> 烧板前记得 [bsp_selftest.c](components/bsp_eebadge/bsp_selftest.c) 里那个 TEMPORARY 块还带着明文 WiFi 凭据。现在删掉是安全的——`svc_init()` 已经接管了 `nvs_flash_init()`。
+
 ## 多板 / 多芯片移植
 
 四个维度各归其位，互不纠缠：
