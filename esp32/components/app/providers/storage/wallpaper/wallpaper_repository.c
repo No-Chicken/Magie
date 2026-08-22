@@ -13,6 +13,7 @@ static const char k_hidden_builtins_key[] = "wp_bi_hidden";
 enum {
     WALLPAPER_BUILTIN_VISIBILITY_VERSION = 1U,
     WALLPAPER_BUILTIN_VISIBILITY_BYTES = 8U,
+    WALLPAPER_REPOSITORY_VERIFY_CHUNK_BYTES = 512U,
 };
 
 static const wallpaper_entry_t k_builtins[WALLPAPER_REPOSITORY_BUILTIN_COUNT] = {
@@ -184,7 +185,7 @@ static bool verify_blob(
 {
     sha256_t sha;
     sha256_init(&sha);
-    uint8_t chunk[4096];
+    uint8_t chunk[WALLPAPER_REPOSITORY_VERIFY_CHUNK_BYTES];
     if (blobs->read_sequential != NULL) {
         if (!eebadge_blob_read_sequential(
                 blobs, key, 0U, length, chunk, sizeof(chunk),

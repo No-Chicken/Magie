@@ -945,9 +945,9 @@ static void test_canonical_blob_recovery_uses_one_sequential_digest_session(void
     assert(s_blob_read_calls == 0U);
     assert(s_blob_sequential_calls == 1U);
     assert(s_blob_sequential_chunks ==
-           (CANONICAL_BLOB_BYTES + 4095U) / 4096U);
+           (CANONICAL_BLOB_BYTES + 511U) / 512U);
     assert(s_blob_sequential_bytes == CANONICAL_BLOB_BYTES);
-    assert(s_blob_sequential_max <= 4096U);
+    assert(s_blob_sequential_max <= 512U);
 }
 
 static void seed_three_max_animation_manifest(
