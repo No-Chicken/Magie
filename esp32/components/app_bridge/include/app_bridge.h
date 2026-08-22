@@ -48,19 +48,6 @@ extern "C" {
  * cost is exactly what its guarantee buys: it holds values the consumer has not
  * caught up on yet, so a consumer that falls behind reads increasingly stale
  * data instead of current data.
- *
- * Fits: a transfer progress percentage (skipping values makes a progress bar
- * stutter or jump backwards), a log or chat line (dropping one loses content), a
- * one-shot result the UI must not miss.
- *
- * Does NOT fit -- and these are the tempting cases:
- *  - Anything continuously measured (battery, sensor readings). Only the newest
- *    value means anything; use the snapshot channel. Battery used to be here and
- *    was moved for exactly this reason.
- *  - Discrete state changes (charger plugged in). Use the event bus.
- *
- * The test: if the consumer skipped an intermediate value, would anything be
- * wrong? If no, this is the wrong channel.
  */
 
 /**
@@ -144,6 +131,12 @@ esp_err_t app_event_handler_register(app_event_id_t id,
  * Reads are cheap -- a mutex held only for a struct copy, no bus traffic -- so a
  * per-frame LVGL timer may call them freely. That is the whole point: the
  * producing task already paid the I2C cost once, and every consumer shares it.
+ *
+ * Every function here takes a lock with a short timeout and returns
+ * ESP_ERR_TIMEOUT rather than waiting, so a reader in the LVGL task can never
+ * stall the display. Reaching that timeout means something that blocks got
+ * inside the critical section (see app_bridge.c); it is not an expected outcome,
+ * and a caller should treat it exactly like "no new value this time".
  */
 
 /**
@@ -163,8 +156,10 @@ typedef struct {
 /**
  * Publish the newest motion sample, overwriting whatever was there (producer).
  *
- * Never blocks and never fails for lack of space -- that is the point of this
- * channel. Call it at whatever rate the sensor is polled at.
+ * Never fails for lack of space -- that is the point of this channel. Call it at
+ * whatever rate the sensor is polled at. Takes the snapshot lock for the length
+ * of a struct copy; ESP_ERR_TIMEOUT means a reader held it far too long, and
+ * dropping the sample is the right response (the next one is one poll away).
  */
 esp_err_t app_snapshot_motion_publish(const app_motion_t *sample);
 
@@ -174,6 +169,7 @@ esp_err_t app_snapshot_motion_publish(const app_motion_t *sample);
  * @return ESP_OK, or ESP_ERR_NOT_FOUND if nothing has been published yet --
  *         which is the normal state until the IMU task's first sample lands, so
  *         a caller should treat it as "no data yet", not as a fault.
+ *         ESP_ERR_TIMEOUT leaves @p out untouched; keep drawing the last value.
  */
 esp_err_t app_snapshot_motion_get(app_motion_t *out);
 
@@ -207,6 +203,7 @@ esp_err_t app_snapshot_battery_publish(const app_battery_t *sample);
  * @return ESP_OK, or ESP_ERR_NOT_FOUND before the PMIC task's first reading --
  *         normal during the first seconds after boot, not a fault. A UI should
  *         draw nothing rather than 0% in that window.
+ *         ESP_ERR_TIMEOUT leaves @p out untouched; keep drawing the last value.
  */
 esp_err_t app_snapshot_battery_get(app_battery_t *out);
 
