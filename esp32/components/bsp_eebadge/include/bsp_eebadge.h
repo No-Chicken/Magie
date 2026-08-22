@@ -1,13 +1,12 @@
 /*
- * BSP for EEBadge (Waveshare ESP32-S3-Touch-AMOLED-1.75 hardware)
+ * EEBadge 的 BSP（硬件为微雪 ESP32-S3-Touch-AMOLED-1.75）
  *
- * Self-written board support package. Owns every on-board peripheral -- display
- * (CO5300 AMOLED over QSPI + LVGL adapter), capacitive touch, IMU, RTC, audio
- * codec, PMIC and the user button -- and exposes each through a small
- * high-level API. Does not depend on the Waveshare BSP.
+ * 自己写的板级支持包。板上所有外设都归它管 —— 屏幕（CO5300 AMOLED 走 QSPI +
+ * LVGL adapter）、电容触摸、IMU、RTC、音频 codec、PMIC、用户按键 —— 每个都用
+ * 一小组高层 API 暴露出去。不依赖微雪的 BSP。
  *
- * Implementation is one file per peripheral (bsp_display.c, bsp_imu.c, ...)
- * plus bsp_i2c.c for the bus that six of them share.
+ * 实现是一个外设一个文件（bsp_display.c、bsp_imu.c……），外加 bsp_i2c.c 管
+ * 那条被六个外设共用的总线。
  */
 #pragma once
 
@@ -24,13 +23,12 @@ extern "C" {
 #endif
 
 /*
- * This is the STABLE, board-agnostic API. Pins, geometry and which controllers
- * are fitted live in the selected board profile (components/bsp_eebadge/boards/
- * <board>/board.h) and are private to the BSP implementation — callers above
- * the BSP must never depend on them.
+ * 这里是稳定的、与具体板子无关的 API。引脚、尺寸、装了哪些控制器都在选中的板型
+ * 配置里（components/bsp_eebadge/boards/<board>/board.h），属于 BSP 实现的私有
+ * 信息 —— BSP 之上的调用方绝不该依赖它们。
  */
 
-/* Display rotation, matches the panel MADCTL values used by CO5300. */
+/* 显示旋转，取值与 CO5300 用的面板 MADCTL 对应。 */
 typedef enum {
     BSP_DISPLAY_ROTATE_0   = 0,
     BSP_DISPLAY_ROTATE_90  = 1,
@@ -39,133 +37,131 @@ typedef enum {
 } bsp_display_rotation_t;
 
 /**
- * @brief Initialize the whole display stack and start LVGL.
+ * @brief 初始化整个显示栈并启动 LVGL。
  *
- * Brings up QSPI, CO5300 panel, CST9217 touch and the LVGL adapter task.
- * @return the LVGL display handle, or NULL on failure.
+ * 拉起 QSPI、CO5300 面板、CST9217 触摸和 LVGL adapter 任务。
+ * @return LVGL display 句柄，失败返回 NULL。
  */
 lv_display_t *bsp_display_start(void);
 
 /**
- * @brief Take the LVGL mutex before touching any LVGL API from your own task.
- * @param timeout_ms  wait timeout in ms, or -1 to wait forever.
+ * @brief 在自己的任务里碰任何 LVGL API 之前，先拿这把 LVGL 互斥锁。
+ * @param timeout_ms  等待超时（ms），-1 表示无限等。
  */
 esp_err_t bsp_display_lock(uint32_t timeout_ms);
 
-/** @brief Release the LVGL mutex taken with bsp_display_lock(). */
+/** @brief 释放 bsp_display_lock() 拿到的 LVGL 互斥锁。 */
 void bsp_display_unlock(void);
 
 /**
- * @brief Set panel brightness (CO5300 command 0x51).
+ * @brief 设置面板亮度（CO5300 命令 0x51）。
  * @param brightness_percent  0..100
  */
 esp_err_t bsp_display_brightness_set(int brightness_percent);
 
-/** @brief Get the last brightness set, in percent (0..100), or -1 if not ready. */
+/** @brief 取最后一次设置的亮度百分比（0..100），未就绪返回 -1。 */
 int bsp_display_brightness_get(void);
 
-/** @brief Set display rotation (writes CO5300 MADCTL). */
+/** @brief 设置显示旋转（写 CO5300 MADCTL）。 */
 esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation);
 
 /* ---------------------------------------------------------------------------
- * Hardware self-test
+ * 硬件自检
  *
- * Probes each block and reports per-device pass/fail. Board-agnostic: the
- * caller gets names and verdicts, never addresses or pin numbers.
+ * 逐个探测各模块，按设备报告通过/失败。与板子无关：调用方拿到的是名字和结论，
+ * 永远不会是地址或引脚号。
  * ------------------------------------------------------------------------- */
 
-/** @brief Outcome of one self-test check. */
+/** @brief 一项自检的结果。 */
 typedef enum {
-    BSP_SELFTEST_PASS = 0,  /**< Device answered as expected.               */
-    BSP_SELFTEST_FAIL,      /**< Device should be present but did not answer. */
-    BSP_SELFTEST_SKIP,      /**< Not fitted on this board / not compiled in. */
-    BSP_SELFTEST_UNKNOWN,   /**< Silence is legitimate; needs manual check. */
+    BSP_SELFTEST_PASS = 0,  /**< 设备按预期应答了。                   */
+    BSP_SELFTEST_FAIL,      /**< 本该在的设备没应答。                 */
+    BSP_SELFTEST_SKIP,      /**< 这块板子没装 / 没编进来。            */
+    BSP_SELFTEST_UNKNOWN,   /**< 不响是合理的，需要人工确认。         */
 } bsp_selftest_status_t;
 
-/** @brief One line of the self-test report. */
+/** @brief 自检报告的一行。 */
 typedef struct {
-    const char           *name;    /**< Human-readable device name. */
+    const char           *name;    /**< 人能读的设备名。 */
     bsp_selftest_status_t status;
-    const char           *detail;  /**< Short note, never NULL. */
+    const char           *detail;  /**< 简短说明，永不为 NULL。 */
 } bsp_selftest_result_t;
 
-/** @brief Maximum number of results bsp_selftest_run() can emit.
- *  Sized above the current check count so added checks cannot silently
- *  truncate the report (push() drops entries once the array is full). */
+/** @brief bsp_selftest_run() 最多能产出多少条结果。
+ *  刻意开得比当前的检查项数多，这样新加检查项不会悄悄把报告截断
+ *  （数组满了之后 push() 就直接丢弃）。 */
 #define BSP_SELFTEST_MAX_RESULTS  (32)
 
 /**
- * @brief Run every hardware check and fill @p out.
+ * @brief 跑完所有硬件检查，填进 @p out。
  *
- * Checks: display stack initialized, I2C bus alive, each expected I2C device,
- * PSRAM, flash, WiFi and BLE radio bring-up. Blocks for a few hundred ms.
- * Safe to call after bsp_display_start(); also logs the report at INFO.
+ * 检查项：显示栈是否初始化、I2C 总线是否活着、每个预期的 I2C 设备、PSRAM、
+ * flash、WiFi 和 BLE 射频能否拉起。会阻塞几百 ms。
+ * bsp_display_start() 之后调用是安全的；同时会按 INFO 级别把报告打出来。
  *
- * @param[out] out    array of at least @p max entries
- * @param      max    capacity of @p out
- * @return number of results written.
+ * @param[out] out    至少 @p max 项的数组
+ * @param      max    @p out 的容量
+ * @return 实际写入的结果条数。
  */
 size_t bsp_selftest_run(bsp_selftest_result_t *out, size_t max);
 
-/** @brief Human-readable name for a status, for UI/log use. */
+/** @brief 状态对应的可读名字，给 UI / 日志用。 */
 const char *bsp_selftest_status_str(bsp_selftest_status_t status);
 
 /**
- * @brief Scan the whole I2C address space and log every address that ACKs.
+ * @brief 扫一遍整个 I2C 地址空间，把每个应答的地址打出来。
  *
- * Diagnostic aid for bring-up: tells you what is actually on the bus, as
- * opposed to bsp_selftest_run() which only checks the addresses the board
- * profile expects. Logs at INFO; takes ~1 s.
+ * 调试用：告诉你总线上实际挂着什么，而 bsp_selftest_run() 只检查板型配置里
+ * 声明的那些地址。按 INFO 级别打日志；约耗时 1 s。
  *
- * @return number of devices that answered.
+ * @return 应答了的设备数。
  */
 int bsp_i2c_scan(void);
 
 #if CONFIG_EEBADGE_HAS_TOUCH
 /**
- * @brief Poll the touch controller directly over I2C and log every reported point.
+ * @brief 直接经 I2C 轮询触摸控制器，把上报的每个点打出来。
  *
- * Reads the controller's data register itself instead of going through
- * esp_lcd_touch and LVGL, so a hit proves the chip, the bus address and the
- * reset line are all good, and blames anything still broken on the INT pin or
- * the LVGL input path. Blocks for @p seconds; the user must touch the panel.
+ * 自己读控制器的数据寄存器，不经过 esp_lcd_touch 和 LVGL，所以一旦读到点，
+ * 就说明芯片、总线地址、复位线三者都是好的，剩下若还有问题只能怪 INT 引脚或
+ * LVGL 输入链路。阻塞 @p seconds 秒，期间需要人去摸屏。
  *
- * @param seconds how long to poll for.
- * @return number of polls that reported a touch, or -1 if the bus is down.
+ * @param seconds 轮询多久。
+ * @return 报告到触摸的轮询次数；总线挂了返回 -1。
  */
 int bsp_touch_monitor(int seconds);
 #endif
 
 /* ---------------------------------------------------------------------------
- * Peripherals on the shared I2C bus, plus the user key.
+ * 挂在共用 I2C 总线上的外设，以及用户按键。
  *
- * Every bsp_*_init() below is safe to call on a board profile that does not
- * fit the part: it returns ESP_ERR_NOT_SUPPORTED instead of failing to compile,
- * so a new profile needs no #ifdefs in application code. They all bring the
- * shared bus up themselves, so calling them before bsp_display_start() works.
+ * 下面每个 bsp_*_init() 在没装该器件的板型上调用都是安全的：它返回
+ * ESP_ERR_NOT_SUPPORTED，而不是编译不过，所以新板型不需要在应用代码里加
+ * #ifdef。它们都会自己把共用总线拉起来，因此在 bsp_display_start() 之前调用
+ * 也没问题。
  * ------------------------------------------------------------------------- */
 
-/* ---- IMU (6-axis accelerometer + gyroscope) ---- */
+/* ---- IMU（六轴加速度计 + 陀螺仪） ---- */
 
-/** @brief One IMU sample. */
+/** @brief 一个 IMU 采样。 */
 typedef struct {
-    float accel_x, accel_y, accel_z;  /**< Acceleration in g.            */
-    float gyro_x,  gyro_y,  gyro_z;   /**< Angular rate in degrees/s.    */
-    float temperature;                /**< Die temperature in degrees C. */
+    float accel_x, accel_y, accel_z;  /**< 加速度，单位 g。        */
+    float gyro_x,  gyro_y,  gyro_z;   /**< 角速度，单位 度/s。     */
+    float temperature;                /**< 芯片温度，单位 摄氏度。 */
 } bsp_imu_data_t;
 
 /**
- * @brief Output data rate. Discrete because these are the chip's own steps, not
- *        a free-running divider -- asking for 40 Hz would silently become one of
- *        these anyway, so the API does not pretend otherwise.
+ * @brief 输出数据率。之所以是离散的几档而不是任意值，因为这是芯片自己的档位，
+ *        不是可以随便分频的 —— 你要 40 Hz 它也只会悄悄落到某一档上，所以 API
+ *        不假装能给。
  *
- * Pick by what reads the data, and remember the chip must sample at least as
- * fast as the caller polls or the same sample gets read twice:
- *   LOW    ~31 Hz  - shake detection, step counting, orientation
- *   NORMAL ~62 Hz  - tilt-controlled games; the default
- *   HIGH  ~125 Hz  - fast gestures, anything integrating the gyro
- * Current rises with rate, which on a battery-powered badge is the reason not to
- * simply leave it at the chip's 1000 Hz reset default.
+ * 按「谁来读这些数据」选，并且记住芯片的采样率至少要不低于调用方的轮询率，
+ * 否则同一个采样会被读到两次：
+ *   LOW    ~31 Hz  - 摇一摇、计步、判姿态
+ *   NORMAL ~62 Hz  - 重力/倾斜控制的游戏；默认档
+ *   HIGH  ~125 Hz  - 快速手势，或者任何要对陀螺仪积分的场合
+ * 速率越高电流越大，这在电池供电的胸牌上就是「不要图省事留在芯片复位默认的
+ * 1000 Hz」的理由。
  */
 typedef enum {
     BSP_IMU_RATE_LOW = 0,
@@ -173,160 +169,152 @@ typedef enum {
     BSP_IMU_RATE_HIGH,
 } bsp_imu_rate_t;
 
-/** @brief Nominal sample rate in Hz for @p rate, for a caller sizing its poll
- *         interval. Returns 0 for an invalid rate. */
+/** @brief @p rate 对应的标称采样率（Hz），供调用方据此定自己的轮询间隔。
+ *         非法档位返回 0。 */
 int bsp_imu_rate_to_hz(bsp_imu_rate_t rate);
 
 /**
- * @brief Bring up the IMU at @p rate, with both sensors running. Idempotent.
+ * @brief 以 @p rate 拉起 IMU，两个传感器都开。可重复调用。
  *
- * Verifies the part answers with the expected WHO_AM_I, then configures range and
- * output data rate. The board leaves the IMU's interrupt pins unconnected, so
- * samples have to be polled -- there is no interrupt mode to select.
+ * 先确认器件回的 WHO_AM_I 是预期值，再配置量程和输出数据率。板子没有把 IMU 的
+ * 中断引脚接出来，所以只能轮询取样 —— 没有中断模式可选。
  *
- * Calling this again while already up only applies @p rate, so a caller may use
- * it to change rate without tearing anything down.
+ * 已经起来之后再调，只会应用 @p rate，所以调用方可以拿它单纯改速率，不必先拆掉。
  */
 esp_err_t bsp_imu_init(bsp_imu_rate_t rate);
 
 /**
- * @brief Change the output data rate on a running IMU.
+ * @brief 改变正在运行的 IMU 的输出数据率。
  *
- * Takes effect on the next sample. Does not disturb the enabled/disabled state,
- * so setting a rate on a disabled IMU stores it for the next enable.
+ * 下一个采样生效。不影响使能/禁用状态，所以给一个已禁用的 IMU 设速率，会存下来
+ * 等下次使能时用。
  */
 esp_err_t bsp_imu_set_rate(bsp_imu_rate_t rate);
 
 /**
- * @brief Power the accelerometer and gyroscope down or back up.
+ * @brief 关掉或重新打开加速度计和陀螺仪的电。
  *
- * Disabling stops the chip converting, which is where the current goes; the
- * device stays configured and on the bus, so re-enabling is a single register
- * write and does not repeat the WHO_AM_I check. Use this rather than
- * re-initializing when, say, leaving a game page.
+ * 禁用会让芯片停止转换，而电流就是花在转换上的；器件仍然配置好挂在总线上，所以
+ * 重新使能只是一次寄存器写，也不会再做一遍 WHO_AM_I 检查。比如离开某个游戏页面
+ * 时，用这个而不是重新初始化。
  *
- * While disabled bsp_imu_read() fails with ESP_ERR_INVALID_STATE rather than
- * handing back a stale sample that would look like a motionless badge.
+ * 禁用期间 bsp_imu_read() 返回 ESP_ERR_INVALID_STATE 而失败，而不是回一个旧采样
+ * —— 那看起来会像「胸牌一动不动」。
  */
 esp_err_t bsp_imu_enable(bool enable);
 
-/** @brief Read one sample. Fails with ESP_ERR_INVALID_STATE before init or while
- *         disabled. */
+/** @brief 读一个采样。init 之前或禁用期间返回 ESP_ERR_INVALID_STATE。 */
 esp_err_t bsp_imu_read(bsp_imu_data_t *out);
 
 /* ---- RTC ---- */
 
 /**
- * @brief Bring up the RTC and, if it holds a trustworthy time, adopt it.
+ * @brief 拉起 RTC，如果它里面的时间可信就采纳它。
  *
- * "Trustworthy" means the chip has not lost power since something last wrote to
- * it. When it has, the system clock is left alone and the call still returns
- * ESP_OK -- an unset clock is the normal state of a fresh board, not a fault.
- * Use bsp_rtc_is_valid() to tell the two apart.
+ * 「可信」的意思是：自上次有人写过它之后，芯片没有掉过电。掉过电时系统时钟不动，
+ * 这次调用仍然返回 ESP_OK —— 时钟没设过是一块新板子的正常状态，不是故障。
+ * 要区分这两种情况，用 bsp_rtc_is_valid()。
  *
- * On success the standard time() / localtime() calls work without any further
- * BSP involvement, because the RTC value is pushed into the system clock here.
+ * 成功之后标准的 time() / localtime() 就能直接用，不需要再碰 BSP，因为 RTC 的值
+ * 在这里就被推进系统时钟了。
  */
 esp_err_t bsp_rtc_init(void);
 
-/** @brief Read the RTC directly, bypassing the system clock. */
+/** @brief 直接读 RTC，绕过系统时钟。 */
 esp_err_t bsp_rtc_get_time(struct tm *out);
 
 /**
- * @brief Set the RTC and the system clock together.
+ * @brief 同时设置 RTC 和系统时钟。
  *
- * Also marks the stored time trustworthy. Only years 2000..2099 fit the chip's
- * two-digit-plus-century encoding; anything else is ESP_ERR_INVALID_ARG.
+ * 同时把存下的时间标记为可信。芯片的「两位年份 + 世纪位」编码只装得下
+ * 2000..2099 年，超出就是 ESP_ERR_INVALID_ARG。
  */
 esp_err_t bsp_rtc_set_time(const struct tm *in);
 
-/** @brief False if the RTC lost power since it was last set. */
+/** @brief RTC 自上次被设置以来掉过电则为 false。 */
 esp_err_t bsp_rtc_is_valid(bool *valid);
 
-/* ---- Audio (codec + amplifier) ---- */
+/* ---- 音频（codec + 功放） ---- */
 
 /**
- * @brief Bring up the codec and the I2S link to it, output path only.
+ * @brief 拉起 codec 和到它的 I2S 链路，只做输出通路。
  *
- * Leaves the amplifier muted; call bsp_audio_enable(true) before playing. The
- * amplifier draws current whenever it is on, so it is not enabled implicitly.
+ * 功放保持静音；播放前要先调 bsp_audio_enable(true)。功放一开着就耗电，所以不隐式
+ * 打开它。
  *
- * @param sample_rate_hz  e.g. 16000 or 44100
- * @param bits_per_sample 16 or 32
- * @param channels        1 or 2
+ * @param sample_rate_hz  比如 16000 或 44100
+ * @param bits_per_sample 16 或 32
+ * @param channels        1 或 2
  */
 esp_err_t bsp_audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, uint8_t channels);
 
-/** @brief Power the amplifier up or down. */
+/** @brief 打开或关闭功放。 */
 esp_err_t bsp_audio_enable(bool enable);
 
 /**
- * @brief Write PCM frames, blocking until they are queued.
- * @param data  interleaved samples in the format passed to bsp_audio_init()
- * @param len   length of @p data in bytes
+ * @brief 写 PCM 帧，阻塞直到入队。
+ * @param data  交织排列的采样，格式同传给 bsp_audio_init() 的那套
+ * @param len   @p data 的字节数
  */
 esp_err_t bsp_audio_write(const void *data, size_t len);
 
-/** @brief Set output volume, 0..100. */
+/** @brief 设置输出音量，0..100。 */
 esp_err_t bsp_audio_set_volume(int volume_percent);
 
-/* ---- PMIC (battery / charger) ---- */
+/* ---- PMIC（电池 / 充电） ---- */
 
 /**
- * @brief Which stage of charging the PMIC is in.
+ * @brief PMIC 当前处于充电的哪个阶段。
  *
- * Reported separately from bsp_pmic_status_t::charging because that flag cannot
- * distinguish "full" from "unplugged" -- it goes false in both cases, and a UI
- * wants a different icon for each.
+ * 之所以与 bsp_pmic_status_t::charging 分开报告：那个标志分不清「充满」和
+ * 「没插线」—— 两种情况它都是 false，而 UI 想给这两种画不同的图标。
  */
 typedef enum {
-    BSP_PMIC_CHARGE_NONE = 0,  /**< Not charging (unplugged, or inhibited). */
-    BSP_PMIC_CHARGE_TRICKLE,   /**< Trickle: battery was deeply discharged. */
-    BSP_PMIC_CHARGE_PRE,       /**< Pre-charge.                            */
-    BSP_PMIC_CHARGE_CC,        /**< Constant current: the bulk of the fill. */
-    BSP_PMIC_CHARGE_CV,        /**< Constant voltage: nearly full.         */
-    BSP_PMIC_CHARGE_DONE,      /**< Full.                                  */
+    BSP_PMIC_CHARGE_NONE = 0,  /**< 没在充（没插线，或被禁止）。 */
+    BSP_PMIC_CHARGE_TRICKLE,   /**< 涓流：电池深度放电过。       */
+    BSP_PMIC_CHARGE_PRE,       /**< 预充。                       */
+    BSP_PMIC_CHARGE_CC,        /**< 恒流：绝大部分电量在这一段。 */
+    BSP_PMIC_CHARGE_CV,        /**< 恒压：快满了。               */
+    BSP_PMIC_CHARGE_DONE,      /**< 已充满。                     */
 } bsp_pmic_charge_state_t;
 
-/** @brief Battery and charger state, as read from the PMIC. */
+/** @brief 从 PMIC 读回来的电池和充电状态。 */
 typedef struct {
-    int  battery_percent;   /**< 0..100, or -1 when no battery is detected. */
-    int  battery_mv;        /**< Battery voltage in mV, 0 if unavailable.   */
-    bool charging;          /**< Actively charging right now.               */
-    bool vbus_present;      /**< USB power is plugged in.                   */
+    int  battery_percent;   /**< 0..100，检测不到电池时为 -1。 */
+    int  battery_mv;        /**< 电池电压（mV），取不到时为 0。 */
+    bool charging;          /**< 此刻正在充电。                 */
+    bool vbus_present;      /**< USB 供电已插入。               */
     bool battery_connected;
     bsp_pmic_charge_state_t charge_state;
 } bsp_pmic_status_t;
 
-/** @brief Bring up the PMIC and enable its measurement channels. Idempotent. */
+/** @brief 拉起 PMIC 并使能它的测量通道。可重复调用。 */
 esp_err_t bsp_pmic_init(void);
 
-/** @brief Read the current battery and charger state. */
+/** @brief 读当前的电池和充电状态。 */
 esp_err_t bsp_pmic_get_status(bsp_pmic_status_t *out);
 
-/** @brief Human-readable name for a charge state, for UI/log use. */
+/** @brief 充电阶段对应的可读名字，给 UI / 日志用。 */
 const char *bsp_pmic_charge_state_str(bsp_pmic_charge_state_t state);
 
 /**
- * @brief Arm the PMIC's own low-battery protection.
+ * @brief 打开 PMIC 自己的低电保护。
  *
- * Both limits are enforced by the chip in hardware, so they still work if the
- * firmware hangs -- which is the point. Over-discharging a lithium cell is
- * irreversible damage, and a polling task is not a safety mechanism.
+ * 两个门限都由芯片在硬件里执行，所以固件跑挂了它们仍然有效 —— 这正是它的意义。
+ * 把锂电池过放是不可逆的损伤，而一个轮询任务不能算安全机制。
  *
- * @param warn_percent      raise the warning IRQ below this; clamped to 5..20.
- * @param shutdown_percent  the PMIC cuts power below this; clamped to 0..15.
- *                          0 disables the shutdown limit.
+ * @param warn_percent      低于此值触发告警 IRQ；会被夹到 5..20。
+ * @param shutdown_percent  低于此值 PMIC 直接断电；会被夹到 0..15。
+ *                          0 表示关掉这个断电门限。
  */
 esp_err_t bsp_pmic_set_battery_protection(int warn_percent, int shutdown_percent);
 
 /**
- * @brief How long the power key must be held. Board-agnostic, chip's own steps.
+ * @brief 电源键要按住多久。与板子无关，取值是芯片自己的档位。
  *
- * These are the AXP2101's discrete register values, not a free-running timer.
- * The key is wired straight to the PMIC, so both thresholds are enforced in
- * hardware with no firmware involvement -- which is why they keep working even
- * when the firmware cannot read the key at all (see BSP_BUTTON_POWER).
+ * 这些是 AXP2101 的离散寄存器值，不是自由计时器。按键直接接在 PMIC 上，所以两个
+ * 门限都由硬件执行、固件完全不参与 —— 这也是为什么固件根本读不到这个键时它们照样
+ * 生效（见 BSP_BUTTON_POWER）。
  */
 typedef enum {
     BSP_PMIC_PRESS_ON_128MS = 0,
@@ -343,79 +331,70 @@ typedef enum {
 } bsp_pmic_press_off_t;
 
 /**
- * @brief Set the power key's hold thresholds.
+ * @brief 设置电源键的长按门限。
  *
- * Both are persisted in the PMIC's registers, which keep their value across a
- * power-off (the PMIC stays alive on VRTC) but reset when the battery is
- * physically disconnected. Call this from bring-up rather than relying on it
- * having been set once.
+ * 两个值都存在 PMIC 的寄存器里，掉电后仍保留（PMIC 靠 VRTC 活着），但电池被物理
+ * 断开就会复位。所以要在开机流程里调它，而不是指望「设过一次就一直是那样」。
  */
 esp_err_t bsp_pmic_set_key_timing(bsp_pmic_press_on_t on, bsp_pmic_press_off_t off);
 
 /**
- * @brief Read back the key hold thresholds. Either pointer may be NULL.
+ * @brief 读回电源键的长按门限。两个指针都可以为 NULL。
  */
 esp_err_t bsp_pmic_get_key_timing(bsp_pmic_press_on_t *on, bsp_pmic_press_off_t *off);
 
 /**
- * @brief Set the charge current limit, in mA.
+ * @brief 设置充电限流，单位 mA。
  *
- * Rounded DOWN to the chip's nearest step (100..1000 mA in uneven increments),
- * because rounding up would exceed a limit the caller chose for a reason -- a
- * small cell's datasheet maximum. Values below 100 mA disable charging.
+ * 会向下取整到芯片最近的档位（100..1000 mA，步进不均匀），因为向上取整会超过调用方
+ * 有意选定的上限 —— 那往往是一块小电芯的数据手册最大值。低于 100 mA 的值表示禁止
+ * 充电。
  *
- * Match this to the cell: charging a small pouch cell at 1 A is how they swell.
+ * 这个值要配着电芯来定：拿 1 A 去充一块小软包，就是它鼓包的原因。
  *
- * @param milliamps  0, or 100..1000.
+ * @param milliamps  0，或 100..1000。
  */
 esp_err_t bsp_pmic_set_charge_current(int milliamps);
 
-/** @brief Read back the charge current limit in mA, or -1 on failure. */
+/** @brief 读回充电限流（mA），失败返回 -1。 */
 int bsp_pmic_get_charge_current(void);
 
 /**
- * @brief Cut power to the board. Does not return when it works.
+ * @brief 给板子断电。成功时不会返回。
  *
- * This is a real power-off, not a sleep: the PMIC opens the battery FET and the
- * system stays down until the power key or a charger wakes it.
+ * 这是真的断电，不是睡眠：PMIC 会断开电池 FET，系统一直保持关闭，直到电源键或
+ * 充电器把它唤醒。
  *
- * On this board the power key is readable only by the PMIC, not by firmware, so
- * a hold of bsp_pmic_set_key_timing()'s on-threshold is the only way back up
- * besides plugging in a charger.
+ * 这块板子上电源键只有 PMIC 读得到、固件读不到，所以除了插充电器，唯一开机方式就是
+ * 按住它达到 bsp_pmic_set_key_timing() 设的开机门限。
  */
 esp_err_t bsp_pmic_shutdown(void);
 
-/* ---- User keys ---- */
+/* ---- 用户按键 ---- */
 
 /**
- * @brief Which key. Board-agnostic identity, never a pin number.
+ * @brief 哪个键。与板子无关的身份标识，永远不是引脚号。
  *
- * BSP_BUTTON_POWER is also the PMIC's power-on key: holding it makes the PMIC
- * cut power in hardware, with no firmware involvement and no way to veto it.
- * Firmware therefore only ever sees short presses on it -- see
- * BSP_BUTTON_EVENT_LONG_PRESS.
+ * BSP_BUTTON_POWER 同时是 PMIC 的开机键：按住它会让 PMIC 在硬件层面断电，固件既不
+ * 参与也无法拦。因此固件在它上面只可能看到短按 —— 见 BSP_BUTTON_EVENT_LONG_PRESS。
  */
 typedef enum {
-    BSP_BUTTON_USER = 0,   /**< The general-purpose key.                  */
-    BSP_BUTTON_POWER,      /**< Doubles as the PMIC power key.            */
+    BSP_BUTTON_USER = 0,   /**< 通用的那个键。          */
+    BSP_BUTTON_POWER,      /**< 同时是 PMIC 的电源键。  */
     BSP_BUTTON_COUNT,
 } bsp_button_id_t;
 
 /**
- * @brief What a key did.
+ * @brief 键做了什么。
  *
- * A long press fires the moment the hold threshold passes, while the key is
- * still down -- waiting for release would make the UI feel unresponsive. A press
- * that becomes long therefore never also produces a short event.
+ * 长按在越过门限的那一刻就上报，此时键还按着 —— 等到松手才报会让 UI 显得迟钝。因此
+ * 一次演变成长按的按压绝不会再产生一个短按事件。
  *
- * SHORT and DOUBLE are mutually exclusive too, and this is where the cost of
- * double-click lives: with detection enabled, a short press cannot be reported on
- * release, because a second press might still be coming. It is held back until
- * the double-click window expires. Pass double_click_ms = 0 to
- * bsp_button_init() when that latency matters more than the gesture does.
+ * SHORT 和 DOUBLE 也是互斥的，而双击的代价就在这里：开了双击检测之后，短按不能在
+ * 松手时上报，因为可能还有第二次按压要来。它会被压住，直到双击窗口过期。当这点延迟
+ * 比双击手势本身更重要时，给 bsp_button_init() 传 double_click_ms = 0。
  *
- * A key the board does not fit reports nothing at all rather than reporting
- * "never pressed", so a handler needs no per-board special cases.
+ * 板子没装的键什么都不报，而不是报「从未按下」，这样 handler 不需要按板型写特例。
  */
 typedef enum {
     BSP_BUTTON_EVENT_SHORT_PRESS = 0,
@@ -424,48 +403,41 @@ typedef enum {
 } bsp_button_event_t;
 
 /**
- * @brief Key event callback.
+ * @brief 按键事件回调。
  *
- * Runs on the BSP's own button task, not in interrupt context, so it may block
- * and use I2C. It must still take the LVGL mutex (bsp_display_lock()) before
- * touching any LVGL object.
+ * 跑在 BSP 自己的按键任务里，不是中断上下文，所以可以阻塞、可以用 I2C。但碰任何
+ * LVGL 对象之前仍然必须先取 LVGL 互斥锁（bsp_display_lock()）。
  *
- * @param id    which key
- * @param event what it did
+ * @param id    哪个键
+ * @param event 它做了什么
  */
 typedef void (*bsp_button_cb_t)(bsp_button_id_t id, bsp_button_event_t event,
                                 void *user_data);
 
 /**
- * @brief Start watching every key the board fits.
+ * @brief 开始监听这块板子装了的每个键。
  *
- * Sampling interval and debounce are fixed by the hardware (the keys have RC
- * filters on them) and are not tunable. The two thresholds below are, because
- * they are feel decisions rather than properties of the board.
+ * 采样间隔和消抖由硬件决定（键上有 RC 滤波），不可调。下面那两个门限可调，因为它们
+ * 是手感决策，不是板子的属性。
  *
- * Calling this again replaces the callback without restarting the sampler, so a
- * later caller can take over the keys. The thresholds are not re-read.
+ * 再调一次只会换掉回调，不重启采样器，所以后来的调用方可以接管按键。门限不会被重读。
  *
- * @param cb              called for each recognized event; NULL to just enable
+ * @param cb              每识别到一个事件就调；传 NULL 表示只想启用
  *                        bsp_button_is_pressed()
- * @param long_press_ms   hold time that counts as a long press; 0 selects the
- *                        BSP default (1000 ms)
- * @param double_click_ms how long to wait after a release for a second press
- *                        before deciding it was a single one. **0 disables
- *                        double-click entirely**, which makes short presses fire
- *                        on release with no added latency. 300 ms is a
- *                        reasonable starting point when it is wanted.
- * @param user_data       passed back to @p cb unchanged
+ * @param long_press_ms   按住多久算长按；0 表示用 BSP 默认值（1000 ms）
+ * @param double_click_ms 松手后再等多久没有第二次按压才判定为单击。**0 表示完全关掉
+ *                        双击**，此时短按在松手即上报、没有额外延迟。确实需要双击时，
+ *                        300 ms 是个合理的起点。
+ * @param user_data       原样回传给 @p cb
  */
 esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
                           uint32_t double_click_ms, void *user_data);
 
 /**
- * @brief True while @p id is physically held down.
+ * @brief @p id 正被物理按住时为 true。
  *
- * Answers from the same debounced state the events come from, so it will not
- * disagree with them. False for a key this board does not fit, and false before
- * bsp_button_init().
+ * 答案取自事件所用的同一份消抖状态，所以不会和事件互相矛盾。这块板子没装的键返回
+ * false，bsp_button_init() 之前也返回 false。
  */
 bool bsp_button_is_pressed(bsp_button_id_t id);
 

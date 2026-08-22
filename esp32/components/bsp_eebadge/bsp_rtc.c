@@ -1,13 +1,11 @@
 /*
- * RTC block of the BSP: PCF8563, driven by the local components/pcf8563 driver.
+ * BSP 的 RTC 部分：PCF8563，底层用本地的 components/pcf8563 驱动。
  *
- * The chip is treated as holding UTC, so the system clock it feeds is UTC too
- * and the usual TZ machinery (setenv("TZ", ...) + tzset()) works on top of it
- * unchanged. Storing local time instead would make every DST transition a
- * correctness problem for a badge that has no way to know the rules.
+ * 芯片里存的一律当作 UTC，所以由它喂出去的系统时钟也是 UTC，标准那套时区机制
+ * （setenv("TZ", ...) + tzset()）可以原样叠在上面用。改存本地时间的话，对一个根本没法
+ * 知道夏令时规则的胸牌来说，每一次夏令时切换都会变成正确性问题。
  *
- * No alarm support: the PCF8563's INT pin carries no net on this board, so an
- * alarm could not wake anything.
+ * 不支持闹钟：PCF8563 的 INT 引脚在这块板子上没有连线，闹钟唤不醒任何东西。
  */
 #include <string.h>
 #include <sys/time.h>
@@ -32,10 +30,10 @@ static const char *TAG = "bsp_rtc";
 
 static pcf8563_handle_t s_rtc = NULL;
 
-/* Push a struct tm (UTC) into the system clock. */
+/* 把一个 struct tm（UTC）推进系统时钟。 */
 static esp_err_t adopt_into_system_clock(const struct tm *utc)
 {
-    struct tm copy = *utc;   /* timegm() may normalize its argument */
+    struct tm copy = *utc;   /* timegm() 可能会归一化它的参数 */
     time_t epoch = timegm(&copy);
     if (epoch == (time_t)-1) {
         return ESP_ERR_INVALID_ARG;
@@ -57,16 +55,16 @@ esp_err_t bsp_rtc_init(void)
     bool valid = false;
     esp_err_t err = pcf8563_is_valid(s_rtc, &valid);
     if (err != ESP_OK) {
-        /* Attaching never talks to the bus, so this is the first real
-           transaction -- a failure here means the part is not answering. */
+        /* attach 过程根本不碰总线，所以这是第一次真正的事务 —— 这里失败就意味着器件
+           不应答。 */
         pcf8563_delete(s_rtc);
         s_rtc = NULL;
         ESP_RETURN_ON_ERROR(err, TAG, "rtc not responding at 0x%02X", BOARD_I2C_ADDR_RTC);
     }
 
     if (!valid) {
-        /* Normal on a board whose backup cell has never been charged. Leave the
-           system clock alone and let the caller decide what to do about it. */
+        /* 对一块备用电芯从来没被充过的板子来说这是正常的。别动系统时钟，让调用方自己
+           决定要怎么处理。 */
         ESP_LOGW(TAG, "RTC lost power; system clock left unset");
         return ESP_OK;
     }
@@ -92,8 +90,7 @@ esp_err_t bsp_rtc_set_time(const struct tm *in)
     ESP_RETURN_ON_FALSE(in, ESP_ERR_INVALID_ARG, TAG, "null in");
     ESP_RETURN_ON_FALSE(s_rtc, ESP_ERR_INVALID_STATE, TAG, "rtc not initialized");
 
-    /* RTC first: if it rejects the value there is no point moving the system
-       clock, and the two stay consistent. */
+    /* 先写 RTC：如果它拒收这个值，那就没必要去动系统时钟，两边也因此保持一致。 */
     ESP_RETURN_ON_ERROR(pcf8563_set_time(s_rtc, in), TAG, "write time failed");
     ESP_RETURN_ON_ERROR(adopt_into_system_clock(in), TAG, "system clock update failed");
     return ESP_OK;

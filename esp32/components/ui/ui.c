@@ -14,16 +14,15 @@
 
 static const char *TAG = "ui";
 
-/* Channel 3: read the latest battery snapshot and push it at the panel.
-   Runs in the LVGL task, so updating widgets here needs no display lock, and the
-   read itself is just a mutex-protected struct copy -- no bus traffic, so calling
-   it on a timer is free.
+/* 通道 3：读最新的电量快照，喂给面板。跑在 LVGL 任务里，所以这里改控件不用取
+   显示锁；读本身只是一次带互斥的结构体拷贝，不碰总线，所以挂在定时器上是白拿的。
 
-   Polling rather than being pushed at is the point of this channel: the PMIC task
-   overwrites at its own 5 s cadence, this reads at its own, and neither has to
-   know the other's rate. NOT_FOUND simply means the first PMIC reading has not
-   landed yet, which is normal for the first seconds after boot -- leave the widget
-   alone rather than drawing a 0%. */
+   「主动轮询而不是被推」正是这条通道的意义：PMIC 任务按它自己的 5 s 节奏覆盖写，
+   这里按自己的节奏读，两边都不必知道对方的频率。
+
+   非 ESP_OK 的两种情况都按「这轮没有新值」处理，别管控件，让它继续画上一个值：
+   NOT_FOUND 是第一次 PMIC 读数还没落地（开机头几秒的正常状态，画 0% 反而是错的），
+   TIMEOUT 是没抢到快照锁（见 app_bridge.c，本不该发生）。 */
 static void ui_poll_timer(lv_timer_t *t)
 {
     (void)t;

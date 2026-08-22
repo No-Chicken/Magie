@@ -1,13 +1,12 @@
 /*
- * PCF8563 real-time clock, on the new-style I2C master bus.
+ * PCF8563 实时时钟，走新版 I2C master 总线。
  *
- * Written locally because nothing in the component registry fits: esp-idf-lib's
- * driver needs the legacy i2cdev layer, zorxx/rtci2c insists on creating its own
- * bus (we share one with five other chips), and lewisxhe/sensorlib is a 62 MB
- * C++ tree. The chip only needs a hundred lines anyway.
+ * 自己写的，因为组件库里没有一个合适的：esp-idf-lib 那个驱动要老的 i2cdev 层，
+ * zorxx/rtci2c 坚持自己创建总线（而我们是和另外五颗芯片共用一条），lewisxhe/sensorlib
+ * 是一棵 62 MB 的 C++ 树。
  *
- * Alarm and timer interrupts are deliberately not implemented: on this board the
- * PCF8563's INT pin carries no net, so nothing could observe them.
+ * 闹钟和定时器中断是刻意不实现的：这块板子上 PCF8563 的 INT 脚没有连线，做了也没人能
+ * 观察到。
  */
 #pragma once
 
@@ -21,62 +20,58 @@
 extern "C" {
 #endif
 
-/** @brief Default 7-bit address. The PCF8563 has no address pins. */
+/** @brief 默认 7 位地址。PCF8563 没有地址引脚。 */
 #define PCF8563_I2C_ADDR  (0x51)
 
-/** @brief Opaque device handle. */
+/** @brief 不透明的设备句柄。 */
 typedef struct pcf8563_t *pcf8563_handle_t;
 
 /**
- * @brief Attach to a PCF8563 on an already-initialized I2C master bus.
+ * @brief 在一条已经初始化好的 I2C master 总线上挂上 PCF8563。
  *
- * Does not write to the chip, so it cannot tell a missing part from a present
- * one -- call pcf8563_is_valid() or pcf8563_get_time() to find out.
+ * 它不往芯片里写任何东西，所以分辨不出器件在不在位 —— 想知道就调用
+ * pcf8563_is_valid() 或者 pcf8563_get_time()。
  *
- * @param bus           an open i2c_master_bus_handle_t
- * @param addr          7-bit address, normally PCF8563_I2C_ADDR
- * @param scl_speed_hz  bus speed for this device
- * @param[out] out      receives the handle
+ * @param bus           一个已打开的 i2c_master_bus_handle_t
+ * @param addr          7 位地址，通常就是 PCF8563_I2C_ADDR
+ * @param scl_speed_hz  这个器件的总线速率
+ * @param[out] out      接收句柄
  */
 esp_err_t pcf8563_create(i2c_master_bus_handle_t bus, uint8_t addr,
                          uint32_t scl_speed_hz, pcf8563_handle_t *out);
 
-/** @brief Detach and free. Safe to call with NULL. */
+/** @brief 摘掉并释放。传 NULL 也是安全的。 */
 esp_err_t pcf8563_delete(pcf8563_handle_t handle);
 
 /**
- * @brief Read the current time.
+ * @brief 读当前时间。
  *
- * Only tm_sec/min/hour/mday/mon/year/wday are filled; tm_yday and tm_isdst are
- * zeroed. The returned time is meaningless if pcf8563_is_valid() says the
- * oscillator has stopped -- this function does not check that for you, so that
- * a caller can still see what the chip holds.
+ * 只填 tm_sec/min/hour/mday/mon/year/wday；tm_yday 和 tm_isdst 清零。如果
+ * pcf8563_is_valid() 说振荡器停过，那么返回的时间是没有意义的 —— 这个函数不替你检查那
+ * 一项，好让调用方仍然能看到芯片里存的到底是什么。
  *
- * Years are represented as 2000..2099 (see pcf8563_set_time()).
+ * 年份用 2000..2099 表示（见 pcf8563_set_time()）。
  */
 esp_err_t pcf8563_get_time(pcf8563_handle_t handle, struct tm *out);
 
 /**
- * @brief Write the time, stopping the counter chain for the duration.
+ * @brief 写入时间，期间会把计数链停住。
  *
- * The chip stores a two-digit year plus a one-bit century flag whose meaning is
- * left to software by the datasheet. This driver picks the simplest workable
- * convention: the flag is always written as 0 and ignored on read, so the
- * representable range is 2000-01-01 .. 2099-12-31. Anything outside that is
- * rejected with ESP_ERR_INVALID_ARG.
+ * 芯片存的是两位年份加一个世纪标志位，而这个标志位的含义，数据手册是留给软件自己定的。
+ * 这个驱动挑了最简单可用的约定：写的时候这一位恒为 0，读的时候忽略它，于是可表示范围就是
+ * 2000-01-01 .. 2099-12-31。超出这个范围一律以 ESP_ERR_INVALID_ARG 拒绝。
  *
- * Writing also clears the voltage-low flag, so pcf8563_is_valid() reports true
- * afterwards until the chip next loses power.
+ * 写入同时会清掉电压过低标志，所以此后 pcf8563_is_valid() 会报 true，直到芯片下一次
+ * 掉电。
  */
 esp_err_t pcf8563_set_time(pcf8563_handle_t handle, const struct tm *in);
 
 /**
- * @brief Read the voltage-low flag: false means the time cannot be trusted.
+ * @brief 读电压过低标志：false 表示这个时间不可信。
  *
- * The chip sets VL whenever its supply has dropped low enough that the
- * oscillator may have stopped, and only a write clears it. So false means
- * "never set, or lost power since it was" -- which on first boot is the normal
- * state, not a fault.
+ * 只要供电掉到了低到振荡器可能已经停了的程度，芯片就会置上 VL，而且只有一次写入才能清掉
+ * 它。所以 false 的意思是「从没被置过，或者置过之后又掉过电」—— 在第一次开机时这是正常
+ * 状态，不是故障。
  */
 esp_err_t pcf8563_is_valid(pcf8563_handle_t handle, bool *valid);
 

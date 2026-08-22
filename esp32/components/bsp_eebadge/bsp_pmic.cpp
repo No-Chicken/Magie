@@ -1,18 +1,15 @@
 /*
- * PMIC block of the BSP: AXP2101 battery charger / power management IC.
+ * BSP 的 PMIC 部分：AXP2101 充电管理 / 电源管理芯片。
  *
- * XPowersLib is a C++ template library, so this one translation unit is C++ and
- * exports a plain C surface. Nothing above it needs to know.
+ * XPowersLib 是个 C++ 模板库，所以这一个编译单元是 C++，对外只导出纯 C 接口。它之上的
+ * 任何地方都不需要知道这件事。
  *
- * Polled, not interrupt-driven. The board does route the PMIC's IRQ line to
- * GPIO45, but the pinned XPowersLib reads the interrupt status registers in the
- * wrong order (see BOARD_PMIC_IRQ_GPIO in board.h), which makes every
- * isXxxIrq() unreliable. Polling touches none of that code path.
+ * 轮询，不用中断。板子确实把 PMIC 的 IRQ 引到了 GPIO45，但钉住的那个 XPowersLib 读中断
+ * 状态寄存器的顺序是错的（见 board.h 里的 BOARD_PMIC_IRQ_GPIO），这让每个 isXxxIrq() 都
+ * 不可信。轮询完全不碰那条代码路径。
  *
- * Deliberately does not touch any of the DCDC/ALDO rail settings: those rails
- * feed the panel, the codec and the SoC itself, and the bootloader already
- * found them in a working state. Only the ADC measurement channels are enabled
- * here, since without them the voltage reads back as zero.
+ * 刻意不去动任何 DCDC/ALDO 电源轨设置：那些轨给面板、codec 和 SoC 自己供电，而 bootloader
+ * 拿到它们时它们就已经是能工作的状态。这里只使能 ADC 测量通道，因为不开它们电压读回来是 0。
  */
 #include "sdkconfig.h"
 
@@ -24,8 +21,8 @@
 #include "boards/board_select.h"
 
 #if BOARD_HAS_PMIC_AXP2101
-/* Included directly rather than via XPowersLib.h, which would also drag in the
-   AXP192/AXP202/SY6970/HUSB238 headers we have no part for. */
+/* 直接 include 它，而不是走 XPowersLib.h —— 后者还会把我们根本没有的
+   AXP192/AXP202/SY6970/HUSB238 的头一起拖进来。 */
 #include "XPowersAXP2101.hpp"
 #endif
 
@@ -36,8 +33,8 @@ static const char *TAG = "bsp_pmic";
 static XPowersAXP2101 s_pmu;
 static bool           s_ready = false;
 
-/* Chip charge-status code -> our board-agnostic enum. A table rather than a
-   cast: the two enums agreeing today is a coincidence, not a contract. */
+/* 芯片的充电状态码 -> 我们那个与板子无关的枚举。用查表而不是强转：两个枚举今天恰好对得上
+   是巧合，不是约定。 */
 static bsp_pmic_charge_state_t translate_charge_state(xpowers_chg_status_t raw)
 {
     switch (raw) {
@@ -52,9 +49,8 @@ static bsp_pmic_charge_state_t translate_charge_state(xpowers_chg_status_t raw)
 }
 
 /*
- * Charge current: the chip's steps are uneven (100/125/150/175/200, then 100 mA
- * apart up to 1000), so this is a table rather than arithmetic. Ordered so the
- * search can stop at the first step that exceeds the request.
+ * 充电电流：芯片的档位是不均匀的（100/125/150/175/200，之后到 1000 每 100 mA 一档），所以
+ * 这里用表而不是算式。按升序排，好让查找在第一个超过请求值的档位处停下。
  */
 struct charge_curr_step {
     int     ma;
@@ -84,14 +80,13 @@ extern "C" esp_err_t bsp_pmic_init(void)
     }
     ESP_RETURN_ON_ERROR(bsp_priv_i2c_init(), TAG, "i2c init failed");
 
-    /* begin() reads IC_TYPE and only succeeds on a real AXP2101, so this
-       doubles as the presence check. */
+    /* begin() 会读 IC_TYPE，只有在真的是 AXP2101 上才成功，所以它同时充当了在位检查。 */
     ESP_RETURN_ON_FALSE(s_pmu.begin(bsp_priv_i2c_bus(), BOARD_I2C_ADDR_PMIC),
                         ESP_ERR_NOT_FOUND, TAG, "axp2101 not responding at 0x%02X",
                         BOARD_I2C_ADDR_PMIC);
 
-    /* Battery detection and the battery-voltage ADC channel; without these
-       isBatteryConnect() and getBattVoltage() report nothing useful. */
+    /* 电池检测和电池电压 ADC 通道；不开这些，isBatteryConnect() 和 getBattVoltage() 报
+       不出任何有用的东西。 */
     s_pmu.enableBattDetection();
     s_pmu.enableBattVoltageMeasure();
     s_pmu.enableVbusVoltageMeasure();
@@ -108,8 +103,7 @@ extern "C" esp_err_t bsp_pmic_get_status(bsp_pmic_status_t *out)
     ESP_RETURN_ON_FALSE(s_ready, ESP_ERR_INVALID_STATE, TAG, "pmic not initialized");
 
     out->battery_connected = s_pmu.isBatteryConnect();
-    /* Both of these already return the no-battery sentinel themselves: -1 for
-       the percentage, 0 mV for the voltage. */
+    /* 这两个本身就会返回「没电池」的哨兵值：百分比给 -1，电压给 0 mV。 */
     out->battery_percent   = s_pmu.getBatteryPercent();
     out->battery_mv        = s_pmu.getBattVoltage();
     out->vbus_present      = s_pmu.isVbusIn();
@@ -136,16 +130,15 @@ extern "C" esp_err_t bsp_pmic_set_battery_protection(int warn_percent,
 {
     ESP_RETURN_ON_FALSE(s_ready, ESP_ERR_INVALID_STATE, TAG, "pmic not initialized");
 
-    /* Clamp rather than reject: these are safety limits, and refusing to arm any
-       protection because the caller asked for 3% would be the worse outcome.
-       The chip's own ranges are 5..20 and 0..15. */
+    /* 夹住而不是拒绝：这是安全门限，因为调用方要了 3% 就干脆一个保护都不装，那是更糟的
+       结果。芯片自己的范围是 5..20 和 0..15。 */
     if (warn_percent < 5)  { warn_percent = 5;  }
     if (warn_percent > 20) { warn_percent = 20; }
     if (shutdown_percent < 0)  { shutdown_percent = 0;  }
     if (shutdown_percent > 15) { shutdown_percent = 15; }
 
-    /* Neither setter reports success -- they are void in the library, and the
-       registers are write-then-read-back if verification is ever needed. */
+    /* 这两个 setter 都不报告成功 —— 它们在库里是 void，而如果哪天真需要校验，寄存器是可以
+       写完再读回来的。 */
     s_pmu.setLowBatWarnThreshold((uint8_t)warn_percent);
     s_pmu.setLowBatShutdownThreshold((uint8_t)shutdown_percent);
 
@@ -161,8 +154,8 @@ extern "C" esp_err_t bsp_pmic_set_key_timing(bsp_pmic_press_on_t on,
     ESP_RETURN_ON_FALSE(on <= BSP_PMIC_PRESS_ON_2S && off <= BSP_PMIC_PRESS_OFF_10S,
                         ESP_ERR_INVALID_ARG, TAG, "key timing out of range");
 
-    /* Both thresholds live in one register (IRQ_OFF_ON_LEVEL_CTRL), and each
-       setter does its own read-modify-write, so the order does not matter. */
+    /* 两个门限住在同一个寄存器里（IRQ_OFF_ON_LEVEL_CTRL），而每个 setter 都各自做一次
+       读-改-写，所以先后顺序无所谓。 */
     ESP_RETURN_ON_FALSE(s_pmu.setPowerKeyPressOnTime((uint8_t)on),
                         ESP_FAIL, TAG, "set press-on time failed");
     ESP_RETURN_ON_FALSE(s_pmu.setPowerKeyPressOffTime((uint8_t)off),
@@ -195,16 +188,15 @@ extern "C" esp_err_t bsp_pmic_set_charge_current(int milliamps)
                         ESP_ERR_INVALID_ARG, TAG, "charge current out of 0..1000 mA");
 
     if (milliamps < s_charge_curr[0].ma) {
-        /* Below the smallest step. Treat as "stop charging" rather than silently
-           rounding up to 100 mA, which is the opposite of what was asked. */
+        /* 比最小档还小。按「停止充电」处理，而不是悄悄向上取整到 100 mA —— 那和要求的正好
+           相反。 */
         ESP_RETURN_ON_FALSE(s_pmu.setChargerConstantCurr(XPOWERS_AXP2101_CHG_CUR_0MA),
                             ESP_FAIL, TAG, "disable charging failed");
         ESP_LOGW(TAG, "charging disabled (asked for %d mA)", milliamps);
         return ESP_OK;
     }
 
-    /* Round DOWN: the request is a cell limit, and exceeding it is the failure
-       mode that damages hardware. */
+    /* 向下取整：请求值代表的是电芯的上限，而超过它才是会损坏硬件的那种失败。 */
     size_t pick = 0;
     for (size_t i = 0; i < CHARGE_CURR_N; i++) {
         if (s_charge_curr[i].ma <= milliamps) {
@@ -231,7 +223,7 @@ extern "C" int bsp_pmic_get_charge_current(void)
             return s_charge_curr[i].ma;
         }
     }
-    return 0;   /* a code below the 100 mA step: charging is off */
+    return 0;   /* 低于 100 mA 那一档的码：充电是关着的 */
 }
 
 extern "C" esp_err_t bsp_pmic_shutdown(void)
@@ -239,9 +231,8 @@ extern "C" esp_err_t bsp_pmic_shutdown(void)
     ESP_RETURN_ON_FALSE(s_ready, ESP_ERR_INVALID_STATE, TAG, "pmic not initialized");
 
     ESP_LOGW(TAG, "powering off");
-    /* Everything but VRTC goes away, so the RTC keeps time. Control does not
-       come back from this in practice -- the SoC loses its supply mid-call --
-       but returning ESP_OK keeps the signature honest if it somehow does. */
+    /* 除 VRTC 之外全都断掉，所以 RTC 继续走时。实际上控制权不会从这里回来 —— SoC 在调用
+       中途就失去供电了 —— 但返回 ESP_OK 能让签名在万一真回来时仍然是诚实的。 */
     s_pmu.shutdown();
     return ESP_OK;
 }

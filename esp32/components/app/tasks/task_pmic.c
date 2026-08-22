@@ -1,22 +1,13 @@
 /*
- * PMIC task: reads the AXP2101 and configures it.
+ * PMIC 任务：读 AXP2101，并给它做配置。
  *
- * Polled at a human rate. Battery charge does not change fast enough to justify
- * anything else, and the alternative -- the PMIC's own IRQ on GPIO45 -- is not
- * usable: the pinned XPowersLib reads the interrupt status registers in the
- * wrong byte order, which breaks every isXxxIrq(). See the comment at the top of
- * bsp_pmic.cpp.
+ * 按人的节奏轮询。电量的变化速度不足以让别的方案更划算，而另一个选择——PMIC 自己
+ * 在 GPIO45 上的中断——不可用：锁定的那版 XPowersLib 读中断状态寄存器时字节序是
+ * 反的，导致每个 isXxxIrq() 都失效。见 bsp_pmic.cpp 顶部的注释。
  *
- * Two channels out:
- *  - app_snapshot_battery_publish() with the percentage, for the pull-down bar.
- *    A snapshot rather than the UI queue: only the newest reading means anything,
- *    and a consumer that fell behind should see "now", not a backlog.
- *  - APP_EVT_LOW_BATTERY once when the charge falls past the warning level, and
- *    APP_EVT_CHARGING_CHANGED when the charger is plugged or unplugged. Both are
- *    discrete state changes, which is why they are broadcasts and not queue
- *    fields -- the UI wants to react once, not to be told every 5 s.
- *
- * Nothing here touches LVGL, so no display lock is involved.
+ * 出去两条通道：百分比走快照（只有最新读数有意义），APP_EVT_LOW_BATTERY /
+ * APP_EVT_CHARGING_CHANGED 走广播（离散变化——UI 反应一次，不是每 5 s 被告知一遍）。
+ * 这里不碰 LVGL。
  */
 #include "task_pmic.h"
 
@@ -30,86 +21,65 @@
 
 static const char *TAG = "task_pmic";
 
-/*
- * Poll interval. 5 s: the percentage moves by less than 1% in that time on any
- * plausible load, and plugging a charger in shows up within one period, which is
- * fast enough for a status bar nobody is staring at.
- */
+/* 轮询间隔。5 s：任何合理负载下百分比在这段时间里变化不到 1%，而插上充电器也能在
+   一个周期内被看到。 */
 #define PMIC_POLL_MS            (5000)
 
 /* ---------------------------------------------------------------------------
- * DIY configuration, applied once at start-up.
+ * DIY 配置，开机时写一次。
  *
- * These live here rather than in the BSP because every one of them is a product
- * decision -- which cell is fitted, how long a hold should feel like -- not a
- * property of the AXP2101. The BSP exposes the knob; this task decides the value.
+ * 放这里而不放 BSP，因为每一项都是产品决策——装了多大的电池、长按多久算长——不是
+ * AXP2101 的属性。BSP 提供旋钮，这个任务决定旋到几。
  *
- * All of them persist in the PMIC's registers across a power-off (it stays alive
- * on VRTC) but reset when the battery is physically disconnected, which is why
- * they are re-applied on every boot instead of being set once by hand.
+ * 这些值在断电后仍留在 PMIC 的寄存器里（它靠 VRTC 常电），但拆掉电池就会复位，所以
+ * 每次开机重写，而不是手动设一次了事。
  * ------------------------------------------------------------------------- */
 
 /*
- * Charge current limit, mA. Rounded DOWN to the chip's nearest step by the BSP.
+ * 充电限流，mA。BSP 会向下取整到芯片支持的档位。
  *
- * The charger is configured for switching (SW) mode, not linear, so the upper
- * steps are thermally usable -- a linear charger would dissipate
- * (Vbus - Vbat) x I inside the PMIC package and force a low setting regardless
- * of what the cell could take. That makes the cell, not the PMIC's heat, the
- * only thing limiting this number.
+ * 充电器配成了开关（SW）模式而不是线性模式，所以高档位在热上是可用的——线性充电会
+ * 把 (Vbus - Vbat) x I 全耗在 PMIC 封装里，不管电池能吃多少都只能设很低。于是限制
+ * 这个数字的只有电池本身，而不是 PMIC 的发热。
  *
- * 300 mA is deliberately conservative because the fitted cell's capacity is not
- * recorded anywhere in this repo. The rule of thumb is 0.5C -- so 300 mA suits a
- * 600 mAh or larger pack. Raise it once the cell is known: charging a small pouch
- * cell above its rated current is how they swell.
+ * 300 mA 是刻意保守的，因为这块板子装的电池容量在仓库里没有任何记录。经验法则是
+ * 0.5C，所以 300 mA 适合 600 mAh 及以上的电池。等确认了电池型号再往上调：给小软包
+ * 电池超过额定电流充电，就是它们鼓包的原因。
  */
 #define PMIC_CHARGE_CURRENT_MA  (300)
 
 /*
- * Power-key hold times.
+ * 电源键长按时长。由 PMIC 在硬件里执行，所以即使固件完全读不到这个键也照样有效
+ * （经 Q1 的 GPIO3 读取支路只有 0.98 V，在 MOSFET 阈值以下——见 board.h）。
  *
- * On this board the key is wired to the PMIC's PWRON and enforced entirely in
- * hardware, so these work even though firmware cannot read the key at all (the
- * GPIO3 sense path through Q1 sits at 0.98 V, under the MOSFET threshold -- see
- * board.h). A long press powers the badge on and off; these two values are what
- * "long" means.
+ * 512 ms 开机：长到不会在包里被蹭醒，短到不觉得是坏的。4 s 强制关机：比任何有意的
+ * 开机按压都长，所以两个手势不会混淆。
  *
- * 512 ms to turn on: long enough that the badge does not wake in a bag, short
- * enough not to feel broken. 4 s to force off: still comfortably longer than any
- * deliberate on-press, so the two gestures cannot be confused, and short enough
- * that the badge feels responsive when it has to be killed by hand.
- *
- * Note what this threshold competes with: the firmware's own orderly shutdown
- * (svc_power_off) runs in software, so a hardware cut this short can win the race
- * if the user holds through a UI shutdown. That is the intended trade -- the
- * hardware cut is the escape hatch for a hung firmware, and 4 s makes it usable
- * without a stopwatch. Raise it to 6s/8s if the orderly path grows work that must
- * not be interrupted (flushing NVS, closing a file).
+ * 注意关机阈值是在跟什么竞争：固件自己的有序关机（svc_power_off）跑在软件里，所以
+ * 定这么短的硬件切电会在用户按穿一次 UI 关机时赢得竞争。这是有意的取舍——硬件切电
+ * 是固件卡死时的逃生口。如果哪天有序关机路径里多了不能被打断的活（刷 NVS、关文件），
+ * 把它调到 6s/8s。
  */
 #define PMIC_PRESS_ON           BSP_PMIC_PRESS_ON_512MS
 #define PMIC_PRESS_OFF          BSP_PMIC_PRESS_OFF_4S
 
 /*
- * Low-battery protection, in percent. Enforced by the PMIC in hardware, so it
- * still works if this firmware hangs -- which is the entire point, because
- * over-discharging a lithium cell is irreversible damage and a polling task is
- * not a safety mechanism.
+ * 低电保护，百分比。由 PMIC 在硬件里执行，所以这个固件卡死了它照样管用——这正是
+ * 全部意义所在，因为锂电池过放是不可逆的损伤，而一个轮询任务不是安全机制。
  *
- * 15% warns while there is still time to react; 5% cuts power. Not 0%: the gauge
- * is an estimate, and the margin is what covers its error.
+ * 15% 警告，此时还有时间反应；5% 切电。不是 0%：电量计是估的，这个余量就是留给它
+ * 的误差的。
  */
 #define PMIC_WARN_PERCENT       (15)
 #define PMIC_SHUTDOWN_PERCENT   (5)
 
 /*
- * Periodic full-status log. Left on at 30 s for now: the PMIC has never been
- * exercised on hardware, and this is what makes a USB plug/unplug test readable
- * on a serial monitor. Set to 0 once charging and the gauge are confirmed.
+ * 周期性的完整状态日志。暂时按 30 s 开着：这颗 PMIC 从没在硬件上跑过，而这条日志
+ * 就是让 USB 插拔测试能在串口上被读懂的东西。确认充电和电量计之后设成 0。
  */
 #define PMIC_LOG_PERIOD_MS      (30000)
 
-/* Apply the knobs above. Failures are warnings, not fatal: a badge that cannot
-   set its charge current should still report its battery level. */
+/* 应用上面那些参数。失败只警告不致命：一块设不了充电电流的胸牌，仍然应该能报电量。 */
 static void apply_config(void)
 {
     esp_err_t err = bsp_pmic_set_charge_current(PMIC_CHARGE_CURRENT_MA);
@@ -127,9 +97,8 @@ static void apply_config(void)
         ESP_LOGW(TAG, "battery protection not armed: %s", esp_err_to_name(err));
     }
 
-    /* Read back rather than trusting the writes: these registers survive a
-       power-off, so a mismatch here is the difference between "we set it" and
-       "it was already like that", and that is worth seeing during bring-up. */
+    /* 读回来而不是相信写进去了：这些寄存器能扛过一次断电，所以这里对不上就是
+       「我们设成功了」和「它本来就是这样」的区别，调试阶段值得看见。 */
     ESP_LOGI(TAG, "charge current limit reads back as %d mA",
              bsp_pmic_get_charge_current());
 }
@@ -139,9 +108,8 @@ static void pmic_task(void *arg)
     (void)arg;
 
     if (bsp_pmic_init() != ESP_OK) {
-        /* Either the board profile has no PMIC or the part did not answer.
-           Neither fixes itself -- the chip is soldered down -- so there is no
-           point retrying. bsp_pmic_init() already logged the specific reason. */
+        /* 要么板型里没有 PMIC，要么这颗芯片没应答。两种都不会自己好——芯片是焊死的
+           ——所以重试没有意义。bsp_pmic_init() 已经打过具体原因了。 */
         ESP_LOGE(TAG, "PMIC unavailable, battery reporting disabled");
         vTaskDelete(NULL);
         return;
@@ -149,16 +117,14 @@ static void pmic_task(void *arg)
 
     apply_config();
 
-    /* Latched so the warning fires on the way down and not once per poll. Reset
-       when the charge recovers past the threshold, so unplugging a charger later
-       warns again. */
+    /* 加锁存，这样警告只在往下掉的时候发一次，而不是每次轮询发一次。电量回升过阈值
+       后复位，所以之后再拔掉充电器还会再警告。 */
     bool warned = false;
-    uint32_t since_log = PMIC_LOG_PERIOD_MS;   /* log the first sample */
+    uint32_t since_log = PMIC_LOG_PERIOD_MS;   /* 让第一个采样就打日志 */
 
-    /* Previous charger state, for edge detection. Seeded from the first real
-       reading rather than to a guess, so boot does not fabricate a transition --
-       hence the separate "have we read once yet" flag instead of an initial
-       value. */
+    /* 上一次的充电器状态，用于边沿检测。用第一次真实读数来播种而不是给个猜的初值，
+       这样开机不会凭空造出一次跳变——所以才有单独那个「读过一次了吗」的标志，而不是
+       直接给初值。 */
     bool had_charge_state = false;
     app_charging_t last_charge = { 0 };
 
@@ -166,28 +132,26 @@ static void pmic_task(void *arg)
         bsp_pmic_status_t st;
         esp_err_t err = bsp_pmic_get_status(&st);
         if (err != ESP_OK) {
-            /* A failed read is a bus hiccup; the display's touch controller and
-               four other parts share this bus. Skip the sample. */
+            /* 一次读失败是总线打了个嗝；屏幕的触摸控制器和另外四个器件共用这条总线。
+               跳过这个采样。 */
             ESP_LOGW(TAG, "status read failed: %s", esp_err_to_name(err));
             vTaskDelay(pdMS_TO_TICKS(PMIC_POLL_MS));
             continue;
         }
 
-        /* Channel 2: the charger came or went. Edge-triggered, so the UI is told
-           once per plug event instead of once per poll. Both fields are compared
-           because they answer different questions -- a full battery on USB is
-           usb_present with charging false, and that is worth a different icon.
+        /* 通道 2：充电器来了或走了。边沿触发，所以 UI 每次插拔被告知一次，而不是每次
+           轮询被告知一次。两个字段都要比，因为它们回答不同的问题——充满的电池插着 USB
+           是 usb_present 为真、charging 为假，那值得画一个不同的图标。
 
-           Posting the address of a stack local is safe: esp_event_post copies
-           data_size bytes into the loop's queue, so the handler reads the copy
-           and never this frame. */
+           把栈上局部变量的地址投出去是安全的：esp_event_post 会把 data_size 个字节
+           拷进 loop 的队列里。 */
         const app_charging_t chg = {
             .usb_present = st.vbus_present,
             .charging    = st.charging,
         };
         if (!had_charge_state) {
-            /* First reading: adopt it as the baseline and announce it, so a badge
-               booted with the cable already in still shows the charging icon. */
+            /* 第一次读数：拿它当基线并且广播出去，这样带着线开机的胸牌也能显示
+               充电图标。 */
             had_charge_state = true;
             last_charge      = chg;
             app_event_post(APP_EVT_CHARGING_CHANGED, &chg, sizeof(chg));
@@ -200,14 +164,9 @@ static void pmic_task(void *arg)
             app_event_post(APP_EVT_CHARGING_CHANGED, &chg, sizeof(chg));
         }
 
-        /* Channel 3: the number the status bar draws. A snapshot, not the queue --
-           only the newest percentage means anything, and a UI that fell behind
-           should show "now" rather than work through a backlog.
-
-           Published even when it is -1 (no battery fitted, running on USB): that
-           is a real state the UI needs to distinguish from "not read yet", and
-           swallowing it here would leave a consumer waiting forever for a value
-           that is never coming. */
+        /* 通道 3：状态栏要画的那个数字。即使是 -1（没装电池、只靠 USB 跑）也发布：
+           那是 UI 需要和「还没读到」区分开的真实状态，在这里咽掉它会让消费者永远
+           等一个不会来的值。 */
         const app_battery_t batt = {
             .percent      = st.battery_percent,
             .timestamp_ms = (uint32_t)(esp_timer_get_time() / 1000),
@@ -215,9 +174,8 @@ static void pmic_task(void *arg)
         app_snapshot_battery_publish(&batt);
 
         if (st.battery_percent >= 0) {
-            /* Channel 2: the discrete warning. Not raised while charging -- the
-               charge is on its way up, and a "battery low" toast with the cable
-               plugged in is noise. */
+            /* 通道 2：那条离散的警告。充电时不发——电量正在往上走，而插着线弹一个
+               「电量低」是噪音。 */
             if (!st.charging && st.battery_percent <= PMIC_WARN_PERCENT) {
                 if (!warned) {
                     warned = true;
@@ -249,8 +207,7 @@ static void pmic_task(void *arg)
 
 void task_pmic_start(void)
 {
-    /* Priority 4 matches the other business tasks: above idle, below the LVGL
-       adapter. Mostly blocked on a 5 s delay, so the stack is only sized for the
-       I2C path and the log line. */
+    /* 优先级 4，和其他业务任务一致：高于 idle，低于 LVGL adapter。大部分时间阻塞在
+       5 s 的延时上，所以栈只按 I2C 路径和那条日志的需要给。 */
     xTaskCreate(pmic_task, "pmic", 3072, NULL, 4, NULL);
 }

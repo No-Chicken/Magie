@@ -1,13 +1,11 @@
 /*
- * Display: CO5300 AMOLED over QSPI, the capacitive touch controller on the
- * shared I2C bus, and their registration with the LVGL adapter. Pins/geometry
- * come from the selected board profile (boards/<board>/board.h); this file only
- * knows capability flags.
+ * 显示：CO5300 AMOLED 走 QSPI、挂在共用 I2C 上的电容触摸控制器，以及把它们注册给 LVGL
+ * adapter。引脚和尺寸来自选中的板型配置（boards/<board>/board.h）；这个文件只知道能力
+ * 开关。
  *
- * The CO5300 init command sequence, the panel gap (0x06), the invalidate-area
- * rounder (2-pixel alignment required by the panel) and the touch mirror flags
- * are reproduced exactly from the original board bring-up; do not "optimize"
- * these values or the panel will not display correctly.
+ * CO5300 的初始化命令序列、面板 gap（0x06）、刷新区域取整回调（面板要求 2 像素对齐）和
+ * 触摸镜像标志，都是从最初的板级调试里原样搬过来的；不要去「优化」这些值，否则屏幕显示
+ * 会不对。
  */
 #include "sdkconfig.h"
 #include "esp_err.h"
@@ -30,7 +28,7 @@
 #include "esp_lv_adapter_display.h"
 #include "esp_lv_adapter_input.h"
 #if CONFIG_LV_USE_PERF_MONITOR
-/* For disp->perf_label; see bsp_display_place_perf_monitor(). */
+/* 为了 disp->perf_label；见 bsp_display_place_perf_monitor()。 */
 #include "display/lv_display_private.h"
 #endif
 
@@ -41,7 +39,7 @@
 #define BSP_LCD_QSPI_FREQ_HZ    (80 * 1000 * 1000)
 #define BSP_LCD_TEAR_TE_SYNC    (0)
 
-/* Number of QSPI data lines, used for the TE transfer-window estimate. */
+/* QSPI 的数据线数量，用于估算 TE 的传输窗口。 */
 #define BSP_LCD_QSPI_DATA_LINES (4)
 
 #if BSP_LCD_TEAR_TE_SYNC && !CONFIG_SPIRAM
@@ -58,7 +56,7 @@ static esp_lcd_touch_handle_t  s_tp_handle = NULL;
 static lv_indev_t             *s_indev = NULL;
 #endif
 
-/* CO5300 vendor init sequence for this 466x466 AMOLED panel. */
+/* 这块 466x466 AMOLED 面板的 CO5300 厂商初始化序列。 */
 static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {
     {0xFE, (uint8_t[]){0x20}, 1, 0},
     {0x19, (uint8_t[]){0x10}, 1, 0},
@@ -81,7 +79,7 @@ bool bsp_priv_display_ready(void)
     return s_panel_handle != NULL && s_io_handle != NULL;
 }
 
-/* ---- Brightness (CO5300 command 0x51) ---- */
+/* ---- 亮度（CO5300 命令 0x51） ---- */
 esp_err_t bsp_display_brightness_set(int brightness_percent)
 {
     if (s_panel_handle == NULL || s_io_handle == NULL) {
@@ -127,7 +125,7 @@ esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation)
     return esp_lcd_panel_io_tx_param(s_io_handle, lcd_cmd, &madctl, 1);
 }
 
-/* CO5300 requires refresh areas aligned to a 2-pixel boundary.
+/* CO5300 要求刷新区域对齐到 2 像素边界。
    注意：只有 PARTIAL 模式会走到这里（FULL 模式下 LVGL 在派发
    LV_EVENT_INVALIDATE_AREA 之前就直接整屏重绘了）。有 PSRAM 的板子现在是
    FULL 模式，所以这个回调实际只在无 PSRAM 的降级路径上生效——不是死代码，
@@ -141,7 +139,7 @@ static void rounder_event_cb(lv_event_t *e)
     area->y2 = ((area->y2 >> 1) << 1) + 1;
 }
 
-/* ---- Panel (CO5300 over QSPI) ---- */
+/* ---- 面板（CO5300 走 QSPI） ---- */
 static esp_err_t bsp_panel_init(void)
 {
     const int max_transfer_sz = BOARD_LCD_H_RES * BOARD_LCD_V_RES * BOARD_LCD_BITS_PER_PIXEL / 8;
@@ -157,22 +155,17 @@ static esp_err_t bsp_panel_init(void)
     io_config.trans_queue_depth = BOARD_LCD_TRANS_QUEUE_DEPTH;
     io_config.pclk_hz = BSP_LCD_QSPI_FREQ_HZ;
 #if BSP_LCD_TEAR_TE_SYNC
-    /* Let DMA read the draw buffer straight out of PSRAM. Only TE/FULL mode
-       needs this: without it the SPI driver treats a PSRAM buffer as
-       non-DMA-capable and memcpy's every flush through a temporary buffer of
-       the same size in *internal* SRAM, and a full 466x466x16bpp frame is
-       424 KB -- more than the whole internal DRAM pool -- so it fails with
-       ESP_ERR_NO_MEM and nothing ever reaches the panel.
+    /* 让 DMA 直接从 PSRAM 里读绘图缓冲。只有 TE/FULL 模式需要这个：不开的话 SPI 驱动会把
+       PSRAM 缓冲当成不能 DMA 的，于是每次 flush 都要 memcpy 到一块同样大小的 *内部* SRAM
+       临时缓冲里，而一整帧 466x466x16bpp 是 424 KB —— 比整个内部 DRAM 池都大 —— 所以它会
+       以 ESP_ERR_NO_MEM 失败，什么都到不了面板。
 
-       Deliberately NOT enabled in PARTIAL mode. Direct PSRAM DMA shares the
-       MSPI bus with everything else on it, and with SPIRAM_FETCH_INSTRUCTIONS /
-       SPIRAM_RODATA / XIP_FROM_PSRAM this app's code and rodata live there too.
-       In PARTIAL mode LVGL is also rendering the next stripe into the other
-       PSRAM buffer while DMA reads the current one, and the combined traffic
-       starves the DMA: "DMA TX underflow detected", the transfer returns
-       ESP_ERR_INVALID_STATE and the panel shows misaligned stripes. TE mode
-       gets away with it because the CPU is mostly parked waiting on the TE
-       pulse while the transfer runs. */
+       在 PARTIAL 模式下故意不开。直接 PSRAM DMA 和 MSPI 总线上其他所有东西共享带宽，而在
+       打开了 SPIRAM_FETCH_INSTRUCTIONS / SPIRAM_RODATA / XIP_FROM_PSRAM 的情况下，这个
+       应用的代码和 rodata 也住在那儿。PARTIAL 模式下 LVGL 还会在 DMA 读当前那块的同时，
+       往另一块 PSRAM 缓冲里渲染下一条 stripe，两股流量加起来会把 DMA 饿死：
+       「DMA TX underflow detected」，传输返回 ESP_ERR_INVALID_STATE，面板上出现错位的
+       条带。TE 模式能蒙过去，是因为传输进行时 CPU 大部分时间都停在等 TE 脉冲上。 */
     io_config.flags.psram_dma_direct = 1;
 #endif
     ESP_LOGI(TAG, "QSPI pclk %d MHz", BSP_LCD_QSPI_FREQ_HZ / 1000000);
@@ -201,7 +194,7 @@ static esp_err_t bsp_panel_init(void)
 }
 
 #if CONFIG_EEBADGE_HAS_TOUCH
-/* ---- Touch (capacitive controller on the shared I2C bus) ---- */
+/* ---- 触摸（挂在共用 I2C 上的电容控制器） ---- */
 static esp_err_t bsp_touch_init(void)
 {
     ESP_RETURN_ON_ERROR(bsp_priv_i2c_init(), TAG, "i2c init failed");
@@ -210,16 +203,15 @@ static esp_err_t bsp_touch_init(void)
         .x_max = BOARD_LCD_H_RES,
         .y_max = BOARD_LCD_V_RES,
         .rst_gpio_num = BOARD_LCD_TOUCH_RST,
-        /* The LVGL adapter switches to IRQ mode as soon as an INT GPIO is
-           present, and then reads the controller only from the ISR. Passing
-           GPIO_NUM_NC keeps it polling over I2C instead. */
+        /* 只要给了 INT 引脚，LVGL adapter 就会切到 IRQ 模式，之后只在 ISR 里读控制器。
+           传 GPIO_NUM_NC 会让它继续走 I2C 轮询。 */
 #if CONFIG_EEBADGE_TOUCH_POLLING
         .int_gpio_num = GPIO_NUM_NC,
 #else
         .int_gpio_num = BOARD_LCD_TOUCH_INT,
 #endif
         .levels = { .reset = 0, .interrupt = 0 },
-        /* Orientation is board-specific; see the profile's board.h. */
+        /* 朝向是按板子来的；见对应板型的 board.h。 */
         .flags = {
             .swap_xy  = BOARD_LCD_TOUCH_SWAP_XY,
             .mirror_x = BOARD_LCD_TOUCH_MIRROR_X,
@@ -231,7 +223,7 @@ static esp_err_t bsp_touch_init(void)
 #if CONFIG_EEBADGE_TOUCH_CST9217
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST9217_CONFIG();
 #elif CONFIG_EEBADGE_TOUCH_CST820
-    /* CST820 is register-compatible with the CST816 family. */
+    /* CST820 的寄存器与 CST816 系列兼容。 */
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST816S_CONFIG();
 #else
 #error "EEBADGE_HAS_TOUCH is set but no touch controller flag is selected"
@@ -248,7 +240,7 @@ static esp_err_t bsp_touch_init(void)
 }
 #endif /* CONFIG_EEBADGE_HAS_TOUCH */
 
-/* ---- LVGL performance monitor placement ---- */
+/* ---- LVGL 性能监视卡的摆放 ---- */
 #if CONFIG_LV_USE_PERF_MONITOR
 
 #define BSP_PERF_CARD_INSET_PX  (54)
@@ -264,8 +256,8 @@ static void bsp_display_place_perf_monitor(lv_display_t *disp)
     }
     if (disp->perf_label) {
         lv_obj_align(disp->perf_label, LV_ALIGN_BOTTOM_MID, 0, -BSP_PERF_CARD_INSET_PX);
-        /* The stock card is transparent-on-transparent, which is illegible over
-           a photo wallpaper. It is a diagnostic overlay, so give it a backdrop. */
+        /* 原生那张卡是透明底加透明字，压在照片壁纸上根本看不清。它是个诊断浮层，所以给它
+           加个背景。 */
         lv_obj_set_style_bg_opa(disp->perf_label, LV_OPA_70, 0);
         lv_obj_set_style_bg_color(disp->perf_label, lv_color_black(), 0);
         lv_obj_set_style_text_color(disp->perf_label, lv_color_white(), 0);
@@ -276,7 +268,7 @@ static void bsp_display_place_perf_monitor(lv_display_t *disp)
 }
 #endif /* CONFIG_LV_USE_PERF_MONITOR */
 
-/* ---- Public API ---- */
+/* ---- 对外 API ---- */
 lv_display_t *bsp_display_start(void)
 {
     esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
@@ -289,8 +281,8 @@ lv_display_t *bsp_display_start(void)
         return NULL;
     }
 
-    /* Shared bus (touch, PMIC, RTC, IMU, EEPROM, codec). Brought up even on a
-       touchless build so the self-test and the sensors can use it. */
+    /* 共用总线（触摸、PMIC、RTC、IMU、EEPROM、codec）。即使是不带触摸的编译配置也要把它
+       拉起来，这样自检和各传感器才能用。 */
     if (bsp_priv_i2c_init() != ESP_OK) {
         ESP_LOGE(TAG, "i2c bus init failed");
         return NULL;
@@ -305,9 +297,9 @@ lv_display_t *bsp_display_start(void)
             .hor_res = BOARD_LCD_H_RES,
             .ver_res = BOARD_LCD_V_RES,
 #if BSP_LCD_TEAR_TE_SYNC
-            /* TE-sync always renders whole frames, so buffer_height is ignored
-               and one full-screen buffer is enough (466*466*2 = 424 KB, PSRAM).
-               The #error above already guarantees PSRAM here. */
+            /* TE 同步总是整帧渲染，所以 buffer_height 被忽略，一块全屏缓冲就够
+               （466*466*2 = 424 KB，在 PSRAM 里）。上面那个 #error 已经保证了这里有
+               PSRAM。 */
             .buffer_height = BOARD_LCD_V_RES,
             .use_psram = true,
             .require_double_buffer = false,
@@ -316,8 +308,8 @@ lv_display_t *bsp_display_start(void)
             .use_psram = true,
             .require_double_buffer = true,
 #else
-            /* No PSRAM (e.g. a chip without it): small single buffer in
-               internal SRAM so the board still boots and draws. */
+            /* 没有 PSRAM（比如换成不带 PSRAM 的芯片）：在内部 SRAM 里开一块小的单缓冲，
+               让板子至少还能开机、还能画。 */
             .buffer_height = 16,
             .use_psram = false,
             .require_double_buffer = false,
@@ -363,8 +355,8 @@ lv_display_t *bsp_display_start(void)
     esp_lv_adapter_start();
 
 #if CONFIG_LV_USE_PERF_MONITOR
-    /* After esp_lv_adapter_start(): the card is created by lv_display_create(),
-       so it already exists, and the call takes the LVGL lock itself. */
+    /* 放在 esp_lv_adapter_start() 之后：那张卡是 lv_display_create() 建的，所以此时它已经
+       存在了，而这个调用自己会取 LVGL 锁。 */
     bsp_display_place_perf_monitor(disp);
 #endif
 

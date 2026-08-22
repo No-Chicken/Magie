@@ -1,26 +1,21 @@
 /*
- * User key block of the BSP: every button the SoC can read.
+ * BSP 的用户键部分：SoC 能读到的所有按键。
  *
- * Polled from one task rather than driven by GPIO interrupts. Three reasons: the
- * public callback is documented as being allowed to block and to use I2C, which
- * rules out running it from an ISR, so an interrupt would only ever notify this
- * same task; the keys already have RC filters on them, so there is no burst of
- * edges an interrupt would help absorb; and polling makes bsp_button_is_pressed()
- * answer from the same debounced state the events come from, instead of from a
- * racy raw read.
+ * 用一个任务轮询，而不是靠 GPIO 中断驱动。三个理由：对外的回调按约定允许阻塞、允许
+ * 用 I2C，这就排除了在 ISR 里跑它，于是中断也只能是去通知这个同一个任务；按键上本来
+ * 就有 RC 滤波，没有那种需要中断去吸收的边沿爆发；而且轮询让
+ * bsp_button_is_pressed() 是从事件所依据的那份消抖状态回答的，而不是从一次会打架的
+ * 裸读。
  *
- * One task samples all keys. They share a poll interval and a debounce window, so
- * per-key tasks would only multiply stacks and context switches for nothing.
+ * 一个任务采所有键。它们共用轮询间隔和消抖窗口，所以一键一任务只会白白多出几份栈和
+ * 上下文切换。
  *
- * Recognizes three gestures: short press, double press, long press, exactly one
- * per physical gesture. Long and double fire while the key is still down, since
- * by then the user has committed; a short press is the only one that has to wait,
- * and it waits out the double-click window because until that expires it might
- * turn out to be the first half of a double.
+ * 识别三种手势：短按、双击、长按，一次物理动作只出一个事件。长按和双击在键还按着的
+ * 时候就发，因为到那时用户的意图已经确定了；只有短按不得不等，它要等过双击窗口 ——
+ * 在那之前它都可能只是一次双击的前半段。
  *
- * Which keys exist, their active level and whether they need an internal pull all
- * come from the board profile -- see board.h, where the power key's inverted
- * sense is worked through.
+ * 有哪些键、有效电平是高还是低、要不要开内部上拉，全部来自板型配置 —— 见 board.h，
+ * 电源键那个反相的读法在那里讲清楚了。
  */
 #include "sdkconfig.h"
 
@@ -37,53 +32,46 @@
 
 static const char *TAG = "bsp_button";
 
-/* A board profile that fits neither key still compiles: the table below just
-   comes out empty and every entry point turns into a no-op. */
+/* 两个键都没装的板型仍然能编过：下面那张表会是空的，每个入口函数都退化成空操作。 */
 #if BOARD_HAS_BUTTON || BOARD_HAS_BUTTON_POWER
 
-/* 20 ms between samples: fast enough that no human press is missed, slow
-   enough that the task is invisible in a CPU profile. */
+/* 20 ms 采一次：快到不会漏掉任何人手的按压，慢到在 CPU profile 里看不见这个任务。 */
 #define BUTTON_POLL_MS          (20)
-/* A level has to survive this long to count. The RC filter on each key already
-   kills most of the bounce; this covers the rest. */
+/* 一个电平必须稳这么久才算数。每个键上的 RC 滤波已经干掉了大部分抖动；这里兜住剩下的。 */
 #define BUTTON_DEBOUNCE_MS      (40)
-/* Used when the caller passes 0. Not a board property -- how long a hold has to
-   last before it feels deliberate is a UX decision, so the caller may override
-   it via bsp_button_init(). */
+/* 调用方传 0 时用这个。它不是板子的属性 —— 按住多久才让人觉得「是故意的」是个 UX
+   决策，所以调用方可以通过 bsp_button_init() 覆盖它。 */
 #define BUTTON_LONG_PRESS_MS    (1000)
 
 #define BUTTON_DEBOUNCE_TICKS   (BUTTON_DEBOUNCE_MS / BUTTON_POLL_MS)
 
-/* Fixed description of one key, straight from the board profile. */
+/* 一个键的固定描述，直接来自板型配置。 */
 typedef struct {
     bsp_button_id_t id;
     gpio_num_t      gpio;
     int             active_level;
     bool            internal_pull;
-    /* False for the power key: a long hold is the PMIC cutting power in
-       hardware, so the threshold would never be reached with the firmware still
-       running. Reporting a long press there would be a lie. */
+    /* 电源键为 false：长按意味着 PMIC 在硬件层面断电，所以固件还在跑的时候根本到不了
+       那个门限。在它上面报长按等于说谎。 */
     bool            wants_long;
-    /* Per-key, because enabling it costs this key's short press the whole
-       double-click window in latency. Worth it on the key that drives the UI,
-       not on the power key, where a tap should register the instant it happens
-       and the PMIC is watching the same contact anyway. */
+    /* 按键分别配置，因为开了它就要让这个键的短按付出整个双击窗口的延迟。在驱动 UI 的
+       那个键上值得，在电源键上不值得 —— 那里一次轻按该立刻生效，而且 PMIC 反正也在盯
+       着同一个触点。 */
     bool            wants_double;
-    const char     *name;          /* for the bring-up log only */
+    const char     *name;          /* 只用于开机日志 */
 } button_desc_t;
 
-/* Debounce and timing state for one key. */
+/* 一个键的消抖和计时状态。 */
 typedef struct {
-    bool stable;        /* debounced level: true == held down            */
-    bool candidate;     /* level we are currently trying to confirm      */
-    int  same_count;    /* consecutive samples agreeing with it          */
-    int  held_ticks;    /* how long `stable` has been true               */
-    /* This press has already produced its event (long or double), so its release
-       must stay silent. Named for the rule rather than for one event, because
-       both gestures that fire while the key is still down need it. */
+    bool stable;        /* 消抖后的电平：true == 按下              */
+    bool candidate;     /* 当前正在确认的电平                      */
+    int  same_count;    /* 与它一致的连续采样数                    */
+    int  held_ticks;    /* `stable` 已经为 true 多久               */
+    /* 这次按压已经产出过它的事件（长按或双击），所以松手时必须保持安静。名字取自这条
+       规则而不是某一个事件，因为「键还按着就发」的两种手势都需要它。 */
     bool reported;
-    bool click_pending; /* a release is waiting out the double-click window */
-    int  click_ticks;   /* how long it has been waiting                  */
+    bool click_pending; /* 一次松手正在等双击窗口过去              */
+    int  click_ticks;   /* 已经等了多久                            */
 } button_state_t;
 
 static const button_desc_t s_desc[] = {
@@ -118,14 +106,12 @@ static bsp_button_cb_t s_cb           = NULL;
 static void           *s_user_data    = NULL;
 static TaskHandle_t    s_task         = NULL;
 static int             s_long_ticks   = 0;
-/* 0 means double-click detection is off entirely, which is also what keeps the
-   short press firing on release with no added latency. */
+/* 0 表示彻底关掉双击识别，这也正是让短按在松手瞬间就发、不加任何延迟的开关。 */
 static int             s_click_ticks  = 0;
-/* Indexed by bsp_button_id_t, not by table slot, so bsp_button_is_pressed() can
-   answer for a key this board does not fit without a lookup that could fail.
-   Written only by the button task, read by anyone: a bool write is atomic on
-   this target, and a reader racing the task just gets the previous sample --
-   which is what it would have got a few microseconds earlier anyway. */
+/* 按 bsp_button_id_t 索引，不是按表里的槽位，这样 bsp_button_is_pressed() 对这块板子
+   没装的键也能直接回答，不必去查一张可能查不到的表。只有按键任务会写它，谁都能读：
+   在这个目标上 bool 的写是原子的，读者与任务撞上最多拿到上一个采样 —— 而那本来也就是
+   它几微秒前会拿到的值。 */
 static volatile bool   s_pressed[BSP_BUTTON_COUNT];
 
 static inline bool read_raw(const button_desc_t *d)
@@ -140,8 +126,7 @@ static void emit(bsp_button_id_t id, bsp_button_event_t event)
     }
 }
 
-/* Advance one key by one sample. Split out of the loop so the per-key state
-   machine reads the same as it did when there was only one key. */
+/* 把一个键推进一个采样。从循环里拆出来，好让每个键的状态机读起来和只有一个键时一样。 */
 static void button_poll_one(const button_desc_t *d, button_state_t *st)
 {
     const bool raw = read_raw(d);
@@ -154,19 +139,17 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
 
     const bool doubles = d->wants_double && s_click_ticks > 0;
 
-    /* Only a level that has held steady long enough moves the state. */
+    /* 只有稳够了时间的电平才推动状态。 */
     if (st->same_count >= BUTTON_DEBOUNCE_TICKS && st->candidate != st->stable) {
         st->stable       = st->candidate;
         s_pressed[d->id] = st->stable;
         if (st->stable) {
             st->held_ticks = 0;
             if (st->click_pending) {
-                /* Second press inside the window: the gesture is a double click,
-                   and it fires now rather than on release for the same reason the
-                   long press does -- the user has already committed. `reported`
-                   then suppresses both the short press this release would
-                   otherwise produce and any long press from holding it down, so
-                   one physical gesture always yields exactly one event. */
+                /* 窗口内的第二次按下：这个手势是双击，而它现在就发而不是等松手，理由
+                   和长按一样 —— 用户的意图已经确定。接着 `reported` 会同时压掉这次
+                   松手本该产生的短按、以及继续按住会产生的长按，于是一次物理动作永远
+                   只产出一个事件。 */
                 st->click_pending = false;
                 st->reported      = true;
                 emit(d->id, BSP_BUTTON_EVENT_DOUBLE_PRESS);
@@ -175,13 +158,12 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
             }
         } else if (!st->reported) {
             if (doubles) {
-                /* Cannot classify it yet: a second press may still be coming.
-                   Hold it and let the timer below decide. */
+                /* 现在还没法归类：第二次按下可能还在路上。先攥着，交给下面那个计时器
+                   去判。 */
                 st->click_pending = true;
                 st->click_ticks   = 0;
             } else {
-                /* Released before the long threshold and nothing to wait for:
-                   that was a short press. */
+                /* 在长按门限之前就松了，而且没有什么要等的：那就是一次短按。 */
                 emit(d->id, BSP_BUTTON_EVENT_SHORT_PRESS);
             }
         }
@@ -189,8 +171,7 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
     }
 
     if (st->click_pending && !st->stable) {
-        /* Window expired with no second press, so it was a single click after
-           all. This is the latency the double-click gesture costs. */
+        /* 窗口过完了也没有第二次按下，那它终究还是一次单击。这就是双击手势要付的延迟。 */
         if (++st->click_ticks >= s_click_ticks) {
             st->click_pending = false;
             emit(d->id, BSP_BUTTON_EVENT_SHORT_PRESS);
@@ -221,9 +202,8 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
                           uint32_t double_click_ms, void *user_data)
 {
     if (s_task) {
-        /* Re-arming with a different handler is legitimate; restarting the task
-           is not, so just swap the callback. The thresholds are left alone --
-           changing them mid-press would make the current gesture ambiguous. */
+        /* 换个 handler 重新挂上是合法的，重启任务不是，所以只换回调。门限保持不动 ——
+           在按压中途改它会让当前这个手势变得模棱两可。 */
         s_cb        = cb;
         s_user_data = user_data;
         return ESP_OK;
@@ -232,18 +212,15 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
     if (long_press_ms == 0) {
         long_press_ms = BUTTON_LONG_PRESS_MS;
     }
-    /* Round up, so a threshold shorter than one poll interval still needs a
-       whole sample rather than firing on the press itself. */
+    /* 向上取整，这样比一个轮询间隔还短的门限也仍然要等满一个采样，而不是在按下瞬间就发。 */
     s_long_ticks = (int)((long_press_ms + BUTTON_POLL_MS - 1) / BUTTON_POLL_MS);
-    /* 0 stays 0: that is the documented way to turn the gesture off, and it must
-       not round up to one tick and start deferring short presses.
+    /* 0 就保持 0：那是文档里关掉这个手势的方式，绝不能向上取整成一个 tick 而开始推迟
+       短按。
 
-       The window is measured to the point where the second press is *debounced*,
-       not to the contact closing, so the usable window is BUTTON_DEBOUNCE_MS
-       shorter than the number asked for -- 300 ms here behaves like ~260 ms. That
-       is deliberate: the alternative is timing from a raw edge that might be
-       bounce, and the short press it would race is the one gesture that has to
-       stay reliable. */
+       这个窗口是量到第二次按下被 *消抖确认* 的时刻，不是量到触点闭合，所以实际可用的
+       窗口比要求的数值短 BUTTON_DEBOUNCE_MS —— 这里给 300 ms，表现得像 ~260 ms。这是
+       故意的：另一种做法是从一个可能只是抖动的裸边沿开始计时，而它要抢的那个短按，恰
+       恰是最需要可靠的手势。 */
     s_click_ticks = double_click_ms
                         ? (int)((double_click_ms + BUTTON_POLL_MS - 1) / BUTTON_POLL_MS)
                         : 0;
@@ -255,7 +232,7 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
         const uint64_t bit = 1ULL << s_desc[i].gpio;
         pin_mask |= bit;
         if (s_desc[i].internal_pull) {
-            /* Pull towards the idle level, i.e. away from the active one. */
+            /* 往空闲电平方向拉，也就是背离有效电平的方向。 */
             if (s_desc[i].active_level == 0) {
                 pull_up_mask |= bit;
             } else {
@@ -264,9 +241,8 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
         }
     }
 
-    /* Three gpio_config() calls rather than one, because pull_up_en and
-       pull_down_en apply to every pin in the mask and the keys disagree about
-       them. Pins needing no internal pull are configured first. */
+    /* 分三次 gpio_config() 而不是一次，因为 pull_up_en / pull_down_en 是作用于 mask
+       里所有引脚的，而这些键对它们的要求并不一致。不需要内部上下拉的引脚先配。 */
     const uint64_t no_pull_mask = pin_mask & ~(pull_up_mask | pull_down_mask);
     const struct {
         uint64_t          mask;
@@ -294,8 +270,8 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
     s_cb        = cb;
     s_user_data = user_data;
 
-    /* Seed each key from its current level, so a key already held at startup is
-       not mistaken for a fresh press on the first sample. */
+    /* 每个键都用它当前的电平做初值，这样开机时就已经按着的键不会在第一个采样里被误认为
+       是一次新按下。 */
     for (size_t i = 0; i < BUTTON_N; i++) {
         const bool now = read_raw(&s_desc[i]);
         s_state[i] = (button_state_t){
@@ -303,15 +279,15 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
             .candidate  = now,
             .same_count = BUTTON_DEBOUNCE_TICKS,
             .held_ticks = 0,
-            /* Suppress the event for a key held through init: we do not know how
-               long it has been down, and the hold predates any handler. */
+            /* 压掉「跨过 init 一直按着」的键的事件：我们不知道它已经按了多久，而且这次
+               按住早于任何 handler 存在。 */
             .reported   = now,
         };
         s_pressed[s_desc[i].id] = now;
     }
 
-    /* The callback may take the LVGL mutex and talk to I2C, so this needs a
-       real stack, not a minimal one. */
+    /* 回调可能会取 LVGL 互斥锁、可能会走 I2C，所以这里要给一份真正够用的栈，不能给
+       最小值。 */
     BaseType_t ok = xTaskCreate(button_task, "bsp_button", 3072, NULL, 4, &s_task);
     if (ok != pdPASS) {
         s_cb   = NULL;
@@ -339,7 +315,7 @@ bool bsp_button_is_pressed(bsp_button_id_t id)
     return s_pressed[id];
 }
 
-#else /* no keys fitted */
+#else /* 这块板子没装按键 */
 
 esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
                           uint32_t double_click_ms, void *user_data)

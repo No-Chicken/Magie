@@ -12,7 +12,7 @@ static const lv_lib_pm_page_t *s_pages[LV_LIB_PM_MAX_PAGES];
 static int   s_count = 0;
 static int   s_current = -1;
 
-/* Back stack: holds indices into s_pages. s_stack[s_stack_top - 1] is top. */
+/* 返回栈：存的是 s_pages 的下标。s_stack[s_stack_top - 1] 是栈顶。 */
 static int s_stack[LV_LIB_PM_MAX_STACK];
 static int s_stack_top = 0;
 
@@ -47,14 +47,13 @@ static int find_index(const char *name)
 }
 
 /*
- * A page switch cannot run the outgoing page's destroy() straight away: its
- * screen is still on screen for the duration of the slide animation, and LVGL
- * only frees it when the animation ends. So destroy() is deferred to a one-shot
- * timer, and the page it owes travels in that timer's user_data.
+ * 页面切换不能立刻执行上一页的 destroy()：在滑动动画期间它的 screen 还在屏幕上，
+ * LVGL 只在动画结束时才释放它。所以 destroy() 被推迟到一个一次性定时器里，欠着的
+ * 那个页面则装在这个定时器的 user_data 里。
  *
- * Only ever ONE destroy can be outstanding, because load_index() flushes a
- * pending one before starting the next switch (see flush_pending_destroy).
- * s_destroy_timer is the handle for that outstanding one, or NULL.
+ * 同一时刻最多只会有一个待执行的 destroy，因为 load_index() 在开始下一次切换之前会
+ * 先冲掉待执行的那个（见 flush_pending_destroy）。s_destroy_timer 就是那个待执行者的
+ * 句柄，没有则为 NULL。
  */
 static lv_timer_t *s_destroy_timer = NULL;
 
@@ -66,21 +65,17 @@ static void run_destroy(const lv_lib_pm_page_t *page)
 }
 
 /*
- * Settle the outstanding destroy (if any) right now, instead of when its timer
- * would have fired. Called before building the next page so that switching
- * again mid-animation stays correct:
+ * 立刻结清待执行的 destroy（如果有），而不是等它的定时器到点。在构建下一页之前调用，
+ * 使得「动画中途又切一次」仍然是正确的：
  *
- *  - Without this, a fast A->B->A (easy to do by flicking through pages) would
- *    rebuild A, and only then would the still-pending destroy(A) fire -- nulling
- *    out the widget pointers of the LIVE rebuilt page, whose widgets are very
- *    much alive. The page then renders but never updates again.
- *  - It also guarantees the invariant above (at most one pending destroy), so a
- *    second switch can't overwrite the first one's record and skip its
- *    destroy() altogether.
+ *  - 没有这一步的话，快速 A->B->A（连着翻页很容易做到）会先重建 A，之后那个还欠着的
+ *    destroy(A) 才触发——于是把刚重建出来的、活着的那个页面的控件指针清成 NULL，而它
+ *    的控件明明还活着。那个页面于是画得出来，但再也不会更新。
+ *  - 它也保证了上面那条不变式（最多一个待执行的 destroy），这样第二次切换就不会覆盖掉
+ *    第一次的记录、把它的 destroy() 整个跳过。
  *
- * Running it early is safe: destroy() only drops the page's own references to
- * widgets it no longer owns. The widgets themselves belong to the outgoing
- * screen and are still freed by LVGL when the animation completes.
+ * 提前执行是安全的：destroy() 只是丢掉页面自己对那些它已不再拥有的控件的引用。控件本身
+ * 属于将要离开的那个 screen，仍然由 LVGL 在动画结束时释放。
  */
 static void flush_pending_destroy(void)
 {
@@ -107,8 +102,8 @@ static esp_err_t load_index(int index, bool animate, bool reverse)
         return ESP_ERR_NOT_FOUND;
     }
 
-    /* Settle what the previous switch still owes BEFORE build(): the page we
-       are about to build may be the very one awaiting destroy. */
+    /* 在 build() 之前结清上一次切换还欠着的事：我们即将构建的，可能正是那个等着被
+       destroy 的页面。 */
     flush_pending_destroy();
 
     lv_obj_t *screen = lv_obj_create(NULL);
@@ -125,8 +120,8 @@ static esp_err_t load_index(int index, bool animate, bool reverse)
             lv_timer_set_repeat_count(t, 1);
             s_destroy_timer = t;
         } else {
-            /* No timer available: destroy now rather than leak the hook. The
-               outgoing screen is still freed by LVGL when the anim ends. */
+            /* 没有可用的定时器：宁可现在就 destroy，也不要漏掉这个钩子。将要离开的
+               那个 screen 仍由 LVGL 在动画结束时释放。 */
             run_destroy(prev);
         }
     } else {
@@ -145,7 +140,7 @@ esp_err_t lv_lib_pm_goto(const char *name)
         ESP_LOGE(TAG, "no page '%s'", name);
         return ESP_ERR_NOT_FOUND;
     }
-    s_stack_top = 0; /* lateral move: old back stack no longer leads home */
+    s_stack_top = 0; /* 平级跳转：旧的返回栈已经不再通向家 */
     return load_index(idx, s_current >= 0, false);
 }
 
@@ -158,8 +153,7 @@ esp_err_t lv_lib_pm_push(const char *name)
     }
     if (s_current >= 0) {
         if (s_stack_top >= LV_LIB_PM_MAX_STACK) {
-            /* Stack full: drop the oldest entry to make room rather than
-               refusing the navigation. */
+            /* 栈满了：挤掉最老的一条腾地方，而不是拒绝这次跳转。 */
             memmove(&s_stack[0], &s_stack[1], (LV_LIB_PM_MAX_STACK - 1) * sizeof(s_stack[0]));
             s_stack_top = LV_LIB_PM_MAX_STACK - 1;
         }

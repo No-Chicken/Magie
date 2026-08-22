@@ -1,24 +1,13 @@
 /*
- * IMU task: polls the QMI8658A and feeds two very different consumers.
+ * IMU 任务：轮询 QMI8658A，发布运动快照，检测摇一摇。
  *
- * Polled, because the board leaves the part's INT1/INT2 pins unconnected (see
- * board.h) -- verified against the schematic, not assumed. The chip does have a
- * wake-on-motion mode, and the driver exposes it, but it reports exclusively
- * through those unrouted INT pins, and turning it on costs the gyro and forces
- * 2 g / 21 Hz. So every motion feature here is software over a sample stream.
+ * 轮询式，因为这块板子没把芯片的 INT1/INT2 接出来（见 board.h）——这是对着原理图
+ * 确认的，不是猜的。芯片确实有 wake-on-motion 模式，驱动也暴露了，但它只通过那两个
+ * 没接出来的 INT 脚上报，而且开启它会失去陀螺仪并被迫锁到 2 g / 21 Hz。所以这里所有
+ * 运动功能都是在采样流上用软件做的。
  *
- * The two consumers want opposite things, which is why there are two channels:
- *
- *  - Games (tilt-controlled ball, ...) want the newest sample at the instant
- *    they draw a frame, and do not care about the ones they missed. They read
- *    app_snapshot_motion_get() from their own LVGL timer. Pushing samples at them
- *    through the UI queue would overrun it -- 16 slots, drained at 20 Hz, fed at
- *    50 Hz -- and make them animate a backlog.
- *
- *  - Shake-to-trigger wants one discrete event, no stream at all. That is a
- *    broadcast: APP_EVT_SHAKE.
- *
- * Nothing here touches LVGL, so no display lock is involved.
+ * 出去两条通道，因为两个消费者想要的东西相反：靠倾斜控制的游戏想要它画帧那一刻的最新
+ * 采样（快照），摇一摇想要的是一个离散事件（APP_EVT_SHAKE）。这里不碰 LVGL。
  */
 #include "task_imu.h"
 
@@ -35,51 +24,38 @@
 static const char *TAG = "task_imu";
 
 /*
- * Sample rate. One knob, because the poll interval and the chip's output rate
- * have to agree: poll faster than the chip converts and the same sample is read
- * twice, poll slower and samples are thrown away. So the chip rate is chosen
- * here and the poll interval is derived from it rather than written out
- * separately.
+ * 采样率。只有一个旋钮，因为轮询间隔和芯片的输出速率必须一致：轮询快于芯片转换会把
+ * 同一个采样读两遍，慢于它则会丢采样。所以芯片速率在这里选，轮询间隔由它推导，而不是
+ * 另外单独写一个。
  *
- * IMU_RATE_MARGIN_PCT makes the poll interval slightly longer than the nominal
- * sample period. The chip's oscillator and the FreeRTOS tick are not locked to
- * each other, so polling at exactly the sample period would sooner or later
- * drift into reading the same conversion twice.
+ * IMU_RATE_MARGIN_PCT 让轮询间隔比标称采样周期稍长。芯片的振荡器和 FreeRTOS 的 tick
+ * 互不锁相，按恰好等于采样周期去轮询，迟早会漂移到把同一次转换读两遍。
  *
- * BSP_IMU_RATE_NORMAL is ~62 Hz, giving a ~17 ms poll -- well above the ~30 Hz a
- * tilt control needs to feel attached to the hand, and low enough to leave the
- * shared I2C bus (the touch controller is on it too) mostly idle. Drop to
- * BSP_IMU_RATE_LOW if only shake detection is wanted: a shake is a ~5 Hz gesture,
- * so 31 Hz is ample and roughly halves the sampling cost.
+ * BSP_IMU_RATE_NORMAL 约 62 Hz，对应约 17 ms 的轮询——远高于倾斜控制要「跟手」所需的
+ * 约 30 Hz，又低到能让共享的 I2C 总线（触摸控制器也在上面）基本空闲。如果只要摇一摇，
+ * 降到 BSP_IMU_RATE_LOW：摇动是约 5 Hz 的手势，31 Hz 足够，采样开销大致减半。
  */
 #define IMU_RATE               BSP_IMU_RATE_NORMAL
 #define IMU_RATE_MARGIN_PCT    (10)
 
 /*
- * Shake detection.
+ * 摇一摇检测。
  *
- * Works on |a| - 1 g, i.e. how far the acceleration magnitude is from what
- * gravity alone would produce. Using the magnitude rather than any single axis
- * makes it orientation-independent -- the badge hangs off a lanyard and will be
- * shaken in whatever attitude it happens to be in.
+ * 判据是 |a| - 1 g，也就是加速度模长离「只有重力」有多远。用模长而不是任何单一轴向，
+ * 使它与姿态无关——胸牌挂在挂绳上，被摇的时候是什么姿态就是什么姿态。
  *
- * A single threshold crossing is not enough: setting the badge down hard, or a
- * knock against a table, produces exactly one. A shake is by definition
- * back-and-forth, so what is required is several crossings of ALTERNATING sign
- * inside a short window. That distinguishes it from a bump without needing to
- * know which way the badge is facing.
+ * 单次越过阈值是不够的：把胸牌重重放下，或者磕到桌子，都恰好产生一次。摇动的定义就是
+ * 来回，所以要求的是短窗口内数次符号交替的越阈。这样就能把它和一次磕碰区分开，而不需要
+ * 知道胸牌朝哪边。
  */
-#define SHAKE_THRESHOLD_G      (0.6f)  /* deviation from 1 g that counts       */
-#define SHAKE_MIN_REVERSALS    (3)     /* alternating crossings required       */
-#define SHAKE_WINDOW_MS        (600)   /* they must all fall inside this       */
-#define SHAKE_REFRACTORY_MS    (1000)  /* silence after a hit, so one shake
-                                          reports once instead of repeatedly   */
+#define SHAKE_THRESHOLD_G      (0.6f)  /* 偏离 1 g 多少才算一次越阈         */
+#define SHAKE_MIN_REVERSALS    (3)     /* 需要几次符号交替的越阈             */
+#define SHAKE_WINDOW_MS        (600)   /* 它们必须都落在这个窗口内           */
+#define SHAKE_REFRACTORY_MS    (1000)  /* 命中后静默一段，一次摇动只报一次   */
 
 /*
- * Periodic sample log. 0 = off, which is where it belongs now that the IMU is
- * confirmed working on hardware (2026-08-20: 0.98 g at rest, axes respond to
- * tilting). Set it back to 1000 to re-check axes or tune the shake threshold
- * against a serial monitor.
+ * 周期性采样日志。0 = 关，现在就该是关的——IMU 已在硬件上确认可用（2026-08-20：静止
+ * 时 0.98 g，倾斜时各轴有响应）。要重新核对轴向或者对着串口调摇一摇阈值时，设回 1000。
  */
 #define IMU_LOG_PERIOD_MS      (0)
 
@@ -88,10 +64,10 @@ static inline uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-/* Returns true when the sample stream just completed a shake gesture. */
+/* 采样流刚刚构成一次完整的摇动手势时返回 true。 */
 static bool shake_detect(const bsp_imu_data_t *s, uint32_t t_ms)
 {
-    /* Sign of the last counted crossing: +1 above 1 g, -1 below, 0 = none yet. */
+    /* 上一次被计数的越阈方向：+1 高于 1 g，-1 低于，0 = 还没有过。 */
     static int      last_sign      = 0;
     static int      reversals      = 0;
     static uint32_t window_start   = 0;
@@ -107,8 +83,8 @@ static bool shake_detect(const bsp_imu_data_t *s, uint32_t t_ms)
     const float dev = mag - 1.0f;
 
     if (fabsf(dev) < SHAKE_THRESHOLD_G) {
-        /* Quiet sample. Only the window expiring resets the count, not this --
-           a shake has quiet samples between its reversals. */
+        /* 安静的采样。只有窗口过期才清计数，这一条本身不清——一次摇动的各次交替之间
+           本来就夹着安静采样。 */
         if (reversals > 0 && (t_ms - window_start) > SHAKE_WINDOW_MS) {
             reversals = 0;
             last_sign = 0;
@@ -118,13 +94,12 @@ static bool shake_detect(const bsp_imu_data_t *s, uint32_t t_ms)
 
     const int sign = (dev > 0.0f) ? 1 : -1;
     if (sign == last_sign) {
-        /* Still the same swing, not a new reversal. */
+        /* 还是同一下挥动，不是新的一次交替。 */
         return false;
     }
 
     if (reversals == 0 || (t_ms - window_start) > SHAKE_WINDOW_MS) {
-        /* First crossing, or the previous attempt aged out: start over with
-           this one as the beginning of a fresh window. */
+        /* 第一次越阈，或者上一轮尝试已经过期：以这一次为起点重开一个窗口。 */
         window_start = t_ms;
         reversals    = 1;
     } else {
@@ -146,22 +121,19 @@ static void imu_task(void *arg)
     (void)arg;
 
     if (bsp_imu_init(IMU_RATE) != ESP_OK) {
-        /* Either the board has no IMU or the part did not answer. Neither is
-           worth retrying in a loop: the parts are soldered down, so a failure
-           here will not fix itself. Log once and give the stack back.
-           bsp_imu_init() has already logged the specific reason. */
+        /* 要么板子上没有 IMU，要么这颗芯片没应答。两种都不值得在循环里重试：器件是
+           焊死的，这里失败了不会自己好。打一次日志，把栈还回去。bsp_imu_init() 已经
+           打过具体原因了。 */
         ESP_LOGE(TAG, "IMU unavailable, motion features disabled");
         vTaskDelete(NULL);
         return;
     }
 
-    /* Derived from the configured rate, not hardcoded, so changing IMU_RATE moves
-       both the chip and this loop together. */
+    /* 由配置的速率推导，不写死，这样改 IMU_RATE 时芯片和这个循环会一起动。 */
     const int hz = bsp_imu_rate_to_hz(IMU_RATE);
     const uint32_t poll_ms = (uint32_t)((1000 * (100 + IMU_RATE_MARGIN_PCT)) /
                                         (hz * 100));
-    /* pdMS_TO_TICKS truncates, and a 0-tick delay in this loop would spin the
-       task against the bus with no delay at all. */
+    /* pdMS_TO_TICKS 会截断，而这个循环里 0 tick 的延时等于完全不延时地对着总线空转。 */
     TickType_t poll_ticks = pdMS_TO_TICKS(poll_ms);
     if (poll_ticks == 0) {
         poll_ticks = 1;
@@ -172,22 +144,22 @@ static void imu_task(void *arg)
     TickType_t next   = xTaskGetTickCount();
 
     while (true) {
-        /* Absolute delay: keeps the cadence even when a read runs long, so the
-           sample interval a consumer infers from timestamp_ms stays honest. */
+        /* 绝对延时：即使某次读耗时偏长也能保持节奏，这样消费者从 timestamp_ms 推出来的
+           采样间隔才是诚实的。 */
         xTaskDelayUntil(&next, poll_ticks);
 
         bsp_imu_data_t s;
         esp_err_t err = bsp_imu_read(&s);
         if (err != ESP_OK) {
-            /* A single failed read is a bus hiccup, not a reason to stop -- the
-               display's touch controller shares this bus. Skip the sample. */
+            /* 单次读失败是总线打了个嗝，不是停下来的理由——屏幕的触摸控制器共用这条
+               总线。跳过这个采样。 */
             ESP_LOGW(TAG, "read failed: %s", esp_err_to_name(err));
             continue;
         }
 
         const uint32_t t = now_ms();
 
-        /* Channel 3: newest-wins snapshot for whoever is drawing right now. */
+        /* 通道 3：给此刻正在画的人用的「最新值优先」快照。 */
         const app_motion_t m = {
             .accel_x = s.accel_x, .accel_y = s.accel_y, .accel_z = s.accel_z,
             .gyro_x  = s.gyro_x,  .gyro_y  = s.gyro_y,  .gyro_z  = s.gyro_z,
@@ -195,7 +167,7 @@ static void imu_task(void *arg)
         };
         app_snapshot_motion_publish(&m);
 
-        /* Channel 2: the discrete gesture. */
+        /* 通道 2：那个离散手势。 */
         if (shake_detect(&s, t)) {
             ESP_LOGI(TAG, "shake");
             app_event_post(APP_EVT_SHAKE, NULL, 0);
@@ -217,7 +189,7 @@ static void imu_task(void *arg)
 
 void task_imu_start(void)
 {
-    /* Floats and a sqrtf in the loop, so not a minimum stack. Priority 4 matches
-       the other business tasks: above idle, below the LVGL adapter. */
+    /* 循环里有浮点和 sqrtf，所以栈不能给最小值。优先级 4，和其他业务任务一致：
+       高于 idle，低于 LVGL adapter。 */
     xTaskCreate(imu_task, "imu", 3072, NULL, 4, NULL);
 }

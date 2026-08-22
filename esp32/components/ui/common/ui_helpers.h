@@ -1,25 +1,16 @@
 /*
- * ui_helpers — small factory helpers for the COMMON case (role's default
- * font/color, default layout). They are convenience wrappers, not the only
- * legal way to build a widget: when a page needs a font/size/color/layout
- * the factories don't offer, build that widget with plain LVGL calls instead
- * of fighting the factory: call ui_apply_font() for the role's font/line-space,
- * and ui_i18n_tag() to opt into ui_retranslate() if it's static localized
- * text. You can also call a
- * factory and then immediately override the returned object's style
- * (font/color/size/...) with plain lv_obj_set_style_*() — local style
- * overrides always win over whatever a factory set internally, so this does
- * not fight the tagging.
+ * ui_helpers — 常见情况的控件工厂（角色默认字体/颜色/布局）。
  *
- * ui_title(), ui_i18n_label() and ui_button() tag the label they create with
- * its (i18n key, font role) via ui_i18n_tag(); ui_retranslate() uses that tag
- * to refresh a whole screen's text AND font in one call (see ui_fonts.h for
- * why font, not just text, may need to change with the language), so most
- * pages' on_notify handler can react to UI_NOTIFY_LANG_CHANGED with a
- * one-liner instead of hand-listing every label. ui_label() is for text that
- * is NOT a static localized phrase (e.g.
- * contains a formatted runtime value) — it is deliberately left untagged,
- * since ui_retranslate() would overwrite whatever dynamic content it holds.
+ * 它们是便利封装，不是唯一合法的建控件方式：工厂给不了想要的
+ * 字体/尺寸/颜色/布局时，直接用原生 LVGL 调用建，然后 ui_apply_font() 取角色
+ * 字体、ui_i18n_tag() 让它加入 ui_retranslate()。也可以先调工厂再用
+ * lv_obj_set_style_*() 覆盖——局部样式总是压过工厂内部设的值。
+ *
+ * ui_title()/ui_i18n_label()/ui_button() 会把创建的 label 用 (i18n key, 字体角色)
+ * 打上标记，ui_retranslate() 靠这个标记一次刷新整屏的文本和字体（为什么字体也要
+ * 跟着语言变，见 ui_fonts.h），所以多数页面的 on_notify 里一行就够，不必手列每个
+ * label。ui_label() 用于非静态本地化文本（比如带运行时数值的），刻意不打标记——
+ * ui_retranslate() 会覆盖掉它的动态内容。
  */
 #pragma once
 
@@ -31,70 +22,60 @@
 extern "C" {
 #endif
 
-/** Dark screen background used by all pages. */
+/** 所有页面共用的深色屏幕背景。 */
 void ui_style_screen(lv_obj_t *screen);
 
-/** Centered title label (UI_FONT_ROLE_TITLE). Override the returned object's
-    style for a one-off custom look. Returns the label. */
+/** 居中标题 label（UI_FONT_ROLE_TITLE）。想要一次性的特殊外观就覆盖返回对象的
+    样式。返回那个 label。 */
 lv_obj_t *ui_title(lv_obj_t *parent, lv_i18n_key_t key);
 
-/** A text label (UI_FONT_ROLE_BODY). Returns the label. */
+/** 一个文本 label（UI_FONT_ROLE_BODY）。返回那个 label。 */
 lv_obj_t *ui_label(lv_obj_t *parent, const char *text);
 
-/** A static, localized text label (auto-refreshed by ui_retranslate()). */
+/** 一个静态的本地化文本 label（会被 ui_retranslate() 自动刷新）。 */
 lv_obj_t *ui_i18n_label(lv_obj_t *parent, lv_i18n_key_t key);
 
-/** A button with a centered i18n caption and a click callback. */
+/** 一个带居中 i18n 标题和点击回调的按钮。 */
 lv_obj_t *ui_button(lv_obj_t *parent, lv_i18n_key_t key, lv_event_cb_t cb, void *user);
 
 /**
- * Apply `role`'s current-language {font, line_space} (see ui_font_get()) to
- * `label`. The factories above call this internally; expose it so a
- * custom-built widget (plain lv_label_create() + lv_obj_set_style_*()) can
- * pick up a role's font/line-space without duplicating the ui_font_get()
- * lookup, including roles the factories don't have a dedicated wrapper for.
- * Pair with ui_i18n_tag() so ui_retranslate() also re-applies it on
- * language change.
+ * 把 `role` 在当前语言下的 {字体, 行距}（见 ui_font_get()）应用到 `label`。
+ * 上面几个工厂内部就是调它；单独暴露出来，是为了让手工建的控件也能取到角色字体
+ * 而不用重复一遍 ui_font_get() 查表，包括工厂没有专门封装的角色。
+ * 配合 ui_i18n_tag() 使用，语言切换时才会重新应用。
  */
 void ui_apply_font(lv_obj_t *label, ui_font_role_t role);
 
 /**
- * Tag any label (however it was built/styled) with an i18n key + font role
- * so ui_retranslate() will refresh both its text and its font. Use this when
- * a widget is custom-built with plain LVGL calls instead of going through
- * ui_title()/ui_i18n_label()/ui_button().
+ * 给任意 label（不论怎么建的）打上 i18n key + 字体角色的标记，
+ * 使 ui_retranslate() 会刷新它的文本和字体。
  */
 void ui_i18n_tag(lv_obj_t *label, lv_i18n_key_t key, ui_font_role_t role);
 
 /**
- * Kill the default theme's state-transition animation on one selector.
+ * 干掉默认主题在某个 selector 上的状态切换动画。
  *
- * The theme attaches a transition to buttons (lv_theme_default.c:817-819),
- * slider knobs (:894-895) and more, animating bg color/opa and the transform
- * properties over TRANSITION_TIME on every state change. On this panel that
- * means a per-frame style animation and, in PARTIAL render mode, a full
- * band-repaint pushed over 40MHz QSPI for each of those frames.
+ * 主题给按钮（lv_theme_default.c:817-819）、滑条旋钮（:894-895）等都挂了
+ * transition，每次状态变化都在 TRANSITION_TIME 内动画 bg color/opa 和 transform。
+ * 在这块面板上意味着逐帧样式动画，且 PARTIAL 渲染模式下每帧都要把整条 band
+ * 经 40MHz QSPI 推一遍。
  *
- * Do NOT "just" call lv_obj_set_style_transition(obj, NULL, selector) to get
- * rid of it: LVGL expresses "no transition" as the property being ABSENT, not
- * as a NULL value. Setting it to NULL stores NULL, and update_obj_state()
- * dereferences the value without a null check (lv_obj.c:1121 then :1125
- * reads tr->props[j]), so the first press panics with LoadProhibited on
- * address 0. This helper stores a valid descriptor whose property array is
- * just the terminator instead, so that loop exits immediately.
+ * 不要图省事去调 lv_obj_set_style_transition(obj, NULL, selector)：LVGL 表达
+ * 「没有 transition」是靠属性缺席，不是靠值为 NULL。设成 NULL 就真存了个 NULL，
+ * 而 update_obj_state() 不做判空直接解引用（lv_obj.c:1121 然后 :1125 读
+ * tr->props[j]），第一次按下就在地址 0 上 LoadProhibited。这个函数存的是一个属性
+ * 数组只有终止符的合法描述符，那个循环于是立刻退出。
  *
- * @param obj       any object
- * @param selector  part | state, same form as lv_obj_set_style_*()
+ * @param obj       任意对象
+ * @param selector  part | state，同 lv_obj_set_style_*()
  */
 void ui_disable_transition(lv_obj_t *obj, lv_style_selector_t selector);
 
 /**
- * Recursively refresh every label under `root` that was tagged (by
- * ui_title()/ui_i18n_label()/ui_button() or directly via ui_i18n_tag()): its
- * text to the current language's phrase, and its font/line-space to that
- * role's variant for the current language (see ui_fonts.h). Call from a
- * page's on_notify handler, after checking `id == UI_NOTIFY_LANG_CHANGED`,
- * with lv_screen_active() as `root`.
+ * 递归刷新 `root` 下所有打了标记的 label（由工厂或 ui_i18n_tag() 打的）：
+ * 文本换成当前语言的词条，字体/行距换成该角色在当前语言下的变体（见 ui_fonts.h）。
+ * 在页面 on_notify 里判断 `id == UI_NOTIFY_LANG_CHANGED` 后调用，root 传
+ * lv_screen_active()。
  */
 void ui_retranslate(lv_obj_t *root);
 

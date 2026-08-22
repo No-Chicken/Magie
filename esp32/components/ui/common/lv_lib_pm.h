@@ -1,11 +1,9 @@
 /*
- * lv_lib_pm — lightweight LVGL page manager.
+ * lv_lib_pm —— 轻量的 LVGL 页面管理器。
  *
- * Each page is a self-contained module described by a lv_lib_pm_page_t. The
- * manager keeps a registry, builds a fresh screen for the target page on
- * switch, loads it (optionally animated), and tears down the previous page
- * afterwards so only the visible page's widgets stay allocated (RAM-friendly
- * on the MCU).
+ * 每个页面是一个自包含的模块，用 lv_lib_pm_page_t 描述。管理器维护一个注册表，切换时
+ * 为目标页新建一个 screen，加载它（可带动画），之后再拆掉上一个页面，这样只有可见页面
+ * 的控件占着内存（在 MCU 上比较友好）。
  */
 #pragma once
 
@@ -29,53 +27,52 @@ extern "C" {
  * （本工程见 common/ui_notify.h）。
  */
 typedef struct {
-    const char *name;                  /*!< unique page name, used by lv_lib_pm_goto()/lv_lib_pm_push() */
-    void (*build)(lv_obj_t *screen);   /*!< build widgets onto the given screen */
-    void (*destroy)(void);             /*!< optional teardown, may be NULL */
-    void (*on_notify)(int id, const void *data); /*!< optional event hook, may be NULL */
+    const char *name;                  /*!< 唯一的页面名，供 lv_lib_pm_goto()/lv_lib_pm_push() 用 */
+    void (*build)(lv_obj_t *screen);   /*!< 在给定的 screen 上建控件 */
+    void (*destroy)(void);             /*!< 可选的拆解，可为 NULL */
+    void (*on_notify)(int id, const void *data); /*!< 可选的事件钩子，可为 NULL */
 } lv_lib_pm_page_t;
 
-/** Reset the registry. Call once before registering pages. */
+/** 清空注册表。注册页面之前调一次。 */
 void lv_lib_pm_init(void);
 
-/** Register a page. Pointer must stay valid for the app lifetime. */
+/** 注册一个页面。这个指针必须在整个程序生命周期内保持有效。 */
 esp_err_t lv_lib_pm_register(const lv_lib_pm_page_t *page);
 
 /**
- * Build and show the page with the given name (animated if a page is shown).
- * Does NOT touch the back stack: use for lateral moves (tabs, startup->main)
- * where "back" should not return to the page you came from. Also clears any
- * existing back stack, since it no longer describes a valid path home.
+ * 构建并显示指定名字的页面（已有页面在显示时带动画）。
+ * 不动返回栈：用于平级跳转（标签页、开机页 -> 主页），也就是「返回」不该回到来处的
+ * 场合。同时会清空已有的返回栈，因为它已经不再描述一条有效的回家路径。
  */
 esp_err_t lv_lib_pm_goto(const char *name);
 
 /**
- * Push the current page onto the back stack, then show the named page.
- * Use for drilling into a sub-page (e.g. settings -> settings/network).
+ * 把当前页压入返回栈，然后显示指定的页面。
+ * 用于向下钻进子页面（比如 settings -> settings/network）。
  */
 esp_err_t lv_lib_pm_push(const char *name);
 
 /**
- * Pop the back stack and show the previous page. No-op if the stack is empty.
+ * 弹出返回栈并显示上一个页面。栈空时什么也不做。
  */
 void lv_lib_pm_pop(void);
 
-/** True if lv_lib_pm_pop() would navigate somewhere (back stack is non-empty). */
+/** lv_lib_pm_pop() 能跳到某处（返回栈非空）时为 true。 */
 bool lv_lib_pm_can_pop(void);
 
-/** Switch to the next / previous registered page (cyclic, animated). */
+/** 切到下一个 / 上一个已注册页面（循环，带动画）。 */
 void lv_lib_pm_next(void);
 void lv_lib_pm_prev(void);
 
-/** Name of the currently shown page, or NULL. */
+/** 当前显示页面的名字，没有则 NULL。 */
 const char *lv_lib_pm_current(void);
 
 /**
- * Deliver a notification to the current page's on_notify hook, if it has one.
- * No-op when no page is shown or the page declines the hook.
+ * 把一条通知投给当前页的 on_notify 钩子（如果它有）。
+ * 没有页面在显示、或该页面没要这个钩子时，什么也不做。
  *
- * @param id    caller-defined notification id (see common/ui_notify.h)
- * @param data  optional payload, may be NULL; lifetime is the caller's
+ * @param id    调用方自定义的通知 id（见 common/ui_notify.h）
+ * @param data  可选 payload，可为 NULL；生命周期由调用方负责
  */
 void lv_lib_pm_notify(int id, const void *data);
 

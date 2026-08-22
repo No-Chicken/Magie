@@ -18,7 +18,7 @@ typedef struct {
     int16_t line_space;   /*!< extra inter-line spacing; 0 = font/LVGL default */
 } ui_font_variant_t;
 
-/** Look up the {font, line_space} for `role` in the CURRENT language. */
+/** 按「当前」语言查出 `role` 对应的 {字体, 行距}。 */
 const ui_font_variant_t *ui_font_get(ui_font_role_t role);
 
 #ifdef __cplusplus

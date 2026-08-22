@@ -14,7 +14,7 @@ static void build(lv_obj_t *screen)
     lv_obj_t *title = ui_title(screen, LV_I18N_APP_TITLE);
     lv_obj_center(title);
 
-    /* Fade the title in; jump to the main page when the animation finishes. */
+    /* 把标题淡入；动画结束时跳到主页。 */
     lv_lib_anim_startup(title, startup_done);
 }
 

@@ -1,15 +1,13 @@
 /*
- * Audio block of the BSP: ES8311 codec over I2S, NS4150B amplifier behind it.
+ * BSP 的音频部分：ES8311 codec 走 I2S，后面接 NS4150B 功放。
  *
- * Output path only for now -- the ES8311's ADC and the board's microphone are
- * wired (BOARD_I2S_DIN) but nothing above the BSP asks for capture yet, so the
- * RX channel is left uncreated rather than burning a DMA channel on it.
+ * 目前只做输出通路 —— ES8311 的 ADC 和板上的麦克风是接好的（BOARD_I2S_DIN），但 BSP
+ * 之上还没有人要录音，所以干脆不创建 RX 通道，免得白占一个 DMA 通道。
  *
- * The amplifier's enable pin is driven here rather than handed to the codec
- * driver (which can manage a `pa_pin` itself). The codec would then tie the
- * amplifier's state to its own open/close lifecycle, and the point of
- * bsp_audio_enable() is to let a caller cut the amplifier -- the part that
- * actually draws current and hisses -- without tearing down the codec.
+ * 功放的使能脚由这里自己驱动，而不是交给 codec 驱动（它本来能自己管一个 `pa_pin`）。
+ * 交给它的话，功放的状态就会被绑在 codec 自己的 open/close 生命周期上，而
+ * bsp_audio_enable() 的意义恰恰是让调用方能单独切掉功放 —— 那才是真正耗电、真正会
+ * 出底噪的部分 —— 而不必把 codec 一起拆掉。
  */
 #include <inttypes.h>
 #include <string.h>
@@ -48,14 +46,14 @@ static esp_err_t pa_gpio_init(void)
         .intr_type    = GPIO_INTR_DISABLE,
     };
     ESP_RETURN_ON_ERROR(gpio_config(&cfg), TAG, "pa gpio config failed");
-    /* NS4150B CTRL is active high; start shut down. */
+    /* NS4150B 的 CTRL 是高有效；上电先让它关着。 */
     return gpio_set_level(BOARD_AUDIO_PA_CTRL, 0);
 }
 
 static esp_err_t i2s_tx_init(uint32_t sample_rate_hz, uint8_t bits, uint8_t channels)
 {
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(BOARD_I2S_NUM, I2S_ROLE_MASTER);
-    chan_cfg.auto_clear = true;   /* send silence rather than the last buffer on underrun */
+    chan_cfg.auto_clear = true;   /* 欠载时送静音，而不是把上一个缓冲重放一遍 */
     ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &s_tx_chan, NULL), TAG, "i2s_new_channel failed");
 
     i2s_std_config_t std_cfg = {
@@ -74,9 +72,8 @@ static esp_err_t i2s_tx_init(uint32_t sample_rate_hz, uint8_t bits, uint8_t chan
     };
     std_cfg.clk_cfg.mclk_multiple = BOARD_I2S_MCLK_MULTIPLE;
 
-    /* Deliberately not enabled here: esp_codec_dev's I2S data interface enables
-       and disables the channel around open/close, and enabling it twice is an
-       error. */
+    /* 故意不在这里 enable：esp_codec_dev 的 I2S 数据接口会在 open/close 时自己
+       enable / disable 这个通道，而 enable 两次是错误。 */
     return i2s_channel_init_std_mode(s_tx_chan, &std_cfg);
 }
 
@@ -93,8 +90,7 @@ esp_err_t bsp_audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, uint8
     ESP_RETURN_ON_ERROR(pa_gpio_init(), TAG, "pa init failed");
     ESP_RETURN_ON_ERROR(i2s_tx_init(sample_rate_hz, bits_per_sample, channels), TAG, "i2s init failed");
 
-    /* This layer wants the 8-bit form of the address: it shifts right by one
-       before handing it to the I2C master driver. */
+    /* 这一层要的是 8 位形式的地址：它在交给 I2C master 驱动之前会自己右移一位。 */
     audio_codec_i2c_cfg_t i2c_cfg = {
         .port           = BOARD_I2C_NUM,
         .addr           = BOARD_I2C_ADDR_CODEC << 1,
@@ -106,11 +102,11 @@ esp_err_t bsp_audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, uint8
 
     es8311_codec_cfg_t es_cfg = {
         .ctrl_if     = ctrl_if,
-        .gpio_if     = NULL,      /* PA is ours, see the file comment */
+        .gpio_if     = NULL,      /* 功放归我们自己管，见文件顶部注释 */
         .codec_mode  = ESP_CODEC_DEV_WORK_MODE_DAC,
         .pa_pin      = -1,
-        .master_mode = false,     /* the ESP32 drives BCLK/WS */
-        .use_mclk    = true,      /* MCLK is wired (BOARD_I2S_MCLK) */
+        .master_mode = false,     /* BCLK/WS 由 ESP32 驱动 */
+        .use_mclk    = true,      /* MCLK 是接了的（BOARD_I2S_MCLK） */
         .digital_mic = false,
         .mclk_div    = BOARD_I2S_MCLK_MULTIPLE,
     };
@@ -162,8 +158,8 @@ esp_err_t bsp_audio_write(const void *data, size_t len)
     if (len == 0) {
         return ESP_OK;
     }
-    /* esp_codec_dev_write() takes a non-const pointer but does not modify the
-       buffer; casting away const here keeps the BSP's own API honest. */
+    /* esp_codec_dev_write() 收的是非 const 指针，但它并不改这块缓冲；在这里把 const
+       抹掉，好让 BSP 自己的 API 保持诚实。 */
     int rc = esp_codec_dev_write(s_dev, (void *)data, (int)len);
     ESP_RETURN_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "write failed (%d)", rc);
     return ESP_OK;

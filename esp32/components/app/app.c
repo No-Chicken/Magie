@@ -5,11 +5,10 @@
 
 void app_start(void)
 {
-    /* Spawn business tasks. Add more here as the app grows. */
+    /* 起业务任务。以后长出新的就加在这里。 */
     task_pmic_start();
     task_imu_start();
 
-    /* Not a task: the BSP already polls the key, so this only registers where
-       its events go. */
+    /* 不是任务：按键由 BSP 在轮询，这里只是注册它的事件往哪走。 */
     app_button_start();
 }
