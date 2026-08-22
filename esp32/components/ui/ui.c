@@ -14,14 +14,22 @@
 
 static const char *TAG = "ui";
 
-/* Channel 1: drain the business->UI data queue. This timer callback runs in
-   the LVGL task, so updating widgets here needs no display lock. */
+/* Channel 3: read the latest battery snapshot and push it at the panel.
+   Runs in the LVGL task, so updating widgets here needs no display lock, and the
+   read itself is just a mutex-protected struct copy -- no bus traffic, so calling
+   it on a timer is free.
+
+   Polling rather than being pushed at is the point of this channel: the PMIC task
+   overwrites at its own 5 s cadence, this reads at its own, and neither has to
+   know the other's rate. NOT_FOUND simply means the first PMIC reading has not
+   landed yet, which is normal for the first seconds after boot -- leave the widget
+   alone rather than drawing a 0%. */
 static void ui_poll_timer(lv_timer_t *t)
 {
     (void)t;
-    app_ui_msg_t msg;
-    while (app_ui_receive(&msg, 0) == ESP_OK) {
-        ui_page_home_panel_set_battery(msg.battery_percent);
+    app_battery_t batt;
+    if (app_snapshot_battery_get(&batt) == ESP_OK) {
+        ui_page_home_panel_set_battery(batt.percent);
     }
 }
 

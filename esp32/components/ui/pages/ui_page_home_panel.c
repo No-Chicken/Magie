@@ -192,9 +192,17 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
 
 void ui_page_home_panel_set_battery(int32_t percent)
 {
-    if (s_battery_label) {
-        lv_label_set_text_fmt(s_battery_label, "%d%%", (int)percent);
+    if (!s_battery_label) {
+        return;
     }
+    /* -1 表示板上没装电池、只靠 USB 在跑（PMIC 的电量计给的哨兵值）。这是个
+       合法状态而不是错误，所以显示成占位符而不是 "-1%"。判断放在这里而不是
+       调用方：怎么显示是页面的事。 */
+    if (percent < 0) {
+        lv_label_set_text(s_battery_label, "--");
+        return;
+    }
+    lv_label_set_text_fmt(s_battery_label, "%d%%", (int)percent);
 }
 
 void ui_page_home_panel_set_blur(bool on)

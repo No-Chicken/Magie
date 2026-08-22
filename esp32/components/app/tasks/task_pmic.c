@@ -8,8 +8,9 @@
  * bsp_pmic.cpp.
  *
  * Two channels out:
- *  - app_ui_post() with the percentage, for the pull-down bar. This is the
- *    channel the old fake-battery task fed; the UI side is unchanged.
+ *  - app_snapshot_battery_publish() with the percentage, for the pull-down bar.
+ *    A snapshot rather than the UI queue: only the newest reading means anything,
+ *    and a consumer that fell behind should see "now", not a backlog.
  *  - APP_EVT_LOW_BATTERY once when the charge falls past the warning level, and
  *    APP_EVT_CHARGING_CHANGED when the charger is plugged or unplugged. Both are
  *    discrete state changes, which is why they are broadcasts and not queue
@@ -25,6 +26,7 @@
 #include "app_bridge.h"
 #include "bsp_eebadge.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "task_pmic";
 
@@ -198,13 +200,21 @@ static void pmic_task(void *arg)
             app_event_post(APP_EVT_CHARGING_CHANGED, &chg, sizeof(chg));
         }
 
-        /* Channel 1: the number the status bar draws. Only post a real reading --
-           the -1 the gauge returns with no battery fitted would render as a
-           nonsense percentage, and running on USB alone is a legitimate state. */
-        if (st.battery_percent >= 0) {
-            const app_ui_msg_t msg = { .battery_percent = st.battery_percent };
-            app_ui_post(&msg);
+        /* Channel 3: the number the status bar draws. A snapshot, not the queue --
+           only the newest percentage means anything, and a UI that fell behind
+           should show "now" rather than work through a backlog.
 
+           Published even when it is -1 (no battery fitted, running on USB): that
+           is a real state the UI needs to distinguish from "not read yet", and
+           swallowing it here would leave a consumer waiting forever for a value
+           that is never coming. */
+        const app_battery_t batt = {
+            .percent      = st.battery_percent,
+            .timestamp_ms = (uint32_t)(esp_timer_get_time() / 1000),
+        };
+        app_snapshot_battery_publish(&batt);
+
+        if (st.battery_percent >= 0) {
             /* Channel 2: the discrete warning. Not raised while charging -- the
                charge is on its way up, and a "battery low" toast with the cable
                plugged in is noise. */

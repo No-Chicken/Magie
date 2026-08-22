@@ -142,15 +142,16 @@ UI 层只能通过 `app_bridge` 组件和 `app`/业务任务打交道，**永远
 
 三条通道，选哪条看数据语义：
 
-- **每个值都要送到（队列）**：业务侧 `app_ui_post(&msg)`，UI 侧 `ui.c` 里的 `lv_timer`（`ui_poll_timer`）每 50ms `app_ui_receive()` 抽干队列，回调**跑在 LVGL 任务里**，直接改 widget 不用加锁。新增一种这类数据：在 `app_ui_msg_t` 里加字段（目前只有一个 `battery_percent`，多种数据并存时的方案见根 README 的 TODO），在 `ui_poll_timer` 里加对应的 `ui_page_xxx_set_yyy()` 调用。
-- **只要最新一个（快照）**：连续变化的传感器数据（IMU 姿态）。业务侧 `app_motion_publish()` 覆盖写，页面在自己的 `lv_timer` 里 `app_motion_get()` 取当前值——**由消费者决定什么时候读**，这是它和队列的根本区别。重力控制小球这类场景走这条：游戏只关心「画这一帧时板子朝哪」，漏掉的样本没有意义，而 62 Hz 的生产者塞进 16 格队列必然溢出。首次采样落地前返回 `ESP_ERR_NOT_FOUND`，这是正常状态，页面应该当「还没数据」处理而不是报错。注意这条通道**不违反**下面硬性限制第 1 条：读的是内存里的一个结构体，不是去 poll `svc` 发 I2C。也**不构成** `ui → app` 依赖：`app_motion_get()` 属于 `app_bridge`（`ui` 和 `app` 都依赖它的那个叶子组件），依赖边是 `ui → app_bridge ← app`，详见根 [../../README.md](../../README.md)「通道 3」。
+- **每个中间值都要送到（队列）**：业务侧 `app_ui_post(&msg)`，UI 侧在 `ui.c` 的 `lv_timer`（`ui_poll_timer`，每 50 ms）里 `app_ui_receive()` 抽干队列，回调**跑在 LVGL 任务里**，直接改 widget 不用加锁。**目前没有生产者**，`ui_poll_timer` 现在只读快照、不抽队列——电量原先走这条，按「漏掉中间值算不算出错」的判据移去了快照。适用的是传输进度条这类数据（跳过中间值会让进度条卡顿倒退）。新增这类数据时把 `app_ui_msg_t` 的占位成员换成 tagged union，方案见根 README 的 TODO。
+- **只要最新一个（快照）**：连续变化的数据（IMU 姿态、电量）。业务侧 `app_snapshot_*_publish()` 覆盖写，页面在自己的 `lv_timer` 里 `app_snapshot_*_get()` 取当前值——**由消费者决定什么时候读**，这是它和队列的根本区别。函数名带 `snapshot` 是刻意的：让调用处一眼区别于 `svc_*`（那是请服务层做事，可能落到硬件）。重力控制小球这类场景走这条：游戏只关心「画这一帧时板子朝哪」，漏掉的样本没有意义，而 62 Hz 的生产者塞进 16 格队列必然溢出——更糟的是消费者会变成在追赶积压，延迟随时间累积。首次采样落地前返回 `ESP_ERR_NOT_FOUND`，这是正常状态，页面应该当「还没数据」处理而不是报错（电量还有个 -1，表示没装电池只插 USB，也是合法状态）。注意这条通道**不违反**下面硬性限制第 1 条：读的是内存里的一个结构体加一把只持有拷贝时长的锁，不是去 poll `svc` 发 I2C，所以每帧调是免费的。也**不构成** `ui → app` 依赖：`app_snapshot_*` 属于 `app_bridge`（`ui` 和 `app` 都依赖它的那个叶子组件），依赖边是 `ui → app_bridge ← app`，详见根 [../../README.md](../../README.md)「通道 3」。
+- **按需读一次完整状态（svc get）**：没有任务在持续读、页面进来时才需要的数据。`svc_power_battery_get()` 是例子：返回电压 mV、充电阶段这些快照里没有的字段。它每次都真走 I2C，所以**只能在页面 `build()` 或 `on_notify` 里调，不能每帧调**。和快照的判据差别就一句：**已经有任务在持续读它了吗？** 有 → 快照，没有 → svc get。
 - **离散广播（事件）**：业务侧 `app_event_post(id, data, size)`，UI 侧 `app_event_handler_register()` 注册的 handler **跑在 esp_event loop 任务**，不是 LVGL 任务——handler 里只要碰 LVGL API，**必须**先 `bsp_display_lock(0xFFFFFFFF)`，用完 `bsp_display_unlock()`，参考 `ui.c` 里 `on_app_event` 的写法。新增一种广播事件：在 `app_bridge.h` 的 `app_event_id_t` 加一个 id，在 `common/ui_notify.h` 的 `ui_notify_id_t` 加对应的通知 id，在 `ui.c` 的 `on_app_event` switch 里把两者接上，在 `ui_init()` 里 `app_event_handler_register()`（如果还没注册）。用户键短按/双击/长按、电源键短按、摇一摇走的是这条。
 
 UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `app_event_post(APP_EVT_LANG_CHANGED, ...)`。除此之外 UI 是纯被动的——只消费业务层发来的数据/事件，不主动触发业务逻辑（按钮点击如果需要触发业务动作，也应该走 `app_event_post`，不要指望 UI 直接调用业务函数）。
 
 ## UI 层的硬性限制
 
-1. **不知道芯片/引脚/板子信息**。UI 允许使用的 BSP 接口只有 `bsp_display_lock()` / `bsp_display_unlock()`；一切硬件设置类调用走 `svc`（如亮度调节，见 `svc_settings_brightness_set()`），不能 include `boards/*/board.h`，不能出现具体引脚号或芯片型号判断。反过来，**会自己变的硬件数据（电量、姿态、按键）不许由 UI 去 poll `svc` 拿**——那等于把 I2C 读搬进 LVGL 任务，撞上下面第 5 条；这类数据一律由业务层通过 `app_bridge` 的三条通道之一交过来（IMU 姿态那条是页面主动 `app_motion_get()` 读的，但读的是内存里的快照结构体、不发 I2C，所以不违反这一条）。完整的分层边界规则见根 [../../README.md](../../README.md) 的「边界」一节。
+1. **不知道芯片/引脚/板子信息**。UI 允许使用的 BSP 接口只有 `bsp_display_lock()` / `bsp_display_unlock()`；一切硬件设置类调用走 `svc`（如亮度调节，见 `svc_settings_brightness_set()`），不能 include `boards/*/board.h`，不能出现具体引脚号或芯片型号判断。反过来，**会自己变的硬件数据（电量、姿态、按键）不许由 UI 去 poll `svc` 拿**——那等于把 I2C 读搬进 LVGL 任务，撞上下面第 5 条；这类数据一律由业务层通过 `app_bridge` 的三条通道之一交过来（快照那条是页面主动 `app_snapshot_*_get()` 读的，但读的是内存里的结构体、不发 I2C，所以不违反这一条）。完整的分层边界规则见根 [../../README.md](../../README.md) 的「边界」一节。
 2. **不直接调用业务层代码**，只通过 `app_bridge` 通信（见上）。
 3. **LVGL 不是线程安全的**：只有 `ui.c` 的 `ui_poll_timer` 回调和 `ui_init()` 本身（在 `bsp_display_lock` 保护下调用，见 `main.c`）能默认假设自己在 LVGL 任务里；任何从 esp_event handler 或别的任务碰 LVGL 的代码都必须显式 `bsp_display_lock`。
 4. **页面之间不共享可变状态**。页面内的 `static` 变量只在该页面当前显示期间有效，`destroy()` 钩子必须清空指向已销毁 widget 的指针；不要用页面级 `static` 存"应该属于业务层"的数据（比如设置项的值），那种数据的持久化应该在 `app` 层做（NVS 等），UI 只负责显示当前值。

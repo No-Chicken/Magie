@@ -73,12 +73,17 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 |---|---|---|---|
 | UI → 硬件 | **设置**（有当前值，用户会改） | ui 同步调 `svc_*`，svc 内部调 bsp | 亮度、音量 |
 | UI → 硬件 | **一次性动作** | 同上 | `svc_power_off()` |
-| 硬件 → UI | **每个值都要送到**的数值 | app 任务读 bsp → `app_ui_post()` 队列 | 电量百分比（现成通路）、计步数 |
-| 硬件 → UI | **只要最新一个**的连续数据 | app 任务读 bsp → `app_motion_publish()` 快照，消费者自己按需取 | IMU 姿态（重力球等游戏） |
+| 硬件 → UI | **每个值都要送到**的数值 | app 任务读 bsp → `app_ui_post()` 队列 | 传输进度条（目前无生产者，通路留着） |
+| 硬件 → UI | **只要最新一个**的连续数据 | app 任务读 bsp → `app_snapshot_*_publish()` 覆盖写，消费者自己按需取 | IMU 姿态（重力球等游戏）、电量百分比 |
 | 硬件 → UI | **离散状态变化** | app 读 bsp → `app_event_post()` 广播 | 插拔充电器、按键短按/双击/长按、摇一摇 |
+| UI → 硬件 | **按需读一次完整状态** | ui 同步调 `svc_*_get()` | `svc_power_battery_get()`：电压 mV、充电阶段 |
 | 硬件 → 所有人 | **系统设施** | bsp 在 init 时装进标准库，之后谁都直接用 | RTC：`bsp_rtc_init()` 已 `settimeofday()`，用标准 `time()` 即可 |
 
-第 3、4 行的区别是这套通信机制里最容易搞错的一处，判据是**漏掉一个值算不算出错**：电量每一个采样都该显示出来（漏了就是数字跳变），走队列；而游戏要的是「我这一帧画的时候板子朝哪」，上一帧的姿态漏掉了完全无所谓——这种数据走队列反而是错的，62 Hz 的生产者会把 16 格的队列冲垮，消费者拿到的是一批过期样本，动画看起来像在追赶。详见下面「通道 3」。
+第 3、4 行的区别是这套通信机制里最容易搞错的一处，判据是**漏掉一个中间值算不算出错**：传输进度漏掉几个值，进度条会卡顿甚至倒退，所以走队列；而游戏要的是「我这一帧画的时候板子朝哪」，上一帧的姿态漏掉了完全无所谓——这种数据走队列反而是错的，62 Hz 的生产者会把 16 格的队列冲垮，消费者拿到的是一批过期样本，动画看起来像在追赶。
+
+**电量原先在队列里，后来移到了快照**，因为它其实是"只要最新一个"：状态栏画的是"现在"，三次轮询前的百分比没有任何消费者想补看。这是这条判据的一个实例，不是例外。
+
+快照和 svc get 都是"消费者决定时机"，区别再问一层：**已经有任务在持续读它了吗？** 有 → 快照（复用那次 I2C，读的是内存，可以每帧调）。没有 → svc get（调用时才读，成本由调用方承担，**不能**放进每帧跑的回调）。
 
 最后一行值得特别注意：**不是每个外设都需要一个 svc API**。时间已经进了系统时钟，为了「符合分层」再造一个 `svc_time_get()` 只是多一层无意义的转发。
 
@@ -126,17 +131,25 @@ BSP 内部一个外设一个文件：`bsp_display.c` / `bsp_imu.c` / `bsp_rtc.c`
 
 LVGL **不是线程安全**的：同一时刻只能一个任务碰它。`esp_lvgl_adapter` 跑了一个专属 LVGL 任务，并提供 `bsp_display_lock/unlock`。据此本工程用**三通道混合**（都封装在 `app_bridge`）：
 
-> `app_bridge` 早先叫 `app_events`，改名是因为三条通道里只有一条真的是事件——队列和快照都不是，旧名字会让人以为查询式的 `app_motion_get()` 放错了地方。它的职责是「`app` 与 `ui` 都要认识、但两者互不认识」的那一层，不限于事件。
+> `app_bridge` 早先叫 `app_events`，改名是因为三条通道里只有一条真的是事件——队列和快照都不是，旧名字会让人以为查询式的 `app_snapshot_motion_get()` 放错了地方。它的职责是「`app` 与 `ui` 都要认识、但两者互不认识」的那一层，不限于事件。
+>
+> 快照通道的函数一律叫 `app_snapshot_*`，为的是让调用处一眼看出「取 app 已经有的最新值」，不会和 `svc_*`（UI 请服务层做事、可能落到硬件）搞混。两者形状像但方向不同：`svc` 是向下穿层调用，快照是数据向上流。
 
-**通道 1 — 队列（业务→UI，每个值都要送到，无锁）**
+**通道 1 — 队列（业务→UI，每个中间值都要送到，无锁）**
 业务任务 `app_ui_post()` 塞数据进队列；UI 侧一个 `lv_timer` 周期抽干并更新界面。timer 回调**跑在 LVGL 任务内**，所以更新 widget **不用加锁**。
+
+**目前没有生产者**，`ui.c` 的 `ui_poll_timer` 现在只读快照、不抽队列。电量原先在这条通道上，移去快照了（理由见 R2）。通道留着是因为它服务的那类数据是真实存在的，第一个用到的场景不该再从零搭一遍管子。判据：**消费者跳过一个中间值，会不会出错？** 会 → 队列（传输进度跳过会让进度条倒退；日志/聊天行漏一条就是内容丢了）。不会 → 走错了通道。
+
+下面是第一个生产者接进来之后的样子（`transfer_progress` 还不存在，见紧随其后的说明）：
 
 ```c
 // 业务任务：只塞数据，不碰 LVGL
-app_ui_msg_t m = { .battery_percent = p }; app_ui_post(&m);
+app_ui_msg_t m = { .transfer_progress = p }; app_ui_post(&m);
 // ui.c 的 lv_timer 回调（LVGL 上下文，无需锁）
-while (app_ui_receive(&m, 0) == ESP_OK) ui_page_home_panel_set_battery(m.battery_percent);
+while (app_ui_receive(&m, 0) == ESP_OK) ui_page_xxx_set_progress(m.transfer_progress);
 ```
+
+> `app_ui_msg_t` 现在只有一个占位成员（C 不允许空结构体）。第一个真实生产者应该把它删掉，同时改成 tagged union —— 见下面 TODO。
 
 **通道 2 — esp_event（系统级/广播事件）**
 如切语言、按键短按/双击/长按、摇一摇、低电量、BLE 连接等。`app_event_post()` 广播，handler 在 **event loop 任务**里跑——**不是** LVGL 任务，所以 handler 里碰 LVGL **必须**先 `bsp_display_lock()`：
@@ -151,29 +164,46 @@ static void on_app_event(void *a, esp_event_base_t b, int32_t id, void *d) {
 }
 ```
 
-**通道 3 — 最新值快照（连续传感器数据，只要最新一个）**
-生产者 `app_motion_publish()` 覆盖写，消费者 `app_motion_get()` 在**自己需要的时刻**读。没有队列、没有积压、生产者永不阻塞：
+**通道 3 — 最新值快照（连续变化的数据，只要最新一个）**
+生产者 `app_snapshot_*_publish()` 覆盖写，消费者 `app_snapshot_*_get()` 在**自己需要的时刻**读。没有队列、没有积压、生产者永不阻塞：
 
 ```c
 // task_imu.c，62 Hz：每个样本都覆盖上一个
-app_motion_publish(&(app_motion_t){ .accel_x = ..., .timestamp_ms = t });
+app_snapshot_motion_publish(&(app_motion_t){ .accel_x = ..., .timestamp_ms = t });
 // 游戏页面的 lv_timer（LVGL 上下文）：画一帧就取一次当前姿态
 app_motion_t m;
-if (app_motion_get(&m) == ESP_OK) ball_apply_tilt(m.accel_x, m.accel_y);
+if (app_snapshot_motion_get(&m) == ESP_OK) ball_apply_tilt(m.accel_x, m.accel_y);
+
+// 电量同理，只是生产者慢得多（task_pmic.c，5 s 一次）
+app_battery_t b;
+if (app_snapshot_battery_get(&b) == ESP_OK) ui_page_home_panel_set_battery(b.percent);
 ```
 
-为什么不能用通道 1 代替：队列 16 格、UI 每 50 ms 抽一次（20 Hz），而 IMU 是 62 Hz，生产者比消费者快 3 倍 —— 队列必然满，`app_ui_post()` 开始丢包，而且消费者拿到的是一批**过期**样本。游戏要的从来不是「所有样本」而是「现在的姿态」，覆盖写正好就是这个语义。反过来电量也不该走通道 3：那是每个值都要显示出来的数据，漏一个就是数字跳变。首次采样落地前 `app_motion_get()` 返回 `ESP_ERR_NOT_FOUND`，这是正常状态而不是故障。
+为什么不能用通道 1 代替：队列 16 格、UI 每 50 ms 抽一次（20 Hz），而 IMU 是 62 Hz，生产者比消费者快 3 倍 —— 队列必然满，`app_ui_post()` 开始丢包，而且消费者拿到的是一批**过期**样本。**真正的问题不是丢数据，是消费者在追赶积压**：队列是 FIFO，画第 N 帧时读到的是几百毫秒前的姿态，而且延迟随运行时间累积。反过来想，丢掉的那些采样有价值吗？没有——画一帧只需要「现在朝哪」。队列在为你保存你不想要的东西，代价是延迟。
 
-**这里 UI 不是在调用 app**。`ui` 和 `app` 确实互不依赖，但 `app_motion_get()` 不属于 `app`，它属于 `app_bridge` —— 而 `app_bridge` 是**两边都依赖的叶子组件**（`components/ui/CMakeLists.txt` 已经 `REQUIRES ... app_bridge`，`components/app/CMakeLists.txt` 同样）。所以重力球页面取数据的依赖边是：
+也不能用 svc get 代替：那会把一次 I2C 读搬进 LVGL 渲染线程，而这条总线上还挂着触摸控制器，掉帧的同时触摸也变迟钝。而且 IMU 任务已经在以 62 Hz 读了，再让 UI 独立去读是重复劳动。快照读的是内存里的结构体，加一把只持有结构体拷贝时长的锁——所以每帧调是免费的。
+
+首次采样落地前返回 `ESP_ERR_NOT_FOUND`，这是正常状态而不是故障，UI 应该什么都不画而不是画 0%。电量另有一个 `percent == -1`，表示没装电池、只靠 USB 供电——同样是合法状态，`ui_page_home_panel.c` 把它画成 `--`。生产者不过滤它：这个值消费者必须能和"还没读到"区分开，在源头吞掉只会让消费者永远等一个不会来的数。
+
+> 锁是必要的：`app_motion_t` 28 字节，没锁的话读者可能拿到半个旧采样加半个新采样——一个从未存在过的加速度向量，对倾斜控制来说读起来就是一次抖动。两个快照共用一把锁，因为各自只持有一次结构体拷贝的时长，争用测不出来，而两把锁只是多两个地方会写错。
+
+**这里 UI 不是在调用 app**。`ui` 和 `app` 确实互不依赖，但 `app_snapshot_motion_get()` 不属于 `app`，它属于 `app_bridge` —— 而 `app_bridge` 是**两边都依赖的叶子组件**（`components/ui/CMakeLists.txt` 已经 `REQUIRES ... app_bridge`，`components/app/CMakeLists.txt` 同样）。所以重力球页面取数据的依赖边是：
 
 ```
 ui ──> app_bridge <── app          没有 ui ──> app 这条边
      （快照/队列/广播都在这里）
 ```
 
-这也是快照 API 放在 `app_bridge` 而不是单独开一个 `app_imu` 模块的原因：一旦 `app_motion_get()` 挪进 `app`，页面调用它就变成 `ui → app`，直接违反 R4 第 2 条。`app_bridge` 存在的意义正是**当那个双方都认识、但双方互不认识的中间层**：它只依赖 `esp_event` / freertos，不碰 LVGL 也不碰 BSP，所以谁依赖它都不会成环。判断新接口该放哪，问一句「加上这条依赖边之后，画个箭头图还是不是无环的」就够了。
+这也是快照 API 放在 `app_bridge` 而不是单独开一个 `app_imu` 模块的原因：一旦 `app_snapshot_motion_get()` 挪进 `app`，页面调用它就变成 `ui → app`，直接违反 R4 第 2 条。`app_bridge` 存在的意义正是**当那个双方都认识、但双方互不认识的中间层**：它只依赖 `esp_event` / freertos，不碰 LVGL 也不碰 BSP，所以谁依赖它都不会成环。判断新接口该放哪，问一句「加上这条依赖边之后，画个箭头图还是不是无环的」就够了。
 
-选择准则（这是上面 R2 表格的同一件事，从通信机制那一侧看）：**每个值都要送到的数据流走队列，只要最新值的连续数据走快照，离散广播事件走 esp_event，有当前值的状态走 svc（同步调用），不要走队列**——队列是单向的，页面 `build()` 无法从队列读回当前值，只有 svc 这种"随时可查当前值"的同步接口才行（见 `ui_page_settings.c` 里 `svc_settings_brightness_get()` 的用法）。同步调用为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
+选择准则（这是上面 R2 表格的同一件事，从通信机制那一侧看），一句话概括是**看谁决定时机**：
+
+- 生产者决定时机、每个中间值都要送到 → **队列**
+- 生产者决定时机、离散的状态刚刚变了 → **广播**
+- 消费者决定时机、已经有任务在持续读 → **快照**（读内存，可以每帧调）
+- 消费者决定时机、没人在持续读 → **svc get**（调用时才读硬件，**不能**每帧调）
+
+页面 `build()` 里要读「当前值」只能用最后两种：队列是单向的，读不回来（见 `ui_page_settings.c` 里 `svc_settings_brightness_get()` 的用法）。同步调 svc 为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
 
 ## i18n 多语言
 
@@ -238,7 +268,7 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证队列通道）→ 抽屉里拖滑条实时调背光、按关机键真断电 → 设置页点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电 → 设置页点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）。
 
 ## 多板 / 多芯片移植
 
@@ -298,7 +328,7 @@ idf.py -p <PORT> flash monitor
 
 ## 新增一个业务任务
 
-1. `components/app/tasks/` 新建 `task_foo.c/.h`，用 `app_ui_post()`（数据）或 `app_event_post()`（事件）与 UI 通信，**不要直接调 UI**。
+1. `components/app/tasks/` 新建 `task_foo.c/.h`，用 `app_bridge` 的三条通道之一与 UI 通信，**不要直接调 UI**。选哪条按上面「三条通道」的判据来，实际写新任务时绝大多数落在后两条：连续测量的量（传感器、电量）用 `app_snapshot_*_publish()`，离散状态变化用 `app_event_post()`，`app_ui_post()` 只在「漏掉一个中间值就算出错」时才用。
 2. [components/app/app.c](components/app/app.c) 的 `app_start()` 里起任务。
 3. [components/app/CMakeLists.txt](components/app/CMakeLists.txt) 加源文件。
 
@@ -306,15 +336,17 @@ idf.py -p <PORT> flash monitor
 
 以下是目前已经想清楚方向、但还没有实现的框架改动，先记录下来，等对应功能真正要落地时再动手：
 
-- **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个 `battery_percent` 字段。等有第二种「每个值都要送到」的业务数据（比如下面的 BLE 图传进度）时，要改成 `{ msg_type; union { ... }; }` 的形式，避免每加一种数据就要改一次结构体、每个消费者都要重新判断哪些字段这次是有效的。注意 IMU 数据**不属于**这个场景，它走的是通道 3 的快照，不占队列字段。
+- **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个占位成员（`reserved`，因为 C 不允许空结构体）——电量已经移去快照通道，这条队列暂时没有生产者。第一个真实生产者（比如下面的 BLE 图传进度）应该删掉占位成员，同时改成 `{ msg_type; union { ... }; }` 的形式：只有一个成员时那个 tag 是纯开销，有两个时它就是「消费者知道该读哪个字段」和「消费者靠猜」的区别——零到底是"这次没填"还是"真的是 0"，光看结构体分不出来。注意 IMU 和电量都**不属于**这个场景，它们走通道 3 的快照。
 - **蓝牙图传到 flash**：建议按用途分两条路径，都不破坏 `app`/`ui` 的解耦：
   - 显示用图片：BLE 任务收完一帧写入 flash（`storage` 分区）后，`app_event_post()` 广播一个新事件（如 `APP_EVT_IMAGE_UPDATED`，带文件路径/id），对应页面在 handler 里（需要 `bsp_display_lock`）用 `lv_img` 读文件刷新，走事件总线而非数据队列，因为这是低频状态变化通知。
   - 固件/资源包：走独立的 OTA/资源更新流程，与 UI 无关；如果要显示传输进度条，因为是高频更新，走 `app_ui_post` 数据队列（这也是上面提到的 tagged union 要解决的场景之一）。
 - **SPIFFS → LittleFS**：当前 `storage` 分区是 SPIFFS（见 `partitions/partitions_16mb.csv`）。如果蓝牙图传会导致频繁的大文件写入/覆盖，SPIFFS 的擦写寿命和无目录树开销会成为问题，建议评估换成 LittleFS（wear leveling 更好，ESP-IDF 有 `esp_littlefs` managed component），只需要改分区类型和存取图片的组件，不影响上层 UI/业务代码。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
   - **音量 → `svc`**：[svc_settings.c](components/svc/svc_settings.c) 里 `svc_settings_volume_set()` 有个 `TODO(audio)`，把 value 传给 `bsp_audio_set_volume()` 就通了。API、NVS 持久化、防抖都已经在了，只差这一行。
-  - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比喂 `app_ui_post()`，UI 侧 `ui.c` → `ui_page_home_panel_set_battery()` 一行没改——这正是当初写成假数据源（原 `task_demo`）而不是留空的目的。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。
-    - 要「打开页面时读一次完整状态」的场景用 [svc_power.h](components/svc/include/svc_power.h) 的 `svc_power_battery_get()`：返回电量、电压 mV、充电中、USB 在位、充电阶段中文名。它每次都真走 I2C，**不要放进每帧都跑的 LVGL 回调**——这条总线上还挂着触摸控制器。持续显示用上面那两条通道。
+  - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。
+    - 电量最初在通道 1（队列）上，是因为早期要用一个假数据源验证队列通路是真的在跑。它现在移到了快照，因为按 R2 的判据它本来就属于那里——状态栏画的是"现在"。这是判据的一个实例，不是例外。
+    - `percent` 为 -1 表示板上没装电池、只靠 USB 在跑，这是合法状态。快照照样发布这个值（否则消费者会永远等一个不会来的数），由页面决定显示成 `--` 而不是 `-1%`。
+    - 要「打开页面时读一次完整状态」的场景用 [svc_power.h](components/svc/include/svc_power.h) 的 `svc_power_battery_get()`：返回电量、电压 mV、充电中、USB 在位、充电阶段中文名。它每次都真走 I2C，**不要放进每帧都跑的 LVGL 回调**——这条总线上还挂着触摸控制器。持续显示用快照。
     - PMIC 的 DIY 参数（充电电流、电源键长按时长、低电保护阈值）在 `task_pmic.c` 顶部，由这个任务在启动时写一次。放这里而不是 BSP，因为「装了多大的电池」「长按多久算长」是产品决策，不是芯片属性。这些寄存器掉电不丢（PMIC 靠 VRTC 常电），但拆电池会复位，所以每次开机重写而不是手动设一次。
     - 充电模式是**开关（SW）而非线性**（`board.h` 的 `BOARD_PMIC_CHARGER_IS_SWITCHING`）。这条软件读不回来，但决定了限流上限能开多大：线性充会在 PMIC 封装里烧掉 (Vbus−Vbat)×I，上面几档用不了；开关充没这个损耗，所以约束只剩电池本身的额定值。当前 300 mA 是保守值，因为仓库里没记录电池容量，按 0.5C 对应 600 mAh 以上——知道实际容量后改 `PMIC_CHARGE_CURRENT_MA`。
   - **RTC → 不用接**：`bsp_rtc_init()` 已经 `settimeofday()`，UI 直接用标准 `time()`/`localtime()`。只有将来要做「设置里改时间」的页面，才需要加一个 svc 写接口。
@@ -323,5 +355,5 @@ idf.py -p <PORT> flash monitor
   - 用户键（SW1）现在给三个手势：**短按 / 双击 / 长按**，一次物理操作只出一个事件。代价是双击带来的：短按不再在松手瞬间上报，要等满双击窗口（`app_button.c` 里 `APP_BUTTON_DOUBLE_CLICK_MS`，现在 300 ms）确认没有第二下才发。长按和双击都在**按下时**就发（用户已经表达完意图，再等松手会显得迟钝）。不想要这个延迟就把那个宏改成 0，双击随之关闭、短按回到松手即报。
   - 电源键：**固件读不到**，`BOARD_HAS_BUTTON_POWER=0`。原理图上有一条经 Q1 到 GPIO3 的读取支路，实测 PMIC_PWRON 静态只有 0.98 V、卡在 2N7002 的栅极阈值以下，Q1 永不导通，GPIO3 恒高（详见 [board.h](components/bsp_eebadge/boards/eebadge_v1/board.h) 里 SW2 那段的实测记录）。长按关机是 AXP2101 的硬件行为、不需要固件参与，所以功能上不缺东西，缺的只是「短按电源键」这个交互。BSP 侧多键支持已经写好也测过（SW1 走的就是同一套代码），硬件修好后把那个宏改成 1 就行。`APP_EVT_BUTTON_POWER` 这个 id 予留在 `app_bridge.h` 里。
 - **IMU 按需降速/关闭**。现在 [task_imu.c](components/app/tasks/task_imu.c) 无条件常开采样，但挂坠大部分时间停在表盘页，那时只有摇一摇需要数据（~5 Hz 的手势，`BSP_IMU_RATE_LOW` 就够），只有游戏页才需要 `NORMAL`/`HIGH`。BSP 侧的钩子已经有了（`bsp_imu_set_rate()` / `bsp_imu_enable(false)`），缺的是**谁来通知**：游戏页在 `ui` 层，不能直接叫 `app`（R4 第 2 条），所以要么加一个「请求高采样率」的广播事件让 `task_imu` 订阅，要么 `task_imu` 自己分两档（空闲 `LOW`，收到某个信号切 `NORMAL`）。这是省电项，不影响功能，所以放在硬件实测之后再定。
-- **重力球一类游戏页面**：数据侧已经就绪，[task_imu.c](components/app/tasks/task_imu.c) 以 `IMU_RATE`（默认 `BSP_IMU_RATE_NORMAL`，约 62 Hz）往 `app_motion_publish()` 覆盖写。游戏页面在自己的 `lv_timer` 里 `app_motion_get()` 取当前姿态即可（timer 回调在 LVGL 任务内，不用加锁）。不要为此改成往 UI 队列推数据，原因见上面「通道 3」。
+- **重力球一类游戏页面**：数据侧已经就绪，[task_imu.c](components/app/tasks/task_imu.c) 以 `IMU_RATE`（默认 `BSP_IMU_RATE_NORMAL`，约 62 Hz）往 `app_snapshot_motion_publish()` 覆盖写。游戏页面在自己的 `lv_timer` 里 `app_snapshot_motion_get()` 取当前姿态即可（timer 回调在 LVGL 任务内，不用加锁）。不要为此改成往 UI 队列推数据，原因见上面「通道 3」。
 - **`pages/` 按功能分子目录**：页面规模扩大到 10+ 且需要分组菜单（如"设置"下面挂多个二级页）时，建议把 `pages/` 从当前的扁平结构改成按功能分子目录（如 `pages/settings/`、`pages/gallery/`），每个页面仍然只需要导出一个 `const lv_lib_pm_page_t ui_page_xxx`，在 `ui.c` 统一 `lv_lib_pm_register`；这是纯组织性调整，可以随着页面增加逐步迁移，不需要一次性搬完。

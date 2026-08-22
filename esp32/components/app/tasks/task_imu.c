@@ -11,9 +11,9 @@
  *
  *  - Games (tilt-controlled ball, ...) want the newest sample at the instant
  *    they draw a frame, and do not care about the ones they missed. They read
- *    app_motion_get() from their own LVGL timer. Pushing samples at them through
- *    the UI queue would overrun it -- 16 slots, drained at 20 Hz, fed at 50 Hz --
- *    and make them animate a backlog.
+ *    app_snapshot_motion_get() from their own LVGL timer. Pushing samples at them
+ *    through the UI queue would overrun it -- 16 slots, drained at 20 Hz, fed at
+ *    50 Hz -- and make them animate a backlog.
  *
  *  - Shake-to-trigger wants one discrete event, no stream at all. That is a
  *    broadcast: APP_EVT_SHAKE.
@@ -193,7 +193,7 @@ static void imu_task(void *arg)
             .gyro_x  = s.gyro_x,  .gyro_y  = s.gyro_y,  .gyro_z  = s.gyro_z,
             .timestamp_ms = t,
         };
-        app_motion_publish(&m);
+        app_snapshot_motion_publish(&m);
 
         /* Channel 2: the discrete gesture. */
         if (shake_detect(&s, t)) {

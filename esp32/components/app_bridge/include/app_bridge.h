@@ -8,19 +8,23 @@
  *
  * Three channels, deliberately separate (see README):
  *
- *  1. UI data queue  — business->UI data where every value matters. Producers
- *     call app_ui_post(); the UI drains it from an lv_timer running INSIDE the
- *     LVGL task, so no LVGL lock is needed there.
+ *  1. UI data queue  — business->UI data where EVERY value must arrive, in order.
+ *     Producers call app_ui_post(); the UI drains it from an lv_timer running
+ *     INSIDE the LVGL task, so no LVGL lock is needed there. Currently has no
+ *     producer -- see the note at the channel itself for what belongs here.
  *
  *  2. esp_event bus  — system-wide broadcasts (language change, button press,
  *     shake, ...). Handlers run in the esp_event loop task, NOT the LVGL task,
  *     so any handler that touches LVGL must take the display lock itself.
  *
- *  3. Latest-value snapshot — continuously-changing sensor data where only the
- *     newest sample matters. A queue is the wrong primitive for this: a 50 Hz
- *     producer overruns a 16-deep queue drained at 20 Hz, and the reader would
- *     be working through a backlog instead of reacting to now. Producer
- *     overwrites, reader reads whenever it happens to need a value.
+ *  3. Latest-value snapshot — continuously-changing data where only the newest
+ *     value matters. A queue is the wrong primitive for this: a 50 Hz producer
+ *     overruns a 16-deep queue drained at 20 Hz, and the reader would be working
+ *     through a backlog instead of reacting to now. Producer overwrites, reader
+ *     reads whenever it happens to need a value. Every function on this channel
+ *     says "snapshot" in its name, so a call site cannot be mistaken for a
+ *     downward call into svc (which is a different thing entirely: svc is the UI
+ *     asking a service to act, this is the UI reading data the app already has).
  *
  * This component is a leaf: it depends only on esp_event / freertos and never
  * touches LVGL or the BSP, so nothing above it creates a dependency cycle.
@@ -37,11 +41,44 @@
 extern "C" {
 #endif
 
-/* ---------------- Channel 1: UI data queue ---------------- */
+/* ---------------- Channel 1: UI data queue ----------------
+ *
+ * For business->UI data where the consumer must see EVERY value, in order.
+ * That is a narrow class, and it is worth being strict about, because the queue's
+ * cost is exactly what its guarantee buys: it holds values the consumer has not
+ * caught up on yet, so a consumer that falls behind reads increasingly stale
+ * data instead of current data.
+ *
+ * Fits: a transfer progress percentage (skipping values makes a progress bar
+ * stutter or jump backwards), a log or chat line (dropping one loses content), a
+ * one-shot result the UI must not miss.
+ *
+ * Does NOT fit -- and these are the tempting cases:
+ *  - Anything continuously measured (battery, sensor readings). Only the newest
+ *    value means anything; use the snapshot channel. Battery used to be here and
+ *    was moved for exactly this reason.
+ *  - Discrete state changes (charger plugged in). Use the event bus.
+ *
+ * The test: if the consumer skipped an intermediate value, would anything be
+ * wrong? If no, this is the wrong channel.
+ */
 
-/** Data pushed from business tasks to the UI. Extend as the app grows. */
+/**
+ * Data pushed from business tasks to the UI.
+ *
+ * NO PRODUCER RIGHT NOW. Battery used to be the only member and moved to the
+ * snapshot channel, which left this channel with nothing to carry -- it is kept
+ * because the class of data it serves is real (see above) and the first case
+ * that needs it should not have to rebuild the plumbing.
+ *
+ * The reserved member exists only because C forbids an empty struct. The first
+ * real producer should delete it, and at the same time turn this into a tagged
+ * union -- { msg_type; union { ... }; } -- so that a consumer can tell which
+ * field is valid this time. With one member that tag would be pure overhead;
+ * with two it is the difference between a correct consumer and a guessing one.
+ */
 typedef struct {
-    int32_t battery_percent;   /*!< 电池电量 0..100，显示在下拉栏里 */
+    int32_t reserved;
 } app_ui_msg_t;
 
 /** Post a UI data message (business side). Non-blocking; drops if full. */
@@ -98,7 +135,16 @@ esp_err_t app_event_post(app_event_id_t id, const void *data, size_t data_size);
 esp_err_t app_event_handler_register(app_event_id_t id,
                                      esp_event_handler_t handler, void *arg);
 
-/* ---------------- Channel 3: latest-value snapshot ---------------- */
+/* ---------------- Channel 3: latest-value snapshot ----------------
+ *
+ * Naming: everything here is app_snapshot_*, so a call site reads as "take the
+ * latest value the app has" and cannot be confused with a svc_* call, which is
+ * the UI asking a service to do something (and may reach the hardware).
+ *
+ * Reads are cheap -- a mutex held only for a struct copy, no bus traffic -- so a
+ * per-frame LVGL timer may call them freely. That is the whole point: the
+ * producing task already paid the I2C cost once, and every consumer shares it.
+ */
 
 /**
  * Most recent motion sample, in the display's frame of reference.
@@ -120,7 +166,7 @@ typedef struct {
  * Never blocks and never fails for lack of space -- that is the point of this
  * channel. Call it at whatever rate the sensor is polled at.
  */
-esp_err_t app_motion_publish(const app_motion_t *sample);
+esp_err_t app_snapshot_motion_publish(const app_motion_t *sample);
 
 /**
  * Read the newest motion sample (consumer, e.g. a game's LVGL timer).
@@ -129,7 +175,40 @@ esp_err_t app_motion_publish(const app_motion_t *sample);
  *         which is the normal state until the IMU task's first sample lands, so
  *         a caller should treat it as "no data yet", not as a fault.
  */
-esp_err_t app_motion_get(app_motion_t *out);
+esp_err_t app_snapshot_motion_get(app_motion_t *out);
+
+/**
+ * Latest battery reading.
+ *
+ * On this channel rather than the UI queue because only the newest value has any
+ * meaning: a status bar draws "now", and the percentage from three polls ago is
+ * not something any consumer wants to catch up on.
+ *
+ * Only the percentage is here. The rest of the PMIC's state divides cleanly
+ * elsewhere: charger plug/unplug is a discrete change (APP_EVT_CHARGING_CHANGED),
+ * and the details a battery page wants -- millivolts, charge stage -- are read
+ * on demand through svc_power_battery_get(), since nothing needs them
+ * continuously.
+ */
+typedef struct {
+    int      percent;       /*!< 0..100, or -1 when no battery is fitted --
+                                 running on USB alone is a legitimate state. */
+    uint32_t timestamp_ms;  /*!< When read, ms since boot. Lets a consumer
+                                 tell a fresh reading from a stale one if the
+                                 producing task ever dies.                   */
+} app_battery_t;
+
+/** Publish the newest battery reading, overwriting the previous one (producer). */
+esp_err_t app_snapshot_battery_publish(const app_battery_t *sample);
+
+/**
+ * Read the newest battery reading (consumer).
+ *
+ * @return ESP_OK, or ESP_ERR_NOT_FOUND before the PMIC task's first reading --
+ *         normal during the first seconds after boot, not a fault. A UI should
+ *         draw nothing rather than 0% in that window.
+ */
+esp_err_t app_snapshot_battery_get(app_battery_t *out);
 
 /* ---------------- Lifecycle ---------------- */
 
