@@ -249,6 +249,8 @@ void lv_obj_set_style_bg_color(lv_obj_t *object, lv_color_t color,
                                uint32_t selector);
 void lv_obj_set_style_bg_opa(lv_obj_t *object, lv_opa_t opacity,
                              uint32_t selector);
+void lv_obj_set_style_opa(lv_obj_t *object, lv_opa_t opacity,
+                          uint32_t selector);
 void lv_obj_set_style_bg_grad_color(
     lv_obj_t *object, lv_color_t color, uint32_t selector);
 void lv_obj_set_style_bg_grad_dir(

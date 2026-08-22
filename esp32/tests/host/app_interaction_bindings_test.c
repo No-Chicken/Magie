@@ -2399,7 +2399,7 @@ static void test_wallpaper_layout_contract_is_round_safe(void)
     lv_obj_t *detail = fake_lvgl_child_at(face, 3U);
     lv_obj_t *progress = fake_lvgl_child_at(face, 4U);
     lv_obj_t *delete_panel = fake_lvgl_child_at(face, 5U);
-    assert((fake_lvgl_flags(footer) & LV_OBJ_FLAG_HIDDEN) == 0U);
+    assert((fake_lvgl_flags(footer) & LV_OBJ_FLAG_HIDDEN) != 0U);
     assert((fake_lvgl_flags(status) & LV_OBJ_FLAG_HIDDEN) != 0U);
     assert((fake_lvgl_flags(detail) & LV_OBJ_FLAG_HIDDEN) != 0U);
     assert((fake_lvgl_flags(progress) & LV_OBJ_FLAG_HIDDEN) != 0U);

@@ -303,6 +303,26 @@ target_include_directories(lvgl_timer_ownership_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common)
 
+add_executable(wallpaper_view_footer_test
+    wallpaper_view_footer_test.c
+    fakes/fake_lvgl.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common/ui_metrics.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_view.c
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_surface.c)
+target_compile_features(wallpaper_view_footer_test PRIVATE c_std_11)
+target_compile_options(wallpaper_view_footer_test PRIVATE
+    -Wall -Wextra -Werror)
+target_include_directories(wallpaper_view_footer_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/ui/common
+    ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
+    ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper)
+add_custom_target(wallpaper_view_footer_test_run
+    COMMAND $<TARGET_FILE:wallpaper_view_footer_test>
+    DEPENDS wallpaper_view_footer_test)
+
 add_executable(app_interaction_bindings_test
     app_interaction_bindings_test.c
     fakes/fake_lvgl.c

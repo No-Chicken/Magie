@@ -66,6 +66,7 @@ static lv_obj_t *s_empty_icon;
 static lv_obj_t *s_empty_title;
 static lv_obj_t *s_empty_detail;
 static lv_obj_t *s_hold_arc;
+static lv_timer_t *s_footer_hide_timer;
 static lv_timer_t *s_delete_ack_timer;
 static lv_timer_t *s_close_retry_timer;
 static const wallpaper_view_callbacks_t *s_callbacks;
@@ -116,6 +117,7 @@ static bool s_consume_trailing_click;
 static uint16_t s_horizontal_position_updates;
 static uint32_t s_last_position_tick;
 static uint32_t s_max_position_gap_ms;
+static bool s_footer_visible;
 
 typedef enum {
     WALLPAPER_ORIGIN_NONE = 0,
@@ -246,6 +248,86 @@ static void show(lv_obj_t *object, bool visible)
     } else {
         lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+static bool footer_eligible(void)
+{
+    return valid(s_footer) &&
+           s_data.mode == WALLPAPER_VIEW_MODE_GALLERY &&
+           !s_data.empty &&
+           s_data.delete_state == APP_UI_WALLPAPER_DELETE_CLOSED;
+}
+
+static void set_footer_opa(void *object, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *)object, (lv_opa_t)value, 0);
+}
+
+static void footer_cancel(bool hide_footer)
+{
+    if (s_footer_hide_timer != NULL) {
+        lv_timer_del(s_footer_hide_timer);
+        s_footer_hide_timer = NULL;
+    }
+    if (valid(s_footer)) {
+        (void)lv_anim_delete(s_footer, set_footer_opa);
+        lv_obj_set_style_opa(s_footer, LV_OPA_COVER, 0);
+    }
+    if (hide_footer) {
+        s_footer_visible = false;
+        show(s_footer, false);
+    }
+}
+
+static void footer_fade_ready(lv_anim_t *animation)
+{
+    (void)animation;
+    s_footer_visible = false;
+    if (valid(s_footer)) {
+        lv_obj_set_style_opa(s_footer, LV_OPA_COVER, 0);
+        show(s_footer, false);
+    }
+}
+
+static void footer_timeout_cb(lv_timer_t *timer)
+{
+    if (timer != s_footer_hide_timer) {
+        return;
+    }
+    s_footer_hide_timer = NULL;
+    lv_timer_del(timer);
+    if (!footer_eligible()) {
+        footer_cancel(true);
+        return;
+    }
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_var(&animation, s_footer);
+    lv_anim_set_exec_cb(&animation, set_footer_opa);
+    lv_anim_set_values(&animation, LV_OPA_COVER, LV_OPA_TRANSP);
+    lv_anim_set_duration(&animation, WALLPAPER_VIEW_FOOTER_FADE_MS);
+    lv_anim_set_ready_cb(&animation, footer_fade_ready);
+    if (lv_anim_start(&animation) == NULL) {
+        footer_cancel(true);
+    }
+}
+
+static void footer_show_after_horizontal_settle(void)
+{
+    footer_cancel(true);
+    if (!footer_eligible()) {
+        return;
+    }
+    s_footer_visible = true;
+    lv_obj_set_style_opa(s_footer, LV_OPA_COVER, 0);
+    show(s_footer, true);
+    s_footer_hide_timer = lv_timer_create(
+        footer_timeout_cb, WALLPAPER_VIEW_FOOTER_VISIBLE_MS, NULL);
+    if (s_footer_hide_timer == NULL) {
+        footer_cancel(true);
+        return;
+    }
+    lv_timer_set_repeat_count(s_footer_hide_timer, 1);
 }
 
 static bool render_surface_sources(void)
@@ -588,7 +670,7 @@ static void navigation_stop_local(bool promote,
 static void navigation_finish_active(
     const wallpaper_navigation_tuple_t *captured,
     wallpaper_navigation_presentation_result_t result,
-    bool promote)
+    bool promote, bool show_footer_feedback)
 {
     if (!navigation_active_matches(captured)) {
         return;
@@ -600,6 +682,9 @@ static void navigation_finish_active(
     navigation_clear_active();
     navigation_stop_local(promote, &target);
     complete_interaction();
+    if (show_footer_feedback) {
+        footer_show_after_horizontal_settle();
+    }
     navigation_dispatch_terminal(&notification);
 }
 
@@ -643,7 +728,7 @@ static void navigation_settle_ready(lv_anim_t *animation)
             context->presentation_generation,
     };
     navigation_finish_active(
-        &captured, WALLPAPER_NAV_PRESENTATION_COMPLETED, true);
+        &captured, WALLPAPER_NAV_PRESENTATION_COMPLETED, true, true);
 }
 
 static void settle_ready(lv_anim_t *animation)
@@ -661,6 +746,7 @@ static void settle_ready(lv_anim_t *animation)
     clear_horizontal_neighbor();
     position_horizontal(0);
     complete_interaction();
+    footer_show_after_horizontal_settle();
 }
 
 static void start_animation(
@@ -727,7 +813,7 @@ static void begin_horizontal_settle(bool commit)
                 navigation_finish_active(
                     &captured,
                     WALLPAPER_NAV_PRESENTATION_ALLOCATION_FAILED,
-                    false);
+                    false, true);
             }
             return;
         }
@@ -807,6 +893,7 @@ static void navigation_fail_queued_start(
     navigation_retire_without_terminal(captured);
     navigation_stop_local(false, NULL);
     complete_interaction();
+    footer_show_after_horizontal_settle();
 }
 
 bool wallpaper_view_present_queued(
@@ -821,6 +908,7 @@ bool wallpaper_view_present_queued(
          presentation->target.direction != 1)) {
         return false;
     }
+    footer_cancel(true);
     const wallpaper_navigation_tuple_t captured =
         navigation_tuple_from_presentation(presentation);
     if ((s_navigation_last_terminal_valid &&
@@ -893,6 +981,7 @@ wallpaper_navigation_presentation_result_t
 wallpaper_view_cancel_navigation_presentation(
     wallpaper_navigation_preempt_reason_t reason)
 {
+    footer_cancel(true);
     if (!s_navigation_active.valid) {
         return WALLPAPER_NAV_PRESENTATION_PREEMPTED;
     }
@@ -907,7 +996,7 @@ wallpaper_view_cancel_navigation_presentation(
         : WALLPAPER_NAV_PRESENTATION_PREEMPTED;
     (void)next_horizontal_settle_generation();
     cancel_animations();
-    navigation_finish_active(&captured, result, promote);
+    navigation_finish_active(&captured, result, promote, false);
     return result;
 }
 
@@ -1169,7 +1258,7 @@ static void interrupt_settle_for_new_gesture(void)
             navigation_finish_active(
                 &captured,
                 WALLPAPER_NAV_PRESENTATION_INTERRUPTED_PROMOTED,
-                true);
+                true, true);
         } else {
             navigation_clear_active();
             navigation_stop_local(false, NULL);
@@ -1253,10 +1342,15 @@ static bool handle_final_navigation_event(lv_event_code_t code)
         }
         lv_point_t point;
         read_point(&point);
+        const bool axis_was_undecided =
+            s_drag.axis == WALLPAPER_VIEW_DRAG_UNDECIDED;
         const wallpaper_view_drag_axis_t axis =
             wallpaper_view_drag_update(&s_drag, point.x, point.y);
         if (axis != WALLPAPER_VIEW_DRAG_HORIZONTAL) {
             return false;
+        }
+        if (axis_was_undecided) {
+            footer_cancel(true);
         }
         cancel_hold();
         if (!s_navigation_gesture_active) {
@@ -1458,6 +1552,9 @@ static void input_event_cb(lv_event_t *event)
             wallpaper_view_drag_update(
                 &s_drag, point.x, point.y);
         if (axis == WALLPAPER_VIEW_DRAG_HORIZONTAL) {
+            if (axis_was_undecided) {
+                footer_cancel(true);
+            }
             return;
         } else if (axis == WALLPAPER_VIEW_DRAG_VERTICAL) {
             cancel_hold();
@@ -1872,12 +1969,10 @@ static void update_view(void)
             (unsigned)s_data.total_count);
     }
     lv_label_set_text(s_footer, footer);
-    show(
-        s_footer,
-        s_data.mode == WALLPAPER_VIEW_MODE_GALLERY &&
-        !s_data.empty &&
-            s_data.delete_state ==
-                APP_UI_WALLPAPER_DELETE_CLOSED);
+    if (!footer_eligible()) {
+        footer_cancel(true);
+    }
+    show(s_footer, footer_eligible() && s_footer_visible);
     lv_label_set_text(s_status, s_data.status);
     lv_label_set_text(s_detail, s_data.detail);
     show(s_status, s_data.status_visible);
@@ -2182,6 +2277,7 @@ bool wallpaper_view_delete_reveal_pending(void)
 
 void wallpaper_view_cancel_input(void)
 {
+    footer_cancel(true);
     if (s_origin_owner != WALLPAPER_ORIGIN_LOCAL &&
         !s_pressed && !s_interaction_active &&
         !wallpaper_view_delete_revealed()) {
@@ -2221,6 +2317,7 @@ void wallpaper_view_cancel_input(void)
 void wallpaper_view_stop(void)
 {
     unregister_input_events();
+    footer_cancel(true);
     delete_reveal_ack_timer();
     delete_close_retry_timer();
     cancel_animations();
@@ -2272,5 +2369,7 @@ void wallpaper_view_stop(void)
     s_horizontal_position_updates = 0U;
     s_last_position_tick = 0U;
     s_max_position_gap_ms = 0U;
+    s_footer_hide_timer = NULL;
+    s_footer_visible = false;
     clear_origin_owner();
 }

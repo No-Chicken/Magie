@@ -69,6 +69,7 @@ foreach ($name in @(
     'gesture_arena_test.exe',
     'home_navigation_test.exe',
     'lvgl_timer_ownership_test.exe',
+    'wallpaper_view_footer_test.exe',
     'app_interaction_bindings_test.exe'
 )) {
     $executable = Join-Path $buildRoot $name
