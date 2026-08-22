@@ -28,6 +28,11 @@ extern "C" {
 lv_obj_t *ui_page_home_panel_create(lv_obj_t *sheet_content);
 
 /**
+ * @brief 开关背板的半透明「透明」效果。
+ */
+void ui_page_home_panel_set_blur(bool on);
+
+/**
  * @brief 更新电量显示。由 ui.c 的 ui_poll_timer 在 LVGL 任务里调用。
  *
  * 面板不在当前页时是安全的空操作（内部静态指针为 NULL）。

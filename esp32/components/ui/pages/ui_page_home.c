@@ -131,6 +131,15 @@ static void build_wallpapers(lv_obj_t *screen)
 
 #endif /* CONFIG_EEBADGE_UI_DEMO_WALLPAPERS */
 
+/*
+ * 拖动时关掉背板的半透明，停稳后恢复。
+ */
+static void sheet_state_cb(lv_obj_t *sheet, lv_lib_sheet_state_t state)
+{
+    (void)sheet;
+    ui_page_home_panel_set_blur(state != LV_LIB_SHEET_DRAGGING);
+}
+
 static void build(lv_obj_t *screen)
 {
     ui_style_screen(screen);
@@ -142,6 +151,7 @@ static void build(lv_obj_t *screen)
        视口的直接子对象都是吸附点。 */
     s_sheet = lv_lib_sheet_create(screen, SCREEN_W);
     s_panel = ui_page_home_panel_create(lv_lib_sheet_get_content(s_sheet));
+    lv_lib_sheet_set_state_cb(s_sheet, sheet_state_cb);
 }
 
 static void destroy(void)

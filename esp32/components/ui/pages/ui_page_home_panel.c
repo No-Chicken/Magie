@@ -25,9 +25,10 @@
 #define BATTERY_Y           (25)
 #define CHARGE_COLOR        (0x36FE34)
 
-/* 只有电量 label 需要跨调用保留：它由业务队列驱动更新。其余控件建完就不用
-   再拿了，所以不留静态指针（少一处 destroy 要清的东西）。 */
+/* 电量 label 由业务队列驱动更新；背板要在拖动时切换不透明度。其余控件建完就
+   不用再拿了，所以不留静态指针（少一处 destroy 要清的东西）。 */
 static lv_obj_t *s_battery_label;
+static lv_obj_t *s_glass;
 
 static void brightness_cb(lv_event_t *e)
 {
@@ -140,6 +141,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
     }
 
     lv_obj_t *glass = lv_obj_create(content);
+    s_glass = glass;
     lv_obj_set_size(glass, PANEL_SIZE, PANEL_SIZE);
     lv_obj_set_align(glass, LV_ALIGN_CENTER);
     lv_obj_remove_flag(glass, LV_OBJ_FLAG_SCROLLABLE);
@@ -195,7 +197,22 @@ void ui_page_home_panel_set_battery(int32_t percent)
     }
 }
 
+void ui_page_home_panel_set_blur(bool on)
+{
+    if (!s_glass) {
+        return;
+    }
+    /* 只在真的要变时写：lv_obj_set_style_bg_opa() 会 invalidate 背板整块区域，
+       而这个函数是从 sheet 的 SCROLL 回调里来的，跟手时每帧都到。 */
+    lv_opa_t want = on ? PANEL_BG_OPA : LV_OPA_COVER;
+    if (lv_obj_get_style_bg_opa(s_glass, LV_PART_MAIN) != want) {
+        lv_obj_set_style_bg_opa(s_glass, want, LV_PART_MAIN);
+    }
+}
+
 void ui_page_home_panel_reset(void)
 {
-    s_battery_label = NULL;   /* widget 随 screen 一起已被 LVGL 销毁 */
+    /* widget 随 screen 一起已被 LVGL 销毁，这里只清指针。 */
+    s_battery_label = NULL;
+    s_glass = NULL;
 }
