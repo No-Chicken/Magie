@@ -2473,6 +2473,159 @@ static uint32_t commit_large_animation(
     return item_id;
 }
 
+static uint32_t commit_animation_with_content(
+    fixture_t *fixture, const char *title, uint32_t length,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
+    const wallpaper_repository_media_t *media)
+{
+    assert(fake_wallpaper_storage_stage_zero_padded_blob(
+        &fixture->storage, WALLPAPER_REPOSITORY_STAGING_KEY,
+        (const uint8_t *)"x", 1U, length));
+    const eebadge_blob_store_t blobs =
+        fake_wallpaper_blob_store(&fixture->storage);
+    assert(eebadge_blob_sync(
+        &blobs, WALLPAPER_REPOSITORY_STAGING_KEY));
+    uint32_t item_id = 0U;
+    assert(wallpaper_repository_commit_verified_media_staging(
+        &fixture->repository, WALLPAPER_REPOSITORY_STAGING_KEY,
+        title, length, digest, media, &item_id));
+    return item_id;
+}
+
+static void test_verified_static_reupload_is_idempotent(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    uint32_t first_id = 0U;
+    uint32_t repeated_id = 0U;
+    assert(add(&fixture, "Original", "one", k_one_digest, &first_id));
+    assert(add(&fixture, "Renamed", "one", k_one_digest, &repeated_id));
+    assert(first_id == 1U);
+    assert(repeated_id == first_id);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 1U);
+    assert(strcmp(custom_at(&fixture, 0U)->title, "Renamed") == 0);
+    assert(fake_wallpaper_storage_blob_exists(
+        &fixture.storage, "wp_00000001.bin"));
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.storage, "wp_00000002.bin"));
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.storage, WALLPAPER_REPOSITORY_STAGING_KEY));
+
+    const uint64_t generation = fixture.repository.manifest.generation;
+    assert(add(&fixture, "Renamed", "one", k_one_digest, &repeated_id));
+    assert(repeated_id == first_id);
+    assert(fixture.repository.manifest.generation == generation);
+}
+
+static void test_verified_animation_reupload_is_idempotent_by_length_and_digest(void)
+{
+    fixture_t fixture;
+    open_fixture(&fixture, 3U);
+    const wallpaper_repository_media_t first_media = {
+        .kind = WALLPAPER_MEDIA_ANIMATION,
+        .package_version = 1U,
+        .frame_count = 2U,
+        .duration_ticks = 200U,
+    };
+    const wallpaper_repository_media_t latest_media = {
+        .kind = WALLPAPER_MEDIA_ANIMATION,
+        .package_version = 1U,
+        .frame_count = 2U,
+        .duration_ticks = 240U,
+    };
+    const uint32_t first = commit_animation_with_content(
+        &fixture, "Pulse", 104U, k_one_digest, &first_media);
+    const uint32_t repeated = commit_animation_with_content(
+        &fixture, "Pulse renamed", 104U, k_one_digest, &latest_media);
+    const uint32_t different_length = commit_animation_with_content(
+        &fixture, "Longer", 105U, k_one_digest, &latest_media);
+    assert(first == 1U);
+    assert(repeated == first);
+    assert(different_length == 2U);
+    assert(wallpaper_repository_custom_count(&fixture.repository) == 2U);
+    assert(strcmp(custom_at(&fixture, 0U)->title, "Pulse renamed") == 0);
+    assert(custom_at(&fixture, 0U)->media.duration_ticks == 240U);
+}
+
+static void test_duplicate_commit_failures_preserve_retained_content(void)
+{
+    fixture_t publish_failure;
+    open_fixture(&publish_failure, 3U);
+    uint32_t item_id = 0U;
+    assert(add(
+        &publish_failure, "Original", "one", k_one_digest, &item_id));
+    assert(wallpaper_repository_reserve(
+               &publish_failure.repository, CANONICAL_BLOB_BYTES, 0U) ==
+           WALLPAPER_REPOSITORY_RESERVE_OK);
+    assert(fake_wallpaper_storage_stage_zero_padded_blob(
+        &publish_failure.storage, WALLPAPER_REPOSITORY_STAGING_KEY,
+        (const uint8_t *)"one", 3U, CANONICAL_BLOB_BYTES));
+    const eebadge_blob_store_t publish_blobs =
+        fake_wallpaper_blob_store(&publish_failure.storage);
+    assert(eebadge_blob_sync(
+        &publish_blobs, WALLPAPER_REPOSITORY_STAGING_KEY));
+    fake_wallpaper_storage_fail_once(
+        &publish_failure.storage, FAKE_WALLPAPER_FAIL_MANIFEST_WRITE);
+    assert(!wallpaper_repository_commit_verified_staging(
+        &publish_failure.repository, WALLPAPER_REPOSITORY_STAGING_KEY,
+        "Renamed", CANONICAL_BLOB_BYTES,
+        k_one_canonical_digest, &item_id));
+    assert(wallpaper_repository_custom_count(
+               &publish_failure.repository) == 1U);
+    assert(strcmp(custom_at(&publish_failure, 0U)->title, "Original") == 0);
+    assert(fake_wallpaper_storage_blob_exists(
+        &publish_failure.storage, "wp_00000001.bin"));
+    assert(fake_wallpaper_storage_blob_exists(
+        &publish_failure.storage, WALLPAPER_REPOSITORY_STAGING_KEY));
+    assert(publish_failure.repository.reservation_active);
+    assert(wallpaper_repository_commit_verified_staging(
+        &publish_failure.repository, WALLPAPER_REPOSITORY_STAGING_KEY,
+        "Renamed", CANONICAL_BLOB_BYTES,
+        k_one_canonical_digest, &item_id));
+    assert(item_id == 1U);
+    assert(strcmp(custom_at(&publish_failure, 0U)->title, "Renamed") == 0);
+    assert(!publish_failure.repository.reservation_active);
+
+    fixture_t remove_failure;
+    open_fixture(&remove_failure, 3U);
+    assert(add(
+        &remove_failure, "Original", "one", k_one_digest, &item_id));
+    assert(wallpaper_repository_reserve(
+               &remove_failure.repository, CANONICAL_BLOB_BYTES, 0U) ==
+           WALLPAPER_REPOSITORY_RESERVE_OK);
+    assert(fake_wallpaper_storage_stage_zero_padded_blob(
+        &remove_failure.storage, WALLPAPER_REPOSITORY_STAGING_KEY,
+        (const uint8_t *)"one", 3U, CANONICAL_BLOB_BYTES));
+    const eebadge_blob_store_t remove_blobs =
+        fake_wallpaper_blob_store(&remove_failure.storage);
+    assert(eebadge_blob_sync(
+        &remove_blobs, WALLPAPER_REPOSITORY_STAGING_KEY));
+    fake_wallpaper_storage_fail_once(
+        &remove_failure.storage, FAKE_WALLPAPER_FAIL_EVICTED_DELETE);
+    assert(!wallpaper_repository_commit_verified_staging(
+        &remove_failure.repository, WALLPAPER_REPOSITORY_STAGING_KEY,
+        "Renamed", CANONICAL_BLOB_BYTES,
+        k_one_canonical_digest, &item_id));
+    assert(wallpaper_repository_custom_count(
+               &remove_failure.repository) == 1U);
+    assert(strcmp(custom_at(&remove_failure, 0U)->title, "Renamed") == 0);
+    assert(fake_wallpaper_storage_blob_exists(
+        &remove_failure.storage, "wp_00000001.bin"));
+    assert(fake_wallpaper_storage_blob_exists(
+        &remove_failure.storage, WALLPAPER_REPOSITORY_STAGING_KEY));
+    assert(remove_failure.repository.reservation_active);
+    const uint64_t generation = remove_failure.repository.manifest.generation;
+    assert(wallpaper_repository_commit_verified_staging(
+        &remove_failure.repository, WALLPAPER_REPOSITORY_STAGING_KEY,
+        "Renamed", CANONICAL_BLOB_BYTES,
+        k_one_canonical_digest, &item_id));
+    assert(item_id == 1U);
+    assert(remove_failure.repository.manifest.generation == generation);
+    assert(!fake_wallpaper_storage_blob_exists(
+        &remove_failure.storage, WALLPAPER_REPOSITORY_STAGING_KEY));
+    assert(!remove_failure.repository.reservation_active);
+}
+
 static void test_minimal_fifo_reservation_skips_protected_item(void)
 {
     fixture_t fixture;
@@ -2683,6 +2836,9 @@ int main(void)
     test_manifest_duplicate_merge_keeps_oldest_identity_and_latest_metadata();
     test_boot_atomically_merges_duplicate_content();
     test_boot_duplicate_merge_is_power_loss_safe();
+    test_verified_static_reupload_is_idempotent();
+    test_verified_animation_reupload_is_idempotent_by_length_and_digest();
+    test_duplicate_commit_failures_preserve_retained_content();
     test_blob_failures_capture_enospc_at_each_write_phase();
     test_reservation_fault_injection_closes_power_loss_loop();
     test_reservation_is_exclusive_and_protected_full_is_atomic();
@@ -2742,6 +2898,6 @@ int main(void)
     test_mixed_media_fifo_and_v1_recovery_preserve_static_blob();
     test_v1_open_normalization_is_manifest_read_only();
     test_v1_high_watermark_survives_read_only_reboot();
-    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=60 interruptions=29 recovery=partial-complete probe_error=closed");
+    puts("WALLPAPER_REPOSITORY_TESTS_OK cases=63 interruptions=29 recovery=partial-complete probe_error=closed");
     return 0;
 }
