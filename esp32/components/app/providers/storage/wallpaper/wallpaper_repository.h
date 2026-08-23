@@ -65,6 +65,9 @@ typedef struct {
     eebadge_kv_store_t kv;
     wallpaper_repository_config_t config;
     wallpaper_manifest_t manifest;
+    uint8_t manifest_publish_encode[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
+    uint8_t manifest_publish_readback[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
+    wallpaper_manifest_t manifest_publish_decoded;
     wallpaper_entry_t custom[WALLPAPER_MANIFEST_MAX_ITEMS];
     uint32_t hidden_builtin_mask;
     uint8_t active_manifest_slot;

@@ -466,31 +466,34 @@ static bool publish_manifest(
     wallpaper_repository_t *repository,
     const wallpaper_manifest_t *manifest)
 {
-    uint8_t bytes[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
-    size_t length = sizeof(bytes);
-    if (!wallpaper_manifest_encode(manifest, bytes, &length)) {
+    size_t length = sizeof(repository->manifest_publish_encode);
+    if (!wallpaper_manifest_encode(
+            manifest, repository->manifest_publish_encode, &length)) {
         return false;
     }
     const unsigned slot =
         (unsigned)(repository->active_manifest_slot ^ 1U);
     if (!repository->kv.set(
-            repository->kv.ctx, k_manifest_keys[slot], bytes, length)) {
+            repository->kv.ctx, k_manifest_keys[slot],
+            repository->manifest_publish_encode, length)) {
         discard_pending(repository);
         return false;
     }
-    uint8_t readback[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
-    size_t readback_length = sizeof(readback);
-    wallpaper_manifest_t decoded;
+    size_t readback_length = sizeof(repository->manifest_publish_readback);
     if (!repository->kv.get(
             repository->kv.ctx, k_manifest_keys[slot],
-            readback, &readback_length) ||
+            repository->manifest_publish_readback, &readback_length) ||
         !wallpaper_manifest_decode(
-            &decoded, readback, readback_length) ||
-        decoded.item_count != manifest->item_count ||
-        decoded.generation != manifest->generation ||
-        decoded.next_item_id != manifest->next_item_id ||
+            &repository->manifest_publish_decoded,
+            repository->manifest_publish_readback, readback_length) ||
+        repository->manifest_publish_decoded.item_count !=
+            manifest->item_count ||
+        repository->manifest_publish_decoded.generation !=
+            manifest->generation ||
+        repository->manifest_publish_decoded.next_item_id !=
+            manifest->next_item_id ||
         memcmp(
-            decoded.items, manifest->items,
+            repository->manifest_publish_decoded.items, manifest->items,
             manifest->item_count * sizeof(manifest->items[0])) != 0) {
         discard_pending(repository);
         return false;

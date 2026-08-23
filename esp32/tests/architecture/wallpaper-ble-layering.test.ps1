@@ -12,6 +12,10 @@ $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
 $workerHeaderPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.h')
+$repositoryPath = Join-Path $projectRoot (
+    'components/app/providers/storage/wallpaper/wallpaper_repository.c')
+$repositoryHeaderPath = Join-Path $projectRoot (
+    'components/app/providers/storage/wallpaper/wallpaper_repository.h')
 $radioStartPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_radio_start.c')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
@@ -23,7 +27,8 @@ $cmakePath = Join-Path $projectRoot 'components/app/CMakeLists.txt'
 
 foreach ($path in @(
         $transportPath, $transportHeaderPath, $ownerPath,
-        $workerPath, $workerHeaderPath, $radioStartPath)) {
+        $workerPath, $workerHeaderPath, $repositoryPath,
+        $repositoryHeaderPath, $radioStartPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Missing Wallpaper BLE production file: $path"
     }
@@ -104,6 +109,8 @@ $transportHeader = Get-Content -Raw -LiteralPath $transportHeaderPath
 $owner = Get-Content -Raw -LiteralPath $ownerPath
 $worker = Get-Content -Raw -LiteralPath $workerPath
 $workerHeader = Get-Content -Raw -LiteralPath $workerHeaderPath
+$repository = Get-Content -Raw -LiteralPath $repositoryPath
+$repositoryHeader = Get-Content -Raw -LiteralPath $repositoryHeaderPath
 $radioStart = Get-Content -Raw -LiteralPath $radioStartPath
 $runtime = Get-Content -Raw -LiteralPath $runtimePath
 $router = Get-Content -Raw -LiteralPath $routerPath
@@ -254,6 +261,50 @@ foreach ($field in @(
     if (-not $migrationBody.Contains($field)) {
         throw "Wallpaper migration does not use Worker scratch: $field"
     }
+}
+
+$publishWorkspace = @(
+    @{
+        Name = 'manifest_publish_encode'
+        Type = 'uint8_t'
+        Extent = 'WALLPAPER_MANIFEST_SERIALIZED_BYTES'
+    },
+    @{
+        Name = 'manifest_publish_readback'
+        Type = 'uint8_t'
+        Extent = 'WALLPAPER_MANIFEST_SERIALIZED_BYTES'
+    },
+    @{
+        Name = 'manifest_publish_decoded'
+        Type = 'wallpaper_manifest_t'
+        Extent = $null
+    }
+)
+foreach ($member in $publishWorkspace) {
+    $declaration = if ($null -eq $member.Extent) {
+        "$($member.Type)\s+$($member.Name)\s*;"
+    } else {
+        "$($member.Type)\s+$($member.Name)\s*\[\s*" +
+            "$($member.Extent)\s*\]\s*;"
+    }
+    if ([regex]::Matches($repositoryHeader, $declaration).Count -ne 1) {
+        throw "Wallpaper manifest publish workspace has wrong type/size: $($member.Name)"
+    }
+}
+$publishManifestBody = Get-CFunctionBody `
+    -Text $repository -Name 'publish_manifest'
+foreach ($member in $publishWorkspace) {
+    if (-not $publishManifestBody.Contains(
+            "repository->$($member.Name)")) {
+        throw "Manifest publication does not use repository workspace: $($member.Name)"
+    }
+}
+if ($publishManifestBody -match (
+        'uint8_t\s+(?:bytes|readback)\s*\[\s*' +
+        'WALLPAPER_MANIFEST_SERIALIZED_BYTES\s*\]') -or
+    $publishManifestBody -match
+        'wallpaper_manifest_t\s+decoded\s*;') {
+    throw 'Manifest publication scratch remains on the Worker call stack'
 }
 
 $commandBody = Get-CFunctionBody -Text $worker -Name 'handle_worker_command'
