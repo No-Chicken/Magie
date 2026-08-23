@@ -183,6 +183,55 @@ bool wallpaper_manifest_is_semantically_valid(
     return manifest_is_semantically_valid(manifest);
 }
 
+static bool same_content(
+    const wallpaper_manifest_item_t *left,
+    const wallpaper_manifest_item_t *right)
+{
+    return left->byte_length == right->byte_length &&
+           memcmp(left->digest, right->digest,
+                  sizeof(left->digest)) == 0;
+}
+
+bool wallpaper_manifest_merge_content_duplicates(
+    wallpaper_manifest_t *manifest)
+{
+    if (!wallpaper_manifest_is_semantically_valid(manifest)) {
+        return false;
+    }
+    bool changed = false;
+    for (size_t keep = 0U; keep < manifest->item_count; ++keep) {
+        size_t candidate = keep + 1U;
+        while (candidate < manifest->item_count) {
+            if (!same_content(
+                    &manifest->items[keep],
+                    &manifest->items[candidate])) {
+                ++candidate;
+                continue;
+            }
+            wallpaper_manifest_item_t latest =
+                manifest->items[candidate];
+            memcpy(
+                manifest->items[keep].title, latest.title,
+                sizeof(manifest->items[keep].title));
+            memcpy(
+                manifest->items[keep].subtitle, latest.subtitle,
+                sizeof(manifest->items[keep].subtitle));
+            manifest->items[keep].media = latest.media;
+            memmove(
+                &manifest->items[candidate],
+                &manifest->items[candidate + 1U],
+                (manifest->item_count - candidate - 1U) *
+                    sizeof(manifest->items[0]));
+            manifest->item_count--;
+            memset(
+                &manifest->items[manifest->item_count], 0,
+                sizeof(manifest->items[0]));
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 bool wallpaper_manifest_encode(
     const wallpaper_manifest_t *manifest, uint8_t *bytes, size_t *length)
 {

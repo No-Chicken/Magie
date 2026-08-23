@@ -810,7 +810,10 @@ bool wallpaper_repository_open(
     if (!scan_namespace(blobs, &repository->manifest, NULL, &initial)) {
         return false;
     }
-    bool normalization_needed = false;
+    const bool duplicates_merged =
+        wallpaper_manifest_merge_content_duplicates(
+            &repository->manifest);
+    bool normalization_needed = duplicates_merged;
     char preserved_high_watermark[WALLPAPER_MANIFEST_BLOB_KEY_BYTES] = {0};
     const char *preserved_key = NULL;
     if (initial.maximum_item_id >= repository->manifest.next_item_id) {
@@ -840,7 +843,9 @@ bool wallpaper_repository_open(
     }
     repository->item_id_exhausted =
         repository->manifest.next_item_id == UINT32_MAX;
-    if (normalization_needed && !manifest_is_v1) {
+    const bool publish_normalization =
+        normalization_needed && (!manifest_is_v1 || duplicates_merged);
+    if (publish_normalization) {
         if (repository->manifest.generation == UINT64_MAX) {
             return false;
         }
@@ -850,15 +855,16 @@ bool wallpaper_repository_open(
         }
     }
     namespace_scan_t confirmed;
+    const bool preserve_v1_durable =
+        manifest_is_v1 && normalization_needed && !duplicates_merged;
     const wallpaper_manifest_t *cleanup_references =
-        manifest_is_v1 && normalization_needed
-            ? &durable_manifest : &repository->manifest;
+        preserve_v1_durable ? &durable_manifest : &repository->manifest;
     if (!cleanup_namespace(
             repository, cleanup_references, preserved_key,
-            manifest_is_v1 && normalization_needed ? NULL : &confirmed)) {
+            preserve_v1_durable ? NULL : &confirmed)) {
         return false;
     }
-    if (manifest_is_v1 && normalization_needed &&
+    if (preserve_v1_durable &&
         !scan_namespace(
             &repository->blobs, &repository->manifest, NULL, &confirmed)) {
         return false;

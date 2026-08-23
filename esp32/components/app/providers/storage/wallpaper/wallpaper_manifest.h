@@ -68,6 +68,8 @@ typedef struct {
 void wallpaper_manifest_initialize(wallpaper_manifest_t *manifest);
 bool wallpaper_manifest_is_semantically_valid(
     const wallpaper_manifest_t *manifest);
+bool wallpaper_manifest_merge_content_duplicates(
+    wallpaper_manifest_t *manifest);
 bool wallpaper_repository_media_is_semantically_valid(
     const wallpaper_repository_media_t *media, size_t byte_length);
 bool wallpaper_manifest_encode(
