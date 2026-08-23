@@ -3,7 +3,16 @@ build/
 managed_components/
 sdkconfig
 sdkconfig.old
-dependencies.lock
+
+# dependencies.lock 是故意提交的，不当生成物看待。
+#
+# 这个工程有一个第三方搬运的依赖（cube32esp/xpowerslib——XPowersLib 的作者本人不发
+# registry 包），我们是逐字节比对过它的 src/ 与上游 master 之后才敢用的，而那个比对
+# 结论只对特定的 component_hash 成立。锁文件不进版本控制，等于这个结论对任何别的
+# checkout 都不作数：没有锁文件的人第一次编译会自己去解析 '^0.3.3'，拿到的可能不是
+# 我们检查过的那一份。
+#
+# 要在约束内主动升级就跑 idf.py update-dependencies，然后把锁文件的变化一起提交。
 
 # Editor / tooling
 .cache/

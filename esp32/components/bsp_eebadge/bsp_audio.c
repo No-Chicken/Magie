@@ -241,8 +241,6 @@ esp_err_t bsp_audio_set_mic_gain(int gain_db)
  * 所以不进任何自动流程，要用就自己在 app_main 里临时加一行。板子已经测过之后，把
  * 下面这个宏改成 0 就能整块拿掉，不留符号也不占 flash。
  * ------------------------------------------------------------------------- */
-#define BSP_AUDIO_DIAGNOSTICS   0
-
 #if BSP_AUDIO_DIAGNOSTICS
 
 /* 上电测试用的格式。16 bit 单声道 16 kHz：下面几个函数要自己合成和解析 PCM，定死一种

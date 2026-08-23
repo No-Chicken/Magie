@@ -73,6 +73,9 @@ esp_err_t bsp_audio_set_mic_gain(int gain_db);
  *
  * 三个都要人在场，所以都不进任何自动流程，要用就自己临时加一行调用。
  * ------------------------------------------------------------------------- */
+#define BSP_AUDIO_DIAGNOSTICS   0
+
+#if BSP_AUDIO_DIAGNOSTICS
 
 /**
  * @brief 放一段正弦音，用来验证喇叭那条链路。
@@ -111,6 +114,8 @@ int bsp_audio_mic_monitor(int seconds);
  *         播放侧不通，因为录音侧至少收到了底噪）；ESP_FAIL 是驱动层就失败了。
  */
 esp_err_t bsp_audio_loopback_test(void);
+
+#endif /* BSP_AUDIO_DIAGNOSTICS */
 
 #ifdef __cplusplus
 }
