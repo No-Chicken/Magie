@@ -1732,6 +1732,8 @@ typedef struct {
     eebadge_directory_blob_stream_t upload_stream;
     eebadge_kv_store_t repository_kv;
     eebadge_kv_store_t auth_kv;
+    uint8_t legacy_migration_value[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
+    uint8_t legacy_migration_readback[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
     wallpaper_transfer_storage_error_t last_storage_error;
     TaskHandle_t task_handle;
     QueueHandle_t reset_queue;
@@ -3468,11 +3470,11 @@ static bool migrate_legacy_wallpaper_nvs(wallpaper_io_worker_t *worker)
         {.key = WALLPAPER_OWNER_STORE_KEY,
          .destination = &worker->auth_kv},
     };
-    uint8_t value[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
-    uint8_t readback[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
     const bool migrated = eebadge_kv_migrate(
         &legacy, keys, sizeof(keys) / sizeof(keys[0]),
-        value, readback, sizeof(value));
+        worker->legacy_migration_value,
+        worker->legacy_migration_readback,
+        sizeof(worker->legacy_migration_value));
     eebadge_nvs_close(&worker->legacy_nvs);
     worker->legacy_nvs_open = false;
     return migrated;

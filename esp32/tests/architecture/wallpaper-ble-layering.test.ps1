@@ -233,6 +233,29 @@ foreach ($token in @(
     }
 }
 
+foreach ($field in @(
+        'legacy_migration_value',
+        'legacy_migration_readback')) {
+    if ($worker -notmatch (
+            "uint8_t\s+$field\s*\[\s*" +
+            'WALLPAPER_MANIFEST_SERIALIZED_BYTES\s*\]')) {
+        throw "Wallpaper migration scratch is not Worker-owned: $field"
+    }
+}
+$migrationBody = Get-CFunctionBody `
+    -Text $worker -Name 'migrate_legacy_wallpaper_nvs'
+if ($migrationBody -match (
+        'uint8_t\s+(?:value|readback)\s*\[')) {
+    throw 'Wallpaper migration scratch remains on the task stack'
+}
+foreach ($field in @(
+        'worker->legacy_migration_value',
+        'worker->legacy_migration_readback')) {
+    if (-not $migrationBody.Contains($field)) {
+        throw "Wallpaper migration does not use Worker scratch: $field"
+    }
+}
+
 $commandBody = Get-CFunctionBody -Text $worker -Name 'handle_worker_command'
 $rebindStartBody = Get-CFunctionBody -Text $worker -Name (
     'wallpaper_io_rebind_worker_radio_start_current')
