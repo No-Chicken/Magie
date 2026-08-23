@@ -8,7 +8,8 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
-#include "bsp_eebadge.h"
+#include "bsp_audio.h"
+#include "bsp_display.h"
 
 static const char *TAG = "svc_settings";
 
@@ -293,8 +294,13 @@ esp_err_t svc_settings_volume_set(int percent)
     }
     int value = clamp_volume(percent);
 
-    /* TODO(audio): ES8311 驱动就位后，在这里把 value 写进编解码器。
-       目前只记住数值，不产生实际音量变化。 */
+    /* 写进 codec。失败只警告不返回错误：音频还没 init 过（bsp_audio_init() 是播放方
+       负责调的）时这里必然失败，而那时用户在设置页拖音量条仍然应该被记住 —— 下次
+       真的放声音时会带上这个值。 */
+    esp_err_t vol_err = bsp_audio_set_volume(value);
+    if (vol_err != ESP_OK) {
+        ESP_LOGW(TAG, "codec volume not applied (%s), value stored", esp_err_to_name(vol_err));
+    }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool changed = (value != s_volume);

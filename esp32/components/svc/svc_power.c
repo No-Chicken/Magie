@@ -3,7 +3,7 @@
 #include "esp_log.h"
 #include "esp_sleep.h"
 
-#include "bsp_eebadge.h"
+#include "bsp_pmic.h"
 
 static const char *TAG = "svc_power";
 

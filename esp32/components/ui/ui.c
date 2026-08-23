@@ -8,7 +8,7 @@
 #include "pages/ui_page_settings.h"
 
 #include "app_bridge.h"
-#include "bsp_eebadge.h"
+#include "bsp_display.h"
 #include "esp_log.h"
 #include "lvgl.h"
 

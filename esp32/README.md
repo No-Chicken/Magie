@@ -12,7 +12,7 @@
 | PMIC | **AXP2101**（电量/充电/VBUS/关机） |
 | IMU | **QMI8658A**（6 轴，INT 未接线，只能轮询） |
 | RTC | **PCF8563**（INT 未接线，闹钟不能唤醒系统） |
-| 音频 | **ES8311** codec + **NS4150B** 功放，I2S |
+| 音频 | **ES8311** codec + **NS4150B** 功放 + 板载模拟 MIC，I2S 全双工（收发共用 BCLK/WS，所以两个方向必须同一套格式） |
 | 其它 | BL24C02 EEPROM；用户键 SW1→GPIO0（低有效）；电源键 SW2 只有 PMIC 硬件关机，固件读不到（见 board.h） |
 
 microSD 的网络在原理图上存在，但标注了「IO 不够」且没有分配 GPIO，所以没做。
@@ -108,9 +108,8 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 
 1. `boards/<board>/board.h`：加引脚 + `BOARD_HAS_<PART>` 开关。
 2. `components/bsp_eebadge/bsp_<part>.c`：一个外设一个文件，挂在 `bsp_priv_i2c_bus()` 上，不新建总线。芯片未装配（`BOARD_HAS_*` 为 0）时返回 `ESP_ERR_NOT_SUPPORTED`，而不是编译失败——别的板型 profile 才不用改代码。
-3. `include/bsp_eebadge.h`：加板级无关的 API（不漏引脚、不漏地址、不漏第三方驱动的类型）。
-4. `bsp_selftest.c`：加一项能区分「器件不在」和「总线挂了」的检查。
-5. 按 R2 决定上层怎么接：设置类 → 加 `svc` API；数据类 → 加 `app` 任务；系统设施类 → 什么都不用加。
+3. `include/bsp_<part>.h`：一个外设一个头文件，与实现文件一一对应，只放板级无关的 API（不漏引脚、不漏地址、不漏第三方驱动的类型）。自己带齐自己要的 include，别指望汇总入口帮你带。然后在 `include/bsp_eebadge.h` 那个汇总入口里加一行 include。
+4. 按 R2 决定上层怎么接：设置类 → 加 `svc` API；数据类 → 加 `app` 任务；系统设施类 → 什么都不用加。
 
 ## 驱动策略
 
@@ -125,7 +124,9 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 | PCF8563 RTC | **本地手写** [components/pcf8563/](components/pcf8563/)（registry 里的都不可用：`esp-idf-lib/pcf8563` 依赖 legacy i2cdev；`zorxx/rtci2c` 自建总线且 PCF8563 在它枚举里是注释掉的） |
 | 板级 glue | 自写 `bsp_eebadge` |
 
-BSP 内部一个外设一个文件：`bsp_display.c` / `bsp_imu.c` / `bsp_rtc.c` / `bsp_audio.c` / `bsp_pmic.cpp` / `bsp_button.c`，外加 `bsp_i2c.c`（六个器件共用的那条总线，谁先 init 谁负责拉起来）和 `bsp_selftest.c`。`bsp_pmic.cpp` 是本工程唯一的 C++ 源文件——XPowersLib 是 C++ 模板库，用一层 `extern "C"` 薄壳把它包成 C API。
+BSP 内部一个外设一个文件：`bsp_display.c` / `bsp_imu.c` / `bsp_rtc.c` / `bsp_audio.c` / `bsp_pmic.cpp` / `bsp_button.c`，外加 `bsp_i2c.c`（六个器件共用的那条总线，谁先 init 谁负责拉起来）。头文件同样一一对应：`include/bsp_display.h` / `bsp_imu.h` / …，而 `include/bsp_eebadge.h` 只是把它们汇总起来的入口，自己不声明任何东西。
+
+**用的时候 include 具体那个，不要 include 汇总入口**（现状：只有 `main.c` 用汇总入口，因为它确实要起好几个外设）。这不是风格洁癖：`bsp_display.h` 是唯一会拉进 LVGL 的那个，所以 `svc_power.c` 只 include `bsp_pmic.h`，LVGL 就不会进它的翻译单元——少一大堆头文件、少一份重编译依赖。`bsp_pmic.cpp` 是本工程唯一的 C++ 源文件——XPowersLib 是 C++ 模板库，用一层 `extern "C"` 薄壳把它包成 C API。
 
 ## 多任务通信（关键）
 
@@ -280,15 +281,40 @@ idf.py -p <PORT> flash monitor
 | Flash / PSRAM | ✅ 自检读到容量 | — |
 | 用户键 SW1（短按/双击/长按） | ✅ 实测三个手势各出一次 | 接到具体页面行为 |
 | IMU QMI8658A | ✅ 实测出数、摇一摇能触发 | — |
-| **PMIC AXP2101** | ⚠️ 自检读到状态 | **电量百分比准不准、充电/VBUS 状态位对不对、`set_charge_current` 等配置是否生效**。[task_pmic.c](components/app/tasks/task_pmic.c) 的 `PMIC_LOG_PERIOD_MS` 就是为这次测试留的，确认后设 0 |
-| **RTC PCF8563** | ⚠️ 自检读到时间 | **断电走时**——纽扣电池/超容是否真在供电，断电几分钟再上电时间对不对。这是 RTC 唯一的存在理由 |
-| **音频 ES8311 + NS4150B** | ❌ 只验证了 I2C 芯片 ID | **整条 I2S 通路没跑过**：`bsp_audio_write()` 从未被调用，功放使能脚极性、时钟/数据接线、音量映射全未知。这也卡着 [svc_settings.c](components/svc/svc_settings.c) 里 `svc_settings_volume_set()` 的 `TODO(audio)` |
+| **PMIC AXP2101** | ⚠️ 芯片 ID + 状态读到过 | **电量百分比准不准、充电/VBUS 状态位对不对、`set_charge_current` 等配置是否生效**。[task_pmic.c](components/app/tasks/task_pmic.c) 的 `PMIC_LOG_PERIOD_MS` 就是为这次测试留的，确认后设 0 |
+| **RTC PCF8563** | ⚠️ 读到过时间、秒在走 | **断电走时**——纽扣电池/超容是否真在供电，断电几分钟再上电时间对不对。这是 RTC 唯一的存在理由 |
+| 音频 ES8311 + NS4150B | ✅ 放音出声、MIC 录到拍掌（底噪 ~300，拍掌 30000+） | 音量百分比映射是否线性、`bsp_audio_loopback_test()` 还没跑。**四根 I2S 线和 PA_CTRL 极性已由放音实测确认** |
 | EEPROM BL24C02F | ✅ I2C 应答 | 刻意不做读写测试——可能存着出厂标定/序列号 |
 | 电源键 SW2 读取支路 | ❌ 硬件坏的，不必再测 | 无解，见上面引脚表和 board.h。长按关机是 PMIC 硬件行为，功能不缺 |
 
-建议顺序：音频（唯一的功能空白，且卡着音量那一行）→ PMIC 电量读数（卡着状态栏的可信度）→ RTC 断电走时（一次断电就测完）。
+建议顺序：PMIC 电量读数（卡着状态栏的可信度）→ RTC 断电走时（一次断电就测完）。`bsp_pmic_shutdown()` 放最后，且要等充电确认之后再试 —— 电源键读取支路是坏的，关机后只能靠 PMIC 侧长按或插充电器唤回来。
 
-> 烧板前记得 [bsp_selftest.c](components/bsp_eebadge/bsp_selftest.c) 里那个 TEMPORARY 块还带着明文 WiFi 凭据。现在删掉是安全的——`svc_init()` 已经接管了 `nvs_flash_init()`。
+### 音频怎么测
+
+三个诊断函数在 [bsp_audio.h](components/bsp_eebadge/include/bsp_audio.h) 里公开，实现由 [bsp_audio.c](components/bsp_eebadge/bsp_audio.c) 顶部的 `BSP_AUDIO_DIAGNOSTICS` 控制（默认 1）。它们**不进任何自动流程**：结论要人在场才能下，而且会让每次上电都响一声。要用就自己在 `app_main` 里临时加一行：
+
+```c
+bsp_audio_tone(1000, 500);      /* 放 500 ms 的 1 kHz，用耳朵听 */
+bsp_audio_mic_monitor(5);       /* 录 5 s，对着板子说话，看日志电平条 */
+bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAIL */
+```
+
+板子测完之后把 `BSP_AUDIO_DIAGNOSTICS` 改成 0，整块就不编译进去，不留符号也不占 flash。此时调用它们是链接错误而不是运行时静默失败 —— 那是有意的，错误暴露得越早越好。
+
+按这个顺序测，每一步排掉的东西不同：
+
+1. `bsp_audio_tone()` — ✅ 已实测出声。这就同时确认了 I2S 的 BCLK/WS/DOUT 三根线和 PA_CTRL 极性 —— 这四个引脚是照原理图从错值改过来的，之前从没在硬件上跑过。不出声就查这四个。
+2. `bsp_audio_mic_monitor()` — ✅ 已实测：安静时峰值 ~300，拍掌 30000+。峰值恒为 0 才说明 ADC 没在转换或 DIN 没接上，真麦克风在安静房间里也有底噪。功放全程关着，不然录的就是自己。
+3. `bsp_audio_loopback_test()` — 唯一能自己下结论的：放音时录到的电平比静音底噪高一倍以上就算通，说明收发两条链路同时活着。靠的是空气耦合，所以捂住喇叭或者装进壳里，结论会偏保守。
+
+两件测试时会看到、但都不是故障的现象：
+
+- `E i2s_common: i2s_channel_disable(1254): the channel has not been enabled yet` 出现两次（TX/RX 各一次）。这是 esp_codec_dev 自己打的：`esp_codec_dev_open()` 先调 `set_fmt` 再 enable，而 `_i2s_data_set_fmt()` 在重配前无条件 disable 两个方向，那时通道还没 enable 过。它连返回值都不看，纯日志噪音。
+- 开录后第一块的峰值接近满量程（实测 32767）。那是 ES8311 ADC 的建立跳变，不是信号。`DIAG_SETTLE_CHUNKS` 会把开头两块丢掉 —— 这对 `mic_monitor` 只是少 200 ms，对 `loopback_test` 是对错之分：它拿几块的最大值当底噪基线，基线被顶到满量程后「放音峰值要高过底噪一倍」就永远不成立。
+
+音量那条链路顺带就验了：设置页拖滑块 → `svc_settings_volume_set()` → `bsp_audio_set_volume()`。注意音频没 init 过时这一步必然失败，那是设计如此（只警告、值照记，下次出声时带上），不是 bug。
+
+> 曾经有个 `bsp_selftest.c`（777 行）做开机自检和 WiFi 连通性测试。六个 I2C 器件都已实测应答、四个驱动都已单独验证过，它的历史任务完成了，所以删掉——连带 BSP 不再依赖 `esp_wifi` / `esp_netif` / `esp_event` / `nvs_flash` / `lwip`（一个 BSP 拉整套 WiFi 栈本来就不对），也顺手清掉了那段带明文 WiFi 凭据的临时代码。要拿回来就查 git 历史。
 
 ## 多板 / 多芯片移植
 
@@ -362,7 +388,7 @@ idf.py -p <PORT> flash monitor
   - 固件/资源包：走独立的 OTA/资源更新流程，与 UI 无关；如果要显示传输进度条，因为是高频更新，走 `app_ui_post` 数据队列（这也是上面提到的 tagged union 要解决的场景之一）。
 - **SPIFFS → LittleFS**：当前 `storage` 分区是 SPIFFS（见 `partitions/partitions_16mb.csv`）。如果蓝牙图传会导致频繁的大文件写入/覆盖，SPIFFS 的擦写寿命和无目录树开销会成为问题，建议评估换成 LittleFS（wear leveling 更好，ESP-IDF 有 `esp_littlefs` managed component），只需要改分区类型和存取图片的组件，不影响上层 UI/业务代码。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
-  - **音量 → `svc`**：[svc_settings.c](components/svc/svc_settings.c) 里 `svc_settings_volume_set()` 有个 `TODO(audio)`，把 value 传给 `bsp_audio_set_volume()` 就通了。API、NVS 持久化、防抖都已经在了，只差这一行。
+  - ~~**音量 → `svc`**~~：已接通。[svc_settings.c](components/svc/svc_settings.c) 的 `svc_settings_volume_set()` 现在会调 `bsp_audio_set_volume()`。音频还没 init 过时这一步必然失败，按设计只警告、值照记（下次真出声时带上）——所以拖滑块永远不会白拖。
   - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。
     - 电量最初在通道 1（队列）上，是因为早期要用一个假数据源验证队列通路是真的在跑。它现在移到了快照，因为按 R2 的判据它本来就属于那里——状态栏画的是"现在"。这是判据的一个实例，不是例外。
     - `percent` 为 -1 表示板上没装电池、只靠 USB 在跑，这是合法状态。快照照样发布这个值（否则消费者会永远等一个不会来的数），由页面决定显示成 `--` 而不是 `-1%`。

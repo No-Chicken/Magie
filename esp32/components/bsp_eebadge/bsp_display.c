@@ -32,7 +32,7 @@
 #include "display/lv_display_private.h"
 #endif
 
-#include "bsp_eebadge.h"
+#include "bsp_display.h"
 #include "bsp_private.h"
 #include "boards/board_select.h"
 
@@ -73,11 +73,6 @@ static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {
     {0x11, NULL, 0, 600},
     {0x29, NULL, 0, 0},
 };
-
-bool bsp_priv_display_ready(void)
-{
-    return s_panel_handle != NULL && s_io_handle != NULL;
-}
 
 /* ---- 亮度（CO5300 命令 0x51） ---- */
 esp_err_t bsp_display_brightness_set(int brightness_percent)

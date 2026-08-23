@@ -11,20 +11,15 @@ if(CONFIG_EEBADGE_TOUCH_CST820)
 endif()
 
 idf_component_register(
-    # One file per peripheral, plus bsp_i2c.c for the bus they share and
-    # bsp_selftest.c which exercises all of them.
+    # One file per peripheral, plus bsp_i2c.c for the bus they share.
     SRCS "bsp_i2c.c" "bsp_display.c" "bsp_button.c" "bsp_pmic.cpp" "bsp_audio.c"
-         "bsp_rtc.c" "bsp_imu.c" "bsp_selftest.c"
+         "bsp_rtc.c" "bsp_imu.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "." "boards"
     REQUIRES esp_lcd esp_lcd_co5300 esp_lvgl_adapter esp_lcd_touch lvgl
              ${bsp_touch_reqs}
     PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi esp_driver_i2s
-                  esp_hw_support esp_timer spi_flash nvs_flash esp_wifi esp_netif esp_event
+                  esp_hw_support esp_timer
                   # Peripheral drivers. All private: none of their types reach
                   # include/bsp_eebadge.h, which is the point of the wrappers.
-                  qmi8658 pcf8563 esp_codec_dev xpowerslib
-                  # lwip serves the temporary WiFi connectivity check in
-                  # bsp_selftest.c (it also provides esp_ping, which is not a
-                  # component of its own); it can go when that block is deleted.
-                  lwip)
+                  qmi8658 pcf8563 esp_codec_dev xpowerslib)

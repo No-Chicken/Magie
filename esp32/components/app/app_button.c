@@ -10,7 +10,7 @@
 #include "app_button.h"
 
 #include "app_bridge.h"
-#include "bsp_eebadge.h"
+#include "bsp_button.h"
 #include "esp_log.h"
 
 static const char *TAG = "app_button";

@@ -1,0 +1,128 @@
+/*
+ * PMIC：AXP2101（电量 / 充电 / VBUS / 关机）。
+ *
+ * 这颗芯片的 DCDC/ALDO 各路给面板、codec 和 SoC 供电，所以本 BSP 只读状态、只碰充电
+ * 和按键那几个寄存器，绝不动电压轨设置 —— bootloader 已经把它们配到能用的状态了。
+ *
+ * 电源键直接接在 PMIC 上，长按开/关机是硬件行为，固件既不参与也无法拦。
+ */
+#pragma once
+
+#include <stdbool.h>
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief PMIC 当前处于充电的哪个阶段。
+ *
+ * 之所以与 bsp_pmic_status_t::charging 分开报告：那个标志分不清「充满」和
+ * 「没插线」—— 两种情况它都是 false，而 UI 想给这两种画不同的图标。
+ */
+typedef enum {
+    BSP_PMIC_CHARGE_NONE = 0,  /**< 没在充（没插线，或被禁止）。 */
+    BSP_PMIC_CHARGE_TRICKLE,   /**< 涓流：电池深度放电过。       */
+    BSP_PMIC_CHARGE_PRE,       /**< 预充。                       */
+    BSP_PMIC_CHARGE_CC,        /**< 恒流：绝大部分电量在这一段。 */
+    BSP_PMIC_CHARGE_CV,        /**< 恒压：快满了。               */
+    BSP_PMIC_CHARGE_DONE,      /**< 已充满。                     */
+} bsp_pmic_charge_state_t;
+
+/** @brief 从 PMIC 读回来的电池和充电状态。 */
+typedef struct {
+    int  battery_percent;   /**< 0..100，检测不到电池时为 -1。 */
+    int  battery_mv;        /**< 电池电压（mV），取不到时为 0。 */
+    bool charging;          /**< 此刻正在充电。                 */
+    bool vbus_present;      /**< USB 供电已插入。               */
+    bool battery_connected;
+    bsp_pmic_charge_state_t charge_state;
+} bsp_pmic_status_t;
+
+/** @brief 拉起 PMIC 并使能它的测量通道。可重复调用。 */
+esp_err_t bsp_pmic_init(void);
+
+/** @brief 读当前的电池和充电状态。 */
+esp_err_t bsp_pmic_get_status(bsp_pmic_status_t *out);
+
+/** @brief 充电阶段对应的可读名字，给 UI / 日志用。 */
+const char *bsp_pmic_charge_state_str(bsp_pmic_charge_state_t state);
+
+/**
+ * @brief 打开 PMIC 自己的低电保护。
+ *
+ * 两个门限都由芯片在硬件里执行，所以固件跑挂了它们仍然有效 —— 这正是它的意义。
+ * 把锂电池过放是不可逆的损伤，而一个轮询任务不能算安全机制。
+ *
+ * @param warn_percent      低于此值触发告警 IRQ；会被夹到 5..20。
+ * @param shutdown_percent  低于此值 PMIC 直接断电；会被夹到 0..15。
+ *                          0 表示关掉这个断电门限。
+ */
+esp_err_t bsp_pmic_set_battery_protection(int warn_percent, int shutdown_percent);
+
+/**
+ * @brief 电源键要按住多久。与板子无关，取值是芯片自己的档位。
+ *
+ * 这些是 AXP2101 的离散寄存器值，不是自由计时器。按键直接接在 PMIC 上，所以两个
+ * 门限都由硬件执行、固件完全不参与 —— 这也是为什么固件根本读不到这个键时它们照样
+ * 生效（见 BSP_BUTTON_POWER）。
+ */
+typedef enum {
+    BSP_PMIC_PRESS_ON_128MS = 0,
+    BSP_PMIC_PRESS_ON_512MS,
+    BSP_PMIC_PRESS_ON_1S,
+    BSP_PMIC_PRESS_ON_2S,
+} bsp_pmic_press_on_t;
+
+typedef enum {
+    BSP_PMIC_PRESS_OFF_4S = 0,
+    BSP_PMIC_PRESS_OFF_6S,
+    BSP_PMIC_PRESS_OFF_8S,
+    BSP_PMIC_PRESS_OFF_10S,
+} bsp_pmic_press_off_t;
+
+/**
+ * @brief 设置电源键的长按门限。
+ *
+ * 两个值都存在 PMIC 的寄存器里，掉电后仍保留（PMIC 靠 VRTC 活着），但电池被物理
+ * 断开就会复位。所以要在开机流程里调它，而不是指望「设过一次就一直是那样」。
+ */
+esp_err_t bsp_pmic_set_key_timing(bsp_pmic_press_on_t on, bsp_pmic_press_off_t off);
+
+/**
+ * @brief 读回电源键的长按门限。两个指针都可以为 NULL。
+ */
+esp_err_t bsp_pmic_get_key_timing(bsp_pmic_press_on_t *on, bsp_pmic_press_off_t *off);
+
+/**
+ * @brief 设置充电限流，单位 mA。
+ *
+ * 会向下取整到芯片最近的档位（100..1000 mA，步进不均匀），因为向上取整会超过调用方
+ * 有意选定的上限 —— 那往往是一块小电芯的数据手册最大值。低于 100 mA 的值表示禁止
+ * 充电。
+ *
+ * 这个值要配着电芯来定：拿 1 A 去充一块小软包，就是它鼓包的原因。
+ *
+ * @param milliamps  0，或 100..1000。
+ */
+esp_err_t bsp_pmic_set_charge_current(int milliamps);
+
+/** @brief 读回充电限流（mA），失败返回 -1。 */
+int bsp_pmic_get_charge_current(void);
+
+/**
+ * @brief 给板子断电。成功时不会返回。
+ *
+ * 这是真的断电，不是睡眠：PMIC 会断开电池 FET，系统一直保持关闭，直到电源键或
+ * 充电器把它唤醒。
+ *
+ * 这块板子上电源键只有 PMIC 读得到、固件读不到，所以除了插充电器，唯一开机方式就是
+ * 按住它达到 bsp_pmic_set_key_timing() 设的开机门限。
+ */
+esp_err_t bsp_pmic_shutdown(void);
+
+#ifdef __cplusplus
+}
+#endif

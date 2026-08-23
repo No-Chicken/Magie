@@ -26,7 +26,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 
-#include "bsp_eebadge.h"
+#include "bsp_button.h"
 #include "bsp_private.h"
 #include "boards/board_select.h"
 

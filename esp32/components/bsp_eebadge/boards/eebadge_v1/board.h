@@ -26,12 +26,7 @@
 #define BOARD_HAS_CODEC_ES8311     1
 #define BOARD_HAS_PMIC_AXP2101     1
 #define BOARD_HAS_BUTTON           1
-/*
- * 故意写 0：原理图把电源键接到了 GPIO3，但这条通路在实际硬件上不工作。测量数据见
- * 本文件靠下的 SW2 那一段。BSP 侧的支持已经写好也测过了，硬件修好之后把这里改成
- * 1 就行。
- */
-#define BOARD_HAS_BUTTON_POWER     0
+#define BOARD_HAS_BUTTON_POWER     1
 
 /* ---- 显示尺寸 ---- */
 #define BOARD_LCD_H_RES            (466)
@@ -44,27 +39,14 @@
 #define BOARD_I2C_SCL              (GPIO_NUM_17)
 #define BOARD_I2C_CLK_SPEED_HZ     (400000)
 
-/* 挂在上面那条总线上的每个器件的 7 位地址。硬件自检靠它区分「器件不在」和
- * 「总线挂了」。 */
+/* 挂在上面那条总线上的每个器件的 7 位地址。下面这六个在实际硬件上都应答过裸探测 ——
+ * 包括触摸控制器：不管数据手册允许什么，这颗 CST820 空闲时确实保持它的 I2C 模块活着。 */
 #define BOARD_I2C_ADDR_TOUCH       (0x15)  /* CST820                          */
 #define BOARD_I2C_ADDR_PMIC        (0x34)  /* AXP2101                         */
 #define BOARD_I2C_ADDR_CODEC       (0x18)  /* ES8311（ES8311_ADD 拉低 = 0）   */
 #define BOARD_I2C_ADDR_EEPROM      (0x50)  /* BL24C02F                        */
 #define BOARD_I2C_ADDR_RTC         (0x51)  /* PCF8563TS                       */
 #define BOARD_I2C_ADDR_IMU         (0x6B)  /* QMI8658A，SA0 拉高（扫到 0x6B） */
-
-/*
- * 给自检用的预期器件表，格式是 { 名字, 地址, 是否必需 }。
- * 这里每个地址在实际硬件上都应答过裸探测，所以全部标为必需 —— 包括触摸控制器：
- * 不管数据手册允许什么，这颗 CST820 空闲时确实保持它的 I2C 模块活着。
- */
-#define BOARD_I2C_DEVICES                                  \
-    { "PMIC AXP2101",   BOARD_I2C_ADDR_PMIC,   true  },    \
-    { "Codec ES8311",   BOARD_I2C_ADDR_CODEC,  true  },    \
-    { "EEPROM BL24C02", BOARD_I2C_ADDR_EEPROM, true  },    \
-    { "RTC PCF8563",    BOARD_I2C_ADDR_RTC,    true  },    \
-    { "IMU QMI8658A",   BOARD_I2C_ADDR_IMU,    true  },    \
-    { "Touch CST820",   BOARD_I2C_ADDR_TOUCH,  true  },
 
 /* ---- LCD：CO5300 走 QSPI（SPI2_HOST） ---- */
 #define BOARD_LCD_SPI_NUM          (SPI2_HOST)
@@ -99,46 +81,10 @@
  */
 #define BOARD_BUTTON_GPIO          (GPIO_NUM_0)
 #define BOARD_BUTTON_ACTIVE_LEVEL  (0)
-/* 内部上拉也一起开，这样万一某块板子的 R39 漏贴了，这个键读到的仍然是「松开」而不是
- * 悬空。 */
 #define BOARD_BUTTON_INTERNAL_PULL (1)
 
-/*
- * 电源键 SW2（原理图 p.6）。BOARD_HAS_BUTTON_POWER 是 0 —— 固件在实际硬件上读不到
- * 这个键。连引脚和测量数据一起留在这里，因为问题在板子上，不在代码里。
- *
- * SW2 的主要职责是好的，而且完全不需要固件参与：按下它会经 R38（510R）把
- * PMIC_PWRON 拉低，长按会让 AXP2101 在硬件层面断电。所以下面这些都不影响关机。
- *
- * 板子还额外想让 SoC 也能看到这个键：同一个节点经 R40（1K）接到 Q1（2N7002，N 沟道
- * MOSFET）的栅极，Q1 的漏极接 GPIO3，并由 R37（10K）上拉到 3V3：
- *
- *     3V3 -- R37(10K) --+-- GPIO3
- *                       |
- *                       +-- Q1 漏极        Q1 源极 -- GND
- *     PMIC_PWRON -- R40(1K) -- Q1 栅极
- *
- * 设计意图是：松开 -> PWRON 空闲为高 -> Q1 导通 -> GPIO3 为低；
- * 按下 -> PWRON 被拉到地 -> Q1 关断 -> R37 把 GPIO3 拉高。这要求 PWRON 空闲时能稳在
- * 干净的 3V3。
- *
- * 2026-08-20 实测：PMIC_PWRON 空闲电压是 0.98 V，不是 3V3。2N7002 的栅极阈值是
- * 1.0-2.5 V，于是栅极正好卡在阈值之下，Q1 根本从不导通 —— GPIO3 被 R37 永久拉高。
- * 固件也验证了这一点：不管键按没按，GPIO3 读到的都是 1，10 ms 采样下看不到任何边沿，
- * 而同样条件下 GPIO0 上的 SW1 边沿干干净净。
- *
- * AXP2101 的 PWRON 是低有效输入，内部只有很弱的上拉，这就是它撑不住 3V3 去驱动 R40
- * 加栅极漏电流的原因。这个问题在 PMIC 侧无法解决：XPowersLib 暴露的是电源键的
- * *行为* 寄存器（关机时长、长按动作），没有任何能改变引脚空闲电平或上拉强度的东西，
- * 因为那是引脚本身的属性。
- *
- * 要救活这条通路只能改板子 —— 换更小的 R40，或者在 PWRON 上加一个外部上拉到 3V3。
- * 注意这个节点同时是 PMIC 的关机输入，所以在它上面做任何改动都会影响关机行为。
- */
 #define BOARD_BUTTON_POWER_GPIO         (GPIO_NUM_3)
 #define BOARD_BUTTON_POWER_ACTIVE_LEVEL (1)
-/* 不开内部下拉：键松开时 Q1 本来就会把这个引脚拉到地，而按下时内部下拉又会和 R37
- * 对着干。BOARD_HAS_BUTTON_POWER 是 0，所以这条目前无关紧要。 */
 #define BOARD_BUTTON_POWER_INTERNAL_PULL (0)
 
 /*

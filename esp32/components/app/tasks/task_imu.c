@@ -17,7 +17,7 @@
 #include "freertos/task.h"
 
 #include "app_bridge.h"
-#include "bsp_eebadge.h"
+#include "bsp_imu.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 

@@ -9,7 +9,7 @@
 
 #include "esp_log.h"
 
-#include "bsp_eebadge.h"
+#include "bsp_rtc.h"
 
 static const char *TAG = "svc_time";
 
