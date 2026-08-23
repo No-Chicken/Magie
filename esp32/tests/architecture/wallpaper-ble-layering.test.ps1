@@ -300,10 +300,10 @@ foreach ($member in $publishWorkspace) {
     }
 }
 if ($publishManifestBody -match (
-        'uint8_t\s+(?:bytes|readback)\s*\[\s*' +
+        'uint8_t\s+[A-Za-z_][A-Za-z0-9_]*\s*\[\s*' +
         'WALLPAPER_MANIFEST_SERIALIZED_BYTES\s*\]') -or
     $publishManifestBody -match
-        'wallpaper_manifest_t\s+decoded\s*;') {
+        'wallpaper_manifest_t\s+[A-Za-z_][A-Za-z0-9_]*\s*;') {
     throw 'Manifest publication scratch remains on the Worker call stack'
 }
 
