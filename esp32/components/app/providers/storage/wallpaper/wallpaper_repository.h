@@ -76,6 +76,7 @@ typedef struct {
     bool reservation_active;
     uint32_t reservation_expected_bytes;
     uint32_t reservation_protected_item_id;
+    uint32_t reservation_duplicate_item_id;
     uint32_t catalog_revision;
 } wallpaper_repository_t;
 
@@ -90,6 +91,7 @@ wallpaper_repository_space_t wallpaper_repository_space(
     const wallpaper_repository_t *repository, uint32_t protected_item_id);
 wallpaper_repository_reserve_result_t wallpaper_repository_reserve(
     wallpaper_repository_t *repository, uint32_t incoming_bytes,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
     uint32_t protected_item_id);
 bool wallpaper_repository_release_reservation(
     wallpaper_repository_t *repository);

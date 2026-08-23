@@ -704,7 +704,8 @@ wallpaper_transfer_result_t wallpaper_transfer_service_begin(
         memcpy(metadata.name, frame->name.bytes, metadata.name_length);
     }
     const bool begun = service->storage.begin(
-        service->storage.ctx, transfer_id, frame->total_length);
+        service->storage.ctx, transfer_id, frame->total_length,
+        metadata.sha256);
     const uint16_t repository_count =
         service->storage.repository_count(service->storage.ctx);
     if (repository_count <= service->repository_capacity) {

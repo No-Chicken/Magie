@@ -355,6 +355,75 @@ static bool scan_namespace(
     return eebadge_blob_list(blobs, scan_blob, scan);
 }
 
+static bool manifest_item_matches_content(
+    const wallpaper_manifest_item_t *item, size_t length,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES])
+{
+    return item->byte_length == length &&
+           memcmp(item->digest, digest, sizeof(item->digest)) == 0;
+}
+
+static bool manifest_items_have_same_content(
+    const wallpaper_manifest_item_t *left,
+    const wallpaper_manifest_item_t *right)
+{
+    return manifest_item_matches_content(
+        left, right->byte_length, right->digest);
+}
+
+static bool scanned_manifest_blob_is_valid(
+    const wallpaper_repository_t *repository,
+    const namespace_scan_t *scan, size_t index)
+{
+    if (repository == NULL || scan == NULL ||
+        index >= repository->manifest.item_count ||
+        !scan->referenced_seen[index]) {
+        return false;
+    }
+    const wallpaper_manifest_item_t *item =
+        &repository->manifest.items[index];
+    return scan->referenced_size[index] == item->byte_length &&
+           verify_blob(
+               &repository->blobs, item->blob_key,
+               item->byte_length, item->digest);
+}
+
+static bool retained_duplicate_blobs_are_valid(
+    const wallpaper_repository_t *repository,
+    const namespace_scan_t *scan)
+{
+    for (size_t keep = 0U;
+         keep < repository->manifest.item_count; ++keep) {
+        bool already_grouped = false;
+        for (size_t earlier = 0U; earlier < keep; ++earlier) {
+            if (manifest_items_have_same_content(
+                    &repository->manifest.items[earlier],
+                    &repository->manifest.items[keep])) {
+                already_grouped = true;
+                break;
+            }
+        }
+        if (already_grouped) {
+            continue;
+        }
+        bool duplicate = false;
+        for (size_t candidate = keep + 1U;
+             candidate < repository->manifest.item_count; ++candidate) {
+            if (manifest_items_have_same_content(
+                    &repository->manifest.items[keep],
+                    &repository->manifest.items[candidate])) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate &&
+            !scanned_manifest_blob_is_valid(repository, scan, keep)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 typedef enum {
     MANIFEST_LOAD_VALID = 0,
     MANIFEST_LOAD_ABSENT,
@@ -613,8 +682,10 @@ void wallpaper_repository_default_config(
     }
 }
 
-wallpaper_repository_space_t wallpaper_repository_space(
-    const wallpaper_repository_t *repository, uint32_t protected_item_id)
+static wallpaper_repository_space_t repository_space_with_content(
+    const wallpaper_repository_t *repository, uint32_t protected_item_id,
+    size_t duplicate_length,
+    const uint8_t duplicate_digest[WALLPAPER_REPOSITORY_SHA256_BYTES])
 {
     wallpaper_repository_space_t result = {0};
     if (repository == NULL) {
@@ -632,7 +703,10 @@ wallpaper_repository_space_t wallpaper_repository_space(
         const wallpaper_manifest_item_t *item =
             &repository->manifest.items[index];
         result.committed_blob_bytes += item->byte_length;
-        if (item->item_id != protected_item_id) {
+        if (item->item_id != protected_item_id &&
+            (duplicate_digest == NULL ||
+             !manifest_item_matches_content(
+                 item, duplicate_length, duplicate_digest))) {
             result.reclaimable_bytes += item->byte_length;
         }
     }
@@ -661,23 +735,56 @@ wallpaper_repository_space_t wallpaper_repository_space(
     return result;
 }
 
+wallpaper_repository_space_t wallpaper_repository_space(
+    const wallpaper_repository_t *repository, uint32_t protected_item_id)
+{
+    return repository_space_with_content(
+        repository, protected_item_id, 0U, NULL);
+}
+
+static void clear_reservation(wallpaper_repository_t *repository)
+{
+    repository->reservation_active = false;
+    repository->reservation_expected_bytes = 0U;
+    repository->reservation_protected_item_id = 0U;
+    repository->reservation_duplicate_item_id = 0U;
+}
+
 wallpaper_repository_reserve_result_t wallpaper_repository_reserve(
     wallpaper_repository_t *repository, uint32_t incoming_bytes,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
     uint32_t protected_item_id)
 {
     if (repository == NULL || incoming_bytes == 0U ||
-        incoming_bytes > WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES) {
+        incoming_bytes > WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES ||
+        digest == NULL) {
+        if (repository != NULL && !repository->reservation_active) {
+            clear_reservation(repository);
+        }
         return WALLPAPER_REPOSITORY_RESERVE_INVALID;
     }
     if (repository->reservation_active) {
         return WALLPAPER_REPOSITORY_RESERVE_BUSY;
     }
+    clear_reservation(repository);
     if (!cleanup_namespace(repository, &repository->manifest, NULL, NULL)) {
         repository->cleanup_pending = true;
         return WALLPAPER_REPOSITORY_RESERVE_IO;
     }
+    uint32_t duplicate_item_id = 0U;
+    for (size_t index = 0U;
+         index < repository->manifest.item_count; ++index) {
+        const wallpaper_manifest_item_t *item =
+            &repository->manifest.items[index];
+        if (manifest_item_matches_content(
+                item, incoming_bytes, digest)) {
+            duplicate_item_id = item->item_id;
+            break;
+        }
+    }
     const wallpaper_repository_space_t space =
-        wallpaper_repository_space(repository, protected_item_id);
+        repository_space_with_content(
+            repository, protected_item_id, incoming_bytes, digest);
     if (!space.geometry_valid) {
         return WALLPAPER_REPOSITORY_RESERVE_IO;
     }
@@ -690,7 +797,9 @@ wallpaper_repository_reserve_result_t wallpaper_repository_reserve(
              index < repository->manifest.item_count; ++index) {
             const wallpaper_manifest_item_t *item =
                 &repository->manifest.items[index];
-            if (item->item_id == protected_item_id) {
+            if (item->item_id == protected_item_id ||
+                manifest_item_matches_content(
+                    item, incoming_bytes, digest)) {
                 continue;
             }
             victims[index] = true;
@@ -731,7 +840,9 @@ wallpaper_repository_reserve_result_t wallpaper_repository_reserve(
             return WALLPAPER_REPOSITORY_RESERVE_IO;
         }
         const wallpaper_repository_space_t after =
-            wallpaper_repository_space(repository, protected_item_id);
+            repository_space_with_content(
+                repository, protected_item_id,
+                incoming_bytes, digest);
         if (!after.geometry_valid || after.free_bytes < required) {
             repository->cleanup_pending = !after.geometry_valid;
             return after.geometry_valid
@@ -742,19 +853,19 @@ wallpaper_repository_reserve_result_t wallpaper_repository_reserve(
     repository->reservation_active = true;
     repository->reservation_expected_bytes = incoming_bytes;
     repository->reservation_protected_item_id = protected_item_id;
+    repository->reservation_duplicate_item_id = duplicate_item_id;
     return WALLPAPER_REPOSITORY_RESERVE_OK;
 }
 
 bool wallpaper_repository_release_reservation(
     wallpaper_repository_t *repository)
 {
-    if (repository == NULL || !repository->reservation_active) {
+    if (repository == NULL) {
         return false;
     }
-    repository->reservation_active = false;
-    repository->reservation_expected_bytes = 0U;
-    repository->reservation_protected_item_id = 0U;
-    return true;
+    const bool was_active = repository->reservation_active;
+    clear_reservation(repository);
+    return was_active;
 }
 
 bool wallpaper_repository_open(
@@ -813,9 +924,14 @@ bool wallpaper_repository_open(
     if (!scan_namespace(blobs, &repository->manifest, NULL, &initial)) {
         return false;
     }
+    const bool duplicate_retainers_valid =
+        retained_duplicate_blobs_are_valid(repository, &initial);
     const bool duplicates_merged =
+        duplicate_retainers_valid &&
         wallpaper_manifest_merge_content_duplicates(
             &repository->manifest);
+    const bool duplicate_normalization_fail_closed =
+        !duplicate_retainers_valid;
     bool normalization_needed = duplicates_merged;
     char preserved_high_watermark[WALLPAPER_MANIFEST_BLOB_KEY_BYTES] = {0};
     const char *preserved_key = NULL;
@@ -835,7 +951,8 @@ bool wallpaper_repository_open(
         }
         normalization_needed = true;
     }
-    while (repository->manifest.item_count > config->custom_capacity) {
+    while (!duplicate_normalization_fail_closed &&
+           repository->manifest.item_count > config->custom_capacity) {
         memmove(
             &repository->manifest.items[0],
             &repository->manifest.items[1],
@@ -847,6 +964,7 @@ bool wallpaper_repository_open(
     repository->item_id_exhausted =
         repository->manifest.next_item_id == UINT32_MAX;
     const bool publish_normalization =
+        !duplicate_normalization_fail_closed &&
         normalization_needed && (!manifest_is_v1 || duplicates_merged);
     if (publish_normalization) {
         if (repository->manifest.generation == UINT64_MAX) {
@@ -856,6 +974,12 @@ bool wallpaper_repository_open(
         if (!publish_manifest(repository, &repository->manifest)) {
             return false;
         }
+    }
+    if (duplicate_normalization_fail_closed) {
+        build_entries(repository, &initial);
+        repository->cleanup_pending = initial.has_unreferenced;
+        repository->catalog_revision = 1U;
+        return true;
     }
     namespace_scan_t confirmed;
     const bool preserve_v1_durable =
@@ -886,8 +1010,7 @@ static size_t find_content_index(
          index < repository->manifest.item_count; ++index) {
         const wallpaper_manifest_item_t *item =
             &repository->manifest.items[index];
-        if (item->byte_length == length &&
-            memcmp(item->digest, digest, sizeof(item->digest)) == 0) {
+        if (manifest_item_matches_content(item, length, digest)) {
             return index;
         }
     }
@@ -963,6 +1086,14 @@ static bool commit_verified_staging(
     const size_t existing =
         find_content_index(repository, length, digest);
     if (existing != SIZE_MAX) {
+        namespace_scan_t confirmed;
+        if (!scan_namespace(
+                &repository->blobs, &repository->manifest,
+                NULL, &confirmed) ||
+            !scanned_manifest_blob_is_valid(
+                repository, &confirmed, existing)) {
+            return false;
+        }
         return commit_duplicate_staging(
             repository, staging_key, title, title_length,
             media, existing, item_id);
@@ -981,8 +1112,10 @@ static bool commit_verified_staging(
     while (proposed.item_count >= capacity) {
         size_t victim = 0U;
         while (victim < proposed.item_count &&
-               proposed.items[victim].item_id ==
-                   repository->reservation_protected_item_id) {
+               (proposed.items[victim].item_id ==
+                    repository->reservation_protected_item_id ||
+                proposed.items[victim].item_id ==
+                    repository->reservation_duplicate_item_id)) {
             ++victim;
         }
         if (victim == proposed.item_count) {
@@ -1261,6 +1394,7 @@ bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository)
     if (repository == NULL) {
         return false;
     }
+    clear_reservation(repository);
     if (!cleanup_namespace(repository, NULL, NULL, NULL)) {
         return false;
     }
@@ -1277,9 +1411,6 @@ bool wallpaper_repository_factory_reset(wallpaper_repository_t *repository)
     wallpaper_manifest_initialize(&repository->manifest);
     repository->item_id_exhausted = false;
     repository->cleanup_pending = false;
-    repository->reservation_active = false;
-    repository->reservation_expected_bytes = 0U;
-    repository->reservation_protected_item_id = 0U;
     repository->hidden_builtin_mask = 0U;
     repository->active_manifest_slot = 0U;
     memset(repository->custom, 0, sizeof(repository->custom));

@@ -491,6 +491,20 @@ add_custom_target(wallpaper_rebind_service_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_rebind_service_test>
     DEPENDS wallpaper_rebind_service_test)
 
+add_library(wp_xfer_repo_support STATIC
+    fakes/fake_wallpaper_storage.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_manifest.c
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper/wallpaper_repository.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
+target_compile_features(wp_xfer_repo_support PRIVATE c_std_11)
+target_compile_options(wp_xfer_repo_support PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wp_xfer_repo_support PRIVATE
+    fakes
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
+
 add_executable(wallpaper_transfer_service_test
     wallpaper_transfer_service_test.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_protocol.c
@@ -500,7 +514,13 @@ target_compile_features(wallpaper_transfer_service_test PRIVATE c_std_11)
 target_compile_options(wallpaper_transfer_service_test PRIVATE
     -Wall -Wextra -Werror)
 target_include_directories(wallpaper_transfer_service_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper)
+    fakes
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
+target_link_libraries(
+    wallpaper_transfer_service_test PRIVATE wp_xfer_repo_support)
 
 add_custom_target(wallpaper_transfer_service_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_transfer_service_test>

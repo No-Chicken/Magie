@@ -636,10 +636,13 @@ if ($task -notmatch (
     throw 'Task-side catalog refresh is not retryable under command backpressure'
 }
 if ($worker -notmatch (
-        '(?s)static\s+bool\s+publish_catalog_invalidation\s*\(.*?' +
-        'if\s*\(\s*!publish_catalog_result\s*\(.*?' +
-        'return\s+false\s*;.*?' +
+        '(?s)static\s+bool\s+wallpaper_io_catalog_invalidation_publish\s*\(.*?' +
+        '!emit\s*\(.*?return\s+false\s*;.*?' +
         'wallpaper_io_catalog_invalidation_delivered') -or
+    $worker -notmatch (
+        '(?s)static\s+bool\s+publish_catalog_invalidation\s*\(.*?' +
+        'wallpaper_io_catalog_invalidation_publish.*?' +
+        'emit_catalog_invalidation_result') -or
     $worker -notmatch (
         '(?s)static\s+void\s+worker_task\s*\(.*?' +
         'publish_catalog_invalidation\s*\(\s*worker\s*\)') -or
@@ -653,6 +656,22 @@ if ($worker -notmatch (
         'TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED.*?' +
         'TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT.*?' +
         'wallpaper_io_catalog_commit_delivery_complete') -or
+    $worker -notmatch (
+        '(?s)static\s+bool\s+' +
+        'wallpaper_io_commit_verified_media_observing_revision\s*\(.*?' +
+        'revision_before.*?wallpaper_io_commit_verified_media.*?' +
+        'revision_after.*?WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT') -or
+    $worker -notmatch (
+        '(?s)static\s+bool\s+storage_commit\s*\(.*?' +
+        'wallpaper_io_commit_verified_media_observing_revision.*?' +
+        'storage_repository_catalog_revision.*?' +
+        'worker->catalog_invalidation') -or
+    $worker -notmatch (
+        '(?s)static\s+void\s+handle_control_frame\s*\(.*?' +
+        'frame\.opcode\s*==\s*WALLPAPER_OP_COMMIT.*?' +
+        'wallpaper_transfer_service_commit.*?' +
+        'publish_transfer_state.*?' +
+        'wallpaper_io_catalog_commit_response_complete') -or
     $worker -notmatch (
         '(?s)static\s+bool\s+perform_factory_reset\s*\(.*?' +
         'wallpaper_repository_factory_reset.*?' +

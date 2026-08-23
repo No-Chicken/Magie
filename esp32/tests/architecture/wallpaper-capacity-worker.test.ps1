@@ -47,6 +47,15 @@ Assert-Contains 'WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED'
 Assert-Contains 'wallpaper_io_auth_loss_apply('
 Assert-Contains 'wallpaper_ble_transport_revoke_authorized_event('
 
+if ($source -notmatch (
+        '(?s)static\s+bool\s+storage_begin\s*\(.*?' +
+        'const\s+uint8_t\s+sha256\s*\[\s*WALLPAPER_SHA256_BYTES\s*\].*?' +
+        'wallpaper_repository_reserve\s*\(.*?' +
+        'total_length\s*,\s*sha256\s*,\s*' +
+        'task_wallpaper_selected_item_id\s*\(\s*worker->business\s*\)')) {
+    throw 'Wallpaper BEGIN digest does not reach repository reservation'
+}
+
 foreach ($shape in @(
     'wallpaper_projection_catalog_view_t',
     'wallpaper_projection_slot_at_fn',

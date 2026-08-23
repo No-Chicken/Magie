@@ -1687,6 +1687,66 @@ static void wallpaper_io_catalog_commit_delivery_complete(
             catalog_revision);
     }
 }
+
+typedef uint32_t (*wallpaper_io_catalog_revision_fn)(void *ctx);
+typedef bool (*wallpaper_io_catalog_invalidation_emit_fn)(
+    void *ctx, wallpaper_io_catalog_invalidation_reason_t reason,
+    uint32_t catalog_revision);
+
+static bool wallpaper_io_commit_verified_media_observing_revision(
+    const wallpaper_commit_metadata_t *metadata, void *ctx,
+    wallpaper_io_commit_static_fn commit_static,
+    wallpaper_io_commit_media_fn commit_media,
+    wallpaper_io_catalog_revision_fn catalog_revision,
+    wallpaper_io_catalog_invalidation_t *invalidation,
+    uint32_t *item_id)
+{
+    if (catalog_revision == NULL || invalidation == NULL) {
+        return false;
+    }
+    const uint32_t revision_before = catalog_revision(ctx);
+    const bool committed = wallpaper_io_commit_verified_media(
+        metadata, ctx, commit_static, commit_media, item_id);
+    const uint32_t revision_after = catalog_revision(ctx);
+    if (revision_after != revision_before) {
+        wallpaper_io_catalog_invalidation_latch(
+            invalidation, WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT,
+            revision_after);
+    }
+    return committed;
+}
+
+static bool wallpaper_io_catalog_invalidation_publish(
+    wallpaper_io_catalog_invalidation_t *invalidation,
+    wallpaper_io_catalog_invalidation_emit_fn emit, void *ctx)
+{
+    if (!wallpaper_io_catalog_invalidation_pending(invalidation)) {
+        return true;
+    }
+    if (emit == NULL ||
+        !emit(
+            ctx, invalidation->reason,
+            invalidation->catalog_revision)) {
+        return false;
+    }
+    wallpaper_io_catalog_invalidation_delivered(invalidation);
+    return true;
+}
+
+static bool wallpaper_io_catalog_commit_response_complete(
+    const wallpaper_status_frame_t *status,
+    wallpaper_io_catalog_invalidation_t *invalidation,
+    wallpaper_io_catalog_invalidation_emit_fn emit, void *ctx)
+{
+    if (status == NULL) {
+        return false;
+    }
+    if (status->state == WALLPAPER_STATE_COMMITTED) {
+        return true;
+    }
+    return wallpaper_io_catalog_invalidation_publish(
+        invalidation, emit, ctx);
+}
 #endif
 
 #ifndef WALLPAPER_IO_WORKER_HOST_TEST
@@ -1846,8 +1906,16 @@ static uint16_t storage_repository_count(void *ctx)
     return repository_count(ctx);
 }
 
+static uint32_t storage_repository_catalog_revision(void *ctx)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    return wallpaper_repository_catalog_revision(
+        &worker->repository);
+}
+
 static bool storage_begin(
-    void *ctx, uint32_t transfer_id, uint32_t total_length)
+    void *ctx, uint32_t transfer_id, uint32_t total_length,
+    const uint8_t sha256[WALLPAPER_SHA256_BYTES])
 {
     (void)transfer_id;
     wallpaper_io_worker_t *worker = ctx;
@@ -1863,6 +1931,7 @@ static bool storage_begin(
     const wallpaper_repository_reserve_result_t reserved =
         wallpaper_repository_reserve(
             &worker->repository, total_length,
+            sha256,
             task_wallpaper_selected_item_id(worker->business));
     const uint32_t revision_after =
         wallpaper_repository_catalog_revision(
@@ -2017,9 +2086,11 @@ static bool storage_commit(
         worker->last_storage_error = current_blob_error(worker);
         return false;
     }
-    const bool committed = wallpaper_io_commit_verified_media(
-        metadata, worker, commit_static_staging, commit_media_staging,
-        item_id);
+    const bool committed =
+        wallpaper_io_commit_verified_media_observing_revision(
+            metadata, worker, commit_static_staging,
+            commit_media_staging, storage_repository_catalog_revision,
+            &worker->catalog_invalidation, item_id);
     if (!committed) {
         worker->last_storage_error = current_blob_error(worker);
     }
@@ -2077,33 +2148,32 @@ static bool publish_catalog_result(
                worker->business, result);
 }
 
-static bool publish_catalog_invalidation(
-    wallpaper_io_worker_t *worker)
+static bool emit_catalog_invalidation_result(
+    void *ctx, wallpaper_io_catalog_invalidation_reason_t reason,
+    uint32_t catalog_revision)
 {
-    if (!wallpaper_io_catalog_invalidation_pending(
-            &worker->catalog_invalidation)) {
-        return true;
-    }
+    wallpaper_io_worker_t *worker = ctx;
     task_wallpaper_worker_result_t result = {
         .type = TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
         .payload.catalog_invalidation = {
-            .reason = worker->catalog_invalidation.reason ==
+            .reason = reason ==
                     WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET
                 ? TASK_WALLPAPER_CATALOG_INVALIDATED_FACTORY_RESET
-                : worker->catalog_invalidation.reason ==
-                          WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT
+                : reason == WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT
                       ? TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT
                       : TASK_WALLPAPER_CATALOG_INVALIDATED_RESERVE_EVICTION,
-            .catalog_revision =
-                worker->catalog_invalidation.catalog_revision,
+            .catalog_revision = catalog_revision,
         },
     };
-    if (!publish_catalog_result(worker, &result)) {
-        return false;
-    }
-    wallpaper_io_catalog_invalidation_delivered(
-        &worker->catalog_invalidation);
-    return true;
+    return publish_catalog_result(worker, &result);
+}
+
+static bool publish_catalog_invalidation(
+    wallpaper_io_worker_t *worker)
+{
+    return wallpaper_io_catalog_invalidation_publish(
+        &worker->catalog_invalidation,
+        emit_catalog_invalidation_result, worker);
 }
 
 static bool publish_radio_result(
@@ -2870,6 +2940,9 @@ static void handle_control_frame(
                 frame.version, now_seconds());
         (void)publish_wire_status(worker, &status);
         publish_transfer_state(worker, &status);
+        (void)wallpaper_io_catalog_commit_response_complete(
+            &status, &worker->catalog_invalidation,
+            emit_catalog_invalidation_result, worker);
         release_transfer_owner_if_no_staging(worker);
         (void)refresh_storage_info(worker);
     } else if (frame.opcode == WALLPAPER_OP_ABORT) {

@@ -52,7 +52,9 @@ typedef struct {
 } wallpaper_media_validator_port_t;
 
 typedef struct {
-    bool (*begin)(void *ctx, uint32_t transfer_id, uint32_t total_length);
+    bool (*begin)(
+        void *ctx, uint32_t transfer_id, uint32_t total_length,
+        const uint8_t sha256[WALLPAPER_SHA256_BYTES]);
     bool (*append)(void *ctx, uint32_t offset,
                    const uint8_t *bytes, uint16_t length);
     bool (*sync)(void *ctx);
