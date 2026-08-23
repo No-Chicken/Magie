@@ -1853,12 +1853,6 @@ wallpaper_io_storage_blob_error(
                : WALLPAPER_TRANSFER_STORAGE_IO;
 }
 
-static uint32_t wallpaper_io_storage_catalog_revision(void *ctx)
-{
-    const wallpaper_io_storage_adapter_t *adapter = ctx;
-    return wallpaper_repository_catalog_revision(adapter->repository);
-}
-
 static bool wallpaper_io_storage_begin_adapter(
     wallpaper_io_storage_adapter_t *adapter, uint32_t total_length,
     const uint8_t sha256[WALLPAPER_SHA256_BYTES],
@@ -1954,28 +1948,42 @@ static size_t wallpaper_io_storage_read_adapter(
     return length;
 }
 
-static bool wallpaper_io_storage_commit_static(
-    void *ctx, const wallpaper_commit_metadata_t *metadata,
-    uint32_t *item_id)
+static wallpaper_repository_commit_result_t
+wallpaper_io_storage_commit_repository_observing_revision(
+    wallpaper_io_storage_adapter_t *adapter,
+    const wallpaper_commit_metadata_t *metadata, uint32_t *item_id)
 {
-    wallpaper_io_storage_adapter_t *adapter = ctx;
     char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
     memcpy(title, metadata->name, metadata->name_length);
-    return wallpaper_repository_commit_verified_staging(
-        adapter->repository, adapter->staging_key, title,
-        metadata->total_length, metadata->sha256, item_id);
-}
-
-static bool wallpaper_io_storage_commit_media(
-    void *ctx, const wallpaper_commit_metadata_t *metadata,
-    const wallpaper_repository_media_t *media, uint32_t *item_id)
-{
-    wallpaper_io_storage_adapter_t *adapter = ctx;
-    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
-    memcpy(title, metadata->name, metadata->name_length);
-    return wallpaper_repository_commit_verified_media_staging(
-        adapter->repository, adapter->staging_key, title,
-        metadata->total_length, metadata->sha256, media, item_id);
+    const uint32_t revision_before =
+        wallpaper_repository_catalog_revision(adapter->repository);
+    wallpaper_repository_commit_result_t result;
+    if (metadata->media_kind == WALLPAPER_PROTOCOL_MEDIA_ANIMATION) {
+        const wallpaper_repository_media_t media = {
+            .kind = WALLPAPER_MEDIA_ANIMATION,
+            .package_version = metadata->package_version,
+            .frame_count = metadata->frame_count,
+            .duration_ticks = metadata->total_duration_ticks,
+        };
+        result =
+            wallpaper_repository_commit_verified_media_staging_result(
+                adapter->repository, adapter->staging_key, title,
+                metadata->total_length, metadata->sha256,
+                &media, item_id);
+    } else {
+        result = wallpaper_repository_commit_verified_staging_result(
+            adapter->repository, adapter->staging_key, title,
+            metadata->total_length, metadata->sha256, item_id);
+    }
+    const uint32_t revision_after =
+        wallpaper_repository_catalog_revision(adapter->repository);
+    if (revision_after != revision_before) {
+        wallpaper_io_catalog_invalidation_latch(
+            adapter->catalog_invalidation,
+            WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT,
+            revision_after);
+    }
+    return result;
 }
 
 static wallpaper_transfer_storage_commit_result_t
@@ -2008,20 +2016,20 @@ wallpaper_io_storage_commit_adapter(
         *adapter->last_error = error;
         return WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING;
     }
-    const bool committed =
-        wallpaper_io_commit_verified_media_observing_revision(
-            metadata, adapter, wallpaper_io_storage_commit_static,
-            wallpaper_io_storage_commit_media,
-            wallpaper_io_storage_catalog_revision,
-            adapter->catalog_invalidation, item_id);
-    if (!committed) {
+    const wallpaper_repository_commit_result_t commit_result =
+        wallpaper_io_storage_commit_repository_observing_revision(
+            adapter, metadata, item_id);
+    if (commit_result != WALLPAPER_REPOSITORY_COMMIT_SUCCEEDED) {
         const wallpaper_transfer_storage_error_t error =
             wallpaper_io_storage_blob_error(adapter);
         *item_id = 0U;
         (void)wallpaper_repository_release_reservation(
             adapter->repository);
         *adapter->last_error = error;
-        return WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING;
+        return commit_result ==
+                       WALLPAPER_REPOSITORY_COMMIT_FAILED_STAGING_PRESERVED
+                   ? WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING
+                   : WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_STAGING_UNCONFIRMED;
     }
     return WALLPAPER_TRANSFER_STORAGE_COMMIT_SUCCEEDED;
 }

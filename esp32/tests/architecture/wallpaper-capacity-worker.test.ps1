@@ -5,6 +5,9 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
 $source = Get-Content -Raw -LiteralPath $workerPath
+$repositoryPath = Join-Path $projectRoot (
+    'components/app/providers/storage/wallpaper/wallpaper_repository.c')
+$repositorySource = Get-Content -Raw -LiteralPath $repositoryPath
 $taskPath = Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c'
 $taskSource = Get-Content -Raw -LiteralPath $taskPath
 $appCMakePath = Join-Path $projectRoot 'components/app/CMakeLists.txt'
@@ -58,6 +61,41 @@ if ($source -notmatch (
         'total_length\s*,\s*sha256\s*,\s*' +
         'task_wallpaper_selected_item_id\s*\(\s*worker->business\s*\)')) {
     throw 'Wallpaper BEGIN digest does not reach repository reservation'
+}
+if ($repositorySource -notmatch (
+        '(?s)wallpaper_repository_reserve\s*\(.*?' +
+        'clear_reservation\s*\(\s*repository\s*\).*?' +
+        'item_id_exhausted.*?manifest\.generation\s*==\s*UINT64_MAX.*?' +
+        'WALLPAPER_REPOSITORY_RESERVE_FULL.*?' +
+        'admission_has_item_slot_or_victims\s*\(.*?' +
+        'WALLPAPER_REPOSITORY_RESERVE_FULL.*?' +
+        'cleanup_namespace') -or
+    $repositorySource -notmatch (
+        '(?s)wallpaper_repository_reserve\s*\(.*?' +
+        'listed_blob_size\s*\(.*?actual_bytes.*?' +
+        'reclaimed\s*\+=\s*actual_bytes.*?' +
+        'reclaimed\s*<.*?WALLPAPER_REPOSITORY_RESERVE_FULL.*?' +
+        'publish_manifest') -or
+    $repositorySource -notmatch (
+        '(?s)commit_verified_staging\s*\(.*?' +
+        'while\s*\(\s*proposed\.item_count\s*>=\s*capacity\s*\).*?' +
+        'WALLPAPER_REPOSITORY_COMMIT_FAILED_STAGING_PRESERVED.*?' +
+        'eebadge_blob_adopt.*?publish_manifest.*?' +
+        'rollback_adopted_staging')) {
+    throw 'Wallpaper admission, actual reclaim, or pre-adopt rollback safety regressed'
+}
+if ($repositorySource -notmatch (
+        '(?s)commit_duplicate_staging\s*\(.*?' +
+        'availability_changed\s*=\s*!custom->available.*?' +
+        'custom->available\s*=\s*true.*?' +
+        'advance_catalog_revision') -or
+    $repositorySource -notmatch (
+        '(?s)normalization_generation_exhausted\s*=.*?' +
+        'manifest\.generation\s*==\s*UINT64_MAX.*?' +
+        'normalization_fail_closed.*?' +
+        'repository->manifest\s*=\s*durable_manifest.*?' +
+        'build_entries\s*\(\s*repository\s*,\s*&initial\s*\)')) {
+    throw 'Wallpaper duplicate recovery or max-generation fail-closed open regressed'
 }
 
 foreach ($shape in @(

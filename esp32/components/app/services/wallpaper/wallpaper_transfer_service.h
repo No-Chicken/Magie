@@ -29,6 +29,11 @@ typedef enum {
      * but deliberately did not unlink physical staging if it still exists.
      */
     WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING,
+    /*
+     * The provider released access/reservation but cannot confirm the original
+     * staging key survived. Durable recovery content may remain elsewhere.
+     */
+    WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_STAGING_UNCONFIRMED,
 } wallpaper_transfer_storage_commit_result_t;
 
 typedef enum {

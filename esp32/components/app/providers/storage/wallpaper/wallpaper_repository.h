@@ -44,6 +44,18 @@ typedef enum {
     WALLPAPER_REPOSITORY_RESERVE_INVALID,
 } wallpaper_repository_reserve_result_t;
 
+typedef enum {
+    WALLPAPER_REPOSITORY_COMMIT_SUCCEEDED = 0,
+    /* Failure with the original staging key confirmed durable for retry. */
+    WALLPAPER_REPOSITORY_COMMIT_FAILED_STAGING_PRESERVED,
+    /*
+     * Failure where the original staging key cannot be confirmed. The caller
+     * must not unlink: an adopted orphan may be the only durable recovery
+     * copy and is left for repository-open namespace cleanup.
+     */
+    WALLPAPER_REPOSITORY_COMMIT_FAILED_STAGING_UNCONFIRMED,
+} wallpaper_repository_commit_result_t;
+
 typedef struct {
     uint64_t total_bytes;
     uint64_t used_bytes;
@@ -103,14 +115,28 @@ bool wallpaper_repository_add(
 /*
  * Atomically adopts a durable staging blob whose length and digest have
  * already been verified by the caller. The source key is consumed on
- * success, avoiding a second whole-image copy through RAM and SPIFFS.
+ * success, avoiding a second whole-image copy through RAM and SPIFFS. The
+ * result variants distinguish a confirmed retryable staging key from a
+ * failure where only unreferenced durable recovery content may remain.
  */
 bool wallpaper_repository_commit_verified_staging(
     wallpaper_repository_t *repository, const char *staging_key,
     const char *title, size_t length,
     const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
     uint32_t *item_id);
+wallpaper_repository_commit_result_t
+wallpaper_repository_commit_verified_staging_result(
+    wallpaper_repository_t *repository, const char *staging_key,
+    const char *title, size_t length,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
+    uint32_t *item_id);
 bool wallpaper_repository_commit_verified_media_staging(
+    wallpaper_repository_t *repository, const char *staging_key,
+    const char *title, size_t length,
+    const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],
+    const wallpaper_repository_media_t *media, uint32_t *item_id);
+wallpaper_repository_commit_result_t
+wallpaper_repository_commit_verified_media_staging_result(
     wallpaper_repository_t *repository, const char *staging_key,
     const char *title, size_t length,
     const uint8_t digest[WALLPAPER_REPOSITORY_SHA256_BYTES],

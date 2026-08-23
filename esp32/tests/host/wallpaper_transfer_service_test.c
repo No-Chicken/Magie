@@ -3262,6 +3262,7 @@ typedef struct {
     wallpaper_io_catalog_invalidation_reason_t emitted_reason;
     uint32_t emitted_revision;
     bool invalidation_delivery_allowed;
+    wallpaper_transfer_storage_commit_result_t storage_commit_result;
 } repository_transfer_fixture_t;
 
 static bool repository_stream_close(void *ctx)
@@ -3396,8 +3397,9 @@ static wallpaper_transfer_storage_commit_result_t repository_storage_commit(
     repository_transfer_fixture_t *fixture = ctx;
     wallpaper_io_storage_adapter_t adapter =
         repository_storage_adapter(fixture);
-    return wallpaper_io_storage_commit_adapter(
+    fixture->storage_commit_result = wallpaper_io_storage_commit_adapter(
         &adapter, metadata, item_id);
+    return fixture->storage_commit_result;
 }
 
 static bool repository_storage_abort(void *ctx)
@@ -4016,6 +4018,8 @@ static void test_real_repository_canonical_preflight_failures_preserve_staging(v
             status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_IO,
             WALLPAPER_CANONICAL_TOTAL_LENGTH);
         assert(status.item_id == 0U);
+        assert(fixture.storage_commit_result ==
+               WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING);
         assert(memcmp(
                    &fixture.repository.manifest, &manifest_before,
                    sizeof(manifest_before)) == 0);
@@ -4074,6 +4078,8 @@ static void test_real_repository_canonical_preflight_failures_preserve_staging(v
             status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_IO,
             begin.total_length);
         assert(status.item_id == 0U);
+        assert(fixture.storage_commit_result ==
+               WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING);
         assert(memcmp(
                    &fixture.repository.manifest, &manifest_before,
                    sizeof(manifest_before)) == 0);
@@ -4089,6 +4095,238 @@ static void test_real_repository_canonical_preflight_failures_preserve_staging(v
         assert(fixture.invalidation_attempts == 0U);
         assert(fixture.event_sequence_length == 4U);
         assert(memcmp(fixture.event_sequence, "WTFR", 4U) == 0);
+    }
+}
+
+static void test_real_worker_rollback_failure_reports_unconfirmed_staging(void)
+{
+    repository_transfer_fixture_t fixture;
+    initialize_repository_fixture(&fixture);
+    fixture.selected_item_id = repository_seed_animation(
+        &fixture, "Selected", 'x', 104U,
+        k_animation_104_x_digest);
+    assert(fixture.selected_item_id == 1U);
+    fake_wallpaper_storage_set_geometry(
+        &fixture.backend, UINT64_C(7) * 1024U * 1024U);
+    fixture.upload_prefix = k_zero_prefix;
+    fixture.upload_prefix_length = sizeof(k_zero_prefix);
+    initialize_repository_transfer_service(&fixture);
+    const wallpaper_manifest_t manifest_before =
+        fixture.repository.manifest;
+    wallpaper_begin_frame_t begin = valid_begin();
+    (void)repository_begin_and_publish(
+        &fixture, TEST_TRANSFER_ID, &begin, 10U);
+    repository_send_upload(
+        &fixture, TEST_TRANSFER_ID, begin.total_length, false);
+    static const fake_wallpaper_failure_t failures[] = {
+        FAKE_WALLPAPER_FAIL_PUBLISH,
+        FAKE_WALLPAPER_FAIL_IMMUTABLE_RENAME,
+    };
+    fake_wallpaper_storage_fail_sequence(
+        &fixture.backend, failures,
+        sizeof(failures) / sizeof(failures[0]));
+
+    repository_event_reset(&fixture);
+    const wallpaper_status_frame_t status = repository_handle_commit(
+        &fixture, TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V1, 16U);
+
+    assert_error(
+        status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_IO,
+        begin.total_length);
+    assert(status.item_id == 0U);
+    assert(fixture.storage_commit_result ==
+           WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_STAGING_UNCONFIRMED);
+    assert(memcmp(
+               &fixture.repository.manifest, &manifest_before,
+               sizeof(manifest_before)) == 0);
+    assert(wallpaper_repository_custom_count(
+               &fixture.repository) == 1U);
+    assert(fake_wallpaper_storage_blob_exists(
+        &fixture.backend, "wp_00000001.bin"));
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.backend, WALLPAPER_IO_UPLOAD_KEY));
+    const fake_wallpaper_blob_t *orphan = repository_blob(
+        &fixture, "wp_00000002.bin");
+    assert(orphan != NULL);
+    assert(orphan->durable);
+    assert(orphan->zero_padded);
+    assert(orphan->length == begin.total_length);
+    assert(orphan->stored_length == sizeof(k_zero_prefix));
+    assert(memcmp(
+               orphan->bytes, k_zero_prefix,
+               sizeof(k_zero_prefix)) == 0);
+    assert_repository_reservation_cleared(&fixture.repository);
+    assert(!fixture.service.staging_live);
+    assert(!fixture.service.cleanup_pending);
+    assert(fixture.service.transfer_id == 0U);
+    assert(fixture.service.owner_identity_length == 0U);
+    assert(fixture.invalidation_attempts == 0U);
+    assert(fixture.event_sequence_length == 4U);
+    assert(memcmp(fixture.event_sequence, "WTFR", 4U) == 0);
+}
+
+static void test_real_worker_new_content_publish_failures_restore_staging(void)
+{
+    static const fake_wallpaper_failure_t failures[] = {
+        FAKE_WALLPAPER_FAIL_MANIFEST_WRITE,
+        FAKE_WALLPAPER_FAIL_MANIFEST_READBACK,
+        FAKE_WALLPAPER_FAIL_PUBLISH,
+    };
+    for (size_t failure = 0U;
+         failure < sizeof(failures) / sizeof(failures[0]); ++failure) {
+        repository_transfer_fixture_t fixture;
+        initialize_repository_fixture(&fixture);
+        fixture.selected_item_id = repository_seed_animation(
+            &fixture, "Selected", 'x', 104U,
+            k_animation_104_x_digest);
+        assert(fixture.selected_item_id == 1U);
+        fake_wallpaper_storage_set_geometry(
+            &fixture.backend, UINT64_C(7) * 1024U * 1024U);
+        fixture.upload_prefix = k_zero_prefix;
+        fixture.upload_prefix_length = sizeof(k_zero_prefix);
+        initialize_repository_transfer_service(&fixture);
+        const wallpaper_manifest_t manifest_before =
+            fixture.repository.manifest;
+        wallpaper_begin_frame_t begin = valid_begin();
+        (void)repository_begin_and_publish(
+            &fixture, TEST_TRANSFER_ID, &begin, 10U);
+        repository_send_upload(
+            &fixture, TEST_TRANSFER_ID,
+            begin.total_length, false);
+        fake_wallpaper_storage_fail_once(
+            &fixture.backend, failures[failure]);
+
+        repository_event_reset(&fixture);
+        const wallpaper_status_frame_t status =
+            repository_handle_commit(
+                &fixture, TEST_TRANSFER_ID,
+                WALLPAPER_PROTOCOL_VERSION_V1, 16U);
+
+        assert_error(
+            status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_IO,
+            begin.total_length);
+        assert(status.item_id == 0U);
+        assert(fixture.storage_commit_result ==
+               WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING);
+        assert(memcmp(
+                   &fixture.repository.manifest, &manifest_before,
+                   sizeof(manifest_before)) == 0);
+        assert(wallpaper_repository_custom_count(
+                   &fixture.repository) == 1U);
+        assert(wallpaper_repository_custom_at(
+                   &fixture.repository, 0U)->item_id ==
+               fixture.selected_item_id);
+        assert(fake_wallpaper_storage_blob_exists(
+            &fixture.backend, "wp_00000001.bin"));
+        assert(!fake_wallpaper_storage_blob_exists(
+            &fixture.backend, "wp_00000002.bin"));
+        assert_repository_staging_durable(
+            &fixture, k_zero_prefix, sizeof(k_zero_prefix),
+            begin.total_length);
+        assert_repository_reservation_cleared(&fixture.repository);
+        assert(!fixture.service.staging_live);
+        assert(!fixture.service.cleanup_pending);
+        assert(fixture.service.transfer_id == 0U);
+        assert(fixture.service.owner_identity_length == 0U);
+        assert(fixture.invalidation_attempts == 0U);
+        assert(fixture.event_sequence_length == 4U);
+        assert(memcmp(fixture.event_sequence, "WTFR", 4U) == 0);
+    }
+}
+
+static void test_real_worker_selected_only_full_slot_rejects_begin(void)
+{
+    repository_transfer_fixture_t fixture;
+    initialize_repository_fixture(&fixture);
+    fixture.selected_item_id = repository_seed_animation(
+        &fixture, "Selected", 'x', 104U,
+        k_animation_104_x_digest);
+    assert(fixture.selected_item_id == 1U);
+    fixture.repository.config.custom_capacity = 1U;
+    fake_wallpaper_storage_set_geometry(
+        &fixture.backend, UINT64_C(7) * 1024U * 1024U);
+    fixture.upload_prefix = k_zero_prefix;
+    fixture.upload_prefix_length = sizeof(k_zero_prefix);
+    initialize_repository_transfer_service(&fixture);
+    const wallpaper_manifest_t manifest_before =
+        fixture.repository.manifest;
+    wallpaper_begin_frame_t begin = valid_begin();
+
+    const wallpaper_status_frame_t status = require_status(
+        wallpaper_transfer_service_begin(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            &begin, 10U));
+
+    assert_error(
+        status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_FULL, 0U);
+    assert(status.item_id == 0U);
+    assert(memcmp(
+               &fixture.repository.manifest, &manifest_before,
+               sizeof(manifest_before)) == 0);
+    assert(wallpaper_repository_custom_count(
+               &fixture.repository) == 1U);
+    assert(wallpaper_repository_custom_at(
+               &fixture.repository, 0U)->item_id ==
+           fixture.selected_item_id);
+    assert(fake_wallpaper_storage_blob_exists(
+        &fixture.backend, "wp_00000001.bin"));
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.backend, WALLPAPER_IO_UPLOAD_KEY));
+    assert_repository_reservation_cleared(&fixture.repository);
+    assert(!fixture.service.staging_live);
+    assert(fixture.service.transfer_id == 0U);
+    assert(fixture.service.owner_identity_length == 0U);
+}
+
+static void test_real_worker_exhaustion_rejects_begin_before_eviction(void)
+{
+    for (unsigned exhaustion = 0U; exhaustion < 2U; ++exhaustion) {
+        repository_transfer_fixture_t fixture;
+        initialize_repository_fixture(&fixture);
+        assert(repository_seed_animation(
+                   &fixture, "Old", 'x', 104U,
+                   k_animation_104_x_digest) == 1U);
+        if (exhaustion == 0U) {
+            fixture.repository.item_id_exhausted = true;
+            fixture.repository.manifest.next_item_id = UINT32_MAX;
+        } else {
+            fixture.repository.manifest.generation = UINT64_MAX;
+        }
+        const wallpaper_manifest_t manifest_before =
+            fixture.repository.manifest;
+        const uint64_t required =
+            WALLPAPER_CANONICAL_TOTAL_LENGTH +
+            WALLPAPER_REPOSITORY_RESERVE_BYTES;
+        fake_wallpaper_storage_set_geometry(
+            &fixture.backend, 104U + required - 50U);
+        fixture.upload_prefix = k_zero_prefix;
+        fixture.upload_prefix_length = sizeof(k_zero_prefix);
+        initialize_repository_transfer_service(&fixture);
+        wallpaper_begin_frame_t begin = valid_begin();
+
+        const wallpaper_status_frame_t status = require_status(
+            wallpaper_transfer_service_begin(
+                &fixture.service, owner_a(), TEST_TRANSFER_ID,
+                &begin, 10U));
+
+        assert_error(
+            status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_FULL,
+            0U);
+        assert(status.item_id == 0U);
+        assert(memcmp(
+                   &fixture.repository.manifest, &manifest_before,
+                   sizeof(manifest_before)) == 0);
+        assert(wallpaper_repository_custom_count(
+                   &fixture.repository) == 1U);
+        assert(fake_wallpaper_storage_blob_exists(
+            &fixture.backend, "wp_00000001.bin"));
+        assert(!fake_wallpaper_storage_blob_exists(
+            &fixture.backend, WALLPAPER_IO_UPLOAD_KEY));
+        assert_repository_reservation_cleared(&fixture.repository);
+        assert(!fixture.service.staging_live);
+        assert(fixture.service.transfer_id == 0U);
+        assert(fixture.service.owner_identity_length == 0U);
     }
 }
 
@@ -4141,6 +4379,10 @@ int main(void)
     test_complete_staging_cannot_commit_after_abort_cleanup_failure();
     test_cleanup_failure_revokes_exact_unpublished_grant();
     test_real_repository_canonical_preflight_failures_preserve_staging();
+    test_real_worker_selected_only_full_slot_rejects_begin();
+    test_real_worker_exhaustion_rejects_begin_before_eviction();
+    test_real_worker_new_content_publish_failures_restore_staging();
+    test_real_worker_rollback_failure_reports_unconfirmed_staging();
     test_real_worker_partial_duplicate_commit_preserves_retry_staging();
     test_real_worker_duplicate_commit_coalesces_reserve_backpressure();
     test_service_repository_disconnect_abort_retry_preserves_duplicate();

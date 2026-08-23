@@ -666,10 +666,16 @@ if ($worker -notmatch (
         'revision_before.*?wallpaper_io_commit_verified_media.*?' +
         'revision_after.*?WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT') -or
     $worker -notmatch (
+        '(?s)static\s+wallpaper_repository_commit_result_t\s+' +
+        'wallpaper_io_storage_commit_repository_observing_revision\s*\(.*?' +
+        'revision_before.*?' +
+        'wallpaper_repository_commit_verified_.*?_staging_result.*?' +
+        'revision_after.*?WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT') -or
+    $worker -notmatch (
         '(?s)wallpaper_io_storage_commit_adapter\s*\(.*?' +
-        'wallpaper_io_commit_verified_media_observing_revision.*?' +
-        'wallpaper_io_storage_catalog_revision.*?' +
-        'adapter->catalog_invalidation') -or
+        'wallpaper_io_storage_commit_repository_observing_revision.*?' +
+        'WALLPAPER_REPOSITORY_COMMIT_FAILED_STAGING_PRESERVED.*?' +
+        'WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_STAGING_UNCONFIRMED') -or
     $worker -notmatch (
         '(?s)static\s+wallpaper_status_frame_t\s+' +
         'wallpaper_io_handle_commit_event\s*\(.*?' +
