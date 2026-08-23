@@ -1071,10 +1071,19 @@ wallpaper_status_frame_t wallpaper_transfer_service_commit(
     }
 
     uint32_t item_id = 0U;
-    if (!service->storage.commit(
-            service->storage.ctx, &service->metadata, &item_id)) {
-        return fail_and_invalidate(
-            service, storage_error(service), service->next_offset);
+    const wallpaper_transfer_storage_commit_result_t commit_result =
+        service->storage.commit(
+            service->storage.ctx, &service->metadata, &item_id);
+    if (commit_result !=
+        WALLPAPER_TRANSFER_STORAGE_COMMIT_SUCCEEDED) {
+        const uint32_t failed_transfer_id = service->transfer_id;
+        const uint32_t failed_next_offset = service->next_offset;
+        const uint8_t failed_version = service_protocol_version(service);
+        const wallpaper_error_code_t error = storage_error(service);
+        clear_transaction(service);
+        return error_status_for_version(
+            service, failed_transfer_id, error,
+            failed_next_offset, failed_version);
     }
     const uint32_t next_offset = service->next_offset;
     const uint32_t committed_transfer_id = service->transfer_id;

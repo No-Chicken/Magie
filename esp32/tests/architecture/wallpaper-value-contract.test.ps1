@@ -647,14 +647,18 @@ if ($worker -notmatch (
         '(?s)static\s+void\s+worker_task\s*\(.*?' +
         'publish_catalog_invalidation\s*\(\s*worker\s*\)') -or
     $worker -notmatch (
-        '(?s)static\s+bool\s+storage_begin\s*\(.*?' +
+        '(?s)static\s+bool\s+wallpaper_io_storage_begin_adapter\s*\(.*?' +
         'revision_before.*?wallpaper_repository_reserve.*?' +
         'revision_after.*?wallpaper_io_catalog_invalidation_latch') -or
     $worker -notmatch (
         '(?s)static\s+void\s+publish_transfer_state\s*\(.*?' +
+        'wallpaper_io_catalog_committed_status_complete.*?' +
         'wallpaper_repository_catalog_revision.*?' +
-        'TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED.*?' +
-        'TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT.*?' +
+        'emit_catalog_invalidation_result') -or
+    $worker -notmatch (
+        '(?s)static\s+void\s+' +
+        'wallpaper_io_catalog_committed_status_complete\s*\(.*?' +
+        'WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT.*?' +
         'wallpaper_io_catalog_commit_delivery_complete') -or
     $worker -notmatch (
         '(?s)static\s+bool\s+' +
@@ -662,16 +666,22 @@ if ($worker -notmatch (
         'revision_before.*?wallpaper_io_commit_verified_media.*?' +
         'revision_after.*?WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT') -or
     $worker -notmatch (
-        '(?s)static\s+bool\s+storage_commit\s*\(.*?' +
+        '(?s)wallpaper_io_storage_commit_adapter\s*\(.*?' +
         'wallpaper_io_commit_verified_media_observing_revision.*?' +
-        'storage_repository_catalog_revision.*?' +
-        'worker->catalog_invalidation') -or
+        'wallpaper_io_storage_catalog_revision.*?' +
+        'adapter->catalog_invalidation') -or
+    $worker -notmatch (
+        '(?s)static\s+wallpaper_status_frame_t\s+' +
+        'wallpaper_io_handle_commit_event\s*\(.*?' +
+        'wallpaper_transfer_service_commit.*?' +
+        'emit_wire.*?emit_transfer.*?' +
+        'wallpaper_io_catalog_commit_response_complete') -or
     $worker -notmatch (
         '(?s)static\s+void\s+handle_control_frame\s*\(.*?' +
         'frame\.opcode\s*==\s*WALLPAPER_OP_COMMIT.*?' +
-        'wallpaper_transfer_service_commit.*?' +
-        'publish_transfer_state.*?' +
-        'wallpaper_io_catalog_commit_response_complete') -or
+        'wallpaper_io_handle_commit_event.*?' +
+        'commit_event_publish_transfer.*?' +
+        'emit_catalog_invalidation_result') -or
     $worker -notmatch (
         '(?s)static\s+bool\s+perform_factory_reset\s*\(.*?' +
         'wallpaper_repository_factory_reset.*?' +

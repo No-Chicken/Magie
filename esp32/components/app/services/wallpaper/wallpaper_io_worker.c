@@ -2,10 +2,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+#include "eebadge/storage.h"
+#include "wallpaper_repository.h"
 #include "wallpaper_transfer_service.h"
 #ifdef WALLPAPER_IO_REBIND_WORKER_HOST_TEST
-#include <string.h>
-
 #include "wallpaper_ble_transport_readiness.h"
 #include "wallpaper_rebind_protocol.h"
 #include "wallpaper_rebind_service.h"
@@ -1677,11 +1678,15 @@ static void wallpaper_io_catalog_commit_delivery_complete(
     uint32_t catalog_revision, bool delivered)
 {
     if (delivered && invalidation != NULL &&
-        invalidation->reason ==
-            WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT &&
+        invalidation->reason !=
+            WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET &&
         invalidation->catalog_revision <= catalog_revision) {
         wallpaper_io_catalog_invalidation_delivered(invalidation);
-    } else if (!delivered) {
+    } else if (!delivered && invalidation != NULL &&
+               invalidation->reason !=
+                   WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET &&
+               (!wallpaper_io_catalog_invalidation_pending(invalidation) ||
+                invalidation->catalog_revision <= catalog_revision)) {
         wallpaper_io_catalog_invalidation_latch(
             invalidation, WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT,
             catalog_revision);
@@ -1692,6 +1697,22 @@ typedef uint32_t (*wallpaper_io_catalog_revision_fn)(void *ctx);
 typedef bool (*wallpaper_io_catalog_invalidation_emit_fn)(
     void *ctx, wallpaper_io_catalog_invalidation_reason_t reason,
     uint32_t catalog_revision);
+
+static void wallpaper_io_catalog_committed_status_complete(
+    const wallpaper_status_frame_t *status, uint32_t catalog_revision,
+    wallpaper_io_catalog_invalidation_t *invalidation,
+    wallpaper_io_catalog_invalidation_emit_fn emit, void *ctx)
+{
+    if (status == NULL || status->state != WALLPAPER_STATE_COMMITTED ||
+        status->item_id == 0U || emit == NULL) {
+        return;
+    }
+    const bool delivered = emit(
+        ctx, WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT,
+        catalog_revision);
+    wallpaper_io_catalog_commit_delivery_complete(
+        invalidation, catalog_revision, delivered);
+}
 
 static bool wallpaper_io_commit_verified_media_observing_revision(
     const wallpaper_commit_metadata_t *metadata, void *ctx,
@@ -1747,7 +1768,288 @@ static bool wallpaper_io_catalog_commit_response_complete(
     return wallpaper_io_catalog_invalidation_publish(
         invalidation, emit, ctx);
 }
+
+typedef bool (*wallpaper_io_commit_wire_emit_fn)(
+    void *ctx, const wallpaper_status_frame_t *status);
+typedef void (*wallpaper_io_commit_transfer_emit_fn)(
+    void *ctx, const wallpaper_status_frame_t *status);
+typedef void (*wallpaper_io_commit_finalize_fn)(void *ctx);
+typedef bool (*wallpaper_io_commit_refresh_fn)(void *ctx);
+
+static wallpaper_status_frame_t wallpaper_io_handle_commit_event(
+    wallpaper_transfer_service_t *transfer,
+    wallpaper_transfer_peer_t peer, uint32_t transfer_id,
+    uint8_t request_version, uint64_t now_seconds_value,
+    wallpaper_io_catalog_invalidation_t *invalidation,
+    wallpaper_io_commit_wire_emit_fn emit_wire,
+    wallpaper_io_commit_transfer_emit_fn emit_transfer,
+    wallpaper_io_catalog_invalidation_emit_fn emit_invalidation,
+    wallpaper_io_commit_finalize_fn finalize,
+    wallpaper_io_commit_refresh_fn refresh, void *ctx)
+{
+    const wallpaper_status_frame_t status =
+        wallpaper_transfer_service_commit(
+            transfer, peer, transfer_id, request_version,
+            now_seconds_value);
+    if (emit_wire != NULL) {
+        (void)emit_wire(ctx, &status);
+    }
+    if (emit_transfer != NULL) {
+        emit_transfer(ctx, &status);
+    }
+    (void)wallpaper_io_catalog_commit_response_complete(
+        &status, invalidation, emit_invalidation, ctx);
+    if (finalize != NULL) {
+        finalize(ctx);
+    }
+    if (refresh != NULL) {
+        (void)refresh(ctx);
+    }
+    return status;
+}
+
+typedef bool (*wallpaper_io_staging_close_fn)(void *ctx);
+typedef bool (*wallpaper_io_staging_open_fn)(
+    void *ctx, const char *key, uint32_t total_length);
+typedef bool (*wallpaper_io_staging_append_fn)(
+    void *ctx, uint32_t offset, const uint8_t *bytes, uint16_t length);
+typedef bool (*wallpaper_io_staging_sync_fn)(void *ctx);
+typedef bool (*wallpaper_io_staging_read_fn)(
+    void *ctx, uint32_t offset, uint8_t *bytes, size_t length);
+
+typedef struct {
+    wallpaper_repository_t *repository;
+    eebadge_blob_store_t *blobs;
+    wallpaper_io_catalog_invalidation_t *catalog_invalidation;
+    wallpaper_transfer_storage_error_t *last_error;
+    const char *staging_key;
+    wallpaper_io_staging_close_fn close;
+    wallpaper_io_staging_open_fn open;
+    wallpaper_io_staging_append_fn append;
+    wallpaper_io_staging_sync_fn sync;
+    wallpaper_io_staging_read_fn read;
+    void *stream_ctx;
+} wallpaper_io_storage_adapter_t;
+
+static bool wallpaper_io_storage_adapter_is_valid(
+    const wallpaper_io_storage_adapter_t *adapter)
+{
+    return adapter != NULL && adapter->repository != NULL &&
+           adapter->blobs != NULL &&
+           adapter->catalog_invalidation != NULL &&
+           adapter->last_error != NULL && adapter->staging_key != NULL &&
+           adapter->close != NULL && adapter->open != NULL &&
+           adapter->append != NULL && adapter->sync != NULL &&
+           adapter->read != NULL;
+}
+
+static wallpaper_transfer_storage_error_t
+wallpaper_io_storage_blob_error(
+    const wallpaper_io_storage_adapter_t *adapter)
+{
+    return eebadge_blob_last_error(adapter->blobs) ==
+                   EEBADGE_STORAGE_ERROR_FULL
+               ? WALLPAPER_TRANSFER_STORAGE_FULL
+               : WALLPAPER_TRANSFER_STORAGE_IO;
+}
+
+static uint32_t wallpaper_io_storage_catalog_revision(void *ctx)
+{
+    const wallpaper_io_storage_adapter_t *adapter = ctx;
+    return wallpaper_repository_catalog_revision(adapter->repository);
+}
+
+static bool wallpaper_io_storage_begin_adapter(
+    wallpaper_io_storage_adapter_t *adapter, uint32_t total_length,
+    const uint8_t sha256[WALLPAPER_SHA256_BYTES],
+    uint32_t selected_item_id)
+{
+    if (!wallpaper_io_storage_adapter_is_valid(adapter) ||
+        sha256 == NULL) {
+        return false;
+    }
+    if (!adapter->close(adapter->stream_ctx) ||
+        !eebadge_blob_remove(adapter->blobs, adapter->staging_key)) {
+        *adapter->last_error = wallpaper_io_storage_blob_error(adapter);
+        return false;
+    }
+    const uint32_t revision_before =
+        wallpaper_repository_catalog_revision(adapter->repository);
+    const wallpaper_repository_reserve_result_t reserved =
+        wallpaper_repository_reserve(
+            adapter->repository, total_length, sha256,
+            selected_item_id);
+    const uint32_t revision_after =
+        wallpaper_repository_catalog_revision(adapter->repository);
+    if (revision_after != revision_before) {
+        wallpaper_io_catalog_invalidation_latch(
+            adapter->catalog_invalidation,
+            WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION,
+            revision_after);
+    }
+    if (reserved != WALLPAPER_REPOSITORY_RESERVE_OK) {
+        *adapter->last_error =
+            reserved == WALLPAPER_REPOSITORY_RESERVE_FULL
+                ? WALLPAPER_TRANSFER_STORAGE_FULL
+                : WALLPAPER_TRANSFER_STORAGE_IO;
+        return false;
+    }
+    if (!adapter->open(
+            adapter->stream_ctx, adapter->staging_key,
+            total_length)) {
+        *adapter->last_error = wallpaper_io_storage_blob_error(adapter);
+        (void)wallpaper_repository_release_reservation(
+            adapter->repository);
+        return false;
+    }
+    return true;
+}
+
+static bool wallpaper_io_storage_append_adapter(
+    wallpaper_io_storage_adapter_t *adapter, uint32_t offset,
+    const uint8_t *bytes, uint16_t length)
+{
+    if (!wallpaper_io_storage_adapter_is_valid(adapter) ||
+        !adapter->append(
+            adapter->stream_ctx, offset, bytes, length)) {
+        if (adapter != NULL && adapter->last_error != NULL &&
+            adapter->blobs != NULL) {
+            *adapter->last_error =
+                wallpaper_io_storage_blob_error(adapter);
+        }
+        return false;
+    }
+    return true;
+}
+
+static bool wallpaper_io_storage_sync_adapter(
+    wallpaper_io_storage_adapter_t *adapter)
+{
+    if (!wallpaper_io_storage_adapter_is_valid(adapter) ||
+        !adapter->sync(adapter->stream_ctx)) {
+        if (adapter != NULL && adapter->last_error != NULL &&
+            adapter->blobs != NULL) {
+            *adapter->last_error =
+                wallpaper_io_storage_blob_error(adapter);
+        }
+        return false;
+    }
+    return true;
+}
+
+static size_t wallpaper_io_storage_read_adapter(
+    wallpaper_io_storage_adapter_t *adapter, uint32_t offset,
+    uint8_t *bytes, size_t length)
+{
+    if (!wallpaper_io_storage_adapter_is_valid(adapter) ||
+        !adapter->read(
+            adapter->stream_ctx, offset, bytes, length)) {
+        if (adapter != NULL && adapter->last_error != NULL &&
+            adapter->blobs != NULL) {
+            *adapter->last_error =
+                wallpaper_io_storage_blob_error(adapter);
+        }
+        return 0U;
+    }
+    return length;
+}
+
+static bool wallpaper_io_storage_commit_static(
+    void *ctx, const wallpaper_commit_metadata_t *metadata,
+    uint32_t *item_id)
+{
+    wallpaper_io_storage_adapter_t *adapter = ctx;
+    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
+    memcpy(title, metadata->name, metadata->name_length);
+    return wallpaper_repository_commit_verified_staging(
+        adapter->repository, adapter->staging_key, title,
+        metadata->total_length, metadata->sha256, item_id);
+}
+
+static bool wallpaper_io_storage_commit_media(
+    void *ctx, const wallpaper_commit_metadata_t *metadata,
+    const wallpaper_repository_media_t *media, uint32_t *item_id)
+{
+    wallpaper_io_storage_adapter_t *adapter = ctx;
+    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
+    memcpy(title, metadata->name, metadata->name_length);
+    return wallpaper_repository_commit_verified_media_staging(
+        adapter->repository, adapter->staging_key, title,
+        metadata->total_length, metadata->sha256, media, item_id);
+}
+
+static wallpaper_transfer_storage_commit_result_t
+wallpaper_io_storage_commit_adapter(
+    wallpaper_io_storage_adapter_t *adapter,
+    const wallpaper_commit_metadata_t *metadata, uint32_t *item_id)
+{
+    if (item_id != NULL) {
+        *item_id = 0U;
+    }
+    if (!wallpaper_io_storage_adapter_is_valid(adapter) ||
+        metadata == NULL || item_id == NULL ||
+        (metadata->media_kind == WALLPAPER_PROTOCOL_MEDIA_STATIC &&
+         metadata->total_length != WALLPAPER_CANONICAL_TOTAL_LENGTH) ||
+        metadata->name_length > WALLPAPER_NAME_MAX_BYTES) {
+        if (adapter != NULL && adapter->last_error != NULL) {
+            *adapter->last_error = WALLPAPER_TRANSFER_STORAGE_IO;
+        }
+        if (adapter != NULL && adapter->repository != NULL) {
+            (void)wallpaper_repository_release_reservation(
+                adapter->repository);
+        }
+        return WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING;
+    }
+    if (!adapter->close(adapter->stream_ctx)) {
+        const wallpaper_transfer_storage_error_t error =
+            wallpaper_io_storage_blob_error(adapter);
+        (void)wallpaper_repository_release_reservation(
+            adapter->repository);
+        *adapter->last_error = error;
+        return WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING;
+    }
+    const bool committed =
+        wallpaper_io_commit_verified_media_observing_revision(
+            metadata, adapter, wallpaper_io_storage_commit_static,
+            wallpaper_io_storage_commit_media,
+            wallpaper_io_storage_catalog_revision,
+            adapter->catalog_invalidation, item_id);
+    if (!committed) {
+        const wallpaper_transfer_storage_error_t error =
+            wallpaper_io_storage_blob_error(adapter);
+        *item_id = 0U;
+        (void)wallpaper_repository_release_reservation(
+            adapter->repository);
+        *adapter->last_error = error;
+        return WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING;
+    }
+    return WALLPAPER_TRANSFER_STORAGE_COMMIT_SUCCEEDED;
+}
+
+static bool wallpaper_io_storage_abort_adapter(
+    wallpaper_io_storage_adapter_t *adapter)
+{
+    if (!wallpaper_io_storage_adapter_is_valid(adapter)) {
+        return false;
+    }
+    const bool closed = adapter->close(adapter->stream_ctx);
+    const bool removed = eebadge_blob_remove(
+        adapter->blobs, adapter->staging_key);
+    const bool reservation_was_active =
+        adapter->repository->reservation_active;
+    const bool reservation_release_result =
+        wallpaper_repository_release_reservation(adapter->repository);
+    const bool reservation_released =
+        !reservation_was_active || reservation_release_result;
+    if (!closed || !removed || !reservation_released) {
+        *adapter->last_error = wallpaper_io_storage_blob_error(adapter);
+        return false;
+    }
+    return true;
+}
 #endif
+
+#define WALLPAPER_IO_UPLOAD_KEY "wp_upload.tmp"
 
 #ifndef WALLPAPER_IO_WORKER_HOST_TEST
 
@@ -1756,7 +2058,6 @@ static bool wallpaper_io_catalog_commit_response_complete(
 #define WALLPAPER_IO_AUTH_NVS_NAMESPACE "wp_auth"
 #define WALLPAPER_IO_BLOB_PATH "/wallpapers"
 #define WALLPAPER_IO_BLOB_PARTITION "storage"
-#define WALLPAPER_IO_UPLOAD_KEY "wp_upload.tmp"
 #define WALLPAPER_IO_LOGICAL_WINDOW 4U
 #define WALLPAPER_IO_RESET_QUEUE_DEPTH 1U
 #define WALLPAPER_IO_RESET_TIMEOUT_MS 5000U
@@ -1792,6 +2093,7 @@ typedef struct {
     eebadge_directory_blob_stream_t upload_stream;
     eebadge_kv_store_t repository_kv;
     eebadge_kv_store_t auth_kv;
+    wallpaper_io_storage_adapter_t storage_adapter;
     uint8_t legacy_migration_value[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
     uint8_t legacy_migration_readback[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
     wallpaper_transfer_storage_error_t last_storage_error;
@@ -1892,25 +2194,67 @@ static uint16_t repository_capacity(const wallpaper_io_worker_t *worker)
     return capacity > UINT16_MAX ? UINT16_MAX : (uint16_t)capacity;
 }
 
-static wallpaper_transfer_storage_error_t current_blob_error(
-    const wallpaper_io_worker_t *worker)
-{
-    return eebadge_blob_last_error(&worker->blobs) ==
-                   EEBADGE_STORAGE_ERROR_FULL
-               ? WALLPAPER_TRANSFER_STORAGE_FULL
-               : WALLPAPER_TRANSFER_STORAGE_IO;
-}
-
 static uint16_t storage_repository_count(void *ctx)
 {
     return repository_count(ctx);
 }
 
-static uint32_t storage_repository_catalog_revision(void *ctx)
+static bool storage_stream_close(void *ctx)
 {
     wallpaper_io_worker_t *worker = ctx;
-    return wallpaper_repository_catalog_revision(
-        &worker->repository);
+    return eebadge_directory_blob_stream_close(
+        &worker->upload_stream);
+}
+
+static bool storage_stream_open(
+    void *ctx, const char *key, uint32_t total_length)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    return eebadge_directory_blob_stream_open(
+        &worker->upload_stream, &worker->spiffs.directory,
+        key, total_length);
+}
+
+static bool storage_stream_append(
+    void *ctx, uint32_t offset,
+    const uint8_t *bytes, uint16_t length)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    return eebadge_directory_blob_stream_append(
+        &worker->upload_stream, offset, bytes, length);
+}
+
+static bool storage_stream_sync(void *ctx)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    return eebadge_directory_blob_stream_sync(
+        &worker->upload_stream);
+}
+
+static bool storage_stream_read(
+    void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
+{
+    wallpaper_io_worker_t *worker = ctx;
+    return eebadge_directory_blob_stream_read(
+        &worker->upload_stream, offset, bytes, length);
+}
+
+static void initialize_storage_adapter(
+    wallpaper_io_worker_t *worker)
+{
+    worker->storage_adapter = (wallpaper_io_storage_adapter_t){
+        .repository = &worker->repository,
+        .blobs = &worker->blobs,
+        .catalog_invalidation = &worker->catalog_invalidation,
+        .last_error = &worker->last_storage_error,
+        .staging_key = WALLPAPER_IO_UPLOAD_KEY,
+        .close = storage_stream_close,
+        .open = storage_stream_open,
+        .append = storage_stream_append,
+        .sync = storage_stream_sync,
+        .read = storage_stream_read,
+        .stream_ctx = worker,
+    };
 }
 
 static bool storage_begin(
@@ -1919,45 +2263,9 @@ static bool storage_begin(
 {
     (void)transfer_id;
     wallpaper_io_worker_t *worker = ctx;
-    if (!eebadge_directory_blob_stream_close(&worker->upload_stream) ||
-        !eebadge_blob_remove(
-            &worker->blobs, WALLPAPER_IO_UPLOAD_KEY)) {
-        worker->last_storage_error = current_blob_error(worker);
-        return false;
-    }
-    const uint32_t revision_before =
-        wallpaper_repository_catalog_revision(
-            &worker->repository);
-    const wallpaper_repository_reserve_result_t reserved =
-        wallpaper_repository_reserve(
-            &worker->repository, total_length,
-            sha256,
-            task_wallpaper_selected_item_id(worker->business));
-    const uint32_t revision_after =
-        wallpaper_repository_catalog_revision(
-            &worker->repository);
-    if (revision_after != revision_before) {
-        wallpaper_io_catalog_invalidation_latch(
-            &worker->catalog_invalidation,
-            WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION,
-            revision_after);
-    }
-    if (reserved != WALLPAPER_REPOSITORY_RESERVE_OK) {
-        worker->last_storage_error =
-            reserved == WALLPAPER_REPOSITORY_RESERVE_FULL
-                ? WALLPAPER_TRANSFER_STORAGE_FULL
-                : WALLPAPER_TRANSFER_STORAGE_IO;
-        return false;
-    }
-    if (!eebadge_directory_blob_stream_open(
-            &worker->upload_stream, &worker->spiffs.directory,
-            WALLPAPER_IO_UPLOAD_KEY, total_length)) {
-        worker->last_storage_error = current_blob_error(worker);
-        (void)wallpaper_repository_release_reservation(
-            &worker->repository);
-        return false;
-    }
-    return true;
+    return wallpaper_io_storage_begin_adapter(
+        &worker->storage_adapter, total_length, sha256,
+        task_wallpaper_selected_item_id(worker->business));
 }
 
 static bool storage_append(
@@ -1965,35 +2273,23 @@ static bool storage_append(
     const uint8_t *bytes, uint16_t length)
 {
     wallpaper_io_worker_t *worker = ctx;
-    if (!eebadge_directory_blob_stream_append(
-            &worker->upload_stream, offset, bytes, length)) {
-        worker->last_storage_error = current_blob_error(worker);
-        return false;
-    }
-    return true;
+    return wallpaper_io_storage_append_adapter(
+        &worker->storage_adapter, offset, bytes, length);
 }
 
 static bool storage_sync(void *ctx)
 {
     wallpaper_io_worker_t *worker = ctx;
-    if (!eebadge_directory_blob_stream_sync(
-            &worker->upload_stream)) {
-        worker->last_storage_error = current_blob_error(worker);
-        return false;
-    }
-    return true;
+    return wallpaper_io_storage_sync_adapter(
+        &worker->storage_adapter);
 }
 
 static size_t storage_read(
     void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
 {
     wallpaper_io_worker_t *worker = ctx;
-    if (!eebadge_directory_blob_stream_read(
-            &worker->upload_stream, offset, bytes, length)) {
-        worker->last_storage_error = current_blob_error(worker);
-        return 0U;
-    }
-    return length;
+    return wallpaper_io_storage_read_adapter(
+        &worker->storage_adapter, offset, bytes, length);
 }
 
 static size_t animation_source_read_at(
@@ -2045,74 +2341,20 @@ static void storage_cooperate(void *ctx)
     vTaskDelay(1U);
 }
 
-static bool commit_static_staging(
+static wallpaper_transfer_storage_commit_result_t storage_commit(
     void *ctx, const wallpaper_commit_metadata_t *metadata,
     uint32_t *item_id)
 {
     wallpaper_io_worker_t *worker = ctx;
-    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
-    memcpy(title, metadata->name, metadata->name_length);
-    return wallpaper_repository_commit_verified_staging(
-        &worker->repository, WALLPAPER_IO_UPLOAD_KEY, title,
-        metadata->total_length, metadata->sha256, item_id);
-}
-
-static bool commit_media_staging(
-    void *ctx, const wallpaper_commit_metadata_t *metadata,
-    const wallpaper_repository_media_t *media, uint32_t *item_id)
-{
-    wallpaper_io_worker_t *worker = ctx;
-    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
-    memcpy(title, metadata->name, metadata->name_length);
-    return wallpaper_repository_commit_verified_media_staging(
-        &worker->repository, WALLPAPER_IO_UPLOAD_KEY, title,
-        metadata->total_length, metadata->sha256, media, item_id);
-}
-
-static bool storage_commit(
-    void *ctx, const wallpaper_commit_metadata_t *metadata,
-    uint32_t *item_id)
-{
-    wallpaper_io_worker_t *worker = ctx;
-    if (metadata == NULL || item_id == NULL ||
-        (metadata->media_kind == WALLPAPER_PROTOCOL_MEDIA_STATIC &&
-         metadata->total_length != WALLPAPER_CANONICAL_TOTAL_LENGTH) ||
-        metadata->name_length > WALLPAPER_NAME_MAX_BYTES) {
-        worker->last_storage_error = WALLPAPER_TRANSFER_STORAGE_IO;
-        return false;
-    }
-    if (!eebadge_directory_blob_stream_close(
-            &worker->upload_stream)) {
-        worker->last_storage_error = current_blob_error(worker);
-        return false;
-    }
-    const bool committed =
-        wallpaper_io_commit_verified_media_observing_revision(
-            metadata, worker, commit_static_staging,
-            commit_media_staging, storage_repository_catalog_revision,
-            &worker->catalog_invalidation, item_id);
-    if (!committed) {
-        worker->last_storage_error = current_blob_error(worker);
-    }
-    return committed;
+    return wallpaper_io_storage_commit_adapter(
+        &worker->storage_adapter, metadata, item_id);
 }
 
 static bool storage_abort(void *ctx)
 {
     wallpaper_io_worker_t *worker = ctx;
-    const bool closed = eebadge_directory_blob_stream_close(
-        &worker->upload_stream);
-    const bool removed = eebadge_blob_remove(
-        &worker->blobs, WALLPAPER_IO_UPLOAD_KEY);
-    const bool reservation_released =
-        !worker->repository.reservation_active ||
-        wallpaper_repository_release_reservation(
-            &worker->repository);
-    if (!closed || !removed || !reservation_released) {
-        worker->last_storage_error = current_blob_error(worker);
-        return false;
-    }
-    return true;
+    return wallpaper_io_storage_abort_adapter(
+        &worker->storage_adapter);
 }
 
 static wallpaper_transfer_storage_error_t storage_last_error(void *ctx)
@@ -2124,6 +2366,7 @@ static wallpaper_transfer_storage_error_t storage_last_error(void *ctx)
 static wallpaper_transfer_storage_port_t storage_port(
     wallpaper_io_worker_t *worker)
 {
+    initialize_storage_adapter(worker);
     return (wallpaper_transfer_storage_port_t){
         .begin = storage_begin,
         .append = storage_append,
@@ -2229,24 +2472,11 @@ static void publish_transfer_state(
         },
     };
     (void)publish_radio_result(worker, &result);
-    if (status->state == WALLPAPER_STATE_COMMITTED &&
-        status->item_id != 0U) {
-        const uint32_t catalog_revision =
-            wallpaper_repository_catalog_revision(
-                &worker->repository);
-        task_wallpaper_worker_result_t invalidated = {
-            .type = TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED,
-            .payload.catalog_invalidation = {
-                .reason = TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT,
-                .catalog_revision = catalog_revision,
-            },
-        };
-        const bool delivered =
-            publish_catalog_result(worker, &invalidated);
-        wallpaper_io_catalog_commit_delivery_complete(
-            &worker->catalog_invalidation,
-            catalog_revision, delivered);
-    }
+    wallpaper_io_catalog_committed_status_complete(
+        status,
+        wallpaper_repository_catalog_revision(&worker->repository),
+        &worker->catalog_invalidation,
+        emit_catalog_invalidation_result, worker);
 }
 
 static bool publish_wire_status(
@@ -2888,6 +3118,28 @@ static void poll_transfer_cleanup(
     }
 }
 
+static bool commit_event_publish_wire(
+    void *ctx, const wallpaper_status_frame_t *status)
+{
+    return publish_wire_status(ctx, status);
+}
+
+static void commit_event_publish_transfer(
+    void *ctx, const wallpaper_status_frame_t *status)
+{
+    publish_transfer_state(ctx, status);
+}
+
+static void commit_event_finalize(void *ctx)
+{
+    release_transfer_owner_if_no_staging(ctx);
+}
+
+static bool commit_event_refresh(void *ctx)
+{
+    return refresh_storage_info(ctx);
+}
+
 static void handle_control_frame(
     wallpaper_io_worker_t *worker,
     const wallpaper_ble_event_t *event)
@@ -2934,17 +3186,14 @@ static void handle_control_frame(
         release_transfer_owner_if_no_staging(worker);
         (void)refresh_storage_info(worker);
     } else if (frame.opcode == WALLPAPER_OP_COMMIT) {
-        const wallpaper_status_frame_t status =
-            wallpaper_transfer_service_commit(
-                &worker->transfer, peer, frame.transfer_id,
-                frame.version, now_seconds());
-        (void)publish_wire_status(worker, &status);
-        publish_transfer_state(worker, &status);
-        (void)wallpaper_io_catalog_commit_response_complete(
-            &status, &worker->catalog_invalidation,
-            emit_catalog_invalidation_result, worker);
-        release_transfer_owner_if_no_staging(worker);
-        (void)refresh_storage_info(worker);
+        (void)wallpaper_io_handle_commit_event(
+            &worker->transfer, peer, frame.transfer_id,
+            frame.version, now_seconds(),
+            &worker->catalog_invalidation,
+            commit_event_publish_wire,
+            commit_event_publish_transfer,
+            emit_catalog_invalidation_result,
+            commit_event_finalize, commit_event_refresh, worker);
     } else if (frame.opcode == WALLPAPER_OP_ABORT) {
         const wallpaper_status_frame_t status =
             wallpaper_transfer_service_abort(

@@ -37,7 +37,7 @@ Assert-Contains '#include "wallpaper_io_worker_projection.h"'
 Assert-Contains 'static bool projection_slot_at('
 Assert-Contains '.slot_at = projection_slot_at'
 Assert-Contains 'wallpaper_io_worker_projection_build_result('
-Assert-Contains 'eebadge_blob_last_error(&worker->blobs)'
+Assert-Contains 'eebadge_blob_last_error(adapter->blobs)'
 Assert-Contains '.repository_count = storage_repository_count'
 Assert-Contains 'wallpaper_protocol_encode_storage_info('
 Assert-Contains 'wallpaper_ble_transport_publish_storage_info('
@@ -48,9 +48,13 @@ Assert-Contains 'wallpaper_io_auth_loss_apply('
 Assert-Contains 'wallpaper_ble_transport_revoke_authorized_event('
 
 if ($source -notmatch (
-        '(?s)static\s+bool\s+storage_begin\s*\(.*?' +
+        '(?s)static\s+bool\s+wallpaper_io_storage_begin_adapter\s*\(.*?' +
         'const\s+uint8_t\s+sha256\s*\[\s*WALLPAPER_SHA256_BYTES\s*\].*?' +
         'wallpaper_repository_reserve\s*\(.*?' +
+        'total_length\s*,\s*sha256\s*,\s*selected_item_id') -or
+    $source -notmatch (
+        '(?s)static\s+bool\s+storage_begin\s*\(.*?' +
+        'wallpaper_io_storage_begin_adapter\s*\(.*?' +
         'total_length\s*,\s*sha256\s*,\s*' +
         'task_wallpaper_selected_item_id\s*\(\s*worker->business\s*\)')) {
     throw 'Wallpaper BEGIN digest does not reach repository reservation'

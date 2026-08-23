@@ -43,6 +43,8 @@ static const uint8_t k_animation_104_x_digest[WALLPAPER_SHA256_BYTES] = {
     0x7a, 0xd7, 0xf2, 0x33, 0x1a, 0x53, 0xe6, 0x82,
     0x9e, 0x3e, 0x4d, 0xef, 0x11, 0x36, 0xff, 0x02,
 };
+static const uint8_t k_zero_prefix[] = {0U};
+static const uint8_t k_x_prefix[] = {'x'};
 
 static const uint8_t k_owner_a[] = {0x10, 0x20, 0x30, 0x40};
 static const uint8_t k_owner_b[] = {0x50, 0x60, 0x70, 0x80};
@@ -222,7 +224,7 @@ static bool fake_partial_commit_media(
     return false;
 }
 
-static bool fake_commit(
+static wallpaper_transfer_storage_commit_result_t fake_commit(
     void *ctx, const wallpaper_commit_metadata_t *metadata, uint32_t *item_id)
 {
     fake_storage_t *storage = ctx;
@@ -232,20 +234,24 @@ static bool fake_commit(
     assert(metadata != NULL);
     assert(item_id != NULL);
     if (storage->publish_metadata_then_fail) {
-        return wallpaper_io_commit_verified_media_observing_revision(
+        const bool committed =
+            wallpaper_io_commit_verified_media_observing_revision(
             metadata, storage, fake_partial_commit_static,
             fake_partial_commit_media, fake_catalog_revision,
             &storage->catalog_invalidation, item_id);
+        return committed
+                   ? WALLPAPER_TRANSFER_STORAGE_COMMIT_SUCCEEDED
+                   : WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING;
     }
     if (storage->fail_phase == FAKE_FAIL_COMMIT) {
-        return false;
+        return WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING;
     }
     storage->committed_metadata = *metadata;
     storage->live = false;
     storage->repository_count_truth =
         storage->repository_count_after_commit;
     *item_id = storage->item_id;
-    return true;
+    return WALLPAPER_TRANSFER_STORAGE_COMMIT_SUCCEEDED;
 }
 
 static bool fake_abort(void *ctx)
@@ -2671,7 +2677,15 @@ static wallpaper_status_frame_t run_failure(
         status = commit_transfer(&fixture, TEST_TRANSFER_ID);
     }
     assert(fixture.storage.last_error_calls == 1U);
-    assert(fixture.storage.abort_calls == 1U);
+    if (phase == FAKE_FAIL_COMMIT) {
+        assert(fixture.storage.abort_calls == 0U);
+        assert(fixture.storage.live);
+        assert(!fixture.service.staging_live);
+        assert(!fixture.service.cleanup_pending);
+    } else {
+        assert(fixture.storage.abort_calls == 1U);
+        assert(!fixture.storage.live);
+    }
     return status;
 }
 
@@ -2841,6 +2855,13 @@ static void test_catalog_invalidation_latch_coalesces_until_delivery(void)
     assert(invalidation.reason ==
            WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION);
     assert(invalidation.catalog_revision == 7U);
+    wallpaper_io_catalog_commit_delivery_complete(
+        &invalidation, 7U, true);
+    assert(!wallpaper_io_catalog_invalidation_pending(&invalidation));
+
+    wallpaper_io_catalog_invalidation_latch(
+        &invalidation,
+        WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION, 7U);
 
     wallpaper_io_catalog_invalidation_latch(
         &invalidation,
@@ -2874,6 +2895,28 @@ static void test_catalog_invalidation_latch_coalesces_until_delivery(void)
     wallpaper_io_catalog_commit_delivery_complete(
         &invalidation, 14U, true);
     assert(!wallpaper_io_catalog_invalidation_pending(&invalidation));
+
+    wallpaper_io_catalog_invalidation_latch(
+        &invalidation,
+        WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION, 20U);
+    wallpaper_io_catalog_commit_delivery_complete(
+        &invalidation, 19U, true);
+    assert(invalidation.reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION);
+    assert(invalidation.catalog_revision == 20U);
+    wallpaper_io_catalog_commit_delivery_complete(
+        &invalidation, 19U, false);
+    assert(invalidation.reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION);
+    assert(invalidation.catalog_revision == 20U);
+    wallpaper_io_catalog_invalidation_latch(
+        &invalidation,
+        WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET, 21U);
+    wallpaper_io_catalog_commit_delivery_complete(
+        &invalidation, 22U, true);
+    assert(invalidation.reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_FACTORY_RESET);
+    assert(invalidation.catalog_revision == 21U);
 }
 
 typedef struct {
@@ -2898,6 +2941,7 @@ static void test_partial_duplicate_commit_error_immediately_invalidates_catalog(
     fixture_t fixture;
     initialize_fixture(&fixture);
     fixture.storage.publish_metadata_then_fail = true;
+    fixture.storage.fail_abort = true;
     fixture.storage.catalog_revision = 41U;
     fixture.storage.failure = WALLPAPER_TRANSFER_STORAGE_IO;
     wallpaper_begin_frame_t begin = valid_animation_begin();
@@ -2912,8 +2956,10 @@ static void test_partial_duplicate_commit_error_immediately_invalidates_catalog(
         status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_IO,
         begin.total_length);
     assert(fixture.storage.commit_calls == 1U);
-    assert(fixture.storage.abort_calls == 1U);
+    assert(fixture.storage.abort_calls == 0U);
     assert(!fixture.service.staging_live);
+    assert(!fixture.service.cleanup_pending);
+    assert(fixture.storage.live);
     assert(fixture.storage.published_metadata_visible);
     assert(fixture.storage.catalog_revision == 42U);
     assert(fixture.storage.committed_metadata.name_length ==
@@ -3201,15 +3247,101 @@ typedef struct {
     wallpaper_transfer_service_t service;
     uint32_t selected_item_id;
     wallpaper_transfer_storage_error_t last_error;
+    wallpaper_io_catalog_invalidation_t catalog_invalidation;
+    const uint8_t *upload_prefix;
+    size_t upload_prefix_length;
+    uint32_t upload_offset;
+    char event_sequence[32];
+    size_t event_sequence_length;
+    unsigned wire_emissions;
+    unsigned transfer_emissions;
+    unsigned invalidation_attempts;
+    unsigned invalidation_deliveries;
+    unsigned finalizations;
+    unsigned refreshes;
+    wallpaper_io_catalog_invalidation_reason_t emitted_reason;
+    uint32_t emitted_revision;
+    bool invalidation_delivery_allowed;
 } repository_transfer_fixture_t;
 
-static wallpaper_transfer_storage_error_t repository_blob_error(
-    const repository_transfer_fixture_t *fixture)
+static bool repository_stream_close(void *ctx)
 {
-    return eebadge_blob_last_error(&fixture->blobs) ==
-                   EEBADGE_STORAGE_ERROR_FULL
-               ? WALLPAPER_TRANSFER_STORAGE_FULL
-               : WALLPAPER_TRANSFER_STORAGE_IO;
+    (void)ctx;
+    return true;
+}
+
+static bool repository_stream_open(
+    void *ctx, const char *key, uint32_t total_length)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    if (!fake_wallpaper_storage_stage_zero_padded_blob(
+            &fixture->backend, key,
+            fixture->upload_prefix, fixture->upload_prefix_length,
+            total_length)) {
+        return false;
+    }
+    fixture->upload_offset = 0U;
+    return true;
+}
+
+static bool repository_stream_append(
+    void *ctx, uint32_t offset, const uint8_t *bytes, uint16_t length)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    if (offset != fixture->upload_offset || bytes == NULL) {
+        fixture->last_error = WALLPAPER_TRANSFER_STORAGE_IO;
+        return false;
+    }
+    for (uint16_t index = 0U; index < length; ++index) {
+        const uint32_t position = offset + index;
+        const uint8_t expected =
+            position < fixture->upload_prefix_length
+                ? fixture->upload_prefix[position]
+                : 0U;
+        if (bytes[index] != expected) {
+            fixture->last_error = WALLPAPER_TRANSFER_STORAGE_IO;
+            return false;
+        }
+    }
+    if ((uint32_t)length > UINT32_MAX - fixture->upload_offset) {
+        return false;
+    }
+    fixture->upload_offset += length;
+    return true;
+}
+
+static bool repository_stream_sync(void *ctx)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    return eebadge_blob_sync(
+        &fixture->blobs, WALLPAPER_IO_UPLOAD_KEY);
+}
+
+static bool repository_stream_read(
+    void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    return eebadge_blob_read(
+        &fixture->blobs, WALLPAPER_IO_UPLOAD_KEY,
+        offset, bytes, length);
+}
+
+static wallpaper_io_storage_adapter_t repository_storage_adapter(
+    repository_transfer_fixture_t *fixture)
+{
+    return (wallpaper_io_storage_adapter_t){
+        .repository = &fixture->repository,
+        .blobs = &fixture->blobs,
+        .catalog_invalidation = &fixture->catalog_invalidation,
+        .last_error = &fixture->last_error,
+        .staging_key = WALLPAPER_IO_UPLOAD_KEY,
+        .close = repository_stream_close,
+        .open = repository_stream_open,
+        .append = repository_stream_append,
+        .sync = repository_stream_sync,
+        .read = repository_stream_read,
+        .stream_ctx = fixture,
+    };
 }
 
 static bool repository_storage_begin(
@@ -3218,68 +3350,38 @@ static bool repository_storage_begin(
 {
     (void)transfer_id;
     repository_transfer_fixture_t *fixture = ctx;
-    if (!eebadge_blob_remove(
-            &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY)) {
-        fixture->last_error = repository_blob_error(fixture);
-        return false;
-    }
-    const wallpaper_repository_reserve_result_t reserved =
-        wallpaper_repository_reserve(
-            &fixture->repository, total_length, sha256,
-            fixture->selected_item_id);
-    if (reserved != WALLPAPER_REPOSITORY_RESERVE_OK) {
-        fixture->last_error =
-            reserved == WALLPAPER_REPOSITORY_RESERVE_FULL
-                ? WALLPAPER_TRANSFER_STORAGE_FULL
-                : WALLPAPER_TRANSFER_STORAGE_IO;
-        return false;
-    }
-    if (!eebadge_blob_open_staging(
-            &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
-            total_length)) {
-        fixture->last_error = repository_blob_error(fixture);
-        assert(wallpaper_repository_release_reservation(
-            &fixture->repository));
-        return false;
-    }
-    return true;
+    wallpaper_io_storage_adapter_t adapter =
+        repository_storage_adapter(fixture);
+    return wallpaper_io_storage_begin_adapter(
+        &adapter, total_length, sha256, fixture->selected_item_id);
 }
 
 static bool repository_storage_append(
     void *ctx, uint32_t offset, const uint8_t *bytes, uint16_t length)
 {
     repository_transfer_fixture_t *fixture = ctx;
-    if (!eebadge_blob_append(
-            &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
-            offset, bytes, length)) {
-        fixture->last_error = repository_blob_error(fixture);
-        return false;
-    }
-    return true;
+    wallpaper_io_storage_adapter_t adapter =
+        repository_storage_adapter(fixture);
+    return wallpaper_io_storage_append_adapter(
+        &adapter, offset, bytes, length);
 }
 
 static bool repository_storage_sync(void *ctx)
 {
     repository_transfer_fixture_t *fixture = ctx;
-    if (!eebadge_blob_sync(
-            &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY)) {
-        fixture->last_error = repository_blob_error(fixture);
-        return false;
-    }
-    return true;
+    wallpaper_io_storage_adapter_t adapter =
+        repository_storage_adapter(fixture);
+    return wallpaper_io_storage_sync_adapter(&adapter);
 }
 
 static size_t repository_storage_read(
     void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
 {
     repository_transfer_fixture_t *fixture = ctx;
-    if (!eebadge_blob_read(
-            &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY,
-            offset, bytes, length)) {
-        fixture->last_error = repository_blob_error(fixture);
-        return 0U;
-    }
-    return length;
+    wallpaper_io_storage_adapter_t adapter =
+        repository_storage_adapter(fixture);
+    return wallpaper_io_storage_read_adapter(
+        &adapter, offset, bytes, length);
 }
 
 static void repository_storage_cooperate(void *ctx)
@@ -3287,46 +3389,23 @@ static void repository_storage_cooperate(void *ctx)
     (void)ctx;
 }
 
-static bool repository_storage_commit(
+static wallpaper_transfer_storage_commit_result_t repository_storage_commit(
     void *ctx, const wallpaper_commit_metadata_t *metadata,
     uint32_t *item_id)
 {
     repository_transfer_fixture_t *fixture = ctx;
-    char title[WALLPAPER_NAME_MAX_BYTES + 1U] = {0};
-    memcpy(title, metadata->name, metadata->name_length);
-    const wallpaper_repository_media_t media = {
-        .kind = metadata->media_kind ==
-                        WALLPAPER_PROTOCOL_MEDIA_ANIMATION
-                    ? WALLPAPER_MEDIA_ANIMATION
-                    : WALLPAPER_MEDIA_STATIC,
-        .package_version = metadata->package_version,
-        .frame_count = metadata->frame_count,
-        .duration_ticks = metadata->total_duration_ticks,
-    };
-    if (!wallpaper_repository_commit_verified_media_staging(
-            &fixture->repository, WALLPAPER_REPOSITORY_STAGING_KEY,
-            title, metadata->total_length, metadata->sha256,
-            &media, item_id)) {
-        fixture->last_error = repository_blob_error(fixture);
-        return false;
-    }
-    return true;
+    wallpaper_io_storage_adapter_t adapter =
+        repository_storage_adapter(fixture);
+    return wallpaper_io_storage_commit_adapter(
+        &adapter, metadata, item_id);
 }
 
 static bool repository_storage_abort(void *ctx)
 {
     repository_transfer_fixture_t *fixture = ctx;
-    const bool removed = eebadge_blob_remove(
-        &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY);
-    const bool released =
-        !fixture->repository.reservation_active ||
-        wallpaper_repository_release_reservation(
-            &fixture->repository);
-    if (!removed || !released) {
-        fixture->last_error = repository_blob_error(fixture);
-        return false;
-    }
-    return true;
+    wallpaper_io_storage_adapter_t adapter =
+        repository_storage_adapter(fixture);
+    return wallpaper_io_storage_abort_adapter(&adapter);
 }
 
 static wallpaper_transfer_storage_error_t repository_storage_last_error(
@@ -3341,6 +3420,101 @@ static uint16_t repository_storage_count(void *ctx)
         &((repository_transfer_fixture_t *)ctx)->repository);
     assert(count <= UINT16_MAX);
     return (uint16_t)count;
+}
+
+static void repository_event_record(
+    repository_transfer_fixture_t *fixture, char event)
+{
+    assert(fixture->event_sequence_length <
+           sizeof(fixture->event_sequence));
+    fixture->event_sequence[fixture->event_sequence_length++] = event;
+}
+
+static bool repository_event_emit_invalidation(
+    void *ctx, wallpaper_io_catalog_invalidation_reason_t reason,
+    uint32_t catalog_revision)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    repository_event_record(fixture, 'I');
+    ++fixture->invalidation_attempts;
+    fixture->emitted_reason = reason;
+    fixture->emitted_revision = catalog_revision;
+    if (!fixture->invalidation_delivery_allowed) {
+        return false;
+    }
+    ++fixture->invalidation_deliveries;
+    return true;
+}
+
+static bool repository_event_emit_wire(
+    void *ctx, const wallpaper_status_frame_t *status)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    assert(status != NULL);
+    repository_event_record(fixture, 'W');
+    ++fixture->wire_emissions;
+    return true;
+}
+
+static void repository_event_emit_transfer(
+    void *ctx, const wallpaper_status_frame_t *status)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    assert(status != NULL);
+    repository_event_record(fixture, 'T');
+    ++fixture->transfer_emissions;
+    wallpaper_io_catalog_committed_status_complete(
+        status,
+        wallpaper_repository_catalog_revision(&fixture->repository),
+        &fixture->catalog_invalidation,
+        repository_event_emit_invalidation, fixture);
+}
+
+static void repository_event_finalize(void *ctx)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    repository_event_record(fixture, 'F');
+    ++fixture->finalizations;
+}
+
+static bool repository_event_refresh(void *ctx)
+{
+    repository_transfer_fixture_t *fixture = ctx;
+    repository_event_record(fixture, 'R');
+    ++fixture->refreshes;
+    return true;
+}
+
+static void repository_event_reset(
+    repository_transfer_fixture_t *fixture)
+{
+    memset(fixture->event_sequence, 0,
+           sizeof(fixture->event_sequence));
+    fixture->event_sequence_length = 0U;
+    fixture->wire_emissions = 0U;
+    fixture->transfer_emissions = 0U;
+    fixture->invalidation_attempts = 0U;
+    fixture->invalidation_deliveries = 0U;
+    fixture->finalizations = 0U;
+    fixture->refreshes = 0U;
+    fixture->emitted_reason =
+        WALLPAPER_IO_CATALOG_INVALIDATION_NONE;
+    fixture->emitted_revision = 0U;
+}
+
+static wallpaper_status_frame_t repository_handle_commit(
+    repository_transfer_fixture_t *fixture, uint32_t transfer_id,
+    uint8_t request_version, uint64_t now_seconds_value)
+{
+    return wallpaper_io_handle_commit_event(
+        &fixture->service, owner_a(), transfer_id,
+        request_version, now_seconds_value,
+        &fixture->catalog_invalidation,
+        repository_event_emit_wire,
+        repository_event_emit_transfer,
+        repository_event_emit_invalidation,
+        repository_event_finalize, repository_event_refresh,
+        fixture);
 }
 
 static wallpaper_media_validation_result_t repository_validate_media(
@@ -3375,7 +3549,53 @@ static uint32_t repository_seed_animation(
     return item_id;
 }
 
-static void initialize_repository_transfer_fixture(
+static uint32_t repository_seed_static_zero(
+    repository_transfer_fixture_t *fixture, const char *title)
+{
+    assert(fake_wallpaper_storage_stage_zero_padded_blob(
+        &fixture->backend, WALLPAPER_REPOSITORY_STAGING_KEY,
+        k_zero_prefix, sizeof(k_zero_prefix),
+        WALLPAPER_CANONICAL_TOTAL_LENGTH));
+    assert(eebadge_blob_sync(
+        &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY));
+    uint32_t item_id = 0U;
+    assert(wallpaper_repository_commit_verified_staging(
+        &fixture->repository, WALLPAPER_REPOSITORY_STAGING_KEY,
+        title, WALLPAPER_CANONICAL_TOTAL_LENGTH,
+        k_zero_digest, &item_id));
+    return item_id;
+}
+
+static const fake_wallpaper_blob_t *repository_blob(
+    const repository_transfer_fixture_t *fixture, const char *key)
+{
+    for (size_t index = 0U;
+         index < FAKE_WALLPAPER_BLOB_LIMIT; ++index) {
+        const fake_wallpaper_blob_t *blob =
+            &fixture->backend.blobs[index];
+        if (blob->occupied && strcmp(blob->key, key) == 0) {
+            return blob;
+        }
+    }
+    return NULL;
+}
+
+static void assert_repository_staging_durable(
+    const repository_transfer_fixture_t *fixture,
+    const uint8_t *prefix, size_t prefix_length,
+    size_t total_length)
+{
+    const fake_wallpaper_blob_t *staging = repository_blob(
+        fixture, WALLPAPER_IO_UPLOAD_KEY);
+    assert(staging != NULL);
+    assert(staging->durable);
+    assert(staging->zero_padded);
+    assert(staging->length == total_length);
+    assert(staging->stored_length == prefix_length);
+    assert(memcmp(staging->bytes, prefix, prefix_length) == 0);
+}
+
+static void initialize_repository_fixture(
     repository_transfer_fixture_t *fixture)
 {
     memset(fixture, 0, sizeof(*fixture));
@@ -3390,18 +3610,15 @@ static void initialize_repository_transfer_fixture(
     assert(wallpaper_repository_open(
         &fixture->repository, &fixture->blobs, &kv,
         &repository_config));
-    assert(repository_seed_animation(
-               fixture, "Exact", 'x', 104U,
-               k_animation_104_x_digest) == 1U);
-    assert(repository_seed_animation(
-               fixture, "Victim", 'y', 200U,
-               k_eight_zero_digest) == 2U);
-    fixture->selected_item_id = repository_seed_animation(
-        fixture, "Selected", 'z', 104U, k_zero_digest);
-    assert(fixture->selected_item_id == 3U);
-    fake_wallpaper_storage_set_geometry(
-        &fixture->backend, UINT64_C(65908));
     fixture->last_error = WALLPAPER_TRANSFER_STORAGE_IO;
+    fixture->upload_prefix = k_x_prefix;
+    fixture->upload_prefix_length = sizeof(k_x_prefix);
+    fixture->invalidation_delivery_allowed = true;
+}
+
+static void initialize_repository_transfer_service(
+    repository_transfer_fixture_t *fixture)
+{
     const wallpaper_transfer_storage_port_t port = {
         .begin = repository_storage_begin,
         .append = repository_storage_append,
@@ -3430,6 +3647,24 @@ static void initialize_repository_transfer_fixture(
     wallpaper_transfer_service_open(&fixture->service);
 }
 
+static void initialize_repository_transfer_fixture(
+    repository_transfer_fixture_t *fixture)
+{
+    initialize_repository_fixture(fixture);
+    assert(repository_seed_animation(
+               fixture, "Exact", 'x', 104U,
+               k_animation_104_x_digest) == 1U);
+    assert(repository_seed_animation(
+               fixture, "Victim", 'y', 200U,
+               k_eight_zero_digest) == 2U);
+    fixture->selected_item_id = repository_seed_animation(
+        fixture, "Selected", 'z', 104U, k_zero_digest);
+    assert(fixture->selected_item_id == 3U);
+    fake_wallpaper_storage_set_geometry(
+        &fixture->backend, UINT64_C(65908));
+    initialize_repository_transfer_service(fixture);
+}
+
 static wallpaper_begin_frame_t repository_duplicate_begin(void)
 {
     static const uint8_t name[] = "Exact retry";
@@ -3450,6 +3685,15 @@ static wallpaper_begin_frame_t repository_duplicate_begin(void)
     return frame;
 }
 
+static wallpaper_begin_frame_t repository_unchanged_duplicate_begin(void)
+{
+    static const uint8_t name[] = "Exact";
+    wallpaper_begin_frame_t frame = repository_duplicate_begin();
+    frame.name.bytes = name;
+    frame.name.length = sizeof(name) - 1U;
+    return frame;
+}
+
 static wallpaper_status_frame_t repository_begin_and_publish(
     repository_transfer_fixture_t *fixture, uint32_t transfer_id,
     const wallpaper_begin_frame_t *begin, uint64_t now_seconds)
@@ -3464,6 +3708,46 @@ static wallpaper_status_frame_t repository_begin_and_publish(
         &fixture->service, result.grant_token,
         transfer_id, status.next_offset));
     return status;
+}
+
+static void repository_send_upload(
+    repository_transfer_fixture_t *fixture, uint32_t transfer_id,
+    uint32_t total_length, bool x_prefix)
+{
+    static const uint8_t zeros[WALLPAPER_TRANSFER_MAX_DATA_BYTES] = {0};
+    static const uint8_t x_then_zeros[
+        WALLPAPER_TRANSFER_MAX_DATA_BYTES] = {'x'};
+    uint32_t offset = 0U;
+    uint16_t frames_in_window = 0U;
+    while (offset < total_length) {
+        const uint32_t remaining = total_length - offset;
+        const uint16_t length =
+            (uint16_t)(remaining > WALLPAPER_TRANSFER_MAX_DATA_BYTES
+                           ? WALLPAPER_TRANSFER_MAX_DATA_BYTES
+                           : remaining);
+        const uint8_t *bytes = x_prefix && offset == 0U
+                                   ? x_then_zeros : zeros;
+        wallpaper_data_frame_t frame =
+            data_frame(transfer_id, offset, bytes, length);
+        frame.version = fixture->service.negotiated_protocol_version;
+        const wallpaper_transfer_result_t result =
+            wallpaper_transfer_service_data(
+                &fixture->service, owner_a(), &frame, 15U);
+        offset += length;
+        ++frames_in_window;
+        if (frames_in_window == fixture->service.logical_window) {
+            const wallpaper_status_frame_t progress =
+                require_data_status(result);
+            assert(progress.opcode == WALLPAPER_OP_PROGRESS);
+            assert(progress.next_offset == offset);
+            assert(wallpaper_transfer_service_status_published(
+                &fixture->service, result.grant_token,
+                transfer_id, offset));
+            frames_in_window = 0U;
+        } else {
+            assert_data_accepted_without_status(result);
+        }
+    }
 }
 
 static void assert_repository_reservation_cleared(
@@ -3525,6 +3809,8 @@ static void test_service_repository_disconnect_abort_retry_preserves_duplicate(v
         &fixture.backend, "wp_00000001.bin"));
     assert(fake_wallpaper_storage_blob_exists(
         &fixture.backend, "wp_00000003.bin"));
+    assert(!fake_wallpaper_storage_blob_exists(
+        &fixture.backend, WALLPAPER_IO_UPLOAD_KEY));
 
     (void)repository_begin_and_publish(
         &fixture, SECOND_TRANSFER_ID, &begin, 14U);
@@ -3535,10 +3821,10 @@ static void test_service_repository_disconnect_abort_retry_preserves_duplicate(v
     assert_data_accepted_without_status(
         wallpaper_transfer_service_data(
             &fixture.service, owner_a(), &data, 15U));
-    const wallpaper_status_frame_t committed =
-        wallpaper_transfer_service_commit(
-            &fixture.service, owner_a(), SECOND_TRANSFER_ID,
-            WALLPAPER_PROTOCOL_VERSION_V2, 16U);
+    repository_event_reset(&fixture);
+    const wallpaper_status_frame_t committed = repository_handle_commit(
+        &fixture, SECOND_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 16U);
 
     assert(committed.opcode == WALLPAPER_OP_COMMITTED);
     assert(committed.error_code == WALLPAPER_ERROR_NONE);
@@ -3559,8 +3845,251 @@ static void test_service_repository_disconnect_abort_retry_preserves_duplicate(v
     assert(fake_wallpaper_storage_blob_exists(
         &fixture.backend, "wp_00000003.bin"));
     assert(!fake_wallpaper_storage_blob_exists(
-        &fixture.backend, WALLPAPER_REPOSITORY_STAGING_KEY));
+        &fixture.backend, WALLPAPER_IO_UPLOAD_KEY));
     assert_repository_reservation_cleared(&fixture.repository);
+    assert(fixture.event_sequence_length == 5U);
+    assert(memcmp(fixture.event_sequence, "WTIFR", 5U) == 0);
+}
+
+static void test_real_worker_partial_duplicate_commit_preserves_retry_staging(void)
+{
+    repository_transfer_fixture_t fixture;
+    initialize_repository_transfer_fixture(&fixture);
+    fake_wallpaper_storage_set_geometry(
+        &fixture.backend, UINT64_C(7) * 1024U * 1024U);
+    const wallpaper_status_frame_t ready = require_status(
+        wallpaper_transfer_service_query(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            WALLPAPER_PROTOCOL_VERSION_V2, 9U));
+    assert(ready.opcode == WALLPAPER_OP_READY);
+    wallpaper_begin_frame_t begin = repository_duplicate_begin();
+    (void)repository_begin_and_publish(
+        &fixture, TEST_TRANSFER_ID, &begin, 10U);
+    repository_send_upload(
+        &fixture, TEST_TRANSFER_ID, begin.total_length, true);
+    const uint32_t revision_before =
+        wallpaper_repository_catalog_revision(&fixture.repository);
+    const wallpaper_manifest_t manifest_before =
+        fixture.repository.manifest;
+    fake_wallpaper_storage_fail_once(
+        &fixture.backend, FAKE_WALLPAPER_FAIL_EVICTED_DELETE);
+
+    fixture.invalidation_delivery_allowed = false;
+    repository_event_reset(&fixture);
+    const wallpaper_status_frame_t status = repository_handle_commit(
+        &fixture, TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 16U);
+
+    assert_error(
+        status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_IO,
+        begin.total_length);
+    assert(status.item_id == 0U);
+    assert(wallpaper_repository_catalog_revision(
+               &fixture.repository) == revision_before + 1U);
+    assert(fixture.repository.manifest.generation ==
+           manifest_before.generation + 1U);
+    assert(fixture.repository.manifest.item_count ==
+           manifest_before.item_count);
+    assert(strcmp(
+               wallpaper_repository_custom_at(
+                   &fixture.repository, 0U)->title,
+               "Exact retry") == 0);
+    assert(fake_wallpaper_storage_blob_exists(
+        &fixture.backend, "wp_00000001.bin"));
+    assert_repository_staging_durable(
+        &fixture, k_x_prefix, sizeof(k_x_prefix),
+        begin.total_length);
+    assert_repository_reservation_cleared(&fixture.repository);
+    assert(!fixture.service.staging_live);
+    assert(!fixture.service.cleanup_pending);
+    assert(fixture.service.transfer_id == 0U);
+    assert(fixture.service.owner_identity_length == 0U);
+    assert(fixture.event_sequence_length == 5U);
+    assert(memcmp(fixture.event_sequence, "WTIFR", 5U) == 0);
+    assert(fixture.invalidation_attempts == 1U);
+    assert(fixture.invalidation_deliveries == 0U);
+    assert(fixture.emitted_reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT);
+    assert(fixture.emitted_revision == revision_before + 1U);
+    assert(wallpaper_io_catalog_invalidation_pending(
+        &fixture.catalog_invalidation));
+    fixture.invalidation_delivery_allowed = true;
+    assert(wallpaper_io_catalog_invalidation_publish(
+        &fixture.catalog_invalidation,
+        repository_event_emit_invalidation, &fixture));
+    assert(fixture.event_sequence_length == 6U);
+    assert(memcmp(fixture.event_sequence, "WTIFRI", 6U) == 0);
+    assert(fixture.invalidation_attempts == 2U);
+    assert(fixture.invalidation_deliveries == 1U);
+    assert(!wallpaper_io_catalog_invalidation_pending(
+        &fixture.catalog_invalidation));
+}
+
+static void test_real_worker_duplicate_commit_coalesces_reserve_backpressure(void)
+{
+    repository_transfer_fixture_t fixture;
+    initialize_repository_transfer_fixture(&fixture);
+    const wallpaper_status_frame_t ready = require_status(
+        wallpaper_transfer_service_query(
+            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            WALLPAPER_PROTOCOL_VERSION_V2, 9U));
+    assert(ready.opcode == WALLPAPER_OP_READY);
+    wallpaper_begin_frame_t begin =
+        repository_unchanged_duplicate_begin();
+    (void)repository_begin_and_publish(
+        &fixture, TEST_TRANSFER_ID, &begin, 10U);
+    assert(wallpaper_io_catalog_invalidation_pending(
+        &fixture.catalog_invalidation));
+    assert(fixture.catalog_invalidation.reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_RESERVE_EVICTION);
+    const uint32_t reserve_revision =
+        wallpaper_repository_catalog_revision(&fixture.repository);
+    assert(fixture.catalog_invalidation.catalog_revision ==
+           reserve_revision);
+
+    fixture.invalidation_delivery_allowed = false;
+    repository_event_reset(&fixture);
+    assert(!wallpaper_io_catalog_invalidation_publish(
+        &fixture.catalog_invalidation,
+        repository_event_emit_invalidation, &fixture));
+    assert(fixture.event_sequence_length == 1U);
+    assert(fixture.event_sequence[0] == 'I');
+    assert(wallpaper_io_catalog_invalidation_pending(
+        &fixture.catalog_invalidation));
+
+    repository_send_upload(
+        &fixture, TEST_TRANSFER_ID, begin.total_length, true);
+    fixture.invalidation_delivery_allowed = true;
+    repository_event_reset(&fixture);
+    const wallpaper_status_frame_t status = repository_handle_commit(
+        &fixture, TEST_TRANSFER_ID,
+        WALLPAPER_PROTOCOL_VERSION_V2, 16U);
+
+    assert(status.opcode == WALLPAPER_OP_COMMITTED);
+    assert(status.error_code == WALLPAPER_ERROR_NONE);
+    assert(status.item_id == 1U);
+    assert(wallpaper_repository_catalog_revision(
+               &fixture.repository) == reserve_revision);
+    assert(fixture.event_sequence_length == 5U);
+    assert(memcmp(fixture.event_sequence, "WTIFR", 5U) == 0);
+    assert(fixture.invalidation_attempts == 1U);
+    assert(fixture.invalidation_deliveries == 1U);
+    assert(fixture.emitted_reason ==
+           WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT);
+    assert(fixture.emitted_revision == reserve_revision);
+    assert(!wallpaper_io_catalog_invalidation_pending(
+        &fixture.catalog_invalidation));
+    assert(wallpaper_io_catalog_invalidation_publish(
+        &fixture.catalog_invalidation,
+        repository_event_emit_invalidation, &fixture));
+    assert(fixture.invalidation_attempts == 1U);
+    assert_repository_reservation_cleared(&fixture.repository);
+}
+
+static void test_real_repository_canonical_preflight_failures_preserve_staging(void)
+{
+    {
+        repository_transfer_fixture_t fixture;
+        initialize_repository_fixture(&fixture);
+        assert(repository_seed_static_zero(&fixture, "Static") == 1U);
+        const wallpaper_manifest_t manifest_before =
+            fixture.repository.manifest;
+        assert(fake_wallpaper_storage_corrupt_blob(
+            &fixture.backend, "wp_00000001.bin", 0U));
+        fixture.upload_prefix = k_zero_prefix;
+        fixture.upload_prefix_length = sizeof(k_zero_prefix);
+        initialize_repository_transfer_service(&fixture);
+
+        wallpaper_begin_frame_t begin = valid_begin();
+        (void)repository_begin_and_publish(
+            &fixture, TEST_TRANSFER_ID, &begin, 10U);
+        repository_send_upload(
+            &fixture, TEST_TRANSFER_ID,
+            WALLPAPER_CANONICAL_TOTAL_LENGTH, false);
+        repository_event_reset(&fixture);
+        const wallpaper_status_frame_t status =
+            repository_handle_commit(
+                &fixture, TEST_TRANSFER_ID,
+                WALLPAPER_PROTOCOL_VERSION_V1, 16U);
+
+        assert_error(
+            status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_IO,
+            WALLPAPER_CANONICAL_TOTAL_LENGTH);
+        assert(status.item_id == 0U);
+        assert(memcmp(
+                   &fixture.repository.manifest, &manifest_before,
+                   sizeof(manifest_before)) == 0);
+        assert(fake_wallpaper_storage_blob_exists(
+            &fixture.backend, "wp_00000001.bin"));
+        const fake_wallpaper_blob_t *canonical = repository_blob(
+            &fixture, "wp_00000001.bin");
+        assert(canonical != NULL);
+        assert(canonical->durable);
+        assert(canonical->zero_padded);
+        assert(canonical->length ==
+               WALLPAPER_CANONICAL_TOTAL_LENGTH);
+        assert(canonical->stored_length == sizeof(k_zero_prefix));
+        assert(canonical->bytes[0] ==
+               (uint8_t)(k_zero_prefix[0] ^ UINT8_C(0x5a)));
+        assert_repository_staging_durable(
+            &fixture, k_zero_prefix, sizeof(k_zero_prefix),
+            WALLPAPER_CANONICAL_TOTAL_LENGTH);
+        assert_repository_reservation_cleared(&fixture.repository);
+        assert(!fixture.service.staging_live);
+        assert(fixture.service.transfer_id == 0U);
+        assert(fixture.service.owner_identity_length == 0U);
+        assert(fixture.invalidation_attempts == 0U);
+        assert(fixture.event_sequence_length == 4U);
+        assert(memcmp(fixture.event_sequence, "WTFR", 4U) == 0);
+    }
+
+    {
+        repository_transfer_fixture_t fixture;
+        initialize_repository_fixture(&fixture);
+        assert(repository_seed_animation(
+                   &fixture, "Animation", 'x', 104U,
+                   k_animation_104_x_digest) == 1U);
+        const wallpaper_manifest_t manifest_before =
+            fixture.repository.manifest;
+        assert(fake_wallpaper_storage_remove_blob(
+            &fixture.backend, "wp_00000001.bin"));
+        initialize_repository_transfer_service(&fixture);
+        const wallpaper_status_frame_t ready = require_status(
+            wallpaper_transfer_service_query(
+                &fixture.service, owner_a(), TEST_TRANSFER_ID,
+                WALLPAPER_PROTOCOL_VERSION_V2, 9U));
+        assert(ready.opcode == WALLPAPER_OP_READY);
+        wallpaper_begin_frame_t begin = repository_duplicate_begin();
+        (void)repository_begin_and_publish(
+            &fixture, TEST_TRANSFER_ID, &begin, 10U);
+        repository_send_upload(
+            &fixture, TEST_TRANSFER_ID, begin.total_length, true);
+        repository_event_reset(&fixture);
+        const wallpaper_status_frame_t status =
+            repository_handle_commit(
+                &fixture, TEST_TRANSFER_ID,
+                WALLPAPER_PROTOCOL_VERSION_V2, 16U);
+
+        assert_error(
+            status, TEST_TRANSFER_ID, WALLPAPER_ERROR_FLASH_IO,
+            begin.total_length);
+        assert(status.item_id == 0U);
+        assert(memcmp(
+                   &fixture.repository.manifest, &manifest_before,
+                   sizeof(manifest_before)) == 0);
+        assert(!fake_wallpaper_storage_blob_exists(
+            &fixture.backend, "wp_00000001.bin"));
+        assert_repository_staging_durable(
+            &fixture, k_x_prefix, sizeof(k_x_prefix),
+            begin.total_length);
+        assert_repository_reservation_cleared(&fixture.repository);
+        assert(!fixture.service.staging_live);
+        assert(fixture.service.transfer_id == 0U);
+        assert(fixture.service.owner_identity_length == 0U);
+        assert(fixture.invalidation_attempts == 0U);
+        assert(fixture.event_sequence_length == 4U);
+        assert(memcmp(fixture.event_sequence, "WTFR", 4U) == 0);
+    }
 }
 
 int main(void)
@@ -3611,6 +4140,9 @@ int main(void)
     test_terminal_cleanup_pending_cannot_be_revived();
     test_complete_staging_cannot_commit_after_abort_cleanup_failure();
     test_cleanup_failure_revokes_exact_unpublished_grant();
+    test_real_repository_canonical_preflight_failures_preserve_staging();
+    test_real_worker_partial_duplicate_commit_preserves_retry_staging();
+    test_real_worker_duplicate_commit_coalesces_reserve_backpressure();
     test_service_repository_disconnect_abort_retry_preserves_duplicate();
     puts("WALLPAPER_TRANSFER_SERVICE_TESTS_OK");
     return 0;

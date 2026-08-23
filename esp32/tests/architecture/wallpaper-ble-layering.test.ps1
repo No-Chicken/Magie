@@ -140,14 +140,20 @@ $retiredCommitResult = 'TASK_WALLPAPER_RESULT_' + 'COMMIT_COMPLETE'
 if($worker.Contains($retiredCommitResult)) {
     throw 'Wallpaper worker retained the legacy commit-complete result'
 }
-$committedStatus = [regex]::Match(
-    $worker,
-    '(?s)status->state\s*==\s*WALLPAPER_STATE_COMMITTED.*?' +
-    'publish_catalog_result\s*\(\s*worker\s*,\s*&invalidated\s*\)')
-if(-not $committedStatus.Success -or
-   $committedStatus.Value -notmatch 'TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED' -or
-   $committedStatus.Value -notmatch 'TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT' -or
-   $committedStatus.Value -notmatch 'wallpaper_repository_catalog_revision') {
+$committedStatus = Get-CFunctionBody -Text $worker -Name (
+    'wallpaper_io_catalog_committed_status_complete')
+$publishTransfer = Get-CFunctionBody -Text $worker -Name (
+    'publish_transfer_state')
+if($committedStatus -notmatch (
+       '(?s)WALLPAPER_STATE_COMMITTED.*?item_id\s*==\s*0U.*?' +
+       'WALLPAPER_IO_CATALOG_INVALIDATED_COMMIT.*?' +
+       'wallpaper_io_catalog_commit_delivery_complete') -or
+   $publishTransfer -notmatch (
+       '(?s)wallpaper_io_catalog_committed_status_complete.*?' +
+       'wallpaper_repository_catalog_revision.*?' +
+       'emit_catalog_invalidation_result') -or
+   $worker -notmatch 'TASK_WALLPAPER_RESULT_CATALOG_INVALIDATED' -or
+   $worker -notmatch 'TASK_WALLPAPER_CATALOG_INVALIDATED_COMMIT') {
     throw 'Committed upload must publish repository-revision catalog invalidation'
 }
 

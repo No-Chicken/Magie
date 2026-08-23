@@ -2242,7 +2242,7 @@ $controlGateIndex = $controlBody.IndexOf(
 $controlBeginIndex = $controlBody.IndexOf(
     'wallpaper_transfer_service_begin')
 $controlCommitIndex = $controlBody.IndexOf(
-    'wallpaper_transfer_service_commit')
+    'wallpaper_io_handle_commit_event')
 $dataGateIndex = $dataBody.IndexOf(
     'acquire_or_hold_transfer_owner')
 $dataServiceIndex = $dataBody.IndexOf(
@@ -2297,8 +2297,8 @@ if ($controlBody -notmatch (
         'release_transfer_owner_if_no_staging.*?' +
         'wallpaper_transfer_service_query\s*\(.*?frame\.version.*?\).*?' +
         'release_transfer_owner_if_no_staging.*?' +
-        'wallpaper_transfer_service_commit.*?' +
-        'release_transfer_owner_if_no_staging.*?' +
+        'wallpaper_io_handle_commit_event.*?' +
+        'commit_event_finalize.*?' +
         'wallpaper_transfer_service_abort.*?' +
         'release_transfer_owner_if_no_staging')) {
     $failures.Add(

@@ -23,6 +23,15 @@ typedef enum {
 } wallpaper_transfer_storage_error_t;
 
 typedef enum {
+    WALLPAPER_TRANSFER_STORAGE_COMMIT_SUCCEEDED = 0,
+    /*
+     * The provider closed its staging access and released any reservation,
+     * but deliberately did not unlink physical staging if it still exists.
+     */
+    WALLPAPER_TRANSFER_STORAGE_COMMIT_FAILED_PRESERVE_STAGING,
+} wallpaper_transfer_storage_commit_result_t;
+
+typedef enum {
     WALLPAPER_MEDIA_VALID = 0,
     WALLPAPER_MEDIA_INVALID,
     WALLPAPER_MEDIA_RESOURCE_LIMIT,
@@ -71,18 +80,21 @@ typedef struct {
      */
     void (*cooperate)(void *ctx);
     /*
-     * A true result is durable and must publish a nonzero item_id. The service
-     * still treats a provider violation as terminal INTERNAL without aborting
-     * the already committed item.
+     * Success is durable and must publish a nonzero item_id. On failure the
+     * provider must close staging access, release its reservation, leave
+     * physical staging untouched if it remains, and leave item_id zero. The
+     * service treats a success-with-zero provider violation as terminal
+     * INTERNAL without aborting the already committed item.
      */
-    bool (*commit)(void *ctx, const wallpaper_commit_metadata_t *metadata,
-                   uint32_t *item_id);
+    wallpaper_transfer_storage_commit_result_t (*commit)(
+        void *ctx, const wallpaper_commit_metadata_t *metadata,
+        uint32_t *item_id);
     /* True only when unfinished physical staging is absent. Idempotent. */
     bool (*abort)(void *ctx);
     /*
      * Required failure discriminator. The service calls it exactly once and
-     * only immediately after one of the bool callbacks returns false or a
-     * sized read returns zero. Unknown values map to
+     * only immediately after one of the bool callbacks returns false, commit
+     * returns its failure result, or a sized read returns zero. Unknown values map to
      * WALLPAPER_ERROR_INTERNAL.
      */
     wallpaper_transfer_storage_error_t (*last_error)(void *ctx);
