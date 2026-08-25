@@ -167,6 +167,7 @@ static bool s_advertising_active;
 static int s_terminate_failure;
 static size_t s_terminate_failures_remaining;
 static size_t s_terminate_calls;
+static size_t s_phy_request_calls;
 static void (*s_terminate_hook)(void *ctx);
 static void *s_terminate_hook_ctx;
 static fake_ble_registered_characteristic_t
@@ -314,6 +315,7 @@ void fake_ble_reset(void)
     s_terminate_failure = 0;
     s_terminate_failures_remaining = 0U;
     s_terminate_calls = 0U;
+    s_phy_request_calls = 0U;
     s_terminate_hook = NULL;
     s_terminate_hook_ctx = NULL;
     memset(
@@ -603,6 +605,19 @@ int ble_gap_set_event_cb(
     return 0;
 }
 
+int ble_gap_set_prefered_le_phy(
+    uint16_t connection_handle, uint8_t tx_phys_mask,
+    uint8_t rx_phys_mask, uint16_t phy_options)
+{
+    (void)phy_options;
+    ++s_phy_request_calls;
+    return connection_handle == BLE_HS_CONN_HANDLE_NONE ||
+                   tx_phys_mask != BLE_GAP_LE_PHY_2M_MASK ||
+                   rx_phys_mask != BLE_GAP_LE_PHY_2M_MASK
+               ? BLE_HS_EINVAL
+               : 0;
+}
+
 int ble_gap_terminate(uint16_t connection_handle, uint8_t reason)
 {
     (void)reason;
@@ -668,6 +683,11 @@ void fake_ble_hook_next_terminate(
 size_t fake_ble_terminate_calls(void)
 {
     return s_terminate_calls;
+}
+
+size_t fake_ble_phy_request_calls(void)
+{
+    return s_phy_request_calls;
 }
 
 int ble_gap_conn_find(

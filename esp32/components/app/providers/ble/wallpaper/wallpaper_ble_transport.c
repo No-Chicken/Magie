@@ -2151,6 +2151,15 @@ int wallpaper_ble_gap_event_callback(
             atomic_store_explicit(
                 &transport->connection_session_epoch,
                 event_value.session_epoch, memory_order_release);
+            const int phy_request = ble_gap_set_prefered_le_phy(
+                event->connect.conn_handle,
+                BLE_GAP_LE_PHY_2M_MASK,
+                BLE_GAP_LE_PHY_2M_MASK,
+                BLE_GAP_LE_PHY_CODED_ANY);
+            ESP_LOGI(
+                k_tag,
+                "EEBADGE_BLE_PHY_REQUEST conn=%u tx=2M rx=2M rc=%d",
+                (unsigned)event->connect.conn_handle, phy_request);
             const bool connected_recorded =
                 record_connected_candidate(transport, &event_value);
             const bool connected_queued = connected_recorded &&
@@ -2181,6 +2190,16 @@ int wallpaper_ble_gap_event_callback(
                     transport, callback_generation);
             }
         }
+        return 0;
+    }
+    if (event->type == BLE_GAP_EVENT_PHY_UPDATE_COMPLETE) {
+        ESP_LOGI(
+            k_tag,
+            "EEBADGE_BLE_PHY_RESULT conn=%u status=%d tx_phy=%u rx_phy=%u",
+            (unsigned)event->phy_updated.conn_handle,
+            event->phy_updated.status,
+            (unsigned)event->phy_updated.tx_phy,
+            (unsigned)event->phy_updated.rx_phy);
         return 0;
     }
     if (event->type == BLE_GAP_EVENT_IDENTITY_RESOLVED) {

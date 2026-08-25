@@ -93,14 +93,32 @@ static void free_pixels(void *pixels)
 #endif
 }
 
-static void prepare_panel_byte_order(void *pixels, size_t bytes)
+void bsp_wallpaper_image_init_rgb565_descriptor(
+    lv_image_dsc_t *descriptor, const void *pixels)
 {
-    uint8_t *data = pixels;
-    for (size_t index = 0U; index + 1U < bytes; index += 2U) {
-        const uint8_t low = data[index];
-        data[index] = data[index + 1U];
-        data[index + 1U] = low;
+    if (descriptor == NULL) {
+        return;
     }
+    memset(descriptor, 0, sizeof(*descriptor));
+#ifdef ESP_PLATFORM
+    *descriptor = (lv_image_dsc_t){
+        .header = {
+            .magic = LV_IMAGE_HEADER_MAGIC,
+            .cf = LV_COLOR_FORMAT_RGB565,
+            .flags = LV_IMAGE_FLAGS_USER1,
+            .w = BSP_WALLPAPER_WIDTH,
+            .h = BSP_WALLPAPER_HEIGHT,
+            .stride = BSP_WALLPAPER_WIDTH * 2U,
+        },
+        .data_size = BSP_WALLPAPER_RGB565_BYTES,
+        .data = pixels,
+        .reserved = NULL,
+    };
+#else
+    descriptor->reserved = 1U;
+    descriptor->data = pixels;
+    descriptor->data_size = BSP_WALLPAPER_RGB565_BYTES;
+#endif
 }
 
 esp_err_t bsp_wallpaper_image_load_rgb565(
@@ -143,28 +161,10 @@ esp_err_t bsp_wallpaper_image_load_rgb565(
         free_pixels(pixels);
         return ESP_FAIL;
     }
-    prepare_panel_byte_order(
-        pixels, BSP_WALLPAPER_RGB565_BYTES);
-
     image->pixels = pixels;
     image->bytes = BSP_WALLPAPER_RGB565_BYTES;
-#ifdef ESP_PLATFORM
-    image->descriptor = (lv_image_dsc_t){
-        .header = {
-            .magic = LV_IMAGE_HEADER_MAGIC,
-            .cf = LV_COLOR_FORMAT_RGB565,
-            .flags = LV_IMAGE_FLAGS_USER1,
-            .w = BSP_WALLPAPER_WIDTH,
-            .h = BSP_WALLPAPER_HEIGHT,
-            .stride = BSP_WALLPAPER_WIDTH * 2U,
-        },
-        .data_size = BSP_WALLPAPER_RGB565_BYTES,
-        .data = pixels,
-        .reserved = NULL,
-    };
-#else
-    image->descriptor.reserved = 1U;
-#endif
+    bsp_wallpaper_image_init_rgb565_descriptor(
+        &image->descriptor, pixels);
     return ESP_OK;
 }
 

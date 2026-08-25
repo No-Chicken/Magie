@@ -25,6 +25,9 @@ typedef struct {
     uint64_t deadline_us;
     uint32_t tick_remainder;
     uint64_t last_now_us;
+    uint32_t total_dropped_ready_frames;
+    uint16_t last_dropped_ready_frames;
+    bool last_reanchored;
     bool clock_started;
     bool stop_requested;
 } bsp_wallpaper_animation_core_t;

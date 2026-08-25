@@ -1179,9 +1179,18 @@ function Test-WallpaperRuntimeContracts {
                 $ownsWallpaperIo =
                     $hasWallpaperEvidence -and $hasBlockingIo
             }
-            if ((($isWallpaperWorker -or $isRuntimeTask -or $isAnimationWorker) -and
+            $taskContractInvalid = if ($isAnimationWorker) {
+                $count -ne 2 -or
+                    $taskCode -notmatch
+                        '\bxTaskCreate\s*\(\s*prefetch_worker_task\s*,' -or
+                    $taskCode -notmatch
+                        '\bxTaskCreate\s*\(\s*player_worker\s*,'
+            } else {
+                ($isWallpaperWorker -or $isRuntimeTask) -and
                     ($count -ne 1 -or
-                     $taskCode -notmatch '\bxTaskCreate\s*\(')) -or
+                     $taskCode -notmatch '\bxTaskCreate\s*\(')
+            }
+            if ($taskContractInvalid -or
                 (-not $isWallpaperWorker -and
                     -not $isRuntimeTask -and
                     -not $isAnimationWorker -and

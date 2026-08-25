@@ -61,3 +61,5 @@ CONFIG_BT_NIMBLE_GAP_SERVICE=y
 
 # --- Experimental features (required by some managed components) ---
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_SPIFFS_PAGE_SIZE=512
+CONFIG_SPIFFS_GC_MAX_RUNS=1280

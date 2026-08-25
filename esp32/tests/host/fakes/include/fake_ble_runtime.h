@@ -79,6 +79,12 @@ struct ble_gap_event {
         struct {
             uint16_t conn_handle;
         } repeat_pairing;
+        struct {
+            int status;
+            uint16_t conn_handle;
+            uint8_t tx_phy;
+            uint8_t rx_phy;
+        } phy_updated;
     };
 };
 
@@ -173,6 +179,7 @@ extern struct ble_hs_cfg_struct ble_hs_cfg;
 #define BLE_GAP_EVENT_PASSKEY_ACTION 5
 #define BLE_GAP_EVENT_REPEAT_PAIRING 6
 #define BLE_GAP_EVENT_IDENTITY_RESOLVED 7
+#define BLE_GAP_EVENT_PHY_UPDATE_COMPLETE 8
 #define BLE_GAP_REPEAT_PAIRING_IGNORE 7
 #define BLE_GAP_REPEAT_PAIRING_RETRY 8
 #define BLE_GAP_CONN_MODE_UND 1
@@ -191,6 +198,8 @@ extern struct ble_hs_cfg_struct ble_hs_cfg;
 #define BLE_SM_IOACT_DISP 1
 #define BLE_SM_PAIR_KEY_DIST_ENC 1
 #define BLE_SM_PAIR_KEY_DIST_ID 2
+#define BLE_GAP_LE_PHY_2M_MASK 0x02
+#define BLE_GAP_LE_PHY_CODED_ANY 0
 #define BLE_GATT_ACCESS_OP_READ_CHR 1
 #define BLE_GATT_ACCESS_OP_WRITE_CHR 2
 #define BLE_GATT_CHR_F_READ 0x0001
@@ -255,6 +264,9 @@ int ble_gap_adv_stop(void);
 int ble_gap_security_initiate(uint16_t connection_handle);
 int ble_gap_set_event_cb(uint16_t connection_handle,
                          ble_gap_event_fn callback, void *arg);
+int ble_gap_set_prefered_le_phy(
+    uint16_t connection_handle, uint8_t tx_phys_mask,
+    uint8_t rx_phys_mask, uint16_t phy_options);
 int ble_gap_terminate(uint16_t connection_handle, uint8_t reason);
 int ble_gap_conn_find(uint16_t connection_handle,
                       struct ble_gap_conn_desc *descriptor);
@@ -309,6 +321,7 @@ void fake_ble_fail_next_terminates(int result, size_t count);
 void fake_ble_hook_next_terminate(
     void (*hook)(void *ctx), void *ctx);
 size_t fake_ble_terminate_calls(void);
+size_t fake_ble_phy_request_calls(void);
 bool fake_ble_pending_disconnect(void);
 void fake_ble_emit_pending_disconnect(void);
 void fake_ble_emit_subscribe(uint16_t handle, uint16_t value_handle,

@@ -1273,8 +1273,13 @@ static void test_directory_stream_keeps_one_handle_for_sequential_transfer(void)
     assert(!eebadge_directory_blob_stream_append(
         &stream, 0U, first, sizeof(first)));
     assert(eebadge_directory_blob_stream_sync(&stream));
+    const size_t read_calls_before = context.filesystem_calls;
     assert(eebadge_directory_blob_stream_read(
-        &stream, 0U, actual, sizeof(actual)));
+        &stream, 0U, actual, sizeof(actual) / 2U));
+    assert(eebadge_directory_blob_stream_read(
+        &stream, sizeof(actual) / 2U, actual + sizeof(actual) / 2U,
+        sizeof(actual) - sizeof(actual) / 2U));
+    assert(context.filesystem_calls - read_calls_before == 3U);
     assert(memcmp(actual, "abcdef", sizeof(actual)) == 0);
     assert(eebadge_directory_blob_stream_close(&stream));
     assert(physical_leaf_size("adapter_stream.bin") == sizeof(actual));

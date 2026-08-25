@@ -1057,7 +1057,11 @@ if ($animationCore -match '(?i)(eebadge/storage|spiffs|freertos|\blv_[a-z])') {
 foreach ($token in @(
     'BSP_WALLPAPER_ANIMATION_SLOT_COUNT 3U',
     'BSP_WALLPAPER_RGB565_BYTES',
-    'WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES'
+    'WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES',
+    'wallpaper_animation_decode_prefetched_frame(',
+    'dense_prefetched_fullframe',
+    'last_dropped_ready_frames',
+    'core->deadline_us = now_us + elapsed'
 )) {
     if (-not ($animationWorker + $animationCore + $animationCoreHeader).Contains($token)) {
         throw "Bounded animation player is missing: $token"

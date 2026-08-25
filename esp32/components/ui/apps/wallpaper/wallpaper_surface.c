@@ -2,11 +2,8 @@
 
 #include <string.h>
 
-#define WALLPAPER_SURFACE_RETIRE_DELAY_MS 20U
-
 typedef struct wallpaper_surface_state {
     wallpaper_surface_t *surface;
-    lv_timer_t *retire_timer;
     const lv_image_dsc_t *current_source;
     const lv_image_dsc_t *incoming_source;
     bool current_restore_visible;
@@ -29,18 +26,6 @@ static wallpaper_surface_state_t *find_state(
     return NULL;
 }
 
-
-static wallpaper_surface_state_t *find_state_for_timer(
-    const lv_timer_t *timer)
-{
-    for (wallpaper_surface_state_t *state = s_states;
-         state != NULL; state = state->next) {
-        if (state->retire_timer == timer) {
-            return state;
-        }
-    }
-    return NULL;
-}
 
 static void remove_state(wallpaper_surface_state_t *state)
 {
@@ -70,11 +55,6 @@ static void retire_frame(
     if (surface == NULL) {
         return;
     }
-    wallpaper_surface_state_t *state = find_state(surface);
-    if (state != NULL && state->retire_timer != NULL) {
-        lv_timer_del(state->retire_timer);
-        state->retire_timer = NULL;
-    }
     if (conceal_visual) {
         conceal_frame(surface);
     }
@@ -92,18 +72,6 @@ static void retire_frame(
     }
 }
 
-static void retirement_timer_cb(lv_timer_t *timer)
-{
-    wallpaper_surface_state_t *state = find_state_for_timer(timer);
-    if (state == NULL) {
-        lv_timer_del(timer);
-        return;
-    }
-    state->retire_timer = NULL;
-    retire_frame(state->surface, true);
-    lv_timer_del(timer);
-}
-
 static void image_event_cb(lv_event_t *event)
 {
     wallpaper_surface_state_t *state = lv_event_get_user_data(event);
@@ -111,10 +79,7 @@ static void image_event_cb(lv_event_t *event)
         lv_event_get_target(event) != state->surface->frame_image) {
         return;
     }
-    const lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_DRAW_POST) {
-        retire_frame(state->surface, true);
-    } else if (code == LV_EVENT_DELETE) {
+    if (lv_event_get_code(event) == LV_EVENT_DELETE) {
         retire_frame(state->surface, false);
     }
 }
@@ -126,7 +91,6 @@ static void configure_image(
     lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CENTER);
     lv_obj_remove_flag(
         image, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(image, image_event_cb, LV_EVENT_DRAW_POST, state);
     lv_obj_add_event_cb(image, image_event_cb, LV_EVENT_DELETE, state);
 }
 
@@ -230,21 +194,25 @@ bool wallpaper_surface_set_frame(
 {
     wallpaper_surface_state_t *state = find_state(surface);
     if (state == NULL || frame == NULL || sequence == 0U ||
-        surface->frame_borrowed) {
+        (surface->frame_borrowed &&
+         surface->borrowed_slot == slot &&
+         surface->borrowed_sequence == sequence)) {
         return false;
     }
-    state->retire_timer = lv_timer_create(
-        retirement_timer_cb, WALLPAPER_SURFACE_RETIRE_DELAY_MS, NULL);
-    if (state->retire_timer == NULL) {
-        return false;
-    }
-    lv_timer_set_repeat_count(state->retire_timer, 1);
+    const bool replaced = surface->frame_borrowed;
+    const uint8_t replaced_slot = surface->borrowed_slot;
+    const uint32_t replaced_sequence = surface->borrowed_sequence;
     surface->borrowed_slot = slot;
     surface->borrowed_sequence = sequence;
     surface->frame_borrowed = true;
     lv_image_set_src(surface->frame_image, frame);
     lv_obj_invalidate(surface->frame_image);
     lv_obj_remove_flag(surface->frame_image, LV_OBJ_FLAG_HIDDEN);
+    if (replaced && surface->callbacks.frame_retired != NULL) {
+        surface->callbacks.frame_retired(
+            replaced_slot, replaced_sequence,
+            surface->callbacks.context);
+    }
     return true;
 }
 

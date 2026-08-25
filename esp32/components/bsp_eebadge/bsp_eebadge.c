@@ -56,6 +56,7 @@ typedef struct {
     int64_t started_us;
     uint64_t total_us;
     uint64_t max_us;
+    uint32_t last_us;
     uint32_t count;
     uint32_t over_32ms;
     bool active;
@@ -530,6 +531,8 @@ static void refresh_ready_event_cb(lv_event_t *e)
     }
 
     const uint64_t elapsed_us = (uint64_t)elapsed_signed;
+    s_render_stats.last_us =
+        elapsed_us > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed_us;
     if (!s_render_stats.first_reported) {
         ESP_LOGI(TAG, "EEBADGE_RENDER_FIRST duration_us=%" PRIu64,
                  elapsed_us);
@@ -564,6 +567,11 @@ static void refresh_ready_event_cb(lv_event_t *e)
     s_render_stats.max_us = 0;
     s_render_stats.count = 0;
     s_render_stats.over_32ms = 0;
+}
+
+uint32_t bsp_display_last_refresh_us(void)
+{
+    return s_render_stats.last_us;
 }
 
 /* ---- Panel (CO5300 over QSPI) ---- */

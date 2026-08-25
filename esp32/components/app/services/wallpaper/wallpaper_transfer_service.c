@@ -940,7 +940,8 @@ wallpaper_transfer_result_t wallpaper_transfer_service_query(
     }
     if (!service->staging_live) {
         if (service_protocol_version(service) ==
-            WALLPAPER_PROTOCOL_VERSION_V2) {
+                WALLPAPER_PROTOCOL_VERSION_V2 &&
+            transfer_id == 0U) {
             return status_result(status_value(
                 service, WALLPAPER_OP_READY, 0U,
                 WALLPAPER_STATE_IDLE, WALLPAPER_ERROR_NONE,

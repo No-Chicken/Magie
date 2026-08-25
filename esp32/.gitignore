@@ -2,6 +2,7 @@
 build/
 build-v1/
 build-s3/
+build-*/
 managed_components/
 sdkconfig
 sdkconfig.old
@@ -20,3 +21,6 @@ artifacts/
 .vscode/
 
 .clangd
+
+# Accidental PowerShell object formatting redirected as an sdkconfig file
+@{Board=*

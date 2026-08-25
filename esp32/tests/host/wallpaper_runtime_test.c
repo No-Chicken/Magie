@@ -842,9 +842,7 @@ static void test_attach_restores_frame_callback_and_rejects_borrowed_surface(voi
         &runtime, &surface));
     assert(surface.callbacks.frame_retired == original.frame_retired);
     assert(surface.callbacks.context == original.context);
-    assert(lv_obj_send_event(
-               surface.frame_image, LV_EVENT_DRAW_POST, NULL) ==
-           LV_RESULT_OK);
+    wallpaper_surface_retire_frame(&surface);
     assert(original_log.retired == 1U);
     assert(original_log.slot == 1U && original_log.sequence == 73U);
     assert(fake.release_frame_calls == 0U);

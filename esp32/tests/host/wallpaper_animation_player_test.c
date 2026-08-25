@@ -68,6 +68,21 @@ static uint16_t tile_pixels(uint16_t index)
                       (index / 30U == 29U ? 2U : 16U));
 }
 
+static void fill_frame_tile(uint8_t *frame, uint16_t tile, uint16_t pixel)
+{
+    const uint16_t tile_x = (uint16_t)((tile % 30U) * 16U);
+    const uint16_t tile_y = (uint16_t)((tile / 30U) * 16U);
+    const uint16_t width = tile_x == 464U ? 2U : 16U;
+    const uint16_t height = tile_y == 464U ? 2U : 16U;
+    for (uint16_t y = 0U; y < height; ++y) {
+        for (uint16_t x = 0U; x < width; ++x) {
+            put_u16(frame,
+                    (uint32_t)((tile_y + y) * 466U + tile_x + x) * 2U,
+                    pixel);
+        }
+    }
+}
+
 static uint32_t append_tile(uint32_t offset, uint16_t tile, uint16_t pixel)
 {
     uint16_t remaining = tile_pixels(tile);
@@ -87,17 +102,63 @@ static uint32_t append_tile(uint32_t offset, uint16_t tile, uint16_t pixel)
     return offset;
 }
 
+static void put_frame_tile_pixel(
+    uint8_t *frame, uint16_t tile, uint16_t pixel_index, uint16_t pixel)
+{
+    const uint16_t tile_width = tile % 30U == 29U ? 2U : 16U;
+    const uint32_t frame_pixel =
+        ((uint32_t)(tile / 30U) * 16U + pixel_index / tile_width) * 466U +
+        (uint32_t)(tile % 30U) * 16U + pixel_index % tile_width;
+    put_u16(frame, frame_pixel * 2U, pixel);
+}
+
+static uint32_t append_literal_tile(
+    uint32_t offset, uint16_t tile, uint16_t seed)
+{
+    const uint16_t pixels = tile_pixels(tile);
+    const uint32_t encoded = offset + 8U;
+    uint16_t produced = 0U;
+    put_u16(s_package, offset, tile);
+    s_package[offset + 2U] = 1U;
+    put_u16(s_package, offset + 4U, pixels);
+    offset = encoded;
+    while (produced < pixels) {
+        const uint16_t run = pixels - produced > 128U
+                                 ? 128U
+                                 : (uint16_t)(pixels - produced);
+        s_package[offset++] = (uint8_t)(run - 1U);
+        for (uint16_t index = 0U; index < run; ++index) {
+            const uint16_t pixel =
+                (uint16_t)(seed + produced + index);
+            put_u16(s_package, offset, pixel);
+            offset += 2U;
+            put_frame_tile_pixel(
+                s_frame, tile, (uint16_t)(produced + index), pixel);
+        }
+        produced = (uint16_t)(produced + run);
+    }
+    put_u16(s_package, encoded - 2U, (uint16_t)(offset - encoded));
+    return offset;
+}
+
 static void make_package(void)
 {
+    static const uint16_t six_colors[] = {
+        UINT16_C(0xf800), UINT16_C(0x07e0), UINT16_C(0x001f),
+        UINT16_C(0xffff), UINT16_C(0x0000), UINT16_C(0x8410),
+    };
     memset(s_package, 0, sizeof(s_package));
     uint32_t first = HEADER_BYTES + 2U * DIRECTORY_BYTES;
     for (uint16_t tile = 0U; tile < 900U; ++tile) {
-        first = append_tile(first, tile, UINT16_C(0x1234));
+        const uint16_t pixel = tile < 6U ? six_colors[tile] : UINT16_C(0x8410);
+        first = append_tile(first, tile, pixel);
     }
     const uint32_t second = (first + 3U) & ~UINT32_C(3);
     const uint32_t end = append_tile(second, 0U, UINT16_C(0xabcd));
-    for (uint32_t offset = 0U; offset < sizeof(s_frame); offset += 2U) {
-        put_u16(s_frame, offset, UINT16_C(0x1234));
+    memset(s_frame, 0, sizeof(s_frame));
+    for (uint16_t tile = 0U; tile < 900U; ++tile) {
+        const uint16_t pixel = tile < 6U ? six_colors[tile] : UINT16_C(0x8410);
+        fill_frame_tile(s_frame, tile, pixel);
     }
     const uint32_t first_crc = crc32(s_frame, sizeof(s_frame));
     for (uint16_t y = 0U; y < 16U; ++y) {
@@ -134,9 +195,9 @@ static void make_package(void)
     fake_runtime_animation_set_blob(s_package, end);
 }
 
-static void make_max_frame_package(void)
+static void make_frame_count_package(uint16_t frame_count)
 {
-    const uint16_t frame_count = 120U;
+    assert(frame_count >= 2U && frame_count <= 120U);
     const uint32_t payload_offset =
         HEADER_BYTES + (uint32_t)frame_count * DIRECTORY_BYTES;
     uint32_t record_offset = payload_offset;
@@ -183,12 +244,17 @@ static void make_max_frame_package(void)
     put_u16(s_package, 10U, 466U);
     put_u16(s_package, 12U, frame_count);
     put_u16(s_package, 14U, DIRECTORY_BYTES);
-    put_u32(s_package, 16U, 12000U);
+    put_u32(s_package, 16U, (uint32_t)frame_count * 100U);
     put_u32(s_package, 20U, HEADER_BYTES);
     put_u32(s_package, 24U, payload_offset);
     put_u32(s_package, 28U, record_offset);
     put_u32(s_package, 36U, crc32(s_package, 36U));
     fake_runtime_animation_set_blob(s_package, record_offset);
+}
+
+static void make_max_frame_package(void)
+{
+    make_frame_count_package(120U);
 }
 
 static void make_dense_max_frame_package(void)
@@ -236,6 +302,63 @@ static void make_dense_max_frame_package(void)
     fake_runtime_animation_set_blob(s_package, record_offset);
 }
 
+static void make_large_record_package_with_second_frame(
+    uint16_t second_changed_tiles, uint16_t first_duration_ticks,
+    uint16_t second_duration_ticks)
+{
+    const uint16_t frame_count = 2U;
+    assert(second_changed_tiles >= 1U && second_changed_tiles <= 900U);
+    assert(first_duration_ticks >= 100U && second_duration_ticks >= 100U);
+    const uint32_t payload_offset =
+        HEADER_BYTES + (uint32_t)frame_count * DIRECTORY_BYTES;
+    uint32_t record_offset = payload_offset;
+    memset(s_package, 0, sizeof(s_package));
+    memset(s_frame, 0, sizeof(s_frame));
+    for (uint16_t frame = 0U; frame < frame_count; ++frame) {
+        const uint32_t frame_offset = (record_offset + 3U) & ~UINT32_C(3);
+        record_offset = frame_offset;
+        const uint16_t changed_tiles = frame == 0U
+                                           ? 900U
+                                           : second_changed_tiles;
+        for (uint16_t tile = 0U; tile < changed_tiles; ++tile) {
+            record_offset = append_literal_tile(
+                record_offset, tile,
+                (uint16_t)(UINT16_C(0x1000) + frame * 0x100U + tile));
+        }
+        const uint32_t directory =
+            HEADER_BYTES + (uint32_t)frame * DIRECTORY_BYTES;
+        put_u32(s_package, directory, frame_offset);
+        put_u32(s_package, directory + 4U, record_offset - frame_offset);
+        put_u16(s_package, directory + 8U,
+                frame == 0U ? first_duration_ticks : second_duration_ticks);
+        put_u16(s_package, directory + 10U, frame == 0U ? 1U : 0U);
+        put_u16(s_package, directory + 12U, changed_tiles);
+        put_u32(s_package, directory + 16U, crc32(s_frame, sizeof(s_frame)));
+    }
+    memcpy(s_package, "EEPA", 4U);
+    s_package[4] = 1U;
+    s_package[5] = 1U;
+    s_package[6] = 16U;
+    s_package[7] = 16U;
+    put_u16(s_package, 8U, 466U);
+    put_u16(s_package, 10U, 466U);
+    put_u16(s_package, 12U, frame_count);
+    put_u16(s_package, 14U, DIRECTORY_BYTES);
+    put_u32(s_package, 16U,
+            (uint32_t)first_duration_ticks + second_duration_ticks);
+    put_u32(s_package, 20U, HEADER_BYTES);
+    put_u32(s_package, 24U, payload_offset);
+    put_u32(s_package, 28U, record_offset);
+    put_u32(s_package, 36U, crc32(s_package, 36U));
+    assert(record_offset < PACKAGE_BYTES);
+    fake_runtime_animation_set_blob(s_package, record_offset);
+}
+
+static void make_large_record_package(void)
+{
+    make_large_record_package_with_second_frame(900U, 240U, 240U);
+}
+
 static void test_core_ownership_and_clock_regression(void)
 {
     bsp_wallpaper_animation_core_t core;
@@ -270,6 +393,104 @@ static void test_core_ownership_and_clock_regression(void)
         now = core.deadline_us;
     }
     assert(now == UINT64_C(101000000));
+}
+
+static void test_core_uses_absolute_240_tick_timeline(void)
+{
+    bsp_wallpaper_animation_core_t core;
+    uint8_t slot;
+    uint32_t sequence;
+    uint16_t duration;
+    bsp_wallpaper_animation_core_init(&core, 9U);
+
+    for (uint32_t frame = 0U; frame < 10U; ++frame) {
+        assert(bsp_wallpaper_animation_core_reserve_decode(&core, &slot));
+        assert(bsp_wallpaper_animation_core_publish(&core, slot, 240U, NULL));
+        const uint64_t actual = frame == 1U ? UINT64_C(250000)
+                                           : (frame == 0U ? 0U : core.deadline_us);
+        assert(bsp_wallpaper_animation_core_poll(
+            &core, actual, &slot, &sequence, &duration));
+        assert(duration == 240U);
+        assert(core.deadline_us == (uint64_t)(frame + 1U) * UINT64_C(200000));
+        bsp_wallpaper_animation_core_release(&core, slot, sequence);
+    }
+    assert(core.deadline_us == UINT64_C(2000000));
+}
+
+static void test_core_drops_stale_ready_frames_and_reanchors(void)
+{
+    bsp_wallpaper_animation_core_t core;
+    uint8_t slots[3];
+    uint8_t presented;
+    uint32_t sequence;
+    uint16_t duration;
+    bsp_wallpaper_animation_core_init(&core, 11U);
+    for (uint8_t index = 0U; index < 3U; ++index) {
+        assert(bsp_wallpaper_animation_core_reserve_decode(
+            &core, &slots[index]));
+        assert(bsp_wallpaper_animation_core_publish(
+            &core, slots[index], 240U, NULL));
+    }
+    assert(bsp_wallpaper_animation_core_poll(
+        &core, 0U, &presented, &sequence, &duration));
+    assert(sequence == 1U);
+    bsp_wallpaper_animation_core_release(&core, presented, sequence);
+
+    assert(bsp_wallpaper_animation_core_poll(
+        &core, UINT64_C(650000), &presented, &sequence, &duration));
+    assert(sequence == 3U);
+    assert(core.last_dropped_ready_frames == 1U);
+    assert(core.total_dropped_ready_frames == 1U);
+    assert(core.last_reanchored);
+    assert(core.deadline_us == UINT64_C(850000));
+    bsp_wallpaper_animation_core_release(&core, presented, sequence);
+
+    assert(bsp_wallpaper_animation_core_reserve_decode(&core, &presented));
+    assert(bsp_wallpaper_animation_core_publish(
+        &core, presented, 240U, NULL));
+    assert(bsp_wallpaper_animation_core_poll(
+        &core, UINT64_C(850000), &presented, &sequence, &duration));
+    assert(!core.last_reanchored);
+    assert(core.last_dropped_ready_frames == 0U);
+    assert(core.deadline_us == UINT64_C(1050000));
+}
+
+static void test_rgb565_le_contract_is_shared_by_static_and_animation(void)
+{
+    static const uint8_t expected_le[] = {
+        0x00U, 0xf8U, 0xe0U, 0x07U, 0x1fU, 0x00U,
+        0xffU, 0xffU, 0x00U, 0x00U, 0x10U, 0x84U,
+    };
+    static const uint16_t expected_pixels[] = {
+        UINT16_C(0xf800), UINT16_C(0x07e0), UINT16_C(0x001f),
+        UINT16_C(0xffff), UINT16_C(0x0000), UINT16_C(0x8410),
+    };
+    lv_image_dsc_t static_descriptor;
+    bsp_wallpaper_animation_player_t *player = NULL;
+    bsp_wallpaper_animation_frame_t frame;
+
+    bsp_wallpaper_image_init_rgb565_descriptor(
+        &static_descriptor, expected_le);
+    assert(static_descriptor.data == expected_le);
+    assert(memcmp(static_descriptor.data, expected_le, sizeof(expected_le)) == 0);
+
+    fake_runtime_reset();
+    make_package();
+    assert(bsp_wallpaper_animation_start(
+               "wp_00000001.bin", 10U, &player) == ESP_OK);
+    fake_runtime_complete_decode();
+    assert(bsp_wallpaper_animation_poll_frame(player, 0U, &frame));
+    assert(frame.descriptor->data != NULL);
+    const uint8_t *animation_pixels = frame.descriptor->data;
+    for (uint16_t tile = 0U; tile < 6U; ++tile) {
+        const uint32_t offset = (uint32_t)(tile * 16U) * 2U;
+        assert(animation_pixels[offset] == (uint8_t)expected_pixels[tile]);
+        assert(animation_pixels[offset + 1U] ==
+               (uint8_t)(expected_pixels[tile] >> 8U));
+    }
+    bsp_wallpaper_animation_release_frame(player, frame.slot, frame.sequence);
+    bsp_wallpaper_animation_request_stop(player);
+    bsp_wallpaper_animation_destroy(player);
 }
 
 static void test_player_decode_release_loop_and_stop(void)
@@ -344,6 +565,22 @@ static void test_max_frame_sequential_playback_has_bounded_reads(void)
     bsp_wallpaper_animation_destroy(player);
 }
 
+static void test_every_supported_frame_count_starts_without_sample_constants(void)
+{
+    for (uint16_t frame_count = 2U; frame_count <= 120U; ++frame_count) {
+        bsp_wallpaper_animation_player_t *player = NULL;
+        fake_runtime_reset();
+        make_frame_count_package(frame_count);
+        assert(bsp_wallpaper_animation_start(
+                   "wp_00000001.bin", (uint32_t)frame_count + 1000U,
+                   &player) == ESP_OK);
+        bsp_wallpaper_animation_request_stop(player);
+        bsp_wallpaper_animation_destroy(player);
+        assert(fake_runtime_live_allocations() == 0U);
+        assert(fake_runtime_animation_record_live_allocations() == 0U);
+    }
+}
+
 static void test_player_owns_canonical_blob_key(void)
 {
     bsp_wallpaper_animation_player_t *player = NULL;
@@ -384,8 +621,8 @@ static void test_dense_max_package_has_bounded_storage_io(void)
     const size_t cover_bytes = fake_runtime_read_bytes();
     fprintf(stderr, "dense_io cover_calls=%zu cover_bytes=%zu\n",
             cover_reads, cover_bytes);
-    assert(cover_reads <= 32U);
-    assert(cover_bytes <= 32768U);
+    assert(cover_reads <= 1U);
+    assert(cover_bytes <= 65536U);
     bsp_wallpaper_image_release(&cover);
 
     const size_t before_start_calls = fake_runtime_read_count();
@@ -399,8 +636,8 @@ static void test_dense_max_package_has_bounded_storage_io(void)
     fprintf(stderr,
             "dense_io startup_calls=%zu startup_bytes=%zu package=%zu\n",
             startup_calls, startup_bytes, package_bytes);
-    assert(startup_calls <= 4U);
-    assert(startup_bytes <= 4096U);
+    assert(startup_calls <= 1U);
+    assert(startup_bytes <= 65536U);
     const size_t before_loop_calls = fake_runtime_read_count();
     const size_t before_loop_bytes = fake_runtime_read_bytes();
     uint64_t now_us = 0U;
@@ -420,10 +657,153 @@ static void test_dense_max_package_has_bounded_storage_io(void)
             "loop_calls=%zu loop_bytes=%zu package=%zu\n",
             startup_calls, startup_bytes, loop_calls, loop_bytes,
             package_bytes);
-    assert(loop_calls <= 1000U);
-    assert(loop_bytes <= package_bytes + 4096U);
+    /* The generic record path performs exactly one bounded sequential fill
+     * per frame while progressively warming the optional package cache. */
+    assert(loop_calls == 120U);
+    assert(loop_bytes <= package_bytes + 65536U);
     bsp_wallpaper_animation_request_stop(player);
     bsp_wallpaper_animation_destroy(player);
+}
+
+static void test_large_frame_record_is_prefetched_in_one_storage_read(void)
+{
+    bsp_wallpaper_animation_player_t *player = NULL;
+    bsp_wallpaper_animation_frame_t frame;
+    fake_runtime_reset();
+    make_large_record_package();
+    assert(bsp_wallpaper_animation_start(
+               "wp_00000001.bin", 17U, &player) == ESP_OK);
+    const size_t before_first = fake_runtime_read_count();
+    fake_runtime_complete_decode();
+    assert(fake_runtime_read_count() - before_first == 1U);
+    assert(bsp_wallpaper_animation_poll_frame(player, 0U, &frame));
+    bsp_wallpaper_animation_release_frame(player, frame.slot, frame.sequence);
+
+    const size_t before_second = fake_runtime_read_count();
+    fake_runtime_complete_decode();
+    assert(fake_runtime_read_count() - before_second == 1U);
+    assert(bsp_wallpaper_animation_poll_frame(
+        player, UINT64_C(200000), &frame));
+    bsp_wallpaper_animation_release_frame(player, frame.slot, frame.sequence);
+    bsp_wallpaper_animation_request_stop(player);
+    bsp_wallpaper_animation_destroy(player);
+}
+
+static void test_package_cache_warms_once_then_eliminates_storage_reads(void)
+{
+    bsp_wallpaper_animation_player_t *player = NULL;
+    bsp_wallpaper_animation_frame_t frame;
+    fake_runtime_reset();
+    make_large_record_package();
+    assert(bsp_wallpaper_animation_start(
+               "wp_00000001.bin", 18U, &player) == ESP_OK);
+    const size_t before = fake_runtime_read_count();
+    for (uint16_t index = 0U; index < 2U; ++index) {
+        fake_runtime_complete_decode();
+        assert(bsp_wallpaper_animation_poll_frame(
+            player, (uint64_t)index * UINT64_C(200000), &frame));
+        bsp_wallpaper_animation_release_frame(
+            player, frame.slot, frame.sequence);
+    }
+    const size_t warmed = fake_runtime_read_count();
+    assert(warmed - before == 2U);
+    for (uint16_t index = 2U; index < 6U; ++index) {
+        fake_runtime_complete_decode();
+        assert(bsp_wallpaper_animation_poll_frame(
+            player, (uint64_t)index * UINT64_C(200000), &frame));
+        bsp_wallpaper_animation_release_frame(
+            player, frame.slot, frame.sequence);
+    }
+    assert(fake_runtime_read_count() == warmed);
+    bsp_wallpaper_animation_request_stop(player);
+    bsp_wallpaper_animation_destroy(player);
+}
+
+static void test_package_cache_gate_falls_back_to_bounded_record_reads(void)
+{
+    bsp_wallpaper_animation_player_t *player = NULL;
+    bsp_wallpaper_animation_frame_t frame;
+    fake_runtime_reset();
+    fake_runtime_animation_set_package_cache_allowed(false);
+    make_large_record_package();
+    assert(bsp_wallpaper_animation_start(
+               "wp_00000001.bin", 19U, &player) == ESP_OK);
+    const size_t before = fake_runtime_read_count();
+    for (uint16_t index = 0U; index < 6U; ++index) {
+        fake_runtime_complete_decode();
+        assert(bsp_wallpaper_animation_poll_frame(
+            player, (uint64_t)index * UINT64_C(200000), &frame));
+        bsp_wallpaper_animation_release_frame(
+            player, frame.slot, frame.sequence);
+    }
+    assert(fake_runtime_read_count() - before == 6U);
+    bsp_wallpaper_animation_request_stop(player);
+    bsp_wallpaper_animation_destroy(player);
+    assert(fake_runtime_live_allocations() == 0U);
+}
+
+static void test_mixed_dense_sparse_records_keep_prefetch_contract_and_timing(void)
+{
+    bsp_wallpaper_animation_player_t *player = NULL;
+    bsp_wallpaper_animation_frame_t frame;
+    fake_runtime_reset();
+    fake_runtime_animation_set_package_cache_allowed(false);
+    make_large_record_package_with_second_frame(1U, 120U, 137U);
+    assert(bsp_wallpaper_animation_start(
+               "wp_00000001.bin", 73U, &player) == ESP_OK);
+    assert(fake_runtime_animation_record_live_allocations() == 2U);
+
+    size_t before = fake_runtime_read_count();
+    fake_runtime_complete_decode();
+    assert(fake_runtime_read_count() - before == 1U);
+    assert(bsp_wallpaper_animation_poll_frame(player, 0U, &frame));
+    assert(frame.generation == 73U && frame.sequence == 1U);
+    assert(frame.duration_ticks == 120U);
+    bsp_wallpaper_animation_release_frame(player, frame.slot, frame.sequence);
+
+    before = fake_runtime_read_count();
+    fake_runtime_complete_decode();
+    assert(fake_runtime_read_count() - before == 1U);
+    assert(bsp_wallpaper_animation_poll_frame(
+        player, UINT64_C(100000), &frame));
+    assert(frame.sequence == 2U && frame.duration_ticks == 137U);
+    bsp_wallpaper_animation_release_frame(player, frame.slot, frame.sequence);
+
+    before = fake_runtime_read_count();
+    fake_runtime_complete_decode();
+    assert(fake_runtime_read_count() - before == 1U);
+    assert(bsp_wallpaper_animation_poll_frame(
+        player, UINT64_C(214166), &frame));
+    assert(frame.sequence == 3U && frame.duration_ticks == 120U);
+    bsp_wallpaper_animation_release_frame(player, frame.slot, frame.sequence);
+
+    bsp_wallpaper_animation_request_stop(player);
+    bsp_wallpaper_animation_destroy(player);
+    assert(fake_runtime_live_allocations() == 0U);
+    assert(fake_runtime_animation_record_live_allocations() == 0U);
+}
+
+static void test_record_buffer_allocation_failures_fall_back_without_oom(void)
+{
+    for (size_t failed_record = 0U; failed_record < 2U; ++failed_record) {
+        bsp_wallpaper_animation_player_t *player = NULL;
+        bsp_wallpaper_animation_frame_t frame;
+        fake_runtime_reset();
+        fake_runtime_animation_set_package_cache_allowed(false);
+        fake_runtime_animation_fail_record_alloc_once_at(failed_record);
+        make_large_record_package();
+        assert(bsp_wallpaper_animation_start(
+                   "wp_00000001.bin", (uint32_t)(80U + failed_record),
+                   &player) == ESP_OK);
+        fake_runtime_complete_decode();
+        assert(bsp_wallpaper_animation_poll_frame(player, 0U, &frame));
+        bsp_wallpaper_animation_release_frame(
+            player, frame.slot, frame.sequence);
+        bsp_wallpaper_animation_request_stop(player);
+        bsp_wallpaper_animation_destroy(player);
+        assert(fake_runtime_live_allocations() == 0U);
+        assert(fake_runtime_animation_record_live_allocations() == 0U);
+    }
 }
 
 static void test_player_does_not_read_past_exact_16_byte_key(void)
@@ -564,12 +944,21 @@ static void test_take_stopped_waits_for_worker_cleanup(void)
 int main(void)
 {
     test_core_ownership_and_clock_regression();
+    test_core_uses_absolute_240_tick_timeline();
+    test_core_drops_stale_ready_frames_and_reanchors();
+    test_rgb565_le_contract_is_shared_by_static_and_animation();
     test_player_decode_release_loop_and_stop();
     test_underrun_holds_last_frame_without_catch_up();
     test_player_owns_canonical_blob_key();
     test_dense_max_package_has_bounded_storage_io();
+    test_large_frame_record_is_prefetched_in_one_storage_read();
+    test_package_cache_warms_once_then_eliminates_storage_reads();
+    test_package_cache_gate_falls_back_to_bounded_record_reads();
+    test_mixed_dense_sparse_records_keep_prefetch_contract_and_timing();
+    test_record_buffer_allocation_failures_fall_back_without_oom();
     test_player_does_not_read_past_exact_16_byte_key();
     test_max_frame_sequential_playback_has_bounded_reads();
+    test_every_supported_frame_count_starts_without_sample_constants();
     test_failures_and_cover_ownership();
     test_destroy_defers_release_until_active_read_returns();
     test_destroy_preserves_outstanding_display_until_matching_release();

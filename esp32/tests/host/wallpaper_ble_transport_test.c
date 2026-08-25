@@ -220,9 +220,11 @@ static void restart_session_during_queue_send(void *ctx)
 static wallpaper_ble_event_t connect_and_authorize_owner(
     wallpaper_ble_transport_t *transport)
 {
+    const size_t phy_requests_before = fake_ble_phy_request_calls();
     fake_ble_set_connection(
         TEST_CONNECTION_HANDLE, 1U, k_owner_address, true);
     fake_ble_emit_connect(TEST_CONNECTION_HANDLE);
+    assert(fake_ble_phy_request_calls() == phy_requests_before + 1U);
     wallpaper_ble_event_t event = take_event(transport);
     assert(event.type == WALLPAPER_BLE_EVENT_CONNECTED);
     fake_ble_emit_encryption_change(TEST_CONNECTION_HANDLE, 0);

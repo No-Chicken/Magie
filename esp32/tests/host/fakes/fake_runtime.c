@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "esp_event.h"
+#include "eebadge/storage.h"
 #include "fake_runtime.h"
 #include "freertos/queue.h"
 
@@ -14,6 +15,43 @@ struct fake_queue {
     size_t count;
     unsigned char *storage;
 };
+
+bool eebadge_directory_context_init(
+    eebadge_directory_context_t *context, const char *base_path)
+{
+    (void)context;
+    (void)base_path;
+    return false;
+}
+
+eebadge_blob_store_t eebadge_directory_blob_store(
+    eebadge_directory_context_t *context)
+{
+    (void)context;
+    return (eebadge_blob_store_t){0};
+}
+
+bool eebadge_blob_list(
+    const eebadge_blob_store_t *store,
+    eebadge_blob_visitor_t visitor, void *visitor_ctx)
+{
+    (void)store;
+    (void)visitor;
+    (void)visitor_ctx;
+    return false;
+}
+
+bool eebadge_blob_read(
+    const eebadge_blob_store_t *store, const char *key, uint32_t offset,
+    uint8_t *bytes, size_t length)
+{
+    (void)store;
+    (void)key;
+    (void)offset;
+    (void)bytes;
+    (void)length;
+    return false;
+}
 
 static size_t s_queue_creates;
 static size_t s_queue_deletes;
@@ -33,11 +71,15 @@ static size_t s_animation_allocations;
 static size_t s_animation_frees;
 static size_t s_animation_live_allocations;
 static size_t s_animation_fail_after = (size_t)-1;
+static size_t s_animation_record_allocations;
+static size_t s_animation_record_live_allocations;
+static size_t s_animation_record_fail_once_at = (size_t)-1;
 static size_t s_animation_task_creates;
 static size_t s_animation_task_deletes;
 static size_t s_animation_reads;
 static size_t s_animation_read_bytes;
 static bool s_animation_fail_task_create;
+static bool s_animation_package_cache_allowed = true;
 static bool s_animation_fail_reads;
 static fake_runtime_read_hook_t s_animation_read_hook;
 static void *s_animation_read_hook_context;
@@ -69,11 +111,15 @@ void fake_runtime_reset(void)
     s_animation_frees = 0U;
     s_animation_live_allocations = 0U;
     s_animation_fail_after = (size_t)-1;
+    s_animation_record_allocations = 0U;
+    s_animation_record_live_allocations = 0U;
+    s_animation_record_fail_once_at = (size_t)-1;
     s_animation_task_creates = 0U;
     s_animation_task_deletes = 0U;
     s_animation_reads = 0U;
     s_animation_read_bytes = 0U;
     s_animation_fail_task_create = false;
+    s_animation_package_cache_allowed = true;
     s_animation_fail_reads = false;
     s_animation_read_hook = NULL;
     s_animation_read_hook_context = NULL;
@@ -103,6 +149,11 @@ void fake_runtime_animation_expect_key(const char *key)
 void fake_runtime_animation_fail_alloc_after(size_t successful_allocations)
 {
     s_animation_fail_after = successful_allocations;
+}
+
+void fake_runtime_animation_fail_record_alloc_once_at(size_t allocation_index)
+{
+    s_animation_record_fail_once_at = allocation_index;
 }
 
 void fake_runtime_animation_fail_task_create(bool fail)
@@ -139,6 +190,16 @@ void fake_runtime_animation_worker_done(void *context)
         assert(context == hook_context);
         hook(hook_context);
     }
+}
+
+bool fake_runtime_animation_package_cache_allowed(void)
+{
+    return s_animation_package_cache_allowed;
+}
+
+void fake_runtime_animation_set_package_cache_allowed(bool allowed)
+{
+    s_animation_package_cache_allowed = allowed;
 }
 
 void fake_runtime_complete_decode(void)
@@ -239,6 +300,33 @@ void *bsp_wallpaper_host_alloc(size_t bytes)
         ++s_animation_live_allocations;
     }
     return memory;
+}
+
+size_t fake_runtime_animation_record_live_allocations(void)
+{
+    return s_animation_record_live_allocations;
+}
+
+void *fake_runtime_animation_record_alloc(size_t bytes)
+{
+    const size_t allocation = s_animation_record_allocations++;
+    if (allocation == s_animation_record_fail_once_at) {
+        s_animation_record_fail_once_at = (size_t)-1;
+        return NULL;
+    }
+    void *memory = malloc(bytes);
+    if (memory != NULL) {
+        ++s_animation_record_live_allocations;
+    }
+    return memory;
+}
+
+void fake_runtime_animation_record_free(void *memory)
+{
+    if (memory != NULL) {
+        free(memory);
+        --s_animation_record_live_allocations;
+    }
 }
 
 void bsp_wallpaper_host_free(void *pixels)

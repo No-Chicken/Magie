@@ -12,6 +12,7 @@
 #include <io.h>
 #endif
 #ifdef ESP_PLATFORM
+#include "esp_spiffs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #endif
@@ -561,11 +562,22 @@ bool eebadge_directory_blob_stream_open(
         directory_capture_error(context, directory_operation_error());
         return false;
     }
+    if (setvbuf(
+            file, (char *)stream->write_buffer, _IOFBF,
+            sizeof(stream->write_buffer)) != 0) {
+        const int buffer_error = directory_operation_error();
+        context->filesystem_calls++;
+        (void)fclose(file);
+        directory_capture_error(context, buffer_error);
+        return false;
+    }
     stream->directory = context;
     stream->file = file;
     stream->expected_size = expected_size;
     stream->next_offset = 0U;
+    stream->read_offset = 0U;
     stream->synced = false;
+    stream->read_offset_valid = false;
     return true;
 }
 
@@ -594,6 +606,7 @@ bool eebadge_directory_blob_stream_append(
     }
     stream->next_offset += (uint32_t)length;
     stream->synced = false;
+    stream->read_offset_valid = false;
     return true;
 }
 
@@ -629,6 +642,7 @@ bool eebadge_directory_blob_stream_sync(
         operation_error = directory_operation_error();
     }
     stream->synced = synced;
+    stream->read_offset_valid = false;
     if (!synced) {
         directory_capture_error(stream->directory, operation_error);
     }
@@ -652,19 +666,27 @@ bool eebadge_directory_blob_stream_read(
         return false;
     }
     FILE *file = (FILE *)stream->file;
-    stream->directory->filesystem_calls++;
-    errno = 0;
-    if (fseek(file, (long)offset, SEEK_SET) != 0) {
-        directory_capture_error(
-            stream->directory, directory_operation_error());
-        return false;
+    if (!stream->read_offset_valid || stream->read_offset != offset) {
+        stream->directory->filesystem_calls++;
+        errno = 0;
+        if (fseek(file, (long)offset, SEEK_SET) != 0) {
+            stream->read_offset_valid = false;
+            directory_capture_error(
+                stream->directory, directory_operation_error());
+            return false;
+        }
+        stream->read_offset = offset;
+        stream->read_offset_valid = true;
     }
     stream->directory->filesystem_calls++;
     errno = 0;
     const bool read = fread(bytes, 1U, length, file) == length;
     if (!read) {
+        stream->read_offset_valid = false;
         directory_capture_error(
             stream->directory, directory_operation_error());
+    } else {
+        stream->read_offset += (uint32_t)length;
     }
     return read;
 }
@@ -685,13 +707,117 @@ bool eebadge_directory_blob_stream_close(
     stream->file = NULL;
     stream->expected_size = 0U;
     stream->next_offset = 0U;
+    stream->read_offset = 0U;
     stream->synced = false;
+    stream->read_offset_valid = false;
     if (directory != NULL) {
         directory->filesystem_calls++;
     }
     errno = 0;
     const bool closed = fclose(file) == 0;
     if (!closed) {
+        directory_capture_error(directory, directory_operation_error());
+    }
+    return closed;
+}
+
+bool eebadge_directory_blob_reader_open(
+    eebadge_directory_blob_reader_t *reader,
+    eebadge_directory_context_t *context,
+    const char *key, uint32_t length)
+{
+    if (context != NULL) {
+        directory_clear_error(context);
+    }
+    if (reader == NULL || context == NULL || reader->file != NULL ||
+        !eebadge_storage_key_is_valid(key) || length == 0U) {
+        if (context != NULL) {
+            directory_capture_error(context, EINVAL);
+        }
+        return false;
+    }
+    char path[256];
+    if (!make_path(context, key, path, sizeof(path))) {
+        directory_capture_error(context, ENAMETOOLONG);
+        return false;
+    }
+    context->filesystem_calls++;
+    errno = 0;
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        directory_capture_error(context, directory_operation_error());
+        return false;
+    }
+    reader->directory = context;
+    reader->file = file;
+    reader->length = length;
+    reader->next_offset = 0U;
+    reader->offset_valid = true;
+    return true;
+}
+
+bool eebadge_directory_blob_reader_read(
+    eebadge_directory_blob_reader_t *reader, uint32_t offset,
+    uint8_t *bytes, size_t length)
+{
+    if (reader != NULL && reader->directory != NULL) {
+        directory_clear_error(reader->directory);
+    }
+    if (reader == NULL || reader->directory == NULL || reader->file == NULL ||
+        bytes == NULL || length == 0U || offset > reader->length ||
+        length > (size_t)(reader->length - offset)) {
+        if (reader != NULL && reader->directory != NULL) {
+            directory_capture_error(reader->directory, EINVAL);
+        }
+        return false;
+    }
+    FILE *file = (FILE *)reader->file;
+    if (!reader->offset_valid || reader->next_offset != offset) {
+        reader->directory->filesystem_calls++;
+        errno = 0;
+        if (fseek(file, (long)offset, SEEK_SET) != 0) {
+            reader->offset_valid = false;
+            directory_capture_error(
+                reader->directory, directory_operation_error());
+            return false;
+        }
+    }
+    reader->directory->filesystem_calls++;
+    errno = 0;
+    if (fread(bytes, 1U, length, file) != length) {
+        reader->offset_valid = false;
+        directory_capture_error(
+            reader->directory, directory_operation_error());
+        return false;
+    }
+    reader->next_offset = offset + (uint32_t)length;
+    reader->offset_valid = true;
+    return true;
+}
+
+bool eebadge_directory_blob_reader_close(
+    eebadge_directory_blob_reader_t *reader)
+{
+    if (reader == NULL) {
+        return false;
+    }
+    eebadge_directory_context_t *directory = reader->directory;
+    FILE *file = (FILE *)reader->file;
+    reader->directory = NULL;
+    reader->file = NULL;
+    reader->length = 0U;
+    reader->next_offset = 0U;
+    reader->offset_valid = false;
+    if (file == NULL) {
+        return true;
+    }
+    if (directory != NULL) {
+        directory_clear_error(directory);
+        directory->filesystem_calls++;
+    }
+    errno = 0;
+    const bool closed = fclose(file) == 0;
+    if (!closed && directory != NULL) {
         directory_capture_error(directory, directory_operation_error());
     }
     return closed;
@@ -1036,7 +1162,6 @@ eebadge_blob_store_t eebadge_directory_blob_store(
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #include "esp_partition.h"
-#include "esp_spiffs.h"
 
 #define EEBADGE_SPIFFS_ERASE_SCAN_CHUNK_BYTES 4096U
 #define EEBADGE_SPIFFS_ERASE_SCAN_DELAY_BYTES (64U * 1024U)

@@ -19,6 +19,10 @@ typedef void (*fake_runtime_worker_done_hook_t)(void *context);
 void fake_runtime_animation_set_blob(const uint8_t *bytes, uint32_t length);
 void fake_runtime_animation_expect_key(const char *key);
 void fake_runtime_animation_fail_alloc_after(size_t successful_allocations);
+void fake_runtime_animation_fail_record_alloc_once_at(size_t allocation_index);
+size_t fake_runtime_animation_record_live_allocations(void);
+void *fake_runtime_animation_record_alloc(size_t bytes);
+void fake_runtime_animation_record_free(void *memory);
 void fake_runtime_animation_fail_task_create(bool fail);
 void fake_runtime_animation_fail_reads(bool fail);
 void fake_runtime_animation_set_read_hook(fake_runtime_read_hook_t hook,
@@ -26,6 +30,8 @@ void fake_runtime_animation_set_read_hook(fake_runtime_read_hook_t hook,
 void fake_runtime_animation_set_worker_done_hook(
     fake_runtime_worker_done_hook_t hook, void *context);
 void fake_runtime_animation_worker_done(void *context);
+bool fake_runtime_animation_package_cache_allowed(void);
+void fake_runtime_animation_set_package_cache_allowed(bool allowed);
 void fake_runtime_complete_decode(void);
 size_t fake_runtime_live_allocations(void);
 size_t fake_runtime_allocation_count(void);

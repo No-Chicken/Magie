@@ -1,6 +1,7 @@
 #ifndef EEBADGE_WALLPAPER_ANIMATION_H
 #define EEBADGE_WALLPAPER_ANIMATION_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -9,6 +10,7 @@
 #define WALLPAPER_ANIMATION_MAX_FRAMES 120U
 #define WALLPAPER_ANIMATION_TILE_COUNT 900U
 #define WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES 768U
+#define WALLPAPER_ANIMATION_DENSE_TILE_THRESHOLD 450U
 
 typedef size_t (*wallpaper_animation_read_at_fn)(
     void *ctx, uint32_t offset, uint8_t *bytes, size_t length);
@@ -70,6 +72,15 @@ wallpaper_animation_status_t wallpaper_animation_decode_frame_at(
     const wallpaper_animation_directory_t *directory,
     uint16_t frame_index, uint8_t *output,
     size_t output_length, uint8_t *scratch, size_t scratch_length);
+
+bool wallpaper_animation_frame_prefers_dense_path(
+    const wallpaper_animation_frame_t *frame);
+
+/* Playback-only fast path for an immutable, already verified EEPA blob. */
+wallpaper_animation_status_t wallpaper_animation_decode_prefetched_frame(
+    const wallpaper_animation_directory_t *directory,
+    uint16_t frame_index, const uint8_t *record, size_t record_span_length,
+    uint8_t *output, size_t output_length);
 
 wallpaper_animation_status_t wallpaper_animation_validate(
     const wallpaper_animation_source_t *source, uint8_t *frame,

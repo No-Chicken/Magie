@@ -18,6 +18,9 @@
     (EXPECTED_DELAY_BUDGET_BYTES / EXPECTED_SCAN_CHUNK_BYTES)
 #define EXPECTED_LARGE_READ_CALLS \
     (LARGE_PARTITION_BYTES / EXPECTED_SCAN_CHUNK_BYTES)
+#define RECLAIM_STEP_BYTES (64U * 1024U)
+#define RECLAIM_TARGET_BYTES 3182572U
+#define MAX_RECLAIM_CALLS 64U
 
 typedef struct {
     esp_err_t mount_results[2];
@@ -56,6 +59,11 @@ typedef struct {
     size_t info_used;
     size_t info_calls;
     char info_label[17];
+    esp_err_t gc_results[MAX_RECLAIM_CALLS];
+    size_t gc_targets[MAX_RECLAIM_CALLS];
+    size_t gc_calls;
+    size_t gc_fail_call;
+    char gc_label[17];
     esp_err_t unmount_result;
     size_t unmount_calls;
     char unmount_label[17];
@@ -158,6 +166,22 @@ esp_err_t esp_spiffs_info(
     *total_bytes = g_fake.info_total;
     *used_bytes = g_fake.info_used;
     return ESP_OK;
+}
+
+esp_err_t esp_spiffs_gc(
+    const char *partition_label, size_t size_to_gc)
+{
+    copy_label(g_fake.gc_label, partition_label);
+    if (g_fake.gc_calls >= MAX_RECLAIM_CALLS) {
+        return ESP_FAIL;
+    }
+    const size_t call = g_fake.gc_calls++;
+    g_fake.gc_targets[call] = size_to_gc;
+    if (g_fake.gc_fail_call != 0U &&
+        g_fake.gc_calls == g_fake.gc_fail_call) {
+        return ESP_ERR_NOT_FINISHED;
+    }
+    return g_fake.gc_results[call];
 }
 
 const esp_partition_t *esp_partition_find_first(
@@ -315,6 +339,125 @@ static bool test_mounted_store_reports_runtime_geometry(void)
             g_fake.info_calls == 1U &&
             strcmp(g_fake.info_label, "storage") == 0,
         test, "geometry must come from the mounted partition label");
+}
+
+typedef struct {
+    size_t started;
+    size_t completed;
+    size_t last_target;
+    bool order_valid;
+    bool success_valid;
+} reclaim_observer_state_t;
+
+static void observe_reclaim(
+    void *ctx, size_t target_bytes, bool completed, bool succeeded)
+{
+    reclaim_observer_state_t *state = ctx;
+    if (state == NULL || target_bytes < state->last_target) {
+        if (state != NULL) {
+            state->order_valid = false;
+        }
+        return;
+    }
+    if (!completed) {
+        state->started++;
+        state->last_target = target_bytes;
+        if (succeeded || state->started != state->completed + 1U) {
+            state->order_valid = false;
+        }
+        return;
+    }
+    state->completed++;
+    if (state->completed != state->started || !succeeded) {
+        state->success_valid = false;
+    }
+}
+
+static bool test_reclaim_deleted_pages_uses_incremental_targets(void)
+{
+    const char *test = "reclaim_deleted_pages_incremental";
+    reset_fake();
+    g_fake.mount_results[0] = ESP_OK;
+    g_fake.info_total = 6353217U;
+    g_fake.info_used = 3117036U;
+    eebadge_spiffs_context_t context;
+    if (!check(eebadge_spiffs_mount(
+                   &context, "/storage", "storage"),
+               test, "fixture mount must succeed")) {
+        return false;
+    }
+    reclaim_observer_state_t observer = {
+        .order_valid = true,
+        .success_valid = true,
+    };
+    const eebadge_spiffs_reclaim_result_t result =
+        eebadge_spiffs_reclaim_deleted_incrementally(
+            &context, RECLAIM_TARGET_BYTES, RECLAIM_STEP_BYTES,
+            observe_reclaim, &observer);
+    const size_t expected_calls =
+        (RECLAIM_TARGET_BYTES + RECLAIM_STEP_BYTES - 1U) /
+        RECLAIM_STEP_BYTES;
+    bool targets_valid = g_fake.gc_calls == expected_calls;
+    for (size_t index = 0U;
+         targets_valid && index < g_fake.gc_calls; ++index) {
+        const size_t expected =
+            (index + 1U) * RECLAIM_STEP_BYTES < RECLAIM_TARGET_BYTES
+                ? (index + 1U) * RECLAIM_STEP_BYTES
+                : RECLAIM_TARGET_BYTES;
+        targets_valid = g_fake.gc_targets[index] == expected;
+    }
+    return check(
+        result == EEBADGE_SPIFFS_RECLAIM_SUCCEEDED &&
+            targets_valid &&
+            g_fake.gc_targets[g_fake.gc_calls - 1U] ==
+                RECLAIM_TARGET_BYTES &&
+            g_fake.delay_calls == expected_calls &&
+            observer.started == expected_calls &&
+            observer.completed == expected_calls &&
+            observer.order_valid && observer.success_valid &&
+            strcmp(g_fake.gc_label, "storage") == 0,
+        test,
+        "GC must advance by 64 KiB, yield per batch, and hit exact target");
+}
+
+static bool test_reclaim_deleted_pages_fails_closed(void)
+{
+    const char *test = "reclaim_deleted_pages_fail_closed";
+    reset_fake();
+    g_fake.mount_results[0] = ESP_OK;
+    g_fake.info_total = 6353217U;
+    g_fake.info_used = 3117036U;
+    g_fake.gc_fail_call = 3U;
+    eebadge_spiffs_context_t context;
+    if (!check(eebadge_spiffs_mount(
+                   &context, "/storage", "storage"),
+               test, "fixture mount must succeed")) {
+        return false;
+    }
+    const eebadge_spiffs_reclaim_result_t gc_failure =
+        eebadge_spiffs_reclaim_deleted_incrementally(
+            &context, RECLAIM_TARGET_BYTES, RECLAIM_STEP_BYTES,
+            NULL, NULL);
+    const size_t calls_after_gc_failure = g_fake.gc_calls;
+    const size_t delays_after_gc_failure = g_fake.delay_calls;
+    g_fake.gc_fail_call = 0U;
+    g_fake.info_used = g_fake.info_total - RECLAIM_TARGET_BYTES + 1U;
+    const eebadge_spiffs_reclaim_result_t capacity_failure =
+        eebadge_spiffs_reclaim_deleted_incrementally(
+            &context, RECLAIM_TARGET_BYTES, RECLAIM_STEP_BYTES,
+            NULL, NULL);
+    const eebadge_blob_store_t store =
+        eebadge_spiffs_blob_store(&context);
+    return check(
+        gc_failure == EEBADGE_SPIFFS_RECLAIM_FULL &&
+            calls_after_gc_failure == 3U &&
+            delays_after_gc_failure == 3U &&
+            capacity_failure == EEBADGE_SPIFFS_RECLAIM_FULL &&
+            g_fake.gc_calls == calls_after_gc_failure &&
+            eebadge_blob_last_error(&store) ==
+                EEBADGE_STORAGE_ERROR_FULL,
+        test,
+        "GC failure and theoretical shortfall must stop before advertising");
 }
 
 static bool test_directory_failure_captures_its_own_error(void)
@@ -663,6 +806,8 @@ int main(void)
     if (!test_directory_failure_captures_its_own_error() ||
         !test_spiffs_operations_replace_stale_error() ||
         !test_mounted_store_reports_runtime_geometry() ||
+        !test_reclaim_deleted_pages_uses_incremental_targets() ||
+        !test_reclaim_deleted_pages_fails_closed() ||
         !test_direct_mount_success() ||
         !test_blank_partition_formats_once() ||
         !test_large_blank_partition_scans_cooperatively() ||
@@ -679,7 +824,7 @@ int main(void)
     }
     puts(
         "EEBADGE_SPIFFS_MOUNT_HOST_OK "
-        "cases=15 reads_27mib_max=6912 yield_interval_kib=64 "
-        "fail_closed=1");
+        "cases=17 reads_27mib_max=6912 yield_interval_kib=64 "
+        "reclaim_target=3182572 fail_closed=1");
     return 0;
 }

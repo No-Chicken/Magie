@@ -45,6 +45,8 @@ Assert-Contains '.repository_count = storage_repository_count'
 Assert-Contains 'wallpaper_protocol_encode_storage_info('
 Assert-Contains 'wallpaper_ble_transport_publish_storage_info('
 Assert-Contains 'refresh_storage_info(worker)'
+Assert-Contains 'wallpaper_io_conservative_upload_capacity('
+Assert-Contains 'WALLPAPER_IO_STORAGE_SCOPE_UPLOAD'
 Assert-Contains '#include "wallpaper_io_auth_loss.h"'
 Assert-Contains 'WALLPAPER_BLE_EVENT_AUTHENTICATION_FAILED'
 Assert-Contains 'wallpaper_io_auth_loss_apply('
@@ -126,6 +128,10 @@ if (-not $appCMake.Contains(
 }
 if ($source -match '\btask_wallpaper_worker_command_is_current\s*\(') {
     throw 'Worker must not read non-atomic Task projection state'
+}
+if ($source -match 'prepare_storage_before_advertising\s*\(' -or
+    $source -match 'EEBADGE_SPIFFS_GC_BEGIN') {
+    throw 'Wallpaper RADIO_START must not synchronously reclaim SPIFFS'
 }
 $takeCommand = [regex]::Match(
     $taskSource,

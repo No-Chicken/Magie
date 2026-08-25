@@ -280,6 +280,61 @@ static void test_two_frame_package(void)
            WALLPAPER_ANIMATION_RESERVED_NONZERO);
 }
 
+static void test_prefetched_dense_path_matches_strict_decode(void)
+{
+    package_builder_t package;
+    wallpaper_animation_directory_t directory;
+    static uint8_t strict_frame[WALLPAPER_ANIMATION_FRAME_BYTES];
+    static uint8_t fast_frame[WALLPAPER_ANIMATION_FRAME_BYTES];
+    uint8_t scratch[WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES];
+    build_package(&package);
+    wallpaper_animation_source_t source = memory_source(
+        package.bytes, package.length);
+    assert(wallpaper_animation_read_directory(&source, &directory) ==
+           WALLPAPER_ANIMATION_OK);
+    assert(wallpaper_animation_frame_prefers_dense_path(
+        &directory.frames[0]));
+    assert(!wallpaper_animation_frame_prefers_dense_path(
+        &directory.frames[1]));
+    wallpaper_animation_frame_t threshold = {
+        .changed_tile_count =
+            WALLPAPER_ANIMATION_DENSE_TILE_THRESHOLD - 1U,
+    };
+    assert(!wallpaper_animation_frame_prefers_dense_path(&threshold));
+    ++threshold.changed_tile_count;
+    assert(wallpaper_animation_frame_prefers_dense_path(&threshold));
+
+    memset(strict_frame, 0, sizeof(strict_frame));
+    memset(fast_frame, 0, sizeof(fast_frame));
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &directory, 0U, strict_frame,
+               sizeof(strict_frame), scratch, sizeof(scratch)) ==
+           WALLPAPER_ANIMATION_OK);
+    const uint32_t record_offset = directory.frames[0].record_offset;
+    const size_t record_span =
+        directory.frames[1].record_offset - record_offset;
+    assert(wallpaper_animation_decode_prefetched_frame(
+               &directory, 0U, &package.bytes[record_offset], record_span,
+               fast_frame, sizeof(fast_frame)) ==
+           WALLPAPER_ANIMATION_OK);
+    assert(memcmp(strict_frame, fast_frame, sizeof(strict_frame)) == 0);
+    assert(wallpaper_animation_decode_prefetched_frame(
+               &directory, 0U, &package.bytes[record_offset],
+               record_span - 1U, fast_frame, sizeof(fast_frame)) ==
+           WALLPAPER_ANIMATION_FRAME_INVALID);
+
+    assert(wallpaper_animation_decode_frame_at(
+               &source, &directory, 1U, strict_frame,
+               sizeof(strict_frame), scratch, sizeof(scratch)) ==
+           WALLPAPER_ANIMATION_OK);
+    const uint32_t sparse_offset = directory.frames[1].record_offset;
+    const size_t sparse_span = directory.header.total_length - sparse_offset;
+    assert(wallpaper_animation_decode_prefetched_frame(
+               &directory, 1U, &package.bytes[sparse_offset], sparse_span,
+               fast_frame, sizeof(fast_frame)) == WALLPAPER_ANIMATION_OK);
+    assert(memcmp(strict_frame, fast_frame, sizeof(strict_frame)) == 0);
+}
+
 static void test_directory_seals_extents_and_decode_checks_records(void)
 {
     package_builder_t package;
@@ -491,6 +546,7 @@ static void test_packbits_canonical_run_boundaries(void)
 int main(void)
 {
     test_two_frame_package();
+    test_prefetched_dense_path_matches_strict_decode();
     test_directory_seals_extents_and_decode_checks_records();
     test_adversarial_packages();
     test_packbits_requires_canonical_tokenization();

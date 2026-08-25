@@ -16,3 +16,5 @@ esp_err_t esp_vfs_spiffs_register(const esp_vfs_spiffs_conf_t *config);
 esp_err_t esp_vfs_spiffs_unregister(const char *partition_label);
 esp_err_t esp_spiffs_info(
     const char *partition_label, size_t *total_bytes, size_t *used_bytes);
+esp_err_t esp_spiffs_gc(
+    const char *partition_label, size_t size_to_gc);

@@ -66,6 +66,8 @@ bool bsp_wallpaper_animation_core_poll(bsp_wallpaper_animation_core_t *core,
 {
     uint8_t candidate = BSP_WALLPAPER_ANIMATION_SLOT_COUNT;
     uint32_t candidate_sequence = UINT32_MAX;
+    uint8_t newest = BSP_WALLPAPER_ANIMATION_SLOT_COUNT;
+    uint32_t newest_sequence = 0U;
     if (core == NULL || slot == NULL || sequence == NULL ||
         duration_ticks == NULL || core->stop_requested) {
         return false;
@@ -74,23 +76,59 @@ bool bsp_wallpaper_animation_core_poll(bsp_wallpaper_animation_core_t *core,
         now_us = core->last_now_us;
     }
     core->last_now_us = now_us;
+    core->last_dropped_ready_frames = 0U;
+    core->last_reanchored = false;
     for (uint8_t index = 0U; index < BSP_WALLPAPER_ANIMATION_SLOT_COUNT; ++index) {
         if (core->slots[index].state == BSP_WALLPAPER_ANIMATION_SLOT_READY &&
             core->slots[index].sequence < candidate_sequence) {
             candidate = index;
             candidate_sequence = core->slots[index].sequence;
         }
+        if (core->slots[index].state == BSP_WALLPAPER_ANIMATION_SLOT_READY &&
+            (newest == BSP_WALLPAPER_ANIMATION_SLOT_COUNT ||
+             core->slots[index].sequence > newest_sequence)) {
+            newest = index;
+            newest_sequence = core->slots[index].sequence;
+        }
     }
     if (candidate == BSP_WALLPAPER_ANIMATION_SLOT_COUNT || !due(core, now_us)) {
         return false;
     }
-    core->slots[candidate].state = BSP_WALLPAPER_ANIMATION_SLOT_DISPLAY;
-    const uint64_t scaled = (uint64_t)core->slots[candidate].duration_ticks *
+    uint64_t scaled = (uint64_t)core->slots[candidate].duration_ticks *
                                 BSP_WALLPAPER_ANIMATION_US_PER_SECOND +
                             core->tick_remainder;
-    const uint64_t elapsed = scaled / BSP_WALLPAPER_ANIMATION_TICKS_PER_SECOND;
+    uint64_t elapsed = scaled / BSP_WALLPAPER_ANIMATION_TICKS_PER_SECOND;
+    if (core->clock_started && now_us > core->deadline_us &&
+        now_us - core->deadline_us >= elapsed && newest != candidate) {
+        for (uint8_t index = 0U;
+             index < BSP_WALLPAPER_ANIMATION_SLOT_COUNT; ++index) {
+            if (index != newest &&
+                core->slots[index].state ==
+                    BSP_WALLPAPER_ANIMATION_SLOT_READY) {
+                core->slots[index].state = BSP_WALLPAPER_ANIMATION_SLOT_FREE;
+                ++core->last_dropped_ready_frames;
+                ++core->total_dropped_ready_frames;
+            }
+        }
+        candidate = newest;
+        scaled = (uint64_t)core->slots[candidate].duration_ticks *
+                     BSP_WALLPAPER_ANIMATION_US_PER_SECOND +
+                 core->tick_remainder;
+        elapsed = scaled / BSP_WALLPAPER_ANIMATION_TICKS_PER_SECOND;
+    }
+    core->slots[candidate].state = BSP_WALLPAPER_ANIMATION_SLOT_DISPLAY;
     core->tick_remainder = (uint32_t)(scaled % BSP_WALLPAPER_ANIMATION_TICKS_PER_SECOND);
-    core->deadline_us = now_us + elapsed;
+    if (core->clock_started) {
+        if (now_us > core->deadline_us &&
+            now_us - core->deadline_us >= elapsed) {
+            core->deadline_us = now_us + elapsed;
+            core->last_reanchored = true;
+        } else {
+            core->deadline_us += elapsed;
+        }
+    } else {
+        core->deadline_us = now_us + elapsed;
+    }
     core->clock_started = true;
     *slot = candidate;
     *sequence = core->slots[candidate].sequence;

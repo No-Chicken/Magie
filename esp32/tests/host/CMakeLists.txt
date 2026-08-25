@@ -741,7 +741,8 @@ add_custom_target(storage_adapter_test_run ALL
 
 add_executable(spiffs_mount_test
     spiffs_mount_test.c
-    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs_reclaim.c)
 target_compile_definitions(spiffs_mount_test PRIVATE ESP_PLATFORM=1)
 target_compile_features(spiffs_mount_test PRIVATE c_std_11)
 target_compile_options(spiffs_mount_test PRIVATE -Wall -Wextra -Werror)
@@ -751,6 +752,19 @@ target_include_directories(spiffs_mount_test PRIVATE
 add_custom_target(spiffs_mount_test_run ALL
     COMMAND $<TARGET_FILE:spiffs_mount_test>
     DEPENDS spiffs_mount_test)
+
+add_executable(spiffs_reclaim_test
+    spiffs_reclaim_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs_reclaim.c)
+target_compile_definitions(spiffs_reclaim_test PRIVATE ESP_PLATFORM=1)
+target_compile_features(spiffs_reclaim_test PRIVATE c_std_11)
+target_compile_options(spiffs_reclaim_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(spiffs_reclaim_test PRIVATE
+    fakes/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(spiffs_reclaim_test_run ALL
+    COMMAND $<TARGET_FILE:spiffs_reclaim_test>
+    DEPENDS spiffs_reclaim_test)
 
 add_executable(wallpaper_animation_package_test
     wallpaper_animation_package_test.c
@@ -762,6 +776,17 @@ target_include_directories(wallpaper_animation_package_test PRIVATE
 add_custom_target(wallpaper_animation_package_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_animation_package_test>
     DEPENDS wallpaper_animation_package_test)
+
+add_executable(wallpaper_animation_core_test
+    wallpaper_animation_core_test.c
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_animation_core.c)
+target_compile_features(wallpaper_animation_core_test PRIVATE c_std_11)
+target_compile_options(wallpaper_animation_core_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(wallpaper_animation_core_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge)
+add_custom_target(wallpaper_animation_core_test_run ALL
+    COMMAND $<TARGET_FILE:wallpaper_animation_core_test>
+    DEPENDS wallpaper_animation_core_test)
 
 add_library(wap_spiffs OBJECT
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/storage_spiffs.c)
@@ -777,7 +802,6 @@ add_executable(wallpaper_animation_player_test
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_animation.c
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_animation_core.c
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_image.c
-    $<TARGET_OBJECTS:wap_spiffs>
     ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
 target_compile_features(wallpaper_animation_player_test PRIVATE c_std_11)
 target_compile_options(wallpaper_animation_player_test PRIVATE -Wall -Wextra -Werror)

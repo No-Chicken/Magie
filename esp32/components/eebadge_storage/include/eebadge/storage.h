@@ -137,8 +137,21 @@ typedef struct {
     void *file;
     uint32_t expected_size;
     uint32_t next_offset;
+    uint32_t read_offset;
     bool synced;
+    bool read_offset_valid;
+    /* Coalesce sub-MTU transfer writes into one filesystem-page write. */
+    uint8_t write_buffer[4096U];
 } eebadge_directory_blob_stream_t;
+
+/* Read-only persistent handle for immutable published blobs. */
+typedef struct {
+    eebadge_directory_context_t *directory;
+    void *file;
+    uint32_t length;
+    uint32_t next_offset;
+    bool offset_valid;
+} eebadge_directory_blob_reader_t;
 
 /*
  * The caller serializes operations for each directory context. Immutable blob
@@ -170,15 +183,48 @@ bool eebadge_directory_blob_stream_read(
     uint8_t *bytes, size_t length);
 bool eebadge_directory_blob_stream_close(
     eebadge_directory_blob_stream_t *stream);
+bool eebadge_directory_blob_reader_open(
+    eebadge_directory_blob_reader_t *reader,
+    eebadge_directory_context_t *context,
+    const char *key, uint32_t length);
+bool eebadge_directory_blob_reader_read(
+    eebadge_directory_blob_reader_t *reader, uint32_t offset,
+    uint8_t *bytes, size_t length);
+bool eebadge_directory_blob_reader_close(
+    eebadge_directory_blob_reader_t *reader);
 
 #ifdef ESP_PLATFORM
 typedef struct {
     eebadge_directory_context_t directory;
 } eebadge_spiffs_context_t;
 
+typedef enum {
+    EEBADGE_SPIFFS_RECLAIM_SUCCEEDED = 0,
+    EEBADGE_SPIFFS_RECLAIM_FULL,
+    EEBADGE_SPIFFS_RECLAIM_IO,
+} eebadge_spiffs_reclaim_result_t;
+
+/*
+ * Called immediately before and after each bounded GC target.  `completed`
+ * is false for the pre-call notification and true after esp_spiffs_gc
+ * returns; `succeeded` is meaningful only for the completed notification.
+ */
+typedef void (*eebadge_spiffs_reclaim_observer_t)(
+    void *ctx, size_t target_bytes, bool completed, bool succeeded);
+
 bool eebadge_spiffs_mount(
     eebadge_spiffs_context_t *context, const char *base_path,
     const char *partition_label);
+/*
+ * Reclaims only pages which SPIFFS has already marked deleted.  The target is
+ * increased in bounded steps and the task yields after every GC call.  No
+ * live namespace entry is unlinked by this operation.
+ */
+eebadge_spiffs_reclaim_result_t
+eebadge_spiffs_reclaim_deleted_incrementally(
+    eebadge_spiffs_context_t *context, size_t target_bytes,
+    size_t step_bytes, eebadge_spiffs_reclaim_observer_t observer,
+    void *observer_ctx);
 bool eebadge_spiffs_unmount(eebadge_spiffs_context_t *context);
 eebadge_blob_store_t eebadge_spiffs_blob_store(
     eebadge_spiffs_context_t *context);

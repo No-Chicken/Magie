@@ -61,6 +61,9 @@ int bsp_display_brightness_get(void);
 /** @brief Set display rotation (writes CO5300 MADCTL). */
 esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation);
 
+/** Last completed LVGL refresh duration; zero before the first refresh. */
+uint32_t bsp_display_last_refresh_us(void);
+
 /* ---------------------------------------------------------------------------
  * Hardware self-test
  *

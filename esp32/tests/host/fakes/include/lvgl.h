@@ -14,6 +14,8 @@ typedef struct {
 
 typedef struct {
     uint32_t reserved;
+    const void *data;
+    size_t data_size;
 } lv_image_dsc_t;
 
 typedef enum {
