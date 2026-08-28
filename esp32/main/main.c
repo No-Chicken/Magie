@@ -1,5 +1,5 @@
 #include "bsp_eebadge.h"
-#include "app_events.h"
+#include "app_bridge.h"
 #include "ui.h"
 #include "app.h"
 #include "svc_settings.h"
@@ -33,14 +33,14 @@ void app_main(void)
            接口支持）已经由 bsp 层打在上面了，这里只负责别把它掩盖掉。
            故意不 return：业务任务不依赖 UI，让串口和自检还能用，方便排查。 */
         ESP_LOGE(TAG, "display init failed, skipping UI");
-        app_events_init();
+        app_bridge_init();
         svc_init();
         app_start();
         return;
     }
 
     /* 2. Decoupling layer (UI data queue + esp_event loop). */
-    app_events_init();
+    app_bridge_init();
 
     /* 3. 服务层：拥有设置项状态。必须在 ui_init() 之前 —— 页面 build() 会
        读这里的值，而它要先从 NVS 恢复并应用到硬件。 */
@@ -51,6 +51,6 @@ void app_main(void)
     ui_init();
     bsp_display_unlock();
 
-    /* 5. Start business tasks (they talk to the UI via app_events). */
+    /* 5. Start business tasks (they talk to the UI via app_bridge). */
     app_start();
 }

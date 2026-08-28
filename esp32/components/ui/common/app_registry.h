@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "lv_lib_pm.h"
 
 #ifdef __cplusplus

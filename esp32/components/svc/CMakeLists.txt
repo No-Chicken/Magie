@@ -7,6 +7,6 @@
 # 这里刻意没有 lvgl：svc 是业务层，不许知道 UI 框架的存在（防抖因此用
 # esp_timer 而不是 lv_timer）。
 idf_component_register(
-    SRCS "svc_settings.c" "svc_power.c"
+    SRCS "svc_settings.c" "svc_power.c" "svc_time.c"
     INCLUDE_DIRS "include"
     PRIV_REQUIRES bsp_eebadge eebadge_storage esp_timer esp_hw_support)

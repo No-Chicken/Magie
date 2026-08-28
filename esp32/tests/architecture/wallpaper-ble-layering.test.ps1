@@ -21,7 +21,7 @@ $radioStartPath = Join-Path $projectRoot (
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
 $routerPath = Join-Path $projectRoot (
     'components/app/tasks/task_runtime_command_router.c')
-$eventsPath = Join-Path $projectRoot 'components/app_events/app_events.c'
+$eventsPath = Join-Path $projectRoot 'components/app_bridge/app_bridge.c'
 $configPath = Join-Path $projectRoot 'sdkconfig.defaults'
 $cmakePath = Join-Path $projectRoot 'components/app/CMakeLists.txt'
 

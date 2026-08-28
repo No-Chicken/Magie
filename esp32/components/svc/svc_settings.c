@@ -1,10 +1,12 @@
 #include "svc_settings.h"
+#include "svc_time.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "bsp_eebadge.h"
+#include "bsp_audio.h"
 #include "eebadge/storage.h"
 
 static const char *TAG = "svc_settings";
@@ -217,6 +219,9 @@ esp_err_t svc_init(void)
         ESP_LOGW(TAG, "could not apply restored brightness");
     }
     ESP_LOGI(TAG, "ready, brightness=%d volume=%d", s_brightness, s_volume);
+    if (svc_time_init() != ESP_OK) {
+        ESP_LOGW(TAG, "time service unavailable, clock will not persist");
+    }
     return ESP_OK;
 }
 
@@ -289,8 +294,12 @@ esp_err_t svc_settings_volume_set(int percent)
     }
     int value = clamp_volume(percent);
 
-    /* TODO(audio): ES8311 驱动就位后，在这里把 value 写进编解码器。
-       目前只记住数值，不产生实际音量变化。 */
+    const esp_err_t audio_error = bsp_audio_set_volume(value);
+    if (audio_error != ESP_OK && audio_error != ESP_ERR_INVALID_STATE &&
+        audio_error != ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW(TAG, "codec volume not applied: %s",
+                 esp_err_to_name(audio_error));
+    }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool changed = (value != s_volume);

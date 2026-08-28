@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "gesture_router.h"
 #include "lvgl.h"
 

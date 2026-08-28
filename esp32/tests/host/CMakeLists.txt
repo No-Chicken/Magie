@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 project(eebadge_host_tests C)
 
+if(WIN32)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+endif()
+
 # Keep generated MinGW dependency paths below the legacy Windows limit even
 # when this linked worktree has a long absolute name.
 set(CMAKE_OBJECT_PATH_MAX 240)
@@ -9,21 +13,22 @@ if(NOT DEFINED EEBADGE_PROJECT_ROOT)
     message(FATAL_ERROR "EEBADGE_PROJECT_ROOT is required")
 endif()
 
-add_executable(app_events_test
-    app_events_test.c
+add_executable(app_bridge_test
+    app_bridge_test.c
     fakes/fake_runtime.c
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/app_events.c)
-target_sources(app_events_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/app_bridge.c)
+target_sources(app_bridge_test PRIVATE
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/wallpaper_navigation.c)
 
-target_compile_features(app_events_test PRIVATE c_std_11)
-target_compile_options(app_events_test PRIVATE -Wall -Wextra -Werror)
-target_include_directories(app_events_test PRIVATE
+target_compile_features(app_bridge_test PRIVATE c_std_11)
+target_compile_options(app_bridge_test PRIVATE -Wall -Wextra -Werror)
+target_include_directories(app_bridge_test PRIVATE
     fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
-add_custom_target(app_events_test_run
-    COMMAND $<TARGET_FILE:app_events_test>
-    DEPENDS app_events_test)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
+    ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include)
+add_custom_target(app_bridge_test_run
+    COMMAND $<TARGET_FILE:app_bridge_test>
+    DEPENDS app_bridge_test)
 
 add_executable(wallpaper_navigation_session_closer_test
     wallpaper_navigation_session_closer_test.c)
@@ -39,7 +44,7 @@ target_compile_definitions(
 target_include_directories(
     wallpaper_navigation_session_closer_test PRIVATE
     fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper)
 add_custom_target(wallpaper_navigation_session_closer_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_navigation_session_closer_test>
@@ -79,7 +84,7 @@ target_compile_features(wallpaper_runtime_test PRIVATE c_std_11)
 target_compile_options(wallpaper_runtime_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(wallpaper_runtime_test PRIVATE
     fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
@@ -98,7 +103,7 @@ target_compile_options(wallpaper_rebind_modal_test PRIVATE
     -Wall -Wextra -Werror)
 target_include_directories(wallpaper_rebind_modal_test PRIVATE
     fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages)
 add_custom_target(wallpaper_rebind_modal_test_run ALL
@@ -120,7 +125,7 @@ target_compile_options(global_settings_sheet_test PRIVATE
     -Wall -Wextra -Werror)
 target_include_directories(global_settings_sheet_test PRIVATE
     fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/svc/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
@@ -134,7 +139,7 @@ add_executable(wallpaper_catalog_task_test
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper/wallpaper_state.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c)
 target_sources(wallpaper_catalog_task_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/wallpaper_navigation.c)
 target_compile_features(wallpaper_catalog_task_test PRIVATE c_std_11)
 target_compile_options(wallpaper_catalog_task_test PRIVATE
     -Wall -Wextra -Werror)
@@ -142,7 +147,7 @@ target_include_directories(wallpaper_catalog_task_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include)
 add_custom_target(wallpaper_catalog_task_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_catalog_task_test>
     DEPENDS wallpaper_catalog_task_test)
@@ -159,7 +164,7 @@ target_include_directories(wallpaper_projection_normalizer_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include)
 add_custom_target(wallpaper_projection_normalizer_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_projection_normalizer_test>
     DEPENDS wallpaper_projection_normalizer_test)
@@ -176,7 +181,7 @@ target_include_directories(wallpaper_io_worker_projection_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include)
 add_custom_target(wallpaper_io_worker_projection_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_io_worker_projection_test>
     DEPENDS wallpaper_io_worker_projection_test)
@@ -190,7 +195,7 @@ target_compile_options(task_runtime_command_router_test PRIVATE
 target_include_directories(task_runtime_command_router_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include)
 add_custom_target(task_runtime_command_router_test_run ALL
     COMMAND $<TARGET_FILE:task_runtime_command_router_test>
     DEPENDS task_runtime_command_router_test)
@@ -217,7 +222,7 @@ add_executable(domain_models_test
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_codex_usage.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_wallpaper.c)
 target_sources(domain_models_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/wallpaper_navigation.c)
 
 target_compile_features(domain_models_test PRIVATE c_std_11)
 target_compile_options(domain_models_test PRIVATE -Wall -Wextra -Werror)
@@ -233,7 +238,7 @@ target_include_directories(domain_models_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include)
 add_custom_target(domain_models_test_run
     COMMAND $<TARGET_FILE:domain_models_test>
     DEPENDS domain_models_test)
@@ -250,7 +255,7 @@ target_compile_options(page_manager_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(page_manager_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include)
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include)
 add_custom_target(page_manager_test_run
     COMMAND $<TARGET_FILE:page_manager_test>
     DEPENDS page_manager_test)
@@ -282,7 +287,7 @@ target_compile_features(home_navigation_test PRIVATE c_std_11)
 target_compile_options(home_navigation_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(home_navigation_test PRIVATE
     fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/animations/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/pages
@@ -315,7 +320,7 @@ target_compile_options(wallpaper_view_footer_test PRIVATE
 target_include_directories(wallpaper_view_footer_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper)
@@ -348,7 +353,7 @@ add_executable(app_interaction_bindings_test
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_view.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/weather/weather_controller.c)
 target_sources(app_interaction_bindings_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/wallpaper_navigation.c
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks/task_runtime_command_router.c
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c)
 
@@ -360,7 +365,7 @@ list(FIND APP_INTERACTION_SOURCES
     "${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper/wallpaper_navigation_session_closer.c"
     CLOSER_SOURCE_INDEX)
 list(FIND APP_INTERACTION_SOURCES
-    "${EEBADGE_PROJECT_ROOT}/components/app_events/wallpaper_navigation.c"
+    "${EEBADGE_PROJECT_ROOT}/components/app_bridge/wallpaper_navigation.c"
     DIGEST_SOURCE_INDEX)
 if(CONTROLLER_SOURCE_INDEX LESS 0 OR CLOSER_SOURCE_INDEX LESS 0 OR
    DIGEST_SOURCE_INDEX LESS 0)
@@ -379,7 +384,7 @@ target_include_directories(app_interaction_bindings_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/tasks
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/svc/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
@@ -426,7 +431,7 @@ target_compile_features(pomodoro_view_test PRIVATE c_std_11)
 target_compile_options(pomodoro_view_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(pomodoro_view_test PRIVATE
     fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/app_events/include
+    ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
     ${EEBADGE_PROJECT_ROOT}/components/ui/animations/pomodoro

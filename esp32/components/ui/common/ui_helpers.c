@@ -2,10 +2,10 @@
 #include "ui_fonts.h"
 #include <stdint.h>
 
-/* A tagged label's user_data packs (key + 1) and role into one intptr_t, so
-   0/NULL still means "untagged" (key 0 is a valid key, hence the +1). Role
-   only needs UI_FONT_ROLE_BITS bits; grow it if UI_FONT_ROLE_COUNT ever
-   exceeds what it can hold.
+/*
+ * 打了标记的 label，其 user_data 把 (key + 1) 和字体角色打包进一个 intptr_t，这样
+ * 0/NULL 仍然表示「没打标记」（key 0 是合法的 key，所以要 +1）。角色只需要
+ * UI_FONT_ROLE_BITS 位；万一 UI_FONT_ROLE_COUNT 超出它能装的范围，把它调大。
  *
  * user_data 的约定：ui_i18n_tag() 只写 label 的 user_data。非 label 控件的
  * user_data 属于创建它的模块，ui_retranslate() 不碰（靠 lv_obj_check_type()

@@ -60,7 +60,7 @@ app，不会擦除 storage，也不得隐式 `erase_flash`。仅普通刷写会�
 
 ```
 ┌────────────────────────────────────────────────────────┐
-│ ui / app / app_events   与芯片、引脚、能力无关            │  永不随板子变
+│ ui / app / app_bridge   与芯片、引脚、能力无关            │  永不随板子变
 ├────────────────────────────────────────────────────────┤
 │ svc（业务服务层：拥有设置项状态）                          │
 ├────────────────────────────────────────────────────────┤
@@ -75,13 +75,13 @@ app，不会擦除 storage，也不得隐式 `erase_flash`。仅普通刷写会�
 └────────────────────────────────────────────────────────┘
 ```
 
-组件依赖保持无环：`main → {ui, app, svc, bsp_eebadge, app_events}`；
-`ui → {bsp_eebadge（仅公共显示/壁纸读取 API）, app_events, svc, lvgl}`；
-`app → {app_events, eebadge_storage, wallpaper_animation}`；
+组件依赖保持无环：`main → {ui, app, svc, bsp_eebadge, app_bridge}`；
+`ui → {bsp_eebadge（仅公共显示/壁纸读取 API）, app_bridge, svc, lvgl}`；
+`app → {app_bridge, bsp_eebadge（仅公共外设能力 API）, eebadge_storage, wallpaper_animation}`；
 `svc → {bsp_eebadge, eebadge_storage, esp_timer, esp_hw_support}`；
 `bsp_eebadge` 按 profile 只选择 V1 的 `eebadge_touch_cst820`（registry
-`esp_lcd_touch_cst816s`）或 S3 的 `esp_lcd_touch_cst9217`；`app_events` 是叶子。
-**ui 与 app 互不依赖**，靠固定长度 typed values 解耦；`app` 不依赖 BSP。
+`esp_lcd_touch_cst816s`）或 S3 的 `esp_lcd_touch_cst9217`；`app_bridge` 是叶子。
+**ui 与 app 互不依赖**，靠固定长度 typed values、广播和最新值快照解耦。
 
 铁律：**bsp_eebadge 公共 API 之上的任何代码，都不许知道芯片型号、PSRAM 大小或引脚号。**
 
@@ -93,11 +93,12 @@ app，不会擦除 storage，也不得隐式 `erase_flash`。仅普通刷写会�
 | CST820 触摸 | `espressif/esp_lcd_touch_cst816s`（profile-scoped registry 依赖） |
 | CST9217 触摸 | 本地 vendored 于 `components/esp_lcd_touch_cst9217`（官方无，Apache-2.0，去 waveshare 前缀） |
 | LVGL 对接 | `espressif/esp_lvgl_adapter`（官方） |
+| QMI8658A / PCF8563 / AXP2101 / ES8311 | V1 profile 的 BSP 外设封装 |
 | 板级 glue | 自写 `bsp_eebadge` |
 
 ## 多任务通信（关键）
 
-LVGL **不是线程安全**的：同一时刻只能一个任务碰它。`esp_lvgl_adapter` 跑了一个专属 LVGL 任务，并提供 `bsp_display_lock/unlock`。据此本工程用**混合双通道**（都封装在 `app_events`）：
+LVGL **不是线程安全**的：同一时刻只能一个任务碰它。`esp_lvgl_adapter` 跑了一个专属 LVGL 任务，并提供 `bsp_display_lock/unlock`。据此本工程用**三种通信通道**（都封装在 `app_bridge`）：
 
 **通道 1 — 队列（业务→UI 高频数据，无锁）**
 业务任务 `app_ui_post()` 塞数据进队列；UI 侧一个 `lv_timer` 周期抽干并更新界面。timer 回调**跑在 LVGL 任务内**，所以更新 widget **不用加锁**。
@@ -119,7 +120,10 @@ static void on_app_event(void *a, esp_event_base_t b, int32_t id, void *d) {
 }
 ```
 
-选择准则：**高频数据流走队列，离散广播事件走 esp_event，有当前值的状态走 svc（同步调用），不要走队列**——队列是单向的，页面 `build()` 无法从队列读回当前值，只有 svc 这种"随时可查当前值"的同步接口才行（见 `ui_settings_panel.c` 里 `svc_settings_brightness_get()` 的用法）。同步调用为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
+**通道 3 — 最新值快照（连续测量）**
+IMU 和电量等数据由生产任务覆盖发布，UI 按自己的刷新节奏读取当前值；不会积压旧采样，也不会在 LVGL 任务里访问 I2C。
+
+选择准则：**必须按序处理的业务状态走队列，离散变化走 esp_event，只关心当前值的连续测量走快照，用户主动查询/修改服务状态走 svc**。
 
 ## 文案与字体
 
@@ -254,6 +258,6 @@ Wallpaper 单对象上限为 5 MiB，保留 64 KiB 安全余量，上传 manifes
 
 ## Wallpaper navigation final contract
 
-Wallpaper navigation uses the app_events-owned durable capacity-8 lane; Task owns committed selection and immutable receipts, and Controller owns one active request plus a capacity-32 intent FIFO.
+Wallpaper navigation uses the app_bridge-owned durable capacity-8 lane; Task owns committed selection and immutable receipts, and Controller owns one active request plus a capacity-32 intent FIFO.
 
 Design: `docs/superpowers/specs/2026-08-16-wallpaper-single-owner-navigation-design.md`.

@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -14,6 +14,9 @@
 #include "task_wallpaper.h"
 #include "task_weather.h"
 #include "wallpaper_io_worker.h"
+#include "app_button.h"
+#include "task_imu.h"
+#include "task_pmic.h"
 
 #define TASK_RUNTIME_PERIOD_MS 20U
 #define TASK_RUNTIME_COMMAND_CAPACITY 16U
@@ -366,6 +369,11 @@ esp_err_t task_runtime_start(bool persistence_available)
                    ? error : rollback_error;
     }
     s_wallpaper_worker_started = true;
+    /* task_runtime remains the single startup owner for business activity.
+     * Hardware producers publish through app_bridge and never call UI code. */
+    task_pmic_start();
+    task_imu_start();
+    (void)app_button_start();
     s_started = true;
     return ESP_OK;
 }

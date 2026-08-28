@@ -23,4 +23,4 @@ artifacts/
 .clangd
 
 # Accidental PowerShell object formatting redirected as an sdkconfig file
-@{Board=*
+@[{]Board=*

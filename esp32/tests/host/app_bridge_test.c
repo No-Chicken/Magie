@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "eebadge/events/app_event_ids.h"
 #include "eebadge/events/ui_command.h"
 #include "eebadge/events/ui_state.h"
@@ -237,28 +237,28 @@ static void test_battery_is_a_typed_system_state(void)
 static void test_lifecycle_is_idempotent_and_reentrant(void)
 {
     fake_runtime_reset();
-    assert(app_events_init() == ESP_OK);
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     assert(fake_queue_create_count() == 2U);
     assert(fake_event_loop_create_count() == 1U);
 
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
     assert(fake_queue_delete_count() == 2U);
     assert(fake_event_loop_delete_count() == 1U);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     assert(fake_queue_create_count() == 4U);
     assert(fake_event_loop_create_count() == 2U);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 static void test_preexisting_event_loop_is_not_deleted(void)
 {
     fake_runtime_reset();
     fake_event_loop_create_result(ESP_ERR_INVALID_STATE);
-    assert(app_events_init() == ESP_OK);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
     assert(fake_event_loop_delete_count() == 0U);
 }
 
@@ -266,27 +266,27 @@ static void test_failed_event_loop_creation_releases_queue(void)
 {
     fake_runtime_reset();
     fake_event_loop_create_result(ESP_FAIL);
-    assert(app_events_init() == ESP_FAIL);
+    assert(app_bridge_init() == ESP_FAIL);
     assert(fake_queue_create_count() == 2U);
     assert(fake_queue_delete_count() == 2U);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 static void test_navigation_queue_create_failure_releases_ui_queue(void)
 {
     fake_runtime_reset();
     fake_queue_fail_create_after(1U);
-    assert(app_events_init() == ESP_ERR_NO_MEM);
+    assert(app_bridge_init() == ESP_ERR_NO_MEM);
     assert(fake_queue_create_count() == 1U);
     assert(fake_queue_delete_count() == 1U);
     assert(fake_event_loop_create_count() == 0U);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 
     fake_queue_fail_create_after(SIZE_MAX);
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     assert(fake_queue_create_count() == 3U);
     assert(fake_event_loop_create_count() == 1U);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
     assert(fake_queue_delete_count() == 3U);
 }
 
@@ -398,7 +398,7 @@ static void test_wallpaper_navigation_lane_is_fifo_and_non_overwrite(void)
         APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN, 0U);
     assert(app_wallpaper_navigation_enqueue(&command) ==
            ESP_ERR_INVALID_STATE);
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     app_ui_command_t expected[
         APP_WALLPAPER_NAVIGATION_QUEUE_CAPACITY] = {0};
     const app_ui_command_type_t types[
@@ -468,7 +468,7 @@ static void test_wallpaper_navigation_lane_is_fifo_and_non_overwrite(void)
     command = (app_ui_command_t)APP_UI_COMMAND_INITIALIZER(
         APP_ID_WALLPAPER, (app_ui_command_type_t)4);
     assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
     assert(app_wallpaper_navigation_take(&command, 0U) ==
            ESP_ERR_INVALID_STATE);
 }
@@ -476,7 +476,7 @@ static void test_wallpaper_navigation_lane_is_fifo_and_non_overwrite(void)
 static void test_wallpaper_navigation_lane_rejects_invalid_values(void)
 {
     fake_runtime_reset();
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     app_ui_command_t command = navigation_command(
         APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT, 1U);
 
@@ -506,13 +506,13 @@ static void test_wallpaper_navigation_lane_rejects_invalid_values(void)
     assert(app_wallpaper_navigation_enqueue(&command) == ESP_ERR_INVALID_ARG);
     assert(app_wallpaper_navigation_enqueue(NULL) == ESP_ERR_INVALID_ARG);
     assert(app_wallpaper_navigation_take(NULL, 0U) == ESP_ERR_INVALID_ARG);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 static void test_wallpaper_navigation_lane_preserves_protocol_order(void)
 {
     fake_runtime_reset();
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     const app_ui_command_type_t types[] = {
         APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN,
         APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT,
@@ -532,13 +532,13 @@ static void test_wallpaper_navigation_lane_preserves_protocol_order(void)
         assert(app_wallpaper_navigation_take(&command, 0U) == ESP_OK);
         assert(command.type == types[index]);
     }
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 static void test_state_queue_is_fifo_and_rejects_newest_when_full(void)
 {
     fake_runtime_reset();
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
 
     for (uint32_t index = 0; index < APP_UI_QUEUE_CAPACITY; ++index) {
         app_ui_msg_t message = counter_message(index, (int32_t)index);
@@ -546,8 +546,8 @@ static void test_state_queue_is_fifo_and_rejects_newest_when_full(void)
     }
     app_ui_msg_t overflow = counter_message(999U, 999);
     assert(app_ui_post(&overflow) == ESP_ERR_NO_MEM);
-    app_events_diagnostics_t diagnostics;
-    assert(app_events_diagnostics_get(&diagnostics) == ESP_OK);
+    app_bridge_diagnostics_t diagnostics;
+    assert(app_bridge_diagnostics_get(&diagnostics) == ESP_OK);
     assert(diagnostics.ui_posted == APP_UI_QUEUE_CAPACITY);
     assert(diagnostics.ui_dropped_full == 1U);
 
@@ -563,9 +563,9 @@ static void test_state_queue_is_fifo_and_rejects_newest_when_full(void)
     }
     app_ui_msg_t empty;
     assert(app_ui_receive(&empty, 0) == ESP_ERR_TIMEOUT);
-    assert(app_events_diagnostics_get(&diagnostics) == ESP_OK);
+    assert(app_bridge_diagnostics_get(&diagnostics) == ESP_OK);
     assert(diagnostics.ui_received == APP_UI_QUEUE_CAPACITY);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 static void test_invalid_state_messages_are_rejected(void)
@@ -573,7 +573,7 @@ static void test_invalid_state_messages_are_rejected(void)
     fake_runtime_reset();
     app_ui_msg_t message = counter_message(1U, 7);
     assert(app_ui_post(&message) == ESP_ERR_INVALID_STATE);
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
 
     message.version = 0;
     assert(app_ui_post(&message) == ESP_ERR_INVALID_ARG);
@@ -588,10 +588,10 @@ static void test_invalid_state_messages_are_rejected(void)
     assert(app_ui_post(&message) == ESP_ERR_INVALID_ARG);
     assert(app_ui_post(NULL) == ESP_ERR_INVALID_ARG);
     assert(app_ui_receive(NULL, 0) == ESP_ERR_INVALID_ARG);
-    app_events_diagnostics_t diagnostics;
-    assert(app_events_diagnostics_get(&diagnostics) == ESP_OK);
+    app_bridge_diagnostics_t diagnostics;
+    assert(app_bridge_diagnostics_get(&diagnostics) == ESP_OK);
     assert(diagnostics.ui_invalid == 5U);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 static void test_ui_command_reaches_business_handler(void)
@@ -599,7 +599,7 @@ static void test_ui_command_reaches_business_handler(void)
     fake_runtime_reset();
     s_command_count = 0;
     memset(&s_last_command, 0, sizeof(s_last_command));
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     assert(app_event_handler_register(
                APP_EVT_UI_COMMAND, command_handler, NULL) == ESP_OK);
 
@@ -618,10 +618,10 @@ static void test_ui_command_reaches_business_handler(void)
     command.version = 0;
     assert(app_ui_command_post(&command) == ESP_ERR_INVALID_ARG);
     assert(app_ui_command_post(NULL) == ESP_ERR_INVALID_ARG);
-    app_events_diagnostics_t diagnostics;
-    assert(app_events_diagnostics_get(&diagnostics) == ESP_OK);
+    app_bridge_diagnostics_t diagnostics;
+    assert(app_bridge_diagnostics_get(&diagnostics) == ESP_OK);
     assert(diagnostics.command_invalid == 2U);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 static void test_weather_session_payload_uses_final_abi(void)
@@ -738,7 +738,7 @@ static void test_wallpaper_payload_is_a_bounded_value_contract(void)
 static void test_wallpaper_payload_round_trips_through_real_queue(void)
 {
     fake_runtime_reset();
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     app_ui_msg_t sent =
         APP_UI_MSG_INITIALIZER(APP_ID_WALLPAPER, APP_UI_STATE_WALLPAPER);
     sent.sequence = 99U;
@@ -780,13 +780,13 @@ static void test_wallpaper_payload_round_trips_through_real_queue(void)
     memset(&received, 0xa5, sizeof(received));
     assert(app_ui_receive(&received, 0U) == ESP_OK);
     assert(memcmp(&received, &sent, sizeof(sent)) == 0);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 static void test_reserved_command_holes_are_invalid(void)
 {
     fake_runtime_reset();
-    assert(app_events_init() == ESP_OK);
+    assert(app_bridge_init() == ESP_OK);
     for (int value = 4; value <= 6; ++value) {
         app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
             APP_ID_WALLPAPER, (app_ui_command_type_t)value);
@@ -797,7 +797,42 @@ static void test_reserved_command_holes_are_invalid(void)
     assert(APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT == 29);
     assert(APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS == 30);
     assert(APP_UI_CMD_WALLPAPER_REBIND_CANCEL == 31);
-    assert(app_events_deinit() == ESP_OK);
+    assert(app_bridge_deinit() == ESP_OK);
+}
+
+static void test_latest_value_snapshots_overwrite_without_queueing(void)
+{
+    fake_runtime_reset();
+    assert(app_bridge_init() == ESP_OK);
+
+    app_motion_t motion_out = {0};
+    app_battery_t battery_out = {0};
+    assert(app_snapshot_motion_get(&motion_out) == ESP_ERR_NOT_FOUND);
+    assert(app_snapshot_battery_get(&battery_out) == ESP_ERR_NOT_FOUND);
+
+    const app_motion_t first = {
+        .accel_x = 1.0f,
+        .gyro_z = 2.0f,
+        .timestamp_ms = 10U,
+    };
+    const app_motion_t latest = {
+        .accel_x = 3.0f,
+        .gyro_z = 4.0f,
+        .timestamp_ms = 20U,
+    };
+    assert(app_snapshot_motion_publish(&first) == ESP_OK);
+    assert(app_snapshot_motion_publish(&latest) == ESP_OK);
+    assert(app_snapshot_motion_get(&motion_out) == ESP_OK);
+    assert(memcmp(&motion_out, &latest, sizeof(latest)) == 0);
+
+    const app_battery_t battery = {
+        .percent = 73,
+        .timestamp_ms = 30U,
+    };
+    assert(app_snapshot_battery_publish(&battery) == ESP_OK);
+    assert(app_snapshot_battery_get(&battery_out) == ESP_OK);
+    assert(memcmp(&battery_out, &battery, sizeof(battery)) == 0);
+    assert(app_bridge_deinit() == ESP_OK);
 }
 
 int main(void)
@@ -819,6 +854,7 @@ int main(void)
     test_wallpaper_payload_is_a_bounded_value_contract();
     test_wallpaper_payload_round_trips_through_real_queue();
     test_reserved_command_holes_are_invalid();
-    puts("EEBADGE_APP_EVENTS_HOST_OK fifo=1 full=reject_newest reinit=1 command=1");
+    test_latest_value_snapshots_overwrite_without_queueing();
+    puts("EEBADGE_APP_BRIDGE_HOST_OK fifo=1 snapshots=latest reinit=1 command=1");
     return 0;
 }

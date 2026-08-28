@@ -1,7 +1,7 @@
 /*
- * app_events — decoupling layer between business tasks and the UI.
+ * app_bridge — decoupling layer between business tasks and the UI.
  *
- * Two channels, deliberately separate (see README):
+ * Three channels, deliberately separate (see README):
  *
  *  1. UI data queue  — high-frequency business->UI data. Producers call
  *     app_ui_post(); the UI drains it from an lv_timer running INSIDE the LVGL
@@ -11,12 +11,16 @@
  *     BLE, ...). Handlers run in the esp_event loop task, NOT the LVGL task, so
  *     any handler that touches LVGL must take the display lock itself.
  *
+ *  3. Latest-value snapshots — continuously changing measurements such as
+ *     motion and battery level. Producers overwrite; consumers read on demand.
+ *
  * This component is a leaf: it depends only on esp_event / freertos and never
  * touches LVGL or the BSP, so nothing above it creates a dependency cycle.
  */
 #pragma once
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "esp_event.h"
@@ -70,21 +74,44 @@ typedef struct {
     uint32_t ui_dropped_full;
     uint32_t ui_invalid;
     uint32_t command_invalid;
-} app_events_diagnostics_t;
+} app_bridge_diagnostics_t;
 
 /** Copy the current non-blocking queue/validation diagnostic counters. */
-esp_err_t app_events_diagnostics_get(app_events_diagnostics_t *diagnostics);
+esp_err_t app_bridge_diagnostics_get(app_bridge_diagnostics_t *diagnostics);
+
+/* ---------------- Channel 3: latest-value snapshots ---------------- */
+
+typedef struct {
+    float accel_x, accel_y, accel_z;
+    float gyro_x, gyro_y, gyro_z;
+    uint32_t timestamp_ms;
+} app_motion_t;
+
+typedef struct {
+    int percent;
+    uint32_t timestamp_ms;
+} app_battery_t;
+
+typedef struct {
+    bool usb_present;
+    bool charging;
+} app_charging_t;
+
+esp_err_t app_snapshot_motion_publish(const app_motion_t *sample);
+esp_err_t app_snapshot_motion_get(app_motion_t *out);
+esp_err_t app_snapshot_battery_publish(const app_battery_t *sample);
+esp_err_t app_snapshot_battery_get(app_battery_t *out);
 
 /* ---------------- Lifecycle ---------------- */
 
 /** Create the UI queues and the default esp_event loop. Idempotent. */
-esp_err_t app_events_init(void);
+esp_err_t app_bridge_init(void);
 
 /**
  * Delete component-owned resources. Idempotent.
  * A default event loop that existed before init remains owned by its creator.
  */
-esp_err_t app_events_deinit(void);
+esp_err_t app_bridge_deinit(void);
 
 #ifdef __cplusplus
 }

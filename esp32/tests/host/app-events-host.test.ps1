@@ -18,8 +18,8 @@ function Test-OwnedPointer {
 }
 
 $eventHeaders = @(
-    (Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_state.h'),
-    (Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_command.h')
+    (Join-Path $projectRoot 'components/app_bridge/include/eebadge/events/ui_state.h'),
+    (Join-Path $projectRoot 'components/app_bridge/include/eebadge/events/ui_command.h')
 )
 foreach ($header in $eventHeaders) {
     if (Test-OwnedPointer -Text (Get-Content -Raw -LiteralPath $header)) {
@@ -63,7 +63,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 foreach ($name in @(
-    'app_events_test.exe',
+    'app_bridge_test.exe',
     'domain_models_test.exe',
     'page_manager_test.exe',
     'gesture_arena_test.exe',

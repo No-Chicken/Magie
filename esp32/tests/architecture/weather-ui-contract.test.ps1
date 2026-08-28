@@ -15,9 +15,9 @@ $startup = Get-Content -Raw -LiteralPath (
 $wallpaperApp = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/apps/wallpaper/wallpaper_app.c')
 $stateHeader = Get-Content -Raw -LiteralPath (
-    Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_state.h')
+    Join-Path $projectRoot 'components/app_bridge/include/eebadge/events/ui_state.h')
 $commandHeader = Get-Content -Raw -LiteralPath (
-    Join-Path $projectRoot 'components/app_events/include/eebadge/events/ui_command.h')
+    Join-Path $projectRoot 'components/app_bridge/include/eebadge/events/ui_command.h')
 $animation = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot 'components/ui/animations/weather/weather_animation.c')
 $assetsHeader = Get-Content -Raw -LiteralPath (
@@ -118,7 +118,7 @@ if ($view -notmatch 'APP_UI_WEATHER_STATUS_ERROR' -or
     throw 'Weather View does not render the bounded English error state'
 }
 if ($view -match '#\s*include\s*[<"].*(?:provider|service|weather_state)' -or
-    $animation -match '#\s*include\s*[<"].*(?:provider|service|app_events|weather_state)') {
+    $animation -match '#\s*include\s*[<"].*(?:provider|service|app_bridge|weather_state)') {
     throw 'Weather View/animation crosses into business logic'
 }
 if ($view -notmatch 'UI_FONT_58' -or

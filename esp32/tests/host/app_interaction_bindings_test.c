@@ -233,7 +233,7 @@ int main(void)
 #include <stdlib.h>
 #include <string.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "bsp_wallpaper_animation.h"
 #include "bsp_wallpaper_image.h"
 #include "codex_usage_controller.h"

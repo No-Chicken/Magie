@@ -33,17 +33,14 @@
 #include "esp_lv_adapter_input.h"
 
 #include "bsp_display_mask.h"
-#include "bsp_eebadge.h"
+#include "bsp_display.h"
 #include "bsp_private.h"
 #include "boards/board_select.h"
 
-static const char *TAG = "bsp_eebadge";
+static const char *TAG = "bsp_display";
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static uint8_t                 s_brightness = 0;
-/* The I2C bus is shared by touch, PMIC, RTC, IMU, EEPROM and the codec, so it
-   is NOT gated on the touch capability. */
-static i2c_master_bus_handle_t s_i2c_handle = NULL;
 #if CONFIG_EEBADGE_HAS_TOUCH
 static esp_lcd_touch_handle_t  s_tp_handle = NULL;
 static lv_indev_t             *s_indev = NULL;
@@ -422,28 +419,6 @@ static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {
     {0x29, NULL, 0, 0},
 };
 
-/* ---- I2C ---- */
-esp_err_t bsp_priv_i2c_init(void)
-{
-    if (s_i2c_handle) {
-        return ESP_OK;
-    }
-    const i2c_master_bus_config_t cfg = {
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .sda_io_num = BOARD_I2C_SDA,
-        .scl_io_num = BOARD_I2C_SCL,
-        .i2c_port   = BOARD_I2C_NUM,
-        /* The board has external pull-ups on both lines; enabling the internal
-           ones too would only weaken the edges. */
-        .flags = { .enable_internal_pullup = false },
-    };
-    return i2c_new_master_bus(&cfg, &s_i2c_handle);
-}
-i2c_master_bus_handle_t bsp_priv_i2c_bus(void)
-{
-    return s_i2c_handle;
-}
-
 bool bsp_priv_display_ready(void)
 {
     return s_panel_handle != NULL && s_io_handle != NULL;
@@ -660,7 +635,7 @@ static esp_err_t bsp_touch_init(void)
 #error "EEBADGE_HAS_TOUCH is set but no touch controller flag is selected"
 #endif
     tp_io_config.scl_speed_hz = BOARD_I2C_CLK_SPEED_HZ;
-    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(s_i2c_handle, &tp_io_config, &tp_io_handle),
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(bsp_priv_i2c_bus(), &tp_io_config, &tp_io_handle),
                         TAG, "touch panel io failed");
 
 #if CONFIG_EEBADGE_TOUCH_CST9217

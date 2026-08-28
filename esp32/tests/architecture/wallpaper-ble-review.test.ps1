@@ -33,9 +33,9 @@ $transferServicePath = Join-Path $projectRoot (
 $taskPath = Join-Path $projectRoot 'components/app/tasks/task_wallpaper.c'
 $taskHeaderPath = Join-Path $projectRoot 'components/app/tasks/task_wallpaper.h'
 $uiCommandPath = Join-Path $projectRoot (
-    'components/app_events/include/eebadge/events/ui_command.h')
+    'components/app_bridge/include/eebadge/events/ui_command.h')
 $uiStatePath = Join-Path $projectRoot (
-    'components/app_events/include/eebadge/events/ui_state.h')
+    'components/app_bridge/include/eebadge/events/ui_state.h')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
 $animationPlayerPath = Join-Path $projectRoot (
     'components/bsp_eebadge/bsp_wallpaper_animation.c')
@@ -3436,8 +3436,8 @@ if ($failures.Count -gt 0) {
     throw "Task 6 review regressions ($($failures.Count)):`n$($failures -join "`n")"
 }
 
-$command=Get-Content -Raw "$projectRoot/components/app_events/include/eebadge/events/ui_command.h"
-$state=Get-Content -Raw "$projectRoot/components/app_events/include/eebadge/events/ui_state.h"
+$command=Get-Content -Raw "$projectRoot/components/app_bridge/include/eebadge/events/ui_command.h"
+$state=Get-Content -Raw "$projectRoot/components/app_bridge/include/eebadge/events/ui_state.h"
 if($command -notmatch '#define\s+APP_UI_COMMAND_VERSION\s+8U' -or
    $state -notmatch '#define\s+APP_UI_MSG_VERSION\s+12U'){throw 'final ABI version mismatch'}
 foreach($pair in @(@('SESSION_BEGIN','27'),@('SESSION_END','28'),

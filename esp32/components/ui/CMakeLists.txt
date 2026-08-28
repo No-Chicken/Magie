@@ -74,7 +74,7 @@ idf_component_register(
         "animations/weather"
         "animations/pomodoro"
         "animations/codex_usage"
-    REQUIRES lvgl bsp_eebadge app_events svc
+    REQUIRES lvgl bsp_eebadge app_bridge svc
     PRIV_REQUIRES esp_timer)
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE

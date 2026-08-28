@@ -3,14 +3,14 @@ $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $statePath = Join-Path $projectRoot (
-    'components/app_events/include/eebadge/events/ui_state.h')
+    'components/app_bridge/include/eebadge/events/ui_state.h')
 $commandPath = Join-Path $projectRoot (
-    'components/app_events/include/eebadge/events/ui_command.h')
+    'components/app_bridge/include/eebadge/events/ui_command.h')
 $navigationPath = Join-Path $projectRoot (
-    'components/app_events/include/eebadge/events/wallpaper_navigation.h')
+    'components/app_bridge/include/eebadge/events/wallpaper_navigation.h')
 $navigationSourcePath = Join-Path $projectRoot (
-    'components/app_events/wallpaper_navigation.c')
-$appEventsTestPath = Join-Path $projectRoot 'tests/host/app_events_test.c'
+    'components/app_bridge/wallpaper_navigation.c')
+$appEventsTestPath = Join-Path $projectRoot 'tests/host/app_bridge_test.c'
 $singleOwnerGatePath = Join-Path $projectRoot (
     'tests/architecture/wallpaper-single-owner-navigation.test.ps1')
 $taskPaths = @(

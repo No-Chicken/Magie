@@ -1,6 +1,6 @@
 #pragma once
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "lvgl.h"
 
 void weather_controller_build(lv_obj_t *screen);

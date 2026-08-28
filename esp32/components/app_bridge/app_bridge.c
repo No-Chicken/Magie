@@ -1,20 +1,27 @@
 #include <stdbool.h>
 #include <stdatomic.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "eebadge/events/wallpaper_navigation.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 
 ESP_EVENT_DEFINE_BASE(APP_EVENTS);
 
-static const char *TAG = "app_events";
+static const char *TAG = "app_bridge";
 
 static QueueHandle_t s_ui_queue = NULL;
 static QueueHandle_t s_wallpaper_navigation_queue = NULL;
 static bool s_initialized = false;
 static bool s_owns_default_loop = false;
+static StaticSemaphore_t s_snapshot_lock_storage;
+static SemaphoreHandle_t s_snapshot_lock = NULL;
+static app_motion_t s_motion;
+static app_battery_t s_battery;
+static bool s_motion_valid;
+static bool s_battery_valid;
 static atomic_uint_least32_t s_ui_posted;
 static atomic_uint_least32_t s_ui_received;
 static atomic_uint_least32_t s_ui_dropped_full;
@@ -101,7 +108,13 @@ static void diagnostics_reset(void)
     atomic_store_explicit(&s_command_invalid, 0, memory_order_relaxed);
 }
 
-esp_err_t app_events_init(void)
+static bool snapshot_lock(void)
+{
+    return s_snapshot_lock != NULL &&
+        xSemaphoreTake(s_snapshot_lock, pdMS_TO_TICKS(2U)) == pdTRUE;
+}
+
+esp_err_t app_bridge_init(void)
 {
     if (s_initialized) {
         return ESP_OK;
@@ -126,6 +139,16 @@ esp_err_t app_events_init(void)
         return ESP_ERR_NO_MEM;
     }
 
+    s_snapshot_lock = xSemaphoreCreateMutexStatic(&s_snapshot_lock_storage);
+    if (s_snapshot_lock == NULL) {
+        ESP_LOGE(TAG, "failed to create snapshot lock");
+        vQueueDelete(s_wallpaper_navigation_queue);
+        s_wallpaper_navigation_queue = NULL;
+        vQueueDelete(s_ui_queue);
+        s_ui_queue = NULL;
+        return ESP_ERR_NO_MEM;
+    }
+
     esp_err_t err = esp_event_loop_create_default();
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         ESP_LOGE(TAG, "event loop create failed: %s", esp_err_to_name(err));
@@ -133,6 +156,7 @@ esp_err_t app_events_init(void)
         s_wallpaper_navigation_queue = NULL;
         vQueueDelete(s_ui_queue);
         s_ui_queue = NULL;
+        s_snapshot_lock = NULL;
         return err;
     }
 
@@ -141,7 +165,7 @@ esp_err_t app_events_init(void)
     return ESP_OK;
 }
 
-esp_err_t app_events_deinit(void)
+esp_err_t app_bridge_deinit(void)
 {
     if (!s_initialized) {
         return ESP_OK;
@@ -151,6 +175,9 @@ esp_err_t app_events_deinit(void)
     s_ui_queue = NULL;
     vQueueDelete(s_wallpaper_navigation_queue);
     s_wallpaper_navigation_queue = NULL;
+    s_snapshot_lock = NULL;
+    s_motion_valid = false;
+    s_battery_valid = false;
     s_initialized = false;
 
     esp_err_t result = ESP_OK;
@@ -250,7 +277,7 @@ esp_err_t app_ui_command_post(const app_ui_command_t *command)
         APP_EVT_UI_COMMAND, command, sizeof(*command));
 }
 
-esp_err_t app_events_diagnostics_get(app_events_diagnostics_t *diagnostics)
+esp_err_t app_bridge_diagnostics_get(app_bridge_diagnostics_t *diagnostics)
 {
     if (diagnostics == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -266,4 +293,64 @@ esp_err_t app_events_diagnostics_get(app_events_diagnostics_t *diagnostics)
     diagnostics->command_invalid =
         atomic_load_explicit(&s_command_invalid, memory_order_relaxed);
     return ESP_OK;
+}
+
+esp_err_t app_snapshot_motion_publish(const app_motion_t *sample)
+{
+    if (sample == NULL || s_snapshot_lock == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!snapshot_lock()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    s_motion = *sample;
+    s_motion_valid = true;
+    xSemaphoreGive(s_snapshot_lock);
+    return ESP_OK;
+}
+
+esp_err_t app_snapshot_motion_get(app_motion_t *out)
+{
+    if (out == NULL || s_snapshot_lock == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!snapshot_lock()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    const bool valid = s_motion_valid;
+    if (valid) {
+        *out = s_motion;
+    }
+    xSemaphoreGive(s_snapshot_lock);
+    return valid ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t app_snapshot_battery_publish(const app_battery_t *sample)
+{
+    if (sample == NULL || s_snapshot_lock == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!snapshot_lock()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    s_battery = *sample;
+    s_battery_valid = true;
+    xSemaphoreGive(s_snapshot_lock);
+    return ESP_OK;
+}
+
+esp_err_t app_snapshot_battery_get(app_battery_t *out)
+{
+    if (out == NULL || s_snapshot_lock == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!snapshot_lock()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    const bool valid = s_battery_valid;
+    if (valid) {
+        *out = s_battery;
+    }
+    xSemaphoreGive(s_snapshot_lock);
+    return valid ? ESP_OK : ESP_ERR_NOT_FOUND;
 }

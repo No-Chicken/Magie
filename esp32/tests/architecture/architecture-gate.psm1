@@ -669,7 +669,7 @@ function Test-EEBadgeProjectStructure {
         'main',
         'components/app',
         'components/ui',
-        'components/app_events',
+        'components/app_bridge',
         'components/bsp_eebadge',
         'components/esp_lcd_touch_cst9217'
     )) {
@@ -1123,17 +1123,17 @@ function Test-EEBadgeDependencyPolicy {
     $policies = [ordered]@{
         app = @{
             Allowed = @(
-                'app_events', 'eebadge_storage', 'esp_timer',
+                'app_bridge', 'bsp_eebadge', 'eebadge_storage', 'esp_timer',
                 'esp_hw_support', 'bt', 'nvs_flash', 'spiffs',
                 'wallpaper_animation')
             Code = 'APP_ILLEGAL_DEPENDENCY'
         }
         ui = @{
             Allowed = @(
-                'lvgl', 'bsp_eebadge', 'app_events', 'svc', 'esp_timer')
+                'lvgl', 'bsp_eebadge', 'app_bridge', 'svc', 'esp_timer')
             Code = 'UI_ILLEGAL_DEPENDENCY'
         }
-        app_events = @{
+        app_bridge = @{
             Allowed = @('esp_event')
             Code = 'EVENTS_ILLEGAL_DEPENDENCY'
         }
@@ -1143,6 +1143,8 @@ function Test-EEBadgeDependencyPolicy {
                 'esp_lcd_touch', 'esp_lcd_touch_cst9217',
                 'esp_lcd_touch_cst816s', 'eebadge_touch_cst820', 'lvgl',
                 'esp_driver_gpio', 'esp_driver_i2c', 'esp_driver_spi',
+                'esp_driver_i2s', 'qmi8658', 'pcf8563', 'esp_codec_dev',
+                'xpowerslib',
                 'esp_hw_support', 'esp_timer', 'spi_flash', 'nvs_flash',
                 'esp_wifi', 'esp_netif', 'esp_event', 'lwip', 'heap',
                 'eebadge_storage', 'wallpaper_animation')
@@ -1155,7 +1157,7 @@ function Test-EEBadgeDependencyPolicy {
         }
         main = @{
             Allowed = @(
-                'bsp_eebadge', 'ui', 'app', 'app_events', 'svc',
+                'bsp_eebadge', 'ui', 'app', 'app_bridge', 'svc',
                 'nvs_flash')
             Code = 'MAIN_DEPENDS_ON_FORBIDDEN_COMPONENT'
         }
@@ -1316,7 +1318,7 @@ function Test-EEBadgeComponentIncludes {
                             -Path $file.FullName -Message $include
                     }
                 }
-                'app_events' {
+                'app_bridge' {
                     if ($include -match '(?i)(bsp_eebadge|boards?/|board\.h)') {
                         New-EEBadgeViolation -Code 'EVENTS_INCLUDES_BSP' `
                             -Path $file.FullName -Message $include
@@ -1358,7 +1360,6 @@ function Test-EEBadgeArchitecture {
             Forbidden = @{
                 '^(ui)$' = 'APP_DEPENDS_ON_UI'
                 '^(lvgl)$' = 'APP_DEPENDS_ON_LVGL'
-                '^(bsp_eebadge)$' = 'APP_DEPENDS_ON_BSP'
             }
         },
         @{
@@ -1368,7 +1369,7 @@ function Test-EEBadgeArchitecture {
             }
         },
         @{
-            Component = 'app_events'
+            Component = 'app_bridge'
             Forbidden = @{
                 '^(ui)$' = 'EVENTS_DEPENDS_ON_UI'
                 '^(app)$' = 'EVENTS_DEPENDS_ON_APP'
@@ -1382,13 +1383,13 @@ function Test-EEBadgeArchitecture {
             Forbidden = @{
                 '^(ui)$' = 'BSP_DEPENDS_ON_UI'
                 '^(app)$' = 'BSP_DEPENDS_ON_APP'
-                '^(app_events)$' = 'BSP_DEPENDS_ON_EVENTS'
+                '^(app_bridge)$' = 'BSP_DEPENDS_ON_EVENTS'
             }
         },
         @{
             Component = 'main'
             Forbidden = @{
-                '^(?!ui$|app$|bsp_eebadge$|app_events$|svc$|nvs_flash$).+' = 'MAIN_DEPENDS_ON_FORBIDDEN_COMPONENT'
+                '^(?!ui$|app$|bsp_eebadge$|app_bridge$|svc$|nvs_flash$).+' = 'MAIN_DEPENDS_ON_FORBIDDEN_COMPONENT'
             }
         }
     )
@@ -1406,7 +1407,7 @@ function Test-EEBadgeArchitecture {
         $violations.Add($violation)
     }
 
-    foreach ($component in @('app', 'ui', 'app_events', 'bsp_eebadge')) {
+    foreach ($component in @('app', 'ui', 'app_bridge', 'bsp_eebadge')) {
         foreach ($violation in @(
                 Test-EEBadgeComponentIncludes -ProjectRoot $ProjectRoot `
                     -Component $component)) {

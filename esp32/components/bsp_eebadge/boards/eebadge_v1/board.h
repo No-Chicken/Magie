@@ -2,7 +2,7 @@
  * Board profile: eebadge_v1 (电子挂坠项目 V1.0, SCH_Schematic1_2026-08-08).
  *
  * THE single source of truth for this board's pins, geometry and which
- * controllers are fitted. Only bsp_eebadge.c includes this (via the board
+ * controllers are fitted. Only BSP implementation modules include this (via the board
  * selector), so nothing above the BSP API ever sees a pin number.
  *
  * Hardware: ESP32-S3R8 (8 MB octal PSRAM) + W25Q128 (16 MB flash),
@@ -15,11 +15,19 @@
 #pragma once
 
 #include "driver/gpio.h"
+#include "driver/i2s_types.h"
 #include "hal/spi_types.h"
 
 /* ---- Fitted controllers (drive conditional compilation in the BSP) ---- */
 #define BOARD_HAS_DISPLAY_CO5300   1
 #define BOARD_HAS_TOUCH_CST820     1
+#define BOARD_HAS_IMU_QMI8658A     1
+#define BOARD_HAS_RTC_PCF8563      1
+#define BOARD_HAS_CODEC_ES8311     1
+#define BOARD_HAS_PMIC_AXP2101     1
+#define BOARD_HAS_BUTTON           1
+/* The PMIC power-key sensing branch is not electrically reliable on V1. */
+#define BOARD_HAS_BUTTON_POWER     0
 
 /* ---- Display geometry ---- */
 #define BOARD_LCD_H_RES            (466)
@@ -86,12 +94,28 @@
 
 /* ---- Misc ---- */
 #define BOARD_LED_GPIO             (GPIO_NUM_2)
+
+/* User key SW1: GPIO0, active low, external 10K pull-up. */
+#define BOARD_BUTTON_GPIO          (GPIO_NUM_0)
+#define BOARD_BUTTON_ACTIVE_LEVEL  (0)
+#define BOARD_BUTTON_INTERNAL_PULL (1)
+
+/* Reserved for a future hardware revision with a working sensing branch. */
+#define BOARD_BUTTON_POWER_GPIO          (GPIO_NUM_3)
+#define BOARD_BUTTON_POWER_ACTIVE_LEVEL  (1)
+#define BOARD_BUTTON_POWER_INTERNAL_PULL (0)
+
+#define BOARD_PMIC_CHARGER_IS_SWITCHING  (1)
+#define BOARD_IMU_INT                    (GPIO_NUM_NC)
+#define BOARD_RTC_INT                    (GPIO_NUM_NC)
 #define BOARD_PMIC_IRQ_GPIO        (GPIO_NUM_45)
 
 /* ---- Audio: ES8311 over I2S (codec control is on the I2C bus above) ---- */
+#define BOARD_I2S_NUM              (I2S_NUM_0)
 #define BOARD_I2S_MCLK             (GPIO_NUM_4)
-#define BOARD_I2S_BCLK             (GPIO_NUM_5)
-#define BOARD_I2S_WS               (GPIO_NUM_7)
-#define BOARD_I2S_DIN              (GPIO_NUM_6)   /* codec -> ESP32 (mic)   */
-#define BOARD_I2S_DOUT             (GPIO_NUM_8)   /* ESP32 -> codec (spkr)  */
+#define BOARD_I2S_BCLK             (GPIO_NUM_8)
+#define BOARD_I2S_WS               (GPIO_NUM_6)
+#define BOARD_I2S_DIN              (GPIO_NUM_7)   /* codec -> ESP32 (mic)   */
+#define BOARD_I2S_DOUT             (GPIO_NUM_5)   /* ESP32 -> codec (spkr)  */
 #define BOARD_AUDIO_PA_CTRL        (GPIO_NUM_1)   /* NS4150B enable         */
+#define BOARD_I2S_MCLK_MULTIPLE    (256)

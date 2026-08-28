@@ -3,7 +3,7 @@
  *
  * THE single source of truth for this board's pins, geometry and which
  * controllers are fitted. A new board = a new folder like this one + a Kconfig
- * entry; no other file changes. Only bsp_eebadge.c includes this (via the
+ * entry; no other file changes. Only BSP implementation modules include this (via the
  * board selector), so nothing above the BSP API ever sees a pin number.
  */
 #pragma once
@@ -14,6 +14,12 @@
 /* ---- Fitted controllers (drive conditional compilation in the BSP) ---- */
 #define BOARD_HAS_DISPLAY_CO5300   1
 #define BOARD_HAS_TOUCH_CST9217    1
+#define BOARD_HAS_IMU_QMI8658A     0
+#define BOARD_HAS_RTC_PCF8563      0
+#define BOARD_HAS_CODEC_ES8311     0
+#define BOARD_HAS_PMIC_AXP2101     0
+#define BOARD_HAS_BUTTON           0
+#define BOARD_HAS_BUTTON_POWER     0
 
 /* ---- Display geometry ---- */
 #define BOARD_LCD_H_RES            (466)

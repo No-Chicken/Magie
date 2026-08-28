@@ -4,7 +4,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "wallpaper_state.h"
 
 #define TASK_WALLPAPER_WORKER_RESULT_CAPACITY 8U

@@ -5,9 +5,8 @@ extern "C" {
 #endif
 
 /**
- * @brief Initialize the UI: i18n, page manager, pages, the data-polling
- *        lv_timer and the language-change event handler; then show the startup
- *        page. Call with the LVGL lock held.
+ * @brief 初始化 UI：i18n、页面管理器、各页面、轮询数据的 lv_timer 和
+ *        app 事件 handler，然后显示开机页。调用时必须持着 LVGL 锁。
  */
 void ui_init(void);
 

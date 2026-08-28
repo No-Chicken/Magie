@@ -14,3 +14,6 @@ dependencies:
   # CST820 (eebadge_v1) is register-compatible with the official CST816S
   # driver. The profile-scoped eebadge_touch_cst820 component owns that registry
   # dependency so it is not downloaded or built for the S3 profile.
+  waveshare/qmi8658: '^2.0.0'
+  espressif/esp_codec_dev: '^1.6.2'
+  cube32esp/xpowerslib: '^0.3.3'

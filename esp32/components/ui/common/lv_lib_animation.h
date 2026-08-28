@@ -1,5 +1,5 @@
 /*
- * lv_lib_anim — small wrappers around lv_anim for common UI transitions.
+ * lv_lib_anim —— 围绕 lv_anim 的一层薄封装，装的是 UI 里常用的那几种过渡。
  */
 #pragma once
 
@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-/** Fade an object's opacity from 0 to full over `ms`. */
+/** 在 `ms` 毫秒内把一个对象的不透明度从 0 淡入到全不透明。 */
 void lv_lib_anim_fade_in(lv_obj_t *obj, uint32_t ms);
 
 typedef enum {
@@ -19,10 +19,10 @@ typedef enum {
     LV_LIB_ANIM_DIR_BOTTOM,
 } lv_lib_anim_dir_t;
 
-/** Slide an object in from the given screen edge to its aligned position. */
+/** 把一个对象从指定的屏幕边缘滑进来，停到它对齐后的位置。 */
 void lv_lib_anim_slide_in(lv_obj_t *obj, lv_lib_anim_dir_t dir, uint32_t ms);
 
-/** Startup fade-in on `obj`; `done_cb` (may be NULL) fires when finished. */
+/** 开机时给 `obj` 做淡入；结束时调用 `done_cb`（可为 NULL）。 */
 void lv_lib_anim_startup(lv_obj_t *obj, void (*done_cb)(void));
 
 /**

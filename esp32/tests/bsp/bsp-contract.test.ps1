@@ -105,7 +105,7 @@ function Test-EEBadgeSpiffsIndexCapacity {
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $componentRoot = Join-Path $projectRoot 'components'
 $bspRoot = Join-Path $componentRoot 'bsp_eebadge'
-$implementationPath = Join-Path $bspRoot 'bsp_eebadge.c'
+$implementationPath = Join-Path $bspRoot 'bsp_display.c'
 $boardPath = Join-Path $bspRoot 'boards/eebadge_s3/board.h'
 $kconfigPath = Join-Path $bspRoot 'Kconfig'
 $cmakePath = Join-Path $bspRoot 'CMakeLists.txt'

@@ -3,7 +3,7 @@
 #include <limits.h>
 #include <string.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 
 #define WALLPAPER_SESSION_CLOSER_RETRY_MS 20U
 #define WALLPAPER_SESSION_CLOSER_ECHO_MS 500U

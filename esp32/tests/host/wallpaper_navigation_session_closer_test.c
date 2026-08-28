@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "wallpaper_navigation_session_closer.h"
 
 #define LOG_CAPACITY 32U

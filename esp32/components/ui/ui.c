@@ -16,8 +16,9 @@
 #include "apps/pomodoro/pomodoro_app.h"
 #include "apps/codex_usage/codex_usage_app.h"
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "bsp_eebadge.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "lvgl.h"
 
@@ -61,6 +62,10 @@ static void ui_poll_timer(lv_timer_t *timer)
             ui_wallpaper_rebind_modal_state(&message);
         }
     }
+    app_battery_t battery;
+    if (app_snapshot_battery_get(&battery) == ESP_OK) {
+        ui_global_settings_sheet_set_battery(battery.percent);
+    }
     const uint64_t now_ms =
         (uint64_t)esp_timer_get_time() / 1000U;
     wallpaper_navigation_session_closer_tick(now_ms);
@@ -84,6 +89,33 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_SETTINGS_CHANGED:
         notify_id = UI_NOTIFY_SETTINGS_CHANGED;
         break;
+    case APP_EVT_BUTTON_SHORT:
+        ESP_LOGI("ui", "button: short press");
+        return;
+    case APP_EVT_BUTTON_DOUBLE:
+        ESP_LOGI("ui", "button: double press");
+        return;
+    case APP_EVT_BUTTON_LONG:
+        ESP_LOGI("ui", "button: long press");
+        return;
+    case APP_EVT_BUTTON_POWER:
+        ESP_LOGI("ui", "button: power key tapped");
+        return;
+    case APP_EVT_SHAKE:
+        ESP_LOGI("ui", "shake detected");
+        return;
+    case APP_EVT_LOW_BATTERY:
+        ESP_LOGW("ui", "battery low");
+        return;
+    case APP_EVT_CHARGING_CHANGED: {
+        const app_charging_t *charging = data;
+        if (charging != NULL) {
+            ESP_LOGI("ui", "charger %s, %s",
+                     charging->usb_present ? "in" : "out",
+                     charging->charging ? "charging" : "not charging");
+        }
+        return;
+    }
     default:
         return;              /* 没有页面关心的事件，直接忽略 */
     }

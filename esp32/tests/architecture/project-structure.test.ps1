@@ -915,9 +915,9 @@ function Test-WallpaperRuntimeContracts {
     $runtimePath = Join-Path $appRoot 'tasks/task_runtime.c'
     $animationWorkerPath = Join-Path $ProjectRoot (
         'components/bsp_eebadge/bsp_wallpaper_animation.c')
-    $eventsPath = Join-Path $ProjectRoot 'components/app_events/app_events.c'
+    $eventsPath = Join-Path $ProjectRoot 'components/app_bridge/app_bridge.c'
     $uiStatePath = Join-Path $ProjectRoot (
-        'components/app_events/include/eebadge/events/ui_state.h')
+        'components/app_bridge/include/eebadge/events/ui_state.h')
     $uiPath = Join-Path $ProjectRoot 'components/ui/ui.c'
 
     $transportHeader = Read-RuntimeFile -Path $transportHeaderPath
@@ -1251,7 +1251,7 @@ $architecturePath = Join-Path (
 $architectureText = [IO.File]::ReadAllText(
     $architecturePath, [Text.Encoding]::UTF8)
 $requiredWallpaperContracts = [ordered]@{
-    queue_ownership = 'Callback queue: capacity 8, produced by NimBLE callbacks and consumed by the Wallpaper I/O worker; command queue: capacity 8, produced by task_wallpaper and consumed by the worker; result queue: capacity 8, produced by the worker and consumed by task_wallpaper; app_events UI queue: capacity 16, produced by the business task and consumed by the LVGL timer'
+    queue_ownership = 'Callback queue: capacity 8, produced by NimBLE callbacks and consumed by the Wallpaper I/O worker; command queue: capacity 8, produced by task_wallpaper and consumed by the worker; result queue: capacity 8, produced by the worker and consumed by task_wallpaper; app_bridge UI queue: capacity 16, produced by the business task and consumed by the LVGL timer'
     time_budgets = 'NimBLE callbacks use zero-wait bounded copies, the Wallpaper I/O worker polls every 10 ms and performs at most one command action per iteration, and the LVGL timer polls every 20 ms'
     persistence = 'NVS owns the Wallpaper Owner record and both manifest slots; SPIFFS owns the staging blob and committed custom blobs'
     recovery = 'Recovery selects the newest valid manifest from the two slots, cleans staging, reconciles interrupted commits, and preserves valid data across normal upgrades'
@@ -1302,7 +1302,7 @@ $taskHeader = [IO.File]::ReadAllText(
     [Text.Encoding]::UTF8)
 $uiStateHeader = [IO.File]::ReadAllText(
     (Join-Path $projectRoot (
-        'components/app_events/include/eebadge/events/ui_state.h')),
+        'components/app_bridge/include/eebadge/events/ui_state.h')),
     [Text.Encoding]::UTF8)
 if ($bleHeader -notmatch
     '#define WALLPAPER_BLE_CALLBACK_QUEUE_DEPTH 8U' -or
@@ -1356,7 +1356,7 @@ foreach ($legacy in @('Core', 'BSP', 'Middlewares', 'User', 'power_pico')) {
             'main',
             'components/app',
             'components/ui',
-            'components/app_events',
+            'components/app_bridge',
             'components/bsp_eebadge',
             'components/esp_lcd_touch_cst9217'
         )) {
@@ -1390,8 +1390,8 @@ try {
         'components/app/providers/ble/wallpaper',
         'components/app/services/wallpaper',
         'components/app/tasks',
-        'components/app_events/include/eebadge/events',
-        'components/app_events',
+        'components/app_bridge/include/eebadge/events',
+        'components/app_bridge',
         'components/ui',
         'components/misc',
         'main'
@@ -1483,15 +1483,15 @@ typedef struct {
 '@
     Set-Content -LiteralPath (
         Join-Path $runtimeFixture (
-            'components/app_events/include/eebadge/events/' +
+            'components/app_bridge/include/eebadge/events/' +
             'wallpaper_ui_extra.h')) `
         -Encoding utf8 -Value $cleanExtraHeader
     Set-Content -LiteralPath (
         Join-Path $runtimeFixture (
-            'components/app_events/include/eebadge/events/ui_state.h')) `
+            'components/app_bridge/include/eebadge/events/ui_state.h')) `
         -Encoding utf8 -Value $cleanUiHeader
     Set-Content -LiteralPath (
-        Join-Path $runtimeFixture 'components/app_events/app_events.c') `
+        Join-Path $runtimeFixture 'components/app_bridge/app_bridge.c') `
         -Encoding utf8 -Value @'
 void events(void) {
     queue = xQueueCreate(16U, sizeof(message));
@@ -1920,9 +1920,9 @@ void start(void) {
     }
 
     $uiStateFixturePath = Join-Path $runtimeFixture (
-        'components/app_events/include/eebadge/events/ui_state.h')
+        'components/app_bridge/include/eebadge/events/ui_state.h')
     $uiExtraFixturePath = Join-Path $runtimeFixture (
-        'components/app_events/include/eebadge/events/wallpaper_ui_extra.h')
+        'components/app_bridge/include/eebadge/events/wallpaper_ui_extra.h')
     function Test-IsolatedUiFixture {
         param(
             [Parameter(Mandatory = $true)][string]$Name,

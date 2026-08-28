@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $uiRoot = Join-Path $projectRoot 'components/ui'
 $eventsRoot = Join-Path $projectRoot (
-    'components/app_events/include/eebadge/events')
+    'components/app_bridge/include/eebadge/events')
 $wallpaperDomainRoot = Join-Path $projectRoot (
     'components/app/domain/wallpaper')
 $hostTestsRoot = Join-Path $projectRoot 'tests/host'
@@ -634,7 +634,7 @@ foreach ($firmwareTest in @(
     }
 }
 
-$state=Get-Content -Raw "$projectRoot/components/app_events/include/eebadge/events/ui_state.h"
+$state=Get-Content -Raw "$projectRoot/components/app_bridge/include/eebadge/events/ui_state.h"
 $runtimeHeader=Get-Content -Raw "$projectRoot/components/ui/apps/wallpaper/wallpaper_runtime.h"
 $viewHeader=Get-Content -Raw "$projectRoot/components/ui/apps/wallpaper/wallpaper_view.h"
 $required=@('app_ui_wallpaper_committed_selection_t','app_ui_wallpaper_navigation_state_t',

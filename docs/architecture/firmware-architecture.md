@@ -51,7 +51,7 @@ EEBadge/
 │   │   ├── esp_lcd_touch_cst9217/
 │   │   ├── eebadge_storage/      通用 NVS/SPIFFS 适配器
 │   │   ├── wallpaper_animation/  有界 EEPA 解码器
-│   │   ├── app_events/          跨任务、跨组件通信
+│   │   ├── app_bridge/          跨任务、跨组件通信
 │   │   ├── app/                 业务状态、服务、Provider、任务
 │   │   ├── svc/                  设置等同步业务服务
 │   │   └── ui/                  LVGL 页面、视图、动画和资源
@@ -75,16 +75,17 @@ main
  ├── app
  ├── svc
  ├── bsp_eebadge
- └── app_events
+ └── app_bridge
 
 ui
  ├── bsp_eebadge
- ├── app_events
+ ├── app_bridge
  ├── svc
  └── lvgl
 
 app
- ├── app_events
+ ├── app_bridge
+ ├── bsp_eebadge
  ├── eebadge_storage
  ├── wallpaper_animation
  └── ESP-IDF/FreeRTOS 的非 UI 基础组件
@@ -102,17 +103,17 @@ bsp_eebadge
       ├── V1: eebadge_touch_cst820 + esp_lcd_touch_cst816s
       └── S3: esp_lcd_touch_cst9217
 
-app_events
+app_bridge
  ├── freertos
  └── esp_event
 ```
 
 硬性禁止：
 
-- `app` 依赖 `ui`、LVGL、`bsp_eebadge`、板卡头文件或具体 GPIO。
+- `app` 依赖 `ui`、LVGL、板卡头文件或具体 GPIO；`app` 只能通过 BSP 的公共能力 API 读硬件。
 - `ui` 依赖 `app` 的内部实现、Provider 或业务任务。
 - `bsp_eebadge` 依赖 `app` 或 `ui`。
-- `app_events` 依赖 `app`、`ui`、`bsp_eebadge` 或 LVGL。
+- `app_bridge` 依赖 `app`、`ui`、`bsp_eebadge` 或 LVGL。
 - 一个 UI App 直接依赖另一个 UI App 的内部头文件。
 - 动画模块直接读取 Provider、缓存、网络服务或设备驱动。
 - `main` 包含页面构建、业务判断或长期运行循环。
@@ -128,7 +129,7 @@ app_events
 1. 唯一一次调用 `nvs_flash_init()`，把可用性结果显式交给 `app` 与 `svc`；失败
    只记录并降级，绝不全局擦除 NVS。
 2. 启动 `bsp_eebadge` 显示、触摸和 LVGL adapter。
-3. 初始化 `app_events`，再初始化 `svc` 以恢复同步设置状态。
+3. 初始化 `app_bridge`，再初始化 `svc` 以恢复同步设置状态。
 4. 持有 LVGL 锁调用 `ui_init()`。
 5. 调用 `app_start()` 启动业务任务。
 
@@ -140,7 +141,7 @@ BSP 对上只暴露稳定、板卡无关的能力 API：
 
 - 显示启动、锁、亮度和旋转。
 - 触摸输入注册。
-- 存储、供电、电池等后续板级能力。
+- 按键、IMU、RTC、音频、供电和电池能力。
 
 引脚、显示几何、控制器型号和装配能力只能位于：
 
@@ -160,12 +161,13 @@ pixel clock 是经上游板卡验证的 80 MHz；S3 保持 40 MHz，直到 S3 �
 `flash_freq=80m` 是外部 Flash 总线参数，与 LCD QSPI pixel clock 是两个独立合同，
 不得据此把 S3 LCD 提升到 80 MHz。
 
-### 4.3 `app_events`
+### 4.3 `app_bridge`
 
-`app_events` 是叶子组件，也是 `app` 与 `ui` 的唯一通信通道：
+`app_bridge` 是叶子组件，也是 `app` 与 `ui` 的唯一通信通道：
 
-1. **UI 数据队列**：业务到 UI 的高频、可合并状态快照。
+1. **UI 数据队列**：业务到 UI 的有序类型化状态。
 2. **事件总线**：触控产生的业务命令、语言切换、连接状态、低电量等离散事件。
+3. **最新值快照**：运动和电量等只关心当前值的连续测量数据。
 
 事件和消息必须是有版本、定长、无裸指针所有权的值对象。生产者不能把栈对象地址、
 LVGL 对象或组件内部结构交给消费者。队列满时必须有明确的丢弃或覆盖策略，并记录
@@ -443,7 +445,7 @@ PSRAM DMA 均未启用，生产 BSP 不得设置 `psram_dma_direct`。只有在�
   明确确认。
 - 不得直接向 `main` 推送。
 
-## 12. `app_events` 类型化契约
+## 12. `app_bridge` 类型化契约
 
 - App、状态和命令 ID 分别定义在
   `eebadge/events/app_event_ids.h`、`ui_state.h`、`ui_command.h`；业务层和
@@ -453,11 +455,11 @@ PSRAM DMA 均未启用，生产 BSP 不得设置 `psram_dma_direct`。只有在�
   payload 只能使用定长结构或 union，禁止传递裸所有权指针。
 - UI 状态队列固定容量为 16，保持已入队消息 FIFO；队列满时拒绝最新消息并返回
   `ESP_ERR_NO_MEM`，不得阻塞业务任务。成功投递、成功接收、满队列丢弃和非法
-  消息必须进入 `app_events_diagnostics_t` 诊断计数。
+  消息必须进入 `app_bridge_diagnostics_t` 诊断计数。
 - UI 到业务层的动作统一封装为 `app_ui_command_t`，通过
   `APP_EVT_UI_COMMAND` 投递到 `esp_event` handler；UI 不得直接调用 Domain、
   Provider 或业务 Task。
-- `app_events_init()` 和 `app_events_deinit()` 必须幂等并允许重新初始化。
+- `app_bridge_init()` 和 `app_bridge_deinit()` 必须幂等并允许重新初始化。
   组件只删除自己创建的默认事件循环；若默认循环由外部预先创建，其生命周期仍由
   外部负责。
 
@@ -552,7 +554,7 @@ non-erased byte still prevents formatting.
   and FIFO replacement;
 - the Wallpaper I/O worker owns blocking persistence and transfer I/O;
 - `task_wallpaper` owns business state and maps worker results to typed
-  `app_events` values;
+  `app_bridge` values;
 - the Controller maps typed UI events and state without loading or releasing
   BSP images;
 - the single-visit Wallpaper runtime is the sole UI owner of the public BSP static
@@ -583,7 +585,7 @@ the Simulator is a compile-time or runtime firmware dependency.
 The only transfer and UI dataflow is:
 
 ```text
-NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> active Wallpaper app -> single-visit runtime -> native surface
+NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_bridge -> active Wallpaper app -> single-visit runtime -> native surface
 ```
 
 The sole read-only display exception is:
@@ -598,7 +600,7 @@ services, repositories, or storage, and it does not permit `app` to depend on
 
 ### 15.2 Bounded concurrency and value contracts
 
-`Callback queue: capacity 8, produced by NimBLE callbacks and consumed by the Wallpaper I/O worker; command queue: capacity 8, produced by task_wallpaper and consumed by the worker; result queue: capacity 8, produced by the worker and consumed by task_wallpaper; app_events UI queue: capacity 16, produced by the business task and consumed by the LVGL timer`.
+`Callback queue: capacity 8, produced by NimBLE callbacks and consumed by the Wallpaper I/O worker; command queue: capacity 8, produced by task_wallpaper and consumed by the worker; result queue: capacity 8, produced by the worker and consumed by task_wallpaper; app_bridge UI queue: capacity 16, produced by the business task and consumed by the LVGL timer`.
 All producers and consumers are single owners; queue-full behavior is bounded
 and non-blocking at callback and UI publication boundaries.
 
@@ -611,7 +613,7 @@ typed values. `The Wallpaper I/O worker is the only allowed long-running non-UI 
 `UI state contains values and metadata only, never image pixels or owning pointers`.
 It carries stable item IDs, counts, capacity, page metadata, blob keys,
 transfer progress, and status; image pixels and owned image descriptors never
-cross `app_events`.
+cross `app_bridge`.
 
 ### 15.3 Persistence, recovery, and gallery ownership
 

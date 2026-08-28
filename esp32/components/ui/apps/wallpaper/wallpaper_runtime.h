@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "bsp_wallpaper_animation.h"
 #include "bsp_wallpaper_image.h"
 #include "wallpaper_surface.h"

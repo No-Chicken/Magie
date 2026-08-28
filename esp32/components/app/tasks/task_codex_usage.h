@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "codex_usage_state.h"
 
 typedef struct {

@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 #include "weather_service_random.h"
 #include "weather_state.h"
 

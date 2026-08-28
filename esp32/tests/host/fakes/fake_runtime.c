@@ -6,6 +6,7 @@
 #include "eebadge/storage.h"
 #include "fake_runtime.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 
 struct fake_queue {
     size_t length;
@@ -15,6 +16,42 @@ struct fake_queue {
     size_t count;
     unsigned char *storage;
 };
+
+SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage)
+{
+    if (storage == NULL) {
+        return NULL;
+    }
+    storage->available = true;
+    return storage;
+}
+
+BaseType_t xSemaphoreTake(SemaphoreHandle_t semaphore,
+                          TickType_t ticks_to_wait)
+{
+    (void)ticks_to_wait;
+    if (semaphore == NULL || !semaphore->available) {
+        return pdFALSE;
+    }
+    semaphore->available = false;
+    return pdTRUE;
+}
+
+BaseType_t xSemaphoreGive(SemaphoreHandle_t semaphore)
+{
+    if (semaphore == NULL) {
+        return pdFALSE;
+    }
+    semaphore->available = true;
+    return pdTRUE;
+}
+
+void vSemaphoreDelete(SemaphoreHandle_t semaphore)
+{
+    if (semaphore != NULL) {
+        semaphore->available = false;
+    }
+}
 
 bool eebadge_directory_context_init(
     eebadge_directory_context_t *context, const char *base_path)

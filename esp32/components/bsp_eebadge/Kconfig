@@ -26,7 +26,7 @@ menu "EEBadge board"
             select EEBADGE_TOUCH_POLLING
     endchoice
 
-    # Capability flags — set by the board choice, keyed off in bsp_eebadge.c.
+    # Capability flags — set by the board choice, keyed off in BSP modules.
     # Code should test these (and IDF's CONFIG_SPIRAM), never the chip target.
     config EEBADGE_HAS_DISPLAY
         bool

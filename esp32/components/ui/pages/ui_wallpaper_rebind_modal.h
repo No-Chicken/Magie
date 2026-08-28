@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 
-#include "app_events.h"
+#include "app_bridge.h"
 
 #ifdef __cplusplus
 extern "C" {

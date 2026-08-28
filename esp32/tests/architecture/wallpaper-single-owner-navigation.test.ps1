@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $events = Get-Content -Raw (
-    "$projectRoot/components/app_events/app_events.c")
+    "$projectRoot/components/app_bridge/app_bridge.c")
 $eventsHeader = Get-Content -Raw (
-    "$projectRoot/components/app_events/include/app_events.h")
+    "$projectRoot/components/app_bridge/include/app_bridge.h")
 $runtime = Get-Content -Raw (
     "$projectRoot/components/app/tasks/task_runtime.c")
 $router = Get-Content -Raw (
@@ -108,15 +108,15 @@ if ($eventsHeader -notmatch
     throw 'Durable navigation lane ownership/capacity regressed'
 }
 $eventsCMake = Get-Content -Raw (
-    "$projectRoot/components/app_events/CMakeLists.txt")
+    "$projectRoot/components/app_bridge/CMakeLists.txt")
 if ($eventsCMake -notmatch
-        'SRCS\s+"app_events\.c"\s+"wallpaper_navigation\.c"') {
-    throw 'Firmware app_events component omitted wallpaper_navigation.c'
+        'SRCS\s+"app_bridge\.c"\s+"wallpaper_navigation\.c"') {
+    throw 'Firmware app_bridge component omitted wallpaper_navigation.c'
 }
 if ($runtime -notmatch 'app_wallpaper_navigation_take' -or
     $router -match 'case\s+APP_UI_CMD_WALLPAPER_NAVIGATION_' -or
     $ui -match '#\s*include\s*[<"](?:task_wallpaper|task_runtime)\.h[>"]') {
-    throw 'Navigation lane crossed the app_events boundary'
+    throw 'Navigation lane crossed the app_bridge boundary'
 }
 
 foreach ($owned in @(
@@ -159,7 +159,7 @@ $closer = Get-Content -Raw (
 if ($closer -notmatch '\bapp_wallpaper_navigation_enqueue\s*\(' -or
     $closer -match '\bapp_ui_command_post\s*\(' -or
     $closer -match '#\s*include\s*[<"](?:task_wallpaper|task_runtime)\.h[>"]') {
-    throw 'Session closer bypassed its public app_events boundary'
+    throw 'Session closer bypassed its public app_bridge boundary'
 }
 
 if ($wallpaperRuntimeHeader -notmatch

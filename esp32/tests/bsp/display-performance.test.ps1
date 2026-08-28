@@ -405,7 +405,7 @@ $lvglMemory = if (Test-Path -LiteralPath $lvglMemoryPath) {
     ''
 }
 $implementation = Get-Content -Raw -LiteralPath (
-    Join-Path $bspRoot 'bsp_eebadge.c')
+    Join-Path $bspRoot 'bsp_display.c')
 $implementationCompact = $implementation -replace '\s+', ' '
 $wallpaperView = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (

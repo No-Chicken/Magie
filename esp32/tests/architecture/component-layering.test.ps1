@@ -540,7 +540,7 @@ function Test-WallpaperProductionEdges {
         'services/wallpaper/wallpaper_io_worker.c')
     $taskPath = Join-Path $appRoot 'tasks/task_wallpaper.c'
     $runtimePath = Join-Path $appRoot 'tasks/task_runtime.c'
-    $eventsPath = Join-Path $ProjectRoot 'components/app_events/app_events.c'
+    $eventsPath = Join-Path $ProjectRoot 'components/app_bridge/app_bridge.c'
     $controllerPath = Join-Path $uiRoot (
         'apps/wallpaper/wallpaper_controller.c')
     $wallpaperRuntimePath = Join-Path $uiRoot (
@@ -872,7 +872,7 @@ $leafDependentFixture = Join-Path ([IO.Path]::GetTempPath()) (
     'eebadge-wallpaper-animation-dependents-' + [Guid]::NewGuid().ToString('N'))
 try {
     foreach ($component in @(
-            'app', 'ui', 'app_events', 'bsp_eebadge', 'eebadge_storage',
+            'app', 'ui', 'app_bridge', 'bsp_eebadge', 'eebadge_storage',
             'wallpaper_animation')) {
         [void](New-Item -ItemType Directory -Path (
                 Join-Path $leafDependentFixture "components/$component") -Force)
@@ -884,7 +884,7 @@ try {
             'idf_component_register(SRCS "app.c" REQUIRES wallpaper_animation)'
         'components/ui/CMakeLists.txt' =
             'idf_component_register(SRCS "ui.c")'
-        'components/app_events/CMakeLists.txt' =
+        'components/app_bridge/CMakeLists.txt' =
             'idf_component_register(SRCS "events.c")'
         'components/bsp_eebadge/CMakeLists.txt' =
             'idf_component_register(SRCS "bsp.c" REQUIRES wallpaper_animation)'
@@ -893,7 +893,7 @@ try {
         'components/wallpaper_animation/CMakeLists.txt' =
             'idf_component_register(SRCS "wallpaper_animation.c")'
         'main/CMakeLists.txt' =
-            'idf_component_register(SRCS "main.c" REQUIRES app ui app_events bsp_eebadge)'
+            'idf_component_register(SRCS "main.c" REQUIRES app ui app_bridge bsp_eebadge)'
     }
     foreach ($entry in $registrations.GetEnumerator()) {
         Set-Content -LiteralPath (Join-Path $leafDependentFixture $entry.Key) `
@@ -971,13 +971,13 @@ try {
     }
     Test-RegistrationFixture -Name 'case-list-variable' -Invalid $false `
         -Sources @('one.c', 'two.c', 'three.c') `
-        -Requires @('lvgl', 'app_events', 'esp_timer') `
+        -Requires @('lvgl', 'app_bridge', 'esp_timer') `
         -IncludeDirs @('include', 'generated') `
         -PrivIncludeDirs @('private') -CMake @'
 set(SOURCE_LIST "one.c;two.c")
 set(MORE_SOURCES three.c)
 set(ALL_SOURCES ${SOURCE_LIST} ${MORE_SOURCES})
-set(DEPENDENCIES "lvgl;app_events" esp_timer)
+set(DEPENDENCIES "lvgl;app_bridge" esp_timer)
 IDF_COMPONENT_REGISTER(
     SRCS ${ALL_SOURCES}
     REQUIRES ${DEPENDENCIES}
@@ -985,10 +985,10 @@ IDF_COMPONENT_REGISTER(
     PRIV_INCLUDE_DIRS private)
 '@
     Test-RegistrationFixture -Name 'multiple-registers' -Invalid $false `
-        -Sources @('one.c', 'two.c') -Requires @('lvgl', 'app_events') `
+        -Sources @('one.c', 'two.c') -Requires @('lvgl', 'app_bridge') `
         -CMake @'
 idf_component_register(SRCS one.c REQUIRES lvgl)
-IDF_COMPONENT_REGISTER(SRCS two.c PRIV_REQUIRES app_events)
+IDF_COMPONENT_REGISTER(SRCS two.c PRIV_REQUIRES app_bridge)
 '@
     Test-RegistrationFixture -Name 'validated-app-post-commands' `
         -Invalid $false -Sources @('app.c') -Requires @('bt') `
@@ -1025,22 +1025,22 @@ idf_component_register(
 '@
     Test-RegistrationFixture -Name 'quoted-bare-variables' `
         -Invalid $false -Sources @('one.c', 'two.c') `
-        -Requires @('lvgl', 'app_events') -CMake @'
+        -Requires @('lvgl', 'app_bridge') -CMake @'
 set(SOURCES "one.c;two.c")
-set(DEPS "lvgl;app_events")
+set(DEPS "lvgl;app_bridge")
 idf_component_register(SRCS "${SOURCES}" REQUIRES ${DEPS})
 '@
     Test-RegistrationFixture -Name 'escaped-semicolon' `
         -Invalid $false -Sources @('view.c') `
-        -Requires @('lvgl;app_events') -CMake @'
+        -Requires @('lvgl;app_bridge') -CMake @'
 idf_component_register(
-    SRCS view.c REQUIRES "lvgl\;app_events")
+    SRCS view.c REQUIRES "lvgl\;app_bridge")
 '@
     Test-RegistrationFixture -Name 'bracket-escaped-semicolon' `
         -Invalid $false -Sources @('view.c') `
-        -Requires @('lvgl;app_events') -CMake @'
+        -Requires @('lvgl;app_bridge') -CMake @'
 idf_component_register(
-    SRCS view.c REQUIRES [=[lvgl\;app_events]=])
+    SRCS view.c REQUIRES [=[lvgl\;app_bridge]=])
 '@
     $postCommandFixture = @'
 idf_component_register(SRCS app.c PRIV_REQUIRES bt)
@@ -1173,7 +1173,7 @@ $requiredWallpaperContracts = [ordered]@{
     spiffs_initialization = 'eebadge_storage alone owns SPIFFS mount, erased-partition detection, and first initialization'
     spiffs_scan_schedule = 'SPIFFS erased-partition scans use a 4 KiB bounded heap buffer and delay one FreeRTOS tick after each 64 KiB while data remains'
     responsibility_split = 'protocol, transfer service, BLE provider, repository, business task, single-visit Wallpaper runtime, global rebind modal, Controller, View, native surface, and BSP image responsibilities remain separate'
-    dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_events -> active Wallpaper app -> single-visit runtime -> native surface'
+    dataflow = 'NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_bridge -> active Wallpaper app -> single-visit runtime -> native surface'
     image_read = 'Wallpaper runtime -> BSP image API -> eebadge_storage (read-only blob)'
     callback_rule = 'Callbacks never call LVGL or Flash'
     ui_value_rule = 'Wallpaper UI state is pointer-free and value-only'
@@ -1211,7 +1211,7 @@ if ($controllerText -match
     '(?im)^\s*#include\s+"(?:wallpaper_(?:protocol|repository|ble)[^"]*|eebadge/storage\.h)"' -or
     $controllerText -match
     '(?i)\b(?:wallpaper_repository|wallpaper_ble)_\w+\s*\(') {
-    throw 'Wallpaper Controller bypasses its public BSP/app_events boundaries'
+    throw 'Wallpaper Controller bypasses its public BSP/app_bridge boundaries'
 }
 if ($viewText -match
     '(?im)^\s*#include\s+"(?:wallpaper_(?:protocol|repository|ble)[^"]*|bsp_wallpaper_image[^"]*|eebadge/storage\.h)"' -or
@@ -1265,7 +1265,7 @@ if ($sessionCloserText -match
         '(?im)^\s*#include\s+[<"](?:task_wallpaper|task_runtime)\.h[>"]' -or
     $sessionCloserText -notmatch
         '\bapp_wallpaper_navigation_enqueue\s*\(') {
-    throw 'Wallpaper session closer crossed the public app_events boundary'
+    throw 'Wallpaper session closer crossed the public app_bridge boundary'
 }
 
 $transportText = [IO.File]::ReadAllText(
@@ -1307,7 +1307,7 @@ try {
     $paths = @(
         'components/app',
         'components/ui',
-        'components/app_events',
+        'components/app_bridge',
         'components/bsp_eebadge',
         'components/eebadge_storage',
         'components/wallpaper_facade',
@@ -1331,7 +1331,7 @@ try {
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "bad.c"
-    REQUIRES app_events ui)
+    REQUIRES app_bridge ui)
 '@
     Set-Content -LiteralPath (Join-Path $fixture 'components/app/bad.c') `
         -Encoding utf8 -Value '#include "lvgl.h"'
@@ -1340,15 +1340,15 @@ idf_component_register(
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "bad.c"
-    REQUIRES lvgl bsp_eebadge app_events app)
+    REQUIRES lvgl bsp_eebadge app_bridge app)
 '@
     Set-Content -LiteralPath (Join-Path $fixture 'components/ui/bad.c') `
         -Encoding utf8 -Value '#include "../app/domain/private.h"'
 
     Set-Content -LiteralPath (
-        Join-Path $fixture 'components/app_events/CMakeLists.txt') `
+        Join-Path $fixture 'components/app_bridge/CMakeLists.txt') `
         -Encoding utf8 -Value 'idf_component_register(SRCS "bad.c" REQUIRES esp_event ui)'
-    Set-Content -LiteralPath (Join-Path $fixture 'components/app_events/bad.c') `
+    Set-Content -LiteralPath (Join-Path $fixture 'components/app_bridge/bad.c') `
         -Encoding utf8 -Value '#include "bsp_eebadge.h"'
 
     Set-Content -LiteralPath (
@@ -1361,7 +1361,7 @@ idf_component_register(
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "main.c" "business.c"
-    REQUIRES bsp_eebadge ui app app_events)
+    REQUIRES bsp_eebadge ui app app_bridge)
 '@
 
     Set-Content -LiteralPath (
@@ -1420,7 +1420,7 @@ static const char *policy = "wallpaper ble ui bsp business app application";
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "app.c"
-    REQUIRES app_events eebadge_storage board_facade
+    REQUIRES app_bridge eebadge_storage board_facade
     PRIV_REQUIRES esp_timer esp_hw_support bt nvs_flash spiffs)
 '@
     Set-Content -LiteralPath (
@@ -1428,10 +1428,10 @@ idf_component_register(
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "ui.c"
-    REQUIRES lvgl bsp_eebadge app_events wallpaper_facade)
+    REQUIRES lvgl bsp_eebadge app_bridge wallpaper_facade)
 '@
     Set-Content -LiteralPath (
-        Join-Path $fixture 'components/app_events/CMakeLists.txt') `
+        Join-Path $fixture 'components/app_bridge/CMakeLists.txt') `
         -Encoding utf8 -Value (
             'idf_component_register(SRCS "events.c" REQUIRES esp_event)')
     Set-Content -LiteralPath (
@@ -1446,7 +1446,7 @@ idf_component_register(
 '@
     Set-Content -LiteralPath (Join-Path $fixture 'main/CMakeLists.txt') `
         -Encoding utf8 -Value (
-            'idf_component_register(SRCS "main.c" REQUIRES bsp_eebadge ui app app_events)')
+            'idf_component_register(SRCS "main.c" REQUIRES bsp_eebadge ui app app_bridge)')
     Set-Content -LiteralPath (
         Join-Path $fixture 'components/eebadge_storage/generic.c') `
         -Encoding utf8 -Value 'void generic_storage(void) {}'
@@ -1554,13 +1554,13 @@ endif()
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "app.c"
-    REQUIRES app_events eebadge_storage
+    REQUIRES app_bridge eebadge_storage
     PRIV_REQUIRES esp_timer esp_hw_support bt nvs_flash spiffs)
 '@
     Set-Content -LiteralPath (
         Join-Path $fixture 'components/ui/CMakeLists.txt') `
         -Encoding utf8 -Value (
-            'idf_component_register(SRCS "ui.c" REQUIRES lvgl bsp_eebadge app_events)')
+            'idf_component_register(SRCS "ui.c" REQUIRES lvgl bsp_eebadge app_bridge)')
     Set-Content -LiteralPath (
         Join-Path $fixture 'components/eebadge_storage/CMakeLists.txt') `
         -Encoding utf8 -Value @'
@@ -1759,7 +1759,7 @@ try {
         'components/ui/apps/wallpaper',
         'components/bsp_eebadge',
         'components/eebadge_storage',
-        'components/app_events',
+        'components/app_bridge',
         'main'
     )) {
         New-Item -ItemType Directory -Path (
@@ -1777,7 +1777,7 @@ idf_component_register(
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "apps/wallpaper/wallpaper_view.c"
-    REQUIRES lvgl app_events
+    REQUIRES lvgl app_bridge
     INCLUDE_DIRS "."
     PRIV_REQUIRES eebadge_storage)
 '@
@@ -1830,7 +1830,7 @@ void worker(const event_t *event) {
         'components/app/providers/storage/wallpaper/wallpaper_repository.c',
         'components/app/tasks/task_wallpaper.c',
         'components/app/tasks/task_runtime.c',
-        'components/app_events/app_events.c',
+        'components/app_bridge/app_bridge.c',
         'components/bsp_eebadge/bsp_wallpaper_image.c'
     )) {
         Set-Content -LiteralPath (Join-Path $wallpaperFixture $relativePath) `
@@ -2055,7 +2055,7 @@ static inline void safe_callback_header(void) {
         -Encoding utf8 -Value @'
 idf_component_register(
     SRCS "apps/wallpaper/wallpaper_view.c"
-    REQUIRES lvgl app_events
+    REQUIRES lvgl app_bridge
     # PRIV_REQUIRES eebadge_storage
     INCLUDE_DIRS ".")
 '@
@@ -2074,7 +2074,7 @@ idf_component_register(
     #[=[
     PRIV_REQUIRES eebadge_storage
     ]=]
-    REQUIRES lvgl app_events)
+    REQUIRES lvgl app_bridge)
 '@
     $bracketCommentCodes = @(
         Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
@@ -2104,7 +2104,7 @@ idf_component_register(
     SRCS "apps/wallpaper/wallpaper_view.c"
     INCLUDE_DIRS "REQUIRES eebadge_storage"
     [=[PRIV_REQUIRES app]=]
-    REQUIRES lvgl app_events)
+    REQUIRES lvgl app_bridge)
 '@
     $fakeKeywordCodes = @(
         Test-WallpaperProductionEdges -ProjectRoot $wallpaperFixture |
@@ -2172,7 +2172,7 @@ idf_component_register(SRCS "view.c" REQUIRES ${WALLPAPER_UI_DEPS})
     Set-Content -LiteralPath (
         Join-Path $wallpaperFixture 'components/ui/CMakeLists.txt') `
         -Encoding utf8 -Value @'
-set(WALLPAPER_UI_DEPS lvgl app_events)
+set(WALLPAPER_UI_DEPS lvgl app_bridge)
 idf_component_register(SRCS "view.c" REQUIRES ${WALLPAPER_UI_DEPS})
 '@
     $safeVariableCodes = @(
@@ -2387,7 +2387,7 @@ void worker(const event_t *event) {
         $edgeFixtureFailures.Add('missing:WORKER_STANDARD_HEADER_SHADOW')
     }
     $globalShadowRoot = Join-Path $wallpaperFixture (
-        'components/app_events/include')
+        'components/app_bridge/include')
     [void](New-Item -ItemType Directory -Path $globalShadowRoot -Force)
     $globalShadowPath = Join-Path $globalShadowRoot 'stdint.h'
     Set-Content -LiteralPath $globalShadowPath `

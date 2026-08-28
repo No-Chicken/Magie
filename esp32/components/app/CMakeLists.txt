@@ -1,7 +1,10 @@
 idf_component_register(
     SRCS
         "app.c"
+        "app_button.c"
         "tasks/task_runtime.c"
+        "tasks/task_imu.c"
+        "tasks/task_pmic.c"
         "tasks/task_runtime_command_router.c"
         "tasks/task_weather.c"
         "tasks/task_pomodoro.c"
@@ -52,8 +55,9 @@ idf_component_register(
         "providers/ble/wallpaper"
         "providers/storage/wallpaper"
         "services/wallpaper"
-    REQUIRES app_events eebadge_storage wallpaper_animation
+    REQUIRES app_bridge eebadge_storage wallpaper_animation
     PRIV_REQUIRES
+        bsp_eebadge
         esp_timer
         esp_hw_support
         bt
