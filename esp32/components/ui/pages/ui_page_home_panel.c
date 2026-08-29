@@ -4,6 +4,7 @@
 #include "svc_settings.h"
 #include "svc_power.h"
 #include "ui_helpers.h"
+#include "lv_lib_pm.h"
 
 #define PANEL_SIZE          (466)
 #define PANEL_BG_OPA        (196)     /* 半透明才能看见背后被模糊的壁纸 */
@@ -146,7 +147,9 @@ static void volume_cb(lv_event_t *e)
 static void power_cb(lv_event_t *e)
 {
     (void)e;
-    svc_power_off();   /* 不返回 */
+    /* 不直接关机：关机不可撤销，而这个按钮就在下拉面板里，很容易蹭到。push 一页
+       滑动确认（而不是 goto），✕ 取消时 lv_lib_pm_pop() 才能回到按下它的那一页。 */
+    lv_lib_pm_push("shutdown");
 }
 
 /* 竖向滑块：底部为 0、顶部为满，和视觉上「往上推变大」一致。 */

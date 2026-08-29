@@ -6,6 +6,7 @@
 #include "pages/ui_page_home.h"
 #include "pages/ui_page_home_panel.h"
 #include "pages/ui_page_settings.h"
+#include "pages/ui_page_shutdown.h"
 
 #include "app_bridge.h"
 #include "bsp_display.h"
@@ -106,6 +107,7 @@ void ui_init(void)
     lv_lib_pm_register(&ui_page_startup);
     lv_lib_pm_register(&ui_page_home);
     lv_lib_pm_register(&ui_page_settings);
+    lv_lib_pm_register(&ui_page_shutdown);
 
     lv_timer_create(ui_poll_timer, 50, NULL);
 
