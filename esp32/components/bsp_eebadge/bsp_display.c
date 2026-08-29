@@ -39,6 +39,14 @@
 #define BSP_LCD_QSPI_FREQ_HZ    (80 * 1000 * 1000)
 #define BSP_LCD_TEAR_TE_SYNC    (0)
 
+/* 绘图缓冲的条带高度。32 行是**实测选出来的上限**，不是随便取的：内部 SRAM 双缓冲
+   要 2*466*32*2 = 59,648 B，而启动时内部最大空闲块只有 114,688 B；64 行双缓冲要
+   119,296 B，装不下。
+   条带变矮意味着每帧条带数从 7.65 涨到 14.3，但实测整帧反而更快（见下面
+   buffer_height 处的 A/B 数字）—— 每条带的固定开销（CASET/RASET、队列调度）远小于
+   省下来的访存。 */
+#define BSP_LCD_DRAW_BUF_ROWS   (32)
+
 /* QSPI 的数据线数量，用于估算 TE 的传输窗口。 */
 #define BSP_LCD_QSPI_DATA_LINES (4)
 
@@ -121,10 +129,10 @@ esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation)
 }
 
 /* CO5300 要求刷新区域对齐到 2 像素边界。
-   注意：只有 PARTIAL 模式会走到这里（FULL 模式下 LVGL 在派发
-   LV_EVENT_INVALIDATE_AREA 之前就直接整屏重绘了）。有 PSRAM 的板子现在是
-   FULL 模式，所以这个回调实际只在无 PSRAM 的降级路径上生效——不是死代码，
-   别删。466 本身是偶数，整屏刷出天然满足对齐要求。 */
+   这个回调在**生产热路径上每帧被调用 14 次**（每条带一次）。adapter 只在单色
+   (mono) 显示时才选 RENDER_MODE_FULL（display_manager.c:945），其余一律 PARTIAL，
+   所以带 PSRAM 的板子也走这里 —— 实测每帧 14.3 条带。
+   它本身很便宜（4 次移位），不构成性能问题，但别以为它是降级路径专用的死代码。 */
 static void rounder_event_cb(lv_event_t *e)
 {
     lv_area_t *area = (lv_area_t *)lv_event_get_param(e);
@@ -299,8 +307,31 @@ lv_display_t *bsp_display_start(void)
             .use_psram = true,
             .require_double_buffer = false,
 #elif CONFIG_SPIRAM
-            .buffer_height = 64,
-            .use_psram = true,
+            /* 绘图缓冲放**内部 SRAM**，不是 PSRAM —— 即使这块板子有 8MB PSRAM。
+               实测（Scr_test_result/00_FINAL_REPORT.md 第 4 节，原始数据
+               ab_buf_psram32.log / ab_buf_internal32.log，都在 feat/perf-bench
+               分支上；两组同为 32 行双缓冲，唯一变量是内存路径）：
+
+                 场景            PSRAM      内部SRAM
+                 纯色            15,961 µs  14,647 µs   −8.2%
+                 壁纸            24,941 µs  17,433 µs  −30.1%
+                 壁纸+alpha196   38,316 µs  32,265 µs  −15.8%
+
+               收益来自两处，都不是「渲染算得更快」：
+               - 画壁纸从 8,980 → 2,786 µs（−69%）。壁纸是 PSRAM 里的 rodata
+                 （SPIRAM_RODATA=1），缓冲也在 PSRAM 时，读壁纸、写缓冲、XIP 取指令
+                 三股流量挤同一条 MSPI 总线。把缓冲挪走就少了一股。
+               - bounce-copy 从 230 → 143 µs/条带。内部缓冲本身就能 DMA
+                 （buf_dma_capable=1），SPI 驱动不用再拷一遍。
+
+               反过来说，alpha 混合**没有**变快（13,375 → 14,832 µs，慢了 11%）：
+               它那 ~16 cycles/px 是软件逐像素混合的算术成本，换内存布局动不了。
+               别指望调缓冲位置能救 alpha。
+
+               这个选择对「从 PSRAM 读图源」的场景（壁纸、GIF 帧）尤其重要：那正是
+               上面 −69% 的来源，而 GIF 每帧都要读一次源。 */
+            .buffer_height = BSP_LCD_DRAW_BUF_ROWS,
+            .use_psram = false,
             .require_double_buffer = true,
 #else
             /* 没有 PSRAM（比如换成不带 PSRAM 的芯片）：在内部 SRAM 里开一块小的单缓冲，
@@ -337,7 +368,11 @@ lv_display_t *bsp_display_start(void)
     }
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 
-    /* 让 LVGL 直接按面板要的大端 RGB565 渲染，省掉每帧一次全缓冲字节交换*/
+    /* 让 LVGL 直接按面板要的大端 RGB565 渲染，省掉每帧一次全缓冲字节交换。
+       实测净收益（Scr_test_result/02_lvgl_staged.md 的 A/B，在 feat/perf-bench
+       分支上）：flush 内的交换是每条带 610 µs（整帧约 4.4 ms），换成 SWAPPED 后
+       降到 4 µs；虽然 SWAPPED 目标的 alpha 混合每像素多做 3 次 lv_color_swap_16，
+       代价只有约 495 µs/帧（约 2.1%），所以三个全屏场景全部变快。 */
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
 
 #if CONFIG_EEBADGE_HAS_TOUCH
