@@ -70,7 +70,7 @@ static lv_obj_t *make_slider(lv_obj_t *parent, int32_t x, int32_t min, int32_t m
     lv_obj_set_style_border_opa(slider, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(slider, 4, LV_PART_MAIN);
 
-    lv_obj_set_style_radius(slider, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(slider, 20, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(slider, lv_color_hex(0xFFFFFF), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_INDICATOR);
 
