@@ -48,18 +48,7 @@ static const char *TAG = "task_pmic";
  */
 #define PMIC_CHARGE_CURRENT_MA  (300)
 
-/*
- * 电源键长按时长。由 PMIC 在硬件里执行，所以即使固件完全读不到这个键也照样有效
- * （经 Q1 的 GPIO3 读取支路只有 0.98 V，在 MOSFET 阈值以下——见 board.h）。
- *
- * 512 ms 开机：长到不会在包里被蹭醒，短到不觉得是坏的。4 s 强制关机：比任何有意的
- * 开机按压都长，所以两个手势不会混淆。
- *
- * 注意关机阈值是在跟什么竞争：固件自己的有序关机（svc_power_off）跑在软件里，所以
- * 定这么短的硬件切电会在用户按穿一次 UI 关机时赢得竞争。这是有意的取舍——硬件切电
- * 是固件卡死时的逃生口。如果哪天有序关机路径里多了不能被打断的活（刷 NVS、关文件），
- * 把它调到 6s/8s。
- */
+
 #define PMIC_PRESS_ON           BSP_PMIC_PRESS_ON_512MS
 #define PMIC_PRESS_OFF          BSP_PMIC_PRESS_OFF_4S
 
