@@ -25,11 +25,7 @@ dependencies:
   # new-style master bus we already own on port 0.
   espressif/esp_codec_dev: '^1.6.2'
 
-  # PMIC. XPowersLib, whose author (lewisxhe) does not publish to the registry;
-  # cube32esp is a republished fork. Its src/ was diffed byte-for-byte against
-  # upstream master: identical except one line in XPowersAXP2101.hpp, where
-  # getIrqStatus() assembles INTSTS1/2/3 in the wrong byte order (fixed upstream
-  # in d6997586, not yet in any tag). We only poll -- see BOARD_PMIC_IRQ_GPIO.
+  # PMIC. XPowersLib
   cube32esp/xpowerslib: '^0.3.3'
   #
   # PCF8563 (RTC) is a LOCAL component under components/pcf8563. Nothing in the
