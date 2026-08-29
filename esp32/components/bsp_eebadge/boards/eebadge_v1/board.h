@@ -88,11 +88,7 @@
 #define BOARD_BUTTON_POWER_INTERNAL_PULL (0)
 
 /*
- * AXP2101 的 IRQ。这条网络是真的（原理图 p.3：PMIC_IRQ -> GPIO45），但 BSP 没有在它
- * 上面装 handler：钉住的那个 XPowersLib 版本从 getIrqStatus() 返回的 INTSTS1 和
- * INTSTS3 是反的，于是建立在它之上的每个 isXxxIrq() 解出来都是垃圾。PMIC 状态改用
- * 轮询。等修复进入正式版本（上游 commit d6997586，截至 2026-08-13 还没发版）之后，
- * 升 cube32esp/xpowerslib，这个引脚就能当中断源用了。
+ * AXP2101 的 IRQ
  */
 #define BOARD_PMIC_IRQ_GPIO        (GPIO_NUM_45)
 

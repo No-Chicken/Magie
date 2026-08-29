@@ -4,9 +4,9 @@
  * XPowersLib 是个 C++ 模板库，所以这一个编译单元是 C++，对外只导出纯 C 接口。它之上的
  * 任何地方都不需要知道这件事。
  *
- * 轮询，不用中断。板子确实把 PMIC 的 IRQ 引到了 GPIO45，但钉住的那个 XPowersLib 读中断
- * 状态寄存器的顺序是错的（见 board.h 里的 BOARD_PMIC_IRQ_GPIO），这让每个 isXxxIrq() 都
- * 不可信。轮询完全不碰那条代码路径。
+ * 当前采用轮询而不是中断。硬件上 GPIO45 已接 PMIC_IRQ，随时可以切换 —— XPowersLib 的
+ * isXxxIrq() 系列在 0.3.3 下已经可用（它们直接访问 statusRegister[] 数组，不依赖那个
+ * 有字节序 bug 的 getIrqStatus() 返回值）。见 board.h 里 BOARD_PMIC_IRQ_GPIO 的注释。
  *
  * 刻意不去动任何 DCDC/ALDO 电源轨设置：那些轨给面板、codec 和 SoC 自己供电，而 bootloader
  * 拿到它们时它们就已经是能工作的状态。这里只使能 ADC 测量通道，因为不开它们电压读回来是 0。

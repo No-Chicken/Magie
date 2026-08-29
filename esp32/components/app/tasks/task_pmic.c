@@ -1,13 +1,14 @@
 /*
  * PMIC 任务：读 AXP2101，并给它做配置。
  *
- * 轮询。电量的变化速度不足以让别的方案更划算，而另一个选择——PMIC 自己
- * 在 GPIO45 上的中断——不可用：锁定的那版 XPowersLib 读中断状态寄存器时字节序是
- * 反的，导致每个 isXxxIrq() 都失效。见 bsp_pmic.cpp 顶部的注释。
+ * 当前间隔轮询。GPIO45 已接 PMIC_IRQ，硬件上可以随时切换到中断驱动 ——
+ * XPowersLib 的 isXxxIrq() 系列在 0.3.3 版本下已经可用（它们直接访问
+ * statusRegister[] 数组，不依赖那个有字节序 bug 的 getIrqStatus() 返回值）。
+ * 见 bsp_pmic.cpp 和 board.h 里 BOARD_PMIC_IRQ_GPIO 的注释。
  *
  * 出去两条通道：百分比走快照（只有最新读数有意义），APP_EVT_LOW_BATTERY /
- * APP_EVT_CHARGING_CHANGED 走广播（离散变化——UI 反应一次，不是每 5 s 被告知一遍）。
- * 这里不碰 LVGL。
+ * APP_EVT_CHARGING_CHANGED 走广播（离散变化——UI 反应一次，不是每个轮询周期
+ * 被告知一遍）。这里不碰 LVGL。
  */
 #include "task_pmic.h"
 
@@ -21,8 +22,7 @@
 
 static const char *TAG = "task_pmic";
 
-/* 轮询间隔。5 s：任何合理负载下百分比在这段时间里变化不到 1%，而插上充电器也能在
-   一个周期内被看到。 */
+/* 轮询间隔。电量本身远不需要这么快，接了 GPIO45 中断之后这个值应该放大，只兜电量刷新。 */
 #define PMIC_POLL_MS            (1000)
 
 /* ---------------------------------------------------------------------------

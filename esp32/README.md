@@ -13,7 +13,7 @@
 | IMU | **QMI8658A**（6 轴，INT 未接线，只能轮询） |
 | RTC | **PCF8563**（INT 未接线，闹钟不能唤醒系统） |
 | 音频 | **ES8311** codec + **NS4150B** 功放 + 板载模拟 MIC，I2S 全双工（收发共用 BCLK/WS，所以两个方向必须同一套格式） |
-| 其它 | BL24C02 EEPROM；用户键 SW1→GPIO0（低有效）；电源键 SW2 只有 PMIC 硬件关机，固件读不到（见 board.h） |
+| 其它 | BL24C02 EEPROM；用户键 SW1→GPIO0（低有效）；电源键 SW2→GPIO3 读取支路当前不导通，待换 MOS 管（见下） |
 
 microSD 的网络在原理图上存在，但标注了「IO 不够」且没有分配 GPIO，所以没做。
 
@@ -26,9 +26,11 @@ LCD:   QSPI SPI2_HOST  CS=15 PCLK=12 D0~3=14/13/10/11 RST=16 TE=9
 Touch: RST=38  INT=21   (复用上面的 I2C 总线)
 I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 按键:  SW1=GPIO0（低有效，硬件 RC 消抖）
-       SW2 只接 PMIC 做硬件长按关机；经 Q1 到 GPIO3 那条读取支路实测不通（PWRON
-       静态只有 0.98V，卡在 2N7002 阈值下），BOARD_HAS_BUTTON_POWER=0，详见 board.h
-       PMIC_IRQ=45（有网络但未启用，见 board.h）
+       SW2=GPIO3（高有效）。长按开关机由 PMIC 硬件执行，与固件无关，始终有效。
+       固件读取支路当前不导通：PMIC_PWRON 静态只有 0.98V，低于 2N7002 的栅极阈值，
+       Q1 不导通，GPIO3 恒低。换一颗 Vgs(th) 更低的 MOS 管即可解决。
+       BOARD_HAS_BUTTON_POWER=1，BSP 侧代码已就绪（与 SW1 共用同一套逻辑）。
+       PMIC_IRQ=45（已接线，当前用轮询，见 board.h）
 ```
 
 ## 架构分层
@@ -285,7 +287,7 @@ idf.py -p <PORT> flash monitor
 | **RTC PCF8563** | ⚠️ 读到过时间、秒在走 | **断电走时**——纽扣电池/超容是否真在供电，断电几分钟再上电时间对不对。这是 RTC 唯一的存在理由 |
 | 音频 ES8311 + NS4150B | ✅ 放音出声、MIC 录到拍掌（底噪 ~300，拍掌 30000+） | 音量百分比映射是否线性、`bsp_audio_loopback_test()` 还没跑。**四根 I2S 线和 PA_CTRL 极性已由放音实测确认** |
 | EEPROM BL24C02F | ✅ I2C 应答 | 刻意不做读写测试——可能存着出厂标定/序列号 |
-| 电源键 SW2 读取支路 | ❌ 硬件坏的，不必再测 | 无解，见上面引脚表和 board.h。长按关机是 PMIC 硬件行为，功能不缺 |
+| 电源键 SW2 读取支路 | ⏸ 待换 MOS 管后再测 | PWRON 静态 0.98V 低于 2N7002 阈值，Q1 不导通。换一颗 Vgs(th) 更低的即可，代码侧已就绪。长按开关机是 PMIC 硬件行为，一直有效 |
 
 建议顺序：PMIC 电量读数（卡着状态栏的可信度）→ RTC 断电走时（一次断电就测完）。`bsp_pmic_shutdown()` 放最后，且要等充电确认之后再试 —— 电源键读取支路是坏的，关机后只能靠 PMIC 侧长按或插充电器唤回来。
 
@@ -399,7 +401,7 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
   - **IMU 和用户键都已经实测通过**（见下条），剩的是拿掉临时的 LOG、换成真正的页面行为。
 - **把按键/摇一摇接到具体功能**。现在 [ui.c](components/ui/ui.c) 的 `on_app_event` 收到 `APP_EVT_BUTTON_SHORT` / `APP_EVT_BUTTON_DOUBLE` / `APP_EVT_BUTTON_LONG` / `APP_EVT_BUTTON_POWER` / `APP_EVT_SHAKE` 只打一条 LOG，用来验证「BSP → app → app_bridge → UI」这条链路。接到功能时：在 [common/ui_notify.h](components/ui/common/ui_notify.h) 加对应的 `UI_NOTIFY_*` id，把那几个 `case` 从「打 LOG 然后 return」改成设 `notify_id` 落到下面已有的 `bsp_display_lock` + `lv_lib_pm_notify` 里，页面在自己的 `on_notify` 里响应（比如短按 = `lv_lib_pm_pop()` 返回上一级）。**不要**在 `on_app_event` 里直接操作 widget——那是页面自己的事，而且绕过了「页面才知道自己是不是当前页」这个前提。
   - 用户键（SW1）现在给三个手势：**短按 / 双击 / 长按**，一次物理操作只出一个事件。代价是双击带来的：短按不再在松手瞬间上报，要等满双击窗口（`app_button.c` 里 `APP_BUTTON_DOUBLE_CLICK_MS`，现在 300 ms）确认没有第二下才发。长按和双击都在**按下时**就发（用户已经表达完意图，再等松手会显得迟钝）。不想要这个延迟就把那个宏改成 0，双击随之关闭、短按回到松手即报。
-  - 电源键：**固件读不到**，`BOARD_HAS_BUTTON_POWER=0`。原理图上有一条经 Q1 到 GPIO3 的读取支路，实测 PMIC_PWRON 静态只有 0.98 V、卡在 2N7002 的栅极阈值以下，Q1 永不导通，GPIO3 恒高（详见 [board.h](components/bsp_eebadge/boards/eebadge_v1/board.h) 里 SW2 那段的实测记录）。长按关机是 AXP2101 的硬件行为、不需要固件参与，所以功能上不缺东西，缺的只是「短按电源键」这个交互。BSP 侧多键支持已经写好也测过（SW1 走的就是同一套代码），硬件修好后把那个宏改成 1 就行。`APP_EVT_BUTTON_POWER` 这个 id 予留在 `app_bridge.h` 里。
+  - 电源键（SW2）：`BOARD_HAS_BUTTON_POWER=1`，BSP 侧代码已就绪（走的就是 SW1 那套多键逻辑）。但**当前固件读不到它**：原理图上那条经 Q1 到 GPIO3 的读取支路，实测 PMIC_PWRON 静态只有 0.98 V、低于 2N7002 的栅极阈值，Q1 不导通，GPIO3 恒低。换一颗 Vgs(th) 更低的 MOS 管即可解决——这不是设计错误，是选型偏保守。长按开关机由 AXP2101 硬件执行、不需要固件参与，所以一直是有效的；差的只是「短按电源键」这个交互。`APP_EVT_BUTTON_POWER` 这个 id 已预留在 `app_bridge.h` 里。
 - **IMU 按需降速/关闭**。现在 [task_imu.c](components/app/tasks/task_imu.c) 无条件常开采样，但挂坠大部分时间停在表盘页，那时只有摇一摇需要数据（~5 Hz 的手势，`BSP_IMU_RATE_LOW` 就够），只有游戏页才需要 `NORMAL`/`HIGH`。BSP 侧的钩子已经有了（`bsp_imu_set_rate()` / `bsp_imu_enable(false)`），缺的是**谁来通知**：游戏页在 `ui` 层，不能直接叫 `app`（R4 第 2 条），所以要么加一个「请求高采样率」的广播事件让 `task_imu` 订阅，要么 `task_imu` 自己分两档（空闲 `LOW`，收到某个信号切 `NORMAL`）。这是省电项，不影响功能，所以放在硬件实测之后再定。
 - **重力球一类游戏页面**：数据侧已经就绪，[task_imu.c](components/app/tasks/task_imu.c) 以 `IMU_RATE`（默认 `BSP_IMU_RATE_NORMAL`，约 62 Hz）往 `app_snapshot_motion_publish()` 覆盖写。游戏页面在自己的 `lv_timer` 里 `app_snapshot_motion_get()` 取当前姿态即可（timer 回调在 LVGL 任务内，不用加锁）。不要为此改成往 UI 队列推数据，原因见上面「通道 3」。
 - **`pages/` 按功能分子目录**：页面规模扩大到 10+ 且需要分组菜单（如"设置"下面挂多个二级页）时，建议把 `pages/` 从当前的扁平结构改成按功能分子目录（如 `pages/settings/`、`pages/gallery/`），每个页面仍然只需要导出一个 `const lv_lib_pm_page_t ui_page_xxx`，在 `ui.c` 统一 `lv_lib_pm_register`；这是纯组织性调整，可以随着页面增加逐步迁移，不需要一次性搬完。
