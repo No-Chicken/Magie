@@ -59,8 +59,8 @@ idf_component_register(
         "fonts/font_cjk_24.c"
         "fonts/font_cjk_18.c"
         "fonts/ui_fonts.c"
-        "fonts/font_icon_32.c"
-        "fonts/font_icon_28.c"
+        "fonts/ui_font_iconfont48.c"
+        "fonts/ui_font_iconfont32.c"
         ${UI_WALLPAPER_SRCS}
         "${UI_I18N_GEN_C}"
     INCLUDE_DIRS

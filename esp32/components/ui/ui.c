@@ -73,16 +73,19 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_LOW_BATTERY:
         ESP_LOGW(TAG, "battery low");
         return;
-    /* 充电器插拔。payload 是 app_charging_t，状态直接带过来了，不用再去问
-       svc。同样先只打 LOG：接到功能时该投一个 UI_NOTIFY_CHARGING_CHANGED，
-       让当前页面自己换电池图标。
+    /* 充电器插拔。payload 是 app_charging_t，状态直接带过来了，不用再去问 svc。
+       不走 lv_lib_pm_notify：换电池图标是下拉面板的事，而面板不是一个 pm 页面，
+       没有 on_notify 钩子；直接调它的 setter，面板不在场时是空操作。
        注意 usb_present 和 charging 是两个问题——充满之后 charging 变 false 但
-       线还插着，图标该显示"已充满"而不是"未充电"。 */
+       线还插着，此时停掉充电动画显示真实档位（也就是满格）才是对的。 */
     case APP_EVT_CHARGING_CHANGED: {
         const app_charging_t *chg = (const app_charging_t *)data;
         if (chg) {
             ESP_LOGI(TAG, "charger %s, %s", chg->usb_present ? "in" : "out",
                      chg->charging ? "charging" : "not charging");
+            bsp_display_lock(0xFFFFFFFF);    /* 不在 LVGL 任务，必须加锁 */
+            ui_page_home_panel_set_charging(chg->charging);
+            bsp_display_unlock();
         }
         return;
     }

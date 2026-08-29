@@ -40,6 +40,17 @@ void ui_page_home_panel_set_blur(bool on);
 void ui_page_home_panel_set_battery(int32_t percent);
 
 /**
+ * @brief 更新充电状态。由 ui.c 的 APP_EVT_CHARGING_CHANGED 分支调用。
+ *
+ * 和电量分成两个 setter 而不是合成一个：两者来自不同通道（百分比是 5 s 轮询的
+ * 快照，充电是插拔时才发的广播），频率和时机都不一样，合并会迫使一边替另一边
+ * 编造当前值。图标由两者共同决定，模块内部各存一份最近值。
+ *
+ * 充电时图标转绿并以 250 ms 逐档循环，营造电量在涨的感觉。
+ */
+void ui_page_home_panel_set_charging(bool charging);
+
+/**
  * @brief 清空模块内的 widget 指针。页面 destroy() 时必须调用。
  *
  * screen 被销毁后那些指针就是野指针，而电量 setter 可能随时被队列驱动调用。

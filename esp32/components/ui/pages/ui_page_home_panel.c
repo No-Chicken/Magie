@@ -20,15 +20,114 @@
 #define SLIDER_VOLUME_X     (120)
 #define SLIDER_ICON_Y       (105)
 
+/* 图标和数字的 y 差 5px 不是笔误，是照导出稿抄的：电量图标用的 32 号面
+   base_line = -2、line_height = 20，比旁边 26px 的数字整体偏高，往下压 5px 才
+   视觉对齐。改这里之前先看 SquareLine 里的值。 */
 #define BATTERY_ICON_X      (-25)
-#define BATTERY_LABEL_X     (20)
+#define BATTERY_ICON_Y      (30)
+#define BATTERY_LABEL_X     (25)
 #define BATTERY_Y           (25)
-#define CHARGE_COLOR        (0x36FE34)
+#define CHARGE_COLOR        (0x36FE34)   /* 充电中的绿 */
+#define BATTERY_LOW_COLOR   (0xFF3B30)   /* 低电量的红 */
+#define BATTERY_UNKNOWN_COLOR (0XFFFFFF)/* 读不到电量时的灰，与按钮同色 */
+#define BATTERY_LOW_PERCENT (25)         /* 低于此值转红报警 */
+#define CHARGE_ANIM_MS      (250)        /* 充电动画每档停留时长 */
 
-/* 电量 label 由业务队列驱动更新；背板要在拖动时切换不透明度。其余控件建完就
-   不用再拿了，所以不留静态指针（少一处 destroy 要清的东西）。 */
-static lv_obj_t *s_battery_label;
-static lv_obj_t *s_glass;
+/* 电量 label 由业务队列驱动更新；背板要在拖动时切换不透明度；电量图标要按档位
+   和充电状态换字形/颜色。其余控件建完就不用再拿了，所以不留静态指针（少一处
+   destroy 要清的东西）。 */
+static lv_obj_t   *s_battery_label;
+static lv_obj_t   *s_battery_icon;
+static lv_obj_t   *s_glass;
+static lv_timer_t *s_charge_timer;
+
+/* 最近一次已知的电量与充电状态。两者从不同通道来（百分比走快照轮询，充电走
+   APP_EVT_CHARGING_CHANGED 广播），而图标要同时看这两个值才能定，所以必须各存
+   一份，谁先到都能算出正确的图标。 */
+static int32_t s_percent = -1;
+static bool    s_charging;
+
+/* 充电动画的当前档位，只在充电时有意义。 */
+static uint8_t s_charge_step;
+
+/* 电量递增顺序。刻意用一张表而不是 switch：码点在字体里不是按电量排的
+   （E609=Mid, E60A=Low, E60B=Full, E60C=High），充电动画要按「电量变多」的顺序
+   循环，只有这张表能表达那个顺序。 */
+static const char *const s_battery_icons[] = {
+    UI_ICON_BAT_LOW,
+    UI_ICON_BAT_MID,
+    UI_ICON_BAT_HIGH,
+    UI_ICON_BAT_FULL,
+};
+#define BATTERY_ICON_COUNT (sizeof(s_battery_icons) / sizeof(s_battery_icons[0]))
+
+/* 百分比 -> 档位下标。四档各占 25%。percent < 0（没装电池）也归到最低档，由
+   调用方另外把颜色改成灰的。 */
+static uint8_t battery_step_of(int32_t percent)
+{
+    if (percent >= 75) return 3;   /* FULL */
+    if (percent >= 50) return 2;   /* HIGH */
+    if (percent >= BATTERY_LOW_PERCENT) return 1;   /* MID */
+    return 0;                      /* LOW */
+}
+
+/* 只写字形和颜色，不动位置。图标和百分比数字是两个独立控件，各自锚在
+   BATTERY_ICON_X / BATTERY_LABEL_X，所以换字形不会推动数字。 */
+static void battery_icon_apply(const char *glyph, uint32_t color)
+{
+    lv_label_set_text(s_battery_icon, glyph);
+    lv_obj_set_style_text_color(s_battery_icon, lv_color_hex(color), LV_PART_MAIN);
+}
+
+static void charge_anim_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (!s_battery_icon) {
+        return;
+    }
+    s_charge_step = (uint8_t)((s_charge_step + 1) % BATTERY_ICON_COUNT);
+    battery_icon_apply(s_battery_icons[s_charge_step], CHARGE_COLOR);
+}
+
+/* 由 percent / charging 两个输入重算图标该长什么样。两个 setter 都调它，所以
+   「谁先到」不影响结果。字体始终是 32 号面——四个电量字形只有它全带（48 号面的
+   子集止于 U+E60B，没有 BatHigh），所以这里不需要切字体。 */
+static void battery_icon_refresh(void)
+{
+    if (!s_battery_icon) {
+        return;
+    }
+
+    /* 充电中：绿色 + 250ms 逐档递增的动画。动画从当前真实档位起跑，这样刚插上线
+       的第一帧不会从 LOW 跳一下。 */
+    if (s_charging) {
+        if (!s_charge_timer) {
+            s_charge_step = battery_step_of(s_percent);
+            s_charge_timer = lv_timer_create(charge_anim_cb, CHARGE_ANIM_MS, NULL);
+        }
+        battery_icon_apply(s_battery_icons[s_charge_step], CHARGE_COLOR);
+        return;
+    }
+
+    /* 没在充：停掉动画，回到静态档位。 */
+    if (s_charge_timer) {
+        lv_timer_delete(s_charge_timer);
+        s_charge_timer = NULL;
+    }
+
+    uint8_t step = battery_step_of(s_percent);
+    /* percent < 0 是 PMIC 报「没检测到电池」（isBatteryConnect() 为假，和 USB 在
+       不在无关）。仍然画最低档的字形，但用灰色而不是红色：读数不可信，报警红会
+       把「没电池」谎报成「快没电了」。 */
+    uint32_t color = 0xFFFFFF;
+    if (s_percent < 0) {
+        color = BATTERY_UNKNOWN_COLOR;
+    }
+    else if (step == 0) {
+        color = BATTERY_LOW_COLOR;
+    }
+    battery_icon_apply(s_battery_icons[step], color);
+}
 
 static void brightness_cb(lv_event_t *e)
 {
@@ -87,7 +186,7 @@ static lv_obj_t *make_slider(lv_obj_t *parent, int32_t x, int32_t min, int32_t m
     /* 图标压在滑块下部。它是滑块的子对象，所以不能可点击，否则会挡住拖动。 */
     lv_obj_t *label = lv_label_create(slider);
     lv_label_set_text(label, icon);
-    lv_obj_set_style_text_font(label, &font_icon_32, LV_PART_MAIN);
+    lv_obj_set_style_text_font(label, &ui_font_iconfont48, LV_PART_MAIN);
     lv_obj_set_style_text_color(label, lv_color_hex(BTN_COLOR), LV_PART_MAIN);
     lv_obj_set_align(label, LV_ALIGN_CENTER);
     lv_obj_set_y(label, SLIDER_ICON_Y);
@@ -129,7 +228,7 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, int32_t y, const char *icon,
 
     lv_obj_t *label = lv_label_create(btn);
     lv_label_set_text(label, icon);
-    lv_obj_set_style_text_font(label, &font_icon_32, LV_PART_MAIN);
+    lv_obj_set_style_text_font(label, &ui_font_iconfont48, LV_PART_MAIN);
     lv_obj_center(label);
     return btn;
 }
@@ -160,22 +259,34 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
     make_slider(glass, SLIDER_VOLUME_X, 0, 100,
                 svc_settings_volume_get(), UI_ICON_VOLUME, volume_cb);
 
-    /* 电量：充电图标 + 百分比数字。 */
-    lv_obj_t *charge = lv_label_create(glass);
-    lv_label_set_text(charge, UI_ICON_CHARGE);
-    lv_obj_set_style_text_font(charge, &font_icon_28, LV_PART_MAIN);
-    lv_obj_set_style_text_color(charge, lv_color_hex(CHARGE_COLOR), LV_PART_MAIN);
-    lv_obj_set_align(charge, LV_ALIGN_TOP_MID);
-    lv_obj_set_x(charge, BATTERY_ICON_X);
-    lv_obj_set_y(charge, BATTERY_Y);
+    /* 电量：档位图标 + 百分比数字。图标的字形/颜色全部交给
+       battery_icon_refresh()，这里只建控件、定位置，避免初值和刷新逻辑两处写。 */
+    s_battery_icon = lv_label_create(glass);
+    lv_obj_set_style_text_font(s_battery_icon, &ui_font_iconfont32, LV_PART_MAIN);
+    lv_obj_set_align(s_battery_icon, LV_ALIGN_TOP_MID);
+    lv_obj_set_x(s_battery_icon, BATTERY_ICON_X);
+    lv_obj_set_y(s_battery_icon, BATTERY_ICON_Y);
 
     s_battery_label = lv_label_create(glass);
-    lv_label_set_text(s_battery_label, "--%");
+    lv_label_set_text(s_battery_label, "--");
     lv_obj_set_style_text_color(s_battery_label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     ui_apply_font(s_battery_label, UI_FONT_ROLE_BODY);
     lv_obj_set_align(s_battery_label, LV_ALIGN_TOP_MID);
     lv_obj_set_x(s_battery_label, BATTERY_LABEL_X);
     lv_obj_set_y(s_battery_label, BATTERY_Y);
+
+    /* 建面板时同步读一次 PMIC：s_percent/s_charging 是静态的，上一次页面存活期
+       间的值还在，但充电状态可能在两次之间变过。走 I2C 的开销在这里可以接受
+       （每次开抽屉一次），正是 svc_power.h 里推荐这个函数的场景。读不到就沿用
+       静态里的旧值，反正两条推送通道随后都会纠正它。 */
+    svc_battery_t batt;
+    if (svc_power_battery_get(&batt) == ESP_OK) {
+        s_charging = batt.charging;
+        ui_page_home_panel_set_battery(batt.percent);
+    }
+    else {
+        battery_icon_refresh();
+    }
 
     /* 底部装饰小白条，纯视觉提示「这里能拖」，不可点击。 */
     lv_obj_t *handle = lv_obj_create(glass);
@@ -192,6 +303,10 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
 
 void ui_page_home_panel_set_battery(int32_t percent)
 {
+    /* 即使面板不在场也要记下来：下次建面板时 battery_icon_refresh() 就有值可用，
+       不必再等一个轮询周期。 */
+    s_percent = percent;
+
     if (!s_battery_label) {
         return;
     }
@@ -200,9 +315,17 @@ void ui_page_home_panel_set_battery(int32_t percent)
        调用方：怎么显示是页面的事。 */
     if (percent < 0) {
         lv_label_set_text(s_battery_label, "--");
-        return;
     }
-    lv_label_set_text_fmt(s_battery_label, "%d%%", (int)percent);
+    else {
+        lv_label_set_text_fmt(s_battery_label, "%d%%", (int)percent);
+    }
+    battery_icon_refresh();
+}
+
+void ui_page_home_panel_set_charging(bool charging)
+{
+    s_charging = charging;
+    battery_icon_refresh();
 }
 
 void ui_page_home_panel_set_blur(bool on)
@@ -220,7 +343,16 @@ void ui_page_home_panel_set_blur(bool on)
 
 void ui_page_home_panel_reset(void)
 {
-    /* widget 随 screen 一起已被 LVGL 销毁，这里只清指针。 */
+    /* 定时器不属于 screen，LVGL 不会跟着 screen 一起回收它，必须手删，否则
+       下一次建面板会再起一个，回调还会去写已经被销毁的 label。 */
+    if (s_charge_timer) {
+        lv_timer_delete(s_charge_timer);
+        s_charge_timer = NULL;
+    }
+    /* widget 随 screen 一起已被 LVGL 销毁，这里只清指针。
+       s_percent/s_charging 刻意不清：它们是最近一次已知的硬件状态，不是控件，
+       留着能让下次建面板一上来就画对。 */
     s_battery_label = NULL;
+    s_battery_icon = NULL;
     s_glass = NULL;
 }
