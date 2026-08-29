@@ -19,3 +19,5 @@ sdkconfig.old
 .vscode/
 
 .clangd
+
+__pycache__/
