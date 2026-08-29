@@ -337,6 +337,9 @@ lv_display_t *bsp_display_start(void)
     }
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 
+    /* 让 LVGL 直接按面板要的大端 RGB565 渲染，省掉每帧一次全缓冲字节交换*/
+    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
+
 #if CONFIG_EEBADGE_HAS_TOUCH
     if (bsp_touch_init() != ESP_OK) {
         ESP_LOGE(TAG, "touch init failed");
