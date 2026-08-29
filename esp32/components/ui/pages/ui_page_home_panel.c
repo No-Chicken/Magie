@@ -30,7 +30,7 @@
 #define BATTERY_Y           (25)
 #define CHARGE_COLOR        (0x36FE34)   /* 充电中的绿 */
 #define BATTERY_LOW_COLOR   (0xFF3B30)   /* 低电量的红 */
-#define BATTERY_UNKNOWN_COLOR (0XFFFFFF)/* 读不到电量时的灰，与按钮同色 */
+#define BATTERY_UNKNOWN_COLOR (0X646464)/* 读不到电量时的灰，与按钮同色 */
 #define BATTERY_LOW_PERCENT (25)         /* 低于此值转红报警 */
 #define CHARGE_ANIM_MS      (250)        /* 充电动画每档停留时长 */
 
