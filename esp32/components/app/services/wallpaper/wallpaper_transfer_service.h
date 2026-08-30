@@ -54,8 +54,6 @@ typedef struct {
     uint16_t frame_count;
     uint8_t package_version;
     uint32_t total_duration_ticks;
-    uint8_t tile_width;
-    uint8_t tile_height;
     uint8_t protocol_version;
 } wallpaper_commit_metadata_t;
 

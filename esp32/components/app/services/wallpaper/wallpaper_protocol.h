@@ -39,11 +39,9 @@ extern "C" {
 #define WALLPAPER_CANONICAL_TOTAL_LENGTH UINT32_C(434312)
 #define WALLPAPER_PIXEL_FORMAT_RGB565_LE 1U
 #define WALLPAPER_ANIMATION_MAX_BYTES UINT32_C(5242880)
-#define WALLPAPER_ANIMATION_MAX_FRAMES 120U
+#define WALLPAPER_ANIMATION_MAX_FRAMES 12U
 #define WALLPAPER_ANIMATION_MAX_DURATION_TICKS UINT32_C(12000)
-#define WALLPAPER_ANIMATION_TILE_WIDTH 16U
-#define WALLPAPER_ANIMATION_TILE_HEIGHT 16U
-#define WALLPAPER_ANIMATION_PACKAGE_VERSION 1U
+#define WALLPAPER_ANIMATION_PACKAGE_VERSION 2U
 #define WALLPAPER_RESUME_LIMIT_SECONDS 300U
 
 typedef enum {
@@ -128,8 +126,6 @@ typedef struct {
     uint16_t frame_count;
     uint8_t package_version;
     uint32_t total_duration_ticks;
-    uint8_t tile_width;
-    uint8_t tile_height;
 } wallpaper_begin_frame_t;
 
 typedef struct {

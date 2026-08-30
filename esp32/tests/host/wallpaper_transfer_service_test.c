@@ -290,8 +290,6 @@ static wallpaper_media_validation_result_t fake_validate_media(
     assert(metadata->frame_count == 2U);
     assert(metadata->package_version == WALLPAPER_ANIMATION_PACKAGE_VERSION);
     assert(metadata->total_duration_ticks == 200U);
-    assert(metadata->tile_width == WALLPAPER_ANIMATION_TILE_WIDTH);
-    assert(metadata->tile_height == WALLPAPER_ANIMATION_TILE_HEIGHT);
     assert(storage->sync_calls != 0U);
     assert(storage->read_calls != 0U);
     assert(storage->commit_calls == 0U);
@@ -366,8 +364,6 @@ static wallpaper_begin_frame_t valid_animation_begin(void)
         .frame_count = 2U,
         .package_version = WALLPAPER_ANIMATION_PACKAGE_VERSION,
         .total_duration_ticks = 200U,
-        .tile_width = WALLPAPER_ANIMATION_TILE_WIDTH,
-        .tile_height = WALLPAPER_ANIMATION_TILE_HEIGHT,
         .sha256 = k_eight_zero_digest,
         .name = {.bytes = name, .length = sizeof(name) - 1U},
     };
@@ -2301,7 +2297,7 @@ static void test_v2_validation_status_and_playback_gate(void)
         WALLPAPER_PROTOCOL_VERSION_V2, 9U));
     assert(status.opcode == WALLPAPER_OP_READY);
     assert(status.transfer_id == 0U);
-    animation.package_version = 2U;
+    animation.package_version = 1U;
     assert_error(begin_status(
         &mismatch.service, owner_a(), TEST_TRANSFER_ID, &animation, 10U),
         TEST_TRANSFER_ID, WALLPAPER_ERROR_INVALID_ANIMATION, 0U);
@@ -2481,8 +2477,8 @@ static void test_worker_progress_uses_staging_total_length(void)
 typedef struct {
     unsigned allocations;
     unsigned releases;
-    size_t allocation_sizes[2];
-    bool allocation_psram[2];
+    size_t allocation_sizes[1];
+    bool allocation_psram[1];
     unsigned fail_allocation;
     wallpaper_animation_status_t status;
     uint16_t validated_frame_count;
@@ -2495,7 +2491,7 @@ static void *worker_test_allocate(
     void *ctx, size_t bytes, bool psram)
 {
     worker_validator_spy_t *spy = ctx;
-    assert(spy->allocations < 2U);
+    assert(spy->allocations < 1U);
     spy->allocation_sizes[spy->allocations] = bytes;
     spy->allocation_psram[spy->allocations] = psram;
     ++spy->allocations;
@@ -2520,43 +2516,47 @@ static size_t worker_test_read(
     }
     ++spy->reads;
     memset(bytes, 0, length);
-    return length;
-}
-
-static wallpaper_animation_status_t worker_test_validate_cached_sequence(
-    const wallpaper_animation_source_t *source, uint8_t *frame,
-    size_t frame_length, uint8_t *scratch, size_t scratch_length,
-    uint16_t *validated_frame_count)
-{
-    (void)frame;
-    (void)frame_length;
-    (void)scratch;
-    (void)scratch_length;
-    uint8_t bytes[257];
-    uint32_t offset = 0U;
-    while (offset < source->length) {
-        size_t length = source->length - offset;
-        if (length > sizeof(bytes)) {
-            length = sizeof(bytes);
+    uint8_t header[64] = {0};
+    memcpy(header, "EEPA", 4U);
+    header[4] = WALLPAPER_ANIMATION_PACKAGE_VERSION;
+    header[5] = WALLPAPER_PIXEL_FORMAT_RGB565_LE;
+    header[8] = 0xd2U;
+    header[9] = 0x01U;
+    header[10] = 0xd2U;
+    header[11] = 0x01U;
+    header[12] = 2U;
+    header[14] = 16U;
+    header[16] = 200U;
+    header[20] = 64U;
+    header[24] = 96U;
+    header[28] = 0x70U;
+    header[29] = 0x41U;
+    header[30] = 0x0dU;
+    header[32] = 0x88U;
+    header[33] = 0xa0U;
+    header[34] = 0x06U;
+    const uint32_t header_crc = crc32_ieee(header, 36U);
+    header[36] = (uint8_t)header_crc;
+    header[37] = (uint8_t)(header_crc >> 8);
+    header[38] = (uint8_t)(header_crc >> 16);
+    header[39] = (uint8_t)(header_crc >> 24);
+    if (offset < sizeof(header)) {
+        size_t header_length = sizeof(header) - offset;
+        if (header_length > length) {
+            header_length = length;
         }
-        assert(source->read_at(
-                   source->ctx, offset, bytes, length) == length);
-        offset += (uint32_t)length;
+        memcpy(bytes, header + offset, header_length);
     }
-    *validated_frame_count = 2U;
-    return WALLPAPER_ANIMATION_OK;
+    return length;
 }
 
 static wallpaper_animation_status_t worker_test_validate(
     const wallpaper_animation_source_t *source, uint8_t *frame,
-    size_t frame_length, uint8_t *scratch, size_t scratch_length,
+    size_t frame_length,
     uint16_t *validated_frame_count)
 {
-    wallpaper_io_validation_reader_t *reader = source->ctx;
-    worker_validator_spy_t *spy = reader->upstream->ctx;
+    worker_validator_spy_t *spy = source->ctx;
     assert(frame != NULL && frame_length == WALLPAPER_ANIMATION_FRAME_BYTES);
-    assert(scratch != NULL &&
-           scratch_length == WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES);
     uint8_t byte;
     assert(source->read_at(source->ctx, 0U, &byte, sizeof(byte)) == 1U);
     *validated_frame_count = spy->validated_frame_count;
@@ -2567,7 +2567,10 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
 {
     wallpaper_commit_metadata_t metadata = {
         .media_kind = WALLPAPER_PROTOCOL_MEDIA_ANIMATION,
+        .total_length = UINT32_C(868720),
         .frame_count = 2U,
+        .package_version = WALLPAPER_ANIMATION_PACKAGE_VERSION,
+        .total_duration_ticks = 200U,
     };
     worker_validator_spy_t spy = {
         .status = WALLPAPER_ANIMATION_OK,
@@ -2576,35 +2579,27 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
     const wallpaper_animation_source_t source = {
         .read_at = worker_test_read,
         .ctx = &spy,
-        .length = 8U,
+        .length = UINT32_C(868720),
     };
     assert(wallpaper_io_validate_animation(
                &metadata, &source, worker_test_allocate,
                worker_test_release, &spy, worker_test_validate) ==
            WALLPAPER_MEDIA_VALID);
-    assert(spy.allocations == 2U && spy.releases == 2U);
-    assert(spy.allocation_sizes[0] == 434312U + 65536U &&
+    assert(spy.allocations == 1U && spy.releases == 1U);
+    assert(spy.allocation_sizes[0] == 434312U &&
            spy.allocation_psram[0]);
-    assert(spy.allocation_sizes[1] == 768U &&
-           !spy.allocation_psram[1]);
-    assert(spy.reads == 1U);
+    assert(spy.reads == 2U);
 
     memset(&spy, 0, sizeof(spy));
-    const wallpaper_animation_source_t large_source = {
-        .read_at = worker_test_read,
-        .ctx = &spy,
-        .length = 2U * WALLPAPER_IO_VALIDATION_CACHE_BYTES,
-    };
+    spy.status = WALLPAPER_ANIMATION_OK;
+    spy.validated_frame_count = 2U;
+    metadata.total_duration_ticks = 201U;
     assert(wallpaper_io_validate_animation(
-               &metadata, &large_source, worker_test_allocate,
-               worker_test_release, &spy,
-               worker_test_validate_cached_sequence) ==
-           WALLPAPER_MEDIA_VALID);
-    assert(spy.reads == 2U);
-    assert(spy.read_offsets[0] == 0U &&
-           spy.read_lengths[0] == WALLPAPER_IO_VALIDATION_CACHE_BYTES);
-    assert(spy.read_offsets[1] == WALLPAPER_IO_VALIDATION_CACHE_BYTES &&
-           spy.read_lengths[1] == WALLPAPER_IO_VALIDATION_CACHE_BYTES);
+               &metadata, &source, worker_test_allocate,
+               worker_test_release, &spy, worker_test_validate) ==
+           WALLPAPER_MEDIA_INVALID);
+    assert(spy.allocations == 1U && spy.releases == 1U);
+    metadata.total_duration_ticks = 200U;
 
     const wallpaper_animation_status_t statuses[] = {
         WALLPAPER_ANIMATION_HEADER_INVALID,
@@ -2623,7 +2618,7 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
                    &metadata, &source, worker_test_allocate,
                    worker_test_release, &spy, worker_test_validate) ==
                expected[index]);
-        assert(spy.allocations == 2U && spy.releases == 2U);
+        assert(spy.allocations == 1U && spy.releases == 1U);
     }
     memset(&spy, 0, sizeof(spy));
     spy.fail_allocation = 1U;
@@ -2632,13 +2627,6 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
                worker_test_release, &spy, worker_test_validate) ==
            WALLPAPER_MEDIA_RESOURCE_LIMIT);
     assert(spy.releases == 0U);
-    memset(&spy, 0, sizeof(spy));
-    spy.fail_allocation = 2U;
-    assert(wallpaper_io_validate_animation(
-               &metadata, &source, worker_test_allocate,
-               worker_test_release, &spy, worker_test_validate) ==
-           WALLPAPER_MEDIA_RESOURCE_LIMIT);
-    assert(spy.releases == 1U);
 }
 
 typedef struct {
@@ -3619,7 +3607,7 @@ static uint32_t repository_seed_animation(
         &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY));
     const wallpaper_repository_media_t media = {
         .kind = WALLPAPER_MEDIA_ANIMATION,
-        .package_version = WALLPAPER_ANIMATION_PACKAGE_VERSION,
+        .package_version = WALLPAPER_REPOSITORY_ANIMATION_PACKAGE_VERSION,
         .frame_count = 2U,
         .duration_ticks = 200U,
     };
@@ -3758,8 +3746,6 @@ static wallpaper_begin_frame_t repository_duplicate_begin(void)
         .frame_count = 2U,
         .package_version = WALLPAPER_ANIMATION_PACKAGE_VERSION,
         .total_duration_ticks = 200U,
-        .tile_width = WALLPAPER_ANIMATION_TILE_WIDTH,
-        .tile_height = WALLPAPER_ANIMATION_TILE_HEIGHT,
         .sha256 = k_animation_104_x_digest,
         .name = {.bytes = name, .length = sizeof(name) - 1U},
     };

@@ -250,12 +250,11 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_control(
             read_u16(&payload[2]) != WALLPAPER_CANONICAL_HEIGHT ||
             payload[4] != WALLPAPER_PIXEL_FORMAT_RGB565_LE ||
             payload[5] != WALLPAPER_PROTOCOL_MEDIA_ANIMATION ||
-            payload[14] != WALLPAPER_ANIMATION_PACKAGE_VERSION ||
-            payload[20] != WALLPAPER_ANIMATION_TILE_WIDTH ||
-            payload[21] != WALLPAPER_ANIMATION_TILE_HEIGHT) {
+            payload[14] != WALLPAPER_ANIMATION_PACKAGE_VERSION) {
             return WALLPAPER_PROTOCOL_INVALID_FORMAT;
         }
         if (payload[7] != 0U || payload[15] != 0U ||
+            payload[20] != 0U || payload[21] != 0U ||
             read_u16(&payload[22]) != 0U) {
             return WALLPAPER_PROTOCOL_RESERVED_NONZERO;
         }
@@ -265,6 +264,12 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_control(
         if (total_length == 0U || total_length > WALLPAPER_ANIMATION_MAX_BYTES ||
             frame_count < 2U || frame_count > WALLPAPER_ANIMATION_MAX_FRAMES ||
             duration_ticks > WALLPAPER_ANIMATION_MAX_DURATION_TICKS) {
+            return WALLPAPER_PROTOCOL_INVALID_LENGTH;
+        }
+        const uint32_t canonical_total_length =
+            UINT32_C(64) + (uint32_t)frame_count * UINT32_C(16) +
+            (uint32_t)frame_count * WALLPAPER_CANONICAL_TOTAL_LENGTH;
+        if (total_length != canonical_total_length) {
             return WALLPAPER_PROTOCOL_INVALID_LENGTH;
         }
         const uint8_t *name =
@@ -280,8 +285,6 @@ wallpaper_protocol_result_t wallpaper_protocol_decode_control(
         decoded.body.begin.frame_count = frame_count;
         decoded.body.begin.package_version = payload[14];
         decoded.body.begin.total_duration_ticks = duration_ticks;
-        decoded.body.begin.tile_width = payload[20];
-        decoded.body.begin.tile_height = payload[21];
         decoded.body.begin.sha256 = &payload[24];
         decoded.body.begin.name.bytes = name;
         decoded.body.begin.name.length = name_length;
@@ -364,8 +367,8 @@ size_t wallpaper_protocol_encode_capabilities(uint8_t *output, size_t capacity)
     write_u16(&encoded[16], WALLPAPER_ANIMATION_MAX_FRAMES);
     write_u16(&encoded[18], 12U);
     write_u32(&encoded[20], WALLPAPER_ANIMATION_MAX_DURATION_TICKS);
-    encoded[24] = WALLPAPER_ANIMATION_TILE_WIDTH;
-    encoded[25] = WALLPAPER_ANIMATION_TILE_HEIGHT;
+    encoded[24] = 0U;
+    encoded[25] = 0U;
     encoded[26] = WALLPAPER_ANIMATION_PACKAGE_VERSION;
     write_u32(&encoded[28], crc32_ieee(encoded, 28U));
     memcpy(output, encoded, sizeof(encoded));

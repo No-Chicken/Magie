@@ -46,9 +46,9 @@ static const uint8_t k_data_4[] = {
 static const uint8_t k_v2_begin_go[] = {
     0x45, 0x45, 0x50, 0x57, 0x02, 0x01, 0x3a, 0x00,
     0x04, 0x03, 0x02, 0x01, 0xd2, 0x01, 0xd2, 0x01,
-    0x01, 0x02, 0x02, 0x00, 0x00, 0x01, 0x00, 0x00,
-    0x02, 0x00, 0x01, 0x00, 0xc8, 0x00, 0x00, 0x00,
-    0x10, 0x10, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03,
+    0x01, 0x02, 0x02, 0x00, 0x60, 0x87, 0x4f, 0x00,
+    0x0c, 0x00, 0x02, 0x00, 0xb0, 0x04, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03,
     0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
     0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13,
     0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
@@ -499,8 +499,8 @@ static void test_v2_capabilities_golden_and_atomic_failures(void)
     static const uint8_t expected[WALLPAPER_CAPABILITIES_BYTES] = {
         0x45, 0x45, 0x50, 0x43, 0x01, 0x03, 0x03, 0x01,
         0xd2, 0x01, 0xd2, 0x01, 0x00, 0x00, 0x50, 0x00,
-        0x78, 0x00, 0x0c, 0x00, 0xe0, 0x2e, 0x00, 0x00,
-        0x10, 0x10, 0x01, 0x00, 0x01, 0x28, 0xfa, 0xbb,
+        0x0c, 0x00, 0x0c, 0x00, 0xe0, 0x2e, 0x00, 0x00,
+        0x00, 0x00, 0x02, 0x00, 0xa6, 0x35, 0xa4, 0xfb,
     };
     uint8_t output[WALLPAPER_CAPABILITIES_BYTES];
     assert(wallpaper_protocol_encode_capabilities(output, sizeof(output)) ==
@@ -535,9 +535,9 @@ static void test_v2_control_golden_and_validation(void)
            WALLPAPER_PROTOCOL_OK);
     assert(control.version == WALLPAPER_PROTOCOL_VERSION_V2);
     assert(control.body.begin.media_kind == WALLPAPER_PROTOCOL_MEDIA_ANIMATION);
-    assert(control.body.begin.frame_count == 2U);
-    assert(control.body.begin.package_version == 1U);
-    assert(control.body.begin.total_duration_ticks == 200U);
+    assert(control.body.begin.frame_count == 12U);
+    assert(control.body.begin.package_version == 2U);
+    assert(control.body.begin.total_duration_ticks == 1200U);
     assert(control.body.begin.name.length == 2U);
     assert(memcmp(control.body.begin.name.bytes, "Go", 2U) == 0);
 
@@ -579,17 +579,17 @@ static void test_v2_control_golden_and_validation(void)
     assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
            WALLPAPER_PROTOCOL_RESERVED_NONZERO);
     memcpy(bytes, k_v2_begin_go, sizeof(bytes));
-    bytes[26] = 2U;
+    bytes[26] = 1U;
     assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
            WALLPAPER_PROTOCOL_INVALID_FORMAT);
     memcpy(bytes, k_v2_begin_go, sizeof(bytes));
-    bytes[32] = 15U;
+    bytes[32] = 1U;
     assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
-           WALLPAPER_PROTOCOL_INVALID_FORMAT);
+           WALLPAPER_PROTOCOL_RESERVED_NONZERO);
     memcpy(bytes, k_v2_begin_go, sizeof(bytes));
-    bytes[33] = 15U;
+    bytes[33] = 1U;
     assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
-           WALLPAPER_PROTOCOL_INVALID_FORMAT);
+           WALLPAPER_PROTOCOL_RESERVED_NONZERO);
     memcpy(bytes, k_v2_begin_go, sizeof(bytes));
     bytes[68] = 0xc3U;
     bytes[69] = 0x28U;
@@ -600,7 +600,7 @@ static void test_v2_control_golden_and_validation(void)
     assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
            WALLPAPER_PROTOCOL_INVALID_LENGTH);
     memcpy(bytes, k_v2_begin_go, sizeof(bytes));
-    put_u32(&bytes[20], 0U);
+    put_u32(&bytes[20], UINT32_C(868719));
     assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
            WALLPAPER_PROTOCOL_INVALID_LENGTH);
     memcpy(bytes, k_v2_begin_go, sizeof(bytes));
@@ -608,7 +608,11 @@ static void test_v2_control_golden_and_validation(void)
     assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
            WALLPAPER_PROTOCOL_INVALID_LENGTH);
     memcpy(bytes, k_v2_begin_go, sizeof(bytes));
-    put_u16(&bytes[24], 121U);
+    put_u16(&bytes[24], 13U);
+    assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
+           WALLPAPER_PROTOCOL_INVALID_LENGTH);
+    memcpy(bytes, k_v2_begin_go, sizeof(bytes));
+    put_u16(&bytes[24], 3U);
     assert(wallpaper_protocol_decode_control(bytes, sizeof(bytes), &control) ==
            WALLPAPER_PROTOCOL_INVALID_LENGTH);
     memcpy(bytes, k_v2_begin_go, sizeof(bytes));

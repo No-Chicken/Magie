@@ -497,8 +497,7 @@ static wallpaper_error_code_t validate_begin(
             frame->pixel_format != WALLPAPER_PIXEL_FORMAT_RGB565_LE ||
             frame->total_length != WALLPAPER_CANONICAL_TOTAL_LENGTH ||
             frame->frame_count != 0U || frame->package_version != 0U ||
-            frame->total_duration_ticks != 0U || frame->tile_width != 0U ||
-            frame->tile_height != 0U) {
+            frame->total_duration_ticks != 0U) {
             return WALLPAPER_ERROR_INVALID_FORMAT;
         }
         return WALLPAPER_ERROR_NONE;
@@ -514,9 +513,7 @@ static wallpaper_error_code_t validate_begin(
         frame->frame_count < 2U ||
         frame->frame_count > WALLPAPER_ANIMATION_MAX_FRAMES ||
         frame->package_version != WALLPAPER_ANIMATION_PACKAGE_VERSION ||
-        frame->total_duration_ticks > WALLPAPER_ANIMATION_MAX_DURATION_TICKS ||
-        frame->tile_width != WALLPAPER_ANIMATION_TILE_WIDTH ||
-        frame->tile_height != WALLPAPER_ANIMATION_TILE_HEIGHT) {
+        frame->total_duration_ticks > WALLPAPER_ANIMATION_MAX_DURATION_TICKS) {
         return WALLPAPER_ERROR_INVALID_ANIMATION;
     }
     return WALLPAPER_ERROR_NONE;
@@ -695,8 +692,6 @@ wallpaper_transfer_result_t wallpaper_transfer_service_begin(
         .frame_count = frame->frame_count,
         .package_version = frame->package_version,
         .total_duration_ticks = frame->total_duration_ticks,
-        .tile_width = frame->tile_width,
-        .tile_height = frame->tile_height,
         .protocol_version = requested_version,
     };
     memcpy(metadata.sha256, frame->sha256, sizeof(metadata.sha256));

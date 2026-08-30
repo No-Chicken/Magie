@@ -192,57 +192,8 @@ typedef void (*wallpaper_io_release_fn)(
     void *ctx, void *memory, bool psram);
 typedef wallpaper_animation_status_t (*wallpaper_io_validate_fn)(
     const wallpaper_animation_source_t *source, uint8_t *work_buffer,
-    size_t work_buffer_length, uint8_t *scratch, size_t scratch_length,
+    size_t work_buffer_length,
     uint16_t *validated_frame_count);
-
-#define WALLPAPER_IO_VALIDATION_CACHE_BYTES (64U * 1024U)
-
-typedef struct {
-    const wallpaper_animation_source_t *upstream;
-    uint8_t *cache;
-    size_t capacity;
-    uint32_t offset;
-    size_t length;
-} wallpaper_io_validation_reader_t;
-
-static size_t wallpaper_io_validation_read_at(
-    void *ctx, uint32_t offset, uint8_t *bytes, size_t length)
-{
-    wallpaper_io_validation_reader_t *reader = ctx;
-    if (reader == NULL || reader->upstream == NULL ||
-        reader->upstream->read_at == NULL || reader->cache == NULL ||
-        reader->capacity == 0U || bytes == NULL ||
-        offset > reader->upstream->length ||
-        length > (size_t)(reader->upstream->length - offset)) {
-        return 0U;
-    }
-    size_t copied = 0U;
-    while (copied < length) {
-        const uint32_t cursor = offset + (uint32_t)copied;
-        if (reader->length == 0U || cursor < reader->offset ||
-            cursor >= reader->offset + reader->length) {
-            reader->offset = cursor;
-            reader->length = reader->upstream->length - cursor;
-            if (reader->length > reader->capacity) {
-                reader->length = reader->capacity;
-            }
-            if (reader->upstream->read_at(
-                    reader->upstream->ctx, reader->offset,
-                    reader->cache, reader->length) != reader->length) {
-                reader->length = 0U;
-                return copied;
-            }
-        }
-        const size_t cache_index = (size_t)(cursor - reader->offset);
-        size_t available = reader->length - cache_index;
-        if (available > length - copied) {
-            available = length - copied;
-        }
-        memcpy(bytes + copied, reader->cache + cache_index, available);
-        copied += available;
-    }
-    return copied;
-}
 
 static wallpaper_media_validation_result_t wallpaper_io_validate_animation(
     const wallpaper_commit_metadata_t *metadata,
@@ -256,37 +207,36 @@ static wallpaper_media_validation_result_t wallpaper_io_validate_animation(
         return WALLPAPER_MEDIA_INTERNAL;
     }
     uint8_t *work_buffer = allocate(
-        allocation_ctx,
-        WALLPAPER_ANIMATION_FRAME_BYTES +
-            WALLPAPER_IO_VALIDATION_CACHE_BYTES,
+        allocation_ctx, WALLPAPER_ANIMATION_FRAME_BYTES,
         true);
     if (work_buffer == NULL) {
         return WALLPAPER_MEDIA_RESOURCE_LIMIT;
     }
-    uint8_t *scratch = allocate(
-        allocation_ctx, WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES, false);
-    if (scratch == NULL) {
-        release(allocation_ctx, work_buffer, true);
-        return WALLPAPER_MEDIA_RESOURCE_LIMIT;
-    }
     uint16_t validated_frame_count = 0U;
-    wallpaper_io_validation_reader_t reader = {
-        .upstream = source,
-        .cache = work_buffer + WALLPAPER_ANIMATION_FRAME_BYTES,
-        .capacity = WALLPAPER_IO_VALIDATION_CACHE_BYTES,
-    };
-    const wallpaper_animation_source_t buffered_source = {
-        .read_at = wallpaper_io_validation_read_at,
-        .ctx = &reader,
-        .length = source->length,
-    };
     const wallpaper_animation_status_t status = validate(
-        &buffered_source, work_buffer, WALLPAPER_ANIMATION_FRAME_BYTES, scratch,
-        WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES, &validated_frame_count);
-    release(allocation_ctx, scratch, false);
+        source, work_buffer, WALLPAPER_ANIMATION_FRAME_BYTES,
+        &validated_frame_count);
+    wallpaper_animation_header_t header = {0};
+    const wallpaper_animation_status_t header_status =
+        status == WALLPAPER_ANIMATION_OK
+            ? wallpaper_animation_read_header(source, &header)
+            : status;
     release(allocation_ctx, work_buffer, true);
     if (status == WALLPAPER_ANIMATION_OK) {
-        return validated_frame_count == metadata->frame_count
+        if (header_status == WALLPAPER_ANIMATION_READ_FAILED) {
+            return WALLPAPER_MEDIA_IO;
+        }
+        if (header_status != WALLPAPER_ANIMATION_OK) {
+            return header_status == WALLPAPER_ANIMATION_INVALID_ARGUMENT
+                       ? WALLPAPER_MEDIA_INTERNAL
+                       : WALLPAPER_MEDIA_INVALID;
+        }
+        return validated_frame_count == metadata->frame_count &&
+                       header.version == metadata->package_version &&
+                       header.frame_count == metadata->frame_count &&
+                       header.total_duration_ticks ==
+                           metadata->total_duration_ticks &&
+                       header.total_length == metadata->total_length
                    ? WALLPAPER_MEDIA_VALID
                    : WALLPAPER_MEDIA_INVALID;
     }
@@ -2203,8 +2153,6 @@ static bool wallpaper_io_storage_abort_adapter(
 
 _Static_assert(WALLPAPER_ANIMATION_FRAME_BYTES == 434312U,
                "Animated wallpaper validation frame budget changed");
-_Static_assert(WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES == 768U,
-               "Animated wallpaper scratch budget changed");
 _Static_assert(
     WALLPAPER_REPOSITORY_RESERVE_BYTES ==
         WALLPAPER_STORAGE_INFO_RESERVE_BYTES,
