@@ -2539,6 +2539,7 @@ typedef struct {
     unsigned fail_allocation;
     wallpaper_animation_status_t status;
     uint16_t validated_frame_count;
+    uint16_t header_frame_count;
     unsigned reads;
     uint32_t read_offsets[4];
     size_t read_lengths[4];
@@ -2581,14 +2582,23 @@ static size_t worker_test_read(
     header[9] = 0x01U;
     header[10] = 0xd2U;
     header[11] = 0x01U;
-    header[12] = 2U;
+    header[12] = (uint8_t)spy->header_frame_count;
     header[14] = 16U;
     header[16] = 200U;
     header[20] = 64U;
-    header[24] = 96U;
-    header[28] = 0x70U;
-    header[29] = 0x41U;
-    header[30] = 0x0dU;
+    const uint32_t payload_offset =
+        UINT32_C(64) + (uint32_t)spy->header_frame_count * UINT32_C(16);
+    const uint32_t total_length =
+        payload_offset + (uint32_t)spy->header_frame_count *
+                             WALLPAPER_CANONICAL_TOTAL_LENGTH;
+    header[24] = (uint8_t)payload_offset;
+    header[25] = (uint8_t)(payload_offset >> 8);
+    header[26] = (uint8_t)(payload_offset >> 16);
+    header[27] = (uint8_t)(payload_offset >> 24);
+    header[28] = (uint8_t)total_length;
+    header[29] = (uint8_t)(total_length >> 8);
+    header[30] = (uint8_t)(total_length >> 16);
+    header[31] = (uint8_t)(total_length >> 24);
     header[32] = 0x88U;
     header[33] = 0xa0U;
     header[34] = 0x06U;
@@ -2632,6 +2642,7 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
     worker_validator_spy_t spy = {
         .status = WALLPAPER_ANIMATION_OK,
         .validated_frame_count = 2U,
+        .header_frame_count = 2U,
     };
     const wallpaper_animation_source_t source = {
         .read_at = worker_test_read,
@@ -2650,6 +2661,7 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
     memset(&spy, 0, sizeof(spy));
     spy.status = WALLPAPER_ANIMATION_OK;
     spy.validated_frame_count = 2U;
+    spy.header_frame_count = 2U;
     metadata.total_duration_ticks = 201U;
     assert(wallpaper_io_validate_animation(
                &metadata, &source, worker_test_allocate,
@@ -2661,6 +2673,7 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
     memset(&spy, 0, sizeof(spy));
     spy.status = WALLPAPER_ANIMATION_OK;
     spy.validated_frame_count = 2U;
+    spy.header_frame_count = 2U;
     metadata.package_version = 1U;
     assert(wallpaper_io_validate_animation(
                &metadata, &source, worker_test_allocate,
@@ -2672,6 +2685,7 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
     memset(&spy, 0, sizeof(spy));
     spy.status = WALLPAPER_ANIMATION_OK;
     spy.validated_frame_count = 2U;
+    spy.header_frame_count = 2U;
     metadata.total_length = TEST_ANIMATION_TOTAL_LENGTH - 1U;
     assert(wallpaper_io_validate_animation(
                &metadata, &source, worker_test_allocate,
@@ -2683,10 +2697,28 @@ static void test_worker_validator_seam_budgets_maps_and_releases(void)
     memset(&spy, 0, sizeof(spy));
     spy.status = WALLPAPER_ANIMATION_OK;
     spy.validated_frame_count = 1U;
+    spy.header_frame_count = 2U;
     assert(wallpaper_io_validate_animation(
                &metadata, &source, worker_test_allocate,
                worker_test_release, &spy, worker_test_validate) ==
            WALLPAPER_MEDIA_INVALID);
+    assert(spy.allocations == 1U && spy.releases == 1U);
+
+    memset(&spy, 0, sizeof(spy));
+    spy.status = WALLPAPER_ANIMATION_OK;
+    spy.validated_frame_count = 2U;
+    spy.header_frame_count = 3U;
+    const wallpaper_animation_source_t header_frame_mismatch_source = {
+        .read_at = worker_test_read,
+        .ctx = &spy,
+        .length = UINT32_C(64) + UINT32_C(3) * UINT32_C(16) +
+                  UINT32_C(3) * WALLPAPER_CANONICAL_TOTAL_LENGTH,
+    };
+    assert(wallpaper_io_validate_animation(
+               &metadata, &header_frame_mismatch_source,
+               worker_test_allocate, worker_test_release, &spy,
+               worker_test_validate) == WALLPAPER_MEDIA_INVALID);
+    assert(spy.validated_frame_count == 2U);
     assert(spy.allocations == 1U && spy.releases == 1U);
 
     const wallpaper_animation_status_t statuses[] = {
