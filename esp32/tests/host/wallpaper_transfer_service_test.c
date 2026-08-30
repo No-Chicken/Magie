@@ -35,29 +35,29 @@ static const uint8_t k_zero_digest[WALLPAPER_SHA256_BYTES] = {
     0xd8, 0xe6, 0x2f, 0xcb, 0x79, 0xc6, 0x01, 0x0e,
     0xc1, 0x25, 0xdd, 0x4e, 0xe9, 0x59, 0xee, 0x2a,
 };
-static const uint8_t k_eight_zero_digest[WALLPAPER_SHA256_BYTES] = {
-    0xaf, 0x55, 0x70, 0xf5, 0xa1, 0x81, 0x0b, 0x7a,
-    0xf7, 0x8c, 0xaf, 0x4b, 0xc7, 0x0a, 0x66, 0x0f,
-    0x0d, 0xf5, 0x1e, 0x42, 0xba, 0xf9, 0x1d, 0x4d,
-    0xe5, 0xb2, 0x32, 0x8d, 0xe0, 0xe8, 0x3d, 0xfc,
-};
 static const uint8_t k_animation_zero_digest[WALLPAPER_SHA256_BYTES] = {
     0x70, 0xce, 0x2e, 0x50, 0x04, 0x31, 0x1f, 0xc2,
     0x12, 0xcf, 0x8d, 0xc0, 0x1c, 0x8a, 0xc1, 0x26,
     0xb0, 0x9b, 0xec, 0x43, 0xe9, 0x74, 0x2b, 0x7a,
     0x95, 0xa9, 0xde, 0xdb, 0xc0, 0x6a, 0x35, 0x5b,
 };
-static const uint8_t k_animation_104_x_digest[WALLPAPER_SHA256_BYTES] = {
-    0x15, 0xf7, 0x3d, 0x6b, 0x45, 0x06, 0x7a, 0xa0,
-    0x86, 0x6d, 0x3f, 0x35, 0x29, 0x8d, 0x49, 0x2a,
-    0x7a, 0xd7, 0xf2, 0x33, 0x1a, 0x53, 0xe6, 0x82,
-    0x9e, 0x3e, 0x4d, 0xef, 0x11, 0x36, 0xff, 0x02,
-};
 static const uint8_t k_animation_canonical_x_digest[WALLPAPER_SHA256_BYTES] = {
     0x0f, 0x08, 0x78, 0x10, 0x32, 0xc3, 0x07, 0xee,
     0xa4, 0x26, 0xe5, 0xf9, 0x98, 0x64, 0x22, 0x6d,
     0x27, 0x43, 0x4d, 0xdc, 0x47, 0x56, 0x8f, 0x6b,
     0x48, 0x78, 0x52, 0xf3, 0x9b, 0x5d, 0xd9, 0x81,
+};
+static const uint8_t k_animation_canonical_y_digest[WALLPAPER_SHA256_BYTES] = {
+    0xaa, 0x9b, 0xc9, 0xf3, 0xc3, 0x5b, 0xef, 0x67,
+    0xcc, 0x93, 0x14, 0xc7, 0x5c, 0xcf, 0xad, 0xb2,
+    0x81, 0xf2, 0x1b, 0x1a, 0xf7, 0x6d, 0xab, 0xe7,
+    0x0f, 0x7c, 0x0b, 0x80, 0xa4, 0x1c, 0x2a, 0x6b,
+};
+static const uint8_t k_animation_canonical_z_digest[WALLPAPER_SHA256_BYTES] = {
+    0xd1, 0x27, 0x87, 0xa1, 0x43, 0x5d, 0x0d, 0x3b,
+    0x0c, 0xdf, 0xcb, 0x66, 0xce, 0x24, 0x1f, 0x5a,
+    0x92, 0xd7, 0x97, 0x59, 0x3e, 0x18, 0xd5, 0xf5,
+    0xf8, 0x45, 0x93, 0x14, 0x2b, 0xf8, 0x32, 0x7b,
 };
 static const uint8_t k_zero_prefix[] = {0U};
 static const uint8_t k_x_prefix[] = {'x'};
@@ -3717,12 +3717,12 @@ static wallpaper_media_validation_result_t repository_validate_media(
 
 static uint32_t repository_seed_animation(
     repository_transfer_fixture_t *fixture, const char *title,
-    uint8_t prefix, uint32_t length,
+    uint8_t prefix,
     const uint8_t digest[WALLPAPER_SHA256_BYTES])
 {
     assert(fake_wallpaper_storage_stage_zero_padded_blob(
         &fixture->backend, WALLPAPER_REPOSITORY_STAGING_KEY,
-        &prefix, sizeof(prefix), length));
+        &prefix, sizeof(prefix), TEST_ANIMATION_TOTAL_LENGTH));
     assert(eebadge_blob_sync(
         &fixture->blobs, WALLPAPER_REPOSITORY_STAGING_KEY));
     const wallpaper_repository_media_t media = {
@@ -3734,7 +3734,7 @@ static uint32_t repository_seed_animation(
     uint32_t item_id = 0U;
     assert(wallpaper_repository_commit_verified_media_staging(
         &fixture->repository, WALLPAPER_REPOSITORY_STAGING_KEY,
-        title, length, digest, &media, &item_id));
+        title, TEST_ANIMATION_TOTAL_LENGTH, digest, &media, &item_id));
     return item_id;
 }
 
@@ -3841,16 +3841,18 @@ static void initialize_repository_transfer_fixture(
 {
     initialize_repository_fixture(fixture);
     assert(repository_seed_animation(
-               fixture, "Exact", 'x', TEST_ANIMATION_TOTAL_LENGTH,
+               fixture, "Exact", 'x',
                k_animation_canonical_x_digest) == 1U);
     assert(repository_seed_animation(
-               fixture, "Victim", 'y', 200U,
-               k_eight_zero_digest) == 2U);
+               fixture, "Victim", 'y',
+               k_animation_canonical_y_digest) == 2U);
     fixture->selected_item_id = repository_seed_animation(
-        fixture, "Selected", 'z', 104U, k_zero_digest);
+        fixture, "Selected", 'z', k_animation_canonical_z_digest);
     assert(fixture->selected_item_id == 3U);
     fake_wallpaper_storage_set_geometry(
-        &fixture->backend, UINT64_C(65908));
+        &fixture->backend,
+        UINT64_C(4) * TEST_ANIMATION_TOTAL_LENGTH +
+            WALLPAPER_REPOSITORY_RESERVE_BYTES - UINT64_C(140));
     initialize_repository_transfer_service(fixture);
 }
 
@@ -4003,13 +4005,8 @@ static void test_service_repository_disconnect_abort_retry_preserves_duplicate(v
 
     (void)repository_begin_and_publish(
         &fixture, SECOND_TRANSFER_ID, &begin, 14U);
-    static const uint8_t content[104] = {'x'};
-    wallpaper_data_frame_t data = data_frame(
-        SECOND_TRANSFER_ID, 0U, content, sizeof(content));
-    data.version = WALLPAPER_PROTOCOL_VERSION_V2;
-    assert_data_accepted_without_status(
-        wallpaper_transfer_service_data(
-            &fixture.service, owner_a(), &data, 15U));
+    repository_send_upload(
+        &fixture, SECOND_TRANSFER_ID, begin.total_length, true);
     repository_event_reset(&fixture);
     const wallpaper_status_frame_t committed = repository_handle_commit(
         &fixture, SECOND_TRANSFER_ID,
@@ -4240,8 +4237,8 @@ static void test_real_repository_canonical_preflight_failures_preserve_staging(v
         repository_transfer_fixture_t fixture;
         initialize_repository_fixture(&fixture);
         assert(repository_seed_animation(
-                   &fixture, "Animation", 'x', 104U,
-                   k_animation_104_x_digest) == 1U);
+                   &fixture, "Animation", 'x',
+                   k_animation_canonical_x_digest) == 1U);
         const wallpaper_manifest_t manifest_before =
             fixture.repository.manifest;
         assert(fake_wallpaper_storage_remove_blob(
@@ -4293,8 +4290,8 @@ static void test_real_worker_rollback_failure_reports_unconfirmed_staging(void)
     repository_transfer_fixture_t fixture;
     initialize_repository_fixture(&fixture);
     fixture.selected_item_id = repository_seed_animation(
-        &fixture, "Selected", 'x', 104U,
-        k_animation_104_x_digest);
+        &fixture, "Selected", 'x',
+        k_animation_canonical_x_digest);
     assert(fixture.selected_item_id == 1U);
     fake_wallpaper_storage_set_geometry(
         &fixture.backend, UINT64_C(7) * 1024U * 1024U);
@@ -4368,8 +4365,8 @@ static void test_real_worker_new_content_publish_failures_restore_staging(void)
         repository_transfer_fixture_t fixture;
         initialize_repository_fixture(&fixture);
         fixture.selected_item_id = repository_seed_animation(
-            &fixture, "Selected", 'x', 104U,
-            k_animation_104_x_digest);
+            &fixture, "Selected", 'x',
+            k_animation_canonical_x_digest);
         assert(fixture.selected_item_id == 1U);
         fake_wallpaper_storage_set_geometry(
             &fixture.backend, UINT64_C(7) * 1024U * 1024U);
@@ -4430,8 +4427,8 @@ static void test_real_worker_selected_only_full_slot_rejects_begin(void)
     repository_transfer_fixture_t fixture;
     initialize_repository_fixture(&fixture);
     fixture.selected_item_id = repository_seed_animation(
-        &fixture, "Selected", 'x', 104U,
-        k_animation_104_x_digest);
+        &fixture, "Selected", 'x',
+        k_animation_canonical_x_digest);
     assert(fixture.selected_item_id == 1U);
     fixture.repository.config.custom_capacity = 1U;
     fake_wallpaper_storage_set_geometry(
@@ -4475,8 +4472,8 @@ static void test_real_worker_exhaustion_rejects_begin_before_eviction(void)
         repository_transfer_fixture_t fixture;
         initialize_repository_fixture(&fixture);
         assert(repository_seed_animation(
-                   &fixture, "Old", 'x', 104U,
-                   k_animation_104_x_digest) == 1U);
+                   &fixture, "Old", 'x',
+                   k_animation_canonical_x_digest) == 1U);
         if (exhaustion == 0U) {
             fixture.repository.item_id_exhausted = true;
             fixture.repository.manifest.next_item_id = UINT32_MAX;
@@ -4489,7 +4486,8 @@ static void test_real_worker_exhaustion_rejects_begin_before_eviction(void)
             WALLPAPER_CANONICAL_TOTAL_LENGTH +
             WALLPAPER_REPOSITORY_RESERVE_BYTES;
         fake_wallpaper_storage_set_geometry(
-            &fixture.backend, 104U + required - 50U);
+            &fixture.backend,
+            TEST_ANIMATION_TOTAL_LENGTH + required - 50U);
         fixture.upload_prefix = k_zero_prefix;
         fixture.upload_prefix_length = sizeof(k_zero_prefix);
         initialize_repository_transfer_service(&fixture);
