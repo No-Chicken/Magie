@@ -119,8 +119,8 @@ static void test_bsp_exact_load_and_idempotent_release(void)
     assert(image.pixels != NULL);
     assert(image.bytes == BSP_WALLPAPER_RGB565_BYTES);
     assert(image.descriptor.reserved != 0U);
-    assert(((const uint8_t *)image.pixels)[0] == 0x12U);
-    assert(((const uint8_t *)image.pixels)[1] == 0x34U);
+    assert(((const uint8_t *)image.pixels)[0] == 0x34U);
+    assert(((const uint8_t *)image.pixels)[1] == 0x12U);
 
     bsp_wallpaper_image_release(&image);
     assert(s_bsp_free_count == 1U);

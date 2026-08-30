@@ -34,6 +34,7 @@ $storage = Get-Content -Raw -LiteralPath $storagePath
 $protocol = Get-Content -Raw -LiteralPath $protocolPath
 $partition = Get-Content -Raw -LiteralPath $partitionPath
 $sdkconfig = Get-Content -Raw -LiteralPath $sdkconfigPath
+$sdkconfigLines = Get-Content -LiteralPath $sdkconfigPath
 
 if ($worker -match '\blv_[a-zA-Z0-9_]+\s*\(') {
     throw 'Animation decode worker must not call LVGL'
@@ -121,7 +122,7 @@ foreach ($contract in @(
 if ($partition -notmatch '(?m)^storage,\s+data,\s+spiffs,\s*,\s+7M,') {
     throw 'eebadge_v1 storage partition must remain exactly 7 MiB'
 }
-if ($sdkconfig -notmatch '(?m)^CONFIG_SPIFFS_PAGE_SIZE=512$') {
+if (-not ($sdkconfigLines -contains 'CONFIG_SPIFFS_PAGE_SIZE=512')) {
     throw 'SPIFFS page size must remain 512 bytes for audited usable capacity'
 }
 
