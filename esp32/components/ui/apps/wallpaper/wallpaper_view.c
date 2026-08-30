@@ -704,13 +704,23 @@ static void navigation_finish_active(
         s_navigation_active.target;
     const wallpaper_navigation_terminal_notification_t notification =
         navigation_terminal_once(captured, result);
+    const bool interaction_active = s_interaction_active;
+    void (*const interaction_complete)(void *context) =
+        interaction_active && s_callbacks != NULL
+            ? s_callbacks->interaction_complete : NULL;
+    void *const interaction_context =
+        interaction_active && s_callbacks != NULL
+            ? s_callbacks->context : NULL;
     navigation_clear_active();
     navigation_stop_local(promote, &target);
-    complete_interaction();
+    s_interaction_active = false;
+    navigation_dispatch_terminal(&notification);
+    if (interaction_complete != NULL) {
+        interaction_complete(interaction_context);
+    }
     if (show_footer_feedback) {
         footer_show_after_horizontal_settle();
     }
-    navigation_dispatch_terminal(&notification);
 }
 
 static bool navigation_animation_context_matches(
