@@ -170,21 +170,35 @@ function Get-EEBadgeSourceDigest {
         [IO.Path]::DirectorySeparatorChar,
         [IO.Path]::AltDirectorySeparatorChar)
     $excluded = '(?i)^(?:\.git|\.toolchain|\.cache|build(?:-(?:v1|s3))?|artifacts|managed_components)(?:/|$)|^(?:dependencies\.lock(?:\.eebadge_(?:v1|s3))?|sdkconfig(?:\.(?:v1|s3))?(?:\.old)?)$'
-    $paths = @(
-        Get-ChildItem -LiteralPath $root -Recurse -File -Force |
-            ForEach-Object {
-                $relative = $_.FullName.Substring($root.Length).TrimStart(
-                    [IO.Path]::DirectorySeparatorChar,
-                    [IO.Path]::AltDirectorySeparatorChar).Replace('\', '/')
-                if ($relative -notmatch $excluded) {
-                    [pscustomobject]@{
-                        Relative = $relative
-                        FullName = $_.FullName
-                    }
-                }
-            } |
-            Sort-Object Relative
+    $gitPaths = @(
+        & git -c core.quotepath=false -C $root ls-files `
+            --cached --others --exclude-standard -- 2>$null
     )
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not resolve the EEBadge Git source set'
+    }
+
+    $paths = [Collections.Generic.List[object]]::new()
+    foreach ($gitPath in $gitPaths) {
+        if ($null -eq $gitPath -or $gitPath.Length -eq 0) {
+            continue
+        }
+        $relative = $gitPath.Replace('\', '/')
+        if ($relative -match $excluded) {
+            continue
+        }
+        $fullName = Join-Path $root $relative
+        if (Test-Path -LiteralPath $fullName -PathType Leaf) {
+            $paths.Add([pscustomobject]@{
+                Relative = $relative
+                FullName = $fullName
+            })
+        }
+    }
+    $paths.Sort([Comparison[object]]{
+        param($left, $right)
+        [StringComparer]::Ordinal.Compare($left.Relative, $right.Relative)
+    })
     $lines = foreach ($path in $paths) {
         "$($path.Relative)`0$(Get-EEBadgeSha256 -Path $path.FullName)"
     }
