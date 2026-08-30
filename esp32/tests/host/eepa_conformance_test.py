@@ -2,7 +2,10 @@
 """Adversarial tests for the independent, raw-only EEPA v2 utility."""
 from __future__ import annotations
 
+import ast
+import hashlib
 import importlib.util
+import json
 import struct
 import sys
 import unittest
@@ -16,8 +19,44 @@ assert SPEC is not None and SPEC.loader is not None
 eepa = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(eepa)
 
+FIXTURE_ROOT = (Path(__file__).parents[1] / "fixtures" /
+                "wallpaper-animation")
+VALID_FIXTURE = FIXTURE_ROOT / "eepa-two-frame-valid.bin"
+BAD_FRAME_CRC_FIXTURE = FIXTURE_ROOT / "eepa-bad-frame-crc.bin"
+TRANSFER_GOLDEN = FIXTURE_ROOT / "transfer-v2-golden.json"
+
 
 class RawV2PackageTest(unittest.TestCase):
+    def test_tracked_fixtures_have_frozen_bytes_and_hashes(self) -> None:
+        valid = VALID_FIXTURE.read_bytes()
+        bad_crc = BAD_FRAME_CRC_FIXTURE.read_bytes()
+        golden = TRANSFER_GOLDEN.read_bytes()
+
+        self.assertEqual(len(valid), 868_720)
+        self.assertEqual(hashlib.sha256(valid).hexdigest(),
+                         "af6becd9ecef3dbf89dcb4d8949e5d4b8ed85db45b724bc93d2d831f64c92f8f")
+        self.assertEqual(len(bad_crc), 868_720)
+        self.assertEqual(hashlib.sha256(bad_crc).hexdigest(),
+                         "3e3a4cdf7cda0ff558850a25ade8c5906638b4193aea80f1931298c5d850a2fd")
+        self.assertEqual(len(golden), 3_438_521)
+        self.assertEqual(hashlib.sha256(golden).hexdigest(),
+                         "75f7deedee8f6d0a88e43c6da1eebf027d7d4f04b7d3fbd4a033efd88cc0ec86")
+
+        self.assertEqual(struct.unpack_from("<I", valid, 36)[0],
+                         0x986784A3)
+        self.assertEqual(struct.unpack_from("<I", valid, 76)[0],
+                         0xCA02D5FC)
+        self.assertEqual(struct.unpack_from("<I", valid, 92)[0],
+                         0x285E9D43)
+        self.assertEqual(struct.unpack_from("<I", bad_crc, 92)[0],
+                         0x285E9D42)
+        self.assertEqual(eepa.inspect_bytes(valid)["frame_count"], 2)
+        with self.assertRaisesRegex(eepa.EepaError, "frame 1 CRC32"):
+            eepa.inspect_bytes(bad_crc)
+        trace = json.loads(golden.decode("utf-8"))
+        self.assertEqual(trace["package_sha256"],
+                         "af6becd9ecef3dbf89dcb4d8949e5d4b8ed85db45b724bc93d2d831f64c92f8f")
+
     def test_valid_two_frame_fixture_has_exact_raw_layout(self) -> None:
         package = eepa.build_fixture_bytes("valid")
         info = eepa.inspect_bytes(package)
@@ -110,6 +149,27 @@ class RawV2TransferTraceTest(unittest.TestCase):
                          eepa.hashlib.sha256(package).hexdigest())
         self.assertEqual(first["frames"][0]["kind"], "Capabilities")
         self.assertEqual(first["frames"][-1]["kind"], "COMMIT")
+
+    def test_tool_source_is_python_37_compatible(self) -> None:
+        source = TOOL.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(TOOL), feature_version=(3, 7))
+        incompatible_write_calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and
+            isinstance(node.func, ast.Attribute) and
+            node.func.attr == "write_text" and
+            any(keyword.arg == "newline" for keyword in node.keywords)
+        ]
+        self.assertEqual(incompatible_write_calls, [],
+                         "Path.write_text(newline=...) requires Python 3.10")
+        builtin_generic_annotations = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Subscript) and
+            isinstance(node.value, ast.Name) and
+            node.value.id in {"list", "dict", "tuple", "set"}
+        ]
+        self.assertEqual(builtin_generic_annotations, [],
+                         "built-in generic annotations require Python 3.9")
 
 
 if __name__ == "__main__":

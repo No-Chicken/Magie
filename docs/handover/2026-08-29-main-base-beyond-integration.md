@@ -1,5 +1,11 @@
 # EEBadge FW main-base beyond 集成交接（2026-08-29）
 
+> Historical, non-normative integration snapshot. It records the repository
+> state and verification facts as of 2026-08-29. Current animation work is
+> superseded by `docs/protocols/wallpaper-animation-package-v2.md` and the
+> animation clauses in `docs/protocols/wallpaper-transfer-v2.md`; current
+> tooling and tests must not route through this handoff.
+
 ## 1. 仓库与分支
 
 - 仓库：`git@github.com:No-Chicken/EEBadge.git`
@@ -111,4 +117,8 @@ git log -1 --oneline --decorate
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/run-tests.ps1 -Suite all
 ```
 
-任何后续合并或发布前，先确认 Wallpaper 单一所有权、BLE v2 wire contract、EEPA v1 格式和 NVS/storage 安全边界没有被改变。
+任何当前的后续合并或发布前，应以
+`docs/protocols/wallpaper-animation-package-v2.md` 和
+`docs/protocols/wallpaper-transfer-v2.md` 的冻结契约为准，确认 Wallpaper
+单一所有权、raw EEPA v2、BLE v2 wire contract 和 NVS/storage 安全边界没有被改变。
+本文正文中关于 EEPA v1 的描述仅记录 2026-08-29 当时状态，不再构成当前验收要求。

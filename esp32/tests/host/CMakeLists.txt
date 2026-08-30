@@ -783,11 +783,23 @@ target_compile_features(wallpaper_animation_package_test PRIVATE c_std_11)
 target_compile_options(wallpaper_animation_package_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(wallpaper_animation_package_test PRIVATE
     ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
+set(WALLPAPER_ANIMATION_VALID_FIXTURE
+    "${EEBADGE_PROJECT_ROOT}/tests/fixtures/wallpaper-animation/eepa-two-frame-valid.bin")
+set(WALLPAPER_ANIMATION_BAD_CRC_FIXTURE
+    "${EEBADGE_PROJECT_ROOT}/tests/fixtures/wallpaper-animation/eepa-bad-frame-crc.bin")
 add_custom_target(wallpaper_animation_package_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_animation_package_test>
-    DEPENDS wallpaper_animation_package_test)
+        "${WALLPAPER_ANIMATION_VALID_FIXTURE}"
+        "${WALLPAPER_ANIMATION_BAD_CRC_FIXTURE}"
+    DEPENDS
+        wallpaper_animation_package_test
+        "${WALLPAPER_ANIMATION_VALID_FIXTURE}"
+        "${WALLPAPER_ANIMATION_BAD_CRC_FIXTURE}"
+    VERBATIM)
 add_test(NAME wallpaper_animation_package_test
-    COMMAND wallpaper_animation_package_test)
+    COMMAND $<TARGET_FILE:wallpaper_animation_package_test>
+        "${WALLPAPER_ANIMATION_VALID_FIXTURE}"
+        "${WALLPAPER_ANIMATION_BAD_CRC_FIXTURE}")
 
 add_executable(wallpaper_animation_core_test
     wallpaper_animation_core_test.c

@@ -475,8 +475,6 @@ $sdkconfigV1Path = Join-Path $espRoot 'sdkconfig.v1'
 $sdkconfigS3Path = Join-Path $espRoot 'sdkconfig.s3'
 $protocolDocumentPath = Join-Path $repoRoot (
     'docs/protocols/wallpaper-rebind-v1.md')
-$handoffPath = Join-Path $repoRoot (
-    'docs/handover/2026-08-07-animated-wallpaper-flutter-handoff.md')
 $architecturePath = Join-Path $repoRoot (
     'docs/architecture/firmware-architecture.md')
 
@@ -492,7 +490,6 @@ $sdkconfig = Read-Utf8File $sdkconfigPath
 $sdkconfigV1 = Read-Utf8File $sdkconfigV1Path
 $sdkconfigS3 = Read-Utf8File $sdkconfigS3Path
 $protocolDocument = Read-Utf8File $protocolDocumentPath
-$handoff = Read-Utf8File $handoffPath
 $architecture = Read-Utf8File $architecturePath
 $transactionFacts = Assert-ProductionTransactionSemantics $service
 $cancelNonceFacts = Assert-ProductionCancelNonceSemantics $session
@@ -730,22 +727,22 @@ foreach ($hex in $goldenHex) {
 $reviewFailures = [Collections.Generic.List[string]]::new()
 $reviewProtocol = [regex]::Replace(
     $protocolDocument.Replace('`', ''), '\s+', ' ')
-$reviewHandoff = [regex]::Replace(
-    $handoff.Replace('`', ''), '\s+', ' ')
+$reviewCompanion = [regex]::Replace(
+    $protocolDocument.Replace('`', ''), '\s+', ' ')
 $reviewArchitecture = [regex]::Replace(
     $architecture.Replace('`', ''), '\s+', ' ')
 foreach ($requirement in @(
         @{ Text = $reviewProtocol; Needle = 'Before durable Owner commit, timeout, cancel, disconnect, pairing/security failure, and persistence/authorization failure preserve or restore the old Owner and bond.'; Code = 'OWNER_PRECOMMIT' },
         @{ Text = $reviewProtocol; Needle = 'After the new Owner is durably persisted, authorized, and marked OWNER_COMMITTED, cleanup failure may report ERROR/INTERNAL while the new Owner remains authoritative.'; Code = 'OWNER_POSTCOMMIT' },
-        @{ Text = $reviewHandoff; Needle = 'Do not interpret every ERROR as proof that the old Owner remains authoritative.'; Code = 'FLUTTER_ERROR_OWNER' },
-        @{ Text = $reviewHandoff; Needle = 'const int rebindOpcodeRequest = 0x01;'; Code = 'DART_REQUEST_OPCODE' },
-        @{ Text = $reviewHandoff; Needle = 'const int rebindOpcodeCancel = 0x02;'; Code = 'DART_CANCEL_OPCODE' },
-        @{ Text = $reviewHandoff; Needle = 'bytes.setAll(0, const [0x45, 0x45, 0x50, 0x52]);'; Code = 'DART_MAGIC_OFFSETS' },
-        @{ Text = $reviewHandoff; Needle = 'request.setUint8(4, 0x01);'; Code = 'DART_VERSION_OFFSET' },
-        @{ Text = $reviewHandoff; Needle = 'request.setUint8(5, opcodeWire);'; Code = 'DART_BYTE5' },
-        @{ Text = $reviewHandoff; Needle = 'request.setUint16(6, 16, Endian.little);'; Code = 'DART_LENGTH_OFFSET' },
-        @{ Text = $reviewHandoff; Needle = 'bytes.setRange(8, 24, nonce);'; Code = 'DART_NONCE_OFFSET' },
-        @{ Text = $reviewHandoff; Needle = 'request.setUint32(24, crc32IsoHdlc(bytes.sublist(0, 24)), Endian.little);'; Code = 'DART_CRC_OFFSET' },
+        @{ Text = $reviewCompanion; Needle = 'Do not interpret every ERROR as proof that the old Owner remains authoritative.'; Code = 'COMPANION_ERROR_OWNER' },
+        @{ Text = $reviewCompanion; Needle = 'const int rebindOpcodeRequest = 0x01;'; Code = 'DART_REQUEST_OPCODE' },
+        @{ Text = $reviewCompanion; Needle = 'const int rebindOpcodeCancel = 0x02;'; Code = 'DART_CANCEL_OPCODE' },
+        @{ Text = $reviewCompanion; Needle = 'bytes.setAll(0, const [0x45, 0x45, 0x50, 0x52]);'; Code = 'DART_MAGIC_OFFSETS' },
+        @{ Text = $reviewCompanion; Needle = 'request.setUint8(4, 0x01);'; Code = 'DART_VERSION_OFFSET' },
+        @{ Text = $reviewCompanion; Needle = 'request.setUint8(5, opcodeWire);'; Code = 'DART_BYTE5' },
+        @{ Text = $reviewCompanion; Needle = 'request.setUint16(6, 16, Endian.little);'; Code = 'DART_LENGTH_OFFSET' },
+        @{ Text = $reviewCompanion; Needle = 'bytes.setRange(8, 24, nonce);'; Code = 'DART_NONCE_OFFSET' },
+        @{ Text = $reviewCompanion; Needle = 'request.setUint32(24, crc32IsoHdlc(bytes.sublist(0, 24)), Endian.little);'; Code = 'DART_CRC_OFFSET' },
         @{ Text = $reviewProtocol; Needle = 'A pending terminal result is handled first as BUSY; during the identity-collision rollback fence, an exact matching CANCEL requests disconnect/rollback, a REQUEST returns BUSY, and other requests may be suppressed before session arbitration.'; Code = 'CANCEL_BARRIERS' },
         @{ Text = $reviewProtocol; Needle = 'The status nonce field is structurally always 16 bytes, but it is not universally nonzero or matching.'; Code = 'STATUS_NONCE_STRUCTURE' },
         @{ Text = $reviewProtocol; Needle = 'An exact-length malformed request may produce an error status whose echoed nonce is all zero.'; Code = 'STATUS_ZERO_NONCE' },
@@ -754,7 +751,7 @@ foreach ($requirement in @(
         @{ Text = $reviewProtocol; Needle = $transactionFacts.CommittedFailure; Code = 'PRODUCTION_COMMITTED_FAILURE' },
         @{ Text = $reviewProtocol; Needle = 'Outside pending-terminal and identity-collision barriers, a stale or nonmatching CANCEL that reaches ordinary active-session arbitration returns the current active status unchanged.'; Code = 'CANCEL_ORDINARY_SCOPE' },
         @{ Text = $reviewProtocol; Needle = $cancelNonceFacts.OrdinaryCancel; Code = 'CANCEL_ACTIVE_NONCE' },
-        @{ Text = $reviewHandoff; Needle = $cancelNonceFacts.FlutterCancel; Code = 'FLUTTER_CANCEL_NONCE' },
+        @{ Text = $reviewCompanion; Needle = $cancelNonceFacts.FlutterCancel; Code = 'COMPANION_CANCEL_NONCE' },
         @{ Text = $reviewArchitecture; Needle = 'The worker may journal and arm the current connection descriptor before a later accepted IDENTITY_RESOLVED event migrates it to a distinct resolved identity or enters the previous-Owner collision rollback fence.'; Code = 'ARCH_RPA_ORDER' },
         @{ Text = $reviewArchitecture; Needle = 'After the new Owner is durably written, the exact current connection is authorized, and OWNER_COMMITTED is verified, rollback is no longer permitted.'; Code = 'ARCH_POSTCOMMIT' },
         @{ Text = $reviewArchitecture; Needle = 'Failure to delete the distinct old bond, abort staging, or clear the journal publishes terminal ERROR/INTERNAL while the persisted new Owner remains the sole logical authority'; Code = 'ARCH_CLEANUP_ERROR' })) {
@@ -762,7 +759,7 @@ foreach ($requirement in @(
         $reviewFailures.Add($requirement.Code)
     }
 }
-if ($handoff -match '(?m)^\s*(?:final|var|return)?.*\bopcode\.index\b') {
+if ($protocolDocument -match '(?m)^\s*(?:final|var|return)?.*\bopcode\.index\b') {
     $reviewFailures.Add('DART_ENUM_INDEX_FORBIDDEN')
 }
 if ($reviewFailures.Count -ne 0) {
@@ -782,7 +779,6 @@ foreach ($required in @(
     Assert-Contains $protocolFlat $required "Protocol rule missing: $required"
 }
 Assert-NoContradictoryRebindText $protocolDocument
-Assert-NoContradictoryRebindText $handoff
 Assert-NoContradictoryRebindText $architecture
 
 $exactOrder = @'
@@ -798,18 +794,20 @@ wait for matching SUCCEEDED
 disconnect, reconnect, rediscover encrypted characteristics
 read Capabilities and issue the existing v1/v2 QUERY
 '@
-Assert-Contains ($handoff -replace "`r`n?", "`n") `
+Assert-Contains ($protocolDocument -replace "`r`n?", "`n") `
     ($exactOrder.Trim() -replace "`r`n?", "`n") `
-    'Flutter rebind executable order is incomplete or reordered'
-$handoffFlat = [regex]::Replace($handoff.Replace('`', ''), '\s+', ' ')
-foreach ($handoffNeedle in @(
+    'Companion rebind executable order is incomplete or reordered'
+$companionFlat = [regex]::Replace(
+    $protocolDocument.Replace('`', ''), '\s+', ' ')
+foreach ($companionNeedle in @(
         'ByteData.setUint16(offset, value, Endian.little)',
         'ByteData.setUint32(offset, value, Endian.little)',
         'Local removeBond does not change the device Owner',
         'device busy or Wallpaper not open',
         'Production capability negotiation replaces local defaults',
         'Missing Rebind characteristic means unsupported firmware')) {
-    Assert-Contains $handoffFlat $handoffNeedle "Flutter handoff rule missing: $handoffNeedle"
+    Assert-Contains $companionFlat $companionNeedle `
+        "Companion protocol rule missing: $companionNeedle"
 }
 
 $architectureFlat = [regex]::Replace(
@@ -830,22 +828,31 @@ foreach ($architectureNeedle in @(
         "Architecture rebind rule missing: $architectureNeedle"
 }
 
-$handoffRows = Get-MarkdownRows $handoff
-$hashBindings = [ordered]@{
-    'esp32/components/app/services/wallpaper/wallpaper_rebind_protocol.h' = $protocolHeaderPath
-    'esp32/components/app/services/wallpaper/wallpaper_rebind_protocol.c' = $protocolSourcePath
-    'docs/protocols/wallpaper-rebind-v1.md' = $protocolDocumentPath
+$handoverRoot = Join-Path $repoRoot (Join-Path 'docs' 'handover')
+$nonNormativeHandoffs = @(
+    Get-ChildItem -LiteralPath $handoverRoot -File -Filter '*.md' |
+        Where-Object {
+            (Read-Utf8File $_.FullName) -match
+                '(?i)historical,\s+non-normative'
+        }
+)
+$currentTestReferences = [Collections.Generic.List[string]]::new()
+foreach ($testFile in Get-ChildItem -LiteralPath (Join-Path $espRoot 'tests') `
+        -Recurse -File | Where-Object {
+            $_.Extension -in @('.ps1', '.psm1', '.py', '.c', '.h', '.txt')
+        }) {
+    $testText = [IO.File]::ReadAllText(
+        $testFile.FullName, [Text.Encoding]::UTF8)
+    foreach ($handoffFile in $nonNormativeHandoffs) {
+        $forward = 'docs' + '/' + 'handover' + '/' + $handoffFile.Name
+        $backward = 'docs' + '\' + 'handover' + '\' + $handoffFile.Name
+        if ($testText.Contains($forward) -or $testText.Contains($backward)) {
+            $currentTestReferences.Add($testFile.FullName)
+        }
+    }
 }
-foreach ($binding in $hashBindings.GetEnumerator()) {
-    $row = @($handoffRows | Where-Object {
-            $_.Count -eq 2 -and $_[0] -ceq $binding.Key })
-    if ($row.Count -ne 1 -or $row[0][1] -cnotmatch '^[0-9a-f]{64}$') {
-        throw "Missing lowercase SHA-256 binding: $($binding.Key)"
-    }
-    $actual = (Get-FileHash -LiteralPath $binding.Value -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($row[0][1] -cne $actual) {
-        throw "SHA-256 binding mismatch for $($binding.Key)"
-    }
+if ($currentTestReferences.Count -ne 0) {
+    throw "Current tests reference non-normative handoff: $($currentTestReferences -join ', ')"
 }
 
 Write-Output (

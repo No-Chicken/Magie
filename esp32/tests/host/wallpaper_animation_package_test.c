@@ -1,6 +1,8 @@
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "eebadge/wallpaper_animation.h"
@@ -24,6 +26,28 @@ typedef struct {
 
 static package_builder_t s_package;
 static uint8_t s_frame[WALLPAPER_ANIMATION_FRAME_BYTES];
+
+static bool load_tracked_package(const char *path, package_builder_t *package)
+{
+    FILE *file = fopen(path, "rb");
+    if (file == NULL || fseek(file, 0L, SEEK_END) != 0) {
+        if (file != NULL) {
+            fclose(file);
+        }
+        return false;
+    }
+    const long length = ftell(file);
+    if (length < 0L || (uint64_t)length > sizeof(package->bytes) ||
+        fseek(file, 0L, SEEK_SET) != 0) {
+        fclose(file);
+        return false;
+    }
+    package->length = (uint32_t)length;
+    const bool complete =
+        fread(package->bytes, 1U, package->length, file) == package->length;
+    const bool closed = fclose(file) == 0;
+    return complete && closed;
+}
 
 static size_t memory_read_at(void *ctx, uint32_t offset, uint8_t *bytes,
                              size_t length)
@@ -171,6 +195,54 @@ static void test_valid_two_frame_package_and_direct_read(void)
     s_package.bytes[4] = 1U;
     assert(wallpaper_animation_read_header(&source, &header) ==
            WALLPAPER_ANIMATION_UNSUPPORTED_VERSION);
+}
+
+static void test_tracked_raw_v2_fixtures(const char *valid_path,
+                                         const char *bad_crc_path)
+{
+    memory_source_t memory;
+    wallpaper_animation_directory_t directory = {0};
+
+    assert(load_tracked_package(valid_path, &s_package));
+    assert(s_package.length == UINT32_C(868720));
+    wallpaper_animation_source_t source = memory_source(&memory, &s_package);
+    assert(wallpaper_animation_read_directory(&source, &directory) ==
+           WALLPAPER_ANIMATION_OK);
+    assert(directory.header.version == 2U);
+    assert(directory.header.frame_count == 2U);
+    assert(directory.header.total_duration_ticks == 200U);
+    assert(directory.header.payload_offset == 96U);
+    assert(directory.header.total_length == UINT32_C(868720));
+    assert(directory.frames[0].offset == 96U);
+    assert(directory.frames[0].length == WALLPAPER_ANIMATION_FRAME_BYTES);
+    assert(directory.frames[0].duration_ticks == 100U);
+    assert(directory.frames[1].offset == UINT32_C(434408));
+    assert(directory.frames[1].length == WALLPAPER_ANIMATION_FRAME_BYTES);
+    assert(directory.frames[1].duration_ticks == 100U);
+
+    assert(wallpaper_animation_read_frame(
+               &source, &directory, 0U, s_frame, sizeof(s_frame)) ==
+           WALLPAPER_ANIMATION_OK);
+    for (size_t index = 0U; index < sizeof(s_frame); ++index) {
+        assert(s_frame[index] == 0U);
+    }
+    assert(wallpaper_animation_read_frame(
+               &source, &directory, 1U, s_frame, sizeof(s_frame)) ==
+           WALLPAPER_ANIMATION_OK);
+    assert(s_frame[0] == 0x00U);
+    assert(s_frame[1] == 0xf8U);
+    for (size_t index = 2U; index < sizeof(s_frame); ++index) {
+        assert(s_frame[index] == 0U);
+    }
+
+    assert(load_tracked_package(bad_crc_path, &s_package));
+    source = memory_source(&memory, &s_package);
+    memset(&directory, 0, sizeof(directory));
+    assert(wallpaper_animation_read_directory(&source, &directory) ==
+           WALLPAPER_ANIMATION_OK);
+    assert(wallpaper_animation_read_frame(
+               &source, &directory, 1U, s_frame, sizeof(s_frame)) ==
+           WALLPAPER_ANIMATION_FRAME_CRC_MISMATCH);
 }
 
 static void test_valid_twelve_frame_package(void)
@@ -389,8 +461,13 @@ static void test_frame_crc_and_argument_rejections(void)
            WALLPAPER_ANIMATION_FRAME_INVALID);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc != 3) {
+        fprintf(stderr, "usage: %s VALID_EEPA BAD_FRAME_CRC_EEPA\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    test_tracked_raw_v2_fixtures(argv[1], argv[2]);
     test_valid_two_frame_package_and_direct_read();
     test_valid_twelve_frame_package();
     test_directory_seal_ignores_destination_padding();

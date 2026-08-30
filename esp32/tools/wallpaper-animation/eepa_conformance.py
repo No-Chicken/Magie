@@ -11,6 +11,7 @@ import struct
 import sys
 import zlib
 from pathlib import Path
+from typing import List
 
 WIDTH = HEIGHT = 466
 STRIDE = 932
@@ -54,7 +55,7 @@ def canonical_total_length(frame_count: int) -> int:
     return canonical_payload_offset(frame_count) + frame_count * FRAME_BYTES
 
 
-def _raw_frames(frame_count: int) -> list[bytes]:
+def _raw_frames(frame_count: int) -> List[bytes]:
     black = bytes(FRAME_BYTES)
     red_first_pixel = b"\x00\xf8" + bytes(FRAME_BYTES - 2)
     return [black, red_first_pixel] + [black] * (frame_count - 2)
@@ -296,8 +297,9 @@ def command_make_trace(args: argparse.Namespace) -> int:
     try:
         trace = trace_for(Path(args.package).read_bytes(), args.name,
                           args.chunk_size, args.transfer_id)
-        Path(args.output).write_text(stable_json(trace), encoding="utf-8",
-                                     newline="\n")
+        with Path(args.output).open("w", encoding="utf-8",
+                                    newline="\n") as output:
+            output.write(stable_json(trace))
     except (OSError, EepaError, struct.error, UnicodeError,
             ValueError) as error:
         print(f"EEPA_TRACE_ERROR: {error}", file=sys.stderr)

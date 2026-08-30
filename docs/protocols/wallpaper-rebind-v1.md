@@ -246,3 +246,76 @@ request-driven rebind. The APP must show an upgrade requirement and must not
 fall back to an unauthenticated Control write. Production capability
 negotiation after successful encrypted reconnection replaces all local default
 capabilities.
+
+## Companion implementation contract
+
+The companion must execute this exact order:
+
+```text
+connect while Wallpaper is open
+discover A7E50007-7D3B-4F62-8A71-42E0C6B2E001
+subscribe Notify
+generate a cryptographically random nonzero 16-byte nonce
+write REQUEST with response
+wait for matching ARMED
+call createBond() on the same connection
+confirm the device-displayed code before the original deadline
+wait for matching SUCCEEDED
+disconnect, reconnect, rediscover encrypted characteristics
+read Capabilities and issue the existing v1/v2 QUERY
+```
+
+Missing Rebind characteristic means unsupported firmware; show an upgrade
+requirement and do not fall back to unauthenticated Control. Map connection
+failure to `device busy or Wallpaper not open`. Local `removeBond` does not
+change the device Owner. Production capability negotiation replaces local
+defaults after encrypted/MITM reconnection and handle rediscovery.
+
+When decoding a CANCEL result during an active session, do not require every
+status nonce to equal the just-sent CANCEL nonce: an ordinary stale or
+nonmatching CANCEL returns the active transaction nonce. Do not interpret every
+ERROR as proof that the old Owner remains authoritative. A matching SUCCEEDED
+proves the new Owner; after ERROR/INTERNAL, reconnect and probe Owner-only
+Capabilities and QUERY access before reporting authority.
+
+Wire values must remain independent of widget state. Map semantic opcodes
+explicitly and never serialize an enum's numeric index. The following Dart-shaped codec
+is normative for byte offsets and endian operations:
+
+```dart
+enum RebindOpcode { request, cancel }
+
+void putU16(ByteData b, int offset, int value) =>
+    b.setUint16(offset, value, Endian.little);
+void putU32(ByteData b, int offset, int value) =>
+    b.setUint32(offset, value, Endian.little);
+
+const int rebindOpcodeRequest = 0x01;
+const int rebindOpcodeCancel = 0x02;
+
+Uint8List encodeRebindRequest(RebindOpcode opcode, Uint8List nonce) {
+  if (nonce.length != 16 || nonce.every((byte) => byte == 0)) {
+    throw ArgumentError('nonce must be 16 bytes and nonzero');
+  }
+  final request = ByteData(28);
+  final bytes = request.buffer.asUint8List();
+  bytes.setAll(0, const [0x45, 0x45, 0x50, 0x52]);
+  request.setUint8(4, 0x01);
+  final opcodeWire = switch (opcode) {
+    RebindOpcode.request => rebindOpcodeRequest,
+    RebindOpcode.cancel => rebindOpcodeCancel,
+  };
+  request.setUint8(5, opcodeWire);
+  request.setUint16(6, 16, Endian.little);
+  bytes.setRange(8, 24, nonce);
+  request.setUint32(24, crc32IsoHdlc(bytes.sublist(0, 24)), Endian.little);
+  return bytes;
+}
+```
+
+Encoder fields use `ByteData.setUint16(offset, value, Endian.little)` and
+`ByteData.setUint32(offset, value, Endian.little)`; decoding uses matching
+little-endian getters. The request encoder must produce exactly 28 bytes. The
+status decoder accepts exactly 32 bytes only after validating magic, version,
+payload length 20, state/error ranges, remaining seconds `0..30`, and CRC over
+bytes 0 through 27.
