@@ -54,6 +54,7 @@ idf_component_register(
         "pages/ui_page_startup.c"
         "pages/ui_page_home.c"
         "pages/ui_page_home_panel.c"
+        "pages/ui_page_gif.c"
         "pages/ui_page_shutdown.c"
         "pages/ui_page_settings.c"
         "fonts/font_cjk_36.c"
@@ -71,4 +72,7 @@ idf_component_register(
         "pages"
         "fonts"
         "images"
-    REQUIRES lvgl bsp_eebadge app_bridge svc)
+    REQUIRES lvgl bsp_eebadge app_bridge svc
+    # gif_player 只被 pages/ui_page_gif.c 用到，不出现在 ui 的任何公开头文件里。
+    # esp_timer 同理：GIF 页用 esp_timer_get_time() 当播放节奏的基准时钟。
+    PRIV_REQUIRES gif_player esp_timer)

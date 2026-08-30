@@ -9,3 +9,5 @@ SELFTEST_RUNNING,Testing...,检测中...,テスト中...
 SELFTEST_RERUN,Run again,重新检测,再テスト
 TOUCH_CHECK,Touch here to test,点此测试触摸,ここをタッチ
 SLIDE_TO_POWER_OFF,Slide to power off,滑动关机,スライドで電源オフ
+GIF_NONE,No animation stored,未存入动画,アニメ未保存
+GIF_EXIT_HINT,Long press to exit,长按退出,長押しで戻る

@@ -21,3 +21,5 @@ sdkconfig.old
 .clangd
 
 __pycache__/
+/*.bat
+/*.sh

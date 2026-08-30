@@ -131,6 +131,27 @@ static void build_wallpapers(lv_obj_t *screen)
 
 #endif /* CONFIG_EEBADGE_UI_DEMO_WALLPAPERS */
 
+/* 长按 -> GIF 页。用 push 而不是 goto，这样 GIF 页长按退出时 pop 就能回到
+   这里，「返回」的语义和进来的路径是对称的。
+
+   抽屉开着或正在跟手时不响应：那时候用户的意图是操作抽屉，把手指多停一会儿
+   就跳走会很意外。
+
+   挂在抽屉视口上而不是 screen 上：视口铺满 parent 且始终可点击，会盖掉排在
+   它之前的兄弟对象的点击（lv_lib_sheet.h 顶部的约束），所以挂在 screen 上的
+   长按永远收不到。
+
+   这是临时入口，只为把 GIF 模块跑起来验证。正式入口（设置项、图库之类）等 UI
+   和业务定下来再换，届时删掉这个回调即可，GIF 页本身不用动。 */
+static void long_press_cb(lv_event_t *e)
+{
+    (void)e;
+    if (lv_lib_sheet_is_open(s_sheet) || lv_lib_sheet_is_dragging(s_sheet)) {
+        return;
+    }
+    lv_lib_pm_push("gif");
+}
+
 static void build(lv_obj_t *screen)
 {
     ui_style_screen(screen);
@@ -142,6 +163,8 @@ static void build(lv_obj_t *screen)
        视口的直接子对象都是吸附点。 */
     s_sheet = lv_lib_sheet_create(screen, SCREEN_W);
     s_panel = ui_page_home_panel_create(lv_lib_sheet_get_content(s_sheet));
+
+    lv_obj_add_event_cb(s_sheet, long_press_cb, LV_EVENT_LONG_PRESSED, NULL);
 }
 
 static void destroy(void)
