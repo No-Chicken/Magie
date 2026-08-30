@@ -6,8 +6,7 @@
 #include "eebadge/storage.h"
 
 #define WALLPAPER_MANIFEST_MAGIC UINT32_C(0x57504d46)
-#define WALLPAPER_MANIFEST_VERSION_V1 UINT16_C(1)
-#define WALLPAPER_MANIFEST_VERSION_V2 UINT16_C(2)
+#define WALLPAPER_MANIFEST_VERSION UINT16_C(2)
 
 static uint32_t crc32(const uint8_t *bytes, size_t length)
 {
@@ -116,20 +115,23 @@ bool wallpaper_repository_media_is_semantically_valid(
                media->duration_ticks == 0U &&
                byte_length == WALLPAPER_REPOSITORY_STATIC_BYTES;
     }
-    return media->kind == WALLPAPER_MEDIA_ANIMATION &&
-           media->package_version ==
-               WALLPAPER_REPOSITORY_ANIMATION_PACKAGE_VERSION &&
-           byte_length >= WALLPAPER_REPOSITORY_ANIMATION_MIN_BYTES &&
-           byte_length <= WALLPAPER_REPOSITORY_ANIMATION_MAX_BYTES &&
-           media->frame_count >=
-               WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAMES &&
-           media->frame_count <=
-               WALLPAPER_REPOSITORY_ANIMATION_MAX_FRAMES &&
-           media->duration_ticks >=
-               (uint32_t)media->frame_count *
-                   WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAME_TICKS &&
-           media->duration_ticks <=
-               WALLPAPER_REPOSITORY_ANIMATION_MAX_DURATION_TICKS;
+    if (media->kind != WALLPAPER_MEDIA_ANIMATION ||
+        media->package_version !=
+            WALLPAPER_REPOSITORY_ANIMATION_PACKAGE_VERSION ||
+        media->frame_count < WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAMES ||
+        media->frame_count > WALLPAPER_REPOSITORY_ANIMATION_MAX_FRAMES ||
+        media->duration_ticks <
+            (uint32_t)media->frame_count *
+                WALLPAPER_REPOSITORY_ANIMATION_MIN_FRAME_TICKS ||
+        media->duration_ticks >
+            WALLPAPER_REPOSITORY_ANIMATION_MAX_DURATION_TICKS) {
+        return false;
+    }
+    const uint32_t expected = UINT32_C(64) +
+        (uint32_t)media->frame_count * UINT32_C(16) +
+        (uint32_t)media->frame_count *
+            WALLPAPER_REPOSITORY_ANIMATION_FRAME_BYTES;
+    return byte_length == expected;
 }
 
 static void normalize_legacy_static_media(wallpaper_manifest_t *manifest)
@@ -252,7 +254,7 @@ bool wallpaper_manifest_encode(
     }
     memset(bytes, 0, WALLPAPER_MANIFEST_SERIALIZED_BYTES);
     put_u32(&bytes[0], WALLPAPER_MANIFEST_MAGIC);
-    put_u16(&bytes[4], WALLPAPER_MANIFEST_VERSION_V2);
+    put_u16(&bytes[4], WALLPAPER_MANIFEST_VERSION);
     put_u16(&bytes[6], encoded.item_count);
     put_u64(&bytes[8], encoded.generation);
     put_u32(&bytes[16], encoded.next_item_id);
@@ -287,22 +289,16 @@ bool wallpaper_manifest_decode(
         get_u32(&bytes[0]) != WALLPAPER_MANIFEST_MAGIC) {
         return false;
     }
-    const uint16_t version = get_u16(&bytes[4]);
-    const size_t item_bytes = version == WALLPAPER_MANIFEST_VERSION_V1
-        ? WALLPAPER_MANIFEST_V1_ITEM_BYTES : WALLPAPER_MANIFEST_ITEM_BYTES;
-    const size_t crc_offset = WALLPAPER_MANIFEST_HEADER_BYTES +
-        WALLPAPER_MANIFEST_MAX_ITEMS * item_bytes;
-    const size_t serialized_bytes = crc_offset + 4U;
-    if ((version != WALLPAPER_MANIFEST_VERSION_V1 &&
-         version != WALLPAPER_MANIFEST_VERSION_V2) ||
-        length != serialized_bytes) {
+    if (get_u16(&bytes[4]) != WALLPAPER_MANIFEST_VERSION ||
+        length != WALLPAPER_MANIFEST_SERIALIZED_BYTES) {
         return false;
     }
     uint8_t canonical[WALLPAPER_MANIFEST_SERIALIZED_BYTES];
-    memcpy(canonical, bytes, serialized_bytes);
-    const uint32_t expected = get_u32(&canonical[crc_offset]);
-    put_u32(&canonical[crc_offset], 0U);
-    if (crc32(canonical, serialized_bytes) != expected) {
+    memcpy(canonical, bytes, WALLPAPER_MANIFEST_SERIALIZED_BYTES);
+    const uint32_t expected = get_u32(
+        &canonical[WALLPAPER_MANIFEST_CRC_OFFSET]);
+    put_u32(&canonical[WALLPAPER_MANIFEST_CRC_OFFSET], 0U);
+    if (crc32(canonical, WALLPAPER_MANIFEST_SERIALIZED_BYTES) != expected) {
         return false;
     }
     wallpaper_manifest_t decoded;
@@ -315,9 +311,9 @@ bool wallpaper_manifest_decode(
     }
     const size_t unused_offset =
         WALLPAPER_MANIFEST_HEADER_BYTES +
-        decoded.item_count * item_bytes;
+        decoded.item_count * WALLPAPER_MANIFEST_ITEM_BYTES;
     for (size_t index = unused_offset;
-         index < crc_offset; ++index) {
+         index < WALLPAPER_MANIFEST_CRC_OFFSET; ++index) {
         if (bytes[index] != 0U) {
             return false;
         }
@@ -326,21 +322,17 @@ bool wallpaper_manifest_decode(
         wallpaper_manifest_item_t *item = &decoded.items[index];
         const uint8_t *record = &bytes[
             WALLPAPER_MANIFEST_HEADER_BYTES +
-            index * item_bytes];
+            index * WALLPAPER_MANIFEST_ITEM_BYTES];
         item->item_id = get_u32(&record[0]);
         item->byte_length = get_u32(&record[4]);
         memcpy(item->title, &record[8], sizeof(item->title));
         memcpy(item->subtitle, &record[40], sizeof(item->subtitle));
         memcpy(item->blob_key, &record[88], sizeof(item->blob_key));
         memcpy(item->digest, &record[120], sizeof(item->digest));
-        if (version == WALLPAPER_MANIFEST_VERSION_V1) {
-            item->media = k_static_media;
-        } else {
-            item->media.kind = record[152];
-            item->media.package_version = record[153];
-            item->media.frame_count = get_u16(&record[154]);
-            item->media.duration_ticks = get_u32(&record[156]);
-        }
+        item->media.kind = record[152];
+        item->media.package_version = record[153];
+        item->media.frame_count = get_u16(&record[154]);
+        item->media.duration_ticks = get_u32(&record[156]);
     }
     if (!manifest_is_semantically_valid(&decoded)) {
         return false;
