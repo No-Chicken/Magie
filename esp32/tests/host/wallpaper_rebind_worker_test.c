@@ -646,7 +646,7 @@ static void test_local_cancel_publishes_terminal_and_disconnects_candidate(void)
     initialize_worker_fixture(
         &service_fixture, &fake, &worker, true, &DISTINCT_CANDIDATE);
     assert(wallpaper_io_rebind_worker_reconcile_boot(&worker));
-    assert(wallpaper_io_rebind_worker_radio_start(&worker, 12U));
+    assert(wallpaper_io_rebind_worker_radio_start(&worker, 11U));
     wallpaper_io_rebind_event_t connected = worker_event(
         WALLPAPER_IO_REBIND_EVENT_CONNECTED, &DISTINCT_CANDIDATE);
     wallpaper_io_rebind_worker_handle_event(

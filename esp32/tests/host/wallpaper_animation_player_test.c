@@ -123,9 +123,9 @@ static uint32_t append_literal_tile(
     put_u16(s_package, offset + 4U, pixels);
     offset = encoded;
     while (produced < pixels) {
-        const uint16_t run = pixels - produced > 128U
-                                 ? 128U
-                                 : (uint16_t)(pixels - produced);
+        const uint16_t remaining = (uint16_t)(pixels - produced);
+        const uint16_t cap = 128U;
+        const uint16_t run = remaining > cap ? cap : remaining;
         s_package[offset++] = (uint8_t)(run - 1U);
         for (uint16_t index = 0U; index < run; ++index) {
             const uint16_t pixel =
