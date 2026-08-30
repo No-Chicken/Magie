@@ -189,6 +189,54 @@ static void test_valid_twelve_frame_package(void)
     assert(validated == 12U);
 }
 
+static void poison_directory_padding_and_inactive_frames(
+    wallpaper_animation_directory_t *directory)
+{
+    uint8_t *bytes = (uint8_t *)directory;
+    const size_t header_padding_start =
+        offsetof(wallpaper_animation_directory_t, header) +
+        offsetof(wallpaper_animation_header_t, version) + sizeof(uint8_t);
+    const size_t header_padding_end =
+        offsetof(wallpaper_animation_directory_t, header) +
+        offsetof(wallpaper_animation_header_t, frame_count);
+
+    memset(bytes + header_padding_start, UINT8_C(0xa5),
+           header_padding_end - header_padding_start);
+    for (uint16_t index = 0U;
+         index < directory->header.frame_count;
+         ++index) {
+        const size_t frame_base =
+            offsetof(wallpaper_animation_directory_t, frames) +
+            (size_t)index * sizeof(directory->frames[0]);
+        const size_t padding_start = frame_base +
+            offsetof(wallpaper_animation_frame_t, duration_ticks) +
+            sizeof(uint16_t);
+        const size_t padding_end = frame_base +
+            offsetof(wallpaper_animation_frame_t, crc32);
+        memset(bytes + padding_start, UINT8_C(0xa5),
+               padding_end - padding_start);
+    }
+    memset(&directory->frames[directory->header.frame_count], UINT8_C(0xa5),
+           (WALLPAPER_ANIMATION_MAX_FRAMES - directory->header.frame_count) *
+               sizeof(directory->frames[0]));
+}
+
+static void test_directory_seal_ignores_destination_padding(void)
+{
+    memory_source_t memory;
+    wallpaper_animation_directory_t directory;
+    build_package(&s_package, 2U, 100U);
+    wallpaper_animation_source_t source = memory_source(&memory, &s_package);
+
+    memset(&directory, UINT8_C(0xa5), sizeof(directory));
+    assert(wallpaper_animation_read_directory(&source, &directory) ==
+           WALLPAPER_ANIMATION_OK);
+    poison_directory_padding_and_inactive_frames(&directory);
+    assert(wallpaper_animation_read_frame(
+               &source, &directory, 0U, s_frame, sizeof(s_frame)) ==
+           WALLPAPER_ANIMATION_OK);
+}
+
 static void test_header_rejections(void)
 {
     wallpaper_animation_header_t header = {0};
@@ -345,6 +393,7 @@ int main(void)
 {
     test_valid_two_frame_package_and_direct_read();
     test_valid_twelve_frame_package();
+    test_directory_seal_ignores_destination_padding();
     test_header_rejections();
     test_length_rejections();
     test_directory_rejections();

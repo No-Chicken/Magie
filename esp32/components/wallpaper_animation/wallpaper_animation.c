@@ -17,7 +17,8 @@ static uint32_t read_u32(const uint8_t *bytes)
            ((uint32_t)bytes[2] << 16U) | ((uint32_t)bytes[3] << 24U);
 }
 
-static uint32_t crc32_iso_hdlc(const uint8_t *bytes, size_t length)
+static uint32_t crc32_iso_hdlc_update(uint32_t crc, const uint8_t *bytes,
+                                      size_t length)
 {
     static const uint32_t nibble_table[16] = {
         UINT32_C(0x00000000), UINT32_C(0x1db71064),
@@ -29,14 +30,42 @@ static uint32_t crc32_iso_hdlc(const uint8_t *bytes, size_t length)
         UINT32_C(0x9b64c2b0), UINT32_C(0x86d3d2d4),
         UINT32_C(0xa00ae278), UINT32_C(0xbdbdf21c),
     };
-    uint32_t crc = UINT32_C(0xffffffff);
-
     for (size_t index = 0U; index < length; ++index) {
         crc ^= bytes[index];
         crc = (crc >> 4U) ^ nibble_table[crc & UINT32_C(0x0f)];
         crc = (crc >> 4U) ^ nibble_table[crc & UINT32_C(0x0f)];
     }
-    return ~crc;
+    return crc;
+}
+
+static uint32_t crc32_iso_hdlc(const uint8_t *bytes, size_t length)
+{
+    return ~crc32_iso_hdlc_update(UINT32_C(0xffffffff), bytes, length);
+}
+
+static uint32_t crc32_append_u8(uint32_t crc, uint8_t value)
+{
+    return crc32_iso_hdlc_update(crc, &value, sizeof(value));
+}
+
+static uint32_t crc32_append_u16(uint32_t crc, uint16_t value)
+{
+    const uint8_t bytes[2] = {
+        (uint8_t)value,
+        (uint8_t)(value >> 8U),
+    };
+    return crc32_iso_hdlc_update(crc, bytes, sizeof(bytes));
+}
+
+static uint32_t crc32_append_u32(uint32_t crc, uint32_t value)
+{
+    const uint8_t bytes[4] = {
+        (uint8_t)value,
+        (uint8_t)(value >> 8U),
+        (uint8_t)(value >> 16U),
+        (uint8_t)(value >> 24U),
+    };
+    return crc32_iso_hdlc_update(crc, bytes, sizeof(bytes));
 }
 
 static uint32_t canonical_payload_offset(uint16_t frames)
@@ -69,9 +98,24 @@ static wallpaper_animation_status_t read_exact(
 static uint32_t directory_seal(
     const wallpaper_animation_directory_t *directory)
 {
-    return crc32_iso_hdlc(
-        (const uint8_t *)directory,
-        offsetof(wallpaper_animation_directory_t, seal));
+    uint32_t crc = UINT32_C(0xffffffff);
+
+    crc = crc32_append_u8(crc, directory->header.version);
+    crc = crc32_append_u16(crc, directory->header.frame_count);
+    crc = crc32_append_u32(crc, directory->header.total_duration_ticks);
+    crc = crc32_append_u32(crc, directory->header.payload_offset);
+    crc = crc32_append_u32(crc, directory->header.total_length);
+    for (uint16_t index = 0U;
+         index < directory->header.frame_count;
+         ++index) {
+        const wallpaper_animation_frame_t *frame = &directory->frames[index];
+        crc = crc32_append_u32(crc, frame->offset);
+        crc = crc32_append_u32(crc, frame->length);
+        crc = crc32_append_u16(crc, frame->duration_ticks);
+        crc = crc32_append_u32(crc, frame->crc32);
+    }
+    crc = crc32_append_u32(crc, directory->source_length);
+    return ~crc;
 }
 
 wallpaper_animation_status_t wallpaper_animation_read_header(
