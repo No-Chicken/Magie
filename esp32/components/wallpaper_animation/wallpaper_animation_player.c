@@ -22,8 +22,8 @@ extern size_t fake_runtime_animation_read_keyed(
     const char *key, uint32_t offset, uint8_t *bytes, size_t length);
 extern bool fake_runtime_animation_callback_active(void);
 extern void fake_runtime_animation_worker_done(void *context);
-extern void *bsp_wallpaper_host_alloc(size_t bytes);
-extern void bsp_wallpaper_host_free(void *pixels);
+extern void *wallpaper_animation_host_alloc(size_t bytes);
+extern void wallpaper_animation_host_free(void *pixels);
 #endif
 
 #define WALLPAPER_DIRECTORY "/wallpapers"
@@ -113,7 +113,7 @@ static uint8_t *allocate_frame(void)
         WALLPAPER_FRAME_ALIGNMENT, WALLPAPER_ANIMATION_FRAME_BYTES,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #else
-    return bsp_wallpaper_host_alloc(WALLPAPER_ANIMATION_FRAME_BYTES);
+    return wallpaper_animation_host_alloc(WALLPAPER_ANIMATION_FRAME_BYTES);
 #endif
 }
 
@@ -122,7 +122,7 @@ static void free_frame(void *pixels)
 #ifdef ESP_PLATFORM
     heap_caps_free(pixels);
 #else
-    bsp_wallpaper_host_free(pixels);
+    wallpaper_animation_host_free(pixels);
 #endif
 }
 

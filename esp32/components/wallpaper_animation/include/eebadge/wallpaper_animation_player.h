@@ -23,7 +23,6 @@ typedef struct {
 } wallpaper_animation_cover_t;
 
 typedef struct {
-    uint32_t start_failures;
     uint32_t read_failures;
     uint32_t format_failures;
     uint32_t crc_failures;

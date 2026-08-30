@@ -15,6 +15,20 @@
 
 static uint8_t s_package[PACKAGE_BYTES];
 static wallpaper_animation_player_t *s_hook_player;
+static size_t s_worker_done_observations;
+
+extern void *bsp_wallpaper_host_alloc(size_t bytes);
+extern void bsp_wallpaper_host_free(void *pixels);
+
+void *wallpaper_animation_host_alloc(size_t bytes)
+{
+    return bsp_wallpaper_host_alloc(bytes);
+}
+
+void wallpaper_animation_host_free(void *pixels)
+{
+    bsp_wallpaper_host_free(pixels);
+}
 
 static void put_u16(uint8_t *bytes, uint32_t offset, uint16_t value)
 {
@@ -119,6 +133,8 @@ static void stop_and_destroy(wallpaper_animation_player_t *player,
     wallpaper_animation_player_request_stop(player);
     assert(wallpaper_animation_player_take_stopped(player, diagnostics));
     assert(fake_runtime_live_allocations() == 0U);
+    assert(fake_runtime_task_create_count() ==
+           fake_runtime_task_delete_count());
     wallpaper_animation_player_destroy(player);
 }
 
@@ -179,6 +195,9 @@ static void test_three_slots_prefetch_raw_frames_once_and_wrap(void)
     const size_t full_reads = fake_runtime_read_count();
     fake_runtime_complete_decode();
     assert(fake_runtime_read_count() == full_reads);
+    assert(fake_runtime_live_allocations() == 3U);
+    assert(fake_runtime_task_create_count() == 1U);
+    assert(fake_runtime_task_delete_count() == 0U);
     assert(!wallpaper_animation_player_poll(player, UINT64_C(99999),
                                             &(wallpaper_animation_player_frame_t){0}));
     wallpaper_animation_player_release(player, first.slot, first.sequence);
@@ -221,6 +240,24 @@ static void request_stop_during_read(void *context)
     wallpaper_animation_player_request_stop(s_hook_player);
 }
 
+static void destroy_during_read(void *context)
+{
+    (void)context;
+    wallpaper_animation_player_destroy(s_hook_player);
+    wallpaper_animation_player_destroy(s_hook_player);
+    assert(fake_runtime_free_while_read_count() == 0U);
+}
+
+static void observe_worker_done_before_cleanup(void *context)
+{
+    wallpaper_animation_player_t *player = context;
+    ++s_worker_done_observations;
+    assert(!wallpaper_animation_player_take_stopped(player, NULL));
+    assert(fake_runtime_live_allocations() == 3U);
+    assert(fake_runtime_task_create_count() == 1U);
+    assert(fake_runtime_task_delete_count() == 1U);
+}
+
 static void test_stop_during_read_fences_stale_frame(void)
 {
     wallpaper_animation_player_diagnostics_t diagnostics = {0};
@@ -234,6 +271,37 @@ static void test_stop_during_read_fences_stale_frame(void)
     assert(fake_runtime_live_allocations() == 0U);
     wallpaper_animation_player_destroy(s_hook_player);
     s_hook_player = NULL;
+}
+
+static void test_destroy_inside_active_read_defers_all_frees(void)
+{
+    s_hook_player = start_player(16U);
+    s_worker_done_observations = 0U;
+    fake_runtime_animation_set_worker_done_hook(
+        observe_worker_done_before_cleanup, s_hook_player);
+    fake_runtime_animation_set_read_hook(destroy_during_read, NULL);
+    fake_runtime_complete_decode();
+    assert(s_worker_done_observations == 1U);
+    assert(fake_runtime_free_while_read_count() == 0U);
+    assert(fake_runtime_live_allocations() == 0U);
+    assert(fake_runtime_task_create_count() == 1U);
+    assert(fake_runtime_task_delete_count() == 1U);
+    s_hook_player = NULL;
+}
+
+static void test_take_stopped_waits_for_worker_cleanup_finalization(void)
+{
+    wallpaper_animation_player_t *player = start_player(17U);
+    s_worker_done_observations = 0U;
+    fake_runtime_animation_set_worker_done_hook(
+        observe_worker_done_before_cleanup, player);
+    wallpaper_animation_player_request_stop(player);
+    assert(s_worker_done_observations == 1U);
+    assert(wallpaper_animation_player_take_stopped(player, NULL));
+    assert(fake_runtime_live_allocations() == 0U);
+    assert(fake_runtime_task_create_count() ==
+           fake_runtime_task_delete_count());
+    wallpaper_animation_player_destroy(player);
 }
 
 static void test_read_and_crc_failures_never_publish_ready(void)
@@ -303,6 +371,8 @@ static void test_destroy_defers_three_slots_until_borrow_release(void)
     assert(wallpaper_animation_player_poll(player, 0U, &frame));
     wallpaper_animation_player_request_stop(player);
     assert(wallpaper_animation_player_take_stopped(player, NULL));
+    assert(fake_runtime_task_create_count() ==
+           fake_runtime_task_delete_count());
     assert(fake_runtime_live_allocations() == 3U);
     wallpaper_animation_player_destroy(player);
     assert_frame_pattern(frame.pixels, 0U);
@@ -316,9 +386,11 @@ int main(void)
     test_three_slots_prefetch_raw_frames_once_and_wrap();
     test_absolute_deadline_late_drop_and_underrun_diagnostics();
     test_stop_during_read_fences_stale_frame();
+    test_destroy_inside_active_read_defers_all_frees();
+    test_take_stopped_waits_for_worker_cleanup_finalization();
     test_read_and_crc_failures_never_publish_ready();
     test_start_cover_and_worker_allocation_failures_release_everything();
     test_destroy_defers_three_slots_until_borrow_release();
-    puts("WALLPAPER_ANIMATION_PLAYER_TESTS_OK cases=7");
+    puts("WALLPAPER_ANIMATION_PLAYER_TESTS_OK cases=9");
     return 0;
 }

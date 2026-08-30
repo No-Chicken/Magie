@@ -38,7 +38,7 @@ $uiStatePath = Join-Path $projectRoot (
     'components/app_bridge/include/eebadge/events/ui_state.h')
 $runtimePath = Join-Path $projectRoot 'components/app/tasks/task_runtime.c'
 $animationPlayerPath = Join-Path $projectRoot (
-    'components/bsp_eebadge/bsp_wallpaper_animation.c')
+    'components/wallpaper_animation/wallpaper_animation_player.c')
 $sdkDefaultsPath = Join-Path $projectRoot 'sdkconfig.defaults'
 
 function Get-CFunctionBody {
@@ -98,7 +98,7 @@ $snapshotCallbackBody = Get-CFunctionBody -Text $transport -Name (
     'snapshot_callback_context')
 
 $releaseAnimationFrameBody = Get-CFunctionBody -Text $animationPlayer -Name (
-    'bsp_wallpaper_animation_release_frame')
+    'wallpaper_animation_player_release')
 $releaseUnlockIndex = $releaseAnimationFrameBody.IndexOf('player_unlock(player)')
 $releaseNotifyIndex = $releaseAnimationFrameBody.IndexOf('xTaskNotifyGive')
 $releaseRelockIndex = $releaseAnimationFrameBody.IndexOf(

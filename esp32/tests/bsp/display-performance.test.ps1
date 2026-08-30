@@ -1027,19 +1027,32 @@ idf_component_register(
     }
 }
 
-$animationWorkerPath = Join-Path $bspRoot 'bsp_wallpaper_animation.c'
-$animationCorePath = Join-Path $bspRoot 'bsp_wallpaper_animation_core.c'
-foreach ($path in @($animationWorkerPath, $animationCorePath)) {
+$animationRoot = Join-Path $projectRoot 'components/wallpaper_animation'
+$animationWorkerPath = Join-Path $animationRoot (
+    'wallpaper_animation_player.c')
+$animationCorePath = Join-Path $animationRoot (
+    'wallpaper_animation_player_core.c')
+$animationCoreHeaderPath = Join-Path $animationRoot (
+    'wallpaper_animation_player_core.h')
+$animationApiPath = Join-Path $animationRoot (
+    'include/eebadge/wallpaper_animation_player.h')
+$animationCMakePath = Join-Path $animationRoot 'CMakeLists.txt'
+foreach ($path in @(
+        $animationWorkerPath, $animationCorePath, $animationCoreHeaderPath,
+        $animationApiPath, $animationCMakePath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "Bounded animation player source is missing: $path"
+        throw "Raw animation player boundary is missing: $path"
     }
 }
 $animationWorker = Get-Content -Raw -LiteralPath $animationWorkerPath
 $animationCore = Get-Content -Raw -LiteralPath $animationCorePath
 $animationCoreHeader = Get-Content -Raw -LiteralPath (
-    Join-Path $bspRoot 'bsp_wallpaper_animation_core.h')
-if ($animationWorker -match '\blv_[a-zA-Z0-9_]+\s*\(') {
-    throw 'The bounded decode worker must not call LVGL'
+    $animationCoreHeaderPath)
+$animationApi = Get-Content -Raw -LiteralPath $animationApiPath
+$animationCMake = Get-Content -Raw -LiteralPath $animationCMakePath
+if (($animationWorker + $animationApi) -match
+        '(?i)(lvgl|\blv_|esp_lcd|esp_lvgl|bsp_private|bsp_display|\bbsp_|\bapp_|\bui_|GPIO_NUM_|CONFIG_EEBADGE_[A-Z0-9_]*GPIO)') {
+    throw 'The raw animation player crossed the LVGL/BSP/app/UI/board boundary'
 }
 foreach ($token in @(
     'StaticSemaphore_t lock_storage',
@@ -1055,11 +1068,13 @@ if ($animationCore -match '(?i)(eebadge/storage|spiffs|freertos|\blv_[a-z])') {
     throw 'The animation slot/timeline core must be platform-free'
 }
 foreach ($token in @(
-    'BSP_WALLPAPER_ANIMATION_SLOT_COUNT 3U',
-    'BSP_WALLPAPER_RGB565_BYTES',
-    'WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES',
-    'wallpaper_animation_decode_prefetched_frame(',
-    'dense_prefetched_fullframe',
+    'WALLPAPER_ANIMATION_PLAYER_SLOT_COUNT 3U',
+    'WALLPAPER_ANIMATION_FRAME_BYTES',
+    'heap_caps_aligned_alloc(',
+    'wallpaper_animation_read_frame(',
+    'eebadge_directory_blob_reader_open(',
+    'eebadge_directory_blob_reader_read(',
+    'eebadge_directory_blob_reader_close(',
     'last_dropped_ready_frames',
     'core->deadline_us = now_us + elapsed'
 )) {
@@ -1067,4 +1082,20 @@ foreach ($token in @(
         throw "Bounded animation player is missing: $token"
     }
 }
-Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral animation=3slots wallpaper=3surfaces'
+if (($animationWorker + $animationCMake) -match
+        '(?i)(BSP_WALLPAPER_RECORD_BUFFER_COUNT|record_buffer|package_cache|packbits|dense_prefetched|decode_prefetched|tile_scratch)') {
+    throw 'Compressed animation buffering or decode residue remains'
+}
+if ($animationCMake -notmatch
+        '(?s)wallpaper_animation_player\.c.*wallpaper_animation_player_core\.c' -or
+    $animationCMake -match '(?im)(?<!PRIV_)\bREQUIRES\b') {
+    throw 'Raw animation player sources/private dependencies are not bounded'
+}
+if (@(Get-ChildItem -LiteralPath $bspRoot -Recurse -File | Where-Object {
+            $_.Name -match '(?i)wallpaper_animation'
+        }).Count -ne 0 -or
+    (Get-Content -Raw -LiteralPath (Join-Path $bspRoot 'CMakeLists.txt')) -match
+        '(?i)\bwallpaper_animation\b') {
+    throw 'BSP must not contain or depend on the animation player'
+}
+Write-Output 'EEBADGE_DISPLAY_PERFORMANCE_OK buffer_height=466 buffers=2 spi_rows=8 queue_depth=2 nimble=secure-peripheral animation=raw-3slots wallpaper=3surfaces'

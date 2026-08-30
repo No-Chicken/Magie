@@ -914,7 +914,7 @@ function Test-WallpaperRuntimeContracts {
         'services/wallpaper/wallpaper_io_worker.c')
     $runtimePath = Join-Path $appRoot 'tasks/task_runtime.c'
     $animationWorkerPath = Join-Path $ProjectRoot (
-        'components/bsp_eebadge/bsp_wallpaper_animation.c')
+        'components/wallpaper_animation/wallpaper_animation_player.c')
     $eventsPath = Join-Path $ProjectRoot 'components/app_bridge/app_bridge.c'
     $uiStatePath = Join-Path $ProjectRoot (
         'components/app_bridge/include/eebadge/events/ui_state.h')
@@ -1180,9 +1180,7 @@ function Test-WallpaperRuntimeContracts {
                     $hasWallpaperEvidence -and $hasBlockingIo
             }
             $taskContractInvalid = if ($isAnimationWorker) {
-                $count -ne 2 -or
-                    $taskCode -notmatch
-                        '\bxTaskCreate\s*\(\s*prefetch_worker_task\s*,' -or
+                $count -ne 1 -or
                     $taskCode -notmatch
                         '\bxTaskCreate\s*\(\s*player_worker\s*,'
             } else {
@@ -2147,13 +2145,16 @@ typedef struct {
 }
 
 $animationApi = Join-Path $projectRoot (
-    'components/bsp_eebadge/include/bsp_wallpaper_animation.h')
+    'components/wallpaper_animation/include/eebadge/' +
+    'wallpaper_animation_player.h')
 $animationCore = Join-Path $projectRoot (
-    'components/bsp_eebadge/bsp_wallpaper_animation_core.c')
+    'components/wallpaper_animation/wallpaper_animation_player_core.c')
+$animationCoreHeader = Join-Path $projectRoot (
+    'components/wallpaper_animation/wallpaper_animation_player_core.h')
 $animationWorker = Join-Path $projectRoot (
-    'components/bsp_eebadge/bsp_wallpaper_animation.c')
-$architecturePath = Join-Path (Split-Path -Parent $projectRoot) (
-    'docs/architecture/firmware-architecture.md')
+    'components/wallpaper_animation/wallpaper_animation_player.c')
+$bspCMakePath = Join-Path $projectRoot (
+    'components/bsp_eebadge/CMakeLists.txt')
 $rebindContractArtifacts = @(
     (Join-Path (Split-Path -Parent $projectRoot) (
         'docs/protocols/wallpaper-rebind-v1.md')),
@@ -2165,22 +2166,40 @@ foreach ($artifact in $rebindContractArtifacts) {
         throw "Wallpaper rebind contract artifact is missing: $artifact"
     }
 }
-foreach ($path in @($animationApi, $animationCore, $animationWorker)) {
+foreach ($path in @(
+        $animationApi, $animationCore, $animationCoreHeader,
+        $animationWorker, $bspCMakePath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "Animated wallpaper BSP boundary is missing: $path"
+        throw "Animated wallpaper player boundary is missing: $path"
     }
 }
+$animationApiText = Get-Content -Raw -LiteralPath $animationApi
 $animationCoreText = Get-Content -Raw -LiteralPath $animationCore
+$animationCoreHeaderText = Get-Content -Raw -LiteralPath $animationCoreHeader
 $animationWorkerText = Get-Content -Raw -LiteralPath $animationWorker
-$architectureText = Get-Content -Raw -LiteralPath $architecturePath
-if ($animationCoreText -match '(?i)(eebadge/storage|spiffs|freertos|esp-idf|\blv_[a-z])') {
+$bspCMakeText = Get-Content -Raw -LiteralPath $bspCMakePath
+if (($animationCoreText + $animationCoreHeaderText) -match
+        '(?i)(eebadge/storage|spiffs|freertos|\besp_|\blv_|\bbsp_|\bapp_|\bui_)') {
     throw 'Animated wallpaper core must remain storage/task/LVGL-free'
 }
-if ($animationWorkerText -match '\blv_[a-zA-Z0-9_]+\s*\(') {
-    throw 'Animated wallpaper decode worker must not call LVGL'
+if (($animationApiText + $animationWorkerText) -match
+        '(?i)(lvgl|\blv_|esp_lcd|esp_lvgl|bsp_private|bsp_display|\bbsp_|\bapp_|\bui_|GPIO_NUM_|CONFIG_EEBADGE_[A-Z0-9_]*GPIO)') {
+    throw 'Animated wallpaper player crossed the LVGL/BSP/app/UI/board boundary'
 }
-if (-not $architectureText.Contains(
-        'Wallpaper runtime -> public BSP animation API -> read-only storage')) {
-    throw 'Architecture must document the sole public read-only animation edge'
+foreach ($token in @(
+        'eebadge_directory_blob_reader_open(',
+        'eebadge_directory_blob_reader_read(',
+        'eebadge_directory_blob_reader_close(',
+        'wallpaper_animation_read_frame(')) {
+    if (-not $animationWorkerText.Contains($token)) {
+        throw "Animated wallpaper player persistent-reader edge is missing: $token"
+    }
 }
-Write-Output 'EEBADGE_PROJECT_STRUCTURE_OK legacy_paths=0 animation_bsp=bounded'
+if ($bspCMakeText -match '(?i)\bwallpaper_animation\b' -or
+    @(Get-ChildItem -LiteralPath (Split-Path -Parent $bspCMakePath) `
+        -Recurse -File | Where-Object {
+            $_.Name -match '(?i)wallpaper_animation'
+        }).Count -ne 0) {
+    throw 'BSP must not contain or depend on the animation player'
+}
+Write-Output 'EEBADGE_PROJECT_STRUCTURE_OK legacy_paths=0 animation_player=above-bsp'

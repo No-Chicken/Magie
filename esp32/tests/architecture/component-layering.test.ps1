@@ -802,11 +802,11 @@ function Test-WallpaperProductionEdges {
     $violations
 }
 
-function Test-WallpaperAnimationLeaf {
+function Test-WallpaperAnimationBoundary {
     param([Parameter(Mandatory = $true)][string]$ProjectRoot)
 
     $violations = [Collections.Generic.List[object]]::new()
-    function Add-LeafViolation {
+    function Add-AnimationViolation {
         param([Parameter(Mandatory = $true)][string]$Code,
               [Parameter(Mandatory = $true)][string]$Path)
         $violations.Add([pscustomobject]@{ Code = $Code; Path = $Path })
@@ -814,22 +814,55 @@ function Test-WallpaperAnimationLeaf {
     $componentRoot = Join-Path $ProjectRoot 'components/wallpaper_animation'
     $cmakePath = Join-Path $componentRoot 'CMakeLists.txt'
     if (-not (Test-Path -LiteralPath $cmakePath -PathType Leaf)) {
-        Add-LeafViolation -Code 'WALLPAPER_ANIMATION_COMPONENT_MISSING' `
+        Add-AnimationViolation -Code 'WALLPAPER_ANIMATION_COMPONENT_MISSING' `
             -Path $cmakePath
         return $violations
     }
     $registration = Get-EEBadgeComponentRegistration -CMakePath $cmakePath `
         -ProjectRoot $ProjectRoot
-    if ($registration.Invalid -or @($registration.Requires).Count -ne 0) {
-        Add-LeafViolation -Code 'WALLPAPER_ANIMATION_NOT_LEAF' -Path $cmakePath
+    $allowedPrivateDependencies = @('eebadge_storage', 'heap', 'freertos')
+    if ($registration.Invalid -or
+        @($registration.Requires | Where-Object {
+            $allowedPrivateDependencies -cnotcontains $_
+        }).Count -ne 0) {
+        Add-AnimationViolation -Code 'WALLPAPER_ANIMATION_ILLEGAL_DEPENDENCY' `
+            -Path $cmakePath
+    }
+    $cmake = [IO.File]::ReadAllText($cmakePath, [Text.Encoding]::UTF8)
+    if ($cmake -match '(?im)(?<!PRIV_)\bREQUIRES\b') {
+        Add-AnimationViolation -Code 'WALLPAPER_ANIMATION_PUBLIC_DEPENDENCY' `
+            -Path $cmakePath
     }
     foreach ($source in @(Get-ChildItem -LiteralPath $componentRoot -Recurse `
             -File | Where-Object { $_.Extension -in @('.c', '.h') })) {
         $text = [IO.File]::ReadAllText($source.FullName, [Text.Encoding]::UTF8)
-        if ($text -match '(?im)^\s*#\s*include\s*[<"](?:esp_|freertos/|lvgl|eebadge/storage|bsp_|app\.h|ui\.h|nimble|ble)' -or
-            $text -match '(?i)\b(?:esp_|lvgl|eebadge_(?:blob|kv|nvs|spiffs)|bsp_|app_|ui_|ble_|nimble_)') {
-            Add-LeafViolation -Code 'WALLPAPER_ANIMATION_FORBIDDEN_DEPENDENCY' `
+        if ($text -match '(?im)^\s*#\s*include\s*[<"](?:lvgl|esp_lcd|esp_lvgl|bsp_|app(?:/|\.h)|ui(?:/|\.h)|boards?/|driver/gpio)' -or
+            $text -match '(?i)\b(?:lv_|esp_lcd|esp_lvgl|bsp_|app_|ui_|GPIO_NUM_|CONFIG_EEBADGE_[A-Z0-9_]*GPIO|bsp_display|bsp_private)') {
+            Add-AnimationViolation `
+                -Code 'WALLPAPER_ANIMATION_FORBIDDEN_DEPENDENCY' `
                 -Path $source.FullName
+        }
+    }
+    $bspRoot = Join-Path $ProjectRoot 'components/bsp_eebadge'
+    $bspCMakePath = Join-Path $bspRoot 'CMakeLists.txt'
+    if (Test-Path -LiteralPath $bspCMakePath -PathType Leaf) {
+        $bspCMake = [IO.File]::ReadAllText(
+            $bspCMakePath, [Text.Encoding]::UTF8)
+        if ($bspCMake -match '(?i)\bwallpaper_animation\b') {
+            Add-AnimationViolation -Code 'WALLPAPER_ANIMATION_IN_BSP' `
+                -Path $bspCMakePath
+        }
+    }
+    if (Test-Path -LiteralPath $bspRoot -PathType Container) {
+        foreach ($source in @(Get-ChildItem -LiteralPath $bspRoot -Recurse `
+                -File | Where-Object { $_.Extension -in @('.c', '.h') })) {
+            $text = [IO.File]::ReadAllText(
+                $source.FullName, [Text.Encoding]::UTF8)
+            if ($source.Name -match '(?i)wallpaper_animation' -or
+                $text -match '(?i)\b(?:bsp_)?wallpaper_animation_(?:player|core)') {
+                Add-AnimationViolation -Code 'WALLPAPER_ANIMATION_IN_BSP' `
+                    -Path $source.FullName
+            }
         }
     }
     $violations
@@ -840,9 +873,11 @@ $baseline = @(Test-EEBadgeArchitecture -ProjectRoot $projectRoot)
 if ($baseline.Count -ne 0) {
     throw "Baseline architecture violations: $($baseline.Code -join ', ')"
 }
-$leafBaseline = @(Test-WallpaperAnimationLeaf -ProjectRoot $projectRoot)
-if ($leafBaseline.Count -ne 0) {
-    throw "Wallpaper animation leaf violations: $($leafBaseline.Code -join ', ')"
+$animationBaseline = @(
+    Test-WallpaperAnimationBoundary -ProjectRoot $projectRoot)
+if ($animationBaseline.Count -ne 0) {
+    throw "Wallpaper animation boundary violations: $(
+        $animationBaseline.Code -join ', ')"
 }
 
 $animationFixture = Join-Path ([IO.Path]::GetTempPath()) (
@@ -857,10 +892,11 @@ idf_component_register(SRCS "wallpaper_animation.c" REQUIRES eebadge_storage)
 '@
     Set-Content -LiteralPath (Join-Path $fixtureComponent 'wallpaper_animation.c') `
         -Encoding utf8 -Value 'void wallpaper_animation_fixture(void) {}'
-    $fixtureCodes = @(Test-WallpaperAnimationLeaf -ProjectRoot $animationFixture |
+    $fixtureCodes = @(
+        Test-WallpaperAnimationBoundary -ProjectRoot $animationFixture |
         ForEach-Object { $_.Code })
-    if ($fixtureCodes -cnotcontains 'WALLPAPER_ANIMATION_NOT_LEAF') {
-        throw 'Wallpaper animation storage fixture was not rejected'
+    if ($fixtureCodes -cnotcontains 'WALLPAPER_ANIMATION_PUBLIC_DEPENDENCY') {
+        throw 'Wallpaper animation public storage fixture was not rejected'
     }
 } finally {
     if (Test-Path -LiteralPath $animationFixture) {
@@ -901,9 +937,13 @@ try {
     }
     $dependentCodes = @(Test-EEBadgeDependencyPolicy `
         -ProjectRoot $leafDependentFixture | ForEach-Object { $_.Code })
-    if ($dependentCodes -ccontains 'APP_ILLEGAL_DEPENDENCY' -or
-        $dependentCodes -ccontains 'BSP_ILLEGAL_DEPENDENCY') {
-        throw 'Wallpaper animation leaf dependents were not permitted'
+    $boundaryCodes = @(Test-WallpaperAnimationBoundary `
+        -ProjectRoot $leafDependentFixture | ForEach-Object { $_.Code })
+    if ($dependentCodes -ccontains 'APP_ILLEGAL_DEPENDENCY') {
+        throw 'App was not permitted to own wallpaper animation playback'
+    }
+    if ($boundaryCodes -cnotcontains 'WALLPAPER_ANIMATION_IN_BSP') {
+        throw 'BSP wallpaper animation dependency fixture was not rejected'
     }
 } finally {
     if (Test-Path -LiteralPath $leafDependentFixture) {
