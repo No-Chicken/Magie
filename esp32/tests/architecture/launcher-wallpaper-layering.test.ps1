@@ -5,6 +5,64 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $repoRoot = Split-Path -Parent $projectRoot
 $uiRoot = Join-Path $projectRoot 'components/ui'
 
+function Assert-NoAnimationMainBoundary {
+    param(
+        [Parameter(Mandatory = $true)][string]$BoundaryText,
+        [Parameter(Mandatory = $true)][string]$ViewText,
+        [Parameter(Mandatory = $true)][string]$WorkerText
+    )
+    if ($BoundaryText -match '\bwallpaper_animation') {
+        throw 'Main display/BSP/built-in sources must remain animation-free'
+    }
+    if ($WorkerText -match
+        '\bwallpaper_animation_(?:player_|cover_)') {
+        throw 'App workers must not call the UI-owned animation player'
+    }
+    if ($ViewText -match
+        '\b(?:wallpaper_animation|eebadge_storage|blob_key|wp_[A-Za-z0-9_])') {
+        throw 'Wallpaper View must remain free of player and storage identity calls'
+    }
+}
+
+$boundaryFiles = @(
+    (Join-Path $projectRoot 'components/bsp_eebadge/bsp_display.c'),
+    (Join-Path $projectRoot 'components/bsp_eebadge/bsp_private.h'),
+    (Join-Path $projectRoot 'components/ui/assets/wallpaper/wallpaper_assets.c')
+) + @(Get-ChildItem -LiteralPath (
+        Join-Path $projectRoot 'components/ui/images') -File -Filter '*.c' |
+        ForEach-Object { $_.FullName })
+$boundaryText = ($boundaryFiles | ForEach-Object {
+    Get-Content -Raw -LiteralPath $_
+}) -join "`n"
+$viewBoundaryText = Get-Content -Raw -LiteralPath (
+    Join-Path $projectRoot 'components/ui/apps/wallpaper/wallpaper_view.c')
+$workerBoundaryText = (Get-ChildItem -LiteralPath (
+        Join-Path $projectRoot 'components/app') -Recurse -File |
+        Where-Object { $_.Extension -in @('.c', '.h') } |
+        ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }) -join "`n"
+Assert-NoAnimationMainBoundary -BoundaryText $boundaryText `
+    -ViewText $viewBoundaryText -WorkerText $workerBoundaryText
+foreach ($mutation in @(
+    @{ B = $boundaryText + "`nwallpaper_animation_player_poll();";
+       V = $viewBoundaryText; W = $workerBoundaryText },
+    @{ B = $boundaryText;
+       V = $viewBoundaryText + "`nconst char *blob_key = `"wp_bad.bin`";";
+       W = $workerBoundaryText },
+    @{ B = $boundaryText; V = $viewBoundaryText;
+       W = $workerBoundaryText + "`nwallpaper_animation_cover_load();" }
+)) {
+    $rejected = $false
+    try {
+        Assert-NoAnimationMainBoundary -BoundaryText $mutation.B `
+            -ViewText $mutation.V -WorkerText $mutation.W
+    } catch {
+        $rejected = $true
+    }
+    if (-not $rejected) {
+        throw 'Wallpaper main-boundary mutation escaped the layering gate'
+    }
+}
+
 foreach ($relativePath in @(
     'components/ui/apps/wallpaper/wallpaper_root.c',
     'components/ui/apps/wallpaper/wallpaper_root.h',

@@ -1130,7 +1130,8 @@ function Test-EEBadgeDependencyPolicy {
         }
         ui = @{
             Allowed = @(
-                'lvgl', 'bsp_eebadge', 'app_bridge', 'svc', 'esp_timer')
+                'lvgl', 'bsp_eebadge', 'app_bridge', 'svc', 'esp_timer',
+                'wallpaper_animation')
             Code = 'UI_ILLEGAL_DEPENDENCY'
         }
         app_bridge = @{

@@ -4,8 +4,8 @@
 #include <stdint.h>
 
 #include "app_bridge.h"
-#include "bsp_wallpaper_animation.h"
 #include "bsp_wallpaper_image.h"
+#include "eebadge/wallpaper_animation_player.h"
 #include "wallpaper_surface.h"
 
 #ifdef __cplusplus
@@ -24,6 +24,8 @@ typedef enum {
 
 typedef struct {
     bsp_wallpaper_image_t image;
+    wallpaper_animation_cover_t animation_cover;
+    lv_image_dsc_t animation_cover_descriptor;
     const lv_image_dsc_t *descriptor;
     uint32_t item_id;
     uint32_t attempt_sequence;
@@ -56,6 +58,11 @@ typedef struct {
         bsp_wallpaper_image_t *image, void *context);
     void (*release_image)(
         bsp_wallpaper_image_t *image, void *context);
+    esp_err_t (*load_cover)(
+        const char *blob_key, wallpaper_animation_cover_t *cover,
+        void *context);
+    void (*release_cover)(
+        wallpaper_animation_cover_t *cover, void *context);
     const lv_image_dsc_t *(*resolve_builtin)(
         const char *blob_key, void *context);
     bool (*post_command)(
@@ -148,7 +155,7 @@ typedef struct {
     void *cache_observer_context;
     wallpaper_runtime_frame_present_t frame_present;
     void *frame_present_context;
-    bsp_wallpaper_animation_player_t *animation_player;
+    wallpaper_animation_player_t *animation_player;
     lv_timer_t *preview_timer;
     lv_timer_t *preview_retire_timer;
     uint32_t preview_generation;
@@ -163,6 +170,7 @@ typedef struct {
     bool preview_failure;
     bool preview_destroy_requested;
     wallpaper_runtime_frame_token_t preview_frame_tokens[3U];
+    lv_image_dsc_t preview_frame_descriptors[3U];
     uint8_t preview_frame_token_count;
 } wallpaper_runtime_t;
 

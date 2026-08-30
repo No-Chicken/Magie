@@ -5,25 +5,35 @@
 
 #include "wallpaper_runtime.h"
 
-struct bsp_wallpaper_animation_player {
+struct wallpaper_animation_player {
     bool stopped;
 };
 
-static struct bsp_wallpaper_animation_player s_preview_player;
+static struct wallpaper_animation_player s_preview_player;
 static bool s_preview_stop_immediate = true;
 static unsigned s_preview_destroy_calls;
 static unsigned s_preview_stop_requests;
+static bool s_preview_frame_ready;
+static uint8_t s_preview_frame_pixels[4];
+static wallpaper_animation_player_frame_t s_preview_frame;
 
-esp_err_t bsp_wallpaper_animation_cover_load(
-    const char *blob_key, bsp_wallpaper_image_t *cover)
+esp_err_t wallpaper_animation_cover_load(
+    const char *blob_key, wallpaper_animation_cover_t *cover)
 {
     (void)blob_key;
     (void)cover;
     return ESP_FAIL;
 }
 
-void bsp_wallpaper_animation_release_frame(
-    bsp_wallpaper_animation_player_t *player,
+void wallpaper_animation_cover_release(wallpaper_animation_cover_t *cover)
+{
+    if (cover != NULL) {
+        memset(cover, 0, sizeof(*cover));
+    }
+}
+
+void wallpaper_animation_player_release(
+    wallpaper_animation_player_t *player,
     uint8_t slot, uint32_t sequence)
 {
     (void)player;
@@ -32,44 +42,48 @@ void bsp_wallpaper_animation_release_frame(
     assert(!"default frame release must not run with fake ports");
 }
 
-esp_err_t bsp_wallpaper_animation_start(
+esp_err_t wallpaper_animation_player_start(
     const char *blob_key, uint32_t generation,
-    bsp_wallpaper_animation_player_t **player)
+    wallpaper_animation_player_t **player)
 {
     (void)blob_key;
     (void)generation;
-    s_preview_player = (struct bsp_wallpaper_animation_player){0};
+    s_preview_player = (struct wallpaper_animation_player){0};
     *player = &s_preview_player;
     return ESP_OK;
 }
 
-bool bsp_wallpaper_animation_poll_frame(
-    bsp_wallpaper_animation_player_t *player, uint64_t now_us,
-    bsp_wallpaper_animation_frame_t *frame)
+bool wallpaper_animation_player_poll(
+    wallpaper_animation_player_t *player, uint64_t now_us,
+    wallpaper_animation_player_frame_t *frame)
 {
     (void)player;
     (void)now_us;
-    (void)frame;
-    return false;
+    if (!s_preview_frame_ready || frame == NULL) {
+        return false;
+    }
+    *frame = s_preview_frame;
+    s_preview_frame_ready = false;
+    return true;
 }
 
-void bsp_wallpaper_animation_request_stop(
-    bsp_wallpaper_animation_player_t *player)
+void wallpaper_animation_player_request_stop(
+    wallpaper_animation_player_t *player)
 {
     ++s_preview_stop_requests;
     player->stopped = s_preview_stop_immediate;
 }
 
-bool bsp_wallpaper_animation_take_stopped(
-    bsp_wallpaper_animation_player_t *player,
-    bsp_wallpaper_animation_diagnostics_t *diagnostics)
+bool wallpaper_animation_player_take_stopped(
+    wallpaper_animation_player_t *player,
+    wallpaper_animation_player_diagnostics_t *diagnostics)
 {
     (void)diagnostics;
     return player->stopped;
 }
 
-void bsp_wallpaper_animation_destroy(
-    bsp_wallpaper_animation_player_t *player)
+void wallpaper_animation_player_destroy(
+    wallpaper_animation_player_t *player)
 {
     ++s_preview_destroy_calls;
     player->stopped = false;
@@ -128,6 +142,7 @@ typedef struct {
     uint32_t posted_item_ids[16];
     uint32_t posted_sequences[16];
     uint32_t released_item_ids[16];
+    uint32_t cover_item_ids[16];
     uint8_t pixels[16];
     wallpaper_surface_t *release_surface;
     const lv_image_dsc_t *expected_current_release;
@@ -206,6 +221,46 @@ static void release_image(
     }
     if (image != NULL) {
         memset(image, 0, sizeof(*image));
+    }
+}
+
+static esp_err_t load_cover(
+    const char *blob_key, wallpaper_animation_cover_t *cover,
+    void *context)
+{
+    fake_runtime_t *fake = context;
+    const unsigned slot = fake->materialize_calls++;
+    unsigned item_id = 0U;
+    assert(blob_key != NULL && cover != NULL && slot < 16U);
+    assert(sscanf(blob_key, "wp_%08u.bin", &item_id) == 1);
+    fake->cover_item_ids[slot] = item_id;
+    cover->pixels = &fake->pixels[slot];
+    cover->bytes = 434312U;
+    return ESP_OK;
+}
+
+static void release_cover(
+    wallpaper_animation_cover_t *cover, void *context)
+{
+    fake_runtime_t *fake = context;
+    if (cover != NULL && cover->pixels != NULL) {
+        const ptrdiff_t slot = cover->pixels - fake->pixels;
+        assert(slot >= 0 && slot < 16);
+        assert(fake->release_calls < 16U);
+        fake->released_item_ids[fake->release_calls++] =
+            fake->cover_item_ids[slot];
+        if (fake->release_surface != NULL &&
+            fake->expected_current_release != NULL) {
+            assert(fake_lvgl_image_source(
+                       fake->release_surface->current_image) == NULL);
+            assert(lv_obj_has_flag(
+                fake->release_surface->current_image,
+                LV_OBJ_FLAG_HIDDEN));
+            ++fake->release_source_checks;
+        }
+    }
+    if (cover != NULL) {
+        memset(cover, 0, sizeof(*cover));
     }
 }
 
@@ -371,6 +426,8 @@ static wallpaper_runtime_ports_t fake_runtime_ports(
     return (wallpaper_runtime_ports_t){
         .materialize = materialize,
         .release_image = release_image,
+        .load_cover = load_cover,
+        .release_cover = release_cover,
         .post_command = post_command,
         .release_frame = release_frame,
         .now_ms = now_ms,
@@ -414,7 +471,7 @@ static void test_attached_direct_deinit_unbinds_before_release(void)
         fake_lvgl_image_source(surface.current_image);
     const lv_image_dsc_t *const incoming =
         fake_lvgl_image_source(surface.incoming_image);
-    assert(current != NULL && current->reserved == 22U);
+    assert(current != NULL);
     assert(incoming != NULL && incoming->reserved == 33U);
     fake.release_surface = &surface;
     fake.expected_current_release = current;
@@ -1287,8 +1344,67 @@ static void test_failed_current_uses_visual_fallback_without_command(void)
     wallpaper_runtime_deinit(&runtime);
 }
 
+static bool present_raw_frame(
+    const lv_image_dsc_t *descriptor, uint8_t slot,
+    uint32_t sequence, void *context)
+{
+    return wallpaper_surface_set_frame(
+        context, descriptor, slot, sequence);
+}
+
+static void test_raw_frame_descriptor_matches_main_rgb565_shape(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {.post_result = true};
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t state = catalog_message();
+    state.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    wallpaper_runtime_state(&runtime, &state);
+    wallpaper_surface_t surface = {0};
+    lv_obj_t *screen = NULL;
+    build_surface(&surface, &screen);
+    assert(wallpaper_runtime_attach(&runtime, &surface));
+    assert(wallpaper_runtime_preview_request(
+        &runtime, 22U, present_raw_frame, &surface));
+
+    ++state.sequence;
+    state.payload.wallpaper.playback_item_id = 22U;
+    state.payload.wallpaper.playback_request_sequence =
+        fake.posted_sequences[0];
+    state.payload.wallpaper.playback_permission =
+        APP_UI_WALLPAPER_PLAYBACK_ALLOWED;
+    wallpaper_runtime_state(&runtime, &state);
+    s_preview_frame = (wallpaper_animation_player_frame_t){
+        .pixels = s_preview_frame_pixels,
+        .generation = runtime.preview_generation,
+        .sequence = 91U,
+        .duration_ticks = 100U,
+        .slot = 1U,
+    };
+    s_preview_frame_ready = true;
+    fake_lvgl_fire_timers();
+
+    const lv_image_dsc_t *descriptor =
+        fake_lvgl_image_source(surface.frame_image);
+    assert(descriptor != NULL);
+    assert(descriptor->header.magic == LV_IMAGE_HEADER_MAGIC);
+    assert(descriptor->header.cf == LV_COLOR_FORMAT_RGB565);
+    assert(descriptor->header.w == 466U);
+    assert(descriptor->header.h == 466U);
+    assert(descriptor->header.stride == 932U);
+    assert(descriptor->data_size == 434312U);
+    assert(descriptor->data == s_preview_frame_pixels);
+    wallpaper_runtime_deinit(&runtime);
+    wallpaper_surface_destroy(&surface);
+    lv_obj_delete(screen);
+}
+
 int main(void)
 {
+    test_raw_frame_descriptor_matches_main_rgb565_shape();
     test_failed_current_uses_visual_fallback_without_command();
     test_wallpaper_runtime_lookup_is_pure();
     test_wallpaper_runtime_resolve_item_is_pure();

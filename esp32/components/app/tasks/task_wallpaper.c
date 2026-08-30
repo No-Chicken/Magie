@@ -1687,6 +1687,16 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
             clear_playback_permission(task);
             changed = true;
         }
+    } else if (command->type == APP_UI_CMD_WALLPAPER_CORRUPT) {
+        const uint32_t item_id =
+            command->payload.wallpaper_item.item_id;
+        const bool rebind_active =
+            task->state.rebind_state == APP_UI_WALLPAPER_REBIND_ARMED ||
+            task->state.rebind_state == APP_UI_WALLPAPER_REBIND_PAIRING;
+        if (item_id != 0U && !rebind_active &&
+            task->delete_state == APP_UI_WALLPAPER_DELETE_CLOSED) {
+            changed = enqueue_delete(task, item_id);
+        }
     } else if (command->type == APP_UI_CMD_HOLD_BEGIN) {
         task->exit_requested = false;
         changed = task_wallpaper_io_owner(task) !=

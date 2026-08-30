@@ -87,6 +87,7 @@ target_include_directories(wallpaper_runtime_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/apps/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/ui/assets/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/ui/common)
@@ -321,6 +322,7 @@ target_compile_options(wallpaper_view_footer_test PRIVATE
 target_include_directories(wallpaper_view_footer_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
     ${EEBADGE_PROJECT_ROOT}/components/app_bridge/include
     ${EEBADGE_PROJECT_ROOT}/components/ui/common
     ${EEBADGE_PROJECT_ROOT}/components/ui/fonts
@@ -381,6 +383,7 @@ target_compile_definitions(app_interaction_bindings_test PRIVATE
 target_include_directories(app_interaction_bindings_test PRIVATE
     fakes/include
     ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
     ${EEBADGE_PROJECT_ROOT}/components/app/domain/wallpaper
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/storage/wallpaper

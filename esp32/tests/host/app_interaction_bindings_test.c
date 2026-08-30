@@ -234,8 +234,8 @@ int main(void)
 #include <string.h>
 
 #include "app_bridge.h"
-#include "bsp_wallpaper_animation.h"
 #include "bsp_wallpaper_image.h"
+#include "eebadge/wallpaper_animation_player.h"
 #include "codex_usage_controller.h"
 #include "esp_timer.h"
 #include "lv_lib_pm.h"
@@ -269,6 +269,9 @@ _Static_assert(
     APP_UI_CMD_WALLPAPER_DELETE ==
         APP_UI_CMD_WALLPAPER_DELETE_REVEAL + 3,
     "Wallpaper delete command phases must remain contiguous");
+_Static_assert(
+    APP_UI_CMD_WALLPAPER_CORRUPT == 24,
+    "Corrupt wallpaper command must use the frozen pointer-free value");
 _Static_assert(
     APP_UI_WALLPAPER_ERROR_DELETE_FAILED == 0x8001,
     "Wallpaper delete failure must remain UI-local");
@@ -379,21 +382,21 @@ static char s_wallpaper_second_fail_key[
     BSP_WALLPAPER_BLOB_KEY_BYTES];
 static bool s_wallpaper_fail_all;
 static size_t s_wallpaper_animation_cover_load_count;
-struct bsp_wallpaper_animation_player {
+struct wallpaper_animation_player {
     bool stopped;
     bool destroy_requested;
     bool freed;
 };
-static struct bsp_wallpaper_animation_player s_animation_player;
+static struct wallpaper_animation_player s_animation_player;
 static size_t s_wallpaper_animation_start_count;
 static size_t s_wallpaper_animation_release_frame_count;
 static bool s_wallpaper_animation_frame_ready;
 static uint32_t s_wallpaper_animation_frame_sequence;
 static uint8_t s_wallpaper_animation_frame_slot;
-static lv_image_dsc_t s_wallpaper_animation_frame_descriptors[2];
+static uint8_t s_wallpaper_animation_frame_pixels[2];
 static uint32_t s_wallpaper_animation_generation;
 static uint32_t s_wallpaper_animation_frame_generation;
-static bool s_wallpaper_animation_frame_descriptor_null;
+static bool s_wallpaper_animation_frame_pixels_null;
 static size_t s_wallpaper_animation_borrows;
 static bool s_wallpaper_animation_start_fails;
 static bool s_wallpaper_animation_stopped_observable;
@@ -401,7 +404,7 @@ typedef enum {
     WALLPAPER_TERMINAL_NONE = 0,
     WALLPAPER_TERMINAL_READ,
     WALLPAPER_TERMINAL_CRC,
-    WALLPAPER_TERMINAL_DECODE,
+    WALLPAPER_TERMINAL_FORMAT,
 } wallpaper_terminal_failure_t;
 static wallpaper_terminal_failure_t s_wallpaper_animation_terminal_failure;
 static uint64_t s_wallpaper_animation_now_us;
@@ -477,16 +480,36 @@ void bsp_wallpaper_image_release(bsp_wallpaper_image_t *image)
     memset(image, 0, sizeof(*image));
 }
 
-esp_err_t bsp_wallpaper_animation_cover_load(
-    const char *blob_key, bsp_wallpaper_image_t *cover)
+esp_err_t wallpaper_animation_cover_load(
+    const char *blob_key, wallpaper_animation_cover_t *cover)
 {
     ++s_wallpaper_animation_cover_load_count;
-    return bsp_wallpaper_image_load_rgb565(blob_key, cover);
+    bsp_wallpaper_image_t image = {0};
+    const esp_err_t result = bsp_wallpaper_image_load_rgb565(
+        blob_key, &image);
+    if (result == ESP_OK) {
+        cover->pixels = image.pixels;
+        cover->bytes = image.bytes;
+    }
+    return result;
 }
 
-esp_err_t bsp_wallpaper_animation_start(
+void wallpaper_animation_cover_release(wallpaper_animation_cover_t *cover)
+{
+    if (cover == NULL) {
+        return;
+    }
+    bsp_wallpaper_image_t image = {
+        .pixels = cover->pixels,
+        .bytes = cover->bytes,
+    };
+    bsp_wallpaper_image_release(&image);
+    memset(cover, 0, sizeof(*cover));
+}
+
+esp_err_t wallpaper_animation_player_start(
     const char *blob_key, uint32_t generation,
-    bsp_wallpaper_animation_player_t **player)
+    wallpaper_animation_player_t **player)
 {
     assert(blob_key != NULL);
     assert(generation != 0U);
@@ -496,15 +519,15 @@ esp_err_t bsp_wallpaper_animation_start(
         *player = NULL;
         return ESP_FAIL;
     }
-    s_animation_player = (struct bsp_wallpaper_animation_player){0};
+    s_animation_player = (struct wallpaper_animation_player){0};
     s_wallpaper_animation_generation = generation;
     *player = &s_animation_player;
     return ESP_OK;
 }
 
-bool bsp_wallpaper_animation_poll_frame(
-    bsp_wallpaper_animation_player_t *player, uint64_t now_us,
-    bsp_wallpaper_animation_frame_t *frame)
+bool wallpaper_animation_player_poll(
+    wallpaper_animation_player_t *player, uint64_t now_us,
+    wallpaper_animation_player_frame_t *frame)
 {
     assert(player == &s_animation_player);
     assert(!s_animation_player.freed);
@@ -513,11 +536,11 @@ bool bsp_wallpaper_animation_poll_frame(
         now_us < s_wallpaper_animation_next_due_us) {
         return false;
     }
-    *frame = (bsp_wallpaper_animation_frame_t){
-        .descriptor = s_wallpaper_animation_frame_descriptor_null
-                          ? NULL
-                          : &s_wallpaper_animation_frame_descriptors[
-                                s_wallpaper_animation_frame_sequence % 2U],
+    *frame = (wallpaper_animation_player_frame_t){
+        .pixels = s_wallpaper_animation_frame_pixels_null
+                      ? NULL
+                      : &s_wallpaper_animation_frame_pixels[
+                            s_wallpaper_animation_frame_sequence % 2U],
         .generation = s_wallpaper_animation_frame_generation != 0U
                           ? s_wallpaper_animation_frame_generation
                           : s_wallpaper_animation_generation,
@@ -530,8 +553,8 @@ bool bsp_wallpaper_animation_poll_frame(
     return true;
 }
 
-void bsp_wallpaper_animation_release_frame(
-    bsp_wallpaper_animation_player_t *player,
+void wallpaper_animation_player_release(
+    wallpaper_animation_player_t *player,
     uint8_t slot, uint32_t sequence)
 {
     assert(player == &s_animation_player);
@@ -547,20 +570,20 @@ void bsp_wallpaper_animation_release_frame(
     }
 }
 
-void bsp_wallpaper_animation_request_stop(
-    bsp_wallpaper_animation_player_t *player)
+void wallpaper_animation_player_request_stop(
+    wallpaper_animation_player_t *player)
 {
     assert(player == &s_animation_player);
     s_animation_player.stopped = true;
 }
 
-bool bsp_wallpaper_animation_take_stopped(
-    bsp_wallpaper_animation_player_t *player,
-    bsp_wallpaper_animation_diagnostics_t *diagnostics)
+bool wallpaper_animation_player_take_stopped(
+    wallpaper_animation_player_t *player,
+    wallpaper_animation_player_diagnostics_t *diagnostics)
 {
     assert(player == &s_animation_player);
     if (diagnostics != NULL) {
-        *diagnostics = (bsp_wallpaper_animation_diagnostics_t){0};
+        *diagnostics = (wallpaper_animation_player_diagnostics_t){0};
         if (s_wallpaper_animation_terminal_failure ==
             WALLPAPER_TERMINAL_READ) {
             diagnostics->read_failures = 1U;
@@ -568,16 +591,16 @@ bool bsp_wallpaper_animation_take_stopped(
                    WALLPAPER_TERMINAL_CRC) {
             diagnostics->crc_failures = 1U;
         } else if (s_wallpaper_animation_terminal_failure ==
-                   WALLPAPER_TERMINAL_DECODE) {
-            diagnostics->decode_failures = 1U;
+                   WALLPAPER_TERMINAL_FORMAT) {
+            diagnostics->format_failures = 1U;
         }
     }
     return s_animation_player.stopped &&
            s_wallpaper_animation_stopped_observable;
 }
 
-void bsp_wallpaper_animation_destroy(
-    bsp_wallpaper_animation_player_t *player)
+void wallpaper_animation_player_destroy(
+    wallpaper_animation_player_t *player)
 {
     assert(player == &s_animation_player);
     assert(!s_animation_player.destroy_requested);
@@ -741,7 +764,7 @@ static void reset_wallpaper_image_fake(void)
     s_wallpaper_animation_frame_slot = 0U;
     s_wallpaper_animation_generation = 0U;
     s_wallpaper_animation_frame_generation = 0U;
-    s_wallpaper_animation_frame_descriptor_null = false;
+    s_wallpaper_animation_frame_pixels_null = false;
     s_wallpaper_animation_borrows = 0U;
     s_wallpaper_animation_start_fails = false;
     s_wallpaper_animation_stopped_observable = true;
@@ -749,7 +772,7 @@ static void reset_wallpaper_image_fake(void)
     s_wallpaper_animation_now_us = 0U;
     s_wallpaper_animation_next_due_us = 0U;
     s_wallpaper_animation_last_poll_us = 0U;
-    s_animation_player = (struct bsp_wallpaper_animation_player){0};
+    s_animation_player = (struct wallpaper_animation_player){0};
     s_wallpaper_animation_destroy_count = 0U;
     s_wallpaper_animation_free_count = 0U;
 }
@@ -1372,8 +1395,15 @@ static void test_wallpaper_animation_native_frame_retirement_is_exactly_once(voi
     const size_t loads_before_sheet = s_wallpaper_load_count;
     const lv_image_dsc_t *const descriptor_before_sheet =
         before_sheet.current_descriptor;
-    assert(fake_lvgl_image_source(wallpaper_frame_visual(target)) ==
-           &s_wallpaper_animation_frame_descriptors[1]);
+    const lv_image_dsc_t *first_raw =
+        fake_lvgl_image_source(wallpaper_frame_visual(target));
+    assert(first_raw != NULL);
+    assert(first_raw->header.magic == LV_IMAGE_HEADER_MAGIC);
+    assert(first_raw->header.cf == LV_COLOR_FORMAT_RGB565);
+    assert(first_raw->header.w == 466U && first_raw->header.h == 466U);
+    assert(first_raw->header.stride == 932U);
+    assert(first_raw->data_size == 434312U);
+    assert(first_raw->data == &s_wallpaper_animation_frame_pixels[1]);
 
     settings_sheet_open_from_top_edge();
     assert(runtime->obscured);
@@ -1423,8 +1453,10 @@ static void test_wallpaper_animation_native_frame_retirement_is_exactly_once(voi
     assert(s_wallpaper_animation_release_frame_count == 1U);
     assert(wallpaper_runtime_preview_snapshot(runtime, &preview));
     assert(preview.outstanding_frames == 1U);
-    assert(fake_lvgl_image_source(wallpaper_frame_visual(target)) ==
-           &s_wallpaper_animation_frame_descriptors[0]);
+    const lv_image_dsc_t *second_raw =
+        fake_lvgl_image_source(wallpaper_frame_visual(target));
+    assert(second_raw != NULL);
+    assert(second_raw->data == &s_wallpaper_animation_frame_pixels[0]);
     fake_lvgl_fire_timers();
     assert(wallpaper_runtime_preview_snapshot(
         runtime, &preview));
@@ -1611,7 +1643,7 @@ static void test_wallpaper_animation_rejects_unaccepted_frame_tokens(void)
     s_wallpaper_animation_frame_sequence = 2U;
     s_wallpaper_animation_frame_slot = 1U;
     s_wallpaper_animation_frame_generation = 0U;
-    s_wallpaper_animation_frame_descriptor_null = true;
+    s_wallpaper_animation_frame_pixels_null = true;
     s_wallpaper_animation_frame_ready = true;
     fake_lvgl_fire_timers();
     assert(s_wallpaper_animation_release_frame_count == 2U);
@@ -1622,7 +1654,7 @@ static void test_wallpaper_animation_rejects_unaccepted_frame_tokens(void)
     s_wallpaper_animation_now_us = 2000U;
     s_wallpaper_animation_frame_sequence = 3U;
     s_wallpaper_animation_frame_slot = 2U;
-    s_wallpaper_animation_frame_descriptor_null = false;
+    s_wallpaper_animation_frame_pixels_null = false;
     s_wallpaper_animation_frame_ready = true;
     fake_lvgl_fire_timers();
     assert(s_wallpaper_animation_release_frame_count == 3U);
@@ -1715,7 +1747,7 @@ static void test_wallpaper_animation_start_failure_restores_cover(void)
 static void test_wallpaper_animation_terminal_failures_restore_cover(void)
 {
     for (wallpaper_terminal_failure_t failure = WALLPAPER_TERMINAL_READ;
-         failure <= WALLPAPER_TERMINAL_DECODE; ++failure) {
+         failure <= WALLPAPER_TERMINAL_FORMAT; ++failure) {
     fake_lvgl_reset();
     reset_command_counts();
     reset_wallpaper_image_fake();
@@ -1761,6 +1793,22 @@ static void test_wallpaper_animation_terminal_failures_restore_cover(void)
     fake_lvgl_fire_timers();
     assert(s_command_counts[
                APP_UI_CMD_WALLPAPER_PLAYBACK_STOP] == 1U);
+    const uint32_t corrupt_commands =
+        failure == WALLPAPER_TERMINAL_READ ? 0U : 1U;
+    assert(s_command_counts[APP_UI_CMD_WALLPAPER_CORRUPT] ==
+           corrupt_commands);
+    if (corrupt_commands != 0U) {
+        bool saw_item = false;
+        for (size_t index = 0U; index < s_command_log_count; ++index) {
+            if (s_command_log[index].type ==
+                    APP_UI_CMD_WALLPAPER_CORRUPT) {
+                assert(s_command_log[index].payload.wallpaper_item.item_id ==
+                       20U);
+                saw_item = true;
+            }
+        }
+        assert(saw_item);
+    }
     assert(fake_lvgl_image_source(
                wallpaper_current_visual(target)) == cover);
     assert(lv_obj_has_flag(
@@ -1855,7 +1903,9 @@ static void test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_onc
     fake_lvgl_fire_timers();
     const void *first =
         fake_lvgl_image_source(wallpaper_frame_visual(target));
-    assert(first == &s_wallpaper_animation_frame_descriptors[1]);
+    assert(first != NULL);
+    assert(((const lv_image_dsc_t *)first)->data ==
+           &s_wallpaper_animation_frame_pixels[1]);
 
     s_wallpaper_animation_frame_sequence = 2U;
     s_wallpaper_animation_frame_slot = 1U;
@@ -1870,9 +1920,9 @@ static void test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_onc
     s_wallpaper_animation_now_us = 1000U;
     fake_lvgl_fire_timers();
     assert(s_wallpaper_animation_last_poll_us == 1000U);
-    assert(fake_lvgl_image_source(
-               wallpaper_frame_visual(target)) ==
-           &s_wallpaper_animation_frame_descriptors[0]);
+    assert(((const lv_image_dsc_t *)fake_lvgl_image_source(
+               wallpaper_frame_visual(target)))->data ==
+           &s_wallpaper_animation_frame_pixels[0]);
     assert(!lv_obj_has_flag(
         wallpaper_frame_visual(target), LV_OBJ_FLAG_HIDDEN));
     assert(s_wallpaper_animation_release_frame_count == 1U);
@@ -1882,9 +1932,9 @@ static void test_wallpaper_animation_preview_uses_monotonic_clock_and_closes_onc
     s_wallpaper_animation_frame_ready = true;
     s_wallpaper_animation_now_us = 2000U;
     fake_lvgl_fire_timers();
-    assert(fake_lvgl_image_source(
-               wallpaper_frame_visual(target)) ==
-           &s_wallpaper_animation_frame_descriptors[1]);
+    assert(((const lv_image_dsc_t *)fake_lvgl_image_source(
+               wallpaper_frame_visual(target)))->data ==
+           &s_wallpaper_animation_frame_pixels[1]);
     assert(!lv_obj_has_flag(
         wallpaper_frame_visual(target), LV_OBJ_FLAG_HIDDEN));
     assert(s_wallpaper_animation_release_frame_count == 2U);
@@ -4745,6 +4795,80 @@ static bool s_held_worker_valid;
 static task_wallpaper_worker_command_t s_held_worker;
 static lv_obj_t *s_fixture_screen;
 
+static void prepare_corrupt_command_task(
+    task_wallpaper_t *task, uint8_t item_kind)
+{
+    task_wallpaper_init(task);
+    atomic_store_explicit(
+        &task->catalog_open, true, memory_order_release);
+    task->state.carousel.total_count = 1U;
+    task->state.carousel.selected_item_id = 10U;
+    task->state.carousel.selected_visible_index = 0U;
+    task->state.carousel.current.valid = 1U;
+    task->state.carousel.current.visible_index = 0U;
+    task->state.carousel.current.item.item_id = 10U;
+    task->state.carousel.current.item.kind = item_kind;
+    task->state.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    task->state.carousel.current.item.available = 1U;
+    task->delete_state = APP_UI_WALLPAPER_DELETE_CLOSED;
+}
+
+static app_ui_command_t corrupt_command(uint32_t item_id)
+{
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_WALLPAPER, APP_UI_CMD_WALLPAPER_CORRUPT);
+    command.sequence = 77U;
+    command.payload.wallpaper_item.item_id = item_id;
+    return command;
+}
+
+static void test_corrupt_command_uses_async_delete_owner_without_confirmation(void)
+{
+    task_wallpaper_t task = {0};
+    prepare_corrupt_command_task(&task, APP_UI_WALLPAPER_ITEM_CUSTOM);
+    const app_ui_command_t command = corrupt_command(10U);
+    assert(task.delete_state == APP_UI_WALLPAPER_DELETE_CLOSED);
+    assert(task_wallpaper_handle_command(&task, &command, 100U));
+    assert(task.delete_state == APP_UI_WALLPAPER_DELETE_PENDING);
+    assert(task_wallpaper_io_owner(&task) ==
+           TASK_WALLPAPER_IO_OWNER_DELETE);
+    task_wallpaper_worker_command_t worker = {0};
+    assert(task_wallpaper_take_worker_command(&task, &worker));
+    assert(worker.type == TASK_WALLPAPER_WORKER_DELETE_ITEM);
+    assert(worker.item_id == 10U);
+    assert(worker.selected_visible_index == 0U);
+
+    enum { IGNORE_CASES = 7 };
+    for (unsigned test_case = 0U; test_case < IGNORE_CASES; ++test_case) {
+        memset(&task, 0, sizeof(task));
+        prepare_corrupt_command_task(
+            &task, test_case == 1U
+                ? APP_UI_WALLPAPER_ITEM_BUILT_IN
+                : APP_UI_WALLPAPER_ITEM_CUSTOM);
+        app_ui_command_t ignored = corrupt_command(
+            test_case == 0U ? 0U : (test_case == 2U ? 11U : 10U));
+        if (test_case == 3U) {
+            atomic_store_explicit(
+                &task.io_owner, TASK_WALLPAPER_IO_OWNER_TRANSFER,
+                memory_order_release);
+        } else if (test_case == 4U) {
+            atomic_store_explicit(
+                &task.io_owner, TASK_WALLPAPER_IO_OWNER_LIFECYCLE,
+                memory_order_release);
+        } else if (test_case == 5U) {
+            task.state.rebind_state = APP_UI_WALLPAPER_REBIND_ARMED;
+        } else if (test_case == 6U) {
+            atomic_store_explicit(
+                &task.io_owner, TASK_WALLPAPER_IO_OWNER_DELETE,
+                memory_order_release);
+            task.delete_state = APP_UI_WALLPAPER_DELETE_PENDING;
+        }
+        assert(!task_wallpaper_handle_command(&task, &ignored, 101U));
+        assert(!task_wallpaper_take_worker_command(&task, &worker));
+    }
+}
+
 int64_t esp_timer_get_time(void)
 {
     return (int64_t)(s_navigation_now_ms * 1000U);
@@ -6243,6 +6367,7 @@ int main(void)
     if(trace_capture_mode!=NULL)
         return run_navigation_trace_capture_fixture(trace_capture_mode);
     wallpaper_navigation_session_closer_init();
+    test_corrupt_command_uses_async_delete_owner_without_confirmation();
     run_task4_navigation_production_model();
     test_wallpaper_drag_direction_lock();
     test_wallpaper_non_top_down_owns_delete();

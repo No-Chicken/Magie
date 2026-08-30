@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "bsp_wallpaper_animation.h"
+#include "eebadge/wallpaper_animation.h"
 #include "lv_lib_pm.h"
 #include "wallpaper_asset_registry.h"
 
@@ -26,6 +26,22 @@ static void preview_reconcile_state(wallpaper_runtime_t *runtime);
 static void update_fallback(wallpaper_runtime_t *runtime);
 static void retry_failed(wallpaper_runtime_t *runtime);
 
+static void init_raw_frame_descriptor(
+    lv_image_dsc_t *descriptor, const uint8_t *pixels)
+{
+    *descriptor = (lv_image_dsc_t){
+        .header = {
+            .magic = LV_IMAGE_HEADER_MAGIC,
+            .cf = LV_COLOR_FORMAT_RGB565,
+            .w = WALLPAPER_ANIMATION_WIDTH,
+            .h = WALLPAPER_ANIMATION_HEIGHT,
+            .stride = WALLPAPER_ANIMATION_STRIDE,
+        },
+        .data_size = WALLPAPER_ANIMATION_FRAME_BYTES,
+        .data = pixels,
+    };
+}
+
 
 static void release_frame_now(
     wallpaper_runtime_t *runtime, uint8_t slot, uint32_t sequence)
@@ -34,7 +50,7 @@ static void release_frame_now(
         runtime->ports.release_frame(
             slot, sequence, runtime->ports.context);
     } else if (runtime->animation_player != NULL) {
-        bsp_wallpaper_animation_release_frame(
+        wallpaper_animation_player_release(
             runtime->animation_player, slot, sequence);
     }
 }
@@ -198,11 +214,19 @@ static void release_entry(
     if (runtime == NULL || entry == NULL) {
         return;
     }
-    if (entry->custom && bsp_wallpaper_image_is_loaded(&entry->image)) {
-        wallpaper_surface_unbind_descriptor(
-            runtime->surface, entry->descriptor);
-        runtime->ports.release_image(
-            &entry->image, runtime->ports.context);
+    if (entry->custom) {
+        if (entry->descriptor != NULL) {
+            wallpaper_surface_unbind_descriptor(
+                runtime->surface, entry->descriptor);
+        }
+        if (entry->media_kind == APP_UI_WALLPAPER_MEDIA_ANIMATION &&
+            entry->animation_cover.pixels != NULL) {
+            runtime->ports.release_cover(
+                &entry->animation_cover, runtime->ports.context);
+        } else if (bsp_wallpaper_image_is_loaded(&entry->image)) {
+            runtime->ports.release_image(
+                &entry->image, runtime->ports.context);
+        }
     }
     memset(entry, 0, sizeof(*entry));
 }
@@ -261,7 +285,25 @@ static void materialize_entry(
             ? WALLPAPER_CACHE_READY : WALLPAPER_CACHE_FAILED;
         return;
     }
-    if (runtime->ports.materialize(
+    if (item->media_kind == APP_UI_WALLPAPER_MEDIA_ANIMATION) {
+        if (runtime->ports.load_cover(
+                item->blob_key, &entry->animation_cover,
+                runtime->ports.context) == ESP_OK &&
+            entry->animation_cover.pixels != NULL &&
+            entry->animation_cover.bytes ==
+                WALLPAPER_ANIMATION_FRAME_BYTES) {
+            init_raw_frame_descriptor(
+                &entry->animation_cover_descriptor,
+                entry->animation_cover.pixels);
+            entry->descriptor = &entry->animation_cover_descriptor;
+            entry->state = WALLPAPER_CACHE_READY;
+            return;
+        }
+        if (entry->animation_cover.pixels != NULL) {
+            runtime->ports.release_cover(
+                &entry->animation_cover, runtime->ports.context);
+        }
+    } else if (runtime->ports.materialize(
             item, &entry->image, runtime->ports.context) == ESP_OK &&
         bsp_wallpaper_image_is_loaded(&entry->image)) {
         entry->descriptor = &entry->image.descriptor;
@@ -486,9 +528,7 @@ static esp_err_t default_materialize(
     bsp_wallpaper_image_t *image, void *context)
 {
     (void)context;
-    return item->media_kind == APP_UI_WALLPAPER_MEDIA_ANIMATION
-        ? bsp_wallpaper_animation_cover_load(item->blob_key, image)
-        : bsp_wallpaper_image_load_rgb565(item->blob_key, image);
+    return bsp_wallpaper_image_load_rgb565(item->blob_key, image);
 }
 
 static void default_release(
@@ -496,6 +536,21 @@ static void default_release(
 {
     (void)context;
     bsp_wallpaper_image_release(image);
+}
+
+static esp_err_t default_load_cover(
+    const char *blob_key, wallpaper_animation_cover_t *cover,
+    void *context)
+{
+    (void)context;
+    return wallpaper_animation_cover_load(blob_key, cover);
+}
+
+static void default_release_cover(
+    wallpaper_animation_cover_t *cover, void *context)
+{
+    (void)context;
+    wallpaper_animation_cover_release(cover);
 }
 
 static const lv_image_dsc_t *default_builtin(
@@ -542,7 +597,7 @@ static void default_release_frame(
 {
     wallpaper_runtime_t *runtime = context;
     if (runtime != NULL && runtime->animation_player != NULL) {
-        bsp_wallpaper_animation_release_frame(
+        wallpaper_animation_player_release(
             runtime->animation_player, slot, sequence);
     }
 }
@@ -677,11 +732,11 @@ static bool preview_destroy_if_stopped(wallpaper_runtime_t *runtime)
     if (runtime->animation_player == NULL ||
         runtime->preview_destroy_requested ||
         runtime->preview_frame_token_count != 0U ||
-        !bsp_wallpaper_animation_take_stopped(
+        !wallpaper_animation_player_take_stopped(
             runtime->animation_player, NULL)) {
         return false;
     }
-    bsp_wallpaper_animation_destroy(runtime->animation_player);
+    wallpaper_animation_player_destroy(runtime->animation_player);
     runtime->animation_player = NULL;
     return true;
 }
@@ -692,8 +747,8 @@ static void preview_handoff_destroy(wallpaper_runtime_t *runtime)
         runtime->preview_destroy_requested) {
         return;
     }
-    bsp_wallpaper_animation_request_stop(runtime->animation_player);
-    bsp_wallpaper_animation_destroy(runtime->animation_player);
+    wallpaper_animation_player_request_stop(runtime->animation_player);
+    wallpaper_animation_player_destroy(runtime->animation_player);
     if (runtime->preview_frame_token_count == 0U) {
         runtime->animation_player = NULL;
     } else {
@@ -761,7 +816,7 @@ void wallpaper_runtime_preview_stop(wallpaper_runtime_t *runtime)
     }
     if (runtime->animation_player != NULL &&
         !runtime->preview_destroy_requested) {
-        bsp_wallpaper_animation_request_stop(runtime->animation_player);
+        wallpaper_animation_player_request_stop(runtime->animation_player);
     }
     if (!runtime->preview_stop_posted &&
         runtime->preview_item_id != 0U) {
@@ -798,12 +853,20 @@ static void preview_poll_timer_cb(lv_timer_t *timer)
         runtime->animation_player == NULL || runtime->obscured) {
         return;
     }
-    bsp_wallpaper_animation_frame_t frame = {0};
-    if (!bsp_wallpaper_animation_poll_frame(
+    wallpaper_animation_player_frame_t frame = {0};
+    if (!wallpaper_animation_player_poll(
             runtime->animation_player,
             runtime->ports.now_us(runtime->ports.context), &frame)) {
-        if (bsp_wallpaper_animation_take_stopped(
-                runtime->animation_player, NULL)) {
+        wallpaper_animation_player_diagnostics_t diagnostics = {0};
+        if (wallpaper_animation_player_take_stopped(
+                runtime->animation_player, &diagnostics)) {
+            if ((diagnostics.crc_failures != 0U ||
+                 diagnostics.format_failures != 0U) &&
+                runtime->preview_item_id != 0U) {
+                (void)post_playback_command(
+                    runtime, APP_UI_CMD_WALLPAPER_CORRUPT,
+                    runtime->preview_item_id);
+            }
             runtime->preview_failure = true;
             wallpaper_runtime_preview_stop(runtime);
         }
@@ -815,11 +878,18 @@ static void preview_poll_timer_cb(lv_timer_t *timer)
             runtime, frame.slot, frame.sequence);
         return;
     }
-    if (frame.generation != runtime->preview_generation ||
-        frame.descriptor == NULL || runtime->frame_present == NULL ||
-        !runtime->frame_present(
-            frame.descriptor, frame.slot, frame.sequence,
-            runtime->frame_present_context)) {
+    bool accepted = false;
+    if (frame.generation == runtime->preview_generation &&
+        frame.pixels != NULL && frame.slot < 3U &&
+        runtime->frame_present != NULL) {
+        init_raw_frame_descriptor(
+            &runtime->preview_frame_descriptors[frame.slot], frame.pixels);
+        accepted = runtime->frame_present(
+            &runtime->preview_frame_descriptors[frame.slot],
+            frame.slot, frame.sequence,
+            runtime->frame_present_context);
+    }
+    if (!accepted) {
         (void)wallpaper_runtime_retire_frame(
             runtime, frame.slot, frame.sequence);
     }
@@ -868,7 +938,7 @@ static void preview_reconcile_state(wallpaper_runtime_t *runtime)
     }
     if (item == NULL ||
         item->media_kind != APP_UI_WALLPAPER_MEDIA_ANIMATION ||
-        bsp_wallpaper_animation_start(
+        wallpaper_animation_player_start(
             item->blob_key, runtime->preview_generation,
             &runtime->animation_player) != ESP_OK ||
         runtime->animation_player == NULL) {
@@ -881,7 +951,7 @@ static void preview_reconcile_state(wallpaper_runtime_t *runtime)
         WALLPAPER_RUNTIME_PREVIEW_FRAME_DELAY_MS, runtime);
     if (runtime->preview_timer == NULL) {
         runtime->preview_failure = true;
-        bsp_wallpaper_animation_request_stop(runtime->animation_player);
+        wallpaper_animation_player_request_stop(runtime->animation_player);
         wallpaper_runtime_preview_stop(runtime);
     }
 }
@@ -978,6 +1048,12 @@ bool wallpaper_runtime_init(
     if (runtime->ports.release_image == NULL) {
         runtime->ports.release_image = default_release;
     }
+    if (runtime->ports.load_cover == NULL) {
+        runtime->ports.load_cover = default_load_cover;
+    }
+    if (runtime->ports.release_cover == NULL) {
+        runtime->ports.release_cover = default_release_cover;
+    }
     if (runtime->ports.resolve_builtin == NULL) {
         runtime->ports.resolve_builtin = default_builtin;
     }
@@ -1021,9 +1097,9 @@ void wallpaper_runtime_deinit(wallpaper_runtime_t *runtime)
     cancel_preview_retirement(runtime);
     if (runtime->animation_player != NULL &&
         !runtime->preview_destroy_requested) {
-        bsp_wallpaper_animation_request_stop(
+        wallpaper_animation_player_request_stop(
             runtime->animation_player);
-        bsp_wallpaper_animation_destroy(
+        wallpaper_animation_player_destroy(
             runtime->animation_player);
         runtime->animation_player = NULL;
     }

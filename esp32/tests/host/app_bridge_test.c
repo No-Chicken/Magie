@@ -792,11 +792,13 @@ static void test_reserved_command_holes_are_invalid(void)
             APP_ID_WALLPAPER, (app_ui_command_type_t)value);
         assert(app_ui_command_post(&command) == ESP_ERR_INVALID_ARG);
     }
-    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN == 27);
-    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END == 28);
-    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT == 29);
-    assert(APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS == 30);
-    assert(APP_UI_CMD_WALLPAPER_REBIND_CANCEL == 31);
+    assert(APP_UI_CMD_WALLPAPER_CORRUPT == 24);
+    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN == 28);
+    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END == 29);
+    assert(APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT == 30);
+    assert(APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS == 31);
+    assert(APP_UI_CMD_WALLPAPER_REBIND_CANCEL == 32);
+    assert(APP_UI_CMD_COUNT == 33);
     assert(app_bridge_deinit() == ESP_OK);
 }
 
