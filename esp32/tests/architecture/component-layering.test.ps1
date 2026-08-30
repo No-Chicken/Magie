@@ -811,6 +811,87 @@ function Test-WallpaperAnimationBoundary {
               [Parameter(Mandatory = $true)][string]$Path)
         $violations.Add([pscustomobject]@{ Code = $Code; Path = $Path })
     }
+    function Get-AnimationCodeView {
+        param(
+            [Parameter(Mandatory = $true)]
+            [AllowEmptyString()][string]$Text
+        )
+        $output = [Text.StringBuilder]::new()
+        $state = 'code'
+        $index = 0
+        while ($index -lt $Text.Length) {
+            $character = $Text[$index]
+            $next = if ($index + 1 -lt $Text.Length) {
+                $Text[$index + 1]
+            } else {
+                [char]0
+            }
+            if ($state -ceq 'code') {
+                if ($character -ceq '/' -and $next -ceq '/') {
+                    [void]$output.Append('  ')
+                    $index += 2
+                    $state = 'line'
+                    continue
+                }
+                if ($character -ceq '/' -and $next -ceq '*') {
+                    [void]$output.Append('  ')
+                    $index += 2
+                    $state = 'block'
+                    continue
+                }
+                if ($character -ceq '"') {
+                    [void]$output.Append(' ')
+                    $index++
+                    $state = 'string'
+                    continue
+                }
+                if ($character -ceq "'") {
+                    [void]$output.Append(' ')
+                    $index++
+                    $state = 'char'
+                    continue
+                }
+                [void]$output.Append($character)
+                $index++
+                continue
+            }
+            if ($character -ceq "`r" -or $character -ceq "`n") {
+                [void]$output.Append($character)
+                $index++
+                if ($state -ceq 'line') {
+                    $state = 'code'
+                }
+                continue
+            }
+            if ($state -ceq 'block' -and
+                $character -ceq '*' -and $next -ceq '/') {
+                [void]$output.Append('  ')
+                $index += 2
+                $state = 'code'
+                continue
+            }
+            if ($state -cin @('string', 'char') -and
+                $character -ceq '\') {
+                [void]$output.Append(' ')
+                $index++
+                if ($index -lt $Text.Length) {
+                    [void]$output.Append(' ')
+                    $index++
+                }
+                continue
+            }
+            if (($state -ceq 'string' -and $character -ceq '"') -or
+                ($state -ceq 'char' -and $character -ceq "'")) {
+                [void]$output.Append(' ')
+                $index++
+                $state = 'code'
+                continue
+            }
+            [void]$output.Append(' ')
+            $index++
+        }
+        $output.ToString()
+    }
     $componentRoot = Join-Path $ProjectRoot 'components/wallpaper_animation'
     $cmakePath = Join-Path $componentRoot 'CMakeLists.txt'
     if (-not (Test-Path -LiteralPath $cmakePath -PathType Leaf)) {
@@ -836,10 +917,41 @@ function Test-WallpaperAnimationBoundary {
     foreach ($source in @(Get-ChildItem -LiteralPath $componentRoot -Recurse `
             -File | Where-Object { $_.Extension -in @('.c', '.h') })) {
         $text = [IO.File]::ReadAllText($source.FullName, [Text.Encoding]::UTF8)
+        $code = Get-AnimationCodeView -Text $text
         if ($text -match '(?im)^\s*#\s*include\s*[<"](?:lvgl|esp_lcd|esp_lvgl|bsp_|app(?:/|\.h)|ui(?:/|\.h)|boards?/|driver/gpio)' -or
-            $text -match '(?i)\b(?:lv_|esp_lcd|esp_lvgl|bsp_|app_|ui_|GPIO_NUM_|CONFIG_EEBADGE_[A-Z0-9_]*GPIO|bsp_display|bsp_private)') {
+            $code -match '(?i)\b(?:lv_|esp_lcd|esp_lvgl|bsp_|app_|ui_|GPIO_NUM_|CONFIG_EEBADGE_[A-Z0-9_]*GPIO|bsp_display|bsp_private)') {
             Add-AnimationViolation `
                 -Code 'WALLPAPER_ANIMATION_FORBIDDEN_DEPENDENCY' `
+                -Path $source.FullName
+        }
+        $forbiddenStorageCalls =
+            '(?i)\b(?:' +
+            'eebadge_blob_(?:open_staging|append|read(?:_sequential)?|' +
+                'sync|rename|adopt|remove|space|last_error|' +
+                'store_directory_matches)|' +
+            'eebadge_directory_(?:context_set_(?:publish_ops|sync_close)|' +
+                'blob_stream_(?:open|append|sync|read|close))|' +
+            'eebadge_(?:kv|nvs|spiffs)_[A-Za-z0-9_]+)\s*\('
+        $forbiddenStorageMembers =
+            '(?i)(?:->|\.)\s*(?:open_staging|append|sync|rename|adopt|' +
+            'remove|write|set|erase|commit|discard_pending)\s*\('
+        $allowedStorageCalls = @(
+            'eebadge_directory_context_init',
+            'eebadge_directory_blob_store',
+            'eebadge_blob_list',
+            'eebadge_directory_blob_reader_open',
+            'eebadge_directory_blob_reader_read',
+            'eebadge_directory_blob_reader_close')
+        $storageCalls = @([regex]::Matches(
+            $code, '(?i)\b(eebadge_[A-Za-z0-9_]+)\s*\(') |
+            ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() })
+        if ($code -match $forbiddenStorageCalls -or
+            $code -match $forbiddenStorageMembers -or
+            @($storageCalls | Where-Object {
+                $allowedStorageCalls -cnotcontains $_
+            }).Count -ne 0) {
+            Add-AnimationViolation `
+                -Code 'WALLPAPER_ANIMATION_STORAGE_NOT_READ_ONLY' `
                 -Path $source.FullName
         }
     }
@@ -901,6 +1013,60 @@ idf_component_register(SRCS "wallpaper_animation.c" REQUIRES eebadge_storage)
 } finally {
     if (Test-Path -LiteralPath $animationFixture) {
         Remove-Item -LiteralPath $animationFixture -Recurse -Force
+    }
+}
+
+$animationStorageFixture = Join-Path ([IO.Path]::GetTempPath()) (
+    'eebadge-wallpaper-animation-read-only-' +
+    [Guid]::NewGuid().ToString('N'))
+try {
+    $fixtureComponent = Join-Path $animationStorageFixture (
+        'components/wallpaper_animation')
+    [void](New-Item -ItemType Directory -Path $fixtureComponent -Force)
+    Set-Content -LiteralPath (Join-Path $fixtureComponent 'CMakeLists.txt') `
+        -Encoding utf8 -Value @'
+idf_component_register(
+    SRCS "wallpaper_animation_player.c"
+    PRIV_REQUIRES eebadge_storage)
+'@
+    $fixtureSource = Join-Path $fixtureComponent (
+        'wallpaper_animation_player.c')
+    Set-Content -LiteralPath $fixtureSource -Encoding utf8 -Value @'
+#include "eebadge/storage.h"
+void mutate(const eebadge_blob_store_t *store)
+{
+    (void)eebadge_blob_append(store, "staging", 0U, 0, 0U);
+}
+static const char *safe_literal = "eebadge_blob_remove(store, key)";
+/* eebadge_directory_blob_stream_sync(&stream); */
+'@
+    $mutationCodes = @(
+        Test-WallpaperAnimationBoundary `
+            -ProjectRoot $animationStorageFixture |
+        ForEach-Object { $_.Code })
+    if ($mutationCodes -cnotcontains
+            'WALLPAPER_ANIMATION_STORAGE_NOT_READ_ONLY') {
+        throw 'Wallpaper animation storage mutation fixture was not rejected'
+    }
+    Set-Content -LiteralPath $fixtureSource -Encoding utf8 -Value @'
+/* eebadge_directory_blob_stream_sync(&stream); */
+static const char *safe_literal = "eebadge_blob_remove(store, key)";
+void read_only(eebadge_directory_blob_reader_t *reader, uint8_t *bytes)
+{
+    (void)eebadge_directory_blob_reader_read(reader, 0U, bytes, 1U);
+}
+'@
+    $safeCodes = @(
+        Test-WallpaperAnimationBoundary `
+            -ProjectRoot $animationStorageFixture |
+        ForEach-Object { $_.Code })
+    if ($safeCodes -ccontains
+            'WALLPAPER_ANIMATION_STORAGE_NOT_READ_ONLY') {
+        throw 'Wallpaper animation read-only gate matched a comment or string'
+    }
+} finally {
+    if (Test-Path -LiteralPath $animationStorageFixture) {
+        Remove-Item -LiteralPath $animationStorageFixture -Recurse -Force
     }
 }
 
