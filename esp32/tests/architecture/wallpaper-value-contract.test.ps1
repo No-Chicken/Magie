@@ -21,6 +21,8 @@ $domainPath = Join-Path $projectRoot (
     'components/app/domain/wallpaper/wallpaper_state.h')
 $workerPath = Join-Path $projectRoot (
     'components/app/services/wallpaper/wallpaper_io_worker.c')
+$animationHeaderPath = Join-Path $projectRoot (
+    'components/wallpaper_animation/include/eebadge/wallpaper_animation.h')
 $wallpaperControllerHeader = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/ui/apps/wallpaper/wallpaper_controller.h'))
@@ -50,6 +52,7 @@ $wallpaperRepositoryHeader = Get-Content -Raw -LiteralPath (
 $wallpaperRepository = Get-Content -Raw -LiteralPath (
     Join-Path $projectRoot (
         'components/app/providers/storage/wallpaper/wallpaper_repository.c'))
+$animationHeader = Get-Content -Raw -LiteralPath $animationHeaderPath
 
 function Get-WallpaperContractViolations {
     param(
@@ -473,6 +476,22 @@ foreach ($requiredPlayback in @(
 )) {
     if (-not ($task + $worker).Contains($requiredPlayback)) {
         throw "Animated wallpaper handshake missing: $requiredPlayback"
+    }
+}
+foreach ($rawV2Value in @(
+    'WALLPAPER_ANIMATION_FORMAT_VERSION 2U',
+    'WALLPAPER_ANIMATION_FRAME_BYTES UINT32_C(434312)',
+    'WALLPAPER_ANIMATION_MIN_FRAMES 2U',
+    'WALLPAPER_ANIMATION_MAX_FRAMES 12U')) {
+    if (-not $animationHeader.Contains($rawV2Value)) {
+        throw "Wallpaper raw EEPA v2 value missing: $rawV2Value"
+    }
+}
+foreach ($retiredAnimationValue in @(
+    'tile_scratch', 'changed_tile', 'dense_threshold',
+    'decode_prefetched', 'PackBits')) {
+    if ($animationHeader -match [regex]::Escape($retiredAnimationValue)) {
+        throw "Wallpaper value contract retained compression residue: $retiredAnimationValue"
     }
 }
 foreach ($forbidden in @(

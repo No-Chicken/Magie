@@ -1,10 +1,13 @@
 # EEPaki Wallpaper Transfer v2
 
-Status: frozen byte-level extension. Wallpaper Transfer v1 remains frozen;
-existing Service, Control, Data, Status and Device Info UUIDs remain unchanged,
-and Device Info is exactly `EEPaki Wallpaper Transfer v1`. v2 is selected only
-after authenticated Capabilities discovery and a v2 QUERY. Closing/reopening
-Wallpaper returns initial v1 READY.
+Status: current normative transfer extension. Wallpaper Transfer v1 remains
+frozen for existing static-media callers; Service, Control, Data, Status and
+Device Info UUIDs remain unchanged, and Device Info remains exactly
+`EEPaki Wallpaper Transfer v1`. Closing/reopening Wallpaper returns initial v1
+READY. Transfer v2 is selected after authenticated Capabilities discovery and a
+v2 QUERY. Animation media is accepted only as the raw package defined by
+`wallpaper-animation-package-v2.md`; there is no legacy animation-package
+negotiation or fallback.
 
 All multibyte values are unsigned little-endian. CRC-32/ISO-HDLC uses polynomial
 `0x04C11DB7` / reflected `0xEDB88320`, init/final XOR `0xffffffff`, reflected
@@ -32,12 +35,12 @@ Capabilities is exactly 32 bytes:
 | 8 | 2 | width 466 |
 | 10 | 2 | height 466 |
 | 12 | 4 | max animation bytes 5242880 |
-| 16 | 2 | max frames 120 |
+| 16 | 2 | max frames 12 |
 | 18 | 2 | max nominal FPS 12 |
 | 20 | 4 | max duration ticks 12000 |
-| 24 | 1 | tile width 16 |
-| 25 | 1 | tile height 16 |
-| 26 | 1 | EEPA version 1 |
+| 24 | 1 | reserved 0 |
+| 25 | 1 | reserved 0 |
+| 26 | 1 | EEPA version 2 |
 | 27 | 1 | flags 0 |
 | 28 | 4 | `CRC32(bytes[0..27])` |
 
@@ -69,18 +72,20 @@ starts at frame offset 12:
 | 6 | 18 | 1 | name bytes | 0..63 well-formed UTF-8 |
 | 7 | 19 | 1 | reserved | 0 |
 | 8 | 20 | 4 | package length | exact EEPA length, 1..5242880 |
-| 12 | 24 | 2 | frames | 2..120 |
-| 14 | 26 | 1 | package version | 1 |
+| 12 | 24 | 2 | frames | 2..12 |
+| 14 | 26 | 1 | package version | 2 |
 | 15 | 27 | 1 | reserved | 0 |
 | 16 | 28 | 4 | total ticks | <=12000 |
-| 20 | 32 | 1 | tile width | 16 |
-| 21 | 33 | 1 | tile height | 16 |
+| 20 | 32 | 1 | reserved | 0 |
+| 21 | 33 | 1 | reserved | 0 |
 | 22 | 34 | 2 | reserved | 0 |
 | 24 | 36 | 32 | SHA-256 | raw digest over entire EEPA package, byte 0 through final byte |
 | 56 | 68 | N | name | UTF-8, no terminator |
 
 The SHA input has no prefix, filename, length field, salt, or hexadecimal text.
-Before COMMIT, BEGIN metadata must match the validated EEPA header. DATA has the
+Before COMMIT, BEGIN dimensions, package length, frame count, package version,
+total ticks, and complete-file SHA-256 must match the validated raw EEPA v2
+header and bytes. DATA has the
 frozen 12-byte payload prefix: u32 offset, u16 data length (1..65523), u16 zero
 reserved, u32 `CRC32(data)`, followed by data. Its payload is exactly
 `12 + data_length`; `offset + data_length` cannot overflow or exceed package

@@ -83,12 +83,13 @@ function Crc32([byte[]]$Bytes) {
 }
 function Read-EepaHeader([byte[]]$Bytes) {
     if ($Bytes.Length -lt 64 -or [Text.Encoding]::ASCII.GetString($Bytes, 0, 4) -cne 'EEPA') { throw 'EEPA header is missing or has bad magic' }
-    $version = $Bytes[4]; $pixel = $Bytes[5]; $tileWidth = $Bytes[6]; $tileHeight = $Bytes[7]
+    $version = $Bytes[4]; $pixel = $Bytes[5]
     $width = Read-U16 $Bytes 8; $height = Read-U16 $Bytes 10; $frames = Read-U16 $Bytes 12; $directoryBytes = Read-U16 $Bytes 14
-    $duration = Read-U32 $Bytes 16; $directoryOffset = Read-U32 $Bytes 20; $payloadOffset = Read-U32 $Bytes 24; $total = Read-U32 $Bytes 28; $flags = Read-U32 $Bytes 32
-    if ($version -ne 1 -or $pixel -ne 1 -or $tileWidth -ne 16 -or $tileHeight -ne 16 -or $width -ne 466 -or $height -ne 466 -or $directoryBytes -ne 20 -or $directoryOffset -ne 64 -or $flags -ne 0 -or $frames -lt 2 -or $frames -gt 120 -or $duration -gt 12000 -or $payloadOffset -ne (64 + 20 * $frames) -or $total -ne $Bytes.Length -or $total -gt 5242880 -or (Crc32 $Bytes[0..35]) -ne (Read-U32 $Bytes 36)) { throw 'EEPA header is not a frozen v1 animation package' }
+    $duration = Read-U32 $Bytes 16; $directoryOffset = Read-U32 $Bytes 20; $payloadOffset = Read-U32 $Bytes 24; $total = Read-U32 $Bytes 28; $frameBytes = Read-U32 $Bytes 32
+    $canonicalTotal = 64 + 16 * $frames + 434312 * $frames
+    if ($version -ne 2 -or $pixel -ne 1 -or $Bytes[6] -ne 0 -or $Bytes[7] -ne 0 -or $width -ne 466 -or $height -ne 466 -or $directoryBytes -ne 16 -or $directoryOffset -ne 64 -or $frameBytes -ne 434312 -or $frames -lt 2 -or $frames -gt 12 -or $duration -gt 12000 -or $payloadOffset -ne (64 + 16 * $frames) -or $total -ne $canonicalTotal -or $total -ne $Bytes.Length -or $total -gt 5242880 -or (Crc32 $Bytes[0..35]) -ne (Read-U32 $Bytes 36)) { throw 'EEPA header is not a canonical raw v2 animation package' }
     for ($index = 40; $index -lt 64; $index++) { if ($Bytes[$index] -ne 0) { throw 'EEPA header reserved bytes are nonzero' } }
-    return [pscustomobject]@{ Version=$version; PixelFormat=$pixel; TileWidth=$tileWidth; TileHeight=$tileHeight; Width=$width; Height=$height; FrameCount=$frames; TotalDurationTicks=$duration; TotalLength=$total }
+    return [pscustomobject]@{ Version=$version; PixelFormat=$pixel; Width=$width; Height=$height; FrameCount=$frames; TotalDurationTicks=$duration; TotalLength=$total }
 }
 function To-Buffer([byte[]]$Bytes) {
     $writer = [Windows.Storage.Streams.DataWriter, Windows.Devices, ContentType=WindowsRuntime]::new()
@@ -107,7 +108,7 @@ function Assert-GattSuccess([object]$Result, [string]$Operation) {
 function Assert-Capabilities([byte[]]$Value) {
     if ($Value.Length -ne 32 -or [Text.Encoding]::ASCII.GetString($Value, 0, 4) -cne 'EEPC') { throw 'Capabilities has invalid length or magic' }
     if ((Crc32 $Value[0..27]) -ne (Read-U32 $Value 28)) { throw 'Capabilities CRC32 mismatch' }
-    if ($Value[4] -ne 1 -or $Value[5] -ne 3 -or $Value[6] -ne 3 -or $Value[7] -ne 1 -or (Read-U16 $Value 8) -ne 466 -or (Read-U16 $Value 10) -ne 466 -or (Read-U32 $Value 12) -ne 5242880 -or (Read-U16 $Value 16) -ne 120 -or (Read-U16 $Value 18) -ne 12 -or (Read-U32 $Value 20) -ne 12000 -or $Value[24] -ne 16 -or $Value[25] -ne 16 -or $Value[26] -ne 1 -or $Value[27] -ne 0) { throw 'Capabilities fields do not exactly match the frozen v2 contract' }
+    if ($Value[4] -ne 1 -or $Value[5] -ne 3 -or $Value[6] -ne 3 -or $Value[7] -ne 1 -or (Read-U16 $Value 8) -ne 466 -or (Read-U16 $Value 10) -ne 466 -or (Read-U32 $Value 12) -ne 5242880 -or (Read-U16 $Value 16) -ne 12 -or (Read-U16 $Value 18) -ne 12 -or (Read-U32 $Value 20) -ne 12000 -or $Value[24] -ne 0 -or $Value[25] -ne 0 -or $Value[26] -ne 2 -or $Value[27] -ne 0) { throw 'Capabilities fields do not exactly match the raw EEPA v2 contract' }
 }
 function New-Frame([byte]$Opcode, [uint32]$TransferId, [byte[]]$Payload) {
     $frame = New-Object byte[] (12 + $Payload.Length)
@@ -125,7 +126,7 @@ function Build-BeginFrame([uint32]$TransferId, [byte[]]$PackageBytes, [byte[]]$N
     $payload[4] = $header.PixelFormat; $payload[5] = 2; $payload[6] = [byte]$NameBytes.Length
     Put-U32 $payload 8 $header.TotalLength; Put-U16 $payload 12 $header.FrameCount
     $payload[14] = $header.Version; Put-U32 $payload 16 $header.TotalDurationTicks
-    $payload[20] = $header.TileWidth; $payload[21] = $header.TileHeight
+    $payload[20] = 0; $payload[21] = 0
     $digest.CopyTo($payload, 24); $NameBytes.CopyTo($payload, 56)
     return New-Frame 1 $TransferId $payload
 }

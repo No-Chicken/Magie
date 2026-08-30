@@ -2,12 +2,12 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $esp32Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$workerPath = Join-Path $esp32Root (
-    'components/bsp_eebadge/bsp_wallpaper_animation.c')
+$playerPath = Join-Path $esp32Root (
+    'components/wallpaper_animation/wallpaper_animation_player.c')
 $corePath = Join-Path $esp32Root (
-    'components/bsp_eebadge/bsp_wallpaper_animation_core.c')
+    'components/wallpaper_animation/wallpaper_animation_player_core.c')
 $coreHeaderPath = Join-Path $esp32Root (
-    'components/bsp_eebadge/bsp_wallpaper_animation_core.h')
+    'components/wallpaper_animation/wallpaper_animation_player_core.h')
 $decoderPath = Join-Path $esp32Root (
     'components/wallpaper_animation/wallpaper_animation.c')
 $headerPath = Join-Path $esp32Root (
@@ -19,13 +19,13 @@ $protocolPath = Join-Path $esp32Root (
 $partitionPath = Join-Path $esp32Root 'partitions/partitions_16mb.csv'
 $sdkconfigPath = Join-Path $esp32Root 'sdkconfig.defaults'
 foreach ($path in @(
-    $workerPath, $corePath, $coreHeaderPath, $decoderPath, $headerPath,
+    $playerPath, $corePath, $coreHeaderPath, $decoderPath, $headerPath,
     $storagePath, $protocolPath, $partitionPath, $sdkconfigPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Animation performance source is missing: $path"
     }
 }
-$worker = Get-Content -Raw -LiteralPath $workerPath
+$player = Get-Content -Raw -LiteralPath $playerPath
 $core = Get-Content -Raw -LiteralPath $corePath
 $coreHeader = Get-Content -Raw -LiteralPath $coreHeaderPath
 $decoder = Get-Content -Raw -LiteralPath $decoderPath
@@ -35,36 +35,23 @@ $protocol = Get-Content -Raw -LiteralPath $protocolPath
 $partition = Get-Content -Raw -LiteralPath $partitionPath
 $sdkconfigLines = Get-Content -LiteralPath $sdkconfigPath
 
-if ($worker -match '\blv_[a-zA-Z0-9_]+\s*\(') {
-    throw 'Animation decode worker must not call LVGL'
+if (($player + $core) -match '\blv_[a-zA-Z0-9_]+\s*\(' -or
+    $player -match '(?i)bsp_(?:display|wallpaper)') {
+    throw 'Raw animation player must stay above LVGL and BSP-private display paths'
 }
 foreach ($token in @(
-    'BSP_WALLPAPER_SOURCE_CACHE_BYTES (64U * 1024U)',
-    'BSP_WALLPAPER_RECORD_BUFFER_COUNT 2U',
-    'BSP_WALLPAPER_PACKAGE_CACHE_RESERVE_BYTES (256U * 1024U)',
-    'package_cache_is_safe(',
-    'remaining_required <= free_bytes - package_bytes',
-    'maximum_span == 0U',
-    'prefetch_worker_task(',
-    'find_ready_record(',
+    'WALLPAPER_ANIMATION_PLAYER_SLOT_COUNT 3U',
+    'WALLPAPER_FRAME_ALIGNMENT 16U',
+    'heap_caps_aligned_alloc(',
+    'WALLPAPER_ANIMATION_FRAME_BYTES',
+    'wallpaper_animation_read_frame(',
+    'player->pixels[slot]',
+    'eebadge_directory_blob_reader_open(',
     'eebadge_directory_blob_reader_read(',
-    'wallpaper_animation_decode_prefetched_frame(',
-    'cache_fill_us=',
-    'cache_hit=%u',
-    'dense_prefetched_fullframe',
-    'BSP_WALLPAPER_ANIMATION_SLOT_COUNT 3U'
-)) {
-    if (-not ($worker + $coreHeader + $header).Contains($token)) {
-        throw "Dense sequential playback contract is missing: $token"
+    'eebadge_directory_blob_reader_close(')) {
+    if (-not ($player + $coreHeader).Contains($token)) {
+        throw "Three-slot direct raw read contract is missing: $token"
     }
-}
-if ($worker.Contains('maximum_span <= BSP_WALLPAPER_SOURCE_CACHE_BYTES') -or
-    $worker.Contains('all_frames_are_dense(')) {
-    throw 'Dense prefetch must not depend on sample record size or all-dense packages'
-}
-if ($worker -notmatch
-    'async_prefetch_enabled\s*=\s*\r?\n\s*player->records\[0\]\.bytes != NULL &&\s*\r?\n\s*player->records\[1\]\.bytes != NULL;') {
-    throw 'Two successful record allocations must enable generic async prefetch'
 }
 foreach ($token in @(
     'fopen(path, "rb")',
@@ -78,44 +65,39 @@ foreach ($token in @(
     'last_dropped_ready_frames',
     'total_dropped_ready_frames',
     'core->deadline_us = now_us + elapsed',
-    'core->slots[index].state = BSP_WALLPAPER_ANIMATION_SLOT_FREE'
-)) {
-    if (-not $core.Contains($token)) {
+    'WALLPAPER_ANIMATION_PLAYER_SLOT_FREE')) {
+    if (-not ($core + $coreHeader).Contains($token)) {
         throw "Deadline recovery contract is missing: $token"
     }
 }
-foreach ($token in @(
-    'WALLPAPER_ANIMATION_DENSE_TILE_THRESHOLD 450U',
-    'decode_prefetched_tile(',
-    'crc32_iso_hdlc(output, WALLPAPER_ANIMATION_FRAME_BYTES)'
-)) {
-    if (-not ($decoder + $header).Contains($token)) {
-        throw "Prefetched decoder safety contract is missing: $token"
-    }
-}
-
 foreach ($forbidden in @(
-    'wp_00000009',
-    'frame_count == 11',
-    'duration_ticks == 240')) {
-    if (($worker + $core + $decoder + $header).Contains($forbidden)) {
-        throw "Sample-specific animation playback constant is forbidden: $forbidden"
+    'PackBits', 'decode_rle', 'tile_scratch', 'changed_tile',
+    'dense_threshold', 'decode_prefetched', 'record_buffer',
+    'package_cache')) {
+    if (($player + $core + $decoder + $header) -match
+            [regex]::Escape($forbidden)) {
+        throw "Raw player retained compression/cache residue: $forbidden"
     }
 }
 foreach ($contract in @(
+    'WALLPAPER_ANIMATION_FORMAT_VERSION 2U',
+    'WALLPAPER_ANIMATION_FRAME_BYTES UINT32_C(434312)',
     'WALLPAPER_ANIMATION_MAX_PACKAGE_BYTES UINT32_C(5242880)',
-    'WALLPAPER_ANIMATION_MAX_FRAMES 120U',
-    'WALLPAPER_ANIMATION_DENSE_TILE_THRESHOLD 450U')) {
+    'WALLPAPER_ANIMATION_MIN_FRAMES 2U',
+    'WALLPAPER_ANIMATION_MAX_FRAMES 12U',
+    'WALLPAPER_ANIMATION_MIN_FRAME_TICKS 100U',
+    'WALLPAPER_ANIMATION_MAX_DURATION_TICKS UINT32_C(12000)')) {
     if (-not $header.Contains($contract)) {
-        throw "Animation format limit is missing: $contract"
+        throw "Raw EEPA v2 format limit is missing: $contract"
     }
 }
 foreach ($contract in @(
     'WALLPAPER_ANIMATION_MAX_BYTES UINT32_C(5242880)',
-    'WALLPAPER_ANIMATION_MAX_FRAMES 120U',
-    'WALLPAPER_ANIMATION_MAX_DURATION_TICKS UINT32_C(12000)')) {
+    'WALLPAPER_ANIMATION_MAX_FRAMES 12U',
+    'WALLPAPER_ANIMATION_MAX_DURATION_TICKS UINT32_C(12000)',
+    'WALLPAPER_ANIMATION_PACKAGE_VERSION 2U')) {
     if (-not $protocol.Contains($contract)) {
-        throw "BLE capability limit diverged from EEPA: $contract"
+        throw "BLE capability limit diverged from EEPA v2: $contract"
     }
 }
 if ($partition -notmatch '(?m)^storage,\s+data,\s+spiffs,\s*,\s+7M,') {
@@ -138,6 +120,5 @@ if ($usableBytes -ne 6353217) {
 
 Write-Output (
     'WALLPAPER_ANIMATION_PERFORMANCE_ARCH_OK ' +
-    'cache=package-gated record_buffers=2 reader=persistent-ro ' +
-    'dense_threshold=450 frames=2-120 storage_usable=6353217 ' +
-    'slots=3 deadline=reanchor')
+    'reader=persistent-ro raw_read=direct frame_bytes=434312 ' +
+    'frames=2-12 storage_usable=6353217 slots=3 deadline=reanchor')

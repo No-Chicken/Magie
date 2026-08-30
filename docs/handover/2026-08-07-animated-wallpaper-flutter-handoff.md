@@ -1,5 +1,9 @@
 # Animated wallpaper Flutter handoff
 
+> Historical, non-normative snapshot. It is superseded by
+> `docs/protocols/wallpaper-animation-package-v2.md` and must not be used by
+> current tooling, builds, tests, or companion implementations.
+
 Implement against the frozen contracts
 `wallpaper-animation-package-v1.md` and `wallpaper-transfer-v2.md`; do not
 change v1 behavior or Device Info (`EEPaki Wallpaper Transfer v1`). This is an

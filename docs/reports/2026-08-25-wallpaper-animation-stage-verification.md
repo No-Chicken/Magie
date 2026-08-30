@@ -1,5 +1,8 @@
 # Wallpaper animation stage verification — 2026-08-25
 
+> Historical, non-normative verification record. Its animation format was
+> retired and is superseded by `docs/protocols/wallpaper-animation-package-v2.md`.
+
 ## Scope
 
 This stage keeps BLE v2 and EEPA v1 wire/storage formats unchanged while

@@ -50,7 +50,7 @@ EEBadge/
 │   │   ├── bsp_eebadge/         板级能力与显示、触摸、存储
 │   │   ├── esp_lcd_touch_cst9217/
 │   │   ├── eebadge_storage/      通用 NVS/SPIFFS 适配器
-│   │   ├── wallpaper_animation/  有界 EEPA 解码器
+│   │   ├── wallpaper_animation/  严格 raw EEPA v2 校验与只读播放器
 │   │   ├── app_bridge/          跨任务、跨组件通信
 │   │   ├── app/                 业务状态、服务、Provider、任务
 │   │   ├── svc/                  设置等同步业务服务
@@ -81,6 +81,7 @@ ui
  ├── bsp_eebadge
  ├── app_bridge
  ├── svc
+ ├── wallpaper_animation
  └── lvgl
 
 app
@@ -558,7 +559,7 @@ non-erased byte still prevents formatting.
 - the Controller maps typed UI events and state without loading or releasing
   BSP images;
 - the single-visit Wallpaper runtime is the sole UI owner of the public BSP static
-  image and animation APIs, cache, player, and frame-token lifecycle;
+  image API, independent raw animation player, cache, and frame-token lifecycle;
 - the View owns LVGL objects and rendering and knows nothing about the
   protocol, NimBLE, repository, or storage;
 - `wallpaper_surface` is the View's private native image/lifetime helper, not
@@ -588,10 +589,11 @@ The only transfer and UI dataflow is:
 NimBLE callback -> bounded queue -> Wallpaper I/O worker -> protocol/transfer -> repository -> bounded result queue -> task_wallpaper -> app_bridge -> active Wallpaper app -> single-visit runtime -> native surface
 ```
 
-The sole read-only display exception is:
+The read-only display exceptions are:
 
 ```text
 Wallpaper runtime -> BSP image API -> eebadge_storage (read-only blob)
+Wallpaper runtime -> wallpaper_animation player -> eebadge_storage (read-only blob)
 ```
 
 This exception does not permit any other UI dependency on app providers,
@@ -607,7 +609,7 @@ and non-blocking at callback and UI publication boundaries.
 `NimBLE callbacks use zero-wait bounded copies, the Wallpaper I/O worker polls every 10 ms and performs at most one command action per iteration, and the LVGL timer polls every 20 ms`.
 `Callbacks never call LVGL or Flash`. The business runtime has a 20 ms period,
 drains at most two Wallpaper results per tick, and publishes only bounded
-typed values. `The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper read/write I/O task; a bounded read-only BSP animation decode worker is permitted only behind the public BSP animation API and terminates on preview stop`.
+typed values. `The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper read/write I/O task; a bounded read-only wallpaper_animation player worker may read committed blobs and terminates on preview stop`.
 
 `Wallpaper UI state is pointer-free and value-only`.
 `UI state contains values and metadata only, never image pixels or owning pointers`.
@@ -691,9 +693,9 @@ normal flash workflow -> erase_flash
 ```
 
 Equivalently, `ui -> app/provider/service/storage; app -> bsp_eebadge; BLE callback -> LVGL or Flash; View -> protocol/NimBLE/repository; task_runtime -> raw BLE frame or image pixels`.
-The legitimate read-only exception is exactly the shared-Runtime-to-public-BSP
-image and animation path documented above; all other UI layering rules remain
-unchanged.
+The legitimate read-only exceptions are exactly the shared-Runtime-to-public-BSP
+static image path and shared-Runtime-to-independent-animation-player path
+documented above; all other UI layering rules remain unchanged.
 
 `Normal build and flash workflows never invoke erase_flash; normal upgrades preserve NVS and SPIFFS`.
 
@@ -715,27 +717,35 @@ requires a full-device reflash and explicit data migration; it is not a normal
 in-place upgrade. V1 remains `partitions_16mb.csv` with 8 MiB app and 7 MiB
 SPIFFS.
 
-### 15.6 Animated wallpaper BSP playback boundary
+### 15.6 Raw animated wallpaper playback boundary
 
 The sole additional read-only display edge is:
 
 ```text
-Wallpaper runtime -> public BSP animation API -> read-only storage
+Wallpaper runtime -> wallpaper_animation player -> read-only storage
 ```
 
 It is limited to loading an animated item's first frame and full-screen
-playback. The public BSP player owns exactly three fixed RGB565 PSRAM slots;
-the active visit Runtime owns the player and frame tokens, polls borrowed descriptors
-in the LVGL context, and releases them only after `wallpaper_surface` reports
-draw completion or retirement. Leave first clears each native image source and
-retires any frame still borrowed by the surface, then destroys Runtime cache and
-player ownership. Its decode worker reads sequentially through the public EEPA decoder,
-publishes only CRC-verified ready frames, and never calls LVGL. Preview stop
-is asynchronous and fences its generation before the worker releases storage
-and frame resources. This exception does not relax any existing prohibition:
-the Wallpaper I/O worker remains the read/write transfer owner; View never
-reads storage; `app` never depends on BSP; and `task_runtime` never receives
-animation bytes or image pixels.
+playback. The dependency-light player lives outside BSP and owns exactly three
+aligned 434,312-byte RGB565 PSRAM slots. It opens one persistent read-only blob
+reader and reads each complete raw EEPA v2 frame directly into a free slot,
+then verifies the frame CRC before publication. It has no record buffer,
+whole-package cache, secondary pixel copy, or legacy decoder.
+
+The active visit Runtime owns the player and frame tokens. On the LVGL thread it
+wraps ready pixels in the same 466 x 466 RGB565 descriptor shape used by main's
+static image path and releases tokens only after `wallpaper_surface` reports
+draw completion or retirement. The player worker never calls LVGL or BSP-private
+display code. Leave first clears each native image source and retires any frame
+still borrowed by the surface, then asynchronously stops the worker and destroys
+Runtime cache and player ownership. Absolute deadlines and late reanchoring stay
+inside the player core.
+
+This exception does not relax any existing prohibition: the Wallpaper I/O
+worker remains the read/write transfer owner; View never reads storage; `app`
+never depends on BSP; and `task_runtime` never receives animation bytes or image
+pixels. EEPA v2 is the only current animation package; storage schema transition
+clears old custom content rather than migrating or decoding it.
 
 ### 15.7 Request-driven Owner rebind
 

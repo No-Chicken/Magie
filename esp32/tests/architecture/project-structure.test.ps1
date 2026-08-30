@@ -1255,7 +1255,7 @@ $requiredWallpaperContracts = [ordered]@{
     recovery = 'Recovery selects the newest valid manifest from the two slots, cleans staging, reconciles interrupted commits, and preserves valid data across normal upgrades'
     factory_reset = 'Factory reset removes Owner, both manifests, staging, and all custom blobs; the four immutable compiled built-ins remain'
     gallery = 'The repository provides four immutable compiled built-ins plus dynamically reported custom capacity; the UI publishes only a pointer-free previous/current/next carousel window while stable item IDs remain value-owned'
-    one_worker = 'The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper read/write I/O task; a bounded read-only BSP animation decode worker is permitted only behind the public BSP animation API and terminates on preview stop'
+    one_worker = 'The Wallpaper I/O worker is the only allowed long-running non-UI Wallpaper read/write I/O task; a bounded read-only wallpaper_animation player worker may read committed blobs and terminates on preview stop'
     state_values = 'UI state contains values and metadata only, never image pixels or owning pointers'
     bsp_image = 'The BSP image API allocates the exact 434,312-byte RGB565 buffer from PSRAM, validates the canonical blob key and exact size, and owns descriptor lifetime'
 }

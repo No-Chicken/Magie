@@ -663,7 +663,7 @@ foreach ($retiredDocPattern in @(
     'did_hide.+frame/cache',
     'Controller-owned cache',
     'Controller-to-public-BSP',
-    'Wallpaper Controller -> public BSP animation API',
+    'Wallpaper runtime -> public BSP animation API',
     'Controller only polls and releases borrowed descriptors',
     'after the Controller resolves a',
     'During that interval the Controller retains',
@@ -678,7 +678,8 @@ foreach ($currentDocPattern in @(
     'Launcher is the only resident root',
     'posts a fresh\s+catalog request',
     'wallpaper_surface.+private native image/lifetime helper',
-    'Wallpaper runtime -> BSP image API -> eebadge_storage \(read-only blob\)'
+    'Wallpaper runtime -> BSP image API -> eebadge_storage \(read-only blob\)',
+    'Wallpaper runtime -> wallpaper_animation player -> eebadge_storage \(read-only blob\)'
 )) {
     if ($architectureDocs -notmatch $currentDocPattern) {
         throw "Current Wallpaper architecture documentation missing: $currentDocPattern"

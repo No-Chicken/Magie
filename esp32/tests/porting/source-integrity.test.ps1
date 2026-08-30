@@ -6,19 +6,17 @@ $workspaceRoot = Split-Path -Parent $projectRoot
 $importer = Join-Path $projectRoot 'tools/import-source.ps1'
 . $importer -NoRun
 
-# Animated-wallpaper handoff is a byte-level integration artifact.  Keep this
-# list explicit so a partial handoff cannot silently pass the porting gate.
+# Current raw-animation artifacts are byte-level integration inputs. Keep this
+# list explicit so a partial v2-only transition cannot silently pass.
 $animatedWallpaperRequiredPaths = @(
-    'docs/protocols/wallpaper-animation-package-v1.md',
+    'docs/protocols/wallpaper-animation-package-v2.md',
     'docs/protocols/wallpaper-transfer-v2.md',
-    'docs/handover/2026-08-07-animated-wallpaper-flutter-handoff.md',
     'tools/README.md',
     'tools/wallpaper-animation/README.md',
     'tools/wallpaper-animation/eepa_conformance.py',
     'tools/wallpaper-animation/ble_upload.ps1',
     'tests/fixtures/wallpaper-animation/eepa-two-frame-valid.bin',
     'tests/fixtures/wallpaper-animation/eepa-bad-frame-crc.bin',
-    'tests/fixtures/wallpaper-animation/eepa-bad-rle.bin',
     'tests/fixtures/wallpaper-animation/transfer-v2-golden.json'
 )
 foreach ($requiredPath in $animatedWallpaperRequiredPaths) {
@@ -30,34 +28,6 @@ foreach ($requiredPath in $animatedWallpaperRequiredPaths) {
     if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) {
         throw "Missing required animated-wallpaper handoff artifact: $requiredPath"
     }
-}
-
-$handoffPath = Join-Path $workspaceRoot 'docs/handover/2026-08-07-animated-wallpaper-flutter-handoff.md'
-$handoffText = Get-Content -Raw -LiteralPath $handoffPath
-foreach ($requiredPath in $animatedWallpaperRequiredPaths | Where-Object { $_ -ne 'docs/handover/2026-08-07-animated-wallpaper-flutter-handoff.md' }) {
-    $artifactPath = if ($requiredPath.StartsWith('docs/', [StringComparison]::Ordinal)) {
-        Join-Path $workspaceRoot $requiredPath
-    } else {
-        Join-Path $projectRoot $requiredPath
-    }
-    $manifestPath = if ($requiredPath.StartsWith('docs/', [StringComparison]::Ordinal)) {
-        $requiredPath
-    } else {
-        'esp32/' + $requiredPath
-    }
-    $escaped = [Regex]::Escape($manifestPath)
-    $pattern = '\| `' + $escaped + '` \| `([0-9a-f]{64})` \|'
-    $match = [Regex]::Match($handoffText, $pattern)
-    if (-not $match.Success) {
-        throw "Handoff does not record SHA-256 for $manifestPath"
-    }
-    $actual = (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actual -cne $match.Groups[1].Value) {
-        throw "Handoff SHA-256 mismatch for $manifestPath"
-    }
-}
-if ($handoffText -match '2026-08-07-animated-wallpaper-flutter-handoff\.md` \|') {
-    throw 'Handoff must not hash itself'
 }
 
 $conformance = Join-Path $projectRoot 'tools/wallpaper-animation/eepa_conformance.py'
@@ -161,7 +131,6 @@ if ($dryRunIndex -lt 0 -or $dryRunExitIndex -lt $dryRunIndex -or
 $fixtureRoot = Join-Path $projectRoot 'tests/fixtures/wallpaper-animation'
 $validFixture = Join-Path $fixtureRoot 'eepa-two-frame-valid.bin'
 $badFrameCrcFixture = Join-Path $fixtureRoot 'eepa-bad-frame-crc.bin'
-$badRleFixture = Join-Path $fixtureRoot 'eepa-bad-rle.bin'
 $goldenTrace = Join-Path $fixtureRoot 'transfer-v2-golden.json'
 $metadataFixture = Join-Path ([IO.Path]::GetTempPath()) (
     'eebadge-begin-metadata-' + [Guid]::NewGuid().ToString('N') + '.bin')
@@ -219,14 +188,15 @@ $caps = New-Object byte[] 32
 [Text.Encoding]::ASCII.GetBytes('EEPC').CopyTo($caps, 0)
 $caps[4] = 1; $caps[5] = 3; $caps[6] = 3; $caps[7] = 1
 Put-U16 $caps 8 466; Put-U16 $caps 10 466; Put-U32 $caps 12 5242880
-Put-U16 $caps 16 120; Put-U16 $caps 18 12; Put-U32 $caps 20 12000
-$caps[24] = 16; $caps[25] = 16; $caps[26] = 1; $caps[27] = 0; Put-U32 $caps 28 (Crc32 $caps[0..27])
+Put-U16 $caps 16 12; Put-U16 $caps 18 12; Put-U32 $caps 20 12000
+$caps[24] = 0; $caps[25] = 0; $caps[26] = 2; $caps[27] = 0; Put-U32 $caps 28 (Crc32 $caps[0..27])
 Assert-Capabilities $caps
 foreach ($mutation in @(
     @{ Offset = 5; Value = 2; Width = 1 }, @{ Offset = 6; Value = 7; Width = 1 },
     @{ Offset = 12; Value = 5242879; Width = 4 }, @{ Offset = 12; Value = 5242881; Width = 4 },
-    @{ Offset = 16; Value = 119; Width = 2 }, @{ Offset = 18; Value = 11; Width = 2 },
-    @{ Offset = 20; Value = 11999; Width = 4 }, @{ Offset = 24; Value = 15; Width = 1 })) {
+    @{ Offset = 16; Value = 11; Width = 2 }, @{ Offset = 18; Value = 11; Width = 2 },
+    @{ Offset = 20; Value = 11999; Width = 4 }, @{ Offset = 24; Value = 1; Width = 1 },
+    @{ Offset = 26; Value = 1; Width = 1 })) {
     $candidate = [byte[]]$caps.Clone()
     if ($mutation.Width -eq 1) { $candidate[$mutation.Offset] = [byte]$mutation.Value }
     elseif ($mutation.Width -eq 2) { Put-U16 $candidate $mutation.Offset ([uint16]$mutation.Value) }
@@ -241,8 +211,7 @@ if ($LASTEXITCODE -ne 0 -or ($validInspection -join "`n") -notmatch '^EEPA_INSPE
     throw 'Valid EEPA fixture did not inspect successfully'
 }
 $invalidInspections = @(
-    @{ Path = $badFrameCrcFixture; Diagnostic = 'frame 1: decoded frame CRC32 mismatch' },
-    @{ Path = $badRleFixture; Diagnostic = 'frame 0 tile 0: PackBits input truncated' }
+    @{ Path = $badFrameCrcFixture; Diagnostic = 'frame 1 CRC32 mismatch' }
 )
 foreach ($invalidInspection in $invalidInspections) {
     $previousErrorAction = $ErrorActionPreference
@@ -255,9 +224,10 @@ foreach ($invalidInspection in $invalidInspections) {
     }
 }
 $negativeFixtures = @(
-    @{ Variant = 'bad-frame0-padding'; Diagnostic = 'frame 0: first record must begin at payload offset' },
-    @{ Variant = 'truncated-directory'; Diagnostic = 'directory entry is truncated' },
-    @{ Variant = 'truncated-tile'; Diagnostic = 'frame 0: tile record is truncated' }
+    @{ Variant = 'bad-header-crc'; Diagnostic = 'header CRC32 mismatch' },
+    @{ Variant = 'thirteen-frames'; Diagnostic = 'frame count is outside 2..12' },
+    @{ Variant = 'truncated-frame'; Diagnostic = 'total length rejects truncation or trailing bytes' },
+    @{ Variant = 'trailing-byte'; Diagnostic = 'total length rejects truncation or trailing bytes' }
 )
 foreach ($negativeFixture in $negativeFixtures) {
     $negativePath = Join-Path ([IO.Path]::GetTempPath()) (
