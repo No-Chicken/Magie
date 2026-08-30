@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(eebadge_host_tests C)
+enable_testing()
 
 if(WIN32)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -781,6 +782,8 @@ target_include_directories(wallpaper_animation_package_test PRIVATE
 add_custom_target(wallpaper_animation_package_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_animation_package_test>
     DEPENDS wallpaper_animation_package_test)
+add_test(NAME wallpaper_animation_package_test
+    COMMAND wallpaper_animation_package_test)
 
 add_executable(wallpaper_animation_core_test
     wallpaper_animation_core_test.c
