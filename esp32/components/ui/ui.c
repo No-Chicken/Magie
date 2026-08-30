@@ -8,11 +8,14 @@
 #include "pages/ui_page_gif.h"
 #include "pages/ui_page_settings.h"
 #include "pages/ui_page_shutdown.h"
+#include "pages/ui_page_charge.h"
 
 #include "app_bridge.h"
 #include "bsp_display.h"
 #include "esp_log.h"
 #include "lvgl.h"
+
+#include <string.h>
 
 static const char *TAG = "ui";
 
@@ -31,6 +34,7 @@ static void ui_poll_timer(lv_timer_t *t)
     app_battery_t batt;
     if (app_snapshot_battery_get(&batt) == ESP_OK) {
         ui_page_home_panel_set_battery(batt.percent);
+        ui_page_charge_set_battery(batt.percent);
     }
 }
 
@@ -82,6 +86,30 @@ static void on_app_event(void *arg, esp_event_base_t base,
                      chg->charging ? "charging" : "not charging");
             bsp_display_lock(0xFFFFFFFF);    /* 不在 LVGL 任务，必须加锁 */
             ui_page_home_panel_set_charging(chg->charging);
+            ui_page_charge_set_charging(chg->charging);
+
+            /* 插拔线切换充电页。用 usb_present 而不是 charging 判断进出：充满之后
+               charging 变假但线还插着，那时页面该留着并显示「充电完成」，而不是
+               自己消失。
+               开机自检的第一次广播也会走到这里（task_pmic.c 用第一次读数播种），
+               所以带着线开机就直接进充电页 —— 这正是想要的。
+               push/pop 而不是 goto：拔线要回到插线前那一页。curr 的判断是防重入：
+               充满时会再来一次广播，那时已经在充电页上了，不能再 push 一层。 */
+            const char *curr = lv_lib_pm_current();
+            bool on_charge = curr && strcmp(curr, "charge") == 0;
+            if (chg->usb_present && !on_charge) {
+                /* 开机页还在跑启动动画时不抢它，否则动画的 goto("home") 会
+                   紧跟着把充电页顶掉，看起来像闪了一下。 */
+                if (curr && strcmp(curr, "startup") != 0) {
+                    lv_lib_pm_push("charge");
+                }
+            } else if (!chg->usb_present && on_charge) {
+                if (lv_lib_pm_can_pop()) {
+                    lv_lib_pm_pop();
+                } else {
+                    lv_lib_pm_goto("home");
+                }
+            }
             bsp_display_unlock();
         }
         return;
@@ -105,6 +133,7 @@ void ui_init(void)
     lv_lib_pm_register(&ui_page_gif);
     lv_lib_pm_register(&ui_page_settings);
     lv_lib_pm_register(&ui_page_shutdown);
+    lv_lib_pm_register(&ui_page_charge);
 
     lv_timer_create(ui_poll_timer, 50, NULL);
 

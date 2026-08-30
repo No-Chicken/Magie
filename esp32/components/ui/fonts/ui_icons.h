@@ -11,6 +11,11 @@ extern "C" {
 
 LV_FONT_DECLARE(ui_font_iconfont48);
 LV_FONT_DECLARE(ui_font_iconfont32);
+/* 只含 U+E605 闪电一个字形，专给充电页那个大图标用（4bpp，约 12 KB）。
+   不靠 transform_scale 把 48 号面放大：非 256 的 scale 会让对象走
+   LV_LAYER_TYPE_TRANSFORM（lv_obj_style.c:1089），每帧多一次离屏合成，
+   而这一页还带呼吸动画。 */
+LV_FONT_DECLARE(ui_font_iconfont128);
 
 #define UI_ICON_BLUETOOTH   "\xEE\x98\x83"  /* U+E603 蓝牙 bluetooth */
 #define UI_ICON_BRIGHTNESS  "\xEE\x98\x84"  /* U+E604 亮度 bright */
