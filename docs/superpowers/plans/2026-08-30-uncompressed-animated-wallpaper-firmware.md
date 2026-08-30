@@ -418,7 +418,7 @@ Expected: compilation fails because the new player header and symbols do not exi
 
 - [ ] **Step 3: Move and rename the deadline core without changing behavior**
 
-Rename `BSP_WALLPAPER_ANIMATION_SLOT_*` to `WALLPAPER_ANIMATION_PLAYER_SLOT_*` and keep exactly three states: FREE, LOADING, READY, DISPLAY. Preserve generation/sequence fencing, fractional tick remainder, absolute deadline accumulation, stale READY dropping, and reanchor after lateness. No source in the new component may include `lvgl.h`, `bsp_private.h`, or `bsp_display.h`.
+Rename `BSP_WALLPAPER_ANIMATION_SLOT_*` to `WALLPAPER_ANIMATION_PLAYER_SLOT_*` and keep exactly four states: FREE, LOADING, READY, DISPLAY. Preserve generation/sequence fencing, fractional tick remainder, absolute deadline accumulation, stale READY dropping, and reanchor after lateness. No source in the new component may include `lvgl.h`, `bsp_private.h`, or `bsp_display.h`.
 
 - [ ] **Step 4: Implement direct raw-frame prefetch**
 
@@ -670,8 +670,8 @@ Use the companion task's committed shared fixture and trace at these exact
 paths:
 
 ```powershell
-python tools/wallpaper-animation/eepa_conformance.py inspect C:\Users\landin\.codex\worktrees\58bb\EEBadge-APP\test\fixtures\wallpaper_animation\eepa-two-frame-valid.bin
-python tools/wallpaper-animation/eepa_conformance.py verify-trace C:\Users\landin\.codex\worktrees\58bb\EEBadge-APP\test\fixtures\wallpaper_animation\transfer-v2-golden.json
+python tools/wallpaper-animation/eepa_conformance.py inspect C:\Users\landin\.codex\worktrees\raw-v2-app-plan\EEBadge-APP\test\fixtures\wallpaper_animation\eepa-two-frame-valid.bin
+python tools/wallpaper-animation/eepa_conformance.py verify-trace C:\Users\landin\.codex\worktrees\raw-v2-app-plan\EEBadge-APP\test\fixtures\wallpaper_animation\transfer-v2-golden.json
 ```
 
 Expected: v2, 2–12 frames, exact raw-frame formulas, valid frame CRCs, and matching package SHA/BEGIN metadata.
