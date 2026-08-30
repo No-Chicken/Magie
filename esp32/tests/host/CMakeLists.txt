@@ -540,7 +540,8 @@ add_executable(wallpaper_rebind_worker_test
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_session.c
     ${EEBADGE_PROJECT_ROOT}/components/app/services/wallpaper/wallpaper_rebind_service.c
     ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_owner_store.c
-    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_rebind_journal.c)
+    ${EEBADGE_PROJECT_ROOT}/components/app/providers/ble/wallpaper/wallpaper_rebind_journal.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
 target_compile_features(wallpaper_rebind_worker_test PRIVATE c_std_11)
 target_compile_options(wallpaper_rebind_worker_test PRIVATE
     -Wall -Wextra -Werror -Wno-unused-function)
