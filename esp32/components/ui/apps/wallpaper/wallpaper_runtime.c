@@ -8,6 +8,8 @@
 #include "wallpaper_asset_registry.h"
 
 #define WALLPAPER_RUNTIME_WARM_DELAY_MS 20U
+#define WALLPAPER_RUNTIME_CORRUPT_RETRY_DELAY_MS 20U
+#define WALLPAPER_RUNTIME_CORRUPT_POST_ATTEMPTS 3U
 #define WALLPAPER_RUNTIME_PREVIEW_FRAME_DELAY_MS 16U
 #define WALLPAPER_RUNTIME_PREVIEW_RETIRE_DELAY_MS 20U
 
@@ -30,6 +32,8 @@ static void refresh_surface(wallpaper_runtime_t *runtime);
 static bool post_playback_command(
     wallpaper_runtime_t *runtime,
     app_ui_command_type_t type, uint32_t item_id);
+static void pump_corrupt_command(wallpaper_runtime_t *runtime);
+static bool schedule_corrupt_retry(wallpaper_runtime_t *runtime);
 
 static void init_raw_frame_descriptor(
     lv_image_dsc_t *descriptor, const uint8_t *pixels)
@@ -236,6 +240,110 @@ static bool failure_is_corrupt(wallpaper_animation_failure_t failure)
            failure == WALLPAPER_ANIMATION_FAILURE_FORMAT;
 }
 
+static void clear_corrupt_pending(
+    wallpaper_runtime_t *runtime, wallpaper_cache_entry_t *entry)
+{
+    if (runtime == NULL || entry == NULL) {
+        return;
+    }
+    if (runtime->corrupt_attempt_item_id == entry->item_id) {
+        runtime->corrupt_attempt_item_id = 0U;
+    }
+    entry->corrupt_pending = false;
+    entry->corrupt_attempted = false;
+    entry->corrupt_last_attempt_state_sequence = 0U;
+    entry->corrupt_retry_state_sequence = 0U;
+    entry->corrupt_post_failures = 0U;
+}
+
+static void pump_corrupt_command(wallpaper_runtime_t *runtime)
+{
+    if (runtime == NULL || !runtime->initialized ||
+        !runtime->state_seen) {
+        return;
+    }
+    wallpaper_cache_entry_t *entry = find_entry(
+        runtime, runtime->corrupt_attempt_item_id);
+    if (entry == NULL || !entry->corrupt_pending) {
+        runtime->corrupt_attempt_item_id = 0U;
+        entry = NULL;
+        for (uint8_t index = 0U;
+             index < runtime->image_cache.desired_count; ++index) {
+            const app_ui_wallpaper_item_t *item =
+                desired_at(&runtime->state, index);
+            wallpaper_cache_entry_t *candidate = item != NULL
+                ? find_entry(runtime, item->item_id) : NULL;
+            if (candidate != NULL && candidate->corrupt_pending) {
+                entry = candidate;
+                runtime->corrupt_attempt_item_id = candidate->item_id;
+                break;
+            }
+        }
+    }
+    if (entry == NULL ||
+        runtime->state.delete_state !=
+            APP_UI_WALLPAPER_DELETE_CLOSED ||
+        runtime->state.error_code ==
+            APP_UI_WALLPAPER_ERROR_DELETE_FAILED ||
+        runtime->corrupt_retry_timer != NULL ||
+        (entry->corrupt_attempted &&
+         entry->corrupt_last_attempt_state_sequence ==
+             runtime->state_sequence)) {
+        return;
+    }
+    if (entry->corrupt_retry_state_sequence !=
+            runtime->state_sequence) {
+        entry->corrupt_retry_state_sequence =
+            runtime->state_sequence;
+        entry->corrupt_post_failures = 0U;
+    }
+    if (entry->corrupt_post_failures >=
+        WALLPAPER_RUNTIME_CORRUPT_POST_ATTEMPTS) {
+        return;
+    }
+    if (post_playback_command(
+            runtime, APP_UI_CMD_WALLPAPER_CORRUPT,
+            entry->item_id)) {
+        entry->corrupt_attempted = true;
+        entry->corrupt_last_attempt_state_sequence =
+            runtime->state_sequence;
+        entry->corrupt_post_failures = 0U;
+        return;
+    }
+    ++entry->corrupt_post_failures;
+    if (entry->corrupt_post_failures <
+        WALLPAPER_RUNTIME_CORRUPT_POST_ATTEMPTS) {
+        (void)schedule_corrupt_retry(runtime);
+    }
+}
+
+static void corrupt_retry_timer_cb(lv_timer_t *timer)
+{
+    wallpaper_runtime_t *runtime = lv_timer_get_user_data(timer);
+    if (runtime == NULL || timer != runtime->corrupt_retry_timer) {
+        lv_timer_del(timer);
+        return;
+    }
+    runtime->corrupt_retry_timer = NULL;
+    lv_timer_del(timer);
+    pump_corrupt_command(runtime);
+}
+
+static bool schedule_corrupt_retry(wallpaper_runtime_t *runtime)
+{
+    if (runtime == NULL || runtime->corrupt_retry_timer != NULL) {
+        return false;
+    }
+    runtime->corrupt_retry_timer = lv_timer_create(
+        corrupt_retry_timer_cb,
+        WALLPAPER_RUNTIME_CORRUPT_RETRY_DELAY_MS, runtime);
+    if (runtime->corrupt_retry_timer == NULL) {
+        return false;
+    }
+    lv_timer_set_repeat_count(runtime->corrupt_retry_timer, 1);
+    return true;
+}
+
 static void handle_animation_failure(
     wallpaper_runtime_t *runtime, uint32_t item_id,
     wallpaper_animation_failure_t failure)
@@ -244,6 +352,9 @@ static void handle_animation_failure(
     if (entry != NULL && entry->custom &&
         entry->media_kind == APP_UI_WALLPAPER_MEDIA_ANIMATION) {
         entry->state = WALLPAPER_CACHE_FAILED;
+        if (failure_is_corrupt(failure)) {
+            entry->corrupt_pending = true;
+        }
     }
     update_cache_status(runtime);
     refresh_surface(runtime);
@@ -258,10 +369,7 @@ static void handle_animation_failure(
                sizeof(entry->animation_cover_descriptor));
         entry->descriptor = NULL;
     }
-    if (failure_is_corrupt(failure) && item_id != 0U) {
-        (void)post_playback_command(
-            runtime, APP_UI_CMD_WALLPAPER_CORRUPT, item_id);
-    }
+    pump_corrupt_command(runtime);
 }
 
 static bool identity_matches(
@@ -285,6 +393,9 @@ static void release_entry(
 {
     if (runtime == NULL || entry == NULL) {
         return;
+    }
+    if (runtime->corrupt_attempt_item_id == entry->item_id) {
+        runtime->corrupt_attempt_item_id = 0U;
     }
     if (entry->custom) {
         if (entry->descriptor != NULL) {
@@ -355,6 +466,9 @@ static void materialize_entry(
             item->blob_key, runtime->ports.context);
         entry->state = entry->descriptor != NULL
             ? WALLPAPER_CACHE_READY : WALLPAPER_CACHE_FAILED;
+        if (entry->state == WALLPAPER_CACHE_READY) {
+            clear_corrupt_pending(runtime, entry);
+        }
         return;
     }
     if (item->media_kind == APP_UI_WALLPAPER_MEDIA_ANIMATION) {
@@ -372,6 +486,7 @@ static void materialize_entry(
                 entry->animation_cover.pixels);
             entry->descriptor = &entry->animation_cover_descriptor;
             entry->state = WALLPAPER_CACHE_READY;
+            clear_corrupt_pending(runtime, entry);
             return;
         }
         if (cover_result == ESP_OK) {
@@ -389,6 +504,7 @@ static void materialize_entry(
         bsp_wallpaper_image_is_loaded(&entry->image)) {
         entry->descriptor = &entry->image.descriptor;
         entry->state = WALLPAPER_CACHE_READY;
+        clear_corrupt_pending(runtime, entry);
         return;
     }
     if (bsp_wallpaper_image_is_loaded(&entry->image)) {
@@ -585,10 +701,23 @@ static void reconcile(wallpaper_runtime_t *runtime)
             desired_at(&runtime->state, index);
         wallpaper_cache_entry_t *entry =
             find_entry(runtime, desired[index]);
+        bool preserve_corrupt_pending = false;
+        bool preserve_corrupt_attempted = false;
+        uint32_t preserve_corrupt_state_sequence = 0U;
+        uint32_t preserve_corrupt_retry_sequence = 0U;
+        uint8_t preserve_corrupt_post_failures = 0U;
         if (identity_matches(entry, item)) {
             if (entry->state == WALLPAPER_CACHE_FAILED &&
                 !runtime->ports.paced_materialization &&
                 entry->attempt_sequence != runtime->state_sequence) {
+                preserve_corrupt_pending = entry->corrupt_pending;
+                preserve_corrupt_attempted = entry->corrupt_attempted;
+                preserve_corrupt_state_sequence =
+                    entry->corrupt_last_attempt_state_sequence;
+                preserve_corrupt_retry_sequence =
+                    entry->corrupt_retry_state_sequence;
+                preserve_corrupt_post_failures =
+                    entry->corrupt_post_failures;
                 release_entry(runtime, entry);
             } else {
                 continue;
@@ -598,6 +727,14 @@ static void reconcile(wallpaper_runtime_t *runtime)
         }
         entry = empty_entry(runtime);
         if (entry != NULL && item != NULL) {
+            entry->corrupt_pending = preserve_corrupt_pending;
+            entry->corrupt_attempted = preserve_corrupt_attempted;
+            entry->corrupt_last_attempt_state_sequence =
+                preserve_corrupt_state_sequence;
+            entry->corrupt_retry_state_sequence =
+                preserve_corrupt_retry_sequence;
+            entry->corrupt_post_failures =
+                preserve_corrupt_post_failures;
             if (runtime->ports.paced_materialization) {
                 prepare_entry(runtime, entry, item);
             } else {
@@ -734,6 +871,7 @@ static void warm_step(wallpaper_runtime_t *runtime)
     }
     update_cache_status(runtime);
     refresh_surface(runtime);
+    pump_corrupt_command(runtime);
     notify_cache_observer(runtime);
     if (runtime->image_cache.warming && !schedule_warm(runtime)) {
         fail_unscheduled_warm(runtime);
@@ -1221,6 +1359,10 @@ void wallpaper_runtime_deinit(wallpaper_runtime_t *runtime)
         runtime->cache_warm_timer = NULL;
         runtime->image_cache.warm_scheduled = false;
     }
+    if (runtime->corrupt_retry_timer != NULL) {
+        lv_timer_del(runtime->corrupt_retry_timer);
+        runtime->corrupt_retry_timer = NULL;
+    }
     clear_fallback(runtime);
     release_all(runtime);
     memset(runtime, 0, sizeof(*runtime));
@@ -1286,6 +1428,7 @@ static void apply_state_now(
     reconcile(runtime);
     preview_reconcile_state(runtime);
     refresh_surface(runtime);
+    pump_corrupt_command(runtime);
 }
 
 static void accept_state(
@@ -1649,6 +1792,7 @@ static void retry_failed(wallpaper_runtime_t *runtime)
         }
         update_cache_status(runtime);
     }
+    pump_corrupt_command(runtime);
 }
 
 void wallpaper_runtime_set_cache_observer(

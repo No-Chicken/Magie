@@ -29,11 +29,16 @@ typedef struct {
     const lv_image_dsc_t *descriptor;
     uint32_t item_id;
     uint32_t attempt_sequence;
+    uint32_t corrupt_last_attempt_state_sequence;
+    uint32_t corrupt_retry_state_sequence;
     uint8_t media_kind;
+    uint8_t corrupt_post_failures;
     char name[APP_UI_WALLPAPER_NAME_BYTES];
     char blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES];
     wallpaper_cache_entry_state_t state;
     bool custom;
+    bool corrupt_pending;
+    bool corrupt_attempted;
 } wallpaper_cache_entry_t;
 
 typedef struct {
@@ -151,6 +156,7 @@ typedef struct {
     bool obscured;
     bool local_image_error;
     lv_timer_t *cache_warm_timer;
+    lv_timer_t *corrupt_retry_timer;
     uint32_t cache_warm_timer_generation;
     wallpaper_runtime_cache_observer_t cache_observer;
     void *cache_observer_context;
@@ -164,6 +170,7 @@ typedef struct {
     uint32_t preview_stop_item_id;
     uint32_t preview_request_sequence;
     uint32_t playback_command_sequence;
+    uint32_t corrupt_attempt_item_id;
     char preview_blob_key[APP_UI_WALLPAPER_BLOB_KEY_BYTES];
     uint8_t preview_media_kind;
     bool preview_active;

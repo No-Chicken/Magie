@@ -1260,12 +1260,15 @@ static bool wallpaper_delete_allowed(const task_wallpaper_t *task)
                APP_UI_WALLPAPER_BLE_STATUS_TRANSFERRING;
 }
 
-static bool enqueue_delete(task_wallpaper_t *task, uint32_t item_id)
+static bool enqueue_delete(
+    task_wallpaper_t *task, uint32_t item_id,
+    bool require_selected)
 {
     const app_ui_wallpaper_slot_t *slot =
         find_visible_slot(task, item_id);
     if (!wallpaper_delete_allowed(task) || slot == NULL ||
-        item_id != task->state.carousel.selected_item_id ||
+        (require_selected &&
+         item_id != task->state.carousel.selected_item_id) ||
         slot->item.kind != APP_UI_WALLPAPER_ITEM_CUSTOM ||
         !command_queue_has_capacity(task, 1U, false) ||
         !try_acquire_io_owner(task, TASK_WALLPAPER_IO_OWNER_DELETE)) {
@@ -1695,7 +1698,7 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
             task->state.rebind_state == APP_UI_WALLPAPER_REBIND_PAIRING;
         if (item_id != 0U && !rebind_active &&
             task->delete_state == APP_UI_WALLPAPER_DELETE_CLOSED) {
-            changed = enqueue_delete(task, item_id);
+            changed = enqueue_delete(task, item_id, false);
         }
     } else if (command->type == APP_UI_CMD_HOLD_BEGIN) {
         task->exit_requested = false;
@@ -1753,7 +1756,7 @@ bool task_wallpaper_handle_command(task_wallpaper_t *task,
         } else if (task->delete_state ==
                    APP_UI_WALLPAPER_DELETE_ARMED) {
             changed = enqueue_delete(
-                task, command->payload.wallpaper_item.item_id);
+                task, command->payload.wallpaper_item.item_id, true);
         }
     }
     task->dirty = task->dirty || changed;

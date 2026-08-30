@@ -1396,7 +1396,7 @@ static void test_animation_failures_are_per_item_and_retryable(void)
         .cover_fail_item_ids = {22U, 11U},
         .cover_failures = {
             WALLPAPER_ANIMATION_FAILURE_CRC,
-            WALLPAPER_ANIMATION_FAILURE_READ,
+            WALLPAPER_ANIMATION_FAILURE_FORMAT,
         },
     };
     wallpaper_runtime_t runtime = {0};
@@ -1456,6 +1456,190 @@ static void test_animation_failures_are_per_item_and_retryable(void)
     wallpaper_runtime_deinit(&runtime);
     assert(release_count_for_item(&fake, 22U) == 1U);
     assert(release_count_for_item(&fake, 11U) == 1U);
+}
+
+static void remove_animation_item(
+    app_ui_msg_t *message, uint32_t item_id)
+{
+    app_ui_wallpaper_carousel_state_t *carousel =
+        &message->payload.wallpaper.carousel;
+    app_ui_wallpaper_slot_t *slots[] = {
+        &carousel->previous, &carousel->current, &carousel->next};
+    app_ui_wallpaper_slot_t builtin = {0};
+    bool found_builtin = false;
+    for (size_t index = 0U; index < 3U; ++index) {
+        if (slots[index]->item.kind ==
+                APP_UI_WALLPAPER_ITEM_BUILT_IN) {
+            builtin = *slots[index];
+            found_builtin = true;
+            break;
+        }
+    }
+    assert(found_builtin);
+    for (size_t index = 0U; index < 3U; ++index) {
+        if (slots[index]->item.item_id == item_id) {
+            *slots[index] = builtin;
+        }
+    }
+    --carousel->total_count;
+    ++carousel->catalog_revision;
+}
+
+static void test_corrupt_queue_retries_once_per_state_and_advances_on_removal(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {
+        .post_result = true,
+        .cover_fail_item_ids = {22U, 11U},
+        .cover_failures = {
+            WALLPAPER_ANIMATION_FAILURE_CRC,
+            WALLPAPER_ANIMATION_FAILURE_FORMAT,
+        },
+    };
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t message = catalog_message();
+    message.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    message.payload.wallpaper.carousel.previous.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    message.payload.wallpaper.carousel.next.item.kind =
+        APP_UI_WALLPAPER_ITEM_BUILT_IN;
+    message.payload.wallpaper.carousel.next.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_STATIC;
+    (void)snprintf(
+        message.payload.wallpaper.carousel.next.item.blob_key,
+        sizeof(message.payload.wallpaper.carousel.next.item.blob_key),
+        "%s", "builtin/eepaki");
+
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 1U);
+    assert(fake.posted_item_ids[0] == 22U);
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 1U);
+
+    ++message.sequence;
+    message.payload.wallpaper.error_code =
+        APP_UI_WALLPAPER_ERROR_DELETE_FAILED;
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 1U);
+
+    ++message.sequence;
+    message.payload.wallpaper.error_code =
+        APP_UI_WALLPAPER_ERROR_NONE;
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_item_ids[1] == 22U);
+
+    ++message.sequence;
+    message.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_PENDING;
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 2U);
+
+    ++message.sequence;
+    message.payload.wallpaper.delete_state =
+        APP_UI_WALLPAPER_DELETE_CLOSED;
+    rotate_to_item(&message, 1U);
+    remove_animation_item(&message, 22U);
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 3U);
+    assert(fake.posted_item_ids[2] == 11U);
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 3U);
+
+    ++message.sequence;
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 4U);
+    assert(fake.posted_item_ids[3] == 11U);
+
+    ++message.sequence;
+    remove_animation_item(&message, 11U);
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 4U);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_corrupt_post_failure_has_bounded_local_retry(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {
+        .post_result = false,
+        .cover_fail_item_ids = {22U, 0U},
+        .cover_failures = {
+            WALLPAPER_ANIMATION_FAILURE_CRC,
+            WALLPAPER_ANIMATION_FAILURE_NONE,
+        },
+    };
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t message = catalog_message();
+    message.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 1U);
+    assert(fake_lvgl_live_timer_count() == 1U);
+    fake_lvgl_fire_timers();
+    assert(fake.post_calls == 2U);
+    fake_lvgl_fire_timers();
+    assert(fake.post_calls == 3U);
+    fake_lvgl_fire_timers();
+    assert(fake.post_calls == 3U);
+    assert(fake_lvgl_live_timer_count() == 0U);
+
+    fake.post_result = true;
+    ++message.sequence;
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 4U);
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 4U);
+    wallpaper_runtime_deinit(&runtime);
+}
+
+static void test_externally_removed_pending_corrupt_item_is_not_posted(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {
+        .post_result = true,
+        .cover_fail_item_ids = {22U, 11U},
+        .cover_failures = {
+            WALLPAPER_ANIMATION_FAILURE_CRC,
+            WALLPAPER_ANIMATION_FAILURE_FORMAT,
+        },
+    };
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t message = catalog_message();
+    message.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    message.payload.wallpaper.carousel.previous.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    message.payload.wallpaper.carousel.next.item.kind =
+        APP_UI_WALLPAPER_ITEM_BUILT_IN;
+    message.payload.wallpaper.carousel.next.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_STATIC;
+    (void)snprintf(
+        message.payload.wallpaper.carousel.next.item.blob_key,
+        sizeof(message.payload.wallpaper.carousel.next.item.blob_key),
+        "%s", "builtin/eepaki");
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 1U);
+
+    ++message.sequence;
+    remove_animation_item(&message, 11U);
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 2U);
+    assert(fake.posted_item_ids[1] == 22U);
+
+    ++message.sequence;
+    rotate_to_item(&message, 1U);
+    remove_animation_item(&message, 22U);
+    wallpaper_runtime_state(&runtime, &message);
+    assert(fake.post_calls == 2U);
+    wallpaper_runtime_deinit(&runtime);
 }
 
 static bool present_raw_frame(
@@ -1532,6 +1716,9 @@ int main(void)
     test_stale_state_is_rejected_without_cache_churn();
     test_runtime_snapshot_owns_failed_selection_fallback();
     test_animation_failures_are_per_item_and_retryable();
+    test_corrupt_queue_retries_once_per_state_and_advances_on_removal();
+    test_externally_removed_pending_corrupt_item_is_not_posted();
+    test_corrupt_post_failure_has_bounded_local_retry();
     test_newer_state_retries_failed_materialization();
     test_sequence_wrap_accepts_zero_after_uint32_max();
     test_attach_restores_frame_callback_and_rejects_borrowed_surface();
