@@ -3440,11 +3440,41 @@ $command=Get-Content -Raw "$projectRoot/components/app_bridge/include/eebadge/ev
 $state=Get-Content -Raw "$projectRoot/components/app_bridge/include/eebadge/events/ui_state.h"
 if($command -notmatch '#define\s+APP_UI_COMMAND_VERSION\s+8U' -or
    $state -notmatch '#define\s+APP_UI_MSG_VERSION\s+12U'){throw 'final ABI version mismatch'}
-foreach($pair in @(@('SESSION_BEGIN','27'),@('SESSION_END','28'),
- @('COMMIT','29'),@('REQUEST_NAVIGATION_STATUS','30'))){
- if($command -notmatch ("APP_UI_CMD_WALLPAPER_(?:NAVIGATION_)?"+$pair[0]+"\s*=\s*"+$pair[1])){
-  throw "navigation ABI mismatch $($pair[0])"
+$commandMappings = @(
+ @('APP_UI_CMD_WALLPAPER_CORRUPT','24'),
+ @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN','28'),
+ @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END','29'),
+ @('APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT','30'),
+ @('APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS','31'),
+ @('APP_UI_CMD_WALLPAPER_REBIND_CANCEL','32'),
+ @('APP_UI_CMD_COUNT','33')
+)
+function Get-WallpaperCommandAbiMismatches {
+ param([Parameter(Mandatory=$true)][string]$Text)
+ $mismatches = [Collections.Generic.List[string]]::new()
+ foreach($pair in $commandMappings){
+  if($Text -notmatch ('\b'+$pair[0]+'\s*=\s*'+$pair[1]+'\b')){
+   $mismatches.Add($pair[0])
+  }
  }
+ return @($mismatches)
+}
+$commandMismatches = @(Get-WallpaperCommandAbiMismatches -Text $command)
+if($commandMismatches.Count -ne 0){
+ throw "wallpaper command ABI mismatch $($commandMismatches -join ', ')"
+}
+foreach($pair in $commandMappings){
+ $mutation = $command -replace ([regex]::Escape($pair[0])),
+  ($pair[0] + '_REMOVED')
+ if(@(Get-WallpaperCommandAbiMismatches -Text $mutation).Count -eq 0){
+  throw "wallpaper command existence mutation escaped: $($pair[0])"
+ }
+}
+$valueMutation = $command -replace (
+ 'APP_UI_CMD_WALLPAPER_CORRUPT\s*=\s*24',
+ 'APP_UI_CMD_WALLPAPER_CORRUPT = 23')
+if(@(Get-WallpaperCommandAbiMismatches -Text $valueMutation).Count -eq 0){
+ throw 'wallpaper command numeric mutation escaped'
 }
 foreach($token in @('transition_target_item_id','transition_active')){
  if($state.Contains($token)){throw "BLE review retained $token"}
