@@ -24,7 +24,12 @@ static void apply_state_now(
 static bool schedule_warm(wallpaper_runtime_t *runtime);
 static void preview_reconcile_state(wallpaper_runtime_t *runtime);
 static void update_fallback(wallpaper_runtime_t *runtime);
+static void update_cache_status(wallpaper_runtime_t *runtime);
 static void retry_failed(wallpaper_runtime_t *runtime);
+static void refresh_surface(wallpaper_runtime_t *runtime);
+static bool post_playback_command(
+    wallpaper_runtime_t *runtime,
+    app_ui_command_type_t type, uint32_t item_id);
 
 static void init_raw_frame_descriptor(
     lv_image_dsc_t *descriptor, const uint8_t *pixels)
@@ -192,6 +197,73 @@ static const wallpaper_cache_entry_t *find_ready(
     return NULL;
 }
 
+static const lv_image_dsc_t *builtin_fallback(
+    const wallpaper_runtime_t *runtime, uint32_t *item_id,
+    uint16_t *visible_index)
+{
+    if (item_id != NULL) {
+        *item_id = 0U;
+    }
+    if (visible_index != NULL) {
+        *visible_index = 0U;
+    }
+    for (uint8_t index = 0U;
+         index < WALLPAPER_RUNTIME_CACHE_SLOTS; ++index) {
+        const app_ui_wallpaper_slot_t *slot = slot_at(&runtime->state, index);
+        if (slot == NULL || slot->valid == 0U ||
+            slot->item.kind != APP_UI_WALLPAPER_ITEM_BUILT_IN) {
+            continue;
+        }
+        const wallpaper_cache_entry_t *entry = find_ready(
+            runtime, slot->item.item_id);
+        if (entry != NULL && entry->descriptor != NULL) {
+            if (item_id != NULL) {
+                *item_id = entry->item_id;
+            }
+            if (visible_index != NULL) {
+                *visible_index = slot->visible_index;
+            }
+            return entry->descriptor;
+        }
+    }
+    return runtime->ports.resolve_builtin(
+        "builtin/eepaki", runtime->ports.context);
+}
+
+static bool failure_is_corrupt(wallpaper_animation_failure_t failure)
+{
+    return failure == WALLPAPER_ANIMATION_FAILURE_CRC ||
+           failure == WALLPAPER_ANIMATION_FAILURE_FORMAT;
+}
+
+static void handle_animation_failure(
+    wallpaper_runtime_t *runtime, uint32_t item_id,
+    wallpaper_animation_failure_t failure)
+{
+    wallpaper_cache_entry_t *entry = find_entry(runtime, item_id);
+    if (entry != NULL && entry->custom &&
+        entry->media_kind == APP_UI_WALLPAPER_MEDIA_ANIMATION) {
+        entry->state = WALLPAPER_CACHE_FAILED;
+    }
+    update_cache_status(runtime);
+    refresh_surface(runtime);
+    if (entry != NULL && entry->animation_cover.pixels != NULL) {
+        if (entry->descriptor != NULL) {
+            wallpaper_surface_unbind_descriptor(
+                runtime->surface, entry->descriptor);
+        }
+        runtime->ports.release_cover(
+            &entry->animation_cover, runtime->ports.context);
+        memset(&entry->animation_cover_descriptor, 0,
+               sizeof(entry->animation_cover_descriptor));
+        entry->descriptor = NULL;
+    }
+    if (failure_is_corrupt(failure) && item_id != 0U) {
+        (void)post_playback_command(
+            runtime, APP_UI_CMD_WALLPAPER_CORRUPT, item_id);
+    }
+}
+
 static bool identity_matches(
     const wallpaper_cache_entry_t *entry,
     const app_ui_wallpaper_item_t *item)
@@ -286,9 +358,12 @@ static void materialize_entry(
         return;
     }
     if (item->media_kind == APP_UI_WALLPAPER_MEDIA_ANIMATION) {
-        if (runtime->ports.load_cover(
-                item->blob_key, &entry->animation_cover,
-                runtime->ports.context) == ESP_OK &&
+        wallpaper_animation_failure_t failure =
+            WALLPAPER_ANIMATION_FAILURE_NONE;
+        const esp_err_t cover_result = runtime->ports.load_cover(
+            item->blob_key, &entry->animation_cover, &failure,
+            runtime->ports.context);
+        if (cover_result == ESP_OK &&
             entry->animation_cover.pixels != NULL &&
             entry->animation_cover.bytes ==
                 WALLPAPER_ANIMATION_FRAME_BYTES) {
@@ -299,10 +374,16 @@ static void materialize_entry(
             entry->state = WALLPAPER_CACHE_READY;
             return;
         }
+        if (cover_result == ESP_OK) {
+            failure = WALLPAPER_ANIMATION_FAILURE_FORMAT;
+        } else if (failure == WALLPAPER_ANIMATION_FAILURE_NONE) {
+            failure = WALLPAPER_ANIMATION_FAILURE_READ;
+        }
         if (entry->animation_cover.pixels != NULL) {
             runtime->ports.release_cover(
                 &entry->animation_cover, runtime->ports.context);
         }
+        handle_animation_failure(runtime, item->item_id, failure);
     } else if (runtime->ports.materialize(
             item, &entry->image, runtime->ports.context) == ESP_OK &&
         bsp_wallpaper_image_is_loaded(&entry->image)) {
@@ -325,6 +406,17 @@ static void refresh_surface(wallpaper_runtime_t *runtime)
     }
     const wallpaper_cache_entry_t *current = find_ready(
         runtime, runtime->state.carousel.selected_item_id);
+    const wallpaper_cache_entry_t *selected_entry =
+        find_cache_entry_const(
+            runtime, runtime->state.carousel.selected_item_id);
+    const lv_image_dsc_t *current_descriptor = current != NULL
+        ? current->descriptor : NULL;
+    if (current_descriptor == NULL && selected_entry != NULL &&
+        selected_entry->state == WALLPAPER_CACHE_FAILED &&
+        selected_entry->media_kind ==
+            APP_UI_WALLPAPER_MEDIA_ANIMATION) {
+        current_descriptor = builtin_fallback(runtime, NULL, NULL);
+    }
     const app_ui_wallpaper_slot_t *next =
         &runtime->state.carousel.next;
     const uint32_t incoming_id = next->valid != 0U
@@ -332,7 +424,7 @@ static void refresh_surface(wallpaper_runtime_t *runtime)
     const wallpaper_cache_entry_t *incoming =
         find_ready(runtime, incoming_id);
     const wallpaper_surface_render_t render = {
-        .current = current != NULL ? current->descriptor : NULL,
+        .current = current_descriptor,
         .incoming = incoming != NULL ? incoming->descriptor : NULL,
         .incoming_direction = incoming != NULL ? 1 : 0,
     };
@@ -540,10 +632,11 @@ static void default_release(
 
 static esp_err_t default_load_cover(
     const char *blob_key, wallpaper_animation_cover_t *cover,
+    wallpaper_animation_failure_t *failure,
     void *context)
 {
     (void)context;
-    return wallpaper_animation_cover_load(blob_key, cover);
+    return wallpaper_animation_cover_load(blob_key, cover, failure);
 }
 
 static void default_release_cover(
@@ -860,13 +953,14 @@ static void preview_poll_timer_cb(lv_timer_t *timer)
         wallpaper_animation_player_diagnostics_t diagnostics = {0};
         if (wallpaper_animation_player_take_stopped(
                 runtime->animation_player, &diagnostics)) {
-            if ((diagnostics.crc_failures != 0U ||
-                 diagnostics.format_failures != 0U) &&
-                runtime->preview_item_id != 0U) {
-                (void)post_playback_command(
-                    runtime, APP_UI_CMD_WALLPAPER_CORRUPT,
-                    runtime->preview_item_id);
-            }
+            const wallpaper_animation_failure_t failure =
+                diagnostics.crc_failures != 0U
+                    ? WALLPAPER_ANIMATION_FAILURE_CRC
+                    : (diagnostics.format_failures != 0U
+                           ? WALLPAPER_ANIMATION_FAILURE_FORMAT
+                           : WALLPAPER_ANIMATION_FAILURE_READ);
+            handle_animation_failure(
+                runtime, runtime->preview_item_id, failure);
             runtime->preview_failure = true;
             wallpaper_runtime_preview_stop(runtime);
         }
@@ -927,6 +1021,9 @@ static void preview_reconcile_state(wallpaper_runtime_t *runtime)
             APP_UI_WALLPAPER_PLAYBACK_DENIED ||
         runtime->state.error_code ==
             APP_UI_WALLPAPER_ERROR_ANIMATION_UNAVAILABLE) {
+        handle_animation_failure(
+            runtime, runtime->preview_item_id,
+            WALLPAPER_ANIMATION_FAILURE_RESOURCE);
         runtime->preview_failure = true;
         wallpaper_runtime_preview_stop(runtime);
         return;
@@ -936,12 +1033,24 @@ static void preview_reconcile_state(wallpaper_runtime_t *runtime)
             APP_UI_WALLPAPER_PLAYBACK_ALLOWED) {
         return;
     }
+    wallpaper_animation_failure_t failure =
+        WALLPAPER_ANIMATION_FAILURE_NONE;
     if (item == NULL ||
-        item->media_kind != APP_UI_WALLPAPER_MEDIA_ANIMATION ||
-        wallpaper_animation_player_start(
-            item->blob_key, runtime->preview_generation,
-            &runtime->animation_player) != ESP_OK ||
-        runtime->animation_player == NULL) {
+        item->media_kind != APP_UI_WALLPAPER_MEDIA_ANIMATION) {
+        failure = WALLPAPER_ANIMATION_FAILURE_ARGUMENT;
+    } else if (wallpaper_animation_player_start(
+                   item->blob_key, runtime->preview_generation,
+                   &runtime->animation_player, &failure) != ESP_OK ||
+               runtime->animation_player == NULL) {
+        if (failure == WALLPAPER_ANIMATION_FAILURE_NONE) {
+            failure = WALLPAPER_ANIMATION_FAILURE_RESOURCE;
+        }
+    } else {
+        failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+    }
+    if (failure != WALLPAPER_ANIMATION_FAILURE_NONE) {
+        handle_animation_failure(
+            runtime, runtime->preview_item_id, failure);
         runtime->preview_failure = true;
         wallpaper_runtime_preview_stop(runtime);
         return;
@@ -950,6 +1059,9 @@ static void preview_reconcile_state(wallpaper_runtime_t *runtime)
         preview_poll_timer_cb,
         WALLPAPER_RUNTIME_PREVIEW_FRAME_DELAY_MS, runtime);
     if (runtime->preview_timer == NULL) {
+        handle_animation_failure(
+            runtime, runtime->preview_item_id,
+            WALLPAPER_ANIMATION_FAILURE_RESOURCE);
         runtime->preview_failure = true;
         wallpaper_animation_player_request_stop(runtime->animation_player);
         wallpaper_runtime_preview_stop(runtime);
@@ -1340,13 +1452,29 @@ bool wallpaper_runtime_snapshot(
             const wallpaper_cache_entry_t *candidate =
                 slot->valid != 0U
                     ? find_ready(runtime, slot->item.item_id) : NULL;
-            if (candidate != NULL) {
+            if (candidate != NULL &&
+                candidate->media_kind !=
+                    APP_UI_WALLPAPER_MEDIA_ANIMATION) {
                 display = candidate;
                 display_visible_index = slot->visible_index;
                 display_is_fallback = true;
                 break;
             }
         }
+    }
+    const lv_image_dsc_t *display_descriptor = display != NULL
+        ? display->descriptor : NULL;
+    uint32_t display_item_id = display != NULL ? display->item_id : 0U;
+    const wallpaper_cache_entry_t *selected_entry =
+        find_cache_entry_const(
+            runtime, runtime->state.carousel.selected_item_id);
+    if (display_descriptor == NULL && runtime->local_image_error &&
+        selected_entry != NULL &&
+        selected_entry->media_kind ==
+            APP_UI_WALLPAPER_MEDIA_ANIMATION) {
+        display_descriptor = builtin_fallback(
+            runtime, &display_item_id, &display_visible_index);
+        display_is_fallback = display_descriptor != NULL;
     }
     bool any_visible = false;
     bool all_visible_failed = true;
@@ -1375,9 +1503,8 @@ bool wallpaper_runtime_snapshot(
         .state_sequence = runtime->state_sequence,
         .cache_generation = runtime->image_cache.generation,
         .state = presentation_state,
-        .display_descriptor = display != NULL
-            ? display->descriptor : NULL,
-        .display_item_id = display != NULL ? display->item_id : 0U,
+        .display_descriptor = display_descriptor,
+        .display_item_id = display_item_id,
         .display_visible_index = display_visible_index,
         .state_seen = runtime->state_seen,
         .local_image_error = runtime->local_image_error,

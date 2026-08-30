@@ -22,6 +22,15 @@ typedef struct {
     size_t bytes;
 } wallpaper_animation_cover_t;
 
+typedef enum {
+    WALLPAPER_ANIMATION_FAILURE_NONE = 0,
+    WALLPAPER_ANIMATION_FAILURE_ARGUMENT,
+    WALLPAPER_ANIMATION_FAILURE_RESOURCE,
+    WALLPAPER_ANIMATION_FAILURE_READ,
+    WALLPAPER_ANIMATION_FAILURE_CRC,
+    WALLPAPER_ANIMATION_FAILURE_FORMAT,
+} wallpaper_animation_failure_t;
+
 typedef struct {
     uint32_t read_failures;
     uint32_t format_failures;
@@ -32,12 +41,14 @@ typedef struct {
 } wallpaper_animation_player_diagnostics_t;
 
 esp_err_t wallpaper_animation_cover_load(
-    const char *blob_key, wallpaper_animation_cover_t *cover);
+    const char *blob_key, wallpaper_animation_cover_t *cover,
+    wallpaper_animation_failure_t *failure);
 void wallpaper_animation_cover_release(wallpaper_animation_cover_t *cover);
 
 esp_err_t wallpaper_animation_player_start(
     const char *blob_key, uint32_t generation,
-    wallpaper_animation_player_t **player);
+    wallpaper_animation_player_t **player,
+    wallpaper_animation_failure_t *failure);
 bool wallpaper_animation_player_poll(
     wallpaper_animation_player_t *player, uint64_t now_us,
     wallpaper_animation_player_frame_t *frame);

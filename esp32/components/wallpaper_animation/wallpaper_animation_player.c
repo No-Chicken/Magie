@@ -106,6 +106,46 @@ static bool canonical_blob_key(const char *blob_key)
     return nonzero;
 }
 
+static void set_failure(
+    wallpaper_animation_failure_t *failure,
+    wallpaper_animation_failure_t value)
+{
+    if (failure != NULL) {
+        *failure = value;
+    }
+}
+
+static wallpaper_animation_failure_t failure_from_status(
+    wallpaper_animation_status_t status)
+{
+    if (status == WALLPAPER_ANIMATION_OK) {
+        return WALLPAPER_ANIMATION_FAILURE_NONE;
+    }
+    if (status == WALLPAPER_ANIMATION_INVALID_ARGUMENT) {
+        return WALLPAPER_ANIMATION_FAILURE_ARGUMENT;
+    }
+    if (status == WALLPAPER_ANIMATION_READ_FAILED) {
+        return WALLPAPER_ANIMATION_FAILURE_READ;
+    }
+    if (status == WALLPAPER_ANIMATION_HEADER_CRC_MISMATCH ||
+        status == WALLPAPER_ANIMATION_FRAME_CRC_MISMATCH) {
+        return WALLPAPER_ANIMATION_FAILURE_CRC;
+    }
+    return WALLPAPER_ANIMATION_FAILURE_FORMAT;
+}
+
+static wallpaper_animation_failure_t failure_from_esp(esp_err_t result)
+{
+    if (result == ESP_ERR_INVALID_ARG) {
+        return WALLPAPER_ANIMATION_FAILURE_ARGUMENT;
+    }
+    if (result == ESP_ERR_NO_MEM) {
+        return WALLPAPER_ANIMATION_FAILURE_RESOURCE;
+    }
+    return result == ESP_OK ? WALLPAPER_ANIMATION_FAILURE_NONE
+                            : WALLPAPER_ANIMATION_FAILURE_READ;
+}
+
 static uint8_t *allocate_frame(void)
 {
 #ifdef ESP_PLATFORM
@@ -392,37 +432,51 @@ static void player_worker(void *context)
 #endif
 
 esp_err_t wallpaper_animation_cover_load(
-    const char *blob_key, wallpaper_animation_cover_t *cover)
+    const char *blob_key, wallpaper_animation_cover_t *cover,
+    wallpaper_animation_failure_t *failure)
 {
     wallpaper_animation_reader_t reader;
     wallpaper_animation_source_t source;
     wallpaper_animation_directory_t animation;
+    set_failure(failure, WALLPAPER_ANIMATION_FAILURE_NONE);
     if (cover == NULL) {
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_ARGUMENT);
         return ESP_ERR_INVALID_ARG;
     }
     memset(cover, 0, sizeof(*cover));
     if (!canonical_blob_key(blob_key)) {
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_ARGUMENT);
         return ESP_ERR_INVALID_ARG;
     }
     esp_err_t result = open_source(&reader, blob_key, &source);
     if (result != ESP_OK) {
+        set_failure(failure, failure_from_esp(result));
         return result;
     }
     wallpaper_animation_status_t status =
         wallpaper_animation_read_directory(&source, &animation);
     if (status != WALLPAPER_ANIMATION_OK) {
         (void)close_source(&reader);
+        set_failure(failure, failure_from_status(status));
         return ESP_FAIL;
     }
     cover->pixels = allocate_frame();
     if (cover->pixels == NULL) {
         (void)close_source(&reader);
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_RESOURCE);
         return ESP_ERR_NO_MEM;
     }
     status = wallpaper_animation_read_frame(
         &source, &animation, 0U, cover->pixels,
         WALLPAPER_ANIMATION_FRAME_BYTES);
-    if (status != WALLPAPER_ANIMATION_OK || !close_source(&reader)) {
+    if (status != WALLPAPER_ANIMATION_OK) {
+        set_failure(failure, failure_from_status(status));
+        (void)close_source(&reader);
+        wallpaper_animation_cover_release(cover);
+        return ESP_FAIL;
+    }
+    if (!close_source(&reader)) {
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_READ);
         wallpaper_animation_cover_release(cover);
         return ESP_FAIL;
     }
@@ -441,23 +495,29 @@ void wallpaper_animation_cover_release(wallpaper_animation_cover_t *cover)
 
 esp_err_t wallpaper_animation_player_start(
     const char *blob_key, uint32_t generation,
-    wallpaper_animation_player_t **out_player)
+    wallpaper_animation_player_t **out_player,
+    wallpaper_animation_failure_t *failure)
 {
+    set_failure(failure, WALLPAPER_ANIMATION_FAILURE_NONE);
     if (out_player == NULL) {
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_ARGUMENT);
         return ESP_ERR_INVALID_ARG;
     }
     *out_player = NULL;
     if (!canonical_blob_key(blob_key)) {
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_ARGUMENT);
         return ESP_ERR_INVALID_ARG;
     }
     wallpaper_animation_player_t *player = calloc(1U, sizeof(*player));
     if (player == NULL) {
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_RESOURCE);
         return ESP_ERR_NO_MEM;
     }
 #ifdef ESP_PLATFORM
     player->lock = xSemaphoreCreateMutexStatic(&player->lock_storage);
     if (player->lock == NULL) {
         free(player);
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_RESOURCE);
         return ESP_ERR_NO_MEM;
     }
 #else
@@ -466,6 +526,7 @@ esp_err_t wallpaper_animation_player_start(
     esp_err_t result = open_source(&player->reader, blob_key, &player->source);
     if (result != ESP_OK) {
         free(player);
+        set_failure(failure, failure_from_esp(result));
         return result;
     }
     const wallpaper_animation_status_t status =
@@ -474,6 +535,7 @@ esp_err_t wallpaper_animation_player_start(
     if (status != WALLPAPER_ANIMATION_OK) {
         (void)close_source(&player->reader);
         free(player);
+        set_failure(failure, failure_from_status(status));
         return ESP_FAIL;
     }
     wallpaper_animation_player_core_init(&player->core, generation);
@@ -483,6 +545,7 @@ esp_err_t wallpaper_animation_player_start(
         if (player->pixels[index] == NULL) {
             cleanup_resources(player);
             free(player);
+            set_failure(failure, WALLPAPER_ANIMATION_FAILURE_RESOURCE);
             return ESP_ERR_NO_MEM;
         }
     }
@@ -494,6 +557,7 @@ esp_err_t wallpaper_animation_player_start(
         wallpaper_animation_player_core_request_stop(&player->core);
         cleanup_resources(player);
         free(player);
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_RESOURCE);
         return ESP_FAIL;
     }
 #else
@@ -502,6 +566,7 @@ esp_err_t wallpaper_animation_player_start(
         wallpaper_animation_player_core_request_stop(&player->core);
         cleanup_resources(player);
         free(player);
+        set_failure(failure, WALLPAPER_ANIMATION_FAILURE_RESOURCE);
         return ESP_FAIL;
     }
 #endif

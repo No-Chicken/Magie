@@ -363,7 +363,7 @@ if ($bindings -match '\bwallpaper_runtime_attach\s*\(') {
     throw 'App test directly attaches a runtime instead of a fresh visit'
 }
 if ([regex]::Matches(
-        $bindings, '\bbuild_and_enter_wallpaper_controller\s*\(').Count -ne 63) {
+        $bindings, '\bbuild_and_enter_wallpaper_controller\s*\(').Count -ne 64) {
     throw 'Successful Wallpaper controller builds did not migrate to enter helper'
 }
 if ([regex]::Matches(
@@ -382,7 +382,7 @@ if ([regex]::IsMatch(
 }
 if ([regex]::Matches(
         $runtimeTest,
-        '\bbuild_and_attach_runtime_surface\s*\(').Count -ne 3) {
+        '\bbuild_and_attach_runtime_surface\s*\(').Count -ne 4) {
     throw 'Final Runtime surface fixtures did not retain explicit attach ownership'
 }
 

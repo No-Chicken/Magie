@@ -117,7 +117,7 @@ static wallpaper_animation_player_t *start_player(uint32_t generation)
     fake_runtime_reset();
     make_package();
     assert(wallpaper_animation_player_start(
-               "wp_00000001.bin", generation, &player) == ESP_OK);
+               "wp_00000001.bin", generation, &player, NULL) == ESP_OK);
     assert(player != NULL);
     assert(fake_runtime_allocation_count() == 3U);
     assert(fake_runtime_live_allocations() == 3U);
@@ -143,7 +143,8 @@ static void test_cover_is_one_aligned_raw_allocation_and_one_frame_read(void)
     wallpaper_animation_cover_t cover = {0};
     fake_runtime_reset();
     make_package();
-    assert(wallpaper_animation_cover_load("wp_00000001.bin", &cover) == ESP_OK);
+    assert(wallpaper_animation_cover_load(
+               "wp_00000001.bin", &cover, NULL) == ESP_OK);
     assert(cover.bytes == WALLPAPER_ANIMATION_FRAME_BYTES);
     assert(fake_runtime_allocation_count() == 1U);
     assert(fake_runtime_live_allocations() == 1U);
@@ -161,10 +162,68 @@ static void test_cover_is_one_aligned_raw_allocation_and_one_frame_read(void)
     make_package();
     s_package[PAYLOAD_OFFSET + 31U] ^= UINT8_C(0x01);
     assert(wallpaper_animation_cover_load(
-               "wp_00000001.bin", &cover) == ESP_FAIL);
+               "wp_00000001.bin", &cover, NULL) == ESP_FAIL);
     assert(cover.pixels == NULL && cover.bytes == 0U);
     assert(fake_runtime_allocation_count() == 1U);
     assert(fake_runtime_live_allocations() == 0U);
+}
+
+static void test_initial_failures_keep_read_crc_and_format_distinct(void)
+{
+    wallpaper_animation_cover_t cover = {0};
+    wallpaper_animation_player_t *player = NULL;
+    wallpaper_animation_failure_t failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+
+    fake_runtime_reset();
+    make_package();
+    fake_runtime_animation_fail_reads(true);
+    assert(wallpaper_animation_cover_load(
+               "wp_00000001.bin", &cover, &failure) != ESP_OK);
+    assert(failure == WALLPAPER_ANIMATION_FAILURE_READ);
+    assert(cover.pixels == NULL && cover.bytes == 0U);
+
+    fake_runtime_reset();
+    make_package();
+    s_package[4] = 1U;
+    failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+    assert(wallpaper_animation_cover_load(
+               "wp_00000001.bin", &cover, &failure) != ESP_OK);
+    assert(failure == WALLPAPER_ANIMATION_FAILURE_FORMAT);
+
+    fake_runtime_reset();
+    make_package();
+    s_package[PAYLOAD_OFFSET + 31U] ^= UINT8_C(0x01);
+    failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+    assert(wallpaper_animation_cover_load(
+               "wp_00000001.bin", &cover, &failure) != ESP_OK);
+    assert(failure == WALLPAPER_ANIMATION_FAILURE_CRC);
+
+    fake_runtime_reset();
+    make_package();
+    fake_runtime_animation_fail_reads(true);
+    failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+    assert(wallpaper_animation_player_start(
+               "wp_00000001.bin", 18U, &player, &failure) != ESP_OK);
+    assert(player == NULL);
+    assert(failure == WALLPAPER_ANIMATION_FAILURE_READ);
+
+    fake_runtime_reset();
+    make_package();
+    s_package[4] = 1U;
+    failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+    assert(wallpaper_animation_player_start(
+               "wp_00000001.bin", 19U, &player, &failure) != ESP_OK);
+    assert(player == NULL);
+    assert(failure == WALLPAPER_ANIMATION_FAILURE_FORMAT);
+
+    fake_runtime_reset();
+    make_package();
+    s_package[36U] ^= UINT8_C(0x01);
+    failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+    assert(wallpaper_animation_player_start(
+               "wp_00000001.bin", 20U, &player, &failure) != ESP_OK);
+    assert(player == NULL);
+    assert(failure == WALLPAPER_ANIMATION_FAILURE_CRC);
 }
 
 static void test_three_slots_prefetch_raw_frames_once_and_wrap(void)
@@ -335,7 +394,8 @@ static void test_start_cover_and_worker_allocation_failures_release_everything(v
         make_package();
         fake_runtime_animation_fail_alloc_after(successful);
         assert(wallpaper_animation_player_start(
-                   "wp_00000001.bin", 12U, &player) == ESP_ERR_NO_MEM);
+                   "wp_00000001.bin", 12U, &player, NULL) ==
+               ESP_ERR_NO_MEM);
         assert(player == NULL && fake_runtime_live_allocations() == 0U);
     }
 
@@ -344,7 +404,7 @@ static void test_start_cover_and_worker_allocation_failures_release_everything(v
     make_package();
     fake_runtime_animation_fail_task_create(true);
     assert(wallpaper_animation_player_start(
-               "wp_00000001.bin", 13U, &player) == ESP_FAIL);
+               "wp_00000001.bin", 13U, &player, NULL) == ESP_FAIL);
     assert(player == NULL && fake_runtime_live_allocations() == 0U);
 
     wallpaper_animation_cover_t cover = {0};
@@ -352,14 +412,14 @@ static void test_start_cover_and_worker_allocation_failures_release_everything(v
     make_package();
     fake_runtime_animation_fail_alloc_after(0U);
     assert(wallpaper_animation_cover_load(
-               "wp_00000001.bin", &cover) == ESP_ERR_NO_MEM);
+               "wp_00000001.bin", &cover, NULL) == ESP_ERR_NO_MEM);
     assert(cover.pixels == NULL && cover.bytes == 0U);
 
     fake_runtime_reset();
     make_package();
     s_package[4] = 1U;
     assert(wallpaper_animation_player_start(
-               "wp_00000001.bin", 14U, &player) == ESP_FAIL);
+               "wp_00000001.bin", 14U, &player, NULL) == ESP_FAIL);
     assert(player == NULL && fake_runtime_allocation_count() == 0U);
 }
 
@@ -383,6 +443,7 @@ static void test_destroy_defers_three_slots_until_borrow_release(void)
 int main(void)
 {
     test_cover_is_one_aligned_raw_allocation_and_one_frame_read();
+    test_initial_failures_keep_read_crc_and_format_distinct();
     test_three_slots_prefetch_raw_frames_once_and_wrap();
     test_absolute_deadline_late_drop_and_underrun_diagnostics();
     test_stop_during_read_fences_stale_frame();
@@ -391,6 +452,6 @@ int main(void)
     test_read_and_crc_failures_never_publish_ready();
     test_start_cover_and_worker_allocation_failures_release_everything();
     test_destroy_defers_three_slots_until_borrow_release();
-    puts("WALLPAPER_ANIMATION_PLAYER_TESTS_OK cases=9");
+    puts("WALLPAPER_ANIMATION_PLAYER_TESTS_OK cases=10");
     return 0;
 }

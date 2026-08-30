@@ -60,6 +60,7 @@ typedef struct {
         bsp_wallpaper_image_t *image, void *context);
     esp_err_t (*load_cover)(
         const char *blob_key, wallpaper_animation_cover_t *cover,
+        wallpaper_animation_failure_t *failure,
         void *context);
     void (*release_cover)(
         wallpaper_animation_cover_t *cover, void *context);

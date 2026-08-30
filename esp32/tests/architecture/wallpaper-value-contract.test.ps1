@@ -249,17 +249,38 @@ foreach ($version in @(
 $navigationHeader = Get-Content -Raw -LiteralPath $navigationPath
 $navigationSource = Get-Content -Raw -LiteralPath $navigationSourcePath
 $appEventsTest = Get-Content -Raw -LiteralPath $appEventsTestPath
-foreach ($mapping in @(
-    @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN', '27'),
-    @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END', '28'),
-    @('APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT', '29'),
-    @('APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS', '30'),
-    @('APP_UI_CMD_WALLPAPER_REBIND_CANCEL', '31'),
-    @('APP_UI_CMD_COUNT', '32')
-)) {
-    if ($command -notmatch (
+$commandMappings = @(
+    @('APP_UI_CMD_WALLPAPER_CORRUPT', '24'),
+    @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_BEGIN', '28'),
+    @('APP_UI_CMD_WALLPAPER_NAVIGATION_SESSION_END', '29'),
+    @('APP_UI_CMD_WALLPAPER_NAVIGATION_COMMIT', '30'),
+    @('APP_UI_CMD_WALLPAPER_REQUEST_NAVIGATION_STATUS', '31'),
+    @('APP_UI_CMD_WALLPAPER_REBIND_CANCEL', '32'),
+    @('APP_UI_CMD_COUNT', '33')
+)
+function Get-WallpaperCommandValueViolations {
+    param([Parameter(Mandatory = $true)][string]$Text)
+    $violations = [Collections.Generic.List[string]]::new()
+    foreach ($mapping in $commandMappings) {
+        if ($Text -notmatch (
             '\b' + $mapping[0] + '\s*=\s*' + $mapping[1] + '\b')) {
-        throw "Wallpaper navigation command value missing: $($mapping[0])"
+            $violations.Add($mapping[0])
+        }
+    }
+    return @($violations)
+}
+$commandValueViolations = @(Get-WallpaperCommandValueViolations -Text $command)
+if ($commandValueViolations.Count -ne 0) {
+    throw "Wallpaper command value missing: $($commandValueViolations -join ', ')"
+}
+foreach ($mutation in @(
+    ($command -replace (
+        'APP_UI_CMD_WALLPAPER_CORRUPT\s*=\s*24',
+        'APP_UI_CMD_WALLPAPER_CORRUPT = 23')),
+    ($command -replace 'APP_UI_CMD_COUNT', 'APP_UI_CMD_COUNT_REMOVED')
+)) {
+    if (@(Get-WallpaperCommandValueViolations -Text $mutation).Count -eq 0) {
+        throw 'Wallpaper command ABI mutation escaped the value-contract gate'
     }
 }
 foreach ($record in @(
@@ -446,8 +467,6 @@ foreach ($requiredPlayback in @(
     'APP_UI_WALLPAPER_PLAYBACK_PENDING',
     'WALLPAPER_ANIMATION_FRAME_BYTES',
     '434312U',
-    'WALLPAPER_ANIMATION_TILE_SCRATCH_BYTES',
-    '768U',
     'wallpaper_animation_validate',
     'wallpaper_repository_commit_verified_media_staging',
     'wallpaper_transfer_service_set_playback_active'
@@ -784,7 +803,7 @@ if ($wallpaperViewHeader -notmatch '#include\s+"gesture_router\.h"' -or
     $gestureRouterHeader -notmatch 'GESTURE_ROUTER_DIRECTION_LOCK_PX\s+12') {
     throw 'Wallpaper gesture lock is not backed by the shared 12px arena threshold'
 }
-if($command -notmatch 'APP_UI_CMD_COUNT\s*=\s*32' -or
+if($command -notmatch 'APP_UI_CMD_COUNT\s*=\s*33' -or
    $state -notmatch 'app_ui_wallpaper_navigation_state_t\s+navigation'){
  throw 'final navigation value contract missing'
 }

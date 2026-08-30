@@ -18,10 +18,14 @@ static uint8_t s_preview_frame_pixels[4];
 static wallpaper_animation_player_frame_t s_preview_frame;
 
 esp_err_t wallpaper_animation_cover_load(
-    const char *blob_key, wallpaper_animation_cover_t *cover)
+    const char *blob_key, wallpaper_animation_cover_t *cover,
+    wallpaper_animation_failure_t *failure)
 {
     (void)blob_key;
     (void)cover;
+    if (failure != NULL) {
+        *failure = WALLPAPER_ANIMATION_FAILURE_RESOURCE;
+    }
     return ESP_FAIL;
 }
 
@@ -44,11 +48,15 @@ void wallpaper_animation_player_release(
 
 esp_err_t wallpaper_animation_player_start(
     const char *blob_key, uint32_t generation,
-    wallpaper_animation_player_t **player)
+    wallpaper_animation_player_t **player,
+    wallpaper_animation_failure_t *failure)
 {
     (void)blob_key;
     (void)generation;
     s_preview_player = (struct wallpaper_animation_player){0};
+    if (failure != NULL) {
+        *failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+    }
     *player = &s_preview_player;
     return ESP_OK;
 }
@@ -143,6 +151,9 @@ typedef struct {
     uint32_t posted_sequences[16];
     uint32_t released_item_ids[16];
     uint32_t cover_item_ids[16];
+    uint32_t cover_fail_item_ids[2];
+    wallpaper_animation_failure_t cover_failures[2];
+    lv_image_dsc_t builtin_descriptor;
     uint8_t pixels[16];
     wallpaper_surface_t *release_surface;
     const lv_image_dsc_t *expected_current_release;
@@ -226,6 +237,7 @@ static void release_image(
 
 static esp_err_t load_cover(
     const char *blob_key, wallpaper_animation_cover_t *cover,
+    wallpaper_animation_failure_t *failure,
     void *context)
 {
     fake_runtime_t *fake = context;
@@ -233,10 +245,29 @@ static esp_err_t load_cover(
     unsigned item_id = 0U;
     assert(blob_key != NULL && cover != NULL && slot < 16U);
     assert(sscanf(blob_key, "wp_%08u.bin", &item_id) == 1);
+    if (failure != NULL) {
+        *failure = WALLPAPER_ANIMATION_FAILURE_NONE;
+    }
+    for (size_t index = 0U; index < 2U; ++index) {
+        if (fake->cover_fail_item_ids[index] == item_id) {
+            if (failure != NULL) {
+                *failure = fake->cover_failures[index];
+            }
+            return ESP_FAIL;
+        }
+    }
     fake->cover_item_ids[slot] = item_id;
     cover->pixels = &fake->pixels[slot];
     cover->bytes = 434312U;
     return ESP_OK;
+}
+
+static const lv_image_dsc_t *resolve_builtin(
+    const char *blob_key, void *context)
+{
+    fake_runtime_t *fake = context;
+    return blob_key != NULL && strcmp(blob_key, "builtin/eepaki") == 0
+        ? &fake->builtin_descriptor : NULL;
 }
 
 static void release_cover(
@@ -428,6 +459,7 @@ static wallpaper_runtime_ports_t fake_runtime_ports(
         .release_image = release_image,
         .load_cover = load_cover,
         .release_cover = release_cover,
+        .resolve_builtin = resolve_builtin,
         .post_command = post_command,
         .release_frame = release_frame,
         .now_ms = now_ms,
@@ -446,6 +478,18 @@ static unsigned release_count_for_item(
         }
     }
     return count;
+}
+
+static const wallpaper_runtime_cache_snapshot_t *snapshot_cache_for_item(
+    const wallpaper_runtime_snapshot_t *snapshot, uint32_t item_id)
+{
+    for (size_t index = 0U;
+         index < WALLPAPER_RUNTIME_CACHE_SLOTS; ++index) {
+        if (snapshot->cache[index].item_id == item_id) {
+            return &snapshot->cache[index];
+        }
+    }
+    return NULL;
 }
 
 static void test_attached_direct_deinit_unbinds_before_release(void)
@@ -1344,6 +1388,76 @@ static void test_failed_current_uses_visual_fallback_without_command(void)
     wallpaper_runtime_deinit(&runtime);
 }
 
+static void test_animation_failures_are_per_item_and_retryable(void)
+{
+    fake_lvgl_reset();
+    fake_runtime_t fake = {
+        .post_result = true,
+        .cover_fail_item_ids = {22U, 11U},
+        .cover_failures = {
+            WALLPAPER_ANIMATION_FAILURE_CRC,
+            WALLPAPER_ANIMATION_FAILURE_READ,
+        },
+    };
+    wallpaper_runtime_t runtime = {0};
+    const wallpaper_runtime_ports_t ports = fake_runtime_ports(&fake);
+    assert(wallpaper_runtime_init(&runtime, &ports));
+    app_ui_msg_t message = catalog_message();
+    message.payload.wallpaper.carousel.current.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    message.payload.wallpaper.carousel.previous.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_ANIMATION;
+    message.payload.wallpaper.carousel.next.item.kind =
+        APP_UI_WALLPAPER_ITEM_BUILT_IN;
+    message.payload.wallpaper.carousel.next.item.media_kind =
+        APP_UI_WALLPAPER_MEDIA_STATIC;
+    (void)snprintf(
+        message.payload.wallpaper.carousel.next.item.blob_key,
+        sizeof(message.payload.wallpaper.carousel.next.item.blob_key),
+        "%s", "builtin/eepaki");
+    wallpaper_runtime_state(&runtime, &message);
+
+    wallpaper_runtime_snapshot_t failed = {0};
+    assert(wallpaper_runtime_snapshot(&runtime, &failed));
+    const wallpaper_runtime_cache_snapshot_t *current_failed =
+        snapshot_cache_for_item(&failed, 22U);
+    const wallpaper_runtime_cache_snapshot_t *previous_failed =
+        snapshot_cache_for_item(&failed, 11U);
+    assert(current_failed != NULL &&
+           current_failed->state == WALLPAPER_CACHE_FAILED);
+    assert(previous_failed != NULL &&
+           previous_failed->state == WALLPAPER_CACHE_FAILED);
+    assert(failed.display_is_fallback);
+    assert(failed.display_descriptor == &fake.builtin_descriptor);
+    assert(failed.display_item_id == 33U);
+    assert(fake.post_calls == 1U);
+    assert(fake.posted_types[0] == APP_UI_CMD_WALLPAPER_CORRUPT);
+    assert(fake.posted_item_ids[0] == 22U);
+
+    memset(fake.cover_fail_item_ids, 0,
+           sizeof(fake.cover_fail_item_ids));
+    memset(fake.cover_failures, 0, sizeof(fake.cover_failures));
+    runtime_surface_fixture_t fixture = {0};
+    build_and_attach_runtime_surface(&runtime, &fixture);
+    wallpaper_runtime_snapshot_t retried = {0};
+    assert(wallpaper_runtime_snapshot(&runtime, &retried));
+    const wallpaper_runtime_cache_snapshot_t *current_ready =
+        snapshot_cache_for_item(&retried, 22U);
+    const wallpaper_runtime_cache_snapshot_t *previous_ready =
+        snapshot_cache_for_item(&retried, 11U);
+    assert(current_ready != NULL &&
+           current_ready->state == WALLPAPER_CACHE_READY);
+    assert(previous_ready != NULL &&
+           previous_ready->state == WALLPAPER_CACHE_READY);
+    assert(retried.current_descriptor != NULL);
+    assert(retried.current_descriptor != &fake.builtin_descriptor);
+
+    detach_and_destroy_runtime_surface(&runtime, &fixture);
+    wallpaper_runtime_deinit(&runtime);
+    assert(release_count_for_item(&fake, 22U) == 1U);
+    assert(release_count_for_item(&fake, 11U) == 1U);
+}
+
 static bool present_raw_frame(
     const lv_image_dsc_t *descriptor, uint8_t slot,
     uint32_t sequence, void *context)
@@ -1417,6 +1531,7 @@ int main(void)
     test_failed_cached_item_is_fail_closed_and_reattachable();
     test_stale_state_is_rejected_without_cache_churn();
     test_runtime_snapshot_owns_failed_selection_fallback();
+    test_animation_failures_are_per_item_and_retryable();
     test_newer_state_retries_failed_materialization();
     test_sequence_wrap_accepts_zero_after_uint32_max();
     test_attach_restores_frame_callback_and_rejects_borrowed_surface();
