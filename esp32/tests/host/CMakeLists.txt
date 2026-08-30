@@ -788,11 +788,11 @@ add_test(NAME wallpaper_animation_package_test
 
 add_executable(wallpaper_animation_core_test
     wallpaper_animation_core_test.c
-    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_animation_core.c)
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation_player_core.c)
 target_compile_features(wallpaper_animation_core_test PRIVATE c_std_11)
 target_compile_options(wallpaper_animation_core_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(wallpaper_animation_core_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge)
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation)
 add_custom_target(wallpaper_animation_core_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_animation_core_test>
     DEPENDS wallpaper_animation_core_test)
@@ -808,19 +808,16 @@ target_include_directories(wap_spiffs PRIVATE
 add_executable(wallpaper_animation_player_test
     wallpaper_animation_player_test.c
     fakes/fake_runtime.c
-    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_animation.c
-    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_animation_core.c
-    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/bsp_wallpaper_image.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation_player.c
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation_player_core.c
     ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/wallpaper_animation.c)
 target_compile_features(wallpaper_animation_player_test PRIVATE c_std_11)
 target_compile_options(wallpaper_animation_player_test PRIVATE -Wall -Wextra -Werror)
 target_include_directories(wallpaper_animation_player_test PRIVATE
     fakes/include
-    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge/include)
-target_include_directories(wallpaper_animation_player_test PRIVATE
-    ${EEBADGE_PROJECT_ROOT}/components/bsp_eebadge
     ${EEBADGE_PROJECT_ROOT}/components/eebadge_storage/include
-    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include)
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation/include
+    ${EEBADGE_PROJECT_ROOT}/components/wallpaper_animation)
 add_custom_target(wallpaper_animation_player_test_run ALL
     COMMAND $<TARGET_FILE:wallpaper_animation_player_test>
     DEPENDS wallpaper_animation_player_test)
