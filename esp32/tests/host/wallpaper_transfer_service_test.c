@@ -927,9 +927,10 @@ static void test_negotiated_v2_decoder_errors_keep_session_identity(void)
     fixture_t fixture;
     initialize_fixture(&fixture);
     wallpaper_status_frame_t status = require_status(query_version(
-        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        &fixture.service, owner_a(), 0U,
         WALLPAPER_PROTOCOL_VERSION_V2, 1U));
     assert(status.opcode == WALLPAPER_OP_READY);
+    assert(status.transfer_id == 0U);
     assert(!fixture.service.staging_live);
 
     wallpaper_frame_header_t header;
@@ -1002,9 +1003,10 @@ static void test_worker_owner_busy_status_uses_v2_request_identity(void)
     fixture_t fixture;
     initialize_fixture(&fixture);
     wallpaper_status_frame_t status = require_status(query_version(
-        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        &fixture.service, owner_a(), 0U,
         WALLPAPER_PROTOCOL_VERSION_V2, 1U));
     assert(status.opcode == WALLPAPER_OP_READY);
+    assert(status.transfer_id == 0U);
 
     const wallpaper_frame_header_t begin_request = {
         .version = WALLPAPER_PROTOCOL_VERSION_V2,
@@ -1035,9 +1037,10 @@ static void test_worker_overflow_busy_uses_active_v2_transfer_identity(void)
     fixture_t fixture;
     initialize_fixture(&fixture);
     wallpaper_status_frame_t status = require_status(query_version(
-        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        &fixture.service, owner_a(), 0U,
         WALLPAPER_PROTOCOL_VERSION_V2, 1U));
     assert(status.opcode == WALLPAPER_OP_READY);
+    assert(status.transfer_id == 0U);
     wallpaper_begin_frame_t begin = valid_animation_begin();
     begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
     static const uint8_t zeros[4] = {0};
@@ -1080,9 +1083,10 @@ static void test_worker_reconnect_ready_uses_negotiated_v2(void)
     fixture_t fixture;
     initialize_fixture(&fixture);
     wallpaper_status_frame_t status = require_status(query_version(
-        &fixture.service, owner_a(), TEST_TRANSFER_ID,
+        &fixture.service, owner_a(), 0U,
         WALLPAPER_PROTOCOL_VERSION_V2, 1U));
     assert(status.opcode == WALLPAPER_OP_READY);
+    assert(status.transfer_id == 0U);
     wallpaper_begin_frame_t begin = valid_animation_begin();
     begin_transfer(&fixture, TEST_TRANSFER_ID, &begin);
     assert(fixture.service.staging_live);
@@ -2293,9 +2297,10 @@ static void test_v2_validation_status_and_playback_gate(void)
     static fixture_t mismatch;
     initialize_fixture(&mismatch);
     status = require_status(query_version(
-        &mismatch.service, owner_a(), TEST_TRANSFER_ID,
+        &mismatch.service, owner_a(), 0U,
         WALLPAPER_PROTOCOL_VERSION_V2, 9U));
     assert(status.opcode == WALLPAPER_OP_READY);
+    assert(status.transfer_id == 0U);
     animation.package_version = 2U;
     assert_error(begin_status(
         &mismatch.service, owner_a(), TEST_TRANSFER_ID, &animation, 10U),
@@ -3842,9 +3847,11 @@ static void test_service_repository_disconnect_abort_retry_preserves_duplicate(v
     const wallpaper_begin_frame_t begin = repository_duplicate_begin();
     const wallpaper_transfer_result_t ready =
         wallpaper_transfer_service_query(
-            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            &fixture.service, owner_a(), 0U,
             WALLPAPER_PROTOCOL_VERSION_V2, 9U);
-    assert(require_status(ready).opcode == WALLPAPER_OP_READY);
+    const wallpaper_status_frame_t ready_status = require_status(ready);
+    assert(ready_status.opcode == WALLPAPER_OP_READY);
+    assert(ready_status.transfer_id == 0U);
 
     (void)repository_begin_and_publish(
         &fixture, TEST_TRANSFER_ID, &begin, 10U);
@@ -3935,9 +3942,10 @@ static void test_real_worker_partial_duplicate_commit_preserves_retry_staging(vo
         &fixture.backend, UINT64_C(7) * 1024U * 1024U);
     const wallpaper_status_frame_t ready = require_status(
         wallpaper_transfer_service_query(
-            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            &fixture.service, owner_a(), 0U,
             WALLPAPER_PROTOCOL_VERSION_V2, 9U));
     assert(ready.opcode == WALLPAPER_OP_READY);
+    assert(ready.transfer_id == 0U);
     wallpaper_begin_frame_t begin = repository_duplicate_begin();
     (void)repository_begin_and_publish(
         &fixture, TEST_TRANSFER_ID, &begin, 10U);
@@ -4007,9 +4015,10 @@ static void test_real_worker_duplicate_commit_coalesces_reserve_backpressure(voi
     initialize_repository_transfer_fixture(&fixture);
     const wallpaper_status_frame_t ready = require_status(
         wallpaper_transfer_service_query(
-            &fixture.service, owner_a(), TEST_TRANSFER_ID,
+            &fixture.service, owner_a(), 0U,
             WALLPAPER_PROTOCOL_VERSION_V2, 9U));
     assert(ready.opcode == WALLPAPER_OP_READY);
+    assert(ready.transfer_id == 0U);
     wallpaper_begin_frame_t begin =
         repository_unchanged_duplicate_begin();
     (void)repository_begin_and_publish(
@@ -4134,9 +4143,10 @@ static void test_real_repository_canonical_preflight_failures_preserve_staging(v
         initialize_repository_transfer_service(&fixture);
         const wallpaper_status_frame_t ready = require_status(
             wallpaper_transfer_service_query(
-                &fixture.service, owner_a(), TEST_TRANSFER_ID,
+                &fixture.service, owner_a(), 0U,
                 WALLPAPER_PROTOCOL_VERSION_V2, 9U));
         assert(ready.opcode == WALLPAPER_OP_READY);
+        assert(ready.transfer_id == 0U);
         wallpaper_begin_frame_t begin = repository_duplicate_begin();
         (void)repository_begin_and_publish(
             &fixture, TEST_TRANSFER_ID, &begin, 10U);

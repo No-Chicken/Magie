@@ -33,7 +33,6 @@ $header = Get-Content -Raw -LiteralPath $headerPath
 $storage = Get-Content -Raw -LiteralPath $storagePath
 $protocol = Get-Content -Raw -LiteralPath $protocolPath
 $partition = Get-Content -Raw -LiteralPath $partitionPath
-$sdkconfig = Get-Content -Raw -LiteralPath $sdkconfigPath
 $sdkconfigLines = Get-Content -LiteralPath $sdkconfigPath
 
 if ($worker -match '\blv_[a-zA-Z0-9_]+\s*\(') {
