@@ -516,6 +516,12 @@ static wallpaper_error_code_t validate_begin(
         frame->total_duration_ticks > WALLPAPER_ANIMATION_MAX_DURATION_TICKS) {
         return WALLPAPER_ERROR_INVALID_ANIMATION;
     }
+    const uint32_t canonical_total_length =
+        UINT32_C(64) + (uint32_t)frame->frame_count * UINT32_C(16) +
+        (uint32_t)frame->frame_count * WALLPAPER_CANONICAL_TOTAL_LENGTH;
+    if (frame->total_length != canonical_total_length) {
+        return WALLPAPER_ERROR_INVALID_ANIMATION;
+    }
     return WALLPAPER_ERROR_NONE;
 }
 
