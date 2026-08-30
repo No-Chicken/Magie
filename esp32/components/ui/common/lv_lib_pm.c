@@ -47,53 +47,28 @@ static int find_index(const char *name)
 }
 
 /*
- * 页面切换不能立刻执行上一页的 destroy()：在滑动动画期间它的 screen 还在屏幕上，
- * LVGL 只在动画结束时才释放它。所以 destroy() 被推迟到一个一次性定时器里，欠着的
- * 那个页面则装在这个定时器的 user_data 里。
+ * 上一页的 destroy() 在**动画开始之前**就执行，不等动画结束。
  *
- * 同一时刻最多只会有一个待执行的 destroy，因为 load_index() 在开始下一次切换之前会
- * 先冲掉待执行的那个（见 flush_pending_destroy）。s_destroy_timer 就是那个待执行者的
- * 句柄，没有则为 NULL。
+ * 反过来做过一版（推迟到 ANIM_MS + 20 的一次性定时器里），理由是「动画期间它的
+ * screen 还在屏上」。那个理由站不住，而且实测会崩：lv_screen_load_anim() 带
+ * auto_del=true，动画一结束 LVGL 就 free 掉整棵旧 screen，而定时器排在那之后
+ * 20 ms 才把页面的控件指针清成 NULL。这 20 ms 里 ui_poll_timer（50 ms 周期）有
+ * 足够机会跑到，看到一个非 NULL 但已经 free 的 s_battery_label，于是
+ * lv_label_set_text_fmt -> lv_obj_invalidate -> LoadProhibited。表现是「离开主页
+ * 就重启」，而回溯指向 LVGL 内部，看不出是生命周期问题。
+ *
+ * 提前执行是安全的，因为 destroy() 的契约就是「只丢掉自己对控件的引用、删掉自己
+ * 建的定时器」—— 它不碰控件内容。控件本身属于将要离开的那个 screen，仍然由 LVGL
+ * 在动画结束时释放，动画期间照常显示。
+ *
+ * 顺带也就不再需要「同一时刻最多一个待执行 destroy」那条不变式，以及它带来的
+ * 快速 A->B->A 会把刚重建的页面指针清空的问题：destroy 总在对应的 build 之前跑完。
  */
-static lv_timer_t *s_destroy_timer = NULL;
-
 static void run_destroy(const lv_lib_pm_page_t *page)
 {
     if (page && page->destroy) {
         page->destroy();
     }
-}
-
-/*
- * 立刻结清待执行的 destroy（如果有），而不是等它的定时器到点。在构建下一页之前调用，
- * 使得「动画中途又切一次」仍然是正确的：
- *
- *  - 没有这一步的话，快速 A->B->A（连着翻页很容易做到）会先重建 A，之后那个还欠着的
- *    destroy(A) 才触发——于是把刚重建出来的、活着的那个页面的控件指针清成 NULL，而它
- *    的控件明明还活着。那个页面于是画得出来，但再也不会更新。
- *  - 它也保证了上面那条不变式（最多一个待执行的 destroy），这样第二次切换就不会覆盖掉
- *    第一次的记录、把它的 destroy() 整个跳过。
- *
- * 提前执行是安全的：destroy() 只是丢掉页面自己对那些它已不再拥有的控件的引用。控件本身
- * 属于将要离开的那个 screen，仍然由 LVGL 在动画结束时释放。
- */
-static void flush_pending_destroy(void)
-{
-    if (!s_destroy_timer) {
-        return;
-    }
-    const lv_lib_pm_page_t *page = lv_timer_get_user_data(s_destroy_timer);
-    lv_timer_del(s_destroy_timer);
-    s_destroy_timer = NULL;
-    run_destroy(page);
-}
-
-static void destroy_prev_cb(lv_timer_t *t)
-{
-    const lv_lib_pm_page_t *page = lv_timer_get_user_data(t);
-    s_destroy_timer = NULL;
-    lv_timer_del(t);
-    run_destroy(page);
 }
 
 static esp_err_t load_index(int index, bool animate, bool reverse)
@@ -102,31 +77,21 @@ static esp_err_t load_index(int index, bool animate, bool reverse)
         return ESP_ERR_NOT_FOUND;
     }
 
-    /* 在 build() 之前结清上一次切换还欠着的事：我们即将构建的，可能正是那个等着被
-       destroy 的页面。 */
-    flush_pending_destroy();
+    /* 顺序是关键：先 destroy 旧页，再 build 新页。
+       反了的话（build 在前）两页会同时持有那份共享的静态状态，而后跑的 destroy
+       会把新页刚填好的指针清成 NULL —— 主页和充电页都通过
+       ui_page_home_panel_set_battery / ui_page_charge_set_battery 共享这种状态。 */
+    const lv_lib_pm_page_t *prev = (s_current >= 0) ? s_pages[s_current] : NULL;
+    run_destroy(prev);
 
     lv_obj_t *screen = lv_obj_create(NULL);
     s_pages[index]->build(screen);
 
-    const lv_lib_pm_page_t *prev = (s_current >= 0) ? s_pages[s_current] : NULL;
-
     if (animate && prev) {
         lv_scr_load_anim_t dir = reverse ? LV_SCR_LOAD_ANIM_MOVE_RIGHT : LV_SCR_LOAD_ANIM_MOVE_LEFT;
         lv_screen_load_anim(screen, dir, LV_LIB_PM_ANIM_MS, 0, true);
-        lv_timer_t *t = lv_timer_create(destroy_prev_cb, LV_LIB_PM_ANIM_MS + 20,
-                                        (void *)prev);
-        if (t) {
-            lv_timer_set_repeat_count(t, 1);
-            s_destroy_timer = t;
-        } else {
-            /* 没有可用的定时器：宁可现在就 destroy，也不要漏掉这个钩子。将要离开的
-               那个 screen 仍由 LVGL 在动画结束时释放。 */
-            run_destroy(prev);
-        }
     } else {
         lv_screen_load(screen);
-        run_destroy(prev);
     }
 
     s_current = index;

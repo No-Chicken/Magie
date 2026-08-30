@@ -11,3 +11,11 @@ TOUCH_CHECK,Touch here to test,点此测试触摸,ここをタッチ
 SLIDE_TO_POWER_OFF,Slide to power off,滑动关机,スライドで電源オフ
 GIF_NONE,No animation stored,未存入动画,アニメ未保存
 GIF_EXIT_HINT,Long press to exit,长按退出,長押しで戻る
+OTA_TITLE,Firmware Update,固件升级,ファーム更新
+OTA_IDLE,Channel closed,通道未开,チャネル停止
+OTA_WAITING,Waiting for sender,等待发送端,送信側を待機
+OTA_CONNECTED,Sender connected,发送端已连接,送信側と接続
+OTA_RECEIVING,Receiving,接收中,受信中
+OTA_SUCCESS,Update complete,升级完成,更新完了
+OTA_FAILED,Update failed,升级失败,更新失敗
+OTA_REBOOT,Restart now,立即重启,今すぐ再起動

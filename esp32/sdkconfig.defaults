@@ -8,6 +8,59 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 # --- Compiler ---
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
+# --- OTA: rollback + 验签（见 components/svc/svc_ota.h 与根 README「OTA」）---
+# 回滚：新固件第一次启动时状态是 PENDING_VERIFY，必须由代码调
+# esp_ota_mark_app_valid_cancel_rollback() 确认，否则下次开机自动回到旧槽。
+# svc_ota_init() 负责这次确认，所以这个开关和那个调用是一对，缺一个都会出问题：
+# 少了开关 -> 确认调用无意义；少了确认 -> 每次 OTA 后都在两个槽之间来回滚。
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# 要求 app 带签名。这不是硬件 secure boot（不烧 eFuse，可逆），它只做一件事：
+# esp_ota_* 写入的镜像必须能用编进 bootloader 的公钥验过签
+# （SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT 默认 y 提供的行为）。
+#
+# 为什么必须要：BLE OTA 没有配对/鉴权，射频范围内任何人都能连上来往 GATT 里写
+# 固件。验签把「谁能连」和「谁能刷」分开——连上来不等于能刷进去。
+#
+# 代价：签名私钥 (secure_boot_signing_key.pem) 必须存在才能构建，且不能进 git。
+# 生成方法见根 README「OTA」。SECURE_SIGNED_ON_BOOT 刻意不开：bootloader 自己
+# 是明文的，物理接触者可以直接换掉它，所以启动时验签在这个威胁模型下不加安全性，
+# 只加启动时间。
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="secure_boot_signing_key.pem"
+
+# --- BLE：NimBLE（只做 peripheral）---
+# 选 NimBLE 而不是 Bluedroid：这块板只需要一个 GATT server，NimBLE 的 flash/RAM
+# 占用大约是 Bluedroid 的一半，而 Bluedroid 多出来的那部分（经典蓝牙 profile、
+# A2DP…）ESP32-S3 根本没有经典蓝牙硬件。
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+# central/observer 关掉：本机只被连，从不主动扫描或发起连接。
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+# 只允许一个连接。多个 central 同时往 OTA 通道里写会互相踩，而
+# svc_ota 的写游标只有一个——在协议层就挡掉，比在业务层判断来源更可靠。
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# 517 = ATT 的上限（0x200 + 5），让 PC 端一次能写 512 字节负载。这是本项目里
+# 唯一影响 OTA 吞吐的旋钮：BLE 的开销按「包」算，包越大越省。
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517
+# NimBLE 的动态分配走 PSRAM。这块板有 8 MB 八线 PSRAM 且用不完，而内部 SRAM
+# 只有 222 KB 且已经被 LVGL 的刷屏临时缓冲吃紧（见根 README 关于 buffer_height
+# 的那段）——把协议栈挪出内部 SRAM 是这里最划算的一步。
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# host 任务栈从默认的 4096 提到 12288。
+#
+# 不是「保险起见加大点」，是实测崩过：OTA 传完最后一片之后，FINISH 命令的处理
+# 是在 GATT 写回调里同步做的，而那条路径末端是 esp_ota_end() —— 它要对整个 2.6 MB
+# 镜像算 SHA-256 再验 RSA-3072 签名。mbedTLS 的大数运算在栈上开的临时缓冲远超
+# 4 KB，于是 nimble_host 栈溢出、板子在 100% 处重启（vApplicationStackOverflowHook）。
+#
+# 12 KB 是留了余量的值：验签路径本身约 8 KB 峰值。代价是这 8 KB 增量常驻，
+# 而它只在每次 OTA 的最后一秒被用到 —— 更干净的做法是把 esp_ota_end() 挪到
+# 一个专门的任务里去（见 components/ble_ota/include/ble_ota.h 里 sink.finish
+# 的说明），那样这个值可以退回 4096。
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=12288
+
 # --- FreeRTOS ---
 CONFIG_FREERTOS_HZ=1000
 
@@ -19,7 +72,22 @@ CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_OBJ_STYLE_CACHE=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
-CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y
+# LV_ATTRIBUTE_FAST_MEM_USE_IRAM 刻意关掉（LVGL 自己的默认是开）。
+#
+# 开着的时候 LVGL 把全部软件混色例程（每种目标色彩格式一套：argb8888、rgb565、
+# rgb565_swapped、rgb888、al88、l8、i1、a8）都塞进 IRAM，实测约 100 KB，占了
+# .iram0.text 的一半。加上 NimBLE 的控制器（libbtdm_app 约 15 KB + phy）之后
+# .iram0.text 到了 203 KB，而 _DebugExceptionVector 里那条 j 指令只能跳 ±128 KB，
+# 于是链接期报 "dangerous relocation: j: cannot encode: xt_debugexception" —— 那不是
+# 代码错误，是 IRAM 区域撑得太大、跳转编码不下了。
+#
+# 为什么选关这个而不是关掉用不到的 LV_DRAW_SW_SUPPORT_* 格式：那些格式看着没用
+# （面板是 RGB565），其实带 opa<255 的容器、图片解码、canvas 都会让 LVGL 开
+# ARGB8888 的中间层，关掉是运行期缺功能，而这里只是把例程搬去 flash。
+#
+# 代价可接受：这块屏是 PARTIAL 模式经 40MHz QSPI 推数据，瓶颈在总线不在混色，
+# 而搬去 flash 的代码照样走指令 cache。
+CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=n
 # Montserrat sizes must match the roles in components/ui/fonts/ui_fonts.c
 # (TITLE 36 / BODY 24 / CAPTION 18) -- they are the Latin-script fonts, and also
 # the -DUI_NO_CJK_FONT fallback, so both paths need all three. A role whose size

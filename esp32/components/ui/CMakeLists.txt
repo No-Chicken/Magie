@@ -58,6 +58,7 @@ idf_component_register(
         "pages/ui_page_shutdown.c"
         "pages/ui_page_charge.c"
         "pages/ui_page_settings.c"
+        "pages/ui_page_ota.c"
         "fonts/font_cjk_36.c"
         "fonts/font_cjk_24.c"
         "fonts/font_cjk_18.c"

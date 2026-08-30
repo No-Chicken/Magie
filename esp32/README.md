@@ -227,16 +227,16 @@ cd components/ui && python i18n/gen_i18n.py i18n/strings.csv common
 
 CJK 字体是用 `lv_font_conv` 生成的**子集**——只含 ASCII + `strings.csv` 里实际用到的汉字/假名，而不是整套字库（完整 CJK 字库单个字号就有好几 MB，塞不进 flash）。字体资产按**字号**命名（`font_cjk_18/24/36.c`），"哪个角色用哪个字号"的映射在 [fonts/ui_fonts.c](components/ui/fonts/ui_fonts.c) 的 role × script 表里，不在文件名里。
 
-当前实测编译后占用（`.rodata`，不是 `.c` 源码体积——源码有 330 KB，但那是文本形式的字节数组）：
+当前实测编译后占用（`.rodata`，不是 `.c` 源码体积——源码是文本形式的字节数组，大得多）：
 
 | 字体 | 角色 | 编译后 |
 |------|------|--------|
-| `font_cjk_18.c` | CAPTION | 8.7 KB |
-| `font_cjk_24.c` | BODY | 13.5 KB |
-| `font_cjk_36.c` | TITLE | 28.6 KB |
-| | **合计** | **50.8 KB** |
+| `font_cjk_18.c` | CAPTION | 21.3 KB |
+| `font_cjk_24.c` | BODY | 34.7 KB |
+| `font_cjk_36.c` | TITLE | 73.9 KB |
+| | **合计** | **129.9 KB** |
 
-体积随**字号平方**和**字数**增长。加一种新语言如果只是复用已有 script（如再来一种拉丁语言），字体零成本；如果引入新字形（韩语、泰语），三个字号都要重新生成，成本按上表估算。
+体积随**字号平方**和**字数**增长。当前子集是 112 个非 ASCII 字形（ASCII 另算），加 OTA 那一批词条时从 ~19 个涨到这个数，三个字号合计从 50.8 KB 涨到 129.9 KB —— 加词条不是免费的，尤其是 TITLE 那个字号。加一种新语言如果只是复用已有 script（如再来一种拉丁语言），字体零成本；如果引入新字形（韩语、泰语），三个字号都要重新生成。
 
 **改了 CJK 词条后必须重新生成**，否则新字符在设备上显示为空白/方块，**编译期不报错**。`gen_i18n.py` 在构建日志里会打印每种语言需要的全部非 ASCII 字形，直接拷进 `--symbols`：
 
@@ -248,7 +248,7 @@ cd components/ui/fonts
 for SIZE in 18 24 36; do
   npx -y lv_font_conv@1.5.3 --font "C:/Windows/Fonts/Deng.ttf" \
     --size $SIZE --bpp 4 --format lvgl --no-compress \
-    -r 0x20-0x7F --symbols "さるウカタンー亮回定度戻数明置言設語计设语返" \
+    -r 0x20-0x7F --symbols "ぐこさしすでとるをァアイウェオスタチッテトドニネハフムメャラルー中了亮今件保信停側入关再出动動升即发受启回固失存完定已度开待成戻押按接摸收敗断新明更未机检機止此测源滑点画硬立端等続级置触言設診語设试语败起返连退送通道重長长電" \
     --lv-font-name font_cjk_$SIZE -o font_cjk_$SIZE.c
 done
 # 生成后把每个文件的 #include "lvgl/lvgl.h" 改成 #include "lvgl.h"
@@ -267,7 +267,12 @@ done
 ```bash
 cd EEBadge/esp32
 idf.py set-target esp32s3     # 首次必须，触发依赖下载
+
+# 首次构建前先生成签名私钥，否则构建失败（见「Flash 分区与 OTA」）
+espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signing_key.pem
+
 idf.py build
+idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向已不存在的偏移
 idf.py -p <PORT> flash monitor
 ```
 
@@ -288,6 +293,7 @@ idf.py -p <PORT> flash monitor
 | 音频 ES8311 + NS4150B | ✅ 放音出声、MIC 录到拍掌（底噪 ~300，拍掌 30000+） | 音量百分比映射是否线性、`bsp_audio_loopback_test()` 还没跑。**四根 I2S 线和 PA_CTRL 极性已由放音实测确认** |
 | EEPROM BL24C02F | ✅ I2C 应答 | 刻意不做读写测试——可能存着出厂标定/序列号 |
 | 电源键 SW2 读取支路 | ⏸ 待换 MOS 管后再测 | PWRON 静态 0.98V 低于 2N7002 阈值，Q1 不导通。换一颗 Vgs(th) 更低的即可，代码侧已就绪。长按开关机是 PMIC 硬件行为，一直有效 |
+| **蓝牙 OTA** | ✅ 整条链路实测走通（两次） | 广播被 PC 扫到、MTU 协商 517、38–48 KB/s 传完 2.63 MB（85 块零重传）、`esp_ota_end()` 验签通过、两个槽都进过（`ota_1` → `ota_0`）、回滚未误触发。数据见「蓝牙 OTA 怎么用」 |
 
 建议顺序：PMIC 电量读数（卡着状态栏的可信度）→ RTC 断电走时（一次断电就测完）。`bsp_pmic_shutdown()` 放最后，且要等充电确认之后再试 —— 电源键读取支路是坏的，关机后只能靠 PMIC 侧长按或插充电器唤回来。
 
@@ -318,8 +324,162 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 
 > 曾经有个 `bsp_selftest.c`（777 行）做开机自检和 WiFi 连通性测试。六个 I2C 器件都已实测应答、四个驱动都已单独验证过，它的历史任务完成了，所以删掉——连带 BSP 不再依赖 `esp_wifi` / `esp_netif` / `esp_event` / `nvs_flash` / `lwip`（一个 BSP 拉整套 WiFi 栈本来就不对），也顺手清掉了那段带明文 WiFi 凭据的临时代码。要拿回来就查 git 历史。
 
-## 多板 / 多芯片移植
+## Flash 分区与 OTA
 
+### 分区布局
+
+分区表由 `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` 指定（在 `sdkconfig.defaults.esp32s3` 里指向 [partitions/partitions_16mb.csv](partitions/partitions_16mb.csv)）。当前是**双槽 OTA** 布局：
+
+| 名字 | 类型 | 偏移 | 大小 | 作用 |
+|---|---|---|---|---|
+| `nvs` | data/nvs | 0x9000 | 16 KB | 亮度/音量 + phy 校准 |
+| `otadata` | data/ota | 0xd000 | 8 KB | 下次从哪个槽启动 |
+| `phy_init` | data/phy | 0xf000 | 4 KB | 目前是死的（见 CSV 注释） |
+| `ota_0` | app | 0x10000 | 4 MB | app 槽 A |
+| `ota_1` | app | — | 4 MB | app 槽 B |
+| `storage` | data/spiffs | 0x810000 | 7 MB | GIF 素材库（**不是文件系统**，见下） |
+
+几条不能随便改的约束（详细理由写在 CSV 的注释里，改之前先读那里）：
+
+- **`otadata` 必须正好 0x2000**：它是两个互为备份的扇区，写 `seq` 的时候掉电才不会变砖。
+- **app 分区必须 64 KB 对齐**：MMU 是按 64 KB 粒度把它映射到指令总线上的。data 分区只要 4 KB。
+- **两个 app 槽都必须落在 flash 前 16 MB 内**：这是可映射窗口的大小，所以 32 MB 板型（[partitions_32mb.csv](partitions/partitions_32mb.csv)）多出来的容量只能给 `storage`，不能给 app。
+- **刻意没有 `factory` 分区**：两个 4 MB 槽加一个 4 MB factory 装不进 16 MB。`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。
+- **改分区表之后必须 `idf.py erase-flash` 再整体烧一遍**：旧的 `otadata` 会指向一个已经不存在的偏移。
+
+4 MB 一槽的依据：当前 app 实测 2.63 MB（含 NimBLE），余量 34%。签名只在 app 末尾多一个 4 KB 块。
+
+`storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：GIF 素材是一块自定义的裸格式（magic `"EEGF"`，格式见 [components/gif_player/README.md](components/gif_player/README.md)），从分区偏移 0 起直接由 `esp_partition_read()` 读，播放时按帧 mmap。subtype 保留 `spiffs` 只是因为改它要重新 `erase-flash`，而 IDF 对 data 分区的 subtype 除了 `nvs`/`ota`/`phy` 之外并不特殊对待。烧素材用 [tools/flash_gif_banks.py](tools/flash_gif_banks.py)，它自己从 CSV 解析 `storage` 的绝对偏移，所以分区表挪动后不用改脚本。
+
+**改过分区表就必须重烧素材**：`erase-flash` 会把这 7 MB 一起擦掉，而 app 起来后只会报「GIF bank magic 不对」，不会告诉你是被擦了。
+
+### 签名私钥（不生成的话构建直接失败）
+
+`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y` 要求构建时能拿到私钥。仓库里**没有**这个文件（`.gitignore` 挡着），第一次构建前自己生成一把：
+
+```bash
+cd EEBadge/esp32
+espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signing_key.pem
+```
+
+这不是硬件 secure boot：**不烧任何 eFuse，随时可逆**。它只做一件事——`esp_ota_*` 写入的镜像必须能用编进 bootloader 的公钥验过签（`CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT` 默认 y 提供的行为）。
+
+为什么必须要：BLE OTA 没有配对/鉴权，射频范围内任何人都能连上来往 GATT 里写固件。验签把「谁能连」和「谁能刷」分开。
+
+私钥换了就必须用串口重烧 bootloader（公钥编在里面）；私钥丢了，已经烧过对应 bootloader 的板子就再也收不了新的 OTA。所以**生成之后自己备份一份到仓库之外**。
+
+`SECURE_SIGNED_ON_BOOT` 刻意不开：bootloader 自己是明文的，物理接触者可以直接换掉它，所以启动时验签在这个威胁模型下不加安全性，只加启动时间。
+
+### 蓝牙 OTA 怎么用
+
+设备侧分两层：
+
+- [components/ble_ota/](components/ble_ota/) —— 纯协议层（GATT server、分片、命令解析）。**不知道 flash 的存在**，收到的字节交给调用方注册的 `ble_ota_sink_t`。
+- [components/svc/svc_ota.c](components/svc/svc_ota.c) —— 那个 sink 的实现（`esp_ota_begin/write/end/set_boot_partition`）加状态机。
+
+依赖只有 `svc_ota → ble_ota` 一条。为什么用 sink 把边翻转过来（而不是让 `ble_ota` 直接调 `svc_ota`）：UI 只能向下调 `svc_*`（R1），所以「开/关 OTA」必须是 svc 的接口，反过来直接调就成环了。附带好处是 `ble_ota` 成了可以单独压测吞吐的纯协议层。
+
+操作步骤：
+
+```bash
+pip install bleak                              # 一次就够
+python tools/ota_push.py build/eebadge.bin     # 板子要停在 OTA 页上
+python tools/ota_push.py --scan                # 只看看在不在广播
+```
+
+板子上的入口目前是**设置 → 固件升级**（调试入口）。进那一页才拉起 BLE 协议栈、开始广播；离开就关掉，把射频和约 150–250 KB 的 RAM 还回去。传完了页面上会出现「立即重启」。
+
+抽屉里那个蓝牙按钮**当前是一个跳转按钮**（`lv_lib_pm_push("settings")`），不是射频开关 —— 它只是为了让 OTA 页有个能点到的路径。计划仍是做成四态指示（关 / 广播中 / 已连接 / 传输中），做完之后正常路径从那里进，OTA 页退化成纯进度显示。
+
+实测（Windows 11 + WinRT，MTU 517、2M PHY、连接间隔 15 ms，2.63 MB 镜像）。两次不同时间的完整传输：
+
+```
+传输完成，用时 56.5s （平均 47.6 KB/s，重传 0 块）
+传输完成，用时 70.6s （平均 38.1 KB/s，重传 0 块）
+等设备校验签名 ...
+镜像已通过校验，2756608 字节，启动分区已切换。
+```
+
+**整条链路 60–72 s**：传输 + 约 0.4 s 验签（SHA-256 全镜像 + RSA-3072）+ 切分区，然后手动重启。两次都是 85 块全部一次通过，零重传。
+
+**这 25% 的差异全在空口，不在设备**：设备侧 sink（写 flash）每块恒定约 128 ms，两次都一样；变的是每包的空口时间。Windows 每次连接给的参数和当时的射频环境（距离、2.4 GHz 干扰）都不同，而本机只能*请求*连接间隔、给不给是对端说了算。所以把 38 KB/s 当下限、47 KB/s 当顺利时的水平比较实际。
+
+设备侧在 FINISH 时打一行汇总，看的就是这个拆分：
+
+```
+ble_ota: transfer finish: ESP_OK, 2756608 bytes in 56498 ms (47 KB/s, sink 10912 ms, 0 retries)
+```
+
+`sink` 是花在 `esp_ota_write()` 上的时间。它和墙上时间分开记，是因为两者占比不同时修法完全相反：sink 占大头说明 flash 是瓶颈（该上双缓冲），空口占大头说明是连接参数或 PHY 的问题（该改 `itvl`）。实测 sink 占 15–19%，即空口一直是主要成本 —— 传得慢的时候先怀疑环境，别先去优化 flash。
+
+某一块 CRC 对不上时脚本会自动重传那一块（最多 `MAX_CHUNK_RETRIES` = 5 次），进度行上的「重传」计数会涨。持续失败先减小分片：`--chunk 244`。
+
+某一块 CRC 对不上时脚本会自动重传那一块（最多 `MAX_CHUNK_RETRIES` = 5 次），进度行上的「重传」计数会涨。持续失败先减小分片：`--chunk 244`。
+
+### 空口协议
+
+一个自定义 128 位 service，两个 characteristic。常量在 [components/ble_ota/include/ble_ota.h](components/ble_ota/include/ble_ota.h)，[tools/ota_push.py](tools/ota_push.py) 必须逐字节对上（改一边就要改另一边，症状是「连上了但 START 就报错」）。
+
+| characteristic | 属性 | 内容 |
+|---|---|---|
+| control | write + notify | 1 字节 opcode + 可选负载；每条命令回一个 8 字节 ACK |
+| data | write + **write command** | 固件字节，按到达顺序追加；不单独回 ACK |
+
+opcode：
+
+| opcode | 负载 | 含义 |
+|---|---|---|
+| `0x01 START` | u32 总长度 | 开始一次传输 |
+| `0x02 FINISH` | — | 传完了，请验签并切启动分区 |
+| `0x03 ABORT` | — | 放弃本次传输 |
+| `0x04 VERIFY` | u32 块长 + u32 CRC32 | 对一次账，通过则把这块落 flash |
+
+多字节整数一律小端。ACK 是 `{u8 opcode; u8 ok; u16 err; u32 received}`，`received` 的语义是**已校验通过并落进 flash 的字节数**，不含当前正在攒的那一块 —— 它是「已确认的水位」，重传时对端就从这里重发。
+
+**流控是「块」而不是「包」**：对端用 write command（不带响应）把 32 KB（`BLE_OTA_CHUNK_SIZE`，两边必须一致）连续灌完，然后发一条 `VERIFY` 带上这块的长度和 CRC32；设备对得上才落 flash 并回 `ok=1`，对不上回 `ok=0`，对端原样重发这一块。
+
+关键在于**块在校验通过之前不落 flash**，先攒在一块 PSRAM 缓冲里。这不是为了省事：`esp_ota_write` 的游标只能前进，一旦把错位的字节写进去就再也退不回来，"重传这一块"就无从谈起。缓冲让每一块成为一个可重试的原子单位，而 `VERIFY` 失败时设备不动任何状态，所以重传不需要额外的复位命令。
+
+CRC32 而不是只比长度：BLE 链路层有 24 位 CRC，包要么完整到达要么不到达，所以错误形态几乎总是「整包丢失」＝长度不符；但顺序错乱和重复投递在长度上看不出来，CRC 一起挡掉，代价只是每块一次 32 KB 的软件 CRC（`esp_rom_crc32_le`，和 Python `zlib.crc32` 位兼容）。
+
+<details>
+<summary>为什么不是逐包确认（原方案，已被实测推翻）</summary>
+
+最初 data 只开 write request，理由是「带响应的写在协议层就是串行的，对端必须等 ACK 才能发下一包」，丢包在物理上不可能发生。正确，但代价大得离谱：**6.1 KB/s，439 s**，每片约 76 ms，其中设备侧同步写 flash 只占 2 ms，剩下 74 ms 全在等空口 —— 约 5 个连接间隔才走完一片，而 480 字节在 2M PHY 上的实际发送时间不到 2 ms。
+
+那 74 ms 是 PC 端 BLE 栈在两次写请求之间的固有延迟，设备侧改不动。也就是说「设备端同步写 flash 会拖慢传输」这个当初的顾虑在这块板上根本不成立，瓶颈一直在对端，而逐包确认恰好把每一包都暴露在那个延迟里。
+
+换成 write command + 分块校验后每包降到 7.7 ms（约半个连接间隔，基本是「每个连接事件都塞满」的状态），**快 6～8 倍**。丢包依然可能发生，但代价从「传完几分钟后发现整包报废」变成「几秒内发现并重传 32 KB」。
+
+</details>
+
+32 KB 这个块大小是两头折中：往大走，每块的固定开销（一次 VERIFY 往返约 76 ms）摊得更薄，但一次丢包要重传的字节更多；往小走，重传便宜，但 4 KB 一块的话每 4 KB 就有 76 ms，等于又退回逐包确认的量级。32 KB 下 2.6 MB = 85 块 ≈ 6.5 s 确认开销，占比可忽略，缓冲从 PSRAM 出（8 MB 用不完），不动内部 SRAM。
+
+传得慢的时候第一个要看的是 MTU：设备端 `BLE_GAP_EVENT_MTU` 会打印协商结果，脚本也会打印自己看到的值，两者应该对得上。退回到 23（默认最小值）意味着每包只能发 20 字节。
+
+**还剩的两项优化余量**（都没做，因为 60~70 s 已经够用）：连接间隔（设备请求的是 `itvl_min=6` = 7.5 ms，Windows 只给 12 = 15 ms —— 这是对端说了算的）；双缓冲 + 后台写任务让写 flash 和收下一块重叠，收益上限就是 sink 那 15~19%，代价是一个任务和多一块 32 KB 缓冲。
+
+### sink 回调跑在哪个栈上
+
+`ble_ota_sink_t` 的四个回调都在 **NimBLE host 任务**里被调用，不是调用方自己的任务。三条推论，每条都踩过：
+
+- 可以阻塞（同步写 flash 就是预期用法，一块 32 KB 实测 128 ms），但不要死等一个需要别的任务推进的条件 —— 那会把整个协议栈停住。
+- 回调里访问的状态必须自己加锁：LVGL 任务会同时读它来画进度。
+- **栈是 NimBLE host 任务的栈，而它默认只有 4 KB。** `finish` 里 `esp_ota_end()` 要算 2.6 MB 的 SHA-256 再验 RSA-3072，峰值约 8 KB，会把默认栈撑爆并在**进度 100% 处重启** —— 表现得像验签失败，其实是爆栈。所以 `sdkconfig.defaults` 把 `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE` 提到了 12288。更干净的形态是 `finish` 只登记一下就返回、让另一个任务去验签完再补一条 notify，那样这个栈可以退回 4096，代价是协议多一个「校验中」状态。
+
+### 回滚
+
+`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`，配套的确认调用是 `svc_ota_mark_valid()`，在 `svc_init()` 里 —— 位置是刻意选的：走到那里意味着显示栈已经起来、亮度已经压进面板。**「屏幕能亮」就是这个工程对「启动成功」的定义**，一个刷进去黑屏的固件应该被回滚掉。
+
+这个 Kconfig 和那个调用是**一对**，缺一个都会出问题：少了开关，确认调用没有意义；少了确认，每次 OTA 之后都在两个槽之间来回滚。
+
+### 进度为什么不走数据队列
+
+下面 TODO 一节曾建议 OTA 进度走通道 1（`app_ui_post` 数据队列），并成为 tagged union 的第一个生产者。**实现时按 `app_bridge.h` 里那条更细的判据推翻了这个建议**：「只有每一步还要触发动作时，队列才值这个代价」——每收一个分片要做的动作（写 flash）发生在 `svc_ota` 里，UI 不参与，所以 UI 不需要看到每一个中间值，进度条从「最新值」读同样平滑。
+
+于是 OTA 页自己挂 `lv_timer` 每 200 ms 调 `svc_ota_status_get()`。这不违反 R4.1——那条禁的是**把 I2C 读搬进 LVGL 任务**，而这个函数只拷一个结构体，不碰任何总线。结果是 `app_bridge` / `app_ui_msg_t` / R4.4 全都不用动，tagged union 那条 TODO 继续等一个真正需要队列的场景。
+
+## 多板 / 多芯片移植
 四个维度各归其位，互不纠缠：
 
 | 变量 | 归属 | 机制 |
@@ -332,6 +492,8 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 **能力驱动，而非芯片驱动**：BSP 里 LVGL 缓冲按 `#if CONFIG_SPIRAM` 决定 PSRAM 大双缓冲还是内部 SRAM 小单缓冲；触摸按 `#if CONFIG_EEBADGE_HAS_TOUCH` 决定是否初始化。这样无 PSRAM 的芯片、无触摸的板子都能启动。
 
 > **`buffer_height` 的上限是内部 SRAM，不是 PSRAM**（2026-08-20 实测踩过）。绘图缓冲确实在 PSRAM（8 MB，用不完），但 PARTIAL 模式下 `psram_dma_direct` 是关的（开了会 DMA 欠载、画面错行，原因见 [bsp_display.c](components/bsp_eebadge/bsp_display.c) 那段注释），于是 SPI 驱动认为 PSRAM 缓冲不可 DMA，**每次刷屏都要在内部 SRAM 里临时申请一块同样大的连续内存**做 memcpy。内部 SRAM 是芯片固定的 222 KiB，且 `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384` 把所有小分配都塞在里面，实测最大连续块只有 ~68–82 KB。466 px 宽、16 bpp 下：128 行要 119 KB → **整屏重绘必然 `ESP_ERR_NO_MEM`**（现象是启动时刷出十几条 `Draw bitmap failed`，稳定后因为只刷脏区又不报了，很容易误判成偶发）；32 行要 30 KB，宽裕。调大它换不到流畅度——像素总量和 QSPI 传输时间不变，只是刷的次数少几次。
+
+> **IRAM 也有一个隐形上限，而且报错方式完全不像「内存不够」**（2026-08-30 接 NimBLE 时踩过）。`.iram0.text` 涨到 203 KB 时链接期报的是 `dangerous relocation: j: cannot encode: xt_debugexception` —— 那是 `_DebugExceptionVector` 里的 `j` 指令只能跳 ±128 KB，区域撑大之后跳不到目标了，跟代码本身没关系。当时最大的占用方是 LVGL：`CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM`（LVGL 自己默认开）把全部软件混色例程搬进 IRAM，实测约 100 KB，占了一半，而 NimBLE 的控制器（`libbtdm_app` 约 15 KB + phy）只是最后那根稻草。现在那个 Kconfig 是关的（见 [sdkconfig.defaults](sdkconfig.defaults) 那段注释）：这块屏 PARTIAL 模式经 40 MHz QSPI 推数据，瓶颈在总线不在混色。再遇到这个报错，先用 `xtensa-esp32s3-elf-nm` 或翻 `build/eebadge.map` 的 `.iram0.text` 段看谁在占，而不是去找哪行代码写错了。
 
 门控标志有两种，**加新外设用后者**：
 
@@ -362,6 +524,15 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
    - **往下钻取子菜单**（如 设置 → 网络设置 → WiFi 详情）用 `lv_lib_pm_push("foo")`，会把当前页压栈；对应的返回按钮调用 `lv_lib_pm_pop()` 弹栈返回上一页。`lv_lib_pm_can_pop()` 可用来判断当前是否该显示返回按钮。
    - 栈深度上限 `LV_LIB_PM_MAX_STACK`（现为 8）、页面注册上限 `LV_LIB_PM_MAX_PAGES`（现为 24）都在 [lv_lib_pm.c](components/ui/common/lv_lib_pm.c) 顶部，页面/菜单层级继续变多时相应上调。
 
+### `destroy()` 的契约（踩过一次崩溃）
+
+页面切换的顺序是**先跑旧页的 `destroy()`，再 build 新页**，两者都在动画开始之前同步完成。由此两条硬规则：
+
+- **`destroy()` 只许丢掉自己对控件的引用（指针置 NULL）、删掉自己建的 `lv_timer`，不许碰控件内容。** 控件本身属于将要离开的那个 screen，由 LVGL 在动画结束时释放，动画期间照常显示。
+- **不要把 `destroy()` 推迟到动画之后。** 曾经这么做过（一次性定时器，`ANIM_MS + 20`），理由是「动画期间它的 screen 还在屏上」。那个理由站不住，而且会崩：`lv_screen_load_anim()` 带 `auto_del=true`，动画一结束 LVGL 就 free 掉整棵旧 screen，而定时器排在那之后 20 ms 才把控件指针清成 NULL。这 20 ms 里 `ui_poll_timer`（50 ms 周期）有足够机会跑到，看到一个非 NULL 但已经 free 的 `s_battery_label`，于是 `lv_label_set_text_fmt` → `lv_obj_invalidate` → `LoadProhibited`。表现是「离开主页就重启」，而回溯指向 LVGL 内部，看不出是生命周期问题。
+
+先 destroy 再 build 的顺序本身也是必须的：反了的话两页会同时持有那份共享的静态状态，后跑的 `destroy` 会把新页刚填好的指针清成 NULL —— 主页和充电页都通过 `ui_page_home_panel_set_battery` / `ui_page_charge_set_battery` 共享这种状态。
+
 ## 命名规范
 
 | 前缀 | 含义 | 举例 |
@@ -384,11 +555,9 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 
 以下是目前已经想清楚方向、但还没有实现的框架改动，先记录下来，等对应功能真正要落地时再动手：
 
-- **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个占位成员（`reserved`，因为 C 不允许空结构体）——电量已经移去快照通道，这条队列暂时没有生产者。第一个真实生产者（比如下面的 BLE 图传进度）应该删掉占位成员，同时改成 `{ msg_type; union { ... }; }` 的形式：只有一个成员时那个 tag 是纯开销，有两个时它就是「消费者知道该读哪个字段」和「消费者靠猜」的区别——零到底是"这次没填"还是"真的是 0"，光看结构体分不出来。注意 IMU 和电量都**不属于**这个场景，它们走通道 3 的快照。
-- **蓝牙图传到 flash**：建议按用途分两条路径，都不破坏 `app`/`ui` 的解耦：
-  - 显示用图片：BLE 任务收完一帧写入 flash（`storage` 分区）后，`app_event_post()` 广播一个新事件（如 `APP_EVT_IMAGE_UPDATED`，带文件路径/id），对应页面在 handler 里（需要 `bsp_display_lock`）用 `lv_img` 读文件刷新，走事件总线而非数据队列，因为这是低频状态变化通知。
-  - 固件/资源包：走独立的 OTA/资源更新流程，与 UI 无关；如果要显示传输进度条，因为是高频更新，走 `app_ui_post` 数据队列（这也是上面提到的 tagged union 要解决的场景之一）。
-- **SPIFFS → LittleFS**：当前 `storage` 分区是 SPIFFS（见 `partitions/partitions_16mb.csv`）。如果蓝牙图传会导致频繁的大文件写入/覆盖，SPIFFS 的擦写寿命和无目录树开销会成为问题，建议评估换成 LittleFS（wear leveling 更好，ESP-IDF 有 `esp_littlefs` managed component），只需要改分区类型和存取图片的组件，不影响上层 UI/业务代码。
+- **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个占位成员（`reserved`，因为 C 不允许空结构体）——电量已经移去快照通道，这条队列暂时没有生产者。第一个真实生产者应该删掉占位成员，同时改成 `{ msg_type; union { ... }; }` 的形式：只有一个成员时那个 tag 是纯开销，有两个时它就是「消费者知道该读哪个字段」和「消费者靠猜」的区别——零到底是"这次没填"还是"真的是 0"，光看结构体分不出来。注意 IMU 和电量都**不属于**这个场景，它们走通道 3 的快照。**OTA 进度也不属于**——本来以为它会是第一个生产者，实现时按判据推翻了，理由见上面「进度为什么不走数据队列」。
+- **蓝牙图传到 flash**：显示用图片建议这么走（不破坏 `app`/`ui` 的解耦）：BLE 任务收完一帧写入 flash（`storage` 分区）后，`app_event_post()` 广播一个新事件（如 `APP_EVT_IMAGE_UPDATED`，带文件路径/id），对应页面在 handler 里（需要 `bsp_display_lock`）用 `lv_img` 读文件刷新，走事件总线而非数据队列，因为这是低频状态变化通知。传输通道本身可以复用 [components/ble_ota/](components/ble_ota/)：它是协议层，换一个 sink（写 `storage` 而不是写 app 分区）就能收图片，不用再写一遍 GATT，也顺带白拿分块 CRC 校验和重传。
+- **`storage` 要不要上文件系统**：现在它是裸的 GIF 素材库（无文件系统，见上面「分区布局」），够用是因为素材整块烧、整块读。等到蓝牙图传要**逐个**增删图片时才需要文件系统，那时直接评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签，改它要重新 `erase-flash`（连带重烧素材），换文件系统的时候一起改就行。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
   - ~~**音量 → `svc`**~~：已接通。[svc_settings.c](components/svc/svc_settings.c) 的 `svc_settings_volume_set()` 现在会调 `bsp_audio_set_volume()`。音频还没 init 过时这一步必然失败，按设计只警告、值照记（下次真出声时带上）——所以拖滑块永远不会白拖。
   - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。

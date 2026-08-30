@@ -19,10 +19,24 @@ static void lang_toggle_cb(lv_event_t *e)
     lv_i18n_set_lang(next);
 }
 
+static void ota_cb(lv_event_t *e)
+{
+    (void)e;
+    /* push 而不是 goto：OTA 页要能返回到这里。它在 build() 里打开 BLE 通道、
+       在 destroy() 里关掉，所以射频的生命周期就是那一页在场的时间。 */
+    lv_lib_pm_push("ota");
+}
+
 static void goto_main_cb(lv_event_t *e)
 {
     (void)e;
-    lv_lib_pm_goto("home");
+    /* pop 优先：这一页现在是从主页抽屉 push 进来的，pop 才能回到按下按钮的那一层。
+       栈空时（比如以后从别处 goto 过来）退回 goto("home")，不至于卡在这一页。 */
+    if (lv_lib_pm_can_pop()) {
+        lv_lib_pm_pop();
+    } else {
+        lv_lib_pm_goto("home");
+    }
 }
 
 static void build(lv_obj_t *screen)
@@ -43,11 +57,18 @@ static void build(lv_obj_t *screen)
     lv_obj_align(slider, LV_ALIGN_CENTER, 0, -30);
     lv_obj_add_event_cb(slider, brightness_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
+    /* 三个按钮从 +35 起每 65 px 一个。圆屏上最下面那个在 y=+165 处，
+       该高度的可用弦宽约 338 px，按钮塞得进去；再往下就要被圆边切掉了。 */
     lv_obj_t *lang_btn = ui_button(screen, LV_I18N_LANGUAGE, lang_toggle_cb, NULL);
-    lv_obj_align(lang_btn, LV_ALIGN_CENTER, 0, 40);
+    lv_obj_align(lang_btn, LV_ALIGN_CENTER, 0, 35);
+
+    /* 固件升级的调试入口。等抽屉里的蓝牙按钮做成四态指示之后，正常路径会从那里
+       进，这个入口保留给调试。 */
+    lv_obj_t *ota_btn = ui_button(screen, LV_I18N_OTA_TITLE, ota_cb, NULL);
+    lv_obj_align(ota_btn, LV_ALIGN_CENTER, 0, 100);
 
     lv_obj_t *back_btn = ui_button(screen, LV_I18N_BACK, goto_main_cb, NULL);
-    lv_obj_align(back_btn, LV_ALIGN_CENTER, 0, 110);
+    lv_obj_align(back_btn, LV_ALIGN_CENTER, 0, 165);
 }
 
 static void on_notify(int id, const void *data)

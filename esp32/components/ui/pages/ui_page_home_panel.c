@@ -144,6 +144,18 @@ static void volume_cb(lv_event_t *e)
     svc_settings_volume_set((int)lv_slider_get_value(slider));
 }
 
+/* 临时入口：设置页目前没有任何入口（全 UI 没有一处 goto/push "settings"），
+   而 OTA 的调试入口挂在设置页上，于是那两页都到不了。先借这个蓝牙按钮当路，
+   语义上也说得过去 —— OTA 走的就是 BLE。
+
+   等这个按钮做成四态指示（关/广播中/已连接/传输中）之后，这个回调就换成
+   开关射频本身，OTA 入口回到设置页，而设置页需要一个自己的正式入口。 */
+static void bluetooth_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_lib_pm_push("settings");
+}
+
 static void power_cb(lv_event_t *e)
 {
     (void)e;
@@ -254,7 +266,9 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
     /* 背板本身不吃触摸：空白处下滑要能冒泡到抽屉去关闭它。 */
     lv_obj_remove_flag(glass, LV_OBJ_FLAG_CLICKABLE);
 
-    make_icon_button(glass, BTN_BLUETOOTH_Y, UI_ICON_BLUETOOTH, NULL, true);
+    /* checkable 先关掉：它现在是个导航按钮，按下去是翻页而不是开关。留着 checked
+       态会在回到主页时显示成「蓝牙开着」，而那时射频其实是关的。 */
+    make_icon_button(glass, BTN_BLUETOOTH_Y, UI_ICON_BLUETOOTH, bluetooth_cb, false);
     make_icon_button(glass, BTN_POWER_Y, UI_ICON_POWER, power_cb, false);
 
     make_slider(glass, SLIDER_BRIGHT_X, 5, 100,

@@ -1,4 +1,5 @@
 #include "svc_settings.h"
+#include "svc_ota.h"
 #include "svc_time.h"
 
 #include "freertos/FreeRTOS.h"
@@ -28,8 +29,9 @@ static const char *TAG = "svc_settings";
 #define SVC_VOLUME_MAX           (100)
 #define SVC_VOLUME_DEFAULT       (50)
 
-/* 拖动滑块会连续触发几十次 VALUE_CHANGED，而 NVS 分区只有 24 KB
-   (partitions_16mb.csv)。每次停手写一次，而不是每个事件写一次。 */
+/* 拖动滑块会连续触发几十次 VALUE_CHANGED，而 NVS 分区只有 16 KB
+   (partitions_16mb.csv，为了给 otadata 腾 8 KB 从 24 KB 缩下来的)。每次停手
+   写一次，而不是每个事件写一次。 */
 #define SVC_PERSIST_DEBOUNCE_US  (500 * 1000)
 
 /* 写面板的超时。给足但不无限等：这条路径可能在 LVGL 任务里跑，
@@ -215,6 +217,16 @@ esp_err_t svc_init(void)
         ESP_LOGW(TAG, "could not apply restored brightness");
     }
     ESP_LOGI(TAG, "ready, brightness=%d volume=%d", s_brightness, s_volume);
+
+    /* 确认本次启动有效、取消回滚。位置是刻意选的：走到这里意味着显示栈已经起来、
+       亮度已经压进面板，也就是「屏幕能亮」这个最基本的可用性判据已经成立。放得
+       更早（比如 app_main 开头）会让一个黑屏固件也被确认为好固件，回滚就白开了。
+       非 OTA 启动时这个调用什么也不做。详见 svc_ota.h。 */
+    if (svc_ota_mark_valid() != ESP_OK) {
+        /* 只警告：确认失败最坏的结果是下次开机回滚到旧固件，而旧固件是能用的。
+           为此中断初始化反而会把一个能用的系统弄坏。 */
+        ESP_LOGW(TAG, "could not confirm this boot, rollback may trigger on reset");
+    }
 
     /* 时间：单独一个模块，但入口共用 svc_init()，因为调用方只该记一个初始化
        函数。放在最后是因为它不依赖上面任何东西（自己拉 I2C），而且失败不该
