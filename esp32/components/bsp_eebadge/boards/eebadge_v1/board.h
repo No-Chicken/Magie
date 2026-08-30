@@ -88,8 +88,10 @@
 #define BOARD_BUTTON_POWER_INTERNAL_PULL (0)
 
 /*
- * AXP2101 的 IRQ
+ * AXP2101 的 IRQ。
+ * 把BOARD_HAS_开关设成 0，BSP 会退回纯轮询。
  */
+#define BOARD_HAS_PMIC_IRQ         1
 #define BOARD_PMIC_IRQ_GPIO        (GPIO_NUM_45)
 
 /*

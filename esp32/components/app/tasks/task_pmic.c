@@ -1,29 +1,35 @@
 /*
  * PMIC 任务：读 AXP2101，并给它做配置。
  *
- * 当前间隔轮询。GPIO45 已接 PMIC_IRQ，硬件上可以随时切换到中断驱动 ——
- * XPowersLib 的 isXxxIrq() 系列在 0.3.3 版本下已经可用（它们直接访问
- * statusRegister[] 数组，不依赖那个有字节序 bug 的 getIrqStatus() 返回值）。
- * 见 bsp_pmic.cpp 和 board.h 里 BOARD_PMIC_IRQ_GPIO 的注释。
+ * GPIO45 上的 PMIC_IRQ 负责插拔的即时响应，轮询负责刷新电量百分比（那是连续量，PMIC
+ * 不会为掉了 1% 发中断）并给中断兜底。中断不减少工作量：每次醒来都走同一套流程，判断
+ * 依据一律是轮询读回的状态，中断标志只打日志——所以丢一次中断只是慢一轮，不会丢事件。
+ * 接不上中断（板型没引线或 ISR 装不上）就退回纯轮询，功能不缺。
  *
  * 出去两条通道：百分比走快照（只有最新读数有意义），APP_EVT_LOW_BATTERY /
- * APP_EVT_CHARGING_CHANGED 走广播（离散变化——UI 反应一次，不是每个轮询周期
- * 被告知一遍）。这里不碰 LVGL。
+ * APP_EVT_CHARGING_CHANGED 走广播（离散变化——UI 反应一次，不是每轮被告知一遍）。
+ * 这里不碰 LVGL。
  */
 #include "task_pmic.h"
+
+#include <inttypes.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #include "app_bridge.h"
 #include "bsp_pmic.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 
 static const char *TAG = "task_pmic";
 
-/* 轮询间隔。电量本身远不需要这么快，接了 GPIO45 中断之后这个值应该放大，只兜电量刷新。 */
-#define PMIC_POLL_MS            (1000)
+// 轮询周期。中断模式下是最长等待时间，轮询模式下是固定间隔。
+#define PMIC_POLL_MS            (10000)
+
+/* 这个任务自己的句柄，给 ISR 回调发 notify 用。 */
+static TaskHandle_t s_task_handle = NULL;
 
 /* ---------------------------------------------------------------------------
  * DIY 配置，开机时写一次。
@@ -68,6 +74,33 @@ static const char *TAG = "task_pmic";
  */
 #define PMIC_LOG_PERIOD_MS      (30000)
 
+/*
+ * 要让 PMIC 在哪些事情上拉低 IRQ 脚。
+ *
+ * 插拔和充电起止是 UI 要立刻反应的，电量告警给低电提示兜底（PMIC 硬件执行的那个保护
+ * 门限另算，见 PMIC_WARN_PERCENT）。按键中断不订——长按开关机是 PMIC 硬件行为，不需要
+ * 固件参与，而短按走的 GPIO3 支路当前不导通（待换 MOS 管）。
+ */
+#define PMIC_IRQ_MASK  (BSP_PMIC_IRQ_VBUS_INSERT  | \
+                        BSP_PMIC_IRQ_VBUS_REMOVE  | \
+                        BSP_PMIC_IRQ_CHARGE_DONE  | \
+                        BSP_PMIC_IRQ_CHARGE_START | \
+                        BSP_PMIC_IRQ_BATT_WARN)
+
+/*
+ * ISR 上下文。只做叫醒——清中断标志要走 I2C，那必须在任务里做。
+ *
+ * 用 notify 而不是信号量：只有一个等待源，notify 更轻，而且天然带合并语义——连着来两个
+ * 中断只会让等待返回一次，而我们本来就只需要读一次全量状态。
+ */
+static void IRAM_ATTR pmic_irq_cb(void *arg)
+{
+    (void)arg;
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(s_task_handle, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
 /* 应用上面那些参数。失败只警告不致命：一块设不了充电电流的胸牌，仍然应该能报电量。 */
 static void apply_config(void)
 {
@@ -106,10 +139,21 @@ static void pmic_task(void *arg)
 
     apply_config();
 
+    /* 接中断。接上了插拔就是几毫秒响应，接不上退回纯轮询（最多等一个周期）。 */
+    esp_err_t irq_err = bsp_pmic_irq_enable(PMIC_IRQ_MASK, pmic_irq_cb, NULL);
+    const bool irq_ok = (irq_err == ESP_OK);
+    if (irq_ok) {
+        ESP_LOGI(TAG, "interrupt-driven (polling every %d ms for battery level)", PMIC_POLL_MS);
+    } else {
+        ESP_LOGW(TAG, "IRQ unavailable (%s), polling every %d ms",
+                 esp_err_to_name(irq_err), PMIC_POLL_MS);
+    }
+
     /* 加锁存，这样警告只在往下掉的时候发一次，而不是每次轮询发一次。电量回升过阈值
        后复位，所以之后再拔掉充电器还会再警告。 */
     bool warned = false;
-    uint32_t since_log = PMIC_LOG_PERIOD_MS;   /* 让第一个采样就打日志 */
+    /* 上次打完整状态日志的时刻。播种成「很久以前」，让第一个采样就打一条。 */
+    uint32_t since_log = (uint32_t)(esp_timer_get_time() / 1000) - PMIC_LOG_PERIOD_MS;
 
     /* 上一次的充电器状态，用于边沿检测。用第一次真实读数来播种而不是给个猜的初值，
        这样开机不会凭空造出一次跳变——所以才有单独那个「读过一次了吗」的标志，而不是
@@ -118,6 +162,17 @@ static void pmic_task(void *arg)
     app_charging_t last_charge = { 0 };
 
     while (true) {
+        /* 每轮开头清中断锁存。不清，IRQ 脚一直被拉低，下降沿就再也不会出现——中断只会
+           有效一次。所以哪怕这轮是超时醒的也照样清：标志是锁存的，来源无关。
+
+           读回的标志只用来打日志，判断充电状态变化靠的是下面对整体状态的比较。 */
+        if (irq_ok) {
+            uint32_t flags = 0;
+            if (bsp_pmic_irq_read_and_clear(&flags) == ESP_OK && flags) {
+                ESP_LOGD(TAG, "irq flags 0x%02" PRIX32, flags);
+            }
+        }
+
         bsp_pmic_status_t st;
         esp_err_t err = bsp_pmic_get_status(&st);
         if (err != ESP_OK) {
@@ -128,12 +183,11 @@ static void pmic_task(void *arg)
             continue;
         }
 
-        /* 通道 2：充电器来了或走了。边沿触发，所以 UI 每次插拔被告知一次，而不是每次
-           轮询被告知一次。两个字段都要比，因为它们回答不同的问题——充满的电池插着 USB
-           是 usb_present 为真、charging 为假，那值得画一个不同的图标。
+        /* 通道 2：充电器来了或走了。边沿触发，UI 每次插拔只被告知一次。两个字段都要比，
+           因为充满的电池插着 USB 是 usb_present 真、charging 假，那是另一个图标。
 
-           把栈上局部变量的地址投出去是安全的：esp_event_post 会把 data_size 个字节
-           拷进 loop 的队列里。 */
+           投出栈上局部变量的地址是安全的：esp_event_post 会把 data_size 个字节拷进
+           loop 的队列里。 */
         const app_charging_t chg = {
             .usb_present = st.vbus_present,
             .charging    = st.charging,
@@ -153,9 +207,9 @@ static void pmic_task(void *arg)
             app_event_post(APP_EVT_CHARGING_CHANGED, &chg, sizeof(chg));
         }
 
-        /* 通道 3：状态栏要画的那个数字。即使是 -1（没装电池、只靠 USB 跑）也发布：
-           那是 UI 需要和「还没读到」区分开的真实状态，在这里咽掉它会让消费者永远
-           等一个不会来的值。 */
+        /* 通道 3：状态栏要画的那个数字。轮询在这里是不可替代的——百分比是连续量，PMIC
+           不会为掉了 1% 发中断。即使是 -1（没装电池、只靠 USB 跑）也发布：那是 UI 需要
+           和「还没读到」区分开的真实状态。 */
         const app_battery_t batt = {
             .percent      = st.battery_percent,
             .timestamp_ms = (uint32_t)(esp_timer_get_time() / 1000),
@@ -177,9 +231,10 @@ static void pmic_task(void *arg)
         }
 
 #if PMIC_LOG_PERIOD_MS
-        since_log += PMIC_POLL_MS;
-        if (since_log >= PMIC_LOG_PERIOD_MS) {
-            since_log = 0;
+        /* 用时间戳而不是累加周期：中断会让等待提前结束，累加就会把日志打得越来越勤。 */
+        const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        if (now_ms - since_log >= PMIC_LOG_PERIOD_MS) {
+            since_log = now_ms;
             ESP_LOGI(TAG, "batt %d%% %dmV %s | vbus %s | %s",
                      st.battery_percent, st.battery_mv,
                      st.battery_connected ? "connected" : "absent",
@@ -190,13 +245,23 @@ static void pmic_task(void *arg)
         (void)since_log;
 #endif
 
-        vTaskDelay(pdMS_TO_TICKS(PMIC_POLL_MS));
+        /* 等下一次采样，中断可以把它提前结束。清零式等待（xClearCountOnExit = pdTRUE）：
+           连着来的多个中断合并成一次唤醒就够，下一轮本来就是读一次全量状态。 */
+        if (irq_ok) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(PMIC_POLL_MS));
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(PMIC_POLL_MS));
+        }
     }
 }
 
 void task_pmic_start(void)
 {
     /* 优先级 4，和其他业务任务一致：高于 idle，低于 LVGL adapter。大部分时间阻塞在
-       5 s 的延时上，所以栈只按 I2C 路径和那条日志的需要给。 */
-    xTaskCreate(pmic_task, "pmic", 3072, NULL, 4, NULL);
+       等待里，所以栈只按 I2C 路径和那条日志的需要给。
+
+       句柄存进 s_task_handle 给 ISR 回调用。用 xTaskCreate 的出参而不是让任务自己
+       调 xTaskGetCurrentTaskHandle()：中断是在任务内部才使能的，所以那时句柄一定已经
+       写好了，不存在 ISR 拿到空指针的窗口。 */
+    xTaskCreate(pmic_task, "pmic", 3072, NULL, 4, &s_task_handle);
 }

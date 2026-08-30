@@ -4,15 +4,19 @@
  * XPowersLib 是个 C++ 模板库，所以这一个编译单元是 C++，对外只导出纯 C 接口。它之上的
  * 任何地方都不需要知道这件事。
  *
- * 当前采用轮询而不是中断。硬件上 GPIO45 已接 PMIC_IRQ，随时可以切换 —— XPowersLib 的
- * isXxxIrq() 系列在 0.3.3 下已经可用（它们直接访问 statusRegister[] 数组，不依赖那个
- * 有字节序 bug 的 getIrqStatus() 返回值）。见 board.h 里 BOARD_PMIC_IRQ_GPIO 的注释。
+ * GPIO45 上的 PMIC_IRQ 已接入（见下面的中断一节）。XPowersLib 的 isXxxIrq() 系列在 0.3.3
+ * 下是可用的 —— 它们直接访问 statusRegister[] 数组，不依赖那个有字节序 bug 的
+ * getIrqStatus() 返回值。
  *
  * 刻意不去动任何 DCDC/ALDO 电源轨设置：那些轨给面板、codec 和 SoC 自己供电，而 bootloader
  * 拿到它们时它们就已经是能工作的状态。这里只使能 ADC 测量通道，因为不开它们电压读回来是 0。
  */
 #include "sdkconfig.h"
 
+#include <inttypes.h>
+
+#include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_log.h"
 
@@ -225,6 +229,126 @@ extern "C" int bsp_pmic_get_charge_current(void)
     }
     return 0;   /* 低于 100 mA 那一档的码：充电是关着的 */
 }
+
+/* ---------------------------------------------------------------------------
+ * 中断。
+ *
+ * 分工：ISR 只调一下调用方给的回调（那边负责叫醒任务），真正的读状态和清标志留给任务，
+ * 因为两件事都要走 I2C，而 I2C 在中断上下文里做不了。
+ *
+ * 清标志不是可选的收尾动作，而是让下一次中断能来的前提：AXP2101 的 IRQ 是开漏低有效、
+ * 标志锁存的，不清就一直保持低电平，于是下降沿再也不会出现。
+ * ------------------------------------------------------------------------- */
+
+#if BOARD_HAS_PMIC_IRQ
+
+static bsp_pmic_irq_cb_t s_irq_cb  = NULL;
+static void             *s_irq_arg = NULL;
+
+/* 我们这套与芯片无关的位 -> XPowersLib 的枚举。分开写而不是直接用库的枚举，是为了让
+   bsp_pmic.h 不必 include 任何第三方头文件。 */
+static uint32_t translate_irq_mask(uint32_t mask)
+{
+    uint32_t out = 0;
+    if (mask & BSP_PMIC_IRQ_VBUS_INSERT)  out |= XPOWERS_AXP2101_VBUS_INSERT_IRQ;
+    if (mask & BSP_PMIC_IRQ_VBUS_REMOVE)  out |= XPOWERS_AXP2101_VBUS_REMOVE_IRQ;
+    if (mask & BSP_PMIC_IRQ_CHARGE_DONE)  out |= XPOWERS_AXP2101_BAT_CHG_DONE_IRQ;
+    if (mask & BSP_PMIC_IRQ_CHARGE_START) out |= XPOWERS_AXP2101_BAT_CHG_START_IRQ;
+    /* 电量告警用 WARNING_LEVEL1，它对应 bsp_pmic_set_battery_protection() 里那个
+       warn_percent 门限。LEVEL2 不导出：两级告警对 UI 是同一件事。 */
+    if (mask & BSP_PMIC_IRQ_BATT_WARN)    out |= XPOWERS_AXP2101_WARNING_LEVEL1_IRQ;
+    return out;
+}
+
+static void IRAM_ATTR pmic_irq_isr(void *arg)
+{
+    (void)arg;
+    if (s_irq_cb) {
+        s_irq_cb(s_irq_arg);
+    }
+}
+
+extern "C" esp_err_t bsp_pmic_irq_enable(uint32_t mask, bsp_pmic_irq_cb_t cb, void *arg)
+{
+    ESP_RETURN_ON_FALSE(s_ready, ESP_ERR_INVALID_STATE, TAG, "pmic not initialized");
+    ESP_RETURN_ON_FALSE(cb, ESP_ERR_INVALID_ARG, TAG, "null callback");
+    ESP_RETURN_ON_FALSE(mask, ESP_ERR_INVALID_ARG, TAG, "empty irq mask");
+
+    s_irq_cb  = cb;
+    s_irq_arg = arg;
+
+    /* 内部上拉 + 下降沿：这个脚是开漏低有效的，空闲时没人驱动它。 */
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << BOARD_PMIC_IRQ_GPIO;
+    io.mode         = GPIO_MODE_INPUT;
+    io.pull_up_en   = GPIO_PULLUP_ENABLE;
+    io.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    io.intr_type    = GPIO_INTR_NEGEDGE;
+    ESP_RETURN_ON_ERROR(gpio_config(&io), TAG, "irq gpio config failed");
+
+    /* 别的地方可能已经装过 ISR 服务了，那不是错误。 */
+    esp_err_t err = gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_RETURN_ON_ERROR(err, TAG, "isr service install failed");
+    }
+    ESP_RETURN_ON_ERROR(gpio_isr_handler_add(BOARD_PMIC_IRQ_GPIO, pmic_irq_isr, NULL),
+                        TAG, "irq handler add failed");
+
+    /* 先关掉全部中断源再清一次标志，然后才使能想要的那几个。开机前发生过的事（比如
+       带着充电器上电）会留下锁存的标志，那样 IRQ 脚一开始就是低的，而下降沿永远不会
+       到来 —— 中断从第一秒起就是死的。 */
+    s_pmu.disableIRQ(XPOWERS_AXP2101_ALL_IRQ);
+    s_pmu.clearIrqStatus();
+    s_pmu.enableIRQ(translate_irq_mask(mask));
+
+    ESP_LOGI(TAG, "IRQ enabled on GPIO%d (mask 0x%02" PRIX32 ")",
+             (int)BOARD_PMIC_IRQ_GPIO, mask);
+    return ESP_OK;
+}
+
+extern "C" esp_err_t bsp_pmic_irq_read_and_clear(uint32_t *out_flags)
+{
+    ESP_RETURN_ON_FALSE(s_ready, ESP_ERR_INVALID_STATE, TAG, "pmic not initialized");
+
+    /* 刻意忽略返回值：钉住的这版 XPowersLib 把三个状态字节拼成 32 位时顺序是反的
+       （上游 d699758 已修，但至今没发 tag）。下面那些 isXxxIrq() 不受影响 —— 它们各自
+       直接读 statusRegister[] 里对应的那个元素，而 getIrqStatus() 里那三行赋值本身
+       是对的。调它是为了刷新那个数组。 */
+    (void)s_pmu.getIrqStatus();
+
+    uint32_t flags = 0;
+    if (s_pmu.isVbusInsertIrq())        flags |= BSP_PMIC_IRQ_VBUS_INSERT;
+    if (s_pmu.isVbusRemoveIrq())        flags |= BSP_PMIC_IRQ_VBUS_REMOVE;
+    if (s_pmu.isBatChargeDoneIrq())     flags |= BSP_PMIC_IRQ_CHARGE_DONE;
+    if (s_pmu.isBatChargeStartIrq())    flags |= BSP_PMIC_IRQ_CHARGE_START;
+    if (s_pmu.isDropWarningLevel1Irq()) flags |= BSP_PMIC_IRQ_BATT_WARN;
+
+    /* 不管有没有认出标志都要清：没导出的那些中断源（温度保护、过流……）同样会把 IRQ 脚
+       拉低，留着它们就等于把中断永久堵死。 */
+    s_pmu.clearIrqStatus();
+
+    if (out_flags) {
+        *out_flags = flags;
+    }
+    return ESP_OK;
+}
+
+#else  /* IRQ 脚在这个板型上没接线 */
+
+extern "C" esp_err_t bsp_pmic_irq_enable(uint32_t mask, bsp_pmic_irq_cb_t cb, void *arg)
+{
+    (void)mask; (void)cb; (void)arg;
+    ESP_LOGD(TAG, "PMIC IRQ pin not wired on this board profile");
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+extern "C" esp_err_t bsp_pmic_irq_read_and_clear(uint32_t *out_flags)
+{
+    (void)out_flags;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+#endif /* BOARD_HAS_PMIC_IRQ */
 
 extern "C" esp_err_t bsp_pmic_shutdown(void)
 {
