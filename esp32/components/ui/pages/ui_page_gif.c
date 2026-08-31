@@ -119,16 +119,36 @@ static void frame_timer_cb(lv_timer_t *t)
     }
 }
 
+/* 退出。用 pop 而不是 goto("home")：进来的时候是 push，pop 才是对称的那一半，
+   而且这样以后从别的页面进来也能回到正确的地方。
+   dir 由调用方给：长按没有方向，交给 pop 自己的语义（向右）；左右滑必须跟着
+   手指走，否则画面朝手指的反方向跑。 */
+static void leave(lv_lib_pm_dir_t dir)
+{
+    if (lv_lib_pm_can_pop()) {
+        lv_lib_pm_pop_dir(dir);
+    } else {
+        lv_lib_pm_goto_dir("home", dir);
+    }
+}
+
 static void long_press_cb(lv_event_t *e)
 {
     (void)e;
-    /* 用 pop 而不是 goto("home")：进来的时候是 push，pop 才是对称的那一半，
-       而且这样以后从别的页面进来也能回到正确的地方。 */
-    if (lv_lib_pm_can_pop()) {
-        lv_lib_pm_pop();
-    } else {
-        lv_lib_pm_goto("home");
+    leave(LV_LIB_PM_DIR_AUTO);
+}
+
+/* 左右滑也能退出，和充电页同一套手势语言。全屏播放时屏上没有任何提示，用户的
+   第一反应通常是滑一下而不是长按，所以两条路都留着（占位文字仍然写「长按退出」，
+   因为那时候屏上有地方写字）。 */
+static void gesture_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_dir_t gesture = lv_indev_get_gesture_dir(lv_indev_active());
+    if (gesture != LV_DIR_LEFT && gesture != LV_DIR_RIGHT) {
+        return;
     }
+    leave(gesture == LV_DIR_LEFT ? LV_LIB_PM_DIR_LEFT : LV_LIB_PM_DIR_RIGHT);
 }
 
 /* 分区里没有 bank 时的样子。这是出厂设备的正常状态（手机还没传过东西），
@@ -155,6 +175,7 @@ static void build(lv_obj_t *screen)
        （lv_lib_sheet 那个会盖掉 screen 的点击），所以直接挂就行。 */
     lv_obj_add_flag(screen, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(screen, long_press_cb, LV_EVENT_LONG_PRESSED, NULL);
+    lv_obj_add_event_cb(screen, gesture_cb, LV_EVENT_GESTURE, NULL);
 
     esp_err_t err = gif_player_open(&s_player, GIF_BANK_OFFSET);
     if (err != ESP_OK) {

@@ -33,6 +33,20 @@ typedef struct {
     void (*on_notify)(int id, const void *data); /*!< 可选的事件钩子，可为 NULL */
 } lv_lib_pm_page_t;
 
+/*
+ * 切换动画的方向。名字按「屏上内容往哪边走」取，和 LVGL 的
+ * LV_SCR_LOAD_ANIM_MOVE_* 一致：LEFT = 新页从右边推进来，旧页往左出去。
+ *
+ * 手势触发的跳转要传和手指同向的那个值，否则画面会朝手指的反方向跑。
+ * 其余场合传 AUTO：goto/push 是「往前」所以向左，pop 是「往回」所以向右。
+ */
+typedef enum {
+    LV_LIB_PM_DIR_AUTO = 0,   /*!< 用该调用自身的语义方向 */
+    LV_LIB_PM_DIR_LEFT,       /*!< 内容往左走（手指左滑） */
+    LV_LIB_PM_DIR_RIGHT,      /*!< 内容往右走（手指右滑） */
+    LV_LIB_PM_DIR_NONE,       /*!< 不做动画，直接换页 */
+} lv_lib_pm_dir_t;
+
 /** 清空注册表。注册页面之前调一次。 */
 void lv_lib_pm_init(void);
 
@@ -47,15 +61,27 @@ esp_err_t lv_lib_pm_register(const lv_lib_pm_page_t *page);
 esp_err_t lv_lib_pm_goto(const char *name);
 
 /**
+ * lv_lib_pm_goto()，但由调用方指定动画方向。
+ * dir 传 LV_LIB_PM_DIR_AUTO 时和 lv_lib_pm_goto() 完全等价。
+ */
+esp_err_t lv_lib_pm_goto_dir(const char *name, lv_lib_pm_dir_t dir);
+
+/**
  * 把当前页压入返回栈，然后显示指定的页面。
  * 用于向下钻进子页面（比如 settings -> settings/network）。
  */
 esp_err_t lv_lib_pm_push(const char *name);
 
+/** lv_lib_pm_push()，但由调用方指定动画方向。 */
+esp_err_t lv_lib_pm_push_dir(const char *name, lv_lib_pm_dir_t dir);
+
 /**
  * 弹出返回栈并显示上一个页面。栈空时什么也不做。
  */
 void lv_lib_pm_pop(void);
+
+/** lv_lib_pm_pop()，但由调用方指定动画方向。 */
+void lv_lib_pm_pop_dir(lv_lib_pm_dir_t dir);
 
 /** lv_lib_pm_pop() 能跳到某处（返回栈非空）时为 true。 */
 bool lv_lib_pm_can_pop(void);

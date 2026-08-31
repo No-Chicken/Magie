@@ -117,20 +117,24 @@ static void refresh(void)
 }
 
 /* 左滑或右滑退出。两个方向都收：这一页是被动弹出来的，用户的诉求是「让我出去」，
-   分左右只会让一半的尝试没反应。 */
+   分左右只会让一半的尝试没反应。
+   但动画方向要跟着手指：左滑就让画面往左走，右滑往右走。不传方向的话 pop 恒定
+   向右，左滑时画面朝手指的反方向跑，手感是错的。 */
 static void gesture_cb(lv_event_t *e)
 {
     (void)e;
-    lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
-    if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) {
+    lv_dir_t gesture = lv_indev_get_gesture_dir(lv_indev_active());
+    if (gesture != LV_DIR_LEFT && gesture != LV_DIR_RIGHT) {
         return;
     }
+    lv_lib_pm_dir_t dir = (gesture == LV_DIR_LEFT) ? LV_LIB_PM_DIR_LEFT
+                                                   : LV_LIB_PM_DIR_RIGHT;
     /* pop 而不是 goto("home")：插线前在哪一页就回哪一页。栈空是意外情况
        （正常都是 push 进来的），退回主页兜底。 */
     if (lv_lib_pm_can_pop()) {
-        lv_lib_pm_pop();
+        lv_lib_pm_pop_dir(dir);
     } else {
-        lv_lib_pm_goto("home");
+        lv_lib_pm_goto_dir("home", dir);
     }
 }
 

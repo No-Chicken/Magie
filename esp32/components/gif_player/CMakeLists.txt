@@ -11,6 +11,7 @@
 idf_component_register(
     SRCS
         "gif_bank.c"
+        "asset_store.c"
         "gif_player.c"
     INCLUDE_DIRS
         "include"
