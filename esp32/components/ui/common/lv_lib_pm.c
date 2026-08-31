@@ -71,22 +71,18 @@ static void run_destroy(const lv_lib_pm_page_t *page)
     }
 }
 
-/* dir 是调用方给的，reverse 是这次调用自身的语义方向（pop/prev 为真）。
-   AUTO 就按语义走，这是绝大多数调用的情况；显式的 LEFT/RIGHT 只有手势触发的
-   跳转才用，那时候画面必须跟着手指走，而不是跟着「前进/后退」走。 */
-static esp_err_t load_index(int index, bool animate, bool reverse,
-                            lv_lib_pm_dir_t dir)
+/* AUTO 解析成具体方向。fallback 是「这个入口自身的语义方向」：goto/push 是往前
+   所以向左，pop/prev 是往回所以向右。在入口就地解析掉，load_index 因此只认具体
+   方向，不必再知道调用方是前进还是后退。 */
+static lv_lib_pm_dir_t resolve_dir(lv_lib_pm_dir_t dir, lv_lib_pm_dir_t fallback)
+{
+    return (dir == LV_LIB_PM_DIR_AUTO) ? fallback : dir;
+}
+
+static esp_err_t load_index(int index, lv_lib_pm_dir_t dir)
 {
     if (index < 0 || index >= s_count) {
         return ESP_ERR_NOT_FOUND;
-    }
-
-    if (dir == LV_LIB_PM_DIR_NONE) {
-        animate = false;
-    } else if (dir == LV_LIB_PM_DIR_LEFT) {
-        reverse = false;
-    } else if (dir == LV_LIB_PM_DIR_RIGHT) {
-        reverse = true;
     }
 
     /* 顺序是关键：先 destroy 旧页，再 build 新页。
@@ -99,9 +95,13 @@ static esp_err_t load_index(int index, bool animate, bool reverse,
     lv_obj_t *screen = lv_obj_create(NULL);
     s_pages[index]->build(screen);
 
-    if (animate && prev) {
-        lv_scr_load_anim_t dir = reverse ? LV_SCR_LOAD_ANIM_MOVE_RIGHT : LV_SCR_LOAD_ANIM_MOVE_LEFT;
-        lv_screen_load_anim(screen, dir, LV_LIB_PM_ANIM_MS, 0, true);
+    /* 没有上一页（第一次加载）时不做动画：没东西可以推出去，动画只会让开机
+       第一帧凭空滑进来。NONE 是调用方主动要求不做动画。 */
+    if (prev && dir != LV_LIB_PM_DIR_NONE) {
+        lv_scr_load_anim_t anim = (dir == LV_LIB_PM_DIR_RIGHT)
+                                      ? LV_SCR_LOAD_ANIM_MOVE_RIGHT
+                                      : LV_SCR_LOAD_ANIM_MOVE_LEFT;
+        lv_screen_load_anim(screen, anim, LV_LIB_PM_ANIM_MS, 0, true);
     } else {
         lv_screen_load(screen);
     }
@@ -118,7 +118,7 @@ esp_err_t lv_lib_pm_goto_dir(const char *name, lv_lib_pm_dir_t dir)
         return ESP_ERR_NOT_FOUND;
     }
     s_stack_top = 0; /* 平级跳转：旧的返回栈已经不再通向家 */
-    return load_index(idx, s_current >= 0, false, dir);
+    return load_index(idx, resolve_dir(dir, LV_LIB_PM_DIR_LEFT));
 }
 
 esp_err_t lv_lib_pm_goto(const char *name)
@@ -141,7 +141,7 @@ esp_err_t lv_lib_pm_push_dir(const char *name, lv_lib_pm_dir_t dir)
         }
         s_stack[s_stack_top++] = s_current;
     }
-    return load_index(idx, true, false, dir);
+    return load_index(idx, resolve_dir(dir, LV_LIB_PM_DIR_LEFT));
 }
 
 esp_err_t lv_lib_pm_push(const char *name)
@@ -155,7 +155,7 @@ void lv_lib_pm_pop_dir(lv_lib_pm_dir_t dir)
         return;
     }
     int idx = s_stack[--s_stack_top];
-    load_index(idx, true, true, dir);
+    load_index(idx, resolve_dir(dir, LV_LIB_PM_DIR_RIGHT));
 }
 
 void lv_lib_pm_pop(void)
@@ -172,15 +172,14 @@ void lv_lib_pm_next(void)
 {
     if (s_count == 0) return;
     s_stack_top = 0;
-    load_index((s_current + 1) % s_count, true, false, LV_LIB_PM_DIR_AUTO);
+    load_index((s_current + 1) % s_count, LV_LIB_PM_DIR_LEFT);
 }
 
 void lv_lib_pm_prev(void)
 {
     if (s_count == 0) return;
     s_stack_top = 0;
-    load_index((s_current - 1 + s_count) % s_count, true, true,
-               LV_LIB_PM_DIR_AUTO);
+    load_index((s_current - 1 + s_count) % s_count, LV_LIB_PM_DIR_RIGHT);
 }
 
 const char *lv_lib_pm_current(void)
