@@ -30,3 +30,5 @@ secure_boot_signing_key.pem
 __pycache__/
 /*.bat
 /*.sh
+
+CLAUDE.md
