@@ -147,3 +147,103 @@ uint16_t asset_store_count_of_kind(const asset_store_t *store,
     }
     return n;
 }
+
+/* 单例。open 失败时它就保持全零（count = 0），所有查询函数对空表的行为已经是
+   「什么都没有」，所以 get() 的调用方不需要区分「没调过 init」和「盘是空的」。 */
+static asset_store_t s_store;
+
+esp_err_t asset_store_init(void)
+{
+    return asset_store_open(&s_store);
+}
+
+const asset_store_t *asset_store_get(void)
+{
+    return &s_store;
+}
+
+/* 分区句柄查一次记下来。asset_store_open() 里没这么做是因为它开机只跑一次，
+   而下面这些容量查询在蓝牙传输的 START 阶段会被调到，没必要每次都遍历分区表。 */
+static const esp_partition_t *storage_part(void)
+{
+    static const esp_partition_t *s_part;
+    if (!s_part) {
+        s_part = esp_partition_find_first(
+            ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    }
+    return s_part;
+}
+
+uint32_t asset_store_total_bytes(void)
+{
+    const esp_partition_t *part = storage_part();
+    return part ? part->size : 0;
+}
+
+uint32_t asset_store_free_bytes(void)
+{
+    uint32_t total = asset_store_total_bytes();
+    if (!total) {
+        return 0;
+    }
+
+    /* 空表时可写的起点是表尾，不是 0 —— 前 1 KiB 是目录自己的地盘。 */
+    uint32_t end = ASSET_STORE_HDR_SIZE;
+    for (uint16_t i = 0; i < s_store.count; i++) {
+        uint32_t slot_end = s_store.slots[i].offset + s_store.slots[i].length;
+        if (slot_end > end) {
+            end = slot_end;
+        }
+    }
+    /* 取所有 slot 末尾的最大值而不是「最后一个 slot 的末尾」：表里的顺序和
+       flash 上的排列顺序在格式上并没有绑定，pack_assets.py 恰好是顺序写的，
+       但蓝牙侧将来可能复用空洞。取 max 对两种情况都对。 */
+
+    /* 下一个 bank 要 64 对齐，那几个字节写不了东西，别算进可用量。 */
+    end += (ASSET_STORE_ALIGN - 1);
+    end &= ~(uint32_t)(ASSET_STORE_ALIGN - 1);
+
+    return end >= total ? 0 : total - end;
+}
+
+uint16_t asset_store_free_slots(void)
+{
+    return s_store.count >= ASSET_STORE_MAX_SLOTS
+               ? 0 : (uint16_t)(ASSET_STORE_MAX_SLOTS - s_store.count);
+}
+
+esp_err_t asset_store_can_fit(uint32_t bank_bytes)
+{
+    if (asset_store_free_slots() == 0) {
+        ESP_LOGW(TAG, "slot table full (%u/%u)", s_store.count,
+                 ASSET_STORE_MAX_SLOTS);
+        return ESP_ERR_NOT_FINISHED;
+    }
+    uint32_t avail = asset_store_free_bytes();
+    if (bank_bytes > avail) {
+        ESP_LOGW(TAG, "need %u KiB, have %u KiB",
+                 (unsigned)(bank_bytes / 1024), (unsigned)(avail / 1024));
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+esp_err_t asset_store_erase_all(void)
+{
+    const esp_partition_t *part = storage_part();
+    if (!part) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    /* 一个扇区就够：magic 在最前面，它不对就等于「没有素材」。后面的 payload
+       留着不管，下次写入会覆盖 —— 擦 7 MB 要好几秒，而且毫无必要。
+       扇区大小写死 4096 而不是引 SPI_FLASH_SEC_SIZE：那个宏在 spi_flash 组件的
+       头里，为一个常数把整个 spi_flash 加进 REQUIRES 不值得，而 esp_partition
+       的擦除粒度本来就是架构固定的 4 KiB。 */
+    esp_err_t err = esp_partition_erase_range(part, 0, 4096);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "erase failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "asset table erased (back to factory-empty)");
+    return ESP_OK;
+}

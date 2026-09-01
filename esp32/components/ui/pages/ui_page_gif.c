@@ -20,6 +20,7 @@
 
 #include "ui_helpers.h"
 #include "ui_notify.h"
+#include "asset_store.h"
 #include "gif_player.h"
 
 #include "esp_log.h"
@@ -27,9 +28,10 @@
 
 static const char *TAG = "ui_gif";
 
-/* 当前布局：storage 分区 offset 0 一个槽。将来手机通过蓝牙传进来的 bank 写在
-   同一个地方，所以这里不需要跟着改。 */
-#define GIF_BANK_OFFSET     (0u)
+/* 播第几个动画素材。壁纸和动画混在同一张素材表里，所以数的是「第 0 个
+   ASSET_KIND_ANIM」而不是 slot 下标。
+   将来做选择 UI 的话，改成从外面传进来即可，这里的其余部分不用动。 */
+#define GIF_ANIM_INDEX      (0u)
 
 /* 落后超过一帧预算就重新对基准，不再试图追。不加这个的话，一旦设备跟不上，
    target 会永远落在过去，每帧的 period 都被压到 1 ms，退化成全速播放 ——
@@ -156,10 +158,19 @@ static void build(lv_obj_t *screen)
     lv_obj_add_flag(screen, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(screen, long_press_cb, LV_EVENT_LONG_PRESSED, NULL);
 
-    esp_err_t err = gif_player_open(&s_player, GIF_BANK_OFFSET);
+    const asset_slot_t *slot = asset_store_nth_of_kind(
+        asset_store_get(), ASSET_KIND_ANIM, GIF_ANIM_INDEX);
+    if (!slot) {
+        /* 出厂空盘，或者盘里只有壁纸没有动画。都是正常状态。 */
+        ESP_LOGI(TAG, "no animation in storage, showing placeholder");
+        build_placeholder(screen);
+        return;
+    }
+
+    esp_err_t err = gif_player_open(&s_player, slot->offset);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "no playable bank (%s), showing placeholder",
-                 esp_err_to_name(err));
+        ESP_LOGW(TAG, "%s: no playable bank (%s), showing placeholder",
+                 slot->name, esp_err_to_name(err));
         build_placeholder(screen);
         return;
     }

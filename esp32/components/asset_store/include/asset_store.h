@@ -1,10 +1,11 @@
 /*
  * asset_store —— storage 分区里「有哪些素材」的目录。
  *
- * 在 gif_bank 之上薄薄一层：gif_bank 回答「offset 处那个 bank 长什么样」，
- * asset_store 回答「有几个 bank、各自在哪个 offset」。分成两层是因为这两个
- * 问题的生命周期不同 —— 目录在开机时读一次就够（16 个 slot 的表，共 1 KiB），
- * 而 bank 是进播放页才 mmap、退出就 munmap 的。
+ * 和 gif_bank 是相邻而不是从属的两层：gif_bank 回答「offset 处那个 bank 长什么
+ * 样」，asset_store 回答「有几个 bank、各自在哪个 offset」。分开是因为这两个问题
+ * 的生命周期和依赖都不同 —— 目录在开机时读一次就够（16 个 slot 的表，共 1 KiB），
+ * bank 是进播放页才 mmap、退出就 munmap 的；而这一层不需要任何解码器，收字节的
+ * 一侧（蓝牙）正是只要目录不要解码。所以它是独立组件，不在 gif_player 里。
  *
  * ── 为什么需要目录 ──────────────────────────────────────────────────────────
  * 原来 storage 里只有一个 bank，固定在 offset 0，ui_page_gif.c 里一个
@@ -118,6 +119,90 @@ const asset_slot_t *asset_store_nth_of_kind(const asset_store_t *store,
 /** @brief 某类型有几个。用来定壁纸轮播的循环长度。 */
 uint16_t asset_store_count_of_kind(const asset_store_t *store,
                                    asset_kind_t kind);
+
+/**
+ * @brief 开机读一次目录并记下来，之后 asset_store_get() 都拿这一份。
+ *
+ * 有这个单例是因为要用目录的地方不止一个（壁纸页、GIF 页，将来还有选择 UI 和
+ * 蓝牙接收侧），而表只有 1 KiB、开机读一次就够。各自去 open 一份的话，
+ * 「flash 上现在有什么」就有了好几个可能互相不一致的版本 —— 蓝牙传完一张图之后
+ * 尤其明显。
+ *
+ * 返回值只表示这次读的结果，调用方不必据此中止：读不到就是出厂空盘，
+ * asset_store_get() 之后返回一个 count = 0 的表，页面走占位路径。
+ */
+esp_err_t asset_store_init(void);
+
+/**
+ * @brief 拿 asset_store_init() 读到的那份目录。永不返回 NULL。
+ *
+ * 没调过 init（或 init 失败）时返回的是 count = 0 的空表，所以
+ * asset_store_count_of_kind() 会得到 0、nth_of_kind() 会得到 NULL，
+ * 调用方的占位路径自然生效，不需要额外判断。
+ */
+const asset_store_t *asset_store_get(void);
+
+/* ── 容量 ─────────────────────────────────────────────────────────────────────
+ *
+ * 存在的理由是「手机传图传到一半才发现放不下」是最差的失败方式：编码在手机侧做，
+ * 传输要几十秒，而失败的原因（满了）在第一个字节之前就已经确定了。所以接收侧
+ * 必须能在 START 阶段就回绝，这两个函数是那个判断的输入。
+ *
+ * 三个上限，先撞到哪个取决于素材大小 —— 按 466² zlib 静态图约 90 KiB 实测值算：
+ *
+ *     flash（7 MB 分区）          还能放约 75 张
+ *     slot 表（ASSET_STORE_MAX_SLOTS）  16 张
+ *     常驻解码（UI_WALLPAPER_MAX）      当前 3 张，PSRAM 理论上限 13 张
+ *
+ * 所以 flash 几乎永远不是先撞到的那面墙。检查容量时必须两个都问，只看字节数会
+ * 让「表满了但空间还很多」变成一次没有解释的失败。
+ */
+
+/** @brief storage 分区总字节数。 */
+uint32_t asset_store_total_bytes(void);
+
+/**
+ * @brief 还能写多少字节。
+ *
+ * 算法是「分区尾 - 最后一个 bank 的末尾」，也就是把空间当作只能顺序追加。
+ * 不做空洞合并是因为当前格式没有删除操作（见 asset_store_erase_all() 的注释）：
+ * 目录只增不减，所以中间不会有洞。哪天真的支持单个删除了，这个函数的语义得跟着
+ * 改成「最大可追加块」，而不是简单的总空闲量 —— 那两个数在有洞时不相等。
+ */
+uint32_t asset_store_free_bytes(void);
+
+/** @brief 还有几个 slot 可用（ASSET_STORE_MAX_SLOTS - count）。 */
+uint16_t asset_store_free_slots(void);
+
+/**
+ * @brief 一个新素材放不放得下。写入侧在收第一个字节之前调。
+ *
+ * @param bank_bytes 要写入的 bank 总字节数（含它自己的头）
+ * @return ESP_OK 放得下；ESP_ERR_NO_MEM 空间不够；
+ *         ESP_ERR_NOT_FINISHED slot 表满了（空间可能还很富裕）
+ *
+ * 两种「满」用不同的错误码，是因为用户能做的事不同：空间不够可以删大的留小的，
+ * 表满了删任何一个都行。接收侧应该把这个区别透给手机，而不是笼统报一个失败。
+ */
+esp_err_t asset_store_can_fit(uint32_t bank_bytes);
+
+/**
+ * @brief 把目录抹掉，回到出厂空盘。
+ *
+ * 只擦 0 号扇区（magic 所在处），不动后面的 payload：判断「有没有素材」只看
+ * magic，所以擦掉 4 个字节就等于全删，代价是一次扇区擦除而不是 7 MB。残留的
+ * payload 会被下一次写入覆盖。
+ *
+ * 为什么没有「删除单个素材」：当前格式下删中间一个 slot 要把它后面所有 bank 在
+ * flash 上往前搬（几百 KiB 的读-擦-写），而 slot 的 offset 是绝对偏移、搬完整张
+ * 表都要重写。正确的做法是给 slot 的 flags 加一个「已删除」位、空间等整体重整时
+ * 再回收 —— 那已经是 wear leveling 的雏形，也正是该换文件系统的信号（判据写在
+ * 根 README 的「后续要做的框架改动」）。在那之前，「清空重传」是唯一的回收路径。
+ *
+ * 调用方注意：这个函数改的是 flash，内存里那份目录不会自动跟着变。要让 UI 也
+ * 看到变化，调完之后再调一次 asset_store_init()。
+ */
+esp_err_t asset_store_erase_all(void);
 
 #ifdef __cplusplus
 }

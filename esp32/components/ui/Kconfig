@@ -1,21 +1,10 @@
 menu "EEBadge UI"
 
-    config EEBADGE_UI_DEMO_WALLPAPERS
-        bool "Build in the three demo wallpapers"
-        default y
-        help
-            The three 466x466 RGB565 demo wallpapers are compiled into the
-            firmware and cost ~1.27 MB of flash (434312 bytes each), which
-            dominates both build and flash time.
-
-            Turn this off to iterate on UI layout/logic quickly: the home page
-            then draws a flat dark background instead of a wallpaper, and the
-            left/right swipe carousel is compiled out (there is nothing to
-            cycle through). Everything else -- the drawer, sliders, battery
-            readout, buttons -- behaves identically.
-
-            Turn it back on before shipping, or before judging anything that
-            depends on what is actually behind the drawer (the backdrop blur in
-            particular has nothing to blur without a wallpaper).
+    # 这里曾经有 EEBADGE_UI_DEMO_WALLPAPERS，用来把三张编进固件的壁纸
+    # （每张 434312 字节的十六进制数组）从 SRCS 里摘掉以加快编译。壁纸改成从
+    # storage 分区读之后它没有了对象：固件里已经不含图片数据，而「一张壁纸都
+    # 没有」是运行时就要处理的正常状态（出厂空盘），不是编译期开关。
+    #
+    # 想不带壁纸跑，现在的做法是 tools/flash_assets.py --port COMx --erase。
 
 endmenu

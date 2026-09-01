@@ -16,11 +16,9 @@ void app_main(void)
         return;
     }
 
-    /* 2. 素材目录。放在这里而不是页面里：几个页面都要用（壁纸、GIF），而表只
-       有 1 KiB、开机读一次就够，各自去读只会让「flash 上有什么」有好几个版本。
+    /* 2. 素材目录。必须在 ui_init() 之前：壁纸页 build() 就要按 slot 解图。
        读不到不是错误 —— 出厂时 storage 是空的，页面各自有占位路径。 */
-    static asset_store_t assets;
-    if (asset_store_open(&assets) != ESP_OK) {
+    if (asset_store_init() != ESP_OK) {
         ESP_LOGW(TAG, "no assets in storage; pages fall back to placeholders");
     }
 

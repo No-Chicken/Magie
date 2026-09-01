@@ -31,25 +31,13 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         VERBATIM)
 endif()
 
-# The wallpapers are ~434 KB of hex literals each, so they dominate compile
-# time. Keep them out of SRCS entirely when disabled rather than relying on
-# --gc-sections to drop them from the image: the goal of the switch is a faster
-# build, and a discarded array still had to be compiled first.
-if(CONFIG_EEBADGE_UI_DEMO_WALLPAPERS)
-    set(UI_WALLPAPER_SRCS
-        "images/img_wallpaper_1.c"
-        "images/img_wallpaper_2.c"
-        "images/img_wallpaper_3.c")
-else()
-    set(UI_WALLPAPER_SRCS "")
-endif()
-
 idf_component_register(
     SRCS
         "ui.c"
         "common/lv_lib_pm.c"
         "common/lv_lib_animation.c"
         "common/ui_helpers.c"
+        "common/ui_wallpaper.c"
         "common/lv_lib_sheet.c"
         "pages/ui_page_startup.c"
         "pages/ui_page_home.c"
@@ -66,7 +54,6 @@ idf_component_register(
         "fonts/ui_font_iconfont48.c"
         "fonts/ui_font_iconfont32.c"
         "fonts/ui_font_iconfont128.c"
-        ${UI_WALLPAPER_SRCS}
         "${UI_I18N_GEN_C}"
     INCLUDE_DIRS
         "."
@@ -74,8 +61,10 @@ idf_component_register(
         "common"
         "pages"
         "fonts"
-        "images"
     REQUIRES lvgl bsp_eebadge app_bridge svc
-    # gif_player 只被 pages/ui_page_gif.c 用到，不出现在 ui 的任何公开头文件里。
+    # gif_player 被 pages/ui_page_gif.c（播动画）和 common/ui_wallpaper.c（解静态
+    # 图，静态图就是 frames=1 的 bank）用到；asset_store 是那两处查「素材在哪个
+    # offset」的地方。都不出现在 ui 的任何公开头文件里 —— ui_wallpaper.h 对外只给
+    # lv_image_dsc_t。
     # esp_timer 同理：GIF 页用 esp_timer_get_time() 当播放节奏的基准时钟。
-    PRIV_REQUIRES gif_player esp_timer)
+    PRIV_REQUIRES gif_player asset_store esp_timer)

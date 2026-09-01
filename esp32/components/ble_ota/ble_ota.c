@@ -27,7 +27,11 @@ static const ble_uuid128_t s_svc_uuid  = BLE_UUID128_INIT(BLE_OTA_SVC_UUID128);
 static const ble_uuid128_t s_ctrl_uuid = BLE_UUID128_INIT(BLE_OTA_CHR_CONTROL_UUID128);
 static const ble_uuid128_t s_data_uuid = BLE_UUID128_INIT(BLE_OTA_CHR_DATA_UUID128);
 
-static ble_ota_sink_t s_sink;
+/* sink 表：下标就是 START 里的 target。某格为 NULL = 那个 target 没人接收。
+   s_sink 指向本次传输选中的那一格，只在 s_xfer_active 期间有效。 */
+static ble_ota_sink_t  s_sinks[BLE_OTA_TARGET_COUNT];
+static bool            s_sink_valid[BLE_OTA_TARGET_COUNT];
+static ble_ota_sink_t *s_sink;
 static bool     s_enabled;
 static bool     s_host_synced;      /*!< 协议栈已 sync，可以广播了 */
 static uint8_t  s_addr_type;
@@ -71,7 +75,12 @@ static void xfer_abort(void)
        而下一次传输一定会经过 START，那时再分配。 */
     free(s_chunk);
     s_chunk = NULL;
-    s_sink.abort(s_sink.ctx);
+    if (s_sink) {
+        s_sink->abort(s_sink->ctx);
+        /* 清掉是为了让「传输结束后又收到 data 写」这种情况打在一个显式的
+           NULL 检查上，而不是打在上一次那个已经 abort 过的 sink 上。 */
+        s_sink = NULL;
+    }
 }
 
 /* ---------------- control：命令解析 ---------------- */
@@ -96,7 +105,8 @@ static void ack_send(uint8_t opcode, esp_err_t err)
 
 static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
 {
-    if (len != 1 + sizeof(uint32_t)) {
+    /* target 是后加的，省略等于 0（固件）—— 只刷固件的旧对端因此不用改。 */
+    if (len != 1 + sizeof(uint32_t) && len != 1 + sizeof(uint32_t) + 1) {
         return ESP_ERR_INVALID_SIZE;
     }
     /* 重复 START：先把上一次收干净。对端重连后重试是正常流程，不该因为上一次没
@@ -106,19 +116,33 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
     uint32_t total;
     memcpy(&total, buf + 1, sizeof(total));   /* memcpy 而不是强转：buf 没有对齐保证 */
 
+    uint8_t target = (len > 1 + sizeof(uint32_t)) ? buf[1 + sizeof(uint32_t)]
+                                                  : BLE_OTA_TARGET_APP;
+    if (target >= BLE_OTA_TARGET_COUNT || !s_sink_valid[target]) {
+        /* 越界和「这一格没人注册」合成同一个答复：对端能做的事一样（换 target
+           或者别传），而区分开来只会多一个它无法利用的错误码。 */
+        ESP_LOGW(TAG, "target %u not available", target);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    s_sink = &s_sinks[target];
+
     /* 块缓冲走 PSRAM：32 KB 在内部 SRAM 里是一大块（总共才 222 KB，还要给 LVGL 的
        刷屏缓冲），而 PSRAM 有 8 MB 且这块缓冲不在中断上下文里被碰。
        spi_flash 发现源在 PSRAM 时会自己倒一次内部缓冲，所以 esp_ota_write 照样能用。*/
     s_chunk = heap_caps_malloc(BLE_OTA_CHUNK_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (s_chunk == NULL) {
         ESP_LOGE(TAG, "chunk buffer alloc failed (%d bytes)", BLE_OTA_CHUNK_SIZE);
+        s_sink = NULL;
         return ESP_ERR_NO_MEM;
     }
 
-    esp_err_t err = s_sink.begin(s_sink.ctx, total);
+    esp_err_t err = s_sink->begin(s_sink->ctx, total);
     if (err != ESP_OK) {
         free(s_chunk);
         s_chunk = NULL;
+        /* begin 失败时不能留着 s_sink：它的 begin 没成功，所以后面任何路径都
+           不该再对它调 abort（sink 的契约是 begin 之后才必然有 finish/abort）。 */
+        s_sink = NULL;
         return err;
     }
     s_xfer_active = true;
@@ -128,7 +152,8 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
     s_stat_sink_us = 0;
     s_stat_retries = 0;
     s_stat_wall_start = esp_timer_get_time();
-    ESP_LOGI(TAG, "transfer start, %" PRIu32 " bytes announced", total);
+    ESP_LOGI(TAG, "transfer start, %" PRIu32 " bytes announced, target %u",
+             total, target);
     return ESP_OK;
 }
 
@@ -184,7 +209,7 @@ static esp_err_t ctrl_verify(const uint8_t *buf, uint16_t len)
     }
 
     int64_t t0 = esp_timer_get_time();
-    esp_err_t err = s_sink.write(s_sink.ctx, s_chunk, s_chunk_len);
+    esp_err_t err = s_sink->write(s_sink->ctx, s_chunk, s_chunk_len);
     if (err != ESP_OK) {
         /* flash 写不进去：重传解决不了，整次作废。 */
         ESP_LOGE(TAG, "sink write failed: %s", esp_err_to_name(err));
@@ -213,7 +238,7 @@ static esp_err_t ctrl_finish(void)
     /* 无论成败都要退出 active：失败的话上层已经把这次传输作废了，再往里写字节
        只会写到一个已经关掉的 handle 上。 */
     s_xfer_active = false;
-    esp_err_t err = s_sink.finish(s_sink.ctx);
+    esp_err_t err = s_sink->finish(s_sink->ctx);
 
     int64_t wall_ms = (esp_timer_get_time() - s_stat_wall_start) / 1000;
     ESP_LOGI(TAG, "transfer finish: %s, %" PRIu32 " bytes in %" PRId64 " ms "
@@ -224,6 +249,9 @@ static esp_err_t ctrl_finish(void)
 
     free(s_chunk);
     s_chunk = NULL;
+    /* finish 已经跑过，sink 的契约就算完成了；留着指针会让后续误调 abort 变成
+       「一次 begin 收到两次结束」。 */
+    s_sink = NULL;
     return err;
 }
 
@@ -236,7 +264,8 @@ static int ctrl_access(uint16_t conn_handle, uint16_t attr_handle,
         return BLE_ATT_ERR_UNLIKELY;
     }
 
-    /* 最长的一条命令是 VERIFY：opcode + 块长 + CRC = 9 字节。 */
+    /* 最长的一条命令是 VERIFY：opcode + 块长 + CRC = 9 字节。START 带上 target
+       是 6 字节，也装得下。 */
     uint8_t  buf[1 + 2 * sizeof(uint32_t)];
     uint16_t len = 0;
     int rc = ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf), &len);
@@ -555,17 +584,40 @@ static void host_task(void *param)
     nimble_port_freertos_deinit();
 }
 
-esp_err_t ble_ota_start(const ble_ota_sink_t *sink)
+esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
 {
-    if (sink == NULL || sink->begin == NULL || sink->write == NULL ||
-        sink->finish == NULL || sink->abort == NULL) {
+    if (sinks == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* 校验在拷之前一次做完：一格缺回调就整个拒绝，而不是拷一半然后在
+       某个 target 上运行时才炸。 */
+    bool any = false;
+    for (int i = 0; i < BLE_OTA_TARGET_COUNT; i++) {
+        const ble_ota_sink_t *s = sinks[i];
+        if (s == NULL) {
+            continue;   /* 这个 target 没人接收，合法 */
+        }
+        if (s->begin == NULL || s->write == NULL || s->finish == NULL ||
+            s->abort == NULL) {
+            ESP_LOGE(TAG, "sink %d has missing callbacks", i);
+            return ESP_ERR_INVALID_ARG;
+        }
+        any = true;
+    }
+    if (!any) {
+        ESP_LOGE(TAG, "no sink registered");
         return ESP_ERR_INVALID_ARG;
     }
     if (s_enabled) {
         return ESP_OK;
     }
 
-    s_sink = *sink;
+    for (int i = 0; i < BLE_OTA_TARGET_COUNT; i++) {
+        s_sink_valid[i] = (sinks[i] != NULL);
+        if (s_sink_valid[i]) {
+            s_sinks[i] = *sinks[i];
+        }
+    }
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {

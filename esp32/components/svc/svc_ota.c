@@ -11,6 +11,9 @@
 #include "freertos/task.h"
 
 #include "ble_ota.h"
+/* 素材 sink 的来源。走组件内部头而不是 include/svc_assets.h：sink 是协议层类型，
+   公开头不该暴露它（svc 的 CMakeLists 把 ble_ota 放 PRIV_REQUIRES 就是为了这个）。*/
+#include "svc_assets_internal.h"
 
 static const char *TAG = "svc_ota";
 
@@ -290,7 +293,16 @@ esp_err_t svc_ota_enable(void)
         return ESP_OK;
     }
 
-    esp_err_t err = ble_ota_start(&s_sink);
+    /* 通道是共享的：一次连接既能刷固件也能传素材，靠 START 里的 target 分流
+       （见 ble_ota.h「多 sink」）。两个 sink 在这里一次注册完 —— ble_ota_start
+       是幂等的，第二次调用不会更新表，所以没有「后来再补一个」的路。
+       素材那一格由 svc_assets 提供，svc_ota 不知道它怎么写 flash。 */
+    const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT] = {
+        [BLE_OTA_TARGET_APP]   = &s_sink,
+        [BLE_OTA_TARGET_ASSET] = svc_assets_sink(),
+    };
+
+    esp_err_t err = ble_ota_start(sinks);
     if (err != ESP_OK) {
         state_set(SVC_OTA_STATE_FAILED, err);
         return err;

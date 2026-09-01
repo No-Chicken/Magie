@@ -4,6 +4,9 @@
 # 那一侧要往 bank 里写，它只需要 gif_bank.h，不该为此把 lvgl/fonts/i18n
 # 整条树拖进去。
 #
+# 「分区里有哪些素材」不在这里，在 components/asset_store —— 那一层跟解码无关，
+# 收字节的一侧需要它但不需要解码器。这里只回答「offset 处那个 bank 长什么样」。
+#
 # esp_new_jpeg 和 zlib 无条件列出，不做 CONFIG 开关：REQUIRES/PRIV_REQUIRES
 # 是在 ESP-IDF 的早期 requirements 展开阶段求值的，那时 CONFIG_* 还没定义，
 # 加了守卫只会静默展开成空（在 ui 组件上踩过一次）。两个库本来都已经在
@@ -11,7 +14,6 @@
 idf_component_register(
     SRCS
         "gif_bank.c"
-        "asset_store.c"
         "gif_player.c"
     INCLUDE_DIRS
         "include"

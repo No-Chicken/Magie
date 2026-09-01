@@ -52,7 +52,9 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 └────────────────────────────────────────────────────────┘
 ```
 
-组件依赖（无环）：`main → {ui, app, svc, bsp_eebadge, app_bridge}`；`ui → {bsp_eebadge(仅 display_lock/unlock), app_bridge, svc, lvgl}`；`app → {bsp_eebadge, app_bridge}`（`app` 暂未用到 `svc`，不声明用不到的依赖）；`svc → {bsp_eebadge, nvs_flash, esp_timer}`（`svc` 刻意不依赖 lvgl，也不依赖 app_bridge——本次没有任何代码发送 `APP_EVT_SETTINGS_CHANGED`）；`app_bridge` 是叶子（只依赖 esp_event/freertos）。**ui 与 app 互不依赖**，靠 app_bridge 解耦。
+组件依赖（无环）：`main → {ui, app, svc, bsp_eebadge, app_bridge, asset_store}`；`ui → {bsp_eebadge(仅 display_lock/unlock), app_bridge, svc, lvgl}` + 私有 `{gif_player, asset_store}`；`app → {bsp_eebadge, app_bridge}`（`app` 暂未用到 `svc`，不声明用不到的依赖）；`svc → {bsp_eebadge, nvs_flash, esp_timer}`（`svc` 刻意不依赖 lvgl，也不依赖 app_bridge——本次没有任何代码发送 `APP_EVT_SETTINGS_CHANGED`）；`gif_player → asset_store` 之外还有 `{esp_partition, esp_new_jpeg, zlib}`；`app_bridge` 和 `asset_store` 都是叶子。**ui 与 app 互不依赖**，靠 app_bridge 解耦。
+
+素材那两层是相邻而非从属的关系，这是有意的：`asset_store` 回答「分区里有几个素材、各自在哪」，`gif_player` 回答「offset 处那个 bank 怎么解」。分开的实际收益在写入侧 —— 蓝牙接收只需要目录、完全不需要解码器，合在一起会让一个只管收字节的模块被迫拖进 `esp_new_jpeg` + `zlib`。壁纸能走 `gif_player` 的解码路径是**格式**复用（静态图就是 `frames = 1` 的 bank），不构成职责归属。
 
 铁律：**bsp_eebadge 公共 API 之上的任何代码，都不许知道芯片型号、PSRAM 大小或引脚号。**
 
@@ -294,6 +296,7 @@ idf.py -p <PORT> flash monitor
 | EEPROM BL24C02F | ✅ I2C 应答 | 刻意不做读写测试——可能存着出厂标定/序列号 |
 | 电源键 SW2 读取支路 | ⏸ 待换 MOS 管后再测 | PWRON 静态 0.98V 低于 2N7002 阈值，Q1 不导通。换一颗 Vgs(th) 更低的即可，代码侧已就绪。长按开关机是 PMIC 硬件行为，一直有效 |
 | **蓝牙 OTA** | ✅ 整条链路实测走通（两次） | 广播被 PC 扫到、MTU 协商 517、38–48 KB/s 传完 2.63 MB（85 块零重传）、`esp_ota_end()` 验签通过、两个槽都进过（`ota_1` → `ota_0`）、回滚未误触发。数据见「蓝牙 OTA 怎么用」 |
+| **storage 素材库** | ✅ 串口烧录 + 设备读取实测走通 | 打包镜像与 flash 回读逐字节一致、开机枚举出 4 个 slot（3 图 + 1 动画）、三张壁纸从 flash 解出常驻（1272 KiB，约 175 ms）、GIF 页按 slot 找到动画、`--erase` 的出厂空盘路径走占位不崩。蓝牙侧图传还没做 |
 
 建议顺序：PMIC 电量读数（卡着状态栏的可信度）→ RTC 断电走时（一次断电就测完）。`bsp_pmic_shutdown()` 放最后，且要等充电确认之后再试 —— 电源键读取支路是坏的，关机后只能靠 PMIC 侧长按或插充电器唤回来。
 
@@ -337,7 +340,7 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 | `phy_init` | data/phy | 0xf000 | 4 KB | 目前是死的（见 CSV 注释） |
 | `ota_0` | app | 0x10000 | 4 MB | app 槽 A |
 | `ota_1` | app | — | 4 MB | app 槽 B |
-| `storage` | data/spiffs | 0x810000 | 7 MB | GIF 素材库（**不是文件系统**，见下） |
+| `storage` | data/spiffs | 0x810000 | 7 MB | 素材库：壁纸 + GIF（**不是文件系统**，见下） |
 
 几条不能随便改的约束（详细理由写在 CSV 的注释里，改之前先读那里）：
 
@@ -347,11 +350,22 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 - **刻意没有 `factory` 分区**：两个 4 MB 槽加一个 4 MB factory 装不进 16 MB。`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。
 - **改分区表之后必须 `idf.py erase-flash` 再整体烧一遍**：旧的 `otadata` 会指向一个已经不存在的偏移。
 
-4 MB 一槽的依据：当前 app 实测 2.63 MB（含 NimBLE），余量 34%。签名只在 app 末尾多一个 4 KB 块。
+4 MB 一槽的依据：当前 app 实测 1.38 MB（含 NimBLE），余量 66%。签名只在 app 末尾多一个 4 KB 块。三张壁纸从 app 里挪进 `storage` 之后，app 从 2.63 MB 降到这个数 —— 每张 466² 的 RGB565 编进固件是 2.7 MB 的十六进制数组源码、约 424 KB 的二进制，而 OTA 要传的字节数直接就是 app 大小。
 
-`storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：GIF 素材是一块自定义的裸格式（magic `"EEGF"`，格式见 [components/gif_player/README.md](components/gif_player/README.md)），从分区偏移 0 起直接由 `esp_partition_read()` 读，播放时按帧 mmap。subtype 保留 `spiffs` 只是因为改它要重新 `erase-flash`，而 IDF 对 data 分区的 subtype 除了 `nvs`/`ota`/`phy` 之外并不特殊对待。烧素材用 [tools/flash_gif_banks.py](tools/flash_gif_banks.py)，它自己从 CSV 解析 `storage` 的绝对偏移，所以分区表挪动后不用改脚本。
+`storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：分区头 1 KB 是一张素材目录（magic `"EEAS"`，格式和容量上限见 [components/asset_store/README.md](components/asset_store/README.md)），后面依次排着各素材的裸 bank（magic `"EEGF"`，见 [components/gif_player/README.md](components/gif_player/README.md)）。壁纸和 GIF 混在同一张表里，靠 slot 的 `kind` 区分；静态图在格式上就是 `frames = 1` 的 bank，和动画共用同一条解码路径。目录和 bank 都由 `esp_partition_read()` 直接读，播放时按帧 mmap。subtype 保留 `spiffs` 只是因为改它要重新 `erase-flash`，而 IDF 对 data 分区的 subtype 除了 `nvs`/`ota`/`phy` 之外并不特殊对待。
 
-**改过分区表就必须重烧素材**：`erase-flash` 会把这 7 MB 一起擦掉，而 app 起来后只会报「GIF bank magic 不对」，不会告诉你是被擦了。
+烧素材：[tools/pack_assets.py](tools/pack_assets.py) 把 `assets/` 下的图打成一个分区镜像，[tools/flash_assets.py](tools/flash_assets.py) 烧它。两个脚本都自己从 CSV 解析 `storage` 的绝对偏移，分区表挪动后不用改。
+
+```bash
+python tools/pack_assets.py assets build/assets.bin
+python tools/flash_assets.py --port COM12 build/assets.bin
+```
+
+`flash_assets.py` 刻意分两趟写，**magic 最后落地**：`asset_store_open()` 判断「盘里有没有素材」只看那 4 个字节，而它没法区分「完整的镜像」和「写了一半的镜像」—— 缺的字节也在分区里。esptool 是从前往后写的，一趟写会让 magic 第一个落地，正好反了。第二趟只重写 0 号扇区（内容和第一趟相同，纯粹为了让 magic 排在最后）。第二趟中途掉电的结果是 0 号扇区仍是擦除态，也就是「出厂空盘」，固件本来就处理这个状态。
+
+**空盘是正常状态，不是故障**：出厂设备的 `storage` 就是空的（手机还没传过东西）。首页露出纯色底、不挂左右手势，GIF 页画占位文字，长按照样能退出。想手动回到这个状态：`python tools/flash_assets.py --port COM12 --erase`（只擦 0 号扇区）。
+
+**改过分区表就必须重烧素材**：`erase-flash` 会把这 7 MB 一起擦掉，而 app 起来后只会报「没有素材表」，不会告诉你是被擦了。
 
 ### 签名私钥（不生成的话构建直接失败）
 
@@ -391,7 +405,7 @@ python tools/ota_push.py --scan                # 只看看在不在广播
 
 抽屉里那个蓝牙按钮**当前是一个跳转按钮**（`lv_lib_pm_push("settings")`），不是射频开关 —— 它只是为了让 OTA 页有个能点到的路径。计划仍是做成四态指示（关 / 广播中 / 已连接 / 传输中），做完之后正常路径从那里进，OTA 页退化成纯进度显示。
 
-实测（Windows 11 + WinRT，MTU 517、2M PHY、连接间隔 15 ms，2.63 MB 镜像）。两次不同时间的完整传输：
+实测（Windows 11 + WinRT，MTU 517、2M PHY、连接间隔 15 ms，**2.63 MB 镜像** —— 壁纸还编在固件里的时候）。两次不同时间的完整传输：
 
 ```
 传输完成，用时 56.5s （平均 47.6 KB/s，重传 0 块）
@@ -403,6 +417,8 @@ python tools/ota_push.py --scan                # 只看看在不在广播
 **整条链路 60–72 s**：传输 + 约 0.4 s 验签（SHA-256 全镜像 + RSA-3072）+ 切分区，然后手动重启。两次都是 85 块全部一次通过，零重传。
 
 **这 25% 的差异全在空口，不在设备**：设备侧 sink（写 flash）每块恒定约 128 ms，两次都一样；变的是每包的空口时间。Windows 每次连接给的参数和当时的射频环境（距离、2.4 GHz 干扰）都不同，而本机只能*请求*连接间隔、给不给是对端说了算。所以把 38 KB/s 当下限、47 KB/s 当顺利时的水平比较实际。
+
+壁纸挪进 `storage` 之后镜像是 1.38 MB，按同样的 38–47 KB/s 折算约 **30–38 s**（这个数是折算的，没有单独实测过）。OTA 传的字节数就是 app 大小，所以以后往固件里编大块数据之前先想想这条：一张 466² 壁纸值 11 s。
 
 设备侧在 FINISH 时打一行汇总，看的就是这个拆分：
 
@@ -418,21 +434,25 @@ ble_ota: transfer finish: ESP_OK, 2756608 bytes in 56498 ms (47 KB/s, sink 10912
 
 ### 空口协议
 
-一个自定义 128 位 service，两个 characteristic。常量在 [components/ble_ota/include/ble_ota.h](components/ble_ota/include/ble_ota.h)，[tools/ota_push.py](tools/ota_push.py) 必须逐字节对上（改一边就要改另一边，症状是「连上了但 START 就报错」）。
+一个自定义 128 位 service，两个 characteristic。常量在 [components/ble_ota/include/ble_ota.h](components/ble_ota/include/ble_ota.h)，[tools/ble_ota_proto.py](tools/ble_ota_proto.py) 必须逐字节对上（改一边就要改另一边，症状是「连上了但 START 就报错」）。PC 侧的协议实现只有那一份，固件和素材两个推送脚本都用它 —— 同一条通道上有两种载荷，两份常量就是两处会忘。
 
 | characteristic | 属性 | 内容 |
 |---|---|---|
 | control | write + notify | 1 字节 opcode + 可选负载；每条命令回一个 8 字节 ACK |
-| data | write + **write command** | 固件字节，按到达顺序追加；不单独回 ACK |
+| data | write + **write command** | 载荷字节，按到达顺序追加；不单独回 ACK |
 
 opcode：
 
 | opcode | 负载 | 含义 |
 |---|---|---|
-| `0x01 START` | u32 总长度 | 开始一次传输 |
-| `0x02 FINISH` | — | 传完了，请验签并切启动分区 |
+| `0x01 START` | u32 总长度 [+ u8 target] | 开始一次传输；`target` 选哪个 sink 接收 |
+| `0x02 FINISH` | — | 传完了，请验收（固件是验签并切启动分区） |
 | `0x03 ABORT` | — | 放弃本次传输 |
 | `0x04 VERIFY` | u32 块长 + u32 CRC32 | 对一次账，通过则把这块落 flash |
+
+`target`：`0` = 固件（写 app 分区），`1` = 素材（写 `storage`）。**省略等于 0** —— 这不只是为了兼容旧脚本，而是升级路径的必要条件：把带 `target` 的新固件刷上去这件事本身要先跑在还不认识 `target` 的旧固件上，所以推固件时脚本刻意不发那个字节（发一个 `0` 会因长度不符被旧固件拒掉，反而把路堵死）。
+
+`ble_ota` 只把 `target` 当 sink 表的下标，不知道每个 target 意味着什么 —— 它仍然是纯协议层，不认识 flash 布局也不认识素材格式。新增一种接收类型（配置、字体）只动注册的那一侧。
 
 多字节整数一律小端。ACK 是 `{u8 opcode; u8 ok; u16 err; u32 received}`，`received` 的语义是**已校验通过并落进 flash 的字节数**，不含当前正在攒的那一块 —— 它是「已确认的水位」，重传时对端就从这里重发。
 
@@ -472,6 +492,31 @@ CRC32 而不是只比长度：BLE 链路层有 24 位 CRC，包要么完整到�
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`，配套的确认调用是 `svc_ota_mark_valid()`，在 `svc_init()` 里 —— 位置是刻意选的：走到那里意味着显示栈已经起来、亮度已经压进面板。**「屏幕能亮」就是这个工程对「启动成功」的定义**，一个刷进去黑屏的固件应该被回滚掉。
 
 这个 Kconfig 和那个调用是**一对**，缺一个都会出问题：少了开关，确认调用没有意义；少了确认，每次 OTA 之后都在两个槽之间来回滚。
+
+### 蓝牙素材传输
+
+同一条通道，`target = 1`。设备侧的接收方是 [components/svc/svc_assets.c](components/svc/svc_assets.c)，它和 `svc_ota` 是并列的两个 sink，在 `svc_ota_enable()` 里一次注册完。
+
+```bash
+# 1. 编码（要 PIL，用 Espressif 的 python）
+python tools/bank_from_file.py assets/demopic1.png build/one.bank
+# 2. 推送（要 bleak，用 C:/Python314；板子停在 OTA 页）
+python tools/assets_push.py build/one.bank --name sunset --kind image
+```
+
+分两步不是图省事：这台机器上 PIL 和 bleak 在不同的解释器里（见 CLAUDE.md），而更根本的原因是**产品形态本来就这样** —— 编码在手机侧，设备只收已经编好的 bank。设备解不了图也编不了图：一个 466² 帧要 424 KiB 暂存。所以 `assets_push.py` 走的正是将来手机走的那条路。
+
+**信封**：START 里没地方放「这张图叫什么、是图还是动画」，所以对端在 bank 字节前面先发 64 字节的 `EENV` 头（magic + `kind` + `char[48]` 名字，布局在 `svc_assets.c` 顶部）。它走 data 特征，因此和 payload 同一条路、同一套 CRC 和重传，协议层一个字节都没改。另外两个方案都更糟：加 opcode 会让一次传输变成两条命令的状态机；扩 START 会把 48 字节塞进 control，而那条命令现在是 6 字节。固定 64 字节是为了让后面 bank 的起点仍落在 64 的倍数上。
+
+**写入顺序和串口烧录同构**：bank 追加到现有内容之后（不碰 0 号扇区），全收完才在内存里拼出新目录、整表一次写回 —— **magic 最后落地**。任何时刻断连或掉电，flash 上留下的都是「旧表 + 一段没人引用的垃圾字节」，而不是「新表指向一个不完整的 bank」，那段垃圾会被下一次传输覆盖。残留窗口只有一次扇区写入的时间：那期间掉电会丢掉**之前**的目录（退化成出厂空盘，固件本来就处理这个状态）。消掉它要双份表 + 序号（otadata 那套），素材不是启动必需品、重传一次就能恢复，不值这个复杂度。
+
+**容量在收第一个字节之前查**（`asset_store_can_fit`）：编码在手机侧、传输要几十秒，传到一半才发现放不下是最差的失败方式。两种「满」的错误码是分开的，对端据此给不同的提示：`ESP_ERR_NO_MEM` 是空间不够，`ESP_ERR_NOT_FINISHED` 是 slot 表满了（16 个上限，空间可能还很富裕）。
+
+**不校验 bank 内容**，只挡 `kind` 和容量。解一帧 466² 要 424 KiB 和 30+ ms，而「格式不对」在打开播放页时本来就会被 `gif_bank_open()` 挡住并画占位 —— 放在接收侧只会让传输更慢更占内存，却不能减少任何一种失败：编码在手机侧，设备这边无法修正，只能拒绝。
+
+**素材没有签名，固件有。** 签名只对会被执行的字节有意义，而设备解不了它不解码的 bank。通道又不配对，所以射程内任何人都能换掉一张壁纸 —— 这是不配对通道的既定后果，影响面被限制在 `storage` 分区里：一个畸形 bank 的结果是播放页画占位，不是变砖。
+
+`finish` 提交完会重新 `asset_store_init()`，所以新素材立刻可见，不用重启。
 
 ### 进度为什么不走数据队列
 
@@ -556,8 +601,10 @@ CRC32 而不是只比长度：BLE 链路层有 24 位 CRC，包要么完整到�
 以下是目前已经想清楚方向、但还没有实现的框架改动，先记录下来，等对应功能真正要落地时再动手：
 
 - **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个占位成员（`reserved`，因为 C 不允许空结构体）——电量已经移去快照通道，这条队列暂时没有生产者。第一个真实生产者应该删掉占位成员，同时改成 `{ msg_type; union { ... }; }` 的形式：只有一个成员时那个 tag 是纯开销，有两个时它就是「消费者知道该读哪个字段」和「消费者靠猜」的区别——零到底是"这次没填"还是"真的是 0"，光看结构体分不出来。注意 IMU 和电量都**不属于**这个场景，它们走通道 3 的快照。**OTA 进度也不属于**——本来以为它会是第一个生产者，实现时按判据推翻了，理由见上面「进度为什么不走数据队列」。
-- **蓝牙图传到 flash**：显示用图片建议这么走（不破坏 `app`/`ui` 的解耦）：BLE 任务收完一帧写入 flash（`storage` 分区）后，`app_event_post()` 广播一个新事件（如 `APP_EVT_IMAGE_UPDATED`，带文件路径/id），对应页面在 handler 里（需要 `bsp_display_lock`）用 `lv_img` 读文件刷新，走事件总线而非数据队列，因为这是低频状态变化通知。传输通道本身可以复用 [components/ble_ota/](components/ble_ota/)：它是协议层，换一个 sink（写 `storage` 而不是写 app 分区）就能收图片，不用再写一遍 GATT，也顺带白拿分块 CRC 校验和重传。
-- **`storage` 要不要上文件系统**：现在它是裸的 GIF 素材库（无文件系统，见上面「分区布局」），够用是因为素材整块烧、整块读。等到蓝牙图传要**逐个**增删图片时才需要文件系统，那时直接评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签，改它要重新 `erase-flash`（连带重烧素材），换文件系统的时候一起改就行。
+- **手机图传的 UI 侧**：空口和落盘已经做完了（见「蓝牙素材传输」），`tools/assets_push.py` 就是手机的测试替身。缺的是设备端的界面反馈：现在传素材要停在 OTA 页，而那一页画的是固件进度。`svc_assets_status_get()` 已经给了和 OTA 同构的快照，页面照抄画法即可。收完之后 `app_event_post()` 广播一个新事件（如 `APP_EVT_ASSETS_UPDATED`），页面在 handler 里（需要 `bsp_display_lock`）重新走一遍 `ui_wallpaper_unload()` + `load()`，走事件总线而非数据队列，因为这是低频状态变化通知。
+  **编码必须在手机侧做**：设备只收打包好的 EEGF bank。让设备去解 JPEG/GIF 再压 zlib 是把手机的算力问题搬到 240 MHz 的芯片上，还要额外的 PSRAM 中转。
+- **`storage` 要不要上文件系统**：现在是一张固定 1 KB 的素材目录 + 顺序排列的裸 bank（见上面「分区布局」），够用是因为素材整块烧、整块读。等到蓝牙图传要**逐个**增删图片时才需要文件系统 —— 现在这个格式删中间一个 slot 就要把后面的全搬一遍。那时直接评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签，改它要重新 `erase-flash`（连带重烧素材），换文件系统的时候一起改就行。
+- **分区表缩到 2 MB 一槽**：app 现在 1.38 MB，4 MB 的槽用了 34%。缩到 2 MB 能给 `storage` 多让出 4 MB（7 MB → 11 MB），也就是二十多张壁纸的空间。要等蓝牙图传做完再动：改分区表必须 `erase-flash`，那会连带擦掉素材，而重烧素材的正常路径应该是手机传而不是接串口。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
   - ~~**音量 → `svc`**~~：已接通。[svc_settings.c](components/svc/svc_settings.c) 的 `svc_settings_volume_set()` 现在会调 `bsp_audio_set_volume()`。音频还没 init 过时这一步必然失败，按设计只警告、值照记（下次真出声时带上）——所以拖滑块永远不会白拖。
   - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。

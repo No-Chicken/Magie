@@ -17,10 +17,25 @@
  *   data    (write)           固件字节，按到达顺序直接追加
  *
  * control 的命令都是 1 字节 opcode 加可选负载（多字节整数一律小端）：
- *   0x01 START   + u32 总长度              开始一次传输
+ *   0x01 START   + u32 总长度 [+ u8 target]  开始一次传输
  *   0x02 FINISH                           传完了，请校验并切换启动分区
  *   0x03 ABORT                            放弃本次传输
  *   0x04 VERIFY  + u32 块长 + u32 CRC32    对一次账，通过则把这块落 flash
+ *
+ * START 的 target 字节选「这批字节送到哪」：0 = 固件（写 app 分区），1 = 素材
+ * （写 storage 分区）。省略等于 0，所以只刷固件的旧对端不用改。这一个字节就是
+ * 「蓝牙图传」需要的全部协议改动 —— 分块、CRC、重传、进度全部照用，本组件也不
+ * 需要知道任何一个 target 意味着什么（见下面「多 sink」一节）。
+ *
+ * ── 多 sink：为什么是表而不是分支 ──────────────────────────────────────────
+ * 本组件不认识「固件」和「素材」，它只认识「target 是个下标」。调用方给一张
+ * sink 表（ble_ota_start 的参数），START 里的 target 就是查表的下标；表里那一格
+ * 是空的就回 ESP_ERR_NOT_SUPPORTED。
+ *
+ * 这样加一种新的接收对象（比如将来的配置文件、字库）只需要在调用方多注册一个
+ * sink，本文件一行都不用改。反过来如果在这里写 if (target == 1) 去调 asset 的
+ * 写入函数，这个"纯协议层"就同时知道了 flash 布局和素材格式，也就不再能脱离
+ * 它们单独测试。
  *
  * 每条命令处理完都会往 control 发一条 notify（见 ble_ota_ack_t），对端据此判断
  * 成功与否。data 上的写不单独回 notify —— 那会让每个分片多一次空口往返，而
@@ -98,11 +113,24 @@ extern "C" {
 
 /** control 上的命令 opcode。 */
 typedef enum {
-    BLE_OTA_OP_START  = 0x01,   /*!< + u32 小端总长度 */
+    BLE_OTA_OP_START  = 0x01,   /*!< + u32 小端总长度 [+ u8 target] */
     BLE_OTA_OP_FINISH = 0x02,
     BLE_OTA_OP_ABORT  = 0x03,
     BLE_OTA_OP_VERIFY = 0x04,   /*!< + u32 块长 + u32 CRC32（都是小端） */
 } ble_ota_opcode_t;
+
+/**
+ * START 里的 target 字节：这批字节送到哪。
+ *
+ * 本组件只把它当查表下标用，不关心每个值的含义 —— 含义在注册 sink 的那一方
+ * （svc_ota 注册 0，svc_assets 注册 1）。对端的取值表在 tools/ 下的两个推送脚本里，
+ * 必须和这里逐字节对上。
+ */
+typedef enum {
+    BLE_OTA_TARGET_APP    = 0,  /*!< 固件，写 app 分区（省略 target 时的默认值） */
+    BLE_OTA_TARGET_ASSET  = 1,  /*!< 素材，写 storage 分区 */
+    BLE_OTA_TARGET_COUNT        /*!< sink 表的长度 */
+} ble_ota_target_t;
 
 /**
  * 一块多大。对端必须用同一个值：本机的块缓冲就这么大，超了直接拒。
@@ -169,13 +197,17 @@ typedef struct {
 /**
  * @brief 拉起 BLE 协议栈并开始广播。
  *
- * 幂等：已经在广播时直接返回 ESP_OK。
+ * 幂等：已经在广播时直接返回 ESP_OK。**第二次调用不会更新 sink 表** —— 通道是
+ * 共享的（一次连接可以既刷固件又传素材），所以注册应当在开启之前一次做完。
  *
- * @param sink  收到的字节往哪去。指针指向的结构体会被拷走，但 ctx 指向的对象
- *              必须活到 ble_ota_stop() 之后。
- * @return ESP_ERR_INVALID_ARG（sink 或其中任一回调为 NULL）、协议栈初始化的错误码。
+ * @param sinks  一张 BLE_OTA_TARGET_COUNT 长的表，下标就是 START 里的 target。
+ *               表本身会被拷走，但各 ctx 指向的对象必须活到 ble_ota_stop() 之后。
+ *               允许某几格为 NULL（那个 target 会被回 ESP_ERR_NOT_SUPPORTED），
+ *               但至少要有一格非 NULL。
+ * @return ESP_ERR_INVALID_ARG（sinks 为 NULL、全空、或某格缺回调）、
+ *         协议栈初始化的错误码。
  */
-esp_err_t ble_ota_start(const ble_ota_sink_t *sink);
+esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks);
 
 /**
  * @brief 停广播、断连接、关协议栈，把射频和 RAM 都还回去。

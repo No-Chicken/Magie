@@ -32,3 +32,4 @@ __pycache__/
 /*.sh
 
 CLAUDE.md
+/.claude

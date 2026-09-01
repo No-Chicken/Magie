@@ -8,7 +8,7 @@
 #define TRACK_W             (330)
 #define TRACK_H             (96)
 #define TRACK_Y             (-30)         /* 轨道整体上移，给下方的 ✕ 留位置 */
-#define TRACK_COLOR         (0xFF4D4D)    
+#define TRACK_COLOR         (0xFF4D4D)
 
 #define KNOB_SIZE           (80)
 #define KNOB_PAD            ((TRACK_H - KNOB_SIZE) / 2)

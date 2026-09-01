@@ -13,7 +13,10 @@
 # 这里刻意没有 lvgl：svc 是业务层，不许知道 UI 框架的存在（防抖因此用
 # esp_timer 而不是 lv_timer；OTA 进度因此是被 UI 拉取的快照，不是回调）。
 idf_component_register(
-    SRCS "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c"
+    SRCS "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c"
     INCLUDE_DIRS "include"
+    # "." 是给 svc_assets_internal.h 的：sink 只在 svc 内部从 svc_assets 传到
+    # svc_ota，不进公开的 include/。
+    PRIV_INCLUDE_DIRS "."
     PRIV_REQUIRES bsp_eebadge nvs_flash esp_timer esp_hw_support
-                  ble_ota app_update esp_system)
+                  ble_ota app_update esp_system asset_store esp_partition)

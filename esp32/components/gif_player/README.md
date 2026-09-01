@@ -132,16 +132,38 @@ idf_component_register(
 
 ## 准备素材
 
+正常路径是把 `assets/` 整个目录打成一张带目录的分区镜像 —— 壁纸和动画一起：
+
 ```bash
-# 1. 编码（在 PC 上跑，需要 PIL + numpy；用 IDF 的 python 就有）
+# 1. 打包（在 PC 上跑，需要 PIL + numpy；用 IDF 的 python 就有）
+python tools/pack_assets.py assets build/assets.bin
+
+# 2. 烧进 storage 分区（两趟写，magic 最后落地，理由见根 README）
+python tools/flash_assets.py --port COM12 build/assets.bin
+
+# 3. 抹掉素材目录，让设备回到出厂空盘状态（测占位路径用）
+python tools/flash_assets.py --port COM12 --erase
+```
+
+设备已经在跑的时候，单个素材可以走蓝牙加进去，不用重烧整个分区 —— 这是手机图传
+走的那条路，也是它的测试替身：
+
+```bash
+# 编码（要 PIL，用 Espressif 那个 python）
+python tools/bank_from_file.py assets/demopic1.png build/one.bank
+# 推送（要 bleak，用 C:/Python314；板子要停在 OTA 页）
+python tools/assets_push.py build/one.bank --name sunset --kind image
+```
+
+分两条命令不是图省事：编码要 PIL、推送要 bleak，这台机器上两个包在不同的解释器
+里。而更根本的原因是产品形态本来就这样 —— 编码在手机侧，设备只收已经编好的 bank。
+协议细节见根 README「蓝牙素材传输」。
+
+只想单独编一个 bank 拿去压时间的话，编码脚本仍然能单独跑：
+
+```bash
 python tools/gif_to_bank_compressed.py out.bin src.gif \
     --size 320 --mode crop --format mjpeg --quality 85
-
-# 2. 写进 storage 分区 offset 0
-python tools/flash_gif_banks.py --port COM12 out.bin
-
-# 3. 抹掉 bank 头，让设备回到「未存入动画」的出厂状态（测占位路径用）
-python tools/flash_gif_banks.py --port COM12 --erase
 ```
 
 `--size N` 出的是 N×N。`--mode crop` 保持长宽比缩放后居中裁剪，`--mode pad` 是
@@ -176,6 +198,14 @@ offset  0   magic    "EEGF"
 读头字段要用 memcpy 逐个取，不能往结构体上强转：mmap 出来的地址不保证满足 u32
 的自然对齐，而格式是紧凑的（u16 后面紧跟 u32），强转在 Xtensa 上会踩对齐异常。
 
+## 素材目录格式（EEAS）
+
+不在这个组件里 —— 「分区里有哪些素材」由 [components/asset_store/](../asset_store/)
+回答，格式、容量上限、magic 最后写的原子性约定都写在那份 README 里。
+
+这里只需要知道一件事：`asset_slot_t.offset` 是分区内绝对偏移，可以直接喂给
+`gif_bank_open()`。
+
 ## 性能预算
 
 设备实测（ESP32-S3R8 @240MHz，466×466 AMOLED，QSPI 4 线 80MHz，LVGL PARTIAL）：
@@ -209,9 +239,15 @@ speed=1.000、迟到率 0.6%。
 
 ## 接蓝牙时必须处理的两件事
 
-1. **magic 留到最后才写。** 现在 `gif_bank_open()` 只能挡住「头都没写完」的
-   bank，挡不住「头完整、payload 残缺」的 —— 残缺的部分仍在分区范围内，校验
-   看不出来。写入侧先写 payload、最后写 magic，是唯一可靠的办法。
+1. **magic 留到最后才写**，两层都要：bank 的 `"EEGF"` 和目录的 `"EEAS"`。
+   `gif_bank_open()` 只能挡住「头都没写完」的 bank，挡不住「头完整、payload
+   残缺」的 —— 残缺的部分仍在分区范围内，校验看不出来。写入侧先写 payload、
+   最后写 magic，是唯一可靠的办法。串口侧的 `tools/flash_assets.py` 已经这么做
+   （分两趟写），蓝牙侧照抄这个顺序。
 2. **storage 分区的 subtype 是 `spiffs`，但我们当裸区用。** 今天没有别的东西
-   挂它，但将来谁挂一次 SPIFFS 就会把 GIF 抹掉。改分区表要整片重刷，所以现在
+   挂它，但将来谁挂一次 SPIFFS 就会把素材抹掉。改分区表要整片重刷，所以现在
    没动。
+3. **目录表是定长的，改一个 slot 要重写整张表。** 16 个 slot 的上限和「删中间
+   一个要把后面全搬一遍」都是这个格式的直接后果。逐个增删成为常规操作的时候，
+   该换的是文件系统，不是给这张表打补丁 —— 判据写在根 README 的「后续要做的框架
+   改动」里。
