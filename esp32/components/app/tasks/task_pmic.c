@@ -26,7 +26,7 @@
 static const char *TAG = "task_pmic";
 
 // 轮询周期。中断模式下是最长等待时间，轮询模式下是固定间隔。
-#define PMIC_POLL_MS            (10000)
+#define PMIC_POLL_MS            (5000)
 
 /* 这个任务自己的句柄，给 ISR 回调发 notify 用。 */
 static TaskHandle_t s_task_handle = NULL;
