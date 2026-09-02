@@ -47,9 +47,10 @@ OP_START  = 0x01
 OP_FINISH = 0x02
 OP_ABORT  = 0x03
 OP_VERIFY = 0x04
+OP_ERASE  = 0x05
 
 OP_NAMES = {OP_START: "START", OP_FINISH: "FINISH", OP_ABORT: "ABORT",
-            OP_VERIFY: "VERIFY"}
+            OP_VERIFY: "VERIFY", OP_ERASE: "ERASE"}
 
 # ble_ota_target_t：START 里那个可选的 u8，决定设备把字节交给哪个 sink。
 # 省略它等于 TARGET_APP —— 只刷固件的旧脚本因此不用改。
@@ -169,6 +170,21 @@ def fit_chunk(client, chunk_size: int) -> int:
         print(f"  分片按 MTU 收到 {usable} 字节（原 {chunk_size}）")
         return usable
     return chunk_size
+
+
+async def erase(client, waiter, target: int):
+    """清空一个 target 的存储。返回 (ok, err, received)。
+
+    ERASE 不涉及 START/FINISH，所以它不走 transfer()：没有字节、没有块、没有
+    进度。设备侧同样把它挡在传输状态机之外 —— 传输进行中会回
+    ESP_ERR_INVALID_STATE，要先 ABORT。
+
+    擦一个扇区在设备上是几毫秒的事，但 ACK 仍然用默认超时：唯一的变量是对端有没有
+    在忙别的，而那与擦除本身的耗时无关。
+    """
+    await client.write_gatt_char(
+        CTRL_UUID, struct.pack("<BB", OP_ERASE, target), response=True)
+    return await waiter.wait_for(OP_ERASE)
 
 
 async def transfer(client, waiter, payload: bytes, chunk_size: int,

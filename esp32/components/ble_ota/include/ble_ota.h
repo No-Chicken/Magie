@@ -21,6 +21,15 @@
  *   0x02 FINISH                           传完了，请校验并切换启动分区
  *   0x03 ABORT                            放弃本次传输
  *   0x04 VERIFY  + u32 块长 + u32 CRC32    对一次账，通过则把这块落 flash
+ *   0x05 ERASE   + u8 target               清空那个 target 的存储
+ *
+ * ERASE 走 sink 表里一个**可选**的回调（erase_all），所以本组件依然不知道「清空」
+ * 对某个 target 意味着什么。没实现那个回调的 target 回 ESP_ERR_NOT_SUPPORTED ——
+ * 固件那格就是这样：清空 app 分区等于把设备变砖，而它本来就是被下一次 OTA 覆盖的。
+ *
+ * 为什么删除要走空口命令而不只是一个 C 函数：手机是素材的唯一来源，它必须能腾地方。
+ * 16 个 slot 的上限会满（11 MB 的容量几乎不会先满，见 asset_store.h 的容量一节），
+ * 而满了之后除了删没有别的出路。
  *
  * START 的 target 字节选「这批字节送到哪」：0 = 固件（写 app 分区），1 = 素材
  * （写 storage 分区）。省略等于 0，所以只刷固件的旧对端不用改。这一个字节就是
@@ -117,6 +126,7 @@ typedef enum {
     BLE_OTA_OP_FINISH = 0x02,
     BLE_OTA_OP_ABORT  = 0x03,
     BLE_OTA_OP_VERIFY = 0x04,   /*!< + u32 块长 + u32 CRC32（都是小端） */
+    BLE_OTA_OP_ERASE  = 0x05,   /*!< + u8 target：清空那个 target 的存储 */
 } ble_ota_opcode_t;
 
 /**
@@ -191,6 +201,16 @@ typedef struct {
     esp_err_t (*finish)(void *ctx);
     /** 放弃：对端主动 ABORT，或连接断了，或前面某一步失败了。必须幂等。 */
     void      (*abort)(void *ctx);
+    /**
+     * 清空这个 target 的全部内容（可选，允许为 NULL）。
+     *
+     * NULL 表示「这个 target 不支持清空」，对端会收到 ESP_ERR_NOT_SUPPORTED。
+     * 固件那格刻意留 NULL：擦掉正在运行的 app 分区等于自杀，而覆盖它是 OTA 本来
+     * 就在做的事。
+     *
+     * 传输进行中不会被调用（本组件先挡掉），所以实现方不需要考虑和 write 并发。
+     */
+    esp_err_t (*erase_all)(void *ctx);
     void *ctx;                  /*!< 原样回传给上面四个回调 */
 } ble_ota_sink_t;
 

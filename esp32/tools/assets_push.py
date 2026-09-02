@@ -22,10 +22,20 @@ necessarily two commands run by two interpreters.
 
 Usage:
     # 1. encode on the PC (Espressif python -- it has PIL)
-    python tools/bank_from_file.py assets/demopic1.png build/one.bank
+    python tools/bank_from_file.py assets/demopic1.png build/pic1.bank
 
     # 2. push it (Python314 -- it has bleak). Device must sit on the OTA page.
-    python tools/assets_push.py build/one.bank --name sunset --kind image
+    python tools/assets_push.py build/pic1.bank --name sunset --kind image
+
+    # wipe first, then send a whole set in one connection. The directory only
+    # ever appends, so re-sending a name yields a second slot with that name --
+    # --erase is how you actually replace a set.
+    python tools/assets_push.py --erase \
+        build/pic1.bank:demopic1 build/pic2.bank:demopic2 \
+        build/anim.bank:anim:anim
+
+    # erase and send nothing (back to the factory-empty state)
+    python tools/assets_push.py --erase
 
     # what is already on the device, and how much room is left: read the boot
     # log -- asset_store prints the slot table at startup.
@@ -46,7 +56,7 @@ import sys
 from bleak import BleakClient
 
 from ble_ota_proto import (CTRL_UUID, DEFAULT_CHUNK, TARGET_ASSET, AckWaiter,
-                           fit_chunk, resolve_address, scan, transfer)
+                           erase, fit_chunk, resolve_address, scan, transfer)
 
 # --- 必须与 components/svc/svc_assets.c 的 EENV 块逐字节一致 ---
 #
@@ -87,21 +97,58 @@ def build_envelope(kind: int, name: str) -> bytes:
     return bytes(env)
 
 
-async def push(path: str, name: str, kind: int, address: str | None,
-               chunk_size: int):
+def parse_spec(spec: str, default_kind: str) -> tuple[str, str, int]:
+    """`路径[:名字[:kind]]` -> (路径, 名字, kind 数值)。
+
+    Windows 路径里有盘符冒号（C:\\...），所以从右边切且限制次数 —— 从左边切会把
+    盘符当成名字。
+    """
+    parts = spec.rsplit(":", 2)
+    # 盘符：'C' 后面跟的那一段是路径的一部分，不是名字。
+    if len(parts) > 1 and len(parts[-2]) == 1 and parts[-2].isalpha():
+        parts = [spec]
+    path = parts[0]
+    name = parts[1] if len(parts) > 1 and parts[1] else \
+        os.path.splitext(os.path.basename(path))[0]
+    kind_name = parts[2] if len(parts) > 2 and parts[2] else default_kind
+    if kind_name not in KINDS:
+        sys.exit(f"'{spec}' 里的 kind '{kind_name}' 无效，只能是 "
+                 f"{'/'.join(KINDS)}")
+    return path, name, KINDS[kind_name]
+
+
+def load_bank(path: str) -> bytes:
     with open(path, "rb") as f:
         bank = f.read()
-
     if bank[:4] != BANK_MAGIC:
         sys.exit(f"{path} 不是 EEGF bank（开头是 {bank[:4]!r}，应该是 "
                  f"{BANK_MAGIC!r}）。\n"
                  f"  先编码：python tools/bank_from_file.py <图片或GIF> {path}")
+    return bank
 
-    payload = build_envelope(kind, name) + bank
-    kind_name = "静态图" if kind == KIND_IMAGE else "动画"
-    print(f"素材 {path}: bank {len(bank)} 字节 "
-          f"({len(bank) / 1024:.1f} KiB)，{kind_name}，名字 '{name}'")
-    print(f"  连信封共 {len(payload)} 字节")
+
+async def push(specs: list[str], default_kind: str, address: str | None,
+               chunk_size: int, do_erase: bool):
+    """一次连接里做完：可选的清空，然后按顺序推每个 bank。
+
+    合成一次连接不只是图快 —— 「先清空再传一批」本来就是一个操作。分成几次连接的话，
+    中间断掉会留下一台既没有旧素材也没有新素材的设备，而那个状态是脚本造成的，不是
+    用户要的。
+    """
+    # 全部先读完再连：一个文件路径打错，应该在连接之前就报出来。
+    items = []
+    for spec in specs:
+        path, name, kind = parse_spec(spec, default_kind)
+        if not os.path.isfile(path):
+            sys.exit(f"文件不存在: {path}")
+        bank = load_bank(path)
+        items.append((path, name, kind, bank))
+
+    if do_erase:
+        print("将先清空设备上的全部素材，然后传入下面这些：")
+    for path, name, kind, bank in items:
+        kind_name = "静态图" if kind == KIND_IMAGE else "动画"
+        print(f"  {name:<12} {kind_name}  {len(bank) / 1024:7.1f} KiB  {path}")
 
     address = await resolve_address(address)
     waiter = AckWaiter()
@@ -111,13 +158,25 @@ async def push(path: str, name: str, kind: int, address: str | None,
         chunk_size = fit_chunk(client, chunk_size)
         await client.start_notify(CTRL_UUID, waiter.handle)
 
-        ok, err, received = await transfer(client, waiter, payload, chunk_size,
-                                          target=TARGET_ASSET)
-        if not ok:
-            sys.exit(f"设备拒绝了素材: err=0x{err:04x} "
-                     f"(已收 {received} 字节){finish_hint(err)}")
+        if do_erase:
+            ok, err, _ = await erase(client, waiter, TARGET_ASSET)
+            if not ok:
+                sys.exit(f"清空失败: err=0x{err:04x}{finish_hint(err)}")
+            print("已清空，目录归零")
 
-        print(f"已提交，{received} 字节。设备上的素材目录已更新，不用重启。")
+        for idx, (path, name, kind, bank) in enumerate(items, 1):
+            payload = build_envelope(kind, name) + bank
+            print(f"\n[{idx}/{len(items)}] {name}  "
+                  f"连信封 {len(payload)} 字节")
+            ok, err, received = await transfer(client, waiter, payload,
+                                               chunk_size,
+                                               target=TARGET_ASSET)
+            if not ok:
+                sys.exit(f"设备拒绝了 {name}: err=0x{err:04x} "
+                         f"(已收 {received} 字节){finish_hint(err)}")
+            print(f"  已提交 {received} 字节")
+
+        print(f"\n{len(items)} 个素材全部提交，目录已更新，不用重启。")
         print("  首页左右滑动能看到新壁纸（或在 GIF 页看到新动画）。")
 
         await client.stop_notify(CTRL_UUID)
@@ -130,13 +189,16 @@ def finish_hint(err: int) -> str:
     信封校验（INVALID_ARG）、FINISH 的状态检查（INVALID_STATE）。别的码不猜。
     """
     hints = {
-        0x0101: "ESP_ERR_NO_MEM —— storage 分区放不下了。用 svc_assets_erase_all() "
-                "清空，或传小一点的素材",
+        0x0101: "ESP_ERR_NO_MEM —— storage 分区放不下了。用 --erase 清空，"
+                "或传小一点的素材",
         0x0102: "ESP_ERR_INVALID_ARG —— 信封没通过校验（magic 或 kind 不对）。"
                 "本脚本的 EENV 常量和 svc_assets.c 对不上了？",
-        0x0103: "ESP_ERR_INVALID_STATE —— 设备侧状态不对，多半是信封没收满就 FINISH 了",
+        0x0103: "ESP_ERR_INVALID_STATE —— 设备侧状态不对：信封没收满就 FINISH，"
+                "或者 ERASE 撞上了一次没收完的传输（先 ABORT 或重连）",
         0x0104: "ESP_ERR_INVALID_SIZE —— 声明长度和实际写入不符",
         0x0105: "ESP_ERR_NOT_FOUND —— 设备上找不到 storage 分区",
+        0x0106: "ESP_ERR_NOT_SUPPORTED —— 设备固件比脚本旧（没有 ERASE 命令，"
+                "或没有素材 sink）",
         0x010c: "ESP_ERR_NOT_FINISHED —— slot 表满了（16 个上限），空间可能还富裕。"
                 "这是格式限制，见 components/asset_store/README.md",
     }
@@ -155,28 +217,28 @@ async def main_async(args):
             print(f"{device.address}  {device.name}  RSSI {rssi}")
         return
 
-    if not args.bank:
-        sys.exit("要传的 bank 路径没给。用 --scan 只扫描。")
-    if not os.path.isfile(args.bank):
-        sys.exit(f"文件不存在: {args.bank}")
+    if not args.bank and not args.erase:
+        sys.exit("要传的 bank 路径没给。用 --erase 只清空，--scan 只扫描。")
 
-    # 名字默认取文件名，和 pack_assets.py 的规则一致。
-    name = args.name or os.path.splitext(os.path.basename(args.bank))[0]
-    await push(args.bank, name, KINDS[args.kind], args.address, args.chunk)
+    await push(args.bank, args.kind, args.address, args.chunk, args.erase)
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="通过 BLE 给 EEBadge 推送一个素材 bank",
+        description="通过 BLE 给 EEBadge 推送素材 bank（可先清空）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[1] if "Usage:" in __doc__ else None)
-    parser.add_argument("bank", nargs="?",
-                        help="EEGF bank，由 tools/bank_from_file.py 产生")
+    parser.add_argument("bank", nargs="*",
+                        help="EEGF bank，由 tools/bank_from_file.py 产生。"
+                             "可以给多个，也可以写 路径:名字:kind 覆盖单个的属性")
     parser.add_argument("--name",
                         help=f"素材名，最多 {NAME_LEN - 1} 字节 UTF-8"
-                             f"（默认取文件名）")
+                             f"（只对单个 bank 有效，多个时用 路径:名字 语法）")
     parser.add_argument("--kind", choices=tuple(KINDS), default="image",
-                        help="image = 静态壁纸，anim = 动画（默认 image）")
+                        help="默认 kind：image = 静态壁纸，anim = 动画。"
+                             "单个 bank 可用 路径::anim 覆盖")
+    parser.add_argument("--erase", action="store_true",
+                        help="传之前先清空设备上的全部素材（同一次连接里做完）")
     parser.add_argument("--address",
                         help="设备 BLE 地址，多块板子在场时用")
     parser.add_argument("--chunk", type=int, default=DEFAULT_CHUNK,
@@ -186,13 +248,21 @@ def main():
                         help="只扫描并列出设备，不传输")
     args = parser.parse_args()
 
+    # --name 只在单个 bank 时说得通：多个 bank 共用一个名字会得到几个同名 slot，
+    # 而目录不去重（只追加），结果是列表里几行一样的东西。
+    if args.name:
+        if len(args.bank) != 1:
+            sys.exit("--name 只能配一个 bank 用。多个的话写成 路径:名字")
+        args.bank = [f"{args.bank[0]}:{args.name}"]
+
     try:
         asyncio.run(main_async(args))
     except KeyboardInterrupt:
         # 直接退出即可：连接一断，设备端的 GAP disconnect 回调会 xfer_abort()，
         # 它转成 sink 的 abort，而目录表根本还没提交 —— flash 上只留下一段
         # 没人引用的字节，下次传输会覆盖。
-        print("\n已中断。设备会自己作废这次传输，旧素材不受影响。")
+        # 注意：如果 --erase 已经执行过，清空是已经落地的，不会因为中断而回滚。
+        print("\n已中断。设备会自己作废这次传输，已提交的素材不受影响。")
         sys.exit(130)
 
 

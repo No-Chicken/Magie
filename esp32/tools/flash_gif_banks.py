@@ -107,7 +107,8 @@ def main():
             raise SystemExit('--erase takes no bank arguments')
         # One 4 KiB sector is the erase granularity, and it is enough: killing
         # the magic in the first 4 bytes is what makes gif_bank_open() report
-        # NOT_FOUND. Erasing all 7 MB would take ~30 s for no added effect.
+        # NOT_FOUND. Erasing the whole 11 MB partition would take ~45 s for no
+        # added effect.
         print(f'storage @ 0x{part_off:x}: erasing first 4 KiB (bank header)')
         cmd = [sys.executable, '-m', 'esptool', '--chip', 'esp32s3',
                '--port', args.port, '--baud', args.baud,

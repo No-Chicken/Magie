@@ -14,4 +14,6 @@
 typedef enum {
     UI_NOTIFY_LANG_CHANGED = 1,   /*!< 界面语言已切换，需刷新文本与字体 */
     UI_NOTIFY_SETTINGS_CHANGED,   /*!< 设置项被非 UI 来源改变（暂无发送方） */
+    UI_NOTIFY_ASSETS_CHANGED,     /*!< 素材目录变了（蓝牙传进来一个/删掉一个），
+                                       显示素材的页面要丢掉解码缓存并重建 */
 } ui_notify_id_t;

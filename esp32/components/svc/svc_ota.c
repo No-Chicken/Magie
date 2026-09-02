@@ -218,6 +218,8 @@ static const ble_ota_sink_t s_sink = {
     .write  = sink_write,
     .finish = sink_finish,
     .abort  = sink_abort,
+    /* erase_all 刻意不填（= NULL）：擦掉 app 分区等于把设备变砖，而覆盖它正是
+       OTA 本来在做的事。对端发 ERASE 到 target 0 会收到 ESP_ERR_NOT_SUPPORTED。 */
     .ctx    = NULL,     /* 状态是本文件的 static，不需要 ctx */
 };
 

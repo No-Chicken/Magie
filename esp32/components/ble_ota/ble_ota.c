@@ -255,6 +255,38 @@ static esp_err_t ctrl_finish(void)
     return err;
 }
 
+/*
+ * ERASE：清空某个 target 的存储。
+ *
+ * 刻意不复用 START/FINISH 那套状态：清空不产生字节，没有块、没有 CRC、没有进度，
+ * 硬塞进传输状态机只会让「传输中」多一种不传输的含义。
+ *
+ * 传输进行中拒绝，而不是先 abort 再擦：那会让一条命令有两个副作用，而对端发
+ * ERASE 的时候多半并不知道还有一次传输没收完（比如上一次断连留下的）。让它先
+ * 显式 ABORT，意图才是清楚的。
+ */
+static esp_err_t ctrl_erase(const uint8_t *buf, uint16_t len)
+{
+    if (len != 1 + 1) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (s_xfer_active) {
+        ESP_LOGW(TAG, "erase refused: transfer in progress");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    uint8_t target = buf[1];
+    if (target >= BLE_OTA_TARGET_COUNT || !s_sink_valid[target] ||
+        s_sinks[target].erase_all == NULL) {
+        /* 三种情况合成一个答复，理由和 ctrl_start 里一样：对端能做的事相同。 */
+        ESP_LOGW(TAG, "erase target %u not available", target);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    ESP_LOGI(TAG, "erase target %u", target);
+    return s_sinks[target].erase_all(s_sinks[target].ctx);
+}
+
 static int ctrl_access(uint16_t conn_handle, uint16_t attr_handle,
                        struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
@@ -288,6 +320,9 @@ static int ctrl_access(uint16_t conn_handle, uint16_t attr_handle,
         break;
     case BLE_OTA_OP_VERIFY:
         err = ctrl_verify(buf, len);
+        break;
+    case BLE_OTA_OP_ERASE:
+        err = ctrl_erase(buf, len);
         break;
     default:
         ESP_LOGW(TAG, "unknown opcode 0x%02x", opcode);

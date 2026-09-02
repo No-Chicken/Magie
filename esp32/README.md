@@ -52,7 +52,7 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 └────────────────────────────────────────────────────────┘
 ```
 
-组件依赖（无环）：`main → {ui, app, svc, bsp_eebadge, app_bridge, asset_store}`；`ui → {bsp_eebadge(仅 display_lock/unlock), app_bridge, svc, lvgl}` + 私有 `{gif_player, asset_store}`；`app → {bsp_eebadge, app_bridge}`（`app` 暂未用到 `svc`，不声明用不到的依赖）；`svc → {bsp_eebadge, nvs_flash, esp_timer}`（`svc` 刻意不依赖 lvgl，也不依赖 app_bridge——本次没有任何代码发送 `APP_EVT_SETTINGS_CHANGED`）；`gif_player → asset_store` 之外还有 `{esp_partition, esp_new_jpeg, zlib}`；`app_bridge` 和 `asset_store` 都是叶子。**ui 与 app 互不依赖**，靠 app_bridge 解耦。
+组件依赖（无环）：`main → {ui, app, svc, bsp_eebadge, app_bridge, asset_store}`；`ui → {bsp_eebadge(仅 display_lock/unlock), app_bridge, svc, lvgl}` + 私有 `{gif_player, asset_store}`；`app → {bsp_eebadge, app_bridge}`（`app` 暂未用到 `svc`，不声明用不到的依赖）；`svc → asset_store` + 私有 `{bsp_eebadge, nvs_flash, esp_timer, ble_ota, app_update, app_bridge}`（`svc` 刻意**不依赖 lvgl**；`app_bridge` 那条是 `svc_assets` 广播 `APP_EVT_ASSETS_CHANGED` 用的，不成环因为 app_bridge 是叶子）；`gif_player → asset_store` 之外还有 `{esp_partition, esp_new_jpeg, zlib}`；`app_bridge` 和 `asset_store` 都是叶子。**ui 与 app 互不依赖**，靠 app_bridge 解耦。
 
 素材那两层是相邻而非从属的关系，这是有意的：`asset_store` 回答「分区里有几个素材、各自在哪」，`gif_player` 回答「offset 处那个 bank 怎么解」。分开的实际收益在写入侧 —— 蓝牙接收只需要目录、完全不需要解码器，合在一起会让一个只管收字节的模块被迫拖进 `esp_new_jpeg` + `zlib`。壁纸能走 `gif_player` 的解码路径是**格式**复用（静态图就是 `frames = 1` 的 bank），不构成职责归属。
 
@@ -106,7 +106,7 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 1. **UI 不许 poll `svc` 来拿会自己变的数据。** 那等于把 I2C 读搬进了 LVGL 任务，撞上 ui/README 硬性限制第 5 条（`build()` 里不做耗时操作）。会变的数据一律等 app 推过来。
 2. **`app` 不许直接调 UI 函数**，只能走 `app_bridge`（`ui` 与 `app` 互不依赖是靠这个维持的）。
 3. **任何层都不许绕过 BSP 直接碰 `i2c_master_*` / `gpio_*` / `i2s_*`。** 共享 I2C 总线的句柄故意是 BSP 私有的（`bsp_private.h`），六个器件挂在同一条总线上，谁都自己开一个 bus 就会冲突。
-4. **`svc` 不依赖 `app_bridge`**（现状，见 [components/svc/CMakeLists.txt](components/svc/CMakeLists.txt) 的注释）。哪天 svc 真要广播 `APP_EVT_SETTINGS_CHANGED`，这条才解除——但那时要重新确认不会形成环。
+4. ~~**`svc` 不依赖 `app_bridge`**~~ —— **这条已解除**：`svc_assets` 现在广播 `APP_EVT_ASSETS_CHANGED`（素材是在 BLE 任务里收完的，只有它知道目录变了，而首页必须丢掉解码缓存）。解除时按原定条件确认过不成环：`app_bridge` 只依赖 `esp_event` / `esp_timer`，不认识 `svc`。依赖边写在 `PRIV_REQUIRES` 里，因为它不出现在 svc 的任何公共头中。<br>仍然成立的是更强的那一条：**`svc` 不依赖 `lvgl`**。广播出去之后谁去动 widget、要不要取显示锁，都是 `ui.c` 的事。
 
 ### 新增一个外设时按什么顺序做
 
@@ -338,19 +338,23 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 | `nvs` | data/nvs | 0x9000 | 16 KB | 亮度/音量 + phy 校准 |
 | `otadata` | data/ota | 0xd000 | 8 KB | 下次从哪个槽启动 |
 | `phy_init` | data/phy | 0xf000 | 4 KB | 目前是死的（见 CSV 注释） |
-| `ota_0` | app | 0x10000 | 4 MB | app 槽 A |
-| `ota_1` | app | — | 4 MB | app 槽 B |
-| `storage` | data/spiffs | 0x810000 | 7 MB | 素材库：壁纸 + GIF（**不是文件系统**，见下） |
+| `ota_0` | app | 0x10000 | 2 MB | app 槽 A |
+| `ota_1` | app | 0x210000 | 2 MB | app 槽 B |
+| `storage` | data/spiffs | 0x410000 | 11 MB | 素材库：壁纸 + GIF（**不是文件系统**，见下） |
 
 几条不能随便改的约束（详细理由写在 CSV 的注释里，改之前先读那里）：
 
 - **`otadata` 必须正好 0x2000**：它是两个互为备份的扇区，写 `seq` 的时候掉电才不会变砖。
 - **app 分区必须 64 KB 对齐**：MMU 是按 64 KB 粒度把它映射到指令总线上的。data 分区只要 4 KB。
 - **两个 app 槽都必须落在 flash 前 16 MB 内**：这是可映射窗口的大小，所以 32 MB 板型（[partitions_32mb.csv](partitions/partitions_32mb.csv)）多出来的容量只能给 `storage`，不能给 app。
-- **刻意没有 `factory` 分区**：两个 4 MB 槽加一个 4 MB factory 装不进 16 MB。`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。
+- **刻意没有 `factory` 分区**：`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。缩到 2 MB 一槽之后 16 MB 其实装得下第三个槽了，但 factory 的用途（出厂固件兜底）已经由「双槽 + 失败回滚」覆盖，那 2 MB 给 `storage` 更值。
 - **改分区表之后必须 `idf.py erase-flash` 再整体烧一遍**：旧的 `otadata` 会指向一个已经不存在的偏移。
 
-4 MB 一槽的依据：当前 app 实测 1.38 MB（含 NimBLE），余量 66%。签名只在 app 末尾多一个 4 KB 块。三张壁纸从 app 里挪进 `storage` 之后，app 从 2.63 MB 降到这个数 —— 每张 466² 的 RGB565 编进固件是 2.7 MB 的十六进制数组源码、约 424 KB 的二进制，而 OTA 要传的字节数直接就是 app 大小。
+2 MB 一槽的依据：当前 app 实测 **1.41 MB**（含 NimBLE），余量 **29%**。签名只在 app 末尾多一个 4 KB 块。三张壁纸从 app 里挪进 `storage` 之后，app 从 2.63 MB 降到这个数 —— 每张 466² 的 RGB565 编进固件是 2.7 MB 的十六进制数组源码、约 424 KB 的二进制，而 OTA 要传的字节数直接就是 app 大小。
+
+> **曾经是 4 MB 一槽**，那是壁纸还编在固件里的时候（app 2.63 MB，余量 34%）。素材搬进 `storage` 之后 4 MB 的槽只用掉三分之一，而省下来的 4 MB 在素材侧是二十多张壁纸 —— 于是两个槽各让出 2 MB 全给了 `storage`（7 MB → 11 MB）。分区总量不变，末尾仍余 ~960 KB 未分配。
+>
+> 29% 的余量够不够：会明显长大的只有两处 —— 字体子集（加一个字号约 200 KB）和新页面（每个几 KB）。**app 涨过 1.8 MB 就该重新审这个数字**。再往下缩到 1.5 MB 是不行的，那时余量只剩 6%，一次字体改动就会链接失败。
 
 `storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：分区头 1 KB 是一张素材目录（magic `"EEAS"`，格式和容量上限见 [components/asset_store/README.md](components/asset_store/README.md)），后面依次排着各素材的裸 bank（magic `"EEGF"`，见 [components/gif_player/README.md](components/gif_player/README.md)）。壁纸和 GIF 混在同一张表里，靠 slot 的 `kind` 区分；静态图在格式上就是 `frames = 1` 的 bank，和动画共用同一条解码路径。目录和 bank 都由 `esp_partition_read()` 直接读，播放时按帧 mmap。subtype 保留 `spiffs` 只是因为改它要重新 `erase-flash`，而 IDF 对 data 分区的 subtype 除了 `nvs`/`ota`/`phy` 之外并不特殊对待。
 
@@ -365,7 +369,9 @@ python tools/flash_assets.py --port COM12 build/assets.bin
 
 **空盘是正常状态，不是故障**：出厂设备的 `storage` 就是空的（手机还没传过东西）。首页露出纯色底、不挂左右手势，GIF 页画占位文字，长按照样能退出。想手动回到这个状态：`python tools/flash_assets.py --port COM12 --erase`（只擦 0 号扇区）。
 
-**改过分区表就必须重烧素材**：`erase-flash` 会把这 7 MB 一起擦掉，而 app 起来后只会报「没有素材表」，不会告诉你是被擦了。
+**改过分区表就必须重烧素材**：`erase-flash` 会把这 11 MB 一起擦掉，而 app 起来后只会报「没有素材表」，不会告诉你是被擦了。
+
+**11 MB 之后真正的上限是 slot 数，不再是字节数。** 目录固定 16 个 slot（`ASSET_STORE_MAX_SLOTS`），而 11 MB 按实测压缩后 45~95 KiB 一张能放上百张 —— 也就是说现在会先撞到 16 这个数，剩下的空间用不上。放宽它要改 `ASSET_STORE_HDR_SIZE`（表长），那是 flash 上的格式变更，必须连带 bump version 并重烧素材，所以留到确实需要超过 16 个素材时再做。
 
 ### 签名私钥（不生成的话构建直接失败）
 
@@ -418,7 +424,7 @@ python tools/ota_push.py --scan                # 只看看在不在广播
 
 **这 25% 的差异全在空口，不在设备**：设备侧 sink（写 flash）每块恒定约 128 ms，两次都一样；变的是每包的空口时间。Windows 每次连接给的参数和当时的射频环境（距离、2.4 GHz 干扰）都不同，而本机只能*请求*连接间隔、给不给是对端说了算。所以把 38 KB/s 当下限、47 KB/s 当顺利时的水平比较实际。
 
-壁纸挪进 `storage` 之后镜像是 1.38 MB，按同样的 38–47 KB/s 折算约 **30–38 s**（这个数是折算的，没有单独实测过）。OTA 传的字节数就是 app 大小，所以以后往固件里编大块数据之前先想想这条：一张 466² 壁纸值 11 s。
+壁纸挪进 `storage` 之后镜像是 1.38 MB，实测 **36.2 s**（38.1 KB/s）。素材传输速率和载荷大小相关：546 KiB 素材 38.9 KB/s、81 KB 素材 48.1 KB/s —— **小载荷更快是因为固定开销（连接建立、MTU 协商、块 VERIFY 往返）摊得少**。OTA 传的字节数就是 app 大小，所以以后往固件里编大块数据之前先想想这条：一张 466² 壁纸值 11 s。
 
 设备侧在 FINISH 时打一行汇总，看的就是这个拆分：
 
@@ -601,10 +607,10 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 以下是目前已经想清楚方向、但还没有实现的框架改动，先记录下来，等对应功能真正要落地时再动手：
 
 - **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个占位成员（`reserved`，因为 C 不允许空结构体）——电量已经移去快照通道，这条队列暂时没有生产者。第一个真实生产者应该删掉占位成员，同时改成 `{ msg_type; union { ... }; }` 的形式：只有一个成员时那个 tag 是纯开销，有两个时它就是「消费者知道该读哪个字段」和「消费者靠猜」的区别——零到底是"这次没填"还是"真的是 0"，光看结构体分不出来。注意 IMU 和电量都**不属于**这个场景，它们走通道 3 的快照。**OTA 进度也不属于**——本来以为它会是第一个生产者，实现时按判据推翻了，理由见上面「进度为什么不走数据队列」。
-- **手机图传的 UI 侧**：空口和落盘已经做完了（见「蓝牙素材传输」），`tools/assets_push.py` 就是手机的测试替身。缺的是设备端的界面反馈：现在传素材要停在 OTA 页，而那一页画的是固件进度。`svc_assets_status_get()` 已经给了和 OTA 同构的快照，页面照抄画法即可。收完之后 `app_event_post()` 广播一个新事件（如 `APP_EVT_ASSETS_UPDATED`），页面在 handler 里（需要 `bsp_display_lock`）重新走一遍 `ui_wallpaper_unload()` + `load()`，走事件总线而非数据队列，因为这是低频状态变化通知。
+- **手机图传的 UI 侧**：空口和落盘已经做完了（见「蓝牙素材传输」），`tools/assets_push.py` 就是手机的测试替身。**刷新那半已经做完**：`svc_assets` 收完就 `app_event_post(APP_EVT_ASSETS_CHANGED)`，首页在 `on_notify` 里丢缓存重建（`rebuild_wallpapers()`），传完立刻能看到新壁纸。缺的只剩**传输中的进度页**：现在传素材要停在 OTA 页，而那一页画的是固件进度。`svc_assets_status_get()` 已经给了和 OTA 同构的快照，页面照抄画法即可。
   **编码必须在手机侧做**：设备只收打包好的 EEGF bank。让设备去解 JPEG/GIF 再压 zlib 是把手机的算力问题搬到 240 MHz 的芯片上，还要额外的 PSRAM 中转。
-- **`storage` 要不要上文件系统**：现在是一张固定 1 KB 的素材目录 + 顺序排列的裸 bank（见上面「分区布局」），够用是因为素材整块烧、整块读。等到蓝牙图传要**逐个**增删图片时才需要文件系统 —— 现在这个格式删中间一个 slot 就要把后面的全搬一遍。那时直接评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签，改它要重新 `erase-flash`（连带重烧素材），换文件系统的时候一起改就行。
-- **分区表缩到 2 MB 一槽**：app 现在 1.38 MB，4 MB 的槽用了 34%。缩到 2 MB 能给 `storage` 多让出 4 MB（7 MB → 11 MB），也就是二十多张壁纸的空间。要等蓝牙图传做完再动：改分区表必须 `erase-flash`，那会连带擦掉素材，而重烧素材的正常路径应该是手机传而不是接串口。
+- **`storage` 要不要上文件系统**：**逐个增删已经不需要它了** —— 删除走的是标记位（slot 的 `flags` 置 `DELETED`，一个字节都不搬），写入侧用 first-fit 把洞用回去（见 [components/asset_store/README.md](components/asset_store/README.md)）。这条 TODO 原来的理由是「删中间一个 slot 要把后面全搬一遍」，那个前提已经不成立。<br>剩下的唯一动机是**碎片**：first-fit 只在洞装得下时才用它，一串「删大图、传小图」之后会剩下若干用不上的碎洞，而当前没有 compaction。真遇到再评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签。
+- ~~**分区表缩到 2 MB 一槽**~~：**已做**，见「分区布局」。2 MB × 2 + 11 MB storage，app 余量 29%。留下的新上限是 slot 数（16 个），不再是字节数。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
   - ~~**音量 → `svc`**~~：已接通。[svc_settings.c](components/svc/svc_settings.c) 的 `svc_settings_volume_set()` 现在会调 `bsp_audio_set_volume()`。音频还没 init 过时这一步必然失败，按设计只警告、值照记（下次真出声时带上）——所以拖滑块永远不会白拖。
   - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。

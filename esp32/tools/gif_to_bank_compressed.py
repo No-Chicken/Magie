@@ -4,7 +4,8 @@
 Companion to gif_to_frames.py, which emits format 0 (raw RGB565). The raw
 format answered the refresh question on hardware -- 466x466 direct from flash
 runs at 37.5 fps -- and in doing so moved the bottleneck to capacity: 424 KiB
-per frame means the 7 MB storage partition holds 0.65 s of animation.
+per frame means the storage partition holds about a second of animation (0.65 s
+when it was 7 MB, ~1.0 s now that it is 11 MB) -- still nowhere near enough.
 
 Both formats here are variable-size per frame, which the format-0 layout cannot
 express (it finds a frame by multiplying). Hence bank version 2, which inserts

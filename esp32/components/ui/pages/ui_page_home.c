@@ -7,7 +7,10 @@
 #include "ui_notify.h"
 #include "ui_wallpaper.h"
 
-#include "sdkconfig.h"
+#include "esp_log.h"
+#include "svc_assets.h"
+
+static const char *TAG = "ui_page_home";
 
 #define SCREEN_W          (466)
 
@@ -29,6 +32,43 @@ static lv_obj_t *s_img_a;
 static lv_obj_t *s_img_b;
 static bool      s_sliding;
 
+/* 本页自己删的那次，广播回来时要跳过一遍。
+
+   svc_assets_delete() 会广播 APP_EVT_ASSETS_CHANGED —— 它必须广播，因为删除的
+   调用方不一定是本页。但本页删完是同步重建的（那条路知道 victim 编号，能停在正确
+   位置），于是紧接着的广播会让它再重建一次：白付两三张图约 150 ms 的解码，屏幕
+   上是一次说不清原因的停顿。
+
+   一次性标志而不是「比较张数」之类的推断：那类判断在「删一张同时又收到一张」时会
+   得出错的结论。 */
+static bool      s_skip_next_assets_notify;
+
+static uint16_t wrap_next(uint16_t idx)
+{
+    return (uint16_t)((idx + 1u) % s_wp_count);
+}
+
+static uint16_t wrap_prev(uint16_t idx)
+{
+    return (uint16_t)((idx + s_wp_count - 1u) % s_wp_count);
+}
+
+/* 把当前那张的两个邻居暖进解码缓存。
+
+   放在动画**结束之后**而不是开始之前：一张 466² 要解约 50 ms，而它跑在 LVGL
+   任务里，动画进行中调就是明摆着丢三帧。动画结束后屏幕是静止的，同样的 50 ms
+   看不出来 —— 而下一次滑动最早也要等用户再抬手一次。
+
+   张数少于 3 时会重复暖同一张，prefetch 自己判缓存命中，所以不用特殊处理。 */
+static void prefetch_neighbors(void)
+{
+    if (s_wp_count < 2) {
+        return;
+    }
+    ui_wallpaper_prefetch(wrap_next(s_wallpaper_idx));
+    ui_wallpaper_prefetch(wrap_prev(s_wallpaper_idx));
+}
+
 static void slide_done_cb(lv_anim_t *a)
 {
     (void)a;
@@ -37,6 +77,10 @@ static void slide_done_cb(lv_anim_t *a)
     s_img_a = s_img_b;
     s_img_b = tmp;
     s_sliding = false;
+
+    /* 顺着刚才的方向再暖一张。这是「相邻滑动永不等解码」的全部机制：连续往一个
+       方向划时，下一张总是在上一次动画结束时就已经解好了。 */
+    prefetch_neighbors();
 }
 
 static void slide_to(uint16_t next_idx, bool from_right)
@@ -44,10 +88,19 @@ static void slide_to(uint16_t next_idx, bool from_right)
     if (s_sliding || !s_img_a || !s_img_b) {
         return;
     }
+
+    /* 缓存里没有（跳着看，或者上一张解码失败）就在这里同步解，代价是这次滑动
+       前卡一下 —— 比不动好。解不出来（坏 bank）直接放弃这次切换：留在当前那张
+       比换成一个空的 lv_image 好，后者是一块纯色区域，看起来像屏幕坏了。 */
+    const lv_image_dsc_t *next = ui_wallpaper_at(next_idx);
+    if (!next) {
+        return;
+    }
+
     s_sliding = true;
     s_wallpaper_idx = next_idx;
 
-    lv_image_set_src(s_img_b, ui_wallpaper_at(next_idx));
+    lv_image_set_src(s_img_b, next);
     lv_lib_anim_slide_swap(s_img_a, s_img_b,
                            from_right ? SCREEN_W : -SCREEN_W,
                            SLIDE_MS, slide_done_cb);
@@ -81,10 +134,10 @@ static void gesture_cb(lv_event_t *e)
 
     switch (lv_indev_get_gesture_dir(indev)) {
     case LV_DIR_LEFT:   /* 手指往左划 -> 看下一张 */
-        slide_to((uint16_t)((s_wallpaper_idx + 1) % s_wp_count), true);
+        slide_to(wrap_next(s_wallpaper_idx), true);
         break;
     case LV_DIR_RIGHT:  /* 手指往右划 -> 看上一张 */
-        slide_to((uint16_t)((s_wallpaper_idx + s_wp_count - 1) % s_wp_count), false);
+        slide_to(wrap_prev(s_wallpaper_idx), false);
         break;
     default:
         break;
@@ -102,29 +155,137 @@ static void build_wallpapers(lv_obj_t *screen)
     s_sliding = false;
     s_wallpaper_idx = 0;
 
-    /* 解码在这里做而不是在 ui_init()：进出首页会重建，但壁纸是常驻的，
-       ui_wallpaper_load() 自己会先释放旧的，所以重复调用是安全且幂等的。
-       实测三张 466² 一共约 150 ms（open + decode + 搬一次 424 KiB），只在
-       首次建首页时付一次。 */
+    /* load 只数目录不解码（很便宜），所以进出首页重复调它没有代价。第一张的解码
+       发生在下面的 ui_wallpaper_at()，且如果它还在缓存里（从 GIF 页返回的情形）
+       连那次也省掉。 */
     s_wp_count = ui_wallpaper_load();
     if (s_wp_count == 0) {
         return;
     }
 
+    const lv_image_dsc_t *first = ui_wallpaper_at(s_wallpaper_idx);
+    if (!first) {
+        /* 第一张解不出来（坏 bank）。往后找一张能用的，全都不行才放弃 —— 16 张
+           里坏一张的时候，剩下的仍然该能看，比整个页面退化成纯色底好。 */
+        for (uint16_t i = 1; i < s_wp_count && !first; i++) {
+            first = ui_wallpaper_at(i);
+            if (first) {
+                s_wallpaper_idx = i;
+            }
+        }
+        if (!first) {
+            ESP_LOGW(TAG, "%u stills, none decodable", s_wp_count);
+            s_wp_count = 0;
+            return;
+        }
+    }
+
     s_img_a = lv_image_create(screen);
-    lv_image_set_src(s_img_a, ui_wallpaper_at(s_wallpaper_idx));
+    lv_image_set_src(s_img_a, first);
     lv_obj_set_align(s_img_a, LV_ALIGN_CENTER);
     lv_obj_set_x(s_img_a, 0);
     lv_obj_remove_flag(s_img_a, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     /* B 先停在屏幕右侧外面等着。 */
     s_img_b = lv_image_create(screen);
-    lv_image_set_src(s_img_b, ui_wallpaper_at(s_wallpaper_idx));
+    lv_image_set_src(s_img_b, first);
     lv_obj_set_align(s_img_b, LV_ALIGN_CENTER);
     lv_obj_set_x(s_img_b, SCREEN_W);
     lv_obj_remove_flag(s_img_b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_add_event_cb(screen, gesture_cb, LV_EVENT_GESTURE, NULL);
+
+    /* 邻居在这里就暖好，第一次滑动才不用等解码。建页时已经在付第一张的解码，
+       多两张让首页首次显示晚约 100 ms —— 而那段时间屏幕上是启动页的收尾动画。 */
+    prefetch_neighbors();
+}
+
+/*
+ * 素材目录变了之后，把两个 image 和手势回调整个重建一遍，并尽量停在 want_idx。
+ *
+ * 为什么必须重建而不是只 set_src：张数可能变成 0（删光了），那时该露纯色底而不是
+ * 留两个空 image；而且两个 image 此刻绑着 ui_wallpaper_invalidate() 刚释放掉的
+ * PSRAM，LVGL 下一次重绘就会读到野指针。
+ *
+ * want_idx 越界时退到最后一张。删掉一张之后停在原编号（也就是被删那张后面那张，
+ * 因为编号前移了）而不是回到第 0 张：连删几张时每次跳回开头会让这个操作很难用。
+ *
+ * 必须在 LVGL 任务里调。
+ */
+static void rebuild_wallpapers(uint16_t want_idx)
+{
+    lv_obj_t *screen = s_img_a ? lv_obj_get_parent(s_img_a) : lv_screen_active();
+
+    if (s_img_a) {
+        lv_obj_delete(s_img_a);
+        lv_obj_delete(s_img_b);
+        s_img_a = NULL;
+        s_img_b = NULL;
+        /* 手势回调挂在 screen 上，screen 没被销毁所以它还在。不摘掉的话
+           build_wallpapers 会再挂一份，表现是一次手势切两张。 */
+        lv_obj_remove_event_cb(screen, gesture_cb);
+    }
+
+    ui_wallpaper_invalidate();
+    build_wallpapers(screen);   /* 它自己会重挂 gesture_cb，并停在第 0 张 */
+
+    if (s_wp_count) {
+        uint16_t want = want_idx < s_wp_count ? want_idx
+                                             : (uint16_t)(s_wp_count - 1);
+        const lv_image_dsc_t *dsc = ui_wallpaper_at(want);
+        if (dsc) {
+            s_wallpaper_idx = want;
+            lv_image_set_src(s_img_a, dsc);
+            lv_image_set_src(s_img_b, dsc);
+            prefetch_neighbors();
+        }
+    }
+
+    /* 新建的两个 image 排在 screen 子对象的末尾，会盖住抽屉（build 里抽屉是后建
+       的，所以本来在它们上面）。挪回背景层，顺序和 build 一致。 */
+    if (s_img_a) {
+        lv_obj_move_background(s_img_b);
+        lv_obj_move_background(s_img_a);
+    }
+}
+
+/* ---------------- 删除入口（产品需求 3：只要接口可调用） ---------------- */
+
+uint16_t ui_page_home_wallpaper_index(void)
+{
+    return s_wallpaper_idx;
+}
+
+esp_err_t ui_page_home_delete_current_wallpaper(void)
+{
+    /* s_img_a 是「在首页上且有壁纸在显示」的判据：0 张时 build_wallpapers 直接
+       返回，两个 image 都没建。 */
+    if (!s_img_a) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    /* 动画进行中不删：s_wallpaper_idx 已经指向目标那张，而屏幕上还是旧的 ——
+       此刻「当前这张」是哪张说不清楚。等 250 ms 的事。 */
+    if (s_sliding) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    uint16_t victim = s_wallpaper_idx;
+
+    /* 先立起标志再删：广播是同步投递的（esp_event 从调用者的任务里直接走到
+       handler），所以 svc_assets_delete_nth_of_kind() 返回之前 on_notify 可能
+       已经跑完了。删完再置标志就晚了。 */
+    s_skip_next_assets_notify = true;
+    esp_err_t err = svc_assets_delete_nth_of_kind(ASSET_KIND_IMAGE, victim);
+    if (err != ESP_OK) {
+        /* 没删成也就没广播，标志得自己收回来，否则下一次真的「素材变了」会被吃掉。 */
+        s_skip_next_assets_notify = false;
+        ESP_LOGW(TAG, "delete #%u failed: %s", victim, esp_err_to_name(err));
+        return err;
+    }
+
+    rebuild_wallpapers(victim);
+    ESP_LOGI(TAG, "wallpaper #%u deleted, %u left", victim, s_wp_count);
+    return ESP_OK;
 }
 
 /* 长按 -> GIF 页。用 push 而不是 goto，这样 GIF 页长按退出时 pop 就能回到
@@ -173,6 +334,7 @@ static void destroy(void)
     s_img_a = NULL;
     s_img_b = NULL;
     s_sliding = false;
+    s_skip_next_assets_notify = false;
     /* 解好的壁纸**不**在这里释放：它们是常驻的，下次建首页 ui_wallpaper_load()
        直接复用（否则每次从 GIF 页返回都要重解约 150 ms）。1.27 MB 常占，换的是
        首页进出零解码。真要换图的路径是显式的 unload + load。 */
@@ -182,6 +344,25 @@ static void destroy(void)
 static void on_notify(int id, const void *data)
 {
     (void)data;
+
+    if (id == UI_NOTIFY_ASSETS_CHANGED) {
+        /* 蓝牙传进来一张新壁纸（或删掉了一张）。和删除路径要做的事完全一样，
+           复用同一个重建函数。停在原编号：新素材追加在末尾，用户眼前那张编号
+           没变；而它自己会处理「0 张 -> 刚传进第一张」（那时 s_img_a 是 NULL，
+           重建后就有了）。
+
+           动画进行中不重建：两个 image 正被 lv_anim 平移，删掉它们等于让动画写
+           野指针。跳过这一次，等下次进首页 build 时会读到新目录。 */
+        if (s_skip_next_assets_notify) {
+            s_skip_next_assets_notify = false;   /* 本页刚删的那次，已经重建过了 */
+            return;
+        }
+        if (!s_sliding) {
+            rebuild_wallpapers(s_wallpaper_idx);
+        }
+        return;
+    }
+
     if (id != UI_NOTIFY_LANG_CHANGED) {
         return;
     }

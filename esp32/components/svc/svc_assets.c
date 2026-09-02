@@ -29,6 +29,15 @@
  *
  * 声明长度不可信怎么办：write 里仍然逐块检查有没有超出擦好的范围，超了就报错 ——
  * 对端谎报长度的结果是传输失败，而不是写到别人的地盘上。
+ *
+ * ── 4. 落点由 asset_store_alloc() 挑，不是「追加到末尾」──────────────────
+ * 支持删除单个素材之后，「末尾」不再是唯一的空处：删掉中间一个会留下一个洞，而
+ * 一直追加到末尾就等于那块空间永远收不回来。所以落点交给 asset_store_alloc()
+ * （best-fit 挑洞，见 asset_store.h），这里只负责在它给出的区间里擦和写。
+ *
+ * 表的写回也一起交出去了（asset_store_commit）：那段「读整个 0 号扇区 -> 改表 ->
+ * 擦 -> 分两趟写、magic 最后落地」的逻辑，删除路径需要一模一样的一份，留在这里
+ * 就得有两份。
  */
 #include <inttypes.h>
 #include <stdlib.h>
@@ -37,6 +46,7 @@
 #include "svc_assets.h"
 #include "svc_assets_internal.h"
 
+#include "app_bridge.h"
 #include "asset_store.h"
 #include "esp_log.h"
 #include "esp_partition.h"
@@ -146,33 +156,29 @@ static esp_err_t sink_begin(void *ctx, uint32_t total_len)
         return fail(ESP_ERR_NOT_FOUND);
     }
 
-    /* 落点 = 现有内容的末尾。asset_store_free_bytes() 算的是同一个边界，
-       所以上面的 can_fit 和这里的 cursor 不会打架。 */
-    s_bank_off = s_part->size - asset_store_free_bytes();
+    /* 落点交给 asset_store：它按 best-fit 挑一个装得下的洞，没有洞才用尾部剩余。
+       返回的 [off, limit) 已经按扇区对齐过，所以擦这个范围永远碰不到别的 bank
+       或目录表 —— 这里不需要再做任何对齐修正。 */
+    uint32_t off = 0, limit = 0;
+    err = asset_store_alloc(bank_bytes, &off, &limit);
+    if (err != ESP_OK) {
+        return fail(err);
+    }
+    s_bank_off = off;
 
-    /* 按声明长度一次擦完（向上取到扇区边界）。理由见文件头第 3 条。 */
+    /* 只擦要用到的那部分，不是整个洞：洞可能是几 MB 的尾部剩余，而擦除是同步的
+       （11 MB 要好几秒），那期间对端已经在等 START 的 ACK 了。 */
     uint32_t erase_end = (s_bank_off + bank_bytes + 4095u) & ~4095u;
-    if (erase_end > s_part->size) {
-        erase_end = s_part->size;
-    }
-    uint32_t erase_from = s_bank_off & ~4095u;
-    /* erase_from 向下取整可能碰到上一个 bank 的尾巴所在的扇区。这里不会：
-       asset_store 让每个 bank 都按 64 对齐，而 free_bytes() 返回的边界同样是
-       对齐过的 —— 但 64 对齐不等于 4096 对齐，所以还是要挡一下。 */
-    if (erase_from < s_bank_off) {
-        /* 落点在扇区中间：那个扇区里前半段是别人的数据，不能擦。改成从下一个
-           扇区开始写，代价是浪费不到 4 KiB —— 比「为了省 4 KiB 去做读-改-写」
-           简单得多，而 7 MB 的分区里这点浪费无关紧要。 */
-        s_bank_off = erase_from + 4096u;
-        erase_from = s_bank_off;
-        erase_end  = (s_bank_off + bank_bytes + 4095u) & ~4095u;
-        if (erase_end > s_part->size) {
-            ESP_LOGE(TAG, "no room after sector align");
-            return fail(ESP_ERR_NO_MEM);
-        }
+    if (erase_end > limit) {
+        /* 对齐后超出洞的末尾。alloc 保证 limit - off >= bank_bytes 且两端都在
+           扇区边界上，所以这条走不到 —— 留着是因为越界擦除会打坏邻居的 bank，
+           而那种损坏要到播放时才暴露。 */
+        ESP_LOGE(TAG, "erase end 0x%06" PRIx32 " past hole limit 0x%06" PRIx32,
+                 erase_end, limit);
+        return fail(ESP_ERR_NO_MEM);
     }
 
-    err = esp_partition_erase_range(s_part, erase_from, erase_end - erase_from);
+    err = esp_partition_erase_range(s_part, s_bank_off, erase_end - s_bank_off);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "erase failed: %s", esp_err_to_name(err));
         return fail(err);
@@ -261,15 +267,11 @@ static esp_err_t sink_write(void *ctx, const void *data, size_t len)
 }
 
 /*
- * 提交：把新 slot 追加到目录表，然后整表写回 0 号扇区。
+ * 提交：把新 slot 登记进目录。
  *
- * 顺序在这个函数里是全部要点：读旧表 -> 在内存里加一行 -> 擦 0 号扇区 -> 写回。
- * magic 随整表一起落地，所以「擦完还没写回」这个窗口里 flash 的状态是「没有素材」
- * ——退化成出厂空盘，固件本来就处理这个状态。窗口本身只有一次扇区写入的时间。
- *
- * 代价是这个窗口里掉电会丢掉**之前**的目录（bank 的字节还在，但没人引用了）。
- * 要消掉它得做双份表 + 序号（otadata 那套做法），而素材不是启动必需品、重传一次
- * 就能恢复，不值这个复杂度。固件升级那边是另一回事，那里 IDF 已经替我们做了。
+ * 表的写回全在 asset_store_commit() 里（原子性、读整扇区、magic 最后落地那一套），
+ * 这里只做本模块能判断的三件事：信封收满了吗、bank 有没有字节、以及把信封里的
+ * kind/name 交出去。删除路径要用同样的写回逻辑，所以它不该留在这个文件里。
  */
 static esp_err_t sink_finish(void *ctx)
 {
@@ -286,71 +288,21 @@ static esp_err_t sink_finish(void *ctx)
         return fail(ESP_ERR_INVALID_SIZE);
     }
 
-    /* 旧表从内存里那份拿（asset_store_get），不重新读 flash：它就是 flash 的
-       镜像，而重读一次除了多一次 I/O 没有任何区别。 */
-    const asset_store_t *cur = asset_store_get();
-    uint16_t count = cur->count;
-    if (count >= ASSET_STORE_MAX_SLOTS) {
-        /* begin 里查过一次，这里再查是因为两次之间可能插进了别的传输。 */
-        return fail(ESP_ERR_NOT_FINISHED);
-    }
-
-    /* 整张表在栈上拼会占 1 KiB，而这里跑在 NimBLE host 任务的栈上（12 KB，
-       finish 路径上固件那边还要用 8 KB 做验签）—— 走堆。 */
-    uint8_t *tbl = calloc(1, ASSET_STORE_HDR_SIZE);
-    if (tbl == NULL) {
-        return fail(ESP_ERR_NO_MEM);
-    }
-
-    /* 头：magic 现在就填进内存里的这份，它要到最后一次 esp_partition_write
-       才真的落 flash —— 整表一次写完，所以 magic 和它担保的内容是同时落地的。 */
-    uint32_t magic = ASSET_STORE_MAGIC;
-    uint16_t ver   = ASSET_STORE_VERSION;
-    uint16_t nc    = (uint16_t)(count + 1);
-    memcpy(tbl + 0, &magic, sizeof(magic));
-    memcpy(tbl + 4, &ver,   sizeof(ver));
-    memcpy(tbl + 6, &nc,    sizeof(nc));
-
-    /* 已有的 slot 原样搬过去。 */
-    for (uint16_t i = 0; i < count; i++) {
-        uint8_t *sl = tbl + 12 + (size_t)i * ASSET_STORE_SLOT_SIZE;
-        memcpy(sl + 0, &cur->slots[i].offset, sizeof(uint32_t));
-        memcpy(sl + 4, &cur->slots[i].length, sizeof(uint32_t));
-        sl[8] = cur->slots[i].kind;
-        memcpy(sl + 10, cur->slots[i].name, ASSET_STORE_NAME_LEN);
-    }
-
-    /* 新的那一行。 */
-    uint8_t *sl = tbl + 12 + (size_t)count * ASSET_STORE_SLOT_SIZE;
-    memcpy(sl + 0, &s_bank_off, sizeof(uint32_t));
-    memcpy(sl + 4, &bank_len,   sizeof(uint32_t));
-    sl[8] = s_env[ENVELOPE_OFF_KIND];
-    memcpy(sl + 10, s_env + ENVELOPE_OFF_NAME, ASSET_STORE_NAME_LEN);
-    sl[10 + ASSET_STORE_NAME_LEN - 1] = '\0';
-
-    esp_err_t err = esp_partition_erase_range(s_part, 0, 4096);
-    if (err == ESP_OK) {
-        err = esp_partition_write(s_part, 0, tbl, ASSET_STORE_HDR_SIZE);
-    }
-    free(tbl);
-
+    esp_err_t err = asset_store_commit(
+        s_bank_off, bank_len, (asset_kind_t)s_env[ENVELOPE_OFF_KIND],
+        (const char *)(s_env + ENVELOPE_OFF_NAME));
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "table commit failed: %s", esp_err_to_name(err));
         return fail(err);
     }
-
-    /* 重读一次，让 asset_store_get() 立刻反映新目录 —— 否则 UI 要等下次重启
-       才看得到刚传进来的图。 */
-    asset_store_init();
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_state = SVC_ASSETS_STATE_SUCCESS;
     s_err   = ESP_OK;
     xSemaphoreGive(s_lock);
 
-    ESP_LOGI(TAG, "committed slot %u: '%s' %" PRIu32 " bytes at +0x%06" PRIx32,
-             count, (const char *)(s_env + ENVELOPE_OFF_NAME),
-             bank_len, s_bank_off);
+    /* 目录已经落盘，告诉显示素材的页面重读。放在解锁之后：投递会同步走到
+       UI 的 handler，那边要取显示锁，不该在持有本模块的锁时进去。 */
+    app_event_post(APP_EVT_ASSETS_CHANGED, NULL, 0);
     return ESP_OK;
 }
 
@@ -371,12 +323,36 @@ static void sink_abort(void *ctx)
     xSemaphoreGive(s_lock);
 }
 
+/* ERASE 的接收方。ble_ota 保证传输进行中不会调到这里。
+
+   状态一并复位成 IDLE：清空之后 UI 上不该还挂着上一次传输的「成功」——那条消息
+   指的素材已经不存在了。 */
+static esp_err_t sink_erase_all(void *ctx)
+{
+    (void)ctx;
+    esp_err_t err = svc_assets_erase_all();
+    if (err != ESP_OK) {
+        return fail(err);
+    }
+    if (ensure_ready()) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_state    = SVC_ASSETS_STATE_IDLE;
+        s_received = 0;
+        s_total    = 0;
+        s_err      = ESP_OK;
+        xSemaphoreGive(s_lock);
+    }
+    ESP_LOGI(TAG, "all assets erased");
+    return ESP_OK;
+}
+
 static const ble_ota_sink_t s_sink = {
-    .begin  = sink_begin,
-    .write  = sink_write,
-    .finish = sink_finish,
-    .abort  = sink_abort,
-    .ctx    = NULL,     /* 状态是本文件的 static，不需要 ctx */
+    .begin     = sink_begin,
+    .write     = sink_write,
+    .finish    = sink_finish,
+    .abort     = sink_abort,
+    .erase_all = sink_erase_all,
+    .ctx       = NULL,     /* 状态是本文件的 static，不需要 ctx */
 };
 
 const ble_ota_sink_t *svc_assets_sink(void)
@@ -416,5 +392,55 @@ esp_err_t svc_assets_erase_all(void)
     }
     /* 让内存里那份跟着变成空表，否则 UI 还会显示已经不存在的素材。 */
     asset_store_init();
+    app_event_post(APP_EVT_ASSETS_CHANGED, NULL, 0);
+    return ESP_OK;
+}
+
+esp_err_t svc_assets_delete(uint16_t index)
+{
+    /* 传输进行中不许删：那次传输的落点是 asset_store_alloc() 在删除之前算的，
+       删掉一行会让洞的边界变化，而 s_bank_off / s_erased_end 已经定下来了。
+       更糟的是 sink_finish 走的 asset_store_commit() 会用变化后的表 —— 结果是
+       一个指向已被重新分配区域的 slot。让用户先等传完（或断连），几十秒的事。 */
+    if (s_ready) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        bool busy = (s_state == SVC_ASSETS_STATE_RECEIVING);
+        xSemaphoreGive(s_lock);
+        if (busy) {
+            ESP_LOGW(TAG, "delete refused: transfer in progress");
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
+    esp_err_t err = asset_store_delete(index);
+    if (err == ESP_OK) {
+        /* 和收完一个素材走同一条广播：删除的调用方可能是 UI（它自己知道要重建），
+           也可能不是，而其它显示素材的页面无论如何都要被告知。让「目录变了」只有
+           一个出口，页面那边也就只有一条刷新路径。 */
+        app_event_post(APP_EVT_ASSETS_CHANGED, NULL, 0);
+    }
+    return err;
+}
+
+esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t n)
+{
+    uint16_t idx = asset_store_index_of_kind(asset_store_get(), kind, n);
+    if (idx == UINT16_MAX) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    return svc_assets_delete(idx);
+}
+
+esp_err_t svc_assets_capacity_get(svc_assets_capacity_t *out)
+{
+    if (out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out = (svc_assets_capacity_t){
+        .total        = asset_store_total_bytes(),
+        .free_total   = asset_store_free_bytes(),
+        .free_largest = asset_store_largest_free_block(),
+        .used_slots   = asset_store_get()->count,
+        .max_slots    = ASSET_STORE_MAX_SLOTS,
+    };
     return ESP_OK;
 }

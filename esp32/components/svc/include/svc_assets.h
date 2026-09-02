@@ -38,6 +38,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "asset_store.h"
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -73,10 +74,54 @@ esp_err_t svc_assets_status_get(svc_assets_status_t *out);
  * 只擦目录的 0 号扇区（asset_store_erase_all），并顺带重读一次内存里的目录，
  * 所以调用之后 asset_store_get() 立刻反映新状态。
  *
- * 这是当前唯一的回收路径：格式不支持删除单个素材（理由见
- * components/asset_store/README.md）。所以 UI 上必须问一次「确定全删？」。
+ * 和 svc_assets_delete() 的分工：删单个是常规操作，这个是「重来」—— 碎片化到
+ * 装不下任何素材时唯一的出路，也是换整套素材时最省的做法。UI 上要问一次「确定
+ * 全删？」，因为它不可撤销。
  */
 esp_err_t svc_assets_erase_all(void);
+
+/**
+ * @brief 删掉第 index 个素材（表下标）。给 UI 的删除入口用。
+ *
+ * flash 上的字节不搬，那块空间变成一个空洞，下一次蓝牙传输会优先填进去 ——
+ * 碎片回收就是这样发生的，没有单独的「整理」动作。细节和取舍见
+ * asset_store_delete()。
+ *
+ * 成功后内存里的目录已经同步，UI 重建页面就能看到变化；常驻在 PSRAM 里的壁纸
+ * 需要调用方自己 ui_wallpaper_unload() 再 load 一次（那份是解码结果的缓存，
+ * 和目录是两回事）。
+ *
+ * @return ESP_OK；ESP_ERR_INVALID_ARG 下标越界；
+ *         ESP_ERR_INVALID_STATE 正在收素材（先等传完或断连）
+ */
+esp_err_t svc_assets_delete(uint16_t index);
+
+/**
+ * @brief 删掉「第 n 个某类型」。UI 的坐标系是这个，不是表下标。
+ *
+ * 壁纸页知道的是「当前显示的是第 2 张图片」，而图片和动画混在同一张表里，
+ * 两个编号不相等。转换在 asset_store_index_of_kind() 里。
+ *
+ * @return ESP_OK；ESP_ERR_NOT_FOUND 该类型没有第 n 个；其余同 svc_assets_delete()
+ */
+esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t n);
+
+/** 存储用量快照。给设置页显示「还能放多少」。 */
+typedef struct {
+    uint32_t total;         /*!< storage 分区总字节 */
+    uint32_t free_total;    /*!< 所有空洞加尾部剩余的总和 */
+    uint32_t free_largest;  /*!< 最大的一块连续空闲 = 现在最多能收多大的素材 */
+    uint16_t used_slots;
+    uint16_t max_slots;
+} svc_assets_capacity_t;
+
+/**
+ * @brief 读存储用量。纯内存计算（遍历 16 个 slot），可从 LVGL 定时器里调。
+ *
+ * free_total 和 free_largest 差得多就说明碎片化了 —— 显示时该以 free_largest
+ * 为准（「最大可放 X」），因为那才是下一次传输真正的上限。
+ */
+esp_err_t svc_assets_capacity_get(svc_assets_capacity_t *out);
 
 #ifdef __cplusplus
 }

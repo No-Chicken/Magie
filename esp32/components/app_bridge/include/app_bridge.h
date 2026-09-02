@@ -96,6 +96,11 @@ typedef enum {
          固件根本看不到。 */
     APP_EVT_BUTTON_POWER,
     APP_EVT_SHAKE,              /*!< IMU 检测到一次有意的摇动 */
+    /*!< 素材目录变了：蓝牙收完一个素材，或者设备端删掉一个。
+         没有 payload —— 关心的页面本来就要重读整个目录（缓存按「第 n 张」索引，
+         增删一个会让后面所有编号挪位），知道是哪一个也没用。
+         由 svc_assets 在目录落盘之后投递。 */
+    APP_EVT_ASSETS_CHANGED,
 } app_event_id_t;
 
 /**

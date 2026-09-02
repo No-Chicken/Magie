@@ -40,6 +40,12 @@
  * gif_bank_open(slot->offset) 可以直接调，不需要谁记得再加 1024。表本身的大小
  * 因此变成了纯粹的内部细节，将来把表扩到 2 KiB 也不影响已经烧进去的 slot。
  *
+ * **表里的顺序和 flash 上的地址顺序没有绑定。** pack_assets.py 恰好是顺序写的，
+ * 但 asset_store_delete() 之后就不再成立：删掉中间一行会留下一个洞，而下一次
+ * asset_store_alloc() 会把新 bank 放进那个洞里，于是它在表里排在最后、地址上却在
+ * 前面。任何「按 offset 递增」的假设都必须自己先排序（见 asset_store.c 的
+ * collect_extents）。
+ *
  * ── 原子性：magic 必须最后写 ────────────────────────────────────────────────
  * gif_bank_open() 的注释里已经点明它挡不住「头完整、payload 残缺」的 bank ——
  * 残缺部分仍在分区范围内，长度校验看不出来。asset_store 是同一个问题的上一层：
@@ -121,6 +127,15 @@ uint16_t asset_store_count_of_kind(const asset_store_t *store,
                                    asset_kind_t kind);
 
 /**
+ * @brief 「第 n 个某类型」在表里的下标，给 asset_store_delete() 用。
+ *
+ * UI 的坐标系是「第 2 张壁纸」，而删除的坐标系是表下标 —— 两者在混排的表里
+ * 不相等。找不到返回 UINT16_MAX。
+ */
+uint16_t asset_store_index_of_kind(const asset_store_t *store,
+                                   asset_kind_t kind, uint16_t n);
+
+/**
  * @brief 开机读一次目录并记下来，之后 asset_store_get() 都拿这一份。
  *
  * 有这个单例是因为要用目录的地方不止一个（壁纸页、GIF 页，将来还有选择 UI 和
@@ -142,34 +157,53 @@ esp_err_t asset_store_init(void);
  */
 const asset_store_t *asset_store_get(void);
 
-/* ── 容量 ─────────────────────────────────────────────────────────────────────
+/* ── 容量与分配 ───────────────────────────────────────────────────────────────
  *
  * 存在的理由是「手机传图传到一半才发现放不下」是最差的失败方式：编码在手机侧做，
  * 传输要几十秒，而失败的原因（满了）在第一个字节之前就已经确定了。所以接收侧
- * 必须能在 START 阶段就回绝，这两个函数是那个判断的输入。
+ * 必须能在 START 阶段就回绝，这几个函数是那个判断的输入。
  *
  * 三个上限，先撞到哪个取决于素材大小 —— 按 466² zlib 静态图约 90 KiB 实测值算：
  *
- *     flash（7 MB 分区）          还能放约 75 张
- *     slot 表（ASSET_STORE_MAX_SLOTS）  16 张
- *     常驻解码（UI_WALLPAPER_MAX）      当前 3 张，PSRAM 理论上限 13 张
+ *     flash（11 MB 分区）               还能放约 120 张
+ *     slot 表（ASSET_STORE_MAX_SLOTS）  16 张   <- 现在一定是这个先满
  *
- * 所以 flash 几乎永远不是先撞到的那面墙。检查容量时必须两个都问，只看字节数会
- * 让「表满了但空间还很多」变成一次没有解释的失败。
+ * 所以 flash 几乎永远不是先撞到的那面墙，11 MB 之后更是如此。检查容量时必须两个
+ * 都问，只看字节数会让「表满了但空间还很多」变成一次没有解释的失败。
+ *
+ * 曾经还有第三个上限（壁纸「全部常驻解码」的张数），它已经不存在了：ui_wallpaper
+ * 换成了滑动窗口缓存，目录里有多少张就能显示多少张，常驻的固定是 3 张。
+ *
+ * ── 有洞之后：两个「空闲」不再是一个数 ──────────────────────────────────────
+ * asset_store_delete() 之后中间会留下空洞，于是「总共还空着多少」和「最大的一块
+ * 连续空闲有多大」不再相等。能不能收下一个 bank 只由后者决定 —— 一个 bank 必须
+ * 连续存放（gif_bank 是 mmap 一整段），不能拆开塞进两个洞。所以：
+ *
+ *     asset_store_free_bytes()          给 UI 显示「还剩多少」
+ *     asset_store_largest_free_block()  决定「这张图收不收」
+ *
+ * 前者永远 >= 后者。两者差得多就说明碎片化了，UI 可以据此提示「整理」。
  */
 
 /** @brief storage 分区总字节数。 */
 uint32_t asset_store_total_bytes(void);
 
 /**
- * @brief 还能写多少字节。
+ * @brief 所有空洞加上尾部剩余，总共还空着多少字节。
  *
- * 算法是「分区尾 - 最后一个 bank 的末尾」，也就是把空间当作只能顺序追加。
- * 不做空洞合并是因为当前格式没有删除操作（见 asset_store_erase_all() 的注释）：
- * 目录只增不减，所以中间不会有洞。哪天真的支持单个删除了，这个函数的语义得跟着
- * 改成「最大可追加块」，而不是简单的总空闲量 —— 那两个数在有洞时不相等。
+ * 给 UI 显示用。**不要**用它判断一个 bank 放不放得下 —— 碎片化时这个数会比任何
+ * 单个洞都大，用它做判断的结果是「说放得下，然后写到一半发现挤不进去」。
+ * 那个判断用 asset_store_largest_free_block() 或 asset_store_can_fit()。
  */
 uint32_t asset_store_free_bytes(void);
+
+/**
+ * @brief 最大的一块连续空闲有多大，也就是「现在最多能收多大的 bank」。
+ *
+ * 已经扣掉了扇区对齐的损耗（见 asset_store_alloc()），所以这个数可以直接和
+ * bank 字节数比较，不需要调用方再留余量。
+ */
+uint32_t asset_store_largest_free_block(void);
 
 /** @brief 还有几个 slot 可用（ASSET_STORE_MAX_SLOTS - count）。 */
 uint16_t asset_store_free_slots(void);
@@ -187,20 +221,91 @@ uint16_t asset_store_free_slots(void);
 esp_err_t asset_store_can_fit(uint32_t bank_bytes);
 
 /**
+ * @brief 给一个新 bank 挑落点，返回可以直接擦写的区间。
+ *
+ * 这是空洞回收的全部实现。策略是 **best-fit**：在所有空洞里挑最小的那个装得下的，
+ * 都装不下就用尾部剩余。挑最小而不是第一个（first-fit）的理由是 slot 只有 16 个 ——
+ * 洞的数量本来就很少，遍历的代价可以忽略，而 best-fit 会把大洞留给大素材，
+ * 让「删掉一张壁纸、换一个动画进去」这种真实操作更容易成功。
+ *
+ * @param bank_bytes 要写入的字节数
+ * @param out_offset 落点（分区内绝对偏移），已按 4 KiB 对齐
+ * @param out_limit  可安全擦除到哪（不含）。调用方擦 [offset, limit) 里够用的
+ *                   部分，绝不会碰到别的 bank 或目录表
+ * @return ESP_OK；ESP_ERR_NO_MEM 没有一块连续空闲装得下；
+ *         ESP_ERR_NOT_FINISHED slot 表满了；ESP_ERR_NOT_FOUND 找不到分区
+ *
+ * **落点按扇区（4 KiB）而不是 ASSET_STORE_ALIGN（64）对齐。** 代价是每个素材最多
+ * 浪费 4 KiB（16 个 slot 满打满算 64 KiB，占 11 MB 的 0.6%），换到的是「擦除一个
+ * bank 的区域永远不会碰到邻居」这个不变量 —— 没有它，删除和写入都要做读-改-写
+ * 才能保住同扇区里别人的字节，而那正是实测踩过的一类 bug（见 svc_assets.c 里
+ * sink_finish 关于 0 号扇区的注释）。64 对齐仍然成立，因为 4096 是 64 的倍数。
+ *
+ * 串口烧进去的旧布局（pack_assets.py 把第一个 bank 放在 1024）不受影响：本函数
+ * 只决定**新** bank 放哪，已有的 bank 一个字节都不动。它挑洞时会把洞的两端分别
+ * 向上/向下取到扇区边界，所以即使邻居没对齐也不会被擦到。
+ */
+esp_err_t asset_store_alloc(uint32_t bank_bytes, uint32_t *out_offset,
+                            uint32_t *out_limit);
+
+/**
+ * @brief 把一个已经写好的 bank 登记进目录，并落 flash。
+ *
+ * 调用前 [offset, offset+length) 里必须已经是完整的 bank 字节 —— 本函数只改目录表，
+ * 不搬也不校验 payload。offset 应当来自 asset_store_alloc()。
+ *
+ * 写入顺序是 magic 最后落地（见文件头「原子性」），所以这个函数被打断的结果是
+ * 「回到出厂空盘」而不是「表有效但内容是垃圾」。代价是会丢掉**之前**已登记的素材，
+ * 这是刻意接受的：素材不是启动必需品，重传一次就回来了，而消掉这个窗口要做
+ * 双份表 + 序号（otadata 那套），不值这个复杂度。
+ *
+ * 成功后内存里那份目录已经同步更新，不需要再调 asset_store_init()。
+ *
+ * @return ESP_OK；ESP_ERR_NOT_FINISHED 表满；ESP_ERR_INVALID_ARG 参数越界或
+ *         kind 不认识；ESP_ERR_INVALID_SIZE 和已有的 bank 重叠
+ */
+esp_err_t asset_store_commit(uint32_t offset, uint32_t length,
+                             asset_kind_t kind, const char *name);
+
+/**
+ * @brief 删掉第 index 个素材（表下标，不是「第 n 张图」）。
+ *
+ * 只重写目录表：那一行从表里去掉，后面的行往前挪一格，count 减一。**flash 上的
+ * bank 字节一个都不搬。** 于是它变成一个空洞，下一次 asset_store_alloc() 会优先
+ * 把新素材放进去 —— 这就是碎片回收，没有单独的「整理」步骤，也就没有那几百 KiB
+ * 的读-擦-写和它带来的掉电窗口。
+ *
+ * 为什么不搬：搬一次是「读 flash + 擦 flash + 写 flash」各几百 KiB，在 240 MHz
+ * 上要几百毫秒到几秒，期间掉电会同时丢掉源和目标；而不搬的唯一代价是
+ * asset_store_free_bytes() 和 largest_free_block() 不再相等。用一个数值上的不便
+ * 换掉一整类掉电风险，是划算的。
+ *
+ * 真正会卡住的情况是「总共空着 3 MB，但最大的洞只有 200 KiB」。16 个 slot 的规模
+ * 下这需要刻意构造；真撞上了，用户可见的动作是「全部清空重传」，而那本来就存在
+ * （svc_assets_erase_all）。哪天素材数量上到几十个，该做的是换文件系统而不是在
+ * 这里加一个搬运器（判据写在根 README 的「后续要做的框架改动」）。
+ *
+ * 成功后内存里那份目录已经同步更新，UI 立刻能看到变化。
+ *
+ * @return ESP_OK；ESP_ERR_INVALID_ARG index 越界；ESP_ERR_NOT_FOUND 没有分区
+ */
+esp_err_t asset_store_delete(uint16_t index);
+
+
+/**
  * @brief 把目录抹掉，回到出厂空盘。
  *
  * 只擦 0 号扇区（magic 所在处），不动后面的 payload：判断「有没有素材」只看
- * magic，所以擦掉 4 个字节就等于全删，代价是一次扇区擦除而不是 7 MB。残留的
+ * magic，所以擦掉 4 个字节就等于全删，代价是一次扇区擦除而不是 11 MB。残留的
  * payload 会被下一次写入覆盖。
  *
- * 为什么没有「删除单个素材」：当前格式下删中间一个 slot 要把它后面所有 bank 在
- * flash 上往前搬（几百 KiB 的读-擦-写），而 slot 的 offset 是绝对偏移、搬完整张
- * 表都要重写。正确的做法是给 slot 的 flags 加一个「已删除」位、空间等整体重整时
- * 再回收 —— 那已经是 wear leveling 的雏形，也正是该换文件系统的信号（判据写在
- * 根 README 的「后续要做的框架改动」）。在那之前，「清空重传」是唯一的回收路径。
+ * 和 asset_store_delete() 的分工：删单个是常规操作（表重写一行），这个是
+ * 「重来」—— 碎片化到装不下任何东西时唯一的出路，也是换整套素材时最省的做法
+ * （见 tools/assets_push.py 的 --erase）。
  *
  * 调用方注意：这个函数改的是 flash，内存里那份目录不会自动跟着变。要让 UI 也
- * 看到变化，调完之后再调一次 asset_store_init()。
+ * 看到变化，调完之后再调一次 asset_store_init()。（delete/commit 不需要，
+ * 它们自己同步了内存那份。）
  */
 esp_err_t asset_store_erase_all(void);
 
