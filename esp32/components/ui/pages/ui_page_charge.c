@@ -3,9 +3,9 @@
 #include "ui_helpers.h"
 #include "ui_icons.h"
 
-/* 环。466 圆屏上留 30px 边距，环本身 18px 粗 —— 再粗就压到中间的闪电了。 */
+/* 环。466 圆屏上留 30px 边距，环本身 RING_WIDTH 粗 —— 再粗就压到中间的闪电了。 */
 #define RING_SIZE           (406)
-#define RING_WIDTH          (18)
+#define RING_WIDTH          (15)
 /* 12 点开口向上、顺时针一整圈。lv_arc 的 0° 在 3 点方向，所以起点要 -90°。 */
 #define RING_START_ANGLE    (270)
 
