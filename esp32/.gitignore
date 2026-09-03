@@ -32,4 +32,6 @@ __pycache__/
 /*.sh
 
 CLAUDE.md
+AGENTS.md
 /.claude
+/.codex
