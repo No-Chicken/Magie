@@ -415,7 +415,7 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
 
 /* ---------------- GAP ---------------- */
 
-/* 连上之后主动争取吞吐。这三样都是「请求」，对端可以不给，所以失败只打日志不当错误。
+/* 连上之后主动争取吞吐。这里请求 PHY 和连接间隔，对端可以不给。
    为什么必须主动要：默认值是由 central 定的，而 Windows/手机给的默认是为「省电的
    小数据量外设」优化的（间隔几十毫秒、每个连接事件只发一包），批量传固件正好是
    最不适合那套默认值的场景。
@@ -424,9 +424,10 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
      2M PHY     —— 空口速率 1→2 Mbps。控制器支持（SOC_BLE_50_SUPPORTED）。
      连接间隔   —— 从 ~30 ms 压到 7.5-15 ms。每个连接事件至少能来一个包，
                    所以间隔直接是「每秒最少多少包」的分母。
-     DLE        —— 链路层单帧从 27 字节放到 251。不开的话一个 512 字节的 ATT 包
-                   要拆成 20 个链路层帧，而拆出来的帧要排在后续连接事件里发。
-                   这一项是 MTU 517 能不能真正兑现成吞吐的前提。 */
+     DLE        —— 链路层单帧从 27 字节放到 251，由锁定版本 IDF v5.5.4 的
+                   ble_gap_event_connect_call() 在应用连接回调返回后自动请求。
+                   应用不能再发一次：实机连续两次连接都在自动 DLE 等待 ACK 时
+                   超时并重置 host。保留唯一的 IDF 请求，避免重复协商。 */
 static void ble_ota_tune_conn(uint16_t conn_handle)
 {
     int rc;
@@ -459,11 +460,7 @@ static void ble_ota_tune_conn(uint16_t conn_handle)
         ESP_LOGW(TAG, "conn param update failed (rc=%d), keeping peer's default", rc);
     }
 
-    /* DLE。251/2120 是链路层允许的最大值（字节数/微秒数）。 */
-    rc = ble_hs_hci_util_set_data_len(conn_handle, 251, 2120);
-    if (rc != 0) {
-        ESP_LOGW(TAG, "data length extension failed (rc=%d)", rc);
-    }
+    /* DLE 由 IDF 在本回调返回后发起；见上面的版本与所有权说明。 */
 }
 
 static int gap_event(struct ble_gap_event *event, void *arg)
