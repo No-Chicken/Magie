@@ -19,6 +19,7 @@ extern "C" {
 #endif
 
 extern const lv_lib_pm_page_t ui_page_home;
+bool ui_page_home_is_locked(void);
 
 /**
  * @brief 当前显示的是第几张壁纸（从 0 数，只数 ASSET_KIND_IMAGE）。

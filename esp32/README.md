@@ -248,7 +248,7 @@ powershell -ExecutionPolicy Bypass -File tools/generate_ui_fonts.ps1
 # -IconFont "C:/projects/SquareLine_Projects/Ebadge/assets/iconfont.ttf"
 ```
 
-默认字体源为 `C:/Windows/Fonts/Deng.ttf`，支持 `-TextFont` 覆盖；转换器固定 `lv_font_conv@1.5.3`。脚本显式使用 UTF-8 读取 CSV，并生成 `#include "lvgl.h"`，无需手工改生成结果。原有 iconfont 32/48/128 保留，96 字体覆盖菜单及传输码点。
+默认字体源为 `C:/Windows/Fonts/Deng.ttf`，支持 `-TextFont` 覆盖；转换器固定 `lv_font_conv@1.5.3`。脚本显式使用 UTF-8 读取 CSV，并生成 `#include "lvgl.h"`，无需手工改生成结果。原有 iconfont 32/48/128 保留，96 字体覆盖菜单及传输码点；Home 锁图标采用提供的 iconfont36 导出字形 `0xe616`。
 
 2026-09-05 本次签名固件约 **1.75 MiB**，2 MiB OTA 槽剩约 **252 KiB（12%）**；后续继续加入字号/词条/图片前应重新评估余量，实际值以最新构建输出为准。
 
@@ -270,6 +270,36 @@ idf.py -p <PORT> flash monitor
 
 上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电 → 设置页点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）。
 
+### 用户操作
+
+单击屏幕和单按 KEY 不执行删除等危险动作。KEY 指用户键 SW1，SW2 的长按开关机仍由 PMIC 硬件执行。
+
+| 操作 | 行为 | 生效范围 |
+|---|---|---|
+| 左右滑动展示屏幕 | 切换同类素材 | Home 切图片，GIF 页切动画 |
+| 长按展示屏幕 | 图片 / GIF 模式互相切换 | 纯展示状态，不在菜单或删除模式内 |
+| KEY 单按 | 返回一层 / 取消 | 先退出删除模式，再退菜单子页、收起抽屉，最后退全局页面；Home 无跳转 |
+| KEY 双击 | 打开素材删除模式 | 仅图片 / GIF 展示页 |
+| KEY 长按 | 锁定 / 解锁触控 | **仅纯 Home**：抽屉收起且停稳、没有删除面板或其他弹层；GIF、设置、传输及系统页不生效 |
+
+锁定始终留在 Home，触摸、KEY 单按或双击只让锁图标短暂左右抖动后隐藏，不执行原动作。锁定 / 解锁图标使用 iconfont36 的 `0xe616` / `0xe617`，图标位置保持顶部居中、`y=26`，外加 56 px 灰色圆底（`0x606060`、`bg_opa=192`），白色背景也可辨认。解锁立即恢复触摸，解锁图标静止显示 800 ms 后隐藏。外观和时长常量位于 `ui_page_home.c` 的 `LOCK_BADGE_*` / `UNLOCK_HINT_MS`。锁定期间不自动进入充电页，以保持展示画面。
+
+删除模式覆盖黑色背景 panel（`bg_opa=192`，按钮和预览不继承整层变暗），左右浏览当前类别素材，顶部圆形按钮勾选当前项，可保留多项选择；底部“删除”提交已选项，“取消”或 KEY 单按退出。进入时均未选中，无选择时禁用删除。点击删除即最终确认，不叠加第二个确认框；GIF 使用静态预览。删除目标按稳定素材身份校验，不能使用会因其他素材删除而移动的显示序号。
+
+USB 空闲超时进入充电页后，左右滑动、KEY 返回或拔线均直接返回 Home 并清除旧的全局返回栈；插线立即进入的充电页仍返回插线前页面。关机滑块的文字在旋钮右侧固定区域居中，中英文切换不再贴右对齐。
+
+以上交互的板上手感、锁定防误触及素材删除可靠性仍需实测，主机回归和编译通过不代表硬件验证完成。
+
+### 关闭底部 LVGL 性能栏
+
+把本机 `sdkconfig` 中的 `CONFIG_LV_USE_PERF_MONITOR=y` 改为：
+
+```ini
+# CONFIG_LV_USE_PERF_MONITOR is not set
+```
+
+然后通过 `build_utf8.bat build` 重新编译。若希望重新生成配置时也默认关闭，在 `sdkconfig.defaults` 中同步写入该行；**只改 defaults 不覆盖已有 sdkconfig**。恢复显示则设为 `CONFIG_LV_USE_PERF_MONITOR=y`。位置和样式在 [bsp_display.c](components/bsp_eebadge/bsp_display.c) 的 `bsp_display_place_perf_monitor()` 中；`CONFIG_ESP_LVGL_ADAPTER_ENABLE_FPS_STATS` 是独立统计开关，不必随性能栏一起关闭。本次保留现有配置。
+
 ### 硬件验证状态
 
 代码写完不等于验证过。下表按「在板子上真的跑过吗」记录，避免把「编译通过」当成「能用」。
@@ -278,7 +308,7 @@ idf.py -p <PORT> flash monitor
 |---|---|---|
 | 屏 CO5300 / 触摸 CST820 | ✅ 实测可用 | — |
 | Flash / PSRAM | ✅ 自检读到容量 | — |
-| 用户键 SW1（短按/双击/长按） | ✅ 实测三个手势各出一次 | 接到具体页面行为 |
+| 用户键 SW1（短按/双击/长按） | ✅ 实测三个手势各出一次 | 新接入的返回、删除模式、Home 锁定仍待板上验收 |
 | IMU QMI8658A | ✅ 实测出数、摇一摇能触发 | — |
 | **PMIC AXP2101** | ⚠️ 芯片 ID + 状态读到过 | **电量百分比准不准、充电/VBUS 状态位对不对、`set_charge_current` 等配置是否生效**。[task_pmic.c](components/app/tasks/task_pmic.c) 的 `PMIC_LOG_PERIOD_MS` 就是为这次测试留的，确认后设 0 |
 | **RTC PCF8563** | ⚠️ 读到过时间、秒在走 | **断电走时**——纽扣电池/超容是否真在供电，断电几分钟再上电时间对不对。这是 RTC 唯一的存在理由 |
@@ -677,6 +707,7 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 
 以下是目前已经想清楚方向、但还没有实现的框架改动，先记录下来，等对应功能真正要落地时再动手：
 
+- **字体视觉待完善**：当前 CJK 字体及其中的英文、中文观感不理想；后续统一选择中英文字体、字重、字号和回退关系，检查混排基线与间距。当前字形覆盖不代表视觉定稿；更换后仍须同批生成各字号子集，并核查 OTA 槽余量。
 - **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个占位成员（`reserved`，因为 C 不允许空结构体）——电量已经移去快照通道，这条队列暂时没有生产者。第一个真实生产者应该删掉占位成员，同时改成 `{ msg_type; union { ... }; }` 的形式：只有一个成员时那个 tag 是纯开销，有两个时它就是「消费者知道该读哪个字段」和「消费者靠猜」的区别——零到底是"这次没填"还是"真的是 0"，光看结构体分不出来。注意 IMU 和电量都**不属于**这个场景，它们走通道 3 的快照。**OTA 进度也不属于**——本来以为它会是第一个生产者，实现时按判据推翻了，理由见上面「进度为什么不走数据队列」。
 - **手机图传的 UI 侧**：统一升级与传图 View 已实现两类进度及结果，`svc_assets` 收完广播 `APP_EVT_ASSETS_CHANGED`，Home 继续丢缓存重建壁纸。待完成新界面的板上实传、退出取消与性能验收；`tools/assets_push.py` 仍是手机的测试替身。
   **编码必须在手机侧做**：设备只收打包好的 EEGF bank。让设备去解 JPEG/GIF 再压 zlib 是把手机的算力问题搬到 240 MHz 的芯片上，还要额外的 PSRAM 中转。
@@ -691,8 +722,8 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
     - PMIC 的 DIY 参数（充电电流、电源键长按时长、低电保护阈值）在 `task_pmic.c` 顶部，由这个任务在启动时写一次。放这里而不是 BSP，因为「装了多大的电池」「长按多久算长」是产品决策，不是芯片属性。这些寄存器掉电不丢（PMIC 靠 VRTC 常电），但拆电池会复位，所以每次开机重写而不是手动设一次。
     - 充电模式是**开关（SW）而非线性**（`board.h` 的 `BOARD_PMIC_CHARGER_IS_SWITCHING`）。这条软件读不回来，但决定了限流上限能开多大：线性充会在 PMIC 封装里烧掉 (Vbus−Vbat)×I，上面几档用不了；开关充没这个损耗，所以约束只剩电池本身的额定值。当前 300 mA 是保守值，因为仓库里没记录电池容量，按 0.5C 对应 600 mAh 以上——知道实际容量后改 `PMIC_CHARGE_CURRENT_MA`。
   - **RTC → 不用接**：`bsp_rtc_init()` 已经 `settimeofday()`，UI 直接用标准 `time()`/`localtime()`。只有将来要做「设置里改时间」的页面，才需要加一个 svc 写接口。
-  - **IMU 和用户键都已经实测通过**（见下条），剩的是拿掉临时的 LOG、换成真正的页面行为。
-- **把按键/摇一摇接到具体功能**。现在 [ui.c](components/ui/ui.c) 的 `on_app_event` 收到 `APP_EVT_BUTTON_SHORT` / `APP_EVT_BUTTON_DOUBLE` / `APP_EVT_BUTTON_LONG` / `APP_EVT_BUTTON_POWER` / `APP_EVT_SHAKE` 只打一条 LOG，用来验证「BSP → app → app_bridge → UI」这条链路。接到功能时：在 [common/ui_notify.h](components/ui/common/ui_notify.h) 加对应的 `UI_NOTIFY_*` id，把那几个 `case` 从「打 LOG 然后 return」改成设 `notify_id` 落到下面已有的 `bsp_display_lock` + `lv_lib_pm_notify` 里，页面在自己的 `on_notify` 里响应（比如短按 = `lv_lib_pm_pop()` 返回上一级）。**不要**在 `on_app_event` 里直接操作 widget——那是页面自己的事，而且绕过了「页面才知道自己是不是当前页」这个前提。
+  - **IMU 和用户键事件链路已实测通过**（见下条）；KEY 新交互已接入，板上行为验收待完成，摇一摇仍待绑定功能。
+- **摇一摇与电源键短按尚待定义**。用户键 SW1 已接入单按返回、双击删除模式、仅纯 Home 长按锁定 / 解锁，具体规则见“用户操作”。`APP_EVT_BUTTON_POWER` / `APP_EVT_SHAKE` 仍保留日志验证入口；新增行为应在 LVGL 锁保护下分发给当前 UI，不能从事件线程无锁访问 widget。
   - 用户键（SW1）现在给三个手势：**短按 / 双击 / 长按**，一次物理操作只出一个事件。代价是双击带来的：短按不再在松手瞬间上报，要等满双击窗口（`app_button.c` 里 `APP_BUTTON_DOUBLE_CLICK_MS`，现在 300 ms）确认没有第二下才发。长按和双击都在**按下时**就发（用户已经表达完意图，再等松手会显得迟钝）。不想要这个延迟就把那个宏改成 0，双击随之关闭、短按回到松手即报。
   - 电源键（SW2）：`BOARD_HAS_BUTTON_POWER=1`，BSP 侧代码已就绪（走的就是 SW1 那套多键逻辑）。但**当前固件读不到它**：原理图上那条经 Q1 到 GPIO3 的读取支路，实测 PMIC_PWRON 静态只有 0.98 V、低于 2N7002 的栅极阈值，Q1 不导通，GPIO3 恒低。换一颗 Vgs(th) 更低的 MOS 管即可解决——这不是设计错误，是选型偏保守。长按开关机由 AXP2101 硬件执行、不需要固件参与，所以一直是有效的；差的只是「短按电源键」这个交互。`APP_EVT_BUTTON_POWER` 这个 id 已预留在 `app_bridge.h` 里。
 - **IMU 按需降速/关闭**。现在 [task_imu.c](components/app/tasks/task_imu.c) 无条件常开采样，但挂坠大部分时间停在表盘页，那时只有摇一摇需要数据（~5 Hz 的手势，`BSP_IMU_RATE_LOW` 就够），只有游戏页才需要 `NORMAL`/`HIGH`。BSP 侧的钩子已经有了（`bsp_imu_set_rate()` / `bsp_imu_enable(false)`），缺的是**谁来通知**：游戏页在 `ui` 层，不能直接叫 `app`（R4 第 2 条），所以要么加一个「请求高采样率」的广播事件让 `task_imu` 订阅，要么 `task_imu` 自己分两档（空闲 `LOW`，收到某个信号切 `NORMAL`）。这是省电项，不影响功能，所以放在硬件实测之后再定。

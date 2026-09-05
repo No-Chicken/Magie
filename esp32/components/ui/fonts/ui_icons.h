@@ -12,6 +12,9 @@ extern "C" {
 LV_FONT_DECLARE(ui_font_iconfont48);
 LV_FONT_DECLARE(ui_font_iconfont96);
 LV_FONT_DECLARE(ui_font_iconfont32);
+LV_FONT_DECLARE(ui_font_iconfont36);
+#define UI_ICON_LOCK "\xEE\x98\x96" /* U+E616 */
+#define UI_ICON_UNLOCK "\xEE\x98\x97" /* U+E617 */
 /* 只含 U+E605 闪电一个字形，专给充电页那个大图标用（4bpp，约 12 KB）。
    不靠 transform_scale 把 48 号面放大：非 256 的 scale 会让对象走
    LV_LAYER_TYPE_TRANSFORM（lv_obj_style.c:1089），每帧多一次离屏合成，

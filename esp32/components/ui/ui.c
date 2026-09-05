@@ -3,6 +3,8 @@
 #include "common/lv_i18n.h"
 #include "common/ui_language.h"
 #include "common/ui_notify.h"
+#include "ui_input.h"
+#include "common/ui_asset_picker.h"
 #include "pages/system/ui_page_startup.h"
 #include "pages/home/ui_page_home.h"
 #include "pages/home/ui_page_home_panel.h"
@@ -37,11 +39,12 @@ static void ui_poll_timer(lv_timer_t *t)
 
     const char *curr = lv_lib_pm_current();
     bool on_charge = curr && strcmp(curr, "charge") == 0;
-    if (s_usb_present && !on_charge && !ui_menu_host_busy()) {
+    if (s_usb_present && !on_charge && !ui_menu_host_busy() &&
+        !ui_page_home_is_locked() && !ui_asset_picker_active()) {
         uint32_t idle_ms = lv_display_get_inactive_time(NULL);
         if (idle_ms >= CHARGE_IDLE_RETURN_MS) {
             if (curr && strcmp(curr, "startup") != 0) {
-                lv_lib_pm_push("charge");
+                ui_page_charge_enter(true);
             }
         }
     }
@@ -70,19 +73,19 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_BUTTON_SHORT:
         ESP_LOGI(TAG, "button: short press");
         bsp_display_lock(0xFFFFFFFF);
-        lv_display_trigger_activity(NULL);
+        ui_input_key(UI_NOTIFY_KEY_SHORT);
         bsp_display_unlock();
         return;
     case APP_EVT_BUTTON_DOUBLE:
         ESP_LOGI(TAG, "button: double press");
         bsp_display_lock(0xFFFFFFFF);
-        lv_display_trigger_activity(NULL);
+        ui_input_key(UI_NOTIFY_KEY_DOUBLE);
         bsp_display_unlock();
         return;
     case APP_EVT_BUTTON_LONG:
         ESP_LOGI(TAG, "button: long press");
         bsp_display_lock(0xFFFFFFFF);
-        lv_display_trigger_activity(NULL);
+        ui_input_key(UI_NOTIFY_KEY_LONG);
         bsp_display_unlock();
         return;
     case APP_EVT_BUTTON_POWER:
@@ -111,18 +114,15 @@ static void on_app_event(void *arg, esp_event_base_t base,
             bool rising_edge  = chg->usb_present && !s_usb_present;
             bool falling_edge = !chg->usb_present && s_usb_present;
 
-            if (rising_edge && !on_charge) {
+            if (rising_edge && !on_charge && !ui_page_home_is_locked() &&
+                !ui_asset_picker_active() && !ui_menu_host_busy()) {
                 /* 开机页还在跑启动动画时不抢它，否则动画的 goto("home") 会
                    紧跟着把充电页顶掉，看起来像闪了一下。 */
                 if (curr && strcmp(curr, "startup") != 0) {
-                    lv_lib_pm_push("charge");
+                    ui_page_charge_enter(false);
                 }
             } else if (falling_edge && on_charge) {
-                if (lv_lib_pm_can_pop()) {
-                    lv_lib_pm_pop();
-                } else {
-                    lv_lib_pm_goto("home");
-                }
+                ui_page_charge_back(LV_LIB_PM_DIR_AUTO);
             }
 
             s_usb_present = chg->usb_present;

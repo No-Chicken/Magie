@@ -3,6 +3,16 @@
 #include "svc_assets.h"
 #include "svc_settings.h"
 #include "svc_power.h"
+#include "ui_asset_picker.h"
+
+/* Picker 自己的真实 LVGL/素材测试在 asset_picker_tests；本测试专测 Home 路由。 */
+static bool picker_active;
+bool ui_asset_picker_active(void) { return picker_active; }
+void ui_asset_picker_open(asset_kind_t kind, uint16_t index, void (*close_cb)(uint16_t, bool))
+{ (void)kind; (void)index; (void)close_cb; picker_active = true; }
+void ui_asset_picker_close(void) { picker_active = false; }
+void ui_asset_picker_destroy(void) { picker_active = false; }
+void ui_asset_picker_assets_changed(void) { }
 
 uint16_t ui_wallpaper_load(void) { return 0; }
 uint16_t ui_wallpaper_invalidate(void) { return 0; }

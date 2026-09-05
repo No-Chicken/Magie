@@ -24,3 +24,5 @@ void ui_menu_host_set_swipe_cb(void (*cb)(bool enabled));
 void ui_menu_host_notify(int id, const void *data);
 bool ui_menu_host_busy(void);
 bool ui_menu_host_active(void);
+/* 子页优先返回；true 表示本次按键已消费，调用者不能再收起抽屉。 */
+bool ui_menu_host_back(void);

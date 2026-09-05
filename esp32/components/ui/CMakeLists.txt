@@ -37,6 +37,8 @@ idf_component_register(
         "common/lv_lib_pm.c"
         "common/lv_lib_animation.c"
         "common/ui_helpers.c"
+        "ui_input.c"
+        "common/ui_asset_picker.c"
         "common/ui_language.c"
         "common/ui_wallpaper.c"
         "common/lv_lib_sheet.c"
@@ -60,6 +62,7 @@ idf_component_register(
         "fonts/ui_fonts.c"
         "fonts/ui_font_iconfont48.c"
         "fonts/ui_font_iconfont32.c"
+        "fonts/ui_font_iconfont36.c"
         "fonts/ui_font_iconfont128.c"
         "${UI_I18N_GEN_C}"
     INCLUDE_DIRS

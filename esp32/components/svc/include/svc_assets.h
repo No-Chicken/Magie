@@ -70,6 +70,23 @@ typedef struct {
 esp_err_t svc_assets_status_get(svc_assets_status_t *out);
 
 /**
+ * @brief 复制一致的目录快照，与接收提交、删除和清空串行。
+ *
+ * out 由调用方持有；后续目录变化不会改写这份快照。
+ * 素材选择页应保存 slot 快照并用 svc_assets_delete_slot() 删除，不能保留表下标。
+ */
+esp_err_t svc_assets_directory_get(asset_store_t *out);
+
+/**
+ * @brief 在同一个临界区内按 slot 的 offset/length/kind/name 匹配并删除。
+ *
+ * 表下标因其他删除而改变时仍能找到原素材；找不到返回 ESP_ERR_NOT_FOUND。
+ * 正在接收素材返回 ESP_ERR_INVALID_STATE。仅成功时发布目录变化事件。
+ * 当前目录没有持久化 UUID；同偏移、长度、类型、名字的替换无法用 slot 区分。
+ */
+esp_err_t svc_assets_delete_slot(const asset_slot_t *expected);
+
+/**
  * @brief 清空所有素材，回到出厂空盘。
  *
  * 只擦目录的 0 号扇区（asset_store_erase_all），并顺带重读一次内存里的目录，

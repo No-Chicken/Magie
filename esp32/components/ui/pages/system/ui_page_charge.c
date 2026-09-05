@@ -1,5 +1,6 @@
 #include "ui_page_charge.h"
 
+#include <string.h>
 #include "ui_helpers.h"
 #include "ui_icons.h"
 
@@ -36,6 +37,7 @@ static lv_obj_t *s_bolt;
    静态存活跨页面，下次进来一上来就画对。 */
 static int32_t s_percent_value = -1;
 static bool    s_charging;
+static bool    s_entered_from_idle;
 
 static uint32_t ring_color_of(int32_t percent)
 {
@@ -123,18 +125,45 @@ static void refresh(void)
 static void gesture_cb(lv_event_t *e)
 {
     (void)e;
-    lv_dir_t gesture = lv_indev_get_gesture_dir(lv_indev_active());
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) {
+        return;
+    }
+    lv_dir_t gesture = lv_indev_get_gesture_dir(indev);
     if (gesture != LV_DIR_LEFT && gesture != LV_DIR_RIGHT) {
         return;
     }
     lv_lib_pm_dir_t dir = (gesture == LV_DIR_LEFT) ? LV_LIB_PM_DIR_LEFT
                                                    : LV_LIB_PM_DIR_RIGHT;
-    /* pop 而不是 goto("home")：插线前在哪一页就回哪一页。栈空是意外情况
-       （正常都是 push 进来的），退回主页兜底。 */
-    if (lv_lib_pm_can_pop()) {
-        lv_lib_pm_pop_dir(dir);
-    } else {
+    ui_page_charge_back(dir);
+}
+
+esp_err_t ui_page_charge_enter(bool idle)
+{
+    const char *current = lv_lib_pm_current();
+    /* 重复状态广播不能额外压栈，也不能把原来的进入原因覆盖掉。 */
+    if (current && strcmp(current, "charge") == 0) {
+        return ESP_OK;
+    }
+    esp_err_t err = lv_lib_pm_push("charge");
+    if (err == ESP_OK) {
+        s_entered_from_idle = idle;
+    }
+    return err;
+}
+
+void ui_page_charge_back(lv_lib_pm_dir_t dir)
+{
+    const char *current = lv_lib_pm_current();
+    if (!current || strcmp(current, "charge") != 0) {
+        return;
+    }
+    /* 空闲进入是一次展示状态重置，goto 会同时清掉旧页面返回栈。
+       插线进入仍保留 push/pop 语义，回到插线前页面。 */
+    if (s_entered_from_idle || !lv_lib_pm_can_pop()) {
         lv_lib_pm_goto_dir("home", dir);
+    } else {
+        lv_lib_pm_pop_dir(dir);
     }
 }
 

@@ -17,6 +17,8 @@
 #include "ui_notify.h"
 #include "ui_language.h"
 #include "home/ui_page_home.h"
+void test_system_pages(void);
+void test_charge_navigation(void);
 
 /* 标准 assert 在 Windows CRT 失败时可能弹窗；自动回归必须立即返回失败。 */
 #undef assert
@@ -43,7 +45,7 @@ esp_err_t svc_settings_language_set(const char *code)
 }
 int64_t esp_timer_get_time(void) { return now_us; }
 esp_err_t svc_ota_enable(void) { enabled++; ota.connected = false; return ESP_OK; }
-esp_err_t svc_ota_disable(void) { enabled--; return ESP_OK; }
+esp_err_t svc_ota_disable(void) { enabled=0; return ESP_OK; }
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { transfer_status_reads++; *out = ota; return ESP_OK; }
 esp_err_t svc_assets_status_get(svc_assets_status_t *out) { *out = asset; return ESP_OK; }
 esp_err_t svc_ota_reboot(void) { reboots++; return ESP_OK; }
@@ -108,6 +110,36 @@ static void tap(int x, int y)
     tick(100);
     touch(x, y, false);
     tick(750);
+}
+static int gif_touch_returns;
+static void fake_gif_long(lv_event_t *e)
+{
+    (void)e;
+    gif_touch_returns++;
+    lv_lib_pm_pop();
+}
+static void fake_gif_build(lv_obj_t *screen)
+{
+    lv_obj_remove_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(screen,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(screen,fake_gif_long,LV_EVENT_LONG_PRESSED,NULL);
+}
+static const lv_lib_pm_page_t fake_gif={.name="gif",.build=fake_gif_build};
+static void test_home_held_touch(void)
+{
+    lv_lib_pm_init();
+    assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    assert(lv_lib_pm_register(&fake_gif)==ESP_OK);
+    assert(lv_lib_pm_goto("home")==ESP_OK); tick(500);
+    touch(233,233,false); tick(100);
+    touch(233,233,true); tick(2400);
+    assert(strcmp(lv_lib_pm_current(),"gif")==0 && gif_touch_returns==0);
+    touch(233,233,false); tick(100);
+    touch(233,233,true); tick(600);
+    assert(gif_touch_returns==1);
+    touch(233,233,false); tick(500);
+    ui_page_home.destroy();
+    puts("PASS one held Home touch switches once and waits for release on GIF");
 }
 static void go_home(void) { lv_lib_sheet_set_position(sheet, LV_LIB_SHEET_POS_HOME, true); }
 static void state_cb(lv_obj_t *obj, lv_lib_sheet_state_t state)
@@ -578,7 +610,72 @@ int main(void)
     assert(lv_obj_get_scroll_x(track())==1200);
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS Menu selection survives close/reopen, child exit and Home recreation");
+    test_system_pages();
+    ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0); tick(100);
+    unsigned home_children=lv_obj_get_child_count(screen);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL);
+    assert(lv_obj_get_child_count(screen)==home_children); /* 菜单不能锁屏。 */
+    assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(100);
+    assert(!lv_lib_sheet_is_home(sheet)); /* 第一下仅返回菜单根。 */
+    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+    int key_reboots=reboots;
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(100);
+    assert(enabled==0 && !ui_menu_host_busy() && reboots==key_reboots);
+    assert(!lv_lib_sheet_is_home(sheet));
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(500);
+    assert(lv_lib_sheet_is_home(sheet));
+    ui_page_home.on_notify(UI_NOTIFY_KEY_DOUBLE,NULL);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL);
+    assert(lv_obj_get_child_count(screen)==home_children); /* 删除模式不能锁屏。 */
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL);
+    lv_obj_set_style_bg_color(screen,lv_color_white(),0);
+    lv_obj_set_style_bg_opa(screen,LV_OPA_COVER,0);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(100);
+    assert(lv_obj_get_child_count(screen)==home_children+1); /* 锁层拦截所有触摸。 */
+    lv_obj_t *lock_badge=lv_obj_get_child(lv_obj_get_child(screen,-1),0);
+    assert(lv_obj_get_width(lock_badge)==56 && lv_obj_get_height(lock_badge)==56);
+    assert(lv_obj_get_style_radius(lock_badge,0)==LV_RADIUS_CIRCLE);
+    assert(lv_obj_get_style_bg_opa(lock_badge,0)==192);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(lock_badge,0)),UI_ICON_LOCK));
+    lv_area_t lock_icon_area;
+    lv_obj_get_coords(lv_obj_get_child(lock_badge,0),&lock_icon_area);
+    assert(lock_icon_area.y1==26);
+    drag_down(); assert(lv_lib_sheet_is_home(sheet));
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(100);
+    assert(lv_obj_get_child_count(screen)==home_children+1);
+    snapshot("build/ui_tests/home_locked.bmp");
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(100);
+    assert(!ui_page_home_is_locked());
+    assert(lv_obj_get_child_count(screen)==home_children+1); /* 已解锁，但提示仍短暂可见。 */
+    lv_obj_t *unlock_layer=lv_obj_get_child(screen,-1);
+    assert(!lv_obj_has_flag(unlock_layer,LV_OBJ_FLAG_CLICKABLE));
+    lock_badge=lv_obj_get_child(unlock_layer,0);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(lock_badge,0)),"\xEE\x98\x97"));
+    lv_obj_get_coords(lv_obj_get_child(lock_badge,0),&lock_icon_area);
+    assert(lock_icon_area.y1==26);
+    assert(lv_obj_get_style_bg_opa(lock_badge,0)==192);
+    lv_font_glyph_dsc_t unlocked_glyph;
+    assert(lv_font_get_glyph_dsc(&ui_font_iconfont36,&unlocked_glyph,0xe617,0));
+    snapshot("build/ui_tests/home_unlocked.bmp");
+    /* 提示还在时恢复下拉，证明灰圆和图标没有挡住触摸。 */
+    drag_down(); assert(!lv_lib_sheet_is_home(sheet));
+    tick(800);
+    assert(lv_obj_get_child_count(screen)==home_children);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(500);
+    /* 快速锁/解锁/再锁：旧提示结束不能删掉新锁层。 */
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(50);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(50);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(1000);
+    assert(ui_page_home_is_locked());
+    assert(lv_obj_get_child_count(screen)==home_children+1);
+    ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
+    puts("PASS home-only key lock, touch interception, unlock and key back");
     puts("PASS transfer swipe lock, Cancel to Menu, success actions/countdowns and lifecycle cleanup");
+    test_home_held_touch();
+    test_charge_navigation();
     puts("ALL UI TESTS PASSED");
     return 0;
 }

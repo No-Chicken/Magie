@@ -34,3 +34,6 @@ TRANSFER_CANCEL,Cancel,取消,キャンセル
 TRANSFER_REBOOT,Restart,重启,再起動
 TRANSFER_RESTART,Applies on next restart,下次重启生效,次回起動時に適用
 TRANSFER_UNKNOWN,Receiving...,接收中...,受信中...
+ASSET_DELETE,Delete,删除,削除
+ASSET_DELETE_FAILED,Delete failed,删除失败,削除失敗
+ASSET_NONE,No assets stored,未存入素材,素材未保存

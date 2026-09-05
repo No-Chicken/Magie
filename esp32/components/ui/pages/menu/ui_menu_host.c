@@ -183,6 +183,16 @@ void ui_menu_host_set_active(bool active)
 bool ui_menu_host_active(void) { return s_active; }
 bool ui_menu_host_busy(void) { return current() && current()->busy; }
 
+bool ui_menu_host_back(void)
+{
+    if (!s_active || !s_depth) return false;
+    /* 忙碌视图自行决定能否取消，不能绕过它直接销毁资源。 */
+    if (current()->busy) {
+        if (current()->notify) current()->notify(UI_NOTIFY_KEY_SHORT, NULL);
+    } else ui_menu_host_pop();
+    return true;
+}
+
 void ui_menu_host_notify(int id, const void *data)
 {
     if (!s_host) return;

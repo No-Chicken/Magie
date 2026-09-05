@@ -13,4 +13,8 @@ if errorlevel 1 exit /b 1
 build\ui_tests\settings_tests.exe
 if errorlevel 1 exit /b 1
 build\ui_tests\ui_tests.exe
+if errorlevel 1 exit /b 1
+build\ui_tests\asset_picker_tests.exe
+if errorlevel 1 exit /b 1
+build\ui_tests\assets_service_tests.exe
 exit /b %errorlevel%

@@ -8,6 +8,8 @@
 #include "ui_helpers.h"
 #include "ui_notify.h"
 #include "ui_wallpaper.h"
+#include "ui_icons.h"
+#include "ui_asset_picker.h"
 
 #include "esp_log.h"
 #include "svc_assets.h"
@@ -17,7 +19,100 @@ static const char *TAG = "ui_page_home";
 #define SCREEN_W          (466)
 
 static lv_obj_t *s_sheet;
+static lv_obj_t *s_screen;
 static bool s_open_transfer_pending;
+static lv_obj_t *s_lock_layer, *s_lock_badge, *s_lock_icon;
+static bool s_locked;
+
+#define LOCK_BADGE_SIZE      (56)
+#define LOCK_BADGE_COLOR     (0x606060)
+#define LOCK_BADGE_OPA       (192)
+#define LOCK_ICON_Y          (26)
+#define LOCK_BADGE_Y         (LOCK_ICON_Y - (LOCK_BADGE_SIZE - lv_font_get_line_height(&ui_font_iconfont36)) / 2)
+#define UNLOCK_HINT_MS       (800)
+
+bool ui_page_home_is_locked(void) { return s_locked; }
+
+static void lock_motion(void *obj, int32_t value)
+{
+    /* 圆底与图标一起移动。解锁用 600..600 的定值，只展示，不抖动。 */
+    int32_t x = value < 400 ? lv_trigo_sin(value * 720 / 400) * 5 / 32767 : 0;
+    lv_obj_align(obj, LV_ALIGN_TOP_MID, x, LOCK_BADGE_Y);
+}
+
+static void lock_hint_done(lv_anim_t *a)
+{
+    /* 旧 screen 的动画不能清掉新一轮 Home 的提示。 */
+    if (a->var == s_lock_badge && !s_locked) {
+        lv_obj_t *layer = s_lock_layer;
+        s_lock_layer = s_lock_badge = s_lock_icon = NULL;
+        lv_obj_delete(layer);
+    } else {
+        lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void show_lock_hint(bool unlocked)
+{
+    lv_anim_delete(s_lock_badge, lock_motion);
+    lv_label_set_text(s_lock_icon, unlocked ? UI_ICON_UNLOCK : UI_ICON_LOCK);
+    lv_obj_remove_flag(s_lock_badge, LV_OBJ_FLAG_HIDDEN);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_lock_badge);
+    lv_anim_set_exec_cb(&a, lock_motion);
+    lv_anim_set_values(&a, unlocked ? 600 : 0, 600);
+    lv_anim_set_duration(&a, unlocked ? UNLOCK_HINT_MS : 600);
+    lv_anim_set_completed_cb(&a, lock_hint_done);
+    lv_anim_start(&a);
+}
+
+static void lock_hint(void)
+{
+    if (s_locked && s_lock_badge && !lv_anim_get(s_lock_badge, lock_motion))
+        show_lock_hint(false);
+}
+
+static void locked_touch(lv_event_t *e)
+{
+    (void)e;
+    lock_hint();
+}
+
+static void lock_toggle(void)
+{
+    s_locked = !s_locked;
+    if (!s_lock_layer) {
+        s_lock_layer = lv_obj_create(lv_obj_get_parent(s_sheet));
+        lv_obj_remove_style_all(s_lock_layer);
+        lv_obj_set_size(s_lock_layer, lv_pct(100), lv_pct(100));
+        lv_obj_remove_flag(s_lock_layer, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(s_lock_layer, locked_touch, LV_EVENT_PRESSED, NULL);
+        s_lock_badge = lv_obj_create(s_lock_layer);
+        lv_obj_remove_style_all(s_lock_badge);
+        lv_obj_set_size(s_lock_badge, LOCK_BADGE_SIZE, LOCK_BADGE_SIZE);
+        lv_obj_set_style_radius(s_lock_badge, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(s_lock_badge, lv_color_hex(LOCK_BADGE_COLOR), 0);
+        lv_obj_set_style_bg_opa(s_lock_badge, LOCK_BADGE_OPA, 0);
+        lv_obj_remove_flag(s_lock_badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        s_lock_icon = lv_label_create(s_lock_badge);
+        lv_obj_set_style_text_font(s_lock_icon, &ui_font_iconfont36, 0);
+        lv_obj_set_style_text_color(s_lock_icon, lv_color_white(), 0);
+        lv_obj_align(s_lock_icon, LV_ALIGN_TOP_MID, 0,
+                     (LOCK_BADGE_SIZE - lv_font_get_line_height(&ui_font_iconfont36)) / 2);
+        lv_obj_remove_flag(s_lock_icon, LV_OBJ_FLAG_CLICKABLE);
+    }
+    /* 解锁立即恢复触摸，提示独立留到动画结束。 */
+    if (s_locked) lv_obj_add_flag(s_lock_layer, LV_OBJ_FLAG_CLICKABLE);
+    else lv_obj_remove_flag(s_lock_layer, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_foreground(s_lock_layer);
+    /* 锁定、解锁都等现有按压释放，不能让同一次触摸串到另一层。 */
+    lv_indev_t *indev = NULL;
+    while ((indev = lv_indev_get_next(indev)))
+        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER &&
+            lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) lv_indev_wait_release(indev);
+    show_lock_hint(!s_locked);
+}
 
 #define SLIDE_MS          (250)
 
@@ -217,7 +312,8 @@ static void build_wallpapers(lv_obj_t *screen)
  */
 static void rebuild_wallpapers(uint16_t want_idx)
 {
-    lv_obj_t *screen = s_img_a ? lv_obj_get_parent(s_img_a) : lv_screen_active();
+    lv_obj_t *screen = s_screen;
+    if (!screen) return;
 
     if (s_img_a) {
         lv_obj_delete(s_img_a);
@@ -305,10 +401,14 @@ esp_err_t ui_page_home_delete_current_wallpaper(void)
    和业务定下来再换，届时删掉这个回调即可，GIF 页本身不用动。 */
 static void long_press_cb(lv_event_t *e)
 {
-    (void)e;
-    if (!lv_lib_sheet_is_home(s_sheet) || lv_lib_sheet_is_moving(s_sheet)) {
+    if (!s_sheet || !s_screen || lv_display_get_screen_loading(NULL) ||
+        lv_obj_get_screen(lv_event_get_target_obj(e)) != s_screen) return;
+    if (ui_page_home_is_locked() || ui_asset_picker_active() ||
+        !lv_lib_sheet_is_home(s_sheet) || lv_lib_sheet_is_moving(s_sheet) || s_sliding) {
         return;
     }
+    lv_indev_t *indev = lv_indev_active();
+    if (indev) lv_indev_wait_release(indev);
     lv_lib_pm_push("gif");
 }
 
@@ -349,6 +449,7 @@ static void open_transfer(void)
 
 static void build(lv_obj_t *screen)
 {
+    s_screen = screen;
     s_open_transfer_pending = false;
     ui_style_screen(screen);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
@@ -375,12 +476,16 @@ static void build(lv_obj_t *screen)
 
 static void destroy(void)
 {
+    ui_asset_picker_destroy();
+    s_lock_layer = s_lock_badge = s_lock_icon = NULL;
+    s_locked = false;
     s_open_transfer_pending = false;
     lv_lib_sheet_set_state_cb(s_sheet, NULL);
     ui_menu_host_destroy();
     /* screen 及其子对象由页面管理器销毁，这里只负责把指针清空，
        否则电量 setter 之类的回调会写到野指针上。 */
     s_sheet = NULL;
+    s_screen = NULL;
     s_img_a = NULL;
     s_img_b = NULL;
     s_sliding = false;
@@ -391,11 +496,41 @@ static void destroy(void)
     ui_page_home_panel_reset();
 }
 
+static void picker_closed(uint16_t index, bool changed)
+{
+    (void)changed;
+    if (s_sheet) rebuild_wallpapers(index);
+}
+
 static void on_notify(int id, const void *data)
 {
+    if (id == UI_NOTIFY_KEY_SHORT || id == UI_NOTIFY_KEY_DOUBLE || id == UI_NOTIFY_KEY_LONG) {
+        if (ui_page_home_is_locked()) {
+            if (id == UI_NOTIFY_KEY_LONG) lock_toggle();
+            else lock_hint();
+            return;
+        }
+        if (ui_asset_picker_active()) {
+            if (id == UI_NOTIFY_KEY_SHORT) ui_asset_picker_close();
+            return;
+        }
+        if (!s_sheet || lv_lib_sheet_is_moving(s_sheet) || s_sliding) return;
+        if (id == UI_NOTIFY_KEY_SHORT) {
+            if (!ui_menu_host_back() && !lv_lib_sheet_is_home(s_sheet))
+                lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_HOME, true);
+        } else if (lv_lib_sheet_is_home(s_sheet) && !s_open_transfer_pending) {
+            if (id == UI_NOTIFY_KEY_LONG) lock_toggle();
+            else ui_asset_picker_open(ASSET_KIND_IMAGE, s_wallpaper_idx, picker_closed);
+        }
+        return;
+    }
     ui_menu_host_notify(id, data);
 
     if (id == UI_NOTIFY_ASSETS_CHANGED) {
+        if (ui_asset_picker_active()) {
+            ui_asset_picker_assets_changed();
+            return;
+        }
         /* 蓝牙传进来一张新壁纸（或删掉了一张）。和删除路径要做的事完全一样，
            复用同一个重建函数。停在原编号：新素材追加在末尾，用户眼前那张编号
            没变；而它自己会处理「0 张 -> 刚传进第一张」（那时 s_img_a 是 NULL，
@@ -419,7 +554,7 @@ static void on_notify(int id, const void *data)
 
     /* 面板里全是图标和数字，没有 i18n 文本；调一下保持和其它页面一致，
        以后加了带 i18n key 的 label 也不用再想起来补。 */
-    ui_retranslate(lv_screen_active());
+    if (s_screen) ui_retranslate(s_screen);
 }
 
 const lv_lib_pm_page_t ui_page_home = {

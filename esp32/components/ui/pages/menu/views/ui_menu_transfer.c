@@ -234,7 +234,7 @@ static esp_err_t build(lv_obj_t *parent)
     lv_obj_align(s_detail, LV_ALIGN_TOP_MID, 0, 322);
     s_action = ui_button(parent, LV_I18N_TRANSFER_CANCEL, cancel_cb, NULL);
     s_action_blue = lv_obj_get_style_bg_color(s_action, 0);
-    lv_obj_align(s_action, LV_ALIGN_BOTTOM_MID, 0, -48);
+    lv_obj_align(s_action, LV_ALIGN_BOTTOM_MID, 0, -64);
     s_motion = lv_timer_create(orbit_cb, 40, NULL);
     s_poll = lv_timer_create(poll_cb, 200, NULL);
     if (!s_motion || !s_poll) return ESP_ERR_NO_MEM;
@@ -261,6 +261,13 @@ static void destroy(void)
 static void notify(int id, const void *data)
 {
     (void)data;
+    if (id == UI_NOTIFY_KEY_SHORT) {
+        /* 返回只能退出，绝不复用成功按钮的重启操作。先停服务，失败则留在本页。 */
+        esp_err_t err = svc_ota_disable();
+        if (err == ESP_OK) ui_menu_host_pop();
+        else { s_enable_error = err; poll_cb(NULL); }
+        return;
+    }
     if (id == UI_NOTIFY_LANG_CHANGED) {
         s_drawn_state = -1;
         poll_cb(NULL);

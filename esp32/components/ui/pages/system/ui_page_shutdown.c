@@ -14,6 +14,9 @@
 #define KNOB_PAD            ((TRACK_H - KNOB_SIZE) / 2)
 /* 旋钮在轨道内的可行程：两端各留 KNOB_PAD 的边距。 */
 #define KNOB_TRAVEL         (TRACK_W - KNOB_SIZE - 2 * KNOB_PAD)
+/* 文字占旋钮右侧的固定可用区域，长度变化只影响换行，不影响视觉中心。 */
+#define HINT_X              (KNOB_PAD + KNOB_SIZE + 8)
+#define HINT_W              (TRACK_W - HINT_X - KNOB_PAD)
 
 /* 松手时越过这个比例才算「确认关机」。取 0.9 而不是 1.0：手指到不了绝对末端，
    而这一步一旦判成功就关机了，宁可让最后几像素也算通过，也别让用户滑第二次。 */
@@ -159,10 +162,12 @@ static void build(lv_obj_t *screen)
     lv_obj_set_style_border_width(track, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(track, 0, LV_PART_MAIN);
 
-    /* 提示文字靠右摆，让左端空出来给旋钮，滑动时文字才是被「推着淡出」的。 */
+    /* 固定右侧文字区域、文本居中：短中文不会贴到最右，较长译文可以居中换行。 */
     s_hint = ui_i18n_label(track, LV_I18N_SLIDE_TO_POWER_OFF);
     lv_obj_set_style_text_color(s_hint, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-    lv_obj_align(s_hint, LV_ALIGN_RIGHT_MID, -32, 0);
+    lv_obj_set_width(s_hint, HINT_W);
+    lv_obj_set_style_text_align(s_hint, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(s_hint, LV_ALIGN_LEFT_MID, HINT_X, 0);
 
     /* 旋钮建在 track 里、用 LEFT_MID 对齐，knob_apply() 之后只改 x 偏移。
        白底红图标，和红轨道反色。 */
@@ -196,8 +201,9 @@ static void destroy(void)
 static void on_notify(int id, const void *data)
 {
     (void)data;
-    if (id == UI_NOTIFY_LANG_CHANGED) {
-        ui_retranslate(lv_screen_active());
+    if (id == UI_NOTIFY_LANG_CHANGED && s_hint) {
+        /* 切屏动画首帧之前 active 可能仍是旧页；按控件所属 screen 重译。 */
+        ui_retranslate(lv_obj_get_screen(s_hint));
     }
 }
 

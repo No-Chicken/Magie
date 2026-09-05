@@ -297,14 +297,17 @@ static esp_err_t sink_finish(void *ctx)
         return fail(ESP_ERR_INVALID_SIZE);
     }
 
+    /* 与快照和所有删除入口共用锁；不能让读取撞上 commit 重建单例目录。 */
+    xSemaphoreTake(s_lock, portMAX_DELAY);
     esp_err_t err = asset_store_commit(
         s_bank_off, bank_len, (asset_kind_t)s_env[ENVELOPE_OFF_KIND],
         (const char *)(s_env + ENVELOPE_OFF_NAME));
     if (err != ESP_OK) {
-        return fail(err);
+        fail_locked(err);
+        xSemaphoreGive(s_lock);
+        return err;
     }
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
     s_state = SVC_ASSETS_STATE_SUCCESS;
     s_err   = ESP_OK;
     xSemaphoreGive(s_lock);
@@ -397,48 +400,117 @@ esp_err_t svc_assets_status_get(svc_assets_status_t *out)
 
 esp_err_t svc_assets_erase_all(void)
 {
+    if (!ensure_ready()) {
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_state == SVC_ASSETS_STATE_RECEIVING) {
+        xSemaphoreGive(s_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
     esp_err_t err = asset_store_erase_all();
     if (err != ESP_OK) {
+        xSemaphoreGive(s_lock);
         return err;
     }
     /* 让内存里那份跟着变成空表，否则 UI 还会显示已经不存在的素材。 */
     asset_store_init();
+    xSemaphoreGive(s_lock);
     app_event_post(APP_EVT_ASSETS_CHANGED, NULL, 0);
     return ESP_OK;
 }
 
-esp_err_t svc_assets_delete(uint16_t index)
+esp_err_t svc_assets_directory_get(asset_store_t *out)
 {
-    /* 传输进行中不许删：那次传输的落点是 asset_store_alloc() 在删除之前算的，
-       删掉一行会让洞的边界变化，而 s_bank_off / s_erased_end 已经定下来了。
-       更糟的是 sink_finish 走的 asset_store_commit() 会用变化后的表 —— 结果是
-       一个指向已被重新分配区域的 slot。让用户先等传完（或断连），几十秒的事。 */
-    if (s_ready) {
-        xSemaphoreTake(s_lock, portMAX_DELAY);
-        bool busy = (s_state == SVC_ASSETS_STATE_RECEIVING);
-        xSemaphoreGive(s_lock);
-        if (busy) {
-            ESP_LOGW(TAG, "delete refused: transfer in progress");
-            return ESP_ERR_INVALID_STATE;
+    if (out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ensure_ready()) {
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = *asset_store_get();
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
+}
+
+/* 调用方已经持锁；busy 检查、身份定位和落盘必须属于同一次操作。 */
+static esp_err_t delete_locked(uint16_t index)
+{
+    if (s_state == SVC_ASSETS_STATE_RECEIVING) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool last = asset_store_get()->count == 1;
+    esp_err_t err = asset_store_delete(index);
+    if (err == ESP_OK && last) {
+        /* 底层删除最后一项只擦 magic；主动重读才能把内存目录也变为空表。 */
+        err = asset_store_init();
+        if (err == ESP_ERR_NOT_FOUND) {
+            err = ESP_OK;
         }
     }
-    esp_err_t err = asset_store_delete(index);
+    return err;
+}
+
+static esp_err_t delete_unlock_and_notify(esp_err_t err)
+{
+    xSemaphoreGive(s_lock);
     if (err == ESP_OK) {
-        /* 和收完一个素材走同一条广播：删除的调用方可能是 UI（它自己知道要重建），
-           也可能不是，而其它显示素材的页面无论如何都要被告知。让「目录变了」只有
-           一个出口，页面那边也就只有一条刷新路径。 */
         app_event_post(APP_EVT_ASSETS_CHANGED, NULL, 0);
     }
     return err;
 }
 
+esp_err_t svc_assets_delete(uint16_t index)
+{
+    if (!ensure_ready()) {
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    return delete_unlock_and_notify(delete_locked(index));
+}
+
+esp_err_t svc_assets_delete_slot(const asset_slot_t *expected)
+{
+    if (expected == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ensure_ready()) {
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err = ESP_ERR_NOT_FOUND;
+    if (s_state == SVC_ASSETS_STATE_RECEIVING) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        const asset_store_t *store = asset_store_get();
+        for (uint16_t i = 0; i < store->count; i++) {
+            const asset_slot_t *slot = &store->slots[i];
+            if (slot->offset == expected->offset && slot->length == expected->length &&
+                slot->kind == expected->kind &&
+                memcmp(slot->name, expected->name, ASSET_STORE_NAME_LEN) == 0) {
+                err = delete_locked(i);
+                break;
+            }
+        }
+    }
+    return delete_unlock_and_notify(err);
+}
+
 esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t n)
 {
-    uint16_t idx = asset_store_index_of_kind(asset_store_get(), kind, n);
-    if (idx == UINT16_MAX) {
-        return ESP_ERR_NOT_FOUND;
+    if (!ensure_ready()) {
+        return ESP_ERR_NO_MEM;
     }
-    return svc_assets_delete(idx);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err;
+    if (s_state == SVC_ASSETS_STATE_RECEIVING) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        uint16_t idx = asset_store_index_of_kind(asset_store_get(), kind, n);
+        err = idx == UINT16_MAX ? ESP_ERR_NOT_FOUND : delete_locked(idx);
+    }
+    return delete_unlock_and_notify(err);
 }
 
 esp_err_t svc_assets_capacity_get(svc_assets_capacity_t *out)
@@ -446,6 +518,10 @@ esp_err_t svc_assets_capacity_get(svc_assets_capacity_t *out)
     if (out == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (!ensure_ready()) {
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
     *out = (svc_assets_capacity_t){
         .total        = asset_store_total_bytes(),
         .free_total   = asset_store_free_bytes(),
@@ -453,5 +529,6 @@ esp_err_t svc_assets_capacity_get(svc_assets_capacity_t *out)
         .used_slots   = asset_store_get()->count,
         .max_slots    = ASSET_STORE_MAX_SLOTS,
     };
+    xSemaphoreGive(s_lock);
     return ESP_OK;
 }
