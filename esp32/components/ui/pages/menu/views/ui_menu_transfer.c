@@ -2,8 +2,10 @@
 #include "ui_transfer_state.h"
 #include "ui_icons.h"
 #include "ui_notify.h"
+#include "lv_lib_animation.h"
 #include "esp_timer.h"
 #include <inttypes.h>
+#include <string.h>
 
 #define SUCCESS_COLOR 0x00A870
 #define FAILURE_COLOR 0xCD4746
@@ -21,6 +23,59 @@ static int s_drawn_state = -1, s_drawn_percent = -1;
 static esp_err_t s_drawn_error;
 static bool s_drawn_firmware, s_drawn_total_known;
 static int s_angle;
+static const char *s_target_icon;
+static uint32_t s_target_color;
+static bool s_target_searching;
+static enum { ICON_IDLE, ICON_FADING_OUT, ICON_FADING_IN } s_icon_phase;
+
+static void apply_icon_target(void)
+{
+    lv_label_set_text(s_icon, s_target_icon);
+    lv_obj_set_style_text_color(s_icon, lv_color_hex(s_target_color), 0);
+    s_angle = 0;
+    lv_obj_align(s_icon, LV_ALIGN_TOP_MID, 0, 86);
+    if (s_target_searching) lv_timer_resume(s_motion);
+}
+
+static void fade_in_done(lv_anim_t *a)
+{
+    (void)a;
+    s_icon_phase = ICON_IDLE;
+}
+
+static void fade_out_done(lv_anim_t *a)
+{
+    (void)a;
+    /* 全透明时才换字形/颜色和归位；淡出期间只保留最新目标。 */
+    apply_icon_target();
+    s_icon_phase = ICON_FADING_IN;
+    if (!lv_lib_anim_fade_to(s_icon, LV_OPA_COVER, 140, fade_in_done, NULL)) {
+        lv_obj_set_style_opa(s_icon, LV_OPA_COVER, 0);
+        s_icon_phase = ICON_IDLE;
+    }
+}
+
+static void update_icon(const char *icon, uint32_t color, bool searching)
+{
+    if (s_target_icon && !strcmp(icon, s_target_icon) &&
+        color == s_target_color && searching == s_target_searching) return;
+    bool first = s_target_icon == NULL;
+    s_target_icon = icon;
+    s_target_color = color;
+    s_target_searching = searching;
+    lv_timer_pause(s_motion);
+    if (first) {
+        apply_icon_target();
+        return;
+    }
+    if (s_icon_phase == ICON_FADING_OUT) return;
+    s_icon_phase = ICON_FADING_OUT;
+    if (!lv_lib_anim_fade_to(s_icon, LV_OPA_TRANSP, 100, fade_out_done, NULL)) {
+        apply_icon_target();
+        lv_obj_set_style_opa(s_icon, LV_OPA_COVER, 0);
+        s_icon_phase = ICON_IDLE;
+    }
+}
 
 static void complete_action(void)
 {
@@ -101,8 +156,7 @@ static void draw(ui_transfer_status_t st)
         break;
     default: break;
     }
-    lv_label_set_text(s_icon, icon);
-    lv_obj_set_style_text_color(s_icon, lv_color_hex(color), 0);
+    update_icon(icon, color, st.state == UI_TRANSFER_WAITING);
     lv_label_set_text(s_state, _(text));
     ui_i18n_tag(s_state, text, UI_FONT_ROLE_BODY);
     ui_apply_font(s_state, UI_FONT_ROLE_BODY);
@@ -118,12 +172,6 @@ static void draw(ui_transfer_status_t st)
             lv_label_set_text(s_percent, _(LV_I18N_TRANSFER_UNKNOWN));
         else lv_label_set_text_fmt(s_percent, "%d%%", percent);
         ui_apply_font(s_percent, UI_FONT_ROLE_BODY);
-    }
-    bool searching = st.state == UI_TRANSFER_WAITING;
-    if (searching) lv_timer_resume(s_motion);
-    else {
-        lv_timer_pause(s_motion);
-        lv_obj_align(s_icon, LV_ALIGN_TOP_MID, 0, 86);
     }
     if (st.state == UI_TRANSFER_FAILED)
         lv_label_set_text_fmt(s_detail, "err 0x%x", (unsigned)st.err);
@@ -161,6 +209,8 @@ static esp_err_t build(lv_obj_t *parent)
     s_drawn_state = -1;
     s_drawn_percent = -1;
     s_angle = 0;
+    s_target_icon = NULL;
+    s_icon_phase = ICON_IDLE;
     s_status = (ui_transfer_status_t){0};
     s_deadline = 0;
     s_action_done = false;
@@ -195,6 +245,9 @@ static esp_err_t build(lv_obj_t *parent)
 
 static void destroy(void)
 {
+    lv_lib_anim_fade_cancel(s_icon);
+    s_target_icon = NULL;
+    s_icon_phase = ICON_IDLE;
     if (s_poll) lv_timer_delete(s_poll);
     if (s_motion) lv_timer_delete(s_motion);
     s_poll = s_motion = NULL;

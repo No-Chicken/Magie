@@ -564,6 +564,10 @@ python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target f
 
 2026-09-05 用户提供的实传日志：固件 `1,839,104` 字节，耗时 `34.6 s`，平均 `51.9 KB/s`，重传 `0`；镜像校验通过、启动分区已切换。**日志尚不能证明新版已启动或 5 秒自动重启已验收**。`demopic1` 图传、按钮/下拉、失败/取消与重启后素材保留仍待逐项验证。详细规则与本地回归命令见 [BLE_TESTING.md](tools/BLE_TESTING.md)。
 
+后续用户日志与反馈：`demopic1` 图传 `81,280` 字节（含信封），`3.3 s`、`24.4 KB/s`、重传 `0`，目录提交成功，用户确认图片传输 OK；设备按钮取消测试在已确认 `32,768/81,280` 字节时暂停，随后观察到断连，未发送 FINISH。发送端 ABORT/断连、故障校验及重启后素材保留仍待单独验收。
+
+语言和 Menu 状态修复：用户语言以 `en/zh/ja` 存入 NVS，保存成功后才切换，开机恢复；Menu index 仅在本次开机内记忆，收回/子页退出/Home 重建不归零，冷启动回主图。相关主机回归已加入，设备端需安装修复固件后验证。
+
 ### 蓝牙素材传输
 
 同一条通道，`target = 1`。设备侧的接收方是 [components/svc/svc_assets.c](components/svc/svc_assets.c)，它和 `svc_ota` 是并列的两个 sink，在 `svc_ota_enable()` 里一次注册完。

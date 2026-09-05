@@ -11,12 +11,14 @@
 
 #include "bsp_audio.h"
 #include "bsp_display.h"
+#include <string.h>
 
 static const char *TAG = "svc_settings";
 
 #define SVC_NVS_NAMESPACE        "eebadge"
 #define SVC_NVS_KEY_BRIGHTNESS   "brightness"
 #define SVC_NVS_KEY_VOLUME       "volume"
+#define SVC_NVS_KEY_LANGUAGE     "language"
 
 /* 下限 5 而非 0：0 会让屏幕全黑，用户无法再操作回来。与设置页滑块的
    lv_slider_set_range(slider, 5, 100) 一致。 */
@@ -48,6 +50,17 @@ static int  s_brightness = SVC_BRIGHTNESS_DEFAULT;
 static bool s_brightness_dirty;
 static int  s_volume = SVC_VOLUME_DEFAULT;
 static bool s_volume_dirty;
+static const char *s_language = "en";
+
+/* 存稳定字符串而不是 UI enum 序号，翻译表调整顺序不改变已保存设置。 */
+static const char *known_language(const char *code)
+{
+    static const char *const codes[] = {"en", "zh", "ja"};
+    if (!code) return NULL;
+    for (unsigned i = 0; i < sizeof(codes) / sizeof(codes[0]); ++i)
+        if (strcmp(code, codes[i]) == 0) return codes[i];
+    return NULL;
+}
 
 static int clamp_brightness(int percent)
 {
@@ -187,6 +200,7 @@ esp_err_t svc_init(void)
     /* 读回。键不存在是首次开机，不是错误。 */
     int32_t stored_bright = SVC_BRIGHTNESS_DEFAULT;
     int32_t stored_vol    = SVC_VOLUME_DEFAULT;
+    const char *stored_language = "en";
     nvs_handle_t handle;
     if (nvs_open(SVC_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         int32_t value = 0;
@@ -201,6 +215,13 @@ esp_err_t svc_init(void)
         } else {
             ESP_LOGI(TAG, "no stored volume, using default %d", SVC_VOLUME_DEFAULT);
         }
+        char code[8] = {0};
+        size_t code_size = sizeof(code);
+        if (nvs_get_str(handle, SVC_NVS_KEY_LANGUAGE, code, &code_size) == ESP_OK) {
+            const char *known = known_language(code);
+            if (known) stored_language = known;
+            else ESP_LOGW(TAG, "unknown stored language, using en");
+        }
         nvs_close(handle);
     } else {
         ESP_LOGW(TAG, "nvs namespace unavailable, using defaults");
@@ -210,6 +231,7 @@ esp_err_t svc_init(void)
     s_brightness_dirty = false;
     s_volume           = clamp_volume((int)stored_vol);
     s_volume_dirty     = false;
+    s_language         = stored_language;
     s_ready            = true;
 
     /* 立刻应用，使开机就是用户上次的亮度，而不是先亮默认值再跳变。 */
@@ -235,6 +257,39 @@ esp_err_t svc_init(void)
         ESP_LOGW(TAG, "time service unavailable, clock will not persist");
     }
     return ESP_OK;
+}
+
+const char *svc_settings_language_get(void)
+{
+    if (!s_ready) return "en";
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *value = s_language;
+    xSemaphoreGive(s_lock);
+    return value;
+}
+
+esp_err_t svc_settings_language_set(const char *code)
+{
+    const char *value = known_language(code);
+    if (!value) return ESP_ERR_INVALID_ARG;
+    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (strcmp(value, s_language) == 0) {
+        xSemaphoreGive(s_lock);
+        return ESP_OK;
+    }
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_str(handle, SVC_NVS_KEY_LANGUAGE, value);
+        if (err == ESP_OK) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    if (err == ESP_OK) s_language = value;
+    xSemaphoreGive(s_lock);
+    if (err == ESP_OK) ESP_LOGI(TAG, "persisted language=%s", value);
+    else ESP_LOGW(TAG, "language not saved: %s", esp_err_to_name(err));
+    return err;
 }
 
 int svc_settings_brightness_get(void)

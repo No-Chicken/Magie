@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "common/lv_lib_pm.h"
 #include "common/lv_i18n.h"
+#include "common/ui_language.h"
 #include "common/ui_notify.h"
 #include "pages/system/ui_page_startup.h"
 #include "pages/home/ui_page_home.h"
@@ -140,7 +141,7 @@ static void on_app_event(void *arg, esp_event_base_t base,
 
 void ui_init(void)
 {
-    lv_i18n_init(LV_I18N_LANG_EN);
+    ui_language_init();
 
     lv_lib_pm_init();
     lv_lib_pm_register(&ui_page_startup);

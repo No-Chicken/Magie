@@ -151,11 +151,12 @@ void ui_menu_host_pop(void)
 void ui_menu_host_reset(void)
 {
     if (!s_host) return;
+    /* 清子页和待执行动作，不清用户的菜单选择。 */
+    ui_menu_root_set_active(false);
     unmount(true);
     s_depth = 0;
     for (unsigned i = 0; i < STACK_CAPACITY; ++i) s_stack[i] = NULL;
     update_swipe();
-    ui_menu_root_reset();
     ui_menu_root_show(true);
     ui_menu_root_set_active(s_active);
 }

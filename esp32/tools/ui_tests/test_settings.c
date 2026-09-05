@@ -1,0 +1,137 @@
+/* 编译真实 svc_settings 实现；仅替代桌面不存在的 NVS/RTOS/BSP。 */
+#define _CRT_SECURE_NO_WARNINGS
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "svc_settings.h"
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); exit(1); } } while(0)
+#define ESP_LOGI(...) ((void)0)
+#define ESP_LOGW(...) ((void)0)
+#define ESP_LOGE(...) ((void)0)
+#define ESP_ERR_NVS_NO_FREE_PAGES 0x110d
+#define ESP_ERR_NVS_NEW_VERSION_FOUND 0x1110
+#define ESP_ERR_NVS_REMOVE_FAILED 0x1108
+#define NVS_READONLY 0
+#define NVS_READWRITE 1
+#define portMAX_DELAY 0xffffffff
+#define ESP_TIMER_TASK 0
+typedef int nvs_handle_t;
+typedef void *SemaphoreHandle_t;
+typedef void *esp_timer_handle_t;
+typedef struct { void (*callback)(void *); const char *name; int dispatch_method; } esp_timer_create_args_t;
+static int lock_depth, commits, open_error, set_error, commit_error;
+static char stored[16];
+static bool have_stored, write_then_fail;
+static int stored_brightness=37, stored_volume=64;
+static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
+static void vSemaphoreDelete(SemaphoreHandle_t h) { (void)h; }
+static void xSemaphoreTake(SemaphoreHandle_t h, unsigned timeout) { (void)h; (void)timeout; CHECK(lock_depth==0); lock_depth++; }
+static void xSemaphoreGive(SemaphoreHandle_t h) { (void)h; CHECK(lock_depth==1); lock_depth--; }
+static esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *out) { (void)args; *out=(void *)2; return ESP_OK; }
+static esp_err_t esp_timer_stop(esp_timer_handle_t h) { (void)h; return ESP_OK; }
+static esp_err_t esp_timer_start_once(esp_timer_handle_t h, uint64_t us) { (void)h; (void)us; return ESP_OK; }
+static esp_err_t nvs_flash_init(void) { return ESP_OK; }
+static esp_err_t nvs_flash_erase(void) { CHECK(false); return ESP_FAIL; }
+static esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *out)
+{
+    CHECK(!strcmp(name,"eebadge")); (void)mode; *out=1; return open_error;
+}
+static void nvs_close(nvs_handle_t h) { (void)h; }
+static esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)
+{
+    (void)h;
+    if(!strcmp(key,"brightness")) *out=stored_brightness;
+    else if(!strcmp(key,"volume")) *out=stored_volume;
+    else return ESP_ERR_NOT_FOUND;
+    return ESP_OK;
+}
+static esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t value)
+{
+    (void)h;
+    if(!strcmp(key,"brightness")) stored_brightness=value;
+    else if(!strcmp(key,"volume")) stored_volume=value;
+    else CHECK(false);
+    return ESP_OK;
+}
+static esp_err_t nvs_get_str(nvs_handle_t h, const char *key, char *out, size_t *size)
+{
+    (void)h; CHECK(!strcmp(key,"language"));
+    if(!have_stored) return ESP_ERR_NOT_FOUND;
+    if(*size < strlen(stored)+1) return ESP_ERR_INVALID_ARG;
+    strcpy(out,stored); *size=strlen(stored)+1; return ESP_OK;
+}
+static esp_err_t nvs_set_str(nvs_handle_t h, const char *key, const char *value)
+{
+    (void)h; CHECK(!strcmp(key,"language"));
+    if(set_error && !write_then_fail) return set_error;
+    /* IDF 的 set_string 直接写入；commit 不是可回滚事务的边界。 */
+    CHECK(strlen(value)<sizeof(stored)); strcpy(stored,value); have_stored=true;
+    return set_error;
+}
+static esp_err_t nvs_commit(nvs_handle_t h)
+{
+    (void)h; commits++;
+    if(commit_error) return commit_error;
+    return ESP_OK;
+}
+static esp_err_t bsp_display_lock(unsigned timeout) { (void)timeout; return ESP_OK; }
+static void bsp_display_unlock(void) {}
+static esp_err_t bsp_display_brightness_set(int value) { (void)value; return ESP_OK; }
+static esp_err_t bsp_audio_set_volume(int value) { (void)value; return ESP_OK; }
+static esp_err_t svc_ota_mark_valid(void) { return ESP_OK; }
+static esp_err_t svc_time_init(void) { return ESP_OK; }
+#include "settings_under_test.h"
+
+static void reboot_service(void)
+{
+    /* 测试专属冷启动：保留假 NVS，但令真实 svc_init 重读持久化值。 */
+    s_ready=false;
+    CHECK(svc_init()==ESP_OK);
+    CHECK(lock_depth==0);
+}
+int main(void)
+{
+    CHECK(svc_init()==ESP_OK);
+    CHECK(!strcmp(svc_settings_language_get(),"en"));
+    CHECK(svc_settings_brightness_get()==37 && svc_settings_volume_get()==64);
+    CHECK(svc_settings_language_set("zh")==ESP_OK);
+    CHECK(have_stored && !strcmp(stored,"zh"));
+    reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"zh"));
+    CHECK(svc_settings_language_set("ja")==ESP_OK);
+    reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"ja"));
+    CHECK(svc_settings_language_set("en")==ESP_OK);
+    reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"en"));
+    int before=commits;
+    CHECK(svc_settings_language_set("en")==ESP_OK && commits==before);
+    CHECK(svc_settings_language_set(NULL)==ESP_ERR_INVALID_ARG);
+    CHECK(svc_settings_language_set("unknown")==ESP_ERR_INVALID_ARG && commits==before);
+    open_error=ESP_FAIL;
+    CHECK(svc_settings_language_set("zh")==ESP_FAIL); open_error=0;
+    set_error=ESP_FAIL;
+    CHECK(svc_settings_language_set("zh")==ESP_FAIL); set_error=0;
+    CHECK(!strcmp(svc_settings_language_get(),"en") && !strcmp(stored,"en"));
+    commit_error=ESP_FAIL;
+    CHECK(svc_settings_language_set("zh")==ESP_FAIL); commit_error=0;
+    CHECK(!strcmp(svc_settings_language_get(),"en") && !strcmp(stored,"zh"));
+    reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"zh"));
+    CHECK(svc_settings_language_set("en")==ESP_OK);
+    set_error=ESP_ERR_NVS_REMOVE_FAILED; write_then_fail=true;
+    CHECK(svc_settings_language_set("ja")==ESP_ERR_NVS_REMOVE_FAILED);
+    CHECK(!strcmp(svc_settings_language_get(),"en") && !strcmp(stored,"ja"));
+    set_error=0; write_then_fail=false;
+    reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"ja"));
+    CHECK(lock_depth==0);
+    CHECK(svc_settings_language_set("zh")==ESP_OK);
+    reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"zh"));
+    strcpy(stored,"xx"); reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"en"));
+    strcpy(stored,"too-long-code"); reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"en"));
+    have_stored=false; reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"en"));
+    s_ready=false;
+    CHECK(svc_settings_language_set("zh")==ESP_ERR_INVALID_STATE);
+    CHECK(!strcmp(svc_settings_language_get(),"en"));
+    CHECK(stored_brightness==37 && stored_volume==64);
+    puts("PASS language NVS round-trip, missing/invalid values, failures, unchanged writes and settings isolation");
+    return 0;
+}

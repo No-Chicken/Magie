@@ -2,6 +2,7 @@
 #include "ui_helpers.h"
 #include "ui_notify.h"
 #include "svc_settings.h"
+#include "ui_language.h"
 
 static void brightness_cb(lv_event_t *e)
 {
@@ -16,7 +17,7 @@ static void lang_toggle_cb(lv_event_t *e)
     (void)e;
     /* 轮到下一门语言（到末尾绕回）；广播出去之后会触发 on_notify 去刷新文本。 */
     lv_i18n_lang_t next = (lv_i18n_lang_t)((lv_i18n_get_lang() + 1) % LV_I18N_LANG_COUNT);
-    lv_i18n_set_lang(next);
+    ui_language_set(next);
 }
 
 static void goto_main_cb(lv_event_t *e)

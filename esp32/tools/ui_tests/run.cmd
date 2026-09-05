@@ -10,5 +10,7 @@ cmake --build build/ui_tests -j 8
 if errorlevel 1 exit /b 1
 build\ui_tests\ble_stop_tests.exe
 if errorlevel 1 exit /b 1
+build\ui_tests\settings_tests.exe
+if errorlevel 1 exit /b 1
 build\ui_tests\ui_tests.exe
 exit /b %errorlevel%

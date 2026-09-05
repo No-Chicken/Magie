@@ -17,6 +17,7 @@ add_executable(ui_tests
     ${UI}/common/lv_lib_animation.c
     ${UI}/common/lv_lib_sheet.c
     ${UI}/common/ui_helpers.c
+    ${UI}/common/ui_language.c
     ${UI}/common/lv_i18n.c
     ${UI}/fonts/ui_fonts.c
     ${UI}/fonts/font_cjk_18.c
@@ -50,7 +51,16 @@ string(SUBSTRING "${BLE_CODE}" ${STOP_BEGIN} ${STOP_LENGTH} STOP_CODE)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ble_stop_under_test.h" "${STOP_CODE}")
 add_executable(ble_stop_tests test_ble_stop.c)
 target_include_directories(ble_stop_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+# 完整编译生产 settings 的函数体，仅在测试中替换平台头/外部 API。
+set(SETTINGS_SOURCE "${REPO}/components/svc/svc_settings.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SETTINGS_SOURCE}")
+file(READ "${SETTINGS_SOURCE}" SETTINGS_CODE)
+string(REGEX REPLACE "#include[^\n]*\n" "" SETTINGS_CODE "${SETTINGS_CODE}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/settings_under_test.h" "${SETTINGS_CODE}")
+add_executable(settings_tests test_settings.c)
+target_include_directories(settings_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}" "${REPO}/components/svc/include")
 if(MSVC)
+    target_compile_options(settings_tests PRIVATE /utf-8 /W3)
     target_compile_options(ui_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(lvgl PRIVATE /utf-8)
     target_compile_options(ble_stop_tests PRIVATE /utf-8 /W3)

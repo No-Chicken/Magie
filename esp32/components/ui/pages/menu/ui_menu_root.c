@@ -12,6 +12,8 @@ static lv_obj_t *s_icons[ITEM_COUNT], *s_dots[UI_MENU_COUNT];
 static lv_timer_t *s_timer;
 static void (*s_activate)(ui_menu_id_t);
 static int s_physical;
+/* 本次开机的逻辑选择，跨 Root/Home 控件重建保留，不写 NVS。 */
+static int s_selected;
 static int s_pending = -1;
 static bool s_active, s_visible, s_internal, s_needs_lock, s_recovering;
 
@@ -114,6 +116,7 @@ static void check_lock(lv_timer_t *timer)
     int index = (x + SPACING / 2) / SPACING;
     if (index < 0 || index >= ITEM_COUNT || abs(x - index * SPACING) > 1) return;
     s_physical = UI_MENU_COUNT + index % UI_MENU_COUNT;
+    s_selected = index % UI_MENU_COUNT;
     /* 三副本只用于连续滚动。归位触发的 SCROLL 不得开启第二次反馈。 */
     s_internal = true;
     lv_obj_scroll_to_x(s_track, s_physical * SPACING, LV_ANIM_OFF);
@@ -228,7 +231,8 @@ esp_err_t ui_menu_root_create(lv_obj_t *parent, void (*activate)(ui_menu_id_t))
     lv_timer_pause(s_timer);
     lv_obj_add_event_cb(s_track, track_cb, LV_EVENT_ALL, NULL);
     s_visible = true;
-    ui_menu_root_reset();
+    s_physical = UI_MENU_COUNT + s_selected;
+    ui_menu_root_set_active(false);
     return ESP_OK;
 }
 
@@ -265,6 +269,7 @@ void ui_menu_root_reset(void)
     if (!s_root) return;
     ui_menu_root_set_active(false);
     s_physical = UI_MENU_COUNT;
+    s_selected = 0;
     s_internal = true;
     lv_obj_scroll_to_x(s_track, s_physical * SPACING, LV_ANIM_OFF);
     s_internal = false;

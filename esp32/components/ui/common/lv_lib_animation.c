@@ -5,6 +5,27 @@ static void opa_exec_cb(void *obj, int32_t v)
     lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
 }
 
+void lv_lib_anim_fade_cancel(lv_obj_t *obj)
+{
+    if (obj) lv_anim_delete(obj, opa_exec_cb);
+}
+
+bool lv_lib_anim_fade_to(lv_obj_t *obj, lv_opa_t opa, uint32_t ms,
+                         lv_anim_completed_cb_t done_cb, void *user_data)
+{
+    if (!obj) return false;
+    lv_lib_anim_fade_cancel(obj);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_values(&a, lv_obj_get_style_opa(obj, 0), opa);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_exec_cb(&a, opa_exec_cb);
+    lv_anim_set_completed_cb(&a, done_cb);
+    lv_anim_set_user_data(&a, user_data);
+    return lv_anim_start(&a) != NULL;
+}
+
 void lv_lib_anim_fade_in(lv_obj_t *obj, uint32_t ms)
 {
     lv_anim_t a;

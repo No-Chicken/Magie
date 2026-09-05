@@ -1,5 +1,6 @@
 #include "ui_menu_views.h"
 #include "ui_notify.h"
+#include "ui_language.h"
 
 static void back_cb(lv_event_t *e)
 {
@@ -11,7 +12,7 @@ static void language_cb(lv_event_t *e)
 {
     (void)e;
     if (!ui_menu_host_active()) return;
-    lv_i18n_set_lang((lv_i18n_lang_t)((lv_i18n_get_lang() + 1) % LV_I18N_LANG_COUNT));
+    ui_language_set((lv_i18n_lang_t)((lv_i18n_get_lang() + 1) % LV_I18N_LANG_COUNT));
 }
 
 static void title(lv_obj_t *parent, lv_i18n_key_t key)

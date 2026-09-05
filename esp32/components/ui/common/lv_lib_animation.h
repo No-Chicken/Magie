@@ -12,6 +12,16 @@ extern "C" {
 /** 在 `ms` 毫秒内把一个对象的不透明度从 0 淡入到全不透明。 */
 void lv_lib_anim_fade_in(lv_obj_t *obj, uint32_t ms);
 
+/** 从当前透明度过渡到 opa；替换本库已有透明度动画，不影响位移动画。
+ * 完成回调可通过 lv_anim_get_user_data() 取上下文；取消不触发完成回调。
+ * 返回 false 表示对象为空或动画分配失败，由调用方决定降级方式。
+ */
+bool lv_lib_anim_fade_to(lv_obj_t *obj, lv_opa_t opa, uint32_t ms,
+                         lv_anim_completed_cb_t done_cb, void *user_data);
+
+/** 只取消本库的透明度动画，保留当前透明度，不修改控件内容。 */
+void lv_lib_anim_fade_cancel(lv_obj_t *obj);
+
 typedef enum {
     LV_LIB_ANIM_DIR_LEFT,
     LV_LIB_ANIM_DIR_RIGHT,

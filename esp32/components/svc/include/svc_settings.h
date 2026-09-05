@@ -72,6 +72,16 @@ int svc_settings_volume_get(void);
  */
 esp_err_t svc_settings_volume_set(int percent);
 
+/** 当前语言稳定码（en/zh/ja）；返回只读静态字符串，未初始化时为 en。 */
+const char *svc_settings_language_get(void);
+
+/** 保存语言到 NVS，提交成功后才更新缓存；不依赖 UI 枚举或 LVGL。
+ * 语言为低频点击操作，同步提交，使切换后立即重启也能恢复。
+ * 不支持的代码返回 INVALID_ARG，存储失败保留本次运行的缓存并返回实际错误。
+ * NVS 不是可回滚事务，写入后报错时 Flash 可能已有新值，重启以读回值为准。
+ */
+esp_err_t svc_settings_language_set(const char *code);
+
 #ifdef __cplusplus
 }
 #endif

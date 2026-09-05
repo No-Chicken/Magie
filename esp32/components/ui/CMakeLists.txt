@@ -37,6 +37,7 @@ idf_component_register(
         "common/lv_lib_pm.c"
         "common/lv_lib_animation.c"
         "common/ui_helpers.c"
+        "common/ui_language.c"
         "common/ui_wallpaper.c"
         "common/lv_lib_sheet.c"
         "pages/system/ui_page_startup.c"

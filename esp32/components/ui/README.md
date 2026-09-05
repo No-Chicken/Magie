@@ -39,6 +39,7 @@ Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 
 全局 `lv_lib_pm` 仍然管理 screen；Menu 子页使用 `ui_menu_host_push/pop`，**不注册全局页、不调用 `lv_screen_load`**。Host 常驻横线热区，最多记录 4 层 View，只有当前 View 有 widget；返回上级时重新 build，所以需要保留的业务状态不得存在 widget 中。菜单内部的 `ui_menu_*` 是组合组件/局部导航接口，不是新增全局页面前缀。
 
 - 设置只有切语言和返回两个按钮；游戏/天气暂为占位；旧全局 Settings 保留用于调试，旧 OTA screen 及入口已移除。
+- Menu 逻辑选中项在本次开机内保留：Sheet 收回、子页退出和 Home 控件重建都不归零；冷启动仍从主图开始。这是 UI 导航状态，只存 RAM，不写 NVS。
 - 图标颜色由实际水平位置连续计算：中心黑色，距离达到一个图标间距时为白色；仅中心附近的当前/候选两项参与渐变，按压不会把全部图标染灰。
 - 快捷栏蓝牙按钮通过 Home 注入的回调打开同一个升级与传图 View；Sheet 到 BOTTOM 停稳后才启动接收。导航中断并停在 HOME/TOP 或 Home destroy 时取消待打开请求。
 - Back/取消退局部一级；普通子页通过顶部横线下拉回 Home。接收 View 设置 `block_swipe`，Host 隐藏横线并通知 Home 将 Sheet 触摸滚动方向设为 NONE；退出接收 View 后恢复，程序化返回不受影响。
@@ -46,7 +47,8 @@ Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 
 - 局部卸载可删除自己的 child 容器；全局 `destroy()` 只清指针、停自有 timer/动画、关闭接收通道，旧 screen 的 widget 仍交给 LVGL 删除。Home 先解除 Sheet 状态回调，避免旧 screen 回调误伤新 Home。
 - Home 的 `on_notify` 转发给 Host，再转发当前 View；语言切换重翻译控件，素材更新继续使用 Home 原有壁纸重建逻辑。
 - 接收页复用 `svc_ota_enable/disable` 和两份内存快照，200 ms 刷新。`started_us` 标识每轮 begin（包括 begin 失败），只显示本次进页后最新目标的状态，避免短传输漏检和历史成功串页。
-- 设备端实际是 BLE 广播等待发送端；“蓝牙搜索中…”是约定的 UI 文案。已连接后停止搜索轨迹并显示等待传输。非成功按钮为暗红 `#70362C` 的取消；服务确认 SUCCESS 后才变蓝，固件显示“重启(5s)”、素材显示“返回(5s)”。点击立即执行，5 秒到期自动执行；返回目标是 Home，不是菜单。倒计时按单调时钟计算，新传输或销毁会撤销旧倒计时；动态按钮自行翻译，避免全屏重译覆盖秒数。
+- 设备端实际是 BLE 广播等待发送端；“蓝牙搜索中…”是约定的 UI 文案。已连接后立即显示“已连接”，停止搜索轨迹；图标以 100 ms 淡出、透明时居中归位/更换字形及颜色、140 ms 淡入。接收/成功/失败共用此过渡，快速变化只保留最新目标，进度及语言刷新不重播；首次进页直接显示。离页取消自有透明度动画，不修改退场控件。此过渡改善视觉突兀，不保证消除 Flash 操作造成的真实阻塞。
+- 非成功按钮为暗红 `#70362C` 的取消；服务确认 SUCCESS 后才变蓝，固件显示“重启(5s)”、素材显示“返回(5s)”。点击立即执行，5 秒到期自动执行；返回目标是 Home，不是菜单。倒计时按单调时钟计算，不等待图标动画，新传输或销毁会撤销旧倒计时；动态按钮自行翻译，避免全屏重译覆盖秒数。
 - 接收页存在期间抑制 USB 空闲 15 s 自动进入充电页，避免传输被无触摸超时打断；物理插拔、按键等系统行为保留。
 
 本地回归见 [tools/ui_tests](../../tools/ui_tests/README.md)。使用真实 LVGL 和软件输入/截图，服务以快照桩代替；不能替代板上 BLE、FPS、触摸和堆内存测试。
@@ -97,6 +99,9 @@ typedef struct {
 
 ### `lv_lib_anim` — 动画（[lv_lib_animation.h](common/lv_lib_animation.h)）
 
+- `lv_lib_anim_fade_to(obj, opa, ms, done_cb, user_data)` — 从当前透明度过渡到目标；完成回调及上下文属于各自动画，不共享全局回调。返回 false 时调用方负责降级。
+- `lv_lib_anim_fade_cancel(obj)` — 只取消本库的透明度动画，不触发完成回调、不恢复透明度、不影响位移动画；离页可安全调用。取消后重新 `fade_to` 从当前透明度继续。
+
 三个函数，都是对 `lv_anim` 的薄封装，不需要页面自己写 `lv_anim_t`：
 
 - `lv_lib_anim_fade_in(obj, ms)` — 透明度 0→满，`ms` 毫秒。
@@ -122,6 +127,10 @@ BACK,Back,返回,戻る
 字体这一侧不是按语言选，是按**文字系统（script）**选（见 [fonts/ui_fonts.c](fonts/ui_fonts.c) 的 `ui_font_script_t`）：现在 `en` 归 `UI_FONT_SCRIPT_DEFAULT`（拉丁字母），`zh`/`ja` 共用 `UI_FONT_SCRIPT_CJK`（同一份 Han/假名字体）——多种语言只要写字用的是同一套字形，就可以共享一个 script、不用各自生成字体。加一种新语言时，先判断它该归到已有 script 还是需要新开一个：归已有 script 只需要在 `ui_fonts.c` 的 `s_lang_script` 表里补一行；确实需要新 script（比如以后的韩语、泰语）才需要新增枚举值 + 生成专属字体。RTL（阿拉伯语）、复杂连字整形（印地语天城文）这类语言，字体子集这套机制解决不了，需要另外引入 FreeType/HarfBuzz 之类的运行时整形。
 
 `lv_i18n_set_lang()` 切换语言并广播 `APP_EVT_LANG_CHANGED`（这是 UI 唯一会主动往 `app_bridge` 发的东西，其余都是业务层往 UI 发）；UI 侧收到后统一走 `lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED, ...)`，不需要页面自己订阅事件。
+
+用户切换语言使用 `ui_language_set()`，不要直接调用上述底层 setter。`common/ui_language.*` 是 UI 枚举与稳定语言码 `en/zh/ja` 的映射；先经 `svc_settings_language_set()` 同步提交 NVS，再切换 i18n 并广播。存储失败保留原语言并记录日志，不假装保存成功。开机 `ui_language_init()` 在页面创建前恢复服务保存的语言，缺失或非法值回退英语。NVS 属于 svc，不把持久化代码写入构建生成文件。新增语言时同步扩展 UI 映射和 svc 稳定码校验表。
+
+这里的“失败保留原语言”指本次运行的缓存/UI；NVS 不是可回滚事务，`set` 后报错可能已写入新值，异常后的重启以实际读回值为准，不能据返回错误承诺 Flash 完全没变。
 
 ### `ui_helpers` — 页面组件工厂（[ui_helpers.h](common/ui_helpers.h)）
 
