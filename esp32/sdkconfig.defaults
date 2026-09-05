@@ -96,6 +96,7 @@ CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=n
 CONFIG_LV_FONT_MONTSERRAT_18=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_36=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
 # 16 and 20 are not referenced by ui_fonts.c or anything else today; they were
 # enabled by hand during bring-up and are kept available for ad-hoc UI work.
 # Costs nothing while unused -- each font is its own section and the linker

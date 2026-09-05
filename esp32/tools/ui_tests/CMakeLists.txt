@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.20)
+project(eebadge_ui_tests C CXX)
+set(CMAKE_C_STANDARD 11)
+get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_LIST_DIR}/lv_conf.h" CACHE PATH "" FORCE)
+set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
+add_subdirectory("${REPO}/managed_components/lvgl__lvgl" lvgl)
+set(UI "${REPO}/components/ui")
+add_executable(ui_tests
+    test_ui.c
+    ${UI}/common/lv_lib_sheet.c
+    ${UI}/common/ui_helpers.c
+    ${UI}/common/lv_i18n.c
+    ${UI}/fonts/ui_fonts.c
+    ${UI}/fonts/font_cjk_18.c
+    ${UI}/fonts/font_cjk_24.c
+    ${UI}/fonts/font_cjk_36.c
+    ${UI}/fonts/font_cjk_48.c
+    ${UI}/fonts/ui_font_iconfont96.c
+    ${UI}/pages/menu/ui_menu_model.c
+    ${UI}/pages/menu/ui_menu_host.c
+    ${UI}/pages/menu/ui_menu_root.c
+    ${UI}/pages/menu/views/ui_menu_views.c
+    ${UI}/pages/menu/views/ui_menu_transfer.c)
+target_include_directories(ui_tests PRIVATE shims
+    ${UI}/common ${UI}/fonts ${UI}/pages
+    ${REPO}/components/svc/include ${REPO}/components/asset_store/include)
+target_link_libraries(ui_tests PRIVATE lvgl)
+
+# 只抽取生产 stop 函数执行确定性的关闭时序测试；不复制实现，也不编入射频驱动。
+set(BLE_SOURCE "${REPO}/components/ble_ota/ble_ota.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BLE_SOURCE}")
+file(READ "${BLE_SOURCE}" BLE_CODE)
+string(FIND "${BLE_CODE}" "esp_err_t ble_ota_stop(void)" STOP_BEGIN)
+string(FIND "${BLE_CODE}" "bool ble_ota_is_enabled(void)" STOP_END)
+if(STOP_BEGIN LESS 0 OR STOP_END LESS STOP_BEGIN)
+    message(FATAL_ERROR "Cannot locate production ble_ota_stop for host test")
+endif()
+math(EXPR STOP_LENGTH "${STOP_END} - ${STOP_BEGIN}")
+string(SUBSTRING "${BLE_CODE}" ${STOP_BEGIN} ${STOP_LENGTH} STOP_CODE)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ble_stop_under_test.h" "${STOP_CODE}")
+add_executable(ble_stop_tests test_ble_stop.c)
+target_include_directories(ble_stop_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+if(MSVC)
+    target_compile_options(ui_tests PRIVATE /utf-8 /W3 /UNDEBUG)
+    target_compile_options(lvgl PRIVATE /utf-8)
+    target_compile_options(ble_stop_tests PRIVATE /utf-8 /W3)
+endif()

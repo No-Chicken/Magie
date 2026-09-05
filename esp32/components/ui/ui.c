@@ -2,14 +2,15 @@
 #include "common/lv_lib_pm.h"
 #include "common/lv_i18n.h"
 #include "common/ui_notify.h"
-#include "pages/ui_page_startup.h"
-#include "pages/ui_page_home.h"
-#include "pages/ui_page_home_panel.h"
-#include "pages/ui_page_gif.h"
-#include "pages/ui_page_settings.h"
-#include "pages/ui_page_ota.h"
-#include "pages/ui_page_shutdown.h"
-#include "pages/ui_page_charge.h"
+#include "pages/system/ui_page_startup.h"
+#include "pages/home/ui_page_home.h"
+#include "pages/home/ui_page_home_panel.h"
+#include "pages/gif/ui_page_gif.h"
+#include "pages/settings/ui_page_settings.h"
+#include "pages/settings/ui_page_ota.h"
+#include "pages/system/ui_page_shutdown.h"
+#include "pages/system/ui_page_charge.h"
+#include "pages/menu/ui_menu_host.h"
 
 #include "app_bridge.h"
 #include "bsp_display.h"
@@ -36,7 +37,7 @@ static void ui_poll_timer(lv_timer_t *t)
 
     const char *curr = lv_lib_pm_current();
     bool on_charge = curr && strcmp(curr, "charge") == 0;
-    if (s_usb_present && !on_charge) {
+    if (s_usb_present && !on_charge && !ui_menu_host_busy()) {
         uint32_t idle_ms = lv_display_get_inactive_time(NULL);
         if (idle_ms >= CHARGE_IDLE_RETURN_MS) {
             if (curr && strcmp(curr, "startup") != 0) {

@@ -11,24 +11,43 @@ components/ui/
 ├── common/               — 可复用的基础库，不依赖具体某个页面
 │   ├── lv_lib_pm.*        页面管理器（注册表 + 跳转 + 返回栈）
 │   ├── lv_lib_animation.* 动画封装（fade/slide/startup）
-│   ├── lv_lib_sheet.*     下拉抽屉（跟手拖拽 + 吸附）
+│   ├── lv_lib_sheet.*     TOP/HOME/BOTTOM 三位置抽屉（跟手拖拽 + 稳定吸附）
 │   ├── lv_i18n.*          i18n 字符串表（生成文件，见 i18n/，不进 git）
 │   ├── ui_notify.h        投递给当前页的通知 id 约定（见 lv_lib_pm 的 on_notify）
 │   └── ui_helpers.*       页面用的组件工厂（标题/label/按钮）
 ├── i18n/                 — i18n 数据源 + 生成脚本
 │   ├── strings.csv        词条唯一数据源，一行一个键、一列一种语言
 │   └── gen_i18n.py        构建时把 strings.csv 生成 common/lv_i18n.*
-├── pages/                — 具体页面，每个页面一个 .c/.h
-│   ├── ui_page_startup.*  开机页
-│   ├── ui_page_home.*     主页（含下拉抽屉）
-│   ├── ui_page_home_panel.* 抽屉里的控件
-│   └── ui_page_settings.* 设置页
+├── pages/                — 按功能分组；全局 screen 与局部 View 分开管理
+│   ├── home/             主页、上方快捷栏
+│   ├── menu/             菜单 model、Root 轮播、Host 局部栈
+│   │   └── views/        设置占位、游戏/天气占位、统一升级与传图
+│   ├── gif/              GIF 全局页
+│   ├── settings/         保留的旧设置/OTA 全局调试页
+│   └── system/           开机、充电、关机页
 └── fonts/                — 字体资源（CJK 子集 + role×script 选择表）
 ```
 
 **规矩**：`common/` 里的东西不能反过来 include `pages/` 下的具体页面——`common` 是给 `pages` 用的基础设施，依赖方向只能是单向的 `pages → common`。`pages/` 之间也不要互相 include 对方的 `.c`；页面之间只通过 `lv_lib_pm_goto`/`lv_lib_pm_push` 用字符串名字跳转，不要直接拿别的页面的符号。
 
-页面规模变大（10+ 且要分组）时，`pages/` 允许再按功能分子目录（如 `pages/settings/`），细节见根 README 的 TODO 一节；`common/` 不建议再分子目录，它应该一直保持"少而稳定"。
+新增页面放到对应功能目录，CMake 保持显式源列表，跨目录 include 写出目录。`common/` 保持少而稳定。
+
+### Home 内的 Menu（首期模板）
+
+Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 BOTTOM 菜单，中间 HOME 露出壁纸。菜单项按 **主图 → 设置 → 游戏 → 天气 → 升级与传图** 循环；主图直接收回 Home。标题 48 px、iconfont 96 px，间距 150 px；同屏主要显示中心及左右邻项，其余项目通过循环到达。中心白球固定居中，直径 144 px，按压缩至 85%，吸附后 104% → 100% 回弹。
+
+全局 `lv_lib_pm` 仍然管理 screen；Menu 子页使用 `ui_menu_host_push/pop`，**不注册全局页、不调用 `lv_screen_load`**。Host 常驻横线热区，最多记录 4 层 View，只有当前 View 有 widget；返回上级时重新 build，所以需要保留的业务状态不得存在 widget 中。菜单内部的 `ui_menu_*` 是组合组件/局部导航接口，不是新增全局页面前缀。
+
+- 设置只有切语言和返回两个按钮；游戏/天气暂为占位；旧全局 Settings/OTA 保留用于调试，不是菜单正式界面。
+- Back/取消退局部一级；顶部横线下拉从任意层回 Home。子页内容区阻断纵向滚动链，横线热区保留退出通路。
+- 只有输入已释放、滚动动画已结束、位置命中 HOME ±1 px，才清空局部栈。拖动经过 HOME 不等于退出。
+- 局部卸载可删除自己的 child 容器；全局 `destroy()` 只清指针、停自有 timer/动画、关闭接收通道，旧 screen 的 widget 仍交给 LVGL 删除。Home 先解除 Sheet 状态回调，避免旧 screen 回调误伤新 Home。
+- Home 的 `on_notify` 转发给 Host，再转发当前 View；语言切换重翻译控件，素材更新继续使用 Home 原有壁纸重建逻辑。
+- 接收页复用 `svc_ota_enable/disable` 和两份内存快照，200 ms 刷新。`started_us` 标识每轮 begin（包括 begin 失败），只显示本次进页后最新目标的状态，避免短传输漏检和历史成功串页。
+- 设备端实际是 BLE 广播等待发送端；“蓝牙搜索中…”是约定的 UI 文案。已连接后停止搜索轨迹并显示等待传输。取消不撤销已成功写入的素材/固件，成功固件下次重启生效。
+- 接收页存在期间抑制 USB 空闲 15 s 自动进入充电页，避免传输被无触摸超时打断；物理插拔、按键等系统行为保留。
+
+本地回归见 [tools/ui_tests](../../tools/ui_tests/README.md)。使用真实 LVGL 和软件输入/截图，服务以快照桩代替；不能替代板上 BLE、FPS、触摸和堆内存测试。
 
 ## 命名规范
 
@@ -58,7 +77,7 @@ typedef struct {
 
 `id` 的类型是 `int` 而不是某个枚举：`lv_lib_pm` 只依赖 LVGL，不认识业务层的事件类型，具体语义（`id` 取值有哪些、`data` 指向什么）由调用方在 [common/ui_notify.h](common/ui_notify.h) 里约定。四字段就此定型，不再增加——投递给当前页的事件（语言切换、设置项变化……）共用这一个 `on_notify` 钩子，此后新增一种通知只改 `ui_notify.h` 的枚举和 `ui.c` 里的 `on_app_event` switch，不必再给这个被所有页面共享的结构体加字段。
 
-生命周期：`lv_lib_pm_register()` 时只是把指针存进注册表，**不会**调用 `build`。真正 `build` 发生在这个页面即将显示的那一刻（`goto`/`push`/`pop`/`next`/`prev`），每次都是全新建一个 `lv_obj_t *screen`，切走之后旧 screen 连同它的子 widget 一起被 LVGL 删除、`destroy` 钩子随后触发——所以页面里存的 widget 指针（比如 `s_counter_label`）只在"当前显示"这段时间内有效，`destroy` 里应该把它们清空成 `NULL`，避免野指针。
+生命周期：`lv_lib_pm_register()` 只存指针，不调用 `build`。跳转时**先调用旧页 `destroy()`，再创建并 build 新 screen**，两者均在动画前完成；旧 screen 与 widget 由 LVGL 在动画后删除。`destroy()` 必须清空页面指针并停止自有 timer/动画，不能修改旧 widget 内容或推迟清理。详见根 README 的同名契约。
 
 跳转 API，按场景选：
 
@@ -160,9 +179,11 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 
 ## 新增一个页面（速查）
 
-1. `pages/` 下新建 `ui_page_foo.c/.h`，`.h` 里只 `extern const lv_lib_pm_page_t ui_page_foo;`（+ 需要的话，页面自己的 setter 声明）。
+以下步骤仅适用于全局 screen；菜单内部子页应实现 `ui_menu_view_t` 并由 Host 导航。
+
+1. `pages/<group>/` 下新建 `ui_page_foo.c/.h`，`.h` 里只 `extern const lv_lib_pm_page_t ui_page_foo;`（+ 需要的话，页面自己的 setter 声明）。
 2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_notify`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。纯静态文本一律用 `ui_title`/`ui_i18n_label`/`ui_button`（会自动打标签），`on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时直接写 `ui_retranslate(lv_screen_active());` 一行即可；只有运行时动态拼字符串的 label（用了 `ui_label`）才需要在 `on_notify` 里手动补一行刷新逻辑，此时也不再需要为其它静态 label 保留 `static` 指针（可以删掉 `destroy`，参考 `ui_page_settings.c`）。
-3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_notify = on_notify };`（没有的钩子填 `NULL`）。`on_notify` 里先判断 `id`，再决定要不要动作，参考 `pages/ui_page_home.c`（`on_notify` 里判断 `id != UI_NOTIFY_LANG_CHANGED` 就直接返回）和 `pages/ui_page_settings.c`（同样只处理 `UI_NOTIFY_LANG_CHANGED`）的实际写法：
+3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_notify = on_notify };`（没有的钩子填 `NULL`）。`on_notify` 里先判断 `id`，再决定要不要动作，参考 `pages/home/ui_page_home.c`（`on_notify` 里判断 `id != UI_NOTIFY_LANG_CHANGED` 就直接返回）和 `pages/settings/ui_page_settings.c`（同样只处理 `UI_NOTIFY_LANG_CHANGED`）的实际写法：
    ```c
    static void on_notify(int id, const void *data)
    {
@@ -174,5 +195,5 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
    }
    ```
 4. [ui.c](ui.c) 的 `ui_init()` 里 `lv_lib_pm_register(&ui_page_foo);`。
-5. [CMakeLists.txt](CMakeLists.txt) 的 `SRCS` 加 `"pages/ui_page_foo.c"`。
+5. [CMakeLists.txt](CMakeLists.txt) 的 `SRCS` 加 `"pages/<group>/ui_page_foo.c"`。
 6. 别的页面用 `lv_lib_pm_goto("foo")`（横向）或 `lv_lib_pm_push("foo")`（钻取子菜单，对应加个"返回"按钮调 `lv_lib_pm_pop()`）跳过来。

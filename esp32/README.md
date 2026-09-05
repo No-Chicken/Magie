@@ -227,40 +227,30 @@ cd components/ui && python i18n/gen_i18n.py i18n/strings.csv common
 
 ## 字体子集与 Flash 占用
 
-CJK 字体是用 `lv_font_conv` 生成的**子集**——只含 ASCII + `strings.csv` 里实际用到的汉字/假名，而不是整套字库（完整 CJK 字库单个字号就有好几 MB，塞不进 flash）。字体资产按**字号**命名（`font_cjk_18/24/36.c`），"哪个角色用哪个字号"的映射在 [fonts/ui_fonts.c](components/ui/fonts/ui_fonts.c) 的 role × script 表里，不在文件名里。
+CJK 字体通过 `lv_font_conv` 生成，只包含 ASCII 和 `strings.csv` 实际使用的汉字/假名。字体按字号命名，role × script 映射位于 [ui_fonts.c](components/ui/fonts/ui_fonts.c)：
 
-当前实测编译后占用（`.rodata`，不是 `.c` 源码体积——源码是文本形式的字节数组，大得多）：
+| 字体 | 角色 |
+|------|------|
+| `font_cjk_18.c` | CAPTION |
+| `font_cjk_24.c` | BODY |
+| `font_cjk_36.c` | TITLE |
+| `font_cjk_48.c` | MENU_TITLE |
 
-| 字体 | 角色 | 编译后 |
-|------|------|--------|
-| `font_cjk_18.c` | CAPTION | 21.3 KB |
-| `font_cjk_24.c` | BODY | 34.7 KB |
-| `font_cjk_36.c` | TITLE | 73.9 KB |
-| | **合计** | **129.9 KB** |
+拉丁语言使用相应字号的 Montserrat；`sdkconfig.defaults` 必须启用 18/24/36/48 四种字号。修改 CJK 词条后，**四个字号必须同批重新生成**，否则即使编译通过，也可能在设备上缺字。字体体积随字数和字号平方增长，不应使用整套 CJK 字库。
 
-体积随**字号平方**和**字数**增长。当前子集是 112 个非 ASCII 字形（ASCII 另算），加 OTA 那一批词条时从 ~19 个涨到这个数，三个字号合计从 50.8 KB 涨到 129.9 KB —— 加词条不是免费的，尤其是 TITLE 那个字号。加一种新语言如果只是复用已有 script（如再来一种拉丁语言），字体零成本；如果引入新字形（韩语、泰语），三个字号都要重新生成。
+从工程根目录运行，脚本直接读取 CSV 中所有语言，无需手工维护字符清单：
 
-**改了 CJK 词条后必须重新生成**，否则新字符在设备上显示为空白/方块，**编译期不报错**。`gen_i18n.py` 在构建日志里会打印每种语言需要的全部非 ASCII 字形，直接拷进 `--symbols`：
-
-```bash
-cd components/ui/fonts
-# --symbols 要放【所有语言】用到的非 ASCII 字形（zh 和 ja 共用同一份 CJK 字体）。
-# 下面这串是当前 strings.csv 对应的完整集合，改了 CSV 就用构建日志里打印的那串。
-# 注意：.ttc 字体集合体不支持，必须用独立 .ttf。
-for SIZE in 18 24 36; do
-  npx -y lv_font_conv@1.5.3 --font "C:/Windows/Fonts/Deng.ttf" \
-    --size $SIZE --bpp 4 --format lvgl --no-compress \
-    -r 0x20-0x7F --symbols "ぐこさしすでとるをァアイウェオスタチッテトドニネハフムメャラルー中了亮今件保信停側入关再出动動升即发受启回固失存完定已度开待成戻押按接摸收敗断新明更未机检機止此测源滑点画硬立端等続级置触言設診語设试语败起返连退送通道重長长電" \
-    --lv-font-name font_cjk_$SIZE -o font_cjk_$SIZE.c
-done
-# 生成后把每个文件的 #include "lvgl/lvgl.h" 改成 #include "lvgl.h"
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/generate_ui_fonts.ps1
+# 可选：传入本机已安装的 lv_font_conv.js 避免 npx 下载
+# -Converter "C:/path/to/lv_font_conv/lv_font_conv.js"
+# 可选：同时重生成菜单/传输用 96 px 图标字体
+# -IconFont "C:/projects/SquareLine_Projects/Ebadge/assets/iconfont.ttf"
 ```
 
-三个字号必须**同一批一起重新生成**：漏掉一个，那个角色的文字会缺字，而其它角色正常——很难注意到。
+默认字体源为 `C:/Windows/Fonts/Deng.ttf`，支持 `-TextFont` 覆盖；转换器固定 `lv_font_conv@1.5.3`。脚本显式使用 UTF-8 读取 CSV，并生成 `#include "lvgl.h"`，无需手工改生成结果。原有 iconfont 32/48/128 保留，96 字体覆盖菜单及传输码点。
 
-字号本身（TITLE 36 / BODY 24 / CAPTION 18）需要在 [sdkconfig.defaults](sdkconfig.defaults) 里有对应的 `CONFIG_LV_FONT_MONTSERRAT_<size>=y`：拉丁语言直接用 Montserrat，`-DUI_NO_CJK_FONT` 的退回路径也用它，所以**两条路径都依赖这几个 Kconfig**。加一个新字号角色时记得一并加，否则链接期报 `lv_font_montserrat_NN` undeclared。
-
-无字体资产时可 `-DUI_NO_CJK_FONT` 全部退回 Montserrat（CJK 显示为方块，拉丁语言正常）。
+2026-09-05 本次签名固件约 **1.75 MiB**，2 MiB OTA 槽剩约 **252 KiB（12%）**；后续继续加入字号/词条/图片前应重新评估余量，实际值以最新构建输出为准。
 
 ## 构建 / 烧录
 
@@ -350,11 +340,11 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 - **刻意没有 `factory` 分区**：`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。缩到 2 MB 一槽之后 16 MB 其实装得下第三个槽了，但 factory 的用途（出厂固件兜底）已经由「双槽 + 失败回滚」覆盖，那 2 MB 给 `storage` 更值。
 - **改分区表之后必须 `idf.py erase-flash` 再整体烧一遍**：旧的 `otadata` 会指向一个已经不存在的偏移。
 
-2 MB 一槽的依据：当前 app 实测 **1.41 MB**（含 NimBLE），余量 **29%**。签名只在 app 末尾多一个 4 KB 块。三张壁纸从 app 里挪进 `storage` 之后，app 从 2.63 MB 降到这个数 —— 每张 466² 的 RGB565 编进固件是 2.7 MB 的十六进制数组源码、约 424 KB 的二进制，而 OTA 要传的字节数直接就是 app 大小。
+2 MB 一槽的最初依据：素材外置后 app 曾降到 **1.41 MB**（含 NimBLE），当时余量 **29%**。2026-09-05 加入菜单及 48 px 字体后，签名 app 约 **1.75 MiB**，槽剩约 **12%**。签名在 app 末尾多一个 4 KB 块。每张 466² RGB565 壁纸若编进固件会增加约 424 KB 二进制，因此继续保留在 `storage` 中，避免挤占两个 OTA 槽。
 
 > **曾经是 4 MB 一槽**，那是壁纸还编在固件里的时候（app 2.63 MB，余量 34%）。素材搬进 `storage` 之后 4 MB 的槽只用掉三分之一，而省下来的 4 MB 在素材侧是二十多张壁纸 —— 于是两个槽各让出 2 MB 全给了 `storage`（7 MB → 11 MB）。分区总量不变，末尾仍余 ~960 KB 未分配。
 >
-> 29% 的余量够不够：会明显长大的只有两处 —— 字体子集（加一个字号约 200 KB）和新页面（每个几 KB）。**app 涨过 1.8 MB 就该重新审这个数字**。再往下缩到 1.5 MB 是不行的，那时余量只剩 6%，一次字体改动就会链接失败。
+> 当前仅剩约 12% 余量，已接近原先的 1.8 MB 复审线。后续全面 UI 设计要同步审查字体子集和图形资产大小；本次不改分区表，也不执行擦除或烧录。
 
 `storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：分区头 1 KB 是一张素材目录（magic `"EEAS"`，格式和容量上限见 [components/asset_store/README.md](components/asset_store/README.md)），后面依次排着各素材的裸 bank（magic `"EEGF"`，见 [components/gif_player/README.md](components/gif_player/README.md)）。壁纸和 GIF 混在同一张表里，靠 slot 的 `kind` 区分；静态图在格式上就是 `frames = 1` 的 bank，和动画共用同一条解码路径。目录和 bank 都由 `esp_partition_read()` 直接读，播放时按帧 mmap。subtype 保留 `spiffs` 只是因为改它要重新 `erase-flash`，而 IDF 对 data 分区的 subtype 除了 `nvs`/`ota`/`phy` 之外并不特殊对待。
 
@@ -567,9 +557,11 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 
 页面是自包含模块，实现 `build` + 可选 `destroy` / `on_notify`，注册进管理器（[lv_lib_pm.h](components/ui/common/lv_lib_pm.h)）。UI 层的详细 API 说明、目录规范、与业务层通信的规则、硬性限制，见 [components/ui/README.md](components/ui/README.md)。
 
-1. `components/ui/pages/` 新建 `ui_page_foo.c/.h`，定义 `const lv_lib_pm_page_t ui_page_foo = { .name="foo", .build=build, ... };`
+菜单内部的子界面使用 `ui_menu_view_t` 和 `ui_menu_host_push/pop`，不创建独立 screen，顶部横线始终由 Host 管理。以下仅适用于全局页面：
+
+1. `components/ui/pages/<group>/` 新建 `ui_page_foo.c/.h`，定义 `const lv_lib_pm_page_t ui_page_foo = { .name="foo", .build=build, ... };`
 2. [components/ui/ui.c](components/ui/ui.c) 里 `lv_lib_pm_register(&ui_page_foo);`
-3. [components/ui/CMakeLists.txt](components/ui/CMakeLists.txt) 的 `SRCS` 加 `pages/ui_page_foo.c`。
+3. [components/ui/CMakeLists.txt](components/ui/CMakeLists.txt) 的 `SRCS` 加 `pages/<group>/ui_page_foo.c`。
 4. 页面跳转按场景选用：
    - **横向切换**（tab 之间、首页↔子页替换）用 `lv_lib_pm_goto("foo")`——会清空返回栈，因为旧的返回路径不再指向"回家"的路；`lv_lib_pm_next()`/`lv_lib_pm_prev()` 按注册顺序循环切换，同样清栈。
    - **往下钻取子菜单**（如 设置 → 网络设置 → WiFi 详情）用 `lv_lib_pm_push("foo")`，会把当前页压栈；对应的返回按钮调用 `lv_lib_pm_pop()` 弹栈返回上一页。`lv_lib_pm_can_pop()` 可用来判断当前是否该显示返回按钮。

@@ -50,6 +50,7 @@
 #include "asset_store.h"
 #include "esp_log.h"
 #include "esp_partition.h"
+#include "esp_timer.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -81,6 +82,7 @@ static svc_assets_state_t s_state;
 static uint32_t s_received;      /*!< 已写进 flash 的 bank 字节数（不含信封） */
 static uint32_t s_total;         /*!< 对端声明的总长度（含信封） */
 static esp_err_t s_err;
+static int64_t s_started_us;
 
 /* 本次传输的落点。begin 里算好，write 里递增游标。 */
 static const esp_partition_t *s_part;
@@ -130,6 +132,13 @@ static esp_err_t sink_begin(void *ctx, uint32_t total_len)
     if (!ensure_ready()) {
         return ESP_ERR_NO_MEM;
     }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_started_us = esp_timer_get_time();
+    s_state = SVC_ASSETS_STATE_RECEIVING;
+    s_received = 0;
+    s_total = total_len;
+    s_err = ESP_OK;
+    xSemaphoreGive(s_lock);
 
     /* begin 的每条失败路径都要自己记下原因：ble_ota 在 begin 失败时不会调 abort
        （它的契约是「begin 没成功就不该 abort」），所以没有别的地方会写状态。不写
@@ -357,7 +366,8 @@ static const ble_ota_sink_t s_sink = {
 
 const ble_ota_sink_t *svc_assets_sink(void)
 {
-    return &s_sink;
+    /* 在启动 NimBLE 前初始化，避免 UI 快照读取与首次 begin 竞争初始化。 */
+    return ensure_ready() ? &s_sink : NULL;
 }
 
 /* ---------------- 对外接口 ---------------- */
@@ -375,6 +385,7 @@ esp_err_t svc_assets_status_get(svc_assets_status_t *out)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     *out = (svc_assets_status_t){
         .state    = s_state,
+        .started_us = s_started_us,
         .received = s_received,
         .total    = s_total > SVC_ASSETS_ENVELOPE_SIZE
                         ? s_total - SVC_ASSETS_ENVELOPE_SIZE : 0,

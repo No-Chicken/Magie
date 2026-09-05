@@ -19,3 +19,17 @@ OTA_RECEIVING,Receiving,接收中,受信中
 OTA_SUCCESS,Update complete,升级完成,更新完了
 OTA_FAILED,Update failed,升级失败,更新失敗
 OTA_REBOOT,Restart now,立即重启,今すぐ再起動
+MENU_HOME,Home,主图,ホーム
+MENU_GAMES,Games,游戏,ゲーム
+MENU_WEATHER,Weather,天气,天気
+MENU_TRANSFER,Transfer,升级与传图,更新と転送
+MENU_SOON,Coming soon,即将推出,準備中
+TRANSFER_SEARCH,Bluetooth searching...,蓝牙搜索中...,Bluetooth検索中...
+TRANSFER_CONNECTED,Connected - waiting,已连接等待传输,接続済み転送待機
+TRANSFER_FIRMWARE,Updating firmware,固件升级中,ファーム更新中
+TRANSFER_ASSET,Receiving assets,资源传输中,素材転送中
+TRANSFER_SUCCESS,Transfer complete,传输成功,転送完了
+TRANSFER_FAILED,Transfer failed,传输失败,転送失敗
+TRANSFER_CANCEL,Cancel,取消,キャンセル
+TRANSFER_RESTART,Applies on next restart,下次重启生效,次回起動時に適用
+TRANSFER_UNKNOWN,Receiving...,接收中...,受信中...

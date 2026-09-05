@@ -1,5 +1,6 @@
 #include "ui_page_home.h"
 #include "ui_page_home_panel.h"
+#include "menu/ui_menu_host.h"
 
 #include "lv_lib_animation.h"
 #include "lv_lib_sheet.h"
@@ -113,11 +114,11 @@ static void gesture_cb(lv_event_t *e)
     /* 抽屉正在竖向跟手时不处理横向：LVGL 的手势判定可能在竖拖途中也报出一个
        方向来。抽屉自己的轴锁定管不到这里，因为 LV_EVENT_GESTURE 是 LVGL 内部
        独立算出来的。 */
-    if (lv_lib_sheet_is_dragging(s_sheet)) {
+    if (lv_lib_sheet_is_moving(s_sheet)) {
         return;
     }
     /* 面板打开时横向手势整体忽略：只留向上关闭。这样模糊背景不必在滑动中重算。 */
-    if (lv_lib_sheet_is_open(s_sheet)) {
+    if (!lv_lib_sheet_is_home(s_sheet)) {
         return;
     }
 
@@ -303,10 +304,22 @@ esp_err_t ui_page_home_delete_current_wallpaper(void)
 static void long_press_cb(lv_event_t *e)
 {
     (void)e;
-    if (lv_lib_sheet_is_open(s_sheet) || lv_lib_sheet_is_dragging(s_sheet)) {
+    if (!lv_lib_sheet_is_home(s_sheet) || lv_lib_sheet_is_moving(s_sheet)) {
         return;
     }
     lv_lib_pm_push("gif");
+}
+
+static void menu_home(void)
+{
+    lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_HOME, true);
+}
+
+static void sheet_state(lv_obj_t *sheet, lv_lib_sheet_state_t state)
+{
+    if (sheet != s_sheet) return;
+    ui_menu_host_set_active(state == LV_LIB_SHEET_SETTLED_BOTTOM);
+    if (state == LV_LIB_SHEET_SETTLED_HOME) ui_menu_host_reset();
 }
 
 static void build(lv_obj_t *screen)
@@ -318,16 +331,25 @@ static void build(lv_obj_t *screen)
 
     /* 抽屉是滚动视口，控件要放进它的 content 容器，不能直接挂在视口上——
        视口的直接子对象都是吸附点。 */
-    s_sheet = lv_lib_sheet_create(screen, SCREEN_W);
+    s_sheet = lv_lib_sheet_create(screen, lv_display_get_vertical_resolution(NULL));
+    if (!s_sheet) {
+        ESP_LOGE(TAG, "sheet allocation failed");
+        return;
+    }
     /* 返回的背板对象这里不留：面板的状态更新走 ui_page_home_panel_set_* 那几个
        函数，它们自己持有需要的指针（见 ui_page_home_panel.c 顶部）。 */
-    ui_page_home_panel_create(lv_lib_sheet_get_content(s_sheet));
+    ui_page_home_panel_create(lv_lib_sheet_get_top_content(s_sheet));
+    if (ui_menu_host_create(lv_lib_sheet_get_bottom_content(s_sheet), menu_home) != ESP_OK)
+        ESP_LOGE(TAG, "menu allocation failed");
+    lv_lib_sheet_set_state_cb(s_sheet, sheet_state);
 
     lv_obj_add_event_cb(s_sheet, long_press_cb, LV_EVENT_LONG_PRESSED, NULL);
 }
 
 static void destroy(void)
 {
+    lv_lib_sheet_set_state_cb(s_sheet, NULL);
+    ui_menu_host_destroy();
     /* screen 及其子对象由页面管理器销毁，这里只负责把指针清空，
        否则电量 setter 之类的回调会写到野指针上。 */
     s_sheet = NULL;
@@ -343,7 +365,7 @@ static void destroy(void)
 
 static void on_notify(int id, const void *data)
 {
-    (void)data;
+    ui_menu_host_notify(id, data);
 
     if (id == UI_NOTIFY_ASSETS_CHANGED) {
         /* 蓝牙传进来一张新壁纸（或删掉了一张）。和删除路径要做的事完全一样，

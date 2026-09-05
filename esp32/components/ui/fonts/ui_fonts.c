@@ -11,10 +11,13 @@
 extern const lv_font_t font_cjk_36;
 extern const lv_font_t font_cjk_24;
 extern const lv_font_t font_cjk_18;
+extern const lv_font_t font_cjk_48;
+#define UI_CJK_FONT_48 (&font_cjk_48)
 #define UI_CJK_FONT_36 (&font_cjk_36)
 #define UI_CJK_FONT_24 (&font_cjk_24)
 #define UI_CJK_FONT_18 (&font_cjk_18)
 #else
+#define UI_CJK_FONT_48 (&lv_font_montserrat_48)
 #define UI_CJK_FONT_36 (&lv_font_montserrat_36)
 #define UI_CJK_FONT_24 (&lv_font_montserrat_24)
 #define UI_CJK_FONT_18 (&lv_font_montserrat_18)
@@ -57,6 +60,10 @@ static const ui_font_script_t s_lang_script[LV_I18N_LANG_COUNT] = {
  * 上面）。
  */
 static const ui_font_variant_t s_fonts[UI_FONT_ROLE_COUNT][UI_FONT_SCRIPT_COUNT] = {
+    [UI_FONT_ROLE_MENU_TITLE] = {
+        [UI_FONT_SCRIPT_DEFAULT] = { .font = &lv_font_montserrat_48, .line_space = 0 },
+        [UI_FONT_SCRIPT_CJK] = { .font = UI_CJK_FONT_48, .line_space = -5 },
+    },
     [UI_FONT_ROLE_TITLE] = {
         [UI_FONT_SCRIPT_DEFAULT] = { .font = &lv_font_montserrat_36, .line_space = 0 },
         [UI_FONT_SCRIPT_CJK]     = { .font = UI_CJK_FONT_36,         .line_space = -4 },

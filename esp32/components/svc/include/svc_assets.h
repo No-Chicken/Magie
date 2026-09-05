@@ -56,6 +56,7 @@ typedef enum {
 /** 给 UI 画进度用的快照。和 svc_ota_status_t 一样是纯内存读。 */
 typedef struct {
     svc_assets_state_t state;
+    int64_t started_us;     /*!< 含失败 START；与固件快照使用同一单调时钟 */
     uint32_t  received;     /*!< 已写入 flash 的字节数 */
     uint32_t  total;        /*!< 对端声明的总字节数；0 = 未知 */
     esp_err_t err;          /*!< state == FAILED 时的原因，否则 ESP_OK */

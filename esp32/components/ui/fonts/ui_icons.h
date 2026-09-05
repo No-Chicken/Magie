@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 LV_FONT_DECLARE(ui_font_iconfont48);
+LV_FONT_DECLARE(ui_font_iconfont96);
 LV_FONT_DECLARE(ui_font_iconfont32);
 /* 只含 U+E605 闪电一个字形，专给充电页那个大图标用（4bpp，约 12 KB）。
    不靠 transform_scale 把 48 号面放大：非 256 的 scale 会让对象走
@@ -26,6 +27,15 @@ LV_FONT_DECLARE(ui_font_iconfont128);
 #define UI_ICON_BAT_LOW     "\xEE\x98\x8A"  /* U+E60A BatLow */
 #define UI_ICON_BAT_FULL    "\xEE\x98\x8B"  /* U+E60B BatFull */
 #define UI_ICON_BAT_HIGH    "\xEE\x98\x8C"  /* U+E60C BatHigh */
+#define UI_ICON_WEATHER     "\xEE\x98\x8D"  /* U+E60D */
+#define UI_ICON_UPGRADE     "\xEE\x98\x8E"  /* U+E60E */
+#define UI_ICON_TRANSFER    "\xEE\x98\x8F"  /* U+E60F */
+#define UI_ICON_SEARCH      "\xEE\x98\x90"  /* U+E610 */
+#define UI_ICON_SETTINGS    "\xEE\x98\x91"  /* U+E611 */
+#define UI_ICON_FAILURE     "\xEE\x98\x92"  /* U+E612 */
+#define UI_ICON_GAMES       "\xEE\x98\x93"  /* U+E613 */
+#define UI_ICON_GALLERY     "\xEE\x98\x94"  /* U+E614 */
+#define UI_ICON_SUCCESS     "\xEE\x98\x95"  /* U+E615 */
 
 #ifdef __cplusplus
 }

@@ -699,8 +699,6 @@ esp_err_t ble_ota_stop(void)
        不先关掉的话下面主动断连会立刻又把广播开起来。 */
     s_enabled = false;
 
-    xfer_abort();
-
     ble_gap_adv_stop();
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -714,6 +712,10 @@ esp_err_t ble_ota_stop(void)
         ESP_LOGE(TAG, "nimble_port_stop failed (rc=%d)", rc);
         return ESP_FAIL;
     }
+    /* stop 成功已等待 host 的停止事件：不会再执行接收回调。
+       不能提前 abort，否则调用者（如 LVGL）会释放 NimBLE 正在使用的
+       s_chunk / sink handle。disconnect 回调可能已 abort，此处可重复调用。 */
+    xfer_abort();
     esp_err_t err = nimble_port_deinit();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nimble_port_deinit failed: %s", esp_err_to_name(err));

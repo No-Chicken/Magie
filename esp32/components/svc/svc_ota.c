@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -29,6 +30,7 @@ static bool s_ready;
 static svc_ota_state_t s_state = SVC_OTA_STATE_IDLE;
 static uint32_t  s_received;
 static uint32_t  s_total;
+static int64_t s_started_us;
 static esp_err_t s_err = ESP_OK;
 
 /* esp_ota 的写入游标。只被 NimBLE host 任务碰（三个 sink 回调都在那儿跑），
@@ -66,6 +68,13 @@ static void handle_discard_locked(void)
 static esp_err_t sink_begin(void *ctx, uint32_t total_len)
 {
     (void)ctx;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_started_us = esp_timer_get_time();
+    s_received = 0;
+    s_total = total_len;
+    s_state = SVC_OTA_STATE_RECEIVING;
+    s_err = ESP_OK;
+    xSemaphoreGive(s_lock);
 
     /* 写哪个槽由 IDF 决定：esp_ota_get_next_update_partition(NULL) 返回「不是当前
        正在跑的那个」ota_N。刻意不自己挑分区——现在跑在哪个槽是运行时才知道的
@@ -304,6 +313,10 @@ esp_err_t svc_ota_enable(void)
         [BLE_OTA_TARGET_ASSET] = svc_assets_sink(),
     };
 
+    if (!sinks[BLE_OTA_TARGET_ASSET]) {
+        state_set(SVC_OTA_STATE_FAILED, ESP_ERR_NO_MEM);
+        return ESP_ERR_NO_MEM;
+    }
     esp_err_t err = ble_ota_start(sinks);
     if (err != ESP_OK) {
         state_set(SVC_OTA_STATE_FAILED, err);
@@ -362,6 +375,7 @@ esp_err_t svc_ota_status_get(svc_ota_status_t *out)
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     out->state    = s_state;
+    out->started_us = s_started_us;
     out->received = s_received;
     out->total    = s_total;
     out->err      = s_err;

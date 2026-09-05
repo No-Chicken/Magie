@@ -49,6 +49,7 @@ typedef enum {
  */
 typedef struct {
     svc_ota_state_t state;
+    int64_t started_us;     /*!< 本次 START 单调时间戳；0 = 从未开始 */
     uint32_t  received;     /*!< 已写入的字节数 */
     uint32_t  total;        /*!< 对端声明的总字节数；0 = 未知（此时只能显示已收字节
                                  数，不能显示百分比） */
