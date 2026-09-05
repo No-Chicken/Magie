@@ -21,6 +21,8 @@ $manifest = Get-ValidatedEEBadgeBuildManifest `
     -ExpectedBuildRoot $profile.BuildRoot `
     -ExpectedGitCommit $commit -ExpectedSourceDigest $sourceDigest
 
+$otaPlan = Get-EEBadgeValidatedOtaFlashPlan -ProjectRoot $projectRoot -BuildRoot $profile.BuildRoot
+
 $device = Resolve-EEBadgeSerialPort -RequestedPort $Port `
     -Candidates @(Get-EEBadgeSerialCandidates)
 Enter-EEBadgeIdfEnvironment -ProjectRoot $projectRoot `
@@ -67,23 +69,9 @@ foreach ($value in @(
     $arguments.Add($value)
 }
 
-$flashEntries = @(
-    $flasher.flash_files.PSObject.Properties |
-        Sort-Object {
-            [Convert]::ToInt64($_.Name.Substring(2), 16)
-        }
-)
-if ($flashEntries.Count -ne 3) {
-    throw "Expected exactly three flash images, found $($flashEntries.Count)"
-}
-foreach ($entry in $flashEntries) {
-    $image = Assert-EEBadgeWorkspacePath -ProjectRoot $projectRoot `
-        -Path (Join-Path $profile.BuildRoot ([string]$entry.Value))
-    if (-not (Test-Path -LiteralPath $image -PathType Leaf)) {
-        throw "Missing flash image: $image"
-    }
-    $arguments.Add([string]$entry.Name)
-    $arguments.Add($image)
+foreach ($entry in $otaPlan.Images) {
+    $arguments.Add($entry.Offset)
+    $arguments.Add($entry.Path)
 }
 
 Invoke-EEBadgeExternal -Name 'esptool flash' -Command {

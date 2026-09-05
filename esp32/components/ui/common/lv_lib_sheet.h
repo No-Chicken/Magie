@@ -1,42 +1,30 @@
+/* 三位置纵向 Sheet：只负责滚动，业务内容由 Home 装配。 */
 #pragma once
-
 #include <stdbool.h>
 #include <stdint.h>
-
 #include "lvgl.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* Sheet motion is passive: the page-level gesture arena awards ownership,
-   then drives these APIs. The sheet never installs a competing recognizer. */
-#define LV_LIB_SHEET_ANIM_MS 250
+typedef enum {
+    LV_LIB_SHEET_POS_TOP,
+    LV_LIB_SHEET_POS_HOME,
+    LV_LIB_SHEET_POS_BOTTOM,
+} lv_lib_sheet_position_t;
 
 typedef enum {
-    LV_LIB_SHEET_DRAGGING = 0,
-    LV_LIB_SHEET_SETTLED_OPEN,
-    LV_LIB_SHEET_SETTLED_CLOSED,
+    LV_LIB_SHEET_MOVING,
+    LV_LIB_SHEET_SETTLED_TOP,
+    LV_LIB_SHEET_SETTLED_HOME,
+    LV_LIB_SHEET_SETTLED_BOTTOM,
 } lv_lib_sheet_state_t;
 
-typedef void (*lv_lib_sheet_state_cb_t)(
-    lv_obj_t *sheet, lv_lib_sheet_state_t state);
+typedef void (*lv_lib_sheet_state_cb_t)(lv_obj_t *, lv_lib_sheet_state_t);
 
+/* 返回全父容器的可点击视口；请勿直接增加视口的子对象（它们是吸附点）。 */
 lv_obj_t *lv_lib_sheet_create(lv_obj_t *parent, int32_t height);
-lv_obj_t *lv_lib_sheet_get_content(lv_obj_t *sheet);
-void lv_lib_sheet_set_open(lv_obj_t *sheet, bool open, bool animate);
-bool lv_lib_sheet_is_open(lv_obj_t *sheet);
-bool lv_lib_sheet_is_dragging(lv_obj_t *sheet);
-
-/* Native controls have priority over the sheet drag owner. */
-bool lv_lib_sheet_control_hit(lv_obj_t *sheet, lv_obj_t *target);
-
-void lv_lib_sheet_drag_begin(lv_obj_t *sheet, int32_t origin_y);
-void lv_lib_sheet_drag_update(lv_obj_t *sheet, int32_t point_y);
-void lv_lib_sheet_drag_end(lv_obj_t *sheet, bool cancelled);
-void lv_lib_sheet_set_state_cb(
-    lv_obj_t *sheet, lv_lib_sheet_state_cb_t callback);
-
-#ifdef __cplusplus
-}
-#endif
+lv_obj_t *lv_lib_sheet_get_top_content(lv_obj_t *sheet);
+lv_obj_t *lv_lib_sheet_get_bottom_content(lv_obj_t *sheet);
+void lv_lib_sheet_set_position(lv_obj_t *sheet, lv_lib_sheet_position_t pos, bool anim);
+bool lv_lib_sheet_is_home(lv_obj_t *sheet);
+bool lv_lib_sheet_is_moving(lv_obj_t *sheet);
+/* Home destroy 时先传 NULL，旧 screen 动画期间不得通知新一轮 Home。 */
+void lv_lib_sheet_set_state_cb(lv_obj_t *sheet, lv_lib_sheet_state_cb_t cb);

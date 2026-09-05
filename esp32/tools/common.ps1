@@ -218,6 +218,8 @@ function Get-EEBadgeRequiredBuildArtifacts {
     @(
         'eebadge.bin',
         'eebadge.elf',
+        'ota_data_initial.bin',
+        'config/sdkconfig.json',
         'bootloader/bootloader.bin',
         'partition_table/partition-table.bin',
         'flasher_args.json',
@@ -435,4 +437,92 @@ function Invoke-EEBadgeExternal {
     if ($LASTEXITCODE -ne 0) {
         throw "$Name failed with exit code $LASTEXITCODE"
     }
+}
+
+
+# Validate the generated binary table and flasher plan together. No device access.
+function Get-EEBadgeValidatedOtaFlashPlan {
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$BuildRoot
+    )
+    $build = Assert-EEBadgeWorkspacePath -ProjectRoot $ProjectRoot -Path $BuildRoot
+    $table = [IO.File]::ReadAllBytes((Join-Path $build 'partition_table/partition-table.bin'))
+    $partitions = @()
+    for ($i = 0; $i + 32 -le $table.Length; $i += 32) {
+        $magic = [BitConverter]::ToUInt16($table, $i)
+        if ($magic -eq 0xebeb -or $magic -eq 0xffff) { break }
+        if ($magic -ne 0x50aa) { throw 'Invalid binary partition table entry' }
+        $partitions += [pscustomobject]@{
+            Type = [int]$table[$i + 2]
+            Subtype = [int]$table[$i + 3]
+            Offset = [int64][BitConverter]::ToUInt32($table, $i + 4)
+            Size = [int64][BitConverter]::ToUInt32($table, $i + 8)
+        }
+    }
+    $ota0 = @($partitions | Where-Object { $_.Type -eq 0 -and $_.Subtype -eq 0x10 })
+    $ota1 = @($partitions | Where-Object { $_.Type -eq 0 -and $_.Subtype -eq 0x11 })
+    $data = @($partitions | Where-Object { $_.Type -eq 1 -and $_.Subtype -eq 0 })
+    $apps = @($partitions | Where-Object { $_.Type -eq 0 })
+    if ($ota0.Count -ne 1 -or $ota1.Count -ne 1 -or $data.Count -ne 1 -or $apps.Count -ne 2) {
+        throw 'Expected dual OTA application slots and otadata; factory layouts are unsupported'
+    }
+    if ($ota0[0].Offset -ne 0x10000 -or $data[0].Offset -ne 0xd000 -or
+        $data[0].Size -ne 0x2000 -or $ota0[0].Size -ne $ota1[0].Size -or
+        $ota1[0].Offset -ne ($ota0[0].Offset + $ota0[0].Size)) {
+        throw 'Unexpected OTA partition offsets or capacities'
+    }
+    $flasher = Get-Content -Raw -LiteralPath (Join-Path $build 'flasher_args.json') | ConvertFrom-Json
+    # Signed images use "keep": derive capacity from the generated configuration,
+    # and leave the signed image header / esptool argument untouched.
+    $configPath = Assert-EEBadgeWorkspacePath -ProjectRoot $ProjectRoot `
+        -Path (Join-Path $build 'config/sdkconfig.json')
+    $config = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
+    $flashSize = [string]$config.ESPTOOLPY_FLASHSIZE
+    $v1 = $config.EEBADGE_BOARD_EEBADGE_V1
+    $s3 = $config.EEBADGE_BOARD_EEBADGE_S3
+    $expectedSlot = switch -CaseSensitive ($flashSize) {
+        '16MB' {
+            if ($v1 -isnot [bool] -or $s3 -isnot [bool] -or -not $v1 -or $s3) {
+                throw 'Generated 16MB configuration must select only eebadge_v1'
+            }
+            2MB
+        }
+        '32MB' {
+            if ($v1 -isnot [bool] -or $s3 -isnot [bool] -or $v1 -or -not $s3) {
+                throw 'Generated 32MB configuration must select only eebadge_s3'
+            }
+            4MB
+        }
+        default { throw 'Unsupported flash size in generated configuration' }
+    }
+    $flashArgument = [string]$flasher.flash_settings.flash_size
+    if ($flashArgument -cne 'keep' -and $flashArgument -cne $flashSize) {
+        throw 'Flasher flash size does not match generated configuration'
+    }
+    if ($ota0[0].Size -ne $expectedSlot) { throw 'OTA slot capacity does not match flash profile' }
+    $expected = @{
+        'bootloader/bootloader.bin' = @{ Offset = 0; Limit = 0x8000 }
+        'partition_table/partition-table.bin' = @{ Offset = 0x8000; Limit = 0x1000 }
+        'ota_data_initial.bin' = @{ Offset = $data[0].Offset; Limit = $data[0].Size }
+        'eebadge.bin' = @{ Offset = $ota0[0].Offset; Limit = $ota0[0].Size }
+    }
+    $entries = @($flasher.flash_files.PSObject.Properties)
+    if ($entries.Count -ne $expected.Count) { throw 'Expected exactly four OTA flash images' }
+    $seen = @{}
+    $images = foreach ($entry in $entries) {
+        $relative = ([string]$entry.Value).Replace('\', '/')
+        if (-not $expected.ContainsKey($relative) -or $seen.ContainsKey($relative)) {
+            throw "Unexpected or duplicate flash image: $relative"
+        }
+        $seen[$relative] = $true
+        if ($entry.Name -notmatch '^0x[0-9a-fA-F]+$') { throw 'Invalid flash offset' }
+        $offset = [Convert]::ToInt64($entry.Name.Substring(2), 16)
+        if ($offset -ne $expected[$relative].Offset) { throw "Incorrect flash offset for $relative" }
+        $path = Assert-EEBadgeWorkspacePath -ProjectRoot $ProjectRoot -Path (Join-Path $build $relative)
+        $size = (Get-Item -LiteralPath $path).Length
+        if ($size -le 0 -or $size -gt $expected[$relative].Limit) { throw "Flash image exceeds partition capacity: $relative" }
+        [pscustomobject]@{ Offset = [string]$entry.Name; Path = $path }
+    }
+    [pscustomobject]@{ ApplicationOffset = $ota0[0].Offset; SlotCapacity = $ota0[0].Size; Images = @($images) }
 }

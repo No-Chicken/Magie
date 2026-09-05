@@ -1,0 +1,683 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _MSC_VER
+#include <crtdbg.h>
+#endif
+#include "lvgl.h"
+#include "src/misc/lv_text_private.h"
+#include "lv_lib_sheet.h"
+#include "lv_lib_animation.h"
+#include "menu/ui_menu_host.h"
+#include "menu/ui_menu_root.h"
+#include "menu/views/ui_menu_views.h"
+#include "menu/views/ui_transfer_state.h"
+#include "ui_icons.h"
+#include "ui_notify.h"
+#include "ui_language.h"
+#include "home/ui_page_home.h"
+void test_system_pages(void);
+void test_charge_navigation(void);
+
+/* 标准 assert 在 Windows CRT 失败时可能弹窗；自动回归必须立即返回失败。 */
+#undef assert
+#define assert(expr) do { if (!(expr)) { \
+    fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+    exit(1); \
+} } while (0)
+
+static lv_indev_t *pointer;
+static lv_indev_data_t input;
+static lv_obj_t *sheet;
+static svc_ota_status_t ota;
+static svc_assets_status_t asset;
+static int enabled, resets, transfer_status_reads, reboots;
+static int64_t now_us;
+static const char *saved_language = "en";
+static bool language_save_fails;
+const char *svc_settings_language_get(void) { return saved_language; }
+esp_err_t svc_settings_language_set(const char *code)
+{
+    if (language_save_fails) return ESP_FAIL;
+    saved_language = code;
+    return ESP_OK;
+}
+int64_t esp_timer_get_time(void) { return now_us; }
+esp_err_t svc_ota_enable(void) { enabled++; ota.connected = false; return ESP_OK; }
+esp_err_t svc_ota_disable(void) { enabled=0; return ESP_OK; }
+esp_err_t svc_ota_status_get(svc_ota_status_t *out) { transfer_status_reads++; *out = ota; return ESP_OK; }
+esp_err_t svc_assets_status_get(svc_assets_status_t *out) { *out = asset; return ESP_OK; }
+esp_err_t svc_ota_reboot(void) { reboots++; return ESP_OK; }
+int app_event_post(int id, const void *data, size_t size)
+{
+    (void)id; (void)data; (void)size;
+    ui_menu_host_notify(UI_NOTIFY_LANG_CHANGED, NULL);
+    return 0;
+}
+static void read_pointer(lv_indev_t *i, lv_indev_data_t *data) { (void)i; *data = input; }
+static void flush(lv_display_t *d, const lv_area_t *area, uint8_t *data)
+{ (void)area; (void)data; lv_display_flush_ready(d); }
+static void tick(int ms)
+{
+    for (int i = 0; i < ms; i += 10) {
+        now_us += 10000;
+        lv_tick_inc(10);
+        lv_timer_handler();
+    }
+}
+static void touch(int x, int y, bool down)
+{
+    input.point.x = x; input.point.y = y;
+    input.state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    lv_indev_read(pointer);
+    tick(30);
+}
+static void count_fade_done(lv_anim_t *a)
+{
+    int *count=lv_anim_get_user_data(a);
+    (*count)++;
+}
+static void test_fade_isolation(lv_obj_t *parent)
+{
+    lv_obj_t *a=lv_obj_create(parent), *b=lv_obj_create(parent);
+    int a_done=0, b_done=0;
+    lv_obj_align(a,LV_ALIGN_TOP_LEFT,0,0);
+    lv_lib_anim_slide_in(a,LV_LIB_ANIM_DIR_LEFT,200);
+    assert(lv_lib_anim_fade_to(a,0,100,count_fade_done,&a_done));
+    assert(lv_lib_anim_fade_to(b,0,100,count_fade_done,&b_done));
+    tick(40);
+    lv_opa_t interrupted=lv_obj_get_style_opa(a,0);
+    assert(interrupted>0 && interrupted<255);
+    lv_lib_anim_fade_cancel(a);
+    lv_lib_anim_fade_cancel(NULL); /* 不能误用 LVGL NULL 通配删除其它对象动画。 */
+    tick(250);
+    assert(a_done==0 && b_done==1);
+    assert(lv_obj_get_style_opa(a,0)==interrupted);
+    assert(lv_obj_get_style_opa(b,0)==0);
+    assert(lv_obj_get_x(a)==0); /* 取消透明度不取消位移动画。 */
+    assert(lv_lib_anim_fade_to(a,255,100,count_fade_done,&a_done));
+    assert(lv_obj_get_style_opa(a,0)==interrupted);
+    tick(150);
+    assert(a_done==1 && lv_obj_get_style_opa(a,0)==255);
+    assert(!lv_lib_anim_fade_to(NULL,0,100,NULL,NULL));
+    lv_obj_delete(a); lv_obj_delete(b);
+    puts("PASS fade callback isolation, cancellation and resume from current opacity");
+}
+static void tap(int x, int y)
+{
+    touch(x, y, true);
+    tick(100);
+    touch(x, y, false);
+    tick(750);
+}
+static int gif_touch_returns;
+static void fake_gif_long(lv_event_t *e)
+{
+    (void)e;
+    gif_touch_returns++;
+    lv_lib_pm_pop();
+}
+static void fake_gif_build(lv_obj_t *screen)
+{
+    lv_obj_remove_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(screen,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(screen,fake_gif_long,LV_EVENT_LONG_PRESSED,NULL);
+}
+static const lv_lib_pm_page_t fake_gif={.name="gif",.build=fake_gif_build};
+static void test_home_held_touch(void)
+{
+    lv_lib_pm_init();
+    assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    assert(lv_lib_pm_register(&fake_gif)==ESP_OK);
+    assert(lv_lib_pm_goto("home")==ESP_OK); tick(500);
+    touch(233,233,false); tick(100);
+    touch(233,233,true); tick(2400);
+    assert(strcmp(lv_lib_pm_current(),"gif")==0 && gif_touch_returns==0);
+    touch(233,233,false); tick(100);
+    touch(233,233,true); tick(600);
+    assert(gif_touch_returns==1);
+    touch(233,233,false); tick(500);
+    ui_page_home.destroy();
+    puts("PASS one held Home touch switches once and waits for release on GIF");
+}
+static void go_home(void) { lv_lib_sheet_set_position(sheet, LV_LIB_SHEET_POS_HOME, true); }
+static void state_cb(lv_obj_t *obj, lv_lib_sheet_state_t state)
+{
+    (void)obj;
+    ui_menu_host_set_active(state == LV_LIB_SHEET_SETTLED_BOTTOM);
+    if (state == LV_LIB_SHEET_SETTLED_HOME) {
+        resets++;
+        ui_menu_host_reset();
+    }
+}
+static lv_obj_t *host(void) { return lv_obj_get_child(lv_lib_sheet_get_bottom_content(sheet), 0); }
+static lv_obj_t *root(void) { return lv_obj_get_child(host(), 0); }
+static lv_obj_t *track(void) { return lv_obj_get_child(root(), 2); }
+static lv_obj_t *ball(void) { return lv_obj_get_child(root(), 0); }
+static lv_obj_t *transfer_widget(int index) { return lv_obj_get_child(lv_obj_get_child(host(), 1), index); }
+static const char *action_text(void) { return lv_label_get_text(lv_obj_get_child(transfer_widget(5), 0)); }
+static void assert_cancel_color(void)
+{
+    assert((lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(5),0)) & 0xffffff)==0x70362c);
+}
+static void drag_down(void)
+{
+    touch(233,25,true);
+    for(int y=45;y<=345;y+=20) touch(233,y,true);
+    touch(233,345,false); tick(750);
+}
+static uint32_t icon_color(int index)
+{
+    lv_obj_t *label=lv_obj_get_child(lv_obj_get_child(track(),index),0);
+    return lv_color_to_u32(lv_obj_get_style_text_color(label,0)) & 0xffffff;
+}
+static void snapshot(const char *path)
+{
+    lv_draw_buf_t *buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
+    assert(buf);
+    unsigned w = buf->header.w, h = buf->header.h;
+    unsigned stride = (w * 3 + 3) & ~3u;
+    uint8_t hdr[54] = { 'B','M' };
+    uint32_t size = 54 + h * stride;
+    memcpy(hdr + 2, &size, 4);
+    hdr[10] = 54; hdr[14] = 40;
+    memcpy(hdr + 18, &w, 4); memcpy(hdr + 22, &h, 4);
+    hdr[26] = 1; hdr[28] = 24;
+    FILE *f = fopen(path, "wb");
+    assert(f);
+    fwrite(hdr, 1, 54, f);
+    uint8_t zero[3] = {0};
+    for (int y = (int)h - 1; y >= 0; --y) {
+        fwrite(buf->data + y * buf->header.stride, 1, w * 3, f);
+        fwrite(zero, 1, stride - w * 3, f);
+    }
+    fclose(f);
+    lv_draw_buf_destroy(buf);
+}
+
+static void assert_search_monochrome(void)
+{
+    lv_draw_buf_t *buf=lv_snapshot_take(lv_screen_active(),LV_COLOR_FORMAT_RGB888);
+    assert(buf);
+    /* 顶部搜索区域只能有黑/白/抗锯齿灰；用实际像素检测蓝色尾迹残留。 */
+    for(unsigned y=50;y<205;y++) {
+        for(unsigned x=100;x<366;x++) {
+            const uint8_t *pixel=buf->data+y*buf->header.stride+x*3;
+            assert(abs((int)pixel[0]-pixel[1])<10 && abs((int)pixel[2]-pixel[1])<10);
+        }
+    }
+    lv_draw_buf_destroy(buf);
+}
+static void test_transfer_model(void)
+{
+    svc_ota_status_t fw = {.started_us=90, .state=SVC_OTA_STATE_SUCCESS};
+    svc_assets_status_t as = {.started_us=95, .state=SVC_ASSETS_STATE_SUCCESS};
+    assert(ui_transfer_select(100, 0, &fw, &as).state == UI_TRANSFER_WAITING);
+    as.started_us=110; as.state=SVC_ASSETS_STATE_SUCCESS; as.total=10; as.received=10;
+    ui_transfer_status_t st=ui_transfer_select(100, 0, &fw, &as);
+    assert(st.state==UI_TRANSFER_SUCCESS && !st.firmware);
+    fw.started_us=120; fw.state=SVC_OTA_STATE_FAILED; fw.err=ESP_FAIL;
+    st=ui_transfer_select(100, 0, &fw, &as);
+    assert(st.state==UI_TRANSFER_FAILED && st.firmware && st.err==ESP_FAIL);
+    as.started_us=130; as.state=SVC_ASSETS_STATE_RECEIVING;
+    st=ui_transfer_select(100, 0, &fw, &as);
+    assert(st.state==UI_TRANSFER_RECEIVING && !st.firmware);
+    assert(ui_transfer_select(100, ESP_ERR_NO_MEM, &fw, &as).state==UI_TRANSFER_FAILED);
+    puts("PASS transfer session / short completion / failure / alternating targets");
+}
+
+static void test_font_coverage(void)
+{
+    /* 验证 CSV 翻译经过实际 role/script 选择后不落到缺字占位符。 */
+    for (int lang=0;lang<LV_I18N_LANG_COUNT;lang++) {
+        lv_i18n_init((lv_i18n_lang_t)lang);
+        for (int role=0;role<UI_FONT_ROLE_COUNT;role++) {
+            const lv_font_t *font=ui_font_get((ui_font_role_t)role)->font;
+            for (int key=0;key<LV_I18N_KEY_COUNT;key++) {
+                const char *str=_((lv_i18n_key_t)key);
+                uint32_t offset=0;
+                while (str[offset]) {
+                    uint32_t cp=lv_text_encoded_next(str,&offset);
+                    if (cp<32) continue;
+                    lv_font_glyph_dsc_t glyph;
+                    assert(lv_font_get_glyph_dsc(font,&glyph,cp,0));
+                    assert(!glyph.is_placeholder);
+                }
+            }
+        }
+    }
+    const uint32_t icons[]={0xe603,0xe60d,0xe60e,0xe60f,0xe610,0xe611,0xe612,0xe613,0xe614,0xe615};
+    for (unsigned i=0;i<sizeof(icons)/sizeof(icons[0]);i++) {
+        lv_font_glyph_dsc_t glyph;
+        assert(lv_font_get_glyph_dsc(&ui_font_iconfont96,&glyph,icons[i],0));
+        assert(!glyph.is_placeholder);
+    }
+    puts("PASS all translations across four font roles and all menu/transfer icons");
+}
+int main(void)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+#ifdef _MSC_VER
+    /* 断言失败写 stderr，不弹出阻塞自动测试的 Windows 对话框。 */
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
+    test_transfer_model();
+    lv_init();
+    saved_language="zh"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH);
+    saved_language="ja"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_JA);
+    saved_language="en"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_EN);
+    saved_language="invalid"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_EN);
+    saved_language="en";
+    assert(ui_language_set((lv_i18n_lang_t)-1)==ESP_ERR_INVALID_ARG);
+    test_font_coverage();
+    lv_display_t *display = lv_display_create(466, 466);
+    static uint8_t pixels[466 * 32 * 2];
+    lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, flush);
+    extern void test_menu_apps(void (*capture)(const char *));
+    test_menu_apps(snapshot);
+    test_fade_isolation(lv_screen_active());
+    pointer = lv_indev_create();
+    lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(pointer, read_pointer);
+    lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
+    lv_i18n_init(LV_I18N_LANG_ZH);
+    lv_obj_t *screen = lv_screen_active();
+    ui_style_screen(screen);
+    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    sheet = lv_lib_sheet_create(screen, 466);
+    assert(sheet);
+    assert(ui_menu_host_create(lv_lib_sheet_get_bottom_content(sheet), go_home)==ESP_OK);
+    lv_lib_sheet_set_state_cb(sheet, state_cb);
+    lv_lib_sheet_set_position(sheet, LV_LIB_SHEET_POS_BOTTOM, false);
+    tick(100);
+    assert(ui_menu_host_active());
+    lv_area_t bounds;
+    lv_obj_get_coords(lv_obj_get_child(track(), UI_MENU_COUNT), &bounds);
+    printf("center item x=%d..%d scroll=%d\n", bounds.x1, bounds.x2, (int)lv_obj_get_scroll_x(track()));
+    assert(abs((bounds.x1+bounds.x2)/2-233)<=1);
+    assert(lv_obj_get_width(ball())==144);
+    snapshot("build/ui_tests/menu.bmp");
+
+    touch(233,233,true); tick(150);
+    assert(lv_obj_get_width(ball())==144*85/100);
+    assert(icon_color(UI_MENU_COUNT-1)==0xffffff && icon_color(UI_MENU_COUNT+1)==0xffffff);
+    assert(icon_color(UI_MENU_COUNT)==0);
+    snapshot("build/ui_tests/menu_pressed.bmp");
+    touch(233,233,false);
+    /* 取消中心点击的延迟动作，模拟纵向关闭接管。 */
+    ui_menu_root_set_active(false);
+    tick(400);
+    assert(!lv_lib_sheet_is_home(sheet));
+    ui_menu_host_set_active(true);
+    puts("PASS ball press 85% and cancelled pending action");
+
+    touch(233,233,true);
+    lv_obj_scroll_to_x(track(),UI_MENU_COUNT*150+75,LV_ANIM_OFF); tick(30);
+    assert(icon_color(UI_MENU_COUNT)>0 && icon_color(UI_MENU_COUNT)<0xffffff);
+    assert(icon_color(UI_MENU_COUNT)==icon_color(UI_MENU_COUNT+1));
+    assert(icon_color(UI_MENU_COUNT-1)==0xffffff && icon_color(UI_MENU_COUNT+2)==0xffffff);
+    snapshot("build/ui_tests/menu_gradient.bmp");
+    lv_obj_scroll_to_x(track(),UI_MENU_COUNT*150-75,LV_ANIM_OFF); tick(30);
+    assert(icon_color(UI_MENU_COUNT-1)==icon_color(UI_MENU_COUNT) && icon_color(UI_MENU_COUNT+1)==0xffffff);
+    lv_obj_scroll_to_x(track(),UI_MENU_COUNT*150,LV_ANIM_OFF);
+    touch(233,233,false); ui_menu_root_set_active(false); tick(400);
+    ui_menu_host_set_active(true);
+    puts("PASS only center-adjacent pair interpolates in either scroll direction");
+
+    /* 右侧点击只走一步，一轮之后回到主图；每次物理索引归位中间组。 */
+    for (int i=1;i<=UI_MENU_COUNT;++i) {
+        tap(383,233);
+        printf("step %d scroll=%d\n",i,(int)lv_obj_get_scroll_x(track()));
+        assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+i%UI_MENU_COUNT)*150);
+        assert(lv_obj_get_width(ball())==144);
+    }
+    tap(83,233);
+    assert(lv_obj_get_scroll_x(track())==(2*UI_MENU_COUNT-1)*150);
+    puts("PASS all-item forward/backward wrap and ball recovery");
+
+    ui_menu_host_reset(); ui_menu_root_reset(); ui_menu_host_set_active(true);
+    touch(233,233,true);
+    for (int x=213;x>=73;x-=20) touch(x,233,true);
+    touch(73,233,false); tick(750);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+1)*150);
+    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    puts("PASS pointer drag selects next item without opening it");
+
+    ui_menu_host_reset(); ui_menu_root_reset(); ui_menu_host_set_active(true);
+    tap(383,233); tap(233,233);
+    assert(lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
+    snapshot("build/ui_tests/settings.bmp");
+    tap(233,213);
+    assert(lv_i18n_get_lang()==LV_I18N_LANG_JA);
+    assert(!strcmp(saved_language,"ja"));
+    language_save_fails=true;
+    tap(233,213);
+    assert(lv_i18n_get_lang()==LV_I18N_LANG_JA);
+    language_save_fails=false;
+    tap(233,303);
+    assert(!lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
+    puts("PASS settings language and local Back");
+
+    for (int i=0;i<4;i++) assert(ui_menu_host_push(i%2 ? &ui_menu_weather_view : &ui_menu_games_view)==ESP_OK);
+    assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_ERR_NO_MEM);
+    for (int i=0;i<3;i++) { ui_menu_host_pop(); assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN)); }
+    ui_menu_host_pop(); assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    puts("PASS nested local views and stack overflow preserves active view");
+
+    assert(ui_menu_host_push(&ui_menu_games_view)==ESP_OK);
+    int before=resets;
+    touch(233,25,true);
+    lv_obj_scroll_to_y(sheet,466,LV_ANIM_OFF);
+    tick(100);
+    assert(resets==before);
+    lv_obj_scroll_to_y(sheet,932,LV_ANIM_OFF);
+    touch(233,25,false); tick(100);
+    assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    assert(resets==before);
+    puts("PASS passing HOME while pressed does not reset child");
+
+    /* 实际 pointer 下拉固定横线热区，必须能穿过 Host 把滚动交给 Sheet。 */
+    touch(233,25,true);
+    for (int y=45;y<=345;y+=20) touch(233,y,true);
+    touch(233,345,false); tick(600);
+    assert(resets==before+1);
+    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    lv_i18n_set_lang(LV_I18N_LANG_ZH);
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+    assert(enabled==1 && ui_menu_host_busy());
+    assert_cancel_color();
+    tick(100); assert_search_monochrome(); snapshot("build/ui_tests/search.bmp");
+    lv_point_t search_pos = {lv_obj_get_x(transfer_widget(0)),lv_obj_get_y(transfer_widget(0))};
+    tick(200);
+    assert(search_pos.x!=lv_obj_get_x(transfer_widget(0)) || search_pos.y!=lv_obj_get_y(transfer_widget(0)));
+    /* 连接文案立即反馈，但图标必须先淡出，不能可见时跳回中心。 */
+    search_pos=(lv_point_t){lv_obj_get_x(transfer_widget(0)),lv_obj_get_y(transfer_widget(0))};
+    ota.connected=true;
+    ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接"));
+    tick(40);
+    assert(search_pos.x==lv_obj_get_x(transfer_widget(0)) && search_pos.y==lv_obj_get_y(transfer_widget(0)));
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)>0);
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)<255);
+    tick(300);
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接"));
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)==255);
+    assert(lv_obj_get_y(transfer_widget(0))==86);
+    assert(lv_obj_get_x(transfer_widget(0))==
+        (lv_obj_get_content_width(lv_obj_get_parent(transfer_widget(0)))-lv_obj_get_width(transfer_widget(0)))/2);
+    search_pos=(lv_point_t){lv_obj_get_x(transfer_widget(0)),lv_obj_get_y(transfer_widget(0))};
+    tick(200);
+    assert(search_pos.x==lv_obj_get_x(transfer_widget(0)) && search_pos.y==lv_obj_get_y(transfer_widget(0)));
+    /* 快速状态更新合并到最新目标，进度/语言刷新不重启动画。 */
+    asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.total=100,.received=10};
+    ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
+    tick(40);
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));
+    assert(lv_bar_get_value(transfer_widget(2))==10);
+    asset.state=SVC_ASSETS_STATE_FAILED; asset.err=ESP_FAIL;
+    ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
+    tick(100);
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_FAILURE));
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)<255);
+    ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.total=100,.received=20};
+    ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)<255);
+    for(int i=0;i<8;i++) {
+        ota.received++;
+        ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
+        tick(40);
+    }
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_UPGRADE));
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)==255);
+    assert(lv_bar_get_value(transfer_widget(2))==28);
+    ota=(svc_ota_status_t){.connected=true}; asset=(svc_assets_status_t){0};
+    ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL); tick(350);
+    puts("PASS transfer fade phases, latest state wins and progress does not restart fade");
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_CONNECTED)));
+    assert(lv_obj_has_flag(transfer_widget(2),LV_OBJ_FLAG_HIDDEN));
+    asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING};
+    tick(250);
+    assert(!strcmp(lv_label_get_text(transfer_widget(3)),_(LV_I18N_TRANSFER_UNKNOWN)));
+    asset.total=100; tick(250);
+    assert(!strcmp(lv_label_get_text(transfer_widget(3)),"0%"));
+    asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.total=100,.received=37};
+    tick(250); snapshot("build/ui_tests/asset_receiving.bmp");
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_TRANSFER));
+    assert(lv_bar_get_value(transfer_widget(2))==37);
+    asset.state=SVC_ASSETS_STATE_SUCCESS; asset.received=100;
+    tick(500); snapshot("build/ui_tests/success.bmp");
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SUCCESS));
+    assert(lv_bar_get_value(transfer_widget(2))==100);
+    assert(lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(2),LV_PART_INDICATOR))==lv_color_to_u32(lv_color_hex(0x00A870)));
+    ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_FAILED,.err=ESP_FAIL,.total=100,.received=42};
+    tick(500); snapshot("build/ui_tests/failure.bmp");
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_FAILURE));
+    assert(lv_bar_get_value(transfer_widget(2))==42);
+    assert(lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(2),LV_PART_INDICATOR))==lv_color_to_u32(lv_color_hex(0xCD4746)));
+    ota.started_us=now_us+1; ota.state=SVC_OTA_STATE_RECEIVING; ota.received=66;
+    tick(500); snapshot("build/ui_tests/firmware_receiving.bmp");
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_UPGRADE));
+    assert(lv_bar_get_value(transfer_widget(2))==66);
+    ui_menu_host_pop(); assert(enabled==0 && !ui_menu_host_busy());
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK); tick(100);
+    snapshot("build/ui_tests/reopened_waiting.bmp");
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));
+    ota.connected=true;
+    ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL); tick(40);
+    lv_obj_t *retired_icon=transfer_widget(0);
+    lv_opa_t retired_opa=lv_obj_get_style_opa(retired_icon,0);
+    lv_lib_sheet_set_state_cb(sheet,NULL);
+    ui_menu_host_destroy();
+    assert(enabled==0);
+    tick(500); /* 全局 destroy 后旧 screen 尚在退场，不能继续改旧图标。 */
+    assert(lv_obj_get_style_opa(retired_icon,0)==retired_opa);
+    lv_obj_delete(sheet);
+    tick(500);
+    puts("PASS transfer views, cancellation, reentry, global destroy with live timers");
+    for(int i=0;i<30;i++) {
+        sheet=lv_lib_sheet_create(screen,466);
+        assert(ui_menu_host_create(lv_lib_sheet_get_bottom_content(sheet),go_home)==ESP_OK);
+        lv_lib_sheet_set_state_cb(sheet,state_cb);
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(50);
+        assert(ui_menu_host_push(&ui_menu_games_view)==ESP_OK);
+        ui_menu_host_pop();
+        lv_lib_sheet_set_state_cb(sheet,NULL);
+        ui_menu_host_destroy(); lv_obj_delete(sheet); tick(50);
+    }
+    puts("PASS 30 repeated create/push/pop/destroy cycles");
+
+    /* 使用生产 Home/Panel 回调验证快捷入口与 settled 清理，不复制 state_cb。 */
+    ui_page_home.build(screen);
+    sheet=lv_obj_get_child(screen,0);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
+    touch(118,313,true); touch(118,313,false);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_HOME,false); tick(100);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(!ui_menu_host_busy() && enabled==0);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
+    tap(118,313); tick(500);
+    assert(lv_screen_active()==screen);
+    assert(ui_menu_host_busy() && enabled==1);
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));
+    touch(233,25,true);
+    for(int y=45;y<=125;y+=20) touch(233,y,true);
+    assert(enabled==1);
+    lv_obj_scroll_to_y(sheet,932,LV_ANIM_OFF);
+    touch(233,25,false); tick(300);
+    assert(enabled==1 && ui_menu_host_busy());
+    touch(233,25,true);
+    for(int y=45;y<=345;y+=20) touch(233,y,true);
+    touch(233,345,false); tick(750);
+    assert(!lv_lib_sheet_is_home(sheet));
+    assert(lv_obj_get_scroll_y(sheet)==932 && enabled==1 && ui_menu_host_busy());
+    tap(233,398);
+    assert(enabled==0 && !ui_menu_host_busy() && !lv_lib_sheet_is_home(sheet));
+    int stopped_reads=transfer_status_reads;
+    tick(1000); assert(enabled==0 && transfer_status_reads==stopped_reads);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    /* 搜索、接收、失败、成功均禁止下拉；按钮取消仍只回 Menu。 */
+    for(int firmware=0;firmware<2;firmware++) {
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
+        tap(118,313); tick(500);
+        if(firmware)
+            ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.received=42,.total=100};
+        else
+            asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=42,.total=100};
+        tick(250); assert(lv_bar_get_value(transfer_widget(2))==42);
+        drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+        tap(233,398);
+        assert(enabled==0 && !ui_menu_host_busy());
+        stopped_reads=transfer_status_reads;
+        tick(500); assert(transfer_status_reads==stopped_reads);
+    }
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+    ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_FAILED,.err=ESP_FAIL};
+    tick(250); drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+    assert_cancel_color(); tap(233,398);
+    drag_down(); assert(lv_lib_sheet_is_home(sheet)); /* 退出后恢复 Menu 下拉。 */
+
+    /* 100% 接收不是成功；成功倒计时不因语言刷新重置，且只执行一次。 */
+    for(int firmware=0;firmware<2;firmware++) {
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+        assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+        if(firmware)
+            ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.received=100,.total=100};
+        else
+            asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=100,.total=100};
+        tick(5500); assert(enabled==1); assert_cancel_color();
+        int prior_reboots=reboots;
+        if(firmware) ota.state=SVC_OTA_STATE_SUCCESS;
+        else asset.state=SVC_ASSETS_STATE_SUCCESS;
+        tick(200);
+        assert(strstr(action_text(),"(5s)"));
+        assert((lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(5),0)) & 0xffffff)!=0x70362c);
+        tick(300); /* 截稳定态图标；按钮倒计时仍从业务 SUCCESS 开始。 */
+        snapshot(firmware ? "build/ui_tests/firmware_success.bmp" : "build/ui_tests/asset_success.bmp");
+        drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+        tick(1400);
+        ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+        assert(strstr(action_text(),"s)"));
+        assert(!strstr(action_text(),"(5s)"));
+        assert(reboots==prior_reboots && enabled==1);
+        tick(2500);
+        if(firmware) {
+            assert(reboots==prior_reboots+1);
+            tick(2000); assert(reboots==prior_reboots+1);
+            ui_menu_host_pop();
+        } else assert(enabled==0 && lv_lib_sheet_is_home(sheet));
+    }
+    /* 手动成功按钮立即执行；新传输取代旧成功时取消旧倒计时。 */
+    for(int firmware=0;firmware<2;firmware++) {
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+        assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+        if(firmware) ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_SUCCESS};
+        else asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_SUCCESS};
+        tick(200); int prior_reboots=reboots;
+        tap(233,398);
+        if(firmware) {
+            assert(reboots==prior_reboots+1);
+            tick(5500); assert(reboots==prior_reboots+1);
+            ui_menu_host_pop();
+        } else assert(lv_lib_sheet_is_home(sheet) && enabled==0);
+    }
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+    asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_SUCCESS}; tick(2200);
+    asset.started_us=now_us+1; asset.state=SVC_ASSETS_STATE_RECEIVING; tick(5500);
+    assert(enabled==1 && ui_menu_host_busy()); assert_cancel_color();
+    asset.state=SVC_ASSETS_STATE_SUCCESS; tick(200); assert(strstr(action_text(),"(5s)"));
+    ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
+    int prior_reboots=reboots; tick(5500); assert(reboots==prior_reboots && enabled==0);
+    /* 用户选择必须跨 Sheet 收放、子页退出及 Home 重建保留。 */
+    ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    ui_menu_root_reset(); ui_menu_host_set_active(true);
+    tap(383,233); tap(383,233); tap(383,233); /* 天气，逻辑 index=3 */
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
+    drag_down(); assert(lv_lib_sheet_is_home(sheet));
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
+    tap(233,233); assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    drag_down(); assert(lv_lib_sheet_is_home(sheet));
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
+    ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
+    ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
+    ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
+    puts("PASS Menu selection survives close/reopen, child exit and Home recreation");
+    test_system_pages();
+    ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0); tick(100);
+    unsigned home_children=lv_obj_get_child_count(screen);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL);
+    assert(lv_obj_get_child_count(screen)==home_children); /* 菜单不能锁屏。 */
+    assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(100);
+    assert(!lv_lib_sheet_is_home(sheet)); /* 第一下仅返回菜单根。 */
+    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+    int key_reboots=reboots;
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(100);
+    assert(enabled==0 && !ui_menu_host_busy() && reboots==key_reboots);
+    assert(!lv_lib_sheet_is_home(sheet));
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(500);
+    assert(lv_lib_sheet_is_home(sheet));
+    ui_page_home.on_notify(UI_NOTIFY_KEY_DOUBLE,NULL);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL);
+    assert(lv_obj_get_child_count(screen)==home_children); /* 删除模式不能锁屏。 */
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL);
+    lv_obj_set_style_bg_color(screen,lv_color_white(),0);
+    lv_obj_set_style_bg_opa(screen,LV_OPA_COVER,0);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(100);
+    assert(lv_obj_get_child_count(screen)==home_children+1); /* 锁层拦截所有触摸。 */
+    lv_obj_t *lock_badge=lv_obj_get_child(lv_obj_get_child(screen,-1),0);
+    assert(lv_obj_get_width(lock_badge)==56 && lv_obj_get_height(lock_badge)==56);
+    assert(lv_obj_get_style_radius(lock_badge,0)==LV_RADIUS_CIRCLE);
+    assert(lv_obj_get_style_bg_opa(lock_badge,0)==192);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(lock_badge,0)),UI_ICON_LOCK));
+    lv_area_t lock_icon_area;
+    lv_obj_get_coords(lv_obj_get_child(lock_badge,0),&lock_icon_area);
+    assert(lock_icon_area.y1==26);
+    drag_down(); assert(lv_lib_sheet_is_home(sheet));
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(100);
+    assert(lv_obj_get_child_count(screen)==home_children+1);
+    snapshot("build/ui_tests/home_locked.bmp");
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(100);
+    assert(!ui_page_home_is_locked());
+    assert(lv_obj_get_child_count(screen)==home_children+1); /* 已解锁，但提示仍短暂可见。 */
+    lv_obj_t *unlock_layer=lv_obj_get_child(screen,-1);
+    assert(!lv_obj_has_flag(unlock_layer,LV_OBJ_FLAG_CLICKABLE));
+    lock_badge=lv_obj_get_child(unlock_layer,0);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(lock_badge,0)),"\xEE\x98\x97"));
+    lv_obj_get_coords(lv_obj_get_child(lock_badge,0),&lock_icon_area);
+    assert(lock_icon_area.y1==26);
+    assert(lv_obj_get_style_bg_opa(lock_badge,0)==192);
+    lv_font_glyph_dsc_t unlocked_glyph;
+    assert(lv_font_get_glyph_dsc(&ui_font_iconfont36,&unlocked_glyph,0xe617,0));
+    snapshot("build/ui_tests/home_unlocked.bmp");
+    /* 提示还在时恢复下拉，证明灰圆和图标没有挡住触摸。 */
+    drag_down(); assert(!lv_lib_sheet_is_home(sheet));
+    tick(800);
+    assert(lv_obj_get_child_count(screen)==home_children);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(500);
+    /* 快速锁/解锁/再锁：旧提示结束不能删掉新锁层。 */
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(50);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(50);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(1000);
+    assert(ui_page_home_is_locked());
+    assert(lv_obj_get_child_count(screen)==home_children+1);
+    ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
+    puts("PASS home-only key lock, touch interception, unlock and key back");
+    puts("PASS transfer swipe lock, Cancel to Menu, success actions/countdowns and lifecycle cleanup");
+    test_home_held_touch();
+    test_charge_navigation();
+    puts("ALL UI TESTS PASSED");
+    return 0;
+}

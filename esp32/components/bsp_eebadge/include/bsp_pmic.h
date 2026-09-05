@@ -9,6 +9,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -112,14 +113,68 @@ esp_err_t bsp_pmic_set_charge_current(int milliamps);
 /** @brief 读回充电限流（mA），失败返回 -1。 */
 int bsp_pmic_get_charge_current(void);
 
+/* ---------------------------------------------------------------------------
+ * 中断。
+ *
+ * PMIC 的 IRQ 脚接到了 SoC 上（开漏、低有效、内部上拉、下降沿触发）。它的用处是把
+ * 「插拔充电器」这类本质上是事件的东西变成事件，而不是靠轮询去逼近 —— 轮询在响应
+ * 延迟和总线占用之间只能取舍，两头都不理想，而这条总线上还挂着触摸控制器。
+ *
+ * 用法上有个硬约束：清中断要走 I2C，而 I2C 不能在 ISR 里做。所以这里的分工是
+ * ISR 只负责「叫醒」，真正的读状态 + 清标志由被叫醒的那个任务完成。
+ * ------------------------------------------------------------------------- */
+
+/** @brief 要让 PMIC 在哪些事情上拉低 IRQ 脚。可以按位或。 */
+typedef enum {
+    BSP_PMIC_IRQ_VBUS_INSERT   = 1u << 0,  /**< 充电器插入。           */
+    BSP_PMIC_IRQ_VBUS_REMOVE   = 1u << 1,  /**< 充电器拔出。           */
+    BSP_PMIC_IRQ_CHARGE_DONE   = 1u << 2,  /**< 充满。                 */
+    BSP_PMIC_IRQ_CHARGE_START  = 1u << 3,  /**< 开始充电。             */
+    BSP_PMIC_IRQ_BATT_WARN     = 1u << 4,  /**< 电量跌到告警门限。     */
+} bsp_pmic_irq_t;
+
+/**
+ * @brief ISR 里调用的回调，用来叫醒真正干活的那个任务。
+ *
+ * **这是在中断上下文里跑的**，所以只能做 ISR 安全的事 —— 典型就是
+ * xTaskNotifyFromISR() 或者 xSemaphoreGiveFromISR()。不要在里面碰 I2C、不要打日志。
+ */
+typedef void (*bsp_pmic_irq_cb_t)(void *arg);
+
+/**
+ * @brief 配置 IRQ 引脚并使能选中的那几个中断源。
+ *
+ * 板型里没有接 IRQ 引脚时返回 ESP_ERR_NOT_SUPPORTED，所以调用方可以无条件调它、
+ * 失败就退回轮询。
+ *
+ * @param mask  想要的中断源，bsp_pmic_irq_t 的按位或。
+ * @param cb    ISR 上下文的回调，见 bsp_pmic_irq_cb_t 的警告。
+ * @param arg   原样传给 @p cb。
+ */
+esp_err_t bsp_pmic_irq_enable(uint32_t mask, bsp_pmic_irq_cb_t cb, void *arg);
+
+/**
+ * @brief 取一次中断标志的快照，并把 PMIC 里的标志清掉。
+ *
+ * 在任务上下文里调（要走 I2C）。返回的是 bsp_pmic_irq_t 的按位或，表示自上次调用
+ * 以来发生过哪些事。
+ *
+ * 一次要读全部而不是逐个问：AXP2101 的标志是锁存的，而三个状态寄存器读一次就能
+ * 覆盖全部中断源，分开读只是多花总线时间。清标志同样是必须的 —— 不清，IRQ 脚会
+ * 一直保持低电平，而下降沿触发的中断就再也不会来第二次。
+ *
+ * @param out_flags  发生过的事件；可以为 NULL（表示只想清标志）。
+ */
+esp_err_t bsp_pmic_irq_read_and_clear(uint32_t *out_flags);
+
 /**
  * @brief 给板子断电。成功时不会返回。
  *
  * 这是真的断电，不是睡眠：PMIC 会断开电池 FET，系统一直保持关闭，直到电源键或
  * 充电器把它唤醒。
  *
- * 这块板子上电源键只有 PMIC 读得到、固件读不到，所以除了插充电器，唯一开机方式就是
- * 按住它达到 bsp_pmic_set_key_timing() 设的开机门限。
+ * 长按开机门限见 bsp_pmic_set_key_timing()。注意这块板子上电源键的固件读取支路
+ * 当前不导通（待换 MOS 管），但长按开关机是 PMIC 硬件行为，不受影响。
  */
 esp_err_t bsp_pmic_shutdown(void);
 

@@ -3,99 +3,46 @@ idf_component_register(
         "ui.c"
         "common/lv_lib_pm.c"
         "common/lv_lib_animation.c"
-        "common/ui_page_lifecycle.c"
         "common/ui_helpers.c"
-        "common/ui_metrics.c"
+        "ui_input.c"
+        "common/ui_asset_picker.c"
+        "common/ui_language.c"
+        "common/ui_wallpaper.c"
         "common/lv_lib_sheet.c"
-        "common/app_registry.c"
-        "common/gesture_router.c"
-        "animations/common/page_transition.c"
-        "animations/weather/weather_animation.c"
-        "animations/pomodoro/pomodoro_animation.c"
-        "animations/codex_usage/codex_usage_animation.c"
-        "pages/ui_page_startup.c"
-        "pages/ui_wallpaper_rebind_modal.c"
-        "pages/ui_settings_panel.c"
-        "pages/ui_global_settings_sheet.c"
-        "pages/ui_global_settings_bridge.c"
-        "pages/ui_page_launcher.c"
-        "apps/wallpaper/wallpaper_app.c"
-        "apps/wallpaper/wallpaper_controller.c"
-        "apps/wallpaper/wallpaper_navigation_session_closer.c"
-        "apps/wallpaper/wallpaper_runtime.c"
-        "apps/wallpaper/wallpaper_surface.c"
-        "apps/wallpaper/wallpaper_view.c"
-        "apps/weather/weather_app.c"
-        "apps/weather/weather_controller.c"
-        "apps/weather/weather_view.c"
-        "apps/pomodoro/pomodoro_app.c"
-        "apps/pomodoro/pomodoro_controller.c"
-        "apps/pomodoro/pomodoro_view.c"
-        "apps/codex_usage/codex_usage_app.c"
-        "apps/codex_usage/codex_usage_controller.c"
-        "apps/codex_usage/codex_usage_view.c"
-        "assets/weather/weather_paper_assets.c"
-        "assets/wallpaper/wallpaper_assets.c"
-        "assets/wallpaper/wallpaper_asset_registry.c"
-        "fonts/eepaki_fonts.c"
-        "fonts/eepaki_font_12.c"
-        "fonts/eepaki_font_16.c"
-        "fonts/eepaki_font_18.c"
-        "fonts/eepaki_font_20.c"
-        "fonts/eepaki_font_22.c"
-        "fonts/eepaki_font_28.c"
-        "fonts/eepaki_font_36.c"
-        "fonts/eepaki_font_38.c"
-        "fonts/eepaki_font_58.c"
+        "pages/system/ui_page_startup.c"
+        "pages/home/ui_page_home.c"
+        "pages/home/ui_page_home_panel.c"
+        "pages/gif/ui_page_gif.c"
+        "pages/system/ui_page_shutdown.c"
+        "pages/system/ui_page_charge.c"
+        "pages/settings/ui_page_settings.c"
+        "pages/menu/ui_menu_host.c"
+        "pages/menu/ui_menu_root.c"
+        "pages/menu/ui_menu_model.c"
+        "pages/menu/views/ui_menu_views.c"
+        "pages/menu/views/ui_menu_apps.c"
+        "pages/menu/views/ui_menu_transfer.c"
+        "fonts/ui_font_iconfont96.c"
+        "fonts/font_cjk_48.c"
         "fonts/font_cjk_36.c"
         "fonts/font_cjk_24.c"
         "fonts/font_cjk_18.c"
         "fonts/ui_fonts.c"
-        "fonts/font_icon_32.c"
-        "fonts/font_icon_28.c"
-        "images/img_wallpaper_1.c"
-        "images/img_wallpaper_2.c"
-        "images/img_wallpaper_3.c"
+        "fonts/ui_font_iconfont48.c"
+        "fonts/ui_font_iconfont32.c"
+        "fonts/ui_font_iconfont36.c"
+        "fonts/ui_font_iconfont128.c"
         "common/lv_i18n.c"
     INCLUDE_DIRS
         "."
         "include"
         "common"
         "pages"
-        "apps/wallpaper"
-        "apps/weather"
-        "apps/pomodoro"
-        "apps/codex_usage"
         "fonts"
-        "images"
-        "assets/weather"
-        "assets/wallpaper"
-        "animations/common"
-        "animations/weather"
-        "animations/pomodoro"
-        "animations/codex_usage"
-    REQUIRES lvgl bsp_eebadge app_bridge svc wallpaper_animation
-    PRIV_REQUIRES esp_timer)
-
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
-    EEBADGE_NAVIGATION_TRACE=1)
-
-# lv_i18n.h/.c are generated from i18n/strings.csv. Keep registration above
-# literal/declarative for the architecture gate and perform generation only in
-# ESP-IDF's real build pass.
-if(NOT CMAKE_BUILD_EARLY_EXPANSION)
-    idf_build_get_property(python PYTHON)
-    add_custom_command(
-        OUTPUT
-            "${CMAKE_CURRENT_SOURCE_DIR}/common/lv_i18n.h"
-            "${CMAKE_CURRENT_SOURCE_DIR}/common/lv_i18n.c"
-        COMMAND ${python}
-            "${CMAKE_CURRENT_SOURCE_DIR}/i18n/gen_i18n.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/i18n/strings.csv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/common"
-        DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/i18n/strings.csv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/i18n/gen_i18n.py"
-        COMMENT "Generating lv_i18n.h/.c from strings.csv"
-        VERBATIM)
-endif()
+    REQUIRES lvgl bsp_eebadge app_bridge svc
+    # gif_player 被 pages/ui_page_gif.c（播动画）和 common/ui_wallpaper.c（解静态
+    # 图，静态图就是 frames=1 的 bank）用到；asset_store 是那两处查「素材在哪个
+    # offset」的地方。都不出现在 ui 的任何公开头文件里 —— ui_wallpaper.h 对外只给
+    # lv_image_dsc_t。
+    # esp_timer 同理：GIF 页用 esp_timer_get_time() 当播放节奏的基准时钟。
+    PRIV_REQUIRES gif_player asset_store esp_timer)

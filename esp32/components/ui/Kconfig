@@ -1,0 +1,10 @@
+menu "EEBadge UI"
+
+    # 这里曾经有 EEBADGE_UI_DEMO_WALLPAPERS，用来把三张编进固件的壁纸
+    # （每张 434312 字节的十六进制数组）从 SRCS 里摘掉以加快编译。壁纸改成从
+    # storage 分区读之后它没有了对象：固件里已经不含图片数据，而「一张壁纸都
+    # 没有」是运行时就要处理的正常状态（出厂空盘），不是编译期开关。
+    #
+    # 想不带壁纸跑，现在的做法是 tools/flash_assets.py --port COMx --erase。
+
+endmenu

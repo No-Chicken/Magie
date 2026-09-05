@@ -16,4 +16,6 @@ dependencies:
   # dependency so it is not downloaded or built for the S3 profile.
   waveshare/qmi8658: '^2.0.0'
   espressif/esp_codec_dev: '^1.6.2'
+
+  # PMIC. XPowersLib
   cube32esp/xpowerslib: '^0.3.3'

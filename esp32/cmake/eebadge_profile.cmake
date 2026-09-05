@@ -54,7 +54,7 @@ function(eebadge_validate_requested_profile)
         set(unexpected_board CONFIG_EEBADGE_BOARD_EEBADGE_V1)
         set(expected_flash CONFIG_ESPTOOLPY_FLASHSIZE_32MB)
         set(unexpected_flash CONFIG_ESPTOOLPY_FLASHSIZE_16MB)
-        set(expected_partition "partitions/partitions_32mb_v2.csv")
+        set(expected_partition "partitions/partitions_32mb.csv")
     endif()
 
     if(NOT ${expected_board} OR ${unexpected_board})

@@ -19,8 +19,26 @@ artifacts/
 .cache/
 .toolchain/
 .vscode/
+.clangd
 
 .clangd
 
 # Accidental PowerShell object formatting redirected as an sdkconfig file
 @[{]Board=*
+# OTA 签名私钥。绝对不能进版本控制：它是「谁能给这块板子刷固件」的唯一凭据，
+# 泄露等于 CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT 白开。
+#
+# 丢了也一样麻烦：已经烧了对应公钥的板子只认这一把钥匙签的固件，换钥匙就只能
+# 用串口重新烧 bootloader。生成方法见根 README「OTA」一节。
+secure_boot_signing_key.pem
+*_signing_key.pem
+
+__pycache__/
+/*.bat
+/*.sh
+
+CLAUDE.md
+AGENTS.md
+/.claude
+/.codex
+/docs

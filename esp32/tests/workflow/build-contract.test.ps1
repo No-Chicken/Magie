@@ -14,6 +14,7 @@ try {
     foreach ($path in @(
         $build,
         (Join-Path $build 'bootloader'),
+        (Join-Path $build 'config'),
         (Join-Path $build 'partition_table'),
         $artifacts
     )) {
@@ -23,6 +24,8 @@ try {
     $files = @{
         'eebadge.bin' = 'application'
         'eebadge.elf' = 'elf'
+        'ota_data_initial.bin' = 'ota'
+        'config/sdkconfig.json' = '{"ESPTOOLPY_FLASHSIZE":"16MB"}'
         'bootloader/bootloader.bin' = 'bootloader'
         'partition_table/partition-table.bin' = 'partition'
         'flasher_args.json' = '{"flash_files":{}}'
@@ -38,6 +41,7 @@ try {
     foreach ($path in @(
         $alternateBuild,
         (Join-Path $alternateBuild 'bootloader'),
+        (Join-Path $alternateBuild 'config'),
         (Join-Path $alternateBuild 'partition_table')
     )) {
         New-Item -ItemType Directory -Path $path -Force | Out-Null
@@ -59,8 +63,8 @@ try {
         -ManifestPath $manifestPath -ExpectedProjectRoot $fixture `
         -ExpectedBuildRoot $build `
         -ExpectedGitCommit '0123456789abcdef' -ExpectedSourceDigest 'feedface'
-    if ($validated.artifacts.Count -ne 7) {
-        throw 'Manifest must bind all seven required build artifacts'
+    if ($validated.artifacts.Count -ne 9) {
+        throw 'Manifest must bind all nine required build artifacts'
     }
 
     $crosswiredManifestPath = Join-Path $artifacts 'build-manifest-crosswired.json'
@@ -344,7 +348,7 @@ try {
         'EXCLUDE_COMPONENTS',
         'dependencies.lock.${EEBADGE_BOARD_PROFILE}',
         'partitions/partitions_16mb.csv',
-        'partitions/partitions_32mb_v2.csv',
+        'partitions/partitions_32mb.csv',
         'eebadge_validate_requested_profile()',
         'message(FATAL_ERROR'
     )) {
@@ -367,4 +371,4 @@ try {
     }
 }
 
-Write-Output 'EEBADGE_BUILD_CONTRACT_OK artifacts=7 tamper_rejected=1 crosswired_rejected=1'
+Write-Output 'EEBADGE_BUILD_CONTRACT_OK artifacts=9 tamper_rejected=1 crosswired_rejected=1'

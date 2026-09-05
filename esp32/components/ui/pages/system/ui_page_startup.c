@@ -1,0 +1,26 @@
+#include "ui_page_startup.h"
+#include "ui_helpers.h"
+#include "lv_lib_animation.h"
+
+static void startup_done(void)
+{
+    lv_lib_pm_goto("home");
+}
+
+static void build(lv_obj_t *screen)
+{
+    ui_style_screen(screen);
+
+    lv_obj_t *title = ui_title(screen, LV_I18N_APP_TITLE);
+    lv_obj_center(title);
+
+    /* 把标题淡入；动画结束时跳到主页。 */
+    lv_lib_anim_startup(title, startup_done);
+}
+
+const lv_lib_pm_page_t ui_page_startup = {
+    .name = "startup",
+    .build = build,
+    .destroy = NULL,
+    .on_notify = NULL,
+};

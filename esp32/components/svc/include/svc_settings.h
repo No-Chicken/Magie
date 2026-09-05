@@ -9,8 +9,6 @@
  */
 #pragma once
 
-#include <stdbool.h>
-
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -24,13 +22,9 @@ extern "C" {
  *  - 之后，因为它要写面板亮度，需要显示栈已经就绪；
  *  - 之前，因为页面 build() 会读这里的值。
  *
- * Runtime NVS initialization is owned by app_main. If it failed, this service
- * remains usable with RAM defaults and simply does not persist changes.
+ * 本函数拥有 nvs_flash_init()。工程里没有别处做这件事，不要假设已经有人做过。
  */
 esp_err_t svc_init(void);
-
-/** Set once at boot before svc_init(). */
-void svc_set_persistence_available(bool available);
 
 /**
  * @brief 读当前亮度百分比（5..100）。
@@ -77,6 +71,16 @@ int svc_settings_volume_get(void);
  * @return ESP_OK；svc 未就绪时返回 ESP_ERR_INVALID_STATE（值不会被记住）。
  */
 esp_err_t svc_settings_volume_set(int percent);
+
+/** 当前语言稳定码（en/zh/ja）；返回只读静态字符串，未初始化时为 en。 */
+const char *svc_settings_language_get(void);
+
+/** 保存语言到 NVS，提交成功后才更新缓存；不依赖 UI 枚举或 LVGL。
+ * 语言为低频点击操作，同步提交，使切换后立即重启也能恢复。
+ * 不支持的代码返回 INVALID_ARG，存储失败保留本次运行的缓存并返回实际错误。
+ * NVS 不是可回滚事务，写入后报错时 Flash 可能已有新值，重启以读回值为准。
+ */
+esp_err_t svc_settings_language_set(const char *code);
 
 #ifdef __cplusplus
 }

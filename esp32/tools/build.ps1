@@ -53,6 +53,8 @@ if ($sourceBefore -cne $sourceAfter) {
     throw 'Source changed while the firmware was building; refusing to publish a manifest'
 }
 
+$otaPlan = Get-EEBadgeValidatedOtaFlashPlan -ProjectRoot $projectRoot -BuildRoot $profile.BuildRoot
+
 New-EEBadgeBuildManifest -ProjectRoot $projectRoot `
     -BuildRoot $profile.BuildRoot -GitCommit $commit `
     -SourceDigest $sourceAfter -OutputPath $profile.ManifestPath | Out-Null
@@ -70,4 +72,4 @@ if ($application.Count -ne 1) {
 
 Write-Output (
     "EEBADGE_BUILD_OK board=$Board app=$($application[0].path) " +
-    "size=$($application[0].size) sha256=$($application[0].sha256)")
+    "size=$($application[0].size) slot_capacity=$($otaPlan.SlotCapacity) app_offset=$($otaPlan.ApplicationOffset) sha256=$($application[0].sha256)")

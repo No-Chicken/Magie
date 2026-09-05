@@ -1,0 +1,130 @@
+{
+  "fixtureVersion": 1,
+  "sourceCommit": "f2dce4122837a525c0b93ac95444d2370748e1f5",
+  "sourcePath": "esp32/tools/eegf.py",
+  "runtimeVersions": {
+    "python": "3.12.5",
+    "pillow": "12.2.0",
+    "numpy": "2.1.0",
+    "zlibCompile": "1.3.1",
+    "zlibRuntime": "1.3.1"
+  },
+  "encoderParameters": {
+    "jpegQuality": 85,
+    "optimize": false,
+    "subsampling": 2,
+    "zlibLevel": 9
+  },
+  "runtimeSupport": {
+    "zlibRgb565": "encode-and-parse",
+    "mjpeg": "shared-layout-fixture-only-runtime-unsupported"
+  },
+  "rawFrames": {
+    "frame0": {
+      "length": 8,
+      "sha256": "c1aa0c589ca63fe0c3dc97c53905fedd7be3df7e487591d102fa55cf1cc6ffeb"
+    },
+    "frame1": {
+      "length": 8,
+      "sha256": "ce77be192075571e6ec97818d208136619aeff9e321848d9c7a65b4399d2966d"
+    }
+  },
+  "sourceGif": {
+    "file": "source-compositing.gif",
+    "durationsMs": [
+      70,
+      130,
+      210
+    ],
+    "disposal": [
+      2,
+      3,
+      2
+    ],
+    "compositedRgb565": {
+      "frame0": {
+        "length": 8,
+        "sha256": "c3d0b3961c059a435ae521f072e2f83655a938839a84e33c6a7ee2ba7429dc17",
+        "hex": "00f8ffffffffe007"
+      },
+      "frame1": {
+        "length": 8,
+        "sha256": "a6a304e618a7a2926784e9d070df59eb548bedd32f8c908d7ed82316398df2e4",
+        "hex": "ffff1f00ffffffff"
+      },
+      "frame2": {
+        "length": 8,
+        "sha256": "23724f4cab0fbb15b5333c0a1eb1f91d48760fd4a924ce473a10d035f5efdbdc",
+        "hex": "ffffffffe0ffffff"
+      }
+    }
+  },
+  "negativeFixtures": {
+    "malformed-offset.eegf": {
+      "mutation": "first frame offset changed from 0 to unaligned 1",
+      "expectedValidationLayer": "app-canonical-container-parser"
+    },
+    "truncated.eegf": {
+      "mutation": "final byte of required aligned file padding removed",
+      "expectedValidationLayer": "app-full-file-container-parser"
+    },
+    "decode-length.eegf": {
+      "mutation": "height changed so decoded frame length no longer matches height times stride",
+      "expectedValidationLayer": "firmware-frame-decode-and-app-parser"
+    }
+  },
+  "fixtures": {
+    "static-zlib.eegf": {
+      "length": 128,
+      "sha256": "9925cf5dc225b549eebe9a3a971d197dbff5c53b7a28f34c2faf25b45b57f1cf"
+    },
+    "twoframe-zlib.eegf": {
+      "length": 192,
+      "sha256": "f55bbaca5ce2209c9006a26d2b225457631a784ec8b1f062f9cdda0bf134053d"
+    },
+    "twoframe-mjpeg.eegf": {
+      "length": 1472,
+      "sha256": "4b8c9ab8e45cc58256c45faa36e9108bc6ba522b653e0660304c339b40e4fa4b"
+    },
+    "source-compositing-zlib.eegf": {
+      "length": 256,
+      "sha256": "1cb183eda1d993b19e9b62d7d1ccee7450a1a17f9e7848fa78bbe6fcc68f3c11"
+    },
+    "production-466-twoframe-zlib.eegf": {
+      "length": 461696,
+      "sha256": "16caacd7e20ecb760369081386ac735bb2edfab0a9ae6e3c6550f3fba6a84a00"
+    },
+    "static.eenv": {
+      "length": 64,
+      "sha256": "10b92a6963b6e3363e6c62bb97006f6fe79e9457a786741a0944036c1cc9d55f"
+    },
+    "animation.eenv": {
+      "length": 64,
+      "sha256": "790d430532dc914c458dba579a6b444878cbca2cd1eaac0aca30c63ab82b0ace"
+    },
+    "static.asset": {
+      "length": 192,
+      "sha256": "9794822dc4b8c77fcca5faa6e3e492f5882b60226e07fbdc4ce6019b71e72619"
+    },
+    "animation.asset": {
+      "length": 256,
+      "sha256": "457bb0d0baf5a9f156cd537de18e5a0827b8a98a3ab6d4fc9f722a5039edaad2"
+    },
+    "animation-transfer.json": {
+      "length": 307,
+      "sha256": "d7c2840c18e402cc59fc1fcab49acbeab84732d87359069315bb8aa8a6eab7ff"
+    },
+    "malformed-offset.eegf": {
+      "length": 192,
+      "sha256": "fb6199536b3d68e2cd4262f6bef659d75b28aa2e0edffc888664388a9ca855f2"
+    },
+    "truncated.eegf": {
+      "length": 127,
+      "sha256": "fdcd81462cdf38bb699b54a3dbeecba70340fddd0b67a7db519d3bf255cf113a"
+    },
+    "decode-length.eegf": {
+      "length": 128,
+      "sha256": "aaa59a0bba32894bacd546f4ff6e658cbd3fa5410d8e92d751a3c8e2ec05c32e"
+    }
+  }
+}

@@ -11,44 +11,59 @@ components/ui/
 ├── common/               — 可复用的基础库，不依赖具体某个页面
 │   ├── lv_lib_pm.*        页面管理器（注册表 + 跳转 + 返回栈）
 │   ├── lv_lib_animation.* 动画封装（fade/slide/startup）
+│   ├── lv_lib_sheet.*     TOP/HOME/BOTTOM 三位置抽屉（跟手拖拽 + 稳定吸附）
 │   ├── lv_i18n.*          i18n 字符串表（生成文件，见 i18n/，不进 git）
+│   ├── ui_notify.h        投递给当前页的通知 id 约定（见 lv_lib_pm 的 on_notify）
 │   └── ui_helpers.*       页面用的组件工厂（标题/label/按钮）
 ├── i18n/                 — i18n 数据源 + 生成脚本
 │   ├── strings.csv        词条唯一数据源，一行一个键、一列一种语言
 │   └── gen_i18n.py        构建时把 strings.csv 生成 common/lv_i18n.*
-├── pages/                — 具体页面，每个页面一个 .c/.h
-│   ├── ui_page_startup.*  开机页
-│   ├── ui_page_launcher.*         Launcher
-│   ├── ui_global_settings_sheet.* 全局设置 Sheet
-│   └── ui_settings_panel.*        设置控件面板
-├── apps/wallpaper/       — 单一 Wallpaper 页、visit runtime 与私有 native surface
+├── pages/                — 按功能分组；全局 screen 与局部 View 分开管理
+│   ├── home/             主页、上方快捷栏
+│   ├── menu/             菜单 model、Root 轮播、Host 局部栈
+│   │   └── views/        设置占位、游戏/天气占位、统一升级与传图
+│   ├── gif/              GIF 全局页
+│   ├── settings/         保留的旧设置全局调试页（旧 OTA 已移除）
+│   └── system/           开机、充电、关机页
 └── fonts/                — 字体资源（CJK 子集 + role×script 选择表）
 ```
 
-当前页面拓扑：
-
-```text
-startup -> launcher (only resident root)
-launcher -> wallpaper / weather / pomodoro / codex_usage
-app back -> launcher at the same selected item
-top-edge down on any page -> one global Settings Sheet overlay
-non-top down on wallpaper -> delete menu
-```
-
-Launcher 是唯一 resident root。每次 Wallpaper entry 创建一个 View 和一个 Runtime
-visit，发送新的 catalog 请求，并由 paced timer 每个 tick 最多预热三个 cache slots
-中的一个。leave/destroy 先隐藏 image、清空 `lv_image` source，再销毁 cache、player、
-timers 与 frame tokens。`wallpaper_surface` 只封装该 View 的 native `lv_image` 和
-lifetime，不是 page、runtime 或第二种 presentation。全局 Settings Sheet 是
-`lv_layer_top()` 上唯一的 Settings owner；Wallpaper 只保留非顶部下拉的 delete。
-
-当前纠正设计是
-[`2026-08-15-launcher-root-single-wallpaper-design.md`](../../../docs/superpowers/specs/2026-08-15-launcher-root-single-wallpaper-design.md)；
-旧 Wallpaper-root 设计是冻结的历史材料。
-
 **规矩**：`common/` 里的东西不能反过来 include `pages/` 下的具体页面——`common` 是给 `pages` 用的基础设施，依赖方向只能是单向的 `pages → common`。`pages/` 之间也不要互相 include 对方的 `.c`；页面之间只通过 `lv_lib_pm_goto`/`lv_lib_pm_push` 用字符串名字跳转，不要直接拿别的页面的符号。
 
-页面规模变大（10+ 且要分组）时，`pages/` 允许再按功能分子目录（如 `pages/settings/`），细节见根 README 的 TODO 一节；`common/` 不建议再分子目录，它应该一直保持"少而稳定"。
+新增页面放到对应功能目录，CMake 保持显式源列表，跨目录 include 写出目录。`common/` 保持少而稳定。
+
+### Home 内的 Menu（首期模板）
+
+Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 BOTTOM 菜单，中间 HOME 露出壁纸。菜单项按 **主图 → 设置 → 游戏 → 天气 → 升级与传图** 循环；主图直接收回 Home。标题 48 px、iconfont 96 px，间距 150 px；同屏主要显示中心及左右邻项，其余项目通过循环到达。中心白球固定居中，直径 144 px，按压缩至 85%，吸附后 104% → 100% 回弹。
+
+全局 `lv_lib_pm` 仍然管理 screen；Menu 子页使用 `ui_menu_host_push/pop`，**不注册全局页、不调用 `lv_screen_load`**。Host 常驻横线热区，最多记录 4 层 View，只有当前 View 有 widget；返回上级时重新 build，所以需要保留的业务状态不得存在 widget 中。菜单内部的 `ui_menu_*` 是组合组件/局部导航接口，不是新增全局页面前缀。
+
+- 设置只有切语言和返回两个按钮；游戏/天气暂为占位；旧全局 Settings 保留用于调试，旧 OTA screen 及入口已移除。
+- Menu 逻辑选中项在本次开机内保留：Sheet 收回、子页退出和 Home 控件重建都不归零；冷启动仍从主图开始。这是 UI 导航状态，只存 RAM，不写 NVS。
+- 图标颜色由实际水平位置连续计算：中心黑色，距离达到一个图标间距时为白色；仅中心附近的当前/候选两项参与渐变，按压不会把全部图标染灰。
+- 快捷栏蓝牙按钮通过 Home 注入的回调打开同一个升级与传图 View；Sheet 到 BOTTOM 停稳后才启动接收。导航中断并停在 HOME/TOP 或 Home destroy 时取消待打开请求。
+- Back/取消退局部一级；普通子页通过顶部横线下拉回 Home。接收 View 设置 `block_swipe`，Host 隐藏横线并通知 Home 将 Sheet 触摸滚动方向设为 NONE；退出接收 View 后恢复，程序化返回不受影响。
+- 只有输入已释放、滚动动画已结束、位置命中 HOME ±1 px，才清空局部栈。接收 View 在按钮取消、成功返回或全局离开时删除轮询/搜索定时器，并调用 `svc_ota_disable()` 停止广播/连接/未完成接收；已成功写入的内容不撤销。
+- 局部卸载可删除自己的 child 容器；全局 `destroy()` 只清指针、停自有 timer/动画、关闭接收通道，旧 screen 的 widget 仍交给 LVGL 删除。Home 先解除 Sheet 状态回调，避免旧 screen 回调误伤新 Home。
+- Home 的 `on_notify` 转发给 Host，再转发当前 View；语言切换重翻译控件，素材更新继续使用 Home 原有壁纸重建逻辑。
+- 接收页复用 `svc_ota_enable/disable` 和两份内存快照，200 ms 刷新。`started_us` 标识每轮 begin（包括 begin 失败），只显示本次进页后最新目标的状态，避免短传输漏检和历史成功串页。
+- 设备端实际是 BLE 广播等待发送端；“蓝牙搜索中…”是约定的 UI 文案。已连接后立即显示“已连接”，停止搜索轨迹；图标以 100 ms 淡出、透明时居中归位/更换字形及颜色、140 ms 淡入。接收/成功/失败共用此过渡，快速变化只保留最新目标，进度及语言刷新不重播；首次进页直接显示。离页取消自有透明度动画，不修改退场控件。此过渡改善视觉突兀，不保证消除 Flash 操作造成的真实阻塞。
+- 非成功按钮为暗红 `#70362C` 的取消；服务确认 SUCCESS 后才变蓝，固件显示“重启(5s)”、素材显示“返回(5s)”。点击立即执行，5 秒到期自动执行；返回目标是 Home，不是菜单。倒计时按单调时钟计算，不等待图标动画，新传输或销毁会撤销旧倒计时；动态按钮自行翻译，避免全屏重译覆盖秒数。
+- 接收页存在期间抑制 USB 空闲 15 s 和插线自动进入充电页，避免传输被超时或插线打断；KEY 单按走安全退出，绝不触发成功按钮的重启动作。锁定或删除面板打开时同样抑制充电页入口。
+
+### 统一返回、锁定和素材管理
+
+全局 screen 栈、Home 的 Sheet 和 Menu Host 的局部栈各自保留职责；KEY 返回按当前可见层处理，一次只退一层：删除面板 → 菜单子页 → 抽屉 → 全局页面。删除面板返回等同“取消”，纯 Home 返回为空操作；接收 View 的返回复用已有关闭接收通道的清理路径。
+
+- 展示页左右滑切换同类别素材；长按屏幕在 Home 图片 / GIF 之间切换。KEY 双击打开删除面板；上方勾选当前素材，左右浏览保留多选，底部删除 / 取消。未选择时不能删除；点击删除即最终确认，不再套确认弹窗。背景 panel 的 `bg_opa=192`，预览和按钮保持自身不透明度；GIF 使用静态帧预览。
+- **KEY 长按锁定只在纯 Home 生效**：Sheet 在 HOME 停稳、没有弹层或删除面板。GIF、菜单子页、传输、充电及关机页长按不锁定，不使用“全局跳回首页再锁定”的逻辑。
+- 锁定后拦截触摸，单按 / 双击不再导航；触摸或按键仅提示锁图标抖动并隐藏，再次长按 KEY 解锁。锁图标 `iconfont36/0xe616`，`TOP_MID (0, 26)`。锁定期间暂停自动充电页入口，维持 Home 展示。
+- 充电入口统一调用 `ui_page_charge_enter(idle)`，左右手势、KEY 和拔线统一调用 `ui_page_charge_back(dir)`。`idle=true` 返回 Home 并清空全局栈；插线的 `idle=false` 返回原页。重复进入当前 charge 不改写进入原因，非 charge 调用 back 无操作。
+- 关机文案使用旋钮右侧固定宽度的 label，文本居中，label 垂直居中；短中文和较长英文共用布局，拖动旋钮仍让文案淡出。
+
+完整操作表和底部 LVGL 性能栏开关见根 README 的“用户操作”“关闭底部 LVGL 性能栏”。字体仍是待完成项：当前 CJK 及英文、中文混排视觉需要后续统一调整，本次不更换正文字体。
+
+本地回归见 [tools/ui_tests](../../tools/ui_tests/README.md)。使用真实 LVGL 和软件输入/截图，服务以快照桩代替；不能替代板上 BLE、FPS、触摸和堆内存测试。
 
 ## 命名规范
 
@@ -56,7 +71,7 @@ lifetime，不是 page、runtime 或第二种 presentation。全局 Settings She
 |------|--------|------|
 | `lv_lib_*` | `common/` 里自研的、基于 LVGL 但独立于官方 API 的可复用库 | `lv_lib_pm_goto`、`lv_lib_anim_fade_in` |
 | `lv_i18n_*` | i18n 专用 | `lv_i18n_get`、`lv_i18n_set_lang` |
-| `ui_page_*` | `pages/` 下的具体页面模块，对外只暴露 `lv_lib_pm_page_t` 实例和必要的 setter | `ui_page_launcher` |
+| `ui_page_*` | `pages/` 下的具体页面模块，对外只暴露 `pm_page_t` 实例和必要的 setter | `ui_page_home`、`ui_page_home_panel_set_battery` |
 | `ui_*`（不带 `page_`） | `common/ui_helpers.*` 的页面工厂函数，以及 UI 层唯一的入口 `ui_init` | `ui_title`、`ui_button`、`ui_init` |
 
 `lv_lib_*` 特意不用裸 `lv_` 前缀（会让人误以为是 LVGL 官方 API），也特意不叫 `pm_*`（和 ESP-IDF 电源管理的标准缩写 `esp_pm_*` 太像，容易读错/误补全）。新增 `common/` 库时延续这个前缀方式；新增页面时只用 `ui_page_` 前缀，不要发明新前缀。
@@ -78,7 +93,7 @@ typedef struct {
 
 `id` 的类型是 `int` 而不是某个枚举：`lv_lib_pm` 只依赖 LVGL，不认识业务层的事件类型，具体语义（`id` 取值有哪些、`data` 指向什么）由调用方在 [common/ui_notify.h](common/ui_notify.h) 里约定。四字段就此定型，不再增加——投递给当前页的事件（语言切换、设置项变化……）共用这一个 `on_notify` 钩子，此后新增一种通知只改 `ui_notify.h` 的枚举和 `ui.c` 里的 `on_app_event` switch，不必再给这个被所有页面共享的结构体加字段。
 
-生命周期：`lv_lib_pm_register()` 时只是把指针存进注册表，**不会**调用 `build`。真正 `build` 发生在这个页面即将显示的那一刻（`goto`/`push`/`pop`/`next`/`prev`），每次都是全新建一个 `lv_obj_t *screen`，切走之后旧 screen 连同它的子 widget 一起被 LVGL 删除、`destroy` 钩子随后触发——所以页面里存的 widget 指针（比如 `s_counter_label`）只在"当前显示"这段时间内有效，`destroy` 里应该把它们清空成 `NULL`，避免野指针。
+生命周期：`lv_lib_pm_register()` 只存指针，不调用 `build`。跳转时**先调用旧页 `destroy()`，再创建并 build 新 screen**，两者均在动画前完成；旧 screen 与 widget 由 LVGL 在动画后删除。`destroy()` 必须清空页面指针并停止自有 timer/动画，不能修改旧 widget 内容或推迟清理。详见根 README 的同名契约。
 
 跳转 API，按场景选：
 
@@ -96,6 +111,9 @@ typedef struct {
 
 ### `lv_lib_anim` — 动画（[lv_lib_animation.h](common/lv_lib_animation.h)）
 
+- `lv_lib_anim_fade_to(obj, opa, ms, done_cb, user_data)` — 从当前透明度过渡到目标；完成回调及上下文属于各自动画，不共享全局回调。返回 false 时调用方负责降级。
+- `lv_lib_anim_fade_cancel(obj)` — 只取消本库的透明度动画，不触发完成回调、不恢复透明度、不影响位移动画；离页可安全调用。取消后重新 `fade_to` 从当前透明度继续。
+
 三个函数，都是对 `lv_anim` 的薄封装，不需要页面自己写 `lv_anim_t`：
 
 - `lv_lib_anim_fade_in(obj, ms)` — 透明度 0→满，`ms` 毫秒。
@@ -104,7 +122,7 @@ typedef struct {
 
 ### `lv_i18n` — 多语言（[lv_i18n.h](common/lv_i18n.h)，生成自 [i18n/strings.csv](i18n/strings.csv)）
 
-`lv_i18n.h`/`lv_i18n.c` 不是手写文件——它们由 [i18n/gen_i18n.py](i18n/gen_i18n.py) 在项目配置阶段从 [i18n/strings.csv](i18n/strings.csv) 生成（生成入口见项目根 [CMakeLists.txt](../../CMakeLists.txt)，UI 组件注册保持声明式），两个生成文件加了 `.gitignore`，`strings.csv` 才是提交的唯一数据源。运行时形态没变：还是 `[语言][键]` 二维字符串表，调用处用 `_(KEY)` 宏（展开成 `lv_i18n_get(KEY)`），键还是编译期检查的枚举，不是字符串——枚举名/成员由生成脚本从 CSV 的 `key` 列和表头语言列自动派生，删掉/改名一个键，所有调用点编译期就会报错，不会留到运行时才发现。
+`lv_i18n.h`/`lv_i18n.c` 不是手写文件——它们由 [i18n/gen_i18n.py](i18n/gen_i18n.py) 在构建时从 [i18n/strings.csv](i18n/strings.csv) 生成（CMake custom command，见 [CMakeLists.txt](CMakeLists.txt)），两个生成文件加了 `.gitignore`，`strings.csv` 才是提交的唯一数据源。运行时形态没变：还是 `[语言][键]` 二维字符串表，调用处用 `_(KEY)` 宏（展开成 `lv_i18n_get(KEY)`），键还是编译期检查的枚举，不是字符串——枚举名/成员由生成脚本从 CSV 的 `key` 列和表头语言列自动派生，删掉/改名一个键，所有调用点编译期就会报错，不会留到运行时才发现。
 
 `strings.csv` 长这样，一行一个键、一列一种语言：
 
@@ -122,6 +140,10 @@ BACK,Back,返回,戻る
 
 `lv_i18n_set_lang()` 切换语言并广播 `APP_EVT_LANG_CHANGED`（这是 UI 唯一会主动往 `app_bridge` 发的东西，其余都是业务层往 UI 发）；UI 侧收到后统一走 `lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED, ...)`，不需要页面自己订阅事件。
 
+用户切换语言使用 `ui_language_set()`，不要直接调用上述底层 setter。`common/ui_language.*` 是 UI 枚举与稳定语言码 `en/zh/ja` 的映射；先经 `svc_settings_language_set()` 同步提交 NVS，再切换 i18n 并广播。存储失败保留原语言并记录日志，不假装保存成功。开机 `ui_language_init()` 在页面创建前恢复服务保存的语言，缺失或非法值回退英语。NVS 属于 svc，不把持久化代码写入构建生成文件。新增语言时同步扩展 UI 映射和 svc 稳定码校验表。
+
+这里的“失败保留原语言”指本次运行的缓存/UI；NVS 不是可回滚事务，`set` 后报错可能已写入新值，异常后的重启以实际读回值为准，不能据返回错误承诺 Flash 完全没变。
+
 ### `ui_helpers` — 页面组件工厂（[ui_helpers.h](common/ui_helpers.h)）
 
 这几个函数只覆盖"默认样式"这个**常见场景**（统一字体、白色文字、居中标题、160x56按钮），不是必须无条件通过的强制关卡。页面里大多数文字控件走它们能省不少重复代码，但只要某个控件的字体/字号/颜色/布局跟默认值不一样，**不要硬掰工厂函数、也不要给它们加一堆样式参数**，直接跳到下面"样式跟默认值不一样怎么办"。
@@ -129,11 +151,11 @@ BACK,Back,返回,戻る
 - `ui_style_screen(screen)` — 统一的深色背景 + 默认字体/文字颜色，每个页面的 `build()` 第一行都应该调用它。
 - `ui_title(parent, key)` — 居中标题 label，`key` 是 `lv_i18n_key_t`。
 - `ui_i18n_label(parent, key)` — 静态的多语言文本 label（比如"亮度"这种固定短语），效果等价于 `ui_label(parent, lv_i18n_get(key))`，但会额外打标签，让 `ui_retranslate()` 能自动刷新它。**只要文字是纯粹由某个 i18n key 决定的固定短语，就应该用它而不是 `ui_label`**。
-- `ui_label(parent, text)` — 普通文本 label，传原始字符串。**专门给"运行时拼出来的动态文本"用**（比如把 i18n 短语和变化数字组合）——这种混合内容没法被自动刷新，页面必须自己在 `on_notify` 里重新拼一次，所以它故意不打标签，避免被 `ui_retranslate()` 覆盖掉。
+- `ui_label(parent, text)` — 普通文本 label，传原始字符串。**专门给"运行时拼出来的动态文本"用**（比如把 i18n 短语和一个变化的数字拼在一起，见 `ui_page_home_panel.c` 的电量 label）——这种混合内容没法被自动刷新，页面必须自己在 `on_notify` 里（判断到 `UI_NOTIFY_LANG_CHANGED` 后）重新拼一次，所以它故意不打标签，避免被 `ui_retranslate()` 覆盖掉。
 - `ui_button(parent, key, cb, user)` — 160x56 的按钮，居中文字来自 `key`，点击回调 `cb`。
 - `ui_apply_font(label, role)` — 把 `role` 在当前语言对应 script 下的 `{font, line_space}`（见下面 `ui_fonts` 一节）应用到 `label`。工厂函数内部都调它；手写控件想用某个 role 的字体（包括工厂函数没有专用包装的 role）时，直接调它就行，不用重复 `ui_font_get()` 查表这段逻辑。
 - `ui_i18n_tag(label, key, role)` — 打标签的原语，`ui_title`/`ui_i18n_label`/`ui_button` 内部都是调它。自己拼的、样式完全自定义的 label 只要调一下这个，就能纳入 `ui_retranslate()` 的自动刷新范围（文字 + 字体一起刷新），不需要为了"要被自动翻译"而委曲求全用工厂函数的默认样式。
-- `ui_retranslate(root)` — 递归遍历 `root` 下所有子孙节点，把每个打过标签（不管是工厂函数打的还是手动 `ui_i18n_tag` 打的）的 label 刷新成当前语言的文字 + 对应 role 的字体/行距。**页面的 `on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时应该优先调这个**，而不是手动维护一堆 `static lv_obj_t *` 指针 + 一条条 `if (ptr) lv_label_set_text(...)`——后者随着页面标签变多会线性膨胀，还容易在新增控件时忘记同步。调用方式固定是 `ui_retranslate(lv_screen_active())`。
+- `ui_retranslate(root)` — 递归遍历 `root` 下所有子孙节点，把每个打过标签（不管是工厂函数打的还是手动 `ui_i18n_tag` 打的）的 label 刷新成当前语言的文字 + 对应 role 的字体/行距。**页面的 `on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时应该优先调这个**，而不是手动维护一堆 `static lv_obj_t *` 指针 + 一条条 `if (ptr) lv_label_set_text(...)`——后者随着页面标签变多会线性膨胀，还容易在新增控件时忘记同步（编译不报错，运行时那个控件就是切不了语言）。调用方式固定是 `ui_retranslate(lv_screen_active())`（`lv_screen_active()` 拿到的就是当前正在显示的这个页面的 screen，因为 `on_notify` 只会在这个页面是当前页时被触发）。参考 `ui_page_settings.c` 的写法。
 
 新增页面通用样式（按钮尺寸、背景色）要改，改这几个函数就行，不要在各页面里各自为政——但这仅限于"默认值本身要调整"，不是要求所有控件都必须套这个默认值。
 
@@ -160,16 +182,18 @@ BACK,Back,返回,戻る
 
 UI 层只能通过 `app_bridge` 组件和 `app`/业务任务打交道，**永远不允许 `#include` 任何 `app`/`task_*` 的头文件**，也不允许反过来被 `app` include（`ui` 和 `app` 是兄弟组件，互不知道对方存在，只共同认识 `app_bridge`）。
 
-两条通道，选哪条看数据频率：
+三条通道，选哪条看数据语义：
 
-- **高频数据（队列）**：业务侧 `app_ui_post(&msg)`，UI 侧 `ui.c` 里的 `lv_timer`（`ui_poll_timer`）每 50ms `app_ui_receive()` 抽干队列，回调**跑在 LVGL 任务里**，直接改 widget 不用加锁。新增一种高频数据：在 `app_ui_msg_t` 里加字段（目前只有一个 `counter`，多种数据并存时的方案见根 README 的 TODO），在 `ui_poll_timer` 里加对应的 `ui_page_xxx_set_yyy()` 调用。
-- **低频广播（事件）**：业务侧 `app_event_post(id, data, size)`，UI 侧 `app_event_handler_register()` 注册的 handler **跑在 esp_event loop 任务**，不是 LVGL 任务——handler 里只要碰 LVGL API，**必须**先 `bsp_display_lock(0xFFFFFFFF)`，用完 `bsp_display_unlock()`，参考 `ui.c` 里 `on_app_event` 的写法。新增一种广播事件：在 `app_bridge.h` 的 `app_event_id_t` 加一个 id，在 `common/ui_notify.h` 的 `ui_notify_id_t` 加对应的通知 id，在 `ui.c` 的 `on_app_event` switch 里把两者接上，在 `ui_init()` 里 `app_event_handler_register()`（如果还没注册）。
+- **每个中间值都要送到（队列）**：业务侧 `app_ui_post(&msg)`，UI 侧在 `ui.c` 的 `lv_timer`（`ui_poll_timer`，每 50 ms）里 `app_ui_receive()` 抽干队列，回调**跑在 LVGL 任务里**，直接改 widget 不用加锁。**目前没有生产者**，`ui_poll_timer` 现在只读快照、不抽队列——电量原先走这条，按「漏掉中间值算不算出错」的判据移去了快照。适用的是传输进度条这类数据（跳过中间值会让进度条卡顿倒退）。新增这类数据时把 `app_ui_msg_t` 的占位成员换成 tagged union，方案见根 README 的 TODO。
+- **只要最新一个（快照）**：连续变化的数据（IMU 姿态、电量）。业务侧 `app_snapshot_*_publish()` 覆盖写，页面在自己的 `lv_timer` 里 `app_snapshot_*_get()` 取当前值——**由消费者决定什么时候读**，这是它和队列的根本区别。函数名带 `snapshot` 是刻意的：让调用处一眼区别于 `svc_*`（那是请服务层做事，可能落到硬件）。重力控制小球这类场景走这条：游戏只关心「画这一帧时板子朝哪」，漏掉的样本没有意义，而 62 Hz 的生产者塞进 16 格队列必然溢出——更糟的是消费者会变成在追赶积压，延迟随时间累积。首次采样落地前返回 `ESP_ERR_NOT_FOUND`，这是正常状态，页面应该当「还没数据」处理而不是报错（电量还有个 -1，表示没装电池只插 USB，也是合法状态）。注意这条通道**不违反**下面硬性限制第 1 条：读的是内存里的一个结构体加一把只持有拷贝时长的锁，不是去 poll `svc` 发 I2C，所以每帧调是免费的。也**不构成** `ui → app` 依赖：`app_snapshot_*` 属于 `app_bridge`（`ui` 和 `app` 都依赖它的那个叶子组件），依赖边是 `ui → app_bridge ← app`，详见根 [../../README.md](../../README.md)「通道 3」。
+- **按需读一次完整状态（svc get）**：没有任务在持续读、页面进来时才需要的数据。`svc_power_battery_get()` 是例子：返回电压 mV、充电阶段这些快照里没有的字段。它每次都真走 I2C，所以**只能在页面 `build()` 或 `on_notify` 里调，不能每帧调**。和快照的判据差别就一句：**已经有任务在持续读它了吗？** 有 → 快照，没有 → svc get。
+- **离散广播（事件）**：业务侧 `app_event_post(id, data, size)`，UI 侧 `app_event_handler_register()` 注册的 handler **跑在 esp_event loop 任务**，不是 LVGL 任务——handler 里只要碰 LVGL API，**必须**先 `bsp_display_lock(0xFFFFFFFF)`，用完 `bsp_display_unlock()`，参考 `ui.c` 里 `on_app_event` 的写法。新增一种广播事件：在 `app_bridge.h` 的 `app_event_id_t` 加一个 id，在 `common/ui_notify.h` 的 `ui_notify_id_t` 加对应的通知 id，在 `ui.c` 的 `on_app_event` switch 里把两者接上，在 `ui_init()` 里 `app_event_handler_register()`（如果还没注册）。用户键短按/双击/长按、电源键短按、摇一摇走的是这条。
 
 UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `app_event_post(APP_EVT_LANG_CHANGED, ...)`。除此之外 UI 是纯被动的——只消费业务层发来的数据/事件，不主动触发业务逻辑（按钮点击如果需要触发业务动作，也应该走 `app_event_post`，不要指望 UI 直接调用业务函数）。
 
 ## UI 层的硬性限制
 
-1. **不知道芯片/引脚/板子信息**。UI 允许使用的 BSP 接口只有 `bsp_display_lock()` / `bsp_display_unlock()`；一切硬件设置类调用走 `svc`（如亮度调节，见 `svc_settings_brightness_set()`），不能 include `boards/*/board.h`，不能出现具体引脚号或芯片型号判断。
+1. **不知道芯片/引脚/板子信息**。UI 允许使用的 BSP 接口只有 `bsp_display_lock()` / `bsp_display_unlock()`；一切硬件设置类调用走 `svc`（如亮度调节，见 `svc_settings_brightness_set()`），不能 include `boards/*/board.h`，不能出现具体引脚号或芯片型号判断。反过来，**会自己变的硬件数据（电量、姿态、按键）不许由 UI 去 poll `svc` 拿**——那等于把 I2C 读搬进 LVGL 任务，撞上下面第 5 条；这类数据一律由业务层通过 `app_bridge` 的三条通道之一交过来（快照那条是页面主动 `app_snapshot_*_get()` 读的，但读的是内存里的结构体、不发 I2C，所以不违反这一条）。完整的分层边界规则见根 [../../README.md](../../README.md) 的「边界」一节。
 2. **不直接调用业务层代码**，只通过 `app_bridge` 通信（见上）。
 3. **LVGL 不是线程安全的**：只有 `ui.c` 的 `ui_poll_timer` 回调和 `ui_init()` 本身（在 `bsp_display_lock` 保护下调用，见 `main.c`）能默认假设自己在 LVGL 任务里；任何从 esp_event handler 或别的任务碰 LVGL 的代码都必须显式 `bsp_display_lock`。
 4. **页面之间不共享可变状态**。页面内的 `static` 变量只在该页面当前显示期间有效，`destroy()` 钩子必须清空指向已销毁 widget 的指针；不要用页面级 `static` 存"应该属于业务层"的数据（比如设置项的值），那种数据的持久化应该在 `app` 层做（NVS 等），UI 只负责显示当前值。
@@ -178,9 +202,11 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 
 ## 新增一个页面（速查）
 
-1. `pages/` 下新建 `ui_page_foo.c/.h`，`.h` 里只 `extern const lv_lib_pm_page_t ui_page_foo;`（+ 需要的话，页面自己的 setter 声明）。
-2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_notify`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。纯静态文本一律用 `ui_title`/`ui_i18n_label`/`ui_button`（会自动打标签），`on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时直接写 `ui_retranslate(lv_screen_active());` 一行即可；只有运行时动态拼字符串的 label（用了 `ui_label`）才需要在 `on_notify` 里手动补一行刷新逻辑。
-3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_notify = on_notify };`（没有的钩子填 `NULL`）。`on_notify` 里先判断 `id`，再决定要不要动作：
+以下步骤仅适用于全局 screen；菜单内部子页应实现 `ui_menu_view_t` 并由 Host 导航。
+
+1. `pages/<group>/` 下新建 `ui_page_foo.c/.h`，`.h` 里只 `extern const lv_lib_pm_page_t ui_page_foo;`（+ 需要的话，页面自己的 setter 声明）。
+2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_notify`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。纯静态文本一律用 `ui_title`/`ui_i18n_label`/`ui_button`（会自动打标签），`on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时直接写 `ui_retranslate(lv_screen_active());` 一行即可；只有运行时动态拼字符串的 label（用了 `ui_label`）才需要在 `on_notify` 里手动补一行刷新逻辑，此时也不再需要为其它静态 label 保留 `static` 指针（可以删掉 `destroy`，参考 `ui_page_settings.c`）。
+3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_notify = on_notify };`（没有的钩子填 `NULL`）。`on_notify` 里先判断 `id`，再决定要不要动作，参考 `pages/home/ui_page_home.c`（`on_notify` 里判断 `id != UI_NOTIFY_LANG_CHANGED` 就直接返回）和 `pages/settings/ui_page_settings.c`（同样只处理 `UI_NOTIFY_LANG_CHANGED`）的实际写法：
    ```c
    static void on_notify(int id, const void *data)
    {
@@ -192,11 +218,5 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
    }
    ```
 4. [ui.c](ui.c) 的 `ui_init()` 里 `lv_lib_pm_register(&ui_page_foo);`。
-5. [CMakeLists.txt](CMakeLists.txt) 的 `SRCS` 加 `"pages/ui_page_foo.c"`。
+5. [CMakeLists.txt](CMakeLists.txt) 的 `SRCS` 加 `"pages/<group>/ui_page_foo.c"`。
 6. 别的页面用 `lv_lib_pm_goto("foo")`（横向）或 `lv_lib_pm_push("foo")`（钻取子菜单，对应加个"返回"按钮调 `lv_lib_pm_pop()`）跳过来。
-
-## Wallpaper navigation final contract
-
-Wallpaper Runtime performs const neighbor/item lookup only. Wallpaper View owns the 220 ms lv_image presentation and reports one generation-fenced terminal result; it never posts selection commands.
-
-Design: `docs/superpowers/specs/2026-08-16-wallpaper-single-owner-navigation-design.md`.

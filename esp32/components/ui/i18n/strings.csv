@@ -8,3 +8,53 @@ DIAGNOSTICS,Diagnostics,硬件检测,ハードウェア診断
 SELFTEST_RUNNING,Testing...,检测中...,テスト中...
 SELFTEST_RERUN,Run again,重新检测,再テスト
 TOUCH_CHECK,Touch here to test,点此测试触摸,ここをタッチ
+SLIDE_TO_POWER_OFF,Slide to power off,滑动关机,スライドで電源オフ
+GIF_NONE,No animation stored,未存入动画,アニメ未保存
+GIF_EXIT_HINT,Long press to exit,长按退出,長押しで戻る
+OTA_TITLE,Firmware Update,固件升级,ファーム更新
+OTA_IDLE,Channel closed,通道未开,チャネル停止
+OTA_WAITING,Waiting for sender,等待发送端,送信側を待機
+OTA_CONNECTED,Sender connected,发送端已连接,送信側と接続
+OTA_RECEIVING,Receiving,接收中,受信中
+OTA_SUCCESS,Update complete,升级完成,更新完了
+OTA_FAILED,Update failed,升级失败,更新失敗
+OTA_REBOOT,Restart now,立即重启,今すぐ再起動
+MENU_HOME,Home,主图,ホーム
+MENU_GAMES,Games,游戏,ゲーム
+MENU_WEATHER,Weather,天气,天気
+MENU_TRANSFER,Transfer,升级与传图,更新と転送
+MENU_SOON,Coming soon,即将推出,準備中
+TRANSFER_SEARCH,Bluetooth searching...,蓝牙搜索中...,Bluetooth検索中...
+TRANSFER_CONNECTED,Connected,已连接,接続済み
+TRANSFER_FIRMWARE,Updating firmware,固件升级中,ファーム更新中
+TRANSFER_ASSET,Receiving assets,资源传输中,素材転送中
+TRANSFER_SUCCESS,Transfer complete,传输成功,転送完了
+TRANSFER_FAILED,Transfer failed,传输失败,転送失敗
+TRANSFER_CANCEL,Cancel,取消,キャンセル
+TRANSFER_REBOOT,Restart,重启,再起動
+TRANSFER_RESTART,Applies on next restart,下次重启生效,次回起動時に適用
+TRANSFER_UNKNOWN,Receiving...,接收中...,受信中...
+ASSET_DELETE,Delete,删除,削除
+ASSET_DELETE_FAILED,Delete failed,删除失败,削除失敗
+ASSET_NONE,No assets stored,未存入素材,素材未保存
+MENU_POMODORO,Pomodoro,番茄钟,ポモドーロ
+MENU_CODEX_USAGE,Codex Usage,Codex 用量,Codex 使用量
+APPS_LOADING,Loading...,加载中...,読み込み中...
+APPS_DEMO,Demo data,演示数据,デモデータ
+APPS_HUMIDITY,Humidity,湿度,湿度
+APPS_FOCUS,Focus,专注,集中
+APPS_BREAK,Break,休息,休憩
+APPS_RUNNING,Running,运行中,実行中
+APPS_PAUSED,Paused,已暂停,一時停止
+APPS_SESSION,Session,本次,セッション
+APPS_WEEK,Week,本周,週間
+APPS_TOKENS,Tokens,令牌,トークン
+APPS_START,Start,开始,開始
+APPS_PAUSE,Pause,暂停,一時停止
+APPS_RESET,Reset,重置,リセット
+APPS_5_MIN,5 min,5 分钟,5 分
+APPS_25_MIN,25 min,25 分钟,25 分
+APPS_50_MIN,50 min,50 分钟,50 分
+APPS_PREV,Previous,上一页,前へ
+APPS_NEXT,Next,下一页,次へ
+APPS_REFRESH,Refresh,刷新,更新

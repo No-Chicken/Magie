@@ -1,0 +1,12 @@
+{
+  "payloadFile": "animation.asset",
+  "payloadLength": 256,
+  "target": 1,
+  "startHex": "010001000001",
+  "startAckHex": "0101000000000000",
+  "verifyHex": "0400010000c7815850",
+  "verifyAckHex": "0401000000010000",
+  "finishHex": "02",
+  "finishAckHex": "0201000000010000",
+  "blockCrc32": "505881c7"
+}

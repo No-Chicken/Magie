@@ -1,9 +1,14 @@
-# EEBadge 32 MB flash layout (ESP32-S3).
-# App runs XIP from the mappable flash window (keep app < 16 MB); the large
-# storage partition above is reached via the esp_partition API (SPIFFS), which
-# does not need to be memory-mapped.
+# EEBadge 32 MB flash layout（ESP32-S3）—— 双槽 OTA。
+#
+# 偏移与 partitions_16mb.csv 一致（理由见那个文件），差别只在 storage 大小。
+#
+# app 从可映射的 flash 窗口 XIP 执行（两个槽都要落在前 16 MB 以内），上面那个大
+# storage 分区是走 esp_partition API（SPIFFS）访问的，不需要被映射，所以它可以
+# 越过那个窗口。
 # Name,   Type, SubType, Offset,   Size, Flags
-nvs,      data, nvs,     0x9000,   0x6000,
+nvs,      data, nvs,     0x9000,   0x4000,
+otadata,  data, ota,     0xd000,   0x2000,
 phy_init, data, phy,     0xf000,   0x1000,
-factory,  app,  factory, 0x10000,  4M,
-storage,  data, spiffs,  ,         27M,
+ota_0,    app,  ota_0,   0x10000,  4M,
+ota_1,    app,  ota_1,   ,         4M,
+storage,  data, spiffs,  ,         23M,

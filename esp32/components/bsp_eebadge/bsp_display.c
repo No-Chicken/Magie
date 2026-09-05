@@ -1,20 +1,19 @@
 /*
- * BSP for EEBadge. Pins/geometry come from the selected board profile
- * (boards/<board>/board.h); this file only knows capability flags.
+ * 显示：CO5300 AMOLED 走 QSPI、挂在共用 I2C 上的电容触摸控制器，以及把它们注册给 LVGL
+ * adapter。引脚和尺寸来自选中的板型配置（boards/<board>/board.h）；这个文件只知道能力
+ * 开关。
  *
- * The CO5300 init command sequence, the panel gap (0x06), the invalidate-area
- * rounder (2-pixel alignment required by the panel) and each profile's touch
- * orientation are reproduced exactly from board bring-up; do not "optimize"
- * these values or the panel/touch mapping will not work correctly.
+ * CO5300 的初始化命令序列、面板 gap（0x06）、刷新区域取整回调（面板要求 2 像素对齐）和
+ * 触摸镜像标志，都是从最初的板级调试里原样搬过来的；不要去「优化」这些值，否则屏幕显示
+ * 会不对。
  */
 #include "sdkconfig.h"
 #include <inttypes.h>
 #include <limits.h>
+#include "esp_timer.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_check.h"
-#include "esp_heap_caps.h"
-#include "esp_timer.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "driver/i2c_master.h"
@@ -31,13 +30,35 @@
 #include "esp_lv_adapter.h"
 #include "esp_lv_adapter_display.h"
 #include "esp_lv_adapter_input.h"
+#if CONFIG_LV_USE_PERF_MONITOR
+/* 为了 disp->perf_label；见 bsp_display_place_perf_monitor()。 */
+#include "display/lv_display_private.h"
+#endif
 
-#include "bsp_display_mask.h"
 #include "bsp_display.h"
 #include "bsp_private.h"
 #include "boards/board_select.h"
 
+#define BSP_LCD_QSPI_FREQ_HZ    (80 * 1000 * 1000)
+#define BSP_LCD_TEAR_TE_SYNC    (0)
+
+/* 绘图缓冲的条带高度。32 行是**实测选出来的上限**，不是随便取的：内部 SRAM 双缓冲
+   要 2*466*32*2 = 59,648 B，而启动时内部最大空闲块只有 114,688 B；64 行双缓冲要
+   119,296 B，装不下。
+   条带变矮意味着每帧条带数从 7.65 涨到 14.3，但实测整帧反而更快（见下面
+   buffer_height 处的 A/B 数字）—— 每条带的固定开销（CASET/RASET、队列调度）远小于
+   省下来的访存。 */
+#define BSP_LCD_DRAW_BUF_ROWS   (32)
+
+/* QSPI 的数据线数量，用于估算 TE 的传输窗口。 */
+#define BSP_LCD_QSPI_DATA_LINES (4)
+
+#if BSP_LCD_TEAR_TE_SYNC && !CONFIG_SPIRAM
+#error "TE sync needs a full-screen buffer (466*466*2); enable PSRAM or clear BSP_LCD_TEAR_TE_SYNC"
+#endif
+
 static const char *TAG = "bsp_display";
+
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static uint8_t                 s_brightness = 0;
@@ -61,428 +82,6 @@ typedef struct {
 } bsp_render_stats_t;
 
 static bsp_render_stats_t s_render_stats;
-
-#if CONFIG_EEBADGE_TE_DIAGNOSTICS
-static portMUX_TYPE s_te_diagnostics_lock = portMUX_INITIALIZER_UNLOCKED;
-static uint32_t s_te_diagnostics_edges;
-static int64_t s_te_diagnostics_last_report_us;
-static esp_timer_handle_t s_te_diagnostics_timer;
-
-static void IRAM_ATTR te_diagnostics_isr(void *arg)
-{
-    (void)arg;
-    portENTER_CRITICAL_ISR(&s_te_diagnostics_lock);
-    ++s_te_diagnostics_edges;
-    portEXIT_CRITICAL_ISR(&s_te_diagnostics_lock);
-}
-
-static void te_diagnostics_report(void *arg)
-{
-    (void)arg;
-    const int64_t now_us = esp_timer_get_time();
-    const int64_t elapsed_signed =
-        now_us - s_te_diagnostics_last_report_us;
-    s_te_diagnostics_last_report_us = now_us;
-    if (elapsed_signed <= 0) {
-        return;
-    }
-
-    portENTER_CRITICAL(&s_te_diagnostics_lock);
-    const uint32_t edges = s_te_diagnostics_edges;
-    s_te_diagnostics_edges = 0;
-    portEXIT_CRITICAL(&s_te_diagnostics_lock);
-
-    const uint64_t window_us = (uint64_t)elapsed_signed;
-    const uint64_t hz_milli =
-        ((uint64_t)edges * 1000000000ULL) / window_us;
-    ESP_LOGI(
-        TAG,
-        "EEBADGE_TE edges=%" PRIu32 " window_us=%" PRIu64
-        " hz_milli=%" PRIu64,
-        edges, window_us, hz_milli);
-}
-
-static esp_err_t te_diagnostics_start(void)
-{
-    const gpio_config_t te_gpio_config = {
-        .pin_bit_mask = 1ULL << BOARD_LCD_TE,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_POSEDGE,
-    };
-    ESP_RETURN_ON_ERROR(
-        gpio_config(&te_gpio_config),
-        TAG, "TE diagnostic GPIO config failed");
-
-    esp_err_t err = gpio_install_isr_service(ESP_INTR_FLAG_LOWMED);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_RETURN_ON_ERROR(
-            err, TAG, "TE diagnostic ISR service install failed");
-    }
-    ESP_RETURN_ON_ERROR(
-        gpio_isr_handler_add(
-            BOARD_LCD_TE, te_diagnostics_isr, NULL),
-        TAG, "TE diagnostic ISR handler add failed");
-
-    const esp_timer_create_args_t timer_args = {
-        .callback = te_diagnostics_report,
-        .name = "lcd_te_diag",
-    };
-    err = esp_timer_create(&timer_args, &s_te_diagnostics_timer);
-    if (err != ESP_OK) {
-        gpio_isr_handler_remove(BOARD_LCD_TE);
-        ESP_RETURN_ON_ERROR(
-            err, TAG, "TE diagnostic timer create failed");
-    }
-
-    s_te_diagnostics_last_report_us = esp_timer_get_time();
-    err = esp_timer_start_periodic(s_te_diagnostics_timer, 1000000);
-    if (err != ESP_OK) {
-        esp_timer_delete(s_te_diagnostics_timer);
-        s_te_diagnostics_timer = NULL;
-        gpio_isr_handler_remove(BOARD_LCD_TE);
-        ESP_RETURN_ON_ERROR(
-            err, TAG, "TE diagnostic timer start failed");
-    }
-
-    ESP_LOGI(
-        TAG,
-        "EEBADGE_TE_DIAGNOSTICS gpio=%d edge=rising window_us=1000000",
-        (int)BOARD_LCD_TE);
-    return ESP_OK;
-}
-#endif
-
-#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
-typedef struct {
-    int64_t frame_started_us;
-    int64_t render_started_us;
-    int64_t flush_started_us;
-    int64_t wait_started_us;
-    uint64_t render_us;
-    uint64_t submit_us;
-    uint64_t mask_us;
-    uint64_t driver_us;
-    uint64_t wait_us;
-    uint64_t max_wait_us;
-    uint64_t pixels;
-    uint32_t flush_count;
-    uint32_t flush_seq;
-    uint32_t stall_reported_seq;
-    int16_t x1;
-    int16_t y1;
-    int16_t x2;
-    int16_t y2;
-    bool wait_active;
-} bsp_display_diagnostics_t;
-
-static portMUX_TYPE s_display_diagnostics_lock =
-    portMUX_INITIALIZER_UNLOCKED;
-static bsp_display_diagnostics_t s_display_diagnostics;
-static esp_timer_handle_t s_display_diagnostics_timer;
-static uint32_t s_framebuffer_diagnostic_count;
-
-static uint64_t diagnostics_elapsed_us(
-    int64_t now_us, int64_t started_us)
-{
-    return now_us >= started_us ?
-           (uint64_t)(now_us - started_us) : 0U;
-}
-
-static void display_diagnostics_event_cb(lv_event_t *e)
-{
-    const lv_event_code_t code = lv_event_get_code(e);
-    const int64_t now_us = esp_timer_get_time();
-
-    switch (code) {
-    case LV_EVENT_REFR_START:
-        s_display_diagnostics.frame_started_us = now_us;
-        s_display_diagnostics.render_us = 0U;
-        s_display_diagnostics.submit_us = 0U;
-        s_display_diagnostics.mask_us = 0U;
-        s_display_diagnostics.driver_us = 0U;
-        s_display_diagnostics.wait_us = 0U;
-        s_display_diagnostics.max_wait_us = 0U;
-        s_display_diagnostics.pixels = 0U;
-        s_display_diagnostics.flush_count = 0U;
-        break;
-    case LV_EVENT_RENDER_START:
-        s_display_diagnostics.render_started_us = now_us;
-        break;
-    case LV_EVENT_RENDER_READY:
-        s_display_diagnostics.render_us += diagnostics_elapsed_us(
-            now_us, s_display_diagnostics.render_started_us);
-        break;
-    case LV_EVENT_FLUSH_START: {
-        const lv_area_t *area =
-            (const lv_area_t *)lv_event_get_param(e);
-        s_display_diagnostics.flush_started_us = now_us;
-        ++s_display_diagnostics.flush_count;
-        if (area != NULL) {
-            s_display_diagnostics.pixels +=
-                (uint64_t)lv_area_get_width(area) *
-                (uint64_t)lv_area_get_height(area);
-            portENTER_CRITICAL(&s_display_diagnostics_lock);
-            ++s_display_diagnostics.flush_seq;
-            s_display_diagnostics.x1 = (int16_t)area->x1;
-            s_display_diagnostics.y1 = (int16_t)area->y1;
-            s_display_diagnostics.x2 = (int16_t)area->x2;
-            s_display_diagnostics.y2 = (int16_t)area->y2;
-            portEXIT_CRITICAL(&s_display_diagnostics_lock);
-        }
-        break;
-    }
-    case LV_EVENT_FLUSH_FINISH:
-        s_display_diagnostics.submit_us += diagnostics_elapsed_us(
-            now_us, s_display_diagnostics.flush_started_us);
-        break;
-    case LV_EVENT_FLUSH_WAIT_START:
-        portENTER_CRITICAL(&s_display_diagnostics_lock);
-        s_display_diagnostics.wait_started_us = now_us;
-        s_display_diagnostics.wait_active = true;
-        portEXIT_CRITICAL(&s_display_diagnostics_lock);
-        break;
-    case LV_EVENT_FLUSH_WAIT_FINISH: {
-        int64_t started_us;
-        portENTER_CRITICAL(&s_display_diagnostics_lock);
-        started_us = s_display_diagnostics.wait_started_us;
-        s_display_diagnostics.wait_active = false;
-        portEXIT_CRITICAL(&s_display_diagnostics_lock);
-        const uint64_t elapsed_us =
-            diagnostics_elapsed_us(now_us, started_us);
-        s_display_diagnostics.wait_us += elapsed_us;
-        if (elapsed_us > s_display_diagnostics.max_wait_us) {
-            s_display_diagnostics.max_wait_us = elapsed_us;
-        }
-        break;
-    }
-    case LV_EVENT_REFR_READY: {
-        const uint64_t total_us = diagnostics_elapsed_us(
-            now_us, s_display_diagnostics.frame_started_us);
-        if (total_us > BSP_RENDER_SLOW_US) {
-            ESP_LOGI(
-                TAG,
-                "EEBADGE_FRAME total_us=%" PRIu64
-                " render_us=%" PRIu64
-                " submit_us=%" PRIu64
-                " mask_us=%" PRIu64
-                " driver_us=%" PRIu64
-                " wait_us=%" PRIu64
-                " max_wait_us=%" PRIu64
-                " pixels=%" PRIu64 " flushes=%" PRIu32,
-                total_us,
-                s_display_diagnostics.render_us,
-                s_display_diagnostics.submit_us,
-                s_display_diagnostics.mask_us,
-                s_display_diagnostics.driver_us,
-                s_display_diagnostics.wait_us,
-                s_display_diagnostics.max_wait_us,
-                s_display_diagnostics.pixels,
-                s_display_diagnostics.flush_count);
-        }
-        break;
-    }
-    default:
-        break;
-    }
-}
-
-static void display_diagnostics_watchdog(void *arg)
-{
-    (void)arg;
-    const int64_t now_us = esp_timer_get_time();
-    int64_t wait_started_us;
-    uint32_t seq;
-    int16_t x1;
-    int16_t y1;
-    int16_t x2;
-    int16_t y2;
-    bool report = false;
-
-    portENTER_CRITICAL(&s_display_diagnostics_lock);
-    wait_started_us = s_display_diagnostics.wait_started_us;
-    seq = s_display_diagnostics.flush_seq;
-    x1 = s_display_diagnostics.x1;
-    y1 = s_display_diagnostics.y1;
-    x2 = s_display_diagnostics.x2;
-    y2 = s_display_diagnostics.y2;
-    if (s_display_diagnostics.wait_active &&
-            seq != s_display_diagnostics.stall_reported_seq &&
-            diagnostics_elapsed_us(now_us, wait_started_us) >= 250000U) {
-        s_display_diagnostics.stall_reported_seq = seq;
-        report = true;
-    }
-    portEXIT_CRITICAL(&s_display_diagnostics_lock);
-
-    if (report) {
-        ESP_LOGE(
-            TAG,
-            "EEBADGE_FLUSH_STALL seq=%" PRIu32
-            " wait_us=%" PRIu64 " area=%d,%d-%d,%d",
-            seq, diagnostics_elapsed_us(now_us, wait_started_us),
-            (int)x1, (int)y1, (int)x2, (int)y2);
-    }
-}
-
-static esp_err_t display_diagnostics_start(lv_display_t *disp)
-{
-    lv_display_add_event_cb(
-        disp, display_diagnostics_event_cb, LV_EVENT_ALL, NULL);
-    const esp_timer_create_args_t timer_args = {
-        .callback = display_diagnostics_watchdog,
-        .name = "lcd_flush_diag",
-    };
-    ESP_RETURN_ON_ERROR(
-        esp_timer_create(
-            &timer_args, &s_display_diagnostics_timer),
-        TAG, "display diagnostic timer create failed");
-    ESP_RETURN_ON_ERROR(
-        esp_timer_start_periodic(s_display_diagnostics_timer, 250000),
-        TAG, "display diagnostic timer start failed");
-    ESP_LOGI(
-        TAG,
-        "EEBADGE_DISPLAY_DIAGNOSTICS slow_us=%u stall_us=250000",
-        (unsigned)BSP_RENDER_SLOW_US);
-    return ESP_OK;
-}
-#endif
-
-static esp_err_t display_draw_bitmap(
-    lv_display_t *disp,
-    esp_lcd_panel_handle_t panel,
-    int x_start, int y_start, int x_end, int y_end,
-    const void *color_map, void *user_ctx)
-{
-    (void)disp;
-    (void)user_ctx;
-#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
-    int64_t started_us = esp_timer_get_time();
-#endif
-    (void)bsp_display_mask_outside_disc_rgb565(
-        (uint16_t *)color_map,
-        x_start, y_start, x_end, y_end,
-        BOARD_LCD_H_RES, BOARD_LCD_V_RES);
-#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
-    s_display_diagnostics.mask_us += diagnostics_elapsed_us(
-        esp_timer_get_time(), started_us);
-    if (x_start == 0 && y_start == 0 &&
-            x_end == BOARD_LCD_H_RES &&
-            y_end == BOARD_LCD_V_RES &&
-            s_framebuffer_diagnostic_count < 16U) {
-        const bsp_display_rgb565_fingerprint_t fingerprint =
-            bsp_display_fingerprint_rgb565(
-                (const uint16_t *)color_map,
-                (size_t)BOARD_LCD_H_RES * BOARD_LCD_V_RES);
-        ESP_LOGI(
-            TAG,
-            "EEBADGE_FRAMEBUFFER seq=%" PRIu32
-            " nonzero=%u fnv1a=%08" PRIx32,
-            s_framebuffer_diagnostic_count++,
-            (unsigned)fingerprint.nonzero_pixels,
-            fingerprint.fnv1a);
-    }
-    started_us = esp_timer_get_time();
-#endif
-    const esp_err_t err = esp_lcd_panel_draw_bitmap(
-        panel, x_start, y_start, x_end, y_end, color_map);
-#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
-    s_display_diagnostics.driver_us += diagnostics_elapsed_us(
-        esp_timer_get_time(), started_us);
-#endif
-    return err;
-}
-
-_Static_assert(BOARD_LCD_BUFFER_HEIGHT == BOARD_LCD_V_RES,
-               "EEBadge requires a full-height LVGL draw buffer");
-_Static_assert(BOARD_LCD_BUFFER_COUNT == 2,
-               "EEBadge requires exactly two LVGL draw buffers");
-_Static_assert(BOARD_LCD_SPI_TRANSFER_ROWS > 0 &&
-                   BOARD_LCD_SPI_TRANSFER_ROWS <= BOARD_LCD_V_RES,
-               "SPI transfers must fit within the panel height");
-
-/* CO5300 vendor init sequence for this 466x466 AMOLED panel. */
-static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {
-    {0xFE, (uint8_t[]){0x20}, 1, 0},
-    {0x19, (uint8_t[]){0x10}, 1, 0},
-    {0x1C, (uint8_t[]){0xA0}, 1, 0},
-    {0xFE, (uint8_t[]){0x00}, 1, 0},
-    {0xC4, (uint8_t[]){0x80}, 1, 0},
-    {0x3A, (uint8_t[]){0x55}, 1, 0},
-    {0x35, (uint8_t[]){0x00}, 1, 0},
-    {0x53, (uint8_t[]){0x20}, 1, 0},
-    {0x51, (uint8_t[]){0xFF}, 1, 0},
-    {0x63, (uint8_t[]){0xFF}, 1, 0},
-    {0x2A, (uint8_t[]){0x00, 0x06, 0x01, 0xD7}, 4, 0},
-    {0x2B, (uint8_t[]){0x00, 0x00, 0x01, 0xD1}, 4, 600},
-    {0x11, NULL, 0, 600},
-    {0x29, NULL, 0, 0},
-};
-
-bool bsp_priv_display_ready(void)
-{
-    return s_panel_handle != NULL && s_io_handle != NULL;
-}
-
-/* ---- Brightness (CO5300 command 0x51) ---- */
-esp_err_t bsp_display_brightness_set(int brightness_percent)
-{
-    if (s_panel_handle == NULL || s_io_handle == NULL) {
-        ESP_LOGE(TAG, "panel not initialized");
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (brightness_percent < 0 || brightness_percent > 100) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    s_brightness = (uint8_t)(brightness_percent * 255 / 100);
-    uint32_t lcd_cmd = 0x51;
-    lcd_cmd &= 0xff;
-    lcd_cmd <<= 8;
-    lcd_cmd |= 0x02 << 24;
-    return esp_lcd_panel_io_tx_param(s_io_handle, lcd_cmd, &s_brightness, 1);
-}
-
-int bsp_display_brightness_get(void)
-{
-    if (s_panel_handle == NULL) {
-        return -1;
-    }
-    return s_brightness * 100 / 255;
-}
-
-esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation)
-{
-    if (s_panel_handle == NULL || s_io_handle == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    uint8_t madctl;
-    switch (rotation) {
-    case BSP_DISPLAY_ROTATE_0:   madctl = 0x00; break;
-    case BSP_DISPLAY_ROTATE_90:  madctl = 0x60; break;
-    case BSP_DISPLAY_ROTATE_180: madctl = 0xC0; break;
-    case BSP_DISPLAY_ROTATE_270: madctl = 0xA0; break;
-    default: return ESP_ERR_INVALID_ARG;
-    }
-    uint32_t lcd_cmd = 0x36;
-    lcd_cmd &= 0xff;
-    lcd_cmd <<= 8;
-    lcd_cmd |= 0x02 << 24;
-    return esp_lcd_panel_io_tx_param(s_io_handle, lcd_cmd, &madctl, 1);
-}
-
-/* CO5300 requires refresh areas aligned to a 2-pixel boundary.
-   注意：只有 PARTIAL 模式会走到这里（FULL 模式下 LVGL 在派发
-   LV_EVENT_INVALIDATE_AREA 之前就直接整屏重绘了）。有 PSRAM 的板子现在是
-   FULL 模式，所以这个回调实际只在无 PSRAM 的降级路径上生效——不是死代码，
-   别删。466 本身是偶数，整屏刷出天然满足对齐要求。 */
-static void rounder_event_cb(lv_event_t *e)
-{
-    lv_area_t *area = (lv_area_t *)lv_event_get_param(e);
-    area->x1 = (area->x1 >> 1) << 1;
-    area->y1 = (area->y1 >> 1) << 1;
-    area->x2 = ((area->x2 >> 1) << 1) + 1;
-    area->y2 = ((area->y2 >> 1) << 1) + 1;
-}
 
 static void refresh_start_event_cb(lv_event_t *e)
 {
@@ -549,12 +148,94 @@ uint32_t bsp_display_last_refresh_us(void)
     return s_render_stats.last_us;
 }
 
-/* ---- Panel (CO5300 over QSPI) ---- */
+
+bool bsp_priv_display_ready(void)
+{
+    return s_panel_handle != NULL && s_io_handle != NULL;
+}
+
+/* 这块 466x466 AMOLED 面板的 CO5300 厂商初始化序列。 */
+static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {
+    {0xFE, (uint8_t[]){0x20}, 1, 0},
+    {0x19, (uint8_t[]){0x10}, 1, 0},
+    {0x1C, (uint8_t[]){0xA0}, 1, 0},
+    {0xFE, (uint8_t[]){0x00}, 1, 0},
+    {0xC4, (uint8_t[]){0x80}, 1, 0},
+    {0x3A, (uint8_t[]){0x55}, 1, 0},
+    {0x35, (uint8_t[]){0x00}, 1, 0},
+    {0x53, (uint8_t[]){0x20}, 1, 0},
+    {0x51, (uint8_t[]){0xFF}, 1, 0},
+    {0x63, (uint8_t[]){0xFF}, 1, 0},
+    {0x2A, (uint8_t[]){0x00, 0x06, 0x01, 0xD7}, 4, 0},
+    {0x2B, (uint8_t[]){0x00, 0x00, 0x01, 0xD1}, 4, 600},
+    {0x11, NULL, 0, 600},
+    {0x29, NULL, 0, 0},
+};
+
+/* ---- 亮度（CO5300 命令 0x51） ---- */
+esp_err_t bsp_display_brightness_set(int brightness_percent)
+{
+    if (s_panel_handle == NULL || s_io_handle == NULL) {
+        ESP_LOGE(TAG, "panel not initialized");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (brightness_percent < 0 || brightness_percent > 100) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_brightness = (uint8_t)(brightness_percent * 255 / 100);
+    uint32_t lcd_cmd = 0x51;
+    lcd_cmd &= 0xff;
+    lcd_cmd <<= 8;
+    lcd_cmd |= 0x02 << 24;
+    return esp_lcd_panel_io_tx_param(s_io_handle, lcd_cmd, &s_brightness, 1);
+}
+
+int bsp_display_brightness_get(void)
+{
+    if (s_panel_handle == NULL) {
+        return -1;
+    }
+    return s_brightness * 100 / 255;
+}
+
+esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation)
+{
+    if (s_panel_handle == NULL || s_io_handle == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t madctl;
+    switch (rotation) {
+    case BSP_DISPLAY_ROTATE_0:   madctl = 0x00; break;
+    case BSP_DISPLAY_ROTATE_90:  madctl = 0x60; break;
+    case BSP_DISPLAY_ROTATE_180: madctl = 0xC0; break;
+    case BSP_DISPLAY_ROTATE_270: madctl = 0xA0; break;
+    default: return ESP_ERR_INVALID_ARG;
+    }
+    uint32_t lcd_cmd = 0x36;
+    lcd_cmd &= 0xff;
+    lcd_cmd <<= 8;
+    lcd_cmd |= 0x02 << 24;
+    return esp_lcd_panel_io_tx_param(s_io_handle, lcd_cmd, &madctl, 1);
+}
+
+/* CO5300 要求刷新区域对齐到 2 像素边界。
+   这个回调在**生产热路径上每帧被调用 14 次**（每条带一次）。adapter 只在单色
+   (mono) 显示时才选 RENDER_MODE_FULL（display_manager.c:945），其余一律 PARTIAL，
+   所以带 PSRAM 的板子也走这里 —— 实测每帧 14.3 条带。
+   它本身很便宜（4 次移位），不构成性能问题，但别以为它是降级路径专用的死代码。 */
+static void rounder_event_cb(lv_event_t *e)
+{
+    lv_area_t *area = (lv_area_t *)lv_event_get_param(e);
+    area->x1 = (area->x1 >> 1) << 1;
+    area->y1 = (area->y1 >> 1) << 1;
+    area->x2 = ((area->x2 >> 1) << 1) + 1;
+    area->y2 = ((area->y2 >> 1) << 1) + 1;
+}
+
+/* ---- 面板（CO5300 走 QSPI） ---- */
 static esp_err_t bsp_panel_init(void)
 {
-    const int max_transfer_sz =
-        BOARD_LCD_H_RES * BOARD_LCD_SPI_TRANSFER_ROWS *
-        BOARD_LCD_BITS_PER_PIXEL / 8;
+    const int max_transfer_sz = BOARD_LCD_H_RES * BOARD_LCD_V_RES * BOARD_LCD_BITS_PER_PIXEL / 8;
 
     ESP_LOGI(TAG, "Init QSPI bus");
     const spi_bus_config_t buscfg = CO5300_PANEL_BUS_QSPI_CONFIG(
@@ -565,9 +246,22 @@ static esp_err_t bsp_panel_init(void)
 
     esp_lcd_panel_io_spi_config_t io_config = CO5300_PANEL_IO_QSPI_CONFIG(BOARD_LCD_CS, NULL, NULL);
     io_config.trans_queue_depth = BOARD_LCD_TRANS_QUEUE_DEPTH;
-    io_config.pclk_hz = BOARD_LCD_QSPI_FREQ_HZ;
-    ESP_LOGI(TAG, "QSPI pclk %u MHz",
-             (unsigned)(BOARD_LCD_QSPI_FREQ_HZ / 1000000));
+    io_config.pclk_hz = BSP_LCD_QSPI_FREQ_HZ;
+#if BSP_LCD_TEAR_TE_SYNC
+    /* 让 DMA 直接从 PSRAM 里读绘图缓冲。只有 TE/FULL 模式需要这个：不开的话 SPI 驱动会把
+       PSRAM 缓冲当成不能 DMA 的，于是每次 flush 都要 memcpy 到一块同样大小的 *内部* SRAM
+       临时缓冲里，而一整帧 466x466x16bpp 是 424 KB —— 比整个内部 DRAM 池都大 —— 所以它会
+       以 ESP_ERR_NO_MEM 失败，什么都到不了面板。
+
+       在 PARTIAL 模式下故意不开。直接 PSRAM DMA 和 MSPI 总线上其他所有东西共享带宽，而在
+       打开了 SPIRAM_FETCH_INSTRUCTIONS / SPIRAM_RODATA / XIP_FROM_PSRAM 的情况下，这个
+       应用的代码和 rodata 也住在那儿。PARTIAL 模式下 LVGL 还会在 DMA 读当前那块的同时，
+       往另一块 PSRAM 缓冲里渲染下一条 stripe，两股流量加起来会把 DMA 饿死：
+       「DMA TX underflow detected」，传输返回 ESP_ERR_INVALID_STATE，面板上出现错位的
+       条带。TE 模式能蒙过去，是因为传输进行时 CPU 大部分时间都停在等 TE 脉冲上。 */
+    io_config.flags.psram_dma_direct = 1;
+#endif
+    ESP_LOGI(TAG, "QSPI pclk %d MHz", BSP_LCD_QSPI_FREQ_HZ / 1000000);
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_LCD_SPI_NUM,
                         &io_config, &s_io_handle), TAG, "new_panel_io_spi failed");
 
@@ -585,21 +279,15 @@ static esp_err_t bsp_panel_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_co5300(s_io_handle, &panel_config, &s_panel_handle),
                         TAG, "new_panel_co5300 failed");
 
-    ESP_RETURN_ON_ERROR(
-        esp_lcd_panel_set_gap(s_panel_handle, 0x06, 0),
-        TAG, "panel gap failed");
-    ESP_RETURN_ON_ERROR(
-        esp_lcd_panel_reset(s_panel_handle), TAG, "panel reset failed");
-    ESP_RETURN_ON_ERROR(
-        esp_lcd_panel_init(s_panel_handle), TAG, "panel init failed");
-    ESP_RETURN_ON_ERROR(
-        esp_lcd_panel_disp_on_off(s_panel_handle, true),
-        TAG, "panel display-on failed");
+    esp_lcd_panel_set_gap(s_panel_handle, 0x06, 0);
+    esp_lcd_panel_reset(s_panel_handle);
+    esp_lcd_panel_init(s_panel_handle);
+    esp_lcd_panel_disp_on_off(s_panel_handle, true);
     return ESP_OK;
 }
 
 #if CONFIG_EEBADGE_HAS_TOUCH
-/* ---- Touch (capacitive controller on the shared I2C bus) ---- */
+/* ---- 触摸（挂在共用 I2C 上的电容控制器） ---- */
 static esp_err_t bsp_touch_init(void)
 {
     ESP_RETURN_ON_ERROR(bsp_priv_i2c_init(), TAG, "i2c init failed");
@@ -608,16 +296,15 @@ static esp_err_t bsp_touch_init(void)
         .x_max = BOARD_LCD_H_RES,
         .y_max = BOARD_LCD_V_RES,
         .rst_gpio_num = BOARD_LCD_TOUCH_RST,
-        /* The LVGL adapter switches to IRQ mode as soon as an INT GPIO is
-           present, and then reads the controller only from the ISR. Passing
-           GPIO_NUM_NC keeps it polling over I2C instead. */
+        /* 只要给了 INT 引脚，LVGL adapter 就会切到 IRQ 模式，之后只在 ISR 里读控制器。
+           传 GPIO_NUM_NC 会让它继续走 I2C 轮询。 */
 #if CONFIG_EEBADGE_TOUCH_POLLING
         .int_gpio_num = GPIO_NUM_NC,
 #else
         .int_gpio_num = BOARD_LCD_TOUCH_INT,
 #endif
         .levels = { .reset = 0, .interrupt = 0 },
-        /* Orientation is board-specific; see the profile's board.h. */
+        /* 朝向是按板子来的；见对应板型的 board.h。 */
         .flags = {
             .swap_xy  = BOARD_LCD_TOUCH_SWAP_XY,
             .mirror_x = BOARD_LCD_TOUCH_MIRROR_X,
@@ -629,7 +316,7 @@ static esp_err_t bsp_touch_init(void)
 #if CONFIG_EEBADGE_TOUCH_CST9217
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST9217_CONFIG();
 #elif CONFIG_EEBADGE_TOUCH_CST820
-    /* CST820 is register-compatible with the CST816 family. */
+    /* CST820 的寄存器与 CST816 系列兼容。 */
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST816S_CONFIG();
 #else
 #error "EEBADGE_HAS_TOUCH is set but no touch controller flag is selected"
@@ -646,12 +333,38 @@ static esp_err_t bsp_touch_init(void)
 }
 #endif /* CONFIG_EEBADGE_HAS_TOUCH */
 
-/* ---- Public API ---- */
+/* ---- LVGL 性能监视卡的摆放 ---- */
+#if CONFIG_LV_USE_PERF_MONITOR
+
+#define BSP_PERF_CARD_INSET_PX  (54)
+
+static void bsp_display_place_perf_monitor(lv_display_t *disp)
+{
+    if (!disp) {
+        return;
+    }
+    if (esp_lv_adapter_lock(-1) != ESP_OK) {
+        ESP_LOGW(TAG, "perf monitor placement skipped: LVGL lock failed");
+        return;
+    }
+    if (disp->perf_label) {
+        lv_obj_align(disp->perf_label, LV_ALIGN_BOTTOM_MID, 0, -BSP_PERF_CARD_INSET_PX);
+        /* 原生那张卡是透明底加透明字，压在照片壁纸上根本看不清。它是个诊断浮层，所以给它
+           加个背景。 */
+        lv_obj_set_style_bg_opa(disp->perf_label, LV_OPA_70, 0);
+        lv_obj_set_style_bg_color(disp->perf_label, lv_color_black(), 0);
+        lv_obj_set_style_text_color(disp->perf_label, lv_color_white(), 0);
+        lv_obj_set_style_pad_all(disp->perf_label, 4, 0);
+        lv_obj_set_style_radius(disp->perf_label, 6, 0);
+    }
+    esp_lv_adapter_unlock();
+}
+#endif /* CONFIG_LV_USE_PERF_MONITOR */
+
+/* ---- 对外 API ---- */
 lv_display_t *bsp_display_start(void)
 {
     esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
-    adapter_cfg.task_stack_size = BOARD_LVGL_TASK_STACK_BYTES;
-    adapter_cfg.stack_in_psram = false;
     if (esp_lv_adapter_init(&adapter_cfg) != ESP_OK) {
         ESP_LOGE(TAG, "lv adapter init failed");
         return NULL;
@@ -661,8 +374,8 @@ lv_display_t *bsp_display_start(void)
         return NULL;
     }
 
-    /* Shared bus (touch, PMIC, RTC, IMU, EEPROM, codec). Brought up even on a
-       touchless build so the self-test and the sensors can use it. */
+    /* 共用总线（触摸、PMIC、RTC、IMU、EEPROM、codec）。即使是不带触摸的编译配置也要把它
+       拉起来，这样自检和各传感器才能用。 */
     if (bsp_priv_i2c_init() != ESP_OK) {
         ESP_LOGE(TAG, "i2c bus init failed");
         return NULL;
@@ -676,54 +389,83 @@ lv_display_t *bsp_display_start(void)
             .rotation = ESP_LV_ADAPTER_ROTATE_0,
             .hor_res = BOARD_LCD_H_RES,
             .ver_res = BOARD_LCD_V_RES,
-            .buffer_height = BOARD_LCD_BUFFER_HEIGHT,
+#if BSP_LCD_TEAR_TE_SYNC
+            /* TE 同步总是整帧渲染，所以 buffer_height 被忽略，一块全屏缓冲就够
+               （466*466*2 = 424 KB，在 PSRAM 里）。上面那个 #error 已经保证了这里有
+               PSRAM。 */
+            .buffer_height = BOARD_LCD_V_RES,
             .use_psram = true,
+            .require_double_buffer = false,
+#elif CONFIG_SPIRAM
+            /* 绘图缓冲放**内部 SRAM**，不是 PSRAM —— 即使这块板子有 8MB PSRAM。
+               实测（Scr_test_result/00_FINAL_REPORT.md 第 4 节，原始数据
+               ab_buf_psram32.log / ab_buf_internal32.log，都在 feat/perf-bench
+               分支上；两组同为 32 行双缓冲，唯一变量是内存路径）：
+
+                 场景            PSRAM      内部SRAM
+                 纯色            15,961 µs  14,647 µs   −8.2%
+                 壁纸            24,941 µs  17,433 µs  −30.1%
+                 壁纸+alpha196   38,316 µs  32,265 µs  −15.8%
+
+               收益来自两处，都不是「渲染算得更快」：
+               - 画壁纸从 8,980 → 2,786 µs（−69%）。壁纸是 PSRAM 里的 rodata
+                 （SPIRAM_RODATA=1），缓冲也在 PSRAM 时，读壁纸、写缓冲、XIP 取指令
+                 三股流量挤同一条 MSPI 总线。把缓冲挪走就少了一股。
+               - bounce-copy 从 230 → 143 µs/条带。内部缓冲本身就能 DMA
+                 （buf_dma_capable=1），SPI 驱动不用再拷一遍。
+
+               反过来说，alpha 混合**没有**变快（13,375 → 14,832 µs，慢了 11%）：
+               它那 ~16 cycles/px 是软件逐像素混合的算术成本，换内存布局动不了。
+               别指望调缓冲位置能救 alpha。
+
+               这个选择对「从 PSRAM 读图源」的场景（壁纸、GIF 帧）尤其重要：那正是
+               上面 −69% 的来源，而 GIF 每帧都要读一次源。 */
+            .buffer_height = BSP_LCD_DRAW_BUF_ROWS,
+            .use_psram = false,
             .require_double_buffer = true,
+#else
+            /* 没有 PSRAM（比如换成不带 PSRAM 的芯片）：在内部 SRAM 里开一块小的单缓冲，
+               让板子至少还能开机、还能画。 */
+            .buffer_height = 16,
+            .use_psram = false,
+            .require_double_buffer = false,
+#endif
             .enable_ppa_accel = false,
         },
-        /* 渲染模式不能直接设，适配器从 tear_avoid_mode 推导
-           （display_manager_pick_render_mode）：DOUBLE_FULL / TRIPLE_FULL /
-           TE_SYNC -> RENDER_MODE_FULL，NONE -> RENDER_MODE_PARTIAL。
-
-           这里只能填 NONE 或 TE_SYNC：display_manager_validate() 对
-           PANEL_IF_OTHER（QSPI 走的就是这条）只放行这两个，DOUBLE_FULL 之类
-           是 RGB / MIPI-DSI 专属，填了会直接注册失败（实测日志：
-           "tear mode 1 unsupported on panel interface 2"），不是警告降级，
-           而是 register_display 返回 NULL —— 板子会看门狗挂死。
-
-           TE_SYNC 也能拿到 FULL 模式（背景模糊需要它：LVGL 的模糊就地读当前
-           绘制缓冲并裁剪到 clip_area，PARTIAL 的 466x50 条带会在每条边界采样
-           到被截断的邻域而出现接缝），而且只要一个全屏缓冲。但它依赖 GPIO9 的
-           TE 走线真的接到屏上——board.h 里那行至今标着 unused yet，没人验证过，
-           TE 无脉冲会让刷新阻塞。所以先留 NONE 把板子跑起来。
-           全局 Settings Sheet 使用原生 LVGL 半透明控件，不依赖读取当前 draw
-           buffer，也不需要 Wallpaper pre-submit 合成回调。 */
+#if BSP_LCD_TEAR_TE_SYNC
+        .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC,
+        .te_sync = {
+            .gpio_num = BOARD_LCD_TE,
+            /* 0 = 让适配器用默认值（Tvdl 13ms / Tvdh 1ms @60Hz），下面三个参数
+               是它换算传输窗口用的。 */
+            .time_tvdl_ms = 0,
+            .time_tvdh_ms = 0,
+            .bus_freq_hz = BSP_LCD_QSPI_FREQ_HZ,
+            .data_lines = BSP_LCD_QSPI_DATA_LINES,
+            .bits_per_pixel = BOARD_LCD_BITS_PER_PIXEL,
+            .intr_type = GPIO_INTR_DISABLE,   /* 自动判边沿 */
+            .refresh_window_percent = 0,      /* 默认 66% */
+        },
+#else
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
+        .te_sync = ESP_LV_ADAPTER_TE_SYNC_DISABLED(),
+#endif
     };
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
     if (!disp) {
         ESP_LOGE(TAG, "register display failed");
         return NULL;
     }
-    const esp_lv_adapter_draw_bitmap_callbacks_t draw_callbacks = {
-        .custom_draw_bitmap = display_draw_bitmap,
-    };
-    if (esp_lv_adapter_set_draw_bitmap_callbacks(
-            disp, &draw_callbacks, NULL) != ESP_OK) {
-        ESP_LOGE(TAG, "display draw callback registration failed");
-        return NULL;
-    }
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
-    lv_display_add_event_cb(
-        disp, refresh_start_event_cb, LV_EVENT_REFR_START, NULL);
-    lv_display_add_event_cb(
-        disp, refresh_ready_event_cb, LV_EVENT_REFR_READY, NULL);
-#if CONFIG_EEBADGE_DISPLAY_DIAGNOSTICS
-    if (display_diagnostics_start(disp) != ESP_OK) {
-        ESP_LOGE(TAG, "display diagnostics failed to start");
-        return NULL;
-    }
-#endif
+    lv_display_add_event_cb(disp, refresh_start_event_cb, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(disp, refresh_ready_event_cb, LV_EVENT_REFR_READY, NULL);
+
+    /* 让 LVGL 直接按面板要的大端 RGB565 渲染，省掉每帧一次全缓冲字节交换。
+       实测净收益（Scr_test_result/02_lvgl_staged.md 的 A/B，在 feat/perf-bench
+       分支上）：flush 内的交换是每条带 610 µs（整帧约 4.4 ms），换成 SWAPPED 后
+       降到 4 µs；虽然 SWAPPED 目标的 alpha 混合每像素多做 3 次 lv_color_swap_16，
+       代价只有约 495 µs/帧（约 2.1%），所以三个全屏场景全部变快。 */
+    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
 
 #if CONFIG_EEBADGE_HAS_TOUCH
     if (bsp_touch_init() != ESP_OK) {
@@ -734,28 +476,15 @@ lv_display_t *bsp_display_start(void)
     s_indev = esp_lv_adapter_register_touch(&touch_cfg);
 #endif
 
-    if (bsp_display_brightness_set(100) != ESP_OK) {
-        return NULL;
-    }
-#if CONFIG_EEBADGE_TE_DIAGNOSTICS
-    if (te_diagnostics_start() != ESP_OK) {
-        ESP_LOGE(TAG, "TE diagnostics failed to start");
-        return NULL;
-    }
+    bsp_display_brightness_set(100);
+    esp_lv_adapter_start();
+
+#if CONFIG_LV_USE_PERF_MONITOR
+    /* 放在 esp_lv_adapter_start() 之后：那张卡是 lv_display_create() 建的，所以此时它已经
+       存在了，而这个调用自己会取 LVGL 锁。 */
+    bsp_display_place_perf_monitor(disp);
 #endif
-    if (esp_lv_adapter_start() != ESP_OK) {
-        ESP_LOGE(TAG, "lv adapter start failed");
-        return NULL;
-    }
-    ESP_LOGI(
-        TAG,
-        "EEBADGE_DISPLAY buffer_height=%u buffers=%u refresh_ms=%u spi_rows=%u queue_depth=%u psram_free=%u",
-        (unsigned)BOARD_LCD_BUFFER_HEIGHT,
-        (unsigned)BOARD_LCD_BUFFER_COUNT,
-        (unsigned)LV_DEF_REFR_PERIOD,
-        (unsigned)BOARD_LCD_SPI_TRANSFER_ROWS,
-        (unsigned)BOARD_LCD_TRANS_QUEUE_DEPTH,
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+
     return disp;
 }
 

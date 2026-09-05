@@ -123,6 +123,11 @@ file(WRITE "__RESULT_PATH__" "${registration_args}")
     if (-not $requirements.Contains($Required)) {
         throw "$Name early expansion is missing $Required"
     }
+    foreach ($obsolete in @('bsp_lvgl_memory.c', 'bsp_display_mask.c', 'bsp_wallpaper_image.c', 'eebadge_storage')) {
+        if ($requirements.Contains($obsolete)) {
+            throw "$Name early expansion includes obsolete runtime $obsolete"
+        }
+    }
     if ($requirements.Contains($Forbidden)) {
         throw "$Name early expansion includes forbidden $Forbidden"
     }
@@ -140,21 +145,17 @@ try {
     $v2Partition = Get-Content -Raw -LiteralPath $v2PartitionPath
     $s3Defaults = Get-Content -Raw -LiteralPath $s3DefaultsPath
     $migrationReadme = Get-Content -Raw -LiteralPath $migrationReadmePath
-    if ($legacyPartition -notmatch '(?m)^factory,\s+app,\s+factory,\s+0x10000,\s+4M,' -or
-        $legacyPartition -notmatch '(?m)^storage,\s+data,\s+spiffs,\s+,\s+27M,') {
-        throw 'Legacy S3 recovery partition table must remain 4M app / 27M storage'
-    }
-    if ($v2Partition -notmatch '(?m)^# EEBadge S3 32 MB v2 layout; upgrading requires a full-device reflash\.$' -or
-        $v2Partition -notmatch '(?m)^factory,\s+app,\s+factory,\s+0x10000,\s+8M,' -or
-        $v2Partition -notmatch '(?m)^storage,\s+data,\s+spiffs,\s+,\s+23M,') {
-        throw 'S3 v2 partition table must be the versioned 8M app / 23M storage layout'
+    foreach ($table in @($legacyPartition, $v2Partition)) {
+        if ($table -notmatch '(?m)^ota_0,\s+app,\s+ota_0,\s+0x10000,\s+4M,' -or
+            $table -notmatch '(?m)^ota_1,\s+app,\s+ota_1,\s+,\s+4M,' -or
+            $table -notmatch '(?m)^storage,\s+data,\s+spiffs,\s+,\s+23M,' -or
+            $table -match '(?m)^factory,') {
+            throw 'S3 must use main dual 4M OTA slots and 23M storage'
+        }
     }
     if (-not $s3Defaults.Contains(
-            'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb_v2.csv"')) {
-        throw 'S3 production overlay must select partitions_32mb_v2.csv'
-    }
-    if ($migrationReadme -notmatch '(?is)legacy.*partitions_32mb\.csv.*full-device reflash.*data migration') {
-        throw 'S3 v2 documentation must require full-device reflash and data migration from legacy'
+            'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_32mb.csv"')) {
+        throw 'S3 production overlay must select the main OTA table'
     }
     Invoke-ProfileCase -Name valid_v1 -Requested eebadge_v1 `
         -Configured eebadge_v1 -FlashMb 16 -Custom $true `
@@ -165,16 +166,16 @@ try {
         -ExpectedExcluded esp_lcd_touch_cst9217
     Invoke-ProfileCase -Name valid_s3 -Requested eebadge_s3 `
         -Configured eebadge_s3 -FlashMb 32 -Custom $true `
-        -CustomFilename 'partitions/partitions_32mb_v2.csv' `
-        -EffectiveFilename 'partitions/partitions_32mb_v2.csv' `
+        -CustomFilename 'partitions/partitions_32mb.csv' `
+        -EffectiveFilename 'partitions/partitions_32mb.csv' `
         -ShouldPass $true -ExpectedDriver esp_lcd_touch_cst9217 `
         -ExpectedExcluded eebadge_touch_cst820
     Invoke-ProfileCase -Name legacy_s3_rejected -Requested eebadge_s3 `
         -Configured eebadge_s3 -FlashMb 32 -Custom $true `
-        -CustomFilename 'partitions/partitions_32mb.csv' `
-        -EffectiveFilename 'partitions/partitions_32mb.csv' `
+        -CustomFilename 'partitions/partitions_32mb_v2.csv' `
+        -EffectiveFilename 'partitions/partitions_32mb_v2.csv' `
         -ShouldPass $false `
-        -ExpectedError 'requires effective partition file partitions/partitions_32mb_v2.csv'
+        -ExpectedError 'requires effective partition file partitions/partitions_32mb.csv'
     Invoke-ProfileCase -Name coherent_wrong_board -Requested eebadge_s3 `
         -Configured eebadge_v1 -FlashMb 16 -Custom $true `
         -CustomFilename 'partitions/partitions_16mb.csv' `

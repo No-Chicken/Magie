@@ -33,9 +33,9 @@
 #define BOARD_LCD_H_RES            (466)
 #define BOARD_LCD_V_RES            (466)
 #define BOARD_LCD_BITS_PER_PIXEL   (16)   /* RGB565 */
-#define BOARD_LCD_BUFFER_HEIGHT       BOARD_LCD_V_RES
+#define BOARD_LCD_BUFFER_HEIGHT       (32)
 #define BOARD_LCD_BUFFER_COUNT        (2)
-#define BOARD_LCD_SPI_TRANSFER_ROWS   (8)
+#define BOARD_LCD_SPI_TRANSFER_ROWS   BOARD_LCD_V_RES
 #define BOARD_LCD_QSPI_FREQ_HZ        (80 * 1000 * 1000)
 #define BOARD_LVGL_TASK_STACK_BYTES   (16384)
 
@@ -108,6 +108,11 @@
 #define BOARD_PMIC_CHARGER_IS_SWITCHING  (1)
 #define BOARD_IMU_INT                    (GPIO_NUM_NC)
 #define BOARD_RTC_INT                    (GPIO_NUM_NC)
+/*
+ * AXP2101 的 IRQ。
+ * 把BOARD_HAS_开关设成 0，BSP 会退回纯轮询。
+ */
+#define BOARD_HAS_PMIC_IRQ         1
 #define BOARD_PMIC_IRQ_GPIO        (GPIO_NUM_45)
 
 /* ---- Audio: ES8311 over I2S (codec control is on the I2C bus above) ---- */

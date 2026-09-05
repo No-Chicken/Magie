@@ -24,7 +24,9 @@ typedef enum {
     APP_EVT_BUTTON_DOUBLE,
     APP_EVT_BUTTON_LONG,
     APP_EVT_BUTTON_POWER,
-    APP_EVT_SHAKE
+    APP_EVT_SHAKE,
+    /* main asset catalog notification; retain existing event values. */
+    APP_EVT_ASSETS_CHANGED
 } app_event_id_t;
 
 #ifdef __cplusplus

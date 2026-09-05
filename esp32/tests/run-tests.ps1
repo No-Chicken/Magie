@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'architecture', 'workflow', 'porting', 'bsp', 'host')]
+    [ValidateSet('all', 'main', 'legacy', 'architecture', 'workflow', 'porting', 'bsp', 'host')]
     [string]$Suite = 'all'
 )
 
@@ -22,6 +22,27 @@ $tests = @(
             Sort-Object FullName
     }
 )
+
+if ($Suite -in @('all', 'main')) {
+    # `all` certifies the current product; `main` is its explicit alias.
+    # `legacy` retains the previous directory-wide selection, including the
+    # unchanged raw-EEPA/resident-Launcher assertions for historical audits.
+    $activeTests = @(
+        'workflow/environment-contract.test.ps1',
+        'workflow/build-contract.test.ps1',
+        'workflow/device-safety.test.ps1',
+        'workflow/profile-validation.test.ps1',
+        'workflow/ota-flash-plan.test.ps1',
+        'porting/i18n-generator.test.ps1',
+        'integration/main-ui.test.ps1',
+        'integration/eegf-bank.test.ps1',
+        'integration/retained-business.test.ps1',
+        'integration/eegf-conformance.test.ps1'
+    )
+    $tests = @($activeTests | ForEach-Object {
+        Get-Item -LiteralPath (Join-Path $PSScriptRoot $_) -ErrorAction Stop
+    })
+}
 
 if ($tests.Count -eq 0) {
     throw "No tests found for suite '$Suite'"
