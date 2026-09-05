@@ -395,9 +395,12 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 pip install bleak                              # 一次就够
 python tools/ota_push.py build/eebadge.bin     # 板子要停在 OTA 页上
 python tools/ota_push.py --scan                # 只看看在不在广播
+python tools/ble_update.py                     # 一命令：增量构建 + BLE 推送签名固件
 ```
 
-板子上的入口是 **菜单 → 升级与传图**，或 **下拉快捷栏 → 蓝牙图标**，二者打开同一个接收 View，同时承载固件升级与素材传输。进入才拉起 BLE 并广播；取消或顶部下拉回 Home 停稳后关闭通道并停止页面定时器。成功固件显示下次重启生效，不自动重启。
+板子上的入口是 **菜单 → 升级与传图**，或 **下拉快捷栏 → 蓝牙图标**，二者打开同一个接收 View，同时承载固件升级与素材传输。进入才拉起 BLE 并广播；整个接收页禁止下拉、隐藏横线，暗红取消按钮关闭通道并回 Menu。服务确认成功后按钮变蓝：固件“重启(5s)”、素材“返回(5s)”；点击立即执行，5 秒到期自动执行，素材返回 Home。全局离开仍清理服务与定时器。
+
+日常升级用 `python tools/ble_update.py`，已有产物可加 `--skip-build`，多设备加 `--address`；构建失败不会推送旧产物。只写非运行固件槽和启动选择，不写 bootloader、分区表或素材目录。失败/取消测试及首次安装新接收页的步骤见 [BLE 测试说明](tools/BLE_TESTING.md)。新行为已过主机回归与编译，板测需单独记录。
 
 快捷栏蓝牙按钮是统一接收页的导航入口，不再绕经旧 Settings。旧独立 OTA screen 及其调试入口已删除；接收业务的生命周期由 Menu Host 当前 View 管理。下面吞吐数据来自历史板测，不代表新 UI 已上板验收。
 
@@ -488,6 +491,78 @@ CRC32 而不是只比长度：BLE 链路层有 24 位 CRC，包要么完整到�
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`，配套的确认调用是 `svc_ota_mark_valid()`，在 `svc_init()` 里 —— 位置是刻意选的：走到那里意味着显示栈已经起来、亮度已经压进面板。**「屏幕能亮」就是这个工程对「启动成功」的定义**，一个刷进去黑屏的固件应该被回滚掉。
 
 这个 Kconfig 和那个调用是**一对**，缺一个都会出问题：少了开关，确认调用没有意义；少了确认，每次 OTA 之后都在两个槽之间来回滚。
+
+### 升级与图传命令速查（PowerShell，可直接复制）
+
+以下均在 **esp32 工程根目录**执行。当前这块 EEBadge 地址为 `7C:4F:AD:BC:25:7A`；换设备或地址变化先重新扫描。每轮传输前打开“升级与传图”，成功自动返回/重启后，下轮需要重新打开。
+
+#### 日常固件升级
+
+```powershell
+# 只扫描，不写设备
+python tools/ble_update.py --scan
+# 推荐：增量构建成功后，通过蓝牙推送签名固件
+python tools/ble_update.py --address 7C:4F:AD:BC:25:7A
+# 已有最新构建产物时，仅推送
+python tools/ble_update.py --skip-build --address 7C:4F:AD:BC:25:7A
+# 底层推送入口，可替换为其他签名镜像路径
+python -X utf8 tools/ota_push.py build/eebadge.bin --address 7C:4F:AD:BC:25:7A
+```
+
+三条升级命令是**替代选项，不要连续全执行**。只推送签名的 `eebadge.bin`，不要传 `eebadge-unsigned.bin`。升级只写非运行固件槽和启动选择，不擦素材。新版接收页成功后显示“重启(5s)”，点击立即重启、不点自动重启；首次从旧接收页安装新版时可能仍需手动重启，只有重启后才在运行新版。
+
+#### 日常图片打包与图传
+
+本机 PIL 在 Espressif Python，bleak 在 `C:/Python314/python.exe`（当前 `python`）。编码只生成本地文件，推送会追加素材。不要直接发送 PNG/JPG，先转为 EEGF bank。
+
+```powershell
+# 编码 demopic1；换图片时替换输入路径和输出 bank 名
+& C:/Espressif/tools/python/v6.0.2/venv/Scripts/python.exe -X utf8 tools/bank_from_file.py assets/demopic1.png build/demopic1.bank
+# bank 已存在且源图没变时，直接执行这一条即可
+python -X utf8 tools/assets_push.py build/demopic1.bank --name demopic1 --kind image --address 7C:4F:AD:BC:25:7A
+```
+
+成功应显示绿色图标/进度条和蓝色“返回(5s)”按钮，自动回 Home 后看到图片。先不点按钮验收自动返回，再重启确认素材仍存在。**同名再次发送会追加，不覆盖；不要添加 `--erase`，它会清空全部素材。** 动画同样先编码 GIF，推送时改为 `--kind anim`，由 GIF 页显示，不作为 Home 静态壁纸。
+
+#### 图传成功／失败／取消测试
+
+**每次只执行一条，每轮重新进入接收页。** 成功用例与上面的日常图传二选一，避免重复追加。
+
+```powershell
+# 成功，放慢供观察
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --name demopic1 --case success --delay 1
+# 失败：错误信封副本，预期红色失败，不产生有效素材项
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --case failure
+# 触摸取消：脚本暂停后，在 30 秒内点击设备取消按钮，应返回 Menu
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --case cancel
+# 发送端主动 ABORT：中止但不发送 FINISH
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --case abort
+# 发送端中途断连
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --case disconnect
+```
+
+#### 固件成功／失败／取消测试
+
+这些测试也会实际写非运行 OTA 槽，不是只读模拟；失败/取消不应切换启动分区，不触碰素材分区。确认设备稳定运行和目标地址后逐条执行，失败/取消在前，成功在最后。
+
+```powershell
+# 失败：内存中截断镜像副本，预期校验拒绝，源文件不改
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case failure
+# 暂停等待设备按钮取消
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case cancel
+# 发送端主动 ABORT
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case abort
+# 发送端中途断连
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case disconnect
+# 最后成功升级：观察重启(5s)，重启后确认之前的图片还在
+python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case success
+```
+
+可选参数：测试脚本 `--delay 1` 每块延时 1 秒，`--at-percent 30` 在至少 30% 的下一个已确认块边界暂停/中止，`--timeout 30` 等待触摸取消最多 30 秒；日常 `ota_push.py` / `assets_push.py` 可加 `--chunk 244` 缩小 BLE 分片。失败先看错误和设备状态，不盲目重试。CRC 重传不等于终态失败，发送端断连也不证明设备按钮取消正常，需结合屏幕验收。
+
+#### 本轮验收记录
+
+2026-09-05 用户提供的实传日志：固件 `1,839,104` 字节，耗时 `34.6 s`，平均 `51.9 KB/s`，重传 `0`；镜像校验通过、启动分区已切换。**日志尚不能证明新版已启动或 5 秒自动重启已验收**。`demopic1` 图传、按钮/下拉、失败/取消与重启后素材保留仍待逐项验证。详细规则与本地回归命令见 [BLE_TESTING.md](tools/BLE_TESTING.md)。
 
 ### 蓝牙素材传输
 

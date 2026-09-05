@@ -148,7 +148,7 @@ async def resolve_address(address: str | None) -> str:
         return address
     found = await scan()
     if not found:
-        sys.exit("没找到设备。确认板子停在 OTA 页（设置 -> 固件升级）上。")
+        sys.exit("没找到设备。请打开菜单的「升级与传图」，或点击快捷栏蓝牙按钮。")
     if len(found) > 1:
         print("找到多个，用 --address 指定一个：")
         for device, _ in found:
@@ -188,7 +188,7 @@ async def erase(client, waiter, target: int):
 
 
 async def transfer(client, waiter, payload: bytes, chunk_size: int,
-                   target: int = TARGET_APP):
+                   target: int = TARGET_APP, *, after_block=None):
     """把 payload 推完并 FINISH。返回 FINISH 的 (ok, err, received)。
 
     FINISH 的结果刻意不在这里判死：固件那边失败是签名问题（要提示传错了
@@ -256,6 +256,9 @@ async def transfer(client, waiter, payload: bytes, chunk_size: int,
                   f"{attempt + 1}/{MAX_CHUNK_RETRIES}")
 
         sent += len(block)
+        # 仅测试入口传入：在已确认落盘的块边界暂停/中止，且一定早于 FINISH。
+        if after_block is not None:
+            await after_block(sent, total)
 
         elapsed = time.monotonic() - started
         rate = sent / elapsed / 1024 if elapsed > 0 else 0

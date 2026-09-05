@@ -317,6 +317,12 @@ static void menu_home(void)
     lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_HOME, true);
 }
 
+static void menu_swipe(bool enabled)
+{
+    /* 只约束触摸滚动；成功按钮/倒计时仍可程序化收回 Home。 */
+    if (s_sheet) lv_obj_set_scroll_dir(s_sheet, enabled ? LV_DIR_VER : LV_DIR_NONE);
+}
+
 static void sheet_state(lv_obj_t *sheet, lv_lib_sheet_state_t state)
 {
     if (sheet != s_sheet) return;
@@ -361,6 +367,7 @@ static void build(lv_obj_t *screen)
     ui_page_home_panel_create(lv_lib_sheet_get_top_content(s_sheet), open_transfer);
     if (ui_menu_host_create(lv_lib_sheet_get_bottom_content(s_sheet), menu_home) != ESP_OK)
         ESP_LOGE(TAG, "menu allocation failed");
+    ui_menu_host_set_swipe_cb(menu_swipe);
     lv_lib_sheet_set_state_cb(s_sheet, sheet_state);
 
     lv_obj_add_event_cb(s_sheet, long_press_cb, LV_EVENT_LONG_PRESSED, NULL);

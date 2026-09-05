@@ -8,18 +8,23 @@
 
 ```powershell
 cmd /c tools\ui_tests\run.cmd
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/ui_tests/render_transfer_previews.ps1
 ```
 
 `run.cmd` 使用本机 Visual Studio 18 Insiders 的 x64 MSVC 与 EIM 的 CMake 4.0.3/Ninja 1.12.1；换机器需调整这三个工具路径。测试配置与固件配置分离，固件不包含截图功能和测试桩。
+
+预览脚本将本次测试产生的搜索、固件传输、失败 framebuffer 按原始像素拼成 `build/ui_tests/transfer_preview.png`，仅裁掉圆屏外区域；同时保存原尺寸 PNG 和资源传输 PNG。画面状态/百分比来自测试桩，非设备实传照片。
 
 ## 覆盖与边界
 
 - 实际 pointer 点击/横拖驱动循环轮播，侧边一步、首尾归位、白球按压缩小与恢复、退出后取消中心延迟动作。
 - 中心相邻两图标双向渐变，其他图标保持白色；中间态截图 `menu_gradient.bmp`。
-- 生产 Home/Panel 蓝牙按钮打开统一接收 View；导航中断取消待打开请求，搜索态及两类接收态回 Home 后停止通道和轮询，下拉后退回保持接收。
+- 生产 Home/Panel 蓝牙按钮打开统一接收 View；导航中断取消待打开请求。搜索、两类接收、失败及成功状态禁止下拉；取消停止通道和轮询并回 Menu，Menu 恢复下拉。
 - 设置语言按钮与局部 Back，4 层嵌套与满栈拒绝；真实 pointer 从固定横线下拉返回 Home。
 - 持续按压时经过 HOME 坐标不清栈，最终返回 Home 才清栈。
 - 搜索图标圆周运动、连接后停止、未知长度转为 0%、两类接收图标/进度、成功/失败图标及指定颜色。
+- 取消按钮暗红；100% 接收不启动成功倒计时；两类成功点击立即执行及 5 秒自动执行且不重复，新传输/销毁撤销旧倒计时，真实 Home 语言通知保留秒数。成功截图为 `asset_success.bmp` 和 `firmware_success.bmp`。
+- 搜索区域像素检查：无蓝色尾迹，仅保留放大镜运动；删除圆点不改变其他控件坐标。
 - 历史状态隔离、两次轮询之间已经完成的短传输、固件/素材交替、重入以及 30 次创建/卸载/销毁。
 - 全部翻译通过四个字号角色选择后均有实际字形，菜单/传输的十个 iconfont 码点无缺失。
 - CMake 从生产 `ble_ota.c` 抽取 `ble_ota_stop()` 编译为独立测试，替代射频 API 并检查停止成功后才 abort/free、重复停止幂等、停止失败不释放仍可能在用的资源。这验证关闭函数的调用顺序，不模拟真实 NimBLE 调度。

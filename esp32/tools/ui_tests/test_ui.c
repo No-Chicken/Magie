@@ -28,13 +28,14 @@ static lv_indev_data_t input;
 static lv_obj_t *sheet;
 static svc_ota_status_t ota;
 static svc_assets_status_t asset;
-static int enabled, resets, transfer_status_reads;
+static int enabled, resets, transfer_status_reads, reboots;
 static int64_t now_us;
 int64_t esp_timer_get_time(void) { return now_us; }
 esp_err_t svc_ota_enable(void) { enabled++; ota.connected = false; return ESP_OK; }
 esp_err_t svc_ota_disable(void) { enabled--; return ESP_OK; }
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { transfer_status_reads++; *out = ota; return ESP_OK; }
 esp_err_t svc_assets_status_get(svc_assets_status_t *out) { *out = asset; return ESP_OK; }
+esp_err_t svc_ota_reboot(void) { reboots++; return ESP_OK; }
 int app_event_post(int id, const void *data, size_t size)
 {
     (void)id; (void)data; (void)size;
@@ -81,6 +82,17 @@ static lv_obj_t *root(void) { return lv_obj_get_child(host(), 0); }
 static lv_obj_t *track(void) { return lv_obj_get_child(root(), 2); }
 static lv_obj_t *ball(void) { return lv_obj_get_child(root(), 0); }
 static lv_obj_t *transfer_widget(int index) { return lv_obj_get_child(lv_obj_get_child(host(), 1), index); }
+static const char *action_text(void) { return lv_label_get_text(lv_obj_get_child(transfer_widget(5), 0)); }
+static void assert_cancel_color(void)
+{
+    assert((lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(5),0)) & 0xffffff)==0x70362c);
+}
+static void drag_down(void)
+{
+    touch(233,25,true);
+    for(int y=45;y<=345;y+=20) touch(233,y,true);
+    touch(233,345,false); tick(750);
+}
 static uint32_t icon_color(int index)
 {
     lv_obj_t *label=lv_obj_get_child(lv_obj_get_child(track(),index),0);
@@ -107,6 +119,20 @@ static void snapshot(const char *path)
         fwrite(zero, 1, stride - w * 3, f);
     }
     fclose(f);
+    lv_draw_buf_destroy(buf);
+}
+
+static void assert_search_monochrome(void)
+{
+    lv_draw_buf_t *buf=lv_snapshot_take(lv_screen_active(),LV_COLOR_FORMAT_RGB888);
+    assert(buf);
+    /* 顶部搜索区域只能有黑/白/抗锯齿灰；用实际像素检测蓝色尾迹残留。 */
+    for(unsigned y=50;y<205;y++) {
+        for(unsigned x=100;x<366;x++) {
+            const uint8_t *pixel=buf->data+y*buf->header.stride+x*3;
+            assert(abs((int)pixel[0]-pixel[1])<10 && abs((int)pixel[2]-pixel[1])<10);
+        }
+    }
     lv_draw_buf_destroy(buf);
 }
 static void test_transfer_model(void)
@@ -275,36 +301,37 @@ int main(void)
     lv_i18n_set_lang(LV_I18N_LANG_ZH);
     assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
     assert(enabled==1 && ui_menu_host_busy());
-    tick(100); snapshot("build/ui_tests/search.bmp");
+    assert_cancel_color();
+    tick(100); assert_search_monochrome(); snapshot("build/ui_tests/search.bmp");
     lv_point_t search_pos = {lv_obj_get_x(transfer_widget(0)),lv_obj_get_y(transfer_widget(0))};
     tick(200);
     assert(search_pos.x!=lv_obj_get_x(transfer_widget(0)) || search_pos.y!=lv_obj_get_y(transfer_widget(0)));
     ota.connected=true; tick(250);
-    assert(!strcmp(lv_label_get_text(transfer_widget(11)),_(LV_I18N_TRANSFER_CONNECTED)));
-    assert(lv_obj_has_flag(transfer_widget(1),LV_OBJ_FLAG_HIDDEN));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_CONNECTED)));
+    assert(lv_obj_has_flag(transfer_widget(2),LV_OBJ_FLAG_HIDDEN));
     asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING};
     tick(250);
-    assert(!strcmp(lv_label_get_text(transfer_widget(13)),_(LV_I18N_TRANSFER_UNKNOWN)));
+    assert(!strcmp(lv_label_get_text(transfer_widget(3)),_(LV_I18N_TRANSFER_UNKNOWN)));
     asset.total=100; tick(250);
-    assert(!strcmp(lv_label_get_text(transfer_widget(13)),"0%"));
+    assert(!strcmp(lv_label_get_text(transfer_widget(3)),"0%"));
     asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.total=100,.received=37};
     tick(250); snapshot("build/ui_tests/asset_receiving.bmp");
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_TRANSFER));
-    assert(lv_bar_get_value(transfer_widget(12))==37);
+    assert(lv_bar_get_value(transfer_widget(2))==37);
     asset.state=SVC_ASSETS_STATE_SUCCESS; asset.received=100;
     tick(250); snapshot("build/ui_tests/success.bmp");
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SUCCESS));
-    assert(lv_bar_get_value(transfer_widget(12))==100);
-    assert(lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(12),LV_PART_INDICATOR))==lv_color_to_u32(lv_color_hex(0x00A870)));
+    assert(lv_bar_get_value(transfer_widget(2))==100);
+    assert(lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(2),LV_PART_INDICATOR))==lv_color_to_u32(lv_color_hex(0x00A870)));
     ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_FAILED,.err=ESP_FAIL,.total=100,.received=42};
     tick(250); snapshot("build/ui_tests/failure.bmp");
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_FAILURE));
-    assert(lv_bar_get_value(transfer_widget(12))==42);
-    assert(lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(12),LV_PART_INDICATOR))==lv_color_to_u32(lv_color_hex(0xCD4746)));
+    assert(lv_bar_get_value(transfer_widget(2))==42);
+    assert(lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(2),LV_PART_INDICATOR))==lv_color_to_u32(lv_color_hex(0xCD4746)));
     ota.started_us=now_us+1; ota.state=SVC_OTA_STATE_RECEIVING; ota.received=66;
     tick(250); snapshot("build/ui_tests/firmware_receiving.bmp");
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_UPGRADE));
-    assert(lv_bar_get_value(transfer_widget(12))==66);
+    assert(lv_bar_get_value(transfer_widget(2))==66);
     ui_menu_host_pop(); assert(enabled==0 && !ui_menu_host_busy());
     assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK); tick(100);
     snapshot("build/ui_tests/reopened_waiting.bmp");
@@ -349,13 +376,15 @@ int main(void)
     touch(233,25,true);
     for(int y=45;y<=345;y+=20) touch(233,y,true);
     touch(233,345,false); tick(750);
-    assert(lv_lib_sheet_is_home(sheet));
-    assert(enabled==0 && !ui_menu_host_busy());
+    assert(!lv_lib_sheet_is_home(sheet));
+    assert(lv_obj_get_scroll_y(sheet)==932 && enabled==1 && ui_menu_host_busy());
+    tap(233,398);
+    assert(enabled==0 && !ui_menu_host_busy() && !lv_lib_sheet_is_home(sheet));
     int stopped_reads=transfer_status_reads;
     tick(1000); assert(enabled==0 && transfer_status_reads==stopped_reads);
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
-    /* 两种正在接收的状态也沿同一 Home 退出路径关闭，不仅验证搜索态。 */
+    /* 搜索、接收、失败、成功均禁止下拉；按钮取消仍只回 Menu。 */
     for(int firmware=0;firmware<2;firmware++) {
         lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
         tap(118,313); tick(500);
@@ -363,14 +392,71 @@ int main(void)
             ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.received=42,.total=100};
         else
             asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=42,.total=100};
-        tick(250); assert(lv_bar_get_value(transfer_widget(12))==42);
-        go_home(); tick(750);
+        tick(250); assert(lv_bar_get_value(transfer_widget(2))==42);
+        drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+        tap(233,398);
         assert(enabled==0 && !ui_menu_host_busy());
         stopped_reads=transfer_status_reads;
         tick(500); assert(transfer_status_reads==stopped_reads);
     }
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+    ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_FAILED,.err=ESP_FAIL};
+    tick(250); drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+    assert_cancel_color(); tap(233,398);
+    drag_down(); assert(lv_lib_sheet_is_home(sheet)); /* 退出后恢复 Menu 下拉。 */
+
+    /* 100% 接收不是成功；成功倒计时不因语言刷新重置，且只执行一次。 */
+    for(int firmware=0;firmware<2;firmware++) {
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+        assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+        if(firmware)
+            ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.received=100,.total=100};
+        else
+            asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=100,.total=100};
+        tick(5500); assert(enabled==1); assert_cancel_color();
+        int prior_reboots=reboots;
+        if(firmware) ota.state=SVC_OTA_STATE_SUCCESS;
+        else asset.state=SVC_ASSETS_STATE_SUCCESS;
+        tick(200);
+        assert(strstr(action_text(),"(5s)"));
+        assert((lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(5),0)) & 0xffffff)!=0x70362c);
+        snapshot(firmware ? "build/ui_tests/firmware_success.bmp" : "build/ui_tests/asset_success.bmp");
+        drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+        tick(1700);
+        ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+        assert(strstr(action_text(),"s)"));
+        assert(!strstr(action_text(),"(5s)"));
+        assert(reboots==prior_reboots && enabled==1);
+        tick(2500);
+        if(firmware) {
+            assert(reboots==prior_reboots+1);
+            tick(2000); assert(reboots==prior_reboots+1);
+            ui_menu_host_pop();
+        } else assert(enabled==0 && lv_lib_sheet_is_home(sheet));
+    }
+    /* 手动成功按钮立即执行；新传输取代旧成功时取消旧倒计时。 */
+    for(int firmware=0;firmware<2;firmware++) {
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+        assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+        if(firmware) ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_SUCCESS};
+        else asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_SUCCESS};
+        tick(200); int prior_reboots=reboots;
+        tap(233,398);
+        if(firmware) {
+            assert(reboots==prior_reboots+1);
+            tick(5500); assert(reboots==prior_reboots+1);
+            ui_menu_host_pop();
+        } else assert(lv_lib_sheet_is_home(sheet) && enabled==0);
+    }
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+    asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_SUCCESS}; tick(2200);
+    asset.started_us=now_us+1; asset.state=SVC_ASSETS_STATE_RECEIVING; tick(5500);
+    assert(enabled==1 && ui_menu_host_busy()); assert_cancel_color();
+    asset.state=SVC_ASSETS_STATE_SUCCESS; tick(200); assert(strstr(action_text(),"(5s)"));
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
-    puts("PASS quick-panel Bluetooth opens unified view; cancelled drag retains BLE, settled HOME closes it");
+    int prior_reboots=reboots; tick(5500); assert(reboots==prior_reboots && enabled==0);
+    puts("PASS transfer swipe lock, Cancel to Menu, success actions/countdowns and lifecycle cleanup");
     puts("ALL UI TESTS PASSED");
     return 0;
 }

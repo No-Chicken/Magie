@@ -161,6 +161,7 @@ static void build(lv_obj_t *screen)
 
     /* 提示文字靠右摆，让左端空出来给旋钮，滑动时文字才是被「推着淡出」的。 */
     s_hint = ui_i18n_label(track, LV_I18N_SLIDE_TO_POWER_OFF);
+    lv_obj_set_style_text_color(s_hint, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     lv_obj_align(s_hint, LV_ALIGN_RIGHT_MID, -32, 0);
 
     /* 旋钮建在 track 里、用 LEFT_MID 对齐，knob_apply() 之后只改 x 偏移。

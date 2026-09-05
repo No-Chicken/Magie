@@ -31,5 +31,6 @@ TRANSFER_ASSET,Receiving assets,资源传输中,素材転送中
 TRANSFER_SUCCESS,Transfer complete,传输成功,転送完了
 TRANSFER_FAILED,Transfer failed,传输失败,転送失敗
 TRANSFER_CANCEL,Cancel,取消,キャンセル
+TRANSFER_REBOOT,Restart,重启,再起動
 TRANSFER_RESTART,Applies on next restart,下次重启生效,次回起動時に適用
 TRANSFER_UNKNOWN,Receiving...,接收中...,受信中...

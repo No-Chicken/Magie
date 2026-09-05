@@ -21,7 +21,7 @@ paired-capable but this protocol does NOT pair -- see the security note in
 ble_ota_proto.py.
 
 Usage:
-    # the device must be sitting on the OTA page (Settings -> Firmware Update),
+    # the device must be sitting on Menu -> Transfer (or quick-panel Bluetooth),
     # which is what opens the BLE channel
     python tools/ota_push.py build/eebadge.bin
 
@@ -72,7 +72,8 @@ async def push(path: str, address: str | None, chunk_size: int):
             sys.exit(f"设备拒绝了镜像: err=0x{err:04x} (已收 {received} 字节){hint}")
 
         print(f"镜像已通过校验，{received} 字节，启动分区已切换。")
-        print("在设备上点「立即重启」，或者直接断电重启。")
+        print("新接收页会显示「重启(5s)」并自动重启，也可点击立即重启。")
+        print("若设备运行的是旧版接收页，请手动重启以启用新固件。")
 
         await client.stop_notify(CTRL_UUID)
 

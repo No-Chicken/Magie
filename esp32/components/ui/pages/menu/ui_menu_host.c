@@ -12,10 +12,33 @@ static const ui_menu_view_t *s_stack[STACK_CAPACITY];
 static unsigned s_depth;
 static bool s_active;
 static void (*s_home_cb)(void);
+static void (*s_swipe_cb)(bool);
+static lv_obj_t *s_handle;
 
 static const ui_menu_view_t *current(void)
 {
     return s_depth ? s_stack[s_depth - 1] : NULL;
+}
+
+static void update_swipe(void)
+{
+    bool blocked = current() && current()->block_swipe;
+    if (s_handle) {
+        if (blocked) lv_obj_add_flag(s_handle, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_handle, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_swipe_cb) s_swipe_cb(!blocked);
+}
+
+void ui_menu_host_set_swipe_cb(void (*cb)(bool enabled))
+{
+    s_swipe_cb = cb;
+    update_swipe();
+}
+
+void ui_menu_host_go_home(void)
+{
+    if (s_active && s_home_cb) s_home_cb();
 }
 
 /* 只在局部导航时删 child；全局 destroy 时 widget 必须留给 screen 动画。 */
@@ -71,6 +94,7 @@ esp_err_t ui_menu_host_create(lv_obj_t *parent, void (*home_cb)(void))
     }
     /* 热区放在 child 之后的固定前景层；子页每次 mount 后移到它下面。 */
     lv_obj_t *handle = lv_obj_create(s_host);
+    s_handle = handle;
     lv_obj_remove_style_all(handle);
     lv_obj_set_size(handle, 120, 64);
     lv_obj_align(handle, LV_ALIGN_TOP_MID, 0, 0);
@@ -96,12 +120,14 @@ esp_err_t ui_menu_host_push(const ui_menu_view_t *view)
     if (err != ESP_OK) {
         /* 构建失败统一回根，不留下已卸载页面的半截历史。 */
         s_depth = 0;
+        update_swipe();
         ui_menu_root_show(true);
         ui_menu_root_set_active(s_active);
         ESP_LOGE(TAG, "view build failed: %s", esp_err_to_name(err));
         return err;
     }
     s_stack[s_depth++] = view;
+    update_swipe();
     lv_obj_move_to_index(s_child, 1); /* Root=0, Child=1, Handle=2 */
     return ESP_OK;
 }
@@ -112,10 +138,12 @@ void ui_menu_host_pop(void)
     unmount(true);
     s_stack[--s_depth] = NULL;
     if (s_depth && mount(current()) == ESP_OK) {
+        update_swipe();
         lv_obj_move_to_index(s_child, 1);
         return;
     }
     s_depth = 0;
+    update_swipe();
     ui_menu_root_show(true);
     ui_menu_root_set_active(s_active);
 }
@@ -126,6 +154,7 @@ void ui_menu_host_reset(void)
     unmount(true);
     s_depth = 0;
     for (unsigned i = 0; i < STACK_CAPACITY; ++i) s_stack[i] = NULL;
+    update_swipe();
     ui_menu_root_reset();
     ui_menu_root_show(true);
     ui_menu_root_set_active(s_active);
@@ -140,6 +169,8 @@ void ui_menu_host_destroy(void)
     for (unsigned i = 0; i < STACK_CAPACITY; ++i) s_stack[i] = NULL;
     s_host = NULL;
     s_home_cb = NULL;
+    s_handle = NULL;
+    s_swipe_cb = NULL;
 }
 
 void ui_menu_host_set_active(bool active)

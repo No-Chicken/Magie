@@ -12,6 +12,7 @@ typedef struct {
     bool firmware;
     uint32_t received, total;
     esp_err_t err;
+    int64_t started_us;
 } ui_transfer_status_t;
 
 static inline ui_transfer_status_t ui_transfer_select(
@@ -31,6 +32,7 @@ static inline ui_transfer_status_t ui_transfer_select(
     bool assets = asset->started_us >= session && asset->started_us > 0 &&
                   asset->started_us > ota->started_us;
     if (firmware) {
+        st.started_us = ota->started_us;
         st.firmware = true;
         st.received = ota->received;
         st.total = ota->total;
@@ -42,6 +44,7 @@ static inline ui_transfer_status_t ui_transfer_select(
         default: break;
         }
     } else if (assets) {
+        st.started_us = asset->started_us;
         st.received = asset->received;
         st.total = asset->total;
         st.err = asset->err;
