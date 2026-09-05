@@ -41,6 +41,7 @@ static lv_obj_t   *s_battery_label;
 static lv_obj_t   *s_battery_icon;
 static lv_obj_t   *s_glass;
 static lv_timer_t *s_charge_timer;
+static void (*s_open_transfer)(void);
 
 /* 最近一次已知的电量与充电状态。两者从不同通道来（百分比走快照轮询，充电走
    APP_EVT_CHARGING_CHANGED 广播），而图标要同时看这两个值才能定，所以必须各存
@@ -144,16 +145,11 @@ static void volume_cb(lv_event_t *e)
     svc_settings_volume_set((int)lv_slider_get_value(slider));
 }
 
-/* 临时入口：设置页目前没有任何入口（全 UI 没有一处 goto/push "settings"），
-   而 OTA 的调试入口挂在设置页上，于是那两页都到不了。先借这个蓝牙按钮当路，
-   语义上也说得过去 —— OTA 走的就是 BLE。
-
-   等这个按钮做成四态指示（关/广播中/已连接/传输中）之后，这个回调就换成
-   开关射频本身，OTA 入口回到设置页，而设置页需要一个自己的正式入口。 */
+/* 导航由 Home 装配，面板不再跳转旧的 Settings/OTA 全局页。 */
 static void bluetooth_cb(lv_event_t *e)
 {
     (void)e;
-    lv_lib_pm_push("settings");
+    if (s_open_transfer) s_open_transfer();
 }
 
 static void power_cb(lv_event_t *e)
@@ -248,11 +244,12 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, int32_t y, const char *icon,
     return btn;
 }
 
-lv_obj_t *ui_page_home_panel_create(lv_obj_t *content)
+lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(void))
 {
     if (!content) {
         return NULL;
     }
+    s_open_transfer = open_transfer;
 
     lv_obj_t *glass = lv_obj_create(content);
     s_glass = glass;
@@ -360,6 +357,7 @@ void ui_page_home_panel_set_blur(bool on)
 
 void ui_page_home_panel_reset(void)
 {
+    s_open_transfer = NULL;
     /* 定时器不属于 screen，LVGL 不会跟着 screen 一起回收它，必须手删，否则
        下一次建面板会再起一个，回调还会去写已经被销毁的 label。 */
     if (s_charge_timer) {

@@ -46,7 +46,6 @@ idf_component_register(
         "pages/system/ui_page_shutdown.c"
         "pages/system/ui_page_charge.c"
         "pages/settings/ui_page_settings.c"
-        "pages/settings/ui_page_ota.c"
         "pages/menu/ui_menu_host.c"
         "pages/menu/ui_menu_root.c"
         "pages/menu/ui_menu_model.c"

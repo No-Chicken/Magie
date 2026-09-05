@@ -397,9 +397,9 @@ python tools/ota_push.py build/eebadge.bin     # 板子要停在 OTA 页上
 python tools/ota_push.py --scan                # 只看看在不在广播
 ```
 
-板子上的入口目前是**设置 → 固件升级**（调试入口）。进那一页才拉起 BLE 协议栈、开始广播；离开就关掉，把射频和约 150–250 KB 的 RAM 还回去。传完了页面上会出现「立即重启」。
+板子上的入口是 **菜单 → 升级与传图**，或 **下拉快捷栏 → 蓝牙图标**，二者打开同一个接收 View，同时承载固件升级与素材传输。进入才拉起 BLE 并广播；取消或顶部下拉回 Home 停稳后关闭通道并停止页面定时器。成功固件显示下次重启生效，不自动重启。
 
-抽屉里那个蓝牙按钮**当前是一个跳转按钮**（`lv_lib_pm_push("settings")`），不是射频开关 —— 它只是为了让 OTA 页有个能点到的路径。计划仍是做成四态指示（关 / 广播中 / 已连接 / 传输中），做完之后正常路径从那里进，OTA 页退化成纯进度显示。
+快捷栏蓝牙按钮是统一接收页的导航入口，不再绕经旧 Settings。旧独立 OTA screen 及其调试入口已删除；接收业务的生命周期由 Menu Host 当前 View 管理。下面吞吐数据来自历史板测，不代表新 UI 已上板验收。
 
 实测（Windows 11 + WinRT，MTU 517、2M PHY、连接间隔 15 ms，**2.63 MB 镜像** —— 壁纸还编在固件里的时候）。两次不同时间的完整传输：
 
@@ -599,7 +599,7 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 以下是目前已经想清楚方向、但还没有实现的框架改动，先记录下来，等对应功能真正要落地时再动手：
 
 - **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个占位成员（`reserved`，因为 C 不允许空结构体）——电量已经移去快照通道，这条队列暂时没有生产者。第一个真实生产者应该删掉占位成员，同时改成 `{ msg_type; union { ... }; }` 的形式：只有一个成员时那个 tag 是纯开销，有两个时它就是「消费者知道该读哪个字段」和「消费者靠猜」的区别——零到底是"这次没填"还是"真的是 0"，光看结构体分不出来。注意 IMU 和电量都**不属于**这个场景，它们走通道 3 的快照。**OTA 进度也不属于**——本来以为它会是第一个生产者，实现时按判据推翻了，理由见上面「进度为什么不走数据队列」。
-- **手机图传的 UI 侧**：空口和落盘已经做完了（见「蓝牙素材传输」），`tools/assets_push.py` 就是手机的测试替身。**刷新那半已经做完**：`svc_assets` 收完就 `app_event_post(APP_EVT_ASSETS_CHANGED)`，首页在 `on_notify` 里丢缓存重建（`rebuild_wallpapers()`），传完立刻能看到新壁纸。缺的只剩**传输中的进度页**：现在传素材要停在 OTA 页，而那一页画的是固件进度。`svc_assets_status_get()` 已经给了和 OTA 同构的快照，页面照抄画法即可。
+- **手机图传的 UI 侧**：统一升级与传图 View 已实现两类进度及结果，`svc_assets` 收完广播 `APP_EVT_ASSETS_CHANGED`，Home 继续丢缓存重建壁纸。待完成新界面的板上实传、退出取消与性能验收；`tools/assets_push.py` 仍是手机的测试替身。
   **编码必须在手机侧做**：设备只收打包好的 EEGF bank。让设备去解 JPEG/GIF 再压 zlib 是把手机的算力问题搬到 240 MHz 的芯片上，还要额外的 PSRAM 中转。
 - **`storage` 要不要上文件系统**：**逐个增删已经不需要它了** —— 删除走的是标记位（slot 的 `flags` 置 `DELETED`，一个字节都不搬），写入侧用 first-fit 把洞用回去（见 [components/asset_store/README.md](components/asset_store/README.md)）。这条 TODO 原来的理由是「删中间一个 slot 要把后面全搬一遍」，那个前提已经不成立。<br>剩下的唯一动机是**碎片**：first-fit 只在洞装得下时才用它，一串「删大图、传小图」之后会剩下若干用不上的碎洞，而当前没有 compaction。真遇到再评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签。
 - ~~**分区表缩到 2 MB 一槽**~~：**已做**，见「分区布局」。2 MB × 2 + 11 MB storage，app 余量 29%。留下的新上限是 slot 数（16 个），不再是字节数。

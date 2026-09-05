@@ -52,11 +52,23 @@ void ui_menu_root_retranslate(void)
     ui_apply_font(s_title, UI_FONT_ROLE_MENU_TITLE);
 }
 
+static void update_icon_colors(void)
+{
+    int x = lv_obj_get_scroll_x(s_track);
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        int distance = abs(i * SPACING - x);
+        /* 只有距离中心不足一个间距的两项参与渐变。
+           不用逻辑选中索引判断方向，中途反向和循环归位也自然连续。 */
+        uint8_t light = distance >= SPACING ? 255 : distance * 255 / SPACING;
+        lv_color_t color = lv_color_make(light, light, light);
+        if (!lv_color_eq(lv_obj_get_style_text_color(s_icons[i], 0), color))
+            lv_obj_set_style_text_color(s_icons[i], color, 0);
+    }
+}
+
 static void style_locked(void)
 {
-    for (int i = 0; i < ITEM_COUNT; ++i)
-        lv_obj_set_style_text_color(s_icons[i], i == s_physical ?
-                                   lv_color_black() : lv_color_white(), 0);
+    update_icon_colors();
     for (int i = 0; i < UI_MENU_COUNT; ++i)
         lv_obj_set_style_bg_color(s_dots[i], i == s_physical % UI_MENU_COUNT ?
                                  lv_color_white() : lv_color_hex(0x55585b), 0);
@@ -85,9 +97,7 @@ static void shrink(void)
     s_pending = -1;
     s_recovering = false;
     s_needs_lock = true;
-    /* 按压期间保持轮廓可见，白色图标落在白球上时不能整块消失。 */
-    for (int i = 0; i < ITEM_COUNT; ++i)
-        lv_obj_set_style_text_color(s_icons[i], lv_color_hex(0x909498), 0);
+    update_icon_colors();
     animate_ball(BALL_D * 85 / 100, 100, NULL);
     lv_timer_resume(s_timer);
 }
@@ -129,6 +139,7 @@ static void track_cb(lv_event_t *e)
     case LV_EVENT_SCROLL:
         s_pending = -1;
         s_needs_lock = true;
+        update_icon_colors();
         lv_timer_resume(s_timer);
         break;
     case LV_EVENT_RELEASED:

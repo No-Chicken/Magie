@@ -1,6 +1,6 @@
 # LVGL UI 主机回归
 
-仅编译本地 x64 程序，不连接串口、不启动 BLE、不写设备。使用工程的真实 LVGL、Sheet、Menu Host/Root/View 和字体；`shims` 只替代 ESP 类型/日志和硬件服务快照。断言失败返回非零，截图输出到 `build/ui_tests/*.bmp`。
+仅编译本地 x64 程序，不连接串口、不启动 BLE、不写设备。使用真实 LVGL、Home/Panel、Sheet、Menu Host/Root/View 和字体；`shims` 替代 ESP 类型/日志，服务桩替代 BLE 快照及桌面不存在的素材分区/PMIC/亮度音量硬件。断言失败返回非零，截图输出到 `build/ui_tests/*.bmp`。
 
 ## 运行
 
@@ -15,6 +15,8 @@ cmd /c tools\ui_tests\run.cmd
 ## 覆盖与边界
 
 - 实际 pointer 点击/横拖驱动循环轮播，侧边一步、首尾归位、白球按压缩小与恢复、退出后取消中心延迟动作。
+- 中心相邻两图标双向渐变，其他图标保持白色；中间态截图 `menu_gradient.bmp`。
+- 生产 Home/Panel 蓝牙按钮打开统一接收 View；导航中断取消待打开请求，搜索态及两类接收态回 Home 后停止通道和轮询，下拉后退回保持接收。
 - 设置语言按钮与局部 Back，4 层嵌套与满栈拒绝；真实 pointer 从固定横线下拉返回 Home。
 - 持续按压时经过 HOME 坐标不清栈，最终返回 Home 才清栈。
 - 搜索图标圆周运动、连接后停止、未知长度转为 0%、两类接收图标/进度、成功/失败图标及指定颜色。

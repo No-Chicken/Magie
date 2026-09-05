@@ -23,7 +23,7 @@ components/ui/
 │   ├── menu/             菜单 model、Root 轮播、Host 局部栈
 │   │   └── views/        设置占位、游戏/天气占位、统一升级与传图
 │   ├── gif/              GIF 全局页
-│   ├── settings/         保留的旧设置/OTA 全局调试页
+│   ├── settings/         保留的旧设置全局调试页（旧 OTA 已移除）
 │   └── system/           开机、充电、关机页
 └── fonts/                — 字体资源（CJK 子集 + role×script 选择表）
 ```
@@ -38,9 +38,11 @@ Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 
 
 全局 `lv_lib_pm` 仍然管理 screen；Menu 子页使用 `ui_menu_host_push/pop`，**不注册全局页、不调用 `lv_screen_load`**。Host 常驻横线热区，最多记录 4 层 View，只有当前 View 有 widget；返回上级时重新 build，所以需要保留的业务状态不得存在 widget 中。菜单内部的 `ui_menu_*` 是组合组件/局部导航接口，不是新增全局页面前缀。
 
-- 设置只有切语言和返回两个按钮；游戏/天气暂为占位；旧全局 Settings/OTA 保留用于调试，不是菜单正式界面。
+- 设置只有切语言和返回两个按钮；游戏/天气暂为占位；旧全局 Settings 保留用于调试，旧 OTA screen 及入口已移除。
+- 图标颜色由实际水平位置连续计算：中心黑色，距离达到一个图标间距时为白色；仅中心附近的当前/候选两项参与渐变，按压不会把全部图标染灰。
+- 快捷栏蓝牙按钮通过 Home 注入的回调打开同一个升级与传图 View；Sheet 到 BOTTOM 停稳后才启动接收。导航中断并停在 HOME/TOP 或 Home destroy 时取消待打开请求。
 - Back/取消退局部一级；顶部横线下拉从任意层回 Home。子页内容区阻断纵向滚动链，横线热区保留退出通路。
-- 只有输入已释放、滚动动画已结束、位置命中 HOME ±1 px，才清空局部栈。拖动经过 HOME 不等于退出。
+- 只有输入已释放、滚动动画已结束、位置命中 HOME ±1 px，才清空局部栈。接收 View 此时删除轮询/搜索定时器并调用 `svc_ota_disable()` 停止广播/连接/未完成接收；下拉一半又退回不会停止，已成功写入的内容不撤销。
 - 局部卸载可删除自己的 child 容器；全局 `destroy()` 只清指针、停自有 timer/动画、关闭接收通道，旧 screen 的 widget 仍交给 LVGL 删除。Home 先解除 Sheet 状态回调，避免旧 screen 回调误伤新 Home。
 - Home 的 `on_notify` 转发给 Host，再转发当前 View；语言切换重翻译控件，素材更新继续使用 Home 原有壁纸重建逻辑。
 - 接收页复用 `svc_ota_enable/disable` 和两份内存快照，200 ms 刷新。`started_us` 标识每轮 begin（包括 begin 失败），只显示本次进页后最新目标的状态，避免短传输漏检和历史成功串页。

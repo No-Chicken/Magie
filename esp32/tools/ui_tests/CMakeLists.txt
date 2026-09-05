@@ -10,6 +10,11 @@ add_subdirectory("${REPO}/managed_components/lvgl__lvgl" lvgl)
 set(UI "${REPO}/components/ui")
 add_executable(ui_tests
     test_ui.c
+    home_service_stubs.c
+    ${UI}/pages/home/ui_page_home.c
+    ${UI}/pages/home/ui_page_home_panel.c
+    ${UI}/common/lv_lib_pm.c
+    ${UI}/common/lv_lib_animation.c
     ${UI}/common/lv_lib_sheet.c
     ${UI}/common/ui_helpers.c
     ${UI}/common/lv_i18n.c
@@ -19,6 +24,8 @@ add_executable(ui_tests
     ${UI}/fonts/font_cjk_36.c
     ${UI}/fonts/font_cjk_48.c
     ${UI}/fonts/ui_font_iconfont96.c
+    ${UI}/fonts/ui_font_iconfont32.c
+    ${UI}/fonts/ui_font_iconfont48.c
     ${UI}/pages/menu/ui_menu_model.c
     ${UI}/pages/menu/ui_menu_host.c
     ${UI}/pages/menu/ui_menu_root.c

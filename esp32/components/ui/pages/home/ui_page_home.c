@@ -1,6 +1,7 @@
 #include "ui_page_home.h"
 #include "ui_page_home_panel.h"
 #include "menu/ui_menu_host.h"
+#include "menu/views/ui_menu_views.h"
 
 #include "lv_lib_animation.h"
 #include "lv_lib_sheet.h"
@@ -16,6 +17,7 @@ static const char *TAG = "ui_page_home";
 #define SCREEN_W          (466)
 
 static lv_obj_t *s_sheet;
+static bool s_open_transfer_pending;
 
 #define SLIDE_MS          (250)
 
@@ -319,11 +321,29 @@ static void sheet_state(lv_obj_t *sheet, lv_lib_sheet_state_t state)
 {
     if (sheet != s_sheet) return;
     ui_menu_host_set_active(state == LV_LIB_SHEET_SETTLED_BOTTOM);
-    if (state == LV_LIB_SHEET_SETTLED_HOME) ui_menu_host_reset();
+    if (state == LV_LIB_SHEET_SETTLED_HOME) {
+        s_open_transfer_pending = false;
+        ui_menu_host_reset();
+    } else if (state == LV_LIB_SHEET_SETTLED_TOP) {
+        s_open_transfer_pending = false;
+    } else if (state == LV_LIB_SHEET_SETTLED_BOTTOM && s_open_transfer_pending) {
+        s_open_transfer_pending = false;
+        if (ui_menu_host_push(&ui_menu_transfer_view) != ESP_OK)
+            ESP_LOGE(TAG, "transfer view could not be opened");
+    }
+}
+
+static void open_transfer(void)
+{
+    if (!s_sheet || s_open_transfer_pending || lv_lib_sheet_is_moving(s_sheet)) return;
+    s_open_transfer_pending = true;
+    /* 快捷栏和菜单复用同一 View；只在 BOTTOM 停稳后启动接收业务。 */
+    lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_BOTTOM, true);
 }
 
 static void build(lv_obj_t *screen)
 {
+    s_open_transfer_pending = false;
     ui_style_screen(screen);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -338,7 +358,7 @@ static void build(lv_obj_t *screen)
     }
     /* 返回的背板对象这里不留：面板的状态更新走 ui_page_home_panel_set_* 那几个
        函数，它们自己持有需要的指针（见 ui_page_home_panel.c 顶部）。 */
-    ui_page_home_panel_create(lv_lib_sheet_get_top_content(s_sheet));
+    ui_page_home_panel_create(lv_lib_sheet_get_top_content(s_sheet), open_transfer);
     if (ui_menu_host_create(lv_lib_sheet_get_bottom_content(s_sheet), menu_home) != ESP_OK)
         ESP_LOGE(TAG, "menu allocation failed");
     lv_lib_sheet_set_state_cb(s_sheet, sheet_state);
@@ -348,6 +368,7 @@ static void build(lv_obj_t *screen)
 
 static void destroy(void)
 {
+    s_open_transfer_pending = false;
     lv_lib_sheet_set_state_cb(s_sheet, NULL);
     ui_menu_host_destroy();
     /* screen 及其子对象由页面管理器销毁，这里只负责把指针清空，
