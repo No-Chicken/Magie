@@ -7,5 +7,6 @@ typedef enum {
 typedef struct {
     const char *icon;
     lv_i18n_key_t title;
+    bool text_icon;
 } ui_menu_item_t;
 extern const ui_menu_item_t ui_menu_items[UI_MENU_COUNT];

@@ -6,7 +6,7 @@ $sourceRoot = Join-Path $projectRoot 'tests/host'
 $buildRoot = Join-Path $projectRoot '.cache/main-business-tests'
 
 # Reuse the unchanged domain/typed-event assertions. The other targets in
-# this historical CMake project exercise the retired Launcher/EEPA runtime.
+# this historical CMake project exercise retained EEPA/protocol components.
 & cmake -S $sourceRoot -B $buildRoot -G 'MinGW Makefiles' `
     "-DEEBADGE_PROJECT_ROOT=$projectRoot"
 if ($LASTEXITCODE -ne 0) { throw 'Business test configuration failed' }

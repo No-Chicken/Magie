@@ -214,7 +214,9 @@ esp_err_t ui_menu_root_create(lv_obj_t *parent, void (*activate)(ui_menu_id_t))
         lv_obj_add_event_cb(item, item_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         s_icons[i] = lv_label_create(item);
         lv_label_set_text(s_icons[i], ui_menu_items[i % UI_MENU_COUNT].icon);
-        lv_obj_set_style_text_font(s_icons[i], &ui_font_iconfont96, 0);
+        if (ui_menu_items[i % UI_MENU_COUNT].text_icon)
+            ui_apply_font(s_icons[i], UI_FONT_ROLE_TITLE);
+        else lv_obj_set_style_text_font(s_icons[i], &ui_font_iconfont96, 0);
         lv_obj_center(s_icons[i]);
     }
     for (int i = 0; i < UI_MENU_COUNT; ++i) {

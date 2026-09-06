@@ -175,6 +175,9 @@ typedef enum {
     LV_SCR_LOAD_ANIM_MOVE_BOTTOM,
 } lv_screen_load_anim_t;
 
+/* LVGL 9 also exports this compatibility name in lv_api_map_v8.h. */
+typedef lv_screen_load_anim_t lv_scr_load_anim_t;
+
 #define LV_OBJ_FLAG_SCROLLABLE (1U << 0)
 #define LV_OBJ_FLAG_CLICKABLE (1U << 1)
 #define LV_OBJ_FLAG_HIDDEN (1U << 2)

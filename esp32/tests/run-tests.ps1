@@ -25,8 +25,8 @@ $tests = @(
 
 if ($Suite -in @('all', 'main')) {
     # `all` certifies the current product; `main` is its explicit alias.
-    # `legacy` retains the previous directory-wide selection, including the
-    # unchanged raw-EEPA/resident-Launcher assertions for historical audits.
+    # `legacy` selects remaining directory tests. Retired Launcher audits in
+    # historical/*.historical.ps1 are explicitly unavailable and not discovered.
     $activeTests = @(
         'workflow/environment-contract.test.ps1',
         'workflow/build-contract.test.ps1',

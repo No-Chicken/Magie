@@ -17,7 +17,7 @@ extern "C" {
 typedef enum {
     APP_UI_STATE_NONE = 0,
     APP_UI_STATE_DEMO_COUNTER,
-    APP_UI_STATE_LAUNCHER,
+    APP_UI_STATE_RESERVED_2, /* Retired UI slot; keep subsequent types stable. */
     APP_UI_STATE_WALLPAPER,
     APP_UI_STATE_WEATHER,
     APP_UI_STATE_CODEX_USAGE,
@@ -33,13 +33,6 @@ typedef struct {
 typedef struct {
     int32_t percent;
 } app_ui_battery_state_t;
-
-typedef struct {
-    uint8_t page_index;
-    uint8_t page_count;
-    uint8_t focused_app;
-    uint8_t reserved;
-} app_ui_launcher_state_t;
 
 typedef enum {
     APP_UI_WALLPAPER_ITEM_BUILT_IN = 0,
@@ -314,7 +307,6 @@ typedef struct {
 typedef union {
     app_ui_demo_counter_state_t demo_counter;
     app_ui_battery_state_t battery;
-    app_ui_launcher_state_t launcher;
     app_ui_wallpaper_state_t wallpaper;
     app_ui_weather_state_t weather;
     app_ui_codex_usage_state_t codex_usage;

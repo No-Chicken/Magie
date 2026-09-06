@@ -6,7 +6,7 @@ extern "C" {
 
 typedef enum {
     APP_ID_SYSTEM = 0,
-    APP_ID_LAUNCHER,
+    APP_ID_RESERVED_1, /* Retired UI slot; keep subsequent IDs stable. */
     APP_ID_WALLPAPER,
     APP_ID_WEATHER,
     APP_ID_CODEX_USAGE,

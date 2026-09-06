@@ -38,7 +38,7 @@ ASSET_DELETE,Delete,删除,削除
 ASSET_DELETE_FAILED,Delete failed,删除失败,削除失敗
 ASSET_NONE,No assets stored,未存入素材,素材未保存
 MENU_POMODORO,Pomodoro,番茄钟,ポモドーロ
-MENU_CODEX_USAGE,Codex Usage,Codex 用量,Codex 使用量
+MENU_CODEX_USAGE,GPT / Codex,GPT 额度,GPT 使用量
 APPS_LOADING,Loading...,加载中...,読み込み中...
 APPS_DEMO,Demo data,演示数据,デモデータ
 APPS_HUMIDITY,Humidity,湿度,湿度
@@ -58,3 +58,12 @@ APPS_50_MIN,50 min,50 分钟,50 分
 APPS_PREV,Previous,上一页,前へ
 APPS_NEXT,Next,下一页,次へ
 APPS_REFRESH,Refresh,刷新,更新
+APPS_LONG_BREAK,Long break,长休息,長い休憩
+APPS_SAVE,Save,保存,保存
+APPS_DURATION_HINT,Minutes : seconds,分钟 : 秒,分 : 秒
+APPS_MIN_SECOND,At least 1 second,至少 1 秒,1 秒以上
+APPS_READY,Ready,就绪,準備完了
+APPS_PARTIAL,Partial data,部分数据,一部データ
+APPS_LOGIN_REQUIRED,Login required,需要登录,ログインが必要
+APPS_UNAVAILABLE,Unavailable,暂不可用,利用できません
+APPS_NO_DATA,No data,暂无数据,データなし

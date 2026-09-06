@@ -319,6 +319,13 @@ function Invoke-EEBadgeSourceImport {
         $sourceRecords.Add(
             "$($entry.sourceId)`0$($entry.source)`0" +
             (Get-EEBadgeBytesSha256 -Bytes $bytes))
+        # The source map remains a historical provenance record. Retired UI
+        # mappings must never restore the old Launcher or overwrite main UI.
+        if (([string]$entry.destination).StartsWith(
+                'components/ui/', [StringComparison]::Ordinal)) {
+            Write-Verbose "Retired UI source mapping: $($entry.destination)"
+            continue
+        }
         $destination = Join-Path $root ([string]$entry.destination)
         if ([string]$entry.classification -eq 'unchanged') {
             Assert-EEBadgeUnchangedDestination `

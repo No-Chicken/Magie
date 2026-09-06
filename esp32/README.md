@@ -5,16 +5,15 @@
 本分支采用 main `f2dce41` 的 Home/Menu Host/Sheet/KEY、EEGF 压缩动画、
 EENV 素材传输和裸 `asset_store`。Weather、Pomodoro、Codex Usage 的业务状态
 保留，页面已接入 main Menu Host；天气和用量仍是演示 provider。
-旧 EEPA/SPIFFS Wallpaper、配对/rebind 和独立 Launcher 源码留作历史参考，
-不进入当前固件编译闭包。
+独立 Launcher、旧 UI apps/controllers、设置浮层、专属动画和字体资源已删除。
+旧 EEPA/SPIFFS Wallpaper 与配对/rebind 底层代码仍留作历史参考，不进入当前固件编译闭包。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/run-tests.ps1 -Suite all
 ```
 
 `all`（亦可写 `main`）运行当前产品的真实 LVGL、服务、EEGF conformance、
-保留业务和 profile/OTA wrapper 回归。`legacy` 保留旧目录全选及未改写的旧架构
-断言，不能用来证明新产品通过；合并前的 35/35 是历史结果。
+保留业务和 profile/OTA wrapper 回归。`legacy` 只运行仍存在的旧目录测试；已退役的 Launcher 混合审计保存在 [tests/historical](tests/historical/README.md)，不参与自动发现且直接执行会明确报退役。旧结果不能证明新产品通过；合并前的 35/35 是历史结果。
 Host 测试需要 CMake、MinGW、Python（含 Pillow/numpy）及已准备的 LVGL 组件。
 
 双 profile 构建使用 `tools/build.ps1 -Board eebadge_v1` / `eebadge_s3`。

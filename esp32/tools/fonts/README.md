@@ -1,11 +1,9 @@
 # EEBadge font pipeline
 
-The device firmware consumes the reviewed LVGL 9 font outputs recorded in
-`components/ui/fonts/font-lock.json`. They were generated with
-`lv_font_conv@1.5.3` and imported from the locked EEPaki firmware commit through
-`tools/import-source.ps1`; the source working tree is never copied directly.
+Current firmware uses `font_cjk_18/24/36/48.c`, `ui_font_iconfont*.c`, and the
+language-aware roles in `ui_fonts.c/.h`. Generate CJK subsets from the single
+`components/ui/i18n/strings.csv` inventory with `tools/generate_ui_fonts.ps1`.
 
-Run `verify-fonts.ps1` after changing UI copy, corpora, font sources, or generated
-outputs. Updating a font requires an intentional source-lock/source-map review,
-regeneration with the pinned converter, updated SHA-256 values, a clean ESP-IDF
-build, framebuffer glyph checks, and device review.
+The old EEPaki font outputs, font lock, three legacy UI corpora and
+`verify-fonts.ps1` retired with the independent Launcher on 2026-09-06.
+Use `tests/integration/main-ui.test.ps1` for the current LVGL UI/font regression.
