@@ -97,6 +97,8 @@ CONFIG_LV_FONT_MONTSERRAT_18=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_36=y
 CONFIG_LV_FONT_MONTSERRAT_48=y
+# 原四字号 CJK 保持已验证的未压缩 4bpp 字形格式。
+CONFIG_LV_USE_FONT_COMPRESSED=n
 # 16 and 20 are not referenced by ui_fonts.c or anything else today; they were
 # enabled by hand during bring-up and are kept available for ad-hoc UI work.
 # Costs nothing while unused -- each font is its own section and the linker

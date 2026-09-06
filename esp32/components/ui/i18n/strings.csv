@@ -37,3 +37,45 @@ TRANSFER_UNKNOWN,Receiving...,接收中...,受信中...
 ASSET_DELETE,Delete,删除,削除
 ASSET_DELETE_FAILED,Delete failed,删除失败,削除失敗
 ASSET_NONE,No assets stored,未存入素材,素材未保存
+MENU_POMODORO,Pomodoro,番茄钟,ポモドーロ
+MENU_CODEX_USAGE,Codex Usage,Codex 额度,Codex 使用量
+MENU_DEMO,Demo data,演示数据,デモデータ
+MENU_REFRESH,Refresh,刷新,更新
+MENU_SAVE,Save,保存,保存
+MENU_PREVIOUS,<,<,<
+MENU_NEXT,>,>,>
+POMODORO_START,Start,开始,開始
+POMODORO_PAUSE,Pause,暂停,一時停止
+POMODORO_RESET,Reset,重置,リセット
+POMODORO_FOCUS,Focus,专注,集中
+POMODORO_BREAK,Break,休息,休憩
+POMODORO_LONG_BREAK,Long break,长休息,長い休憩
+POMODORO_SESSION,Session %u / 4,第 %u / 4 轮,セッション %u / 4
+POMODORO_DURATION,Set duration,调整时间,時間設定
+POMODORO_EDIT_HINT,Minutes : seconds (1-5999 s),分钟 : 秒（1-5999 秒）,分 : 秒（1-5999 秒）
+CODEX_SESSION,Current window,当前时段,現在の時間枠
+CODEX_WEEKLY,Weekly,本周,週間
+CODEX_TODAY_TOKENS,Today tokens,今日令牌,今日のトークン
+WEATHER_HUMIDITY,Humidity,湿度,湿度
+WEATHER_SUNNY,Sunny,晴,晴れ
+WEATHER_PARTLY_CLOUDY,Partly cloudy,晴间多云,晴れ時々曇り
+WEATHER_CLOUDY,Cloudy,多云,曇り
+WEATHER_RAIN,Rain,雨,雨
+WEATHER_STORM,Storm,雷雨,雷雨
+WEATHER_SNOW,Snow,雪,雪
+WEATHER_FOG,Fog,雾,霧
+WEATHER_WIND,Windy,有风,風
+POMODORO_READY,Ready to focus,准备专注,集中の準備
+POMODORO_FOCUSING,Focusing,专注中,集中中
+POMODORO_TASK,Focus task,设计番茄钟,集中タスク
+POMODORO_SWIPE_DIGITS,Swipe digits to adjust,上下滑动数字进行调整,数字をスワイプして調整
+MENU_MIN_SECOND,At least 1 second,至少 1 秒,1 秒以上
+MENU_CONFIRM,Confirm,确认,確認
+CODEX_REFRESH_DEMO,Refresh demo,刷新演示,デモを更新
+MENU_READY,Ready,就绪,準備完了
+MENU_PARTIAL,Partial data,部分数据,一部データ
+MENU_LOGIN_REQUIRED,Login required,需要登录,ログインが必要
+MENU_UNAVAILABLE,Unavailable,暂不可用,利用できません
+MENU_NO_DATA,No data,暂无数据,データなし
+WEATHER_CURRENT,Current weather,当前天气,現在の天気
+WEATHER_UPDATED,Updated now,刚刚更新,更新しました

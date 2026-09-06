@@ -176,7 +176,7 @@ static esp_err_t sink_begin(void *ctx, uint32_t total_len)
     s_bank_off = off;
 
     /* 只擦要用到的那部分，不是整个洞：洞可能是几 MB 的尾部剩余，而擦除是同步的
-       （11 MB 要好几秒），那期间对端已经在等 START 的 ACK 了。 */
+       （整个素材分区要好几秒），那期间对端已经在等 START 的 ACK 了。 */
     uint32_t erase_end = (s_bank_off + bank_bytes + 4095u) & ~4095u;
     if (erase_end > limit) {
         /* 对齐后超出洞的末尾。alloc 保证 limit - off >= bank_bytes 且两端都在

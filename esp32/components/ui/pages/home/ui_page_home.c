@@ -21,6 +21,7 @@ static const char *TAG = "ui_page_home";
 static lv_obj_t *s_sheet;
 static lv_obj_t *s_screen;
 static bool s_open_transfer_pending;
+bool ui_page_home_transfer_pending(void) { return s_open_transfer_pending; }
 static lv_obj_t *s_lock_layer, *s_lock_badge, *s_lock_icon;
 static bool s_locked;
 

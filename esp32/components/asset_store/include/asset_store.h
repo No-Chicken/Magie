@@ -165,10 +165,10 @@ const asset_store_t *asset_store_get(void);
  *
  * 三个上限，先撞到哪个取决于素材大小 —— 按 466² zlib 静态图约 90 KiB 实测值算：
  *
- *     flash（11 MB 分区）               还能放约 120 张
+ *     flash（9 MiB 分区）               还能放约 100 张
  *     slot 表（ASSET_STORE_MAX_SLOTS）  16 张   <- 现在一定是这个先满
  *
- * 所以 flash 几乎永远不是先撞到的那面墙，11 MB 之后更是如此。检查容量时必须两个
+ * 所以上述普通壁纸通常先达到 slot 上限；大动画仍可能先耗尽 flash。检查容量时必须两个
  * 都问，只看字节数会让「表满了但空间还很多」变成一次没有解释的失败。
  *
  * 曾经还有第三个上限（壁纸「全部常驻解码」的张数），它已经不存在了：ui_wallpaper
@@ -236,7 +236,7 @@ esp_err_t asset_store_can_fit(uint32_t bank_bytes);
  *         ESP_ERR_NOT_FINISHED slot 表满了；ESP_ERR_NOT_FOUND 找不到分区
  *
  * **落点按扇区（4 KiB）而不是 ASSET_STORE_ALIGN（64）对齐。** 代价是每个素材最多
- * 浪费 4 KiB（16 个 slot 满打满算 64 KiB，占 11 MB 的 0.6%），换到的是「擦除一个
+ * 浪费 4 KiB（16 个 slot 满打满算 64 KiB，占 9 MiB 的约 0.7%），换到的是「擦除一个
  * bank 的区域永远不会碰到邻居」这个不变量 —— 没有它，删除和写入都要做读-改-写
  * 才能保住同扇区里别人的字节，而那正是实测踩过的一类 bug（见 svc_assets.c 里
  * sink_finish 关于 0 号扇区的注释）。64 对齐仍然成立，因为 4096 是 64 的倍数。
@@ -296,7 +296,7 @@ esp_err_t asset_store_delete(uint16_t index);
  * @brief 把目录抹掉，回到出厂空盘。
  *
  * 只擦 0 号扇区（magic 所在处），不动后面的 payload：判断「有没有素材」只看
- * magic，所以擦掉 4 个字节就等于全删，代价是一次扇区擦除而不是 11 MB。残留的
+ * magic，所以擦掉 4 个字节就等于全删，代价是一次扇区擦除而不是整个素材分区。残留的
  * payload 会被下一次写入覆盖。
  *
  * 和 asset_store_delete() 的分工：删单个是常规操作（表重写一行），这个是

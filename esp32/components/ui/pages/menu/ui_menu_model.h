@@ -2,7 +2,7 @@
 #include "ui_helpers.h"
 typedef enum {
     UI_MENU_HOME, UI_MENU_SETTINGS, UI_MENU_GAMES, UI_MENU_WEATHER,
-    UI_MENU_TRANSFER, UI_MENU_COUNT
+    UI_MENU_TRANSFER, UI_MENU_POMODORO, UI_MENU_CODEX_USAGE, UI_MENU_COUNT
 } ui_menu_id_t;
 typedef struct {
     const char *icon;

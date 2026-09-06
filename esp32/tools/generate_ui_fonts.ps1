@@ -22,11 +22,11 @@ function Invoke-FontConverter([string[]]$ConverterArgs) {
     if ($LASTEXITCODE -ne 0) { throw "Font conversion failed: $LASTEXITCODE" }
 }
 
-# Generate all four sizes together from the single CSV character inventory.
+# Generate all four 4bpp sizes together, preserving the verified uncompressed format.
 foreach ($size in @(18, 24, 36, 48)) {
     Invoke-FontConverter @(
-        "--font", $TextFont, "--size", "$size", "--bpp", "4", "--format", "lvgl",
-        "--no-compress", "-r", "0x20-0x7F", "--symbols", $symbols,
+        "--font", $TextFont, "--size", "$size", "--bpp", "4", "--format", "lvgl", "--no-compress",
+        "-r", "0x20-0x7F", "--symbols", $symbols,
         "--lv-include", "lvgl.h", "--lv-font-name", "font_cjk_$size",
         "-o", (Join-Path $fontDir "font_cjk_$size.c")
     )

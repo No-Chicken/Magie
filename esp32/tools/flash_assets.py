@@ -34,7 +34,7 @@ Usage:
         --image assets/demopic3.png --anim assets/dog1.gif
     python tools/flash_assets.py --port COM12 build/assets.bin
 
-    # back to "no assets", without waiting for a full-partition (11 MB) erase
+    # back to "no assets", without waiting for a full-partition erase
     python tools/flash_assets.py --port COM12 --erase
 """
 import argparse

@@ -17,8 +17,15 @@
 #include "ui_notify.h"
 #include "ui_language.h"
 #include "home/ui_page_home.h"
+#include "system/ui_page_charge.h"
+void test_dispatch_charger(bool usb, bool charging);
+void test_dispatch_button(unsigned kind);
+void test_poll_ui(void);
 void test_system_pages(void);
+void test_font_pixels(void);
 void test_charge_navigation(void);
+void test_menu_features(void (*advance)(int), void (*capture)(const char *),
+                        void (*move)(int, int, bool));
 
 /* 标准 assert 在 Windows CRT 失败时可能弹窗；自动回归必须立即返回失败。 */
 #undef assert
@@ -33,6 +40,7 @@ static lv_obj_t *sheet;
 static svc_ota_status_t ota;
 static svc_assets_status_t asset;
 static int enabled, resets, transfer_status_reads, reboots;
+static esp_err_t disable_error;
 static int64_t now_us;
 static const char *saved_language = "en";
 static bool language_save_fails;
@@ -45,7 +53,7 @@ esp_err_t svc_settings_language_set(const char *code)
 }
 int64_t esp_timer_get_time(void) { return now_us; }
 esp_err_t svc_ota_enable(void) { enabled++; ota.connected = false; return ESP_OK; }
-esp_err_t svc_ota_disable(void) { enabled=0; return ESP_OK; }
+esp_err_t svc_ota_disable(void) { if(disable_error) return disable_error; enabled=0; return ESP_OK; }
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { transfer_status_reads++; *out = ota; return ESP_OK; }
 esp_err_t svc_assets_status_get(svc_assets_status_t *out) { *out = asset; return ESP_OK; }
 esp_err_t svc_ota_reboot(void) { reboots++; return ESP_OK; }
@@ -110,6 +118,54 @@ static void tap(int x, int y)
     tick(100);
     touch(x, y, false);
     tick(750);
+}
+
+static void drag_down(void);
+static void test_transfer_event_protection(void)
+{
+    lv_lib_pm_init();
+    assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    assert(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
+    assert(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK); tick(300);
+    test_dispatch_charger(false,false);
+    sheet=lv_obj_get_child(lv_screen_active(),0);
+    /* 快捷入口已经点击、抽屉仍在动画时，也不能被插线事件抢走。 */
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
+    touch(118,313,true); touch(118,313,false);
+    test_dispatch_charger(true,true);
+    assert(!strcmp(lv_lib_pm_current(),"home"));
+    tick(700); assert(ui_menu_host_busy() && enabled==1);
+    tap(233,398); assert(!ui_menu_host_busy() && enabled==0);
+    test_dispatch_charger(false,false);
+
+    for (int phase=0;phase<5;++phase) {
+        ota=(svc_ota_status_t){0}; asset=(svc_assets_status_t){0};
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+        assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+        if(phase==1) ota.connected=true;
+        if(phase==2) ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.received=42,.total=100};
+        if(phase==3) ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_FAILED,.err=ESP_FAIL};
+        if(phase==4) asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=42,.total=100};
+        tick(300); lv_obj_t *before=lv_screen_active();
+        test_dispatch_charger(true,true); test_dispatch_charger(true,false);
+        test_dispatch_charger(false,false); test_dispatch_charger(true,true);
+        for(unsigned key=0;key<3;++key) test_dispatch_button(key);
+        drag_down();
+        tick(16000); test_poll_ui(); tick(300);
+        assert(lv_screen_active()==before && !strcmp(lv_lib_pm_current(),"home"));
+        assert(ui_menu_host_busy() && enabled==1 && !lv_lib_sheet_is_home(sheet));
+        disable_error=ESP_FAIL; tap(233,398);
+        test_dispatch_charger(false,false); test_dispatch_charger(true,true); test_poll_ui();
+        assert(ui_menu_host_busy() && enabled==1 && lv_screen_active()==before);
+        disable_error=ESP_OK; tap(233,398);
+        assert(!ui_menu_host_busy() && enabled==0);
+        /* 解锁后恢复正常的15秒空闲充电跳转，拔线可回Home。 */
+        tick(16000); test_poll_ui(); tick(300); assert(!strcmp(lv_lib_pm_current(),"charge"));
+        test_dispatch_charger(false,false); tick(300); assert(!strcmp(lv_lib_pm_current(),"home"));
+        sheet=lv_obj_get_child(lv_screen_active(),0);
+    }
+    ui_page_home.destroy(); lv_obj_clean(lv_screen_active());
+    puts("PASS OTA pending/active blocks charger, idle, keys and gestures; Cancel alone exits; failed stop stays");
 }
 static int gif_touch_returns;
 static void fake_gif_long(lv_event_t *e)
@@ -272,6 +328,7 @@ int main(void)
     saved_language="en";
     assert(ui_language_set((lv_i18n_lang_t)-1)==ESP_ERR_INVALID_ARG);
     test_font_coverage();
+    test_font_pixels();
     lv_display_t *display = lv_display_create(466, 466);
     static uint8_t pixels[466 * 32 * 2];
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);
@@ -281,6 +338,7 @@ int main(void)
     lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(pointer, read_pointer);
     lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
+    test_menu_features(tick, snapshot, touch);
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_obj_t *screen = lv_screen_active();
     ui_style_screen(screen);
@@ -293,7 +351,7 @@ int main(void)
     tick(100);
     assert(ui_menu_host_active());
     lv_area_t bounds;
-    lv_obj_get_coords(lv_obj_get_child(track(), 5), &bounds);
+    lv_obj_get_coords(lv_obj_get_child(track(), UI_MENU_COUNT), &bounds);
     printf("center item x=%d..%d scroll=%d\n", bounds.x1, bounds.x2, (int)lv_obj_get_scroll_x(track()));
     assert(abs((bounds.x1+bounds.x2)/2-233)<=1);
     assert(lv_obj_get_width(ball())==144);
@@ -301,8 +359,8 @@ int main(void)
 
     touch(233,233,true); tick(150);
     assert(lv_obj_get_width(ball())==144*85/100);
-    assert(icon_color(4)==0xffffff && icon_color(6)==0xffffff);
-    assert(icon_color(5)==0);
+    assert(icon_color(UI_MENU_COUNT-1)==0xffffff && icon_color(UI_MENU_COUNT+1)==0xffffff);
+    assert(icon_color(UI_MENU_COUNT)==0);
     snapshot("build/ui_tests/menu_pressed.bmp");
     touch(233,233,false);
     /* 取消中心点击的延迟动作，模拟纵向关闭接管。 */
@@ -313,34 +371,34 @@ int main(void)
     puts("PASS ball press 85% and cancelled pending action");
 
     touch(233,233,true);
-    lv_obj_scroll_to_x(track(),825,LV_ANIM_OFF); tick(30);
-    assert(icon_color(5)>0 && icon_color(5)<0xffffff);
-    assert(icon_color(5)==icon_color(6));
-    assert(icon_color(4)==0xffffff && icon_color(7)==0xffffff);
+    lv_obj_scroll_to_x(track(),UI_MENU_COUNT*150+75,LV_ANIM_OFF); tick(30);
+    assert(icon_color(UI_MENU_COUNT)>0 && icon_color(UI_MENU_COUNT)<0xffffff);
+    assert(icon_color(UI_MENU_COUNT)==icon_color(UI_MENU_COUNT+1));
+    assert(icon_color(UI_MENU_COUNT-1)==0xffffff && icon_color(UI_MENU_COUNT+2)==0xffffff);
     snapshot("build/ui_tests/menu_gradient.bmp");
-    lv_obj_scroll_to_x(track(),675,LV_ANIM_OFF); tick(30);
-    assert(icon_color(4)==icon_color(5) && icon_color(6)==0xffffff);
-    lv_obj_scroll_to_x(track(),750,LV_ANIM_OFF);
+    lv_obj_scroll_to_x(track(),UI_MENU_COUNT*150-75,LV_ANIM_OFF); tick(30);
+    assert(icon_color(UI_MENU_COUNT-1)==icon_color(UI_MENU_COUNT) && icon_color(UI_MENU_COUNT+1)==0xffffff);
+    lv_obj_scroll_to_x(track(),UI_MENU_COUNT*150,LV_ANIM_OFF);
     touch(233,233,false); ui_menu_root_set_active(false); tick(400);
     ui_menu_host_set_active(true);
     puts("PASS only center-adjacent pair interpolates in either scroll direction");
 
-    /* 右侧点击只走一步，五次之后回到主图；每次物理索引归位中间组。 */
-    for (int i=1;i<=5;++i) {
+    /* 右侧点击只走一步，遍历一圈之后回到主图；每次物理索引归位中间组。 */
+    for (int i=1;i<=UI_MENU_COUNT;++i) {
         tap(383,233);
         printf("step %d scroll=%d\n",i,(int)lv_obj_get_scroll_x(track()));
-        assert(lv_obj_get_scroll_x(track())==(5+i%5)*150);
+        assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+i%UI_MENU_COUNT)*150);
         assert(lv_obj_get_width(ball())==144);
     }
     tap(83,233);
-    assert(lv_obj_get_scroll_x(track())==9*150);
-    puts("PASS five-item forward/backward wrap and ball recovery");
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT*2-1)*150);
+    puts("PASS all-item forward/backward wrap and ball recovery");
 
     ui_menu_host_reset(); ui_menu_root_reset(); ui_menu_host_set_active(true);
     touch(233,233,true);
     for (int x=213;x>=73;x-=20) touch(x,233,true);
     touch(73,233,false); tick(750);
-    assert(lv_obj_get_scroll_x(track())==900);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+1)*150);
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     puts("PASS pointer drag selects next item without opening it");
 
@@ -596,18 +654,18 @@ int main(void)
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     ui_menu_root_reset(); ui_menu_host_set_active(true);
     tap(383,233); tap(383,233); tap(383,233); /* 天气，逻辑 index=3 */
-    assert(lv_obj_get_scroll_x(track())==1200);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
     drag_down(); assert(lv_lib_sheet_is_home(sheet));
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
-    assert(lv_obj_get_scroll_x(track())==1200);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
     tap(233,233); assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     drag_down(); assert(lv_lib_sheet_is_home(sheet));
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
-    assert(lv_obj_get_scroll_x(track())==1200);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0);
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
-    assert(lv_obj_get_scroll_x(track())==1200);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS Menu selection survives close/reopen, child exit and Home recreation");
     test_system_pages();
@@ -623,7 +681,16 @@ int main(void)
     assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
     int key_reboots=reboots;
     ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(100);
-    assert(enabled==0 && !ui_menu_host_busy() && reboots==key_reboots);
+    assert(enabled==1 && ui_menu_host_busy() && reboots==key_reboots);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_DOUBLE,NULL);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL);
+    assert(enabled==1 && ui_menu_host_busy());
+    disable_error=ESP_FAIL;
+    tap(233,398);
+    assert(enabled==1 && ui_menu_host_busy()); /* 停服务失败时不能离页。 */
+    disable_error=ESP_OK;
+    tap(233,398);
+    assert(enabled==0 && !ui_menu_host_busy());
     assert(!lv_lib_sheet_is_home(sheet));
     ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(500);
     assert(lv_lib_sheet_is_home(sheet));
@@ -676,6 +743,7 @@ int main(void)
     puts("PASS transfer swipe lock, Cancel to Menu, success actions/countdowns and lifecycle cleanup");
     test_home_held_touch();
     test_charge_navigation();
+    test_transfer_event_protection();
     puts("ALL UI TESTS PASSED");
     return 0;
 }

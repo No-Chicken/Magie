@@ -19,6 +19,9 @@ extern "C" {
 #endif
 
 extern const lv_lib_pm_page_t ui_page_home;
+
+/* 快捷入口已点击、接收 View 尚在展开；此时也不能被充电页抢占。 */
+bool ui_page_home_transfer_pending(void);
 bool ui_page_home_is_locked(void);
 
 /**

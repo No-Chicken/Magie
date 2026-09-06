@@ -74,6 +74,8 @@ static void activate(ui_menu_id_t id)
     case UI_MENU_GAMES: ui_menu_host_push(&ui_menu_games_view); break;
     case UI_MENU_WEATHER: ui_menu_host_push(&ui_menu_weather_view); break;
     case UI_MENU_TRANSFER: ui_menu_host_push(&ui_menu_transfer_view); break;
+    case UI_MENU_POMODORO: ui_menu_host_push(&ui_menu_pomodoro_view); break;
+    case UI_MENU_CODEX_USAGE: ui_menu_host_push(&ui_menu_codex_usage_view); break;
     default: break;
     }
 }

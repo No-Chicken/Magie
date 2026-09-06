@@ -558,7 +558,7 @@ esp_err_t asset_store_erase_all(void)
         return ESP_ERR_NOT_FOUND;
     }
     /* 一个扇区就够：magic 在最前面，它不对就等于「没有素材」。后面的 payload
-       留着不管，下次写入会覆盖 —— 擦 11 MB 要好几秒，而且毫无必要。 */
+       留着不管，下次写入会覆盖 —— 擦整个素材分区要好几秒，而且毫无必要。 */
     esp_err_t err = esp_partition_erase_range(part, 0, ASSET_STORE_SECTOR);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "erase failed: %s", esp_err_to_name(err));

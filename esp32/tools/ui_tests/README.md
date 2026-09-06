@@ -17,6 +17,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/ui_tests/render_transf
 
 ## 覆盖与边界
 
+- `menu_service_tests` 直接编译三个菜单服务，替换单调时钟/随机源；验证番茄钟暂停继续、阶段轮次、时长边界和演示数据，不引入设备访问。
+- `test_menu_features.c` 把移植的三页接进真实 LVGL/Sheet，验证计时、运行中进入编辑暂停、取消保留、零值禁用、离页继续；实际 pointer 拖动滚轮、Codex 横向翻页和圆点点击；三页及编辑器从顶部横线下拉。三语言检查字体角色、动态文字字形和编辑按钮完整文案；八天气场景及销毁后旧像素/最后一帧保留。截图为 `ported_<page>_<language>.bmp`，语言编号 0/1/2 对应 EN/ZH/JA。
+- `test_font_pixels.c` 输出四字号全部字形的真实 LVGL 解码 A8 像素及度量到 `build/ui_tests/font_pixels.bin`。当前已按板测反馈恢复未压缩字体；1,440 字形基准 SHA256 为 `0fca2fa5724fc461b013e3c23ed66ced91f34c12945da95b8e654982fba0993b`。主机像素一致不能证明板上渲染正常；未来修改词条会改变输出，不能把旧 hash 当作新词条的固定基准。
+- 天气素材验证：`python -X utf8 components/ui/pages/menu/views/weather_art/generate.py --check`，比较 Git 原素材与 12 份 zlib 流解码后的像素（共 344,224 字节）；主机编译工程已锁定的同一份 zlib。
+
 - 实际 pointer 点击/横拖驱动循环轮播，侧边一步、首尾归位、白球按压缩小与恢复、退出后取消中心延迟动作。
 - 中心相邻两图标双向渐变，其他图标保持白色；中间态截图 `menu_gradient.bmp`。
 - 生产 Home/Panel 蓝牙按钮打开统一接收 View；导航中断取消待打开请求。搜索、两类接收、失败及成功状态禁止下拉；取消停止通道和轮询并回 Menu，Menu 恢复下拉。
@@ -29,7 +34,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/ui_tests/render_transf
 - 搜索区域像素检查：无蓝色尾迹，仅保留放大镜运动；删除圆点不改变其他控件坐标。
 - 历史状态隔离、两次轮询之间已经完成的短传输、固件/素材交替、重入以及 30 次创建/卸载/销毁。
 - 全部翻译通过四个字号角色选择后均有实际字形，菜单/传输的十个 iconfont 码点无缺失。
-- KEY 在 Home 逐层退出菜单；菜单里长按不锁定，纯 Home 长按建立触摸拦截层，触摸和短按保留锁定，再次长按解锁。传输成功页的 KEY 短按退出且不重启；锁定截图为 `home_locked.bmp`。
+- KEY 在 Home 逐层退出普通菜单；菜单里长按不锁定，纯 Home 长按建立触摸拦截层，触摸和短按保留锁定，再次长按解锁。接收页（含成功页）屏蔽三种 KEY，成功按钮和倒计时仍有效；锁定截图为 `home_locked.bmp`。
+- `test_ui_events.c` 从生产 `ui.c` 在 CMake 配置时提取事件处理和轮询实现，使用真实 `app_bridge` 事件类型，验证快捷入口展开期间插线不会抢占 Home；等待、连接、固件/素材接收和失败期间插拔电源、三种 KEY、真实手势及 15 秒空闲都不能离页。停止服务失败后取消留页，成功取消后恢复充电导航。
 - `test_system_pages.c` 验证关机文案在旋钮右侧居中，EN/ZH/JA 不重叠、英文完整单行；页面尚未成为 active screen 时，语言通知仍重译其自身控件，destroy 后通知无操作。截图为 `shutdown_en.bmp`、`shutdown_zh.bmp`。
 - 真实 `lv_lib_pm` 深层历史 → 空闲充电 → KEY 短按返回 Home 并清栈；插线充电保留原页面历史。KEY 分发在全局切屏加载期间不导航，充电页长按/双击不动作；重复进入不覆盖最初进入原因，非充电页调用充电返回为空操作。
 - `asset_picker_tests` 覆盖未选中禁删、左右浏览保留多选、按稳定素材身份删除、失败保留选择、外部目录变化退出、空目录、接收时禁止打开，以及页面销毁不触发关闭回调；截图为 `asset_picker_selected.bmp`。
