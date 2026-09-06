@@ -112,7 +112,7 @@ void test_subapp_navigation(void)
         /* A stationary long touch must no longer exit an app. */
         touch(65, 180, true); tick(1800); touch(65, 180, false);
         CHECK(!at_launcher() && lv_obj_get_scroll_y(sheet) == 932);
-        drag(65, 180, 0, 140);
+        drag(65, 320, 0, -140);
         CHECK(at_launcher());
         /* Next independent gesture can close the Launcher normally. */
         drag(233, 25, 0, 320);
@@ -121,20 +121,20 @@ void test_subapp_navigation(void)
         tick(100);
 
         open_app(apps[i]);
-        touch(233, 25, true);
-        touch(233, 90, true);
+        touch(65, 320, true);
+        touch(65, 250, true);
         CHECK(at_launcher());
-        for (int y = 110; y <= 410; y += 20) touch(233, y, true);
+        for (int y = 230; y >= 70; y -= 20) touch(65, y, true);
         tick(1200);
         CHECK(at_launcher());
-        touch(233, 410, false); tick(400);
+        touch(65, 70, false); tick(400);
         CHECK(at_launcher());
     }
 
     open_app(APP_ID_CODEX_USAGE);
-    drag(65, 220, 0, -80);
+    drag(65, 220, 0, 80);
     CHECK(!at_launcher() && lv_obj_get_scroll_y(sheet) == 932);
-    drag(65, 180, 0, 24);
+    drag(65, 180, 0, -24);
     CHECK(!at_launcher() && lv_obj_get_scroll_y(sheet) == 932);
     unsigned before = test_apps_command_count();
     drag(330, 233, -190, 0);
@@ -145,7 +145,7 @@ void test_subapp_navigation(void)
     drag(140, 233, 190, 0);
     CHECK(test_apps_command_count() == before + 1);
     CHECK(test_apps_last_command()->type == APP_UI_CMD_CODEX_USAGE_PREVIOUS_PAGE);
-    drag(65, 180, 0, 140); CHECK(at_launcher());
+    drag(65, 320, 0, -140); CHECK(at_launcher());
 
     app_ui_msg_t state = APP_UI_MSG_INITIALIZER(APP_ID_POMODORO, APP_UI_STATE_POMODORO);
     state.sequence = 100;
@@ -171,17 +171,19 @@ void test_subapp_navigation(void)
     CHECK(at_launcher());
 
     open_editor(&state);
-    drag(233, 25, 0, 180);
+    drag(45, 320, 0, -180);
     CHECK(at_launcher() && !ui_menu_host_back()); /* Swipe clears the whole editor stack. */
     CHECK(ui_menu_host_push(&ui_menu_settings_view) == ESP_OK);
-    drag(233, 25, 0, 180); CHECK(at_launcher());
+    tick(100);
+    drag(45, 320, 0, -180); CHECK(at_launcher());
     CHECK(ui_menu_host_push(&ui_menu_games_view) == ESP_OK);
-    drag(233, 25, 0, 180); CHECK(at_launcher());
+    tick(100);
+    drag(45, 320, 0, -180); CHECK(at_launcher());
 
     ui_page_home.destroy();
     lv_obj_clean(screen);
     lv_indev_delete(pointer);
     pointer = NULL;
     tick(100);
-    puts("PASS real pointer app background/handle return, release isolation, roller edits, Codex paging and KEY hierarchy");
+    puts("PASS real pointer upward app return, downward rejection, release isolation, roller edits, Codex paging and KEY hierarchy");
 }

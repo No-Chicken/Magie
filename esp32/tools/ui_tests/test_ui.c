@@ -175,6 +175,12 @@ static uint32_t icon_color(int index)
     lv_obj_t *label=lv_obj_get_child(lv_obj_get_child(track(),index),0);
     return lv_color_to_u32(lv_obj_get_style_text_color(label,0)) & 0xffffff;
 }
+static void drag_up(void)
+{
+    touch(45,345,true);
+    for (int y=325;y>=65;y-=20) touch(45,y,true);
+    touch(45,65,false); tick(600);
+}
 static void assert_label_glyphs(lv_obj_t *object)
 {
     if (lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN)) return;
@@ -405,10 +411,8 @@ int main(void)
     assert(resets==before);
     puts("PASS passing HOME while pressed does not reset child");
 
-    /* 子页第一次下滑回 Launcher，独立的第二次才交给 Sheet 返回 Home。 */
-    touch(233,25,true);
-    for (int y=45;y<=345;y+=20) touch(233,y,true);
-    touch(233,345,false); tick(600);
+    /* 子页上滑回 Launcher；之后独立下滑仍由 Sheet 返回 Home。 */
+    drag_up();
     assert(resets==before && !lv_lib_sheet_is_home(sheet));
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     drag_down();
@@ -548,7 +552,7 @@ int main(void)
     tick(1000); assert(enabled==0 && transfer_status_reads==stopped_reads);
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
-    /* 搜索、接收、失败、成功均禁止下拉；按钮取消仍只回 Menu。 */
+    /* 搜索、接收、失败、成功均禁止滑动退出；按钮取消仍只回 Menu。 */
     for(int firmware=0;firmware<2;firmware++) {
         lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
         tap(118,313); tick(500);
@@ -558,6 +562,7 @@ int main(void)
             asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=42,.total=100};
         tick(250); assert(lv_bar_get_value(transfer_widget(2))==42);
         drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+        drag_up(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
         tap(233,398);
         assert(enabled==0 && !ui_menu_host_busy());
         stopped_reads=transfer_status_reads;
@@ -566,6 +571,7 @@ int main(void)
     assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
     ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_FAILED,.err=ESP_FAIL};
     tick(250); drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+    drag_up(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
     assert_cancel_color(); tap(233,398);
     drag_down(); assert(lv_lib_sheet_is_home(sheet)); /* 退出后恢复 Menu 下拉。 */
 
@@ -587,6 +593,7 @@ int main(void)
         tick(300); /* 截稳定态图标；按钮倒计时仍从业务 SUCCESS 开始。 */
         snapshot(firmware ? "build/ui_tests/firmware_success.bmp" : "build/ui_tests/asset_success.bmp");
         drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
+        drag_up(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
         tick(1400);
         ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
         assert(strstr(action_text(),"s)"));
@@ -631,7 +638,7 @@ int main(void)
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+3)*150);
     tap(233,233); assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
-    drag_down(); assert(!lv_lib_sheet_is_home(sheet));
+    drag_up(); assert(!lv_lib_sheet_is_home(sheet));
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     drag_down(); assert(lv_lib_sheet_is_home(sheet));
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);

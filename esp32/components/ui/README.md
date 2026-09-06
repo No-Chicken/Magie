@@ -229,4 +229,4 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 
 旧 Launcher 的 app_registry、gesture_router、独立 UI apps/controller、设置浮层、动画及专用资产/字体已经删除；不能重新导入旧 UI 路径。AppBridge 只保留空的数值槽，保证其他消息编号和 464 字节消息 ABI 不变。迁入功能和删除明细见仓库 docs/handover/2026-09-06-launcher-retirement.md。
 
-子 App 的字体、图片和配置契约由 subapps 模块管理，main 不加载 App 字体来绘制入口图标。main 保留非压缩字形和双 draw unit；子 App 的 zlib 字体资源仅在进入前展开，绘制线程只读普通字形。下滑子 App 背景/handle 返回 Launcher 根；再次独立下滑回 Home，KEY 保持逐级返回，滚轮起手保留编辑手势。
+子 App 的字体、图片和配置契约由 subapps 模块管理，main 不加载 App 字体来绘制入口图标。main 保留非压缩字形和双 draw unit；子 App 的 zlib 字体资源仅在进入前展开，绘制线程只读普通字形。上滑子 App 背景返回 Launcher 根；根独立下滑回 Home，KEY 保持逐级返回，滚轮起手保留编辑手势。

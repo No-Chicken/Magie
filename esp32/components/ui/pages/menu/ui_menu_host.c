@@ -94,11 +94,11 @@ static void pointer_cb(lv_event_t *e)
             lv_indev_get_point(indev, &point);
             int32_t dx = abs((int)(point.x - s_press.x));
             int32_t dy = point.y - s_press.y;
-            /* Once horizontal/upward intent is clear, never reinterpret this
+            /* Once horizontal/downward intent is clear, never reinterpret this
              * press as Back. Codex retains its own horizontal pointer route. */
-            if ((dx >= 12 && dx > abs((int)dy)) || dy <= -12) {
+            if ((dx >= 12 && dx > abs((int)dy)) || dy >= 12) {
                 s_swipe_tracking = false;
-            } else if (dy >= 48 && dy > dx * 2) {
+            } else if (dy <= -48 && -dy > dx * 2) {
                 s_swipe_tracking = false;
                 lv_indev_wait_release(indev);
                 s_return_pending = lv_async_call(return_to_launcher, NULL) == LV_RESULT_OK;
@@ -267,7 +267,7 @@ void ui_menu_host_reset(void)
 bool ui_menu_host_return_to_launcher(void)
 {
     if (!s_active || !current() || current()->busy || current()->block_swipe) return false;
-    /* Unlike KEY Back, a downward swipe closes the complete App/editor stack.
+    /* Unlike KEY Back, an upward swipe closes the complete App/editor stack.
      * Preserve the root's selected item and keep the Sheet at BOTTOM. */
     for (lv_indev_t *indev = lv_indev_get_next(NULL); indev; indev = lv_indev_get_next(indev))
         if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER &&
