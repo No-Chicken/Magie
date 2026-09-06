@@ -916,7 +916,7 @@ static void test_pomodoro_task_commands_are_value_only(void)
 
     command.type = APP_UI_CMD_POMODORO_START;
     assert(task_pomodoro_handle_command(&task, &command, 100U));
-    assert(task_pomodoro_tick(&task, 600U));
+    assert(!task_pomodoro_tick(&task, 600U));
     assert(task_pomodoro_take_state(&task, 600U, &message));
     assert(message.payload.pomodoro.remaining_seconds == 1U);
 
@@ -1479,8 +1479,48 @@ static void test_wallpaper_playback_handshake_is_sequence_matched(void)
            APP_UI_WALLPAPER_PLAYBACK_NONE);
 }
 
+static void test_pomodoro_only_publishes_visible_seconds_and_commands(void)
+{
+    task_pomodoro_t task;
+    app_ui_msg_t message;
+    app_ui_command_t command = APP_UI_COMMAND_INITIALIZER(
+        APP_ID_POMODORO, APP_UI_CMD_POMODORO_START);
+    task_pomodoro_init(&task, 0);
+    assert(task_pomodoro_take_state(&task, 0, &message));
+    assert(task_pomodoro_handle_command(&task, &command, 0));
+    assert(task_pomodoro_take_state(&task, 0, &message));
+    for (uint64_t now = 20; now < 1000; now += 20) {
+        assert(!task_pomodoro_tick(&task, now));
+        assert(!task_pomodoro_take_state(&task, now, &message));
+        assert(task.state.remaining_ms == POMODORO_FOCUS_MS - now);
+    }
+    assert(task_pomodoro_tick(&task, 1000));
+    assert(task_pomodoro_take_state(&task, 1000, &message));
+    assert(message.payload.pomodoro.remaining_seconds == 1499);
+    command.type = APP_UI_CMD_POMODORO_PAUSE;
+    assert(task_pomodoro_handle_command(&task, &command, 1020));
+    assert(task_pomodoro_take_state(&task, 1020, &message));
+    assert(!message.payload.pomodoro.running);
+    /* An already-paused command must still acknowledge the editor. */
+    assert(task_pomodoro_handle_command(&task, &command, 1040));
+    assert(task_pomodoro_take_state(&task, 1040, &message));
+    command.type = APP_UI_CMD_POMODORO_SET_DURATION;
+    command.payload.pomodoro_duration.phase = POMODORO_PHASE_FOCUS;
+    command.payload.pomodoro_duration.seconds = 1;
+    assert(task_pomodoro_handle_command(&task, &command, 1040));
+    assert(task_pomodoro_take_state(&task, 1040, &message));
+    command.type = APP_UI_CMD_POMODORO_START;
+    assert(task_pomodoro_handle_command(&task, &command, 1040));
+    assert(task_pomodoro_take_state(&task, 1040, &message));
+    assert(task_pomodoro_tick(&task, 2040));
+    assert(task_pomodoro_take_state(&task, 2040, &message));
+    assert(message.payload.pomodoro.phase == POMODORO_PHASE_SHORT_BREAK);
+    assert(!message.payload.pomodoro.running);
+}
+
 int main(void)
 {
+    test_pomodoro_only_publishes_visible_seconds_and_commands();
     test_weather_random_provider_generates_each_condition();
     test_weather_theme_is_derived_from_condition();
     test_weather_cache_is_atomic_and_bounded();

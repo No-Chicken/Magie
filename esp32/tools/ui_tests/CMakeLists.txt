@@ -7,10 +7,6 @@ set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
 add_subdirectory("${REPO}/managed_components/lvgl__lvgl" lvgl)
-set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
-set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
-set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
-add_subdirectory("${REPO}/managed_components/espressif__zlib/zlib" zlib)
 set(UI "${REPO}/components/ui")
 add_executable(ui_tests
     test_ui.c
@@ -22,7 +18,6 @@ add_executable(ui_tests
     ${UI}/subapps/pomodoro/ui_menu_pomodoro.c
     ${UI}/subapps/codex_usage/ui_menu_codex_usage.c
     ${UI}/subapps/weather/ui_menu_weather.c
-    ${UI}/subapps/weather/weather_art/weather_art.c
     test_system_pages.c
     home_service_stubs.c
     ${UI}/pages/system/ui_page_shutdown.c
@@ -57,7 +52,7 @@ target_include_directories(ui_tests PRIVATE shims
     ${REPO}/components/app_bridge/include
     ${UI} ${UI}/common ${UI}/fonts ${UI}/pages
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include)
-target_link_libraries(ui_tests PRIVATE lvgl ZLIB::ZLIBSTATIC)
+target_link_libraries(ui_tests PRIVATE lvgl)
 
 add_executable(asset_picker_tests test_asset_picker.c
     ${UI}/pages/gif/ui_page_gif.c ${UI}/common/lv_lib_pm.c

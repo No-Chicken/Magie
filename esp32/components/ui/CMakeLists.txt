@@ -25,7 +25,6 @@ idf_component_register(
         "subapps/pomodoro/ui_menu_pomodoro.c"
         "subapps/codex_usage/ui_menu_codex_usage.c"
         "subapps/weather/ui_menu_weather.c"
-        "subapps/weather/weather_art/weather_art.c"
         "pages/menu/views/ui_menu_transfer.c"
         "fonts/ui_font_iconfont96.c"
         "fonts/font_cjk_48.c"
@@ -50,4 +49,4 @@ idf_component_register(
     # offset」的地方。都不出现在 ui 的任何公开头文件里 —— ui_wallpaper.h 对外只给
     # lv_image_dsc_t。
     # esp_timer 同理：GIF 页用 esp_timer_get_time() 当播放节奏的基准时钟。
-    PRIV_REQUIRES gif_player asset_store esp_timer espressif__zlib)
+    PRIV_REQUIRES gif_player asset_store esp_timer)

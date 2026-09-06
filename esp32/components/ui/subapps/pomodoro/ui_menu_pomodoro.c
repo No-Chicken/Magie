@@ -6,16 +6,15 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Original Pomodoro palette and geometry; moved down 18 px for main's handle. */
+/* Native monochrome geometry; MenuHost owns the handle and navigation. */
 enum {
-    BACKGROUND = 0x080D18, TRACK = 0x24354F, CARD = 0x17243A,
-    FOCUS = 0xFF6B4A, BREAK = 0x66E3FF, SECONDARY = 0xAAB8CC,
-    TASK = 0xD8E5F7, MAIN_OFFSET = 18,
+    BACKGROUND = 0x000000, TRACK = 0x303030, CARD = 0x222222,
+    FOCUS = 0xFFFFFF, SECONDARY = 0x9A9A9A,
 };
 
 static struct {
     lv_obj_t *surface, *title, *status, *arc, *timer, *timer_hit;
-    lv_obj_t *ordinal, *task, *primary, *primary_label, *reset, *dots[4];
+    lv_obj_t *ordinal, *primary, *primary_label, *reset;
     lv_obj_t *panel, *settings_title, *hint, *digits[4], *save, *save_label;
     lv_obj_t *cancel, *cancel_label, *colon;
     app_ui_msg_t state;
@@ -30,6 +29,11 @@ static struct {
 static app_ui_msg_t s_editor_seed;
 static bool s_seed_pending;
 static const ui_menu_view_t duration_view;
+
+static void set_text(lv_obj_t *obj, const char *text)
+{
+    if (strcmp(lv_label_get_text(obj), text) != 0) lv_label_set_text(obj, text);
+}
 
 static void plain(lv_obj_t *obj)
 {
@@ -63,14 +67,16 @@ static void style_button(lv_obj_t *obj, int32_t width, int32_t height,
     lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
     lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(obj, LV_OPA_30, LV_STATE_DISABLED);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(TRACK), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(color == FOCUS ? 0xCCCCCC : 0x555555),
+                              LV_STATE_PRESSED);
     lv_obj_set_style_shadow_width(obj, 0, 0);
     if (!icon) {
         lv_obj_t *caption = lv_obj_get_child(obj, 0);
         lv_obj_set_width(caption, width - 12);
         lv_label_set_long_mode(caption, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_color(caption, lv_color_white(), 0);
+        lv_obj_set_style_text_color(caption,
+            color == FOCUS ? lv_color_black() : lv_color_white(), 0);
         lv_obj_center(caption);
     }
 }
@@ -86,9 +92,16 @@ static void arc_value(void *obj, int32_t value) { lv_arc_set_value(obj, value); 
 
 static void progress(int32_t value)
 {
-    if (s.arc_initialized && s.arc_target == value) return;
+    if (s.arc_initialized && s.arc_target == value) {
+        if (!s.state.payload.pomodoro.running && lv_anim_get(s.arc, arc_value)) {
+            lv_anim_delete(s.arc, arc_value);
+            lv_arc_set_value(s.arc, value);
+        }
+        return;
+    }
     s.arc_target = value;
-    if (!s.arc_initialized || s.editing) {
+    lv_anim_delete(s.arc, arc_value);
+    if (!s.arc_initialized || !s.state.payload.pomodoro.running) {
         s.arc_initialized = true;
         lv_arc_set_value(s.arc, value);
         return;
@@ -118,54 +131,42 @@ static void duration_validity(lv_event_t *e)
     bool valid = s.ready && selected_seconds() > 0;
     if (valid) lv_obj_remove_state(s.save, LV_STATE_DISABLED);
     else lv_obj_add_state(s.save, LV_STATE_DISABLED);
-    lv_label_set_text(s.hint, lv_i18n_get(!s.ready ? LV_I18N_APPS_LOADING :
+    set_text(s.hint, lv_i18n_get(!s.ready ? LV_I18N_APPS_LOADING :
         valid ? LV_I18N_APPS_POMODORO_SWIPE_DIGITS : LV_I18N_APPS_MIN_SECOND));
 }
 
 static void render(void)
 {
     if (!s.surface) return;
-    lv_label_set_text(s.title, lv_i18n_get(LV_I18N_MENU_POMODORO));
-    lv_label_set_text(s.task, lv_i18n_get(LV_I18N_APPS_POMODORO_TASK));
+    if (s.editing) {
+        set_text(s.settings_title, lv_i18n_get(LV_I18N_APPS_POMODORO_SET_DURATION));
+        set_text(s.save_label, lv_i18n_get(LV_I18N_APPS_POMODORO_CONFIRM));
+        set_text(s.cancel_label, lv_i18n_get(LV_I18N_TRANSFER_CANCEL));
+        duration_validity(NULL);
+        return;
+    }
+    set_text(s.title, lv_i18n_get(LV_I18N_MENU_POMODORO));
     const app_ui_pomodoro_state_t *p = &s.state.payload.pomodoro;
-    uint32_t accent = p->phase == 0 ? FOCUS : BREAK;
     if (s.has_state) {
         char text[64];
         snprintf(text, sizeof(text), "%02lu:%02lu", (unsigned long)p->remaining_seconds / 60,
                  (unsigned long)p->remaining_seconds % 60);
-        lv_label_set_text(s.timer, text);
+        set_text(s.timer, text);
         unsigned ordinal = p->focus_ordinal < 1 ? 1 : p->focus_ordinal > 4 ? 4 : p->focus_ordinal;
         snprintf(text, sizeof(text), lv_i18n_get(LV_I18N_APPS_POMODORO_SESSION), ordinal);
-        lv_label_set_text(s.ordinal, text);
-        lv_label_set_text(s.status, lv_i18n_get(p->phase == 2 ? LV_I18N_APPS_LONG_BREAK :
+        set_text(s.ordinal, text);
+        set_text(s.status, lv_i18n_get(p->phase == 2 ? LV_I18N_APPS_LONG_BREAK :
             p->phase == 1 ? LV_I18N_APPS_BREAK : p->running ?
             LV_I18N_APPS_POMODORO_FOCUSING : LV_I18N_APPS_POMODORO_READY));
         uint64_t percent = p->duration_seconds ?
             ((uint64_t)p->remaining_seconds * 100 + p->duration_seconds - 1) / p->duration_seconds : 0;
         progress(percent > 100 ? 100 : (int32_t)percent);
-        for (unsigned i = 0; i < 4; ++i) {
-            lv_obj_set_style_bg_color(s.dots[i], lv_color_hex(accent), 0);
-            lv_obj_set_style_bg_opa(s.dots[i], i < ordinal ? LV_OPA_COVER : LV_OPA_30, 0);
-        }
     } else {
-        lv_label_set_text(s.status, lv_i18n_get(LV_I18N_APPS_LOADING));
-        lv_label_set_text(s.timer, "--:--");
-        lv_label_set_text(s.ordinal, "");
+        set_text(s.status, lv_i18n_get(LV_I18N_APPS_LOADING));
+        set_text(s.timer, "--:--");
+        set_text(s.ordinal, "");
     }
-    lv_label_set_text(s.primary_label, lv_i18n_get(p->running ? LV_I18N_APPS_PAUSE : LV_I18N_APPS_START));
-    lv_obj_set_style_arc_color(s.arc, lv_color_hex(accent), LV_PART_INDICATOR);
-    lv_obj_set_style_text_color(s.status, lv_color_hex(accent), 0);
-    lv_obj_set_style_bg_color(s.primary, lv_color_hex(accent), 0);
-    if (s.editing && s.panel) {
-        lv_label_set_text(s.settings_title, lv_i18n_get(LV_I18N_APPS_POMODORO_SET_DURATION));
-        lv_label_set_text(s.save_label, lv_i18n_get(LV_I18N_APPS_POMODORO_CONFIRM));
-        lv_label_set_text(s.cancel_label, lv_i18n_get(LV_I18N_TRANSFER_CANCEL));
-        accent = s.edit_phase == 0 ? FOCUS : BREAK;
-        for (unsigned i = 0; i < 4; ++i)
-            lv_obj_set_style_bg_color(s.digits[i], lv_color_hex(accent), LV_PART_SELECTED);
-        lv_obj_set_style_bg_color(s.save, lv_color_hex(accent), 0);
-        duration_validity(NULL);
-    }
+    set_text(s.primary_label, lv_i18n_get(p->running ? LV_I18N_APPS_PAUSE : LV_I18N_APPS_START));
 }
 
 void ui_menu_pomodoro_state(const app_ui_msg_t *m)
@@ -234,7 +235,7 @@ static void cancel(lv_event_t *e)
         ui_menu_host_pop();
 }
 
-static void create_main(lv_obj_t *parent)
+static void create_surface(lv_obj_t *parent)
 {
     s.surface = lv_obj_create(parent);
     plain(s.surface);
@@ -245,41 +246,52 @@ static void create_main(lv_obj_t *parent)
     lv_obj_set_style_clip_corner(s.surface, true, 0);
     lv_obj_set_style_bg_color(s.surface, lv_color_hex(BACKGROUND), 0);
     lv_obj_set_style_bg_opa(s.surface, LV_OPA_COVER, 0);
-    s.title = label(s.surface, "", UI_FONT_ROLE_TITLE, 0xFFFFFF, 260, 25 + MAIN_OFFSET);
+}
+
+static void create_main(lv_obj_t *parent)
+{
+    create_surface(parent);
+    s.title = label(s.surface, "", UI_FONT_ROLE_TITLE, 0xFFFFFF, 346, 60);
     ui_i18n_tag(s.title, LV_I18N_MENU_POMODORO, UI_FONT_ROLE_TITLE);
-    s.status = label(s.surface, "", UI_FONT_ROLE_CAPTION, FOCUS, 240, 68 + MAIN_OFFSET);
+    s.status = label(s.surface, "", UI_FONT_ROLE_CAPTION, SECONDARY, 306, 111);
     s.arc = lv_arc_create(s.surface);
-    lv_obj_set_size(s.arc, 258, 258);
-    lv_obj_align(s.arc, LV_ALIGN_TOP_MID, 0, 92 + MAIN_OFFSET);
+    lv_obj_set_size(s.arc, 232, 232);
+    lv_obj_align(s.arc, LV_ALIGN_TOP_MID, 0, 143);
     lv_obj_remove_flag(s.arc, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_style(s.arc, NULL, LV_PART_KNOB | LV_STATE_ANY);
     lv_arc_set_range(s.arc, 0, 100);
     lv_arc_set_rotation(s.arc, 270);
     lv_arc_set_bg_angles(s.arc, 0, 360);
     lv_arc_set_value(s.arc, 100);
-    lv_obj_set_style_arc_width(s.arc, 16, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(s.arc, 16, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(s.arc, 14, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s.arc, 14, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(s.arc, lv_color_hex(TRACK), LV_PART_MAIN);
     lv_obj_set_style_arc_color(s.arc, lv_color_hex(FOCUS), LV_PART_INDICATOR);
     lv_obj_set_style_arc_opa(s.arc, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_arc_rounded(s.arc, true, LV_PART_MAIN);
-    lv_obj_set_style_arc_rounded(s.arc, true, LV_PART_INDICATOR);
-    s.timer = label(s.surface, "--:--", UI_FONT_ROLE_MENU_TITLE, 0xFFFFFF, 250, 168 + MAIN_OFFSET);
+    lv_obj_set_style_arc_rounded(s.arc, false, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(s.arc, false, LV_PART_INDICATOR);
+    lv_obj_t *dial = lv_obj_create(s.surface);
+    lv_obj_remove_style_all(dial);
+    lv_obj_remove_flag(dial, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(dial, 188, 188);
+    lv_obj_align(dial, LV_ALIGN_TOP_MID, 0, 165);
+    lv_obj_set_style_radius(dial, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(dial, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(dial, LV_OPA_COVER, 0);
+    s.timer = label(s.surface, "--:--", UI_FONT_ROLE_MENU_TITLE, 0x000000, 246, 219);
     s.timer_hit = lv_obj_create(s.surface);
     plain(s.timer_hit);
-    lv_obj_set_size(s.timer_hit, 260, 74);
-    lv_obj_align(s.timer_hit, LV_ALIGN_TOP_MID, 0, 158 + MAIN_OFFSET);
+    lv_obj_set_size(s.timer_hit, 188, 110);
+    lv_obj_align(s.timer_hit, LV_ALIGN_TOP_MID, 0, 195);
     lv_obj_set_style_bg_opa(s.timer_hit, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(s.timer_hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s.timer_hit, edit_duration, LV_EVENT_CLICKED, NULL);
-    s.ordinal = label(s.surface, "", UI_FONT_ROLE_CAPTION, SECONDARY, 240, 242 + MAIN_OFFSET);
-    s.task = label(s.surface, "", UI_FONT_ROLE_BODY, TASK, 250, 278 + MAIN_OFFSET);
-    ui_i18n_tag(s.task, LV_I18N_APPS_POMODORO_TASK, UI_FONT_ROLE_BODY);
+    s.ordinal = label(s.surface, "", UI_FONT_ROLE_CAPTION, 0x444444, 188, 280);
     s.primary = ui_button(s.surface, LV_I18N_APPS_START, toggle, NULL);
-    style_button(s.primary, 158, 52, -34, 354 + MAIN_OFFSET, FOCUS, false);
+    style_button(s.primary, 152, 56, -38, 383, FOCUS, false);
     s.primary_label = lv_obj_get_child(s.primary, 0);
     s.reset = lv_button_create(s.surface);
-    style_button(s.reset, 52, 52, 93, 354 + MAIN_OFFSET, CARD, true);
+    style_button(s.reset, 56, 56, 82, 383, TRACK, true);
     lv_obj_add_event_cb(s.reset, reset, LV_EVENT_CLICKED, NULL);
     lv_obj_t *arc = lv_arc_create(s.reset);
     lv_obj_set_size(arc, 26, 26);
@@ -291,25 +303,22 @@ static void create_main(lv_obj_t *parent)
     lv_arc_set_value(arc, 76);
     lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_arc_width(arc, 3, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(arc, lv_color_hex(TASK), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(arc, lv_color_white(), LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(arc, true, LV_PART_INDICATOR);
-    lv_obj_t *tip = lv_obj_create(s.reset);
-    plain(tip);
-    lv_obj_remove_flag(tip, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(tip, 6, 6);
-    lv_obj_align(tip, LV_ALIGN_CENTER, 8, -8);
-    lv_obj_set_style_radius(tip, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(tip, lv_color_hex(TASK), 0);
-    for (unsigned i = 0; i < 4; ++i) {
-        s.dots[i] = lv_obj_create(s.surface);
-        plain(s.dots[i]);
-        lv_obj_remove_flag(s.dots[i], LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_size(s.dots[i], 9, 9);
-        lv_obj_align(s.dots[i], LV_ALIGN_TOP_MID, (int32_t)i * 22 - 33, 428 + MAIN_OFFSET);
-        lv_obj_set_style_radius(s.dots[i], LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(s.dots[i], lv_color_hex(FOCUS), 0);
-        lv_obj_set_style_bg_opa(s.dots[i], i == 0 ? LV_OPA_COVER : LV_OPA_30, 0);
-    }
+    static const lv_point_precise_t arrow[] = {{0, 0}, {0, 7}, {7, 7}};
+    lv_obj_t *tip = lv_line_create(s.reset);
+    lv_line_set_points(tip, arrow, 3);
+    lv_obj_align(tip, LV_ALIGN_CENTER, -9, -5);
+    lv_obj_set_style_line_width(tip, 3, 0);
+    lv_obj_set_style_line_color(tip, lv_color_white(), 0);
+    lv_obj_set_style_line_rounded(tip, true, 0);
+}
+
+static void align_editor_colon(void)
+{
+    lv_obj_update_layout(s.panel);
+    lv_obj_align(s.colon, LV_ALIGN_TOP_MID, 0, lv_obj_get_y(s.digits[0]) +
+        (lv_obj_get_height(s.digits[0]) - lv_obj_get_height(s.colon)) / 2);
 }
 
 static void create_editor(void)
@@ -321,18 +330,18 @@ static void create_editor(void)
     lv_obj_set_style_radius(overlay, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_clip_corner(overlay, true, 0);
     lv_obj_set_style_bg_color(overlay, lv_color_hex(BACKGROUND), 0);
-    lv_obj_set_style_bg_opa(overlay, LV_OPA_80, 0);
+    lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
     s.panel = lv_obj_create(overlay);
     plain(s.panel);
-    lv_obj_set_size(s.panel, 340, 300);
-    lv_obj_center(s.panel);
-    lv_obj_set_style_radius(s.panel, 32, 0);
-    lv_obj_set_style_bg_color(s.panel, lv_color_hex(CARD), 0);
+    lv_obj_set_size(s.panel, 340, 370);
+    lv_obj_align(s.panel, LV_ALIGN_TOP_MID, 0, 50);
+    lv_obj_set_style_radius(s.panel, 0, 0);
+    lv_obj_set_style_bg_color(s.panel, lv_color_hex(BACKGROUND), 0);
     lv_obj_set_style_bg_opa(s.panel, LV_OPA_COVER, 0);
-    s.settings_title = label(s.panel, "", UI_FONT_ROLE_TITLE, 0xFFFFFF, 310, 18);
+    s.settings_title = label(s.panel, "", UI_FONT_ROLE_TITLE, 0xFFFFFF, 330, 10);
     ui_i18n_tag(s.settings_title, LV_I18N_APPS_POMODORO_SET_DURATION, UI_FONT_ROLE_TITLE);
-    s.colon = label(s.panel, ":", UI_FONT_ROLE_TITLE, 0xFFFFFF, 24, 99);
-    s.hint = label(s.panel, "", UI_FONT_ROLE_CAPTION, SECONDARY, 310, 204);
+    s.colon = label(s.panel, ":", UI_FONT_ROLE_TITLE, 0xFFFFFF, 24, 152);
+    s.hint = label(s.panel, "", UI_FONT_ROLE_CAPTION, SECONDARY, 310, 256);
     const ui_font_variant_t *roller_font = ui_font_get(UI_FONT_ROLE_BODY);
     static const int32_t x[] = {-99, -37, 37, 99};
     for (unsigned i = 0; i < 4; ++i) {
@@ -345,15 +354,16 @@ static void create_editor(void)
                              "0\n1\n2\n3\n4\n5\n6\n7\n8\n9", LV_ROLLER_MODE_INFINITE);
         lv_roller_set_visible_row_count(r, 3);
         lv_obj_set_width(r, 54);
-        lv_obj_align(r, LV_ALIGN_TOP_MID, x[i], 58);
+        lv_obj_align(r, LV_ALIGN_TOP_MID, x[i], 111);
         lv_obj_set_style_border_width(r, 0, LV_PART_MAIN);
         lv_obj_set_style_radius(r, 16, LV_PART_MAIN);
         lv_obj_set_style_bg_color(r, lv_color_hex(BACKGROUND), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(r, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_text_color(r, lv_color_hex(SECONDARY), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(r, LV_OPA_COVER, LV_PART_SELECTED);
-        lv_obj_set_style_text_color(r, lv_color_white(), LV_PART_SELECTED);
-        lv_obj_set_style_anim_duration(r, 320, 0);
+        lv_obj_set_style_bg_color(r, lv_color_white(), LV_PART_SELECTED);
+        lv_obj_set_style_text_color(r, lv_color_black(), LV_PART_SELECTED);
+        lv_obj_set_style_anim_duration(r, 180, 0);
         lv_obj_add_flag(r, LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
         lv_obj_set_scroll_snap_y(r, LV_SCROLL_SNAP_CENTER);
         lv_obj_add_state(r, LV_STATE_DISABLED);
@@ -362,12 +372,13 @@ static void create_editor(void)
         lv_obj_add_event_cb(r, duration_validity, LV_EVENT_PRESS_LOST, NULL);
     }
     s.cancel = ui_button(s.panel, LV_I18N_TRANSFER_CANCEL, cancel, NULL);
-    style_button(s.cancel, 136, 48, -74, 234, TRACK, false);
+    style_button(s.cancel, 136, 56, -74, 314, TRACK, false);
     s.cancel_label = lv_obj_get_child(s.cancel, 0);
     s.save = ui_button(s.panel, LV_I18N_APPS_POMODORO_CONFIRM, save_duration, NULL);
-    style_button(s.save, 136, 48, 74, 234, FOCUS, false);
+    style_button(s.save, 136, 56, 74, 314, FOCUS, false);
     s.save_label = lv_obj_get_child(s.save, 0);
     lv_obj_add_state(s.save, LV_STATE_DISABLED);
+    align_editor_colon();
 }
 
 static esp_err_t build(lv_obj_t *parent)
@@ -391,7 +402,7 @@ static esp_err_t duration_build(lv_obj_t *parent)
         s.min_sequence = s.state.sequence + 1U;
     }
     s_seed_pending = false;
-    create_main(parent);
+    create_surface(parent);
     create_editor();
     render();
     send(APP_UI_CMD_OPEN_APP);
@@ -421,10 +432,12 @@ static void notify(int id, const void *data)
     (void)data;
     if (id != UI_NOTIFY_LANG_CHANGED || !s.surface) return;
     ui_retranslate(s.surface);
-    ui_apply_font(s.status, UI_FONT_ROLE_CAPTION);
-    ui_apply_font(s.timer, UI_FONT_ROLE_MENU_TITLE);
-    ui_apply_font(s.ordinal, UI_FONT_ROLE_CAPTION);
-    ui_apply_font(s.primary_label, UI_FONT_ROLE_BODY);
+    if (!s.editing) {
+        ui_apply_font(s.status, UI_FONT_ROLE_CAPTION);
+        ui_apply_font(s.timer, UI_FONT_ROLE_MENU_TITLE);
+        ui_apply_font(s.ordinal, UI_FONT_ROLE_CAPTION);
+        ui_apply_font(s.primary_label, UI_FONT_ROLE_BODY);
+    }
     if (s.editing) {
         ui_apply_font(s.colon, UI_FONT_ROLE_TITLE);
         ui_apply_font(s.hint, UI_FONT_ROLE_CAPTION);
@@ -436,6 +449,7 @@ static void notify(int id, const void *data)
             lv_obj_set_style_text_line_space(s.digits[i], roller_font->line_space, LV_PART_SELECTED);
             lv_roller_set_visible_row_count(s.digits[i], 3);
         }
+        align_editor_colon();
     }
     render();
 }

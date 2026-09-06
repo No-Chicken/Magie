@@ -18,7 +18,14 @@ bool task_pomodoro_tick(task_pomodoro_t *task, uint64_t now_ms)
     if (task == NULL) {
         return false;
     }
-    bool changed = pomodoro_state_advance(&task->state, now_ms);
+    /* The domain keeps millisecond precision; the View only displays seconds.
+       Commands still mark dirty independently, including paused editor ACKs. */
+    const uint32_t seconds = (task->state.remaining_ms + 999U) / 1000U;
+    const pomodoro_phase_t phase = task->state.phase;
+    const bool running = task->state.running;
+    (void)pomodoro_state_advance(&task->state, now_ms);
+    bool changed = seconds != (task->state.remaining_ms + 999U) / 1000U ||
+                   phase != task->state.phase || running != task->state.running;
     changed = pomodoro_state_hold_update(&task->state, now_ms) || changed;
     if (!changed) {
         return false;

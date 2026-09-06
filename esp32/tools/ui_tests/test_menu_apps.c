@@ -67,7 +67,7 @@ static lv_obj_t *find_shape(lv_obj_t *p, int width, int height, bool is_button)
 static void click_timer(lv_obj_t *p)
 {
     lv_obj_update_layout(p);
-    lv_obj_t *target = find_shape(p, 260, 74, false);
+    lv_obj_t *target = find_shape(p, 188, 110, false);
     assert(target);
     lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
 }
@@ -185,7 +185,7 @@ static void test_pomodoro_commands(void (*capture)(const char *))
     assert(last_command()->type == APP_UI_CMD_POMODORO_PAUSE);
     pm.sequence++; pm.payload.pomodoro.running = 0; ui_subapps_state(&pm);
     lv_obj_update_layout(p);
-    lv_obj_t *reset = find_shape(p, 52, 52, true);
+    lv_obj_t *reset = find_shape(p, 56, 56, true);
     assert(reset);
     lv_obj_send_event(reset, LV_EVENT_CLICKED, NULL);
     assert(last_command()->type == APP_UI_CMD_POMODORO_RESET);
@@ -254,7 +254,7 @@ static void test_pomodoro_commands(void (*capture)(const char *))
     ui_menu_host_set_active(false);
     before = count;
     lv_obj_send_event(find_button(p, LV_I18N_APPS_START), LV_EVENT_CLICKED, NULL);
-    lv_obj_update_layout(p); reset = find_shape(p, 52, 52, true); assert(reset);
+    lv_obj_update_layout(p); reset = find_shape(p, 56, 56, true); assert(reset);
     lv_obj_send_event(reset, LV_EVENT_CLICKED, NULL);
     click_timer(p);
     assert(count == before);
@@ -302,5 +302,5 @@ void test_menu_apps(void (*capture)(const char *))
     test_pomodoro_visual(capture);
     test_weather_visual(capture);
     test_codex_visual(capture, last_command, command_count);
-    puts("PASS three restored Menu apps: business and visual regression");
+    puts("PASS three monochrome Menu apps: business and visual regression");
 }
