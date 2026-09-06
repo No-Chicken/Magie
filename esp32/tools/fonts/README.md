@@ -14,8 +14,8 @@ unused large glyphs four times in the 2 MiB slot. Add new App keys to the role
 that renders them. UI snapshots check actual visible text, font and line spacing.
 `-IncludeSubappText -OutputDirectory <path>` generates a full CSV reference.
 
-There is no private App font API, Noto font, packed glyph loader or font heap
-allocation. Keep LV_USE_FONT_COMPRESSED disabled: main has two draw units and
+There is no private App font API, Noto font, packed glyph loader or private font
+initialization allocation. Keep LV_USE_FONT_COMPRESSED disabled: main has two draw units and
 LVGL 9.5's compressed fmt_txt decoder shares mutable RLE state.
 
 `tools/font_storage_tests` compares every current glyph against the full ordinary
@@ -24,4 +24,4 @@ FONT_REFERENCE_DIR and MAIN_FONT_REFERENCE_DIR. Tests verify metrics/pixels and
 two concurrent threads using the actual LVGL decoder. Original main references
 can be exported with `git show f2dce41:esp32/components/ui/fonts/font_cjk_N.c`.
 The old allocation-failure tests were removed together with their font loader;
-no font allocation path remains to exercise.
+no private font-loader allocation path remains to exercise.
