@@ -47,13 +47,20 @@ uses `ui_font_get(BODY)` for both main and selected parts. No private font API,
 font resource loader or allocation remains. English uses Montserrat and CJK
 uses Deng, exactly as main selects them.
 
-`weather/weather_art` contains only Weather's original pixel assets, stored as
-independent lossless zlib streams. Weather owns decoded pixels for each view;
-they remain alive until the actual LVGL deletion callback, including outgoing
-screen animations. Animations stop on destroy. No other subapp or main page
-owns these buffers.
+Weather uses eight small native LVGL icons made from circles, rounded shapes
+and lines. The private `weather_art` pixel assets and zlib loader are removed.
+Only condition changes animate, for 180 ms and 8 px, with at most two 80 px icon
+containers. Icon deletion clears View pointers; destroy cancels every icon
+animation before the Host eventually deletes its widgets. There is no idle
+decoration animation or decoded image buffer.
 
-Run `python path/to/subapps/weather/weather_art/generate.py --check` from any
-directory to verify the checked-in streams and manifest against source revision
-`88c6ab1`. The script locates its assets with `__file__` and runs Git from that
-directory, so the source lookup remains valid after this move.
+Pomodoro uses a 232 px progress ring with 14 px width and a static 188 px white
+dial. Quota uses a 240 x 6 progress bar. Both deduplicate label writes and stop
+their finite animations when paused, hidden or destroyed as appropriate.
+The Pomodoro task keeps millisecond time internally but publishes ticks only
+when visible seconds or phase/running/hold state changes. Commands, including
+an already-paused editor ACK, remain independently publishable.
+
+Run `tests/run-tests.ps1 -Suite all` from esp32 for the real-LVGL visual,
+navigation, duration/ACK and domain regressions. The generated snapshots are
+verification artifacts, not assets consumed by firmware.

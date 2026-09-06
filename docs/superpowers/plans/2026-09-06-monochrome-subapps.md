@@ -47,9 +47,9 @@ Files: `esp32/components/ui/subapps/weather/ui_menu_weather.c`, private `weather
 
 ## Task 4: Integrated verification and app-only hardware test
 
-- [ ] Review each view against the approved spec and review the complete diff for ownership, animation lifetime, ACK loss and fonts.
-- [ ] Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/run-tests.ps1 -Suite all` from esp32; require zero failures.
-- [ ] Build both profiles sequentially with `tools/build.ps1 -Board eebadge_v1` and `-Board eebadge_s3`; inspect logs and image size. Rebuild affected output after fixes.
-- [ ] Verify COM4 identity and read current partition table before choosing the existing factory-only route. Back up current app, flash only checked v1 image, verify hash and boot log.
+- [x] Review each view against the approved spec and review the complete diff for ownership, animation lifetime, ACK loss and fonts.
+- [x] Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/run-tests.ps1 -Suite all` from esp32; require zero failures.
+- [x] Build both profiles sequentially with `tools/build.ps1 -Board eebadge_v1` and `-Board eebadge_s3`; inspect logs and image size. Rebuild affected output after fixes.
+- [x] Verify COM4 identity and read current partition table before choosing the existing factory-only route. Back up current app, flash only checked v1 image, verify hash and boot log.
 - [ ] Gather available render/touch evidence and ask user to check the three visible Apps, timer/editor, paging and upward return. Do not substitute host performance for physical measurements.
-- [ ] Record exact builds, tests, hashes, observed hardware results and remaining performance limits in the report; commit source/docs only.
+- [x] Record exact builds, tests, hashes, observed hardware results and remaining performance limits in the report; commit source/docs only.

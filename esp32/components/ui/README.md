@@ -223,9 +223,9 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 
 ### 分支应用迁入与旧 Launcher 退役
 
-番茄钟恢复原橙/蓝环、大数字、主操作、重置和轮次圆点。点击时间进入原卡片风格的四位滚轮子 View，编辑当前阶段 00:01–99:59；进入时请求暂停，收到新的暂停状态后才允许确认，零秒禁用确认。阶段区分专注、短休息和长休息，返回使用 main 的 KEY/局部 Back。GPT/Codex 恢复原额度环和 Tokens 页，支持刷新、局部横划与底部圆点翻页。天气恢复八种纸艺场景及动效。天气和额度目前使用演示 provider，界面明确标记，不代表真实联网天气或账户额度。
+番茄钟采用黑白粗进度环、白色实心表盘、大数字、主操作和重置按钮。点击时间进入黑底四位滚轮子 View，编辑当前阶段 00:01–99:59；进入时请求暂停，收到新的暂停状态后才允许确认，零秒禁用确认。阶段区分专注、短休息和长休息，返回使用 main 的 KEY/局部 Back。GPT/Codex 使用轻量进度条和 Tokens 页，支持刷新、局部横划与底部圆点翻页。天气使用八种 80 px 原生单色图标，仅类型切换时播放短动效。天气和额度目前使用演示 provider，界面明确标记，不代表真实联网天气或账户额度。
 
-三个 App 封装在 `subapps/{pomodoro,codex_usage,weather}`，分别由局部 View 绘制，`subapps/ui_subapps` 只暴露 App id 入口、图标和 typed state 路由。它们统一使用 main 的字体角色、控件工厂与语言刷新入口，无独立 App 字体接口。天气图片以无损 zlib 字节流存储，在当前场景内展开；销毁 View 时停止动画，实际对象树删除后才释放像素，兼容 main 的离场动画。
+三个 App 封装在 `subapps/{pomodoro,codex_usage,weather}`，分别由局部 View 绘制，`subapps/ui_subapps` 只暴露 App id 入口、图标和 typed state 路由。它们统一使用 main 的字体角色、控件工厂与语言刷新入口，无独立 App 字体接口。旧天气贴图和私有解压器已删除，图形由 LVGL 控件绘制；销毁 View 时停止动画，实际对象树仍由 main 宿主删除。番茄钟内部保留毫秒计时，只按可见秒数或业务状态变化发布，标签按内容去重，避免每 20 ms 重绘相同文字。
 
 旧 Launcher 的 app_registry、gesture_router、独立 UI apps/controller、设置浮层、动画及专用资产/字体已经删除；不能重新导入旧 UI 路径。AppBridge 只保留空的数值槽，保证其他消息编号和 464 字节消息 ABI 不变。迁入功能和删除明细见仓库 docs/handover/2026-09-06-launcher-retirement.md。
 
