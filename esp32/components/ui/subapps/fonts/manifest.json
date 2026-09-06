@@ -1,0 +1,38 @@
+[
+  {
+    "size": 16,
+    "pixel_bytes": 10664,
+    "packed_bytes": 6871,
+    "pixel_sha256": "79895a77e095ba18c40ae0401f679ac85f7368e93df62868fff550985ddfc23f"
+  },
+  {
+    "size": 18,
+    "pixel_bytes": 13124,
+    "packed_bytes": 7884,
+    "pixel_sha256": "3a4249d1e6d82dc680651c6fa4ad63fef845deb8191573f3caa83d5656c940e8"
+  },
+  {
+    "size": 20,
+    "pixel_bytes": 10865,
+    "packed_bytes": 6403,
+    "pixel_sha256": "29f4f56c9e07bf855c48d7620e247bb6cca942108b48d095519f5aa8ac0ae8bd"
+  },
+  {
+    "size": 28,
+    "pixel_bytes": 24683,
+    "packed_bytes": 11107,
+    "pixel_sha256": "e95af4d5e653b9548e5e3228ac2179d99910d62226ce8eafc386e96063146f4f"
+  },
+  {
+    "size": 38,
+    "pixel_bytes": 25858,
+    "packed_bytes": 10008,
+    "pixel_sha256": "07010013f361b822871c42738104f7b468239e54a99ff88263124b34bf970c05"
+  },
+  {
+    "size": 58,
+    "pixel_bytes": 8581,
+    "packed_bytes": 2727,
+    "pixel_sha256": "60f7a07283436f60f9399e6c7f5b8859495894485a529a3032ac3b3786f0711d"
+  }
+]

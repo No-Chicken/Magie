@@ -48,11 +48,6 @@ static esp_err_t games_build(lv_obj_t *parent)
     return placeholder(parent, LV_I18N_MENU_GAMES);
 }
 
-static esp_err_t weather_build(lv_obj_t *parent)
-{
-    return placeholder(parent, LV_I18N_MENU_WEATHER);
-}
 
 const ui_menu_view_t ui_menu_settings_view = {.build = settings_build};
 const ui_menu_view_t ui_menu_games_view = {.build = games_build};
-const ui_menu_view_t ui_menu_weather_view = {.build = weather_build};

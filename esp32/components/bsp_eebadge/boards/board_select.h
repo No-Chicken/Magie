@@ -1,7 +1,7 @@
 /*
- * 板型选择器 —— include 由 Kconfig 选中的那个 board.h。
- * 加一块新板子：加一个 boards/<名字>/board.h，在这里加一个分支，再在 Kconfig 里加一个
- * choice 项。没有 Kconfig 时默认用 eebadge_v1。
+ * Board selector — includes the board.h chosen by Kconfig.
+ * Add a new board by adding a boards/<name>/board.h and a case here + a
+ * Kconfig choice entry. Defaults to eebadge_v1 when Kconfig is absent.
  */
 #pragma once
 
@@ -12,6 +12,6 @@
 #elif defined(CONFIG_EEBADGE_BOARD_EEBADGE_V1)
 #include "eebadge_v1/board.h"
 #else
-/* 没有选中任何板型（比如 Kconfig 还没处理）：默认 eebadge_v1。 */
+/* No board selected (e.g. Kconfig not yet processed): default to eebadge_v1. */
 #include "eebadge_v1/board.h"
 #endif

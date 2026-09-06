@@ -95,6 +95,8 @@ CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=n
 # Montserrat 14 stays enabled by LVGL's own default (CONFIG_LV_FONT_DEFAULT_*).
 CONFIG_LV_FONT_MONTSERRAT_18=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
+# Main shutdown confirmation uses LV_SYMBOL_CLOSE at 28 px.
+CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_MONTSERRAT_36=y
 CONFIG_LV_FONT_MONTSERRAT_48=y
 # 16 and 20 are not referenced by ui_fonts.c or anything else today; they were
@@ -103,6 +105,7 @@ CONFIG_LV_FONT_MONTSERRAT_48=y
 # garbage-collects it (verified: no lv_font_montserrat_16/20 in eebadge.map).
 CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
+# CONFIG_LV_USE_FONT_COMPRESSED is not set
 
 # --- Touch: CST820 driven by the CST816S component ---
 # The CST820 clock-gates its I2C block and only answers after a touch event, so

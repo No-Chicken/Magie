@@ -1,0 +1,510 @@
+{
+  "schemaVersion": 1,
+  "sourceSetSha256": "00071333d019c933b861d68d9c322a08943d7814fc62cfd43dc72fda4656f8f8",
+  "files": [
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/BSP/BOARD/board.c",
+      "destination": "components/bsp_eebadge/boards/eepaki_s3/board.c",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/BSP/BOARD/board.h",
+      "destination": "components/bsp_eebadge/boards/eepaki_s3/board_profile.h",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/BSP/DISPLAY/display.c",
+      "destination": "components/bsp_eebadge/display/display.c",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/BSP/DISPLAY/display.h",
+      "destination": "components/bsp_eebadge/display/display.h",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/BSP/TOUCH/touch.c",
+      "destination": "components/bsp_eebadge/touch/touch.c",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/BSP/TOUCH/touch.h",
+      "destination": "components/bsp_eebadge/touch/touch.h",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/BSP/STORAGE/storage.c",
+      "destination": "components/bsp_eebadge/storage/storage.c",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/BSP/STORAGE/storage.h",
+      "destination": "components/bsp_eebadge/storage/storage.h",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/Middlewares/LVGL/eepaki_lvgl_lock.c",
+      "destination": "components/bsp_eebadge/lvgl/lvgl_lock.c",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/Middlewares/LVGL/eepaki_lvgl_lock.h",
+      "destination": "components/bsp_eebadge/lvgl/lvgl_lock.h",
+      "classification": "adapt-required",
+      "responsibility": "bsp"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/src/app_registry.c",
+      "destination": "components/ui/runtime/app_registry.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/src/device_controller.c",
+      "destination": "components/ui/runtime/device_controller.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/src/launcher_state.c",
+      "destination": "components/ui/runtime/launcher_state.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/src/launcher_view.c",
+      "destination": "components/ui/runtime/launcher_view.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/include/eepaki/runtime/app.h",
+      "destination": "components/ui/runtime/include/ui_runtime_app.h",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/include/eepaki/runtime/device_controller.h",
+      "destination": "components/ui/runtime/include/device_controller.h",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/include/eepaki/runtime/launcher_state.h",
+      "destination": "components/ui/runtime/include/launcher_state.h",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/include/eepaki/runtime/launcher_view.h",
+      "destination": "components/ui/runtime/include/launcher_view.h",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/runtime/resources/launcher-ui-corpus-v1.txt",
+      "destination": "components/ui/fonts/corpus/launcher-ui-corpus-v1.txt",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_state.c",
+      "destination": "components/app/domain/weather/weather_state.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_state.h",
+      "destination": "components/app/domain/weather/weather_state.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Domain/weather/weather_showcase.c",
+      "destination": "components/app/domain/weather/weather_scene.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Domain/weather/weather_showcase.h",
+      "destination": "components/app/domain/weather/weather_scene.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Domain/weather/include/eepaki/apps/weather_model.h",
+      "destination": "components/app/domain/weather/weather_model.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_content.c",
+      "destination": "components/app/domain/weather/weather_content.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_content.h",
+      "destination": "components/app/domain/weather/weather_content.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_cache.c",
+      "destination": "components/app/domain/weather/weather_cache.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_cache.h",
+      "destination": "components/app/domain/weather/weather_cache.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_app.c",
+      "destination": "components/ui/apps/weather/weather_app.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_controller.c",
+      "destination": "components/ui/apps/weather/weather_controller.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_view.c",
+      "destination": "components/ui/apps/weather/weather_view.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_motion.c",
+      "destination": "components/ui/animations/weather/weather_motion.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/src/weather_launcher_icon.c",
+      "destination": "components/ui/apps/weather/weather_launcher_icon.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/resources/weather_paper_assets.c",
+      "destination": "components/ui/assets/weather/weather_paper_assets.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/resources/weather_paper_assets.h",
+      "destination": "components/ui/assets/weather/weather_paper_assets.h",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/weather/resources/weather-ui-corpus-v2.txt",
+      "destination": "components/ui/fonts/corpus/weather-ui-corpus-v2.txt",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "pomodoroSimulator",
+      "source": "simulator/apps/pomodoro/src/pomodoro_state.c",
+      "destination": "components/app/domain/pomodoro/pomodoro_state.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "pomodoroSimulator",
+      "source": "simulator/apps/pomodoro/src/pomodoro_state.h",
+      "destination": "components/app/domain/pomodoro/pomodoro_state.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "pomodoroSimulator",
+      "source": "simulator/apps/pomodoro/src/pomodoro_app.c",
+      "destination": "components/ui/apps/pomodoro/pomodoro_app.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "pomodoroSimulator",
+      "source": "simulator/apps/pomodoro/src/pomodoro_view.c",
+      "destination": "components/ui/apps/pomodoro/pomodoro_view.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "pomodoroSimulator",
+      "source": "simulator/apps/pomodoro/src/pomodoro_view.h",
+      "destination": "components/ui/apps/pomodoro/pomodoro_view.h",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/wallpaper/src/wallpaper_state.c",
+      "destination": "components/app/domain/wallpaper/wallpaper_state.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/wallpaper/src/wallpaper_state.h",
+      "destination": "components/app/domain/wallpaper/wallpaper_state.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/wallpaper/src/wallpaper_app.c",
+      "destination": "components/ui/apps/wallpaper/wallpaper_app.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/wallpaper/src/wallpaper_controller.c",
+      "destination": "components/ui/apps/wallpaper/wallpaper_controller.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/wallpaper/src/wallpaper_view.c",
+      "destination": "components/ui/apps/wallpaper/wallpaper_view.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_state.c",
+      "destination": "components/app/domain/codex_usage/codex_usage_state.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_state.h",
+      "destination": "components/app/domain/codex_usage/codex_usage_state.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_format.c",
+      "destination": "components/app/domain/codex_usage/codex_usage_format.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_format.h",
+      "destination": "components/app/domain/codex_usage/codex_usage_format.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_cache.c",
+      "destination": "components/app/domain/codex_usage/codex_usage_cache.c",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_cache.h",
+      "destination": "components/app/domain/codex_usage/codex_usage_cache.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_model.h",
+      "destination": "components/app/domain/codex_usage/codex_usage_model.h",
+      "classification": "adapt-required",
+      "responsibility": "app-domain"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Providers/demo/codex_usage/codex_demo_scenarios.c",
+      "destination": "components/app/providers/demo/codex_usage/codex_usage_service_fake.c",
+      "classification": "adapt-required",
+      "responsibility": "app-provider"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/Providers/demo/codex_usage/codex_demo_scenarios.h",
+      "destination": "components/app/providers/demo/codex_usage/codex_usage_service_fake.h",
+      "classification": "adapt-required",
+      "responsibility": "app-provider"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_app.c",
+      "destination": "components/ui/apps/codex_usage/codex_usage_app.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_controller.c",
+      "destination": "components/ui/apps/codex_usage/codex_usage_controller.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/src/codex_usage_view.c",
+      "destination": "components/ui/apps/codex_usage/codex_usage_view.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "simulator",
+      "source": "simulator/apps/codex_usage/resources/codex-usage-ui-corpus-v1.txt",
+      "destination": "components/ui/fonts/corpus/codex-usage-ui-corpus-v1.txt",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_fonts.c",
+      "destination": "components/ui/fonts/eepaki_fonts.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_fonts.h",
+      "destination": "components/ui/fonts/eepaki_fonts.h",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_12.c",
+      "destination": "components/ui/fonts/eepaki_font_12.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_16.c",
+      "destination": "components/ui/fonts/eepaki_font_16.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_18.c",
+      "destination": "components/ui/fonts/eepaki_font_18.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_20.c",
+      "destination": "components/ui/fonts/eepaki_font_20.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_22.c",
+      "destination": "components/ui/fonts/eepaki_font_22.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_28.c",
+      "destination": "components/ui/fonts/eepaki_font_28.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_36.c",
+      "destination": "components/ui/fonts/eepaki_font_36.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_38.c",
+      "destination": "components/ui/fonts/eepaki_font_38.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/font/eepaki_font_58.c",
+      "destination": "components/ui/fonts/eepaki_font_58.c",
+      "classification": "unchanged",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/animations/page_transition.c",
+      "destination": "components/ui/animations/common/page_transition.c",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    },
+    {
+      "sourceId": "eepakiFirmware",
+      "source": "firmware/esp32-s3-touch-amoled-1.75c/software/EEPaki/User/GUI/animations/page_transition.h",
+      "destination": "components/ui/animations/common/page_transition.h",
+      "classification": "adapt-required",
+      "responsibility": "ui"
+    }
+  ]
+}

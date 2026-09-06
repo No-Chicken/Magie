@@ -25,7 +25,7 @@
 | Characteristic UUID | 属性 | 用途 |
 |---|---|---|
 | `5377e412-...` (CTRL) | Write, Notify | 命令通道：START/FINISH/ABORT/VERIFY/ERASE；ACK 从这里 notify 回来 |
-| `5377e413-...` (DATA) | Write no response | 数据通道：纯字节流，write command 连续灌入 |
+| `5377e413-...` (DATA) | Write, Write no response | 数据通道：纯字节流，客户端使用 write command 连续灌入；两种属性均由 ble_ota.c 注册 |
 
 ### MTU 协商
 

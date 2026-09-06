@@ -21,7 +21,7 @@ components/ui/
 ├── pages/                — 按功能分组；全局 screen 与局部 View 分开管理
 │   ├── home/             主页、上方快捷栏
 │   ├── menu/             菜单 model、Root 轮播、Host 局部栈
-│   │   └── views/        设置占位、游戏/天气占位、统一升级与传图
+│   │   └── views/        设置、游戏占位、天气/番茄钟/GPT 额度、统一升级与传图
 │   ├── gif/              GIF 全局页
 │   ├── settings/         保留的旧设置全局调试页（旧 OTA 已移除）
 │   └── system/           开机、充电、关机页
@@ -34,11 +34,11 @@ components/ui/
 
 ### Home 内的 Menu（首期模板）
 
-Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 BOTTOM 菜单，中间 HOME 露出壁纸。菜单项按 **主图 → 设置 → 游戏 → 天气 → 升级与传图** 循环；主图直接收回 Home。标题 48 px、iconfont 96 px，间距 150 px；同屏主要显示中心及左右邻项，其余项目通过循环到达。中心白球固定居中，直径 144 px，按压缩至 85%，吸附后 104% → 100% 回弹。
+Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 BOTTOM 菜单，中间 HOME 露出壁纸。菜单项按 **主图 → 设置 → 游戏 → 天气 → 升级与传图 → 番茄钟 → GPT 额度** 循环；主图直接收回 Home。标题 48 px、iconfont 96 px（番茄钟以 25、额度以 GPT 文字标识），间距 150 px；同屏主要显示中心及左右邻项，其余项目通过循环到达。中心白球固定居中，直径 144 px，按压缩至 85%，吸附后 104% → 100% 回弹。
 
 全局 `lv_lib_pm` 仍然管理 screen；Menu 子页使用 `ui_menu_host_push/pop`，**不注册全局页、不调用 `lv_screen_load`**。Host 常驻横线热区，最多记录 4 层 View，只有当前 View 有 widget；返回上级时重新 build，所以需要保留的业务状态不得存在 widget 中。菜单内部的 `ui_menu_*` 是组合组件/局部导航接口，不是新增全局页面前缀。
 
-- 设置只有切语言和返回两个按钮；游戏/天气暂为占位；旧全局 Settings 保留用于调试，旧 OTA screen 及入口已移除。
+- 设置只有切语言和返回两个按钮；游戏暂为占位；天气、番茄钟和 GPT/Codex 额度使用 MenuHost 局部 View，保留业务 task 状态；旧全局 Settings 保留用于调试，旧 OTA screen 及入口已移除。
 - Menu 逻辑选中项在本次开机内保留：Sheet 收回、子页退出和 Home 控件重建都不归零；冷启动仍从主图开始。这是 UI 导航状态，只存 RAM，不写 NVS。
 - 图标颜色由实际水平位置连续计算：中心黑色，距离达到一个图标间距时为白色；仅中心附近的当前/候选两项参与渐变，按压不会把全部图标染灰。
 - 快捷栏蓝牙按钮通过 Home 注入的回调打开同一个升级与传图 View；Sheet 到 BOTTOM 停稳后才启动接收。导航中断并停在 HOME/TOP 或 Home destroy 时取消待打开请求。
@@ -220,3 +220,13 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 4. [ui.c](ui.c) 的 `ui_init()` 里 `lv_lib_pm_register(&ui_page_foo);`。
 5. [CMakeLists.txt](CMakeLists.txt) 的 `SRCS` 加 `"pages/<group>/ui_page_foo.c"`。
 6. 别的页面用 `lv_lib_pm_goto("foo")`（横向）或 `lv_lib_pm_push("foo")`（钻取子菜单，对应加个"返回"按钮调 `lv_lib_pm_pop()`）跳过来。
+
+### 分支应用迁入与旧 Launcher 退役
+
+番茄钟恢复原橙/蓝环、大数字、主操作、重置和轮次圆点。点击时间进入原卡片风格的四位滚轮子 View，编辑当前阶段 00:01–99:59；进入时请求暂停，收到新的暂停状态后才允许确认，零秒禁用确认。阶段区分专注、短休息和长休息，返回使用 main 的 KEY/局部 Back。GPT/Codex 恢复原额度环和 Tokens 页，支持刷新、局部横划与底部圆点翻页。天气恢复八种纸艺场景及动效。天气和额度目前使用演示 provider，界面明确标记，不代表真实联网天气或账户额度。
+
+三个 App 封装在 `subapps/{pomodoro,codex_usage,weather}`，分别由局部 View 绘制，`subapps/ui_subapps` 只暴露 App id 入口、图标和 typed state 路由。它们使用原 Noto App 字体子集；main 的字体角色和导航不变。天气图片以无损 zlib 字节流存储，在当前场景内展开；销毁 View 时停止动画，实际对象树删除后才释放像素，兼容 main 的离场动画。
+
+旧 Launcher 的 app_registry、gesture_router、独立 UI apps/controller、设置浮层、动画及专用资产/字体已经删除；不能重新导入旧 UI 路径。AppBridge 只保留空的数值槽，保证其他消息编号和 464 字节消息 ABI 不变。迁入功能和删除明细见仓库 docs/handover/2026-09-06-launcher-retirement.md。
+
+子 App 的字体、图片和配置契约由 subapps 模块管理，main 不加载 App 字体来绘制入口图标。main 保留非压缩字形和双 draw unit；子 App 的 zlib 字体资源仅在进入前展开，绘制线程只读普通字形。上滑子 App 背景返回 Launcher 根；根独立下滑回 Home，KEY 保持逐级返回，滚轮起手保留编辑手势。

@@ -1,0 +1,134 @@
+{
+  "source_revision": "88c6ab1701e7b929804e710b387da3281b68b75b",
+  "source_path": "esp32/components/ui/assets/weather/weather_paper_assets.c",
+  "source_sha256": "ab5200519db56804633fd3a9926d6210d695ef5463dcfb079d46900af61a16f5",
+  "encoding": "zlib (level 9), unchanged ARGB8888 bytes",
+  "omitted_unused_assets": [
+    "rays",
+    "error_cloud"
+  ],
+  "assets": [
+    {
+      "name": "weather_paper_sun",
+      "width": 90,
+      "height": 92,
+      "stride": 360,
+      "pixel_bytes": 33120,
+      "compressed_bytes": 12908,
+      "pixel_sha256": "5238c11ff65f45d08bf685cfac04b436940cb7381970e5715e2658c6887d1207",
+      "compressed_sha256": "65cf4a716bffdbb46a8dec2c94d58143bfe5d733c73b403ef459c86d99428493"
+    },
+    {
+      "name": "weather_paper_sun_integrated",
+      "width": 160,
+      "height": 160,
+      "stride": 640,
+      "pixel_bytes": 102400,
+      "compressed_bytes": 30003,
+      "pixel_sha256": "e0a705381ca544c8987ea553de580231fcbe952cbdb951a170d06030eb49e8c7",
+      "compressed_sha256": "57e8c59604945a50ce95b8d0c645de9c162ca09c57d2f111f8d6ab0e57134c70"
+    },
+    {
+      "name": "weather_paper_cloud_bright",
+      "width": 144,
+      "height": 92,
+      "stride": 576,
+      "pixel_bytes": 52992,
+      "compressed_bytes": 15355,
+      "pixel_sha256": "2c933090099b69a6be30f15133e0388c1fb54ef9d8830d8f5c2797dac53c23ce",
+      "compressed_sha256": "d5621fdc8490fde9b1def3ea2b5690ab1e46d65ca8635c079e19142ea627475f"
+    },
+    {
+      "name": "weather_paper_cloud_small",
+      "width": 83,
+      "height": 56,
+      "stride": 332,
+      "pixel_bytes": 18592,
+      "compressed_bytes": 6553,
+      "pixel_sha256": "2d95b6849faf46841fbe34db2b4dac787ffc33caff1d224e69dd251a52cf24db",
+      "compressed_sha256": "7c80a4dbd3b033dce18301bfe64a18614e7f504e496cfdc10085f9b1cf14c60a"
+    },
+    {
+      "name": "weather_paper_cloud_overcast",
+      "width": 143,
+      "height": 92,
+      "stride": 572,
+      "pixel_bytes": 52624,
+      "compressed_bytes": 16862,
+      "pixel_sha256": "50f82d44291e18f345c8765d43eb74e9810763ac918a7aa901334ea648f359af",
+      "compressed_sha256": "faf9dd4256ddf7f96adc240dca550d3d9fc87204202ccc8e5467772b58c12d24"
+    },
+    {
+      "name": "weather_paper_cloud_storm",
+      "width": 134,
+      "height": 92,
+      "stride": 536,
+      "pixel_bytes": 49312,
+      "compressed_bytes": 18095,
+      "pixel_sha256": "151987682bac6a3fe48f85ebe3340625d5b27c08fe84ca5eb3834b3f5304d5cd",
+      "compressed_sha256": "b53223cabf3338b71a4d17c8d934ae35d2d8df28bdb57ffb2965b53ef11617f3"
+    },
+    {
+      "name": "weather_paper_raindrop",
+      "width": 18,
+      "height": 30,
+      "stride": 72,
+      "pixel_bytes": 2160,
+      "compressed_bytes": 1213,
+      "pixel_sha256": "fb9506ed1a26f8bf913818c701cddeb0453670c8db60a89026886496a975f31d",
+      "compressed_sha256": "6f64b1e1ffccea86ada8d82adbe7656b6840c055a6e68e4e0af2e41900534821"
+    },
+    {
+      "name": "weather_paper_lightning",
+      "width": 32,
+      "height": 48,
+      "stride": 128,
+      "pixel_bytes": 6144,
+      "compressed_bytes": 2274,
+      "pixel_sha256": "a69276fab022c9432db95099c0f5982938c8470a61266eb87df576f2634f06b5",
+      "compressed_sha256": "72c3a0a5d9e49afa4a91fed55c2dd4a1d8cb7379573b86511b54b406cbaab6c6"
+    },
+    {
+      "name": "weather_paper_snowflake",
+      "width": 22,
+      "height": 26,
+      "stride": 88,
+      "pixel_bytes": 2288,
+      "compressed_bytes": 1503,
+      "pixel_sha256": "2cc28bce0b3b56e5827fb7f406cb737ab248575cc9eb21708e73431f4d2a8d59",
+      "compressed_sha256": "2dc6010357c7cf37b328acf1b332743571bc284265a8a33eb7b2eb9fc4f301dd"
+    },
+    {
+      "name": "weather_paper_fog_near",
+      "width": 62,
+      "height": 32,
+      "stride": 248,
+      "pixel_bytes": 7936,
+      "compressed_bytes": 3132,
+      "pixel_sha256": "0ad74fddbc46969861ab9606287ff10b04cbe8f2e24316c6d3ae3a58aa29c7a4",
+      "compressed_sha256": "3135e48a39ab8411880da8f4a02d2eed45f08197bafd4ae866598c886241bcfb"
+    },
+    {
+      "name": "weather_paper_fog_far",
+      "width": 124,
+      "height": 32,
+      "stride": 496,
+      "pixel_bytes": 15872,
+      "compressed_bytes": 5348,
+      "pixel_sha256": "43d36186b3cea7bd46eb219662b50dd97dae8393d4f54c2cef40ce1485e4ac5f",
+      "compressed_sha256": "6f01afbf487840e714eac3b71137f3050276f52a4f58dc6f4f9e53df30927ff2"
+    },
+    {
+      "name": "weather_paper_dust",
+      "width": 14,
+      "height": 14,
+      "stride": 56,
+      "pixel_bytes": 784,
+      "compressed_bytes": 514,
+      "pixel_sha256": "5f178b1ceb8765a6c0eed8544675ce9afab7c6dd7c2e4bd330826ca0736e2d1e",
+      "compressed_sha256": "59871d848006a6ff8509db1c840a9bcba8233f6f565742903974591270fefe4a"
+    }
+  ],
+  "total_pixel_bytes": 344224,
+  "total_compressed_bytes": 113760
+}

@@ -1,5 +1,30 @@
 # EEBadge — ESP32-S3 固件
 
+## 当前集成分支（2026-09-06）
+
+本分支采用 main `f2dce41` 的 Home/Menu Host/Sheet/KEY、EEGF 压缩动画、
+EENV 素材传输和裸 `asset_store`。Weather、Pomodoro、Codex Usage 的业务状态
+保留，页面已接入 main Menu Host；天气和用量仍是演示 provider。
+独立 Launcher、旧 UI apps/controllers、设置浮层、专属动画和字体资源已删除。
+旧 EEPA/SPIFFS Wallpaper 与配对/rebind 底层代码仍留作历史参考，不进入当前固件编译闭包。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/run-tests.ps1 -Suite all
+```
+
+`all`（亦可写 `main`）运行当前产品的真实 LVGL、服务、EEGF conformance、
+保留业务和 profile/OTA wrapper 回归。`legacy` 只运行仍存在的旧目录测试；已退役的 Launcher 混合审计保存在 [tests/historical](tests/historical/README.md)，不参与自动发现且直接执行会明确报退役。旧结果不能证明新产品通过；合并前的 35/35 是历史结果。
+Host 测试需要 CMake、MinGW、Python（含 Pillow/numpy）及已准备的 LVGL 组件。
+
+双 profile 构建使用 `tools/build.ps1 -Board eebadge_v1` / `eebadge_s3`。
+修改 defaults 后需备份并重新生成对应忽略文件 `sdkconfig.v1` / `sdkconfig.s3`；
+`-Clean` 仅清理构建目录，不重置用户的 sdkconfig。
+OTA 签名配置遵循 main，私钥保持本地忽略；本轮构建使用本地开发签名密钥，
+构建成功不代表现有设备接受该签名，也不代表已完成烧录或 BLE 实机验收。
+
+逐项差异与冲突决策见 [合并清单](../docs/handover/2026-09-06-main-alignment-inventory.md)，
+上下位机协议见 [EEGF/EENV 合同](../docs/handover/2026-09-06-main-compressed-animation-app-brief.md)。
+
 基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75** 硬件的 LVGL 应用骨架。分层清晰、自主可控，**不依赖 Waveshare 的整块 BSP**——板级代码自己写，屏驱用 Espressif 官方组件，触摸驱动本地维护。多任务、i18n 多语言、多板/多芯片可移植。
 
 ## 硬件规格

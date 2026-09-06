@@ -1,5 +1,6 @@
 #include "ui_menu_root.h"
 #include "ui_icons.h"
+#include "subapps/ui_subapps.h"
 #include <stdlib.h>
 
 #define COPIES 3
@@ -212,9 +213,14 @@ esp_err_t ui_menu_root_create(lv_obj_t *parent, void (*activate)(ui_menu_id_t))
         lv_obj_remove_flag(item, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(item, LV_OBJ_FLAG_EVENT_BUBBLE);
         lv_obj_add_event_cb(item, item_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        s_icons[i] = lv_label_create(item);
-        lv_label_set_text(s_icons[i], ui_menu_items[i % UI_MENU_COUNT].icon);
-        lv_obj_set_style_text_font(s_icons[i], &ui_font_iconfont96, 0);
+        const ui_menu_item_t *entry = &ui_menu_items[i % UI_MENU_COUNT];
+        if (entry->subapp_icon != APP_ID_SYSTEM)
+            s_icons[i] = ui_subapps_icon_create(entry->subapp_icon, item);
+        else {
+            s_icons[i] = lv_label_create(item);
+            lv_label_set_text(s_icons[i], entry->icon);
+            lv_obj_set_style_text_font(s_icons[i], &ui_font_iconfont96, 0);
+        }
         lv_obj_center(s_icons[i]);
     }
     for (int i = 0; i < UI_MENU_COUNT; ++i) {

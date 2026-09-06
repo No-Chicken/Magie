@@ -7,6 +7,7 @@
  *
  * 不支持闹钟：PCF8563 的 INT 引脚在这块板子上没有连线，闹钟唤不醒任何东西。
  */
+#include <stdint.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
@@ -30,12 +31,61 @@ static const char *TAG = "bsp_rtc";
 
 static pcf8563_handle_t s_rtc = NULL;
 
+static bool is_leap_year(int year)
+{
+    return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+}
+
+/* newlib 没有声明 timegm()；这里对 PCF8563 支持的 UTC 年份做确定性换算，
+ * 避免临时修改进程级 TZ 后再调用 mktime()。 */
+static bool utc_to_epoch(const struct tm *utc, time_t *out)
+{
+    static const uint8_t days_per_month[] = {
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+    };
+    const int year = utc->tm_year + 1900;
+    const int month = utc->tm_mon;
+    if (year < 1970 || year > 2099 || month < 0 || month > 11 ||
+        utc->tm_hour < 0 || utc->tm_hour > 23 ||
+        utc->tm_min < 0 || utc->tm_min > 59 ||
+        utc->tm_sec < 0 || utc->tm_sec > 59) {
+        return false;
+    }
+
+    int month_days = days_per_month[month];
+    if (month == 1 && is_leap_year(year)) {
+        month_days++;
+    }
+    if (utc->tm_mday < 1 || utc->tm_mday > month_days) {
+        return false;
+    }
+
+    int64_t days = 0;
+    for (int current_year = 1970; current_year < year; current_year++) {
+        days += is_leap_year(current_year) ? 366 : 365;
+    }
+    for (int current_month = 0; current_month < month; current_month++) {
+        days += days_per_month[current_month];
+        if (current_month == 1 && is_leap_year(year)) {
+            days++;
+        }
+    }
+    days += utc->tm_mday - 1;
+
+    const int64_t seconds = (((days * 24) + utc->tm_hour) * 60 + utc->tm_min) * 60 + utc->tm_sec;
+    const time_t epoch = (time_t)seconds;
+    if ((int64_t)epoch != seconds) {
+        return false;
+    }
+    *out = epoch;
+    return true;
+}
+
 /* 把一个 struct tm（UTC）推进系统时钟。 */
 static esp_err_t adopt_into_system_clock(const struct tm *utc)
 {
-    struct tm copy = *utc;   /* timegm() 可能会归一化它的参数 */
-    time_t epoch = timegm(&copy);
-    if (epoch == (time_t)-1) {
+    time_t epoch = 0;
+    if (!utc_to_epoch(utc, &epoch)) {
         return ESP_ERR_INVALID_ARG;
     }
     const struct timeval tv = { .tv_sec = epoch, .tv_usec = 0 };

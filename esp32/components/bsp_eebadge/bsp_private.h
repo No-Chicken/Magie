@@ -19,6 +19,9 @@ i2c_master_bus_handle_t bsp_priv_i2c_bus(void);
 /** @brief 如果共用 I2C 总线还没起来就把它拉起来。 */
 esp_err_t bsp_priv_i2c_init(void);
 
+/** @brief True after the panel and its QSPI I/O have initialized. */
+bool bsp_priv_display_ready(void);
+
 #ifdef __cplusplus
 }
 #endif

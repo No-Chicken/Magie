@@ -37,3 +37,45 @@ TRANSFER_UNKNOWN,Receiving...,接收中...,受信中...
 ASSET_DELETE,Delete,删除,削除
 ASSET_DELETE_FAILED,Delete failed,删除失败,削除失敗
 ASSET_NONE,No assets stored,未存入素材,素材未保存
+MENU_POMODORO,Pomodoro,番茄钟,ポモドーロ
+MENU_CODEX_USAGE,GPT / Codex,GPT 额度,GPT 使用量
+APPS_LOADING,Loading...,加载中...,読み込み中...
+APPS_DEMO,Demo data,演示数据,デモデータ
+APPS_HUMIDITY,Humidity,湿度,湿度
+APPS_FOCUS,Focus,专注,集中
+APPS_BREAK,Break,休息,休憩
+APPS_RUNNING,Running,运行中,実行中
+APPS_PAUSED,Paused,已暂停,一時停止
+APPS_SESSION,Session,本次,セッション
+APPS_WEEK,Week,本周,週間
+APPS_TOKENS,Tokens,令牌,トークン
+APPS_START,Start,开始,開始
+APPS_PAUSE,Pause,暂停,一時停止
+APPS_RESET,Reset,重置,リセット
+APPS_5_MIN,5 min,5 分钟,5 分
+APPS_25_MIN,25 min,25 分钟,25 分
+APPS_50_MIN,50 min,50 分钟,50 分
+APPS_PREV,Previous,上一页,前へ
+APPS_NEXT,Next,下一页,次へ
+APPS_REFRESH,Refresh,刷新,更新
+APPS_LONG_BREAK,Long break,长休息,長い休憩
+APPS_SAVE,Save,保存,保存
+APPS_DURATION_HINT,Minutes : seconds,分钟 : 秒,分 : 秒
+APPS_MIN_SECOND,At least 1 second,至少 1 秒,1 秒以上
+APPS_READY,Ready,就绪,準備完了
+APPS_PARTIAL,Partial data,部分数据,一部データ
+APPS_LOGIN_REQUIRED,Login required,需要登录,ログインが必要
+APPS_UNAVAILABLE,Unavailable,暂不可用,利用できません
+APPS_NO_DATA,No data,暂无数据,データなし
+APPS_CODEX_TITLE,Codex Usage,Codex 额度,Codex 使用量
+APPS_CURRENT_WINDOW,Current window,当前时段,現在の時間枠
+APPS_WEEKLY,Weekly,本周,週間
+APPS_TODAY_TOKENS,Today tokens,今日令牌,今日のトークン
+APPS_REFRESH_DEMO,Refresh demo,刷新演示,デモを更新
+APPS_POMODORO_READY,Ready to focus,准备专注,集中の準備
+APPS_POMODORO_FOCUSING,Focusing,专注中,集中中
+APPS_POMODORO_SESSION,Session %u / 4,第 %u / 4 轮,セッション %u / 4
+APPS_POMODORO_TASK,Focus task,设计番茄钟,集中タスク
+APPS_POMODORO_SET_DURATION,Set duration,调整时间,時間を設定
+APPS_POMODORO_SWIPE_DIGITS,Swipe digits to adjust,上下滑动数字进行调整,数字をスワイプして調整
+APPS_POMODORO_CONFIRM,Confirm,确认,確認

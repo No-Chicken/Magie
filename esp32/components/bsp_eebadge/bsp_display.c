@@ -8,6 +8,9 @@
  * 会不对。
  */
 #include "sdkconfig.h"
+#include <inttypes.h>
+#include <limits.h>
+#include "esp_timer.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_check.h"
@@ -63,6 +66,93 @@ static uint8_t                 s_brightness = 0;
 static esp_lcd_touch_handle_t  s_tp_handle = NULL;
 static lv_indev_t             *s_indev = NULL;
 #endif
+
+#define BSP_RENDER_LOG_INTERVAL 120U
+#define BSP_RENDER_SLOW_US 32000U
+
+typedef struct {
+    int64_t started_us;
+    uint64_t total_us;
+    uint64_t max_us;
+    uint32_t last_us;
+    uint32_t count;
+    uint32_t over_32ms;
+    bool active;
+    bool first_reported;
+} bsp_render_stats_t;
+
+static bsp_render_stats_t s_render_stats;
+
+static void refresh_start_event_cb(lv_event_t *e)
+{
+    (void)e;
+    s_render_stats.started_us = esp_timer_get_time();
+    s_render_stats.active = true;
+}
+
+static void refresh_ready_event_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!s_render_stats.active) {
+        return;
+    }
+
+    const int64_t elapsed_signed =
+        esp_timer_get_time() - s_render_stats.started_us;
+    s_render_stats.active = false;
+    if (elapsed_signed < 0) {
+        return;
+    }
+
+    const uint64_t elapsed_us = (uint64_t)elapsed_signed;
+    s_render_stats.last_us =
+        elapsed_us > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed_us;
+    if (!s_render_stats.first_reported) {
+        ESP_LOGI(TAG, "EEBADGE_RENDER_FIRST duration_us=%" PRIu64,
+                 elapsed_us);
+        s_render_stats.first_reported = true;
+    }
+    if (UINT64_MAX - s_render_stats.total_us < elapsed_us) {
+        s_render_stats.total_us = UINT64_MAX;
+    } else {
+        s_render_stats.total_us += elapsed_us;
+    }
+    if (elapsed_us > s_render_stats.max_us) {
+        s_render_stats.max_us = elapsed_us;
+    }
+    if (elapsed_us > BSP_RENDER_SLOW_US) {
+        ++s_render_stats.over_32ms;
+    }
+
+    ++s_render_stats.count;
+    if (s_render_stats.count < BSP_RENDER_LOG_INTERVAL) {
+        return;
+    }
+
+    ESP_LOGI(TAG,
+             "EEBADGE_RENDER count=%u total_us=%" PRIu64
+             " avg_us=%" PRIu64 " max_us=%" PRIu64 " over_32ms=%u",
+             (unsigned)s_render_stats.count,
+             s_render_stats.total_us,
+             s_render_stats.total_us / s_render_stats.count,
+             s_render_stats.max_us,
+             (unsigned)s_render_stats.over_32ms);
+    s_render_stats.total_us = 0;
+    s_render_stats.max_us = 0;
+    s_render_stats.count = 0;
+    s_render_stats.over_32ms = 0;
+}
+
+uint32_t bsp_display_last_refresh_us(void)
+{
+    return s_render_stats.last_us;
+}
+
+
+bool bsp_priv_display_ready(void)
+{
+    return s_panel_handle != NULL && s_io_handle != NULL;
+}
 
 /* 这块 466x466 AMOLED 面板的 CO5300 厂商初始化序列。 */
 static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {
@@ -367,6 +457,8 @@ lv_display_t *bsp_display_start(void)
         return NULL;
     }
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    lv_display_add_event_cb(disp, refresh_start_event_cb, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(disp, refresh_ready_event_cb, LV_EVENT_REFR_READY, NULL);
 
     /* 让 LVGL 直接按面板要的大端 RGB565 渲染，省掉每帧一次全缓冲字节交换。
        实测净收益（Scr_test_result/02_lvgl_staged.md 的 A/B，在 feat/perf-bench

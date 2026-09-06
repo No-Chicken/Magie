@@ -1,13 +1,8 @@
-# EEBadge — ESP32-S3 target defaults (merged on top of sdkconfig.defaults when
-# IDF_TARGET=esp32s3). Holds everything chip-specific: flash, octal PSRAM,
-# cache, CPU, and the flash-size-specific partition table.
+# Shared main ESP32-S3 settings. Flash size and OTA table are selected by
+# sdkconfig.defaults.eebadge_v1 / sdkconfig.defaults.eebadge_s3.
 
-# --- Flash: 16 MB (W25Q128JVPIM) ---
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 
-# --- Partition layout for 16 MB flash ---
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_16mb.csv"
 
 # --- Octal PSRAM: ESP32-S3R8 has 8 MB of in-package 8-line PSRAM (XIP on) ---
 CONFIG_SPIRAM=y

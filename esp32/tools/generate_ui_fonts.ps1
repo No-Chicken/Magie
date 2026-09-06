@@ -1,13 +1,21 @@
 param(
     [string]$Converter = "",
     [string]$TextFont = "C:/Windows/Fonts/Deng.ttf",
-    [string]$IconFont = ""
+    [string]$IconFont = "",
+    [switch]$Uncompressed,
+    [string]$OutputDirectory = "",
+    [switch]$IncludeSubappText
 )
 $ErrorActionPreference = "Stop"
 $projectDir = Split-Path -Parent $PSScriptRoot
 $fontDir = Join-Path $projectDir "components/ui/fonts"
+if ($OutputDirectory) {
+    $fontDir = $OutputDirectory
+    New-Item -ItemType Directory -Path $fontDir -Force | Out-Null
+}
 $csvPath = Join-Path $projectDir "components/ui/i18n/strings.csv"
 $rows = Import-Csv -LiteralPath $csvPath -Encoding UTF8
+if (-not $IncludeSubappText) { $rows = @($rows | Where-Object { $_.key -notlike 'APPS_*' }) }
 $symbols = -join (($rows | ForEach-Object {
     foreach ($property in $_.PSObject.Properties) {
         if ($property.Name -ne "key") {
@@ -24,12 +32,16 @@ function Invoke-FontConverter([string[]]$ConverterArgs) {
 
 # Generate all four sizes together from the single CSV character inventory.
 foreach ($size in @(18, 24, 36, 48)) {
-    Invoke-FontConverter @(
+    $fontArgs = @(
         "--font", $TextFont, "--size", "$size", "--bpp", "4", "--format", "lvgl",
-        "--no-compress", "-r", "0x20-0x7F", "--symbols", $symbols,
+        "-r", "0x20-0x7F", "--symbols", $symbols, '--no-compress',
         "--lv-include", "lvgl.h", "--lv-font-name", "font_cjk_$size",
         "-o", (Join-Path $fontDir "font_cjk_$size.c")
     )
+    Invoke-FontConverter $fontArgs
+    $output = Join-Path $fontDir "font_cjk_$size.c"
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText($output,([IO.File]::ReadAllText($output).TrimEnd()+"`n"),$utf8)
 }
 if ($IconFont) {
     Invoke-FontConverter @(

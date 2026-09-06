@@ -11,23 +11,11 @@ dependencies:
   # esp_lcd_touch_cst9217 (eebadge_s3 profile) is a LOCAL component under
   # components/, so it is auto-discovered and must not be listed here.
   #
-  # CST820 (eebadge_v1) is register-compatible with the CST816 family and is
-  # driven by the official CST816S component. No esp_lcd_touch_cst820 component
-  # exists in the registry.
-  espressif/esp_lcd_touch_cst816s: '^1.1.1'
-
-  # IMU. Plain C and takes an i2c_master_bus_handle_t, so it drops straight onto
-  # the shared bus in bsp_priv_i2c_init().
+  # CST820 (eebadge_v1) is register-compatible with the official CST816S
+  # driver. The profile-scoped eebadge_touch_cst820 component owns that registry
+  # dependency so it is not downloaded or built for the S3 profile.
   waveshare/qmi8658: '^2.0.0'
-
-  # Audio codec. The official esp_codec_dev, not the standalone espressif/es8311:
-  # that one still uses the legacy driver/i2c.h API, which cannot coexist with the
-  # new-style master bus we already own on port 0.
   espressif/esp_codec_dev: '^1.6.2'
 
   # PMIC. XPowersLib
   cube32esp/xpowerslib: '^0.3.3'
-  #
-  # PCF8563 (RTC) is a LOCAL component under components/pcf8563. Nothing in the
-  # registry fits: esp-idf-lib/pcf8563 needs the legacy i2cdev layer, zorxx/rtci2c
-  # insists on creating its own bus, and lewisxhe/sensorlib is a 62 MB C++ tree.
