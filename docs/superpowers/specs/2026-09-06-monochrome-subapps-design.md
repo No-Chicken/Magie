@@ -1,6 +1,6 @@
 # 三个子 App 的黑白轻量重构方案
 
-状态：用户已批准设计；固件实现为 `83bbef1`，主机测试与双板型构建通过。实机验收结果见 `docs/reports/2026-09-06-monochrome-subapps-validation.md`。基线为 `c3a04f0`，设计分支 `codex/monochrome-subapps`。
+状态：用户已批准设计；首轮实现为 `83bbef1`，额度文案与裁切修复为 `ad6d258`，主机测试与双板型构建通过并已烧录。实机验收结果见 `docs/reports/2026-09-06-monochrome-subapps-validation.md`。基线为 `c3a04f0`，设计分支 `codex/monochrome-subapps`。
 
 ## 目标与选择
 
