@@ -64,7 +64,13 @@ void test_codex_visual(void (*capture)(const char *),
     ui_menu_codex_usage_state(&m);
     assert(lv_label_get_text(value) == stable_value_text);
     assert(!lv_anim_get(usage, NULL));
-    lv_obj_t *refresh = lv_obj_get_parent(label(p, "Refresh demo"));
+    /* The old auto-width Refresh demo label overflows the 168 px capsule. */
+    lv_obj_t *refresh = lv_obj_get_parent(label(p, lv_i18n_get(LV_I18N_APPS_REFRESH)));
+    lv_area_t button_area, label_area;
+    lv_obj_get_coords(refresh, &button_area);
+    lv_obj_get_coords(lv_obj_get_child(refresh, 0), &label_area);
+    assert(label_area.x1 >= button_area.x1 + 16 && label_area.x2 <= button_area.x2 - 16);
+    assert(!label(p, "Ready") && !label(p, "Demo data / Plus") && !label(p, "Refresh demo"));
     assert(lv_obj_get_width(refresh) == 168 && lv_obj_get_height(refresh) == 56);
     assert(lv_obj_get_style_shadow_width(refresh, 0) == 0);
     assert(lv_color_to_u32(lv_obj_get_style_bg_color(refresh, 0)) ==
@@ -159,12 +165,22 @@ void test_codex_visual(void (*capture)(const char *),
                ui_font_get(UI_FONT_ROLE_MENU_TITLE)->font);
         assert(lv_obj_get_style_text_line_space(tokens, 0) ==
                ui_font_get(UI_FONT_ROLE_MENU_TITLE)->line_space);
-        char plan[64];
-        snprintf(plan, sizeof(plan), "%s / Plus", lv_i18n_get(LV_I18N_APPS_DEMO));
-        assert(label(p, plan));
+        assert(label(p, lv_i18n_get(LV_I18N_APPS_DEMO)));
         m.payload.codex_usage.page = 0;
         ui_menu_codex_usage_state(&m);
         lv_tick_inc(500); lv_timer_handler(); lv_obj_update_layout(p);
+        lv_obj_t *caption = label(p, lv_i18n_get(LV_I18N_APPS_REFRESH));
+        assert(caption);
+        lv_obj_get_coords(refresh, &button_area);
+        lv_obj_get_coords(caption, &label_area);
+        assert(label_area.x1 >= button_area.x1 + 16 && label_area.x2 <= button_area.x2 - 16);
+        assert(label_area.y1 >= button_area.y1 + 8 && label_area.y2 <= button_area.y2 - 8);
+        lv_point_t measured;
+        lv_text_get_size(&measured, lv_label_get_text(caption),
+            lv_obj_get_style_text_font(caption, 0), lv_obj_get_style_text_letter_space(caption, 0),
+            lv_obj_get_style_text_line_space(caption, 0), LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        assert(measured.x <= lv_obj_get_width(caption)); /* no ellipsis or clipped glyphs */
+        assert(!label(p, lv_i18n_get(LV_I18N_APPS_READY)));
         capture(shots[lang]);
         m.payload.codex_usage.page = 1;
         ui_menu_codex_usage_state(&m);

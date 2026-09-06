@@ -7,7 +7,7 @@
 #include "ui_notify.h"
 
 /* Monochrome Codex face geometry, owned only by the MenuHost view. */
-static lv_obj_t *s_face, *s_bar, *s_title, *s_plan, *s_percent, *s_window;
+static lv_obj_t *s_face, *s_bar, *s_title, *s_demo, *s_percent, *s_window;
 static lv_obj_t *s_weekly, *s_tokens_title, *s_tokens, *s_status;
 static lv_obj_t *s_refresh_label, *s_dots[2];
 static app_ui_codex_usage_state_t s_state;
@@ -79,10 +79,7 @@ static void render(void)
     bool quota = !s_has_state || s_state.page == 0;
     set_label(s_title, lv_i18n_get(LV_I18N_APPS_CODEX_TITLE));
     char copy[128];
-    if (s_has_state && s_state.plan[0])
-        snprintf(copy, sizeof(copy), "%s / %.31s", lv_i18n_get(LV_I18N_APPS_DEMO), s_state.plan);
-    else snprintf(copy, sizeof(copy), "%s", lv_i18n_get(LV_I18N_APPS_DEMO));
-    set_label(s_plan, copy);
+    set_label(s_demo, lv_i18n_get(LV_I18N_APPS_DEMO));
     bool quota_available = s_has_state && s_state.status <= 1;
     if (quota_available) {
         unsigned long percent = s_state.session_percent > 100U ? 100U : s_state.session_percent;
@@ -99,8 +96,7 @@ static void render(void)
     if (quota_available)
         snprintf(copy, sizeof(copy), "%s %lu%%", lv_i18n_get(LV_I18N_APPS_WEEKLY),
                  (unsigned long)(s_state.weekly_percent > 100U ? 100U : s_state.weekly_percent));
-    else snprintf(copy, sizeof(copy), "%s", s_has_state ? lv_i18n_get(LV_I18N_APPS_UNAVAILABLE) :
-                                                   lv_i18n_get(LV_I18N_APPS_LOADING));
+    else copy[0] = '\0';
     set_label(s_weekly, copy);
     set_label(s_tokens_title, lv_i18n_get(LV_I18N_APPS_TODAY_TOKENS));
     char token_text[sizeof(s_state.token_text) + 1];
@@ -112,15 +108,16 @@ static void render(void)
         s_state.status == 0 ? LV_I18N_APPS_READY :
         s_state.status == 1 ? LV_I18N_APPS_PARTIAL :
         s_state.status == 2 ? LV_I18N_APPS_LOGIN_REQUIRED : LV_I18N_APPS_UNAVAILABLE;
-    set_label(s_status, lv_i18n_get(status));
-    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, quota ? 326 : 294);
-    set_label(s_refresh_label, lv_i18n_get(LV_I18N_APPS_REFRESH_DEMO));
+    bool normal = s_has_state && s_state.status == 0;
+    set_label(s_status, normal ? "" : lv_i18n_get(status));
+    visible(s_status, !normal && (quota || !s_has_state || s_state.status >= 2 || s_state.has_today));
+    set_label(s_refresh_label, lv_i18n_get(LV_I18N_APPS_REFRESH));
     lv_obj_center(s_refresh_label);
     visible(s_bar, quota && quota_available);
     if (!quota) stop_bar_animation();
     visible(s_percent, quota);
     visible(s_window, quota);
-    visible(s_weekly, quota);
+    visible(s_weekly, quota && normal);
     visible(s_tokens_title, !quota);
     visible(s_tokens, !quota);
     for (unsigned i = 0; i < 2; ++i) {
@@ -202,7 +199,8 @@ static esp_err_t build(lv_obj_t *parent)
     lv_obj_add_event_cb(s_face, pointer, LV_EVENT_ALL, NULL);
     s_title = text("", UI_FONT_ROLE_TITLE, 60, 0xFFFFFF);
     ui_i18n_tag(s_title, LV_I18N_APPS_CODEX_TITLE, UI_FONT_ROLE_TITLE);
-    s_plan = text("", UI_FONT_ROLE_CAPTION, 110, 0xA0A0A0);
+    s_demo = text("", UI_FONT_ROLE_CAPTION, 409, 0x808080);
+    ui_i18n_tag(s_demo, LV_I18N_APPS_DEMO, UI_FONT_ROLE_CAPTION);
     s_bar = lv_bar_create(s_face);
     lv_obj_remove_style_all(s_bar);
     lv_obj_set_size(s_bar, 240, 6);
@@ -223,11 +221,11 @@ static esp_err_t build(lv_obj_t *parent)
     s_tokens_title = text("", UI_FONT_ROLE_CAPTION, 229, 0xA0A0A0);
     ui_i18n_tag(s_tokens_title, LV_I18N_APPS_TODAY_TOKENS, UI_FONT_ROLE_CAPTION);
     s_tokens = text("", UI_FONT_ROLE_MENU_TITLE, 166, 0xFFFFFF);
-    s_status = text("", UI_FONT_ROLE_CAPTION, 294, 0xA0A0A0);
-    lv_obj_t *refresh = ui_button(s_face, LV_I18N_APPS_REFRESH_DEMO, action,
+    s_status = text("", UI_FONT_ROLE_CAPTION, 299, 0xA0A0A0);
+    lv_obj_t *refresh = ui_button(s_face, LV_I18N_APPS_REFRESH, action,
                                  (void *)(uintptr_t)APP_UI_CMD_CODEX_USAGE_REFRESH);
     lv_obj_set_size(refresh, 168, 56);
-    lv_obj_align(refresh, LV_ALIGN_TOP_MID, 0, 352);
+    lv_obj_align(refresh, LV_ALIGN_TOP_MID, 0, 342);
     lv_obj_set_style_radius(refresh, 28, 0);
     lv_obj_set_style_shadow_width(refresh, 0, 0);
     lv_obj_set_style_border_width(refresh, 0, 0);
@@ -235,10 +233,13 @@ static esp_err_t build(lv_obj_t *parent)
     lv_obj_set_style_bg_color(refresh, lv_color_white(), 0);
     lv_obj_set_style_bg_color(refresh, lv_color_hex(0xCCCCCC), LV_STATE_PRESSED);
     s_refresh_label = lv_obj_get_child(refresh, 0);
+    lv_obj_set_width(s_refresh_label, 136);
+    lv_label_set_long_mode(s_refresh_label, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(s_refresh_label, LV_TEXT_ALIGN_CENTER, 0);
     ui_apply_font(s_refresh_label, UI_FONT_ROLE_BODY);
-    ui_i18n_tag(s_refresh_label, LV_I18N_APPS_REFRESH_DEMO, UI_FONT_ROLE_BODY);
+    ui_i18n_tag(s_refresh_label, LV_I18N_APPS_REFRESH, UI_FONT_ROLE_BODY);
     lv_obj_set_style_text_color(s_refresh_label, lv_color_black(), 0);
-    /* Small visible indicators with 40 px tap targets preserve page navigation. */
+    /* Small visible indicators with 44 px tap targets preserve page navigation. */
     for (unsigned i = 0; i < 2; ++i) {
         s_dots[i] = lv_button_create(s_face);
         lv_obj_remove_style_all(s_dots[i]);
@@ -250,7 +251,7 @@ static esp_err_t build(lv_obj_t *parent)
         lv_obj_t *dot = lv_obj_create(s_dots[i]);
         lv_obj_remove_style_all(dot);
         lv_obj_set_size(dot, 7, 7);
-        lv_obj_center(dot);
+        lv_obj_align(dot, LV_ALIGN_CENTER, 0, 7);
         lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
@@ -269,7 +270,7 @@ static void destroy(void)
     lv_obj_remove_event_cb(lv_obj_get_parent(s_refresh_label), action);
     for (unsigned i = 0; i < 2; ++i) lv_obj_remove_event_cb(s_dots[i], action);
     send(APP_UI_CMD_CLOSE_APP);
-    s_face = s_bar = s_title = s_plan = s_percent = s_window = NULL;
+    s_face = s_bar = s_title = s_demo = s_percent = s_window = NULL;
     s_weekly = s_tokens_title = s_tokens = s_status = s_refresh_label = NULL;
     s_dots[0] = s_dots[1] = NULL;
     s_has_state = s_pressed = false;
@@ -281,7 +282,7 @@ static void notify(int id, const void *data)
     (void)data;
     if (!s_face || id != UI_NOTIFY_LANG_CHANGED) return;
     ui_retranslate(s_face);
-    ui_apply_font(s_plan, UI_FONT_ROLE_CAPTION);
+    ui_apply_font(s_demo, UI_FONT_ROLE_CAPTION);
     ui_apply_font(s_percent, UI_FONT_ROLE_MENU_TITLE);
     ui_apply_font(s_weekly, UI_FONT_ROLE_CAPTION);
     ui_apply_font(s_tokens, UI_FONT_ROLE_MENU_TITLE);
