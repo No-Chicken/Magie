@@ -1,7 +1,8 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
-#include "pages/menu/views/ui_menu_apps.h"
+#include "subapps/ui_subapps.h"
+#include "subapps/pomodoro/ui_menu_pomodoro.h"
 #include "ui_helpers.h"
 #include "ui_notify.h"
 #include "app_bridge.h"
@@ -22,6 +23,8 @@ static const app_ui_command_t *last_command(void)
     return &commands[(count - 1) % 64];
 }
 static unsigned command_count(void) { return count; }
+const app_ui_command_t *test_apps_last_command(void) { return last_command(); }
+unsigned test_apps_command_count(void) { return command_count(); }
 
 void test_pomodoro_visual(void (*capture)(const char *));
 void test_weather_visual(void (*capture)(const char *));
@@ -92,7 +95,7 @@ static void custom_time(lv_obj_t *p, app_ui_msg_t *pm, unsigned seconds)
     click_timer(p);
     assert(commands[before % 64].type == APP_UI_CMD_POMODORO_PAUSE);
     lv_obj_t *save = find_button(p, LV_I18N_APPS_POMODORO_CONFIRM);
-    ui_menu_apps_state(pm); /* Previously displayed paused state is not the reply. */
+    ui_subapps_state(pm); /* Previously displayed paused state is not the reply. */
     assert(lv_obj_has_state(save, LV_STATE_DISABLED));
     lv_obj_t *rollers[4];
     unsigned n = 0;
@@ -104,11 +107,11 @@ static void custom_time(lv_obj_t *p, app_ui_msg_t *pm, unsigned seconds)
     app_ui_msg_t pending = *pm;
     pending.payload.pomodoro.running = 1;
     pending.payload.pomodoro.phase = 0;
-    ui_menu_apps_state(&pending);
+    ui_subapps_state(&pending);
     assert(lv_obj_has_state(save, LV_STATE_DISABLED));
     pm->sequence++; /* This also exercises UINT32_MAX -> 0. */
     pm->payload.pomodoro.running = 0;
-    ui_menu_apps_state(pm);
+    ui_subapps_state(pm);
     unsigned initial = pm->payload.pomodoro.duration_seconds;
     if (initial > 5999U) initial = 5999U;
     unsigned initial_digits[] = {initial / 600, initial / 60 % 10,
@@ -146,7 +149,7 @@ static void custom_time(lv_obj_t *p, app_ui_msg_t *pm, unsigned seconds)
     assert(commands[before % 64].payload.pomodoro_duration.seconds == seconds);
     assert(commands[before % 64].payload.pomodoro_duration.phase == pm->payload.pomodoro.phase);
     assert(!find_label(p, lv_i18n_get(LV_I18N_APPS_POMODORO_CONFIRM)));
-    ui_menu_apps_state(pm);
+    ui_subapps_state(pm);
 }
 
 static void test_pomodoro_commands(void (*capture)(const char *))
@@ -166,21 +169,21 @@ static void test_pomodoro_commands(void (*capture)(const char *))
     pm.payload.pomodoro.remaining_seconds = 125;
     pm.payload.pomodoro.duration_seconds = 1500;
     pm.payload.pomodoro.focus_ordinal = 1;
-    ui_menu_apps_state(&pm);
+    ui_subapps_state(&pm);
     assert(find_label(p, "02:05"));
     app_ui_msg_t invalid = pm;
     invalid.payload.pomodoro.remaining_seconds = 999;
-    invalid.version++; ui_menu_apps_state(&invalid);
-    invalid = pm; invalid.size--; ui_menu_apps_state(&invalid);
-    invalid = pm; invalid.app_id = APP_ID_WEATHER; ui_menu_apps_state(&invalid);
-    invalid = pm; invalid.type = APP_UI_STATE_CODEX_USAGE; ui_menu_apps_state(&invalid);
+    invalid.version++; ui_subapps_state(&invalid);
+    invalid = pm; invalid.size--; ui_subapps_state(&invalid);
+    invalid = pm; invalid.app_id = APP_ID_WEATHER; ui_subapps_state(&invalid);
+    invalid = pm; invalid.type = APP_UI_STATE_CODEX_USAGE; ui_subapps_state(&invalid);
     assert(find_label(p, "02:05"));
     lv_obj_send_event(find_button(p, LV_I18N_APPS_START), LV_EVENT_CLICKED, NULL);
     assert(last_command()->type == APP_UI_CMD_POMODORO_START);
-    pm.sequence++; pm.payload.pomodoro.running = 1; ui_menu_apps_state(&pm);
+    pm.sequence++; pm.payload.pomodoro.running = 1; ui_subapps_state(&pm);
     lv_obj_send_event(find_button(p, LV_I18N_APPS_PAUSE), LV_EVENT_CLICKED, NULL);
     assert(last_command()->type == APP_UI_CMD_POMODORO_PAUSE);
-    pm.sequence++; pm.payload.pomodoro.running = 0; ui_menu_apps_state(&pm);
+    pm.sequence++; pm.payload.pomodoro.running = 0; ui_subapps_state(&pm);
     lv_obj_update_layout(p);
     lv_obj_t *reset = find_shape(p, 52, 52, true);
     assert(reset);
@@ -193,12 +196,12 @@ static void test_pomodoro_commands(void (*capture)(const char *))
     post_result = ESP_OK;
     custom_time(p, &pm, 1);
     pm.payload.pomodoro.duration_seconds = UINT32_MAX;
-    ui_menu_apps_state(&pm);
+    ui_subapps_state(&pm);
     custom_time(p, &pm, 5999); /* Oversize reply initializes to 99:59. */
     pm.payload.pomodoro.duration_seconds = 1500;
     pm.payload.pomodoro.phase = 2;
     pm.sequence = UINT32_MAX - 1;
-    ui_menu_apps_state(&pm);
+    ui_subapps_state(&pm);
     assert(find_label(p, "Long break"));
     custom_time(p, &pm, 90);
     assert(pm.sequence == 0);
@@ -215,7 +218,7 @@ static void test_pomodoro_commands(void (*capture)(const char *))
     }
     click_timer(p);
     pm.sequence++;
-    ui_menu_apps_state(&pm);
+    ui_subapps_state(&pm);
     const char *editor_paths[] = {"build/ui_tests/pomodoro_duration_en.bmp",
         "build/ui_tests/pomodoro_duration_zh.bmp", "build/ui_tests/pomodoro_duration_ja.bmp"};
     for (unsigned lang = 0; lang < 3; ++lang) {
@@ -238,14 +241,14 @@ static void test_pomodoro_commands(void (*capture)(const char *))
     unsigned before = count;
     assert(ui_menu_host_back()); /* KEY cancels only the duration child. */
     assert_no_duration_command(before);
-    ui_menu_apps_state(&pm);
+    ui_subapps_state(&pm);
     assert(find_label(p, lv_i18n_get(LV_I18N_APPS_START)));
     assert(!find_label(p, lv_i18n_get(LV_I18N_APPS_POMODORO_CONFIRM)));
-    click_timer(p); pm.sequence++; ui_menu_apps_state(&pm);
+    click_timer(p); pm.sequence++; ui_subapps_state(&pm);
     before = count;
     lv_obj_send_event(find_button(p, LV_I18N_TRANSFER_CANCEL), LV_EVENT_CLICKED, NULL);
     assert_no_duration_command(before);
-    ui_menu_apps_state(&pm);
+    ui_subapps_state(&pm);
     lv_i18n_init(LV_I18N_LANG_EN);
     ui_menu_host_notify(UI_NOTIFY_LANG_CHANGED, NULL);
     ui_menu_host_set_active(false);
@@ -258,7 +261,7 @@ static void test_pomodoro_commands(void (*capture)(const char *))
     ui_menu_host_set_active(true);
     assert(ui_menu_host_back());
     assert(last_command()->type == APP_UI_CMD_CLOSE_APP);
-    ui_menu_apps_state(&pm); /* Queued after destroy. */
+    ui_subapps_state(&pm); /* Queued after destroy. */
     assert(ui_menu_host_push(&ui_menu_pomodoro_view) == ESP_OK);
     assert(ui_menu_host_back());
     ui_menu_host_destroy();
@@ -268,6 +271,31 @@ static void test_pomodoro_commands(void (*capture)(const char *))
 
 void test_menu_apps(void (*capture)(const char *))
 {
+    /* First-boot Launcher must render without mounting or loading an App. */
+    const lv_font_fmt_txt_dsc_t *private_font = ui_app_font(16)->dsc;
+    assert(private_font->glyph_bitmap == NULL);
+    lv_i18n_init(LV_I18N_LANG_ZH);
+    lv_obj_t *startup = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(startup); lv_obj_set_size(startup,466,466); ui_style_screen(startup);
+    assert(ui_menu_host_create(startup,NULL)==ESP_OK);
+    ui_menu_host_set_active(true);
+    lv_obj_t *root = lv_obj_get_child(lv_obj_get_child(startup,0),0);
+    lv_obj_t *track = lv_obj_get_child(root,2);
+    lv_obj_update_layout(startup);
+    unsigned ids[] = {UI_MENU_POMODORO, UI_MENU_CODEX_USAGE, UI_MENU_HOME};
+    const char *shots[] = {"build/ui_tests/launcher_pomodoro_icon.bmp",
+        "build/ui_tests/launcher_quota_icon.bmp", "build/ui_tests/launcher_home_clean.bmp"};
+    for (unsigned i=0;i<3;i++) {
+        unsigned index = UI_MENU_COUNT + ids[i];
+        lv_obj_t *icon = lv_obj_get_child(lv_obj_get_child(track,index),0);
+        if (i<2) assert(!lv_obj_check_type(icon,&lv_label_class));
+        lv_obj_scroll_to_x(track,index*150,LV_ANIM_OFF);
+        for (unsigned tick=0;tick<60;tick++) { lv_tick_inc(10); lv_timer_handler(); }
+        capture(shots[i]);
+        assert(private_font->glyph_bitmap == NULL);
+    }
+    ui_menu_host_destroy(); lv_obj_delete(startup);
+    assert(ui_app_fonts_init());
     lv_font_glyph_dsc_t glyph;
     assert(lv_font_get_glyph_dsc(ui_app_font(16), &glyph, 0x00B7, 0) && !glyph.is_placeholder);
     assert(lv_font_get_glyph_dsc(ui_app_font(58), &glyph, 0x00B0, 0) && !glyph.is_placeholder);

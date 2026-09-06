@@ -368,6 +368,7 @@ static lv_obj_t *label(lv_obj_t *parent, int width, int y, uint32_t color)
 
 static esp_err_t build(lv_obj_t *parent)
 {
+    if (!ui_app_fonts_init()) return ESP_ERR_NO_MEM;
     if (!parent || s_view) return ESP_ERR_INVALID_STATE;
     weather_view_t *view = lv_malloc(sizeof(*view));
     if (!view) return ESP_ERR_NO_MEM;

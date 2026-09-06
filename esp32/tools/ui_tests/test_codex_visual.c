@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui_app_visual.h"
-#include "pages/menu/views/ui_menu_codex_usage.h"
+#include "subapps/codex_usage/ui_menu_codex_usage.h"
 #include "app_bridge.h"
 #include "ui_notify.h"
 

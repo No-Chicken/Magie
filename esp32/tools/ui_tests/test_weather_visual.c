@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "pages/menu/views/ui_menu_weather.h"
+#include "subapps/weather/ui_menu_weather.h"
 #include "ui_notify.h"
 
 static lv_obj_t *weather_label(lv_obj_t *root, const char *text)

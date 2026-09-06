@@ -13,7 +13,7 @@
 #include "pages/system/ui_page_shutdown.h"
 #include "pages/system/ui_page_charge.h"
 #include "pages/menu/ui_menu_host.h"
-#include "pages/menu/views/ui_menu_apps.h"
+#include "subapps/ui_subapps.h"
 
 #include "app_bridge.h"
 #include "bsp_display.h"
@@ -33,7 +33,7 @@ static void ui_poll_timer(lv_timer_t *t)
 {
     (void)t;
     app_ui_msg_t message;
-    while (app_ui_receive(&message, 0) == ESP_OK) ui_menu_apps_state(&message);
+    while (app_ui_receive(&message, 0) == ESP_OK) ui_subapps_state(&message);
     app_battery_t batt;
     if (app_snapshot_battery_get(&batt) == ESP_OK) {
         ui_page_home_panel_set_battery(batt.percent);

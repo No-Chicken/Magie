@@ -1,7 +1,8 @@
+#include "subapps/ui_subapps.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "pages/menu/views/ui_menu_apps.h"
+#include "subapps/pomodoro/ui_menu_pomodoro.h"
 #include "ui_app_visual.h"
 #include "ui_helpers.h"
 #include "ui_notify.h"
@@ -42,7 +43,7 @@ void test_pomodoro_visual(void (*capture)(const char *))
     state.payload.pomodoro.duration_seconds = 1500;
     state.payload.pomodoro.remaining_seconds = 1500;
     state.payload.pomodoro.focus_ordinal = 1;
-    ui_menu_apps_state(&state);
+    ui_subapps_state(&state);
     lv_obj_update_layout(p);
     lv_obj_t *ring = pomo_ring(p);
     assert(ring && lv_obj_get_height(ring) == 258);
@@ -58,7 +59,7 @@ void test_pomodoro_visual(void (*capture)(const char *))
     state.payload.pomodoro.phase = 1;
     state.payload.pomodoro.running = 1;
     state.payload.pomodoro.remaining_seconds = 750;
-    ui_menu_apps_state(&state);
+    ui_subapps_state(&state);
     assert(pomo_label(p, "12:30") && pomo_label(p, "Pause"));
     assert(lv_color_to_u32(lv_obj_get_style_arc_color(ring, LV_PART_INDICATOR)) ==
            lv_color_to_u32(lv_color_hex(0x66E3FF)));
@@ -67,15 +68,15 @@ void test_pomodoro_visual(void (*capture)(const char *))
     capture("build/ui_tests/pomodoro_visual_break.bmp");
     state.sequence++;
     state.payload.pomodoro.remaining_seconds = 300;
-    ui_menu_apps_state(&state); /* Leave while ring animation is active. */
+    ui_subapps_state(&state); /* Leave while ring animation is active. */
     assert(ui_menu_host_back());
-    ui_menu_apps_state(&state);
+    ui_subapps_state(&state);
     lv_tick_inc(200); lv_timer_handler();
     assert(ui_menu_host_push(&ui_menu_pomodoro_view) == ESP_OK);
-    ui_menu_apps_state(&state);
+    ui_subapps_state(&state);
     assert(pomo_label(p, "05:00"));
     ui_menu_host_destroy(); /* View widgets retained by Host for screen animation. */
-    ui_menu_apps_state(&state);
+    ui_subapps_state(&state);
     lv_tick_inc(200); lv_timer_handler();
     ui_menu_host_destroy();
     lv_obj_delete(p);

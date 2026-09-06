@@ -419,7 +419,8 @@ static void menu_home(void)
 
 static void menu_swipe(bool enabled)
 {
-    /* 只约束触摸滚动；成功按钮/倒计时仍可程序化收回 Home。 */
+    /* 子页下滑由 MenuHost 返回 Launcher；根的下一次下滑才交给 Sheet。
+     * 只约束触摸滚动，成功按钮/倒计时仍可程序化收回 Home。 */
     if (s_sheet) lv_obj_set_scroll_dir(s_sheet, enabled ? LV_DIR_VER : LV_DIR_NONE);
 }
 

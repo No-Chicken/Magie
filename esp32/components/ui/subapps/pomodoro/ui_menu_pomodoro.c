@@ -358,6 +358,7 @@ static void create_editor(void)
 
 static esp_err_t build(lv_obj_t *parent)
 {
+    if (!ui_app_fonts_init()) return ESP_ERR_NO_MEM;
     memset(&s, 0, sizeof(s));
     create_main(parent);
     render();
@@ -368,6 +369,7 @@ static esp_err_t build(lv_obj_t *parent)
 
 static esp_err_t duration_build(lv_obj_t *parent)
 {
+    if (!ui_app_fonts_init()) return ESP_ERR_NO_MEM;
     memset(&s, 0, sizeof(s));
     s.editing = true;
     if (s_seed_pending) {

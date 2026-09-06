@@ -164,6 +164,7 @@ static void pointer(lv_event_t *event)
 
 static esp_err_t build(lv_obj_t *parent)
 {
+    if (!ui_app_fonts_init()) return ESP_ERR_NO_MEM;
     memset(&s_state, 0, sizeof(s_state));
     s_has_state = s_pressed = false;
     s_arc_target = 0;

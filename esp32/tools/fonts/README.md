@@ -1,24 +1,33 @@
-# EEBadge font pipeline
+# Font ownership and generation
 
-Current firmware uses `font_cjk_18/24/36/48.c`, `ui_font_iconfont*.c`, and the
-language-aware roles in `ui_fonts.c/.h`. Generate CJK subsets from the single
-`components/ui/i18n/strings.csv` inventory with `tools/generate_ui_fonts.ps1`.
+Main uses its original Deng CJK font roles and icon fonts. Generate the four
+ordinary, uncompressed CJK fonts with `tools/generate_ui_fonts.ps1`; the source
+is `i18n/strings.csv`, excluding `APPS_*` because those labels belong to subapps.
+`-IncludeSubappText` generates a superset reference; `-OutputDirectory` redirects
+output. Main's two draw units and font role mappings stay unchanged.
 
-The old EEPaki font outputs, font lock, three legacy UI corpora and
-`verify-fonts.ps1` retired with the independent Launcher on 2026-09-06.
-Use `tests/integration/main-ui.test.ps1` for the current LVGL UI/font regression.
+Keep `CONFIG_LV_USE_FONT_COMPRESSED` disabled, including existing sdkconfig files.
+LVGL 9.5's compressed fmt_txt decoder shares RLE state; two draw units can corrupt
+each other's glyphs. Single-threaded pixel equivalence does not test this race.
 
-Restored App views use `ui_app_font_16/18/20/28/38/58.c` through
-`ui_app_visual.h`. Reproduce them with `tools/generate_app_visual_fonts.ps1 -Font
-<NotoSansCJKsc-Regular.otf>`; the generator checks the original font SHA256,
-uses lv_font_conv 1.5.3, and preserves the original App line height and baseline.
-Unicode punctuation is specified by code point for Windows PowerShell compatibility.
+Subapps own `components/ui/subapps/fonts`. Generate them with
+`tools/generate_app_visual_fonts.ps1 -Font <original NotoSansCJKsc-Regular.otf>`.
+The pinned source SHA256, original line heights/baselines and lv_font_conv 1.5.3
+are retained. `-ReferenceDirectory` saves the ordinary generated fonts before
+`pack_app_fonts.py` packs each bitmap array into a private zlib resource.
 
-Both font families store lossless compressed glyphs and require
-`CONFIG_LV_USE_FONT_COMPRESSED=y`. When reusing an existing sdkconfig, enable
-this option there too; defaults only initialize previously unset configuration.
-Main still uses its original Deng font and role selection. For reproducible pixel
-verification, generate a reference with `tools/generate_ui_fonts.ps1 -Uncompressed
--OutputDirectory .cache/font-plain`, configure `tools/font_storage_tests` with
-`-DFONT_REFERENCE_DIR=<absolute reference path>`, build and run CTest. It compares
-coverage, glyph metrics and every decoded A8 pixel against the compressed main fonts.
+Every subapp build calls `ui_app_fonts_init()` before creating labels. This
+expands all private bitmaps once, publishes them only after complete success and
+keeps them immutable for the UI lifetime (including outgoing screens). Draw
+threads only execute LVGL's ordinary bitmap decoder. Initialization allocates
+93775 bytes of pixel data; the packed Flash bitmaps occupy 45000 bytes. Main
+does not load these resources for Launcher icons, which are independent shapes.
+Each size includes the translations rendered in that role; dynamic provider
+fields retain ASCII coverage. UI snapshots check every visible label's glyphs.
+
+`tools/font_storage_tests` compares the current main fonts against an ordinary
+superset reference and all six subapp fonts against ordinary pre-pack references.
+Configure with absolute `FONT_REFERENCE_DIR` and `APP_FONT_REFERENCE_DIR`, build
+and run CTest. It checks glyph coverage, metrics, pixels, stable initialization
+and two synchronized threads decoding different fonts. The main UI regression
+also exercises first-boot Launcher before any subapp fonts load.
