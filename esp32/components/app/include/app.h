@@ -6,17 +6,12 @@
  */
 #pragma once
 
-#include <stdbool.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /** 启动所有业务任务。在 app_bridge_init() 和 ui_init() 之后调用。 */
 void app_start(void);
-
-/** Set once at boot before app_start(). */
-void app_set_persistence_available(bool available);
 
 #ifdef __cplusplus
 }

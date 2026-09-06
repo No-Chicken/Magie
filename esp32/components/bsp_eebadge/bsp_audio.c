@@ -340,7 +340,7 @@ static int diag_peak(const int16_t *buf, size_t samples)
 }
 
 esp_err_t bsp_audio_tone(int freq_hz, int ms) {
-
+    
     ESP_RETURN_ON_FALSE(freq_hz > 0 && freq_hz < DIAG_RATE_HZ / 2, ESP_ERR_INVALID_ARG,
                         TAG, "freq must be under Nyquist (%d Hz)", DIAG_RATE_HZ / 2);
     ESP_RETURN_ON_FALSE(ms > 0, ESP_ERR_INVALID_ARG, TAG, "ms must be positive");

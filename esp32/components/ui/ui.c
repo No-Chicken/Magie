@@ -13,7 +13,6 @@
 #include "pages/system/ui_page_shutdown.h"
 #include "pages/system/ui_page_charge.h"
 #include "pages/menu/ui_menu_host.h"
-#include "subapps/ui_subapps.h"
 
 #include "app_bridge.h"
 #include "bsp_display.h"
@@ -32,8 +31,6 @@ static bool s_usb_present = false;
 static void ui_poll_timer(lv_timer_t *t)
 {
     (void)t;
-    app_ui_msg_t message;
-    while (app_ui_receive(&message, 0) == ESP_OK) ui_subapps_state(&message);
     app_battery_t batt;
     if (app_snapshot_battery_get(&batt) == ESP_OK) {
         ui_page_home_panel_set_battery(batt.percent);
@@ -42,7 +39,7 @@ static void ui_poll_timer(lv_timer_t *t)
 
     const char *curr = lv_lib_pm_current();
     bool on_charge = curr && strcmp(curr, "charge") == 0;
-    if (s_usb_present && !on_charge && !ui_menu_host_busy() &&
+    if (s_usb_present && !on_charge && !ui_menu_host_busy() && !ui_page_home_transfer_pending() &&
         !ui_page_home_is_locked() && !ui_asset_picker_active()) {
         uint32_t idle_ms = lv_display_get_inactive_time(NULL);
         if (idle_ms >= CHARGE_IDLE_RETURN_MS) {
@@ -118,7 +115,7 @@ static void on_app_event(void *arg, esp_event_base_t base,
             bool falling_edge = !chg->usb_present && s_usb_present;
 
             if (rising_edge && !on_charge && !ui_page_home_is_locked() &&
-                !ui_asset_picker_active() && !ui_menu_host_busy()) {
+                !ui_asset_picker_active() && !ui_menu_host_busy() && !ui_page_home_transfer_pending()) {
                 /* 开机页还在跑启动动画时不抢它，否则动画的 goto("home") 会
                    紧跟着把充电页顶掉，看起来像闪了一下。 */
                 if (curr && strcmp(curr, "startup") != 0) {

@@ -1,8 +1,0 @@
-# EEBadge V1: custom ESP32-S3R8 board with W25Q128 16 MB flash and CST820.
-CONFIG_EEBADGE_BOARD_EEBADGE_V1=y
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/partitions_16mb.csv"
-
-# CST820 is register-compatible with CST816S but does not reliably answer the
-# driver's optional chip-ID read until a touch wakes its I2C block.
-CONFIG_ESP_LCD_TOUCH_CST816S_DISABLE_READ_ID=y

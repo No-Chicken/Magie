@@ -1,7 +1,6 @@
 #include "ui_menu_host.h"
 #include "ui_menu_root.h"
 #include "views/ui_menu_views.h"
-#include "subapps/ui_subapps.h"
 #include "ui_notify.h"
 #include "esp_log.h"
 #include <stdlib.h>
@@ -21,6 +20,7 @@ static lv_point_t s_press;
 static bool s_swipe_tracking, s_return_pending;
 
 static void pointer_cb(lv_event_t *e);
+static bool return_to_launcher_now(void);
 
 /* Returning from an input callback must not delete the object whose event LVGL
  * is still dispatching. The release barrier also covers the newly shown root. */
@@ -28,7 +28,7 @@ static void return_to_launcher(void *unused)
 {
     (void)unused;
     s_return_pending = false;
-    ui_menu_host_return_to_launcher();
+    return_to_launcher_now();
 }
 
 static void cancel_pointer(void)
@@ -172,9 +172,9 @@ static void activate(ui_menu_id_t id)
     case UI_MENU_HOME: if (s_home_cb) s_home_cb(); break;
     case UI_MENU_SETTINGS: ui_menu_host_push(&ui_menu_settings_view); break;
     case UI_MENU_GAMES: ui_menu_host_push(&ui_menu_games_view); break;
-    case UI_MENU_WEATHER: ui_menu_host_push(ui_subapps_entry(APP_ID_WEATHER)); break;
-    case UI_MENU_POMODORO: ui_menu_host_push(ui_subapps_entry(APP_ID_POMODORO)); break;
-    case UI_MENU_CODEX_USAGE: ui_menu_host_push(ui_subapps_entry(APP_ID_CODEX_USAGE)); break;
+    case UI_MENU_WEATHER: ui_menu_host_push(&ui_menu_weather_view); break;
+    case UI_MENU_POMODORO: ui_menu_host_push(&ui_menu_pomodoro_view); break;
+    case UI_MENU_CODEX_USAGE: ui_menu_host_push(&ui_menu_codex_usage_view); break;
     case UI_MENU_TRANSFER: ui_menu_host_push(&ui_menu_transfer_view); break;
     default: break;
     }
@@ -264,7 +264,7 @@ void ui_menu_host_reset(void)
     ui_menu_root_set_active(s_active);
 }
 
-bool ui_menu_host_return_to_launcher(void)
+static bool return_to_launcher_now(void)
 {
     if (!s_active || !current() || current()->busy || current()->block_swipe) return false;
     /* Unlike KEY Back, an upward swipe closes the complete App/editor stack.

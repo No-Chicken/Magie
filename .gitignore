@@ -1,5 +1,0 @@
-**/__pycache__/
-*.py[cod]
-
-# Local diagnostics and host-test output
-.cache/

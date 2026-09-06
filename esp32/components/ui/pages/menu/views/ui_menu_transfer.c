@@ -195,11 +195,16 @@ static void poll_cb(lv_timer_t *t)
 
 static void cancel_cb(lv_event_t *e)
 {
-    (void)e;
-    if (!ui_menu_host_active()) return;
+    if (!ui_menu_host_active() || lv_event_get_target(e) != s_action) return;
     poll_cb(NULL); /* 点击时重新确认是否有更新的传输，不能执行旧成功动作。 */
+    if (!s_action || lv_event_get_target(e) != s_action) return;
     if (s_status.state == UI_TRANSFER_SUCCESS) complete_action();
-    else ui_menu_host_pop();
+    else {
+        /* 只有按钮能取消；确认服务停止成功后才能销毁本页。 */
+        esp_err_t err = svc_ota_disable();
+        if (err == ESP_OK) ui_menu_host_pop();
+        else { s_enable_error = err; poll_cb(NULL); }
+    }
 }
 
 static esp_err_t build(lv_obj_t *parent)
@@ -261,13 +266,8 @@ static void destroy(void)
 static void notify(int id, const void *data)
 {
     (void)data;
-    if (id == UI_NOTIFY_KEY_SHORT) {
-        /* 返回只能退出，绝不复用成功按钮的重启操作。先停服务，失败则留在本页。 */
-        esp_err_t err = svc_ota_disable();
-        if (err == ESP_OK) ui_menu_host_pop();
-        else { s_enable_error = err; poll_cb(NULL); }
-        return;
-    }
+    /* 等待/接收/失败期间只允许点取消；成功动作仍由按钮或倒计时执行。 */
+    if (id == UI_NOTIFY_KEY_SHORT || id == UI_NOTIFY_KEY_DOUBLE || id == UI_NOTIFY_KEY_LONG) return;
     if (id == UI_NOTIFY_LANG_CHANGED) {
         s_drawn_state = -1;
         poll_cb(NULL);

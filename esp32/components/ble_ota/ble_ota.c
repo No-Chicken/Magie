@@ -424,10 +424,11 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
      2M PHY     —— 空口速率 1→2 Mbps。控制器支持（SOC_BLE_50_SUPPORTED）。
      连接间隔   —— 从 ~30 ms 压到 7.5-15 ms。每个连接事件至少能来一个包，
                    所以间隔直接是「每秒最少多少包」的分母。
-     DLE        —— 链路层单帧从 27 字节放到 251，由锁定版本 IDF v5.5.4 的
+     DLE        —— 链路层单帧从 27 字节放到 251，由 main 锁定的 IDF v6.0.2 的
                    ble_gap_event_connect_call() 在应用连接回调返回后自动请求。
-                   应用不能再发一次：实机连续两次连接都在自动 DLE 等待 ACK 时
-                   超时并重置 host。保留唯一的 IDF 请求，避免重复协商。 */
+                   应用不重复发起：保留唯一的 IDF 请求，避免重复协商。
+                   旧 IDF v5.5.4 实机曾在重复请求后超时；v6.0.2 源码仍在同一
+                   回调路径自动请求 DLE，本次不增加版本兼容分支。 */
 static void ble_ota_tune_conn(uint16_t conn_handle)
 {
     int rc;

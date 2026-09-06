@@ -21,6 +21,7 @@ static const char *TAG = "ui_page_home";
 static lv_obj_t *s_sheet;
 static lv_obj_t *s_screen;
 static bool s_open_transfer_pending;
+bool ui_page_home_transfer_pending(void) { return s_open_transfer_pending; }
 static lv_obj_t *s_lock_layer, *s_lock_badge, *s_lock_icon;
 static bool s_locked;
 
@@ -419,8 +420,7 @@ static void menu_home(void)
 
 static void menu_swipe(bool enabled)
 {
-    /* 子页上滑由 MenuHost 返回 Launcher；根的独立下滑才交给 Sheet。
-     * 只约束触摸滚动，成功按钮/倒计时仍可程序化收回 Home。 */
+    /* 只约束触摸滚动；成功按钮/倒计时仍可程序化收回 Home。 */
     if (s_sheet) lv_obj_set_scroll_dir(s_sheet, enabled ? LV_DIR_VER : LV_DIR_NONE);
 }
 

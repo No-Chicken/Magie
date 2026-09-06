@@ -1,30 +1,24 @@
 # ESP-IDF build artifacts
 build/
-build-v1/
-build-s3/
-build-*/
 managed_components/
 sdkconfig
 sdkconfig.old
-sdkconfig.v1
-sdkconfig.v1.old
-sdkconfig.s3
-sdkconfig.s3.old
-dependencies.lock
-dependencies.lock.eebadge_v1
-dependencies.lock.eebadge_s3
-artifacts/
+
+# dependencies.lock 是故意提交的，不当生成物看待。
+#
+# 这个工程有一个第三方搬运的依赖（cube32esp/xpowerslib——XPowersLib 的作者本人不发
+# registry 包），我们是逐字节比对过它的 src/ 与上游 master 之后才敢用的，而那个比对
+# 结论只对特定的 component_hash 成立。锁文件不进版本控制，等于这个结论对任何别的
+# checkout 都不作数：没有锁文件的人第一次编译会自己去解析 '^0.3.3'，拿到的可能不是
+# 我们检查过的那一份。
+#
+# 要在约束内主动升级就跑 idf.py update-dependencies，然后把锁文件的变化一起提交。
 
 # Editor / tooling
 .cache/
-.toolchain/
 .vscode/
 .clangd
 
-.clangd
-
-# Accidental PowerShell object formatting redirected as an sdkconfig file
-@[{]Board=*
 # OTA 签名私钥。绝对不能进版本控制：它是「谁能给这块板子刷固件」的唯一凭据，
 # 泄露等于 CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT 白开。
 #

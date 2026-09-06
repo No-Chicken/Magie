@@ -27,6 +27,7 @@
 # esp_timer 而不是 lv_timer；OTA 进度因此是被 UI 拉取的快照，不是回调）。
 idf_component_register(
     SRCS "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c"
+         "svc_pomodoro.c" "svc_weather.c" "svc_codex_usage.c"
     INCLUDE_DIRS "include"
     # "." 是给 svc_assets_internal.h 的：sink 只在 svc 内部从 svc_assets 传到
     # svc_ota，不进公开的 include/。

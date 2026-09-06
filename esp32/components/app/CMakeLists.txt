@@ -1,25 +1,12 @@
 idf_component_register(
- SRCS
-  "app.c"
-  "app_button.c"
-  "tasks/task_menu_runtime.c"
-  "tasks/task_imu.c"
-  "tasks/task_pmic.c"
-  "tasks/task_weather.c"
-  "tasks/task_pomodoro.c"
-  "tasks/task_codex_usage.c"
-  "domain/weather/weather_cache.c"
-  "domain/weather/weather_content.c"
-  "domain/weather/weather_scene.c"
-  "domain/weather/weather_state.c"
-  "domain/pomodoro/pomodoro_state.c"
-  "domain/codex_usage/codex_usage_cache.c"
-  "domain/codex_usage/codex_usage_format.c"
-  "domain/codex_usage/codex_usage_state.c"
-  "providers/random/weather/weather_service_random.c"
-  "providers/random/weather/weather_random_esp32.c"
-  "providers/demo/codex_usage/codex_usage_service_fake.c"
- INCLUDE_DIRS "include"
- PRIV_INCLUDE_DIRS "." "domain/weather" "domain/pomodoro" "domain/codex_usage" "providers/random/weather" "providers/demo/codex_usage"
- REQUIRES app_bridge
- PRIV_REQUIRES bsp_eebadge esp_timer esp_hw_support)
+    SRCS
+        "app.c"
+        "app_button.c"
+        "tasks/task_imu.c"
+        "tasks/task_pmic.c"
+    INCLUDE_DIRS "include"
+    PRIV_INCLUDE_DIRS "."
+    # 依赖 bsp_eebadge 是因为这些任务要读硬件（IMU 采样、PMIC 状态、按键事件）——
+    # app 是唯一被允许做「读」这类 BSP 调用的层，边界规则见根目录 README。
+    REQUIRES app_bridge
+    PRIV_REQUIRES bsp_eebadge esp_timer)

@@ -404,18 +404,4 @@ extern "C" esp_err_t bsp_pmic_set_charge_current(int milliamps)
 
 extern "C" int bsp_pmic_get_charge_current(void) { return -1; }
 
-extern "C" esp_err_t bsp_pmic_irq_enable(uint32_t mask, bsp_pmic_irq_cb_t cb, void *arg)
-{
-    (void)mask; (void)cb; (void)arg;
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
-extern "C" esp_err_t bsp_pmic_irq_read_and_clear(uint32_t *out_flags)
-{
-    if (out_flags) {
-        *out_flags = 0;
-    }
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
 #endif /* BOARD_HAS_PMIC_AXP2101 */

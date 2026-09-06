@@ -10,14 +10,9 @@ add_subdirectory("${REPO}/managed_components/lvgl__lvgl" lvgl)
 set(UI "${REPO}/components/ui")
 add_executable(ui_tests
     test_ui.c
-    test_menu_apps.c
-    test_subapp_navigation.c
-    test_pomodoro_visual.c
-    test_codex_visual.c
-    test_weather_visual.c
-    ${UI}/subapps/pomodoro/ui_menu_pomodoro.c
-    ${UI}/subapps/codex_usage/ui_menu_codex_usage.c
-    ${UI}/subapps/weather/ui_menu_weather.c
+    test_menu_features.c
+    test_font_pixels.c
+    test_ui_events.c
     test_system_pages.c
     home_service_stubs.c
     ${UI}/pages/system/ui_page_shutdown.c
@@ -44,15 +39,36 @@ add_executable(ui_tests
     ${UI}/pages/menu/ui_menu_model.c
     ${UI}/pages/menu/ui_menu_host.c
     ${UI}/pages/menu/ui_menu_root.c
-    ${UI}/subapps/ui_subapps.c
-    ${UI}/subapps/ui_subapp_icons.c
     ${UI}/pages/menu/views/ui_menu_views.c
+    ${UI}/pages/menu/views/ui_menu_pomodoro.c
+    ${UI}/pages/menu/views/ui_menu_codex_usage.c
+    ${UI}/pages/menu/views/ui_menu_weather.c
+    ${REPO}/components/svc/svc_pomodoro.c
+    ${REPO}/components/svc/svc_weather.c
+    ${REPO}/components/svc/svc_codex_usage.c
     ${UI}/pages/menu/views/ui_menu_transfer.c)
 target_include_directories(ui_tests PRIVATE shims
-    ${REPO}/components/app_bridge/include
     ${UI} ${UI}/common ${UI}/fonts ${UI}/pages
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include)
+set(UI_EVENTS_SOURCE "${UI}/ui.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${UI_EVENTS_SOURCE}")
+file(READ "${UI_EVENTS_SOURCE}" UI_EVENTS_CODE)
+string(FIND "${UI_EVENTS_CODE}" "static const char *TAG" UI_EVENTS_BEGIN)
+string(FIND "${UI_EVENTS_CODE}" "void ui_init(void)" UI_EVENTS_END)
+if(UI_EVENTS_BEGIN LESS 0 OR UI_EVENTS_END LESS UI_EVENTS_BEGIN)
+    message(FATAL_ERROR "Cannot locate production UI event/idle handlers")
+endif()
+math(EXPR UI_EVENTS_LENGTH "${UI_EVENTS_END} - ${UI_EVENTS_BEGIN}")
+string(SUBSTRING "${UI_EVENTS_CODE}" ${UI_EVENTS_BEGIN} ${UI_EVENTS_LENGTH} UI_EVENTS_BODY)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ui_events_under_test.h" "${UI_EVENTS_BODY}")
+target_include_directories(ui_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(ui_tests PRIVATE lvgl)
+
+add_executable(menu_service_tests test_menu_services.c
+    ${REPO}/components/svc/svc_pomodoro.c
+    ${REPO}/components/svc/svc_weather.c
+    ${REPO}/components/svc/svc_codex_usage.c)
+target_include_directories(menu_service_tests PRIVATE shims ${REPO}/components/svc/include)
 
 add_executable(asset_picker_tests test_asset_picker.c
     ${UI}/pages/gif/ui_page_gif.c ${UI}/common/lv_lib_pm.c
@@ -61,7 +77,6 @@ add_executable(asset_picker_tests test_asset_picker.c
     ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
     ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
 target_include_directories(asset_picker_tests PRIVATE shims
-    ${REPO}/components/app_bridge/include
     ${UI}/common ${UI}/fonts ${UI}/pages
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include
     ${REPO}/components/gif_player/include)
@@ -105,6 +120,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/settings_under_test.h" "${SETTINGS_CODE}
 add_executable(settings_tests test_settings.c)
 target_include_directories(settings_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}" "${REPO}/components/svc/include")
 if(MSVC)
+    target_compile_options(menu_service_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(asset_picker_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(assets_service_tests PRIVATE /utf-8 /W3)
     target_compile_options(settings_tests PRIVATE /utf-8 /W3)

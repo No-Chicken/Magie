@@ -92,15 +92,15 @@ slot   +0   offset    u32   相对分区起点的绝对偏移
 
 | 上限 | 数量 | 撞到之后 |
 |---|---|---|
-| flash（11 MB 分区） | 约 120 张 | `asset_store_can_fit()` 返回 `ESP_ERR_NO_MEM` |
+| flash（9 MiB 分区） | 约 100 张 | `asset_store_can_fit()` 返回 `ESP_ERR_NO_MEM` |
 | slot 表 `ASSET_STORE_MAX_SLOTS` | **16 张** | 返回 `ESP_ERR_NOT_FINISHED` |
 | 解码缓存 `UI_WALLPAPER_CACHE` | 不是上限（见下） | — |
 
 两种「满」用不同错误码，因为用户能做的事不同：空间不够可以删大的留小的，表满了删
 任何一个都行。接收侧应该把这个区别透给手机，别笼统报一个失败。
 
-**现在先撞到的一定是 slot 表那一行。** 分区从 7 MB 涨到 11 MB 之后 flash 能放上百
-张，而表只有 16 个格子 —— 多出来的空间用不上。放宽要改 `ASSET_STORE_HDR_SIZE`，那
+**上述普通壁纸通常先撞到 slot 表那一行。** 当前 9 MiB 分区约能放 100
+张，而表只有 16 个格子；大动画仍可能先耗尽字节容量。放宽要改 `ASSET_STORE_HDR_SIZE`，那
 是 flash 上的格式变更（连带 bump version + 重烧素材），留到确实要超过 16 个素材时再做。
 
 **第三行不再是上限了。** 曾经壁纸是「全部常驻解码」，所以第 4 张会「传成功但看不到」

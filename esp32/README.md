@@ -1,30 +1,5 @@
 # EEBadge — ESP32-S3 固件
 
-## 当前集成分支（2026-09-06）
-
-本分支采用 main `f2dce41` 的 Home/Menu Host/Sheet/KEY、EEGF 压缩动画、
-EENV 素材传输和裸 `asset_store`。Weather、Pomodoro、Codex Usage 的业务状态
-保留，页面已接入 main Menu Host；天气和用量仍是演示 provider。
-独立 Launcher、旧 UI apps/controllers、设置浮层、专属动画和字体资源已删除。
-旧 EEPA/SPIFFS Wallpaper 与配对/rebind 底层代码仍留作历史参考，不进入当前固件编译闭包。
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/run-tests.ps1 -Suite all
-```
-
-`all`（亦可写 `main`）运行当前产品的真实 LVGL、服务、EEGF conformance、
-保留业务和 profile/OTA wrapper 回归。`legacy` 只运行仍存在的旧目录测试；已退役的 Launcher 混合审计保存在 [tests/historical](tests/historical/README.md)，不参与自动发现且直接执行会明确报退役。旧结果不能证明新产品通过；合并前的 35/35 是历史结果。
-Host 测试需要 CMake、MinGW、Python（含 Pillow/numpy）及已准备的 LVGL 组件。
-
-双 profile 构建使用 `tools/build.ps1 -Board eebadge_v1` / `eebadge_s3`。
-修改 defaults 后需备份并重新生成对应忽略文件 `sdkconfig.v1` / `sdkconfig.s3`；
-`-Clean` 仅清理构建目录，不重置用户的 sdkconfig。
-OTA 签名配置遵循 main，私钥保持本地忽略；本轮构建使用本地开发签名密钥，
-构建成功不代表现有设备接受该签名，也不代表已完成烧录或 BLE 实机验收。
-
-逐项差异与冲突决策见 [合并清单](../docs/handover/2026-09-06-main-alignment-inventory.md)，
-上下位机协议见 [EEGF/EENV 合同](../docs/handover/2026-09-06-main-compressed-animation-app-brief.md)。
-
 基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75** 硬件的 LVGL 应用骨架。分层清晰、自主可控，**不依赖 Waveshare 的整块 BSP**——板级代码自己写，屏驱用 Espressif 官方组件，触摸驱动本地维护。多任务、i18n 多语言、多板/多芯片可移植。
 
 ## 硬件规格
@@ -235,6 +210,17 @@ ui ──> app_bridge <── app          没有 ui ──> app 这条边
 
 页面 `build()` 里要读「当前值」只能用最后两种：队列是单向的，读不回来（见 `ui_page_settings.c` 里 `svc_settings_brightness_get()` 的用法）。同步调 svc 为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
 
+## 菜单功能
+
+番茄钟、天气演示与 Codex 额度演示按原有目录接入：UI 位于 `components/ui/pages/menu/views/`，状态由现有 `components/svc/` 中对应的 `svc_*.c/.h` 持有。没有新增 component、页面管理器、App runtime 或 bridge 消息类型；BSP 仍保持一个外设一个实现文件。
+
+- 番茄钟默认专注 25 分钟、短休息 5 分钟、长休息 15 分钟，每四轮专注后长休息。点击时间暂停并编辑当前阶段，范围 1–5999 秒；保存重置该阶段，取消保留原时长。离页继续计时，阶段结束后等待手动开始下一阶段，重启恢复默认值。
+- 三页只保留最新黑白设计：番茄钟白色实心盘面、额度数字进度条、天气原生几何图标。直接接 main MenuHost/View/svc，已删除彩色实现、大贴图、旧 subapps 注册层与独立字体接口。普通子页上滑返回 Launcher，KEY 返回一级。
+- 天气/额度均标明“演示数据”，不接网络或账户。天气进入或点击底部“演示数据”时换随机样本；Codex 点击刷新轮换完整/部分/不可用/需登录样例，左右滑动或点圆点翻页。
+- 页面使用 `ui_menu_view_t` 及 main 四个字体角色，Montserrat/等线、字号及 role/script 映射不变。黑白页面使用同一套公共控件，动态按钮文字同步更新翻译标记，Refresh 在三种语言下均校验完整显示。
+- 天气完全使用原生几何图标，旧图片和专用 zlib 依赖已删除。仅更换天气时运行短动画，`destroy()` 停止自有动画并清活动引用；View 内存保留到旧控件树 `DELETE` 后释放。
+- 普通子页空白处上滑返回 Launcher，由 MenuHost 内部调用原有 reset；没有新增公共导航接口。KEY 局部返回、Home 长按锁屏和 BLE 接收页限制沿用 main。菜单功能主机测试见 `tools/ui_tests/README.md`；板上视觉、触摸、BLE 和内存表现仍需实机验收。
+
 ## i18n 多语言
 
 词条的唯一数据源是 [components/ui/i18n/strings.csv](components/ui/i18n/strings.csv)：**一行一个键，一列一种语言**（现有 `en` / `zh` / `ja`）。构建时 [i18n/gen_i18n.py](components/ui/i18n/gen_i18n.py) 由它生成 `common/lv_i18n.h`/`.c`（`[语言][键]` 二维表 + `_(KEY)` 宏）。这两个生成文件**不进 git**（见 `components/ui/.gitignore`），别手动改——下次构建就会被覆盖。
@@ -275,7 +261,9 @@ powershell -ExecutionPolicy Bypass -File tools/generate_ui_fonts.ps1
 
 默认字体源为 `C:/Windows/Fonts/Deng.ttf`，支持 `-TextFont` 覆盖；转换器固定 `lv_font_conv@1.5.3`。脚本显式使用 UTF-8 读取 CSV，并生成 `#include "lvgl.h"`，无需手工改生成结果。原有 iconfont 32/48/128 保留，96 字体覆盖菜单及传输码点；Home 锁图标采用提供的 iconfont36 导出字形 `0xe616`。
 
-2026-09-05 本次签名固件约 **1.75 MiB**，2 MiB OTA 槽剩约 **252 KiB（12%）**；后续继续加入字号/词条/图片前应重新评估余量，实际值以最新构建输出为准。
+四份 CJK 字体统一使用原来的未压缩 4bpp（生成器保留 `--no-compress`，`CONFIG_LV_USE_FONT_COMPRESSED` 关闭），字体来源和角色不变。压缩版本虽通过主机逐字形像素比对，但用户板测反馈字体花屏，因此已撤回压缩方案；四份字体与压缩前备份逐字节一致。板上显示仍待 USB 重刷验收。
+
+三页改为黑白原生控件后，继续使用 main 未压缩四字号字体和 3 MiB OTA 槽。最终镜像大小与验证结果见 docs/reports/2026-09-07-main-monochrome-merge.md；增加字号、词条或图片前应重新检查构建余量。
 
 ## 构建 / 烧录
 
@@ -383,30 +371,30 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 | `nvs` | data/nvs | 0x9000 | 16 KB | 亮度/音量 + phy 校准 |
 | `otadata` | data/ota | 0xd000 | 8 KB | 下次从哪个槽启动 |
 | `phy_init` | data/phy | 0xf000 | 4 KB | 目前是死的（见 CSV 注释） |
-| `ota_0` | app | 0x10000 | 2 MB | app 槽 A |
-| `ota_1` | app | 0x210000 | 2 MB | app 槽 B |
-| `storage` | data/spiffs | 0x410000 | 11 MB | 素材库：壁纸 + GIF（**不是文件系统**，见下） |
+| `ota_0` | app | 0x10000 | 3 MiB | app 槽 A |
+| `ota_1` | app | 0x310000 | 3 MiB | app 槽 B |
+| `storage` | data/spiffs | 0x610000 | 9 MiB | 素材库：壁纸 + GIF（**不是文件系统**，见下） |
 
 几条不能随便改的约束（详细理由写在 CSV 的注释里，改之前先读那里）：
 
 - **`otadata` 必须正好 0x2000**：它是两个互为备份的扇区，写 `seq` 的时候掉电才不会变砖。
 - **app 分区必须 64 KB 对齐**：MMU 是按 64 KB 粒度把它映射到指令总线上的。data 分区只要 4 KB。
 - **两个 app 槽都必须落在 flash 前 16 MB 内**：这是可映射窗口的大小，所以 32 MB 板型（[partitions_32mb.csv](partitions/partitions_32mb.csv)）多出来的容量只能给 `storage`，不能给 app。
-- **刻意没有 `factory` 分区**：`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。缩到 2 MB 一槽之后 16 MB 其实装得下第三个槽了，但 factory 的用途（出厂固件兜底）已经由「双槽 + 失败回滚」覆盖，那 2 MB 给 `storage` 更值。
-- **改分区表之后必须 `idf.py erase-flash` 再整体烧一遍**：旧的 `otadata` 会指向一个已经不存在的偏移。
+- **刻意没有 `factory` 分区**：`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。保留原有双槽与失败回滚机制。
+- **改分区表之后必须通过 `build_utf8.bat erase-flash` 再整体 USB 烧录并重写素材**：旧的 `otadata` 和素材位置与新布局不兼容；不能仅靠 BLE OTA 安装新分区布局。
 
 2 MB 一槽的最初依据：素材外置后 app 曾降到 **1.41 MB**（含 NimBLE），当时余量 **29%**。2026-09-05 加入菜单及 48 px 字体后，签名 app 约 **1.75 MiB**，槽剩约 **12%**。签名在 app 末尾多一个 4 KB 块。每张 466² RGB565 壁纸若编进固件会增加约 424 KB 二进制，因此继续保留在 `storage` 中，避免挤占两个 OTA 槽。
 
 > **曾经是 4 MB 一槽**，那是壁纸还编在固件里的时候（app 2.63 MB，余量 34%）。素材搬进 `storage` 之后 4 MB 的槽只用掉三分之一，而省下来的 4 MB 在素材侧是二十多张壁纸 —— 于是两个槽各让出 2 MB 全给了 `storage`（7 MB → 11 MB）。分区总量不变，末尾仍余 ~960 KB 未分配。
 >
-> 当前仅剩约 12% 余量，已接近原先的 1.8 MB 复审线。后续全面 UI 设计要同步审查字体子集和图形资产大小；本次不改分区表，也不执行擦除或烧录。
+> 2026-09-06 移植三页 UI 后，未压缩字体镜像超过 2 MiB 槽。按用户要求恢复原字体，并将素材区从 11 MiB 缩为 9 MiB，两个 OTA 槽各扩至 3 MiB；末尾仍为 `0xf10000`。本次黑白合并仅作构建验证，没有执行擦除、分区迁移或烧录。设备上的实际布局必须在后续烧录前另行核验。
 
 `storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：分区头 1 KB 是一张素材目录（magic `"EEAS"`，格式和容量上限见 [components/asset_store/README.md](components/asset_store/README.md)），后面依次排着各素材的裸 bank（magic `"EEGF"`，见 [components/gif_player/README.md](components/gif_player/README.md)）。壁纸和 GIF 混在同一张表里，靠 slot 的 `kind` 区分；静态图在格式上就是 `frames = 1` 的 bank，和动画共用同一条解码路径。目录和 bank 都由 `esp_partition_read()` 直接读，播放时按帧 mmap。subtype 保留 `spiffs` 只是因为改它要重新 `erase-flash`，而 IDF 对 data 分区的 subtype 除了 `nvs`/`ota`/`phy` 之外并不特殊对待。
 
-烧素材：[tools/pack_assets.py](tools/pack_assets.py) 把 `assets/` 下的图打成一个分区镜像，[tools/flash_assets.py](tools/flash_assets.py) 烧它。两个脚本都自己从 CSV 解析 `storage` 的绝对偏移，分区表挪动后不用改。
+烧素材：[tools/pack_assets.py](tools/pack_assets.py) 把指定图片和动画打成分区镜像，[tools/flash_assets.py](tools/flash_assets.py) 从 CSV 解析 `storage` 的绝对偏移和容量再烧录，分区表挪动后不用硬改脚本地址。
 
 ```bash
-python tools/pack_assets.py assets build/assets.bin
+python tools/pack_assets.py --out build/assets.bin --image assets/demopic1.png --image assets/demopic2.png --image assets/demopic3.png --anim assets/dog1.gif
 python tools/flash_assets.py --port COM12 build/assets.bin
 ```
 
@@ -414,9 +402,9 @@ python tools/flash_assets.py --port COM12 build/assets.bin
 
 **空盘是正常状态，不是故障**：出厂设备的 `storage` 就是空的（手机还没传过东西）。首页露出纯色底、不挂左右手势，GIF 页画占位文字，长按照样能退出。想手动回到这个状态：`python tools/flash_assets.py --port COM12 --erase`（只擦 0 号扇区）。
 
-**改过分区表就必须重烧素材**：`erase-flash` 会把这 11 MB 一起擦掉，而 app 起来后只会报「没有素材表」，不会告诉你是被擦了。
+**改过分区表就必须重烧素材**：`erase-flash` 会把原素材一起擦掉，而 app 起来后只会报「没有素材表」，不会告诉你是被擦了。
 
-**11 MB 之后真正的上限是 slot 数，不再是字节数。** 目录固定 16 个 slot（`ASSET_STORE_MAX_SLOTS`），而 11 MB 按实测压缩后 45~95 KiB 一张能放上百张 —— 也就是说现在会先撞到 16 这个数，剩下的空间用不上。放宽它要改 `ASSET_STORE_HDR_SIZE`（表长），那是 flash 上的格式变更，必须连带 bump version 并重烧素材，所以留到确实需要超过 16 个素材时再做。
+**普通壁纸通常先达到 slot 数上限。** 目录固定 16 个 slot（`ASSET_STORE_MAX_SLOTS`），9 MiB 按实测压缩后 45~95 KiB 一张约能放 97–204 张壁纸；较大动画仍可能先耗尽容量。放宽 slot 数要改 `ASSET_STORE_HDR_SIZE`（表长），那是 flash 上的格式变更，必须连带 bump version 并重烧素材，所以留到确实需要超过 16 个素材时再做。
 
 ### 签名私钥（不生成的话构建直接失败）
 
@@ -453,7 +441,7 @@ python tools/ota_push.py --scan                # 只看看在不在广播
 python tools/ble_update.py                     # 一命令：增量构建 + BLE 推送签名固件
 ```
 
-板子上的入口是 **菜单 → 升级与传图**，或 **下拉快捷栏 → 蓝牙图标**，二者打开同一个接收 View，同时承载固件升级与素材传输。进入才拉起 BLE 并广播；整个接收页禁止下拉、隐藏横线，暗红取消按钮关闭通道并回 Menu。服务确认成功后按钮变蓝：固件“重启(5s)”、素材“返回(5s)”；点击立即执行，5 秒到期自动执行，素材返回 Home。全局离开仍清理服务与定时器。
+板子上的入口是 **菜单 → 升级与传图**，或 **下拉快捷栏 → 蓝牙图标**，二者打开同一个接收 View，同时承载固件升级与素材传输。进入才拉起 BLE 并广播；整个接收页禁止下拉、隐藏横线，屏蔽 KEY 单按/双击/长按。快捷入口展开动画和接收页均禁止插线及 USB 空闲自动进入充电页。等待、接收和失败时只能点暗红取消按钮，服务确认停止后才回 Menu，停止失败则留页。服务确认成功后按钮变蓝：固件“重启(5s)”、素材“返回(5s)”；点击立即执行，5 秒到期自动执行，素材返回 Home。销毁仍清理服务与定时器。
 
 日常升级用 `python tools/ble_update.py`，已有产物可加 `--skip-build`，多设备加 `--address`；构建失败不会推送旧产物。只写非运行固件槽和启动选择，不写 bootloader、分区表或素材目录。失败/取消测试及首次安装新接收页的步骤见 [BLE 测试说明](tools/BLE_TESTING.md)。新行为已过主机回归与编译，板测需单独记录。
 
@@ -737,7 +725,7 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 - **手机图传的 UI 侧**：统一升级与传图 View 已实现两类进度及结果，`svc_assets` 收完广播 `APP_EVT_ASSETS_CHANGED`，Home 继续丢缓存重建壁纸。待完成新界面的板上实传、退出取消与性能验收；`tools/assets_push.py` 仍是手机的测试替身。
   **编码必须在手机侧做**：设备只收打包好的 EEGF bank。让设备去解 JPEG/GIF 再压 zlib 是把手机的算力问题搬到 240 MHz 的芯片上，还要额外的 PSRAM 中转。
 - **`storage` 要不要上文件系统**：**逐个增删已经不需要它了** —— 删除走的是标记位（slot 的 `flags` 置 `DELETED`，一个字节都不搬），写入侧用 first-fit 把洞用回去（见 [components/asset_store/README.md](components/asset_store/README.md)）。这条 TODO 原来的理由是「删中间一个 slot 要把后面全搬一遍」，那个前提已经不成立。<br>剩下的唯一动机是**碎片**：first-fit 只在洞装得下时才用它，一串「删大图、传小图」之后会剩下若干用不上的碎洞，而当前没有 compaction。真遇到再评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签。
-- ~~**分区表缩到 2 MB 一槽**~~：**已做**，见「分区布局」。2 MB × 2 + 11 MB storage，app 余量 29%。留下的新上限是 slot 数（16 个），不再是字节数。
+- **当前分区为 3 MiB × 2 + 9 MiB storage**：为恢复未压缩字体并容纳移植 UI，从之前 2 MiB × 2 + 11 MiB 调整而来；USB 全量重刷验收待完成。素材目录仍为 16 个 slot。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
   - ~~**音量 → `svc`**~~：已接通。[svc_settings.c](components/svc/svc_settings.c) 的 `svc_settings_volume_set()` 现在会调 `bsp_audio_set_volume()`。音频还没 init 过时这一步必然失败，按设计只警告、值照记（下次真出声时带上）——所以拖滑块永远不会白拖。
   - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。

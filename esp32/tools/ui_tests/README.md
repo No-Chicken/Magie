@@ -4,18 +4,22 @@
 
 ## 运行
 
-先通过工程 `build_utf8.bat build` 完成依赖下载与 `lv_i18n.c/.h` 生成，然后在工程根目录执行：
+先在已激活的 ESP-IDF 环境通过 main 原生 `idf.py build` 准备依赖，再从 esp32 目录执行（需 CMake、Python 和 MSVC；脚本自动定位 MSVC 并生成翻译表）：
 
 ```powershell
 cmd /c tools\ui_tests\run.cmd
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/ui_tests/render_transfer_previews.ps1
 ```
 
-`run.cmd` 使用本机 Visual Studio 18 Insiders 的 x64 MSVC 与 EIM 的 CMake 4.0.3/Ninja 1.12.1；换机器需调整这三个工具路径。测试配置与固件配置分离，固件不包含截图功能和测试桩。
+`run.cmd` 通过 vswhere 定位带 C++ 工具的 Visual Studio，使用 x64 MSVC、PATH 中的 CMake 与 NMake。`build/ui_tests` 应使用同一 CMake 生成器；从其他生成器迁移时先将旧构建目录移出。测试配置与固件配置分离，固件不包含截图功能和测试桩。
 
 预览脚本将本次测试产生的搜索、固件传输、失败 framebuffer 按原始像素拼成 `build/ui_tests/transfer_preview.png`，仅裁掉圆屏外区域；同时保存原尺寸 PNG 和资源传输 PNG。画面状态/百分比来自测试桩，非设备实传照片。
 
 ## 覆盖与边界
+
+- `menu_service_tests` 直接编译三个菜单服务，替换单调时钟/随机源；验证番茄钟暂停继续、阶段轮次、时长边界和演示数据，不引入设备访问。
+- `test_menu_features.c` 把黑白三页接进真实 LVGL/Sheet，验证计时、运行中进入编辑暂停、取消保留、零值禁用、离页继续；实际 pointer 拖动滚轮、Codex 横向翻页和圆点点击；三页及编辑器上滑返回 Launcher。三语言检查字体角色、动态文字字形及 Refresh/编辑按钮完整文案；八种无贴图天气场景及延迟销毁。截图为 `ported_<page>_<language>.bmp`，语言编号 0/1/2 对应 EN/ZH/JA。
+- `test_font_pixels.c` 输出四字号全部字形的真实 LVGL 解码 A8 像素及度量到 `build/ui_tests/font_pixels.bin`。黑白迁移仍使用 main 未压缩字体；与 658f8a2 的 1,436 个共有字形逐像素、逐度量一致，并在四字号增加温度符号。新增/删除词条会改变总输出，不能把旧 hash 当作新词条的固定基准；主机像素一致不代替板上验收。
 
 - 实际 pointer 点击/横拖驱动循环轮播，侧边一步、首尾归位、白球按压缩小与恢复、退出后取消中心延迟动作。
 - 中心相邻两图标双向渐变，其他图标保持白色；中间态截图 `menu_gradient.bmp`。
@@ -29,7 +33,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/ui_tests/render_transf
 - 搜索区域像素检查：无蓝色尾迹，仅保留放大镜运动；删除圆点不改变其他控件坐标。
 - 历史状态隔离、两次轮询之间已经完成的短传输、固件/素材交替、重入以及 30 次创建/卸载/销毁。
 - 全部翻译通过四个字号角色选择后均有实际字形，菜单/传输的十个 iconfont 码点无缺失。
-- KEY 在 Home 逐层退出菜单；菜单里长按不锁定，纯 Home 长按建立触摸拦截层，触摸和短按保留锁定，再次长按解锁。传输成功页的 KEY 短按退出且不重启；锁定截图为 `home_locked.bmp`。
+- KEY 在 Home 逐层退出普通菜单；菜单里长按不锁定，纯 Home 长按建立触摸拦截层，触摸和短按保留锁定，再次长按解锁。接收页（含成功页）屏蔽三种 KEY，成功按钮和倒计时仍有效；锁定截图为 `home_locked.bmp`。
+- `test_ui_events.c` 从生产 `ui.c` 在 CMake 配置时提取事件处理和轮询实现，使用真实 `app_bridge` 事件类型，验证快捷入口展开期间插线不会抢占 Home；等待、连接、固件/素材接收和失败期间插拔电源、三种 KEY、真实手势及 15 秒空闲都不能离页。停止服务失败后取消留页，成功取消后恢复充电导航。
 - `test_system_pages.c` 验证关机文案在旋钮右侧居中，EN/ZH/JA 不重叠、英文完整单行；页面尚未成为 active screen 时，语言通知仍重译其自身控件，destroy 后通知无操作。截图为 `shutdown_en.bmp`、`shutdown_zh.bmp`。
 - 真实 `lv_lib_pm` 深层历史 → 空闲充电 → KEY 短按返回 Home 并清栈；插线充电保留原页面历史。KEY 分发在全局切屏加载期间不导航，充电页长按/双击不动作；重复进入不覆盖最初进入原因，非充电页调用充电返回为空操作。
 - `asset_picker_tests` 覆盖未选中禁删、左右浏览保留多选、按稳定素材身份删除、失败保留选择、外部目录变化退出、空目录、接收时禁止打开，以及页面销毁不触发关闭回调；截图为 `asset_picker_selected.bmp`。
@@ -41,3 +46,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/ui_tests/render_transf
 - 锁定 / 解锁提示在白底上使用 56 px 半透明灰圆，包含 `e616` / `e617`，图标 `y=26`；解锁提示仍显示时即可下拉，快速锁 / 解锁 / 再锁不会被旧动画清掉。白底截图为 `home_locked.bmp`、`home_unlocked.bmp`。
 
 不覆盖：BLE 栈/Flash 实际写入与真实并发时序、触摸控制器抖动、硬件刷新性能、ESP 堆与断电恢复。屏幕截图为 466×466 方形 framebuffer；实际硬件的圆形可视边界需上板确认。
+
+
+黑白迁移：test_menu_features 直接链接 main svc，验证三 App 中英日字体、Refresh 内容边界、隐藏冗余文案、真实指针滚轮/翻页/上滑返回、八种无贴图天气及退场生命周期。run.cmd 自动定位本机 MSVC，使用 CMake/NMake。
