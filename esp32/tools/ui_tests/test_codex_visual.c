@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "ui_app_visual.h"
+#include "ui_helpers.h"
 #include "subapps/codex_usage/ui_menu_codex_usage.h"
 #include "app_bridge.h"
 #include "ui_notify.h"
@@ -53,7 +53,10 @@ void test_codex_visual(void (*capture)(const char *),
     assert(ring && lv_obj_get_width(ring) == 238 && lv_obj_get_height(ring) == 238);
     assert(lv_arc_get_value(ring) == 42);
     lv_obj_t *value = label(p, "42%");
-    assert(value && lv_obj_get_style_text_font(value, 0) == ui_app_font(58));
+    assert(value && lv_obj_get_style_text_font(value, 0) ==
+           ui_font_get(UI_FONT_ROLE_MENU_TITLE)->font);
+    assert(lv_obj_get_style_text_line_space(value, 0) ==
+           ui_font_get(UI_FONT_ROLE_MENU_TITLE)->line_space);
     assert(label(p, "Current window") && label(p, "Weekly 17%"));
     app_ui_msg_t wrong = m;
     wrong.type = APP_UI_STATE_POMODORO;
@@ -108,6 +111,14 @@ void test_codex_visual(void (*capture)(const char *),
         lv_i18n_init((lv_i18n_lang_t)lang);
         ui_menu_host_notify(UI_NOTIFY_LANG_CHANGED, NULL);
         assert(label(p, lv_i18n_get(LV_I18N_APPS_TODAY_TOKENS)));
+        lv_obj_t *tokens = label(p, lv_i18n_get(LV_I18N_APPS_NO_DATA));
+        assert(tokens && lv_obj_get_style_text_font(tokens, 0) ==
+               ui_font_get(UI_FONT_ROLE_TITLE)->font);
+        assert(lv_obj_get_style_text_line_space(tokens, 0) ==
+               ui_font_get(UI_FONT_ROLE_TITLE)->line_space);
+        char plan[64];
+        snprintf(plan, sizeof(plan), "%s / Plus", lv_i18n_get(LV_I18N_APPS_DEMO));
+        assert(label(p, plan));
         m.payload.codex_usage.page = 0;
         ui_menu_codex_usage_state(&m);
         lv_tick_inc(500); lv_timer_handler(); lv_obj_update_layout(p);

@@ -1,33 +1,27 @@
-# Font ownership and generation
+# Main typography
 
-Main uses its original Deng CJK font roles and icon fonts. Generate the four
-ordinary, uncompressed CJK fonts with `tools/generate_ui_fonts.ps1`; the source
-is `i18n/strings.csv`, excluding `APPS_*` because those labels belong to subapps.
-`-IncludeSubappText` generates a superset reference; `-OutputDirectory` redirects
-output. Main's two draw units and font role mappings stay unchanged.
+All pages and subapps use the existing `ui_font_get` / `ui_apply_font` roles:
+CAPTION 18, BODY 24, TITLE 36, MENU_TITLE 48. Main selects built-in Montserrat
+for English and Deng CJK for Chinese/Japanese. Static text is tagged with
+`ui_i18n_tag` and refreshed with `ui_retranslate`; dynamic labels reapply their
+role then render the current business value.
 
-Keep `CONFIG_LV_USE_FONT_COMPRESSED` disabled, including existing sdkconfig files.
-LVGL 9.5's compressed fmt_txt decoder shares RLE state; two draw units can corrupt
-each other's glyphs. Single-threaded pixel equivalence does not test this race.
+Generate the four ordinary 4bpp CJK fonts with `tools/generate_ui_fonts.ps1`.
+The source remains Deng.ttf and the pinned lv_font_conv 1.5.3 converter.
+Framework translations are present at every size. `font_roles.json` lists the
+additional App translations rendered at each existing role; this avoids storing
+unused large glyphs four times in the 2 MiB slot. Add new App keys to the role
+that renders them. UI snapshots check actual visible text, font and line spacing.
+`-IncludeSubappText -OutputDirectory <path>` generates a full CSV reference.
 
-Subapps own `components/ui/subapps/fonts`. Generate them with
-`tools/generate_app_visual_fonts.ps1 -Font <original NotoSansCJKsc-Regular.otf>`.
-The pinned source SHA256, original line heights/baselines and lv_font_conv 1.5.3
-are retained. `-ReferenceDirectory` saves the ordinary generated fonts before
-`pack_app_fonts.py` packs each bitmap array into a private zlib resource.
+There is no private App font API, Noto font, packed glyph loader or font heap
+allocation. Keep LV_USE_FONT_COMPRESSED disabled: main has two draw units and
+LVGL 9.5's compressed fmt_txt decoder shares mutable RLE state.
 
-Every subapp build calls `ui_app_fonts_init()` before creating labels. This
-expands all private bitmaps once, publishes them only after complete success and
-keeps them immutable for the UI lifetime (including outgoing screens). Draw
-threads only execute LVGL's ordinary bitmap decoder. Initialization allocates
-93775 bytes of pixel data; the packed Flash bitmaps occupy 45000 bytes. Main
-does not load these resources for Launcher icons, which are independent shapes.
-Each size includes the translations rendered in that role; dynamic provider
-fields retain ASCII coverage. UI snapshots check every visible label's glyphs.
-
-`tools/font_storage_tests` compares the current main fonts against an ordinary
-superset reference and all six subapp fonts against ordinary pre-pack references.
-Configure with absolute `FONT_REFERENCE_DIR` and `APP_FONT_REFERENCE_DIR`, build
-and run CTest. It checks glyph coverage, metrics, pixels, stable initialization
-and two synchronized threads decoding different fonts. The main UI regression
-also exercises first-boot Launcher before any subapp fonts load.
+`tools/font_storage_tests` compares every current glyph against the full ordinary
+reference and every original main glyph against f2dce41. Pass absolute paths via
+FONT_REFERENCE_DIR and MAIN_FONT_REFERENCE_DIR. Tests verify metrics/pixels and
+two concurrent threads using the actual LVGL decoder. Original main references
+can be exported with `git show f2dce41:esp32/components/ui/fonts/font_cjk_N.c`.
+The old allocation-failure tests were removed together with their font loader;
+no font allocation path remains to exercise.

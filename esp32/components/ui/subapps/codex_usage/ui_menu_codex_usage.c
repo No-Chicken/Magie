@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app_bridge.h"
-#include "ui_app_visual.h"
+#include "ui_helpers.h"
 #include "ui_notify.h"
 
 /* Original Codex face geometry and palette, owned only by the MenuHost view. */
@@ -43,14 +43,13 @@ static void animate_arc(uint32_t percent)
     lv_anim_start(&animation);
 }
 
-static lv_obj_t *text(const char *copy, unsigned size, int32_t y, uint32_t color)
+static lv_obj_t *text(const char *copy, ui_font_role_t role, int32_t y, uint32_t color)
 {
-    lv_obj_t *label = lv_label_create(s_face);
-    lv_label_set_text(label, copy);
+    lv_obj_t *label = ui_label(s_face, copy);
     lv_obj_set_width(label, 330);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(label, ui_app_font(size), 0);
+    ui_apply_font(label, role);
     lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
     lv_obj_align(label, LV_ALIGN_TOP_MID, 0, y);
     lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
@@ -70,7 +69,7 @@ static void render(void)
     lv_label_set_text(s_title, lv_i18n_get(LV_I18N_APPS_CODEX_TITLE));
     char copy[128];
     if (s_has_state && s_state.plan[0])
-        snprintf(copy, sizeof(copy), "%s · %.31s", lv_i18n_get(LV_I18N_APPS_DEMO), s_state.plan);
+        snprintf(copy, sizeof(copy), "%s / %.31s", lv_i18n_get(LV_I18N_APPS_DEMO), s_state.plan);
     else snprintf(copy, sizeof(copy), "%s", lv_i18n_get(LV_I18N_APPS_DEMO));
     lv_label_set_text(s_plan, copy);
     if (s_has_state) {
@@ -164,12 +163,12 @@ static void pointer(lv_event_t *event)
 
 static esp_err_t build(lv_obj_t *parent)
 {
-    if (!ui_app_fonts_init()) return ESP_ERR_NO_MEM;
     memset(&s_state, 0, sizeof(s_state));
     s_has_state = s_pressed = false;
     s_arc_target = 0;
     s_face = lv_obj_create(parent);
     lv_obj_remove_style_all(s_face);
+    ui_style_screen(s_face);
     int32_t width = lv_display_get_horizontal_resolution(NULL);
     int32_t height = lv_display_get_vertical_resolution(NULL);
     int32_t size = (width < height ? width : height) - 2;
@@ -181,8 +180,9 @@ static esp_err_t build(lv_obj_t *parent)
     lv_obj_set_style_bg_color(s_face, lv_color_hex(0x10162A), 0);
     lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
     lv_obj_add_event_cb(s_face, pointer, LV_EVENT_ALL, NULL);
-    s_title = text("", 28, 46, 0xFFFFFF);
-    s_plan = text("", 16, 88, 0xAEB8D2);
+    s_title = text("", UI_FONT_ROLE_TITLE, 46, 0xFFFFFF);
+    ui_i18n_tag(s_title, LV_I18N_APPS_CODEX_TITLE, UI_FONT_ROLE_TITLE);
+    s_plan = text("", UI_FONT_ROLE_CAPTION, 88, 0xAEB8D2);
     s_arc = lv_arc_create(s_face);
     lv_obj_set_size(s_arc, 238, 238);
     lv_obj_align(s_arc, LV_ALIGN_CENTER, 0, -4);
@@ -194,21 +194,23 @@ static esp_err_t build(lv_obj_t *parent)
     lv_obj_set_style_arc_width(s_arc, 16, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x27304D), LV_PART_MAIN);
     lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x68A6FF), LV_PART_INDICATOR);
-    s_percent = text("", 58, 185, 0xFFFFFF);
-    s_window = text("", 18, 254, 0xB9C5DC);
-    s_weekly = text("", 18, 300, 0xFFFFFF);
-    s_tokens_title = text("", 18, 154, 0xAEB8D2);
-    s_tokens = text("", 38, 194, 0xFFFFFF);
-    s_status = text("", 18, 264, 0xB9C5DC);
-    lv_obj_t *refresh = lv_button_create(s_face);
+    s_percent = text("", UI_FONT_ROLE_MENU_TITLE, 185, 0xFFFFFF);
+    s_window = text("", UI_FONT_ROLE_CAPTION, 254, 0xB9C5DC);
+    ui_i18n_tag(s_window, LV_I18N_APPS_CURRENT_WINDOW, UI_FONT_ROLE_CAPTION);
+    s_weekly = text("", UI_FONT_ROLE_CAPTION, 300, 0xFFFFFF);
+    s_tokens_title = text("", UI_FONT_ROLE_CAPTION, 154, 0xAEB8D2);
+    ui_i18n_tag(s_tokens_title, LV_I18N_APPS_TODAY_TOKENS, UI_FONT_ROLE_CAPTION);
+    s_tokens = text("", UI_FONT_ROLE_TITLE, 194, 0xFFFFFF);
+    s_status = text("", UI_FONT_ROLE_CAPTION, 264, 0xB9C5DC);
+    lv_obj_t *refresh = ui_button(s_face, LV_I18N_APPS_REFRESH_DEMO, action,
+                                 (void *)(uintptr_t)APP_UI_CMD_CODEX_USAGE_REFRESH);
     lv_obj_set_size(refresh, 132, 50);
     lv_obj_align(refresh, LV_ALIGN_CENTER, 0, 154);
     lv_obj_set_style_radius(refresh, 25, 0);
     lv_obj_set_style_bg_color(refresh, lv_color_hex(0x2D6FE8), 0);
-    lv_obj_add_event_cb(refresh, action, LV_EVENT_CLICKED,
-                        (void *)(uintptr_t)APP_UI_CMD_CODEX_USAGE_REFRESH);
-    s_refresh_label = lv_label_create(refresh);
-    lv_obj_set_style_text_font(s_refresh_label, ui_app_font(16), 0);
+    s_refresh_label = lv_obj_get_child(refresh, 0);
+    ui_apply_font(s_refresh_label, UI_FONT_ROLE_CAPTION);
+    ui_i18n_tag(s_refresh_label, LV_I18N_APPS_REFRESH_DEMO, UI_FONT_ROLE_CAPTION);
     lv_obj_set_style_text_color(s_refresh_label, lv_color_white(), 0);
     /* Small visible indicators with 40 px tap targets; the ring remains the
      * dominant interaction surface instead of a row of navigation buttons. */
@@ -253,11 +255,12 @@ static void notify(int id, const void *data)
 {
     (void)data;
     if (!s_face || id != UI_NOTIFY_LANG_CHANGED) return;
-    lv_obj_t *labels[] = {s_title, s_plan, s_percent, s_window, s_weekly,
-                         s_tokens_title, s_tokens, s_status, s_refresh_label};
-    const unsigned sizes[] = {28, 16, 58, 18, 18, 18, 38, 18, 16};
-    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i)
-        lv_obj_set_style_text_font(labels[i], ui_app_font(sizes[i]), 0);
+    ui_retranslate(s_face);
+    ui_apply_font(s_plan, UI_FONT_ROLE_CAPTION);
+    ui_apply_font(s_percent, UI_FONT_ROLE_MENU_TITLE);
+    ui_apply_font(s_weekly, UI_FONT_ROLE_CAPTION);
+    ui_apply_font(s_tokens, UI_FONT_ROLE_TITLE);
+    ui_apply_font(s_status, UI_FONT_ROLE_CAPTION);
     render();
 }
 

@@ -3,6 +3,7 @@
 #include <string.h>
 #include "subapps/weather/ui_menu_weather.h"
 #include "ui_notify.h"
+#include "ui_helpers.h"
 
 static lv_obj_t *weather_label(lv_obj_t *root, const char *text)
 {
@@ -43,7 +44,11 @@ void test_weather_visual(void (*capture)(const char *))
         lv_obj_update_layout(parent);
         assert(lv_obj_get_child_count(scene) == counts[i]);
         assert(lv_color_eq(lv_obj_get_style_bg_color(view, 0), lv_color_hex(colors[i % 6])));
-        assert(weather_label(view, "23 C"));
+        lv_obj_t *temperature = weather_label(view, "23 C");
+        assert(temperature && lv_obj_get_style_text_font(temperature, 0) ==
+               ui_font_get(UI_FONT_ROLE_MENU_TITLE)->font);
+        assert(lv_obj_get_style_text_line_space(temperature, 0) ==
+               ui_font_get(UI_FONT_ROLE_MENU_TITLE)->line_space);
         assert(weather_label(view, "Paper weather"));
         assert(weather_label(view, lv_i18n_get(LV_I18N_APPS_DEMO)));
         for (unsigned j = 0; j < counts[i]; ++j) {
@@ -87,6 +92,22 @@ void test_weather_visual(void (*capture)(const char *))
     lv_obj_t *sun = lv_obj_get_child(scene, 0);
     assert(lv_anim_get(sun, NULL));
     const lv_image_dsc_t *pixels = lv_image_get_src(sun);
+    for (unsigned lang = 0; lang < LV_I18N_LANG_COUNT; ++lang) {
+        lv_i18n_init((lv_i18n_lang_t)lang);
+        ui_menu_host_notify(UI_NOTIFY_LANG_CHANGED, NULL);
+        assert(lv_image_get_src(sun) == pixels);
+        lv_obj_t *name = weather_label(view, "Sunny");
+        assert(name && lv_obj_get_style_text_font(name, 0) ==
+               ui_font_get(UI_FONT_ROLE_TITLE)->font);
+        assert(lv_obj_get_style_text_line_space(name, 0) ==
+               ui_font_get(UI_FONT_ROLE_TITLE)->line_space);
+        lv_obj_t *demo = weather_label(view, lv_i18n_get(LV_I18N_APPS_DEMO));
+        assert(demo && lv_obj_get_style_text_font(demo, 0) ==
+               ui_font_get(UI_FONT_ROLE_CAPTION)->font);
+        assert(lv_obj_get_style_text_line_space(demo, 0) ==
+               ui_font_get(UI_FONT_ROLE_CAPTION)->line_space);
+        assert(weather_label(view, "99 C") && weather_label(view, "Paper weather"));
+    }
     /* Global teardown keeps old screen's art alive until its deletion, but
      * cancels its animation and drops all state delivery references. */
     ui_menu_host_destroy();

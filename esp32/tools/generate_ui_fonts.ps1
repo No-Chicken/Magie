@@ -15,14 +15,7 @@ if ($OutputDirectory) {
 }
 $csvPath = Join-Path $projectDir "components/ui/i18n/strings.csv"
 $rows = Import-Csv -LiteralPath $csvPath -Encoding UTF8
-if (-not $IncludeSubappText) { $rows = @($rows | Where-Object { $_.key -notlike 'APPS_*' }) }
-$symbols = -join (($rows | ForEach-Object {
-    foreach ($property in $_.PSObject.Properties) {
-        if ($property.Name -ne "key") {
-            $property.Value.ToCharArray() | Where-Object { [int]$_ -gt 127 }
-        }
-    }
-}) | Sort-Object -Unique)
+$roleKeys = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fonts/font_roles.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 
 function Invoke-FontConverter([string[]]$ConverterArgs) {
     if ($Converter) { & node $Converter @ConverterArgs }
@@ -30,8 +23,20 @@ function Invoke-FontConverter([string[]]$ConverterArgs) {
     if ($LASTEXITCODE -ne 0) { throw "Font conversion failed: $LASTEXITCODE" }
 }
 
-# Generate all four sizes together from the single CSV character inventory.
+# Keep main's script/role fonts and ordinary LVGL bitmap format. Framework text
+# remains available at every size; App text is added only to roles that use it,
+# avoiding four copies of unused large glyphs in the 2 MiB application slot.
 foreach ($size in @(18, 24, 36, 48)) {
+    $keys = $roleKeys.PSObject.Properties["$size"].Value
+    $selected = @($rows | Where-Object { $IncludeSubappText -or $_.key -notlike 'APPS_*' -or $_.key -in $keys })
+    $symbols = -join (($selected | ForEach-Object {
+        foreach ($property in $_.PSObject.Properties) {
+            if ($property.Name -ne 'key') {
+                $property.Value.ToCharArray() | Where-Object { [int]$_ -gt 127 }
+            }
+        }
+    }) | Sort-Object -Unique)
+    $symbols += [char]0x00B0
     $fontArgs = @(
         "--font", $TextFont, "--size", "$size", "--bpp", "4", "--format", "lvgl",
         "-r", "0x20-0x7F", "--symbols", $symbols, '--no-compress',

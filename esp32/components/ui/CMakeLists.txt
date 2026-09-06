@@ -33,13 +33,6 @@ idf_component_register(
         "fonts/font_cjk_24.c"
         "fonts/font_cjk_18.c"
         "fonts/ui_fonts.c"
-        "subapps/fonts/ui_app_visual.c"
-        "subapps/fonts/ui_app_font_16.c"
-        "subapps/fonts/ui_app_font_18.c"
-        "subapps/fonts/ui_app_font_20.c"
-        "subapps/fonts/ui_app_font_28.c"
-        "subapps/fonts/ui_app_font_38.c"
-        "subapps/fonts/ui_app_font_58.c"
         "fonts/ui_font_iconfont48.c"
         "fonts/ui_font_iconfont32.c"
         "fonts/ui_font_iconfont36.c"
@@ -51,7 +44,6 @@ idf_component_register(
         "common"
         "pages"
         "fonts"
-    PRIV_INCLUDE_DIRS "subapps/fonts"
     REQUIRES lvgl bsp_eebadge app_bridge svc
     # gif_player 被 pages/ui_page_gif.c（播动画）和 common/ui_wallpaper.c（解静态
     # 图，静态图就是 frames=1 的 bank）用到；asset_store 是那两处查「素材在哪个

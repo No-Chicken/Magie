@@ -3,7 +3,7 @@
 #include "ui_menu_weather.h"
 #include "app_bridge.h"
 #include "ui_notify.h"
-#include "ui_app_visual.h"
+#include "ui_helpers.h"
 #include "weather_art/weather_art.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include "src/misc/cache/instance/lv_image_header_cache.h"
@@ -284,11 +284,10 @@ static void deleted(lv_event_t *event)
 
 static void fonts(weather_view_t *view)
 {
-    lv_obj_set_style_text_font(view->name, ui_app_font(28), 0);
-    lv_obj_set_style_text_font(view->temperature, ui_app_font(58), 0);
-    lv_obj_set_style_text_font(view->description, ui_app_font(18), 0);
-    lv_obj_set_style_text_font(view->metric, ui_app_font(16), 0);
-    lv_obj_set_style_text_font(view->demo, ui_app_font(16), 0);
+    ui_apply_font(view->name, UI_FONT_ROLE_TITLE);
+    ui_apply_font(view->temperature, UI_FONT_ROLE_MENU_TITLE);
+    ui_apply_font(view->description, UI_FONT_ROLE_CAPTION);
+    ui_apply_font(view->metric, UI_FONT_ROLE_CAPTION);
 }
 
 static void render(weather_view_t *view)
@@ -314,8 +313,6 @@ static void render(weather_view_t *view)
         clear_scene(view);
         view->resource_error = true;
     }
-    fonts(view);
-    lv_label_set_text(view->demo, lv_i18n_get(LV_I18N_APPS_DEMO));
     lv_label_set_text(view->name, !view->has_state ? lv_i18n_get(LV_I18N_APPS_LOADING) :
                       error ? lv_i18n_get(LV_I18N_APPS_UNAVAILABLE) : state->name);
     lv_obj_align(view->name, error || !view->has_state ? LV_ALIGN_CENTER : LV_ALIGN_TOP_MID,
@@ -354,9 +351,8 @@ static esp_err_t send(app_ui_command_type_t type)
 
 static lv_obj_t *label(lv_obj_t *parent, int width, int y, uint32_t color)
 {
-    lv_obj_t *object = lv_label_create(parent);
+    lv_obj_t *object = ui_label(parent, "");
     if (!object) return NULL;
-    lv_label_set_text(object, "");
     lv_obj_set_width(object, width);
     lv_label_set_long_mode(object, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(object, LV_TEXT_ALIGN_CENTER, 0);
@@ -368,12 +364,12 @@ static lv_obj_t *label(lv_obj_t *parent, int width, int y, uint32_t color)
 
 static esp_err_t build(lv_obj_t *parent)
 {
-    if (!ui_app_fonts_init()) return ESP_ERR_NO_MEM;
     if (!parent || s_view) return ESP_ERR_INVALID_STATE;
     weather_view_t *view = lv_malloc(sizeof(*view));
     if (!view) return ESP_ERR_NO_MEM;
     memset(view, 0, sizeof(*view));
     view->root = parent;
+    ui_style_screen(parent);
     view->scene = lv_obj_create(parent);
     if (!view->scene) { lv_free(view); return ESP_ERR_NO_MEM; }
     lv_obj_remove_style_all(view->scene);
@@ -389,7 +385,10 @@ static esp_err_t build(lv_obj_t *parent)
     view->demo = label(parent, 240, 401, 0xD8E4EE);
     if (!view->name || !view->temperature || !view->description ||
         !view->metric || !view->demo) return ESP_ERR_NO_MEM;
-    lv_obj_set_height(view->name, 36);
+    ui_apply_font(view->demo, UI_FONT_ROLE_CAPTION);
+    ui_i18n_tag(view->demo, LV_I18N_APPS_DEMO, UI_FONT_ROLE_CAPTION);
+    ui_retranslate(view->root);
+    fonts(view);
     render(view);
     esp_err_t result = send(APP_UI_CMD_OPEN_APP);
     if (result == ESP_OK) {
@@ -416,7 +415,11 @@ static void destroy(void)
 static void notify(int id, const void *data)
 {
     (void)data;
-    if (s_view && id == UI_NOTIFY_LANG_CHANGED) render(s_view);
+    if (s_view && id == UI_NOTIFY_LANG_CHANGED) {
+        ui_retranslate(s_view->root);
+        fonts(s_view);
+        render(s_view);
+    }
 }
 
 const ui_menu_view_t ui_menu_weather_view = {

@@ -6,7 +6,7 @@
 #include "ui_helpers.h"
 #include "ui_notify.h"
 #include "app_bridge.h"
-#include "ui_app_visual.h"
+#include "ui_fonts.h"
 
 static app_ui_command_t commands[64];
 static unsigned count;
@@ -272,8 +272,6 @@ static void test_pomodoro_commands(void (*capture)(const char *))
 void test_menu_apps(void (*capture)(const char *))
 {
     /* First-boot Launcher must render without mounting or loading an App. */
-    const lv_font_fmt_txt_dsc_t *private_font = ui_app_font(16)->dsc;
-    assert(private_font->glyph_bitmap == NULL);
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_obj_t *startup = lv_obj_create(lv_screen_active());
     lv_obj_remove_style_all(startup); lv_obj_set_size(startup,466,466); ui_style_screen(startup);
@@ -292,15 +290,13 @@ void test_menu_apps(void (*capture)(const char *))
         lv_obj_scroll_to_x(track,index*150,LV_ANIM_OFF);
         for (unsigned tick=0;tick<60;tick++) { lv_tick_inc(10); lv_timer_handler(); }
         capture(shots[i]);
-        assert(private_font->glyph_bitmap == NULL);
     }
     ui_menu_host_destroy(); lv_obj_delete(startup);
-    assert(ui_app_fonts_init());
     lv_font_glyph_dsc_t glyph;
-    assert(lv_font_get_glyph_dsc(ui_app_font(16), &glyph, 0x00B7, 0) && !glyph.is_placeholder);
-    assert(lv_font_get_glyph_dsc(ui_app_font(58), &glyph, 0x00B0, 0) && !glyph.is_placeholder);
-    /* Original 58 px App font's metrics must survive subsetting. */
-    assert(ui_app_font(58)->line_height == 67 && ui_app_font(58)->base_line == 16);
+    for (unsigned lang=0; lang<LV_I18N_LANG_COUNT; ++lang) {
+        lv_i18n_init((lv_i18n_lang_t)lang);
+        assert(lv_font_get_glyph_dsc(ui_font_get(UI_FONT_ROLE_MENU_TITLE)->font, &glyph, 0x00B0, 0) && !glyph.is_placeholder);
+    }
     test_pomodoro_commands(capture);
     post_result = ESP_OK;
     test_pomodoro_visual(capture);

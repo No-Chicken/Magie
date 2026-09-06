@@ -5,7 +5,7 @@
  * CJK 子集字体，每个像素尺寸一份（lv_font_conv 的调用方式见根 README「字体子集与 Flash
  * 占用」）。命名只按「文字体系 + 尺寸」，不按角色：字体资源本身既不知道也不关心哪个角色在
  * 用它，那层映射完全放在下面的 s_fonts 里。每份都包含 ASCII，加上 strings.csv 实际用到的
- * 全部汉字/平假名/片假名字形。
+ * 框架汉字/平假名/片假名字形；新增 App 文案按实际角色补齐，生成规则见 tools/fonts。
  */
 #ifndef UI_NO_CJK_FONT
 extern const lv_font_t font_cjk_36;

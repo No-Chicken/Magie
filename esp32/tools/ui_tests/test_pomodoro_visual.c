@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 #include "subapps/pomodoro/ui_menu_pomodoro.h"
-#include "ui_app_visual.h"
 #include "ui_helpers.h"
 #include "ui_notify.h"
 
@@ -51,7 +50,10 @@ void test_pomodoro_visual(void (*capture)(const char *))
     assert(lv_color_to_u32(lv_obj_get_style_arc_color(ring, LV_PART_INDICATOR)) ==
            lv_color_to_u32(lv_color_hex(0xFF6B4A)));
     lv_obj_t *timer = pomo_label(p, "25:00");
-    assert(timer && lv_obj_get_style_text_font(timer, 0) == ui_app_font(58));
+    assert(timer && lv_obj_get_style_text_font(timer, 0) ==
+           ui_font_get(UI_FONT_ROLE_MENU_TITLE)->font);
+    assert(lv_obj_get_style_text_line_space(timer, 0) ==
+           ui_font_get(UI_FONT_ROLE_MENU_TITLE)->line_space);
     assert(pomo_label(p, "Focus task"));
     assert(pomo_label(p, "Start"));
     capture("build/ui_tests/pomodoro_visual_focus.bmp");
@@ -66,6 +68,23 @@ void test_pomodoro_visual(void (*capture)(const char *))
     lv_tick_inc(200); lv_timer_handler();
     assert(lv_arc_get_value(ring) == 50);
     capture("build/ui_tests/pomodoro_visual_break.bmp");
+    for (unsigned lang = 0; lang < LV_I18N_LANG_COUNT; ++lang) {
+        lv_i18n_init((lv_i18n_lang_t)lang);
+        ui_menu_host_notify(UI_NOTIFY_LANG_CHANGED, NULL);
+        timer = pomo_label(p, "12:30");
+        assert(timer && lv_obj_get_style_text_font(timer, 0) ==
+               ui_font_get(UI_FONT_ROLE_MENU_TITLE)->font);
+        assert(lv_obj_get_style_text_line_space(timer, 0) ==
+               ui_font_get(UI_FONT_ROLE_MENU_TITLE)->line_space);
+        lv_obj_t *pause = pomo_label(p, lv_i18n_get(LV_I18N_APPS_PAUSE));
+        assert(pause && lv_obj_get_style_text_font(pause, 0) ==
+               ui_font_get(UI_FONT_ROLE_BODY)->font);
+        assert(lv_obj_get_style_text_line_space(pause, 0) ==
+               ui_font_get(UI_FONT_ROLE_BODY)->line_space);
+        char ordinal[64];
+        snprintf(ordinal, sizeof(ordinal), lv_i18n_get(LV_I18N_APPS_POMODORO_SESSION), 1U);
+        assert(pomo_label(p, ordinal));
+    }
     state.sequence++;
     state.payload.pomodoro.remaining_seconds = 300;
     ui_subapps_state(&state); /* Leave while ring animation is active. */

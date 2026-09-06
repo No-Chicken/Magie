@@ -1,7 +1,7 @@
 #include "ui_menu_pomodoro.h"
 #include "app_bridge.h"
 #include "lv_i18n.h"
-#include "ui_app_visual.h"
+#include "ui_helpers.h"
 #include "ui_notify.h"
 #include <stdio.h>
 #include <string.h>
@@ -38,14 +38,12 @@ static void plain(lv_obj_t *obj)
     lv_obj_set_style_pad_all(obj, 0, 0);
 }
 
-static lv_obj_t *label(lv_obj_t *parent, const char *text, unsigned size,
+static lv_obj_t *label(lv_obj_t *parent, const char *text, ui_font_role_t role,
                        uint32_t color, int32_t width, int32_t y)
 {
-    lv_obj_t *obj = lv_label_create(parent);
-    lv_label_set_text(obj, text);
+    lv_obj_t *obj = ui_label(parent, text);
     lv_obj_set_width(obj, width);
-    lv_obj_set_style_text_font(obj, ui_app_font(size), 0);
-    lv_obj_set_height(obj, ui_app_font(size)->line_height);
+    ui_apply_font(obj, role);
     lv_label_set_long_mode(obj, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_color(obj, lv_color_hex(color), 0);
     lv_obj_set_style_text_align(obj, LV_TEXT_ALIGN_CENTER, 0);
@@ -54,11 +52,10 @@ static lv_obj_t *label(lv_obj_t *parent, const char *text, unsigned size,
     return obj;
 }
 
-static lv_obj_t *button(lv_obj_t *parent, int32_t width, int32_t height,
+static void style_button(lv_obj_t *obj, int32_t width, int32_t height,
                         int32_t x, int32_t y, uint32_t color,
-                        lv_event_cb_t callback)
+                        bool icon)
 {
-    lv_obj_t *obj = lv_button_create(parent);
     plain(obj);
     lv_obj_set_size(obj, width, height);
     lv_obj_align(obj, LV_ALIGN_TOP_MID, x, y);
@@ -68,8 +65,14 @@ static lv_obj_t *button(lv_obj_t *parent, int32_t width, int32_t height,
     lv_obj_set_style_bg_opa(obj, LV_OPA_30, LV_STATE_DISABLED);
     lv_obj_set_style_bg_color(obj, lv_color_hex(TRACK), LV_STATE_PRESSED);
     lv_obj_set_style_shadow_width(obj, 0, 0);
-    lv_obj_add_event_cb(obj, callback, LV_EVENT_CLICKED, NULL);
-    return obj;
+    if (!icon) {
+        lv_obj_t *caption = lv_obj_get_child(obj, 0);
+        lv_obj_set_width(caption, width - 12);
+        lv_label_set_long_mode(caption, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_color(caption, lv_color_white(), 0);
+        lv_obj_center(caption);
+    }
 }
 
 static esp_err_t send(app_ui_command_type_t type)
@@ -235,14 +238,16 @@ static void create_main(lv_obj_t *parent)
 {
     s.surface = lv_obj_create(parent);
     plain(s.surface);
+    ui_style_screen(s.surface);
     lv_obj_set_size(s.surface, 466, 466);
     lv_obj_center(s.surface);
     lv_obj_set_style_radius(s.surface, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_clip_corner(s.surface, true, 0);
     lv_obj_set_style_bg_color(s.surface, lv_color_hex(BACKGROUND), 0);
     lv_obj_set_style_bg_opa(s.surface, LV_OPA_COVER, 0);
-    s.title = label(s.surface, "", 28, 0xFFFFFF, 260, 25 + MAIN_OFFSET);
-    s.status = label(s.surface, "", 16, FOCUS, 240, 68 + MAIN_OFFSET);
+    s.title = label(s.surface, "", UI_FONT_ROLE_TITLE, 0xFFFFFF, 260, 25 + MAIN_OFFSET);
+    ui_i18n_tag(s.title, LV_I18N_MENU_POMODORO, UI_FONT_ROLE_TITLE);
+    s.status = label(s.surface, "", UI_FONT_ROLE_CAPTION, FOCUS, 240, 68 + MAIN_OFFSET);
     s.arc = lv_arc_create(s.surface);
     lv_obj_set_size(s.arc, 258, 258);
     lv_obj_align(s.arc, LV_ALIGN_TOP_MID, 0, 92 + MAIN_OFFSET);
@@ -259,7 +264,7 @@ static void create_main(lv_obj_t *parent)
     lv_obj_set_style_arc_opa(s.arc, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(s.arc, true, LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(s.arc, true, LV_PART_INDICATOR);
-    s.timer = label(s.surface, "--:--", 58, 0xFFFFFF, 250, 168 + MAIN_OFFSET);
+    s.timer = label(s.surface, "--:--", UI_FONT_ROLE_MENU_TITLE, 0xFFFFFF, 250, 168 + MAIN_OFFSET);
     s.timer_hit = lv_obj_create(s.surface);
     plain(s.timer_hit);
     lv_obj_set_size(s.timer_hit, 260, 74);
@@ -267,11 +272,15 @@ static void create_main(lv_obj_t *parent)
     lv_obj_set_style_bg_opa(s.timer_hit, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(s.timer_hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s.timer_hit, edit_duration, LV_EVENT_CLICKED, NULL);
-    s.ordinal = label(s.surface, "", 16, SECONDARY, 240, 242 + MAIN_OFFSET);
-    s.task = label(s.surface, "", 20, TASK, 250, 278 + MAIN_OFFSET);
-    s.primary = button(s.surface, 158, 52, -34, 354 + MAIN_OFFSET, FOCUS, toggle);
-    s.primary_label = label(s.primary, "", 20, 0xFFFFFF, 144, 14);
-    s.reset = button(s.surface, 52, 52, 93, 354 + MAIN_OFFSET, CARD, reset);
+    s.ordinal = label(s.surface, "", UI_FONT_ROLE_CAPTION, SECONDARY, 240, 242 + MAIN_OFFSET);
+    s.task = label(s.surface, "", UI_FONT_ROLE_BODY, TASK, 250, 278 + MAIN_OFFSET);
+    ui_i18n_tag(s.task, LV_I18N_APPS_POMODORO_TASK, UI_FONT_ROLE_BODY);
+    s.primary = ui_button(s.surface, LV_I18N_APPS_START, toggle, NULL);
+    style_button(s.primary, 158, 52, -34, 354 + MAIN_OFFSET, FOCUS, false);
+    s.primary_label = lv_obj_get_child(s.primary, 0);
+    s.reset = lv_button_create(s.surface);
+    style_button(s.reset, 52, 52, 93, 354 + MAIN_OFFSET, CARD, true);
+    lv_obj_add_event_cb(s.reset, reset, LV_EVENT_CLICKED, NULL);
     lv_obj_t *arc = lv_arc_create(s.reset);
     lv_obj_set_size(arc, 26, 26);
     lv_obj_center(arc);
@@ -320,15 +329,18 @@ static void create_editor(void)
     lv_obj_set_style_radius(s.panel, 32, 0);
     lv_obj_set_style_bg_color(s.panel, lv_color_hex(CARD), 0);
     lv_obj_set_style_bg_opa(s.panel, LV_OPA_COVER, 0);
-    s.settings_title = label(s.panel, "", 28, 0xFFFFFF, 310, 18);
-    s.colon = label(s.panel, ":", 28, 0xFFFFFF, 24, 99);
-    s.hint = label(s.panel, "", 16, SECONDARY, 310, 204);
+    s.settings_title = label(s.panel, "", UI_FONT_ROLE_TITLE, 0xFFFFFF, 310, 18);
+    ui_i18n_tag(s.settings_title, LV_I18N_APPS_POMODORO_SET_DURATION, UI_FONT_ROLE_TITLE);
+    s.colon = label(s.panel, ":", UI_FONT_ROLE_TITLE, 0xFFFFFF, 24, 99);
+    s.hint = label(s.panel, "", UI_FONT_ROLE_CAPTION, SECONDARY, 310, 204);
+    const ui_font_variant_t *roller_font = ui_font_get(UI_FONT_ROLE_BODY);
     static const int32_t x[] = {-99, -37, 37, 99};
     for (unsigned i = 0; i < 4; ++i) {
         lv_obj_t *r = s.digits[i] = lv_roller_create(s.panel);
-        lv_obj_set_style_text_font(r, ui_app_font(20), LV_PART_MAIN);
-        lv_obj_set_style_text_font(r, ui_app_font(20), LV_PART_SELECTED);
-        lv_obj_set_style_text_line_space(r, 4, LV_PART_MAIN);
+        lv_obj_set_style_text_font(r, roller_font->font, LV_PART_MAIN);
+        lv_obj_set_style_text_font(r, roller_font->font, LV_PART_SELECTED);
+        lv_obj_set_style_text_line_space(r, roller_font->line_space, LV_PART_MAIN);
+        lv_obj_set_style_text_line_space(r, roller_font->line_space, LV_PART_SELECTED);
         lv_roller_set_options(r, i == 2 ? "0\n1\n2\n3\n4\n5" :
                              "0\n1\n2\n3\n4\n5\n6\n7\n8\n9", LV_ROLLER_MODE_INFINITE);
         lv_roller_set_visible_row_count(r, 3);
@@ -349,16 +361,17 @@ static void create_editor(void)
         lv_obj_add_event_cb(r, duration_validity, LV_EVENT_RELEASED, NULL);
         lv_obj_add_event_cb(r, duration_validity, LV_EVENT_PRESS_LOST, NULL);
     }
-    s.cancel = button(s.panel, 124, 48, -68, 234, TRACK, cancel);
-    s.cancel_label = label(s.cancel, "", 20, 0xFFFFFF, 112, 12);
-    s.save = button(s.panel, 124, 48, 68, 234, FOCUS, save_duration);
-    s.save_label = label(s.save, "", 20, 0xFFFFFF, 112, 12);
+    s.cancel = ui_button(s.panel, LV_I18N_TRANSFER_CANCEL, cancel, NULL);
+    style_button(s.cancel, 136, 48, -74, 234, TRACK, false);
+    s.cancel_label = lv_obj_get_child(s.cancel, 0);
+    s.save = ui_button(s.panel, LV_I18N_APPS_POMODORO_CONFIRM, save_duration, NULL);
+    style_button(s.save, 136, 48, 74, 234, FOCUS, false);
+    s.save_label = lv_obj_get_child(s.save, 0);
     lv_obj_add_state(s.save, LV_STATE_DISABLED);
 }
 
 static esp_err_t build(lv_obj_t *parent)
 {
-    if (!ui_app_fonts_init()) return ESP_ERR_NO_MEM;
     memset(&s, 0, sizeof(s));
     create_main(parent);
     render();
@@ -369,7 +382,6 @@ static esp_err_t build(lv_obj_t *parent)
 
 static esp_err_t duration_build(lv_obj_t *parent)
 {
-    if (!ui_app_fonts_init()) return ESP_ERR_NO_MEM;
     memset(&s, 0, sizeof(s));
     s.editing = true;
     if (s_seed_pending) {
@@ -404,25 +416,24 @@ static void destroy(void)
     memset(&s, 0, sizeof(s));
 }
 
-static void font(lv_obj_t *obj, unsigned size)
-{
-    if (!obj) return;
-    lv_obj_set_style_text_font(obj, ui_app_font(size), 0);
-    lv_obj_set_height(obj, ui_app_font(size)->line_height);
-}
-
 static void notify(int id, const void *data)
 {
     (void)data;
     if (id != UI_NOTIFY_LANG_CHANGED || !s.surface) return;
-    font(s.title, 28); font(s.status, 16); font(s.timer, 58);
-    font(s.ordinal, 16); font(s.task, 20); font(s.primary_label, 20);
+    ui_retranslate(s.surface);
+    ui_apply_font(s.status, UI_FONT_ROLE_CAPTION);
+    ui_apply_font(s.timer, UI_FONT_ROLE_MENU_TITLE);
+    ui_apply_font(s.ordinal, UI_FONT_ROLE_CAPTION);
+    ui_apply_font(s.primary_label, UI_FONT_ROLE_BODY);
     if (s.editing) {
-        font(s.settings_title, 28); font(s.colon, 28); font(s.hint, 16);
-        font(s.save_label, 20); font(s.cancel_label, 20);
+        ui_apply_font(s.colon, UI_FONT_ROLE_TITLE);
+        ui_apply_font(s.hint, UI_FONT_ROLE_CAPTION);
+        const ui_font_variant_t *roller_font = ui_font_get(UI_FONT_ROLE_BODY);
         for (unsigned i = 0; i < 4; ++i) {
-            lv_obj_set_style_text_font(s.digits[i], ui_app_font(20), LV_PART_MAIN);
-            lv_obj_set_style_text_font(s.digits[i], ui_app_font(20), LV_PART_SELECTED);
+            lv_obj_set_style_text_font(s.digits[i], roller_font->font, LV_PART_MAIN);
+            lv_obj_set_style_text_font(s.digits[i], roller_font->font, LV_PART_SELECTED);
+            lv_obj_set_style_text_line_space(s.digits[i], roller_font->line_space, LV_PART_MAIN);
+            lv_obj_set_style_text_line_space(s.digits[i], roller_font->line_space, LV_PART_SELECTED);
             lv_roller_set_visible_row_count(s.digits[i], 3);
         }
     }

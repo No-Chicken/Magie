@@ -39,14 +39,13 @@ them, so its open/close lifecycle must remain paired.
 
 ## Fonts, pictures, and lifetime
 
-Subapps use the dedicated `fonts/ui_app_visual.h` / `ui_app_font()` typography
-contract and shared language notifications. Each build first calls the
-idempotent `ui_app_fonts_init()` and returns `ESP_ERR_NO_MEM` if initialization
-fails. Independent zlib glyph assets are expanded before rendering; immutable,
-uncompressed glyph data remains alive for the UI lifetime, including outgoing
-screen transitions. They do not select main font roles or use
-main's `ui_helpers` widgets. Changing subapp typography must not replace the
-Launcher, Home, or system-page font roles.
+Subapps use main's `ui_label`, `ui_button`, `ui_apply_font`, `ui_i18n_tag` and
+`ui_retranslate`. They select existing font roles instead of private font
+sizes or families. Dynamic state remains local to each App; notifications
+refresh static tagged labels first, then re-render dynamic values. The roller
+uses `ui_font_get(BODY)` for both main and selected parts. No private font API,
+font resource loader or allocation remains. English uses Montserrat and CJK
+uses Deng, exactly as main selects them.
 
 `weather/weather_art` contains only Weather's original pixel assets, stored as
 independent lossless zlib streams. Weather owns decoded pixels for each view;

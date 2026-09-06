@@ -200,8 +200,28 @@ static void assert_label_glyphs(lv_obj_t *object)
     for (uint32_t i = 0; i < lv_obj_get_child_count(object); ++i)
         assert_label_glyphs(lv_obj_get_child(object, i));
 }
+static void assert_main_typography(lv_obj_t *object)
+{
+    if (lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN)) return;
+    if (lv_obj_check_type(object, &lv_label_class)) {
+        const lv_font_t *font = lv_obj_get_style_text_font(object, 0);
+        bool main_role = false;
+        for (unsigned role = 0; role < UI_FONT_ROLE_COUNT; ++role) {
+            const ui_font_variant_t *variant = ui_font_get((ui_font_role_t)role);
+            if (font == variant->font &&
+                lv_obj_get_style_text_line_space(object, 0) == variant->line_space)
+                main_role = true;
+        }
+        if (!main_role) fprintf(stderr, "Non-main typography: %s\n", lv_label_get_text(object));
+        assert(main_role);
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(object); ++i)
+        assert_main_typography(lv_obj_get_child(object, i));
+}
 static void snapshot(const char *path)
 {
+    if (strstr(path, "/pomodoro_") || strstr(path, "/codex_") || strstr(path, "/weather_"))
+        assert_main_typography(lv_screen_active());
     assert_label_glyphs(lv_screen_active());
     lv_draw_buf_t *buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
     assert(buf);

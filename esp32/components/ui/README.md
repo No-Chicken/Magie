@@ -225,8 +225,8 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 
 番茄钟恢复原橙/蓝环、大数字、主操作、重置和轮次圆点。点击时间进入原卡片风格的四位滚轮子 View，编辑当前阶段 00:01–99:59；进入时请求暂停，收到新的暂停状态后才允许确认，零秒禁用确认。阶段区分专注、短休息和长休息，返回使用 main 的 KEY/局部 Back。GPT/Codex 恢复原额度环和 Tokens 页，支持刷新、局部横划与底部圆点翻页。天气恢复八种纸艺场景及动效。天气和额度目前使用演示 provider，界面明确标记，不代表真实联网天气或账户额度。
 
-三个 App 封装在 `subapps/{pomodoro,codex_usage,weather}`，分别由局部 View 绘制，`subapps/ui_subapps` 只暴露 App id 入口、图标和 typed state 路由。它们使用原 Noto App 字体子集；main 的字体角色和导航不变。天气图片以无损 zlib 字节流存储，在当前场景内展开；销毁 View 时停止动画，实际对象树删除后才释放像素，兼容 main 的离场动画。
+三个 App 封装在 `subapps/{pomodoro,codex_usage,weather}`，分别由局部 View 绘制，`subapps/ui_subapps` 只暴露 App id 入口、图标和 typed state 路由。它们统一使用 main 的字体角色、控件工厂与语言刷新入口，无独立 App 字体接口。天气图片以无损 zlib 字节流存储，在当前场景内展开；销毁 View 时停止动画，实际对象树删除后才释放像素，兼容 main 的离场动画。
 
 旧 Launcher 的 app_registry、gesture_router、独立 UI apps/controller、设置浮层、动画及专用资产/字体已经删除；不能重新导入旧 UI 路径。AppBridge 只保留空的数值槽，保证其他消息编号和 464 字节消息 ABI 不变。迁入功能和删除明细见仓库 docs/handover/2026-09-06-launcher-retirement.md。
 
-子 App 的字体、图片和配置契约由 subapps 模块管理，main 不加载 App 字体来绘制入口图标。main 保留非压缩字形和双 draw unit；子 App 的 zlib 字体资源仅在进入前展开，绘制线程只读普通字形。上滑子 App 背景返回 Launcher 根；根独立下滑回 Home，KEY 保持逐级返回，滚轮起手保留编辑手势。
+字体与公共控件由 main 的 ui_fonts/ui_helpers 管理；subapps 只拥有各 App 的业务展示、图片与状态适配。main 保留非压缩字形和双 draw unit；没有独立字体加载器。上滑子 App 背景返回 Launcher 根；根独立下滑回 Home，KEY 保持逐级返回，滚轮起手保留编辑手势。

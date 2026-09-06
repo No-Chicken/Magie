@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lvgl.h"
-#include "ui_app_visual.h"
 
 #if LV_USE_FONT_COMPRESSED
 #error "The fixed production path must not compile the shared RLE decoder"
@@ -18,8 +17,10 @@ LV_FONT_DECLARE(baseline_font_cjk_18);
 LV_FONT_DECLARE(baseline_font_cjk_24);
 LV_FONT_DECLARE(baseline_font_cjk_36);
 LV_FONT_DECLARE(baseline_font_cjk_48);
-#define APP_FONT(SIZE) LV_FONT_DECLARE(baseline_ui_app_font_##SIZE)
-APP_FONT(16); APP_FONT(18); APP_FONT(20); APP_FONT(28); APP_FONT(38); APP_FONT(58);
+LV_FONT_DECLARE(original_font_cjk_18);
+LV_FONT_DECLARE(original_font_cjk_24);
+LV_FONT_DECLARE(original_font_cjk_36);
+LV_FONT_DECLARE(original_font_cjk_48);
 static const char *family;
 static uint64_t total_pixels;
 static unsigned total_glyphs;
@@ -94,7 +95,7 @@ static uint64_t compare_pixels(unsigned size, uint32_t cp,
 }
 
 static void compare_font(unsigned size, const lv_font_t *actual, const lv_font_t *reference,
-                         bool reference_may_have_extra_glyphs)
+                         unsigned coverage)
 {
     uint32_t cp = 0;
 #define FONT_METRIC(member) CHECK(actual->member == reference->member, "font " #member " differs")
@@ -126,9 +127,9 @@ static void compare_font(unsigned size, const lv_font_t *actual, const lv_font_t
                              !raw_reference.is_placeholder;
         bool has_actual = actual->get_glyph_dsc(actual, &raw_actual, cp, 0) &&
                           !raw_actual.is_placeholder;
-        CHECK(!has_actual || has_reference, "candidate contains unreferenced glyph");
-        CHECK(reference_may_have_extra_glyphs || has_actual == has_reference, "glyph coverage differs");
-        if (!has_actual) continue;
+        CHECK(coverage == 2 || !has_actual || has_reference, "candidate contains unreferenced glyph");
+        CHECK(coverage != 2 || !has_reference || has_actual, "original main glyph missing");
+        if (!has_actual || !has_reference) continue;
         lv_font_glyph_dsc_t reference_glyph = {0}, actual_glyph = {0};
         CHECK(lv_font_get_glyph_dsc(reference, &reference_glyph, cp, 0), "reference resolution failed");
         CHECK(lv_font_get_glyph_dsc(actual, &actual_glyph, cp, 0), "candidate resolution failed");
@@ -173,29 +174,12 @@ int main(void)
     compare_font(24, &font_cjk_24, &baseline_font_cjk_24, true);
     compare_font(36, &font_cjk_36, &baseline_font_cjk_36, true);
     compare_font(48, &font_cjk_48, &baseline_font_cjk_48, true);
-    family = "ui_app_font";
-    if (!ui_app_fonts_init()) fail(0, 0, "App font initialization failed");
-    const unsigned sizes[] = {16, 18, 20, 28, 38, 58};
-    const lv_font_t *references[] = {
-        &baseline_ui_app_font_16, &baseline_ui_app_font_18, &baseline_ui_app_font_20,
-        &baseline_ui_app_font_28, &baseline_ui_app_font_38, &baseline_ui_app_font_58
-    };
-    const uint8_t *published[6];
-    for (unsigned i = 0; i < 6; ++i) {
-        const lv_font_t *font = ui_app_font(sizes[i]);
-        published[i] = ((const lv_font_fmt_txt_dsc_t *)font->dsc)->glyph_bitmap;
-        compare_font(sizes[i], font, references[i], false);
-    }
-    for (unsigned repeat = 0; repeat < 100; ++repeat) {
-        if (!ui_app_fonts_init()) fail(0, 0, "repeated App initialization failed");
-        for (unsigned i = 0; i < 6; ++i)
-            if (((const lv_font_fmt_txt_dsc_t *)ui_app_font(sizes[i])->dsc)->glyph_bitmap != published[i])
-                fail(sizes[i], 0, "published glyph bitmap changed after repeated init");
-    }
-    puts("PASS App initialization repeated 100 times: all 6 published bitmap pointers unchanged");
-    const lv_font_t *fonts[] = {&font_cjk_18, &font_cjk_24, &font_cjk_36, &font_cjk_48,
-        ui_app_font(16), ui_app_font(18), ui_app_font(20),
-        ui_app_font(28), ui_app_font(38), ui_app_font(58)};
+    family = "original_main";
+    compare_font(18, &font_cjk_18, &original_font_cjk_18, 2);
+    compare_font(24, &font_cjk_24, &original_font_cjk_24, 2);
+    compare_font(36, &font_cjk_36, &original_font_cjk_36, 2);
+    compare_font(48, &font_cjk_48, &original_font_cjk_48, 2);
+    const lv_font_t *fonts[] = {&font_cjk_18, &font_cjk_24, &font_cjk_36, &font_cjk_48};
     test_font_concurrency(fonts, sizeof(fonts) / sizeof(fonts[0]));
     printf("PASS total: %u glyphs, %llu identical A8 pixels; LV_USE_FONT_COMPRESSED=0\n",
            total_glyphs, (unsigned long long)total_pixels);
