@@ -7,10 +7,28 @@ set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
 add_subdirectory("${REPO}/managed_components/lvgl__lvgl" lvgl)
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory("${REPO}/managed_components/espressif__zlib/zlib" zlib)
 set(UI "${REPO}/components/ui")
 add_executable(ui_tests
     test_ui.c
     test_menu_apps.c
+    test_pomodoro_visual.c
+    test_codex_visual.c
+    test_weather_visual.c
+    ${UI}/pages/menu/views/ui_menu_pomodoro.c
+    ${UI}/pages/menu/views/ui_menu_codex_usage.c
+    ${UI}/pages/menu/views/ui_menu_weather.c
+    ${UI}/pages/menu/views/weather_art/weather_art.c
+    ${UI}/fonts/ui_app_visual.c
+    ${UI}/fonts/ui_app_font_16.c
+    ${UI}/fonts/ui_app_font_18.c
+    ${UI}/fonts/ui_app_font_20.c
+    ${UI}/fonts/ui_app_font_28.c
+    ${UI}/fonts/ui_app_font_38.c
+    ${UI}/fonts/ui_app_font_58.c
     test_system_pages.c
     home_service_stubs.c
     ${UI}/pages/system/ui_page_shutdown.c
@@ -44,7 +62,7 @@ target_include_directories(ui_tests PRIVATE shims
     ${REPO}/components/app_bridge/include
     ${UI} ${UI}/common ${UI}/fonts ${UI}/pages
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include)
-target_link_libraries(ui_tests PRIVATE lvgl)
+target_link_libraries(ui_tests PRIVATE lvgl ZLIB::ZLIBSTATIC)
 
 add_executable(asset_picker_tests test_asset_picker.c
     ${UI}/pages/gif/ui_page_gif.c ${UI}/common/lv_lib_pm.c

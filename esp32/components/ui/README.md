@@ -223,6 +223,8 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 
 ### 分支应用迁入与旧 Launcher 退役
 
-番茄钟保留开始、暂停、重置、5/25/50 分钟预设，并在设置子 View 中编辑当前阶段 00:01–99:59 时长；进入设置暂停计时，零秒禁用保存。阶段区分专注、短休息和长休息，返回使用 main 的 KEY/局部 Back。天气显示条件、温度、描述、指标、湿度和错误状态；GPT/Codex 显示窗口/周用量、Tokens 页和状态，支持刷新/翻页。天气和额度目前使用演示 provider，界面明确标记，不代表真实联网天气或账户额度。
+番茄钟恢复原橙/蓝环、大数字、主操作、重置和轮次圆点。点击时间进入原卡片风格的四位滚轮子 View，编辑当前阶段 00:01–99:59；进入时请求暂停，收到新的暂停状态后才允许确认，零秒禁用确认。阶段区分专注、短休息和长休息，返回使用 main 的 KEY/局部 Back。GPT/Codex 恢复原额度环和 Tokens 页，支持刷新、局部横划与底部圆点翻页。天气恢复八种纸艺场景及动效。天气和额度目前使用演示 provider，界面明确标记，不代表真实联网天气或账户额度。
+
+三个 App 分别由 `ui_menu_pomodoro`、`ui_menu_codex_usage`、`ui_menu_weather` 局部 View 绘制，`ui_menu_apps` 只做 typed state 路由。它们使用原 Noto App 字体子集；main 的字体角色和导航不变。天气图片以无损 zlib 字节流存储，在当前场景内展开；销毁 View 时停止动画，实际对象树删除后才释放像素，兼容 main 的离场动画。
 
 旧 Launcher 的 app_registry、gesture_router、独立 UI apps/controller、设置浮层、动画及专用资产/字体已经删除；不能重新导入旧 UI 路径。AppBridge 只保留空的数值槽，保证其他消息编号和 464 字节消息 ABI 不变。迁入功能和删除明细见仓库 docs/handover/2026-09-06-launcher-retirement.md。

@@ -21,6 +21,10 @@ idf_component_register(
         "pages/menu/ui_menu_model.c"
         "pages/menu/views/ui_menu_views.c"
         "pages/menu/views/ui_menu_apps.c"
+        "pages/menu/views/ui_menu_pomodoro.c"
+        "pages/menu/views/ui_menu_codex_usage.c"
+        "pages/menu/views/ui_menu_weather.c"
+        "pages/menu/views/weather_art/weather_art.c"
         "pages/menu/views/ui_menu_transfer.c"
         "fonts/ui_font_iconfont96.c"
         "fonts/font_cjk_48.c"
@@ -28,6 +32,13 @@ idf_component_register(
         "fonts/font_cjk_24.c"
         "fonts/font_cjk_18.c"
         "fonts/ui_fonts.c"
+        "fonts/ui_app_visual.c"
+        "fonts/ui_app_font_16.c"
+        "fonts/ui_app_font_18.c"
+        "fonts/ui_app_font_20.c"
+        "fonts/ui_app_font_28.c"
+        "fonts/ui_app_font_38.c"
+        "fonts/ui_app_font_58.c"
         "fonts/ui_font_iconfont48.c"
         "fonts/ui_font_iconfont32.c"
         "fonts/ui_font_iconfont36.c"
@@ -45,4 +56,4 @@ idf_component_register(
     # offset」的地方。都不出现在 ui 的任何公开头文件里 —— ui_wallpaper.h 对外只给
     # lv_image_dsc_t。
     # esp_timer 同理：GIF 页用 esp_timer_get_time() 当播放节奏的基准时钟。
-    PRIV_REQUIRES gif_player asset_store esp_timer)
+    PRIV_REQUIRES gif_player asset_store esp_timer espressif__zlib)

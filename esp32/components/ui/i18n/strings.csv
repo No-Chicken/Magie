@@ -67,3 +67,15 @@ APPS_PARTIAL,Partial data,部分数据,一部データ
 APPS_LOGIN_REQUIRED,Login required,需要登录,ログインが必要
 APPS_UNAVAILABLE,Unavailable,暂不可用,利用できません
 APPS_NO_DATA,No data,暂无数据,データなし
+APPS_CODEX_TITLE,Codex Usage,Codex 额度,Codex 使用量
+APPS_CURRENT_WINDOW,Current window,当前时段,現在の時間枠
+APPS_WEEKLY,Weekly,本周,週間
+APPS_TODAY_TOKENS,Today tokens,今日令牌,今日のトークン
+APPS_REFRESH_DEMO,Refresh demo,刷新演示,デモを更新
+APPS_POMODORO_READY,Ready to focus,准备专注,集中の準備
+APPS_POMODORO_FOCUSING,Focusing,专注中,集中中
+APPS_POMODORO_SESSION,Session %u / 4,第 %u / 4 轮,セッション %u / 4
+APPS_POMODORO_TASK,Focus task,设计番茄钟,集中タスク
+APPS_POMODORO_SET_DURATION,Set duration,调整时间,時間を設定
+APPS_POMODORO_SWIPE_DIGITS,Swipe digits to adjust,上下滑动数字进行调整,数字をスワイプして調整
+APPS_POMODORO_CONFIRM,Confirm,确认,確認

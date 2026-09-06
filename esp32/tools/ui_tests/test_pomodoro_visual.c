@@ -1,0 +1,83 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "pages/menu/views/ui_menu_apps.h"
+#include "ui_app_visual.h"
+#include "ui_helpers.h"
+#include "ui_notify.h"
+
+static lv_obj_t *pomo_label(lv_obj_t *p, const char *text)
+{
+    if (lv_obj_check_type(p, &lv_label_class) &&
+        strcmp(lv_label_get_text(p), text) == 0) return p;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(p); ++i) {
+        lv_obj_t *found = pomo_label(lv_obj_get_child(p, i), text);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static lv_obj_t *pomo_ring(lv_obj_t *p)
+{
+    if (lv_obj_check_type(p, &lv_arc_class) && lv_obj_get_width(p) == 258)
+        return p;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(p); ++i) {
+        lv_obj_t *found = pomo_ring(lv_obj_get_child(p, i));
+        if (found) return found;
+    }
+    return NULL;
+}
+
+/* Runs in the existing real LVGL harness, with its AppBridge command stub. */
+void test_pomodoro_visual(void (*capture)(const char *))
+{
+    lv_i18n_init(LV_I18N_LANG_EN);
+    lv_obj_t *p = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(p);
+    lv_obj_set_size(p, 466, 466);
+    assert(ui_menu_host_create(p, NULL) == ESP_OK);
+    ui_menu_host_set_active(true);
+    assert(ui_menu_host_push(&ui_menu_pomodoro_view) == ESP_OK);
+    app_ui_msg_t state = APP_UI_MSG_INITIALIZER(APP_ID_POMODORO, APP_UI_STATE_POMODORO);
+    state.payload.pomodoro.duration_seconds = 1500;
+    state.payload.pomodoro.remaining_seconds = 1500;
+    state.payload.pomodoro.focus_ordinal = 1;
+    ui_menu_apps_state(&state);
+    lv_obj_update_layout(p);
+    lv_obj_t *ring = pomo_ring(p);
+    assert(ring && lv_obj_get_height(ring) == 258);
+    assert(lv_obj_get_style_arc_width(ring, LV_PART_INDICATOR) == 16);
+    assert(lv_color_to_u32(lv_obj_get_style_arc_color(ring, LV_PART_INDICATOR)) ==
+           lv_color_to_u32(lv_color_hex(0xFF6B4A)));
+    lv_obj_t *timer = pomo_label(p, "25:00");
+    assert(timer && lv_obj_get_style_text_font(timer, 0) == ui_app_font(58));
+    assert(pomo_label(p, "Focus task"));
+    assert(pomo_label(p, "Start"));
+    capture("build/ui_tests/pomodoro_visual_focus.bmp");
+    state.sequence++;
+    state.payload.pomodoro.phase = 1;
+    state.payload.pomodoro.running = 1;
+    state.payload.pomodoro.remaining_seconds = 750;
+    ui_menu_apps_state(&state);
+    assert(pomo_label(p, "12:30") && pomo_label(p, "Pause"));
+    assert(lv_color_to_u32(lv_obj_get_style_arc_color(ring, LV_PART_INDICATOR)) ==
+           lv_color_to_u32(lv_color_hex(0x66E3FF)));
+    lv_tick_inc(200); lv_timer_handler();
+    assert(lv_arc_get_value(ring) == 50);
+    capture("build/ui_tests/pomodoro_visual_break.bmp");
+    state.sequence++;
+    state.payload.pomodoro.remaining_seconds = 300;
+    ui_menu_apps_state(&state); /* Leave while ring animation is active. */
+    assert(ui_menu_host_back());
+    ui_menu_apps_state(&state);
+    lv_tick_inc(200); lv_timer_handler();
+    assert(ui_menu_host_push(&ui_menu_pomodoro_view) == ESP_OK);
+    ui_menu_apps_state(&state);
+    assert(pomo_label(p, "05:00"));
+    ui_menu_host_destroy(); /* View widgets retained by Host for screen animation. */
+    ui_menu_apps_state(&state);
+    lv_tick_inc(200); lv_timer_handler();
+    ui_menu_host_destroy();
+    lv_obj_delete(p);
+    puts("PASS restored Pomodoro ring, timer font, phase colors, KEY and animation teardown");
+}

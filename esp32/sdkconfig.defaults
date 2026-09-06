@@ -105,6 +105,7 @@ CONFIG_LV_FONT_MONTSERRAT_48=y
 # garbage-collects it (verified: no lv_font_montserrat_16/20 in eebadge.map).
 CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_USE_FONT_COMPRESSED=y
 
 # --- Touch: CST820 driven by the CST816S component ---
 # The CST820 clock-gates its I2C block and only answers after a touch event, so
