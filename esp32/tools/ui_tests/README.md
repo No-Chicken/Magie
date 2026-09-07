@@ -17,6 +17,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/ui_tests/render_transf
 
 ## 覆盖与边界
 
+- `power_service_tests` 直接编译生产 `svc_power.c`，以 BSP 桩替代设备访问；检查电源默认参数、未装配设备、单项配置失败后继续应用其余项、返回首个错误、失败后重试、成功后幂等及配置失败时仍可读取电池状态。不验证实际充电电流或 PMIC 寄存器。
 - `menu_service_tests` 直接编译三个菜单服务，替换单调时钟/随机源；验证番茄钟暂停继续、阶段轮次、时长边界和演示数据，不引入设备访问。
 - `test_menu_features.c` 把黑白三页接进真实 LVGL/Sheet，验证计时、运行中进入编辑暂停、取消保留、零值禁用、离页继续；实际 pointer 拖动滚轮、Codex 横向翻页和圆点点击；三页及编辑器上滑返回 Launcher。三语言检查字体角色、动态文字字形及 Refresh/编辑按钮完整文案；八种无贴图天气场景及延迟销毁。截图为 `ported_<page>_<language>.bmp`，语言编号 0/1/2 对应 EN/ZH/JA。
 - `test_font_pixels.c` 输出四字号全部字形的真实 LVGL 解码 A8 像素及度量到 `build/ui_tests/font_pixels.bin`。黑白迁移仍使用 main 未压缩字体；与 658f8a2 的 1,436 个共有字形逐像素、逐度量一致，并在四字号增加温度符号。新增/删除词条会改变总输出，不能把旧 hash 当作新词条的固定基准；主机像素一致不代替板上验收。

@@ -52,7 +52,7 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 └────────────────────────────────────────────────────────┘
 ```
 
-组件依赖（无环）：`main → {ui, app, svc, bsp_eebadge, app_bridge, asset_store}`；`ui → {bsp_eebadge(仅 display_lock/unlock), app_bridge, svc, lvgl}` + 私有 `{gif_player, asset_store}`；`app → {bsp_eebadge, app_bridge}`（`app` 暂未用到 `svc`，不声明用不到的依赖）；`svc → asset_store` + 私有 `{bsp_eebadge, nvs_flash, esp_timer, ble_ota, app_update, app_bridge}`（`svc` 刻意**不依赖 lvgl**；`app_bridge` 那条是 `svc_assets` 广播 `APP_EVT_ASSETS_CHANGED` 用的，不成环因为 app_bridge 是叶子）；`gif_player → asset_store` 之外还有 `{esp_partition, esp_new_jpeg, zlib}`；`app_bridge` 和 `asset_store` 都是叶子。**ui 与 app 互不依赖**，靠 app_bridge 解耦。
+组件依赖（无环）：`main → {ui, app, svc, bsp_eebadge, app_bridge, asset_store}`；`ui → {bsp_eebadge(仅 display_lock/unlock), app_bridge, svc, lvgl}` + 私有 `{gif_player, asset_store}`；`app → app_bridge` + 私有 `{bsp_eebadge, esp_timer, svc}`（通过 `svc_power` 读取低电量策略阈值）；`svc → asset_store` + 私有 `{bsp_eebadge, nvs_flash, esp_timer, ble_ota, app_update, app_bridge}`（`svc` 刻意**不依赖 lvgl**；`app_bridge` 那条是 `svc_assets` 广播 `APP_EVT_ASSETS_CHANGED` 用的，不成环因为 app_bridge 是叶子）；`gif_player → asset_store` 之外还有 `{esp_partition, esp_new_jpeg, zlib}`；`app_bridge` 和 `asset_store` 都是叶子。**ui 与 app 互不依赖**，靠 app_bridge 解耦。
 
 素材那两层是相邻而非从属的关系，这是有意的：`asset_store` 回答「分区里有几个素材、各自在哪」，`gif_player` 回答「offset 处那个 bank 怎么解」。分开的实际收益在写入侧 —— 蓝牙接收只需要目录、完全不需要解码器，合在一起会让一个只管收字节的模块被迫拖进 `esp_new_jpeg` + `zlib`。壁纸能走 `gif_player` 的解码路径是**格式**复用（静态图就是 `frames = 1` 的 bank），不构成职责归属。
 
@@ -732,8 +732,8 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
     - 电量最初在通道 1（队列）上，是因为早期要用一个假数据源验证队列通路是真的在跑。它现在移到了快照，因为按 R2 的判据它本来就属于那里——状态栏画的是"现在"。这是判据的一个实例，不是例外。
     - `percent` 为 -1 表示板上没装电池、只靠 USB 在跑，这是合法状态。快照照样发布这个值（否则消费者会永远等一个不会来的数），由页面决定显示成 `--` 而不是 `-1%`。
     - 要「打开页面时读一次完整状态」的场景用 [svc_power.h](components/svc/include/svc_power.h) 的 `svc_power_battery_get()`：返回电量、电压 mV、充电中、USB 在位、充电阶段中文名。它每次都真走 I2C，**不要放进每帧都跑的 LVGL 回调**——这条总线上还挂着触摸控制器。持续显示用快照。
-    - PMIC 的 DIY 参数（充电电流、电源键长按时长、低电保护阈值）在 `task_pmic.c` 顶部，由这个任务在启动时写一次。放这里而不是 BSP，因为「装了多大的电池」「长按多久算长」是产品决策，不是芯片属性。这些寄存器掉电不丢（PMIC 靠 VRTC 常电），但拆电池会复位，所以每次开机重写而不是手动设一次。
-    - 充电模式是**开关（SW）而非线性**（`board.h` 的 `BOARD_PMIC_CHARGER_IS_SWITCHING`）。这条软件读不回来，但决定了限流上限能开多大：线性充会在 PMIC 封装里烧掉 (Vbus−Vbat)×I，上面几档用不了；开关充没这个损耗，所以约束只剩电池本身的额定值。当前 300 mA 是保守值，因为仓库里没记录电池容量，按 0.5C 对应 600 mAh 以上——知道实际容量后改 `PMIC_CHARGE_CURRENT_MA`。
+    - 电源参数由 `svc_power.c` 持有：充电限流 300 mA、开机长按 512 ms、关机长按 4 s、低电告警 15%、保护关机 5%。`main` 在 UI 和采集任务启动前串行调用 `svc_power_init()`；某项失败仍尝试其余项，返回第一个错误并继续启动采集。成功后重复初始化不重写参数。寄存器在电池断开后可能复位，因此每次启动应用策略。
+    - 充电模式由板型描述（`BOARD_PMIC_CHARGER_IS_SWITCHING`），产品限流由 `SVC_POWER_CHARGE_CURRENT_MA` 指定，须与实际电池规格匹配。采集任务通过 `svc_power_battery_warn_percent_get()` 读取同一策略中的告警阈值，不持有重复配置，也不写保护寄存器。
   - **RTC → 不用接**：`bsp_rtc_init()` 已经 `settimeofday()`，UI 直接用标准 `time()`/`localtime()`。只有将来要做「设置里改时间」的页面，才需要加一个 svc 写接口。
   - **IMU 和用户键事件链路已实测通过**（见下条）；KEY 新交互已接入，板上行为验收待完成，摇一摇仍待绑定功能。
 - **摇一摇与电源键短按尚待定义**。用户键 SW1 已接入单按返回、双击删除模式、仅纯 Home 长按锁定 / 解锁，具体规则见“用户操作”。`APP_EVT_BUTTON_POWER` / `APP_EVT_SHAKE` 仍保留日志验证入口；新增行为应在 LVGL 锁保护下分发给当前 UI，不能从事件线程无锁访问 widget。

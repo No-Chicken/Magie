@@ -1,8 +1,6 @@
 /*
- * svc_power —— 电源动作。
- *
- * 单独一个文件而不是塞进 svc_settings：关机是一次性动作，不是「有当前值的
- * 设置项」，两者的生命周期和所有权模型不一样。
+ * svc_power：电源策略与动作。拥有充电限流、按键时长和低电保护的默认配置，
+ * 通过 BSP 应用硬件策略，并提供状态查询与关机接口。
  */
 #pragma once
 
@@ -13,6 +11,19 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @brief 初始化 PMIC 并应用默认电源策略。
+ *
+ * 由启动入口在 UI 和采集任务启动前串行调用，不支持并发初始化。
+ * 成功后重复调用不重写配置；失败后可在启动阶段重试。
+ * 配置项独立尝试，返回第一个失败码；失败不禁用电量采集。
+ * 未装配 PMIC 时返回 ESP_ERR_NOT_SUPPORTED。
+ */
+esp_err_t svc_power_init(void);
+
+/** @brief 软件告警与硬件低电保护共用的策略阈值；纯内存读，初始化前也可调用。 */
+int svc_power_battery_warn_percent_get(void);
 
 /**
  * @brief 关机。不返回。

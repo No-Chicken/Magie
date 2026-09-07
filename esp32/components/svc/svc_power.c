@@ -7,6 +7,57 @@
 
 static const char *TAG = "svc_power";
 
+/* 产品电源策略。充电限流须与电池规格匹配；寄存器在电池断开后可能复位，
+   因此每次启动应用默认值。硬件保护不依赖采集任务持续运行。 */
+#define SVC_POWER_CHARGE_CURRENT_MA  (300)
+#define SVC_POWER_PRESS_ON           BSP_PMIC_PRESS_ON_512MS
+#define SVC_POWER_PRESS_OFF          BSP_PMIC_PRESS_OFF_4S
+#define SVC_POWER_WARN_PERCENT       (15)
+#define SVC_POWER_SHUTDOWN_PERCENT   (5)
+
+static bool s_initialized;
+
+esp_err_t svc_power_init(void)
+{
+    if (s_initialized) {
+        return ESP_OK;
+    }
+
+    esp_err_t err = bsp_pmic_init();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* 各项配置独立尝试，避免一项失败使其余保护策略未被应用。 */
+    esp_err_t result = ESP_OK;
+    err = bsp_pmic_set_charge_current(SVC_POWER_CHARGE_CURRENT_MA);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "charge current not set: %s", esp_err_to_name(err));
+        result = err;
+    }
+
+    err = bsp_pmic_set_key_timing(SVC_POWER_PRESS_ON, SVC_POWER_PRESS_OFF);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "key timing not set: %s", esp_err_to_name(err));
+        if (result == ESP_OK) result = err;
+    }
+
+    err = bsp_pmic_set_battery_protection(SVC_POWER_WARN_PERCENT, SVC_POWER_SHUTDOWN_PERCENT);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "battery protection not armed: %s", esp_err_to_name(err));
+        if (result == ESP_OK) result = err;
+    }
+
+    ESP_LOGI(TAG, "charge current limit reads back as %d mA", bsp_pmic_get_charge_current());
+    s_initialized = result == ESP_OK;
+    return result;
+}
+
+int svc_power_battery_warn_percent_get(void)
+{
+    return SVC_POWER_WARN_PERCENT;
+}
+
 void svc_power_off(void)
 {
     ESP_LOGI(TAG, "powering off");

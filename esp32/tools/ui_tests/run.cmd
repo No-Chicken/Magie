@@ -17,6 +17,8 @@ build\ui_tests\settings_tests.exe
 if errorlevel 1 exit /b 1
 build\ui_tests\menu_service_tests.exe
 if errorlevel 1 exit /b 1
+build\ui_tests\power_service_tests.exe
+if errorlevel 1 exit /b 1
 build\ui_tests\ui_tests.exe
 if errorlevel 1 exit /b 1
 build\ui_tests\asset_picker_tests.exe

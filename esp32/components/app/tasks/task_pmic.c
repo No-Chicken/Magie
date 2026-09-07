@@ -1,7 +1,7 @@
 /*
- * PMIC 任务：读 AXP2101，并给它做配置。
+ * PMIC 任务：采集电源状态，发布电量快照和离散事件。
  *
- * GPIO45 上的 PMIC_IRQ 负责插拔的即时响应，轮询负责刷新电量百分比（那是连续量，PMIC
+ * PMIC_IRQ 负责插拔的即时响应，轮询负责刷新电量百分比（那是连续量，PMIC
  * 不会为掉了 1% 发中断）并给中断兜底。中断不减少工作量：每次醒来都走同一套流程，判断
  * 依据一律是轮询读回的状态，中断标志只打日志——所以丢一次中断只是慢一轮，不会丢事件。
  * 接不上中断（板型没引线或 ISR 装不上）就退回纯轮询，功能不缺。
@@ -19,6 +19,7 @@
 
 #include "app_bridge.h"
 #include "bsp_pmic.h"
+#include "svc_power.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -31,56 +32,10 @@ static const char *TAG = "task_pmic";
 /* 这个任务自己的句柄，给 ISR 回调发 notify 用。 */
 static TaskHandle_t s_task_handle = NULL;
 
-/* ---------------------------------------------------------------------------
- * DIY 配置，开机时写一次。
- *
- * 放这里而不放 BSP，因为每一项都是产品决策——装了多大的电池、长按多久算长——不是
- * AXP2101 的属性。BSP 提供旋钮，这个任务决定旋到几。
- *
- * 这些值在断电后仍留在 PMIC 的寄存器里（它靠 VRTC 常电），但拆掉电池就会复位，所以
- * 每次开机重写，而不是手动设一次了事。
- * ------------------------------------------------------------------------- */
-
-/*
- * 充电限流，mA。BSP 会向下取整到芯片支持的档位。
- *
- * 充电器配成了开关（SW）模式而不是线性模式，所以高档位在热上是可用的——线性充电会
- * 把 (Vbus - Vbat) x I 全耗在 PMIC 封装里，不管电池能吃多少都只能设很低。于是限制
- * 这个数字的只有电池本身，而不是 PMIC 的发热。
- *
- * 300 mA 是刻意保守的，因为这块板子装的电池容量在仓库里没有任何记录。经验法则是
- * 0.5C，所以 300 mA 适合 600 mAh 及以上的电池。等确认了电池型号再往上调：给小软包
- * 电池超过额定电流充电，就是它们鼓包的原因。
- */
-#define PMIC_CHARGE_CURRENT_MA  (300)
-
-
-#define PMIC_PRESS_ON           BSP_PMIC_PRESS_ON_512MS
-#define PMIC_PRESS_OFF          BSP_PMIC_PRESS_OFF_4S
-
-/*
- * 低电保护，百分比。由 PMIC 在硬件里执行，所以这个固件卡死了它照样管用——这正是
- * 全部意义所在，因为锂电池过放是不可逆的损伤，而一个轮询任务不是安全机制。
- *
- * 15% 警告，此时还有时间反应；5% 切电。不是 0%：电量计是估的，这个余量就是留给它
- * 的误差的。
- */
-#define PMIC_WARN_PERCENT       (15)
-#define PMIC_SHUTDOWN_PERCENT   (5)
-
-/*
- * 周期性的完整状态日志。暂时按 30 s 开着：这颗 PMIC 从没在硬件上跑过，而这条日志
- * 就是让 USB 插拔测试能在串口上被读懂的东西。确认充电和电量计之后设成 0。
- */
+/* 完整状态日志间隔，单位 ms；0 表示关闭。 */
 #define PMIC_LOG_PERIOD_MS      (30000)
 
-/*
- * 要让 PMIC 在哪些事情上拉低 IRQ 脚。
- *
- * 插拔和充电起止是 UI 要立刻反应的，电量告警给低电提示兜底（PMIC 硬件执行的那个保护
- * 门限另算，见 PMIC_WARN_PERCENT）。按键中断不订——长按开关机是 PMIC 硬件行为，不需要
- * 固件参与，而短按走的 GPIO3 支路当前不导通（待换 MOS 管）。
- */
+/* 订阅状态变化 IRQ 以唤醒采集；硬件保护参数由 svc_power 管理。 */
 #define PMIC_IRQ_MASK  (BSP_PMIC_IRQ_VBUS_INSERT  | \
                         BSP_PMIC_IRQ_VBUS_REMOVE  | \
                         BSP_PMIC_IRQ_CHARGE_DONE  | \
@@ -101,29 +56,6 @@ static void IRAM_ATTR pmic_irq_cb(void *arg)
     portYIELD_FROM_ISR(woken);
 }
 
-/* 应用上面那些参数。失败只警告不致命：一块设不了充电电流的胸牌，仍然应该能报电量。 */
-static void apply_config(void)
-{
-    esp_err_t err = bsp_pmic_set_charge_current(PMIC_CHARGE_CURRENT_MA);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "charge current not set: %s", esp_err_to_name(err));
-    }
-
-    err = bsp_pmic_set_key_timing(PMIC_PRESS_ON, PMIC_PRESS_OFF);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "key timing not set: %s", esp_err_to_name(err));
-    }
-
-    err = bsp_pmic_set_battery_protection(PMIC_WARN_PERCENT, PMIC_SHUTDOWN_PERCENT);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "battery protection not armed: %s", esp_err_to_name(err));
-    }
-
-    /* 记录充电限流寄存器的实际读回值，用于检查配置是否生效。 */
-    ESP_LOGI(TAG, "charge current limit reads back as %d mA",
-             bsp_pmic_get_charge_current());
-}
-
 static void pmic_task(void *arg)
 {
     (void)arg;
@@ -135,8 +67,6 @@ static void pmic_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-
-    apply_config();
 
     /* 接中断。接上了插拔就是几毫秒响应，接不上退回纯轮询（最多等一个周期）。 */
     esp_err_t irq_err = bsp_pmic_irq_enable(PMIC_IRQ_MASK, pmic_irq_cb, NULL);
@@ -215,16 +145,17 @@ static void pmic_task(void *arg)
         };
         app_snapshot_battery_publish(&batt);
 
+        const int warn_percent = svc_power_battery_warn_percent_get();
         if (st.battery_percent >= 0) {
             /* 通道 2：那条离散的警告。充电时不发——电量正在往上走，而插着线弹一个
                「电量低」是噪音。 */
-            if (!st.charging && st.battery_percent <= PMIC_WARN_PERCENT) {
+            if (!st.charging && st.battery_percent <= warn_percent) {
                 if (!warned) {
                     warned = true;
                     ESP_LOGW(TAG, "battery low: %d%%", st.battery_percent);
                     app_event_post(APP_EVT_LOW_BATTERY, NULL, 0);
                 }
-            } else if (st.battery_percent > PMIC_WARN_PERCENT) {
+            } else if (st.battery_percent > warn_percent) {
                 warned = false;
             }
         }

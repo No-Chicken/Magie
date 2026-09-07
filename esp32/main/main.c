@@ -3,6 +3,7 @@
 #include "ui.h"
 #include "app.h"
 #include "svc_settings.h"
+#include "svc_power.h"
 #include "asset_store.h"
 #include "esp_log.h"
 
@@ -28,6 +29,13 @@ void app_main(void)
     /* 4. 服务层：拥有设置项状态。必须在 ui_init() 之前 —— 页面 build() 会
        读这里的值，而它要先从 NVS 恢复并应用到硬件。 */
     svc_init();
+
+    /* 电源策略独立于设置存储，在 UI 与采集任务访问 PMIC 前应用。 */
+    esp_err_t power_err = svc_power_init();
+    if (power_err != ESP_OK) {
+        ESP_LOGW(TAG, "power policy incomplete (%s), battery reporting remains enabled",
+                 esp_err_to_name(power_err));
+    }
 
     /* 5. 持显示锁构建 UI。 */
     bsp_display_lock(0xFFFFFFFF);

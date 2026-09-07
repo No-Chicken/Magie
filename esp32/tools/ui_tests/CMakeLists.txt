@@ -70,6 +70,10 @@ add_executable(menu_service_tests test_menu_services.c
     ${REPO}/components/svc/svc_codex_usage.c)
 target_include_directories(menu_service_tests PRIVATE shims ${REPO}/components/svc/include)
 
+add_executable(power_service_tests test_power_service.c ${REPO}/components/svc/svc_power.c)
+target_include_directories(power_service_tests PRIVATE shims
+    ${REPO}/components/svc/include ${REPO}/components/bsp_eebadge/include)
+
 add_executable(asset_picker_tests test_asset_picker.c
     ${UI}/pages/gif/ui_page_gif.c ${UI}/common/lv_lib_pm.c
     ${UI}/common/ui_asset_picker.c ${UI}/common/ui_helpers.c
@@ -120,6 +124,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/settings_under_test.h" "${SETTINGS_CODE}
 add_executable(settings_tests test_settings.c)
 target_include_directories(settings_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}" "${REPO}/components/svc/include")
 if(MSVC)
+    target_compile_options(power_service_tests PRIVATE /utf-8 /W3)
     target_compile_options(menu_service_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(asset_picker_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(assets_service_tests PRIVATE /utf-8 /W3)
