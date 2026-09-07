@@ -53,10 +53,7 @@ static const char *TAG = "task_imu";
 #define SHAKE_WINDOW_MS        (600)   /* 它们必须都落在这个窗口内           */
 #define SHAKE_REFRACTORY_MS    (1000)  /* 命中后静默一段，一次摇动只报一次   */
 
-/*
- * 周期性采样日志。0 = 关，现在就该是关的——IMU 已在硬件上确认可用（2026-08-20：静止
- * 时 0.98 g，倾斜时各轴有响应）。要重新核对轴向或者对着串口调摇一摇阈值时，设回 1000。
- */
+/* 周期性采样日志间隔，单位 ms；0 表示关闭。 */
 #define IMU_LOG_PERIOD_MS      (0)
 
 static inline uint32_t now_ms(void)

@@ -234,14 +234,8 @@ static const ble_ota_sink_t s_sink = {
 
 /* ---------------- 惰性初始化 ---------------- */
 
-/*
- * 刻意没有 svc_ota_init()：本模块的三个入口（mark_valid / enable / status_get）
- * 里，mark_valid 必须在开机早期跑，而 enable 可能永远不被调用（大部分时候不升级）。
- * 与其要求 svc_init() 记得多调一个函数、并且必须调在 mark_valid 之前，不如让锁
- * 在第一次用到时自己出现。
- *
- * 这里没有竞态：第一次调用一定发生在 svc_init() 里（mark_valid），那时 BLE 还没
- * 起来，也就还没有第二个任务会碰这些状态。
+/* 首次调用须在启动阶段串行执行：svc_init() 通过 mark_valid 创建状态锁，
+ * 随后才允许 UI 与 BLE 并发访问。ensure_ready() 本身不提供并发初始化保护。
  */
 static bool ensure_ready(void)
 {

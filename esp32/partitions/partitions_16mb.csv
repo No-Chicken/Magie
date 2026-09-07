@@ -1,12 +1,9 @@
 # EEBadge 16 MB flash：双 3 MiB OTA 槽 + 9 MiB storage。
-# 未压缩四字号 CJK 字体及页面资源需要更大的 app 槽；两槽等大，保留 OTA 回滚。
-# 分区表在 0x8000，nvs/otadata/phy_init 保持原位置；app 按 64 KiB 对齐。
-# otadata 保留两个 4 KiB 扇区；phy_init 保留兼容位置，当前未启用独立 PHY 数据。
-# storage subtype 沿用 spiffs，但实际内容是 EEAS 目录和 EEGF bank，无文件系统。
-# 分配终点仍为 0xf10000，16 MiB flash 尾部保留 0xf0000（960 KiB）未分配。
-# 从旧 2 MiB/2 MiB/11 MiB 布局迁移必须 USB 整体重刷：擦除旧布局，
-# 写入 bootloader、新分区表、初始 otadata 和 app，并按新表重建/重刷素材。
-# BLE OTA 只更新 app，不能完成这次分区迁移；旧素材地址与新 ota_1 重叠。
+# app 按 64 KiB 对齐；otadata 占两个 4 KiB 扇区，用于槽选择和回滚。
+# phy_init 未启用独立 PHY 数据；storage 使用 spiffs subtype，内容为 EEAS/EEGF，无文件系统。
+# 分配终点 0xf10000，尾部 960 KiB 未分配。
+# 分区布局变更须同步更新 bootloader、分区表、otadata、app 和素材；
+# BLE OTA 只更新 app，无法迁移分区。按旧地址写入可能覆盖其他分区。
 # Name,   Type, SubType, Offset,   Size, Flags
 nvs,      data, nvs,     0x9000,   0x4000,
 otadata,  data, ota,     0xd000,   0x2000,

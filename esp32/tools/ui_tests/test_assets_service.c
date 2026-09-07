@@ -78,7 +78,7 @@ int main(void)
     const ble_ota_sink_t *sink = svc_assets_sink();
     CHECK(sink != NULL);
     seed_directory();
-    /* 曾在检查 busy 后释放锁再删除：START 可在这个间隙读到不一致目录。 */
+    /* busy 检查与删除须在同一持锁区间，避免 START 读取正在修改的目录。 */
     CHECK(svc_assets_delete(0) == ESP_OK);
     CHECK(asset_store_get()->count == 2 && posted == 1);
     asset_store_t snapshot;

@@ -310,10 +310,8 @@ extern "C" esp_err_t bsp_pmic_irq_read_and_clear(uint32_t *out_flags)
 {
     ESP_RETURN_ON_FALSE(s_ready, ESP_ERR_INVALID_STATE, TAG, "pmic not initialized");
 
-    /* 刻意忽略返回值：钉住的这版 XPowersLib 把三个状态字节拼成 32 位时顺序是反的
-       （上游 d699758 已修，但至今没发 tag）。下面那些 isXxxIrq() 不受影响 —— 它们各自
-       直接读 statusRegister[] 里对应的那个元素，而 getIrqStatus() 里那三行赋值本身
-       是对的。调它是为了刷新那个数组。 */
+    /* getIrqStatus() 刷新 statusRegister[]。锁定版本的聚合返回值字节顺序
+       与 IRQ 掩码不一致，因此使用 isXxxIrq() 读取缓存中的各状态位。 */
     (void)s_pmu.getIrqStatus();
 
     uint32_t flags = 0;

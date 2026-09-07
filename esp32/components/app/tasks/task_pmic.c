@@ -119,8 +119,7 @@ static void apply_config(void)
         ESP_LOGW(TAG, "battery protection not armed: %s", esp_err_to_name(err));
     }
 
-    /* 读回来而不是相信写进去了：这些寄存器能扛过一次断电，所以这里对不上就是
-       「我们设成功了」和「它本来就是这样」的区别，调试阶段值得看见。 */
+    /* 记录充电限流寄存器的实际读回值，用于检查配置是否生效。 */
     ESP_LOGI(TAG, "charge current limit reads back as %d mA",
              bsp_pmic_get_charge_current());
 }

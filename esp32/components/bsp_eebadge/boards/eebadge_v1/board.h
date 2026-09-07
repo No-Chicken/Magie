@@ -1,8 +1,8 @@
 /*
  * 板型配置：eebadge_v1（电子挂坠项目 V1.0，SCH_Schematic1_2026-08-08）。
  *
- * 这块板子的引脚、尺寸、装了哪些控制器，唯一的事实来源就在这里。只有
- * bsp_eebadge.c 会（经板型选择器）include 它，所以 BSP API 之上的任何地方都
+ * 这块板子的引脚、尺寸、装了哪些控制器，唯一的事实来源就在这里。仅 BSP 实现
+ * 经板型选择器 include 此文件，所以 BSP API 之上的任何地方都
  * 看不到引脚号。
  *
  * 硬件：ESP32-S3R8（8 MB 八线 PSRAM）+ W25Q128（16 MB flash）、
@@ -63,10 +63,8 @@
 /* ---- 触摸：CST820（挂在上面那条 I2C 上） ---- */
 #define BOARD_LCD_TOUCH_RST        (GPIO_NUM_38)
 #define BOARD_LCD_TOUCH_INT        (GPIO_NUM_21)
-/* 触摸板相对于显示的朝向。CST820 是按它自己的坐标系上报的；esp_lcd_touch 依次应用
-   mirror_x、mirror_y、swap_xy 把它映射到面板坐标系。
-   三个都关掉：直接采用 CST820 的原始坐标系。这个需要点已知位置来确认 —— 如果点击
-   落点上下颠倒，就把 mirror_y 打开。 */
+/* 触摸坐标依次应用 mirror_x、mirror_y、swap_xy 映射到面板坐标系。
+   三项均关闭时使用控制器的原始坐标。 */
 #define BOARD_LCD_TOUCH_SWAP_XY    (0)
 #define BOARD_LCD_TOUCH_MIRROR_X   (0)
 #define BOARD_LCD_TOUCH_MIRROR_Y   (0)
@@ -112,9 +110,7 @@
 #define BOARD_IMU_INT              (GPIO_NUM_NC)
 #define BOARD_RTC_INT              (GPIO_NUM_NC)
 
-/* ---- 音频：ES8311 走 I2S（codec 的控制口在上面那条 I2C 上） ----
- * 已对着原理图 p.3 的 ESP32 引脚表核过（2026-08-13）：这六个里有四个之前是错的 ——
- * BCLK/WS/DIN/DOUT 原来写的是 5/7/6/8。 */
+/* ---- 音频：ES8311 走 I2S；引脚对应原理图 p.3，控制口复用共享 I2C。 ---- */
 #define BOARD_I2S_NUM              (I2S_NUM_0)
 #define BOARD_I2S_MCLK             (GPIO_NUM_4)   /* I2S_MCK                  */
 #define BOARD_I2S_BCLK             (GPIO_NUM_8)   /* I2S_BCK                  */

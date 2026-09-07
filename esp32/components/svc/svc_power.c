@@ -24,9 +24,7 @@ void svc_power_off(void)
     esp_deep_sleep_start();
 }
 
-/* BSP 的充电阶段枚举 -> 中文短名。这层转换放在 svc 而不是 BSP，因为 BSP 的
-   bsp_pmic_charge_state_str() 是给日志用的英文，而这里是要显示给用户的。
-   将来要做多语言的话，这里换成返回 i18n key。 */
+/* 将充电阶段映射为中文显示文案；BSP 的英文字符串用于日志。 */
 static const char *stage_str(bsp_pmic_charge_state_t state)
 {
     switch (state) {

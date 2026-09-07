@@ -22,10 +22,8 @@ esp_err_t gif_player_open(gif_player_t *p, uint32_t offset)
         return err;
     }
 
-    /* 帧缓冲必须 PSRAM：320² 是 200 KiB，466² 是 424 KiB，内部 RAM 最大的
-       连续块实测只有 ~38 KiB。
-       16 字节对齐是 esp_jpeg_dec.h 对 outbuf 的硬要求；不对齐的表现是
-       JPEG_ERR_INVALID_PARAM，而那个错误码有好几种成因，不值得靠猜排除。 */
+    /* 帧缓冲使用 PSRAM；466² RGB565 占 434,312 B。
+       JPEG 输出缓冲须按 16 字节对齐，否则解码器返回 JPEG_ERR_INVALID_PARAM。 */
     p->frame_buf = heap_caps_aligned_alloc(16, p->bank.frame_bytes,
                                            MALLOC_CAP_SPIRAM);
 
@@ -86,9 +84,7 @@ static bool decode_zlib(gif_player_t *p, const uint8_t *enc, uint32_t len,
     return true;
 }
 
-/* JPEG 侧每帧都 open/close 一个 handle。handle 里存着上一帧的尺寸和霍夫曼表
-   状态，复用需要先确认库支持「同尺寸换码流」；实测每帧 open/close 的开销在
-   320² 的 17 ms 解码里看不出来，所以先走最保守的路径。 */
+/* 每帧使用独立 JPEG handle，隔离各帧的尺寸和霍夫曼表状态。 */
 static bool decode_mjpeg(gif_player_t *p, const uint8_t *enc, uint32_t len,
                          uint16_t idx)
 {
@@ -97,7 +93,7 @@ static bool decode_mjpeg(gif_player_t *p, const uint8_t *enc, uint32_t len,
     memcpy(p->scratch, enc, len);
 
     jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
-    cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_LE;   /* 和面板、LVGL 一致，零转换 */
+    cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_LE;   /* 解码输出为 LVGL 图源所需的小端 RGB565。 */
     jpeg_dec_handle_t h = NULL;
     if (jpeg_dec_open(&cfg, &h) != JPEG_ERR_OK) {
         ESP_LOGE(TAG, "jpeg_dec_open failed");

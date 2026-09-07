@@ -191,7 +191,7 @@ static void build(lv_obj_t *screen)
     lv_obj_set_style_arc_width(s_ring, RING_WIDTH, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(s_ring, true, LV_PART_INDICATOR);
 
-    /* 大号闪电，正中间。整页只有它和环两个东西，所以它是几何中心，不再偏上。 */
+    /* 闪电图标与充电环共用屏幕几何中心。 */
     s_bolt = lv_label_create(screen);
     lv_label_set_text(s_bolt, UI_ICON_CHARGE);
     lv_obj_set_style_text_font(s_bolt, &ui_font_iconfont128, LV_PART_MAIN);

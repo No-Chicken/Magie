@@ -1,43 +1,10 @@
 /*
- * svc_assets —— 蓝牙传进来的素材的所有者。实现。
- *
- * 设计说明在 include/svc_assets.h 顶部；这里只记实现层面的三个决定。
- *
- * ── 1. 信封：name 和 kind 从哪来 ──────────────────────────────────────────
- * START 只带总长度和 target，没有地方放「这张图叫什么、是图还是动画」。三条路：
- * 加新 opcode、扩 START、或者让对端在 bank 前面加一小段头。选第三个：
- *
- *  - 加 opcode 会让「一次素材传输」变成两条命令的状态机，中间断了要处理半个状态。
- *  - 扩 START 会把 48 字节的名字塞进 control 特征，而那条命令现在是 6 字节，
- *    且 ble_ota.c 的命令缓冲是按最长命令（VERIFY，9 字节）开的定长数组。
- *  - 信封走 data 特征，和 payload 同一条路、同一套 CRC 和重传。协议层一个字节
- *    都不用改，失败语义也和 bank 本身完全一致。
- *
- * 代价是接收侧要把前 SVC_ASSETS_ENVELOPE_SIZE 个字节从流里剥掉再写 flash。
- *
- * ── 2. 边收边写，不在 RAM 里攒整个 bank ───────────────────────────────────
- * 一个 466² 静态图的 bank 约 90 KiB，动画能到几百 KiB，而 PSRAM 里已经常驻着
- * 1.27 MB 壁纸。攒完再写没有任何好处：ble_ota 已经保证交上来的每一块都过了 CRC，
- * 所以「写进去的字节是错的」这条路不存在。真正需要防的是「只写了一半」，而那个
- * 由「表最后才提交」解决（见头文件），不需要额外的内存。
- *
- * ── 3. 擦除在 begin 里一次做完 ────────────────────────────────────────────
- * esp_partition_write 要求目标区域已擦除，而擦除粒度是 4 KiB。边写边擦会让每
- * 32 KB 的块里混进几次擦除，把 sink 时间变得忽高忽低（ble_ota 的统计正是靠 sink
- * 时间稳定才能看出瓶颈在哪）。START 已经声明了总长度，所以在 begin 里按声明长度
- * 一次擦完，之后每块都是纯写入。
- *
- * 声明长度不可信怎么办：write 里仍然逐块检查有没有超出擦好的范围，超了就报错 ——
- * 对端谎报长度的结果是传输失败，而不是写到别人的地盘上。
- *
- * ── 4. 落点由 asset_store_alloc() 挑，不是「追加到末尾」──────────────────
- * 支持删除单个素材之后，「末尾」不再是唯一的空处：删掉中间一个会留下一个洞，而
- * 一直追加到末尾就等于那块空间永远收不回来。所以落点交给 asset_store_alloc()
- * （best-fit 挑洞，见 asset_store.h），这里只负责在它给出的区间里擦和写。
- *
- * 表的写回也一起交出去了（asset_store_commit）：那段「读整个 0 号扇区 -> 改表 ->
- * 擦 -> 分两趟写、magic 最后落地」的逻辑，删除路径需要一模一样的一份，留在这里
- * 就得有两份。
+ * svc_assets：接收素材、管理传输状态并提交目录。
+ * EENV 信封承载 name/kind，与 bank 共用分块 CRC 和重传通道。
+ * begin 检查容量并擦除分配区间；write 剥离信封，逐块检查边界并写入 bank。
+ * bank 完整接收后才提交目录，避免目录引用未完成素材。
+ * asset_store_alloc() 选择可安全擦写的连续区间，asset_store_commit() 负责
+ * 目录扇区读-改-写及 magic 最后提交。传输 CRC 不替代 bank 格式校验。
  */
 #include <inttypes.h>
 #include <stdlib.h>
@@ -242,7 +209,7 @@ static esp_err_t sink_write(void *ctx, const void *data, size_t len)
                 ESP_LOGE(TAG, "unknown kind %u", kind);
                 return fail(ESP_ERR_INVALID_ARG);
             }
-            /* 名字不做校验：它只进日志和将来的选择 UI。末尾强制补 0，
+            /* 名字不做校验：它用于日志和素材选择 UI。末尾强制补 0，
                免得对端发一个不带结尾的 48 字节把后面的读越界。 */
             s_env[SVC_ASSETS_ENVELOPE_SIZE - 1] = '\0';
             ESP_LOGI(TAG, "envelope: kind %u, name '%s'", kind,
@@ -312,8 +279,7 @@ static esp_err_t sink_finish(void *ctx)
     s_err   = ESP_OK;
     xSemaphoreGive(s_lock);
 
-    /* 目录已经落盘，告诉显示素材的页面重读。放在解锁之后：投递会同步走到
-       UI 的 handler，那边要取显示锁，不该在持有本模块的锁时进去。 */
+    /* 目录提交并释放服务锁后广播变化；UI 在 event loop 中取得显示锁后重读目录。 */
     app_event_post(APP_EVT_ASSETS_CHANGED, NULL, 0);
     return ESP_OK;
 }

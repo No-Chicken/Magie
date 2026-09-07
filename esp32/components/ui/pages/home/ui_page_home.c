@@ -117,8 +117,7 @@ static void lock_toggle(void)
 
 #define SLIDE_MS          (250)
 
-/* 壁纸张数是运行时才知道的（取决于 storage 里有几张图），不再是编译期的 3。
-   0 张时整个轮播不建、手势不挂，露出纯色底 —— 出厂空盘和「图全坏了」都走这条路。 */
+/* 壁纸张数来自运行时素材目录。无可用壁纸时不创建轮播和切换手势，显示纯色底。 */
 static uint16_t s_wp_count;
 
 /* 壁纸索引跨页面重建不保留（设计决定：不记住、重启回第一张）。它是 static
@@ -152,13 +151,8 @@ static uint16_t wrap_prev(uint16_t idx)
     return (uint16_t)((idx + s_wp_count - 1u) % s_wp_count);
 }
 
-/* 把当前那张的两个邻居暖进解码缓存。
-
-   放在动画**结束之后**而不是开始之前：一张 466² 要解约 50 ms，而它跑在 LVGL
-   任务里，动画进行中调就是明摆着丢三帧。动画结束后屏幕是静止的，同样的 50 ms
-   看不出来 —— 而下一次滑动最早也要等用户再抬手一次。
-
-   张数少于 3 时会重复暖同一张，prefetch 自己判缓存命中，所以不用特殊处理。 */
+/* 在壁纸切换动画结束后预取两侧邻居，避免同步解码占用该动画的帧预算。
+   少于三张时可能重复预取，缓存命中由 prefetch 处理。 */
 static void prefetch_neighbors(void)
 {
     if (s_wp_count < 2) {
@@ -371,9 +365,8 @@ esp_err_t ui_page_home_delete_current_wallpaper(void)
 
     uint16_t victim = s_wallpaper_idx;
 
-    /* 先立起标志再删：广播是同步投递的（esp_event 从调用者的任务里直接走到
-       handler），所以 svc_assets_delete_nth_of_kind() 返回之前 on_notify 可能
-       已经跑完了。删完再置标志就晚了。 */
+    /* 删除前设置一次性通知标志，避免本地同步重建后再被目录事件重复刷新。
+       生产事件由 event loop 分发；标志与页面状态均在显示锁下访问。 */
     s_skip_next_assets_notify = true;
     esp_err_t err = svc_assets_delete_nth_of_kind(ASSET_KIND_IMAGE, victim);
     if (err != ESP_OK) {
@@ -388,18 +381,8 @@ esp_err_t ui_page_home_delete_current_wallpaper(void)
     return ESP_OK;
 }
 
-/* 长按 -> GIF 页。用 push 而不是 goto，这样 GIF 页长按退出时 pop 就能回到
-   这里，「返回」的语义和进来的路径是对称的。
-
-   抽屉开着或正在跟手时不响应：那时候用户的意图是操作抽屉，把手指多停一会儿
-   就跳走会很意外。
-
-   挂在抽屉视口上而不是 screen 上：视口铺满 parent 且始终可点击，会盖掉排在
-   它之前的兄弟对象的点击（lv_lib_sheet.h 顶部的约束），所以挂在 screen 上的
-   长按永远收不到。
-
-   这是临时入口，只为把 GIF 模块跑起来验证。正式入口（设置项、图库之类）等 UI
-   和业务定下来再换，届时删掉这个回调即可，GIF 页本身不用动。 */
+/* 长按抽屉视口进入 GIF 页，使用 push 保留返回路径。
+   抽屉打开或拖动中不触发；视口覆盖 screen，长按回调须挂在视口上。 */
 static void long_press_cb(lv_event_t *e)
 {
     if (!s_sheet || !s_screen || lv_display_get_screen_loading(NULL) ||

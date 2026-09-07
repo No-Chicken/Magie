@@ -1,11 +1,7 @@
 /*
- * 显示：CO5300 AMOLED 走 QSPI、挂在共用 I2C 上的电容触摸控制器，以及把它们注册给 LVGL
- * adapter。引脚和尺寸来自选中的板型配置（boards/<board>/board.h）；这个文件只知道能力
- * 开关。
- *
- * CO5300 的初始化命令序列、面板 gap（0x06）、刷新区域取整回调（面板要求 2 像素对齐）和
- * 触摸镜像标志，都是从最初的板级调试里原样搬过来的；不要去「优化」这些值，否则屏幕显示
- * 会不对。
+ * 显示、触摸与 LVGL adapter 的板级适配；引脚、尺寸和朝向来自板型配置。
+ * CO5300 初始化序列、面板 gap 和触摸坐标变换必须匹配面板；刷新区域须按
+ * 2 像素对齐，否则会出现显示偏移或刷新异常。
  */
 #include "sdkconfig.h"
 #include "esp_err.h"
@@ -39,12 +35,8 @@
 #define BSP_LCD_QSPI_FREQ_HZ    (80 * 1000 * 1000)
 #define BSP_LCD_TEAR_TE_SYNC    (0)
 
-/* 绘图缓冲的条带高度。32 行是**实测选出来的上限**，不是随便取的：内部 SRAM 双缓冲
-   要 2*466*32*2 = 59,648 B，而启动时内部最大空闲块只有 114,688 B；64 行双缓冲要
-   119,296 B，装不下。
-   条带变矮意味着每帧条带数从 7.65 涨到 14.3，但实测整帧反而更快（见下面
-   buffer_height 处的 A/B 数字）—— 每条带的固定开销（CASET/RASET、队列调度）远小于
-   省下来的访存。 */
+/* PARTIAL 模式的条带高度。466 像素宽的 RGB565 双缓冲共占 59,648 B 内部 SRAM。
+   增大行数会提高连续内存需求，必须同时为协议栈和业务任务保留内部 SRAM。 */
 #define BSP_LCD_DRAW_BUF_ROWS   (32)
 
 /* QSPI 的数据线数量，用于估算 TE 的传输窗口。 */
@@ -128,11 +120,7 @@ esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation)
     return esp_lcd_panel_io_tx_param(s_io_handle, lcd_cmd, &madctl, 1);
 }
 
-/* CO5300 要求刷新区域对齐到 2 像素边界。
-   这个回调在**生产热路径上每帧被调用 14 次**（每条带一次）。adapter 只在单色
-   (mono) 显示时才选 RENDER_MODE_FULL（display_manager.c:945），其余一律 PARTIAL，
-   所以带 PSRAM 的板子也走这里 —— 实测每帧 14.3 条带。
-   它本身很便宜（4 次移位），不构成性能问题，但别以为它是降级路径专用的死代码。 */
+/* CO5300 刷新区域须向外扩展到 2 像素边界；PARTIAL 刷新也使用此回调。 */
 static void rounder_event_cb(lv_event_t *e)
 {
     lv_area_t *area = (lv_area_t *)lv_event_get_param(e);
@@ -158,17 +146,9 @@ static esp_err_t bsp_panel_init(void)
     io_config.trans_queue_depth = BOARD_LCD_TRANS_QUEUE_DEPTH;
     io_config.pclk_hz = BSP_LCD_QSPI_FREQ_HZ;
 #if BSP_LCD_TEAR_TE_SYNC
-    /* 让 DMA 直接从 PSRAM 里读绘图缓冲。只有 TE/FULL 模式需要这个：不开的话 SPI 驱动会把
-       PSRAM 缓冲当成不能 DMA 的，于是每次 flush 都要 memcpy 到一块同样大小的 *内部* SRAM
-       临时缓冲里，而一整帧 466x466x16bpp 是 424 KB —— 比整个内部 DRAM 池都大 —— 所以它会
-       以 ESP_ERR_NO_MEM 失败，什么都到不了面板。
-
-       在 PARTIAL 模式下故意不开。直接 PSRAM DMA 和 MSPI 总线上其他所有东西共享带宽，而在
-       打开了 SPIRAM_FETCH_INSTRUCTIONS / SPIRAM_RODATA / XIP_FROM_PSRAM 的情况下，这个
-       应用的代码和 rodata 也住在那儿。PARTIAL 模式下 LVGL 还会在 DMA 读当前那块的同时，
-       往另一块 PSRAM 缓冲里渲染下一条 stripe，两股流量加起来会把 DMA 饿死：
-       「DMA TX underflow detected」，传输返回 ESP_ERR_INVALID_STATE，面板上出现错位的
-       条带。TE 模式能蒙过去，是因为传输进行时 CPU 大部分时间都停在等 TE 脉冲上。 */
+    /* TE 整帧传输使用 PSRAM 直接 DMA；整帧 bounce buffer 会超出内部 SRAM 预算。
+       PARTIAL 模式使用内部 SRAM 缓冲，避免 DMA、渲染和 XIP 同时争用 MSPI 带宽；
+       PSRAM DMA 欠载会导致传输失败和条带错位。 */
     io_config.flags.psram_dma_direct = 1;
 #endif
     ESP_LOGI(TAG, "QSPI pclk %d MHz", BSP_LCD_QSPI_FREQ_HZ / 1000000);
@@ -206,8 +186,8 @@ static esp_err_t bsp_touch_init(void)
         .x_max = BOARD_LCD_H_RES,
         .y_max = BOARD_LCD_V_RES,
         .rst_gpio_num = BOARD_LCD_TOUCH_RST,
-        /* 只要给了 INT 引脚，LVGL adapter 就会切到 IRQ 模式，之后只在 ISR 里读控制器。
-           传 GPIO_NUM_NC 会让它继续走 I2C 轮询。 */
+        /* INT 引脚启用中断通知模式；GPIO_NUM_NC 选择轮询。
+           控制器读取由适配器处理，ISR 仅通知触摸事件。 */
 #if CONFIG_EEBADGE_TOUCH_POLLING
         .int_gpio_num = GPIO_NUM_NC,
 #else
@@ -259,8 +239,7 @@ static void bsp_display_place_perf_monitor(lv_display_t *disp)
     }
     if (disp->perf_label) {
         lv_obj_align(disp->perf_label, LV_ALIGN_BOTTOM_MID, 0, -BSP_PERF_CARD_INSET_PX);
-        /* 原生那张卡是透明底加透明字，压在照片壁纸上根本看不清。它是个诊断浮层，所以给它
-           加个背景。 */
+        /* 半透明底色保证性能监视文字在照片壁纸上可读。 */
         lv_obj_set_style_bg_opa(disp->perf_label, LV_OPA_70, 0);
         lv_obj_set_style_bg_color(disp->perf_label, lv_color_black(), 0);
         lv_obj_set_style_text_color(disp->perf_label, lv_color_white(), 0);
@@ -307,29 +286,8 @@ lv_display_t *bsp_display_start(void)
             .use_psram = true,
             .require_double_buffer = false,
 #elif CONFIG_SPIRAM
-            /* 绘图缓冲放**内部 SRAM**，不是 PSRAM —— 即使这块板子有 8MB PSRAM。
-               实测（Scr_test_result/00_FINAL_REPORT.md 第 4 节，原始数据
-               ab_buf_psram32.log / ab_buf_internal32.log，都在 feat/perf-bench
-               分支上；两组同为 32 行双缓冲，唯一变量是内存路径）：
-
-                 场景            PSRAM      内部SRAM
-                 纯色            15,961 µs  14,647 µs   −8.2%
-                 壁纸            24,941 µs  17,433 µs  −30.1%
-                 壁纸+alpha196   38,316 µs  32,265 µs  −15.8%
-
-               收益来自两处，都不是「渲染算得更快」：
-               - 画壁纸从 8,980 → 2,786 µs（−69%）。壁纸是 PSRAM 里的 rodata
-                 （SPIRAM_RODATA=1），缓冲也在 PSRAM 时，读壁纸、写缓冲、XIP 取指令
-                 三股流量挤同一条 MSPI 总线。把缓冲挪走就少了一股。
-               - bounce-copy 从 230 → 143 µs/条带。内部缓冲本身就能 DMA
-                 （buf_dma_capable=1），SPI 驱动不用再拷一遍。
-
-               反过来说，alpha 混合**没有**变快（13,375 → 14,832 µs，慢了 11%）：
-               它那 ~16 cycles/px 是软件逐像素混合的算术成本，换内存布局动不了。
-               别指望调缓冲位置能救 alpha。
-
-               这个选择对「从 PSRAM 读图源」的场景（壁纸、GIF 帧）尤其重要：那正是
-               上面 −69% 的来源，而 GIF 每帧都要读一次源。 */
+            /* 内部 SRAM 双缓冲可直接用于 DMA，减少 bounce copy，并避免绘图写入
+               与 PSRAM 图源读取、XIP 取指争用 MSPI 带宽。 */
             .buffer_height = BSP_LCD_DRAW_BUF_ROWS,
             .use_psram = false,
             .require_double_buffer = true,
@@ -368,11 +326,7 @@ lv_display_t *bsp_display_start(void)
     }
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 
-    /* 让 LVGL 直接按面板要的大端 RGB565 渲染，省掉每帧一次全缓冲字节交换。
-       实测净收益（Scr_test_result/02_lvgl_staged.md 的 A/B，在 feat/perf-bench
-       分支上）：flush 内的交换是每条带 610 µs（整帧约 4.4 ms），换成 SWAPPED 后
-       降到 4 µs；虽然 SWAPPED 目标的 alpha 混合每像素多做 3 次 lv_color_swap_16，
-       代价只有约 495 µs/帧（约 2.1%），所以三个全屏场景全部变快。 */
+    /* 直接渲染为面板所需的大端 RGB565，避免 flush 阶段整缓冲字节交换。 */
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
 
 #if CONFIG_EEBADGE_HAS_TOUCH

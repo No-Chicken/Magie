@@ -50,10 +50,7 @@ static uint8_t *s_chunk;
 static uint32_t s_chunk_len;        /*!< 本块已攒的字节数 */
 static bool     s_chunk_overflow;   /*!< 本块收超了；等 VERIFY 时一并报错 */
 
-/* 传输质量的账，传完在 finish 时汇总一行。
-   sink 和墙上时间分开记：sink 占大头说明 flash 是瓶颈，空口占大头说明是连接参数
-   或 PHY 的问题，两者的修法完全不同 —— 没有这两个数就只能猜。
-   （实测基线：2.6 MB / 56 s，其中 sink 约 19%，空口 7.7 ms/包。） */
+/* 分别累计传输总时长与 sink 耗时，在 finish 汇总吞吐和重传统计。 */
 static uint64_t s_stat_sink_us;
 static int64_t  s_stat_wall_start;
 static uint32_t s_stat_retries;
@@ -126,9 +123,8 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
     }
     s_sink = &s_sinks[target];
 
-    /* 块缓冲走 PSRAM：32 KB 在内部 SRAM 里是一大块（总共才 222 KB，还要给 LVGL 的
-       刷屏缓冲），而 PSRAM 有 8 MB 且这块缓冲不在中断上下文里被碰。
-       spi_flash 发现源在 PSRAM 时会自己倒一次内部缓冲，所以 esp_ota_write 照样能用。*/
+    /* 块缓冲使用 PSRAM，减少内部 SRAM 占用；仅在任务上下文访问。
+       sink 负责满足其存储接口对输入缓冲的要求。 */
     s_chunk = heap_caps_malloc(BLE_OTA_CHUNK_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (s_chunk == NULL) {
         ESP_LOGE(TAG, "chunk buffer alloc failed (%d bytes)", BLE_OTA_CHUNK_SIZE);

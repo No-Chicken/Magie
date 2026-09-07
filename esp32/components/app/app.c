@@ -5,7 +5,7 @@
 
 void app_start(void)
 {
-    /* 起业务任务。以后长出新的就加在这里。 */
+    /* 启动业务采集任务和按键事件转换。 */
     task_pmic_start();
     task_imu_start();
 

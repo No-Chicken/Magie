@@ -95,14 +95,9 @@ esp_err_t bsp_imu_init(bsp_imu_rate_t rate)
     ESP_RETURN_ON_ERROR(qmi8658_set_gyro_range(&s_dev, IMU_GYRO_RANGE),   TAG, "gyro range failed");
     ESP_RETURN_ON_ERROR(apply_rate(rate), TAG, "odr failed");
 
-    /*
-     * 等第一次转换完成再宣布 IMU 就绪。厂商驱动使能传感器之后立刻返回，所以一次落在
-     * 第一个采样之前的读会拿到仍然全 1 的输出寄存器 —— 那会同时在每个轴上放大成一个
-     * 满量程值（实测：-4.00/-4.00/-4.00 g，陀螺仪钉在 512 dps）。这不是一个物理上讲得
-     * 通的采样，但下游没有任何办法分辨，于是它会作为一次剧烈冲击送到摇一摇检测或游戏里。
-     *
-     * 按这个 BSP 会配的最慢速率算两个采样周期（31 Hz -> 32 ms）就够了还有余量，而且这段
-     * 只在启动时跑一次。
+    /* 等待首次转换完成，避免将尚未更新的输出寄存器作为有效采样发布。
+     * 未建立的采样可能呈现满量程并误触发摇动检测。
+     * 等待时间覆盖 BSP 最低 31 Hz 速率的两个采样周期。
      */
     vTaskDelay(pdMS_TO_TICKS(70));
 

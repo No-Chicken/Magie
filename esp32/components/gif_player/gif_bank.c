@@ -5,7 +5,7 @@
 
 static const char *TAG = "gif_bank";
 
-/* Packed tables can be unaligned when the frame count is odd. */
+/* 帧数为奇数时，紧凑存储的表可能未按自然边界对齐，读取时使用 memcpy。 */
 static uint32_t table_u32(const void *table, uint16_t index)
 {
     uint32_t value;
@@ -13,9 +13,8 @@ static uint32_t table_u32(const void *table, uint16_t index)
     return value;
 }
 
-/* 头字段用 memcpy 逐个取而不是往结构体上强转：mmap 出来的地址不保证满足
-   u32 的自然对齐，而 flash 上的布局是紧凑的（u16 后面紧跟 u32），强转在
-   Xtensa 上会踩对齐异常。memcpy 是编译期就能优化掉的写法，代价为零。 */
+/* bank 字段按格式偏移逐个 memcpy，不依赖结构体布局或 mmap 指针的自然对齐；
+   未对齐强转可能触发异常。 */
 esp_err_t gif_bank_open(uint32_t offset, gif_bank_t *out)
 {
     if (!out) {

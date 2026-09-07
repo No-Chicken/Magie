@@ -47,22 +47,10 @@ static int find_index(const char *name)
 }
 
 /*
- * 上一页的 destroy() 在**动画开始之前**就执行，不等动画结束。
- *
- * 反过来做过一版（推迟到 ANIM_MS + 20 的一次性定时器里），理由是「动画期间它的
- * screen 还在屏上」。那个理由站不住，而且实测会崩：lv_screen_load_anim() 带
- * auto_del=true，动画一结束 LVGL 就 free 掉整棵旧 screen，而定时器排在那之后
- * 20 ms 才把页面的控件指针清成 NULL。这 20 ms 里 ui_poll_timer（50 ms 周期）有
- * 足够机会跑到，看到一个非 NULL 但已经 free 的 s_battery_label，于是
- * lv_label_set_text_fmt -> lv_obj_invalidate -> LoadProhibited。表现是「离开主页
- * 就重启」，而回溯指向 LVGL 内部，看不出是生命周期问题。
- *
- * 提前执行是安全的，因为 destroy() 的契约就是「只丢掉自己对控件的引用、删掉自己
- * 建的定时器」—— 它不碰控件内容。控件本身属于将要离开的那个 screen，仍然由 LVGL
- * 在动画结束时释放，动画期间照常显示。
- *
- * 顺带也就不再需要「同一时刻最多一个待执行 destroy」那条不变式，以及它带来的
- * 快速 A->B->A 会把刚重建的页面指针清空的问题：destroy 总在对应的 build 之前跑完。
+ * 旧页 destroy() 必须在新页 build() 和切屏动画之前执行。
+ * destroy 仅清除页面持有的控件引用、停止页面定时器等回调，不修改控件内容。
+ * 旧 screen 及其控件由 LVGL 在退场动画结束后释放。
+ * 推迟引用清理会使通知或定时器访问已释放控件；在新 build 后清理还会覆盖新页状态。
  */
 static void run_destroy(const lv_lib_pm_page_t *page)
 {

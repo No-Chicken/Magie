@@ -8,11 +8,9 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 # --- Compiler ---
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# --- OTA: rollback + 验签（见 components/svc/svc_ota.h 与根 README「OTA」）---
-# 回滚：新固件第一次启动时状态是 PENDING_VERIFY，必须由代码调
-# esp_ota_mark_app_valid_cancel_rollback() 确认，否则下次开机自动回到旧槽。
-# svc_ota_init() 负责这次确认，所以这个开关和那个调用是一对，缺一个都会出问题：
-# 少了开关 -> 确认调用无意义；少了确认 -> 每次 OTA 后都在两个槽之间来回滚。
+# --- OTA：回滚与镜像验签 ---
+# 新镜像首次启动处于 PENDING_VERIFY；启动流程须调用 svc_ota_mark_valid()。
+# 未确认即重启时，bootloader 按回滚策略选择可用镜像。
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 # 要求 app 带签名。这不是硬件 secure boot（不烧 eFuse，可逆），它只做一件事：
@@ -44,21 +42,10 @@ CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 # 517 = ATT 的上限（0x200 + 5），让 PC 端一次能写 512 字节负载。这是本项目里
 # 唯一影响 OTA 吞吐的旋钮：BLE 的开销按「包」算，包越大越省。
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517
-# NimBLE 的动态分配走 PSRAM。这块板有 8 MB 八线 PSRAM 且用不完，而内部 SRAM
-# 只有 222 KB 且已经被 LVGL 的刷屏临时缓冲吃紧（见根 README 关于 buffer_height
-# 的那段）——把协议栈挪出内部 SRAM 是这里最划算的一步。
+# NimBLE 动态分配使用外部 RAM，为显示 DMA 缓冲及任务栈保留内部 SRAM。
 CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
-# host 任务栈从默认的 4096 提到 12288。
-#
-# 不是「保险起见加大点」，是实测崩过：OTA 传完最后一片之后，FINISH 命令的处理
-# 是在 GATT 写回调里同步做的，而那条路径末端是 esp_ota_end() —— 它要对整个 2.6 MB
-# 镜像算 SHA-256 再验 RSA-3072 签名。mbedTLS 的大数运算在栈上开的临时缓冲远超
-# 4 KB，于是 nimble_host 栈溢出、板子在 100% 处重启（vApplicationStackOverflowHook）。
-#
-# 12 KB 是留了余量的值：验签路径本身约 8 KB 峰值。代价是这 8 KB 增量常驻，
-# 而它只在每次 OTA 的最后一秒被用到 —— 更干净的做法是把 esp_ota_end() 挪到
-# 一个专门的任务里去（见 components/ble_ota/include/ble_ota.h 里 sink.finish
-# 的说明），那样这个值可以退回 4096。
+# FINISH 在 NimBLE host 回调中同步执行摘要与 RSA-3072 验签。
+# host 栈须容纳完整验签调用链，栈不足会导致任务溢出。
 CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=12288
 
 # --- FreeRTOS ---
@@ -72,39 +59,21 @@ CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_OBJ_STYLE_CACHE=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
-# LV_ATTRIBUTE_FAST_MEM_USE_IRAM 刻意关掉（LVGL 自己的默认是开）。
-#
-# 开着的时候 LVGL 把全部软件混色例程（每种目标色彩格式一套：argb8888、rgb565、
-# rgb565_swapped、rgb888、al88、l8、i1、a8）都塞进 IRAM，实测约 100 KB，占了
-# .iram0.text 的一半。加上 NimBLE 的控制器（libbtdm_app 约 15 KB + phy）之后
-# .iram0.text 到了 203 KB，而 _DebugExceptionVector 里那条 j 指令只能跳 ±128 KB，
-# 于是链接期报 "dangerous relocation: j: cannot encode: xt_debugexception" —— 那不是
-# 代码错误，是 IRAM 区域撑得太大、跳转编码不下了。
-#
-# 为什么选关这个而不是关掉用不到的 LV_DRAW_SW_SUPPORT_* 格式：那些格式看着没用
-# （面板是 RGB565），其实带 opa<255 的容器、图片解码、canvas 都会让 LVGL 开
-# ARGB8888 的中间层，关掉是运行期缺功能，而这里只是把例程搬去 flash。
-#
-# 代价可接受：这块屏是 PARTIAL 模式经 40MHz QSPI 推数据，瓶颈在总线不在混色，
-# 而搬去 flash 的代码照样走指令 cache。
+# LVGL 软件绘制例程不放入 IRAM，以限制 .iram0.text 大小。
+# Xtensa 向量跳转有距离限制，IRAM 过大会导致 xt_debugexception relocation 失败。
+# 绘制色彩格式仍须保留：透明混合与中间层可能使用非面板格式。
 CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=n
-# Montserrat sizes must match the roles in components/ui/fonts/ui_fonts.c
-# (TITLE 36 / BODY 24 / CAPTION 18) -- they are the Latin-script fonts, and also
-# the -DUI_NO_CJK_FONT fallback, so both paths need all three. A role whose size
-# is not enabled here fails to link ('lv_font_montserrat_NN' undeclared).
-# Montserrat 14 stays enabled by LVGL's own default (CONFIG_LV_FONT_DEFAULT_*).
+# Montserrat 字号须覆盖 ui_fonts.c 的四个角色及 UI_NO_CJK_FONT 回退路径。
+# 缺少字号会导致对应 lv_font_montserrat_NN 符号不可用。
 CONFIG_LV_FONT_MONTSERRAT_18=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
 # Main shutdown page uses LV_SYMBOL_CLOSE at 28 px.
 CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_MONTSERRAT_36=y
 CONFIG_LV_FONT_MONTSERRAT_48=y
-# 原四字号 CJK 保持已验证的未压缩 4bpp 字形格式。
+# 四个 CJK 字号使用未压缩 4bpp 字形。
 CONFIG_LV_USE_FONT_COMPRESSED=n
-# 16 and 20 are not referenced by ui_fonts.c or anything else today; they were
-# enabled by hand during bring-up and are kept available for ad-hoc UI work.
-# Costs nothing while unused -- each font is its own section and the linker
-# garbage-collects it (verified: no lv_font_montserrat_16/20 in eebadge.map).
+# 16/20 号字可供 UI 使用；未引用的字体 section 由链接器回收。
 CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
 

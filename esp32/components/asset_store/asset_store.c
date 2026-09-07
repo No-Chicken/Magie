@@ -7,10 +7,7 @@
 
 static const char *TAG = "asset_store";
 
-/* 表的字段用 memcpy 逐个取，理由和 gif_bank.c 一样：flash 上的布局是紧凑的
-   （u8 后面紧跟 char[48]，再往后 slot 之间没有为 u32 对齐留空），往结构体上
-   强转在 Xtensa 上会踩对齐异常。缓冲区本身对齐也救不了：slot 里的 u32 字段
-   相对表头的偏移就不是 4 的倍数。 */
+/* 按格式偏移逐字段 memcpy，避免依赖 C 结构体的填充布局或输入指针的对齐。 */
 esp_err_t asset_store_open(asset_store_t *out)
 {
     if (!out) {
@@ -193,7 +190,7 @@ static const esp_partition_t *storage_part(void)
     return s_part;
 }
 
-/* ── 空闲空间：按「洞」算，不再假设只能追加 ──────────────────────────────────
+/* ── 空闲空间：按扇区边界计算可复用空洞 ──────────────────────────────────
  *
  * asset_store_delete() 只重写目录、不搬 bank，所以中间会留下空洞。下面这一组
  * 函数是把那些洞找出来并用起来的全部实现。
@@ -391,16 +388,10 @@ esp_err_t asset_store_alloc(uint32_t bank_bytes, uint32_t *out_offset,
     return ESP_OK;
 }
 
-/* ── 目录表的写回 ────────────────────────────────────────────────────────────
- *
- * commit 和 delete 走的是同一条路：在内存里拼出整张新表，然后落 flash。顺序是
- * 全部要点，见头文件「原子性」—— 先写除 magic 之外的部分，最后单独写那 4 个字节。
- *
- * 为什么读**整个扇区**再写回去而不只写那 1024 字节的表：擦除粒度是 4 KiB，而串口
- * 烧进去的旧布局把第一个 bank 放在偏移 1024，它的前 3 KiB 和表同住 0 号扇区。
- * 只擦不还原的话，每加/删一个素材都会顺手抹掉第一个素材的开头（包括 EEGF magic），
- * 症状是「改过素材之后第一张图打不开」。这是实测踩到的，不是假想。
- * 蓝牙写进来的 bank 现在按扇区对齐，不会落在 0 号扇区里，但旧布局仍在设备上。
+/* 目录更新采用扇区读-改-写，先写内容、最后提交 magic。
+ * 串口镜像的首个 bank 可位于偏移 1024，与目录共用 0 号 4 KiB 扇区。
+ * 擦除前须保留并恢复整扇区，否则会破坏首个 bank 的头部及 payload。
+ * BLE 分配按扇区对齐；目录更新仍须兼容串口镜像布局。
  */
 static esp_err_t table_write(const asset_slot_t *slots, uint16_t count)
 {

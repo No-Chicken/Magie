@@ -1,3 +1,4 @@
+/* 番茄钟视图：使用 Menu Host、公共字体角色和 svc 内存状态。 */
 #include "ui_menu_views.h"
 #include "svc_pomodoro.h"
 #include "lv_i18n.h"

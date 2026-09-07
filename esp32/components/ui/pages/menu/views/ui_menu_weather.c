@@ -1,3 +1,4 @@
+/* 天气视图：使用原生 LVGL 图元、公共字体角色和 Menu Host。 */
 #include "ui_menu_views.h"
 #include "svc_weather.h"
 #include "ui_notify.h"

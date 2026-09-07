@@ -6,7 +6,7 @@
 #include "ui_helpers.h"
 #include "ui_notify.h"
 
-/* Monochrome Codex face geometry, owned only by the MenuHost view. */
+/* Codex 额度表盘：样本由 svc 提供，页码和控件生命周期由当前 View 管理。 */
 static lv_obj_t *s_face, *s_bar, *s_title, *s_demo, *s_percent, *s_window;
 static lv_obj_t *s_weekly, *s_tokens_title, *s_tokens, *s_status;
 static lv_obj_t *s_refresh_label, *s_dots[2];

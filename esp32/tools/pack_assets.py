@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Pack wallpapers and animations into one storage-partition image.
 
-Why this exists: the three demo wallpapers used to be RGB565 hex literals
-compiled into the app (434312 bytes each, 1.27 MB of the 2.63 MB binary). They
-never change with the code, so every OTA re-sent them -- and OTA is the slow
-path here (~70 s over BLE). Compressed into the storage partition they are
-247 KB total, the app drops to ~1.36 MB, and an OTA halves.
+Assets are stored independently from the firmware app. This tool builds an
+EEAS directory followed by EEGF banks for the storage partition.
 
 The image starts with a 1 KiB directory (asset_store.h, magic "EEAS") so the
 firmware can find a variable number of variable-sized banks. Everything after
@@ -31,11 +28,10 @@ Usage:
     # then flash it
     python tools/flash_assets.py --port COM12 build/assets.bin
 
-Sizes are deliberately different for the two kinds:
-  stills  466 (full panel) -- decoded once, so decode time does not matter
-  anims   336              -- 466 does not play: measured 57.6 ms/frame, every
-                             frame late; 336 is 28.6 ms and keeps up. See
-                             components/gif_player/README.md.
+Default sizes:
+  stills  466 -- full panel resolution, decoded on cache misses
+  anims   336 -- limits per-frame decoding and rendering work
+Animation dimensions and frame delays must fit the device's frame budget.
 """
 import argparse
 import os

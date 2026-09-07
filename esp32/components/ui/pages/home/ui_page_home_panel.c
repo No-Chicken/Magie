@@ -21,9 +21,7 @@
 #define SLIDER_VOLUME_X     (120)
 #define SLIDER_ICON_Y       (105)
 
-/* 图标和数字的 y 差 5px 不是笔误，是照导出稿抄的：电量图标用的 32 号面
-   base_line = -2、line_height = 20，比旁边 26px 的数字整体偏高，往下压 5px 才
-   视觉对齐。改这里之前先看 SquareLine 里的值。 */
+/* 电量图标与数字使用不同字体度量；图标下移 5 px 以对齐视觉基线。 */
 #define BATTERY_ICON_X      (-25)
 #define BATTERY_ICON_Y      (30)
 #define BATTERY_LABEL_X     (25)
@@ -145,7 +143,7 @@ static void volume_cb(lv_event_t *e)
     svc_settings_volume_set((int)lv_slider_get_value(slider));
 }
 
-/* 导航由 Home 装配，面板不再跳转旧的 Settings/OTA 全局页。 */
+/* 面板通过回调请求导航，具体入口由 Home 装配。 */
 static void bluetooth_cb(lv_event_t *e)
 {
     (void)e;

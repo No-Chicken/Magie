@@ -21,13 +21,11 @@ menu "EEBadge board"
             select EEBADGE_HAS_TOUCH
             select EEBADGE_DISPLAY_CO5300
             select EEBADGE_TOUCH_CST820
-            # Measured on hardware: GPIO21 stays high through a touch, so the
-            # controller's INT edge never arrives and IRQ mode reads nothing.
+            # 此板型的触摸 INT 不产生有效边沿，使用轮询避免 IRQ 模式无法读取触摸。
             select EEBADGE_TOUCH_POLLING
     endchoice
 
-    # Capability flags — set by the board choice, keyed off in bsp_eebadge.c.
-    # Code should test these (and IDF's CONFIG_SPIRAM), never the chip target.
+    # 能力标志由板型设置，供 BSP 实现使用；实现不直接判断芯片型号。
     config EEBADGE_HAS_DISPLAY
         bool
         default n

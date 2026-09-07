@@ -89,8 +89,7 @@ def main():
 
     print(f'{args.out}: {len(bank)/1024:.1f} KiB  {size}^2  {kind}/{fmt_name}  '
           f'{len(lengths)} 帧')
-    # 蓝牙是这条路上唯一慢的一段，先说出来省得以为卡住了。40 KB/s 是实测值
-    # （2.63 MB / 70.6 s），见根 README「OTA 实测」。
+    # 按固定参考吞吐估算传输时间；实际耗时取决于连接参数和射频环境。
     print(f'  BLE @ 40 KB/s: 约 {len(bank)/1024/40:.0f} s')
     return 0
 

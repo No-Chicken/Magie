@@ -137,7 +137,7 @@ void test_charge_navigation(void)
     CHECK(strcmp(lv_lib_pm_current(), "home") == 0);
     CHECK(!lv_lib_pm_can_pop());
 
-    /* 无来源的充电页（恢复 / 调试入口）仍有 Home 兜底。 */
+    /* 无来源的充电页仍以 Home 作为返回目标。 */
     CHECK(lv_lib_pm_goto("charge") == ESP_OK); settle();
     ui_page_charge_back(LV_LIB_PM_DIR_AUTO); settle();
     CHECK(strcmp(lv_lib_pm_current(), "home") == 0);

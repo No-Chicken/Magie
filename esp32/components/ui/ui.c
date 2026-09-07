@@ -153,8 +153,7 @@ void ui_init(void)
 
     lv_timer_create(ui_poll_timer, 50, NULL);
 
-    /* 注册 ANY_ID，由 on_app_event 里的 switch 决定哪些要转给页面。这样以后
-       新增事件只改那个 switch，不用再加一次注册。 */
+    /* 统一注册 APP_EVENTS，事件到 UI 通知的映射由 on_app_event 集中处理。 */
     app_event_handler_register(ESP_EVENT_ANY_ID, on_app_event, NULL);
 
     lv_lib_pm_goto("startup");

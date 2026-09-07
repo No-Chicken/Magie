@@ -70,14 +70,9 @@ CHUNK_SIZE = 32 * 1024
 # 有问题，或者环境干扰太强），继续重试只是白费时间。
 MAX_CHUNK_RETRIES = 5
 
-# 一个分片写多少字节。
-#
-# 上限是协商到的 MTU 减 3（ATT 的 opcode + handle 开销）。给 480 这个默认值而不是
-# 514（MTU 517 的理论上限）：Windows 的 WinRT 后端在有些适配器上会把 MTU 报得比
-# 实际能发的大，超出时 write_gatt_char 直接抛异常。480 有余量而吞吐几乎不变。
-#
-# 这个值现在只影响「一块要拆成几次 write command」，不再影响流控 —— 流控的单位是
-# 块（CHUNK_SIZE），见 ble_ota.h「流控」一节。
+# 单次 ATT 写入负载上限为协商 MTU 减 3；480 字节为默认分片大小。
+# 部分 WinRT 适配器报告的 MTU 高于实际可写负载，默认值为此保留余量。
+# 分片大小决定每块的写入次数，流控和重传以 CHUNK_SIZE 块为单位。
 DEFAULT_CHUNK = 480
 
 # 等一条 ACK 的超时。FINISH 那条要等 esp_ota_end() 验完签名，RSA-3072 在 240 MHz

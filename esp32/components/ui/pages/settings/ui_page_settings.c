@@ -23,8 +23,7 @@ static void lang_toggle_cb(lv_event_t *e)
 static void goto_main_cb(lv_event_t *e)
 {
     (void)e;
-    /* pop 优先：这一页现在是从主页抽屉 push 进来的，pop 才能回到按下按钮的那一层。
-       栈空时（比如以后从别处 goto 过来）退回 goto("home")，不至于卡在这一页。 */
+    /* 返回优先使用页面栈；无历史时回到 Home。 */
     if (lv_lib_pm_can_pop()) {
         lv_lib_pm_pop();
     } else {
@@ -50,7 +49,7 @@ static void build(lv_obj_t *screen)
     lv_obj_align(slider, LV_ALIGN_CENTER, 0, -30);
     lv_obj_add_event_cb(slider, brightness_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
-    /* 保留旧设置的语言/亮度调试功能，接收入口统一由 Home 装配。 */
+    /* 本页提供语言和亮度设置；接收入口由 Home 装配。 */
     lv_obj_t *lang_btn = ui_button(screen, LV_I18N_LANGUAGE, lang_toggle_cb, NULL);
     lv_obj_align(lang_btn, LV_ALIGN_CENTER, 0, 35);
 
