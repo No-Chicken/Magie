@@ -6,11 +6,15 @@
 #include "svc_power.h"
 #include "asset_store.h"
 #include "esp_log.h"
+#include "esp_system.h"
 
 static const char *TAG = "main";
 
 void app_main(void)
 {
+    /* 在显示初始化前保留本次复位原因，便于区分软件异常与供电复位。 */
+    ESP_LOGI(TAG, "reset reason: %d", (int)esp_reset_reason());
+
     /* 1. 显示栈（QSPI + 面板 + 触摸 + LVGL；具体型号由板型决定）。 */
     if (bsp_display_start() == NULL) {
         ESP_LOGE(TAG, "display init failed, skip");

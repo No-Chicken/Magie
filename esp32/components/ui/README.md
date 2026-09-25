@@ -194,6 +194,8 @@ UI 层只能通过 `app_bridge` 组件和 `app`/业务任务打交道，**永远
 - **按需读一次完整状态（svc get）**：没有任务在持续读、页面进来时才需要的数据。`svc_power_battery_get()` 是例子：返回电压 mV、充电阶段这些快照里没有的字段。它每次都真走 I2C，所以**只能在页面 `build()` 或 `on_notify` 里调，不能每帧调**。和快照的判据差别就一句：**已经有任务在持续读它了吗？** 有 → 快照，没有 → svc get。
 - **离散广播（事件）**：业务侧 `app_event_post(id, data, size)`，UI 侧 `app_event_handler_register()` 注册的 handler **跑在 esp_event loop 任务**，不是 LVGL 任务——handler 里只要碰 LVGL API，**必须**先 `bsp_display_lock(0xFFFFFFFF)`，用完 `bsp_display_unlock()`，参考 `ui.c` 里 `on_app_event` 的写法。新增一种广播事件：在 `app_bridge.h` 的 `app_event_id_t` 加一个 id，在 `common/ui_notify.h` 的 `ui_notify_id_t` 加对应的通知 id，在 `ui.c` 的 `on_app_event` switch 里把两者接上，在 `ui_init()` 里 `app_event_handler_register()`（如果还没注册）。用户键短按/双击/长按、电源键短按、摇一摇走的是这条。
 
+充电状态广播只在显示锁下复制 payload，由 `ui_poll_timer` 在 LVGL 任务消费、更新控件和切换页面，避免在小栈的事件任务上构建 Home。切屏期间保留最新待处理状态，动画结束后处理，不能因正在加载 screen 就丢弃拔线事件。此延迟仅用于充电状态，其它通知和 KEY 仍按上面的持锁方式分发。
+
 UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `app_event_post(APP_EVT_LANG_CHANGED, ...)`。除此之外 UI 是纯被动的——只消费业务层发来的数据/事件，不主动触发业务逻辑（按钮点击如果需要触发业务动作，也应该走 `app_event_post`，不要指望 UI 直接调用业务函数）。
 
 ## UI 层的硬性限制

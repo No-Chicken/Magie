@@ -130,9 +130,11 @@ static void pmic_task(void *arg)
         } else if (chg.usb_present != last_charge.usb_present ||
                    chg.charging    != last_charge.charging) {
             last_charge = chg;
-            ESP_LOGI(TAG, "charger %s, %s",
+            ESP_LOGI(TAG, "charger %s, %s | batt %d%% %dmV %s",
                      chg.usb_present ? "in" : "out",
-                     chg.charging ? "charging" : "not charging");
+                     chg.charging ? "charging" : "not charging",
+                     st.battery_percent, st.battery_mv,
+                     st.battery_connected ? "connected" : "absent");
             app_event_post(APP_EVT_CHARGING_CHANGED, &chg, sizeof(chg));
         }
 
