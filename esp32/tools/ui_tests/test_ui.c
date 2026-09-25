@@ -19,6 +19,7 @@
 #include "home/ui_page_home.h"
 #include "system/ui_page_charge.h"
 void test_dispatch_charger(bool usb, bool charging);
+void test_dispatch_charger_pending(bool usb, bool charging);
 void test_dispatch_button(unsigned kind);
 void test_poll_ui(void);
 void test_system_pages(void);
@@ -121,6 +122,37 @@ static void tap(int x, int y)
 }
 
 static void drag_down(void);
+static void test_charger_transition_timing(void)
+{
+    lv_lib_pm_init();
+    assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    assert(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
+    assert(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);
+    tick(300);
+    test_dispatch_charger(false,false);
+    const int delays[] = {0,10,100,240,300};
+    for (int i=0;i<30;++i) {
+        /* 同一轮只消费最新状态，event payload 已被测试桩覆盖。 */
+        test_dispatch_charger_pending(true,true);
+        test_dispatch_charger_pending(false,false);
+        test_dispatch_charger_pending(true,true);
+        assert(!strcmp(lv_lib_pm_current(),"home"));
+        test_poll_ui();
+        assert(!strcmp(lv_lib_pm_current(),"charge"));
+        tick(delays[i%5]);
+        bool loading=lv_display_get_screen_loading(NULL)!=NULL;
+        test_dispatch_charger(false,false);
+        if (loading) assert(!strcmp(lv_lib_pm_current(),"charge"));
+        tick(300); test_poll_ui(); tick(300);
+        assert(!strcmp(lv_lib_pm_current(),"home"));
+        assert(!lv_lib_pm_can_pop());
+        /* 没有新插线边沿时，不因残留状态再弹出充电页。 */
+        test_poll_ui();
+        assert(!strcmp(lv_lib_pm_current(),"home"));
+    }
+    ui_page_home.destroy(); lv_obj_clean(lv_screen_active());
+    puts("PASS charger events defer page construction; unplug survives every transition phase (30 cycles)");
+}
 static void test_transfer_event_protection(void)
 {
     lv_lib_pm_init();
@@ -747,6 +779,7 @@ int main(void)
     test_home_held_touch();
     test_charge_navigation();
     test_transfer_event_protection();
+    test_charger_transition_timing();
     puts("ALL UI TESTS PASSED");
     return 0;
 }

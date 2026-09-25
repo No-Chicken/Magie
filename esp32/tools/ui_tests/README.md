@@ -4,7 +4,7 @@
 
 ## 运行
 
-先在已激活的 ESP-IDF 环境通过 main 原生 `idf.py build` 准备依赖，再从 esp32 目录执行（需 CMake、Python 和 MSVC；脚本自动定位 MSVC 并生成翻译表）：
+先按工程根目录说明使用绝对路径的 `build_utf8.bat build` 准备依赖，再从 esp32 目录执行（需 CMake、Python 和 MSVC；脚本自动定位 MSVC 并生成翻译表）：
 
 ```powershell
 cmd /c tools\ui_tests\run.cmd
@@ -45,6 +45,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/ui_tests/render_transf
 - `settings_tests` 编译完整生产 `svc_settings.c` 的函数体（仅移除平台 include，由测试替代 NVS/RTOS/BSP API）：验证三种语言提交后模拟冷启动重读、缺失/非法存储值、open/set/commit 失败、重复设置不写盘、未初始化拒绝，以及不改亮度/音量。假 NVS 不模拟真实掉电、垃圾回收或多任务并发，仍需板上重启验收。
 
 - 锁定 / 解锁提示在白底上使用 56 px 半透明灰圆，包含 `e616` / `e617`，图标 `y=26`；解锁提示仍显示时即可下拉，快速锁 / 解锁 / 再锁不会被旧动画清掉。白底截图为 `home_locked.bmp`、`home_unlocked.bmp`。
+
+- 充电事件回调不得直接导航：复制 payload 后再由生产轮询函数消费；覆盖连续状态合并、事件参数生命周期、30 轮在 0/10/100/240/300 ms 拔线、切屏结束后返回 Home 和返回栈清理。主机测试不模拟 ESP 任务栈容量，也不验证实际电源切换。
 
 不覆盖：BLE 栈/Flash 实际写入与真实并发时序、触摸控制器抖动、硬件刷新性能、ESP 堆与断电恢复。屏幕截图为 466×466 方形 framebuffer；实际硬件的圆形可视边界需上板确认。
 
