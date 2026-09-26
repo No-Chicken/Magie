@@ -10,6 +10,7 @@
 #define SUCCESS_COLOR 0x00A870
 #define FAILURE_COLOR 0xCD4746
 #define CANCEL_COLOR 0x70362C
+#define CONNECTED_DOT_STEP_US 600000
 static lv_obj_t *s_icon, *s_state, *s_bar, *s_percent, *s_detail;
 static lv_obj_t *s_action;
 static lv_color_t s_action_blue;
@@ -20,6 +21,8 @@ static lv_timer_t *s_poll, *s_motion;
 static int64_t s_session;
 static esp_err_t s_enable_error;
 static int s_drawn_state = -1, s_drawn_percent = -1;
+static int64_t s_connected_since;
+static int s_drawn_dots;
 static esp_err_t s_drawn_error;
 static bool s_drawn_firmware, s_drawn_total_known;
 static int s_angle;
@@ -123,17 +126,24 @@ static void orbit_cb(lv_timer_t *t)
 
 static void draw(ui_transfer_status_t st)
 {
+    int dots = 0;
+    if (st.state == UI_TRANSFER_CONNECTED) {
+        /* 使用业务状态判断进入时机，语言重绘不能重置点号节奏。 */
+        if (s_status.state != UI_TRANSFER_CONNECTED) s_connected_since = esp_timer_get_time();
+        dots = 1 + (int)((esp_timer_get_time() - s_connected_since) / CONNECTED_DOT_STEP_US % 3);
+    }
     int percent = st.total ? (int)((uint64_t)st.received * 100 / st.total) : 0;
     if (percent > 100) percent = 100;
     if (st.state == UI_TRANSFER_SUCCESS) percent = 100;
     if ((int)st.state == s_drawn_state && percent == s_drawn_percent &&
         st.err == s_drawn_error && st.firmware == s_drawn_firmware &&
-        (st.total != 0) == s_drawn_total_known) return;
+        (st.total != 0) == s_drawn_total_known && dots == s_drawn_dots) return;
     s_drawn_state = st.state;
     s_drawn_percent = percent;
     s_drawn_error = st.err;
     s_drawn_firmware = st.firmware;
     s_drawn_total_known = st.total != 0;
+    s_drawn_dots = dots;
     const char *icon = UI_ICON_SEARCH;
     lv_i18n_key_t text = LV_I18N_TRANSFER_SEARCH;
     uint32_t color = 0xFFFFFF;
@@ -157,8 +167,14 @@ static void draw(ui_transfer_status_t st)
     default: break;
     }
     update_icon(icon, color, st.state == UI_TRANSFER_WAITING);
-    lv_label_set_text(s_state, _(text));
-    ui_i18n_tag(s_state, text, UI_FONT_ROLE_BODY);
+    if (dots) {
+        /* 动态文案由本页翻译，避免 Home 全屏重译覆盖点号。 */
+        lv_obj_set_user_data(s_state, NULL);
+        lv_label_set_text_fmt(s_state, "%s%.*s", _(text), dots, "...");
+    } else {
+        lv_label_set_text(s_state, _(text));
+        ui_i18n_tag(s_state, text, UI_FONT_ROLE_BODY);
+    }
     ui_apply_font(s_state, UI_FONT_ROLE_BODY);
     if (waiting) {
         lv_obj_add_flag(s_bar, LV_OBJ_FLAG_HIDDEN);
@@ -213,6 +229,8 @@ static esp_err_t build(lv_obj_t *parent)
     s_enable_error = ESP_OK;
     s_drawn_state = -1;
     s_drawn_percent = -1;
+    s_connected_since = 0;
+    s_drawn_dots = 0;
     s_angle = 0;
     s_target_icon = NULL;
     s_icon_phase = ICON_IDLE;

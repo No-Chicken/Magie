@@ -2,6 +2,8 @@
 
 基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75** 硬件的 LVGL 应用骨架。分层清晰、自主可控，**不依赖 Waveshare 的整块 BSP**——板级代码自己写，屏驱用 Espressif 官方组件，触摸驱动本地维护。多任务、i18n 多语言、多板/多芯片可移植。
 
+开发 SDK 使用 **ESP-IDF v6.1**，当前目标仍是 `esp32s3` / `eebadge_v1`。本机 SDK 位于 `C:/esp/v6.1/esp-idf`，通过 EIM 安装；旧 `C:/esp/v6.0.2/esp-idf` 保留用于回退。构建继续使用工程本地 `build_utf8.bat build`，产物为 `build/eebadge.bin`。本次环境升级不代表新版固件已经完成板上验收。
+
 ## 硬件规格
 
 | 项目 | 参数 |
@@ -208,18 +210,17 @@ ui ──> app_bridge <── app          没有 ui ──> app 这条边
 - 消费者决定时机、已经有任务在持续读 → **快照**（读内存，可以每帧调）
 - 消费者决定时机、没人在持续读 → **svc get**（调用时才读硬件，**不能**每帧调）
 
-页面 `build()` 里要读「当前值」只能用最后两种：队列是单向的，读不回来（见 `ui_page_settings.c` 里 `svc_settings_brightness_get()` 的用法）。同步调 svc 为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
+页面 `build()` 里要读「当前值」只能用最后两种：队列是单向的，读不回来（见 `ui_page_home_panel.c` 里 `svc_settings_brightness_get()` 的用法）。同步调 svc 为什么安全：`esp_lvgl_adapter` 的锁是递归的（`xSemaphoreCreateRecursiveMutex`），从已持锁的 LVGL 回调（比如滑块的 `VALUE_CHANGED` 事件）里再调 svc、svc 内部再取一次显示锁，不会死锁。
 
 ## 菜单功能
 
-番茄钟、天气演示与 Codex 额度演示按原有目录接入：UI 位于 `components/ui/pages/menu/views/`，状态由现有 `components/svc/` 中对应的 `svc_*.c/.h` 持有。没有新增 component、页面管理器、App runtime 或 bridge 消息类型；BSP 仍保持一个外设一个实现文件。
+当前主线仅保留 **主图（图库） → 设置 → 游戏 → 升级与传图（蓝牙 OTA）** 四项循环菜单。设置和游戏均为占位页，仅显示“即将推出”和返回；天气、番茄钟、Codex 额度的页面、服务及专属测试已删除，旧全局设置调试页也已移除。
 
-- 番茄钟默认专注 25 分钟、短休息 5 分钟、长休息 15 分钟，每四轮专注后长休息。点击时间暂停并编辑当前阶段，范围 1–5999 秒；保存重置该阶段，取消保留原时长。离页继续计时，阶段结束后等待手动开始下一阶段，重启恢复默认值。
-- 三页只保留最新黑白设计：番茄钟白色实心盘面、额度数字进度条、天气原生几何图标。直接接 main MenuHost/View/svc，已删除彩色实现、大贴图、旧 subapps 注册层与独立字体接口。普通子页上滑返回 Launcher，KEY 返回一级。
-- 天气/额度均标明“演示数据”，不接网络或账户。天气进入或点击底部“演示数据”时换随机样本；Codex 点击刷新轮换完整/部分/不可用/需登录样例，左右滑动或点圆点翻页。
-- 页面使用 `ui_menu_view_t` 及 main 四个字体角色，Montserrat/等线、字号及 role/script 映射不变。黑白页面使用同一套公共控件，动态按钮文字同步更新翻译标记，Refresh 在三种语言下均校验完整显示。
-- 天气完全使用原生几何图标，旧图片和专用 zlib 依赖已删除。仅更换天气时运行短动画，`destroy()` 停止自有动画并清活动引用；View 内存保留到旧控件树 `DELETE` 后释放。
-- 普通子页空白处上滑返回 Launcher，由 MenuHost 内部调用原有 reset；没有新增公共导航接口。KEY 局部返回、Home 长按锁屏和 BLE 接收页限制沿用 main。菜单功能主机测试见 `tools/ui_tests/README.md`；板上视觉、触摸、BLE 和内存表现仍需实机验收。
+图库的壁纸、GIF、素材删除，以及蓝牙固件升级和素材接收保持原有实现；Home 快捷栏的亮度、音量、蓝牙及关机不变。语言服务、翻译表和四字号字体保留，便于后续设置页设计；菜单当前不提供切换语言按钮。
+
+UI 继续使用 MenuHost/View 和既有字体角色，不引入新页面框架。普通子页上滑返回菜单，KEY 返回一级；蓝牙接收页的手势/按键保护保持不变。主机回归说明见 `tools/ui_tests/README.md`。
+
+Windows 仿真入口位于 `C:/projects/program/lv_sim_win`，使用同一套生产 UI 源码与独立平台服务桩；说明见 `tools/simulator/README.md`。S31 迁移评估见仓库 `docs/reports/2026-09-25-s31-platform-review.md`。
 
 ## i18n 多语言
 
@@ -281,7 +282,7 @@ idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电 → 设置页点 Language 按 en → zh → ja 循环切换并即时刷新（验证 esp_event 广播 + CJK 字体子集含假名）。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电 。当前设置页为占位；en / zh / ja 语言服务与字体仍保留，主机测试验证语言广播和字体覆盖。
 
 ### 用户操作
 
@@ -558,11 +559,11 @@ python -X utf8 tools/ota_push.py build/eebadge.bin --address 7C:4F:AD:BC:25:7A
 
 #### 日常图片打包与图传
 
-本机 PIL 在 Espressif Python，bleak 在 `C:/Python314/python.exe`（当前 `python`）。编码只生成本地文件，推送会追加素材。不要直接发送 PNG/JPG，先转为 EEGF bank。
+本机 Pillow（PIL）和 NumPy 已安装在 ESP-IDF v6.1 的 Python 环境；换 SDK 环境时需为新环境补装这两个素材编码依赖。bleak 在 `C:/Python314/python.exe`（当前 `python`）。编码只生成本地文件，推送会追加素材。不要直接发送 PNG/JPG，先转为 EEGF bank。
 
 ```powershell
 # 编码 demopic1；换图片时替换输入路径和输出 bank 名
-& C:/Espressif/tools/python/v6.0.2/venv/Scripts/python.exe -X utf8 tools/bank_from_file.py assets/demopic1.png build/demopic1.bank
+& C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe -X utf8 tools/bank_from_file.py assets/demopic1.png build/demopic1.bank
 # bank 已存在且源图没变时，直接执行这一条即可
 python -X utf8 tools/assets_push.py build/demopic1.bank --name demopic1 --kind image --address 7C:4F:AD:BC:25:7A
 ```
@@ -675,7 +676,9 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 
 ### 换一个芯片
 
-`idf.py set-target <chip>` + 加 `sdkconfig.defaults.<chip>`（PSRAM/cache/flash）。IDF 自动合并，组件代码不动。
+通过本地 `build_utf8.bat set-target <chip>` 选择目标，并加 `sdkconfig.defaults.<chip>`（PSRAM/cache/flash）。IDF 自动合并芯片配置；BSP 或依赖组件如有芯片能力差异，仍需按实际支持情况适配。
+
+S31 后续采用同主线新增 board 和 `sdkconfig.defaults.esp32s31`，使用独立构建目录，bring-up 期间用短期分支。board 管引脚、屏幕和已装配外设，`IDF_TARGET` 管芯片平台；Kconfig 应限制 board 与芯片的合法组合。不要直接把 S3 的 PSRAM/cache 参数套到 S31。ESP-IDF v6.1 对 S31 属于[预览支持](https://github.com/espressif/esp-idf/releases/tag/v6.1)，需要 `--preview` 参数（可用 `build_utf8.bat --preview --list-targets` 查看）。完整器件型号、外设可用性和电源/按键电平需板到后确认；当前尚未加入 S31 板型。
 
 ## 新增一个页面
 
@@ -706,7 +709,7 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 |------|------|------|
 | `lv_lib_*` | 自研的、基于 LVGL 但独立于官方 API 的可复用库 | `lv_lib_pm`（页面管理器）、`lv_lib_anim`（动画封装） |
 | `lv_i18n_*` | i18n 多语言专用 | `lv_i18n_get`、`lv_i18n_set_lang` |
-| `ui_page_*` | UI 层具体页面模块 | `ui_page_home`、`ui_page_settings` |
+| `ui_page_*` | UI 层具体页面模块 | `ui_page_home`、`ui_page_charge` |
 | `app_*` / `task_*` | 业务层 | `app_ui_post`、`task_pmic_start` |
 | `bsp_*` | 板级支持包稳定 API | `bsp_display_start` |
 

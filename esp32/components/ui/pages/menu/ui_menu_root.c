@@ -221,7 +221,7 @@ esp_err_t ui_menu_root_create(lv_obj_t *parent, void (*activate)(ui_menu_id_t))
         s_dots[i] = lv_obj_create(s_root);
         lv_obj_remove_style_all(s_dots[i]);
         lv_obj_set_size(s_dots[i], 10, 10);
-        lv_obj_align(s_dots[i], LV_ALIGN_CENTER, (i - UI_MENU_COUNT / 2) * 28, 144);
+        lv_obj_align(s_dots[i], LV_ALIGN_CENTER, (2 * i - UI_MENU_COUNT + 1) * 14, 144);
         lv_obj_set_style_radius(s_dots[i], LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(s_dots[i], LV_OPA_COVER, 0);
         lv_obj_remove_flag(s_dots[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);

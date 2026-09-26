@@ -10,7 +10,6 @@ add_subdirectory("${REPO}/managed_components/lvgl__lvgl" lvgl)
 set(UI "${REPO}/components/ui")
 add_executable(ui_tests
     test_ui.c
-    test_menu_features.c
     test_font_pixels.c
     test_ui_events.c
     test_system_pages.c
@@ -40,12 +39,6 @@ add_executable(ui_tests
     ${UI}/pages/menu/ui_menu_host.c
     ${UI}/pages/menu/ui_menu_root.c
     ${UI}/pages/menu/views/ui_menu_views.c
-    ${UI}/pages/menu/views/ui_menu_pomodoro.c
-    ${UI}/pages/menu/views/ui_menu_codex_usage.c
-    ${UI}/pages/menu/views/ui_menu_weather.c
-    ${REPO}/components/svc/svc_pomodoro.c
-    ${REPO}/components/svc/svc_weather.c
-    ${REPO}/components/svc/svc_codex_usage.c
     ${UI}/pages/menu/views/ui_menu_transfer.c)
 target_include_directories(ui_tests PRIVATE shims
     ${UI} ${UI}/common ${UI}/fonts ${UI}/pages
@@ -63,12 +56,6 @@ string(SUBSTRING "${UI_EVENTS_CODE}" ${UI_EVENTS_BEGIN} ${UI_EVENTS_LENGTH} UI_E
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ui_events_under_test.h" "${UI_EVENTS_BODY}")
 target_include_directories(ui_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(ui_tests PRIVATE lvgl)
-
-add_executable(menu_service_tests test_menu_services.c
-    ${REPO}/components/svc/svc_pomodoro.c
-    ${REPO}/components/svc/svc_weather.c
-    ${REPO}/components/svc/svc_codex_usage.c)
-target_include_directories(menu_service_tests PRIVATE shims ${REPO}/components/svc/include)
 
 add_executable(power_service_tests test_power_service.c ${REPO}/components/svc/svc_power.c)
 target_include_directories(power_service_tests PRIVATE shims
@@ -125,7 +112,6 @@ add_executable(settings_tests test_settings.c)
 target_include_directories(settings_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}" "${REPO}/components/svc/include")
 if(MSVC)
     target_compile_options(power_service_tests PRIVATE /utf-8 /W3)
-    target_compile_options(menu_service_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(asset_picker_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(assets_service_tests PRIVATE /utf-8 /W3)
     target_compile_options(settings_tests PRIVATE /utf-8 /W3)

@@ -21,9 +21,8 @@ components/ui/
 ├── pages/                — 按功能分组；全局 screen 与局部 View 分开管理
 │   ├── home/             主页、上方快捷栏
 │   ├── menu/             菜单 model、Root 轮播、Host 局部栈
-│   │   └── views/        设置、游戏占位、天气演示、番茄钟、额度演示、升级与传图
+│   │   └── views/        设置占位、游戏占位、升级与传图
 │   ├── gif/              GIF 全局页
-│   ├── settings/         保留的旧设置全局调试页（旧 OTA 已移除）
 │   └── system/           开机、充电、关机页
 └── fonts/                — 字体资源（CJK 子集 + role×script 选择表）
 ```
@@ -34,16 +33,13 @@ components/ui/
 
 ### Home 内的 Menu（首期模板）
 
-Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 BOTTOM 菜单，中间 HOME 露出壁纸。菜单项按 **主图 → 设置 → 游戏 → 天气 → 升级与传图 → 番茄钟 → Codex 额度** 循环；主图直接收回 Home。标题 48 px、iconfont 96 px，间距 150 px；同屏主要显示中心及左右邻项，其余项目通过循环到达。中心白球固定居中，直径 144 px，按压缩至 85%，吸附后 104% → 100% 回弹。
+Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 BOTTOM 菜单，中间 HOME 露出壁纸。菜单项按 **主图（图库） → 设置 → 游戏 → 升级与传图（蓝牙 OTA）** 循环；主图直接收回 Home。标题 48 px、iconfont 96 px，间距 150 px；同屏主要显示中心及左右邻项，其余项目通过循环到达。中心白球固定居中，直径 144 px，按压缩至 85%，吸附后 104% → 100% 回弹。
 
 全局 `lv_lib_pm` 仍然管理 screen；Menu 子页使用 `ui_menu_host_push/pop`，**不注册全局页、不调用 `lv_screen_load`**。Host 常驻横线热区，最多记录 4 层 View，只有当前 View 有 widget；返回上级时重新 build，所以需要保留的业务状态不得存在 widget 中。菜单内部的 `ui_menu_*` 是组合组件/局部导航接口，不是新增全局页面前缀。
 
-- 设置只有切语言和返回两个按钮；游戏暂为占位；旧全局 Settings 保留用于调试，旧 OTA screen 及入口已移除。
-- 番茄钟、天气和额度均是 `views/ui_menu_*.c` 里的普通 `ui_menu_view_t`，直接由现有 Host 打开。业务状态通过 `svc_pomodoro`、`svc_weather`、`svc_codex_usage` 同步访问，不扩充 app_bridge 协议或全局页面注册。
-- 番茄钟开始/暂停/重置、点击时间编辑 1–5999 秒；编辑前暂停，确认重置当前阶段，取消保留原时长。离页继续计时，每阶段结束后等待手动开始下一阶段；时长仅存 RAM。UI 每 200 ms 读取 svc，仅可见秒数或状态变化时更新文字；圆环用短时 LVGL 动画，实心白色盘面和滚轮编辑器采用黑白设计。
-- Codex 使用黑白数字和进度条，额度/token 双页通过左右滑动或圆点切换；刷新轮换演示状态，正常状态不显示冗余文案。天气使用原生黑白几何图标，仅切换天气时短暂过渡；点击底部“演示数据”换随机样本。旧彩色界面、图片资源及专用解码依赖已删除。三页沿用原字体角色，不引入独立 App 字体或注册层。
-- 私有 timer 在 `destroy()` 停止，旧 widget 不修改；天气 View 内存在旧树真正收到 `DELETE` 时清理。空白处上滑回 Launcher，KEY 返回上一级；主页面不另加返回按钮。
-- 三页只使用原 `ui_helpers`、四个 `UI_FONT_ROLE_*`、Montserrat/等线及 iconfont。新增词条后同批补齐四个 CJK 子集；字体族、角色和字号不变。View destroy 仅停止自己的 timer 并清指针，旧控件由 Host/LVGL 销毁。
+- 设置和游戏均为占位页，只提供“即将推出”和返回；旧全局 Settings、天气、番茄钟及 Codex 额度页面/服务已删除。
+- 保留语言服务、翻译表及全部字体资源，不在本次裁剪中改变字形。后续设置设计可以复用 `ui_language_set()`；当前占位页不切换语言。
+- Windows 仿真直接编译本目录 UI，硬件替代实现位于 `tools/simulator/`，不在生产页面中添加 Windows 条件分支。
 - Menu 逻辑选中项在本次开机内保留：Sheet 收回、子页退出和 Home 控件重建都不归零；冷启动仍从主图开始。这是 UI 导航状态，只存 RAM，不写 NVS。
 - 图标颜色由实际水平位置连续计算：中心黑色，距离达到一个图标间距时为白色；仅中心附近的当前/候选两项参与渐变，按压不会把全部图标染灰。
 - 快捷栏蓝牙按钮通过 Home 注入的回调打开同一个升级与传图 View；Sheet 到 BOTTOM 停稳后才启动接收。导航中断并停在 HOME/TOP 或 Home destroy 时取消待打开请求。
@@ -160,7 +156,7 @@ BACK,Back,返回,戻る
 - `ui_button(parent, key, cb, user)` — 160x56 的按钮，居中文字来自 `key`，点击回调 `cb`。
 - `ui_apply_font(label, role)` — 把 `role` 在当前语言对应 script 下的 `{font, line_space}`（见下面 `ui_fonts` 一节）应用到 `label`。工厂函数内部都调它；手写控件想用某个 role 的字体（包括工厂函数没有专用包装的 role）时，直接调它就行，不用重复 `ui_font_get()` 查表这段逻辑。
 - `ui_i18n_tag(label, key, role)` — 打标签的原语，`ui_title`/`ui_i18n_label`/`ui_button` 内部都是调它。自己拼的、样式完全自定义的 label 只要调一下这个，就能纳入 `ui_retranslate()` 的自动刷新范围（文字 + 字体一起刷新），不需要为了"要被自动翻译"而委曲求全用工厂函数的默认样式。
-- `ui_retranslate(root)` — 递归遍历 `root` 下所有子孙节点，把每个打过标签（不管是工厂函数打的还是手动 `ui_i18n_tag` 打的）的 label 刷新成当前语言的文字 + 对应 role 的字体/行距。**页面的 `on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时应该优先调这个**，而不是手动维护一堆 `static lv_obj_t *` 指针 + 一条条 `if (ptr) lv_label_set_text(...)`——后者随着页面标签变多会线性膨胀，还容易在新增控件时忘记同步（编译不报错，运行时那个控件就是切不了语言）。调用方式固定是 `ui_retranslate(lv_screen_active())`（`lv_screen_active()` 拿到的就是当前正在显示的这个页面的 screen，因为 `on_notify` 只会在这个页面是当前页时被触发）。参考 `ui_page_settings.c` 的写法。
+- `ui_retranslate(root)` — 递归遍历 `root` 下所有子孙节点，把每个打过标签（不管是工厂函数打的还是手动 `ui_i18n_tag` 打的）的 label 刷新成当前语言的文字 + 对应 role 的字体/行距。**页面的 `on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时应该优先调这个**，而不是手动维护一堆 `static lv_obj_t *` 指针 + 一条条 `if (ptr) lv_label_set_text(...)`——后者随着页面标签变多会线性膨胀，还容易在新增控件时忘记同步（编译不报错，运行时那个控件就是切不了语言）。调用方式固定是 `ui_retranslate(lv_screen_active())`（`lv_screen_active()` 拿到的就是当前正在显示的这个页面的 screen，因为 `on_notify` 只会在这个页面是当前页时被触发）。参考 `pages/system/ui_page_charge.c` 的生命周期处理。
 
 新增页面通用样式（按钮尺寸、背景色）要改，改这几个函数就行，不要在各页面里各自为政——但这仅限于"默认值本身要调整"，不是要求所有控件都必须套这个默认值。
 
@@ -212,8 +208,8 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 以下步骤仅适用于全局 screen；菜单内部子页应实现 `ui_menu_view_t` 并由 Host 导航。
 
 1. `pages/<group>/` 下新建 `ui_page_foo.c/.h`，`.h` 里只 `extern const lv_lib_pm_page_t ui_page_foo;`（+ 需要的话，页面自己的 setter 声明）。
-2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_notify`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。纯静态文本一律用 `ui_title`/`ui_i18n_label`/`ui_button`（会自动打标签），`on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时直接写 `ui_retranslate(lv_screen_active());` 一行即可；只有运行时动态拼字符串的 label（用了 `ui_label`）才需要在 `on_notify` 里手动补一行刷新逻辑，此时也不再需要为其它静态 label 保留 `static` 指针（可以删掉 `destroy`，参考 `ui_page_settings.c`）。
-3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_notify = on_notify };`（没有的钩子填 `NULL`）。`on_notify` 里先判断 `id`，再决定要不要动作，参考 `pages/home/ui_page_home.c`（`on_notify` 里判断 `id != UI_NOTIFY_LANG_CHANGED` 就直接返回）和 `pages/settings/ui_page_settings.c`（同样只处理 `UI_NOTIFY_LANG_CHANGED`）的实际写法：
+2. `.c` 里实现 `build`（必须）、按需 `destroy`/`on_notify`，`build()` 第一行调 `ui_style_screen(screen)`，其余用 `ui_helpers` 工厂函数拼界面。纯静态文本一律用 `ui_title`/`ui_i18n_label`/`ui_button`（会自动打标签），`on_notify` 收到 `UI_NOTIFY_LANG_CHANGED` 时直接写 `ui_retranslate(lv_screen_active());` 一行即可；只有运行时动态拼字符串的 label（用了 `ui_label`）才需要在 `on_notify` 里手动补一行刷新逻辑，此时也不再需要为其它静态 label 保留 `static` 指针（无自有状态时可以省略 `destroy`）。
+3. 定义 `const lv_lib_pm_page_t ui_page_foo = { .name = "foo", .build = build, .destroy = destroy, .on_notify = on_notify };`（没有的钩子填 `NULL`）。`on_notify` 里先判断 `id`，再决定要不要动作，参考 `pages/home/ui_page_home.c`（`on_notify` 里判断 `id != UI_NOTIFY_LANG_CHANGED` 就直接返回）和 `pages/system/ui_page_charge.c` 的实际写法：
    ```c
    static void on_notify(int id, const void *data)
    {

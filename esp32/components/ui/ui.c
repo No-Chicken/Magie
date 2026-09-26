@@ -9,7 +9,6 @@
 #include "pages/home/ui_page_home.h"
 #include "pages/home/ui_page_home_panel.h"
 #include "pages/gif/ui_page_gif.h"
-#include "pages/settings/ui_page_settings.h"
 #include "pages/system/ui_page_shutdown.h"
 #include "pages/system/ui_page_charge.h"
 #include "pages/menu/ui_menu_host.h"
@@ -166,7 +165,6 @@ void ui_init(void)
     lv_lib_pm_register(&ui_page_startup);
     lv_lib_pm_register(&ui_page_home);
     lv_lib_pm_register(&ui_page_gif);
-    lv_lib_pm_register(&ui_page_settings);
     lv_lib_pm_register(&ui_page_shutdown);
     lv_lib_pm_register(&ui_page_charge);
 
