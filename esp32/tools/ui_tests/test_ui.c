@@ -341,6 +341,98 @@ static void test_font_coverage(void)
     }
     puts("PASS all translations across four font roles and all menu/transfer icons");
 }
+
+static void open_search(void)
+{
+    ota=(svc_ota_status_t){0}; asset=(svc_assets_status_t){0};
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+}
+
+static void test_search_timeout(void)
+{
+    lv_obj_t *screen=lv_screen_active();
+    lv_i18n_set_lang(LV_I18N_LANG_ZH);
+    ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    int prior_reboots=reboots;
+    open_search();
+    tick(29900);
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH)));
+    ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+    tick(100);
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT)));
+    assert(!strcmp(action_text(),"取消(5s)"));
+    tick(300);
+    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_FAILURE));
+    assert((lv_color_to_u32(lv_obj_get_style_text_color(transfer_widget(0),0)) & 0xffffff)==0xcd4746);
+    assert(lv_obj_has_flag(transfer_widget(2),LV_OBJ_FLAG_HIDDEN));
+    assert(lv_obj_has_flag(transfer_widget(3),LV_OBJ_FLAG_HIDDEN));
+    assert(!strcmp(lv_label_get_text(transfer_widget(4)),""));
+    assert_cancel_color();
+    tick(1700);
+    for(int lang=0;lang<LV_I18N_LANG_COUNT;lang++) {
+        lv_i18n_set_lang((lv_i18n_lang_t)lang);
+        ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+        char expected[128]; snprintf(expected,sizeof(expected),"%s(3s)",_(LV_I18N_TRANSFER_CANCEL));
+        assert(!strcmp(action_text(),expected));
+        assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT)));
+    }
+    lv_i18n_set_lang(LV_I18N_LANG_ZH);
+    ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+    tick(2800); assert(enabled==1 && ui_menu_host_busy());
+    tick(200);
+    assert(enabled==0 && !ui_menu_host_busy() && !lv_lib_sheet_is_home(sheet));
+    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    int stopped_reads=transfer_status_reads;
+    tick(1000); assert(transfer_status_reads==stopped_reads && reboots==prior_reboots);
+
+    /* 重进重新计时；手动取消立即回到先前的子页。 */
+    assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK);
+    open_search(); tick(29900);
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH)));
+    tick(400); tap(233,398);
+    assert(enabled==0 && !ui_menu_host_busy() && !lv_lib_sheet_is_home(sheet));
+    assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    ui_menu_host_pop(); assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+
+    /* 已连接超过超时时间仍保留页面；断开后获得完整的搜索时限。 */
+    open_search(); tick(20000); ota.connected=true; tick(40000);
+    assert(enabled==1 && ui_menu_host_busy());
+    assert(strstr(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_CONNECTED)));
+    ota.connected=false; ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+    tick(29900); assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
+    tick(300); assert(strstr(action_text(),"(5s)"));
+    /* 超时提示期间连接或开始接收，必须取消之前的自动返回。 */
+    ota.connected=true; tick(6000);
+    assert(enabled==1 && ui_menu_host_busy());
+    assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
+    ota.connected=false; ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+    tick(30400);
+    asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=42,.total=100};
+    tick(36000);
+    assert(enabled==1 && ui_menu_host_busy() && lv_bar_get_value(transfer_widget(2))==42);
+    assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
+    tap(233,398);
+
+    /* 自动停止失败不能离页；显示失败后允许按钮重试。 */
+    open_search(); disable_error=ESP_FAIL; tick(35400);
+    assert(enabled==1 && ui_menu_host_busy());
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_FAILED)));
+    assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
+    disable_error=ESP_OK; tap(233,398); assert(enabled==0 && !ui_menu_host_busy());
+
+    /* 页面销毁后停止倒计时与图标动画，不再改写尚未删除的退场控件。 */
+    open_search(); tick(30400);
+    lv_obj_t *retired_label=lv_obj_get_child(transfer_widget(5),0);
+    char retired_text[128]; snprintf(retired_text,sizeof(retired_text),"%s",lv_label_get_text(retired_label));
+    ui_page_home.destroy(); stopped_reads=transfer_status_reads;
+    tick(6000);
+    assert(transfer_status_reads==stopped_reads && enabled==0 && reboots==prior_reboots);
+    assert(!strcmp(lv_label_get_text(retired_label),retired_text));
+    lv_obj_clean(screen);
+    puts("PASS search 30s timeout, failure icon, 5s Cancel/pop, language, reconnect, receive, stop failure and cleanup");
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -483,15 +575,19 @@ int main(void)
     lv_point_t search_pos = {lv_obj_get_x(transfer_widget(0)),lv_obj_get_y(transfer_widget(0))};
     tick(200);
     assert(search_pos.x!=lv_obj_get_x(transfer_widget(0)) || search_pos.y!=lv_obj_get_y(transfer_widget(0)));
-    /* 连接文案立即反馈，但图标必须先淡出，不能可见时跳回中心。 */
-    search_pos=(lv_point_t){lv_obj_get_x(transfer_widget(0)),lv_obj_get_y(transfer_widget(0))};
+    /* 同一个白色放大镜连接时直接归位，不经过半透明帧。 */
     ota.connected=true;
     ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
     assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
+    lv_obj_update_layout(transfer_widget(0));
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)==LV_OPA_COVER);
+    assert(lv_obj_get_y(transfer_widget(0))==86);
+    assert(lv_obj_get_x(transfer_widget(0))==
+        (lv_obj_get_content_width(lv_obj_get_parent(transfer_widget(0)))-lv_obj_get_width(transfer_widget(0)))/2);
+    search_pos=(lv_point_t){lv_obj_get_x(transfer_widget(0)),lv_obj_get_y(transfer_widget(0))};
     tick(40);
     assert(search_pos.x==lv_obj_get_x(transfer_widget(0)) && search_pos.y==lv_obj_get_y(transfer_widget(0)));
-    assert(lv_obj_get_style_opa(transfer_widget(0),0)>0);
-    assert(lv_obj_get_style_opa(transfer_widget(0),0)<255);
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)==LV_OPA_COVER);
     tick(300);
     assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
     assert(lv_obj_get_style_opa(transfer_widget(0),0)==255);
@@ -512,8 +608,10 @@ int main(void)
     assert(lv_obj_get_style_opa(transfer_widget(0),0)==255);
     ota.connected=false; tick(250);
     assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH)));
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)==LV_OPA_COVER);
     ota.connected=true; tick(250);
     assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
+    assert(lv_obj_get_style_opa(transfer_widget(0),0)==LV_OPA_COVER);
     puts("PASS connected dots cycle 1-2-3-1, stationary icon and reconnect reset");
     /* 快速状态更新合并到最新目标，进度/语言刷新不重启动画。 */
     asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.total=100,.received=10};
@@ -812,6 +910,7 @@ int main(void)
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS home-only key lock, touch interception, unlock and key back");
     puts("PASS transfer swipe lock, Cancel to Menu, success actions/countdowns and lifecycle cleanup");
+    test_search_timeout();
     test_home_held_touch();
     test_charge_navigation();
     test_transfer_event_protection();

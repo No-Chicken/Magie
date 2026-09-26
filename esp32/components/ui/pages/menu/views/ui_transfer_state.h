@@ -5,7 +5,7 @@
 /* 纯状态选择，可独立于 LVGL 验证重进、交替传输和短传输。 */
 typedef enum {
     UI_TRANSFER_WAITING, UI_TRANSFER_CONNECTED, UI_TRANSFER_RECEIVING,
-    UI_TRANSFER_SUCCESS, UI_TRANSFER_FAILED
+    UI_TRANSFER_SUCCESS, UI_TRANSFER_FAILED, UI_TRANSFER_SEARCH_TIMEOUT
 } ui_transfer_state_t;
 typedef struct {
     ui_transfer_state_t state;

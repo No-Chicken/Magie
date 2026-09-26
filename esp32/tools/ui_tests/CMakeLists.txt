@@ -73,6 +73,13 @@ target_include_directories(asset_picker_tests PRIVATE shims
     ${REPO}/components/gif_player/include)
 target_link_libraries(asset_picker_tests PRIVATE lvgl)
 
+# 新词条会改变枚举编号；即使 MSVC 的头依赖扫描为空，也要同步重编翻译使用方。
+foreach(UI_TEST_TARGET IN ITEMS ui_tests asset_picker_tests)
+    get_target_property(UI_TEST_SOURCES ${UI_TEST_TARGET} SOURCES)
+    set_property(SOURCE ${UI_TEST_SOURCES} APPEND PROPERTY
+        OBJECT_DEPENDS "${UI}/common/lv_i18n.h")
+endforeach()
+
 foreach(PAIR "svc/svc_assets.c|assets_under_test.h" "asset_store/asset_store.c|asset_store_under_test.h")
     string(REPLACE "|" ";" PARTS "${PAIR}")
     list(GET PARTS 0 SOURCE_PATH)

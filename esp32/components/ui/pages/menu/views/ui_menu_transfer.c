@@ -11,6 +11,8 @@
 #define FAILURE_COLOR 0xCD4746
 #define CANCEL_COLOR 0x70362C
 #define CONNECTED_DOT_STEP_US 600000
+#define SEARCH_TIMEOUT_US 30000000
+#define ACTION_DELAY_US 5000000
 static lv_obj_t *s_icon, *s_state, *s_bar, *s_percent, *s_detail;
 static lv_obj_t *s_action;
 static lv_color_t s_action_blue;
@@ -18,7 +20,7 @@ static ui_transfer_status_t s_status;
 static int64_t s_deadline;
 static bool s_action_done;
 static lv_timer_t *s_poll, *s_motion;
-static int64_t s_session;
+static int64_t s_session, s_search_since;
 static esp_err_t s_enable_error;
 static int s_drawn_state = -1, s_drawn_percent = -1;
 static int64_t s_connected_since;
@@ -63,11 +65,16 @@ static void update_icon(const char *icon, uint32_t color, bool searching)
     if (s_target_icon && !strcmp(icon, s_target_icon) &&
         color == s_target_color && searching == s_target_searching) return;
     bool first = s_target_icon == NULL;
+    bool same_appearance = !first && !strcmp(icon, s_target_icon) && color == s_target_color;
     s_target_icon = icon;
     s_target_color = color;
     s_target_searching = searching;
     lv_timer_pause(s_motion);
-    if (first) {
+    if (first || same_appearance) {
+        /* 同一个放大镜只切换运动状态；连接/断开直接归位，保持完全不透明。 */
+        lv_lib_anim_fade_cancel(s_icon);
+        s_icon_phase = ICON_IDLE;
+        lv_obj_set_style_opa(s_icon, LV_OPA_COVER, 0);
         apply_icon_target();
         return;
     }
@@ -84,7 +91,12 @@ static void complete_action(void)
 {
     if (s_action_done || !ui_menu_host_active()) return;
     s_action_done = true;
-    if (s_status.firmware) {
+    if (s_status.state == UI_TRANSFER_SEARCH_TIMEOUT) {
+        /* 搜索超时等同取消：先停服务，再返回先前的菜单页面。 */
+        esp_err_t err = svc_ota_disable();
+        if (err == ESP_OK) ui_menu_host_pop();
+        else s_enable_error = err;
+    } else if (s_status.firmware) {
         esp_err_t err = svc_ota_reboot();
         if (err != ESP_OK) s_enable_error = err;
     } else ui_menu_host_go_home();
@@ -93,9 +105,10 @@ static void complete_action(void)
 static void update_action(ui_transfer_status_t st)
 {
     bool success = st.state == UI_TRANSFER_SUCCESS;
-    if (!success || s_status.state != UI_TRANSFER_SUCCESS ||
+    bool countdown = success || st.state == UI_TRANSFER_SEARCH_TIMEOUT;
+    if (!countdown || s_status.state != st.state ||
         st.started_us != s_status.started_us || st.firmware != s_status.firmware) {
-        s_deadline = success ? esp_timer_get_time() + 5000000 : 0;
+        s_deadline = countdown ? esp_timer_get_time() + ACTION_DELAY_US : 0;
         s_action_done = false;
     }
     s_status = st;
@@ -107,7 +120,7 @@ static void update_action(ui_transfer_status_t st)
     /* 动态文案由本页翻译；避免 Home 全屏重译用静态 key 覆盖倒计时。 */
     lv_obj_set_user_data(label, NULL);
     ui_apply_font(label, UI_FONT_ROLE_BODY);
-    if (success) {
+    if (countdown) {
         int64_t remaining = s_deadline - esp_timer_get_time();
         int seconds = remaining > 0 ? (int)((remaining + 999999) / 1000000) : 0;
         lv_label_set_text_fmt(label, "%s(%ds)", _(key), seconds);
@@ -147,7 +160,8 @@ static void draw(ui_transfer_status_t st)
     const char *icon = UI_ICON_SEARCH;
     lv_i18n_key_t text = LV_I18N_TRANSFER_SEARCH;
     uint32_t color = 0xFFFFFF;
-    bool waiting = st.state == UI_TRANSFER_WAITING || st.state == UI_TRANSFER_CONNECTED;
+    bool waiting = st.state == UI_TRANSFER_WAITING || st.state == UI_TRANSFER_CONNECTED ||
+                   st.state == UI_TRANSFER_SEARCH_TIMEOUT;
     switch (st.state) {
     case UI_TRANSFER_CONNECTED: text = LV_I18N_TRANSFER_CONNECTED; break;
     case UI_TRANSFER_RECEIVING:
@@ -162,6 +176,11 @@ static void draw(ui_transfer_status_t st)
     case UI_TRANSFER_FAILED:
         icon = UI_ICON_FAILURE;
         text = LV_I18N_TRANSFER_FAILED;
+        color = FAILURE_COLOR;
+        break;
+    case UI_TRANSFER_SEARCH_TIMEOUT:
+        icon = UI_ICON_FAILURE;
+        text = LV_I18N_TRANSFER_SEARCH_TIMEOUT;
         color = FAILURE_COLOR;
         break;
     default: break;
@@ -204,6 +223,13 @@ static void poll_cb(lv_timer_t *t)
     if (err == ESP_OK) err = svc_assets_status_get(&asset);
     ui_transfer_status_t st = ui_transfer_select(s_session,
         s_enable_error != ESP_OK ? s_enable_error : err, &ota, &asset);
+    if (st.state == UI_TRANSFER_WAITING) {
+        /* 连接或传输优先；再次进入搜索时重新计时，语言重绘不改变期限。 */
+        if (s_status.state != UI_TRANSFER_WAITING && s_status.state != UI_TRANSFER_SEARCH_TIMEOUT)
+            s_search_since = esp_timer_get_time();
+        if (esp_timer_get_time() - s_search_since >= SEARCH_TIMEOUT_US)
+            st = (ui_transfer_status_t){.state = UI_TRANSFER_SEARCH_TIMEOUT};
+    }
     draw(st);
     /* 不放进 draw 的缓存分支：百分比不变时倒计时也必须刷新。 */
     update_action(st);
@@ -216,7 +242,7 @@ static void cancel_cb(lv_event_t *e)
     if (!s_action || lv_event_get_target(e) != s_action) return;
     if (s_status.state == UI_TRANSFER_SUCCESS) complete_action();
     else {
-        /* 只有按钮能取消；确认服务停止成功后才能销毁本页。 */
+        /* 确认服务停止成功后才能销毁本页。 */
         esp_err_t err = svc_ota_disable();
         if (err == ESP_OK) ui_menu_host_pop();
         else { s_enable_error = err; poll_cb(NULL); }
@@ -226,6 +252,7 @@ static void cancel_cb(lv_event_t *e)
 static esp_err_t build(lv_obj_t *parent)
 {
     s_session = esp_timer_get_time();
+    s_search_since = s_session;
     s_enable_error = ESP_OK;
     s_drawn_state = -1;
     s_drawn_percent = -1;
@@ -277,6 +304,7 @@ static void destroy(void)
     svc_ota_disable();
     s_icon = s_state = s_bar = s_percent = s_detail = NULL;
     s_action = NULL;
+    s_search_since = 0;
     s_deadline = 0;
     s_action_done = false;
 }
@@ -284,7 +312,7 @@ static void destroy(void)
 static void notify(int id, const void *data)
 {
     (void)data;
-    /* 等待/接收/失败期间只允许点取消；成功动作仍由按钮或倒计时执行。 */
+    /* 按键不打断传输；成功与搜索超时动作由按钮或倒计时执行。 */
     if (id == UI_NOTIFY_KEY_SHORT || id == UI_NOTIFY_KEY_DOUBLE || id == UI_NOTIFY_KEY_LONG) return;
     if (id == UI_NOTIFY_LANG_CHANGED) {
         s_drawn_state = -1;

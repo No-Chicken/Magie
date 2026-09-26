@@ -25,6 +25,7 @@ MENU_WEATHER,Weather,天气,天気
 MENU_TRANSFER,Transfer,升级与传图,更新と転送
 MENU_SOON,Coming soon,即将推出,準備中
 TRANSFER_SEARCH,Bluetooth searching...,蓝牙搜索中...,Bluetooth検索中...
+TRANSFER_SEARCH_TIMEOUT,Search timed out,搜索超时,検索タイムアウト
 TRANSFER_CONNECTED,Connected,已连接,接続済み
 TRANSFER_FIRMWARE,Updating firmware,固件升级中,ファーム更新中
 TRANSFER_ASSET,Receiving assets,资源传输中,素材転送中
