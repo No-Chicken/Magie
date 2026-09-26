@@ -18,8 +18,12 @@ static lv_obj_t *s_handle;
 static lv_indev_t *s_pointer;
 static lv_point_t s_press;
 static bool s_swipe_tracking, s_return_pending;
+static bool s_handle_press;
+typedef enum { RETURN_LAUNCHER, RETURN_PARENT, RETURN_HOME } return_action_t;
+static return_action_t s_return_action;
 
 static void pointer_cb(lv_event_t *e);
+static const ui_menu_view_t *current(void);
 static bool return_to_launcher_now(void);
 
 /* Returning from an input callback must not delete the object whose event LVGL
@@ -28,7 +32,10 @@ static void return_to_launcher(void *unused)
 {
     (void)unused;
     s_return_pending = false;
-    return_to_launcher_now();
+    if (!s_active || !current() || current()->busy || current()->block_swipe) return;
+    if (s_return_action == RETURN_PARENT) ui_menu_host_pop();
+    else if (s_return_action == RETURN_HOME) ui_menu_host_go_home();
+    else return_to_launcher_now();
 }
 
 static void cancel_pointer(void)
@@ -85,7 +92,8 @@ static void pointer_cb(lv_event_t *e)
     switch (code) {
     case LV_EVENT_PRESSED:
         s_pointer = indev;
-        s_swipe_tracking = !owns_vertical_scroll(lv_event_get_target_obj(e));
+        s_handle_press = lv_event_get_target_obj(e) == s_handle;
+        s_swipe_tracking = current()->horizontal_back || !owns_vertical_scroll(lv_event_get_target_obj(e));
         lv_indev_get_point(indev, &s_press);
         break;
     case LV_EVENT_PRESSING:
@@ -94,12 +102,27 @@ static void pointer_cb(lv_event_t *e)
             lv_indev_get_point(indev, &point);
             int32_t dx = abs((int)(point.x - s_press.x));
             int32_t dy = point.y - s_press.y;
+            if (current()->horizontal_back) {
+                bool back = dx >= 48 && dx > abs((int)dy) * 2;
+                bool home = s_handle_press && dy >= 48 && dy > dx * 2;
+                if (back || home) {
+                    s_swipe_tracking = false;
+                    s_return_action = home ? RETURN_HOME : RETURN_PARENT;
+                    lv_indev_wait_release(indev);
+                    s_return_pending = lv_async_call(return_to_launcher, NULL) == LV_RESULT_OK;
+                } else if (!s_handle_press && abs((int)dy) >= 12 && abs((int)dy) > dx) {
+                    /* 一旦交给纵向列表，横向抖动不能再触发返回。 */
+                    s_swipe_tracking = false;
+                }
+                break;
+            }
             /* Once horizontal/downward intent is clear, never reinterpret this
              * press as Back. Codex retains its own horizontal pointer route. */
             if ((dx >= 12 && dx > abs((int)dy)) || dy >= 12) {
                 s_swipe_tracking = false;
             } else if (dy <= -48 && -dy > dx * 2) {
                 s_swipe_tracking = false;
+                s_return_action = RETURN_LAUNCHER;
                 lv_indev_wait_release(indev);
                 s_return_pending = lv_async_call(return_to_launcher, NULL) == LV_RESULT_OK;
             }

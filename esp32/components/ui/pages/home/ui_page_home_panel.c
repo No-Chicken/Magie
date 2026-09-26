@@ -33,11 +33,12 @@
 #define CHARGE_ANIM_MS      (250)        /* 充电动画每档停留时长 */
 
 /* 电量 label 由业务队列驱动更新；背板要在拖动时切换不透明度；电量图标要按档位
-   和充电状态换字形/颜色。其余控件建完就不用再拿了，所以不留静态指针（少一处
-   destroy 要清的东西）。 */
+   和充电状态换字形/颜色。滑块在打开面板时同步，以反映其它页面恢复的默认值。 */
 static lv_obj_t   *s_battery_label;
 static lv_obj_t   *s_battery_icon;
 static lv_obj_t   *s_glass;
+static lv_obj_t   *s_brightness_slider;
+static lv_obj_t   *s_volume_slider;
 static lv_timer_t *s_charge_timer;
 static void (*s_open_transfer)(void);
 
@@ -266,9 +267,9 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
     make_icon_button(glass, BTN_BLUETOOTH_Y, UI_ICON_BLUETOOTH, bluetooth_cb, false);
     make_icon_button(glass, BTN_POWER_Y, UI_ICON_POWER, power_cb, false);
 
-    make_slider(glass, SLIDER_BRIGHT_X, 5, 100,
+    s_brightness_slider = make_slider(glass, SLIDER_BRIGHT_X, 5, 100,
                 svc_settings_brightness_get(), UI_ICON_BRIGHTNESS, brightness_cb);
-    make_slider(glass, SLIDER_VOLUME_X, 0, 100,
+    s_volume_slider = make_slider(glass, SLIDER_VOLUME_X, 0, 100,
                 svc_settings_volume_get(), UI_ICON_VOLUME, volume_cb);
 
     /* 电量：档位图标 + 百分比数字。图标的字形/颜色全部交给
@@ -353,6 +354,15 @@ void ui_page_home_panel_set_blur(bool on)
     }
 }
 
+void ui_page_home_panel_sync_settings(void)
+{
+    /* set_value 不发 VALUE_CHANGED，不会把同步操作当作用户拖动再写一次。 */
+    if (s_brightness_slider)
+        lv_slider_set_value(s_brightness_slider, svc_settings_brightness_get(), LV_ANIM_OFF);
+    if (s_volume_slider)
+        lv_slider_set_value(s_volume_slider, svc_settings_volume_get(), LV_ANIM_OFF);
+}
+
 void ui_page_home_panel_reset(void)
 {
     s_open_transfer = NULL;
@@ -368,4 +378,6 @@ void ui_page_home_panel_reset(void)
     s_battery_label = NULL;
     s_battery_icon = NULL;
     s_glass = NULL;
+    s_brightness_slider = NULL;
+    s_volume_slider = NULL;
 }

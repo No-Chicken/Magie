@@ -16,6 +16,7 @@
 #include "ui_icons.h"
 #include "ui_notify.h"
 #include "ui_language.h"
+#include "svc_settings.h"
 #include "home/ui_page_home.h"
 #include "system/ui_page_charge.h"
 void test_dispatch_charger(bool usb, bool charging);
@@ -44,6 +45,14 @@ static int64_t now_us;
 static const char *saved_language = "en";
 static bool language_save_fails;
 const char *svc_settings_language_get(void) { return saved_language; }
+static bool reset_save_fails;
+static unsigned settings_resets;
+esp_err_t svc_settings_reset(void)
+{
+    if (reset_save_fails) return ESP_FAIL;
+    svc_settings_brightness_set(100); svc_settings_volume_set(50);
+    saved_language="en"; settings_resets++; return ESP_OK;
+}
 esp_err_t svc_settings_language_set(const char *code)
 {
     if (language_save_fails) return ESP_FAIL;
@@ -241,6 +250,28 @@ static lv_obj_t *host(void) { return lv_obj_get_child(lv_lib_sheet_get_bottom_co
 static lv_obj_t *root(void) { return lv_obj_get_child(host(), 0); }
 static lv_obj_t *track(void) { return lv_obj_get_child(root(), 2); }
 static lv_obj_t *ball(void) { return lv_obj_get_child(root(), 0); }
+static lv_obj_t *find_text(lv_obj_t *parent, const char *text)
+{
+    if (lv_obj_check_type(parent, &lv_label_class) && !strcmp(lv_label_get_text(parent), text)) return parent;
+    for (uint32_t i=0; i<lv_obj_get_child_count(parent); ++i) {
+        lv_obj_t *found=find_text(lv_obj_get_child(parent,i),text);
+        if(found) return found;
+    }
+    return NULL;
+}
+static void tap_text(const char *text)
+{
+    lv_obj_t *label=find_text(host(),text); assert(label);
+    lv_obj_update_layout(label);
+    lv_area_t a; lv_obj_get_coords(label,&a);
+    tap((a.x1+a.x2)/2,(a.y1+a.y2)/2);
+}
+static void swipe_horizontal(int from, int to, int y)
+{
+    touch(from,y,true);
+    for(int step=1;step<=10;++step) touch(from+(to-from)*step/10,y,true);
+    touch(to,y,false); tick(400);
+}
 static lv_obj_t *transfer_widget(int index) { return lv_obj_get_child(lv_obj_get_child(host(), 1), index); }
 static const char *action_text(void) { return lv_label_get_text(lv_obj_get_child(transfer_widget(5), 0)); }
 static void assert_cancel_color(void)
@@ -445,6 +476,7 @@ int main(void)
     lv_init();
     saved_language="zh"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH);
     saved_language="ja"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_JA);
+    saved_language="ko"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_KO);
     saved_language="en"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_EN);
     saved_language="invalid"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_EN);
     saved_language="en";
@@ -528,19 +560,49 @@ int main(void)
     tap(383,233); tap(233,233);
     assert(lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
     snapshot("build/ui_tests/settings.bmp");
-    tap(233,213);
-    assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH); /* 设置占位不应修改语言。 */
+    assert(find_text(host(),"版本信息"));
+    assert(!find_text(host(),"返回"));
+    tap_text("版本信息");
+    assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH);
     assert(!strcmp(saved_language,"en"));
-    /* 语言持久化能力仍供将来设置页使用，在服务边界验证。 */
-    assert(ui_language_set(LV_I18N_LANG_JA)==ESP_OK);
+    tap_text("语言设置");
+    assert(find_text(host(),"English") && find_text(host(),"简体中文"));
+    assert(find_text(host(),"日本語") && find_text(host(),"한국어"));
+    tap_text("日本語");
     assert(!strcmp(saved_language,"ja"));
     language_save_fails=true;
-    assert(ui_language_set(LV_I18N_LANG_EN)==ESP_FAIL);
+    tap_text("English");
     assert(lv_i18n_get_lang()==LV_I18N_LANG_JA);
     language_save_fails=false;
-    tap(233,333);
+    tap_text("简体中文");
+    swipe_horizontal(360,100,240);
+    assert(find_text(host(),"版本信息"));
+    lv_obj_t *settings_list=lv_obj_get_parent(lv_obj_get_parent(find_text(host(),"版本信息")));
+    touch(260,370,true);
+    for(int y=350;y>=190;y-=20) touch(260,y,true);
+    touch(360,190,true); /* 已经锁定竖轴后，横向偏移不得变成 Back。 */
+    touch(360,190,false); tick(600);
+    assert(find_text(host(),"TODO 05") && lv_obj_get_scroll_y(settings_list)>0);
+    assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    lv_obj_scroll_to_y(settings_list,0,LV_ANIM_OFF); tick(100);
+    tap_text("恢复出厂设置");
+    reset_save_fails=true;
+    tap_text("确认恢复");
+    assert(settings_resets==0 && find_text(host(),"恢复失败，请重试"));
+    assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH);
+    reset_save_fails=false;
+    tap_text("取消");
+    assert(settings_resets==0 && find_text(host(),"版本信息"));
+    tap_text("恢复出厂设置");
+    tap_text("确认恢复");
+    assert(settings_resets==1 && lv_lib_sheet_is_home(sheet));
+    assert(lv_i18n_get_lang()==LV_I18N_LANG_EN);
+    lv_i18n_set_lang(LV_I18N_LANG_ZH);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK); tick(100);
+    swipe_horizontal(100,360,240);
     assert(!lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
-    puts("PASS settings placeholder, local Back and language service failure isolation");
+    puts("PASS settings read-only version, four languages, scroll axis lock, local Back and reset confirmation/failure/Home");
 
     for (int i=0;i<4;i++) assert(ui_menu_host_push(i%2 ? &ui_menu_settings_view : &ui_menu_games_view)==ESP_OK);
     assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_ERR_NO_MEM);
@@ -910,6 +972,21 @@ int main(void)
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS home-only key lock, touch interception, unlock and key back");
     puts("PASS transfer swipe lock, Cancel to Menu, success actions/countdowns and lifecycle cleanup");
+    /* 同一个 Home 内恢复设置，再打开快捷栏必须与服务值一致。 */
+    svc_settings_brightness_set(37); svc_settings_volume_set(64);
+    lv_i18n_set_lang(LV_I18N_LANG_ZH);
+    ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0); tick(100);
+    lv_obj_t *brightness_slider=lv_obj_get_parent(find_text(screen,UI_ICON_BRIGHTNESS));
+    lv_obj_t *volume_slider=lv_obj_get_parent(find_text(screen,UI_ICON_VOLUME));
+    assert(lv_slider_get_value(brightness_slider)==37 && lv_slider_get_value(volume_slider)==64);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+    assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK); tick(100);
+    tap_text("恢复出厂设置"); tap_text("确认恢复"); tick(600);
+    assert(lv_lib_sheet_is_home(sheet));
+    drag_down();
+    assert(lv_slider_get_value(brightness_slider)==100 && lv_slider_get_value(volume_slider)==50);
+    ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
+    puts("PASS factory reset refreshes existing quick-panel brightness and volume sliders");
     test_search_timeout();
     test_home_held_touch();
     test_charge_navigation();

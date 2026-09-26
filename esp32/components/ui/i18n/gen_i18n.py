@@ -24,7 +24,7 @@ def fail(msg):
 
 
 def c_escape(s):
-    return s.replace("\\", "\\\\").replace('"', '\\"')
+    return s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
 
 
 def main():

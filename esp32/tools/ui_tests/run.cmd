@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set PYTHONUTF8=1
 for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "UI_TEST_VS=%%i"
 if not defined UI_TEST_VS exit /b 1
 call "%UI_TEST_VS%\VC\Auxiliary\Build\vcvars64.bat" >nul

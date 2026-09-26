@@ -11,6 +11,7 @@ typedef enum {
     UI_FONT_ROLE_BODY,
     UI_FONT_ROLE_MENU_TITLE,
     UI_FONT_ROLE_CAPTION,        
+    UI_FONT_ROLE_MENU_ITEM,
     UI_FONT_ROLE_COUNT,
 } ui_font_role_t;
 

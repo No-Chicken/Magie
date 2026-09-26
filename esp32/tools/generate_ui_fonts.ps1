@@ -1,6 +1,7 @@
 param(
     [string]$Converter = "",
-    [string]$TextFont = "C:/Windows/Fonts/Deng.ttf",
+    [string]$TextFont = "$PSScriptRoot/../build/ui-fonts/NotoSansSC-Medium.ttf",
+    [string]$KoreanFont = "",
     [string]$IconFont = ""
 )
 $ErrorActionPreference = "Stop"
@@ -15,23 +16,42 @@ $symbols = -join (($rows | ForEach-Object {
         }
     }
 }) | Sort-Object -Unique)
+$hangul = -join ($symbols.ToCharArray() | Where-Object { [int]$_ -ge 0xAC00 -and [int]$_ -le 0xD7AF })
+$symbols = -join ($symbols.ToCharArray() | Where-Object { [int]$_ -lt 0xAC00 -or [int]$_ -gt 0xD7AF })
+if ($hangul -and -not (Test-Path -LiteralPath $KoreanFont -PathType Leaf)) { throw 'Pass -KoreanFont with Noto Sans CJK KR Medium.' }
+if (-not (Test-Path -LiteralPath $TextFont -PathType Leaf)) { throw 'Run prepare_noto_font.py first, or pass a static weight-500 -TextFont.' }
 
 function Invoke-FontConverter([string[]]$ConverterArgs) {
     if ($Converter) { & node $Converter @ConverterArgs }
     else { & npx.cmd --yes lv_font_conv@1.5.3 @ConverterArgs }
     if ($LASTEXITCODE -ne 0) { throw "Font conversion failed: $LASTEXITCODE" }
+    $outputIndex = [Array]::IndexOf($ConverterArgs, '-o')
+    if ($outputIndex -ge 0) {
+        $outputPath = $ConverterArgs[$outputIndex + 1]
+        $fontSource = [IO.File]::ReadAllText($outputPath).TrimEnd() + "`n"
+        [IO.File]::WriteAllText($outputPath, $fontSource, [Text.UTF8Encoding]::new($false))
+    }
 }
 
-# Generate all four 4bpp sizes together, preserving the verified uncompressed format.
-foreach ($size in @(18, 24, 36, 48)) {
-    Invoke-FontConverter @(
-        "--font", $TextFont, "--size", "$size", "--bpp", "4", "--format", "lvgl", "--no-compress",
-        "-r", "0x20-0x7F", "--symbols", $symbols,
+# Generate all five 4bpp sizes together. SC supplies ASCII/Han/Kana; KR supplies Hangul.
+foreach ($size in @(18, 24, 28, 36, 48)) {
+    $fontArgs = @("--font", $TextFont, "-r", "0x20-0x7E", "--symbols", $symbols)
+    if ($hangul) { $fontArgs += @("--font", $KoreanFont, "--symbols", $hangul) }
+    Invoke-FontConverter ($fontArgs + @(
+        "--size", "$size", "--bpp", "4", "--format", "lvgl", "--no-compress",
         "--lv-include", "lvgl.h", "--lv-font-name", "font_cjk_$size",
         "-o", (Join-Path $fontDir "font_cjk_$size.c")
-    )
+    ))
 }
 if ($IconFont) {
+    foreach ($size in @(28, 48, 60)) {
+        Invoke-FontConverter @(
+            "--font", $IconFont, "--size", "$size", "--bpp", "4", "--format", "lvgl",
+            "-r", "0xe618-0xe61d", "--no-compress", "--no-prefilter",
+            "--lv-include", "lvgl.h", "--lv-font-name", "ui_font_settings$size",
+            "-o", (Join-Path $fontDir "ui_font_settings$size.c")
+        )
+    }
     Invoke-FontConverter @(
         "--font", $IconFont, "--size", "96", "--bpp", "4", "--format", "lvgl",
         "-r", "0xe603,0xe60d-0xe615", "--no-compress", "--no-prefilter",
@@ -39,4 +59,4 @@ if ($IconFont) {
         "-o", (Join-Path $fontDir "ui_font_iconfont96.c")
     )
 }
-Write-Output "Generated CJK 18/24/36/48 from strings.csv."
+Write-Output "Generated Noto 18/24/28/36/48 from strings.csv."

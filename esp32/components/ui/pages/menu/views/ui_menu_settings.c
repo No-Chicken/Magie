@@ -1,0 +1,302 @@
+#include "ui_menu_views.h"
+#include "ui_language.h"
+#include "ui_notify.h"
+#include "ui_icons.h"
+#include "version.h"
+#include "svc_settings.h"
+#include <stdint.h>
+#include <stdio.h>
+
+#define ROW_COLOR 0x15171A
+#define PRESS_COLOR 0x34373C
+#define TEXT_COLOR 0xEDF0F4
+#define SECONDARY_COLOR 0x999FA9
+
+typedef enum { SETTINGS, LANGUAGE, RESET } settings_page_t;
+static settings_page_t s_page;
+static lv_obj_t *s_list, *s_arc, *s_language_note, *s_error;
+static lv_obj_t *s_current[LV_I18N_LANG_COUNT];
+static lv_timer_t *s_arc_timer;
+static int32_t s_settings_scroll;
+static const ui_menu_view_t *s_pending_view;
+static const ui_menu_view_t reset_view;
+static const lv_i18n_key_t native_names[LV_I18N_LANG_COUNT] = {
+    [LV_I18N_LANG_EN] = LV_I18N_LANG_NATIVE_EN,
+    [LV_I18N_LANG_ZH] = LV_I18N_LANG_NATIVE_ZH,
+    [LV_I18N_LANG_JA] = LV_I18N_LANG_NATIVE_JA,
+    [LV_I18N_LANG_KO] = LV_I18N_LANG_NATIVE_KO,
+};
+
+static lv_obj_t *text(lv_obj_t *parent, lv_i18n_key_t key, ui_font_role_t role)
+{
+    lv_obj_t *label = ui_i18n_label(parent, key);
+    ui_i18n_tag(label, key, role);
+    ui_apply_font(label, role);
+    lv_obj_set_style_text_color(label, lv_color_hex(TEXT_COLOR), 0);
+    lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
+    return label;
+}
+
+static void navigate(void *unused)
+{
+    (void)unused;
+    const ui_menu_view_t *view = s_pending_view;
+    s_pending_view = NULL;
+    if (view && ui_menu_host_active()) ui_menu_host_push(view);
+}
+
+static void open_view(lv_event_t *e)
+{
+    if (s_pending_view) return;
+    s_pending_view = lv_event_get_user_data(e);
+    if (lv_async_call(navigate, NULL) != LV_RESULT_OK) s_pending_view = NULL;
+}
+
+static void arc_hide(lv_timer_t *timer)
+{
+    lv_obj_set_style_opa(s_arc, LV_OPA_TRANSP, 0);
+    lv_timer_pause(timer);
+}
+
+static void scroll_changed(lv_event_t *e)
+{
+    (void)e;
+    int32_t position = lv_obj_get_scroll_y(s_list);
+    if (s_page == SETTINGS) s_settings_scroll = LV_MAX(0, position);
+    if (!s_arc) return;
+    int32_t maximum = position + lv_obj_get_scroll_bottom(s_list);
+    if (maximum <= 0) {
+        lv_obj_set_style_opa(s_arc, LV_OPA_TRANSP, 0);
+        return;
+    }
+    int32_t height = lv_obj_get_height(s_list);
+    int32_t length = LV_MAX(14, 90 * height / (height + maximum));
+    int32_t start = 315 + (90 - length) * LV_CLAMP(0, position, maximum) / maximum;
+    lv_arc_set_angles(s_arc, start % 360, (start + length) % 360);
+    lv_obj_set_style_opa(s_arc, LV_OPA_COVER, 0);
+    lv_timer_reset(s_arc_timer);
+    lv_timer_resume(s_arc_timer);
+}
+
+static void make_list(lv_obj_t *parent, lv_i18n_key_t title, bool language)
+{
+    s_list = lv_obj_create(parent);
+    lv_obj_remove_style_all(s_list);
+    lv_obj_set_size(s_list, 466, 402);
+    lv_obj_set_pos(s_list, 0, 64);
+    lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLL_CHAIN_VER | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_left(s_list, language ? 60 : 46, 0);
+    lv_obj_set_style_pad_right(s_list, language ? 60 : 46, 0);
+    lv_obj_set_style_pad_row(s_list, 8, 0);
+    lv_obj_set_style_pad_bottom(s_list, language ? 48 : 130, 0);
+    lv_obj_t *label = text(s_list, title, UI_FONT_ROLE_TITLE);
+    lv_obj_set_width(label, lv_pct(100));
+    lv_obj_set_height(label, 52);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+
+    s_arc = lv_arc_create(parent);
+    lv_obj_set_size(s_arc, 454, 454);
+    lv_obj_center(s_arc);
+    lv_obj_remove_style(s_arc, NULL, LV_PART_KNOB);
+    lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_arc_set_bg_angles(s_arc, 315, 45);
+    lv_obj_set_style_arc_width(s_arc, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_arc, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x2B2F36), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(s_arc, lv_color_hex(0xB6BECA), LV_PART_INDICATOR);
+    lv_obj_set_style_opa(s_arc, LV_OPA_TRANSP, 0);
+    s_arc_timer = lv_timer_create(arc_hide, 1100, NULL);
+    lv_timer_pause(s_arc_timer);
+    lv_obj_add_event_cb(s_list, scroll_changed, LV_EVENT_SCROLL, NULL);
+}
+
+static lv_obj_t *panel(lv_obj_t *parent, int height, bool clickable)
+{
+    lv_obj_t *row = lv_obj_create(parent);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, lv_pct(100), height);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CHECKABLE);
+    if (!clickable) lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(row, 22, 0);
+    lv_obj_set_style_bg_color(row, lv_color_hex(ROW_COLOR), 0);
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(row, lv_color_hex(PRESS_COLOR), LV_STATE_PRESSED);
+    return row;
+}
+
+static lv_obj_t *icon(lv_obj_t *parent, const char *glyph, uint32_t color, const lv_font_t *font)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_label_set_text(label, glyph);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
+    return label;
+}
+
+static lv_obj_t *settings_row(lv_i18n_key_t key, const char *glyph, uint32_t color,
+                              const ui_menu_view_t *view)
+{
+    lv_obj_t *row = panel(s_list, 84, view != NULL);
+    lv_obj_t *symbol = icon(row, glyph, color, &ui_font_settings48);
+    lv_obj_align(symbol, LV_ALIGN_LEFT_MID, 17, 0);
+    lv_obj_t *label = text(row, key, UI_FONT_ROLE_MENU_ITEM);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, 0);
+    if (view) {
+        lv_obj_t *arrow = icon(row, UI_ICON_RIGHT, SECONDARY_COLOR, &ui_font_settings28);
+        lv_obj_align(arrow, LV_ALIGN_RIGHT_MID, -16, 0);
+        lv_obj_set_width(label, 246);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_add_event_cb(row, open_view, LV_EVENT_CLICKED, (void *)view);
+    }
+    return row;
+}
+
+static void language_refresh(void)
+{
+    if (s_language_note) {
+        lv_label_set_text(s_language_note, _(native_names[lv_i18n_get_lang()]));
+        ui_apply_font(s_language_note, UI_FONT_ROLE_CAPTION);
+    }
+    for (unsigned i = 0; i < LV_I18N_LANG_COUNT; ++i) {
+        if (!s_current[i]) continue;
+        if (i == lv_i18n_get_lang()) lv_obj_remove_flag(s_current[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_current[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void language_selected(lv_event_t *e)
+{
+    lv_i18n_lang_t language = (lv_i18n_lang_t)(intptr_t)lv_event_get_user_data(e);
+    esp_err_t result = ui_language_set(language);
+    if (s_error) lv_label_set_text(s_error, result == ESP_OK ? "" : _(LV_I18N_SETTINGS_SAVE_FAILED));
+    language_refresh();
+}
+
+static esp_err_t settings_build(lv_obj_t *parent)
+{
+    s_page = SETTINGS;
+    make_list(parent, LV_I18N_SETTINGS, false);
+    lv_obj_t *row = settings_row(LV_I18N_SETTINGS_VERSION, UI_ICON_INFO, 0x81BAF1, NULL);
+    lv_obj_t *version = ui_label(row, "v" EEBADGE_VERSION_STRING);
+    ui_apply_font(version, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_style_text_color(version, lv_color_hex(SECONDARY_COLOR), 0);
+    lv_obj_align(version, LV_ALIGN_RIGHT_MID, -17, 0);
+    row = settings_row(LV_I18N_SETTINGS_LANGUAGE, UI_ICON_LANGUAGE, 0xB79BF0, &ui_menu_language_view);
+    lv_obj_align(lv_obj_get_child(row, 1), LV_ALIGN_LEFT_MID, 82, -13);
+    s_language_note = ui_label(row, "");
+    lv_obj_set_style_text_color(s_language_note, lv_color_hex(SECONDARY_COLOR), 0);
+    lv_obj_align(s_language_note, LV_ALIGN_LEFT_MID, 82, 20);
+    language_refresh();
+    settings_row(LV_I18N_SETTINGS_RESET, UI_ICON_RESTORE, 0xE6C274, &reset_view);
+    for (unsigned i = 1; i <= 5; ++i) {
+        row = panel(s_list, 84, true);
+        lv_obj_t *symbol = icon(row, UI_ICON_INFO, 0x8994A4, &ui_font_settings48);
+        lv_obj_align(symbol, LV_ALIGN_LEFT_MID, 17, 0);
+        lv_obj_t *label = ui_label(row, "");
+        lv_label_set_text_fmt(label, "TODO %02u", i);
+        ui_apply_font(label, UI_FONT_ROLE_MENU_ITEM);
+        lv_obj_set_style_text_color(label, lv_color_hex(TEXT_COLOR), 0);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, 0);
+    }
+    lv_obj_update_layout(s_list);
+    lv_obj_scroll_to_y(s_list, s_settings_scroll, LV_ANIM_OFF);
+    scroll_changed(NULL);
+    return ESP_OK;
+}
+
+static esp_err_t language_build(lv_obj_t *parent)
+{
+    s_page = LANGUAGE;
+    make_list(parent, LV_I18N_SETTINGS_LANGUAGE, true);
+    for (unsigned i = 0; i < LV_I18N_LANG_COUNT; ++i) {
+        lv_obj_t *row = panel(s_list, 64, true);
+        lv_obj_add_event_cb(row, language_selected, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *label = text(row, native_names[i], UI_FONT_ROLE_MENU_ITEM);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 25, 0);
+        s_current[i] = text(row, LV_I18N_SETTINGS_CURRENT, UI_FONT_ROLE_CAPTION);
+        lv_obj_set_style_text_color(s_current[i], lv_color_hex(SECONDARY_COLOR), 0);
+        lv_obj_align(s_current[i], LV_ALIGN_RIGHT_MID, -25, 0);
+    }
+    s_error = ui_label(parent, "");
+    ui_apply_font(s_error, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_style_text_color(s_error, lv_color_hex(0xEF9B9B), 0);
+    lv_obj_set_width(s_error, 290);
+    lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_error, LV_ALIGN_TOP_MID, 0, 421);
+    language_refresh();
+    return ESP_OK;
+}
+
+static void reset_cancel(void *unused)
+{
+    (void)unused;
+    if (ui_menu_host_active()) ui_menu_host_pop();
+}
+
+static void reset_clicked(lv_event_t *e)
+{
+    bool confirm = (bool)(intptr_t)lv_event_get_user_data(e);
+    if (!confirm) { lv_async_call(reset_cancel, NULL); return; }
+    if (svc_settings_reset() != ESP_OK) {
+        lv_label_set_text(s_error, _(LV_I18N_SETTINGS_RESET_FAILED));
+        return;
+    }
+    lv_i18n_set_lang(LV_I18N_LANG_EN);
+    ui_menu_host_go_home();
+}
+
+static esp_err_t reset_build(lv_obj_t *parent)
+{
+    s_page = RESET;
+    lv_obj_t *symbol = icon(parent, UI_ICON_WARNING, 0xE6C274, &ui_font_settings60);
+    lv_obj_align(symbol, LV_ALIGN_TOP_MID, 0, 79);
+    lv_obj_t *label = text(parent, LV_I18N_SETTINGS_RESET_TITLE, UI_FONT_ROLE_MENU_ITEM);
+    lv_obj_set_width(label, 350);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 158);
+    label = text(parent, LV_I18N_SETTINGS_RESET_DETAIL, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_width(label, 320);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(SECONDARY_COLOR), 0);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 219);
+    for (int confirm = 0; confirm < 2; ++confirm) {
+        lv_obj_t *button = panel(parent, 58, true);
+        lv_obj_set_size(button, 140, 58);
+        lv_obj_set_pos(button, confirm ? 241 : 85, 316);
+        if (confirm) lv_obj_set_style_bg_color(button, lv_color_hex(0xA53E48), 0);
+        lv_obj_add_event_cb(button, reset_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)confirm);
+        label = text(button, confirm ? LV_I18N_SETTINGS_RESET_CONFIRM : LV_I18N_TRANSFER_CANCEL, UI_FONT_ROLE_BODY);
+        lv_obj_center(label);
+    }
+    s_error = ui_label(parent, "");
+    ui_apply_font(s_error, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_width(s_error, 300);
+    lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_error, LV_ALIGN_TOP_MID, 0, 388);
+    return ESP_OK;
+}
+
+static void destroy(void)
+{
+    lv_async_call_cancel(navigate, NULL);
+    lv_async_call_cancel(reset_cancel, NULL);
+    s_pending_view = NULL;
+    if (s_arc_timer) lv_timer_delete(s_arc_timer);
+    s_arc_timer = NULL;
+    s_list = s_arc = s_language_note = s_error = NULL;
+    for (unsigned i = 0; i < LV_I18N_LANG_COUNT; ++i) s_current[i] = NULL;
+}
+
+static void notify(int id, const void *data)
+{
+    (void)data;
+    if (id == UI_NOTIFY_LANG_CHANGED) language_refresh();
+}
+
+const ui_menu_view_t ui_menu_settings_view = {.build=settings_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
+const ui_menu_view_t ui_menu_language_view = {.build=language_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
+static const ui_menu_view_t reset_view = {.build=reset_build, .destroy=destroy, .notify=notify, .horizontal_back=true};

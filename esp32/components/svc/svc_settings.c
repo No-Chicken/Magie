@@ -55,7 +55,7 @@ static const char *s_language = "en";
 /* 存稳定字符串而不是 UI enum 序号，翻译表调整顺序不改变已保存设置。 */
 static const char *known_language(const char *code)
 {
-    static const char *const codes[] = {"en", "zh", "ja"};
+    static const char *const codes[] = {"en", "zh", "ja", "ko"};
     if (!code) return NULL;
     for (unsigned i = 0; i < sizeof(codes) / sizeof(codes[0]); ++i)
         if (strcmp(code, codes[i]) == 0) return codes[i];
@@ -113,15 +113,16 @@ static void persist_cb(void *arg)
     bool vol_dirty    = s_volume_dirty;
     int  bright_value = s_brightness;
     int  vol_value    = s_volume;
-    xSemaphoreGive(s_lock);
 
     if (!bright_dirty && !vol_dirty) {
+        xSemaphoreGive(s_lock);
         return;
     }
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
+        xSemaphoreGive(s_lock);
         ESP_LOGW(TAG, "persist failed: %s, settings pending", esp_err_to_name(err));
         return;
     }
@@ -138,15 +139,15 @@ static void persist_cb(void *arg)
     nvs_close(handle);
 
     if (err != ESP_OK) {
+        xSemaphoreGive(s_lock);
         /* dirty 保留 true，待下次用户改动时重新触发写入。不在此处自动重试：
            若 NVS 持续不可用，会变成无界重试循环。采用最佳努力持久化策略。 */
         ESP_LOGW(TAG, "commit failed: %s, settings pending", esp_err_to_name(err));
         return;
     }
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    /* 只在值没再变过时清 dirty：写盘期间用户可能又拖了滑块，
-       那份新值还欠一次写入。 */
+    /* NVS 写入全程持同一把设置锁：恢复默认值不能被旧防抖快照覆盖。
+       此区间不访问 BSP/LVGL，避免反向等待显示锁。 */
     if (bright_dirty && bright_err == ESP_OK && s_brightness == bright_value) {
         s_brightness_dirty = false;
         ESP_LOGI(TAG, "persisted brightness=%d", bright_value);
@@ -266,6 +267,35 @@ const char *svc_settings_language_get(void)
     const char *value = s_language;
     xSemaphoreGive(s_lock);
     return value;
+}
+
+esp_err_t svc_settings_reset(void)
+{
+    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_i32(handle, SVC_NVS_KEY_BRIGHTNESS, SVC_BRIGHTNESS_DEFAULT);
+        if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_VOLUME, SVC_VOLUME_DEFAULT);
+        if (err == ESP_OK) err = nvs_set_str(handle, SVC_NVS_KEY_LANGUAGE, "en");
+        if (err == ESP_OK) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    if (err == ESP_OK) {
+        s_brightness = SVC_BRIGHTNESS_DEFAULT;
+        s_volume = SVC_VOLUME_DEFAULT;
+        s_language = "en";
+        s_brightness_dirty = s_volume_dirty = false;
+    }
+    xSemaphoreGive(s_lock);
+    if (err != ESP_OK) return err;
+    /* 旧 timer 即使已唤醒，也只会看到干净的默认值；不停止后续新设置的 timer。 */
+    if (apply_brightness(SVC_BRIGHTNESS_DEFAULT) != ESP_OK)
+        ESP_LOGW(TAG, "default brightness saved; panel could not apply it yet");
+    if (bsp_audio_set_volume(SVC_VOLUME_DEFAULT) != ESP_OK)
+        ESP_LOGW(TAG, "default volume saved; codec not available yet");
+    return ESP_OK;
 }
 
 esp_err_t svc_settings_language_set(const char *code)

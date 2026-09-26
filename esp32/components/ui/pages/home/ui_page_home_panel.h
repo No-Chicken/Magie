@@ -33,6 +33,9 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *sheet_content, void (*open_transfe
  */
 void ui_page_home_panel_set_blur(bool on);
 
+/** 打开快捷面板时同步服务设置；不会触发滑块的用户操作回调。 */
+void ui_page_home_panel_sync_settings(void);
+
 /**
  * @brief 更新电量显示。由 ui.c 的 ui_poll_timer 在 LVGL 任务里调用。
  *

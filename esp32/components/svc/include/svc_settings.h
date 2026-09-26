@@ -68,7 +68,7 @@ int svc_settings_volume_get(void);
  */
 esp_err_t svc_settings_volume_set(int percent);
 
-/** 当前语言稳定码（en/zh/ja）；返回只读静态字符串，未初始化时为 en。 */
+/** 当前语言稳定码（en/zh/ja/ko）；返回只读静态字符串，未初始化时为 en。 */
 const char *svc_settings_language_get(void);
 
 /** 保存语言到 NVS，提交成功后才更新缓存；不依赖 UI 枚举或 LVGL。
@@ -77,6 +77,12 @@ const char *svc_settings_language_get(void);
  * NVS 不是可回滚事务，写入后报错时 Flash 可能已有新值，重启以读回值为准。
  */
 esp_err_t svc_settings_language_set(const char *code);
+
+/** 恢复亮度 100、音量 50、语言 en，保留素材。同步保存成功后再更新缓存。
+ * 不清空 NVS 分区、不重启；调用方负责刷新语言和页面。
+ * 返回持久化结果；保存后硬件应用失败只记录警告，默认值仍在下次启动应用。
+ */
+esp_err_t svc_settings_reset(void);
 
 #ifdef __cplusplus
 }

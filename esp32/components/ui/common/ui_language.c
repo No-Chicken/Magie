@@ -6,6 +6,7 @@
 static const char *TAG = "ui_language";
 static const struct { lv_i18n_lang_t language; const char *code; } s_languages[] = {
     {LV_I18N_LANG_EN, "en"}, {LV_I18N_LANG_ZH, "zh"}, {LV_I18N_LANG_JA, "ja"},
+    {LV_I18N_LANG_KO, "ko"},
 };
 
 void ui_language_init(void)

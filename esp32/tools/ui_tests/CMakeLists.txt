@@ -29,6 +29,10 @@ add_executable(ui_tests
     ${UI}/fonts/ui_fonts.c
     ${UI}/fonts/font_cjk_18.c
     ${UI}/fonts/font_cjk_24.c
+    ${UI}/fonts/font_cjk_28.c
+    ${UI}/fonts/ui_font_settings28.c
+    ${UI}/fonts/ui_font_settings48.c
+    ${UI}/fonts/ui_font_settings60.c
     ${UI}/fonts/font_cjk_36.c
     ${UI}/fonts/font_cjk_48.c
     ${UI}/fonts/ui_font_iconfont96.c
@@ -39,9 +43,10 @@ add_executable(ui_tests
     ${UI}/pages/menu/ui_menu_host.c
     ${UI}/pages/menu/ui_menu_root.c
     ${UI}/pages/menu/views/ui_menu_views.c
+    ${UI}/pages/menu/views/ui_menu_settings.c
     ${UI}/pages/menu/views/ui_menu_transfer.c)
 target_include_directories(ui_tests PRIVATE shims
-    ${UI} ${UI}/common ${UI}/fonts ${UI}/pages
+    ${UI} ${UI}/include ${UI}/common ${UI}/fonts ${UI}/pages
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include)
 set(UI_EVENTS_SOURCE "${UI}/ui.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${UI_EVENTS_SOURCE}")
@@ -66,6 +71,7 @@ add_executable(asset_picker_tests test_asset_picker.c
     ${UI}/common/ui_asset_picker.c ${UI}/common/ui_helpers.c
     ${UI}/common/lv_i18n.c ${UI}/fonts/ui_fonts.c
     ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
+    ${UI}/fonts/font_cjk_28.c
     ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
 target_include_directories(asset_picker_tests PRIVATE shims
     ${UI}/common ${UI}/fonts ${UI}/pages

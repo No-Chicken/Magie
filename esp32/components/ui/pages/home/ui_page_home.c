@@ -416,6 +416,7 @@ static void sheet_state(lv_obj_t *sheet, lv_lib_sheet_state_t state)
         ui_menu_host_reset();
     } else if (state == LV_LIB_SHEET_SETTLED_TOP) {
         s_open_transfer_pending = false;
+        ui_page_home_panel_sync_settings();
     } else if (state == LV_LIB_SHEET_SETTLED_BOTTOM && s_open_transfer_pending) {
         s_open_transfer_pending = false;
         if (ui_menu_host_push(&ui_menu_transfer_view) != ESP_OK)

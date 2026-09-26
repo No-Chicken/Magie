@@ -1,81 +1,97 @@
-key,en,zh,ja
-APP_TITLE,EEBadge,EEBadge,EEBadge
-SETTINGS,Settings,设置,設定
-BACK,Back,返回,戻る
-BRIGHTNESS,Brightness,亮度,明るさ
-LANGUAGE,Language,语言,言語
-DIAGNOSTICS,Diagnostics,硬件检测,ハードウェア診断
-SELFTEST_RUNNING,Testing...,检测中...,テスト中...
-SELFTEST_RERUN,Run again,重新检测,再テスト
-TOUCH_CHECK,Touch here to test,点此测试触摸,ここをタッチ
-SLIDE_TO_POWER_OFF,Slide to power off,滑动关机,スライドで電源オフ
-GIF_NONE,No animation stored,未存入动画,アニメ未保存
-GIF_EXIT_HINT,Long press to exit,长按退出,長押しで戻る
-OTA_TITLE,Firmware Update,固件升级,ファーム更新
-OTA_IDLE,Channel closed,通道未开,チャネル停止
-OTA_WAITING,Waiting for sender,等待发送端,送信側を待機
-OTA_CONNECTED,Sender connected,发送端已连接,送信側と接続
-OTA_RECEIVING,Receiving,接收中,受信中
-OTA_SUCCESS,Update complete,升级完成,更新完了
-OTA_FAILED,Update failed,升级失败,更新失敗
-OTA_REBOOT,Restart now,立即重启,今すぐ再起動
-MENU_HOME,Home,主图,ホーム
-MENU_GAMES,Games,游戏,ゲーム
-MENU_WEATHER,Weather,天气,天気
-MENU_TRANSFER,Transfer,升级与传图,更新と転送
-MENU_SOON,Coming soon,即将推出,準備中
-TRANSFER_SEARCH,Bluetooth searching...,蓝牙搜索中...,Bluetooth検索中...
-TRANSFER_SEARCH_TIMEOUT,Search timed out,搜索超时,検索タイムアウト
-TRANSFER_CONNECTED,Connected,已连接,接続済み
-TRANSFER_FIRMWARE,Updating firmware,固件升级中,ファーム更新中
-TRANSFER_ASSET,Receiving assets,资源传输中,素材転送中
-TRANSFER_SUCCESS,Transfer complete,传输成功,転送完了
-TRANSFER_FAILED,Transfer failed,传输失败,転送失敗
-TRANSFER_CANCEL,Cancel,取消,キャンセル
-TRANSFER_REBOOT,Restart,重启,再起動
-TRANSFER_RESTART,Applies on next restart,下次重启生效,次回起動時に適用
-TRANSFER_UNKNOWN,Receiving...,接收中...,受信中...
-ASSET_DELETE,Delete,删除,削除
-ASSET_DELETE_FAILED,Delete failed,删除失败,削除失敗
-ASSET_NONE,No assets stored,未存入素材,素材未保存
-MENU_POMODORO,Pomodoro,番茄钟,ポモドーロ
-MENU_CODEX_USAGE,Codex Usage,Codex 额度,Codex 使用量
-MENU_DEMO,Demo data,演示数据,デモデータ
-MENU_REFRESH,Refresh,刷新,更新
-MENU_SAVE,Save,保存,保存
-MENU_PREVIOUS,<,<,<
-MENU_NEXT,>,>,>
-POMODORO_START,Start,开始,開始
-POMODORO_PAUSE,Pause,暂停,一時停止
-POMODORO_RESET,Reset,重置,リセット
-POMODORO_FOCUS,Focus,专注,集中
-POMODORO_BREAK,Break,休息,休憩
-POMODORO_LONG_BREAK,Long break,长休息,長い休憩
-POMODORO_SESSION,Session %u / 4,第 %u / 4 轮,セッション %u / 4
-POMODORO_DURATION,Set duration,调整时间,時間設定
-POMODORO_EDIT_HINT,Minutes : seconds (1-5999 s),分钟 : 秒（1-5999 秒）,分 : 秒（1-5999 秒）
-CODEX_SESSION,Current window,当前时段,現在の時間枠
-CODEX_WEEKLY,Weekly,本周,週間
-CODEX_TODAY_TOKENS,Today tokens,今日令牌,今日のトークン
-WEATHER_HUMIDITY,Humidity,湿度,湿度
-WEATHER_SUNNY,Sunny,晴,晴れ
-WEATHER_PARTLY_CLOUDY,Partly cloudy,晴间多云,晴れ時々曇り
-WEATHER_CLOUDY,Cloudy,多云,曇り
-WEATHER_RAIN,Rain,雨,雨
-WEATHER_STORM,Storm,雷雨,雷雨
-WEATHER_SNOW,Snow,雪,雪
-WEATHER_FOG,Fog,雾,霧
-WEATHER_WIND,Windy,有风,風
-POMODORO_READY,Ready to focus,准备专注,集中の準備
-POMODORO_FOCUSING,Focusing,专注中,集中中
-POMODORO_SWIPE_DIGITS,Swipe digits to adjust,上下滑动数字进行调整,数字をスワイプして調整
-MENU_MIN_SECOND,At least 1 second,至少 1 秒,1 秒以上
-MENU_CONFIRM,Confirm,确认,確認
-MENU_READY,Ready,就绪,準備完了
-MENU_PARTIAL,Partial data,部分数据,一部データ
-MENU_LOGIN_REQUIRED,Login required,需要登录,ログインが必要
-MENU_UNAVAILABLE,Unavailable,暂不可用,利用できません
-MENU_NO_DATA,No data,暂无数据,データなし
-WEATHER_CURRENT,Current weather,当前天气,現在の天気
-WEATHER_UPDATED,Updated now,刚刚更新,更新しました
-WEATHER_TEMPERATURE,%d°,%d°,%d°
+key,en,zh,ja,ko
+APP_TITLE,EEBadge,EEBadge,EEBadge,EEBadge
+SETTINGS,Settings,设置,設定,설정
+BACK,Back,返回,戻る,뒤로
+BRIGHTNESS,Brightness,亮度,明るさ,밝기
+LANGUAGE,Language,语言,言語,언어
+DIAGNOSTICS,Diagnostics,硬件检测,ハードウェア診断,하드웨어 진단
+SELFTEST_RUNNING,Testing...,检测中...,テスト中...,테스트 중...
+SELFTEST_RERUN,Run again,重新检测,再テスト,다시 테스트
+TOUCH_CHECK,Touch here to test,点此测试触摸,ここをタッチ,여기를 터치하세요
+SLIDE_TO_POWER_OFF,Slide to power off,滑动关机,スライドで電源オフ,밀어서 전원 끄기
+GIF_NONE,No animation stored,未存入动画,アニメ未保存,저장된 애니메이션 없음
+GIF_EXIT_HINT,Long press to exit,长按退出,長押しで戻る,길게 눌러 나가기
+OTA_TITLE,Firmware Update,固件升级,ファーム更新,펌웨어 업데이트
+OTA_IDLE,Channel closed,通道未开,チャネル停止,채널 닫힘
+OTA_WAITING,Waiting for sender,等待发送端,送信側を待機,전송 대기 중
+OTA_CONNECTED,Sender connected,发送端已连接,送信側と接続,송신자 연결됨
+OTA_RECEIVING,Receiving,接收中,受信中,수신 중
+OTA_SUCCESS,Update complete,升级完成,更新完了,업데이트 완료
+OTA_FAILED,Update failed,升级失败,更新失敗,업데이트 실패
+OTA_REBOOT,Restart now,立即重启,今すぐ再起動,지금 다시 시작
+MENU_HOME,Home,主图,ホーム,홈
+MENU_GAMES,Games,游戏,ゲーム,게임
+MENU_WEATHER,Weather,天气,天気,날씨
+MENU_TRANSFER,Transfer,升级与传图,更新と転送,업데이트 및 전송
+MENU_SOON,Coming soon,即将推出,準備中,준비 중
+TRANSFER_SEARCH,Bluetooth searching...,蓝牙搜索中...,Bluetooth検索中...,블루투스 검색 중...
+TRANSFER_SEARCH_TIMEOUT,Search timed out,搜索超时,検索タイムアウト,검색 시간 초과
+TRANSFER_CONNECTED,Connected,已连接,接続済み,연결됨
+TRANSFER_FIRMWARE,Updating firmware,固件升级中,ファーム更新中,펌웨어 업데이트 중
+TRANSFER_ASSET,Receiving assets,资源传输中,素材転送中,리소스 수신 중
+TRANSFER_SUCCESS,Transfer complete,传输成功,転送完了,전송 완료
+TRANSFER_FAILED,Transfer failed,传输失败,転送失敗,전송 실패
+TRANSFER_CANCEL,Cancel,取消,キャンセル,취소
+TRANSFER_REBOOT,Restart,重启,再起動,다시 시작
+TRANSFER_RESTART,Applies on next restart,下次重启生效,次回起動時に適用,다음 시작 시 적용
+TRANSFER_UNKNOWN,Receiving...,接收中...,受信中...,수신 중...
+ASSET_DELETE,Delete,删除,削除,삭제
+ASSET_DELETE_FAILED,Delete failed,删除失败,削除失敗,삭제 실패
+ASSET_NONE,No assets stored,未存入素材,素材未保存,저장된 리소스 없음
+MENU_POMODORO,Pomodoro,番茄钟,ポモドーロ,집중 타이머
+MENU_CODEX_USAGE,Codex Usage,Codex 额度,Codex 使用量,Codex 사용량
+MENU_DEMO,Demo data,演示数据,デモデータ,예시 데이터
+MENU_REFRESH,Refresh,刷新,更新,새로 고침
+MENU_SAVE,Save,保存,保存,저장
+MENU_PREVIOUS,<,<,<,<
+MENU_NEXT,>,>,>,>
+POMODORO_START,Start,开始,開始,시작
+POMODORO_PAUSE,Pause,暂停,一時停止,일시 정지
+POMODORO_RESET,Reset,重置,リセット,초기화
+POMODORO_FOCUS,Focus,专注,集中,집중
+POMODORO_BREAK,Break,休息,休憩,휴식
+POMODORO_LONG_BREAK,Long break,长休息,長い休憩,긴 휴식
+POMODORO_SESSION,Session %u / 4,第 %u / 4 轮,セッション %u / 4,세션 %u / 4
+POMODORO_DURATION,Set duration,调整时间,時間設定,시간 설정
+POMODORO_EDIT_HINT,Minutes : seconds (1-5999 s),分钟 : 秒（1-5999 秒）,分 : 秒（1-5999 秒）,분 : 초 (1-5999초)
+CODEX_SESSION,Current window,当前时段,現在の時間枠,현재 구간
+CODEX_WEEKLY,Weekly,本周,週間,이번 주
+CODEX_TODAY_TOKENS,Today tokens,今日令牌,今日のトークン,오늘 토큰
+WEATHER_HUMIDITY,Humidity,湿度,湿度,습도
+WEATHER_SUNNY,Sunny,晴,晴れ,맑음
+WEATHER_PARTLY_CLOUDY,Partly cloudy,晴间多云,晴れ時々曇り,구름 조금
+WEATHER_CLOUDY,Cloudy,多云,曇り,흐림
+WEATHER_RAIN,Rain,雨,雨,비
+WEATHER_STORM,Storm,雷雨,雷雨,뇌우
+WEATHER_SNOW,Snow,雪,雪,눈
+WEATHER_FOG,Fog,雾,霧,안개
+WEATHER_WIND,Windy,有风,風,바람
+POMODORO_READY,Ready to focus,准备专注,集中の準備,집중 준비
+POMODORO_FOCUSING,Focusing,专注中,集中中,집중 중
+POMODORO_SWIPE_DIGITS,Swipe digits to adjust,上下滑动数字进行调整,数字をスワイプして調整,숫자를 위아래로 밀어 조정
+MENU_MIN_SECOND,At least 1 second,至少 1 秒,1 秒以上,최소 1초
+MENU_CONFIRM,Confirm,确认,確認,확인
+MENU_READY,Ready,就绪,準備完了,준비됨
+MENU_PARTIAL,Partial data,部分数据,一部データ,일부 데이터
+MENU_LOGIN_REQUIRED,Login required,需要登录,ログインが必要,로그인 필요
+MENU_UNAVAILABLE,Unavailable,暂不可用,利用できません,사용할 수 없음
+MENU_NO_DATA,No data,暂无数据,データなし,데이터 없음
+WEATHER_CURRENT,Current weather,当前天气,現在の天気,현재 날씨
+WEATHER_UPDATED,Updated now,刚刚更新,更新しました,방금 업데이트
+WEATHER_TEMPERATURE,%d°,%d°,%d°,%d°
+SETTINGS_VERSION,Version,版本信息,バージョン,버전 정보
+SETTINGS_LANGUAGE,Language,语言设置,言語設定,언어 설정
+SETTINGS_RESET,Factory reset,恢复出厂设置,設定をリセット,설정 초기화
+SETTINGS_CURRENT,Current,当前,現在,현재
+SETTINGS_SAVE_FAILED,Could not save,保存失败，请重试,保存できませんでした,저장 실패. 다시 시도하세요
+SETTINGS_RESET_TITLE,Reset settings?,恢复出厂设置？,設定をリセット？,설정을 초기화할까요?
+SETTINGS_RESET_DETAIL,"Reset brightness, volume and language. Keep images.","恢复亮度、音量和语言
+保留已存图片","明るさ・音量・言語を初期化
+画像は保持します","밝기·음량·언어 초기화
+이미지는 유지합니다"
+SETTINGS_RESET_CONFIRM,Reset,确认恢复,リセット,초기화
+SETTINGS_RESET_FAILED,Reset failed. Try again.,恢复失败，请重试,リセットに失敗しました,초기화 실패. 다시 시도하세요
+LANG_NATIVE_EN,English,English,English,English
+LANG_NATIVE_ZH,简体中文,简体中文,简体中文,简体中文
+LANG_NATIVE_JA,日本語,日本語,日本語,日本語
+LANG_NATIVE_KO,한국어,한국어,한국어,한국어

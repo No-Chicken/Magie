@@ -239,30 +239,32 @@ cd components/ui && python i18n/gen_i18n.py i18n/strings.csv common
 
 ## 字体子集与 Flash 占用
 
-CJK 字体通过 `lv_font_conv` 生成，只包含 ASCII 和 `strings.csv` 实际使用的汉字/假名。字体按字号命名，role × script 映射位于 [ui_fonts.c](components/ui/fonts/ui_fonts.c)：
+文字统一使用 Noto Sans Medium（500），通过 `lv_font_conv` 生成 ASCII 和 `strings.csv` 实际使用的汉字、假名、韩文子集。SC 提供汉字/假名，KR 提供韩文；所有语言自称都在字库内。角色映射位于 [ui_fonts.c](components/ui/fonts/ui_fonts.c)：
 
 | 字体 | 角色 |
 |------|------|
 | `font_cjk_18.c` | CAPTION |
 | `font_cjk_24.c` | BODY |
+| `font_cjk_28.c` | MENU_ITEM |
 | `font_cjk_36.c` | TITLE |
 | `font_cjk_48.c` | MENU_TITLE |
 
-拉丁语言使用相应字号的 Montserrat；`sdkconfig.defaults` 必须启用 18/24/36/48 四种字号。修改 CJK 词条后，**四个字号必须同批重新生成**，否则即使编译通过，也可能在设备上缺字。字体体积随字数和字号平方增长，不应使用整套 CJK 字库。
+修改词条后，**18/24/28/36/48 五个字号必须同批重新生成**，否则即使编译通过，也可能在设备上缺字。Montserrat 仅供 `UI_NO_CJK_FONT` 构建回退；默认固件与 Windows 仿真使用同一批 Noto 字体。字体体积随字数和字号平方增长，不使用整套 CJK 字库。Noto 采用 SIL OFL，许可保留在 `components/ui/fonts/Noto-OFL.txt`。
 
 从工程根目录运行，脚本直接读取 CSV 中所有语言，无需手工维护字符清单：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools/generate_ui_fonts.ps1
+python tools/prepare_noto_font.py C:/Windows/Fonts/NotoSansSC-VF.ttf build/ui-fonts/NotoSansSC-Medium.ttf
+powershell -ExecutionPolicy Bypass -File tools/generate_ui_fonts.ps1 -KoreanFont C:/fonts/NotoSansCJKkr-Medium.otf
 # 可选：传入本机已安装的 lv_font_conv.js 避免 npx 下载
 # -Converter "C:/path/to/lv_font_conv/lv_font_conv.js"
-# 可选：同时重生成菜单/传输用 96 px 图标字体
+# 可选：同时生成设置 28/48/60 px 图标，以及菜单/传输 96 px 图标
 # -IconFont "C:/projects/SquareLine_Projects/Ebadge/assets/iconfont.ttf"
 ```
 
-默认字体源为 `C:/Windows/Fonts/Deng.ttf`，支持 `-TextFont` 覆盖；转换器固定 `lv_font_conv@1.5.3`。脚本显式使用 UTF-8 读取 CSV，并生成 `#include "lvgl.h"`，无需手工改生成结果。原有 iconfont 32/48/128 保留，96 字体覆盖菜单及传输码点；Home 锁图标采用提供的 iconfont36 导出字形 `0xe616`。
+准备脚本需要 Python `fontTools`，先按 CSV 裁剪再将可变字体实例化为 500 字重，不能直接拿可变字体默认细字重导出。韩文字体使用官方 Noto Sans CJK KR Medium OTF（路径按本机调整）；静态 SC 字体可用 `-TextFont` 覆盖。转换器固定 `lv_font_conv@1.5.3`。原有 iconfont 32/36/48/128 保留，新设置图标另存 `ui_font_settings28/48/60.c`，不会覆盖旧码点。
 
-四份 CJK 字体统一使用原来的未压缩 4bpp（生成器保留 `--no-compress`，`CONFIG_LV_USE_FONT_COMPRESSED` 关闭），字体来源和角色不变。压缩版本虽通过主机逐字形像素比对，但用户板测反馈字体花屏，因此已撤回压缩方案；四份字体与压缩前备份逐字节一致。板上显示仍待 USB 重刷验收。
+五份文字字体仍用未压缩 4bpp（`--no-compress`，`CONFIG_LV_USE_FONT_COMPRESSED` 关闭）。旧压缩字体曾有板上花屏反馈，本轮不恢复压缩。2026-09-26 Noto 更换已通过桌面字形覆盖、截图和固件编译，硬件显示仍待验收。
 
 三页改为黑白原生控件后，继续使用 main 未压缩四字号字体和 3 MiB OTA 槽。最终镜像大小与验证结果见 docs/reports/2026-09-07-main-monochrome-merge.md；增加字号、词条或图片前应重新检查构建余量。
 
@@ -282,7 +284,7 @@ idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电 。当前设置页为占位；en / zh / ja 语言服务与字体仍保留，主机测试验证语言广播和字体覆盖。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含只读版本、语言、恢复设置及 5 条预览 TODO。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en，不删除素材；设置存储为 NVS。版本与产品描述在 `components/ui/include/version.h`，CMake 同源读取固件版本。
 
 ### 用户操作
 

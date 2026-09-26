@@ -13,6 +13,15 @@ LV_FONT_DECLARE(ui_font_iconfont48);
 LV_FONT_DECLARE(ui_font_iconfont96);
 LV_FONT_DECLARE(ui_font_iconfont32);
 LV_FONT_DECLARE(ui_font_iconfont36);
+LV_FONT_DECLARE(ui_font_settings28);
+LV_FONT_DECLARE(ui_font_settings48);
+LV_FONT_DECLARE(ui_font_settings60);
+#define UI_ICON_INFO "\xEE\x98\x98"      /* U+E618 */
+#define UI_ICON_LEFT "\xEE\x98\x99"      /* U+E619 */
+#define UI_ICON_WARNING "\xEE\x98\x9A"   /* U+E61A */
+#define UI_ICON_LANGUAGE "\xEE\x98\x9B"  /* U+E61B */
+#define UI_ICON_RESTORE "\xEE\x98\x9C"   /* U+E61C */
+#define UI_ICON_RIGHT "\xEE\x98\x9D"     /* U+E61D */
 #define UI_ICON_LOCK "\xEE\x98\x96" /* U+E616 */
 #define UI_ICON_UNLOCK "\xEE\x98\x97" /* U+E617 */
 /* 只含 U+E605 闪电一个字形，专给充电页那个大图标用（4bpp，约 12 KB）。

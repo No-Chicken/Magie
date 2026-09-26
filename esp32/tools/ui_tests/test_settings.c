@@ -50,6 +50,7 @@ static esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)
 static esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t value)
 {
     (void)h;
+    if(set_error) return set_error;
     if(!strcmp(key,"brightness")) stored_brightness=value;
     else if(!strcmp(key,"volume")) stored_volume=value;
     else CHECK(false);
@@ -78,7 +79,8 @@ static esp_err_t nvs_commit(nvs_handle_t h)
 }
 static esp_err_t bsp_display_lock(unsigned timeout) { (void)timeout; return ESP_OK; }
 static void bsp_display_unlock(void) {}
-static esp_err_t bsp_display_brightness_set(int value) { (void)value; return ESP_OK; }
+static esp_err_t brightness_error;
+static esp_err_t bsp_display_brightness_set(int value) { (void)value; return brightness_error; }
 static esp_err_t bsp_audio_set_volume(int value) { (void)value; return ESP_OK; }
 static esp_err_t svc_ota_mark_valid(void) { return ESP_OK; }
 static esp_err_t svc_time_init(void) { return ESP_OK; }
@@ -101,6 +103,8 @@ int main(void)
     reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"zh"));
     CHECK(svc_settings_language_set("ja")==ESP_OK);
     reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"ja"));
+    CHECK(svc_settings_language_set("ko")==ESP_OK);
+    reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"ko"));
     CHECK(svc_settings_language_set("en")==ESP_OK);
     reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"en"));
     int before=commits;
@@ -128,10 +132,35 @@ int main(void)
     strcpy(stored,"xx"); reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"en"));
     strcpy(stored,"too-long-code"); reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"en"));
     have_stored=false; reboot_service(); CHECK(!strcmp(svc_settings_language_get(),"en"));
+    CHECK(stored_brightness==37 && stored_volume==64);
+    CHECK(svc_settings_language_set("ko")==ESP_OK);
+    open_error=ESP_FAIL;
+    CHECK(svc_settings_reset()==ESP_FAIL); open_error=0;
+    CHECK(svc_settings_brightness_get()==37 && svc_settings_volume_get()==64);
+    CHECK(!strcmp(svc_settings_language_get(),"ko"));
+    set_error=ESP_FAIL;
+    CHECK(svc_settings_reset()==ESP_FAIL); set_error=0;
+    CHECK(svc_settings_brightness_get()==37 && svc_settings_volume_get()==64);
+    commit_error=ESP_FAIL;
+    CHECK(svc_settings_reset()==ESP_FAIL); commit_error=0;
+    CHECK(!strcmp(svc_settings_language_get(),"ko"));
+    CHECK(svc_settings_brightness_set(20)==ESP_OK);
+    CHECK(svc_settings_volume_set(10)==ESP_OK);
+    CHECK(svc_settings_reset()==ESP_OK);
+    persist_cb(NULL);
+    reboot_service();
+    CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
+    CHECK(!strcmp(svc_settings_language_get(),"en"));
+    CHECK(svc_settings_language_set("ko")==ESP_OK);
+    brightness_error=ESP_FAIL;
+    CHECK(svc_settings_reset()==ESP_OK); /* 保存已成功，硬件暂时失败不能谎报整个恢复失败。 */
+    CHECK(!strcmp(svc_settings_language_get(),"en") && !strcmp(stored,"en"));
+    CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
+    brightness_error=ESP_OK;
     s_ready=false;
     CHECK(svc_settings_language_set("zh")==ESP_ERR_INVALID_STATE);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
-    CHECK(stored_brightness==37 && stored_volume==64);
-    puts("PASS language NVS round-trip, missing/invalid values, failures, unchanged writes and settings isolation");
+    CHECK(svc_settings_reset()==ESP_ERR_INVALID_STATE);
+    puts("PASS four languages and reset defaults, NVS failures, pending persist and cold-start readback");
     return 0;
 }

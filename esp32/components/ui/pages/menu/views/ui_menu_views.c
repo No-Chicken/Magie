@@ -24,15 +24,9 @@ static esp_err_t placeholder(lv_obj_t *parent, lv_i18n_key_t key)
     return ESP_OK;
 }
 
-static esp_err_t settings_build(lv_obj_t *parent)
-{
-    return placeholder(parent, LV_I18N_SETTINGS);
-}
-
 static esp_err_t games_build(lv_obj_t *parent)
 {
     return placeholder(parent, LV_I18N_MENU_GAMES);
 }
 
-const ui_menu_view_t ui_menu_settings_view = {.build = settings_build};
 const ui_menu_view_t ui_menu_games_view = {.build = games_build};
