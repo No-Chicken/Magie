@@ -93,7 +93,7 @@ typedef enum {
     SVC_ACTION_COUNT
 } svc_settings_action_t;
 
-/** 主页操作映射；同步保存成功后生效。允许多个操作选择同一动作。 */
+/** 主页操作映射；同步保存成功后生效，新绑定会清除其他手势的相同动作。 */
 svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture);
 esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action);
 
