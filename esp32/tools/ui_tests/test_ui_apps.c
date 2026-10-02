@@ -232,13 +232,13 @@ static void test_hall_delete(void)
         char screenshot[128];snprintf(screenshot,sizeof(screenshot),"build/ui_tests/apps_delete_%s.bmp",language_names[i]);
         test_round_snapshot(screenshot);
     }
-    test_pointer_tap(155,374);advance(200,false);
+    test_pointer_tap(155,345);advance(200,false);
     CHECK(!visible_text(lv_screen_active(),"Delete app?"));
     CHECK(simulator_apps_uninstall_count()==requests);
 
     test_pointer_hold(233,230,650);advance(200,false);
     simulator_apps_version_set(7,2);advance(300,false);
-    test_pointer_tap(311,374);advance(200,false);
+    test_pointer_tap(311,345);advance(200,false);
     CHECK(simulator_apps_uninstall_count()==requests);
     CHECK(visible_text(lv_screen_active(),"App changed · Select it again"));
     for(unsigned i=0;i<4;i++) {
@@ -248,16 +248,16 @@ static void test_hall_delete(void)
     }
     test_pointer_hold(233,230,650);advance(200,false);
     sim_uninstall_error=ESP_FAIL;
-    test_pointer_tap(311,374);advance(200,false);
+    test_pointer_tap(311,345);advance(200,false);
     CHECK(simulator_apps_uninstall_count()==requests);
     CHECK(visible_text(lv_screen_active(),"Could not delete · Try again"));
     sim_uninstall_error=ESP_OK;
-    test_pointer_tap(311,374);advance(200,false);
+    test_pointer_tap(311,345);advance(200,false);
     CHECK(simulator_apps_uninstall_count()==requests+1);
     CHECK(visible_text(lv_screen_active(),"Deleting..."));
     test_round_snapshot("build/ui_tests/apps_delete_pending.bmp");
     svc_apps_uninstall_status_t pending;CHECK(svc_apps_uninstall_status_get(&pending)==ESP_OK&&pending.pending);
-    test_pointer_tap(311,374);test_pointer_tap(155,374);test_pointer_tap(398,238);test_pointer_tap(233,230);
+    test_pointer_tap(311,345);test_pointer_tap(155,345);test_pointer_tap(398,238);test_pointer_tap(233,230);
     advance(300,false);expect_page("apps");
     CHECK(simulator_apps_uninstall_count()==requests+1);
     simulator_apps_uninstall_status_set((svc_apps_uninstall_status_t){.request_id=pending.request_id+1,.pending=false,.result=TINYRT_OK});
@@ -266,7 +266,7 @@ static void test_hall_delete(void)
     simulator_apps_uninstall_complete(TINYRT_IO_ERROR);advance(300,false);
     CHECK(visible_text(lv_screen_active(),"Could not delete · Try again"));
     test_round_snapshot("build/ui_tests/apps_delete_failed.bmp");
-    test_pointer_tap(311,374);advance(200,false);
+    test_pointer_tap(311,345);advance(200,false);
     CHECK(simulator_apps_uninstall_count()==requests+2);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);
     CHECK(!visible_text(lv_screen_active(),"Delete app?"));
@@ -274,12 +274,12 @@ static void test_hall_delete(void)
 
     for(unsigned i=0;i<7;i++){test_pointer_tap(398,238);advance(160,false);}
     CHECK(has_text(lv_screen_active(),"Demo 16"));
-    test_pointer_hold(233,230,650);advance(200,false);test_pointer_tap(311,374);advance(200,false);
+    test_pointer_hold(233,230,650);advance(200,false);test_pointer_tap(311,345);advance(200,false);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);
     CHECK(has_text(lv_screen_active(),"Add an app"));
     simulator_apps_catalog_set(1);advance(300,false);
     test_pointer_tap(398,238);advance(300,false);
-    test_pointer_hold(233,230,650);advance(200,false);test_pointer_tap(311,374);advance(200,false);
+    test_pointer_hold(233,230,650);advance(200,false);test_pointer_tap(311,345);advance(200,false);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);
     CHECK(visible_text(lv_screen_active(),"Add an app")&&!visible_text(lv_screen_active(),"Delete"));
     requests=simulator_apps_uninstall_count();
@@ -288,7 +288,7 @@ static void test_hall_delete(void)
     /* An accepted worker request outlives the page; stale completion cannot touch it. */
     simulator_apps_catalog_set(2);advance(300,false);
     if(visible_text(lv_screen_active(),"Add an app")) test_pointer_tap(398,238);
-    test_pointer_hold(233,230,650);advance(200,false);test_pointer_tap(311,374);advance(200,false);
+    test_pointer_hold(233,230,650);advance(200,false);test_pointer_tap(311,345);advance(200,false);
     CHECK(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);expect_page("home");
     simulator_apps_catalog_set(2);
@@ -398,22 +398,22 @@ void test_apps_hall(void)
     simulator_apps_receive_set(rx,connection);advance(200,false);
     CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_REPAIR)));
     unsigned repairs=sim_repair_calls;
-    test_pointer_tap(233,318);advance(200,false);
+    test_pointer_tap(311,374);advance(200,false);
     CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_REPAIR_CONFIRM)));
     test_round_snapshot("build/ui_tests/apps_repair_confirm.bmp");
     test_pointer_tap(155,374);advance(200,false);expect_page("app_install");
     CHECK(sim_repair_calls==repairs);
     svc_apps_connection_t after;svc_apps_connection_get(&after);
     CHECK(after.bonded && after.authenticated && after.connected);
-    test_pointer_tap(233,318);advance(200,false);
+    test_pointer_tap(311,374);advance(200,false);
     /* Transfer starts after confirmation opened: confirmation cannot clear it. */
     rx.state=SVC_APPS_RECEIVE_DATA;simulator_apps_receive_set(rx,connection);
-    test_pointer_tap(233,318);advance(200,false);CHECK(sim_repair_calls==repairs);
+    test_pointer_tap(311,374);advance(200,false);CHECK(sim_repair_calls==repairs);
     CHECK(!has_text(lv_screen_active(),_(LV_I18N_APPS_REPAIR_CONFIRM)));
     rx.state=SVC_APPS_RECEIVE_VERIFYING;simulator_apps_receive_set(rx,connection);advance(200,false);
-    test_pointer_tap(233,318);advance(200,false);CHECK(sim_repair_calls==repairs);
+    test_pointer_tap(311,374);advance(200,false);CHECK(sim_repair_calls==repairs);
     rx.state=SVC_APPS_RECEIVE_WAITING;simulator_apps_receive_set(rx,connection);advance(200,false);
-    test_pointer_tap(233,318);advance(200,false);
+    test_pointer_tap(311,374);advance(200,false);
     sim_repair_error=ESP_FAIL;test_pointer_tap(311,374);advance(200,false);
     CHECK(sim_repair_calls==repairs+1 && has_text(lv_screen_active(),_(LV_I18N_APPS_REPAIR_FAILED)));
     svc_apps_connection_get(&after);CHECK(after.bonded && after.connected);
@@ -698,7 +698,7 @@ void test_apps_transfer_visuals(void)
         CAPTURE("apps_pairing");
         connection=(svc_apps_connection_t){.bonded=true,.connected=true,.authenticated=true};
         simulator_apps_receive_set(rx,connection);advance(200,false);
-        test_pointer_tap(233,318);advance(200,false);
+        test_pointer_tap(311,374);advance(200,false);
         CHECK(visible_text(screen,_(LV_I18N_APPS_REPAIR_CONFIRM)));
         lv_obj_t *cancel=lv_obj_get_parent(visible_label(screen,_(LV_I18N_TRANSFER_CANCEL)));
         lv_obj_t *confirm=lv_obj_get_parent(visible_label(screen,_(LV_I18N_MENU_CONFIRM)));
@@ -711,8 +711,8 @@ void test_apps_transfer_visuals(void)
         test_pointer_tap(155,374);advance(200,false);
         CHECK(!visible_text(screen,_(LV_I18N_APPS_REPAIR_CONFIRM)));
         cancel=lv_obj_get_child(screen,5);
-        CHECK(lv_obj_get_width(cancel)==160&&lv_obj_get_height(cancel)==56);
-        lv_obj_get_coords(cancel,&a);CHECK(a.x1==153&&a.y1==346);
+        CHECK(lv_obj_get_width(cancel)==140&&lv_obj_get_height(cancel)==56);
+        lv_obj_get_coords(cancel,&a);CHECK(a.x1==85&&a.y1==346);
         CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(cancel,0))==lv_color_to_u32(lv_color_hex(0x70362c)));
         rx.state=SVC_APPS_RECEIVE_DATA;rx.total=100;rx.received=44;
         simulator_apps_receive_set(rx,connection);advance(200,false);

@@ -17,6 +17,15 @@ static esp_event_handler_t event_handler;
 static void *event_arg;
 static int brightness = 100, volume = 50;
 static char language[3] = "zh";
+static svc_settings_action_t actions[SVC_GESTURE_COUNT]={0,1,2};
+svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture) { return actions[gesture]; }
+esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action)
+{
+    if ((unsigned)gesture>=SVC_GESTURE_COUNT || (unsigned)action>=SVC_ACTION_COUNT) return ESP_ERR_INVALID_ARG;
+    for (unsigned i=0;i<SVC_GESTURE_COUNT;i++)
+        if (i!=(unsigned)gesture && action!=SVC_ACTION_NONE && actions[i]==action) actions[i]=SVC_ACTION_NONE;
+    actions[gesture]=action; return ESP_OK;
+}
 static asset_store_t directory;
 static svc_ota_status_t ota;
 
@@ -43,6 +52,7 @@ esp_err_t svc_settings_language_set(const char *code)
 }
 esp_err_t svc_settings_reset(void)
 {
+    for(unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=(svc_settings_action_t)i;
     brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
 }
 esp_err_t svc_power_battery_get(svc_battery_t *out)

@@ -1,5 +1,6 @@
 #include "ui_modal.h"
 #include "ui_helpers.h"
+#include "ui_icons.h"
 
 lv_obj_t *ui_modal_overlay_create(lv_obj_t *parent)
 {
@@ -46,6 +47,45 @@ ui_modal_buttons_t ui_modal_buttons_create(lv_obj_t *root,
     widgets.cancel = modal_button(root, LV_I18N_TRANSFER_CANCEL,
         UI_MODAL_CANCEL_COLOR, primary_on_left ? 78 : -78, cancel_cb, user_data);
     return widgets;
+}
+
+ui_modal_t ui_modal_settings_confirm_create(lv_obj_t *parent,
+    lv_i18n_key_t title_key, const char *name, lv_i18n_key_t detail_key,
+    lv_i18n_key_t primary_key, lv_event_cb_t primary_cb,
+    lv_event_cb_t cancel_cb, void *user_data)
+{
+    ui_modal_t w = ui_modal_confirm_create(parent, title_key, name, detail_key,
+        primary_key, 0xA53E48, primary_cb, cancel_cb, user_data);
+    lv_obj_set_style_bg_color(w.root, lv_color_hex(0x101418), 0);
+    lv_obj_set_style_bg_opa(w.root, LV_OPA_COVER, 0);
+    lv_obj_t *symbol = lv_label_create(w.root);
+    lv_label_set_text(symbol, UI_ICON_WARNING);
+    lv_obj_set_style_text_font(symbol, &ui_font_settings60, 0);
+    lv_obj_set_style_text_color(symbol, lv_color_hex(0xE6C274), 0);
+    lv_obj_align(symbol, LV_ALIGN_TOP_MID, 0, 79);
+    ui_apply_font(w.title, UI_FONT_ROLE_MENU_ITEM);
+    ui_i18n_tag(w.title, title_key, UI_FONT_ROLE_MENU_ITEM);
+    lv_obj_set_size(w.title, 350, 42);
+    lv_obj_align(w.title, LV_ALIGN_TOP_MID, 0, 158);
+    lv_obj_set_size(w.name, 300, 36);
+    lv_obj_align(w.name, LV_ALIGN_TOP_MID, 0, 205);
+    if (!name) lv_obj_add_flag(w.name, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_width(w.detail, 320);
+    lv_obj_set_style_text_color(w.detail, lv_color_hex(0x999FA9), 0);
+    lv_obj_align(w.detail, LV_ALIGN_TOP_MID, 0, name ? 252 : 219);
+    lv_obj_t *buttons[] = {w.cancel, w.primary};
+    for (unsigned i = 0; i < 2; ++i) {
+        lv_obj_set_size(buttons[i], 140, 58);
+        lv_obj_align(buttons[i], LV_ALIGN_TOP_MID, i ? 78 : -78, 316);
+        lv_obj_set_style_radius(buttons[i], 22, 0);
+        lv_obj_set_style_bg_color(buttons[i], lv_color_hex(i ? 0xA53E48 : 0x15171A), 0);
+        lv_obj_set_style_bg_color(buttons[i], lv_color_hex(0x34373C), LV_STATE_PRESSED);
+        lv_obj_t *label = lv_obj_get_child(buttons[i], 0);
+        ui_apply_font(label, UI_FONT_ROLE_BODY);
+        ui_i18n_tag(label, i ? primary_key : LV_I18N_TRANSFER_CANCEL, UI_FONT_ROLE_BODY);
+        lv_obj_center(label);
+    }
+    return w;
 }
 
 ui_modal_t ui_modal_confirm_create(lv_obj_t *parent,

@@ -85,9 +85,9 @@ SETTINGS_RESET,Factory reset,恢复出厂设置,設定をリセット,설정 초
 SETTINGS_CURRENT,Current,当前,現在,현재
 SETTINGS_SAVE_FAILED,Could not save,保存失败，请重试,保存できませんでした,저장 실패. 다시 시도하세요
 SETTINGS_RESET_TITLE,Reset settings?,恢复出厂设置？,設定をリセット？,설정을 초기화할까요?
-SETTINGS_RESET_DETAIL,"Reset brightness, volume and language. Keep images.","恢复亮度、音量和语言
-保留已存图片","明るさ・音量・言語を初期化
-画像は保持します","밝기·음량·언어 초기화
+SETTINGS_RESET_DETAIL,"Reset settings and controls. Keep images.","恢复设置和交互映射
+保留已存图片","設定と操作を初期化
+画像は保持します","설정과 조작 초기화
 이미지는 유지합니다"
 SETTINGS_RESET_CONFIRM,Reset,确认恢复,リセット,초기화
 SETTINGS_RESET_FAILED,Reset failed. Try again.,恢复失败，请重试,リセットに失敗しました,초기화 실패. 다시 시도하세요
@@ -112,7 +112,7 @@ APPS_SEND_HINT,Send a package from your computer,请从电脑发送应用包,PC�
 APPS_CODE_HINT,Enter this code on your computer,在电脑上输入此代码,PCにこのコードを入力,컴퓨터에 이 코드를 입력하세요
 APPS_INSTALLED,App installed,应用安装完成,インストール完了,앱 설치 완료
 APPS_RETURN_HINT,Returning to your apps,即将返回应用大厅,アプリ広場に戻ります,앱 보관함으로 돌아갑니다
-APPS_BACK_HALL,Back to apps,返回应用大厅,アプリ広場へ,앱 보관함으로
+APPS_BACK_HALL,Back,返回,戻る,돌아가기
 APPS_RECEIVING,Receiving app,正在接收应用,アプリを受信中,앱 수신 중
 APPS_VERIFYING,Checking package,正在校验应用,アプリを検証中,앱 검증 중
 APPS_KEEP_OPEN,Keep the badge nearby,请保持设备连接,接続を維持してください,기기를 가까이 두세요
@@ -122,7 +122,7 @@ APPS_INTERRUPTED,Transfer interrupted,传输已中断,転送が中断されま�
 APPS_TIMEOUT,Receive timed out,接收已超时,受信タイムアウト,수신 시간 초과
 APPS_RETRY_HINT,Go back and tap + to retry,返回后点击加号重试,戻って＋から再試行,돌아가서 ＋로 다시 시도하세요
 APPS_CLOSE_FAILED,Could not close Bluetooth · Try again,蓝牙关闭失败，请重试,終了できません・再試行,블루투스 종료 실패 · 다시 시도
-APPS_REPAIR,Pair again,重新配对,再ペアリング,다시 페어링
+APPS_REPAIR,Retry,重试,再試行,재시도
 APPS_REPAIR_CONFIRM,Replace paired device?,更换配对设备？,接続端末を変更しますか？,페어링 기기를 변경할까요?
 APPS_REPAIR_DETAIL,Remove Bluetooth pairing only,仅删除蓝牙配对记录,Bluetoothのペアリングのみ削除,Bluetooth 페어링만 삭제합니다
 APPS_REPAIR_FAILED,Pairing reset failed · Try again,配对重置失败，请重试,ペアリング解除失敗・再試行,페어링 초기화 실패 · 다시 시도
@@ -135,3 +135,12 @@ APPS_REMOTE_DELETE,Phone requests deletion,手机请求删除,スマホから削
 APPS_REMOTE_INSTALL,Allow app installation,允许安装应用,アプリのインストールを許可,앱 설치 허용
 APPS_REMOTE_TIMEOUT,Request cancelled,请求已取消,要求がキャンセルされました,요청이 취소되었습니다
 APPS_REMOTE_INSTALL_HINT,Continue transfer on your device,在电脑或手机上继续传输,端末で転送を続けてください,기기에서 전송을 계속하세요
+SETTINGS_INTERACTION,Controls,交互设置,操作設定,조작 설정
+INTERACTION_DOUBLE,Double press,双击按键,ボタンを2回押す,버튼 두 번 누르기
+INTERACTION_LONG,Hold button,长按按键,ボタンを長押し,버튼 길게 누르기
+INTERACTION_HOLD,Hold Home,长按主页,ホームを長押し,홈 길게 누르기
+INTERACTION_DELETE,Delete image,删除图片,画像を削除,이미지 삭제
+INTERACTION_LOCK,Lock screen,锁屏,画面ロック,화면 잠금
+INTERACTION_GIF,Open GIF,切换 GIF,GIFを開く,GIF 열기
+INTERACTION_UNLOCK_HINT,Hold the button to unlock,锁屏后长按按键解锁,解除はボタンを長押し,버튼을 길게 눌러 잠금 해제
+INTERACTION_NONE,Unbound,未绑定,未割り当て,미지정

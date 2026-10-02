@@ -1,0 +1,40 @@
+I (536) esp_psram: SPI SRAM memory test OK
+I (545) cpu_start: Pro cpu start user code
+I (545) cpu_start: cpu freq: 240000000 Hz
+I (545) app_init: Application information:
+I (546) app_init: Project name:     wasm_host_probe
+I (546) app_init: App version:      5ca03ca
+I (546) app_init: Compile time:     Sep 29 2026 22:30:06
+I (546) app_init: ELF file SHA256:  c5152d481...
+I (546) app_init: ESP-IDF:          v6.1
+I (546) efuse_init: Min chip rev:     v0.0
+I (546) efuse_init: Max chip rev:     v0.99 
+I (546) efuse_init: Chip rev:         v0.2
+I (547) heap_init: Initializing. RAM available for dynamic allocation:
+I (547) heap_init: At 3FC994F0 len 00050220 (320 KiB): RAM
+I (547) heap_init: At 3FCE9710 len 00005724 (21 KiB): RAM
+I (547) heap_init: At 600FE000 len 00001FE8 (7 KiB): RTCRAM
+I (547) esp_psram: Adding pool of 7936K of PSRAM memory to heap allocator
+I (548) esp_psram: Adding pool of 12K of PSRAM memory gap generated due to end address alignment of drom to the heap allocator
+I (548) spi_flash: detected chip: winbond
+I (548) spi_flash: flash io: qio
+I (549) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+I (550) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+I (550) main_task: Started on CPU0
+I (550) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+I (551) main_task: Calling app_main()
+PROBE,config,platform=esp32s3,mode=classic,wamr=2.4.5,metering=1,memprot=1
+PROBE,heap,tag=before,int_free=311823,int_largest=262144,psram_free=8136252,psram_largest=7995392,stack_min=14864
+PROBE,case,name=hello,pass=1,ret=43,host_calls=1,elapsed_us=8964
+PROBE,case,name=invalid_module,pass=1
+PROBE,trap,name=oob,detail=Exception: out of bounds memory access
+PROBE,case,name=oob,pass=1,ret=0,host_calls=0,elapsed_us=1506
+PROBE,case,name=grow_huge,pass=1,ret=-1,host_calls=0,elapsed_us=760
+PROBE,trap,name=spin_pure,detail=Exception: instruction limit exceeded
+PROBE,case,name=spin_pure,pass=1,ret=0,host_calls=0,elapsed_us=14815
+PROBE,trap,name=spin_calls,detail=Exception: instruction limit exceeded
+PROBE,case,name=spin_calls,pass=1,ret=0,host_calls=20000,elapsed_us=43391
+PROBE,cycles,count=50,pass=1,alloc_before=20,alloc_after=20,peak_bytes=207806
+PROBE,heap,tag=after,int_free=311719,int_largest=262144,psram_free=8136252,psram_largest=7995392,stack_min=14112
+PROBE,summary,pass=1,failures=0,alloc_bytes=0,alloc_count=0
+I (3674) main_task: Returned from app_main()

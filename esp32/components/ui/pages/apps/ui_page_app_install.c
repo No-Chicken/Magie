@@ -178,10 +178,11 @@ static void poll(lv_timer_t *timer)
         else lv_label_set_text(s_value,"");
     }
     lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,s_confirm_repair ? 259 : pairing ? 306 : can_repair ? 264 : 322);
-    lv_obj_set_size(s_action,s_confirm_repair ? 140 : 160,56);
-    lv_obj_align(s_action,LV_ALIGN_BOTTOM_MID,s_confirm_repair ? -78 : 0,-64);
-    lv_obj_set_size(s_repair,s_confirm_repair ? 140 : 160,s_confirm_repair ? 56 : 40);
-    lv_obj_align(s_repair,s_confirm_repair ? LV_ALIGN_BOTTOM_MID : LV_ALIGN_TOP_MID,s_confirm_repair ? 78 : 0,s_confirm_repair ? -64 : 298);
+    bool two_buttons = can_repair && !pairing;
+    lv_obj_set_size(s_action,140,56);
+    lv_obj_align(s_action,LV_ALIGN_BOTTOM_MID,two_buttons ? -78 : 0,-64);
+    lv_obj_set_size(s_repair,140,56);
+    lv_obj_align(s_repair,LV_ALIGN_BOTTOM_MID,78,-64);
     if (s_confirm_repair) {
         lv_label_set_text(s_title,_(LV_I18N_APPS_REPAIR_CONFIRM));
         lv_label_set_text(s_detail,_(s_repair_failed ? LV_I18N_APPS_REPAIR_FAILED : LV_I18N_APPS_REPAIR_DETAIL));

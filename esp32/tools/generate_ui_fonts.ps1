@@ -47,14 +47,20 @@ if ($IconFont) {
     foreach ($size in @(28, 48, 60)) {
         Invoke-FontConverter @(
             "--font", $IconFont, "--size", "$size", "--bpp", "4", "--format", "lvgl",
-            "-r", "0xe618-0xe61d", "--no-compress", "--no-prefilter",
+            "-r", "0xe618-0xe61d,0xe621", "--no-compress", "--no-prefilter",
             "--lv-include", "lvgl.h", "--lv-font-name", "ui_font_settings$size",
             "-o", (Join-Path $fontDir "ui_font_settings$size.c")
         )
     }
     Invoke-FontConverter @(
+        "--font", $IconFont, "--size", "60", "--bpp", "4", "--format", "lvgl",
+        "-r", "0xe618-0xe61d,0xe61f,0xe621", "--no-compress", "--no-prefilter",
+        "--lv-include", "lvgl.h", "--lv-font-name", "ui_font_iconfont60",
+        "-o", (Join-Path $fontDir "ui_font_iconfont60.c")
+    )
+    Invoke-FontConverter @(
         "--font", $IconFont, "--size", "96", "--bpp", "4", "--format", "lvgl",
-        "-r", "0xe603,0xe60d-0xe615", "--no-compress", "--no-prefilter",
+        "-r", "0xe603,0xe60d-0xe615,0xe61e", "--no-compress", "--no-prefilter",
         "--lv-include", "lvgl.h", "--lv-font-name", "ui_font_iconfont96",
         "-o", (Join-Path $fontDir "ui_font_iconfont96.c")
     )

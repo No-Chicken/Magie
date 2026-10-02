@@ -1,10 +1,14 @@
 /*******************************************************************************
  * Size: 96 px
  * Bpp: 4
- * Iconfont subset: size 96, 4 bpp; includes U+E61E application loading glyph.
+ * Opts: --font C:/projects/SquareLine_Projects/Ebadge/assets/iconfont.ttf --size 96 --bpp 4 --format lvgl -r 0xe603,0xe60d-0xe615,0xe61e --no-compress --no-prefilter --lv-include lvgl.h --lv-font-name ui_font_iconfont96 -o C:\projects\Git_Projects\EEBadge\esp32\components\ui\fonts\ui_font_iconfont96.c
  ******************************************************************************/
 
+#ifdef LV_LVGL_H_INCLUDE_SIMPLE
 #include "lvgl.h"
+#else
+#include "lvgl.h"
+#endif
 
 #ifndef UI_FONT_ICONFONT96
 #define UI_FONT_ICONFONT96 1
@@ -5288,4 +5292,3 @@ lv_font_t ui_font_iconfont96 = {
 
 
 #endif /*#if UI_FONT_ICONFONT96*/
-

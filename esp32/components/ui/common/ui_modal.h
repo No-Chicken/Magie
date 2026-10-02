@@ -35,3 +35,9 @@ ui_modal_t ui_modal_confirm_create(lv_obj_t *parent,
     lv_i18n_key_t title_key, const char *name, lv_i18n_key_t detail_key,
     lv_i18n_key_t primary_key, uint32_t primary_color,
     lv_event_cb_t primary_cb, lv_event_cb_t cancel_cb, void *user_data);
+
+/* 与恢复出厂设置一致的实色确认页；name 为 NULL 时不占用名称行。 */
+ui_modal_t ui_modal_settings_confirm_create(lv_obj_t *parent,
+    lv_i18n_key_t title_key, const char *name, lv_i18n_key_t detail_key,
+    lv_i18n_key_t primary_key, lv_event_cb_t primary_cb,
+    lv_event_cb_t cancel_cb, void *user_data);

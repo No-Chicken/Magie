@@ -230,8 +230,10 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 
 ## 共用弹窗与图标（2026-10-02）
 
-`common/ui_modal.h` 提供主页素材删除面板沿用的黑色192透明度全屏遮罩。`ui_modal_overlay_create`用于自定义内容，`ui_modal_buttons_create`提供等宽140×56、间距16的操作行，`ui_modal_confirm_create`组合标题、应用名、说明与确认/取消。主页素材选择删除、应用删除、手机操作确认共用这些工厂。业务回调、忙碌状态、token、关闭时机仍由调用页面负责；模板不直接调用服务。动态说明改变时同步更新i18n tag，避免切换语言后恢复成初始说明。
+`common/ui_modal.h` 提供主页素材删除面板沿用的黑色192透明度全屏遮罩。`ui_modal_overlay_create`用于自定义内容，`ui_modal_buttons_create`提供等宽140×56、间距16的操作行，`ui_modal_confirm_create`组合标题、应用名、说明与确认/取消。主页素材选择删除和手机操作确认使用这些工厂。应用大厅删除与恢复出厂设置共用 `ui_modal_settings_confirm_create`：实色背景、60px 警告图标、标题与说明，140×58 的左右按钮；仅应用删除显示应用名。业务回调、忙碌状态、token、关闭时机仍由调用页面负责；模板不直接调用服务。动态说明改变时同步更新i18n tag，避免切换语言后恢复成初始说明。
 
 图标由产品设计方统一在Figma设计，经iconfont/TTF导出C字体。新增图标需求先反馈设计方，不擅自用手绘、emoji或其他图标库替代。应用添加使用其提供的U+E61F、`ui_font_iconfont60`，导入时仅调整LVGL include路径；码点名称位于`fonts/ui_icons.h`。
 
 大厅封面用可点击容器承接事件、内部`lv_image`显示像素；支持SDK提交210×210、≤64KiB单帧PNG，打包时生成210/150RGB565，两者均受包签名保护。原始PNG和商店宣传素材仍可由开发者上传商店；设备不在每次滑动中解析PNG。
+
+交互设置位于 `ui_menu_settings.c`：操作列表和动作选择共用现有列表/左右返回/下拉 Home。设置图标使用 U+E621，映射值由 `svc_settings_action_get/set` 持有，UI 不维护第二份设置。`ui_page_home.c` 将三种主页输入分发到已有动作，锁屏状态优先走固定长按解锁。

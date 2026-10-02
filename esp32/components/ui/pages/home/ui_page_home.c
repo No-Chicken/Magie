@@ -13,6 +13,7 @@
 
 #include "esp_log.h"
 #include "svc_assets.h"
+#include "svc_settings.h"
 
 static const char *TAG = "ui_page_home";
 
@@ -21,6 +22,7 @@ static const char *TAG = "ui_page_home";
 static lv_obj_t *s_sheet;
 static lv_obj_t *s_screen;
 static bool s_open_transfer_pending;
+static void home_action(svc_settings_gesture_t gesture);
 bool ui_page_home_transfer_pending(void) { return s_open_transfer_pending; }
 static lv_obj_t *s_lock_layer, *s_lock_badge, *s_lock_icon;
 static bool s_locked;
@@ -381,7 +383,7 @@ esp_err_t ui_page_home_delete_current_wallpaper(void)
     return ESP_OK;
 }
 
-/* 长按抽屉视口进入 GIF 页，使用 push 保留返回路径。
+/* 长按抽屉视口执行用户映射（默认进入 GIF）。
    抽屉打开或拖动中不触发；视口覆盖 screen，长按回调须挂在视口上。 */
 static void long_press_cb(lv_event_t *e)
 {
@@ -393,7 +395,7 @@ static void long_press_cb(lv_event_t *e)
     }
     lv_indev_t *indev = lv_indev_active();
     if (indev) lv_indev_wait_release(indev);
-    lv_lib_pm_push("gif");
+    home_action(SVC_GESTURE_HOME_HOLD);
 }
 
 static void menu_home(void)
@@ -487,6 +489,18 @@ static void picker_closed(uint16_t index, bool changed)
     if (s_sheet) rebuild_wallpapers(index);
 }
 
+static void home_action(svc_settings_gesture_t gesture)
+{
+    switch (svc_settings_action_get(gesture)) {
+    case SVC_ACTION_DELETE_IMAGE:
+        ui_asset_picker_open(ASSET_KIND_IMAGE, s_wallpaper_idx, picker_closed);
+        break;
+    case SVC_ACTION_LOCK_SCREEN: lock_toggle(); break;
+    case SVC_ACTION_SHOW_GIF: lv_lib_pm_push("gif"); break;
+    default: break;
+    }
+}
+
 static void on_notify(int id, const void *data)
 {
     if (id == UI_NOTIFY_KEY_SHORT || id == UI_NOTIFY_KEY_DOUBLE || id == UI_NOTIFY_KEY_LONG) {
@@ -504,8 +518,7 @@ static void on_notify(int id, const void *data)
             if (!ui_menu_host_back() && !lv_lib_sheet_is_home(s_sheet))
                 lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_HOME, true);
         } else if (lv_lib_sheet_is_home(s_sheet) && !s_open_transfer_pending) {
-            if (id == UI_NOTIFY_KEY_LONG) lock_toggle();
-            else ui_asset_picker_open(ASSET_KIND_IMAGE, s_wallpaper_idx, picker_closed);
+            home_action(id == UI_NOTIFY_KEY_LONG ? SVC_GESTURE_KEY_LONG : SVC_GESTURE_KEY_DOUBLE);
         }
         return;
     }

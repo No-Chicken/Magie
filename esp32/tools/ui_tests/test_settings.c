@@ -25,6 +25,8 @@ static int lock_depth, commits, open_error, set_error, commit_error;
 static char stored[16];
 static bool have_stored, write_then_fail;
 static int stored_brightness=37, stored_volume=64;
+static int32_t stored_actions;
+static bool have_actions;
 static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static void vSemaphoreDelete(SemaphoreHandle_t h) { (void)h; }
 static void xSemaphoreTake(SemaphoreHandle_t h, unsigned timeout) { (void)h; (void)timeout; CHECK(lock_depth==0); lock_depth++; }
@@ -44,6 +46,7 @@ static esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)
     (void)h;
     if(!strcmp(key,"brightness")) *out=stored_brightness;
     else if(!strcmp(key,"volume")) *out=stored_volume;
+    else if(!strcmp(key,"interactions") && have_actions) *out=stored_actions;
     else return ESP_ERR_NOT_FOUND;
     return ESP_OK;
 }
@@ -53,6 +56,7 @@ static esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t value)
     if(set_error) return set_error;
     if(!strcmp(key,"brightness")) stored_brightness=value;
     else if(!strcmp(key,"volume")) stored_volume=value;
+    else if(!strcmp(key,"interactions")) { stored_actions=value; have_actions=true; }
     else CHECK(false);
     return ESP_OK;
 }
@@ -96,6 +100,35 @@ static void reboot_service(void)
 int main(void)
 {
     CHECK(svc_init()==ESP_OK);
+    for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==i);
+    CHECK(svc_settings_action_set(SVC_GESTURE_KEY_DOUBLE,SVC_ACTION_LOCK_SCREEN)==ESP_OK);
+    CHECK(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE); /* 未绑定的持久化 ID */
+    reboot_service(); CHECK(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_LOCK_SCREEN);
+    CHECK(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE);
+    int action_commits=commits;
+    CHECK(svc_settings_action_set(SVC_GESTURE_KEY_DOUBLE,SVC_ACTION_LOCK_SCREEN)==ESP_OK && commits==action_commits);
+    CHECK(svc_settings_action_set(SVC_GESTURE_COUNT,SVC_ACTION_LOCK_SCREEN)==ESP_ERR_INVALID_ARG);
+    CHECK(svc_settings_action_set(SVC_GESTURE_KEY_DOUBLE,SVC_ACTION_COUNT)==ESP_ERR_INVALID_ARG);
+    open_error=ESP_FAIL;
+    CHECK(svc_settings_action_set(SVC_GESTURE_KEY_LONG,SVC_ACTION_SHOW_GIF)==ESP_FAIL); open_error=0;
+    set_error=ESP_FAIL;
+    CHECK(svc_settings_action_set(SVC_GESTURE_KEY_LONG,SVC_ACTION_SHOW_GIF)==ESP_FAIL); set_error=0;
+    commit_error=ESP_FAIL;
+    CHECK(svc_settings_action_set(SVC_GESTURE_KEY_LONG,SVC_ACTION_SHOW_GIF)==ESP_FAIL); commit_error=0;
+    CHECK(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE);
+    CHECK(svc_settings_action_get(SVC_GESTURE_HOME_HOLD)==SVC_ACTION_SHOW_GIF);
+    stored_actions=0x040100; reboot_service();
+    for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==i);
+    CHECK(svc_settings_action_set(SVC_GESTURE_HOME_HOLD,SVC_ACTION_DELETE_IMAGE)==ESP_OK);
+    CHECK(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_NONE);
+    reboot_service();
+    CHECK(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_NONE);
+    CHECK(svc_settings_action_set(SVC_GESTURE_HOME_HOLD,SVC_ACTION_NONE)==ESP_OK);
+    reboot_service();
+    CHECK(svc_settings_action_get(SVC_GESTURE_HOME_HOLD)==SVC_ACTION_NONE);
+    stored_actions=0x010101; reboot_service();
+    CHECK(svc_settings_action_get(0)==SVC_ACTION_LOCK_SCREEN);
+    CHECK(svc_settings_action_get(1)==SVC_ACTION_NONE && svc_settings_action_get(2)==SVC_ACTION_NONE);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
     CHECK(svc_settings_brightness_get()==37 && svc_settings_volume_get()==64);
     CHECK(svc_settings_language_set("zh")==ESP_OK);
@@ -150,6 +183,7 @@ int main(void)
     persist_cb(NULL);
     reboot_service();
     CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
+    for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==i);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
     CHECK(svc_settings_language_set("ko")==ESP_OK);
     brightness_error=ESP_FAIL;

@@ -1,0 +1,12 @@
+1: PROBE,config,platform=host,mode=classic,wamr=2.4.5,metering=1,memprot=na
+1: PROBE,case,name=hello,pass=1,ret=43,host_calls=1,elapsed_us=230
+1: PROBE,case,name=invalid_module,pass=1
+1: PROBE,trap,name=oob,detail=Exception: out of bounds memory access
+1: PROBE,case,name=oob,pass=1,ret=0,host_calls=0,elapsed_us=133
+1: PROBE,case,name=grow_huge,pass=1,ret=-1,host_calls=0,elapsed_us=55
+1: PROBE,trap,name=spin_pure,detail=Exception: instruction limit exceeded
+1: PROBE,case,name=spin_pure,pass=1,ret=0,host_calls=0,elapsed_us=483
+1: PROBE,trap,name=spin_calls,detail=Exception: instruction limit exceeded
+1: PROBE,case,name=spin_calls,pass=1,ret=0,host_calls=20000,elapsed_us=1489
+1: PROBE,cycles,count=50,pass=1,alloc_before=32,alloc_after=32,peak_bytes=209994
+1: PROBE,summary,pass=1,failures=0,alloc_bytes=0,alloc_count=0

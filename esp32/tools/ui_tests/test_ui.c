@@ -19,6 +19,7 @@
 #include "ui_notify.h"
 #include "ui_language.h"
 #include "svc_settings.h"
+#include "ui_asset_picker.h"
 #include "home/ui_page_home.h"
 #include "system/ui_page_charge.h"
 void test_dispatch_charger(bool usb, bool charging);
@@ -56,6 +57,7 @@ static unsigned settings_resets;
 esp_err_t svc_settings_reset(void)
 {
     if (reset_save_fails) return ESP_FAIL;
+    for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
     svc_settings_brightness_set(100); svc_settings_volume_set(50);
     saved_language="en"; settings_resets++; return ESP_OK;
 }
@@ -291,6 +293,7 @@ static lv_obj_t *find_text(lv_obj_t *parent, const char *text)
 static void tap_text(const char *text)
 {
     lv_obj_t *label=find_text(host(),text); assert(label);
+    lv_obj_scroll_to_view(lv_obj_get_parent(label),LV_ANIM_OFF); tick(80);
     lv_obj_update_layout(label);
     lv_area_t a; lv_obj_get_coords(label,&a);
     tap((a.x1+a.x2)/2,(a.y1+a.y2)/2);
@@ -554,6 +557,69 @@ static void test_ota_pairing_display(void)
     tap(233,398);
     ui_page_home.destroy();lv_obj_clean(screen);
     puts("PASS OTA first-pair window, six-digit PIN refresh, authentication and bounded timeout");
+}
+
+static void test_interaction_controls(void)
+{
+    extern bool test_action_save_fails;
+    lv_lib_pm_init();
+    assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    assert(lv_lib_pm_register(&fake_gif)==ESP_OK);
+    assert(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK); tick(300);
+    const lv_i18n_lang_t langs[]={LV_I18N_LANG_ZH,LV_I18N_LANG_EN,LV_I18N_LANG_JA,LV_I18N_LANG_KO};
+    const char *names[]={"zh","en","ja","ko"};
+    for(unsigned i=0;i<4;i++) {
+        lv_i18n_set_lang(langs[i]);
+        sheet=lv_obj_get_child(lv_screen_active(),0);
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false);tick(100);
+        assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK);tick(100);
+        char path[128];
+        snprintf(path,sizeof(path),"build/ui_tests/settings_controls_%s.bmp",names[i]);test_round_snapshot(path);
+        tap_text(_(LV_I18N_SETTINGS_INTERACTION));
+        snprintf(path,sizeof(path),"build/ui_tests/interaction_%s.bmp",names[i]);test_round_snapshot(path);
+        tap_text(_(LV_I18N_INTERACTION_DOUBLE));
+        test_action_save_fails=true;
+        tap_text(_(LV_I18N_INTERACTION_GIF));
+        assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_DELETE_IMAGE);
+        assert(find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
+        test_action_save_fails=false;
+        tap_text(_(LV_I18N_INTERACTION_LOCK));
+        assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_LOCK_SCREEN);
+        snprintf(path,sizeof(path),"build/ui_tests/interaction_action_%s.bmp",names[i]);test_round_snapshot(path);
+        swipe_horizontal(360,100,240);
+        assert(find_text(host(),_(LV_I18N_INTERACTION_LOCK)));
+        assert(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE);
+        assert(find_text(host(),_(LV_I18N_INTERACTION_NONE)));
+        snprintf(path,sizeof(path),"build/ui_tests/interaction_conflict_%s.bmp",names[i]);test_round_snapshot(path);
+        drag_down();assert(lv_lib_sheet_is_home(sheet));
+        svc_settings_action_set(SVC_GESTURE_KEY_DOUBLE,SVC_ACTION_DELETE_IMAGE);
+    }
+    /* 逐一执行三种输入的全部动作，验证重映射真正改变主页行为。 */
+    for(int gesture=0;gesture<SVC_GESTURE_COUNT;gesture++) for(int action=0;action<SVC_ACTION_COUNT;action++) {
+        assert(svc_settings_action_set(gesture,action)==ESP_OK);
+        if(gesture==SVC_GESTURE_HOME_HOLD) {
+            touch(233,233,true);
+            for(unsigned t=0;t<750;t+=30) touch(233,233,true);
+            touch(233,233,false);tick(300);
+        } else { ui_page_home.on_notify(gesture==SVC_GESTURE_KEY_DOUBLE?UI_NOTIFY_KEY_DOUBLE:UI_NOTIFY_KEY_LONG,NULL);tick(300); }
+        if(action==SVC_ACTION_LOCK_SCREEN) {
+            assert(ui_page_home_is_locked());
+            ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL);tick(800);
+            assert(!ui_page_home_is_locked());
+        } else if(action==SVC_ACTION_DELETE_IMAGE) {
+            assert(ui_asset_picker_active());
+            ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL);tick(100);assert(!ui_asset_picker_active());
+        } else if(action==SVC_ACTION_NONE) {
+            assert(!ui_asset_picker_active() && !ui_page_home_is_locked());
+            assert(!strcmp(lv_lib_pm_current(),"home"));
+        } else {
+            assert(!strcmp(lv_lib_pm_current(),"gif"));
+            lv_lib_pm_pop();tick(400);
+        }
+    }
+    for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
+    ui_page_home.destroy();lv_obj_clean(lv_screen_active());tick(100);
+    puts("PASS interaction selection/save failure, twelve Home mappings and conflict clearing, fixed unlock, Back and four-language screenshots");
 }
 
 static void test_ota_transfer_visuals(void)
@@ -1136,6 +1202,7 @@ int main(void)
     puts("PASS factory reset refreshes existing quick-panel brightness and volume sliders");
     test_search_timeout();
     test_ota_pairing_display();
+    test_interaction_controls();
     test_home_held_touch();
     test_charge_navigation();
     test_transfer_event_protection();

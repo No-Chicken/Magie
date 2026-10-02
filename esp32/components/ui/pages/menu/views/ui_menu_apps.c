@@ -529,9 +529,9 @@ static esp_err_t build(lv_obj_t *parent)
     lv_obj_set_style_arc_color(s_fill, lv_color_hex(0x389bff), LV_PART_INDICATOR);
     lv_obj_set_style_arc_opa(s_fill, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_remove_flag(s_fill, LV_OBJ_FLAG_CLICKABLE);
-    ui_modal_t dialog = ui_modal_confirm_create(parent,
+    ui_modal_t dialog = ui_modal_settings_confirm_create(parent,
         LV_I18N_APPS_DELETE_CONFIRM, "", LV_I18N_APPS_DELETE_DATA,
-        LV_I18N_ASSET_DELETE, UI_MODAL_DANGER_COLOR, confirm_delete, cancel_delete, NULL);
+        LV_I18N_ASSET_DELETE, confirm_delete, cancel_delete, NULL);
     s_confirm=dialog.root;s_confirm_title=dialog.name;s_confirm_hint=dialog.detail;
     s_confirm_cancel=dialog.cancel;s_confirm_delete=dialog.primary;
     lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);

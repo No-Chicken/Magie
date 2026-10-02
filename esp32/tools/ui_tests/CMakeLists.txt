@@ -98,6 +98,7 @@ target_include_directories(power_service_tests PRIVATE shims
     ${REPO}/components/svc/include ${REPO}/components/bsp_eebadge/include)
 
 add_executable(asset_picker_tests test_asset_picker.c
+    ${UI}/fonts/ui_font_settings60.c
     ${UI}/pages/gif/ui_page_gif.c ${UI}/common/lv_lib_pm.c
     ${UI}/common/ui_asset_picker.c ${UI}/common/ui_modal.c ${UI}/common/ui_helpers.c
     ${UI}/common/lv_i18n.c ${UI}/fonts/ui_fonts.c
@@ -194,6 +195,8 @@ file(READ "${SETTINGS_SOURCE}" SETTINGS_CODE)
 string(REGEX REPLACE "#include[^\n]*\n" "" SETTINGS_CODE "${SETTINGS_CODE}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/settings_under_test.h" "${SETTINGS_CODE}")
 add_executable(settings_tests test_settings.c)
+set_source_files_properties(test_settings.c PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/settings_under_test.h")
 target_include_directories(settings_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}" "${REPO}/components/svc/include")
 if(MSVC)
     target_compile_options(app_draw_tests PRIVATE /utf-8 /W4 /WX /wd4996)
