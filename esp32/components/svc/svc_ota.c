@@ -15,6 +15,8 @@
 /* 素材 sink 的来源。走组件内部头而不是 include/svc_assets.h：sink 是协议层类型，
    公开头不该暴露它（svc 的 CMakeLists 把 ble_ota 放 PRIV_REQUIRES 就是为了这个）。*/
 #include "svc_assets_internal.h"
+#include "svc_apps_internal.h"
+#include "svc_apps.h"
 
 static const char *TAG = "svc_ota";
 
@@ -67,6 +69,7 @@ static void handle_discard_locked(void)
 
 static esp_err_t sink_begin(void *ctx, uint32_t total_len)
 {
+    svc_apps_stop(0);
     (void)ctx;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_started_us = esp_timer_get_time();
@@ -291,6 +294,9 @@ esp_err_t svc_ota_mark_valid(void)
 
 esp_err_t svc_ota_enable(void)
 {
+    if (svc_apps_owns_ble()) return ESP_ERR_INVALID_STATE;
+    esp_err_t management_close = svc_apps_management_close();
+    if (management_close != ESP_OK) return management_close;
     if (!ensure_ready()) {
         return ESP_ERR_NO_MEM;
     }
@@ -305,6 +311,7 @@ esp_err_t svc_ota_enable(void)
     const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT] = {
         [BLE_OTA_TARGET_APP]   = &s_sink,
         [BLE_OTA_TARGET_ASSET] = svc_assets_sink(),
+        [BLE_OTA_TARGET_PACKAGE] = NULL,
     };
 
     if (!sinks[BLE_OTA_TARGET_ASSET]) {
@@ -312,6 +319,13 @@ esp_err_t svc_ota_enable(void)
         return ESP_ERR_NO_MEM;
     }
     esp_err_t err = ble_ota_start(sinks);
+    if (err == ESP_OK) {
+        /* 本地进入升级页就是首次配对的物理授权；已绑定电脑沿用原密钥。 */
+        ble_ota_security_status_t security;
+        ble_ota_security_status_get(&security);
+        if (!security.bonded) err = ble_ota_pairing_open(120000);
+        if (err != ESP_OK) ble_ota_stop();
+    }
     if (err != ESP_OK) {
         state_set(SVC_OTA_STATE_FAILED, err);
         return err;
@@ -326,15 +340,13 @@ esp_err_t svc_ota_enable(void)
 
 esp_err_t svc_ota_disable(void)
 {
+    /* Platform owns the shared radio even when the OTA page is closed. */
+    if (svc_apps_owns_ble()) return ESP_OK;
     if (!ensure_ready()) {
         return ESP_ERR_NO_MEM;
     }
-    if (!ble_ota_is_enabled()) {
-        return ESP_OK;
-    }
-
-    /* ble_ota_stop() 内部会触发 sink 的 abort（如果正在传），所以这里不用自己
-       作废传输。 */
+    /* 即使已停广播，上次 stop 超时仍可能持有 host 和待清理资源。
+       stop 幂等，必须让重试完成清理；传输的 abort 也由它负责。 */
     esp_err_t err = ble_ota_stop();
 
     /* 关掉通道后回 IDLE，但 SUCCESS 要保住：启动分区已经切好了，用户还需要看到
@@ -379,6 +391,11 @@ esp_err_t svc_ota_status_get(svc_ota_status_t *out)
        的比较），而且它和上面几个字段之间没有「必须一起看到」的约束 —— UI 用它
        只是点亮一个连接图标。 */
     out->connected = ble_ota_is_connected();
+    ble_ota_security_status_t security;
+    ble_ota_security_status_get(&security);
+    out->pairing_open = security.pairing_open;
+    out->passkey_visible = security.passkey_visible;
+    out->passkey = security.passkey;
     return ESP_OK;
 }
 

@@ -1,0 +1,11 @@
+**/build*/
+**/__pycache__/
+*.log
+*.pyc
+*.exe
+*.obj
+*.lib
+*.pdb
+*.ilk
+*.exp
+*.pem

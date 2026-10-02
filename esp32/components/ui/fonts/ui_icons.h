@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 LV_FONT_DECLARE(ui_font_iconfont48);
+LV_FONT_DECLARE(ui_font_iconfont60);
 LV_FONT_DECLARE(ui_font_iconfont96);
 LV_FONT_DECLARE(ui_font_iconfont32);
 LV_FONT_DECLARE(ui_font_iconfont36);
@@ -42,6 +43,8 @@ LV_FONT_DECLARE(ui_font_iconfont128);
 #define UI_ICON_WEATHER     "\xEE\x98\x8D"  /* U+E60D */
 #define UI_ICON_UPGRADE     "\xEE\x98\x8E"  /* U+E60E */
 #define UI_ICON_TRANSFER    "\xEE\x98\x8F"  /* U+E60F */
+#define UI_ICON_APP_ADD "\xEE\x98\x9F" /* U+E61F, designer supplied */
+#define UI_ICON_APP_INSTALL "\xEE\x98\x9E"  /* U+E61E */
 #define UI_ICON_SEARCH      "\xEE\x98\x90"  /* U+E610 */
 #define UI_ICON_SETTINGS    "\xEE\x98\x91"  /* U+E611 */
 #define UI_ICON_FAILURE     "\xEE\x98\x92"  /* U+E612 */

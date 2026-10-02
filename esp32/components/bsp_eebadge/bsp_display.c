@@ -31,6 +31,12 @@
 #include "bsp_display.h"
 #include "bsp_private.h"
 #include "boards/board_select.h"
+#if CONFIG_TINYRT_PERFORMANCE
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include <inttypes.h>
+#endif
 
 #define BSP_LCD_QSPI_FREQ_HZ    (80 * 1000 * 1000)
 #define BSP_LCD_TEAR_TE_SYNC    (0)
@@ -51,6 +57,61 @@ static const char *TAG = "bsp_display";
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static uint8_t                 s_brightness = 0;
+#if CONFIG_TINYRT_PERFORMANCE && !BSP_LCD_TEAR_TE_SYNC
+/* FIFO order matches QSPI color-completion interrupts. Count one completed
+ * LVGL refresh only at its last chunk; this is bus telemetry, not optical FPS. */
+typedef struct { uint32_t bytes; bool last; } transfer_probe_t;
+static transfer_probe_t s_transfer_probe[32];
+static uint32_t s_probe_head,s_probe_tail,s_probe_chunks,s_probe_refreshes,s_probe_errors;
+static uint64_t s_probe_bytes;
+static portMUX_TYPE s_probe_mux=portMUX_INITIALIZER_UNLOCKED;
+static bool IRAM_ATTR probe_color_done(esp_lcd_panel_io_handle_t io,
+                                     esp_lcd_panel_io_event_data_t *event,void *ctx)
+{
+    (void)io;(void)event;
+    portENTER_CRITICAL_ISR(&s_probe_mux);
+    if(s_probe_tail!=s_probe_head){
+        const transfer_probe_t *p=&s_transfer_probe[s_probe_tail++%32];
+        s_probe_chunks++;s_probe_bytes+=p->bytes;if(p->last)s_probe_refreshes++;
+    } else s_probe_errors++;
+    portEXIT_CRITICAL_ISR(&s_probe_mux);
+    return esp_lv_adapter_display_notify_color_trans_done_from_isr((lv_display_t *)ctx);
+}
+static esp_err_t probe_draw(lv_display_t *disp,esp_lcd_panel_handle_t panel,
+                           int x1,int y1,int x2,int y2,const void *pixels,void *ctx)
+{
+    (void)ctx;
+    portENTER_CRITICAL(&s_probe_mux);
+    if(s_probe_head-s_probe_tail>=32){
+        s_probe_errors++;portEXIT_CRITICAL(&s_probe_mux);return ESP_ERR_NO_MEM;
+    }
+    s_transfer_probe[s_probe_head++%32]=(transfer_probe_t){
+        (uint32_t)(x2-x1)*(uint32_t)(y2-y1)*2,lv_display_flush_is_last(disp)};
+    portEXIT_CRITICAL(&s_probe_mux);
+    esp_err_t result=esp_lcd_panel_draw_bitmap(panel,x1,y1,x2,y2,pixels);
+    if(result!=ESP_OK){
+        /* Failed submission has no completion; only this LVGL producer writes head. */
+        portENTER_CRITICAL(&s_probe_mux);s_probe_head--;s_probe_errors++;portEXIT_CRITICAL(&s_probe_mux);
+    }
+    return result;
+}
+static void probe_report(void *unused)
+{
+    (void)unused;int64_t previous=esp_timer_get_time();
+    for(;;){
+        vTaskDelay(pdMS_TO_TICKS(10000));
+        int64_t current=esp_timer_get_time();
+        portENTER_CRITICAL(&s_probe_mux);
+        uint32_t chunks=s_probe_chunks,refreshes=s_probe_refreshes,errors=s_probe_errors;
+        uint64_t bytes=s_probe_bytes;
+        s_probe_chunks=s_probe_refreshes=s_probe_errors=0;s_probe_bytes=0;
+        portEXIT_CRITICAL(&s_probe_mux);
+        ESP_LOGI("PANEL_PERF","window_us=%" PRId64 " completed_refreshes=%lu chunks=%lu bytes=%" PRIu64 " errors=%lu",
+                 current-previous,(unsigned long)refreshes,(unsigned long)chunks,bytes,(unsigned long)errors);
+        previous=current;
+    }
+}
+#endif
 #if CONFIG_EEBADGE_HAS_TOUCH
 static esp_lcd_touch_handle_t  s_tp_handle = NULL;
 static lv_indev_t             *s_indev = NULL;
@@ -319,12 +380,22 @@ lv_display_t *bsp_display_start(void)
         .te_sync = ESP_LV_ADAPTER_TE_SYNC_DISABLED(),
 #endif
     };
+#if CONFIG_TINYRT_PERFORMANCE && !BSP_LCD_TEAR_TE_SYNC
+    if(esp_lv_adapter_set_default_display_idf_callback_registration_enabled(false)!=ESP_OK)return NULL;
+#endif
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
     if (!disp) {
         ESP_LOGE(TAG, "register display failed");
         return NULL;
     }
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+#if CONFIG_TINYRT_PERFORMANCE && !BSP_LCD_TEAR_TE_SYNC
+    const esp_lcd_panel_io_callbacks_t probe_callbacks={.on_color_trans_done=probe_color_done};
+    const esp_lv_adapter_draw_bitmap_callbacks_t probe_draw_callbacks={.custom_draw_bitmap=probe_draw};
+    if(esp_lcd_panel_io_register_event_callbacks(s_io_handle,&probe_callbacks,disp)!=ESP_OK ||
+       esp_lv_adapter_set_draw_bitmap_callbacks(disp,&probe_draw_callbacks,NULL)!=ESP_OK)return NULL;
+    if(xTaskCreate(probe_report,"panel_perf",3072,NULL,2,NULL)!=pdPASS)return NULL;
+#endif
 
     /* 直接渲染为面板所需的大端 RGB565，避免 flush 阶段整缓冲字节交换。 */
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);

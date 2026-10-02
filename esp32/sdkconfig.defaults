@@ -99,3 +99,10 @@ CONFIG_XPOWERS_CHIP_AXP2101=y
 
 # --- Experimental features (required by some managed components) ---
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+
+# TinyRT: SC MITM pairing, one persistent owner, never delete bonds implicitly.
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_MAX_BONDS=1
+CONFIG_BT_NIMBLE_SM_SC_ONLY=1
+CONFIG_BT_NIMBLE_SM_LVL=4
+CONFIG_BT_NIMBLE_HANDLE_REPEAT_PAIRING_DELETION=n

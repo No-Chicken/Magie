@@ -41,11 +41,10 @@ Usage:
     # log -- asset_store prints the slot table at startup.
 
 Security note: assets are NOT signed. Firmware is (secure boot rejects an
-unsigned image at FINISH), but a signature only means something for bytes that
-execute, and the device cannot validate a bank it does not decode. On an
-unpaired channel that means anyone in radio range can replace a wallpaper. The
-blast radius is bounded to the storage partition -- a malformed bank makes
-gif_bank_open() draw a placeholder, not a brick.
+unsigned image at FINISH). Current firmware requires an authenticated OS bond
+for both firmware and asset writes. Add --pair once while the badge's upgrade
+page is open, and enter its six-digit code. Existing application-install bonds
+are shared; no further pairing is needed for that computer.
 """
 import argparse
 import asyncio
@@ -56,7 +55,7 @@ import sys
 from bleak import BleakClient
 
 from ble_ota_proto import (CTRL_UUID, DEFAULT_CHUNK, TARGET_ASSET, AckWaiter,
-                           erase, fit_chunk, resolve_address, scan, transfer)
+                           erase, fit_chunk, pair_for_transfer, resolve_address, scan, transfer)
 
 # --- 必须与 components/svc/svc_assets.c 的 EENV 块逐字节一致 ---
 #
@@ -128,7 +127,7 @@ def load_bank(path: str) -> bytes:
 
 
 async def push(specs: list[str], default_kind: str, address: str | None,
-               chunk_size: int, do_erase: bool):
+               chunk_size: int, do_erase: bool, *, pair: bool = False):
     """一次连接里做完：可选的清空，然后按顺序推每个 bank。
 
     合成一次连接不只是图快 —— 「先清空再传一批」本来就是一个操作。分成几次连接的话，
@@ -151,6 +150,8 @@ async def push(specs: list[str], default_kind: str, address: str | None,
         print(f"  {name:<12} {kind_name}  {len(bank) / 1024:7.1f} KiB  {path}")
 
     address = await resolve_address(address)
+    if pair:
+        await pair_for_transfer(address)
     waiter = AckWaiter()
 
     async with BleakClient(address) as client:
@@ -220,7 +221,7 @@ async def main_async(args):
     if not args.bank and not args.erase:
         sys.exit("要传的 bank 路径没给。用 --erase 只清空，--scan 只扫描。")
 
-    await push(args.bank, args.kind, args.address, args.chunk, args.erase)
+    await push(args.bank, args.kind, args.address, args.chunk, args.erase, pair=args.pair)
 
 
 def main():
@@ -241,6 +242,8 @@ def main():
                         help="传之前先清空设备上的全部素材（同一次连接里做完）")
     parser.add_argument("--address",
                         help="设备 BLE 地址，多块板子在场时用")
+    parser.add_argument("--pair", action="store_true",
+                        help="首次连接先输入设备六位验证码配对；已配对电脑可省略")
     parser.add_argument("--chunk", type=int, default=DEFAULT_CHUNK,
                         help=f"每个 write command 多少字节（默认 {DEFAULT_CHUNK}，"
                              f"会按 MTU 收紧）。丢包严重时减小它")

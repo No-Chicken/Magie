@@ -64,6 +64,7 @@ typedef enum {
 typedef enum {
     BLE_OTA_TARGET_APP    = 0,  /*!< 固件，写 app 分区（省略 target 时的默认值） */
     BLE_OTA_TARGET_ASSET  = 1,  /*!< 素材，写 storage 分区 */
+    BLE_OTA_TARGET_PACKAGE = 2, /*!< TinyRT signed application package */
     BLE_OTA_TARGET_COUNT        /*!< sink 表的长度 */
 } ble_ota_target_t;
 
@@ -122,6 +123,26 @@ typedef struct {
     esp_err_t (*erase_all)(void *ctx);
     void *ctx;                  /*!< 原样回传给上面四个回调 */
 } ble_ota_sink_t;
+
+/** Versioned management channel; no service/runtime dependency. */
+typedef struct {
+    uint16_t (*request)(void *ctx, uint8_t opcode, const uint8_t *payload,
+        uint16_t length, uint8_t *reply, uint16_t *reply_length);
+    void (*disconnected)(void *ctx);
+    void *ctx;
+} ble_ota_management_t;
+typedef struct {
+    bool bonded, connected, authenticated, pairing_open, passkey_visible;
+    uint32_t passkey;
+} ble_ota_security_status_t;
+/* Configure before start; copied by value. reply_length is input capacity / output length. */
+esp_err_t ble_ota_management_configure(const ble_ota_management_t *);
+/* Local physical action only. Never exposed through an unauthenticated command. */
+esp_err_t ble_ota_pairing_open(uint32_t duration_ms);
+/* 仅本地确认入口：静止 host 后删除对端配对记录，保留本机 IRK 和其他 NVS。
+ * 传输中拒绝。停止或持久化失败保留所有权，允许重试或关闭。 */
+esp_err_t ble_ota_pairing_recover(uint32_t duration_ms);
+void ble_ota_security_status_get(ble_ota_security_status_t *);
 
 /**
  * @brief 拉起 BLE 协议栈并开始广播。

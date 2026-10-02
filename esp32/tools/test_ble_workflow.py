@@ -2,6 +2,7 @@
 import asyncio
 import importlib
 import struct
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -79,10 +80,14 @@ class UpdateTests(unittest.TestCase):
     def test_build_failure_never_pushes_stale_binary(self):
         mod = importlib.import_module('ble_update')
         import subprocess
-        with patch.object(mod.subprocess, 'run', side_effect=subprocess.CalledProcessError(7, 'build')) as run:
-            self.assertEqual(mod.main([]), 7)
-            self.assertEqual(run.call_count, 1)
-            self.assertEqual(run.call_args.args[0][-1], 'build')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'build_utf8.bat').write_text('@exit /b 7\n', encoding='ascii')
+            with patch.object(mod, 'ROOT', root), patch.object(
+                    mod.subprocess, 'run', side_effect=subprocess.CalledProcessError(7, 'build')) as run:
+                self.assertEqual(mod.main([]), 7)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_args.args[0][-1], 'build')
 
     def test_scan_never_builds_or_pushes(self):
         mod = importlib.import_module('ble_update')

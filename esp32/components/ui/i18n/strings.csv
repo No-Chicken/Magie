@@ -20,7 +20,7 @@ OTA_SUCCESS,Update complete,升级完成,更新完了,업데이트 완료
 OTA_FAILED,Update failed,升级失败,更新失敗,업데이트 실패
 OTA_REBOOT,Restart now,立即重启,今すぐ再起動,지금 다시 시작
 MENU_HOME,Home,主图,ホーム,홈
-MENU_GAMES,Games,游戏,ゲーム,게임
+MENU_GAMES,App Hall,应用大厅,アプリ広場,앱 보관함
 MENU_WEATHER,Weather,天气,天気,날씨
 MENU_TRANSFER,Transfer,升级与传图,更新と転送,업데이트 및 전송
 MENU_SOON,Coming soon,即将推出,準備中,준비 중
@@ -95,3 +95,43 @@ LANG_NATIVE_EN,English,English,English,English
 LANG_NATIVE_ZH,简体中文,简体中文,简体中文,简体中文
 LANG_NATIVE_JA,日本語,日本語,日本語,日本語
 LANG_NATIVE_KO,한국어,한국어,한국어,한국어
+APPS_TITLE,App Hall,应用大厅,アプリ広場,앱 보관함
+APPS_EMPTY,Tap + to add your first app,轻点加号添加应用,＋でアプリを追加,＋로 앱을 추가하세요
+APPS_PAIR,Connect phone,连接手机,スマホを接続,휴대폰 연결
+APPS_PHONE_HINT,Install and manage from your phone,在手机上安装和管理,スマホで追加と管理,휴대폰에서 설치 및 관리
+APPS_PAIR_WAIT,Ready to receive,等待蓝牙传输,受信待機中,수신 대기 중
+APPS_PAIR_CODE,Pairing code,蓝牙配对码,ペアリングコード,페어링 코드
+APPS_CONNECTED,Connected and ready,已连接，等待应用,接続済み・アプリ待機中,연결됨 · 앱 대기 중
+APPS_UNAVAILABLE,Apps are unavailable,应用暂不可用,アプリを利用できません,앱을 사용할 수 없습니다
+APPS_STARTING,Opening app...,正在打开应用...,アプリを起動中...,앱을 여는 중...
+APPS_STOPPED,App closed,应用已关闭,アプリを終了しました,앱이 종료되었습니다
+APPS_FAILED,App could not continue,应用未能继续运行,アプリを続行できません,앱을 계속할 수 없습니다
+APPS_OPEN_HINT,Swipe to browse · Tap to open,左右浏览 · 轻点打开,左右で選択・タップで起動,좌우로 선택 · 탭하여 실행
+APPS_ADD,Add an app,添加应用,アプリを追加,앱 추가
+APPS_SEND_HINT,Send a package from your computer,请从电脑发送应用包,PCからアプリを送信,컴퓨터에서 앱을 보내세요
+APPS_CODE_HINT,Enter this code on your computer,在电脑上输入此代码,PCにこのコードを入力,컴퓨터에 이 코드를 입력하세요
+APPS_INSTALLED,App installed,应用安装完成,インストール完了,앱 설치 완료
+APPS_RETURN_HINT,Returning to your apps,即将返回应用大厅,アプリ広場に戻ります,앱 보관함으로 돌아갑니다
+APPS_BACK_HALL,Back to apps,返回应用大厅,アプリ広場へ,앱 보관함으로
+APPS_RECEIVING,Receiving app,正在接收应用,アプリを受信中,앱 수신 중
+APPS_VERIFYING,Checking package,正在校验应用,アプリを検証中,앱 검증 중
+APPS_KEEP_OPEN,Keep the badge nearby,请保持设备连接,接続を維持してください,기기를 가까이 두세요
+APPS_INSTALL_FAILED,Installation failed,应用安装失败,インストール失敗,설치 실패
+APPS_STORAGE_FULL,App storage is full,应用存储空间不足,アプリの空き容量不足,앱 저장 공간 부족
+APPS_INTERRUPTED,Transfer interrupted,传输已中断,転送が中断されました,전송이 중단되었습니다
+APPS_TIMEOUT,Receive timed out,接收已超时,受信タイムアウト,수신 시간 초과
+APPS_RETRY_HINT,Go back and tap + to retry,返回后点击加号重试,戻って＋から再試行,돌아가서 ＋로 다시 시도하세요
+APPS_CLOSE_FAILED,Could not close Bluetooth · Try again,蓝牙关闭失败，请重试,終了できません・再試行,블루투스 종료 실패 · 다시 시도
+APPS_REPAIR,Pair again,重新配对,再ペアリング,다시 페어링
+APPS_REPAIR_CONFIRM,Replace paired device?,更换配对设备？,接続端末を変更しますか？,페어링 기기를 변경할까요?
+APPS_REPAIR_DETAIL,Remove Bluetooth pairing only,仅删除蓝牙配对记录,Bluetoothのペアリングのみ削除,Bluetooth 페어링만 삭제합니다
+APPS_REPAIR_FAILED,Pairing reset failed · Try again,配对重置失败，请重试,ペアリング解除失敗・再試行,페어링 초기화 실패 · 다시 시도
+APPS_DELETE_CONFIRM,Delete app?,删除应用？,アプリを削除しますか？,앱을 삭제할까요?
+APPS_DELETE_DATA,App and saved data will be deleted.,应用和存档将一并删除,アプリと保存データを削除します,앱과 저장 데이터가 삭제됩니다
+APPS_DELETING,Deleting...,正在删除...,削除中...,삭제 중...
+APPS_DELETE_FAILED,Could not delete · Try again,删除失败，请重试,削除できません・再試行,삭제 실패 · 다시 시도
+APPS_CHANGED,App changed · Select it again,应用已变更，请重新选择,アプリが変更されました・再選択,앱이 변경되었습니다 · 다시 선택
+APPS_REMOTE_DELETE,Phone requests deletion,手机请求删除,スマホから削除要求,휴대폰에서 삭제 요청
+APPS_REMOTE_INSTALL,Allow app installation,允许安装应用,アプリのインストールを許可,앱 설치 허용
+APPS_REMOTE_TIMEOUT,Request cancelled,请求已取消,要求がキャンセルされました,요청이 취소되었습니다
+APPS_REMOTE_INSTALL_HINT,Continue transfer on your device,在电脑或手机上继续传输,端末で転送を続けてください,기기에서 전송을 계속하세요

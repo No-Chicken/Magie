@@ -1,4 +1,25 @@
 #include "ble_ota.h"
+#include "tinyrt_transport.h"
+#include "ble_security_policy.h"
+#include "ble_pairing_store.h"
+#include "esp_random.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#if CONFIG_BT_CONTROLLER_ENABLED
+#include "esp_bt.h"
+#endif
+/* Load NimBLE feature configuration before the security-manager declarations. */
+#include "host/ble_hs.h"
+#include "host/ble_hs_stop.h"
+#include "host/ble_store.h"
+#include "host/ble_sm.h"
+#if !defined(NIMBLE_BLE_SM) || !NIMBLE_BLE_SM
+#error "TinyRT BLE requires the configured NimBLE security manager"
+#endif
+#ifdef ble_sm_inject_io
+#error "ble_sm_inject_io must be the real NimBLE API, not its disabled-feature stub"
+#endif
+void ble_store_config_init(void);
 
 #include <inttypes.h>
 #include <stdlib.h>
@@ -9,11 +30,9 @@
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
 
-#include "host/ble_hs.h"
 #include "host/ble_uuid.h"
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
-#include "nimble/nimble_port_freertos.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
@@ -33,6 +52,14 @@ static ble_ota_sink_t  s_sinks[BLE_OTA_TARGET_COUNT];
 static bool            s_sink_valid[BLE_OTA_TARGET_COUNT];
 static ble_ota_sink_t *s_sink;
 static bool     s_enabled;
+/* Retain cleanup ownership across a failed stop/deinit so close can retry. */
+static bool     s_port_stopped;
+/* 由 s_security_lock 保护；退出标志之后 host 不再访问 NimBLE 或本地会话。 */
+static bool     s_host_running;
+static bool     s_host_deinitialized;
+#if CONFIG_BT_CONTROLLER_ENABLED
+static bool     s_controller_disabled;
+#endif
 static bool     s_host_synced;      /*!< 协议栈已 sync，可以广播了 */
 static uint8_t  s_addr_type;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -56,6 +83,283 @@ static int64_t  s_stat_wall_start;
 static uint32_t s_stat_retries;
 
 static void ble_ota_advertise(void);
+static const ble_uuid128_t s_mgmt_uuid = BLE_UUID128_INIT(
+    0x6f,0x3a,0xd2,0x71,0x8c,0x5e,0x4b,0x19,0xa7,0x42,0x9d,0x0c,0x14,0xe4,0x77,0x53);
+static uint16_t s_mgmt_val_handle;
+static ble_ota_management_t s_management;
+static tinyrt_mgmt_rx_t s_mgmt_rx;
+static int64_t s_mgmt_started_us;
+static void management_tx_reset(void);
+static portMUX_TYPE s_security_lock = portMUX_INITIALIZER_UNLOCKED;
+static ble_ota_security_status_t s_security;
+static int64_t s_pairing_until_us;
+static ble_addr_t s_owner;
+static bool s_owner_valid;
+/* host 回调与本地恢复的互斥入口。锁内只读写内存，不能调用 NimBLE。 */
+static unsigned s_callbacks;
+static bool s_recovering, s_recovery_cleared;
+
+static bool callback_enter(void)
+{
+    portENTER_CRITICAL(&s_security_lock);
+    bool allowed = !s_recovering;
+    if (allowed) s_callbacks++;
+    portEXIT_CRITICAL(&s_security_lock);
+    return allowed;
+}
+static void callback_leave(void)
+{
+    portENTER_CRITICAL(&s_security_lock);
+    s_callbacks--;
+    portEXIT_CRITICAL(&s_security_lock);
+}
+
+static bool pairing_window(void)
+{
+    int64_t now=esp_timer_get_time();
+    portENTER_CRITICAL(&s_security_lock);
+    bool open=!s_security.bonded && s_pairing_until_us>now;
+    portEXIT_CRITICAL(&s_security_lock);
+    return open;
+}
+static void load_owner(void)
+{
+    ble_addr_t peers[1]; int count=0;
+    int rc=ble_store_util_bonded_peers(peers,&count,1);
+    s_owner_valid=(rc==0 && count==1);
+    if(s_owner_valid)s_owner=peers[0];
+    portENTER_CRITICAL(&s_security_lock);
+    /* Store errors fail closed; they must not reopen first pairing. */
+    s_security.bonded=s_owner_valid || rc!=0;
+    portEXIT_CRITICAL(&s_security_lock);
+    ESP_LOGI(TAG, "SEC owner_load rc=%d peers=%d owner_valid=%d", rc, count, s_owner_valid);
+}
+static bool authenticated(uint16_t conn)
+{
+    struct ble_gap_conn_desc desc;
+    if(ble_gap_conn_find(conn,&desc)!=0)return false;
+    bool owner=s_owner_valid && ble_addr_cmp(&s_owner,&desc.peer_id_addr)==0;
+    return ble_security_allowed(desc.sec_state.encrypted,desc.sec_state.authenticated,
+        desc.sec_state.bonded,owner,desc.sec_state.key_size);
+}
+static void update_security(uint16_t conn)
+{
+    load_owner();
+    bool allowed=authenticated(conn);
+    portENTER_CRITICAL(&s_security_lock);
+    s_security.authenticated=allowed;
+    if(allowed) { s_pairing_until_us=0;s_security.passkey_visible=false; }
+    portEXIT_CRITICAL(&s_security_lock);
+    struct ble_gap_conn_desc desc = {0};
+    int desc_rc = ble_gap_conn_find(conn, &desc);
+    bool owner = desc_rc == 0 && s_owner_valid && ble_addr_cmp(&s_owner, &desc.peer_id_addr) == 0;
+    ESP_LOGI(TAG, "SEC update conn=%u desc_rc=%d encrypted=%u authenticated=%u bonded=%u "
+             "owner=%d key_size=%u allowed=%d", (unsigned)conn, desc_rc,
+             (unsigned)desc.sec_state.encrypted, (unsigned)desc.sec_state.authenticated,
+             (unsigned)desc.sec_state.bonded, owner, (unsigned)desc.sec_state.key_size, allowed);
+}
+static int no_bond_eviction(struct ble_store_status_event *event,void *arg)
+{ (void)event;(void)arg;return BLE_HS_ESTORE_CAP; }
+
+esp_err_t ble_ota_management_configure(const ble_ota_management_t *management)
+{
+    if(s_enabled)return ESP_ERR_INVALID_STATE;
+    if(management && !management->request)return ESP_ERR_INVALID_ARG;
+    s_management=management?*management:(ble_ota_management_t){0};
+    return ESP_OK;
+}
+esp_err_t ble_ota_pairing_open(uint32_t duration_ms)
+{
+    if(!s_enabled || duration_ms==0 || duration_ms>120000)return ESP_ERR_INVALID_STATE;
+    int64_t until=esp_timer_get_time()+(int64_t)duration_ms*1000;
+    portENTER_CRITICAL(&s_security_lock);
+    if(s_security.bonded || s_recovering) { portEXIT_CRITICAL(&s_security_lock);return ESP_ERR_INVALID_STATE; }
+    s_pairing_until_us=until;
+    portEXIT_CRITICAL(&s_security_lock);
+    return ESP_OK;
+}
+void ble_ota_security_status_get(ble_ota_security_status_t *out)
+{
+    if(!out)return;
+    int64_t now=esp_timer_get_time();
+    portENTER_CRITICAL(&s_security_lock);
+    *out=s_security;
+    out->pairing_open=!s_recovering && !s_security.bonded && s_pairing_until_us>now;
+    if(!out->pairing_open)out->passkey_visible=false;
+    portEXIT_CRITICAL(&s_security_lock);
+}
+static void management_disconnect(void)
+{
+    management_tx_reset();
+    tinyrt_mgmt_reset(&s_mgmt_rx);
+    if(s_management.disconnected)s_management.disconnected(s_management.ctx);
+    portENTER_CRITICAL(&s_security_lock);
+    s_security.connected=false;s_security.authenticated=false;s_security.passkey_visible=false;
+    portEXIT_CRITICAL(&s_security_lock);
+}
+/* 只有 host 事件访问回复；timer 只向同一个 host 队列投递静态事件。 */
+#define MGMT_TX_BATCH 2u
+#define MGMT_TX_RETRY_US 10000
+#define MGMT_TX_TIMEOUT_US 5000000
+static struct {
+    uint8_t payload[TINYRT_MGMT_MAX_MESSAGE];
+    uint16_t conn, request_id, length, offset;
+    uint8_t opcode;
+    bool active;
+    int64_t deadline_us, next_us;
+} s_mgmt_tx;
+static struct ble_npl_event s_mgmt_tx_event;
+static struct ble_npl_eventq *s_mgmt_tx_queue;
+static esp_timer_handle_t s_mgmt_tx_timer;
+static bool s_mgmt_tx_event_ready;
+
+static void management_tx_reset(void)
+{
+    s_mgmt_tx.active = false;
+    s_mgmt_tx.conn = BLE_HS_CONN_HANDLE_NONE;
+    s_mgmt_tx.length = s_mgmt_tx.offset = 0;
+    if (s_mgmt_tx_timer) (void)esp_timer_stop(s_mgmt_tx_timer);
+}
+
+static void management_tx_timer(void *arg)
+{
+    (void)arg;
+    /* NPL 的事件池和队列同容量，且本事件只有这个单次 timer 投递并去重。
+     * 本回调不等待通知发送，也不访问连接或回复缓冲。 */
+    ble_npl_eventq_put(s_mgmt_tx_queue, &s_mgmt_tx_event);
+}
+
+static esp_err_t management_tx_schedule(void)
+{
+    int64_t now = esp_timer_get_time();
+    int64_t remaining = s_mgmt_tx.deadline_us - now;
+    if (remaining <= 0) return ESP_ERR_TIMEOUT;
+    int64_t delay = remaining < MGMT_TX_RETRY_US ? remaining : MGMT_TX_RETRY_US;
+    s_mgmt_tx.next_us = now + delay;
+    /* 断开前已入队的旧事件可能尚未消费，取消旧的一次计时再安排本轮。 */
+    (void)esp_timer_stop(s_mgmt_tx_timer);
+    return esp_timer_start_once(s_mgmt_tx_timer, (uint64_t)delay);
+}
+
+static void management_tx_event(struct ble_npl_event *event)
+{
+    (void)event;
+    if (!callback_enter()) { management_tx_reset(); return; }
+    if (!s_mgmt_tx.active) goto done;
+    int64_t now = esp_timer_get_time();
+    if (!s_enabled || s_mgmt_tx.conn != s_conn_handle ||
+        !authenticated(s_mgmt_tx.conn) || now >= s_mgmt_tx.deadline_us) {
+        management_tx_reset();
+        goto done;
+    }
+    /* 旧 timer 的迟到事件不能提前发送新会话的数据。 */
+    if (now < s_mgmt_tx.next_us) goto done;
+    for (unsigned i = 0; i < MGMT_TX_BATCH; i++) {
+        uint16_t size = s_mgmt_tx.length - s_mgmt_tx.offset;
+        if (size > TINYRT_MGMT_FRAME_SIZE - TINYRT_MGMT_HEADER_SIZE)
+            size = TINYRT_MGMT_FRAME_SIZE - TINYRT_MGMT_HEADER_SIZE;
+        uint8_t frame[TINYRT_MGMT_FRAME_SIZE] = {0xa7, TINYRT_MGMT_VERSION,
+            s_mgmt_tx.opcode, 1, (uint8_t)s_mgmt_tx.request_id,
+            (uint8_t)(s_mgmt_tx.request_id >> 8), (uint8_t)s_mgmt_tx.length,
+            (uint8_t)(s_mgmt_tx.length >> 8), (uint8_t)s_mgmt_tx.offset,
+            (uint8_t)(s_mgmt_tx.offset >> 8)};
+        memcpy(frame + TINYRT_MGMT_HEADER_SIZE,
+               s_mgmt_tx.payload + s_mgmt_tx.offset, size);
+        struct os_mbuf *om = ble_hs_mbuf_from_flat(frame, TINYRT_MGMT_HEADER_SIZE + size);
+        /* notify_custom 无论成败都接管 om；重试重新构造同一片。 */
+        int rc = om ? ble_gatts_notify_custom(s_mgmt_tx.conn, s_mgmt_val_handle, om)
+                    : BLE_HS_ENOMEM;
+        if (rc != 0) {
+            if (rc != BLE_HS_ENOMEM && rc != BLE_HS_EAGAIN && rc != BLE_HS_EBUSY) {
+                management_tx_reset();
+                goto done;
+            }
+            break;
+        }
+        s_mgmt_tx.offset += size;
+        if (s_mgmt_tx.offset == s_mgmt_tx.length) {
+            management_tx_reset();
+            goto done;
+        }
+    }
+    if (management_tx_schedule() != ESP_OK) management_tx_reset();
+done:
+    callback_leave();
+}
+
+static esp_err_t management_tx_init(void)
+{
+    s_mgmt_tx_queue = nimble_port_get_dflt_eventq();
+    ble_npl_event_init(&s_mgmt_tx_event, management_tx_event, NULL);
+    s_mgmt_tx_event_ready = true;
+    const esp_timer_create_args_t args = {
+        .callback = management_tx_timer, .name = "ble_mgmt_tx",
+        .dispatch_method = ESP_TIMER_TASK,
+    };
+    esp_err_t err = esp_timer_create(&args, &s_mgmt_tx_timer);
+    if (err != ESP_OK) {
+        ble_npl_event_deinit(&s_mgmt_tx_event);
+        s_mgmt_tx_event_ready = false;
+        s_mgmt_tx_queue = NULL;
+    }
+    return err;
+}
+
+/* 调用者已等 host 退出，或 host 从未创建；先 join timer 再释放 NPL。 */
+static esp_err_t management_tx_deinit(void)
+{
+    if (s_mgmt_tx_timer) {
+        esp_err_t err = esp_timer_stop_blocking(s_mgmt_tx_timer, portMAX_DELAY);
+        if (err != ESP_OK) return err;
+        err = esp_timer_delete(s_mgmt_tx_timer);
+        if (err != ESP_OK) return err;
+        s_mgmt_tx_timer = NULL;
+    }
+    if (s_mgmt_tx_event_ready) {
+        ble_npl_eventq_remove(s_mgmt_tx_queue, &s_mgmt_tx_event);
+        ble_npl_event_deinit(&s_mgmt_tx_event);
+        s_mgmt_tx_event_ready = false;
+        s_mgmt_tx_queue = NULL;
+    }
+    management_tx_reset();
+    return ESP_OK;
+}
+static int management_access_inner(uint16_t conn,uint16_t attr,
+    struct ble_gatt_access_ctxt *ctxt,void *arg)
+{
+    (void)attr;(void)arg;
+    if(ctxt->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_UNLIKELY;
+    if(!authenticated(conn))return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    if(s_mgmt_tx.active)return BLE_ATT_ERR_INSUFFICIENT_RES;
+    uint8_t frame[20];uint16_t length=0;
+    if(ble_hs_mbuf_to_flat(ctxt->om,frame,sizeof(frame),&length)!=0)
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    int64_t now=esp_timer_get_time();
+    if(s_mgmt_rx.active && now-s_mgmt_started_us>5000000)tinyrt_mgmt_reset(&s_mgmt_rx);
+    if(!s_mgmt_rx.active)s_mgmt_started_us=now;
+    int rc=tinyrt_mgmt_feed(&s_mgmt_rx,frame,length);
+    if(rc<0)return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    if(rc>0)return 0;
+    if(s_mgmt_rx.response) { tinyrt_mgmt_reset(&s_mgmt_rx);return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN; }
+    uint8_t *reply=s_mgmt_tx.payload;uint16_t reply_length=254,status=0xff01;
+    if(!ble_management_allowed(s_xfer_active,s_mgmt_rx.opcode)) { status=6;reply_length=0; }
+    else if(s_management.request)status=s_management.request(s_management.ctx,s_mgmt_rx.opcode,
+        s_mgmt_rx.payload,s_mgmt_rx.total,reply+2,&reply_length);
+    else reply_length=0;
+    if(reply_length>254) { status=0xff02;reply_length=0; }
+    if(status)reply_length=0;
+    reply[0]=(uint8_t)status;reply[1]=(uint8_t)(status>>8);
+    s_mgmt_tx.conn=conn;s_mgmt_tx.opcode=s_mgmt_rx.opcode;
+    s_mgmt_tx.request_id=s_mgmt_rx.request_id;
+    s_mgmt_tx.length=(uint16_t)(reply_length+2);s_mgmt_tx.offset=0;
+    s_mgmt_tx.deadline_us=esp_timer_get_time()+MGMT_TX_TIMEOUT_US;
+    s_mgmt_tx.active=true;
+    esp_err_t err=management_tx_schedule();
+    if(err!=ESP_OK)management_tx_reset();
+    tinyrt_mgmt_reset(&s_mgmt_rx);
+    return err!=ESP_OK?BLE_ATT_ERR_INSUFFICIENT_RES:0;
+}
+
 
 /* ---------------- sink 的包装：保证 begin 之后必然有 finish 或 abort ---------------- */
 
@@ -283,10 +587,11 @@ static esp_err_t ctrl_erase(const uint8_t *buf, uint16_t len)
     return s_sinks[target].erase_all(s_sinks[target].ctx);
 }
 
-static int ctrl_access(uint16_t conn_handle, uint16_t attr_handle,
+static int ctrl_access_inner(uint16_t conn_handle, uint16_t attr_handle,
                        struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    (void)conn_handle; (void)attr_handle; (void)arg;
+    (void)attr_handle; (void)arg;
+    if(!authenticated(conn_handle))return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
 
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
@@ -342,10 +647,11 @@ static int ctrl_access(uint16_t conn_handle, uint16_t attr_handle,
  * （每 ~500 字节一次），而对端连续灌的时候 NimBLE 的接收队列就靠这里跑得够快才不
  * 溢出 —— 在这里做 CRC 或写 flash 会直接变成丢包。
  */
-static int data_access(uint16_t conn_handle, uint16_t attr_handle,
+static int data_access_inner(uint16_t conn_handle, uint16_t attr_handle,
                        struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    (void)conn_handle; (void)attr_handle; (void)arg;
+    (void)attr_handle; (void)arg;
+    if(!authenticated(conn_handle))return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
 
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
@@ -382,9 +688,33 @@ static int data_access(uint16_t conn_handle, uint16_t attr_handle,
  * 留着是因为它不要成本，而且用通用工具（nRF Connect）手工试协议时只有带响应的写
  * 能看到结果。流控靠分块 VERIFY，不靠 ATT 层的响应（理由见 ble_ota.h「流控」一节）。
  *
- * 都没有 *_ENC 标志：没有配对，所以没有加密链路可要求。安全边界是固件签名，
- * 不是空口权限，理由见 sdkconfig.defaults 里 SECURE_SIGNED_APPS 那段。
+ * 所有写入要求 LE SC + MITM + 持久绑定，业务签名另行验证。
+ * 仅首次物理配对窗口接受新的手机；已绑定后不自动替换密钥。
  */
+static int management_access(uint16_t conn, uint16_t attr,
+    struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (!callback_enter()) return BLE_ATT_ERR_UNLIKELY;
+    int rc=management_access_inner(conn,attr,ctxt,arg);
+    callback_leave();
+    return rc;
+}
+static int ctrl_access(uint16_t conn, uint16_t attr,
+    struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (!callback_enter()) return BLE_ATT_ERR_UNLIKELY;
+    int rc=ctrl_access_inner(conn,attr,ctxt,arg);
+    callback_leave();
+    return rc;
+}
+static int data_access(uint16_t conn, uint16_t attr,
+    struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (!callback_enter()) return BLE_ATT_ERR_UNLIKELY;
+    int rc=data_access_inner(conn,attr,ctxt,arg);
+    callback_leave();
+    return rc;
+}
 static const struct ble_gatt_svc_def s_gatt_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -393,12 +723,18 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
             {
                 .uuid       = &s_ctrl_uuid.u,
                 .access_cb  = ctrl_access,
-                .flags      = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
+                .flags      = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
                 .val_handle = &s_ctrl_val_handle,
             }, {
                 .uuid       = &s_data_uuid.u,
                 .access_cb  = data_access,
-                .flags      = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+                .flags      = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
+            }, {
+                .uuid=&s_mgmt_uuid.u,
+                .access_cb=management_access,
+                .flags=BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY |
+                    BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
+                .val_handle=&s_mgmt_val_handle,
             }, {
                 0,      /* 本 service 没有更多 characteristic */
             }
@@ -460,7 +796,7 @@ static void ble_ota_tune_conn(uint16_t conn_handle)
     /* DLE 由 IDF 在本回调返回后发起；见上面的版本与所有权说明。 */
 }
 
-static int gap_event(struct ble_gap_event *event, void *arg)
+static int gap_event_inner(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
 
@@ -468,6 +804,29 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status == 0) {
             s_conn_handle = event->connect.conn_handle;
+            portENTER_CRITICAL(&s_security_lock);
+            s_security.connected=true;s_security.authenticated=false;
+            portEXIT_CRITICAL(&s_security_lock);
+            load_owner();
+            struct ble_gap_conn_desc connected;
+            bool known=ble_gap_conn_find(s_conn_handle,&connected)==0 && s_owner_valid &&
+                ble_addr_cmp(&s_owner,&connected.peer_id_addr)==0;
+            bool window_open = pairing_window();
+            ESP_LOGI(TAG, "SEC connect conn=%u known=%d owner_valid=%d window=%d",
+                     (unsigned)s_conn_handle, known, s_owner_valid, window_open);
+            if(!known && !window_open) {
+                ESP_LOGW(TAG, "SEC connect rejected: unknown peer and pairing window closed");
+                ble_gap_terminate(s_conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+                return 0;
+            }
+            /* OS displays the passkey input prompt. No application-layer secret. */
+            int security_rc=ble_gap_security_initiate(s_conn_handle);
+            ESP_LOGI(TAG, "SEC security_initiate conn=%u rc=%d", (unsigned)s_conn_handle, security_rc);
+            if(security_rc!=0 && security_rc!=BLE_HS_EALREADY) {
+                ESP_LOGW(TAG, "SEC connect rejected: security initiation failed rc=%d", security_rc);
+                ble_gap_terminate(s_conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+                return 0;
+            }
             ESP_LOGI(TAG, "connected (handle=%d)", s_conn_handle);
             /* 只允许一个连接（CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1），所以这里
                不再重新广播——否则第二个 central 连上来会被控制器拒掉，对端看到的
@@ -480,6 +839,43 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         }
         return 0;
 
+    case BLE_GAP_EVENT_PASSKEY_ACTION: {
+        bool window_open = pairing_window();
+        ESP_LOGI(TAG, "SEC passkey conn=%u action=%u window=%d",
+                 (unsigned)event->passkey.conn_handle, (unsigned)event->passkey.params.action, window_open);
+        if(!window_open || event->passkey.params.action!=BLE_SM_IOACT_DISP) {
+            ESP_LOGW(TAG, "SEC passkey rejected: closed window or unsupported action");
+            ble_gap_terminate(event->passkey.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+            return 0;
+        }
+        struct ble_sm_io io={.action=BLE_SM_IOACT_DISP,.passkey=esp_random()%1000000};
+        portENTER_CRITICAL(&s_security_lock);
+        s_security.passkey=io.passkey;s_security.passkey_visible=true;
+        portEXIT_CRITICAL(&s_security_lock);
+        int inject_rc = ble_sm_inject_io(event->passkey.conn_handle, &io);
+        ESP_LOGI(TAG, "SEC inject_io conn=%u action=%u rc=%d",
+                 (unsigned)event->passkey.conn_handle, (unsigned)io.action, inject_rc);
+        if(inject_rc!=0)
+            ble_gap_terminate(event->passkey.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+        return 0;
+    }
+    case BLE_GAP_EVENT_REPEAT_PAIRING:
+        ESP_LOGW(TAG, "SEC repeat_pairing ignored");
+        return BLE_GAP_REPEAT_PAIRING_IGNORE;
+    case BLE_GAP_EVENT_ENC_CHANGE:
+        ESP_LOGI(TAG, "SEC enc_change conn=%u status=%d",
+                 (unsigned)event->enc_change.conn_handle, event->enc_change.status);
+        if(event->enc_change.status!=0) {
+            ble_gap_terminate(event->enc_change.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+        } else update_security(event->enc_change.conn_handle);
+        return 0;
+    case BLE_GAP_EVENT_PARING_COMPLETE:
+        ESP_LOGI(TAG, "SEC pairing_complete conn=%u status=%d",
+                 (unsigned)event->pairing_complete.conn_handle, event->pairing_complete.status);
+        if(event->pairing_complete.status!=0)
+            ble_gap_terminate(event->pairing_complete.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+        else update_security(event->pairing_complete.conn_handle);
+        return 0;
     case BLE_GAP_EVENT_CONN_UPDATE:
         /* 协商的结果落在这里。itvl 单位 1.25 ms —— 这一行和下面的 PHY 那行是
            「为什么传得这么快/这么慢」的直接答案，所以即使成功也打出来。 */
@@ -508,6 +904,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         /* 传到一半断线：作废。半个固件留在 flash 里没有意义，而 esp_ota 的 handle
            必须显式关掉，否则会一直占着。 */
         xfer_abort();
+        management_disconnect();
         if (s_enabled) {
             ble_ota_advertise();
         }
@@ -532,6 +929,18 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     }
 }
 
+static int gap_event(struct ble_gap_event *event, void *arg)
+{
+    if (!callback_enter()) {
+        /* stop 尚未完成时可能收到队列内的旧 CONNECT；不能恢复 owner 状态。 */
+        if (event->type==BLE_GAP_EVENT_CONNECT && event->connect.status==0)
+            ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        return 0;
+    }
+    int rc=gap_event_inner(event,arg);
+    callback_leave();
+    return rc;
+}
 static void ble_ota_advertise(void)
 {
     struct ble_hs_adv_fields fields;
@@ -569,7 +978,7 @@ static void ble_ota_advertise(void)
 
 /* ---------------- 协议栈生命周期 ---------------- */
 
-static void on_sync(void)
+static void on_sync_inner(void)
 {
     /* 确保有一个可用的身份地址，然后问 NimBLE 该用哪种地址类型广播。
        这两步不能省：地址没定下来时 ble_gap_adv_start() 会失败。 */
@@ -591,11 +1000,12 @@ static void on_sync(void)
     ESP_LOGI(TAG, "BLE address %02x:%02x:%02x:%02x:%02x:%02x",
              addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
 
+    load_owner();
     s_host_synced = true;
     ble_ota_advertise();
 }
 
-static void on_reset(int reason)
+static void on_reset_inner(int reason)
 {
     /* 控制器复位：所有连接和 handle 都失效了。协议栈会自己再跑一次 on_sync，
        那时会重新广播，这里只需要把传输作废、状态清干净。 */
@@ -603,14 +1013,127 @@ static void on_reset(int reason)
     s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     s_host_synced = false;
     xfer_abort();
+    management_disconnect();
+}
+
+static void on_sync(void)
+{
+    if (!callback_enter()) return;
+    on_sync_inner();
+    callback_leave();
+}
+static void on_reset(int reason)
+{
+    if (!callback_enter()) return;
+    on_reset_inner(reason);
+    callback_leave();
+}
+static struct ble_npl_event s_host_stop_event;
+static struct ble_hs_stop_listener s_host_stop_listener;
+static bool s_host_stop_event_ready;
+/* 请求、结果和任务句柄由 s_security_lock 保护；生命周期 API 由调用者串行执行。 */
+static bool s_host_stop_requested, s_host_stop_done;
+static int s_host_stop_result;
+static TaskHandle_t s_host_task_handle;
+
+static void host_stop_complete(int status, void *arg)
+{
+    (void)arg;
+    /* SDK 在 host 的断连/超时事件内完成停止；当前事件完全返回后才能退出循环。 */
+    portENTER_CRITICAL(&s_security_lock);
+    s_host_stop_result = status;
+    s_host_stop_done = true;
+    portEXIT_CRITICAL(&s_security_lock);
+}
+
+static void host_stop_event(struct ble_npl_event *event)
+{
+    (void)event;
+    /* ble_hs_stop 会移除队列里的 callout，只能由该队列的唯一消费者调用。
+     * nimble_port_stop 还会等待 host 事件，不能在这里阻塞等待自身。 */
+    s_enabled = false;
+    management_tx_reset();
+    int rc = ble_hs_stop(&s_host_stop_listener, host_stop_complete, NULL);
+    if (rc == BLE_HS_EALREADY) {
+        host_stop_complete(0, NULL);
+    } else if (rc != 0 && rc != BLE_HS_EBUSY) {
+        portENTER_CRITICAL(&s_security_lock);
+        if (!s_host_stop_done) {
+            s_host_stop_requested = false;
+            s_host_stop_result = rc;
+            s_enabled = true;
+        }
+        portEXIT_CRITICAL(&s_security_lock);
+    }
 }
 
 static void host_task(void *param)
 {
     (void)param;
-    /* 只在 nimble_port_stop() 之后才返回。 */
-    nimble_port_run();
-    nimble_port_freertos_deinit();
+    portENTER_CRITICAL(&s_security_lock);
+    s_host_task_handle = xTaskGetCurrentTaskHandle();
+    portEXIT_CRITICAL(&s_security_lock);
+    /* 与公开 port_run 相同的默认队列分发；停止由上面的异步 listener 完成。 */
+    struct ble_npl_eventq *queue = nimble_port_get_dflt_eventq();
+    for (;;) {
+        struct ble_npl_event *event = ble_npl_eventq_get(queue, BLE_NPL_TIME_FOREVER);
+        if (event) ble_npl_event_run(event);
+        portENTER_CRITICAL(&s_security_lock);
+        bool done = s_host_stop_done;
+        portEXIT_CRITICAL(&s_security_lock);
+        if (done) break;
+    }
+    portENTER_CRITICAL(&s_security_lock);
+    s_host_task_handle = NULL;
+    s_host_running = false;
+    portEXIT_CRITICAL(&s_security_lock);
+    /* 退出标志之后不再访问 NimBLE/会话；FreeRTOS 仅回收本任务自身。 */
+    vTaskDelete(NULL);
+}
+
+static esp_err_t deinit_stopped_port(void)
+{
+    /* 与 nimble_port_deinit 顺序相同，但保留各成功阶段。
+     * controller 关闭失败后不能再次释放已经销毁的 host。 */
+    esp_err_t err = management_tx_deinit();
+    if (err != ESP_OK) return err;
+    if (s_host_stop_event_ready) {
+        /* host 已退出或从未创建；停止事件已经消费，且没有其他投递者。 */
+        ble_npl_event_deinit(&s_host_stop_event);
+        s_host_stop_event_ready = false;
+    }
+    if (!s_host_deinitialized) {
+        err = esp_nimble_deinit();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "host deinit failed: %s", esp_err_to_name(err));
+            return err;
+        }
+        s_host_deinitialized = true;
+    }
+#if CONFIG_BT_CONTROLLER_ENABLED
+    if (!s_controller_disabled) {
+        err = esp_bt_controller_disable();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "controller disable failed: %s", esp_err_to_name(err));
+            return err;
+        }
+        s_controller_disabled = true;
+    }
+    err = esp_bt_controller_deinit();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "controller deinit failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    s_controller_disabled = false;
+#endif
+    s_host_deinitialized = false;
+    s_port_stopped = false;
+    portENTER_CRITICAL(&s_security_lock);
+    s_host_stop_requested = s_host_stop_done = false;
+    s_host_stop_result = 0;
+    portEXIT_CRITICAL(&s_security_lock);
+    ble_pairing_store_reset();
+    return ESP_OK;
 }
 
 esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
@@ -637,6 +1160,16 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
         ESP_LOGE(TAG, "no sink registered");
         return ESP_ERR_INVALID_ARG;
     }
+    portENTER_CRITICAL(&s_security_lock);
+    bool stopping = s_host_stop_requested;
+    portEXIT_CRITICAL(&s_security_lock);
+    if (stopping && !s_port_stopped) return ESP_ERR_INVALID_STATE;
+    /* 上次初始化成功而任务创建/清理失败时，先完成旧 port 的释放。 */
+    if (s_port_stopped) {
+        esp_err_t cleanup_err = deinit_stopped_port();
+        if (cleanup_err != ESP_OK) return cleanup_err;
+        s_enabled = false;
+    }
     if (s_enabled) {
         return ESP_OK;
     }
@@ -653,24 +1186,35 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
         ESP_LOGE(TAG, "nimble_port_init failed: %s", esp_err_to_name(err));
         return err;
     }
+    /* init 失败的回滚由 SDK 完成；只有完整成功后才接管清理所有权。 */
+    s_port_stopped = true;
+    err = management_tx_init();
+    if (err != ESP_OK) goto fail;
+    ble_npl_event_init(&s_host_stop_event, host_stop_event, NULL);
+    s_host_stop_event_ready = true;
 
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.sync_cb  = on_sync;
-    /* 刻意不设 store_status_cb / 不开 bonding：本协议不配对，没有密钥要存，
-       也就不需要 ble_store_config_init()（那个函数在 NimBLE 的 store/config
-       模块里，只有开了持久化才有意义）。 */
+    ble_hs_cfg.store_status_cb=no_bond_eviction;
+    ble_hs_cfg.sm_io_cap=BLE_HS_IO_DISPLAY_ONLY;
+    ble_hs_cfg.sm_bonding=1;ble_hs_cfg.sm_mitm=1;
+    ble_hs_cfg.sm_sc=1;ble_hs_cfg.sm_sc_only=1;ble_hs_cfg.sm_sec_lvl=4;
+    ble_hs_cfg.sm_our_key_dist=BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist=BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_store_config_init();
+
 
     int rc = ble_gatts_count_cfg(s_gatt_svcs);
     if (rc != 0) {
         ESP_LOGE(TAG, "gatts_count_cfg failed (rc=%d)", rc);
-        nimble_port_deinit();
-        return ESP_FAIL;
+        err = ESP_FAIL;
+        goto fail;
     }
     rc = ble_gatts_add_svcs(s_gatt_svcs);
     if (rc != 0) {
         ESP_LOGE(TAG, "gatts_add_svcs failed (rc=%d)", rc);
-        nimble_port_deinit();
-        return ESP_FAIL;
+        err = ESP_FAIL;
+        goto fail;
     }
 
     rc = ble_svc_gap_device_name_set(BLE_OTA_DEVICE_NAME);
@@ -679,47 +1223,146 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
     }
 
     s_enabled = true;
-    /* 起 host 任务。广播不在这里开——要等控制器 sync 完（on_sync）。 */
-    nimble_port_freertos_init(host_task);
+    s_port_stopped = false;
+    portENTER_CRITICAL(&s_security_lock);
+    s_host_running = true;
+    portEXIT_CRITICAL(&s_security_lock);
+    /* SDK 的包装函数忽略创建结果；在这里检查实际任务分配。
+     * 广播仍等控制器 sync 完（on_sync），沿用 SDK 的栈、优先级和核配置。 */
+    if (xTaskCreatePinnedToCore(host_task, "nimble_host", NIMBLE_HS_STACK_SIZE,
+            NULL, configMAX_PRIORITIES - 4, NULL, NIMBLE_CORE) != pdPASS) {
+        portENTER_CRITICAL(&s_security_lock);
+        s_host_running = false;
+        portEXIT_CRITICAL(&s_security_lock);
+        s_enabled = false;
+        s_port_stopped = true;
+        ESP_LOGE(TAG, "host task allocation failed (%u bytes)",
+                 (unsigned)NIMBLE_HS_STACK_SIZE);
+        err = ESP_ERR_NO_MEM;
+        goto fail;
+    }
+    return ESP_OK;
+
+fail:
+    /* 没有 host 任务，不能调用需要事件循环响应的 nimble_port_stop。
+     * 清理失败保留 s_port_stopped，下一次 start/stop 可再次清理。 */
+    (void)deinit_stopped_port();
+    s_enabled = false;
+    s_host_synced = false;
+    return err;
+}
+
+static esp_err_t stop_host(void)
+{
+    if (s_port_stopped) return ESP_OK;
+    portENTER_CRITICAL(&s_security_lock);
+    if (s_host_task_handle == xTaskGetCurrentTaskHandle()) {
+        portEXIT_CRITICAL(&s_security_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool post = !s_host_stop_requested;
+    if (post) {
+        s_host_stop_requested = true;
+        s_host_stop_result = 0;
+    }
+    portEXIT_CRITICAL(&s_security_lock);
+    if (post) ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_host_stop_event);
+    int64_t deadline = esp_timer_get_time() + 5000000;
+    for (;;) {
+        portENTER_CRITICAL(&s_security_lock);
+        bool running = s_host_running;
+        bool pending = s_host_stop_requested;
+        int result = s_host_stop_result;
+        portEXIT_CRITICAL(&s_security_lock);
+        if (!running) break;
+        if (!pending && result) {
+            ESP_LOGE(TAG, "host stop failed (rc=%d)", result);
+            return ESP_FAIL;
+        }
+        /* 超时不释放还在运行的 host/事件/会话；后续 stop 继续等待同一个请求。 */
+        if (esp_timer_get_time() >= deadline) return ESP_ERR_TIMEOUT;
+        vTaskDelay(1);
+    }
+    s_port_stopped = true;
+    xfer_abort();
+    management_disconnect();
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_host_synced = false;
     return ESP_OK;
 }
 
 esp_err_t ble_ota_stop(void)
 {
-    if (!s_enabled) {
-        return ESP_OK;
+    bool was_enabled = s_enabled;
+    portENTER_CRITICAL(&s_security_lock);
+    bool stopping = s_host_stop_requested;
+    portEXIT_CRITICAL(&s_security_lock);
+    if (s_enabled || s_port_stopped || stopping) {
+        esp_err_t err = stop_host();
+        if (err != ESP_OK) return err;
+        err = deinit_stopped_port();
+        if (err != ESP_OK) {
+            /* 未创建 host 的失败启动不能在清理重试时变成已启用。 */
+            s_enabled = was_enabled;
+            return err;
+        }
     }
-    /* 先置 false：GAP 的 disconnect 回调会看这个标志决定要不要重新广播，
-       不先关掉的话下面主动断连会立刻又把广播开起来。 */
     s_enabled = false;
-
-    ble_gap_adv_stop();
-    if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-        ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-    }
-
-    /* nimble_port_stop() 让 host 任务里的 nimble_port_run() 返回，之后
-       nimble_port_deinit() 才能安全地把控制器和协议栈的内存都还回去。
-       顺序反了会 use-after-free。 */
-    int rc = nimble_port_stop();
-    if (rc != 0) {
-        ESP_LOGE(TAG, "nimble_port_stop failed (rc=%d)", rc);
-        return ESP_FAIL;
-    }
-    /* stop 成功已等待 host 的停止事件：不会再执行接收回调。
-       不能提前 abort，否则调用者（如 LVGL）会释放 NimBLE 正在使用的
-       s_chunk / sink handle。disconnect 回调可能已 abort，此处可重复调用。 */
-    xfer_abort();
-    esp_err_t err = nimble_port_deinit();
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "nimble_port_deinit failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
     s_host_synced = false;
+    s_port_stopped = false;
     s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    ble_pairing_store_reset();
+    portENTER_CRITICAL(&s_security_lock);
+    s_recovering = s_recovery_cleared = false;
+    portEXIT_CRITICAL(&s_security_lock);
     ESP_LOGI(TAG, "stopped, radio released");
     return ESP_OK;
+}
+
+esp_err_t ble_ota_pairing_recover(uint32_t duration_ms)
+{
+    if (!duration_ms || duration_ms > 120000) return ESP_ERR_INVALID_ARG;
+    portENTER_CRITICAL(&s_security_lock);
+    /* 回调入口和 START 共用这一道门：不能只凭 UI 上一帧快照判断空闲。
+     * stop/clear/restart 失败后保持门关闭，并允许本地用户重试。 */
+    bool allowed = s_recovering || (!s_callbacks && s_enabled && s_host_synced &&
+        s_security.bonded && !s_xfer_active);
+    if (allowed) s_recovering = true;
+    portEXIT_CRITICAL(&s_security_lock);
+    if (!allowed) return ESP_ERR_INVALID_STATE;
+
+    if (!s_recovery_cleared) {
+        esp_err_t err = stop_host();
+        if (err != ESP_OK) return err;
+        int rc = ble_pairing_store_clear_peers();
+        if (rc) {
+            s_enabled = true; /* 保留本地会话所有权；此时 host 已静止。 */
+            ESP_LOGE(TAG, "peer store clear failed (rc=%d)", rc);
+            return ESP_FAIL;
+        }
+        s_owner_valid = false;
+        memset(&s_owner, 0, sizeof(s_owner));
+        portENTER_CRITICAL(&s_security_lock);
+        memset(&s_security, 0, sizeof(s_security));
+        s_pairing_until_us = 0;
+        portEXIT_CRITICAL(&s_security_lock);
+        s_recovery_cleared = true;
+    }
+    ble_ota_sink_t saved[BLE_OTA_TARGET_COUNT];
+    const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT] = {0};
+    for (int i=0; i<BLE_OTA_TARGET_COUNT; i++) {
+        if (s_sink_valid[i]) { saved[i]=s_sinks[i]; sinks[i]=&saved[i]; }
+    }
+    esp_err_t err = ble_ota_stop();
+    if (err != ESP_OK) return err;
+    err = ble_ota_start(sinks);
+    if (err == ESP_OK) err = ble_ota_pairing_open(duration_ms);
+    if (err != ESP_OK) {
+        portENTER_CRITICAL(&s_security_lock);
+        s_recovering = s_recovery_cleared = true;
+        portEXIT_CRITICAL(&s_security_lock);
+    }
+    return err;
 }
 
 bool ble_ota_is_enabled(void)

@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "app_bridge.c"
+    SRCS "app_bridge.c" "app_frame.c" "app_perf.c"
     INCLUDE_DIRS "include"
-    REQUIRES esp_event
+    REQUIRES esp_event tinyrt_core
     PRIV_REQUIRES esp_timer)

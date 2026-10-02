@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <EEBadgeRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))</EEBadgeRoot>
+    <EEBadgeUI>$(EEBadgeRoot)\components\ui</EEBadgeUI>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)shims;$(EEBadgeUI);$(EEBadgeUI)\include;$(EEBadgeUI)\common;$(EEBadgeUI)\fonts;$(EEBadgeUI)\pages;$(EEBadgeRoot)\tinyrt\runtime\include;$(EEBadgeRoot)\components\svc\include;$(EEBadgeRoot)\components\app_bridge\include;$(EEBadgeRoot)\components\asset_store\include;$(EEBadgeRoot)\components\gif_player\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+      <DebugInformationFormat>OldStyle</DebugInformationFormat>
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ForcedIncludeFiles>stdlib.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+      <TreatSpecificWarningsAsErrors>4013;%(TreatSpecificWarningsAsErrors)</TreatSpecificWarningsAsErrors>
+    </ClCompile>
+    <Link><LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Remove="LvglWindowsSimulator.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)simulator_main.cpp;$(MSBuildThisFileDirectory)simulator_round_display.cpp;$(MSBuildThisFileDirectory)simulator_stubs.c" />
+    <ClCompile Include="$(EEBadgeUI)\ui.c;$(EEBadgeUI)\ui_input.c;$(EEBadgeUI)\common\*.c;$(EEBadgeUI)\fonts\*.c;$(EEBadgeUI)\pages\apps\*.c;$(EEBadgeUI)\pages\home\*.c;$(EEBadgeUI)\pages\gif\*.c;$(EEBadgeUI)\pages\system\*.c;$(EEBadgeUI)\pages\menu\*.c;$(EEBadgeUI)\pages\menu\views\ui_menu_views.c;$(EEBadgeUI)\pages\menu\views\ui_menu_apps.c;$(EEBadgeUI)\pages\menu\views\ui_menu_settings.c;$(EEBadgeUI)\pages\menu\views\ui_menu_transfer.c" />
+  </ItemGroup>
+  <Target Name="EEBadgeReplaceDemoEntry" BeforeTargets="BeforeClCompile">
+    <ItemGroup><ClCompile Remove="LvglWindowsSimulator.cpp" /></ItemGroup>
+  </Target>
+</Project>

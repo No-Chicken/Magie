@@ -6,12 +6,16 @@ set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_LIST_DIR}/lv_conf.h" CACHE PATH "" FORCE
 set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
-add_subdirectory("${REPO}/managed_components/lvgl__lvgl" lvgl)
+set(EEBADGE_LVGL_SOURCE_DIR "${REPO}/managed_components/lvgl__lvgl" CACHE PATH "Existing LVGL source checkout")
+add_subdirectory("${EEBADGE_LVGL_SOURCE_DIR}" lvgl)
 set(UI "${REPO}/components/ui")
 add_executable(ui_tests
     test_ui.c
     test_font_pixels.c
     test_ui_events.c
+    test_ui_apps.c
+    test_ui_hall_carousel.c
+    test_ui_mobile_dialog.c
     test_system_pages.c
     home_service_stubs.c
     ${UI}/pages/system/ui_page_shutdown.c
@@ -22,7 +26,9 @@ add_executable(ui_tests
     ${UI}/common/lv_lib_pm.c
     ${UI}/common/lv_lib_animation.c
     ${UI}/common/lv_lib_sheet.c
+    ${UI}/common/ui_modal.c
     ${UI}/common/ui_helpers.c
+    ${UI}/common/ui_apps_mobile_dialog.c
     ${UI}/ui_input.c
     ${UI}/common/ui_language.c
     ${UI}/common/lv_i18n.c
@@ -39,14 +45,20 @@ add_executable(ui_tests
     ${UI}/fonts/ui_font_iconfont32.c
     ${UI}/fonts/ui_font_iconfont36.c
     ${UI}/fonts/ui_font_iconfont48.c
+    ${UI}/fonts/ui_font_iconfont60.c
     ${UI}/pages/menu/ui_menu_model.c
     ${UI}/pages/menu/ui_menu_host.c
     ${UI}/pages/menu/ui_menu_root.c
     ${UI}/pages/menu/views/ui_menu_views.c
+    ${UI}/pages/menu/views/ui_menu_apps.c
+    ${UI}/pages/apps/ui_page_apps.c
+    ${UI}/fonts/ui_font_pairing64.c
+    ${UI}/pages/apps/ui_page_app_install.c
+    ${UI}/pages/apps/ui_app_draw.c
     ${UI}/pages/menu/views/ui_menu_settings.c
     ${UI}/pages/menu/views/ui_menu_transfer.c)
 target_include_directories(ui_tests PRIVATE shims
-    ${UI} ${UI}/include ${UI}/common ${UI}/fonts ${UI}/pages
+    ${UI} ${UI}/include ${UI}/common ${UI}/fonts ${UI}/pages ${REPO}/tinyrt/runtime/include
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include)
 set(UI_EVENTS_SOURCE "${UI}/ui.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${UI_EVENTS_SOURCE}")
@@ -59,8 +71,27 @@ endif()
 math(EXPR UI_EVENTS_LENGTH "${UI_EVENTS_END} - ${UI_EVENTS_BEGIN}")
 string(SUBSTRING "${UI_EVENTS_CODE}" ${UI_EVENTS_BEGIN} ${UI_EVENTS_LENGTH} UI_EVENTS_BODY)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ui_events_under_test.h" "${UI_EVENTS_BODY}")
+set_property(SOURCE test_ui_events.c APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_BINARY_DIR}/ui_events_under_test.h")
 target_include_directories(ui_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(ui_tests PRIVATE lvgl)
+
+add_executable(app_draw_tests test_app_draw.c ${UI}/pages/apps/ui_app_draw.c
+    ${UI}/fonts/ui_fonts.c ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
+    ${UI}/fonts/font_cjk_28.c ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
+target_include_directories(app_draw_tests PRIVATE ${UI}/pages ${UI}/fonts
+    ${REPO}/tinyrt/runtime/include)
+target_link_libraries(app_draw_tests PRIVATE lvgl)
+
+# 独立冻结的原渲染器提供像素基准；测试包装仍执行真实 LVGL 绘制。
+add_executable(draw_prefix_tests test_draw_prefix.c fixtures/ui_app_draw_reference.c
+    ${UI}/fonts/ui_fonts.c ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
+    ${UI}/fonts/font_cjk_28.c ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
+set_property(SOURCE test_draw_prefix.c APPEND PROPERTY
+    OBJECT_DEPENDS "${UI}/pages/apps/ui_app_draw.c")
+target_include_directories(draw_prefix_tests PRIVATE ${UI}/pages ${UI}/fonts
+    ${REPO}/tinyrt/runtime/include)
+target_link_libraries(draw_prefix_tests PRIVATE lvgl)
 
 add_executable(power_service_tests test_power_service.c ${REPO}/components/svc/svc_power.c)
 target_include_directories(power_service_tests PRIVATE shims
@@ -68,7 +99,7 @@ target_include_directories(power_service_tests PRIVATE shims
 
 add_executable(asset_picker_tests test_asset_picker.c
     ${UI}/pages/gif/ui_page_gif.c ${UI}/common/lv_lib_pm.c
-    ${UI}/common/ui_asset_picker.c ${UI}/common/ui_helpers.c
+    ${UI}/common/ui_asset_picker.c ${UI}/common/ui_modal.c ${UI}/common/ui_helpers.c
     ${UI}/common/lv_i18n.c ${UI}/fonts/ui_fonts.c
     ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
     ${UI}/fonts/font_cjk_28.c
@@ -86,6 +117,17 @@ foreach(UI_TEST_TARGET IN ITEMS ui_tests asset_picker_tests)
         OBJECT_DEPENDS "${UI}/common/lv_i18n.h")
 endforeach()
 
+# MSVC 的本机头扫描可能为空；帧布局变化时生产绘制器与服务替身必须同批重编。
+foreach(APP_UI_TARGET IN ITEMS ui_tests app_draw_tests draw_prefix_tests)
+    get_target_property(APP_UI_SOURCES ${APP_UI_TARGET} SOURCES)
+    set_property(SOURCE ${APP_UI_SOURCES} APPEND PROPERTY OBJECT_DEPENDS
+        "${REPO}/tinyrt/runtime/include/tinyrt_runtime.h"
+        "${REPO}/tinyrt/runtime/include/tinyrt_package.h"
+        "${REPO}/tinyrt/runtime/include/tinyrt_store.h"
+        "${REPO}/components/app_bridge/include/app_frame.h"
+        "${REPO}/components/svc/include/svc_apps.h")
+endforeach()
+
 foreach(PAIR "svc/svc_assets.c|assets_under_test.h" "asset_store/asset_store.c|asset_store_under_test.h")
     string(REPLACE "|" ";" PARTS "${PAIR}")
     list(GET PARTS 0 SOURCE_PATH)
@@ -101,20 +143,50 @@ target_include_directories(assets_service_tests PRIVATE shims "${CMAKE_CURRENT_B
     "${REPO}/components/svc/include" "${REPO}/components/asset_store/include"
     "${REPO}/components/ble_ota/include")
 
-# 只抽取生产 stop 函数执行确定性的关闭时序测试；不复制实现，也不编入射频驱动。
+# 抽取生产 host/start/stop 执行失败与关闭时序测试；不编入射频驱动。
 set(BLE_SOURCE "${REPO}/components/ble_ota/ble_ota.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BLE_SOURCE}")
 file(READ "${BLE_SOURCE}" BLE_CODE)
-string(FIND "${BLE_CODE}" "esp_err_t ble_ota_stop(void)" STOP_BEGIN)
-string(FIND "${BLE_CODE}" "bool ble_ota_is_enabled(void)" STOP_END)
+string(FIND "${BLE_CODE}" "static struct ble_npl_event s_host_stop_event;" STOP_BEGIN)
+string(FIND "${BLE_CODE}" "esp_err_t ble_ota_pairing_recover(uint32_t" STOP_END)
 if(STOP_BEGIN LESS 0 OR STOP_END LESS STOP_BEGIN)
     message(FATAL_ERROR "Cannot locate production ble_ota_stop for host test")
 endif()
 math(EXPR STOP_LENGTH "${STOP_END} - ${STOP_BEGIN}")
 string(SUBSTRING "${BLE_CODE}" ${STOP_BEGIN} ${STOP_LENGTH} STOP_CODE)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ble_stop_under_test.h" "${STOP_CODE}")
+# Compile the actual service retry gate with the transport lifecycle.
+string(FIND "${BLE_CODE}" "bool ble_ota_is_enabled(void)" ENABLED_BEGIN)
+string(FIND "${BLE_CODE}" "bool ble_ota_is_connected(void)" ENABLED_END)
+math(EXPR ENABLED_LENGTH "${ENABLED_END} - ${ENABLED_BEGIN}")
+string(SUBSTRING "${BLE_CODE}" ${ENABLED_BEGIN} ${ENABLED_LENGTH} ENABLED_CODE)
+get_filename_component(BLE_COMPONENT_DIR "${BLE_SOURCE}" DIRECTORY)
+set(OTA_SOURCE "${BLE_COMPONENT_DIR}/../svc/svc_ota.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OTA_SOURCE}")
+file(READ "${OTA_SOURCE}" OTA_CODE)
+string(FIND "${OTA_CODE}" "esp_err_t svc_ota_disable(void)" DISABLE_BEGIN)
+string(FIND "${OTA_CODE}" "esp_err_t svc_ota_status_get(" DISABLE_END)
+math(EXPR DISABLE_LENGTH "${DISABLE_END} - ${DISABLE_BEGIN}")
+string(SUBSTRING "${OTA_CODE}" ${DISABLE_BEGIN} ${DISABLE_LENGTH} DISABLE_CODE)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ble_stop_under_test.h" "${STOP_CODE}\n${ENABLED_CODE}\n${DISABLE_CODE}")
 add_executable(ble_stop_tests test_ble_stop.c)
+find_package(Threads REQUIRED)
+target_link_libraries(ble_stop_tests PRIVATE Threads::Threads)
+set_source_files_properties(test_ble_stop.c PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ble_stop_under_test.h")
 target_include_directories(ble_stop_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+string(FIND "${BLE_CODE}" "static void management_disconnect(void)" MGMT_BEGIN)
+string(FIND "${BLE_CODE}" "static void xfer_abort(void)" MGMT_END)
+if(MGMT_BEGIN LESS 0 OR MGMT_END LESS MGMT_BEGIN)
+    message(FATAL_ERROR "Cannot locate production management transport for host test")
+endif()
+math(EXPR MGMT_LENGTH "${MGMT_END} - ${MGMT_BEGIN}")
+string(SUBSTRING "${BLE_CODE}" ${MGMT_BEGIN} ${MGMT_LENGTH} MGMT_CODE)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ble_management_under_test.h" "${MGMT_CODE}")
+add_executable(ble_management_tests test_ble_management.c "${REPO}/tinyrt/protocol/tinyrt_transport.c")
+set_source_files_properties(test_ble_management.c PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ble_management_under_test.h")
+target_include_directories(ble_management_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+    "${REPO}/tinyrt/protocol")
 # 完整编译生产 settings 的函数体，仅在测试中替换平台头/外部 API。
 set(SETTINGS_SOURCE "${REPO}/components/svc/svc_settings.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SETTINGS_SOURCE}")
@@ -124,6 +196,8 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/settings_under_test.h" "${SETTINGS_CODE}
 add_executable(settings_tests test_settings.c)
 target_include_directories(settings_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}" "${REPO}/components/svc/include")
 if(MSVC)
+    target_compile_options(app_draw_tests PRIVATE /utf-8 /W4 /WX /wd4996)
+    target_compile_options(draw_prefix_tests PRIVATE /utf-8 /W4 /WX /wd4996)
     target_compile_options(power_service_tests PRIVATE /utf-8 /W3)
     target_compile_options(asset_picker_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(assets_service_tests PRIVATE /utf-8 /W3)
@@ -131,4 +205,5 @@ if(MSVC)
     target_compile_options(ui_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(lvgl PRIVATE /utf-8)
     target_compile_options(ble_stop_tests PRIVATE /utf-8 /W3)
+    target_compile_options(ble_management_tests PRIVATE /utf-8 /W3)
 endif()

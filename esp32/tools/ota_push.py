@@ -16,14 +16,17 @@ simply sent again. See the "流控" section of ble_ota.h for why it is built thi
 way rather than acknowledging every packet.
 
 Requires the `bleak` package (pip install bleak) and a BLE adapter on the PC.
-Windows 10+ / Linux (BlueZ) / macOS all work; on Windows the adapter must be
-paired-capable but this protocol does NOT pair -- see the security note in
-ble_ota_proto.py.
+Current firmware requires the same authenticated OS bond as application installs.
+Add --pair once to enter the badge's six-digit code; later transfers reuse the
+bond. See the security note in ble_ota_proto.py.
 
 Usage:
     # the device must be sitting on Menu -> Transfer (or quick-panel Bluetooth),
     # which is what opens the BLE channel
     python tools/ota_push.py build/eebadge.bin
+
+    # first connection on current firmware: pair, then transfer
+    python tools/ota_push.py build/eebadge.bin --pair
 
     # a specific device, when more than one badge is in range
     python tools/ota_push.py build/eebadge.bin --address AA:BB:CC:DD:EE:FF
@@ -39,16 +42,18 @@ import sys
 from bleak import BleakClient
 
 from ble_ota_proto import (CTRL_UUID, DEFAULT_CHUNK, TARGET_APP, AckWaiter,
-                           fit_chunk, resolve_address, scan, transfer)
+                           fit_chunk, pair_for_transfer, resolve_address, scan, transfer)
 
 
-async def push(path: str, address: str | None, chunk_size: int):
+async def push(path: str, address: str | None, chunk_size: int, *, pair: bool = False):
     with open(path, "rb") as f:
         image = f.read()
     total = len(image)
     print(f"镜像 {path}: {total} 字节 ({total / 1024 / 1024:.2f} MB)")
 
     address = await resolve_address(address)
+    if pair:
+        await pair_for_transfer(address)
     waiter = AckWaiter()
 
     async with BleakClient(address) as client:
@@ -93,7 +98,7 @@ async def main_async(args):
         sys.exit("要传的镜像路径没给。用 --scan 只扫描。")
     if not os.path.isfile(args.image):
         sys.exit(f"文件不存在: {args.image}")
-    await push(args.image, args.address, args.chunk)
+    await push(args.image, args.address, args.chunk, pair=args.pair)
 
 
 def main():
@@ -105,6 +110,8 @@ def main():
                         help="签名后的镜像，通常是 build/eebadge.bin")
     parser.add_argument("--address",
                         help="设备 BLE 地址，多块板子在场时用")
+    parser.add_argument("--pair", action="store_true",
+                        help="首次连接先输入设备六位验证码配对；已配对电脑可省略")
     parser.add_argument("--chunk", type=int, default=DEFAULT_CHUNK,
                         help=f"每个 write command 多少字节（默认 {DEFAULT_CHUNK}，"
                              f"会按 MTU 收紧）。丢包严重时减小它")

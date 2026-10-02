@@ -37,7 +37,7 @@ Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 
 
 全局 `lv_lib_pm` 仍然管理 screen；Menu 子页使用 `ui_menu_host_push/pop`，**不注册全局页、不调用 `lv_screen_load`**。Host 常驻横线热区，最多记录 4 层 View，只有当前 View 有 widget；返回上级时重新 build，所以需要保留的业务状态不得存在 widget 中。菜单内部的 `ui_menu_*` 是组合组件/局部导航接口，不是新增全局页面前缀。
 
-- 设置页为纵向等大卡片：只读版本、语言、恢复设置和 5 条 TODO。语言子页仅显示四种语言自称，不含旗帜或图标；用 `ui_language_set()` 保存成功后切换。游戏仍为占位页。
+- 设置页为纵向等大卡片：只读版本、语言、恢复设置和 1 条 TODO。语言子页仅显示四种语言自称，不含旗帜或图标；用 `ui_language_set()` 保存成功后切换。游戏仍为占位页。
 - 设置、语言和恢复确认 View 设置 `horizontal_back`：左右滑退局部一级，顶部固定横杠下拉回 Home。竖向列表先锁定轴后，不把横向抖动解释为 Back。没有顶部返回按钮。
 - 文字采用 Noto Sans Medium，统一 18/24/28/36/48 五字号；配置与重生成见固件 README。版本及产品描述由 `include/version.h` 管理。
 - Windows 仿真直接编译本目录 UI，硬件替代实现位于 `tools/simulator/`，不在生产页面中添加 Windows 条件分支。
@@ -192,7 +192,9 @@ UI 层只能通过 `app_bridge` 组件和 `app`/业务任务打交道，**永远
 - **按需读一次完整状态（svc get）**：没有任务在持续读、页面进来时才需要的数据。`svc_power_battery_get()` 是例子：返回电压 mV、充电阶段这些快照里没有的字段。它每次都真走 I2C，所以**只能在页面 `build()` 或 `on_notify` 里调，不能每帧调**。和快照的判据差别就一句：**已经有任务在持续读它了吗？** 有 → 快照，没有 → svc get。
 - **离散广播（事件）**：业务侧 `app_event_post(id, data, size)`，UI 侧 `app_event_handler_register()` 注册的 handler **跑在 esp_event loop 任务**，不是 LVGL 任务——handler 里只要碰 LVGL API，**必须**先 `bsp_display_lock(0xFFFFFFFF)`，用完 `bsp_display_unlock()`，参考 `ui.c` 里 `on_app_event` 的写法。新增一种广播事件：在 `app_bridge.h` 的 `app_event_id_t` 加一个 id，在 `common/ui_notify.h` 的 `ui_notify_id_t` 加对应的通知 id，在 `ui.c` 的 `on_app_event` switch 里把两者接上，在 `ui_init()` 里 `app_event_handler_register()`（如果还没注册）。用户键短按/双击/长按、电源键短按、摇一摇走的是这条。
 
-充电状态广播只在显示锁下复制 payload，由 `ui_poll_timer` 在 LVGL 任务消费、更新控件和切换页面，避免在小栈的事件任务上构建 Home。切屏期间保留最新待处理状态，动画结束后处理，不能因正在加载 screen 就丢弃拔线事件。此延迟仅用于充电状态，其它通知和 KEY 仍按上面的持锁方式分发。
+充电状态广播只在显示锁下复制 payload，由 `ui_poll_timer` 在 LVGL 任务消费、更新控件和切换页面，避免在小栈的事件任务上构建 Home。切屏期间保留最新待处理状态，动画结束后处理，不能因正在加载 screen 就丢弃拔线事件。
+
+短按、双击、长按 KEY 也在显示锁下通过 `lv_async_call` 投递枚举值，由 LVGL 任务执行 `ui_input_key()`；不保留事件 payload 或页面指针。显示锁保证线程安全，但不能扩大 `sys_evt` 的栈，直接在事件回调中返回应用大厅曾触发栈溢出。切屏时收到的 KEY 仍忽略；其它普通通知继续持锁同步分发。
 
 UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `app_event_post(APP_EVT_LANG_CHANGED, ...)`。除此之外 UI 是纯被动的——只消费业务层发来的数据/事件，不主动触发业务逻辑（按钮点击如果需要触发业务动作，也应该走 `app_event_post`，不要指望 UI 直接调用业务函数）。
 
@@ -225,3 +227,11 @@ UI 层自己往外发的东西只有一个：`lv_i18n_set_lang()` 内部调用 `
 4. [ui.c](ui.c) 的 `ui_init()` 里 `lv_lib_pm_register(&ui_page_foo);`。
 5. [CMakeLists.txt](CMakeLists.txt) 的 `SRCS` 加 `"pages/<group>/ui_page_foo.c"`。
 6. 别的页面用 `lv_lib_pm_goto("foo")`（横向）或 `lv_lib_pm_push("foo")`（钻取子菜单，对应加个"返回"按钮调 `lv_lib_pm_pop()`）跳过来。
+
+## 共用弹窗与图标（2026-10-02）
+
+`common/ui_modal.h` 提供主页素材删除面板沿用的黑色192透明度全屏遮罩。`ui_modal_overlay_create`用于自定义内容，`ui_modal_buttons_create`提供等宽140×56、间距16的操作行，`ui_modal_confirm_create`组合标题、应用名、说明与确认/取消。主页素材选择删除、应用删除、手机操作确认共用这些工厂。业务回调、忙碌状态、token、关闭时机仍由调用页面负责；模板不直接调用服务。动态说明改变时同步更新i18n tag，避免切换语言后恢复成初始说明。
+
+图标由产品设计方统一在Figma设计，经iconfont/TTF导出C字体。新增图标需求先反馈设计方，不擅自用手绘、emoji或其他图标库替代。应用添加使用其提供的U+E61F、`ui_font_iconfont60`，导入时仅调整LVGL include路径；码点名称位于`fonts/ui_icons.h`。
+
+大厅封面用可点击容器承接事件、内部`lv_image`显示像素；支持SDK提交210×210、≤64KiB单帧PNG，打包时生成210/150RGB565，两者均受包签名保护。原始PNG和商店宣传素材仍可由开发者上传商店；设备不在每次滑动中解析PNG。

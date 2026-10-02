@@ -11,6 +11,8 @@ typedef struct {
     bool block_swipe;
     /* 列表页：左右滑退一级，固定横杠下拉回 Home；竖向留给列表。 */
     bool horizontal_back;
+    /* 大厅的横向手势用于选卡；从任意区域下滑返回菜单。 */
+    bool downward_back;
 } ui_menu_view_t;
 
 /* 全部接口在 LVGL 任务或 display lock 下调用。只有活动 View 保留 widget。 */

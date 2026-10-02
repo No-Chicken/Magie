@@ -1,0 +1,141 @@
+/* 桌面平台替身；生产 UI 和公共服务头保持同源。无硬件写操作。 */
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include "lvgl.h"
+#include "app_bridge.h"
+#include "svc_settings.h"
+#include "svc_power.h"
+#include "svc_ota.h"
+#include "svc_assets.h"
+#include "gif_player.h"
+#include "bsp_display.h"
+#include "simulator_stubs.h"
+
+esp_event_base_t APP_EVENTS = "APP_EVENTS";
+static esp_event_handler_t event_handler;
+static void *event_arg;
+static int brightness = 100, volume = 50;
+static char language[3] = "zh";
+static asset_store_t directory;
+static svc_ota_status_t ota;
+
+int64_t esp_timer_get_time(void) { return (int64_t)lv_tick_get() * 1000; }
+esp_err_t bsp_display_lock(uint32_t timeout_ms) { (void)timeout_ms; return ESP_OK; }
+void bsp_display_unlock(void) { }
+esp_err_t app_event_handler_register(app_event_id_t id, esp_event_handler_t handler, void *arg)
+{ (void)id; event_handler = handler; event_arg = arg; return ESP_OK; }
+esp_err_t app_event_post(app_event_id_t id, const void *data, size_t size)
+{ (void)size; if (event_handler) event_handler(event_arg, APP_EVENTS, id, (void *)data); return ESP_OK; }
+esp_err_t app_snapshot_battery_get(app_battery_t *out)
+{ *out = (app_battery_t){.percent = 80, .timestamp_ms = lv_tick_get()}; return ESP_OK; }
+int svc_settings_brightness_get(void) { return brightness; }
+int svc_settings_volume_get(void) { return volume; }
+esp_err_t svc_settings_brightness_set(int value)
+{ brightness = value < 5 ? 5 : value > 100 ? 100 : value; return ESP_OK; }
+esp_err_t svc_settings_volume_set(int value)
+{ volume = value < 0 ? 0 : value > 100 ? 100 : value; return ESP_OK; }
+const char *svc_settings_language_get(void) { return language; }
+esp_err_t svc_settings_language_set(const char *code)
+{
+    if (!code || (strcmp(code,"zh") && strcmp(code,"en") && strcmp(code,"ja") && strcmp(code,"ko"))) return ESP_ERR_INVALID_ARG;
+    memcpy(language, code, sizeof(language)); return ESP_OK;
+}
+esp_err_t svc_settings_reset(void)
+{
+    brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
+}
+esp_err_t svc_power_battery_get(svc_battery_t *out)
+{ *out = (svc_battery_t){.percent=80,.millivolts=3900,.battery_present=true,.stage="Battery"}; return ESP_OK; }
+void svc_power_off(void) { exit(0); }
+esp_err_t svc_ota_enable(void)
+{ ota = (svc_ota_status_t){.state=SVC_OTA_STATE_WAITING}; return ESP_OK; }
+esp_err_t svc_ota_disable(void) { memset(&ota, 0, sizeof(ota)); return ESP_OK; }
+esp_err_t svc_ota_status_get(svc_ota_status_t *out) { *out = ota; return ESP_OK; }
+void simulator_set_bluetooth_connected(bool connected) { ota.connected = connected; }
+esp_err_t svc_ota_reboot(void) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t svc_assets_status_get(svc_assets_status_t *out)
+{ memset(out, 0, sizeof(*out)); return ESP_OK; }
+esp_err_t svc_assets_directory_get(asset_store_t *out) { *out = directory; return ESP_OK; }
+esp_err_t svc_assets_delete_slot(const asset_slot_t *slot) { (void)slot; return ESP_ERR_NOT_FOUND; }
+esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t index)
+{ (void)kind; (void)index; return ESP_ERR_NOT_FOUND; }
+const asset_store_t *asset_store_get(void) { return &directory; }
+uint16_t asset_store_count_of_kind(const asset_store_t *store, asset_kind_t kind)
+{ (void)store; (void)kind; return 0; }
+const asset_slot_t *asset_store_nth_of_kind(const asset_store_t *store, asset_kind_t kind, uint16_t n)
+{ (void)store; (void)kind; (void)n; return NULL; }
+esp_err_t gif_player_open(gif_player_t *p, uint32_t offset)
+{ (void)offset; memset(p, 0, sizeof(*p)); return ESP_ERR_NOT_FOUND; }
+void gif_player_close(gif_player_t *p) { if (p) memset(p, 0, sizeof(*p)); }
+esp_err_t gif_player_decode_next(gif_player_t *p, uint16_t *delay)
+{ (void)p; (void)delay; return ESP_ERR_NOT_FOUND; }
+void gif_player_rewind(gif_player_t *p) { (void)p; }
+uint32_t gif_bank_loop_ms(const gif_bank_t *p) { (void)p; return 0; }
+
+/* 桌面目录为示例元数据，不加载 Wasm、不执行实际蓝牙传输。 */
+#include "svc_apps.h"
+static svc_apps_connection_t apps_connection;
+esp_err_t svc_apps_init(int32_t width, int32_t height)
+{ return width > 0 && height > 0 ? ESP_OK : ESP_ERR_INVALID_ARG; }
+svc_apps_snapshot_t *svc_apps_snapshot_alloc(void){return calloc(1,sizeof(svc_apps_snapshot_t));}
+void svc_apps_snapshot_free(svc_apps_snapshot_t *value){free(value);}
+esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out)); out->ready = true; out->state = SVC_APPS_READY;out->count=6;
+    const char *ids[]={"demo.pomodoro","demo.counter","demo.nes","demo.timer","demo.clock","demo.notes"};
+    const char *titles[]={"Pomodoro","Counter","NES","Timer","Clock","Notes"};
+    for(unsigned i=0;i<out->count;i++){snprintf(out->apps[i].app.id.app_id,32,"%s",ids[i]);out->apps[i].app.id.version=1;snprintf(out->apps[i].title,64,"%s",titles[i]);}
+    return ESP_OK;
+}
+esp_err_t svc_apps_status_get(svc_apps_status_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    *out = (svc_apps_status_t){.ready=true,.state=SVC_APPS_READY}; return ESP_OK;
+}
+esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id, uint32_t *request_id)
+{ return id && request_id ? ESP_ERR_NOT_FOUND : ESP_ERR_INVALID_ARG; }
+esp_err_t svc_apps_uninstall_status_get(svc_apps_uninstall_status_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    *out = (svc_apps_uninstall_status_t){0}; return ESP_OK;
+}
+esp_err_t svc_apps_launch(const tinyrt_package_id_t *id, uint32_t *session)
+{ (void)id; (void)session; return ESP_ERR_NOT_FOUND; }
+void svc_apps_stop(uint32_t session) { (void)session; }
+esp_err_t svc_apps_touch(uint32_t session, int32_t x, int32_t y)
+{ (void)session; (void)x; (void)y; return ESP_ERR_INVALID_STATE; }
+esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y)
+{ (void)session; (void)kind; (void)x; (void)y; return ESP_ERR_INVALID_STATE; }
+esp_err_t svc_apps_frame_get(uint32_t session, uint32_t after, tinyrt_frame_t *out, uint32_t *sequence)
+{ (void)session; (void)after; (void)out; (void)sequence; return ESP_ERR_NOT_FOUND; }
+esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease)
+{ (void)session; (void)after; (void)lease; return ESP_ERR_NOT_FOUND; }
+esp_err_t app_frame_release(app_frame_lease_t *lease)
+{ (void)lease; return ESP_ERR_INVALID_STATE; }
+void app_frame_notification_clear(void){}
+esp_err_t svc_apps_pairing_open(void)
+{ apps_connection.pairing_open = true; return ESP_OK; }
+esp_err_t svc_apps_connection_get(svc_apps_connection_t *out)
+{ if (!out) return ESP_ERR_INVALID_ARG; *out = apps_connection; return ESP_OK; }
+static svc_apps_receive_status_t apps_receive;
+esp_err_t svc_apps_receive_open(void)
+{ apps_receive=(svc_apps_receive_status_t){.listening=true,.state=SVC_APPS_RECEIVE_WAITING};return ESP_OK; }
+esp_err_t svc_apps_receive_close(void)
+{ apps_receive.listening=false;return ESP_OK; }
+esp_err_t svc_apps_receive_repair(void)
+{
+ if(!apps_receive.listening || apps_receive.state==SVC_APPS_RECEIVE_DATA ||
+    apps_receive.state==SVC_APPS_RECEIVE_VERIFYING) return ESP_ERR_INVALID_STATE;
+ apps_connection=(svc_apps_connection_t){.pairing_open=true};
+ apps_receive=(svc_apps_receive_status_t){.listening=true,.state=SVC_APPS_RECEIVE_WAITING};
+ return ESP_OK;
+}
+esp_err_t svc_apps_receive_status_get(svc_apps_receive_status_t *out)
+{ if(!out)return ESP_ERR_INVALID_ARG;*out=apps_receive;return ESP_OK; }
+tinyrt_frame_t *app_frame_alloc(void) { return calloc(1,sizeof(tinyrt_frame_t)); }
+
+#include "simulator_app_covers.h"
+
+bool svc_apps_user_key_owned(void){return false;}

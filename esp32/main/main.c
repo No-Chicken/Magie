@@ -4,6 +4,7 @@
 #include "app.h"
 #include "svc_settings.h"
 #include "svc_power.h"
+#include "svc_apps.h"
 #include "asset_store.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -16,7 +17,8 @@ void app_main(void)
     ESP_LOGI(TAG, "reset reason: %d", (int)esp_reset_reason());
 
     /* 1. 显示栈（QSPI + 面板 + 触摸 + LVGL；具体型号由板型决定）。 */
-    if (bsp_display_start() == NULL) {
+    lv_display_t *display = bsp_display_start();
+    if (display == NULL) {
         ESP_LOGE(TAG, "display init failed, skip");
         return;
     }
@@ -40,6 +42,14 @@ void app_main(void)
         ESP_LOGW(TAG, "power policy incomplete (%s), battery reporting remains enabled",
                  esp_err_to_name(power_err));
     }
+
+    /* Runtime owns its pthread and shared BLE lifetime before UI is built. */
+    bsp_display_lock(0xFFFFFFFF);
+    int32_t app_width = lv_display_get_horizontal_resolution(display);
+    int32_t app_height = lv_display_get_vertical_resolution(display);
+    bsp_display_unlock();
+    esp_err_t apps_err = svc_apps_init(app_width, app_height);
+    if (apps_err != ESP_OK) ESP_LOGE(TAG, "TinyRT unavailable: %s", esp_err_to_name(apps_err));
 
     /* 5. 持显示锁构建 UI。 */
     bsp_display_lock(0xFFFFFFFF);

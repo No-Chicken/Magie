@@ -2,6 +2,7 @@
 #include "ui_menu_root.h"
 #include "views/ui_menu_views.h"
 #include "ui_notify.h"
+#include "ui_apps_mobile_dialog.h"
 #include "esp_log.h"
 #include <stdlib.h>
 
@@ -32,6 +33,7 @@ static void return_to_launcher(void *unused)
 {
     (void)unused;
     s_return_pending = false;
+    if (ui_menu_apps_modal_active() || ui_apps_mobile_dialog_active()) return;
     if (!s_active || !current() || current()->busy || current()->block_swipe) return;
     if (s_return_action == RETURN_PARENT) ui_menu_host_pop();
     else if (s_return_action == RETURN_HOME) ui_menu_host_go_home();
@@ -77,6 +79,7 @@ static bool owns_vertical_scroll(lv_obj_t *target)
 static void pointer_cb(lv_event_t *e)
 {
     if (lv_event_get_target(e) != lv_event_get_current_target(e)) return;
+    if (ui_menu_apps_modal_active() || ui_apps_mobile_dialog_active()) return;
     if (!s_active || !current() || current()->busy || current()->block_swipe || s_return_pending) return;
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_INDEV_RESET || code == LV_EVENT_CANCEL) {
@@ -102,6 +105,16 @@ static void pointer_cb(lv_event_t *e)
             lv_indev_get_point(indev, &point);
             int32_t dx = abs((int)(point.x - s_press.x));
             int32_t dy = point.y - s_press.y;
+            if (current()->downward_back) {
+                if (dy >= 48 && dy > dx * 2) {
+                    s_swipe_tracking = false;
+                    s_return_action = s_handle_press ? RETURN_HOME : RETURN_PARENT;
+                    lv_indev_wait_release(indev);
+                    s_return_pending = lv_async_call(return_to_launcher, NULL) == LV_RESULT_OK;
+                } else if ((dx >= 12 || abs((int)dy) >= 12) && dy <= dx * 2)
+                    s_swipe_tracking = false;
+                break;
+            }
             if (current()->horizontal_back) {
                 bool back = dx >= 48 && dx > abs((int)dy) * 2;
                 bool home = s_handle_press && dy >= 48 && dy > dx * 2;
@@ -286,6 +299,7 @@ void ui_menu_host_reset(void)
 
 static bool return_to_launcher_now(void)
 {
+    if (ui_menu_apps_modal_active() || ui_apps_mobile_dialog_active()) return false;
     if (!s_active || !current() || current()->busy || current()->block_swipe) return false;
     /* Unlike KEY Back, an upward swipe closes the complete App/editor stack.
      * Preserve the root's selected item and keep the Sheet at BOTTOM. */

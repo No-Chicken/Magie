@@ -36,6 +36,9 @@ typedef struct {
     uint32_t  total;        /*!< 对端声明的总字节数；0 = 未知（此时只能显示已收字节
                                  数，不能显示百分比） */
     bool      connected;    /*!< 当前有对端连着 */
+    bool      pairing_open; /*!< 本地开启的首次配对窗口仍有效 */
+    bool      passkey_visible; /*!< 在屏幕上显示本次配对验证码 */
+    uint32_t  passkey;
     esp_err_t err;          /*!< state == FAILED 时的原因，否则 ESP_OK */
 } svc_ota_status_t;
 
@@ -62,6 +65,7 @@ esp_err_t svc_ota_mark_valid(void);
  * 挂坠大部分时间不需要 BLE。
  *
  * 打开期间会持续广播直到 svc_ota_disable()，即使中间传输失败过。
+ * 只能由本地 UI 授权开启；未绑定时同时开放 120 秒首次配对窗口。
  */
 esp_err_t svc_ota_enable(void);
 

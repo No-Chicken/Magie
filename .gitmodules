@@ -1,0 +1,6 @@
+[submodule "tinyrt"]
+	path = esp32/tinyrt
+	url = https://github.com/No-Chicken/tinyrt.git
+[submodule "tinyrt-sdk"]
+	path = esp32/tinyrt-sdk
+	url = https://github.com/No-Chicken/tinyrt-sdk.git

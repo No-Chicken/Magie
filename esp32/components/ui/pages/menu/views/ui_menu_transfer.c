@@ -2,6 +2,7 @@
 #include "ui_transfer_state.h"
 #include "ui_icons.h"
 #include "ui_notify.h"
+#include "ui_transfer_layout.h"
 #include "lv_lib_animation.h"
 #include "esp_timer.h"
 #include <inttypes.h>
@@ -12,6 +13,7 @@
 #define CANCEL_COLOR 0x70362C
 #define CONNECTED_DOT_STEP_US 600000
 #define SEARCH_TIMEOUT_US 30000000
+#define PAIRING_TIMEOUT_US 120000000
 #define ACTION_DELAY_US 5000000
 static lv_obj_t *s_icon, *s_state, *s_bar, *s_percent, *s_detail;
 static lv_obj_t *s_action;
@@ -27,6 +29,7 @@ static int64_t s_connected_since;
 static int s_drawn_dots;
 static esp_err_t s_drawn_error;
 static bool s_drawn_firmware, s_drawn_total_known;
+static uint32_t s_drawn_passkey;
 static int s_angle;
 static const char *s_target_icon;
 static uint32_t s_target_color;
@@ -150,20 +153,23 @@ static void draw(ui_transfer_status_t st)
     if (st.state == UI_TRANSFER_SUCCESS) percent = 100;
     if ((int)st.state == s_drawn_state && percent == s_drawn_percent &&
         st.err == s_drawn_error && st.firmware == s_drawn_firmware &&
-        (st.total != 0) == s_drawn_total_known && dots == s_drawn_dots) return;
+        (st.total != 0) == s_drawn_total_known && dots == s_drawn_dots &&
+        st.passkey == s_drawn_passkey) return;
     s_drawn_state = st.state;
     s_drawn_percent = percent;
     s_drawn_error = st.err;
     s_drawn_firmware = st.firmware;
     s_drawn_total_known = st.total != 0;
     s_drawn_dots = dots;
+    s_drawn_passkey = st.passkey;
     const char *icon = UI_ICON_SEARCH;
     lv_i18n_key_t text = LV_I18N_TRANSFER_SEARCH;
     uint32_t color = 0xFFFFFF;
     bool waiting = st.state == UI_TRANSFER_WAITING || st.state == UI_TRANSFER_CONNECTED ||
-                   st.state == UI_TRANSFER_SEARCH_TIMEOUT;
+                   st.state == UI_TRANSFER_SEARCH_TIMEOUT || st.state == UI_TRANSFER_PAIRING;
     switch (st.state) {
     case UI_TRANSFER_CONNECTED: text = LV_I18N_TRANSFER_CONNECTED; break;
+    case UI_TRANSFER_PAIRING: text = LV_I18N_APPS_PAIR_CODE; break;
     case UI_TRANSFER_RECEIVING:
         icon = st.firmware ? UI_ICON_UPGRADE : UI_ICON_TRANSFER;
         text = st.firmware ? LV_I18N_TRANSFER_FIRMWARE : LV_I18N_TRANSFER_ASSET;
@@ -195,9 +201,15 @@ static void draw(ui_transfer_status_t st)
         ui_i18n_tag(s_state, text, UI_FONT_ROLE_BODY);
     }
     ui_apply_font(s_state, UI_FONT_ROLE_BODY);
-    if (waiting) {
+    ui_transfer_pairing_layout(s_state,s_percent,s_detail,st.state == UI_TRANSFER_PAIRING);
+    if (waiting || st.state == UI_TRANSFER_FAILED) {
         lv_obj_add_flag(s_bar, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_percent, LV_OBJ_FLAG_HIDDEN);
+        if (st.state == UI_TRANSFER_PAIRING) {
+            lv_obj_remove_flag(s_percent, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text_fmt(s_percent, "%06" PRIu32, st.passkey);
+            lv_obj_set_style_text_font(s_percent,&ui_font_pairing64,0);
+        }
     } else {
         lv_obj_remove_flag(s_bar, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_percent, LV_OBJ_FLAG_HIDDEN);
@@ -210,6 +222,8 @@ static void draw(ui_transfer_status_t st)
     }
     if (st.state == UI_TRANSFER_FAILED)
         lv_label_set_text_fmt(s_detail, "err 0x%x", (unsigned)st.err);
+    else if (st.state == UI_TRANSFER_PAIRING)
+        lv_label_set_text(s_detail, _(LV_I18N_APPS_CODE_HINT));
     else lv_label_set_text(s_detail, "");
     ui_apply_font(s_detail, UI_FONT_ROLE_CAPTION);
 }
@@ -227,7 +241,9 @@ static void poll_cb(lv_timer_t *t)
         /* 连接或传输优先；再次进入搜索时重新计时，语言重绘不改变期限。 */
         if (s_status.state != UI_TRANSFER_WAITING && s_status.state != UI_TRANSFER_SEARCH_TIMEOUT)
             s_search_since = esp_timer_get_time();
-        if (esp_timer_get_time() - s_search_since >= SEARCH_TIMEOUT_US)
+        /* 首次本地授权配对有两分钟窗口；已绑定电脑仍沿用 30 秒搜索期限。 */
+        int64_t timeout = ota.pairing_open ? PAIRING_TIMEOUT_US : SEARCH_TIMEOUT_US;
+        if (esp_timer_get_time() - s_search_since >= timeout)
             st = (ui_transfer_status_t){.state = UI_TRANSFER_SEARCH_TIMEOUT};
     }
     draw(st);
@@ -264,25 +280,11 @@ static esp_err_t build(lv_obj_t *parent)
     s_status = (ui_transfer_status_t){0};
     s_deadline = 0;
     s_action_done = false;
-    s_icon = lv_label_create(parent);
-    lv_obj_set_style_text_font(s_icon, &ui_font_iconfont96, 0);
+    ui_transfer_widgets_t w=ui_transfer_layout_create(parent,cancel_cb);
+    s_icon=w.icon;s_state=w.state;s_bar=w.bar;s_percent=w.value;s_detail=w.detail;s_action=w.action;
     lv_label_set_text(s_icon, UI_ICON_SEARCH);
-    lv_obj_align(s_icon, LV_ALIGN_TOP_MID, 0, 86);
-    s_state = ui_i18n_label(parent, LV_I18N_TRANSFER_SEARCH);
+    lv_label_set_text(s_state,_(LV_I18N_TRANSFER_SEARCH));
     lv_obj_set_width(s_state, 360);
-    lv_obj_set_style_text_align(s_state, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_state, LV_ALIGN_TOP_MID, 0, 212);
-    s_bar = lv_bar_create(parent);
-    lv_obj_set_size(s_bar, 290, 14);
-    lv_obj_align(s_bar, LV_ALIGN_TOP_MID, 0, 260);
-    lv_bar_set_range(s_bar, 0, 100);
-    s_percent = ui_label(parent, "");
-    lv_obj_align(s_percent, LV_ALIGN_TOP_MID, 0, 286);
-    s_detail = ui_label(parent, "");
-    lv_obj_set_width(s_detail, 320);
-    lv_obj_set_style_text_align(s_detail, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_detail, LV_ALIGN_TOP_MID, 0, 322);
-    s_action = ui_button(parent, LV_I18N_TRANSFER_CANCEL, cancel_cb, NULL);
     s_action_blue = lv_obj_get_style_bg_color(s_action, 0);
     lv_obj_align(s_action, LV_ALIGN_BOTTOM_MID, 0, -64);
     s_motion = lv_timer_create(orbit_cb, 40, NULL);

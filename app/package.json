@@ -1,0 +1,12 @@
+{
+  "name": "eebadge-miniapp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "build": "tsc -p tsconfig.json && node tools/copy-static.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

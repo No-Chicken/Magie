@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"ES2019","module":"CommonJS","moduleResolution":"Node","lib":["ES2020","DOM"],"rootDir":"src","outDir":"miniprogram","strict":true,"noEmitOnError":true,"skipLibCheck":true},"include":["src/**/*.ts"]}

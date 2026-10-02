@@ -4,14 +4,15 @@
 
 ## 概述
 
-**传输通道**：一条 BLE GATT service，支持**双 sink 分流**：
+**传输通道**：一条 BLE GATT service，支持**三类 sink 分流**：
 - `target = 0` (TARGET_APP)：固件升级，写入 `ota_N` 分区
 - `target = 1` (TARGET_ASSET)：素材传输，写入 `storage` 分区
+- `target = 2` (TARGET_PACKAGE)：TinyRT 应用包，先经管理通道 PREPARE，再 START；目录提交后 QUERY 确认。
 
 手机 APP 通过 START 命令里的 `target` 字段选择接收方，协议层（`ble_ota.c`）根据 target 将字节路由到对应的 sink 回调。
 
 **设计原则**：
-- 无配对、无链路加密：固件靠签名校验（RSA-3072）把关，素材不校验（理由见本文档末尾）
+- LE Secure Connections + MITM + 单个持久绑定；首次由用户在设备物理开放配对，输入设备显示的六位数字。所有写入均需认证，包/固件签名独立校验。
 - 块级 CRC 校验 + 自动重传：每 32 KB 块对账一次，失败时原样重传该块（最多 5 次）
 - 流控：write command 连续灌入，块结束时 VERIFY 对账，块与块之间无等待
 - 原子性：START 到 FINISH 之间断连会让设备自动 abort，已提交的素材不受影响
@@ -361,3 +362,74 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 ---
 
 **文档维护**：协议变更时同步更新本文档的「协议演进记录」和相关章节。
+
+
+## TinyRT 管理协议 v1（2026-09-30）
+
+新增 `5377e414-0c9d-42a7-194b-5e8c71d23a6f`，Write + Notify。
+CTRL/DATA 的旧字节格式保留；所有 target 同受绑定门禁约束。
+逻辑消息最大 256 字节，10 字节头加最多 10 字节数据，每帧不超过 20 字节，默认 MTU 23 可用。
+头依次为 `0xA7, version=1, opcode:u8, flags:u8, request_id:u16LE, total:u16LE, offset:u16LE`。
+flags 请求为 0、回复为 1；request_id 非零。严格顺序重组，不接受超长、跳偏移、消息身份改变或未知 flags；未完成消息超时 5 秒，断连清空。每次仅一个管理请求。
+回复逻辑负载以 `status:u16LE` 开头，0 成功；1..10 使用 TinyRT store 状态，0xff01 为无处理器，0xff02 为处理器回复超限。
+
+| opcode | 请求负载 | 成功回复（不含 status） |
+|---|---|---|
+| 0x10 HELLO | 空 | abi:u16, max_package:u32, max_apps:u8, flags:u8 |
+| 0x11 LIST | 空 | count:u8 + count 个 info72 |
+| 0x12 QUERY | identity68 | info72 |
+| 0x13 PREPARE | info72 | 本地接收窗口为空；只读管理模式为8字节待确认凭据 |
+| 0x14 UNINSTALL | identity68 | 本地接收窗口为空；只读管理/远程安装窗口为8字节待确认凭据 |
+| 0x15 LAUNCH | identity68 | 空 |
+| 0x16 STOP | 空 | 空 |
+| 0x17 LIST_QUARANTINED | 空 | count:u8 + count 个 info72；旧列表最多 2 项 |
+| 0x18 LIST_PAGE | kind:u8, offset:u8, generation:u64LE | generation:u64LE, total:u8, offset:u8, count:u8 + 最多 3 个 info72 |
+| 0x19 STORAGE | 空 | 92 字节 schema1，见下表 |
+| 0x1A APP_INFO | schema:u16LE=1 + identity68 | 248字节格式1元数据 |
+| 0x1B RUNTIME_INFO | 空 | 136字节运行时能力 |
+| 0x1C APP_COVER | identity68 + offset:u32LE + count:u16LE | 48字节头 + 最多206字节数据 |
+| 0x1D MOBILE_STATUS | token:u32LE | 12字节确认状态 |
+
+identity68 是 `app_id[32]`（1..31 个 `[a-z0-9._-]`，NUL+零填充）、`version:u32LE`、整包 SHA-256[32]；info72 再追加 `package_size:u32LE`。
+HELLO flags bit0 安装、bit1 运行、bit2 已绑定、bit3 隔离目录、bit4 分页目录、bit5 STORAGE、bit6 APP_INFO/RUNTIME_INFO、bit7 封面读取/设备确认。当前 max_apps=16、max_package=2097152；旧 LIST/QUARANTINED 超过 2 项返回 NO_SPACE，不能截断后宣称完整。UNINSTALL/LAUNCH 也检查完整身份，过期客户端不能操作新版本；卸载清理该应用 KV，失败重装仍必须先清旧 KV。
+PREPARE 只保存本连接期望身份；START target2 才开始事务。设备服务负责 BUSY、停止前台应用和最终完整校验。
+
+手机不能将 FINISH 通知等同于安装结果：始终 QUERY 完整身份。CTRL 超时先断连再查询，不在旧连接盲重发 VERIFY。未提交传输最多从头重试一次；业务拒绝不自动重传；断连后不支持字节续传。已提交身份可通过新连接和重启后查询确认。
+
+PC 工具：`tools/tinyrt_push.py`，共享 Python 协议：`esp32/tinyrt-sdk/protocol/client.py`；手机 TypeScript：`app/src/protocol.ts`。手机默认 20 字节分片，较大 MTU 为后续实测优化。
+
+LIST_PAGE 的 kind=0 健康、1 隔离。首请求 offset=0/generation=0；之后回传首包的完整 8 字节 token。目录或隔离状态变化返回 CONFLICT，客户端最多从头重取三次；token 是运行期不透明版本，不当作固件或持久序号。总数最多 16，严格检查游标、条目数、app ID 顺序及重复；不可用 JavaScript Number 存储 u64。
+
+STORAGE 成功负载（不含 status，所有整数小端）：
+
+| offset | 类型/字段 |
+|---|---|
+| 0 / 2 / 4 | u16 schema=1 / u16 flags / u64 generation |
+| 12 / 16 / 20 / 24 | u32 包分区总量 / 数据容量 / 包原始字节数 / 4 KiB 对齐占用 |
+| 28 / 32 / 36 | u32 空闲 / 最大连续空闲 / 单包上限 |
+| 40 / 42 / 44 / 46 | u16 条目上限 / 已装数量（含隔离）/ 隔离数量 / 保留0 |
+| 48 | u32 应用 NVS 总容量；不表示可用 KV 文件空间 |
+| 52 / 56 / 60 | u32 内部 RAM 总量 / 空闲 / 最大块 |
+| 64 / 68 / 72 | u32 外部 RAM 总量 / 空闲 / 最大块 |
+| 76 / 80 / 84 | u32 TinyRT allocator 限额 / 当前使用 / 本次 system init 后高水位 |
+| 88 | u32 公共素材分区总容量 |
+
+flags bit0 表示六项 RAM 指标有效；无效填0，客户端显示未知。runtime 三项独立有效，未覆盖 manager、线程、LVGL、BLE 等整机开销。RAM 数据为逐项采样、非同时冻结的精确快照。安装事务期间 STORAGE/APP_INFO 返回 BUSY，避免误报暂存空间。包更新需要额外新包大小的连续空闲区，当前没有自动碎片整理。
+
+APP_INFO 前8字节为schema:u16、format:u16、execution:u8、fallback:u8、section_bits:u16；随后info72和title64。title为严格UTF-8、NUL+零填充；七个u32从offset144起依次为key_id、abi、permissions、memory_pages、instruction_budget、wasm_size、assets_size；offset172为aot_size，176..247为AOT配置。section_bits bit0=wasm、bit1=aot、bit2=assets、bit3=固定133232字节cover。仅返回验签/Wasm 验证后健康元数据；隔离包返回 VERIFY_FAILED。客户端用 `(app_id, version, whole_sha256, key_id)` 匹配官网/第三方目录，不能将自报标题或 ID 前缀认作官方认证。SDK CLI `storage` / `info --app-id demo.nes-maze` 提供参考。
+
+### 应用大厅接收窗口（2026-10-01）
+
+应用服务初始化只加载目录，不开启广播。在“应用大厅”点击 `+` 后注册 target2 专用接收窗口，固件和素材 target 不可用；原 OTA 页面注册 target0/1，不接受应用包。已绑定用户进入应用大厅时可开启只读管理广播。PREPARE和UNINSTALL在只读管理模式需要设备确认；远程安装许可不能扩展成其他应用操作。LAUNCH/STOP仅在用户手动开启的应用接收窗口接受。OTA模式拒绝应用安装/删除。HELLO/LIST/QUERY仍遵守连接认证门禁。
+
+取消、超时或成功确认后关闭应用蓝牙会话。UI 保留独立的安装结果快照，FINISH 后正常断连不会抹掉成功。新简化入口为 `tools/apps_push.py package.trpkg`，底层仍委托上述 SDK 协议；详见 [应用测试与存储边界](../../tools/APPS_TESTING.md)。
+
+### 封面与手机确认扩展（2026-10-02）
+
+APP_COVER请求count限制1..206。回复头offset0为schema:u16=1、2为codec:u16=1、4为total:u32=133232、8为offset:u32、12为count:u16、14为reserved:u16=0、16为完整封面段SHA256[32]、48起数据。每段请求均匹配完整identity，客户端顺序组装后验证SHA与TRCOV001尺寸头。传输活跃时拒绝封面读取，避免争用带宽。
+
+待确认凭据8字节：schema:u16=1、kind:u8（1删除、2安装）、reserved:u8=0、token:u32非零。MOBILE_STATUS回复12字节：schema:u16=1、kind:u8、state:u8、token:u32、result:u16、reserved:u16=0。state1等待、2执行、3完成、4取消、5超时；等待/取消/超时result=BUSY(6)，完成result为真实操作结果。断连后原token查询NOT_FOUND；禁止复用旧token。
+
+请求15秒内必须由吧唧实际触摸或按键取消/确认；手机不能提交确认。确认安装绑定info72全部字段，15秒内开始START，超时撤回；断连撤回。远程接收窗口后续操作仍不能绕过物理确认。本地用户主动点击加号保留原接收流程。安装前客户端读取STORAGE，按完整新包向上对齐4096字节检查free与largest（更新也需要整个新包空间）；设备begin仍作最终判定。
+
+SDK字段级接口和示例见 `esp32/tinyrt-sdk/specs/mobile-management.md`。

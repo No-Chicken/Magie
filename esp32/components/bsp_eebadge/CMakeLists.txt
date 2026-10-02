@@ -13,13 +13,13 @@ endif()
 idf_component_register(
     # One file per peripheral, plus bsp_i2c.c for the bus they share.
     SRCS "bsp_i2c.c" "bsp_display.c" "bsp_button.c" "bsp_pmic.cpp" "bsp_audio.c"
-         "bsp_rtc.c" "bsp_imu.c"
+         "bsp_rtc.c" "bsp_imu.c" "bsp_app_storage.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "." "boards"
     REQUIRES esp_lcd esp_lcd_co5300 esp_lvgl_adapter esp_lcd_touch lvgl
              ${bsp_touch_reqs}
     PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi esp_driver_i2s
-                  esp_hw_support esp_timer
+                  esp_hw_support esp_timer esp_partition spi_flash heap
                   # Peripheral drivers. All private: none of their types reach
                   # include/bsp_eebadge.h, which is the point of the wrappers.
                   qmi8658 pcf8563 esp_codec_dev xpowerslib)

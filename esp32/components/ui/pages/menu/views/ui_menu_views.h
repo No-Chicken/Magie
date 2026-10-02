@@ -4,3 +4,7 @@ extern const ui_menu_view_t ui_menu_settings_view;
 extern const ui_menu_view_t ui_menu_language_view;
 extern const ui_menu_view_t ui_menu_games_view;
 extern const ui_menu_view_t ui_menu_transfer_view;
+void ui_menu_apps_focus(const char *app_id);
+
+bool ui_menu_apps_modal_active(void);
+bool ui_menu_apps_back(void);

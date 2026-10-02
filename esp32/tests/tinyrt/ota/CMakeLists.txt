@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.20)
+project(ota_pairing_tests C)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(SOURCE "${REPO}/components/svc/svc_ota.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SOURCE}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
+ "${SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/ota_under_test.h" COMMAND_ERROR_IS_FATAL ANY)
+add_executable(ota_pairing_tests test_ota.c)
+target_include_directories(ota_pairing_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+ "${REPO}/tools/ui_tests/shims" "${REPO}/components/svc/include" "${REPO}/components/ble_ota/include")
+if(MSVC)
+ target_compile_options(ota_pairing_tests PRIVATE /W4 /WX /utf-8)
+endif()
+enable_testing()
+add_test(NAME ota_physical_pairing COMMAND ota_pairing_tests)

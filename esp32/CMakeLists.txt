@@ -12,3 +12,4 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 add_compile_options(-Wno-format -Wno-error=attributes)
 project(eebadge)
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/tinyrt_idf61_compat.cmake")

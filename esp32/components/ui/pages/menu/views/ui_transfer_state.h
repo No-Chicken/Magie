@@ -5,7 +5,7 @@
 /* 纯状态选择，可独立于 LVGL 验证重进、交替传输和短传输。 */
 typedef enum {
     UI_TRANSFER_WAITING, UI_TRANSFER_CONNECTED, UI_TRANSFER_RECEIVING,
-    UI_TRANSFER_SUCCESS, UI_TRANSFER_FAILED, UI_TRANSFER_SEARCH_TIMEOUT
+    UI_TRANSFER_SUCCESS, UI_TRANSFER_FAILED, UI_TRANSFER_SEARCH_TIMEOUT, UI_TRANSFER_PAIRING
 } ui_transfer_state_t;
 typedef struct {
     ui_transfer_state_t state;
@@ -13,6 +13,7 @@ typedef struct {
     uint32_t received, total;
     esp_err_t err;
     int64_t started_us;
+    uint32_t passkey;
 } ui_transfer_status_t;
 
 static inline ui_transfer_status_t ui_transfer_select(
@@ -22,6 +23,10 @@ static inline ui_transfer_status_t ui_transfer_select(
     ui_transfer_status_t st = {
         .state = ota->connected ? UI_TRANSFER_CONNECTED : UI_TRANSFER_WAITING,
     };
+    if (ota->pairing_open && ota->passkey_visible) {
+        st.state = UI_TRANSFER_PAIRING;
+        st.passkey = ota->passkey;
+    }
     if (channel_error != ESP_OK) {
         st.state = UI_TRANSFER_FAILED;
         st.err = channel_error;

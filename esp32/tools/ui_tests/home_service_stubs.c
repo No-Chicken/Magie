@@ -30,3 +30,148 @@ esp_err_t svc_power_battery_get(svc_battery_t *out)
     *out=(svc_battery_t){.percent=-1,.usb_present=true,.stage="USB"};
     return ESP_OK;
 }
+
+/* Controlled UI-only TinyRT service double; no Wasm/BLE/Flash execution. */
+#include "svc_apps.h"
+#include "app_frame.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+static svc_apps_snapshot_t sim_apps;
+static svc_apps_connection_t sim_connection;
+static svc_apps_receive_status_t sim_receive;
+static esp_err_t sim_close_error;
+static unsigned sim_receive_close_calls;
+unsigned simulator_apps_receive_close_count(void){return sim_receive_close_calls;}
+esp_err_t sim_repair_error;
+unsigned sim_repair_calls;
+static uint32_t sim_sequence, sim_counter, sim_launches, sim_stops, sim_session_counter;
+static svc_apps_uninstall_status_t sim_uninstall;
+static tinyrt_package_id_t sim_uninstall_id;
+static uint32_t sim_uninstall_sequence;
+static unsigned sim_uninstall_calls;
+esp_err_t sim_uninstall_error;
+static tinyrt_frame_t sim_override;
+static bool have_override;
+static unsigned sim_input_kinds[6];
+unsigned simulator_apps_input_count(unsigned kind){return kind<6?sim_input_kinds[kind]:0;}
+bool svc_apps_user_key_owned(void){return false;}
+esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y){
+    if(kind<1||kind>5)return ESP_ERR_INVALID_ARG;
+    sim_input_kinds[kind]++;
+    return kind==1?svc_apps_touch(session,x,y):ESP_OK;
+}
+void simulator_apps_frame_set(const tinyrt_frame_t *frame) {
+    have_override=frame!=NULL;
+    if(frame) sim_override=*frame;
+    sim_sequence++;
+}
+static void apps_prepare(void) {
+    if (sim_apps.ready) return;
+    sim_apps.ready=true;sim_apps.state=SVC_APPS_READY;sim_apps.count=2;
+    strcpy(sim_apps.apps[0].app.id.app_id,"org.tinyrt.counter");sim_apps.apps[0].app.id.version=1;strcpy(sim_apps.apps[0].title,"Counter");
+    strcpy(sim_apps.apps[1].app.id.app_id,"org.tinyrt.color");sim_apps.apps[1].app.id.version=1;strcpy(sim_apps.apps[1].title,"Color Tap");
+}
+esp_err_t svc_apps_init(int32_t w,int32_t h){(void)w;(void)h;apps_prepare();return ESP_OK;}
+static unsigned snapshot_live,snapshot_calls,snapshot_fail_at;
+unsigned simulator_apps_snapshot_live(void){return snapshot_live;}
+void simulator_apps_snapshot_fail(unsigned nth){snapshot_calls=0;snapshot_fail_at=nth;}
+svc_apps_snapshot_t *svc_apps_snapshot_alloc(void){
+    if(++snapshot_calls==snapshot_fail_at)return NULL;
+    svc_apps_snapshot_t *p=calloc(1,sizeof(*p));if(p)snapshot_live++;return p;
+}
+void svc_apps_snapshot_free(svc_apps_snapshot_t*p){if(p){if(!snapshot_live)abort();snapshot_live--;}free(p);}
+void simulator_apps_notice_set(svc_apps_notice_t notice){sim_apps.notice=notice;}
+esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t*out){apps_prepare();*out=sim_apps;return ESP_OK;}
+esp_err_t svc_apps_status_get(svc_apps_status_t*out){apps_prepare();*out=(svc_apps_status_t){.ready=sim_apps.ready,.state=sim_apps.state,.session=sim_apps.session,.error=sim_apps.error,.fallback_reason=sim_apps.fallback_reason,.notice=sim_apps.notice};return ESP_OK;}
+void simulator_apps_quarantine(void){sim_apps.state=SVC_APPS_FAILED;sim_apps.notice=SVC_APPS_NOTICE_QUARANTINED;strcpy(sim_apps.error_text,"private native error: test sentinel");}
+esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id, uint32_t *request_id) {
+    if (sim_uninstall_error) return sim_uninstall_error;
+    if (sim_uninstall.pending) return ESP_ERR_INVALID_STATE;
+    sim_uninstall_id=*id;sim_uninstall_calls++;
+    sim_uninstall=(svc_apps_uninstall_status_t){.request_id=++sim_uninstall_sequence,.pending=true};
+    *request_id=sim_uninstall.request_id;return ESP_OK;
+}
+esp_err_t svc_apps_uninstall_status_get(svc_apps_uninstall_status_t *out) {*out=sim_uninstall;return ESP_OK;}
+unsigned simulator_apps_uninstall_count(void) {return sim_uninstall_calls;}
+void simulator_apps_uninstall_status_set(svc_apps_uninstall_status_t value) {sim_uninstall=value;}
+void simulator_apps_uninstall_complete(tinyrt_status_t result) {
+    if(result==TINYRT_OK) {
+        for(unsigned i=0;i<sim_apps.count;i++) if(!memcmp(&sim_apps.apps[i].app.id,&sim_uninstall_id,sizeof(sim_uninstall_id))) {
+            memmove(&sim_apps.apps[i],&sim_apps.apps[i+1],(sim_apps.count-i-1)*sizeof(sim_apps.apps[0]));
+            memset(&sim_apps.apps[--sim_apps.count],0,sizeof(sim_apps.apps[0]));break;
+        }
+    }
+    sim_uninstall.pending=false;sim_uninstall.result=result;
+}
+void simulator_apps_version_set(unsigned index,uint32_t version) {sim_apps.apps[index].app.id.version=version;}
+void simulator_apps_state_set(svc_apps_state_t state){sim_apps.state=state;}
+esp_err_t svc_apps_launch(const tinyrt_package_id_t*id,uint32_t*session){(void)id;apps_prepare();sim_apps.state=SVC_APPS_RUNNING;sim_apps.session=++sim_session_counter;*session=sim_apps.session;sim_sequence=1;sim_launches++;return ESP_OK;}
+void svc_apps_stop(uint32_t session){if(!session||session==sim_apps.session){sim_apps.state=SVC_APPS_READY;sim_apps.session=0;sim_stops++;}}
+esp_err_t svc_apps_touch(uint32_t session,int32_t x,int32_t y){(void)x;(void)y;if(session!=sim_apps.session||sim_apps.state!=SVC_APPS_RUNNING)return ESP_ERR_INVALID_STATE;sim_counter++;sim_sequence++;return ESP_OK;}
+esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after,tinyrt_frame_t*out,uint32_t*sequence){if(session!=sim_apps.session||sim_apps.state!=SVC_APPS_RUNNING||after==sim_sequence)return ESP_ERR_NOT_FOUND;if(have_override){*out=sim_override;*sequence=sim_sequence;return ESP_OK;}memset(out,0,sizeof(*out));out->count=4;out->commands[0]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_CLEAR,.rgb=0x102a43};out->commands[1]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_RECT,.x=40,.y=130,.w=386,.h=200,.rgb=0x176b87};out->commands[2]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_TEXT,.x=75,.y=80,.rgb=0xffffff};strcpy(out->commands[2].text,"COUNTER");out->commands[3]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_TEXT,.x=220,.y=210,.rgb=0xffffff};snprintf(out->commands[3].text,64,"%u",sim_counter);*sequence=sim_sequence;return ESP_OK;}
+esp_err_t svc_apps_pairing_open(void){sim_connection.pairing_open=true;sim_connection.passkey_visible=true;sim_connection.passkey=567123;return ESP_OK;}
+static tinyrt_frame_t sim_borrowed_frame;
+static bool sim_borrowed;
+esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease){
+    if(sim_borrowed)abort();
+    uint32_t sequence;
+    esp_err_t result=svc_apps_frame_get(session,after,&sim_borrowed_frame,&sequence);
+    if(result==ESP_OK){sim_borrowed=true;*lease=(app_frame_lease_t){&sim_borrowed_frame,session,sequence,1};}
+    return result;
+}
+esp_err_t app_frame_release(app_frame_lease_t *lease){
+    if(!sim_borrowed||lease->frame!=&sim_borrowed_frame)abort();
+    sim_borrowed=false;memset(lease,0,sizeof(*lease));return ESP_OK;
+}
+void app_frame_notification_clear(void){}
+esp_err_t svc_apps_connection_get(svc_apps_connection_t*out){*out=sim_connection;return ESP_OK;}
+unsigned simulator_apps_launch_count(void){return sim_launches;}
+unsigned simulator_apps_stop_count(void){return sim_stops;}
+unsigned simulator_apps_counter(void){return sim_counter;}
+esp_err_t svc_apps_receive_open(void) {
+    extern esp_err_t sim_apps_open_error;
+    if(sim_apps_open_error)return sim_apps_open_error;
+    memset(&sim_receive,0,sizeof(sim_receive));sim_receive.listening=true;
+    sim_receive.state=SVC_APPS_RECEIVE_WAITING;return ESP_OK;
+}
+esp_err_t svc_apps_receive_close(void) {
+    sim_receive_close_calls++;
+    if(sim_close_error)return sim_close_error;
+    sim_receive.listening=false;memset(&sim_connection,0,sizeof(sim_connection));return ESP_OK;
+}
+esp_err_t svc_apps_receive_repair(void) {
+    if (!sim_receive.listening || sim_receive.state==SVC_APPS_RECEIVE_DATA ||
+        sim_receive.state==SVC_APPS_RECEIVE_VERIFYING) return ESP_ERR_INVALID_STATE;
+    sim_repair_calls++;
+    if (sim_repair_error) return sim_repair_error;
+    memset(&sim_connection,0,sizeof(sim_connection));sim_connection.pairing_open=true;
+    memset(&sim_receive,0,sizeof(sim_receive));sim_receive.listening=true;
+    sim_receive.state=SVC_APPS_RECEIVE_WAITING;
+    return ESP_OK;
+}
+esp_err_t svc_apps_receive_status_get(svc_apps_receive_status_t *out) {*out=sim_receive;return ESP_OK;}
+void simulator_apps_receive_set(svc_apps_receive_status_t value,svc_apps_connection_t connection) {
+    sim_receive=value;sim_connection=connection;
+}
+void simulator_apps_catalog_set(unsigned count) {
+    apps_prepare();sim_apps.count=count>TINYRT_STORE_MAX_APPS?TINYRT_STORE_MAX_APPS:count;sim_apps.state=SVC_APPS_READY;
+    memset(sim_apps.apps,0,sizeof(sim_apps.apps));
+    snprintf(sim_apps.apps[0].app.id.app_id,32,"demo.pomodoro");sim_apps.apps[0].app.id.version=3;
+    snprintf(sim_apps.apps[0].title,64,"Pomodoro");
+    snprintf(sim_apps.apps[1].app.id.app_id,32,"demo.counter");sim_apps.apps[1].app.id.version=1;
+    snprintf(sim_apps.apps[1].title,64,"Counter");
+    for(unsigned i=2;i<sim_apps.count;i++) {
+        snprintf(sim_apps.apps[i].app.id.app_id,32,"demo.extra.%02u",i);
+        sim_apps.apps[i].app.id.version=1;
+        snprintf(sim_apps.apps[i].title,64,"Demo %02u",i+1);
+    }
+}
+void simulator_apps_close_error(esp_err_t error) {sim_close_error=error;}
+esp_err_t sim_apps_open_error;
+
+#include "../simulator/simulator_app_covers.h"
+void simulator_apps_title_set(unsigned index,const char *title)
+{
+    apps_prepare();if(index<sim_apps.count && title)snprintf(sim_apps.apps[index].title,sizeof(sim_apps.apps[index].title),"%s",title);
+}

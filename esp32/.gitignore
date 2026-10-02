@@ -36,3 +36,6 @@ AGENTS.md
 /.claude
 /.codex
 /docs
+# Local TinyRT bench config (contains machine-specific paths).
+/sdkconfig.tinyrt
+/sdkconfig.tinyrt.old

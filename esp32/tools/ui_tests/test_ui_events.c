@@ -5,14 +5,18 @@
 #include "lvgl.h"
 #include "esp_log.h"
 #include "../../components/app_bridge/include/app_bridge.h"
+#include "svc_apps.h"
 #include "lv_lib_pm.h"
 #include "ui_notify.h"
 #include "ui_input.h"
 #include "ui_asset_picker.h"
+#include "ui_apps_mobile_dialog.h"
+#include "menu/views/ui_menu_views.h"
 #include "home/ui_page_home.h"
 #include "home/ui_page_home_panel.h"
 #include "system/ui_page_charge.h"
 #include "menu/ui_menu_host.h"
+#include "apps/ui_page_apps.h"
 
 static unsigned display_locks;
 static esp_err_t bsp_display_lock(uint32_t timeout)
@@ -50,3 +54,7 @@ void test_dispatch_button(unsigned kind)
     if(display_locks) abort();
 }
 void test_poll_ui(void) { ui_poll_timer(NULL); }
+void test_dispatch_frame_ready(void) {
+    on_app_event(NULL,NULL,APP_EVT_APP_FRAME_READY,NULL);
+    if(display_locks)abort();
+}

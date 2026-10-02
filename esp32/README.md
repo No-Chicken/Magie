@@ -2,6 +2,10 @@
 
 基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75** 硬件的 LVGL 应用骨架。分层清晰、自主可控，**不依赖 Waveshare 的整块 BSP**——板级代码自己写，屏驱用 Espressif 官方组件，触摸驱动本地维护。多任务、i18n 多语言、多板/多芯片可移植。
 
+TinyRT 外部应用入口为“应用大厅”：点击 `+` 开启蓝牙接收，电脑运行 `python tools/apps_push.py path/to/app.trpkg` 安装签名包，返回大厅后点击运行。番茄钟是 `tinyrt-sdk` 中的独立 Wasm 示例；`tinyrt` 与 `tinyrt-sdk` 使用固定提交的 submodule。当前采用专用包库与 ESP-IDF NVS 状态存储，尚无通用应用文件系统。配置、容量、测试和当前边界见 [应用大厅说明](tools/APPS_TESTING.md)。
+
+运行时默认使用计量解释器；显式启用的 ESP32-S3 AOT 配置使用固定上游源码自建工具链，要求内存/栈边界与循环终止检查，并按目标、兼容 ID 和签名授权选择后端。固件 profile、可信打包和干净开发镜像见 [交付说明](tools/TINYRT_DEVELOPER_RELEASE.md)，实机数据见 [验证记录](tools/TINYRT_VALIDATION_20261001.md)。
+
 开发 SDK 使用 **ESP-IDF v6.1**，当前目标仍是 `esp32s3` / `eebadge_v1`。本机 SDK 位于 `C:/esp/v6.1/esp-idf`，通过 EIM 安装；旧 `C:/esp/v6.0.2/esp-idf` 保留用于回退。构建继续使用工程本地 `build_utf8.bat build`，产物为 `build/eebadge.bin`。本次环境升级不代表新版固件已经完成板上验收。
 
 ## 硬件规格
@@ -378,7 +382,9 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 | `phy_init` | data/phy | 0xf000 | 4 KB | 目前是死的（见 CSV 注释） |
 | `ota_0` | app | 0x10000 | 3 MiB | app 槽 A |
 | `ota_1` | app | 0x310000 | 3 MiB | app 槽 B |
-| `storage` | data/spiffs | 0x610000 | 9 MiB | 素材库：壁纸 + GIF（**不是文件系统**，见下） |
+| `storage` | data/spiffs | 0x610000 | 5 MiB | 公共壁纸/GIF EEAS 素材库 |
+| `app_packages` | data/undefined | 0xB10000 | 4992 KiB | TinyRT 包库：目录 8 KiB + 数据 4984 KiB |
+| `app_data` | data/nvs | 0xFF0000 | 64 KiB | 按应用 ID 隔离的 KV 存档 |
 
 几条不能随便改的约束（详细理由写在 CSV 的注释里，改之前先读那里）：
 
@@ -386,7 +392,7 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 - **app 分区必须 64 KB 对齐**：MMU 是按 64 KB 粒度把它映射到指令总线上的。data 分区只要 4 KB。
 - **两个 app 槽都必须落在 flash 前 16 MB 内**：这是可映射窗口的大小，所以 32 MB 板型（[partitions_32mb.csv](partitions/partitions_32mb.csv)）多出来的容量只能给 `storage`，不能给 app。
 - **刻意没有 `factory` 分区**：`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。保留原有双槽与失败回滚机制。
-- **改分区表之后必须通过 `build_utf8.bat erase-flash` 再整体 USB 烧录并重写素材**：旧的 `otadata` 和素材位置与新布局不兼容；不能仅靠 BLE OTA 安装新分区布局。
+- **新布局需要串口部署分区表，不能仅靠 BLE OTA**。旧设备先完整备份、验证素材边界并导出包，按 [TinyRT 迁移说明](tools/TINYRT_MIGRATION.md) 处理；不得用整片擦除代替迁移。面向全新设备的 [工厂镜像](tools/TINYRT_DEVELOPER_RELEASE.md) 会覆盖全部 16 MiB。
 
 2 MB 一槽的最初依据：素材外置后 app 曾降到 **1.41 MB**（含 NimBLE），当时余量 **29%**。2026-09-05 加入菜单及 48 px 字体后，签名 app 约 **1.75 MiB**，槽剩约 **12%**。签名在 app 末尾多一个 4 KB 块。每张 466² RGB565 壁纸若编进固件会增加约 424 KB 二进制，因此继续保留在 `storage` 中，避免挤占两个 OTA 槽。
 
@@ -394,7 +400,7 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 >
 > 2026-09-06 移植三页 UI 后，未压缩字体镜像超过 2 MiB 槽。按用户要求恢复原字体，并将素材区从 11 MiB 缩为 9 MiB，两个 OTA 槽各扩至 3 MiB；末尾仍为 `0xf10000`。本次黑白合并仅作构建验证，没有执行擦除、分区迁移或烧录。设备上的实际布局必须在后续烧录前另行核验。
 
-`storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：分区头 1 KB 是一张素材目录（magic `"EEAS"`，格式和容量上限见 [components/asset_store/README.md](components/asset_store/README.md)），后面依次排着各素材的裸 bank（magic `"EEGF"`，见 [components/gif_player/README.md](components/gif_player/README.md)）。壁纸和 GIF 混在同一张表里，靠 slot 的 `kind` 区分；静态图在格式上就是 `frames = 1` 的 bank，和动画共用同一条解码路径。目录和 bank 都由 `esp_partition_read()` 直接读，播放时按帧 mmap。subtype 保留 `spiffs` 只是因为改它要重新 `erase-flash`，而 IDF 对 data 分区的 subtype 除了 `nvs`/`ota`/`phy` 之外并不特殊对待。
+`storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：分区头 1 KB 是一张素材目录（magic `"EEAS"`，格式和容量上限见 [components/asset_store/README.md](components/asset_store/README.md)），后面依次排着各素材的裸 bank（magic `"EEGF"`，见 [components/gif_player/README.md](components/gif_player/README.md)）。壁纸和 GIF 混在同一张表里，靠 slot 的 `kind` 区分；静态图在格式上就是 `frames = 1` 的 bank，和动画共用同一条解码路径。目录和 bank 都由 `esp_partition_read()` 直接读，播放时按帧 mmap。subtype 保留 `spiffs` 以维持既有素材识别约定，不表示挂载 SPIFFS。
 
 烧素材：[tools/pack_assets.py](tools/pack_assets.py) 把指定图片和动画打成分区镜像，[tools/flash_assets.py](tools/flash_assets.py) 从 CSV 解析 `storage` 的绝对偏移和容量再烧录，分区表挪动后不用硬改脚本地址。
 
@@ -407,9 +413,9 @@ python tools/flash_assets.py --port COM12 build/assets.bin
 
 **空盘是正常状态，不是故障**：出厂设备的 `storage` 就是空的（手机还没传过东西）。首页露出纯色底、不挂左右手势，GIF 页画占位文字，长按照样能退出。想手动回到这个状态：`python tools/flash_assets.py --port COM12 --erase`（只擦 0 号扇区）。
 
-**改过分区表就必须重烧素材**：`erase-flash` 会把原素材一起擦掉，而 app 起来后只会报「没有素材表」，不会告诉你是被擦了。
+**素材缩容前必须验证已用区间**：所有 EEAS 引用必须落在新 5 MiB 内；超界时先导出并重打包，不能直接截断。
 
-**普通壁纸通常先达到 slot 数上限。** 目录固定 16 个 slot（`ASSET_STORE_MAX_SLOTS`），9 MiB 按实测压缩后 45~95 KiB 一张约能放 97–204 张壁纸；较大动画仍可能先耗尽容量。放宽 slot 数要改 `ASSET_STORE_HDR_SIZE`（表长），那是 flash 上的格式变更，必须连带 bump version 并重烧素材，所以留到确实需要超过 16 个素材时再做。
+**普通壁纸通常先达到 slot 数上限。** 目录固定 16 个 slot（`ASSET_STORE_MAX_SLOTS`），5 MiB 按实测压缩后 45~95 KiB 一张约能放 53–113 张壁纸；较大动画仍可能先耗尽容量。放宽 slot 数要改 `ASSET_STORE_HDR_SIZE`（表长），那是 flash 上的格式变更，必须连带 bump version 并重烧素材，所以留到确实需要超过 16 个素材时再做。
 
 ### 签名私钥（不生成的话构建直接失败）
 
@@ -422,7 +428,7 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 这不是硬件 secure boot：**不烧任何 eFuse，随时可逆**。它只做一件事——`esp_ota_*` 写入的镜像必须能用编进 bootloader 的公钥验过签（`CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT` 默认 y 提供的行为）。
 
-为什么必须要：BLE OTA 没有配对/鉴权，射频范围内任何人都能连上来往 GATT 里写固件。验签把「谁能连」和「谁能刷」分开。
+为什么必须要：当前 BLE OTA 要求经过物理授权的 LE Secure Connections、MITM 认证和绑定，固件签名则继续独立校验镜像来源。设备允许已绑定电脑连接，不代表它可以安装任意未签名固件。早期未配对固件的通道行为不适用于当前版本。
 
 私钥换了就必须用串口重烧 bootloader（公钥编在里面）；私钥丢了，已经烧过对应 bootloader 的板子就再也收不了新的 OTA。所以**生成之后自己备份一份到仓库之外**。
 
@@ -442,13 +448,16 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 ```bash
 pip install bleak                              # 一次就够
 python tools/ota_push.py build/eebadge.bin     # 板子要停在 OTA 页上
+python tools/ota_push.py build/eebadge.bin --pair  # 首次连接：输入设备显示的六位验证码
 python tools/ota_push.py --scan                # 只看看在不在广播
 python tools/ble_update.py                     # 一命令：增量构建 + BLE 推送签名固件
 ```
 
 板子上的入口是 **菜单 → 升级与传图**，或 **下拉快捷栏 → 蓝牙图标**，二者打开同一个接收 View，同时承载固件升级与素材传输。进入才拉起 BLE 并广播；整个接收页禁止下拉、隐藏横线，屏蔽 KEY 单按/双击/长按。快捷入口展开动画和接收页均禁止插线及 USB 空闲自动进入充电页。等待、接收和失败时可点暗红取消按钮，服务确认停止后才回上一层 Menu，停止失败则留页。连续搜索 30 秒未连接时显示“搜索超时”和 `trans_fail` 图标，按钮显示“取消(5s)”，点击立即返回，未点击则 5 秒后自动停止服务并返回；连接或接收会撤销此倒计时，断开后重新计时。服务确认成功后按钮变蓝：固件“重启(5s)”、素材“返回(5s)”；点击立即执行，5 秒到期自动执行，素材返回 Home。销毁仍清理服务与定时器。
 
-日常升级用 `python tools/ble_update.py`，已有产物可加 `--skip-build`，多设备加 `--address`；构建失败不会推送旧产物。只写非运行固件槽和启动选择，不写 bootloader、分区表或素材目录。失败/取消测试及首次安装新接收页的步骤见 [BLE 测试说明](tools/BLE_TESTING.md)。新行为已过主机回归与编译，板测需单独记录。
+未绑定设备进入接收页时，首次配对窗口为 120 秒；出现六码后由电脑输入，完成后 OTA、素材和应用安装共用这份绑定。已绑定电脑仍按原 30 秒搜索期限等待连接。`--scan` 只发现设备，无须配对；写入必须通过已有认证。换电脑或绑定记录不一致时，在应用安装页使用现有的本地“重新配对”确认流程。
+
+已配对后的日常升级用 `python tools/ble_update.py`，已有产物可加 `--skip-build`，多设备加 `--address`；构建失败不会推送旧产物。只写非运行固件槽和启动选择，不写 bootloader、分区表或素材目录。失败/取消测试及首次安装新接收页的步骤见 [BLE 测试说明](tools/BLE_TESTING.md)。新行为已过主机回归与编译，板测需单独记录。
 
 快捷栏蓝牙按钮是统一接收页的导航入口，不再绕经旧 Settings。旧独立 OTA screen 及其调试入口已删除；接收业务的生命周期由 Menu Host 当前 View 管理。下面吞吐数据来自历史板测，不代表新 UI 已上板验收。
 
@@ -637,7 +646,7 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 
 **不校验 bank 内容**，只挡 `kind` 和容量。解一帧 466² 要 424 KiB 和 30+ ms，而「格式不对」在打开播放页时本来就会被 `gif_bank_open()` 挡住并画占位 —— 放在接收侧只会让传输更慢更占内存，却不能减少任何一种失败：编码在手机侧，设备这边无法修正，只能拒绝。
 
-**素材没有签名，固件有。** 签名只对会被执行的字节有意义，而设备解不了它不解码的 bank。通道又不配对，所以射程内任何人都能换掉一张壁纸 —— 这是不配对通道的既定后果，影响面被限制在 `storage` 分区里：一个畸形 bank 的结果是播放页画占位，不是变砖。
+**素材没有签名，固件有。** 当前素材与固件共享经过认证和绑定的 BLE 通道；首次使用 `assets_push.py` 可加 `--pair`，输入设备显示的六码。应用安装、OTA 和素材传输共用同一份绑定，已配对电脑无需重复配对。素材内容的校验仍由素材服务负责，畸形 bank 不会因此变成可执行固件。
 
 `finish` 提交完会重新 `asset_store_init()`，所以新素材立刻可见，不用重启。
 

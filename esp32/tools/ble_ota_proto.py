@@ -14,14 +14,11 @@ progress lives here exactly once.
 Requires the `bleak` package (pip install bleak). On this machine that is
 C:/Python314/python.exe -- the Espressif venv has esptool and PIL but no bleak.
 
-Security note: there is no pairing and no link encryption, so anyone in radio
-range can connect and write to these characteristics. That is deliberate for
-firmware -- the boundary is CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT on the
-device, which rejects any image not signed with secure_boot_signing_key.pem.
-Note that assets get NO such check: a signature only makes sense for something
-that executes, and the device cannot validate an image it does not decode.
-Anyone in range can therefore replace a wallpaper. That is an accepted
-consequence of an unpaired channel, not an oversight -- see ble_ota.h.
+Security note: TinyRT-capable firmware requires a physically authorized,
+MITM-protected LE Secure Connections bond for all writes. Add --pair to either
+firmware/assets sender for the first connection, or pair using the OS first.
+Signatures remain a separate authenticity check. Legacy firmware versions
+may still expose their original unpaired channel.
 """
 import asyncio
 import struct
@@ -56,6 +53,7 @@ OP_NAMES = {OP_START: "START", OP_FINISH: "FINISH", OP_ABORT: "ABORT",
 # 省略它等于 TARGET_APP —— 只刷固件的旧脚本因此不用改。
 TARGET_APP   = 0
 TARGET_ASSET = 1
+TARGET_PACKAGE = 2
 
 # ble_ota_ack_t：<opcode:u8, ok:u8, err:u16, received:u32>，packed 小端 8 字节。
 # received 是「已校验并落 flash 的字节数」，也就是重传时该回退到的位置。
@@ -152,6 +150,18 @@ async def resolve_address(address: str | None) -> str:
     device, _ = found[0]
     print(f"找到 {device.name} @ {device.address}")
     return device.address
+
+
+async def pair_for_transfer(address: str):
+    """Use the same authenticated OS bond as package installs; never unpair."""
+    print("首次配对：请保持设备升级接收页打开，并输入屏幕上的六位验证码。")
+    if sys.platform == "win32":
+        from tinyrt_push import windows_pair
+        await windows_pair(address)
+    else:
+        from bleak import BleakClient
+        async with BleakClient(address, pair=True, timeout=60):
+            pass
 
 
 def fit_chunk(client, chunk_size: int) -> int:

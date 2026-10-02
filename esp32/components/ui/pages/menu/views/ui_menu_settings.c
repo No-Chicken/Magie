@@ -192,12 +192,12 @@ static esp_err_t settings_build(lv_obj_t *parent)
     lv_obj_align(s_language_note, LV_ALIGN_LEFT_MID, 82, 20);
     language_refresh();
     settings_row(LV_I18N_SETTINGS_RESET, UI_ICON_RESTORE, 0xE6C274, &reset_view);
-    for (unsigned i = 1; i <= 5; ++i) {
+    for (unsigned i = 1; i <= 1; ++i) {
         row = panel(s_list, 84, true);
         lv_obj_t *symbol = icon(row, UI_ICON_INFO, 0x8994A4, &ui_font_settings48);
         lv_obj_align(symbol, LV_ALIGN_LEFT_MID, 17, 0);
         lv_obj_t *label = ui_label(row, "");
-        lv_label_set_text_fmt(label, "TODO %02u", i);
+        lv_label_set_text(label, "TODO");
         ui_apply_font(label, UI_FONT_ROLE_MENU_ITEM);
         lv_obj_set_style_text_color(label, lv_color_hex(TEXT_COLOR), 0);
         lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, 0);

@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include "ui_helpers.h"
+#include "ui_modal.h"
 #include "gif_player.h"
 #include "svc_assets.h"
 #include "esp_heap_caps.h"
@@ -255,14 +256,7 @@ void ui_asset_picker_open(asset_kind_t kind, uint16_t initial,
     s_changed = s_busy = false;
     memset(s_selected, 0, sizeof(s_selected));
     collect_slots();
-    s_panel = lv_obj_create(lv_screen_active());
-    lv_obj_remove_style_all(s_panel);
-    lv_obj_set_size(s_panel, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_style_bg_color(s_panel, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(s_panel, 192, 0);
-    lv_obj_set_style_text_color(s_panel, lv_color_white(), 0);
-    lv_obj_add_flag(s_panel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s_panel, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    s_panel = ui_modal_overlay_create(lv_screen_active());
     lv_obj_add_event_cb(s_panel, gesture_cb, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(s_panel, panel_deleted, LV_EVENT_DELETE, NULL);
     s_previews = lv_obj_create(s_panel);
@@ -283,18 +277,9 @@ void ui_asset_picker_open(asset_kind_t kind, uint16_t initial,
     lv_obj_set_style_text_font(s_check, LV_FONT_DEFAULT, 0);
     lv_label_set_text(s_check, LV_SYMBOL_OK);
     lv_obj_center(s_check);
-    s_delete = ui_button(s_panel, LV_I18N_ASSET_DELETE, delete_cb, NULL);
-    ui_apply_font(lv_obj_get_child(s_delete, 0), UI_FONT_ROLE_CAPTION);
-    ui_i18n_tag(lv_obj_get_child(s_delete, 0), LV_I18N_ASSET_DELETE, UI_FONT_ROLE_CAPTION);
-    lv_obj_set_size(s_delete, 116, 48);
-    lv_obj_align(s_delete, LV_ALIGN_BOTTOM_MID, -66, -66);
-    lv_obj_set_style_bg_color(s_delete, lv_color_hex(0x924737), 0);
-    lv_obj_t *cancel = ui_button(s_panel, LV_I18N_TRANSFER_CANCEL, cancel_cb, NULL);
-    ui_apply_font(lv_obj_get_child(cancel, 0), UI_FONT_ROLE_CAPTION);
-    ui_i18n_tag(lv_obj_get_child(cancel, 0), LV_I18N_TRANSFER_CANCEL, UI_FONT_ROLE_CAPTION);
-    lv_obj_set_size(cancel, 116, 48);
-    lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, 66, -66);
-    lv_obj_set_style_bg_color(cancel, lv_color_hex(0x354350), 0);
+    ui_modal_buttons_t buttons = ui_modal_buttons_create(s_panel,
+        LV_I18N_ASSET_DELETE, UI_MODAL_DANGER_COLOR, delete_cb, cancel_cb, NULL, true);
+    s_delete = buttons.primary;
     s_position = ui_label(s_panel, "");
     ui_apply_font(s_position, UI_FONT_ROLE_CAPTION);
     lv_obj_align(s_position, LV_ALIGN_BOTTOM_MID, 0, -36);

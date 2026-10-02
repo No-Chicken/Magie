@@ -1,0 +1,13 @@
+#pragma once
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* 仅供受控截图使用；普通仿真不主动建立模拟连接。 */
+void simulator_set_bluetooth_connected(bool connected);
+
+#ifdef __cplusplus
+}
+#endif
