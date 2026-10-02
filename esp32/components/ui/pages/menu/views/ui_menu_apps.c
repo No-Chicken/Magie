@@ -185,8 +185,9 @@ static void draw_selection(void)
     lv_label_set_text(s_position, "");
     unsigned total = card_count();
     unsigned step = 56 / total;
-    lv_arc_set_angles(s_fill, 62 + s_selected * 56 / total,
-                      62 + s_selected * 56 / total + (step > 2 ? step - 1 : 2));
+    /* LVGL arc angles increase clockwise: 118 is the left end of this bottom arc. */
+    unsigned end = 118 - s_selected * 56 / total;
+    lv_arc_set_angles(s_fill, end - (step > 2 ? step - 1 : 2), end);
     if (total > 1) {
         lv_obj_remove_flag(s_prev, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_next, LV_OBJ_FLAG_HIDDEN);
