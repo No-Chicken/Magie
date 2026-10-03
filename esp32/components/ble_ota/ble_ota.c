@@ -3,6 +3,7 @@
 #include "ble_security_policy.h"
 #include "ble_pairing_store.h"
 #include "esp_random.h"
+#include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #if CONFIG_BT_CONTROLLER_ENABLED
@@ -1035,6 +1036,22 @@ static bool s_host_stop_event_ready;
 static bool s_host_stop_requested, s_host_stop_done;
 static int s_host_stop_result;
 static TaskHandle_t s_host_task_handle;
+/* 验签需要完整 12 KB 栈，开机即预留内部 DRAM，避免控制器启动后抢连续堆块。
+ * 静态缓冲仅在停止方确认旧任务已挂起并删除后才能复用。 */
+_Alignas(16) static DRAM_ATTR StackType_t s_host_stack[NIMBLE_HS_STACK_SIZE / sizeof(StackType_t)];
+static DRAM_ATTR StaticTask_t s_host_tcb;
+
+/* 区分内部内存预算不足和连续块不足；同时观察重试前后的资源回收。 */
+static void log_start_heap(const char *stage)
+{
+    const uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const uint32_t external = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    ESP_LOGI(TAG, "start heap %s: internal free=%zu largest=%zu | external free=%zu largest=%zu",
+             stage, heap_caps_get_free_size(internal),
+             heap_caps_get_largest_free_block(internal),
+             heap_caps_get_free_size(external),
+             heap_caps_get_largest_free_block(external));
+}
 
 static void host_stop_complete(int status, void *arg)
 {
@@ -1084,11 +1101,10 @@ static void host_task(void *param)
         if (done) break;
     }
     portENTER_CRITICAL(&s_security_lock);
-    s_host_task_handle = NULL;
     s_host_running = false;
     portEXIT_CRITICAL(&s_security_lock);
-    /* 退出标志之后不再访问 NimBLE/会话；FreeRTOS 仅回收本任务自身。 */
-    vTaskDelete(NULL);
+    /* 停止方确认实际挂起后删除，避免自删除仍在 IDLE 回收链表时复用 TCB。 */
+    vTaskSuspend(NULL);
 }
 
 static esp_err_t deinit_stopped_port(void)
@@ -1181,7 +1197,9 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
         }
     }
 
+    log_start_heap("before port init");
     esp_err_t err = nimble_port_init();
+    log_start_heap("after port init");
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nimble_port_init failed: %s", esp_err_to_name(err));
         return err;
@@ -1227,10 +1245,11 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
     portENTER_CRITICAL(&s_security_lock);
     s_host_running = true;
     portEXIT_CRITICAL(&s_security_lock);
-    /* SDK 的包装函数忽略创建结果；在这里检查实际任务分配。
-     * 广播仍等控制器 sync 完（on_sync），沿用 SDK 的栈、优先级和核配置。 */
-    if (xTaskCreatePinnedToCore(host_task, "nimble_host", NIMBLE_HS_STACK_SIZE,
-            NULL, configMAX_PRIORITIES - 4, NULL, NIMBLE_CORE) != pdPASS) {
+    /* 广播仍等控制器 sync 完（on_sync），沿用 SDK 的栈、优先级和核配置。 */
+    TaskHandle_t host = xTaskCreateStaticPinnedToCore(host_task, "nimble_host",
+            NIMBLE_HS_STACK_SIZE, NULL, configMAX_PRIORITIES - 4,
+            s_host_stack, &s_host_tcb, NIMBLE_CORE);
+    if (!host) {
         portENTER_CRITICAL(&s_security_lock);
         s_host_running = false;
         portEXIT_CRITICAL(&s_security_lock);
@@ -1238,15 +1257,21 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
         s_port_stopped = true;
         ESP_LOGE(TAG, "host task allocation failed (%u bytes)",
                  (unsigned)NIMBLE_HS_STACK_SIZE);
+        log_start_heap("host task allocation failed");
+        heap_caps_print_heap_info(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         err = ESP_ERR_NO_MEM;
         goto fail;
     }
+    portENTER_CRITICAL(&s_security_lock);
+    s_host_task_handle = host;
+    portEXIT_CRITICAL(&s_security_lock);
     return ESP_OK;
 
 fail:
     /* 没有 host 任务，不能调用需要事件循环响应的 nimble_port_stop。
      * 清理失败保留 s_port_stopped，下一次 start/stop 可再次清理。 */
     (void)deinit_stopped_port();
+    log_start_heap("after failed start cleanup");
     s_enabled = false;
     s_host_synced = false;
     return err;
@@ -1273,8 +1298,16 @@ static esp_err_t stop_host(void)
         bool running = s_host_running;
         bool pending = s_host_stop_requested;
         int result = s_host_stop_result;
+        TaskHandle_t host = s_host_task_handle;
         portEXIT_CRITICAL(&s_security_lock);
-        if (!running) break;
+        /* eSuspended 同时确认任务已从两个核的运行槽退出；此后可同步删除。 */
+        if (!running && host && eTaskGetState(host) == eSuspended) {
+            vTaskDelete(host);
+            portENTER_CRITICAL(&s_security_lock);
+            s_host_task_handle = NULL;
+            portEXIT_CRITICAL(&s_security_lock);
+            break;
+        }
         if (!pending && result) {
             ESP_LOGE(TAG, "host stop failed (rc=%d)", result);
             return ESP_FAIL;

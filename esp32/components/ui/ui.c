@@ -100,6 +100,8 @@ static void ui_poll_timer(lv_timer_t *t)
         else if (action >= 4 && action <= 6)
             ESP_LOGI(TAG, "APP_TEST REPAIR action=%d err=%d", action - 4,
                      ui_page_app_install_test_action(action - 4));
+        else if (action == 7) lv_lib_pm_goto("home");
+        else if (action >= 8 && action <= 10) ui_page_home_test_transfer(action - 8);
         ESP_LOGI(TAG, "APP_TEST UI action=%d page=%s", action, lv_lib_pm_current());
         return;
     }
@@ -151,7 +153,7 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_TEST_APPS:
         if (data && bsp_display_lock(0xFFFFFFFF) == ESP_OK) {
             int action = *(const int *)data;
-            if (action >= 0 && action <= 6) s_test_apps_action = action;
+            if (action >= 0 && action <= 10) s_test_apps_action = action;
             bsp_display_unlock();
         }
         return;

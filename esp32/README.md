@@ -545,6 +545,8 @@ CRC32 而不是只比长度：BLE 链路层有 24 位 CRC，包要么完整到�
 - 回调里访问的状态必须自己加锁：LVGL 任务会同时读它来画进度。
 - **栈是 NimBLE host 任务的栈，而它默认只有 4 KB。** `finish` 里 `esp_ota_end()` 要算 2.6 MB 的 SHA-256 再验 RSA-3072，峰值约 8 KB，会把默认栈撑爆并在**进度 100% 处重启** —— 表现得像验签失败，其实是爆栈。所以 `sdkconfig.defaults` 把 `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE` 提到了 12288。更干净的形态是 `finish` 只登记一下就返回、让另一个任务去验签完再补一条 notify，那样这个栈可以退回 4096，代价是协议多一个「校验中」状态。
 
+host 的 12 KB 栈和 TCB 静态预留在内部 DRAM，通过 `xTaskCreateStaticPinnedToCore()` 启动。停止时 host 完成最后一个事件后自行挂起，调用方确认 `eSuspended` 后删除任务，随后才能复用缓冲；不依赖 IDLE 任务回收自删除任务。普通 `malloc` 的内部 RAM 优先阈值为 1 KB（`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024`），较大的 UI/服务分配优先进入 PSRAM，为 BLE 控制器保留连续内部 RAM。显示 DMA 缓冲和 FreeRTOS 动态任务栈仍按显式内存能力分配。
+
 ### 回滚
 
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`，配套的确认调用是 `svc_ota_mark_valid()`，在 `svc_init()` 里 —— 位置是刻意选的：走到那里意味着显示栈已经起来、亮度已经压进面板。**「屏幕能亮」就是这个工程对「启动成功」的定义**，一个刷进去黑屏的固件应该被回滚掉。

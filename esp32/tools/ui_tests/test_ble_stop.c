@@ -6,6 +6,7 @@
 #include <threads.h>
 #include <time.h>
 
+
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL -1
@@ -28,6 +29,14 @@ typedef int esp_err_t;
 #define configMAX_PRIORITIES 25
 #define pdPASS 1
 #define CONFIG_BT_CONTROLLER_ENABLED 1
+#define DRAM_ATTR
+typedef uint8_t StackType_t;
+typedef struct { unsigned reserved; } StaticTask_t;
+typedef enum { eRunning, eSuspended } eTaskState;
+#define MALLOC_CAP_INTERNAL 1
+#define MALLOC_CAP_8BIT 2
+#define MALLOC_CAP_SPIRAM 4
+static void heap_caps_print_heap_info(unsigned caps) { (void)caps; }
 #define ESP_LOGE(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
 #define ESP_LOGI(...) ((void)0)
@@ -64,6 +73,12 @@ static thrd_t host_thread;
 static bool host_thread_live;
 static _Thread_local bool host_context;
 static _Thread_local unsigned task_identity;
+static unsigned host_identity;
+static bool dynamic_heap_exhausted;
+static bool task_suspended;
+static mtx_t task_state_lock;
+static bool task_is_suspended(void) { mtx_lock(&task_state_lock); bool value=task_suspended; mtx_unlock(&task_state_lock); return value; }
+static void set_task_suspended(bool value) { mtx_lock(&task_state_lock); task_suspended=value; mtx_unlock(&task_state_lock); }
 struct test_gate { mtx_t lock;cnd_t changed;bool signaled; };
 static struct timespec after_ms(unsigned ms)
 {
@@ -89,9 +104,11 @@ static void gate_destroy(struct test_gate *g) { cnd_destroy(&g->changed);mtx_des
 static bool hold_completion, completion_ready, inline_completion;
 static int completion_status;
 static struct test_gate *completion_entered, *completion_release;
+static struct test_gate *task_release;
+static struct test_gate *suspend_entered, *suspend_release;
 static bool owner_is_host(void) { return host_context; }
 typedef void *TaskHandle_t;
-static TaskHandle_t xTaskGetCurrentTaskHandle(void) { return &task_identity; }
+static TaskHandle_t xTaskGetCurrentTaskHandle(void) { return host_context ? &host_identity : &task_identity; }
 static int64_t esp_timer_get_time(void)
 { struct timespec now;timespec_get(&now,TIME_UTC);return (int64_t)now.tv_sec*1000000+now.tv_nsec/1000; }
 struct ble_npl_event { void (*fn)(struct ble_npl_event *); bool ready,queued; };
@@ -202,7 +219,7 @@ static esp_err_t nimble_port_init(void)
     }
     return init_result;
 }
-static int xTaskCreatePinnedToCore(void (*task)(void *), const char *name,
+static int create_test_task(void (*task)(void *), const char *name,
     unsigned stack, void *param, unsigned priority, void *handle, int core)
 {
     (void)name; (void)handle;
@@ -215,6 +232,31 @@ static int xTaskCreatePinnedToCore(void (*task)(void *), const char *name,
     }
     return create_result;
 }
+static int xTaskCreatePinnedToCore(void (*task)(void *), const char *name,
+    unsigned stack, void *param, unsigned priority, void *handle, int core)
+{
+    if (dynamic_heap_exhausted) { created++; return 0; }
+    return create_test_task(task,name,stack,param,priority,handle,core);
+}
+static TaskHandle_t xTaskCreateStaticPinnedToCore(void (*task)(void *), const char *name,
+    unsigned stack, void *param, unsigned priority, StackType_t *buffer, StaticTask_t *tcb, int core)
+{
+    CHECK(buffer && tcb && !task_is_suspended());
+    return create_test_task(task,name,stack,param,priority,NULL,core)==pdPASS ? &host_identity : NULL;
+}
+static eTaskState eTaskGetState(TaskHandle_t task)
+{ CHECK(task==&host_identity); return task_is_suspended() ? eSuspended : eRunning; }
+static void vTaskSuspend(TaskHandle_t task)
+{
+    CHECK(task==NULL && owner_is_host() && !s_host_running && !callbacks_running);
+    if (suspend_entered) {
+        gate_signal(suspend_entered);
+        CHECK(gate_wait(suspend_release,10000));
+    }
+    set_task_suspended(true);
+    CHECK(gate_wait(task_release,10000));
+    thrd_exit(0);
+}
 static void nimble_port_run(void)
 {
     while(!legacy_stop_done)ble_npl_event_run(ble_npl_eventq_get(&host_queue,BLE_NPL_TIME_FOREVER));
@@ -222,8 +264,12 @@ static void nimble_port_run(void)
 }
 static void vTaskDelete(void *task)
 {
-    CHECK(task==NULL && !s_host_running && !callbacks_running);
-    task_deleted++;thrd_exit(0);
+    CHECK(!s_host_running && !callbacks_running);
+    task_deleted++;
+    if (!task) thrd_exit(0);
+    CHECK(task==&host_identity && task_is_suspended());
+    gate_signal(task_release); join_task();
+    set_task_suspended(false);
 }
 static void vTaskDelay(unsigned ticks)
 { CHECK(ticks>0);delayed++;struct timespec delay={0,1000000};thrd_sleep(&delay,NULL); }
@@ -285,6 +331,11 @@ static const ble_ota_sink_t *const sinks[BLE_OTA_TARGET_COUNT]={&sink,NULL,NULL}
 static void reset(void)
 {
     join_task();
+    if (task_release) gate_destroy(task_release);
+    task_release=gate_create();
+    dynamic_heap_exhausted=false;
+    suspend_entered=suspend_release=NULL;
+    set_task_suspended(false);
     CHECK(!port_initialized && !pending_task);
     CHECK(!tx_initialized && host_queue.count==0);
     completion_event=(struct ble_npl_event){complete_stop,true,false};
@@ -322,9 +373,30 @@ static void stop_from_callback(struct ble_npl_event *event)
 
 int main(void)
 {
-    if(mtx_init(&checks_lock,mtx_plain)!=thrd_success || mtx_init(&s_security_lock,mtx_plain)!=thrd_success ||
+    if(mtx_init(&task_state_lock,mtx_plain)!=thrd_success || mtx_init(&checks_lock,mtx_plain)!=thrd_success || mtx_init(&s_security_lock,mtx_plain)!=thrd_success ||
        mtx_init(&queue_lock,mtx_plain)!=thrd_success || mtx_init(&ota_lock,mtx_plain)!=thrd_success ||
        cnd_init(&queue_condition)!=thrd_success)return 2;
+    reset(); dynamic_heap_exhausted=true;
+    CHECK(ble_ota_start(sinks)==ESP_OK);
+    CHECK(ble_ota_stop()==ESP_OK && task_deleted==1 && !task_is_suspended());
+    CHECK(ble_ota_start(sinks)==ESP_OK);
+    CHECK(ble_ota_stop()==ESP_OK && task_deleted==2);
+    puts("PASS static host stack survives dynamic heap exhaustion and immediate reuse");
+
+    reset(); start_ok();
+    suspend_entered=gate_create(); suspend_release=gate_create(); caller_finished=gate_create();
+    thrd_t suspend_caller;
+    CHECK(thrd_create(&suspend_caller,caller_stop,NULL)==thrd_success);
+    CHECK(gate_wait(suspend_entered,10000));
+    CHECK(!s_host_running && !task_is_suspended());
+    CHECK(!gate_wait(caller_finished,100) && task_deleted==0 && host_freed==0);
+    gate_signal(suspend_release);
+    CHECK(thrd_join(suspend_caller,NULL)==thrd_success && thread_stop_result==ESP_OK);
+    CHECK(task_deleted==1 && host_freed==1 && !s_host_task_handle);
+    gate_destroy(suspend_entered); gate_destroy(suspend_release); gate_destroy(caller_finished);
+    suspend_entered=suspend_release=caller_finished=NULL;
+    puts("PASS stop waits for actual suspension after the host exit flag before deleting static buffers");
+
     reset(); create_result=0;
     CHECK(ble_ota_start(sinks)==ESP_ERR_NO_MEM);
     CHECK(!s_enabled && !s_port_stopped && !port_initialized && !pending_task);

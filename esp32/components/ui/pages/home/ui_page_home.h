@@ -23,6 +23,9 @@ extern const lv_lib_pm_page_t ui_page_home;
 /* 快捷入口已点击、接收 View 尚在展开；此时也不能被充电页抢占。 */
 bool ui_page_home_transfer_pending(void);
 bool ui_page_home_is_locked(void);
+#if CONFIG_TINYRT_TEST_CONSOLE
+void ui_page_home_test_transfer(int action);
+#endif
 
 /**
  * @brief 当前显示的是第几张壁纸（从 0 数，只数 ASSET_KIND_IMAGE）。

@@ -412,6 +412,9 @@ static void menu_swipe(bool enabled)
 static void sheet_state(lv_obj_t *sheet, lv_lib_sheet_state_t state)
 {
     if (sheet != s_sheet) return;
+    if (s_open_transfer_pending)
+        ESP_LOGI(TAG, "transfer navigation: sheet state=%d y=%ld", (int)state,
+                 (long)lv_obj_get_scroll_y(sheet));
     ui_menu_host_set_active(state == LV_LIB_SHEET_SETTLED_BOTTOM);
     if (state == LV_LIB_SHEET_SETTLED_HOME) {
         s_open_transfer_pending = false;
@@ -430,9 +433,22 @@ static void open_transfer(void)
 {
     if (!s_sheet || s_open_transfer_pending || lv_lib_sheet_is_moving(s_sheet)) return;
     s_open_transfer_pending = true;
+    ESP_LOGI(TAG, "transfer navigation requested: y=%ld",
+             (long)lv_obj_get_scroll_y(s_sheet));
     /* 快捷栏和菜单复用同一 View；只在 BOTTOM 停稳后启动接收业务。 */
     lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_BOTTOM, true);
 }
+
+#if CONFIG_TINYRT_TEST_CONSOLE
+/* 在 LVGL 任务执行，复用真实快捷入口和取消按钮的回调。 */
+void ui_page_home_test_transfer(int action)
+{
+    if (!s_sheet) return;
+    if (action == 0) lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_TOP, true);
+    else if (action == 1) open_transfer();
+    else if (action == 2) ui_menu_transfer_test_cancel();
+}
+#endif
 
 static void build(lv_obj_t *screen)
 {
