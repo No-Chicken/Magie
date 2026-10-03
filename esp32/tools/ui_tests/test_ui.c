@@ -1,3 +1,4 @@
+#include "test_navigation.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -165,7 +166,7 @@ static void test_charger_transition_timing(void)
     lv_lib_pm_init();
     assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
     assert(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
-    assert(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);
+    assert(test_goto_without_animation("home")==ESP_OK);
     tick(300);
     test_dispatch_charger(false,false);
     const int delays[] = {0,10,100,240,300};
@@ -196,7 +197,7 @@ static void test_transfer_event_protection(void)
     lv_lib_pm_init();
     assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
     assert(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
-    assert(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK); tick(300);
+    assert(test_goto_without_animation("home")==ESP_OK); tick(300);
     test_dispatch_charger(false,false);
     sheet=lv_obj_get_child(lv_screen_active(),0);
     /* 快捷入口已经点击、抽屉仍在动画时，也不能被插线事件抢走。 */
@@ -565,7 +566,7 @@ static void test_interaction_controls(void)
     lv_lib_pm_init();
     assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
     assert(lv_lib_pm_register(&fake_gif)==ESP_OK);
-    assert(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK); tick(300);
+    assert(test_goto_without_animation("home")==ESP_OK); tick(300);
     const lv_i18n_lang_t langs[]={LV_I18N_LANG_ZH,LV_I18N_LANG_EN,LV_I18N_LANG_JA,LV_I18N_LANG_KO};
     const char *names[]={"zh","en","ja","ko"};
     for(unsigned i=0;i<4;i++) {
@@ -705,6 +706,7 @@ int main(void)
     if (mobile_only) { extern void test_apps_mobile_dialog(void); test_apps_mobile_dialog(); return 0; }
     if (hall_visuals) { extern void test_apps_hall_visuals(void); test_apps_hall_visuals(); return 0; }
     if (apps_only) { test_apps_hall(); return 0; }
+    if (test_filter && !strcmp(test_filter,"app-session")) { test_apps_idle_charge(); return 0; }
     if (transfer_only) { test_ota_pairing_display(); test_ota_transfer_visuals(); test_apps_transfer_visuals(); return 0; }
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_obj_t *screen = lv_screen_active();

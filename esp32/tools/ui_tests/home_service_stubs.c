@@ -186,7 +186,56 @@ void simulator_apps_catalog_set(unsigned count) {
 void simulator_apps_close_error(esp_err_t error) {sim_close_error=error;}
 esp_err_t sim_apps_open_error;
 
+#define svc_apps_cover_request sim_cover_request
+#define svc_apps_cover_status_get sim_cover_status_get
+#define svc_apps_cover_release sim_cover_release
 #include "../simulator/simulator_app_covers.h"
+#undef svc_apps_cover_request
+#undef svc_apps_cover_status_get
+#undef svc_apps_cover_release
+/* Test-only asynchronous outcomes and ownership accounting around real preview pixels. */
+static struct { svc_apps_cover_t *handle; char id[32]; } cover_live[32];
+static unsigned cover_live_count, cover_pom_requests[2];
+static char cover_delayed_id[32];
+static uint16_t cover_delayed_edge;
+static int cover_delayed_mode;
+unsigned simulator_cover_live(void) { return cover_live_count; }
+unsigned simulator_cover_pom_requests(uint16_t edge) { return cover_pom_requests[edge==210]; }
+void simulator_cover_outcome(const char *id,uint16_t edge,int mode)
+{
+    snprintf(cover_delayed_id,sizeof(cover_delayed_id),"%s",id?id:"");
+    cover_delayed_edge=edge;cover_delayed_mode=mode;
+}
+svc_apps_cover_t *svc_apps_cover_request(const tinyrt_package_id_t *id,uint16_t edge)
+{
+    if(cover_delayed_mode==3 && edge==cover_delayed_edge && !strcmp(id->app_id,cover_delayed_id))return NULL;
+    svc_apps_cover_t *c=sim_cover_request(id,edge);
+    if(!c)return NULL;
+    if(!strcmp(id->app_id,"demo.pomodoro"))cover_pom_requests[edge==210]++;
+    for(unsigned i=0;i<32;i++)if(!cover_live[i].handle){
+        cover_live[i].handle=c;snprintf(cover_live[i].id,32,"%s",id->app_id);cover_live_count++;return c;
+    }
+    fprintf(stderr,"FAIL cover ownership table exhausted: %u live handles\n",cover_live_count);
+    abort();
+}
+esp_err_t svc_apps_cover_status_get(const svc_apps_cover_t *c,svc_apps_cover_status_t *out)
+{
+    esp_err_t e=sim_cover_status_get(c,out);if(e!=ESP_OK)return e;
+    for(unsigned i=0;i<32;i++)if(cover_live[i].handle==c && c->edge==cover_delayed_edge &&
+                               !strcmp(cover_live[i].id,cover_delayed_id)){
+        out->pending=cover_delayed_mode==1;
+        if(cover_delayed_mode==2){out->result=TINYRT_CORRUPT;out->pixels=NULL;}
+    }
+    return e;
+}
+void svc_apps_cover_release(svc_apps_cover_t *c)
+{
+    if(!c)return;
+    for(unsigned i=0;i<32;i++)if(cover_live[i].handle==c){
+        cover_live[i].handle=NULL;cover_live_count--;sim_cover_release(c);return;
+    }
+    abort();
+}
 void simulator_apps_title_set(unsigned index,const char *title)
 {
     apps_prepare();if(index<sim_apps.count && title)snprintf(sim_apps.apps[index].title,sizeof(sim_apps.apps[index].title),"%s",title);

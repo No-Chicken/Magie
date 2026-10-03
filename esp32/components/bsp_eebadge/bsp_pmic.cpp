@@ -106,13 +106,33 @@ extern "C" esp_err_t bsp_pmic_get_status(bsp_pmic_status_t *out)
     ESP_RETURN_ON_FALSE(out, ESP_ERR_INVALID_ARG, TAG, "null out");
     ESP_RETURN_ON_FALSE(s_ready, ESP_ERR_INVALID_STATE, TAG, "pmic not initialized");
 
-    out->battery_connected = s_pmu.isBatteryConnect();
+    /* REG00[5] 是 VBUS good；REG01[3] 是 VINDPM（输入电压调节），不是拔线。
+       XPowersLib 0.3.3 的 isVbusIn() 会把 VINDPM 当作 USB 不在，充电负载
+       触发调节时就反复制造插拔事件。连续读取两个状态寄存器，统一解释一次快照，
+       并保留底层错误，避免 bool getter 把 I2C 失败伪装成拔线。 */
+    uint8_t status[2];
+    ESP_RETURN_ON_FALSE(s_pmu.readRegister(XPOWERS_AXP2101_STATUS1, status,
+                                          sizeof(status)) == 0,
+                        ESP_FAIL, TAG, "PMIC status register read failed");
+    const bool vbus_good = (status[0] & 0x20) != 0;
+    const bool vindpm = (status[1] & 0x08) != 0;
+
+    /* 只在供电有效位或调节位变化时输出，供板上对照电源变化与 UI 插拔事件。 */
+    static int last_power_bits = -1;
+    const int power_bits = (vbus_good ? 1 : 0) | (vindpm ? 2 : 0);
+    if (power_bits != last_power_bits) {
+        last_power_bits = power_bits;
+        ESP_LOGI(TAG, "power raw00=0x%02X raw01=0x%02X | vbus_good=%d vindpm=%d",
+                 status[0], status[1], vbus_good, vindpm);
+    }
+
+    out->battery_connected = (status[0] & 0x08) != 0;
     /* 这两个本身就会返回「没电池」的哨兵值：百分比给 -1，电压给 0 mV。 */
     out->battery_percent   = s_pmu.getBatteryPercent();
     out->battery_mv        = s_pmu.getBattVoltage();
-    out->vbus_present      = s_pmu.isVbusIn();
-    out->charging          = s_pmu.isCharging();
-    out->charge_state      = translate_charge_state(s_pmu.getChargerStatus());
+    out->vbus_present      = vbus_good;
+    out->charging          = ((status[1] >> 5) & 0x03) == 0x01;
+    out->charge_state      = translate_charge_state((xpowers_chg_status_t)(status[1] & 0x07));
     return ESP_OK;
 }
 

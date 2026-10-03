@@ -60,10 +60,13 @@ static uint8_t                 s_brightness = 0;
 #if CONFIG_TINYRT_PERFORMANCE && !BSP_LCD_TEAR_TE_SYNC
 /* FIFO order matches QSPI color-completion interrupts. Count one completed
  * LVGL refresh only at its last chunk; this is bus telemetry, not optical FPS. */
-typedef struct { uint32_t bytes; bool last; } transfer_probe_t;
+typedef struct { uint32_t bytes; bool last; int64_t refresh_started; } transfer_probe_t;
 static transfer_probe_t s_transfer_probe[32];
 static uint32_t s_probe_head,s_probe_tail,s_probe_chunks,s_probe_refreshes,s_probe_errors;
 static uint64_t s_probe_bytes;
+static int64_t s_probe_refresh_started,s_probe_last_done;
+static uint64_t s_probe_refresh_us,s_probe_strip_idle_us;
+static uint32_t s_probe_refresh_max_us,s_probe_strip_idle_max_us;
 static portMUX_TYPE s_probe_mux=portMUX_INITIALIZER_UNLOCKED;
 static bool IRAM_ATTR probe_color_done(esp_lcd_panel_io_handle_t io,
                                      esp_lcd_panel_io_event_data_t *event,void *ctx)
@@ -72,7 +75,14 @@ static bool IRAM_ATTR probe_color_done(esp_lcd_panel_io_handle_t io,
     portENTER_CRITICAL_ISR(&s_probe_mux);
     if(s_probe_tail!=s_probe_head){
         const transfer_probe_t *p=&s_transfer_probe[s_probe_tail++%32];
-        s_probe_chunks++;s_probe_bytes+=p->bytes;if(p->last)s_probe_refreshes++;
+        s_probe_last_done=esp_timer_get_time();
+        s_probe_chunks++;s_probe_bytes+=p->bytes;
+        if(p->last) {
+            s_probe_refreshes++;
+            uint32_t elapsed=(uint32_t)(s_probe_last_done-p->refresh_started);
+            s_probe_refresh_us+=elapsed;
+            if(elapsed>s_probe_refresh_max_us)s_probe_refresh_max_us=elapsed;
+        }
     } else s_probe_errors++;
     portEXIT_CRITICAL_ISR(&s_probe_mux);
     return esp_lv_adapter_display_notify_color_trans_done_from_isr((lv_display_t *)ctx);
@@ -85,13 +95,24 @@ static esp_err_t probe_draw(lv_display_t *disp,esp_lcd_panel_handle_t panel,
     if(s_probe_head-s_probe_tail>=32){
         s_probe_errors++;portEXIT_CRITICAL(&s_probe_mux);return ESP_ERR_NO_MEM;
     }
+    int64_t submitted=esp_timer_get_time();
+    if(!s_probe_refresh_started)s_probe_refresh_started=submitted;
+    else if(s_probe_head==s_probe_tail && s_probe_last_done) {
+        /* 同一轮刷新内总线已空却还未提交下一条带，单独计量绘制供给间隙。
+         * 不包含两轮刷新之间的正常空闲，也不当作光学撕裂测量。 */
+        uint32_t idle=(uint32_t)(submitted-s_probe_last_done);
+        s_probe_strip_idle_us+=idle;
+        if(idle>s_probe_strip_idle_max_us)s_probe_strip_idle_max_us=idle;
+    }
+    bool last=lv_display_flush_is_last(disp);
     s_transfer_probe[s_probe_head++%32]=(transfer_probe_t){
-        (uint32_t)(x2-x1)*(uint32_t)(y2-y1)*2,lv_display_flush_is_last(disp)};
+        (uint32_t)(x2-x1)*(uint32_t)(y2-y1)*2,last,s_probe_refresh_started};
+    if(last)s_probe_refresh_started=0;
     portEXIT_CRITICAL(&s_probe_mux);
     esp_err_t result=esp_lcd_panel_draw_bitmap(panel,x1,y1,x2,y2,pixels);
     if(result!=ESP_OK){
         /* Failed submission has no completion; only this LVGL producer writes head. */
-        portENTER_CRITICAL(&s_probe_mux);s_probe_head--;s_probe_errors++;portEXIT_CRITICAL(&s_probe_mux);
+        portENTER_CRITICAL(&s_probe_mux);s_probe_head--;s_probe_errors++;s_probe_refresh_started=0;portEXIT_CRITICAL(&s_probe_mux);
     }
     return result;
 }
@@ -104,10 +125,15 @@ static void probe_report(void *unused)
         portENTER_CRITICAL(&s_probe_mux);
         uint32_t chunks=s_probe_chunks,refreshes=s_probe_refreshes,errors=s_probe_errors;
         uint64_t bytes=s_probe_bytes;
+        uint64_t refresh_us=s_probe_refresh_us,idle_us=s_probe_strip_idle_us;
+        uint32_t refresh_max=s_probe_refresh_max_us,idle_max=s_probe_strip_idle_max_us;
         s_probe_chunks=s_probe_refreshes=s_probe_errors=0;s_probe_bytes=0;
+        s_probe_refresh_us=s_probe_strip_idle_us=0;s_probe_refresh_max_us=s_probe_strip_idle_max_us=0;
         portEXIT_CRITICAL(&s_probe_mux);
         ESP_LOGI("PANEL_PERF","window_us=%" PRId64 " completed_refreshes=%lu chunks=%lu bytes=%" PRIu64 " errors=%lu",
                  current-previous,(unsigned long)refreshes,(unsigned long)chunks,bytes,(unsigned long)errors);
+        ESP_LOGI("PANEL_PERF","refresh_total_us=%" PRIu64 " refresh_max_us=%lu strip_idle_total_us=%" PRIu64 " strip_idle_max_us=%lu",
+                 refresh_us,(unsigned long)refresh_max,idle_us,(unsigned long)idle_max);
         previous=current;
     }
 }

@@ -114,6 +114,25 @@ esp_err_t lv_lib_pm_goto(const char *name)
     return lv_lib_pm_goto_dir(name, LV_LIB_PM_DIR_AUTO);
 }
 
+static void remember_index(int index)
+{
+    if (index < 0) return;
+    if (s_stack_top >= LV_LIB_PM_MAX_STACK) {
+        memmove(&s_stack[0], &s_stack[1], (LV_LIB_PM_MAX_STACK - 1) * sizeof(s_stack[0]));
+        s_stack_top = LV_LIB_PM_MAX_STACK - 1;
+    }
+    s_stack[s_stack_top++] = index;
+}
+
+esp_err_t lv_lib_pm_push_with_return(const char *name, const char *return_name)
+{
+    int target = find_index(name), back = find_index(return_name);
+    if (target < 0 || back < 0) return ESP_ERR_NOT_FOUND;
+    remember_index(s_current);
+    if (back != s_current) remember_index(back);
+    return load_index(target, LV_LIB_PM_DIR_LEFT);
+}
+
 esp_err_t lv_lib_pm_push_dir(const char *name, lv_lib_pm_dir_t dir)
 {
     int idx = find_index(name);
@@ -121,14 +140,7 @@ esp_err_t lv_lib_pm_push_dir(const char *name, lv_lib_pm_dir_t dir)
         ESP_LOGE(TAG, "no page '%s'", name);
         return ESP_ERR_NOT_FOUND;
     }
-    if (s_current >= 0) {
-        if (s_stack_top >= LV_LIB_PM_MAX_STACK) {
-            /* 栈满了：挤掉最老的一条腾地方，而不是拒绝这次跳转。 */
-            memmove(&s_stack[0], &s_stack[1], (LV_LIB_PM_MAX_STACK - 1) * sizeof(s_stack[0]));
-            s_stack_top = LV_LIB_PM_MAX_STACK - 1;
-        }
-        s_stack[s_stack_top++] = s_current;
-    }
+    remember_index(s_current);
     return load_index(idx, resolve_dir(dir, LV_LIB_PM_DIR_LEFT));
 }
 

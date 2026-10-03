@@ -241,20 +241,14 @@ void ui_page_apps_show_session(uint32_t session)
         return;
     }
     s_pending=session;
-    if (!strcmp(current,"apps")) lv_lib_pm_push("app");
-    else lv_lib_pm_push("apps");
+    /* 返回大厅只记入历史；不能先构建一个冷封面的大厅再进入游戏。 */
+    if (lv_lib_pm_push_with_return("app","apps") != ESP_OK) {
+        s_pending=0;s_last_seen=0;
+    }
 }
 void ui_page_apps_poll(void)
 {
     if (lv_display_get_screen_loading(NULL)) return;
-    const char *current=lv_lib_pm_current();
-    if (s_pending && current && !strcmp(current,"apps")) {
-        svc_apps_status_t state;
-        if (svc_apps_status_get(&state)==ESP_OK && state.session==s_pending &&
-            (state.state==SVC_APPS_STARTING || state.state==SVC_APPS_RUNNING)) lv_lib_pm_push("app");
-        else s_pending=0;
-        return;
-    }
     svc_apps_status_t state;
     if (svc_apps_status_get(&state)==ESP_OK && (state.state==SVC_APPS_STARTING || state.state==SVC_APPS_RUNNING))
         ui_page_apps_show_session(state.session);

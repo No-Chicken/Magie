@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "lvgl.h"
 #include "apps/ui_app_draw.h"
 #define CHECK(x) do { if(!(x)){fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);exit(1);} } while(0)
@@ -11,6 +12,24 @@ static uint32_t pixel(lv_draw_buf_t *b,int x,int y)
 {uint8_t*p=b->data+y*b->header.stride+3*x;return ((uint32_t)p[2]<<16)|((uint32_t)p[1]<<8)|p[0];}
 static uint16_t pixel565(lv_draw_buf_t *b,int x,int y)
 {uint8_t*p=b->data+y*b->header.stride+2*x;return (uint16_t)(p[0]|((uint16_t)p[1]<<8));}
+static void scaled_full_frame(lv_obj_t *canvas,lv_draw_buf_t *b)
+{
+    static tinyrt_frame_t f;
+    const int sizes[][2]={{233,233},{256,240},{3,2}};
+    lv_area_t all={0,0,465,465};
+    for(unsigned test=0;test<3;test++) {
+        int sw=sizes[test][0],sh=sizes[test][1];
+        f.count=2;f.pixel_bytes=(uint32_t)sw*sh*2;
+        f.commands[0]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_CLEAR,.rgb=0};
+        f.commands[1]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_RGB565_SCALED,.w=466,.h=466,.source_w=sw,.source_h=sh};
+        for(int i=0;i<sw*sh;i++) {uint16_t value=(uint16_t)(i*37+0x1321);f.pixels[i*2]=(uint8_t)value;f.pixels[i*2+1]=(uint8_t)(value>>8);}
+        clock_t started=clock();
+        for(int repeat=0;repeat<120;repeat++)ui_app_draw_frame_region(canvas,&f,466,466,&all);
+        printf("SCALE_HOST src=%dx%d repeats=120 elapsed_ms=%.3f (not device FPS)\n",sw,sh,1000.0*(clock()-started)/CLOCKS_PER_SEC);
+        for(int y=0;y<466;y++)for(int x=0;x<466;x++)
+            CHECK(pixel565(b,x,y)==(uint16_t)(((y*sh/466)*sw+x*sw/466)*37+0x1321));
+    }
+}
 static lv_draw_buf_t *scaled_boundary_and_order(lv_obj_t *canvas)
 {
     lv_draw_buf_t *b=lv_draw_buf_create(466,466,LV_COLOR_FORMAT_RGB565,LV_STRIDE_AUTO);CHECK(b);
@@ -85,6 +104,7 @@ int main(void)
     memset(f.pixels,0,sizeof(pixels));CHECK(pixel(b,105,90)==0xff0000);
     f.pixel_bytes=7;ui_app_draw_frame(canvas,&f,466,466);CHECK(pixel(b,105,90)==0);
     lv_draw_buf_t *scaled=scaled_boundary_and_order(canvas);
+    scaled_full_frame(canvas,scaled);
     lv_obj_delete(canvas);lv_draw_buf_destroy(scaled);lv_draw_buf_destroy(b);lv_display_delete(display);lv_deinit();
     puts("PASS round rect corners, full/empty arc, true-font text box clipping, scaled RGB565 edge/clip/order");return 0;
 }

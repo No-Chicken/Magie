@@ -70,6 +70,9 @@ esp_err_t lv_lib_pm_goto_dir(const char *name, lv_lib_pm_dir_t dir);
  */
 esp_err_t lv_lib_pm_push(const char *name);
 
+/** 直接显示目标页，把返回页记入历史但不构建它；避免启动时闪过中间页。 */
+esp_err_t lv_lib_pm_push_with_return(const char *name, const char *return_name);
+
 /** lv_lib_pm_push()，但由调用方指定动画方向。 */
 esp_err_t lv_lib_pm_push_dir(const char *name, lv_lib_pm_dir_t dir);
 

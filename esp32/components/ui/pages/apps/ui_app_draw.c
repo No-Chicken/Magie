@@ -1,5 +1,6 @@
 #include "ui_app_draw.h"
 #include "ui_fonts.h"
+#include <string.h>
 
 static const lv_font_t *text_font(int32_t px)
 {
@@ -38,13 +39,24 @@ static void scaled_pixels(lv_obj_t *canvas,const tinyrt_frame_t *frame,
     if (area.x2-area.x1>=466) return;
     for (int32_t x=area.x1;x<=area.x2;++x)
         columns[x-area.x1]=(uint16_t)((x-c->x)*c->source_w/c->w);
+    int32_t previous_source_y=-1;
+    const uint8_t *previous_row=NULL;
+    size_t row_bytes=(size_t)(area.x2-area.x1+1)*2;
     for (int32_t y=area.y1;y<=area.y2;++y) {
-        const uint8_t *source=frame->pixels+((y-c->y)*c->source_h/c->h)*c->source_w*2;
+        int32_t source_y=(y-c->y)*c->source_h/c->h;
+        const uint8_t *source=frame->pixels+source_y*c->source_w*2;
         uint8_t *dest=(uint8_t *)lv_draw_buf_goto_xy(buf,(uint32_t)area.x1,(uint32_t)y);
-        for (int32_t x=area.x1;x<=area.x2;++x) {
-            unsigned index=(unsigned)columns[x-area.x1]*2;
-            *dest++=source[index];*dest++=source[index+1];
+        /* 最近邻放大时相邻目标行经常相同；复用已展开的行，减少图源读取与逐像素索引。
+         * 首行仍按原始缩放坐标计算，裁剪区域外的像素不参与复制。 */
+        if(source_y==previous_source_y) memcpy(dest,previous_row,row_bytes);
+        else {
+            for (int32_t x=area.x1;x<=area.x2;++x) {
+                unsigned index=(unsigned)columns[x-area.x1]*2;
+                unsigned out=(unsigned)(x-area.x1)*2;
+                dest[out]=source[index];dest[out+1]=source[index+1];
+            }
         }
+        previous_source_y=source_y;previous_row=dest;
     }
     lv_draw_buf_flush_cache(buf,&area);
 }

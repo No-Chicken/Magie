@@ -14,10 +14,10 @@ static lv_obj_t *s_prev, *s_next, *s_position, *s_fill;
 static lv_obj_t *s_marks[3];
 typedef struct {
     lv_obj_t *image, *mark;
-    svc_apps_cover_t *handle, *upgrade;
+    svc_apps_cover_t *sizes[2];
     lv_image_dsc_t descriptor;
     tinyrt_package_id_t identity;
-    uint16_t edge;
+    uint16_t edge, requested_edge;
     bool assigned, bound;
 } cover_slot_t;
 static cover_slot_t *s_slots[3];
@@ -26,17 +26,18 @@ static void cover_deleted(lv_event_t *event)
 {
     cover_slot_t *slot = lv_event_get_user_data(event);
     lv_image_cache_drop(&slot->descriptor);
-    svc_apps_cover_release(slot->handle);
-    svc_apps_cover_release(slot->upgrade);
+    svc_apps_cover_release(slot->sizes[0]);
+    svc_apps_cover_release(slot->sizes[1]);
     lv_free(slot);
 }
 static void cover_bind(cover_slot_t *slot, const tinyrt_package_id_t *id, uint16_t edge)
 {
     if (!id && !slot->assigned) return;
     if (id && slot->assigned && same_identity(id, &slot->identity)) {
-        /* 入场保留150像素封面，吸附完成后异步提升210，直到就绪才换源。 */
-        if (edge == 210 && slot->edge == 150 && !slot->upgrade)
-            slot->upgrade = svc_apps_cover_request(id, 210);
+        /* 两种尺寸随卡片保留；吸附后选原尺寸，等待期间继续显示旧源。 */
+        slot->requested_edge = edge;
+        unsigned size = edge == 210;
+        if (!slot->sizes[size]) slot->sizes[size] = svc_apps_cover_request(id, edge);
         return;
     }
     /* Bindings are detached before releasing the service's immutable pixels. */
@@ -44,29 +45,26 @@ static void cover_bind(cover_slot_t *slot, const tinyrt_package_id_t *id, uint16
     lv_obj_add_flag(slot->image, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(slot->mark, LV_OBJ_FLAG_HIDDEN);
     lv_image_cache_drop(&slot->descriptor);
-    svc_apps_cover_release(slot->handle); slot->handle = NULL;
-    svc_apps_cover_release(slot->upgrade); slot->upgrade = NULL;
-    slot->edge = edge;
+    svc_apps_cover_release(slot->sizes[0]); slot->sizes[0] = NULL;
+    svc_apps_cover_release(slot->sizes[1]); slot->sizes[1] = NULL;
+    slot->edge = slot->requested_edge = edge;
     slot->bound = false; slot->assigned = id != NULL;
-    if (id) { slot->identity = *id; slot->handle = svc_apps_cover_request(id, slot->edge); }
+    if (id) { slot->identity = *id; slot->sizes[edge == 210] = svc_apps_cover_request(id, edge); }
 }
 static void cover_refresh(cover_slot_t *slot)
 {
     if (!slot) return;
+    uint16_t edge = slot->requested_edge;
+    svc_apps_cover_t *handle = slot->sizes[edge == 210];
+    if (!handle || (slot->bound && slot->edge == edge)) return;
     svc_apps_cover_status_t state;
-    if (slot->upgrade && svc_apps_cover_status_get(slot->upgrade, &state) == ESP_OK && !state.pending) {
-        if (state.result == TINYRT_OK && state.pixels && state.width == 210 && state.height == 210 && state.bytes == 88200) {
-            lv_image_set_src(slot->image, NULL);
-            lv_image_cache_drop(&slot->descriptor);
-            svc_apps_cover_release(slot->handle);
-            slot->handle = slot->upgrade; slot->upgrade = NULL;
-            slot->edge = 210; slot->bound = false;
-        } else { svc_apps_cover_release(slot->upgrade); slot->upgrade = NULL; }
-    }
-    if (!slot->handle || slot->bound) return;
-    if (svc_apps_cover_status_get(slot->handle, &state) != ESP_OK || state.pending) return;
-    if (state.result != TINYRT_OK || !state.pixels || state.width != slot->edge ||
-        state.height != slot->edge || state.bytes != (uint32_t)slot->edge*slot->edge*2u) return;
+    if (svc_apps_cover_status_get(handle, &state) != ESP_OK || state.pending) return;
+    /* 失败句柄也保留到卡片换身份，避免反复请求同一份失败素材。 */
+    if (state.result != TINYRT_OK || !state.pixels || state.width != edge ||
+        state.height != edge || state.bytes != (uint32_t)edge*edge*2u) return;
+    lv_image_set_src(slot->image, NULL);
+    lv_image_cache_drop(&slot->descriptor);
+    slot->edge = edge;
     slot->descriptor = (lv_image_dsc_t){
         .header = {.magic=LV_IMAGE_HEADER_MAGIC, .cf=LV_COLOR_FORMAT_RGB565,
                    .w=state.width,.h=state.height,.stride=state.width*2u},
@@ -81,7 +79,7 @@ static lv_indev_t *s_indev;
 static bool s_held;
 static lv_obj_t *s_confirm, *s_confirm_title, *s_confirm_hint;
 static lv_obj_t *s_confirm_cancel, *s_confirm_delete;
-static lv_timer_t *s_timer, *s_hold_timer;
+static lv_timer_t *s_timer, *s_cover_timer, *s_hold_timer;
 /* LVGL owns both external-RAM buffers for the lifetime of the hall page. */
 static svc_apps_snapshot_t *s_catalog, *s_pending_snapshot;
 #define s_snapshot (*s_catalog)
@@ -431,11 +429,24 @@ static void confirm_delete(lv_event_t *event)
     s_delete_request = request_id; s_deleting = true; s_delete_failed = false;
     draw_confirmation();
 }
-static void refresh(lv_timer_t *timer)
+static void refresh_covers(lv_timer_t *timer)
 {
     (void)timer;
     if (!s_parent) return;
     for (unsigned i=0; i<3; i++) cover_refresh(s_slots[i]);
+}
+static void refresh(lv_timer_t *timer)
+{
+    (void)timer;
+    if (!s_parent) return;
+    /* 队列暂满没有句柄时按目录周期重试，已失败素材不重复读取。 */
+    for (unsigned i=0; i<3; i++) {
+        cover_slot_t *slot = s_slots[i];
+        if (slot && slot->assigned && !slot->sizes[slot->requested_edge == 210])
+            slot->sizes[slot->requested_edge == 210] =
+                svc_apps_cover_request(&slot->identity, slot->requested_edge);
+    }
+    refresh_covers(NULL);
     if (s_sliding || (s_pressed && s_drag_axis==1)) return;
     if (s_deleting) {
         svc_apps_uninstall_status_t status;
@@ -536,14 +547,18 @@ static esp_err_t build(lv_obj_t *parent)
     s_confirm_cancel=dialog.cancel;s_confirm_delete=dialog.primary;
     lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);
     (void)svc_apps_management_open();
+    /* 封面完成后及时显示，不再等较慢的目录轮询。 */
+    s_cover_timer = lv_timer_create(refresh_covers, 33, NULL);
     s_timer = lv_timer_create(refresh, 200, NULL); refresh(NULL);
-    return s_timer ? ESP_OK : ESP_ERR_NO_MEM;
+    return s_timer && s_cover_timer ? ESP_OK : ESP_ERR_NO_MEM;
 }
 static void destroy(void)
 {
     (void)svc_apps_management_close();
     lv_async_call_cancel(back_deferred, NULL); lv_async_call_cancel(add_deferred, NULL);
     if (s_timer) lv_timer_delete(s_timer);
+    if (s_cover_timer) lv_timer_delete(s_cover_timer);
+    s_cover_timer = NULL;
     stop_hold(); s_indev = NULL;
     lv_anim_delete(s_parent, carousel_offset);
     s_sliding=false;

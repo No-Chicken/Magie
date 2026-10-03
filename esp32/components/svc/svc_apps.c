@@ -80,6 +80,77 @@ static tinyrt_package_fallback_t running_fallback_reason;
 static svc_apps_input_queue_t input_queue;
 static const char *TAG = "svc_apps";
 
+/* COVER_CACHE_BEGIN */
+/* Entries own one reference; UI and queued workers own independent references.
+ * Oldest first. The service lock protects only metadata, never Flash or frees. */
+enum { COVER_CACHE_LIMIT = 6, COVER_CACHE_MAX_BYTES = 400 * 1024 };
+static svc_apps_cover_t *cover_cache[COVER_CACHE_LIMIT];
+static unsigned cover_cache_count;
+static uint32_t cover_cache_bytes;
+
+static bool cover_identity_equal(const tinyrt_package_id_t *a, const tinyrt_package_id_t *b) {
+    return a->version == b->version &&
+           strncmp(a->app_id, b->app_id, sizeof(a->app_id)) == 0 &&
+           memcmp(a->sha256, b->sha256, sizeof(a->sha256)) == 0;
+}
+static svc_apps_cover_t *cover_cache_remove_locked(unsigned index) {
+    svc_apps_cover_t *c = cover_cache[index];
+    cover_cache_bytes -= c->bytes;
+    --cover_cache_count;
+    memmove(&cover_cache[index], &cover_cache[index + 1],
+            (cover_cache_count - index) * sizeof(cover_cache[0]));
+    return c;
+}
+static svc_apps_cover_t *cover_cache_get(const tinyrt_package_id_t *id, uint16_t edge) {
+    svc_apps_cover_t *found = NULL;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    for (unsigned i = 0; i < cover_cache_count; ++i) {
+        svc_apps_cover_t *c = cover_cache[i];
+        if (c->edge != edge || !cover_identity_equal(&c->app, id)) continue;
+        found = cover_cache_remove_locked(i);
+        cover_cache[cover_cache_count++] = found;
+        cover_cache_bytes += found->bytes;
+        atomic_fetch_add(&found->refs, 1);
+        break;
+    }
+    xSemaphoreGive(lock);
+    return found;
+}
+static void cover_cache_store(svc_apps_cover_t *c) {
+    if (c->result != TINYRT_OK || c->bytes > COVER_CACHE_MAX_BYTES) return;
+    svc_apps_cover_t *removed[COVER_CACHE_LIMIT];
+    unsigned count = 0;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    /* Concurrent cold requests may finish independently; keep only one copy. */
+    for (unsigned i = 0; i < cover_cache_count; ++i) {
+        if (cover_cache[i]->edge == c->edge && cover_identity_equal(&cover_cache[i]->app, &c->app)) {
+            xSemaphoreGive(lock);
+            return;
+        }
+    }
+    while (cover_cache_count && (cover_cache_count == COVER_CACHE_LIMIT ||
+            cover_cache_bytes + c->bytes > COVER_CACHE_MAX_BYTES))
+        removed[count++] = cover_cache_remove_locked(0);
+    atomic_fetch_add(&c->refs, 1);
+    cover_cache[cover_cache_count++] = c;
+    cover_cache_bytes += c->bytes;
+    xSemaphoreGive(lock);
+    for (unsigned i = 0; i < count; ++i) svc_apps_cover_release(removed[i]);
+}
+static void cover_cache_invalidate(const tinyrt_package_id_t *id) {
+    svc_apps_cover_t *removed[COVER_CACHE_LIMIT];
+    unsigned count = 0;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    for (unsigned i = 0; i < cover_cache_count;) {
+        if (cover_identity_equal(&cover_cache[i]->app, id))
+            removed[count++] = cover_cache_remove_locked(i);
+        else ++i;
+    }
+    xSemaphoreGive(lock);
+    for (unsigned i = 0; i < count; ++i) svc_apps_cover_release(removed[i]);
+}
+/* COVER_CACHE_END */
+
 static void release(request_t *r) {
     if (r && atomic_fetch_sub(&r->refs, 1) == 1) {
         if (r->done)
@@ -396,6 +467,7 @@ static tinyrt_status_t uninstall_owner(const tinyrt_package_id_t *id) {
     invalidate_session();
     tinyrt_status_t result = stop_owner();
     if (result == TINYRT_OK) result = tinyrt_manager_uninstall(manager, id);
+    if (result == TINYRT_OK) cover_cache_invalidate(id);
     if (result == TINYRT_OK) result = svc_apps_recovery_forget(id);
     tinyrt_status_t catalog = refresh();
     if (result == TINYRT_OK) result = catalog;
@@ -572,6 +644,9 @@ static tinyrt_status_t mobile_respond_owner(request_t *r) {
     xSemaphoreGive(lock);return e;
 }
 static void cover_load_owner(svc_apps_cover_t *c) {
+#if CONFIG_TINYRT_PERFORMANCE
+    int64_t started=esp_timer_get_time();
+#endif
     tinyrt_package_cover_t meta;c->result=tinyrt_manager_cover_query(manager,&c->app,&meta);
     c->bytes=(uint32_t)c->edge*c->edge*2u;
     if(c->result==TINYRT_OK&&meta.codec!=TINYRT_COVER_CODEC_RGB565LE_TWO_SIZES)c->result=TINYRT_CORRUPT;
@@ -582,6 +657,12 @@ static void cover_load_owner(svc_apps_cover_t *c) {
         c->result=tinyrt_manager_cover_read(manager,&c->app,source+offset,c->pixels+offset,count);offset+=count;
     }
     atomic_store_explicit(&c->ready,true,memory_order_release);
+    cover_cache_store(c);
+#if CONFIG_TINYRT_PERFORMANCE
+    ESP_LOGI(TAG,"COVER_PERF edge=%u bytes=%lu load_us=%lld status=%d",
+             (unsigned)c->edge,(unsigned long)c->bytes,
+             (long long)(esp_timer_get_time()-started),(int)c->result);
+#endif
 }
 static tinyrt_status_t management_owner(request_t *r) {
     tinyrt_package_id_t id;
@@ -1209,8 +1290,9 @@ esp_err_t svc_apps_connection_get(svc_apps_connection_t *out) {
 }
 
 svc_apps_cover_t *svc_apps_cover_request(const tinyrt_package_id_t *id,uint16_t edge) {
-    if(!id||!queue||(edge!=210&&edge!=150))return NULL;
-    svc_apps_cover_t *c=calloc(1,sizeof(*c));if(!c)return NULL;
+    if(!id||!queue||!lock||(edge!=210&&edge!=150))return NULL;
+    svc_apps_cover_t *c=cover_cache_get(id,edge);if(c)return c;
+    c=calloc(1,sizeof(*c));if(!c)return NULL;
     atomic_init(&c->refs,2);atomic_init(&c->ready,false);c->app=*id;c->edge=edge;
     request_t *r=request_new(CMD_COVER_LOAD,NULL,0,false);
     if(r){r->cover=c;if(xQueueSend(queue,&r,0)==pdTRUE)return c;release(r);}

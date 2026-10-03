@@ -1,3 +1,4 @@
+#include "test_navigation.h"
 #include "lvgl.h"
 #include "ui_apps_mobile_dialog.h"
 #include "ui_input.h"
@@ -41,7 +42,7 @@ void test_apps_mobile_dialog(void)
     CHECK(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_apps_list)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_app_install)==ESP_OK);
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300);
     unsigned replies=simulator_apps_mobile_responses();
     svc_apps_mobile_request_t value=request(501,SVC_APPS_MOBILE_DELETE);
     simulator_apps_mobile_set(value);test_poll_ui();
@@ -88,7 +89,7 @@ void test_apps_mobile_dialog(void)
     CHECK(simulator_apps_receive_close_count()==closes);
     CHECK(svc_apps_receive_status_get(&receiving)==ESP_OK && receiving.listening);
     puts("PASS reconnect installation confirmation preserves existing receive page and does not close its fresh grant");
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300);
     const lv_i18n_lang_t languages[]={LV_I18N_LANG_EN,LV_I18N_LANG_ZH};
     const char *names[]={"en","zh"};
     for(unsigned language=0;language<2;language++)for(unsigned kind=1;kind<=2;kind++){

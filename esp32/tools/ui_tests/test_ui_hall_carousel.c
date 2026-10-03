@@ -1,5 +1,7 @@
+#include "test_navigation.h"
 /* Screenshot scenarios use the production hall and actual pointer events. */
 #include "lvgl.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
 #include "lv_lib_pm.h"
 #include "apps/ui_page_apps.h"
 #include "home/ui_page_home.h"
@@ -17,6 +19,9 @@ void test_pointer_down(int x,int y);
 void test_pointer_up(int x,int y);
 void test_round_snapshot(const char *path);
 unsigned simulator_apps_launch_count(void);
+unsigned simulator_cover_live(void);
+unsigned simulator_cover_pom_requests(uint16_t edge);
+void simulator_cover_outcome(const char *id,uint16_t edge,int mode);
 #define CHECK(v) do {if(!(v)){fprintf(stderr,"FAIL hall visuals %d: %s\n",__LINE__,#v);exit(1);}}while(0)
 static void advance(unsigned ms)
 {
@@ -44,6 +49,70 @@ static lv_obj_t *center_card(lv_obj_t *obj)
     }
     return NULL;
 }
+typedef struct { unsigned images,transforms; } draw_counts_t;
+static void count_image_tasks(lv_event_t *event)
+{
+    lv_draw_task_t *task=lv_event_get_draw_task(event);
+    if(lv_draw_task_get_type(task)!=LV_DRAW_TASK_TYPE_IMAGE)return;
+    const lv_draw_image_dsc_t *dsc=lv_draw_task_get_draw_dsc(task);
+    draw_counts_t *counts=lv_event_get_user_data(event);counts->images++;
+    if(dsc->rotation || dsc->scale_x!=256 || dsc->scale_y!=256)counts->transforms++;
+}
+static void compare_side_draws(lv_obj_t *image,const lv_image_dsc_t *large)
+{
+    const void *native=lv_image_get_src(image);
+    draw_counts_t counts={0};
+    lv_obj_add_flag(image,LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
+    lv_obj_add_event_cb(image,count_image_tasks,LV_EVENT_DRAW_TASK_ADDED,&counts);
+    /* Reproduce the old retained 210px source, then redraw the native-size cache. */
+    lv_image_set_src(image,large);lv_image_set_scale(image,150*256/210);
+    lv_obj_invalidate(image);lv_refr_now(NULL);
+    unsigned old_transforms=counts.transforms;CHECK(old_transforms>0);
+    counts=(draw_counts_t){0};
+    lv_image_set_src(image,native);lv_image_set_scale(image,256);
+    lv_obj_invalidate(image);lv_refr_now(NULL);
+    CHECK(counts.images>0 && counts.transforms==0);
+    printf("PASS side redraw image transform tasks: %u -> %u (native image tasks=%u)\n",
+           old_transforms,counts.transforms,counts.images);
+    lv_obj_remove_event_cb(image,count_image_tasks);
+    lv_obj_remove_flag(image,LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
+    lv_image_cache_drop(large);
+}
+static void test_cover_cache(void)
+{
+    CHECK(simulator_cover_live()==0);
+    simulator_apps_catalog_set(6);
+    for(unsigned failure=0;failure<2;failure++) {
+        ui_menu_apps_focus("demo.counter");
+        simulator_cover_outcome("demo.pomodoro",210,1);
+        CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300);
+        test_pointer_tap(66,220);advance(300);
+        CHECK(label(lv_screen_active(),"Pomodoro"));
+        lv_obj_t *image=lv_obj_get_child(center_card(lv_screen_active()),0);
+        const lv_image_dsc_t *cover=lv_image_get_src(image);
+        CHECK(cover && cover->header.w==150); /* Pending upgrade keeps visible fallback. */
+        unsigned small=simulator_cover_pom_requests(150),large=simulator_cover_pom_requests(210);
+        simulator_cover_outcome("demo.pomodoro",210,failure?2:0);advance(300);
+        cover=lv_image_get_src(image);
+        CHECK(cover && cover->header.w==(failure?150:210));
+        for(unsigned i=0;i<4;i++) {
+            test_pointer_tap(398,220);advance(300);
+            cover=lv_image_get_src(image);
+            CHECK(cover && cover->header.w==150 && lv_image_get_scale_x(image)==256);
+            test_pointer_tap(66,220);advance(300);
+            CHECK(label(lv_screen_active(),"Pomodoro"));
+        }
+        CHECK(simulator_cover_pom_requests(150)==small && simulator_cover_pom_requests(210)==large);
+        CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);
+        CHECK(simulator_cover_live()==0);
+    }
+    /* Page teardown also releases a still-pending request. */
+    simulator_cover_outcome("demo.pomodoro",210,1);ui_menu_apps_focus("demo.pomodoro");
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300);
+    CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);
+    CHECK(simulator_cover_live()==0);simulator_cover_outcome(NULL,0,0);
+    puts("PASS cover cache: native 150px sides/scale256, 8 return trips without repeat size requests, pending/failure fallback and zero live handles after teardown");
+}
 void test_apps_hall_visuals(void)
 {
     const lv_i18n_lang_t languages[]={LV_I18N_LANG_EN,LV_I18N_LANG_ZH};
@@ -55,7 +124,7 @@ void test_apps_hall_visuals(void)
         lv_i18n_set_lang(languages[language]);
         simulator_apps_catalog_set(6);
         ui_menu_apps_focus("demo.pomodoro");
-        CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300);
+        CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300);
         CHECK(label(lv_screen_active(),"Pomodoro"));
         unsigned launches=simulator_apps_launch_count();
         /* Real movement from the cover must cancel tap, even for a diagonal. */
@@ -69,7 +138,7 @@ void test_apps_hall_visuals(void)
             if(strcmp(lv_lib_pm_current(),"home")) fprintf(stderr,"Down start %u returned %s\n",i,lv_lib_pm_current());
             CHECK(!strcmp(lv_lib_pm_current(),"home"));
             CHECK(simulator_apps_launch_count()==launches);
-            CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300);
+            CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300);
         }
         test_pointer_down(233,220);test_pointer_down(90,220);test_pointer_down(233,220);
         test_pointer_up(233,220);advance(300);
@@ -80,6 +149,7 @@ void test_apps_hall_visuals(void)
         lv_obj_t *card=center_card(lv_screen_active());CHECK(card);
         lv_obj_t *image=lv_obj_get_child(card,0);
         const void *source=lv_image_get_src(image);
+        lv_image_dsc_t original_cover=*(const lv_image_dsc_t *)source;
         test_pointer_down(260,220);test_pointer_down(200,220);
         CHECK(lv_obj_get_x(card)<128 && lv_image_get_src(image)==source);
         CHECK(simulator_apps_launch_count()==launches);
@@ -91,6 +161,10 @@ void test_apps_hall_visuals(void)
         }
         advance(300);
         CHECK(label(lv_screen_active(),"Counter") && simulator_apps_launch_count()==launches);
+        /* The former center now has a native-size side cover, without a transform. */
+        const lv_image_dsc_t *side_cover=lv_image_get_src(image);
+        CHECK(side_cover && side_cover->header.w==150 && lv_image_get_scale_x(image)==256);
+        compare_side_draws(image,&original_cover);
         card=center_card(lv_screen_active());CHECK(card);
         const lv_image_dsc_t *cover=lv_image_get_src(lv_obj_get_child(card,0));
         CHECK(cover && cover->header.w==210 && lv_obj_get_style_opa(card,0)==LV_OPA_COVER);
@@ -120,7 +194,20 @@ void test_apps_hall_visuals(void)
         lv_obj_t *heading=label(lv_screen_active(),title);CHECK(heading);
         CHECK(lv_label_get_long_mode(heading)==LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
         capture("longtitle",names[language]);advance(2500);capture("longtitle_phase2",names[language]);
-        CHECK(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300);
+        CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);
     }
+    test_cover_cache();
+    /* A completed cover should appear without waiting for the catalog poll. */
+    for(unsigned mode=1;mode<=3;mode+=2) {
+        simulator_apps_catalog_set(6);ui_menu_apps_focus("demo.pomodoro");
+        simulator_cover_outcome("demo.pomodoro",210,mode);
+        CHECK(test_goto_without_animation("apps")==ESP_OK);advance(10);
+        lv_obj_t *image=lv_obj_get_child(center_card(lv_screen_active()),0);
+        CHECK(lv_obj_has_flag(image,LV_OBJ_FLAG_HIDDEN));
+        simulator_cover_outcome(NULL,0,0);advance(mode==3?250:50);
+        CHECK(!lv_obj_has_flag(image,LV_OBJ_FLAG_HIDDEN) && lv_image_get_src(image));
+        CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);CHECK(simulator_cover_live()==0);
+    }
+    puts("PASS hall covers become visible promptly after completion or temporary queue rejection");
     puts("PASS hall EN/ZH previews, pointer drag/snap/reverse, diagonal cancels tap, cover/title/empty down return, 210px center, 600ms hold, equal buttons/gap, live marquee");
 }

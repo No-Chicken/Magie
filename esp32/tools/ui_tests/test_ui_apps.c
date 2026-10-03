@@ -1,3 +1,4 @@
+#include "test_navigation.h"
 /* Real production UI navigation and idle handlers; service is the host double. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -289,10 +290,10 @@ static void test_hall_delete(void)
     simulator_apps_catalog_set(2);advance(300,false);
     if(visible_text(lv_screen_active(),"Add an app")) test_pointer_tap(398,238);
     test_pointer_hold(233,230,650);advance(200,false);test_pointer_tap(311,345);advance(200,false);
-    CHECK(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+    CHECK(test_goto_without_animation("home")==ESP_OK);advance(300,false);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);expect_page("home");
     simulator_apps_catalog_set(2);
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
     CHECK(!visible_text(lv_screen_active(),"Delete app?")&&has_text(lv_screen_active(),"Pomodoro"));
     puts("PASS delete confirmation/cancel, stale identity, queue/worker failure retry, pending token, middle/last/only removal and retired page");
 }
@@ -316,17 +317,17 @@ void test_apps_hall(void)
     }
     lv_obj_delete(scratch);simulator_apps_snapshot_fail(0);
     for(unsigned i=0;i<12;i++) {
-        CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+        CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
         CHECK(simulator_apps_snapshot_live()==2);
-        CHECK(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+        CHECK(test_goto_without_animation("home")==ESP_OK);advance(300,false);
         CHECK(simulator_apps_snapshot_live()==0);
     }
     puts("PASS hall snapshot allocation failures and 12 entry/exit lifetimes");
     simulator_apps_catalog_set(2);
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
     test_hall_notice();
     simulator_apps_catalog_set(0);
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(350,false);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(350,false);
     CHECK(has_text(lv_screen_active(),"Add an app"));
     CHECK(!has_text(lv_screen_active(),"0 / 16"));
     test_round_snapshot("build/ui_tests/apps_empty.bmp");
@@ -476,7 +477,7 @@ void test_apps_hall(void)
         CHECK(!ui_page_apps_busy());
     }
     simulator_apps_catalog_set(2);
-    CHECK(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+    CHECK(test_goto_without_animation("home")==ESP_OK);advance(300,false);
     ui_page_home.destroy();lv_obj_clean(lv_screen_active());
     puts("PASS hall swipe/tap, add, pairing/progress/failure/success, ACK grace, timeout, cancel retry, charge isolation and reentry");
 }
@@ -487,7 +488,7 @@ void test_apps_idle_charge(void)
     CHECK(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_apps_list)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_apps)==ESP_OK);
-    CHECK(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);
+    CHECK(test_goto_without_animation("home")==ESP_OK);
     advance(300,false);
     test_dispatch_charger(false,false);
     for(unsigned origin=0;origin<2;origin++) {
@@ -495,7 +496,7 @@ void test_apps_idle_charge(void)
         test_dispatch_charger(true,true);
         advance(300,false);
         expect_page("charge");
-        if (origin) CHECK(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);
+        if (origin) CHECK(test_goto_without_animation("home")==ESP_OK);
         advance(16000,false);
         CHECK(lv_display_get_inactive_time(NULL)>=15000);
         svc_apps_snapshot_t snapshot;
@@ -505,7 +506,7 @@ void test_apps_idle_charge(void)
         CHECK(svc_apps_launch(&snapshot.apps[0].app.id,&session)==ESP_OK);
         unsigned launches=simulator_apps_launch_count();
         test_poll_ui();
-        expect_page("apps");
+        expect_page("app"); /* No intermediate hall or fallback cover. */
         advance(300,false);
         test_poll_ui();
         expect_page("app");
@@ -536,17 +537,17 @@ void test_apps_idle_charge(void)
         CHECK(simulator_apps_stop_count()==stops+1);
     }
     /* svc_apps_launch publishes a new session before its worker changes READY
-     * to STARTING. Also exercise the intermediate apps page used by remote
-     * launch from home, with a charging event queued during the animation. */
+     * to STARTING. Direct launch from home must also survive a charging event
+     * queued during the single app transition. */
     for(unsigned stage=0;stage<3;stage++) {
         test_dispatch_charger(false,false);advance(300,false);
-        CHECK(lv_lib_pm_goto_dir(stage==2?"home":"apps",LV_LIB_PM_DIR_NONE)==ESP_OK);
+        CHECK(test_goto_without_animation(stage==2?"home":"apps")==ESP_OK);
         advance(300,false);
         svc_apps_snapshot_t snapshot;CHECK(svc_apps_snapshot_get(&snapshot)==ESP_OK);
         uint32_t session;unsigned stops=simulator_apps_stop_count();
         CHECK(svc_apps_launch(&snapshot.apps[0].app.id,&session)==ESP_OK);
         if(stage<2)simulator_apps_state_set(stage?SVC_APPS_STARTING:SVC_APPS_READY);
-        else {test_poll_ui();expect_page("apps");CHECK(lv_display_get_screen_loading(NULL));}
+        else {test_poll_ui();expect_page("app");CHECK(lv_display_get_screen_loading(NULL));}
         test_dispatch_charger_pending(true,true);test_poll_ui();
         if(stage==0) {
             expect_page("apps");
@@ -566,7 +567,7 @@ void test_apps_idle_charge(void)
     /* A failed queued launch can retain its session token in the service.
      * It must not suppress an otherwise idle hall's next charging edge. */
     test_dispatch_charger(false,false);advance(300,false);
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
     svc_apps_snapshot_t pending;CHECK(svc_apps_snapshot_get(&pending)==ESP_OK);
     uint32_t failed_session;unsigned failed_stops=simulator_apps_stop_count();
     CHECK(svc_apps_launch(&pending.apps[0].app.id,&failed_session)==ESP_OK);
@@ -576,7 +577,7 @@ void test_apps_idle_charge(void)
     advance(16000,true);expect_page("charge");
     CHECK(simulator_apps_stop_count()==failed_stops);
     test_dispatch_charger(false,false);advance(300,false);expect_page("home");
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
     test_dispatch_charger(true,true);expect_page("charge");
     svc_apps_stop(failed_session);advance(300,false);
     test_dispatch_charger(false,false);advance(300,false);expect_page("apps");
@@ -592,7 +593,7 @@ void test_apps_idle_charge(void)
      * Repeated entry/exit also exposes callbacks retaining retired canvases. */
     test_dispatch_charger(false,false);
     advance(300,false);
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);
     advance(300,false);
     for (unsigned i=0;i<12;i++) {
         svc_apps_snapshot_t snapshot;
@@ -644,7 +645,7 @@ void test_apps_idle_charge(void)
     /* With no pending/live session, ordinary apps-list idle still charges. */
     test_dispatch_charger(true,true);
     advance(300,false);
-    CHECK(lv_lib_pm_goto_dir("apps",LV_LIB_PM_DIR_NONE)==ESP_OK);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);
     /* The return/key scenarios above are real activity; establish idle anew. */
     advance(16000,false);
     CHECK(lv_display_get_inactive_time(NULL)>=15000);
@@ -670,7 +671,7 @@ void test_apps_transfer_visuals(void)
     const char *names[]={"zh","en"};
     for(unsigned language=0;language<2;language++) {
         lv_i18n_set_lang(langs[language]);
-        CHECK(lv_lib_pm_goto_dir("app_install",LV_LIB_PM_DIR_NONE)==ESP_OK);
+        CHECK(test_goto_without_animation("app_install")==ESP_OK);
         advance(350,false);
         svc_apps_receive_status_t rx={.listening=true,.state=SVC_APPS_RECEIVE_WAITING};
         svc_apps_connection_t connection={0};
@@ -728,7 +729,7 @@ void test_apps_transfer_visuals(void)
         CAPTURE("apps_failed");
         rx.state=SVC_APPS_RECEIVE_SUCCESS;rx.error=TINYRT_OK;
         simulator_apps_receive_set(rx,connection);advance(200,false);CAPTURE("apps_success");
-        CHECK(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)==ESP_OK);advance(300,false);
+        CHECK(test_goto_without_animation("home")==ESP_OK);advance(300,false);
 #undef CAPTURE
     }
     ui_page_home.destroy();lv_obj_clean(lv_screen_active());
