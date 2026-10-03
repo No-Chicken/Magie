@@ -38,6 +38,7 @@ static bool s_charge_pending;
 #if CONFIG_TINYRT_TEST_CONSOLE
 static int s_test_apps_action = -1;
 extern void ui_menu_apps_test_action(bool adding);
+extern void ui_menu_apps_test_compare(int action);
 extern esp_err_t ui_page_app_install_test_action(int action);
 #endif
 
@@ -95,7 +96,12 @@ static void ui_poll_timer(lv_timer_t *t)
         int action = s_test_apps_action;
         s_test_apps_action = -1;
         lv_display_trigger_activity(NULL);
-        if (action == 0) lv_lib_pm_goto("apps");
+        if (action >= 11) {
+            if (!lv_lib_pm_current() || strcmp(lv_lib_pm_current(), "apps")) {
+                lv_lib_pm_goto("apps"); s_test_apps_action = action;
+            } else ui_menu_apps_test_compare(action);
+        }
+        else if (action == 0) lv_lib_pm_goto("apps");
         else if (action == 1 || action == 2) ui_menu_apps_test_action(action == 1);
         else if (action >= 4 && action <= 6)
             ESP_LOGI(TAG, "APP_TEST REPAIR action=%d err=%d", action - 4,
@@ -153,7 +159,7 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_TEST_APPS:
         if (data && bsp_display_lock(0xFFFFFFFF) == ESP_OK) {
             int action = *(const int *)data;
-            if (action >= 0 && action <= 10) s_test_apps_action = action;
+            if (action >= 0 && action <= 14) s_test_apps_action = action;
             bsp_display_unlock();
         }
         return;

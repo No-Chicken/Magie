@@ -269,6 +269,7 @@ static bool capture_all(const char *dir)
     std::puts("Settings scroll, pressed state, language, horizontal Back and handle-to-Home passed");
     if(ui_menu_host_push(&ui_menu_games_view)!=ESP_OK) return false;
     advance(400); if(!save("games")) return false;
+    horizontal_swipe(350,130);if(!save("games-add"))return false;
     ui_menu_host_pop(); advance(400);
     if(ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK) return false;
     advance(800); if(!ui_menu_host_busy() || !save("bluetooth-ota")) return false;

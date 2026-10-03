@@ -714,6 +714,7 @@ int main(void)
     lv_indev_set_read_cb(pointer, read_pointer);
     lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
     if (mobile_only) { extern void test_apps_mobile_dialog(void); test_apps_mobile_dialog(); return 0; }
+    if (test_filter && !strcmp(test_filter,"hall-simple")) { extern void test_apps_hall_simple(void); test_apps_hall_simple(); return 0; }
     if (hall_visuals) { extern void test_apps_hall_visuals(void); test_apps_hall_visuals(); return 0; }
     if (apps_only) { test_apps_hall(); return 0; }
     if (test_filter && !strcmp(test_filter,"app-session")) { test_apps_idle_charge(); return 0; }

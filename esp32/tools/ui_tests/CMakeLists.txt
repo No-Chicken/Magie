@@ -24,6 +24,7 @@ add_executable(ui_tests
     test_ui_events.c
     test_ui_apps.c
     test_ui_hall_carousel.c
+    test_ui_hall_simple.c
     test_ui_mobile_dialog.c
     test_system_pages.c
     home_service_stubs.c
@@ -83,6 +84,13 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ui_events_under_test.h" "${UI_EVENTS_BOD
 set_property(SOURCE test_ui_events.c APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_BINARY_DIR}/ui_events_under_test.h")
 target_include_directories(ui_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+option(EEBADGE_HALL_SIMPLE "Test simple image hall" OFF)
+if(EEBADGE_HALL_SIMPLE)
+    target_compile_definitions(ui_tests PRIVATE CONFIG_TINYRT_HALL_SIMPLE=1)
+else()
+    target_compile_definitions(ui_tests PRIVATE CONFIG_TINYRT_HALL_SIMPLE=0)
+endif()
+set_property(SOURCE ${UI}/pages/menu/views/ui_menu_apps.c APPEND PROPERTY OBJECT_DEPENDS "${UI}/pages/menu/views/ui_menu_apps_simple.h")
 target_link_libraries(ui_tests PRIVATE lvgl)
 
 add_executable(app_draw_tests test_app_draw.c ${UI}/pages/apps/ui_app_draw.c

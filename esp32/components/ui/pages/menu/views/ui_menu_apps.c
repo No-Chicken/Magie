@@ -1,3 +1,17 @@
+/* Temporary performance baseline; full hall retained for regression tests. */
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+#ifndef CONFIG_TINYRT_HALL_SIMPLE
+#ifdef ESP_PLATFORM
+#define CONFIG_TINYRT_HALL_SIMPLE 0
+#else
+#define CONFIG_TINYRT_HALL_SIMPLE 1
+#endif
+#endif
+#if CONFIG_TINYRT_HALL_SIMPLE
+#include "ui_menu_apps_simple.h"
+#else
 #include "ui_menu_views.h"
 #include "apps/ui_page_apps.h"
 #include "svc_apps.h"
@@ -439,6 +453,7 @@ static void open_selected(lv_event_t *event)
 }
 #if CONFIG_TINYRT_TEST_CONSOLE
 /* Called on the LVGL task only; exercise the same callbacks as real buttons. */
+void ui_menu_apps_test_compare(int action) { (void)action; }
 void ui_menu_apps_test_action(bool adding)
 {
     if (!s_parent) return;
@@ -575,6 +590,8 @@ static esp_err_t build(lv_obj_t *parent)
     }
     s_parent = parent; s_have_snapshot = false; s_pressed = s_swiped = s_adding = false;
     s_moved=s_sliding=false; s_offset=s_slide_direction=s_drag_axis=0; s_recycled=0;
+    lv_obj_remove_flag(parent,LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_CHAIN_HOR | LV_OBJ_FLAG_SCROLL_CHAIN_VER);
+    lv_obj_set_scroll_dir(parent,LV_DIR_NONE);
     lv_obj_add_flag(parent,LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_add_event_cb(parent,pointer,LV_EVENT_ALL,NULL);
     s_confirming = s_deleting = s_delete_failed = s_changed = false; s_delete_request = 0;
@@ -680,3 +697,5 @@ static void notify(int id, const void *data)
     }
 }
 const ui_menu_view_t ui_menu_games_view = {.build=build, .destroy=destroy, .notify=notify, .downward_back=true};
+
+#endif

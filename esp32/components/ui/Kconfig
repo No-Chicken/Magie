@@ -2,4 +2,10 @@ menu "EEBadge UI"
 
     # 壁纸由 storage 分区提供；空目录由 UI 在运行时显示占位。
 
+    config TINYRT_HALL_SIMPLE
+        bool "Simple image-only application hall baseline"
+        default y
+        help
+            Fixed 210px opaque images; horizontal dragging only. Test console
+            can compare preprocessed rounded and square covers on the same build.
 endmenu
