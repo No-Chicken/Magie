@@ -98,10 +98,10 @@ void svc_apps_snapshot_free(svc_apps_snapshot_t *value){free(value);}
 esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
-    memset(out, 0, sizeof(*out)); out->ready = true; out->state = SVC_APPS_READY;out->count=6;
-    const char *ids[]={"demo.pomodoro","demo.counter","demo.nes","demo.timer","demo.clock","demo.notes"};
-    const char *titles[]={"Pomodoro","Counter","NES","Timer","Clock","Notes"};
-    for(unsigned i=0;i<out->count;i++){snprintf(out->apps[i].app.id.app_id,32,"%s",ids[i]);out->apps[i].app.id.version=1;snprintf(out->apps[i].title,64,"%s",titles[i]);}
+    memset(out, 0, sizeof(*out)); out->ready = true; out->state = SVC_APPS_READY;out->count=1;
+    snprintf(out->apps[0].app.id.app_id,32,"demo.sky-hop");
+    out->apps[0].app.id.version=2;
+    snprintf(out->apps[0].title,64,"Flappy Bird");
     return ESP_OK;
 }
 esp_err_t svc_apps_status_get(svc_apps_status_t *out)

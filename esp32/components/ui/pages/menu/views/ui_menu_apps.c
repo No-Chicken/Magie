@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 
 static lv_obj_t *s_parent, *s_cover, *s_mark, *s_title, *s_hint;
 static lv_obj_t *s_prev, *s_next, *s_position, *s_fill;
@@ -15,6 +16,8 @@ static lv_obj_t *s_marks[3];
 typedef struct {
     lv_obj_t *image, *mark;
     svc_apps_cover_t *sizes[2];
+    lv_draw_buf_t *baked[2];
+    bool baked_cover[2];
     lv_image_dsc_t descriptor;
     tinyrt_package_id_t identity;
     uint16_t edge, requested_edge;
@@ -22,17 +25,72 @@ typedef struct {
 } cover_slot_t;
 static cover_slot_t *s_slots[3];
 static bool same_identity(const tinyrt_package_id_t *, const tinyrt_package_id_t *);
+/* 圆角属于大厅外观；不改服务层共享的不可变封面。 */
+static uint16_t cover_background(lv_obj_t *obj)
+{
+    /* 跳过卡片本身：低内存回退时它可能临时显示占位底板。 */
+    for (lv_obj_t *p = lv_obj_get_parent(lv_obj_get_parent(obj)); p; p = lv_obj_get_parent(p))
+        if (lv_obj_get_style_bg_opa(p, 0) == LV_OPA_COVER)
+            return lv_color_to_u16(lv_obj_get_style_bg_color(p, 0));
+    return 0;
+}
+static void cover_round(lv_draw_buf_t *buf, uint16_t background)
+{
+    unsigned edge = buf->header.w, radius = edge == 210 ? 44 : 32;
+    for (unsigned y = 0; y < radius; y++) for (unsigned x = 0; x < radius; x++) {
+        float dx = radius - x - 0.5f, dy = radius - y - 0.5f;
+        float coverage = radius + 0.5f - sqrtf(dx*dx + dy*dy);
+        if (coverage >= 1.0f) continue;
+        unsigned alpha = coverage <= 0 ? 0 : (unsigned)(coverage * 256);
+        unsigned xs[] = {x, edge - 1 - x}, ys[] = {y, edge - 1 - y};
+        for (unsigned iy = 0; iy < 2; iy++) for (unsigned ix = 0; ix < 2; ix++) {
+            uint16_t *pixel = (uint16_t *)(buf->data + ys[iy]*buf->header.stride) + xs[ix];
+            uint16_t source = *pixel;
+            unsigned r = (((source>>11)&31)*alpha + ((background>>11)&31)*(256-alpha) + 128)>>8;
+            unsigned g = (((source>>5)&63)*alpha + ((background>>5)&63)*(256-alpha) + 128)>>8;
+            unsigned b = ((source&31)*alpha + (background&31)*(256-alpha) + 128)>>8;
+            *pixel = (uint16_t)((r<<11)|(g<<5)|b);
+        }
+    }
+}
+static void cover_show(cover_slot_t *slot, unsigned size)
+{
+    lv_draw_buf_t *buf = slot->baked[size];
+    if (!buf) return;
+    lv_image_set_src(slot->image, NULL);
+    lv_image_cache_drop(&slot->descriptor);
+    slot->edge = buf->header.w;
+    slot->descriptor = (lv_image_dsc_t){
+        .header = {.magic=LV_IMAGE_HEADER_MAGIC, .cf=LV_COLOR_FORMAT_RGB565,
+                   .w=buf->header.w, .h=buf->header.h, .stride=buf->header.stride},
+        .data_size=buf->data_size, .data=buf->data
+    };
+    lv_image_set_src(slot->image, &slot->descriptor);
+    lv_image_set_scale(slot->image, lv_obj_get_width(lv_obj_get_parent(slot->image))*256/slot->edge);
+    lv_obj_remove_flag(slot->image, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(slot->mark, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_opa(lv_obj_get_parent(slot->image), LV_OPA_TRANSP, 0);
+    slot->bound = slot->baked_cover[size];
+}
+static void cover_clear(cover_slot_t *slot)
+{
+    lv_image_cache_drop(&slot->descriptor);
+    for (unsigned i = 0; i < 2; i++) {
+        svc_apps_cover_release(slot->sizes[i]); slot->sizes[i] = NULL;
+        if (slot->baked[i]) lv_draw_buf_destroy(slot->baked[i]);
+        slot->baked[i] = NULL; slot->baked_cover[i] = false;
+    }
+    memset(&slot->descriptor, 0, sizeof(slot->descriptor));
+}
 static void cover_deleted(lv_event_t *event)
 {
     cover_slot_t *slot = lv_event_get_user_data(event);
-    lv_image_cache_drop(&slot->descriptor);
-    svc_apps_cover_release(slot->sizes[0]);
-    svc_apps_cover_release(slot->sizes[1]);
+    cover_clear(slot);
     lv_free(slot);
 }
 static void cover_bind(cover_slot_t *slot, const tinyrt_package_id_t *id, uint16_t edge)
 {
-    if (!id && !slot->assigned) return;
+    if (!id && !slot->assigned) { slot->requested_edge = edge; return; }
     if (id && slot->assigned && same_identity(id, &slot->identity)) {
         /* 两种尺寸随卡片保留；吸附后选原尺寸，等待期间继续显示旧源。 */
         slot->requested_edge = edge;
@@ -43,10 +101,7 @@ static void cover_bind(cover_slot_t *slot, const tinyrt_package_id_t *id, uint16
     /* Bindings are detached before releasing the service's immutable pixels. */
     lv_image_set_src(slot->image, NULL);
     lv_obj_add_flag(slot->image, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(slot->mark, LV_OBJ_FLAG_HIDDEN);
-    lv_image_cache_drop(&slot->descriptor);
-    svc_apps_cover_release(slot->sizes[0]); slot->sizes[0] = NULL;
-    svc_apps_cover_release(slot->sizes[1]); slot->sizes[1] = NULL;
+    cover_clear(slot);
     slot->edge = slot->requested_edge = edge;
     slot->bound = false; slot->assigned = id != NULL;
     if (id) { slot->identity = *id; slot->sizes[edge == 210] = svc_apps_cover_request(id, edge); }
@@ -55,25 +110,25 @@ static void cover_refresh(cover_slot_t *slot)
 {
     if (!slot) return;
     uint16_t edge = slot->requested_edge;
+    unsigned size = edge == 210;
     svc_apps_cover_t *handle = slot->sizes[edge == 210];
     if (!handle || (slot->bound && slot->edge == edge)) return;
+    if (slot->baked_cover[size]) { cover_show(slot, size); return; }
     svc_apps_cover_status_t state;
     if (svc_apps_cover_status_get(handle, &state) != ESP_OK || state.pending) return;
     /* 失败句柄也保留到卡片换身份，避免反复请求同一份失败素材。 */
     if (state.result != TINYRT_OK || !state.pixels || state.width != edge ||
         state.height != edge || state.bytes != (uint32_t)edge*edge*2u) return;
+    lv_draw_buf_t *buf = lv_draw_buf_create(edge, edge, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    if (!buf) return; /* 分配失败继续显示占位图或旧尺寸。 */
+    for (unsigned y = 0; y < edge; y++)
+        memcpy(buf->data + y*buf->header.stride, state.pixels + y*edge*2u, edge*2u);
+    cover_round(buf, cover_background(slot->image));
     lv_image_set_src(slot->image, NULL);
     lv_image_cache_drop(&slot->descriptor);
-    slot->edge = edge;
-    slot->descriptor = (lv_image_dsc_t){
-        .header = {.magic=LV_IMAGE_HEADER_MAGIC, .cf=LV_COLOR_FORMAT_RGB565,
-                   .w=state.width,.h=state.height,.stride=state.width*2u},
-        .data_size=state.bytes,.data=state.pixels
-    };
-    lv_image_set_src(slot->image, &slot->descriptor);
-    lv_image_set_scale(slot->image, lv_obj_get_width(lv_obj_get_parent(slot->image)) * 256 / slot->edge);
-    lv_obj_remove_flag(slot->image, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(slot->mark, LV_OBJ_FLAG_HIDDEN); slot->bound = true;
+    if (slot->baked[size]) lv_draw_buf_destroy(slot->baked[size]);
+    slot->baked[size] = buf; slot->baked_cover[size] = true;
+    cover_show(slot, size);
 }
 static lv_indev_t *s_indev;
 static bool s_held;
@@ -143,17 +198,52 @@ static uint32_t cover_color(const char *id)
     static const uint32_t palette[] = {0xb66d44, 0x56877c, 0x657ead, 0x967293};
     return palette[hash % 4];
 }
+static void cover_placeholder(cover_slot_t *slot, bool adding, uint32_t color)
+{
+    unsigned size = slot->requested_edge == 210;
+    if (!slot->baked[size]) {
+        /* 只在换内容/尺寸时绘制一次渐变和字形，动画只画 RGB565 图片。 */
+        unsigned edge = slot->requested_edge;
+        lv_obj_t *screen = lv_obj_create(NULL);
+        lv_obj_t *tile = lv_obj_create(screen);
+        lv_obj_remove_style_all(tile);
+        lv_obj_set_size(tile, edge, edge);
+        lv_obj_set_style_bg_color(tile, lv_color_hex(color), 0);
+        lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_grad_color(tile, lv_color_hex(0x191c24), 0);
+        lv_obj_set_style_bg_grad_dir(tile, adding ? LV_GRAD_DIR_NONE : LV_GRAD_DIR_VER, 0);
+        lv_obj_t *mark = ui_label(tile, lv_label_get_text(slot->mark));
+        lv_obj_set_style_text_font(mark, lv_obj_get_style_text_font(slot->mark, 0), 0);
+        lv_obj_set_style_text_color(mark, lv_obj_get_style_text_color(slot->mark, 0), 0);
+        lv_obj_center(mark);
+        slot->baked[size] = lv_snapshot_take(tile, LV_COLOR_FORMAT_RGB565);
+        lv_obj_delete(screen);
+        if (!slot->baked[size]) {
+            if (!slot->descriptor.data) {
+                /* 分配失败仍能看到/点击占位；已有旧尺寸图则继续保留。 */
+                lv_obj_t *card = lv_obj_get_parent(slot->image);
+                lv_opa_t opa = lv_obj_get_style_image_opa(slot->image, 0);
+                lv_obj_set_style_bg_color(card, lv_color_hex(color), 0);
+                lv_obj_set_style_bg_grad_color(card, lv_color_hex(0x191c24), 0);
+                lv_obj_set_style_bg_grad_dir(card, adding ? LV_GRAD_DIR_NONE : LV_GRAD_DIR_VER, 0);
+                lv_obj_set_style_bg_opa(card, opa, 0);
+                lv_obj_remove_flag(slot->mark, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_style_text_opa(slot->mark, opa, 0);
+                lv_obj_center(slot->mark);
+            }
+            return;
+        }
+        cover_round(slot->baked[size], cover_background(slot->image));
+    }
+    cover_show(slot, size);
+}
 static unsigned card_count(void) { return s_snapshot.count + 1; }
 static void draw_card(lv_obj_t *card, lv_obj_t *mark, unsigned index)
 {
     bool adding = index == s_snapshot.count;
     uint32_t color = adding ? 0x33373d : cover_color(s_snapshot.apps[index].app.id.app_id);
-    lv_obj_set_style_bg_color(card, lv_color_hex(color), 0);
-    lv_obj_set_style_bg_grad_color(card, lv_color_hex(0x191c24), 0);
-    lv_obj_set_style_bg_grad_dir(card, adding ? LV_GRAD_DIR_NONE : LV_GRAD_DIR_VER, 0);
     unsigned slot = card == s_prev ? 0 : card == s_cover ? 1 : 2;
     cover_bind(s_slots[slot], adding ? NULL : &s_snapshot.apps[index].app.id, slot == 1 ? 210 : 150);
-    cover_refresh(s_slots[slot]);
     lv_obj_set_style_border_width(card, 0, 0);
     lv_obj_set_style_border_color(card, lv_color_hex(0x389bff), 0);
     lv_obj_set_style_border_opa(card, LV_OPA_50, 0);
@@ -170,6 +260,8 @@ static void draw_card(lv_obj_t *card, lv_obj_t *mark, unsigned index)
         lv_label_set_text_fmt(mark, "%c", letter);
     }
     lv_obj_set_style_text_color(mark, lv_color_hex(adding ? 0xffffff : 0xffedce), 0);
+    cover_refresh(s_slots[slot]);
+    if (!s_slots[slot]->bound) cover_placeholder(s_slots[slot], adding, color);
 }
 static void draw_selection(void)
 {
@@ -224,13 +316,14 @@ static void carousel_offset(void *unused, int32_t value)
         int size = 210 - (distance < 198 ? distance * 60 / 198 : 60);
         lv_obj_set_size(cards[i], size, size);
         lv_obj_set_pos(cards[i], center - size/2, 221 - size/2);
-        lv_obj_set_style_radius(cards[i], size * 44 / 210, 0);
         lv_image_set_scale(s_slots[i]->image, size * 256 / s_slots[i]->edge);
-        lv_obj_center(s_marks[i]);
         int opa = 255 - (distance < 198 ? distance * 153 / 198 : 153);
-        lv_obj_set_style_bg_opa(cards[i], opa, 0);
         lv_obj_set_style_image_opa(s_slots[i]->image, opa, 0);
-        lv_obj_set_style_text_opa(s_marks[i], opa, 0);
+        if (!lv_obj_has_flag(s_marks[i], LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_set_style_bg_opa(cards[i], opa, 0);
+            lv_obj_set_style_text_opa(s_marks[i], opa, 0);
+            lv_obj_center(s_marks[i]);
+        }
     }
 }
 static void slide_done(lv_anim_t *anim)
@@ -493,10 +586,10 @@ static esp_err_t build(lv_obj_t *parent)
         lv_obj_add_event_cb(handle, pull_handle, LV_EVENT_ALL, NULL);
         shape(handle, 28, 24, 64, 6, LV_RADIUS_CIRCLE, 0xffffff);
     }
-    s_prev = shape(parent, -40, 146, 150, 150, 32, 0x444444);
-    s_next = shape(parent, 356, 146, 150, 150, 32, 0x444444);
+    s_prev = shape(parent, -40, 146, 150, 150, 0, 0x444444);
+    s_next = shape(parent, 356, 146, 150, 150, 0, 0x444444);
     lv_obj_add_flag(s_prev, LV_OBJ_FLAG_CLICKABLE); lv_obj_add_flag(s_next, LV_OBJ_FLAG_CLICKABLE);
-    s_cover = shape(parent, 128, 116, 210, 210, 44, 0x444444);
+    s_cover = shape(parent, 128, 116, 210, 210, 0, 0x444444);
     lv_obj_add_flag(s_cover, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *cards[] = {s_prev, s_cover, s_next};
     for (unsigned i = 0; i < 3; i++) {
@@ -512,12 +605,13 @@ static esp_err_t build(lv_obj_t *parent)
         lv_obj_set_pos(s_slots[i]->image, 0, 0);
         lv_obj_remove_flag(s_slots[i]->image, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(s_slots[i]->image, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_clip_corner(cards[i], true, 0);
+        lv_obj_set_style_bg_opa(cards[i], LV_OPA_TRANSP, 0);
         s_marks[i] = ui_label(cards[i], "");
         ui_apply_font(s_marks[i], i == 1 ? UI_FONT_ROLE_MENU_TITLE : UI_FONT_ROLE_TITLE);
         s_slots[i]->mark = s_marks[i];
         lv_obj_center(s_marks[i]);
         lv_obj_remove_flag(s_marks[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(s_marks[i], LV_OBJ_FLAG_HIDDEN);
     }
     s_mark = s_marks[1];
     carousel_offset(NULL,0);

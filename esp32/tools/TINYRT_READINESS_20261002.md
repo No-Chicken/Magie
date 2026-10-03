@@ -1,5 +1,7 @@
 # TinyRT 0.1.0 候选版验收（2026-10-02）
 
+> 历史验收记录：本文的 NES/SkyTrail 证据对应当时已退役的示例，不代表当前应用列表。当前开发示例为 [Flappy Bird](../tinyrt-sdk/examples/flappy/README.md) 和 Wave Simulator（`examples/wave_sim`）。旧应用安装在设备独立包库，删除源码或升级固件不会自动卸载。
+
 基于 ce3b9a2，执行首次发布就绪方案。格式、ABI、BLE schema、store均为1，产品版本0.1.0。核心和SDK在各自feature分支；main合入、公开v0.1.0标签与Release仍等待人工游玩认可。
 
 ## 两条路径
@@ -38,12 +40,12 @@
 
 已核实COM12设备MAC 7c:4f:ad:bc:25:78。有限试验都在finally中回写OTA0与包库/app_data备份并verify-flash；最后的试玩部署另行安装两个独立包，写入关闭测试控制台/性能采样的普通固件并核验摘要和启动。保留原assets与配对。原始整Flash备份仍在忽略目录。
 
-用户应在应用大厅选择NES Sky Trail，按住左右、KEY1/A跳跃、SELECT/START操作与返回，连续体验约10分钟并反馈卡顿/输入/退出。没有人工意见或光学记录，不能声明已满足D3、main ready或低输入延迟。
+当时的验收要求是在应用大厅选择旧横版示例，体验约10分钟并反馈卡顿/输入/退出；该要求仅属于历史记录，不再作为当前安装指引。没有人工意见或光学记录，不能声明已满足D3、main ready或低输入延迟。
 
 当前代码审查发现的CLOCK权限、缺按键、CANCEL实体键以及SELECT遮挡返回键均已修复并复审关闭。后续：人工验收、必要性能改进、squash合main与标签/Release发布，再推进服务端固定编译签名、APK、音频/mapper与新芯片适配。
 
 ## 协作入口
 
 - 主工程集成：`codex/app-hall`，815bf12；核心：`codex/round-ui-lifecycle`，6bf19d2；SDK：`codex/round-pomodoro`，909575a。三个feature分支已推送，子模块锁定对应实际提交。
-- 安装/删除/查询人工流程：[APPS_TESTING.md](APPS_TESTING.md)；干净工厂镜像边界：[TINYRT_DEVELOPER_RELEASE.md](TINYRT_DEVELOPER_RELEASE.md)；二开指南：[SDK AGENTS.md](../tinyrt-sdk/AGENTS.md)；原创游戏：[NES README](../tinyrt-sdk/examples/nes-player/README.md)。
+- 安装/删除/查询人工流程：[APPS_TESTING.md](APPS_TESTING.md)；干净工厂镜像边界：[TINYRT_DEVELOPER_RELEASE.md](TINYRT_DEVELOPER_RELEASE.md)；二开指南：[SDK AGENTS.md](../tinyrt-sdk/AGENTS.md)；原创游戏：[Flappy Bird README](../tinyrt-sdk/examples/flappy/README.md)。
 - UI改动入口：`components/ui/common/ui_transfer_layout.h`、`components/ui/pages/apps/ui_page_app_install.c`；OTA页面复用该布局。游戏玩法与ROM位于SDK，固件只保留运行/绘制/输入/包管理。

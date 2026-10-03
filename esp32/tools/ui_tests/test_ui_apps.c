@@ -213,7 +213,7 @@ static void test_hall_delete(void)
     unsigned requests=simulator_apps_uninstall_count();
     simulator_apps_catalog_set(16);advance(300,false);
     for(unsigned i=0;i<7;i++){test_pointer_tap(398,238);advance(160,false);}
-    CHECK(has_text(lv_screen_active(),"Demo 08"));
+    CHECK(has_text(lv_screen_active(),"Test App 08"));
     test_pointer_down(233,230);advance(540,false);
     CHECK(!visible_text(lv_screen_active(),"Delete app?"));
     advance(80,false);CHECK(visible_text(lv_screen_active(),"Delete app?"));
@@ -226,7 +226,7 @@ static void test_hall_delete(void)
     for(unsigned i=0;i<4;i++) {
         lv_i18n_set_lang(languages[i]);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(200,false);
         lv_obj_t *heading=visible_label(lv_screen_active(),_(LV_I18N_APPS_DELETE_CONFIRM));CHECK(heading);
-        lv_obj_t *title=visible_label(lv_obj_get_parent(heading),"Demo 08");CHECK(title);
+        lv_obj_t *title=visible_label(lv_obj_get_parent(heading),"Test App 08");CHECK(title);
         lv_obj_t *detail=visible_label(lv_obj_get_parent(heading),_(LV_I18N_APPS_DELETE_DATA));CHECK(detail);
         lv_area_t h,t,d;lv_obj_get_coords(heading,&h);lv_obj_get_coords(title,&t);lv_obj_get_coords(detail,&d);
         CHECK(h.y2<t.y1&&t.y2<d.y1&&d.y2<304);
@@ -271,10 +271,10 @@ static void test_hall_delete(void)
     CHECK(simulator_apps_uninstall_count()==requests+2);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);
     CHECK(!visible_text(lv_screen_active(),"Delete app?"));
-    CHECK(has_text(lv_screen_active(),"Demo 09"));
+    CHECK(has_text(lv_screen_active(),"Test App 09"));
 
     for(unsigned i=0;i<7;i++){test_pointer_tap(398,238);advance(160,false);}
-    CHECK(has_text(lv_screen_active(),"Demo 16"));
+    CHECK(has_text(lv_screen_active(),"Test App 16"));
     test_pointer_hold(233,230,650);advance(200,false);test_pointer_tap(311,345);advance(200,false);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);
     CHECK(has_text(lv_screen_active(),"Add an app"));
@@ -294,7 +294,7 @@ static void test_hall_delete(void)
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);expect_page("home");
     simulator_apps_catalog_set(2);
     CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
-    CHECK(!visible_text(lv_screen_active(),"Delete app?")&&has_text(lv_screen_active(),"Pomodoro"));
+    CHECK(!visible_text(lv_screen_active(),"Delete app?")&&has_text(lv_screen_active(),"Flappy Bird"));
     puts("PASS delete confirmation/cancel, stale identity, queue/worker failure retry, pending token, middle/last/only removal and retired page");
 }
 void test_apps_hall(void)
@@ -345,14 +345,14 @@ void test_apps_hall(void)
     CHECK(!ui_page_apps_busy());
     test_dispatch_charger(false,false);
     simulator_apps_catalog_set(2);advance(300,false);
-    CHECK(has_text(lv_screen_active(),"Pomodoro"));
+    CHECK(has_text(lv_screen_active(),"Flappy Bird"));
     simulator_apps_catalog_set(16);advance(300,false);
-    CHECK(has_text(lv_screen_active(),"Pomodoro"));
+    CHECK(has_text(lv_screen_active(),"Flappy Bird"));
     for(unsigned i=1;i<16;i++) {
         test_pointer_tap(398,238);advance(300,false);
         CHECK(!has_text(lv_screen_active(),"Add an app") || i==15);
     }
-    CHECK(has_text(lv_screen_active(),"Demo 16"));
+    CHECK(has_text(lv_screen_active(),"Test App 16"));
     test_round_snapshot("build/ui_tests/apps_sixteen.bmp");
     test_pointer_tap(398,238);advance(300,false);
     CHECK(has_text(lv_screen_active(),"Add an app"));
@@ -361,7 +361,7 @@ void test_apps_hall(void)
     test_round_snapshot("build/ui_tests/apps_add_card_zh.bmp");
     lv_i18n_set_lang(LV_I18N_LANG_EN);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(300,false);
     test_pointer_tap(398,238);advance(300,false);
-    CHECK(has_text(lv_screen_active(),"Pomodoro"));
+    CHECK(has_text(lv_screen_active(),"Flappy Bird"));
     test_pointer_tap(66,238);advance(300,false);CHECK(has_text(lv_screen_active(),"Add an app"));
     test_pointer_tap(398,238);advance(300,false);
     test_hall_delete();
@@ -371,7 +371,7 @@ void test_apps_hall(void)
     CHECK(!has_text(lv_screen_active(),"应用大厅"));test_round_snapshot("build/ui_tests/apps_hall_zh.bmp");
     lv_i18n_set_lang(LV_I18N_LANG_EN);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(200,false);
     const char *long_titles[] = {
-        "Pomodoro Focus Timer With A Very Long Application Title",
+        "Flappy Bird Game With A Very Long Application Title",
         "蓝牙传输应用安装和管理设置"
     };
     for (unsigned i=0; i<2; i++) {
@@ -384,13 +384,13 @@ void test_apps_hall(void)
         advance(2400,false);
         test_round_snapshot(i?"build/ui_tests/apps_long_title_zh.bmp":"build/ui_tests/apps_long_title_en.bmp");
     }
-    simulator_apps_title_set(0,"Pomodoro");lv_i18n_set_lang(LV_I18N_LANG_EN);
+    simulator_apps_title_set(0,"Flappy Bird");lv_i18n_set_lang(LV_I18N_LANG_EN);
     lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(300,false);
     unsigned launches=simulator_apps_launch_count();
     test_pointer_swipe(285,160,235);advance(300,false);
-    CHECK(has_text(lv_screen_active(),"Counter") && simulator_apps_launch_count()==launches);
+    CHECK(has_text(lv_screen_active(),"Test App 02") && simulator_apps_launch_count()==launches);
     test_pointer_swipe(160,285,235);advance(300,false);
-    CHECK(has_text(lv_screen_active(),"Pomodoro") && simulator_apps_launch_count()==launches);
+    CHECK(has_text(lv_screen_active(),"Flappy Bird") && simulator_apps_launch_count()==launches);
     test_pointer_tap(233,235);advance(900,true);expect_page("app");
     test_pointer_tap(233,50);advance(500,true);expect_page("apps");
     open_add_card();advance(500,false);expect_page("app_install");
@@ -448,7 +448,7 @@ void test_apps_hall(void)
     CHECK(has_text(lv_screen_active(),"App storage is full"));CHECK(!has_text(lv_screen_active(),"100%"));test_round_snapshot("build/ui_tests/apps_failed.bmp");
     /* A retry on the same receive screen replaces failure with its new transfer. */
     rx.state=SVC_APPS_RECEIVE_SUCCESS;rx.error=TINYRT_OK;
-    memcpy(rx.app.app_id,"demo.pomodoro",sizeof("demo.pomodoro"));rx.app.version=3;
+    memcpy(rx.app.app_id,"demo.sky-hop",sizeof("demo.sky-hop"));rx.app.version=3;
     simulator_apps_catalog_set(1);simulator_apps_receive_set(rx,connection);advance(3000,false);
     expect_page("app_install");CHECK(has_text(lv_screen_active(),"App installed"));
     test_round_snapshot("build/ui_tests/apps_success.bmp");
@@ -458,7 +458,7 @@ void test_apps_hall(void)
     connection.connected=false;simulator_apps_receive_set(rx,connection);advance(6000,true);
     expect_page("app_install"); /* FINISH without QUERY must leave recovery possible. */
     rx.queried=true;simulator_apps_receive_set(rx,connection);advance(700,true);
-    expect_page("apps");CHECK(has_text(lv_screen_active(),"Pomodoro"));
+    expect_page("apps");CHECK(has_text(lv_screen_active(),"Flappy Bird"));
     test_dispatch_charger(false,false);
     CHECK(svc_apps_receive_status_get(&rx)==ESP_OK && !rx.listening);
     sim_apps_open_error=ESP_ERR_INVALID_STATE;

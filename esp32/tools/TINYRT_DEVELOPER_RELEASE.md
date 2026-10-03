@@ -82,12 +82,10 @@ python -m esptool --chip esp32s3 --port COM12 --baud 921600 write-flash 0x0 fact
 端口按实际设备替换。正常启动后，在设备进入“应用大厅”→ `+`；从仓库 `esp32` 目录发送独立游戏包，首次按终端提示输入屏上的六位配对码：
 
 ```powershell
-python -X utf8 tools/apps_push.py path/to/nes-maze.trpkg
+python -X utf8 tools/apps_push.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
 ```
 
-收到 `installed` 后大厅出现 NES Maze，点击进入；按 START 开局，四方向走迷宫，RESET 重开，顶部返回退出。重复传同一包显示 `already-installed`。游戏不在 factory.bin 内，删除后可再次用同一包安装。
-
-当前 NES Maze 清单为 version4，增加按住方向、拖动换向及 RELEASE/CANCEL 清键；实际 Wasm 构建、真实 WAMR 路线和 host 输入测试已通过。历史旧内部包上的完整执行检查AOT完成30分钟连续运行、180轮路线和4680个画面CRC，面板传输完成中位数48.28 FPS。测量口径、早期失败与未验证项见[实机记录](TINYRT_VALIDATION_20261001.md#最终连续运行验收)和[SDK 测试说明](../tinyrt-sdk/tests/nes-maze/README.md)；这些旧内部产物不能直接安装到当前格式1宿主，需重建并独立验收；2026-10-01 version3的数据保留为历史基线。
+收到 `installed` 后大厅出现 Flappy Bird，点击封面进入；触摸游戏区域或短按 KEY1 起跳，碰撞后点击橙色 OK 重开，顶部返回或 KEY1 长按退出。重复传同一包显示 `already-installed`；删除后可再次安装。最高分正常退出后保留。构建和素材说明见 [当前示例](../tinyrt-sdk/examples/flappy/README.md)。
 
 手机开发者可复用相同 BLE GATT 协议；桌面管理命令如下，先在大厅点 `+` 并保持连接窗口，地址由 `--scan` 获取：
 
@@ -95,22 +93,22 @@ python -X utf8 tools/apps_push.py path/to/nes-maze.trpkg
 python -X utf8 tools/apps_push.py --scan
 python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF list
 python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF storage
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.nes-maze
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.nes-maze
+python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
+python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.sky-hop
 ```
 
-本地也可以选中应用，点击“删除”后确认；应用和该应用 KV 一起删除。查询详情会返回完整身份及签名 key ID，官网/第三方应用目录据此匹配。生产平台需换用受控发布者密钥，并保留 APK 的首次安全配对与设备本地重新配对流程。
+本地也可以长按中央应用卡片，确认删除；应用和该应用 KV 一起删除。查询详情会返回完整身份及签名 key ID，官网/第三方应用目录据此匹配。生产平台需换用受控发布者密钥，并保留 APK 的首次安全配对与设备本地重新配对流程。
 
 ## 编译自己的应用包
 
 SDK 的打包和验签是独立步骤；开发包必须使用 `demo.` 应用 ID 与明确的 `--development-key`。例如已有 SDK 示例：
 
 ```powershell
-python esp32/tinyrt-sdk/tools/tinyrt.py pack esp32/tinyrt-sdk/examples/pomodoro `
-    --wasm esp32/tinyrt-sdk/examples/pomodoro/build/demo.pomodoro.wasm `
-    --output tmp/pomodoro.trpkg --key-id 1 --development-key
-python esp32/tinyrt-sdk/tools/tinyrt.py validate tmp/pomodoro.trpkg --key-id 1 --development-key
-Get-FileHash -Algorithm SHA256 tmp/pomodoro.trpkg
+python esp32/tinyrt-sdk/tools/tinyrt.py pack esp32/tinyrt-sdk/examples/flappy `
+    --wasm esp32/tinyrt-sdk/examples/flappy/build/demo.sky-hop.wasm `
+    --output tmp/flappy.trpkg --key-id 1 --development-key
+python esp32/tinyrt-sdk/tools/tinyrt.py validate tmp/flappy.trpkg --key-id 1 --development-key
+Get-FileHash -Algorithm SHA256 tmp/flappy.trpkg
 ```
 
 Wasm 的构建方式、运行预算及游戏兼容边界按各示例说明执行；`validate` 验证包封套与签名，不执行 Wasm。手机或电脑目录匹配应使用稳定应用 ID、版本和整包 SHA-256，不以显示名称判断是否为同一应用。目录接口与传输命令以对应版本的协议文档为准。
@@ -132,7 +130,7 @@ python -B -m unittest discover -s esp32/tools/tests -p test_tinyrt_factory.py -v
 ```powershell
 $repo = (Resolve-Path .).Path
 $zig = (Get-Command zig).Source # 未加入 PATH 时，改为本机 zig.exe 的完整路径。
-python esp32/tinyrt-sdk/examples/nes-maze/build.py --cc "$zig"
+python esp32/tinyrt-sdk/tools/tinyrt.py build esp32/tinyrt-sdk/examples/flappy --cc "$zig"
 if ($LASTEXITCODE) { throw 'Wasm build failed' }
 $toolchain = (Resolve-Path 'path/to/aot-toolchain').Path
 $releaseProfile = (Resolve-Path 'path/to/approved-release-profile.json').Path
@@ -146,11 +144,11 @@ foreach ($patch in $runtimePatches) {
     $patchArgs += @('--runtime-patch', "$repo/esp32/tinyrt/patches/wamr/$patch")
 }
 python esp32/tinyrt-sdk/tools/release_compile.py `
-    --manifest esp32/tinyrt-sdk/examples/nes-maze/app.json `
-    --wasm esp32/tinyrt-sdk/examples/nes-maze/build/nes-maze.wasm `
+    --manifest esp32/tinyrt-sdk/examples/flappy/app.json `
+    --wasm esp32/tinyrt-sdk/examples/flappy/build/demo.sky-hop.wasm `
     --source-lock esp32/tinyrt/tools/toolchain/source-lock.json `
     --provenance "$toolchain/provenance.json" --release-profile "$releaseProfile" `
-    @patchArgs --key "$signingKey" --output tmp/nes-maze-s3.trpkg
+    @patchArgs --key "$signingKey" --output tmp/flappy-s3.trpkg
 if ($LASTEXITCODE) { throw 'AOT compile/sign failed' }
 ```
 

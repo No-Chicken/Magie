@@ -26,7 +26,7 @@ static void advance(unsigned ms){for(unsigned i=0;i<ms;i+=10){lv_tick_inc(10);lv
 static svc_apps_mobile_request_t request(uint32_t token,svc_apps_mobile_kind_t kind)
 {
     svc_apps_mobile_request_t value={.token=token,.kind=kind,.state=SVC_APPS_MOBILE_WAITING};
-    snprintf(value.title,sizeof(value.title),"Pomodoro");return value;
+    snprintf(value.title,sizeof(value.title),"Flappy Bird");return value;
 }
 static bool text(lv_obj_t *obj,const char *value)
 {

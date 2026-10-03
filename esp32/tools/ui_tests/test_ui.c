@@ -840,14 +840,14 @@ int main(void)
 
     assert(ui_menu_host_push(&ui_menu_games_view)==ESP_OK);
     simulator_apps_catalog_set(2);tick(300);
-    assert(find_text(host(),"Pomodoro"));
+    assert(find_text(host(),"Flappy Bird"));
     swipe_horizontal(285,160,235);
-    assert(find_text(host(),"Counter") && lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    assert(find_text(host(),"Test App 02") && lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     swipe_horizontal(160,285,235);
-    assert(find_text(host(),"Pomodoro") && lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    assert(find_text(host(),"Flappy Bird") && lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     puts("PASS embedded App Hall horizontal swipe selects apps without leaving menu child");
     touch(220,220,true);touch(280,280,true);touch(280,280,false);tick(300);
-    assert(find_text(host(),"Pomodoro") && lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    assert(find_text(host(),"Flappy Bird") && lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     touch(233,220,true);touch(233,290,true);touch(233,290,false);tick(300);
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     assert(ui_menu_host_push(&ui_menu_games_view)==ESP_OK);tick(300);

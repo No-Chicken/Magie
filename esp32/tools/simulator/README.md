@@ -36,7 +36,7 @@ cd C:\projects\program\lv_sim_win
 ## 平台替身边界
 
 - `simulator_stubs.c` 只替换 `svc_*`、`app_bridge` 和硬件接口，不替换页面。
-- 应用页使用空目录服务替身，编译生产 `pages/apps/*.c` 与 `ui_menu_apps.c`，头来自 `esp32/tinyrt/runtime/include`。安装入口只改变本进程显示状态，没有 Wasm 执行、包安装或真实配对；真实 guest 截图与设备测试另行验证。
+- 应用页使用仅含 Flappy Bird 的目录服务替身，编译生产 `pages/apps/*.c` 与 `ui_menu_apps.c`，头来自 `esp32/tinyrt/runtime/include`。封面从当前示例素材生成；安装入口只改变本进程显示状态，没有 Wasm 执行、包安装或真实配对；真实 guest 截图与设备测试另行验证。
 - 电池固定 80%、未充电；亮度/音量保存在本次进程内，语言可用参数选择。
 - 素材目录为空，Home 是生产代码的纯色背景，GIF 页显示生产空素材占位。尚不导入本地图片或解码动画。
 - 蓝牙页默认进入等待状态并可取消；连续搜索 30 秒未连接时显示超时，再经过 5 秒自动返回上一页，交互窗口与无窗口截图使用相同逻辑。无窗口截图流程通过 `simulator_set_bluetooth_connected()` 明确注入连接状态，供检查动态点号，之后重新进入蓝牙页验证独立的搜索超时流程。普通交互窗口仍默认搜索；没有实际 BLE 广播、连接、传输、Flash、OTA 校验或重启，接收成功/失败的硬件行为不在此模拟。
@@ -50,7 +50,7 @@ cd C:\projects\program\lv_sim_win
 
 此操作给原 `.vcxproj` 增加一条 `EEBadge.props` 导入，启用缺少的字号和 `LV_USE_SNAPSHOT`，生成独立的 `build-eebadge.ps1`。用户原 `build.ps1` 和原 demo 入口文件保留；构建时排除 demo 入口并采用本目录 `simulator_main.cpp`。属性表设置 C11、UTF-8、Windows 宏隔离和对象内嵌调试信息，避免原构建缓存/PDB 服务造成跨环境失败。首次遇到旧缓存链接失败，可执行原 `build.ps1 -Rebuild -NoRun` 重建生成物。
 
-要求已安装 Python、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。
+要求已安装 Python、Pillow、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。封面由 `tools/generate_simulator_cover.py` 从 `tinyrt-sdk/examples/flappy/cover.png` 自动生成到构建目录，不提交生成数组。若默认 Python 缺少 Pillow，可用 `EEBadgePython` 环境变量指定已安装 Pillow 的解释器。
 
 ### Windows 编译注意
 

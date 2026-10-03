@@ -252,7 +252,7 @@ static bool capture_all(const char *dir)
     for(unsigned kind=1;kind<=2;kind++) {
         svc_apps_mobile_request_t request={};request.token=900+kind;
         request.kind=(svc_apps_mobile_kind_t)kind;request.state=SVC_APPS_MOBILE_WAITING;
-        std::snprintf(request.title,sizeof(request.title),"Pomodoro");
+        std::snprintf(request.title,sizeof(request.title),"Flappy Bird");
         simulator_apps_mobile_set(request);advance(120);
         if(!ui_apps_mobile_dialog_active() || !save(kind==1?"mobile-delete":"mobile-install"))return false;
         if(kind==1){request.state=SVC_APPS_MOBILE_DONE;request.result=TINYRT_IO_ERROR;simulator_apps_mobile_set(request);advance(120);if(!save("mobile-failed"))return false;}

@@ -416,7 +416,7 @@ STORAGE 成功负载（不含 status，所有整数小端）：
 
 flags bit0 表示六项 RAM 指标有效；无效填0，客户端显示未知。runtime 三项独立有效，未覆盖 manager、线程、LVGL、BLE 等整机开销。RAM 数据为逐项采样、非同时冻结的精确快照。安装事务期间 STORAGE/APP_INFO 返回 BUSY，避免误报暂存空间。包更新需要额外新包大小的连续空闲区，当前没有自动碎片整理。
 
-APP_INFO 前8字节为schema:u16、format:u16、execution:u8、fallback:u8、section_bits:u16；随后info72和title64。title为严格UTF-8、NUL+零填充；七个u32从offset144起依次为key_id、abi、permissions、memory_pages、instruction_budget、wasm_size、assets_size；offset172为aot_size，176..247为AOT配置。section_bits bit0=wasm、bit1=aot、bit2=assets、bit3=固定133232字节cover。仅返回验签/Wasm 验证后健康元数据；隔离包返回 VERIFY_FAILED。客户端用 `(app_id, version, whole_sha256, key_id)` 匹配官网/第三方目录，不能将自报标题或 ID 前缀认作官方认证。SDK CLI `storage` / `info --app-id demo.nes-maze` 提供参考。
+APP_INFO 前8字节为schema:u16、format:u16、execution:u8、fallback:u8、section_bits:u16；随后info72和title64。title为严格UTF-8、NUL+零填充；七个u32从offset144起依次为key_id、abi、permissions、memory_pages、instruction_budget、wasm_size、assets_size；offset172为aot_size，176..247为AOT配置。section_bits bit0=wasm、bit1=aot、bit2=assets、bit3=固定133232字节cover。仅返回验签/Wasm 验证后健康元数据；隔离包返回 VERIFY_FAILED。客户端用 `(app_id, version, whole_sha256, key_id)` 匹配官网/第三方目录，不能将自报标题或 ID 前缀认作官方认证。SDK CLI `storage` / `info --app-id demo.sky-hop` 提供参考。
 
 ### 应用大厅接收窗口（2026-10-01）
 

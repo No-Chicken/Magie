@@ -31,7 +31,7 @@ python -m pip install bleak
 python -X utf8 tools/apps_push.py "C:\Users\kingham\Downloads\my-app.trpkg"
 ```
 
-本地已经生成过的番茄钟包可这样发送；换机器需要按 SDK 示例先生成，因为构建产物未提交 Git：
+本地已经生成过的 Flappy Bird 包可这样发送；换机器需要按 SDK 示例先生成，因为构建产物未提交 Git：
 
 ```powershell
 python -X utf8 tools/apps_push.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
@@ -52,9 +52,9 @@ python -X utf8 tools/apps_push.py "C:\Users\kingham\Downloads\my-app.trpkg" --ad
 
 | 操作 | 应看到的结果 |
 |---|---|
-| 安装正式番茄钟 | 最终 `installed`，大厅出现一张对应卡片，点击显示 25:00 |
-| 开始、等待、退出、重开 | 倒计时变化；正常退出保存；重开恢复为暂停状态 |
-| 退出后重启设备 | 应用仍在，正常退出保存的进度仍在 |
+| 安装 Flappy Bird | 最终 `installed`，大厅出现对应封面，点击进入游戏 |
+| 起跳、碰撞、重试、退出、重开 | 触摸或 KEY1 起跳；碰撞后橙色 OK 重开；重开恢复最高分 |
+| 退出后重启设备 | 应用仍在，正常退出保存的最高分仍在 |
 | 再传同一个原始包 | `already-installed`，不会新增第二张卡片或重写包；没有新传输时设备仍在等待页，手动取消返回 |
 | 同 ID 更新 | 新清单版本必须增加；成功后目录仍只有该 ID 的一个应用，原 KV 存档保留 |
 | 等待页点取消 | 退出接收窗口并关闭由该窗口开启的蓝牙 |
@@ -135,9 +135,9 @@ python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF list
 python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall path/to/app.trpkg
 ```
 
-大厅已提供选中应用的“删除”按钮，确认后删除应用及其 KV 存档；排队期间禁止重复操作。手机界面与Wi-Fi接收尚未交付；包内资源已有init/event只读`asset_read`接口，每次最多4096字节。卡片使用按 app ID 生成的配色与字母封面。传输、验包、包库和运行服务已经分层，后续 Wi-Fi 可接入相同安装服务。
+大厅长按中央卡片可确认删除应用及其 KV 存档；排队期间禁止重复操作。手机界面与Wi-Fi接收尚未交付；包内资源已有init/event只读`asset_read`接口，每次最多4096字节。卡片优先显示包内封面，无封面时使用按 app ID 生成的配色与首字母。传输、验包、包库和运行服务已经分层，后续 Wi-Fi 可接入相同安装服务。
 
-以下截图由生产 LVGL 页面与实际字体生成，套用 466×466 圆形可视范围；目录数据为主机测试替身，不是设备照片。
+以下截图由生产 LVGL 页面与实际字体生成，套用 466×466 圆形可视范围；桌面目录仅展示当前 Flappy Bird，封面来自该示例的真实素材，不是设备照片。
 
 | 应用大厅 | 蓝牙接收 |
 |---|---|

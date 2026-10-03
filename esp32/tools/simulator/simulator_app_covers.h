@@ -1,6 +1,7 @@
 #pragma once
-/* 桌面专用 RGB565 示例封面；不读取包、不执行 Wasm、不使用真实 BLE。 */
+/* Flappy Bird 真实素材及通用测试封面；不执行 Wasm、不使用真实 BLE。 */
 #include "svc_apps.h"
+#include "simulator_flappy_cover.h"
 #include <stdlib.h>
 #include <string.h>
 struct svc_apps_cover { uint16_t edge; uint8_t *pixels; };
@@ -11,31 +12,19 @@ svc_apps_cover_t *svc_apps_cover_request(const tinyrt_package_id_t *id,uint16_t 
     svc_apps_cover_t *cover=calloc(1,sizeof(*cover));if(!cover)return NULL;
     cover->edge=edge;cover->pixels=malloc((size_t)edge*edge*2);
     if(!cover->pixels){free(cover);return NULL;}
-    bool clock=strstr(id->app_id,"pomodoro")!=NULL;
-    bool count=strstr(id->app_id,"counter")!=NULL;
-    for(unsigned y=0;y<edge;y++)for(unsigned x=0;x<edge;x++) {
-        int px=(int)(x*210/edge),py=(int)(y*210/edge);
-        uint32_t rgb=clock ? 0x253d43 : count ? 0x313454 : 0x68a8e8;
-        if(clock) {
-            int dx=px-105,dy=py-105,r2=dx*dx+dy*dy;
-            if(r2<70*70)rgb=0xf1dfbb;
-            if(r2<59*59)rgb=0x325a60;
-            if((px>=102&&px<=108&&py>=59&&py<=109)||(py>=102&&py<=108&&px>=102&&px<=146))rgb=0xf1dfbb;
-            if(py>=173&&py<181&&px>=69&&px<141)rgb=0xeda55e;
-        } else if(count) {
-            if(px>32&&px<178&&py>46&&py<164)rgb=0x202338;
-            if(py>90&&py<119&&((px>57&&px<78)||(px>95&&px<116)||(px>133&&px<154)))rgb=0xf1c56d;
-            if(py>174&&py<183&&px>81&&px<129)rgb=0x8396de;
-        } else {
-            /* NES 风格平台场景：天空、云、山丘、砖块与像素角色。 */
-            if((py>=35&&py<53&&px>24&&px<92)||(py>=49&&py<62&&px>17&&px<102))rgb=0xfff4db;
-            if(py>150)rgb=0x358956;
-            if(py>172)rgb=(px%26<2||py%18<2)?0x754030:0xc37b48;
-            if(py>=102&&py<126&&px>=127&&px<177)rgb=(px%25<2||py%24<2)?0x8a4729:0xe6a54c;
-            if(px>=55&&px<77&&py>=136&&py<173)rgb=py<146?0xd64936:py<160?0xdda057:0x334d91;
+    if (!strcmp(id->app_id,"demo.sky-hop")) {
+        const uint16_t *pixels=edge==210?simulator_flappy_cover_210:simulator_flappy_cover_150;
+        memcpy(cover->pixels,pixels,(size_t)edge*edge*2);
+    } else {
+        /* 多应用回归的人工数据，不代表已安装或仍在开发的示例。 */
+        uint32_t hash=2166136261u;
+        for(const char *p=id->app_id;*p;p++)hash=(hash^(uint8_t)*p)*16777619u;
+        for(unsigned y=0;y<edge;y++)for(unsigned x=0;x<edge;x++) {
+            uint32_t rgb=(hash&0x7f7f7f)|0x202020;
+            if(x>edge/4 && x<edge*3/4 && y>edge/4 && y<edge*3/4)rgb=0xd0d5dc;
+            uint16_t pixel=sim_rgb565(rgb);unsigned pos=(y*edge+x)*2;
+            cover->pixels[pos]=(uint8_t)pixel;cover->pixels[pos+1]=(uint8_t)(pixel>>8);
         }
-        uint16_t pixel=sim_rgb565(rgb);unsigned pos=(y*edge+x)*2;
-        cover->pixels[pos]=(uint8_t)pixel;cover->pixels[pos+1]=(uint8_t)(pixel>>8);
     }
     return cover;
 }

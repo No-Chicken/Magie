@@ -9,7 +9,16 @@ set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
 set(EEBADGE_LVGL_SOURCE_DIR "${REPO}/managed_components/lvgl__lvgl" CACHE PATH "Existing LVGL source checkout")
 add_subdirectory("${EEBADGE_LVGL_SOURCE_DIR}" lvgl)
 set(UI "${REPO}/components/ui")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(SIMULATOR_COVER "${CMAKE_CURRENT_BINARY_DIR}/generated/simulator_flappy_cover.h")
+add_custom_command(OUTPUT "${SIMULATOR_COVER}"
+    COMMAND "${Python3_EXECUTABLE}" "${REPO}/tools/generate_simulator_cover.py"
+        "${REPO}/tinyrt-sdk/examples/flappy/cover.png" "${SIMULATOR_COVER}"
+    DEPENDS "${REPO}/tools/generate_simulator_cover.py"
+        "${REPO}/tinyrt-sdk/examples/flappy/cover.png"
+    VERBATIM)
 add_executable(ui_tests
+    "${SIMULATOR_COVER}"
     test_ui.c
     test_font_pixels.c
     test_ui_events.c
@@ -57,7 +66,7 @@ add_executable(ui_tests
     ${UI}/pages/apps/ui_app_draw.c
     ${UI}/pages/menu/views/ui_menu_settings.c
     ${UI}/pages/menu/views/ui_menu_transfer.c)
-target_include_directories(ui_tests PRIVATE shims
+target_include_directories(ui_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}/generated"
     ${UI} ${UI}/include ${UI}/common ${UI}/fonts ${UI}/pages ${REPO}/tinyrt/runtime/include
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include)
 set(UI_EVENTS_SOURCE "${UI}/ui.c")

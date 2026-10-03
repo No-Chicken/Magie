@@ -85,8 +85,8 @@ void simulator_apps_frame_set(const tinyrt_frame_t *frame) {
 static void apps_prepare(void) {
     if (sim_apps.ready) return;
     sim_apps.ready=true;sim_apps.state=SVC_APPS_READY;sim_apps.count=2;
-    strcpy(sim_apps.apps[0].app.id.app_id,"org.tinyrt.counter");sim_apps.apps[0].app.id.version=1;strcpy(sim_apps.apps[0].title,"Counter");
-    strcpy(sim_apps.apps[1].app.id.app_id,"org.tinyrt.color");sim_apps.apps[1].app.id.version=1;strcpy(sim_apps.apps[1].title,"Color Tap");
+    strcpy(sim_apps.apps[0].app.id.app_id,"test.fixture.primary");sim_apps.apps[0].app.id.version=1;strcpy(sim_apps.apps[0].title,"Test App 01");
+    strcpy(sim_apps.apps[1].app.id.app_id,"test.fixture.secondary");sim_apps.apps[1].app.id.version=1;strcpy(sim_apps.apps[1].title,"Test App 02");
 }
 esp_err_t svc_apps_init(int32_t w,int32_t h){(void)w;(void)h;apps_prepare();return ESP_OK;}
 static unsigned snapshot_live,snapshot_calls,snapshot_fail_at;
@@ -173,14 +173,14 @@ void simulator_apps_receive_set(svc_apps_receive_status_t value,svc_apps_connect
 void simulator_apps_catalog_set(unsigned count) {
     apps_prepare();sim_apps.count=count>TINYRT_STORE_MAX_APPS?TINYRT_STORE_MAX_APPS:count;sim_apps.state=SVC_APPS_READY;
     memset(sim_apps.apps,0,sizeof(sim_apps.apps));
-    snprintf(sim_apps.apps[0].app.id.app_id,32,"demo.pomodoro");sim_apps.apps[0].app.id.version=3;
-    snprintf(sim_apps.apps[0].title,64,"Pomodoro");
-    snprintf(sim_apps.apps[1].app.id.app_id,32,"demo.counter");sim_apps.apps[1].app.id.version=1;
-    snprintf(sim_apps.apps[1].title,64,"Counter");
+    snprintf(sim_apps.apps[0].app.id.app_id,32,"demo.sky-hop");sim_apps.apps[0].app.id.version=3;
+    snprintf(sim_apps.apps[0].title,64,"Flappy Bird");
+    snprintf(sim_apps.apps[1].app.id.app_id,32,"test.fixture.second");sim_apps.apps[1].app.id.version=1;
+    snprintf(sim_apps.apps[1].title,64,"Test App 02");
     for(unsigned i=2;i<sim_apps.count;i++) {
-        snprintf(sim_apps.apps[i].app.id.app_id,32,"demo.extra.%02u",i);
+        snprintf(sim_apps.apps[i].app.id.app_id,32,"test.fixture.extra.%02u",i);
         sim_apps.apps[i].app.id.version=1;
-        snprintf(sim_apps.apps[i].title,64,"Demo %02u",i+1);
+        snprintf(sim_apps.apps[i].title,64,"Test App %02u",i+1);
     }
 }
 void simulator_apps_close_error(esp_err_t error) {sim_close_error=error;}
@@ -195,12 +195,12 @@ esp_err_t sim_apps_open_error;
 #undef svc_apps_cover_release
 /* Test-only asynchronous outcomes and ownership accounting around real preview pixels. */
 static struct { svc_apps_cover_t *handle; char id[32]; } cover_live[32];
-static unsigned cover_live_count, cover_pom_requests[2];
+static unsigned cover_live_count, cover_flappy_requests[2];
 static char cover_delayed_id[32];
 static uint16_t cover_delayed_edge;
 static int cover_delayed_mode;
 unsigned simulator_cover_live(void) { return cover_live_count; }
-unsigned simulator_cover_pom_requests(uint16_t edge) { return cover_pom_requests[edge==210]; }
+unsigned simulator_cover_flappy_requests(uint16_t edge) { return cover_flappy_requests[edge==210]; }
 void simulator_cover_outcome(const char *id,uint16_t edge,int mode)
 {
     snprintf(cover_delayed_id,sizeof(cover_delayed_id),"%s",id?id:"");
@@ -211,7 +211,7 @@ svc_apps_cover_t *svc_apps_cover_request(const tinyrt_package_id_t *id,uint16_t 
     if(cover_delayed_mode==3 && edge==cover_delayed_edge && !strcmp(id->app_id,cover_delayed_id))return NULL;
     svc_apps_cover_t *c=sim_cover_request(id,edge);
     if(!c)return NULL;
-    if(!strcmp(id->app_id,"demo.pomodoro"))cover_pom_requests[edge==210]++;
+    if(!strcmp(id->app_id,"demo.sky-hop"))cover_flappy_requests[edge==210]++;
     for(unsigned i=0;i<32;i++)if(!cover_live[i].handle){
         cover_live[i].handle=c;snprintf(cover_live[i].id,32,"%s",id->app_id);cover_live_count++;return c;
     }
