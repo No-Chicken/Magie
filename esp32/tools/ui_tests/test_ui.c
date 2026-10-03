@@ -60,7 +60,7 @@ esp_err_t svc_settings_reset(void)
     if (reset_save_fails) return ESP_FAIL;
     for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
     svc_settings_brightness_set(100); svc_settings_volume_set(50);
-    saved_language="en"; settings_resets++; return ESP_OK;
+    svc_settings_transfer_set(SVC_TRANSFER_BLE); saved_language="en"; settings_resets++; return ESP_OK;
 }
 esp_err_t svc_settings_language_set(const char *code)
 {
@@ -69,7 +69,7 @@ esp_err_t svc_settings_language_set(const char *code)
     return ESP_OK;
 }
 int64_t esp_timer_get_time(void) { return now_us; }
-esp_err_t svc_ota_enable(void) { enabled++; ota.connected = false; return ESP_OK; }
+esp_err_t svc_ota_enable(void) { enabled++; ota.transport=svc_settings_transfer_get(); ota.connected = false; return ESP_OK; }
 esp_err_t svc_ota_disable(void) { if(disable_error) return disable_error; enabled=0; return ESP_OK; }
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { transfer_status_reads++; *out = ota; return ESP_OK; }
 esp_err_t svc_assets_status_get(svc_assets_status_t *out) { *out = asset; return ESP_OK; }
@@ -671,6 +671,16 @@ static void test_ota_transfer_visuals(void)
 
 int main(void)
 {
+    svc_ota_status_t channel_status={.transport=SVC_TRANSFER_USB,.pairing_open=true,.passkey_visible=true};
+    svc_assets_status_t stale_asset={.state=SVC_ASSETS_STATE_RECEIVING,.started_us=2};
+    assert(!ui_transfer_search_expired(&channel_status,900000000));
+    assert(ui_transfer_select(1,ESP_OK,&channel_status,&stale_asset).state==UI_TRANSFER_WAITING);
+    channel_status.transport=SVC_TRANSFER_USB;
+    assert(!ui_transfer_search_expired(&channel_status,900000000));
+    channel_status.transport=SVC_TRANSFER_BLE;
+    assert(!ui_transfer_search_expired(&channel_status,119999999));
+    assert(ui_transfer_search_expired(&channel_status,120000000));
+
     setvbuf(stdout, NULL, _IONBF, 0);
 #ifdef _MSC_VER
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -776,9 +786,30 @@ int main(void)
     tap(383,233); tap(233,233);
     assert(lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
     snapshot("build/ui_tests/settings.bmp");
+    assert(find_text(host(),"传输通道"));
+    lv_obj_t *channel_row=lv_obj_get_parent(find_text(host(),"传输通道"));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(channel_row,0)),UI_ICON_CHANNEL));
+    assert(lv_color_to_u32(lv_obj_get_style_text_color(lv_obj_get_child(channel_row,0),0))==lv_color_to_u32(lv_color_hex(0x1E8E3E)));
+    tap_text("传输通道");
+    assert(find_text(host(),"BLE") && !find_text(host(),"Wi-Fi") && find_text(host(),"USB"));
+    extern bool test_transport_save_fails;
+    test_transport_save_fails=true;
+    tap_text("USB"); assert(svc_settings_transfer_get()==SVC_TRANSFER_BLE && find_text(host(),"保存失败，请重试"));
+    test_transport_save_fails=false;
+    tap_text("USB"); assert(svc_settings_transfer_get()==SVC_TRANSFER_USB);
+    test_round_snapshot("build/ui_tests/transport-selection.bmp");
+    tap_text("BLE"); assert(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
+    swipe_horizontal(360,100,240);
     assert(find_text(host(),"版本信息"));
     assert(!find_text(host(),"返回"));
     tap_text("版本信息");
+    assert(find_text(host(),"固件") && find_text(host(),"TinyRT") && find_text(host(),"SDK"));
+    assert(find_text(host(),"ESP-IDF") && find_text(host(),"LVGL"));
+    test_round_snapshot("build/ui_tests/version-info.bmp");
+    lv_obj_scroll_to_view(lv_obj_get_parent(find_text(host(),"LVGL")),LV_ANIM_OFF); tick(100);
+    test_round_snapshot("build/ui_tests/version-info-scrolled.bmp");
+    swipe_horizontal(360,100,240);
+    assert(find_text(host(),"语言设置"));
     assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH);
     assert(!strcmp(saved_language,"en"));
     tap_text("语言设置");
@@ -830,7 +861,7 @@ int main(void)
     assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK); tick(100);
     swipe_horizontal(100,360,240);
     assert(!lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
-    puts("PASS settings read-only version, four languages, scroll axis lock, local Back and reset confirmation/failure/Home");
+    puts("PASS settings module versions, BLE/USB preference, four languages, scroll axis lock, local Back and reset confirmation/failure/Home");
 
     for (int i=0;i<4;i++) assert(ui_menu_host_push(i%2 ? &ui_menu_settings_view : &ui_menu_games_view)==ESP_OK);
     assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_ERR_NO_MEM);

@@ -6,7 +6,13 @@
 CONFIG_PARTITION_TABLE_CUSTOM=y
 
 # --- Compiler ---
-CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# BLE/USB 接收器采用体积优化，OTA 槽按签名镜像容量评估。
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# 保留断言与 panic 回溯，省去重复的表达式/路径字符串。
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+
+# IDF v6.1 的统一日志实现减少重复格式代码，保留现有日志级别。
+CONFIG_LOG_VERSION_2=y
 
 # --- OTA：回滚与镜像验签 ---
 # 新镜像首次启动处于 PENDING_VERIFY；启动流程须调用 svc_ota_mark_valid()。

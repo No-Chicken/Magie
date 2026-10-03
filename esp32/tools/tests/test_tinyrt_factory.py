@@ -280,6 +280,15 @@ class FactoryTests(unittest.TestCase):
         self.put("partition_table/partition-table.bin", damaged)
         self.rejected("MD5")
 
+    def test_rejects_other_three_half_mib_ota_layout(self):
+        previous = list(ROWS)
+        previous[3] = ("ota_0", 0, 0x10, 0x10000, 0x380000)
+        previous[4] = ("ota_1", 0, 0x11, 0x390000, 0x380000)
+        previous[5] = ("storage", 1, 0x82, 0x710000, 0x500000)
+        previous[6] = ("app_packages", 1, 6, 0xC10000, 0x3E0000)
+        self.put("partition_table/partition-table.bin", table(previous))
+        self.rejected("partition")
+
     def test_rejects_extra_or_relocated_flash_files(self):
         self.args["flash_files"]["0x9000"] = "nvs.bin"
         self.save_json();self.rejected("flash_files")

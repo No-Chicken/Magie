@@ -207,13 +207,40 @@ add_executable(settings_tests test_settings.c)
 set_source_files_properties(test_settings.c PROPERTIES
     OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/settings_under_test.h")
 target_include_directories(settings_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}" "${REPO}/components/svc/include")
+
+# 编译整个生产 OTA 所有者；仅替换平台边界，覆盖通道和写入并发。
+string(REGEX REPLACE "#include[^\n]*\n" "" OTA_SERVICE_CODE "${OTA_CODE}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ota_under_test.h" "${OTA_SERVICE_CODE}")
+add_executable(ota_session_tests test_ota_session.c)
+set_source_files_properties(test_ota_session.c PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ota_under_test.h")
+target_include_directories(ota_session_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}"
+    "${REPO}/components/svc/include" "${REPO}/components/svc"
+    "${REPO}/components/ble_ota/include")
+target_link_libraries(ota_session_tests PRIVATE Threads::Threads)
+set(OTA_WIRE_SOURCE "${REPO}/components/svc/svc_ota_wire.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OTA_WIRE_SOURCE}")
+file(READ "${OTA_WIRE_SOURCE}" OTA_WIRE_CODE)
+string(REGEX REPLACE "#include[^\n]*\n" "" OTA_WIRE_CODE "${OTA_WIRE_CODE}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ota_wire_under_test.h" "${OTA_WIRE_CODE}")
+add_executable(ota_wire_tests test_ota_wire.c)
+set_source_files_properties(test_ota_wire.c PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ota_wire_under_test.h")
+target_include_directories(ota_wire_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}"
+    "${REPO}/components/svc/include" "${REPO}/components/svc")
+# Compile the complete production version service with isolated platform shims.
+add_executable(device_info_tests test_device_info.c "${REPO}/components/svc/svc_device_info.c")
+target_include_directories(device_info_tests PRIVATE device_info_shims "${REPO}/components/svc/include")
 if(MSVC)
+    target_compile_options(device_info_tests PRIVATE /utf-8 /W4 /WX /wd4996 /UNDEBUG)
     target_compile_options(app_draw_tests PRIVATE /utf-8 /W4 /WX /wd4996)
     target_compile_options(draw_prefix_tests PRIVATE /utf-8 /W4 /WX /wd4996)
     target_compile_options(power_service_tests PRIVATE /utf-8 /W3)
     target_compile_options(asset_picker_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(assets_service_tests PRIVATE /utf-8 /W3)
     target_compile_options(settings_tests PRIVATE /utf-8 /W3)
+    target_compile_options(ota_session_tests PRIVATE /utf-8 /W3 /experimental:c11atomics)
+    target_compile_options(ota_wire_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(ui_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(lvgl PRIVATE /utf-8)
     target_compile_options(ble_stop_tests PRIVATE /utf-8 /W3)

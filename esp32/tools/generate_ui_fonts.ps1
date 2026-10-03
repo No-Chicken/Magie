@@ -47,7 +47,7 @@ if ($IconFont) {
     foreach ($size in @(28, 48, 60)) {
         Invoke-FontConverter @(
             "--font", $IconFont, "--size", "$size", "--bpp", "4", "--format", "lvgl",
-            "-r", "0xe618-0xe61d,0xe621", "--no-compress", "--no-prefilter",
+            "-r", "0xe618-0xe61d,0xe621-0xe622", "--no-compress", "--no-prefilter",
             "--lv-include", "lvgl.h", "--lv-font-name", "ui_font_settings$size",
             "-o", (Join-Path $fontDir "ui_font_settings$size.c")
         )

@@ -212,6 +212,30 @@ static bool capture_all(const char *dir)
     if(!save("menu")) return false;
     if(ui_menu_host_push(&ui_menu_settings_view)!=ESP_OK) return false;
     advance(400); if(!save("settings")) return false;
+    lv_obj_t *channel_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_TRANSPORT));
+    if (!channel_label) return false;
+    lv_obj_send_event(lv_obj_get_parent(channel_label),LV_EVENT_CLICKED,nullptr); advance(250);
+    if (!save("transport-selection")) return false;
+    lv_obj_t *usb_label=find_label(lv_screen_active(),"USB");
+    if (!usb_label || find_label(lv_screen_active(),"Wi-Fi")) return false;
+    lv_obj_send_event(lv_obj_get_parent(usb_label),LV_EVENT_CLICKED,nullptr); advance(250);
+    if (svc_settings_transfer_get()!=SVC_TRANSFER_USB || !save("transport-usb-selected")) return false;
+    horizontal_swipe(360,100);
+    if (ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK) return false;
+    advance(35000);
+    if (!ui_menu_host_busy() || !save("usb-ota-waiting")) return false;
+    ui_menu_host_pop(); advance(300);
+    if (svc_settings_transfer_set(SVC_TRANSFER_BLE)!=ESP_OK) return false;
+    ui_menu_host_pop(); advance(200);
+    if (ui_menu_host_push(&ui_menu_settings_view)!=ESP_OK) return false;
+    advance(250);
+    lv_obj_t *version_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_VERSION));
+    if (!version_label) return false;
+    lv_obj_send_event(lv_obj_get_parent(version_label),LV_EVENT_CLICKED,nullptr); advance(250);
+    if (!find_label(lv_screen_active(),"TinyRT") || !find_label(lv_screen_active(),"SDK") ||
+        !find_label(lv_screen_active(),"LVGL") || !save("version-info")) return false;
+    swipe(370,190); if (!save("version-info-scrolled")) return false;
+    horizontal_swipe(360,100);
     lv_obj_t *language_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_LANGUAGE));
     if(!language_label || find_label(lv_screen_active(),_(LV_I18N_BACK))) return false;
     lv_area_t language_area; lv_obj_get_coords(language_label,&language_area);
@@ -228,6 +252,7 @@ static bool capture_all(const char *dir)
     swipe(165,400);
     lv_obj_t *reset_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_RESET));
     if(!reset_label) return false;
+    lv_obj_scroll_to_view(lv_obj_get_parent(reset_label),LV_ANIM_OFF); advance(120);
     lv_area_t reset_area; lv_obj_get_coords(reset_label,&reset_area);
     input.point.x=(reset_area.x1+reset_area.x2)/2; input.point.y=(reset_area.y1+reset_area.y2)/2;
     input.state=LV_INDEV_STATE_PRESSED; advance(100);

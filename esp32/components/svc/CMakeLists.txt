@@ -5,13 +5,15 @@
 idf_component_register(
     SRCS "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c" "svc_apps.c" "svc_apps_receive.c" "svc_apps_test.c" "svc_apps_recovery.c"
          "svc_apps_audio.c" "svc_apps_runtime_profile.c" "svc_apps_wire.c"
+         "svc_ota_usb.c" "svc_ota_wire.c" "svc_device_info.c"
     INCLUDE_DIRS "include"
     # "." 是给 svc_assets_internal.h 的：sink 只在 svc 内部从 svc_assets 传到
     # svc_ota，不进公开的 include/。
     PRIV_INCLUDE_DIRS "."
     REQUIRES asset_store tinyrt_core
     PRIV_REQUIRES bsp_eebadge nvs_flash esp_timer esp_hw_support
-                  ble_ota app_update esp_system esp_partition app_bridge tinyrt_port pthread esp_driver_usb_serial_jtag vfs)
+                  ble_ota app_update esp_system esp_partition app_bridge tinyrt_port pthread esp_driver_usb_serial_jtag vfs
+                  esp_app_format)
 
 # Explicit application signing authority. No development trust is implicit.
 set(TINYRT_TRUSTED_PUBLIC_KEY "" CACHE FILEPATH "65-byte SEC1 application signing public key")
@@ -20,6 +22,26 @@ set(TINYRT_TRUSTED_APP_PREFIX "" CACHE STRING "Allowed app ID or trailing-dot na
 set(TINYRT_TRUST_MANIFEST "" CACHE FILEPATH "JSON public-key authorities and app scopes")
 option(TINYRT_ALLOW_DEVELOPMENT_KEY "Explicitly trust the public demonstration signing key (test devices only)" OFF)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+ idf_build_get_property(TINYRT_PYTHON PYTHON)
+ set(DEVICE_VERSIONS_GENERATOR "${CMAKE_CURRENT_LIST_DIR}/../../tools/generate_device_versions.py")
+ set(DEVICE_FIRMWARE_VERSION "${CMAKE_CURRENT_LIST_DIR}/../../VERSION")
+ set(DEVICE_TINYRT_VERSION "${TINYRT_ROOT}/VERSION")
+ set(DEVICE_SDK_VERSION "${CMAKE_CURRENT_LIST_DIR}/../../tinyrt-sdk/VERSION")
+ set(DEVICE_LVGL_VERSION "${CMAKE_CURRENT_LIST_DIR}/../../managed_components/lvgl__lvgl/lv_version.h")
+ foreach(DEVICE_VERSION_INPUT DEVICE_VERSIONS_GENERATOR DEVICE_FIRMWARE_VERSION DEVICE_TINYRT_VERSION DEVICE_SDK_VERSION DEVICE_LVGL_VERSION)
+  get_filename_component(${DEVICE_VERSION_INPUT} "${${DEVICE_VERSION_INPUT}}" ABSOLUTE)
+ endforeach()
+ execute_process(COMMAND "${TINYRT_PYTHON}" "${DEVICE_VERSIONS_GENERATOR}"
+     --firmware "${DEVICE_FIRMWARE_VERSION}" --tinyrt "${DEVICE_TINYRT_VERSION}"
+     --sdk "${DEVICE_SDK_VERSION}" --lvgl "${DEVICE_LVGL_VERSION}"
+     --output "${CMAKE_CURRENT_BINARY_DIR}/device_versions.h"
+     RESULT_VARIABLE DEVICE_VERSIONS_RESULT ERROR_VARIABLE DEVICE_VERSIONS_ERROR)
+ if(NOT DEVICE_VERSIONS_RESULT EQUAL 0)
+  message(FATAL_ERROR "Device version generation failed: ${DEVICE_VERSIONS_ERROR}")
+ endif()
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+     "${DEVICE_VERSIONS_GENERATOR}" "${DEVICE_FIRMWARE_VERSION}" "${DEVICE_TINYRT_VERSION}"
+     "${DEVICE_SDK_VERSION}" "${DEVICE_LVGL_VERSION}")
  set(TINYRT_TRUST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/tinyrt_trust.h")
  set(TINYRT_TRUST_GENERATOR "${CMAKE_CURRENT_LIST_DIR}/../../tools/generate_tinyrt_trust.py")
  set(TINYRT_TRUST_ARGS --output "${TINYRT_TRUST_HEADER}"

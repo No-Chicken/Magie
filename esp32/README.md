@@ -218,7 +218,7 @@ ui ──> app_bridge <── app          没有 ui ──> app 这条边
 
 ## 菜单功能
 
-当前主线仅保留 **主图（图库） → 设置 → 游戏 → 升级与传图（蓝牙 OTA）** 四项循环菜单。设置和游戏均为占位页，仅显示“即将推出”和返回；天气、番茄钟、Codex 额度的页面、服务及专属测试已删除，旧全局设置调试页也已移除。
+当前主线保留 **主图（图库） → 设置 → 游戏 → 升级与传图（BLE/USB）** 四项循环菜单。设置包含版本、语言、传输通道、交互和恢复设置；游戏入口为应用大厅；天气、番茄钟、Codex 额度的页面、服务及专属测试已删除，旧全局设置调试页也已移除。
 
 图库的壁纸、GIF、素材删除，以及蓝牙固件升级和素材接收保持原有实现；Home 快捷栏的亮度、音量、蓝牙及关机不变。语言服务、翻译表和四字号字体保留，便于后续设置页设计；菜单当前不提供切换语言按钮。
 
@@ -288,7 +288,7 @@ idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含只读版本、语言、交互设置、恢复设置四项，支持上下滚动。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本与产品描述在 `components/ui/include/version.h`，CMake 同源读取固件版本。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、恢复设置五项，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前均为 0.0.1）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
 
 ### 用户操作
 
@@ -371,6 +371,20 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 
 > 曾经有个 `bsp_selftest.c`（777 行）做开机自检和 WiFi 连通性测试。六个 I2C 器件都已实测应答、四个驱动都已单独验证过，它的历史任务完成了，所以删掉——连带 BSP 不再依赖 `esp_wifi` / `esp_netif` / `esp_event` / `nvs_flash` / `lwip`（一个 BSP 拉整套 WiFi 栈本来就不对），也顺手清掉了那段带明文 WiFi 凭据的临时代码。要拿回来就查 git 历史。
 
+## 设备模块版本与传输通道
+
+Settings → 传输通道选择 BLE 或 USB，再进入升级接收页；USB 使用设备当前原生 USB Serial/JTAG 端口，无需蓝牙配对。新增 USB 首版只接收签名固件 `.bin`，应用包与素材继续使用 BLE。两个通道共用会话、长度、偏移、CRC、重复块、取消、签名校验与启动槽切换流程。等待文字按实际通道显示，USB 等待不会触发 BLE 的 30 秒搜索超时。
+
+`svc_device_info_get()` 返回只读设备版本快照，`svc_device_info_json()` 返回 schema 1 JSON：`firmware`、`tinyrt`、`sdk`、`esp_idf`、`lvgl`、`build`、`transports`。`build` 为当前固件 ELF 摘要前 16 个十六进制字符；SDK 版本是设备构建所绑定的版本。BLE 管理命令 `GET_DEVICE_INFO` 为 `0x1e`，USB `EEOT` 的 `INFO` 为 `7`。查询命令不传输升级镜像，设备须开放对应接收入口，BLE 仍遵守配对认证。
+
+```powershell
+python tools/ota_push.py --transport ble --info --pair
+python tools/ota_push.py --transport usb --port COM12 --info
+python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
+```
+
+固件升级、版本查询和当前容量说明见 [OTA_TRANSPORTS.md](tools/OTA_TRANSPORTS.md)。
+
 ## Flash 分区与 OTA
 
 ### 分区布局
@@ -394,7 +408,7 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 - **app 分区必须 64 KB 对齐**：MMU 是按 64 KB 粒度把它映射到指令总线上的。data 分区只要 4 KB。
 - **两个 app 槽都必须落在 flash 前 16 MB 内**：这是可映射窗口的大小，所以 32 MB 板型（[partitions_32mb.csv](partitions/partitions_32mb.csv)）多出来的容量只能给 `storage`，不能给 app。
 - **刻意没有 `factory` 分区**：`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。保留原有双槽与失败回滚机制。
-- **新布局需要串口部署分区表，不能仅靠 BLE OTA**。旧设备先完整备份、验证素材边界并导出包，按 [TinyRT 迁移说明](tools/TINYRT_MIGRATION.md) 处理；不得用整片擦除代替迁移。面向全新设备的 [工厂镜像](tools/TINYRT_DEVELOPER_RELEASE.md) 会覆盖全部 16 MiB。
+- **本次保留原 3 MiB 双槽布局**：BLE/USB+AOT 签名镜像为 `0x2A1000`（约 2.63 MiB），每槽余 380 KiB；无需移动原 5 MiB 素材与 4992 KiB 包库。普通固件 OTA 只写备用应用槽，不能改变分区表。未来扩槽需先完整备份并制定数据搬移与回滚方案，见 [双通道与容量说明](tools/OTA_TRANSPORTS.md)。更早的 9 MiB 素材布局仍用 [历史 TinyRT 迁移说明](tools/TINYRT_MIGRATION.md) 检查。面向全新设备的 [工厂镜像](tools/TINYRT_DEVELOPER_RELEASE.md) 会覆盖全部 16 MiB。
 
 2 MB 一槽的最初依据：素材外置后 app 曾降到 **1.41 MB**（含 NimBLE），当时余量 **29%**。2026-09-05 加入菜单及 48 px 字体后，签名 app 约 **1.75 MiB**，槽剩约 **12%**。签名在 app 末尾多一个 4 KB 块。每张 466² RGB565 壁纸若编进固件会增加约 424 KB 二进制，因此继续保留在 `storage` 中，避免挤占两个 OTA 槽。
 
@@ -745,7 +759,7 @@ S31 后续采用同主线新增 board 和 `sdkconfig.defaults.esp32s31`，使用
 - **手机图传的 UI 侧**：统一升级与传图 View 已实现两类进度及结果，`svc_assets` 收完广播 `APP_EVT_ASSETS_CHANGED`，Home 继续丢缓存重建壁纸。待完成新界面的板上实传、退出取消与性能验收；`tools/assets_push.py` 仍是手机的测试替身。
   **编码必须在手机侧做**：设备只收打包好的 EEGF bank。让设备去解 JPEG/GIF 再压 zlib 是把手机的算力问题搬到 240 MHz 的芯片上，还要额外的 PSRAM 中转。
 - **`storage` 要不要上文件系统**：**逐个增删已经不需要它了** —— 删除走的是标记位（slot 的 `flags` 置 `DELETED`，一个字节都不搬），写入侧用 first-fit 把洞用回去（见 [components/asset_store/README.md](components/asset_store/README.md)）。这条 TODO 原来的理由是「删中间一个 slot 要把后面全搬一遍」，那个前提已经不成立。<br>剩下的唯一动机是**碎片**：first-fit 只在洞装得下时才用它，一串「删大图、传小图」之后会剩下若干用不上的碎洞，而当前没有 compaction。真遇到再评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签。
-- **当前分区为 3 MiB × 2 + 9 MiB storage**：为恢复未压缩字体并容纳移植 UI，从之前 2 MiB × 2 + 11 MiB 调整而来；USB 全量重刷验收待完成。素材目录仍为 16 个 slot。
+- **当前分区为 3 MiB × 2 + 5 MiB storage + 4992 KiB 应用包库**：BLE/USB 固件保留未压缩字体和原图标，签名镜像约 2.63 MiB，每槽余 380 KiB。素材与应用目录均保留 16 个条目上限。容量与未来迁移约束见 [双通道说明](tools/OTA_TRANSPORTS.md)。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
   - ~~**音量 → `svc`**~~：已接通。[svc_settings.c](components/svc/svc_settings.c) 的 `svc_settings_volume_set()` 现在会调 `bsp_audio_set_volume()`。音频还没 init 过时这一步必然失败，按设计只警告、值照记（下次真出声时带上）——所以拖滑块永远不会白拖。
   - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。

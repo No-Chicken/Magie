@@ -1,6 +1,6 @@
 /*
  * svc_ota：固件升级状态、分区写入、签名校验和回滚确认的所有者。
- * 单向依赖 ble_ota，通过 sink 接收字节，不向协议层暴露存储实现。
+ * BLE 和 USB 适配器共用会话校验与写入流程。
  * svc_ota_status_get() 只复制内存快照，UI 可定时读取最新进度；
  * 分块写入由服务完成，UI 无须消费每个中间进度值。
  */
@@ -8,6 +8,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
+#include "svc_transfer.h"
 
 #include "esp_err.h"
 
@@ -17,8 +19,8 @@ extern "C" {
 
 /** 升级流程当前处在哪一步。 */
 typedef enum {
-    SVC_OTA_STATE_IDLE = 0,   /*!< 空闲：BLE 没开，或开着但没人在传 */
-    SVC_OTA_STATE_WAITING,    /*!< BLE 在广播/已连接，等对端发 START */
+    SVC_OTA_STATE_IDLE = 0,   /*!< 空闲：接收入口未开启 */
+    SVC_OTA_STATE_WAITING,    /*!< 所选通道已开启，等对端发 START */
     SVC_OTA_STATE_RECEIVING,  /*!< 正在收并写入备用槽 */
     SVC_OTA_STATE_SUCCESS,    /*!< 已校验并切换启动分区，等重启 */
     SVC_OTA_STATE_FAILED,     /*!< 本次失败，err 里是原因；可以重新开始 */
@@ -40,6 +42,7 @@ typedef struct {
     bool      passkey_visible; /*!< 在屏幕上显示本次配对验证码 */
     uint32_t  passkey;
     esp_err_t err;          /*!< state == FAILED 时的原因，否则 ESP_OK */
+    svc_transfer_channel_t transport;
 } svc_ota_status_t;
 
 /**

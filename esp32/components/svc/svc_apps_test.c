@@ -10,6 +10,8 @@
 #include "freertos/task.h"
 #include "svc_apps.h"
 #include "svc_ota.h"
+#include "svc_ota_transport.h"
+#include "svc_settings.h"
 #include "app_frame.h"
 #include "app_bridge.h"
 #include "svc_apps_test_input.h"
@@ -73,6 +75,18 @@ static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t
         diagnostic_reply("APP_TEST OTA_START err=%d\n", svc_ota_enable());
     else if (!strcmp(line, "APP_TEST_OTA_STOP"))
         diagnostic_reply("APP_TEST OTA_STOP err=%d\n", svc_ota_disable());
+    else if (!strcmp(line,"APP_TEST_OTA_CHANNEL 0") ||
+             !strcmp(line,"APP_TEST_OTA_CHANNEL 2"))
+        diagnostic_reply("APP_TEST OTA_CHANNEL err=%d\n",
+                         svc_settings_transfer_set((svc_transfer_channel_t)(line[21]-'0')));
+    else if (!strcmp(line,"APP_TEST_OTA_INFO")) {
+        svc_ota_status_t status;
+        esp_err_t err=svc_ota_status_get(&status);
+        if(err==ESP_OK)
+            diagnostic_reply("APP_TEST OTA_INFO transport=%d state=%d connected=%d\n",
+                             status.transport,status.state,status.connected);
+        else diagnostic_reply("APP_TEST OTA_INFO err=%d\n",err);
+    }
     else if (!strcmp(line, "APP_TEST_HALL") || !strcmp(line, "APP_TEST_ADD") ||
              !strcmp(line, "APP_TEST_OPEN") || !strcmp(line, "APP_TEST_UI") ||
              !strcmp(line, "APP_TEST_REPAIR") || !strcmp(line, "APP_TEST_REPAIR_CONFIRM") ||
@@ -169,9 +183,14 @@ static void console(void *arg) {
     bool discard = false;
     diagnostic_reply("APP_TEST READY development_only=1\n");
     for (;;) {
+        if (svc_ota_usb_poll()) {
+            used = 0;
+            discard = false;
+            continue;
+        }
         char c;
         // The product console uses UART as primary; USB secondary has no stdin route.
-        int n = usb_serial_jtag_read_bytes(&c, 1, pdMS_TO_TICKS(10));
+        int n = svc_ota_usb_console_read(&c, 1, pdMS_TO_TICKS(10));
         if (n == 1) {
             if (c == '\n') {
                 if (!discard && used) {
@@ -196,10 +215,12 @@ void svc_apps_test_start(void) {
     usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     /* At least two maximum diagnostic records, without growing the RX buffer. */
     cfg.tx_buffer_size = 1024;
-    if (usb_serial_jtag_driver_install(&cfg) != ESP_OK)
+    cfg.rx_buffer_size = 4096;
+    if (!usb_serial_jtag_is_driver_installed() && usb_serial_jtag_driver_install(&cfg) != ESP_OK)
         return;
     usb_serial_jtag_vfs_use_driver();
     usb_serial_jtag_vfs_set_rx_line_endings(ESP_LINE_ENDINGS_LF);
-    xTaskCreate(console, "app_test", 6144, NULL, 3, NULL);
+    /* USB OTA 由此任务 poll，FINISH 的 RSA 验签需要与 BLE host 相同的栈预算。 */
+    xTaskCreate(console, "app_test", 12288, NULL, 3, NULL);
 }
 #endif

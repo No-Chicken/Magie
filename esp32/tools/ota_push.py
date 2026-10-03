@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Push a signed firmware image to EEBadge over BLE.
+"""Push a signed firmware image to EEBadge over BLE or USB.
 
 The device side is components/ble_ota (GATT server) plus components/svc/svc_ota.c
 (flash writer). The protocol half of this script lives in ble_ota_proto.py, which
@@ -15,7 +15,7 @@ packet was dropped -- the device keeps its state untouched and the block is
 simply sent again. See the "流控" section of ble_ota.h for why it is built this
 way rather than acknowledging every packet.
 
-Requires the `bleak` package (pip install bleak) and a BLE adapter on the PC.
+BLE requires `bleak`; USB requires `pyserial`.
 Current firmware requires the same authenticated OS bond as application installs.
 Add --pair once to enter the badge's six-digit code; later transfers reuse the
 bond. See the security note in ble_ota_proto.py.
@@ -33,19 +33,35 @@ Usage:
 
     # just look: scan and print what is advertising the OTA service
     python tools/ota_push.py --scan
+
+    # select the same channel in device Settings, then enter Transfer
+    python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
 """
 import argparse
 import asyncio
 import os
 import sys
+import json
+from pathlib import Path
 
-from bleak import BleakClient
+DEFAULT_CHUNK = 480
 
-from ble_ota_proto import (CTRL_UUID, DEFAULT_CHUNK, TARGET_APP, AckWaiter,
-                           fit_chunk, pair_for_transfer, resolve_address, scan, transfer)
+# 保留配对回归使用的 patch 点，依赖仅在实际选择 BLE 时加载。
+def BleakClient(*args, **kwargs):
+    from bleak import BleakClient as client
+    return client(*args, **kwargs)
+
+async def pair_for_transfer(*args, **kwargs):
+    from ble_ota_proto import pair_for_transfer as pair
+    return await pair(*args, **kwargs)
+
+async def transfer(*args, **kwargs):
+    from ble_ota_proto import transfer as send
+    return await send(*args, **kwargs)
 
 
 async def push(path: str, address: str | None, chunk_size: int, *, pair: bool = False):
+    from ble_ota_proto import CTRL_UUID, TARGET_APP, AckWaiter, fit_chunk, resolve_address
     with open(path, "rb") as f:
         image = f.read()
     total = len(image)
@@ -84,7 +100,38 @@ async def push(path: str, address: str | None, chunk_size: int, *, pair: bool = 
 
 
 async def main_async(args):
+    if args.transport == 'usb':
+        from ota_transport import USBTransport, usb_ports, transfer_image
+        if args.pair or args.address:
+            raise ValueError('--pair/--address 仅用于 BLE')
+        if args.scan:
+            for port in usb_ports(): print(port)
+            return
+        if not getattr(args, 'info', False) and (not args.image or not os.path.isfile(args.image) or not args.image.lower().endswith('.bin')):
+            raise ValueError('USB 首版只支持存在的签名固件 .bin')
+        connection = USBTransport(args.port)
+        try:
+            if getattr(args, 'info', False):
+                print(json.dumps(await asyncio.to_thread(connection.device_info), ensure_ascii=False));return
+            with open(args.image, 'rb') as f: image = f.read()
+            received = await asyncio.to_thread(transfer_image, connection.request, image,
+                lambda count, total: print(f'\r已传 {count}/{total} 字节 ({100 * count // total}%)', end='', flush=True))
+            print(f'\n镜像已通过设备校验，{received} 字节，启动分区已切换。')
+        finally: connection.close()
+        return
+    if getattr(args, 'info', False):
+        from ble_ota_proto import resolve_address
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tinyrt-sdk'/'protocol'))
+        import client as protocol
+        address=await resolve_address(args.address)
+        if args.pair: await pair_for_transfer(address)
+        async with BleakClient(address) as device:
+            link=protocol.Link(device)
+            await link.start()
+            print(json.dumps(await protocol.device_info(link),ensure_ascii=False))
+        return
     if args.scan:
+        from ble_ota_proto import scan
         found = await scan()
         if not found:
             print("没有设备在广播 OTA service。")
@@ -102,8 +149,10 @@ async def main_async(args):
 
 
 def main():
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(
-        description="通过 BLE 给 EEBadge 推送固件",
+        description="通过 BLE / USB 给 EEBadge 推送签名固件",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[1] if "Usage:" in __doc__ else None)
     parser.add_argument("image", nargs="?",
@@ -117,10 +166,17 @@ def main():
                              f"会按 MTU 收紧）。丢包严重时减小它")
     parser.add_argument("--scan", action="store_true",
                         help="只扫描并列出设备，不传输")
+    parser.add_argument('--transport', choices=('ble', 'usb'), default='ble',
+                        help='传输通道，设备 Settings 中需选择同一通道')
+    parser.add_argument('--port', help='USB 串口；默认枚举 VID303A/PID1001')
+    parser.add_argument('--info', action='store_true', help='查询设备各模块版本，不升级')
     args = parser.parse_args()
 
     try:
         asyncio.run(main_async(args))
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        print(f'升级失败: {exc}', file=sys.stderr)
+        sys.exit(1)
     except KeyboardInterrupt:
         # 直接退出即可：连接一断，设备端的 GAP disconnect 回调会 xfer_abort()，
         # 半个镜像不会被启用。

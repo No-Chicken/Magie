@@ -14,6 +14,7 @@ typedef struct {
     esp_err_t err;
     int64_t started_us;
     uint32_t passkey;
+    svc_transfer_channel_t transport;
 } ui_transfer_status_t;
 
 static inline ui_transfer_status_t ui_transfer_select(
@@ -21,9 +22,10 @@ static inline ui_transfer_status_t ui_transfer_select(
     const svc_ota_status_t *ota, const svc_assets_status_t *asset)
 {
     ui_transfer_status_t st = {
+        .transport = ota->transport,
         .state = ota->connected ? UI_TRANSFER_CONNECTED : UI_TRANSFER_WAITING,
     };
-    if (ota->pairing_open && ota->passkey_visible) {
+    if (ota->transport == SVC_TRANSFER_BLE && ota->pairing_open && ota->passkey_visible) {
         st.state = UI_TRANSFER_PAIRING;
         st.passkey = ota->passkey;
     }
@@ -34,7 +36,7 @@ static inline ui_transfer_status_t ui_transfer_select(
     }
     bool firmware = ota->started_us >= session && ota->started_us > 0 &&
                     ota->started_us >= asset->started_us;
-    bool assets = asset->started_us >= session && asset->started_us > 0 &&
+    bool assets = ota->transport == SVC_TRANSFER_BLE && asset->started_us >= session && asset->started_us > 0 &&
                   asset->started_us > ota->started_us;
     if (firmware) {
         st.started_us = ota->started_us;
@@ -61,4 +63,10 @@ static inline ui_transfer_status_t ui_transfer_select(
         }
     }
     return st;
+}
+
+static inline bool ui_transfer_search_expired(const svc_ota_status_t *ota, int64_t elapsed_us)
+{
+    return ota->transport == SVC_TRANSFER_BLE &&
+        elapsed_us >= (ota->pairing_open ? 120000000 : 30000000);
 }

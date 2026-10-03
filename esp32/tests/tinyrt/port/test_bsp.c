@@ -112,9 +112,13 @@ int main(int argc,char **argv) {
     memory_stats_test();
     if(argc>1) {
         if(!strcmp(argv[1],"old-layout")) {count=6;parts[5].size=0x900000;}
+        else if(!strcmp(argv[1],"previous-ota-layout")) {
+            parts[3].size=0x380000;parts[4].address=0x390000;parts[4].size=0x380000;
+            parts[5].address=0x710000;parts[6].address=0xc10000;parts[6].size=0x3e0000;
+        }
         else if(!strcmp(argv[1],"missing-data")) count=7;
         else if(!strcmp(argv[1],"missing-app-partitions")) count=6;
-        else if(!strcmp(argv[1],"overlap")) parts[6].address=0xb0f000;
+        else if(!strcmp(argv[1],"overlap")) parts[6].address=0xc0f000;
         else if(!strcmp(argv[1],"wrong-package-size")) parts[6].size=0x4df000;
         else if(!strcmp(argv[1],"duplicate")) parts[7]=parts[6];
         else if(!strcmp(argv[1],"encrypted")) parts[6].encrypted=true;

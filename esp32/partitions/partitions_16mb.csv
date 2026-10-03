@@ -1,15 +1,15 @@
 # EEBadge 16 MB flash：双 3 MiB OTA 槽 + 5 MiB 素材 + 4992 KiB 应用包 + 64 KiB 应用 NVS。
 # app 按 64 KiB 对齐；otadata 占两个 4 KiB 扇区，用于槽选择和回滚。
 # phy_init 未启用独立 PHY 数据；storage 使用 spiffs subtype，内容为 EEAS/EEGF，无文件系统。
-# 分配终点 0x1000000；OTA 地址/大小不变，storage 尾部 4 MiB 改作应用包库。
-# 旧设备先完整备份并运行 tools/tinyrt_migration_check.py；迁移见 tools/TINYRT_MIGRATION.md。
-# BLE OTA 只更新 app，无法迁移分区。不可按旧布局恢复整个素材区或应用包库。
+# 分配终点 0x1000000；素材和包目录偏移相对于各自分区，迁移时整体搬移。
+# 未来调整布局前先完整备份并运行 tools/ota_layout_migration.py；普通 OTA 不修改分区。
+# BLE/USB OTA 只更新 app；布局迁移须校验目录容量并整体搬移素材区和应用包库。
 # Name,   Type, SubType, Offset,   Size, Flags
 nvs,      data, nvs,     0x9000,   0x4000,
 otadata,  data, ota,     0xd000,   0x2000,
 phy_init, data, phy,     0xf000,   0x1000,
-ota_0,    app,  ota_0,   0x10000,  3M,
-ota_1,    app,  ota_1,   0x310000, 3M,
+ota_0,    app,  ota_0,   0x10000,  0x300000,
+ota_1,    app,  ota_1,   0x310000, 0x300000,
 storage,  data, spiffs,  0x610000, 5M,
 app_packages, data, 0x06, 0xB10000, 0x4E0000,
 app_data, data, nvs,     0xFF0000, 0x10000,

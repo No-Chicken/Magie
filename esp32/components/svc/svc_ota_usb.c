@@ -1,0 +1,159 @@
+#include "svc_ota_wire.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#include "esp_rom_crc.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "sdkconfig.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define HEADER_SIZE 14U
+#define FRAME_MAX (HEADER_SIZE+OTA_WIRE_MAX+4U)
+static SemaphoreHandle_t lock;
+static bool enabled;
+static uint8_t *buffer;
+static size_t used;
+static int64_t last_byte,frame_started;
+static svc_ota_wire_t wire={.channel=SVC_TRANSFER_USB};
+static portMUX_TYPE init_lock=portMUX_INITIALIZER_UNLOCKED;
+#if !CONFIG_TINYRT_TEST_CONSOLE
+static TaskHandle_t worker;
+#endif
+
+static bool ensure_lock(void) {
+    if(lock) return true;
+    SemaphoreHandle_t created=xSemaphoreCreateMutex();
+    if(!created) return false;
+    portENTER_CRITICAL(&init_lock);
+    if(!lock) {lock=created;created=NULL;}
+    portEXIT_CRITICAL(&init_lock);
+    if(created) vSemaphoreDelete(created);
+    return true;
+}
+/* 控制台读取也在所有权锁内，启用接收时不能吞掉帧的第一个字节。 */
+int svc_ota_usb_console_read(void *data,uint32_t length,uint32_t wait) {
+    if(!ensure_lock()) return 0;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    int n=enabled?0:usb_serial_jtag_read_bytes(data,length,wait);
+    xSemaphoreGive(lock);return n;
+}
+
+/* 一次提交整个确认帧，并与 stdout 的日志写入互斥。 */
+static void reply(uint8_t type,uint32_t sequence,const uint8_t *payload,size_t length) {
+    uint8_t frame[HEADER_SIZE+4+254+4];
+    memcpy(frame,"EEOT",4);frame[4]=1;frame[5]=type|0x80;
+    svc_ota_wire_put(frame+6,sequence);svc_ota_wire_put(frame+10,length);
+    memcpy(frame+HEADER_SIZE,payload,length);
+    svc_ota_wire_put(frame+HEADER_SIZE+length,esp_rom_crc32_le(0,frame+4,HEADER_SIZE-4+length));
+    int64_t deadline=esp_timer_get_time()+1000000;
+    while(esp_timer_get_time()<deadline) {
+        int sent=0;
+        if(ftrylockfile(stdout)==0) {
+            sent=usb_serial_jtag_write_bytes(frame,HEADER_SIZE+length+4,0);
+            funlockfile(stdout);
+        }
+        if(sent==(int)(HEADER_SIZE+length+4)) return;
+        /* 驱动只接受整个缓冲区或零；异常短写放弃，由客户端重试。 */
+        if(sent!=0) return;
+        vTaskDelay(1);
+    }
+}
+static void resync(void) {
+    size_t shift=1;
+    while(shift+4<=used && memcmp(buffer+shift,"EEOT",4)) shift++;
+    if(shift+4>used) shift=used>3?used-3:1;
+    used-=shift;memmove(buffer,buffer+shift,used);
+}
+static void parse(void) {
+    while(used>=4) {
+        if(memcmp(buffer,"EEOT",4)) {
+            resync();continue;
+        }
+        if(used<HEADER_SIZE) return;
+        uint32_t length=svc_ota_wire_u32(buffer+10);
+        if(buffer[4]!=1 || length>OTA_WIRE_MAX) {
+            resync();continue;
+        }
+        size_t total=HEADER_SIZE+length+4;
+        if(used<total) return;
+        uint32_t crc=esp_rom_crc32_le(0,buffer+4,HEADER_SIZE-4+length);
+        if(crc!=svc_ota_wire_u32(buffer+HEADER_SIZE+length)) {
+            resync();continue;
+        }
+        uint8_t ack[4+254];size_t ack_size=16;
+        if(buffer[5]==OTA_INFO) ack_size=svc_ota_wire_info(length,ack,sizeof(ack));
+        else svc_ota_wire_request(&wire,buffer[5],buffer+HEADER_SIZE,length,ack);
+        reply(buffer[5],svc_ota_wire_u32(buffer+6),ack,ack_size);
+        used-=total;memmove(buffer,buffer+total,used);
+    }
+}
+bool svc_ota_usb_poll(void) {
+    if(!lock) return false;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    if(!enabled) {xSemaphoreGive(lock);return false;}
+    int64_t now=esp_timer_get_time();
+    if(used && (now-last_byte>5000000 || now-frame_started>10000000)) {
+        used=0;
+        if(wire.state==1) svc_ota_wire_reset(&wire);
+    }
+    uint8_t incoming[256];
+    int n=usb_serial_jtag_read_bytes(incoming,sizeof(incoming),pdMS_TO_TICKS(10));
+    if(n>0) {
+        last_byte=esp_timer_get_time();
+        for(int i=0;i<n;i++) {
+            if(used==FRAME_MAX) used=0;
+            if(!used) frame_started=last_byte;
+            buffer[used++]=incoming[i];
+            parse();
+        }
+    }
+    if(!usb_serial_jtag_is_connected() && wire.state==1) {
+        svc_ota_wire_reset(&wire);used=0;
+    }
+    svc_ota_wire_expire(&wire);
+    xSemaphoreGive(lock);
+    return true;
+}
+#if !CONFIG_TINYRT_TEST_CONSOLE
+static void receive_task(void *arg) {
+    (void)arg;
+    for(;;) if(!svc_ota_usb_poll()) vTaskDelay(pdMS_TO_TICKS(20));
+}
+#endif
+esp_err_t svc_ota_usb_start(void) {
+    if(!ensure_lock()) return ESP_ERR_NO_MEM;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    esp_err_t err=ESP_OK;
+    if(enabled) goto done;
+    if(!buffer) buffer=malloc(FRAME_MAX);
+    if(!buffer) {err=ESP_ERR_NO_MEM;goto done;}
+    if(!usb_serial_jtag_is_driver_installed()) {
+        usb_serial_jtag_driver_config_t config=USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+        config.rx_buffer_size=4096;config.tx_buffer_size=1024;
+        err=usb_serial_jtag_driver_install(&config);
+        if(err!=ESP_OK) goto done;
+        usb_serial_jtag_vfs_use_driver();
+    }
+    svc_ota_wire_reset(&wire);used=0;
+    enabled=true;
+#if !CONFIG_TINYRT_TEST_CONSOLE
+    /* FINISH 同步执行 RSA 验签，沿用 BLE host 已验证的 12 KiB 栈预算。 */
+    if(!worker && xTaskCreate(receive_task,"ota_usb",12288,NULL,3,&worker)!=pdPASS) {
+        enabled=false;err=ESP_ERR_NO_MEM;
+    }
+#endif
+done:
+    xSemaphoreGive(lock);return err;
+}
+esp_err_t svc_ota_usb_stop(void) {
+    if(!lock) return ESP_OK;
+    /* 与 poll 共用锁：返回时已经没有正在写入的请求。 */
+    xSemaphoreTake(lock,portMAX_DELAY);
+    enabled=false;svc_ota_wire_reset(&wire);used=0;
+    free(buffer);buffer=NULL;
+    xSemaphoreGive(lock);return ESP_OK;
+}

@@ -23,6 +23,7 @@ void svc_apps_test_start(void);
 #include "svc_apps_mobile_policy.h"
 #include "svc_apps_recovery.h"
 #include "svc_ota.h"
+#include "svc_device_info.h"
 #include "tinyrt_manager.h"
 #include <math.h>
 #include "tinyrt_port.h"
@@ -749,6 +750,13 @@ static tinyrt_status_t management_owner(request_t *r) {
         return cover_owner(r);
     case 0x1d:
         return mobile_status_owner(r);
+    case 0x1e: {
+        if (r->length) return TINYRT_INVALID_ARGUMENT;
+        size_t length = svc_device_info_json((char *)r->reply, sizeof(r->reply));
+        if (!length) return TINYRT_NO_MEMORY;
+        r->reply_length = (uint16_t)length;
+        return TINYRT_OK;
+    }
     default:
         return TINYRT_INVALID_ARGUMENT;
     }

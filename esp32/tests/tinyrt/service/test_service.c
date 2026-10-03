@@ -1,6 +1,7 @@
 /* Compile exact production service functions against deterministic boundaries.
  * This covers dispatch/state semantics; pthread/FreeRTOS scheduling is separate. */
 #include "svc_apps.h"
+#include "svc_device_info.h"
 #include "../../../components/svc/svc_apps_mobile_policy.h"
 #include "tinyrt_manager.h"
 #include "bsp_app_storage.h"
@@ -20,6 +21,15 @@
 #define pdTRUE 1
 #define CMD_UNINSTALL 8
 #define ESP_LOGE(...) ((void)0)
+static bool device_json_failure;
+static unsigned device_json_calls;
+static size_t device_json_capacity;
+static const char device_json[]="{\"schema\":1,\"firmware\":\"0.1.0\",\"tinyrt\":\"0.1.0\",\"sdk\":\"0.0.1\",\"transports\":[\"ble\",\"usb\"]}";
+size_t svc_device_info_json(char *data,size_t capacity){
+ device_json_calls++;device_json_capacity=capacity;
+ if(device_json_failure||capacity<=strlen(device_json)){if(capacity)data[0]=0;return 0;}
+ memcpy(data,device_json,sizeof(device_json));return strlen(device_json);
+}
 static int lock=1;
 static unsigned checks,events,published,stopped,result_queries,uninstalled;
 static svc_apps_snapshot_t snapshot;
@@ -95,6 +105,8 @@ static tinyrt_app_info_t prepared;
 static tinyrt_status_t query_error;
 static void ble_ota_security_status_get(ble_ota_security_status_t*s){s->bonded=s->connected=s->authenticated=true;}
 static void invalidate_session(void){desired_session=0;snapshot.session=0;}
+/* Cache ownership is tested separately; this extracted service fixture has no cache. */
+static void cover_cache_invalidate(const tinyrt_package_id_t *id){(void)id;}
 static uint32_t next_session(void){return ++desired_session;}
 static tinyrt_status_t launch_current(const tinyrt_package_id_t*id,uint32_t session){(void)id;(void)session;stop_owner();return query_error;}
 tinyrt_status_t tinyrt_manager_query(tinyrt_manager_t*m,const tinyrt_package_id_t*id,tinyrt_app_info_t*out){(void)m;if(!query_error){memset(out,0,sizeof(*out));out->id=*id;}return query_error;}
@@ -166,11 +178,34 @@ static void test_paged_inventory(void){
  list_error=TINYRT_IO_ERROR;CHECK(management_owner(&r)==TINYRT_IO_ERROR&&r.reply_length==0);list_error=TINYRT_OK;
  list_count=quarantine_count=1;inventory_generation=9;
 }
+static void test_device_info_management(void){
+ request_t r={0};r.opcode=0x1e;
+ svc_apps_snapshot_t old_snapshot=snapshot;
+ tinyrt_app_info_t old_prepared=prepared;
+ unsigned old_stopped=stopped,old_queries=result_queries,old_uninstalled=uninstalled;
+ bool old_have_prepared=have_prepared,old_remote_grant=remote_grant;
+ uint32_t old_desired=desired_session,old_running=running_session;
+ CHECK(management_owner(&r)==TINYRT_OK&&r.reply_length>0&&r.reply_length<=254);
+ CHECK(r.reply_length==strlen(device_json)&&!memcmp(r.reply,device_json,r.reply_length));
+ CHECK(device_json_calls==1&&device_json_capacity==254);
+ r.length=1;CHECK(management_owner(&r)==TINYRT_INVALID_ARGUMENT&&r.reply_length==0&&device_json_calls==1);
+ r.length=0;installing=true;
+ CHECK(management_owner(&r)==TINYRT_OK&&r.reply_length>0&&installing);
+ device_json_failure=true;
+ CHECK(management_owner(&r)==TINYRT_NO_MEMORY&&r.reply_length==0&&installing);
+ CHECK(device_json_calls==3);device_json_failure=false;
+ CHECK(!memcmp(&snapshot,&old_snapshot,sizeof(snapshot))&&!memcmp(&prepared,&old_prepared,sizeof(prepared)));
+ CHECK(have_prepared==old_have_prepared&&remote_grant==old_remote_grant);
+ CHECK(stopped==old_stopped&&result_queries==old_queries&&uninstalled==old_uninstalled);
+ CHECK(desired_session==old_desired&&running_session==old_running);
+ installing=false;
+}
 static void test_new_management(void){
  request_t r={0};r.opcode=0x19;
  CHECK(management_owner(&r)==TINYRT_OK&&r.reply_length==92);
  CHECK(r.reply[0]==1&&r.reply[1]==0&&r.reply[2]==1&&get64(r.reply+4)==9);
- CHECK(get32(r.reply+12)==0x4e0000&&get32(r.reply+48)==0x10000&&get32(r.reply+88)==0x500000);
+ CHECK(get32(r.reply+12)==0x4e0000&&get32(r.reply+16)==0x4de000&&get32(r.reply+28)==0x4de000&&get32(r.reply+32)==0x4de000);
+ CHECK(get32(r.reply+48)==0x10000&&get32(r.reply+88)==0x500000);
  CHECK(get32(r.reply+52)==200000&&get32(r.reply+56)==100000&&get32(r.reply+72)==4000000);
  r.length=1;CHECK(management_owner(&r)==TINYRT_INVALID_ARGUMENT&&r.reply_length==0);r.length=0;
  installing=true;CHECK(management_owner(&r)==TINYRT_BUSY&&r.reply_length==0);installing=false;
@@ -248,6 +283,7 @@ int main(void){
  test_local_uninstall_api();
  test_paged_inventory();
  test_new_management();
+ test_device_info_management();
  test_remote_prepare_identity();
  test_cover_reply_bounds();
  installing=have_prepared=true;snapshot.count=2;list_error=TINYRT_IO_ERROR;

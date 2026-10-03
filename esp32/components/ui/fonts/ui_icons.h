@@ -23,6 +23,7 @@ LV_FONT_DECLARE(ui_font_settings60);
 #define UI_ICON_LANGUAGE "\xEE\x98\x9B"  /* U+E61B */
 #define UI_ICON_RESTORE "\xEE\x98\x9C"   /* U+E61C */
 #define UI_ICON_RIGHT "\xEE\x98\x9D"     /* U+E61D */
+#define UI_ICON_CHANNEL "\xEE\x98\xA2" /* U+E622 */
 #define UI_ICON_INTERACTION "\xEE\x98\xA1" /* U+E621 */
 #define UI_ICON_LOCK "\xEE\x98\x96" /* U+E616 */
 #define UI_ICON_UNLOCK "\xEE\x98\x97" /* U+E617 */

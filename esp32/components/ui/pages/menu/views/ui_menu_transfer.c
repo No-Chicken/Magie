@@ -12,8 +12,6 @@
 #define FAILURE_COLOR 0xCD4746
 #define CANCEL_COLOR 0x70362C
 #define CONNECTED_DOT_STEP_US 600000
-#define SEARCH_TIMEOUT_US 30000000
-#define PAIRING_TIMEOUT_US 120000000
 #define ACTION_DELAY_US 5000000
 static lv_obj_t *s_icon, *s_state, *s_bar, *s_percent, *s_detail;
 static lv_obj_t *s_action;
@@ -30,6 +28,7 @@ static int s_drawn_dots;
 static esp_err_t s_drawn_error;
 static bool s_drawn_firmware, s_drawn_total_known;
 static uint32_t s_drawn_passkey;
+static svc_transfer_channel_t s_drawn_transport;
 static int s_angle;
 static const char *s_target_icon;
 static uint32_t s_target_color;
@@ -154,7 +153,7 @@ static void draw(ui_transfer_status_t st)
     if ((int)st.state == s_drawn_state && percent == s_drawn_percent &&
         st.err == s_drawn_error && st.firmware == s_drawn_firmware &&
         (st.total != 0) == s_drawn_total_known && dots == s_drawn_dots &&
-        st.passkey == s_drawn_passkey) return;
+        st.passkey == s_drawn_passkey && st.transport == s_drawn_transport) return;
     s_drawn_state = st.state;
     s_drawn_percent = percent;
     s_drawn_error = st.err;
@@ -162,13 +161,15 @@ static void draw(ui_transfer_status_t st)
     s_drawn_total_known = st.total != 0;
     s_drawn_dots = dots;
     s_drawn_passkey = st.passkey;
+    s_drawn_transport = st.transport;
     const char *icon = UI_ICON_SEARCH;
-    lv_i18n_key_t text = LV_I18N_TRANSFER_SEARCH;
+    lv_i18n_key_t text = st.transport == SVC_TRANSFER_USB ? LV_I18N_TRANSFER_USB_WAIT : LV_I18N_TRANSFER_SEARCH;
+    if (st.transport != SVC_TRANSFER_BLE) icon = UI_ICON_TRANSFER;
     uint32_t color = 0xFFFFFF;
     bool waiting = st.state == UI_TRANSFER_WAITING || st.state == UI_TRANSFER_CONNECTED ||
                    st.state == UI_TRANSFER_SEARCH_TIMEOUT || st.state == UI_TRANSFER_PAIRING;
     switch (st.state) {
-    case UI_TRANSFER_CONNECTED: text = LV_I18N_TRANSFER_CONNECTED; break;
+    case UI_TRANSFER_CONNECTED: text = st.transport == SVC_TRANSFER_BLE ? LV_I18N_TRANSFER_CONNECTED : LV_I18N_TRANSFER_SENDER_CONNECTED; break;
     case UI_TRANSFER_PAIRING: text = LV_I18N_APPS_PAIR_CODE; break;
     case UI_TRANSFER_RECEIVING:
         icon = st.firmware ? UI_ICON_UPGRADE : UI_ICON_TRANSFER;
@@ -191,7 +192,7 @@ static void draw(ui_transfer_status_t st)
         break;
     default: break;
     }
-    update_icon(icon, color, st.state == UI_TRANSFER_WAITING);
+    update_icon(icon, color, st.state == UI_TRANSFER_WAITING && st.transport == SVC_TRANSFER_BLE);
     if (dots) {
         /* 动态文案由本页翻译，避免 Home 全屏重译覆盖点号。 */
         lv_obj_set_user_data(s_state, NULL);
@@ -224,6 +225,8 @@ static void draw(ui_transfer_status_t st)
         lv_label_set_text_fmt(s_detail, "err 0x%x", (unsigned)st.err);
     else if (st.state == UI_TRANSFER_PAIRING)
         lv_label_set_text(s_detail, _(LV_I18N_APPS_CODE_HINT));
+    else if (waiting && st.transport == SVC_TRANSFER_USB)
+        lv_label_set_text(s_detail, _(LV_I18N_TRANSFER_FIRMWARE_ONLY));
     else lv_label_set_text(s_detail, "");
     ui_apply_font(s_detail, UI_FONT_ROLE_CAPTION);
 }
@@ -234,7 +237,9 @@ static void poll_cb(lv_timer_t *t)
     svc_ota_status_t ota = {0};
     svc_assets_status_t asset = {0};
     esp_err_t err = svc_ota_status_get(&ota);
-    if (err == ESP_OK) err = svc_assets_status_get(&asset);
+    if (err == ESP_OK) {
+        if (ota.transport == SVC_TRANSFER_BLE) err = svc_assets_status_get(&asset);
+    }
     ui_transfer_status_t st = ui_transfer_select(s_session,
         s_enable_error != ESP_OK ? s_enable_error : err, &ota, &asset);
     if (st.state == UI_TRANSFER_WAITING) {
@@ -242,9 +247,8 @@ static void poll_cb(lv_timer_t *t)
         if (s_status.state != UI_TRANSFER_WAITING && s_status.state != UI_TRANSFER_SEARCH_TIMEOUT)
             s_search_since = esp_timer_get_time();
         /* 首次本地授权配对有两分钟窗口；已绑定电脑仍沿用 30 秒搜索期限。 */
-        int64_t timeout = ota.pairing_open ? PAIRING_TIMEOUT_US : SEARCH_TIMEOUT_US;
-        if (esp_timer_get_time() - s_search_since >= timeout)
-            st = (ui_transfer_status_t){.state = UI_TRANSFER_SEARCH_TIMEOUT};
+        if (ui_transfer_search_expired(&ota, esp_timer_get_time() - s_search_since))
+            st.state = UI_TRANSFER_SEARCH_TIMEOUT;
     }
     draw(st);
     /* 不放进 draw 的缓存分支：百分比不变时倒计时也必须刷新。 */

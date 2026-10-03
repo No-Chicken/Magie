@@ -12,7 +12,7 @@
 #define BTN_SIZE            (80)
 #define BTN_COLOR           (0x646464)
 #define BTN_X               (-115)
-#define BTN_BLUETOOTH_Y     (80)
+#define BTN_TRANSFER_Y     (80)
 #define BTN_POWER_Y         (-80)
 
 #define SLIDER_W            (70)
@@ -145,7 +145,7 @@ static void volume_cb(lv_event_t *e)
 }
 
 /* 面板通过回调请求导航，具体入口由 Home 装配。 */
-static void bluetooth_cb(lv_event_t *e)
+static void transfer_cb(lv_event_t *e)
 {
     (void)e;
     if (s_open_transfer) s_open_transfer();
@@ -264,7 +264,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
 
     /* checkable 先关掉：它现在是个导航按钮，按下去是翻页而不是开关。留着 checked
        态会在回到主页时显示成「蓝牙开着」，而那时射频其实是关的。 */
-    make_icon_button(glass, BTN_BLUETOOTH_Y, UI_ICON_BLUETOOTH, bluetooth_cb, false);
+    make_icon_button(glass, BTN_TRANSFER_Y, UI_ICON_TRANSFER, transfer_cb, false);
     make_icon_button(glass, BTN_POWER_Y, UI_ICON_POWER, power_cb, false);
 
     s_brightness_slider = make_slider(glass, SLIDER_BRIGHT_X, 5, 100,

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "svc_settings.h"
+#include "svc_ota.h"
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); exit(1); } } while(0)
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
@@ -27,6 +28,10 @@ static bool have_stored, write_then_fail;
 static int stored_brightness=37, stored_volume=64;
 static int32_t stored_actions;
 static bool have_actions;
+static int32_t stored_transport;
+static bool have_transport;
+static svc_ota_state_t ota_state;
+static esp_err_t svc_ota_status_get(svc_ota_status_t *out) { CHECK(lock_depth==0); memset(out,0,sizeof(*out)); out->state=ota_state; return ESP_OK; }
 static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static void vSemaphoreDelete(SemaphoreHandle_t h) { (void)h; }
 static void xSemaphoreTake(SemaphoreHandle_t h, unsigned timeout) { (void)h; (void)timeout; CHECK(lock_depth==0); lock_depth++; }
@@ -47,6 +52,7 @@ static esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)
     if(!strcmp(key,"brightness")) *out=stored_brightness;
     else if(!strcmp(key,"volume")) *out=stored_volume;
     else if(!strcmp(key,"interactions") && have_actions) *out=stored_actions;
+    else if(!strcmp(key,"transport") && have_transport) *out=stored_transport;
     else return ESP_ERR_NOT_FOUND;
     return ESP_OK;
 }
@@ -57,6 +63,7 @@ static esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t value)
     if(!strcmp(key,"brightness")) stored_brightness=value;
     else if(!strcmp(key,"volume")) stored_volume=value;
     else if(!strcmp(key,"interactions")) { stored_actions=value; have_actions=true; }
+    else if(!strcmp(key,"transport")) { stored_transport=value; have_transport=true; }
     else CHECK(false);
     return ESP_OK;
 }
@@ -100,6 +107,29 @@ static void reboot_service(void)
 int main(void)
 {
     CHECK(svc_init()==ESP_OK);
+    CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
+    CHECK(svc_settings_transfer_set(SVC_TRANSFER_COUNT)==ESP_ERR_INVALID_ARG);
+    CHECK(svc_settings_transfer_set((svc_transfer_channel_t)1)==ESP_ERR_INVALID_ARG);
+    CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_OK);
+    reboot_service(); CHECK(svc_settings_transfer_get()==SVC_TRANSFER_USB);
+    int transport_commits=commits;
+    CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_OK && commits==transport_commits);
+    for(int failure=0;failure<3;failure++) {
+        open_error=failure==0?ESP_FAIL:0; set_error=failure==1?ESP_FAIL:0; commit_error=failure==2?ESP_FAIL:0;
+        CHECK(svc_settings_transfer_set(SVC_TRANSFER_BLE)==ESP_FAIL);
+        CHECK(svc_settings_transfer_get()==SVC_TRANSFER_USB);
+    }
+    open_error=set_error=commit_error=0;
+    stored_transport=99; reboot_service(); CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
+    stored_transport=1; reboot_service(); CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
+    CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_OK);
+    reboot_service(); CHECK(svc_settings_transfer_get()==SVC_TRANSFER_USB);
+    ota_state=SVC_OTA_STATE_RECEIVING;
+    CHECK(svc_settings_transfer_set(SVC_TRANSFER_BLE)==ESP_ERR_INVALID_STATE);
+    CHECK(svc_settings_reset()==ESP_ERR_INVALID_STATE);
+    ota_state=SVC_OTA_STATE_IDLE;
+    CHECK(svc_settings_reset()==ESP_OK && svc_settings_transfer_get()==SVC_TRANSFER_BLE);
+    stored_brightness=37; stored_volume=64; reboot_service();
     for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==i);
     CHECK(svc_settings_action_set(SVC_GESTURE_KEY_DOUBLE,SVC_ACTION_LOCK_SCREEN)==ESP_OK);
     CHECK(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE); /* 未绑定的持久化 ID */
@@ -208,10 +238,12 @@ int main(void)
     CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
     brightness_error=ESP_OK;
     s_ready=false;
+    CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
+    CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_ERR_INVALID_STATE);
     CHECK(svc_settings_language_set("zh")==ESP_ERR_INVALID_STATE);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
     CHECK(svc_settings_reset()==ESP_ERR_INVALID_STATE);
     CHECK(svc_settings_actions_clear()==ESP_ERR_INVALID_STATE);
-    puts("PASS four languages and reset defaults, NVS failures, pending persist and cold-start readback");
+    puts("PASS transport and four languages: defaults, NVS failures, receiving guard and cold-start readback");
     return 0;
 }

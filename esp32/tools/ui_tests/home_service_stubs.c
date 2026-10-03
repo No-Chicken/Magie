@@ -2,6 +2,7 @@
 #include "ui_wallpaper.h"
 #include "svc_assets.h"
 #include "svc_settings.h"
+#include "svc_device_info.h"
 #include "svc_power.h"
 #include "ui_asset_picker.h"
 
@@ -23,6 +24,14 @@ esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t index)
 static int brightness=80, volume=50;
 static svc_settings_action_t actions[SVC_GESTURE_COUNT]={0,1,2};
 bool test_action_save_fails;
+static svc_transfer_channel_t transport;
+bool test_transport_save_fails;
+svc_transfer_channel_t svc_settings_transfer_get(void) { return transport; }
+esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) {
+    if (!svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
+    if (test_transport_save_fails) return ESP_FAIL;
+    transport=channel; return ESP_OK;
+}
 svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture) { return actions[gesture]; }
 esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action)
 {
@@ -239,4 +248,15 @@ void svc_apps_cover_release(svc_apps_cover_t *c)
 void simulator_apps_title_set(unsigned index,const char *title)
 {
     apps_prepare();if(index<sim_apps.count && title)snprintf(sim_apps.apps[index].title,sizeof(sim_apps.apps[index].title),"%s",title);
+}
+
+/* 桌面服务替身，模块版本只用于页面回归，不代表板上构建信息。 */
+const svc_device_info_t *svc_device_info_get(void)
+{
+    static const svc_device_info_t info = {
+        .firmware_version="0.0.1", .tinyrt_version="0.0.1",
+        .sdk_version="0.0.1", .esp_idf_version="v6.1", .lvgl_version="9.5.0",
+        .firmware_build="simulator"
+    };
+    return &info;
 }

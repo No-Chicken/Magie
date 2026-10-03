@@ -5,6 +5,7 @@
 #include "lvgl.h"
 #include "app_bridge.h"
 #include "svc_settings.h"
+#include "svc_device_info.h"
 #include "svc_power.h"
 #include "svc_ota.h"
 #include "svc_assets.h"
@@ -28,6 +29,13 @@ esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_a
 }
 static asset_store_t directory;
 static svc_ota_status_t ota;
+static svc_transfer_channel_t transport;
+svc_transfer_channel_t svc_settings_transfer_get(void) { return transport; }
+esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) {
+    if (!svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
+    if (ota.state == SVC_OTA_STATE_RECEIVING) return ESP_ERR_INVALID_STATE;
+    transport=channel; return ESP_OK;
+}
 
 int64_t esp_timer_get_time(void) { return (int64_t)lv_tick_get() * 1000; }
 esp_err_t bsp_display_lock(uint32_t timeout_ms) { (void)timeout_ms; return ESP_OK; }
@@ -58,13 +66,16 @@ esp_err_t svc_settings_language_set(const char *code)
 esp_err_t svc_settings_reset(void)
 {
     for(unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=(svc_settings_action_t)i;
-    brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
+    transport=SVC_TRANSFER_BLE; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
 }
 esp_err_t svc_power_battery_get(svc_battery_t *out)
 { *out = (svc_battery_t){.percent=80,.millivolts=3900,.battery_present=true,.stage="Battery"}; return ESP_OK; }
 void svc_power_off(void) { exit(0); }
 esp_err_t svc_ota_enable(void)
-{ ota = (svc_ota_status_t){.state=SVC_OTA_STATE_WAITING}; return ESP_OK; }
+{
+    ota = (svc_ota_status_t){.state=SVC_OTA_STATE_WAITING,.transport=transport};
+    return ESP_OK;
+}
 esp_err_t svc_ota_disable(void) { memset(&ota, 0, sizeof(ota)); return ESP_OK; }
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { *out = ota; return ESP_OK; }
 void simulator_set_bluetooth_connected(bool connected) { ota.connected = connected; }
@@ -154,3 +165,14 @@ tinyrt_frame_t *app_frame_alloc(void) { return calloc(1,sizeof(tinyrt_frame_t));
 #include "simulator_app_covers.h"
 
 bool svc_apps_user_key_owned(void){return false;}
+
+/* 桌面服务替身，模块版本只用于页面回归，不代表板上构建信息。 */
+const svc_device_info_t *svc_device_info_get(void)
+{
+    static const svc_device_info_t info = {
+        .firmware_version="0.0.1", .tinyrt_version="0.0.1",
+        .sdk_version="0.0.1", .esp_idf_version="v6.1", .lvgl_version="9.5.0",
+        .firmware_build="simulator"
+    };
+    return &info;
+}

@@ -319,6 +319,13 @@ static int s_state,s_err;
 static unsigned s_received,s_total;
 static mtx_t ota_lock;
 static mtx_t *s_lock=&ota_lock;
+enum { SVC_TRANSFER_BLE=0, SVC_TRANSFER_USB=2 };
+static int s_transport;
+static bool s_accepting,s_active,s_connected;
+static mtx_t operation_lock,lifecycle_lock;
+static mtx_t *s_operation=&operation_lock,*s_lifecycle=&lifecycle_lock;
+static void handle_discard(void) {}
+static esp_err_t svc_ota_usb_stop(void) { return ESP_OK; }
 #define portMAX_DELAY UINT32_MAX
 static bool svc_apps_owns_ble(void) { return false; }
 static bool ensure_ready(void) { return true; }
@@ -375,6 +382,7 @@ int main(void)
 {
     if(mtx_init(&task_state_lock,mtx_plain)!=thrd_success || mtx_init(&checks_lock,mtx_plain)!=thrd_success || mtx_init(&s_security_lock,mtx_plain)!=thrd_success ||
        mtx_init(&queue_lock,mtx_plain)!=thrd_success || mtx_init(&ota_lock,mtx_plain)!=thrd_success ||
+       mtx_init(&operation_lock,mtx_plain)!=thrd_success || mtx_init(&lifecycle_lock,mtx_plain)!=thrd_success ||
        cnd_init(&queue_condition)!=thrd_success)return 2;
     reset(); dynamic_heap_exhausted=true;
     CHECK(ble_ota_start(sinks)==ESP_OK);

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include "svc_transfer.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -78,6 +79,10 @@ const char *svc_settings_language_get(void);
  */
 esp_err_t svc_settings_language_set(const char *code);
 
+/** 传输通道偏好；默认 BLE。同步保存成功后生效，接收过程中拒绝更改。 */
+svc_transfer_channel_t svc_settings_transfer_get(void);
+esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel);
+
 /* 数值为持久化协议的一部分，新增项只能追加，不能重排。 */
 typedef enum {
     SVC_GESTURE_KEY_DOUBLE = 0,
@@ -97,7 +102,7 @@ typedef enum {
 svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture);
 esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action);
 
-/** 恢复亮度 100、音量 50、语言 en 和默认交互映射，保留素材。保存成功后更新缓存。
+/** 恢复亮度 100、音量 50、语言 en、BLE 通道和默认交互映射，保留素材。保存成功后更新缓存。
  * 不清空 NVS 分区、不重启；调用方负责刷新语言和页面。
  * 返回持久化结果；保存后硬件应用失败只记录警告，默认值仍在下次启动应用。
  */

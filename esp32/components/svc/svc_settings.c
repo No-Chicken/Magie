@@ -19,6 +19,7 @@ static const char *TAG = "svc_settings";
 #define SVC_NVS_KEY_BRIGHTNESS   "brightness"
 #define SVC_NVS_KEY_VOLUME       "volume"
 #define SVC_NVS_KEY_LANGUAGE     "language"
+#define SVC_NVS_KEY_TRANSPORT     "transport"
 #define SVC_NVS_KEY_ACTIONS      "interactions"
 #define SVC_ACTIONS_DEFAULT      0x020100
 
@@ -54,6 +55,7 @@ static int  s_volume = SVC_VOLUME_DEFAULT;
 static bool s_volume_dirty;
 static const char *s_language = "en";
 static int32_t s_actions = SVC_ACTIONS_DEFAULT;
+static svc_transfer_channel_t s_transport = SVC_TRANSFER_BLE;
 
 /* 旧版允许重复：按手势列表顺序保留首个绑定，其他清空。 */
 static int32_t unique_actions(int32_t value)
@@ -228,6 +230,7 @@ esp_err_t svc_init(void)
     int32_t stored_vol    = SVC_VOLUME_DEFAULT;
     const char *stored_language = "en";
     int32_t stored_actions = SVC_ACTIONS_DEFAULT;
+    svc_transfer_channel_t stored_transport = SVC_TRANSFER_BLE;
     nvs_handle_t handle;
     if (nvs_open(SVC_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         int32_t value = 0;
@@ -242,6 +245,8 @@ esp_err_t svc_init(void)
         } else {
             ESP_LOGI(TAG, "no stored volume, using default %d", SVC_VOLUME_DEFAULT);
         }
+        if (nvs_get_i32(handle, SVC_NVS_KEY_TRANSPORT, &value) == ESP_OK &&
+            svc_transfer_channel_valid((svc_transfer_channel_t)value)) stored_transport = (svc_transfer_channel_t)value;
         char code[8] = {0};
         if (nvs_get_i32(handle, SVC_NVS_KEY_ACTIONS, &value) == ESP_OK && valid_actions(value))
             stored_actions = value;
@@ -262,6 +267,7 @@ esp_err_t svc_init(void)
     s_volume_dirty     = false;
     s_language         = stored_language;
     s_actions          = unique_actions(stored_actions);
+    s_transport        = stored_transport;
     s_ready            = true;
 
     /* 立刻应用，使开机就是用户上次的亮度，而不是先亮默认值再跳变。 */
@@ -360,8 +366,46 @@ esp_err_t svc_settings_actions_clear(void)
     return err;
 }
 
+/* 在设置锁之外读取 OTA 快照，避免 OTA 初始化读取偏好时出现锁顺序反转。
+   偏好不改变已启动通道；接收入口的会话所有者决定实际通道。 */
+static bool transfer_receiving(void)
+{
+    svc_ota_status_t status = {0};
+    return svc_ota_status_get(&status) == ESP_OK && status.state == SVC_OTA_STATE_RECEIVING;
+}
+
+svc_transfer_channel_t svc_settings_transfer_get(void)
+{
+    if (!s_ready) return SVC_TRANSFER_BLE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    svc_transfer_channel_t value = s_transport;
+    xSemaphoreGive(s_lock);
+    return value;
+}
+
+esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel)
+{
+    if (!svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
+    if (!s_ready || transfer_receiving()) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err = ESP_OK;
+    if (channel != s_transport) {
+        nvs_handle_t handle;
+        err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
+        if (err == ESP_OK) {
+            err = nvs_set_i32(handle, SVC_NVS_KEY_TRANSPORT, channel);
+            if (err == ESP_OK) err = nvs_commit(handle);
+            nvs_close(handle);
+        }
+        if (err == ESP_OK) s_transport = channel;
+    }
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
 esp_err_t svc_settings_reset(void)
 {
+    if (transfer_receiving()) return ESP_ERR_INVALID_STATE;
     if (!s_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     nvs_handle_t handle;
@@ -371,6 +415,7 @@ esp_err_t svc_settings_reset(void)
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_VOLUME, SVC_VOLUME_DEFAULT);
         if (err == ESP_OK) err = nvs_set_str(handle, SVC_NVS_KEY_LANGUAGE, "en");
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, SVC_ACTIONS_DEFAULT);
+        if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_TRANSPORT, SVC_TRANSFER_BLE);
         if (err == ESP_OK) err = nvs_commit(handle);
         nvs_close(handle);
     }
@@ -379,6 +424,7 @@ esp_err_t svc_settings_reset(void)
         s_volume = SVC_VOLUME_DEFAULT;
         s_language = "en";
         s_actions = SVC_ACTIONS_DEFAULT;
+        s_transport = SVC_TRANSFER_BLE;
         s_brightness_dirty = s_volume_dirty = false;
     }
     xSemaphoreGive(s_lock);

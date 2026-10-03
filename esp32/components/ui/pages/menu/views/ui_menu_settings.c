@@ -2,7 +2,7 @@
 #include "ui_language.h"
 #include "ui_notify.h"
 #include "ui_icons.h"
-#include "version.h"
+#include "svc_device_info.h"
 #include "svc_settings.h"
 #include "ui_modal.h"
 #include <stdint.h>
@@ -13,9 +13,13 @@
 #define TEXT_COLOR 0xEDF0F4
 #define SECONDARY_COLOR 0x999FA9
 
-typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS, CLEAR } settings_page_t;
+typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS, CLEAR, TRANSPORT, VERSION_INFO } settings_page_t;
 static settings_page_t s_page;
 static lv_obj_t *s_list, *s_arc, *s_language_note, *s_error;
+static lv_obj_t *s_transport_note, *s_transport_current[2];
+static const ui_menu_view_t transport_view, version_view;
+static const char *const transport_names[2] = {"BLE", "USB"};
+static const svc_transfer_channel_t transport_channels[2] = {SVC_TRANSFER_BLE, SVC_TRANSFER_USB};
 static lv_obj_t *s_current[LV_I18N_LANG_COUNT];
 static lv_timer_t *s_arc_timer;
 static int32_t s_settings_scroll;
@@ -187,21 +191,101 @@ static void language_selected(lv_event_t *e)
     language_refresh();
 }
 
+static void transport_refresh(void)
+{
+    svc_transfer_channel_t selected = svc_settings_transfer_get();
+    if (s_transport_note) {
+        lv_label_set_text(s_transport_note, selected == SVC_TRANSFER_USB ? "USB" : "BLE");
+        ui_apply_font(s_transport_note, UI_FONT_ROLE_CAPTION);
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!s_transport_current[i]) continue;
+        if (selected == transport_channels[i]) lv_obj_remove_flag(s_transport_current[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_transport_current[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void transport_selected(lv_event_t *e)
+{
+    svc_transfer_channel_t selected = (svc_transfer_channel_t)(intptr_t)lv_event_get_user_data(e);
+    esp_err_t result = svc_settings_transfer_set(selected);
+    lv_label_set_text(s_error, result == ESP_OK ? "" : _(LV_I18N_SETTINGS_SAVE_FAILED));
+    transport_refresh();
+}
+
+static esp_err_t transport_build(lv_obj_t *parent)
+{
+    s_page = TRANSPORT;
+    make_list(parent, LV_I18N_SETTINGS_TRANSPORT, true);
+    for (unsigned i = 0; i < 2; ++i) {
+        lv_obj_t *row = panel(s_list, 64, true);
+        lv_obj_add_event_cb(row, transport_selected, LV_EVENT_CLICKED, (void *)(intptr_t)transport_channels[i]);
+        lv_obj_t *label = ui_label(row, transport_names[i]);
+        ui_apply_font(label, UI_FONT_ROLE_MENU_ITEM);
+        lv_obj_set_style_text_color(label, lv_color_hex(TEXT_COLOR), 0);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 25, 0);
+        s_transport_current[i] = text(row, LV_I18N_SETTINGS_CURRENT, UI_FONT_ROLE_CAPTION);
+        lv_obj_set_style_text_color(s_transport_current[i], lv_color_hex(SECONDARY_COLOR), 0);
+        lv_obj_align(s_transport_current[i], LV_ALIGN_RIGHT_MID, -25, 0);
+    }
+    s_error = ui_label(s_list, "");
+    ui_apply_font(s_error, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_width(s_error, lv_pct(100));
+    lv_obj_set_style_text_color(s_error, lv_color_hex(0xEF9B9B), 0);
+    lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
+    transport_refresh();
+    return ESP_OK;
+}
+
+static esp_err_t version_build(lv_obj_t *parent)
+{
+    s_page = VERSION_INFO;
+    make_list(parent, LV_I18N_SETTINGS_VERSION, true);
+    const svc_device_info_t *info = svc_device_info_get();
+    const lv_i18n_key_t keys[] = {LV_I18N_VERSION_FIRMWARE, LV_I18N_VERSION_TINYRT,
+        LV_I18N_VERSION_SDK, LV_I18N_VERSION_IDF, LV_I18N_VERSION_LVGL};
+    const char *values[] = {info->firmware_version, info->tinyrt_version,
+        info->sdk_version, info->esp_idf_version, info->lvgl_version};
+    for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        lv_obj_t *row = panel(s_list, 64, false);
+        lv_obj_t *label = text(row, keys[i], UI_FONT_ROLE_MENU_ITEM);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 22, 0);
+        lv_obj_set_width(label, 160);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_t *value = ui_label(row, values[i] ? values[i] : "-");
+        ui_apply_font(value, UI_FONT_ROLE_CAPTION);
+        lv_obj_set_style_text_color(value, lv_color_hex(SECONDARY_COLOR), 0);
+        lv_obj_set_width(value, 145);
+        lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_align(value, LV_ALIGN_RIGHT_MID, -22, 0);
+    }
+    return ESP_OK;
+}
+
 static esp_err_t settings_build(lv_obj_t *parent)
 {
     s_page = SETTINGS;
     make_list(parent, LV_I18N_SETTINGS, false);
-    lv_obj_t *row = settings_row(LV_I18N_SETTINGS_VERSION, UI_ICON_INFO, 0x81BAF1, NULL);
-    lv_obj_t *version = ui_label(row, "v" EEBADGE_VERSION_STRING);
+    lv_obj_t *row = settings_row(LV_I18N_SETTINGS_VERSION, UI_ICON_INFO, 0x81BAF1, &version_view);
+    lv_obj_align(lv_obj_get_child(row, 1), LV_ALIGN_LEFT_MID, 82, -13);
+    lv_obj_t *version = ui_label(row, "");
+    lv_label_set_text_fmt(version, "v%s", svc_device_info_get()->firmware_version);
     ui_apply_font(version, UI_FONT_ROLE_CAPTION);
     lv_obj_set_style_text_color(version, lv_color_hex(SECONDARY_COLOR), 0);
-    lv_obj_align(version, LV_ALIGN_RIGHT_MID, -17, 0);
+    lv_obj_align(version, LV_ALIGN_LEFT_MID, 82, 20);
     row = settings_row(LV_I18N_SETTINGS_LANGUAGE, UI_ICON_LANGUAGE, 0xB79BF0, &ui_menu_language_view);
     lv_obj_align(lv_obj_get_child(row, 1), LV_ALIGN_LEFT_MID, 82, -13);
     s_language_note = ui_label(row, "");
     lv_obj_set_style_text_color(s_language_note, lv_color_hex(SECONDARY_COLOR), 0);
     lv_obj_align(s_language_note, LV_ALIGN_LEFT_MID, 82, 20);
     language_refresh();
+    row = settings_row(LV_I18N_SETTINGS_TRANSPORT, UI_ICON_CHANNEL, 0x1E8E3E, &transport_view);
+    lv_obj_align(lv_obj_get_child(row, 1), LV_ALIGN_LEFT_MID, 82, -13);
+    s_transport_note = ui_label(row, "");
+    lv_obj_set_style_text_color(s_transport_note, lv_color_hex(SECONDARY_COLOR), 0);
+    lv_obj_align(s_transport_note, LV_ALIGN_LEFT_MID, 82, 20);
+    transport_refresh();
     settings_row(LV_I18N_SETTINGS_INTERACTION, UI_ICON_INTERACTION, 0x83C7BA, &interaction_view);
     settings_row(LV_I18N_SETTINGS_RESET, UI_ICON_RESTORE, 0xE6C274, &reset_view);
     lv_obj_update_layout(s_list);
@@ -393,7 +477,8 @@ static void destroy(void)
     s_pending_view = NULL;
     if (s_arc_timer) lv_timer_delete(s_arc_timer);
     s_arc_timer = NULL;
-    s_list = s_arc = s_language_note = s_error = NULL;
+    s_list = s_arc = s_language_note = s_transport_note = s_error = NULL;
+    for (unsigned i = 0; i < 2; ++i) s_transport_current[i] = NULL;
     for (unsigned i = 0; i < LV_I18N_LANG_COUNT; ++i) s_current[i] = NULL;
     for (unsigned i = 0; i < SVC_ACTION_COUNT; ++i) s_action_current[i] = NULL;
 }
@@ -403,6 +488,7 @@ static void notify(int id, const void *data)
     (void)data;
     if (id == UI_NOTIFY_LANG_CHANGED) {
         language_refresh();
+        transport_refresh();
         if (s_page == ACTIONS) action_refresh();
     }
 }
@@ -414,3 +500,7 @@ static const ui_menu_view_t interaction_view = {.build=interaction_build, .destr
 static const ui_menu_view_t action_view = {.build=action_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 
 static const ui_menu_view_t clear_view = {.build=clear_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
+
+static const ui_menu_view_t transport_view = {.build=transport_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
+
+static const ui_menu_view_t version_view = {.build=version_build, .destroy=destroy, .notify=notify, .horizontal_back=true};

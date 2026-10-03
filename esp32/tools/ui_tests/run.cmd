@@ -18,6 +18,12 @@ build\ui_tests\ble_management_tests.exe
 if errorlevel 1 exit /b 1
 build\ui_tests\settings_tests.exe
 if errorlevel 1 exit /b 1
+build\ui_tests\ota_session_tests.exe
+if errorlevel 1 exit /b 1
+build\ui_tests\ota_wire_tests.exe
+if errorlevel 1 exit /b 1
+build\ui_tests\device_info_tests.exe
+if errorlevel 1 exit /b 1
 build\ui_tests\power_service_tests.exe
 if errorlevel 1 exit /b 1
 build\ui_tests\app_draw_tests.exe
