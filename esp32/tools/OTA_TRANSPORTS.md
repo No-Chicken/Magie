@@ -19,7 +19,7 @@ python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
 
 ## 设备模块版本
 
-固件版本单源 `esp32/VERSION`，TinyRT 为 `esp32/tinyrt/VERSION`，SDK 为 `esp32/tinyrt-sdk/VERSION`；当前三项均为 0.0.1。ESP-IDF/LVGL 取实际构建依赖版本。Settings 版本信息行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项，不列游戏子应用。
+固件版本单源 `esp32/VERSION`，TinyRT 为 `esp32/tinyrt/VERSION`，SDK 为 `esp32/tinyrt-sdk/VERSION`；当前三项均为 0.0.1。ESP-IDF/LVGL 取实际构建依赖版本，仅供开发者 API 查询，不在用户版本页展示。Settings 版本信息行下方显示固件版本，点击查看固件、TinyRT、SDK 三项，不列游戏子应用。
 
 生产 UI 与传输命令共用 `svc_device_info_get()` / `svc_device_info_json()`，返回 schema 1 JSON，字段为 `firmware`、`tinyrt`、`sdk`、`esp_idf`、`lvgl`、`build`、`transports`。SDK 表示该设备固件构建绑定的 SDK；`build` 是 ELF 摘要前 16 个十六进制字符。BLE 管理命令 `GET_DEVICE_INFO=0x1e`；USB `EEOT` 帧 `INFO=7`。设备开放相应接收入口后可查询，BLE 仍要求认证。
 

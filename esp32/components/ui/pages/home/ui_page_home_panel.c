@@ -264,7 +264,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
 
     /* checkable 先关掉：它现在是个导航按钮，按下去是翻页而不是开关。留着 checked
        态会在回到主页时显示成「蓝牙开着」，而那时射频其实是关的。 */
-    make_icon_button(glass, BTN_TRANSFER_Y, UI_ICON_TRANSFER, transfer_cb, false);
+    make_icon_button(glass, BTN_TRANSFER_Y, UI_ICON_BLUETOOTH, transfer_cb, false);
     make_icon_button(glass, BTN_POWER_Y, UI_ICON_POWER, power_cb, false);
 
     s_brightness_slider = make_slider(glass, SLIDER_BRIGHT_X, 5, 100,

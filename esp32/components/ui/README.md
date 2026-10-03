@@ -37,7 +37,7 @@ Home 只创建一个三位置 Sheet：下拉打开 TOP 快捷栏，上拉打开 
 
 全局 `lv_lib_pm` 仍然管理 screen；Menu 子页使用 `ui_menu_host_push/pop`，**不注册全局页、不调用 `lv_screen_load`**。Host 常驻横线热区，最多记录 4 层 View，只有当前 View 有 widget；返回上级时重新 build，所以需要保留的业务状态不得存在 widget 中。菜单内部的 `ui_menu_*` 是组合组件/局部导航接口，不是新增全局页面前缀。
 
-- 设置页为纵向等大卡片：版本信息、语言、传输通道、交互设置、恢复设置。版本行副标题显示固件版本，点击进入详情，列出固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，可纵向滚动；不包含游戏子应用。版本值读取 `svc_device_info_get()`，来源是当前设备固件构建。
+- 设置页为纵向等大卡片：版本信息、语言、传输通道、交互设置、恢复设置。版本行副标题显示固件版本，点击进入详情，列出固件、TinyRT、SDK 三项模块版本，可纵向滚动；不包含游戏子应用。版本值读取 `svc_device_info_get()`，来源是当前设备固件构建。
 - 传输通道子页沿用语言选择的卡片和“当前”标记，仅 BLE、USB 两项；设置行图标 U+E622、颜色 #1E8E3E。成功保存 NVS 后更新当前选择，接收中拒绝更改，旧通道编号 1 回退 BLE。USB 首版仅支持签名固件 `.bin`；应用包与素材仍使用 BLE。
 - 语言子页仅显示四种语言自称，不含旗帜或图标；用 `ui_language_set()` 保存成功后切换。版本、传输通道、语言及恢复确认等局部 View 设置 `horizontal_back`：左右滑退一级，顶部固定横杠下拉回 Home。竖向列表先锁定轴后，不把横向抖动解释为 Back。没有顶部返回按钮。
 - 文字采用 Noto Sans Medium，统一 18/24/28/36/48 五字号；新增文字同批重生成，保留原图标。固件、TinyRT、SDK 版本分别由 `esp32/VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION` 管理；CMake 生成设备版本定义，UI 不另存版本号。

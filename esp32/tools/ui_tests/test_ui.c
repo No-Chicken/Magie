@@ -804,9 +804,9 @@ int main(void)
     assert(!find_text(host(),"返回"));
     tap_text("版本信息");
     assert(find_text(host(),"固件") && find_text(host(),"TinyRT") && find_text(host(),"SDK"));
-    assert(find_text(host(),"ESP-IDF") && find_text(host(),"LVGL"));
+    assert(!find_text(host(),"ESP-IDF") && !find_text(host(),"LVGL"));
     test_round_snapshot("build/ui_tests/version-info.bmp");
-    lv_obj_scroll_to_view(lv_obj_get_parent(find_text(host(),"LVGL")),LV_ANIM_OFF); tick(100);
+    lv_obj_scroll_to_view(lv_obj_get_parent(find_text(host(),"SDK")),LV_ANIM_OFF); tick(100);
     test_round_snapshot("build/ui_tests/version-info-scrolled.bmp");
     swipe_horizontal(360,100,240);
     assert(find_text(host(),"语言设置"));

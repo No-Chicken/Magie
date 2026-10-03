@@ -205,7 +205,8 @@ static bool capture_all(const char *dir)
     }
     std::puts("Round screen input boundary passed");
     if(std::strcmp(lv_lib_pm_current(),"home") || !save("home")) return false;
-    swipe(80,400); if(!save("quick-panel")) return false;
+    swipe(80,400);
+    if(!find_label(lv_screen_active(),UI_ICON_BLUETOOTH) || !save("quick-panel")) return false;
     ui_input_key(UI_NOTIFY_KEY_SHORT); advance(700);
     swipe(400,40);
     if(!ui_menu_host_active()) { std::fprintf(stderr,"Menu swipe did not activate launcher\n"); return false; }
@@ -233,7 +234,7 @@ static bool capture_all(const char *dir)
     if (!version_label) return false;
     lv_obj_send_event(lv_obj_get_parent(version_label),LV_EVENT_CLICKED,nullptr); advance(250);
     if (!find_label(lv_screen_active(),"TinyRT") || !find_label(lv_screen_active(),"SDK") ||
-        !find_label(lv_screen_active(),"LVGL") || !save("version-info")) return false;
+        find_label(lv_screen_active(),"ESP-IDF") || find_label(lv_screen_active(),"LVGL") || !save("version-info")) return false;
     swipe(370,190); if (!save("version-info-scrolled")) return false;
     horizontal_swipe(360,100);
     lv_obj_t *language_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_LANGUAGE));

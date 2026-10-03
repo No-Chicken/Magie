@@ -243,9 +243,9 @@ static esp_err_t version_build(lv_obj_t *parent)
     make_list(parent, LV_I18N_SETTINGS_VERSION, true);
     const svc_device_info_t *info = svc_device_info_get();
     const lv_i18n_key_t keys[] = {LV_I18N_VERSION_FIRMWARE, LV_I18N_VERSION_TINYRT,
-        LV_I18N_VERSION_SDK, LV_I18N_VERSION_IDF, LV_I18N_VERSION_LVGL};
+        LV_I18N_VERSION_SDK};
     const char *values[] = {info->firmware_version, info->tinyrt_version,
-        info->sdk_version, info->esp_idf_version, info->lvgl_version};
+        info->sdk_version};
     for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
         lv_obj_t *row = panel(s_list, 64, false);
         lv_obj_t *label = text(row, keys[i], UI_FONT_ROLE_MENU_ITEM);
