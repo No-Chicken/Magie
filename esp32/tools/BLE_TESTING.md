@@ -21,6 +21,22 @@ python tools/ble_update.py --skip-build --address AA:BB:CC:DD:EE:FF
 
 ## 本地回归（不写设备）
 
+### 2026-10-03 吞吐回归
+
+WinRT 刚连接时可暂报 MTU 23，约 250 ms 后才更新为 517。发送端现在最多等待 3 秒，按数据特征的 `max_write_without_response_size` 选择分片；旧设备超时保留 20 字节回退。OTA、素材发送和受控 BLE 板测共用此逻辑。
+
+设备将 2M PHY 请求延后至已认证 START 的 sink 初始化成功后，避免连接初期与其他链路协商发生 `0x2a`（Different Transaction Collision）。连接间隔、DLE 所有权和 host 栈保持原配置。
+
+同机、同文件、相同 256 KiB 已确认窗口的对照结果：原固件 20 字节分片为 13.09 KiB/s，原固件 480 字节为 15.67 KiB/s，延后 PHY 请求后 480 字节为 43.32 KiB/s；三组均零块重传。完整签名 OTA 实测 2,756,608 字节、63.1 秒、42.6 KiB/s、零块重传，设备确认 MTU 517、2M PHY 和 RSA 验签成功。该速度是本机本次结果，不是所有适配器的最低保证。
+
+分片协商、超时及断连的本地回归：
+
+```powershell
+python -X utf8 -m unittest discover -s tools/tests -p test_ble_chunk.py
+```
+
+### 其他接收流程回归
+
 ```powershell
 cmd /c tools\ui_tests\run.cmd
 python -X utf8 -m unittest discover -s tools -p test_ble_workflow.py

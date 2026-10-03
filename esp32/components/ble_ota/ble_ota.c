@@ -405,6 +405,8 @@ static void ack_send(uint8_t opcode, esp_err_t err)
     ble_gatts_notify_custom(s_conn_handle, s_ctrl_val_handle, om);
 }
 
+static void ble_ota_tune_phy(uint16_t conn_handle);
+
 static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
 {
     /* target 是后加的，省略等于 0（固件）—— 只刷固件的旧对端因此不用改。 */
@@ -453,6 +455,8 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
     s_stat_sink_us = 0;
     s_stat_retries = 0;
     s_stat_wall_start = esp_timer_get_time();
+    /* 已认证并完成 sink 初始化，避开连接初期 DLE/加密与 PHY 的事务冲突。 */
+    ble_ota_tune_phy(s_conn_handle);
     ESP_LOGI(TAG, "transfer start, %" PRIu32 " bytes announced, target %u",
              total, target);
     return ESP_OK;
@@ -748,7 +752,7 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
 
 /* ---------------- GAP ---------------- */
 
-/* 连上之后主动争取吞吐。这里请求 PHY 和连接间隔，对端可以不给。
+/* 连接后请求间隔；PHY 在已认证的 START 成功后请求，对端可以不给。
    为什么必须主动要：默认值是由 central 定的，而 Windows/手机给的默认是为「省电的
    小数据量外设」优化的（间隔几十毫秒、每个连接事件只发一包），批量传固件正好是
    最不适合那套默认值的场景。
@@ -762,19 +766,21 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
                    应用不重复发起：保留唯一的 IDF 请求，避免重复协商。
                    旧 IDF v5.5.4 实机曾在重复请求后超时；v6.0.2 源码仍在同一
                    回调路径自动请求 DLE，本次不增加版本兼容分支。 */
-static void ble_ota_tune_conn(uint16_t conn_handle)
+static void ble_ota_tune_phy(uint16_t conn_handle)
 {
-    int rc;
-
     /* 2M PHY：收发都要。BLE_GAP_LE_PHY_2M_MASK 单独给，不带 1M 的回退位 ——
        带上的话控制器可能就直接留在 1M 上了。 */
-    rc = ble_gap_set_prefered_le_phy(conn_handle,
+    int rc = ble_gap_set_prefered_le_phy(conn_handle,
                                      BLE_GAP_LE_PHY_2M_MASK,
                                      BLE_GAP_LE_PHY_2M_MASK,
                                      BLE_GAP_LE_PHY_CODED_ANY);
     if (rc != 0) {
         ESP_LOGW(TAG, "2M PHY request failed (rc=%d), staying on 1M", rc);
     }
+}
+
+static void ble_ota_tune_conn(uint16_t conn_handle)
+{
 
     /* 间隔单位是 1.25 ms：6 = 7.5 ms（BLE 允许的最小值），12 = 15 ms。
        给一个区间而不是死值，让对端在它自己的调度约束下挑。
@@ -789,7 +795,7 @@ static void ble_ota_tune_conn(uint16_t conn_handle)
         .min_ce_len          = 0,
         .max_ce_len          = 0,
     };
-    rc = ble_gap_update_params(conn_handle, &params);
+    int rc = ble_gap_update_params(conn_handle, &params);
     if (rc != 0) {
         ESP_LOGW(TAG, "conn param update failed (rc=%d), keeping peer's default", rc);
     }

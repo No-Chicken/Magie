@@ -73,8 +73,8 @@ async def push(path: str, address: str | None, chunk_size: int, *, pair: bool = 
     waiter = AckWaiter()
 
     async with BleakClient(address) as client:
+        chunk_size = await fit_chunk(client, chunk_size)
         print(f"已连接，MTU = {client.mtu_size}")
-        chunk_size = fit_chunk(client, chunk_size)
         await client.start_notify(CTRL_UUID, waiter.handle)
 
         # FINISH 那一步设备才校验镜像头和签名，然后切启动分区 —— 那是「刷成没刷成」

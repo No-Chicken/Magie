@@ -81,7 +81,7 @@ async def run(args):
     print(f'TARGET={address} case={args.case} target={args.target} bytes={len(payload)}', flush=True)
     waiter = TestAckWaiter()
     async with BleakClient(address) as client:
-        chunk = fit_chunk(client, DEFAULT_CHUNK)
+        chunk = await fit_chunk(client, DEFAULT_CHUNK)
         await client.start_notify(CTRL_UUID, waiter.handle)
         try:
             result = await transfer(client, waiter, payload, chunk, target=target,

@@ -164,15 +164,30 @@ async def pair_for_transfer(address: str):
             pass
 
 
-def fit_chunk(client, chunk_size: int) -> int:
-    """按协商到的 MTU 收紧分片大小。
+async def fit_chunk(client, chunk_size: int, *, timeout: float = 3.0) -> int:
+    """有界等待协商，按数据特征的无响应写上限选择分片。
 
-    MTU 退回到 23（默认最小值）时还按 480 发会直接失败。这也是传得慢时第一个要看的
-    地方 —— 设备端 BLE_GAP_EVENT_MTU 的日志和这里应该对得上。
+    WinRT 刚连接时可能仍报告 23，随后才更新为 517。BlueZ 的 mtu_size
+    也可能一直是 23，因此优先使用特征自身的写入上限；旧设备超时回退。
     """
-    usable = max(client.mtu_size - 3, 20)
+    if chunk_size <= 0:
+        raise ValueError("分片大小必须大于 0")
+    services = getattr(client, 'services', None)
+    characteristic = services.get_characteristic(DATA_UUID) if services is not None else None
+    deadline = time.monotonic() + timeout
+    while True:
+        if not getattr(client, 'is_connected', True):
+            raise ConnectionError("等待 BLE 分片协商时连接已断开")
+        usable = (characteristic.max_write_without_response_size if characteristic is not None
+                  else max(client.mtu_size - 3, 20))
+        remaining = deadline - time.monotonic()
+        if usable > 20 or chunk_size <= usable or remaining <= 0:
+            break
+        await asyncio.sleep(min(.1, remaining))
+    if usable <= 20 and chunk_size > usable:
+        print("  BLE 协商未提供更大的写入上限，使用 20 字节兼容分片")
+    print(f"  BLE 无响应写上限 {usable} 字节，传输分片 {min(chunk_size, usable)} 字节")
     if chunk_size > usable:
-        print(f"  分片按 MTU 收到 {usable} 字节（原 {chunk_size}）")
         return usable
     return chunk_size
 

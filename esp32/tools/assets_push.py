@@ -155,8 +155,8 @@ async def push(specs: list[str], default_kind: str, address: str | None,
     waiter = AckWaiter()
 
     async with BleakClient(address) as client:
+        chunk_size = await fit_chunk(client, chunk_size)
         print(f"已连接，MTU = {client.mtu_size}")
-        chunk_size = fit_chunk(client, chunk_size)
         await client.start_notify(CTRL_UUID, waiter.handle)
 
         if do_erase:
