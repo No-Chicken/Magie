@@ -217,8 +217,19 @@ esp_err_t bsp_audio_set_volume(int volume_percent)
     ESP_RETURN_ON_FALSE(volume_percent >= 0 && volume_percent <= 100,
                         ESP_ERR_INVALID_ARG, TAG, "volume out of 0..100");
     ESP_RETURN_ON_FALSE(s_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
+    /* 0 是明确静音；先关 DAC 输出，避免只靠音量衰减留下声音。 */
+    if (volume_percent == 0) {
+        int mute_rc = esp_codec_dev_set_out_mute(s_dev, true);
+        ESP_RETURN_ON_FALSE(mute_rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG,
+                            "mute failed (%d)", mute_rc);
+    }
     int rc = esp_codec_dev_set_out_vol(s_dev, volume_percent);
     ESP_RETURN_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "set volume failed (%d)", rc);
+    if (volume_percent > 0) {
+        rc = esp_codec_dev_set_out_mute(s_dev, false);
+        ESP_RETURN_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG,
+                            "unmute failed (%d)", rc);
+    }
     return ESP_OK;
 }
 
