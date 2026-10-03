@@ -31,6 +31,12 @@ esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_a
         if (i!=(unsigned)gesture && action!=SVC_ACTION_NONE && actions[i]==action) actions[i]=SVC_ACTION_NONE;
     actions[gesture]=action; return ESP_OK;
 }
+esp_err_t svc_settings_actions_clear(void)
+{
+    if (test_action_save_fails) return ESP_FAIL;
+    for (unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=SVC_ACTION_NONE;
+    return ESP_OK;
+}
 int svc_settings_brightness_get(void) { return brightness; }
 int svc_settings_volume_get(void) { return volume; }
 esp_err_t svc_settings_brightness_set(int percent) { brightness=percent; return ESP_OK; }

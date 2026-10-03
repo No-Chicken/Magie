@@ -38,6 +38,11 @@ esp_err_t app_event_post(app_event_id_t id, const void *data, size_t size)
 { (void)size; if (event_handler) event_handler(event_arg, APP_EVENTS, id, (void *)data); return ESP_OK; }
 esp_err_t app_snapshot_battery_get(app_battery_t *out)
 { *out = (app_battery_t){.percent = 80, .timestamp_ms = lv_tick_get()}; return ESP_OK; }
+esp_err_t svc_settings_actions_clear(void)
+{
+    for (unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=SVC_ACTION_NONE;
+    return ESP_OK;
+}
 int svc_settings_brightness_get(void) { return brightness; }
 int svc_settings_volume_get(void) { return volume; }
 esp_err_t svc_settings_brightness_set(int value)

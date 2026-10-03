@@ -4,7 +4,9 @@
 #include "ui_notify.h"
 #include "ui_apps_mobile_dialog.h"
 #include "esp_log.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
 #include <stdlib.h>
+#include <math.h>
 
 static const char *TAG = "ui_menu_host";
 #define STACK_CAPACITY 4
@@ -20,6 +22,103 @@ static lv_indev_t *s_pointer;
 static lv_point_t s_press;
 static bool s_swipe_tracking, s_return_pending;
 static bool s_handle_press;
+static lv_obj_t *s_elastic;
+static bool s_horizontal_claimed;
+static int s_edge_side, s_edge_y, s_edge_distance;
+static lv_obj_t *s_locked_target;
+#define ELASTIC_W 104
+#define ELASTIC_H 208
+static uint8_t s_edge_mask[ELASTIC_W * ELASTIC_H];
+static const lv_image_dsc_t s_edge_image = {
+    .header = {.magic=LV_IMAGE_HEADER_MAGIC, .cf=LV_COLOR_FORMAT_A8,
+               .w=ELASTIC_W, .h=ELASTIC_H, .stride=ELASTIC_W},
+    .data_size=sizeof(s_edge_mask), .data=s_edge_mask
+};
+
+static void release_target(void)
+{
+    if (s_locked_target) lv_obj_remove_flag(s_locked_target, LV_OBJ_FLAG_PRESS_LOCK);
+    s_locked_target = NULL;
+}
+
+static void elastic_value(void *obj, int32_t value)
+{
+    s_edge_distance = value;
+    if (value > 0) {
+        float width = 94.0f * value / (value + 65.0f);
+        float half = 74.0f + width * .25f;
+        for (int row=0; row<ELASTIC_H; ++row) {
+            float y=s_edge_y-ELASTIC_H/2+row;
+            float t=(row-ELASTIC_H/2)/half;
+            float edge=233-sqrtf(fmaxf(0,233*233-(y-233)*(y-233)));
+            float bound=edge+width*(1-t*t)*(1-t*t);
+            for (int col=0; col<ELASTIC_W; ++col) {
+                float x=s_edge_side>0 ? col : ELASTIC_W-1-col;
+                float alpha=fabsf(t)>=1 ? 0 : LV_CLAMP(0, bound-x, 1);
+                s_edge_mask[row*ELASTIC_W+col]=(uint8_t)(alpha*255);
+            }
+        }
+        lv_image_cache_drop(&s_edge_image);
+    }
+    lv_obj_invalidate(obj);
+}
+
+/* 阻尼拉伸；边缘始终相连，左右箭头均指向屏幕内部。 */
+static void elastic_draw(lv_event_t *e)
+{
+    if (s_edge_distance <= 0) return;
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(s_elastic, &a);
+    float width = 94.0f * s_edge_distance / (s_edge_distance + 65.0f);
+    lv_draw_image_dsc_t image;
+    lv_draw_image_dsc_init(&image);
+    image.src=&s_edge_image;
+    image.recolor=lv_color_hex(s_edge_distance>=64 ? 0x505761 : 0x373C44);
+    image.recolor_opa=LV_OPA_COVER;
+    int x0=a.x1+(s_edge_side>0 ? 0 : 466-ELASTIC_W);
+    int y0=a.y1+s_edge_y-ELASTIC_H/2;
+    lv_area_t rect={x0,y0,x0+ELASTIC_W-1,y0+ELASTIC_H-1};
+    lv_draw_image(layer,&image,&rect);
+    if (width < 15) return;
+    float edge = 233 - sqrtf(233*233 - (s_edge_y-233)*(s_edge_y-233));
+    float x = edge + width * .63f;
+    x = a.x1 + (s_edge_side > 0 ? x : 466-x);
+    lv_draw_line_dsc_t line;
+    lv_draw_line_dsc_init(&line);
+    line.color = lv_color_white(); line.width = 3;
+    line.round_start = line.round_end = 1;
+    line.opa = (lv_opa_t)LV_MIN(255, width * 255 / 35);
+    line.p1 = (lv_point_precise_t){(lv_value_precise_t)(x-4*s_edge_side), a.y1+s_edge_y-8};
+    line.p2 = (lv_point_precise_t){(lv_value_precise_t)(x+4*s_edge_side), a.y1+s_edge_y};
+    lv_draw_line(layer, &line);
+    line.p1 = line.p2;
+    line.p2 = (lv_point_precise_t){(lv_value_precise_t)(x-4*s_edge_side), a.y1+s_edge_y+8};
+    lv_draw_line(layer, &line);
+}
+
+static void elastic_done(lv_anim_t *a);
+static int32_t elastic_recoil(const lv_anim_t *a)
+{
+    float t = (float)a->act_time / a->duration;
+    return t >= 1 ? 0 : (int32_t)(a->start_value * expf(-6*t) * fabsf(cosf(5*t)));
+}
+
+static void elastic_hide(bool animate)
+{
+    if (!s_elastic) return;
+    lv_anim_delete(s_elastic, elastic_value);
+    if (!animate || s_edge_distance <= 0) { elastic_value(s_elastic, 0); return; }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_elastic);
+    lv_anim_set_values(&a, s_edge_distance, 0);
+    lv_anim_set_duration(&a, 300);
+    lv_anim_set_exec_cb(&a, elastic_value);
+    lv_anim_set_path_cb(&a, elastic_recoil);
+    lv_anim_set_completed_cb(&a, elastic_done);
+    lv_anim_start(&a);
+}
 typedef enum { RETURN_LAUNCHER, RETURN_PARENT, RETURN_HOME } return_action_t;
 static return_action_t s_return_action;
 
@@ -40,10 +139,20 @@ static void return_to_launcher(void *unused)
     else return_to_launcher_now();
 }
 
+static void elastic_done(lv_anim_t *a)
+{
+    (void)a;
+    if (s_return_pending)
+        s_return_pending = lv_async_call(return_to_launcher, NULL) == LV_RESULT_OK;
+}
+
 static void cancel_pointer(void)
 {
     s_pointer = NULL;
     s_swipe_tracking = false;
+    s_horizontal_claimed = false;
+    release_target();
+    elastic_hide(false);
     if (s_return_pending) lv_async_call_cancel(return_to_launcher, NULL);
     s_return_pending = false;
 }
@@ -83,8 +192,7 @@ static void pointer_cb(lv_event_t *e)
     if (!s_active || !current() || current()->busy || current()->block_swipe || s_return_pending) return;
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_INDEV_RESET || code == LV_EVENT_CANCEL) {
-        s_pointer = NULL;
-        s_swipe_tracking = false;
+        cancel_pointer();
         return;
     }
     if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING &&
@@ -94,6 +202,13 @@ static void pointer_cb(lv_event_t *e)
 
     switch (code) {
     case LV_EVENT_PRESSED:
+        elastic_hide(false);
+        s_horizontal_claimed = false;
+        release_target();
+        if (current()->horizontal_back && !lv_obj_has_flag(lv_event_get_target_obj(e), LV_OBJ_FLAG_PRESS_LOCK)) {
+            s_locked_target = lv_event_get_target_obj(e);
+            lv_obj_add_flag(s_locked_target, LV_OBJ_FLAG_PRESS_LOCK);
+        }
         s_pointer = indev;
         s_handle_press = lv_event_get_target_obj(e) == s_handle;
         s_swipe_tracking = current()->horizontal_back || !owns_vertical_scroll(lv_event_get_target_obj(e));
@@ -116,13 +231,22 @@ static void pointer_cb(lv_event_t *e)
                 break;
             }
             if (current()->horizontal_back) {
-                bool back = dx >= 48 && dx > abs((int)dy) * 2;
                 bool home = s_handle_press && dy >= 48 && dy > dx * 2;
-                if (back || home) {
+                if (home && !s_horizontal_claimed) {
                     s_swipe_tracking = false;
-                    s_return_action = home ? RETURN_HOME : RETURN_PARENT;
+                    s_return_action = RETURN_HOME;
                     lv_indev_wait_release(indev);
                     s_return_pending = lv_async_call(return_to_launcher, NULL) == LV_RESULT_OK;
+                } else if (s_horizontal_claimed || (dx >= 12 && dx > abs((int)dy) * 2)) {
+                    if (!s_horizontal_claimed) {
+                        s_horizontal_claimed = true;
+                        s_edge_side = point.x > s_press.x ? 1 : -1;
+                        lv_area_t area; lv_obj_get_coords(s_host, &area);
+                        s_edge_y = LV_CLAMP(100, s_press.y-area.y1, 366);
+                    }
+                    int distance = (point.x-s_press.x)*s_edge_side;
+                    elastic_value(s_elastic, LV_CLAMP(0, distance, 320));
+                    lv_obj_remove_state(lv_event_get_target_obj(e), LV_STATE_PRESSED);
                 } else if (!s_handle_press && abs((int)dy) >= 12 && abs((int)dy) > dx) {
                     /* 一旦交给纵向列表，横向抖动不能再触发返回。 */
                     s_swipe_tracking = false;
@@ -144,8 +268,19 @@ static void pointer_cb(lv_event_t *e)
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
         if (s_pointer == indev) {
+            bool back = code == LV_EVENT_RELEASED && s_horizontal_claimed && s_edge_distance >= 64;
+            int distance = s_edge_distance;
+            if (s_horizontal_claimed) lv_indev_reset(indev, NULL);
+            s_edge_distance = distance;
             s_pointer = NULL;
             s_swipe_tracking = false;
+            s_horizontal_claimed = false;
+            release_target();
+            if (back) {
+                s_return_action = RETURN_PARENT;
+                s_return_pending = true;
+            }
+            elastic_hide(true);
         }
         break;
     default: break;
@@ -243,6 +378,11 @@ esp_err_t ui_menu_host_create(lv_obj_t *parent, void (*home_cb)(void))
     lv_obj_set_style_bg_color(line, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
     lv_obj_remove_flag(line, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    s_elastic = lv_obj_create(s_host);
+    lv_obj_remove_style_all(s_elastic);
+    lv_obj_set_size(s_elastic, 466, 466);
+    lv_obj_remove_flag(s_elastic, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(s_elastic, elastic_draw, LV_EVENT_DRAW_MAIN, NULL);
     return ESP_OK;
 }
 
@@ -318,6 +458,9 @@ void ui_menu_host_destroy(void)
     if (s_handle) lv_obj_remove_event_cb(s_handle, pointer_cb);
     s_depth = 0;
     for (unsigned i = 0; i < STACK_CAPACITY; ++i) s_stack[i] = NULL;
+    if (s_elastic) lv_obj_remove_event_cb(s_elastic, elastic_draw);
+    lv_image_cache_drop(&s_edge_image);
+    s_elastic = NULL;
     s_host = NULL;
     s_home_cb = NULL;
     s_handle = NULL;

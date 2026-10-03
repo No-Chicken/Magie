@@ -578,6 +578,10 @@ static void test_interaction_controls(void)
         tap_text(_(LV_I18N_SETTINGS_INTERACTION));
         snprintf(path,sizeof(path),"build/ui_tests/interaction_%s.bmp",names[i]);test_round_snapshot(path);
         tap_text(_(LV_I18N_INTERACTION_DOUBLE));
+        lv_obj_t *gif_row=lv_obj_get_parent(find_text(host(),_(LV_I18N_INTERACTION_GIF)));
+        lv_obj_t *occupied=find_text(gif_row,_(LV_I18N_INTERACTION_OCCUPIED));
+        assert(occupied && !lv_obj_has_flag(occupied,LV_OBJ_FLAG_HIDDEN));
+        assert((lv_color_to_u32(lv_obj_get_style_text_color(occupied,0)) & 0xffffff)==0xEF9B9B);
         test_action_save_fails=true;
         tap_text(_(LV_I18N_INTERACTION_GIF));
         assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_DELETE_IMAGE);
@@ -591,8 +595,23 @@ static void test_interaction_controls(void)
         assert(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE);
         assert(find_text(host(),_(LV_I18N_INTERACTION_NONE)));
         snprintf(path,sizeof(path),"build/ui_tests/interaction_conflict_%s.bmp",names[i]);test_round_snapshot(path);
+        tap_text(_(LV_I18N_INTERACTION_CLEAR));
+        snprintf(path,sizeof(path),"build/ui_tests/interaction_clear_%s.bmp",names[i]);test_round_snapshot(path);
+        tap(155,345); /* 取消不改变映射。 */
+        assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_LOCK_SCREEN);
+        tap_text(_(LV_I18N_INTERACTION_CLEAR));
+        test_action_save_fails=true; tap(311,345);
+        assert(find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
+        assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_LOCK_SCREEN);
+        test_action_save_fails=false; tap(311,345);
+        for(int gesture=0;gesture<SVC_GESTURE_COUNT;gesture++)
+            assert(svc_settings_action_get(gesture)==SVC_ACTION_NONE);
+        assert(find_text(host(),_(LV_I18N_SETTINGS_INTERACTION)));
+        tap_text(_(LV_I18N_INTERACTION_DOUBLE));
+        lv_obj_t *free_row=lv_obj_get_parent(find_text(host(),_(LV_I18N_INTERACTION_GIF)));
+        assert(lv_obj_has_flag(lv_obj_get_child(free_row,1),LV_OBJ_FLAG_HIDDEN));
         drag_down();assert(lv_lib_sheet_is_home(sheet));
-        svc_settings_action_set(SVC_GESTURE_KEY_DOUBLE,SVC_ACTION_DELETE_IMAGE);
+        for(int gesture=0;gesture<SVC_GESTURE_COUNT;gesture++) svc_settings_action_set(gesture,gesture);
     }
     /* 逐一执行三种输入的全部动作，验证重映射真正改变主页行为。 */
     for(int gesture=0;gesture<SVC_GESTURE_COUNT;gesture++) for(int action=0;action<SVC_ACTION_COUNT;action++) {
@@ -770,6 +789,16 @@ int main(void)
     assert(lv_i18n_get_lang()==LV_I18N_LANG_JA);
     language_save_fails=false;
     tap_text("简体中文");
+    touch(30,233,true); touch(110,233,true); tick(100);
+    assert(find_text(host(),"English")); /* 过阈值但未松手，不应导航。 */
+    test_round_snapshot("build/ui_tests/back-elastic-left.bmp");
+    touch(36,233,true); touch(36,233,false); tick(500);
+    assert(find_text(host(),"English")); /* 拖回后取消。 */
+    touch(436,233,true); touch(350,233,true); tick(100);
+    test_round_snapshot("build/ui_tests/back-elastic-right.bmp");
+    touch(350,233,false); tick(500);
+    assert(find_text(host(),"版本信息"));
+    tap_text("语言设置");
     swipe_horizontal(360,100,240);
     assert(find_text(host(),"版本信息"));
     lv_obj_t *settings_list=lv_obj_get_parent(lv_obj_get_parent(find_text(host(),"版本信息")));
@@ -777,7 +806,9 @@ int main(void)
     for(int y=350;y>=190;y-=20) touch(260,y,true);
     touch(360,190,true); /* 已经锁定竖轴后，横向偏移不得变成 Back。 */
     touch(360,190,false); tick(600);
-    assert(find_text(host(),"TODO") && !find_text(host(),"TODO 05"));
+    assert(!find_text(host(),"TODO"));
+    assert(lv_obj_get_scroll_y(settings_list)>0);
+    assert(find_text(host(),"恢复出厂设置"));
     assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     lv_obj_scroll_to_y(settings_list,0,LV_ANIM_OFF); tick(100);
     tap_text("恢复出厂设置");

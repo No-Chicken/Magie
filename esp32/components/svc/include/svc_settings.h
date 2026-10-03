@@ -103,6 +103,9 @@ esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_a
  */
 esp_err_t svc_settings_reset(void);
 
+/** 一次保存全部手势为未绑定；保存失败保留运行时映射，其他设置不变。 */
+esp_err_t svc_settings_actions_clear(void);
+
 #ifdef __cplusplus
 }
 #endif

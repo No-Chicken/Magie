@@ -13,7 +13,7 @@
 #define TEXT_COLOR 0xEDF0F4
 #define SECONDARY_COLOR 0x999FA9
 
-typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS } settings_page_t;
+typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS, CLEAR } settings_page_t;
 static settings_page_t s_page;
 static lv_obj_t *s_list, *s_arc, *s_language_note, *s_error;
 static lv_obj_t *s_current[LV_I18N_LANG_COUNT];
@@ -21,7 +21,7 @@ static lv_timer_t *s_arc_timer;
 static int32_t s_settings_scroll;
 static const ui_menu_view_t *s_pending_view;
 static const ui_menu_view_t reset_view;
-static const ui_menu_view_t interaction_view, action_view;
+static const ui_menu_view_t interaction_view, action_view, clear_view;
 static svc_settings_gesture_t s_gesture;
 static lv_obj_t *s_action_current[SVC_ACTION_COUNT];
 static const lv_i18n_key_t gesture_names[SVC_GESTURE_COUNT] = {
@@ -204,16 +204,6 @@ static esp_err_t settings_build(lv_obj_t *parent)
     language_refresh();
     settings_row(LV_I18N_SETTINGS_INTERACTION, UI_ICON_INTERACTION, 0x83C7BA, &interaction_view);
     settings_row(LV_I18N_SETTINGS_RESET, UI_ICON_RESTORE, 0xE6C274, &reset_view);
-    for (unsigned i = 1; i <= 1; ++i) {
-        row = panel(s_list, 84, true);
-        lv_obj_t *symbol = icon(row, UI_ICON_INFO, 0x8994A4, &ui_font_settings48);
-        lv_obj_align(symbol, LV_ALIGN_LEFT_MID, 17, 0);
-        lv_obj_t *label = ui_label(row, "");
-        lv_label_set_text(label, "TODO");
-        ui_apply_font(label, UI_FONT_ROLE_MENU_ITEM);
-        lv_obj_set_style_text_color(label, lv_color_hex(TEXT_COLOR), 0);
-        lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, 0);
-    }
     lv_obj_update_layout(s_list);
     lv_obj_scroll_to_y(s_list, s_settings_scroll, LV_ANIM_OFF);
     scroll_changed(NULL);
@@ -278,6 +268,11 @@ static esp_err_t interaction_build(lv_obj_t *parent)
     lv_obj_set_width(hint, lv_pct(100));
     lv_obj_set_style_text_color(hint, lv_color_hex(SECONDARY_COLOR), 0);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *clear = panel(s_list, 64, true);
+    lv_obj_add_event_cb(clear, open_view, LV_EVENT_CLICKED, (void *)&clear_view);
+    lv_obj_t *label = text(clear, LV_I18N_INTERACTION_CLEAR, UI_FONT_ROLE_BODY);
+    lv_obj_set_style_text_color(label, lv_color_hex(0xEF9B9B), 0);
+    lv_obj_center(label);
     return ESP_OK;
 }
 
@@ -286,7 +281,18 @@ static void action_refresh(void)
     svc_settings_action_t selected = svc_settings_action_get(s_gesture);
     for (unsigned i = 0; i < SVC_ACTION_COUNT; ++i) {
         if (!s_action_current[i]) continue;
-        if (selected == i) lv_obj_remove_flag(s_action_current[i], LV_OBJ_FLAG_HIDDEN);
+        bool occupied = false;
+        if (i != SVC_ACTION_NONE) {
+            for (unsigned gesture = 0; gesture < SVC_GESTURE_COUNT; ++gesture)
+                if (gesture != (unsigned)s_gesture && svc_settings_action_get(gesture) == i)
+                    occupied = true;
+        }
+        lv_i18n_key_t key = selected == i ? LV_I18N_SETTINGS_CURRENT : LV_I18N_INTERACTION_OCCUPIED;
+        lv_label_set_text(s_action_current[i], _(key));
+        ui_i18n_tag(s_action_current[i], key, UI_FONT_ROLE_CAPTION);
+        lv_obj_set_style_text_color(s_action_current[i],
+            lv_color_hex(selected == i ? SECONDARY_COLOR : 0xEF9B9B), 0);
+        if (selected == i || occupied) lv_obj_remove_flag(s_action_current[i], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_action_current[i], LV_OBJ_FLAG_HIDDEN);
     }
 }
@@ -321,6 +327,34 @@ static esp_err_t action_build(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_error, lv_color_hex(0xEF9B9B), 0);
     lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
     action_refresh();
+    return ESP_OK;
+}
+
+static void clear_clicked(lv_event_t *e)
+{
+    bool confirm = (bool)(intptr_t)lv_event_get_user_data(e);
+    if (!confirm) { lv_async_call(reset_cancel, NULL); return; }
+    if (svc_settings_actions_clear() != ESP_OK) {
+        lv_label_set_text(s_error, _(LV_I18N_SETTINGS_SAVE_FAILED));
+        return;
+    }
+    lv_async_call(reset_cancel, NULL);
+}
+
+static esp_err_t clear_build(lv_obj_t *parent)
+{
+    s_page = CLEAR;
+    ui_modal_t dialog = ui_modal_settings_confirm_create(parent,
+        LV_I18N_INTERACTION_CLEAR_TITLE, NULL, LV_I18N_INTERACTION_CLEAR_DETAIL,
+        LV_I18N_INTERACTION_CLEAR_CONFIRM, clear_clicked, clear_clicked, NULL);
+    lv_obj_remove_event_cb(dialog.primary, clear_clicked);
+    lv_obj_add_event_cb(dialog.primary, clear_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)true);
+    s_error = ui_label(dialog.root, "");
+    ui_apply_font(s_error, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_style_text_color(s_error, lv_color_hex(0xEF9B9B), 0);
+    lv_obj_set_width(s_error, 300);
+    lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_error, LV_ALIGN_TOP_MID, 0, 388);
     return ESP_OK;
 }
 
@@ -378,3 +412,5 @@ const ui_menu_view_t ui_menu_language_view = {.build=language_build, .destroy=de
 static const ui_menu_view_t reset_view = {.build=reset_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 static const ui_menu_view_t interaction_view = {.build=interaction_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 static const ui_menu_view_t action_view = {.build=action_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
+
+static const ui_menu_view_t clear_view = {.build=clear_build, .destroy=destroy, .notify=notify, .horizontal_back=true};

@@ -224,7 +224,7 @@ static bool capture_all(const char *dir)
     horizontal_swipe(360,100);
     if(!find_label(lv_screen_active(),_(LV_I18N_SETTINGS_VERSION))) return false;
     swipe(370,165);
-    if(!find_label(lv_screen_active(),"TODO") || !save("settings-scrolled")) return false;
+    if(find_label(lv_screen_active(),"TODO") || !find_label(lv_screen_active(),_(LV_I18N_SETTINGS_RESET)) || !save("settings-scrolled")) return false;
     swipe(165,400);
     lv_obj_t *reset_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_RESET));
     if(!reset_label) return false;

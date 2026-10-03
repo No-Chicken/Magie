@@ -338,6 +338,28 @@ esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_a
     return err;
 }
 
+esp_err_t svc_settings_actions_clear(void)
+{
+    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    int32_t value = 0;
+    for (unsigned i = 0; i < SVC_GESTURE_COUNT; ++i)
+        value |= (int32_t)SVC_ACTION_NONE << (i * 8);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err = ESP_OK;
+    if (value != s_actions) {
+        nvs_handle_t handle;
+        err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
+        if (err == ESP_OK) {
+            err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, value);
+            if (err == ESP_OK) err = nvs_commit(handle);
+            nvs_close(handle);
+        }
+        if (err == ESP_OK) s_actions = value;
+    }
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
 esp_err_t svc_settings_reset(void)
 {
     if (!s_ready) return ESP_ERR_INVALID_STATE;

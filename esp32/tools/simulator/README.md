@@ -22,7 +22,7 @@ cd C:\projects\program\lv_sim_win
 
 应用大厅左右拖动切换卡片；点击两侧封面切换，点击中央封面运行，中央封面长按600ms打开删除确认。大厅内容区向下拖动48px返回菜单，顶部横杠向下拖返回Home；斜向拖动不会触发点击。卡片吸附动画180ms，中心封面停稳后异步恢复210像素源图，拖动过程保留原图。
 
-设置页及语言页左右滑动返回上一级，按住顶部横杠向下拖返回 Home；设置列表上下滚动。语言选项为 English / 简体中文 / 日本語 / 한국어。恢复确认只将本进程的亮度、音量、语言复位，保留素材语义；无 NVS 或硬件写入。截图流程另外输出 `settings-pressed`、`settings-scrolled`、`language`、`factory-reset` 和 `language-pull-home`，并用实际 pointer 检查上述手势。
+设置页及语言页横滑时显示贴边弹性凸起（左侧 ›、右侧 ‹）；拖动超过 64px 后松手，收回动画结束再返回上一级，拖回或距离不足则取消。按住顶部横杠向下拖返回 Home；设置列表上下滚动。语言选项为 English / 简体中文 / 日本語 / 한국어。恢复确认只将本进程的亮度、音量、语言复位，保留素材语义；无 NVS 或硬件写入。截图流程另外输出 `settings-pressed`、`settings-scrolled`、`language`、`factory-reset` 和 `language-pull-home`，并用实际 pointer 检查上述手势。
 
 ## 给另一任务中的 AI
 

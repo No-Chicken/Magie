@@ -185,6 +185,22 @@ int main(void)
     CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
     for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==i);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
+    for (int failure=0;failure<3;failure++) {
+        open_error=failure==0?ESP_FAIL:0;
+        set_error=failure==1?ESP_FAIL:0;
+        commit_error=failure==2?ESP_FAIL:0;
+        CHECK(svc_settings_actions_clear()==ESP_FAIL);
+        for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==i);
+    }
+    open_error=set_error=commit_error=0;
+    int before_clear=commits;
+    CHECK(svc_settings_actions_clear()==ESP_OK && commits==before_clear+1);
+    reboot_service();
+    for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==SVC_ACTION_NONE);
+    CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
+    CHECK(!strcmp(svc_settings_language_get(),"en"));
+    before_clear=commits;
+    CHECK(svc_settings_actions_clear()==ESP_OK && commits==before_clear);
     CHECK(svc_settings_language_set("ko")==ESP_OK);
     brightness_error=ESP_FAIL;
     CHECK(svc_settings_reset()==ESP_OK); /* 保存已成功，硬件暂时失败不能谎报整个恢复失败。 */
@@ -195,6 +211,7 @@ int main(void)
     CHECK(svc_settings_language_set("zh")==ESP_ERR_INVALID_STATE);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
     CHECK(svc_settings_reset()==ESP_ERR_INVALID_STATE);
+    CHECK(svc_settings_actions_clear()==ESP_ERR_INVALID_STATE);
     puts("PASS four languages and reset defaults, NVS failures, pending persist and cold-start readback");
     return 0;
 }
