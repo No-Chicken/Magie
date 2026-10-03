@@ -24,6 +24,7 @@ void svc_apps_test_start(void);
 #include "svc_apps_recovery.h"
 #include "svc_ota.h"
 #include "tinyrt_manager.h"
+#include <math.h>
 #include "tinyrt_port.h"
 #include "tinyrt_trust.h"
 #include "tinyrt_aot_profile.h"
@@ -846,6 +847,9 @@ static void *worker(void *unused) {
     int64_t tick_deadline = 0;
     uint32_t clock_session = 0;
     uint32_t key_session = 0;
+    uint32_t motion_session = 0, motion_sample = 0;
+    int64_t motion_deadline = 0;
+    bool motion_seen = false;
     bool key_previous = false, key_armed = false;
     for (;;) {
         sync_epoch(&epoch);
@@ -861,6 +865,10 @@ static void *worker(void *unused) {
         }
         request_t *r = NULL;
         uint32_t wait_ms=running_session ? svc_apps_clock_wait(esp_timer_get_time(),tick_deadline) : 20;
+        if (running_session && (tinyrt_manager_input_events(manager)&128u)) {
+            uint32_t motion_wait=svc_apps_clock_wait(esp_timer_get_time(),motion_deadline);
+            if (motion_wait<wait_ms) wait_ms=motion_wait;
+        }
         xSemaphoreTake(lock, portMAX_DELAY);
         if (input_queue.count) wait_ms=0;
         xSemaphoreGive(lock);
@@ -962,6 +970,22 @@ static void *worker(void *unused) {
             key_previous = pressed;
         } else key_session = 0;
         int64_t t = esp_timer_get_time();
+        if (motion_session!=running_session) {
+            motion_session=running_session; motion_seen=false; motion_deadline=t;
+        }
+        if (running_session && (tinyrt_manager_input_events(manager)&128u) && t>=motion_deadline) {
+            motion_deadline=t+34000;
+            app_motion_t sample;
+            if (app_snapshot_motion_get(&sample)==ESP_OK &&
+                (!motion_seen || sample.timestamp_ms!=motion_sample) &&
+                (uint32_t)((uint32_t)(t/1000)-sample.timestamp_ms)<=100u &&
+                isfinite(sample.accel_x) && isfinite(sample.accel_y) && isfinite(sample.accel_z) &&
+                fabsf(sample.accel_x)<=16.0f && fabsf(sample.accel_y)<=16.0f && fabsf(sample.accel_z)<=16.0f) {
+                motion_sample=sample.timestamp_ms; motion_seen=true;
+                event_owner(7,(int32_t)lroundf(sample.accel_x*1000.0f),
+                    (int32_t)lroundf(sample.accel_y*1000.0f),(int32_t)lroundf(sample.accel_z*1000.0f));
+            }
+        }
         if (clock_session!=running_session) {
             clock_session=running_session;
             tick_deadline=svc_apps_clock_next(t,tinyrt_manager_clock_interval_ms(manager));
