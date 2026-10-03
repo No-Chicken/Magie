@@ -2,7 +2,7 @@
 
 基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75** 硬件的 LVGL 应用骨架。分层清晰、自主可控，**不依赖 Waveshare 的整块 BSP**——板级代码自己写，屏驱用 Espressif 官方组件，触摸驱动本地维护。多任务、i18n 多语言、多板/多芯片可移植。
 
-TinyRT 外部应用入口为“应用大厅”：点击 `+` 开启蓝牙接收，电脑运行 `python tools/apps_push.py path/to/app.trpkg` 安装签名包，返回大厅后点击运行。番茄钟是 `tinyrt-sdk` 中的独立 Wasm 示例；`tinyrt` 与 `tinyrt-sdk` 使用固定提交的 submodule。当前采用专用包库与 ESP-IDF NVS 状态存储，尚无通用应用文件系统。配置、容量、测试和当前边界见 [应用大厅说明](tools/APPS_TESTING.md)。
+TinyRT 外部应用入口为“应用大厅”：点击 `+` 开启蓝牙接收，电脑运行 `python tools/apps_push.py path/to/app.trpkg` 安装签名包，返回大厅后点击运行。Flappy Bird 圆屏飞行游戏是 `tinyrt-sdk` 中当前唯一独立 Wasm 示例；`tinyrt` 与 `tinyrt-sdk` 使用固定提交的 submodule。当前采用专用包库与 ESP-IDF NVS 状态存储，尚无通用应用文件系统。配置、容量、测试和当前边界见 [应用大厅说明](tools/APPS_TESTING.md)。
 
 运行时默认使用计量解释器；显式启用的 ESP32-S3 AOT 配置使用固定上游源码自建工具链，要求内存/栈边界与循环终止检查，并按目标、兼容 ID 和签名授权选择后端。固件 profile、可信打包和干净开发镜像见 [交付说明](tools/TINYRT_DEVELOPER_RELEASE.md)，实机数据见 [验证记录](tools/TINYRT_VALIDATION_20261001.md)。
 

@@ -4,7 +4,7 @@
 # app_bridge 用于广播设置和素材变化，不依赖 svc，依赖方向无环。
 idf_component_register(
     SRCS "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c" "svc_apps.c" "svc_apps_receive.c" "svc_apps_test.c" "svc_apps_recovery.c"
-         "svc_apps_runtime_profile.c" "svc_apps_wire.c"
+         "svc_apps_audio.c" "svc_apps_runtime_profile.c" "svc_apps_wire.c"
     INCLUDE_DIRS "include"
     # "." 是给 svc_assets_internal.h 的：sink 只在 svc 内部从 svc_assets 传到
     # svc_ota，不进公开的 include/。

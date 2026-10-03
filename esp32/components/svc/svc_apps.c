@@ -17,6 +17,7 @@ void svc_apps_test_start(void);
 #include "freertos/semphr.h"
 #include "svc_apps_internal.h"
 #include "svc_apps_clock.h"
+#include "svc_apps_audio.h"
 #include "svc_apps_input_queue.h"
 #include "svc_apps_wire.h"
 #include "svc_apps_mobile_policy.h"
@@ -731,6 +732,12 @@ static void *worker(void *unused) {
         e = tinyrt_manager_open(&io, &verifier, &storage, &manager);
     if (e == TINYRT_OK)
         e = tinyrt_manager_set_execution_guard(manager, tinyrt_esp_execution_guard_config(execution_guard));
+    if (e == TINYRT_OK) {
+        tinyrt_manager_audio_t audio={0};
+        if(svc_apps_audio_init(&audio)==TINYRT_OK)
+            e=tinyrt_manager_set_audio(manager,&audio);
+        else ESP_LOGW(TAG,"audio unavailable; application sound will be skipped");
+    }
     xSemaphoreTake(lock, portMAX_DELAY);
     snapshot.ready = e == TINYRT_OK;
     snapshot.notice = e == TINYRT_OK && svc_apps_recovery_recovered()

@@ -149,7 +149,7 @@ def validate_package(blob, record):
             "invalid old package payload ranges")
     require(version == record["version"] and app_id(blob[56:88]) == record["app_id"],
             "old package identity does not match directory")
-    require(abi == 1 and permissions <= 15 and 1 <= pages <= 16 and 1 <= budget <= 100000,
+    require(abi == 1 and permissions <= 31 and 1 <= pages <= 16 and 1 <= budget <= 100000,
             "unsupported old package ABI/policy")
     canonical_string(blob[88:152], "utf-8", "package title")
     require(blob[184:192] == b"\0" * 8 and blob[256:264] == b"\0asm\1\0\0\0",

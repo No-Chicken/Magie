@@ -2,7 +2,7 @@
 
 当前固件与SDK版本为0.1.0，包格式、store与BLE schema均为1；这是公开开发钥的开发预览。factory/SDK/编译器附件尚待人工体验验收后发布，当前使用源码或已核验本地产物。旧内部包和目录需重建，不能直接安装或复制到当前媒体。
 
-从 `esp32` 目录运行下列命令。固件需先集成 TinyRT 并配置应用签名公钥；不配置公钥时不接受应用安装。核心与 SDK 分别固定在 `tinyrt`、`tinyrt-sdk` Git submodule，番茄钟源码与打包说明见 [SDK 示例](../tinyrt-sdk/examples/pomodoro/README.md)。应用业务编译为独立 Wasm 包，不编入宿主固件。
+从 `esp32` 目录运行下列命令。固件需先集成 TinyRT 并配置应用签名公钥；不配置公钥时不接受应用安装。核心与 SDK 分别固定在 `tinyrt`、`tinyrt-sdk` Git submodule，Flappy Bird 源码与打包说明见 [SDK 示例](../tinyrt-sdk/examples/flappy/README.md)。应用业务编译为独立 Wasm 包，不编入宿主固件。
 
 首次人工验收需先部署支持应用大厅、且信任包签名公钥的宿主固件。当前设备运行哪个构建、是否完成恢复，以对应实机报告为准。固件部署与下面的子应用安装是两个步骤；只传 `.trpkg` 不会给旧固件增加 TinyRT。部署完成后，同一 ABI/能力范围内新增或更新子应用无需重刷宿主。完整架构与 UI 入口见 [中间层交接说明](../../docs/design/2026-10-01-tinyrt-handoff.md)。
 
@@ -25,7 +25,7 @@ python -m pip install bleak
 2. 在电脑运行下面的发送命令，把包路径换成收到的文件。只有一个设备广播时会自动选择；发现多个时脚本会要求指定地址，不替用户猜目标。
 3. 首次配对时，等待终端提示，再输入设备显示的六位码并回车。后续同一绑定电脑通常无需再次输入。请使用普通交互式 PowerShell 窗口。
 4. 等待终端最终输出 `"result": "installed"` 或 `"result": "already-installed"`。`PROGRESS` 到 100% 只代表字节传完；设备还须完成签名、Wasm 和目录检查，脚本再 QUERY 核对 app ID、版本、整包摘要与大小。
-5. 新安装成功、脚本确认并断连后，设备返回大厅并选中新应用。点击封面启动番茄钟，开始后应出现倒计时；顶部返回或未被Guest订阅的KEY短按结束实例，再次打开应以暂停状态恢复存档。
+5. 新安装成功、脚本确认并断连后，设备返回大厅并选中新应用。点击封面启动 Flappy Bird，点击游戏区域或短按 KEY1 起跳；顶部返回或 KEY1 长按结束实例，再次打开应恢复最高分。
 
 ```powershell
 python -X utf8 tools/apps_push.py "C:\Users\kingham\Downloads\my-app.trpkg"
@@ -34,16 +34,10 @@ python -X utf8 tools/apps_push.py "C:\Users\kingham\Downloads\my-app.trpkg"
 本地已经生成过的番茄钟包可这样发送；换机器需要按 SDK 示例先生成，因为构建产物未提交 Git：
 
 ```powershell
-python -X utf8 tools/apps_push.py tinyrt-sdk/examples/pomodoro/build/demo.pomodoro.trpkg
+python -X utf8 tools/apps_push.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
 ```
 
-可玩贪吃蛇包的生成方法见 [Snake 示例](../tinyrt-sdk/examples/snake/README.md)。生成后同样传输：
-
-```powershell
-python -X utf8 tools/apps_push.py tinyrt-sdk/examples/snake/build/demo.snake.trpkg
-```
-
-进入 Snake 后点击 START，方向按钮控制转弯，PAUSE 暂停，RESET 重开准备，顶部返回正常退出。最高分保存，再次打开从新局开始；它是独立 Wasm 子应用。
+进入 Flappy Bird 后点击游戏区域或短按 KEY1 起跳，穿过管道得分，碰撞后点击橙色 OK 重开。最高分保存，并播放飞行、过关、碰撞和下落音效。退出使用宿主顶部返回或 KEY1 长按。
 
 需要指定设备时：
 
@@ -71,7 +65,7 @@ python -X utf8 tools/apps_push.py "C:\Users\kingham\Downloads\my-app.trpkg" --ad
 ```powershell
 python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF list
 python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF storage
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.nes-maze
+python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
 python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF query "C:\Users\kingham\Downloads\my-app.trpkg"
 python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall "C:\Users\kingham\Downloads\my-app.trpkg"
 ```
@@ -117,7 +111,7 @@ python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall --app-
 
 ```powershell
 python -m pip install bleak
-python -X utf8 tools/apps_push.py tinyrt-sdk/examples/pomodoro/build/demo.pomodoro.trpkg
+python -X utf8 tools/apps_push.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
 ```
 
 首次需要按 SDK 说明编译并签名生成示例包；`build` 产物不进入源码库。Windows 自动请求配对，交互式输入设备显示码。其它平台通过系统配对代理处理认证。多设备同时出现时明确指定地址；`.pkg` 和 `.trpkg` 都按相同包头解析，扩展名不代表另一种格式。
@@ -149,9 +143,9 @@ python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall path/to/app.tr
 |---|---|
 | ![应用大厅](screenshots/app-hall.png) | ![接收页](screenshots/app-receive.png) |
 
-## NES 游戏与手机管理接口
+## 游戏与手机管理接口
 
-[原创 NES Maze 示例](../tinyrt-sdk/examples/nes-maze/README.md) 将 6502 CPU/PPU、24,592 字节原创 NROM 与触摸适配封装成独立 `demo.nes-maze.trpkg`，使用和番茄钟相同的安装脚本。没有将游戏写入宿主固件，不包含商业 ROM。实际性能证据以开发者交付记录为准；这不代表兼容全部 NES 卡带。
+旧 NES Maze 与其他旧 demo 已从 SDK 删除，历史板测结果仍保留在验收记录中；当前示例改为 [Flappy Bird](../tinyrt-sdk/examples/flappy/README.md)。
 
 手机/PC 可分页列出最多 16 个应用，`storage` 查看 Flash 和 RAM，`info` 查看标题、完整身份、签名 key ID 与权限，`uninstall --app-id` 先读取当前完整身份再删除。网站通过 `(app_id, version, sha256, key_id)` 匹配目录；签名者是否官方由网站受信目录判定，设备不信任自报“官方”标题。手机协议实现见 `app/src/protocol.ts`，当前只验证协议，未验收真实手机。
 
@@ -163,7 +157,7 @@ python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall path/to/app.tr
 
 ```powershell
 python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF runtime
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.nes-maze
+python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
 ```
 
 手机实现先读HELLO：bit6（64）表示PACKAGE_SECTIONS。当前格式1安装与详情查询需要此位，没有此位直接提示宿主不支持。声明该位的固件提供 `RUNTIME_INFO=0x1B`：空请求、136 字节回复，包含实际启用的后端、目标、compat ID、选项摘要和源码提交；关闭AOT时所有AOT/profile字段为零；`package_formats`只报格式1位（1）。
@@ -172,7 +166,7 @@ APP_INFO只接受70字节schema1请求（`u16=1 + identity68`），返回248字�
 
 `selected_backend=1` 为 Wasm、2为 AOT；带 AOT 但回退 Wasm 时，`fallback_reason` 为1（禁用）、2（目标不同）或3（格式/compat 不同），界面应显示“兼容模式，性能降低”。安装成功和实际选择 AOT 是两件事，应查询详情确认。ESP32-S3 与 ESP32-S31 必须分别构建、校验和签名 AOT 产物；不能只改包内 CPU 名称复用机器码。当前固件 AOT 开关仅支持 ESP32-S3，S31 尚需独立移植和验收。
 
-当前 NES Maze `app.json` 为 version4，初始化时订阅 `input_events(0x38)`，支持按住方向、拖动换向、松开/取消清键；START/RESET 不连发。旧的仅 RELEASE 点击脚本仍可用。它要求宿主提供该新导入；旧 guest 没有订阅时仍只接收原有事件。v4 的 Wasm 构建、真实 WAMR 路线和 host 输入生命周期测试已通过；v3 历史统计与当前测试边界见 [SDK 测试说明](../tinyrt-sdk/tests/nes-maze/README.md)。v4应用的历史AOT包曾完成30分钟完整路径测量及20轮真实BLE循环，见[实机记录](TINYRT_VALIDATION_20261001.md#最终连续运行验收)，这些历史包使用旧内部布局，当前格式1需重建并单独验收；不把主机测试当作面板测量。
+旧 NES Maze 的性能测量仅属于历史版本；参见 [实机记录](TINYRT_VALIDATION_20261001.md#最终连续运行验收)。不能套用于当前 Flappy Bird。
 
 ## 存储边界
 
@@ -186,7 +180,7 @@ APP_INFO只接受70字节schema1请求（`u16=1 + identity68`），返回248字�
 
 板级适配严格检查八个显式分区及 16 MiB Flash。当前可变区间目录使用`TRDIR001`、format=1。旧三槽目录虽然使用同一magic与格式数字，其slot记录语义和包布局完全不兼容；core不提供旧解码器。必须备份、按部署方案清空包库并重新构建安装当前包，不能仅OTA固件完成迁移；先读 [迁移说明](TINYRT_MIGRATION.md)。干净固件交付见 [开发者验收](TINYRT_DEVELOPER_RELEASE.md)。
 
-番茄钟是 25 分钟工作/5 分钟休息的前台 demo。退出保存，重开暂停，重启保留最近存档；没有后台闹钟。SDK 的 `demo.pomodoro.fast` 为单独标记的 25 秒/5 秒测试包。
+Flappy Bird 使用应用 KV 保存最高分，正常离开时提交；当前包的桌面验证与真机验收状态见示例 README。
 
 KV 变化先留在实例 RAM，普通保存尝试按 manager 全局五秒合并，跨应用切换保留计时；正常退出强制提交。保存失败也消耗普通周期；故障实例不再调用 stop，丢弃未保存 RAM。正常停止、manager 重建和设备重启是限频例外，因此不承诺操作者频繁启停下的物理写入硬上限。正常调度下突然断电可能损失最近约五秒加调度延迟的变化；存储故障时没有这个时间保证。
 
