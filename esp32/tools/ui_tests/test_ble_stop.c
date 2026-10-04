@@ -36,6 +36,9 @@ typedef enum { eRunning, eSuspended } eTaskState;
 #define MALLOC_CAP_INTERNAL 1
 #define MALLOC_CAP_8BIT 2
 #define MALLOC_CAP_SPIRAM 4
+static size_t internal_free=64u*1024u,internal_largest=32u*1024u;
+static size_t heap_caps_get_free_size(unsigned caps) { (void)caps;return internal_free; }
+static size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps;return internal_largest; }
 static void heap_caps_print_heap_info(unsigned caps) { (void)caps; }
 #define ESP_LOGE(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
@@ -340,7 +343,7 @@ static void reset(void)
     join_task();
     if (task_release) gate_destroy(task_release);
     task_release=gate_create();
-    dynamic_heap_exhausted=false;
+    dynamic_heap_exhausted=false;internal_free=64u*1024u;internal_largest=32u*1024u;
     suspend_entered=suspend_release=NULL;
     set_task_suspended(false);
     CHECK(!port_initialized && !pending_task);
@@ -384,6 +387,19 @@ int main(void)
        mtx_init(&queue_lock,mtx_plain)!=thrd_success || mtx_init(&ota_lock,mtx_plain)!=thrd_success ||
        mtx_init(&operation_lock,mtx_plain)!=thrd_success || mtx_init(&lifecycle_lock,mtx_plain)!=thrd_success ||
        cnd_init(&queue_condition)!=thrd_success)return 2;
+    reset();internal_free=37955;internal_largest=24576;
+    CHECK(ble_ota_start(sinks)==ESP_ERR_NO_MEM && initialized==0 && !s_enabled && !s_port_stopped && !s_host_task_handle);
+    CHECK(ble_ota_stop()==ESP_OK && initialized==0 && !port_initialized);
+    internal_free=44u*1024u-1;internal_largest=11776;
+    CHECK(ble_ota_start(sinks)==ESP_ERR_NO_MEM && initialized==0 && !s_enabled);
+    internal_free=44u*1024u;internal_largest=11776;
+    CHECK(ble_ota_start(sinks)==ESP_OK && initialized==1 && s_enabled);
+    /* Idempotent start does not reject a running controller's smaller free heap. */
+    internal_free=1;internal_largest=1;
+    CHECK(ble_ota_start(sinks)==ESP_OK && initialized==1);
+    CHECK(ble_ota_stop()==ESP_OK && !port_initialized);
+    puts("PASS controller budget failure leaves no owner/port and retries after memory recovery");
+
     reset(); dynamic_heap_exhausted=true;
     CHECK(ble_ota_start(sinks)==ESP_OK);
     CHECK(ble_ota_stop()==ESP_OK && task_deleted==1 && !task_is_suspended());

@@ -26,6 +26,7 @@ if(CMAKE_BUILD_EARLY_EXPANSION)
  set(WAMR_ROOT_DIR "${WAMR_SOURCE_DIR}")
 endif()
 idf_component_register(SRCS ${WAMR_RUNTIME_LIB_SOURCE} "${TINYRT_ROOT}/runtime/wasm/tinyrt_runtime.c"
+ "${TINYRT_ROOT}/runtime/gfx/tinyrt_gfx.c"
  "${TINYRT_ROOT}/ports/esp-idf/tinyrt_esp_execution_guard.c"
  INCLUDE_DIRS "${WAMR_ROOT_DIR}/core/iwasm/include" "${TINYRT_ROOT}/runtime/include" "${TINYRT_ROOT}/ports/esp-idf"
  REQUIRES pthread lwip esp_timer esp_mm esp_psram)

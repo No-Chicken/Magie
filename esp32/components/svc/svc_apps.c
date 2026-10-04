@@ -39,7 +39,7 @@ void svc_apps_test_start(void);
 /* One pthread owns all Flash, KV and WAMR calls. BLE waits on bounded RPCs;
  * UI only posts work and copies bounded snapshots. Timed-out RPCs retain
  * worker ownership until completion, never a pointer into a caller stack. */
-enum { CMD_MGMT = 1, CMD_BEGIN, CMD_WRITE, CMD_FINISH, CMD_ABORT, CMD_LAUNCH, CMD_TOUCH, CMD_UNINSTALL, CMD_COVER_LOAD, CMD_MOBILE_RESPONSE };
+enum { CMD_MGMT = 1, CMD_BEGIN, CMD_WRITE, CMD_FINISH, CMD_ABORT, CMD_LAUNCH, CMD_TOUCH, CMD_UNINSTALL, CMD_COVER_LOAD, CMD_MOBILE_RESPONSE, CMD_TEST_MOTION };
 struct svc_apps_cover {
     atomic_uint refs;atomic_bool ready;
     tinyrt_package_id_t app;
@@ -77,6 +77,11 @@ static bool remote_grant;
 static tinyrt_app_info_t remote_prepared;
 static uint32_t remote_deadline;
 static uint32_t running_session, running_permissions;
+static bool publish_pending;
+#if CONFIG_TINYRT_TEST_CONSOLE
+static bool test_motion_enabled;
+static int32_t test_motion_mg[3];
+#endif
 static atomic_bool user_key_owned;
 static tinyrt_package_fallback_t running_fallback_reason;
 static svc_apps_input_queue_t input_queue;
@@ -220,6 +225,7 @@ static tinyrt_status_t stop_owner(void) {
     if (result != TINYRT_OK)
         ESP_LOGE(TAG, "stop checkpoint failed status=%d error=%s", result, tinyrt_manager_error(manager));
     running_session = 0;
+    publish_pending = false;
     atomic_store(&user_key_owned, false);
     running_permissions = 0;
     running_fallback_reason = TINYRT_PACKAGE_FALLBACK_NONE;
@@ -300,7 +306,11 @@ static bool publish_current(uint32_t session, tinyrt_frame_t **frame) {
     bool current = desired_session == session;
     bool frame_published = false;
     if (current) {
-        if ((*frame)->count) frame_published = app_frame_publish_swap(session, frame) == ESP_OK;
+        if ((*frame)->count) {
+            esp_err_t result = app_frame_publish_swap(session, frame);
+            frame_published = result == ESP_OK;
+            publish_pending = result == ESP_ERR_INVALID_STATE;
+        }
         snapshot.session = session;
         snapshot.state = SVC_APPS_RUNNING;
         snapshot.fallback_reason = running_fallback_reason;
@@ -398,12 +408,16 @@ static tinyrt_status_t launch_current(const tinyrt_package_id_t *id, uint32_t se
 static void event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
     if (!running_session || running_session != desired())
         return;
+    if (publish_pending) {
+        (void)publish_current(running_session, &work_frame);
+        if (publish_pending) return;
+    }
     if (((kind == 1 || kind >= 3) && !(running_permissions & TINYRT_PERMISSION_INPUT)) ||
         (kind == 2 && !(running_permissions & TINYRT_PERMISSION_CLOCK)))
         return;
     if (kind>=3 && !(tinyrt_manager_input_events(manager)&(1u<<kind)))return;
 #if CONFIG_TINYRT_TEST_CONSOLE
-    if (kind != 2)
+    if (kind != 2 && kind != 7)
         ESP_LOGI("APP_INPUT", "deliver session=%lu kind=%ld x=%ld y=%ld",
                  (unsigned long)running_session, (long)kind, (long)x, (long)y);
 #endif
@@ -773,6 +787,9 @@ static tinyrt_status_t clear(void *c, const char *id) {
     (void)c;
     return tinyrt_port_kv_clear(id);
 }
+#if CONFIG_TINYRT_PERFORMANCE
+static uint64_t perf_clock(void *ctx) { (void)ctx;return (uint64_t)esp_timer_get_time(); }
+#endif
 static uint32_t now(void *c) {
     (void)c;
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -820,6 +837,9 @@ static void *worker(void *unused) {
     tinyrt_manager_storage_t storage = {.load = load, .save = save, .clear = clear, .now_ms = now};
     if (e == TINYRT_OK)
         e = tinyrt_manager_open(&io, &verifier, &storage, &manager);
+#if CONFIG_TINYRT_PERFORMANCE
+    if (e == TINYRT_OK) e = tinyrt_manager_set_perf_clock(manager,NULL,perf_clock);
+#endif
     if (e == TINYRT_OK)
         e = tinyrt_manager_set_execution_guard(manager, tinyrt_esp_execution_guard_config(execution_guard));
     if (e == TINYRT_OK) {
@@ -859,6 +879,11 @@ static void *worker(void *unused) {
     int64_t motion_deadline = 0;
     bool motion_seen = false;
     bool key_previous = false, key_armed = false;
+#if CONFIG_TINYRT_PERFORMANCE
+    tinyrt_manager_perf_t perf_previous={0};
+    uint32_t perf_session=0;
+    int64_t perf_previous_us=0;
+#endif
     for (;;) {
         sync_epoch(&epoch);
         if(remote_grant && (!svc_apps_owns_ble() || (int32_t)((uint32_t)(esp_timer_get_time()/1000)-remote_deadline)>=0)) {
@@ -870,6 +895,16 @@ static void *worker(void *unused) {
         if (running_session && running_session != desired()) {
             e = stop_owner();
             state(e == TINYRT_OK ? SVC_APPS_READY : SVC_APPS_FAILED, e);
+        }
+        /* Preserve queued legacy taps as well as pointer edges while a
+         * dependent frame awaits its predecessor. Session changes above
+         * still stop immediately and release the blocked frame. */
+        if (publish_pending && running_session) {
+            (void)publish_current(running_session, &work_frame);
+            if (publish_pending) {
+                vTaskDelay(pdMS_TO_TICKS(2));
+                continue;
+            }
         }
         request_t *r = NULL;
         uint32_t wait_ms=running_session ? svc_apps_clock_wait(esp_timer_get_time(),tick_deadline) : 20;
@@ -936,6 +971,12 @@ static void *worker(void *unused) {
                     if (r->session == running_session)
                         event_owner(1, r->x, r->y, 0);
                     break;
+#if CONFIG_TINYRT_TEST_CONSOLE
+                case CMD_TEST_MOTION:
+                    test_motion_enabled = r->length == sizeof(test_motion_mg);
+                    if (test_motion_enabled) memcpy(test_motion_mg, r->data, sizeof(test_motion_mg));
+                    break;
+#endif
                 case CMD_UNINSTALL:
                     e = uninstall_request_owner(r);
                     break;
@@ -956,6 +997,13 @@ static void *worker(void *unused) {
                 xSemaphoreGive(r->done);
             release(r);
         }
+        if (publish_pending && running_session) {
+            (void)publish_current(running_session, &work_frame);
+            if (publish_pending) {
+                vTaskDelay(pdMS_TO_TICKS(2));
+                continue;
+            }
+        }
         /* Short queue lock only; Guest execution remains on this owner thread.
          * Bound each batch so pointer traffic cannot starve clock events. */
         for(unsigned i=0;i<2;i++) {
@@ -965,6 +1013,13 @@ static void *worker(void *unused) {
             xSemaphoreGive(lock);
             if(!available)break;
             if(input.session==running_session)event_owner(input.kind,input.x,input.y,0);
+            if(publish_pending)break;
+        }
+        /* Keep remaining gesture and physical-key edges queued until the
+         * dependent frame has reached the UI; do not advance key history. */
+        if(publish_pending) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+            continue;
         }
         /* 使用 BSP 已消抖状态，绕过单击确认窗口。切应用时必须先松手，
          * 防止用于启动或退出的按压被新 Guest 当作游戏输入。 */
@@ -977,6 +1032,7 @@ static void *worker(void *unused) {
             if (key_armed && pressed != key_previous) event_owner(6, 1, pressed ? 1 : 0, 0);
             key_previous = pressed;
         } else key_session = 0;
+        if (publish_pending) continue;
         int64_t t = esp_timer_get_time();
         if (motion_session!=running_session) {
             motion_session=running_session; motion_seen=false; motion_deadline=t;
@@ -984,6 +1040,11 @@ static void *worker(void *unused) {
         if (running_session && (tinyrt_manager_input_events(manager)&128u) && t>=motion_deadline) {
             motion_deadline=t+34000;
             app_motion_t sample;
+#if CONFIG_TINYRT_TEST_CONSOLE
+            if (test_motion_enabled) {
+                event_owner(7,test_motion_mg[0],test_motion_mg[1],test_motion_mg[2]);
+            } else
+#endif
             if (app_snapshot_motion_get(&sample)==ESP_OK &&
                 (!motion_seen || sample.timestamp_ms!=motion_sample) &&
                 (uint32_t)((uint32_t)(t/1000)-sample.timestamp_ms)<=100u &&
@@ -994,6 +1055,7 @@ static void *worker(void *unused) {
                     (int32_t)lroundf(sample.accel_y*1000.0f),(int32_t)lroundf(sample.accel_z*1000.0f));
             }
         }
+        if (publish_pending) continue;
         if (clock_session!=running_session) {
             clock_session=running_session;
             tick_deadline=svc_apps_clock_next(t,tinyrt_manager_clock_interval_ms(manager));
@@ -1002,6 +1064,24 @@ static void *worker(void *unused) {
             event_owner(2, 0, 0, (int32_t)(t / 1000));
             tick_deadline=svc_apps_clock_next(esp_timer_get_time(),tinyrt_manager_clock_interval_ms(manager));
         }
+#if CONFIG_TINYRT_PERFORMANCE
+        if(perf_session!=running_session) {
+            perf_session=running_session;perf_previous_us=t;
+            tinyrt_manager_perf(manager,&perf_previous);
+        }
+        if(running_session&&t-perf_previous_us>=10000000) {
+            tinyrt_manager_perf_t current;
+            tinyrt_manager_perf(manager,&current);
+            ESP_LOGI("APP_GUEST","window_us=%llu event_us=%llu render_us=%llu event_calls=%lu render_calls=%lu gfx_resource_bytes=%lu",
+                (unsigned long long)(t-perf_previous_us),
+                (unsigned long long)(current.event_us-perf_previous.event_us),
+                (unsigned long long)(current.render_us-perf_previous.render_us),
+                (unsigned long)(current.event_calls-perf_previous.event_calls),
+                (unsigned long)(current.render_calls-perf_previous.render_calls),
+                (unsigned long)tinyrt_gfx_memory_used());
+            perf_previous=current;perf_previous_us=t;
+        }
+#endif
     }
     return NULL;
 }
@@ -1275,6 +1355,17 @@ esp_err_t svc_apps_touch(uint32_t session, int32_t x, int32_t y) {
     }
     return ESP_OK;
 }
+#if CONFIG_TINYRT_TEST_CONSOLE
+esp_err_t svc_apps_test_motion(bool enabled,int32_t x,int32_t y,int32_t z) {
+    if (!queue || x < -16000 || x > 16000 || y < -16000 || y > 16000 || z < -16000 || z > 16000)
+        return ESP_ERR_INVALID_ARG;
+    int32_t values[3] = {x,y,z};
+    request_t *r = request_new(CMD_TEST_MOTION,values,enabled?sizeof(values):0,false);
+    if (!r) return ESP_ERR_NO_MEM;
+    if (xQueueSend(queue,&r,0)!=pdTRUE) { release(r);return ESP_ERR_TIMEOUT; }
+    return ESP_OK;
+}
+#endif
 esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y) {
     if(!lock||!session||(kind!=1&&kind!=3&&kind!=4&&kind!=5&&kind!=6))return ESP_ERR_INVALID_ARG;
     if(kind==6 && (x!=1||(y!=0&&y!=1)))return ESP_ERR_INVALID_ARG;

@@ -12,3 +12,6 @@ void ui_app_draw_frame(lv_obj_t *canvas, const tinyrt_frame_t *frame,
  * 其余命令仍按原顺序绘制，保留覆盖关系。借用期与完整重绘相同。 */
 void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
                               int32_t width, int32_t height, const lv_area_t *region);
+
+bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
+                              int32_t width,int32_t height,bool force_full);

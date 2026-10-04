@@ -1,6 +1,11 @@
 #include "ui_app_draw.h"
+#include "ui_app_draw_rows.h"
 #include "ui_fonts.h"
+#include "app_perf.h"
+#include "app_frame.h"
+#include "tinyrt_gfx.h"
 #include <string.h>
+#include <stdlib.h>
 
 static const lv_font_t *text_font(int32_t px)
 {
@@ -85,6 +90,121 @@ static uint32_t covered_prefix(const tinyrt_frame_t *frame, int32_t width, int32
     return first;
 }
 
+/* 保留 LVGL 单一面板生产者；原生条带写入画布后由 LVGL 合成系统覆盖层。 */
+static void native_text(void *ctx,uint16_t *pixels,uint32_t stride,uint32_t width,
+                        uint32_t height,uint32_t y,uint32_t rows,
+                        const tinyrt_gfx_text_t *text,const char *value,
+                        const tinyrt_gfx_damage_t *clip,uint32_t scale)
+{
+    (void)height;
+    char owned_text[64];
+    uint32_t length=LV_MIN(text->length,63u);
+    memcpy(owned_text,value,length);owned_text[length]=0;
+    value=owned_text;
+    lv_draw_buf_t buf;
+    lv_draw_buf_init(&buf,width,rows,LV_COLOR_FORMAT_RGB565,stride*2,pixels,stride*2*rows);
+    lv_layer_t layer;
+    lv_layer_init(&layer);
+    layer.color_format=LV_COLOR_FORMAT_RGB565;
+    layer.draw_buf=&buf;
+    layer.buf_area=(lv_area_t){0,(int32_t)y,(int32_t)width-1,(int32_t)(y+rows)-1};
+    layer._clip_area=(lv_area_t){clip->x,clip->y,clip->x+clip->w-1,clip->y+clip->h-1};
+    lv_area_t box={text->x*(int32_t)scale,text->y*(int32_t)scale,
+                   (text->x+text->w)*(int32_t)scale-1,(text->y+text->h)*(int32_t)scale-1};
+    /* 旧 TEXT 不裁掉字体行高；TEXT_BOX 和新文本记录严格裁剪到指定框。 */
+    if(text->align&0x80000000u)box.y2=(int32_t)(y+rows)-1;
+    layer._clip_area.x1=LV_MAX(layer._clip_area.x1,LV_MAX(box.x1,0));
+    layer._clip_area.x2=LV_MIN(layer._clip_area.x2,LV_MIN(box.x2,(int32_t)width-1));
+    layer._clip_area.y1=LV_MAX(layer._clip_area.y1,LV_MAX(box.y1,(int32_t)y));
+    layer._clip_area.y2=LV_MIN(layer._clip_area.y2,LV_MIN(box.y2,(int32_t)(y+rows)-1));
+    if(layer._clip_area.x1>layer._clip_area.x2 || layer._clip_area.y1>layer._clip_area.y2)return;
+    layer.phy_clip_area=layer._clip_area;
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.font=text_font((int32_t)(text->font_px*scale));
+    uint32_t color=text->color;
+    d.color=(color&0x80000000u) ? lv_color_hex(color&0xffffffu) :
+        lv_color_make((uint8_t)(((color>>11)&31)*255/31),
+                          (uint8_t)(((color>>5)&63)*255/63),(uint8_t)((color&31)*255/31));
+    d.text=value;d.text_local=1;d.flag=LV_TEXT_FLAG_EXPAND;
+    lv_point_t size;
+    lv_text_get_size(&size,value,d.font,0,0,LV_COORD_MAX,LV_TEXT_FLAG_EXPAND);
+    int32_t x=text->x*(int32_t)scale,w=text->w*(int32_t)scale;
+    uint32_t align=text->align&0x7fffffffu;
+    if(align==1)x+=(w-size.x)/2;else if(align==2)x+=w-size.x;
+    int32_t ty=text->y*(int32_t)scale+(text->h*(int32_t)scale-(int32_t)d.font->line_height)/2;
+    if(text->align&0x80000000u)ty=text->y*(int32_t)scale;
+    lv_area_t area={x,ty,x+size.x-1,ty+(int32_t)d.font->line_height-1};
+    lv_draw_label(&layer,&d,&area);
+    layer.all_tasks_added=true;
+    while(layer.draw_task_head) {
+        lv_draw_dispatch_wait_for_request();
+        if(!lv_draw_dispatch_layer((lv_display_t *)ctx,&layer)) {
+            lv_draw_wait_for_finish();lv_draw_dispatch_request();
+        }
+    }
+}
+bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32_t width,int32_t height,bool force_full)
+{
+    lv_draw_buf_t *buf=lv_canvas_get_draw_buf(canvas);
+    if(!buf || buf->header.cf!=LV_COLOR_FORMAT_RGB565)return false;
+    lv_area_t dirty={0,0,width-1,height-1};
+    if(frame->damage_count && !force_full) {
+        dirty=(lv_area_t){width,height,-1,-1};
+        for(uint32_t i=0;i<frame->damage_count;i++) {
+            const tinyrt_gfx_damage_t *d=&frame->damage[i];
+            dirty.x1=LV_MIN(dirty.x1,d->x);dirty.y1=LV_MIN(dirty.y1,d->y);
+            dirty.x2=LV_MAX(dirty.x2,d->x+d->w-1);dirty.y2=LV_MAX(dirty.y2,d->y+d->h-1);
+        }
+        dirty.x1=LV_MAX(dirty.x1,0);dirty.y1=LV_MAX(dirty.y1,0);
+        dirty.x2=LV_MIN(dirty.x2,width-1);dirty.y2=LV_MIN(dirty.y2,height-1);
+    }
+    if(dirty.x1>dirty.x2 || dirty.y1>dirty.y2)return false;
+    uint32_t region_width=(uint32_t)(dirty.x2-dirty.x1+1);
+    int64_t started=app_perf_now();
+    uint32_t strip_rows=32;
+    uint8_t *strip=app_frame_scratch_alloc_rows(buf->header.stride,&strip_rows);
+
+    int32_t first_changed=height,last_changed=-1;
+    uint32_t changed_rows=0;
+    /* 完整记录从条带底图重放，再逐行比较最终像素。默认 clear 不会把
+     * 未变化的行标成 dirty；透明增量则使用原画布作为底图。 */
+    for(int32_t y=dirty.y1;y<=dirty.y2;y+=(int32_t)strip_rows) {
+        uint32_t rows=(uint32_t)LV_MIN((int32_t)strip_rows,dirty.y2-y+1);
+        uint8_t *pixels=lv_draw_buf_goto_xy(buf,0,(uint32_t)y);
+        uint8_t *target=strip ? strip : pixels;
+        if(strip && (frame->gfx_flags&TINYRT_GFX_KEEP_PREVIOUS))
+            for(uint32_t row=0;row<rows;row++)
+                memcpy(strip+(size_t)row*buf->header.stride+(size_t)dirty.x1*2,
+                       pixels+(size_t)row*buf->header.stride+(size_t)dirty.x1*2,(size_t)region_width*2);
+        if(tinyrt_gfx_render_region(frame,(uint16_t *)target,buf->header.stride/2,(uint32_t)width,
+                                  (uint32_t)height,(uint32_t)dirty.x1,(uint32_t)y,region_width,rows,
+                                  native_text,lv_obj_get_display(canvas))) {
+            free(strip);return false;
+        }
+        if(!strip) {
+            first_changed=LV_MIN(first_changed,y);last_changed=y+(int32_t)rows-1;
+            changed_rows+=rows;continue;
+        }
+        uint8_t changed[32];
+        changed_rows+=ui_app_draw_commit_region_rows(pixels,strip,buf->header.stride,(uint32_t)dirty.x1,region_width,rows,changed);
+        for(uint32_t row=0;row<rows;row++) {
+            if(!changed[row])continue;
+            first_changed=LV_MIN(first_changed,y+(int32_t)row);
+            last_changed=y+(int32_t)row;
+        }
+    }
+    free(strip);
+    app_perf_sample(APP_PERF_NATIVE_STRIP,started,changed_rows*region_width*2);
+    if(last_changed<0)return true;
+    dirty.y1=first_changed;dirty.y2=last_changed;
+    lv_draw_buf_flush_cache(buf,&dirty);
+    lv_area_t coords;lv_obj_get_coords(canvas,&coords);
+    dirty.x1+=coords.x1;dirty.x2+=coords.x1;dirty.y1+=coords.y1;dirty.y2+=coords.y1;
+    lv_obj_invalidate_area(canvas,&dirty);
+    return true;
+}
+
 void ui_app_draw_frame(lv_obj_t *canvas, const tinyrt_frame_t *frame,
                        int32_t width, int32_t height)
 {
@@ -94,6 +214,7 @@ void ui_app_draw_frame(lv_obj_t *canvas, const tinyrt_frame_t *frame,
 void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
                               int32_t width, int32_t height, const lv_area_t *region)
 {
+    if(frame->gfx_bytes) { (void)ui_app_draw_native_frame(canvas,frame,width,height,false); return; }
     lv_layer_t layer;
     /* LVGL queues draw tasks until finish_layer: keep descriptor alive throughout. */
     lv_image_dsc_t image = {0};

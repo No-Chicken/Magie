@@ -1,3 +1,5 @@
+#include "../../components/ui/pages/apps/ui_app_draw.h"
+#include "tinyrt_gfx.h"
 #include "test_navigation.h"
 /* Real production UI navigation and idle handlers; service is the host double. */
 #include <stdio.h>
@@ -297,6 +299,11 @@ static void test_hall_delete(void)
     CHECK(!visible_text(lv_screen_active(),"Delete app?")&&has_text(lv_screen_active(),"Flappy Bird"));
     puts("PASS delete confirmation/cancel, stale identity, queue/worker failure retry, pending token, middle/last/only removal and retired page");
 }
+void simulator_management_watch(lv_obj_t *,esp_err_t);
+unsigned simulator_management_children(void);
+unsigned simulator_management_opens(void);
+unsigned simulator_management_closes(void);
+bool simulator_management_owned(void);
 void test_apps_hall(void)
 {
     lv_i18n_set_lang(LV_I18N_LANG_EN);
@@ -309,13 +316,45 @@ void test_apps_hall(void)
     CHECK(lv_lib_pm_register(&ui_page_app_install)==ESP_OK);
     CHECK(simulator_apps_snapshot_live()==0);
     lv_obj_t *scratch=lv_obj_create(NULL);
+    /* A rebuilt canvas receives a complete scene with only bottom-row damage. */
+    lv_obj_t *canvas=lv_canvas_create(scratch);
+    lv_draw_buf_t *pixels=lv_draw_buf_create(4,4,LV_COLOR_FORMAT_RGB565,LV_STRIDE_AUTO);
+    CHECK(pixels!=NULL);lv_canvas_set_draw_buf(canvas,pixels);
+    tinyrt_frame_t *raster=calloc(1,sizeof(*raster));CHECK(raster!=NULL);
+    const uint8_t clear_red[8]={TINYRT_GFX_CLEAR,0,8,0,0,0xf8,0,0};
+    memcpy(raster->gfx_records,clear_red,8);raster->gfx_bytes=8;raster->gfx_scale=1;
+    raster->damage_count=1;raster->damage[0]=(tinyrt_gfx_damage_t){0,3,4,1};
+    CHECK(ui_app_draw_native_frame(canvas,raster,4,4,true));
+    for(unsigned y=0;y<4;y++)for(unsigned x=0;x<4;x++)
+        CHECK(((uint16_t *)lv_draw_buf_goto_xy(pixels,0,y))[x]==0xf800);
+    raster->gfx_records[4]=0xe0;raster->gfx_records[5]=7;
+    raster->damage[0]=(tinyrt_gfx_damage_t){1,3,2,1};
+    CHECK(ui_app_draw_native_frame(canvas,raster,4,4,false));
+    for(unsigned y=0;y<4;y++)for(unsigned x=0;x<4;x++)
+        CHECK(((uint16_t *)lv_draw_buf_goto_xy(pixels,0,y))[x]==
+              ((y==3 && x>=1 && x<=2)?0x07e0:0xf800));
+    free(raster);lv_obj_delete(canvas);lv_draw_buf_destroy(pixels);
+
     for(unsigned nth=1;nth<=2;nth++) {
         simulator_apps_snapshot_fail(nth);
         CHECK(ui_menu_games_view.build(scratch)==ESP_ERR_NO_MEM);
         CHECK(simulator_apps_snapshot_live()==0);
         ui_menu_games_view.destroy();CHECK(simulator_apps_snapshot_live()==0);
     }
-    lv_obj_delete(scratch);simulator_apps_snapshot_fail(0);
+    simulator_apps_snapshot_fail(0);
+    for(unsigned attempt=0;attempt<2;attempt++) {
+        unsigned opens=simulator_management_opens(),closes=simulator_management_closes();
+        simulator_management_watch(scratch,attempt?ESP_ERR_NO_MEM:ESP_OK);
+        CHECK(ui_menu_games_view.build(scratch)==ESP_OK);
+        CHECK(simulator_management_opens()==opens+1 && simulator_management_children()==0);
+        CHECK(simulator_management_owned()==(attempt==0));
+        ui_menu_games_view.destroy();
+        CHECK(simulator_management_closes()==closes+1);
+        CHECK(!simulator_management_owned() && simulator_apps_snapshot_live()==0);
+        lv_obj_clean(scratch);
+    }
+    simulator_management_watch(NULL,ESP_OK);
+    lv_obj_delete(scratch);
     for(unsigned i=0;i<12;i++) {
         CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
         CHECK(simulator_apps_snapshot_live()==2);

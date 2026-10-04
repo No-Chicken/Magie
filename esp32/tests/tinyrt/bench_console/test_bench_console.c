@@ -44,6 +44,17 @@ static void vTaskDelete(void *p) { (void)p; }
 static int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,void *out)
 { (void)fn;(void)name;(void)stack;(void)arg;(void)priority;(void)out;return 1; }
 static unsigned long esp_get_free_heap_size(void) { return UINT32_MAX; }
+static unsigned launches;
+static unsigned removals;
+esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id,uint32_t *request)
+{ CHECK(!strcmp(id->app_id,"demo.wave-sim"));removals++;*request=84;return ESP_OK; }
+static unsigned motions;
+esp_err_t svc_apps_test_motion(bool enabled,int32_t x,int32_t y,int32_t z)
+{ (void)enabled;CHECK(x>=-16000&&x<=16000&&y>=-16000&&y<=16000&&z>=-16000&&z<=16000);motions++;return ESP_OK; }
+void tinyrt_frame_release(tinyrt_frame_t *frame) { (void)frame; }
+size_t tinyrt_gfx_memory_used(void) { return 0; }
+esp_err_t svc_apps_launch(const tinyrt_package_id_t *id,uint32_t *session)
+{ CHECK(!strcmp(id->app_id,"demo.wave-sim"));launches++;*session=42;return ESP_OK; }
 static size_t heap_caps_get_free_size(unsigned caps) { (void)caps;return UINT32_MAX; }
 static size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps;return UINT32_MAX; }
 static void heap_caps_register_failed_alloc_callback(void (*fn)(size_t,uint32_t,const char *)) { (void)fn; }
@@ -80,6 +91,17 @@ static uint32_t esp_rom_crc32_le(uint32_t crc,const uint8_t *p,uint32_t n)
 { (void)crc;(void)p;(void)n;return 0x12345678; }
 #define APP_EVT_TEST_APPS 1
 #define APP_EVT_BUTTON_SHORT 2
+#define APP_EVT_BUTTON_LONG 3
+typedef int svc_transfer_channel_t;
+typedef struct { int transport,state;bool connected; } svc_ota_status_t;
+static esp_err_t svc_ota_enable(void) { return ESP_OK; }
+static esp_err_t svc_ota_disable(void) { return ESP_OK; }
+static esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) { (void)channel;return ESP_OK; }
+static esp_err_t svc_ota_status_get(svc_ota_status_t *status) { memset(status,0,sizeof(*status));return ESP_OK; }
+bool svc_apps_user_key_owned(void) { return false; }
+static bool svc_ota_usb_poll(void) { return false; }
+static int svc_ota_usb_console_read(void *p,unsigned n,unsigned timeout) { return usb_serial_jtag_read_bytes(p,n,timeout); }
+static bool usb_serial_jtag_is_driver_installed(void) { return false; }
 static esp_err_t app_event_post(int evt,const void *p,size_t n)
 { (void)evt;(void)p;(void)n;return ESP_OK; }
 #include "console_under_test.h"
@@ -88,6 +110,22 @@ static void clear_output(void)
 { sent_len=0;captured_text[0]=0;writes=zero_writes=short_writes=0;always_zero=false;largest_write=0;now_us=0; }
 int main(void)
 {
+    fixture_snapshot.count=1;
+    memcpy(fixture_snapshot.apps[0].app.id.app_id,"demo.wave-sim",sizeof("demo.wave-sim"));
+    command("APP_TEST_LAUNCH demo.wave-sim",&fixture_frame,&fixture_snapshot);
+    CHECK(launches==1&&strstr(captured_text,"APP_TEST LAUNCH err=0 session=42")!=NULL);
+    command("APP_TEST_LAUNCH demo.missing",&fixture_frame,&fixture_snapshot);
+    CHECK(launches==1);
+    command("APP_TEST_REMOVE demo.wave-sim",&fixture_frame,&fixture_snapshot);
+    CHECK(removals==1&&strstr(captured_text,"APP_TEST REMOVE err=0 session=84")!=NULL);
+    command("APP_TEST_REMOVE demo.missing",&fixture_frame,&fixture_snapshot);
+    CHECK(removals==1);
+    command("APP_TEST_MOTION -1000 0 1000",&fixture_frame,&fixture_snapshot);
+    CHECK(motions==1);
+    command("APP_TEST_MOTION 16001 0 0",&fixture_frame,&fixture_snapshot);
+    CHECK(motions==1);
+    command("APP_TEST_MOTION off",&fixture_frame,&fixture_snapshot);
+    CHECK(motions==2);
     svc_apps_test_start();
     clear_output();log_busy=3;
     command("APP_TEST_BACK",&fixture_frame,&fixture_snapshot);

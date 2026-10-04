@@ -13,16 +13,68 @@ static tinyrt_frame_t *back, *ready, *front, *latest;
 static uint32_t owner, sequence, token_counter;
 static app_frame_lease_t borrowed;
 static bool notification_pending;
+static int64_t published_at;
 static bool valid(const tinyrt_frame_t *frame) {
     return frame && frame->count && frame->count <= TINYRT_FRAME_MAX_COMMANDS &&
-           frame->pixel_bytes <= sizeof(frame->pixels);
+           frame->pixel_bytes <= sizeof(frame->pixels) &&
+           frame->gfx_bytes <= sizeof(frame->gfx_records) && frame->damage_count <= 8;
 }
 static void copy_frame(tinyrt_frame_t *dst,const tinyrt_frame_t *src) {
+    tinyrt_frame_release(dst);
+    dst->gfx_bytes=src->gfx_bytes; dst->gfx_flags=src->gfx_flags;
+    dst->gfx_scale=src->gfx_scale; dst->damage_count=src->damage_count;
+    memcpy(dst->damage,src->damage,sizeof(dst->damage));
+    if(src->gfx_bytes) memcpy(dst->gfx_records,src->gfx_records,src->gfx_bytes);
+    dst->gfx_resources=src->gfx_resources;
+    tinyrt_gfx_resources_retain(dst->gfx_resources);
     dst->count = src->count;
     dst->pixel_bytes = src->pixel_bytes;
     memcpy(dst->commands,src->commands,src->count*sizeof(src->commands[0]));
     if (src->pixel_bytes) memcpy(dst->pixels,src->pixels,src->pixel_bytes);
 }
+#ifdef ESP_PLATFORM
+static void *scratch_internal_alloc(size_t bytes) {
+    const uint32_t caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+    /* 当前帧借用 SRAM，预留 16 KiB；它是 CPU 绘制缓冲，不改变面板 DMA 条带。 */
+    if(bytes<=SIZE_MAX-16384u && heap_caps_get_free_size(caps)>=bytes+16384u &&
+       heap_caps_get_largest_free_block(caps)>=bytes)return heap_caps_malloc(bytes,caps);
+    return NULL;
+}
+static void *scratch_psram_alloc(size_t bytes) {
+    void *scratch=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    app_perf_count(scratch?APP_PERF_SCRATCH_PSRAM:APP_PERF_SCRATCH_DIRECT,0);
+    return scratch;
+}
+#endif
+void *app_frame_scratch_alloc(size_t bytes) {
+#ifdef ESP_PLATFORM
+    void *scratch=scratch_internal_alloc(bytes);
+    if(scratch) { app_perf_count(APP_PERF_SCRATCH_INTERNAL,0);return scratch; }
+    return scratch_psram_alloc(bytes);
+#else
+    return calloc(1,bytes);
+#endif
+}
+void *app_frame_scratch_alloc_rows(uint32_t stride,uint32_t *rows) {
+    if(!rows || !stride || stride>UINT32_MAX/32u)return NULL;
+    *rows=32;
+#ifdef ESP_PLATFORM
+    void *scratch=scratch_internal_alloc((size_t)stride*32);
+    if(scratch) { app_perf_count(APP_PERF_SCRATCH_INTERNAL,0);return scratch; }
+    scratch=scratch_internal_alloc((size_t)stride*16);
+    if(scratch) {
+        *rows=16;app_perf_count(APP_PERF_SCRATCH_INTERNAL_16,0);return scratch;
+    }
+    scratch=scratch_internal_alloc((size_t)stride*8);
+    if(scratch) {
+        *rows=8;app_perf_count(APP_PERF_SCRATCH_INTERNAL_8,0);return scratch;
+    }
+    return scratch_psram_alloc((size_t)stride*32);
+#else
+    return calloc(32,stride);
+#endif
+}
+
 tinyrt_frame_t *app_frame_alloc(void) {
 #ifdef ESP_PLATFORM
     return heap_caps_calloc(1, sizeof(tinyrt_frame_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -42,6 +94,7 @@ esp_err_t app_frame_init(void) {
     lock = xSemaphoreCreateMutex();
     if (lock) return ESP_OK;
 failed:
+    tinyrt_frame_release(back); tinyrt_frame_release(ready); tinyrt_frame_release(front);
     free(back); free(ready); free(front);
     back = ready = front = NULL;
     return ESP_ERR_NO_MEM;
@@ -55,24 +108,45 @@ esp_err_t app_frame_deinit(void) {
     notification_pending = false;
     xSemaphoreGive(lock);
     vSemaphoreDelete(lock); lock = 0;
+    tinyrt_frame_release(back); tinyrt_frame_release(ready); tinyrt_frame_release(front);
     free(back); free(ready); free(front);
     back = ready = front = NULL;
     return ESP_OK;
 }
 tinyrt_frame_t *app_frame_back(void) { return back; }
 static void published(uint32_t session) {
+    published_at=app_perf_now();
     latest = ready;
     owner = session;
     if (++sequence == 0) ++sequence;
     app_perf_count(APP_PERF_PUBLISH,ready->pixel_bytes);
 }
+/* 未显示的独立帧可合并 damage；依赖前帧的增量命令必须等待消费。 */
+static bool dependent_frame(const tinyrt_frame_t *frame) {
+    return frame->gfx_bytes && (frame->gfx_flags&TINYRT_GFX_KEEP_PREVIOUS) &&
+           !(frame->gfx_flags&TINYRT_GFX_RECONSTRUCTIBLE);
+}
+static bool dependent_pending(uint32_t session,const tinyrt_frame_t *incoming) {
+    return owner==session && latest==ready &&
+           (dependent_frame(ready) || dependent_frame(incoming));
+}
+static void merge_pending_damage(uint32_t session,tinyrt_frame_t *frame) {
+    if(owner!=session || latest!=ready || !frame->gfx_bytes)return;
+    if(!ready->damage_count || !frame->damage_count) { frame->damage_count=0;return; }
+    for(uint32_t i=0;i<ready->damage_count;i++)tinyrt_gfx_damage_merge(frame,&ready->damage[i]);
+}
 esp_err_t app_frame_publish_swap(uint32_t session,tinyrt_frame_t **producer) {
     if (!lock || !session || !producer || !valid(*producer)) return ESP_ERR_INVALID_ARG;
+    int64_t wait_started=app_perf_now();
     xSemaphoreTake(lock,portMAX_DELAY);
+    app_perf_sample(APP_PERF_PUBLISH_WAIT,wait_started,0);
     if (*producer != back) { xSemaphoreGive(lock); return ESP_ERR_INVALID_STATE; }
+    if(dependent_pending(session,back)) { xSemaphoreGive(lock);return ESP_ERR_INVALID_STATE; }
+    merge_pending_damage(session,back);
     if (owner == session && latest == ready) app_perf_count(APP_PERF_SUPERSEDE,0);
     tinyrt_frame_t *previous = ready;
     ready = back; back = previous; *producer = back;
+    tinyrt_frame_release(back);
     published(session);
     xSemaphoreGive(lock);
     return ESP_OK;
@@ -82,7 +156,21 @@ void app_frame_publish(uint32_t session, const tinyrt_frame_t *frame) {
         return;
     xSemaphoreTake(lock, portMAX_DELAY);
     if (owner == session && latest == ready) app_perf_count(APP_PERF_SUPERSEDE,0);
+    /* Legacy diagnostic publisher cannot signal backpressure; dependent native
+     * updates use publish_swap and its explicit retry result. */
+    if(dependent_pending(session,frame)) { xSemaphoreGive(lock);return; }
+    uint32_t pending_count=0;
+    tinyrt_gfx_damage_t pending_damage[8];
+    bool pending=owner==session && latest==ready;
+    if(pending) {
+        pending_count=ready->damage_count;
+        memcpy(pending_damage,ready->damage,sizeof(pending_damage));
+    }
     copy_frame(ready,frame);
+    if(pending && ready->gfx_bytes) {
+        if(!pending_count || !ready->damage_count)ready->damage_count=0;
+        else for(uint32_t i=0;i<pending_count;i++)tinyrt_gfx_damage_merge(ready,&pending_damage[i]);
+    }
     published(session);
     xSemaphoreGive(lock);
 }
@@ -95,7 +183,9 @@ void app_frame_clear(void) {
 }
 esp_err_t app_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease) {
     if (!lock || !session || !lease) return ESP_ERR_INVALID_ARG;
+    int64_t wait_started=app_perf_now();
     xSemaphoreTake(lock,portMAX_DELAY);
+    app_perf_sample(APP_PERF_ACQUIRE_WAIT,wait_started,0);
     esp_err_t result = ESP_ERR_NOT_FOUND;
     if (borrowed.frame) result = ESP_ERR_INVALID_STATE;
     else if (owner == session && sequence != after) {
@@ -107,6 +197,7 @@ esp_err_t app_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *l
         borrowed = (app_frame_lease_t){front,owner,sequence,token_counter};
         *lease = borrowed;
         app_perf_count(APP_PERF_ACQUIRE,0);
+        app_perf_sample(APP_PERF_READY_WAIT,published_at,0);
         result = ESP_OK;
     }
     xSemaphoreGive(lock);

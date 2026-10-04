@@ -61,6 +61,7 @@ static bool diagnostic_reply(const char *format, ...) {
     tx_failures++;
     return false;
 }
+esp_err_t svc_apps_test_motion(bool enabled,int32_t x,int32_t y,int32_t z);
 static void failed_alloc(size_t size, uint32_t caps, const char *function) {
     portENTER_CRITICAL(&alloc_lock);
     failed_size = size; failed_caps = caps; failed_function = function; failed_count++;
@@ -69,7 +70,31 @@ static void failed_alloc(size_t size, uint32_t caps, const char *function) {
 static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t *s) {
     int32_t touch_x=0,touch_y=0,pointer_kind=0;
     svc_apps_snapshot_get(s);
-    if (!strcmp(line, "APP_TEST_PAIR"))
+    if (!strncmp(line, "APP_TEST_LAUNCH ", 16) || !strncmp(line,"APP_TEST_REMOVE ",16)) {
+        const char *id = line + 16;
+        bool remove=line[9]=='R';
+        esp_err_t err = ESP_ERR_NOT_FOUND;
+        uint32_t session = 0;
+        if (!*id || strchr(id, ' ') || strlen(id) >= sizeof(s->apps[0].app.id.app_id))
+            err = ESP_ERR_INVALID_ARG;
+        else for (unsigned i = 0; i < s->count; i++) {
+            if (!strcmp(id, s->apps[i].app.id.app_id)) {
+                err = remove ? svc_apps_uninstall(&s->apps[i].app.id,&session)
+                             : svc_apps_launch(&s->apps[i].app.id, &session);
+                break;
+            }
+        }
+        diagnostic_reply("APP_TEST %s err=%d session=%lu\n",remove?"REMOVE":"LAUNCH", err, (unsigned long)session);
+    }
+    else if (!strncmp(line,"APP_TEST_MOTION ",16)) {
+        int32_t values[3];
+        esp_err_t err=ESP_ERR_INVALID_ARG;
+        if (!strcmp(line+16,"off")) err=svc_apps_test_motion(false,0,0,0);
+        else if (svc_apps_test_motion_parse(line+16,values))
+            err=svc_apps_test_motion(true,values[0],values[1],values[2]);
+        diagnostic_reply("APP_TEST MOTION err=%d\n",err);
+    }
+    else if (!strcmp(line, "APP_TEST_PAIR"))
         diagnostic_reply("APP_TEST PAIR err=%d\n", svc_apps_pairing_open());
     else if (!strcmp(line, "APP_TEST_OTA_START"))
         diagnostic_reply("APP_TEST OTA_START err=%d\n", svc_ota_enable());
@@ -130,8 +155,9 @@ static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t
                (unsigned long)count,(unsigned long)size,(unsigned long)caps,function?function:"none",
                (unsigned long)tx_failures,(unsigned long)tx_retries,(unsigned long)tx_format_failures,s->error_text);
         for (unsigned i = 0; i < s->count; i++)
-            diagnostic_reply("APP_TEST APP id=%s version=%lu size=%lu\n", s->apps[i].app.id.app_id,
-                   (unsigned long)s->apps[i].app.id.version, (unsigned long)s->apps[i].app.package_size);
+            diagnostic_reply("APP_TEST APP id=%s version=%lu size=%lu selected_backend=%d fallback_reason=%d\n", s->apps[i].app.id.app_id,
+                   (unsigned long)s->apps[i].app.id.version, (unsigned long)s->apps[i].app.package_size,
+                   s->apps[i].execution_kind,s->apps[i].fallback_reason);
     } else if (svc_apps_test_pointer_parse(line,&pointer_kind,&touch_x,&touch_y))
         diagnostic_reply("APP_TEST POINTER err=%d kind=%ld x=%ld y=%ld\n",
                svc_apps_input(s->session,pointer_kind,touch_x,touch_y),(long)pointer_kind,(long)touch_x,(long)touch_y);
@@ -154,6 +180,33 @@ static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t
             diagnostic_reply("APP_TEST PIXELS bytes=%lu crc=%08lx time_ms=%llu\n",(unsigned long)frame->pixel_bytes,
                    (unsigned long)esp_rom_crc32_le(0,frame->pixels,frame->pixel_bytes),
                    (unsigned long long)(esp_timer_get_time()/1000));
+        if (e == ESP_OK && frame->gfx_bytes) {
+            diagnostic_reply("APP_TEST GFX bytes=%lu crc=%08lx resource_bytes=%lu\n",
+                (unsigned long)frame->gfx_bytes,
+                (unsigned long)esp_rom_crc32_le(0,frame->gfx_records,frame->gfx_bytes),
+                (unsigned long)tinyrt_gfx_memory_used());
+            for (uint32_t offset=0;offset+sizeof(tinyrt_gfx_record_t)<=frame->gfx_bytes;) {
+                tinyrt_gfx_record_t record;
+                memcpy(&record,frame->gfx_records+offset,sizeof(record));
+                if (record.size<sizeof(record)||record.size>frame->gfx_bytes-offset) break;
+                if (record.op==TINYRT_GFX_GRID && record.size>=sizeof(tinyrt_gfx_grid_t)) {
+                    tinyrt_gfx_grid_t grid;
+                    memcpy(&grid,frame->gfx_records+offset,sizeof(grid));
+                    uint64_t cells=(uint64_t)grid.cols*grid.rows;
+                    if(grid.cols && cells<=record.size-sizeof(grid)) {
+                        uint32_t count=0,sx=0,sy=0;
+                        const uint8_t *indices=frame->gfx_records+offset+sizeof(grid);
+                        for(uint32_t i=0;i<(uint32_t)cells;i++) if(indices[i]>1) {
+                            count++;sx+=i%grid.cols;sy+=i/grid.cols;
+                        }
+                        diagnostic_reply("APP_TEST GRID active_gt1=%lu center_x100=%lu center_y100=%lu\n",
+                            (unsigned long)count,(unsigned long)(count?sx*100/count:0),
+                            (unsigned long)(count?sy*100/count:0));
+                    }
+                }
+                offset+=record.size;
+            }
+        }
         if (e == ESP_OK && frame->pixel_bytes == 256u*240u*2u) {
             /* Left-only background ROI excludes the fixed-x jumping hero. */
             uint32_t crc=0;
@@ -170,6 +223,7 @@ static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t
                 if (c->kind == TINYRT_DRAW_ROUND_RECT)
                     diagnostic_reply("APP_TEST BUTTON x=%ld y=%ld rgb=%06lx\n",(long)c->x,(long)c->y,(unsigned long)c->rgb);
             }
+        tinyrt_frame_release(frame);
     } else
         diagnostic_reply("APP_TEST UNKNOWN\n");
 }
@@ -178,6 +232,7 @@ static void console(void *arg) {
     tinyrt_frame_t *frame = app_frame_alloc();
     svc_apps_snapshot_t *snapshot = svc_apps_snapshot_alloc();
     if (!frame || !snapshot) {
+        if(frame) tinyrt_frame_release(frame);
         free(frame); svc_apps_snapshot_free(snapshot);
         vTaskDelete(NULL);
         return;

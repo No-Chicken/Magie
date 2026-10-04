@@ -3,6 +3,21 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+static inline bool svc_apps_test_motion_parse(const char *p,int32_t values[3]) {
+    if (!p || !values) return false;
+    for (unsigned i=0;i<3;i++) {
+        bool negative=*p=='-';if(negative)p++;
+        unsigned digits=0;int32_t value=0;
+        while(*p>='0'&&*p<='9') {
+            if(++digits>5)return false;
+            value=value*10+(*p++-'0');
+        }
+        if(!digits||value>16000)return false;
+        values[i]=negative?-value:value;
+        if(i<2){if(*p++!=' ')return false;}else if(*p)return false;
+    }
+    return true;
+}
 /* Bench-only grammar: exact decimal coordinates, no prefix/trailing garbage. */
 static inline bool svc_apps_test_touch_parse(const char *line,int32_t *x,int32_t *y) {
     if (!line || !x || !y) return false;

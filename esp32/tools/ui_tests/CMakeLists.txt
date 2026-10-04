@@ -34,6 +34,7 @@ add_executable(ui_tests
     test_ui_mobile_dialog.c
     test_system_pages.c
     home_service_stubs.c
+    ${REPO}/tinyrt/runtime/gfx/tinyrt_gfx.c
     ${UI}/pages/system/ui_page_shutdown.c
     ${UI}/pages/system/ui_page_charge.c
     ${UI}/fonts/ui_font_iconfont128.c

@@ -588,6 +588,9 @@ static esp_err_t build(lv_obj_t *parent)
         s_catalog = s_pending_snapshot = NULL;
         return ESP_ERR_NO_MEM;
     }
+    /* Reserve controller memory before Hall widgets consume internal heap.
+     * A deferred start remains retryable; destroy closes either state safely. */
+    (void)svc_apps_management_open();
     s_parent = parent; s_have_snapshot = false; s_pressed = s_swiped = s_adding = false;
     s_moved=s_sliding=false; s_offset=s_slide_direction=s_drag_axis=0; s_recycled=0;
     lv_obj_remove_flag(parent,LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_CHAIN_HOR | LV_OBJ_FLAG_SCROLL_CHAIN_VER);
@@ -657,7 +660,6 @@ static esp_err_t build(lv_obj_t *parent)
     s_confirm=dialog.root;s_confirm_title=dialog.name;s_confirm_hint=dialog.detail;
     s_confirm_cancel=dialog.cancel;s_confirm_delete=dialog.primary;
     lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);
-    (void)svc_apps_management_open();
     /* 封面完成后及时显示，不再等较慢的目录轮询。 */
     s_cover_timer = lv_timer_create(refresh_covers, 33, NULL);
     s_timer = lv_timer_create(refresh, 200, NULL); refresh(NULL);

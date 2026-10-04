@@ -18,7 +18,7 @@ typedef struct {
     uint32_t command_count, command_capacity;
     int32_t width, height;
     int32_t pointer_x,pointer_y;
-    bool pointer_down;
+    bool pointer_down, native_valid;
 } app_view_t;
 static app_view_t *s_view;
 static lv_timer_t *s_timer;
@@ -40,6 +40,11 @@ static void return_to_list(void)
 static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame)
 {
     if (!frame->count || frame->count > TINYRT_FRAME_MAX_COMMANDS) return;
+    if (frame->gfx_bytes) {
+        v->native_valid = ui_app_draw_native_frame(v->canvas,frame,v->width,v->height,!v->native_valid);
+        return;
+    }
+    v->native_valid = false;
     size_t size = frame->count * sizeof(frame->commands[0]);
     lv_area_t region;
     bool bitmap_only = false;
@@ -244,6 +249,7 @@ void ui_page_apps_show_session(uint32_t session)
         s_view->pointer_down=false;
         s_view->command_count=0;
         lv_canvas_fill_bg(s_view->canvas,lv_color_black(),LV_OPA_COVER);
+        s_view->native_valid=false;
         return;
     }
     s_pending=session;

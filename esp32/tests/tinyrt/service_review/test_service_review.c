@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+/* These interleavings run on one host thread; model the atomic cell's value. */
+#define atomic_store(pointer,value) (*(pointer)=(value))
 #define portMAX_DELAY 0
 #define pdTRUE 1
 #define ESP_LOGI(...) ((void)0)
@@ -23,6 +25,8 @@ static svc_apps_snapshot_t snapshot;
 static uint32_t desired_session,session_counter,running_session,running_permissions;
 static tinyrt_package_fallback_t running_fallback_reason;
 static bool installing,queue_full;
+static bool publish_pending;
+static bool user_key_owned;
 static int32_t viewport_w=466,viewport_h=466;
 static tinyrt_manager_t *manager;
 static tinyrt_frame_t worker_buffer,*work_frame=&worker_buffer;
@@ -60,6 +64,7 @@ tinyrt_status_t tinyrt_manager_event(tinyrt_manager_t*m,int32_t k,int32_t x,int3
 static void reset(void){
  CHECK(lock_depth==0);memset(&snapshot,0,sizeof(snapshot));snapshot.ready=true;snapshot.state=SVC_APPS_READY;snapshot.count=1;snapshot.apps[0].app.id=sample;
  desired_session=session_counter=running_session=running_permissions=published=stopped=0;installing=queue_full=false;queued=NULL;
+ publish_pending=false;atomic_store(&user_key_owned,false);
  query_result=start_result=event_result=stop_result=list_result=TINYRT_OK;list_hook=query_hook=start_hook=event_hook=NULL;
  recovery_begin_result=recovery_finish_result=TINYRT_OK;recovery_is_blocked=false;recovery_started=0;
  memset(&input_queue,0,sizeof(input_queue));input_wakeups=0;

@@ -34,8 +34,17 @@ esp_err_t svc_apps_cover_status_get(const svc_apps_cover_t *cover,svc_apps_cover
     *out=(svc_apps_cover_status_t){.result=TINYRT_OK,.pixels=cover->pixels,.bytes=(uint32_t)cover->edge*cover->edge*2,.width=cover->edge,.height=cover->edge};return ESP_OK;
 }
 void svc_apps_cover_release(svc_apps_cover_t *cover){if(cover){free(cover->pixels);free(cover);}}
-esp_err_t svc_apps_management_open(void){return ESP_OK;}
-esp_err_t svc_apps_management_close(void){return ESP_OK;}
+static lv_obj_t *sim_management_parent;
+static unsigned sim_management_children,sim_management_opens,sim_management_closes;
+static esp_err_t sim_management_result=ESP_OK;
+static bool sim_management_owned;
+void simulator_management_watch(lv_obj_t *parent,esp_err_t result){sim_management_parent=parent;sim_management_result=result;}
+unsigned simulator_management_children(void){return sim_management_children;}
+unsigned simulator_management_opens(void){return sim_management_opens;}
+unsigned simulator_management_closes(void){return sim_management_closes;}
+bool simulator_management_owned(void){return sim_management_owned;}
+esp_err_t svc_apps_management_open(void){sim_management_opens++;sim_management_children=sim_management_parent?lv_obj_get_child_count(sim_management_parent):0;sim_management_owned=sim_management_result==ESP_OK;return sim_management_result;}
+esp_err_t svc_apps_management_close(void){sim_management_closes++;sim_management_owned=false;return ESP_OK;}
 static svc_apps_mobile_request_t sim_mobile_request;
 static unsigned sim_mobile_responses;
 static uint32_t sim_mobile_responded_token;

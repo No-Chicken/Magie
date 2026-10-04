@@ -24,12 +24,60 @@ void *heap_caps_calloc(size_t n,size_t s,uint32_t caps){
     unsigned i;for(i=0;i<3;i++)if(!allocated[i])break;CHECK(i<3);
     allocated[i]=calloc(n,s);if(allocated[i])live++;return allocated[i];
 }
+static size_t scratch_free,scratch_largest;
+static unsigned scratch_internal_calls,scratch_psram_calls;
+static int scratch_internal_fail,scratch_psram_fail;
+static size_t scratch_internal_fail_above,scratch_last_size;
+size_t heap_caps_get_free_size(uint32_t caps){CHECK(caps==(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));return scratch_free;}
+size_t heap_caps_get_largest_free_block(uint32_t caps){CHECK(caps==(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));return scratch_largest;}
+void *heap_caps_malloc(size_t size,uint32_t caps){
+ scratch_last_size=size;
+ if(caps==(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)){scratch_internal_calls++;return (scratch_internal_fail || (scratch_internal_fail_above&&size>scratch_internal_fail_above))?NULL:malloc(size);}
+ CHECK(caps==(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));scratch_psram_calls++;return scratch_psram_fail?NULL:malloc(size);
+}
 SemaphoreHandle_t xSemaphoreCreateMutex(void){mutex_calls++;return fail_mutex?0:1;}
 int xSemaphoreTake(SemaphoreHandle_t m,int ticks){(void)ticks;CHECK(m==1);return 1;}
 int xSemaphoreGive(SemaphoreHandle_t m){CHECK(m==1);return 1;}
 void vSemaphoreDelete(int m){CHECK(m==1);}
 int main(int argc,char **argv){
     CHECK(argc==2);
+    /* Threshold, fragmentation and race failure independently exercise fallbacks. */
+    void *scratch;size_t scratch_bytes=466u*32u*2u;
+    scratch_free=scratch_bytes+16384u;scratch_largest=scratch_bytes;
+    scratch=app_frame_scratch_alloc(scratch_bytes);CHECK(scratch&&scratch_internal_calls==1&&scratch_psram_calls==0);free(scratch);
+    scratch_free--;scratch=app_frame_scratch_alloc(scratch_bytes);
+    CHECK(scratch&&scratch_internal_calls==1&&scratch_psram_calls==1);free(scratch);
+    scratch_free++;scratch_largest--;scratch=app_frame_scratch_alloc(scratch_bytes);
+    CHECK(scratch&&scratch_internal_calls==1&&scratch_psram_calls==2);free(scratch);
+    scratch_largest++;scratch_internal_fail=1;scratch=app_frame_scratch_alloc(scratch_bytes);
+    CHECK(scratch&&scratch_internal_calls==2&&scratch_psram_calls==3);free(scratch);
+    scratch_psram_fail=1;CHECK(app_frame_scratch_alloc(scratch_bytes)==NULL);
+
+    uint32_t rows=0;
+    scratch_internal_calls=scratch_psram_calls=0;scratch_internal_fail=scratch_psram_fail=0;
+    scratch_free=62000;scratch_largest=scratch_bytes;
+    scratch=app_frame_scratch_alloc_rows(932,&rows);
+    CHECK(scratch&&rows==32&&scratch_last_size==scratch_bytes&&scratch_internal_calls==1);free(scratch);
+    /* BLE/font fragmentation can leave room for 16 CPU rows but not 32. */
+    scratch_largest=27000;
+    scratch=app_frame_scratch_alloc_rows(932,&rows);
+    CHECK(scratch&&rows==16&&scratch_last_size==scratch_bytes/2&&scratch_internal_calls==2&&scratch_psram_calls==0);free(scratch);
+    scratch_largest=11776;
+    scratch=app_frame_scratch_alloc_rows(932,&rows);
+    CHECK(scratch&&rows==8&&scratch_last_size==scratch_bytes/4&&scratch_internal_calls==3&&scratch_psram_calls==0);free(scratch);
+    scratch_free=scratch_bytes/4+16383;
+
+    scratch=app_frame_scratch_alloc_rows(932,&rows);
+    CHECK(scratch&&rows==32&&scratch_last_size==scratch_bytes&&scratch_psram_calls==1);free(scratch);
+    /* A failed eligible 32-row allocation still permits a 16-row attempt. */
+    scratch_free=62000;scratch_largest=scratch_bytes;scratch_internal_fail_above=scratch_bytes/2;
+    scratch=app_frame_scratch_alloc_rows(932,&rows);
+    CHECK(scratch&&rows==16&&scratch_last_size==scratch_bytes/2&&scratch_internal_calls==5);free(scratch);
+    scratch_internal_fail=1;scratch_psram_fail=1;
+    CHECK(app_frame_scratch_alloc_rows(932,&rows)==NULL&&rows==32);
+    CHECK(app_frame_scratch_alloc_rows(UINT32_MAX,&rows)==NULL);
+    CHECK(app_frame_scratch_alloc_rows(932,NULL)==NULL);
+
     if(!strcmp(argv[1],"alloc-fail")){
         for(unsigned slot=1;slot<=3;slot++){
             unsigned calls=caps_calls, released=frees;

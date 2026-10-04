@@ -72,3 +72,12 @@ set_tests_properties(frame_spiram_allocation frame_spiram_failure frame_mutex_cl
 add_executable(test_mobile_policy test_mobile_policy.c)
 target_include_directories(test_mobile_policy PRIVATE stubs "${ROOT}/esp32/components/svc" "${ROOT}/esp32/components/svc/include" "${ROOT}/esp32/tinyrt/runtime/include")
 add_test(NAME mobile_confirmation_scope COMMAND test_mobile_policy)
+
+# Native frame bridge owns reference-counted graphics snapshots as well as legacy data.
+foreach(target test_frame_bridge test_frame_alloc)
+ target_sources(${target} PRIVATE "${ROOT}/esp32/tinyrt/runtime/gfx/tinyrt_gfx.c")
+endforeach()
+
+add_executable(test_draw_rows test_draw_rows.c)
+target_include_directories(test_draw_rows PRIVATE "${ROOT}/esp32/components/ui/pages/apps")
+add_test(NAME native_final_pixel_damage COMMAND test_draw_rows)

@@ -263,3 +263,5 @@ const svc_device_info_t *svc_device_info_get(void)
     };
     return &info;
 }
+
+void *app_frame_scratch_alloc_rows(uint32_t stride,uint32_t *rows) { *rows=32;return malloc((size_t)stride*32); }

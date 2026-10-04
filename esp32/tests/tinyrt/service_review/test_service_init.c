@@ -13,6 +13,7 @@
 #define pdMS_TO_TICKS(n) (n)
 #define ESP_FAIL 6
 #define ESP_LOGE(...) ((void)0)
+#define ESP_LOGW(...) ((void)0)
 #define portMAX_DELAY -1
 typedef int request_t;
 typedef int pthread_t;
@@ -24,6 +25,8 @@ static int32_t viewport_w,viewport_h;
 static tinyrt_frame_t *work_frame;
 static svc_apps_snapshot_t snapshot;
 static tinyrt_manager_t *manager;
+static tinyrt_status_t svc_apps_audio_init(tinyrt_manager_audio_t *audio) { memset(audio,0,sizeof(*audio));return TINYRT_OK; }
+tinyrt_status_t tinyrt_manager_set_audio(tinyrt_manager_t *m,const tinyrt_manager_audio_t *audio) { CHECK(m&&audio);return TINYRT_OK; }
 static tinyrt_esp_execution_guard_t *execution_guard;
 static tinyrt_runtime_aot_config_t aot_runtime_config;
 static bool runtime_live,worker_live,signaled;

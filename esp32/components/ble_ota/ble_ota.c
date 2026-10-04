@@ -1196,6 +1196,18 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
         return ESP_OK;
     }
 
+    /* 实机反复启停：内部可用约 38 KiB 时控制器分配失败会进入 ROM assert，
+     * 而非返回可恢复错误。启动前保留已验证的预算门槛；调用者可释放 UI
+     * 对象后重试。连续块下限依据成功启动日志，不假定 ROM 内部分配布局。 */
+    const uint32_t start_caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+    size_t start_free=heap_caps_get_free_size(start_caps);
+    size_t start_largest=heap_caps_get_largest_free_block(start_caps);
+    if(start_free<44u*1024u) {
+        ESP_LOGW(TAG,"controller start deferred: internal free=%zu largest=%zu need_free=%u",
+                 start_free,start_largest,44u*1024u);
+        return ESP_ERR_NO_MEM;
+    }
+
     for (int i = 0; i < BLE_OTA_TARGET_COUNT; i++) {
         s_sink_valid[i] = (sinks[i] != NULL);
         if (s_sink_valid[i]) {
