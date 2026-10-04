@@ -403,6 +403,14 @@ static void menu_home(void)
     lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_HOME, true);
 }
 
+void ui_page_home_open_app_hall(void)
+{
+    if(!s_sheet)return;
+    lv_lib_sheet_set_position(s_sheet,LV_LIB_SHEET_POS_BOTTOM,false);
+    ui_menu_host_set_active(true);
+    (void)ui_menu_host_push(&ui_menu_games_view);
+}
+
 static void menu_swipe(bool enabled)
 {
     /* 只约束触摸滚动；成功按钮/倒计时仍可程序化收回 Home。 */

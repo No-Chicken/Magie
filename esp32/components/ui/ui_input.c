@@ -27,7 +27,7 @@ void ui_input_key(ui_notify_id_t key)
         if (key == UI_NOTIFY_KEY_LONG && lv_lib_pm_can_pop()) lv_lib_pm_pop();
         return;
     }
-    if (!strcmp(page, "home") || !strcmp(page, "app_install")) {
+    if (!strcmp(page, "home") || !strcmp(page, "apps") || !strcmp(page, "app_install")) {
         lv_lib_pm_notify(key, NULL);
     } else if (ui_asset_picker_active()) {
         if (key == UI_NOTIFY_KEY_SHORT) ui_asset_picker_close();

@@ -211,7 +211,8 @@ static void pointer_cb(lv_event_t *e)
         }
         s_pointer = indev;
         s_handle_press = lv_event_get_target_obj(e) == s_handle;
-        s_swipe_tracking = current()->horizontal_back || !owns_vertical_scroll(lv_event_get_target_obj(e));
+        s_swipe_tracking = !(s_handle_press && current()->downward_back && s_swipe_cb) &&
+            (current()->horizontal_back || !owns_vertical_scroll(lv_event_get_target_obj(e)));
         lv_indev_get_point(indev, &s_press);
         break;
     case LV_EVENT_PRESSING:
@@ -294,9 +295,10 @@ static void update_swipe(void)
         if (blocked) lv_obj_add_flag(s_handle, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(s_handle, LV_OBJ_FLAG_HIDDEN);
     }
-    /* Only the Launcher root delegates vertical dragging to the Sheet.
-     * A child returns locally first, while its handle stays available. */
-    if (s_swipe_cb) s_swipe_cb(s_depth == 0 && !blocked);
+    /* Launcher scrolling and the app hall's handle use the vertical Sheet.
+     * Editors keep their local return gestures and vertical controls. */
+    if (s_swipe_cb) s_swipe_cb(!blocked &&
+        (s_depth == 0 || (current()->downward_back && !current()->busy)));
 }
 
 void ui_menu_host_set_swipe_cb(void (*cb)(bool enabled))

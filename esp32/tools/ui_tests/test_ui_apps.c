@@ -368,7 +368,7 @@ void test_apps_hall(void)
     simulator_apps_catalog_set(2);advance(300,false);
     test_round_snapshot("build/ui_tests/apps_hall.bmp");
     lv_i18n_set_lang(LV_I18N_LANG_ZH);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(200,false);
-    CHECK(!has_text(lv_screen_active(),"应用大厅"));test_round_snapshot("build/ui_tests/apps_hall_zh.bmp");
+    CHECK(!visible_text(lv_screen_active(),"应用大厅"));test_round_snapshot("build/ui_tests/apps_hall_zh.bmp");
     lv_i18n_set_lang(LV_I18N_LANG_EN);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(200,false);
     const char *long_titles[] = {
         "Flappy Bird Game With A Very Long Application Title",

@@ -7,6 +7,7 @@
 #include "menu/views/ui_menu_views.h"
 #include "ui_input.h"
 #include "svc_apps.h"
+#include "lv_lib_sheet.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,9 +65,24 @@ void test_apps_hall_simple(void){
         CHECK(has_handle(lv_screen_active()));
     }
     test_round_snapshot("build/ui_tests/hall_after_game_exit.bmp");
-    test_pointer_down(233,26);advance(30);test_pointer_down(233,180);advance(100);
-    test_pointer_up(233,180);advance(700);
-    CHECK(!strcmp(lv_lib_pm_current(),"home"));
+    lv_obj_t *return_screen=lv_screen_active(),*return_sheet=lv_obj_get_child(return_screen,0);
+    CHECK(lv_obj_get_scroll_y(return_sheet)==932);
+    test_pointer_down(233,26);advance(30);test_pointer_down(233,90);advance(40);
+    CHECK(lv_screen_active()==return_screen && lv_obj_get_x(return_screen)==0);
+    CHECK(lv_obj_get_scroll_y(return_sheet)<932 && lv_obj_get_scroll_y(return_sheet)>466);
+    test_round_snapshot("build/ui_tests/hall_drag_partial.bmp");
+    test_pointer_down(233,26);advance(40);test_pointer_up(233,26);advance(700);
+    CHECK(lv_obj_get_scroll_y(return_sheet)==932 && has_handle(return_screen));
+    test_pointer_down(233,26);advance(30);
+    for(int y=46;y<=386;y+=20){
+        test_pointer_down(233,y);advance(20);
+        char frame[128];snprintf(frame,sizeof(frame),"build/ui_tests/hall_drag_%02d.bmp",(y-46)/20);
+        test_round_snapshot(frame);
+    }
+    test_pointer_up(233,386);advance(700);
+    CHECK(lv_screen_active()==return_screen && lv_obj_get_x(return_screen)==0);
+    CHECK(lv_lib_sheet_is_home(return_sheet));
+    test_round_snapshot("build/ui_tests/hall_drag_home.bmp");
     simulator_apps_catalog_set(1);CHECK(test_goto_without_animation("apps")==ESP_OK);advance(400);
     lv_obj_t *root=hall_root(lv_screen_active());CHECK(root);check(root);
     bool flappy=false;
