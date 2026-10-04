@@ -16,6 +16,8 @@ cd C:\projects\program\lv_sim_win
 
 截图在 `Output\Screenshots\zh`（英文为 `en`）中，包含 `home`、`quick-panel`、`menu`、`settings`、`games`、`bluetooth-ota`、`gallery-gif-empty`，各有 BMP 和便于 AI/界面查看的 PNG。蓝牙连接后另有 `bluetooth-connected-1`、`-2`、`-3`、`-1-loop` 四张，检查后缀每 600 ms 按 1→2→3→1 个点循环，同时确认图标保持静止且不重新淡入淡出。`bluetooth-search-timeout` 展示搜索满 30 秒后的超时提示、红色失败图标与取消倒计时；`bluetooth-search-timeout-return` 展示再过 5 秒自动回到菜单。此流程还检查超时前页面仍在搜索、倒计时后 BLE 替身已停止且 busy 解除，菜单保持展开。
 
+截图流程还分别生成 `ble-*` 与 `usb-*`：等待、15 帧放大镜运动（每帧 80 ms，覆盖完整周期）、4 帧连接点号（每帧 600 ms）、接收 0/37/100%、失败、成功、搜索超时和自动返回菜单，用于逐项对照两个通道的共用界面。另有 `charge-charging`、`charge-complete`、`shutdown`、`startup`；充电截图使用固定 80% 电量，`charge-complete` 仅注入停止充电状态。
+
 全部为 LVGL 生成的 466×466 画面，再叠加与窗口相同的圆屏遮罩；不包含窗口边框、鼠标或系统缩放，不包含独立 top layer 上的性能浮层。无窗口检查模拟下拉快捷栏和上拉菜单，确认 Home 启动、菜单激活和接收页 busy 状态后截图，失败返回非零。
 
 交互窗口用鼠标按住拖动模拟触摸，保留原始手势。`Esc` 模拟 KEY 单击、`D` 双击、`L` 长按；`F12` 将当前页面保存为工作目录的 `screenshot.bmp`。关机只退出当前仿真进程。
@@ -39,7 +41,7 @@ cd C:\projects\program\lv_sim_win
 - 应用页使用仅含 Flappy Bird 的目录服务替身，编译生产 `pages/apps/*.c` 与 `ui_menu_apps.c`，头来自 `esp32/tinyrt/runtime/include`。封面从当前示例素材生成；安装入口只改变本进程显示状态，没有 Wasm 执行、包安装或真实配对；真实 guest 截图与设备测试另行验证。
 - 电池固定 80%、未充电；亮度/音量保存在本次进程内，语言可用参数选择。
 - 素材目录为空，Home 是生产代码的纯色背景，GIF 页显示生产空素材占位。尚不导入本地图片或解码动画。
-- 蓝牙页默认进入等待状态并可取消；连续搜索 30 秒未连接时显示超时，再经过 5 秒自动返回上一页，交互窗口与无窗口截图使用相同逻辑。无窗口截图流程通过 `simulator_set_bluetooth_connected()` 明确注入连接状态，供检查动态点号，之后重新进入蓝牙页验证独立的搜索超时流程。普通交互窗口仍默认搜索；没有实际 BLE 广播、连接、传输、Flash、OTA 校验或重启，接收成功/失败的硬件行为不在此模拟。
+- BLE 与 USB 共用接收页，默认进入等待状态并可取消；连续等待 30 秒未连接时显示超时，再经过 5 秒自动返回上一页，交互窗口与无窗口截图使用相同逻辑。无窗口截图流程通过 `simulator_set_bluetooth_connected()` 注入连接状态，通过 `simulator_set_ota_status()` 注入接收进度和结果，之后重新进入接收页验证搜索超时流程。普通交互窗口仍默认搜索；这些输入只验证界面，没有实际 BLE 广播、USB 通信、传输、Flash、OTA 校验或设备重启。
 - Windows 使用 32 位渲染缓冲；固件显示传输为 RGB565，实际屏幕颜色和性能需板上检查。
 
 ## 首次接入/移动仓库

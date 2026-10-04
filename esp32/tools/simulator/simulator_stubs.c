@@ -12,6 +12,7 @@
 #include "gif_player.h"
 #include "bsp_display.h"
 #include "simulator_stubs.h"
+#include "esp_timer.h"
 
 esp_event_base_t APP_EVENTS = "APP_EVENTS";
 static esp_event_handler_t event_handler;
@@ -79,6 +80,11 @@ esp_err_t svc_ota_enable(void)
 esp_err_t svc_ota_disable(void) { memset(&ota, 0, sizeof(ota)); return ESP_OK; }
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { *out = ota; return ESP_OK; }
 void simulator_set_bluetooth_connected(bool connected) { ota.connected = connected; }
+void simulator_set_ota_status(int state, unsigned received, unsigned total, int error)
+{
+    ota.state=state;ota.received=received;ota.total=total;ota.err=error;
+    ota.started_us=esp_timer_get_time();
+}
 esp_err_t svc_ota_reboot(void) { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t svc_assets_status_get(svc_assets_status_t *out)
 { memset(out, 0, sizeof(*out)); return ESP_OK; }

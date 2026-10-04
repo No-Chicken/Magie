@@ -647,17 +647,32 @@ static void test_ota_transfer_visuals(void)
     const lv_i18n_lang_t langs[]={LV_I18N_LANG_ZH,LV_I18N_LANG_EN};
     const char *names[]={"zh","en"};
     for(unsigned language=0;language<2;language++) {
+      for(unsigned channel_index=0;channel_index<2;channel_index++) {
+        svc_transfer_channel_t channel=channel_index?SVC_TRANSFER_USB:SVC_TRANSFER_BLE;
+        ota=(svc_ota_status_t){0};
+        assert(svc_settings_transfer_set(channel)==ESP_OK);
         lv_i18n_set_lang(langs[language]);
         lv_obj_t *screen=lv_screen_active();ui_page_home.build(screen);
         sheet=lv_obj_get_child(screen,0);lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false);tick(100);
         open_search();tick(400);
         char path[128];
-#define CAPTURE(state) do {snprintf(path,sizeof(path),"build/ui_tests/%s_%s.bmp",state,names[language]);test_round_snapshot(path);} while(0)
+#define CAPTURE(state) do {snprintf(path,sizeof(path),"build/ui_tests/%s_%s_%s.bmp",channel_index?"usb":"ble",state,names[language]);test_round_snapshot(path);} while(0)
+        assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));
+        int waiting_x=lv_obj_get_x(transfer_widget(0)),waiting_y=lv_obj_get_y(transfer_widget(0));
+        tick(160);
+        assert(waiting_x!=lv_obj_get_x(transfer_widget(0)) || waiting_y!=lv_obj_get_y(transfer_widget(0)));
+        assert(!strcmp(lv_label_get_text(transfer_widget(4)),""));
         CAPTURE("ota_search");
+        ota.connected=true;tick(400);
+        assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));
+        assert(strstr(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_CONNECTED)));
+        CAPTURE("ota_connected");
+        if(channel==SVC_TRANSFER_BLE) {
         ota.connected=true;ota.pairing_open=true;ota.passkey_visible=true;ota.passkey=123456;tick(400);
         assert(!strcmp(lv_label_get_text(transfer_widget(3)),"123456"));
         CAPTURE("ota_pairing");
-        ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.total=100,.received=66};tick(500);
+        }
+        ota=(svc_ota_status_t){.transport=channel,.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.total=100,.received=66};tick(500);
         CAPTURE("ota_firmware_receiving");
         ota.state=SVC_OTA_STATE_FAILED;ota.received=100;ota.err=ESP_FAIL;tick(500);
         assert(lv_obj_has_flag(transfer_widget(2),LV_OBJ_FLAG_HIDDEN));
@@ -665,18 +680,21 @@ static void test_ota_transfer_visuals(void)
         ota.state=SVC_OTA_STATE_SUCCESS;ota.err=ESP_OK;tick(500);CAPTURE("ota_success");
         ui_page_home.destroy();lv_obj_clean(screen);tick(100);
 #undef CAPTURE
+      }
     }
-    puts("PASS OTA shared background, pairing, receive, failure and success screenshots zh/en");
+    ota=(svc_ota_status_t){0};svc_settings_transfer_set(SVC_TRANSFER_BLE);
+    puts("PASS BLE/USB identical icons, waiting motion, connection, receive, failure and success zh/en");
 }
 
 int main(void)
 {
     svc_ota_status_t channel_status={.transport=SVC_TRANSFER_USB,.pairing_open=true,.passkey_visible=true};
     svc_assets_status_t stale_asset={.state=SVC_ASSETS_STATE_RECEIVING,.started_us=2};
-    assert(!ui_transfer_search_expired(&channel_status,900000000));
+    assert(!ui_transfer_search_expired(&channel_status,29999999));
+    assert(ui_transfer_search_expired(&channel_status,30000000));
     assert(ui_transfer_select(1,ESP_OK,&channel_status,&stale_asset).state==UI_TRANSFER_WAITING);
     channel_status.transport=SVC_TRANSFER_USB;
-    assert(!ui_transfer_search_expired(&channel_status,900000000));
+    assert(ui_transfer_search_expired(&channel_status,900000000));
     channel_status.transport=SVC_TRANSFER_BLE;
     assert(!ui_transfer_search_expired(&channel_status,119999999));
     assert(ui_transfer_search_expired(&channel_status,120000000));

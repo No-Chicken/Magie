@@ -23,6 +23,7 @@ extern "C" {
 #include "lv_i18n.h"
 #include "ui_apps_mobile_dialog.h"
 #include "svc_apps.h"
+#include "system/ui_page_charge.h"
 void simulator_apps_mobile_set(svc_apps_mobile_request_t);
 }
 
@@ -187,6 +188,54 @@ static bool capture_search_timeout(const char *dir)
     std::puts("Bluetooth search timeout at 30 seconds and menu return after five seconds passed");
     return true;
 }
+static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
+{
+    const char *prefix=channel==SVC_TRANSFER_USB?"usb":"ble";
+    auto save=[dir,prefix](const char *name) {
+        return capture((std::string(dir)+"/"+prefix+"-"+name+".bmp").c_str());
+    };
+    ui_menu_host_go_home();advance(500);
+    if(std::strcmp(lv_lib_pm_current(),"home")) {
+        if(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)!=ESP_OK)return false;
+        advance(500);
+    }
+    if(svc_settings_transfer_set(channel)!=ESP_OK)return false;
+    swipe(400,40);
+    if(!ui_menu_host_active() || ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
+    advance(400);
+    lv_obj_t *icon=find_label(lv_screen_active(),UI_ICON_SEARCH);
+    if(!icon || !save("waiting"))return false;
+    const int x=lv_obj_get_x(icon),y=lv_obj_get_y(icon);
+    bool moved=false;
+    for(unsigned frame=0;frame<15;frame++) {
+        char name[48];std::snprintf(name,sizeof(name),"waiting-motion-%02u",frame);
+        if(!save(name))return false;advance(80);
+        moved=moved || lv_obj_get_x(icon)!=x || lv_obj_get_y(icon)!=y;
+    }
+    if(!moved)return false;
+    simulator_set_bluetooth_connected(true);
+    ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,nullptr);
+    for(unsigned frame=0;frame<4;frame++) {
+        char name[48];std::snprintf(name,sizeof(name),"connected-%u",frame);
+        if(!save(name))return false;advance(600);
+    }
+    for(unsigned percent : {0u,37u,100u}) {
+        simulator_set_ota_status(SVC_OTA_STATE_RECEIVING,percent,100,ESP_OK);
+        advance(400);char name[48];std::snprintf(name,sizeof(name),"receiving-%u",percent);
+        if(!save(name))return false;
+    }
+    simulator_set_ota_status(SVC_OTA_STATE_FAILED,37,100,ESP_FAIL);
+    advance(400);if(!save("failed"))return false;
+    simulator_set_ota_status(SVC_OTA_STATE_SUCCESS,100,100,ESP_OK);
+    advance(400);if(!save("success"))return false;
+    ui_menu_host_pop();advance(400);
+    if(ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
+    advance(30400);
+    if(!find_label(lv_screen_active(),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT)) || !save("timeout"))return false;
+    advance(5000);
+    if(ui_menu_host_busy() || !save("timeout-return"))return false;
+    return true;
+}
 static bool capture_all(const char *dir)
 {
     auto save=[dir](const char *name) { return capture((std::string(dir)+"/"+name+".bmp").c_str()); };
@@ -223,7 +272,7 @@ static bool capture_all(const char *dir)
     if (svc_settings_transfer_get()!=SVC_TRANSFER_USB || !save("transport-usb-selected")) return false;
     horizontal_swipe(360,100);
     if (ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK) return false;
-    advance(35000);
+    advance(800);
     if (!ui_menu_host_busy() || !save("usb-ota-waiting")) return false;
     ui_menu_host_pop(); advance(300);
     if (svc_settings_transfer_set(SVC_TRANSFER_BLE)!=ESP_OK) return false;
@@ -293,7 +342,19 @@ static bool capture_all(const char *dir)
     if(!capture_connected(dir)) return false;
     if(!capture_search_timeout(dir)) return false;
     ui_menu_host_go_home(); advance(700);
-    lv_lib_pm_goto("gif"); advance(500); return save("gallery-gif-empty");
+    lv_lib_pm_goto("gif"); advance(500); if(!save("gallery-gif-empty"))return false;
+    if(!capture_ota_states(dir,SVC_TRANSFER_BLE) || !capture_ota_states(dir,SVC_TRANSFER_USB))return false;
+    ui_menu_host_go_home();advance(500);
+    if(ui_page_charge_enter(false)!=ESP_OK)return false;
+    ui_page_charge_set_charging(true);advance(500);if(!save("charge-charging"))return false;
+    ui_page_charge_set_charging(false);advance(400);if(!save("charge-complete"))return false;
+    ui_page_charge_back(LV_LIB_PM_DIR_NONE);advance(500);
+    if(lv_lib_pm_push("shutdown")!=ESP_OK)return false;
+    advance(500);if(!save("shutdown"))return false;
+    lv_lib_pm_pop();advance(500);
+    if(lv_lib_pm_goto_dir("startup",LV_LIB_PM_DIR_NONE)!=ESP_OK)return false;
+    advance(600);if(!save("startup"))return false;
+    return true;
 }
 int main(int argc, char **argv)
 {

@@ -164,12 +164,11 @@ static void draw(ui_transfer_status_t st)
     s_drawn_transport = st.transport;
     const char *icon = UI_ICON_SEARCH;
     lv_i18n_key_t text = st.transport == SVC_TRANSFER_USB ? LV_I18N_TRANSFER_USB_WAIT : LV_I18N_TRANSFER_SEARCH;
-    if (st.transport != SVC_TRANSFER_BLE) icon = UI_ICON_TRANSFER;
     uint32_t color = 0xFFFFFF;
     bool waiting = st.state == UI_TRANSFER_WAITING || st.state == UI_TRANSFER_CONNECTED ||
                    st.state == UI_TRANSFER_SEARCH_TIMEOUT || st.state == UI_TRANSFER_PAIRING;
     switch (st.state) {
-    case UI_TRANSFER_CONNECTED: text = st.transport == SVC_TRANSFER_BLE ? LV_I18N_TRANSFER_CONNECTED : LV_I18N_TRANSFER_SENDER_CONNECTED; break;
+    case UI_TRANSFER_CONNECTED: text = LV_I18N_TRANSFER_CONNECTED; break;
     case UI_TRANSFER_PAIRING: text = LV_I18N_APPS_PAIR_CODE; break;
     case UI_TRANSFER_RECEIVING:
         icon = st.firmware ? UI_ICON_UPGRADE : UI_ICON_TRANSFER;
@@ -192,7 +191,7 @@ static void draw(ui_transfer_status_t st)
         break;
     default: break;
     }
-    update_icon(icon, color, st.state == UI_TRANSFER_WAITING && st.transport == SVC_TRANSFER_BLE);
+    update_icon(icon, color, st.state == UI_TRANSFER_WAITING);
     if (dots) {
         /* 动态文案由本页翻译，避免 Home 全屏重译覆盖点号。 */
         lv_obj_set_user_data(s_state, NULL);
@@ -225,8 +224,6 @@ static void draw(ui_transfer_status_t st)
         lv_label_set_text_fmt(s_detail, "err 0x%x", (unsigned)st.err);
     else if (st.state == UI_TRANSFER_PAIRING)
         lv_label_set_text(s_detail, _(LV_I18N_APPS_CODE_HINT));
-    else if (waiting && st.transport == SVC_TRANSFER_USB)
-        lv_label_set_text(s_detail, _(LV_I18N_TRANSFER_FIRMWARE_ONLY));
     else lv_label_set_text(s_detail, "");
     ui_apply_font(s_detail, UI_FONT_ROLE_CAPTION);
 }

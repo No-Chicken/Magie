@@ -373,7 +373,7 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 
 ## 设备模块版本与传输通道
 
-Settings → 传输通道选择 BLE 或 USB，再进入升级接收页；USB 使用设备当前原生 USB Serial/JTAG 端口，无需蓝牙配对。新增 USB 首版只接收签名固件 `.bin`，应用包与素材继续使用 BLE。两个通道共用会话、长度、偏移、CRC、重复块、取消、签名校验与启动槽切换流程。等待文字按实际通道显示，USB 等待不会触发 BLE 的 30 秒搜索超时。
+Settings → 传输通道选择 BLE 或 USB，再进入升级接收页；USB 使用设备当前原生 USB Serial/JTAG 端口，无需蓝牙配对。新增 USB 首版只接收签名固件 `.bin`，应用包与素材继续使用 BLE。两个通道共用会话、长度、偏移、CRC、重复块、取消、签名校验与启动槽切换流程。界面共用放大镜、搜索动效、连接提示和传输状态，等待文字按实际通道显示。两个通道等待连接均为 30 秒，超时后可立即取消或等待 5 秒自动返回；BLE 首次配对窗口为 120 秒。
 
 `svc_device_info_get()` 返回只读设备版本快照，`svc_device_info_json()` 返回 schema 1 JSON：`firmware`、`tinyrt`、`sdk`、`esp_idf`、`lvgl`、`build`、`transports`。`build` 为当前固件 ELF 摘要前 16 个十六进制字符；SDK 版本是设备构建所绑定的版本。BLE 管理命令 `GET_DEVICE_INFO` 为 `0x1e`，USB `EEOT` 的 `INFO` 为 `7`。查询命令不传输升级镜像，设备须开放对应接收入口，BLE 仍遵守配对认证。
 
