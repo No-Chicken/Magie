@@ -50,10 +50,10 @@ void test_apps_mobile_dialog(void)
     test_dispatch_charger(true,true);CHECK(!strcmp(lv_lib_pm_current(),"apps"));
     ui_input_key(UI_NOTIFY_KEY_LONG);CHECK(ui_apps_mobile_dialog_active());
     lv_obj_update_layout(lv_layer_top());
-    test_pointer_tap(311,374);CHECK(simulator_apps_mobile_responses()==replies+1);
+    test_pointer_tap(311,345);CHECK(simulator_apps_mobile_responses()==replies+1);
     CHECK(simulator_apps_mobile_responded_token()==501&&simulator_apps_mobile_responded_allow());
     ui_input_key(UI_NOTIFY_KEY_SHORT);CHECK(ui_apps_mobile_dialog_active());
-    test_pointer_tap(311,374);CHECK(simulator_apps_mobile_responses()==replies+1);
+    test_pointer_tap(311,345);CHECK(simulator_apps_mobile_responses()==replies+1);
     value.state=SVC_APPS_MOBILE_DONE;value.result=TINYRT_OK;simulator_apps_mobile_set(value);test_poll_ui();advance(100);
     CHECK(!ui_apps_mobile_dialog_active());test_dispatch_charger(false,false);
     value=request(502,SVC_APPS_MOBILE_DELETE);simulator_apps_mobile_set(value);test_poll_ui();
@@ -61,14 +61,14 @@ void test_apps_mobile_dialog(void)
     CHECK(!ui_apps_mobile_dialog_active());CHECK(simulator_apps_mobile_responses()==replies+1);
     value=request(503,SVC_APPS_MOBILE_DELETE);simulator_apps_mobile_set(value);test_poll_ui();
     value=request(504,SVC_APPS_MOBILE_DELETE);simulator_apps_mobile_set(value);
-    test_pointer_tap(311,374);CHECK(simulator_apps_mobile_responses()==replies+1);
+    test_pointer_tap(311,345);CHECK(simulator_apps_mobile_responses()==replies+1);
     test_poll_ui();CHECK(ui_apps_mobile_dialog_active());
     ui_input_key(UI_NOTIFY_KEY_SHORT);advance(100);
     CHECK(!ui_apps_mobile_dialog_active());CHECK(simulator_apps_mobile_responded_token()==504&&!simulator_apps_mobile_responded_allow());
-    value=request(505,SVC_APPS_MOBILE_DELETE);simulator_apps_mobile_set(value);test_poll_ui();test_pointer_tap(311,374);
+    value=request(505,SVC_APPS_MOBILE_DELETE);simulator_apps_mobile_set(value);test_poll_ui();test_pointer_tap(311,345);
     value.state=SVC_APPS_MOBILE_DONE;value.result=TINYRT_IO_ERROR;simulator_apps_mobile_set(value);test_poll_ui();
     CHECK(ui_apps_mobile_dialog_active()&&text(lv_layer_top(),_(LV_I18N_APPS_DELETE_FAILED)));
-    test_pointer_tap(155,374);advance(100);CHECK(!ui_apps_mobile_dialog_active());
+    test_pointer_tap(155,345);advance(100);CHECK(!ui_apps_mobile_dialog_active());
     value=request(506,SVC_APPS_MOBILE_INSTALL);simulator_apps_mobile_set(value);test_poll_ui();
     CHECK(text(lv_layer_top(),_(LV_I18N_APPS_REMOTE_INSTALL)));test_pointer_tap(311,374);
     CHECK(!strcmp(lv_lib_pm_current(),"apps"));
@@ -99,7 +99,7 @@ void test_apps_mobile_dialog(void)
         char path[200];snprintf(path,sizeof(path),"build/ui_tests/mobile_%s_%s.bmp",kind==1?"delete":"install",names[language]);
         test_overlay_snapshot(path);
         if(kind==1){
-            test_pointer_tap(311,374);value.state=SVC_APPS_MOBILE_DONE;value.result=TINYRT_IO_ERROR;
+            test_pointer_tap(311,345);value.state=SVC_APPS_MOBILE_DONE;value.result=TINYRT_IO_ERROR;
             simulator_apps_mobile_set(value);test_poll_ui();advance(100);
             snprintf(path,sizeof(path),"build/ui_tests/mobile_failed_%s.bmp",names[language]);test_overlay_snapshot(path);
         }

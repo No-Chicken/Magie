@@ -13,7 +13,7 @@ python tools/ota_push.py build/eebadge.bin --transport ble --pair
 python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
 ```
 
-脚本按需加载依赖，USB 需要 pyserial，BLE 需要 bleak。USB 不使用无界 flush，整帧发送有总截止时间，ACK 通过魔数/序号/CRC 匹配，容忍同端口普通日志。只有停在接收页才开放 USB 写入。BLE 与 USB 共用放大镜、搜索动效、连接提示和传输状态界面，等待文字按通道显示；等待连接均为 30 秒，超时后可立即取消或等待 5 秒自动返回。BLE 首次配对窗口仍为 120 秒。
+脚本按需加载依赖，USB 需要 pyserial，BLE 需要 bleak。USB 不使用无界 flush，整帧发送有总截止时间，ACK 通过魔数/序号/CRC 匹配，容忍同端口普通日志。只有停在接收页才开放 USB 写入。BLE 与 USB 共用放大镜、搜索动效、连接提示和传输状态界面，等待文字按通道显示；等待连接均为 120 秒，超时后可立即取消或等待 5 秒自动返回。BLE 首次配对窗口仍为 120 秒。
 
 每个通道共用总长度、会话、偏移、块 CRC、重复块、取消、签名校验、启动槽切换流程。镜像不完整或验签失败不切换启动槽；提前 FINISH 会释放写入句柄，允许重新 START。离开页面关闭适配器，超时清理失败会话。
 

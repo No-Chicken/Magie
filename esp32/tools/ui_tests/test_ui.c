@@ -451,7 +451,7 @@ static void test_search_timeout(void)
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     int prior_reboots=reboots;
     open_search();
-    tick(29900);
+    tick(119900);
     assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH)));
     ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
     tick(100);
@@ -483,7 +483,7 @@ static void test_search_timeout(void)
 
     /* 重进重新计时；手动取消立即回到先前的子页。 */
     assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK);
-    open_search(); tick(29900);
+    open_search(); tick(119900);
     assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH)));
     tick(400); tap(233,398);
     assert(enabled==0 && !ui_menu_host_busy() && !lv_lib_sheet_is_home(sheet));
@@ -491,18 +491,18 @@ static void test_search_timeout(void)
     ui_menu_host_pop(); assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
 
     /* 已连接超过超时时间仍保留页面；断开后获得完整的搜索时限。 */
-    open_search(); tick(20000); ota.connected=true; tick(40000);
+    open_search(); tick(20000); ota.connected=true; tick(130000);
     assert(enabled==1 && ui_menu_host_busy());
     assert(strstr(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_CONNECTED)));
     ota.connected=false; ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
-    tick(29900); assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
+    tick(119900); assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
     tick(300); assert(strstr(action_text(),"(5s)"));
     /* 超时提示期间连接或开始接收，必须取消之前的自动返回。 */
     ota.connected=true; tick(6000);
     assert(enabled==1 && ui_menu_host_busy());
     assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
     ota.connected=false; ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
-    tick(30400);
+    tick(120400);
     asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=42,.total=100};
     tick(36000);
     assert(enabled==1 && ui_menu_host_busy() && lv_bar_get_value(transfer_widget(2))==42);
@@ -510,14 +510,14 @@ static void test_search_timeout(void)
     tap(233,398);
 
     /* 自动停止失败不能离页；显示失败后允许按钮重试。 */
-    open_search(); disable_error=ESP_FAIL; tick(35400);
+    open_search(); disable_error=ESP_FAIL; tick(125400);
     assert(enabled==1 && ui_menu_host_busy());
     assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_FAILED)));
     assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
     disable_error=ESP_OK; tap(233,398); assert(enabled==0 && !ui_menu_host_busy());
 
     /* 页面销毁后停止倒计时与图标动画，不再改写尚未删除的退场控件。 */
-    open_search(); tick(30400);
+    open_search(); tick(120400);
     lv_obj_t *retired_label=lv_obj_get_child(transfer_widget(5),0);
     char retired_text[128]; snprintf(retired_text,sizeof(retired_text),"%s",lv_label_get_text(retired_label));
     ui_page_home.destroy(); stopped_reads=transfer_status_reads;
@@ -525,7 +525,7 @@ static void test_search_timeout(void)
     assert(transfer_status_reads==stopped_reads && enabled==0 && reboots==prior_reboots);
     assert(!strcmp(lv_label_get_text(retired_label),retired_text));
     lv_obj_clean(screen);
-    puts("PASS search 30s timeout, failure icon, 5s Cancel/pop, language, reconnect, receive, stop failure and cleanup");
+    puts("PASS search 120s timeout, failure icon, 5s Cancel/pop, language, reconnect, receive, stop failure and cleanup");
 }
 
 static void test_ota_pairing_display(void)
@@ -690,8 +690,8 @@ int main(void)
 {
     svc_ota_status_t channel_status={.transport=SVC_TRANSFER_USB,.pairing_open=true,.passkey_visible=true};
     svc_assets_status_t stale_asset={.state=SVC_ASSETS_STATE_RECEIVING,.started_us=2};
-    assert(!ui_transfer_search_expired(&channel_status,29999999));
-    assert(ui_transfer_search_expired(&channel_status,30000000));
+    assert(!ui_transfer_search_expired(&channel_status,119999999));
+    assert(ui_transfer_search_expired(&channel_status,120000000));
     assert(ui_transfer_select(1,ESP_OK,&channel_status,&stale_asset).state==UI_TRANSFER_WAITING);
     channel_status.transport=SVC_TRANSFER_USB;
     assert(ui_transfer_search_expired(&channel_status,900000000));

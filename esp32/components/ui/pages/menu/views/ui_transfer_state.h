@@ -67,6 +67,6 @@ static inline ui_transfer_status_t ui_transfer_select(
 
 static inline bool ui_transfer_search_expired(const svc_ota_status_t *ota, int64_t elapsed_us)
 {
-    bool pairing = ota->transport == SVC_TRANSFER_BLE && ota->pairing_open;
-    return elapsed_us >= (pairing ? 120000000 : 30000000);
+    (void)ota;
+    return elapsed_us >= 120000000;
 }

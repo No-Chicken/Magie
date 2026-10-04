@@ -84,9 +84,18 @@ static void horizontal_swipe(int from, int to)
 static bool capture(const char *path)
 {
     lv_obj_update_layout(lv_screen_active());
-    lv_draw_buf_t *buf=lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_XRGB8888);
-    if (!buf) { std::fprintf(stderr,"Snapshot failed\n"); return false; }
+    lv_obj_t *target=lv_screen_active();
     if(headless && ui_apps_mobile_dialog_active()) {
+        lv_obj_update_layout(lv_layer_top());
+        lv_obj_t *dialog=lv_obj_get_child(lv_layer_top(),-1);
+        /* An opaque full-screen modal can be captured directly; partial
+         * refresh strips need not be composited over the underlying hall. */
+        if(dialog && lv_obj_get_width(dialog)==466 && lv_obj_get_height(dialog)==466 &&
+           lv_obj_get_style_bg_opa(dialog,LV_PART_MAIN)==LV_OPA_COVER)target=dialog;
+    }
+    lv_draw_buf_t *buf=lv_snapshot_take(target, LV_COLOR_FORMAT_XRGB8888);
+    if (!buf) { std::fprintf(stderr,"Snapshot failed\n"); return false; }
+    if(headless && ui_apps_mobile_dialog_active() && target==lv_screen_active()) {
         capture_frame=buf;lv_obj_invalidate(lv_screen_active());lv_obj_invalidate(lv_layer_top());
         lv_refr_now(nullptr);capture_frame=nullptr;
     }
@@ -155,15 +164,15 @@ static bool capture_search_timeout(const char *dir)
     /* 新会话独立计时，不把上一组已连接截图的停留时间算进搜索。 */
     ui_menu_host_pop(); advance(400);
     if(ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK) return false;
-    advance(29400);
+    advance(119400);
     if(!ui_menu_host_busy() || !find_label(lv_screen_active(),_(LV_I18N_TRANSFER_SEARCH))) {
-        std::fprintf(stderr,"Bluetooth search ended before 30 seconds\n"); return false;
+        std::fprintf(stderr,"Bluetooth search ended before 120 seconds\n"); return false;
     }
-    /* 30 秒触发超时后，留出 240 ms 给失败图标完成淡入。 */
+    /* 120 秒触发超时后，留出 240 ms 给失败图标完成淡入。 */
     advance(1000);
     lv_obj_t *state=find_label(lv_screen_active(),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT));
     if(!ui_menu_host_busy() || !state) {
-        std::fprintf(stderr,"Bluetooth search did not time out after 30 seconds\n"); return false;
+        std::fprintf(stderr,"Bluetooth search did not time out after 120 seconds\n"); return false;
     }
     lv_obj_t *parent=lv_obj_get_parent(state);
     lv_obj_t *icon=lv_obj_get_child(parent,0);
@@ -185,7 +194,7 @@ static bool capture_search_timeout(const char *dir)
         std::fprintf(stderr,"Bluetooth timeout did not stop BLE and return to the open menu\n"); return false;
     }
     if(!capture((std::string(dir)+"/bluetooth-search-timeout-return.bmp").c_str())) return false;
-    std::puts("Bluetooth search timeout at 30 seconds and menu return after five seconds passed");
+    std::puts("Bluetooth search timeout at 120 seconds and menu return after five seconds passed");
     return true;
 }
 static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
@@ -230,7 +239,7 @@ static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
     advance(400);if(!save("success"))return false;
     ui_menu_host_pop();advance(400);
     if(ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
-    advance(30400);
+    advance(120400);
     if(!find_label(lv_screen_active(),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT)) || !save("timeout"))return false;
     advance(5000);
     if(ui_menu_host_busy() || !save("timeout-return"))return false;
