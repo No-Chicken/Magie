@@ -24,6 +24,9 @@ esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t index)
 static int brightness=80, volume=50;
 static svc_settings_action_t actions[SVC_GESTURE_COUNT]={0,1,2};
 bool test_action_save_fails;
+static bool charge_screen = true;
+bool svc_settings_charge_screen_get(void) { return charge_screen; }
+esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
 static svc_transfer_channel_t transport;
 bool test_transport_save_fails;
 svc_transfer_channel_t svc_settings_transfer_get(void) { return transport; }

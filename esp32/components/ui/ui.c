@@ -18,6 +18,7 @@
 
 #include "app_bridge.h"
 #include "svc_apps.h"
+#include "svc_settings.h"
 #include "bsp_display.h"
 #include "esp_log.h"
 #include "lvgl.h"
@@ -67,7 +68,7 @@ static void ui_apply_charging(void)
     bool falling_edge = !chg.usb_present && s_usb_present;
     s_usb_present = chg.usb_present;
 
-    if (rising_edge && !on_charge && !ui_app_session_active(curr) && !ui_page_home_is_locked() &&
+    if (svc_settings_charge_screen_get() && rising_edge && !on_charge && !ui_app_session_active(curr) && !ui_page_home_is_locked() &&
         !ui_asset_picker_active() && !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active() && !ui_menu_host_busy() && !ui_page_apps_busy() && !ui_page_home_transfer_pending()) {
         /* 启动页完成后由空闲逻辑决定是否进入充电页。 */
         if (curr && strcmp(curr, "startup") != 0) {
@@ -119,7 +120,7 @@ static void ui_poll_timer(lv_timer_t *t)
 
     const char *curr = lv_lib_pm_current();
     bool on_charge = curr && strcmp(curr, "charge") == 0;
-    if (s_usb_present && !on_charge && !ui_app_session_active(curr) &&
+    if (svc_settings_charge_screen_get() && s_usb_present && !on_charge && !ui_app_session_active(curr) &&
         !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active() && !ui_menu_host_busy() && !ui_page_apps_busy() && !ui_page_home_transfer_pending() &&
         !ui_page_home_is_locked() && !ui_asset_picker_active()) {
         uint32_t idle_ms = lv_display_get_inactive_time(NULL);

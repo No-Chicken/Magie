@@ -491,6 +491,13 @@ void test_apps_idle_charge(void)
     CHECK(test_goto_without_animation("home")==ESP_OK);
     advance(300,false);
     test_dispatch_charger(false,false);
+    CHECK(svc_settings_charge_screen_set(false)==ESP_OK);
+    test_dispatch_charger(true,true);
+    advance(300,false); expect_page("home");
+    advance(16000,false); test_poll_ui(); expect_page("home");
+    test_dispatch_charger(false,false);
+    CHECK(svc_settings_charge_screen_set(true)==ESP_OK);
+    lv_display_trigger_activity(NULL);
     for(unsigned origin=0;origin<2;origin++) {
         /* USB has already been present and LVGL has been idle before BLE launch. */
         test_dispatch_charger(true,true);

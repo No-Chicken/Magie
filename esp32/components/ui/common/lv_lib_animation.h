@@ -35,6 +35,13 @@ void lv_lib_anim_slide_in(lv_obj_t *obj, lv_lib_anim_dir_t dir, uint32_t ms);
 /** 开机时给 `obj` 做淡入；结束时调用 `done_cb`（可为 NULL）。 */
 void lv_lib_anim_startup(lv_obj_t *obj, void (*done_cb)(void));
 
+/** startup 淡入，同步回调 0..100 进度；取消时不调用完成回调。
+ * 分配失败遵循 LVGL 的 malloc 断言配置；框架返回 NULL 时返回 false。
+ */
+bool lv_lib_anim_startup_with_progress(lv_obj_t *obj, void (*done_cb)(void),
+                                      void (*progress_cb)(int));
+void lv_lib_anim_startup_cancel(lv_obj_t *obj);
+
 /**
  * @brief 轮播式横向换页：`out` 滑出屏幕，`in` 从对侧滑入到 x = 0。
  *

@@ -21,6 +21,7 @@ static const char *TAG = "svc_settings";
 #define SVC_NVS_KEY_LANGUAGE     "language"
 #define SVC_NVS_KEY_TRANSPORT     "transport"
 #define SVC_NVS_KEY_ACTIONS      "interactions"
+#define SVC_NVS_KEY_CHARGE_SCREEN "charge_screen"
 #define SVC_ACTIONS_DEFAULT      0x020100
 
 /* 下限 5 而非 0：0 会让屏幕全黑，用户无法再操作回来。与设置页滑块的
@@ -56,6 +57,7 @@ static bool s_volume_dirty;
 static const char *s_language = "en";
 static int32_t s_actions = SVC_ACTIONS_DEFAULT;
 static svc_transfer_channel_t s_transport = SVC_TRANSFER_BLE;
+static bool s_charge_screen = true;
 
 /* 旧版允许重复：按手势列表顺序保留首个绑定，其他清空。 */
 static int32_t unique_actions(int32_t value)
@@ -231,6 +233,7 @@ esp_err_t svc_init(void)
     const char *stored_language = "en";
     int32_t stored_actions = SVC_ACTIONS_DEFAULT;
     svc_transfer_channel_t stored_transport = SVC_TRANSFER_BLE;
+    bool stored_charge_screen = true;
     nvs_handle_t handle;
     if (nvs_open(SVC_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         int32_t value = 0;
@@ -248,6 +251,8 @@ esp_err_t svc_init(void)
         if (nvs_get_i32(handle, SVC_NVS_KEY_TRANSPORT, &value) == ESP_OK &&
             svc_transfer_channel_valid((svc_transfer_channel_t)value)) stored_transport = (svc_transfer_channel_t)value;
         char code[8] = {0};
+        if (nvs_get_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, &value) == ESP_OK &&
+            (value == 0 || value == 1)) stored_charge_screen = value != 0;
         if (nvs_get_i32(handle, SVC_NVS_KEY_ACTIONS, &value) == ESP_OK && valid_actions(value))
             stored_actions = value;
         size_t code_size = sizeof(code);
@@ -268,23 +273,14 @@ esp_err_t svc_init(void)
     s_language         = stored_language;
     s_actions          = unique_actions(stored_actions);
     s_transport        = stored_transport;
+    s_charge_screen    = stored_charge_screen;
     s_ready            = true;
 
-    /* 立刻应用，使开机就是用户上次的亮度，而不是先亮默认值再跳变。 */
-    if (apply_brightness(s_brightness) != ESP_OK) {
-        ESP_LOGW(TAG, "could not apply restored brightness");
+    /* 保存值留在缓存；startup 首屏加载后渐亮，初始化阶段保持黑屏。 */
+    if (apply_brightness(0) != ESP_OK) {
+        ESP_LOGW(TAG, "could not keep startup display dark");
     }
     ESP_LOGI(TAG, "ready, brightness=%d volume=%d", s_brightness, s_volume);
-
-    /* 确认本次启动有效、取消回滚。位置是刻意选的：走到这里意味着显示栈已经起来、
-       亮度已经压进面板，也就是「屏幕能亮」这个最基本的可用性判据已经成立。放得
-       更早（比如 app_main 开头）会让一个黑屏固件也被确认为好固件，回滚就白开了。
-       非 OTA 启动时这个调用什么也不做。详见 svc_ota.h。 */
-    if (svc_ota_mark_valid() != ESP_OK) {
-        /* 只警告：确认失败最坏的结果是下次开机回滚到旧固件，而旧固件是能用的。
-           为此中断初始化反而会把一个能用的系统弄坏。 */
-        ESP_LOGW(TAG, "could not confirm this boot, rollback may trigger on reset");
-    }
 
     /* 时间：单独一个模块，但入口共用 svc_init()，因为调用方只该记一个初始化
        函数。放在最后是因为它不依赖上面任何东西（自己拉 I2C），而且失败不该
@@ -403,6 +399,34 @@ esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel)
     return err;
 }
 
+bool svc_settings_charge_screen_get(void)
+{
+    if (!s_ready) return true;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool value = s_charge_screen;
+    xSemaphoreGive(s_lock);
+    return value;
+}
+
+esp_err_t svc_settings_charge_screen_set(bool enabled)
+{
+    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err = ESP_OK;
+    if (enabled != s_charge_screen) {
+        nvs_handle_t handle;
+        err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
+        if (err == ESP_OK) {
+            err = nvs_set_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, enabled ? 1 : 0);
+            if (err == ESP_OK) err = nvs_commit(handle);
+            nvs_close(handle);
+        }
+        if (err == ESP_OK) s_charge_screen = enabled;
+    }
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
 esp_err_t svc_settings_reset(void)
 {
     if (transfer_receiving()) return ESP_ERR_INVALID_STATE;
@@ -416,6 +440,7 @@ esp_err_t svc_settings_reset(void)
         if (err == ESP_OK) err = nvs_set_str(handle, SVC_NVS_KEY_LANGUAGE, "en");
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, SVC_ACTIONS_DEFAULT);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_TRANSPORT, SVC_TRANSFER_BLE);
+        if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, 1);
         if (err == ESP_OK) err = nvs_commit(handle);
         nvs_close(handle);
     }
@@ -425,6 +450,7 @@ esp_err_t svc_settings_reset(void)
         s_language = "en";
         s_actions = SVC_ACTIONS_DEFAULT;
         s_transport = SVC_TRANSFER_BLE;
+        s_charge_screen = true;
         s_brightness_dirty = s_volume_dirty = false;
     }
     xSemaphoreGive(s_lock);
@@ -470,6 +496,19 @@ int svc_settings_brightness_get(void)
     int value = s_brightness;
     xSemaphoreGive(s_lock);
     return value;
+}
+
+esp_err_t svc_settings_brightness_startup_apply(int progress)
+{
+    if (progress < 0 || progress > 100) return ESP_ERR_INVALID_ARG;
+    int target = svc_settings_brightness_get();
+    esp_err_t err = apply_brightness(target * progress / 100);
+    if (err == ESP_OK && progress == 100)
+        ESP_LOGI(TAG, "startup brightness restored=%d", target);
+    /* 实际点亮后才取消 OTA 回滚；渐亮过程不修改缓存或触发 NVS 写入。 */
+    if (err == ESP_OK && progress == 100 && svc_ota_mark_valid() != ESP_OK)
+        ESP_LOGW(TAG, "could not confirm this boot, rollback may trigger on reset");
+    return err;
 }
 
 esp_err_t svc_settings_brightness_set(int percent)

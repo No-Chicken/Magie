@@ -30,6 +30,9 @@ esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_a
 }
 static asset_store_t directory;
 static svc_ota_status_t ota;
+static bool charge_screen = true;
+bool svc_settings_charge_screen_get(void) { return charge_screen; }
+esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
 static svc_transfer_channel_t transport;
 svc_transfer_channel_t svc_settings_transfer_get(void) { return transport; }
 esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) {
@@ -53,6 +56,10 @@ esp_err_t svc_settings_actions_clear(void)
     return ESP_OK;
 }
 int svc_settings_brightness_get(void) { return brightness; }
+esp_err_t svc_settings_brightness_startup_apply(int progress)
+{
+    return progress >= 0 && progress <= 100 ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
 int svc_settings_volume_get(void) { return volume; }
 esp_err_t svc_settings_brightness_set(int value)
 { brightness = value < 5 ? 5 : value > 100 ? 100 : value; return ESP_OK; }
@@ -67,7 +74,7 @@ esp_err_t svc_settings_language_set(const char *code)
 esp_err_t svc_settings_reset(void)
 {
     for(unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=(svc_settings_action_t)i;
-    transport=SVC_TRANSFER_BLE; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
+    charge_screen=true; transport=SVC_TRANSFER_BLE; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
 }
 esp_err_t svc_power_battery_get(svc_battery_t *out)
 { *out = (svc_battery_t){.percent=80,.millivolts=3900,.battery_present=true,.stage="Battery"}; return ESP_OK; }

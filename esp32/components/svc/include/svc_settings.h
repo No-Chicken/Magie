@@ -6,14 +6,19 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
 #include "svc_transfer.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/** 自动充电屏保：默认开启，关闭仅影响页面导航，设置立即持久化。 */
+bool svc_settings_charge_screen_get(void);
+esp_err_t svc_settings_charge_screen_set(bool enabled);
+
 /**
- * @brief 初始化服务层：初始化 NVS、读回设置、立即应用到硬件。幂等。
+ * @brief 初始化服务层：初始化 NVS、读回设置，显示保持 0% 等待 startup 渐亮。幂等。
  *
  * 必须在 bsp_display_start() 之后、ui_init() 之前调用：
  *  - 之后，因为它要写面板亮度，需要显示栈已经就绪；
@@ -31,6 +36,11 @@ esp_err_t svc_init(void);
  *         是页面构建代码，它需要一个能直接用的数值）。
  */
 int svc_settings_brightness_get(void);
+
+/** startup 渐亮进度（0..100）：按保存亮度应用硬件，不修改缓存或 NVS。
+ * 进度达到 100 且面板写入成功后确认本次 OTA 启动。
+ */
+esp_err_t svc_settings_brightness_startup_apply(int progress);
 
 /**
  * @brief 设亮度：立即应用到面板，并防抖持久化到 NVS。
@@ -102,7 +112,7 @@ typedef enum {
 svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture);
 esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action);
 
-/** 恢复亮度 100、音量 50、语言 en、BLE 通道和默认交互映射，保留素材。保存成功后更新缓存。
+/** 恢复亮度 100、音量 50、语言 en、BLE 通道、开启充电屏保和默认交互映射，保留素材。保存成功后更新缓存。
  * 不清空 NVS 分区、不重启；调用方负责刷新语言和页面。
  * 返回持久化结果；保存后硬件应用失败只记录警告，默认值仍在下次启动应用。
  */

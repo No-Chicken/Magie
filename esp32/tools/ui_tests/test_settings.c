@@ -30,6 +30,8 @@ static int32_t stored_actions;
 static bool have_actions;
 static int32_t stored_transport;
 static bool have_transport;
+static int32_t stored_charge_screen;
+static bool have_charge_screen;
 static svc_ota_state_t ota_state;
 static esp_err_t svc_ota_status_get(svc_ota_status_t *out) { CHECK(lock_depth==0); memset(out,0,sizeof(*out)); out->state=ota_state; return ESP_OK; }
 static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
@@ -53,6 +55,7 @@ static esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)
     else if(!strcmp(key,"volume")) *out=stored_volume;
     else if(!strcmp(key,"interactions") && have_actions) *out=stored_actions;
     else if(!strcmp(key,"transport") && have_transport) *out=stored_transport;
+    else if(!strcmp(key,"charge_screen") && have_charge_screen) *out=stored_charge_screen;
     else return ESP_ERR_NOT_FOUND;
     return ESP_OK;
 }
@@ -64,6 +67,7 @@ static esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t value)
     else if(!strcmp(key,"volume")) stored_volume=value;
     else if(!strcmp(key,"interactions")) { stored_actions=value; have_actions=true; }
     else if(!strcmp(key,"transport")) { stored_transport=value; have_transport=true; }
+    else if(!strcmp(key,"charge_screen")) { stored_charge_screen=value; have_charge_screen=true; }
     else CHECK(false);
     return ESP_OK;
 }
@@ -91,9 +95,10 @@ static esp_err_t nvs_commit(nvs_handle_t h)
 static esp_err_t bsp_display_lock(unsigned timeout) { (void)timeout; return ESP_OK; }
 static void bsp_display_unlock(void) {}
 static esp_err_t brightness_error;
-static esp_err_t bsp_display_brightness_set(int value) { (void)value; return brightness_error; }
+static int applied_brightness, boot_confirmations;
+static esp_err_t bsp_display_brightness_set(int value) { if(!brightness_error) applied_brightness=value; return brightness_error; }
 static esp_err_t bsp_audio_set_volume(int value) { (void)value; return ESP_OK; }
-static esp_err_t svc_ota_mark_valid(void) { return ESP_OK; }
+static esp_err_t svc_ota_mark_valid(void) { boot_confirmations++; return ESP_OK; }
 static esp_err_t svc_time_init(void) { return ESP_OK; }
 #include "settings_under_test.h"
 
@@ -107,6 +112,22 @@ static void reboot_service(void)
 int main(void)
 {
     CHECK(svc_init()==ESP_OK);
+    CHECK(svc_settings_charge_screen_get());
+    CHECK(svc_settings_charge_screen_set(false)==ESP_OK);
+    reboot_service(); CHECK(!svc_settings_charge_screen_get());
+    int charge_commits=commits;
+    CHECK(svc_settings_charge_screen_set(false)==ESP_OK && commits==charge_commits);
+    for(int failure=0;failure<3;failure++) {
+        open_error=failure==0?ESP_FAIL:0; set_error=failure==1?ESP_FAIL:0; commit_error=failure==2?ESP_FAIL:0;
+        CHECK(svc_settings_charge_screen_set(true)==ESP_FAIL);
+        CHECK(!svc_settings_charge_screen_get());
+    }
+    open_error=set_error=commit_error=0;
+    stored_charge_screen=99; reboot_service(); CHECK(svc_settings_charge_screen_get());
+    CHECK(svc_settings_charge_screen_set(false)==ESP_OK);
+    CHECK(svc_settings_reset()==ESP_OK && svc_settings_charge_screen_get());
+    stored_brightness=37; stored_volume=64; reboot_service();
+
     CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
     CHECK(svc_settings_transfer_set(SVC_TRANSFER_COUNT)==ESP_ERR_INVALID_ARG);
     CHECK(svc_settings_transfer_set((svc_transfer_channel_t)1)==ESP_ERR_INVALID_ARG);
@@ -129,7 +150,18 @@ int main(void)
     CHECK(svc_settings_reset()==ESP_ERR_INVALID_STATE);
     ota_state=SVC_OTA_STATE_IDLE;
     CHECK(svc_settings_reset()==ESP_OK && svc_settings_transfer_get()==SVC_TRANSFER_BLE);
-    stored_brightness=37; stored_volume=64; reboot_service();
+    stored_brightness=37; stored_volume=64; boot_confirmations=0; reboot_service();
+    CHECK(applied_brightness==0 && boot_confirmations==0);
+    int startup_commits=commits;
+    CHECK(svc_settings_brightness_startup_apply(0)==ESP_OK && applied_brightness==0);
+    CHECK(svc_settings_brightness_startup_apply(50)==ESP_OK && applied_brightness==18);
+    CHECK(svc_settings_brightness_get()==37 && stored_brightness==37 && commits==startup_commits);
+    brightness_error=ESP_FAIL;
+    CHECK(svc_settings_brightness_startup_apply(100)==ESP_FAIL && boot_confirmations==0);
+    brightness_error=ESP_OK;
+    CHECK(svc_settings_brightness_startup_apply(100)==ESP_OK && applied_brightness==37 && boot_confirmations==1);
+    CHECK(svc_settings_brightness_startup_apply(-1)==ESP_ERR_INVALID_ARG);
+    CHECK(svc_settings_brightness_startup_apply(101)==ESP_ERR_INVALID_ARG);
     for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==i);
     CHECK(svc_settings_action_set(SVC_GESTURE_KEY_DOUBLE,SVC_ACTION_LOCK_SCREEN)==ESP_OK);
     CHECK(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE); /* 未绑定的持久化 ID */
@@ -240,6 +272,8 @@ int main(void)
     s_ready=false;
     CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
     CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_ERR_INVALID_STATE);
+    CHECK(svc_settings_charge_screen_get());
+    CHECK(svc_settings_charge_screen_set(false)==ESP_ERR_INVALID_STATE);
     CHECK(svc_settings_language_set("zh")==ESP_ERR_INVALID_STATE);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
     CHECK(svc_settings_reset()==ESP_ERR_INVALID_STATE);

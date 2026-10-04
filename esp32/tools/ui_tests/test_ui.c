@@ -60,7 +60,7 @@ esp_err_t svc_settings_reset(void)
     if (reset_save_fails) return ESP_FAIL;
     for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
     svc_settings_brightness_set(100); svc_settings_volume_set(50);
-    svc_settings_transfer_set(SVC_TRANSFER_BLE); saved_language="en"; settings_resets++; return ESP_OK;
+    svc_settings_charge_screen_set(true); svc_settings_transfer_set(SVC_TRANSFER_BLE); saved_language="en"; settings_resets++; return ESP_OK;
 }
 esp_err_t svc_settings_language_set(const char *code)
 {
@@ -805,6 +805,21 @@ int main(void)
     tap(383,233); tap(233,233);
     assert(lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
     snapshot("build/ui_tests/settings.bmp");
+    assert(find_text(host(),"充电屏保"));
+    lv_obj_t *charge_row=lv_obj_get_parent(find_text(host(),"充电屏保"));
+    lv_obj_t *charge_switch=lv_obj_get_child(charge_row,3);
+    assert(lv_obj_has_state(charge_switch,LV_STATE_CHECKED));
+    lv_obj_remove_state(charge_switch,LV_STATE_CHECKED);
+    lv_obj_send_event(charge_switch,LV_EVENT_VALUE_CHANGED,NULL);
+    assert(!svc_settings_charge_screen_get());
+    lv_obj_scroll_to_view(charge_row,LV_ANIM_OFF); tick(100);
+    snapshot("build/ui_tests/settings_charge_off.bmp");
+    lv_obj_add_state(charge_switch,LV_STATE_CHECKED);
+    lv_obj_send_event(charge_switch,LV_EVENT_VALUE_CHANGED,NULL);
+    assert(svc_settings_charge_screen_get());
+    tick(250);
+    snapshot("build/ui_tests/settings_charge_on.bmp");
+    lv_obj_scroll_to_y(lv_obj_get_parent(charge_row),0,LV_ANIM_OFF); tick(100);
     assert(find_text(host(),"传输通道"));
     lv_obj_t *channel_row=lv_obj_get_parent(find_text(host(),"传输通道"));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(channel_row,0)),UI_ICON_CHANNEL));

@@ -105,6 +105,20 @@ void lv_lib_anim_slide_swap(lv_obj_t *out, lv_obj_t *in, int32_t distance,
 }
 
 static void (*s_startup_done_cb)(void);
+static void (*s_startup_progress_cb)(int);
+
+static void startup_exec_cb(void *obj, int32_t value)
+{
+    opa_exec_cb(obj, value);
+    if (s_startup_progress_cb) s_startup_progress_cb(value * 100 / LV_OPA_COVER);
+}
+
+void lv_lib_anim_startup_cancel(lv_obj_t *obj)
+{
+    if (obj) lv_anim_delete(obj, startup_exec_cb);
+    s_startup_done_cb = NULL;
+    s_startup_progress_cb = NULL;
+}
 
 static void startup_ready_cb(lv_anim_t *a)
 {
@@ -116,14 +130,22 @@ static void startup_ready_cb(lv_anim_t *a)
 
 void lv_lib_anim_startup(lv_obj_t *obj, void (*done_cb)(void))
 {
+    (void)lv_lib_anim_startup_with_progress(obj, done_cb, NULL);
+}
+
+bool lv_lib_anim_startup_with_progress(lv_obj_t *obj, void (*done_cb)(void),
+                                      void (*progress_cb)(int))
+{
+    if (!obj) return false;
     s_startup_done_cb = done_cb;
+    s_startup_progress_cb = progress_cb;
 
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, obj);
     lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
     lv_anim_set_time(&a, 600);
-    lv_anim_set_exec_cb(&a, opa_exec_cb);
+    lv_anim_set_exec_cb(&a, startup_exec_cb);
     lv_anim_set_ready_cb(&a, startup_ready_cb);
-    lv_anim_start(&a);
+    return lv_anim_start(&a) != NULL;
 }

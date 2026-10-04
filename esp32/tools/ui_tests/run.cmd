@@ -12,6 +12,8 @@ cmake -S tools/ui_tests -B build/ui_tests -G "NMake Makefiles" -DCMAKE_BUILD_TYP
 if errorlevel 1 exit /b 1
 cmake --build build/ui_tests
 if errorlevel 1 exit /b 1
+build\ui_tests\startup_anim_tests.exe
+if errorlevel 1 exit /b 1
 build\ui_tests\ble_stop_tests.exe
 if errorlevel 1 exit /b 1
 build\ui_tests\ble_management_tests.exe

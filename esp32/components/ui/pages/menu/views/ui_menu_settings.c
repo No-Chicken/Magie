@@ -263,6 +263,43 @@ static esp_err_t version_build(lv_obj_t *parent)
     return ESP_OK;
 }
 
+static void charge_screen_changed(lv_event_t *e)
+{
+    lv_obj_t *control = lv_event_get_target(e);
+    bool enabled = lv_obj_has_state(control, LV_STATE_CHECKED);
+    esp_err_t err = svc_settings_charge_screen_set(enabled);
+    if (err != ESP_OK) {
+        if (svc_settings_charge_screen_get()) lv_obj_add_state(control, LV_STATE_CHECKED);
+        else lv_obj_remove_state(control, LV_STATE_CHECKED);
+    }
+    lv_obj_t *note = lv_event_get_user_data(e);
+    lv_label_set_text(note, err == ESP_OK ? "" : _(LV_I18N_SETTINGS_SAVE_FAILED));
+}
+
+static void charge_screen_row(void)
+{
+    lv_obj_t *row = panel(s_list, 84, false);
+    lv_obj_t *symbol = icon(row, UI_ICON_CHARGE, 0xE6C274, &ui_font_iconfont48);
+    lv_obj_align(symbol, LV_ALIGN_LEFT_MID, 17, 0);
+    lv_obj_t *label = text(row, LV_I18N_SETTINGS_CHARGE_SCREEN, UI_FONT_ROLE_MENU_ITEM);
+    lv_obj_set_width(label, 212);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, -8);
+    lv_obj_t *note = ui_label(row, "");
+    ui_apply_font(note, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_style_text_color(note, lv_color_hex(0xEF9B9B), 0);
+    lv_obj_set_width(note, 212);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(note, LV_ALIGN_LEFT_MID, 82, 23);
+    lv_obj_t *control = lv_switch_create(row);
+    lv_obj_set_size(control, 52, 28);
+    lv_obj_align(control, LV_ALIGN_RIGHT_MID, -16, 0);
+    lv_obj_set_style_bg_color(control, lv_color_hex(0x34373C), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(control, lv_color_hex(0x1E8E3E), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    if (svc_settings_charge_screen_get()) lv_obj_add_state(control, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(control, charge_screen_changed, LV_EVENT_VALUE_CHANGED, note);
+}
+
 static esp_err_t settings_build(lv_obj_t *parent)
 {
     s_page = SETTINGS;
@@ -286,6 +323,7 @@ static esp_err_t settings_build(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_transport_note, lv_color_hex(SECONDARY_COLOR), 0);
     lv_obj_align(s_transport_note, LV_ALIGN_LEFT_MID, 82, 20);
     transport_refresh();
+    charge_screen_row();
     settings_row(LV_I18N_SETTINGS_INTERACTION, UI_ICON_INTERACTION, 0x83C7BA, &interaction_view);
     settings_row(LV_I18N_SETTINGS_RESET, UI_ICON_RESTORE, 0xE6C274, &reset_view);
     lv_obj_update_layout(s_list);
