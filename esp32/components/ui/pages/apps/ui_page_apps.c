@@ -218,9 +218,21 @@ void ui_page_apps_frame_ready(void)
     app_frame_notification_clear();
     if (s_timer) lv_timer_ready(s_timer);
 }
-static void list_build(lv_obj_t *screen) { ui_style_screen(screen); ui_menu_games_view.build(screen); }
-static void list_destroy(void) { if(ui_menu_games_view.destroy) ui_menu_games_view.destroy(); }
-static void list_notify(int id,const void *data) { if(ui_menu_games_view.notify) ui_menu_games_view.notify(id,data); }
+static void list_home(void)
+{
+    (void)lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_RIGHT);
+}
+static void list_build(lv_obj_t *screen)
+{
+    ui_style_screen(screen);
+    /* The return destination uses the same Host as the Home menu, including
+     * its foreground handle and gesture routing. */
+    if(ui_menu_host_create(screen,list_home)!=ESP_OK)return;
+    ui_menu_host_set_active(true);
+    if(ui_menu_host_push(&ui_menu_games_view)!=ESP_OK)ui_menu_host_destroy();
+}
+static void list_destroy(void) { ui_menu_host_destroy(); }
+static void list_notify(int id,const void *data) { ui_menu_host_notify(id,data); }
 const lv_lib_pm_page_t ui_page_apps={.name="app",.build=build,.destroy=destroy};
 const lv_lib_pm_page_t ui_page_apps_list={.name="apps",.build=list_build,.destroy=list_destroy,.on_notify=list_notify};
 

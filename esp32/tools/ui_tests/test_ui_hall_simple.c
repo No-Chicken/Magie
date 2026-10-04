@@ -5,6 +5,8 @@
 
 #include "home/ui_page_home.h"
 #include "menu/views/ui_menu_views.h"
+#include "ui_input.h"
+#include "svc_apps.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,10 +16,26 @@ unsigned simulator_cover_live(void);
 void test_pointer_down(int x,int y);
 void test_pointer_up(int x,int y);
 void test_round_snapshot(const char *path);
+void test_poll_ui(void);
 #if CONFIG_TINYRT_HALL_SIMPLE
 void ui_menu_apps_simple_round(bool rounded);
 #define CHECK(v) do{if(!(v)){fprintf(stderr,"FAIL simple hall %d: %s\n",__LINE__,#v);exit(1);}}while(0)
 static void advance(unsigned ms){for(unsigned i=0;i<ms;i+=10){lv_tick_inc(10);lv_timer_handler();}}
+static bool has_handle(lv_obj_t *obj){
+    if(lv_obj_has_flag(obj,LV_OBJ_FLAG_HIDDEN))return false;
+    if(lv_obj_get_width(obj)==64 && lv_obj_get_height(obj)==6 &&
+       lv_color_eq(lv_obj_get_style_bg_color(obj,0),lv_color_white()))return true;
+    for(unsigned i=0;i<lv_obj_get_child_count(obj);i++)if(has_handle(lv_obj_get_child(obj,i)))return true;
+    return false;
+}
+static lv_obj_t *hall_root(lv_obj_t *obj){
+    if(lv_obj_check_type(obj,&lv_image_class) && lv_obj_get_width(obj)==210 &&
+       lv_obj_get_height(obj)==210)return lv_obj_get_parent(obj);
+    for(unsigned i=0;i<lv_obj_get_child_count(obj);i++){
+        lv_obj_t *found=hall_root(lv_obj_get_child(obj,i));if(found)return found;
+    }
+    return NULL;
+}
 static void check(lv_obj_t *root){
     CHECK(!lv_obj_has_flag(root,LV_OBJ_FLAG_SCROLLABLE));
     CHECK(lv_obj_get_scroll_x(root)==0 && lv_obj_get_scroll_y(root)==0);
@@ -34,9 +52,23 @@ static void check(lv_obj_t *root){
 }
 void test_apps_hall_simple(void){
     lv_i18n_init(LV_I18N_LANG_ZH);
-    lv_lib_pm_init();lv_lib_pm_register(&ui_page_home);lv_lib_pm_register(&ui_page_apps_list);lv_lib_pm_register(&ui_page_app_install);
+    lv_lib_pm_init();lv_lib_pm_register(&ui_page_home);lv_lib_pm_register(&ui_page_apps_list);lv_lib_pm_register(&ui_page_app_install);lv_lib_pm_register(&ui_page_apps);
+    simulator_apps_catalog_set(1);
+    for(unsigned cycle=0;cycle<3;cycle++) {
+        CHECK(test_goto_without_animation("apps")==ESP_OK);advance(400);
+        svc_apps_snapshot_t state;CHECK(svc_apps_snapshot_get(&state)==ESP_OK);
+        uint32_t session;CHECK(svc_apps_launch(&state.apps[0].app.id,&session)==ESP_OK);
+        test_poll_ui();advance(400);CHECK(!strcmp(lv_lib_pm_current(),"app"));
+        test_pointer_down(233,50);advance(30);test_pointer_up(233,50);advance(400);
+        CHECK(!strcmp(lv_lib_pm_current(),"apps"));
+        CHECK(has_handle(lv_screen_active()));
+    }
+    test_round_snapshot("build/ui_tests/hall_after_game_exit.bmp");
+    test_pointer_down(233,26);advance(30);test_pointer_down(233,180);advance(100);
+    test_pointer_up(233,180);advance(700);
+    CHECK(!strcmp(lv_lib_pm_current(),"home"));
     simulator_apps_catalog_set(1);CHECK(test_goto_without_animation("apps")==ESP_OK);advance(400);
-    lv_obj_t *root=lv_screen_active();check(root);
+    lv_obj_t *root=hall_root(lv_screen_active());CHECK(root);check(root);
     bool flappy=false;
     for(unsigned i=0;i<lv_obj_get_child_count(root);i++){
         lv_obj_t *obj=lv_obj_get_child(root,i);
@@ -50,7 +82,7 @@ void test_apps_hall_simple(void){
     CHECK(simulator_apps_launch_count()==launches+1); /* One launch until navigation. */
     CHECK(test_goto_without_animation("home")==ESP_OK);advance(100);
     CHECK(test_goto_without_animation("apps")==ESP_OK);advance(400);
-    root=lv_screen_active();check(root);launches=simulator_apps_launch_count();
+    root=hall_root(lv_screen_active());CHECK(root);check(root);launches=simulator_apps_launch_count();
     test_pointer_down(233,220);advance(700);test_pointer_up(233,220);advance(100);
     CHECK(simulator_apps_launch_count()==launches && !ui_menu_apps_modal_active());
     lv_obj_t *image=lv_obj_get_child(root,0);
@@ -68,7 +100,7 @@ void test_apps_hall_simple(void){
         test_pointer_down(260,220);advance(30);check(root);
         test_pointer_down(130,220);advance(30);check(root);
         test_pointer_up(130,220);advance(300);check(root);
-        CHECK(lv_screen_active()==root && lv_obj_get_x(root)==0 && lv_obj_get_y(root)==0);
+        CHECK(hall_root(lv_screen_active())==root && lv_obj_get_x(root)==0 && lv_obj_get_y(root)==0);
         if(n==0){
             bool add_title=false,position=false;
             for(unsigned i=0;i<lv_obj_get_child_count(root);i++){
