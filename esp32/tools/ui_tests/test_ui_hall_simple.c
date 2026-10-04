@@ -44,6 +44,13 @@ void test_apps_hall_simple(void){
     }
     CHECK(flappy);
     unsigned launches=simulator_apps_launch_count();
+    test_pointer_down(233,220);advance(30);test_pointer_up(233,220);advance(100);
+    CHECK(simulator_apps_launch_count()==launches+1);
+    test_pointer_down(233,220);advance(30);test_pointer_up(233,220);advance(100);
+    CHECK(simulator_apps_launch_count()==launches+1); /* One launch until navigation. */
+    CHECK(test_goto_without_animation("home")==ESP_OK);advance(100);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(400);
+    root=lv_screen_active();check(root);launches=simulator_apps_launch_count();
     test_pointer_down(233,220);advance(700);test_pointer_up(233,220);advance(100);
     CHECK(simulator_apps_launch_count()==launches && !ui_menu_apps_modal_active());
     lv_obj_t *image=lv_obj_get_child(root,0);
@@ -94,7 +101,7 @@ void test_apps_hall_simple(void){
         simulator_apps_catalog_set(6);CHECK(test_goto_without_animation("apps")==ESP_OK);advance(80);
         CHECK(test_goto_without_animation("home")==ESP_OK);advance(80);CHECK(simulator_cover_live()==0);
     }
-    puts("PASS simple hall: fixed opaque images, install catalog change, swipe isolation, no app tap/hold actions, progress, empty add entry, cleanup");
+    puts("PASS simple hall: app tap launch, duplicate suppression, fixed opaque images, install catalog change, swipe isolation, no hold launch, progress, empty add entry, cleanup");
 }
 #else
 void test_apps_hall_simple(void){fprintf(stderr,"Configure EEBADGE_HALL_SIMPLE=ON\n");exit(1);}

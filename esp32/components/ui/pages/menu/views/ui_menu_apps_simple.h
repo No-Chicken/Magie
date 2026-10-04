@@ -210,11 +210,19 @@ static void add_deferred(void *unused)
     (void)unused;
     if(s_parent && lv_lib_pm_push("app_install")!=ESP_OK)s_adding=false;
 }
-static void add_clicked(lv_event_t *e)
+static void open_clicked(lv_event_t *e)
 {
-    if(!s_parent || s_adding || s_sliding || s_axis || s_selected!=app_count() ||
+    if(!s_parent || s_adding || s_sliding || s_axis ||
        lv_event_get_target_obj(e)!=s_slots[1]->image)return;
-    s_adding=true;lv_async_call(add_deferred,NULL);
+    s_adding=true;
+    if(s_selected==app_count())lv_async_call(add_deferred,NULL);
+    else if(s_selected<app_count()) {
+        uint32_t session;
+        if(svc_apps_launch(&s_catalog->apps[s_selected].app.id,&session)!=ESP_OK) {
+            s_adding=false;
+            lv_label_set_text(s_title,_(LV_I18N_APPS_FAILED));
+        }
+    } else s_adding=false;
 }
 static void pointer(lv_event_t *e)
 {
@@ -347,7 +355,7 @@ static esp_err_t build(lv_obj_t *parent)
         lv_obj_remove_flag(slot->image,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_SCROLL_CHAIN_HOR|LV_OBJ_FLAG_SCROLL_CHAIN_VER);
         lv_obj_add_flag(slot->image,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_PRESS_LOCK);
         lv_obj_add_event_cb(slot->image,pointer,LV_EVENT_ALL,NULL);
-        lv_obj_add_event_cb(slot->image,add_clicked,LV_EVENT_SHORT_CLICKED,NULL);
+        lv_obj_add_event_cb(slot->image,open_clicked,LV_EVENT_SHORT_CLICKED,NULL);
         lv_obj_add_event_cb(slot->image,deleted,LV_EVENT_DELETE,slot);
     }
     offset(NULL,0);
