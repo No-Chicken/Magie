@@ -19,6 +19,9 @@
 #include "app_bridge.h"
 #include "svc_apps.h"
 #include "svc_settings.h"
+#include "svc_ota.h"
+#include "svc_assets.h"
+#include "svc_power.h"
 #include "bsp_display.h"
 #include "esp_log.h"
 #include "lvgl.h"
@@ -36,6 +39,7 @@ static bool s_usb_present = false;
    读写均受显示锁保护；连续广播覆盖为最新值，不保留 event payload 指针。 */
 static app_charging_t s_pending_charge;
 static bool s_charge_pending;
+static uint32_t s_last_idle_exemption;
 #if CONFIG_TINYRT_TEST_CONSOLE
 static int s_test_apps_action = -1;
 extern void ui_menu_apps_test_action(bool adding);
@@ -52,6 +56,43 @@ static bool ui_app_session_active(const char *curr)
     return svc_apps_status_get(&status) == ESP_OK && status.session != 0 &&
            (status.state == SVC_APPS_READY || status.state == SVC_APPS_STARTING ||
             status.state == SVC_APPS_RUNNING);
+}
+
+static void ui_apply_auto_lock(void)
+{
+    const char *curr = lv_lib_pm_current();
+    if (!curr || !strcmp(curr, "startup") || !strcmp(curr, "shutdown") ||
+        ui_page_home_is_locked() || lv_display_get_screen_loading(NULL)) return;
+
+    /* 包括等待 START、配对、接收和同步校验阶段，防止切页关闭传输通道。
+       结束后从最后一次保护轮询重新计时，不能立即消耗此前累积的空闲时间。 */
+    svc_ota_status_t ota = {0};
+    svc_assets_status_t assets = {0};
+    svc_apps_receive_status_t receive = {0};
+    bool busy = ui_app_session_active(curr) || ui_menu_host_busy() ||
+                ui_page_apps_busy() || ui_page_home_transfer_pending() ||
+                ui_apps_mobile_dialog_active() || ui_menu_apps_modal_active();
+    if (svc_ota_status_get(&ota) != ESP_OK ||
+        svc_assets_status_get(&assets) != ESP_OK ||
+        svc_apps_receive_status_get(&receive) != ESP_OK) busy = true;
+    busy |= ota.state == SVC_OTA_STATE_WAITING || ota.state == SVC_OTA_STATE_RECEIVING ||
+            ota.state == SVC_OTA_STATE_SUCCESS || ota.pairing_open || ota.passkey_visible ||
+            assets.state == SVC_ASSETS_STATE_RECEIVING || receive.listening ||
+            receive.state == SVC_APPS_RECEIVE_DATA || receive.state == SVC_APPS_RECEIVE_VERIFYING;
+    /* 保持按住也属于操作；不在一笔触摸或切屏回调中销毁它的对象。 */
+    lv_indev_t *indev = NULL;
+    while ((indev = lv_indev_get_next(indev)))
+        if (lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) busy = true;
+    if (busy) {
+        s_last_idle_exemption = lv_tick_get();
+        return;
+    }
+    uint32_t idle = LV_MIN(lv_display_get_inactive_time(NULL), lv_tick_get() - s_last_idle_exemption);
+    if (idle < (uint32_t)svc_settings_lock_timeout_get() * 1000U)
+        return;
+    if (strcmp(curr, "home") && lv_lib_pm_goto_dir("home", LV_LIB_PM_DIR_NONE) != ESP_OK)
+        return;
+    (void)ui_page_home_lock();
 }
 
 static void ui_apply_charging(void)
@@ -82,7 +123,7 @@ static void ui_apply_charging(void)
 /* 通道 3：读最新的变量快照，喂给面板。 */
 static void ui_poll_timer(lv_timer_t *t)
 {
-    (void)t;
+    if (t) lv_timer_set_period(t, ui_page_home_is_locked() ? 250 : 50);
     app_battery_t batt;
     if (app_snapshot_battery_get(&batt) == ESP_OK) {
         ui_page_home_panel_set_battery(batt.percent);
@@ -97,7 +138,17 @@ static void ui_poll_timer(lv_timer_t *t)
         int action = s_test_apps_action;
         s_test_apps_action = -1;
         lv_display_trigger_activity(NULL);
-        if (action >= 11) {
+        if (action >= 15) {
+            if (action == 15) {
+                if (!ui_app_session_active(lv_lib_pm_current()) && !ui_menu_host_busy()) {
+                    if (strcmp(lv_lib_pm_current(), "home")) lv_lib_pm_goto_dir("home", LV_LIB_PM_DIR_NONE);
+                    (void)ui_page_home_lock();
+                }
+            } else if (action == 16 && ui_page_home_is_locked()) ui_input_key(UI_NOTIFY_KEY_LONG);
+            ESP_LOGI(TAG, "POWER_TEST locked=%d low=%d timeout=%d page=%s",
+                     ui_page_home_is_locked(), svc_power_low_power_get(),
+                     svc_settings_lock_timeout_get(), lv_lib_pm_current());
+        } else if (action >= 11) {
             if (!lv_lib_pm_current() || strcmp(lv_lib_pm_current(), "apps")) {
                 lv_lib_pm_goto("apps"); s_test_apps_action = action;
             } else ui_menu_apps_test_compare(action);
@@ -117,6 +168,8 @@ static void ui_poll_timer(lv_timer_t *t)
     ui_apply_charging();
     if (!lv_display_get_screen_loading(NULL) && !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active()) ui_page_apps_poll();
     if (lv_display_get_screen_loading(NULL)) return;
+
+    ui_apply_auto_lock();
 
     const char *curr = lv_lib_pm_current();
     bool on_charge = curr && strcmp(curr, "charge") == 0;
@@ -160,7 +213,7 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_TEST_APPS:
         if (data && bsp_display_lock(0xFFFFFFFF) == ESP_OK) {
             int action = *(const int *)data;
-            if (action >= 0 && action <= 14) s_test_apps_action = action;
+            if (action >= 0 && action <= 17) s_test_apps_action = action;
             bsp_display_unlock();
         }
         return;

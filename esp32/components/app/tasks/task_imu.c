@@ -20,8 +20,15 @@
 #include "bsp_imu.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "svc_power.h"
 
 static const char *TAG = "task_imu";
+
+static void power_changed(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)base; (void)id; (void)data;
+    xTaskNotifyGive((TaskHandle_t)arg);
+}
 
 /*
  * 采样率。只有一个旋钮，因为轮询间隔和芯片的输出速率必须一致：轮询快于芯片转换会把
@@ -69,6 +76,12 @@ static bool shake_detect(const bsp_imu_data_t *s, uint32_t t_ms)
     static int      reversals      = 0;
     static uint32_t window_start   = 0;
     static uint32_t refractory_end = 0;
+
+    if (!s) {
+        last_sign = reversals = 0;
+        window_start = refractory_end = 0;
+        return false;
+    }
 
     if (t_ms < refractory_end) {
         return false;
@@ -139,8 +152,28 @@ static void imu_task(void *arg)
 
     uint32_t last_log = 0;
     TickType_t next   = xTaskGetTickCount();
+    bool enabled = true;
+    (void)app_event_handler_register(APP_EVT_POWER_MODE_CHANGED, power_changed,
+                                     xTaskGetCurrentTaskHandle());
 
     while (true) {
+        bool wanted = !svc_power_low_power_get();
+        if (wanted != enabled) {
+            int64_t started = esp_timer_get_time();
+            if (bsp_imu_enable(wanted) != ESP_OK) {
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+                continue;
+            }
+            enabled = wanted;
+            next = xTaskGetTickCount();
+            (void)shake_detect(NULL, 0);
+            ESP_LOGI(TAG, "power mode sensors=%s transition=%lld us",
+                     enabled ? "on" : "off", (long long)(esp_timer_get_time() - started));
+        }
+        if (!enabled) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+            continue;
+        }
         /* 绝对延时：即使某次读耗时偏长也能保持节奏，这样消费者从 timestamp_ms 推出来的
            采样间隔才是诚实的。 */
         xTaskDelayUntil(&next, poll_ticks);

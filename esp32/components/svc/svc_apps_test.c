@@ -12,6 +12,7 @@
 #include "svc_ota.h"
 #include "svc_ota_transport.h"
 #include "svc_settings.h"
+#include "svc_power.h"
 #include "app_frame.h"
 #include "app_bridge.h"
 #include "bsp_display.h"
@@ -94,6 +95,18 @@ static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t
         else if (svc_apps_test_motion_parse(line+16,values))
             err=svc_apps_test_motion(true,values[0],values[1],values[2]);
         diagnostic_reply("APP_TEST MOTION err=%d\n",err);
+    }
+    else if (!strcmp(line, "APP_TEST_POWER_LOCK") || !strcmp(line, "APP_TEST_POWER_UNLOCK") ||
+             !strcmp(line, "APP_TEST_POWER_INFO")) {
+        int action = !strcmp(line, "APP_TEST_POWER_LOCK") ? 15 :
+                     !strcmp(line, "APP_TEST_POWER_UNLOCK") ? 16 : 17;
+        diagnostic_reply("APP_TEST POWER queued=%d err=%d\n", action,
+                         app_event_post(APP_EVT_TEST_APPS, &action, sizeof(action)));
+    }
+    else if (!strncmp(line, "APP_TEST_LOCK_TIME ", 19)) {
+        int seconds = atoi(line + 19);
+        diagnostic_reply("APP_TEST LOCK_TIME err=%d seconds=%d\n",
+                         svc_settings_lock_timeout_set(seconds), svc_settings_lock_timeout_get());
     }
     else if (!strcmp(line, "APP_TEST_PAIR"))
         diagnostic_reply("APP_TEST PAIR err=%d\n", svc_apps_pairing_open());

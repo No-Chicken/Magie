@@ -31,6 +31,8 @@ void app_main(void)
 
     /* 3. 解耦层（UI 数据队列 + esp_event loop + 快照锁）。 */
     app_bridge_init();
+    esp_err_t pm_err = svc_power_management_init();
+    if (pm_err != ESP_OK) ESP_LOGW(TAG, "power management unavailable: %s", esp_err_to_name(pm_err));
 
     /* 4. 服务层：拥有设置项状态。必须在 ui_init() 之前 —— 页面 build() 会
        读这里的值，而它要先从 NVS 恢复并应用到硬件。 */

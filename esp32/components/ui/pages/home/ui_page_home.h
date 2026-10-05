@@ -23,6 +23,8 @@ extern const lv_lib_pm_page_t ui_page_home;
 /* 快捷入口已点击、接收 View 尚在展开；此时也不能被充电页抢占。 */
 bool ui_page_home_transfer_pending(void);
 bool ui_page_home_is_locked(void);
+/* LVGL 任务中关闭抽屉并锁定；动画未停稳时返回 false，调用方下轮重试。 */
+bool ui_page_home_lock(void);
 /* Reopen the app hall inside the same vertical drawer after a guest exits. */
 void ui_page_home_open_app_hall(void);
 #if CONFIG_TINYRT_TEST_CONSOLE

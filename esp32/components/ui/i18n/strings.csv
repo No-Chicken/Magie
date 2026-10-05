@@ -2,6 +2,11 @@ key,en,zh,ja,ko
 APP_TITLE,EEBadge,EEBadge,EEBadge,EEBadge
 SETTINGS,Settings,设置,設定,설정
 SETTINGS_CHARGE_SCREEN,Charging screensaver,充电屏保,充電スクリーンセーバー,충전 화면 보호기
+SETTINGS_LOCK_TIMEOUT,Auto-lock time,锁屏时间,自動ロック時間,자동 잠금 시간
+LOCK_TIME_30S,30 seconds,30 秒,30 秒,30초
+LOCK_TIME_1M,1 minute,1 分钟,1 分,1분
+LOCK_TIME_2M,2 minutes,2 分钟,2 分,2분
+LOCK_TIME_5M,5 minutes,5 分钟,5 分,5분
 BACK,Back,返回,戻る,뒤로
 BRIGHTNESS,Brightness,亮度,明るさ,밝기
 LANGUAGE,Language,语言,言語,언어

@@ -288,7 +288,7 @@ idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、恢复设置五项，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前源码固件/SDK 0.0.4、core 0.0.3；已刷设备 SDK 字段仍为 0.0.3）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、锁屏时间、充电屏保、恢复设置，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前源码固件 0.0.5、SDK 0.0.4、core 0.0.3）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
 
 ### 用户操作
 
@@ -372,6 +372,14 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 音量那条链路顺带就验了：设置页拖滑块 → `svc_settings_volume_set()` → `bsp_audio_set_volume()`。注意音频没 init 过时这一步必然失败，那是设计如此（只警告、值照记，下次出声时带上），不是 bug。
 
 > 曾经有个 `bsp_selftest.c`（777 行）做开机自检和 WiFi 连通性测试。六个 I2C 器件都已实测应答、四个驱动都已单独验证过，它的历史任务完成了，所以删掉——连带 BSP 不再依赖 `esp_wifi` / `esp_netif` / `esp_event` / `nvs_flash` / `lwip`（一个 BSP 拉整套 WiFi 栈本来就不对），也顺手清掉了那段带明文 WiFi 凭据的临时代码。要拿回来就查 git 历史。
+
+## 锁屏与低功耗
+
+「设置 → 锁屏时间」提供 30 秒、1 分钟、2 分钟、5 分钟，默认 2 分钟，保存至 NVS `lock_timeout`，恢复设置时复位为 2 分钟。除应用实际运行期间，任意界面空闲超时后回到 Home 并锁屏；持续按住输入、弹层中的进行中操作、应用/素材/固件传输等待、配对、接收和校验期间豁免，结束后重新计算空闲时间。
+
+锁屏时 CPU 限制到 80 MHz，IMU 停采，降低 UI 轮询和刷新频率；保留触摸和按键输入。固定 KEY 长按解锁，先恢复 240 MHz 和 UI，再由后台恢复 IMU。当前不启用 Light-sleep。充电屏保不会覆盖锁定的 Home；锁屏保持已设置的亮度，便于同亮度比较实际功耗。
+
+更新说明见 [CHANGELOG.md](CHANGELOG.md)，实机耗时、验证范围和电流计验收方法见 [低功耗验证记录](docs/low-power-validation.md)。
 
 ## 设备模块版本与传输通道
 

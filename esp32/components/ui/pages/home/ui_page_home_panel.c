@@ -1,4 +1,5 @@
 #include "ui_page_home_panel.h"
+#include "ui_page_home.h"
 
 #include "ui_icons.h"
 #include "svc_settings.h"
@@ -83,7 +84,7 @@ static void battery_icon_apply(const char *glyph, uint32_t color)
 static void charge_anim_cb(lv_timer_t *t)
 {
     (void)t;
-    if (!s_battery_icon) {
+    if (!s_battery_icon || ui_page_home_is_locked()) {
         return;
     }
     s_charge_step = (uint8_t)((s_charge_step + 1) % BATTERY_ICON_COUNT);
@@ -316,6 +317,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
 
 void ui_page_home_panel_set_battery(int32_t percent)
 {
+    if (s_battery_label && percent == s_percent) return;
     /* 即使面板不在场也要记下来：下次建面板时 battery_icon_refresh() 就有值可用，
        不必再等一个轮询周期。 */
     s_percent = percent;

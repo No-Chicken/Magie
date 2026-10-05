@@ -1,5 +1,6 @@
 #include "ui_page_home.h"
 #include "ui_page_home_panel.h"
+#include "svc_power.h"
 #include "menu/ui_menu_host.h"
 #include "menu/views/ui_menu_views.h"
 
@@ -52,11 +53,14 @@ static void lock_hint_done(lv_anim_t *a)
         lv_obj_delete(layer);
     } else {
         lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
+        if (a->var == s_lock_badge && s_locked)
+            lv_timer_set_period(lv_display_get_refr_timer(NULL), 100);
     }
 }
 
 static void show_lock_hint(bool unlocked)
 {
+    lv_timer_set_period(lv_display_get_refr_timer(NULL), LV_DEF_REFR_PERIOD);
     lv_anim_delete(s_lock_badge, lock_motion);
     lv_label_set_text(s_lock_icon, unlocked ? UI_ICON_UNLOCK : UI_ICON_LOCK);
     lv_obj_remove_flag(s_lock_badge, LV_OBJ_FLAG_HIDDEN);
@@ -84,7 +88,13 @@ static void locked_touch(lv_event_t *e)
 
 static void lock_toggle(void)
 {
+    /* 退出调频先于任何交互恢复；采集外设的恢复不会阻塞 LVGL。 */
+    if (s_locked && svc_power_low_power_set(false) != ESP_OK) {
+        ESP_LOGW(TAG, "unlock deferred: performance could not be restored");
+        return;
+    }
     s_locked = !s_locked;
+    lv_timer_set_period(lv_display_get_refr_timer(NULL), s_locked ? 100 : LV_DEF_REFR_PERIOD);
     if (!s_lock_layer) {
         s_lock_layer = lv_obj_create(lv_obj_get_parent(s_sheet));
         lv_obj_remove_style_all(s_lock_layer);
@@ -115,6 +125,9 @@ static void lock_toggle(void)
         if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER &&
             lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) lv_indev_wait_release(indev);
     show_lock_hint(!s_locked);
+    lv_display_trigger_activity(NULL);
+    if (s_locked && svc_power_low_power_set(true) != ESP_OK)
+        ESP_LOGW(TAG, "screen locked, power mode unavailable");
 }
 
 #define SLIDE_MS          (250)
@@ -485,8 +498,21 @@ static void build(lv_obj_t *screen)
     lv_obj_add_event_cb(s_sheet, long_press_cb, LV_EVENT_LONG_PRESSED, NULL);
 }
 
+bool ui_page_home_lock(void)
+{
+    if (!s_sheet || s_sliding || lv_lib_sheet_is_moving(s_sheet)) return false;
+    if (s_locked) return true;
+    ui_asset_picker_close();
+    ui_menu_host_reset();
+    lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_HOME, false);
+    lock_toggle();
+    return s_locked;
+}
+
 static void destroy(void)
 {
+    if (s_locked) (void)svc_power_low_power_set(false);
+    lv_timer_set_period(lv_display_get_refr_timer(NULL), LV_DEF_REFR_PERIOD);
     ui_asset_picker_destroy();
     s_lock_layer = s_lock_badge = s_lock_icon = NULL;
     s_locked = false;

@@ -22,6 +22,7 @@ static const char *TAG = "svc_settings";
 #define SVC_NVS_KEY_TRANSPORT     "transport"
 #define SVC_NVS_KEY_ACTIONS      "interactions"
 #define SVC_NVS_KEY_CHARGE_SCREEN "charge_screen"
+#define SVC_NVS_KEY_LOCK_TIMEOUT  "lock_timeout"
 #define SVC_ACTIONS_DEFAULT      0x020100
 
 /* 下限 5 而非 0：0 会让屏幕全黑，用户无法再操作回来。与设置页滑块的
@@ -58,6 +59,12 @@ static const char *s_language = "en";
 static int32_t s_actions = SVC_ACTIONS_DEFAULT;
 static svc_transfer_channel_t s_transport = SVC_TRANSFER_BLE;
 static bool s_charge_screen = true;
+static int s_lock_timeout = 120;
+
+static bool valid_lock_timeout(int seconds)
+{
+    return seconds == 30 || seconds == 60 || seconds == 120 || seconds == 300;
+}
 
 /* 旧版允许重复：按手势列表顺序保留首个绑定，其他清空。 */
 static int32_t unique_actions(int32_t value)
@@ -234,6 +241,7 @@ esp_err_t svc_init(void)
     int32_t stored_actions = SVC_ACTIONS_DEFAULT;
     svc_transfer_channel_t stored_transport = SVC_TRANSFER_BLE;
     bool stored_charge_screen = true;
+    int stored_lock_timeout = 120;
     nvs_handle_t handle;
     if (nvs_open(SVC_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         int32_t value = 0;
@@ -253,6 +261,8 @@ esp_err_t svc_init(void)
         char code[8] = {0};
         if (nvs_get_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, &value) == ESP_OK &&
             (value == 0 || value == 1)) stored_charge_screen = value != 0;
+        if (nvs_get_i32(handle, SVC_NVS_KEY_LOCK_TIMEOUT, &value) == ESP_OK &&
+            valid_lock_timeout(value)) stored_lock_timeout = value;
         if (nvs_get_i32(handle, SVC_NVS_KEY_ACTIONS, &value) == ESP_OK && valid_actions(value))
             stored_actions = value;
         size_t code_size = sizeof(code);
@@ -274,6 +284,7 @@ esp_err_t svc_init(void)
     s_actions          = unique_actions(stored_actions);
     s_transport        = stored_transport;
     s_charge_screen    = stored_charge_screen;
+    s_lock_timeout     = stored_lock_timeout;
     s_ready            = true;
 
     /* 保存值留在缓存；startup 首屏加载后渐亮，初始化阶段保持黑屏。 */
@@ -427,6 +438,35 @@ esp_err_t svc_settings_charge_screen_set(bool enabled)
     return err;
 }
 
+int svc_settings_lock_timeout_get(void)
+{
+    if (!s_ready) return 120;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int seconds = s_lock_timeout;
+    xSemaphoreGive(s_lock);
+    return seconds;
+}
+
+esp_err_t svc_settings_lock_timeout_set(int seconds)
+{
+    if (!valid_lock_timeout(seconds)) return ESP_ERR_INVALID_ARG;
+    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err = ESP_OK;
+    if (seconds != s_lock_timeout) {
+        nvs_handle_t handle;
+        err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
+        if (err == ESP_OK) {
+            err = nvs_set_i32(handle, SVC_NVS_KEY_LOCK_TIMEOUT, seconds);
+            if (err == ESP_OK) err = nvs_commit(handle);
+            nvs_close(handle);
+        }
+        if (err == ESP_OK) s_lock_timeout = seconds;
+    }
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
 esp_err_t svc_settings_reset(void)
 {
     if (transfer_receiving()) return ESP_ERR_INVALID_STATE;
@@ -441,6 +481,7 @@ esp_err_t svc_settings_reset(void)
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, SVC_ACTIONS_DEFAULT);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_TRANSPORT, SVC_TRANSFER_BLE);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, 1);
+        if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_LOCK_TIMEOUT, 120);
         if (err == ESP_OK) err = nvs_commit(handle);
         nvs_close(handle);
     }
@@ -451,6 +492,7 @@ esp_err_t svc_settings_reset(void)
         s_actions = SVC_ACTIONS_DEFAULT;
         s_transport = SVC_TRANSFER_BLE;
         s_charge_screen = true;
+        s_lock_timeout = 120;
         s_brightness_dirty = s_volume_dirty = false;
     }
     xSemaphoreGive(s_lock);

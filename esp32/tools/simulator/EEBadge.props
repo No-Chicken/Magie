@@ -21,6 +21,7 @@
   <ItemGroup>
     <ClCompile Remove="LvglWindowsSimulator.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)simulator_main.cpp;$(MSBuildThisFileDirectory)simulator_round_display.cpp;$(MSBuildThisFileDirectory)simulator_stubs.c" />
+    <ClCompile Include="$(EEBadgeRoot)\tinyrt\runtime\gfx\tinyrt_gfx.c" />
     <ClCompile Include="$(EEBadgeUI)\ui.c;$(EEBadgeUI)\ui_input.c;$(EEBadgeUI)\common\*.c;$(EEBadgeUI)\fonts\*.c;$(EEBadgeUI)\pages\apps\*.c;$(EEBadgeUI)\pages\home\*.c;$(EEBadgeUI)\pages\gif\*.c;$(EEBadgeUI)\pages\system\*.c;$(EEBadgeUI)\pages\menu\*.c;$(EEBadgeUI)\pages\menu\views\ui_menu_views.c;$(EEBadgeUI)\pages\menu\views\ui_menu_apps.c;$(EEBadgeUI)\pages\menu\views\ui_menu_settings.c;$(EEBadgeUI)\pages\menu\views\ui_menu_transfer.c" />
   </ItemGroup>
   <Target Name="EEBadgeReplaceDemoEntry" BeforeTargets="BeforeClCompile">

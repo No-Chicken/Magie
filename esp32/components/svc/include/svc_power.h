@@ -22,6 +22,12 @@ extern "C" {
  */
 esp_err_t svc_power_init(void);
 
+/** 显示与 app_bridge 就绪后初始化；模式切换由 LVGL 生命周期串行调用。
+ * 保留屏幕和输入；退出先恢复 CPU，IMU 在采集任务异步恢复。 */
+esp_err_t svc_power_management_init(void);
+esp_err_t svc_power_low_power_set(bool enabled);
+bool svc_power_low_power_get(void);
+
 /** @brief 软件告警与硬件低电保护共用的策略阈值；纯内存读，初始化前也可调用。 */
 int svc_power_battery_warn_percent_get(void);
 

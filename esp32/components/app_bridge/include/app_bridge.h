@@ -78,6 +78,7 @@ typedef enum {
     APP_EVT_ASSETS_CHANGED,
     APP_EVT_TEST_APPS,          /*!< Development console only; int action, ignored by production UI. */
     APP_EVT_APP_FRAME_READY,    /*!< Coalesced wakeup; frame storage remains in app_frame. */
+    APP_EVT_POWER_MODE_CHANGED, /*!< 无 payload；采集任务读取 svc_power 的模式快照。 */
 } app_event_id_t;
 
 /**

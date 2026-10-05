@@ -13,11 +13,17 @@
 #define TEXT_COLOR 0xEDF0F4
 #define SECONDARY_COLOR 0x999FA9
 
-typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS, CLEAR, TRANSPORT, VERSION_INFO } settings_page_t;
+typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS, CLEAR, TRANSPORT, VERSION_INFO, LOCK_TIMEOUT } settings_page_t;
 static settings_page_t s_page;
 static lv_obj_t *s_list, *s_arc, *s_language_note, *s_error;
 static lv_obj_t *s_transport_note, *s_transport_current[2];
 static const ui_menu_view_t transport_view, version_view;
+static const ui_menu_view_t lock_timeout_view;
+static const int lock_seconds[4] = {30, 60, 120, 300};
+static const lv_i18n_key_t lock_names[4] = {
+    LV_I18N_LOCK_TIME_30S, LV_I18N_LOCK_TIME_1M, LV_I18N_LOCK_TIME_2M, LV_I18N_LOCK_TIME_5M
+};
+static lv_obj_t *s_lock_note, *s_lock_current[4];
 static const char *const transport_names[2] = {"BLE", "USB"};
 static const svc_transfer_channel_t transport_channels[2] = {SVC_TRANSFER_BLE, SVC_TRANSFER_USB};
 static lv_obj_t *s_current[LV_I18N_LANG_COUNT];
@@ -237,6 +243,49 @@ static esp_err_t transport_build(lv_obj_t *parent)
     return ESP_OK;
 }
 
+static void lock_timeout_refresh(void)
+{
+    int selected = svc_settings_lock_timeout_get();
+    for (unsigned i = 0; i < 4; ++i) {
+        if (selected == lock_seconds[i] && s_lock_note) {
+            lv_label_set_text(s_lock_note, _(lock_names[i]));
+            ui_apply_font(s_lock_note, UI_FONT_ROLE_CAPTION);
+        }
+        if (!s_lock_current[i]) continue;
+        if (selected == lock_seconds[i]) lv_obj_remove_flag(s_lock_current[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_lock_current[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void lock_timeout_selected(lv_event_t *e)
+{
+    esp_err_t err = svc_settings_lock_timeout_set((int)(intptr_t)lv_event_get_user_data(e));
+    lv_label_set_text(s_error, err == ESP_OK ? "" : _(LV_I18N_SETTINGS_SAVE_FAILED));
+    lock_timeout_refresh();
+}
+
+static esp_err_t lock_timeout_build(lv_obj_t *parent)
+{
+    s_page = LOCK_TIMEOUT;
+    make_list(parent, LV_I18N_SETTINGS_LOCK_TIMEOUT, true);
+    for (unsigned i = 0; i < 4; ++i) {
+        lv_obj_t *row = panel(s_list, 64, true);
+        lv_obj_add_event_cb(row, lock_timeout_selected, LV_EVENT_CLICKED, (void *)(intptr_t)lock_seconds[i]);
+        lv_obj_t *label = text(row, lock_names[i], UI_FONT_ROLE_MENU_ITEM);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 25, 0);
+        s_lock_current[i] = text(row, LV_I18N_SETTINGS_CURRENT, UI_FONT_ROLE_CAPTION);
+        lv_obj_set_style_text_color(s_lock_current[i], lv_color_hex(SECONDARY_COLOR), 0);
+        lv_obj_align(s_lock_current[i], LV_ALIGN_RIGHT_MID, -25, 0);
+    }
+    s_error = ui_label(s_list, "");
+    ui_apply_font(s_error, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_width(s_error, lv_pct(100));
+    lv_obj_set_style_text_color(s_error, lv_color_hex(0xEF9B9B), 0);
+    lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
+    lock_timeout_refresh();
+    return ESP_OK;
+}
+
 static esp_err_t version_build(lv_obj_t *parent)
 {
     s_page = VERSION_INFO;
@@ -284,7 +333,7 @@ static void charge_screen_row(void)
     lv_obj_t *label = text(row, LV_I18N_SETTINGS_CHARGE_SCREEN, UI_FONT_ROLE_MENU_ITEM);
     lv_obj_set_width(label, 212);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, -8);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, 0);
     lv_obj_t *note = ui_label(row, "");
     ui_apply_font(note, UI_FONT_ROLE_CAPTION);
     lv_obj_set_style_text_color(note, lv_color_hex(0xEF9B9B), 0);
@@ -324,6 +373,13 @@ static esp_err_t settings_build(lv_obj_t *parent)
     lv_obj_align(s_transport_note, LV_ALIGN_LEFT_MID, 82, 20);
     transport_refresh();
     charge_screen_row();
+    row = settings_row(LV_I18N_SETTINGS_LOCK_TIMEOUT, UI_ICON_LOCK, 0x81BAF1, &lock_timeout_view);
+    lv_obj_set_style_text_font(lv_obj_get_child(row, 0), &ui_font_iconfont36, 0);
+    lv_obj_align(lv_obj_get_child(row, 1), LV_ALIGN_LEFT_MID, 82, -13);
+    s_lock_note = ui_label(row, "");
+    lv_obj_set_style_text_color(s_lock_note, lv_color_hex(SECONDARY_COLOR), 0);
+    lv_obj_align(s_lock_note, LV_ALIGN_LEFT_MID, 82, 20);
+    lock_timeout_refresh();
     settings_row(LV_I18N_SETTINGS_INTERACTION, UI_ICON_INTERACTION, 0x83C7BA, &interaction_view);
     settings_row(LV_I18N_SETTINGS_RESET, UI_ICON_RESTORE, 0xE6C274, &reset_view);
     lv_obj_update_layout(s_list);
@@ -516,6 +572,8 @@ static void destroy(void)
     if (s_arc_timer) lv_timer_delete(s_arc_timer);
     s_arc_timer = NULL;
     s_list = s_arc = s_language_note = s_transport_note = s_error = NULL;
+    s_lock_note = NULL;
+    for (unsigned i = 0; i < 4; ++i) s_lock_current[i] = NULL;
     for (unsigned i = 0; i < 2; ++i) s_transport_current[i] = NULL;
     for (unsigned i = 0; i < LV_I18N_LANG_COUNT; ++i) s_current[i] = NULL;
     for (unsigned i = 0; i < SVC_ACTION_COUNT; ++i) s_action_current[i] = NULL;
@@ -527,6 +585,7 @@ static void notify(int id, const void *data)
     if (id == UI_NOTIFY_LANG_CHANGED) {
         language_refresh();
         transport_refresh();
+        lock_timeout_refresh();
         if (s_page == ACTIONS) action_refresh();
     }
 }
@@ -542,3 +601,4 @@ static const ui_menu_view_t clear_view = {.build=clear_build, .destroy=destroy, 
 static const ui_menu_view_t transport_view = {.build=transport_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 
 static const ui_menu_view_t version_view = {.build=version_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
+static const ui_menu_view_t lock_timeout_view = {.build=lock_timeout_build, .destroy=destroy, .notify=notify, .horizontal_back=true};

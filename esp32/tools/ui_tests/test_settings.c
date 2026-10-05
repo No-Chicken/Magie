@@ -32,6 +32,8 @@ static int32_t stored_transport;
 static bool have_transport;
 static int32_t stored_charge_screen;
 static bool have_charge_screen;
+static int32_t stored_lock_timeout;
+static bool have_lock_timeout;
 static svc_ota_state_t ota_state;
 static esp_err_t svc_ota_status_get(svc_ota_status_t *out) { CHECK(lock_depth==0); memset(out,0,sizeof(*out)); out->state=ota_state; return ESP_OK; }
 static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
@@ -56,6 +58,7 @@ static esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)
     else if(!strcmp(key,"interactions") && have_actions) *out=stored_actions;
     else if(!strcmp(key,"transport") && have_transport) *out=stored_transport;
     else if(!strcmp(key,"charge_screen") && have_charge_screen) *out=stored_charge_screen;
+    else if(!strcmp(key,"lock_timeout") && have_lock_timeout) *out=stored_lock_timeout;
     else return ESP_ERR_NOT_FOUND;
     return ESP_OK;
 }
@@ -68,6 +71,7 @@ static esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t value)
     else if(!strcmp(key,"interactions")) { stored_actions=value; have_actions=true; }
     else if(!strcmp(key,"transport")) { stored_transport=value; have_transport=true; }
     else if(!strcmp(key,"charge_screen")) { stored_charge_screen=value; have_charge_screen=true; }
+    else if(!strcmp(key,"lock_timeout")) { stored_lock_timeout=value; have_lock_timeout=true; }
     else CHECK(false);
     return ESP_OK;
 }
@@ -111,6 +115,25 @@ static void reboot_service(void)
 }
 int main(void)
 {
+    CHECK(svc_settings_lock_timeout_get()==120);
+    CHECK(svc_settings_lock_timeout_set(30)==ESP_ERR_INVALID_STATE);
+    reboot_service();
+    const int durations[]={30,60,120,300};
+    for(unsigned i=0;i<4;i++) {
+        CHECK(svc_settings_lock_timeout_set(durations[i])==ESP_OK);
+        reboot_service(); CHECK(svc_settings_lock_timeout_get()==durations[i]);
+    }
+    CHECK(svc_settings_lock_timeout_set(0)==ESP_ERR_INVALID_ARG);
+    CHECK(svc_settings_lock_timeout_set(31)==ESP_ERR_INVALID_ARG);
+    commit_error=ESP_FAIL;
+    CHECK(svc_settings_lock_timeout_set(30)==ESP_FAIL);
+    CHECK(svc_settings_lock_timeout_get()==300);
+    commit_error=0;
+    stored_lock_timeout=99; reboot_service();
+    CHECK(svc_settings_lock_timeout_get()==120);
+    CHECK(svc_settings_lock_timeout_set(30)==ESP_OK);
+    CHECK(svc_settings_reset()==ESP_OK);
+    reboot_service(); CHECK(svc_settings_lock_timeout_get()==120);
     CHECK(svc_init()==ESP_OK);
     CHECK(svc_settings_charge_screen_get());
     CHECK(svc_settings_charge_screen_set(false)==ESP_OK);

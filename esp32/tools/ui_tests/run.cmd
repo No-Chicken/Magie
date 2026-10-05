@@ -28,6 +28,8 @@ build\ui_tests\device_info_tests.exe
 if errorlevel 1 exit /b 1
 build\ui_tests\power_service_tests.exe
 if errorlevel 1 exit /b 1
+build\ui_tests\low_power_tests.exe
+if errorlevel 1 exit /b 1
 build\ui_tests\app_draw_tests.exe
 if errorlevel 1 exit /b 1
 build\ui_tests\draw_prefix_tests.exe

@@ -31,6 +31,16 @@ esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_a
 static asset_store_t directory;
 static svc_ota_status_t ota;
 static bool charge_screen = true;
+static int lock_timeout = 120;
+static bool low_power;
+int svc_settings_lock_timeout_get(void) { return lock_timeout; }
+esp_err_t svc_settings_lock_timeout_set(int seconds) {
+    if (seconds!=30 && seconds!=60 && seconds!=120 && seconds!=300) return ESP_ERR_INVALID_ARG;
+    lock_timeout=seconds; return ESP_OK;
+}
+bool svc_power_low_power_get(void) { return low_power; }
+esp_err_t svc_power_low_power_set(bool enabled) { low_power=enabled; return ESP_OK; }
+esp_err_t svc_power_management_init(void) { return ESP_OK; }
 bool svc_settings_charge_screen_get(void) { return charge_screen; }
 esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
 static svc_transfer_channel_t transport;
@@ -74,7 +84,7 @@ esp_err_t svc_settings_language_set(const char *code)
 esp_err_t svc_settings_reset(void)
 {
     for(unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=(svc_settings_action_t)i;
-    charge_screen=true; transport=SVC_TRANSFER_BLE; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
+    charge_screen=true; lock_timeout=120; transport=SVC_TRANSFER_BLE; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
 }
 esp_err_t svc_power_battery_get(svc_battery_t *out)
 { *out = (svc_battery_t){.percent=80,.millivolts=3900,.battery_present=true,.stage="Battery"}; return ESP_OK; }
@@ -174,6 +184,9 @@ esp_err_t svc_apps_receive_repair(void)
 esp_err_t svc_apps_receive_status_get(svc_apps_receive_status_t *out)
 { if(!out)return ESP_ERR_INVALID_ARG;*out=apps_receive;return ESP_OK; }
 tinyrt_frame_t *app_frame_alloc(void) { return calloc(1,sizeof(tinyrt_frame_t)); }
+void *app_frame_scratch_alloc_rows(uint32_t stride, uint32_t *rows)
+{ *rows=16; return malloc((size_t)stride * *rows); }
+void app_frame_scratch_free(void *pixels) { free(pixels); }
 
 #include "simulator_app_covers.h"
 

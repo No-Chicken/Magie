@@ -154,6 +154,13 @@ foreach(NATIVE_DRAW_TARGET IN ITEMS app_draw_tests draw_prefix_tests)
 endforeach()
 
 add_executable(power_service_tests test_power_service.c ${REPO}/components/svc/svc_power.c)
+add_executable(low_power_tests test_low_power.c ${REPO}/components/svc/svc_power_mode.c)
+target_include_directories(low_power_tests PRIVATE ${REPO}/components/app_bridge/include shims
+    ${REPO}/components/svc/include ${REPO}/components/bsp_eebadge/include
+    )
+if(MSVC)
+    target_compile_options(low_power_tests PRIVATE /utf-8 /W4 /WX /experimental:c11atomics)
+endif()
 target_include_directories(power_service_tests PRIVATE shims
     ${REPO}/components/svc/include ${REPO}/components/bsp_eebadge/include)
 

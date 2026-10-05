@@ -20,6 +20,8 @@
 #include "ui_notify.h"
 #include "ui_language.h"
 #include "svc_settings.h"
+#include "svc_power.h"
+#include "svc_apps.h"
 #include "ui_asset_picker.h"
 #include "home/ui_page_home.h"
 #include "system/ui_page_charge.h"
@@ -60,6 +62,7 @@ esp_err_t svc_settings_reset(void)
     if (reset_save_fails) return ESP_FAIL;
     for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
     svc_settings_brightness_set(100); svc_settings_volume_set(50);
+    svc_settings_lock_timeout_set(120);
     svc_settings_charge_screen_set(true); svc_settings_transfer_set(SVC_TRANSFER_BLE); saved_language="en"; settings_resets++; return ESP_OK;
 }
 esp_err_t svc_settings_language_set(const char *code)
@@ -70,7 +73,10 @@ esp_err_t svc_settings_language_set(const char *code)
 }
 int64_t esp_timer_get_time(void) { return now_us; }
 esp_err_t svc_ota_enable(void) { enabled++; ota.transport=svc_settings_transfer_get(); ota.connected = false; return ESP_OK; }
-esp_err_t svc_ota_disable(void) { if(disable_error) return disable_error; enabled=0; return ESP_OK; }
+esp_err_t svc_ota_disable(void) {
+    if(disable_error) return disable_error;
+    enabled=0; ota=(svc_ota_status_t){0}; asset=(svc_assets_status_t){0}; return ESP_OK;
+}
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { transfer_status_reads++; *out = ota; return ESP_OK; }
 esp_err_t svc_assets_status_get(svc_assets_status_t *out) { *out = asset; return ESP_OK; }
 esp_err_t svc_ota_reboot(void) { reboots++; return ESP_OK; }
@@ -684,6 +690,85 @@ static void test_ota_transfer_visuals(void)
     }
     ota=(svc_ota_status_t){0};svc_settings_transfer_set(SVC_TRANSFER_BLE);
     puts("PASS BLE/USB identical icons, waiting motion, connection, receive, failure and success zh/en");
+}
+
+static void test_auto_lock(void)
+{
+    lv_lib_pm_init();
+    assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    assert(lv_lib_pm_register(&fake_gif)==ESP_OK);
+    assert(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
+    ota=(svc_ota_status_t){0}; asset=(svc_assets_status_t){0};
+    extern void simulator_apps_receive_set(svc_apps_receive_status_t,svc_apps_connection_t);
+    simulator_apps_receive_set((svc_apps_receive_status_t){0},(svc_apps_connection_t){0});
+    svc_apps_stop(0);
+    svc_settings_charge_screen_set(false);
+    assert(svc_settings_lock_timeout_set(30)==ESP_OK);
+    assert(test_goto_without_animation("home")==ESP_OK);
+    tick(100);
+    lv_i18n_set_lang(LV_I18N_LANG_ZH);
+    sheet=lv_obj_get_child(lv_screen_active(),0);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false);
+    tick(100);
+    assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK);
+    tick(100); tap_text(_(LV_I18N_SETTINGS_LOCK_TIMEOUT)); tick(100);
+    const lv_i18n_key_t names[]={LV_I18N_LOCK_TIME_30S,LV_I18N_LOCK_TIME_1M,LV_I18N_LOCK_TIME_2M,LV_I18N_LOCK_TIME_5M};
+    const int seconds[]={30,60,120,300};
+    for(unsigned i=0;i<4;i++) {
+        tap_text(_(names[i]));
+        assert(svc_settings_lock_timeout_get()==seconds[i]);
+    }
+    extern bool test_action_save_fails;
+    test_action_save_fails=true; tap_text(_(LV_I18N_LOCK_TIME_30S));
+    assert(svc_settings_lock_timeout_get()==300);
+    assert(find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
+    test_action_save_fails=false; tap_text(_(LV_I18N_LOCK_TIME_2M));
+    snapshot("build/ui_tests/lock-time-zh.bmp");
+    ui_menu_host_reset();
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_HOME,false);
+    assert(svc_settings_lock_timeout_set(30)==ESP_OK);
+    lv_display_trigger_activity(NULL);
+    tick(29900); test_poll_ui(); assert(!ui_page_home_is_locked());
+    tick(200); test_poll_ui();
+    assert(ui_page_home_is_locked() && svc_power_low_power_get());
+    test_dispatch_charger(true,true);
+    assert(!strcmp(lv_lib_pm_current(),"home") && ui_page_home_is_locked());
+    test_dispatch_button(2); tick(100);
+    assert(!ui_page_home_is_locked() && !svc_power_low_power_get());
+    test_poll_ui(); assert(!ui_page_home_is_locked());
+    /* 自动回首页不能保留旧页返回栈；GIF 同样参与超时。 */
+    assert(lv_lib_pm_push("gif")==ESP_OK); tick(300);
+    lv_display_trigger_activity(NULL); tick(30100); test_poll_ui();
+    assert(!strcmp(lv_lib_pm_current(),"home") && ui_page_home_is_locked());
+    assert(!lv_lib_pm_can_pop());
+    test_dispatch_button(2); tick(100);
+    const svc_ota_state_t phases[]={SVC_OTA_STATE_WAITING,SVC_OTA_STATE_RECEIVING,SVC_OTA_STATE_SUCCESS};
+    for(unsigned i=0;i<3;i++) {
+        ota.state=phases[i]; tick(31000); test_poll_ui();
+        assert(!ui_page_home_is_locked());
+    }
+    ota.state=SVC_OTA_STATE_IDLE;
+    asset.state=SVC_ASSETS_STATE_RECEIVING;
+    tick(31000); test_poll_ui(); assert(!ui_page_home_is_locked());
+    asset.state=SVC_ASSETS_STATE_IDLE;
+    simulator_apps_receive_set((svc_apps_receive_status_t){.listening=true,.state=SVC_APPS_RECEIVE_VERIFYING},(svc_apps_connection_t){0});
+    tick(31000); test_poll_ui(); assert(!ui_page_home_is_locked());
+    simulator_apps_receive_set((svc_apps_receive_status_t){0},(svc_apps_connection_t){0});
+    tick(29900); test_poll_ui(); assert(!ui_page_home_is_locked());
+    tick(200); test_poll_ui(); assert(ui_page_home_is_locked());
+    test_dispatch_button(2); tick(100);
+    uint32_t session;
+    tinyrt_package_id_t id={0};
+    assert(svc_apps_launch(&id,&session)==ESP_OK);
+    tick(31000); test_poll_ui(); assert(!ui_page_home_is_locked());
+    svc_apps_stop(session);
+    tick(29900); test_poll_ui(); assert(!ui_page_home_is_locked());
+    tick(200); test_poll_ui(); assert(ui_page_home_is_locked());
+    ui_page_home.destroy(); lv_obj_clean(lv_screen_active());
+    assert(!svc_power_low_power_get());
+    svc_settings_lock_timeout_set(120); svc_settings_charge_screen_set(true);
+    test_dispatch_charger(false,false);
+    puts("PASS auto-lock deadline, wake, GIF return, charger lock, all transfers and game exemptions");
 }
 
 int main(void)
@@ -1307,6 +1392,7 @@ int main(void)
     test_charger_transition_timing();
     test_apps_hall();
     test_apps_idle_charge();
+    test_auto_lock();
     puts("ALL UI TESTS PASSED");
     return 0;
 }

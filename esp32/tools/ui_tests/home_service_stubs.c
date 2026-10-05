@@ -25,6 +25,16 @@ static int brightness=80, volume=50;
 static svc_settings_action_t actions[SVC_GESTURE_COUNT]={0,1,2};
 bool test_action_save_fails;
 static bool charge_screen = true;
+static int lock_timeout = 120;
+int svc_settings_lock_timeout_get(void) { return lock_timeout; }
+esp_err_t svc_settings_lock_timeout_set(int seconds) {
+    if (seconds!=30 && seconds!=60 && seconds!=120 && seconds!=300) return ESP_ERR_INVALID_ARG;
+    if (test_action_save_fails) return ESP_FAIL;
+    lock_timeout=seconds; return ESP_OK;
+}
+static bool low_power;
+bool svc_power_low_power_get(void) { return low_power; }
+esp_err_t svc_power_low_power_set(bool enabled) { low_power=enabled; return ESP_OK; }
 bool svc_settings_charge_screen_get(void) { return charge_screen; }
 esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
 static svc_transfer_channel_t transport;
