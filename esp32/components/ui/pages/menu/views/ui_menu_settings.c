@@ -341,7 +341,7 @@ static void charge_screen_row(void)
     lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(note, LV_ALIGN_LEFT_MID, 82, 23);
     lv_obj_t *control = lv_switch_create(row);
-    lv_obj_set_size(control, 52, 28);
+    lv_obj_set_size(control, 64, 32);
     lv_obj_align(control, LV_ALIGN_RIGHT_MID, -16, 0);
     lv_obj_set_style_bg_color(control, lv_color_hex(0x34373C), LV_PART_MAIN);
     lv_obj_set_style_bg_color(control, lv_color_hex(0x1E8E3E), LV_PART_INDICATOR | LV_STATE_CHECKED);
