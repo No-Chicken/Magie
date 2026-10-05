@@ -63,9 +63,10 @@ int svc_settings_brightness_get(void) { return brightness; }
 int svc_settings_volume_get(void) { return volume; }
 esp_err_t svc_settings_brightness_set(int percent) { brightness=percent; return ESP_OK; }
 esp_err_t svc_settings_volume_set(int percent) { volume=percent; return ESP_OK; }
+svc_battery_t test_battery_snapshot = {.percent=-1,.usb_present=true,.stage="USB"};
 esp_err_t svc_power_battery_get(svc_battery_t *out)
 {
-    *out=(svc_battery_t){.percent=-1,.usb_present=true,.stage="USB"};
+    *out=test_battery_snapshot;
     return ESP_OK;
 }
 

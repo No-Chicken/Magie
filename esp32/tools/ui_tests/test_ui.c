@@ -21,6 +21,8 @@
 #include "ui_language.h"
 #include "svc_settings.h"
 #include "svc_power.h"
+#include "home/ui_page_home_panel.h"
+#include "svc_power.h"
 #include "svc_apps.h"
 #include "ui_asset_picker.h"
 #include "home/ui_page_home.h"
@@ -771,6 +773,38 @@ static void test_auto_lock(void)
     puts("PASS auto-lock deadline, wake, GIF return, charger lock, all transfers and game exemptions");
 }
 
+static void test_battery_panel_initialization(void)
+{
+    extern svc_battery_t test_battery_snapshot;
+    const int values[] = {-1, 23, 78};
+    const char *labels[] = {"--", "23%", "78%"};
+    const char *icons[] = {UI_ICON_BAT_LOW, UI_ICON_BAT_LOW, UI_ICON_BAT_FULL};
+    for (unsigned i=0; i<3; ++i) {
+        test_battery_snapshot=(svc_battery_t){.percent=values[i],.battery_present=values[i]>=0};
+        /* 电量先于控件到达；重建控件时读数与缓存完全相同。 */
+        ui_page_home_panel_set_battery(values[i]);
+        for (unsigned rebuild=0; rebuild<2; ++rebuild) {
+            lv_obj_t *parent=lv_obj_create(lv_screen_active());
+            lv_obj_t *panel=ui_page_home_panel_create(parent,NULL);
+            assert(find_text(panel,labels[i]));
+            assert(find_text(panel,icons[i]));
+            if (values[i]>=0) {
+                ui_page_home_panel_set_charging(true); tick(300);
+                ui_page_home_panel_set_charging(false); tick(600);
+                lv_obj_t *icon=find_text(panel,icons[i]);
+                assert(icon);
+                uint32_t color=values[i]<25 ? 0xFF3B30 : 0xFFFFFF;
+                assert(lv_color_to_u32(lv_obj_get_style_text_color(icon,0))==lv_color_to_u32(lv_color_hex(color)));
+                assert(find_text(panel,labels[i]));
+            }
+            ui_page_home_panel_reset();
+            lv_obj_delete(parent);
+        }
+    }
+    test_battery_snapshot=(svc_battery_t){.percent=-1,.usb_present=true,.stage="USB"};
+    puts("PASS battery panel cached cold/rebuild values, unknown icon, charge/unplug static state");
+}
+
 int main(void)
 {
     svc_ota_status_t channel_status={.transport=SVC_TRANSFER_USB,.pairing_open=true,.passkey_visible=true};
@@ -812,6 +846,7 @@ int main(void)
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
     test_fade_isolation(lv_screen_active());
+    test_battery_panel_initialization();
     pointer = lv_indev_create();
     lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(pointer, read_pointer);

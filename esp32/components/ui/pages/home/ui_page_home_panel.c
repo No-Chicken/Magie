@@ -47,6 +47,7 @@ static void (*s_open_transfer)(void);
    APP_EVT_CHARGING_CHANGED 广播），而图标要同时看这两个值才能定，所以必须各存
    一份，谁先到都能算出正确的图标。 */
 static int32_t s_percent = -1;
+static bool s_battery_rendered;
 static bool    s_charging;
 
 /* 充电动画的当前档位，只在充电时有意义。 */
@@ -282,6 +283,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
     lv_obj_set_y(s_battery_icon, BATTERY_ICON_Y);
 
     s_battery_label = lv_label_create(glass);
+    s_battery_rendered = false;
     lv_label_set_text(s_battery_label, "--");
     lv_obj_set_style_text_color(s_battery_label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     ui_apply_font(s_battery_label, UI_FONT_ROLE_BODY);
@@ -299,7 +301,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
         ui_page_home_panel_set_battery(batt.percent);
     }
     else {
-        battery_icon_refresh();
+        ui_page_home_panel_set_battery(s_percent);
     }
 
     /* 底部装饰小白条，纯视觉提示「这里能拖」，不可点击。 */
@@ -317,7 +319,8 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
 
 void ui_page_home_panel_set_battery(int32_t percent)
 {
-    if (s_battery_label && percent == s_percent) return;
+    /* 缓存值相同不代表新建控件已画过；首次和页面重建必须刷新。 */
+    if (s_battery_label && s_battery_rendered && percent == s_percent) return;
     /* 即使面板不在场也要记下来：下次建面板时 battery_icon_refresh() 就有值可用，
        不必再等一个轮询周期。 */
     s_percent = percent;
@@ -334,6 +337,7 @@ void ui_page_home_panel_set_battery(int32_t percent)
     else {
         lv_label_set_text_fmt(s_battery_label, "%d%%", (int)percent);
     }
+    s_battery_rendered = true;
     battery_icon_refresh();
 }
 
@@ -378,6 +382,7 @@ void ui_page_home_panel_reset(void)
        s_percent/s_charging 刻意不清：它们是最近一次已知的硬件状态，不是控件，
        留着能让下次建面板一上来就画对。 */
     s_battery_label = NULL;
+    s_battery_rendered = false;
     s_battery_icon = NULL;
     s_glass = NULL;
     s_brightness_slider = NULL;
