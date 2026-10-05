@@ -288,7 +288,7 @@ idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、恢复设置五项，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前固件 0.0.4、core/SDK 0.0.3）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、恢复设置五项，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前源码固件/SDK 0.0.4、core 0.0.3；已刷设备 SDK 字段仍为 0.0.3）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
 
 ### 用户操作
 
@@ -778,3 +778,6 @@ S31 后续采用同主线新增 board 和 `sdkconfig.defaults.esp32s31`，使用
 - **IMU 按需降速/关闭**。现在 [task_imu.c](components/app/tasks/task_imu.c) 无条件常开采样，但挂坠大部分时间停在表盘页，那时只有摇一摇需要数据（~5 Hz 的手势，`BSP_IMU_RATE_LOW` 就够），只有游戏页才需要 `NORMAL`/`HIGH`。BSP 侧的钩子已经有了（`bsp_imu_set_rate()` / `bsp_imu_enable(false)`），缺的是**谁来通知**：游戏页在 `ui` 层，不能直接叫 `app`（R4 第 2 条），所以要么加一个「请求高采样率」的广播事件让 `task_imu` 订阅，要么 `task_imu` 自己分两档（空闲 `LOW`，收到某个信号切 `NORMAL`）。这是省电项，不影响功能，所以放在硬件实测之后再定。
 - **重力球一类游戏页面**：数据侧已经就绪，[task_imu.c](components/app/tasks/task_imu.c) 以 `IMU_RATE`（默认 `BSP_IMU_RATE_NORMAL`，约 62 Hz）往 `app_snapshot_motion_publish()` 覆盖写。游戏页面在自己的 `lv_timer` 里 `app_snapshot_motion_get()` 取当前姿态即可（timer 回调在 LVGL 任务内，不用加锁）。不要为此改成往 UI 队列推数据，原因见上面「通道 3」。
 - **`pages/` 按功能分子目录**：页面规模扩大到 10+ 且需要分组菜单（如"设置"下面挂多个二级页）时，建议把 `pages/` 从当前的扁平结构改成按功能分子目录（如 `pages/settings/`、`pages/gallery/`），每个页面仍然只需要导出一个 `const lv_lib_pm_page_t ui_page_xxx`，在 `ui.c` 统一 `lv_lib_pm_register`；这是纯组织性调整，可以随着页面增加逐步迁移，不需要一次性搬完。
+
+
+应用发布版本统一采用 app.json.version 整数；ZIP 命名与 ABI/AOT 兼容注意事项见 [SDK 版本管理](tinyrt-sdk/specs/version-management.md)。应用大厅不展示版本。
