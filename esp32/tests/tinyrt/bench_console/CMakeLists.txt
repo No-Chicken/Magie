@@ -11,7 +11,7 @@ add_executable(test_bench_console test_bench_console.c)
 set_source_files_properties(test_bench_console.c PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/console_under_test.h")
 target_include_directories(test_bench_console PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
  "${CMAKE_CURRENT_LIST_DIR}/../service_review/stubs" "${ROOT}/esp32/components/svc/include"
- "${ROOT}/esp32/components/svc" "${ROOT}/esp32/tinyrt/runtime/include")
+ "${ROOT}/esp32/components/svc" "${ROOT}/esp32/components/app_bridge/include" "${ROOT}/esp32/tinyrt/runtime/include")
 if(MSVC)
  target_compile_options(test_bench_console PRIVATE /W4 /WX /utf-8)
 endif()

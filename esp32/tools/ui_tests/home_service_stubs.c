@@ -264,4 +264,8 @@ const svc_device_info_t *svc_device_info_get(void)
     return &info;
 }
 
-void *app_frame_scratch_alloc_rows(uint32_t stride,uint32_t *rows) { *rows=32;return malloc((size_t)stride*32); }
+static unsigned sim_scratch_active;
+unsigned simulator_scratch_active(void){return sim_scratch_active;}
+void *app_frame_scratch_alloc_rows(uint32_t stride,uint32_t *rows) { *rows=16;void *p=malloc((size_t)stride*16);if(p)sim_scratch_active++;return p; }
+
+void app_frame_scratch_free(void *p){if(p)sim_scratch_active--;free(p);}

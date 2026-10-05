@@ -32,6 +32,10 @@ extern "C" {
  */
 esp_err_t bsp_audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, uint8_t channels);
 
+/** @brief 释放 codec 与 I2S DMA；只能在所有读写结束后由音频持有者调用。
+ * 幂等；后续 bsp_audio_init() 可重新打开设备。 */
+esp_err_t bsp_audio_deinit(void);
+
 /** @brief 打开或关闭功放。 */
 esp_err_t bsp_audio_enable(bool enable);
 

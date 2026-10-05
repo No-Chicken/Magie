@@ -10,7 +10,7 @@ import sys
 import time
 
 COMMANDS={name:'APP_TEST_'+name.upper() for name in
-          ('status','frame','pair','touch','stop','hall','add','home','panel','back','key','pointer','launch','remove','motion','ota_channel')}
+          ('status','frame','pair','touch','stop','hall','add','home','panel','back','key','pointer','launch','remove','motion','ota_channel','scratch','direct')}
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)

@@ -14,6 +14,7 @@
 #include "svc_settings.h"
 #include "app_frame.h"
 #include "app_bridge.h"
+#include "bsp_display.h"
 #include "svc_apps_test_input.h"
 #include <stdio.h>
 #include <stdarg.h>
@@ -129,7 +130,23 @@ static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t
                      !strcmp(line, "APP_TEST_HALL_BENCH_ROUND") ? 13 : 14;
         diagnostic_reply("APP_TEST UI queued=%d err=%d\n", action, app_event_post(APP_EVT_TEST_APPS, &action, sizeof(action)));
     }
+    else if (!strcmp(line,"APP_TEST_DIRECT 0") || !strcmp(line,"APP_TEST_DIRECT 1")) {
+        bsp_display_direct_enabled_set(line[16]=='1');
+        diagnostic_reply("APP_TEST DIRECT enabled=%d active=%d\n",bsp_display_direct_enabled_get(),bsp_display_direct_active_get());
+    }
+    else if (!strncmp(line,"APP_TEST_SCRATCH ",17)) {
+        uint32_t rows=!strcmp(line,"APP_TEST_SCRATCH 8")?8:!strcmp(line,"APP_TEST_SCRATCH 16")?16:!strcmp(line,"APP_TEST_SCRATCH 32")?32:0;
+        diagnostic_reply("APP_TEST SCRATCH_SET rows=%lu err=%d\n",(unsigned long)rows,app_frame_scratch_max_rows_set(rows));
+    }
     else if (!strcmp(line, "APP_TEST_STATUS")) {
+        diagnostic_reply("APP_TEST DIRECT enabled=%d active=%d\n",bsp_display_direct_enabled_get(),bsp_display_direct_active_get());
+        app_frame_scratch_status_t scratch;
+        app_frame_scratch_status_get(&scratch);
+        diagnostic_reply("APP_TEST SCRATCH active=%lu bytes=%lu peak=%lu allocs=%lu frees=%lu max_rows=%lu before_free=%lu before_largest=%lu allocated_free=%lu allocated_largest=%lu released_free=%lu released_largest=%lu\n",
+            (unsigned long)scratch.active_allocations,(unsigned long)scratch.active_bytes,(unsigned long)scratch.peak_bytes,
+            (unsigned long)scratch.allocations,(unsigned long)scratch.frees,(unsigned long)scratch.max_rows,
+            (unsigned long)scratch.before_free,(unsigned long)scratch.before_largest,(unsigned long)scratch.allocated_free,
+            (unsigned long)scratch.allocated_largest,(unsigned long)scratch.released_free,(unsigned long)scratch.released_largest);
         svc_apps_connection_t c;
         svc_apps_connection_get(&c);
         svc_apps_receive_status_t receive;

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <limits.h>
 #include "svc_apps.h"
+#include "app_frame.h"
 #include "svc_apps_test_input.h"
 static unsigned checks;
 #define CHECK(x) do { checks++; if(!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);exit(1); } } while(0)
@@ -73,7 +74,7 @@ static int usb_serial_jtag_write_bytes(const void *data,size_t len,unsigned time
     CHECK(sent_len+len<sizeof(captured_text));memcpy(captured_text+sent_len,data,len);sent_len+=len;captured_text[sent_len]=0;
     return (int)len;
 }
-static tinyrt_frame_t *app_frame_alloc(void) { return &fixture_frame; }
+tinyrt_frame_t *app_frame_alloc(void) { return &fixture_frame; }
 svc_apps_snapshot_t *svc_apps_snapshot_alloc(void) { return &fixture_snapshot; }
 void svc_apps_snapshot_free(svc_apps_snapshot_t *p) { (void)p; }
 esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *s) { *s=fixture_snapshot;return ESP_OK; }
@@ -104,6 +105,15 @@ static int svc_ota_usb_console_read(void *p,unsigned n,unsigned timeout) { retur
 static bool usb_serial_jtag_is_driver_installed(void) { return false; }
 static esp_err_t app_event_post(int evt,const void *p,size_t n)
 { (void)evt;(void)p;(void)n;return ESP_OK; }
+static uint32_t scratch_maximum=16;
+static unsigned scratch_sets,direct_sets;
+static bool direct_enabled,direct_active;
+void app_frame_scratch_status_get(app_frame_scratch_status_t *out){memset(out,0xff,sizeof(*out));out->max_rows=scratch_maximum;}
+esp_err_t app_frame_scratch_max_rows_set(uint32_t rows){scratch_sets++;if(rows!=8&&rows!=16&&rows!=32)return ESP_ERR_INVALID_ARG;scratch_maximum=rows;return ESP_OK;}
+void app_frame_scratch_free(void *ptr){free(ptr);}
+static void bsp_display_direct_enabled_set(bool enabled){direct_sets++;direct_enabled=enabled;}
+static bool bsp_display_direct_enabled_get(void){return direct_enabled;}
+static bool bsp_display_direct_active_get(void){return direct_active;}
 #include "console_under_test.h"
 
 static void clear_output(void)
@@ -126,6 +136,21 @@ int main(void)
     CHECK(motions==1);
     command("APP_TEST_MOTION off",&fixture_frame,&fixture_snapshot);
     CHECK(motions==2);
+    const char *invalid_direct[]={"APP_TEST_DIRECT 2","APP_TEST_DIRECT -1","APP_TEST_DIRECT 1 ","APP_TEST_DIRECT 1x","APP_TEST_DIRECT 01"};
+    for(unsigned i=0;i<sizeof(invalid_direct)/sizeof(invalid_direct[0]);i++)
+        command(invalid_direct[i],&fixture_frame,&fixture_snapshot);
+    CHECK(direct_sets==0);
+    command("APP_TEST_DIRECT 1",&fixture_frame,&fixture_snapshot);CHECK(direct_sets==1&&direct_enabled);
+    command("APP_TEST_DIRECT 0",&fixture_frame,&fixture_snapshot);CHECK(direct_sets==2&&!direct_enabled);
+    const char *valid_scratch[]={"APP_TEST_SCRATCH 8","APP_TEST_SCRATCH 16","APP_TEST_SCRATCH 32"};
+    const unsigned row_values[]={8,16,32};
+    for(unsigned i=0;i<3;i++){command(valid_scratch[i],&fixture_frame,&fixture_snapshot);CHECK(scratch_maximum==row_values[i]);}
+    CHECK(scratch_sets==3);
+    const char *invalid_scratch[]={"APP_TEST_SCRATCH 0","APP_TEST_SCRATCH 12","APP_TEST_SCRATCH 16 ","APP_TEST_SCRATCH 8x","APP_TEST_SCRATCH 08"};
+    for(unsigned i=0;i<sizeof(invalid_scratch)/sizeof(invalid_scratch[0]);i++){
+        command(invalid_scratch[i],&fixture_frame,&fixture_snapshot);CHECK(scratch_maximum==32);
+    }
+    fprintf(stderr,"PASS exact DIRECT and 8/16/32 SCRATCH controls reject malformed values\n");
     svc_apps_test_start();
     clear_output();log_busy=3;
     command("APP_TEST_BACK",&fixture_frame,&fixture_snapshot);
@@ -145,6 +170,7 @@ int main(void)
     clear_output();command("APP_TEST_STATUS",&fixture_frame,&fixture_snapshot);
     CHECK(strstr(captured_text,"tx_failures=1 ") && strstr(captured_text,"tx_format_failures=0"));
     CHECK(tx_failures==1);
+    CHECK(strstr(captured_text,"APP_TEST SCRATCH active=4294967295 bytes=4294967295") && strstr(captured_text,"max_rows=32"));
     fprintf(stderr,"PASS driver zero/short retries preserve bytes and never re-execute TOUCH; timeout is bounded\n");
 
     clear_output();

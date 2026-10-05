@@ -48,6 +48,7 @@ idf_component_register(
         "pages/apps/ui_page_apps.c"
         "pages/apps/ui_page_app_install.c"
         "pages/apps/ui_app_draw.c"
+        "pages/apps/ui_app_present.c"
         "pages/menu/views/ui_menu_settings.c"
         "pages/menu/views/ui_menu_transfer.c"
         "fonts/ui_font_iconfont96.c"

@@ -299,6 +299,7 @@ static void test_hall_delete(void)
     CHECK(!visible_text(lv_screen_active(),"Delete app?")&&has_text(lv_screen_active(),"Flappy Bird"));
     puts("PASS delete confirmation/cancel, stale identity, queue/worker failure retry, pending token, middle/last/only removal and retired page");
 }
+unsigned simulator_scratch_active(void);
 void simulator_management_watch(lv_obj_t *,esp_err_t);
 unsigned simulator_management_children(void);
 unsigned simulator_management_opens(void);
@@ -333,6 +334,10 @@ void test_apps_hall(void)
     for(unsigned y=0;y<4;y++)for(unsigned x=0;x<4;x++)
         CHECK(((uint16_t *)lv_draw_buf_goto_xy(pixels,0,y))[x]==
               ((y==3 && x>=1 && x<=2)?0x07e0:0xf800));
+    CHECK(simulator_scratch_active()==0);
+    raster->gfx_records[0]=255;
+    CHECK(!ui_app_draw_native_frame(canvas,raster,4,4,false));
+    CHECK(simulator_scratch_active()==0);
     free(raster);lv_obj_delete(canvas);lv_draw_buf_destroy(pixels);
 
     for(unsigned nth=1;nth<=2;nth++) {

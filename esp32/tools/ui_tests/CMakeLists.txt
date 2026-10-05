@@ -29,6 +29,7 @@ add_executable(ui_tests
     test_font_pixels.c
     test_ui_events.c
     test_ui_apps.c
+    ${UI}/pages/apps/ui_app_present.c
     test_ui_hall_carousel.c
     test_ui_hall_simple.c
     test_ui_mobile_dialog.c
@@ -76,7 +77,8 @@ add_executable(ui_tests
     ${UI}/pages/menu/views/ui_menu_transfer.c)
 target_include_directories(ui_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}/generated"
     ${UI} ${UI}/include ${UI}/common ${UI}/fonts ${UI}/pages ${REPO}/tinyrt/runtime/include
-    ${REPO}/components/svc/include ${REPO}/components/asset_store/include)
+    ${REPO}/components/svc/include ${REPO}/components/asset_store/include
+    ${REPO}/components/bsp_eebadge/include)
 set(UI_EVENTS_SOURCE "${UI}/ui.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${UI_EVENTS_SOURCE}")
 file(READ "${UI_EVENTS_SOURCE}" UI_EVENTS_CODE)
@@ -107,6 +109,23 @@ target_include_directories(app_draw_tests PRIVATE ${UI}/pages ${UI}/fonts
     ${REPO}/tinyrt/runtime/include)
 target_link_libraries(app_draw_tests PRIVATE lvgl)
 
+add_executable(app_present_tests test_ui_app_present.c ${UI}/pages/apps/ui_app_present.c
+    ${UI}/pages/apps/ui_app_draw.c ${REPO}/tinyrt/runtime/gfx/tinyrt_gfx.c
+    ${UI}/fonts/ui_fonts.c ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
+    ${UI}/fonts/font_cjk_28.c ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
+target_compile_definitions(app_present_tests PRIVATE UI_APP_PRESENT_TEST=1)
+target_include_directories(app_present_tests PRIVATE shims ${UI}/pages ${UI}/fonts
+    ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_eebadge/include)
+target_link_libraries(app_present_tests PRIVATE lvgl)
+add_executable(app_present_fallback_tests test_ui_app_present_fallback.c ${UI}/pages/apps/ui_app_present.c)
+target_include_directories(app_present_fallback_tests PRIVATE shims ${UI}/pages
+    ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_eebadge/include)
+target_link_libraries(app_present_fallback_tests PRIVATE lvgl)
+if(MSVC)
+    target_compile_options(app_present_tests PRIVATE /utf-8 /W3 /UNDEBUG)
+    target_compile_options(app_present_fallback_tests PRIVATE /utf-8 /W3 /UNDEBUG)
+endif()
+
 # 独立冻结的原渲染器提供像素基准；测试包装仍执行真实 LVGL 绘制。
 add_executable(draw_prefix_tests test_draw_prefix.c fixtures/ui_app_draw_reference.c
     ${UI}/fonts/ui_fonts.c ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
@@ -116,6 +135,11 @@ set_property(SOURCE test_draw_prefix.c APPEND PROPERTY
 target_include_directories(draw_prefix_tests PRIVATE ${UI}/pages ${UI}/fonts
     ${REPO}/tinyrt/runtime/include)
 target_link_libraries(draw_prefix_tests PRIVATE lvgl)
+foreach(NATIVE_DRAW_TARGET IN ITEMS app_draw_tests draw_prefix_tests)
+    target_include_directories(${NATIVE_DRAW_TARGET} PRIVATE shims)
+    target_sources(${NATIVE_DRAW_TARGET} PRIVATE native_draw_test_stubs.c
+        ${REPO}/tinyrt/runtime/gfx/tinyrt_gfx.c)
+endforeach()
 
 add_executable(power_service_tests test_power_service.c ${REPO}/components/svc/svc_power.c)
 target_include_directories(power_service_tests PRIVATE shims

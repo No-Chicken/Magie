@@ -8,6 +8,78 @@
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #endif
+#ifdef _MSC_VER
+#include <windows.h>
+typedef volatile LONG scratch_atomic_t;
+static uint32_t scratch_load(scratch_atomic_t *p) { return (uint32_t)InterlockedCompareExchange(p,0,0); }
+static void scratch_store(scratch_atomic_t *p,uint32_t n) { InterlockedExchange(p,(LONG)n); }
+static uint32_t scratch_add(scratch_atomic_t *p,uint32_t n) { return (uint32_t)InterlockedExchangeAdd(p,(LONG)n)+n; }
+static void scratch_peak(scratch_atomic_t *p,uint32_t n) {
+    uint32_t old=scratch_load(p);
+    while(old<n) { uint32_t seen=(uint32_t)InterlockedCompareExchange(p,(LONG)n,(LONG)old);if(seen==old)break;old=seen; }
+}
+#else
+#include <stdatomic.h>
+typedef atomic_uint scratch_atomic_t;
+static uint32_t scratch_load(scratch_atomic_t *p) { return atomic_load(p); }
+static void scratch_store(scratch_atomic_t *p,uint32_t n) { atomic_store(p,n); }
+static uint32_t scratch_add(scratch_atomic_t *p,uint32_t n) { return atomic_fetch_add(p,n)+n; }
+static void scratch_peak(scratch_atomic_t *p,uint32_t n) {
+    unsigned old=atomic_load(p);
+    while(old<n && !atomic_compare_exchange_weak(p,&old,n)) {}
+}
+#endif
+enum { SCR_ACTIVE_COUNT,SCR_ACTIVE_BYTES,SCR_PEAK_BYTES,SCR_ALLOCS,SCR_FREES,
+       SCR_BEFORE_FREE,SCR_BEFORE_LARGEST,SCR_ALLOC_FREE,SCR_ALLOC_LARGEST,SCR_RELEASE_FREE,SCR_RELEASE_LARGEST,SCR_FIELDS };
+static scratch_atomic_t scratch_stats[SCR_FIELDS],scratch_max_rows=16;
+static void scratch_heap_snapshot(unsigned index) {
+#ifdef ESP_PLATFORM
+    const uint32_t caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+    scratch_store(&scratch_stats[index],(uint32_t)heap_caps_get_free_size(caps));
+    scratch_store(&scratch_stats[index+1],(uint32_t)heap_caps_get_largest_free_block(caps));
+#else
+    (void)index;
+#endif
+}
+static void *scratch_registered(void *p) {
+#ifdef ESP_PLATFORM
+    if(p) {
+        uint32_t bytes=(uint32_t)heap_caps_get_allocated_size(p);
+        scratch_add(&scratch_stats[SCR_ACTIVE_COUNT],1);
+        scratch_peak(&scratch_stats[SCR_PEAK_BYTES],scratch_add(&scratch_stats[SCR_ACTIVE_BYTES],bytes));
+        scratch_add(&scratch_stats[SCR_ALLOCS],1);
+        scratch_heap_snapshot(SCR_ALLOC_FREE);
+    }
+#endif
+    return p;
+}
+void app_frame_scratch_free(void *p) {
+    if(!p)return;
+#ifdef ESP_PLATFORM
+    uint32_t bytes=(uint32_t)heap_caps_get_allocated_size(p);
+#endif
+    free(p);
+#ifdef ESP_PLATFORM
+    scratch_add(&scratch_stats[SCR_ACTIVE_BYTES],0u-bytes);
+    scratch_add(&scratch_stats[SCR_ACTIVE_COUNT],UINT32_MAX);
+    scratch_add(&scratch_stats[SCR_FREES],1);
+    scratch_heap_snapshot(SCR_RELEASE_FREE);
+#endif
+}
+esp_err_t app_frame_scratch_max_rows_set(uint32_t rows) {
+    if(rows!=8 && rows!=16 && rows!=32)return ESP_ERR_INVALID_ARG;
+    scratch_store(&scratch_max_rows,rows);return ESP_OK;
+}
+void app_frame_scratch_status_get(app_frame_scratch_status_t *out) {
+    if(!out)return;
+    *out=(app_frame_scratch_status_t){
+        scratch_load(&scratch_stats[SCR_ACTIVE_COUNT]),scratch_load(&scratch_stats[SCR_ACTIVE_BYTES]),
+        scratch_load(&scratch_stats[SCR_PEAK_BYTES]),scratch_load(&scratch_stats[SCR_ALLOCS]),
+        scratch_load(&scratch_stats[SCR_FREES]),scratch_load(&scratch_max_rows),
+        scratch_load(&scratch_stats[SCR_BEFORE_FREE]),scratch_load(&scratch_stats[SCR_BEFORE_LARGEST]),
+        scratch_load(&scratch_stats[SCR_ALLOC_FREE]),scratch_load(&scratch_stats[SCR_ALLOC_LARGEST]),
+        scratch_load(&scratch_stats[SCR_RELEASE_FREE]),scratch_load(&scratch_stats[SCR_RELEASE_LARGEST])};
+}
 static SemaphoreHandle_t lock;
 static tinyrt_frame_t *back, *ready, *front, *latest;
 static uint32_t owner, sequence, token_counter;
@@ -47,31 +119,33 @@ static void *scratch_psram_alloc(size_t bytes) {
 }
 #endif
 void *app_frame_scratch_alloc(size_t bytes) {
+    scratch_heap_snapshot(SCR_BEFORE_FREE);
 #ifdef ESP_PLATFORM
     void *scratch=scratch_internal_alloc(bytes);
-    if(scratch) { app_perf_count(APP_PERF_SCRATCH_INTERNAL,0);return scratch; }
-    return scratch_psram_alloc(bytes);
+    if(scratch) { app_perf_count(APP_PERF_SCRATCH_INTERNAL,0);return scratch_registered(scratch); }
+    return scratch_registered(scratch_psram_alloc(bytes));
 #else
     return calloc(1,bytes);
 #endif
 }
 void *app_frame_scratch_alloc_rows(uint32_t stride,uint32_t *rows) {
     if(!rows || !stride || stride>UINT32_MAX/32u)return NULL;
-    *rows=32;
+    uint32_t maximum=scratch_load(&scratch_max_rows);
+    *rows=maximum;
+    scratch_heap_snapshot(SCR_BEFORE_FREE);
 #ifdef ESP_PLATFORM
-    void *scratch=scratch_internal_alloc((size_t)stride*32);
-    if(scratch) { app_perf_count(APP_PERF_SCRATCH_INTERNAL,0);return scratch; }
-    scratch=scratch_internal_alloc((size_t)stride*16);
-    if(scratch) {
-        *rows=16;app_perf_count(APP_PERF_SCRATCH_INTERNAL_16,0);return scratch;
+    for(uint32_t candidate=maximum;candidate>=8;candidate/=2) {
+        void *scratch=scratch_internal_alloc((size_t)stride*candidate);
+        if(scratch) {
+            *rows=candidate;
+            app_perf_count(candidate==32?APP_PERF_SCRATCH_INTERNAL:
+                           candidate==16?APP_PERF_SCRATCH_INTERNAL_16:APP_PERF_SCRATCH_INTERNAL_8,0);
+            return scratch_registered(scratch);
+        }
     }
-    scratch=scratch_internal_alloc((size_t)stride*8);
-    if(scratch) {
-        *rows=8;app_perf_count(APP_PERF_SCRATCH_INTERNAL_8,0);return scratch;
-    }
-    return scratch_psram_alloc((size_t)stride*32);
+    return scratch_registered(scratch_psram_alloc((size_t)stride*maximum));
 #else
-    return calloc(32,stride);
+    return calloc(maximum,stride);
 #endif
 }
 

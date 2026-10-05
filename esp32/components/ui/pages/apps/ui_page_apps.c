@@ -1,8 +1,12 @@
 #include "ui_page_apps.h"
 #include "ui_app_draw.h"
+#include "ui_app_present.h"
 #include "svc_apps.h"
 #include "app_frame.h"
 #include "app_perf.h"
+#ifdef ESP_PLATFORM
+#include "bsp_display.h"
+#endif
 #include "ui_helpers.h"
 #include "ui_notify.h"
 #include "menu/views/ui_menu_views.h"
@@ -13,12 +17,12 @@
 typedef struct {
     uint32_t session, sequence, failed_at;
     lv_draw_buf_t *buffer;
-    lv_obj_t *canvas, *message, *compatibility;
+    lv_obj_t *canvas, *message, *compatibility, *back;
     tinyrt_draw_command_t *commands;
     uint32_t command_count, command_capacity;
     int32_t width, height;
     int32_t pointer_x,pointer_y;
-    bool pointer_down, native_valid;
+    bool pointer_down, native_valid, direct, back_pressed;
 } app_view_t;
 static app_view_t *s_view;
 static lv_timer_t *s_timer;
@@ -27,6 +31,7 @@ static uint32_t s_pending, s_last_seen;
 static void buffer_deleted(lv_event_t *e)
 {
     app_view_t *view = lv_event_get_user_data(e);
+    ui_app_present_stop(view->canvas);
     /* Canvas may remain visible during the screen exit animation. */
     lv_draw_buf_destroy(view->buffer);
     free(view->commands);
@@ -40,6 +45,10 @@ static void return_to_list(void)
 static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame)
 {
     if (!frame->count || frame->count > TINYRT_FRAME_MAX_COMMANDS) return;
+    if(ui_app_present_frame(v->canvas,v->back,frame,v->width,v->height,!v->direct)) {
+        v->direct=true;v->native_valid=false;return;
+    }
+    if(v->direct) {ui_app_present_stop(v->canvas);v->native_valid=false;v->direct=false;}
     if (frame->gfx_bytes) {
         v->native_valid = ui_app_draw_native_frame(v->canvas,frame,v->width,v->height,!v->native_valid);
         return;
@@ -89,7 +98,17 @@ static void frame_tick(lv_timer_t *timer)
 {
     (void)timer;
     app_view_t *v = s_view;
-    if (!v || lv_display_get_screen_loading(NULL)) return;
+    if (!v) return;
+#ifdef ESP_PLATFORM
+    /* 关闭直通失败时，静止 Guest 也要在下一轮重试，不能等待新帧。 */
+    if(!v->direct && bsp_display_direct_active_get()) {
+        ui_app_present_stop(NULL);v->native_valid=false;v->sequence=0;
+        if(bsp_display_direct_active_get())return;
+    }
+#endif
+    if(lv_display_get_screen_loading(NULL)) {
+        ui_app_present_stop(v->canvas);v->direct=false;v->native_valid=false;return;
+    }
     if (!v->session) { return_to_list(); return; }
     svc_apps_status_t state;
     if (svc_apps_status_get(&state) != ESP_OK) return;
@@ -98,6 +117,7 @@ static void frame_tick(lv_timer_t *timer)
     if (compatibility) lv_obj_remove_flag(v->compatibility, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(v->compatibility, LV_OBJ_FLAG_HIDDEN);
     if (state.session != v->session || (state.state != SVC_APPS_RUNNING && state.state != SVC_APPS_STARTING)) {
+        ui_app_present_stop(v->canvas);v->direct=false;v->native_valid=false;
         if (!v->failed_at) {
             v->failed_at = lv_tick_get() ? lv_tick_get() : 1;
             const char *notice = state.session == v->session && state.notice == SVC_APPS_NOTICE_QUARANTINED
@@ -108,6 +128,31 @@ static void frame_tick(lv_timer_t *timer)
         } else if (lv_tick_elaps(v->failed_at) >= 1600) return_to_list();
         return;
     }
+    bool back_pressed=lv_obj_has_state(v->back,LV_STATE_PRESSED);
+    if(back_pressed!=v->back_pressed) {
+        v->back_pressed=back_pressed;v->sequence=0;v->direct=false;
+    }
+    /* 静止应用也要及时将弹窗送回系统合成；重新获取最近帧恢复底图。 */
+    if(v->direct) {
+#ifdef ESP_PLATFORM
+        if(!bsp_display_direct_enabled_get()) {
+            ui_app_present_stop(v->canvas);v->direct=false;v->native_valid=false;v->sequence=0;
+        }
+#endif
+        lv_obj_t *layers[]={lv_layer_top(),lv_layer_sys()};
+        for(unsigned l=0;l<2;l++)for(uint32_t i=0;i<lv_obj_get_child_count(layers[l]);i++)
+            if(!lv_obj_has_flag(lv_obj_get_child(layers[l],(int32_t)i),LV_OBJ_FLAG_HIDDEN)) {
+                ui_app_present_stop(v->canvas);v->direct=false;v->native_valid=false;v->sequence=0;
+            }
+        lv_obj_t *screen=lv_obj_get_parent(v->canvas);
+        for(uint32_t i=0;i<lv_obj_get_child_count(screen);i++) {
+            lv_obj_t *child=lv_obj_get_child(screen,(int32_t)i);
+            if(child!=v->canvas && child!=v->back && !lv_obj_has_flag(child,LV_OBJ_FLAG_HIDDEN)) {
+                ui_app_present_stop(v->canvas);v->direct=false;v->native_valid=false;v->sequence=0;
+            }
+        }
+    }
+    lv_obj_add_flag(v->message,LV_OBJ_FLAG_HIDDEN);
     app_frame_lease_t lease = {0};
     if (svc_apps_frame_acquire(v->session, v->sequence, &lease) == ESP_OK) {
         int64_t draw_started=app_perf_now();
@@ -189,6 +234,7 @@ static void build(lv_obj_t *screen)
     /* Persistent host-owned escape route, wholly inside the round display.
      * A guest cannot cover this object or receive its pointer release. */
     lv_obj_t *back = lv_button_create(screen);
+    v->back=back;
     lv_obj_remove_style_all(back);
     lv_obj_set_size(back,60,48);
     lv_obj_align(back,LV_ALIGN_TOP_MID,0,26);
@@ -214,6 +260,7 @@ static void build(lv_obj_t *screen)
 }
 static void destroy(void)
 {
+    if(s_view)ui_app_present_stop(s_view->canvas);
     if (s_view && s_view->session) svc_apps_stop(s_view->session);
     if (s_timer) lv_timer_delete(s_timer);
     s_timer=NULL;

@@ -28,6 +28,16 @@ static void worker(void *unused)
     for (;;) {
         audio_clip_t *clip=NULL;
         xQueueReceive(pending,&clip,portMAX_DELAY);
+        /* A stop marker is FIFO-ordered before clips from the next session.
+         * Only this worker closes hardware, after all prior writes complete. */
+        if(!clip) {
+            if(ready) {
+                esp_err_t result=bsp_audio_deinit();
+                ready=false;
+                if(result!=ESP_OK)ESP_LOGW(TAG,"audio release failed: %s",esp_err_to_name(result));
+            }
+            continue;
+        }
         if(clip->epoch==atomic_load(&epoch)) {
             if(!ready)ready=bsp_audio_init(TINYRT_AUDIO_SAMPLE_RATE,16,1)==ESP_OK;
             if(ready && clip->epoch==atomic_load(&epoch)) {
@@ -75,7 +85,11 @@ static void stop(void *ctx)
     (void)ctx;
     atomic_fetch_add(&epoch,1);
     audio_clip_t *clip=NULL;
-    while(xQueueReceive(pending,&clip,0)==pdTRUE)xQueueSend(available,&clip,0);
+    while(xQueueReceive(pending,&clip,0)==pdTRUE)
+        if(clip)xQueueSend(available,&clip,0);
+    /* Manager owns play/stop ordering; a new play can only enqueue after this. */
+    clip=NULL;
+    xQueueSend(pending,&clip,0);
 }
 tinyrt_status_t svc_apps_audio_init(tinyrt_manager_audio_t *adapter)
 {

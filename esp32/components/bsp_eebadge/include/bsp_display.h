@@ -7,6 +7,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdbool.h>
 
 #include "esp_err.h"
 #include "lvgl.h"
@@ -39,6 +40,17 @@ esp_err_t bsp_display_lock(uint32_t timeout_ms);
 
 /** @brief 释放 bsp_display_lock() 拿到的 LVGL 互斥锁。 */
 void bsp_display_unlock(void);
+
+/* UI 持有显示锁时调用。适配器仲裁 LVGL 与独占条带送屏。
+ * blit 同步等待 DMA 完成，源缓冲可在返回后复用；全宽且 y/rows 偶数。 */
+esp_err_t bsp_display_direct_begin(lv_display_t *display);
+void bsp_display_direct_enabled_set(bool enabled);
+bool bsp_display_direct_enabled_get(void);
+bool bsp_display_direct_active_get(void);
+esp_err_t bsp_display_direct_end(lv_display_t *display);
+bool bsp_display_direct_buffer_supported(const void *pixels);
+esp_err_t bsp_display_direct_blit(lv_display_t *display,int y,int rows,
+                                  const void *pixels,bool last);
 
 /**
  * @brief 设置面板亮度（CO5300 命令 0x51）。

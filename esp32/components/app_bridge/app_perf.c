@@ -90,7 +90,7 @@ static void report_task(void *unused) {
         ESP_LOGI("APP_PERF","scratch_internal=%lu scratch_psram=%lu scratch_direct=%lu scratch_internal_16=%lu scratch_internal_8=%lu",
                  (unsigned long)reporting->scratch_internal,(unsigned long)reporting->scratch_psram,
                  (unsigned long)reporting->scratch_direct,(unsigned long)reporting->scratch_internal_16,(unsigned long)reporting->scratch_internal_8);
-        static const char *names[]={"callback","draw","command_cache","diagnostic_copy","publish_lock_wait","ready_to_acquire","native_strip","acquire_lock_wait"};
+        static const char *names[]={"callback","draw","command_cache","diagnostic_copy","publish_lock_wait","ready_to_acquire","native_strip","acquire_lock_wait","direct_raster","direct_transfer"};
         for(unsigned i=0;i<APP_PERF_TIMING_COUNT;i++){
             const timing_t *t=&reporting->timings[i];
             ESP_LOGI("APP_PERF","kind=%s n=%lu total_us=%" PRIu64 " p50_upper_us=%lu p95_upper_us=%lu max_us=%lu bytes=%" PRIu64,

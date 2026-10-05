@@ -23,6 +23,12 @@
 #include "esp_lv_adapter.h"
 #include "esp_lv_adapter_display.h"
 #include "esp_lv_adapter_input.h"
+#include "esp_memory_utils.h"
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include <stdatomic.h>
 #if CONFIG_LV_USE_PERF_MONITOR
 /* 为了 disp->perf_label；见 bsp_display_place_perf_monitor()。 */
 #include "display/lv_display_private.h"
@@ -57,6 +63,76 @@ static const char *TAG = "bsp_display";
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static uint8_t                 s_brightness = 0;
+/* 单条带同步直通在 S3 上尚未超过 Canvas 路径；保留台架对照入口。 */
+static atomic_bool s_direct_enabled=false,s_direct_mode,s_direct_last;
+void bsp_display_direct_enabled_set(bool enabled) { atomic_store(&s_direct_enabled,enabled); }
+bool bsp_display_direct_enabled_get(void) { return atomic_load(&s_direct_enabled); }
+bool bsp_display_direct_active_get(void) { return atomic_load(&s_direct_mode); }
+static StaticSemaphore_t s_direct_request_storage,s_direct_done_storage;
+static SemaphoreHandle_t s_direct_request,s_direct_done;
+static TaskHandle_t s_direct_task;
+static struct {
+    lv_display_t *display;
+    const void *pixels;
+    int y,rows,width;
+    esp_err_t result;
+} s_direct_transfer;
+
+/* 单独任务的 notification 0 只接 DMA 完成，不能和 LVGL worker 的
+ * xTaskNotifyGive 唤醒信号共用，否则 wait=true 可能提前返回并复用源缓冲。 */
+static void direct_sender(void *unused)
+{
+    (void)unused;
+    for(;;) {
+        xSemaphoreTake(s_direct_request,portMAX_DELAY);
+        lv_display_t *display=s_direct_transfer.display;
+        s_direct_transfer.result=esp_lv_adapter_dummy_draw_blit(display,0,s_direct_transfer.y,
+            s_direct_transfer.width,s_direct_transfer.y+s_direct_transfer.rows,
+            s_direct_transfer.pixels,true);
+        xSemaphoreGive(s_direct_done);
+    }
+}
+bool bsp_display_direct_buffer_supported(const void *pixels)
+{
+    return pixels && esp_ptr_dma_capable(pixels);
+}
+esp_err_t bsp_display_direct_begin(lv_display_t *display)
+{
+    if(!display)return ESP_ERR_INVALID_ARG;
+    if(BSP_LCD_TEAR_TE_SYNC)return ESP_ERR_NOT_SUPPORTED;
+    if(!s_direct_task) {
+        s_direct_request=xSemaphoreCreateBinaryStatic(&s_direct_request_storage);
+        s_direct_done=xSemaphoreCreateBinaryStatic(&s_direct_done_storage);
+        if(!s_direct_request || !s_direct_done)return ESP_ERR_NO_MEM;
+        if(xTaskCreateWithCaps(direct_sender,"app_panel",4096,NULL,3,&s_direct_task,
+                               MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)!=pdPASS)return ESP_ERR_NO_MEM;
+    }
+    esp_err_t result=esp_lv_adapter_set_dummy_draw(display,true);
+    if(result==ESP_OK)s_direct_mode=true;
+    return result;
+}
+esp_err_t bsp_display_direct_end(lv_display_t *display)
+{
+    if(!display)return ESP_ERR_INVALID_ARG;
+    if(!s_direct_mode)return ESP_OK;
+    /* 所有 blit 都同步等待，切回时不存在尚未完成的独占传输。 */
+    esp_err_t result=esp_lv_adapter_set_dummy_draw(display,false);
+    if(result==ESP_OK)s_direct_mode=false;
+    return result;
+}
+esp_err_t bsp_display_direct_blit(lv_display_t *display,int y,int rows,const void *pixels,bool last)
+{
+    if(!display || !s_direct_mode || !s_direct_task || y<0 || rows<=0 || (y&1) || (rows&1) ||
+       y+rows>lv_display_get_vertical_resolution(display) || !bsp_display_direct_buffer_supported(pixels))
+        return ESP_ERR_INVALID_ARG;
+    s_direct_last=last;
+    s_direct_transfer.display=display;s_direct_transfer.pixels=pixels;
+    s_direct_transfer.y=y;s_direct_transfer.rows=rows;
+    s_direct_transfer.width=lv_display_get_horizontal_resolution(display);
+    xSemaphoreGive(s_direct_request);
+    xSemaphoreTake(s_direct_done,portMAX_DELAY);
+    return s_direct_transfer.result;
+}
 #if CONFIG_TINYRT_PERFORMANCE && !BSP_LCD_TEAR_TE_SYNC
 /* FIFO order matches QSPI color-completion interrupts. Count one completed
  * LVGL refresh only at its last chunk; this is bus telemetry, not optical FPS. */
@@ -104,7 +180,7 @@ static esp_err_t probe_draw(lv_display_t *disp,esp_lcd_panel_handle_t panel,
         s_probe_strip_idle_us+=idle;
         if(idle>s_probe_strip_idle_max_us)s_probe_strip_idle_max_us=idle;
     }
-    bool last=lv_display_flush_is_last(disp);
+    bool last=s_direct_mode?s_direct_last:lv_display_flush_is_last(disp);
     s_transfer_probe[s_probe_head++%32]=(transfer_probe_t){
         (uint32_t)(x2-x1)*(uint32_t)(y2-y1)*2,last,s_probe_refresh_started};
     if(last)s_probe_refresh_started=0;

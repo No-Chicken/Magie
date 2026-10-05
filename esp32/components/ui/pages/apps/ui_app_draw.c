@@ -180,7 +180,7 @@ bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32
         if(tinyrt_gfx_render_region(frame,(uint16_t *)target,buf->header.stride/2,(uint32_t)width,
                                   (uint32_t)height,(uint32_t)dirty.x1,(uint32_t)y,region_width,rows,
                                   native_text,lv_obj_get_display(canvas))) {
-            free(strip);return false;
+            app_frame_scratch_free(strip);return false;
         }
         if(!strip) {
             first_changed=LV_MIN(first_changed,y);last_changed=y+(int32_t)rows-1;
@@ -194,7 +194,7 @@ bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32
             last_changed=y+(int32_t)row;
         }
     }
-    free(strip);
+    app_frame_scratch_free(strip);
     app_perf_sample(APP_PERF_NATIVE_STRIP,started,changed_rows*region_width*2);
     if(last_changed<0)return true;
     dirty.y1=first_changed;dirty.y2=last_changed;
@@ -203,6 +203,14 @@ bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32
     dirty.x1+=coords.x1;dirty.x2+=coords.x1;dirty.y1+=coords.y1;dirty.y2+=coords.y1;
     lv_obj_invalidate_area(canvas,&dirty);
     return true;
+}
+
+bool ui_app_draw_native_strip(const tinyrt_frame_t *frame,uint16_t *pixels,uint32_t stride,
+                              uint32_t width,uint32_t height,uint32_t y,uint32_t rows,
+                              lv_display_t *display)
+{
+    return tinyrt_gfx_render_region(frame,pixels,stride,width,height,0,y,width,rows,
+                                    native_text,display)==TINYRT_OK;
 }
 
 void ui_app_draw_frame(lv_obj_t *canvas, const tinyrt_frame_t *frame,
