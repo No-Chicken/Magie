@@ -1,4 +1,4 @@
-/* Real LVGL/core pixels with a synchronous panel boundary; no hardware access. */
+/* Real LVGL/core pixels with deferred DMA reads; no hardware access. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +12,7 @@
 
 #define CHECK(x) do { if(!(x)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);exit(1);} } while(0)
 static uint16_t panel[466*466];
-static unsigned begin_calls,end_calls,blits,last_calls,chosen_rows=16,allocations,frees;
+static unsigned begin_calls,end_calls,blits,last_calls,chosen_rows=16,allocations,frees,overlaps,sent_pixels;
 static int fail_begin,fail_end,fail_alloc,fail_blit,unsupported_buffer,owner;
 static bool direct_enabled=true;
 static int first_y,last_y;
@@ -20,6 +20,11 @@ static void *scratch;
 static size_t scratch_bytes;
 static uint32_t scratch_stride,stride_alignment;
 static lv_draw_buf_width_to_stride_cb_t original_stride;
+static uint8_t borrowed[2][960*32+32];
+static bool round_display;
+static struct {const uint8_t *data;int x,y,w,rows;uint32_t hash,other_hash;} pending;
+static uint32_t checksum(const uint8_t *p,size_t bytes)
+{uint32_t h=2166136261u;while(bytes--)h=(h^*p++)*16777619u;return h;}
 static uint32_t aligned_stride(uint32_t width,lv_color_format_t format)
 {
     uint32_t stride=original_stride(width,format);
@@ -42,9 +47,44 @@ void app_frame_scratch_free(void *p)
 esp_err_t bsp_display_direct_begin(lv_display_t *d)
 {CHECK(d);begin_calls++;if(fail_begin)return ESP_FAIL;owner=1;return ESP_OK;}
 esp_err_t bsp_display_direct_end(lv_display_t *d)
-{CHECK(d);end_calls++;if(fail_end)return ESP_FAIL;owner=0;return ESP_OK;}
-bool bsp_display_direct_buffer_supported(const void *p){return p==scratch&&!unsupported_buffer;}
+{CHECK(d);CHECK(!pending.data);end_calls++;if(fail_end)return ESP_FAIL;owner=0;return ESP_OK;}
+bool bsp_display_direct_buffer_supported(const void *p)
+{return (p==scratch||p==borrowed[0]||p==borrowed[1])&&!unsupported_buffer;}
 bool bsp_display_direct_enabled_get(void){return direct_enabled;}
+bool bsp_display_direct_round_get(lv_display_t *d){CHECK(d);return round_display;}
+esp_err_t bsp_display_direct_buffers_get(lv_display_t *d,void **a,void **b,uint32_t *bytes)
+{
+    CHECK(d&&owner);if(fail_alloc)return ESP_FAIL;
+    scratch_stride=lv_draw_buf_width_to_stride(466,LV_COLOR_FORMAT_RGB565);
+    *bytes=scratch_stride*chosen_rows;*a=borrowed[0];*b=borrowed[1];
+    memset(borrowed,0xcd,sizeof(borrowed));return ESP_OK;
+}
+esp_err_t bsp_display_direct_submit(lv_display_t *d,int x,int y,int w,int rows,const void *pixels,bool last)
+{
+    CHECK(d&&owner&&!pending.data&&pixels);CHECK(x>=0&&w>0&&x+w<=466);
+    CHECK(y>=0&&rows>0&&y+rows<=466&&!(x&1)&&!(w&1)&&!(y&1)&&!(rows&1));
+    CHECK((unsigned)rows<=chosen_rows);CHECK(pixels==borrowed[0]||pixels==borrowed[1]);
+    if(fail_blit&&blits==1)return ESP_FAIL;
+    if(!blits)first_y=y;last_y=y+rows;blits++;sent_pixels+=(unsigned)(w*rows);if(last)last_calls++;
+    const uint8_t *other=pixels==borrowed[0]?borrowed[1]:borrowed[0];
+    pending.data=pixels;pending.x=x;pending.y=y;pending.w=w;pending.rows=rows;
+    pending.hash=checksum(pixels,(size_t)rows*w*2);
+    pending.other_hash=checksum(other,(size_t)scratch_stride*chosen_rows);return ESP_OK;
+}
+esp_err_t bsp_display_direct_wait(lv_display_t *d)
+{
+    CHECK(d);if(!pending.data)return ESP_OK;
+    CHECK(pending.hash==checksum(pending.data,(size_t)pending.rows*pending.w*2));
+    const uint8_t *other=pending.data==borrowed[0]?borrowed[1]:borrowed[0];
+    if(pending.other_hash!=checksum(other,(size_t)scratch_stride*chosen_rows))overlaps++;
+    for(int r=0;r<pending.rows;r++)for(int x=0;x<pending.w;x++) {
+        unsigned at=(unsigned)(r*pending.w+x)*2;
+        panel[(pending.y+r)*466+pending.x+x]=(uint16_t)((uint16_t)pending.data[at]<<8|pending.data[at+1]);
+    }
+    for(unsigned b=0;b<2;b++)for(size_t i=(size_t)scratch_stride*chosen_rows;i<sizeof(borrowed[b]);i++)
+        CHECK(borrowed[b][i]==0xcd);
+    pending.data=NULL;return ESP_OK;
+}
 esp_err_t bsp_display_direct_blit(lv_display_t *d,int y,int rows,const void *pixels,bool last)
 {
     CHECK(d&&owner&&pixels);CHECK(y>=0&&rows>0&&y+rows<=466);
@@ -62,7 +102,7 @@ esp_err_t bsp_display_direct_blit(lv_display_t *d,int y,int rows,const void *pix
 static void flush(lv_display_t *d,const lv_area_t *a,uint8_t *p)
 {(void)a;(void)p;lv_display_flush_ready(d);}
 static void reset_probe(void)
-{begin_calls=end_calls=blits=last_calls=0;first_y=last_y=-1;fail_begin=fail_end=fail_alloc=fail_blit=unsupported_buffer=0;}
+{CHECK(!pending.data);begin_calls=end_calls=blits=last_calls=overlaps=sent_pixels=0;first_y=last_y=-1;fail_begin=fail_end=fail_alloc=fail_blit=unsupported_buffer=0;}
 static void records(tinyrt_frame_t *f,uint16_t color)
 {
     memset(f,0,sizeof(*f));f->count=1;f->commands[0].kind=TINYRT_DRAW_RASTER;
@@ -111,23 +151,42 @@ int main(int argc,char **argv)
     lv_obj_t *back=lv_button_create(screen);lv_obj_set_pos(back,4,4);lv_obj_set_size(back,60,50);
     lv_obj_set_style_bg_color(back,lv_color_hex(0x12ab56),0);lv_obj_set_style_bg_opa(back,LV_OPA_COVER,0);
     lv_obj_update_layout(screen);static tinyrt_frame_t f;records(&f,0x001f);
-    for(chosen_rows=8;chosen_rows<=16;chosen_rows+=8){
+    for(chosen_rows=8;chosen_rows<=32;chosen_rows*=2){
         reset_probe();memset(panel,0,sizeof(panel));
+        unsigned before_allocations=allocations;
         CHECK(ui_app_present_frame(canvas,back,&f,466,466,true));
         CHECK(begin_calls==1&&last_calls==1&&first_y==0&&last_y==466);
         CHECK(scratch_stride==lv_draw_buf_width_to_stride(466,LV_COLOR_FORMAT_RGB565));
         CHECK(!scratch&&allocations==frees);
+        CHECK(allocations==before_allocations&&overlaps>0&&!pending.data);
         CHECK(ui_app_draw_native_frame(canvas,&f,466,466,true));overlay(d,buf,back);equal_canvas(buf);
         ui_app_present_stop(canvas);CHECK(!owner);
     }
-    /* Odd damage coordinates round outward to panel-safe row pairs, full width. */
+    /* Circular strips retain every visible pixel, including boundary cells. */
+    chosen_rows=32;round_display=true;records(&f,0x001f);
+    reset_probe();memset(panel,0x33,sizeof(panel));
+    CHECK(ui_app_present_frame(canvas,back,&f,466,466,true));
+    CHECK(sent_pixels<466u*466u*86u/100u&&last_calls==1&&overlaps>0);
+    CHECK(panel[0]==0x3333&&panel[465*466+465]==0x3333);
+    CHECK(ui_app_draw_native_frame(canvas,&f,466,466,true));overlay(d,buf,back);
+    for(int y=0;y<466;y++)for(int x=0;x<466;x++) {
+        int a=2*x-466,b=a+2,dx=a<=0&&b>=0?0:(abs(a)<abs(b)?abs(a):abs(b));
+        a=2*y-466;b=a+2;int dy=a<=0&&b>=0?0:(abs(a)<abs(b)?abs(a):abs(b));
+        if(dx*dx+dy*dy<=466*466) {
+            const uint8_t *p=(const uint8_t *)buf->data+y*buf->header.stride+x*2;
+            CHECK(panel[y*466+x]==(uint16_t)(p[0]|(uint16_t)p[1]<<8));
+        }
+    }
+    ui_app_present_stop(canvas);round_display=false;
+    /* Odd damage coordinates round outward on both axes, retaining outside pixels. */
     reset_probe();chosen_rows=8;records(&f,0x07e0);
     CHECK(ui_app_present_frame(canvas,back,&f,466,466,true));reset_probe();
     f.damage_count=1;f.damage[0]=(tinyrt_gfx_damage_t){101,127,7,3};
     memset(panel,0x33,sizeof(panel));CHECK(ui_app_present_frame(canvas,back,&f,466,466,false));
     CHECK(first_y==126&&last_y==130&&last_calls==1);
     CHECK(panel[125*466]==0x3333&&panel[130*466]==0x3333);
-    CHECK(panel[126*466]==0x07e0&&panel[129*466+465]==0x07e0);
+    CHECK(panel[126*466+100]==0x07e0&&panel[129*466+107]==0x07e0);
+    CHECK(panel[126*466+99]==0x3333&&panel[129*466+108]==0x3333);
     ui_app_present_stop(canvas);
     reset_probe();f.gfx_flags=TINYRT_GFX_KEEP_PREVIOUS;
     CHECK(!ui_app_present_frame(canvas,back,&f,466,466,false));CHECK(!begin_calls);
@@ -182,5 +241,5 @@ int main(int argc,char **argv)
     CHECK(first_y==0&&last_y==466);ui_app_present_stop(canvas);CHECK(!owner);
     ui_app_present_stop(canvas);CHECK(!owner);
     lv_obj_delete(back);lv_obj_delete(canvas);lv_draw_buf_destroy(buf);lv_display_delete(d);lv_deinit();
-    printf("PASS direct strip bytes/HUD, 8/16 rows, stride alignment %u, guard bytes, deleted owner recovery, fallback cleanup\n",stride_alignment);return 0;
+    printf("PASS borrowed 8/16/32 rows, DMA overlap/source lifetime, circular pixels/HUD, horizontal damage, stride %u, fallback cleanup\n",stride_alignment);return 0;
 }

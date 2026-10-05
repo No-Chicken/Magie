@@ -90,7 +90,7 @@ static uint32_t covered_prefix(const tinyrt_frame_t *frame, int32_t width, int32
     return first;
 }
 
-/* 保留 LVGL 单一面板生产者；原生条带写入画布后由 LVGL 合成系统覆盖层。 */
+/* Canvas 与独占条带共用 Host 字形回调，所有 LVGL 绘制都在 UI 线程。 */
 static void native_text(void *ctx,uint16_t *pixels,uint32_t stride,uint32_t width,
                         uint32_t height,uint32_t y,uint32_t rows,
                         const tinyrt_gfx_text_t *text,const char *value,
@@ -210,6 +210,13 @@ bool ui_app_draw_native_strip(const tinyrt_frame_t *frame,uint16_t *pixels,uint3
                               lv_display_t *display)
 {
     return tinyrt_gfx_render_region(frame,pixels,stride,width,height,0,y,width,rows,
+                                    native_text,display)==TINYRT_OK;
+}
+bool ui_app_draw_native_region(const tinyrt_frame_t *frame,uint16_t *pixels,uint32_t stride,
+                               uint32_t width,uint32_t height,uint32_t x,uint32_t y,
+                               uint32_t region_width,uint32_t rows,lv_display_t *display)
+{
+    return tinyrt_gfx_render_region(frame,pixels,stride,width,height,x,y,region_width,rows,
                                     native_text,display)==TINYRT_OK;
 }
 

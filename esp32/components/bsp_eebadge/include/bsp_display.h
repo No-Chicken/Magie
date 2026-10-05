@@ -41,12 +41,22 @@ esp_err_t bsp_display_lock(uint32_t timeout_ms);
 /** @brief 释放 bsp_display_lock() 拿到的 LVGL 互斥锁。 */
 void bsp_display_unlock(void);
 
-/* UI 持有显示锁时调用。适配器仲裁 LVGL 与独占条带送屏。
- * blit 同步等待 DMA 完成，源缓冲可在返回后复用；全宽且 y/rows 偶数。 */
+/* UI 持有显示锁时调用。begin 暂停 LVGL 刷新并等待末条带 DMA 释放。
+ * get 返回原内部 DMA 双缓冲，bytes 是两个缓冲均可使用的容量；只在
+ * begin/end 之间借用，禁止显式调用 LVGL 刷新或更换 display buffer。
+ * submit 只允许一笔在途，像素紧密排列且 x/y/width/rows 均为偶数。
+ * 在途源缓冲直到 wait 返回前不可改写；另一个缓冲可以同时绘制。
+ * end 先等待传输，再恢复 LVGL；blit 是全宽同步兼容入口。 */
 esp_err_t bsp_display_direct_begin(lv_display_t *display);
 void bsp_display_direct_enabled_set(bool enabled);
 bool bsp_display_direct_enabled_get(void);
 bool bsp_display_direct_active_get(void);
+bool bsp_display_direct_round_get(lv_display_t *display);
+esp_err_t bsp_display_direct_buffers_get(lv_display_t *display,void **first,void **second,
+                                         uint32_t *bytes);
+esp_err_t bsp_display_direct_submit(lv_display_t *display,int x,int y,int width,int rows,
+                                    const void *pixels,bool last);
+esp_err_t bsp_display_direct_wait(lv_display_t *display);
 esp_err_t bsp_display_direct_end(lv_display_t *display);
 bool bsp_display_direct_buffer_supported(const void *pixels);
 esp_err_t bsp_display_direct_blit(lv_display_t *display,int y,int rows,

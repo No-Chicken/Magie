@@ -121,6 +121,18 @@ add_executable(app_present_fallback_tests test_ui_app_present_fallback.c ${UI}/p
 target_include_directories(app_present_fallback_tests PRIVATE shims ${UI}/pages
     ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_eebadge/include)
 target_link_libraries(app_present_fallback_tests PRIVATE lvgl)
+set(BSP_DIRECT_TEST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/bsp_direct_under_test.h")
+add_custom_command(OUTPUT "${BSP_DIRECT_TEST_HEADER}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/extract_bsp_direct.py"
+        "${REPO}/components/bsp_eebadge/bsp_display.c" "${BSP_DIRECT_TEST_HEADER}"
+    DEPENDS "${REPO}/components/bsp_eebadge/bsp_display.c" extract_bsp_direct.py)
+add_executable(bsp_direct_tests test_bsp_direct_buffers.c "${BSP_DIRECT_TEST_HEADER}")
+target_include_directories(bsp_direct_tests PRIVATE shims "${CMAKE_CURRENT_BINARY_DIR}"
+    ${REPO}/components/bsp_eebadge/include)
+target_link_libraries(bsp_direct_tests PRIVATE lvgl)
+if(MSVC)
+    target_compile_options(bsp_direct_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics)
+endif()
 if(MSVC)
     target_compile_options(app_present_tests PRIVATE /utf-8 /W3 /UNDEBUG)
     target_compile_options(app_present_fallback_tests PRIVATE /utf-8 /W3 /UNDEBUG)

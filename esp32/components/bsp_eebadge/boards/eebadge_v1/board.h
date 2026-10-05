@@ -31,6 +31,7 @@
 /* ---- 显示尺寸 ---- */
 #define BOARD_LCD_H_RES            (466)
 #define BOARD_LCD_V_RES            (466)
+#define BOARD_LCD_ROUND            (1)
 #define BOARD_LCD_BITS_PER_PIXEL   (16)   /* RGB565 */
 
 /* ---- I2C（共用总线：触摸、PMIC、RTC、IMU、EEPROM、音频 codec） ---- */

@@ -4,9 +4,9 @@
 
 TinyRT 外部应用入口为“应用大厅”：点击 `+` 开启蓝牙接收，电脑运行 `python tools/apps_push.py path/to/app.trpkg` 安装签名包，返回大厅后点击运行。`tinyrt-sdk` 提供 Bird 与 Wave 两款独立应用，设备交付默认使用匹配目标的 AOT 包，并检查 `selected_backend=2`、`fallback_reason=0`；`tinyrt` 与 `tinyrt-sdk` 使用固定提交的 submodule。当前采用专用包库与 ESP-IDF NVS 状态存储，尚无通用应用文件系统。配置、容量、测试和当前边界见 [应用大厅说明](tools/APPS_TESTING.md)。
 
-ESP32-S3 AOT 配置使用固定上游源码自建工具链，要求内存/栈边界与循环终止检查，并按目标、兼容 ID 和签名授权选择后端。计量解释器用于兼容性与诊断。0.0.2 增加原生批量绘制、驻留纹理/调色板和显式变化区域，Guest 可提交完整几何而省去整帧像素合成及放大。0.0.3 默认使用 PSRAM Canvas、LVGL 和内部 SRAM 32 行 DMA 缓冲送屏，CPU 临时条带改为优先 16/8 行并记录实际释放；音频退出释放 codec/I2S。独立原生帧可通过开发测试台试用同步直通送屏，该路径当前较慢、默认关闭。S31 硬件加速尚未实现或验证，AOT 需要按芯片目标重新构建。图形限制见 [绘制契约](tinyrt/specs/graphics-raster-v1.md)。固件 profile、可信打包和干净开发镜像见 [交付说明](tools/TINYRT_DEVELOPER_RELEASE.md)，此前实机数据见 [验证记录](tools/TINYRT_VALIDATION_20261001.md)。
+ESP32-S3 AOT 配置使用固定上游源码自建工具链，要求内存/栈边界与循环终止检查，并按目标、兼容 ID 和签名授权选择后端。计量解释器用于兼容性与诊断。0.0.2 增加原生批量绘制、驻留纹理/调色板和显式变化区域，Guest 可提交完整几何而省去整帧像素合成及放大。0.0.3 回收音频 codec/I2S，Canvas CPU 条带优先 16/8 行。固件 0.0.4 默认对支持的独立原生帧启用双缓冲直通：借用 LVGL 原内部 SRAM DMA 双缓冲，交替绘制和传输，裁剪圆屏条带与横向变化区域；结束时等待 DMA 后归还。其余场景回退 PSRAM Canvas/LVGL。S31 硬件加速尚未实现或验证，AOT 需要按芯片目标重新构建。图形限制见 [绘制契约](tinyrt/specs/graphics-raster-v1.md)。固件 profile、可信打包和干净开发镜像见 [交付说明](tools/TINYRT_DEVELOPER_RELEASE.md)，此前实机数据见 [验证记录](tools/TINYRT_VALIDATION_20261001.md)。
 
-开发 SDK 使用 **ESP-IDF v6.1**，当前目标仍是 `esp32s3` / `eebadge_v1`。本机 SDK 位于 `C:/esp/v6.1/esp-idf`，通过 EIM 安装；旧 `C:/esp/v6.0.2/esp-idf` 保留用于回退。构建继续使用工程本地 `build_utf8.bat build`，产物为 `build/eebadge.bin`。0.0.2 图形与两款 AOT 游戏的板上结果及限制见 [初轮验证记录](tools/TINYRT_GFX_VALIDATION_20261005.md)；0.0.3 的内存回收、40×40 对照和直通送屏实验见 [后续复核](tools/TINYRT_GFX_FOLLOWUP_20261005.md)。
+开发 SDK 使用 **ESP-IDF v6.1**，当前目标仍是 `esp32s3` / `eebadge_v1`。本机 SDK 位于 `C:/esp/v6.1/esp-idf`，通过 EIM 安装；旧 `C:/esp/v6.0.2/esp-idf` 保留用于回退。构建继续使用工程本地 `build_utf8.bat build`，产物为 `build/eebadge.bin`。0.0.2 图形与两款 AOT 游戏的板上结果及限制见 [初轮验证记录](tools/TINYRT_GFX_VALIDATION_20261005.md)；0.0.3 的内存回收、40×40 对照和直通送屏实验见 [后续复核](tools/TINYRT_GFX_FOLLOWUP_20261005.md)；0.0.4 双缓冲直通与同固件对照见 [异步送屏验证](tools/TINYRT_GFX_ASYNC_20261005.md)。
 
 ## 硬件规格
 
@@ -288,7 +288,7 @@ idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、恢复设置五项，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前均为 0.0.3）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、恢复设置五项，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前固件 0.0.4、core/SDK 0.0.3）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
 
 ### 用户操作
 
