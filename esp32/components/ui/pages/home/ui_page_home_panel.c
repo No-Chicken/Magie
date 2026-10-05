@@ -140,10 +140,22 @@ static void brightness_cb(lv_event_t *e)
     svc_settings_brightness_set((int)lv_slider_get_value(slider));
 }
 
+static const char *volume_icon(int value)
+{
+    return value == 0 ? UI_ICON_VOLUME_MUTE : value <= 50 ? UI_ICON_VOLUME_LOW : UI_ICON_VOLUME;
+}
+
+static void volume_icon_refresh(void)
+{
+    if (s_volume_slider)
+        lv_label_set_text(lv_obj_get_child(s_volume_slider, 0), volume_icon(lv_slider_get_value(s_volume_slider)));
+}
+
 static void volume_cb(lv_event_t *e)
 {
     lv_obj_t *slider = (lv_obj_t *)lv_event_get_target(e);
     svc_settings_volume_set((int)lv_slider_get_value(slider));
+    volume_icon_refresh();
 }
 
 /* 面板通过回调请求导航，具体入口由 Home 装配。 */
@@ -272,7 +284,8 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
     s_brightness_slider = make_slider(glass, SLIDER_BRIGHT_X, 5, 100,
                 svc_settings_brightness_get(), UI_ICON_BRIGHTNESS, brightness_cb);
     s_volume_slider = make_slider(glass, SLIDER_VOLUME_X, 0, 100,
-                svc_settings_volume_get(), UI_ICON_VOLUME, volume_cb);
+                svc_settings_volume_get(), volume_icon(svc_settings_volume_get()), volume_cb);
+    lv_obj_set_style_text_font(lv_obj_get_child(s_volume_slider, 0), &ui_font_volume48, LV_PART_MAIN);
 
     /* 电量：档位图标 + 百分比数字。图标的字形/颜色全部交给
        battery_icon_refresh()，这里只建控件、定位置，避免初值和刷新逻辑两处写。 */
@@ -367,6 +380,7 @@ void ui_page_home_panel_sync_settings(void)
         lv_slider_set_value(s_brightness_slider, svc_settings_brightness_get(), LV_ANIM_OFF);
     if (s_volume_slider)
         lv_slider_set_value(s_volume_slider, svc_settings_volume_get(), LV_ANIM_OFF);
+    volume_icon_refresh();
 }
 
 void ui_page_home_panel_reset(void)

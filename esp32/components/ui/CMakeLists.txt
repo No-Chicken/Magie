@@ -63,6 +63,7 @@ idf_component_register(
         "fonts/font_cjk_18.c"
         "fonts/ui_fonts.c"
         "fonts/ui_font_iconfont48.c"
+        "fonts/ui_font_volume48.c"
         "fonts/ui_font_iconfont60.c"
         "fonts/ui_font_iconfont32.c"
         "fonts/ui_font_iconfont36.c"

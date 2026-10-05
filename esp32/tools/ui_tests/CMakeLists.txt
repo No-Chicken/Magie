@@ -63,6 +63,7 @@ add_executable(ui_tests
     ${UI}/fonts/ui_font_iconfont32.c
     ${UI}/fonts/ui_font_iconfont36.c
     ${UI}/fonts/ui_font_iconfont48.c
+    ${UI}/fonts/ui_font_volume48.c
     ${UI}/fonts/ui_font_iconfont60.c
     ${UI}/pages/menu/ui_menu_model.c
     ${UI}/pages/menu/ui_menu_host.c

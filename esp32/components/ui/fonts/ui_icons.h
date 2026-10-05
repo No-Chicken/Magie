@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 LV_FONT_DECLARE(ui_font_iconfont48);
+LV_FONT_DECLARE(ui_font_volume48);
 LV_FONT_DECLARE(ui_font_iconfont60);
 LV_FONT_DECLARE(ui_font_iconfont96);
 LV_FONT_DECLARE(ui_font_iconfont32);
@@ -38,6 +39,8 @@ LV_FONT_DECLARE(ui_font_iconfont128);
 #define UI_ICON_CHARGE      "\xEE\x98\x85"  /* U+E605 闪电 electric */
 #define UI_ICON_POWER       "\xEE\x98\x86"  /* U+E606 关机 shutdown */
 #define UI_ICON_VOLUME      "\xEE\x98\x87"  /* U+E607 音量 volume */
+#define UI_ICON_VOLUME_LOW  "\xEE\x98\xA3"  /* U+E623 */
+#define UI_ICON_VOLUME_MUTE "\xEE\x98\xA4"  /* U+E624 */
 #define UI_ICON_BAT_MID     "\xEE\x98\x89"  /* U+E609 BatMid */
 #define UI_ICON_BAT_LOW     "\xEE\x98\x8A"  /* U+E60A BatLow */
 #define UI_ICON_BAT_FULL    "\xEE\x98\x8B"  /* U+E60B BatFull */

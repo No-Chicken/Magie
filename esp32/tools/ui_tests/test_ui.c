@@ -788,6 +788,24 @@ static void test_battery_panel_initialization(void)
             lv_obj_t *panel=ui_page_home_panel_create(parent,NULL);
             assert(find_text(panel,labels[i]));
             assert(find_text(panel,icons[i]));
+            if (i==0 && rebuild==0) {
+                const int volumes[]={0,1,50,51,100};
+                const char *glyphs[]={UI_ICON_VOLUME_MUTE,UI_ICON_VOLUME_LOW,UI_ICON_VOLUME_LOW,UI_ICON_VOLUME,UI_ICON_VOLUME};
+                for (unsigned v=0;v<5;v++) {
+                    svc_settings_volume_set(volumes[v]);
+                    ui_page_home_panel_sync_settings();
+                    lv_obj_t *symbol=find_text(panel,glyphs[v]);
+                    assert(symbol);
+                    lv_font_glyph_dsc_t glyph;
+                    uint32_t offset=0, cp=lv_text_encoded_next(glyphs[v],&offset);
+                    assert(lv_font_get_glyph_dsc(&ui_font_volume48,&glyph,cp,0) && !glyph.is_placeholder);
+                    lv_obj_t *slider=lv_obj_get_parent(symbol);
+                    lv_slider_set_value(slider,0,LV_ANIM_OFF);
+                    lv_obj_send_event(slider,LV_EVENT_VALUE_CHANGED,NULL);
+                    assert(find_text(panel,UI_ICON_VOLUME_MUTE) && svc_settings_volume_get()==0);
+                }
+                svc_settings_volume_set(50);
+            }
             if (values[i]>=0) {
                 ui_page_home_panel_set_charging(true); tick(300);
                 ui_page_home_panel_set_charging(false); tick(600);
