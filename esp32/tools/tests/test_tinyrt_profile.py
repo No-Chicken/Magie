@@ -80,16 +80,4 @@ class ProfileTests(unittest.TestCase):
         for field in ('source_lock','provenance','release_profile','runtime_patches','target_arch','target_cpu'):
             with self.subTest(field=field),self.assertRaises(ValueError):self.render(**{field:None})
 
-    def test_s31_requires_soft_float_abi_and_fixed_features(self):
-        self.options[:2]=['--target=riscv32','--cpu=generic-rv32']
-        self.options[5]='--size-level=3'
-        self.options += ['--target-abi=ilp32f','--cpu-features=+m,+a,+c,+f,-d']
-        self.prov['target_options_sha256']=sha(json.dumps(self.options,separators=(',',':')).encode())
-        self.repin()
-        self.assertIn('.target_arch="riscv32"',self.render(target_arch='riscv32',target_cpu='generic-rv32'))
-        self.options[-2]='--target-abi=ilp32d'
-        self.prov['target_options_sha256']=sha(json.dumps(self.options,separators=(',',':')).encode())
-        self.repin()
-        with self.assertRaises(ValueError):self.render(target_arch='riscv32',target_cpu='generic-rv32')
-
 if __name__=='__main__':unittest.main()

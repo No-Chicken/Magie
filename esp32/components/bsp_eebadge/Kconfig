@@ -75,19 +75,6 @@ menu "EEBadge board"
             traffic, but it works regardless of INT wiring — useful for
             bring-up, and a permanent fallback if the INT net is unusable.
 
-    config EEBADGE_HARDWARE_DIAGNOSTICS
-        bool "Enable boot hardware diagnostics (tone, microphone and motor)"
-        default n
-        help
-            Bench firmware only: runs a short tone, microphone sampling and
-            bounded motor pulse after the normal UI starts.
-    config EEBADGE_UI_PPA
-        bool "Accelerate opaque UI fills with PPA"
-        depends on SOC_PPA_SUPPORTED
-        default n
-        help
-            Experimental: enable only after measuring the target workload.
-            The first S31 menu benchmark is slower than software drawing.
     config EEBADGE_PACKAGE_BYTES
         hex
         default 0x3E0000 if EEBADGE_BOARD_EEBADGE_S31_V2

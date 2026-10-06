@@ -291,12 +291,3 @@ void ui_menu_root_destroy(void)
     for (int i = 0; i < UI_MENU_COUNT; ++i) s_dots[i] = NULL;
     s_activate = NULL;
 }
-
-#if CONFIG_TINYRT_TEST_CONSOLE
-void ui_menu_root_test_step(void)
-{
-    if (!s_track || !s_active || !s_visible || lv_obj_is_scrolling(s_track)) return;
-    shrink();
-    lv_obj_scroll_to_x(s_track, (s_physical + 1) * SPACING, LV_ANIM_ON);
-}
-#endif

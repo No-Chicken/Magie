@@ -8,7 +8,6 @@ void svc_apps_test_start(void);
 #include "app_bridge.h"
 #include "bsp_app_storage.h"
 #include "bsp_button.h"
-#include "bsp_gfx.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_pthread.h"
@@ -1173,18 +1172,11 @@ esp_err_t svc_apps_management_configure(void) {
     const ble_ota_management_t m = {.request = management, .disconnected = sink_abort};
     return ble_ota_management_configure(&m);
 }
-static bool gfx_fill(void *ctx,uint16_t *pixels,uint32_t stride,uint32_t rows,
-                     uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint16_t color) {
-    (void)ctx;
-    return bsp_gfx_fill_rgb565(pixels,stride,rows,x,y,w,h,color);
-}
 esp_err_t svc_apps_init(int32_t width, int32_t height) {
     if (queue)
         return ESP_ERR_INVALID_STATE;
     if (width < 1 || height < 1 || width > 1024 || height > 1024)
         return ESP_ERR_INVALID_ARG;
-    if (bsp_gfx_init()==ESP_OK)
-        tinyrt_gfx_set_fill_accelerator(gfx_fill,NULL);
     viewport_w = width;
     viewport_h = height;
     esp_err_t err = ESP_ERR_NO_MEM;

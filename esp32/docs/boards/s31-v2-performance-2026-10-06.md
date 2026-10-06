@@ -1,5 +1,10 @@
 # S31 V2 performance bench, 2026-10-06
 
+Historical experiment only. At the user's request, the PPA implementation,
+new bench commands and diagnostics were subsequently removed. Display/UI code
+and software draw settings were restored to the last S3 baseline (`d9627aa`).
+The measurements below do not describe the final minimal-port firmware.
+
 ## Verified menu comparison
 
 Same board, CPU 320 MHz, PSRAM 100 MHz, flash DIO 40 MHz, XIP disabled,
