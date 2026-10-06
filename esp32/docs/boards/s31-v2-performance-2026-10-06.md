@@ -38,3 +38,27 @@ disappeared. No successful installation or game speed improvement is claimed.
 
 An XIP-from-PSRAM candidate compiled successfully but has not been flashed
 or measured. Production defaults retain the verified non-XIP configuration.
+
+## S3-aligned memory configuration comparison
+
+The minimal-port UI and display source remain identical to `d9627aa`.
+Same S31 board, 320 MHz CPU, 100 MHz PSRAM, original two software draw units,
+32-row double internal buffers and 80 MHz display QSPI. A temporary test build
+scrolls the existing menu once per 500 ms for 45 seconds. Four complete
+10-second windows are included per pass, excluding transition windows.
+
+| Configuration | Completed refreshes/s | Display transfer errors |
+|---|---:|---:|
+| Flash DIO 40 MHz, PSRAM XIP off | 29.92 | 0 |
+| Flash QIO 80 MHz, PSRAM XIP on | 49.35 | 0 |
+| Same aligned configuration, repeat | 49.50 | 0 |
+
+Combined configuration change improves this workload by 65%. It does not
+separately quantify the contribution of Flash mode, clock and XIP. S31 has no
+80 MHz PSRAM setting; its supported 100 MHz setting is retained. Cache sizes
+and CPU frequency remain target-specific. Measurements are completed display
+transfers, not optical panel FPS and not an S3-vs-S31 benchmark.
+
+Raw captures are `tmp/s31-config-before.jsonl` and
+`tmp/s31-config-after.jsonl`. Temporary menu helpers and test/performance
+flags are removed from the final firmware; PPA remains absent.
