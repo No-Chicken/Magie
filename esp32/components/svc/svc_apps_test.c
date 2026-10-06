@@ -16,6 +16,8 @@
 #include "app_frame.h"
 #include "app_bridge.h"
 #include "bsp_display.h"
+#include "bsp_gfx.h"
+#include "bsp_lvgl_ppa.h"
 #include "svc_apps_test_input.h"
 #include <stdio.h>
 #include <stdarg.h>
@@ -72,7 +74,15 @@ static void failed_alloc(size_t size, uint32_t caps, const char *function) {
 static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t *s) {
     int32_t touch_x=0,touch_y=0,pointer_kind=0;
     svc_apps_snapshot_get(s);
-    if (!strncmp(line, "APP_TEST_LAUNCH ", 16) || !strncmp(line,"APP_TEST_REMOVE ",16)) {
+    if (!strcmp(line,"APP_TEST_ACCEL 0") || !strcmp(line,"APP_TEST_ACCEL 1")) {
+        bool enabled=line[15]=='1';
+        bsp_lvgl_ppa_enabled_set(enabled);
+        bsp_gfx_enabled_set(enabled);
+        diagnostic_reply("APP_TEST ACCEL enabled=%d\n",enabled);
+    } else if (!strcmp(line,"APP_TEST_MENU") || !strcmp(line,"APP_TEST_MENU_STEP")) {
+        int action=!strcmp(line,"APP_TEST_MENU")?18:19;
+        diagnostic_reply("APP_TEST MENU action=%d err=%d\n",action,app_event_post(APP_EVT_TEST_APPS,&action,sizeof(action)));
+    } else if (!strncmp(line, "APP_TEST_LAUNCH ", 16) || !strncmp(line,"APP_TEST_REMOVE ",16)) {
         const char *id = line + 16;
         bool remove=line[9]=='R';
         esp_err_t err = ESP_ERR_NOT_FOUND;

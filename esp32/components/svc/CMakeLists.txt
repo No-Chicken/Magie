@@ -78,11 +78,20 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   if(NOT TINYRT_AOT_PROVENANCE OR NOT TINYRT_AOT_RELEASE_PROFILE)
    message(FATAL_ERROR "AOT requires explicit compiler provenance and approved release profile")
   endif()
+  if(CONFIG_IDF_TARGET_ESP32S31)
+   set(TINYRT_SOURCE_LOCK "${TINYRT_ROOT}/tools/toolchain/source-lock-esp32s31.json")
+   set(TINYRT_TARGET_ARCH riscv32)
+   set(TINYRT_TARGET_CPU generic-rv32)
+  else()
+   set(TINYRT_SOURCE_LOCK "${TINYRT_ROOT}/tools/toolchain/source-lock.json")
+   set(TINYRT_TARGET_ARCH xtensa)
+   set(TINYRT_TARGET_CPU esp32s3)
+  endif()
   list(APPEND TINYRT_PROFILE_ARGS --enable-aot
-       --source-lock "${TINYRT_ROOT}/tools/toolchain/source-lock.json"
+       --source-lock "${TINYRT_SOURCE_LOCK}"
        --provenance "${TINYRT_AOT_PROVENANCE}"
        --release-profile "${TINYRT_AOT_RELEASE_PROFILE}"
-       --target-arch xtensa --target-cpu esp32s3)
+       --target-arch "${TINYRT_TARGET_ARCH}" --target-cpu "${TINYRT_TARGET_CPU}")
   foreach(TINYRT_PATCH 0001-exec-env-cancellation.patch 0002-aot-dbus-writes.patch 0003-aot-mapping-budget.patch 0004-esp-idf-native-stack.patch)
    list(APPEND TINYRT_PROFILE_ARGS --runtime-patch "${TINYRT_ROOT}/patches/wamr/${TINYRT_PATCH}")
   endforeach()

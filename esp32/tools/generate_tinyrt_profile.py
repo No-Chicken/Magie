@@ -61,6 +61,9 @@ def load_profile(*,enable_aot=False,source_lock=None,provenance=None,release_pro
         raise ValueError('compiler source commits differ from source lock')
     for name in ('wamr','llvm'):hex_value(lock[name]['commit'],20)
     options=['--target='+target_arch,'--cpu='+target_cpu,*SAFETY]
+    if (target_arch,target_cpu)==('riscv32','generic-rv32'):
+        options[5]='--size-level=3' # LLVM RISC-V uses the small code model.
+        options += ['--target-abi=ilp32f','--cpu-features=+m,+a,+c,+f,-d']
     options_hash=sha(json.dumps(options,separators=(',',':')).encode('utf-8'))
     if (lock.get('aot_format_version')!=5 or lock.get('target_options')!=options or
             prov.get('target_options')!=options or prov.get('target_options_sha256')!=options_hash):

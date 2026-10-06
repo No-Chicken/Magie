@@ -4,10 +4,22 @@
 #include "esp_heap_caps.h"
 #include <stdbool.h>
 #include <string.h>
+#include "sdkconfig.h"
 
 /* 只接受显式声明的完整布局；旧素材尾部不能隐式注册为应用区。 */
+#if CONFIG_EEBADGE_BOARD_EEBADGE_S31_V2
+#define PACKAGE_BASE 0xC10000u
+#define PACKAGE_SIZE 0x3E0000u
+#define APP_SLOT_SIZE 0x380000u
+#define APP_SLOT_1_BASE 0x390000u
+#define ASSET_BASE 0x710000u
+#else
 #define PACKAGE_BASE 0xB10000u
 #define PACKAGE_SIZE 0x4E0000u
+#define APP_SLOT_SIZE 0x300000u
+#define APP_SLOT_1_BASE 0x310000u
+#define ASSET_BASE 0x610000u
+#endif
 #define DATA_BASE 0xFF0000u
 #define DATA_SIZE 0x10000u
 #define FLASH_SIZE 0x1000000u
@@ -18,8 +30,8 @@ static bool s_ready;
 typedef struct {const char *label; uint8_t type,subtype; uint32_t address,size;} layout_t;
 static const layout_t s_expected[] = {
     {"nvs",1,2,0x9000,0x4000}, {"otadata",1,0,0xD000,0x2000},
-    {"phy_init",1,1,0xF000,0x1000}, {"ota_0",0,0x10,0x10000,0x300000},
-    {"ota_1",0,0x11,0x310000,0x300000}, {"storage",1,0x82,0x610000,0x500000},
+    {"phy_init",1,1,0xF000,0x1000}, {"ota_0",0,0x10,0x10000,APP_SLOT_SIZE},
+    {"ota_1",0,0x11,APP_SLOT_1_BASE,APP_SLOT_SIZE}, {"storage",1,0x82,ASSET_BASE,0x500000},
     {"app_packages",1,0x06,PACKAGE_BASE,PACKAGE_SIZE},
     {"app_data",1,2,DATA_BASE,DATA_SIZE},
 };

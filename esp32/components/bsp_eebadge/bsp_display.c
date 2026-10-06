@@ -37,6 +37,7 @@
 #include "display/lv_display_private.h"
 
 #include "bsp_display.h"
+#include "bsp_lvgl_ppa.h"
 #include "bsp_private.h"
 #include "boards/board_select.h"
 #if CONFIG_TINYRT_PERFORMANCE
@@ -217,6 +218,22 @@ static int64_t s_probe_refresh_started,s_probe_last_done;
 static uint64_t s_probe_refresh_us,s_probe_strip_idle_us;
 static uint32_t s_probe_refresh_max_us,s_probe_strip_idle_max_us;
 static portMUX_TYPE s_probe_mux=portMUX_INITIALIZER_UNLOCKED;
+static int64_t s_render_started;
+static uint64_t s_render_us;
+static uint32_t s_render_count,s_render_max;
+static void probe_render(lv_event_t *event)
+{
+    int64_t now=esp_timer_get_time();
+    portENTER_CRITICAL(&s_probe_mux);
+    if(lv_event_get_code(event)==LV_EVENT_RENDER_START) s_render_started=now;
+    else if(s_render_started) {
+        uint32_t elapsed=(uint32_t)(now-s_render_started);
+        s_render_us+=elapsed;s_render_count++;
+        if(elapsed>s_render_max)s_render_max=elapsed;
+        s_render_started=0;
+    }
+    portEXIT_CRITICAL(&s_probe_mux);
+}
 static bool IRAM_ATTR probe_color_done(esp_lcd_panel_io_handle_t io,
                                      esp_lcd_panel_io_event_data_t *event,void *ctx)
 {
@@ -276,6 +293,9 @@ static void probe_report(void *unused)
         uint64_t bytes=s_probe_bytes;
         uint64_t refresh_us=s_probe_refresh_us,idle_us=s_probe_strip_idle_us;
         uint32_t refresh_max=s_probe_refresh_max_us,idle_max=s_probe_strip_idle_max_us;
+        uint32_t renders=s_render_count,render_max=s_render_max;
+        uint64_t render_us=s_render_us;
+        s_render_count=s_render_max=0;s_render_us=0;
         s_probe_chunks=s_probe_refreshes=s_probe_errors=0;s_probe_bytes=0;
         s_probe_refresh_us=s_probe_strip_idle_us=0;s_probe_refresh_max_us=s_probe_strip_idle_max_us=0;
         portEXIT_CRITICAL(&s_probe_mux);
@@ -283,6 +303,12 @@ static void probe_report(void *unused)
                  current-previous,(unsigned long)refreshes,(unsigned long)chunks,bytes,(unsigned long)errors);
         ESP_LOGI("PANEL_PERF","refresh_total_us=%" PRIu64 " refresh_max_us=%lu strip_idle_total_us=%" PRIu64 " strip_idle_max_us=%lu",
                  refresh_us,(unsigned long)refresh_max,idle_us,(unsigned long)idle_max);
+        ESP_LOGI("PANEL_PERF", "renders=%lu render_total_us=%" PRIu64 " render_max_us=%lu",
+                 (unsigned long)renders,render_us,(unsigned long)render_max);
+        uint32_t fills,pixels,fallbacks;
+        bsp_lvgl_ppa_stats(&fills,&pixels,&fallbacks);
+        ESP_LOGI("PANEL_PERF", "ppa_fills=%lu ppa_pixels=%lu ppa_fallbacks=%lu",
+                 (unsigned long)fills,(unsigned long)pixels,(unsigned long)fallbacks);
         previous=current;
     }
 }
@@ -406,9 +432,9 @@ static esp_err_t bsp_panel_init(void)
                         TAG, "new_panel_co5300 failed");
 
     esp_lcd_panel_set_gap(s_panel_handle, 0x06, 0);
-    esp_lcd_panel_reset(s_panel_handle);
-    esp_lcd_panel_init(s_panel_handle);
-    esp_lcd_panel_disp_on_off(s_panel_handle, true);
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel_handle), TAG, "panel reset failed");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel_handle), TAG, "panel init failed");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel_handle, true), TAG, "panel display-on failed");
     return ESP_OK;
 }
 
@@ -565,8 +591,14 @@ lv_display_t *bsp_display_start(void)
         return NULL;
     }
     s_bsp_display=disp;
+#if CONFIG_EEBADGE_UI_PPA
+    esp_err_t ppa_err = bsp_lvgl_ppa_init();
+    if (ppa_err != ESP_OK) ESP_LOGW(TAG, "UI PPA unavailable: %s", esp_err_to_name(ppa_err));
+#endif
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 #if CONFIG_TINYRT_PERFORMANCE && !BSP_LCD_TEAR_TE_SYNC
+    lv_display_add_event_cb(disp,probe_render,LV_EVENT_RENDER_START,NULL);
+    lv_display_add_event_cb(disp,probe_render,LV_EVENT_RENDER_READY,NULL);
     const esp_lcd_panel_io_callbacks_t probe_callbacks={.on_color_trans_done=probe_color_done};
     const esp_lv_adapter_draw_bitmap_callbacks_t probe_draw_callbacks={.custom_draw_bitmap=probe_draw};
     if(esp_lcd_panel_io_register_event_callbacks(s_io_handle,&probe_callbacks,disp)!=ESP_OK ||

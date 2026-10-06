@@ -2,7 +2,7 @@ menu "TinyRT"
 config TINYRT_AOT
     bool "Enable verified target-specific AOT backend"
     default n
-    depends on IDF_TARGET_ESP32S3 && SPIRAM
+    depends on (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32S31) && SPIRAM
     help
         Requires the pinned compiler with loop, bounds and stack checks, a
         trusted publishing key and successful device safety acceptance.
@@ -13,6 +13,13 @@ config TINYRT_PERFORMANCE
     help
         Reports ten-second callback/draw duration histograms, frame counts and
         copy bytes. Quantiles are bucket upper bounds. No logging on frame paths.
+config TINYRT_REQUIRE_AOT
+    bool "Require a compatible AOT package for app execution"
+    default n
+    depends on TINYRT_AOT
+    help
+        Reject application startup instead of silently executing Wasm when its
+        AOT target/profile does not match this firmware.
 config TINYRT_TEST_CONSOLE
     bool "Enable local USB test console (development only)"
     default n

@@ -23,3 +23,4 @@
 #include "bsp_imu.h"
 #include "bsp_pmic.h"
 #include "bsp_rtc.h"
+#include "bsp_haptic.h"

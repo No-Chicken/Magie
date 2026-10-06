@@ -2,6 +2,7 @@
 #include "ui_page_home_panel.h"
 #include "svc_power.h"
 #include "menu/ui_menu_host.h"
+#include "menu/ui_menu_root.h"
 #include "menu/views/ui_menu_views.h"
 
 #include "lv_lib_animation.h"
@@ -462,6 +463,15 @@ static void open_transfer(void)
 
 #if CONFIG_TINYRT_TEST_CONSOLE
 /* 在 LVGL 任务执行，复用真实快捷入口和取消按钮的回调。 */
+void ui_page_home_test_menu(void)
+{
+    if (!s_sheet) return;
+    if (s_locked) lock_toggle();
+    ui_menu_host_reset();
+    ui_menu_root_reset();
+    lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_BOTTOM, false);
+    ui_menu_host_set_active(true);
+}
 void ui_page_home_test_transfer(int action)
 {
     if (!s_sheet) return;

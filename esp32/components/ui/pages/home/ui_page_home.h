@@ -29,6 +29,7 @@ bool ui_page_home_lock(void);
 void ui_page_home_open_app_hall(void);
 #if CONFIG_TINYRT_TEST_CONSOLE
 void ui_page_home_test_transfer(int action);
+void ui_page_home_test_menu(void);
 #endif
 
 /**

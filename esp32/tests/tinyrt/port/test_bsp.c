@@ -3,6 +3,20 @@
 #include "esp_heap_caps.h"
 #include <stdio.h>
 #include <string.h>
+#include "sdkconfig.h"
+#if CONFIG_EEBADGE_BOARD_EEBADGE_S31_V2
+#define TEST_SLOT_SIZE 0x380000
+#define TEST_SLOT_1 0x390000
+#define TEST_ASSETS 0x710000
+#define TEST_PACKAGES 0xc10000
+#define TEST_PACKAGE_SIZE 0x3e0000
+#else
+#define TEST_SLOT_SIZE 0x300000
+#define TEST_SLOT_1 0x310000
+#define TEST_ASSETS 0x610000
+#define TEST_PACKAGES 0xb10000
+#define TEST_PACKAGE_SIZE 0x4e0000
+#endif
 static unsigned checks,failures;
 #define CHECK(x) do {checks++;if(!(x)) {failures++;printf("FAIL line %d: %s\n",__LINE__,#x);}}while(0)
 static esp_flash_t chip;
@@ -11,10 +25,10 @@ static esp_partition_t parts[8]={
     {"nvs",1,2,0x9000,0x4000,4096,&chip,false,false},
     {"otadata",1,0,0xd000,0x2000,4096,&chip,false,false},
     {"phy_init",1,1,0xf000,0x1000,4096,&chip,false,false},
-    {"ota_0",0,0x10,0x10000,0x300000,4096,&chip,false,false},
-    {"ota_1",0,0x11,0x310000,0x300000,4096,&chip,false,false},
-    {"storage",1,0x82,0x610000,0x500000,4096,&chip,false,false},
-    {"app_packages",1,0x06,0xb10000,0x4e0000,4096,&chip,false,false},
+    {"ota_0",0,0x10,0x10000,TEST_SLOT_SIZE,4096,&chip,false,false},
+    {"ota_1",0,0x11,TEST_SLOT_1,TEST_SLOT_SIZE,4096,&chip,false,false},
+    {"storage",1,0x82,TEST_ASSETS,0x500000,4096,&chip,false,false},
+    {"app_packages",1,0x06,TEST_PACKAGES,TEST_PACKAGE_SIZE,4096,&chip,false,false},
     {"app_data",1,2,0xff0000,0x10000,4096,&chip,false,false}
 };
 struct test_iterator {unsigned index;};
@@ -113,13 +127,18 @@ int main(int argc,char **argv) {
     if(argc>1) {
         if(!strcmp(argv[1],"old-layout")) {count=6;parts[5].size=0x900000;}
         else if(!strcmp(argv[1],"previous-ota-layout")) {
+#if CONFIG_EEBADGE_BOARD_EEBADGE_S31_V2
+            parts[3].size=0x300000;parts[4].address=0x310000;parts[4].size=0x300000;
+            parts[5].address=0x610000;parts[6].address=0xb10000;parts[6].size=0x4e0000;
+#else
             parts[3].size=0x380000;parts[4].address=0x390000;parts[4].size=0x380000;
             parts[5].address=0x710000;parts[6].address=0xc10000;parts[6].size=0x3e0000;
+#endif
         }
         else if(!strcmp(argv[1],"missing-data")) count=7;
         else if(!strcmp(argv[1],"missing-app-partitions")) count=6;
         else if(!strcmp(argv[1],"overlap")) parts[6].address=0xc0f000;
-        else if(!strcmp(argv[1],"wrong-package-size")) parts[6].size=0x4df000;
+        else if(!strcmp(argv[1],"wrong-package-size")) parts[6].size=(TEST_PACKAGE_SIZE-4096);
         else if(!strcmp(argv[1],"duplicate")) parts[7]=parts[6];
         else if(!strcmp(argv[1],"encrypted")) parts[6].encrypted=true;
         else if(!strcmp(argv[1],"readonly")) parts[6].readonly=true;
@@ -152,23 +171,23 @@ int main(int argc,char **argv) {
     CHECK(bsp_app_data_read(0,bytes,0)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_data_read(0,NULL,1)==ESP_ERR_INVALID_ARG);
     CHECK(reads==before&&writes==0);
-    CHECK(bsp_app_storage_read(0,bytes,1)==ESP_OK&&last_partition->address==0xb10000);
+    CHECK(bsp_app_storage_read(0,bytes,1)==ESP_OK&&last_partition->address==TEST_PACKAGES);
     CHECK(bsp_app_data_read(0,bytes,1)==ESP_OK&&last_partition->address==0xff0000&&writes==0);
-    CHECK(bsp_app_storage_read(0x4dffff,bytes,1)==ESP_OK&&last_offset==0x4dffff);
+    CHECK(bsp_app_storage_read((TEST_PACKAGE_SIZE-1),bytes,1)==ESP_OK&&last_offset==(TEST_PACKAGE_SIZE-1));
     before=reads;
-    CHECK(bsp_app_storage_read(0x4dffff,bytes,2)==ESP_ERR_INVALID_ARG);
-    CHECK(bsp_app_storage_read(0x4e0000,bytes,1)==ESP_ERR_INVALID_ARG);
+    CHECK(bsp_app_storage_read((TEST_PACKAGE_SIZE-1),bytes,2)==ESP_ERR_INVALID_ARG);
+    CHECK(bsp_app_storage_read(TEST_PACKAGE_SIZE,bytes,1)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(UINT32_MAX,bytes,1)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(0,bytes,SIZE_MAX)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(0,bytes,4097)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(0,bytes,0)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(0,NULL,1)==ESP_ERR_INVALID_ARG);
     CHECK(reads==before&&writes==0);
-    CHECK(bsp_app_storage_program(0x4df000,bytes,4096)==ESP_OK);
-    CHECK(bsp_app_storage_erase(0x4df000,4096)==ESP_OK);
+    CHECK(bsp_app_storage_program((TEST_PACKAGE_SIZE-4096),bytes,4096)==ESP_OK);
+    CHECK(bsp_app_storage_erase((TEST_PACKAGE_SIZE-4096),4096)==ESP_OK);
     CHECK(writes==2);
-    CHECK(bsp_app_storage_program(0x4dffff,bytes,2)==ESP_ERR_INVALID_ARG);
-    CHECK(bsp_app_storage_erase(0x4e0000,4096)==ESP_ERR_INVALID_ARG);
+    CHECK(bsp_app_storage_program((TEST_PACKAGE_SIZE-1),bytes,2)==ESP_ERR_INVALID_ARG);
+    CHECK(bsp_app_storage_erase(TEST_PACKAGE_SIZE,4096)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_erase(1,4096)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_erase(0,4095)==ESP_ERR_INVALID_ARG);
     CHECK(writes==2&&registrations==0);

@@ -8,6 +8,7 @@ void svc_apps_test_start(void);
 #include "app_bridge.h"
 #include "bsp_app_storage.h"
 #include "bsp_button.h"
+#include "bsp_gfx.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_pthread.h"
@@ -331,6 +332,26 @@ static tinyrt_status_t start_owner(const tinyrt_package_id_t *id, uint32_t sessi
     tinyrt_status_t valid = tinyrt_manager_query(manager, id, &checked);
     if (valid != TINYRT_OK)
         return valid;
+#if CONFIG_TINYRT_REQUIRE_AOT
+    tinyrt_package_metadata_t *native_apps=calloc(TINYRT_STORE_MAX_APPS,sizeof(*native_apps));
+    if(!native_apps)return TINYRT_NO_MEMORY;
+    uint32_t native_count=0;
+    valid=tinyrt_manager_list(manager,native_apps,&native_count);
+    if(valid==TINYRT_OK) {
+        valid=TINYRT_NOT_FOUND;
+        for(uint32_t i=0;i<native_count;i++)
+            if(!memcmp(&native_apps[i].app.id,id,sizeof(*id))) {
+                valid=native_apps[i].execution_kind==TINYRT_PACKAGE_EXEC_AOT
+                    ? TINYRT_OK : TINYRT_VERIFY_FAILED;
+                break;
+            }
+    }
+    free(native_apps);
+    if(valid!=TINYRT_OK) {
+        ESP_LOGW(TAG,"compatible AOT required for app=%s status=%d",id->app_id,valid);
+        return valid;
+    }
+#endif
     if (desired() != session)
         return TINYRT_BUSY;
     tinyrt_status_t stop_status = stop_owner();
@@ -1152,11 +1173,18 @@ esp_err_t svc_apps_management_configure(void) {
     const ble_ota_management_t m = {.request = management, .disconnected = sink_abort};
     return ble_ota_management_configure(&m);
 }
+static bool gfx_fill(void *ctx,uint16_t *pixels,uint32_t stride,uint32_t rows,
+                     uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint16_t color) {
+    (void)ctx;
+    return bsp_gfx_fill_rgb565(pixels,stride,rows,x,y,w,h,color);
+}
 esp_err_t svc_apps_init(int32_t width, int32_t height) {
     if (queue)
         return ESP_ERR_INVALID_STATE;
     if (width < 1 || height < 1 || width > 1024 || height > 1024)
         return ESP_ERR_INVALID_ARG;
+    if (bsp_gfx_init()==ESP_OK)
+        tinyrt_gfx_set_fill_accelerator(gfx_fill,NULL);
     viewport_w = width;
     viewport_h = height;
     esp_err_t err = ESP_ERR_NO_MEM;

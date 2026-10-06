@@ -42,6 +42,7 @@ static bool s_charge_pending;
 static uint32_t s_last_idle_exemption;
 #if CONFIG_TINYRT_TEST_CONSOLE
 static int s_test_apps_action = -1;
+extern void ui_menu_root_test_step(void);
 extern void ui_menu_apps_test_action(bool adding);
 extern void ui_menu_apps_test_compare(int action);
 extern esp_err_t ui_page_app_install_test_action(int action);
@@ -138,7 +139,11 @@ static void ui_poll_timer(lv_timer_t *t)
         int action = s_test_apps_action;
         s_test_apps_action = -1;
         lv_display_trigger_activity(NULL);
-        if (action >= 15) {
+        if (action == 18) {
+            if (!lv_lib_pm_current() || strcmp(lv_lib_pm_current(), "home")) lv_lib_pm_goto_dir("home", LV_LIB_PM_DIR_NONE);
+            ui_page_home_test_menu();
+        } else if (action == 19) ui_menu_root_test_step();
+        else if (action >= 15) {
             if (action == 15) {
                 if (!ui_app_session_active(lv_lib_pm_current()) && !ui_menu_host_busy()) {
                     if (strcmp(lv_lib_pm_current(), "home")) lv_lib_pm_goto_dir("home", LV_LIB_PM_DIR_NONE);
@@ -213,7 +218,7 @@ static void on_app_event(void *arg, esp_event_base_t base,
     case APP_EVT_TEST_APPS:
         if (data && bsp_display_lock(0xFFFFFFFF) == ESP_OK) {
             int action = *(const int *)data;
-            if (action >= 0 && action <= 17) s_test_apps_action = action;
+            if (action >= 0 && action <= 19) s_test_apps_action = action;
             bsp_display_unlock();
         }
         return;

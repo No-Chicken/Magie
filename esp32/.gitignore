@@ -1,5 +1,6 @@
 # ESP-IDF build artifacts
 build/
+build-s31-v2/
 managed_components/
 sdkconfig
 sdkconfig.old
