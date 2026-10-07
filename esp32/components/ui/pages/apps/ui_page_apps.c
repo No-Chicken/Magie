@@ -6,6 +6,8 @@
 #include "app_perf.h"
 #ifdef ESP_PLATFORM
 #include "bsp_display.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #endif
 #include "ui_helpers.h"
 #include "ui_notify.h"
@@ -26,6 +28,9 @@ typedef struct {
 } app_view_t;
 static app_view_t *s_view;
 static lv_timer_t *s_timer;
+#ifdef ESP_PLATFORM
+static TaskHandle_t s_lvgl_task;
+#endif
 static uint32_t s_pending, s_last_seen;
 
 static void buffer_deleted(lv_event_t *e)
@@ -110,6 +115,10 @@ static void frame_tick(lv_timer_t *timer)
         ui_app_present_stop(v->canvas);v->direct=false;v->native_valid=false;return;
     }
     if (!v->session) { return_to_list(); return; }
+#ifdef ESP_PLATFORM
+    /* Capture only from the LVGL timer callback, never the event-loop task. */
+    s_lvgl_task = xTaskGetCurrentTaskHandle();
+#endif
     svc_apps_status_t state;
     if (svc_apps_status_get(&state) != ESP_OK) return;
     bool compatibility = state.session == v->session && state.state == SVC_APPS_RUNNING &&
@@ -264,12 +273,20 @@ static void destroy(void)
     if (s_view && s_view->session) svc_apps_stop(s_view->session);
     if (s_timer) lv_timer_delete(s_timer);
     s_timer=NULL;
+#ifdef ESP_PLATFORM
+    s_lvgl_task=NULL;
+#endif
     s_view=NULL; /* Buffer belongs to retiring canvas until LV_EVENT_DELETE. */
 }
 void ui_page_apps_frame_ready(void)
 {
     app_frame_notification_clear();
-    if (s_timer) lv_timer_ready(s_timer);
+    if (s_timer) {
+        lv_timer_ready(s_timer);
+#ifdef ESP_PLATFORM
+        if (s_view && s_view->session && s_lvgl_task) xTaskNotifyGive(s_lvgl_task);
+#endif
+    }
 }
 static void list_build(lv_obj_t *screen)
 {

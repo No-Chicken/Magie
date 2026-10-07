@@ -1082,7 +1082,7 @@ static void *worker(void *unused) {
         }
         if (running_session && t >= tick_deadline) {
             event_owner(2, 0, 0, (int32_t)(t / 1000));
-            tick_deadline=svc_apps_clock_next(esp_timer_get_time(),tinyrt_manager_clock_interval_ms(manager));
+            tick_deadline=svc_apps_clock_advance(tick_deadline,esp_timer_get_time(),tinyrt_manager_clock_interval_ms(manager));
         }
 #if CONFIG_TINYRT_PERFORMANCE
         if(perf_session!=running_session) {
