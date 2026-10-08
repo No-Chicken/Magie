@@ -5,7 +5,7 @@
 #include "lvgl.h"
 #include "lv_i18n.h"
 
-#define UI_MODAL_CANCEL_COLOR 0x70362Cu
+#define UI_MODAL_CANCEL_COLOR 0x15171Au
 #define UI_MODAL_DANGER_COLOR 0x924737u
 #define UI_MODAL_PRIMARY_COLOR 0x389BFFu
 

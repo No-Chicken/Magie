@@ -114,8 +114,8 @@ APPS_STOPPED,App closed,应用已关闭,アプリを終了しました,앱이 �
 APPS_FAILED,App could not continue,应用未能继续运行,アプリを続行できません,앱을 계속할 수 없습니다
 APPS_OPEN_HINT,Swipe to browse · Tap to open,左右浏览 · 轻点打开,左右で選択・タップで起動,좌우로 선택 · 탭하여 실행
 APPS_ADD,Add an app,添加应用,アプリを追加,앱 추가
-APPS_SEND_HINT,Send a package from your computer,请从电脑发送应用包,PCからアプリを送信,컴퓨터에서 앱을 보내세요
-APPS_CODE_HINT,Enter this code on your computer,在电脑上输入此代码,PCにこのコードを入力,컴퓨터에 이 코드를 입력하세요
+APPS_SEND_HINT,Send a package from the app,请从APP发送应用包,アプリからパッケージを送信,앱에서 패키지를 보내세요
+APPS_CODE_HINT,Enter this code in the app,在APP中输入此代码,アプリにこのコードを入力,앱에 이 코드를 입력하세요
 APPS_INSTALLED,App installed,应用安装完成,インストール完了,앱 설치 완료
 APPS_RETURN_HINT,Returning to your apps,即将返回应用大厅,アプリ広場に戻ります,앱 보관함으로 돌아갑니다
 APPS_BACK_HALL,Back,返回,戻る,돌아가기
