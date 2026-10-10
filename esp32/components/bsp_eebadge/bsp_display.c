@@ -492,6 +492,9 @@ lv_display_t *bsp_display_start(void)
     esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
     /* 将 tick 唤醒从每秒 1000 次降为 100 次；输入仍保持原轮询周期。 */
     adapter_cfg.tick_period_ms = 10;
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+    adapter_cfg.task_core_id = 0;
+#endif
     if (esp_lv_adapter_init(&adapter_cfg) != ESP_OK) {
         ESP_LOGE(TAG, "lv adapter init failed");
         return NULL;

@@ -288,7 +288,7 @@ idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向
 idf.py -p <PORT> flash monitor
 ```
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、锁屏时间、充电屏保、恢复设置，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK、ESP-IDF、LVGL 五项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前源码固件 0.0.5、SDK 0.0.4、core 0.0.3）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、锁屏时间、充电屏保、恢复设置，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK 三项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前源码固件 0.0.6、SDK 0.0.5、core 0.0.4）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
 
 ### 用户操作
 

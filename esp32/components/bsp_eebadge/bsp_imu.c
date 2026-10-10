@@ -16,6 +16,10 @@
 #include "bsp_private.h"
 #include "boards/board_select.h"
 
+#ifndef BOARD_IMU_XY_SIGN
+#define BOARD_IMU_XY_SIGN 1
+#endif
+
 #if BOARD_HAS_IMU_QMI8658A
 /* 注意：这个厂商头文件把它的 `extern "C"` 块闭在自己的 include guard 之外，所以从
    C++ 里 include 两次会多出一个游离的花括号。只从 C 里 include 它，像这里这样。 */
@@ -151,11 +155,11 @@ esp_err_t bsp_imu_read(bsp_imu_data_t *out)
 
     /* 在默认单位模式下，驱动回的是 milli-g 和 度/s。我们的 API 用 g，所以给加速度换算；
        陀螺仪原样透传。 */
-    out->accel_x = raw.accelX / 1000.0f;
-    out->accel_y = raw.accelY / 1000.0f;
+    out->accel_x = raw.accelX * BOARD_IMU_XY_SIGN / 1000.0f;
+    out->accel_y = raw.accelY * BOARD_IMU_XY_SIGN / 1000.0f;
     out->accel_z = raw.accelZ / 1000.0f;
-    out->gyro_x  = raw.gyroX;
-    out->gyro_y  = raw.gyroY;
+    out->gyro_x  = raw.gyroX * BOARD_IMU_XY_SIGN;
+    out->gyro_y  = raw.gyroY * BOARD_IMU_XY_SIGN;
     out->gyro_z  = raw.gyroZ;
     out->temperature = raw.temperature;
     return ESP_OK;

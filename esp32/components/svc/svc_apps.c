@@ -1194,6 +1194,10 @@ esp_err_t svc_apps_init(int32_t width, int32_t height) {
     cfg.stack_size = 24576;
     cfg.thread_name = "tinyrt";
     cfg.prio = 4;
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+    /* Guest 仿真与 UI 栅格化固定在不同核，避免重负载相互抢占。 */
+    cfg.pin_to_core = 1;
+#endif
     err = esp_pthread_set_cfg(&cfg);
     if (err != ESP_OK)
         goto fail_resources;

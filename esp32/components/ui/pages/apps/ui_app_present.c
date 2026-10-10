@@ -157,6 +157,12 @@ bool ui_app_present_frame(lv_obj_t *canvas,lv_obj_t *back,const tinyrt_frame_t *
     }
     uint32_t rows=LV_MIN(32u,bytes/stride)&~1u;
     if(rows<2) {ui_app_present_stop(canvas);return false;}
+    /* app_frame_acquire() 的不可变帧租约覆盖全部条带；只校验一次，
+     * 退出本函数后调用方才释放帧及其资源快照。 */
+    tinyrt_gfx_render_context_t prepared;
+    if(tinyrt_gfx_render_context_begin(&prepared,frame,(uint32_t)width,(uint32_t)height)!=TINYRT_OK) {
+        ui_app_present_stop(canvas);return false;
+    }
     bool round=bsp_display_direct_round_get(display);
     int32_t last_visible=-1;
     for(int32_t y=first;y<last;y+=(int32_t)rows) {
@@ -172,8 +178,8 @@ bool ui_app_present_frame(lv_obj_t *canvas,lv_obj_t *back,const tinyrt_frame_t *
         uint32_t columns=(uint32_t)(x1-x0);
         uint16_t *pixels=buffers[index];
         int64_t started=app_perf_now();
-        if(!ui_app_draw_native_region(frame,pixels,stride/2,(uint32_t)width,
-                                      (uint32_t)height,(uint32_t)x0,(uint32_t)y,columns,count,display)) {ok=false;break;}
+        if(!ui_app_draw_native_prepared_region(&prepared,pixels,stride/2,
+                                      (uint32_t)x0,(uint32_t)y,columns,count,display)) {ok=false;break;}
         int64_t phase=app_perf_now();core_us+=phase-started;
         draw_back(display,back,pixels,(uint32_t)width,stride,(uint32_t)x0,(uint32_t)y,columns,count);
         int64_t packed=app_perf_now();hud_us+=packed-phase;
