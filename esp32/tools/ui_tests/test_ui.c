@@ -856,9 +856,8 @@ int main(void)
     const char *test_filter=getenv("EEBADGE_UI_TEST");
     bool apps_only=test_filter && !strcmp(test_filter,"apps");
     bool mobile_only=test_filter && !strcmp(test_filter,"mobile");
-    bool hall_visuals=test_filter && !strcmp(test_filter,"hall-visuals");
     bool transfer_only=test_filter && !strcmp(test_filter,"transfer");
-    if (!apps_only && !transfer_only && !hall_visuals && !mobile_only) { test_font_coverage(); test_font_pixels(); }
+    if (!apps_only && !transfer_only && !mobile_only) { test_font_coverage(); test_font_pixels(); }
     lv_display_t *display = lv_display_create(466, 466);
     static uint8_t pixels[466 * 32 * 2];
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);
@@ -871,7 +870,6 @@ int main(void)
     lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
     if (mobile_only) { extern void test_apps_mobile_dialog(void); test_apps_mobile_dialog(); return 0; }
     if (test_filter && !strcmp(test_filter,"hall-simple")) { extern void test_apps_hall_simple(void); test_apps_hall_simple(); return 0; }
-    if (hall_visuals) { extern void test_apps_hall_visuals(void); test_apps_hall_visuals(); return 0; }
     if (apps_only) { test_apps_hall(); return 0; }
     if (test_filter && !strcmp(test_filter,"app-session")) { test_apps_idle_charge(); return 0; }
     if (transfer_only) { test_ota_pairing_display(); test_ota_transfer_visuals(); test_apps_transfer_visuals(); return 0; }

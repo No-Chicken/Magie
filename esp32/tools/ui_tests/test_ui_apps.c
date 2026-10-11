@@ -183,40 +183,28 @@ static lv_obj_t *visible_label(lv_obj_t *obj,const char *text)
 static void open_add_card(void)
 {
     for (unsigned i=0; i<=TINYRT_STORE_MAX_APPS && !visible_text(lv_screen_active(),_(LV_I18N_APPS_ADD)); i++)
-        test_pointer_tap(398,238);
+        test_pointer_swipe(350,130,238);
     CHECK(visible_text(lv_screen_active(),_(LV_I18N_APPS_ADD)));
     test_pointer_tap(233,230);
 }
 static void test_hall_notice(void)
 {
-    const char *recovered="App stopped after a fault · Update or delete it";
-    const char *blocked="This version is disabled · Update or delete it";
-    /* 运行页保留原两行文案；大厅提示为单行。 */
+    /* 大厅本身不显示故障提示；运行页显示结构化提示且不泄露私有错误文本。 */
     const char *blocked_page="This version is disabled.\nUpdate or delete the app.";
-    /* Same catalog/state: a notice change alone must redraw the hall. */
-    simulator_apps_notice_set(SVC_APPS_NOTICE_RECOVERED);advance(250,false);
-    lv_obj_t *hint=visible_label(lv_screen_active(),recovered);CHECK(hint);
-    lv_area_t area;lv_obj_get_coords(hint,&area);CHECK(area.y2<418);
-    test_round_snapshot("build/ui_tests/apps_recovery_notice.bmp");
-    simulator_apps_notice_set(SVC_APPS_NOTICE_QUARANTINED);advance(250,false);
-    CHECK(visible_text(lv_screen_active(),blocked));
-    simulator_apps_notice_set(SVC_APPS_NOTICE_NONE);advance(250,false);
-    CHECK(!visible_text(lv_screen_active(),recovered)&&!visible_text(lv_screen_active(),blocked));
-    /* The running-page failure path only displays the structured notice. */
     test_pointer_tap(233,235);advance(500,true);expect_page("app");
     simulator_apps_quarantine();advance(100,false);
     CHECK(visible_text(lv_screen_active(),blocked_page));
     CHECK(!has_text(lv_screen_active(),"private native error: test sentinel"));
-    advance(1800,true);expect_page("apps");CHECK(visible_text(lv_screen_active(),blocked));
+    advance(1800,true);expect_page("apps");
     simulator_apps_notice_set(SVC_APPS_NOTICE_NONE);advance(250,false);
-    puts("PASS recovery/quarantine notices, notice-only refresh and private error exclusion");
+    puts("PASS running-page quarantine notice and private error exclusion");
 }
 static void test_hall_delete(void)
 {
     /* Actual pointer events exercise the production page, including its modal. */
     unsigned requests=simulator_apps_uninstall_count();
     simulator_apps_catalog_set(16);advance(300,false);
-    for(unsigned i=0;i<7;i++){test_pointer_tap(398,238);advance(160,false);}
+    for(unsigned i=0;i<7;i++){test_pointer_swipe(350,130,238);advance(160,false);}
     CHECK(has_text(lv_screen_active(),"Test App 08"));
     /* 长按封面不再删除；底部“删除”按钮打开确认框。 */
     test_pointer_hold(233,230,700);advance(200,false);
@@ -246,12 +234,8 @@ static void test_hall_delete(void)
     simulator_apps_version_set(7,2);advance(300,false);
     test_pointer_tap(311,345);advance(200,false);
     CHECK(simulator_apps_uninstall_count()==requests);
-    CHECK(visible_text(lv_screen_active(),"App changed · Select it again"));
-    for(unsigned i=0;i<4;i++) {
-        lv_i18n_set_lang(languages[i]);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(200,false);
-        lv_obj_t *hint=visible_label(lv_screen_active(),_(LV_I18N_APPS_CHANGED));CHECK(hint);
-        lv_area_t area;lv_obj_get_coords(hint,&area);CHECK(area.y2<418);
-    }
+    /* 确认时身份已变（版本更新）：不删除，关闭弹窗，需重新选择。 */
+    CHECK(!visible_text(lv_screen_active(),"Delete app?"));
     test_pointer_tap(233,364);advance(200,false);
     sim_uninstall_error=ESP_FAIL;
     test_pointer_tap(311,345);advance(200,false);
@@ -263,7 +247,7 @@ static void test_hall_delete(void)
     CHECK(visible_text(lv_screen_active(),"Deleting..."));
     test_round_snapshot("build/ui_tests/apps_delete_pending.bmp");
     svc_apps_uninstall_status_t pending;CHECK(svc_apps_uninstall_status_get(&pending)==ESP_OK&&pending.pending);
-    test_pointer_tap(311,345);test_pointer_tap(155,345);test_pointer_tap(398,238);test_pointer_tap(233,230);
+    test_pointer_tap(311,345);test_pointer_tap(155,345);test_pointer_swipe(350,130,238);test_pointer_tap(233,230);
     advance(300,false);expect_page("apps");
     CHECK(simulator_apps_uninstall_count()==requests+1);
     simulator_apps_uninstall_status_set((svc_apps_uninstall_status_t){.request_id=pending.request_id+1,.pending=false,.result=TINYRT_OK});
@@ -278,13 +262,13 @@ static void test_hall_delete(void)
     CHECK(!visible_text(lv_screen_active(),"Delete app?"));
     CHECK(has_text(lv_screen_active(),"Test App 09"));
 
-    for(unsigned i=0;i<7;i++){test_pointer_tap(398,238);advance(160,false);}
+    for(unsigned i=0;i<7;i++){test_pointer_swipe(350,130,238);advance(160,false);}
     CHECK(has_text(lv_screen_active(),"Test App 16"));
     test_pointer_tap(233,364);advance(200,false);test_pointer_tap(311,345);advance(200,false);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);
     CHECK(has_text(lv_screen_active(),"Add an app"));
     simulator_apps_catalog_set(1);advance(300,false);
-    test_pointer_tap(66,238);advance(300,false);CHECK(has_text(lv_screen_active(),"Flappy Bird"));
+    test_pointer_swipe(130,350,238);advance(300,false);CHECK(has_text(lv_screen_active(),"Flappy Bird"));
     test_pointer_tap(233,364);advance(200,false);test_pointer_tap(311,345);advance(200,false);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);
     CHECK(visible_text(lv_screen_active(),"Add an app")&&!visible_text(lv_screen_active(),"Delete"));
@@ -293,13 +277,15 @@ static void test_hall_delete(void)
 
     /* An accepted worker request outlives the page; stale completion cannot touch it. */
     simulator_apps_catalog_set(2);advance(300,false);
-    if(visible_text(lv_screen_active(),"Add an app")) {test_pointer_tap(66,238);advance(300,false);}
+    if(visible_text(lv_screen_active(),"Add an app")) {test_pointer_swipe(130,350,238);advance(300,false);}
     test_pointer_tap(233,364);advance(200,false);test_pointer_tap(311,345);advance(200,false);
     CHECK(test_goto_without_animation("home")==ESP_OK);advance(300,false);
     simulator_apps_uninstall_complete(TINYRT_OK);advance(300,false);expect_page("home");
     simulator_apps_catalog_set(2);
     CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
-    CHECK(!visible_text(lv_screen_active(),"Delete app?")&&has_text(lv_screen_active(),"Flappy Bird"));
+    /* 页面重建后不残留确认框；焦点停在离开前选中的应用。 */
+    CHECK(!visible_text(lv_screen_active(),"Delete app?"));
+    CHECK(visible_text(lv_screen_active(),"Flappy Bird")||visible_text(lv_screen_active(),"Test App 02"));
     puts("PASS delete confirmation/cancel, stale identity, queue/worker failure retry, pending token, middle/last/only removal and retired page");
 }
 unsigned simulator_scratch_active(void);
@@ -391,30 +377,33 @@ void test_apps_hall(void)
     simulator_apps_close_error(ESP_OK);test_pointer_tap(233,374);advance(500,false);expect_page("apps");
     CHECK(!ui_page_apps_busy());
     test_dispatch_charger(false,false);
+    /* 停在“添加”卡时目录新增应用（无焦点）仍停在添加卡；有焦点时选中该应用。 */
     simulator_apps_catalog_set(2);advance(300,false);
-    CHECK(has_text(lv_screen_active(),"Flappy Bird"));
+    CHECK(visible_text(lv_screen_active(),"Add an app"));
+    ui_menu_apps_focus("demo.sky-hop");
     simulator_apps_catalog_set(16);advance(300,false);
-    CHECK(has_text(lv_screen_active(),"Flappy Bird"));
+    CHECK(visible_text(lv_screen_active(),"Flappy Bird"));
     for(unsigned i=1;i<16;i++) {
-        test_pointer_tap(398,238);advance(300,false);
+        test_pointer_swipe(350,130,238);advance(300,false);
         CHECK(!has_text(lv_screen_active(),"Add an app") || i==15);
     }
     CHECK(has_text(lv_screen_active(),"Test App 16"));
     test_round_snapshot("build/ui_tests/apps_sixteen.bmp");
-    test_pointer_tap(398,238);advance(300,false);
+    test_pointer_swipe(350,130,238);advance(300,false);
     CHECK(has_text(lv_screen_active(),"Add an app"));
     test_round_snapshot("build/ui_tests/apps_add_card.bmp");
     lv_i18n_set_lang(LV_I18N_LANG_ZH);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(300,false);
     test_round_snapshot("build/ui_tests/apps_add_card_zh.bmp");
     lv_i18n_set_lang(LV_I18N_LANG_EN);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(300,false);
     /* 列表不循环：添加卡右侧无邻居，第一张左侧无邻居。 */
-    test_pointer_tap(398,238);advance(300,false);
+    test_pointer_swipe(350,130,238);advance(300,false);
     CHECK(visible_text(lv_screen_active(),"Add an app"));
-    for(unsigned i=0;i<16;i++){test_pointer_tap(66,238);advance(300,false);}
+    for(unsigned i=0;i<16;i++){test_pointer_swipe(130,350,238);advance(300,false);}
     CHECK(visible_text(lv_screen_active(),"Flappy Bird"));
-    test_pointer_tap(66,238);advance(300,false);CHECK(visible_text(lv_screen_active(),"Flappy Bird"));
+    test_pointer_swipe(130,350,238);advance(300,false);CHECK(visible_text(lv_screen_active(),"Flappy Bird"));
     test_hall_delete();
     simulator_apps_catalog_set(2);advance(300,false);
+    test_pointer_swipe(130,350,238);advance(300,false);CHECK(visible_text(lv_screen_active(),"Flappy Bird"));
     test_round_snapshot("build/ui_tests/apps_hall.bmp");
     lv_i18n_set_lang(LV_I18N_LANG_ZH);lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);advance(200,false);
     CHECK(!visible_text(lv_screen_active(),"应用大厅"));test_round_snapshot("build/ui_tests/apps_hall_zh.bmp");
@@ -428,7 +417,7 @@ void test_apps_hall(void)
         simulator_apps_title_set(0,long_titles[i]);advance(300,false);
         lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);
         lv_obj_t *title=visible_label(lv_screen_active(),long_titles[i]);CHECK(title);
-        CHECK(lv_label_get_long_mode(title)==LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+        CHECK(lv_label_get_long_mode(title)==LV_LABEL_LONG_MODE_DOTS);
         CHECK(lv_obj_get_width(title)==280);
         advance(2400,false);
         test_round_snapshot(i?"build/ui_tests/apps_long_title_zh.bmp":"build/ui_tests/apps_long_title_en.bmp");

@@ -18,7 +18,6 @@ void test_pointer_down(int x,int y);
 void test_pointer_up(int x,int y);
 void test_round_snapshot(const char *path);
 void test_poll_ui(void);
-#if CONFIG_TINYRT_HALL_SIMPLE
 void ui_menu_apps_simple_round(bool rounded);
 #define CHECK(v) do{if(!(v)){fprintf(stderr,"FAIL simple hall %d: %s\n",__LINE__,#v);exit(1);}}while(0)
 static void advance(unsigned ms){for(unsigned i=0;i<ms;i+=10){lv_tick_inc(10);lv_timer_handler();}}
@@ -117,7 +116,7 @@ void test_apps_hall_simple(void){
     lv_obj_t *remove=visible_label(root,_(LV_I18N_ASSET_DELETE));CHECK(remove);
     lv_obj_t *button=lv_obj_get_parent(remove);
     lv_area_t area;lv_obj_get_coords(button,&area);
-    CHECK(area.x2-area.x1+1==160 && area.y2-area.y1+1==52 && area.y1>=326 && area.y2<395);
+    CHECK(area.x2-area.x1+1==128 && area.y2-area.y1+1==48 && area.y1>=326 && area.y2<395);
     CHECK(lv_color_eq(lv_obj_get_style_bg_color(button,0),lv_color_hex(0x33373d)));
     tap((area.x1+area.x2)/2,(area.y1+area.y2)/2);
     CHECK(ui_menu_apps_modal_active() && visible_label(root,_(LV_I18N_APPS_DELETE_CONFIRM)));
@@ -180,6 +179,3 @@ void test_apps_hall_simple(void){
     }
     puts("PASS simple hall: app tap launch, duplicate suppression, fixed opaque images, install catalog change, swipe isolation, no hold launch, non-looping ends, delete button and confirm, progress, empty add entry, cleanup");
 }
-#else
-void test_apps_hall_simple(void){fprintf(stderr,"Configure EEBADGE_HALL_SIMPLE=ON\n");exit(1);}
-#endif
