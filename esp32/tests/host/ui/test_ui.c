@@ -1,4 +1,6 @@
 #include "test_navigation.h"
+#include "ui_internal.h"
+#include "fake_ui_events.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -848,6 +850,8 @@ int main(void)
 #endif
     test_transfer_model();
     lv_init();
+    fake_ui_events_reset();
+    ui_events_register();
     saved_language="zh"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH);
     saved_language="ja"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_JA);
     saved_language="ko"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_KO);
@@ -859,7 +863,7 @@ int main(void)
     bool apps_only=test_filter && !strcmp(test_filter,"apps");
     bool mobile_only=test_filter && !strcmp(test_filter,"mobile");
     bool transfer_only=test_filter && !strcmp(test_filter,"transfer");
-    if (!apps_only && !transfer_only && !mobile_only) { test_font_coverage(); test_font_pixels(); }
+    if (test_filter && !strcmp(test_filter,"fonts")) { test_font_coverage(); test_font_pixels(); return 0; }
     lv_display_t *display = lv_display_create(466, 466);
     static uint8_t pixels[466 * 32 * 2];
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);

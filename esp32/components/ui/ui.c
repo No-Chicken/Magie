@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "ui_internal.h"
 #include "common/lv_lib_pm.h"
 #include "common/lv_i18n.h"
 #include "common/ui_language.h"
@@ -120,7 +121,7 @@ static void ui_apply_charging(void)
 }
 
 /* 读最新值快照，喂给面板。 */
-static void ui_poll_timer(lv_timer_t *t)
+void ui_poll_timer(lv_timer_t *t)
 {
     if (t) lv_timer_set_period(t, ui_page_home_is_locked() ? 250 : 50);
     app_battery_t batt;
@@ -273,6 +274,11 @@ static void on_app_event(void *arg, esp_event_base_t base,
     bsp_display_unlock();
 }
 
+void ui_events_register(void)
+{
+    app_event_handler_register(ESP_EVENT_ANY_ID, on_app_event, NULL);
+}
+
 void ui_init(void)
 {
     ui_language_init();
@@ -290,7 +296,7 @@ void ui_init(void)
     lv_timer_create(ui_poll_timer, 50, NULL);
 
     /* 统一注册 APP_EVENTS，事件到 UI 通知的映射由 on_app_event 集中处理。 */
-    app_event_handler_register(ESP_EVENT_ANY_ID, on_app_event, NULL);
+    ui_events_register();
 
     lv_lib_pm_goto("startup");
 }

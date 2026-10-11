@@ -173,3 +173,71 @@ add_test(NAME assets_service_tests COMMAND assets_service_tests)
 add_subdirectory(bsp)
 add_subdirectory(ble)
 add_subdirectory(svc/bench)
+add_executable(ui_tests
+    "${SIMULATOR_COVER}"
+    ${HOST_UI}/test_ui.c
+    ${HOST_UI}/test_font_pixels.c
+    "${CMAKE_CURRENT_LIST_DIR}/ui/test_ui_events.c"
+    ${HOST_UI}/test_ui_apps.c
+    ${UI}/ui.c
+    fakes/src/fake_ui_events.c
+    ${UI}/pages/apps/ui_app_present.c
+    ${HOST_UI}/test_ui_hall_simple.c
+    ${HOST_UI}/test_ui_mobile_dialog.c
+    ${HOST_UI}/test_system_pages.c
+    ${CMAKE_CURRENT_LIST_DIR}/fakes/src/home_service_stubs.c
+    ${REPO}/tinyrt/runtime/gfx/tinyrt_gfx.c
+    ${UI}/pages/system/ui_page_shutdown.c
+    ${UI}/pages/system/ui_page_charge.c
+    ${UI}/fonts/ui_font_iconfont128.c
+    ${UI}/pages/home/ui_page_home.c
+    ${UI}/pages/home/ui_page_home_panel.c
+    ${UI}/common/lv_lib_pm.c
+    ${UI}/common/lv_lib_animation.c
+    ${UI}/common/lv_lib_sheet.c
+    ${UI}/common/ui_modal.c
+    ${UI}/common/ui_helpers.c
+    ${UI}/common/ui_apps_mobile_dialog.c
+    ${UI}/ui_input.c
+    ${UI}/common/ui_language.c
+    ${UI}/common/lv_i18n.c
+    ${UI}/fonts/ui_fonts.c
+    ${UI}/fonts/font_cjk_18.c
+    ${UI}/fonts/font_cjk_24.c
+    ${UI}/fonts/font_cjk_28.c
+    ${UI}/fonts/ui_font_settings28.c
+    ${UI}/fonts/ui_font_settings48.c
+    ${UI}/fonts/ui_font_settings60.c
+    ${UI}/fonts/font_cjk_36.c
+    ${UI}/fonts/font_cjk_48.c
+    ${UI}/fonts/ui_font_iconfont96.c
+    ${UI}/fonts/ui_font_iconfont32.c
+    ${UI}/fonts/ui_font_iconfont36.c
+    ${UI}/fonts/ui_font_iconfont48.c
+    ${UI}/fonts/ui_font_volume48.c
+    ${UI}/fonts/ui_font_iconfont60.c
+    ${UI}/pages/menu/ui_menu_model.c
+    ${UI}/pages/menu/ui_menu_host.c
+    ${UI}/pages/menu/ui_menu_root.c
+    ${UI}/pages/menu/views/ui_menu_views.c
+    ${UI}/pages/menu/views/ui_menu_apps.c
+    ${UI}/pages/apps/ui_page_apps.c
+    ${UI}/fonts/ui_font_pairing64.c
+    ${UI}/pages/apps/ui_page_app_install.c
+    ${UI}/pages/apps/ui_app_draw.c
+    ${UI}/pages/menu/views/ui_menu_settings.c
+    ${UI}/pages/menu/views/ui_menu_transfer.c)
+target_include_directories(ui_tests PRIVATE fakes/include "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    ${UI} ${UI}/include ${UI}/common ${UI}/fonts ${UI}/pages ${REPO}/tinyrt/runtime/include
+    ${REPO}/components/svc/include ${REPO}/components/asset_store/include
+    ${REPO}/components/bsp_eebadge/include)
+
+target_link_libraries(ui_tests PRIVATE lvgl)
+if(MSVC)
+    target_compile_options(ui_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics /FIhost_compat.h)
+endif()
+add_test(NAME ui_tests COMMAND ui_tests)
+set_tests_properties(ui_tests PROPERTIES WORKING_DIRECTORY "${REPO}" TIMEOUT 120)
+
+add_test(NAME ui_font_coverage COMMAND ui_tests)
+set_tests_properties(ui_font_coverage PROPERTIES ENVIRONMENT "EEBADGE_UI_TEST=fonts" WORKING_DIRECTORY "${REPO}")

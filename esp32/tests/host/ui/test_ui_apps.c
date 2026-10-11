@@ -1,4 +1,4 @@
-#include "../../components/ui/pages/apps/ui_app_draw.h"
+#include "apps/ui_app_draw.h"
 #include "tinyrt_gfx.h"
 #include "test_navigation.h"
 /* Real production UI navigation and idle handlers; service is the host double. */

@@ -212,7 +212,7 @@ esp_err_t sim_apps_open_error;
 #define svc_apps_cover_request sim_cover_request
 #define svc_apps_cover_status_get sim_cover_status_get
 #define svc_apps_cover_release sim_cover_release
-#include "../simulator/simulator_app_covers.h"
+#include "../../../../tools/simulator/simulator_app_covers.h"
 #undef svc_apps_cover_request
 #undef svc_apps_cover_status_get
 #undef svc_apps_cover_release

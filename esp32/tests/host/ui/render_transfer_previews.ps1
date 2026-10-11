@@ -2,7 +2,7 @@ param([string]$OutputDir = "")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 if (-not $OutputDir) {
-    $OutputDir = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "build/ui_tests"
+    $OutputDir = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../.."))) "build/host-tests"
 }
 $states = @("search", "firmware_receiving", "failure")
 $titles = @("SEARCHING", "TRANSFERRING 66%", "TRANSFER FAILED")
