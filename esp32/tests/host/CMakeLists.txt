@@ -140,3 +140,13 @@ else()
 endif()
 add_test(NAME ota_wire_tests COMMAND ota_wire_tests)
 
+add_executable(settings_tests svc/test_settings.c fakes/src/fake_settings.c "${REPO}/components/svc/svc_settings.c")
+target_include_directories(settings_tests PRIVATE fakes/include "${REPO}/components/svc/include" "${REPO}/components/svc" "${REPO}/components/bsp_eebadge/include")
+target_link_libraries(settings_tests PRIVATE lvgl)
+if(MSVC)
+    target_compile_options(settings_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics)
+else()
+    target_compile_options(settings_tests PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME settings_tests COMMAND settings_tests)
+

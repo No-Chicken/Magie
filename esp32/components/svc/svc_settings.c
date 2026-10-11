@@ -1,4 +1,5 @@
 #include "svc_settings.h"
+#include "svc_settings_internal.h"
 #include "svc_ota.h"
 #include "svc_time.h"
 
@@ -49,7 +50,7 @@ static const char *TAG = "svc_settings";
    跑，两者访问同一份数据。不赌 int32 访问的原子性。 */
 static SemaphoreHandle_t s_lock;
 static esp_timer_handle_t s_persist_timer;
-static bool s_ready;
+bool svc_settings_ready;
 
 static int  s_brightness = SVC_BRIGHTNESS_DEFAULT;
 static bool s_brightness_dirty;
@@ -198,7 +199,7 @@ static void persist_cb(void *arg)
 
 esp_err_t svc_init(void)
 {
-    if (s_ready) {
+    if (svc_settings_ready) {
         return ESP_OK;
     }
 
@@ -285,7 +286,7 @@ esp_err_t svc_init(void)
     s_transport        = stored_transport;
     s_charge_screen    = stored_charge_screen;
     s_lock_timeout     = stored_lock_timeout;
-    s_ready            = true;
+    svc_settings_ready            = true;
 
     /* 保存值留在缓存；startup 首屏加载后渐亮，初始化阶段保持黑屏。 */
     if (apply_brightness(0) != ESP_OK) {
@@ -304,7 +305,7 @@ esp_err_t svc_init(void)
 
 const char *svc_settings_language_get(void)
 {
-    if (!s_ready) return "en";
+    if (!svc_settings_ready) return "en";
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const char *value = s_language;
     xSemaphoreGive(s_lock);
@@ -314,7 +315,7 @@ const char *svc_settings_language_get(void)
 svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture)
 {
     if ((unsigned)gesture >= SVC_GESTURE_COUNT) return SVC_ACTION_DELETE_IMAGE;
-    if (!s_ready) return (svc_settings_action_t)gesture;
+    if (!svc_settings_ready) return (svc_settings_action_t)gesture;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     svc_settings_action_t action = (s_actions >> ((unsigned)gesture * 8)) & 0xFF;
     xSemaphoreGive(s_lock);
@@ -325,7 +326,7 @@ esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_a
 {
     if ((unsigned)gesture >= SVC_GESTURE_COUNT || (unsigned)action >= SVC_ACTION_COUNT)
         return ESP_ERR_INVALID_ARG;
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     /* 一次保存整组映射，新绑定优先，清除其他手势的冲突动作。 */
     int32_t next = s_actions;
@@ -353,7 +354,7 @@ esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_a
 
 esp_err_t svc_settings_actions_clear(void)
 {
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
     int32_t value = 0;
     for (unsigned i = 0; i < SVC_GESTURE_COUNT; ++i)
         value |= (int32_t)SVC_ACTION_NONE << (i * 8);
@@ -383,7 +384,7 @@ static bool transfer_receiving(void)
 
 svc_transfer_channel_t svc_settings_transfer_get(void)
 {
-    if (!s_ready) return SVC_TRANSFER_BLE;
+    if (!svc_settings_ready) return SVC_TRANSFER_BLE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     svc_transfer_channel_t value = s_transport;
     xSemaphoreGive(s_lock);
@@ -393,7 +394,7 @@ svc_transfer_channel_t svc_settings_transfer_get(void)
 esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel)
 {
     if (!svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
-    if (!s_ready || transfer_receiving()) return ESP_ERR_INVALID_STATE;
+    if (!svc_settings_ready || transfer_receiving()) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     esp_err_t err = ESP_OK;
     if (channel != s_transport) {
@@ -412,7 +413,7 @@ esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel)
 
 bool svc_settings_charge_screen_get(void)
 {
-    if (!s_ready) return true;
+    if (!svc_settings_ready) return true;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool value = s_charge_screen;
     xSemaphoreGive(s_lock);
@@ -421,7 +422,7 @@ bool svc_settings_charge_screen_get(void)
 
 esp_err_t svc_settings_charge_screen_set(bool enabled)
 {
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     esp_err_t err = ESP_OK;
     if (enabled != s_charge_screen) {
@@ -440,7 +441,7 @@ esp_err_t svc_settings_charge_screen_set(bool enabled)
 
 int svc_settings_lock_timeout_get(void)
 {
-    if (!s_ready) return 120;
+    if (!svc_settings_ready) return 120;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int seconds = s_lock_timeout;
     xSemaphoreGive(s_lock);
@@ -450,7 +451,7 @@ int svc_settings_lock_timeout_get(void)
 esp_err_t svc_settings_lock_timeout_set(int seconds)
 {
     if (!valid_lock_timeout(seconds)) return ESP_ERR_INVALID_ARG;
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     esp_err_t err = ESP_OK;
     if (seconds != s_lock_timeout) {
@@ -470,7 +471,7 @@ esp_err_t svc_settings_lock_timeout_set(int seconds)
 esp_err_t svc_settings_reset(void)
 {
     if (transfer_receiving()) return ESP_ERR_INVALID_STATE;
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     nvs_handle_t handle;
     esp_err_t err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
@@ -509,7 +510,7 @@ esp_err_t svc_settings_language_set(const char *code)
 {
     const char *value = known_language(code);
     if (!value) return ESP_ERR_INVALID_ARG;
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (strcmp(value, s_language) == 0) {
         xSemaphoreGive(s_lock);
@@ -531,7 +532,7 @@ esp_err_t svc_settings_language_set(const char *code)
 
 int svc_settings_brightness_get(void)
 {
-    if (!s_ready) {
+    if (!svc_settings_ready) {
         return SVC_BRIGHTNESS_DEFAULT;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -555,7 +556,7 @@ esp_err_t svc_settings_brightness_startup_apply(int progress)
 
 esp_err_t svc_settings_brightness_set(int percent)
 {
-    if (!s_ready) {
+    if (!svc_settings_ready) {
         /* svc 未就绪时（NVS/mutex/timer 初始化失败）仍然把值压到面板：
            存储故障不该把一个显示功能整体关掉，面板背光和持久化存储是
            两件正交的事。这条路径不碰 s_lock / s_persist_timer —— 两者
@@ -592,7 +593,7 @@ esp_err_t svc_settings_brightness_set(int percent)
 
 int svc_settings_volume_get(void)
 {
-    if (!s_ready) {
+    if (!svc_settings_ready) {
         return SVC_VOLUME_DEFAULT;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -603,7 +604,7 @@ int svc_settings_volume_get(void)
 
 esp_err_t svc_settings_volume_set(int percent)
 {
-    if (!s_ready) {
+    if (!svc_settings_ready) {
         /* 与亮度不同，这里直接返回错误：亮度那条降级路径的意义是「存储坏了
            也要能调背光」，而音量目前根本没有硬件出口，没有可降级的动作。 */
         ESP_LOGW(TAG, "svc not ready, volume ignored");
