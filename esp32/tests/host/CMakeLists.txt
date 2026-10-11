@@ -171,3 +171,4 @@ endif()
 add_test(NAME assets_service_tests COMMAND assets_service_tests)
 
 add_subdirectory(bsp)
+add_subdirectory(ble)

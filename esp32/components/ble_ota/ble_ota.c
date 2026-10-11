@@ -1,4 +1,5 @@
 #include "ble_ota.h"
+#include "ble_ota_internal.h"
 #include "tinyrt_transport.h"
 #include "ble_security_policy.h"
 #include "ble_pairing_store.h"
@@ -49,26 +50,26 @@ static const ble_uuid128_t s_data_uuid = BLE_UUID128_INIT(BLE_OTA_CHR_DATA_UUID1
 
 /* sink 表：下标就是 START 里的 target。某格为 NULL = 那个 target 没人接收。
    s_sink 指向本次传输选中的那一格，只在 s_xfer_active 期间有效。 */
-static ble_ota_sink_t  s_sinks[BLE_OTA_TARGET_COUNT];
-static bool            s_sink_valid[BLE_OTA_TARGET_COUNT];
-static ble_ota_sink_t *s_sink;
-static bool     s_enabled;
+ble_ota_sink_t  s_sinks[BLE_OTA_TARGET_COUNT];
+bool            s_sink_valid[BLE_OTA_TARGET_COUNT];
+ble_ota_sink_t *s_sink;
+bool     s_enabled;
 /* Retain cleanup ownership across a failed stop/deinit so close can retry. */
-static bool     s_port_stopped;
+bool     s_port_stopped;
 /* 由 s_security_lock 保护；退出标志之后 host 不再访问 NimBLE 或本地会话。 */
-static bool     s_host_running;
-static bool     s_host_deinitialized;
+bool     s_host_running;
+bool     s_host_deinitialized;
 #if CONFIG_BT_CONTROLLER_ENABLED
-static bool     s_controller_disabled;
+bool     s_controller_disabled;
 #endif
-static bool     s_host_synced;      /*!< 协议栈已 sync，可以广播了 */
+bool     s_host_synced;      /*!< 协议栈已 sync，可以广播了 */
 static uint8_t  s_addr_type;
-static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_ctrl_val_handle;
 
 /* 一次传输的状态。只被 NimBLE host 任务碰（所有 GATT 回调都在那里跑），
    所以不需要加锁；跨任务可见的进度是 sink 那一侧的事。 */
-static bool     s_xfer_active;
+bool     s_xfer_active;
 static uint32_t s_xfer_received;    /*!< 已校验通过并落 flash 的字节数 */
 
 /* 当前块的暂存区。从 PSRAM 分配，只在传输期间存在。
@@ -86,21 +87,21 @@ static uint32_t s_stat_retries;
 static void ble_ota_advertise(void);
 static const ble_uuid128_t s_mgmt_uuid = BLE_UUID128_INIT(
     0x6f,0x3a,0xd2,0x71,0x8c,0x5e,0x4b,0x19,0xa7,0x42,0x9d,0x0c,0x14,0xe4,0x77,0x53);
-static uint16_t s_mgmt_val_handle;
-static ble_ota_management_t s_management;
-static tinyrt_mgmt_rx_t s_mgmt_rx;
+uint16_t s_mgmt_val_handle;
+ble_ota_management_t s_management;
+tinyrt_mgmt_rx_t s_mgmt_rx;
 static int64_t s_mgmt_started_us;
 static void management_tx_reset(void);
 static portMUX_TYPE s_security_lock = portMUX_INITIALIZER_UNLOCKED;
-static ble_ota_security_status_t s_security;
-static int64_t s_pairing_until_us;
-static ble_addr_t s_owner;
-static bool s_owner_valid;
+ble_ota_security_status_t s_security;
+int64_t s_pairing_until_us;
+ble_addr_t s_owner;
+bool s_owner_valid;
 /* host 回调与本地恢复的互斥入口。锁内只读写内存，不能调用 NimBLE。 */
-static unsigned s_callbacks;
-static bool s_recovering, s_recovery_cleared;
+unsigned s_callbacks;
+bool s_recovering, s_recovery_cleared;
 
-static bool callback_enter(void)
+bool callback_enter(void)
 {
     portENTER_CRITICAL(&s_security_lock);
     bool allowed = !s_recovering;
@@ -108,7 +109,7 @@ static bool callback_enter(void)
     portEXIT_CRITICAL(&s_security_lock);
     return allowed;
 }
-static void callback_leave(void)
+void callback_leave(void)
 {
     portENTER_CRITICAL(&s_security_lock);
     s_callbacks--;
@@ -189,7 +190,7 @@ void ble_ota_security_status_get(ble_ota_security_status_t *out)
     if(!out->pairing_open)out->passkey_visible=false;
     portEXIT_CRITICAL(&s_security_lock);
 }
-static void management_disconnect(void)
+void management_disconnect(void)
 {
     management_tx_reset();
     tinyrt_mgmt_reset(&s_mgmt_rx);
@@ -202,13 +203,7 @@ static void management_disconnect(void)
 #define MGMT_TX_BATCH 2u
 #define MGMT_TX_RETRY_US 10000
 #define MGMT_TX_TIMEOUT_US 5000000
-static struct {
-    uint8_t payload[TINYRT_MGMT_MAX_MESSAGE];
-    uint16_t conn, request_id, length, offset;
-    uint8_t opcode;
-    bool active;
-    int64_t deadline_us, next_us;
-} s_mgmt_tx;
+ble_ota_management_tx_state_t s_mgmt_tx;
 static struct ble_npl_event s_mgmt_tx_event;
 static struct ble_npl_eventq *s_mgmt_tx_queue;
 static esp_timer_handle_t s_mgmt_tx_timer;
@@ -288,7 +283,7 @@ done:
     callback_leave();
 }
 
-static esp_err_t management_tx_init(void)
+esp_err_t management_tx_init(void)
 {
     s_mgmt_tx_queue = nimble_port_get_dflt_eventq();
     ble_npl_event_init(&s_mgmt_tx_event, management_tx_event, NULL);
@@ -307,7 +302,7 @@ static esp_err_t management_tx_init(void)
 }
 
 /* 调用者已等 host 退出，或 host 从未创建；先 join timer 再释放 NPL。 */
-static esp_err_t management_tx_deinit(void)
+esp_err_t management_tx_deinit(void)
 {
     if (s_mgmt_tx_timer) {
         esp_err_t err = esp_timer_stop_blocking(s_mgmt_tx_timer, portMAX_DELAY);
@@ -720,7 +715,7 @@ static int data_access(uint16_t conn, uint16_t attr,
     callback_leave();
     return rc;
 }
-static const struct ble_gatt_svc_def s_gatt_svcs[] = {
+const struct ble_gatt_svc_def s_gatt_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &s_svc_uuid.u,
@@ -1041,7 +1036,7 @@ static bool s_host_stop_event_ready;
 /* 请求、结果和任务句柄由 s_security_lock 保护；生命周期 API 由调用者串行执行。 */
 static bool s_host_stop_requested, s_host_stop_done;
 static int s_host_stop_result;
-static TaskHandle_t s_host_task_handle;
+TaskHandle_t s_host_task_handle;
 /* 验签需要完整 12 KB 栈，开机即预留内部 DRAM，避免控制器启动后抢连续堆块。
  * 静态缓冲仅在停止方确认旧任务已挂起并删除后才能复用。 */
 _Alignas(16) static DRAM_ATTR StackType_t s_host_stack[NIMBLE_HS_STACK_SIZE / sizeof(StackType_t)];
