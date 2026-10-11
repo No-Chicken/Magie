@@ -161,3 +161,12 @@ add_test(NAME ota_session_tests COMMAND ota_session_tests)
 set_tests_properties(ota_session_tests PROPERTIES TIMEOUT 30)
 
 include("${CMAKE_CURRENT_LIST_DIR}/svc/CMakeLists-ota-pairing.txt")
+add_executable(assets_service_tests svc/test_assets_service.c fakes/src/fake_assets.c "${REPO}/components/svc/svc_assets.c" "${REPO}/components/asset_store/asset_store.c")
+target_include_directories(assets_service_tests PRIVATE fakes/include "${REPO}/components/svc/include" "${REPO}/components/svc" "${REPO}/components/ble_ota/include" "${REPO}/components/asset_store/include")
+if(MSVC)
+    target_compile_options(assets_service_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics /FIhost_compat.h)
+else()
+    target_compile_options(assets_service_tests PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME assets_service_tests COMMAND assets_service_tests)
+
