@@ -279,4 +279,3 @@ void start_ok(void)
     s_conn_handle=1;s_xfer_active=true;s_sink=&s_sinks[0];
     s_management=(ble_ota_management_t){.disconnected=management_closed};
 }
-

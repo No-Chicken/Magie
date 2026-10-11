@@ -166,4 +166,3 @@ fail_resources:
     svc_apps_lock = NULL;
     return err;
 }
-

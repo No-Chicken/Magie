@@ -10,7 +10,7 @@ static void stop_from_callback(struct ble_npl_event *event)
 
 int main(void)
 {
-    if(mtx_init(&task_state_lock,mtx_plain)!=thrd_success || mtx_init(&checks_lock,mtx_plain)!=thrd_success || 
+    if(mtx_init(&task_state_lock,mtx_plain)!=thrd_success || mtx_init(&checks_lock,mtx_plain)!=thrd_success ||
        mtx_init(&queue_lock,mtx_plain)!=thrd_success ||
        cnd_init(&queue_condition)!=thrd_success)return 2;
     reset();internal_free=37955;internal_largest=24576;

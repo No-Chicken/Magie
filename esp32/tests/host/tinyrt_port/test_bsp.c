@@ -175,4 +175,3 @@ int main(int argc,char **argv) {
     CHECK(writes==2&&registrations==0);
     printf("bsp storage: %u checks, %u failures\n",checks,failures);return failures?1:0;
 }
-

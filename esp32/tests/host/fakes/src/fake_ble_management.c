@@ -105,4 +105,3 @@ esp_err_t esp_timer_delete(esp_timer_handle_t t)
     if(timer_delete_result)return timer_delete_result;
     ((struct test_timer *)t)->live=false;timers_live--;return 0;
 }
-

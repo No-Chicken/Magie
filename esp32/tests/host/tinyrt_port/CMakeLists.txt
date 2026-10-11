@@ -19,4 +19,3 @@ add_test(NAME bsp_storage COMMAND test_bsp)
 foreach(case old-layout previous-ota-layout missing-data missing-app-partitions overlap wrong-package-size duplicate encrypted readonly wrong-chip wrong-sector)
  add_test(NAME bsp_reject_${case} COMMAND test_bsp ${case})
 endforeach()
-

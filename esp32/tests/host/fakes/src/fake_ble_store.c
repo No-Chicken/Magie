@@ -44,4 +44,3 @@ int ble_store_util_delete_all(int type,const union ble_store_key *key) {
     }
     ram[type]=durable[type]=0;return 0;
 }
-
