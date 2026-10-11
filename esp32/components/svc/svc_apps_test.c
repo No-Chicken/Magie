@@ -17,17 +17,18 @@
 #include "app_bridge.h"
 #include "bsp_display.h"
 #include "svc_apps_test_input.h"
+#include "svc_apps_test_internal.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 static portMUX_TYPE alloc_lock = portMUX_INITIALIZER_UNLOCKED;
-static size_t failed_size;
-static uint32_t failed_caps, failed_count;
-static const char *failed_function;
+size_t failed_size;
+uint32_t failed_caps, failed_count;
+const char *failed_function;
 /* Only the console task owns these counters and the bounded output buffer. */
-static uint32_t tx_failures, tx_retries, tx_format_failures;
-static bool diagnostic_reply(const char *format, ...) {
+uint32_t tx_failures, tx_retries, tx_format_failures;
+bool diagnostic_reply(const char *format, ...) {
     char output[512];
     /* A partial ordinary log line must not hide this record's prefix. */
     output[0] = '\n';
@@ -69,7 +70,7 @@ static void failed_alloc(size_t size, uint32_t caps, const char *function) {
     failed_size = size; failed_caps = caps; failed_function = function; failed_count++;
     portEXIT_CRITICAL(&alloc_lock);
 }
-static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t *s) {
+void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t *s) {
     int32_t touch_x=0,touch_y=0,pointer_kind=0;
     svc_apps_snapshot_get(s);
     if (!strncmp(line, "APP_TEST_LAUNCH ", 16) || !strncmp(line,"APP_TEST_REMOVE ",16)) {

@@ -10,19 +10,18 @@
 #include "svc_apps_test_input.h"
 static unsigned checks;
 #define CHECK(x) do { checks++; if(!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);exit(1); } } while(0)
-#define CONFIG_TINYRT_TEST_CONSOLE 1
-typedef int portMUX_TYPE;
-#define portMUX_INITIALIZER_UNLOCKED 0
+#include "svc_apps_test_internal.h"
+#include "svc_ota.h"
+#include "svc_ota_transport.h"
+#include "svc_settings.h"
+#include "bsp_display.h"
+#include "app_bridge.h"
+#include "driver/usb_serial_jtag.h"
+#include "freertos/task.h"
+#include "esp_heap_caps.h"
 static unsigned held_locks;
-#define portENTER_CRITICAL(p) ((void)(p),held_locks++)
-#define portEXIT_CRITICAL(p) ((void)(p),held_locks--)
-#define MALLOC_CAP_INTERNAL 1
-#define MALLOC_CAP_8BIT 2
-#define MALLOC_CAP_DMA 4
-#define ESP_LINE_ENDINGS_LF 0
-#define pdMS_TO_TICKS(x) (x)
-typedef struct { uint32_t tx_buffer_size,rx_buffer_size; } usb_serial_jtag_driver_config_t;
-#define USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT() ((usb_serial_jtag_driver_config_t){256,256})
+void fake_port_critical_enter(void *p) {(void)p;held_locks++;}
+void fake_port_critical_exit(void *p) {(void)p;held_locks--;}
 static int64_t now_us;
 static char captured_text[32768];
 static size_t sent_len,largest_write;
@@ -30,21 +29,21 @@ static unsigned writes,zero_writes,short_writes,driver_capacity=256,touches;
 static bool always_zero;
 static unsigned log_busy;
 static bool stdio_held;
-static int ftrylockfile(FILE *stream) {
+int fake_console_ftrylockfile(FILE *stream) {
     CHECK(stream==stdout && !stdio_held);
     if(log_busy) { log_busy--;return -1; }
     stdio_held=true;return 0;
 }
-static void funlockfile(FILE *stream) { CHECK(stream==stdout && stdio_held);stdio_held=false; }
+void fake_console_funlockfile(FILE *stream) { CHECK(stream==stdout && stdio_held);stdio_held=false; }
 static tinyrt_frame_t fixture_frame;
 static svc_apps_snapshot_t fixture_snapshot;
 static uint32_t configured_tx;
-static int64_t esp_timer_get_time(void) { return now_us; }
-static void vTaskDelay(unsigned ticks) { CHECK(!held_locks && !stdio_held && ticks>0);now_us+=(int64_t)ticks*1000; }
-static void vTaskDelete(void *p) { (void)p; }
-static int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,void *out)
+int64_t esp_timer_get_time(void) { return now_us; }
+void vTaskDelay(unsigned ticks) { CHECK(!held_locks && !stdio_held && ticks>0);now_us+=(int64_t)ticks*1000; }
+void vTaskDelete(void *p) { (void)p; }
+int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,void *out)
 { (void)fn;(void)name;(void)stack;(void)arg;(void)priority;(void)out;return 1; }
-static unsigned long esp_get_free_heap_size(void) { return UINT32_MAX; }
+size_t esp_get_free_heap_size(void) { return UINT32_MAX; }
 static unsigned launches;
 static unsigned removals;
 esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id,uint32_t *request)
@@ -56,16 +55,16 @@ void tinyrt_frame_release(tinyrt_frame_t *frame) { (void)frame; }
 size_t tinyrt_gfx_memory_used(void) { return 0; }
 esp_err_t svc_apps_launch(const tinyrt_package_id_t *id,uint32_t *session)
 { CHECK(!strcmp(id->app_id,"demo.wave-sim"));launches++;*session=42;return ESP_OK; }
-static size_t heap_caps_get_free_size(unsigned caps) { (void)caps;return UINT32_MAX; }
-static size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps;return UINT32_MAX; }
-static void heap_caps_register_failed_alloc_callback(void (*fn)(size_t,uint32_t,const char *)) { (void)fn; }
-static esp_err_t usb_serial_jtag_driver_install(usb_serial_jtag_driver_config_t *cfg)
+size_t heap_caps_get_free_size(unsigned caps) { (void)caps;return UINT32_MAX; }
+size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps;return UINT32_MAX; }
+void heap_caps_register_failed_alloc_callback(void (*fn)(size_t,uint32_t,const char *)) { (void)fn; }
+esp_err_t usb_serial_jtag_driver_install(usb_serial_jtag_driver_config_t *cfg)
 { configured_tx=cfg->tx_buffer_size;driver_capacity=cfg->tx_buffer_size;return ESP_OK; }
-static void usb_serial_jtag_vfs_use_driver(void) { }
-static void usb_serial_jtag_vfs_set_rx_line_endings(int mode) { (void)mode; }
-static int usb_serial_jtag_read_bytes(void *p,unsigned len,unsigned timeout)
+void usb_serial_jtag_vfs_use_driver(void) { }
+void usb_serial_jtag_vfs_set_rx_line_endings(int mode) { (void)mode; }
+int usb_serial_jtag_read_bytes(void *p,unsigned len,unsigned timeout)
 { (void)p;(void)len;(void)timeout;return 0; }
-static int usb_serial_jtag_write_bytes(const void *data,size_t len,unsigned timeout)
+int usb_serial_jtag_write_bytes(const void *data,size_t len,unsigned timeout)
 {
     CHECK(!held_locks && !log_busy && timeout==0 && len<=driver_capacity);
     writes++;if(len>largest_write)largest_write=len;
@@ -88,22 +87,17 @@ esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y)
 void svc_apps_stop(uint32_t session) { (void)session; }
 esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after,tinyrt_frame_t *f,uint32_t *seq)
 { (void)session;(void)after;(void)f;*seq=UINT32_MAX;return ESP_OK; }
-static uint32_t esp_rom_crc32_le(uint32_t crc,const uint8_t *p,uint32_t n)
+uint32_t esp_rom_crc32_le(uint32_t crc,const uint8_t *p,uint32_t n)
 { (void)crc;(void)p;(void)n;return 0x12345678; }
-#define APP_EVT_TEST_APPS 1
-#define APP_EVT_BUTTON_SHORT 2
-#define APP_EVT_BUTTON_LONG 3
-typedef int svc_transfer_channel_t;
-typedef struct { int transport,state;bool connected; } svc_ota_status_t;
-static esp_err_t svc_ota_enable(void) { return ESP_OK; }
-static esp_err_t svc_ota_disable(void) { return ESP_OK; }
-static esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) { (void)channel;return ESP_OK; }
-static esp_err_t svc_ota_status_get(svc_ota_status_t *status) { memset(status,0,sizeof(*status));return ESP_OK; }
+esp_err_t svc_ota_enable(void) { return ESP_OK; }
+esp_err_t svc_ota_disable(void) { return ESP_OK; }
+esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) { (void)channel;return ESP_OK; }
+esp_err_t svc_ota_status_get(svc_ota_status_t *status) { memset(status,0,sizeof(*status));return ESP_OK; }
 bool svc_apps_user_key_owned(void) { return false; }
-static bool svc_ota_usb_poll(void) { return false; }
-static int svc_ota_usb_console_read(void *p,unsigned n,unsigned timeout) { return usb_serial_jtag_read_bytes(p,n,timeout); }
-static bool usb_serial_jtag_is_driver_installed(void) { return false; }
-static esp_err_t app_event_post(int evt,const void *p,size_t n)
+bool svc_ota_usb_poll(void) { return false; }
+int svc_ota_usb_console_read(void *p,unsigned n,unsigned timeout) { return usb_serial_jtag_read_bytes(p,n,timeout); }
+bool usb_serial_jtag_is_driver_installed(void) { return false; }
+esp_err_t app_event_post(app_event_id_t evt,const void *p,size_t n)
 { (void)evt;(void)p;(void)n;return ESP_OK; }
 static uint32_t scratch_maximum=16;
 static unsigned scratch_sets,direct_sets;
@@ -111,11 +105,13 @@ static bool direct_enabled,direct_active;
 void app_frame_scratch_status_get(app_frame_scratch_status_t *out){memset(out,0xff,sizeof(*out));out->max_rows=scratch_maximum;}
 esp_err_t app_frame_scratch_max_rows_set(uint32_t rows){scratch_sets++;if(rows!=8&&rows!=16&&rows!=32)return ESP_ERR_INVALID_ARG;scratch_maximum=rows;return ESP_OK;}
 void app_frame_scratch_free(void *ptr){free(ptr);}
-static void bsp_display_direct_enabled_set(bool enabled){direct_sets++;direct_enabled=enabled;}
-static bool bsp_display_direct_enabled_get(void){return direct_enabled;}
-static bool bsp_display_direct_active_get(void){return direct_active;}
-#include "console_under_test.h"
+void bsp_display_direct_enabled_set(bool enabled){direct_sets++;direct_enabled=enabled;}
+bool bsp_display_direct_enabled_get(void){return direct_enabled;}
+bool bsp_display_direct_active_get(void){return direct_active;}
 
+
+int svc_settings_lock_timeout_get(void) { return 0; }
+esp_err_t svc_settings_lock_timeout_set(int seconds) {(void)seconds;return ESP_OK;}
 static void clear_output(void)
 { sent_len=0;captured_text[0]=0;writes=zero_writes=short_writes=0;always_zero=false;largest_write=0;now_us=0; }
 int main(void)
