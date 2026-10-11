@@ -242,3 +242,7 @@ set_tests_properties(ui_tests PROPERTIES WORKING_DIRECTORY "${REPO}" TIMEOUT 120
 add_test(NAME ui_font_coverage COMMAND ui_tests)
 set_tests_properties(ui_font_coverage PROPERTIES ENVIRONMENT "EEBADGE_UI_TEST=fonts" WORKING_DIRECTORY "${REPO}")
 add_subdirectory(svc/apps)
+include("${CMAKE_CURRENT_LIST_DIR}/svc/CMakeLists-bsp.txt")
+add_subdirectory(tinyrt_port)
+add_subdirectory(eegf)
+add_subdirectory(review)
