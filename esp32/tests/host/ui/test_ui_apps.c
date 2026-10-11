@@ -1,3 +1,4 @@
+#include "svc_settings.h"
 #include "apps/ui_app_draw.h"
 #include "tinyrt_gfx.h"
 #include "test_navigation.h"

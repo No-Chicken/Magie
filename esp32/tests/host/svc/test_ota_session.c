@@ -1,3 +1,4 @@
+#include "esp_crc.h"
 #include "fake_ota.h"
 #include "svc_ota_wire.h"
 #include "svc_ota_transport.h"
