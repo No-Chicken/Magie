@@ -45,7 +45,7 @@ python tools/cli/assets.py push cat.gif --name cat
 | `dev/` | `idf.cmd`：ESP-IDF 构建入口（激活 EIM、UTF-8）；`serial_capture.ps1`：复位并抓启动日志 |
 | `docs/` | 应用安装、OTA 通道、开发者发布说明 |
 | `tests/` | 主机单元测试：`python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"` |
-| `ui_tests/` | LVGL 主机界面测试：`tools\ui_tests\run.cmd` |
+| `../tests/host/` | 统一主机测试：`tests\host\run.cmd` |
 | `simulator/` | Windows 桌面仿真替身 |
 
 改 `components/ble_ota/include/ble_ota.h` 的协议常量时，同步改 `internal/ble_ota_proto.py`。

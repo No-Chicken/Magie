@@ -6,7 +6,7 @@ commit `f2dce4122837a525c0b93ac95444d2370748e1f5` and encoder versions.
 `main-eegf.provenance.json` records SHA-256 and length for all 15 source files,
 including the source GIF and manifest, which the upstream fixture list omits.
 
-Run `esp32/tests/integration/eegf-conformance.test.ps1` from PowerShell.
+Run `esp32/tests/host/run.cmd` from PowerShell.
 It needs the existing Python Pillow/NumPy packages and the same CMake/MinGW
 host toolchain as the other firmware integration tests. It installs nothing
 and accesses no device. Build outputs stay under `esp32/.cache/`.

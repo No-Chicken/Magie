@@ -69,5 +69,5 @@ S3 使用 3 MiB 双槽，S31 使用 3.5 MiB 双槽；升级 `.bin` 无需修改�
 
 ## 验证
 
-主机：`tools/ui_tests/run.cmd`、`python -m unittest discover -s tools/tests -p test_ota_transports.py`、BLE 配对回归。Windows 仿真截图包含 Settings、BLE/USB 选择、USB 等待与版本详情页；仿真不能替代硬件验签、断连与重启测试。
+主机：`tests/host/run.cmd`、`python -m unittest discover -s tools/tests -p test_ota_transports.py`、BLE 配对回归。Windows 仿真截图包含 Settings、BLE/USB 选择、USB 等待与版本详情页；仿真不能替代硬件验签、断连与重启测试。
 

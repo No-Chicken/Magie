@@ -1836,7 +1836,7 @@ Expected: 构建成功。然后还原（本任务不烧录，Task 7 再开）：
 
 - [ ] **Step 5: 主机回归不受影响**
 
-Run: `cmd /c tools\ui_tests\run.cmd`
+Run: `cmd /c tests\host\run.cmd`
 Expected: 与改动前相同，全部通过（UI 未改动；此步确认公共头变更未破坏主机测试构建）。
 
 - [ ] **Step 6: Commit**

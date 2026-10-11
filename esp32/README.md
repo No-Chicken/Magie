@@ -16,7 +16,7 @@
 | 素材目录 / bank 格式 | [components/asset_store/README.md](components/asset_store/README.md)、[components/gif_player/README.md](components/gif_player/README.md) |
 | 应用大厅、应用安装与交付 | [tools/docs/APPS_TESTING.md](tools/docs/APPS_TESTING.md)、[tools/docs/TINYRT_DEVELOPER_RELEASE.md](tools/docs/TINYRT_DEVELOPER_RELEASE.md) |
 | BLE / USB 双通道与容量 | [tools/docs/OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md) |
-| 主机测试 / Windows 仿真 | [tools/ui_tests/README.md](tools/ui_tests/README.md)、[tests/tinyrt/README.md](tests/tinyrt/README.md)、[tools/simulator/README.md](tools/simulator/README.md) |
+| 主机测试 / Windows 仿真 | [tests/host/README.md](tests/host/README.md)、[tools/simulator/README.md](tools/simulator/README.md) |
 
 ## 目录结构
 
@@ -137,11 +137,10 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 - **开发选项**：`CONFIG_TINYRT_TEST_CONSOLE`（USB 测试控制台）与 `CONFIG_TINYRT_PERFORMANCE`（性能计数）默认关闭，产品构建不含。
 - **文档**：说明当前行为与约束，不写过程记录。计划、实验与验收报告放本地 `docs/superpowers/`、`docs/plans/`、`docs/reports/`（已忽略），结论落到代码注释或本文档。
 - **i18n**：唯一数据源是 [strings.csv](components/ui/i18n/strings.csv)，构建时生成 `common/lv_i18n.h/.c`（不提交）；改词条后 18/24/28/36/48 五个字号的 CJK 字体子集须同批重新生成，步骤见 [tools/codegen/generate_ui_fonts.ps1](tools/codegen/generate_ui_fonts.ps1)。
-- **测试**：改 UI / 服务后运行 `tools\ui_tests\run.cmd`；Python 工具测试 `python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"`。主机测试通过不代表板上验证完成。
+- **测试**：改 UI / 服务后运行 `tests\host\run.cmd`；Python 工具测试 `python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"`。主机测试通过不代表板上验证完成。
 
 ## 待办
 
 - 字体视觉：中英文字体、字重与混排基线尚未定稿；更换后同批重新生成字号子集并核查 OTA 余量。
 - 摇一摇、电源键短按尚未绑定功能（事件已发布）；S3 V1 的电源键读取支路需换 MOS 管后才能读到。
 - `storage` 只有 first-fit 回收没有整理，碎片严重时再评估 LittleFS。
-- 主机测试大量通过"抠取生产源码文本"编译（`extract*.py`、`file(READ ...)`），重构时容易误伤，后续改为直接链接真实目标文件。

@@ -205,7 +205,7 @@ KV 变化先留在实例 RAM，普通保存尝试按 manager 全局五秒合并�
 python -X utf8 -m unittest discover -s tools/tests -p test_apps_push.py -v
 ```
 
-真实 LVGL 测试覆盖中央卡片滑动与点击、加号、配对码、进度/验包/成功/失败、停止失败重试、超时、充电不抢页、返回及反复重进。`tests/tinyrt/service_review` 覆盖包专用接收窗口与服务所有权；`tools/ui_tests` 的 BLE stop 测试覆盖 host 停止失败和 deinit 失败后的清理重试。主机测试替换射频/存储服务，不代表硬件验收。
+真实 LVGL 测试覆盖中央卡片滑动与点击、加号、配对码、进度/验包/成功/失败、停止失败重试、超时、充电不抢页、返回及反复重进。`tests/host/svc/apps` 覆盖包专用接收窗口与服务所有权；`tests/host/ble` 的 BLE stop 测试覆盖 host 停止失败和 deinit 失败后的清理重试。主机测试替换射频/存储服务，不代表硬件验收。
 
 板测使用真实 `apps_push.py` 进程与 Windows BLE。开发固件可开启 `CONFIG_TINYRT_TEST_CONSOLE`：`APP_TEST_HALL/ADD/OPEN` 将动作交给 LVGL 任务，`ADD/OPEN` 执行与按钮相同的回调；`APP_TEST_UI/STATUS/FRAME` 用于观察。串口仅用于测试导航和日志，应用字节走真实蓝牙；这不等于人工手指触摸或摄像头屏幕验收。生产默认关闭该控制台。
 
