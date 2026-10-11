@@ -7,7 +7,7 @@ endif()
 
 idf_component_register(
     # One file per peripheral, plus bsp_i2c.c for the bus they share.
-    SRCS "bsp_i2c.c" "bsp_display.c" "bsp_button.c" "bsp_pmic.cpp" "bsp_audio.c"
+    SRCS "bsp_i2c.c" "bsp_display.c" "bsp_display_direct.c" "bsp_button.c" "bsp_pmic.cpp" "bsp_audio.c"
          "bsp_rtc.c" "bsp_imu.c" "bsp_app_storage.c" "bsp_power.c" "bsp_haptic.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "." "boards"

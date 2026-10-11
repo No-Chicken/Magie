@@ -9,17 +9,13 @@
 #include "src/display/lv_display_private.h"
 #include "bsp_display.h"
 
-#define BSP_LCD_TEAR_TE_SYNC 0
-#define BOARD_LCD_ROUND 1
-#define MALLOC_CAP_SPIRAM 1
-#define MALLOC_CAP_8BIT 2
-#define pdPASS 1
-#define portMAX_DELAY UINT32_MAX
-#define pdMS_TO_TICKS(x) (x)
-typedef struct { int available; } StaticSemaphore_t;
-typedef StaticSemaphore_t *SemaphoreHandle_t;
-typedef void *TaskHandle_t;
-static lv_display_t *s_bsp_display;
+#include "bsp_display_direct.h"
+#include "esp_lv_adapter.h"
+#include "esp_memory_utils.h"
+#include "esp_heap_caps.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+lv_display_t *s_bsp_display;
 static lv_display_t *test_display;
 static bool task_fail, semaphore_fail, begin_fail, end_fail, dma_fail;
 static bool adapter_active;
@@ -31,58 +27,58 @@ static bool running_sender;
 static const void *last_pixels;
 static int last_x,last_y,last_width,last_rows;
 
-static SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *storage)
+SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *storage)
 {
     if(semaphore_fail)return NULL;
-    storage->available=0;
+    (*(int *)storage)=0;
     if(!request_sem)request_sem=storage;else done_sem=storage;
     return storage;
 }
-static int xTaskCreateWithCaps(void (*entry)(void *),const char *name,unsigned stack,
+int xTaskCreateWithCaps(void (*entry)(void *),const char *name,unsigned stack,
                               void *arg,unsigned priority,TaskHandle_t *handle,unsigned caps)
 {
     (void)name;(void)stack;(void)arg;(void)priority;(void)caps;
     if(task_fail)return 0;
     sender_entry=entry;*handle=(void *)entry;return pdPASS;
 }
-static int xSemaphoreGive(SemaphoreHandle_t sem)
+int xSemaphoreGive(SemaphoreHandle_t sem)
 {
-    assert(sem && !sem->available);sem->available=1;return 1;
+    assert(sem && !(*(int *)sem));(*(int *)sem)=1;return 1;
 }
-static int xSemaphoreTake(SemaphoreHandle_t sem,uint32_t timeout)
+int xSemaphoreTake(SemaphoreHandle_t sem,uint32_t timeout)
 {
     assert(timeout==portMAX_DELAY);
-    if(sem==request_sem && running_sender && !sem->available)longjmp(sender_return,1);
+    if(sem==request_sem && running_sender && !(*(int *)sem))longjmp(sender_return,1);
     if(sem==done_sem) {
         done_waits++;
         assert(lv_timer_get_paused(test_display->refr_timer));
-        if(!sem->available) {
-            assert(request_sem->available && sender_entry);
+        if(!(*(int *)sem)) {
+            assert((*(int *)request_sem) && sender_entry);
             running_sender=true;
             if(!setjmp(sender_return))sender_entry(NULL);
             running_sender=false;
         }
     }
-    assert(sem->available);sem->available=0;return 1;
+    assert((*(int *)sem));(*(int *)sem)=0;return 1;
 }
-static void vTaskDelay(unsigned ticks)
+void vTaskDelay(unsigned ticks)
 {
     assert(ticks==1 && test_display->flushing);
     assert(lv_timer_get_paused(test_display->refr_timer));
     delay_calls++;test_display->flushing=0;
 }
-static bool esp_ptr_internal(const void *pixels) { return pixels!=NULL; }
-static bool esp_ptr_dma_capable(const void *pixels) { return pixels!=NULL; }
-static esp_err_t esp_lv_adapter_set_dummy_draw(lv_display_t *display,bool enabled)
+bool esp_ptr_internal(const void *pixels) { return pixels!=NULL; }
+bool esp_ptr_dma_capable(const void *pixels) { return pixels!=NULL; }
+esp_err_t esp_lv_adapter_set_dummy_draw(lv_display_t *display,bool enabled)
 {
     assert(display==test_display && lv_timer_get_paused(display->refr_timer));
     assert(!display->flushing);
     if(enabled && begin_fail)return ESP_FAIL;
     if(!enabled && end_fail)return ESP_FAIL;
-    if(!enabled)assert(!request_sem->available && !done_sem->available);
+    if(!enabled)assert(!(*(int *)request_sem) && !(*(int *)done_sem));
     adapter_active=enabled;return ESP_OK;
 }
-static esp_err_t esp_lv_adapter_dummy_draw_blit(lv_display_t *display,int x,int y,
+esp_err_t esp_lv_adapter_dummy_draw_blit(lv_display_t *display,int x,int y,
                                                int x2,int y2,const void *pixels,bool wait)
 {
     assert(display==test_display && adapter_active && running_sender && wait);
@@ -91,7 +87,7 @@ static esp_err_t esp_lv_adapter_dummy_draw_blit(lv_display_t *display,int x,int 
     return dma_fail?ESP_FAIL:ESP_OK;
 }
 
-#include "bsp_direct_under_test.h"
+
 
 static void reset_sender_creation(void)
 {
