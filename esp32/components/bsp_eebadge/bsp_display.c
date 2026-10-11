@@ -14,9 +14,6 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_co5300.h"
-#if CONFIG_EEBADGE_TOUCH_CST9217
-#include "esp_lcd_touch_cst9217.h"
-#endif
 #if CONFIG_EEBADGE_TOUCH_CST820
 #include "esp_lcd_touch_cst816s.h"
 #endif
@@ -439,9 +436,7 @@ static esp_err_t bsp_touch_init(void)
     };
     esp_lcd_panel_io_handle_t tp_io_handle = NULL;
 
-#if CONFIG_EEBADGE_TOUCH_CST9217
-    esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST9217_CONFIG();
-#elif CONFIG_EEBADGE_TOUCH_CST820
+#if CONFIG_EEBADGE_TOUCH_CST820
     /* CST820 的寄存器与 CST816 系列兼容。 */
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST816S_CONFIG();
 #else
@@ -451,11 +446,7 @@ static esp_err_t bsp_touch_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(bsp_priv_i2c_bus(), &tp_io_config, &tp_io_handle),
                         TAG, "touch panel io failed");
 
-#if CONFIG_EEBADGE_TOUCH_CST9217
-    return esp_lcd_touch_new_i2c_cst9217(tp_io_handle, &tp_cfg, &s_tp_handle);
-#else
     return esp_lcd_touch_new_i2c_cst816s(tp_io_handle, &tp_cfg, &s_tp_handle);
-#endif
 }
 #endif /* CONFIG_EEBADGE_HAS_TOUCH */
 

@@ -9,8 +9,6 @@
 
 #if defined(CONFIG_EEBADGE_BOARD_EEBADGE_S31_V2)
 #include "eebadge_s31_v2/board.h"
-#elif defined(CONFIG_EEBADGE_BOARD_EEBADGE_S3)
-#include "eebadge_s3/board.h"
 #elif defined(CONFIG_EEBADGE_BOARD_EEBADGE_V1)
 #include "eebadge_v1/board.h"
 #else

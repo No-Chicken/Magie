@@ -31,7 +31,7 @@ cd C:\projects\program\lv_sim_win
 1. 从本目录读取 `README.md` 和固件的 `AGENTS.md`、`components/ui/README.md`。
 2. 直接编辑 `C:\projects\Git_Projects\EEBadge\esp32\components\ui` 的页面、公共组件或字体。不要在 Windows 工程里复制或重写页面。
 3. 执行 `build-eebadge.ps1 -Capture`，查看目标页面截图，迭代修改。
-4. 回到固件工程使用 `build_utf8.bat build` 与 `tools/ui_tests/run.cmd` 检查。桌面编译通过不等同于硬件已验证。
+4. 回到固件工程使用 `tools\dev\idf.cmd -B build-s31-v2 build` 与 `tools/ui_tests/run.cmd` 检查。桌面编译通过不等同于硬件已验证。
 
 `EEBadge.props` 包含现有页面组的源列表。新增目录/页面时同时检查固件 `components/ui/CMakeLists.txt` 与此属性文件。`build-eebadge.ps1` 使用固件同一生成器从 `strings.csv` 更新 `common/lv_i18n.*`；生成结果不手改。修改 CJK 词条后必须按固件文档更新全部字号子集。
 

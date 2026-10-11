@@ -1,6 +1,5 @@
-description: Board Support Package for the EEBadge (Waveshare ESP32-S3-Touch-AMOLED-1.75
-  hardware). Self-written; brings up the CO5300 AMOLED panel and CST9217 touch
-  without depending on the Waveshare BSP.
+description: Board Support Package for EEBadge V1 (ESP32-S3) and S31 V2 (ESP32-S31).
+  Brings up the CO5300 AMOLED panel, CST820 touch and the on-board peripherals.
 version: 1.0.0
 dependencies:
   idf: '>=5.5'
@@ -8,10 +7,7 @@ dependencies:
   espressif/esp_lcd_co5300: '^2.1.0'
   espressif/esp_lvgl_adapter: '~0.6'
   espressif/esp_lcd_touch: '^1.1.0'
-  # esp_lcd_touch_cst9217 (eebadge_s3 profile) is a LOCAL component under
-  # components/, so it is auto-discovered and must not be listed here.
-  #
-  # CST820 (eebadge_v1) is register-compatible with the CST816 family and is
+  # CST820 is register-compatible with the CST816 family and is
   # driven by the official CST816S component. No esp_lcd_touch_cst820 component
   # exists in the registry.
   espressif/esp_lcd_touch_cst816s: '^1.1.1'

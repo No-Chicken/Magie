@@ -1,11 +1,10 @@
 /*
  * app_bridge：业务任务与 UI 共享的数据类型和通信接口，不依赖 LVGL 或 BSP。
  *
- * 1. UI 队列：按序传递不可合并的数据；当前无业务生产者或 UI 消费者。
- *    接入时由 LVGL 定时器消费，并明确队列满时的重试或丢弃策略。
- * 2. esp_event：广播离散状态变化；handler 在 event loop 任务执行，访问
- *    LVGL 前必须取得显示锁。
- * 3. 最新值快照：生产者覆盖发布，消费者按需读取，允许跳过中间采样。
+ * - 事件总线（esp_event）：广播离散状态变化；handler 在 event loop 任务执行，
+ *   访问 LVGL 前必须取得显示锁。
+ * - 最新值快照：生产者覆盖发布，消费者按需读取，允许跳过中间采样。
+ * 需要按序、不可丢的数据流时再加队列，不预留空通道。
  */
 #pragma once
 
@@ -19,38 +18,7 @@
 extern "C" {
 #endif
 
-/* ---------------- 通道 1：UI 数据队列 ----------------
- *
- * 用于业务 -> UI、消费者必须按顺序看到每一个值的数据。这是一个很窄的类别，值得严格
- * 对待，因为队列的代价恰好就是它的保证换来的：它会保存消费者还没赶上的值，所以一个
- * 落后的消费者读到的是越来越旧的数据。
- *
- * 判据是「内容会累积」：收到的一条消息、一行日志、一条聊天记录——第 N 项和第 N+1 项
- * 是两份不同的数据，不是同一个量的新版本，丢一个就少一份内容。持续测量的量（电量、
- * 传感器）该走快照通道；离散状态变化（充电器插入）该走事件总线。进度百分比看着像
- * 适合，其实通常不是——进度条从快照读同样平滑；只有每一步还要触发动作（每收到一个
- * 分片写一次 flash）时，队列才值这个代价。
- */
-
-/**
- * UI 队列的预留消息类型，尚无业务 payload。
- * reserved 保证结构体非空；接入业务时须定义消息类型及对应 payload。
- */
-typedef struct {
-    int32_t reserved;
-} app_ui_msg_t;
-
-/** 投一条 UI 数据消息（业务侧）。不阻塞；满了就丢。 */
-esp_err_t app_ui_post(const app_ui_msg_t *msg);
-
-/**
- * 收一条 UI 数据消息（UI 侧，从 lv_timer 里调）。
- * @param ticks_to_wait  通常传 0，非阻塞排空。
- * @return 取到消息返回 ESP_OK，没有则 ESP_ERR_TIMEOUT。
- */
-esp_err_t app_ui_receive(app_ui_msg_t *msg, uint32_t ticks_to_wait);
-
-/* ---------------- 通道 2：esp_event 广播总线 ---------------- */
+/* ---------------- 事件总线（esp_event） ---------------- */
 
 ESP_EVENT_DECLARE_BASE(APP_EVENTS);
 
@@ -58,7 +26,7 @@ ESP_EVENT_DECLARE_BASE(APP_EVENTS);
 typedef enum {
     APP_EVT_LANG_CHANGED = 1,   /*!< 界面语言已切换 */
     APP_EVT_LOW_BATTERY,        /*!< 电量跌过警告阈值 */
-    /*!< 充电器插入或拔出。走广播而不是队列字段，因为这是离散状态变化，不是值的流：
+    /*!< 充电器插入或拔出。走广播，因为这是离散状态变化，不是值的流：
          UI 想的是换一次图标，而不是每次轮询都被告知同一件事。
          payload 是 app_charging_t。 */
     APP_EVT_CHARGING_CHANGED,
@@ -100,7 +68,7 @@ esp_err_t app_event_post(app_event_id_t id, const void *data, size_t data_size);
 esp_err_t app_event_handler_register(app_event_id_t id,
                                      esp_event_handler_t handler, void *arg);
 
-/* ---------------- 通道 3：最新值快照 ----------------
+/* ---------------- 最新值快照 ----------------
  * app_snapshot_* 只复制内存，不访问硬件总线，可由 LVGL 定时器读取。
  * 互斥等待有超时；ESP_ERR_TIMEOUT 表示本轮未取得数据，消费者可沿用旧值。
  * 持锁区只允许结构体拷贝，不得执行阻塞操作或获取显示锁。
@@ -140,8 +108,8 @@ esp_err_t app_snapshot_motion_get(app_motion_t *out);
 /**
  * 最新的电量读数。
  *
- * 放这条通道而不是 UI 队列，因为只有最新值有意义：状态栏画的是「现在」，三次轮询前
- * 的百分比没有任何消费者想补看。
+ * 用快照是因为只有最新值有意义：状态栏画的是「现在」，三次轮询前的百分比没有
+ * 消费者想补看。
  *
  * 这里只有百分比。PMIC 其余的状态分得很干净：充电器插拔是离散变化
  * （APP_EVT_CHARGING_CHANGED），电池页想要的细节——毫伏、充电阶段——按需通过
@@ -168,7 +136,7 @@ esp_err_t app_snapshot_battery_get(app_battery_t *out);
 
 /* ---------------- 生命周期 ---------------- */
 
-/** 创建 UI 队列、快照锁和默认 esp_event loop。幂等。 */
+/** 创建快照锁和默认 esp_event loop。幂等。 */
 esp_err_t app_bridge_init(void);
 
 #ifdef __cplusplus

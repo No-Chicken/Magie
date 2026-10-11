@@ -131,16 +131,12 @@ static void command(const char *line, tinyrt_frame_t *frame, svc_apps_snapshot_t
              !strcmp(line, "APP_TEST_REPAIR") || !strcmp(line, "APP_TEST_REPAIR_CONFIRM") ||
              !strcmp(line, "APP_TEST_REPAIR_CANCEL") || !strcmp(line, "APP_TEST_HOME") ||
              !strcmp(line, "APP_TEST_PANEL") || !strcmp(line, "APP_TEST_TRANSFER") ||
-             !strcmp(line, "APP_TEST_CANCEL_TRANSFER") || !strcmp(line, "APP_TEST_HALL_ROUND") ||
-             !strcmp(line, "APP_TEST_HALL_SQUARE") || !strcmp(line, "APP_TEST_HALL_BENCH_ROUND") ||
-             !strcmp(line, "APP_TEST_HALL_BENCH_SQUARE")) {
+             !strcmp(line, "APP_TEST_CANCEL_TRANSFER")) {
         int action = !strcmp(line, "APP_TEST_HALL") ? 0 : !strcmp(line, "APP_TEST_ADD") ? 1 :
                      !strcmp(line, "APP_TEST_OPEN") ? 2 : !strcmp(line, "APP_TEST_UI") ? 3 :
                      !strcmp(line, "APP_TEST_REPAIR") ? 4 : !strcmp(line, "APP_TEST_REPAIR_CONFIRM") ? 5 :
                      !strcmp(line, "APP_TEST_REPAIR_CANCEL") ? 6 : !strcmp(line, "APP_TEST_HOME") ? 7 :
-                     !strcmp(line, "APP_TEST_PANEL") ? 8 : !strcmp(line, "APP_TEST_TRANSFER") ? 9 : !strcmp(line, "APP_TEST_CANCEL_TRANSFER") ? 10 :
-                     !strcmp(line, "APP_TEST_HALL_ROUND") ? 11 : !strcmp(line, "APP_TEST_HALL_SQUARE") ? 12 :
-                     !strcmp(line, "APP_TEST_HALL_BENCH_ROUND") ? 13 : 14;
+                     !strcmp(line, "APP_TEST_PANEL") ? 8 : !strcmp(line, "APP_TEST_TRANSFER") ? 9 : 10;
         diagnostic_reply("APP_TEST UI queued=%d err=%d\n", action, app_event_post(APP_EVT_TEST_APPS, &action, sizeof(action)));
     }
     else if (!strcmp(line,"APP_TEST_DIRECT 0") || !strcmp(line,"APP_TEST_DIRECT 1")) {

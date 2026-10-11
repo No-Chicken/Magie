@@ -87,10 +87,6 @@ void lv_lib_pm_pop_dir(lv_lib_pm_dir_t dir);
 /** lv_lib_pm_pop() 能跳到某处（返回栈非空）时为 true。 */
 bool lv_lib_pm_can_pop(void);
 
-/** 切到下一个 / 上一个已注册页面（循环，带动画）。 */
-void lv_lib_pm_next(void);
-void lv_lib_pm_prev(void);
-
 /** 当前显示页面的名字，没有则 NULL。 */
 const char *lv_lib_pm_current(void);
 

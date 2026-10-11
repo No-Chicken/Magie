@@ -189,7 +189,7 @@ static void imu_task(void *arg)
 
         const uint32_t t = now_ms();
 
-        /* 通道 3：给此刻正在画的人用的「最新值优先」快照。 */
+        /* 最新值快照：给此刻正在画的人用。 */
         const app_motion_t m = {
             .accel_x = s.accel_x, .accel_y = s.accel_y, .accel_z = s.accel_z,
             .gyro_x  = s.gyro_x,  .gyro_y  = s.gyro_y,  .gyro_z  = s.gyro_z,
@@ -197,7 +197,7 @@ static void imu_task(void *arg)
         };
         app_snapshot_motion_publish(&m);
 
-        /* 通道 2：那个离散手势。 */
+        /* 事件总线：离散的摇动手势。 */
         if (shake_detect(&s, t)) {
             ESP_LOGI(TAG, "shake");
             app_event_post(APP_EVT_SHAKE, NULL, 0);

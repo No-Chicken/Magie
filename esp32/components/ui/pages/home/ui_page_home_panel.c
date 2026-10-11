@@ -33,11 +33,9 @@
 #define BATTERY_LOW_PERCENT (25)         /* 低于此值转红报警 */
 #define CHARGE_ANIM_MS      (250)        /* 充电动画每档停留时长 */
 
-/* 电量 label 由业务队列驱动更新；背板要在拖动时切换不透明度；电量图标要按档位
-   和充电状态换字形/颜色。滑块在打开面板时同步，以反映其它页面恢复的默认值。 */
+/* 电量 label 由快照驱动更新；电量图标要按档位和充电状态换字形/颜色。滑块在打开面板时同步，以反映其它页面恢复的默认值。 */
 static lv_obj_t   *s_battery_label;
 static lv_obj_t   *s_battery_icon;
-static lv_obj_t   *s_glass;
 static lv_obj_t   *s_brightness_slider;
 static lv_obj_t   *s_volume_slider;
 static lv_timer_t *s_charge_timer;
@@ -265,7 +263,6 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
     s_open_transfer = open_transfer;
 
     lv_obj_t *glass = lv_obj_create(content);
-    s_glass = glass;
     lv_obj_set_size(glass, PANEL_SIZE, PANEL_SIZE);
     lv_obj_set_align(glass, LV_ALIGN_CENTER);
     lv_obj_remove_flag(glass, LV_OBJ_FLAG_SCROLLABLE);
@@ -360,19 +357,6 @@ void ui_page_home_panel_set_charging(bool charging)
     battery_icon_refresh();
 }
 
-void ui_page_home_panel_set_blur(bool on)
-{
-    if (!s_glass) {
-        return;
-    }
-    /* 只在真的要变时写：lv_obj_set_style_bg_opa() 会 invalidate 背板整块区域，
-       而这个函数是从 sheet 的 SCROLL 回调里来的，跟手时每帧都到。 */
-    lv_opa_t want = on ? PANEL_BG_OPA : LV_OPA_COVER;
-    if (lv_obj_get_style_bg_opa(s_glass, LV_PART_MAIN) != want) {
-        lv_obj_set_style_bg_opa(s_glass, want, LV_PART_MAIN);
-    }
-}
-
 void ui_page_home_panel_sync_settings(void)
 {
     /* set_value 不发 VALUE_CHANGED，不会把同步操作当作用户拖动再写一次。 */
@@ -398,7 +382,6 @@ void ui_page_home_panel_reset(void)
     s_battery_label = NULL;
     s_battery_rendered = false;
     s_battery_icon = NULL;
-    s_glass = NULL;
     s_brightness_slider = NULL;
     s_volume_slider = NULL;
 }

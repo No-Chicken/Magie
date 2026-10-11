@@ -124,23 +124,6 @@ esp_err_t svc_assets_delete(uint16_t index);
  */
 esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t n);
 
-/** 存储用量快照。给设置页显示「还能放多少」。 */
-typedef struct {
-    uint32_t total;         /*!< storage 分区总字节 */
-    uint32_t free_total;    /*!< 所有空洞加尾部剩余的总和 */
-    uint32_t free_largest;  /*!< 最大的一块连续空闲 = 现在最多能收多大的素材 */
-    uint16_t used_slots;
-    uint16_t max_slots;
-} svc_assets_capacity_t;
-
-/**
- * @brief 读存储用量。纯内存计算（遍历 16 个 slot），可从 LVGL 定时器里调。
- *
- * free_total 和 free_largest 差得多就说明碎片化了 —— 显示时该以 free_largest
- * 为准（「最大可放 X」），因为那才是下一次传输真正的上限。
- */
-esp_err_t svc_assets_capacity_get(svc_assets_capacity_t *out);
-
 #ifdef __cplusplus
 }
 #endif

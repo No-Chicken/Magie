@@ -479,22 +479,3 @@ esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t n)
     return delete_unlock_and_notify(err);
 }
 
-esp_err_t svc_assets_capacity_get(svc_assets_capacity_t *out)
-{
-    if (out == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (!ensure_ready()) {
-        return ESP_ERR_NO_MEM;
-    }
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    *out = (svc_assets_capacity_t){
-        .total        = asset_store_total_bytes(),
-        .free_total   = asset_store_free_bytes(),
-        .free_largest = asset_store_largest_free_block(),
-        .used_slots   = asset_store_get()->count,
-        .max_slots    = ASSET_STORE_MAX_SLOTS,
-    };
-    xSemaphoreGive(s_lock);
-    return ESP_OK;
-}

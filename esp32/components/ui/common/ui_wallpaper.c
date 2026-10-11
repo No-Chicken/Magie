@@ -174,11 +174,6 @@ uint16_t ui_wallpaper_invalidate(void)
     return ui_wallpaper_load();
 }
 
-uint16_t ui_wallpaper_count(void)
-{
-    return s_count;
-}
-
 const lv_image_dsc_t *ui_wallpaper_at(uint16_t idx)
 {
     if (idx >= s_count) {

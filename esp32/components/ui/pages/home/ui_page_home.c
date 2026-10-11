@@ -145,17 +145,6 @@ static lv_obj_t *s_img_a;
 static lv_obj_t *s_img_b;
 static bool      s_sliding;
 
-/* 本页自己删的那次，广播回来时要跳过一遍。
-
-   svc_assets_delete() 会广播 APP_EVT_ASSETS_CHANGED —— 它必须广播，因为删除的
-   调用方不一定是本页。但本页删完是同步重建的（那条路知道 victim 编号，能停在正确
-   位置），于是紧接着的广播会让它再重建一次：白付两三张图约 150 ms 的解码，屏幕
-   上是一次说不清原因的停顿。
-
-   一次性标志而不是「比较张数」之类的推断：那类判断在「删一张同时又收到一张」时会
-   得出错的结论。 */
-static bool      s_skip_next_assets_notify;
-
 static uint16_t wrap_next(uint16_t idx)
 {
     return (uint16_t)((idx + 1u) % s_wp_count);
@@ -358,44 +347,6 @@ static void rebuild_wallpapers(uint16_t want_idx)
     }
 }
 
-/* ---------------- 删除入口（产品需求 3：只要接口可调用） ---------------- */
-
-uint16_t ui_page_home_wallpaper_index(void)
-{
-    return s_wallpaper_idx;
-}
-
-esp_err_t ui_page_home_delete_current_wallpaper(void)
-{
-    /* s_img_a 是「在首页上且有壁纸在显示」的判据：0 张时 build_wallpapers 直接
-       返回，两个 image 都没建。 */
-    if (!s_img_a) {
-        return ESP_ERR_NOT_FOUND;
-    }
-    /* 动画进行中不删：s_wallpaper_idx 已经指向目标那张，而屏幕上还是旧的 ——
-       此刻「当前这张」是哪张说不清楚。等 250 ms 的事。 */
-    if (s_sliding) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    uint16_t victim = s_wallpaper_idx;
-
-    /* 删除前设置一次性通知标志，避免本地同步重建后再被目录事件重复刷新。
-       生产事件由 event loop 分发；标志与页面状态均在显示锁下访问。 */
-    s_skip_next_assets_notify = true;
-    esp_err_t err = svc_assets_delete_nth_of_kind(ASSET_KIND_IMAGE, victim);
-    if (err != ESP_OK) {
-        /* 没删成也就没广播，标志得自己收回来，否则下一次真的「素材变了」会被吃掉。 */
-        s_skip_next_assets_notify = false;
-        ESP_LOGW(TAG, "delete #%u failed: %s", victim, esp_err_to_name(err));
-        return err;
-    }
-
-    rebuild_wallpapers(victim);
-    ESP_LOGI(TAG, "wallpaper #%u deleted, %u left", victim, s_wp_count);
-    return ESP_OK;
-}
-
 /* 长按抽屉视口执行用户映射（默认进入 GIF）。
    抽屉打开或拖动中不触发；视口覆盖 screen，长按回调须挂在视口上。 */
 static void long_press_cb(lv_event_t *e)
@@ -526,7 +477,6 @@ static void destroy(void)
     s_img_a = NULL;
     s_img_b = NULL;
     s_sliding = false;
-    s_skip_next_assets_notify = false;
     /* 解好的壁纸**不**在这里释放：它们是常驻的，下次建首页 ui_wallpaper_load()
        直接复用（否则每次从 GIF 页返回都要重解约 150 ms）。1.27 MB 常占，换的是
        首页进出零解码。真要换图的路径是显式的 unload + load。 */
@@ -579,17 +529,12 @@ static void on_notify(int id, const void *data)
             ui_asset_picker_assets_changed();
             return;
         }
-        /* 蓝牙传进来一张新壁纸（或删掉了一张）。和删除路径要做的事完全一样，
-           复用同一个重建函数。停在原编号：新素材追加在末尾，用户眼前那张编号
+        /* 蓝牙传进来一张新壁纸（或删掉了一张）：复用壁纸重建函数。停在原编号：新素材追加在末尾，用户眼前那张编号
            没变；而它自己会处理「0 张 -> 刚传进第一张」（那时 s_img_a 是 NULL，
            重建后就有了）。
 
            动画进行中不重建：两个 image 正被 lv_anim 平移，删掉它们等于让动画写
            野指针。跳过这一次，等下次进首页 build 时会读到新目录。 */
-        if (s_skip_next_assets_notify) {
-            s_skip_next_assets_notify = false;   /* 本页刚删的那次，已经重建过了 */
-            return;
-        }
         if (!s_sliding) {
             rebuild_wallpapers(s_wallpaper_idx);
         }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""应用：构建打包、蓝牙安装、查询与卸载。设备先在“应用大厅”点右上角 +。
+"""应用：构建打包、蓝牙安装、查询与卸载。设备先在“应用大厅”点末尾“添加”卡。
 
     # 安装现成的签名包（首次连接会提示输入设备六位码）
     python tools/cli/app.py path/to/app.trpkg
@@ -72,7 +72,7 @@ def build(argv):
             raise SystemExit('构建/打包失败。')
     print(f'\n应用包：{package}（v{manifest["version"]}，{AOT_TARGET[args.target]}）')
     if args.install:
-        input('请在吧唧“应用大厅”点右上角 +，停在等待页后按回车继续…')
+        input('请在吧唧“应用大厅”点末尾“添加”卡，停在等待页后按回车继续…')
         return install([str(package)] + (['--address', args.address] if args.address else []))
     return 0
 

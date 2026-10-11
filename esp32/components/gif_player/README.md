@@ -9,7 +9,7 @@
 
 **两层都不碰 LVGL、不起任务、不装定时器。** 播放层是个纯状态机，「什么时候解下
 一帧」由调用方决定 —— 时序策略（按 delay 定时、纠偏、丢帧）留在前端。参考实现
-在 `components/ui/pages/ui_page_gif.c`。
+在 `components/ui/pages/gif/ui_page_gif.c`。
 
 格式层单独拆出来是为了将来写蓝牙接收那一侧：它往分区里写 bank，只需要
 `gif_bank.h` 一个头文件，不必把解码器和 UI 整条树拖进去。

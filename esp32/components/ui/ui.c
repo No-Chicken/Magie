@@ -43,7 +43,6 @@ static uint32_t s_last_idle_exemption;
 #if CONFIG_TINYRT_TEST_CONSOLE
 static int s_test_apps_action = -1;
 extern void ui_menu_apps_test_action(bool adding);
-extern void ui_menu_apps_test_compare(int action);
 extern esp_err_t ui_page_app_install_test_action(int action);
 #endif
 
@@ -120,7 +119,7 @@ static void ui_apply_charging(void)
     }
 }
 
-/* 通道 3：读最新的变量快照，喂给面板。 */
+/* 读最新值快照，喂给面板。 */
 static void ui_poll_timer(lv_timer_t *t)
 {
     if (t) lv_timer_set_period(t, ui_page_home_is_locked() ? 250 : 50);
@@ -148,10 +147,6 @@ static void ui_poll_timer(lv_timer_t *t)
             ESP_LOGI(TAG, "POWER_TEST locked=%d low=%d timeout=%d page=%s",
                      ui_page_home_is_locked(), svc_power_low_power_get(),
                      svc_settings_lock_timeout_get(), lv_lib_pm_current());
-        } else if (action >= 11) {
-            if (!lv_lib_pm_current() || strcmp(lv_lib_pm_current(), "apps")) {
-                lv_lib_pm_goto("apps"); s_test_apps_action = action;
-            } else ui_menu_apps_test_compare(action);
         }
         else if (action == 0) lv_lib_pm_goto("apps");
         else if (action == 1 || action == 2) ui_menu_apps_test_action(action == 1);

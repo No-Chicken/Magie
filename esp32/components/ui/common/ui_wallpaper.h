@@ -50,9 +50,6 @@ void ui_wallpaper_unload(void);
  */
 uint16_t ui_wallpaper_invalidate(void);
 
-/** @brief 能显示的张数（来自目录，不是缓存里有几张）。 */
-uint16_t ui_wallpaper_count(void);
-
 /**
  * @brief 第 idx 张，可直接给 lv_image_set_src()。
  *

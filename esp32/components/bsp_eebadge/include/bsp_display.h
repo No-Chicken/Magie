@@ -27,7 +27,7 @@ typedef enum {
 /**
  * @brief 初始化整个显示栈并启动 LVGL。
  *
- * 拉起 QSPI、CO5300 面板、CST9217 触摸和 LVGL adapter 任务。
+ * 拉起 QSPI、CO5300 面板、CST820 触摸和 LVGL adapter 任务。
  * @return LVGL display 句柄，失败返回 NULL。
  */
 lv_display_t *bsp_display_start(void);

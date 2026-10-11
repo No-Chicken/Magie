@@ -112,7 +112,7 @@ static void pmic_task(void *arg)
             continue;
         }
 
-        /* 通道 2：充电器来了或走了。边沿触发，UI 每次插拔只被告知一次。两个字段都要比，
+        /* 事件总线：充电器来了或走了。边沿触发，UI 每次插拔只被告知一次。两个字段都要比，
            因为充满的电池插着 USB 是 usb_present 真、charging 假，那是另一个图标。
 
            投出栈上局部变量的地址是安全的：esp_event_post 会把 data_size 个字节拷进
@@ -138,7 +138,7 @@ static void pmic_task(void *arg)
             app_event_post(APP_EVT_CHARGING_CHANGED, &chg, sizeof(chg));
         }
 
-        /* 通道 3：状态栏要画的那个数字。轮询在这里是不可替代的——百分比是连续量，PMIC
+        /* 最新值快照：状态栏要画的那个数字。轮询在这里是不可替代的——百分比是连续量，PMIC
            不会为掉了 1% 发中断。即使是 -1（没装电池、只靠 USB 跑）也发布：那是 UI 需要
            和「还没读到」区分开的真实状态。 */
         const app_battery_t batt = {
@@ -149,7 +149,7 @@ static void pmic_task(void *arg)
 
         const int warn_percent = svc_power_battery_warn_percent_get();
         if (st.battery_percent >= 0) {
-            /* 通道 2：那条离散的警告。充电时不发——电量正在往上走，而插着线弹一个
+            /* 事件总线：那条离散的警告。充电时不发——电量正在往上走，而插着线弹一个
                「电量低」是噪音。 */
             if (!st.charging && st.battery_percent <= warn_percent) {
                 if (!warned) {

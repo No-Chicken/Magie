@@ -1,5 +1,9 @@
 /tmp
 
-# AI-generated plans, design notes and reports stay local.
-/docs
+# AI 生成的计划、设计草稿和验证报告只留本地，不进仓库。
+# docs/ 下的协议、数据手册和设计源文件是正式文档，正常提交。
+/docs/superpowers/
+/docs/plans/
+/docs/reports/
+/.superpowers/
 /output

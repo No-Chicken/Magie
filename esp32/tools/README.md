@@ -9,8 +9,8 @@
 | 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
 
-- 默认目标板是 S31（`build-s31-v2/`），`--target s3` 用 `build/`。`flash_all.py` 和 `ota.py` 默认先增量构建，`--skip-build` 直接用已有产物；构建目录需先按 README“构建 / 烧录”配置过一次。
-- OTA 前在设备打开“升级与传图”；USB 需在 设置 → 传输通道 选 USB。素材推送也在“升级与传图”页。装应用前在“应用大厅”点右上角 `+`。
+- 默认目标板是 S31（`build-s31-v2/`），`--target s3` 用 `build/`。`flash_all.py` 和 `ota.py` 默认先增量构建，`--skip-build` 直接用已有产物；构建目录需先按 [README](../README.md#构建与烧录) 配置过一次。
+- OTA 前在设备打开“升级与传图”；USB 需在 设置 → 传输通道 选 USB。素材推送也在“升级与传图”页。装应用前在“应用大厅”滑到末尾“添加”卡并点击。
 - 首次蓝牙连接加 `--pair`，按设备显示的六位码配对。
 - 每个脚本 `--help`（`assets.py` / `app.py` 不带参数）查看全部用法。
 
@@ -42,8 +42,8 @@ python tools/cli/assets.py push cat.gif --name cat
 | `cli/` | 四个对外入口 |
 | `internal/` | BLE/USB 协议、OTA 与素材推送、EEGF 编码、应用安装器转接；由 `cli/` 调用 |
 | `codegen/` | 构建期生成器（版本、TinyRT 信任与 AOT profile，由 `components/svc/CMakeLists.txt` 调用）、仿真封面、字库生成 |
-| `dev/` | `serial_capture.ps1`：复位并抓启动日志 |
-| `docs/` | 应用安装、OTA 通道、开发者发布说明；`docs/reports/` 为历史验收记录 |
+| `dev/` | `idf.cmd`：ESP-IDF 构建入口（激活 EIM、UTF-8）；`serial_capture.ps1`：复位并抓启动日志 |
+| `docs/` | 应用安装、OTA 通道、开发者发布说明 |
 | `tests/` | 主机单元测试：`python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"` |
 | `ui_tests/` | LVGL 主机界面测试：`tools\ui_tests\run.cmd` |
 | `simulator/` | Windows 桌面仿真替身 |

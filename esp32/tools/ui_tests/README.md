@@ -4,7 +4,7 @@
 
 ## 运行
 
-先按工程根目录说明使用绝对路径的 `build_utf8.bat build` 准备依赖，再从 esp32 目录执行（需 CMake、Python、Pillow 和 MSVC；脚本自动定位 MSVC 并生成翻译表与 Flappy Bird RGB565 封面）：
+先用 `tools\dev\idf.cmd -B build-s31-v2 build` 构建一次以准备依赖（managed_components），再从 esp32 目录执行（需 CMake、Python、Pillow 和 MSVC；脚本自动定位 MSVC 并生成翻译表与 Flappy Bird RGB565 封面）：
 
 ```powershell
 cmd /c tools\ui_tests\run.cmd

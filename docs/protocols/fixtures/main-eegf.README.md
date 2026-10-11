@@ -14,7 +14,7 @@ and accesses no device. Build outputs stay under `esp32/.cache/`.
 The Python test checks source hashes, all upstream manifest records, canonical
 EEGF layout and padding, per-frame durations, decompressed RGB565 hashes,
 JPEG dimensions, and byte equality against five banks rebuilt by the current
-firmware `tools/eegf.py`. The transparent GIF includes disposal methods 2/3
+firmware `esp32/tools/internal/eegf.py`. The transparent GIF includes disposal methods 2/3
 and three independently recorded composited frame hashes. The 466-pixel bank
 also compares decoded pixel hashes with generated source images.
 

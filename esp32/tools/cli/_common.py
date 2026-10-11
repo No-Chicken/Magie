@@ -40,10 +40,10 @@ def build_firmware(target):
     """Incremental build of an already configured build directory."""
     directory = build_dir(target)
     if not (directory / 'CMakeCache.txt').is_file():
-        raise SystemExit(f'{directory.name}/ 尚未配置。首次构建参数见 README“构建 / 烧录”和 docs/boards/s31-v2.md。')
-    helper = ESP32 / 'build_utf8.bat'
-    if os.name != 'nt' or not helper.is_file():
-        raise SystemExit('一键构建需要 Windows 和 esp32/build_utf8.bat；可先自行构建再加 --skip-build。')
+        raise SystemExit(f'{directory.name}/ 尚未配置。首次构建参数见 esp32/README.md“构建与烧录”和 docs/boards/s31-v2.md。')
+    helper = TOOLS / 'dev' / 'idf.cmd'
+    if os.name != 'nt':
+        raise SystemExit('一键构建需要 Windows（tools/dev/idf.cmd）；可先自行构建再加 --skip-build。')
     command = ['cmd', '/c', str(helper), '-B', directory.name, 'build']
     print('+ ' + ' '.join(command), flush=True)
     if subprocess.call(command, cwd=ESP32):

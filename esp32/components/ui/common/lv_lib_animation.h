@@ -9,9 +9,6 @@
 extern "C" {
 #endif
 
-/** 在 `ms` 毫秒内把一个对象的不透明度从 0 淡入到全不透明。 */
-void lv_lib_anim_fade_in(lv_obj_t *obj, uint32_t ms);
-
 /** 从当前透明度过渡到 opa；替换本库已有透明度动画，不影响位移动画。
  * 完成回调可通过 lv_anim_get_user_data() 取上下文；取消不触发完成回调。
  * 返回 false 表示对象为空或动画分配失败，由调用方决定降级方式。
@@ -21,19 +18,6 @@ bool lv_lib_anim_fade_to(lv_obj_t *obj, lv_opa_t opa, uint32_t ms,
 
 /** 只取消本库的透明度动画，保留当前透明度，不修改控件内容。 */
 void lv_lib_anim_fade_cancel(lv_obj_t *obj);
-
-typedef enum {
-    LV_LIB_ANIM_DIR_LEFT,
-    LV_LIB_ANIM_DIR_RIGHT,
-    LV_LIB_ANIM_DIR_TOP,
-    LV_LIB_ANIM_DIR_BOTTOM,
-} lv_lib_anim_dir_t;
-
-/** 把一个对象从指定的屏幕边缘滑进来，停到它对齐后的位置。 */
-void lv_lib_anim_slide_in(lv_obj_t *obj, lv_lib_anim_dir_t dir, uint32_t ms);
-
-/** 开机时给 `obj` 做淡入；结束时调用 `done_cb`（可为 NULL）。 */
-void lv_lib_anim_startup(lv_obj_t *obj, void (*done_cb)(void));
 
 /** startup 淡入，同步回调 0..100 进度；取消时不调用完成回调。
  * 分配失败遵循 LVGL 的 malloc 断言配置；框架返回 NULL 时返回 false。

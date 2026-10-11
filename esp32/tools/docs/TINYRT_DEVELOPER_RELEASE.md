@@ -36,11 +36,11 @@ SDK固定自建ESP32-S3 wamrc的SHA-256、目标与bounds/stack/loop-poll安全�
 
 固定布局为 `storage=0x610000+0x500000`、`app_packages=0xB10000+0x4E0000`、`app_data=0xFF0000+0x10000`；两个 OTA 槽各 3 MiB。`nvs`、备用 OTA 槽、素材、应用包库和应用存档全部为空；初始 `otadata` 也必须是两个擦除扇区。
 
-空素材使用整段 `0xFF`，不伪造 `EEAS count=0`。生产 `asset_store_open()` 把擦除状态视为没有素材，`app_main()` 继续启动并由页面显示占位内容。新包库及应用 NVS 由各自正常首次启动流程初始化。设备原存档不在交付镜像中；已有设备的保留数据流程见 [迁移指南](reports/TINYRT_MIGRATION.md)。
+空素材使用整段 `0xFF`，不伪造 `EEAS count=0`。生产 `asset_store_open()` 把擦除状态视为没有素材，`app_main()` 继续启动并由页面显示占位内容。新包库及应用 NVS 由各自正常首次启动流程初始化。设备原存档不在交付镜像中，已有设备需自行备份。
 
 ## 从独立构建生成
 
-先初始化仓库的 TinyRT 与 SDK 子模块，准备工程要求的 ESP-IDF 6.1、板型配置、字体，以及工程现有固件签名配置。`build_utf8.bat` 调用本机 EIM 环境，不把本机环境脚本、签名私钥或工作配置纳入交付。以下命令从仓库根目录执行，创建新的本地构建目录；目录已存在时改用新的名称。
+先初始化仓库的 TinyRT 与 SDK 子模块，准备工程要求的 ESP-IDF 6.1、板型配置、字体，以及工程现有固件签名配置。`tools/dev/idf.cmd` 调用本机 EIM 环境，不把本机环境脚本、签名私钥或工作配置纳入交付。以下命令从仓库根目录执行，创建新的本地构建目录；目录已存在时改用新的名称。
 
 ```powershell
 $repo = (Resolve-Path .).Path
@@ -50,7 +50,7 @@ $configLines = Get-Content -LiteralPath "$repo/esp32/sdkconfig" |
     Where-Object { $_ -notmatch '^(CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE)=|# CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE) is not set$)' }
 Set-Content -LiteralPath "$build/sdkconfig" -Encoding utf8 `
     -Value ($configLines + '# CONFIG_TINYRT_AOT is not set' + '# CONFIG_TINYRT_PERFORMANCE is not set' + '# CONFIG_TINYRT_TEST_CONSOLE is not set')
-& "$repo/esp32/build_utf8.bat" -B "$build" `
+& "$repo/esp32/tools/dev/idf.cmd" -B "$build" `
     -D "SDKCONFIG=$build/sdkconfig" `
     -D "TINYRT_TRUSTED_PUBLIC_KEY=$repo/esp32/tinyrt/tests/package/development-public.sec1" `
     -D "TINYRT_TRUSTED_KEY_ID=1" -D "TINYRT_TRUSTED_APP_PREFIX=demo." `
@@ -102,7 +102,7 @@ python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.sky-hop
 ```
 
-本地也可以长按中央应用卡片，确认删除；应用和该应用 KV 一起删除。查询详情会返回完整身份及签名 key ID，官网/第三方应用目录据此匹配。生产平台需换用受控发布者密钥，并保留 APK 的首次安全配对与设备本地重新配对流程。
+本地也可以在大厅选中应用后点底部“删除”按钮并确认；应用和该应用 KV 一起删除。查询详情会返回完整身份及签名 key ID，官网/第三方应用目录据此匹配。生产平台需换用受控发布者密钥，并保留 APK 的首次安全配对与设备本地重新配对流程。
 
 ## 编译自己的应用包
 
@@ -185,7 +185,7 @@ $configLines = Get-Content -LiteralPath "$repo/esp32/sdkconfig" |
     Where-Object { $_ -notmatch '^(CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE)=|# CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE) is not set$)' }
 Set-Content -LiteralPath "$aotBuild/sdkconfig" -Encoding utf8 `
     -Value ($configLines + 'CONFIG_TINYRT_AOT=y' + '# CONFIG_TINYRT_PERFORMANCE is not set' + '# CONFIG_TINYRT_TEST_CONSOLE is not set')
-& "$repo/esp32/build_utf8.bat" -B "$aotBuild" `
+& "$repo/esp32/tools/dev/idf.cmd" -B "$aotBuild" `
     -D "SDKCONFIG=$aotBuild/sdkconfig" `
     -D "TINYRT_AOT_PROVENANCE=$toolchain/provenance.json" `
     -D "TINYRT_AOT_RELEASE_PROFILE=$releaseProfile" `
@@ -215,7 +215,7 @@ $configLines = Get-Content -LiteralPath "$repo/esp32/sdkconfig" |
     Where-Object { $_ -notmatch '^(CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE)=|# CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE) is not set$)' }
 Set-Content -LiteralPath "$devBuild/sdkconfig" -Encoding utf8 `
     -Value ($configLines + 'CONFIG_TINYRT_AOT=y' + '# CONFIG_TINYRT_PERFORMANCE is not set' + '# CONFIG_TINYRT_TEST_CONSOLE is not set')
-& "$repo/esp32/build_utf8.bat" -B "$devBuild" `
+& "$repo/esp32/tools/dev/idf.cmd" -B "$devBuild" `
     -D "SDKCONFIG=$devBuild/sdkconfig" -D "TINYRT_ROOT=$repo/esp32/tinyrt" `
     -D "TINYRT_AOT_PROVENANCE=$toolchain/provenance.json" `
     -D "TINYRT_AOT_RELEASE_PROFILE=$devProfile" -D "TINYRT_TRUST_MANIFEST=$devTrust" `

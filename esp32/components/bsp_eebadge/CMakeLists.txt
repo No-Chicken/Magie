@@ -1,10 +1,5 @@
-# Touch driver follows the selected board profile. Only the driver the board
-# actually needs is required, so a profile whose driver component is absent from
-# the tree does not break the build for every other profile.
+# 触摸驱动组件随板型选择，只引入当前板实际需要的驱动。
 set(bsp_touch_reqs "")
-if(CONFIG_EEBADGE_TOUCH_CST9217)
-    list(APPEND bsp_touch_reqs esp_lcd_touch_cst9217)
-endif()
 if(CONFIG_EEBADGE_TOUCH_CST820)
     # CST820 is register-compatible with the CST816 family.
     list(APPEND bsp_touch_reqs esp_lcd_touch_cst816s)

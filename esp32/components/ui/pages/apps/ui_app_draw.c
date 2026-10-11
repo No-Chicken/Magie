@@ -205,20 +205,6 @@ bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32
     return true;
 }
 
-bool ui_app_draw_native_strip(const tinyrt_frame_t *frame,uint16_t *pixels,uint32_t stride,
-                              uint32_t width,uint32_t height,uint32_t y,uint32_t rows,
-                              lv_display_t *display)
-{
-    return tinyrt_gfx_render_region(frame,pixels,stride,width,height,0,y,width,rows,
-                                    native_text,display)==TINYRT_OK;
-}
-bool ui_app_draw_native_region(const tinyrt_frame_t *frame,uint16_t *pixels,uint32_t stride,
-                               uint32_t width,uint32_t height,uint32_t x,uint32_t y,
-                               uint32_t region_width,uint32_t rows,lv_display_t *display)
-{
-    return tinyrt_gfx_render_region(frame,pixels,stride,width,height,x,y,region_width,rows,
-                                    native_text,display)==TINYRT_OK;
-}
 bool ui_app_draw_native_prepared_region(const tinyrt_gfx_render_context_t *prepared,
     uint16_t *pixels,uint32_t stride,uint32_t x,uint32_t y,uint32_t width,uint32_t rows,
     lv_display_t *display)

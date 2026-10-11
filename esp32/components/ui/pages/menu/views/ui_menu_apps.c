@@ -8,8 +8,6 @@
 #include "lv_lib_pm.h"
 #include "ui_notify.h"
 #include "ui_modal.h"
-#include "app_perf.h"
-#include "esp_log.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <string.h>
 #include <stdio.h>
@@ -42,16 +40,10 @@ static svc_apps_snapshot_t *s_catalog, *s_pending;
 static lv_timer_t *s_timer;
 static unsigned s_selected;
 static char s_focus[32];
-static bool s_round = true, s_pressed, s_sliding;
+static bool s_pressed, s_sliding;
 static int s_offset, s_direction, s_axis;
 static lv_point_t s_press;
 static unsigned s_wrapped;
-#if CONFIG_TINYRT_TEST_CONSOLE
-static unsigned s_bench_remaining;
-static uint64_t s_bench_start, s_bench_requested, s_cover_wait, s_render_start, s_wait_start;
-static uint64_t s_render_us, s_wait_us, s_render_max;
-static unsigned s_frames;
-#endif
 
 static bool same_id(const tinyrt_package_id_t *a, const tinyrt_package_id_t *b)
 { return !memcmp(a,b,sizeof(*a)); }
@@ -108,7 +100,7 @@ static void show_cover(simple_slot_t *slot)
                 ((x>=100 && x<110 && y>=75 && y<135) ||
                  (y>=100 && y<110 && x>=75 && x<135))?fg:bg;
         }
-        if(s_round)round_pixels(buf);
+        round_pixels(buf);
         slot->pixels=buf;
         slot->descriptor=(lv_image_dsc_t){.header={.magic=LV_IMAGE_HEADER_MAGIC,
             .cf=LV_COLOR_FORMAT_RGB565,.w=EDGE,.h=EDGE,.stride=buf->header.stride},
@@ -120,11 +112,10 @@ static void show_cover(simple_slot_t *slot)
     if(svc_apps_cover_status_get(slot->handle,&status)!=ESP_OK || status.pending)return;
     if(status.result!=TINYRT_OK || !status.pixels || status.width!=EDGE ||
        status.height!=EDGE || status.bytes!=EDGE*EDGE*2u)return;
-    /* Both variants use the same allocation and RGB565 copy. Only corner pixels differ. */
     lv_draw_buf_t *buf=lv_draw_buf_create(EDGE,EDGE,LV_COLOR_FORMAT_RGB565,LV_STRIDE_AUTO);
     if(!buf)return;
     for(unsigned y=0;y<EDGE;y++)memcpy(buf->data+y*buf->header.stride,status.pixels+y*EDGE*2u,EDGE*2u);
-    if(s_round)round_pixels(buf);
+    round_pixels(buf);
     slot->pixels=buf;
     slot->descriptor=(lv_image_dsc_t){.header={.magic=LV_IMAGE_HEADER_MAGIC,
         .cf=LV_COLOR_FORMAT_RGB565,.w=EDGE,.h=EDGE,.stride=buf->header.stride},
@@ -246,9 +237,6 @@ static void open_clicked(lv_event_t *e)
 }
 static void pointer(lv_event_t *e)
 {
-#if CONFIG_TINYRT_TEST_CONSOLE
-    if(s_bench_remaining)return;
-#endif
     if(s_confirming)return;
     lv_event_code_t code=lv_event_get_code(e);
     if(code==LV_EVENT_CANCEL || code==LV_EVENT_INDEV_RESET){
@@ -276,50 +264,12 @@ static void pointer(lv_event_t *e)
         s_pressed=false;
     }
 }
-void ui_menu_apps_simple_round(bool rounded)
-{
-    if(s_sliding || s_pressed)return;
-    s_round=rounded;
-    if(!s_parent)return;
-    for(unsigned i=0;i<3;i++){
-        simple_slot_t *slot=s_slots[i];
-        lv_image_set_src(slot->image,NULL);
-        lv_image_cache_drop(&slot->descriptor);
-        if(slot->pixels)lv_draw_buf_destroy(slot->pixels);
-        slot->pixels=NULL;slot->ready=false;show_cover(slot);
-    }
-}
 #if CONFIG_TINYRT_TEST_CONSOLE
-static void perf_event(lv_event_t *e)
-{
-    if(!s_bench_remaining)return;
-    uint64_t now=app_perf_now();
-    switch(lv_event_get_code(e)){
-    case LV_EVENT_RENDER_START:s_render_start=now;break;
-    case LV_EVENT_RENDER_READY:{uint64_t elapsed=now-s_render_start;
-        s_render_us+=elapsed;if(elapsed>s_render_max)s_render_max=elapsed;s_frames++;break;}
-    case LV_EVENT_FLUSH_WAIT_START:s_wait_start=now;break;
-    case LV_EVENT_FLUSH_WAIT_FINISH:s_wait_us+=now-s_wait_start;break;
-    default:break;
-    }
-}
 void ui_menu_apps_test_action(bool adding)
 {
     if(!s_parent)return;
     if(adding)lv_lib_pm_push("app_install");
     else if(s_selected<app_count()){uint32_t session;svc_apps_launch(&s_catalog->apps[s_selected].app.id,&session);}
-}
-void ui_menu_apps_test_compare(int action)
-{
-    if(!s_parent || s_sliding || s_pressed || s_bench_remaining)return;
-    ui_menu_apps_simple_round(action==11 || action==13);
-    if(action>=13){
-        if(!app_count() || !app_perf_now()){
-            ESP_LOGW("hall","HALL_BENCH aborted=empty_catalog_or_performance_disabled");return;
-        }
-        s_bench_remaining=81;s_bench_start=0;s_bench_requested=app_perf_now();s_cover_wait=0;
-    }
-    ESP_LOGI("hall","HALL mode=%s benchmark=%d",s_round?"round":"square",action>=13);
 }
 #endif
 static void draw_confirmation(void)
@@ -368,32 +318,6 @@ static void refresh(lv_timer_t *timer)
 {
     (void)timer;if(!s_parent)return;
     for(unsigned i=0;i<3;i++)show_cover(s_slots[i]);
-#if CONFIG_TINYRT_TEST_CONSOLE
-    if(s_bench_remaining){
-        lv_display_trigger_activity(NULL);
-        if(app_perf_now()-s_bench_requested>45000000 ||
-           (s_cover_wait && app_perf_now()-s_cover_wait>5000000)){
-            s_bench_remaining=0;ESP_LOGW("hall","HALL_BENCH aborted=cover_timeout");
-        }
-        if(!s_bench_remaining)goto catalog_refresh;
-        if(!count())return;
-        for(unsigned i=0;i<3;i++)if(!s_slots[i]->ready){
-            if(!s_cover_wait)s_cover_wait=app_perf_now();
-            return;
-        }
-        s_cover_wait=0;
-        if(s_sliding)return;
-        if(!s_bench_start){s_bench_start=app_perf_now();s_frames=0;s_render_us=s_wait_us=s_render_max=0;}
-        if(--s_bench_remaining){snap((s_bench_remaining/10)%2?1:-1);return;}
-        uint64_t elapsed=app_perf_now()-s_bench_start;
-        ESP_LOGI("hall","HALL_BENCH mode=%s elapsed_us=%llu frames=%u render_us=%llu render_max_us=%llu flush_wait_us=%llu",
-            s_round?"round":"square",(unsigned long long)elapsed,s_frames,
-            (unsigned long long)s_render_us,(unsigned long long)s_render_max,(unsigned long long)s_wait_us);
-    }
-#endif
-#if CONFIG_TINYRT_TEST_CONSOLE
-catalog_refresh:
-#endif
     if(s_deleting){
         svc_apps_uninstall_status_t status;
         if(svc_apps_uninstall_status_get(&status)==ESP_OK &&
@@ -474,10 +398,6 @@ static esp_err_t build(lv_obj_t *parent)
     s_confirm_cancel=dialog.cancel;s_confirm_delete=dialog.primary;
     s_confirming=s_deleting=s_delete_failed=false;s_delete_request=0;
     lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);
-#if CONFIG_TINYRT_TEST_CONSOLE
-    s_bench_remaining=0;
-    lv_display_add_event_cb(lv_display_get_default(),perf_event,LV_EVENT_ALL,NULL);
-#endif
     s_timer=lv_timer_create(refresh,33,NULL);refresh(NULL);
     return s_timer?ESP_OK:ESP_ERR_NO_MEM;
 }
@@ -488,9 +408,6 @@ static void destroy(void)
     if(s_timer)lv_timer_delete(s_timer);
     s_timer=NULL;
     lv_anim_delete(s_parent,offset);
-#if CONFIG_TINYRT_TEST_CONSOLE
-    lv_display_remove_event_cb_with_user_data(lv_display_get_default(),perf_event,NULL);s_bench_remaining=0;
-#endif
     svc_apps_snapshot_free(s_catalog);svc_apps_snapshot_free(s_pending);s_catalog=s_pending=NULL;
     s_progress_slot=NULL;
     s_parent=s_title=s_progress=s_delete=NULL;s_pressed=s_sliding=s_adding=false;

@@ -32,7 +32,7 @@ void app_main(void)
         ESP_LOGW(TAG, "no assets in storage; pages fall back to placeholders");
     }
 
-    /* 3. 解耦层（UI 数据队列 + esp_event loop + 快照锁）。 */
+    /* 3. 解耦层（esp_event loop + 快照锁）。 */
     app_bridge_init();
     esp_err_t pm_err = svc_power_management_init();
     if (pm_err != ESP_OK) ESP_LOGW(TAG, "power management unavailable: %s", esp_err_to_name(pm_err));

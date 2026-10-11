@@ -15,12 +15,6 @@ void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
 
 bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
                               int32_t width,int32_t height,bool force_full);
-bool ui_app_draw_native_strip(const tinyrt_frame_t *frame,uint16_t *pixels,uint32_t stride,
-                              uint32_t width,uint32_t height,uint32_t y,uint32_t rows,
-                              lv_display_t *display);
-bool ui_app_draw_native_region(const tinyrt_frame_t *frame,uint16_t *pixels,uint32_t stride,
-                               uint32_t width,uint32_t height,uint32_t x,uint32_t y,
-                               uint32_t region_width,uint32_t rows,lv_display_t *display);
 bool ui_app_draw_native_prepared_region(const tinyrt_gfx_render_context_t *prepared,
     uint16_t *pixels,uint32_t stride,uint32_t x,uint32_t y,uint32_t width,uint32_t rows,
     lv_display_t *display);

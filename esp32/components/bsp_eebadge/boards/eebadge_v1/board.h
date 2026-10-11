@@ -19,8 +19,6 @@
 #include "hal/spi_types.h"
 
 /* ---- 装了哪些控制器（决定 BSP 里的条件编译） ---- */
-#define BOARD_HAS_DISPLAY_CO5300   1
-#define BOARD_HAS_TOUCH_CST820     1
 #define BOARD_HAS_IMU_QMI8658A     1
 #define BOARD_HAS_RTC_PCF8563      1
 #define BOARD_HAS_CODEC_ES8311     1

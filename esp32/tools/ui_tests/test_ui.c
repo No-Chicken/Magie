@@ -127,7 +127,9 @@ static void test_fade_isolation(lv_obj_t *parent)
     lv_obj_t *a=lv_obj_create(parent), *b=lv_obj_create(parent);
     int a_done=0, b_done=0;
     lv_obj_align(a,LV_ALIGN_TOP_LEFT,0,0);
-    lv_lib_anim_slide_in(a,LV_LIB_ANIM_DIR_LEFT,200);
+    lv_anim_t slide;lv_anim_init(&slide);lv_anim_set_var(&slide,a);
+    lv_anim_set_values(&slide,-100,0);lv_anim_set_duration(&slide,200);
+    lv_anim_set_exec_cb(&slide,(lv_anim_exec_xcb_t)lv_obj_set_x);lv_anim_start(&slide);
     assert(lv_lib_anim_fade_to(a,0,100,count_fade_done,&a_done));
     assert(lv_lib_anim_fade_to(b,0,100,count_fade_done,&b_done));
     tick(40);

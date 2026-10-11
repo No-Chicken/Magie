@@ -168,20 +168,6 @@ bool lv_lib_pm_can_pop(void)
     return s_stack_top > 0;
 }
 
-void lv_lib_pm_next(void)
-{
-    if (s_count == 0) return;
-    s_stack_top = 0;
-    load_index((s_current + 1) % s_count, LV_LIB_PM_DIR_LEFT);
-}
-
-void lv_lib_pm_prev(void)
-{
-    if (s_count == 0) return;
-    s_stack_top = 0;
-    load_index((s_current - 1 + s_count) % s_count, LV_LIB_PM_DIR_RIGHT);
-}
-
 const char *lv_lib_pm_current(void)
 {
     return (s_current >= 0) ? s_pages[s_current]->name : NULL;
