@@ -1,6 +1,6 @@
 # TinyRT AOT profile 与公钥授权
 
-固件默认 AOT profile 全零。`svc_apps_runtime_profile_configure(NULL, false, false)` 明确恢复此状态；RUNTIME_INFO 仅报告 Wasm 后端。生成头也默认关闭，不需要编译器清单：
+未启用 AOT 时，固件 profile 全零；S31 默认配置已启用并要求匹配 AOT，需提供独立 RISC-V 来源与发布 profile。下方示例为 S3 的 Xtensa 目标，S31 使用 `--target-arch riscv32 --target-cpu generic-rv32` 与对应固定工具链。`svc_apps_runtime_profile_configure(NULL, false, false)` 明确恢复此状态；RUNTIME_INFO 仅报告 Wasm 后端。生成头也默认关闭，不需要编译器清单：
 
 ```powershell
 python tools/generate_tinyrt_profile.py --output path/to/tinyrt_aot_profile.h
@@ -18,4 +18,4 @@ python tools/generate_tinyrt_profile.py --enable-aot --source-lock path/to/sourc
 
 公钥信任清单每项新增可选 `aot_authority`：`none`（省略时默认）、`release`、`development`。旧 `--public-key` 路径保持 `none`。轮换时用不同 key_id 同时保留当前与上一把公钥，分别显式设 `release`；移除旧记录会让旧包重检失败。`development` 的 app_id_prefix 必须限定 `demo.` 或其后代，运行 profile 也必须允许 development。公开 scalar1 测试公钥即使打开 `--allow-development-key` 也绝不允许 `release`。
 
-APP_INFO schema2、RUNTIME_INFO 和 cap64 的字段定义以 [TRPKG v2](../../tinyrt/specs/package-v2.md) 为准。管理访问仍先验证 BLE 认证；RUNTIME_INFO 是传输期间可读操作，回复 status+payload 总长受原 256 字节上限约束。
+APP_INFO schema2、RUNTIME_INFO 和 cap64 的字段定义以 [包规格](../../tinyrt/specs/package.md) 为准。管理访问仍先验证 BLE 认证；RUNTIME_INFO 是传输期间可读操作，回复 status+payload 总长受原 256 字节上限约束。

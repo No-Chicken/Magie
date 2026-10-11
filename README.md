@@ -1,86 +1,99 @@
 # EEBadge
 
-吧唧固件、硬件适配和应用安装入口。TinyRT 应用以签名 `.trpkg` 包安装，通过受限 Wasm ABI 运行；设备校验完整包后原子提交，重启后保留安装记录。
+466×466 圆屏电子吧唧：图片与 GIF 展示、快捷设置、独立游戏安装，以及 BLE / USB 固件升级。支持 ESP32-S3 V1 和 ESP32-S31 V2，共用产品界面与服务，通过板级配置选择驱动、引脚和芯片目标。
 
-当前固件与SDK版本为0.1.0，Guest ABI、包格式、存储布局和BLE schema均为1。这是使用公开开发钥的开发预览，不适合量产；旧内部包和目录布局不兼容，需重建应用包并按产品部署流程重新准备媒体。
+## 当前主线
 
-默认使用带指令计量的解释器；ESP32-S3 开发配置可显式启用可信编译的 AOT 后端，保留内存、栈边界和循环终止检查。AOT 包绑定目标与运行库兼容 ID，打包和固件配置见 [开发交付说明](esp32/tools/TINYRT_DEVELOPER_RELEASE.md)。
-
-## 使用与二次开发
-
-- **安装与游玩**：使用与包目标匹配的开发固件，打开应用大厅“+”的BLE安装窗口，按 [SDK安装流程](esp32/tinyrt-sdk/README.md#用户安装别人分享的包) 扫描、输入设备PIN并安装别人分享的`.trpkg`。安装后核查完整身份和实际后端，再启动应用。固件和工具附件尚未对外发布，当前从源码或已验证本地产物准备。
-- **开发与分享**：按 [SDK AGENTS.md](esp32/tinyrt-sdk/AGENTS.md) 创建游戏、构建Wasm、用真实WAMR导出桌面PNG，再运行`python tools/tinyrt.py pack my-game --aot --development-key --wamrc path/to/wamrc.exe`。分享的开发包使用`demo.`命名空间，接收者需要匹配开发固件。公开钥签名不证明作者身份。
-
-## 仓库分工
-
-| 仓库 / 路径 | 职责 |
+| 项目 | 当前来源 / 状态 |
 |---|---|
-| [EEBadge](https://github.com/No-Chicken/EEBadge) | ESP32-S3 固件、显示和输入、BLE、NVS、产品页面与手机安装入口 |
-| [tinyrt](https://github.com/No-Chicken/tinyrt) / `esp32/tinyrt/` | 签名包、原子包库、应用生命周期、WAMR 运行、权威 ABI / 协议契约、主机回归 |
-| [tinyrt-sdk](https://github.com/No-Chicken/tinyrt-sdk) / `esp32/tinyrt-sdk/` | 独立应用编译/打包工具、BLE 客户端、番茄钟、贪吃蛇、NES迷宫与资源型原创卷轴示例 |
+| 固件 | [esp32/VERSION](esp32/VERSION)，当前 0.0.6 |
+| TinyRT 运行时 | [esp32/tinyrt/VERSION](esp32/tinyrt/VERSION)，当前 0.0.4 |
+| 应用 SDK | [esp32/tinyrt-sdk/VERSION](esp32/tinyrt-sdk/VERSION)，当前 0.0.5 |
+| Bird | [Flappy Bird](esp32/tinyrt-sdk/examples/flappy/README.md)，应用版本 5 |
+| Wave | [Wave](esp32/tinyrt-sdk/examples/wave_sim/README.md)，应用版本 11，40×40 网格、400 粒子的二维水面效果 |
+| 协议 | Guest ABI、签名包格式、包库格式和 BLE schema 均为 1；应用版本独立递增 |
 
-两个子仓使用 Git submodule 固定提交。EEBadge 是产品集成仓；TinyRT 可以独立测试，SDK 的应用编译不依赖 ESP-IDF。SDK 的 `contracts/source.json` 固定核心提交及三份契约 SHA-256，生成的 `include/tinyrt.h` 不手工维护。
+版本以对应 `VERSION` 和应用 `app.json.version` 为准。Wave 的后续三维球体改进尚未交付，实验数据不代表当前版本能力。
+
+主菜单为主图（图库）、设置、游戏（应用大厅）、升级与传图。设置包含模块版本、语言、BLE / USB 传输通道、交互映射、锁屏时间、充电屏保开关和恢复设置。番茄钟、天气、旧调试页，以及旧 SDK 的 counter、snake、NES 等示例已退役；旧实现可查 Git 历史。
+
+## 仓库结构与克隆
+
+| 路径 | 职责 |
+|---|---|
+| [esp32](esp32/README.md) | 板级驱动、产品服务、LVGL 界面、素材、OTA 与 TinyRT 集成 |
+| [esp32/tinyrt](https://github.com/No-Chicken/tinyrt) | 签名包、原子包库、应用生命周期、WAMR、ABI / 协议契约与主机测试 |
+| [esp32/tinyrt-sdk](https://github.com/No-Chicken/tinyrt-sdk) | 应用模板、编译、预览、打包、BLE 客户端及 Bird / Wave 源码 |
+| [app](app/README.md) | 微信小程序通信原型；真实手机兼容性仍需独立验收 |
+
+两个子仓使用 Git submodule 固定提交。SDK 的 `contracts/source.json` 固定核心契约来源；不要在未验证的情况下切换子模块并更新父仓指针。
 
 ```powershell
-git clone --branch codex/app-hall --recurse-submodules https://github.com/No-Chicken/EEBadge.git
+git clone --branch main --recurse-submodules https://github.com/No-Chicken/EEBadge.git
 cd EEBadge
-# 已有克隆：git submodule update --init --recursive
+# 已有克隆更新依赖：
+git submodule sync --recursive
+git submodule update --init --recursive
 python esp32/tinyrt/scripts/fetch_wamr.py
 ```
 
-以上指引对应当前 `codex/app-hall` 开发分支；本轮尚未合入 `main`。两个子模块位于 `esp32/tinyrt` 和 `esp32/tinyrt-sdk`。已有克隆切换到该分支后执行 `git submodule sync --recursive` 和 `git submodule update --init --recursive`，按父仓固定提交取依赖。
+## 使用与传输
 
-WAMR 由核心锁文件固定版本，拉取到被忽略的 `esp32/tinyrt/third_party/wamr/`。不要在子模块内随意切换最新分支后提交父仓；先验证相应组合。
+- **图片 / GIF**：展示页切换与删除素材；素材保存在专用 EEAS / EEGF 分区，编码在发送端完成。见 [压力测试步骤](esp32/tools/STRESS_TESTING.md)。
+- **游戏**：应用大厅点击 `+` 开启 BLE 接收，安装签名 `.trpkg`，点击封面启动；长按中央卡片确认卸载。ZIP 是分享容器，应先解压其中的应用包。见 [应用大厅说明](esp32/tools/APPS_TESTING.md)。
+- **固件**：设置中选 BLE 或 USB，再进入升级与传图页面；两种通道共用校验、写入和接收界面，等待超时为 120 秒。USB 当前只接收固件 `.bin`；图片和应用包仍通过 BLE。Wi-Fi 通道已移除。见 [双通道操作](esp32/tools/OTA_TRANSPORTS.md)。
+- **版本查询**：设置的版本行显示固件版本，点击查看固件、TinyRT、SDK；同一信息可通过 BLE / USB 查询。子应用版本、大小和身份由应用管理接口单独读取。
 
-## 开发与提交
+设备游戏使用与目标匹配的 AOT 包。S3 为 Xtensa，S31 为 RISC-V，机器码不能通用；安装后用 `selected_backend=2`、`fallback_reason=0` 核对后端。桌面预览使用 WAMR 解释器，其耗时不能当作设备帧率。
 
-1. 在需要改动的子仓建立 `codex/<主题>` 分支。核心接口变化先修改 core 的契约和对应测试；ABI 不兼容变化需要新 ABI 版本。
-2. 核心通过回归后先 commit/push。SDK 用 `python scripts/sync_contracts.py --core ../tinyrt --revision <核心提交>` 更新契约，并用同命令加 `--check` 核对来源。
-3. SDK 的工具、示例和运行测试通过后 commit/push SDK。普通示例先与 SDK 同仓，成熟后可独立仓；禁止 SDK 反向成为 core 构建依赖。
-4. EEBadge 固定已推送、可获取的两个子仓提交，运行产品回归和固件构建，再提交父仓。发布记录需要列出产品、core、SDK、WAMR 和 ESP-IDF 版本组合。
-5. 从新克隆检查子模块和构建。`main` 保持可验证状态；跨仓变更按上述顺序合入，避免父仓引用仅存在本机的提交。
+应用信任由产品配置提供。公开开发钥只用于 `demo.` 开发包，不能证明作者身份；量产需配置受控发布钥。固件 OTA 签名与应用包签名相互独立。
 
-不提交私钥、设备备份、配对 PIN、工具链、本机配置和构建缓存。公开测试签名 key_id=1 只用于开发；生产信任集由产品配置提供，应用签名与固件 OTA 签名独立。
+## 构建与应用开发
 
-## 构建与验证
-
-当前板级集成使用 ESP-IDF 6.1（本轮验证修订 `fff9895c82d744c7237be8847347bdd1b07c6643`）。Windows 使用绝对路径的 `build_utf8.bat` 激活本机 EIM 环境并保持 UTF-8。该脚本、它调用的 `build_helper.bat`、`sdkconfig` 和签名私钥均为本机配置，不随仓库发布；新机器先按 [板级构建说明](esp32/README.md) 准备对应 EIM profile 和构建入口。已有签名设备需要提供其对应固件签名配置。
+当前使用 ESP-IDF 6.1，已包含 `esp32s31`。Windows 本机通过 EIM 激活工具链，使用未提交的 `esp32/build_utf8.bat` 构建；换机器先按 [固件说明](esp32/README.md#构建--烧录) 准备环境与签名配置。
 
 ```powershell
-$project = (Get-Location).Path # 当前目录为 EEBadge
-& "$project/esp32/build_utf8.bat" -C "$project/esp32" -DTINYRT_TRUSTED_PUBLIC_KEY=C:/path/to/app-public.sec1 -DTINYRT_TRUSTED_KEY_ID=100 build
-# 公钥为65字节未压缩SEC1 P-256；须与应用包的签名key_id匹配。
-# 自定义依赖位置时显式传入 TINYRT_ROOT 和 WAMR_SOURCE_DIR。
+Set-Location esp32
+# 以下增量命令要求目录已正确配置目标、签名与 AOT 信任参数。
+.\build_utf8.bat -B build build
+.\build_utf8.bat -B build-s31-v2 build
 ```
 
-默认应用信任集为空；需要显式配置上述应用公钥，设备才能接受对应签名包。
+S3 与 S31 使用独立构建目录，不可互换产物。S31 的完整配置入口见 [S31 V2](esp32/docs/boards/s31-v2.md)。普通固件 `.bin` 是应用槽镜像；`factory.bin` 是初始化整机镜像，两者烧录地址不同。交付文件以实际发布附件为准，本地构建产物不随源码提交。
 
-此命令仅构建。烧录必须核对设备身份、分区范围、原始备份和对应签名；主机成功不代表实机验收。测试串口控制台由 `CONFIG_TINYRT_TEST_CONSOLE` 控制，默认关闭。
+SDK 开发不依赖 ESP-IDF，使用 Python、Zig / Clang 和 WAMR runner；Pillow 等依赖需装到运行工具的同一个 Python 环境：
 
-- 核心构建、独立 WAMR host runner：见 [TinyRT README](esp32/tinyrt/README.md)。完整 host suite 当前验证 Windows x64/MSVC。
-- 应用创建、编译、签名和 BLE 安装：见 [SDK README](esp32/tinyrt-sdk/README.md)。C/Wasm 工具链已验证 Zig 0.13.0。
-- 服务、存储和传输回归：见 [产品回归](esp32/tests/tinyrt/README.md)；真实 LVGL 测试见 [UI 回归](esp32/tools/ui_tests/README.md)。
-- 微信小程序原型：见 [app/README.md](app/README.md)。PC 的实际 BLE 安装验证不能代替 Android 手机/微信验收。
+```powershell
+Set-Location tinyrt-sdk
+python -m pip install -r requirements.txt
+python tools/tinyrt.py build examples/flappy --cc path/to/zig.exe
+python tools/tinyrt.py run examples/flappy --runner path/to/tinyrt-run.exe --frames 0,3300
+# --target 按设备选 esp32s3 或 esp32s31，wamrc 必须匹配 SDK 固定的目标工具链。
+python tools/tinyrt.py pack examples/flappy --aot --target esp32s31 --development-key --wamrc path/to/wamrc.exe
+```
 
-## 当前应用和存储边界
+完整创建、预览、发布 ZIP 与安装流程见 [SDK README](esp32/tinyrt-sdk/README.md)。接口以 SDK 固定的契约为准。
 
-番茄钟面向 466×466 圆屏：中央大号倒计时、剩余进度环、开始/暂停胶囊按钮和圆形重置按钮，顶部保留宿主返回键。前台工作 25 分钟 / 休息 5 分钟，阶段结束后暂停，等待用户开始下一阶段；另有明确标记的 25 秒 / 5 秒测试包。布局及生产 LVGL 主机截图见 [番茄钟示例](esp32/tinyrt-sdk/examples/pomodoro/README.md)。
+## Flash 与升级边界
 
-正常退出时宿主调用可选 `tinyrt_stop()`，番茄钟结算最后一段毫秒差并保存，重新打开总是暂停；写入失败保留原已提交状态。运行期间每 60 秒保存检查点，故障或断电只能恢复最近检查点。旧应用未提供 stop 仍可运行，新圆屏应用需要使用 SDK 所固定、支持新绘制接口的核心版本。
+两款板使用 16 MiB Flash，布局分别由对应 CSV 定义：
 
-当前游戏示例为 [NES Maze](esp32/tinyrt-sdk/examples/nes-maze/README.md)：Guest 内运行 6502/PPU 与原创 ROM，输出256×240 RGB565，支持按住方向、松开/取消停止及宿主返回。完整执行检查开启的 v4 AOT 在30分钟连续操作中测得面板传输完成中位数48.28 FPS，范围47.75–48.80；解释器基线约4 FPS。游戏产帧约59.83 FPS，不能当作可见刷新率；详见[实机记录](esp32/tools/TINYRT_VALIDATION_20261001.md#最终连续运行验收)。该历史验收使用旧内部包布局；当前格式1包需重建并做本轮安装验证，不能把旧包直接安装。性能数字只代表该ROM和当时已验证优化，不代表通用NES兼容性；尚无音频。新增资源型`examples/nes-player`供通用路径与原创横向卷轴ROM测试，只支持mapper0的NROM-128/256、8 KiB CHR-ROM，不支持trainer、NES2、four-screen和音频；当前设备体验仍需新一轮肉眼确认。原 [NES N1](esp32/tinyrt-sdk/examples/nes/README.md) 保留为早期CPU/PPU验证探针。
+| 项目 | S3 V1 | S31 V2 |
+|---|---|---|
+| 分区表 | [partitions_16mb.csv](esp32/partitions/partitions_16mb.csv) | [partitions_16mb_s31.csv](esp32/partitions/partitions_16mb_s31.csv) |
+| 双 OTA 槽 | 每槽 3 MiB | 每槽 3.5 MiB |
+| 素材 storage | 5 MiB | 5 MiB |
+| 应用包库 | 4992 KiB | 3968 KiB |
+| 应用状态 NVS | 64 KiB | 64 KiB |
 
-| 能力 | 当前实现 |
-|---|---|
-| 应用安装和更新 | 最多16个应用，单个完整签名包不超过2 MiB；4992 KiB包分区含8 KiB目录，原子更新需要额外连续暂存空间 |
-| 执行内存 | runtime 计量上限2 MiB，包含保守预留的 AOT 原生映射；Guest线性内存另受清单约束，UI/BLE等系统内存不在此配额内 |
-| 应用私有小状态 | 每应用 16 个 i32；按应用 ID 隔离，更新保留，卸载清理；一次成功调用的更改整体持久化 |
-| 包内资源 | 格式1的签名resources段；`asset_read`仅在init/event只读当前包，每次最多4096字节 |
-| 私有文件 FS | 尚未提供文件名、目录、字节文件读写、文件配额或通用文件管理器 |
-| Flash `storage` 分区 | 现有 EEAS/EEGF 原始素材格式；不能按 SPIFFS/LittleFS 挂载或格式化 |
+最多安装 16 个应用，单包上限 2 MiB；原子更新还需要连续暂存空间。S31 包库无法同时容纳两个完整 2 MiB 包，不能据单包上限承诺最大包可原子更新。应用私有 KV 为每应用 16 个 i32，尚无通用私有文件系统；storage 虽使用 spiffs 分区 subtype，内容仍是 EEAS / EEGF，不能按文件系统格式化。
 
-番茄钟使用KV；NES Maze的原创ROM仍链接进Wasm，新的`nes-player`从包资源读取原创ROM。`draw_rgb565_scaled`由Host做最近邻缩放，源图不超过256×240，目标完整落在画布内。KEY1支持opt-in事件6，供应用按住动作使用；长按保留Host返回。通用私有文件、文件配额和掉电语义仍需独立设计；当前KV不等同于文件系统。
+普通 OTA 只更新备用应用槽，不能修改分区表。跨布局迁移需要备份与数据搬移；初始化整机镜像会覆盖原数据。见 [交付说明](esp32/tools/TINYRT_DEVELOPER_RELEASE.md) 和 [布局迁移](esp32/tools/OTA_TRANSPORTS.md#当前布局与未来安全迁移)。
 
-产品已有“应用大厅”、左右选择、点击“+”开启限时 BLE 安装，以及本地删除入口。电脑模拟手机的安装、查询和卸载流程见 [应用大厅说明](esp32/tools/APPS_TESTING.md)。页面美术与布局可以独立迭代；手机实际互通和 Wi-Fi 尚未验收。
+## 验证与维护
 
-当前构建来源、主机测试、完整显示路径及硬件验收边界见 [验证记录](esp32/tools/TINYRT_VALIDATION_20261001.md)，其中旧实验按时间保留，当前实现以文末整改记录为准。
+- [固件架构与板级状态](esp32/README.md)、[UI 规范](esp32/components/ui/README.md)、[Windows 仿真](esp32/tools/simulator/README.md)。
+- [产品回归](esp32/tests/tinyrt/README.md)、[UI 回归](esp32/tools/ui_tests/README.md)、[压力测试步骤](esp32/tools/STRESS_TESTING.md)。
+- 日期命名的设计、计划和测量报告保留当时状态；判断当前功能先看主线源码、版本文件与当前操作文档。
+
+跨仓变更先验证并推送 core / SDK，再更新 EEBadge 子模块指针。main 保存可获取的已验证组合；临时分支完成后清理远端。私钥、设备备份、配对 PIN、工具链和构建缓存不提交。

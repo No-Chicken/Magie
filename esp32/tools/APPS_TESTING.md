@@ -1,6 +1,6 @@
 # 应用大厅与蓝牙安装
 
-当前固件与SDK版本为0.1.0，包格式、store与BLE schema均为1；这是公开开发钥的开发预览。factory/SDK/编译器附件尚待人工体验验收后发布，当前使用源码或已核验本地产物。旧内部包和目录需重建，不能直接安装或复制到当前媒体。
+当前固件 0.0.6、SDK 0.0.5、TinyRT 0.0.4，版本分别来自各仓 VERSION；Bird v5、Wave v11 来自各应用 app.json。包格式、store 与 BLE schema 均为 1。公开开发钥仅用于开发预览；实际交付与下载以发布附件为准。旧内部包和目录需重建，不能直接复制到当前媒体。
 
 从 `esp32` 目录运行下列命令。固件需先集成 TinyRT 并配置应用签名公钥；不配置公钥时不接受应用安装。核心与 SDK 分别固定在 `tinyrt`、`tinyrt-sdk` Git submodule，Flappy Bird 源码与打包说明见 [SDK 示例](../tinyrt-sdk/examples/flappy/README.md)。应用业务编译为独立 Wasm 包，不编入宿主固件。
 
@@ -100,7 +100,7 @@ python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall --app-
 | 传输中断 | 保留原包，重新打开接收页后重试；当前不支持跨连接按字节续传，脚本会先查询是否其实已经提交 |
 | 已到 100% 但结果不明 | 等待最终 QUERY 结果；若脚本失败，重新打开窗口查询同一包身份，不凭进度条判断安装成功 |
 
-设备与电脑之间实际传的是 BLE GATT；串口控制台仅用于此前自动板测的导航和日志，本流程不需要它。尚未进行手机端互通或 Wi-Fi 验收。
+设备与电脑之间实际传的是 BLE GATT；串口控制台仅用于此前自动板测的导航和日志，本流程不需要它。真实手机兼容性仍需单独验收；Wi-Fi 传输已移除。
 
 ## 使用流程
 
@@ -135,7 +135,7 @@ python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF list
 python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall path/to/app.trpkg
 ```
 
-大厅长按中央卡片可确认删除应用及其 KV 存档；排队期间禁止重复操作。手机界面与Wi-Fi接收尚未交付；包内资源已有init/event只读`asset_read`接口，每次最多4096字节。卡片优先显示包内封面，无封面时使用按 app ID 生成的配色与首字母。传输、验包、包库和运行服务已经分层，后续 Wi-Fi 可接入相同安装服务。
+大厅长按中央卡片可确认删除应用及其 KV 存档；排队期间禁止重复操作。手机界面仍处于原型阶段；包内资源已有init/event只读`asset_read`接口，每次最多4096字节。卡片优先显示包内封面，无封面时使用按 app ID 生成的配色与首字母。传输、验包、包库和运行服务已经分层，当前应用包通过 BLE 接收，USB 尚只支持固件升级。
 
 以下截图由生产 LVGL 页面与实际字体生成，套用 466×466 圆形可视范围；桌面目录仅展示当前 Flappy Bird，封面来自该示例的真实素材，不是设备照片。
 
@@ -145,7 +145,7 @@ python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall path/to/app.tr
 
 ## 游戏与手机管理接口
 
-旧 NES Maze 与其他旧 demo 已从 SDK 删除，历史板测结果仍保留在验收记录中；当前示例改为 [Flappy Bird](../tinyrt-sdk/examples/flappy/README.md)。
+旧 NES Maze 与其他旧 demo 已从 SDK 删除，历史板测结果仍保留在验收记录中；当前示例为 [Flappy Bird](../tinyrt-sdk/examples/flappy/README.md) 与 [Wave](../tinyrt-sdk/examples/wave_sim/README.md)。
 
 手机/PC 可分页列出最多 16 个应用，`storage` 查看 Flash 和 RAM，`info` 查看标题、完整身份、签名 key ID 与权限，`uninstall --app-id` 先读取当前完整身份再删除。网站通过 `(app_id, version, sha256, key_id)` 匹配目录；签名者是否官方由网站受信目录判定，设备不信任自报“官方”标题。手机协议实现见 `app/src/protocol.ts`，当前只验证协议，未验收真实手机。
 
@@ -164,7 +164,7 @@ python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id de
 
 APP_INFO只接受70字节schema1请求（`u16=1 + identity68`），返回248字节schema1详情，`package_format=1`。旧68字节请求与164字节回复已移除。手机必须校验schema、未知位、完整身份、UTF-8和section尺寸；总长包括section表项、最小4字节对齐及AOT元数据，不能套用直接载荷的`256+wasm+assets`等式。STORAGE 仍为92字节；管理消息的2字节 status 与载荷合计不得超过256字节。详细偏移见 [BLE 合同](../tinyrt/specs/package.md#ble-协商合同)，可复用 [SDK 客户端](../tinyrt-sdk/protocol/client.py) 的 `runtime_info` / `app_info` 校验逻辑。
 
-`selected_backend=1` 为 Wasm、2为 AOT；带 AOT 但回退 Wasm 时，`fallback_reason` 为1（禁用）、2（目标不同）或3（格式/compat 不同），界面应显示“兼容模式，性能降低”。安装成功和实际选择 AOT 是两件事，应查询详情确认。ESP32-S3 与 ESP32-S31 必须分别构建、校验和签名 AOT 产物；不能只改包内 CPU 名称复用机器码。当前固件 AOT 开关仅支持 ESP32-S3，S31 尚需独立移植和验收。
+`selected_backend=1` 为 Wasm、2为 AOT；带 AOT 但回退 Wasm 时，`fallback_reason` 为1（禁用）、2（目标不同）或3（格式/compat 不同），界面应显示“兼容模式，性能降低”。安装成功和实际选择 AOT 是两件事，应查询详情确认。ESP32-S3 与 ESP32-S31 必须分别构建、校验和签名 AOT 产物；不能只改包内 CPU 名称复用机器码。当前 S3 与 S31 均已接入 AOT，S31 配置要求匹配 AOT；S31 包使用 `--target esp32s31` 和对应固定编译器生成。
 
 旧 NES Maze 的性能测量仅属于历史版本；参见 [实机记录](TINYRT_VALIDATION_20261001.md#最终连续运行验收)。不能套用于当前 Flappy Bird。
 
@@ -172,7 +172,7 @@ APP_INFO只接受70字节schema1请求（`u16=1 + identity68`），返回248字�
 
 | 内容 | 当前实现 |
 |---|---|
-| 安装包 | 4992 KiB 专用包库（0xB10000）；两个 4 KiB 目录扇区，4984 KiB 数据区；最多 16 项、单包 2 MiB，以 4 KiB 对齐的可变连续区间分配 |
+| 安装包 | S3 为 4992 KiB（0xB10000）、S31 为 3968 KiB（0xC10000）；均含两个 4 KiB 目录扇区，数据区分别为 4984 / 3960 KiB；最多 16 项、单包 2 MiB，以 4 KiB 对齐的可变连续区间分配 |
 | 更新 | 另找足够连续空闲区写入和校验，再提交目录；保留旧包直至提交，空间不足在擦写前拒绝，未实现自动压缩整理 |
 | 应用状态 | 独立 64 KiB ESP-IDF NVS；按 app ID 隔离，每应用最多 16 个 i32，更新保留，卸载清除 |
 | 文件系统 | 尚无应用文件名、目录或任意文件读写；`asset_read`只读当前签名包resources，包库不是通用FS |
@@ -212,3 +212,5 @@ python -X utf8 -m unittest discover -s tools/tests -p test_apps_push.py -v
 板测使用真实 `apps_push.py` 进程与 Windows BLE。开发固件可开启 `CONFIG_TINYRT_TEST_CONSOLE`：`APP_TEST_HALL/ADD/OPEN` 将动作交给 LVGL 任务，`ADD/OPEN` 执行与按钮相同的回调；`APP_TEST_UI/STATUS/FRAME` 用于观察。串口仅用于测试导航和日志，应用字节走真实蓝牙；这不等于人工手指触摸或摄像头屏幕验收。生产默认关闭该控制台。
 
 `CONFIG_TINYRT_AOT`、`CONFIG_TINYRT_PERFORMANCE`、`CONFIG_TINYRT_TEST_CONSOLE` 当前均默认关闭。性能计数器和测试控制台须在专用验证构建中显式开启；发布构建保持后两者关闭。性能计数器的回调/绘制耗时及 frame 计数不能直接当作屏幕整机 FPS。
+
+S31 包库总容量小于两个完整 2 MiB 包之和；单包上限不保证最大包可原子更新，需查询实际连续空闲区。分区来源见 [固件布局](../README.md#分区布局)。

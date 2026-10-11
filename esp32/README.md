@@ -1,14 +1,18 @@
-# EEBadge — ESP32-S3 固件
+# EEBadge — ESP32-S3 / ESP32-S31 固件
 
-基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75** 硬件的 LVGL 应用骨架。分层清晰、自主可控，**不依赖 Waveshare 的整块 BSP**——板级代码自己写，屏驱用 Espressif 官方组件，触摸驱动本地维护。多任务、i18n 多语言、多板/多芯片可移植。
+面向 EEBadge S3 V1 与 S31 V2 的 LVGL 圆屏固件，显示、触摸、音频、IMU、PMIC 等由板级 BSP 适配；产品 UI 与应用服务共用。
 
-TinyRT 外部应用入口为“应用大厅”：点击 `+` 开启蓝牙接收，电脑运行 `python tools/apps_push.py path/to/app.trpkg` 安装签名包，返回大厅后点击运行。`tinyrt-sdk` 提供 Bird 与 Wave 两款独立应用，设备交付默认使用匹配目标的 AOT 包，并检查 `selected_backend=2`、`fallback_reason=0`；`tinyrt` 与 `tinyrt-sdk` 使用固定提交的 submodule。当前采用专用包库与 ESP-IDF NVS 状态存储，尚无通用应用文件系统。配置、容量、测试和当前边界见 [应用大厅说明](tools/APPS_TESTING.md)。
+当前固件 0.0.6、SDK 0.0.5、TinyRT 0.0.4，分别以 `VERSION`、`tinyrt-sdk/VERSION`、`tinyrt/VERSION` 为准。SDK 当前保留 Bird v5 与 Wave v11 两款独立应用；Wave v11 为 40×40 网格、400 粒子的二维水面效果。应用大厅点击 `+` 开启 BLE 接收签名 `.trpkg`，返回后点击封面运行，长按中央卡片可卸载。详见 [应用操作](tools/APPS_TESTING.md)。
 
-ESP32-S3 AOT 配置使用固定上游源码自建工具链，要求内存/栈边界与循环终止检查，并按目标、兼容 ID 和签名授权选择后端。计量解释器用于兼容性与诊断。0.0.2 增加原生批量绘制、驻留纹理/调色板和显式变化区域，Guest 可提交完整几何而省去整帧像素合成及放大。0.0.3 回收音频 codec/I2S，Canvas CPU 条带优先 16/8 行。固件 0.0.4 默认对支持的独立原生帧启用双缓冲直通：借用 LVGL 原内部 SRAM DMA 双缓冲，交替绘制和传输，裁剪圆屏条带与横向变化区域；结束时等待 DMA 后归还。其余场景回退 PSRAM Canvas/LVGL。S31 硬件加速尚未实现或验证，AOT 需要按芯片目标重新构建。图形限制见 [绘制契约](tinyrt/specs/graphics-raster-v1.md)。固件 profile、可信打包和干净开发镜像见 [交付说明](tools/TINYRT_DEVELOPER_RELEASE.md)，此前实机数据见 [验证记录](tools/TINYRT_VALIDATION_20261001.md)。
+设备游戏使用与芯片匹配的 AOT：S3 为 Xtensa，S31 为 RISC-V，不复用机器码；内存、栈边界与循环终止检查保留。安装后查询 `selected_backend=2`、`fallback_reason=0`。独立图形帧支持 CPU 条带光栅化、双缓冲 DMA 传输与圆屏裁剪，条件不满足时回退 Canvas / LVGL；当前未启用 PPA 加速。接口见 [绘制契约](tinyrt/specs/graphics-raster-v1.md)。
 
-开发 SDK 使用 **ESP-IDF v6.1**，当前目标仍是 `esp32s3` / `eebadge_v1`。本机 SDK 位于 `C:/esp/v6.1/esp-idf`，通过 EIM 安装；旧 `C:/esp/v6.0.2/esp-idf` 保留用于回退。构建继续使用工程本地 `build_utf8.bat build`，产物为 `build/eebadge.bin`。0.0.2 图形与两款 AOT 游戏的板上结果及限制见 [初轮验证记录](tools/TINYRT_GFX_VALIDATION_20261005.md)；0.0.3 的内存回收、40×40 对照和直通送屏实验见 [后续复核](tools/TINYRT_GFX_FOLLOWUP_20261005.md)；0.0.4 双缓冲直通与同固件对照见 [异步送屏验证](tools/TINYRT_GFX_ASYNC_20261005.md)。
+ESP-IDF 6.1 已支持两款目标，Windows 本机使用 EIM 和 `build_utf8.bat`。S3 采用 `build/`，S31 采用独立的 `build-s31-v2/`；首次配置、引脚与目标工具链见 [S31 V2 板级说明](docs/boards/s31-v2.md)。历史图形实验见 `tools/TINYRT_GFX_*20261005.md`，其性能数字不作为当前版本承诺。
 
 ## 硬件规格
+
+共同屏幕为 466×466 CO5300 QSPI AMOLED，RGB565；屏时钟以板级配置为准，当前为 80 MHz。S3 V1 为 Xtensa 双核 240 MHz / 8 MiB 八线 PSRAM 80 MHz；S31 V2 为 RISC-V 双核 320 MHz / 八线 PSRAM 100 MHz，实际容量查启动日志。两款板 Flash 均为 16 MiB、QIO 80 MHz。S31 新增 GPIO45 PWM 马达；详细差异与验证记录见 [S31 V2](docs/boards/s31-v2.md)。
+
+以下器件和引脚表为 **S3 V1**，S31 不得照搬这些 GPIO。
 
 | 项目 | 参数 |
 |------|------|
@@ -218,13 +222,13 @@ ui ──> app_bridge <── app          没有 ui ──> app 这条边
 
 ## 菜单功能
 
-当前主线保留 **主图（图库） → 设置 → 游戏 → 升级与传图（BLE/USB）** 四项循环菜单。设置包含版本、语言、传输通道、交互和恢复设置；游戏入口为应用大厅；天气、番茄钟、Codex 额度的页面、服务及专属测试已删除，旧全局设置调试页也已移除。
+当前主线保留 **主图（图库） → 设置 → 游戏 → 升级与传图（BLE/USB）** 四项循环菜单。设置包含版本、语言、传输通道、交互、锁屏时间、充电屏保和恢复设置；游戏入口为应用大厅；天气、番茄钟、Codex 额度的页面、服务及专属测试已删除，旧全局设置调试页也已移除。
 
-图库的壁纸、GIF、素材删除，以及蓝牙固件升级和素材接收保持原有实现；Home 快捷栏的亮度、音量、蓝牙及关机不变。语言服务、翻译表和四字号字体保留，便于后续设置页设计；菜单当前不提供切换语言按钮。
+图库的壁纸、GIF、素材删除，以及蓝牙固件升级和素材接收保持原有实现；Home 快捷栏的亮度、音量、蓝牙及关机不变。设置页可切换 en / zh / ja / ko；文字使用五字号 CJK 字体，图标沿用导出资源。
 
 UI 继续使用 MenuHost/View 和既有字体角色，不引入新页面框架。普通子页上滑返回菜单，KEY 返回一级；蓝牙接收页的手势/按键保护保持不变。主机回归说明见 `tools/ui_tests/README.md`。
 
-Windows 仿真入口位于 `C:/projects/program/lv_sim_win`，使用同一套生产 UI 源码与独立平台服务桩；说明见 `tools/simulator/README.md`。S31 迁移评估见仓库 `docs/reports/2026-09-25-s31-platform-review.md`。
+Windows 仿真入口位于 `C:/projects/program/lv_sim_win`，使用同一套生产 UI 源码与独立平台服务桩；说明见 `tools/simulator/README.md`。S31 当前配置与板测记录见 [S31 V2](docs/boards/s31-v2.md)；早期迁移评估保留为历史记录。
 
 ## i18n 多语言
 
@@ -270,23 +274,21 @@ powershell -ExecutionPolicy Bypass -File tools/generate_ui_fonts.ps1 -KoreanFont
 
 五份文字字体仍用未压缩 4bpp（`--no-compress`，`CONFIG_LV_USE_FONT_COMPRESSED` 关闭）。旧压缩字体曾有板上花屏反馈，本轮不恢复压缩。2026-09-26 Noto 更换已通过桌面字形覆盖、截图和固件编译，硬件显示仍待验收。
 
-三页改为黑白原生控件后，继续使用 main 未压缩四字号字体和 3 MiB OTA 槽。最终镜像大小与验证结果见 docs/reports/2026-09-07-main-monochrome-merge.md；增加字号、词条或图片前应重新检查构建余量。
+当前保留未压缩正文字体和用户导出的原图标；S3 使用 3 MiB OTA 槽，S31 使用 3.5 MiB OTA 槽。增加字号、词条或图片前检查对应目标的最终签名镜像大小。历史黑白 UI 合并数据见 `docs/reports/2026-09-07-main-monochrome-merge.md`。
 
 ## 构建 / 烧录
 
-> ⚠️ 这块板是 ESP32-**S3**。首次务必先 `set-target`，否则默认成 esp32、目标不匹配导致依赖解析失败。
+Windows 本机必须使用 `build_utf8.bat` 激活 EIM 环境并保持 UTF-8；该脚本、helper、sdkconfig 与签名私钥不提交。新机器需先安装 ESP-IDF 6.1 / 对应工具链、初始化子模块并准备签名配置。
 
-```bash
-cd EEBadge/esp32
-idf.py set-target esp32s3     # 首次必须，触发依赖下载
-
-# 首次构建前先生成签名私钥，否则构建失败（见「Flash 分区与 OTA」）
-espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signing_key.pem
-
-idf.py build
-idf.py -p <PORT> erase-flash  # 分区表变过之后必须：旧 otadata 指向已不存在的偏移
-idf.py -p <PORT> flash monitor
+```powershell
+Set-Location C:/projects/Git_Projects/EEBadge/esp32
+# 首次 S3 配置；已有目录须确认 target 是 esp32s3。
+.\build_utf8.bat -B build -DIDF_TARGET=esp32s3 -DSDKCONFIG=build/sdkconfig build
+# S31 完整 AOT 信任参数见 docs/boards/s31-v2.md；已配置目录可增量编译。
+.\build_utf8.bat -B build-s31-v2 build
 ```
+
+目标在编译时选择；S3/S31 各用独立配置、构建目录、固件及 AOT 工具链。签名私钥生成与备份见下方“签名私钥”。默认只构建，串口烧录前核对实际端口、芯片、当前分区和数据备份；普通 app 更新不需要整片擦除。不要用 `erase-flash` 作为常规升级步骤。
 
 上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、锁屏时间、充电屏保、恢复设置，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK 三项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前源码固件 0.0.6、SDK 0.0.5、core 0.0.4）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
 
@@ -327,6 +329,8 @@ USB 空闲超时进入充电页后，左右滑动、KEY 返回或拔线均直接
 然后通过 `build_utf8.bat build` 重新编译。若希望重新生成配置时也默认关闭，在 `sdkconfig.defaults` 中同步写入该行；**只改 defaults 不覆盖已有 sdkconfig**。恢复显示则设为 `CONFIG_LV_USE_PERF_MONITOR=y`。位置和样式在 [bsp_display.c](components/bsp_eebadge/bsp_display.c) 的 `bsp_display_place_perf_monitor()` 中；`CONFIG_ESP_LVGL_ADAPTER_ENABLE_FPS_STATS` 是独立统计开关，不必随性能栏一起关闭。本次保留现有配置。
 
 ### 硬件验证状态
+
+下表保留 **S3 V1 早期 bring-up** 记录，吞吐、镜像大小和安装素材数量均为当时数据。S31 的显示、触摸、音频、传感器与马达记录单独见 [板级记录](docs/boards/s31-v2.md)；已实现功能与待验收项不能混为同一结论。
 
 代码写完不等于验证过。下表按「在板子上真的跑过吗」记录，避免把「编译通过」当成「能用」。
 
@@ -377,7 +381,7 @@ bsp_audio_loopback_test();      /* 一边放一边录，机器自己给 PASS/FAI
 
 「设置 → 锁屏时间」提供 30 秒、1 分钟、2 分钟、5 分钟，默认 2 分钟，保存至 NVS `lock_timeout`，恢复设置时复位为 2 分钟。除应用实际运行期间，任意界面空闲超时后回到 Home 并锁屏；持续按住输入、弹层中的进行中操作、应用/素材/固件传输等待、配对、接收和校验期间豁免，结束后重新计算空闲时间。
 
-锁屏时 CPU 限制到 80 MHz，IMU 停采，降低 UI 轮询和刷新频率；保留触摸和按键输入。固定 KEY 长按解锁，先恢复 240 MHz 和 UI，再由后台恢复 IMU。当前不启用 Light-sleep。充电屏保不会覆盖锁定的 Home；锁屏保持已设置的亮度，便于同亮度比较实际功耗。
+锁屏时 CPU 限制到 80 MHz，IMU 停采，降低 UI 轮询和刷新频率；保留触摸和按键输入。固定 KEY 长按解锁，先恢复目标配置频率（S3 240 MHz、S31 320 MHz）和 UI，再由后台恢复 IMU。当前不启用 Light-sleep。充电屏保不会覆盖锁定的 Home；锁屏保持已设置的亮度，便于同亮度比较实际功耗。
 
 更新说明见 [CHANGELOG.md](CHANGELOG.md)，实机耗时、验证范围和电流计验收方法见 [低功耗验证记录](docs/low-power-validation.md)。
 
@@ -399,18 +403,18 @@ python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
 
 ### 分区布局
 
-分区表由 `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` 指定（在 `sdkconfig.defaults.esp32s3` 里指向 [partitions/partitions_16mb.csv](partitions/partitions_16mb.csv)）。当前是**双槽 OTA** 布局：
+分区表由 `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` 指定，目标默认配置分别选择 [S3 CSV](partitions/partitions_16mb.csv) 和 [S31 CSV](partitions/partitions_16mb_s31.csv)。两者不能互换：
 
-| 名字 | 类型 | 偏移 | 大小 | 作用 |
-|---|---|---|---|---|
-| `nvs` | data/nvs | 0x9000 | 16 KB | 亮度/音量 + phy 校准 |
-| `otadata` | data/ota | 0xd000 | 8 KB | 下次从哪个槽启动 |
-| `phy_init` | data/phy | 0xf000 | 4 KB | 目前是死的（见 CSV 注释） |
-| `ota_0` | app | 0x10000 | 3 MiB | app 槽 A |
-| `ota_1` | app | 0x310000 | 3 MiB | app 槽 B |
-| `storage` | data/spiffs | 0x610000 | 5 MiB | 公共壁纸/GIF EEAS 素材库 |
-| `app_packages` | data/undefined | 0xB10000 | 4992 KiB | TinyRT 包库：目录 8 KiB + 数据 4984 KiB |
-| `app_data` | data/nvs | 0xFF0000 | 64 KiB | 按应用 ID 隔离的 KV 存档 |
+| 名字 | S3 偏移 / 大小 | S31 偏移 / 大小 | 作用 |
+|---|---|---|---|
+| `nvs` | 0x9000 / 16 KiB | 同 S3 | 设置、绑定等系统状态 |
+| `otadata` | 0xD000 / 8 KiB | 同 S3 | OTA 槽选择与回滚 |
+| `phy_init` | 0xF000 / 4 KiB | 同 S3 | 预留 PHY 数据 |
+| `ota_0` | 0x10000 / 3 MiB | 0x10000 / 3.5 MiB | app 槽 A |
+| `ota_1` | 0x310000 / 3 MiB | 0x390000 / 3.5 MiB | app 槽 B |
+| `storage` | 0x610000 / 5 MiB | 0x710000 / 5 MiB | EEAS / EEGF 素材库 |
+| `app_packages` | 0xB10000 / 4992 KiB | 0xC10000 / 3968 KiB | TinyRT 包库，含 8 KiB 目录 |
+| `app_data` | 0xFF0000 / 64 KiB | 同 S3 | 应用私有 KV |
 
 几条不能随便改的约束（详细理由写在 CSV 的注释里，改之前先读那里）：
 
@@ -418,13 +422,7 @@ python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
 - **app 分区必须 64 KB 对齐**：MMU 是按 64 KB 粒度把它映射到指令总线上的。data 分区只要 4 KB。
 - **两个 app 槽都必须落在 flash 前 16 MB 内**：这是可映射窗口的大小，所以 32 MB 板型（[partitions_32mb.csv](partitions/partitions_32mb.csv)）多出来的容量只能给 `storage`，不能给 app。
 - **刻意没有 `factory` 分区**：`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。保留原有双槽与失败回滚机制。
-- **本次保留原 3 MiB 双槽布局**：BLE/USB+AOT 签名镜像为 `0x2A1000`（约 2.63 MiB），每槽余 380 KiB；无需移动原 5 MiB 素材与 4992 KiB 包库。普通固件 OTA 只写备用应用槽，不能改变分区表。未来扩槽需先完整备份并制定数据搬移与回滚方案，见 [双通道与容量说明](tools/OTA_TRANSPORTS.md)。更早的 9 MiB 素材布局仍用 [历史 TinyRT 迁移说明](tools/TINYRT_MIGRATION.md) 检查。面向全新设备的 [工厂镜像](tools/TINYRT_DEVELOPER_RELEASE.md) 会覆盖全部 16 MiB。
-
-2 MB 一槽的最初依据：素材外置后 app 曾降到 **1.41 MB**（含 NimBLE），当时余量 **29%**。2026-09-05 加入菜单及 48 px 字体后，签名 app 约 **1.75 MiB**，槽剩约 **12%**。签名在 app 末尾多一个 4 KB 块。每张 466² RGB565 壁纸若编进固件会增加约 424 KB 二进制，因此继续保留在 `storage` 中，避免挤占两个 OTA 槽。
-
-> **曾经是 4 MB 一槽**，那是壁纸还编在固件里的时候（app 2.63 MB，余量 34%）。素材搬进 `storage` 之后 4 MB 的槽只用掉三分之一，而省下来的 4 MB 在素材侧是二十多张壁纸 —— 于是两个槽各让出 2 MB 全给了 `storage`（7 MB → 11 MB）。分区总量不变，末尾仍余 ~960 KB 未分配。
->
-> 2026-09-06 移植三页 UI 后，未压缩字体镜像超过 2 MiB 槽。按用户要求恢复原字体，并将素材区从 11 MiB 缩为 9 MiB，两个 OTA 槽各扩至 3 MiB；末尾仍为 `0xf10000`。本次黑白合并仅作构建验证，没有执行擦除、分区迁移或烧录。设备上的实际布局必须在后续烧录前另行核验。
+- **普通 OTA 不修改布局**：只写备用应用槽和启动选择。S31 已使用 3.5 MiB 双槽，S3 保留 3 MiB。扩槽、旧素材布局迁移、全新设备初始化分别见 [容量与迁移](tools/OTA_TRANSPORTS.md)、[历史迁移](tools/TINYRT_MIGRATION.md) 和 [交付说明](tools/TINYRT_DEVELOPER_RELEASE.md)。不同目标的实际镜像余量以本次签名构建为准。
 
 `storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：分区头 1 KB 是一张素材目录（magic `"EEAS"`，格式和容量上限见 [components/asset_store/README.md](components/asset_store/README.md)），后面依次排着各素材的裸 bank（magic `"EEGF"`，见 [components/gif_player/README.md](components/gif_player/README.md)）。壁纸和 GIF 混在同一张表里，靠 slot 的 `kind` 区分；静态图在格式上就是 `frames = 1` 的 bank，和动画共用同一条解码路径。目录和 bank 都由 `esp_partition_read()` 直接读，播放时按帧 mmap。subtype 保留 `spiffs` 以维持既有素材识别约定，不表示挂载 SPIFFS。
 
@@ -461,6 +459,8 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 `SECURE_SIGNED_ON_BOOT` 刻意不开：bootloader 自己是明文的，物理接触者可以直接换掉它，所以启动时验签在这个威胁模型下不加安全性，只加启动时间。
 
 ### 蓝牙 OTA 怎么用
+
+以下默认路径 `build/eebadge.bin` 对应 S3；S31 改用 `build-s31-v2/eebadge.bin`，发送前核对目标与布局。
 
 设备侧分两层：
 
@@ -645,7 +645,7 @@ python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target f
 
 可选参数：测试脚本 `--delay 1` 每块延时 1 秒，`--at-percent 30` 在至少 30% 的下一个已确认块边界暂停/中止，`--timeout 30` 等待触摸取消最多 30 秒；日常 `ota_push.py` / `assets_push.py` 可加 `--chunk 244` 缩小 BLE 分片。失败先看错误和设备状态，不盲目重试。CRC 重传不等于终态失败，发送端断连也不证明设备按钮取消正常，需结合屏幕验收。
 
-#### 本轮验收记录
+#### 历史验收记录（2026-09）
 
 2026-09-05 用户提供的实传日志：固件 `1,839,104` 字节，耗时 `34.6 s`，平均 `51.9 KB/s`，重传 `0`；镜像校验通过、启动分区已切换。**日志尚不能证明新版已启动或 5 秒自动重启已验收**。`demopic1` 图传、按钮/下拉、失败/取消与重启后素材保留仍待逐项验证。详细规则与本地回归命令见 [BLE_TESTING.md](tools/BLE_TESTING.md)。
 
@@ -696,9 +696,9 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 
 **能力驱动，而非芯片驱动**：BSP 里 LVGL 缓冲按 `#if CONFIG_SPIRAM` 决定 PSRAM 大双缓冲还是内部 SRAM 小单缓冲；触摸按 `#if CONFIG_EEBADGE_HAS_TOUCH` 决定是否初始化。这样无 PSRAM 的芯片、无触摸的板子都能启动。
 
-> **`buffer_height` 的上限是内部 SRAM，不是 PSRAM**（2026-08-20 实测踩过）。绘图缓冲确实在 PSRAM（8 MB，用不完），但 PARTIAL 模式下 `psram_dma_direct` 是关的（开了会 DMA 欠载、画面错行，原因见 [bsp_display.c](components/bsp_eebadge/bsp_display.c) 那段注释），于是 SPI 驱动认为 PSRAM 缓冲不可 DMA，**每次刷屏都要在内部 SRAM 里临时申请一块同样大的连续内存**做 memcpy。内部 SRAM 是芯片固定的 222 KiB，且 `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384` 把所有小分配都塞在里面，实测最大连续块只有 ~68–82 KB。466 px 宽、16 bpp 下：128 行要 119 KB → **整屏重绘必然 `ESP_ERR_NO_MEM`**（现象是启动时刷出十几条 `Draw bitmap failed`，稳定后因为只刷脏区又不报了，很容易误判成偶发）；32 行要 30 KB，宽裕。调大它换不到流畅度——像素总量和 QSPI 传输时间不变，只是刷的次数少几次。
+> **`buffer_height` 的上限是内部 SRAM，不是 PSRAM**（S3 早期实测记录，2026-08-20）。绘图缓冲确实在 PSRAM（8 MB，用不完），但 PARTIAL 模式下 `psram_dma_direct` 是关的（开了会 DMA 欠载、画面错行，原因见 [bsp_display.c](components/bsp_eebadge/bsp_display.c) 那段注释），于是 SPI 驱动认为 PSRAM 缓冲不可 DMA，**每次刷屏都要在内部 SRAM 里临时申请一块同样大的连续内存**做 memcpy。内部 SRAM 是芯片固定的 222 KiB，且 `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384` 把所有小分配都塞在里面，实测最大连续块只有 ~68–82 KB。466 px 宽、16 bpp 下：128 行要 119 KB → **整屏重绘必然 `ESP_ERR_NO_MEM`**（现象是启动时刷出十几条 `Draw bitmap failed`，稳定后因为只刷脏区又不报了，很容易误判成偶发）；32 行要 30 KB，宽裕。调大它换不到流畅度——像素总量和 QSPI 传输时间不变，只是刷的次数少几次。
 
-> **IRAM 也有一个隐形上限，而且报错方式完全不像「内存不够」**（2026-08-30 接 NimBLE 时踩过）。`.iram0.text` 涨到 203 KB 时链接期报的是 `dangerous relocation: j: cannot encode: xt_debugexception` —— 那是 `_DebugExceptionVector` 里的 `j` 指令只能跳 ±128 KB，区域撑大之后跳不到目标了，跟代码本身没关系。当时最大的占用方是 LVGL：`CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM`（LVGL 自己默认开）把全部软件混色例程搬进 IRAM，实测约 100 KB，占了一半，而 NimBLE 的控制器（`libbtdm_app` 约 15 KB + phy）只是最后那根稻草。现在那个 Kconfig 是关的（见 [sdkconfig.defaults](sdkconfig.defaults) 那段注释）：这块屏 PARTIAL 模式经 40 MHz QSPI 推数据，瓶颈在总线不在混色。再遇到这个报错，先用 `xtensa-esp32s3-elf-nm` 或翻 `build/eebadge.map` 的 `.iram0.text` 段看谁在占，而不是去找哪行代码写错了。
+> **IRAM 也有一个隐形上限，而且报错方式完全不像「内存不够」**（S3 早期实测记录，2026-08-30）。`.iram0.text` 涨到 203 KB 时链接期报的是 `dangerous relocation: j: cannot encode: xt_debugexception` —— 那是 `_DebugExceptionVector` 里的 `j` 指令只能跳 ±128 KB，区域撑大之后跳不到目标了，跟代码本身没关系。当时最大的占用方是 LVGL：`CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM`（LVGL 自己默认开）把全部软件混色例程搬进 IRAM，实测约 100 KB，占了一半，而 NimBLE 的控制器（`libbtdm_app` 约 15 KB + phy）只是最后那根稻草。现在那个 Kconfig 是关的（见 [sdkconfig.defaults](sdkconfig.defaults) 那段注释）：这块屏 PARTIAL 模式经 40 MHz QSPI 推数据，瓶颈在总线不在混色。再遇到这个报错，先用 `xtensa-esp32s3-elf-nm` 或翻 `build/eebadge.map` 的 `.iram0.text` 段看谁在占，而不是去找哪行代码写错了。
 
 门控标志有两种，**加新外设用后者**：
 
@@ -717,7 +717,7 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 
 通过本地 `build_utf8.bat set-target <chip>` 选择目标，并加 `sdkconfig.defaults.<chip>`（PSRAM/cache/flash）。IDF 自动合并芯片配置；BSP 或依赖组件如有芯片能力差异，仍需按实际支持情况适配。
 
-S31 后续采用同主线新增 board 和 `sdkconfig.defaults.esp32s31`，使用独立构建目录，bring-up 期间用短期分支。board 管引脚、屏幕和已装配外设，`IDF_TARGET` 管芯片平台；Kconfig 应限制 board 与芯片的合法组合。不要直接把 S3 的 PSRAM/cache 参数套到 S31。ESP-IDF v6.1 对 S31 属于[预览支持](https://github.com/espressif/esp-idf/releases/tag/v6.1)，需要 `--preview` 参数（可用 `build_utf8.bat --preview --list-targets` 查看）。完整器件型号、外设可用性和电源/按键电平需板到后确认；当前尚未加入 S31 板型。
+S31 V2 已接入主线：独立 board 与 `sdkconfig.defaults.esp32s31`，使用 `build-s31-v2/`。board 管引脚、屏幕和已装配外设，`IDF_TARGET` 管芯片平台，Kconfig 限制两者合法组合。S3 / S31 的 PSRAM 与 cache 参数分别配置；引脚、首板验证与限制见 [S31 V2](docs/boards/s31-v2.md)。
 
 ## 新增一个页面
 
@@ -730,7 +730,7 @@ S31 后续采用同主线新增 board 和 `sdkconfig.defaults.esp32s31`，使用
 3. [components/ui/CMakeLists.txt](components/ui/CMakeLists.txt) 的 `SRCS` 加 `pages/<group>/ui_page_foo.c`。
 4. 页面跳转按场景选用：
    - **横向切换**（tab 之间、首页↔子页替换）用 `lv_lib_pm_goto("foo")`——会清空返回栈，因为旧的返回路径不再指向"回家"的路；`lv_lib_pm_next()`/`lv_lib_pm_prev()` 按注册顺序循环切换，同样清栈。
-   - **往下钻取子菜单**（如 设置 → 网络设置 → WiFi 详情）用 `lv_lib_pm_push("foo")`，会把当前页压栈；对应的返回按钮调用 `lv_lib_pm_pop()` 弹栈返回上一页。`lv_lib_pm_can_pop()` 可用来判断当前是否该显示返回按钮。
+   - **往下钻取子菜单**（如旧全局页面向下钻取；当前设置子页使用 MenuHost 局部栈）用 `lv_lib_pm_push("foo")`，会把当前页压栈；对应的返回按钮调用 `lv_lib_pm_pop()` 弹栈返回上一页。`lv_lib_pm_can_pop()` 可用来判断当前是否该显示返回按钮。
    - 栈深度上限 `LV_LIB_PM_MAX_STACK`（现为 8）、页面注册上限 `LV_LIB_PM_MAX_PAGES`（现为 24）都在 [lv_lib_pm.c](components/ui/common/lv_lib_pm.c) 顶部，页面/菜单层级继续变多时相应上调。
 
 ### `destroy()` 的契约（踩过一次崩溃）
@@ -769,10 +769,10 @@ S31 后续采用同主线新增 board 和 `sdkconfig.defaults.esp32s31`，使用
 - **手机图传的 UI 侧**：统一升级与传图 View 已实现两类进度及结果，`svc_assets` 收完广播 `APP_EVT_ASSETS_CHANGED`，Home 继续丢缓存重建壁纸。待完成新界面的板上实传、退出取消与性能验收；`tools/assets_push.py` 仍是手机的测试替身。
   **编码必须在手机侧做**：设备只收打包好的 EEGF bank。让设备去解 JPEG/GIF 再压 zlib 是把手机的算力问题搬到 240 MHz 的芯片上，还要额外的 PSRAM 中转。
 - **`storage` 要不要上文件系统**：**逐个增删已经不需要它了** —— 删除走的是标记位（slot 的 `flags` 置 `DELETED`，一个字节都不搬），写入侧用 first-fit 把洞用回去（见 [components/asset_store/README.md](components/asset_store/README.md)）。这条 TODO 原来的理由是「删中间一个 slot 要把后面全搬一遍」，那个前提已经不成立。<br>剩下的唯一动机是**碎片**：first-fit 只在洞装得下时才用它，一串「删大图、传小图」之后会剩下若干用不上的碎洞，而当前没有 compaction。真遇到再评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签。
-- **当前分区为 3 MiB × 2 + 5 MiB storage + 4992 KiB 应用包库**：BLE/USB 固件保留未压缩字体和原图标，签名镜像约 2.63 MiB，每槽余 380 KiB。素材与应用目录均保留 16 个条目上限。容量与未来迁移约束见 [双通道说明](tools/OTA_TRANSPORTS.md)。
+- **分区容量**：S3 / S31 布局不同，见上方“分区布局”；新增功能需检查对应目标的签名镜像余量，普通 OTA 不迁移分区。
 - **把剩下的外设接到上层**（BSP 已就绪，硬件实测后再动）。按上面 R2/R3 分好了归属，剩下的是照着做：
   - ~~**音量 → `svc`**~~：已接通。[svc_settings.c](components/svc/svc_settings.c) 的 `svc_settings_volume_set()` 现在会调 `bsp_audio_set_volume()`。音频还没 init 过时这一步必然失败，按设计只警告、值照记（下次真出声时带上）——所以拖滑块永远不会白拖。
-  - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 侧目前只打 LOG，等页面要画充电图标时把那两个 `case` 改成投 `UI_NOTIFY_*` 即可。
+  - **电量 → `app`，已经接上真实读数**：[task_pmic.c](components/app/tasks/task_pmic.c) 每 5 s 读一次 `bsp_pmic_get_status()`，把百分比 `app_snapshot_battery_publish()` 覆盖写，UI 侧 `ui.c` 的 `ui_poll_timer` 取快照喂 `ui_page_home_panel_set_battery()`。低电量走 `APP_EVT_LOW_BATTERY`，充电器插拔走 `APP_EVT_CHARGING_CHANGED`（带 `app_charging_t` payload），两者都是离散状态变化，按 R2 走广播而不是塞进队列。UI 已消费电量与充电快照并更新快捷栏及充电页面；页面切换在 LVGL 上下文中执行。
     - 电量最初在通道 1（队列）上，是因为早期要用一个假数据源验证队列通路是真的在跑。它现在移到了快照，因为按 R2 的判据它本来就属于那里——状态栏画的是"现在"。这是判据的一个实例，不是例外。
     - `percent` 为 -1 表示板上没装电池、只靠 USB 在跑，这是合法状态。快照照样发布这个值（否则消费者会永远等一个不会来的数），由页面决定显示成 `--` 而不是 `-1%`。
     - 要「打开页面时读一次完整状态」的场景用 [svc_power.h](components/svc/include/svc_power.h) 的 `svc_power_battery_get()`：返回电量、电压 mV、充电中、USB 在位、充电阶段中文名。它每次都真走 I2C，**不要放进每帧都跑的 LVGL 回调**——这条总线上还挂着触摸控制器。持续显示用快照。
@@ -783,9 +783,9 @@ S31 后续采用同主线新增 board 和 `sdkconfig.defaults.esp32s31`，使用
 - **摇一摇与电源键短按尚待定义**。用户键 SW1 已接入单按返回、双击删除模式、仅纯 Home 长按锁定 / 解锁，具体规则见“用户操作”。`APP_EVT_BUTTON_POWER` / `APP_EVT_SHAKE` 仍保留日志验证入口；新增行为应在 LVGL 锁保护下分发给当前 UI，不能从事件线程无锁访问 widget。
   - 用户键（SW1）现在给三个手势：**短按 / 双击 / 长按**，一次物理操作只出一个事件。代价是双击带来的：短按不再在松手瞬间上报，要等满双击窗口（`app_button.c` 里 `APP_BUTTON_DOUBLE_CLICK_MS`，现在 300 ms）确认没有第二下才发。长按和双击都在**按下时**就发（用户已经表达完意图，再等松手会显得迟钝）。不想要这个延迟就把那个宏改成 0，双击随之关闭、短按回到松手即报。
   - 电源键（SW2）：`BOARD_HAS_BUTTON_POWER=1`，BSP 侧代码已就绪（走的就是 SW1 那套多键逻辑）。但**当前固件读不到它**：原理图上那条经 Q1 到 GPIO3 的读取支路，实测 PMIC_PWRON 静态只有 0.98 V、低于 2N7002 的栅极阈值，Q1 不导通，GPIO3 恒低。换一颗 Vgs(th) 更低的 MOS 管即可解决——这不是设计错误，是选型偏保守。长按开关机由 AXP2101 硬件执行、不需要固件参与，所以一直是有效的；差的只是「短按电源键」这个交互。`APP_EVT_BUTTON_POWER` 这个 id 已预留在 `app_bridge.h` 里。
-- **IMU 按需降速/关闭**。现在 [task_imu.c](components/app/tasks/task_imu.c) 无条件常开采样，但挂坠大部分时间停在表盘页，那时只有摇一摇需要数据（~5 Hz 的手势，`BSP_IMU_RATE_LOW` 就够），只有游戏页才需要 `NORMAL`/`HIGH`。BSP 侧的钩子已经有了（`bsp_imu_set_rate()` / `bsp_imu_enable(false)`），缺的是**谁来通知**：游戏页在 `ui` 层，不能直接叫 `app`（R4 第 2 条），所以要么加一个「请求高采样率」的广播事件让 `task_imu` 订阅，要么 `task_imu` 自己分两档（空闲 `LOW`，收到某个信号切 `NORMAL`）。这是省电项，不影响功能，所以放在硬件实测之后再定。
+- **IMU 低功耗**：锁屏低功耗期间已通过 `APP_EVT_POWER_MODE_CHANGED` 通知任务停采，解锁后台恢复；正常模式仍按约 62 Hz 轮询。更细的按应用采样率策略需按功耗实测再评估。
 - **重力球一类游戏页面**：数据侧已经就绪，[task_imu.c](components/app/tasks/task_imu.c) 以 `IMU_RATE`（默认 `BSP_IMU_RATE_NORMAL`，约 62 Hz）往 `app_snapshot_motion_publish()` 覆盖写。游戏页面在自己的 `lv_timer` 里 `app_snapshot_motion_get()` 取当前姿态即可（timer 回调在 LVGL 任务内，不用加锁）。不要为此改成往 UI 队列推数据，原因见上面「通道 3」。
-- **`pages/` 按功能分子目录**：页面规模扩大到 10+ 且需要分组菜单（如"设置"下面挂多个二级页）时，建议把 `pages/` 从当前的扁平结构改成按功能分子目录（如 `pages/settings/`、`pages/gallery/`），每个页面仍然只需要导出一个 `const lv_lib_pm_page_t ui_page_xxx`，在 `ui.c` 统一 `lv_lib_pm_register`；这是纯组织性调整，可以随着页面增加逐步迁移，不需要一次性搬完。
+- **页面目录**：已按 `home/`、`menu/`、`gif/`、`system/` 分组，新增页面按现有组织与显式 CMake 源列表维护。
 
 
 应用发布版本统一采用 app.json.version 整数；ZIP 命名与 ABI/AOT 兼容注意事项见 [SDK 版本管理](tinyrt-sdk/specs/version-management.md)。应用大厅不展示版本。

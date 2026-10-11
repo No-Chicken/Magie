@@ -31,11 +31,20 @@ python tools/ota_push.py --transport usb --port COM12 --info
 
 ## 容量
 
-16 MB Flash，双 3 MiB 固件槽，5 MiB 素材，4992 KiB 应用包库（目录 8 KiB＋数据 4984 KiB），64 KiB 应用 NVS。最终 BLE/USB+AOT 签名镜像 `0x2A1000`，即 2,756,608 B（约 2.63 MiB），每槽余 389,120 B（380 KiB）；后续改动以新构建报告为准。本版保留原布局：ota_0/ota_1 位于 0x10000/0x310000，storage 位于 0x610000，app_packages 位于 0xB10000、大小 0x4E0000。签名填充按 64 KiB，因此未签名代码尺寸减少量不等于最终传输文件减少量。
+两款板均为 16 MiB Flash，素材均为 5 MiB、应用 NVS 均为 64 KiB；目标布局不同：
+
+| 目标 | ota_0 / ota_1 偏移 | 每槽 | storage 偏移 | 包库偏移 / 大小 |
+|---|---|---|---|---|
+| S3 V1 | 0x10000 / 0x310000 | 3 MiB | 0x610000 | 0xB10000 / 4992 KiB |
+| S31 V2 | 0x10000 / 0x390000 | 3.5 MiB | 0x710000 | 0xC10000 / 3968 KiB |
+
+来源为 `partitions/partitions_16mb.csv` 和 `partitions/partitions_16mb_s31.csv`。包库各含 8 KiB 目录。固件大小和余量须使用本次对应目标的签名镜像计算，不能复用旧版 2.63 MiB 的结论。签名填充按对齐单位增长，因此代码减少量不一定等于最终镜像减少量。
 
 字库保留原未压缩格式和用户导出的原图标；固件采用 `-Os`、静默断言格式和 Log V2，并保留验签与回滚。字库外置仍需设计与固件版本绑定、缺失恢复及回滚；当前未采用。
 
 ## 图片、GIF、游戏包容量
+
+下列编码样本与占用统计为移除 Wi-Fi 时的历史采样，非当前设备清单；素材容量仍为 5 MiB，实际以本次编码 bank 大小为准。
 
 使用当前工具默认编码，静图 466×466 zlib RGB565，动画 336×336 MJPEG quality 85。每项按 4 KiB 分配，公共素材目录最多 16 项。
 
@@ -49,22 +58,20 @@ python tools/ota_push.py --transport usb --port COM12 --info
 
 三张图片＋dog1＋dance＋cat1 占约 4.270 MiB；全部七项约 5.359 MiB，超出 5 MiB。实际容量取决于分辨率、帧数、画面内容和编码，删除后还可能产生碎片。现板的 anim 是较大的历史 bank（1,780,736 B），迁移保持其原字节，不重新编码。
 
-NES 示例包实文件约 72–186 KiB。最大样本按扇区分配 188 KiB，16 个此量级包约 2.94 MiB，4984 KiB 数据区可以容纳，并留一个此量级更新临时包空间。未找到 Mario 实包，不承诺大小或运行兼容性。单包仍上限 2 MiB；原子更新同时保留新旧包，原包库可保留两个完整 2 MiB 包及目录，支持最大包原子替换所需的新旧同时存在；若库中还有其他包占用空间，仍需按实际空闲连续区域检查，不能只看总容量。
-
-因此本版保留原 5 MiB 素材和 4992 KiB 应用库，不缩减应用更新空间。未来大游戏需以打包产物和峰值更新空间重新评估。
+当前游戏为 Bird 与 Wave，包大小应从本次 ZIP 中的 `.trpkg` 或设备目录查询；旧 NES 示例已退役。单包上限 2 MiB，最多 16 项。原子更新同时保留新旧包，必须有足够连续空闲区；S31 的 3960 KiB 数据区放不下两个完整 2 MiB 包，最大包更新不能仅凭总容量保证。
 
 ## 当前布局与未来安全迁移
 
-本版继续使用原 3 MiB 双槽布局；升级 `.bin` 无需修改分区表或搬移素材、包、NVS。系统 NVS 位于 0x9000，应用 NVS 位于 0xFF0000。更早的 9 MiB 素材布局迁移应参照 `TINYRT_MIGRATION.md`，不能把旧设备布局一概当成当前布局。
+S3 使用 3 MiB 双槽，S31 使用 3.5 MiB 双槽；升级 `.bin` 无需修改分区表或搬移素材、包、NVS。系统 NVS 位于 0x9000，应用 NVS 位于 0xFF0000。更早的 9 MiB 素材布局迁移应参照 `TINYRT_MIGRATION.md`，不能把旧设备布局一概当成当前布局。
 
-`ota_layout_migration.py` 支持精确的 **3 MiB ↔ 3.5 MiB** 布局间双向离线检查/导出，`--target-layout 3-mib` 可从 3.5 MiB 备份导出迁回当前布局的数据，`--target-layout 3.5-mib` 为扩槽方向（默认）。只支持代码声明的精确布局；已处于原 3 MiB 布局的设备无需运行迁移。若将来重新评估扩槽，必须 USB 读取完整 16 MiB 备份，核验实际分区表，再验证素材/包目录 CRC、摘要、边界及目标容量。该备份含绑定、存档等私人数据，应留在本地、避免进入 Git 或发布包。
+`ota_layout_migration.py` 支持精确的 **3 MiB ↔ 3.5 MiB** 布局间双向离线检查/导出，`--target-layout 3-mib` 可从 3.5 MiB 备份导出迁至 3 MiB 布局的数据，`--target-layout 3.5-mib` 为扩槽方向（默认）。只支持代码声明的精确布局；升级同布局固件的设备无需运行迁移。跨布局操作前必须 USB 读取完整 16 MiB 备份，核验实际分区表，再验证素材/包目录 CRC、摘要、边界及目标容量。该备份含绑定、存档等私人数据，应留在本地、避免进入 Git 或发布包。
 
 ```powershell
 # 从 3.5 MiB 布局备份导出迁回当前 3 MiB 布局的素材与包库
 python tools/ota_layout_migration.py build/board-before.bin --target-layout 3-mib --new-partition-table build/partition_table/partition-table.bin --export-dir build/layout-return
 ```
 
-工具不烧录，不产生可直接部署的合并镜像。指定的目标分区表必须精确匹配所选布局；迁回 3 MiB 时会把素材/包库恢复至 0x610000/0xB10000，包库恢复 4992 KiB。其 3.5 MiB 目标布局把素材从 0x610000 搬至 0x710000、包库从 0xB10000 搬至 0xC10000 并缩至 3968 KiB；不是当前生产布局。目录相对偏移保持不变，部署仍需有效的新布局宿主、双槽及 otadata 启动选择，回读核对数据摘要并冷启动核验素材、包、设置、绑定。旧布局固件不能直接充当新布局回滚镜像。
+工具不烧录，不产生可直接部署的合并镜像。指定的目标分区表必须精确匹配所选布局；迁回 3 MiB 时会把素材/包库恢复至 0x610000/0xB10000，包库恢复 4992 KiB。其 3.5 MiB 目标布局把素材从 0x610000 搬至 0x710000、包库从 0xB10000 搬至 0xC10000 并缩至 3968 KiB；此布局已用于 S31 新板。迁移工具不转换芯片目标，不能把 S3 固件迁成 S31 固件。目录相对偏移保持不变，部署仍需有效的新布局宿主、双槽及 otadata 启动选择，回读核对数据摘要并冷启动核验素材、包、设置、绑定。旧布局固件不能直接充当新布局回滚镜像。
 
 普通 BLE/USB `.bin` 协议不能迁移分区。未来迁移固件本身必须装得进旧槽；分区表、bootloader 和数据搬移均需考虑断电恢复，不执行整片擦除。正式发布前设置构建大小门槛，USB 备份/恢复作为失败兜底。参考 [ESP-IDF OTA 文档](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)。
 
@@ -72,9 +79,9 @@ python tools/ota_layout_migration.py build/board-before.bin --target-layout 3-mi
 
 主机：`tools/ui_tests/run.cmd`、`python -m unittest discover -s tools/tests -p test_ota_transports.py`、BLE 配对回归和离线迁移工具回归。Windows 仿真截图包含 Settings、BLE/USB 选择、USB 等待与版本详情页；仿真不能替代硬件验签、断连与重启测试。
 
-## 本版实际占用
+## 历史占用：移除 Wi-Fi 时的 S3 构建
 
-签名镜像为 2,756,608 B（2.63 MiB），3 MiB 槽余 389,120 B（380 KiB）。移除 Wi-Fi 后比此前 0x301000 签名测试镜像减少 393,216 B（384 KiB），比较包含新增版本页、版本服务及文字变更。
+以下为历史 S3 构建，不能表示当前 S31 镜像余量。该次签名镜像为 2,756,608 B（2.63 MiB），3 MiB 槽余 389,120 B（380 KiB）。移除 Wi-Fi 后比此前 0x301000 签名测试镜像减少 393,216 B（384 KiB），比较包含新增版本页、版本服务及文字变更。
 
 | 项目 | 链接结果占用 |
 | --- | ---: |

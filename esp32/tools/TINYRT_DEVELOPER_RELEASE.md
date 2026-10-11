@@ -1,6 +1,8 @@
-# TinyRT 0.1.0 开发套件交付
+# TinyRT 开发套件与固件交付
 
-当前只准备本地开发交付物，尚未发布下载附件，也未完成本轮人工游戏体验验收与main合入。固件/SDK版本0.1.0，Guest ABI、section包格式、store和BLE schema都为1。旧内部包与目录不兼容，需重建应用并按迁移流程清空重建包库。
+当前主线固件 0.0.6、SDK 0.0.5、TinyRT 0.0.4；应用 Bird v5、Wave v11，分别以 VERSION / app.json 为准。Guest ABI、section 包格式、store 和 BLE schema 均为 1。主线已合入 main，是否提供下载以各仓实际发布附件为准。
+
+**工具边界**：下文 `tinyrt_factory.py` 是旧 S3 / DIO / 3 MiB 槽工厂镜像工具，代码仍严格校验该组合，不支持当前 S31 / QIO / 3.5 MiB 布局。不要对 S31 构建套用下面的合并命令，也不要放宽校验。S31 使用 [板级说明](../docs/boards/s31-v2.md) 的目标构建和生成的 flash_args；初始化整机镜像须来自同一次构建并核对所有偏移。普通应用槽 `.bin` 可用于同目标、同布局、同签名配置的 OTA；不能从地址 0 直接烧录。
 
 本工具生成 **ESP32-S3、16 MiB Flash 的开发套件镜像**；下文包含Wasm-only基础配置与AOT开发配置。基础配置信任公开示例应用签名公钥 `key_id=1`，仅允许 `demo.` 命名空间且 AOT 权限为 `none`；此密钥的签名能力公开，不能作为生产环境的发布者身份保证。`CONFIG_TINYRT_PERFORMANCE` 和 `CONFIG_TINYRT_TEST_CONSOLE` 均默认关闭，发布构建保持关闭。独立 `.trpkg` 应用通过正常配对与安装流程使用，整机镜像不预装应用。
 
@@ -18,7 +20,7 @@ python tools/tinyrt.py pack my-game --aot --development-key --wamrc path/to/wamr
 python tools/tinyrt.py validate my-game/build/demo.my-game.trpkg --development-key
 ```
 
-SDK固定自建ESP32-S3 wamrc的SHA-256、目标与bounds/stack/loop-poll安全检查；`--wamrc`也必须匹配pin。Windows x64编译器约36 MiB，桌面runner与编译器目前只有已核验本地产物和release staging，v0.1.0附件URL尚待发布。桌面runner使用真实解释器，默认遵循Guest时钟；桌面耗时不是设备FPS，字体也不保证一致。接收开发AOT的factory须采用本页“AOT开发镜像”中的DEVELOPMENT授权、demo.范围和显式开发钥开关。
+SDK固定自建ESP32-S3 wamrc的SHA-256、目标与bounds/stack/loop-poll安全检查；`--wamrc`也必须匹配pin。Windows x64编译器约36 MiB，桌面runner与编译器目前只有已核验本地产物和release staging，附件下载以实际发布记录为准。桌面runner使用真实解释器，默认遵循Guest时钟；桌面耗时不是设备FPS，字体也不保证一致。接收开发AOT的factory须采用本页“AOT开发镜像”中的DEVELOPMENT授权、demo.范围和显式开发钥开关。
 
 ## 交付文件
 
@@ -158,7 +160,7 @@ if ($LASTEXITCODE) { throw 'AOT compile/sign failed' }
 
 ## AOT 固件 profile 与构建变量
 
-当前 `CONFIG_TINYRT_AOT` 默认关闭，只允许 ESP32-S3 + PSRAM 配置启用。固件会调用 [generate_tinyrt_profile.py](generate_tinyrt_profile.py)，从与签名任务一致的来源生成 `tinyrt_aot_profile.h`；启动时还须通过实际平台与执行 guard 检查。关闭时生成全零 profile，无需 provenance。配置入口见 [svc CMake](../components/svc/CMakeLists.txt)和[profile 接口说明](../components/svc/TINYRT_PROFILE.md)。
+`CONFIG_TINYRT_AOT` 支持 ESP32-S3 / ESP32-S31 + PSRAM；S31 默认配置已开启 AOT 并要求匹配 AOT 包。S3 与 S31 的 provenance、release profile、编译器和包均按目标独立提供。固件会调用 [generate_tinyrt_profile.py](generate_tinyrt_profile.py)，从与签名任务一致的来源生成 `tinyrt_aot_profile.h`；启动时还须通过实际平台与执行 guard 检查。关闭时生成全零 profile，无需 provenance。配置入口见 [svc CMake](../components/svc/CMakeLists.txt)和[profile 接口说明](../components/svc/TINYRT_PROFILE.md)。
 
 | 配置 | 含义 |
 |---|---|
