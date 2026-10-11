@@ -1,5 +1,7 @@
 # BLE 升级与接收页测试
 
+> 历史记录：`ble_update.py`、`ble_transfer_test.py`、`test_ble_workflow.py` 已于 2026-10-11 从 tools/ 移除，需要复现可从 Git 历史取回。日常升级用 `tools/cli/ota.py`。
+
 ## 日常一命令升级
 
 先在设备打开“升级与传图”（也可点快捷栏蓝牙）。在工程根目录执行：
@@ -49,7 +51,7 @@ UI 测试使用真实 LVGL 和模拟服务快照；PC 测试检查构建失败�
 本机编码环境和 BLE 环境不同，PIL 在 Espressif Python 中：
 
 ```powershell
-& C:/Espressif/tools/python/v6.0.2/venv/Scripts/python.exe -X utf8 tools/bank_from_file.py assets/demopic1.png build/demopic1.bank
+& C:/Espressif/tools/python/v6.0.2/venv/Scripts/python.exe -X utf8 tools/internal/bank_from_file.py assets/demopic1.png build/demopic1.bank
 ```
 
 ## 单用例板测

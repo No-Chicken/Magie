@@ -92,7 +92,7 @@ def main():
     for index, raw in enumerate(parsed['source-compositing-zlib.eegf'][1]):
         expected = gif['compositedRgb565'][f'frame{index}']
         check(len(raw) == expected['length'] and digest(raw) == expected['sha256'] and raw.hex() == expected['hex'], 'composited pixel oracle')
-    spec = importlib.util.spec_from_file_location('firmware_eegf', ROOT / 'esp32/tools/eegf.py')
+    spec = importlib.util.spec_from_file_location('firmware_eegf', ROOT / 'esp32/tools/internal/eegf.py')
     oracle = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(oracle)
     images = []
@@ -126,7 +126,7 @@ def main():
         check(blobs[prefix + '.asset'] == env + blobs[bank], f'asset concatenation: {prefix}')
     transcript = json.loads(blobs['animation-transfer.json'])
     # Read the real helper's literal constants without importing its BLE dependency.
-    tree = ast.parse((ROOT / 'esp32/tools/ble_ota_proto.py').read_text(encoding='utf-8'))
+    tree = ast.parse((ROOT / 'esp32/tools/internal/ble_ota_proto.py').read_text(encoding='utf-8'))
     constants = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):

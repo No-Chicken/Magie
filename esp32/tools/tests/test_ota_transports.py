@@ -2,7 +2,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'internal'))
 from ota_transport import FrameDecoder, encode_frame, transfer_image, USBTransport, ACK
 from unittest.mock import patch
 
@@ -37,7 +37,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(calls[-1], 5)
 
     def test_wifi_cli_is_removed(self):
-        tools = str(Path(__file__).resolve().parents[1])
+        tools = str(Path(__file__).resolve().parents[1] / 'internal')
         code = "import sys;sys.modules['bleak']=None;sys.path.insert(0,sys.argv[1]);import ota_push;ota_push.main()"
         result = subprocess.run([sys.executable, '-c', code, tools, '--transport', 'wifi', '--scan'], capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(result.returncode, 2)

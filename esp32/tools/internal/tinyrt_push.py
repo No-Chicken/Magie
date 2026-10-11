@@ -2,7 +2,7 @@
 """Compatibility entry point for the SDK's EEBadge BLE installer."""
 import importlib.util
 from pathlib import Path
-_entry=Path(__file__).resolve().parents[1]/'tinyrt-sdk/tools/ble_install.py'
+_entry=Path(__file__).resolve().parents[2]/'tinyrt-sdk/tools/ble_install.py'
 if not _entry.is_file():
     raise RuntimeError('TinyRT SDK missing: initialize esp32/tinyrt-sdk submodule')
 _spec=importlib.util.spec_from_file_location('tinyrt_ble_install',_entry)

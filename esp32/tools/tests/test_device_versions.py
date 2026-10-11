@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-TOOL = Path(__file__).resolve().parents[1] / 'generate_device_versions.py'
+TOOL = Path(__file__).resolve().parents[1] / 'codegen' / 'generate_device_versions.py'
 
 class VersionSourceTests(unittest.TestCase):
     def load(self):

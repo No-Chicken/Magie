@@ -32,7 +32,7 @@ class Paths(unittest.TestCase):
             self.assertNotEqual(result.returncode,0)
             self.assertIn('TinyRT checkout missing',result.stderr)
     def test_ble_wrapper_finds_nested_sdk(self):
-        result=subprocess.run([sys.executable,str(ROOT/'esp32/tools/tinyrt_push.py'),'--help'],capture_output=True,text=True)
+        result=subprocess.run([sys.executable,str(ROOT/'esp32/tools/internal/tinyrt_push.py'),'--help'],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('usage:',result.stdout)
     def test_app_package_bundler_finds_nested_sdk(self):

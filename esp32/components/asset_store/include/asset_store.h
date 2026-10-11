@@ -272,7 +272,7 @@ esp_err_t asset_store_delete(uint16_t index);
  *
  * 和 asset_store_delete() 的分工：删单个是常规操作（表重写一行），这个是
  * 「重来」—— 碎片化到装不下任何东西时唯一的出路，也是换整套素材时最省的做法
- * （见 tools/assets_push.py 的 --erase）。
+ * （见 tools/internal/assets_push.py 的 --erase）。
  *
  * 调用方注意：这个函数改的是 flash，内存里那份目录不会自动跟着变。要让 UI 也
  * 看到变化，调完之后再调一次 asset_store_init()。（delete/commit 不需要，

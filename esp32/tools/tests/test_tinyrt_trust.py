@@ -7,7 +7,7 @@ import unittest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-SOURCE = Path(__file__).resolve().parents[1] / 'generate_tinyrt_trust.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'codegen' / 'generate_tinyrt_trust.py'
 
 
 class TrustTests(unittest.TestCase):

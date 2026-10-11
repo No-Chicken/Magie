@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-TOOLS=Path(__file__).resolve().parents[1]
+TOOLS=Path(__file__).resolve().parents[1]/'internal'
 sys.path.insert(0,str(TOOLS))
 spec=importlib.util.spec_from_file_location('apps_push',TOOLS/'apps_push.py')
 sender=importlib.util.module_from_spec(spec)

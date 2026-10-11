@@ -7,8 +7,8 @@
  * 分区里没有 bank 是正常状态（出厂设备、手机还没传过东西），此时画一行占位
  * 文字，长按照样能退出。
  *
- * bank 怎么生成：tools/gif_to_bank_compressed.py
- * bank 怎么刷进去：tools/flash_gif_banks.py
+ * bank 怎么生成：tools/cli/assets.py encode
+ * bank 怎么刷进去：tools/cli/assets.py flash
  */
 #pragma once
 

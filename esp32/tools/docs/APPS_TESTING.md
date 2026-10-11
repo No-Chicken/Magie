@@ -1,10 +1,10 @@
 # 应用大厅与蓝牙安装
 
-当前固件 0.0.6、SDK 0.0.5、TinyRT 0.0.4，版本分别来自各仓 VERSION；Bird v5、Wave v11 来自各应用 app.json。包格式、store 与 BLE schema 均为 1。公开开发钥仅用于开发预览；实际交付与下载以发布附件为准。旧内部包和目录需重建，不能直接复制到当前媒体。
+当前固件 0.0.7、SDK 0.0.5、TinyRT 0.0.4，版本分别来自各仓 VERSION；Bird v5、Wave v12 来自各应用 app.json。包格式、store 与 BLE schema 均为 1。公开开发钥仅用于开发预览；实际交付与下载以发布附件为准。旧内部包和目录需重建，不能直接复制到当前媒体。
 
-从 `esp32` 目录运行下列命令。固件需先集成 TinyRT 并配置应用签名公钥；不配置公钥时不接受应用安装。核心与 SDK 分别固定在 `tinyrt`、`tinyrt-sdk` Git submodule，Flappy Bird 源码与打包说明见 [SDK 示例](../tinyrt-sdk/examples/flappy/README.md)。应用业务编译为独立 Wasm 包，不编入宿主固件。
+从 `esp32` 目录运行下列命令。固件需先集成 TinyRT 并配置应用签名公钥；不配置公钥时不接受应用安装。核心与 SDK 分别固定在 `tinyrt`、`tinyrt-sdk` Git submodule，Flappy Bird 源码与打包说明见 [SDK 示例](../../tinyrt-sdk/examples/flappy/README.md)。应用业务编译为独立 Wasm 包，不编入宿主固件。
 
-首次人工验收需先部署支持应用大厅、且信任包签名公钥的宿主固件。当前设备运行哪个构建、是否完成恢复，以对应实机报告为准。固件部署与下面的子应用安装是两个步骤；只传 `.trpkg` 不会给旧固件增加 TinyRT。部署完成后，同一 ABI/能力范围内新增或更新子应用无需重刷宿主。完整架构与 UI 入口见 [中间层交接说明](../../docs/design/2026-10-01-tinyrt-handoff.md)。
+首次人工验收需先部署支持应用大厅、且信任包签名公钥的宿主固件。当前设备运行哪个构建、是否完成恢复，以对应实机报告为准。固件部署与下面的子应用安装是两个步骤；只传 `.trpkg` 不会给旧固件增加 TinyRT。部署完成后，同一 ABI/能力范围内新增或更新子应用无需重刷宿主。完整架构与 UI 入口见 [中间层交接说明](../../../docs/design/2026-10-01-tinyrt-handoff.md)。
 
 ## 拿到包后的人工操作
 
@@ -28,13 +28,13 @@ python -m pip install bleak
 5. 新安装成功、脚本确认并断连后，设备返回大厅并选中新应用。点击封面启动 Flappy Bird，点击游戏区域或短按 KEY1 起跳；顶部返回或 KEY1 长按结束实例，再次打开应恢复最高分。
 
 ```powershell
-python -X utf8 tools/apps_push.py "C:\Users\kingham\Downloads\my-app.trpkg"
+python -X utf8 tools/cli/app.py "C:\Users\kingham\Downloads\my-app.trpkg"
 ```
 
 本地已经生成过的 Flappy Bird 包可这样发送；换机器需要按 SDK 示例先生成，因为构建产物未提交 Git：
 
 ```powershell
-python -X utf8 tools/apps_push.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
+python -X utf8 tools/cli/app.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
 ```
 
 进入 Flappy Bird 后点击游戏区域或短按 KEY1 起跳，穿过管道得分，碰撞后点击橙色 OK 重开。最高分保存，并播放飞行、过关、碰撞和下落音效。退出使用宿主顶部返回或 KEY1 长按。
@@ -42,8 +42,8 @@ python -X utf8 tools/apps_push.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.
 需要指定设备时：
 
 ```powershell
-python -X utf8 tools/apps_push.py --scan
-python -X utf8 tools/apps_push.py "C:\Users\kingham\Downloads\my-app.trpkg" --address AA:BB:CC:DD:EE:FF
+python -X utf8 tools/cli/app.py --scan
+python -X utf8 tools/cli/app.py "C:\Users\kingham\Downloads\my-app.trpkg" --address AA:BB:CC:DD:EE:FF
 ```
 
 这里的地址是占位符，应替换为扫描结果。对外统一使用 `.trpkg` 后缀；`.pkg` 仅保留旧文件名兼容，工具仍检查真实包内容。不能把 `.wasm` 或固件 `.bin` 改名冒充包。
@@ -63,11 +63,11 @@ python -X utf8 tools/apps_push.py "C:\Users\kingham\Downloads\my-app.trpkg" --ad
 已配对电脑做查询、卸载时，先重新在设备点 `+`，再运行：
 
 ```powershell
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF list
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF storage
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF query "C:\Users\kingham\Downloads\my-app.trpkg"
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall "C:\Users\kingham\Downloads\my-app.trpkg"
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF storage
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF query "C:\Users\kingham\Downloads\my-app.trpkg"
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall "C:\Users\kingham\Downloads\my-app.trpkg"
 ```
 
 查询/卸载命令使用包文件取得完整身份，必须使用**当前已安装版本的那个包**；旧版本包不能匹配已更新版本。高级入口默认不发起配对，首次使用可加 `--pair`。查询和卸载结束后手动取消接收页。
@@ -75,8 +75,8 @@ python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall "C:\Us
 缺少原包，或设备隔离了损坏的包时，可以按 ID 让脚本读取设备当前完整身份再卸载：
 
 ```powershell
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF quarantine
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.snake
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF quarantine
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.snake
 ```
 
 `list` 只显示健康应用，`quarantine` 显示隔离项；隔离项仍占用容量。重新发送**相同原始签名包**可修复坏包并保留存档；同版本不同摘要仍拒绝。查询或存储 IO 错误不会被脚本当成允许覆盖的理由。
@@ -111,15 +111,15 @@ python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall --app-
 
 ```powershell
 python -m pip install bleak
-python -X utf8 tools/apps_push.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
+python -X utf8 tools/cli/app.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
 ```
 
 首次需要按 SDK 说明编译并签名生成示例包；`build` 产物不进入源码库。Windows 自动请求配对，交互式输入设备显示码。其它平台通过系统配对代理处理认证。多设备同时出现时明确指定地址；`.pkg` 和 `.trpkg` 都按相同包头解析，扩展名不代表另一种格式。
 
 ```powershell
-python -X utf8 tools/apps_push.py --scan
-python -X utf8 tools/apps_push.py path/to/app.pkg --address AA:BB:CC:DD:EE:FF
-python -X utf8 tools/apps_push.py path/to/app.pkg --address AA:BB:CC:DD:EE:FF --no-pair
+python -X utf8 tools/cli/app.py --scan
+python -X utf8 tools/cli/app.py path/to/app.pkg --address AA:BB:CC:DD:EE:FF
+python -X utf8 tools/cli/app.py path/to/app.pkg --address AA:BB:CC:DD:EE:FF --no-pair
 ```
 
 发送脚本先检查本地包头/大小，再连接；最终成功依据设备 QUERY 返回的完整 app ID、版本、SHA-256 与大小。签名与 Wasm 校验由设备执行。默认 BLE 分片 20 字节，支持 MTU 23。相同完整身份重复发送返回 `already-installed`，无需重写；设备未发生新传输时保持等待页，按取消返回即可。
@@ -131,11 +131,11 @@ python -X utf8 tools/apps_push.py path/to/app.pkg --address AA:BB:CC:DD:EE:FF --
 开发管理操作仍使用 SDK 委托入口，先在大厅点击 `+`：
 
 ```powershell
-python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF list
-python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall path/to/app.trpkg
+python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
+python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall path/to/app.trpkg
 ```
 
-大厅长按中央卡片可确认删除应用及其 KV 存档；排队期间禁止重复操作。手机界面仍处于原型阶段；包内资源已有init/event只读`asset_read`接口，每次最多4096字节。卡片优先显示包内封面，无封面时使用按 app ID 生成的配色与首字母。传输、验包、包库和运行服务已经分层，当前应用包通过 BLE 接收，USB 尚只支持固件升级。
+大厅不循环：第一张左侧、末尾“添加”卡右侧没有邻居。选中应用后点底部灰色“删除”按钮，确认后删除应用及其 KV 存档（不再支持长按删除）；排队期间禁止重复操作。手机界面仍处于原型阶段；包内资源已有init/event只读`asset_read`接口，每次最多4096字节。卡片优先显示包内封面，无封面时使用按 app ID 生成的配色与首字母。传输、验包、包库和运行服务已经分层，当前应用包通过 BLE 接收，USB 尚只支持固件升级。
 
 以下截图由生产 LVGL 页面与实际字体生成，套用 466×466 圆形可视范围；桌面目录仅展示当前 Flappy Bird，封面来自该示例的真实素材，不是设备照片。
 
@@ -145,7 +145,7 @@ python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall path/to/app.tr
 
 ## 游戏与手机管理接口
 
-旧 NES Maze 与其他旧 demo 已从 SDK 删除，历史板测结果仍保留在验收记录中；当前示例为 [Flappy Bird](../tinyrt-sdk/examples/flappy/README.md) 与 [Wave](../tinyrt-sdk/examples/wave_sim/README.md)。
+旧 NES Maze 与其他旧 demo 已从 SDK 删除，历史板测结果仍保留在验收记录中；当前示例为 [Flappy Bird](../../tinyrt-sdk/examples/flappy/README.md) 与 [Wave](../../tinyrt-sdk/examples/wave_sim/README.md)。
 
 手机/PC 可分页列出最多 16 个应用，`storage` 查看 Flash 和 RAM，`info` 查看标题、完整身份、签名 key ID 与权限，`uninstall --app-id` 先读取当前完整身份再删除。网站通过 `(app_id, version, sha256, key_id)` 匹配目录；签名者是否官方由网站受信目录判定，设备不信任自报“官方”标题。手机协议实现见 `app/src/protocol.ts`，当前只验证协议，未验收真实手机。
 
@@ -156,17 +156,17 @@ python tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall path/to/app.tr
 已配对设备在大厅 `+` 接收窗口内，可从 `esp32` 目录查询：
 
 ```powershell
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF runtime
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF runtime
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
 ```
 
 手机实现先读HELLO：bit6（64）表示PACKAGE_SECTIONS。当前格式1安装与详情查询需要此位，没有此位直接提示宿主不支持。声明该位的固件提供 `RUNTIME_INFO=0x1B`：空请求、136 字节回复，包含实际启用的后端、目标、compat ID、选项摘要和源码提交；关闭AOT时所有AOT/profile字段为零；`package_formats`只报格式1位（1）。
 
-APP_INFO只接受70字节schema1请求（`u16=1 + identity68`），返回248字节schema1详情，`package_format=1`。旧68字节请求与164字节回复已移除。手机必须校验schema、未知位、完整身份、UTF-8和section尺寸；总长包括section表项、最小4字节对齐及AOT元数据，不能套用直接载荷的`256+wasm+assets`等式。STORAGE 仍为92字节；管理消息的2字节 status 与载荷合计不得超过256字节。详细偏移见 [BLE 合同](../tinyrt/specs/package.md#ble-协商合同)，可复用 [SDK 客户端](../tinyrt-sdk/protocol/client.py) 的 `runtime_info` / `app_info` 校验逻辑。
+APP_INFO只接受70字节schema1请求（`u16=1 + identity68`），返回248字节schema1详情，`package_format=1`。旧68字节请求与164字节回复已移除。手机必须校验schema、未知位、完整身份、UTF-8和section尺寸；总长包括section表项、最小4字节对齐及AOT元数据，不能套用直接载荷的`256+wasm+assets`等式。STORAGE 仍为92字节；管理消息的2字节 status 与载荷合计不得超过256字节。详细偏移见 [BLE 合同](../../tinyrt/specs/package.md#ble-协商合同)，可复用 [SDK 客户端](../../tinyrt-sdk/protocol/client.py) 的 `runtime_info` / `app_info` 校验逻辑。
 
 `selected_backend=1` 为 Wasm、2为 AOT；带 AOT 但回退 Wasm 时，`fallback_reason` 为1（禁用）、2（目标不同）或3（格式/compat 不同），界面应显示“兼容模式，性能降低”。安装成功和实际选择 AOT 是两件事，应查询详情确认。ESP32-S3 与 ESP32-S31 必须分别构建、校验和签名 AOT 产物；不能只改包内 CPU 名称复用机器码。当前 S3 与 S31 均已接入 AOT，S31 配置要求匹配 AOT；S31 包使用 `--target esp32s31` 和对应固定编译器生成。
 
-旧 NES Maze 的性能测量仅属于历史版本；参见 [实机记录](TINYRT_VALIDATION_20261001.md#最终连续运行验收)。不能套用于当前 Flappy Bird。
+旧 NES Maze 的性能测量仅属于历史版本；参见 [实机记录](reports/TINYRT_VALIDATION_20261001.md#最终连续运行验收)。不能套用于当前 Flappy Bird。
 
 ## 存储边界
 
@@ -178,7 +178,7 @@ APP_INFO只接受70字节schema1请求（`u16=1 + identity68`），返回248字�
 | 文件系统 | 尚无应用文件名、目录或任意文件读写；`asset_read`只读当前签名包resources，包库不是通用FS |
 | 素材 | 公共素材区缩为 5 MiB，仍使用 EEAS；应用包和存档分别有独立分区 |
 
-板级适配严格检查八个显式分区及 16 MiB Flash。当前可变区间目录使用`TRDIR001`、format=1。旧三槽目录虽然使用同一magic与格式数字，其slot记录语义和包布局完全不兼容；core不提供旧解码器。必须备份、按部署方案清空包库并重新构建安装当前包，不能仅OTA固件完成迁移；先读 [迁移说明](TINYRT_MIGRATION.md)。干净固件交付见 [开发者验收](TINYRT_DEVELOPER_RELEASE.md)。
+板级适配严格检查八个显式分区及 16 MiB Flash。当前可变区间目录使用`TRDIR001`、format=1。旧三槽目录虽然使用同一magic与格式数字，其slot记录语义和包布局完全不兼容；core不提供旧解码器。必须备份、按部署方案清空包库并重新构建安装当前包，不能仅OTA固件完成迁移；先读 [迁移说明](reports/TINYRT_MIGRATION.md)。干净固件交付见 [开发者验收](TINYRT_DEVELOPER_RELEASE.md)。
 
 Flappy Bird 使用应用 KV 保存最高分，正常离开时提交；当前包的桌面验证与真机验收状态见示例 README。
 
@@ -213,4 +213,4 @@ python -X utf8 -m unittest discover -s tools/tests -p test_apps_push.py -v
 
 `CONFIG_TINYRT_AOT`、`CONFIG_TINYRT_PERFORMANCE`、`CONFIG_TINYRT_TEST_CONSOLE` 当前均默认关闭。性能计数器和测试控制台须在专用验证构建中显式开启；发布构建保持后两者关闭。性能计数器的回调/绘制耗时及 frame 计数不能直接当作屏幕整机 FPS。
 
-S31 包库总容量小于两个完整 2 MiB 包之和；单包上限不保证最大包可原子更新，需查询实际连续空闲区。分区来源见 [固件布局](../README.md#分区布局)。
+S31 包库总容量小于两个完整 2 MiB 包之和；单包上限不保证最大包可原子更新，需查询实际连续空闲区。分区来源见 [固件布局](../../../README.md#分区布局)。

@@ -20,13 +20,13 @@ first.
 
 Usage:
     # the product image: three wallpapers at 466, one animation at 336
-    python tools/pack_assets.py --out build/assets.bin \\
+    python tools/cli/assets.py pack --out build/assets.bin \\
         --image assets/demopic1.png --image assets/demopic2.png \\
         --image assets/demopic3.png \\
         --anim assets/dog1.gif
 
     # then flash it
-    python tools/flash_assets.py --port COM12 build/assets.bin
+    python tools/cli/assets.py flash --port COM12 build/assets.bin
 
 Default sizes:
   stills  466 -- full panel resolution, decoded on cache misses

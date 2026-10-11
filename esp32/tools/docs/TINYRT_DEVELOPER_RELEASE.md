@@ -1,14 +1,17 @@
 # TinyRT 开发套件与固件交付
 
+> 2026-10-11 整理：`tinyrt_factory.py` 已从 tools/ 移除，需要时从 Git 历史取回。日常使用见 tools/README.md 的四个入口。
+
+
 当前主线固件 0.0.6、SDK 0.0.5、TinyRT 0.0.4；应用 Bird v5、Wave v11，分别以 VERSION / app.json 为准。Guest ABI、section 包格式、store 和 BLE schema 均为 1。主线已合入 main，是否提供下载以各仓实际发布附件为准。
 
-**工具边界**：下文 `tinyrt_factory.py` 是旧 S3 / DIO / 3 MiB 槽工厂镜像工具，代码仍严格校验该组合，不支持当前 S31 / QIO / 3.5 MiB 布局。不要对 S31 构建套用下面的合并命令，也不要放宽校验。S31 使用 [板级说明](../docs/boards/s31-v2.md) 的目标构建和生成的 flash_args；初始化整机镜像须来自同一次构建并核对所有偏移。普通应用槽 `.bin` 可用于同目标、同布局、同签名配置的 OTA；不能从地址 0 直接烧录。
+**工具边界**：下文 `tinyrt_factory.py` 是旧 S3 / DIO / 3 MiB 槽工厂镜像工具，代码仍严格校验该组合，不支持当前 S31 / QIO / 3.5 MiB 布局。不要对 S31 构建套用下面的合并命令，也不要放宽校验。S31 使用 [板级说明](../../docs/boards/s31-v2.md) 的目标构建和生成的 flash_args；初始化整机镜像须来自同一次构建并核对所有偏移。普通应用槽 `.bin` 可用于同目标、同布局、同签名配置的 OTA；不能从地址 0 直接烧录。
 
 本工具生成 **ESP32-S3、16 MiB Flash 的开发套件镜像**；下文包含Wasm-only基础配置与AOT开发配置。基础配置信任公开示例应用签名公钥 `key_id=1`，仅允许 `demo.` 命名空间且 AOT 权限为 `none`；此密钥的签名能力公开，不能作为生产环境的发布者身份保证。`CONFIG_TINYRT_PERFORMANCE` 和 `CONFIG_TINYRT_TEST_CONSOLE` 均默认关闭，发布构建保持关闭。独立 `.trpkg` 应用通过正常配对与安装流程使用，整机镜像不预装应用。
 
 ## 开发者入口
 
-从 [SDK AGENTS.md](../tinyrt-sdk/AGENTS.md) 开始，用游戏模板创建应用、构建Wasm、按Guest虚拟时钟导出真实WAMR预览，再生成开发AOT：
+从 [SDK AGENTS.md](../../tinyrt-sdk/AGENTS.md) 开始，用游戏模板创建应用、构建Wasm、按Guest虚拟时钟导出真实WAMR预览，再生成开发AOT：
 
 ```powershell
 # 从SDK根目录运行；工具路径按本机替换。
@@ -33,7 +36,7 @@ SDK固定自建ESP32-S3 wamrc的SHA-256、目标与bounds/stack/loop-poll安全�
 
 固定布局为 `storage=0x610000+0x500000`、`app_packages=0xB10000+0x4E0000`、`app_data=0xFF0000+0x10000`；两个 OTA 槽各 3 MiB。`nvs`、备用 OTA 槽、素材、应用包库和应用存档全部为空；初始 `otadata` 也必须是两个擦除扇区。
 
-空素材使用整段 `0xFF`，不伪造 `EEAS count=0`。生产 `asset_store_open()` 把擦除状态视为没有素材，`app_main()` 继续启动并由页面显示占位内容。新包库及应用 NVS 由各自正常首次启动流程初始化。设备原存档不在交付镜像中；已有设备的保留数据流程见 [迁移指南](TINYRT_MIGRATION.md)。
+空素材使用整段 `0xFF`，不伪造 `EEAS count=0`。生产 `asset_store_open()` 把擦除状态视为没有素材，`app_main()` 继续启动并由页面显示占位内容。新包库及应用 NVS 由各自正常首次启动流程初始化。设备原存档不在交付镜像中；已有设备的保留数据流程见 [迁移指南](reports/TINYRT_MIGRATION.md)。
 
 ## 从独立构建生成
 
@@ -84,19 +87,19 @@ python -m esptool --chip esp32s3 --port COM12 --baud 921600 write-flash 0x0 fact
 端口按实际设备替换。正常启动后，在设备进入“应用大厅”→ `+`；从仓库 `esp32` 目录发送独立游戏包，首次按终端提示输入屏上的六位配对码：
 
 ```powershell
-python -X utf8 tools/apps_push.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
+python -X utf8 tools/cli/app.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
 ```
 
-收到 `installed` 后大厅出现 Flappy Bird，点击封面进入；触摸游戏区域或短按 KEY1 起跳，碰撞后点击橙色 OK 重开，顶部返回或 KEY1 长按退出。重复传同一包显示 `already-installed`；删除后可再次安装。最高分正常退出后保留。构建和素材说明见 [当前示例](../tinyrt-sdk/examples/flappy/README.md)。
+收到 `installed` 后大厅出现 Flappy Bird，点击封面进入；触摸游戏区域或短按 KEY1 起跳，碰撞后点击橙色 OK 重开，顶部返回或 KEY1 长按退出。重复传同一包显示 `already-installed`；删除后可再次安装。最高分正常退出后保留。构建和素材说明见 [当前示例](../../tinyrt-sdk/examples/flappy/README.md)。
 
 手机开发者可复用相同 BLE GATT 协议；桌面管理命令如下，先在大厅点 `+` 并保持连接窗口，地址由 `--scan` 获取：
 
 ```powershell
-python -X utf8 tools/apps_push.py --scan
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF list
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF storage
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
-python -X utf8 tools/tinyrt_push.py --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.sky-hop
+python -X utf8 tools/cli/app.py --scan
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF storage
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.sky-hop
 ```
 
 本地也可以长按中央应用卡片，确认删除；应用和该应用 KV 一起删除。查询详情会返回完整身份及签名 key ID，官网/第三方应用目录据此匹配。生产平台需换用受控发布者密钥，并保留 APK 的首次安全配对与设备本地重新配对流程。
@@ -123,11 +126,11 @@ python -B -m unittest discover -s esp32/tools/tests -p test_tinyrt_factory.py -v
 
 ## 受信 AOT 编译与服务器签名
 
-仓库提供本地发布流水线构件 [release_compile.py](../tinyrt-sdk/tools/release_compile.py)；上传鉴权、应用审核、任务队列和生产私钥托管需由发布服务器接入，并未随这些脚本部署服务器。上传应用不能选择发布密钥、编译器、release profile 或安全选项，也不能提交外部 AOT 后自报“已安全编译”。
+仓库提供本地发布流水线构件 [release_compile.py](../../tinyrt-sdk/tools/release_compile.py)；上传鉴权、应用审核、任务队列和生产私钥托管需由发布服务器接入，并未随这些脚本部署服务器。上传应用不能选择发布密钥、编译器、release profile 或安全选项，也不能提交外部 AOT 后自报“已安全编译”。
 
 流程为：开发者构建 Wasm；发布方审查应用与 ABI/权限/内存策略；受控任务使用固定源码构建的 wamrc 生成目标 AOT；重新核对来源与产物后签名；网站按完整包身份提供下载。手机先查询设备 runtime profile，再选择该目标的包或 Wasm 回退。签名元数据是发布方声明，机器码加载、内存边界、取消与恢复仍由宿主检查。
 
-以下命令从**仓库根目录**运行。先按 [固定工具链说明](../tinyrt/tools/toolchain/README.md) 构建编译器，取得 `provenance.json`。release profile 由发布操作方批准，字段与 compat ID 算法见 [包规格](../tinyrt/specs/package.md#可信编译入口)；它固定整份 provenance、完整编译器/runtime 补丁集、ABI revision 和签名公钥摘要。路径中的 `path/to/...` 需替换为已审查的实际文件，不在此生成生产密钥。
+以下命令从**仓库根目录**运行。先按 [固定工具链说明](../../tinyrt/tools/toolchain/README.md) 构建编译器，取得 `provenance.json`。release profile 由发布操作方批准，字段与 compat ID 算法见 [包规格](../../tinyrt/specs/package.md#可信编译入口)；它固定整份 provenance、完整编译器/runtime 补丁集、ABI revision 和签名公钥摘要。路径中的 `path/to/...` 需替换为已审查的实际文件，不在此生成生产密钥。
 
 ```powershell
 $repo = (Resolve-Path .).Path
@@ -160,7 +163,7 @@ if ($LASTEXITCODE) { throw 'AOT compile/sign failed' }
 
 ## AOT 固件 profile 与构建变量
 
-`CONFIG_TINYRT_AOT` 支持 ESP32-S3 / ESP32-S31 + PSRAM；S31 默认配置已开启 AOT 并要求匹配 AOT 包。S3 与 S31 的 provenance、release profile、编译器和包均按目标独立提供。固件会调用 [generate_tinyrt_profile.py](generate_tinyrt_profile.py)，从与签名任务一致的来源生成 `tinyrt_aot_profile.h`；启动时还须通过实际平台与执行 guard 检查。关闭时生成全零 profile，无需 provenance。配置入口见 [svc CMake](../components/svc/CMakeLists.txt)和[profile 接口说明](../components/svc/TINYRT_PROFILE.md)。
+`CONFIG_TINYRT_AOT` 支持 ESP32-S3 / ESP32-S31 + PSRAM；S31 默认配置已开启 AOT 并要求匹配 AOT 包。S3 与 S31 的 provenance、release profile、编译器和包均按目标独立提供。固件会调用 [generate_tinyrt_profile.py](../codegen/generate_tinyrt_profile.py)，从与签名任务一致的来源生成 `tinyrt_aot_profile.h`；启动时还须通过实际平台与执行 guard 检查。关闭时生成全零 profile，无需 provenance。配置入口见 [svc CMake](../../components/svc/CMakeLists.txt)和[profile 接口说明](../../components/svc/TINYRT_PROFILE.md)。
 
 | 配置 | 含义 |
 |---|---|
@@ -229,4 +232,4 @@ if ($LASTEXITCODE) { throw 'AOT developer factory generation failed' }
 
 手机先查 HELLO cap64，再查询 `RUNTIME_INFO=0x1B` 的136字节 runtime profile；默认未启用 AOT 时 profile 字段全零。APP_INFO只使用70字节schema1请求（u16=1 + identity68）与248字节schema1回复，package_format固定1。旧68/164字节布局不再支持；RUNTIME_INFO的package_formats只报格式1位（1）。STORAGE92字节、PREPARE/info72、最终 QUERY 身份确认及2 MiB包上限保持。客户端应拒绝未知 schema/位、长度或身份矛盾；不能由“安装成功”推断实际使用 AOT。
 
-带 Wasm 的授权包遇到后端未启用、目标或 compat 不匹配，可以回退；详情中 `selected_backend=1` 且 `fallback_reason!=0` 时显示“兼容模式，性能降低”。同目标原生校验失败不会静默回退。协议偏移与错误码见 [包规格](../tinyrt/specs/package.md#ble-协商合同)，查询命令见 [应用验收说明](APPS_TESTING.md#格式-1--aot-安装与手机协商)。
+带 Wasm 的授权包遇到后端未启用、目标或 compat 不匹配，可以回退；详情中 `selected_backend=1` 且 `fallback_reason!=0` 时显示“兼容模式，性能降低”。同目标原生校验失败不会静默回退。协议偏移与错误码见 [包规格](../../tinyrt/specs/package.md#ble-协商合同)，查询命令见 [应用验收说明](APPS_TESTING.md#格式-1--aot-安装与手机协商)。

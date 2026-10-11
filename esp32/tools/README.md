@@ -1,0 +1,51 @@
+# tools
+
+日常只需要 `cli/` 里的四个脚本，都在 `esp32/` 目录下运行。其余目录是它们的实现、构建时调用的生成器和测试。
+
+| 要做的事 | 命令 |
+|---|---|
+| 全烧录（测试板，串口） | `python tools/cli/flash_all.py --port COM11 [--skip-build] [--target s3] [--assets build/assets.bin]` |
+| 固件 OTA（BLE / USB） | `python tools/cli/ota.py [--skip-build] [--transport usb --port COM11] [--pair]` |
+| 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
+| 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
+
+- 默认目标板是 S31（`build-s31-v2/`），`--target s3` 用 `build/`。`flash_all.py` 和 `ota.py` 默认先增量构建，`--skip-build` 直接用已有产物；构建目录需先按 README“构建 / 烧录”配置过一次。
+- OTA 前在设备打开“升级与传图”；USB 需在 设置 → 传输通道 选 USB。素材推送也在“升级与传图”页。装应用前在“应用大厅”点右上角 `+`。
+- 首次蓝牙连接加 `--pair`，按设备显示的六位码配对。
+- 每个脚本 `--help`（`assets.py` / `app.py` 不带参数）查看全部用法。
+
+## 常用示例
+
+```powershell
+# 新板 / 救砖：S31 按住 BOOT 上电后
+python tools/cli/flash_all.py --port COM11 --before no-reset
+# 日常升级固件
+python tools/cli/ota.py
+# Wave（S31 与 S3 都用默认安装角，无需 --define）
+python tools/cli/app.py build tinyrt-sdk/examples/wave_sim --install
+# 查看 / 卸载已装应用
+python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
+python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.wave-sim
+# 推一张壁纸、一个动图
+python tools/cli/assets.py push photo.png --name sunset
+python tools/cli/assets.py push cat.gif --name cat
+```
+
+## 依赖
+
+蓝牙需要 `bleak`，USB 需要 `pyserial`；素材编码需要 Pillow 与 NumPy（当前 Python 没有时自动改用 ESP-IDF 的 Python）；烧录用 ESP-IDF Python 里的 esptool；应用打包需要 zig 和该目标固定版本的 wamrc（见 `app.py` 说明）。
+
+## 目录
+
+| 目录 | 内容 |
+|---|---|
+| `cli/` | 四个对外入口 |
+| `internal/` | BLE/USB 协议、OTA 与素材推送、EEGF 编码、应用安装器转接；由 `cli/` 调用 |
+| `codegen/` | 构建期生成器（版本、TinyRT 信任与 AOT profile，由 `components/svc/CMakeLists.txt` 调用）、仿真封面、字库生成 |
+| `dev/` | `serial_capture.ps1`：复位并抓启动日志 |
+| `docs/` | 应用安装、OTA 通道、开发者发布说明；`docs/reports/` 为历史验收记录 |
+| `tests/` | 主机单元测试：`python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"` |
+| `ui_tests/` | LVGL 主机界面测试：`tools\ui_tests\run.cmd` |
+| `simulator/` | Windows 桌面仿真替身 |
+
+改 `components/ble_ota/include/ble_ota.h` 的协议常量时，同步改 `internal/ble_ota_proto.py`。

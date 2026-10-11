@@ -1,7 +1,7 @@
 # asset_store
 
 storage 分区里「有哪些素材」的目录。回答的是「有几个素材、各自在哪个 offset、
-是图还是动画」，**不**回答「怎么解码」—— 那是 [gif_player](../gif_player/) 的事。
+是图还是动画」，**不**回答「怎么解码」—— 那是 [gif_player](../gif_player) 的事。
 
 两层是相邻关系，不是从属关系。这个组件原来在 `gif_player` 里，拆出来的理由是写入
 侧：蓝牙接收要往目录里写，它需要这张表，但完全不需要解码器。留在一起的话，一个只
@@ -36,7 +36,7 @@ if (slot) {
 ## 格式（EEAS，version 1）
 
 分区头 1 KB 是一张定长目录表，说明后面每个 bank 在哪、是什么。`asset_store.c`
-是读取侧，[tools/pack_assets.py](../../tools/pack_assets.py) 是写入侧，两边的常量
+是读取侧，[tools/internal/pack_assets.py](../../tools/internal/pack_assets.py) 是写入侧，两边的常量
 必须逐字节对上。
 
 ```
@@ -83,7 +83,7 @@ slot   +0   offset    u32   相对分区起点的绝对偏移
 而不是「有素材但内容是垃圾」。
 
 这和 `gif_bank_open()` 的盲区是同一个问题，只是高了一层。串口侧的
-[tools/flash_assets.py](../../tools/flash_assets.py) 已经这么做（分两趟写，第二趟
+[tools/internal/flash_assets.py](../../tools/internal/flash_assets.py) 已经这么做（分两趟写，第二趟
 只重写 0 号扇区），蓝牙 sink 必须照抄这个顺序。
 
 ## 容量：三个上限，flash 几乎从不是先撞到的那个

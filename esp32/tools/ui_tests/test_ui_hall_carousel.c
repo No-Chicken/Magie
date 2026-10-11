@@ -209,21 +209,37 @@ void test_apps_hall_visuals(void)
         test_pointer_tap(66,220);advance(300);CHECK(label(lv_screen_active(),"Flappy Bird"));
         capture("normal",names[language]);
         /* Partial neighbors switch by pointer; no accidental guest launch. */
+        /* 列表不循环：首张向左无邻居，点击左侧/右拖都停在原处。 */
+        test_pointer_tap(66,220);advance(300);CHECK(label(lv_screen_active(),"Flappy Bird"));
+        test_pointer_down(200,220);test_pointer_down(380,220);test_pointer_up(380,220);advance(300);
+        CHECK(label(lv_screen_active(),"Flappy Bird") && simulator_apps_launch_count()==launches);
         test_pointer_tap(398,220);advance(300);
         CHECK(label(lv_screen_active(),"Test App 02"));
         for(unsigned i=0;i<5;i++)test_pointer_tap(398,220);
         CHECK(label(lv_screen_active(),_(LV_I18N_APPS_ADD)));
         check_baked_card(center_card(lv_screen_active()));
+        /* 添加卡在末尾：不回到第一张，也不显示删除按钮。 */
+        CHECK(!label(lv_screen_active(),_(LV_I18N_ASSET_DELETE)));
+        test_pointer_tap(398,220);advance(300);CHECK(label(lv_screen_active(),_(LV_I18N_APPS_ADD)));
+        test_pointer_down(300,220);test_pointer_down(100,220);test_pointer_up(100,220);advance(300);
+        CHECK(label(lv_screen_active(),_(LV_I18N_APPS_ADD)));
         capture("add",names[language]);
-        test_pointer_down(233,230);advance(650);test_pointer_up(233,230);advance(100);
+        for(unsigned i=0;i<6;i++)test_pointer_tap(66,220);
+        advance(300);CHECK(label(lv_screen_active(),"Flappy Bird"));
+        /* 长按封面不再删除；删除只走底部按钮。 */
+        test_pointer_down(233,230);advance(700);test_pointer_up(233,230);advance(100);
         CHECK(!label(lv_screen_active(),_(LV_I18N_APPS_DELETE_CONFIRM)));
-        test_pointer_tap(398,220);advance(300);
-        test_pointer_down(233,230);advance(540);
-        CHECK(!label(lv_screen_active(),_(LV_I18N_APPS_DELETE_CONFIRM)));
-        advance(80);test_pointer_up(233,230);advance(100);
+        CHECK(!label(lv_screen_active(),_(LV_I18N_APPS_OPEN_HINT)));
+        lv_obj_t *button=label(lv_screen_active(),_(LV_I18N_ASSET_DELETE));CHECK(button);
+        lv_area_t ba;lv_obj_get_coords(lv_obj_get_parent(button),&ba);
+        CHECK(ba.x2-ba.x1+1==160 && ba.y2-ba.y1+1==52 && ba.y1>=326);
+        test_pointer_tap((ba.x1+ba.x2)/2,(ba.y1+ba.y2)/2);advance(100);
         CHECK(label(lv_screen_active(),_(LV_I18N_APPS_DELETE_CONFIRM)));
         lv_obj_t *cancel=label(lv_screen_active(),_(LV_I18N_TRANSFER_CANCEL));
-        lv_obj_t *remove=label(lv_screen_active(),_(LV_I18N_ASSET_DELETE));CHECK(cancel&&remove);
+        /* 弹窗内的“删除”，不是底部按钮。 */
+        lv_obj_t *dialog=lv_obj_get_parent(label(lv_screen_active(),_(LV_I18N_APPS_DELETE_CONFIRM)));
+        lv_obj_t *remove=label(dialog,_(LV_I18N_ASSET_DELETE));
+        CHECK(cancel&&remove);
         lv_area_t ca,ra;lv_obj_get_coords(lv_obj_get_parent(cancel),&ca);lv_obj_get_coords(lv_obj_get_parent(remove),&ra);
         CHECK(ca.x2-ca.x1==ra.x2-ra.x1 && ca.y2-ca.y1==ra.y2-ra.y1 && ra.x1-ca.x2-1==16);
         capture("delete",names[language]);
@@ -248,6 +264,6 @@ void test_apps_hall_visuals(void)
         CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);CHECK(simulator_cover_live()==0);
     }
     puts("PASS hall covers become visible promptly after completion or temporary queue rejection");
-    puts("PASS hall EN/ZH previews, pointer drag/snap/reverse, diagonal cancels tap, cover/title/empty down return, 210px center, 600ms hold, equal buttons/gap, live marquee");
+    puts("PASS hall EN/ZH previews, pointer drag/snap/reverse, diagonal cancels tap, cover/title/empty down return, 210px center, non-looping ends, delete button (no hold), equal buttons/gap, live marquee");
     test_cover_allocation_failure();
 }

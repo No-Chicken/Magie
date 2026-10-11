@@ -5,7 +5,7 @@
  * 多久。它不解码、不认识 JPEG、不碰 LVGL，所以将来写蓝牙接收的那一侧可以只
  * 依赖这一个头文件来生成/校验 bank，不必把解码器和 UI 一起拖进去。
  *
- * 格式（version 2，由 tools/gif_to_bank_compressed.py 产生）：
+ * 格式（version 2，由 tools/cli/assets.py encode 产生）：
  *
  *     offset  0   magic    "EEGF"
  *             4   version  u16 = 2

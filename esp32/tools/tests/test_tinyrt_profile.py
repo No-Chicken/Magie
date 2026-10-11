@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-SOURCE=Path(__file__).resolve().parents[1]/'generate_tinyrt_profile.py'
+SOURCE=Path(__file__).resolve().parents[1]/'codegen'/'generate_tinyrt_profile.py'
 sha=lambda data:hashlib.sha256(data).hexdigest()
 def encoded(value):return (json.dumps(value,sort_keys=True)+'\n').encode('utf-8')
 

@@ -37,6 +37,15 @@ static lv_obj_t *hall_root(lv_obj_t *obj){
     }
     return NULL;
 }
+static lv_obj_t *visible_label(lv_obj_t *obj,const char *text){
+    if(lv_obj_has_flag(obj,LV_OBJ_FLAG_HIDDEN))return NULL;
+    if(lv_obj_check_type(obj,&lv_label_class) && !strcmp(lv_label_get_text(obj),text))return obj;
+    for(unsigned i=0;i<lv_obj_get_child_count(obj);i++){
+        lv_obj_t *found=visible_label(lv_obj_get_child(obj,i),text);if(found)return found;
+    }
+    return NULL;
+}
+static void tap(int x,int y){test_pointer_down(x,y);advance(30);test_pointer_up(x,y);advance(100);}
 static void check(lv_obj_t *root){
     CHECK(!lv_obj_has_flag(root,LV_OBJ_FLAG_SCROLLABLE));
     CHECK(lv_obj_get_scroll_x(root)==0 && lv_obj_get_scroll_y(root)==0);
@@ -101,6 +110,21 @@ void test_apps_hall_simple(void){
     root=hall_root(lv_screen_active());CHECK(root);check(root);launches=simulator_apps_launch_count();
     test_pointer_down(233,220);advance(700);test_pointer_up(233,220);advance(100);
     CHECK(simulator_apps_launch_count()==launches && !ui_menu_apps_modal_active());
+    /* 不循环：首张向右拖只回弹；删除走底部灰色按钮并弹出确认框。 */
+    test_pointer_down(130,220);advance(30);test_pointer_down(350,220);advance(30);
+    test_pointer_up(350,220);advance(300);
+    CHECK(visible_label(root,"Flappy Bird") && simulator_apps_launch_count()==launches);
+    lv_obj_t *remove=visible_label(root,_(LV_I18N_ASSET_DELETE));CHECK(remove);
+    lv_obj_t *button=lv_obj_get_parent(remove);
+    lv_area_t area;lv_obj_get_coords(button,&area);
+    CHECK(area.x2-area.x1+1==160 && area.y2-area.y1+1==52 && area.y1>=326 && area.y2<395);
+    CHECK(lv_color_eq(lv_obj_get_style_bg_color(button,0),lv_color_hex(0x33373d)));
+    tap((area.x1+area.x2)/2,(area.y1+area.y2)/2);
+    CHECK(ui_menu_apps_modal_active() && visible_label(root,_(LV_I18N_APPS_DELETE_CONFIRM)));
+    test_round_snapshot("build/ui_tests/simple_delete_confirm.bmp");
+    CHECK(ui_menu_apps_back() && !ui_menu_apps_modal_active());
+    CHECK(!visible_label(root,_(LV_I18N_APPS_DELETE_CONFIRM)));
+    CHECK(simulator_apps_launch_count()==launches);
     lv_obj_t *image=lv_obj_get_child(root,0);
     const lv_image_dsc_t *cover=lv_image_get_src(image);CHECK(cover);
     uint16_t round_corner;memcpy(&round_corner,cover->data,2);
@@ -131,6 +155,11 @@ void test_apps_hall_simple(void){
                 }
             }
             CHECK(add_title && position);
+            /* 末尾“添加”卡：无删除按钮，继续左拖不会绕回第一张。 */
+            CHECK(!visible_label(root,_(LV_I18N_ASSET_DELETE)));
+            test_pointer_down(350,220);advance(30);test_pointer_down(130,220);advance(30);
+            test_pointer_up(130,220);advance(300);
+            CHECK(visible_label(root,_(LV_I18N_APPS_ADD)));
         }
     }
     simulator_apps_catalog_set(0);advance(300);check(root);
@@ -149,7 +178,7 @@ void test_apps_hall_simple(void){
         simulator_apps_catalog_set(6);CHECK(test_goto_without_animation("apps")==ESP_OK);advance(80);
         CHECK(test_goto_without_animation("home")==ESP_OK);advance(80);CHECK(simulator_cover_live()==0);
     }
-    puts("PASS simple hall: app tap launch, duplicate suppression, fixed opaque images, install catalog change, swipe isolation, no hold launch, progress, empty add entry, cleanup");
+    puts("PASS simple hall: app tap launch, duplicate suppression, fixed opaque images, install catalog change, swipe isolation, no hold launch, non-looping ends, delete button and confirm, progress, empty add entry, cleanup");
 }
 #else
 void test_apps_hall_simple(void){fprintf(stderr,"Configure EEBADGE_HALL_SIMPLE=ON\n");exit(1);}

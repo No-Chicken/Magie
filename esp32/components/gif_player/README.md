@@ -17,8 +17,8 @@
 ## 数据流
 
 ```
-tools/gif_to_bank_compressed.py   离线：GIF -> MJPEG bank（PC 上做）
-        ↓  tools/flash_gif_banks.py
+tools/cli/assets.py encode   离线：GIF -> MJPEG bank（PC 上做）
+        ↓  tools/cli/assets.py flash
 storage 分区 offset 0             flash 里的 bank
         ↓  gif_bank_open()   esp_partition_mmap，零拷贝
 mmap 只读地址
@@ -136,13 +136,13 @@ idf_component_register(
 
 ```bash
 # 1. 打包（在 PC 上跑，需要 PIL + numpy；用 IDF 的 python 就有）
-python tools/pack_assets.py assets build/assets.bin
+python tools/cli/assets.py pack assets build/assets.bin
 
 # 2. 烧进 storage 分区（两趟写，magic 最后落地，理由见根 README）
-python tools/flash_assets.py --port COM12 build/assets.bin
+python tools/cli/assets.py flash --port COM12 build/assets.bin
 
 # 3. 抹掉素材目录，让设备回到出厂空盘状态（测占位路径用）
-python tools/flash_assets.py --port COM12 --erase
+python tools/cli/assets.py flash --port COM12 --erase
 ```
 
 设备已经在跑的时候，单个素材可以走蓝牙加进去，不用重烧整个分区 —— 这是手机图传
@@ -150,9 +150,9 @@ python tools/flash_assets.py --port COM12 --erase
 
 ```bash
 # 编码（要 PIL，用 Espressif 那个 python）
-python tools/bank_from_file.py assets/demopic1.png build/one.bank
+python tools/cli/assets.py encode assets/demopic1.png build/one.bank
 # 推送（要 bleak，用 C:/Python314；板子要停在 OTA 页）
-python tools/assets_push.py build/one.bank --name sunset --kind image
+python tools/cli/assets.py push build/one.bank --name sunset --kind image
 ```
 
 分两条命令不是图省事：编码要 PIL、推送要 bleak，这台机器上两个包在不同的解释器
@@ -162,7 +162,7 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 只想单独编一个 bank 拿去压时间的话，编码脚本仍然能单独跑：
 
 ```bash
-python tools/gif_to_bank_compressed.py out.bin src.gif \
+python tools/cli/assets.py encode out.bin src.gif \
     --size 320 --mode crop --format mjpeg --quality 85
 ```
 
@@ -200,7 +200,7 @@ offset  0   magic    "EEGF"
 
 ## 素材目录格式（EEAS）
 
-不在这个组件里 —— 「分区里有哪些素材」由 [components/asset_store/](../asset_store/)
+不在这个组件里 —— 「分区里有哪些素材」由 [components/asset_store/](../asset_store)
 回答，格式、容量上限、magic 最后写的原子性约定都写在那份 README 里。
 
 这里只需要知道一件事：`asset_slot_t.offset` 是分区内绝对偏移，可以直接喂给
@@ -242,7 +242,7 @@ speed=1.000、迟到率 0.6%。
 1. **magic 留到最后才写**，两层都要：bank 的 `"EEGF"` 和目录的 `"EEAS"`。
    `gif_bank_open()` 只能挡住「头都没写完」的 bank，挡不住「头完整、payload
    残缺」的 —— 残缺的部分仍在分区范围内，校验看不出来。写入侧先写 payload、
-   最后写 magic，是唯一可靠的办法。串口侧的 `tools/flash_assets.py` 已经这么做
+   最后写 magic，是唯一可靠的办法。串口侧的 `tools/internal/flash_assets.py` 已经这么做
    （分两趟写），蓝牙侧照抄这个顺序。
 2. **storage 分区的 subtype 是 `spiffs`，但我们当裸区用。** 今天没有别的东西
    挂它，但将来谁挂一次 SPIFFS 就会把素材抹掉。改分区表要整片重刷，所以现在

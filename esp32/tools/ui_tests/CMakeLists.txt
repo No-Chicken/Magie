@@ -18,9 +18,9 @@ endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(SIMULATOR_COVER "${CMAKE_CURRENT_BINARY_DIR}/generated/simulator_flappy_cover.h")
 add_custom_command(OUTPUT "${SIMULATOR_COVER}"
-    COMMAND "${Python3_EXECUTABLE}" "${REPO}/tools/generate_simulator_cover.py"
+    COMMAND "${Python3_EXECUTABLE}" "${REPO}/tools/codegen/generate_simulator_cover.py"
         "${REPO}/tinyrt-sdk/examples/flappy/cover.png" "${SIMULATOR_COVER}"
-    DEPENDS "${REPO}/tools/generate_simulator_cover.py"
+    DEPENDS "${REPO}/tools/codegen/generate_simulator_cover.py"
         "${REPO}/tinyrt-sdk/examples/flappy/cover.png"
     VERBATIM)
 add_executable(ui_tests

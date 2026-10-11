@@ -19,7 +19,7 @@
  * CRC 用于传输完整性检查，不替代固件签名或素材格式校验。
  *
  * 每条 control 命令通过 ble_ota_ack_t 返回结果，data 不单独发 notify。
- * 详细协议及对端实现见 BLE_PROTOCOL.md 和 tools/ble_ota_proto.py。
+ * 详细协议及对端实现见 BLE_PROTOCOL.md 和 tools/internal/ble_ota_proto.py。
  */
 #pragma once
 
@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-/* 空口协议常量。变更时须同步 tools/ble_ota_proto.py；UUID 属于自定义服务，
+/* 空口协议常量。变更时须同步 tools/internal/ble_ota_proto.py；UUID 属于自定义服务，
  * 不对应标准 OTA profile。两端常量不一致会导致连接或命令解析失败。
  */
 #define BLE_OTA_SVC_UUID128                                                    \
@@ -58,7 +58,7 @@ typedef enum {
  * START 里的 target 字节：这批字节送到哪。
  *
  * 本组件只把它当查表下标用，不关心每个值的含义 —— 含义在注册 sink 的那一方
- * （svc_ota 注册 0，svc_assets 注册 1）。对端的取值表在 tools/ble_ota_proto.py 中，
+ * （svc_ota 注册 0，svc_assets 注册 1）。对端的取值表在 tools/internal/ble_ota_proto.py 中，
  * 必须和这里逐字节对上。
  */
 typedef enum {

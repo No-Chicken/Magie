@@ -23,7 +23,7 @@
 - `LIST_PAGE=0x18`、HELLO capability 16：沿用扩容方案的 10 字节请求和最多三条记录回复；generation 为 RAM 隔离变化也会递增的 opaque revision。
 - `STORAGE=0x19`、capability 32：空请求，回复布局见最终 BLE 协议；包含包库总/数据/原始包/对齐占用/空闲/最大连续空间、数量上限及使用量、应用 NVS 容量、RAM 统计有效标志。临时包接收期间返回 BUSY，避免把暂存空间当成可用容量。
 - `APP_INFO=0x1A`、capability64：70字节请求`u16 schema=1 + identity68`，248字节schema1回复，包含info72、标题、政策、Wasm/AOT/resources尺寸、实际后端及兼容信息；旧68/164布局删除。只输出已验证健康包的元数据，损坏包仍用隔离列表标明，不信任未验证头。
-- `RUNTIME_INFO=0x1B`、capability64：空请求、136字节schema1回复；package_formats只含格式1位（1）。未开启AOT时全部AOT/profile字段为零。权威字段见[包规格](../tinyrt/specs/package.md)与[store规格](../tinyrt/specs/store.md)。
+- `RUNTIME_INFO=0x1B`、capability64：空请求、136字节schema1回复；package_formats只含格式1位（1）。未开启AOT时全部AOT/profile字段为零。权威字段见[包规格](../../tinyrt/specs/package.md)与[store规格](../../tinyrt/specs/store.md)。
 - 手机/网站用 app_id/version/whole SHA-256/key_id 匹配官方或第三方目录。设备不依据自报标题或 ID 前缀认定“官方”，未知应用仍可显示本地已验证身份。
 - 本地删除使用 `svc_apps_uninstall(identity,request_id*)` 异步请求和对应状态查询；UI 显示选中应用标题与删除存档提示，二次确认，按 request_id 匹配结果。BLE UNINSTALL 仍要求完整身份，过期身份不能删除已更新应用。
 

@@ -2,7 +2,7 @@
 
 ## 当前格式与历史证据边界（2026-10-02）
 
-当前0.1.0开发预览统一为Guest ABI1、TRPKG001/format1的section包、TRDIR001/format1的可变区间store，以及BLE schema1。APP_INFO只有70字节请求（u16=1+identity68）和248字节回复；RUNTIME_INFO的package_formats只报格式1位（1）。当前命令为`pack <app> --aot --development-key --wamrc path/to/wamrc.exe`，规范见[package](../tinyrt/specs/package.md)、[store](../tinyrt/specs/store.md)和[SDK指南](../tinyrt-sdk/AGENTS.md)。
+当前0.1.0开发预览统一为Guest ABI1、TRPKG001/format1的section包、TRDIR001/format1的可变区间store，以及BLE schema1。APP_INFO只有70字节请求（u16=1+identity68）和248字节回复；RUNTIME_INFO的package_formats只报格式1位（1）。当前命令为`pack <app> --aot --development-key --wamrc path/to/wamrc.exe`，规范见[package](../../../tinyrt/specs/package.md)、[store](../../../tinyrt/specs/store.md)和[SDK指南](../../../tinyrt-sdk/AGENTS.md)。
 
 旧三槽目录虽使用相同magic/数字，记录语义不兼容；旧直接载荷包及旧内部section格式号也不兼容，core没有旧解码分支。历史包须用当前SDK重建；旧媒体先备份再按部署方案清空重建，不能将下面的旧artifact直接用于当前安装或发布。
 
@@ -13,7 +13,7 @@
 
 > 本块原文中的格式及协议称呼属于历史实验；包签名/查询布局以顶部当前契约为准，旧测量事实不改写。
 
-本记录按时间保留主机与设备验证，当前实现及最新数据以文末“上游自建 AOT 与帧管道整改”为准；前面章节中的“尚未实现”属于当时的状态。对应开发者流程见 [交付指南](TINYRT_DEVELOPER_RELEASE.md)，具体板级迁移见 [迁移指南](TINYRT_MIGRATION.md)。程序化验收与用户实操体验分别记录，不能用旧布局或早期实验替代当前版本验收。
+本记录按时间保留主机与设备验证，当前实现及最新数据以文末“上游自建 AOT 与帧管道整改”为准；前面章节中的“尚未实现”属于当时的状态。对应开发者流程见 [交付指南](../TINYRT_DEVELOPER_RELEASE.md)，具体板级迁移见 [迁移指南](TINYRT_MIGRATION.md)。程序化验收与用户实操体验分别记录，不能用旧布局或早期实验替代当前版本验收。
 
 ## 已验证的主机与构建结果
 

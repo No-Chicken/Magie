@@ -8,7 +8,7 @@ device already has a directory and appends one slot to it.
 
 It is also the encoder half of the eventual phone app. The badge never encodes:
 a 466^2 zlib frame needs PIL-class tooling and 424 KiB of scratch. Keeping the
-encode step separate here means tools/assets_push.py exercises exactly the
+encode step separate here means tools/internal/assets_push.py exercises exactly the
 device-side path a phone will use -- receive an opaque bank, store it.
 
 Practical reason for the split too: on this machine PIL lives in the Espressif
@@ -22,13 +22,13 @@ Sizes default per kind, for the reason measured in gif_player/README.md:
 
 Usage:
     # a wallpaper
-    python tools/bank_from_file.py assets/demopic1.png build/one.bank
+    python tools/cli/assets.py encode assets/demopic1.png build/one.bank
 
     # an animation (kind is inferred from the extension)
-    python tools/bank_from_file.py assets/dog1.gif build/dog.bank
+    python tools/cli/assets.py encode assets/dog1.gif build/dog.bank
 
     # then push it (needs the bleak interpreter, see assets_push.py)
-    python tools/assets_push.py build/one.bank --name sunset --kind image
+    python tools/cli/assets.py push build/one.bank --name sunset --kind image
 """
 import argparse
 import os
@@ -44,7 +44,7 @@ DEFAULT_ANIM_SIZE = 336
 def main():
     ap = argparse.ArgumentParser(
         description="把一张图或一个 GIF 编码成单个 EEGF bank",
-        epilog="产物用 tools/assets_push.py 通过蓝牙推给设备。")
+        epilog="产物用 tools/internal/assets_push.py 通过蓝牙推给设备。")
     ap.add_argument('src', help='源文件：PNG/JPG（静态图）或 GIF（动画）')
     ap.add_argument('out', help='输出的 bank 文件')
     ap.add_argument('--kind', choices=('image', 'anim'),

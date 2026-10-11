@@ -52,7 +52,7 @@ cd C:\projects\program\lv_sim_win
 
 此操作给原 `.vcxproj` 增加一条 `EEBadge.props` 导入，启用缺少的字号和 `LV_USE_SNAPSHOT`，生成独立的 `build-eebadge.ps1`。用户原 `build.ps1` 和原 demo 入口文件保留；构建时排除 demo 入口并采用本目录 `simulator_main.cpp`。属性表设置 C11、UTF-8、Windows 宏隔离和对象内嵌调试信息，避免原构建缓存/PDB 服务造成跨环境失败。首次遇到旧缓存链接失败，可执行原 `build.ps1 -Rebuild -NoRun` 重建生成物。
 
-要求已安装 Python、Pillow、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。封面由 `tools/generate_simulator_cover.py` 从 `tinyrt-sdk/examples/flappy/cover.png` 自动生成到构建目录，不提交生成数组。若默认 Python 缺少 Pillow，可用 `EEBadgePython` 环境变量指定已安装 Pillow 的解释器。
+要求已安装 Python、Pillow、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。封面由 `tools/codegen/generate_simulator_cover.py` 从 `tinyrt-sdk/examples/flappy/cover.png` 自动生成到构建目录，不提交生成数组。若默认 Python 缺少 Pillow，可用 `EEBadgePython` 环境变量指定已安装 Pillow 的解释器。
 
 ### Windows 编译注意
 

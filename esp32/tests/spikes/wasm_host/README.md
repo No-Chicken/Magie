@@ -87,7 +87,7 @@ CTest 设置 15 秒超时。完成后用 `tools/check_log.py <日志路径> --pl
 采集完整一轮（脚本会复位设备，等待 25 秒）：
 
 ```powershell
-& 'C:/projects/Git_Projects/EEBadge/esp32/tools/serial_capture.ps1' -Port COM12 -Seconds 25 | Set-Content -Encoding utf8 'C:/projects/Git_Projects/EEBadge/esp32/tests/spikes/wasm_host/build/board-probe.log'
+& 'C:/projects/Git_Projects/EEBadge/esp32/tools/dev/serial_capture.ps1' -Port COM12 -Seconds 25 | Set-Content -Encoding utf8 'C:/projects/Git_Projects/EEBadge/esp32/tests/spikes/wasm_host/build/board-probe.log'
 & 'C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe' 'C:/projects/Git_Projects/EEBadge/esp32/tests/spikes/wasm_host/tools/check_log.py' 'C:/projects/Git_Projects/EEBadge/esp32/tests/spikes/wasm_host/build/board-probe.log' --platform esp32s3
 ```
 

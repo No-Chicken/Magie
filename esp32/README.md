@@ -2,11 +2,11 @@
 
 面向 EEBadge S3 V1 与 S31 V2 的 LVGL 圆屏固件，显示、触摸、音频、IMU、PMIC 等由板级 BSP 适配；产品 UI 与应用服务共用。
 
-当前固件 0.0.6、SDK 0.0.5、TinyRT 0.0.4，分别以 `VERSION`、`tinyrt-sdk/VERSION`、`tinyrt/VERSION` 为准。SDK 当前保留 Bird v5 与 Wave v11 两款独立应用；Wave v11 为 40×40 网格、400 粒子的二维水面效果。应用大厅点击 `+` 开启 BLE 接收签名 `.trpkg`，返回后点击封面运行，长按中央卡片可卸载。详见 [应用操作](tools/APPS_TESTING.md)。
+当前固件 0.0.7、SDK 0.0.5、TinyRT 0.0.4，分别以 `VERSION`、`tinyrt-sdk/VERSION`、`tinyrt/VERSION` 为准。SDK 当前保留 Bird v5 与 Wave v12 两款独立应用；Wave v12 为 40×40 网格、400 粒子的二维水面效果。应用大厅点击 `+` 开启 BLE 接收签名 `.trpkg`，返回后点击封面运行；大厅左右滑动到两端即停（不循环），选中应用后点底部“删除”按钮卸载。详见 [应用操作](tools/docs/APPS_TESTING.md)。
 
 设备游戏使用与芯片匹配的 AOT：S3 为 Xtensa，S31 为 RISC-V，不复用机器码；内存、栈边界与循环终止检查保留。安装后查询 `selected_backend=2`、`fallback_reason=0`。独立图形帧支持 CPU 条带光栅化、双缓冲 DMA 传输与圆屏裁剪，条件不满足时回退 Canvas / LVGL；当前未启用 PPA 加速。接口见 [绘制契约](tinyrt/specs/graphics-raster-v1.md)。
 
-ESP-IDF 6.1 已支持两款目标，Windows 本机使用 EIM 和 `build_utf8.bat`。S3 采用 `build/`，S31 采用独立的 `build-s31-v2/`；首次配置、引脚与目标工具链见 [S31 V2 板级说明](docs/boards/s31-v2.md)。历史图形实验见 `tools/TINYRT_GFX_*20261005.md`，其性能数字不作为当前版本承诺。
+ESP-IDF 6.1 已支持两款目标，Windows 本机使用 EIM 和 `build_utf8.bat`。S3 采用 `build/`，S31 采用独立的 `build-s31-v2/`；首次配置、引脚与目标工具链见 [S31 V2 板级说明](docs/boards/s31-v2.md)。历史图形实验见 `tools/docs/reports/TINYRT_GFX_*20261005.md`，其性能数字不作为当前版本承诺。
 
 ## 硬件规格
 
@@ -135,7 +135,7 @@ I2S:   MCLK=4 BCLK=8 WS=6 DIN=7 DOUT=5   PA_CTRL=1
 | QMI8658A IMU | `waveshare/qmi8658`（纯 C，收 `i2c_master_bus_handle_t`，能用我们的共享总线） |
 | ES8311 codec | `espressif/esp_codec_dev`（官方；独立的 `espressif/es8311` 排除，它用 legacy `driver/i2c.h`，和我们的新驱动总线冲突） |
 | AXP2101 PMIC | `cube32esp/xpowerslib`（XPowersLib 的第三方搬运；作者本人无 registry namespace。逐字节比对过上游 master，`src/` 只差一行，见 board.h 里 `BOARD_PMIC_IRQ_GPIO` 的注释） |
-| PCF8563 RTC | **本地手写** [components/pcf8563/](components/pcf8563/)（registry 里的都不可用：`esp-idf-lib/pcf8563` 依赖 legacy i2cdev；`zorxx/rtci2c` 自建总线且 PCF8563 在它枚举里是注释掉的） |
+| PCF8563 RTC | **本地手写** [components/pcf8563/](components/pcf8563)（registry 里的都不可用：`esp-idf-lib/pcf8563` 依赖 legacy i2cdev；`zorxx/rtci2c` 自建总线且 PCF8563 在它枚举里是注释掉的） |
 | 板级 glue | 自写 `bsp_eebadge` |
 
 BSP 内部一个外设一个文件：`bsp_display.c` / `bsp_imu.c` / `bsp_rtc.c` / `bsp_audio.c` / `bsp_pmic.cpp` / `bsp_button.c`，外加 `bsp_i2c.c`（六个器件共用的那条总线，谁先 init 谁负责拉起来）。头文件同样一一对应：`include/bsp_display.h` / `bsp_imu.h` / …，而 `include/bsp_eebadge.h` 只是把它们汇总起来的入口，自己不声明任何东西。
@@ -262,8 +262,8 @@ cd components/ui && python i18n/gen_i18n.py i18n/strings.csv common
 从工程根目录运行，脚本直接读取 CSV 中所有语言，无需手工维护字符清单：
 
 ```powershell
-python tools/prepare_noto_font.py C:/Windows/Fonts/NotoSansSC-VF.ttf build/ui-fonts/NotoSansSC-Medium.ttf
-powershell -ExecutionPolicy Bypass -File tools/generate_ui_fonts.ps1 -KoreanFont C:/fonts/NotoSansCJKkr-Medium.otf
+python tools/codegen/prepare_noto_font.py C:/Windows/Fonts/NotoSansSC-VF.ttf build/ui-fonts/NotoSansSC-Medium.ttf
+powershell -ExecutionPolicy Bypass -File tools/codegen/generate_ui_fonts.ps1 -KoreanFont C:/fonts/NotoSansCJKkr-Medium.otf
 # 可选：传入本机已安装的 lv_font_conv.js 避免 npx 下载
 # -Converter "C:/path/to/lv_font_conv/lv_font_conv.js"
 # 可选：同时生成设置 28/48/60 px 图标，以及菜单/传输 96 px 图标
@@ -290,7 +290,7 @@ Set-Location C:/projects/Git_Projects/EEBadge/esp32
 
 目标在编译时选择；S3/S31 各用独立配置、构建目录、固件及 AOT 工具链。签名私钥生成与备份见下方“签名私钥”。默认只构建，串口烧录前核对实际端口、芯片、当前分区和数据备份；普通 app 更新不需要整片擦除。不要用 `erase-flash` 作为常规升级步骤。
 
-上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、锁屏时间、充电屏保、恢复设置，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK 三项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前源码固件 0.0.6、SDK 0.0.5、core 0.0.4）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
+上电流程：开机页 "EEBadge" 淡入 → 主页（下拉抽屉里的电量数字来自 PMIC 真实读数，每 5 s 刷新，验证快照通道）→ 抽屉里拖滑条实时调背光、按关机键真断电。设置页包含版本信息、语言、传输通道、交互设置、锁屏时间、充电屏保、恢复设置，支持上下滚动。版本行下方显示固件版本，点击查看固件、TinyRT、SDK 三项模块版本，不包含游戏子应用。传输通道选择 BLE 或 USB，保存成功后生效；接收中拒绝更改，恢复设置默认 BLE。支持 en/zh/ja/ko；左右滑逐级返回，顶部横杠下拉 Home。恢复设置同步保存亮度 100、音量 50、语言 en 和默认交互映射，不删除素材；设置存储为 NVS。版本单源为 `VERSION`、`tinyrt/VERSION`、`tinyrt-sdk/VERSION`（当前源码固件 0.0.7、SDK 0.0.5、core 0.0.4）；CMake 生成设备模块版本定义，UI 与 BLE/USB 设备查询共用 `svc_device_info_get()`。SDK 字段表示随设备固件构建的 SDK 版本。
 
 ### 用户操作
 
@@ -392,12 +392,12 @@ Settings → 传输通道选择 BLE 或 USB，再进入升级接收页；USB 使
 `svc_device_info_get()` 返回只读设备版本快照，`svc_device_info_json()` 返回 schema 1 JSON：`firmware`、`tinyrt`、`sdk`、`esp_idf`、`lvgl`、`build`、`transports`。`build` 为当前固件 ELF 摘要前 16 个十六进制字符；SDK 版本是设备构建所绑定的版本。BLE 管理命令 `GET_DEVICE_INFO` 为 `0x1e`，USB `EEOT` 的 `INFO` 为 `7`。查询命令不传输升级镜像，设备须开放对应接收入口，BLE 仍遵守配对认证。
 
 ```powershell
-python tools/ota_push.py --transport ble --info --pair
-python tools/ota_push.py --transport usb --port COM12 --info
-python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
+python tools/cli/ota.py --transport ble --info --pair
+python tools/cli/ota.py --transport usb --port COM12 --info
+python tools/cli/ota.py build/eebadge.bin --transport usb --port COM12
 ```
 
-固件升级、版本查询和当前容量说明见 [OTA_TRANSPORTS.md](tools/OTA_TRANSPORTS.md)。
+固件升级、版本查询和当前容量说明见 [OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md)。
 
 ## Flash 分区与 OTA
 
@@ -422,20 +422,20 @@ python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
 - **app 分区必须 64 KB 对齐**：MMU 是按 64 KB 粒度把它映射到指令总线上的。data 分区只要 4 KB。
 - **两个 app 槽都必须落在 flash 前 16 MB 内**：这是可映射窗口的大小，所以 32 MB 板型（[partitions_32mb.csv](partitions/partitions_32mb.csv)）多出来的容量只能给 `storage`，不能给 app。
 - **刻意没有 `factory` 分区**：`otadata` 为空/损坏时 bootloader 会「try all partitions」（IDF 的 `bootloader_utility.c:463`），从而找到 `ota_0`，所以首次烧录照样能起来。保留原有双槽与失败回滚机制。
-- **普通 OTA 不修改布局**：只写备用应用槽和启动选择。S31 已使用 3.5 MiB 双槽，S3 保留 3 MiB。扩槽、旧素材布局迁移、全新设备初始化分别见 [容量与迁移](tools/OTA_TRANSPORTS.md)、[历史迁移](tools/TINYRT_MIGRATION.md) 和 [交付说明](tools/TINYRT_DEVELOPER_RELEASE.md)。不同目标的实际镜像余量以本次签名构建为准。
+- **普通 OTA 不修改布局**：只写备用应用槽和启动选择。S31 已使用 3.5 MiB 双槽，S3 保留 3 MiB。扩槽、旧素材布局迁移、全新设备初始化分别见 [容量与迁移](tools/docs/OTA_TRANSPORTS.md)、[历史迁移](tools/docs/reports/TINYRT_MIGRATION.md) 和 [交付说明](tools/docs/TINYRT_DEVELOPER_RELEASE.md)。不同目标的实际镜像余量以本次签名构建为准。
 
 `storage` 的 subtype 写着 `spiffs`，但**里面并没有文件系统**：分区头 1 KB 是一张素材目录（magic `"EEAS"`，格式和容量上限见 [components/asset_store/README.md](components/asset_store/README.md)），后面依次排着各素材的裸 bank（magic `"EEGF"`，见 [components/gif_player/README.md](components/gif_player/README.md)）。壁纸和 GIF 混在同一张表里，靠 slot 的 `kind` 区分；静态图在格式上就是 `frames = 1` 的 bank，和动画共用同一条解码路径。目录和 bank 都由 `esp_partition_read()` 直接读，播放时按帧 mmap。subtype 保留 `spiffs` 以维持既有素材识别约定，不表示挂载 SPIFFS。
 
-烧素材：[tools/pack_assets.py](tools/pack_assets.py) 把指定图片和动画打成分区镜像，[tools/flash_assets.py](tools/flash_assets.py) 从 CSV 解析 `storage` 的绝对偏移和容量再烧录，分区表挪动后不用硬改脚本地址。
+烧素材：[tools/internal/pack_assets.py](tools/internal/pack_assets.py) 把指定图片和动画打成分区镜像，[tools/internal/flash_assets.py](tools/internal/flash_assets.py) 从 CSV 解析 `storage` 的绝对偏移和容量再烧录，分区表挪动后不用硬改脚本地址。
 
 ```bash
-python tools/pack_assets.py --out build/assets.bin --image assets/demopic1.png --image assets/demopic2.png --image assets/demopic3.png --anim assets/dog1.gif
-python tools/flash_assets.py --port COM12 build/assets.bin
+python tools/cli/assets.py pack --out build/assets.bin --image assets/demopic1.png --image assets/demopic2.png --image assets/demopic3.png --anim assets/dog1.gif
+python tools/cli/assets.py flash --port COM12 build/assets.bin
 ```
 
 `flash_assets.py` 刻意分两趟写，**magic 最后落地**：`asset_store_open()` 判断「盘里有没有素材」只看那 4 个字节，而它没法区分「完整的镜像」和「写了一半的镜像」—— 缺的字节也在分区里。esptool 是从前往后写的，一趟写会让 magic 第一个落地，正好反了。第二趟只重写 0 号扇区（内容和第一趟相同，纯粹为了让 magic 排在最后）。第二趟中途掉电的结果是 0 号扇区仍是擦除态，也就是「出厂空盘」，固件本来就处理这个状态。
 
-**空盘是正常状态，不是故障**：出厂设备的 `storage` 就是空的（手机还没传过东西）。首页露出纯色底、不挂左右手势，GIF 页画占位文字，长按照样能退出。想手动回到这个状态：`python tools/flash_assets.py --port COM12 --erase`（只擦 0 号扇区）。
+**空盘是正常状态，不是故障**：出厂设备的 `storage` 就是空的（手机还没传过东西）。首页露出纯色底、不挂左右手势，GIF 页画占位文字，长按照样能退出。想手动回到这个状态：`python tools/cli/assets.py flash --port COM12 --erase`（只擦 0 号扇区）。
 
 **素材缩容前必须验证已用区间**：所有 EEAS 引用必须落在新 5 MiB 内；超界时先导出并重打包，不能直接截断。
 
@@ -464,7 +464,7 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 设备侧分两层：
 
-- [components/ble_ota/](components/ble_ota/) —— 纯协议层（GATT server、分片、命令解析）。**不知道 flash 的存在**，收到的字节交给调用方注册的 `ble_ota_sink_t`。
+- [components/ble_ota/](components/ble_ota) —— 纯协议层（GATT server、分片、命令解析）。**不知道 flash 的存在**，收到的字节交给调用方注册的 `ble_ota_sink_t`。
 - [components/svc/svc_ota.c](components/svc/svc_ota.c) —— 那个 sink 的实现（`esp_ota_begin/write/end/set_boot_partition`）加状态机。
 
 依赖只有 `svc_ota → ble_ota` 一条。为什么用 sink 把边翻转过来（而不是让 `ble_ota` 直接调 `svc_ota`）：UI 只能向下调 `svc_*`（R1），所以「开/关 OTA」必须是 svc 的接口，反过来直接调就成环了。附带好处是 `ble_ota` 成了可以单独压测吞吐的纯协议层。
@@ -473,17 +473,16 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 ```bash
 pip install bleak                              # 一次就够
-python tools/ota_push.py build/eebadge.bin     # 板子要停在 OTA 页上
-python tools/ota_push.py build/eebadge.bin --pair  # 首次连接：输入设备显示的六位验证码
-python tools/ota_push.py --scan                # 只看看在不在广播
-python tools/ble_update.py                     # 一命令：增量构建 + BLE 推送签名固件
+python tools/cli/ota.py build/eebadge.bin     # 板子要停在 OTA 页上
+python tools/cli/ota.py build/eebadge.bin --pair  # 首次连接：输入设备显示的六位验证码
+python tools/cli/ota.py --scan                # 只看看在不在广播
 ```
 
 板子上的入口是 **菜单 → 升级与传图**，或 **下拉快捷栏 → 蓝牙图标**，二者打开同一个接收 View，同时承载固件升级与素材传输。进入才拉起 BLE 并广播；整个接收页禁止下拉、隐藏横线，屏蔽 KEY 单按/双击/长按。快捷入口展开动画和接收页均禁止插线及 USB 空闲自动进入充电页。等待、接收和失败时可点暗红取消按钮，服务确认停止后才回上一层 Menu，停止失败则留页。连续搜索 120 秒未连接时显示“搜索超时”和 `trans_fail` 图标，按钮显示“取消(5s)”，点击立即返回，未点击则 5 秒后自动停止服务并返回；连接或接收会撤销此倒计时，断开后重新计时。服务确认成功后按钮变蓝：固件“重启(5s)”、素材“返回(5s)”；点击立即执行，5 秒到期自动执行，素材返回 Home。销毁仍清理服务与定时器。
 
 未绑定设备进入接收页时，首次配对窗口为 120 秒；出现六码后由电脑输入，完成后 OTA、素材和应用安装共用这份绑定。已绑定电脑仍按120 秒搜索期限等待连接。`--scan` 只发现设备，无须配对；写入必须通过已有认证。换电脑或绑定记录不一致时，在应用安装页使用现有的本地“重新配对”确认流程。
 
-已配对后的日常升级用 `python tools/ble_update.py`，已有产物可加 `--skip-build`，多设备加 `--address`；构建失败不会推送旧产物。只写非运行固件槽和启动选择，不写 bootloader、分区表或素材目录。失败/取消测试及首次安装新接收页的步骤见 [BLE 测试说明](tools/BLE_TESTING.md)。新行为已过主机回归与编译，板测需单独记录。
+已配对后的日常升级先构建，再用 `python tools/cli/ota.py build/eebadge.bin`（S31 为 `build-s31-v2/eebadge.bin`），多设备加 `--address`。只写非运行固件槽和启动选择，不写 bootloader、分区表或素材目录。历史失败/取消测试记录见 [BLE 测试说明](tools/docs/reports/BLE_TESTING.md)。新行为已过主机回归与编译，板测需单独记录。
 
 快捷栏蓝牙按钮是统一接收页的导航入口，不再绕经旧 Settings。旧独立 OTA screen 及其调试入口已删除；接收业务的生命周期由 Menu Host 当前 View 管理。下面吞吐数据来自历史板测，不代表新 UI 已上板验收。
 
@@ -516,7 +515,7 @@ ble_ota: transfer finish: ESP_OK, 2756608 bytes in 56498 ms (47 KB/s, sink 10912
 
 ### 空口协议
 
-一个自定义 128 位 service，两个 characteristic。常量在 [components/ble_ota/include/ble_ota.h](components/ble_ota/include/ble_ota.h)，[tools/ble_ota_proto.py](tools/ble_ota_proto.py) 必须逐字节对上（改一边就要改另一边，症状是「连上了但 START 就报错」）。PC 侧的协议实现只有那一份，固件和素材两个推送脚本都用它 —— 同一条通道上有两种载荷，两份常量就是两处会忘。
+一个自定义 128 位 service，两个 characteristic。常量在 [components/ble_ota/include/ble_ota.h](components/ble_ota/include/ble_ota.h)，[tools/internal/ble_ota_proto.py](tools/internal/ble_ota_proto.py) 必须逐字节对上（改一边就要改另一边，症状是「连上了但 START 就报错」）。PC 侧的协议实现只有那一份，固件和素材两个推送脚本都用它 —— 同一条通道上有两种载荷，两份常量就是两处会忘。
 
 | characteristic | 属性 | 内容 |
 |---|---|---|
@@ -585,16 +584,12 @@ host 的 12 KB 栈和 TCB 静态预留在内部 DRAM，通过 `xTaskCreateStatic
 
 ```powershell
 # 只扫描，不写设备
-python tools/ble_update.py --scan
-# 推荐：增量构建成功后，通过蓝牙推送签名固件
-python tools/ble_update.py --address 7C:4F:AD:BC:25:7A
-# 已有最新构建产物时，仅推送
-python tools/ble_update.py --skip-build --address 7C:4F:AD:BC:25:7A
-# 底层推送入口，可替换为其他签名镜像路径
-python -X utf8 tools/ota_push.py build/eebadge.bin --address 7C:4F:AD:BC:25:7A
+python tools/cli/ota.py --scan
+# 推送签名固件（先完成构建）
+python -X utf8 tools/cli/ota.py build/eebadge.bin --address 7C:4F:AD:BC:25:7A
 ```
 
-三条升级命令是**替代选项，不要连续全执行**。只推送签名的 `eebadge.bin`，不要传 `eebadge-unsigned.bin`。升级只写非运行固件槽和启动选择，不擦素材。新版接收页成功后显示“重启(5s)”，点击立即重启、不点自动重启；首次从旧接收页安装新版时可能仍需手动重启，只有重启后才在运行新版。
+只推送签名的 `eebadge.bin`，不要传 `eebadge-unsigned.bin`。升级只写非运行固件槽和启动选择，不擦素材。新版接收页成功后显示“重启(5s)”，点击立即重启、不点自动重启；首次从旧接收页安装新版时可能仍需手动重启，只有重启后才在运行新版。
 
 #### 日常图片打包与图传
 
@@ -602,52 +597,20 @@ python -X utf8 tools/ota_push.py build/eebadge.bin --address 7C:4F:AD:BC:25:7A
 
 ```powershell
 # 编码 demopic1；换图片时替换输入路径和输出 bank 名
-& C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe -X utf8 tools/bank_from_file.py assets/demopic1.png build/demopic1.bank
+& C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe -X utf8 tools/cli/assets.py encode assets/demopic1.png build/demopic1.bank
 # bank 已存在且源图没变时，直接执行这一条即可
-python -X utf8 tools/assets_push.py build/demopic1.bank --name demopic1 --kind image --address 7C:4F:AD:BC:25:7A
+python -X utf8 tools/cli/assets.py push build/demopic1.bank --name demopic1 --kind image --address 7C:4F:AD:BC:25:7A
 ```
 
 成功应显示绿色图标/进度条和蓝色“返回(5s)”按钮，自动回 Home 后看到图片。先不点按钮验收自动返回，再重启确认素材仍存在。**同名再次发送会追加，不覆盖；不要添加 `--erase`，它会清空全部素材。** 动画同样先编码 GIF，推送时改为 `--kind anim`，由 GIF 页显示，不作为 Home 静态壁纸。
 
-#### 图传成功／失败／取消测试
+#### 传输故障注入测试
 
-**每次只执行一条，每轮重新进入接收页。** 成功用例与上面的日常图传二选一，避免重复追加。
-
-```powershell
-# 成功，放慢供观察
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --name demopic1 --case success --delay 1
-# 失败：错误信封副本，预期红色失败，不产生有效素材项
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --case failure
-# 触摸取消：脚本暂停后，在 30 秒内点击设备取消按钮，应返回 Menu
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --case cancel
-# 发送端主动 ABORT：中止但不发送 FINISH
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --case abort
-# 发送端中途断连
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target asset --file build/demopic1.bank --case disconnect
-```
-
-#### 固件成功／失败／取消测试
-
-这些测试也会实际写非运行 OTA 槽，不是只读模拟；失败/取消不应切换启动分区，不触碰素材分区。确认设备稳定运行和目标地址后逐条执行，失败/取消在前，成功在最后。
-
-```powershell
-# 失败：内存中截断镜像副本，预期校验拒绝，源文件不改
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case failure
-# 暂停等待设备按钮取消
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case cancel
-# 发送端主动 ABORT
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case abort
-# 发送端中途断连
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case disconnect
-# 最后成功升级：观察重启(5s)，重启后确认之前的图片还在
-python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target firmware --file build/eebadge.bin --case success
-```
-
-可选参数：测试脚本 `--delay 1` 每块延时 1 秒，`--at-percent 30` 在至少 30% 的下一个已确认块边界暂停/中止，`--timeout 30` 等待触摸取消最多 30 秒；日常 `ota_push.py` / `assets_push.py` 可加 `--chunk 244` 缩小 BLE 分片。失败先看错误和设备状态，不盲目重试。CRC 重传不等于终态失败，发送端断连也不证明设备按钮取消正常，需结合屏幕验收。
+原 `ble_transfer_test.py` 故障注入脚本已于 2026-10-11 移除，历史步骤与结果见 [BLE 测试记录](tools/docs/reports/BLE_TESTING.md)；需要复现可从 Git 历史取回。日常 `ota_push.py` / `assets_push.py` 可加 `--chunk 244` 缩小 BLE 分片。
 
 #### 历史验收记录（2026-09）
 
-2026-09-05 用户提供的实传日志：固件 `1,839,104` 字节，耗时 `34.6 s`，平均 `51.9 KB/s`，重传 `0`；镜像校验通过、启动分区已切换。**日志尚不能证明新版已启动或 5 秒自动重启已验收**。`demopic1` 图传、按钮/下拉、失败/取消与重启后素材保留仍待逐项验证。详细规则与本地回归命令见 [BLE_TESTING.md](tools/BLE_TESTING.md)。
+2026-09-05 用户提供的实传日志：固件 `1,839,104` 字节，耗时 `34.6 s`，平均 `51.9 KB/s`，重传 `0`；镜像校验通过、启动分区已切换。**日志尚不能证明新版已启动或 5 秒自动重启已验收**。`demopic1` 图传、按钮/下拉、失败/取消与重启后素材保留仍待逐项验证。详细规则与本地回归命令见 [BLE_TESTING.md](tools/docs/reports/BLE_TESTING.md)。
 
 后续用户日志与反馈：`demopic1` 图传 `81,280` 字节（含信封），`3.3 s`、`24.4 KB/s`、重传 `0`，目录提交成功，用户确认图片传输 OK；设备按钮取消测试在已确认 `32,768/81,280` 字节时暂停，随后观察到断连，未发送 FINISH。发送端 ABORT/断连、故障校验及重启后素材保留仍待单独验收。
 
@@ -659,9 +622,9 @@ python -X utf8 tools/ble_transfer_test.py --address 7C:4F:AD:BC:25:7A --target f
 
 ```bash
 # 1. 编码（要 PIL，用 Espressif 的 python）
-python tools/bank_from_file.py assets/demopic1.png build/one.bank
+python tools/cli/assets.py encode assets/demopic1.png build/one.bank
 # 2. 推送（要 bleak，用 C:/Python314；板子停在 OTA 页）
-python tools/assets_push.py build/one.bank --name sunset --kind image
+python tools/cli/assets.py push build/one.bank --name sunset --kind image
 ```
 
 分两步不是图省事：这台机器上 PIL 和 bleak 在不同的解释器里（见 CLAUDE.md），而更根本的原因是**产品形态本来就这样** —— 编码在手机侧，设备只收已经编好的 bank。设备解不了图也编不了图：一个 466² 帧要 424 KiB 暂存。所以 `assets_push.py` 走的正是将来手机走的那条路。
@@ -707,7 +670,7 @@ python tools/assets_push.py build/one.bank --name sunset --kind image
 
 ### 新增一块板
 
-1. 建 [components/bsp_eebadge/boards/](components/bsp_eebadge/boards/)`<新板>/board.h`，照 `eebadge_v1/board.h` 填引脚/几何/`BOARD_HAS_*` 宏。
+1. 建 [components/bsp_eebadge/boards/](components/bsp_eebadge/boards)`<新板>/board.h`，照 `eebadge_v1/board.h` 填引脚/几何/`BOARD_HAS_*` 宏。
 2. 在 [components/bsp_eebadge/Kconfig](components/bsp_eebadge/Kconfig) 的 `choice` 加一项，`select` 出它的能力标志。
 3. 在 [boards/board_select.h](components/bsp_eebadge/boards/board_select.h) 加一个 `#elif CONFIG_EEBADGE_BOARD_<新板>` 分支。
 4. flash 布局不同就加 `partitions/partitions_<n>mb.csv`，在对应 `sdkconfig.defaults.<target>` 指过去。
@@ -766,7 +729,7 @@ S31 V2 已接入主线：独立 board 与 `sdkconfig.defaults.esp32s31`，使用
 
 - **字体视觉待完善**：当前 CJK 字体及其中的英文、中文观感不理想；后续统一选择中英文字体、字重、字号和回退关系，检查混排基线与间距。当前字形覆盖不代表视觉定稿；更换后仍须同批生成各字号子集，并核查 OTA 槽余量。
 - **`app_ui_msg_t` 改成 tagged union**：[app_bridge.h](components/app_bridge/include/app_bridge.h) 里现在只有一个占位成员（`reserved`，因为 C 不允许空结构体）——电量已经移去快照通道，这条队列暂时没有生产者。第一个真实生产者应该删掉占位成员，同时改成 `{ msg_type; union { ... }; }` 的形式：只有一个成员时那个 tag 是纯开销，有两个时它就是「消费者知道该读哪个字段」和「消费者靠猜」的区别——零到底是"这次没填"还是"真的是 0"，光看结构体分不出来。注意 IMU 和电量都**不属于**这个场景，它们走通道 3 的快照。**OTA 进度也不属于**——本来以为它会是第一个生产者，实现时按判据推翻了，理由见上面「进度为什么不走数据队列」。
-- **手机图传的 UI 侧**：统一升级与传图 View 已实现两类进度及结果，`svc_assets` 收完广播 `APP_EVT_ASSETS_CHANGED`，Home 继续丢缓存重建壁纸。待完成新界面的板上实传、退出取消与性能验收；`tools/assets_push.py` 仍是手机的测试替身。
+- **手机图传的 UI 侧**：统一升级与传图 View 已实现两类进度及结果，`svc_assets` 收完广播 `APP_EVT_ASSETS_CHANGED`，Home 继续丢缓存重建壁纸。待完成新界面的板上实传、退出取消与性能验收；`tools/internal/assets_push.py` 仍是手机的测试替身。
   **编码必须在手机侧做**：设备只收打包好的 EEGF bank。让设备去解 JPEG/GIF 再压 zlib 是把手机的算力问题搬到 240 MHz 的芯片上，还要额外的 PSRAM 中转。
 - **`storage` 要不要上文件系统**：**逐个增删已经不需要它了** —— 删除走的是标记位（slot 的 `flags` 置 `DELETED`，一个字节都不搬），写入侧用 first-fit 把洞用回去（见 [components/asset_store/README.md](components/asset_store/README.md)）。这条 TODO 原来的理由是「删中间一个 slot 要把后面全搬一遍」，那个前提已经不成立。<br>剩下的唯一动机是**碎片**：first-fit 只在洞装得下时才用它，一串「删大图、传小图」之后会剩下若干用不上的碎洞，而当前没有 compaction。真遇到再评估 LittleFS（wear leveling 比 SPIFFS 好，ESP-IDF 有 `esp_littlefs` managed component），别为了兼容 CSV 里那个 `spiffs` subtype 而选 SPIFFS —— subtype 只是个标签。
 - **分区容量**：S3 / S31 布局不同，见上方“分区布局”；新增功能需检查对应目标的签名镜像余量，普通 OTA 不迁移分区。

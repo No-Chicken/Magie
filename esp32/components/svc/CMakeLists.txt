@@ -23,7 +23,7 @@ set(TINYRT_TRUST_MANIFEST "" CACHE FILEPATH "JSON public-key authorities and app
 option(TINYRT_ALLOW_DEVELOPMENT_KEY "Explicitly trust the public demonstration signing key (test devices only)" OFF)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
  idf_build_get_property(TINYRT_PYTHON PYTHON)
- set(DEVICE_VERSIONS_GENERATOR "${CMAKE_CURRENT_LIST_DIR}/../../tools/generate_device_versions.py")
+ set(DEVICE_VERSIONS_GENERATOR "${CMAKE_CURRENT_LIST_DIR}/../../tools/codegen/generate_device_versions.py")
  set(DEVICE_FIRMWARE_VERSION "${CMAKE_CURRENT_LIST_DIR}/../../VERSION")
  set(DEVICE_TINYRT_VERSION "${TINYRT_ROOT}/VERSION")
  set(DEVICE_SDK_VERSION "${CMAKE_CURRENT_LIST_DIR}/../../tinyrt-sdk/VERSION")
@@ -43,7 +43,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
      "${DEVICE_VERSIONS_GENERATOR}" "${DEVICE_FIRMWARE_VERSION}" "${DEVICE_TINYRT_VERSION}"
      "${DEVICE_SDK_VERSION}" "${DEVICE_LVGL_VERSION}")
  set(TINYRT_TRUST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/tinyrt_trust.h")
- set(TINYRT_TRUST_GENERATOR "${CMAKE_CURRENT_LIST_DIR}/../../tools/generate_tinyrt_trust.py")
+ set(TINYRT_TRUST_GENERATOR "${CMAKE_CURRENT_LIST_DIR}/../../tools/codegen/generate_tinyrt_trust.py")
  set(TINYRT_TRUST_ARGS --output "${TINYRT_TRUST_HEADER}"
      --dependency-list "${CMAKE_CURRENT_BINARY_DIR}/tinyrt_trust_inputs.txt")
  if(TINYRT_TRUST_MANIFEST AND TINYRT_TRUSTED_PUBLIC_KEY)
@@ -71,7 +71,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
  # One immutable firmware profile must match the trusted compilation pipeline.
  set(TINYRT_AOT_PROVENANCE "" CACHE FILEPATH "Self-built compiler provenance JSON")
  set(TINYRT_AOT_RELEASE_PROFILE "" CACHE FILEPATH "Approved AOT release profile JSON")
- set(TINYRT_PROFILE_GENERATOR "${CMAKE_CURRENT_LIST_DIR}/../../tools/generate_tinyrt_profile.py")
+ set(TINYRT_PROFILE_GENERATOR "${CMAKE_CURRENT_LIST_DIR}/../../tools/codegen/generate_tinyrt_profile.py")
  set(TINYRT_PROFILE_ARGS --output "${CMAKE_CURRENT_BINARY_DIR}/tinyrt_aot_profile.h"
      --dependency-list "${CMAKE_CURRENT_BINARY_DIR}/tinyrt_profile_inputs.txt")
  if(CONFIG_TINYRT_AOT)

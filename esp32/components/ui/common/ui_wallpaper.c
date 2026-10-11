@@ -21,7 +21,7 @@ static entry_t  s_cache[UI_WALLPAPER_CACHE];
 static uint16_t s_count;    /*!< 目录里有几张，和缓存里有几张无关 */
 
 /* 解一张：借 gif_player 走「打开 bank + 解第一帧」这条路，而不是自己调 zlib。
-   静态图在格式上就是 frames = 1 的 bank（见 tools/eegf.py 的 bank_from_image），
+   静态图在格式上就是 frames = 1 的 bank（见 tools/internal/eegf.py 的 bank_from_image），
    共用同一条解码路径意味着以后改了压缩格式，壁纸和 GIF 会一起跟上，不会有一边
    忘了改。
 

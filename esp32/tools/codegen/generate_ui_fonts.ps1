@@ -1,11 +1,11 @@
 param(
     [string]$Converter = "",
-    [string]$TextFont = "$PSScriptRoot/../build/ui-fonts/NotoSansSC-Medium.ttf",
+    [string]$TextFont = "$PSScriptRoot/../../build/ui-fonts/NotoSansSC-Medium.ttf",
     [string]$KoreanFont = "",
     [string]$IconFont = ""
 )
 $ErrorActionPreference = "Stop"
-$projectDir = Split-Path -Parent $PSScriptRoot
+$projectDir = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $fontDir = Join-Path $projectDir "components/ui/fonts"
 $csvPath = Join-Path $projectDir "components/ui/i18n/strings.csv"
 $rows = Import-Csv -LiteralPath $csvPath -Encoding UTF8

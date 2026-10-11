@@ -3,13 +3,13 @@
 未启用 AOT 时，固件 profile 全零；S31 默认配置已启用并要求匹配 AOT，需提供独立 RISC-V 来源与发布 profile。下方示例为 S3 的 Xtensa 目标，S31 使用 `--target-arch riscv32 --target-cpu generic-rv32` 与对应固定工具链。`svc_apps_runtime_profile_configure(NULL, false, false)` 明确恢复此状态；RUNTIME_INFO 仅报告 Wasm 后端。生成头也默认关闭，不需要编译器清单：
 
 ```powershell
-python tools/generate_tinyrt_profile.py --output path/to/tinyrt_aot_profile.h
+python tools/codegen/generate_tinyrt_profile.py --output path/to/tinyrt_aot_profile.h
 ```
 
 启用候选配置时，显式提供发布操作方控制的 source-lock、provenance、release-profile、按序 runtime 补丁和当前构建目标。生成器重新核查文件摘要、完整补丁集合、编译器二进制、来源提交、runtime ABI1、AOT格式5及九个固定选项；输出 `tinyrt_aot_profile_candidate`，兼容 ID 与 SDK `release_compile.py` 采用相同规范 JSON 算法。
 
 ```powershell
-python tools/generate_tinyrt_profile.py --enable-aot --source-lock path/to/source-lock.json --provenance path/to/provenance.json --release-profile path/to/release-profile.json --runtime-patch path/to/0001.patch --runtime-patch path/to/0002.patch --target-arch xtensa --target-cpu esp32s3 --output path/to/tinyrt_aot_profile.h --dependency-list path/to/profile-inputs.txt
+python tools/codegen/generate_tinyrt_profile.py --enable-aot --source-lock path/to/source-lock.json --provenance path/to/provenance.json --release-profile path/to/release-profile.json --runtime-patch path/to/0001.patch --runtime-patch path/to/0002.patch --target-arch xtensa --target-cpu esp32s3 --output path/to/tinyrt_aot_profile.h --dependency-list path/to/profile-inputs.txt
 ```
 
 每份补丁按真实顺序重复 `--runtime-patch`。生成器只读取公开来源与哈希，不读取私钥，不依赖 SDK。候选头不能直接宣称后端已经启用；owner 在初始化实际平台映射/预算保护及执行 guard 后、`manager_open` 前调用 `svc_apps_runtime_profile_configure(&tinyrt_aot_profile_candidate, backend_ready, guard_ready)`。任何字段或门禁失败返回 INVALID_ARGUMENT，并把 active profile 归零。不要在 manager 使用其指针期间再次配置。

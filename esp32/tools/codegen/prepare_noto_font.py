@@ -14,7 +14,7 @@ parser=argparse.ArgumentParser()
 parser.add_argument('font',type=Path)
 parser.add_argument('output',type=Path)
 args=parser.parse_args()
-csv_path=Path(__file__).resolve().parents[1]/'components/ui/i18n/strings.csv'
+csv_path=Path(__file__).resolve().parents[2]/'components/ui/i18n/strings.csv'
 with csv_path.open(encoding='utf-8-sig',newline='') as f:
     texts=[v for row in csv.DictReader(f) for key,v in row.items() if key!='key']
 chars=set(''.join(texts)) | set(map(chr,range(32,127)))

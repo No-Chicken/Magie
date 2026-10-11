@@ -225,7 +225,7 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 
 **Magic**：`EEGF`（0x46474545 小端），但设备不检查。APP 在传输前自己验一下，避免传错了文件浪费 70 秒。
 
-**推荐编码工具**：`tools/bank_from_file.py`（需要 PIL）。
+**推荐编码工具**：`tools/internal/bank_from_file.py`（需要 PIL）。
 
 ---
 
@@ -308,10 +308,10 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 
 ### 手机侧（Python 参考）
 
-- **协议层**：`tools/ble_ota_proto.py`（`bleak` 库）
-- **固件推送**：`tools/ota_push.py`
-- **素材推送**：`tools/assets_push.py`（支持 ERASE + 多文件原子上传）
-- **素材编码**：`tools/bank_from_file.py`（PNG/GIF → EEGF bank）
+- **协议层**：`tools/internal/ble_ota_proto.py`（`bleak` 库）
+- **固件推送**：`tools/internal/ota_push.py`
+- **素材推送**：`tools/internal/assets_push.py`（支持 ERASE + 多文件原子上传）
+- **素材编码**：`tools/internal/bank_from_file.py`（PNG/GIF → EEGF bank）
 
 ---
 
@@ -357,7 +357,7 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 2. **信封格式（EENV）必须与 `svc_assets.c` 和 `assets_push.py` 对齐**
 3. **新增命令时，`OP_NAMES` 字典（`ble_ota_proto.py`）要同步更新**，方便调试日志可读
 4. **错误码用 IDF 标准的 `esp_err_t`**（`esp_err.h`），不要自造，PC 侧用 `0x01xx` 形式打印
-5. **目录表格式（EEAS）改动时，同步更新 `tools/flash_assets.py` 和本文档**
+5. **目录表格式（EEAS）改动时，同步更新 `tools/internal/flash_assets.py` 和本文档**
 
 ---
 
@@ -396,7 +396,7 @@ PREPARE 只保存本连接期望身份；START target2 才开始事务。设备�
 
 手机不能将 FINISH 通知等同于安装结果：始终 QUERY 完整身份。CTRL 超时先断连再查询，不在旧连接盲重发 VERIFY。未提交传输最多从头重试一次；业务拒绝不自动重传；断连后不支持字节续传。已提交身份可通过新连接和重启后查询确认。
 
-PC 工具：`tools/tinyrt_push.py`，共享 Python 协议：`esp32/tinyrt-sdk/protocol/client.py`；手机 TypeScript：`app/src/protocol.ts`。手机默认 20 字节分片，较大 MTU 为后续实测优化。
+PC 工具：`tools/internal/tinyrt_push.py`，共享 Python 协议：`esp32/tinyrt-sdk/protocol/client.py`；手机 TypeScript：`app/src/protocol.ts`。手机默认 20 字节分片，较大 MTU 为后续实测优化。
 
 LIST_PAGE 的 kind=0 健康、1 隔离。首请求 offset=0/generation=0；之后回传首包的完整 8 字节 token。目录或隔离状态变化返回 CONFLICT，客户端最多从头重取三次；token 是运行期不透明版本，不当作固件或持久序号。总数最多 16，严格检查游标、条目数、app ID 顺序及重复；不可用 JavaScript Number 存储 u64。
 
@@ -422,7 +422,7 @@ APP_INFO 前8字节为schema:u16、format:u16、execution:u8、fallback:u8、sec
 
 应用服务初始化只加载目录，不开启广播。在“应用大厅”点击 `+` 后注册 target2 专用接收窗口，固件和素材 target 不可用；原 OTA 页面注册 target0/1，不接受应用包。已绑定用户进入应用大厅时可开启只读管理广播。PREPARE和UNINSTALL在只读管理模式需要设备确认；远程安装许可不能扩展成其他应用操作。LAUNCH/STOP仅在用户手动开启的应用接收窗口接受。OTA模式拒绝应用安装/删除。HELLO/LIST/QUERY仍遵守连接认证门禁。
 
-取消、超时或成功确认后关闭应用蓝牙会话。UI 保留独立的安装结果快照，FINISH 后正常断连不会抹掉成功。新简化入口为 `tools/apps_push.py package.trpkg`，底层仍委托上述 SDK 协议；详见 [应用测试与存储边界](../../tools/APPS_TESTING.md)。
+取消、超时或成功确认后关闭应用蓝牙会话。UI 保留独立的安装结果快照，FINISH 后正常断连不会抹掉成功。新简化入口为 `tools/internal/apps_push.py package.trpkg`，底层仍委托上述 SDK 协议；详见 [应用测试与存储边界](../../tools/docs/APPS_TESTING.md)。
 
 ### 封面与手机确认扩展（2026-10-02）
 

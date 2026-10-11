@@ -1,5 +1,7 @@
 # MVP 人工压力测试
 
+> 历史记录：`ble_update.py`、`ble_transfer_test.py`、`test_ble_workflow.py` 已于 2026-10-11 从 tools/ 移除，需要复现可从 Git 历史取回。日常升级用 `tools/cli/ota.py`。
+
 从 `esp32` 目录执行。先升级本次修复后的 `build/eebadge.bin`：旧固件的简化大厅没有普通卡片点击启动回调。固件 OTA 支持 BLE / USB；图片、GIF 与子应用目前只支持 BLE。接收页等待连接 120 秒超时，再经过 5 秒返回；传输命令自身的响应超时是独立参数。
 
 ## 准备与基线
@@ -14,8 +16,8 @@ $UsbPort = 'COM12'               # 用下面端口列表核对 / 替换
 $AppPackage = 'tinyrt-sdk/examples/flappy/release/demo.sky-hop-v0.0.1-wasm-aot/package.trpkg'
 & $UsbPython -X utf8 -m serial.tools.list_ports -v
 # 设备：Settings → 传输通道 → BLE；进入“升级与传图”
-python -X utf8 tools/ota_push.py --transport ble --scan
-python -X utf8 tools/ota_push.py --transport ble --address $BleAddress --info --pair
+python -X utf8 tools/internal/ota_push.py --transport ble --scan
+python -X utf8 tools/internal/ota_push.py --transport ble --address $BleAddress --info --pair
 ```
 
 首次连接输入设备显示的六位码。已绑定后可省略 `--pair`。当前环境 BLE 脚本用 `python`（C:/Python314/python.exe，含 bleak）；USB 脚本用 `$UsbPython`（ESP-IDF Python，含 pyserial）。素材编码也使用 ESP-IDF Python（含 Pillow / NumPy）。这两个解释器目前的依赖不同，不要混用。
@@ -23,9 +25,9 @@ python -X utf8 tools/ota_push.py --transport ble --address $BleAddress --info --
 测试前记录已有图片 / GIF / 应用数量和应用最高分，拍下版本信息。设备进应用大厅后保持大厅打开，再查目录与容量：
 
 ```powershell
-python -X utf8 tools/tinyrt_push.py list --address $BleAddress
-python -X utf8 tools/tinyrt_push.py storage --address $BleAddress
-python -X utf8 tools/tinyrt_push.py info --app-id demo.sky-hop --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py list --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py storage --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py info --app-id demo.sky-hop --address $BleAddress
 ```
 
 未安装 demo.sky-hop 时最后一条报告不存在属于正常结果。先验证原有内容，再做装卸测试。卸载应用会删除其存档；素材删除也会实际删除所选项。
@@ -36,11 +38,11 @@ python -X utf8 tools/tinyrt_push.py info --app-id demo.sky-hop --address $BleAdd
 
 ```powershell
 # BLE 成功 OTA；未配对时追加 --pair
-python -X utf8 tools/ota_push.py build/eebadge.bin --transport ble --address $BleAddress
+python -X utf8 tools/internal/ota_push.py build/eebadge.bin --transport ble --address $BleAddress
 # USB 成功 OTA；设备先改为 USB 通道，并保持接收页
-& $UsbPython -X utf8 tools/ota_push.py build/eebadge.bin --transport usb --port $UsbPort
+& $UsbPython -X utf8 tools/internal/ota_push.py build/eebadge.bin --transport usb --port $UsbPort
 # 重启后重新进入 USB 接收页，查询 build 摘要确认运行的是目标固件
-& $UsbPython -X utf8 tools/ota_push.py --transport usb --port $UsbPort --info
+& $UsbPython -X utf8 tools/internal/ota_push.py --transport usb --port $UsbPort --info
 ```
 
 每个通道分别测试：成功；传输约 10/50/90% 时 Ctrl+C；传输中点击设备“取消”；中途断链。BLE 断链可关闭电脑蓝牙；USB 断链拔数据线，设备需由电池继续供电，否则同时变成掉电测试。中断后先退出 / 重新进入接收页，检查旧固件仍能运行，原图片与应用仍在，再重传完整镜像。USB Ctrl+C 会尝试发送 CANCEL，断链时可能等待响应超时；以设备状态与后续重传为验收依据。
@@ -64,8 +66,8 @@ python -X utf8 tools/ble_transfer_test.py --target firmware --file build/eebadge
 设备先选 BLE 并进入“升级与传图”。编码只在电脑生成文件，不写设备。
 
 ```powershell
-& C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe -X utf8 tools/bank_from_file.py assets/demopic1.png build/stress-image.bank
-python -X utf8 tools/assets_push.py build/stress-image.bank --name stress-image --kind image --address $BleAddress
+& C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe -X utf8 tools/internal/bank_from_file.py assets/demopic1.png build/stress-image.bank
+python -X utf8 tools/internal/assets_push.py build/stress-image.bank --name stress-image --kind image --address $BleAddress
 ```
 
 成功后观察绿色结果和“返回(5s)”，返回 Home，左右滑动找到图片。双击 SW1 进入素材删除模式，顶部勾选本轮图片，底部“删除”；未选择时删除按钮应不可点。另测勾选后取消，图片应保留。删完重新进入 Home，检查其他图片未误删。每 5 轮正常重启，确认删除和保留结果持久化。
@@ -73,8 +75,8 @@ python -X utf8 tools/assets_push.py build/stress-image.bank --name stress-image 
 GIF 用自己的 GIF 文件路径编码，命令如下；接收成功后长按展示屏切到 GIF 页查看和删除。
 
 ```powershell
-& C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe -X utf8 tools/bank_from_file.py 'C:\path\test.gif' build/stress-gif.bank
-python -X utf8 tools/assets_push.py build/stress-gif.bank --name stress-gif --kind anim --address $BleAddress
+& C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe -X utf8 tools/internal/bank_from_file.py 'C:\path\test.gif' build/stress-gif.bank
+python -X utf8 tools/internal/assets_push.py build/stress-gif.bank --name stress-gif --kind anim --address $BleAddress
 ```
 
 同名发送会追加，不能用同名重复传输代替卸载；每轮先删本轮新增项。不要使用 `--erase`，它清空整个素材库。素材最多 16 项，达到上限 / 空间不足应明确失败并保留旧素材。
@@ -95,7 +97,7 @@ python -X utf8 tools/ble_transfer_test.py --target asset --file build/stress-ima
 设备进入应用大厅，滑到中央“＋添加应用”，点击进入接收页。安装按提示在设备确认，脚本终态必须为 `installed` 或 `already-installed`，100% 字节进度不代表安装成功。
 
 ```powershell
-python -X utf8 tools/apps_push.py $AppPackage --address $BleAddress
+python -X utf8 tools/internal/apps_push.py $AppPackage --address $BleAddress
 ```
 
 回大厅后点中央 Flappy Bird 卡片：应启动游戏；触摸或 SW1 短按起跳，SW1 长按退出。左右拖动卡片不应误启动，连点不应启动多个实例。完整启动 / 退出先重复 20 次；每 5 次正常退出并重启，确认最高分保留。
@@ -103,14 +105,14 @@ python -X utf8 tools/apps_push.py $AppPackage --address $BleAddress
 保持应用大厅打开，查询并卸载：
 
 ```powershell
-python -X utf8 tools/tinyrt_push.py list --address $BleAddress
-python -X utf8 tools/tinyrt_push.py info --app-id demo.sky-hop --address $BleAddress
-python -X utf8 tools/tinyrt_push.py storage --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py list --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py info --app-id demo.sky-hop --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py storage --address $BleAddress
 # 在设备警告弹窗里点“取消”：目录和存档应不变；脚本拒绝属于预期
-python -X utf8 tools/tinyrt_push.py uninstall --app-id demo.sky-hop --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py uninstall --app-id demo.sky-hop --address $BleAddress
 # 再发同一条，在设备点“删除”：应输出 uninstalled
-python -X utf8 tools/tinyrt_push.py uninstall --app-id demo.sky-hop --address $BleAddress
-python -X utf8 tools/tinyrt_push.py list --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py uninstall --app-id demo.sky-hop --address $BleAddress
+python -X utf8 tools/internal/tinyrt_push.py list --address $BleAddress
 ```
 
 设备确认需及时操作（手机管理确认约 20 秒，与 OTA 搜索 120 秒不同）。删除后大厅刷新，应无此卡片；重启后仍无此应用。重新点“＋”并安装，存档从新状态开始。大厅点击中央卡片启动，长按中央卡片进入共用删除确认弹窗；也可使用上面的 BLE 卸载命令。

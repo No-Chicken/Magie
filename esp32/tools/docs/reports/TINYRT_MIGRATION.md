@@ -53,4 +53,4 @@ python tools/tinyrt_migration_check.py C:/backups/badge-before.bin --export-pack
 python -m unittest discover -s tools/tests -p test_tinyrt_migration_check.py -v
 ```
 
-BSP 与 NVS 主机回归见 [port 测试说明](../tests/tinyrt/port/README.md)。测试使用合成 Flash 镜像和主机 API 替身，覆盖分区拒绝、素材末端边界、旧包导出、损坏/歧义目录和不覆盖已有文件，不作为本次硬件迁移验收依据。
+BSP 与 NVS 主机回归见 [port 测试说明](../../../tests/tinyrt/port/README.md)。测试使用合成 Flash 镜像和主机 API 替身，覆盖分区拒绝、素材末端边界、旧包导出、损坏/歧义目录和不覆盖已有文件，不作为本次硬件迁移验收依据。

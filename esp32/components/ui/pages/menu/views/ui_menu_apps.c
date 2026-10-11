@@ -25,7 +25,7 @@
 #include <math.h>
 
 static lv_obj_t *s_parent, *s_cover, *s_mark, *s_title, *s_hint;
-static lv_obj_t *s_prev, *s_next, *s_position, *s_fill;
+static lv_obj_t *s_prev, *s_next, *s_position, *s_fill, *s_delete;
 static lv_obj_t *s_marks[3];
 typedef struct {
     lv_obj_t *image, *mark;
@@ -144,11 +144,9 @@ static void cover_refresh(cover_slot_t *slot)
     slot->baked[size] = buf; slot->baked_cover[size] = true;
     cover_show(slot, size);
 }
-static lv_indev_t *s_indev;
-static bool s_held;
 static lv_obj_t *s_confirm, *s_confirm_title, *s_confirm_hint;
 static lv_obj_t *s_confirm_cancel, *s_confirm_delete;
-static lv_timer_t *s_timer, *s_cover_timer, *s_hold_timer;
+static lv_timer_t *s_timer, *s_cover_timer;
 /* LVGL owns both external-RAM buffers for the lifetime of the hall page. */
 static svc_apps_snapshot_t *s_catalog, *s_pending_snapshot;
 #define s_snapshot (*s_catalog)
@@ -158,6 +156,9 @@ static uint32_t s_delete_request;
 static bool s_confirming, s_deleting, s_delete_failed, s_changed;
 static char s_focus[32];
 static lv_point_t s_press;
+/* 大厅灰色按钮，与“添加”卡片和进度轨道同色。 */
+#define HALL_BUTTON_COLOR 0x33373D
+#define HALL_BUTTON_PRESSED 0x4A4F57
 static bool s_pressed, s_swiped, s_have_snapshot, s_adding;
 static bool s_moved, s_sliding;
 static int s_slide_direction, s_drag_axis, s_offset;
@@ -277,6 +278,12 @@ static void draw_card(lv_obj_t *card, lv_obj_t *mark, unsigned index)
     cover_refresh(s_slots[slot]);
     if (!s_slots[slot]->bound) cover_placeholder(s_slots[slot], adding, color);
 }
+static void draw_or_hide(lv_obj_t *card, lv_obj_t *mark, int index)
+{
+    if (index < 0 || index >= (int)card_count()) { lv_obj_add_flag(card, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_HIDDEN);
+    draw_card(card, mark, (unsigned)index);
+}
 static void draw_selection(void)
 {
     if (s_selected > s_snapshot.count) s_selected = s_snapshot.count;
@@ -292,19 +299,17 @@ static void draw_selection(void)
     /* LVGL arc angles increase clockwise: 118 is the left end of this bottom arc. */
     unsigned end = 118 - s_selected * 56 / total;
     lv_arc_set_angles(s_fill, end - (step > 2 ? step - 1 : 2), end);
-    if (total > 1) {
-        lv_obj_remove_flag(s_prev, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(s_next, LV_OBJ_FLAG_HIDDEN);
-        draw_card(s_prev, s_marks[0], (s_selected + total - 1) % total);
-        draw_card(s_next, s_marks[2], (s_selected + 1) % total);
-    } else {
-        lv_obj_add_flag(s_prev, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_next, LV_OBJ_FLAG_HIDDEN);
+    /* 列表不循环：首张左侧、末张（添加）右侧不显示邻居。 */
+    draw_or_hide(s_prev, s_marks[0], (int)s_selected - 1);
+    draw_or_hide(s_next, s_marks[2], (int)s_selected + 1);
+    if (s_delete) {
+        if (adding) lv_obj_add_flag(s_delete, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_delete, LV_OBJ_FLAG_HIDDEN);
     }
     const char *notice = s_snapshot.notice == SVC_APPS_NOTICE_RECOVERED
-        ? "App stopped after a fault.\nUpdate or delete it."
+        ? "App stopped after a fault · Update or delete it"
         : s_snapshot.notice == SVC_APPS_NOTICE_QUARANTINED
-        ? "This version is disabled.\nUpdate or delete the app." : NULL;
+        ? "This version is disabled · Update or delete it" : NULL;
     lv_label_set_text(s_hint, s_changed ? _(LV_I18N_APPS_CHANGED) : notice ? notice :
         s_snapshot.state == SVC_APPS_FAILED ? _(LV_I18N_APPS_FAILED) : "");
 }
@@ -321,7 +326,7 @@ static void carousel_offset(void *unused, int32_t value)
         unsigned bit=1u<<i;
         if (wrap != ((s_recycled & bit)!=0)) {
             int neighbor = i==0 ? (wrap?2:-1) : (wrap?-2:1);
-            draw_card(cards[i],s_marks[i],(s_selected+card_count()+neighbor)%card_count());
+            draw_or_hide(cards[i],s_marks[i],(int)s_selected+neighbor);
             if (wrap) s_recycled|=bit;
             else s_recycled&=~bit;
         }
@@ -353,14 +358,20 @@ static void slide_done(lv_anim_t *anim)
         }
         s_prev=cards[shift]; s_cover=cards[(1+shift)%3]; s_next=cards[(2+shift)%3];
         s_mark=s_marks[1];
-        s_selected=(s_selected+card_count()+s_slide_direction)%card_count();
+        s_selected=(unsigned)((int)s_selected+s_slide_direction);
     }
     s_sliding=false; s_slide_direction=0; s_recycled=0;
     carousel_offset(NULL, 0);
     draw_selection();
 }
+static bool can_move(int direction)
+{
+    int target=(int)s_selected+direction;
+    return target>=0 && target<(int)card_count();
+}
 static void snap_carousel(int direction)
 {
+    if (direction && !can_move(direction)) direction=0;
     s_sliding=true; s_slide_direction=direction;
     lv_anim_t anim; lv_anim_init(&anim); lv_anim_set_var(&anim,s_parent);
     lv_anim_set_duration(&anim,180); lv_anim_set_path_cb(&anim,lv_anim_path_ease_out);
@@ -369,39 +380,23 @@ static void snap_carousel(int direction)
 }
 static void select_neighbor(int direction)
 {
-    if (s_confirming || s_sliding || card_count() < 2) return;
+    if (s_confirming || s_sliding || !can_move(direction)) return;
     s_changed = false;
     snap_carousel(direction);
 }
 static void side_selected(lv_event_t *event)
 {
-    if (s_moved || s_swiped || s_held) return;
+    if (s_moved || s_swiped) return;
     lv_obj_t *target=lv_event_get_target_obj(event);
     if (target==s_prev) select_neighbor(-1);
     else if (target==s_next) select_neighbor(1);
-}
-static void request_delete(lv_event_t *event);
-static void held(lv_timer_t *timer)
-{
-    (void)timer;
-    s_hold_timer = NULL;
-    lv_point_t point = s_press;
-    if (s_indev) lv_indev_get_point(s_indev, &point);
-    if (s_pressed && !s_swiped && abs(point.x-s_press.x)<12 && abs(point.y-s_press.y)<12) {
-        s_held = true; request_delete(NULL);
-    }
-}
-static void stop_hold(void)
-{
-    if (s_hold_timer) lv_timer_delete(s_hold_timer);
-    s_hold_timer = NULL;
 }
 static void pointer(lv_event_t *event)
 {
     if (s_confirming) return;
     lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_INDEV_RESET || code == LV_EVENT_CANCEL) {
-        s_pressed=false; stop_hold();
+        s_pressed=false;
         if (s_offset && !s_sliding) snap_carousel(0);
         return;
     }
@@ -410,18 +405,14 @@ static void pointer(lv_event_t *event)
     lv_indev_t *indev = lv_event_get_indev(event);
     if (!indev) return;
     if (code == LV_EVENT_PRESSED) {
-        lv_indev_get_point(indev, &s_press); s_pressed = true; s_swiped = s_held = false;
+        lv_indev_get_point(indev, &s_press); s_pressed = true; s_swiped = false;
         s_moved=s_sliding;
         s_drag_axis=0;
-        s_indev = indev; stop_hold();
-        if (!s_sliding && lv_event_get_target_obj(event)==s_cover)
-            s_hold_timer = lv_timer_create(held, 600, NULL);
-        if (s_hold_timer) lv_timer_set_repeat_count(s_hold_timer, 1);
     } else if (code == LV_EVENT_PRESSING && s_pressed && !s_swiped) {
         lv_point_t point; lv_indev_get_point(indev, &point);
         int dx = point.x - s_press.x, dy = point.y - s_press.y;
         if (abs(dx) >= 12 || abs(dy) >= 12) {
-            s_moved=true; stop_hold();
+            s_moved=true;
             if (!s_drag_axis) {
                 if (abs(dx)>abs(dy)*2) s_drag_axis=1;
                 else if (abs(dy)>abs(dx)*2) s_drag_axis=2;
@@ -431,6 +422,8 @@ static void pointer(lv_event_t *event)
         if (s_drag_axis==1 && !s_sliding && card_count()>1) {
             if (dx > 198) dx=198;
             if (dx < -198) dx=-198;
+            /* 两端没有下一张：只给少量阻尼位移，松手回弹。 */
+            if (!can_move(dx > 0 ? -1 : 1)) dx = LV_CLAMP(-40, dx / 4, 40);
             carousel_offset(NULL,dx);
         } else if (s_drag_axis==2 && dy>=48 && !ui_menu_host_active()) {
             s_swiped=true; lv_indev_wait_release(indev); lv_async_call(back_deferred,NULL);
@@ -440,12 +433,12 @@ static void pointer(lv_event_t *event)
             s_swiped=true;
             snap_carousel(code==LV_EVENT_RELEASED && abs(s_offset)>=42 ? (s_offset<0?1:-1) : 0);
         }
-        s_pressed = false; stop_hold();
+        s_pressed = false;
     }
 }
 static void open_selected(lv_event_t *event)
 {
-    if ((event && lv_event_get_target_obj(event)!=s_cover) || s_moved || s_swiped || s_held || s_confirming || s_sliding) return;
+    if ((event && lv_event_get_target_obj(event)!=s_cover) || s_moved || s_swiped || s_confirming || s_sliding) return;
     if (s_selected == s_snapshot.count) { add(event); return; }
     uint32_t session;
     if (svc_apps_launch(&s_snapshot.apps[s_selected].app.id, &session) != ESP_OK)
@@ -636,12 +629,14 @@ static esp_err_t build(lv_obj_t *parent)
     s_mark = s_marks[1];
     carousel_offset(NULL,0);
     s_title = ui_label(parent, ""); ui_apply_font(s_title, UI_FONT_ROLE_MENU_ITEM);
-    lv_obj_set_size(s_title, 280, 40); lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 62);
+    lv_obj_set_size(s_title, 280, 40); lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 52);
     lv_obj_set_style_text_align(s_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_title, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     s_hint = ui_label(parent, ""); ui_apply_font(s_hint, UI_FONT_ROLE_CAPTION);
-    lv_obj_set_width(s_hint, 300); lv_obj_align(s_hint, LV_ALIGN_TOP_MID, 0, 346);
+    /* 只显示故障/变更提示；底部位置留给删除按钮。 */
+    lv_obj_set_width(s_hint, 300); lv_obj_align(s_hint, LV_ALIGN_TOP_MID, 0, 92);
     lv_obj_set_style_text_align(s_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_hint, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_style_text_color(s_hint, lv_color_hex(0x9eaaa9), 0);
     s_position = ui_label(parent, "");
     s_fill = lv_arc_create(parent); lv_obj_remove_style_all(s_fill);
@@ -654,6 +649,22 @@ static esp_err_t build(lv_obj_t *parent)
     lv_obj_set_style_arc_color(s_fill, lv_color_hex(0x389bff), LV_PART_INDICATOR);
     lv_obj_set_style_arc_opa(s_fill, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_remove_flag(s_fill, LV_OBJ_FLAG_CLICKABLE);
+    s_delete = ui_button(parent, LV_I18N_ASSET_DELETE, request_delete, NULL);
+    lv_obj_remove_style_all(s_delete);
+    lv_obj_set_size(s_delete, 128, 48);
+    lv_obj_align(s_delete, LV_ALIGN_TOP_MID, 0, 338);
+    lv_obj_set_style_radius(s_delete, 26, 0);
+    lv_obj_set_style_bg_color(s_delete, lv_color_hex(HALL_BUTTON_COLOR), 0);
+    lv_obj_set_style_bg_color(s_delete, lv_color_hex(HALL_BUTTON_PRESSED), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(s_delete, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_delete, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    ui_disable_transition(s_delete, 0);
+    lv_obj_t *delete_label = lv_obj_get_child(s_delete, 0);
+    ui_i18n_tag(delete_label, LV_I18N_ASSET_DELETE, UI_FONT_ROLE_BODY);
+    lv_obj_set_style_text_color(delete_label, lv_color_white(), 0);
+    lv_obj_remove_flag(delete_label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(delete_label);
+    lv_obj_add_flag(s_delete, LV_OBJ_FLAG_HIDDEN);
     ui_modal_t dialog = ui_modal_settings_confirm_create(parent,
         LV_I18N_APPS_DELETE_CONFIRM, "", LV_I18N_APPS_DELETE_DATA,
         LV_I18N_ASSET_DELETE, confirm_delete, cancel_delete, NULL);
@@ -672,11 +683,10 @@ static void destroy(void)
     if (s_timer) lv_timer_delete(s_timer);
     if (s_cover_timer) lv_timer_delete(s_cover_timer);
     s_cover_timer = NULL;
-    stop_hold(); s_indev = NULL;
     lv_anim_delete(s_parent, carousel_offset);
     s_sliding=false;
     s_timer = NULL; s_parent = s_cover = s_mark = s_title = s_hint = NULL;
-    s_prev = s_next = s_position = s_fill = NULL; s_have_snapshot = s_pressed = s_adding = false;
+    s_prev = s_next = s_position = s_fill = s_delete = NULL; s_have_snapshot = s_pressed = s_adding = false;
     s_confirm = s_confirm_title = s_confirm_hint = s_confirm_cancel = s_confirm_delete = NULL;
     s_confirming = s_deleting = s_delete_failed = s_changed = false; s_delete_request = 0;
     svc_apps_snapshot_free(s_catalog); svc_apps_snapshot_free(s_pending_snapshot);

@@ -3,7 +3,7 @@
 
 The device side is components/ble_ota (GATT server) plus components/svc/svc_ota.c
 (flash writer). The protocol half of this script lives in ble_ota_proto.py, which
-tools/assets_push.py shares -- both push over the same channel and differ only in
+tools/internal/assets_push.py shares -- both push over the same channel and differ only in
 the payload and the target byte. Constants live there, once, because they must
 match components/ble_ota/include/ble_ota.h byte for byte.
 
@@ -23,19 +23,19 @@ bond. See the security note in ble_ota_proto.py.
 Usage:
     # the device must be sitting on Menu -> Transfer (or quick-panel Bluetooth),
     # which is what opens the BLE channel
-    python tools/ota_push.py build/eebadge.bin
+    python tools/cli/ota.py build/eebadge.bin
 
     # first connection on current firmware: pair, then transfer
-    python tools/ota_push.py build/eebadge.bin --pair
+    python tools/cli/ota.py build/eebadge.bin --pair
 
     # a specific device, when more than one badge is in range
-    python tools/ota_push.py build/eebadge.bin --address AA:BB:CC:DD:EE:FF
+    python tools/cli/ota.py build/eebadge.bin --address AA:BB:CC:DD:EE:FF
 
     # just look: scan and print what is advertising the OTA service
-    python tools/ota_push.py --scan
+    python tools/cli/ota.py --scan
 
     # select the same channel in device Settings, then enter Transfer
-    python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
+    python tools/cli/ota.py build/eebadge.bin --transport usb --port COM12
 """
 import argparse
 import asyncio
@@ -121,7 +121,7 @@ async def main_async(args):
         return
     if getattr(args, 'info', False):
         from ble_ota_proto import resolve_address
-        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tinyrt-sdk'/'protocol'))
+        sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tinyrt-sdk'/'protocol'))
         import client as protocol
         address=await resolve_address(args.address)
         if args.pair: await pair_for_transfer(address)

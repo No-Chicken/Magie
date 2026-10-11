@@ -44,7 +44,7 @@ doubles do not substitute for those tests. The path/CLI delegation checks are
 idle startup, explicit open/close, OTA ownership, bond-aware pairing, receive
 progress/results, interruption and close failure retry. The simplified BLE
 sender tests are `python -X utf8 -m unittest discover -s esp32/tools/tests -p
-test_apps_push.py -v`. See [App Hall workflow](../../tools/APPS_TESTING.md).
+test_apps_push.py -v`. See [App Hall workflow](../../tools/docs/APPS_TESTING.md).
 
 `ota` compiles the production OTA enable/status entry points with host radio
 doubles. It checks the local 120-second first-pair window, existing bond reuse,

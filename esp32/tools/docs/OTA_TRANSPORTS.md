@@ -1,5 +1,8 @@
 # 固件 BLE/USB 升级、版本与容量
 
+> 2026-10-11 整理：`ota_layout_migration.py` 已从 tools/ 移除，需要时从 Git 历史取回。日常使用见 tools/README.md 的四个入口。
+
+
 Settings → 传输通道选择 BLE 或 USB，再进入升级接收页。选项成功保存后生效，接收中不允许更换；恢复设置默认 BLE。页面等待文字与所选通道一致。Settings 图标 U+E622，绿色 #1E8E3E，沿用原字库生成流程。稳定配置编号为 BLE=0、USB=2；旧 Wi-Fi 编号 1 保留，读取时回退 BLE，不删除已有配对绑定。
 
 首版新增 USB 仅接收签名固件 `.bin`，不支持应用包或素材；应用包与素材仍走现有 BLE 脚本。BLE/USB 选择枚举和会话校验接口供后续应用传输复用。旧 BLE 固件、素材协议继续兼容。
@@ -8,9 +11,9 @@ Settings → 传输通道选择 BLE 或 USB，再进入升级接收页。选项�
 
 ```powershell
 # BLE：首次连接配对，已绑定电脑省略 --pair
-python tools/ota_push.py build/eebadge.bin --transport ble --pair
+python tools/cli/ota.py build/eebadge.bin --transport ble --pair
 # USB：当前原生 USB Serial/JTAG，指定设备串口
-python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
+python tools/cli/ota.py build/eebadge.bin --transport usb --port COM12
 ```
 
 脚本按需加载依赖，USB 需要 pyserial，BLE 需要 bleak。USB 不使用无界 flush，整帧发送有总截止时间，ACK 通过魔数/序号/CRC 匹配，容忍同端口普通日志。只有停在接收页才开放 USB 写入。BLE 与 USB 共用放大镜、搜索动效、连接提示和传输状态界面，等待文字按通道显示；等待连接均为 120 秒，超时后可立即取消或等待 5 秒自动返回。BLE 首次配对窗口仍为 120 秒。
@@ -25,8 +28,8 @@ python tools/ota_push.py build/eebadge.bin --transport usb --port COM12
 
 ```powershell
 # 查询，不发送镜像；已绑定的 BLE 电脑可省略 --pair
-python tools/ota_push.py --transport ble --info --pair
-python tools/ota_push.py --transport usb --port COM12 --info
+python tools/cli/ota.py --transport ble --info --pair
+python tools/cli/ota.py --transport usb --port COM12 --info
 ```
 
 ## 容量

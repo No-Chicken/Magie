@@ -22,20 +22,20 @@ necessarily two commands run by two interpreters.
 
 Usage:
     # 1. encode on the PC (Espressif python -- it has PIL)
-    python tools/bank_from_file.py assets/demopic1.png build/pic1.bank
+    python tools/cli/assets.py encode assets/demopic1.png build/pic1.bank
 
     # 2. push it (Python314 -- it has bleak). Device must sit on the OTA page.
-    python tools/assets_push.py build/pic1.bank --name sunset --kind image
+    python tools/cli/assets.py push build/pic1.bank --name sunset --kind image
 
     # wipe first, then send a whole set in one connection. The directory only
     # ever appends, so re-sending a name yields a second slot with that name --
     # --erase is how you actually replace a set.
-    python tools/assets_push.py --erase \
+    python tools/cli/assets.py push --erase \
         build/pic1.bank:demopic1 build/pic2.bank:demopic2 \
         build/anim.bank:anim:anim
 
     # erase and send nothing (back to the factory-empty state)
-    python tools/assets_push.py --erase
+    python tools/cli/assets.py push --erase
 
     # what is already on the device, and how much room is left: read the boot
     # log -- asset_store prints the slot table at startup.
@@ -122,7 +122,7 @@ def load_bank(path: str) -> bytes:
     if bank[:4] != BANK_MAGIC:
         sys.exit(f"{path} 不是 EEGF bank（开头是 {bank[:4]!r}，应该是 "
                  f"{BANK_MAGIC!r}）。\n"
-                 f"  先编码：python tools/bank_from_file.py <图片或GIF> {path}")
+                 f"  先编码：python tools/cli/assets.py encode <图片或GIF> {path}")
     return bank
 
 
@@ -230,7 +230,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[1] if "Usage:" in __doc__ else None)
     parser.add_argument("bank", nargs="*",
-                        help="EEGF bank，由 tools/bank_from_file.py 产生。"
+                        help="EEGF bank，由 tools/internal/bank_from_file.py 产生。"
                              "可以给多个，也可以写 路径:名字:kind 覆盖单个的属性")
     parser.add_argument("--name",
                         help=f"素材名，最多 {NAME_LEN - 1} 字节 UTF-8"

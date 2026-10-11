@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Flash a pack_assets.py image into the "storage" partition, magic last.
 
-Companion to flash_gif_banks.py, which writes one bare EEGF bank at offset 0.
-This one writes an "EEAS" directory image (table + several banks) and takes the
+This writes an "EEAS" directory image (table + several banks) and takes the
 extra care that a directory needs: the 4 magic bytes must reach flash AFTER
 everything they vouch for.
 
@@ -24,49 +23,122 @@ identical to what pass 1 wrote, so the rewrite is a no-op in content while
 still making the magic the last thing to land. Interrupt pass 2 and sector 0
 is left erased: no magic, "factory state", which the firmware already handles.
 
-The absolute flash address comes from parsing the partition CSV, same as
-flash_gif_banks.py -- the CSV allows blank offset columns, so a constant here
-would rot the first time an earlier partition changes size.
+The absolute flash address comes from the build's partition-table.bin when
+--partition-table is given (tools/flash_all.py does this), otherwise from the
+partition CSV for --chip -- the CSV allows blank offset columns, so a constant
+here would rot the first time an earlier partition changes size.
 
 Usage:
-    python tools/pack_assets.py --out build/assets.bin \\
-        --image assets/demopic1.png --image assets/demopic2.png \\
-        --image assets/demopic3.png --anim assets/dog1.gif
-    python tools/flash_assets.py --port COM12 build/assets.bin
+    python tools/cli/assets.py pack --out build/assets.bin \\
+        --image assets/demopic1.png --anim assets/dog1.gif
+    python tools/cli/assets.py flash --chip esp32s31 --port COM11 build/assets.bin
 
     # back to "no assets", without waiting for a full-partition erase
-    python tools/flash_assets.py --port COM12 --erase
+    python tools/cli/assets.py flash --chip esp32s31 --port COM11 --erase
 """
 import argparse
 import os
+import struct
 import subprocess
 import sys
 
-from flash_gif_banks import find_partition
+HERE = os.path.dirname(os.path.abspath(__file__))
+ESP32 = HERE
+while not os.path.isdir(os.path.join(ESP32, 'partitions')) and os.path.dirname(ESP32) != ESP32:
+    ESP32 = os.path.dirname(ESP32)
+CSVS = {
+    'esp32s3': os.path.join(ESP32, 'partitions', 'partitions_16mb.csv'),
+    'esp32s31': os.path.join(ESP32, 'partitions', 'partitions_16mb_s31.csv'),
+}
+# Blank CSV offsets follow the previous entry: app partitions align to 64 KiB,
+# data partitions to 4 KiB; the first data partition starts at 0x9000.
+ALIGN_APP = 0x10000
+ALIGN_DATA = 0x1000
 
 SECTOR = 0x1000
 HDR_SIZE = 1024
 MAGIC = b'EEAS'
 
 
+def parse_size(s):
+    s = s.strip()
+    if s.endswith(('K', 'k')):
+        return int(s[:-1], 0) * 1024
+    if s.endswith(('M', 'm')):
+        return int(s[:-1], 0) * 1024 * 1024
+    return int(s, 0)
+
+
+def find_partition_csv(csv_path, name):
+    """Return (offset, size) of a named partition, resolving blank offsets."""
+    cursor = 0x9000
+    with open(csv_path, encoding='utf-8') as f:
+        for line in f:
+            line = line.split('#', 1)[0].strip()
+            if not line:
+                continue
+            cols = [c.strip() for c in line.split(',')]
+            if len(cols) < 5 or cols[0].lower() == 'name':
+                continue
+            pname, ptype, _sub, poff, psize = cols[:5]
+            align = ALIGN_APP if ptype == 'app' else ALIGN_DATA
+            off = parse_size(poff) if poff else (cursor + align - 1) // align * align
+            size = parse_size(psize)
+            if pname == name:
+                return off, size
+            cursor = off + size
+    raise SystemExit(f'partition "{name}" not found in {csv_path}')
+
+
+def find_partition_bin(table_path, name):
+    """Read a compiled ESP-IDF partition table (32-byte entries, magic AA 50)."""
+    with open(table_path, 'rb') as f:
+        data = f.read()
+    for i in range(0, len(data) - 31, 32):
+        entry = data[i:i + 32]
+        if entry[:2] != b'\xaa\x50':
+            break
+        offset, size = struct.unpack_from('<II', entry, 4)
+        label = entry[12:28].split(b'\0', 1)[0].decode('ascii', 'replace')
+        if label == name:
+            return offset, size
+    raise SystemExit(f'partition "{name}" not found in {table_path}')
+
+
+CHIP = 'esp32s3'
+PYTHON = sys.executable
+
+
 def esptool(port, baud, *args):
-    cmd = [sys.executable, '-m', 'esptool', '--chip', 'esp32s3',
-           '--port', port, '--baud', baud, *args]
+    cmd = [PYTHON, '-m', 'esptool', '--chip', CHIP,
+           '--port', port, '--baud', baud]
+    if CHIP == 'esp32s31':
+        cmd.append('--no-stub')  # S31 board notes: flash without the stub loader
+    cmd += args
     print('+ ' + ' '.join(cmd))
     return subprocess.call(cmd)
 
 
-def main():
+def main(argv=None):
+    global CHIP, PYTHON
     ap = argparse.ArgumentParser()
     ap.add_argument('image', nargs='?', help='output of pack_assets.py')
+    ap.add_argument('--chip', choices=sorted(CSVS), default='esp32s3')
+    ap.add_argument('--partition-table', help='build/partition_table/partition-table.bin; overrides the CSV')
     ap.add_argument('--port', required=True)
     ap.add_argument('--baud', default='921600')
     ap.add_argument('--erase', action='store_true',
                     help='blank the directory sector so the device reports '
                          '"no assets" -- the factory state')
-    args = ap.parse_args()
+    ap.add_argument('--python', default=sys.executable, help='Python with esptool installed')
+    args = ap.parse_args(argv)
+    CHIP = args.chip
+    PYTHON = args.python
 
-    part_off, part_size = find_partition('storage')
+    if args.partition_table:
+        part_off, part_size = find_partition_bin(args.partition_table, 'storage')
+    else:
+        part_off, part_size = find_partition_csv(CSVS[args.chip], 'storage')
 
     if args.erase:
         if args.image:
