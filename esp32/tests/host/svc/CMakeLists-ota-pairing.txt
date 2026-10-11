@@ -1,0 +1,19 @@
+add_executable(ota_pairing_tests
+ ${CMAKE_CURRENT_LIST_DIR}/test_ota_pairing.c
+ ${REPO}/components/svc/svc_ota.c
+ ${CMAKE_CURRENT_LIST_DIR}/../fakes/src/fake_ota_pairing.c
+ ${CMAKE_CURRENT_LIST_DIR}/../fakes/src/fake_ota_platform.c
+ ${CMAKE_CURRENT_LIST_DIR}/../fakes/src/fake_ota_freertos.c
+ ${CMAKE_CURRENT_LIST_DIR}/../fakes/src/fake_ota_clock.c)
+target_compile_definitions(ota_pairing_tests PRIVATE FAKE_OTA_EXTERNAL_OWNERSHIP=1)
+target_include_directories(ota_pairing_tests PRIVATE
+ ${CMAKE_CURRENT_LIST_DIR}/../fakes/include ${REPO}/components/svc/include
+ ${REPO}/components/svc ${REPO}/components/ble_ota/include ${REPO}/tinyrt/runtime/include)
+find_package(Threads REQUIRED)
+target_link_libraries(ota_pairing_tests PRIVATE Threads::Threads)
+if(MSVC)
+ target_compile_options(ota_pairing_tests PRIVATE /W4 /WX /utf-8 /experimental:c11atomics /FIhost_compat.h)
+else()
+ target_compile_options(ota_pairing_tests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME ota_physical_pairing COMMAND ota_pairing_tests)
