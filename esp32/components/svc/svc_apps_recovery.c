@@ -7,8 +7,9 @@
 #define RECOVERY_COOKIE 0x74524331u
 typedef struct {uint32_t version,count;tinyrt_package_id_t ids[TINYRT_STORE_MAX_APPS];} blocked_t;
 static blocked_t blocked;
-static bool initialized,pending,recovered;
-static RTC_NOINIT_ATTR volatile uint32_t recovery_cookie[2];
+static bool initialized,recovered;
+bool svc_apps_recovery_pending;
+RTC_NOINIT_ATTR volatile uint32_t svc_apps_recovery_cookie[2];
 static tinyrt_status_t status(esp_err_t e){return e==ESP_OK?TINYRT_OK:TINYRT_IO_ERROR;}
 static esp_err_t open_state(nvs_handle_t *h){
  const char *label=bsp_app_data_partition_label();
@@ -23,7 +24,7 @@ bool svc_apps_recovery_blocked(const tinyrt_package_id_t *id){
  return false;
 }
 tinyrt_status_t svc_apps_recovery_init(void){
- initialized=false;pending=false;recovered=false;memset(&blocked,0,sizeof(blocked));blocked.version=1;
+ initialized=false;svc_apps_recovery_pending=false;recovered=false;memset(&blocked,0,sizeof(blocked));blocked.version=1;
  bool quarantined=false;
  nvs_handle_t h;esp_err_t e=open_state(&h);if(e!=ESP_OK)return status(e);
  size_t size=sizeof(blocked);e=nvs_get_blob(h,"blocked",&blocked,&size);
@@ -38,7 +39,7 @@ tinyrt_status_t svc_apps_recovery_init(void){
   if(size!=sizeof(previous)||!identity_valid(&previous)){nvs_close(h);return TINYRT_CORRUPT;}
   esp_reset_reason_t reason=esp_reset_reason();
   bool watchdog=reason==ESP_RST_PANIC||reason==ESP_RST_INT_WDT||reason==ESP_RST_TASK_WDT||reason==ESP_RST_WDT;
-  bool requested=reason==ESP_RST_SW&&recovery_cookie[0]==RECOVERY_COOKIE&&recovery_cookie[1]==~RECOVERY_COOKIE;
+  bool requested=reason==ESP_RST_SW&&svc_apps_recovery_cookie[0]==RECOVERY_COOKIE&&svc_apps_recovery_cookie[1]==~RECOVERY_COOKIE;
   if(watchdog||requested){
    uint32_t slot=0;
    while(slot<blocked.count&&strcmp(blocked.ids[slot].app_id,previous.app_id))slot++;
@@ -55,32 +56,32 @@ tinyrt_status_t svc_apps_recovery_init(void){
  } else if(e==ESP_ERR_NVS_NOT_FOUND)e=ESP_OK;
  nvs_close(h);
  if(e!=ESP_OK)return status(e);
- recovery_cookie[0]=recovery_cookie[1]=0;
+ svc_apps_recovery_cookie[0]=svc_apps_recovery_cookie[1]=0;
  initialized=true;recovered=quarantined;return TINYRT_OK;
 }
 bool svc_apps_recovery_recovered(void){return initialized&&recovered;}
 tinyrt_status_t svc_apps_recovery_begin(const tinyrt_package_id_t *id){
  if(!initialized||!identity_valid(id))return TINYRT_INVALID_ARGUMENT;
- if(pending)return TINYRT_BUSY;
+ if(svc_apps_recovery_pending)return TINYRT_BUSY;
  if(svc_apps_recovery_blocked(id))return TINYRT_VERIFY_FAILED;
  nvs_handle_t h;esp_err_t e=open_state(&h);if(e!=ESP_OK)return status(e);
  e=nvs_set_blob(h,"pending",id,sizeof(*id));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);
- if(e==ESP_OK){pending=true;recovery_cookie[0]=recovery_cookie[1]=0;}
+ if(e==ESP_OK){svc_apps_recovery_pending=true;svc_apps_recovery_cookie[0]=svc_apps_recovery_cookie[1]=0;}
  return status(e);
 }
 tinyrt_status_t svc_apps_recovery_finish(void){
- if(!pending)return TINYRT_OK;
+ if(!svc_apps_recovery_pending)return TINYRT_OK;
  nvs_handle_t h;esp_err_t e=open_state(&h);if(e!=ESP_OK)return status(e);
  e=nvs_erase_key(h,"pending");
  if(e==ESP_ERR_NVS_NOT_FOUND)e=ESP_OK;
  if(e==ESP_OK)e=nvs_commit(h);
  nvs_close(h);
- if(e==ESP_OK)pending=false;
+ if(e==ESP_OK)svc_apps_recovery_pending=false;
  return status(e);
 }
 tinyrt_status_t svc_apps_recovery_forget(const tinyrt_package_id_t *id){
  if(!initialized||!identity_valid(id))return TINYRT_INVALID_ARGUMENT;
- if(pending)return TINYRT_BUSY;
+ if(svc_apps_recovery_pending)return TINYRT_BUSY;
  uint32_t slot=0;
  while(slot<blocked.count&&strcmp(blocked.ids[slot].app_id,id->app_id))slot++;
  if(slot==blocked.count)return TINYRT_OK;
@@ -96,6 +97,6 @@ tinyrt_status_t svc_apps_recovery_forget(const tinyrt_package_id_t *id){
 }
 void svc_apps_recovery_restart(void *unused){
  (void)unused;
- recovery_cookie[0]=RECOVERY_COOKIE;recovery_cookie[1]=~RECOVERY_COOKIE;
+ svc_apps_recovery_cookie[0]=RECOVERY_COOKIE;svc_apps_recovery_cookie[1]=~RECOVERY_COOKIE;
  esp_restart();
 }

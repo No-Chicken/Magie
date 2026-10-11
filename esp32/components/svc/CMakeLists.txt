@@ -3,7 +3,7 @@
 # BSP、NVS、BLE 和升级接口仅供实现使用，放在 PRIV_REQUIRES。
 # app_bridge 用于广播设置和素材变化，不依赖 svc，依赖方向无环。
 idf_component_register(
-    SRCS "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c" "svc_apps.c" "svc_apps_receive.c" "svc_apps_test.c" "svc_apps_recovery.c"
+    SRCS "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c" "svc_apps.c" "svc_apps_init.c" "svc_apps_state.c" "svc_apps_session.c" "svc_apps_mgmt.c" "svc_apps_cover.c" "svc_apps_transport.c" "svc_apps_receive.c" "svc_apps_test.c" "svc_apps_recovery.c"
          "svc_apps_audio.c" "svc_apps_runtime_profile.c" "svc_apps_wire.c"
          "svc_ota_usb.c" "svc_ota_wire.c" "svc_device_info.c" "svc_power_mode.c"
     INCLUDE_DIRS "include"

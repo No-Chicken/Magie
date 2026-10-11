@@ -1,0 +1,29 @@
+#include "svc_apps_state.h"
+
+QueueHandle_t svc_apps_queue;
+SemaphoreHandle_t svc_apps_lock, svc_apps_started;
+atomic_uint svc_apps_disconnect_epoch;
+svc_apps_snapshot_t svc_apps_snapshot;
+uint32_t svc_apps_desired_session, svc_apps_session_counter;
+uint32_t svc_apps_uninstall_counter;
+svc_apps_uninstall_status_t svc_apps_uninstall_status;
+svc_apps_mobile_policy_t svc_apps_mobile_policy;
+int32_t svc_apps_viewport_w, svc_apps_viewport_h;
+tinyrt_manager_t *svc_apps_manager;
+tinyrt_esp_execution_guard_t *svc_apps_execution_guard;
+tinyrt_runtime_aot_config_t svc_apps_aot_runtime_config;
+tinyrt_frame_t *svc_apps_work_frame;
+tinyrt_app_info_t svc_apps_prepared;
+bool svc_apps_have_prepared, svc_apps_installing;
+bool svc_apps_remote_grant;
+tinyrt_app_info_t svc_apps_remote_prepared;
+uint32_t svc_apps_remote_deadline;
+uint32_t svc_apps_running_session, svc_apps_running_permissions;
+bool svc_apps_publish_pending;
+#if CONFIG_TINYRT_TEST_CONSOLE
+bool svc_apps_test_motion_enabled;
+int32_t svc_apps_test_motion_mg[3];
+#endif
+atomic_bool svc_apps_key_owned_flag;
+tinyrt_package_fallback_t svc_apps_running_fallback_reason;
+svc_apps_input_queue_t svc_apps_input_queue;

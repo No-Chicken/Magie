@@ -1,0 +1,415 @@
+#include "svc_apps_state.h"
+#include "app_frame.h"
+#include "app_perf.h"
+#include "app_bridge.h"
+#include "esp_log.h"
+#include "svc_apps_recovery.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *TAG = "svc_apps";
+
+uint32_t svc_apps_desired(void) {
+    uint32_t n;
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    n = svc_apps_desired_session;
+    xSemaphoreGive(svc_apps_lock);
+    return n;
+}
+
+void svc_apps_state(svc_apps_state_t value, tinyrt_status_t error) {
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    svc_apps_snapshot.state = value;
+    svc_apps_snapshot.error = error;
+    const char *msg =
+        error == TINYRT_OK ? "" : (svc_apps_manager ? tinyrt_manager_error(svc_apps_manager) : "initialization failed");
+    snprintf(svc_apps_snapshot.error_text, sizeof(svc_apps_snapshot.error_text), "%s",
+             msg && *msg ? msg : (error == TINYRT_OK ? "" : "operation failed"));
+    xSemaphoreGive(svc_apps_lock);
+}
+
+tinyrt_status_t svc_apps_stop_owner(void) {
+    tinyrt_status_t result = svc_apps_manager ? tinyrt_manager_stop(svc_apps_manager) : TINYRT_OK;
+    tinyrt_status_t recovery_status = svc_apps_recovery_finish();
+    if (result == TINYRT_OK) result = recovery_status;
+    if (result != TINYRT_OK)
+        ESP_LOGE(TAG, "stop checkpoint failed status=%d error=%s", result, tinyrt_manager_error(svc_apps_manager));
+    svc_apps_running_session = 0;
+    svc_apps_publish_pending = false;
+    atomic_store(&svc_apps_key_owned_flag, false);
+    svc_apps_running_permissions = 0;
+    svc_apps_running_fallback_reason = TINYRT_PACKAGE_FALLBACK_NONE;
+    app_frame_clear();
+#if CONFIG_TINYRT_PERFORMANCE
+    ESP_LOGI("APP_MEMORY","stop_status=%d used=%u peak=%u",result,
+             (unsigned)tinyrt_manager_memory_used(svc_apps_manager),(unsigned)tinyrt_manager_memory_peak(svc_apps_manager));
+#endif
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    svc_apps_snapshot.session = svc_apps_desired_session;
+    svc_apps_snapshot.fallback_reason = TINYRT_PACKAGE_FALLBACK_NONE;
+    xSemaphoreGive(svc_apps_lock);
+    return result;
+}
+
+tinyrt_status_t svc_apps_refresh(void) {
+    tinyrt_package_metadata_t apps[TINYRT_STORE_MAX_APPS];
+    uint32_t count = 0;
+    tinyrt_status_t e = tinyrt_manager_list(svc_apps_manager, apps, &count);
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    memset(svc_apps_snapshot.apps, 0, sizeof(svc_apps_snapshot.apps));
+    svc_apps_snapshot.count = 0;
+    if (e == TINYRT_OK) {
+        memcpy(svc_apps_snapshot.apps, apps, count * sizeof(*apps));
+        svc_apps_snapshot.count = count;
+    }
+    xSemaphoreGive(svc_apps_lock);
+    if (e != TINYRT_OK)
+        svc_apps_state(SVC_APPS_FAILED, e);
+    return e;
+}
+
+tinyrt_status_t svc_apps_finish_owner(void) {
+    svc_apps_receive_verifying();
+    tinyrt_status_t e = svc_apps_installing ? tinyrt_manager_finish(svc_apps_manager) : TINYRT_INVALID_ARGUMENT;
+    svc_apps_installing = false;
+    svc_apps_have_prepared = false;
+    tinyrt_status_t catalog = svc_apps_refresh();
+    if (e == TINYRT_OK)
+        e = catalog;
+    svc_apps_state(e == TINYRT_OK ? SVC_APPS_READY : SVC_APPS_FAILED, e);
+    svc_apps_receive_result(e);
+    return e;
+}
+
+uint32_t svc_apps_next_session(void) {
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    if (++svc_apps_session_counter == 0)
+        ++svc_apps_session_counter;
+    svc_apps_desired_session = svc_apps_session_counter;
+    svc_apps_snapshot.session = svc_apps_session_counter;
+    uint32_t n = svc_apps_session_counter;
+    xSemaphoreGive(svc_apps_lock);
+    return n;
+}
+
+void svc_apps_invalidate_session(void) {
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    svc_apps_desired_session = 0;
+    svc_apps_snapshot.session = 0;
+    xSemaphoreGive(svc_apps_lock);
+}
+
+/* 会话变更与帧发布在同一短锁内线性化；持锁期间只操作内存。 */
+bool svc_apps_session_state(uint32_t session, svc_apps_state_t value, tinyrt_status_t error) {
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    bool current = svc_apps_desired_session == session;
+    if (current) {
+        svc_apps_snapshot.session = session;
+        svc_apps_snapshot.state = value;
+        svc_apps_snapshot.error = error;
+        if (value == SVC_APPS_STARTING) svc_apps_snapshot.notice = SVC_APPS_NOTICE_NONE;
+        const char *msg = error == TINYRT_OK ? "" : tinyrt_manager_error(svc_apps_manager);
+        snprintf(svc_apps_snapshot.error_text, sizeof(svc_apps_snapshot.error_text), "%s",
+                 msg && *msg ? msg : (error == TINYRT_OK ? "" : "application request failed"));
+    }
+    xSemaphoreGive(svc_apps_lock);
+    return current;
+}
+
+bool svc_apps_publish_current(uint32_t session, tinyrt_frame_t **frame) {
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    bool current = svc_apps_desired_session == session;
+    bool frame_published = false;
+    if (current) {
+        if ((*frame)->count) {
+            esp_err_t result = app_frame_publish_swap(session, frame);
+            frame_published = result == ESP_OK;
+            svc_apps_publish_pending = result == ESP_ERR_INVALID_STATE;
+        }
+        svc_apps_snapshot.session = session;
+        svc_apps_snapshot.state = SVC_APPS_RUNNING;
+        svc_apps_snapshot.fallback_reason = svc_apps_running_fallback_reason;
+        svc_apps_snapshot.error = TINYRT_OK;
+        svc_apps_snapshot.error_text[0] = 0;
+    }
+    xSemaphoreGive(svc_apps_lock);
+    /* UI takes service locks while holding LVGL. Never notify under our lock. */
+    if (frame_published && app_frame_notification_claim() &&
+        app_event_post(APP_EVT_APP_FRAME_READY, NULL, 0) != ESP_OK)
+        app_frame_notification_clear();
+    return current;
+}
+
+tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint32_t session) {
+    if (svc_apps_installing)
+        return TINYRT_BUSY;
+    tinyrt_app_info_t checked;
+    tinyrt_status_t valid = tinyrt_manager_query(svc_apps_manager, id, &checked);
+    if (valid != TINYRT_OK)
+        return valid;
+#if CONFIG_TINYRT_REQUIRE_AOT
+    tinyrt_package_metadata_t *native_apps=calloc(TINYRT_STORE_MAX_APPS,sizeof(*native_apps));
+    if(!native_apps)return TINYRT_NO_MEMORY;
+    uint32_t native_count=0;
+    valid=tinyrt_manager_list(svc_apps_manager,native_apps,&native_count);
+    if(valid==TINYRT_OK) {
+        valid=TINYRT_NOT_FOUND;
+        for(uint32_t i=0;i<native_count;i++)
+            if(!memcmp(&native_apps[i].app.id,id,sizeof(*id))) {
+                valid=native_apps[i].execution_kind==TINYRT_PACKAGE_EXEC_AOT
+                    ? TINYRT_OK : TINYRT_VERIFY_FAILED;
+                break;
+            }
+    }
+    free(native_apps);
+    if(valid!=TINYRT_OK) {
+        ESP_LOGW(TAG,"compatible AOT required for app=%s status=%d",id->app_id,valid);
+        return valid;
+    }
+#endif
+    if (svc_apps_desired() != session)
+        return TINYRT_BUSY;
+    tinyrt_status_t stop_status = svc_apps_stop_owner();
+    if (stop_status != TINYRT_OK)
+        return stop_status;
+    if (!svc_apps_session_state(session, SVC_APPS_STARTING, TINYRT_OK))
+        return TINYRT_BUSY;
+    tinyrt_status_t e = svc_apps_recovery_begin(id);
+    if (e == TINYRT_OK)
+        e = tinyrt_manager_start(svc_apps_manager, id, svc_apps_viewport_w, svc_apps_viewport_h, svc_apps_work_frame);
+    if (e != TINYRT_OK) {
+        ESP_LOGE(TAG, "start failed status=%d error=%s", e, tinyrt_manager_error(svc_apps_manager));
+        svc_apps_stop_owner();
+    }
+    /* Starting may quarantine this package or a damaged sibling. Publish the
+     * verified catalog even on failure, without replacing the launch error or
+     * the state of a newer session. Keep the last catalog if lookup fails. */
+    tinyrt_package_metadata_t apps[TINYRT_STORE_MAX_APPS];
+    uint32_t count = 0;
+    tinyrt_status_t catalog_status = tinyrt_manager_list(svc_apps_manager, apps, &count);
+    if (catalog_status == TINYRT_OK) {
+        xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+        memset(svc_apps_snapshot.apps, 0, sizeof(svc_apps_snapshot.apps));
+        memcpy(svc_apps_snapshot.apps, apps, count * sizeof(*apps));
+        svc_apps_snapshot.count = count;
+        xSemaphoreGive(svc_apps_lock);
+    }
+    if (e != TINYRT_OK)
+        return e;
+    if (svc_apps_desired() != session) {
+        svc_apps_stop_owner();
+        return TINYRT_BUSY;
+    }
+    e = catalog_status;
+    bool found = false;
+    if (e == TINYRT_OK)
+        for (uint32_t i = 0; i < count; i++)
+            if (!memcmp(&apps[i].app.id, id, sizeof(*id))) {
+                svc_apps_running_permissions = apps[i].policy.permissions;
+                svc_apps_running_fallback_reason = apps[i].fallback_reason;
+                found = true;
+                break;
+            }
+    if (!found) {
+        e = e == TINYRT_OK ? TINYRT_NOT_FOUND : e;
+        ESP_LOGE(TAG, "start metadata failed status=%d error=%s", e, tinyrt_manager_error(svc_apps_manager));
+        svc_apps_stop_owner();
+        return e;
+    }
+    svc_apps_running_session = session;
+    atomic_store(&svc_apps_key_owned_flag, (tinyrt_manager_input_events(svc_apps_manager) & 64u) != 0);
+    if (!svc_apps_publish_current(session, &svc_apps_work_frame)) {
+        svc_apps_stop_owner();
+        return TINYRT_BUSY;
+    }
+    ESP_LOGI(TAG, "running session=%lu app=%s version=%lu", (unsigned long)session, id->app_id,
+             (unsigned long)id->version);
+    return TINYRT_OK;
+}
+
+tinyrt_status_t svc_apps_launch_current(const tinyrt_package_id_t *id, uint32_t session) {
+    tinyrt_status_t e = svc_apps_start_owner(id, session);
+    if (e != TINYRT_OK)
+        svc_apps_session_state(session, svc_apps_installing ? SVC_APPS_INSTALLING : SVC_APPS_FAILED, e);
+    if (e == TINYRT_VERIFY_FAILED && svc_apps_recovery_blocked(id)) {
+        xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+        if (svc_apps_desired_session == session) {
+            svc_apps_snapshot.notice = SVC_APPS_NOTICE_QUARANTINED;
+            snprintf(svc_apps_snapshot.error_text, sizeof(svc_apps_snapshot.error_text),
+                     "This version was disabled after an execution fault. Install an updated version.");
+        }
+        xSemaphoreGive(svc_apps_lock);
+    }
+    return e;
+}
+
+void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
+    if (!svc_apps_running_session || svc_apps_running_session != svc_apps_desired())
+        return;
+    if (svc_apps_publish_pending) {
+        (void)svc_apps_publish_current(svc_apps_running_session, &svc_apps_work_frame);
+        if (svc_apps_publish_pending) return;
+    }
+    if (((kind == 1 || kind >= 3) && !(svc_apps_running_permissions & TINYRT_PERMISSION_INPUT)) ||
+        (kind == 2 && !(svc_apps_running_permissions & TINYRT_PERMISSION_CLOCK)))
+        return;
+    if (kind>=3 && !(tinyrt_manager_input_events(svc_apps_manager)&(1u<<kind)))return;
+#if CONFIG_TINYRT_TEST_CONSOLE
+    if (kind != 2 && kind != 7)
+        ESP_LOGI("APP_INPUT", "deliver session=%lu kind=%ld x=%ld y=%ld",
+                 (unsigned long)svc_apps_running_session, (long)kind, (long)x, (long)y);
+#endif
+    uint32_t session = svc_apps_running_session;
+    int64_t callback_started = app_perf_now();
+    tinyrt_status_t e = tinyrt_manager_event(svc_apps_manager, kind, x, y, arg, svc_apps_work_frame);
+    app_perf_sample(APP_PERF_CALLBACK,callback_started,0);
+    if (e != TINYRT_OK) {
+        ESP_LOGE(TAG, "event failed status=%d error=%s", e, tinyrt_manager_error(svc_apps_manager));
+        svc_apps_stop_owner();
+        svc_apps_session_state(session, SVC_APPS_FAILED, e);
+        return;
+    }
+    if (svc_apps_work_frame->count) (void)svc_apps_publish_current(session, &svc_apps_work_frame);
+}
+
+void svc_apps_sync_epoch(uint32_t *epoch) {
+    uint32_t current = atomic_load(&svc_apps_disconnect_epoch);
+    if (current == *epoch)
+        return;
+    tinyrt_manager_abort(svc_apps_manager);
+    svc_apps_receive_interrupted();
+    svc_apps_installing = false;
+    svc_apps_have_prepared = false;
+    svc_apps_remote_grant=false;
+    *epoch = current;
+    if (!svc_apps_running_session)
+        svc_apps_state(SVC_APPS_READY, TINYRT_OK);
+}
+
+bool svc_apps_request_current(const svc_apps_request_t *request, uint32_t *epoch) {
+    svc_apps_sync_epoch(epoch);
+    return request->kind > CMD_ABORT || request->epoch == *epoch;
+}
+
+esp_err_t svc_apps_status_get(svc_apps_status_t *out) {
+    if (!out) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    if (!svc_apps_lock) return ESP_OK;
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    out->ready = svc_apps_snapshot.ready;
+    out->state = svc_apps_snapshot.state;
+    out->session = svc_apps_snapshot.session;
+    out->error = svc_apps_snapshot.error;
+    out->fallback_reason = svc_apps_snapshot.fallback_reason;
+    out->notice = svc_apps_snapshot.notice;
+    xSemaphoreGive(svc_apps_lock);
+    return ESP_OK;
+}
+
+esp_err_t svc_apps_launch(const tinyrt_package_id_t *id, uint32_t *session) {
+    if (!id || !session || !svc_apps_queue || !svc_apps_snapshot.ready)
+        return ESP_ERR_INVALID_ARG;
+    svc_apps_request_t *r = svc_apps_request_new(CMD_LAUNCH, id, sizeof(*id), false);
+    if (!r)
+        return ESP_ERR_NO_MEM;
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    if (svc_apps_snapshot.state == SVC_APPS_INSTALLING) {
+        xSemaphoreGive(svc_apps_lock);
+        svc_apps_release(r);
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool listed = false;
+    for (uint32_t i = 0; i < svc_apps_snapshot.count; i++)
+        if (!memcmp(&svc_apps_snapshot.apps[i].app.id, id, sizeof(*id))) {
+            listed = true;
+            break;
+        }
+    if (!listed) {
+        xSemaphoreGive(svc_apps_lock);
+        svc_apps_release(r);
+        return ESP_ERR_NOT_FOUND;
+    }
+    uint32_t old = svc_apps_desired_session;
+    if (++svc_apps_session_counter == 0)
+        ++svc_apps_session_counter;
+    r->session = svc_apps_session_counter;
+    svc_apps_desired_session = r->session;
+    svc_apps_snapshot.session = r->session;
+    uint32_t token = r->session;
+    if (xQueueSend(svc_apps_queue, &r, 0) != pdTRUE) {
+        svc_apps_desired_session = old;
+        svc_apps_snapshot.session = old;
+        xSemaphoreGive(svc_apps_lock);
+        svc_apps_release(r);
+        return ESP_ERR_TIMEOUT;
+    }
+    *session = token;
+    xSemaphoreGive(svc_apps_lock);
+    return ESP_OK;
+}
+
+void svc_apps_stop(uint32_t session) {
+    if (!svc_apps_lock)
+        return;
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    ESP_LOGI(TAG, "stop requested=%lu desired=%lu", (unsigned long)session, (unsigned long)svc_apps_desired_session);
+    if (!session || svc_apps_desired_session == session) {
+        svc_apps_desired_session = 0;
+        svc_apps_snapshot.session = 0;
+    }
+    xSemaphoreGive(svc_apps_lock);
+}
+
+esp_err_t svc_apps_touch(uint32_t session, int32_t x, int32_t y) {
+    if (!svc_apps_queue || !session || svc_apps_desired() != session)
+        return ESP_ERR_INVALID_STATE;
+    svc_apps_request_t *r = svc_apps_request_new(CMD_TOUCH, NULL, 0, false);
+    if (!r)
+        return ESP_ERR_NO_MEM;
+    r->session = session;
+    r->x = x;
+    r->y = y;
+    if (xQueueSend(svc_apps_queue, &r, 0) != pdTRUE) {
+        svc_apps_release(r);
+        return ESP_ERR_TIMEOUT;
+    }
+    return ESP_OK;
+}
+
+esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y) {
+    if(!svc_apps_lock||!session||(kind!=1&&kind!=3&&kind!=4&&kind!=5&&kind!=6))return ESP_ERR_INVALID_ARG;
+    if(kind==6 && (x!=1||(y!=0&&y!=1)))return ESP_ERR_INVALID_ARG;
+    if(kind!=5&&kind!=6&&(x<0||y<0||x>=svc_apps_viewport_w||y>=svc_apps_viewport_h))return ESP_ERR_INVALID_ARG;
+    xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
+    esp_err_t result=ESP_ERR_INVALID_STATE;
+    bool wake=false;
+    bool empty=svc_apps_input_queue.count==0;
+    if(svc_apps_desired_session==session)
+        result=svc_apps_input_push(&svc_apps_input_queue,session,kind,x,y)?ESP_OK:ESP_ERR_TIMEOUT;
+    wake=empty&&svc_apps_input_queue.count!=0;
+    xSemaphoreGive(svc_apps_lock);
+    if(wake){svc_apps_request_t *signal=NULL;(void)xQueueSend(svc_apps_queue,&signal,0);}
+#if CONFIG_TINYRT_TEST_CONSOLE
+    ESP_LOGI("APP_INPUT", "pointer session=%lu kind=%ld x=%ld y=%ld result=%d",
+             (unsigned long)session, (long)kind, (long)x, (long)y, result);
+#endif
+    return result;
+}
+
+bool svc_apps_user_key_owned(void) { return atomic_load(&svc_apps_key_owned_flag); }
+
+esp_err_t svc_apps_frame_get(uint32_t session, uint32_t after, tinyrt_frame_t *out, uint32_t *seq) {
+    if (!svc_apps_lock || svc_apps_desired() != session)
+        return ESP_ERR_NOT_FOUND;
+    return app_frame_get(session, after, out, seq);
+}
+
+esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease) {
+    if (!svc_apps_lock) return ESP_ERR_NOT_FOUND;
+    xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
+    esp_err_t result = svc_apps_desired_session == session ? app_frame_acquire(session,after,lease)
+                                                 : ESP_ERR_NOT_FOUND;
+    xSemaphoreGive(svc_apps_lock);
+    return result;
+}

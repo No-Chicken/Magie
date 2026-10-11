@@ -11,3 +11,7 @@ tinyrt_status_t svc_apps_recovery_finish(void);
 /* Successful explicit uninstall releases this app's bounded isolation slot. */
 tinyrt_status_t svc_apps_recovery_forget(const tinyrt_package_id_t *);
 void svc_apps_recovery_restart(void *);
+
+/* 组件内部恢复状态；RTC cookie 仅供复位恢复与主机故障注入使用。 */
+extern bool svc_apps_recovery_pending;
+extern volatile uint32_t svc_apps_recovery_cookie[2];
