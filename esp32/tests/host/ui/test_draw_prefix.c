@@ -12,25 +12,14 @@ static const char *case_name;
 
 typedef struct { unsigned rect, image, arc, label; } draw_counts_t;
 static draw_counts_t calls;
-static void counted_rect(lv_layer_t *layer, const lv_draw_rect_dsc_t *dsc, const lv_area_t *area)
+void counted_rect(lv_layer_t *layer, const lv_draw_rect_dsc_t *dsc, const lv_area_t *area)
 { calls.rect++; lv_draw_rect(layer, dsc, area); }
-static void counted_image(lv_layer_t *layer, const lv_draw_image_dsc_t *dsc, const lv_area_t *area)
+void counted_image(lv_layer_t *layer, const lv_draw_image_dsc_t *dsc, const lv_area_t *area)
 { calls.image++; lv_draw_image(layer, dsc, area); }
-static void counted_arc(lv_layer_t *layer, const lv_draw_arc_dsc_t *dsc)
+void counted_arc(lv_layer_t *layer, const lv_draw_arc_dsc_t *dsc)
 { calls.arc++; lv_draw_arc(layer, dsc); }
-static void counted_label(lv_layer_t *layer, const lv_draw_label_dsc_t *dsc, const lv_area_t *area)
+void counted_label(lv_layer_t *layer, const lv_draw_label_dsc_t *dsc, const lv_area_t *area)
 { calls.label++; lv_draw_label(layer, dsc, area); }
-
-/* Compile the production source unchanged; each wrapper calls actual LVGL. */
-#define lv_draw_rect counted_rect
-#define lv_draw_image counted_image
-#define lv_draw_arc counted_arc
-#define lv_draw_label counted_label
-#include "../../components/ui/pages/apps/ui_app_draw.c"
-#undef lv_draw_rect
-#undef lv_draw_image
-#undef lv_draw_arc
-#undef lv_draw_label
 
 void reference_draw_frame_region(lv_obj_t *, const tinyrt_frame_t *, int32_t, int32_t, const lv_area_t *);
 static unsigned comparisons;

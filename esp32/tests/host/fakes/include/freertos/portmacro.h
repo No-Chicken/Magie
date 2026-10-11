@@ -1,13 +1,19 @@
-/* 主机测试使用真实互斥锁，让跨线程服务测试也能检测丢失更新。 */
 #pragma once
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#include <stdatomic.h>
+typedef struct { atomic_flag flag; } portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED { ATOMIC_FLAG_INIT }
+#ifdef FAKE_CRITICAL_OBSERVER
+void fake_port_critical_enter(void *);
+void fake_port_critical_exit(void *);
+#define portENTER_CRITICAL(mux) fake_port_critical_enter(mux)
+#define portEXIT_CRITICAL(mux) fake_port_critical_exit(mux)
+#else
+static inline void fake_port_enter(portMUX_TYPE *mux) {
+    while (atomic_flag_test_and_set_explicit(&mux->flag, memory_order_acquire)) { }
+}
+static inline void fake_port_exit(portMUX_TYPE *mux) {
+    atomic_flag_clear_explicit(&mux->flag, memory_order_release);
+}
+#define portENTER_CRITICAL(mux) fake_port_enter(mux)
+#define portEXIT_CRITICAL(mux) fake_port_exit(mux)
 #endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-typedef SRWLOCK portMUX_TYPE;
-#define portMUX_INITIALIZER_UNLOCKED SRWLOCK_INIT
-#define portENTER_CRITICAL(mux) AcquireSRWLockExclusive(mux)
-#define portEXIT_CRITICAL(mux) ReleaseSRWLockExclusive(mux)

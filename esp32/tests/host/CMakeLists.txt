@@ -3,16 +3,16 @@ project(eebadge_host_tests C CXX)
 enable_testing()
 set(CMAKE_C_STANDARD 11)
 get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-set(LEGACY_UI "${REPO}/tools/ui_tests")
-set(LV_BUILD_CONF_PATH "${LEGACY_UI}/lv_conf.h" CACHE PATH "" FORCE)
+set(HOST_UI "${CMAKE_CURRENT_LIST_DIR}/ui")
+set(LV_BUILD_CONF_PATH "${HOST_UI}/lv_conf.h" CACHE PATH "" FORCE)
 set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
 set(EEBADGE_LVGL_SOURCE_DIR "${REPO}/managed_components/lvgl__lvgl" CACHE PATH "Existing LVGL source checkout")
 add_subdirectory("${EEBADGE_LVGL_SOURCE_DIR}" lvgl)
 set(UI "${REPO}/components/ui")
-set(LEGACY_UI "${REPO}/tools/ui_tests")
-add_executable(startup_anim_tests ${LEGACY_UI}/test_startup_anim.c ${UI}/common/lv_lib_animation.c)
+set(HOST_UI "${CMAKE_CURRENT_LIST_DIR}/ui")
+add_executable(startup_anim_tests ${HOST_UI}/test_startup_anim.c ${UI}/common/lv_lib_animation.c)
 target_include_directories(startup_anim_tests PRIVATE ${UI}/common)
 target_link_libraries(startup_anim_tests PRIVATE lvgl)
 if(MSVC)
@@ -26,14 +26,14 @@ add_custom_command(OUTPUT "${SIMULATOR_COVER}"
     DEPENDS "${REPO}/tools/codegen/generate_simulator_cover.py"
         "${REPO}/tinyrt-sdk/examples/flappy/cover.png"
     VERBATIM)
-add_executable(app_draw_tests ${LEGACY_UI}/test_app_draw.c ${UI}/pages/apps/ui_app_draw.c
+add_executable(app_draw_tests ${HOST_UI}/test_app_draw.c ${UI}/pages/apps/ui_app_draw.c
     ${UI}/fonts/ui_fonts.c ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
     ${UI}/fonts/font_cjk_28.c ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
 target_include_directories(app_draw_tests PRIVATE ${UI}/pages ${UI}/fonts
     ${REPO}/tinyrt/runtime/include)
 target_link_libraries(app_draw_tests PRIVATE lvgl)
 
-add_executable(app_present_tests ${LEGACY_UI}/test_ui_app_present.c ${UI}/pages/apps/ui_app_present.c
+add_executable(app_present_tests ${HOST_UI}/test_ui_app_present.c ${UI}/pages/apps/ui_app_present.c
     ${UI}/pages/apps/ui_app_draw.c ${REPO}/tinyrt/runtime/gfx/tinyrt_gfx.c
     ${UI}/fonts/ui_fonts.c ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
     ${UI}/fonts/font_cjk_28.c ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
@@ -41,27 +41,27 @@ target_compile_definitions(app_present_tests PRIVATE UI_APP_PRESENT_TEST=1)
 target_include_directories(app_present_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include" ${UI}/pages ${UI}/fonts
     ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_eebadge/include)
 target_link_libraries(app_present_tests PRIVATE lvgl)
-add_executable(app_present_fallback_tests ${LEGACY_UI}/test_ui_app_present_fallback.c ${UI}/pages/apps/ui_app_present.c)
+add_executable(app_present_fallback_tests ${HOST_UI}/test_ui_app_present_fallback.c ${UI}/pages/apps/ui_app_present.c)
 target_include_directories(app_present_fallback_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include" ${UI}/pages
     ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_eebadge/include)
 target_link_libraries(app_present_fallback_tests PRIVATE lvgl)
 # 独立冻结的原渲染器提供像素基准；测试包装仍执行真实 LVGL 绘制。
-add_executable(draw_prefix_tests ${LEGACY_UI}/test_draw_prefix.c ${LEGACY_UI}/fixtures/ui_app_draw_reference.c
+add_executable(draw_prefix_tests ${HOST_UI}/test_draw_prefix.c ${HOST_UI}/fixtures/ui_app_draw_reference.c
     ${UI}/fonts/ui_fonts.c ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c
     ${UI}/fonts/font_cjk_28.c ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
-set_property(SOURCE ${LEGACY_UI}/test_draw_prefix.c APPEND PROPERTY
+set_property(SOURCE ${HOST_UI}/test_draw_prefix.c APPEND PROPERTY
     OBJECT_DEPENDS "${UI}/pages/apps/ui_app_draw.c")
 target_include_directories(draw_prefix_tests PRIVATE ${UI}/pages ${UI}/fonts
     ${REPO}/tinyrt/runtime/include)
 target_link_libraries(draw_prefix_tests PRIVATE lvgl)
 foreach(NATIVE_DRAW_TARGET IN ITEMS app_draw_tests draw_prefix_tests)
     target_include_directories(${NATIVE_DRAW_TARGET} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include")
-    target_sources(${NATIVE_DRAW_TARGET} PRIVATE ${LEGACY_UI}/native_draw_test_stubs.c
+    target_sources(${NATIVE_DRAW_TARGET} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/fakes/src/native_draw_test_stubs.c
         ${REPO}/tinyrt/runtime/gfx/tinyrt_gfx.c)
 endforeach()
 
-add_executable(power_service_tests ${LEGACY_UI}/test_power_service.c ${REPO}/components/svc/svc_power.c)
-add_executable(low_power_tests ${LEGACY_UI}/test_low_power.c ${REPO}/components/svc/svc_power_mode.c)
+add_executable(power_service_tests ${HOST_UI}/test_power_service.c ${REPO}/components/svc/svc_power.c)
+add_executable(low_power_tests ${HOST_UI}/test_low_power.c ${REPO}/components/svc/svc_power_mode.c)
 target_include_directories(low_power_tests PRIVATE ${REPO}/components/app_bridge/include "${CMAKE_CURRENT_LIST_DIR}/fakes/include"
     ${REPO}/components/svc/include ${REPO}/components/bsp_eebadge/include
     )
@@ -71,7 +71,7 @@ endif()
 target_include_directories(power_service_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include"
     ${REPO}/components/svc/include ${REPO}/components/bsp_eebadge/include)
 
-add_executable(asset_picker_tests ${LEGACY_UI}/test_asset_picker.c
+add_executable(asset_picker_tests ${HOST_UI}/test_asset_picker.c
     ${UI}/fonts/ui_font_settings60.c
     ${UI}/pages/gif/ui_page_gif.c ${UI}/common/lv_lib_pm.c
     ${UI}/common/ui_asset_picker.c ${UI}/common/ui_modal.c ${UI}/common/ui_helpers.c
@@ -104,8 +104,8 @@ foreach(APP_UI_TARGET IN ITEMS app_draw_tests draw_prefix_tests)
 endforeach()
 
 # Compile the complete production version service with isolated platform shims.
-add_executable(device_info_tests ${LEGACY_UI}/test_device_info.c "${REPO}/components/svc/svc_device_info.c")
-target_include_directories(device_info_tests PRIVATE "${LEGACY_UI}/device_info_shims" "${REPO}/components/svc/include")
+add_executable(device_info_tests ${HOST_UI}/test_device_info.c "${REPO}/components/svc/svc_device_info.c")
+target_include_directories(device_info_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include" "${REPO}/components/svc/include")
 if(MSVC)
     foreach(t device_info_tests app_draw_tests draw_prefix_tests)
         target_compile_options(${t} PRIVATE /utf-8 /W4 /WX /wd4996 /UNDEBUG)
@@ -123,3 +123,11 @@ foreach(t startup_anim_tests app_draw_tests app_present_tests app_present_fallba
         target_compile_options(${t} PRIVATE -Wall -Wextra -UNDEBUG)
     endif()
 endforeach()
+
+target_sources(asset_picker_tests PRIVATE fakes/src/fake_heap_caps.c)
+
+add_library(draw_prefix_product OBJECT "${UI}/pages/apps/ui_app_draw.c")
+target_include_directories(draw_prefix_product PRIVATE fakes/include ${UI}/pages ${UI}/fonts ${REPO}/tinyrt/runtime/include)
+target_link_libraries(draw_prefix_product PRIVATE lvgl)
+target_compile_definitions(draw_prefix_product PRIVATE lv_draw_rect=counted_rect lv_draw_image=counted_image lv_draw_arc=counted_arc lv_draw_label=counted_label)
+target_sources(draw_prefix_tests PRIVATE $<TARGET_OBJECTS:draw_prefix_product>)

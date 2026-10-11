@@ -1,0 +1,14 @@
+#pragma once
+#include "FreeRTOS.h"
+#include <stdint.h>
+typedef uint8_t StackType_t;
+typedef struct {unsigned reserved;} StaticTask_t;
+typedef enum {eRunning,eSuspended} eTaskState;
+TaskHandle_t xTaskGetCurrentTaskHandle(void);
+TaskHandle_t xTaskCreateStaticPinnedToCore(void (*)(void *),const char *,unsigned,void *,unsigned,StackType_t *,StaticTask_t *,int);
+eTaskState eTaskGetState(TaskHandle_t);
+void vTaskSuspend(TaskHandle_t);
+void vTaskDelete(TaskHandle_t);
+void vTaskDelay(unsigned);
+BaseType_t xTaskCreateWithCaps(void (*)(void *),const char *,unsigned,void *,unsigned,TaskHandle_t *,unsigned);
+BaseType_t xTaskCreate(void (*)(void *),const char *,unsigned,void *,unsigned,void *);
