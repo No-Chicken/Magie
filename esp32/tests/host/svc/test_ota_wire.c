@@ -50,7 +50,7 @@ size_t svc_device_info_json(char *data,size_t capacity) {
     if(info_overflow || capacity<=size) return 0;
     memcpy(data,json,size+1);return size;
 }
-#include "ota_wire_under_test.h"
+
 
 int main(void) {
     uint8_t info[258];

@@ -131,3 +131,12 @@ target_include_directories(draw_prefix_product PRIVATE fakes/include ${UI}/pages
 target_link_libraries(draw_prefix_product PRIVATE lvgl)
 target_compile_definitions(draw_prefix_product PRIVATE lv_draw_rect=counted_rect lv_draw_image=counted_image lv_draw_arc=counted_arc lv_draw_label=counted_label)
 target_sources(draw_prefix_tests PRIVATE $<TARGET_OBJECTS:draw_prefix_product>)
+add_executable(ota_wire_tests svc/test_ota_wire.c "${REPO}/components/svc/svc_ota_wire.c")
+target_include_directories(ota_wire_tests PRIVATE fakes/include "${REPO}/components/svc/include" "${REPO}/components/svc")
+if(MSVC)
+    target_compile_options(ota_wire_tests PRIVATE /utf-8 /W3 /UNDEBUG)
+else()
+    target_compile_options(ota_wire_tests PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME ota_wire_tests COMMAND ota_wire_tests)
+
