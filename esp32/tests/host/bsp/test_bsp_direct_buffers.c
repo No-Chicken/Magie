@@ -15,7 +15,7 @@
 #include "esp_heap_caps.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
-lv_display_t *s_bsp_display;
+lv_display_t *bsp_display_handle;
 static lv_display_t *test_display;
 static bool task_fail, semaphore_fail, begin_fail, end_fail, dma_fail;
 static bool adapter_active;
@@ -92,13 +92,13 @@ esp_err_t esp_lv_adapter_dummy_draw_blit(lv_display_t *display,int x,int y,
 static void reset_sender_creation(void)
 {
     assert(!bsp_display_direct_active_get());
-    s_direct_task=NULL;request_sem=NULL;done_sem=NULL;
+    bsp_display_direct_task=NULL;request_sem=NULL;done_sem=NULL;
     semaphore_fail=task_fail=false;
 }
 int main(void)
 {
     lv_init();
-    test_display=lv_display_create(466,466);s_bsp_display=test_display;
+    test_display=lv_display_create(466,466);bsp_display_handle=test_display;
     assert(test_display && test_display->refr_timer);
     _Alignas(64) static uint8_t first_data[30720],second_data[30720];
     lv_display_set_color_format(test_display,LV_COLOR_FORMAT_RGB565_SWAPPED);

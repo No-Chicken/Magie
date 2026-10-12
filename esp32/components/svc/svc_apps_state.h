@@ -91,22 +91,6 @@ void svc_apps_sync_epoch(uint32_t *epoch);
 
 bool svc_apps_request_current(const svc_apps_request_t *request, uint32_t *epoch);
 
-esp_err_t svc_apps_status_get(svc_apps_status_t *out);
-
-esp_err_t svc_apps_launch(const tinyrt_package_id_t *id, uint32_t *session);
-
-void svc_apps_stop(uint32_t session);
-
-esp_err_t svc_apps_touch(uint32_t session, int32_t x, int32_t y);
-
-esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y);
-
-bool svc_apps_user_key_owned(void);
-
-esp_err_t svc_apps_frame_get(uint32_t session, uint32_t after, tinyrt_frame_t *out, uint32_t *seq);
-
-esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease);
-
 uint16_t svc_apps_get16(const uint8_t *p);
 
 uint32_t svc_apps_get32(const uint8_t *p);
@@ -146,14 +130,6 @@ tinyrt_status_t svc_apps_mobile_respond_owner(svc_apps_request_t *r);
 
 tinyrt_status_t svc_apps_management_owner(svc_apps_request_t *r);
 
-esp_err_t svc_apps_uninstall_status_get(svc_apps_uninstall_status_t *out);
-
-esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id, uint32_t *request_id);
-
-esp_err_t svc_apps_mobile_request_get(svc_apps_mobile_request_t *out);
-
-esp_err_t svc_apps_mobile_respond(uint32_t token,bool allow);
-
 bool svc_apps_cover_identity_equal(const tinyrt_package_id_t *a, const tinyrt_package_id_t *b);
 
 svc_apps_cover_t *svc_apps_cover_cache_remove_locked(unsigned index);
@@ -165,12 +141,6 @@ void svc_apps_cover_cache_store(svc_apps_cover_t *c);
 void svc_apps_cover_cache_invalidate(const tinyrt_package_id_t *id);
 
 void svc_apps_cover_load_owner(svc_apps_cover_t *c);
-
-svc_apps_cover_t *svc_apps_cover_request(const tinyrt_package_id_t *id,uint16_t edge);
-
-esp_err_t svc_apps_cover_status_get(const svc_apps_cover_t *c,svc_apps_cover_status_t *out);
-
-void svc_apps_cover_release(svc_apps_cover_t *c);
 
 void svc_apps_release(svc_apps_request_t *r);
 
@@ -196,10 +166,6 @@ uint16_t svc_apps_management(void *c, uint8_t op, const uint8_t *p, uint16_t siz
                            uint16_t *outsize);
 
 esp_err_t svc_apps_management_configure(void);
-
-esp_err_t svc_apps_pairing_open(void);
-
-esp_err_t svc_apps_connection_get(svc_apps_connection_t *out);
 
 bool svc_apps_worker_bootstrap(void);
 

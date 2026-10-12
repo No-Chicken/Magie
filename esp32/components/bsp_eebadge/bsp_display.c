@@ -53,7 +53,7 @@ static const char *TAG = "bsp_display";
 
 static esp_lcd_panel_handle_t  s_panel_handle = NULL;
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
-lv_display_t *s_bsp_display;
+lv_display_t *bsp_display_handle;
 static uint8_t                 s_brightness = 0;
 #if CONFIG_TINYRT_PERFORMANCE && !BSP_LCD_TEAR_TE_SYNC
 /* FIFO order matches QSPI color-completion interrupts. Count one completed
@@ -102,7 +102,7 @@ static esp_err_t probe_draw(lv_display_t *disp,esp_lcd_panel_handle_t panel,
         s_probe_strip_idle_us+=idle;
         if(idle>s_probe_strip_idle_max_us)s_probe_strip_idle_max_us=idle;
     }
-    bool last=s_direct_mode?s_direct_last:lv_display_flush_is_last(disp);
+    bool last=bsp_display_direct_mode?bsp_display_direct_last:lv_display_flush_is_last(disp);
     s_transfer_probe[s_probe_head++%32]=(transfer_probe_t){
         (uint32_t)(x2-x1)*(uint32_t)(y2-y1)*2,last,s_probe_refresh_started};
     if(last)s_probe_refresh_started=0;
@@ -410,7 +410,7 @@ lv_display_t *bsp_display_start(void)
         ESP_LOGE(TAG, "register display failed");
         return NULL;
     }
-    s_bsp_display=disp;
+    bsp_display_handle=disp;
     lv_display_add_event_cb(disp, rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 #if CONFIG_TINYRT_PERFORMANCE && !BSP_LCD_TEAR_TE_SYNC
     const esp_lcd_panel_io_callbacks_t probe_callbacks={.on_color_trans_done=probe_color_done};

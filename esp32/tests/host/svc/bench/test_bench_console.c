@@ -118,54 +118,54 @@ int main(void)
 {
     fixture_snapshot.count=1;
     memcpy(fixture_snapshot.apps[0].app.id.app_id,"demo.wave-sim",sizeof("demo.wave-sim"));
-    command("APP_TEST_LAUNCH demo.wave-sim",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_LAUNCH demo.wave-sim",&fixture_frame,&fixture_snapshot);
     CHECK(launches==1&&strstr(captured_text,"APP_TEST LAUNCH err=0 session=42")!=NULL);
-    command("APP_TEST_LAUNCH demo.missing",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_LAUNCH demo.missing",&fixture_frame,&fixture_snapshot);
     CHECK(launches==1);
-    command("APP_TEST_REMOVE demo.wave-sim",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_REMOVE demo.wave-sim",&fixture_frame,&fixture_snapshot);
     CHECK(removals==1&&strstr(captured_text,"APP_TEST REMOVE err=0 session=84")!=NULL);
-    command("APP_TEST_REMOVE demo.missing",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_REMOVE demo.missing",&fixture_frame,&fixture_snapshot);
     CHECK(removals==1);
-    command("APP_TEST_MOTION -1000 0 1000",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_MOTION -1000 0 1000",&fixture_frame,&fixture_snapshot);
     CHECK(motions==1);
-    command("APP_TEST_MOTION 16001 0 0",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_MOTION 16001 0 0",&fixture_frame,&fixture_snapshot);
     CHECK(motions==1);
-    command("APP_TEST_MOTION off",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_MOTION off",&fixture_frame,&fixture_snapshot);
     CHECK(motions==2);
     const char *invalid_direct[]={"APP_TEST_DIRECT 2","APP_TEST_DIRECT -1","APP_TEST_DIRECT 1 ","APP_TEST_DIRECT 1x","APP_TEST_DIRECT 01"};
     for(unsigned i=0;i<sizeof(invalid_direct)/sizeof(invalid_direct[0]);i++)
-        command(invalid_direct[i],&fixture_frame,&fixture_snapshot);
+        svc_apps_test_command(invalid_direct[i],&fixture_frame,&fixture_snapshot);
     CHECK(direct_sets==0);
-    command("APP_TEST_DIRECT 1",&fixture_frame,&fixture_snapshot);CHECK(direct_sets==1&&direct_enabled);
-    command("APP_TEST_DIRECT 0",&fixture_frame,&fixture_snapshot);CHECK(direct_sets==2&&!direct_enabled);
+    svc_apps_test_command("APP_TEST_DIRECT 1",&fixture_frame,&fixture_snapshot);CHECK(direct_sets==1&&direct_enabled);
+    svc_apps_test_command("APP_TEST_DIRECT 0",&fixture_frame,&fixture_snapshot);CHECK(direct_sets==2&&!direct_enabled);
     const char *valid_scratch[]={"APP_TEST_SCRATCH 8","APP_TEST_SCRATCH 16","APP_TEST_SCRATCH 32"};
     const unsigned row_values[]={8,16,32};
-    for(unsigned i=0;i<3;i++){command(valid_scratch[i],&fixture_frame,&fixture_snapshot);CHECK(scratch_maximum==row_values[i]);}
+    for(unsigned i=0;i<3;i++){svc_apps_test_command(valid_scratch[i],&fixture_frame,&fixture_snapshot);CHECK(scratch_maximum==row_values[i]);}
     CHECK(scratch_sets==3);
     const char *invalid_scratch[]={"APP_TEST_SCRATCH 0","APP_TEST_SCRATCH 12","APP_TEST_SCRATCH 16 ","APP_TEST_SCRATCH 8x","APP_TEST_SCRATCH 08"};
     for(unsigned i=0;i<sizeof(invalid_scratch)/sizeof(invalid_scratch[0]);i++){
-        command(invalid_scratch[i],&fixture_frame,&fixture_snapshot);CHECK(scratch_maximum==32);
+        svc_apps_test_command(invalid_scratch[i],&fixture_frame,&fixture_snapshot);CHECK(scratch_maximum==32);
     }
     fprintf(stderr,"PASS exact DIRECT and 8/16/32 SCRATCH controls reject malformed values\n");
     svc_apps_test_start();
     clear_output();log_busy=3;
-    command("APP_TEST_BACK",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_BACK",&fixture_frame,&fixture_snapshot);
     CHECK(now_us==3000 && writes==1 && !stdio_held);
-    tx_retries=0;
+    svc_apps_test_tx_retries=0;
     clear_output();zero_writes=2;short_writes=2;
-    command("APP_TEST_TOUCH 1 2",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_TOUCH 1 2",&fixture_frame,&fixture_snapshot);
     CHECK(touches==1 && writes>0);
     CHECK(strstr(captured_text,"APP_TEST TOUCH err=0 x=1 y=2\n")!=NULL);
     CHECK(captured_text[0]=='\n');
     CHECK(now_us<300000 && !held_locks);
-    CHECK(configured_tx==1024 && tx_retries==4 && tx_failures==0);
+    CHECK(configured_tx==1024 && svc_apps_test_tx_retries==4 && svc_apps_test_tx_failures==0);
     clear_output();always_zero=true;
-    command("APP_TEST_TOUCH 1 2",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_TOUCH 1 2",&fixture_frame,&fixture_snapshot);
     CHECK(touches==2 && sent_len==0 && now_us==250000 && writes==250);
-    CHECK(tx_failures==1 && tx_format_failures==0);
-    clear_output();command("APP_TEST_STATUS",&fixture_frame,&fixture_snapshot);
+    CHECK(svc_apps_test_tx_failures==1 && svc_apps_test_tx_format_failures==0);
+    clear_output();svc_apps_test_command("APP_TEST_STATUS",&fixture_frame,&fixture_snapshot);
     CHECK(strstr(captured_text,"tx_failures=1 ") && strstr(captured_text,"tx_format_failures=0"));
-    CHECK(tx_failures==1);
+    CHECK(svc_apps_test_tx_failures==1);
     CHECK(strstr(captured_text,"APP_TEST SCRATCH active=4294967295 bytes=4294967295") && strstr(captured_text,"max_rows=32"));
     fprintf(stderr,"PASS driver zero/short retries preserve bytes and never re-execute TOUCH; timeout is bounded\n");
 
@@ -173,7 +173,7 @@ int main(void)
     memset(fixture_snapshot.error_text,'E',sizeof(fixture_snapshot.error_text)-1);
     fixture_snapshot.error_text[sizeof(fixture_snapshot.error_text)-1]=0;
     static char longest_function[65];memset(longest_function,'F',64);longest_function[64]=0;
-    failed_function=longest_function;failed_size=UINT32_MAX;failed_caps=failed_count=UINT32_MAX;
+    svc_apps_test_failed_function=longest_function;svc_apps_test_failed_size=UINT32_MAX;svc_apps_test_failed_caps=svc_apps_test_failed_count=UINT32_MAX;
     fixture_snapshot.session=UINT32_MAX;fixture_snapshot.count=TINYRT_STORE_MAX_APPS;
     for(unsigned i=0;i<fixture_snapshot.count;i++) {
         char *id=fixture_snapshot.apps[i].app.id.app_id;
@@ -182,26 +182,26 @@ int main(void)
         fixture_snapshot.apps[i].app.id.version=UINT32_MAX;
         fixture_snapshot.apps[i].app.package_size=UINT32_MAX;
     }
-    command("APP_TEST_STATUS",&fixture_frame,&fixture_snapshot);
+    svc_apps_test_command("APP_TEST_STATUS",&fixture_frame,&fixture_snapshot);
     CHECK(strstr(captured_text,fixture_snapshot.error_text) && strstr(captured_text,longest_function));
     unsigned apps=0;for(char *p=captured_text;(p=strstr(p,"APP_TEST APP "))!=NULL;p++)apps++;
-    CHECK(apps==TINYRT_STORE_MAX_APPS && tx_format_failures==0 && largest_write<512);
+    CHECK(apps==TINYRT_STORE_MAX_APPS && svc_apps_test_tx_format_failures==0 && largest_write<512);
     fixture_frame.count=1;fixture_frame.pixel_bytes=122880;
     tinyrt_draw_command_t *c=&fixture_frame.commands[0];
     c->kind=TINYRT_DRAW_TEXT;c->x=INT32_MIN;c->y=INT32_MAX;c->rgb=UINT32_MAX;
     memset(c->text,'T',sizeof(c->text)-1);c->text[sizeof(c->text)-1]=0;
-    clear_output();command("APP_TEST_FRAME",&fixture_frame,&fixture_snapshot);
+    clear_output();svc_apps_test_command("APP_TEST_FRAME",&fixture_frame,&fixture_snapshot);
     CHECK(strstr(captured_text,c->text) && strstr(captured_text,"APP_TEST FRAME err=0") &&
           strstr(captured_text,"APP_TEST PIXELS bytes=122880 crc=12345678"));
-    CHECK(tx_format_failures==0 && tx_failures==1);
+    CHECK(svc_apps_test_tx_format_failures==0 && svc_apps_test_tx_failures==1);
     fprintf(stderr,"PASS maximum catalog, STATUS/error text and 63-byte frame text are complete\n");
 
     clear_output();char boundary[511];memset(boundary,'Z',sizeof(boundary)-1);boundary[510]=0;
     boundary[509]=0;
-    CHECK(diagnostic_reply("%s\n",boundary) && sent_len==511 && captured_text[510]=='\n');
+    CHECK(svc_apps_test_diagnostic_reply("%s\n",boundary) && sent_len==511 && captured_text[510]=='\n');
     clear_output();boundary[509]='Z';
-    CHECK(!diagnostic_reply("%s\n",boundary) && sent_len==0 && writes==0);
-    CHECK(tx_format_failures==1 && tx_failures==2);
+    CHECK(!svc_apps_test_diagnostic_reply("%s\n",boundary) && sent_len==0 && writes==0);
+    CHECK(svc_apps_test_tx_format_failures==1 && svc_apps_test_tx_failures==2);
     CHECK(!held_locks);
     fprintf(stderr,"PASS oversized record reports failure instead of emitting truncated diagnostics\n");
     fprintf(stderr,"BENCH_CONSOLE %u checks PASS\n",checks);

@@ -39,9 +39,9 @@ esp_codec_dev_handle_t esp_codec_dev_new(const esp_codec_dev_cfg_t *cfg){assert(
 int esp_codec_dev_open(esp_codec_dev_handle_t dev,const esp_codec_dev_sample_info_t *cfg){assert(dev&&cfg->sample_rate==16000);return fail()?ESP_FAIL:ESP_CODEC_DEV_OK;}
 void esp_codec_dev_delete(esp_codec_dev_handle_t dev){
  if(atomic_load(&volume_active)){fprintf(stderr,"FAIL codec released during active volume call\n");exit(1);}
- assert(s_codec_if&&s_data_if&&s_ctrl_if);release(dev,6);}
-int audio_codec_delete_codec_if(const audio_codec_if_t *p){assert(s_ctrl_if);release(p,4);return 0;}
-int audio_codec_delete_data_if(const audio_codec_data_if_t *p){assert(s_rx_chan&&s_tx_chan);release(p,5);return 0;}
+ assert(bsp_audio_codec_if&&bsp_audio_data_if&&bsp_audio_ctrl_if);release(dev,6);}
+int audio_codec_delete_codec_if(const audio_codec_if_t *p){assert(bsp_audio_ctrl_if);release(p,4);return 0;}
+int audio_codec_delete_data_if(const audio_codec_data_if_t *p){assert(bsp_audio_rx_chan&&bsp_audio_tx_chan);release(p,5);return 0;}
 int audio_codec_delete_ctrl_if(const audio_codec_ctrl_if_t *p){release(p,3);return 0;}
 esp_err_t i2s_channel_disable(i2s_chan_handle_t p){assert(p);return ESP_OK;}
 esp_err_t i2s_del_channel(i2s_chan_handle_t p){if(delete_failure){delete_failure--;return ESP_FAIL;}release(p,p->kind);return ESP_OK;}
@@ -61,14 +61,14 @@ static int deinit_thread(void *p){(void)p;atomic_store(&deinit_started,true);CHE
 int main(void){
 
  for(fail_at=1;fail_at<=8;fail_at++){
-  stage=0;CHECK(bsp_audio_init(16000,16,1)!=ESP_OK);CHECK(live==0&&!s_dev&&!s_tx_chan&&!s_rx_chan&&!s_ctrl_if&&!s_data_if&&!s_codec_if);
+  stage=0;CHECK(bsp_audio_init(16000,16,1)!=ESP_OK);CHECK(live==0&&!bsp_audio_dev&&!bsp_audio_tx_chan&&!bsp_audio_rx_chan&&!bsp_audio_ctrl_if&&!bsp_audio_data_if&&!bsp_audio_codec_if);
   unsigned count=deletions;CHECK(bsp_audio_deinit()==ESP_OK&&deletions==count);
  }
  fail_at=0;stage=0;CHECK(bsp_audio_init(16000,16,1)==ESP_OK&&live==6);unsigned count=stage;
  CHECK(bsp_audio_init(16000,16,1)==ESP_OK&&stage==count);pa_enabled=true;
- CHECK(bsp_audio_deinit()==ESP_OK&&live==0&&!pa_enabled&&s_sample_rate==0);
+ CHECK(bsp_audio_deinit()==ESP_OK&&live==0&&!pa_enabled&&bsp_audio_sample_rate==0);
  stage=0;CHECK(bsp_audio_init(16000,16,1)==ESP_OK);delete_failure=1;
- CHECK(bsp_audio_deinit()!=ESP_OK&&live==1&&s_rx_chan);CHECK(bsp_audio_deinit()==ESP_OK&&live==0);
+ CHECK(bsp_audio_deinit()!=ESP_OK&&live==1&&bsp_audio_rx_chan);CHECK(bsp_audio_deinit()==ESP_OK&&live==0);
  CHECK(bsp_audio_init(16000,8,1)==ESP_ERR_INVALID_ARG&&live==0);
  CHECK(bsp_audio_init(16000,16,1)==ESP_OK);
  atomic_store(&block_volume,true);thrd_t volume_thread,close_thread;

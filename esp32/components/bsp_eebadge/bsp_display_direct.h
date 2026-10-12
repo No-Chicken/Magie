@@ -4,6 +4,6 @@
 #include "bsp_display.h"
 #include "freertos/FreeRTOS.h"
 #define BSP_LCD_TEAR_TE_SYNC (0)
-extern lv_display_t *s_bsp_display;
-extern atomic_bool s_direct_mode,s_direct_last;
-extern TaskHandle_t s_direct_task;
+extern lv_display_t *bsp_display_handle;
+extern atomic_bool bsp_display_direct_mode,bsp_display_direct_last;
+extern TaskHandle_t bsp_display_direct_task;

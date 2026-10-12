@@ -151,7 +151,7 @@ esp_err_t esp_timer_create(const esp_timer_create_args_t *args,esp_timer_handle_
 esp_err_t esp_timer_stop(esp_timer_handle_t t) { CHECK(t==&timer_identity);return ESP_OK; }
 esp_err_t esp_timer_start_once(esp_timer_handle_t t,uint64_t delay) { (void)t;(void)delay;return ESP_OK; }
 esp_err_t esp_timer_stop_blocking(esp_timer_handle_t t,uint32_t wait)
-{ (void)t;CHECK(wait==UINT32_MAX && !s_host_running && !callbacks_running);join_task();return tx_deinit_result; }
+{ (void)t;CHECK(wait==UINT32_MAX && !ble_ota_host_running && !callbacks_running);join_task();return tx_deinit_result; }
 esp_err_t esp_timer_delete(esp_timer_handle_t t) { CHECK(t==&timer_identity);tx_initialized=false;return ESP_OK; }
 void ble_npl_eventq_remove(struct ble_npl_eventq *q,struct ble_npl_event *e)
 { CHECK(q==&host_queue && !e->queued); }
@@ -193,7 +193,7 @@ eTaskState eTaskGetState(TaskHandle_t task)
 { CHECK(task==&host_identity); return task_is_suspended() ? eSuspended : eRunning; }
 void vTaskSuspend(TaskHandle_t task)
 {
-    CHECK(task==NULL && owner_is_host() && !s_host_running && !callbacks_running);
+    CHECK(task==NULL && owner_is_host() && !ble_ota_host_running && !callbacks_running);
     if (suspend_entered) {
         gate_signal(suspend_entered);
         CHECK(gate_wait(suspend_release,10000));
@@ -205,7 +205,7 @@ void vTaskSuspend(TaskHandle_t task)
 
 void vTaskDelete(void *task)
 {
-    CHECK(!s_host_running && !callbacks_running);
+    CHECK(!ble_ota_host_running && !callbacks_running);
     task_deleted++;
     if (!task) thrd_exit(0);
     CHECK(task==&host_identity && task_is_suspended());
@@ -219,7 +219,7 @@ void vTaskDelay(unsigned ticks)
 esp_err_t esp_nimble_deinit(void)
 {
     CHECK(port_initialized && !callbacks_running && !pending_task);
-    CHECK(!s_host_running && host_allocated && !tx_initialized);
+    CHECK(!ble_ota_host_running && host_allocated && !tx_initialized);
     deinitialized++;
     if (!deinit_result) { host_allocated=false; host_freed++; }
     return deinit_result;
@@ -258,10 +258,10 @@ void reset(void)
     completion_event=(struct ble_npl_event){complete_stop,true,false,NULL};
     pending_listener=NULL;hold_completion=completion_ready=inline_completion=false;
     completion_status=0;completion_entered=completion_release=NULL;
-    s_enabled=s_host_synced=s_port_stopped=s_host_running=false;
-    s_host_deinitialized=s_controller_disabled=false;
-    s_recovering=s_recovery_cleared=false;
-    s_conn_handle=BLE_HS_CONN_HANDLE_NONE;
+    ble_ota_enabled=ble_ota_host_synced=ble_ota_port_stopped=ble_ota_host_running=false;
+    ble_ota_host_deinitialized=ble_ota_controller_disabled=false;
+    ble_ota_recovering=ble_ota_recovery_cleared=false;
+    ble_ota_conn_handle=BLE_HS_CONN_HANDLE_NONE;
     aborted=stopped=deinitialized=stop_result=management_cleared=deinit_result=0;
     initialized=created=init_result=count_result=add_result=0;
     task_deleted=sdk_task_deinit=delayed=0;
@@ -274,8 +274,8 @@ void reset(void)
 void start_ok(void)
 {
     CHECK(ble_ota_start(sinks)==ESP_OK);
-    CHECK(s_enabled && port_initialized && callbacks_running && created==1);
-    s_host_synced=true;
-    s_conn_handle=1;s_xfer_active=true;s_sink=&s_sinks[0];
-    s_management=(ble_ota_management_t){.disconnected=management_closed};
+    CHECK(ble_ota_enabled && port_initialized && callbacks_running && created==1);
+    ble_ota_host_synced=true;
+    ble_ota_conn_handle=1;ble_ota_xfer_active=true;ble_ota_sink=&ble_ota_sinks[0];
+    ble_ota_management=(ble_ota_management_t){.disconnected=management_closed};
 }

@@ -42,19 +42,19 @@ static const char *TAG = "bsp_audio";
 
 #if BOARD_HAS_CODEC_ES8311
 
-i2s_chan_handle_t       s_tx_chan  = NULL;
-i2s_chan_handle_t       s_rx_chan  = NULL;
-const audio_codec_if_t *s_codec_if = NULL;
-const audio_codec_ctrl_if_t *s_ctrl_if = NULL;
-const audio_codec_data_if_t *s_data_if = NULL;
-esp_codec_dev_handle_t  s_dev      = NULL;
+i2s_chan_handle_t       bsp_audio_tx_chan  = NULL;
+i2s_chan_handle_t       bsp_audio_rx_chan  = NULL;
+const audio_codec_if_t *bsp_audio_codec_if = NULL;
+const audio_codec_ctrl_if_t *bsp_audio_ctrl_if = NULL;
+const audio_codec_data_if_t *bsp_audio_data_if = NULL;
+esp_codec_dev_handle_t  bsp_audio_dev      = NULL;
 
 /* 记下 init 时实际用的格式。下面那几个诊断函数要自己合成、自己解析 PCM，必须按真实格式
    来 —— 不能假设自己就是第一个 init 的人（bsp_audio_init() 是幂等的，格式可能是别人定
    的）。 */
-uint32_t s_sample_rate = 0;
-uint8_t  s_bits        = 0;
-uint8_t  s_channels    = 0;
+uint32_t bsp_audio_sample_rate = 0;
+uint8_t  bsp_audio_bits        = 0;
+uint8_t  bsp_audio_channels    = 0;
 
 /* Settings may adjust volume while the audio worker closes/reopens the device. */
 static portMUX_TYPE s_audio_guard_mux=portMUX_INITIALIZER_UNLOCKED;
@@ -91,7 +91,7 @@ static esp_err_t i2s_duplex_init(uint32_t sample_rate_hz, uint8_t bits, uint8_t 
     chan_cfg.auto_clear = true;   /* 欠载时送静音，而不是把上一个缓冲重放一遍 */
     /* 两个方向一次建出来：这就是驱动认定"这个控制器是全双工"的依据，于是 BCLK/WS 由
        两边共享（i2s_ll_share_bck_ws），而不是各自去抢同一对引脚。 */
-    ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &s_tx_chan, &s_rx_chan),
+    ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &bsp_audio_tx_chan, &bsp_audio_rx_chan),
                         TAG, "i2s_new_channel failed");
 
     /* 两个方向必须用同一份配置，包括 gpio_cfg 里对方向不生效的那个引脚：驱动是 memcmp
@@ -115,10 +115,10 @@ static esp_err_t i2s_duplex_init(uint32_t sample_rate_hz, uint8_t bits, uint8_t 
 
     /* 故意不在这里 enable：esp_codec_dev 的 I2S 数据接口会在 open/close 时自己
        enable / disable 这两个通道，而 enable 两次是错误。 */
-    ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(s_tx_chan, &std_cfg), TAG, "i2s tx init failed");
+    ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(bsp_audio_tx_chan, &std_cfg), TAG, "i2s tx init failed");
     /* 后 init 的那个通道会被驱动改成 slave 角色（full_duplex_slave），这是全双工共享时钟
        的正常结果，不是配置错了 —— 时钟仍然由 ESP32 出，只是由 TX 那条路负责。 */
-    return i2s_channel_init_std_mode(s_rx_chan, &std_cfg);
+    return i2s_channel_init_std_mode(bsp_audio_rx_chan, &std_cfg);
 }
 
 static esp_err_t audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, uint8_t channels)
@@ -127,11 +127,11 @@ static esp_err_t audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, ui
                         ESP_ERR_INVALID_ARG, TAG, "bits_per_sample must be 16 or 32");
     ESP_RETURN_ON_FALSE(channels == 1 || channels == 2,
                         ESP_ERR_INVALID_ARG, TAG, "channels must be 1 or 2");
-    if (s_dev) {
+    if (bsp_audio_dev) {
         return ESP_OK;
     }
     esp_err_t ret=ESP_OK;
-    if(s_tx_chan || s_rx_chan || s_codec_if || s_ctrl_if || s_data_if) {
+    if(bsp_audio_tx_chan || bsp_audio_rx_chan || bsp_audio_codec_if || bsp_audio_ctrl_if || bsp_audio_data_if) {
         ret=bsp_audio_deinit();
         if(ret!=ESP_OK)return ret;
     }
@@ -147,11 +147,11 @@ static esp_err_t audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, ui
         .bus_handle     = bsp_priv_i2c_bus(),
         .clock_speed_hz = BOARD_I2C_CLK_SPEED_HZ,
     };
-    s_ctrl_if = audio_codec_new_i2c_ctrl(&i2c_cfg);
-    ESP_GOTO_ON_FALSE(s_ctrl_if, ESP_FAIL, failed, TAG, "codec i2c ctrl failed");
+    bsp_audio_ctrl_if = audio_codec_new_i2c_ctrl(&i2c_cfg);
+    ESP_GOTO_ON_FALSE(bsp_audio_ctrl_if, ESP_FAIL, failed, TAG, "codec i2c ctrl failed");
 
     es8311_codec_cfg_t es_cfg = {
-        .ctrl_if     = s_ctrl_if,
+        .ctrl_if     = bsp_audio_ctrl_if,
         .gpio_if     = NULL,      /* 功放归我们自己管，见文件顶部注释 */
         .codec_mode  = ESP_CODEC_DEV_WORK_MODE_BOTH,   /* DAC 出喇叭 + ADC 收麦克风 */
         .pa_pin      = -1,
@@ -164,25 +164,25 @@ static esp_err_t audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, ui
         .no_dac_ref  = true,
         .mclk_div    = BOARD_I2S_MCLK_MULTIPLE,
     };
-    s_codec_if = es8311_codec_new(&es_cfg);
-    ESP_GOTO_ON_FALSE(s_codec_if, ESP_FAIL, failed, TAG, "es8311 not responding at 0x%02X",
+    bsp_audio_codec_if = es8311_codec_new(&es_cfg);
+    ESP_GOTO_ON_FALSE(bsp_audio_codec_if, ESP_FAIL, failed, TAG, "es8311 not responding at 0x%02X",
                         BOARD_I2C_ADDR_CODEC);
 
     audio_codec_i2s_cfg_t i2s_cfg = {
         .port      = BOARD_I2S_NUM,
-        .rx_handle = s_rx_chan,
-        .tx_handle = s_tx_chan,
+        .rx_handle = bsp_audio_rx_chan,
+        .tx_handle = bsp_audio_tx_chan,
     };
-    s_data_if = audio_codec_new_i2s_data(&i2s_cfg);
-    ESP_GOTO_ON_FALSE(s_data_if, ESP_FAIL, failed, TAG, "codec i2s data failed");
+    bsp_audio_data_if = audio_codec_new_i2s_data(&i2s_cfg);
+    ESP_GOTO_ON_FALSE(bsp_audio_data_if, ESP_FAIL, failed, TAG, "codec i2s data failed");
 
     esp_codec_dev_cfg_t dev_cfg = {
         .dev_type = ESP_CODEC_DEV_TYPE_IN_OUT,
-        .codec_if = s_codec_if,
-        .data_if  = s_data_if,
+        .codec_if = bsp_audio_codec_if,
+        .data_if  = bsp_audio_data_if,
     };
-    s_dev = esp_codec_dev_new(&dev_cfg);
-    ESP_GOTO_ON_FALSE(s_dev, ESP_FAIL, failed, TAG, "codec dev new failed");
+    bsp_audio_dev = esp_codec_dev_new(&dev_cfg);
+    ESP_GOTO_ON_FALSE(bsp_audio_dev, ESP_FAIL, failed, TAG, "codec dev new failed");
 
     esp_codec_dev_sample_info_t fs = {
         .bits_per_sample = bits_per_sample,
@@ -191,12 +191,12 @@ static esp_err_t audio_init(uint32_t sample_rate_hz, uint8_t bits_per_sample, ui
         .sample_rate     = sample_rate_hz,
         .mclk_multiple   = BOARD_I2S_MCLK_MULTIPLE,
     };
-    int rc = esp_codec_dev_open(s_dev, &fs);
+    int rc = esp_codec_dev_open(bsp_audio_dev, &fs);
     ESP_GOTO_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, failed, TAG, "codec open failed (%d)", rc);
 
-    s_sample_rate = sample_rate_hz;
-    s_bits        = bits_per_sample;
-    s_channels    = channels;
+    bsp_audio_sample_rate = sample_rate_hz;
+    bsp_audio_bits        = bits_per_sample;
+    bsp_audio_channels    = channels;
 
     ESP_LOGI(TAG, "ES8311 ready (%" PRIu32 " Hz, %u bit, %u ch), duplex, amplifier off",
              sample_rate_hz, bits_per_sample, channels);
@@ -209,38 +209,38 @@ failed:
 static esp_err_t audio_deinit(void)
 {
     esp_err_t result=ESP_OK;
-    if(s_dev || s_tx_chan || s_rx_chan)(void)gpio_set_level(BOARD_AUDIO_PA_CTRL,0);
-    if(s_dev) { esp_codec_dev_delete(s_dev);s_dev=NULL; }
-    if(s_codec_if) { audio_codec_delete_codec_if(s_codec_if);s_codec_if=NULL; }
-    if(s_data_if) { audio_codec_delete_data_if(s_data_if);s_data_if=NULL; }
-    if(s_ctrl_if) { audio_codec_delete_ctrl_if(s_ctrl_if);s_ctrl_if=NULL; }
-    i2s_chan_handle_t *channels[]={&s_rx_chan,&s_tx_chan};
+    if(bsp_audio_dev || bsp_audio_tx_chan || bsp_audio_rx_chan)(void)gpio_set_level(BOARD_AUDIO_PA_CTRL,0);
+    if(bsp_audio_dev) { esp_codec_dev_delete(bsp_audio_dev);bsp_audio_dev=NULL; }
+    if(bsp_audio_codec_if) { audio_codec_delete_codec_if(bsp_audio_codec_if);bsp_audio_codec_if=NULL; }
+    if(bsp_audio_data_if) { audio_codec_delete_data_if(bsp_audio_data_if);bsp_audio_data_if=NULL; }
+    if(bsp_audio_ctrl_if) { audio_codec_delete_ctrl_if(bsp_audio_ctrl_if);bsp_audio_ctrl_if=NULL; }
+    i2s_chan_handle_t *channels[]={&bsp_audio_rx_chan,&bsp_audio_tx_chan};
     for(unsigned i=0;i<2;i++)if(*channels[i]) {
         (void)i2s_channel_disable(*channels[i]);
         esp_err_t e=i2s_del_channel(*channels[i]);
         if(e==ESP_OK)*channels[i]=NULL;
         else result=e;
     }
-    s_sample_rate=0;s_bits=0;s_channels=0;
+    bsp_audio_sample_rate=0;bsp_audio_bits=0;bsp_audio_channels=0;
     return result;
 }
 
 static esp_err_t audio_enable(bool enable)
 {
-    ESP_RETURN_ON_FALSE(s_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
+    ESP_RETURN_ON_FALSE(bsp_audio_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
     return gpio_set_level(BOARD_AUDIO_PA_CTRL, enable ? 1 : 0);
 }
 
 static esp_err_t audio_write(const void *data, size_t len)
 {
     ESP_RETURN_ON_FALSE(data, ESP_ERR_INVALID_ARG, TAG, "null data");
-    ESP_RETURN_ON_FALSE(s_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
+    ESP_RETURN_ON_FALSE(bsp_audio_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
     if (len == 0) {
         return ESP_OK;
     }
     /* esp_codec_dev_write() 收的是非 const 指针，但它并不改这块缓冲；在这里把 const
        抹掉，好让 BSP 自己的 API 保持诚实。 */
-    int rc = esp_codec_dev_write(s_dev, (void *)data, (int)len);
+    int rc = esp_codec_dev_write(bsp_audio_dev, (void *)data, (int)len);
     ESP_RETURN_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "write failed (%d)", rc);
     return ESP_OK;
 }
@@ -248,13 +248,13 @@ static esp_err_t audio_write(const void *data, size_t len)
 static esp_err_t audio_read(void *data, size_t len)
 {
     ESP_RETURN_ON_FALSE(data, ESP_ERR_INVALID_ARG, TAG, "null data");
-    ESP_RETURN_ON_FALSE(s_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
+    ESP_RETURN_ON_FALSE(bsp_audio_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
     if (len == 0) {
         return ESP_OK;
     }
     /* 底层是 i2s_channel_read()，它要么把 len 字节填满要么超时，所以这里的阻塞时长约等于
        len 对应的播放时长。调用方拿这个当节拍用就行，不用自己 delay。 */
-    int rc = esp_codec_dev_read(s_dev, data, (int)len);
+    int rc = esp_codec_dev_read(bsp_audio_dev, data, (int)len);
     ESP_RETURN_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "read failed (%d)", rc);
     return ESP_OK;
 }
@@ -263,17 +263,17 @@ static esp_err_t audio_set_volume(int volume_percent)
 {
     ESP_RETURN_ON_FALSE(volume_percent >= 0 && volume_percent <= 100,
                         ESP_ERR_INVALID_ARG, TAG, "volume out of 0..100");
-    ESP_RETURN_ON_FALSE(s_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
+    ESP_RETURN_ON_FALSE(bsp_audio_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
     /* 0 是明确静音；先关 DAC 输出，避免只靠音量衰减留下声音。 */
     if (volume_percent == 0) {
-        int mute_rc = esp_codec_dev_set_out_mute(s_dev, true);
+        int mute_rc = esp_codec_dev_set_out_mute(bsp_audio_dev, true);
         ESP_RETURN_ON_FALSE(mute_rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG,
                             "mute failed (%d)", mute_rc);
     }
-    int rc = esp_codec_dev_set_out_vol(s_dev, volume_percent);
+    int rc = esp_codec_dev_set_out_vol(bsp_audio_dev, volume_percent);
     ESP_RETURN_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "set volume failed (%d)", rc);
     if (volume_percent > 0) {
-        rc = esp_codec_dev_set_out_mute(s_dev, false);
+        rc = esp_codec_dev_set_out_mute(bsp_audio_dev, false);
         ESP_RETURN_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG,
                             "unmute failed (%d)", rc);
     }
@@ -286,8 +286,8 @@ static esp_err_t audio_set_mic_gain(int gain_db)
        向下取到最近一档。这里只拦掉真正越界的值。 */
     ESP_RETURN_ON_FALSE(gain_db >= 0 && gain_db <= 42,
                         ESP_ERR_INVALID_ARG, TAG, "mic gain out of 0..42 dB");
-    ESP_RETURN_ON_FALSE(s_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
-    int rc = esp_codec_dev_set_in_gain(s_dev, (float)gain_db);
+    ESP_RETURN_ON_FALSE(bsp_audio_dev, ESP_ERR_INVALID_STATE, TAG, "audio not initialized");
+    int rc = esp_codec_dev_set_in_gain(bsp_audio_dev, (float)gain_db);
     ESP_RETURN_ON_FALSE(rc == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "set mic gain failed (%d)", rc);
     return ESP_OK;
 }

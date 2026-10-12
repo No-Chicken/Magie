@@ -22,8 +22,8 @@ int64_t now;
 int64_t esp_timer_get_time(void) { return now; }
 int ble_gap_conn_find(uint16_t conn,struct ble_gap_conn_desc *out)
 {
-    if(conn!=s_conn_handle)return BLE_HS_ENOTCONN;
-    memset(out,0,sizeof(*out));out->peer_id_addr=s_owner;
+    if(conn!=ble_ota_conn_handle)return BLE_HS_ENOTCONN;
+    memset(out,0,sizeof(*out));out->peer_id_addr=ble_ota_owner;
     out->sec_state.encrypted=out->sec_state.authenticated=out->sec_state.bonded=authorized;
     out->sec_state.key_size=16;return 0;
 }
@@ -39,7 +39,7 @@ int ble_hs_mbuf_to_flat(struct os_mbuf *m,void *p,uint16_t cap,uint16_t *len)
 { if(m->size>cap)return 1; memcpy(p,m->data,m->size);*len=m->size;return 0; }
 int ble_gatts_notify_custom(uint16_t conn,uint16_t value,struct os_mbuf *m)
 {
-    CHECK(!timer_context && conn==s_conn_handle && value==21);
+    CHECK(!timer_context && conn==ble_ota_conn_handle && value==21);
     attempts++;last_notify_conn=conn;
     int rc=notify_failure;notify_failure=0;
     if(attempts==fail_at_attempt)rc=BLE_HS_ENOMEM;

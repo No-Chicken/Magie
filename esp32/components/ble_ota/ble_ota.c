@@ -49,27 +49,27 @@ static const ble_uuid128_t s_ctrl_uuid = BLE_UUID128_INIT(BLE_OTA_CHR_CONTROL_UU
 static const ble_uuid128_t s_data_uuid = BLE_UUID128_INIT(BLE_OTA_CHR_DATA_UUID128);
 
 /* sink 表：下标就是 START 里的 target。某格为 NULL = 那个 target 没人接收。
-   s_sink 指向本次传输选中的那一格，只在 s_xfer_active 期间有效。 */
-ble_ota_sink_t  s_sinks[BLE_OTA_TARGET_COUNT];
-bool            s_sink_valid[BLE_OTA_TARGET_COUNT];
-ble_ota_sink_t *s_sink;
-bool     s_enabled;
+   ble_ota_sink 指向本次传输选中的那一格，只在 ble_ota_xfer_active 期间有效。 */
+ble_ota_sink_t  ble_ota_sinks[BLE_OTA_TARGET_COUNT];
+bool            ble_ota_sink_valid[BLE_OTA_TARGET_COUNT];
+ble_ota_sink_t *ble_ota_sink;
+bool     ble_ota_enabled;
 /* Retain cleanup ownership across a failed stop/deinit so close can retry. */
-bool     s_port_stopped;
+bool     ble_ota_port_stopped;
 /* 由 s_security_lock 保护；退出标志之后 host 不再访问 NimBLE 或本地会话。 */
-bool     s_host_running;
-bool     s_host_deinitialized;
+bool     ble_ota_host_running;
+bool     ble_ota_host_deinitialized;
 #if CONFIG_BT_CONTROLLER_ENABLED
-bool     s_controller_disabled;
+bool     ble_ota_controller_disabled;
 #endif
-bool     s_host_synced;      /*!< 协议栈已 sync，可以广播了 */
+bool     ble_ota_host_synced;      /*!< 协议栈已 sync，可以广播了 */
 static uint8_t  s_addr_type;
-uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+uint16_t ble_ota_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_ctrl_val_handle;
 
 /* 一次传输的状态。只被 NimBLE host 任务碰（所有 GATT 回调都在那里跑），
    所以不需要加锁；跨任务可见的进度是 sink 那一侧的事。 */
-bool     s_xfer_active;
+bool     ble_ota_xfer_active;
 static uint32_t s_xfer_received;    /*!< 已校验通过并落 flash 的字节数 */
 
 /* 当前块的暂存区。从 PSRAM 分配，只在传输期间存在。
@@ -87,32 +87,32 @@ static uint32_t s_stat_retries;
 static void ble_ota_advertise(void);
 static const ble_uuid128_t s_mgmt_uuid = BLE_UUID128_INIT(
     0x6f,0x3a,0xd2,0x71,0x8c,0x5e,0x4b,0x19,0xa7,0x42,0x9d,0x0c,0x14,0xe4,0x77,0x53);
-uint16_t s_mgmt_val_handle;
-ble_ota_management_t s_management;
-tinyrt_mgmt_rx_t s_mgmt_rx;
+uint16_t ble_ota_mgmt_val_handle;
+ble_ota_management_t ble_ota_management;
+tinyrt_mgmt_rx_t ble_ota_mgmt_rx;
 static int64_t s_mgmt_started_us;
 static void management_tx_reset(void);
 static portMUX_TYPE s_security_lock = portMUX_INITIALIZER_UNLOCKED;
-ble_ota_security_status_t s_security;
-int64_t s_pairing_until_us;
-ble_addr_t s_owner;
-bool s_owner_valid;
+ble_ota_security_status_t ble_ota_security;
+int64_t ble_ota_pairing_until_us;
+ble_addr_t ble_ota_owner;
+bool ble_ota_owner_valid;
 /* host 回调与本地恢复的互斥入口。锁内只读写内存，不能调用 NimBLE。 */
-unsigned s_callbacks;
-bool s_recovering, s_recovery_cleared;
+unsigned ble_ota_callbacks;
+bool ble_ota_recovering, ble_ota_recovery_cleared;
 
-bool callback_enter(void)
+bool ble_ota_callback_enter(void)
 {
     portENTER_CRITICAL(&s_security_lock);
-    bool allowed = !s_recovering;
-    if (allowed) s_callbacks++;
+    bool allowed = !ble_ota_recovering;
+    if (allowed) ble_ota_callbacks++;
     portEXIT_CRITICAL(&s_security_lock);
     return allowed;
 }
-void callback_leave(void)
+void ble_ota_callback_leave(void)
 {
     portENTER_CRITICAL(&s_security_lock);
-    s_callbacks--;
+    ble_ota_callbacks--;
     portEXIT_CRITICAL(&s_security_lock);
 }
 
@@ -120,7 +120,7 @@ static bool pairing_window(void)
 {
     int64_t now=esp_timer_get_time();
     portENTER_CRITICAL(&s_security_lock);
-    bool open=!s_security.bonded && s_pairing_until_us>now;
+    bool open=!ble_ota_security.bonded && ble_ota_pairing_until_us>now;
     portEXIT_CRITICAL(&s_security_lock);
     return open;
 }
@@ -128,19 +128,19 @@ static void load_owner(void)
 {
     ble_addr_t peers[1]; int count=0;
     int rc=ble_store_util_bonded_peers(peers,&count,1);
-    s_owner_valid=(rc==0 && count==1);
-    if(s_owner_valid)s_owner=peers[0];
+    ble_ota_owner_valid=(rc==0 && count==1);
+    if(ble_ota_owner_valid)ble_ota_owner=peers[0];
     portENTER_CRITICAL(&s_security_lock);
     /* Store errors fail closed; they must not reopen first pairing. */
-    s_security.bonded=s_owner_valid || rc!=0;
+    ble_ota_security.bonded=ble_ota_owner_valid || rc!=0;
     portEXIT_CRITICAL(&s_security_lock);
-    ESP_LOGI(TAG, "SEC owner_load rc=%d peers=%d owner_valid=%d", rc, count, s_owner_valid);
+    ESP_LOGI(TAG, "SEC owner_load rc=%d peers=%d owner_valid=%d", rc, count, ble_ota_owner_valid);
 }
 static bool authenticated(uint16_t conn)
 {
     struct ble_gap_conn_desc desc;
     if(ble_gap_conn_find(conn,&desc)!=0)return false;
-    bool owner=s_owner_valid && ble_addr_cmp(&s_owner,&desc.peer_id_addr)==0;
+    bool owner=ble_ota_owner_valid && ble_addr_cmp(&ble_ota_owner,&desc.peer_id_addr)==0;
     return ble_security_allowed(desc.sec_state.encrypted,desc.sec_state.authenticated,
         desc.sec_state.bonded,owner,desc.sec_state.key_size);
 }
@@ -149,12 +149,12 @@ static void update_security(uint16_t conn)
     load_owner();
     bool allowed=authenticated(conn);
     portENTER_CRITICAL(&s_security_lock);
-    s_security.authenticated=allowed;
-    if(allowed) { s_pairing_until_us=0;s_security.passkey_visible=false; }
+    ble_ota_security.authenticated=allowed;
+    if(allowed) { ble_ota_pairing_until_us=0;ble_ota_security.passkey_visible=false; }
     portEXIT_CRITICAL(&s_security_lock);
     struct ble_gap_conn_desc desc = {0};
     int desc_rc = ble_gap_conn_find(conn, &desc);
-    bool owner = desc_rc == 0 && s_owner_valid && ble_addr_cmp(&s_owner, &desc.peer_id_addr) == 0;
+    bool owner = desc_rc == 0 && ble_ota_owner_valid && ble_addr_cmp(&ble_ota_owner, &desc.peer_id_addr) == 0;
     ESP_LOGI(TAG, "SEC update conn=%u desc_rc=%d encrypted=%u authenticated=%u bonded=%u "
              "owner=%d key_size=%u allowed=%d", (unsigned)conn, desc_rc,
              (unsigned)desc.sec_state.encrypted, (unsigned)desc.sec_state.authenticated,
@@ -165,18 +165,18 @@ static int no_bond_eviction(struct ble_store_status_event *event,void *arg)
 
 esp_err_t ble_ota_management_configure(const ble_ota_management_t *management)
 {
-    if(s_enabled)return ESP_ERR_INVALID_STATE;
+    if(ble_ota_enabled)return ESP_ERR_INVALID_STATE;
     if(management && !management->request)return ESP_ERR_INVALID_ARG;
-    s_management=management?*management:(ble_ota_management_t){0};
+    ble_ota_management=management?*management:(ble_ota_management_t){0};
     return ESP_OK;
 }
 esp_err_t ble_ota_pairing_open(uint32_t duration_ms)
 {
-    if(!s_enabled || duration_ms==0 || duration_ms>120000)return ESP_ERR_INVALID_STATE;
+    if(!ble_ota_enabled || duration_ms==0 || duration_ms>120000)return ESP_ERR_INVALID_STATE;
     int64_t until=esp_timer_get_time()+(int64_t)duration_ms*1000;
     portENTER_CRITICAL(&s_security_lock);
-    if(s_security.bonded || s_recovering) { portEXIT_CRITICAL(&s_security_lock);return ESP_ERR_INVALID_STATE; }
-    s_pairing_until_us=until;
+    if(ble_ota_security.bonded || ble_ota_recovering) { portEXIT_CRITICAL(&s_security_lock);return ESP_ERR_INVALID_STATE; }
+    ble_ota_pairing_until_us=until;
     portEXIT_CRITICAL(&s_security_lock);
     return ESP_OK;
 }
@@ -185,25 +185,25 @@ void ble_ota_security_status_get(ble_ota_security_status_t *out)
     if(!out)return;
     int64_t now=esp_timer_get_time();
     portENTER_CRITICAL(&s_security_lock);
-    *out=s_security;
-    out->pairing_open=!s_recovering && !s_security.bonded && s_pairing_until_us>now;
+    *out=ble_ota_security;
+    out->pairing_open=!ble_ota_recovering && !ble_ota_security.bonded && ble_ota_pairing_until_us>now;
     if(!out->pairing_open)out->passkey_visible=false;
     portEXIT_CRITICAL(&s_security_lock);
 }
-void management_disconnect(void)
+void ble_ota_management_disconnect(void)
 {
     management_tx_reset();
-    tinyrt_mgmt_reset(&s_mgmt_rx);
-    if(s_management.disconnected)s_management.disconnected(s_management.ctx);
+    tinyrt_mgmt_reset(&ble_ota_mgmt_rx);
+    if(ble_ota_management.disconnected)ble_ota_management.disconnected(ble_ota_management.ctx);
     portENTER_CRITICAL(&s_security_lock);
-    s_security.connected=false;s_security.authenticated=false;s_security.passkey_visible=false;
+    ble_ota_security.connected=false;ble_ota_security.authenticated=false;ble_ota_security.passkey_visible=false;
     portEXIT_CRITICAL(&s_security_lock);
 }
 /* 只有 host 事件访问回复；timer 只向同一个 host 队列投递静态事件。 */
 #define MGMT_TX_BATCH 2u
 #define MGMT_TX_RETRY_US 10000
 #define MGMT_TX_TIMEOUT_US 5000000
-ble_ota_management_tx_state_t s_mgmt_tx;
+ble_ota_management_tx_state_t ble_ota_mgmt_tx;
 static struct ble_npl_event s_mgmt_tx_event;
 static struct ble_npl_eventq *s_mgmt_tx_queue;
 static esp_timer_handle_t s_mgmt_tx_timer;
@@ -211,9 +211,9 @@ static bool s_mgmt_tx_event_ready;
 
 static void management_tx_reset(void)
 {
-    s_mgmt_tx.active = false;
-    s_mgmt_tx.conn = BLE_HS_CONN_HANDLE_NONE;
-    s_mgmt_tx.length = s_mgmt_tx.offset = 0;
+    ble_ota_mgmt_tx.active = false;
+    ble_ota_mgmt_tx.conn = BLE_HS_CONN_HANDLE_NONE;
+    ble_ota_mgmt_tx.length = ble_ota_mgmt_tx.offset = 0;
     if (s_mgmt_tx_timer) (void)esp_timer_stop(s_mgmt_tx_timer);
 }
 
@@ -228,10 +228,10 @@ static void management_tx_timer(void *arg)
 static esp_err_t management_tx_schedule(void)
 {
     int64_t now = esp_timer_get_time();
-    int64_t remaining = s_mgmt_tx.deadline_us - now;
+    int64_t remaining = ble_ota_mgmt_tx.deadline_us - now;
     if (remaining <= 0) return ESP_ERR_TIMEOUT;
     int64_t delay = remaining < MGMT_TX_RETRY_US ? remaining : MGMT_TX_RETRY_US;
-    s_mgmt_tx.next_us = now + delay;
+    ble_ota_mgmt_tx.next_us = now + delay;
     /* 断开前已入队的旧事件可能尚未消费，取消旧的一次计时再安排本轮。 */
     (void)esp_timer_stop(s_mgmt_tx_timer);
     return esp_timer_start_once(s_mgmt_tx_timer, (uint64_t)delay);
@@ -240,30 +240,30 @@ static esp_err_t management_tx_schedule(void)
 static void management_tx_event(struct ble_npl_event *event)
 {
     (void)event;
-    if (!callback_enter()) { management_tx_reset(); return; }
-    if (!s_mgmt_tx.active) goto done;
+    if (!ble_ota_callback_enter()) { management_tx_reset(); return; }
+    if (!ble_ota_mgmt_tx.active) goto done;
     int64_t now = esp_timer_get_time();
-    if (!s_enabled || s_mgmt_tx.conn != s_conn_handle ||
-        !authenticated(s_mgmt_tx.conn) || now >= s_mgmt_tx.deadline_us) {
+    if (!ble_ota_enabled || ble_ota_mgmt_tx.conn != ble_ota_conn_handle ||
+        !authenticated(ble_ota_mgmt_tx.conn) || now >= ble_ota_mgmt_tx.deadline_us) {
         management_tx_reset();
         goto done;
     }
     /* 旧 timer 的迟到事件不能提前发送新会话的数据。 */
-    if (now < s_mgmt_tx.next_us) goto done;
+    if (now < ble_ota_mgmt_tx.next_us) goto done;
     for (unsigned i = 0; i < MGMT_TX_BATCH; i++) {
-        uint16_t size = s_mgmt_tx.length - s_mgmt_tx.offset;
+        uint16_t size = ble_ota_mgmt_tx.length - ble_ota_mgmt_tx.offset;
         if (size > TINYRT_MGMT_FRAME_SIZE - TINYRT_MGMT_HEADER_SIZE)
             size = TINYRT_MGMT_FRAME_SIZE - TINYRT_MGMT_HEADER_SIZE;
         uint8_t frame[TINYRT_MGMT_FRAME_SIZE] = {0xa7, TINYRT_MGMT_VERSION,
-            s_mgmt_tx.opcode, 1, (uint8_t)s_mgmt_tx.request_id,
-            (uint8_t)(s_mgmt_tx.request_id >> 8), (uint8_t)s_mgmt_tx.length,
-            (uint8_t)(s_mgmt_tx.length >> 8), (uint8_t)s_mgmt_tx.offset,
-            (uint8_t)(s_mgmt_tx.offset >> 8)};
+            ble_ota_mgmt_tx.opcode, 1, (uint8_t)ble_ota_mgmt_tx.request_id,
+            (uint8_t)(ble_ota_mgmt_tx.request_id >> 8), (uint8_t)ble_ota_mgmt_tx.length,
+            (uint8_t)(ble_ota_mgmt_tx.length >> 8), (uint8_t)ble_ota_mgmt_tx.offset,
+            (uint8_t)(ble_ota_mgmt_tx.offset >> 8)};
         memcpy(frame + TINYRT_MGMT_HEADER_SIZE,
-               s_mgmt_tx.payload + s_mgmt_tx.offset, size);
+               ble_ota_mgmt_tx.payload + ble_ota_mgmt_tx.offset, size);
         struct os_mbuf *om = ble_hs_mbuf_from_flat(frame, TINYRT_MGMT_HEADER_SIZE + size);
         /* notify_custom 无论成败都接管 om；重试重新构造同一片。 */
-        int rc = om ? ble_gatts_notify_custom(s_mgmt_tx.conn, s_mgmt_val_handle, om)
+        int rc = om ? ble_gatts_notify_custom(ble_ota_mgmt_tx.conn, ble_ota_mgmt_val_handle, om)
                     : BLE_HS_ENOMEM;
         if (rc != 0) {
             if (rc != BLE_HS_ENOMEM && rc != BLE_HS_EAGAIN && rc != BLE_HS_EBUSY) {
@@ -272,18 +272,18 @@ static void management_tx_event(struct ble_npl_event *event)
             }
             break;
         }
-        s_mgmt_tx.offset += size;
-        if (s_mgmt_tx.offset == s_mgmt_tx.length) {
+        ble_ota_mgmt_tx.offset += size;
+        if (ble_ota_mgmt_tx.offset == ble_ota_mgmt_tx.length) {
             management_tx_reset();
             goto done;
         }
     }
     if (management_tx_schedule() != ESP_OK) management_tx_reset();
 done:
-    callback_leave();
+    ble_ota_callback_leave();
 }
 
-esp_err_t management_tx_init(void)
+esp_err_t ble_ota_management_tx_init(void)
 {
     s_mgmt_tx_queue = nimble_port_get_dflt_eventq();
     ble_npl_event_init(&s_mgmt_tx_event, management_tx_event, NULL);
@@ -302,7 +302,7 @@ esp_err_t management_tx_init(void)
 }
 
 /* 调用者已等 host 退出，或 host 从未创建；先 join timer 再释放 NPL。 */
-esp_err_t management_tx_deinit(void)
+esp_err_t ble_ota_management_tx_deinit(void)
 {
     if (s_mgmt_tx_timer) {
         esp_err_t err = esp_timer_stop_blocking(s_mgmt_tx_timer, portMAX_DELAY);
@@ -326,33 +326,33 @@ static int management_access_inner(uint16_t conn,uint16_t attr,
     (void)attr;(void)arg;
     if(ctxt->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_UNLIKELY;
     if(!authenticated(conn))return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
-    if(s_mgmt_tx.active)return BLE_ATT_ERR_INSUFFICIENT_RES;
+    if(ble_ota_mgmt_tx.active)return BLE_ATT_ERR_INSUFFICIENT_RES;
     uint8_t frame[20];uint16_t length=0;
     if(ble_hs_mbuf_to_flat(ctxt->om,frame,sizeof(frame),&length)!=0)
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     int64_t now=esp_timer_get_time();
-    if(s_mgmt_rx.active && now-s_mgmt_started_us>5000000)tinyrt_mgmt_reset(&s_mgmt_rx);
-    if(!s_mgmt_rx.active)s_mgmt_started_us=now;
-    int rc=tinyrt_mgmt_feed(&s_mgmt_rx,frame,length);
+    if(ble_ota_mgmt_rx.active && now-s_mgmt_started_us>5000000)tinyrt_mgmt_reset(&ble_ota_mgmt_rx);
+    if(!ble_ota_mgmt_rx.active)s_mgmt_started_us=now;
+    int rc=tinyrt_mgmt_feed(&ble_ota_mgmt_rx,frame,length);
     if(rc<0)return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     if(rc>0)return 0;
-    if(s_mgmt_rx.response) { tinyrt_mgmt_reset(&s_mgmt_rx);return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN; }
-    uint8_t *reply=s_mgmt_tx.payload;uint16_t reply_length=254,status=0xff01;
-    if(!ble_management_allowed(s_xfer_active,s_mgmt_rx.opcode)) { status=6;reply_length=0; }
-    else if(s_management.request)status=s_management.request(s_management.ctx,s_mgmt_rx.opcode,
-        s_mgmt_rx.payload,s_mgmt_rx.total,reply+2,&reply_length);
+    if(ble_ota_mgmt_rx.response) { tinyrt_mgmt_reset(&ble_ota_mgmt_rx);return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN; }
+    uint8_t *reply=ble_ota_mgmt_tx.payload;uint16_t reply_length=254,status=0xff01;
+    if(!ble_management_allowed(ble_ota_xfer_active,ble_ota_mgmt_rx.opcode)) { status=6;reply_length=0; }
+    else if(ble_ota_management.request)status=ble_ota_management.request(ble_ota_management.ctx,ble_ota_mgmt_rx.opcode,
+        ble_ota_mgmt_rx.payload,ble_ota_mgmt_rx.total,reply+2,&reply_length);
     else reply_length=0;
     if(reply_length>254) { status=0xff02;reply_length=0; }
     if(status)reply_length=0;
     reply[0]=(uint8_t)status;reply[1]=(uint8_t)(status>>8);
-    s_mgmt_tx.conn=conn;s_mgmt_tx.opcode=s_mgmt_rx.opcode;
-    s_mgmt_tx.request_id=s_mgmt_rx.request_id;
-    s_mgmt_tx.length=(uint16_t)(reply_length+2);s_mgmt_tx.offset=0;
-    s_mgmt_tx.deadline_us=esp_timer_get_time()+MGMT_TX_TIMEOUT_US;
-    s_mgmt_tx.active=true;
+    ble_ota_mgmt_tx.conn=conn;ble_ota_mgmt_tx.opcode=ble_ota_mgmt_rx.opcode;
+    ble_ota_mgmt_tx.request_id=ble_ota_mgmt_rx.request_id;
+    ble_ota_mgmt_tx.length=(uint16_t)(reply_length+2);ble_ota_mgmt_tx.offset=0;
+    ble_ota_mgmt_tx.deadline_us=esp_timer_get_time()+MGMT_TX_TIMEOUT_US;
+    ble_ota_mgmt_tx.active=true;
     esp_err_t err=management_tx_schedule();
     if(err!=ESP_OK)management_tx_reset();
-    tinyrt_mgmt_reset(&s_mgmt_rx);
+    tinyrt_mgmt_reset(&ble_ota_mgmt_rx);
     return err!=ESP_OK?BLE_ATT_ERR_INSUFFICIENT_RES:0;
 }
 
@@ -361,10 +361,10 @@ static int management_access_inner(uint16_t conn,uint16_t attr,
 
 static void xfer_abort(void)
 {
-    if (!s_xfer_active) {
+    if (!ble_ota_xfer_active) {
         return;
     }
-    s_xfer_active = false;
+    ble_ota_xfer_active = false;
     s_xfer_received = 0;
     s_chunk_len = 0;
     s_chunk_overflow = false;
@@ -372,11 +372,11 @@ static void xfer_abort(void)
        而下一次传输一定会经过 START，那时再分配。 */
     free(s_chunk);
     s_chunk = NULL;
-    if (s_sink) {
-        s_sink->abort(s_sink->ctx);
+    if (ble_ota_sink) {
+        ble_ota_sink->abort(ble_ota_sink->ctx);
         /* 清掉是为了让「传输结束后又收到 data 写」这种情况打在一个显式的
            NULL 检查上，而不是打在上一次那个已经 abort 过的 sink 上。 */
-        s_sink = NULL;
+        ble_ota_sink = NULL;
     }
 }
 
@@ -397,7 +397,7 @@ static void ack_send(uint8_t opcode, esp_err_t err)
         ESP_LOGW(TAG, "ack alloc failed (op=0x%02x)", opcode);
         return;
     }
-    ble_gatts_notify_custom(s_conn_handle, s_ctrl_val_handle, om);
+    ble_gatts_notify_custom(ble_ota_conn_handle, s_ctrl_val_handle, om);
 }
 
 static void ble_ota_tune_phy(uint16_t conn_handle);
@@ -417,33 +417,33 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
 
     uint8_t target = (len > 1 + sizeof(uint32_t)) ? buf[1 + sizeof(uint32_t)]
                                                   : BLE_OTA_TARGET_APP;
-    if (target >= BLE_OTA_TARGET_COUNT || !s_sink_valid[target]) {
+    if (target >= BLE_OTA_TARGET_COUNT || !ble_ota_sink_valid[target]) {
         /* 越界和「这一格没人注册」合成同一个答复：对端能做的事一样（换 target
            或者别传），而区分开来只会多一个它无法利用的错误码。 */
         ESP_LOGW(TAG, "target %u not available", target);
         return ESP_ERR_NOT_SUPPORTED;
     }
-    s_sink = &s_sinks[target];
+    ble_ota_sink = &ble_ota_sinks[target];
 
     /* 块缓冲使用 PSRAM，减少内部 SRAM 占用；仅在任务上下文访问。
        sink 负责满足其存储接口对输入缓冲的要求。 */
     s_chunk = heap_caps_malloc(BLE_OTA_CHUNK_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (s_chunk == NULL) {
         ESP_LOGE(TAG, "chunk buffer alloc failed (%d bytes)", BLE_OTA_CHUNK_SIZE);
-        s_sink = NULL;
+        ble_ota_sink = NULL;
         return ESP_ERR_NO_MEM;
     }
 
-    esp_err_t err = s_sink->begin(s_sink->ctx, total);
+    esp_err_t err = ble_ota_sink->begin(ble_ota_sink->ctx, total);
     if (err != ESP_OK) {
         free(s_chunk);
         s_chunk = NULL;
-        /* begin 失败时不能留着 s_sink：它的 begin 没成功，所以后面任何路径都
+        /* begin 失败时不能留着 ble_ota_sink：它的 begin 没成功，所以后面任何路径都
            不该再对它调 abort（sink 的契约是 begin 之后才必然有 finish/abort）。 */
-        s_sink = NULL;
+        ble_ota_sink = NULL;
         return err;
     }
-    s_xfer_active = true;
+    ble_ota_xfer_active = true;
     s_xfer_received = 0;
     s_chunk_len = 0;
     s_chunk_overflow = false;
@@ -451,7 +451,7 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
     s_stat_retries = 0;
     s_stat_wall_start = esp_timer_get_time();
     /* 已认证并完成 sink 初始化，避开连接初期 DLE/加密与 PHY 的事务冲突。 */
-    ble_ota_tune_phy(s_conn_handle);
+    ble_ota_tune_phy(ble_ota_conn_handle);
     ESP_LOGI(TAG, "transfer start, %" PRIu32 " bytes announced, target %u",
              total, target);
     return ESP_OK;
@@ -469,7 +469,7 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
  */
 static esp_err_t ctrl_verify(const uint8_t *buf, uint16_t len)
 {
-    if (!s_xfer_active) {
+    if (!ble_ota_xfer_active) {
         return ESP_ERR_INVALID_STATE;
     }
     if (len != 1 + 2 * sizeof(uint32_t)) {
@@ -509,7 +509,7 @@ static esp_err_t ctrl_verify(const uint8_t *buf, uint16_t len)
     }
 
     int64_t t0 = esp_timer_get_time();
-    esp_err_t err = s_sink->write(s_sink->ctx, s_chunk, s_chunk_len);
+    esp_err_t err = ble_ota_sink->write(ble_ota_sink->ctx, s_chunk, s_chunk_len);
     if (err != ESP_OK) {
         /* flash 写不进去：重传解决不了，整次作废。 */
         ESP_LOGE(TAG, "sink write failed: %s", esp_err_to_name(err));
@@ -524,7 +524,7 @@ static esp_err_t ctrl_verify(const uint8_t *buf, uint16_t len)
 
 static esp_err_t ctrl_finish(void)
 {
-    if (!s_xfer_active) {
+    if (!ble_ota_xfer_active) {
         return ESP_ERR_INVALID_STATE;
     }
     /* 缓冲里还有没落地的字节 = 对端漏了最后一块的 VERIFY。这时候 finish 会把尾巴
@@ -537,8 +537,8 @@ static esp_err_t ctrl_finish(void)
     }
     /* 无论成败都要退出 active：失败的话上层已经把这次传输作废了，再往里写字节
        只会写到一个已经关掉的 handle 上。 */
-    s_xfer_active = false;
-    esp_err_t err = s_sink->finish(s_sink->ctx);
+    ble_ota_xfer_active = false;
+    esp_err_t err = ble_ota_sink->finish(ble_ota_sink->ctx);
 
     int64_t wall_ms = (esp_timer_get_time() - s_stat_wall_start) / 1000;
     ESP_LOGI(TAG, "transfer finish: %s, %" PRIu32 " bytes in %" PRId64 " ms "
@@ -551,7 +551,7 @@ static esp_err_t ctrl_finish(void)
     s_chunk = NULL;
     /* finish 已经跑过，sink 的契约就算完成了；留着指针会让后续误调 abort 变成
        「一次 begin 收到两次结束」。 */
-    s_sink = NULL;
+    ble_ota_sink = NULL;
     return err;
 }
 
@@ -570,21 +570,21 @@ static esp_err_t ctrl_erase(const uint8_t *buf, uint16_t len)
     if (len != 1 + 1) {
         return ESP_ERR_INVALID_SIZE;
     }
-    if (s_xfer_active) {
+    if (ble_ota_xfer_active) {
         ESP_LOGW(TAG, "erase refused: transfer in progress");
         return ESP_ERR_INVALID_STATE;
     }
 
     uint8_t target = buf[1];
-    if (target >= BLE_OTA_TARGET_COUNT || !s_sink_valid[target] ||
-        s_sinks[target].erase_all == NULL) {
+    if (target >= BLE_OTA_TARGET_COUNT || !ble_ota_sink_valid[target] ||
+        ble_ota_sinks[target].erase_all == NULL) {
         /* 三种情况合成一个答复，理由和 ctrl_start 里一样：对端能做的事相同。 */
         ESP_LOGW(TAG, "erase target %u not available", target);
         return ESP_ERR_NOT_SUPPORTED;
     }
 
     ESP_LOGI(TAG, "erase target %u", target);
-    return s_sinks[target].erase_all(s_sinks[target].ctx);
+    return ble_ota_sinks[target].erase_all(ble_ota_sinks[target].ctx);
 }
 
 static int ctrl_access_inner(uint16_t conn_handle, uint16_t attr_handle,
@@ -656,7 +656,7 @@ static int data_access_inner(uint16_t conn_handle, uint16_t attr_handle,
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
     }
-    if (!s_xfer_active) {
+    if (!ble_ota_xfer_active) {
         /* 没 START 就写数据：拒掉而不是默默忽略，否则对端会以为传输在进行。
            （write command 下这个错误码到不了对端，但 write request 下能到。） */
         return BLE_ATT_ERR_UNLIKELY;
@@ -694,28 +694,28 @@ static int data_access_inner(uint16_t conn_handle, uint16_t attr_handle,
 static int management_access(uint16_t conn, uint16_t attr,
     struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    if (!callback_enter()) return BLE_ATT_ERR_UNLIKELY;
+    if (!ble_ota_callback_enter()) return BLE_ATT_ERR_UNLIKELY;
     int rc=management_access_inner(conn,attr,ctxt,arg);
-    callback_leave();
+    ble_ota_callback_leave();
     return rc;
 }
 static int ctrl_access(uint16_t conn, uint16_t attr,
     struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    if (!callback_enter()) return BLE_ATT_ERR_UNLIKELY;
+    if (!ble_ota_callback_enter()) return BLE_ATT_ERR_UNLIKELY;
     int rc=ctrl_access_inner(conn,attr,ctxt,arg);
-    callback_leave();
+    ble_ota_callback_leave();
     return rc;
 }
 static int data_access(uint16_t conn, uint16_t attr,
     struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    if (!callback_enter()) return BLE_ATT_ERR_UNLIKELY;
+    if (!ble_ota_callback_enter()) return BLE_ATT_ERR_UNLIKELY;
     int rc=data_access_inner(conn,attr,ctxt,arg);
-    callback_leave();
+    ble_ota_callback_leave();
     return rc;
 }
-const struct ble_gatt_svc_def s_gatt_svcs[] = {
+const struct ble_gatt_svc_def ble_ota_gatt_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &s_svc_uuid.u,
@@ -734,7 +734,7 @@ const struct ble_gatt_svc_def s_gatt_svcs[] = {
                 .access_cb=management_access,
                 .flags=BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY |
                     BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
-                .val_handle=&s_mgmt_val_handle,
+                .val_handle=&ble_ota_mgmt_val_handle,
             }, {
                 0,      /* 本 service 没有更多 characteristic */
             }
@@ -805,35 +805,35 @@ static int gap_event_inner(struct ble_gap_event *event, void *arg)
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status == 0) {
-            s_conn_handle = event->connect.conn_handle;
+            ble_ota_conn_handle = event->connect.conn_handle;
             portENTER_CRITICAL(&s_security_lock);
-            s_security.connected=true;s_security.authenticated=false;
+            ble_ota_security.connected=true;ble_ota_security.authenticated=false;
             portEXIT_CRITICAL(&s_security_lock);
             load_owner();
             struct ble_gap_conn_desc connected;
-            bool known=ble_gap_conn_find(s_conn_handle,&connected)==0 && s_owner_valid &&
-                ble_addr_cmp(&s_owner,&connected.peer_id_addr)==0;
+            bool known=ble_gap_conn_find(ble_ota_conn_handle,&connected)==0 && ble_ota_owner_valid &&
+                ble_addr_cmp(&ble_ota_owner,&connected.peer_id_addr)==0;
             bool window_open = pairing_window();
             ESP_LOGI(TAG, "SEC connect conn=%u known=%d owner_valid=%d window=%d",
-                     (unsigned)s_conn_handle, known, s_owner_valid, window_open);
+                     (unsigned)ble_ota_conn_handle, known, ble_ota_owner_valid, window_open);
             if(!known && !window_open) {
                 ESP_LOGW(TAG, "SEC connect rejected: unknown peer and pairing window closed");
-                ble_gap_terminate(s_conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+                ble_gap_terminate(ble_ota_conn_handle,BLE_ERR_REM_USER_CONN_TERM);
                 return 0;
             }
             /* OS displays the passkey input prompt. No application-layer secret. */
-            int security_rc=ble_gap_security_initiate(s_conn_handle);
-            ESP_LOGI(TAG, "SEC security_initiate conn=%u rc=%d", (unsigned)s_conn_handle, security_rc);
+            int security_rc=ble_gap_security_initiate(ble_ota_conn_handle);
+            ESP_LOGI(TAG, "SEC security_initiate conn=%u rc=%d", (unsigned)ble_ota_conn_handle, security_rc);
             if(security_rc!=0 && security_rc!=BLE_HS_EALREADY) {
                 ESP_LOGW(TAG, "SEC connect rejected: security initiation failed rc=%d", security_rc);
-                ble_gap_terminate(s_conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+                ble_gap_terminate(ble_ota_conn_handle,BLE_ERR_REM_USER_CONN_TERM);
                 return 0;
             }
-            ESP_LOGI(TAG, "connected (handle=%d)", s_conn_handle);
+            ESP_LOGI(TAG, "connected (handle=%d)", ble_ota_conn_handle);
             /* 只允许一个连接（CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1），所以这里
                不再重新广播——否则第二个 central 连上来会被控制器拒掉，对端看到的
                是一个莫名的连接失败。不广播 = 设备在扫描列表里消失 = 语义正确。 */
-            ble_ota_tune_conn(s_conn_handle);
+            ble_ota_tune_conn(ble_ota_conn_handle);
         } else {
             ESP_LOGW(TAG, "connect failed (status=%d), re-advertising",
                      event->connect.status);
@@ -852,7 +852,7 @@ static int gap_event_inner(struct ble_gap_event *event, void *arg)
         }
         struct ble_sm_io io={.action=BLE_SM_IOACT_DISP,.passkey=esp_random()%1000000};
         portENTER_CRITICAL(&s_security_lock);
-        s_security.passkey=io.passkey;s_security.passkey_visible=true;
+        ble_ota_security.passkey=io.passkey;ble_ota_security.passkey_visible=true;
         portEXIT_CRITICAL(&s_security_lock);
         int inject_rc = ble_sm_inject_io(event->passkey.conn_handle, &io);
         ESP_LOGI(TAG, "SEC inject_io conn=%u action=%u rc=%d",
@@ -902,12 +902,12 @@ static int gap_event_inner(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnected (reason=%d)", event->disconnect.reason);
-        s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        ble_ota_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         /* 传到一半断线：作废。半个固件留在 flash 里没有意义，而 esp_ota 的 handle
            必须显式关掉，否则会一直占着。 */
         xfer_abort();
-        management_disconnect();
-        if (s_enabled) {
+        ble_ota_management_disconnect();
+        if (ble_ota_enabled) {
             ble_ota_advertise();
         }
         return 0;
@@ -921,7 +921,7 @@ static int gap_event_inner(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_ADV_COMPLETE:
         /* 用的是 BLE_HS_FOREVER，正常不会走到这里；真到了就重新开，否则设备会
            无声无息地从扫描列表里消失。 */
-        if (s_enabled) {
+        if (ble_ota_enabled) {
             ble_ota_advertise();
         }
         return 0;
@@ -933,14 +933,14 @@ static int gap_event_inner(struct ble_gap_event *event, void *arg)
 
 static int gap_event(struct ble_gap_event *event, void *arg)
 {
-    if (!callback_enter()) {
+    if (!ble_ota_callback_enter()) {
         /* stop 尚未完成时可能收到队列内的旧 CONNECT；不能恢复 owner 状态。 */
         if (event->type==BLE_GAP_EVENT_CONNECT && event->connect.status==0)
             ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         return 0;
     }
     int rc=gap_event_inner(event,arg);
-    callback_leave();
+    ble_ota_callback_leave();
     return rc;
 }
 static void ble_ota_advertise(void)
@@ -950,7 +950,7 @@ static void ble_ota_advertise(void)
 
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     fields.name = (uint8_t *)BLE_OTA_DEVICE_NAME;
-    fields.name_len = strlen(BLE_OTA_DEVICE_NAME);
+    fields.name_len = (uint8_t)strlen(BLE_OTA_DEVICE_NAME);
     fields.name_is_complete = 1;
     /* 把 128 位 service UUID 放进广播包：PC 端据此过滤，不必靠名字认设备
        （名字会重，UUID 不会）。加上 flags 和名字刚好塞得进 31 字节。 */
@@ -1003,7 +1003,7 @@ static void on_sync_inner(void)
              addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
 
     load_owner();
-    s_host_synced = true;
+    ble_ota_host_synced = true;
     ble_ota_advertise();
 }
 
@@ -1012,23 +1012,23 @@ static void on_reset_inner(int reason)
     /* 控制器复位：所有连接和 handle 都失效了。协议栈会自己再跑一次 on_sync，
        那时会重新广播，这里只需要把传输作废、状态清干净。 */
     ESP_LOGE(TAG, "host reset (reason=%d)", reason);
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-    s_host_synced = false;
+    ble_ota_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    ble_ota_host_synced = false;
     xfer_abort();
-    management_disconnect();
+    ble_ota_management_disconnect();
 }
 
 static void on_sync(void)
 {
-    if (!callback_enter()) return;
+    if (!ble_ota_callback_enter()) return;
     on_sync_inner();
-    callback_leave();
+    ble_ota_callback_leave();
 }
 static void on_reset(int reason)
 {
-    if (!callback_enter()) return;
+    if (!ble_ota_callback_enter()) return;
     on_reset_inner(reason);
-    callback_leave();
+    ble_ota_callback_leave();
 }
 static struct ble_npl_event s_host_stop_event;
 static struct ble_hs_stop_listener s_host_stop_listener;
@@ -1036,7 +1036,7 @@ static bool s_host_stop_event_ready;
 /* 请求、结果和任务句柄由 s_security_lock 保护；生命周期 API 由调用者串行执行。 */
 static bool s_host_stop_requested, s_host_stop_done;
 static int s_host_stop_result;
-TaskHandle_t s_host_task_handle;
+TaskHandle_t ble_ota_host_task_handle;
 /* 验签需要完整 12 KB 栈，开机即预留内部 DRAM，避免控制器启动后抢连续堆块。
  * 静态缓冲仅在停止方确认旧任务已挂起并删除后才能复用。 */
 _Alignas(16) static DRAM_ATTR StackType_t s_host_stack[NIMBLE_HS_STACK_SIZE / sizeof(StackType_t)];
@@ -1069,7 +1069,7 @@ static void host_stop_event(struct ble_npl_event *event)
     (void)event;
     /* ble_hs_stop 会移除队列里的 callout，只能由该队列的唯一消费者调用。
      * nimble_port_stop 还会等待 host 事件，不能在这里阻塞等待自身。 */
-    s_enabled = false;
+    ble_ota_enabled = false;
     management_tx_reset();
     int rc = ble_hs_stop(&s_host_stop_listener, host_stop_complete, NULL);
     if (rc == BLE_HS_EALREADY) {
@@ -1079,7 +1079,7 @@ static void host_stop_event(struct ble_npl_event *event)
         if (!s_host_stop_done) {
             s_host_stop_requested = false;
             s_host_stop_result = rc;
-            s_enabled = true;
+            ble_ota_enabled = true;
         }
         portEXIT_CRITICAL(&s_security_lock);
     }
@@ -1089,7 +1089,7 @@ static void host_task(void *param)
 {
     (void)param;
     portENTER_CRITICAL(&s_security_lock);
-    s_host_task_handle = xTaskGetCurrentTaskHandle();
+    ble_ota_host_task_handle = xTaskGetCurrentTaskHandle();
     portEXIT_CRITICAL(&s_security_lock);
     /* 与公开 port_run 相同的默认队列分发；停止由上面的异步 listener 完成。 */
     struct ble_npl_eventq *queue = nimble_port_get_dflt_eventq();
@@ -1102,7 +1102,7 @@ static void host_task(void *param)
         if (done) break;
     }
     portENTER_CRITICAL(&s_security_lock);
-    s_host_running = false;
+    ble_ota_host_running = false;
     portEXIT_CRITICAL(&s_security_lock);
     /* 停止方确认实际挂起后删除，避免自删除仍在 IDLE 回收链表时复用 TCB。 */
     vTaskSuspend(NULL);
@@ -1112,39 +1112,39 @@ static esp_err_t deinit_stopped_port(void)
 {
     /* 与 nimble_port_deinit 顺序相同，但保留各成功阶段。
      * controller 关闭失败后不能再次释放已经销毁的 host。 */
-    esp_err_t err = management_tx_deinit();
+    esp_err_t err = ble_ota_management_tx_deinit();
     if (err != ESP_OK) return err;
     if (s_host_stop_event_ready) {
         /* host 已退出或从未创建；停止事件已经消费，且没有其他投递者。 */
         ble_npl_event_deinit(&s_host_stop_event);
         s_host_stop_event_ready = false;
     }
-    if (!s_host_deinitialized) {
+    if (!ble_ota_host_deinitialized) {
         err = esp_nimble_deinit();
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "host deinit failed: %s", esp_err_to_name(err));
             return err;
         }
-        s_host_deinitialized = true;
+        ble_ota_host_deinitialized = true;
     }
 #if CONFIG_BT_CONTROLLER_ENABLED
-    if (!s_controller_disabled) {
+    if (!ble_ota_controller_disabled) {
         err = esp_bt_controller_disable();
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "controller disable failed: %s", esp_err_to_name(err));
             return err;
         }
-        s_controller_disabled = true;
+        ble_ota_controller_disabled = true;
     }
     err = esp_bt_controller_deinit();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "controller deinit failed: %s", esp_err_to_name(err));
         return err;
     }
-    s_controller_disabled = false;
+    ble_ota_controller_disabled = false;
 #endif
-    s_host_deinitialized = false;
-    s_port_stopped = false;
+    ble_ota_host_deinitialized = false;
+    ble_ota_port_stopped = false;
     portENTER_CRITICAL(&s_security_lock);
     s_host_stop_requested = s_host_stop_done = false;
     s_host_stop_result = 0;
@@ -1180,14 +1180,14 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
     portENTER_CRITICAL(&s_security_lock);
     bool stopping = s_host_stop_requested;
     portEXIT_CRITICAL(&s_security_lock);
-    if (stopping && !s_port_stopped) return ESP_ERR_INVALID_STATE;
+    if (stopping && !ble_ota_port_stopped) return ESP_ERR_INVALID_STATE;
     /* 上次初始化成功而任务创建/清理失败时，先完成旧 port 的释放。 */
-    if (s_port_stopped) {
+    if (ble_ota_port_stopped) {
         esp_err_t cleanup_err = deinit_stopped_port();
         if (cleanup_err != ESP_OK) return cleanup_err;
-        s_enabled = false;
+        ble_ota_enabled = false;
     }
-    if (s_enabled) {
+    if (ble_ota_enabled) {
         return ESP_OK;
     }
 
@@ -1204,9 +1204,9 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
     }
 
     for (int i = 0; i < BLE_OTA_TARGET_COUNT; i++) {
-        s_sink_valid[i] = (sinks[i] != NULL);
-        if (s_sink_valid[i]) {
-            s_sinks[i] = *sinks[i];
+        ble_ota_sink_valid[i] = (sinks[i] != NULL);
+        if (ble_ota_sink_valid[i]) {
+            ble_ota_sinks[i] = *sinks[i];
         }
     }
 
@@ -1218,8 +1218,8 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
         return err;
     }
     /* init 失败的回滚由 SDK 完成；只有完整成功后才接管清理所有权。 */
-    s_port_stopped = true;
-    err = management_tx_init();
+    ble_ota_port_stopped = true;
+    err = ble_ota_management_tx_init();
     if (err != ESP_OK) goto fail;
     ble_npl_event_init(&s_host_stop_event, host_stop_event, NULL);
     s_host_stop_event_ready = true;
@@ -1235,13 +1235,13 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
     ble_store_config_init();
 
 
-    int rc = ble_gatts_count_cfg(s_gatt_svcs);
+    int rc = ble_gatts_count_cfg(ble_ota_gatt_svcs);
     if (rc != 0) {
         ESP_LOGE(TAG, "gatts_count_cfg failed (rc=%d)", rc);
         err = ESP_FAIL;
         goto fail;
     }
-    rc = ble_gatts_add_svcs(s_gatt_svcs);
+    rc = ble_gatts_add_svcs(ble_ota_gatt_svcs);
     if (rc != 0) {
         ESP_LOGE(TAG, "gatts_add_svcs failed (rc=%d)", rc);
         err = ESP_FAIL;
@@ -1253,10 +1253,10 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
         ESP_LOGW(TAG, "device_name_set failed (rc=%d)", rc);
     }
 
-    s_enabled = true;
-    s_port_stopped = false;
+    ble_ota_enabled = true;
+    ble_ota_port_stopped = false;
     portENTER_CRITICAL(&s_security_lock);
-    s_host_running = true;
+    ble_ota_host_running = true;
     portEXIT_CRITICAL(&s_security_lock);
     /* 广播仍等控制器 sync 完（on_sync），沿用 SDK 的栈、优先级和核配置。 */
     TaskHandle_t host = xTaskCreateStaticPinnedToCore(host_task, "nimble_host",
@@ -1264,10 +1264,10 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
             s_host_stack, &s_host_tcb, NIMBLE_CORE);
     if (!host) {
         portENTER_CRITICAL(&s_security_lock);
-        s_host_running = false;
+        ble_ota_host_running = false;
         portEXIT_CRITICAL(&s_security_lock);
-        s_enabled = false;
-        s_port_stopped = true;
+        ble_ota_enabled = false;
+        ble_ota_port_stopped = true;
         ESP_LOGE(TAG, "host task allocation failed (%u bytes)",
                  (unsigned)NIMBLE_HS_STACK_SIZE);
         log_start_heap("host task allocation failed");
@@ -1276,25 +1276,25 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
         goto fail;
     }
     portENTER_CRITICAL(&s_security_lock);
-    s_host_task_handle = host;
+    ble_ota_host_task_handle = host;
     portEXIT_CRITICAL(&s_security_lock);
     return ESP_OK;
 
 fail:
     /* 没有 host 任务，不能调用需要事件循环响应的 nimble_port_stop。
-     * 清理失败保留 s_port_stopped，下一次 start/stop 可再次清理。 */
+     * 清理失败保留 ble_ota_port_stopped，下一次 start/stop 可再次清理。 */
     (void)deinit_stopped_port();
     log_start_heap("after failed start cleanup");
-    s_enabled = false;
-    s_host_synced = false;
+    ble_ota_enabled = false;
+    ble_ota_host_synced = false;
     return err;
 }
 
 static esp_err_t stop_host(void)
 {
-    if (s_port_stopped) return ESP_OK;
+    if (ble_ota_port_stopped) return ESP_OK;
     portENTER_CRITICAL(&s_security_lock);
-    if (s_host_task_handle == xTaskGetCurrentTaskHandle()) {
+    if (ble_ota_host_task_handle == xTaskGetCurrentTaskHandle()) {
         portEXIT_CRITICAL(&s_security_lock);
         return ESP_ERR_INVALID_STATE;
     }
@@ -1308,16 +1308,16 @@ static esp_err_t stop_host(void)
     int64_t deadline = esp_timer_get_time() + 5000000;
     for (;;) {
         portENTER_CRITICAL(&s_security_lock);
-        bool running = s_host_running;
+        bool running = ble_ota_host_running;
         bool pending = s_host_stop_requested;
         int result = s_host_stop_result;
-        TaskHandle_t host = s_host_task_handle;
+        TaskHandle_t host = ble_ota_host_task_handle;
         portEXIT_CRITICAL(&s_security_lock);
         /* eSuspended 同时确认任务已从两个核的运行槽退出；此后可同步删除。 */
         if (!running && host && eTaskGetState(host) == eSuspended) {
             vTaskDelete(host);
             portENTER_CRITICAL(&s_security_lock);
-            s_host_task_handle = NULL;
+            ble_ota_host_task_handle = NULL;
             portEXIT_CRITICAL(&s_security_lock);
             break;
         }
@@ -1329,37 +1329,37 @@ static esp_err_t stop_host(void)
         if (esp_timer_get_time() >= deadline) return ESP_ERR_TIMEOUT;
         vTaskDelay(1);
     }
-    s_port_stopped = true;
+    ble_ota_port_stopped = true;
     xfer_abort();
-    management_disconnect();
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-    s_host_synced = false;
+    ble_ota_management_disconnect();
+    ble_ota_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    ble_ota_host_synced = false;
     return ESP_OK;
 }
 
 esp_err_t ble_ota_stop(void)
 {
-    bool was_enabled = s_enabled;
+    bool was_enabled = ble_ota_enabled;
     portENTER_CRITICAL(&s_security_lock);
     bool stopping = s_host_stop_requested;
     portEXIT_CRITICAL(&s_security_lock);
-    if (s_enabled || s_port_stopped || stopping) {
+    if (ble_ota_enabled || ble_ota_port_stopped || stopping) {
         esp_err_t err = stop_host();
         if (err != ESP_OK) return err;
         err = deinit_stopped_port();
         if (err != ESP_OK) {
             /* 未创建 host 的失败启动不能在清理重试时变成已启用。 */
-            s_enabled = was_enabled;
+            ble_ota_enabled = was_enabled;
             return err;
         }
     }
-    s_enabled = false;
-    s_host_synced = false;
-    s_port_stopped = false;
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    ble_ota_enabled = false;
+    ble_ota_host_synced = false;
+    ble_ota_port_stopped = false;
+    ble_ota_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     ble_pairing_store_reset();
     portENTER_CRITICAL(&s_security_lock);
-    s_recovering = s_recovery_cleared = false;
+    ble_ota_recovering = ble_ota_recovery_cleared = false;
     portEXIT_CRITICAL(&s_security_lock);
     ESP_LOGI(TAG, "stopped, radio released");
     return ESP_OK;
@@ -1371,33 +1371,33 @@ esp_err_t ble_ota_pairing_recover(uint32_t duration_ms)
     portENTER_CRITICAL(&s_security_lock);
     /* 回调入口和 START 共用这一道门：不能只凭 UI 上一帧快照判断空闲。
      * stop/clear/restart 失败后保持门关闭，并允许本地用户重试。 */
-    bool allowed = s_recovering || (!s_callbacks && s_enabled && s_host_synced &&
-        s_security.bonded && !s_xfer_active);
-    if (allowed) s_recovering = true;
+    bool allowed = ble_ota_recovering || (!ble_ota_callbacks && ble_ota_enabled && ble_ota_host_synced &&
+        ble_ota_security.bonded && !ble_ota_xfer_active);
+    if (allowed) ble_ota_recovering = true;
     portEXIT_CRITICAL(&s_security_lock);
     if (!allowed) return ESP_ERR_INVALID_STATE;
 
-    if (!s_recovery_cleared) {
+    if (!ble_ota_recovery_cleared) {
         esp_err_t err = stop_host();
         if (err != ESP_OK) return err;
         int rc = ble_pairing_store_clear_peers();
         if (rc) {
-            s_enabled = true; /* 保留本地会话所有权；此时 host 已静止。 */
+            ble_ota_enabled = true; /* 保留本地会话所有权；此时 host 已静止。 */
             ESP_LOGE(TAG, "peer store clear failed (rc=%d)", rc);
             return ESP_FAIL;
         }
-        s_owner_valid = false;
-        memset(&s_owner, 0, sizeof(s_owner));
+        ble_ota_owner_valid = false;
+        memset(&ble_ota_owner, 0, sizeof(ble_ota_owner));
         portENTER_CRITICAL(&s_security_lock);
-        memset(&s_security, 0, sizeof(s_security));
-        s_pairing_until_us = 0;
+        memset(&ble_ota_security, 0, sizeof(ble_ota_security));
+        ble_ota_pairing_until_us = 0;
         portEXIT_CRITICAL(&s_security_lock);
-        s_recovery_cleared = true;
+        ble_ota_recovery_cleared = true;
     }
     ble_ota_sink_t saved[BLE_OTA_TARGET_COUNT];
     const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT] = {0};
     for (int i=0; i<BLE_OTA_TARGET_COUNT; i++) {
-        if (s_sink_valid[i]) { saved[i]=s_sinks[i]; sinks[i]=&saved[i]; }
+        if (ble_ota_sink_valid[i]) { saved[i]=ble_ota_sinks[i]; sinks[i]=&saved[i]; }
     }
     esp_err_t err = ble_ota_stop();
     if (err != ESP_OK) return err;
@@ -1405,7 +1405,7 @@ esp_err_t ble_ota_pairing_recover(uint32_t duration_ms)
     if (err == ESP_OK) err = ble_ota_pairing_open(duration_ms);
     if (err != ESP_OK) {
         portENTER_CRITICAL(&s_security_lock);
-        s_recovering = s_recovery_cleared = true;
+        ble_ota_recovering = ble_ota_recovery_cleared = true;
         portEXIT_CRITICAL(&s_security_lock);
     }
     return err;
@@ -1413,10 +1413,10 @@ esp_err_t ble_ota_pairing_recover(uint32_t duration_ms)
 
 bool ble_ota_is_enabled(void)
 {
-    return s_enabled;
+    return ble_ota_enabled;
 }
 
 bool ble_ota_is_connected(void)
 {
-    return s_conn_handle != BLE_HS_CONN_HANDLE_NONE;
+    return ble_ota_conn_handle != BLE_HS_CONN_HANDLE_NONE;
 }

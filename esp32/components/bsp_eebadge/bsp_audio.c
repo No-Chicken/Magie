@@ -68,10 +68,10 @@ static esp_err_t diag_audio_ready(void)
 {
     ESP_RETURN_ON_ERROR(bsp_audio_init(DIAG_RATE_HZ, DIAG_BITS, DIAG_CHANNELS),
                         TAG, "audio init failed");
-    if (s_sample_rate != DIAG_RATE_HZ || s_bits != DIAG_BITS || s_channels != DIAG_CHANNELS) {
+    if (bsp_audio_sample_rate != DIAG_RATE_HZ || bsp_audio_bits != DIAG_BITS || bsp_audio_channels != DIAG_CHANNELS) {
         ESP_LOGE(TAG, "audio already running at %" PRIu32 " Hz/%u bit/%u ch; "
                       "diagnostics need %d/%d/%d",
-                 s_sample_rate, s_bits, s_channels, DIAG_RATE_HZ, DIAG_BITS, DIAG_CHANNELS);
+                 bsp_audio_sample_rate, bsp_audio_bits, bsp_audio_channels, DIAG_RATE_HZ, DIAG_BITS, DIAG_CHANNELS);
         return ESP_ERR_INVALID_STATE;
     }
     return ESP_OK;
