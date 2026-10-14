@@ -1,10 +1,10 @@
 # 应用大厅与蓝牙安装
 
-当前固件 0.0.7、SDK 0.0.5、TinyRT 0.0.4，版本分别来自各仓 VERSION；Bird v5、Wave v12 来自各应用 app.json。包格式、store 与 BLE schema 均为 1。公开开发钥仅用于开发预览；实际交付与下载以发布附件为准。旧内部包和目录需重建，不能直接复制到当前媒体。
+固件、SDK 与 TinyRT 版本分别以各仓 `VERSION` 为准，应用版本以 `app.json.version` 为准。包格式、store 与 BLE schema 均为 1。公开开发钥仅用于开发预览；实际交付与下载以发布附件为准。
 
 从 `esp32` 目录运行下列命令。固件需先集成 TinyRT 并配置应用签名公钥；不配置公钥时不接受应用安装。核心与 SDK 分别固定在 `tinyrt`、`tinyrt-sdk` Git submodule，Flappy Bird 源码与打包说明见 [SDK 示例](../../tinyrt-sdk/examples/flappy/README.md)。应用业务编译为独立 Wasm 包，不编入宿主固件。
 
-首次人工验收需先部署支持应用大厅、且信任包签名公钥的宿主固件。当前设备运行哪个构建、是否完成恢复，以对应实机报告为准。固件部署与下面的子应用安装是两个步骤；只传 `.trpkg` 不会给旧固件增加 TinyRT。部署完成后，同一 ABI/能力范围内新增或更新子应用无需重刷宿主。完整架构与 UI 入口见 [中间层交接说明](../../../docs/design/2026-10-01-tinyrt-handoff.md)。
+首次人工验收需先部署支持应用大厅、且信任包签名公钥的宿主固件。固件部署与下面的子应用安装是两个步骤；只传 `.trpkg` 不会给旧固件增加 TinyRT。部署完成后，同一 ABI/能力范围内新增或更新子应用无需重刷宿主。完整架构与 UI 入口见 [固件说明](../../README.md)。
 
 ## 拿到包后的人工操作
 
@@ -13,13 +13,13 @@
 第一次准备环境；已初始化子模块时可跳过第二行：
 
 ```powershell
-Set-Location C:\projects\Git_Projects\EEBadge
+Set-Location "<EEBadge 仓库根>"
 git submodule update --init --recursive
 Set-Location esp32
 python -m pip install bleak
 ```
 
-若本机有多个 Python，安装依赖和运行脚本必须使用同一个解释器。本次板测使用 `C:\Python314\python.exe`（Bleak 1.1.1）；可用 `& C:\Python314\python.exe -X utf8 ...` 替换下面的 `python -X utf8 ...`。
+若本机有多个 Python，安装依赖和运行脚本必须使用同一个解释器。
 
 1. 设备进入“应用大厅”，滑到末尾“添加”卡并点击，保持等待接收页面。普通固件 OTA 页不接受子应用包。
 2. 在电脑运行下面的发送命令，把包路径换成收到的文件。只有一个设备广播时会自动选择；发现多个时脚本会要求指定地址，不替用户猜目标。
@@ -28,7 +28,7 @@ python -m pip install bleak
 5. 新安装成功、脚本确认并断连后，设备返回大厅并选中新应用。点击封面启动 Flappy Bird，点击游戏区域或短按 KEY1 起跳；顶部返回或 KEY1 长按结束实例，再次打开应恢复最高分。
 
 ```powershell
-python -X utf8 tools/cli/app.py "C:\Users\kingham\Downloads\my-app.trpkg"
+python -X utf8 tools/cli/app.py "path/to/my-app.trpkg"
 ```
 
 本地已经生成过的 Flappy Bird 包可这样发送；换机器需要按 SDK 示例先生成，因为构建产物未提交 Git：
@@ -43,7 +43,7 @@ python -X utf8 tools/cli/app.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.tr
 
 ```powershell
 python -X utf8 tools/cli/app.py --scan
-python -X utf8 tools/cli/app.py "C:\Users\kingham\Downloads\my-app.trpkg" --address AA:BB:CC:DD:EE:FF
+python -X utf8 tools/cli/app.py "path/to/my-app.trpkg" --address AA:BB:CC:DD:EE:FF
 ```
 
 这里的地址是占位符，应替换为扫描结果。对外统一使用 `.trpkg` 后缀；`.pkg` 仅保留旧文件名兼容，工具仍检查真实包内容。不能把 `.wasm` 或固件 `.bin` 改名冒充包。
@@ -66,8 +66,8 @@ python -X utf8 tools/cli/app.py "C:\Users\kingham\Downloads\my-app.trpkg" --addr
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF storage
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF query "C:\Users\kingham\Downloads\my-app.trpkg"
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall "C:\Users\kingham\Downloads\my-app.trpkg"
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF query "path/to/my-app.trpkg"
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall "path/to/my-app.trpkg"
 ```
 
 查询/卸载命令使用包文件取得完整身份，必须使用**当前已安装版本的那个包**；旧版本包不能匹配已更新版本。高级入口默认不发起配对，首次使用可加 `--pair`。查询和卸载结束后手动取消接收页。
@@ -100,7 +100,7 @@ python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --a
 | 传输中断 | 保留原包，重新打开接收页后重试；当前不支持跨连接按字节续传，脚本会先查询是否其实已经提交 |
 | 已到 100% 但结果不明 | 等待最终 QUERY 结果；若脚本失败，重新打开窗口查询同一包身份，不凭进度条判断安装成功 |
 
-设备与电脑之间实际传的是 BLE GATT；串口控制台仅用于此前自动板测的导航和日志，本流程不需要它。真实手机兼容性仍需单独验收；Wi-Fi 传输已移除。
+设备与电脑之间实际传的是 BLE GATT；本流程不需要串口控制台。真实手机兼容性仍需单独验收；Wi-Fi 传输已移除。
 
 ## 使用流程
 
@@ -145,9 +145,9 @@ python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall path/to/app
 
 ## 游戏与手机管理接口
 
-旧 NES Maze 与其他旧 demo 已从 SDK 删除，历史板测结果仍保留在验收记录中；当前示例为 [Flappy Bird](../../tinyrt-sdk/examples/flappy/README.md) 与 [Wave](../../tinyrt-sdk/examples/wave_sim/README.md)。
+示例为 [Flappy Bird](../../tinyrt-sdk/examples/flappy/README.md) 与 [Wave](../../tinyrt-sdk/examples/wave_sim/README.md)。
 
-手机/PC 可分页列出最多 16 个应用，`storage` 查看 Flash 和 RAM，`info` 查看标题、完整身份、签名 key ID 与权限，`uninstall --app-id` 先读取当前完整身份再删除。网站通过 `(app_id, version, sha256, key_id)` 匹配目录；签名者是否官方由网站受信目录判定，设备不信任自报“官方”标题。手机协议实现见 `app/src/protocol.ts`，当前只验证协议，未验收真实手机。
+手机/PC 可分页列出最多 16 个应用，`storage` 查看 Flash 和 RAM，`info` 查看标题、完整身份、签名 key ID 与权限，`uninstall --app-id` 先读取当前完整身份再删除。网站通过 `(app_id, version, sha256, key_id)` 匹配目录；签名者是否官方由网站受信目录判定，设备不信任自报“官方”标题。手机实现应遵循 [BLE 协议](../../components/ble_ota/BLE_PROTOCOL.md)，真实手机兼容性需单独验收。
 
 ### 格式 1 / AOT 安装与手机协商
 
@@ -209,6 +209,6 @@ python -X utf8 -m unittest discover -s tools/tests -p test_apps_push.py -v
 
 板测使用真实 `apps_push.py` 进程与 Windows BLE。开发固件可开启 `CONFIG_TINYRT_TEST_CONSOLE`：`APP_TEST_HALL/ADD/OPEN` 将动作交给 LVGL 任务，`ADD/OPEN` 执行与按钮相同的回调；`APP_TEST_UI/STATUS/FRAME` 用于观察。串口仅用于测试导航和日志，应用字节走真实蓝牙；这不等于人工手指触摸或摄像头屏幕验收。生产默认关闭该控制台。
 
-`CONFIG_TINYRT_AOT`、`CONFIG_TINYRT_PERFORMANCE`、`CONFIG_TINYRT_TEST_CONSOLE` 当前均默认关闭。性能计数器和测试控制台须在专用验证构建中显式开启；发布构建保持后两者关闭。性能计数器的回调/绘制耗时及 frame 计数不能直接当作屏幕整机 FPS。
+`CONFIG_TINYRT_AOT` 按目标配置；`CONFIG_TINYRT_PERFORMANCE`、`CONFIG_TINYRT_TEST_CONSOLE` 默认关闭。性能计数器和测试控制台须在专用验证构建中显式开启；发布构建保持后两者关闭。性能计数器的回调/绘制耗时及 frame 计数不能直接当作屏幕整机 FPS。
 
 S31 包库总容量小于两个完整 2 MiB 包之和；单包上限不保证最大包可原子更新，需查询实际连续空闲区。分区来源见 [固件布局](../../../README.md#分区布局)。

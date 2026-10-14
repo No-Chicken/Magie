@@ -43,3 +43,6 @@ AGENTS.md
 # Local TinyRT bench config (contains machine-specific paths).
 /sdkconfig.tinyrt
 /sdkconfig.tinyrt.old
+
+**/VALIDATION*.md
+**/HARDWARE_TEST*.md

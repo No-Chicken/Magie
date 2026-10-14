@@ -364,7 +364,7 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 **文档维护**：协议变更时同步更新本文档的「协议演进记录」和相关章节。
 
 
-## TinyRT 管理协议 v1（2026-09-30）
+## TinyRT 管理协议 v1
 
 新增 `5377e414-0c9d-42a7-194b-5e8c71d23a6f`，Write + Notify。
 CTRL/DATA 的旧字节格式保留；所有 target 同受绑定门禁约束。
@@ -418,13 +418,13 @@ flags bit0 表示六项 RAM 指标有效；无效填0，客户端显示未知。
 
 APP_INFO 前8字节为schema:u16、format:u16、execution:u8、fallback:u8、section_bits:u16；随后info72和title64。title为严格UTF-8、NUL+零填充；七个u32从offset144起依次为key_id、abi、permissions、memory_pages、instruction_budget、wasm_size、assets_size；offset172为aot_size，176..247为AOT配置。section_bits bit0=wasm、bit1=aot、bit2=assets、bit3=固定133232字节cover。仅返回验签/Wasm 验证后健康元数据；隔离包返回 VERIFY_FAILED。客户端用 `(app_id, version, whole_sha256, key_id)` 匹配官网/第三方目录，不能将自报标题或 ID 前缀认作官方认证。SDK CLI `storage` / `info --app-id demo.sky-hop` 提供参考。
 
-### 应用大厅接收窗口（2026-10-01）
+### 应用大厅接收窗口
 
 应用服务初始化只加载目录，不开启广播。在“应用大厅”点击 `+` 后注册 target2 专用接收窗口，固件和素材 target 不可用；原 OTA 页面注册 target0/1，不接受应用包。已绑定用户进入应用大厅时可开启只读管理广播。PREPARE和UNINSTALL在只读管理模式需要设备确认；远程安装许可不能扩展成其他应用操作。LAUNCH/STOP仅在用户手动开启的应用接收窗口接受。OTA模式拒绝应用安装/删除。HELLO/LIST/QUERY仍遵守连接认证门禁。
 
 取消、超时或成功确认后关闭应用蓝牙会话。UI 保留独立的安装结果快照，FINISH 后正常断连不会抹掉成功。新简化入口为 `tools/internal/apps_push.py package.trpkg`，底层仍委托上述 SDK 协议；详见 [应用测试与存储边界](../../tools/docs/APPS_TESTING.md)。
 
-### 封面与手机确认扩展（2026-10-02）
+### 封面与手机确认扩展
 
 APP_COVER请求count限制1..206。回复头offset0为schema:u16=1、2为codec:u16=1、4为total:u32=133232、8为offset:u32、12为count:u16、14为reserved:u16=0、16为完整封面段SHA256[32]、48起数据。每段请求均匹配完整identity，客户端顺序组装后验证SHA与TRCOV001尺寸头。传输活跃时拒绝封面读取，避免争用带宽。
 

@@ -1,11 +1,11 @@
 # EEBadge Windows 仿真器
 
-Windows 工程位于 `C:\projects\program\lv_sim_win`，接入 LVGL 9.5.0。显示区域为直径 466 像素的圆屏：保留 466×466 页面坐标，圆外用暗灰色遮罩覆盖并屏蔽点击，边缘抗锯齿。窗口和截图采用相同边界，不修改固件页面。`EEBadge.props` **直接编译本仓库 `components/ui` 的生产源码、字体与翻译表**，没有需要来回同步的 UI 副本。
+Windows 工程位于 `<仿真器工程根>`，接入 LVGL 9.5.0。显示区域为直径 466 像素的圆屏：保留 466×466 页面坐标，圆外用暗灰色遮罩覆盖并屏蔽点击，边缘抗锯齿。窗口和截图采用相同边界，不修改固件页面。`EEBadge.props` **直接编译本仓库 `components/ui` 的生产源码、字体与翻译表**，没有需要来回同步的 UI 副本。
 
 ## 使用
 
 ```powershell
-cd C:\projects\program\lv_sim_win
+Set-Location "<仿真器工程根>"
 .\build-eebadge.ps1                 # 构建并打开交互窗口
 .\build-eebadge.ps1 -NoRun          # 只构建
 .\build-eebadge.ps1 -Capture        # 无窗口导航检查并截图，默认中文
@@ -28,8 +28,8 @@ cd C:\projects\program\lv_sim_win
 
 ## 给另一任务中的 AI
 
-1. 从本目录读取 `README.md` 和固件的 `AGENTS.md`、`components/ui/README.md`。
-2. 直接编辑 `C:\projects\Git_Projects\EEBadge\esp32\components\ui` 的页面、公共组件或字体。不要在 Windows 工程里复制或重写页面。
+1. 从本目录读取 `README.md` 和固件的 `components/ui/README.md`。
+2. 直接编辑 `<EEBadge 仓库根>\esp32\components\ui` 的页面、公共组件或字体。不要在 Windows 工程里复制或重写页面。
 3. 执行 `build-eebadge.ps1 -Capture`，查看目标页面截图，迭代修改。
 4. 回到固件工程使用 `tools\dev\idf.cmd -B build-s31-v2 build` 与 `tests/host/run.cmd` 检查。桌面编译通过不等同于硬件已验证。
 
@@ -47,7 +47,7 @@ cd C:\projects\program\lv_sim_win
 ## 首次接入/移动仓库
 
 ```powershell
-& C:\projects\Git_Projects\EEBadge\esp32\tools\simulator\install.ps1 -SimulatorRoot C:\projects\program\lv_sim_win
+& "<EEBadge 仓库根>\esp32\tools\simulator\install.ps1" -SimulatorRoot "<仿真器工程根>"
 ```
 
 此操作给原 `.vcxproj` 增加一条 `EEBadge.props` 导入，启用缺少的字号和 `LV_USE_SNAPSHOT`，生成独立的 `build-eebadge.ps1`。用户原 `build.ps1` 和原 demo 入口文件保留；构建时排除 demo 入口并采用本目录 `simulator_main.cpp`。属性表设置 C11、UTF-8、Windows 宏隔离和对象内嵌调试信息，避免原构建缓存/PDB 服务造成跨环境失败。首次遇到旧缓存链接失败，可执行原 `build.ps1 -Rebuild -NoRun` 重建生成物。
