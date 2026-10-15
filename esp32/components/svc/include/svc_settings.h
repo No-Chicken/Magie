@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-/** 自动充电屏保：默认开启，关闭仅影响页面导航，设置立即持久化。 */
+/** 自动充电屏保：默认关闭，关闭仅影响页面导航，设置立即持久化。 */
 bool svc_settings_charge_screen_get(void);
 esp_err_t svc_settings_charge_screen_set(bool enabled);
 

@@ -59,7 +59,7 @@ static bool s_volume_dirty;
 static const char *s_language = "en";
 static int32_t s_actions = SVC_ACTIONS_DEFAULT;
 static svc_transfer_channel_t s_transport = SVC_TRANSFER_BLE;
-static bool s_charge_screen = true;
+static bool s_charge_screen = false;
 static int s_lock_timeout = 120;
 
 static bool valid_lock_timeout(int seconds)
@@ -241,7 +241,7 @@ esp_err_t svc_init(void)
     const char *stored_language = "en";
     int32_t stored_actions = SVC_ACTIONS_DEFAULT;
     svc_transfer_channel_t stored_transport = SVC_TRANSFER_BLE;
-    bool stored_charge_screen = true;
+    bool stored_charge_screen = false;
     int stored_lock_timeout = 120;
     nvs_handle_t handle;
     if (nvs_open(SVC_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
@@ -413,7 +413,7 @@ esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel)
 
 bool svc_settings_charge_screen_get(void)
 {
-    if (!svc_settings_ready) return true;
+    if (!svc_settings_ready) return false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool value = s_charge_screen;
     xSemaphoreGive(s_lock);
@@ -481,7 +481,7 @@ esp_err_t svc_settings_reset(void)
         if (err == ESP_OK) err = nvs_set_str(handle, SVC_NVS_KEY_LANGUAGE, "en");
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, SVC_ACTIONS_DEFAULT);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_TRANSPORT, SVC_TRANSFER_BLE);
-        if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, 1);
+        if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, 0);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_LOCK_TIMEOUT, 120);
         if (err == ESP_OK) err = nvs_commit(handle);
         nvs_close(handle);
@@ -492,7 +492,7 @@ esp_err_t svc_settings_reset(void)
         s_language = "en";
         s_actions = SVC_ACTIONS_DEFAULT;
         s_transport = SVC_TRANSFER_BLE;
-        s_charge_screen = true;
+        s_charge_screen = false;
         s_lock_timeout = 120;
         s_brightness_dirty = s_volume_dirty = false;
     }

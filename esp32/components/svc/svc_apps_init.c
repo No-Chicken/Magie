@@ -5,6 +5,7 @@
 #include "esp_pthread.h"
 #include "esp_timer.h"
 #include "svc_apps_audio.h"
+#include "bsp_haptic.h"
 #include "svc_apps_recovery.h"
 #include "tinyrt_port.h"
 #include "tinyrt_trust.h"
@@ -35,6 +36,18 @@ static uint64_t perf_clock(void *ctx) { (void)ctx;return (uint64_t)esp_timer_get
 static uint32_t now(void *c) {
     (void)c;
     return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static tinyrt_status_t haptic_result(esp_err_t err) {
+    return err==ESP_OK ? TINYRT_OK : err==ESP_ERR_NOT_SUPPORTED ? TINYRT_BUSY : TINYRT_IO_ERROR;
+}
+static tinyrt_status_t haptic_pulse(void *ctx,uint32_t strength,uint32_t duration_ms) {
+    (void)ctx;
+    return haptic_result(bsp_haptic_pulse((uint8_t)strength,duration_ms));
+}
+static tinyrt_status_t haptic_stop(void *ctx) {
+    (void)ctx;
+    return haptic_result(bsp_haptic_stop());
 }
 
 bool svc_apps_worker_bootstrap(void) {
@@ -72,6 +85,14 @@ bool svc_apps_worker_bootstrap(void) {
         if(svc_apps_audio_init(&audio)==TINYRT_OK)
             e=tinyrt_manager_set_audio(svc_apps_manager,&audio);
         else ESP_LOGW(TAG,"audio unavailable; application sound will be skipped");
+    }
+    if (e == TINYRT_OK) {
+        esp_err_t err=bsp_haptic_init();
+        if (err==ESP_OK) {
+            tinyrt_manager_haptic_t haptic={NULL,haptic_pulse,haptic_stop};
+            e=tinyrt_manager_set_haptic(svc_apps_manager,&haptic);
+        } else if (err!=ESP_ERR_NOT_SUPPORTED)
+            ESP_LOGW(TAG,"haptic unavailable: %s",esp_err_to_name(err));
     }
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
     svc_apps_snapshot.ready = e == TINYRT_OK;

@@ -130,6 +130,8 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 **新增业务任务**：`components/app/tasks/task_<foo>.c`，用事件总线或快照与 UI 通信，在 `app_start()` 中启动并加入 CMake 源列表。
 
+充电屏保在首次启动和恢复出厂设置后默认关闭；已保存的用户设置优先。TinyRT 马达接口为 `haptic_pulse(strength, duration_ms)` / `haptic_stop()`，需 HAPTIC 权限；S31 支持，S3 返回不支持。接口参数与应用示例见 [SDK 说明](tinyrt-sdk/README.md#马达反馈)。
+
 ## 约定
 
 - **命名**：`bsp_*` 板级 API；`svc_*` 服务；`app_*` / `task_*` 业务层；`ui_page_*` / `ui_menu_*` 页面；`lv_lib_*` 自研 LVGL 工具库（不用裸 `lv_`，避免误认作官方 API）。

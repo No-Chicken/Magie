@@ -1,5 +1,6 @@
 #include "svc_apps_state.h"
 #include "svc_apps_audio.h"
+#include "bsp_haptic.h"
 #include "svc_apps_recovery.h"
 #include "esp_pthread.h"
 #include "pthread.h"
@@ -23,6 +24,10 @@ static int failure;
 
 
 
+esp_err_t bsp_haptic_init(void) { return ESP_OK; }
+esp_err_t bsp_haptic_pulse(uint8_t strength,uint32_t duration_ms) { CHECK(strength&&duration_ms);return ESP_OK; }
+esp_err_t bsp_haptic_stop(void) { return ESP_OK; }
+tinyrt_status_t tinyrt_manager_set_haptic(tinyrt_manager_t *m,const tinyrt_manager_haptic_t *haptic) { CHECK(m&&haptic&&haptic->pulse&&haptic->stop);return TINYRT_OK; }
 tinyrt_status_t svc_apps_audio_init(tinyrt_manager_audio_t *audio) { memset(audio,0,sizeof(*audio));return TINYRT_OK; }
 tinyrt_status_t tinyrt_manager_set_audio(tinyrt_manager_t *m,const tinyrt_manager_audio_t *audio) { CHECK(m&&audio);return TINYRT_OK; }
 

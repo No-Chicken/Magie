@@ -34,7 +34,9 @@ int main(void)
     CHECK(svc_settings_reset()==ESP_OK);
     reboot_service(); CHECK(svc_settings_lock_timeout_get()==120);
     CHECK(svc_init()==ESP_OK);
-    CHECK(svc_settings_charge_screen_get());
+    CHECK(!svc_settings_charge_screen_get());
+    CHECK(svc_settings_charge_screen_set(true)==ESP_OK);
+    reboot_service(); CHECK(svc_settings_charge_screen_get());
     CHECK(svc_settings_charge_screen_set(false)==ESP_OK);
     reboot_service(); CHECK(!svc_settings_charge_screen_get());
     int charge_commits=commits;
@@ -45,9 +47,9 @@ int main(void)
         CHECK(!svc_settings_charge_screen_get());
     }
     open_error=set_error=commit_error=0;
-    stored_charge_screen=99; reboot_service(); CHECK(svc_settings_charge_screen_get());
+    stored_charge_screen=99; reboot_service(); CHECK(!svc_settings_charge_screen_get());
     CHECK(svc_settings_charge_screen_set(false)==ESP_OK);
-    CHECK(svc_settings_reset()==ESP_OK && svc_settings_charge_screen_get());
+    CHECK(svc_settings_reset()==ESP_OK && !svc_settings_charge_screen_get());
     stored_brightness=37; stored_volume=64; reboot_service();
 
     CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
@@ -194,7 +196,7 @@ int main(void)
     svc_settings_ready=false;
     CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
     CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_ERR_INVALID_STATE);
-    CHECK(svc_settings_charge_screen_get());
+    CHECK(!svc_settings_charge_screen_get());
     CHECK(svc_settings_charge_screen_set(false)==ESP_ERR_INVALID_STATE);
     CHECK(svc_settings_language_set("zh")==ESP_ERR_INVALID_STATE);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
