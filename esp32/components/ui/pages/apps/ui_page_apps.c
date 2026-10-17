@@ -19,12 +19,15 @@
 typedef struct {
     uint32_t session, sequence, failed_at;
     lv_draw_buf_t *buffer;
-    lv_obj_t *canvas, *message, *compatibility, *back;
+    lv_obj_t *canvas, *message, *compatibility;
     tinyrt_draw_command_t *commands;
     uint32_t command_count, command_capacity;
     int32_t width, height;
     int32_t pointer_x,pointer_y;
-    bool pointer_down, native_valid, direct, back_pressed;
+    bool pointer_down, native_valid, direct, edge_claimed;
+    int edge;
+    lv_point_t press;
+    uint32_t press_tick;
 } app_view_t;
 static app_view_t *s_view;
 static lv_timer_t *s_timer;
@@ -50,7 +53,7 @@ static void return_to_list(void)
 static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame)
 {
     if (!frame->count || frame->count > TINYRT_FRAME_MAX_COMMANDS) return;
-    if(ui_app_present_frame(v->canvas,v->back,frame,v->width,v->height,!v->direct)) {
+    if(ui_app_present_frame(v->canvas,frame,v->width,v->height,!v->direct)) {
         v->direct=true;v->native_valid=false;return;
     }
     if(v->direct) {ui_app_present_stop(v->canvas);v->native_valid=false;v->direct=false;}
@@ -92,13 +95,6 @@ static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame)
     app_perf_sample(APP_PERF_CACHE_COPY,copy_started,(uint32_t)size);
     v->command_count = frame->count;
 }
-static void back_clicked(lv_event_t *e)
-{
-    (void)e;
-    if (!s_view || lv_display_get_screen_loading(NULL)) return;
-    /* destroy() posts stop to the worker; guest code never owns navigation. */
-    return_to_list();
-}
 static void frame_tick(lv_timer_t *timer)
 {
     (void)timer;
@@ -137,10 +133,6 @@ static void frame_tick(lv_timer_t *timer)
         } else if (lv_tick_elaps(v->failed_at) >= 1600) return_to_list();
         return;
     }
-    bool back_pressed=lv_obj_has_state(v->back,LV_STATE_PRESSED);
-    if(back_pressed!=v->back_pressed) {
-        v->back_pressed=back_pressed;v->sequence=0;v->direct=false;
-    }
     /* 静止应用也要及时将弹窗送回系统合成；重新获取最近帧恢复底图。 */
     if(v->direct) {
 #ifdef ESP_PLATFORM
@@ -156,7 +148,7 @@ static void frame_tick(lv_timer_t *timer)
         lv_obj_t *screen=lv_obj_get_parent(v->canvas);
         for(uint32_t i=0;i<lv_obj_get_child_count(screen);i++) {
             lv_obj_t *child=lv_obj_get_child(screen,(int32_t)i);
-            if(child!=v->canvas && child!=v->back && !lv_obj_has_flag(child,LV_OBJ_FLAG_HIDDEN)) {
+            if(child!=v->canvas && !lv_obj_has_flag(child,LV_OBJ_FLAG_HIDDEN)) {
                 ui_app_present_stop(v->canvas);v->direct=false;v->native_valid=false;v->sequence=0;
             }
         }
@@ -179,7 +171,7 @@ static void touched(lv_event_t *e)
     lv_event_code_t code=lv_event_get_code(e);
     if(code==LV_EVENT_PRESS_LOST){
         if(s_view->pointer_down)(void)svc_apps_input(s_view->session,5,0,0);
-        s_view->pointer_down=false;return;
+        s_view->pointer_down=false;s_view->edge=0;s_view->edge_claimed=false;return;
     }
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
@@ -191,7 +183,32 @@ static void touched(lv_event_t *e)
     bool inside=x>=0&&y>=0&&x<s_view->width&&y<s_view->height;
     if(!inside){
         if(s_view->pointer_down)(void)svc_apps_input(s_view->session,5,0,0);
-        s_view->pointer_down=false;return;
+        s_view->pointer_down=false;s_view->edge=0;s_view->edge_claimed=false;return;
+    }
+    /* 边缘首触先保留，确认不是返回后才交给 Guest，避免游戏先误触。 */
+    if(code==LV_EVENT_PRESSED) {
+        s_view->press=point;s_view->press_tick=lv_tick_get();
+        s_view->edge=ui_back_edge(s_view->canvas,&point);
+        s_view->edge_claimed=false;
+        if(s_view->edge)return;
+    } else if(s_view->edge) {
+        int dx=point.x-s_view->press.x,dy=point.y-s_view->press.y;
+        int inward=dx*s_view->edge;
+        if(inward>=12 && LV_ABS(dx)>LV_ABS(dy)*2)s_view->edge_claimed=true;
+        if(code==LV_EVENT_RELEASED) {
+            bool back=s_view->edge_claimed && inward>=64 && LV_ABS(dx)>LV_ABS(dy)*2;
+            bool claimed=s_view->edge_claimed;
+            s_view->edge=0;s_view->edge_claimed=false;
+            if(back){return_to_list();return;}
+            if(claimed)return;
+        } else if(s_view->edge_claimed)return;
+        else if(LV_ABS(dx)<12 && LV_ABS(dy)<12 && lv_tick_elaps(s_view->press_tick)<120)return;
+        /* 普通边缘点击、纵向拖动或静止按住 120 ms 后补交按下。
+         * 一旦交给 Guest，本次触摸不再参与返回，长按也能继续计时。 */
+        s_view->edge=0;
+        if(svc_apps_input(s_view->session,3,s_view->press.x-area.x1,s_view->press.y-area.y1)!=ESP_OK)return;
+        s_view->pointer_down=true;
+        s_view->pointer_x=s_view->press.x-area.x1;s_view->pointer_y=s_view->press.y-area.y1;
     }
     int32_t kind;
     if(code==LV_EVENT_PRESSED){s_view->pointer_down=true;kind=3;}
@@ -240,27 +257,6 @@ static void build(lv_obj_t *screen)
     lv_obj_align(v->compatibility,LV_ALIGN_TOP_MID,0,76);
     lv_obj_remove_flag(v->compatibility,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(v->compatibility,LV_OBJ_FLAG_HIDDEN);
-    /* Persistent host-owned escape route, wholly inside the round display.
-     * A guest cannot cover this object or receive its pointer release. */
-    lv_obj_t *back = lv_button_create(screen);
-    v->back=back;
-    lv_obj_remove_style_all(back);
-    lv_obj_set_size(back,60,48);
-    lv_obj_align(back,LV_ALIGN_TOP_MID,0,26);
-    lv_obj_set_style_radius(back,24,0);
-    lv_obj_set_style_bg_color(back,lv_color_hex(0x252525),0);
-    lv_obj_set_style_bg_opa(back,LV_OPA_COVER,0);
-    lv_obj_set_style_bg_color(back,lv_color_hex(0x4a4a4a),LV_STATE_PRESSED);
-    lv_obj_remove_flag(back,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(back,back_clicked,LV_EVENT_CLICKED,NULL);
-    static const lv_point_precise_t points[] = {{15,0},{5,10},{15,20}};
-    lv_obj_t *arrow = lv_line_create(back);
-    lv_line_set_points(arrow,points,3);
-    lv_obj_set_style_line_width(arrow,3,0);
-    lv_obj_set_style_line_color(arrow,lv_color_white(),0);
-    lv_obj_set_style_line_rounded(arrow,true,0);
-    lv_obj_center(arrow);
-    lv_obj_remove_flag(arrow,LV_OBJ_FLAG_CLICKABLE);
     s_view=v;
     /* Ready events drive normal frames; bounded fallback also handles status
      * changes and a full event queue after the last produced frame. */
@@ -310,7 +306,7 @@ void ui_page_apps_show_session(uint32_t session)
          * reset sequence, and accept only the new generation from now on. */
         svc_apps_stop(s_view->session);
         s_view->session=session;s_view->sequence=0;s_view->failed_at=0;
-        s_view->pointer_down=false;
+        s_view->pointer_down=false;s_view->edge=0;s_view->edge_claimed=false;
         s_view->command_count=0;
         lv_canvas_fill_bg(s_view->canvas,lv_color_black(),LV_OPA_COVER);
         s_view->native_valid=false;

@@ -107,3 +107,15 @@ void ui_retranslate(lv_obj_t *root)
         ui_retranslate(child);
     }
 }
+
+int ui_back_edge(lv_obj_t *root, const lv_point_t *point)
+{
+    if (!root || !point) return 0;
+    lv_area_t area; lv_obj_get_coords(root, &area);
+    int radius=LV_MIN(lv_obj_get_width(root),lv_obj_get_height(root))/2;
+    int x=point->x-area.x1-lv_obj_get_width(root)/2;
+    int y=point->y-area.y1-lv_obj_get_height(root)/2;
+    int inner=LV_MAX(0,radius-48), radius2=x*x+y*y;
+    if (LV_ABS(x)<LV_ABS(y) || radius2<inner*inner || radius2>radius*radius) return 0;
+    return x<0 ? 1 : -1;
+}

@@ -27,19 +27,11 @@ static char captured_text[32768];
 static size_t sent_len,largest_write;
 static unsigned writes,zero_writes,short_writes,driver_capacity=256,touches;
 static bool always_zero;
-static unsigned log_busy;
-static bool stdio_held;
-int fake_console_ftrylockfile(FILE *stream) {
-    CHECK(stream==stdout && !stdio_held);
-    if(log_busy) { log_busy--;return -1; }
-    stdio_held=true;return 0;
-}
-void fake_console_funlockfile(FILE *stream) { CHECK(stream==stdout && stdio_held);stdio_held=false; }
 static tinyrt_frame_t fixture_frame;
 static svc_apps_snapshot_t fixture_snapshot;
 static uint32_t configured_tx;
 int64_t esp_timer_get_time(void) { return now_us; }
-void vTaskDelay(unsigned ticks) { CHECK(!held_locks && !stdio_held && ticks>0);now_us+=(int64_t)ticks*1000; }
+void vTaskDelay(unsigned ticks) { CHECK(!held_locks && ticks>0);now_us+=(int64_t)ticks*1000; }
 void vTaskDelete(void *p) { (void)p; }
 int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,void *out)
 { (void)fn;(void)name;(void)stack;(void)arg;(void)priority;(void)out;return 1; }
@@ -66,7 +58,7 @@ int usb_serial_jtag_read_bytes(void *p,unsigned len,unsigned timeout)
 { (void)p;(void)len;(void)timeout;return 0; }
 int usb_serial_jtag_write_bytes(const void *data,size_t len,unsigned timeout)
 {
-    CHECK(!held_locks && !log_busy && timeout==0 && len<=driver_capacity);
+    CHECK(!held_locks && timeout==0 && len<=driver_capacity);
     writes++;if(len>largest_write)largest_write=len;
     if(always_zero || zero_writes) { if(zero_writes)zero_writes--;return 0; }
     if(short_writes) { short_writes--;len=len>3?3:len; }
@@ -147,9 +139,9 @@ int main(void)
     }
     fprintf(stderr,"PASS exact DIRECT and 8/16/32 SCRATCH controls reject malformed values\n");
     svc_apps_test_start();
-    clear_output();log_busy=3;
+    clear_output();
     svc_apps_test_command("APP_TEST_BACK",&fixture_frame,&fixture_snapshot);
-    CHECK(now_us==3000 && writes==1 && !stdio_held);
+    CHECK(now_us==0 && writes==1);
     svc_apps_test_tx_retries=0;
     clear_output();zero_writes=2;short_writes=2;
     svc_apps_test_command("APP_TEST_TOUCH 1 2",&fixture_frame,&fixture_snapshot);

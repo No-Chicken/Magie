@@ -79,6 +79,9 @@ void ui_disable_transition(lv_obj_t *obj, lv_style_selector_t selector);
  */
 void ui_retranslate(lv_obj_t *root);
 
+/* 圆屏左右外侧 48 px：向内方向为左 +1、右 -1，其余为 0。 */
+int ui_back_edge(lv_obj_t *root, const lv_point_t *point);
+
 #ifdef __cplusplus
 }
 #endif

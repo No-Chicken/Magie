@@ -4,7 +4,6 @@
 #include "bsp_display.h"
 #include "app_perf.h"
 #include <string.h>
-#include "src/core/lv_obj_draw_private.h"
 
 #if defined(ESP_PLATFORM) || defined(UI_APP_PRESENT_TEST)
 static lv_obj_t *owner;
@@ -14,29 +13,6 @@ static bool visible_children(lv_obj_t *root)
     for(uint32_t i=0;i<lv_obj_get_child_count(root);i++)
         if(!lv_obj_has_flag(lv_obj_get_child(root,(int32_t)i),LV_OBJ_FLAG_HIDDEN))return true;
     return false;
-}
-static void draw_back(lv_display_t *display,lv_obj_t *back,uint16_t *pixels,
-                       uint32_t width,uint32_t stride,uint32_t x,uint32_t y,
-                       uint32_t region_width,uint32_t rows)
-{
-    lv_area_t coords;lv_obj_get_coords(back,&coords);
-    int32_t extra=lv_obj_get_ext_draw_size(back);
-    if(coords.x2+extra<(int32_t)x || coords.x1-extra>=(int32_t)(x+region_width) ||
-       coords.y2+extra<(int32_t)y || coords.y1-extra>=(int32_t)(y+rows))return;
-    lv_draw_buf_t buf;
-    lv_draw_buf_init(&buf,width,rows,LV_COLOR_FORMAT_RGB565,stride,pixels,stride*rows);
-    lv_layer_t layer;lv_layer_init(&layer);
-    layer.draw_buf=&buf;layer.color_format=LV_COLOR_FORMAT_RGB565;
-    layer.buf_area=(lv_area_t){0,(int32_t)y,(int32_t)width-1,(int32_t)(y+rows)-1};
-    layer._clip_area=(lv_area_t){(int32_t)x,(int32_t)y,(int32_t)(x+region_width)-1,(int32_t)(y+rows)-1};
-    layer.phy_clip_area=layer._clip_area;
-    lv_obj_redraw(&layer,back);layer.all_tasks_added=true;
-    while(layer.draw_task_head){
-        lv_draw_dispatch_wait_for_request();
-        if(!lv_draw_dispatch_layer(display,&layer)){
-            lv_draw_wait_for_finish();lv_draw_dispatch_request();
-        }
-    }
 }
 /* 圆内每行的范围取条带中最宽的一行，再向外对齐偶数列。
  * 覆盖全部可见像素；条带包络略多画圆外像素，不依赖浮点或 sqrt。 */
@@ -109,10 +85,10 @@ void ui_app_present_stop(lv_obj_t *canvas)
         if(bsp_display_direct_end(owner_display)==ESP_OK) {owner=NULL;owner_display=NULL;}
     }
 }
-bool ui_app_present_frame(lv_obj_t *canvas,lv_obj_t *back,const tinyrt_frame_t *frame,
+bool ui_app_present_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
                           int32_t width,int32_t height,bool force_full)
 {
-    if(!canvas || !back || !frame || width<=0 || height<=0 || (width&1) || (height&1))return false;
+    if(!canvas || !frame || width<=0 || height<=0 || (width&1) || (height&1))return false;
     lv_display_t *display=lv_obj_get_display(canvas);
     if(!bsp_display_direct_enabled_get() || !frame->gfx_bytes || frame->gfx_flags || !frame->count ||
        frame->commands[0].kind!=TINYRT_DRAW_RASTER ||
@@ -124,7 +100,7 @@ bool ui_app_present_frame(lv_obj_t *canvas,lv_obj_t *back,const tinyrt_frame_t *
     lv_obj_t *screen=lv_obj_get_parent(canvas);
     for(uint32_t i=0;i<lv_obj_get_child_count(screen);i++) {
         lv_obj_t *child=lv_obj_get_child(screen,(int32_t)i);
-        if(child!=canvas && child!=back && !lv_obj_has_flag(child,LV_OBJ_FLAG_HIDDEN)) {
+        if(child!=canvas && !lv_obj_has_flag(child,LV_OBJ_FLAG_HIDDEN)) {
             ui_app_present_stop(canvas);return false;
         }
     }
@@ -181,7 +157,6 @@ bool ui_app_present_frame(lv_obj_t *canvas,lv_obj_t *back,const tinyrt_frame_t *
         if(!ui_app_draw_native_prepared_region(&prepared,pixels,stride/2,
                                       (uint32_t)x0,(uint32_t)y,columns,count,display)) {ok=false;break;}
         int64_t phase=app_perf_now();core_us+=phase-started;
-        draw_back(display,back,pixels,(uint32_t)width,stride,(uint32_t)x0,(uint32_t)y,columns,count);
         int64_t packed=app_perf_now();hud_us+=packed-phase;
         /* LVGL 字形层有行对齐要求；面板窗口需要紧凑像素。向前压紧只移除
          * 每行 padding，不覆盖尚未读取的下一行。 */
@@ -208,10 +183,10 @@ bool ui_app_present_frame(lv_obj_t *canvas,lv_obj_t *back,const tinyrt_frame_t *
     return ok;
 }
 #else
-bool ui_app_present_frame(lv_obj_t *canvas,lv_obj_t *back,const tinyrt_frame_t *frame,
+bool ui_app_present_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
                           int32_t width,int32_t height,bool force_full)
 {
-    (void)canvas;(void)back;(void)frame;(void)width;(void)height;(void)force_full;
+    (void)canvas;(void)frame;(void)width;(void)height;(void)force_full;
     return false;
 }
 void ui_app_present_stop(lv_obj_t *canvas) { (void)canvas; }

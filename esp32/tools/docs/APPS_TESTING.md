@@ -25,7 +25,7 @@ python -m pip install bleak pyserial
 2. 在电脑运行下面的发送命令，把包路径换成收到的文件。只有一个设备广播时会自动选择；发现多个时脚本会要求指定地址，不替用户猜目标。
 3. 首次配对时，等待终端提示，再输入设备显示的六位码并回车。后续同一绑定电脑通常无需再次输入。请使用普通交互式 PowerShell 窗口。
 4. 等待终端最终输出 `"result": "installed"` 或 `"result": "already-installed"`。`PROGRESS` 到 100% 只代表字节传完；设备还须完成签名、Wasm 和目录检查，脚本再 QUERY 核对 app ID、版本、整包摘要与大小。
-5. 新安装成功、脚本确认并断连后，设备返回大厅并选中新应用。点击封面启动 Flappy Bird，点击游戏区域或短按 KEY1 起跳；顶部返回或 KEY1 长按结束实例，再次打开应恢复最高分。
+5. 新安装成功、脚本确认并断连后，设备返回大厅并选中新应用。点击封面启动 Flappy Bird，点击游戏区域起跳；边缘侧滑或 KEY1 短按结束实例，再次打开应恢复最高分。
 
 ```powershell
 python -X utf8 tools/cli/app.py "path/to/my-app.trpkg"
@@ -37,7 +37,7 @@ python -X utf8 tools/cli/app.py "path/to/my-app.trpkg"
 python -X utf8 tools/cli/app.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
 ```
 
-进入 Flappy Bird 后点击游戏区域或短按 KEY1 起跳，穿过管道得分，碰撞后点击橙色 OK 重开。最高分保存，并播放飞行、过关、碰撞和下落音效。退出使用宿主顶部返回或 KEY1 长按。
+进入 Flappy Bird 后点击游戏区域起跳，穿过管道得分，碰撞后点击橙色 OK 重开。最高分保存，并播放飞行、过关、碰撞和下落音效。退出使用边缘侧滑或 KEY1 短按。
 
 需要指定设备时：
 
@@ -107,7 +107,7 @@ python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --a
 1. 在吧唧菜单打开“应用大厅”（沿用原游戏图标），滑到末尾“添加”卡并点击；空目录时中央就是“添加”卡。
 2. 页面开启专用于应用包的蓝牙接收窗口。首次连接按设备显示的六位码完成系统配对；已绑定电脑直接连接。
 3. 电脑发送签名包。进度到 100% 后仍须等待验签、Wasm 检查和目录提交，成功后返回大厅。
-4. 左右滑动中央卡片选择应用，点击运行；应用顶部返回按钮或未被Guest订阅的KEY短按结束实例并返回大厅；订阅KEY1的游戏保留长按Host返回。
+4. 左右滑动中央卡片选择应用，点击运行；应用左右边缘侧滑或未被 Guest 订阅的 KEY1 短按结束实例并返回大厅；订阅 KEY1 的游戏保留长按 Host 返回。
 
 ```powershell
 python -m pip install bleak pyserial

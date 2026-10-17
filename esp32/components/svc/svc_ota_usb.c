@@ -5,21 +5,23 @@
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
-#include <stdio.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define HEADER_SIZE 14U
 #define FRAME_MAX (HEADER_SIZE+OTA_WIRE_MAX+4U)
+static const char *TAG="ota_usb";
 static SemaphoreHandle_t lock;
-static bool enabled;
+static atomic_bool enabled;
 static uint8_t *buffer;
 static size_t used;
-static int64_t last_byte,frame_started;
+static int64_t last_byte,frame_started,disconnected_since;
 static svc_ota_wire_t wire={.channel=SVC_TRANSFER_USB};
 static portMUX_TYPE init_lock=portMUX_INITIALIZER_UNLOCKED;
 #if !CONFIG_TINYRT_TEST_CONSOLE
@@ -44,7 +46,7 @@ int svc_ota_usb_console_read(void *data,uint32_t length,uint32_t wait) {
     xSemaphoreGive(lock);return n;
 }
 
-/* 一次提交整个确认帧，并与 stdout 的日志写入互斥。 */
+/* 驱动一次入队整帧，日志不能插入帧内。不要持接收锁等待 stdio 全局锁。 */
 static void reply(uint8_t type,uint32_t sequence,const uint8_t *payload,size_t length) {
     uint8_t frame[HEADER_SIZE+4+254+4];
     memcpy(frame,"EEOT",4);frame[4]=1;frame[5]=type|0x80;
@@ -53,11 +55,7 @@ static void reply(uint8_t type,uint32_t sequence,const uint8_t *payload,size_t l
     svc_ota_wire_put(frame+HEADER_SIZE+length,esp_rom_crc32_le(0,frame+4,HEADER_SIZE-4+length));
     int64_t deadline=esp_timer_get_time()+1000000;
     while(esp_timer_get_time()<deadline) {
-        int sent=0;
-        if(ftrylockfile(stdout)==0) {
-            sent=usb_serial_jtag_write_bytes(frame,HEADER_SIZE+length+4,0);
-            funlockfile(stdout);
-        }
+        int sent=usb_serial_jtag_write_bytes(frame,HEADER_SIZE+length+4,0);
         if(sent==(int)(HEADER_SIZE+length+4)) return;
         /* 驱动只接受整个缓冲区或零；异常短写放弃，由客户端重试。 */
         if(sent!=0) return;
@@ -114,13 +112,14 @@ static void parse(void) {
     }
 }
 bool svc_ota_usb_poll(void) {
-    if(!lock) return false;
+    if(!lock || !atomic_load(&enabled)) return false;
     xSemaphoreTake(lock,portMAX_DELAY);
     if(!enabled) {xSemaphoreGive(lock);return false;}
     int64_t now=esp_timer_get_time();
     if(used && (now-last_byte>5000000 || now-frame_started>10000000)) {
+        ESP_LOGW(TAG,"partial frame timeout: used=%u offset=%lu",(unsigned)used,(unsigned long)wire.offset);
+        /* 丢弃半帧后允许发送端重试；会话仅由独立的 45 秒超时终止。 */
         used=0;
-        if(wire.state==1) svc_ota_wire_reset(&wire);
     }
     uint8_t incoming[256];
     int n=usb_serial_jtag_read_bytes(incoming,sizeof(incoming),pdMS_TO_TICKS(10));
@@ -133,8 +132,15 @@ bool svc_ota_usb_poll(void) {
             parse();
         }
     }
-    if(!usb_serial_jtag_is_connected()) {
-        if(wire.state==1) {svc_ota_wire_reset(&wire);used=0;}
+    /* SOF 检测可能短暂误报；持续断开且没有数据 1 秒才结束会话。 */
+    now=esp_timer_get_time();
+    if(n>0 || usb_serial_jtag_is_connected()) disconnected_since=0;
+    else if(!disconnected_since) disconnected_since=now;
+    else if(now-disconnected_since>=1000000) {
+        if(wire.state==1) {
+            ESP_LOGW(TAG,"USB disconnected: offset=%lu buffered=%u",(unsigned long)wire.offset,(unsigned)used);
+            svc_ota_wire_reset(&wire);used=0;
+        }
         svc_transfer_disconnected(SVC_TRANSFER_USB);
     }
     svc_transfer_expire();
@@ -162,7 +168,7 @@ esp_err_t svc_ota_usb_start(void) {
         if(err!=ESP_OK) goto done;
         usb_serial_jtag_vfs_use_driver();
     }
-    svc_ota_wire_reset(&wire);used=0;
+    svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
     enabled=true;
 #if !CONFIG_TINYRT_TEST_CONSOLE
     /* FINISH 同步执行 RSA 验签，沿用 BLE host 已验证的 12 KiB 栈预算。 */
@@ -175,9 +181,11 @@ done:
 }
 esp_err_t svc_ota_usb_stop(void) {
     if(!lock) return ESP_OK;
+    /* 先关轮询入口，避免接收任务在另一核反复抢回锁，饿死等待退出的 UI。 */
+    atomic_store(&enabled,false);
     /* 与 poll 共用锁：返回时已经没有正在写入的请求。 */
     xSemaphoreTake(lock,portMAX_DELAY);
-    enabled=false;svc_ota_wire_reset(&wire);used=0;
+    enabled=false;svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
     free(buffer);buffer=NULL;
     xSemaphoreGive(lock);return ESP_OK;
 }

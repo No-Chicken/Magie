@@ -176,13 +176,7 @@ static const ui_menu_view_t *current(void)
 /* 圆屏左右 45 度弧段，首触点在外侧 48 px 内才交给返回手势。 */
 int ui_menu_host_back_edge(const lv_point_t *point)
 {
-    if (!s_host || !point) return 0;
-    lv_area_t area;
-    lv_obj_get_coords(s_host, &area);
-    int x=point->x-area.x1-233, y=point->y-area.y1-233;
-    int radius2=x*x+y*y;
-    if (abs(x)<abs(y) || radius2<(233-48)*(233-48) || radius2>233*233) return 0;
-    return x<0 ? 1 : -1;
+    return ui_back_edge(s_host, point);
 }
 
 static void pointer_cb(lv_event_t *e)

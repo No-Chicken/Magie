@@ -48,13 +48,7 @@ bool svc_apps_test_diagnostic_reply(const char *format, ...) {
         /* IDF queues the complete buffer or returns zero. One submission keeps
          * each record contiguous even while ESP_LOG writes individual bytes.
          * Handle positive short writes defensively without repeating the prefix. */
-        int written = 0;
-        /* Do not split an ordinary stdout log. Neither waiting for its stream
-         * lock nor waiting for USB progress holds that lock. */
-        if (ftrylockfile(stdout) == 0) {
-            written = usb_serial_jtag_write_bytes(output + sent, length - sent, 0);
-            funlockfile(stdout);
-        }
+        int written = usb_serial_jtag_write_bytes(output + sent, length - sent, 0);
         if (written < 0 || (size_t)written > length - sent) break;
         sent += (size_t)written;
         if (sent == length) return true;

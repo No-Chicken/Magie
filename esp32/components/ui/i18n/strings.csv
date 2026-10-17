@@ -167,8 +167,8 @@ WAIT_APPS,Send application,等待发送应用,アプリ送信待ち,앱 전송 �
 DONE_FIRMWARE,Firmware updated,固件升级完成,更新完了,펌웨어 업데이트 완료
 DONE_IMAGES,Resources received,资源传输完成,素材転送完了,리소스 전송 완료
 RECEIVE_CONNECTED,Bluetooth connected; send file,蓝牙已连接，请发送文件,接続済み。ファイルを送信,블루투스 연결됨. 파일을 보내세요
-RECEIVE_BOUND,Waiting for paired device; USB ready,等待已配对设备连接；USB 可发送,登録済み機器の接続待ち。USB 使用可,등록된 기기 연결 대기. USB 사용 가능
-RECEIVE_UNBOUND,USB ready; pair to use Bluetooth,USB 可发送；蓝牙未配对，请配对,USB 使用可。Bluetooth は登録が必要,USB 사용 가능. 블루투스 등록 필요
+RECEIVE_BOUND,Waiting for paired device,等待已配对设备连接,登録済み機器の接続待ち,등록된 기기 연결 대기
+RECEIVE_UNBOUND,No paired device; pair to connect,尚未配对，请先配对,未登録です。機器を登録してください,등록된 기기가 없습니다. 기기를 등록하세요
 PAIR_TITLE,Pair,配对,ペアリング,페어링
 PAIR_AGAIN,Pair again,重配对,再ペアリング,다시 페어링
 PAIR_BEGIN,Start pairing,开始配对,登録開始,페어링 시작

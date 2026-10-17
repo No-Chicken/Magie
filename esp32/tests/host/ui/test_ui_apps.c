@@ -136,6 +136,19 @@ static void test_app_bitmap_damage(void)
     unsigned presses=simulator_apps_input_count(3),releases=simulator_apps_input_count(1);
     test_pointer_tap(233,220);advance(100,false);
     CHECK(simulator_apps_input_count(3)==presses+1&&simulator_apps_input_count(1)==releases+1);
+    /* The former host button area now belongs to the application. */
+    test_pointer_tap(233,50);advance(100,false);expect_page("app");
+    CHECK(simulator_apps_input_count(3)==presses+2&&simulator_apps_input_count(1)==releases+2);
+    /* Edge taps still work; short claimed swipes cancel without a Guest tap. */
+    unsigned edge_presses=simulator_apps_input_count(3),edge_releases=simulator_apps_input_count(1);
+    test_pointer_tap(450,233);advance(100,false);expect_page("app");
+    CHECK(simulator_apps_input_count(3)==edge_presses+1&&simulator_apps_input_count(1)==edge_releases+1);
+    test_pointer_swipe(450,420,233);advance(100,false);expect_page("app");
+    CHECK(simulator_apps_input_count(3)==edge_presses+1&&simulator_apps_input_count(1)==edge_releases+1);
+    test_pointer_down(450,233);advance(500,false);expect_page("app");
+    CHECK(simulator_apps_input_count(3)==edge_presses+2); /* Hold reaches Guest before release. */
+    test_pointer_up(450,233);advance(100,false);
+    CHECK(simulator_apps_input_count(1)==edge_releases+2);
     unsigned moves=simulator_apps_input_count(4);
     test_pointer_swipe(170,270,220);advance(100,false);expect_page("app");
     CHECK(simulator_apps_input_count(4)>moves);
@@ -161,12 +174,17 @@ static void test_app_bitmap_damage(void)
     CHECK(!memcmp(actual->data,expected->data,466u*actual->header.stride));
     /* A new session clears the same live canvas; matching commands from the
      * previous session must not suppress its first complete frame. */
+    test_pointer_down(450,233); /* Pending old-session edge gesture. */
     CHECK(svc_apps_launch(&state.apps[0].app.id,&session)==ESP_OK);
+    unsigned replacement_presses=simulator_apps_input_count(3);
     test_poll_ui();advance(100,false);expect_page("app");
+    CHECK(simulator_apps_input_count(3)==replacement_presses);
+    test_pointer_up(340,233);advance(100,false);expect_page("app");
+    CHECK(simulator_apps_input_count(3)==replacement_presses);
     CHECK(!memcmp(actual->data,expected->data,466u*actual->header.stride));
     lv_display_remove_event_cb_with_user_data(lv_display_get_default(),app_flush_area,&stats);
     lv_obj_delete(reference);lv_draw_buf_destroy(expected);
-    test_pointer_tap(233,50);advance(300,true);expect_page("apps");
+    test_pointer_swipe(450,340,233);advance(300,true);expect_page("apps");
     simulator_apps_frame_set(NULL);
     puts("PASS bitmap-only damage, overlays, changed controls/image position and session replacement match full redraw");
 }
@@ -432,7 +450,7 @@ void test_apps_hall(void)
     test_pointer_swipe(160,285,235);advance(300,false);
     CHECK(has_text(lv_screen_active(),"Flappy Bird") && simulator_apps_launch_count()==launches);
     test_pointer_tap(233,235);advance(900,true);expect_page("app");
-    test_pointer_tap(233,50);advance(500,true);expect_page("apps");
+    test_pointer_swipe(450,340,233);advance(500,true);expect_page("apps");
     open_add_card();advance(500,false);expect_page("app_install");
     memset(&rx,0,sizeof(rx));rx.listening=true;rx.state=SVC_APPS_RECEIVE_WAITING;
     svc_apps_connection_t connection={.bonded=true,.connected=true,.authenticated=true};
@@ -573,7 +591,7 @@ void test_apps_idle_charge(void)
         expect_app_input_frame(session,stops);
         test_dispatch_charger(false,false);
         expect_app_input_frame(session,stops);
-        test_pointer_tap(233,50);advance(500,true);
+        test_pointer_swipe(450,340,233);advance(500,true);
         expect_page("apps");
         CHECK(svc_apps_snapshot_get(&snapshot)==ESP_OK && snapshot.state==SVC_APPS_READY && !snapshot.session);
         CHECK(simulator_apps_launch_count()==launches);
@@ -603,7 +621,7 @@ void test_apps_idle_charge(void)
         simulator_apps_state_set(SVC_APPS_RUNNING);test_poll_ui();advance(500,true);
         expect_app_input_frame(session,stops);
         test_dispatch_charger(false,false);expect_running(session,stops);
-        test_pointer_tap(233,50);advance(500,true);expect_page("apps");
+        test_pointer_swipe(450,340,233);advance(500,true);expect_page("apps");
         CHECK(simulator_apps_stop_count()==stops+1);
     }
     puts("PASS charge edges preserve session/canvas CRC, input changes frames; READY/STARTING/animated pending launches survive");
@@ -646,7 +664,7 @@ void test_apps_idle_charge(void)
         test_poll_ui(); advance(300,true);
         expect_page("app");
         unsigned stops=simulator_apps_stop_count(), touches=simulator_apps_counter();
-        if (i%2==0) test_pointer_tap(233,50);
+        if (i%2==0) test_pointer_swipe(i%4==0?450:16,i%4==0?340:126,233);
         else {
             test_dispatch_button(0);
             /* The event-loop task has a small stack: it must only enqueue.
@@ -680,7 +698,7 @@ void test_apps_idle_charge(void)
             test_poll_ui();advance(350,true);expect_page("app");
             snprintf(path,sizeof(path),"%s/%s.bmp",frames,names[i]);
             test_round_snapshot(path);
-            test_pointer_tap(233,50);advance(300,true);expect_page("apps");
+            test_pointer_swipe(450,340,233);advance(300,true);expect_page("apps");
         }
         simulator_apps_frame_set(NULL);
         puts("PASS actual guest frames captured with production renderer and host return on round 466 aperture");

@@ -29,7 +29,6 @@ static bool s_drawn_bonded, s_drawn_authenticated;
 static esp_err_t s_drawn_error;
 static bool s_drawn_firmware, s_drawn_total_known;
 static uint32_t s_drawn_passkey;
-static svc_transfer_channel_t s_drawn_transport;
 static int s_angle;
 static const char *s_target_icon;
 static uint32_t s_target_color;
@@ -146,7 +145,7 @@ static void draw(ui_transfer_status_t st)
         st.err == s_drawn_error && st.firmware == s_drawn_firmware &&
         (st.total != 0) == s_drawn_total_known &&
         connection.bonded==s_drawn_bonded && connection.authenticated==s_drawn_authenticated &&
-        st.passkey == s_drawn_passkey && st.transport == s_drawn_transport) return;
+        st.passkey == s_drawn_passkey) return;
     s_drawn_state = st.state;
     s_drawn_percent = percent;
     s_drawn_error = st.err;
@@ -154,7 +153,6 @@ static void draw(ui_transfer_status_t st)
     s_drawn_total_known = st.total != 0;
     s_drawn_bonded=connection.bonded;s_drawn_authenticated=connection.authenticated;
     s_drawn_passkey = st.passkey;
-    s_drawn_transport = st.transport;
     const char *icon = UI_ICON_SEARCH;
     lv_i18n_key_t text = s_firmware?LV_I18N_WAIT_FIRMWARE:LV_I18N_WAIT_IMAGES;
     uint32_t color = 0xFFFFFF;
@@ -210,7 +208,7 @@ static void draw(ui_transfer_status_t st)
         lv_label_set_text(s_detail,_(connection.authenticated?LV_I18N_RECEIVE_CONNECTED:
             connection.bonded?LV_I18N_RECEIVE_BOUND:LV_I18N_RECEIVE_UNBOUND));
         lv_label_set_text(lv_obj_get_child(s_pair_button,0),_(connection.bonded?LV_I18N_PAIR_AGAIN:LV_I18N_PAIR_TITLE));
-    } else lv_label_set_text(s_detail,st.transport==SVC_TRANSFER_USB?"USB":"BLE");
+    } else lv_label_set_text(s_detail,"");
     bool pair=(waiting && st.state!=UI_TRANSFER_PAIRING) || st.state==UI_TRANSFER_FAILED;
     if(st.state==UI_TRANSFER_FAILED) lv_label_set_text(lv_obj_get_child(s_pair_button,0),_(LV_I18N_TRANSFER_RETRY));
     if(pair) lv_obj_remove_flag(s_pair_button,LV_OBJ_FLAG_HIDDEN);
