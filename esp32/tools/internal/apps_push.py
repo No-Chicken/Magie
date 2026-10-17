@@ -21,6 +21,8 @@ def parse_args(argv=None):
     parser.add_argument('--pin', help='six-digit display PIN; normally entered interactively when requested')
     parser.add_argument('--timeout', type=float, default=30)
     parser.add_argument('--fragment', type=int, default=20, help='BLE write size; 20 supports MTU 23')
+    parser.add_argument('--transport',choices=('auto','ble','usb'),default='auto')
+    parser.add_argument('--port',help='USB 串口')
     args = parser.parse_args(argv)
     if not args.scan and not args.package:
         parser.error('package is required unless --scan is used')
@@ -53,10 +55,19 @@ async def select_address(address):
 
 
 async def send(args):
+    from ota_transport import resolve_transport, USBApplicationLink
+    if not args.scan:
+        data=Path(args.package).read_bytes()
+        client.protocol.package_info(data)
+    args.transport,args.port=await asyncio.to_thread(resolve_transport,args.transport,args.port,args.address,scan=args.scan)
+    if args.transport=='usb' and not args.scan:
+        result=await client.protocol.install(lambda:USBApplicationLink(args.port),data,
+            lambda count,total:print(f'已传 {count}/{total} 字节',flush=True))
+        print('设备已确认安装：'+result)
+        return
     if not args.scan:
         # Fail locally before scanning or pairing. The badge independently checks
         # the signature, authorization and package contents before committing.
-        client.protocol.package_info(Path(args.package).read_bytes())
         args.address = await select_address(args.address)
         print(f'发送至 {args.address}；请保持吧唧接收页面打开。', flush=True)
     await client.run(args)

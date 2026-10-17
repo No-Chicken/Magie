@@ -141,7 +141,7 @@ async def resolve_address(address: str | None) -> str:
         return address
     found = await scan()
     if not found:
-        sys.exit("没找到设备。请打开菜单的「升级与传图」，或点击快捷栏蓝牙按钮。")
+        sys.exit("没找到设备。请打开对应的接收页；首次连接请先在「设置 → 蓝牙配对」完成配对。")
     if len(found) > 1:
         print("找到多个，用 --address 指定一个：")
         for device, _ in found:

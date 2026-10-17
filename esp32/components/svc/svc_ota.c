@@ -1,6 +1,6 @@
 #include "svc_ota.h"
 #include "svc_ota_transport.h"
-#include "svc_settings.h"
+#include "svc_transfer_internal.h"
 #include "svc_assets_internal.h"
 #include "svc_apps_internal.h"
 #include "svc_apps.h"
@@ -68,7 +68,7 @@ esp_err_t svc_ota_session_begin(svc_transfer_channel_t channel, uint32_t total, 
     if (!s_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_operation, portMAX_DELAY);
     esp_err_t err = ESP_ERR_INVALID_STATE;
-    if (!s_accepting || channel != s_transport || s_handle || s_state == SVC_OTA_STATE_SUCCESS) goto done;
+    if (!s_accepting || s_handle || s_state == SVC_OTA_STATE_SUCCESS) goto done;
     if (!total && channel != SVC_TRANSFER_BLE) {err = ESP_ERR_INVALID_SIZE; goto done;}
     const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
     if (!target || target == esp_ota_get_running_partition()) {err = ESP_ERR_NOT_FOUND; goto done;}
@@ -77,6 +77,7 @@ esp_err_t svc_ota_session_begin(svc_transfer_channel_t channel, uint32_t total, 
     uint32_t next;
     do {next = esp_random();} while (!next || next == s_session);
     s_session = next; s_last_length = 0;
+    s_transport=channel;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_started_us = esp_timer_get_time(); s_received = 0; s_total = total;
     s_state = SVC_OTA_STATE_RECEIVING; s_err = ESP_OK;
@@ -126,7 +127,7 @@ esp_err_t svc_ota_session_finish(svc_transfer_channel_t channel, uint32_t sessio
     if (!owns_session(channel, session)) goto done;
     if (s_state == SVC_OTA_STATE_SUCCESS) {err = ESP_OK; goto done;}
     if (!s_handle || !s_target) goto done;
-    if (!s_received || (s_total && s_received != s_total)) {err = ESP_ERR_INVALID_SIZE; goto done;}
+    if (!s_received || (s_total && s_received != s_total)) {err = ESP_ERR_INVALID_SIZE; handle_discard(); state_set(SVC_OTA_STATE_FAILED,err); goto done;}
     const esp_partition_t *target = s_target;
     esp_ota_handle_t handle = s_handle;
     s_handle = 0; s_target = NULL;
@@ -188,13 +189,13 @@ void svc_ota_transport_connected(svc_transfer_channel_t channel, bool connected)
 }
 
 static esp_err_t sink_begin(void *ctx, uint32_t total)
-{ (void)ctx; return svc_ota_session_begin(SVC_TRANSFER_BLE, total, &s_ble_session); }
+{ (void)ctx; return svc_ota_session_begin(svc_transfer_channel(), total, &s_ble_session); }
 static esp_err_t sink_write(void *ctx, const void *data, size_t len)
-{ (void)ctx; return svc_ota_session_write(SVC_TRANSFER_BLE, s_ble_session, s_received, data, len); }
+{ (void)ctx; return svc_ota_session_write(svc_transfer_channel(), s_ble_session, s_received, data, len); }
 static esp_err_t sink_finish(void *ctx)
-{ (void)ctx; return svc_ota_session_finish(SVC_TRANSFER_BLE, s_ble_session); }
+{ (void)ctx; return svc_ota_session_finish(svc_transfer_channel(), s_ble_session); }
 static void sink_abort(void *ctx)
-{ (void)ctx; svc_ota_session_abort(SVC_TRANSFER_BLE, s_ble_session); }
+{ (void)ctx; svc_ota_session_fail(svc_transfer_channel(), s_ble_session, ESP_ERR_TIMEOUT); }
 static const ble_ota_sink_t s_sink = {.begin=sink_begin,.write=sink_write,.finish=sink_finish,.abort=sink_abort};
 
 esp_err_t svc_ota_mark_valid(void)
@@ -210,14 +211,13 @@ esp_err_t svc_ota_mark_valid(void)
     return err;
 }
 
-esp_err_t svc_ota_enable(void)
+esp_err_t svc_ota_enable(bool firmware)
 {
     if (svc_apps_owns_ble()) return ESP_ERR_INVALID_STATE;
     esp_err_t err = svc_apps_management_close();
     if (err != ESP_OK) return err;
     if (!ensure_ready()) return ESP_ERR_NO_MEM;
-    svc_transfer_channel_t channel = svc_settings_transfer_get();
-    if (!svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
+    svc_transfer_channel_t channel = SVC_TRANSFER_BLE;
     xSemaphoreTake(s_lifecycle, portMAX_DELAY);
     xSemaphoreTake(s_operation, portMAX_DELAY);
     if (s_active) {
@@ -230,20 +230,11 @@ esp_err_t svc_ota_enable(void)
     xSemaphoreGive(s_lock);
     s_accepting = true; s_session = s_ble_session = 0;
     xSemaphoreGive(s_operation);
-    if (channel == SVC_TRANSFER_USB) err = svc_ota_usb_start();
-    else {
-        const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT] = {
-            [BLE_OTA_TARGET_APP]=&s_sink, [BLE_OTA_TARGET_ASSET]=svc_assets_sink(),
-            [BLE_OTA_TARGET_PACKAGE]=NULL
-        };
-        err = sinks[BLE_OTA_TARGET_ASSET] ? ble_ota_start(sinks) : ESP_ERR_NO_MEM;
-        if (err == ESP_OK) {
-            ble_ota_security_status_t security;
-            ble_ota_security_status_get(&security);
-            if (!security.bonded) err = ble_ota_pairing_open(120000);
-            if (err != ESP_OK) ble_ota_stop();
-        }
-    }
+    const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT] = {0};
+    if (firmware) sinks[BLE_OTA_TARGET_APP]=&s_sink;
+    else sinks[BLE_OTA_TARGET_ASSET]=svc_assets_sink();
+    err = !firmware && !sinks[BLE_OTA_TARGET_ASSET] ? ESP_ERR_NO_MEM : svc_transfer_open(sinks);
+    if (err==ESP_OK) err=svc_ota_usb_start();
     if (err != ESP_OK) {
         xSemaphoreTake(s_operation, portMAX_DELAY);
         s_accepting = false;
@@ -257,6 +248,12 @@ done:
     return err;
 }
 
+esp_err_t svc_ota_close_idle(void)
+{
+    esp_err_t err=svc_transfer_close_idle();
+    return err==ESP_OK?svc_ota_disable():err;
+}
+
 esp_err_t svc_ota_disable(void)
 {
     if (svc_apps_owns_ble()) return ESP_OK;
@@ -265,8 +262,8 @@ esp_err_t svc_ota_disable(void)
     xSemaphoreTake(s_operation, portMAX_DELAY);
     s_accepting = false;
     xSemaphoreGive(s_operation);
-    esp_err_t err = s_transport == SVC_TRANSFER_USB ? svc_ota_usb_stop() :
-                    ble_ota_stop();
+    esp_err_t err = svc_ota_usb_stop();
+    if (err==ESP_OK) err=svc_transfer_close();
     xSemaphoreTake(s_operation, portMAX_DELAY);
     handle_discard();
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -287,13 +284,14 @@ esp_err_t svc_ota_status_get(svc_ota_status_t *out)
     if (!s_ready) return ESP_OK;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     out->state=s_state; out->started_us=s_started_us; out->received=s_received;
-    out->total=s_total; out->err=s_err; out->transport=s_transport; out->connected=s_connected;
+    out->total=s_total; out->err=s_err; out->transport=svc_transfer_channel(); out->connected=s_connected;
     bool active = s_active;
     xSemaphoreGive(s_lock);
     if (out->transport == SVC_TRANSFER_BLE && active) {
         out->connected = ble_ota_is_connected();
         ble_ota_security_status_t security;
         ble_ota_security_status_get(&security);
+        out->connected=security.authenticated; out->bonded=security.bonded;
         out->pairing_open=security.pairing_open; out->passkey_visible=security.passkey_visible; out->passkey=security.passkey;
     }
     return ESP_OK;

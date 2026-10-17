@@ -9,10 +9,8 @@ typedef struct {
     void (*notify)(int, const void *);
     bool busy;
     bool block_swipe;
-    /* 列表页：左右滑退一级，固定横杠下拉回 Home；竖向留给列表。 */
+    /* 左右边缘向内滑退一级，固定横杠下拉回 Home；中间留给内容。 */
     bool horizontal_back;
-    /* 大厅的横向手势用于选卡；从任意区域下滑返回菜单。 */
-    bool downward_back;
 } ui_menu_view_t;
 
 /* 全部接口在 LVGL 任务或 display lock 下调用。只有活动 View 保留 widget。 */
@@ -30,3 +28,6 @@ bool ui_menu_host_busy(void);
 bool ui_menu_host_active(void);
 /* 子页优先返回；true 表示本次按键已消费，调用者不能再收起抽屉。 */
 bool ui_menu_host_back(void);
+
+/* 返回向内的方向：左边缘 +1，右边缘 -1，中间 0。 */
+int ui_menu_host_back_edge(const lv_point_t *point);

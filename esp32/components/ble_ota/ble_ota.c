@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "ble_ota.h"
 #include "ble_ota_internal.h"
 #include "tinyrt_transport.h"
@@ -85,6 +86,8 @@ static int64_t  s_stat_wall_start;
 static uint32_t s_stat_retries;
 
 static void ble_ota_advertise(void);
+static atomic_bool s_advertising_paused;
+static struct ble_npl_event s_advertising_event;
 static const ble_uuid128_t s_mgmt_uuid = BLE_UUID128_INIT(
     0x6f,0x3a,0xd2,0x71,0x8c,0x5e,0x4b,0x19,0xa7,0x42,0x9d,0x0c,0x14,0xe4,0x77,0x53);
 uint16_t ble_ota_mgmt_val_handle;
@@ -945,6 +948,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 }
 static void ble_ota_advertise(void)
 {
+    if(atomic_load(&s_advertising_paused)) return;
     struct ble_hs_adv_fields fields;
     memset(&fields, 0, sizeof(fields));
 
@@ -976,6 +980,22 @@ static void ble_ota_advertise(void)
         return;
     }
     ESP_LOGI(TAG, "advertising as \"%s\"", BLE_OTA_DEVICE_NAME);
+}
+
+static void advertising_event(struct ble_npl_event *event)
+{
+    (void)event;
+    if(!ble_ota_callback_enter()) return;
+    if(atomic_load(&s_advertising_paused)) (void)ble_gap_adv_stop();
+    else if(ble_ota_host_synced && ble_ota_conn_handle==BLE_HS_CONN_HANDLE_NONE) ble_ota_advertise();
+    ble_ota_callback_leave();
+}
+void ble_ota_pause_advertising(bool paused)
+{
+    if(!ble_ota_callback_enter()) return;
+    atomic_store(&s_advertising_paused,paused);
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(),&s_advertising_event);
+    ble_ota_callback_leave();
 }
 
 /* ---------------- 协议栈生命周期 ---------------- */
@@ -1116,6 +1136,8 @@ static esp_err_t deinit_stopped_port(void)
     if (err != ESP_OK) return err;
     if (s_host_stop_event_ready) {
         /* host 已退出或从未创建；停止事件已经消费，且没有其他投递者。 */
+        ble_npl_eventq_remove(nimble_port_get_dflt_eventq(),&s_advertising_event);
+        ble_npl_event_deinit(&s_advertising_event);
         ble_npl_event_deinit(&s_host_stop_event);
         s_host_stop_event_ready = false;
     }
@@ -1160,7 +1182,7 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
     }
     /* 校验在拷之前一次做完：一格缺回调就整个拒绝，而不是拷一半然后在
        某个 target 上运行时才炸。 */
-    bool any = false;
+    /* 配对页允许全部为空：只开放认证，不接受任何数据目标。 */
     for (int i = 0; i < BLE_OTA_TARGET_COUNT; i++) {
         const ble_ota_sink_t *s = sinks[i];
         if (s == NULL) {
@@ -1171,11 +1193,6 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
             ESP_LOGE(TAG, "sink %d has missing callbacks", i);
             return ESP_ERR_INVALID_ARG;
         }
-        any = true;
-    }
-    if (!any) {
-        ESP_LOGE(TAG, "no sink registered");
-        return ESP_ERR_INVALID_ARG;
     }
     portENTER_CRITICAL(&s_security_lock);
     bool stopping = s_host_stop_requested;
@@ -1222,6 +1239,8 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
     err = ble_ota_management_tx_init();
     if (err != ESP_OK) goto fail;
     ble_npl_event_init(&s_host_stop_event, host_stop_event, NULL);
+    atomic_store(&s_advertising_paused,false);
+    ble_npl_event_init(&s_advertising_event,advertising_event,NULL);
     s_host_stop_event_ready = true;
 
     ble_hs_cfg.reset_cb = on_reset;

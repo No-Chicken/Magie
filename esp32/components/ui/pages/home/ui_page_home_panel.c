@@ -36,11 +36,10 @@
 /* 电量 label 由快照驱动更新；电量图标要按档位和充电状态换字形/颜色。滑块在打开面板时同步，以反映其它页面恢复的默认值。 */
 static lv_obj_t   *s_battery_label;
 static lv_obj_t   *s_battery_icon;
-static lv_obj_t   *s_transfer_icon;
 static lv_obj_t   *s_brightness_slider;
 static lv_obj_t   *s_volume_slider;
 static lv_timer_t *s_charge_timer;
-static void (*s_open_transfer)(void);
+static void (*s_open_settings)(void);
 
 /* 最近一次已知的电量与充电状态。两者从不同通道来（百分比走快照轮询，充电走
    APP_EVT_CHARGING_CHANGED 广播），而图标要同时看这两个值才能定，所以必须各存
@@ -158,10 +157,10 @@ static void volume_cb(lv_event_t *e)
 }
 
 /* 面板通过回调请求导航，具体入口由 Home 装配。 */
-static void transfer_cb(lv_event_t *e)
+static void settings_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_open_transfer) s_open_transfer();
+    if (s_open_settings) s_open_settings();
 }
 
 static void power_cb(lv_event_t *e)
@@ -261,7 +260,7 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
     if (!content) {
         return NULL;
     }
-    s_open_transfer = open_transfer;
+    s_open_settings = open_transfer;
 
     lv_obj_t *glass = lv_obj_create(content);
     lv_obj_set_size(glass, PANEL_SIZE, PANEL_SIZE);
@@ -276,9 +275,8 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
 
     /* checkable 先关掉：它现在是个导航按钮，按下去是翻页而不是开关。留着 checked
        态会在回到主页时显示成「蓝牙开着」，而那时射频其实是关的。 */
-    lv_obj_t *transfer = make_icon_button(glass, BTN_TRANSFER_Y,
-        svc_settings_transfer_get() == SVC_TRANSFER_USB ? UI_ICON_USB : UI_ICON_BLUETOOTH, transfer_cb, false);
-    s_transfer_icon = lv_obj_get_child(transfer, 0);
+    make_icon_button(glass, BTN_TRANSFER_Y,
+        UI_ICON_SETTINGS, settings_cb, false);
     make_icon_button(glass, BTN_POWER_Y, UI_ICON_POWER, power_cb, false);
 
     s_brightness_slider = make_slider(glass, SLIDER_BRIGHT_X, 5, 100,
@@ -368,14 +366,11 @@ void ui_page_home_panel_sync_settings(void)
     if (s_volume_slider)
         lv_slider_set_value(s_volume_slider, svc_settings_volume_get(), LV_ANIM_OFF);
     volume_icon_refresh();
-    if (s_transfer_icon)
-        lv_label_set_text(s_transfer_icon,
-            svc_settings_transfer_get() == SVC_TRANSFER_USB ? UI_ICON_USB : UI_ICON_BLUETOOTH);
 }
 
 void ui_page_home_panel_reset(void)
 {
-    s_open_transfer = NULL;
+    s_open_settings = NULL;
     /* 定时器不属于 screen，LVGL 不会跟着 screen 一起回收它，必须手删，否则
        下一次建面板会再起一个，回调还会去写已经被销毁的 label。 */
     if (s_charge_timer) {
@@ -388,7 +383,6 @@ void ui_page_home_panel_reset(void)
     s_battery_label = NULL;
     s_battery_rendered = false;
     s_battery_icon = NULL;
-    s_transfer_icon = NULL;
     s_brightness_slider = NULL;
     s_volume_slider = NULL;
 }

@@ -25,13 +25,10 @@ OTA_RECEIVING,Receiving,接收中,受信中,수신 중
 OTA_SUCCESS,Update complete,升级完成,更新完了,업데이트 완료
 OTA_FAILED,Update failed,升级失败,更新失敗,업데이트 실패
 OTA_REBOOT,Restart now,立即重启,今すぐ再起動,지금 다시 시작
-MENU_HOME,Home,主图,ホーム,홈
 MENU_GAMES,App Hall,应用大厅,アプリ広場,앱 보관함
 MENU_WEATHER,Weather,天气,天気,날씨
-MENU_TRANSFER,Transfer,升级与传图,更新と転送,업데이트 및 전송
 MENU_SOON,Coming soon,即将推出,準備中,준비 중
 TRANSFER_SEARCH,Bluetooth searching...,蓝牙搜索中...,Bluetooth検索中...,블루투스 검색 중...
-TRANSFER_SEARCH_TIMEOUT,Search timed out,搜索超时,検索タイムアウト,검색 시간 초과
 TRANSFER_CONNECTED,Connected,已连接,接続済み,연결됨
 TRANSFER_FIRMWARE,Updating firmware,固件升级中,ファーム更新中,펌웨어 업데이트 중
 TRANSFER_ASSET,Receiving assets,资源传输中,素材転送中,리소스 수신 중
@@ -91,7 +88,7 @@ SETTINGS_RESET,Factory reset,恢复出厂设置,設定をリセット,설정 초
 SETTINGS_CURRENT,Current,当前,現在,현재
 SETTINGS_SAVE_FAILED,Could not save,保存失败，请重试,保存できませんでした,저장 실패. 다시 시도하세요
 SETTINGS_RESET_TITLE,Reset settings?,恢复出厂设置？,設定をリセット？,설정을 초기화할까요?
-SETTINGS_RESET_DETAIL,"Reset settings and controls. Keep images.","恢复设置和交互映射
+SETTINGS_RESET_DETAIL,Reset settings and controls. Keep images.,"恢复设置和交互映射
 保留已存图片","設定と操作を初期化
 画像は保持します","설정과 조작 초기화
 이미지는 유지합니다"
@@ -155,8 +152,6 @@ INTERACTION_CLEAR,Clear bindings,清空操作绑定,割り当てを解除,할당
 INTERACTION_CLEAR_TITLE,Clear all bindings?,清空所有绑定？,全割り当てを解除？,모든 할당을 지울까요?
 INTERACTION_CLEAR_DETAIL,All three gestures will become unbound,三个手势将全部设为未绑定,3つの操作を未割り当てにします,세 동작을 모두 미지정으로 설정합니다
 INTERACTION_CLEAR_CONFIRM,Clear,清空,解除,지우기
-SETTINGS_TRANSPORT,Transfer channel,传输通道,転送チャネル,전송 채널
-TRANSFER_USB_WAIT,USB searching...,USB 搜索中...,USB検索中...,USB 검색 중...
 TRANSFER_SENDER_CONNECTED,Sender connected,发送端已连接,送信側と接続,송신자 연결됨
 TRANSFER_FIRMWARE_ONLY,Firmware .bin only,仅支持固件 .bin,ファーム .bin のみ,펌웨어 .bin만 지원
 VERSION_FIRMWARE,Firmware,固件,ファームウェア,펌웨어
@@ -164,3 +159,24 @@ VERSION_TINYRT,TinyRT,TinyRT,TinyRT,TinyRT
 VERSION_SDK,SDK,SDK,SDK,SDK
 VERSION_IDF,ESP-IDF,ESP-IDF,ESP-IDF,ESP-IDF
 VERSION_LVGL,LVGL,LVGL,LVGL,LVGL
+MENU_FIRMWARE,Firmware update,固件升级,ファームウェア更新,펌웨어 업데이트
+MENU_IMAGES,Image transfer,图片传输,画像転送,이미지 전송
+WAIT_FIRMWARE,Send firmware,等待发送固件,ファームウェア送信待ち,펌웨어 전송 대기
+WAIT_IMAGES,Send images,等待发送图片,画像送信待ち,이미지 전송 대기
+WAIT_APPS,Send application,等待发送应用,アプリ送信待ち,앱 전송 대기
+DONE_FIRMWARE,Firmware updated,固件升级完成,更新完了,펌웨어 업데이트 완료
+DONE_IMAGES,Resources received,资源传输完成,素材転送完了,리소스 전송 완료
+RECEIVE_CONNECTED,Bluetooth connected; send file,蓝牙已连接，请发送文件,接続済み。ファイルを送信,블루투스 연결됨. 파일을 보내세요
+RECEIVE_BOUND,Waiting for paired device; USB ready,等待已配对设备连接；USB 可发送,登録済み機器の接続待ち。USB 使用可,등록된 기기 연결 대기. USB 사용 가능
+RECEIVE_UNBOUND,USB ready; pair to use Bluetooth,USB 可发送；蓝牙未配对，请配对,USB 使用可。Bluetooth は登録が必要,USB 사용 가능. 블루투스 등록 필요
+PAIR_TITLE,Pair,配对,ペアリング,페어링
+PAIR_AGAIN,Pair again,重配对,再ペアリング,다시 페어링
+PAIR_BEGIN,Start pairing,开始配对,登録開始,페어링 시작
+PAIR_BOUND,Paired,已配对,登録済み,등록됨
+PAIR_UNBOUND,Not paired,未配对,未登録,등록 안 됨
+PAIR_WAIT,Waiting for pairing,等待配对,登録待ち,페어링 대기
+PAIR_SUCCESS,Pairing complete,配对成功,登録完了,페어링 완료
+PAIR_BEGIN_HINT,"Start pairing, then connect your device",请开启配对，再连接设备,登録を開始して機器を接続,페어링을 시작한 후 기기를 연결하세요
+PAIR_CONNECT_HINT,Connect from your phone or computer,请在手机或电脑连接设备,スマートフォンか PC から接続,휴대폰이나 PC에서 연결하세요
+PAIR_BOUND_HINT,Pair again to change device,更换设备请重新配对,別の機器は再登録してください,기기를 바꾸려면 다시 페어링하세요
+TRANSFER_RETRY,Retry,重试,再試行,다시 시도

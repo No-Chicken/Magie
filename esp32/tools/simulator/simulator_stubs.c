@@ -8,6 +8,7 @@
 #include "svc_device_info.h"
 #include "svc_power.h"
 #include "svc_ota.h"
+#include "svc_apps.h"
 #include "svc_assets.h"
 #include "gif_player.h"
 #include "bsp_display.h"
@@ -43,13 +44,7 @@ esp_err_t svc_power_low_power_set(bool enabled) { low_power=enabled; return ESP_
 esp_err_t svc_power_management_init(void) { return ESP_OK; }
 bool svc_settings_charge_screen_get(void) { return charge_screen; }
 esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
-static svc_transfer_channel_t transport;
-svc_transfer_channel_t svc_settings_transfer_get(void) { return transport; }
-esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) {
-    if (!svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
-    if (ota.state == SVC_OTA_STATE_RECEIVING) return ESP_ERR_INVALID_STATE;
-    transport=channel; return ESP_OK;
-}
+
 
 int64_t esp_timer_get_time(void) { return (int64_t)lv_tick_get() * 1000; }
 esp_err_t bsp_display_lock(uint32_t timeout_ms) { (void)timeout_ms; return ESP_OK; }
@@ -84,19 +79,23 @@ esp_err_t svc_settings_language_set(const char *code)
 esp_err_t svc_settings_reset(void)
 {
     for(unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=(svc_settings_action_t)i;
-    charge_screen=true; lock_timeout=120; transport=SVC_TRANSFER_BLE; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
+    charge_screen=true; lock_timeout=120; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
 }
 esp_err_t svc_power_battery_get(svc_battery_t *out)
 { *out = (svc_battery_t){.percent=80,.millivolts=3900,.battery_present=true,.stage="Battery"}; return ESP_OK; }
 void svc_power_off(void) { exit(0); }
-esp_err_t svc_ota_enable(void)
+esp_err_t svc_ota_enable(bool firmware)
 {
-    ota = (svc_ota_status_t){.state=SVC_OTA_STATE_WAITING,.transport=transport};
+    (void)firmware;
+    ota = (svc_ota_status_t){.state=SVC_OTA_STATE_WAITING};
     return ESP_OK;
 }
 esp_err_t svc_ota_disable(void) { memset(&ota, 0, sizeof(ota)); return ESP_OK; }
+esp_err_t svc_ota_close_idle(void) {return svc_ota_disable();}
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { *out = ota; return ESP_OK; }
-void simulator_set_bluetooth_connected(bool connected) { ota.connected = connected; }
+static svc_apps_connection_t apps_connection;
+void simulator_set_ota_channel(int channel) {ota.transport=(svc_transfer_channel_t)channel;}
+void simulator_set_bluetooth_connected(bool connected) { ota.connected=connected;apps_connection.connected=apps_connection.authenticated=connected; }
 void simulator_set_ota_status(int state, unsigned received, unsigned total, int error)
 {
     ota.state=state;ota.received=received;ota.total=total;ota.err=error;
@@ -123,8 +122,6 @@ void gif_player_rewind(gif_player_t *p) { (void)p; }
 uint32_t gif_bank_loop_ms(const gif_bank_t *p) { (void)p; return 0; }
 
 /* 桌面目录为示例元数据，不加载 Wasm、不执行实际蓝牙传输。 */
-#include "svc_apps.h"
-static svc_apps_connection_t apps_connection;
 esp_err_t svc_apps_init(int32_t width, int32_t height)
 { return width > 0 && height > 0 ? ESP_OK : ESP_ERR_INVALID_ARG; }
 svc_apps_snapshot_t *svc_apps_snapshot_alloc(void){return calloc(1,sizeof(svc_apps_snapshot_t));}
@@ -165,7 +162,7 @@ esp_err_t app_frame_release(app_frame_lease_t *lease)
 { (void)lease; return ESP_ERR_INVALID_STATE; }
 void app_frame_notification_clear(void){}
 esp_err_t svc_apps_pairing_open(void)
-{ apps_connection.pairing_open = true; return ESP_OK; }
+{  return ESP_OK; }
 esp_err_t svc_apps_connection_get(svc_apps_connection_t *out)
 { if (!out) return ESP_ERR_INVALID_ARG; *out = apps_connection; return ESP_OK; }
 static svc_apps_receive_status_t apps_receive;
@@ -173,14 +170,8 @@ esp_err_t svc_apps_receive_open(void)
 { apps_receive=(svc_apps_receive_status_t){.listening=true,.state=SVC_APPS_RECEIVE_WAITING};return ESP_OK; }
 esp_err_t svc_apps_receive_close(void)
 { apps_receive.listening=false;return ESP_OK; }
-esp_err_t svc_apps_receive_repair(void)
-{
- if(!apps_receive.listening || apps_receive.state==SVC_APPS_RECEIVE_DATA ||
-    apps_receive.state==SVC_APPS_RECEIVE_VERIFYING) return ESP_ERR_INVALID_STATE;
- apps_connection=(svc_apps_connection_t){.pairing_open=true};
- apps_receive=(svc_apps_receive_status_t){.listening=true,.state=SVC_APPS_RECEIVE_WAITING};
- return ESP_OK;
-}
+esp_err_t svc_apps_receive_close_idle(void) {return svc_apps_receive_close();}
+
 esp_err_t svc_apps_receive_status_get(svc_apps_receive_status_t *out)
 { if(!out)return ESP_ERR_INVALID_ARG;*out=apps_receive;return ESP_OK; }
 tinyrt_frame_t *app_frame_alloc(void) { return calloc(1,sizeof(tinyrt_frame_t)); }
@@ -202,3 +193,6 @@ const svc_device_info_t *svc_device_info_get(void)
     };
     return &info;
 }
+
+esp_err_t svc_apps_pairing_close(void) {return ESP_OK;}
+esp_err_t svc_apps_pairing_begin(bool replace) {(void)replace;return ESP_OK;}

@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "svc_ota_wire.h"
 #define ESP_ERR_INVALID_CRC 0x109
@@ -19,27 +20,28 @@ uint32_t esp_rom_crc32_le(uint32_t crc,const uint8_t *data,uint32_t length) {
     }
     return ~crc;
 }
-esp_err_t svc_ota_session_begin(svc_transfer_channel_t channel,uint32_t total,uint32_t *session) {
+esp_err_t svc_transfer_begin(svc_transfer_channel_t channel,uint8_t target,uint32_t total,uint32_t *session) {
+    if(target!=0) return ESP_ERR_NOT_SUPPORTED;
     assert(channel==SVC_TRANSFER_USB);assert(total==5);
     if(core_handle) return ESP_ERR_INVALID_STATE;
     core_handle=true;core_status.state=SVC_OTA_STATE_RECEIVING;core_status.err=ESP_OK;
     starts++;*session=123;return ESP_OK;
 }
-esp_err_t svc_ota_session_write(svc_transfer_channel_t channel,uint32_t session,uint32_t offset,const void *data,size_t length) {
+esp_err_t svc_transfer_write(svc_transfer_channel_t channel,uint32_t session,uint32_t offset,const void *data,size_t length) {
     assert(channel==SVC_TRANSFER_USB);assert(session==123);assert(offset==0);
     assert(length==5);assert(!memcmp(data,"image",5));writes++;return ESP_OK;
 }
-esp_err_t svc_ota_session_finish(svc_transfer_channel_t channel,uint32_t session) {
+esp_err_t svc_transfer_finish(svc_transfer_channel_t channel,uint32_t session) {
     assert(channel==SVC_TRANSFER_USB);assert(session==123);finishes++;
     if(finish_error) return finish_error; /* incomplete finish leaves the real core handle alive */
     core_handle=false;return ESP_OK;
 }
-esp_err_t svc_ota_session_abort(svc_transfer_channel_t channel,uint32_t session) {
+esp_err_t svc_transfer_abort(svc_transfer_channel_t channel,uint32_t session) {
     assert(channel==SVC_TRANSFER_USB);assert(session==123);aborts++;core_handle=false;return ESP_OK;
 }
 void svc_ota_transport_connected(svc_transfer_channel_t channel,bool connected) {(void)channel;(void)connected;}
 esp_err_t svc_ota_session_fail(svc_transfer_channel_t channel,uint32_t session,esp_err_t error) {
-    esp_err_t result=svc_ota_session_abort(channel,session);
+    esp_err_t result=svc_transfer_abort(channel,session);
     core_status.state=SVC_OTA_STATE_FAILED;core_status.err=error;
     return result;
 }
@@ -118,3 +120,5 @@ int main(void) {
     assert(svc_ota_wire_u32(ack)==ESP_ERR_NOT_SUPPORTED);
     puts("OTA wire session, replay, CRC and timeout tests passed");return 0;
 }
+
+esp_err_t svc_transfer_erase(svc_transfer_channel_t channel,uint8_t target) {(void)channel;(void)target;return ESP_OK;}

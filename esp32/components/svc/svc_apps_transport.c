@@ -1,4 +1,5 @@
 #include "svc_apps_state.h"
+#include "svc_transfer_internal.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -100,6 +101,7 @@ uint16_t svc_apps_management(void *c, uint8_t op, const uint8_t *p, uint16_t siz
         return TINYRT_INVALID_ARGUMENT;
     uint16_t cap = *outsize;
     *outsize = 0;
+    if (!c && svc_transfer_usb_owned() && op>=0x13 && op<=0x16) return TINYRT_BUSY;
     /* OTA may expose the same GATT service, but cannot authorize app writes. */
     if (op >= 0x15 && op <= 0x16 && (!svc_apps_owns_ble() || svc_apps_receive_remote_only())) return TINYRT_BUSY;
     svc_apps_request_t *r = svc_apps_request_new(CMD_MGMT, p, size, true);
@@ -119,13 +121,22 @@ uint16_t svc_apps_management(void *c, uint8_t op, const uint8_t *p, uint16_t siz
     return (uint16_t)e;
 }
 
+static uint16_t management_ble(void *ctx,uint8_t op,const uint8_t *data,uint16_t length,uint8_t *reply,uint16_t *reply_length) {
+    (void)ctx;return svc_transfer_management(SVC_TRANSFER_BLE,op,data,length,reply,reply_length);
+}
+static void management_disconnected(void *ctx) {
+    (void)ctx;svc_transfer_disconnected(SVC_TRANSFER_BLE);
+}
 esp_err_t svc_apps_management_configure(void) {
-    const ble_ota_management_t m = {.request = svc_apps_management, .disconnected = svc_apps_sink_abort};
+    const ble_ota_management_t m = {.request = management_ble, .disconnected = management_disconnected};
     return ble_ota_management_configure(&m);
 }
 
 esp_err_t svc_apps_pairing_open(void) {
-    return svc_apps_receive_open();
+    esp_err_t err=svc_apps_management_close();
+    if(err!=ESP_OK) return err;
+    const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT]={0};
+    return svc_transfer_open(sinks);
 }
 
 esp_err_t svc_apps_connection_get(svc_apps_connection_t *out) {
@@ -136,4 +147,10 @@ esp_err_t svc_apps_connection_get(svc_apps_connection_t *out) {
     *out = (svc_apps_connection_t){s.bonded,       s.connected,       s.authenticated,
                                    s.pairing_open, s.passkey_visible, s.passkey};
     return ESP_OK;
+}
+
+esp_err_t svc_apps_pairing_close(void) { return svc_transfer_close(); }
+esp_err_t svc_apps_pairing_begin(bool replace)
+{
+    return replace ? ble_ota_pairing_recover(120000) : ble_ota_pairing_open(120000);
 }

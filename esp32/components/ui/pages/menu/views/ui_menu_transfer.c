@@ -1,5 +1,6 @@
 #include "ui_menu_views.h"
 #include "ui_transfer_state.h"
+#include "svc_apps.h"
 #include "ui_icons.h"
 #include "ui_notify.h"
 #include "ui_transfer_layout.h"
@@ -11,8 +12,9 @@
 #define SUCCESS_COLOR 0x00A870
 #define FAILURE_COLOR 0xCD4746
 #define CANCEL_COLOR 0x70362C
-#define CONNECTED_DOT_STEP_US 600000
 #define ACTION_DELAY_US 5000000
+static bool s_firmware;
+static lv_obj_t *s_pair_button;
 static lv_obj_t *s_icon, *s_state, *s_bar, *s_percent, *s_detail;
 static lv_obj_t *s_action;
 static lv_color_t s_action_blue;
@@ -20,11 +22,10 @@ static ui_transfer_status_t s_status;
 static int64_t s_deadline;
 static bool s_action_done;
 static lv_timer_t *s_poll, *s_motion;
-static int64_t s_session, s_search_since;
+static int64_t s_session;
 static esp_err_t s_enable_error;
 static int s_drawn_state = -1, s_drawn_percent = -1;
-static int64_t s_connected_since;
-static int s_drawn_dots;
+static bool s_drawn_bonded, s_drawn_authenticated;
 static esp_err_t s_drawn_error;
 static bool s_drawn_firmware, s_drawn_total_known;
 static uint32_t s_drawn_passkey;
@@ -93,12 +94,7 @@ static void complete_action(void)
 {
     if (s_action_done || !ui_menu_host_active()) return;
     s_action_done = true;
-    if (s_status.state == UI_TRANSFER_SEARCH_TIMEOUT) {
-        /* 搜索超时等同取消：先停服务，再返回先前的菜单页面。 */
-        esp_err_t err = svc_ota_disable();
-        if (err == ESP_OK) ui_menu_host_pop();
-        else s_enable_error = err;
-    } else if (s_status.firmware) {
+    if (s_status.firmware) {
         esp_err_t err = svc_ota_reboot();
         if (err != ESP_OK) s_enable_error = err;
     } else ui_menu_host_go_home();
@@ -107,7 +103,7 @@ static void complete_action(void)
 static void update_action(ui_transfer_status_t st)
 {
     bool success = st.state == UI_TRANSFER_SUCCESS;
-    bool countdown = success || st.state == UI_TRANSFER_SEARCH_TIMEOUT;
+    bool countdown = success;
     if (!countdown || s_status.state != st.state ||
         st.started_us != s_status.started_us || st.firmware != s_status.firmware) {
         s_deadline = countdown ? esp_timer_get_time() + ACTION_DELAY_US : 0;
@@ -141,34 +137,31 @@ static void orbit_cb(lv_timer_t *t)
 
 static void draw(ui_transfer_status_t st)
 {
-    int dots = 0;
-    if (st.state == UI_TRANSFER_CONNECTED) {
-        /* 使用业务状态判断进入时机，语言重绘不能重置点号节奏。 */
-        if (s_status.state != UI_TRANSFER_CONNECTED) s_connected_since = esp_timer_get_time();
-        dots = 1 + (int)((esp_timer_get_time() - s_connected_since) / CONNECTED_DOT_STEP_US % 3);
-    }
+    svc_apps_connection_t connection={0};
+    svc_apps_connection_get(&connection);
     int percent = st.total ? (int)((uint64_t)st.received * 100 / st.total) : 0;
     if (percent > 100) percent = 100;
     if (st.state == UI_TRANSFER_SUCCESS) percent = 100;
     if ((int)st.state == s_drawn_state && percent == s_drawn_percent &&
         st.err == s_drawn_error && st.firmware == s_drawn_firmware &&
-        (st.total != 0) == s_drawn_total_known && dots == s_drawn_dots &&
+        (st.total != 0) == s_drawn_total_known &&
+        connection.bonded==s_drawn_bonded && connection.authenticated==s_drawn_authenticated &&
         st.passkey == s_drawn_passkey && st.transport == s_drawn_transport) return;
     s_drawn_state = st.state;
     s_drawn_percent = percent;
     s_drawn_error = st.err;
     s_drawn_firmware = st.firmware;
     s_drawn_total_known = st.total != 0;
-    s_drawn_dots = dots;
+    s_drawn_bonded=connection.bonded;s_drawn_authenticated=connection.authenticated;
     s_drawn_passkey = st.passkey;
     s_drawn_transport = st.transport;
     const char *icon = UI_ICON_SEARCH;
-    lv_i18n_key_t text = st.transport == SVC_TRANSFER_USB ? LV_I18N_TRANSFER_USB_WAIT : LV_I18N_TRANSFER_SEARCH;
+    lv_i18n_key_t text = s_firmware?LV_I18N_WAIT_FIRMWARE:LV_I18N_WAIT_IMAGES;
     uint32_t color = 0xFFFFFF;
     bool waiting = st.state == UI_TRANSFER_WAITING || st.state == UI_TRANSFER_CONNECTED ||
-                   st.state == UI_TRANSFER_SEARCH_TIMEOUT || st.state == UI_TRANSFER_PAIRING;
+                   st.state == UI_TRANSFER_PAIRING;
     switch (st.state) {
-    case UI_TRANSFER_CONNECTED: text = LV_I18N_TRANSFER_CONNECTED; break;
+    case UI_TRANSFER_CONNECTED: break;
     case UI_TRANSFER_PAIRING: text = LV_I18N_APPS_PAIR_CODE; break;
     case UI_TRANSFER_RECEIVING:
         icon = st.firmware ? UI_ICON_UPGRADE : UI_ICON_TRANSFER;
@@ -176,7 +169,7 @@ static void draw(ui_transfer_status_t st)
         break;
     case UI_TRANSFER_SUCCESS:
         icon = UI_ICON_SUCCESS;
-        text = LV_I18N_TRANSFER_SUCCESS;
+        text = s_firmware?LV_I18N_DONE_FIRMWARE:LV_I18N_DONE_IMAGES;
         color = SUCCESS_COLOR;
         break;
     case UI_TRANSFER_FAILED:
@@ -184,22 +177,11 @@ static void draw(ui_transfer_status_t st)
         text = LV_I18N_TRANSFER_FAILED;
         color = FAILURE_COLOR;
         break;
-    case UI_TRANSFER_SEARCH_TIMEOUT:
-        icon = UI_ICON_FAILURE;
-        text = LV_I18N_TRANSFER_SEARCH_TIMEOUT;
-        color = FAILURE_COLOR;
-        break;
     default: break;
     }
     update_icon(icon, color, st.state == UI_TRANSFER_WAITING);
-    if (dots) {
-        /* 动态文案由本页翻译，避免 Home 全屏重译覆盖点号。 */
-        lv_obj_set_user_data(s_state, NULL);
-        lv_label_set_text_fmt(s_state, "%s%.*s", _(text), dots, "...");
-    } else {
-        lv_label_set_text(s_state, _(text));
-        ui_i18n_tag(s_state, text, UI_FONT_ROLE_BODY);
-    }
+    lv_label_set_text(s_state, _(text));
+    ui_i18n_tag(s_state, text, UI_FONT_ROLE_BODY);
     ui_apply_font(s_state, UI_FONT_ROLE_BODY);
     ui_transfer_pairing_layout(s_state,s_percent,s_detail,st.state == UI_TRANSFER_PAIRING);
     if (waiting || st.state == UI_TRANSFER_FAILED) {
@@ -224,7 +206,17 @@ static void draw(ui_transfer_status_t st)
         lv_label_set_text_fmt(s_detail, "err 0x%x", (unsigned)st.err);
     else if (st.state == UI_TRANSFER_PAIRING)
         lv_label_set_text(s_detail, _(LV_I18N_APPS_CODE_HINT));
-    else lv_label_set_text(s_detail, "");
+    else if(waiting) {
+        lv_label_set_text(s_detail,_(connection.authenticated?LV_I18N_RECEIVE_CONNECTED:
+            connection.bonded?LV_I18N_RECEIVE_BOUND:LV_I18N_RECEIVE_UNBOUND));
+        lv_label_set_text(lv_obj_get_child(s_pair_button,0),_(connection.bonded?LV_I18N_PAIR_AGAIN:LV_I18N_PAIR_TITLE));
+    } else lv_label_set_text(s_detail,st.transport==SVC_TRANSFER_USB?"USB":"BLE");
+    bool pair=(waiting && st.state!=UI_TRANSFER_PAIRING) || st.state==UI_TRANSFER_FAILED;
+    if(st.state==UI_TRANSFER_FAILED) lv_label_set_text(lv_obj_get_child(s_pair_button,0),_(LV_I18N_TRANSFER_RETRY));
+    if(pair) lv_obj_remove_flag(s_pair_button,LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_pair_button,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(s_action,LV_ALIGN_BOTTOM_MID,pair?-78:0,-64);
+    if(pair) lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,282);
     ui_apply_font(s_detail, UI_FONT_ROLE_CAPTION);
 }
 
@@ -235,18 +227,11 @@ static void poll_cb(lv_timer_t *t)
     svc_assets_status_t asset = {0};
     esp_err_t err = svc_ota_status_get(&ota);
     if (err == ESP_OK) {
-        if (ota.transport == SVC_TRANSFER_BLE) err = svc_assets_status_get(&asset);
+        if (!s_firmware) err = svc_assets_status_get(&asset);
     }
     ui_transfer_status_t st = ui_transfer_select(s_session,
         s_enable_error != ESP_OK ? s_enable_error : err, &ota, &asset);
-    if (st.state == UI_TRANSFER_WAITING) {
-        /* 连接或传输优先；再次进入搜索时重新计时，语言重绘不改变期限。 */
-        if (s_status.state != UI_TRANSFER_WAITING && s_status.state != UI_TRANSFER_SEARCH_TIMEOUT)
-            s_search_since = esp_timer_get_time();
-        /* 首次本地授权配对有两分钟窗口；已绑定电脑仍沿用 30 秒搜索期限。 */
-        if (ui_transfer_search_expired(&ota, esp_timer_get_time() - s_search_since))
-            st.state = UI_TRANSFER_SEARCH_TIMEOUT;
-    }
+    st.firmware=s_firmware;
     draw(st);
     /* 不放进 draw 的缓存分支：百分比不变时倒计时也必须刷新。 */
     update_action(st);
@@ -273,15 +258,27 @@ void ui_menu_transfer_test_cancel(void)
 }
 #endif
 
+static void pair_deferred(void *unused)
+{
+    (void)unused;
+    esp_err_t err=s_status.state==UI_TRANSFER_FAILED?svc_ota_disable():svc_ota_close_idle();
+    if(err!=ESP_OK) return;
+    if(s_status.state==UI_TRANSFER_FAILED) {
+        s_session=esp_timer_get_time();s_enable_error=svc_ota_enable(s_firmware);poll_cb(NULL);return;
+    }
+    ui_menu_host_pop();
+    ui_menu_host_push(&ui_menu_settings_view);
+    ui_menu_host_push(&ui_menu_pairing_view);
+}
+static void pair_click(lv_event_t *e)
+{ (void)e;lv_async_call(pair_deferred,NULL); }
+
 static esp_err_t build(lv_obj_t *parent)
 {
     s_session = esp_timer_get_time();
-    s_search_since = s_session;
     s_enable_error = ESP_OK;
     s_drawn_state = -1;
     s_drawn_percent = -1;
-    s_connected_since = 0;
-    s_drawn_dots = 0;
     s_angle = 0;
     s_target_icon = NULL;
     s_icon_phase = ICON_IDLE;
@@ -291,20 +288,24 @@ static esp_err_t build(lv_obj_t *parent)
     ui_transfer_widgets_t w=ui_transfer_layout_create(parent,cancel_cb);
     s_icon=w.icon;s_state=w.state;s_bar=w.bar;s_percent=w.value;s_detail=w.detail;s_action=w.action;
     lv_label_set_text(s_icon, UI_ICON_SEARCH);
-    lv_label_set_text(s_state,_(LV_I18N_TRANSFER_SEARCH));
+    lv_label_set_text(s_state,_(s_firmware?LV_I18N_WAIT_FIRMWARE:LV_I18N_WAIT_IMAGES));
     lv_obj_set_width(s_state, 360);
     s_action_blue = lv_obj_get_style_bg_color(s_action, 0);
     lv_obj_align(s_action, LV_ALIGN_BOTTOM_MID, 0, -64);
     s_motion = lv_timer_create(orbit_cb, 40, NULL);
     s_poll = lv_timer_create(poll_cb, 200, NULL);
     if (!s_motion || !s_poll) return ESP_ERR_NO_MEM;
-    s_enable_error = svc_ota_enable();
+    s_pair_button=ui_button(parent,LV_I18N_PAIR_TITLE,pair_click,NULL);
+    lv_obj_set_size(s_pair_button,140,56);lv_obj_align(s_pair_button,LV_ALIGN_BOTTOM_MID,78,-64);
+    lv_obj_set_style_bg_color(s_pair_button,lv_color_hex(0x389BFF),0);
+    s_enable_error = svc_ota_enable(s_firmware);
     poll_cb(NULL);
     return ESP_OK;
 }
 
 static void destroy(void)
 {
+    lv_async_call_cancel(pair_deferred,NULL);s_pair_button=NULL;
     lv_lib_anim_fade_cancel(s_icon);
     s_target_icon = NULL;
     s_icon_phase = ICON_IDLE;
@@ -314,7 +315,6 @@ static void destroy(void)
     svc_ota_disable();
     s_icon = s_state = s_bar = s_percent = s_detail = NULL;
     s_action = NULL;
-    s_search_since = 0;
     s_deadline = 0;
     s_action_done = false;
 }
@@ -330,6 +330,9 @@ static void notify(int id, const void *data)
     }
 }
 
+static esp_err_t firmware_build(lv_obj_t *parent) {s_firmware=true;return build(parent);}
+static esp_err_t images_build(lv_obj_t *parent) {s_firmware=false;return build(parent);}
+const ui_menu_view_t ui_menu_images_view={.build=images_build,.destroy=destroy,.notify=notify,.busy=true,.block_swipe=true};
 const ui_menu_view_t ui_menu_transfer_view = {
-    .build = build, .destroy = destroy, .notify = notify, .busy = true, .block_swipe = true,
+    .build = firmware_build, .destroy = destroy, .notify = notify, .busy = true, .block_swipe = true,
 };

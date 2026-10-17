@@ -24,6 +24,7 @@ static bool s_swipe_tracking, s_return_pending;
 static bool s_handle_press;
 static lv_obj_t *s_elastic;
 static bool s_horizontal_claimed;
+static int s_press_edge;
 static int s_edge_side, s_edge_y, s_edge_distance;
 static lv_obj_t *s_locked_target;
 #define ELASTIC_W 104
@@ -172,17 +173,16 @@ static const ui_menu_view_t *current(void)
     return s_depth ? s_stack[s_depth - 1] : NULL;
 }
 
-/* A gesture starting in an editor's vertical control belongs to that control
- * for the entire press, including an infinite roller at a wrap boundary. */
-static bool owns_vertical_scroll(lv_obj_t *target)
+/* 圆屏左右 45 度弧段，首触点在外侧 48 px 内才交给返回手势。 */
+int ui_menu_host_back_edge(const lv_point_t *point)
 {
-    for (lv_obj_t *obj = target; obj && obj != s_host; obj = lv_obj_get_parent(obj)) {
-        if (lv_obj_check_type(obj, &lv_roller_class)) return true;
-        if (lv_obj_has_flag(obj, LV_OBJ_FLAG_SCROLLABLE) &&
-            (lv_obj_get_scroll_dir(obj) & LV_DIR_VER) &&
-            (lv_obj_get_scroll_top(obj) > 0 || lv_obj_get_scroll_bottom(obj) > 0)) return true;
-    }
-    return false;
+    if (!s_host || !point) return 0;
+    lv_area_t area;
+    lv_obj_get_coords(s_host, &area);
+    int x=point->x-area.x1-233, y=point->y-area.y1-233;
+    int radius2=x*x+y*y;
+    if (abs(x)<abs(y) || radius2<(233-48)*(233-48) || radius2>233*233) return 0;
+    return x<0 ? 1 : -1;
 }
 
 static void pointer_cb(lv_event_t *e)
@@ -203,16 +203,18 @@ static void pointer_cb(lv_event_t *e)
     switch (code) {
     case LV_EVENT_PRESSED:
         elastic_hide(false);
+        lv_indev_get_point(indev, &s_press);
+        s_press_edge = ui_menu_host_back_edge(&s_press);
         s_horizontal_claimed = false;
         release_target();
-        if (current()->horizontal_back && !lv_obj_has_flag(lv_event_get_target_obj(e), LV_OBJ_FLAG_PRESS_LOCK)) {
+        if (current()->horizontal_back && s_press_edge && !lv_obj_has_flag(lv_event_get_target_obj(e), LV_OBJ_FLAG_PRESS_LOCK)) {
             s_locked_target = lv_event_get_target_obj(e);
             lv_obj_add_flag(s_locked_target, LV_OBJ_FLAG_PRESS_LOCK);
         }
         s_pointer = indev;
         s_handle_press = lv_event_get_target_obj(e) == s_handle;
-        s_swipe_tracking = !(s_handle_press && current()->downward_back && s_swipe_cb) &&
-            (current()->horizontal_back || !owns_vertical_scroll(lv_event_get_target_obj(e)));
+        s_swipe_tracking =
+            (s_handle_press || (current()->horizontal_back && s_press_edge));
         lv_indev_get_point(indev, &s_press);
         break;
     case LV_EVENT_PRESSING:
@@ -221,16 +223,6 @@ static void pointer_cb(lv_event_t *e)
             lv_indev_get_point(indev, &point);
             int32_t dx = abs((int)(point.x - s_press.x));
             int32_t dy = point.y - s_press.y;
-            if (current()->downward_back) {
-                if (dy >= 48 && dy > dx * 2) {
-                    s_swipe_tracking = false;
-                    s_return_action = s_handle_press ? RETURN_HOME : RETURN_PARENT;
-                    lv_indev_wait_release(indev);
-                    s_return_pending = lv_async_call(return_to_launcher, NULL) == LV_RESULT_OK;
-                } else if ((dx >= 12 || abs((int)dy) >= 12) && dy <= dx * 2)
-                    s_swipe_tracking = false;
-                break;
-            }
             if (current()->horizontal_back) {
                 bool home = s_handle_press && dy >= 48 && dy > dx * 2;
                 if (home && !s_horizontal_claimed) {
@@ -238,10 +230,10 @@ static void pointer_cb(lv_event_t *e)
                     s_return_action = RETURN_HOME;
                     lv_indev_wait_release(indev);
                     s_return_pending = lv_async_call(return_to_launcher, NULL) == LV_RESULT_OK;
-                } else if (s_horizontal_claimed || (dx >= 12 && dx > abs((int)dy) * 2)) {
+                } else if (s_horizontal_claimed || (s_press_edge && (point.x-s_press.x)*s_press_edge >= 12 && dx > abs((int)dy) * 2)) {
                     if (!s_horizontal_claimed) {
                         s_horizontal_claimed = true;
-                        s_edge_side = point.x > s_press.x ? 1 : -1;
+                        s_edge_side = s_press_edge;
                         lv_area_t area; lv_obj_get_coords(s_host, &area);
                         s_edge_y = LV_CLAMP(100, s_press.y-area.y1, 366);
                     }
@@ -298,7 +290,7 @@ static void update_swipe(void)
     /* Launcher scrolling and the app hall's handle use the vertical Sheet.
      * Editors keep their local return gestures and vertical controls. */
     if (s_swipe_cb) s_swipe_cb(!blocked &&
-        (s_depth == 0 || (current()->downward_back && !current()->busy)));
+        s_depth == 0);
 }
 
 void ui_menu_host_set_swipe_cb(void (*cb)(bool enabled))
@@ -342,10 +334,10 @@ static void activate(ui_menu_id_t id)
 {
     if (!s_active || s_depth) return;
     switch (id) {
-    case UI_MENU_HOME: if (s_home_cb) s_home_cb(); break;
     case UI_MENU_SETTINGS: ui_menu_host_push(&ui_menu_settings_view); break;
     case UI_MENU_GAMES: ui_menu_host_push(&ui_menu_games_view); break;
-    case UI_MENU_TRANSFER: ui_menu_host_push(&ui_menu_transfer_view); break;
+    case UI_MENU_FIRMWARE: ui_menu_host_push(&ui_menu_transfer_view); break;
+    case UI_MENU_IMAGES: ui_menu_host_push(&ui_menu_images_view); break;
     default: break;
     }
 }

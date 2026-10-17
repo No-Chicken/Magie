@@ -18,7 +18,6 @@ extern const esp_partition_t running,target;
 extern int begin_count,write_count,end_count,boot_count,abort_count;
 extern esp_err_t begin_error,write_error,end_error,boot_error,stop_error;
 extern bool ble_enabled,ble_connected;
-extern svc_transfer_channel_t preference;
 extern uint8_t written[128];
 extern unsigned written_length;
 extern atomic_bool hold_write,write_entered,release_write;

@@ -1,4 +1,6 @@
 #include "svc_ota_wire.h"
+#include "svc_apps_internal.h"
+#include "svc_transfer_internal.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_rom_crc.h"
@@ -86,6 +88,26 @@ static void parse(void) {
         }
         uint8_t ack[4+254];size_t ack_size=16;
         if(buffer[5]==OTA_INFO) ack_size=svc_ota_wire_info(length,ack,sizeof(ack));
+        else if(buffer[5]==OTA_RESULT_ACK) {
+            esp_err_t result=ESP_ERR_INVALID_ARG;
+            if(length==72) {
+                const uint8_t *p=buffer+HEADER_SIZE;
+                tinyrt_app_info_t app={0};
+                memcpy(app.id.app_id,p,32);app.id.version=svc_ota_wire_u32(p+32);
+                memcpy(app.id.sha256,p+36,32);app.package_size=svc_ota_wire_u32(p+68);
+                result=svc_apps_receive_confirm(&app);
+            }
+            svc_ota_wire_put(ack,result);ack_size=4;
+        }
+        else if(buffer[5]==OTA_MANAGEMENT) {
+            uint16_t size=254;
+            uint8_t op=length?buffer[HEADER_SIZE]:0;
+            uint16_t status=TINYRT_INVALID_ARGUMENT;
+            if(length && length<=257 && svc_apps_owns_ble() && (op==0x10 || op==0x12 || op==0x13 || op==0x19 || op==0x1b))
+                status=svc_transfer_management(SVC_TRANSFER_USB,op,buffer+HEADER_SIZE+1,length-1,ack+4,&size);
+            else size=0;
+            svc_ota_wire_put(ack,status);ack_size=4+size;
+        }
         else svc_ota_wire_request(&wire,buffer[5],buffer+HEADER_SIZE,length,ack);
         reply(buffer[5],svc_ota_wire_u32(buffer+6),ack,ack_size);
         used-=total;memmove(buffer,buffer+total,used);
@@ -111,9 +133,11 @@ bool svc_ota_usb_poll(void) {
             parse();
         }
     }
-    if(!usb_serial_jtag_is_connected() && wire.state==1) {
-        svc_ota_wire_reset(&wire);used=0;
+    if(!usb_serial_jtag_is_connected()) {
+        if(wire.state==1) {svc_ota_wire_reset(&wire);used=0;}
+        svc_transfer_disconnected(SVC_TRANSFER_USB);
     }
+    svc_transfer_expire();
     svc_ota_wire_expire(&wire);
     xSemaphoreGive(lock);
     return true;

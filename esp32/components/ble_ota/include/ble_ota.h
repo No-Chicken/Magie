@@ -153,8 +153,8 @@ void ble_ota_security_status_get(ble_ota_security_status_t *);
  * @param sinks  一张 BLE_OTA_TARGET_COUNT 长的表，下标就是 START 里的 target。
  *               表本身会被拷走，但各 ctx 指向的对象必须活到 ble_ota_stop() 之后。
  *               允许某几格为 NULL（那个 target 会被回 ESP_ERR_NOT_SUPPORTED），
- *               但至少要有一格非 NULL。
- * @return ESP_ERR_INVALID_ARG（sinks 为 NULL、全空、或某格缺回调）、
+ *               全空用于设置中的配对页，只开放认证、不接收数据。
+ * @return ESP_ERR_INVALID_ARG（sinks 为 NULL 或某格缺回调）、
  *         协议栈初始化的错误码。
  */
 esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks);
@@ -171,6 +171,9 @@ bool ble_ota_is_enabled(void);
 
 /** 当前有对端连着。 */
 bool ble_ota_is_connected(void);
+
+/* 仅调节广播，不删除配对或停止协议栈；在 host 队列执行。 */
+void ble_ota_pause_advertising(bool paused);
 
 #ifdef __cplusplus
 }

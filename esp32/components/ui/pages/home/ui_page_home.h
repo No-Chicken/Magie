@@ -34,3 +34,5 @@ void ui_page_home_test_transfer(int action);
 #ifdef __cplusplus
 }
 #endif
+
+extern const lv_lib_pm_page_t ui_page_pairing;

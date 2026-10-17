@@ -158,8 +158,6 @@ esp_err_t svc_apps_sink_write(void *c, const void *p, size_t size);
 
 esp_err_t svc_apps_sink_finish(void *c);
 
-void svc_apps_sink_abort(void *c);
-
 const ble_ota_sink_t *svc_apps_sink(void);
 
 uint16_t svc_apps_management(void *c, uint8_t op, const uint8_t *p, uint16_t size, uint8_t *out,

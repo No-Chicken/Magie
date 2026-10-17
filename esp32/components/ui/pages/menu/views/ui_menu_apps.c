@@ -247,7 +247,8 @@ static void pointer(lv_event_t *e)
     if(!indev)return;
     if(code==LV_EVENT_PRESSED){
         if(s_sliding)return;
-        lv_indev_get_point(indev,&s_press);s_pressed=true;s_axis=0;
+        lv_indev_get_point(indev,&s_press);
+        s_pressed=ui_menu_host_back_edge(&s_press)==0;s_axis=0;
     }else if(code==LV_EVENT_PRESSING && s_pressed && !s_sliding){
         lv_point_t p;lv_indev_get_point(indev,&p);
         int dx=p.x-s_press.x,dy=p.y-s_press.y;
@@ -429,4 +430,4 @@ static void notify(int id,const void *data)
     ui_retranslate(s_parent);draw_selection();
     if(s_confirming)draw_confirmation();
 }
-const ui_menu_view_t ui_menu_games_view={.build=build,.destroy=destroy,.notify=notify,.downward_back=true};
+const ui_menu_view_t ui_menu_games_view={.build=build,.destroy=destroy,.notify=notify,.horizontal_back=true};

@@ -301,6 +301,7 @@ void test_apps_hall(void)
     CHECK(!strcmp(_(LV_I18N_MENU_GAMES),"App Hall"));
     lv_lib_pm_init();
     CHECK(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    CHECK(lv_lib_pm_register(&ui_page_pairing)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_apps_list)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_apps)==ESP_OK);
@@ -367,7 +368,7 @@ void test_apps_hall(void)
     test_round_snapshot("build/ui_tests/apps_empty.bmp");
     test_pointer_tap(233,230);advance(500,false);expect_page("app_install");
     svc_apps_receive_status_t rx;CHECK(svc_apps_receive_status_get(&rx)==ESP_OK && rx.listening);
-    CHECK(has_text(lv_screen_active(),"Ready to receive"));
+    CHECK(has_text(lv_screen_active(),_(LV_I18N_WAIT_APPS)));
     test_round_snapshot("build/ui_tests/apps_waiting.bmp");
     advance(200,false);test_round_snapshot("build/ui_tests/apps_waiting_phase2.bmp");
     test_dispatch_charger(true,true);advance(16000,true);expect_page("app_install");
@@ -375,7 +376,7 @@ void test_apps_hall(void)
     simulator_apps_close_error(ESP_FAIL);ui_input_key(UI_NOTIFY_KEY_SHORT);advance(500,true);
     expect_page("app_install");CHECK(ui_page_apps_busy());
     CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_CLOSE_FAILED)));
-    simulator_apps_close_error(ESP_OK);test_pointer_tap(233,374);advance(500,false);expect_page("apps");
+    simulator_apps_close_error(ESP_OK);test_pointer_tap(155,374);advance(500,false);expect_page("apps");
     CHECK(!ui_page_apps_busy());
     test_dispatch_charger(false,false);
     /* 停在“添加”卡时目录新增应用（无焦点）仍停在添加卡；有焦点时选中该应用。 */
@@ -436,31 +437,19 @@ void test_apps_hall(void)
     memset(&rx,0,sizeof(rx));rx.listening=true;rx.state=SVC_APPS_RECEIVE_WAITING;
     svc_apps_connection_t connection={.bonded=true,.connected=true,.authenticated=true};
     simulator_apps_receive_set(rx,connection);advance(200,false);
-    CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_REPAIR)));
+    CHECK(has_text(lv_screen_active(),_(LV_I18N_PAIR_AGAIN)));
     unsigned repairs=sim_repair_calls;
+    test_pointer_tap(311,374);advance(500,false);expect_page("pairing");
+    CHECK(sim_repair_calls==repairs);
     test_pointer_tap(311,374);advance(200,false);
     CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_REPAIR_CONFIRM)));
-    test_round_snapshot("build/ui_tests/apps_repair_confirm.bmp");
-    test_pointer_tap(155,374);advance(200,false);expect_page("app_install");
-    CHECK(sim_repair_calls==repairs);
+    test_round_snapshot("build/ui_tests/settings_pair_again.bmp");
+    test_pointer_tap(155,345);advance(200,false);CHECK(sim_repair_calls==repairs);
+    test_pointer_tap(311,374);advance(200,false);
+    test_pointer_tap(311,345);advance(200,false);CHECK(sim_repair_calls==repairs+1);
     svc_apps_connection_t after;svc_apps_connection_get(&after);
-    CHECK(after.bonded && after.authenticated && after.connected);
-    test_pointer_tap(311,374);advance(200,false);
-    /* Transfer starts after confirmation opened: confirmation cannot clear it. */
-    rx.state=SVC_APPS_RECEIVE_DATA;simulator_apps_receive_set(rx,connection);
-    test_pointer_tap(311,374);advance(200,false);CHECK(sim_repair_calls==repairs);
-    CHECK(!has_text(lv_screen_active(),_(LV_I18N_APPS_REPAIR_CONFIRM)));
-    rx.state=SVC_APPS_RECEIVE_VERIFYING;simulator_apps_receive_set(rx,connection);advance(200,false);
-    test_pointer_tap(311,374);advance(200,false);CHECK(sim_repair_calls==repairs);
-    rx.state=SVC_APPS_RECEIVE_WAITING;simulator_apps_receive_set(rx,connection);advance(200,false);
-    test_pointer_tap(311,374);advance(200,false);
-    sim_repair_error=ESP_FAIL;test_pointer_tap(311,374);advance(200,false);
-    CHECK(sim_repair_calls==repairs+1 && has_text(lv_screen_active(),_(LV_I18N_APPS_REPAIR_FAILED)));
-    svc_apps_connection_get(&after);CHECK(after.bonded && after.connected);
-    sim_repair_error=ESP_OK;test_pointer_tap(311,374);advance(200,false);
-    CHECK(sim_repair_calls==repairs+2);svc_apps_connection_get(&after);
-    CHECK(!after.bonded && !after.connected && !after.authenticated && !after.passkey_visible && after.pairing_open);
-    CHECK(has_text(lv_screen_active(),"Ready to receive"));
+    CHECK(!after.bonded && after.pairing_open);
+    CHECK(test_goto_without_animation("app_install")==ESP_OK);advance(300,false);
     connection=(svc_apps_connection_t){.passkey_visible=true,.passkey=123456};
     simulator_apps_receive_set(rx,connection);advance(200,false);
     CHECK(has_text(lv_screen_active(),"123456"));
@@ -500,6 +489,13 @@ void test_apps_hall(void)
     expect_page("apps");CHECK(has_text(lv_screen_active(),"Flappy Bird"));
     test_dispatch_charger(false,false);
     CHECK(svc_apps_receive_status_get(&rx)==ESP_OK && !rx.listening);
+    open_add_card();advance(400,false);
+    rx=(svc_apps_receive_status_t){.listening=true,.transport=SVC_TRANSFER_USB,
+        .state=SVC_APPS_RECEIVE_SUCCESS,.received=100,.total=100,.queried=true};
+    simulator_apps_receive_set(rx,(svc_apps_connection_t){.connected=true});advance(46000,false);
+    expect_page("app_install");
+    rx.acknowledged=true;simulator_apps_receive_set(rx,(svc_apps_connection_t){.connected=true});advance(300,false);
+    expect_page("apps");
     sim_apps_open_error=ESP_ERR_INVALID_STATE;
     open_add_card();advance(3500,false);expect_page("app_install");
     CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_UNAVAILABLE)));
@@ -507,9 +503,9 @@ void test_apps_hall(void)
     test_pointer_tap(233,374);advance(500,false);expect_page("apps");
     sim_apps_open_error=ESP_OK;
     open_add_card();advance(500,false);advance(120100,false);
-    expect_page("app_install");CHECK(has_text(lv_screen_active(),"Receive timed out"));
-    CHECK(svc_apps_receive_status_get(&rx)==ESP_OK && !rx.listening);
-    test_pointer_tap(233,374);advance(500,false);expect_page("apps");
+    expect_page("app_install");CHECK(has_text(lv_screen_active(),_(LV_I18N_WAIT_APPS)));
+    CHECK(svc_apps_receive_status_get(&rx)==ESP_OK && rx.listening);
+    test_pointer_tap(155,374);advance(500,false);expect_page("apps");
     for(unsigned i=0;i<8;i++) {
         open_add_card();advance(400,false);expect_page("app_install");
         ui_input_key(UI_NOTIFY_KEY_SHORT);advance(400,false);expect_page("apps");
@@ -524,6 +520,7 @@ void test_apps_idle_charge(void)
 {
     lv_lib_pm_init();
     CHECK(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    CHECK(lv_lib_pm_register(&ui_page_pairing)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_apps_list)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_apps)==ESP_OK);
@@ -711,6 +708,7 @@ void test_apps_transfer_visuals(void)
 {
     lv_lib_pm_init();
     CHECK(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    CHECK(lv_lib_pm_register(&ui_page_pairing)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_apps_list)==ESP_OK);
     CHECK(lv_lib_pm_register(&ui_page_app_install)==ESP_OK);
     const lv_i18n_lang_t langs[]={LV_I18N_LANG_ZH,LV_I18N_LANG_EN};
@@ -745,22 +743,12 @@ void test_apps_transfer_visuals(void)
         CAPTURE("apps_pairing");
         connection=(svc_apps_connection_t){.bonded=true,.connected=true,.authenticated=true};
         simulator_apps_receive_set(rx,connection);advance(200,false);
-        test_pointer_tap(311,374);advance(200,false);
-        CHECK(visible_text(screen,_(LV_I18N_APPS_REPAIR_CONFIRM)));
-        lv_obj_t *cancel=lv_obj_get_parent(visible_label(screen,_(LV_I18N_TRANSFER_CANCEL)));
-        lv_obj_t *confirm=lv_obj_get_parent(visible_label(screen,_(LV_I18N_MENU_CONFIRM)));
-        lv_area_t a,b;lv_obj_get_coords(cancel,&a);lv_obj_get_coords(confirm,&b);
+        lv_obj_t *cancel=lv_obj_get_child(screen,5);
+        lv_obj_t *pair=lv_obj_get_parent(visible_label(screen,_(LV_I18N_PAIR_AGAIN)));
+        lv_area_t a,b;lv_obj_get_coords(cancel,&a);lv_obj_get_coords(pair,&b);
         CHECK(lv_obj_get_width(cancel)==140&&lv_obj_get_height(cancel)==56);
-        CHECK(lv_obj_get_width(confirm)==140&&lv_obj_get_height(confirm)==56);
         CHECK(b.x1-a.x2-1==16&&a.y1==b.y1);
-        CHECK(lv_obj_get_style_transform_rotation(icon,0)==0);
-        CAPTURE("apps_repair_confirm");
-        test_pointer_tap(155,374);advance(200,false);
-        CHECK(!visible_text(screen,_(LV_I18N_APPS_REPAIR_CONFIRM)));
-        cancel=lv_obj_get_child(screen,5);
-        CHECK(lv_obj_get_width(cancel)==140&&lv_obj_get_height(cancel)==56);
-        lv_obj_get_coords(cancel,&a);CHECK(a.x1==85&&a.y1==346);
-        CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(cancel,0))==lv_color_to_u32(lv_color_hex(0x70362c)));
+        CAPTURE("apps_bound_waiting");
         rx.state=SVC_APPS_RECEIVE_DATA;rx.total=100;rx.received=44;
         simulator_apps_receive_set(rx,connection);advance(200,false);
         CHECK(!strcmp(lv_label_get_text(icon),UI_ICON_APP_INSTALL));

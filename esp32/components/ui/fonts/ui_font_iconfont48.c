@@ -4,7 +4,7 @@
  * Opts: --bpp 4 --size 48 --font C:/projects/SquareLine_Projects/Ebadge/assets/iconfont.ttf -o C:/projects/SquareLine_Projects/Ebadge/assets\ui_font_iconfont48.c --format lvgl -r 0xe603-0xe607 -r 0xe623-0xe625 -r 0xe611 --no-compress --no-prefilter
  ******************************************************************************/
 
-#include "../ui.h"
+#include "lvgl.h"
 
 #ifndef UI_FONT_ICONFONT48
 #define UI_FONT_ICONFONT48 1

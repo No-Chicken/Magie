@@ -37,14 +37,7 @@ bool svc_power_low_power_get(void) { return low_power; }
 esp_err_t svc_power_low_power_set(bool enabled) { low_power=enabled; return ESP_OK; }
 bool svc_settings_charge_screen_get(void) { return charge_screen; }
 esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
-static svc_transfer_channel_t transport;
-bool test_transport_save_fails;
-svc_transfer_channel_t svc_settings_transfer_get(void) { return transport; }
-esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) {
-    if (!svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
-    if (test_transport_save_fails) return ESP_FAIL;
-    transport=channel; return ESP_OK;
-}
+
 svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture) { return actions[gesture]; }
 esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action)
 {
@@ -149,7 +142,7 @@ esp_err_t svc_apps_launch(const tinyrt_package_id_t*id,uint32_t*session){(void)i
 void svc_apps_stop(uint32_t session){if(!session||session==sim_apps.session){sim_apps.state=SVC_APPS_READY;sim_apps.session=0;sim_stops++;}}
 esp_err_t svc_apps_touch(uint32_t session,int32_t x,int32_t y){(void)x;(void)y;if(session!=sim_apps.session||sim_apps.state!=SVC_APPS_RUNNING)return ESP_ERR_INVALID_STATE;sim_counter++;sim_sequence++;return ESP_OK;}
 esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after,tinyrt_frame_t*out,uint32_t*sequence){if(session!=sim_apps.session||sim_apps.state!=SVC_APPS_RUNNING||after==sim_sequence)return ESP_ERR_NOT_FOUND;if(have_override){*out=sim_override;*sequence=sim_sequence;return ESP_OK;}memset(out,0,sizeof(*out));out->count=4;out->commands[0]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_CLEAR,.rgb=0x102a43};out->commands[1]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_RECT,.x=40,.y=130,.w=386,.h=200,.rgb=0x176b87};out->commands[2]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_TEXT,.x=75,.y=80,.rgb=0xffffff};strcpy(out->commands[2].text,"COUNTER");out->commands[3]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_TEXT,.x=220,.y=210,.rgb=0xffffff};snprintf(out->commands[3].text,64,"%u",sim_counter);*sequence=sim_sequence;return ESP_OK;}
-esp_err_t svc_apps_pairing_open(void){sim_connection.pairing_open=true;sim_connection.passkey_visible=true;sim_connection.passkey=567123;return ESP_OK;}
+esp_err_t svc_apps_pairing_open(void){return ESP_OK;}
 static tinyrt_frame_t sim_borrowed_frame;
 static bool sim_borrowed;
 esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease){
@@ -177,18 +170,15 @@ esp_err_t svc_apps_receive_open(void) {
 esp_err_t svc_apps_receive_close(void) {
     sim_receive_close_calls++;
     if(sim_close_error)return sim_close_error;
-    sim_receive.listening=false;memset(&sim_connection,0,sizeof(sim_connection));return ESP_OK;
+    sim_receive.listening=false;
+    bool bonded=sim_connection.bonded;
+    sim_connection=(svc_apps_connection_t){.bonded=bonded};return ESP_OK;
 }
-esp_err_t svc_apps_receive_repair(void) {
-    if (!sim_receive.listening || sim_receive.state==SVC_APPS_RECEIVE_DATA ||
-        sim_receive.state==SVC_APPS_RECEIVE_VERIFYING) return ESP_ERR_INVALID_STATE;
-    sim_repair_calls++;
-    if (sim_repair_error) return sim_repair_error;
-    memset(&sim_connection,0,sizeof(sim_connection));sim_connection.pairing_open=true;
-    memset(&sim_receive,0,sizeof(sim_receive));sim_receive.listening=true;
-    sim_receive.state=SVC_APPS_RECEIVE_WAITING;
-    return ESP_OK;
+esp_err_t svc_apps_receive_close_idle(void) {
+    if(sim_receive.state==SVC_APPS_RECEIVE_DATA || sim_receive.state==SVC_APPS_RECEIVE_VERIFYING) return ESP_ERR_INVALID_STATE;
+    return svc_apps_receive_close();
 }
+
 esp_err_t svc_apps_receive_status_get(svc_apps_receive_status_t *out) {*out=sim_receive;return ESP_OK;}
 void simulator_apps_receive_set(svc_apps_receive_status_t value,svc_apps_connection_t connection) {
     sim_receive=value;sim_connection=connection;
@@ -280,3 +270,10 @@ unsigned simulator_scratch_active(void){return sim_scratch_active;}
 void *app_frame_scratch_alloc_rows(uint32_t stride,uint32_t *rows) { *rows=16;void *p=malloc((size_t)stride*16);if(p)sim_scratch_active++;return p; }
 
 void app_frame_scratch_free(void *p){if(p)sim_scratch_active--;free(p);}
+
+esp_err_t svc_apps_pairing_close(void) {return ESP_OK;}
+esp_err_t svc_apps_pairing_begin(bool replace) {
+    (void)replace;sim_repair_calls++;
+    if(sim_repair_error)return sim_repair_error;
+    sim_connection=(svc_apps_connection_t){.pairing_open=true};return ESP_OK;
+}

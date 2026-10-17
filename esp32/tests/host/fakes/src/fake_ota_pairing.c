@@ -13,7 +13,7 @@ esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks)
 {
     const ble_ota_sink_t *firmware=sinks[0];
     CHECK(firmware && firmware->begin && firmware->write && firmware->finish && firmware->abort);
-    CHECK(sinks[1]==svc_assets_sink() && sinks[2]==NULL);
+    CHECK(sinks[1]==NULL && sinks[2]==NULL);
     opens++;if(!open_error)enabled=true;return open_error;
 }
 esp_err_t ble_ota_stop(void) {closes++;if(!close_error)enabled=false;return close_error;}

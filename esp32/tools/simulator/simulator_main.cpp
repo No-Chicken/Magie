@@ -126,76 +126,17 @@ static lv_obj_t *find_label(lv_obj_t *root, const char *text)
 }
 static bool capture_connected(const char *dir)
 {
-    simulator_set_bluetooth_connected(true);
-    /* 同步刷新业务状态，确认连接切换当下就完全不透明。 */
-    ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,nullptr);
-    std::string first=std::string(_(LV_I18N_TRANSFER_CONNECTED))+".";
-    lv_obj_t *state=find_label(lv_screen_active(),first.c_str());
-    if(!state) { std::fprintf(stderr,"Connected text did not show one dot\n"); return false; }
-    lv_obj_t *icon=lv_obj_get_child(lv_obj_get_parent(state),0);
-    lv_obj_update_layout(lv_screen_active());
-    const int x=lv_obj_get_x(icon), y=lv_obj_get_y(icon);
-    if(lv_obj_get_style_opa(icon,LV_PART_MAIN)!=LV_OPA_COVER || y!=86 ||
-       x!=(lv_obj_get_content_width(lv_obj_get_parent(icon))-lv_obj_get_width(icon))/2) {
-        std::fprintf(stderr,"Connected icon did not immediately center at full opacity\n"); return false;
-    }
-    const char *names[]={"bluetooth-connected-1","bluetooth-connected-2","bluetooth-connected-3","bluetooth-connected-1-loop"};
-    const int counts[]={1,2,3,1};
-    for(unsigned frame=0;frame<4;++frame) {
-        std::string expected=std::string(_(LV_I18N_TRANSFER_CONNECTED))+std::string(counts[frame],'.');
-        if(std::strcmp(lv_label_get_text(state),expected.c_str())) {
-            std::fprintf(stderr,"Connected dot cycle failed at frame %u\n",frame+1); return false;
-        }
-        if(!capture((std::string(dir)+"/"+names[frame]+".bmp").c_str())) return false;
-        if(frame==3) break;
-        for(unsigned elapsed=0;elapsed<600;elapsed+=10) {
-            advance(10);
-            lv_obj_update_layout(lv_screen_active());
-            if(lv_obj_get_x(icon)!=x || lv_obj_get_y(icon)!=y || lv_obj_get_style_opa(icon,LV_PART_MAIN)!=LV_OPA_COVER) {
-                std::fprintf(stderr,"Connected icon moved or faded during dot animation\n"); return false;
-            }
-        }
-    }
-    std::puts("Connected dot cycle 1-2-3-1 and stationary icon passed");
-    return true;
+    simulator_set_bluetooth_connected(true);advance(400);
+    if(!find_label(lv_screen_active(),_(LV_I18N_WAIT_FIRMWARE)))return false;
+    return capture((std::string(dir)+"/connected-waiting.bmp").c_str());
 }
-static bool capture_search_timeout(const char *dir)
+static bool capture_receive_wait(const char *dir)
 {
-    /* 新会话独立计时，不把上一组已连接截图的停留时间算进搜索。 */
-    ui_menu_host_pop(); advance(400);
-    if(ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK) return false;
-    advance(119400);
-    if(!ui_menu_host_busy() || !find_label(lv_screen_active(),_(LV_I18N_TRANSFER_SEARCH))) {
-        std::fprintf(stderr,"Bluetooth search ended before 120 seconds\n"); return false;
-    }
-    /* 120 秒触发超时后，留出 240 ms 给失败图标完成淡入。 */
-    advance(1000);
-    lv_obj_t *state=find_label(lv_screen_active(),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT));
-    if(!ui_menu_host_busy() || !state) {
-        std::fprintf(stderr,"Bluetooth search did not time out after 120 seconds\n"); return false;
-    }
-    lv_obj_t *parent=lv_obj_get_parent(state);
-    lv_obj_t *icon=lv_obj_get_child(parent,0);
-    std::string cancel=std::string(_(LV_I18N_TRANSFER_CANCEL))+"(5s)";
-    if(std::strcmp(lv_label_get_text(icon),UI_ICON_FAILURE) ||
-       !lv_color_eq(lv_obj_get_style_text_color(icon,LV_PART_MAIN),lv_color_hex(0xCD4746)) ||
-       lv_obj_get_style_opa(icon,LV_PART_MAIN)!=LV_OPA_COVER ||
-       !lv_obj_has_flag(lv_obj_get_child(parent,2),LV_OBJ_FLAG_HIDDEN) ||
-       !lv_obj_has_flag(lv_obj_get_child(parent,3),LV_OBJ_FLAG_HIDDEN) ||
-       !find_label(parent,cancel.c_str())) {
-        std::fprintf(stderr,"Bluetooth timeout presentation or five-second countdown is incorrect\n"); return false;
-    }
-    if(!capture((std::string(dir)+"/bluetooth-search-timeout.bmp").c_str())) return false;
-    advance(5000);
-    svc_ota_status_t status={};
-    if(!ui_menu_host_active() || ui_menu_host_busy() ||
-       svc_ota_status_get(&status)!=ESP_OK || status.state!=SVC_OTA_STATE_IDLE ||
-       status.connected) {
-        std::fprintf(stderr,"Bluetooth timeout did not stop BLE and return to the open menu\n"); return false;
-    }
-    if(!capture((std::string(dir)+"/bluetooth-search-timeout-return.bmp").c_str())) return false;
-    std::puts("Bluetooth search timeout at 120 seconds and menu return after five seconds passed");
-    return true;
+    ui_menu_host_pop();advance(400);
+    if(ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
+    advance(180000);
+    return ui_menu_host_busy() && find_label(lv_screen_active(),_(LV_I18N_WAIT_FIRMWARE)) &&
+        capture((std::string(dir)+"/receive-waiting.bmp").c_str());
 }
 static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
 {
@@ -208,9 +149,9 @@ static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
         if(lv_lib_pm_goto_dir("home",LV_LIB_PM_DIR_NONE)!=ESP_OK)return false;
         advance(500);
     }
-    if(svc_settings_transfer_set(channel)!=ESP_OK)return false;
     swipe(400,40);
     if(!ui_menu_host_active() || ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
+    simulator_set_ota_channel(channel);
     advance(400);
     lv_obj_t *icon=find_label(lv_screen_active(),UI_ICON_SEARCH);
     if(!icon || !save("waiting"))return false;
@@ -239,10 +180,9 @@ static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
     advance(400);if(!save("success"))return false;
     ui_menu_host_pop();advance(400);
     if(ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
-    advance(120400);
-    if(!find_label(lv_screen_active(),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT)) || !save("timeout"))return false;
-    advance(5000);
-    if(ui_menu_host_busy() || !save("timeout-return"))return false;
+    advance(180000);
+    if(!ui_menu_host_busy() || !find_label(lv_screen_active(),_(LV_I18N_WAIT_FIRMWARE)) || !save("long-wait"))return false;
+    ui_menu_host_pop();advance(400);
     return true;
 }
 static bool capture_all(const char *dir)
@@ -264,28 +204,15 @@ static bool capture_all(const char *dir)
     std::puts("Round screen input boundary passed");
     if(std::strcmp(lv_lib_pm_current(),"home") || !save("home")) return false;
     swipe(80,400);
-    if(!find_label(lv_screen_active(),UI_ICON_BLUETOOTH) || !save("quick-panel")) return false;
+    if(!find_label(lv_screen_active(),UI_ICON_SETTINGS) || !save("quick-panel")) return false;
     ui_input_key(UI_NOTIFY_KEY_SHORT); advance(700);
     swipe(400,40);
     if(!ui_menu_host_active()) { std::fprintf(stderr,"Menu swipe did not activate launcher\n"); return false; }
     if(!save("menu")) return false;
     if(ui_menu_host_push(&ui_menu_settings_view)!=ESP_OK) return false;
     advance(400); if(!save("settings")) return false;
-    lv_obj_t *channel_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_TRANSPORT));
-    if (!channel_label) return false;
-    lv_obj_send_event(lv_obj_get_parent(channel_label),LV_EVENT_CLICKED,nullptr); advance(250);
-    if (!save("transport-selection")) return false;
-    lv_obj_t *usb_label=find_label(lv_screen_active(),"USB");
-    if (!usb_label || find_label(lv_screen_active(),"Wi-Fi")) return false;
-    lv_obj_send_event(lv_obj_get_parent(usb_label),LV_EVENT_CLICKED,nullptr); advance(250);
-    if (svc_settings_transfer_get()!=SVC_TRANSFER_USB || !save("transport-usb-selected")) return false;
-    horizontal_swipe(360,100);
-    if (ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK) return false;
-    advance(800);
-    if (!ui_menu_host_busy() || !save("usb-ota-waiting")) return false;
-    ui_menu_host_pop(); advance(300);
-    if (svc_settings_transfer_set(SVC_TRANSFER_BLE)!=ESP_OK) return false;
-    ui_menu_host_pop(); advance(200);
+    if(!find_label(lv_screen_active(),_(LV_I18N_PAIR_TITLE))) return false;
+    ui_menu_host_pop();advance(200);
     if (ui_menu_host_push(&ui_menu_settings_view)!=ESP_OK) return false;
     advance(250);
     lv_obj_t *version_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_VERSION));
@@ -294,7 +221,7 @@ static bool capture_all(const char *dir)
     if (!find_label(lv_screen_active(),"TinyRT") || !find_label(lv_screen_active(),"SDK") ||
         find_label(lv_screen_active(),"ESP-IDF") || find_label(lv_screen_active(),"LVGL") || !save("version-info")) return false;
     swipe(370,190); if (!save("version-info-scrolled")) return false;
-    horizontal_swipe(360,100);
+    horizontal_swipe(440,100);
     lv_obj_t *language_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_LANGUAGE));
     if(!language_label || find_label(lv_screen_active(),_(LV_I18N_BACK))) return false;
     lv_area_t language_area; lv_obj_get_coords(language_label,&language_area);
@@ -304,7 +231,7 @@ static bool capture_all(const char *dir)
     if(!save("settings-pressed")) return false;
     input.state=LV_INDEV_STATE_RELEASED; advance(400);
     if(!find_label(lv_screen_active(),"한국어") || !save("language")) return false;
-    horizontal_swipe(360,100);
+    horizontal_swipe(440,100);
     if(!find_label(lv_screen_active(),_(LV_I18N_SETTINGS_VERSION))) return false;
     swipe(370,165);
     if(find_label(lv_screen_active(),"TODO") || !find_label(lv_screen_active(),_(LV_I18N_SETTINGS_RESET)) || !save("settings-scrolled")) return false;
@@ -317,7 +244,7 @@ static bool capture_all(const char *dir)
     input.state=LV_INDEV_STATE_PRESSED; advance(100);
     input.state=LV_INDEV_STATE_RELEASED; advance(400);
     if(!find_label(lv_screen_active(),_(LV_I18N_SETTINGS_RESET_TITLE)) || !save("factory-reset")) return false;
-    horizontal_swipe(100,360);
+    horizontal_swipe(26,360);
     if(ui_menu_host_push(&ui_menu_language_view)!=ESP_OK) return false;
     advance(200); swipe(25,345);
     if(ui_menu_host_active()) { std::fprintf(stderr,"Language handle did not return Home\n"); return false; }
@@ -349,7 +276,7 @@ static bool capture_all(const char *dir)
     if(!ui_menu_host_active() || ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
     advance(400);
     if(!capture_connected(dir)) return false;
-    if(!capture_search_timeout(dir)) return false;
+    if(!capture_receive_wait(dir)) return false;
     ui_menu_host_go_home(); advance(700);
     lv_lib_pm_goto("gif"); advance(500); if(!save("gallery-gif-empty"))return false;
     if(!capture_ota_states(dir,SVC_TRANSFER_BLE) || !capture_ota_states(dir,SVC_TRANSFER_USB))return false;

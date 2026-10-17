@@ -52,28 +52,11 @@ int main(void)
     CHECK(svc_settings_reset()==ESP_OK && !svc_settings_charge_screen_get());
     stored_brightness=37; stored_volume=64; reboot_service();
 
-    CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
-    CHECK(svc_settings_transfer_set(SVC_TRANSFER_COUNT)==ESP_ERR_INVALID_ARG);
-    CHECK(svc_settings_transfer_set((svc_transfer_channel_t)1)==ESP_ERR_INVALID_ARG);
-    CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_OK);
-    reboot_service(); CHECK(svc_settings_transfer_get()==SVC_TRANSFER_USB);
-    int transport_commits=commits;
-    CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_OK && commits==transport_commits);
-    for(int failure=0;failure<3;failure++) {
-        open_error=failure==0?ESP_FAIL:0; set_error=failure==1?ESP_FAIL:0; commit_error=failure==2?ESP_FAIL:0;
-        CHECK(svc_settings_transfer_set(SVC_TRANSFER_BLE)==ESP_FAIL);
-        CHECK(svc_settings_transfer_get()==SVC_TRANSFER_USB);
-    }
-    open_error=set_error=commit_error=0;
-    stored_transport=99; reboot_service(); CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
-    stored_transport=1; reboot_service(); CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
-    CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_OK);
-    reboot_service(); CHECK(svc_settings_transfer_get()==SVC_TRANSFER_USB);
+    /* 历史介质偏好不再读取或写入；恢复出厂仍需拒绝正在传输。 */
+    stored_transport=2;reboot_service();
     ota_state=SVC_OTA_STATE_RECEIVING;
-    CHECK(svc_settings_transfer_set(SVC_TRANSFER_BLE)==ESP_ERR_INVALID_STATE);
     CHECK(svc_settings_reset()==ESP_ERR_INVALID_STATE);
-    ota_state=SVC_OTA_STATE_IDLE;
-    CHECK(svc_settings_reset()==ESP_OK && svc_settings_transfer_get()==SVC_TRANSFER_BLE);
+    ota_state=SVC_OTA_STATE_IDLE;CHECK(svc_settings_reset()==ESP_OK);
     stored_brightness=37; stored_volume=64; boot_confirmations=0; reboot_service();
     CHECK(applied_brightness==0 && boot_confirmations==0);
     int startup_commits=commits;
@@ -194,8 +177,6 @@ int main(void)
     CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
     brightness_error=ESP_OK;
     svc_settings_ready=false;
-    CHECK(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
-    CHECK(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_ERR_INVALID_STATE);
     CHECK(!svc_settings_charge_screen_get());
     CHECK(svc_settings_charge_screen_set(false)==ESP_ERR_INVALID_STATE);
     CHECK(svc_settings_language_set("zh")==ESP_ERR_INVALID_STATE);

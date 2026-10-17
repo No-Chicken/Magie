@@ -88,7 +88,7 @@ cd esp32
 tools\dev\idf.cmd -B build -DIDF_TARGET=esp32s3 -DSDKCONFIG=build/sdkconfig build
 # 之后的日常操作统一用 tools/cli（默认目标 S31，--target s3 切换）
 python tools/cli/flash_all.py --port COM11      # 增量构建 + 串口全烧录（不动素材、应用和配对）
-python tools/cli/ota.py                          # 增量构建 + BLE OTA
+python tools/cli/ota.py                          # 增量构建 + 自动选择 USB/BLE OTA
 ```
 
 **签名私钥**：`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`，没有私钥构建直接失败。首次构建前生成并**备份到仓库之外**（`.gitignore` 已排除）：

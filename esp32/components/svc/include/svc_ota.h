@@ -37,6 +37,7 @@ typedef struct {
     uint32_t  received;     /*!< 已写入的字节数 */
     uint32_t  total;        /*!< 对端声明的总字节数；0 = 未知（此时只能显示已收字节
                                  数，不能显示百分比） */
+    bool      bonded;
     bool      connected;    /*!< 当前有对端连着 */
     bool      pairing_open; /*!< 本地开启的首次配对窗口仍有效 */
     bool      passkey_visible; /*!< 在屏幕上显示本次配对验证码 */
@@ -62,15 +63,14 @@ typedef struct {
 esp_err_t svc_ota_mark_valid(void);
 
 /**
- * @brief 打开 BLE 升级通道：拉起协议栈并开始广播。
+ * @brief 打开固件（true）或素材（false）接收页，同时等待 USB/BLE。
  *
  * 幂等。射频和大约 150-250 KB 的 RAM 在此之后才被占用，所以刻意不在开机时调用 ——
  * 挂坠大部分时间不需要 BLE。
  *
- * 打开期间会持续广播直到 svc_ota_disable()，即使中间传输失败过。
- * 只能由本地 UI 授权开启；未绑定时同时开放 120 秒首次配对窗口。
+ * USB 取得接收权时暂停广播；只能由本地 UI 授权，配对在设置中进行。
  */
-esp_err_t svc_ota_enable(void);
+esp_err_t svc_ota_enable(bool firmware);
 
 /**
  * @brief 关闭 BLE 升级通道，把射频和 RAM 还回去。幂等。
@@ -81,6 +81,8 @@ esp_err_t svc_ota_enable(void);
  * 已经切到 SUCCESS 之后调用是安全的：启动分区已经切好了，重启即生效。
  */
 esp_err_t svc_ota_disable(void);
+/* 配对导航只允许关闭尚未被发送方占用的接收页。 */
+esp_err_t svc_ota_close_idle(void);
 
 /**
  * @brief 读当前状态。纯内存读（带互斥），可从 LVGL 定时器里每帧调。

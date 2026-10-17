@@ -5,7 +5,7 @@
 /* 纯状态选择，可独立于 LVGL 验证重进、交替传输和短传输。 */
 typedef enum {
     UI_TRANSFER_WAITING, UI_TRANSFER_CONNECTED, UI_TRANSFER_RECEIVING,
-    UI_TRANSFER_SUCCESS, UI_TRANSFER_FAILED, UI_TRANSFER_SEARCH_TIMEOUT, UI_TRANSFER_PAIRING
+    UI_TRANSFER_SUCCESS, UI_TRANSFER_FAILED, UI_TRANSFER_PAIRING
 } ui_transfer_state_t;
 typedef struct {
     ui_transfer_state_t state;
@@ -36,7 +36,7 @@ static inline ui_transfer_status_t ui_transfer_select(
     }
     bool firmware = ota->started_us >= session && ota->started_us > 0 &&
                     ota->started_us >= asset->started_us;
-    bool assets = ota->transport == SVC_TRANSFER_BLE && asset->started_us >= session && asset->started_us > 0 &&
+    bool assets = asset->started_us >= session && asset->started_us > 0 &&
                   asset->started_us > ota->started_us;
     if (firmware) {
         st.started_us = ota->started_us;
@@ -63,10 +63,4 @@ static inline ui_transfer_status_t ui_transfer_select(
         }
     }
     return st;
-}
-
-static inline bool ui_transfer_search_expired(const svc_ota_status_t *ota, int64_t elapsed_us)
-{
-    (void)ota;
-    return elapsed_us >= 120000000;
 }

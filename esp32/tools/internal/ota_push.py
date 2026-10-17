@@ -21,12 +21,12 @@ Add --pair once to enter the badge's six-digit code; later transfers reuse the
 bond. See the security note in ble_ota_proto.py.
 
 Usage:
-    # the device must be sitting on Menu -> Transfer (or quick-panel Bluetooth),
+    # the device must be sitting on Menu -> Firmware Upgrade,
     # which is what opens the BLE channel
     python tools/cli/ota.py build/eebadge.bin
 
-    # first connection on current firmware: pair, then transfer
-    python tools/cli/ota.py build/eebadge.bin --pair
+    # first connection: open Settings -> Bluetooth pairing, pair, then return
+    python tools/cli/ota.py --transport ble --info --pair
 
     # a specific device, when more than one badge is in range
     python tools/cli/ota.py build/eebadge.bin --address AA:BB:CC:DD:EE:FF
@@ -34,7 +34,7 @@ Usage:
     # just look: scan and print what is advertising the OTA service
     python tools/cli/ota.py --scan
 
-    # select the same channel in device Settings, then enter Transfer
+    # open Firmware Upgrade; USB and BLE wait together
     python tools/cli/ota.py build/eebadge.bin --transport usb --port COM12
 """
 import argparse
@@ -100,6 +100,8 @@ async def push(path: str, address: str | None, chunk_size: int, *, pair: bool = 
 
 
 async def main_async(args):
+    from ota_transport import resolve_transport
+    args.transport,args.port=await asyncio.to_thread(resolve_transport,args.transport,args.port,args.address,scan=args.scan)
     if args.transport == 'usb':
         from ota_transport import USBTransport, usb_ports, transfer_image
         if args.pair or args.address:
@@ -108,7 +110,7 @@ async def main_async(args):
             for port in usb_ports(): print(port)
             return
         if not getattr(args, 'info', False) and (not args.image or not os.path.isfile(args.image) or not args.image.lower().endswith('.bin')):
-            raise ValueError('USB 首版只支持存在的签名固件 .bin')
+            raise ValueError('需要存在的签名固件 .bin')
         connection = USBTransport(args.port)
         try:
             if getattr(args, 'info', False):
@@ -166,8 +168,8 @@ def main():
                              f"会按 MTU 收紧）。丢包严重时减小它")
     parser.add_argument("--scan", action="store_true",
                         help="只扫描并列出设备，不传输")
-    parser.add_argument('--transport', choices=('ble', 'usb'), default='ble',
-                        help='传输通道，设备 Settings 中需选择同一通道')
+    parser.add_argument('--transport', choices=('auto', 'ble', 'usb'), default='auto',
+                        help='默认 auto：识别 USB 设备，否则使用 BLE')
     parser.add_argument('--port', help='USB 串口；默认枚举 VID303A/PID1001')
     parser.add_argument('--info', action='store_true', help='查询设备各模块版本，不升级')
     args = parser.parse_args()

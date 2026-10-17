@@ -127,7 +127,7 @@ def load_bank(path: str) -> bytes:
 
 
 async def push(specs: list[str], default_kind: str, address: str | None,
-               chunk_size: int, do_erase: bool, *, pair: bool = False):
+               chunk_size: int, do_erase: bool, *, pair: bool = False, transport="ble", port=None):
     """一次连接里做完：可选的清空，然后按顺序推每个 bank。
 
     合成一次连接不只是图快 —— 「先清空再传一批」本来就是一个操作。分成几次连接的话，
@@ -149,6 +149,19 @@ async def push(specs: list[str], default_kind: str, address: str | None,
         kind_name = "静态图" if kind == KIND_IMAGE else "动画"
         print(f"  {name:<12} {kind_name}  {len(bank) / 1024:7.1f} KiB  {path}")
 
+    if transport == 'usb':
+        from ota_transport import USBTransport, ERASE, transfer_image
+        connection=USBTransport(port)
+        try:
+            if do_erase:
+                error, *_ = await asyncio.to_thread(connection.request,ERASE,bytes([TARGET_ASSET]))
+                if error: raise RuntimeError(f'清空失败: err=0x{error:04x}')
+            for path,name,kind,bank in items:
+                payload=build_envelope(kind,name)+bank
+                await asyncio.to_thread(transfer_image,connection.request,payload,target=TARGET_ASSET)
+                print(f'{name}: 已提交 {len(payload)} 字节')
+        finally: connection.close()
+        return
     address = await resolve_address(address)
     if pair:
         await pair_for_transfer(address)
@@ -208,6 +221,8 @@ def finish_hint(err: int) -> str:
 
 
 async def main_async(args):
+    from ota_transport import resolve_transport
+    args.transport,args.port=await asyncio.to_thread(resolve_transport,args.transport,args.port,args.address,scan=args.scan)
     if args.scan:
         found = await scan()
         if not found:
@@ -221,7 +236,7 @@ async def main_async(args):
     if not args.bank and not args.erase:
         sys.exit("要传的 bank 路径没给。用 --erase 只清空，--scan 只扫描。")
 
-    await push(args.bank, args.kind, args.address, args.chunk, args.erase, pair=args.pair)
+    await push(args.bank, args.kind, args.address, args.chunk, args.erase, pair=args.pair, transport=args.transport, port=args.port)
 
 
 def main():
@@ -249,6 +264,8 @@ def main():
                              f"会按 MTU 收紧）。丢包严重时减小它")
     parser.add_argument("--scan", action="store_true",
                         help="只扫描并列出设备，不传输")
+    parser.add_argument('--transport',choices=('auto','ble','usb'),default='auto')
+    parser.add_argument('--port',help='USB 串口')
     args = parser.parse_args()
 
     # --name 只在单个 bank 时说得通：多个 bank 共用一个名字会得到几个同名 slot，

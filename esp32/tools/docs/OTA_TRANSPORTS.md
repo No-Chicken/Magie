@@ -1,22 +1,32 @@
 # 固件 BLE/USB 升级、版本与容量
 
 
-Settings → 传输通道选择 BLE 或 USB，再进入升级接收页。选项成功保存后生效，接收中不允许更换；恢复设置默认 BLE。页面等待文字与所选通道一致。Settings 图标 U+E622，绿色 #1E8E3E，沿用原字库生成流程。稳定配置编号为 BLE=0、USB=2；旧 Wi-Fi 编号 1 保留，读取时回退 BLE，不删除已有配对绑定。
+菜单按“设置 → 固件升级 → 图片传输 → 应用大厅”排列。三个接收页同时开放 BLE 与 USB，无需选择介质：固件升级只收签名 `.bin`，图片传输只收图片/GIF/资源，应用大厅的添加页只收签名应用包。错误类型直接拒绝。
 
-首版新增 USB 仅接收签名固件 `.bin`，不支持应用包或素材；应用包与素材仍走现有 BLE 脚本。BLE/USB 选择枚举和会话校验接口供后续应用传输复用。旧 BLE 固件、素材协议继续兼容。
+首先取得接收权的通道独占本次会话；USB 接收期间暂停 BLE 广播，已有蓝牙连接不能抢占。成功页保留结果，失败后点重试（应用返回大厅重新添加）；取消或离页关闭会话。重新打开恢复双通道待命。会话 token、偏移和 CRC 拒绝旧请求及冲突数据，重复块不重复写入。素材批量推送允许当前发送方连续提交。
 
 ## 操作
 
+蓝牙只保存一个配对设备。首次使用先在 设置 → 蓝牙配对 → 开始配对 开启 120 秒窗口；更换设备点“重配对”并在设备上确认。电脑可用以下只配对/查询命令，完成后返回对应接收页，再执行发送命令。手机按其客户端配对流程操作。设备清除配对后，如果对端仍有旧记录，先在对端系统蓝牙设置删除旧记录。
+
 ```powershell
-# BLE：首次连接配对，已绑定电脑省略 --pair
-python tools/cli/ota.py build/eebadge.bin --transport ble --pair
-# USB：当前原生 USB Serial/JTAG，指定设备串口
-python tools/cli/ota.py build/eebadge.bin --transport usb --port COM12
+# 设置中的配对窗口已打开；首次输入屏幕六位码
+python tools/cli/ota.py --transport ble --info --pair
+# 回到固件升级页：默认 auto，识别到支持协议的 USB 设备就走 USB，否则 BLE
+python tools/cli/ota.py build-s31-v2/eebadge.bin
+python tools/cli/ota.py build-s31-v2/eebadge.bin --transport usb --port COM12
+python tools/cli/ota.py build-s31-v2/eebadge.bin --transport ble --address AA:BB:CC:DD:EE:FF
+# 图片传输页
+python tools/cli/assets.py push photo.png --transport usb --port COM12
+# 应用大厅 → 添加（签名包需匹配目标板）
+python tools/cli/app.py path/to/app.trpkg --transport usb --port COM12
 ```
 
-脚本按需加载依赖，USB 需要 pyserial，BLE 需要 bleak。USB 不使用无界 flush，整帧发送有总截止时间，ACK 通过魔数/序号/CRC 匹配，容忍同端口普通日志。只有停在接收页才开放 USB 写入。BLE 与 USB 共用放大镜、搜索动效、连接提示和传输状态界面，等待文字按通道显示；等待连接均为 120 秒，超时后可立即取消或等待 5 秒自动返回。BLE 首次配对窗口仍为 120 秒。
+S3 使用 `build/eebadge.bin`，S31 使用 `build-s31-v2/eebadge.bin`，不可混用。USB 需要 pyserial，BLE 需要 bleak。auto 根据 VID/PID 和设备 INFO 协议响应识别；多台设备用 `--port` 或 `--address` 指定。开始发送后失败不会自动切到另一介质。普通日志可与 USB 协议共存，但串口不能被监视器占用。
 
-每个通道共用总长度、会话、偏移、块 CRC、重复块、取消、签名校验、启动槽切换流程。镜像不完整或验签失败不切换启动槽；提前 FINISH 会释放写入句柄，允许重新 START。离开页面关闭适配器，超时清理失败会话。
+接收页主标题提示等待发送对应内容；小字区分未配对、已配对等待连接和已认证连接。未配对显示“配对”，已配对显示“重配对”，均跳转设置中的配对页。USB 不需要配对。接收页一直等待，只有实际数据传输停滞 45 秒才中止。进度、100% 和成功结果保留；固件成功后 5 秒自动重启。镜像不完整或验签失败不切换启动槽。
+
+USB MANAGEMENT=9 携带管理操作码及负载；安装器收到并核对完整 QUERY 身份后，发送 RESULT_ACK=10（72 字节身份及大小）。设备仅接受当前成功会话的匹配确认，随后允许自动返回；QUERY 回复丢失时保留重查窗口。
 
 ## 设备模块版本
 
@@ -57,5 +67,5 @@ S3 使用 3 MiB 双槽，S31 使用 3.5 MiB 双槽；升级 `.bin` 无需修改�
 
 ## 验证
 
-主机：`tests/host/run.cmd`、`python -m unittest discover -s tools/tests -p test_ota_transports.py`、BLE 配对回归。Windows 仿真截图包含 Settings、BLE/USB 选择、USB 等待与版本详情页；仿真不能替代硬件验签、断连与重启测试。
+主机：`tests/host/run.cmd`、`python -m unittest discover -s tools/tests -p test_ota_transports.py`、BLE 配对回归。Windows 仿真截图包含 设置、配对、双通道等待与版本详情页；仿真不能替代硬件验签、断连与重启测试。
 

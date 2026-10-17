@@ -79,7 +79,7 @@ ui_modal_t ui_modal_settings_confirm_create(lv_obj_t *parent,
         lv_obj_align(buttons[i], LV_ALIGN_TOP_MID, i ? 78 : -78, 316);
         lv_obj_set_style_radius(buttons[i], 22, 0);
         lv_obj_set_style_bg_color(buttons[i], lv_color_hex(i ? 0xA53E48 : UI_MODAL_CANCEL_COLOR), 0);
-        lv_obj_set_style_bg_color(buttons[i], lv_color_hex(0x34373C), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(buttons[i], lv_color_hex(0x4A4E55), LV_STATE_PRESSED);
         lv_obj_t *label = lv_obj_get_child(buttons[i], 0);
         ui_apply_font(label, UI_FONT_ROLE_BODY);
         ui_i18n_tag(label, i ? primary_key : LV_I18N_TRANSFER_CANCEL, UI_FONT_ROLE_BODY);

@@ -8,6 +8,52 @@ from unittest.mock import patch
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_usb_result_ack_only_after_matching_identity_arrives(self):
+        import asyncio
+        from ota_transport import USBApplicationLink, MANAGEMENT, RESULT_ACK
+        identity=b'a'*68; result=identity+b'\x04\0\0\0'
+        calls=[]
+        class Link:
+            def request_payload(self, kind, payload, **kwargs):
+                calls.append((kind,payload))
+                if kind==RESULT_ACK: raise TimeoutError('ACK lost after result received')
+                return b'\0'*4+result
+        link=USBApplicationLink('mock');link.link=Link()
+        self.assertEqual(asyncio.run(link.management(0x12,identity)),result)
+        self.assertEqual(calls,[(MANAGEMENT,b'\x12'+identity),(RESULT_ACK,result)])
+        calls.clear()
+        asyncio.run(link.management(0x12,b'b'*68))
+        self.assertEqual(len(calls),1)
+
+    def test_auto_requires_identity_and_rejects_ambiguous_usb(self):
+        from ota_transport import resolve_transport
+        import json
+        class Link:
+            def __init__(self, port): self.port=port
+            def close(self): pass
+            def request_payload(self, *_args, **kwargs):
+                self_test.assertEqual(kwargs, {'timeout':1, 'attempts':1})
+                value=[] if self.port=='OTHER' else dict(schema=1,firmware='1',tinyrt='1',sdk='1',transports=['usb'])
+                return b'\0'*4+json.dumps(value).encode()
+        self_test=self
+        with patch('ota_transport.USBTransport', Link), patch('ota_transport.usb_ports', return_value=['OTHER','COM12']):
+            self.assertEqual(resolve_transport('auto'), ('usb','COM12'))
+            self.assertEqual(resolve_transport('auto',address='AA'), ('ble',None))
+        with patch('ota_transport.USBTransport', Link), patch('ota_transport.usb_ports', return_value=['COM12','COM13']):
+            with self.assertRaisesRegex(RuntimeError,'多台'): resolve_transport('auto')
+        with patch('ota_transport.USBTransport', Link), patch('ota_transport.usb_ports', return_value=['OTHER']):
+            self.assertEqual(resolve_transport('auto'), ('ble',None))
+
+    def test_usb_targets_keep_same_session_validation(self):
+        for target in (0,1,2):
+            def request(kind, payload):
+                if kind==2:
+                    self.assertEqual(payload[0],target)
+                    return (0,123,0,1)
+                if kind==3: return (0,123,5,1)
+                return (0,123,5,2)
+            self.assertEqual(transfer_image(request,b'image',target=target),5)
+
     def test_fragmented_frames_logs_corrupt_and_concatenation(self):
         good = encode_frame(0x81, 42, b'confirmed')
         bad = bytearray(good); bad[-1] ^= 1

@@ -67,7 +67,7 @@ esp_err_t svc_settings_reset(void)
     for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
     svc_settings_brightness_set(100); svc_settings_volume_set(50);
     svc_settings_lock_timeout_set(120);
-    svc_settings_charge_screen_set(true); svc_settings_transfer_set(SVC_TRANSFER_BLE); saved_language="en"; settings_resets++; return ESP_OK;
+    svc_settings_charge_screen_set(true); saved_language="en"; settings_resets++; return ESP_OK;
 }
 esp_err_t svc_settings_language_set(const char *code)
 {
@@ -76,10 +76,14 @@ esp_err_t svc_settings_language_set(const char *code)
     return ESP_OK;
 }
 int64_t esp_timer_get_time(void) { return now_us; }
-esp_err_t svc_ota_enable(void) { enabled++; ota.transport=svc_settings_transfer_get(); ota.connected = false; return ESP_OK; }
+esp_err_t svc_ota_enable(bool firmware) { (void)firmware; enabled++; ota.connected = false; return ESP_OK; }
 esp_err_t svc_ota_disable(void) {
     if(disable_error) return disable_error;
     enabled=0; ota=(svc_ota_status_t){0}; asset=(svc_assets_status_t){0}; return ESP_OK;
+}
+esp_err_t svc_ota_close_idle(void) {
+    if(ota.state==SVC_OTA_STATE_RECEIVING || asset.state==SVC_ASSETS_STATE_RECEIVING) return ESP_ERR_INVALID_STATE;
+    return svc_ota_disable();
 }
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { transfer_status_reads++; *out = ota; return ESP_OK; }
 esp_err_t svc_assets_status_get(svc_assets_status_t *out) { *out = asset; return ESP_OK; }
@@ -204,6 +208,7 @@ static void test_charger_transition_timing(void)
     ui_page_home.destroy(); lv_obj_clean(lv_screen_active());
     puts("PASS charger events defer page construction; unplug survives every transition phase (30 cycles)");
 }
+static void tap_text(const char *text);
 static void test_transfer_event_protection(void)
 {
     lv_lib_pm_init();
@@ -217,8 +222,8 @@ static void test_transfer_event_protection(void)
     touch(118,313,true); touch(118,313,false);
     test_dispatch_charger(true,true);
     assert(!strcmp(lv_lib_pm_current(),"home"));
-    tick(700); assert(ui_menu_host_busy() && enabled==1);
-    tap(233,398); assert(!ui_menu_host_busy() && enabled==0);
+    tick(700); assert(ui_menu_host_active() && enabled==0);
+    ui_menu_host_pop();
     test_dispatch_charger(false,false);
 
     for (int phase=0;phase<5;++phase) {
@@ -237,10 +242,10 @@ static void test_transfer_event_protection(void)
         tick(16000); test_poll_ui(); tick(300);
         assert(lv_screen_active()==before && !strcmp(lv_lib_pm_current(),"home"));
         assert(ui_menu_host_busy() && enabled==1 && !lv_lib_sheet_is_home(sheet));
-        disable_error=ESP_FAIL; tap(233,398);
+        disable_error=ESP_FAIL; tap_text(_(LV_I18N_TRANSFER_CANCEL));
         test_dispatch_charger(false,false); test_dispatch_charger(true,true); test_poll_ui();
         assert(ui_menu_host_busy() && enabled==1 && lv_screen_active()==before);
-        disable_error=ESP_OK; tap(233,398);
+        disable_error=ESP_OK; tap_text(_(LV_I18N_TRANSFER_CANCEL));
         assert(!ui_menu_host_busy() && enabled==0);
         /* 解锁后恢复正常的15秒空闲充电跳转，拔线可回Home。 */
         tick(16000); test_poll_ui(); tick(300); assert(!strcmp(lv_lib_pm_current(),"charge"));
@@ -455,89 +460,20 @@ static void open_search(void)
     assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
 }
 
-static void test_search_timeout(void)
+static void test_receive_wait(void)
 {
     lv_obj_t *screen=lv_screen_active();
     lv_i18n_set_lang(LV_I18N_LANG_ZH);
-    ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0);
-    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
-    int prior_reboots=reboots;
-    open_search();
-    tick(119900);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH)));
-    ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
-    tick(100);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT)));
-    assert(!strcmp(action_text(),"取消(5s)"));
-    tick(300);
-    assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_FAILURE));
-    assert((lv_color_to_u32(lv_obj_get_style_text_color(transfer_widget(0),0)) & 0xffffff)==0xcd4746);
-    assert(lv_obj_has_flag(transfer_widget(2),LV_OBJ_FLAG_HIDDEN));
-    assert(lv_obj_has_flag(transfer_widget(3),LV_OBJ_FLAG_HIDDEN));
-    assert(!strcmp(lv_label_get_text(transfer_widget(4)),""));
-    assert_cancel_color();
-    tick(1700);
-    for(int lang=0;lang<LV_I18N_LANG_COUNT;lang++) {
-        lv_i18n_set_lang((lv_i18n_lang_t)lang);
-        ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
-        char expected[128]; snprintf(expected,sizeof(expected),"%s(3s)",_(LV_I18N_TRANSFER_CANCEL));
-        assert(!strcmp(action_text(),expected));
-        assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH_TIMEOUT)));
-    }
-    lv_i18n_set_lang(LV_I18N_LANG_ZH);
-    ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
-    tick(2800); assert(enabled==1 && ui_menu_host_busy());
-    tick(200);
-    assert(enabled==0 && !ui_menu_host_busy() && !lv_lib_sheet_is_home(sheet));
-    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
-    int stopped_reads=transfer_status_reads;
-    tick(1000); assert(transfer_status_reads==stopped_reads && reboots==prior_reboots);
-
-    /* 重进重新计时；手动取消立即回到先前的子页。 */
-    assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK);
-    open_search(); tick(119900);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH)));
-    tick(400); tap(233,398);
-    assert(enabled==0 && !ui_menu_host_busy() && !lv_lib_sheet_is_home(sheet));
-    assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
-    ui_menu_host_pop(); assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
-
-    /* 已连接超过超时时间仍保留页面；断开后获得完整的搜索时限。 */
-    open_search(); tick(20000); ota.connected=true; tick(130000);
+    ui_page_home.build(screen);sheet=lv_obj_get_child(screen,0);
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false);tick(100);
+    open_search();tick(180000);
     assert(enabled==1 && ui_menu_host_busy());
-    assert(strstr(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_CONNECTED)));
-    ota.connected=false; ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
-    tick(119900); assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
-    tick(300); assert(strstr(action_text(),"(5s)"));
-    /* 超时提示期间连接或开始接收，必须取消之前的自动返回。 */
-    ota.connected=true; tick(6000);
-    assert(enabled==1 && ui_menu_host_busy());
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
-    ota.connected=false; ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
-    tick(120400);
-    asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=42,.total=100};
-    tick(36000);
-    assert(enabled==1 && ui_menu_host_busy() && lv_bar_get_value(transfer_widget(2))==42);
-    assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
-    tap(233,398);
-
-    /* 自动停止失败不能离页；显示失败后允许按钮重试。 */
-    open_search(); disable_error=ESP_FAIL; tick(125400);
-    assert(enabled==1 && ui_menu_host_busy());
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_FAILED)));
-    assert(!strcmp(action_text(),_(LV_I18N_TRANSFER_CANCEL)));
-    disable_error=ESP_OK; tap(233,398); assert(enabled==0 && !ui_menu_host_busy());
-
-    /* 页面销毁后停止倒计时与图标动画，不再改写尚未删除的退场控件。 */
-    open_search(); tick(120400);
-    lv_obj_t *retired_label=lv_obj_get_child(transfer_widget(5),0);
-    char retired_text[128]; snprintf(retired_text,sizeof(retired_text),"%s",lv_label_get_text(retired_label));
-    ui_page_home.destroy(); stopped_reads=transfer_status_reads;
-    tick(6000);
-    assert(transfer_status_reads==stopped_reads && enabled==0 && reboots==prior_reboots);
-    assert(!strcmp(lv_label_get_text(retired_label),retired_text));
-    lv_obj_clean(screen);
-    puts("PASS search 120s timeout, failure icon, 5s Cancel/pop, language, reconnect, receive, stop failure and cleanup");
+    disable_error=ESP_FAIL;tap(155,378);assert(enabled==1);
+    disable_error=ESP_OK;tap(155,378);assert(enabled==0);
+    ui_page_home.destroy();lv_obj_clean(screen);tick(100);
+    puts("PASS receive waits indefinitely and stop failure retains the page");
 }
 
 static void test_ota_pairing_display(void)
@@ -561,15 +497,15 @@ static void test_ota_pairing_display(void)
     assert(!strcmp(lv_label_get_text(transfer_widget(3)),"987654"));
     ota.pairing_open=ota.passkey_visible=false;tick(200);
     assert(lv_obj_has_flag(transfer_widget(3),LV_OBJ_FLAG_HIDDEN));
-    assert(strstr(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_CONNECTED)));
-    tap(233,398);
+    assert(strstr(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
+    tap_text(_(LV_I18N_TRANSFER_CANCEL));
     open_search();ota.pairing_open=true;tick(119800);
     assert(enabled==1 && !strstr(action_text(),"(5s)"));
     ota.pairing_open=false;tick(400);
-    assert(strstr(action_text(),"(5s)"));
-    tap(233,398);
+    assert(!strstr(action_text(),"(5s)"));
+    tap_text(_(LV_I18N_TRANSFER_CANCEL));
     ui_page_home.destroy();lv_obj_clean(screen);
-    puts("PASS OTA first-pair window, six-digit PIN refresh, authentication and bounded timeout");
+    puts("PASS OTA first-pair window, six-digit PIN refresh, authentication and indefinite receive wait");
 }
 
 static void test_interaction_controls(void)
@@ -603,7 +539,7 @@ static void test_interaction_controls(void)
         tap_text(_(LV_I18N_INTERACTION_LOCK));
         assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_LOCK_SCREEN);
         snprintf(path,sizeof(path),"build/ui_tests/interaction_action_%s.bmp",names[i]);test_round_snapshot(path);
-        swipe_horizontal(360,100,240);
+        swipe_horizontal(440,100,240);
         assert(find_text(host(),_(LV_I18N_INTERACTION_LOCK)));
         assert(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE);
         assert(find_text(host(),_(LV_I18N_INTERACTION_NONE)));
@@ -662,7 +598,7 @@ static void test_ota_transfer_visuals(void)
       for(unsigned channel_index=0;channel_index<2;channel_index++) {
         svc_transfer_channel_t channel=channel_index?SVC_TRANSFER_USB:SVC_TRANSFER_BLE;
         ota=(svc_ota_status_t){0};
-        assert(svc_settings_transfer_set(channel)==ESP_OK);
+        ota.transport=channel;
         lv_i18n_set_lang(langs[language]);
         lv_obj_t *screen=lv_screen_active();ui_page_home.build(screen);
         sheet=lv_obj_get_child(screen,0);lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false);tick(100);
@@ -673,11 +609,11 @@ static void test_ota_transfer_visuals(void)
         int waiting_x=lv_obj_get_x(transfer_widget(0)),waiting_y=lv_obj_get_y(transfer_widget(0));
         tick(160);
         assert(waiting_x!=lv_obj_get_x(transfer_widget(0)) || waiting_y!=lv_obj_get_y(transfer_widget(0)));
-        assert(!strcmp(lv_label_get_text(transfer_widget(4)),""));
+        assert(strlen(lv_label_get_text(transfer_widget(4)))>0);
         CAPTURE("ota_search");
         ota.connected=true;tick(400);
         assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));
-        assert(strstr(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_CONNECTED)));
+        assert(strstr(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
         CAPTURE("ota_connected");
         if(channel==SVC_TRANSFER_BLE) {
         ota.connected=true;ota.pairing_open=true;ota.passkey_visible=true;ota.passkey=123456;tick(400);
@@ -694,7 +630,7 @@ static void test_ota_transfer_visuals(void)
 #undef CAPTURE
       }
     }
-    ota=(svc_ota_status_t){0};svc_settings_transfer_set(SVC_TRANSFER_BLE);
+    ota=(svc_ota_status_t){0};
     puts("PASS BLE/USB identical icons, waiting motion, connection, receive, failure and success zh/en");
 }
 
@@ -829,17 +765,6 @@ static void test_battery_panel_initialization(void)
 
 int main(void)
 {
-    svc_ota_status_t channel_status={.transport=SVC_TRANSFER_USB,.pairing_open=true,.passkey_visible=true};
-    svc_assets_status_t stale_asset={.state=SVC_ASSETS_STATE_RECEIVING,.started_us=2};
-    assert(!ui_transfer_search_expired(&channel_status,119999999));
-    assert(ui_transfer_search_expired(&channel_status,120000000));
-    assert(ui_transfer_select(1,ESP_OK,&channel_status,&stale_asset).state==UI_TRANSFER_WAITING);
-    channel_status.transport=SVC_TRANSFER_USB;
-    assert(ui_transfer_search_expired(&channel_status,900000000));
-    channel_status.transport=SVC_TRANSFER_BLE;
-    assert(!ui_transfer_search_expired(&channel_status,119999999));
-    assert(ui_transfer_search_expired(&channel_status,120000000));
-
     setvbuf(stdout, NULL, _IONBF, 0);
 #ifdef _MSC_VER
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -944,7 +869,7 @@ int main(void)
     puts("PASS pointer drag selects next item without opening it");
 
     ui_menu_host_reset(); ui_menu_root_reset(); ui_menu_host_set_active(true);
-    tap(383,233); tap(233,233);
+    tap(233,233);
     assert(lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
     snapshot("build/ui_tests/settings.bmp");
     assert(find_text(host(),"充电屏保"));
@@ -962,20 +887,11 @@ int main(void)
     tick(250);
     snapshot("build/ui_tests/settings_charge_on.bmp");
     lv_obj_scroll_to_y(lv_obj_get_parent(charge_row),0,LV_ANIM_OFF); tick(100);
-    assert(find_text(host(),"传输通道"));
-    lv_obj_t *channel_row=lv_obj_get_parent(find_text(host(),"传输通道"));
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(channel_row,0)),UI_ICON_CHANNEL));
-    assert(lv_color_to_u32(lv_obj_get_style_text_color(lv_obj_get_child(channel_row,0),0))==lv_color_to_u32(lv_color_hex(0x1E8E3E)));
-    tap_text("传输通道");
-    assert(find_text(host(),"BLE") && !find_text(host(),"Wi-Fi") && find_text(host(),"USB"));
-    extern bool test_transport_save_fails;
-    test_transport_save_fails=true;
-    tap_text("USB"); assert(svc_settings_transfer_get()==SVC_TRANSFER_BLE && find_text(host(),"保存失败，请重试"));
-    test_transport_save_fails=false;
-    tap_text("USB"); assert(svc_settings_transfer_get()==SVC_TRANSFER_USB);
-    test_round_snapshot("build/ui_tests/transport-selection.bmp");
-    tap_text("BLE"); assert(svc_settings_transfer_get()==SVC_TRANSFER_BLE);
-    swipe_horizontal(360,100,240);
+    assert(!find_text(host(),"传输通道"));
+    assert(find_text(host(),"配对"));
+    tap_text("配对");tick(200);
+    assert(find_text(host(),"开始配对"));
+    tap_text("返回");tick(200);
     assert(find_text(host(),"版本信息"));
     assert(!find_text(host(),"返回"));
     tap_text("版本信息");
@@ -984,7 +900,7 @@ int main(void)
     test_round_snapshot("build/ui_tests/version-info.bmp");
     lv_obj_scroll_to_view(lv_obj_get_parent(find_text(host(),"SDK")),LV_ANIM_OFF); tick(100);
     test_round_snapshot("build/ui_tests/version-info-scrolled.bmp");
-    swipe_horizontal(360,100,240);
+    swipe_horizontal(440,100,240);
     assert(find_text(host(),"语言设置"));
     assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH);
     assert(!strcmp(saved_language,"en"));
@@ -1008,7 +924,7 @@ int main(void)
     touch(350,233,false); tick(500);
     assert(find_text(host(),"版本信息"));
     tap_text("语言设置");
-    swipe_horizontal(360,100,240);
+    swipe_horizontal(440,100,240);
     assert(find_text(host(),"版本信息"));
     lv_obj_t *settings_list=lv_obj_get_parent(lv_obj_get_parent(find_text(host(),"版本信息")));
     touch(260,370,true);
@@ -1035,7 +951,7 @@ int main(void)
     lv_i18n_set_lang(LV_I18N_LANG_ZH);
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK); tick(100);
-    swipe_horizontal(100,360,240);
+    swipe_horizontal(26,360,240);
     assert(!lv_obj_has_flag(root(), LV_OBJ_FLAG_HIDDEN));
     puts("PASS settings module versions, BLE/USB preference, four languages, scroll axis lock, local Back and reset confirmation/failure/Home");
 
@@ -1056,12 +972,16 @@ int main(void)
     touch(220,220,true);touch(280,280,true);touch(280,280,false);tick(300);
     assert(find_text(host(),"Flappy Bird") && lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     touch(233,220,true);touch(233,290,true);touch(233,290,false);tick(300);
-    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
-    assert(ui_menu_host_push(&ui_menu_games_view)==ESP_OK);tick(300);
+    assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     touch(80,330,true);touch(80,400,true);touch(80,400,false);tick(300);
+    assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    swipe_horizontal(440,100,233);
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     assert(ui_menu_host_push(&ui_menu_games_view)==ESP_OK);tick(300);
-    puts("PASS embedded Hall cover/empty downward return and diagonal stays local");
+    swipe_horizontal(26,360,233);
+    assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+    assert(ui_menu_host_push(&ui_menu_games_view)==ESP_OK);tick(300);
+    puts("PASS Hall middle down/diagonal stays local; either edge returns");
     int before=resets;
     touch(233,25,true);
     lv_obj_scroll_to_y(sheet,466,LV_ANIM_OFF);
@@ -1091,7 +1011,7 @@ int main(void)
     /* 同一个白色放大镜连接时直接归位，不经过半透明帧。 */
     ota.connected=true;
     ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     lv_obj_update_layout(transfer_widget(0));
     assert(lv_obj_get_style_opa(transfer_widget(0),0)==LV_OPA_COVER);
     assert(lv_obj_get_y(transfer_widget(0))==86);
@@ -1102,7 +1022,7 @@ int main(void)
     assert(search_pos.x==lv_obj_get_x(transfer_widget(0)) && search_pos.y==lv_obj_get_y(transfer_widget(0)));
     assert(lv_obj_get_style_opa(transfer_widget(0),0)==LV_OPA_COVER);
     tick(300);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     assert(lv_obj_get_style_opa(transfer_widget(0),0)==255);
     assert(lv_obj_get_y(transfer_widget(0))==86);
     assert(lv_obj_get_x(transfer_widget(0))==
@@ -1110,29 +1030,29 @@ int main(void)
     search_pos=(lv_point_t){lv_obj_get_x(transfer_widget(0)),lv_obj_get_y(transfer_widget(0))};
     tick(200);
     assert(search_pos.x==lv_obj_get_x(transfer_widget(0)) && search_pos.y==lv_obj_get_y(transfer_widget(0)));
-    /* 常规轮询推进点号，不能依赖状态或进度变化才刷新。 */
+    /* 连接后仍以待发送内容为标题，轮询不改变图标位置。 */
     tick(200);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接.."));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     tick(600);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接..."));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     tick(600);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     assert(search_pos.x==lv_obj_get_x(transfer_widget(0)) && search_pos.y==lv_obj_get_y(transfer_widget(0)));
     assert(lv_obj_get_style_opa(transfer_widget(0),0)==255);
     ota.connected=false; tick(250);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_SEARCH)));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     assert(lv_obj_get_style_opa(transfer_widget(0),0)==LV_OPA_COVER);
     ota.connected=true; tick(250);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     assert(lv_obj_get_style_opa(transfer_widget(0),0)==LV_OPA_COVER);
-    puts("PASS connected dots cycle 1-2-3-1, stationary icon and reconnect reset");
+    puts("PASS connected waiting title, stationary icon and reconnect reset");
     /* 快速状态更新合并到最新目标，进度/语言刷新不重启动画。 */
-    asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.total=100,.received=10};
+    ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.total=100,.received=10};
     ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
     tick(40);
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));
     assert(lv_bar_get_value(transfer_widget(2))==10);
-    asset.state=SVC_ASSETS_STATE_FAILED; asset.err=ESP_FAIL;
+    ota.state=SVC_OTA_STATE_FAILED; ota.err=ESP_FAIL;
     ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL);
     tick(100);
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_FAILURE));
@@ -1151,8 +1071,10 @@ int main(void)
     ota=(svc_ota_status_t){.connected=true}; asset=(svc_assets_status_t){0};
     ui_menu_transfer_view.notify(UI_NOTIFY_LANG_CHANGED,NULL); tick(350);
     puts("PASS transfer fade phases, latest state wins and progress does not restart fade");
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     assert(lv_obj_has_flag(transfer_widget(2),LV_OBJ_FLAG_HIDDEN));
+    ui_menu_host_pop();
+    assert(ui_menu_host_push(&ui_menu_images_view)==ESP_OK);
     asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING};
     tick(250);
     assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_TRANSFER_ASSET)));
@@ -1168,6 +1090,8 @@ int main(void)
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SUCCESS));
     assert(lv_bar_get_value(transfer_widget(2))==100);
     assert(lv_color_to_u32(lv_obj_get_style_bg_color(transfer_widget(2),LV_PART_INDICATOR))==lv_color_to_u32(lv_color_hex(0x00A870)));
+    ui_menu_host_pop();
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
     ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_FAILED,.err=ESP_FAIL,.total=100,.received=42};
     tick(500); snapshot("build/ui_tests/failure.bmp");
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_FAILURE));
@@ -1220,7 +1144,10 @@ int main(void)
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
     tap(118,313); tick(500);
     assert(lv_screen_active()==screen);
-    assert(ui_menu_host_busy() && enabled==1);
+    assert(!ui_menu_host_busy() && enabled==0);
+    assert(find_text(host(),_(LV_I18N_SETTINGS_VERSION)));
+    ui_menu_host_pop();
+    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));
     ota=(svc_ota_status_t){.connected=true}; asset=(svc_assets_status_t){0};
     ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
@@ -1229,15 +1156,15 @@ int main(void)
         lv_i18n_set_lang((lv_i18n_lang_t)lang);
         ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
         char expected[128];
-        snprintf(expected,sizeof(expected),"%s...",_(LV_I18N_TRANSFER_CONNECTED));
+        snprintf(expected,sizeof(expected),"%s",_(LV_I18N_WAIT_FIRMWARE));
         assert(!strcmp(lv_label_get_text(transfer_widget(1)),expected));
     }
     lv_i18n_set_lang(LV_I18N_LANG_ZH);
     ui_page_home.on_notify(UI_NOTIFY_LANG_CHANGED,NULL);
     tick(600);
-    assert(!strcmp(lv_label_get_text(transfer_widget(1)),"已连接."));
+    assert(!strcmp(lv_label_get_text(transfer_widget(1)),_(LV_I18N_WAIT_FIRMWARE)));
     ota.connected=false; tick(250);
-    puts("PASS connected dots survive Home retranslation without resetting phase");
+    puts("PASS waiting title survives Home retranslation");
     touch(233,25,true);
     for(int y=45;y<=125;y+=20) touch(233,y,true);
     assert(enabled==1);
@@ -1249,7 +1176,7 @@ int main(void)
     touch(233,345,false); tick(750);
     assert(!lv_lib_sheet_is_home(sheet));
     assert(lv_obj_get_scroll_y(sheet)==932 && enabled==1 && ui_menu_host_busy());
-    tap(233,398);
+    tap_text(_(LV_I18N_TRANSFER_CANCEL));
     assert(enabled==0 && !ui_menu_host_busy() && !lv_lib_sheet_is_home(sheet));
     int stopped_reads=transfer_status_reads;
     tick(1000); assert(enabled==0 && transfer_status_reads==stopped_reads);
@@ -1257,15 +1184,15 @@ int main(void)
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     /* 搜索、接收、失败、成功均禁止下拉；按钮取消仍只回 Menu。 */
     for(int firmware=0;firmware<2;firmware++) {
-        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
-        tap(118,313); tick(500);
+        lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
+        assert(ui_menu_host_push(firmware?&ui_menu_transfer_view:&ui_menu_images_view)==ESP_OK);tick(500);
         if(firmware)
             ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.received=42,.total=100};
         else
             asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_RECEIVING,.received=42,.total=100};
         tick(250); assert(lv_bar_get_value(transfer_widget(2))==42);
         drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
-        tap(233,398);
+        tap_text(_(LV_I18N_TRANSFER_CANCEL));
         assert(enabled==0 && !ui_menu_host_busy());
         stopped_reads=transfer_status_reads;
         tick(500); assert(transfer_status_reads==stopped_reads);
@@ -1273,13 +1200,13 @@ int main(void)
     assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
     ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_FAILED,.err=ESP_FAIL};
     tick(250); drag_down(); assert(enabled==1 && lv_obj_get_scroll_y(sheet)==932);
-    assert_cancel_color(); tap(233,398);
+    assert_cancel_color(); tap_text(_(LV_I18N_TRANSFER_CANCEL));
     drag_down(); assert(lv_lib_sheet_is_home(sheet)); /* 退出后恢复 Menu 下拉。 */
 
     /* 100% 接收不是成功；成功倒计时不因语言刷新重置，且只执行一次。 */
     for(int firmware=0;firmware<2;firmware++) {
         lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
-        assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+        assert(ui_menu_host_push(firmware?&ui_menu_transfer_view:&ui_menu_images_view)==ESP_OK);
         if(firmware)
             ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_RECEIVING,.received=100,.total=100};
         else
@@ -1309,11 +1236,11 @@ int main(void)
     /* 手动成功按钮立即执行；新传输取代旧成功时取消旧倒计时。 */
     for(int firmware=0;firmware<2;firmware++) {
         lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
-        assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+        assert(ui_menu_host_push(firmware?&ui_menu_transfer_view:&ui_menu_images_view)==ESP_OK);
         if(firmware) ota=(svc_ota_status_t){.started_us=now_us+1,.state=SVC_OTA_STATE_SUCCESS};
         else asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_SUCCESS};
         tick(200); int prior_reboots=reboots;
-        tap(233,398);
+        tap(233,378);
         if(firmware) {
             assert(reboots==prior_reboots+1);
             tick(5500); assert(reboots==prior_reboots+1);
@@ -1321,7 +1248,7 @@ int main(void)
         } else assert(lv_lib_sheet_is_home(sheet) && enabled==0);
     }
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
-    assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
+    assert(ui_menu_host_push(&ui_menu_images_view)==ESP_OK);
     asset=(svc_assets_status_t){.started_us=now_us+1,.state=SVC_ASSETS_STATE_SUCCESS}; tick(2200);
     asset.started_us=now_us+1; asset.state=SVC_ASSETS_STATE_RECEIVING; tick(5500);
     assert(enabled==1 && ui_menu_host_busy()); assert_cancel_color();
@@ -1332,7 +1259,7 @@ int main(void)
     ui_page_home.build(screen); sheet=lv_obj_get_child(screen,0);
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     ui_menu_root_reset(); ui_menu_host_set_active(true);
-    tap(383,233); tap(383,233); /* 游戏，逻辑 index=2 */
+    tap(383,233); tap(383,233); tap(383,233); /* 应用大厅，逻辑 index=3 */
     assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+UI_MENU_GAMES)*150);
     drag_down(); assert(lv_lib_sheet_is_home(sheet));
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
@@ -1341,9 +1268,7 @@ int main(void)
     drag_down(); assert(lv_lib_sheet_is_home(sheet));
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     tap(233,233); assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
-    touch(410,166,true);
-    for(int step=1;step<=8;++step) touch(410,166+step*18,true);
-    touch(410,310,false); tick(600);
+    swipe_horizontal(440,100,233);
     assert(!lv_lib_sheet_is_home(sheet) && !lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+UI_MENU_GAMES)*150);
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
@@ -1370,10 +1295,10 @@ int main(void)
     ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL);
     assert(enabled==1 && ui_menu_host_busy());
     disable_error=ESP_FAIL;
-    tap(233,398);
+    tap_text(_(LV_I18N_TRANSFER_CANCEL));
     assert(enabled==1 && ui_menu_host_busy()); /* 停服务失败时不能离页。 */
     disable_error=ESP_OK;
-    tap(233,398);
+    tap_text(_(LV_I18N_TRANSFER_CANCEL));
     assert(enabled==0 && !ui_menu_host_busy());
     assert(!lv_lib_sheet_is_home(sheet));
     ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(500);
@@ -1437,19 +1362,12 @@ int main(void)
     tap_text("恢复出厂设置"); tap_text("确认恢复"); tick(600);
     assert(lv_lib_sheet_is_home(sheet));
     drag_down();
-    assert(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_OK);
-    ui_menu_root_show(true); ui_page_home_panel_sync_settings();
-    assert(find_text(screen,UI_ICON_USB) && !find_text(screen,UI_ICON_BLUETOOTH));
-    lv_font_glyph_dsc_t usb_glyph;
-    assert(lv_font_get_glyph_dsc(&ui_font_iconfont48,&usb_glyph,0xe625,0) && !usb_glyph.is_placeholder);
-    assert(lv_font_get_glyph_dsc(&ui_font_iconfont96,&usb_glyph,0xe625,0) && !usb_glyph.is_placeholder);
-    assert(svc_settings_transfer_set(SVC_TRANSFER_BLE)==ESP_OK);
-    ui_menu_root_show(true); ui_page_home_panel_sync_settings();
-    assert(find_text(screen,UI_ICON_BLUETOOTH) && !find_text(screen,UI_ICON_USB));
+    ui_page_home_panel_sync_settings();
+    assert(find_text(screen,UI_ICON_SETTINGS));
     assert(lv_slider_get_value(brightness_slider)==100 && lv_slider_get_value(volume_slider)==50);
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS factory reset refreshes existing quick-panel brightness and volume sliders");
-    test_search_timeout();
+    test_receive_wait();
     test_ota_pairing_display();
     test_interaction_controls();
     test_home_held_touch();

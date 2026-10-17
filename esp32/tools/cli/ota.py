@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """固件 OTA：可选先构建，再通过 BLE 或 USB 推送签名固件。
 
-设备先打开“升级与传图”；USB 需在 设置 → 传输通道 中选择 USB。给出镜像路径时不构建。
+设备先打开“固件升级”；USB 与蓝牙同时待命。给出镜像路径时不构建。
 
-    python tools/cli/ota.py                          # 增量构建 S31，BLE 推送
-    python tools/cli/ota.py --skip-build --pair      # 首次连接：输入设备六位码
+    python tools/cli/ota.py                          # 增量构建 S31，自动选择 USB/BLE
+    python tools/cli/ota.py --transport ble --info --pair  # 在设置配对页完成首次配对
     python tools/cli/ota.py --transport usb --port COM11
     python tools/cli/ota.py build/eebadge.bin --address AA:BB:CC:DD:EE:FF
     python tools/cli/ota.py --scan                   # 只扫描
@@ -22,7 +22,7 @@ def main(argv=None):
     ap.add_argument('image', nargs='?', help='签名固件 .bin；省略时使用 --target 的构建产物')
     _common.add_target(ap)
     ap.add_argument('--skip-build', action='store_true', help='不构建，直接推送已有 eebadge.bin')
-    ap.add_argument('--transport', choices=('ble', 'usb'), default='ble', help='传输通道（默认 ble）')
+    ap.add_argument('--transport', choices=('auto', 'ble', 'usb'), default='auto', help='传输通道（默认 auto）')
     ap.add_argument('--port', help='USB 串口；默认按 VID/PID 查找')
     ap.add_argument('--address', help='BLE 地址，多台设备时指定')
     ap.add_argument('--pair', action='store_true', help='首次连接先配对')

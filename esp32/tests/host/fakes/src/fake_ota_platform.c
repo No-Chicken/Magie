@@ -2,7 +2,6 @@
 #include "esp_ota_ops.h"
 #include "svc_apps.h"
 #include "svc_apps_internal.h"
-#include "svc_settings.h"
 #include "svc_assets_internal.h"
 #include "esp_system.h"
 #include "esp_crc.h"
@@ -13,7 +12,6 @@ unsigned fake_ota_handle;
 int begin_count,write_count,end_count,boot_count,abort_count;
 esp_err_t begin_error,write_error,end_error,boot_error,stop_error;
 bool ble_enabled,ble_connected;
-svc_transfer_channel_t preference;
 uint8_t written[128];unsigned written_length;
 atomic_bool hold_write,write_entered,release_write;
 const esp_partition_t *esp_ota_get_running_partition(void) {return &running;}
@@ -41,13 +39,23 @@ void vTaskDelay(unsigned ticks) {(void)ticks;}
 void esp_restart(void) {}
 void svc_apps_stop(unsigned timeout) {(void)timeout;}
 #ifndef FAKE_OTA_EXTERNAL_OWNERSHIP
-bool svc_apps_owns_ble(void) {return false;}
+bool test_apps_owned;
+bool svc_apps_owns_ble(void) {return test_apps_owned;}
 #endif
 esp_err_t svc_apps_management_close(void) {return ESP_OK;}
-svc_transfer_channel_t svc_settings_transfer_get(void) {return preference;}
 static const ble_ota_sink_t dummy_sink={0};
 const ble_ota_sink_t *svc_assets_sink(void) {return &dummy_sink;}
 
 #ifndef FAKE_OTA_EXTERNAL_CRC
 uint32_t esp_rom_crc32_le(uint32_t c,const uint8_t *p,uint32_t n){return esp_crc32_le(c,p,n);}
 #endif
+
+#ifndef FAKE_BLE_STOP_SCENE
+void ble_ota_pause_advertising(bool paused) {(void)paused;}
+#endif
+bool test_management_ok;
+unsigned test_prepare_aborts;
+uint16_t svc_apps_management(void *ctx,uint8_t op,const uint8_t *data,uint16_t length,uint8_t *reply,uint16_t *size) {
+ (void)ctx;(void)op;(void)data;(void)length;(void)reply;*size=0;return test_management_ok?TINYRT_OK:TINYRT_BUSY;
+}
+void svc_apps_sink_abort(void *ctx) {(void)ctx;test_prepare_aborts++;}

@@ -89,9 +89,8 @@ esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after,tinyrt_frame_t *f,u
 { (void)session;(void)after;(void)f;*seq=UINT32_MAX;return ESP_OK; }
 uint32_t esp_rom_crc32_le(uint32_t crc,const uint8_t *p,uint32_t n)
 { (void)crc;(void)p;(void)n;return 0x12345678; }
-esp_err_t svc_ota_enable(void) { return ESP_OK; }
+esp_err_t svc_ota_enable(bool firmware) { (void)firmware; return ESP_OK; }
 esp_err_t svc_ota_disable(void) { return ESP_OK; }
-esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel) { (void)channel;return ESP_OK; }
 esp_err_t svc_ota_status_get(svc_ota_status_t *status) { memset(status,0,sizeof(*status));return ESP_OK; }
 bool svc_apps_user_key_owned(void) { return false; }
 bool svc_ota_usb_poll(void) { return false; }

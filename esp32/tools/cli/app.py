@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""应用：构建打包、蓝牙安装、查询与卸载。设备先在“应用大厅”点末尾“添加”卡。
+"""应用：构建打包、USB/BLE 安装、蓝牙查询与卸载。设备先在“应用大厅”点末尾“添加”卡。
 
-    # 安装现成的签名包（首次连接会提示输入设备六位码）
+    # 安装现成的签名包（蓝牙首次使用先在 设置 → 蓝牙配对 完成配对）
     python tools/cli/app.py path/to/app.trpkg
     python tools/cli/app.py path/to/app.trpkg --address AA:BB:CC:DD:EE:FF
     python tools/cli/app.py --scan
@@ -35,8 +35,10 @@ def build(argv):
     ap.add_argument('app', type=Path, help='应用目录（含 app.json）')
     _common.add_target(ap)
     ap.add_argument('--define', action='append', default=[], metavar='NAME=VALUE', help='追加到 app.json defines，可重复')
-    ap.add_argument('--install', action='store_true', help='打包后立即通过蓝牙安装')
+    ap.add_argument('--install', action='store_true', help='打包后立即安装（默认自动识别 USB，否则 BLE）')
     ap.add_argument('--address', help='安装时的 BLE 地址')
+    ap.add_argument('--transport', choices=('auto','ble','usb'), default='auto')
+    ap.add_argument('--port', help='安装时的 USB 串口')
     args = ap.parse_args(argv)
 
     source = args.app.resolve()
@@ -73,7 +75,9 @@ def build(argv):
     print(f'\n应用包：{package}（v{manifest["version"]}，{AOT_TARGET[args.target]}）')
     if args.install:
         input('请在吧唧“应用大厅”点末尾“添加”卡，停在等待页后按回车继续…')
-        return install([str(package)] + (['--address', args.address] if args.address else []))
+        return install([str(package), '--transport', args.transport] +
+                       (['--address', args.address] if args.address else []) +
+                       (['--port', args.port] if args.port else []))
     return 0
 
 

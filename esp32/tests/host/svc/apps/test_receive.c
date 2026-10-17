@@ -30,7 +30,8 @@ esp_err_t ble_ota_pairing_recover(uint32_t ms) {
     if(!repair_error)bonded=false;
     return repair_error;
 }
-esp_err_t svc_apps_receive_repair(void);
+static svc_transfer_channel_t channel=SVC_TRANSFER_BLE;
+svc_transfer_channel_t svc_transfer_channel(void) {return channel;}
 #include "svc_apps_internal.h"
 int main(void) {
     svc_apps_receive_status_t status;
@@ -38,7 +39,7 @@ int main(void) {
     CHECK(!svc_apps_owns_ble());
     ready=false;CHECK(svc_apps_receive_open()==ESP_ERR_INVALID_STATE && opens==0);ready=true;
     enabled=true;CHECK(svc_apps_receive_open()==ESP_ERR_INVALID_STATE && opens==0);enabled=false;
-    CHECK(svc_apps_receive_open()==ESP_OK && opens==1 && pairs==1 && svc_apps_owns_ble());
+    CHECK(svc_apps_receive_open()==ESP_OK && opens==1 && pairs==0 && svc_apps_owns_ble());
     CHECK(svc_apps_receive_open()==ESP_OK && opens==1);
     CHECK(svc_apps_receive_status_get(&status)==ESP_OK && status.state==SVC_APPS_RECEIVE_WAITING);
     tinyrt_package_id_t app={0};memcpy(app.app_id,"demo.timer",sizeof("demo.timer"));app.version=3;
@@ -53,32 +54,31 @@ int main(void) {
     CHECK(!status.queried);tinyrt_package_id_t other=app;other.version++;
     svc_apps_receive_queried(&other);svc_apps_receive_status_get(&status);CHECK(!status.queried);
     svc_apps_receive_queried(&app);svc_apps_receive_status_get(&status);CHECK(status.queried);
+    tinyrt_app_info_t confirmation={.id=app,.package_size=4096};
+    CHECK(svc_apps_receive_confirm(&confirmation)==ESP_ERR_INVALID_STATE);
+    channel=SVC_TRANSFER_USB;
+    svc_apps_receive_begin(&app,4096);svc_apps_receive_written(4096);svc_apps_receive_result(TINYRT_OK);
+    svc_apps_receive_queried(&app);svc_apps_receive_status_get(&status);
+    CHECK(status.queried && !status.acknowledged);
+    confirmation.id.version++;
+    CHECK(svc_apps_receive_confirm(&confirmation)==ESP_ERR_INVALID_STATE);
+    confirmation.id=app;confirmation.package_size--;
+    CHECK(svc_apps_receive_confirm(&confirmation)==ESP_ERR_INVALID_STATE);
+    confirmation.package_size=4096;
+    CHECK(svc_apps_receive_confirm(&confirmation)==ESP_OK);
+    svc_apps_receive_status_get(&status);CHECK(status.acknowledged);
+    channel=SVC_TRANSFER_BLE;
     close_error=ESP_FAIL;CHECK(svc_apps_receive_close()==ESP_FAIL && svc_apps_owns_ble());
     close_error=0;CHECK(svc_apps_receive_close()==ESP_OK && !svc_apps_owns_ble() && !enabled);
     unsigned before=closes;CHECK(svc_apps_receive_close()==ESP_OK && closes==before);
-    bonded=true;CHECK(svc_apps_receive_open()==ESP_OK && pairs==1);svc_apps_receive_status_get(&status);
+    bonded=true;CHECK(svc_apps_receive_open()==ESP_OK && pairs==0);svc_apps_receive_status_get(&status);
     CHECK(status.state==SVC_APPS_RECEIVE_WAITING && status.total==0 && status.app.app_id[0]==0);
-    svc_apps_receive_begin(&app,100);
-    CHECK(svc_apps_receive_repair()==ESP_ERR_INVALID_STATE && repairs==0);
-    svc_apps_receive_verifying();
-    CHECK(svc_apps_receive_repair()==ESP_ERR_INVALID_STATE && repairs==0);
-    svc_apps_receive_result(TINYRT_VERIFY_FAILED);
-    repair_error=ESP_FAIL;
-    CHECK(svc_apps_receive_repair()==ESP_FAIL && repairs==1 && bonded && svc_apps_owns_ble());
-    repair_error=0;
-    CHECK(svc_apps_receive_repair()==ESP_OK && repairs==2 && !bonded && svc_apps_owns_ble());
-    svc_apps_receive_status_get(&status);
-    CHECK(status.state==SVC_APPS_RECEIVE_WAITING && status.total==0 && status.error==TINYRT_OK);
     CHECK(svc_apps_receive_close()==ESP_OK);
-    svc_apps_receive_begin(&app,100);svc_apps_receive_verifying();svc_apps_receive_result(TINYRT_OK);
-    svc_apps_receive_status_get(&status);
-    CHECK(!status.listening && status.state==SVC_APPS_RECEIVE_WAITING);
-    CHECK(svc_apps_receive_repair()==ESP_ERR_INVALID_STATE && repairs==2);
     open_error=ESP_FAIL;CHECK(svc_apps_receive_open()==ESP_FAIL && !svc_apps_owns_ble());open_error=0;
-    bonded=false;pair_error=ESP_FAIL;close_error=ESP_FAIL;
+    bonded=false;open_error=ESP_FAIL;close_error=ESP_FAIL;
     CHECK(svc_apps_receive_open()==ESP_FAIL && svc_apps_owns_ble());
     close_error=0;CHECK(svc_apps_receive_close()==ESP_OK && !enabled && !svc_apps_receive_remote_only());
-    pair_error=0;
+    pair_error=0;open_error=0;
     const esp_err_t start_failures[]={ESP_ERR_NO_MEM,ESP_ERR_INVALID_STATE};
     for(unsigned i=0;i<sizeof(start_failures)/sizeof(start_failures[0]);i++) {
         /* Failed startup cleanup, or a previous asynchronous stop, still owns the port
@@ -116,3 +116,10 @@ int main(void) {
     close_error=0;CHECK(svc_apps_management_close()==ESP_OK && !enabled && !svc_apps_management_owns_ble());
     printf("RECEIVE %u checks PASS\n",checks);return 0;
 }
+
+esp_err_t svc_transfer_open(const ble_ota_sink_t **sinks) {return ble_ota_start(sinks);}
+esp_err_t svc_transfer_close(void) {return ble_ota_stop();}
+void svc_transfer_reset(void) {}
+esp_err_t svc_transfer_close_idle(void) {return ESP_OK;}
+esp_err_t svc_ota_usb_start(void) {return ESP_OK;}
+esp_err_t svc_ota_usb_stop(void) {return ESP_OK;}

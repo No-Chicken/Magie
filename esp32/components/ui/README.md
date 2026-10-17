@@ -22,7 +22,7 @@ components/ui/
 ├── pages/                — 按功能分组
 │   ├── home/             主页与快捷栏
 │   ├── menu/             菜单 model、Root 轮播、Host 局部栈
-│   │   └── views/        设置及子页、应用大厅、升级与传图
+│   │   └── views/        设置及子页、应用大厅、固件升级、图片传输及配对
 │   ├── apps/             应用运行页、安装页、帧绘制
 │   ├── gif/              GIF 页
 │   └── system/           开机、充电、关机页

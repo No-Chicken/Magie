@@ -1,7 +1,7 @@
 #pragma once
 #include "ui_helpers.h"
 typedef enum {
-    UI_MENU_HOME, UI_MENU_SETTINGS, UI_MENU_GAMES, UI_MENU_TRANSFER, UI_MENU_COUNT
+    UI_MENU_SETTINGS, UI_MENU_FIRMWARE, UI_MENU_IMAGES, UI_MENU_GAMES, UI_MENU_COUNT
 } ui_menu_id_t;
 typedef struct {
     const char *icon;

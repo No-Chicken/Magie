@@ -1,6 +1,6 @@
 #pragma once
 #include <stdbool.h>
-/* 稳定 NVS 编号：1 为已停用通道保留，禁止重新解释历史值。 */
+/* 介质编号沿用现有状态协议；不再保存用户偏好。 */
 typedef enum {
     SVC_TRANSFER_BLE = 0,
     SVC_TRANSFER_USB = 2,
@@ -8,3 +8,8 @@ typedef enum {
 } svc_transfer_channel_t;
 static inline bool svc_transfer_channel_valid(svc_transfer_channel_t channel)
 { return channel == SVC_TRANSFER_BLE || channel == SVC_TRANSFER_USB; }
+
+/* 最近取得接收权的介质，仅用于状态显示。 */
+svc_transfer_channel_t svc_transfer_channel(void);
+
+bool svc_transfer_usb_owned(void);

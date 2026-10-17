@@ -1,4 +1,5 @@
 #pragma once
+#include "svc_transfer.h"
 #include "esp_err.h"
 #include "tinyrt_runtime.h"
 #include <stdbool.h>
@@ -67,18 +68,19 @@ typedef enum {
 } svc_apps_receive_state_t;
 typedef struct {
     bool listening;
+    svc_transfer_channel_t transport;
+    bool acknowledged; /* USB client received the exact committed identity. */
     bool queried; /* Client queried this exact committed result after FINISH. */
     svc_apps_receive_state_t state;
     uint32_t received, total;
     tinyrt_status_t error;
     tinyrt_package_id_t app;
 } svc_apps_receive_status_t;
-/* Local UI opens a package-only BLE session. Close errors retain ownership so
+/* Local UI opens a package-only BLE/USB session. Close errors retain ownership so
  * the page can report failure and retry; neither call formats storage. */
 esp_err_t svc_apps_receive_open(void);
 esp_err_t svc_apps_receive_close(void);
-/* 仅设备本地二次确认后调用；传输/验签期间拒绝，失败可重试。 */
-esp_err_t svc_apps_receive_repair(void);
+esp_err_t svc_apps_receive_close_idle(void);
 esp_err_t svc_apps_receive_status_get(svc_apps_receive_status_t *);
 
 /* Hall read-only BLE mode: paired owners can inspect inventory or request an
@@ -116,3 +118,6 @@ typedef struct {
 } svc_apps_mobile_request_t;
 esp_err_t svc_apps_mobile_request_get(svc_apps_mobile_request_t *);
 esp_err_t svc_apps_mobile_respond(uint32_t token,bool allow);
+
+esp_err_t svc_apps_pairing_close(void);
+esp_err_t svc_apps_pairing_begin(bool replace);

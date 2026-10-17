@@ -93,9 +93,6 @@ const char *svc_settings_language_get(void);
  */
 esp_err_t svc_settings_language_set(const char *code);
 
-/** 传输通道偏好；默认 BLE。同步保存成功后生效，接收过程中拒绝更改。 */
-svc_transfer_channel_t svc_settings_transfer_get(void);
-esp_err_t svc_settings_transfer_set(svc_transfer_channel_t channel);
 
 /* 数值为持久化协议的一部分，新增项只能追加，不能重排。 */
 typedef enum {

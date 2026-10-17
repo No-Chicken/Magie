@@ -1,5 +1,6 @@
 #include "svc_ota_wire.h"
 #include "svc_device_info.h"
+#include "svc_transfer_internal.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
 #include <string.h>
@@ -17,7 +18,7 @@ size_t svc_ota_wire_info(size_t request_size,uint8_t *reply,size_t capacity) {
     return 4+length;
 }
 void svc_ota_wire_reset(svc_ota_wire_t *w) {
-    if (w->session && w->state==1) svc_ota_session_abort(w->channel,w->session);
+    if (w->session && w->state==1) svc_transfer_abort(w->channel,w->session);
     svc_ota_transport_connected(w->channel,false);
     w->session=w->total=w->offset=w->state=w->start_nonce=0;
     w->last_request=0;
@@ -25,7 +26,7 @@ void svc_ota_wire_reset(svc_ota_wire_t *w) {
 }
 void svc_ota_wire_expire(svc_ota_wire_t *w) {
     if (w->state==1 && esp_timer_get_time()-w->last_request>45000000) {
-        svc_ota_session_fail(w->channel,w->session,ESP_ERR_TIMEOUT);
+        svc_transfer_abort(w->channel,w->session);
         svc_ota_transport_connected(w->channel,false);
         w->state=3;
         w->error=ESP_ERR_TIMEOUT;
@@ -35,19 +36,20 @@ void svc_ota_wire_request(svc_ota_wire_t *w,uint8_t type,const uint8_t *p,size_t
     esp_err_t err=ESP_ERR_INVALID_ARG;
     svc_ota_wire_expire(w);
     if (type==OTA_QUERY && n==0) err=ESP_OK;
+    else if(type==OTA_ERASE && n==1) err=svc_transfer_erase(w->channel,p[0]);
     else if(type==OTA_START && n==9) {
         uint32_t total=svc_ota_wire_u32(p+1);
         uint32_t nonce=svc_ota_wire_u32(p+5);
-        if(p[0]!=0) err=ESP_ERR_NOT_SUPPORTED;
+        if(p[0]>=BLE_OTA_TARGET_COUNT) err=ESP_ERR_NOT_SUPPORTED;
         else if(!nonce) err=ESP_ERR_INVALID_ARG;
-        else if(w->session && w->total==total && w->start_nonce==nonce && (w->state==1 || w->state==2)) err=ESP_OK;
-        else if(w->state==1 || w->state==2) err=ESP_ERR_INVALID_STATE;
+        else if(w->session && w->total==total && w->start_nonce==nonce && w->target==p[0] && (w->state==1 || w->state==2)) err=ESP_OK;
+        else if(w->state==1 || (w->state==2 && w->target!=BLE_OTA_TARGET_ASSET)) err=ESP_ERR_INVALID_STATE;
         else {
             uint32_t session=0;
-            err=svc_ota_session_begin(w->channel,total,&session);
+            err=svc_transfer_begin(w->channel,p[0],total,&session);
             if(err==ESP_OK) {
                 w->session=session;w->total=total;w->offset=0;w->state=1;w->start_nonce=nonce;
-                w->error=ESP_OK;
+                w->error=ESP_OK;w->target=p[0];
                 svc_ota_transport_connected(w->channel,true);
             }
         }
@@ -55,19 +57,19 @@ void svc_ota_wire_request(svc_ota_wire_t *w,uint8_t type,const uint8_t *p,size_t
         if(type==OTA_DATA && n>12 && n<=OTA_WIRE_MAX && w->state==1) {
             uint32_t offset=svc_ota_wire_u32(p+4),crc=svc_ota_wire_u32(p+8);
             err=esp_rom_crc32_le(0,p+12,(uint32_t)(n-12))==crc ?
-                svc_ota_session_write(w->channel,w->session,offset,p+12,n-12):ESP_ERR_INVALID_CRC;
+                svc_transfer_write(w->channel,w->session,offset,p+12,n-12):ESP_ERR_INVALID_CRC;
             if(err==ESP_OK) w->offset=offset+(uint32_t)(n-12);
         } else if(type==OTA_FINISH && n==4) {
             if(w->state==3) err=w->error?w->error:ESP_ERR_INVALID_STATE;
             else {
-                err=svc_ota_session_finish(w->channel,w->session);
+                err=svc_transfer_finish(w->channel,w->session);
                 /* 终止错误统一进入核心 FAILED，UI 快照保留错误与已收进度。 */
-                if(err!=ESP_OK) svc_ota_session_fail(w->channel,w->session,err);
+                if(err!=ESP_OK) svc_transfer_abort(w->channel,w->session);
                 w->error=err;
                 w->state=err==ESP_OK?2:3;
             }
         } else if(type==OTA_CANCEL && n==4) {
-            err=w->state==3?ESP_OK:svc_ota_session_abort(w->channel,w->session);
+            err=w->state==3?ESP_OK:svc_transfer_abort(w->channel,w->session);
             if(err==ESP_OK) w->state=3;
         } else if(type==OTA_STATUS && n==4) {
             svc_ota_status_t status;

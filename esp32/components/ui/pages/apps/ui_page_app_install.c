@@ -15,7 +15,7 @@ static bool s_spinning, s_searching;
 static uint32_t s_last_activity, s_success_at;
 static svc_apps_receive_status_t s_previous;
 static bool s_timed_out, s_closing, s_open_failed, s_close_failed;
-static bool s_confirm_repair, s_repair_failed, s_repair_pending;
+static bool s_repair_pending;
 static void poll(lv_timer_t *timer);
 static void rotate_icon(lv_timer_t *timer)
 {
@@ -54,12 +54,9 @@ static void action(lv_event_t *event)
 {
     (void)event;
     if (s_repair_pending) return;
-    if (s_confirm_repair) {
-        s_confirm_repair=false;
-        s_last_activity=lv_tick_get();
-        poll(NULL); /* 取消确认只返回本页，不触碰 BLE 绑定。 */
-    } else lv_async_call(leave_deferred, NULL);
+    lv_async_call(leave_deferred, NULL);
 }
+
 static bool repair_available(void)
 {
     svc_apps_receive_status_t status;
@@ -67,39 +64,21 @@ static bool repair_available(void)
     return !s_open_failed && !s_timed_out &&
         svc_apps_receive_status_get(&status)==ESP_OK &&
         svc_apps_connection_get(&connection)==ESP_OK && status.listening &&
-        (connection.bonded || s_repair_failed) &&
         status.state!=SVC_APPS_RECEIVE_DATA && status.state!=SVC_APPS_RECEIVE_VERIFYING &&
         status.state!=SVC_APPS_RECEIVE_SUCCESS;
 }
 static void repair_deferred(void *unused)
 {
-    (void)unused;
-    s_repair_pending=false;
-    if (!s_root || !s_confirm_repair || !repair_available()) {
-        s_confirm_repair=false;
-        if (s_root) poll(NULL);
-        return;
-    }
-    /* 服务和协议层再次核对传输状态，并在 host 停止后才修改配对记录。 */
-    s_repair_failed=svc_apps_receive_repair()!=ESP_OK;
-    s_confirm_repair=s_repair_failed;
-    s_last_activity=lv_tick_get();
-    poll(NULL);
+    (void)unused;s_repair_pending=false;
+    if(!s_root || !repair_available()) return;
+    if(svc_apps_receive_close_idle()!=ESP_OK) {s_close_failed=true;poll(NULL);return;}
+    lv_lib_pm_goto("pairing");
 }
 static void repair_action(lv_event_t *event)
 {
     (void)event;
-    if (s_repair_pending || !repair_available()) return;
-    s_last_activity=lv_tick_get();
-    if (!s_confirm_repair) { s_confirm_repair=true; poll(NULL); }
-    else {
-        s_repair_pending=true;
-        if (lv_async_call(repair_deferred,NULL)!=LV_RESULT_OK) {
-            s_repair_pending=false;
-            s_repair_failed=true;
-            poll(NULL);
-        }
-    }
+    if(!s_repair_pending && repair_available())
+        s_repair_pending=lv_async_call(repair_deferred,NULL)==LV_RESULT_OK;
 }
 static void poll(lv_timer_t *timer)
 {
@@ -115,9 +94,8 @@ static void poll(lv_timer_t *timer)
     bool success = !s_open_failed && status.state == SVC_APPS_RECEIVE_SUCCESS;
     bool receiving = !s_open_failed && (status.state == SVC_APPS_RECEIVE_DATA || status.state == SVC_APPS_RECEIVE_VERIFYING);
     bool can_repair=repair_available();
-    if (!can_repair) s_confirm_repair=false;
     bool failed = s_open_failed || s_timed_out || status.state == SVC_APPS_RECEIVE_FAILED || status.state == SVC_APPS_RECEIVE_INTERRUPTED;
-    if (!success && !failed && (uint32_t)(now - s_last_activity) >= (receiving ? 30000u : 120000u)) {
+    if (receiving && !failed && (uint32_t)(now - s_last_activity) >= 45000u) {
         s_timed_out = true;
         if (svc_apps_receive_close() != ESP_OK) {
             s_close_failed = true;
@@ -126,9 +104,9 @@ static void poll(lv_timer_t *timer)
         }
         failed = true;
     }
-    bool pairing=connection.passkey_visible && !failed && !success && !receiving && !s_confirm_repair;
-    bool searching=!success && !failed && !receiving && !pairing && !s_confirm_repair && !connection.authenticated;
-    bool spinning=receiving && !s_confirm_repair;
+    bool pairing=connection.passkey_visible && !failed && !success && !receiving;
+    bool searching=!success && !failed && !receiving && !pairing && !connection.authenticated;
+    bool spinning=receiving;
     if (searching!=s_searching || spinning!=s_spinning) {
         s_angle=0;
         lv_obj_set_style_transform_rotation(s_icon,0,0);
@@ -139,7 +117,7 @@ static void poll(lv_timer_t *timer)
     lv_label_set_text(s_icon,icon);
     lv_obj_set_style_text_color(s_icon,lv_color_hex(success ? 0x00a870 : failed ? 0xcd4746 : receiving ? 0x389bff : 0xffffff),0);
     ui_transfer_pairing_layout(s_title,s_value,s_detail,pairing);
-    lv_i18n_key_t title = LV_I18N_APPS_PAIR_WAIT, detail = LV_I18N_APPS_SEND_HINT;
+    lv_i18n_key_t title = LV_I18N_WAIT_APPS, detail = connection.authenticated?LV_I18N_RECEIVE_CONNECTED:connection.bonded?LV_I18N_RECEIVE_BOUND:LV_I18N_RECEIVE_UNBOUND;
     if (success) { title=LV_I18N_APPS_INSTALLED; detail=LV_I18N_APPS_RETURN_HINT; }
     else if (s_open_failed) { title=LV_I18N_APPS_UNAVAILABLE; detail=LV_I18N_APPS_RETRY_HINT; }
     else if (s_timed_out) { title=LV_I18N_APPS_TIMEOUT; detail=LV_I18N_APPS_RETRY_HINT; }
@@ -150,19 +128,18 @@ static void poll(lv_timer_t *timer)
     } else if (status.state == SVC_APPS_RECEIVE_VERIFYING) { title=LV_I18N_APPS_VERIFYING; detail=LV_I18N_APPS_KEEP_OPEN; }
     else if (receiving) { title=LV_I18N_APPS_RECEIVING; detail=LV_I18N_APPS_KEEP_OPEN; }
     else if (connection.passkey_visible) { title=LV_I18N_APPS_PAIR_CODE; detail=LV_I18N_APPS_CODE_HINT; }
-    else if (connection.authenticated) title=LV_I18N_APPS_CONNECTED;
+
     lv_label_set_text(s_title, _(title));
     lv_label_set_text(s_detail, _(detail));
     if (s_close_failed) lv_label_set_text(s_detail, _(LV_I18N_APPS_CLOSE_FAILED));
-    if (s_repair_failed) lv_label_set_text(s_detail, _(LV_I18N_APPS_REPAIR_FAILED));
     if (can_repair && !pairing) lv_obj_remove_flag(s_repair,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_repair,LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *repair_label=lv_obj_get_child(s_repair,0);
     lv_obj_set_user_data(repair_label,NULL);
-    lv_label_set_text(repair_label,_(s_confirm_repair ? LV_I18N_MENU_CONFIRM : LV_I18N_APPS_REPAIR));
+    lv_label_set_text(repair_label,_(connection.bonded ? LV_I18N_PAIR_AGAIN : LV_I18N_PAIR_TITLE));
     lv_obj_t *label=lv_obj_get_child(s_action,0);
     lv_obj_set_user_data(label,NULL);
-    lv_label_set_text(label, _(s_confirm_repair ? LV_I18N_TRANSFER_CANCEL : success || failed ? LV_I18N_APPS_BACK_HALL : LV_I18N_TRANSFER_CANCEL));
+    lv_label_set_text(label, _(success || failed ? LV_I18N_APPS_BACK_HALL : LV_I18N_TRANSFER_CANCEL));
     lv_obj_set_style_bg_color(s_action, lv_color_hex(success ? 0x389bff : 0x70362c), 0);
     bool progress = !s_open_failed && !failed && (receiving || success);
     if (progress) {
@@ -177,32 +154,27 @@ static void poll(lv_timer_t *timer)
             lv_label_set_text_fmt(s_value,"%06lu",(unsigned long)connection.passkey);
         else lv_label_set_text(s_value,"");
     }
-    lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,s_confirm_repair ? 259 : pairing ? 306 : can_repair ? 264 : 322);
+    lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,pairing ? 306 : can_repair ? 282 : 322);
     bool two_buttons = can_repair && !pairing;
     lv_obj_set_size(s_action,140,56);
     lv_obj_align(s_action,LV_ALIGN_BOTTOM_MID,two_buttons ? -78 : 0,-64);
     lv_obj_set_size(s_repair,140,56);
     lv_obj_align(s_repair,LV_ALIGN_BOTTOM_MID,78,-64);
-    if (s_confirm_repair) {
-        lv_label_set_text(s_title,_(LV_I18N_APPS_REPAIR_CONFIRM));
-        lv_label_set_text(s_detail,_(s_repair_failed ? LV_I18N_APPS_REPAIR_FAILED : LV_I18N_APPS_REPAIR_DETAIL));
-        lv_label_set_text(s_value,"");
-        lv_obj_add_flag(s_bar,LV_OBJ_FLAG_HIDDEN);
-    }
     if (success) {
         ui_menu_apps_focus(status.app.app_id);
         if (!s_success_at) s_success_at=now;
         /* FINISH 回复丢失时，客户端需要断连后重查。尚未查询结果则保留
          * 最多两分钟的恢复窗口；匹配身份已查询才允许正常自动返回。 */
         uint32_t elapsed=(uint32_t)(now-s_success_at);
-        if (!connection.connected && elapsed>=2500 && (status.queried || elapsed>=120000)) leave();
+        bool confirmed=status.transport==SVC_TRANSFER_USB?status.acknowledged:status.queried;
+        if ((status.transport==SVC_TRANSFER_USB || !connection.connected) && elapsed>=2500 && (confirmed || elapsed>=120000)) leave();
     }
 }
 static void build(lv_obj_t *screen)
 {
     ui_style_screen(screen); s_root=screen;
     s_timed_out=s_closing=s_open_failed=s_close_failed=false; s_success_at=0;
-    s_confirm_repair=s_repair_failed=s_repair_pending=false;
+    s_repair_pending=false;
     memset(&s_previous,0,sizeof(s_previous)); s_last_activity=lv_tick_get();
     ui_transfer_widgets_t w=ui_transfer_layout_create(screen,action);
     s_icon=w.icon;s_title=w.state;s_value=w.value;s_bar=w.bar;s_detail=w.detail;s_action=w.action;
@@ -249,9 +221,7 @@ esp_err_t ui_page_app_install_test_action(int which)
 {
     if (!s_root || s_closing || s_repair_pending) return ESP_ERR_INVALID_STATE;
     lv_obj_t *target=NULL;
-    if (which==0 && !s_confirm_repair && repair_available()) target=s_repair;
-    else if (which==1 && s_confirm_repair && repair_available()) target=s_repair;
-    else if (which==2 && s_confirm_repair) target=s_action;
+    if (which==0 && repair_available()) target=s_repair;
     if (!target || lv_obj_has_flag(target,LV_OBJ_FLAG_HIDDEN)) return ESP_ERR_INVALID_STATE;
     return lv_obj_send_event(target,LV_EVENT_CLICKED,NULL)==LV_RESULT_OK ? ESP_OK : ESP_FAIL;
 }

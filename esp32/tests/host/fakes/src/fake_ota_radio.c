@@ -1,5 +1,5 @@
 #include "fake_ota.h"
-esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks) {CHECK(sinks[0]);ble_enabled=true;return ESP_OK;}
+esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks) {CHECK(sinks[0] || sinks[2]);ble_enabled=true;return ESP_OK;}
 esp_err_t ble_ota_stop(void) {if(!stop_error)ble_enabled=false;return stop_error;}
 bool ble_ota_is_enabled(void) {return ble_enabled;}
 bool ble_ota_is_connected(void) {return ble_connected;}

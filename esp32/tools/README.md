@@ -10,8 +10,8 @@
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
 
 - 默认目标板是 S31（`build-s31-v2/`），`--target s3` 用 `build/`。`flash_all.py` 和 `ota.py` 默认先增量构建，`--skip-build` 直接用已有产物；构建目录需先按 [README](../README.md#构建与烧录) 配置过一次。
-- OTA 前在设备打开“升级与传图”；USB 需在 设置 → 传输通道 选 USB。素材推送也在“升级与传图”页。装应用前在“应用大厅”滑到末尾“添加”卡并点击。
-- 首次蓝牙连接加 `--pair`，按设备显示的六位码配对。
+- OTA 前打开“固件升级”；素材推送打开“图片传输”。两页同时等待 USB 与 BLE，工具默认 auto；蓝牙首次使用先在 设置 → 蓝牙配对 完成配对。装应用前在“应用大厅”滑到末尾“添加”卡并点击。
+- 首次蓝牙连接先在设置页开启配对，再运行 `python tools/cli/ota.py --transport ble --info --pair` 输入六位码。完成后回对应接收页发送。
 - 每个脚本 `--help`（`assets.py` / `app.py` 不带参数）查看全部用法。
 
 ## 常用示例

@@ -11,7 +11,7 @@ BLOCK_MAX = 32768
 PAYLOAD_MAX = BLOCK_MAX + 12
 HEADER = struct.Struct('<4sBBII')
 ACK = struct.Struct('<IIII')
-QUERY, START, DATA, FINISH, CANCEL, STATUS, INFO = range(1, 8)
+QUERY, START, DATA, FINISH, CANCEL, STATUS, INFO, ERASE, MANAGEMENT, RESULT_ACK = range(1, 11)
 
 
 def encode_frame(kind, sequence, payload):
@@ -46,13 +46,13 @@ class FrameDecoder:
         return found
 
 
-def transfer_image(request, image, progress=None):
+def transfer_image(request, image, progress=None, *, target=0):
     if not image: raise ValueError('镜像为空')
     session = 0
     try:
         nonce = secrets.randbits(32) or 1
-        err, session, offset, state = request(START, struct.pack('<BII', 0, len(image), nonce))
-        if err or not session: raise RuntimeError(f'设备拒绝开始: err=0x{err:04x}')
+        err, session, offset, state = request(START, struct.pack('<BII', target, len(image), nonce))
+        if err or not session: raise RuntimeError(f'设备拒绝开始: err=0x{err:04x}（设备忙或页面类型不符；请退出接收页后重试）')
         if offset != 0: raise RuntimeError('设备存在未完成会话，请退出接收页后重试')
         for offset in range(0, len(image), BLOCK_MAX):
             block = image[offset:offset + BLOCK_MAX]
@@ -102,17 +102,17 @@ class USBTransport:
                 raise OSError('USB 返回非法写入长度')
             sent += written
             if written == 0: time.sleep(min(0.01, remaining))
-    def request_payload(self, kind, payload):
+    def request_payload(self, kind, payload, *, timeout=None, attempts=3):
         self.sequence = (self.sequence + 1) & 0xffffffff
         frame = encode_frame(kind, self.sequence, payload)
-        for attempt in range(3):
+        for attempt in range(attempts):
             self._send_frame(frame)
-            deadline = time.monotonic() + (3 if kind == FINISH else 12)
+            deadline = time.monotonic() + (timeout if timeout is not None else 45 if kind in (FINISH, MANAGEMENT, ERASE) else 12)
             while time.monotonic() < deadline:
                 for rkind, seq, data in self.decoder.feed(self.serial.read(4096)):
                     if rkind == kind | 0x80 and seq == self.sequence:
                         return data
-        raise TimeoutError('USB 确认超时，请核对设备选择 USB 通道并处于接收页')
+        raise TimeoutError('USB 确认超时，请核对设备处于对应的接收页')
 
     def request(self, kind, payload):
         data = self.request_payload(kind, payload)
@@ -132,3 +132,61 @@ class USBTransport:
 def usb_ports():
     from serial.tools.list_ports import comports
     return [p.device for p in comports() if p.vid == 0x303a and p.pid == 0x1001]
+
+
+def resolve_transport(mode, port=None, address=None, *, scan=False):
+    """只探测 EEBadge 协议身份；一旦选定介质，传输失败不切换。"""
+    if port and address:
+        raise ValueError('--port 与 --address 不能同时使用')
+    if mode != 'auto':
+        if mode == 'ble' and port: raise ValueError('--port 仅用于 USB')
+        if mode == 'usb' and address: raise ValueError('--address 仅用于 BLE')
+        return mode, port
+    if address or scan: return 'ble', None
+    if port: return 'usb', port
+    try: candidates = usb_ports()
+    except ImportError: return 'ble', None
+    matches = []
+    for candidate in candidates:
+        link = None
+        try:
+            link = USBTransport(candidate)
+            raw = link.request_payload(INFO, b'', timeout=1, attempts=1)
+            if len(raw) < 4 or struct.unpack_from('<I', raw)[0]: continue
+            info = json.loads(raw[4:])
+            if isinstance(info, dict) and info.get('schema') == 1 and all(k in info for k in ('firmware','tinyrt','sdk','transports')):
+                matches.append(candidate)
+        except (OSError, ValueError, TimeoutError): pass
+        finally:
+            if link: link.close()
+    if len(matches) > 1:
+        raise RuntimeError('发现多台 USB 吧唧，请用 --port 指定：' + ', '.join(matches))
+    return ('usb', matches[0]) if matches else ('ble', None)
+
+
+class USBApplicationLink:
+    """复用 SDK 的安装、精确身份查询和结果恢复流程。"""
+    def __init__(self, port): self.port = port
+    async def __aenter__(self):
+        import asyncio
+        self.link = await asyncio.to_thread(USBTransport, self.port)
+        return self
+    async def __aexit__(self, *_): self.link.close()
+    async def management(self, opcode, payload=b''):
+        import asyncio
+        from client import RemoteError
+        raw = await asyncio.to_thread(self.link.request_payload, MANAGEMENT, bytes([opcode]) + payload,
+                                     timeout=45 if opcode==0x13 else 12)
+        if len(raw) < 4: raise ValueError('invalid USB management response')
+        status, = struct.unpack_from('<I', raw)
+        if status: raise RemoteError(status)
+        result=raw[4:]
+        if opcode==0x12 and len(result)==72 and result[:68]==payload:
+            # 先收到完整身份才通知设备允许返回；ACK 自身丢失不推翻已确认结果。
+            try:
+                await asyncio.to_thread(self.link.request_payload, RESULT_ACK, result, timeout=1, attempts=1)
+            except (OSError, RuntimeError, TimeoutError): pass
+        return result
+    async def transfer(self, data, progress=None):
+        import asyncio
+        return await asyncio.to_thread(transfer_image, self.link.request, data, progress, target=2)

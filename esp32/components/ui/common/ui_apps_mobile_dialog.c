@@ -22,12 +22,12 @@ static void render(void)
     if(!s_panel)return;
     bool deleting=s_kind==SVC_APPS_MOBILE_DELETE;
     ui_i18n_tag(s_heading,deleting?LV_I18N_APPS_REMOTE_DELETE:LV_I18N_APPS_REMOTE_INSTALL,
-        deleting?UI_FONT_ROLE_MENU_ITEM:UI_FONT_ROLE_BODY);
+        UI_FONT_ROLE_MENU_ITEM);
     ui_i18n_tag(s_hint,s_terminal_failed ?
         (s_kind==SVC_APPS_MOBILE_DELETE?LV_I18N_APPS_DELETE_FAILED:LV_I18N_APPS_INSTALL_FAILED) :
         s_responding ? (s_kind==SVC_APPS_MOBILE_DELETE?LV_I18N_APPS_DELETING:LV_I18N_APPS_VERIFYING) :
         s_kind==SVC_APPS_MOBILE_DELETE?LV_I18N_APPS_DELETE_DATA:LV_I18N_APPS_REMOTE_INSTALL_HINT,UI_FONT_ROLE_CAPTION);
-    ui_font_role_t button_role=deleting?UI_FONT_ROLE_BODY:UI_FONT_ROLE_CAPTION;
+    ui_font_role_t button_role=UI_FONT_ROLE_BODY;
     ui_i18n_tag(lv_obj_get_child(s_cancel,0),LV_I18N_TRANSFER_CANCEL,button_role);
     ui_i18n_tag(lv_obj_get_child(s_allow,0),deleting?LV_I18N_ASSET_DELETE:LV_I18N_MENU_CONFIRM,button_role);
     ui_retranslate(s_panel);
@@ -66,18 +66,13 @@ static void allowed(lv_event_t *event)
 static void show(const svc_apps_mobile_request_t *state)
 {
     s_token=state->token;s_seen_token=s_token;s_kind=state->kind;s_responding=s_terminal_failed=false;
-    ui_modal_t widgets;
-    if(s_kind==SVC_APPS_MOBILE_DELETE) {
-        widgets=ui_modal_settings_confirm_create(lv_layer_top(),
-            LV_I18N_APPS_REMOTE_DELETE,state->title,LV_I18N_APPS_DELETE_DATA,
-            LV_I18N_ASSET_DELETE,allowed,cancelled,(void *)(uintptr_t)s_token);
-    } else widgets=ui_modal_confirm_create(lv_layer_top(),
-        s_kind==SVC_APPS_MOBILE_DELETE?LV_I18N_APPS_REMOTE_DELETE:LV_I18N_APPS_REMOTE_INSTALL,
-        state->title,
-        s_kind==SVC_APPS_MOBILE_DELETE?LV_I18N_APPS_DELETE_DATA:LV_I18N_APPS_REMOTE_INSTALL_HINT,
-        s_kind==SVC_APPS_MOBILE_DELETE?LV_I18N_ASSET_DELETE:LV_I18N_MENU_CONFIRM,
-        s_kind==SVC_APPS_MOBILE_DELETE?UI_MODAL_DANGER_COLOR:UI_MODAL_PRIMARY_COLOR,
+    bool deleting=s_kind==SVC_APPS_MOBILE_DELETE;
+    ui_modal_t widgets=ui_modal_settings_confirm_create(lv_layer_top(),
+        deleting?LV_I18N_APPS_REMOTE_DELETE:LV_I18N_APPS_REMOTE_INSTALL,
+        state->title,deleting?LV_I18N_APPS_DELETE_DATA:LV_I18N_APPS_REMOTE_INSTALL_HINT,
+        deleting?LV_I18N_ASSET_DELETE:LV_I18N_MENU_CONFIRM,
         allowed,cancelled,(void *)(uintptr_t)s_token);
+    if(!deleting)lv_obj_set_style_bg_color(widgets.primary,lv_color_hex(UI_MODAL_PRIMARY_COLOR),0);
     s_panel=widgets.root;s_heading=widgets.title;s_title=widgets.name;s_hint=widgets.detail;
     s_cancel=widgets.cancel;s_allow=widgets.primary;
     lv_display_trigger_activity(NULL);render();lv_obj_update_layout(s_panel);

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""素材（自定义图片 / GIF）：编码、蓝牙推送、打包分区镜像、串口烧录。
+"""素材（自定义图片 / GIF）：编码、USB/BLE 推送、打包分区镜像、串口烧录。
 
-    # 最常用：直接推图片或 GIF（自动编码成 EEGF bank 再推）；设备先打开“升级与传图”
+    # 最常用：直接推图片或 GIF（自动编码成 EEGF bank 再推）；设备先打开“图片传输”
     python tools/cli/assets.py push photo.png --name sunset
-    python tools/cli/assets.py push cat.gif --name cat --pair
+    python tools/cli/assets.py push cat.gif --name cat --transport usb --port COM12
 
     python tools/cli/assets.py encode photo.png build/photo.bank     # 只编码
     python tools/cli/assets.py push build/photo.bank --name sunset    # 推已编码的 bank

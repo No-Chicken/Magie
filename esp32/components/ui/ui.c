@@ -151,7 +151,7 @@ void ui_poll_timer(lv_timer_t *t)
         }
         else if (action == 0) lv_lib_pm_goto("apps");
         else if (action == 1 || action == 2) ui_menu_apps_test_action(action == 1);
-        else if (action >= 4 && action <= 6)
+        else if (action == 4)
             ESP_LOGI(TAG, "APP_TEST REPAIR action=%d err=%d", action - 4,
                      ui_page_app_install_test_action(action - 4));
         else if (action == 7) lv_lib_pm_goto("home");
@@ -290,6 +290,7 @@ void ui_init(void)
     lv_lib_pm_register(&ui_page_shutdown);
     lv_lib_pm_register(&ui_page_charge);
     lv_lib_pm_register(&ui_page_apps_list);
+    lv_lib_pm_register(&ui_page_pairing);
     lv_lib_pm_register(&ui_page_apps);
     lv_lib_pm_register(&ui_page_app_install);
 

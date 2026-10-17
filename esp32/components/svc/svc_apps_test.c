@@ -109,16 +109,10 @@ void svc_apps_test_command(const char *line, tinyrt_frame_t *frame, svc_apps_sna
         svc_apps_test_diagnostic_reply("APP_TEST LOCK_TIME err=%d seconds=%d\n",
                          svc_settings_lock_timeout_set(seconds), svc_settings_lock_timeout_get());
     }
-    else if (!strcmp(line, "APP_TEST_PAIR"))
-        svc_apps_test_diagnostic_reply("APP_TEST PAIR err=%d\n", svc_apps_pairing_open());
     else if (!strcmp(line, "APP_TEST_OTA_START"))
-        svc_apps_test_diagnostic_reply("APP_TEST OTA_START err=%d\n", svc_ota_enable());
+        svc_apps_test_diagnostic_reply("APP_TEST OTA_START err=%d\n", svc_ota_enable(true));
     else if (!strcmp(line, "APP_TEST_OTA_STOP"))
         svc_apps_test_diagnostic_reply("APP_TEST OTA_STOP err=%d\n", svc_ota_disable());
-    else if (!strcmp(line,"APP_TEST_OTA_CHANNEL 0") ||
-             !strcmp(line,"APP_TEST_OTA_CHANNEL 2"))
-        svc_apps_test_diagnostic_reply("APP_TEST OTA_CHANNEL err=%d\n",
-                         svc_settings_transfer_set((svc_transfer_channel_t)(line[21]-'0')));
     else if (!strcmp(line,"APP_TEST_OTA_INFO")) {
         svc_ota_status_t status;
         esp_err_t err=svc_ota_status_get(&status);
@@ -129,14 +123,12 @@ void svc_apps_test_command(const char *line, tinyrt_frame_t *frame, svc_apps_sna
     }
     else if (!strcmp(line, "APP_TEST_HALL") || !strcmp(line, "APP_TEST_ADD") ||
              !strcmp(line, "APP_TEST_OPEN") || !strcmp(line, "APP_TEST_UI") ||
-             !strcmp(line, "APP_TEST_REPAIR") || !strcmp(line, "APP_TEST_REPAIR_CONFIRM") ||
-             !strcmp(line, "APP_TEST_REPAIR_CANCEL") || !strcmp(line, "APP_TEST_HOME") ||
+             !strcmp(line, "APP_TEST_REPAIR") || !strcmp(line, "APP_TEST_HOME") ||
              !strcmp(line, "APP_TEST_PANEL") || !strcmp(line, "APP_TEST_TRANSFER") ||
              !strcmp(line, "APP_TEST_CANCEL_TRANSFER")) {
         int action = !strcmp(line, "APP_TEST_HALL") ? 0 : !strcmp(line, "APP_TEST_ADD") ? 1 :
                      !strcmp(line, "APP_TEST_OPEN") ? 2 : !strcmp(line, "APP_TEST_UI") ? 3 :
-                     !strcmp(line, "APP_TEST_REPAIR") ? 4 : !strcmp(line, "APP_TEST_REPAIR_CONFIRM") ? 5 :
-                     !strcmp(line, "APP_TEST_REPAIR_CANCEL") ? 6 : !strcmp(line, "APP_TEST_HOME") ? 7 :
+                     !strcmp(line, "APP_TEST_REPAIR") ? 4 : !strcmp(line, "APP_TEST_HOME") ? 7 :
                      !strcmp(line, "APP_TEST_PANEL") ? 8 : !strcmp(line, "APP_TEST_TRANSFER") ? 9 : 10;
         svc_apps_test_diagnostic_reply("APP_TEST UI queued=%d err=%d\n", action, app_event_post(APP_EVT_TEST_APPS, &action, sizeof(action)));
     }

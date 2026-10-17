@@ -5,6 +5,8 @@
 #include "svc_device_info.h"
 #include "svc_settings.h"
 #include "ui_modal.h"
+#include "svc_apps.h"
+#include "ui_transfer_layout.h"
 #include <stdint.h>
 #include <stdio.h>
 
@@ -13,19 +15,17 @@
 #define TEXT_COLOR 0xEDF0F4
 #define SECONDARY_COLOR 0x999FA9
 
-typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS, CLEAR, TRANSPORT, VERSION_INFO, LOCK_TIMEOUT } settings_page_t;
+typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS, CLEAR, VERSION_INFO, LOCK_TIMEOUT } settings_page_t;
 static settings_page_t s_page;
 static lv_obj_t *s_list, *s_arc, *s_language_note, *s_error;
-static lv_obj_t *s_transport_note, *s_transport_current[2];
-static const ui_menu_view_t transport_view, version_view;
+static lv_obj_t *s_pair_note;
+static const ui_menu_view_t version_view;
 static const ui_menu_view_t lock_timeout_view;
 static const int lock_seconds[4] = {30, 60, 120, 300};
 static const lv_i18n_key_t lock_names[4] = {
     LV_I18N_LOCK_TIME_30S, LV_I18N_LOCK_TIME_1M, LV_I18N_LOCK_TIME_2M, LV_I18N_LOCK_TIME_5M
 };
 static lv_obj_t *s_lock_note, *s_lock_current[4];
-static const char *const transport_names[2] = {"BLE", "USB"};
-static const svc_transfer_channel_t transport_channels[2] = {SVC_TRANSFER_BLE, SVC_TRANSFER_USB};
 static lv_obj_t *s_current[LV_I18N_LANG_COUNT];
 static lv_timer_t *s_arc_timer;
 static int32_t s_settings_scroll;
@@ -162,7 +162,7 @@ static lv_obj_t *settings_row(lv_i18n_key_t key, const char *glyph, uint32_t col
                               const ui_menu_view_t *view)
 {
     lv_obj_t *row = panel(s_list, 84, view != NULL);
-    lv_obj_t *symbol = icon(row, glyph, color, &ui_font_settings48);
+    lv_obj_t *symbol = icon(row, glyph, color, view==&ui_menu_pairing_view?&ui_font_iconfont48:&ui_font_settings48);
     lv_obj_align(symbol, LV_ALIGN_LEFT_MID, 17, 0);
     lv_obj_t *label = text(row, key, UI_FONT_ROLE_MENU_ITEM);
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, 0);
@@ -197,50 +197,11 @@ static void language_selected(lv_event_t *e)
     language_refresh();
 }
 
-static void transport_refresh(void)
+static void pairing_refresh(void)
 {
-    svc_transfer_channel_t selected = svc_settings_transfer_get();
-    if (s_transport_note) {
-        lv_label_set_text(s_transport_note, selected == SVC_TRANSFER_USB ? "USB" : "BLE");
-        ui_apply_font(s_transport_note, UI_FONT_ROLE_CAPTION);
-    }
-    for (unsigned i = 0; i < 2; ++i) {
-        if (!s_transport_current[i]) continue;
-        if (selected == transport_channels[i]) lv_obj_remove_flag(s_transport_current[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_transport_current[i], LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
-static void transport_selected(lv_event_t *e)
-{
-    svc_transfer_channel_t selected = (svc_transfer_channel_t)(intptr_t)lv_event_get_user_data(e);
-    esp_err_t result = svc_settings_transfer_set(selected);
-    lv_label_set_text(s_error, result == ESP_OK ? "" : _(LV_I18N_SETTINGS_SAVE_FAILED));
-    transport_refresh();
-}
-
-static esp_err_t transport_build(lv_obj_t *parent)
-{
-    s_page = TRANSPORT;
-    make_list(parent, LV_I18N_SETTINGS_TRANSPORT, true);
-    for (unsigned i = 0; i < 2; ++i) {
-        lv_obj_t *row = panel(s_list, 64, true);
-        lv_obj_add_event_cb(row, transport_selected, LV_EVENT_CLICKED, (void *)(intptr_t)transport_channels[i]);
-        lv_obj_t *label = ui_label(row, transport_names[i]);
-        ui_apply_font(label, UI_FONT_ROLE_MENU_ITEM);
-        lv_obj_set_style_text_color(label, lv_color_hex(TEXT_COLOR), 0);
-        lv_obj_align(label, LV_ALIGN_LEFT_MID, 25, 0);
-        s_transport_current[i] = text(row, LV_I18N_SETTINGS_CURRENT, UI_FONT_ROLE_CAPTION);
-        lv_obj_set_style_text_color(s_transport_current[i], lv_color_hex(SECONDARY_COLOR), 0);
-        lv_obj_align(s_transport_current[i], LV_ALIGN_RIGHT_MID, -25, 0);
-    }
-    s_error = ui_label(s_list, "");
-    ui_apply_font(s_error, UI_FONT_ROLE_CAPTION);
-    lv_obj_set_width(s_error, lv_pct(100));
-    lv_obj_set_style_text_color(s_error, lv_color_hex(0xEF9B9B), 0);
-    lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
-    transport_refresh();
-    return ESP_OK;
+    svc_apps_connection_t connection={0};
+    svc_apps_connection_get(&connection);
+    if(s_pair_note) lv_label_set_text(s_pair_note,_(connection.bonded?LV_I18N_PAIR_BOUND:LV_I18N_PAIR_UNBOUND));
 }
 
 static void lock_timeout_refresh(void)
@@ -366,12 +327,12 @@ static esp_err_t settings_build(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_language_note, lv_color_hex(SECONDARY_COLOR), 0);
     lv_obj_align(s_language_note, LV_ALIGN_LEFT_MID, 82, 20);
     language_refresh();
-    row = settings_row(LV_I18N_SETTINGS_TRANSPORT, UI_ICON_CHANNEL, 0x1E8E3E, &transport_view);
+    row = settings_row(LV_I18N_PAIR_TITLE, UI_ICON_BLUETOOTH, 0x389BFF, &ui_menu_pairing_view);
     lv_obj_align(lv_obj_get_child(row, 1), LV_ALIGN_LEFT_MID, 82, -13);
-    s_transport_note = ui_label(row, "");
-    lv_obj_set_style_text_color(s_transport_note, lv_color_hex(SECONDARY_COLOR), 0);
-    lv_obj_align(s_transport_note, LV_ALIGN_LEFT_MID, 82, 20);
-    transport_refresh();
+    s_pair_note = ui_label(row, "");
+    lv_obj_set_style_text_color(s_pair_note, lv_color_hex(SECONDARY_COLOR), 0);
+    lv_obj_align(s_pair_note, LV_ALIGN_LEFT_MID, 82, 20);
+    pairing_refresh();
     charge_screen_row();
     row = settings_row(LV_I18N_SETTINGS_LOCK_TIMEOUT, UI_ICON_LOCK, 0x81BAF1, &lock_timeout_view);
     lv_obj_set_style_text_font(lv_obj_get_child(row, 0), &ui_font_iconfont36, 0);
@@ -571,10 +532,9 @@ static void destroy(void)
     s_pending_view = NULL;
     if (s_arc_timer) lv_timer_delete(s_arc_timer);
     s_arc_timer = NULL;
-    s_list = s_arc = s_language_note = s_transport_note = s_error = NULL;
+    s_list = s_arc = s_language_note = s_pair_note = s_error = NULL;
     s_lock_note = NULL;
     for (unsigned i = 0; i < 4; ++i) s_lock_current[i] = NULL;
-    for (unsigned i = 0; i < 2; ++i) s_transport_current[i] = NULL;
     for (unsigned i = 0; i < LV_I18N_LANG_COUNT; ++i) s_current[i] = NULL;
     for (unsigned i = 0; i < SVC_ACTION_COUNT; ++i) s_action_current[i] = NULL;
 }
@@ -584,7 +544,7 @@ static void notify(int id, const void *data)
     (void)data;
     if (id == UI_NOTIFY_LANG_CHANGED) {
         language_refresh();
-        transport_refresh();
+        pairing_refresh();
         lock_timeout_refresh();
         if (s_page == ACTIONS) action_refresh();
     }
@@ -598,7 +558,88 @@ static const ui_menu_view_t action_view = {.build=action_build, .destroy=destroy
 
 static const ui_menu_view_t clear_view = {.build=clear_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 
-static const ui_menu_view_t transport_view = {.build=transport_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 
 static const ui_menu_view_t version_view = {.build=version_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 static const ui_menu_view_t lock_timeout_view = {.build=lock_timeout_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
+
+static ui_transfer_widgets_t s_pair;
+static lv_obj_t *s_pair_start, *s_pair_confirm;
+static lv_timer_t *s_pair_timer;
+static esp_err_t s_pair_error;
+static bool s_pair_opened;
+
+static void pair_poll(lv_timer_t *timer)
+{
+    (void)timer;
+    if(s_pair_confirm) return;
+    svc_apps_connection_t c={0};
+    svc_apps_connection_get(&c);
+    bool code=c.passkey_visible;
+    lv_label_set_text(s_pair.icon,c.authenticated?UI_ICON_SUCCESS:UI_ICON_BLUETOOTH);
+    lv_obj_set_style_text_color(s_pair.icon,lv_color_hex(c.authenticated?0x00a870:0x389bff),0);
+    lv_label_set_text(s_pair.state,_(s_pair_error!=ESP_OK?LV_I18N_APPS_REPAIR_FAILED:
+        code?LV_I18N_APPS_PAIR_CODE:c.authenticated?LV_I18N_PAIR_SUCCESS:
+        c.pairing_open?LV_I18N_PAIR_WAIT:c.bonded?LV_I18N_PAIR_BOUND:LV_I18N_PAIR_UNBOUND));
+    lv_label_set_text(s_pair.detail,_(code?LV_I18N_APPS_CODE_HINT:
+        c.pairing_open?LV_I18N_PAIR_CONNECT_HINT:c.bonded?LV_I18N_PAIR_BOUND_HINT:LV_I18N_PAIR_BEGIN_HINT));
+    ui_transfer_pairing_layout(s_pair.state,s_pair.value,s_pair.detail,code);
+    if(code) lv_label_set_text_fmt(s_pair.value,"%06lu",(unsigned long)c.passkey);
+    else lv_label_set_text(s_pair.value,"");
+    bool action=!code&&!c.pairing_open;
+    if(action) lv_obj_remove_flag(s_pair_start,LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_pair_start,LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(lv_obj_get_child(s_pair_start,0),_(c.bonded?LV_I18N_PAIR_AGAIN:LV_I18N_PAIR_BEGIN));
+    lv_obj_align(s_pair.action,LV_ALIGN_BOTTOM_MID,action?-78:0,-64);
+    if(action) lv_obj_align(s_pair.detail,LV_ALIGN_TOP_MID,0,282);
+}
+static void pair_leave_deferred(void *unused)
+{
+    (void)unused;
+    s_pair_error=svc_apps_pairing_close();
+    if(s_pair_error==ESP_OK) {s_pair_opened=false;ui_menu_host_pop();}
+    else pair_poll(NULL);
+}
+static void pair_back(lv_event_t *e)
+{ (void)e;lv_async_call(pair_leave_deferred,NULL); }
+static void pair_confirm_cancel(lv_event_t *e)
+{
+    (void)e;lv_obj_delete_async(s_pair_confirm);s_pair_confirm=NULL;pair_poll(NULL);
+}
+static void pair_confirm_accept(lv_event_t *e)
+{
+    (void)e;s_pair_error=svc_apps_pairing_begin(true);pair_confirm_cancel(NULL);
+}
+static void pair_start(lv_event_t *e)
+{
+    (void)e;
+    svc_apps_connection_t c={0};svc_apps_connection_get(&c);
+    if(c.bonded) {
+        ui_modal_t m=ui_modal_settings_confirm_create(lv_obj_get_parent(s_pair.icon),
+            LV_I18N_APPS_REPAIR_CONFIRM,NULL,LV_I18N_APPS_REPAIR_DETAIL,LV_I18N_MENU_CONFIRM,
+            pair_confirm_accept,pair_confirm_cancel,NULL);
+        s_pair_confirm=m.root;
+        lv_obj_set_style_bg_color(m.primary,lv_color_hex(UI_MODAL_PRIMARY_COLOR),0);
+    } else {s_pair_error=svc_apps_pairing_begin(false);pair_poll(NULL);}
+}
+static esp_err_t pair_build(lv_obj_t *parent)
+{
+    s_pair=ui_transfer_layout_create(parent,pair_back);
+    lv_obj_add_flag(s_pair.bar,LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(lv_obj_get_child(s_pair.action,0),_(LV_I18N_BACK));
+    lv_obj_set_style_bg_color(s_pair.action,lv_color_hex(UI_MODAL_CANCEL_COLOR),0);
+    s_pair_start=ui_button(parent,LV_I18N_PAIR_BEGIN,pair_start,NULL);
+    lv_obj_set_size(s_pair_start,140,56);lv_obj_align(s_pair_start,LV_ALIGN_BOTTOM_MID,78,-64);
+    lv_obj_set_style_bg_color(s_pair_start,lv_color_hex(UI_MODAL_PRIMARY_COLOR),0);
+    s_pair_error=svc_apps_pairing_open();s_pair_opened=true;
+    s_pair_timer=lv_timer_create(pair_poll,200,NULL);pair_poll(NULL);
+    return s_pair_timer?ESP_OK:ESP_ERR_NO_MEM;
+}
+static void pair_destroy(void)
+{
+    lv_async_call_cancel(pair_leave_deferred,NULL);
+    if(s_pair_timer) lv_timer_delete(s_pair_timer);
+    s_pair_timer=NULL;s_pair_confirm=NULL;s_pair_start=NULL;
+    if(s_pair_opened) svc_apps_pairing_close();
+    s_pair_opened=false;
+}
+const ui_menu_view_t ui_menu_pairing_view={.build=pair_build,.destroy=pair_destroy,.busy=true,.block_swipe=true};

@@ -16,7 +16,7 @@
 Set-Location "<EEBadge 仓库根>"
 git submodule update --init --recursive
 Set-Location esp32
-python -m pip install bleak
+python -m pip install bleak pyserial
 ```
 
 若本机有多个 Python，安装依赖和运行脚本必须使用同一个解释器。
@@ -110,11 +110,11 @@ python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --a
 4. 左右滑动中央卡片选择应用，点击运行；应用顶部返回按钮或未被Guest订阅的KEY短按结束实例并返回大厅；订阅KEY1的游戏保留长按Host返回。
 
 ```powershell
-python -m pip install bleak
+python -m pip install bleak pyserial
 python -X utf8 tools/cli/app.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
 ```
 
-首次需要按 SDK 说明编译并签名生成示例包；`build` 产物不进入源码库。Windows 自动请求配对，交互式输入设备显示码。其它平台通过系统配对代理处理认证。多设备同时出现时明确指定地址；`.pkg` 和 `.trpkg` 都按相同包头解析，扩展名不代表另一种格式。
+首次需要按 SDK 说明编译并签名生成示例包；`build` 产物不进入源码库。蓝牙首次使用先在 设置 → 蓝牙配对 开启配对窗口，用 `python tools/cli/ota.py --transport ble --info --pair` 输入设备显示码，完成后返回应用添加页发送。工具默认 auto，USB 无需配对，可用 `--transport usb --port COM12` 明确指定。其它平台通过系统配对代理处理认证。多设备同时出现时明确指定地址；`.pkg` 和 `.trpkg` 都按相同包头解析，扩展名不代表另一种格式。
 
 ```powershell
 python -X utf8 tools/cli/app.py --scan
@@ -124,7 +124,7 @@ python -X utf8 tools/cli/app.py path/to/app.pkg --address AA:BB:CC:DD:EE:FF --no
 
 发送脚本先检查本地包头/大小，再连接；最终成功依据设备 QUERY 返回的完整 app ID、版本、SHA-256 与大小。签名与 Wasm 校验由设备执行。默认 BLE 分片 20 字节，支持 MTU 23。相同完整身份重复发送返回 `already-installed`，无需重写；设备未发生新传输时保持等待页，按取消返回即可。
 
-接收页等待超过 120 秒、传输进度停滞超过 30 秒会尝试关闭蓝牙并显示超时。取消或 KEY 短按关闭窗口；关闭失败保留页面供重试。安装成功会在客户端完成确认并断连后返回大厅并关闭蓝牙。短暂传输状态通过内存快照保留，不因正常断连抹掉成功。此页面拒绝 firmware/asset target；固件 OTA 和素材仍由原入口开启。
+接收页始终等待；实际传输进度停滞超过 45 秒才关闭接收并显示超时。取消或 KEY 短按关闭窗口；关闭失败保留页面供重试。安装成功会在客户端完成查询确认后返回大厅；BLE 还需等待客户端断连，USB 不受空闲蓝牙连接影响。短暂传输状态通过内存快照保留，不因正常断连抹掉成功。此页面拒绝 firmware/asset target；固件 OTA 和素材分别在“固件升级”和“图片传输”开启。
 
 如果已提交安装但客户端尚未 QUERY 相同身份，成功页会保留最多两分钟的重连查询机会，避免 FINISH 回复丢失时过早关闭蓝牙；用户仍可手动返回。QUERY 观察不改变协议格式。
 

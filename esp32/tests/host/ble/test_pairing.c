@@ -28,6 +28,13 @@ static void reset_pairing(void)
     ble_pairing_store_reset();
 }
 int main(void) {
+    reset();
+    const ble_ota_sink_t *pairing_sinks[BLE_OTA_TARGET_COUNT]={0};
+    CHECK(ble_ota_start(pairing_sinks)==ESP_OK);
+    ble_hs_cfg.sync_cb();
+    CHECK(ble_ota_pairing_open(120000)==ESP_OK);
+    CHECK(pairing_open_count()==1);
+    CHECK(ble_ota_stop()==ESP_OK);
     CHECK(mtx_init(&task_state_lock,mtx_plain)==thrd_success);
     CHECK(mtx_init(&checks_lock,mtx_plain)==thrd_success);
     CHECK(mtx_init(&queue_lock,mtx_plain)==thrd_success);
