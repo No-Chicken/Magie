@@ -1,5 +1,6 @@
 #include "ui_menu_root.h"
 #include "ui_icons.h"
+#include "svc_settings.h"
 #include <stdlib.h>
 
 #define COPIES 3
@@ -257,7 +258,12 @@ void ui_menu_root_show(bool show)
 {
     if (!s_root) return;
     s_visible = show;
-    if (show) lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+    if (show) {
+        const char *icon = svc_settings_transfer_get() == SVC_TRANSFER_USB ? UI_ICON_USB : UI_ICON_BLUETOOTH;
+        for (int i = UI_MENU_TRANSFER; i < ITEM_COUNT; i += UI_MENU_COUNT)
+            lv_label_set_text(s_icons[i], icon);
+        lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+    }
     else {
         ui_menu_root_set_active(false);
         lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);

@@ -60,7 +60,7 @@ if ($IconFont) {
     )
     Invoke-FontConverter @(
         "--font", $IconFont, "--size", "96", "--bpp", "4", "--format", "lvgl",
-        "-r", "0xe603,0xe60d-0xe615,0xe61e", "--no-compress", "--no-prefilter",
+        "-r", "0xe603,0xe60d-0xe615,0xe61e,0xe625", "--no-compress", "--no-prefilter",
         "--lv-include", "lvgl.h", "--lv-font-name", "ui_font_iconfont96",
         "-o", (Join-Path $fontDir "ui_font_iconfont96.c")
     )

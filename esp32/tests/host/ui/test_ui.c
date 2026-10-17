@@ -440,7 +440,7 @@ static void test_font_coverage(void)
             }
         }
     }
-    const uint32_t icons[]={0xe603,0xe60d,0xe60e,0xe60f,0xe610,0xe611,0xe612,0xe613,0xe614,0xe615};
+    const uint32_t icons[]={0xe603,0xe60e,0xe60f,0xe610,0xe611,0xe612,0xe613,0xe614,0xe615,0xe61e,0xe625};
     for (unsigned i=0;i<sizeof(icons)/sizeof(icons[0]);i++) {
         lv_font_glyph_dsc_t glyph;
         assert(lv_font_get_glyph_dsc(&ui_font_iconfont96,&glyph,icons[i],0));
@@ -1437,6 +1437,15 @@ int main(void)
     tap_text("恢复出厂设置"); tap_text("确认恢复"); tick(600);
     assert(lv_lib_sheet_is_home(sheet));
     drag_down();
+    assert(svc_settings_transfer_set(SVC_TRANSFER_USB)==ESP_OK);
+    ui_menu_root_show(true); ui_page_home_panel_sync_settings();
+    assert(find_text(screen,UI_ICON_USB) && !find_text(screen,UI_ICON_BLUETOOTH));
+    lv_font_glyph_dsc_t usb_glyph;
+    assert(lv_font_get_glyph_dsc(&ui_font_iconfont48,&usb_glyph,0xe625,0) && !usb_glyph.is_placeholder);
+    assert(lv_font_get_glyph_dsc(&ui_font_iconfont96,&usb_glyph,0xe625,0) && !usb_glyph.is_placeholder);
+    assert(svc_settings_transfer_set(SVC_TRANSFER_BLE)==ESP_OK);
+    ui_menu_root_show(true); ui_page_home_panel_sync_settings();
+    assert(find_text(screen,UI_ICON_BLUETOOTH) && !find_text(screen,UI_ICON_USB));
     assert(lv_slider_get_value(brightness_slider)==100 && lv_slider_get_value(volume_slider)==50);
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS factory reset refreshes existing quick-panel brightness and volume sliders");

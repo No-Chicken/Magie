@@ -34,6 +34,7 @@ LV_FONT_DECLARE(ui_font_settings60);
    而这一页还带呼吸动画。 */
 LV_FONT_DECLARE(ui_font_iconfont128);
 
+#define UI_ICON_USB         "\xEE\x98\xA5"  /* U+E625 USB */
 #define UI_ICON_BLUETOOTH   "\xEE\x98\x83"  /* U+E603 蓝牙 bluetooth */
 #define UI_ICON_BRIGHTNESS  "\xEE\x98\x84"  /* U+E604 亮度 bright */
 #define UI_ICON_CHARGE      "\xEE\x98\x85"  /* U+E605 闪电 electric */
