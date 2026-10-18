@@ -35,6 +35,8 @@ python tools/cli/assets.py push cat.gif --name cat
 
 蓝牙需要 `bleak`，USB 需要 `pyserial`；素材编码需要 Pillow 与 NumPy（当前 Python 没有时自动改用 ESP-IDF 的 Python）；烧录用 ESP-IDF Python 里的 esptool；应用打包需要 zig 和该目标固定版本的 wamrc（见 `app.py` 说明）。
 
+S31 应用统一使用 [SDK 内置编译器](../tinyrt-sdk/tools/toolchains/esp32s31/windows-x64/README.md)。从 `esp32/` 执行前设置 `$env:TINYRT_WAMRC_S31 = (Resolve-Path tinyrt-sdk/tools/toolchains/esp32s31/windows-x64/wamrc.exe).Path`，再调用 `python tools/cli/app.py build <应用目录> --target s31`；SDK 会核验摘要。
+
 ## 目录
 
 | 目录 | 内容 |
