@@ -11,4 +11,4 @@ idf_component_register(
     SRCS "ble_ota.c" "ble_security_policy.c" "ble_pairing_store.c" "${TINYRT_ROOT}/protocol/tinyrt_transport.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "${TINYRT_ROOT}/protocol"
-    PRIV_REQUIRES bt esp_timer esp_rom)
+    PRIV_REQUIRES bt esp_timer esp_rom nvs_flash)

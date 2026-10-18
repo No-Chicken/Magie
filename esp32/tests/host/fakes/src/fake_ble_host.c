@@ -7,9 +7,25 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_bt.h"
+#include "nvs.h"
 #include <stdlib.h>
 #include <string.h>
 struct ble_hs_cfg ble_hs_cfg;
+bool fake_ble_stored_bond;
+int fake_ble_store_error,fake_ble_store_reads;
+esp_err_t nvs_open(const char *name,nvs_open_mode_t mode,nvs_handle_t *handle)
+{
+    if(strcmp(name,"nimble_bond") || mode!=NVS_READONLY)return ESP_ERR_INVALID_ARG;
+    *handle=1;return fake_ble_store_error;
+}
+void nvs_close(nvs_handle_t handle) { (void)handle; }
+esp_err_t nvs_get_blob(nvs_handle_t handle,const char *key,void *data,size_t *size)
+{
+    (void)handle;fake_ble_store_reads++;
+    if(data || strncmp(key,"our_sec_",8))return ESP_ERR_INVALID_ARG;
+    if(strcmp(key,"our_sec_1") || !fake_ble_stored_bond)return ESP_ERR_NVS_NOT_FOUND;
+    *size=64;return ESP_OK;
+}
 int fake_ble_conn_find_calls,fake_ble_terminations;
 const struct ble_gatt_svc_def *fake_ble_services;
 ble_gap_event_fn *fake_ble_gap_callback;

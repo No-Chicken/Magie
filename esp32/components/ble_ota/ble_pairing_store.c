@@ -1,7 +1,32 @@
 #include "ble_pairing_store.h"
 #include "host/ble_hs.h"
 #include "host/ble_store.h"
+#include "nvs.h"
 #include <stddef.h>
+#include <stdio.h>
+
+esp_err_t ble_pairing_store_has_peers(bool *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    *out=false;
+    nvs_handle_t handle;
+    esp_err_t err=nvs_open("nimble_bond",NVS_READONLY,&handle);
+    if (err==ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
+    if (err!=ESP_OK) return err;
+    /* IDF 6.1 ble_store_nvs.c：OUR_SEC 的持久化键从 1 开始。
+     * 与 owner 枚举相同，只检查记录存在；不复制绑定标志或解析密钥布局。 */
+    for (unsigned i=1; i<=MYNEWT_VAL(BLE_STORE_MAX_BONDS); i++) {
+        char key[16];size_t size=0;
+        snprintf(key,sizeof(key),"our_sec_%u",i);
+        err=nvs_get_blob(handle,key,NULL,&size);
+        if (err==ESP_ERR_NVS_NOT_FOUND) { err=ESP_OK;continue; }
+        if (err!=ESP_OK) break;
+        if (!size) { err=ESP_ERR_INVALID_SIZE;break; }
+        *out=true;break;
+    }
+    nvs_close(handle);
+    return err;
+}
 
 /* ESP-IDF 6.1 的 config store 先删除 RAM，再提交 NVS。提交失败后不能只
  * 重调 delete_all：RAM 已没有该条，必须先补一次该类型的持久化。

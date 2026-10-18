@@ -3,6 +3,7 @@
 #include "host/ble_store.h"
 #include "ble_pairing_store.h"
 #include "fake_ble_store.h"
+#include "nvs.h"
 static int restart_attempts(void) {return initialized-1;}
 static int pairing_open_count(void) {ble_ota_security_status_t status;ble_ota_security_status_get(&status);return status.pairing_open?1:0;}
 static void reset_pairing(void)
@@ -29,9 +30,27 @@ static void reset_pairing(void)
 }
 int main(void) {
     reset();
+    /* Cold boot: durable bond exists before NimBLE or the pairing view starts. */
+    fake_ble_stored_bond=true;
+    ble_ota_security_status_t cold;
+    ble_ota_security_status_get(&cold);
+    CHECK(cold.bonded && !cold.connected && !cold.authenticated && !cold.pairing_open);
+    CHECK(initialized==0 && fake_ble_store_reads==1);
+    ble_ota_security_status_get(&cold);
+    CHECK(cold.bonded && fake_ble_store_reads==1);
+    bool stored=true;
+    fake_ble_stored_bond=false;
+    CHECK(ble_pairing_store_has_peers(&stored)==ESP_OK && !stored);
+    fake_ble_store_error=ESP_ERR_NVS_NOT_FOUND;
+    CHECK(ble_pairing_store_has_peers(&stored)==ESP_OK && !stored);
+    fake_ble_store_error=ESP_FAIL;
+    CHECK(ble_pairing_store_has_peers(&stored)==ESP_FAIL);
+    fake_ble_store_error=0;
     const ble_ota_sink_t *pairing_sinks[BLE_OTA_TARGET_COUNT]={0};
     CHECK(ble_ota_start(pairing_sinks)==ESP_OK);
     ble_hs_cfg.sync_cb();
+    ble_ota_security_status_get(&cold);
+    CHECK(!cold.bonded); /* Host store supersedes the cold-boot snapshot. */
     CHECK(ble_ota_pairing_open(120000)==ESP_OK);
     CHECK(pairing_open_count()==1);
     CHECK(ble_ota_stop()==ESP_OK);

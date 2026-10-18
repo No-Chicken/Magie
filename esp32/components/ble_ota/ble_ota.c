@@ -96,6 +96,7 @@ tinyrt_mgmt_rx_t ble_ota_mgmt_rx;
 static int64_t s_mgmt_started_us;
 static void management_tx_reset(void);
 static portMUX_TYPE s_security_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool s_security_loaded;
 ble_ota_security_status_t ble_ota_security;
 int64_t ble_ota_pairing_until_us;
 ble_addr_t ble_ota_owner;
@@ -136,6 +137,7 @@ static void load_owner(void)
     portENTER_CRITICAL(&s_security_lock);
     /* Store errors fail closed; they must not reopen first pairing. */
     ble_ota_security.bonded=ble_ota_owner_valid || rc!=0;
+    s_security_loaded=true;
     portEXIT_CRITICAL(&s_security_lock);
     ESP_LOGI(TAG, "SEC owner_load rc=%d peers=%d owner_valid=%d", rc, count, ble_ota_owner_valid);
 }
@@ -186,6 +188,21 @@ esp_err_t ble_ota_pairing_open(uint32_t duration_ms)
 void ble_ota_security_status_get(ble_ota_security_status_t *out)
 {
     if(!out)return;
+    portENTER_CRITICAL(&s_security_lock);
+    bool loaded=s_security_loaded;
+    portEXIT_CRITICAL(&s_security_lock);
+    if(!loaded) {
+        bool bonded=false;
+        esp_err_t err=ble_pairing_store_has_peers(&bonded);
+        portENTER_CRITICAL(&s_security_lock);
+        /* NVS 读取期间 host 可能已同步；运行时状态优先，不能被旧读取覆盖。 */
+        if(!s_security_loaded) {
+            ble_ota_security.bonded=bonded || err!=ESP_OK;
+            s_security_loaded=true;
+        }
+        portEXIT_CRITICAL(&s_security_lock);
+        if(err!=ESP_OK) ESP_LOGW(TAG,"stored pairing status unavailable: %s",esp_err_to_name(err));
+    }
     int64_t now=esp_timer_get_time();
     portENTER_CRITICAL(&s_security_lock);
     *out=ble_ota_security;
