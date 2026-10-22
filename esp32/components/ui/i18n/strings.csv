@@ -180,3 +180,5 @@ PAIR_BEGIN_HINT,"Start pairing, then connect your device",请开启配对，再�
 PAIR_CONNECT_HINT,Connect from your phone,请在手机或电脑连接设备,スマートフォンか PC から接続,휴대폰이나 PC에서 연결하세요
 PAIR_BOUND_HINT,Pair again to change device,更换设备请重新配对,別の機器は再登録してください,기기를 바꾸려면 다시 페어링하세요
 TRANSFER_RETRY,Retry,重试,再試行,다시 시도
+UPDATE_LOW_BATTERY_TITLE,Low battery,电量不足,充電が必要です,배터리 부족
+UPDATE_LOW_BATTERY_HINT,Charge to at least %u%% to update,请充电至 %u%% 后再升级,%u%%以上に充電してください,%u%% 이상 충전 후 업데이트하세요

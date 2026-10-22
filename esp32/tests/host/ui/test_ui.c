@@ -763,6 +763,40 @@ static void test_battery_panel_initialization(void)
     puts("PASS battery panel cached cold/rebuild values, unknown icon, charge/unplug static state");
 }
 
+static void test_update_battery_gate(void)
+{
+    extern svc_battery_t test_battery_snapshot;
+    const int values[]={0,14,15,100,-1};
+    for(unsigned i=0;i<sizeof(values)/sizeof(values[0]);i++) {
+        test_battery_snapshot=(svc_battery_t){.percent=values[i],.battery_present=values[i]>=0,.usb_present=true,.charging=true};
+        lv_i18n_set_lang(LV_I18N_LANG_EN);
+        lv_obj_t *screen=lv_screen_active();ui_page_home.build(screen);
+        sheet=lv_obj_get_child(screen,0);lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false);tick(100);
+        int before=enabled;open_search();tick(300);
+        if(values[i]>=0 && values[i]<15) {
+            assert(enabled==before && find_text(host(),"Low battery"));
+            ui_menu_host_notify(UI_NOTIFY_KEY_SHORT,NULL);
+            ui_menu_host_notify(UI_NOTIFY_KEY_DOUBLE,NULL);
+            ui_menu_host_notify(UI_NOTIFY_KEY_LONG,NULL);tick(100);
+            test_pointer_swipe(450,200,233);test_pointer_swipe(16,260,233);
+            drag_down();tick(100);
+            ui_menu_host_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+            ui_retranslate(screen);
+            assert(find_text(host(),"Charge to at least 15% to update"));
+            assert(find_text(host(),"Low battery") && ui_menu_host_busy());
+            test_battery_snapshot.percent=50;tick(500);
+            assert(enabled==before && find_text(host(),"Low battery"));
+            tap_text("Back");tick(100);assert(!ui_menu_host_busy() && enabled==before);
+            test_battery_snapshot.percent=values[i];
+            assert(ui_menu_host_push(&ui_menu_images_view)==ESP_OK);tick(100);
+            assert(enabled==before+1 && !find_text(host(),"Low battery"));
+        } else assert(enabled==before+1 && !find_text(host(),"Low battery"));
+        ui_page_home.destroy();lv_obj_clean(screen);tick(100);
+    }
+    test_battery_snapshot=(svc_battery_t){.percent=-1,.usb_present=true,.stage="USB"};
+    puts("PASS OTA 0/14 blocked before receiver start, 15/100/unknown allowed, charging cannot bypass, button-only exit, images unaffected");
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -799,11 +833,13 @@ int main(void)
     lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(pointer, read_pointer);
     lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
+    if (test_filter && !strcmp(test_filter,"low-battery")) {test_update_battery_gate();return 0;}
     if (mobile_only) { extern void test_apps_mobile_dialog(void); test_apps_mobile_dialog(); return 0; }
     if (test_filter && !strcmp(test_filter,"hall-simple")) { extern void test_apps_hall_simple(void); test_apps_hall_simple(); return 0; }
     if (apps_only) { test_apps_hall(); return 0; }
     if (test_filter && !strcmp(test_filter,"app-session")) { test_apps_idle_charge(); return 0; }
     if (transfer_only) { test_ota_pairing_display(); test_ota_transfer_visuals(); test_apps_transfer_visuals(); return 0; }
+    test_update_battery_gate();
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_obj_t *screen = lv_screen_active();
     ui_style_screen(screen);

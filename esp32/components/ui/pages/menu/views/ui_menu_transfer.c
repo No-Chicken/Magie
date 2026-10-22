@@ -1,13 +1,19 @@
 #include "ui_menu_views.h"
 #include "ui_transfer_state.h"
 #include "svc_apps.h"
+#include "svc_power.h"
+#include "ui_modal.h"
 #include "ui_icons.h"
 #include "ui_notify.h"
 #include "ui_transfer_layout.h"
 #include "lv_lib_animation.h"
 #include "esp_timer.h"
 #include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
+
+#define UPDATE_MIN_BATTERY_PERCENT 15
+static lv_obj_t *s_battery_warning, *s_battery_hint;
 
 #define SUCCESS_COLOR 0x00A870
 #define FAILURE_COLOR 0xCD4746
@@ -271,6 +277,47 @@ static void pair_deferred(void *unused)
 static void pair_click(lv_event_t *e)
 { (void)e;lv_async_call(pair_deferred,NULL); }
 
+static void battery_back_deferred(void *unused)
+{
+    (void)unused;
+    if (s_battery_warning && ui_menu_host_active()) ui_menu_host_pop();
+}
+
+static void battery_back(lv_event_t *event)
+{
+    (void)event;
+    lv_async_call(battery_back_deferred, NULL);
+}
+
+static void battery_hint_refresh(void)
+{
+    ui_apply_font(s_battery_hint, UI_FONT_ROLE_CAPTION);
+    lv_label_set_text_fmt(s_battery_hint, _(LV_I18N_UPDATE_LOW_BATTERY_HINT),
+                          (unsigned)UPDATE_MIN_BATTERY_PERCENT);
+}
+
+static esp_err_t battery_warning_build(lv_obj_t *parent, int percent)
+{
+    char value[16];
+    snprintf(value, sizeof(value), "%d%%", percent);
+    ui_modal_t w = ui_modal_settings_confirm_create(parent,
+        LV_I18N_UPDATE_LOW_BATTERY_TITLE, value, LV_I18N_UPDATE_LOW_BATTERY_HINT,
+        LV_I18N_BACK, battery_back, NULL, NULL);
+    s_battery_warning = w.root;
+    s_battery_hint = w.detail;
+    /* 动态格式化阈值，不由全屏重译覆盖为原始占位符。 */
+    lv_obj_set_user_data(s_battery_hint, NULL);
+    lv_obj_add_flag(w.cancel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(w.primary, LV_ALIGN_TOP_MID, 0, 316);
+    lv_obj_set_style_bg_color(w.primary, lv_color_hex(UI_MODAL_CANCEL_COLOR), 0);
+    lv_obj_t *icon = lv_obj_get_child(w.root, -1);
+    lv_label_set_text(icon, UI_ICON_CHARGE);
+    lv_obj_set_style_text_font(icon, &ui_font_iconfont60, 0);
+    lv_obj_set_style_text_color(icon, lv_color_hex(0xFF3B30), 0);
+    battery_hint_refresh();
+    return ESP_OK;
+}
+
 static esp_err_t build(lv_obj_t *parent)
 {
     s_session = esp_timer_get_time();
@@ -303,6 +350,11 @@ static esp_err_t build(lv_obj_t *parent)
 
 static void destroy(void)
 {
+    lv_async_call_cancel(battery_back_deferred, NULL);
+    if (s_battery_warning) {
+        s_battery_warning = s_battery_hint = NULL;
+        return; /* 尚未打开接收服务。 */
+    }
     lv_async_call_cancel(pair_deferred,NULL);s_pair_button=NULL;
     lv_lib_anim_fade_cancel(s_icon);
     s_target_icon = NULL;
@@ -322,13 +374,29 @@ static void notify(int id, const void *data)
     (void)data;
     /* 按键不打断传输；成功与搜索超时动作由按钮或倒计时执行。 */
     if (id == UI_NOTIFY_KEY_SHORT || id == UI_NOTIFY_KEY_DOUBLE || id == UI_NOTIFY_KEY_LONG) return;
+    if (s_battery_warning) {
+        if (id == UI_NOTIFY_LANG_CHANGED) {
+            ui_retranslate(s_battery_warning);
+            battery_hint_refresh();
+        }
+        return;
+    }
     if (id == UI_NOTIFY_LANG_CHANGED) {
         s_drawn_state = -1;
         poll_cb(NULL);
     }
 }
 
-static esp_err_t firmware_build(lv_obj_t *parent) {s_firmware=true;return build(parent);}
+static esp_err_t firmware_build(lv_obj_t *parent)
+{
+    s_firmware = true;
+    svc_battery_t battery = {0};
+    /* 入口读一次最新电量；无有效读数时不把未知值当作 0%。 */
+    if (svc_power_battery_get(&battery) == ESP_OK && battery.battery_present &&
+        battery.percent >= 0 && battery.percent < UPDATE_MIN_BATTERY_PERCENT)
+        return battery_warning_build(parent, battery.percent);
+    return build(parent);
+}
 static esp_err_t images_build(lv_obj_t *parent) {s_firmware=false;return build(parent);}
 const ui_menu_view_t ui_menu_images_view={.build=images_build,.destroy=destroy,.notify=notify,.busy=true,.block_swipe=true};
 const ui_menu_view_t ui_menu_transfer_view = {
