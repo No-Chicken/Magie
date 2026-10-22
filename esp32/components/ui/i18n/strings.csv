@@ -1,5 +1,5 @@
 key,en,zh,ja,ko
-APP_TITLE,EEBadge,EEBadge,EEBadge,EEBadge
+APP_TITLE,EBadge,EBadge,EBadge,EBadge
 SETTINGS,Settings,设置,設定,설정
 SETTINGS_CHARGE_SCREEN,Charging screensaver,充电屏保,充電スクリーンセーバー,충전 화면 보호기
 SETTINGS_LOCK_TIMEOUT,Auto-lock time,锁屏时间,自動ロック時間,자동 잠금 시간
@@ -154,12 +154,12 @@ INTERACTION_CLEAR_DETAIL,All three gestures will become unbound,三个手势将�
 INTERACTION_CLEAR_CONFIRM,Clear,清空,解除,지우기
 TRANSFER_SENDER_CONNECTED,Sender connected,发送端已连接,送信側と接続,송신자 연결됨
 TRANSFER_FIRMWARE_ONLY,Firmware .bin only,仅支持固件 .bin,ファーム .bin のみ,펌웨어 .bin만 지원
-VERSION_FIRMWARE,Firmware,固件,ファームウェア,펌웨어
+VERSION_FIRMWARE,Firmware,固件,Firmware,펌웨어
 VERSION_TINYRT,TinyRT,TinyRT,TinyRT,TinyRT
 VERSION_SDK,SDK,SDK,SDK,SDK
 VERSION_IDF,ESP-IDF,ESP-IDF,ESP-IDF,ESP-IDF
 VERSION_LVGL,LVGL,LVGL,LVGL,LVGL
-MENU_FIRMWARE,Firmware update,固件升级,ファームウェア更新,펌웨어 업데이트
+MENU_FIRMWARE,Update,固件升级,更新,펌웨어 업데이트
 MENU_IMAGES,Image transfer,图片传输,画像転送,이미지 전송
 WAIT_FIRMWARE,Send firmware,等待发送固件,ファームウェア送信待ち,펌웨어 전송 대기
 WAIT_IMAGES,Send images,等待发送图片,画像送信待ち,이미지 전송 대기
@@ -171,12 +171,12 @@ RECEIVE_BOUND,Waiting for paired device,等待已配对设备连接,登録済み
 RECEIVE_UNBOUND,No paired device; pair to connect,尚未配对，请先配对,未登録です。機器を登録してください,등록된 기기가 없습니다. 기기를 등록하세요
 PAIR_TITLE,Pair,配对,ペアリング,페어링
 PAIR_AGAIN,Pair again,重配对,再ペアリング,다시 페어링
-PAIR_BEGIN,Start pairing,开始配对,登録開始,페어링 시작
+PAIR_BEGIN,Start pair,开始配对,登録開始,페어링 시작
 PAIR_BOUND,Paired,已配对,登録済み,등록됨
 PAIR_UNBOUND,Not paired,未配对,未登録,등록 안 됨
 PAIR_WAIT,Waiting for pairing,等待配对,登録待ち,페어링 대기
 PAIR_SUCCESS,Pairing complete,配对成功,登録完了,페어링 완료
 PAIR_BEGIN_HINT,"Start pairing, then connect your device",请开启配对，再连接设备,登録を開始して機器を接続,페어링을 시작한 후 기기를 연결하세요
-PAIR_CONNECT_HINT,Connect from your phone or computer,请在手机或电脑连接设备,スマートフォンか PC から接続,휴대폰이나 PC에서 연결하세요
+PAIR_CONNECT_HINT,Connect from your phone,请在手机或电脑连接设备,スマートフォンか PC から接続,휴대폰이나 PC에서 연결하세요
 PAIR_BOUND_HINT,Pair again to change device,更换设备请重新配对,別の機器は再登録してください,기기를 바꾸려면 다시 페어링하세요
 TRANSFER_RETRY,Retry,重试,再試行,다시 시도
