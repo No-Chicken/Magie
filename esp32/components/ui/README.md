@@ -106,7 +106,16 @@ typedef struct {
 
 ### `ui_fonts` — 字体角色
 
-`ui_font_get(role)` 按当前语言的 script 查 `{font, line_space}`。新增 role：在 `ui_fonts.h` 加枚举，在 `ui_fonts.c` 的表里为**每个** script 填一行（漏填会得到空字体指针，编译期不报错）。字体子集由 [generate_ui_fonts.ps1](../../tools/codegen/generate_ui_fonts.ps1) 生成，五个字号同批生成。
+`ui_font_get(role)` 查 `{font, line_space}`，当前四语共用 Noto Sans Medium 字体子集。新增 role 时，在 `ui_fonts.h` 加枚举并补齐 `ui_fonts.c` 的字体与行距。文案位于 `i18n/strings.csv`；改动中日韩文字后，18/24/28/36/48 五个字号必须同批生成。
+
+新增字符时，先用 [prepare_noto_font.py](../../tools/codegen/prepare_noto_font.py) 从完整字体更新中间 TTF，再运行 [generate_ui_fonts.ps1](../../tools/codegen/generate_ui_fonts.ps1)。只更新 CSV 或沿用旧的中间 TTF 都可能留下缺字。在 `esp32` 目录执行（Python 环境需有 `fontTools`，并准备以下源字体）：
+
+```powershell
+python -X utf8 tools/codegen/prepare_noto_font.py build/ui-fonts/NotoSansSC-full.ttf build/ui-fonts/NotoSansSC-Medium.ttf
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/codegen/generate_ui_fonts.ps1 -KoreanFont build/ui-fonts/NotoSansCJKkr-Medium.otf
+```
+
+正常构建会重新生成 `common/lv_i18n.c/.h`，不要手改这两个文件。生成后通过主机回归中的 `ui_font_coverage` 检查四语字形覆盖，并查看实际页面；字形齐全不代表按钮宽度足够。
 
 ### `ui_modal` — 共用弹窗（[ui_modal.h](common/ui_modal.h)）
 
