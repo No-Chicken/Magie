@@ -391,7 +391,7 @@ flags 请求为 0、回复为 1；request_id 非零。严格顺序重组，不�
 | 0x1D MOBILE_STATUS | token:u32LE | 12字节确认状态 |
 
 identity68 是 `app_id[32]`（1..31 个 `[a-z0-9._-]`，NUL+零填充）、`version:u32LE`、整包 SHA-256[32]；info72 再追加 `package_size:u32LE`。
-HELLO flags bit0 安装、bit1 运行、bit2 已绑定、bit3 隔离目录、bit4 分页目录、bit5 STORAGE、bit6 APP_INFO/RUNTIME_INFO、bit7 封面读取/设备确认。当前 max_apps=16、max_package=2097152；旧 LIST/QUARANTINED 超过 2 项返回 NO_SPACE，不能截断后宣称完整。UNINSTALL/LAUNCH 也检查完整身份，过期客户端不能操作新版本；卸载清理该应用 KV，失败重装仍必须先清旧 KV。
+HELLO flags bit0 安装、bit1 运行、bit2 已绑定、bit3 隔离目录、bit4 分页目录、bit5 STORAGE、bit6 APP_INFO/RUNTIME_INFO、bit7 封面读取/设备确认。当前 max_apps=16，max_package 为包库数据区（`EEBADGE_PACKAGE_BYTES` 减 8192 字节，S31 V2 为 4055040）；旧 LIST/QUARANTINED 超过 2 项返回 NO_SPACE，不能截断后宣称完整。UNINSTALL/LAUNCH 也检查完整身份，过期客户端不能操作新版本；卸载清理该应用 KV，失败重装仍必须先清旧 KV。
 PREPARE 只保存本连接期望身份；START target2 才开始事务。设备服务负责 BUSY、停止前台应用和最终完整校验。
 
 手机不能将 FINISH 通知等同于安装结果：始终 QUERY 完整身份。CTRL 超时先断连再查询，不在旧连接盲重发 VERIFY。未提交传输最多从头重试一次；业务拒绝不自动重传；断连后不支持字节续传。已提交身份可通过新连接和重启后查询确认。

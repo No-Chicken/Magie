@@ -23,3 +23,6 @@ endif()
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/tinyrt_idf61_compat.cmake")
 idf_component_get_property(_tinyrt_core_lib tinyrt_core COMPONENT_LIB)
 target_compile_definitions(${_tinyrt_core_lib} PUBLIC TINYRT_STORE_SIZE=${CONFIG_EEBADGE_PACKAGE_BYTES})
+# 运行时按同一包上限检查 section，须与包库大小一致。
+idf_component_get_property(_tinyrt_wamr_lib tinyrt_wamr COMPONENT_LIB)
+target_compile_definitions(${_tinyrt_wamr_lib} PRIVATE TINYRT_STORE_SIZE=${CONFIG_EEBADGE_PACKAGE_BYTES})
