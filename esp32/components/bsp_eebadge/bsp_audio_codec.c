@@ -88,6 +88,9 @@ static esp_err_t pa_gpio_init(void)
 static esp_err_t i2s_duplex_init(uint32_t sample_rate_hz, uint8_t bits, uint8_t channels)
 {
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(BOARD_I2S_NUM, I2S_ROLE_MASTER);
+    /* Bound the queued tail to 90 ms at 16 kHz. */
+    chan_cfg.dma_desc_num = 6;
+    chan_cfg.dma_frame_num = 240;
     chan_cfg.auto_clear = true;   /* 欠载时送静音，而不是把上一个缓冲重放一遍 */
     /* 两个方向一次建出来：这就是驱动认定"这个控制器是全双工"的依据，于是 BCLK/WS 由
        两边共享（i2s_ll_share_bck_ws），而不是各自去抢同一对引脚。 */
