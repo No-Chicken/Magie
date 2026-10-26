@@ -8,7 +8,7 @@
 #define ESP_CODEC_DEV_WORK_MODE_BOTH 3
 #define ESP_CODEC_DEV_TYPE_IN_OUT 3
 #define ESP_CODEC_DEV_OK 0
-#define I2S_CHANNEL_DEFAULT_CONFIG(port,role) ((i2s_chan_config_t){(port),(role),false})
+#define I2S_CHANNEL_DEFAULT_CONFIG(port,role) ((i2s_chan_config_t){(port),(role),false,0,0})
 #define I2S_STD_CLK_DEFAULT_CONFIG(rate) ((clock_cfg_t){(rate),0})
 #define I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(bits,channels) ((slot_cfg_t){(bits),(channels)})
 typedef struct resource {unsigned kind;} resource_t;
@@ -18,7 +18,7 @@ typedef resource_t audio_codec_ctrl_if_t;
 typedef resource_t audio_codec_data_if_t;
 typedef resource_t *esp_codec_dev_handle_t;
 typedef unsigned i2s_data_bit_width_t;
-typedef struct {int port,role;bool auto_clear;} i2s_chan_config_t;
+typedef struct {int port,role;bool auto_clear;unsigned dma_desc_num,dma_frame_num;} i2s_chan_config_t;
 typedef struct {uint32_t rate,mclk_multiple;} clock_cfg_t;
 typedef struct {unsigned width,channels;} slot_cfg_t;
 typedef struct {clock_cfg_t clk_cfg;slot_cfg_t slot_cfg;struct {int mclk,bclk,ws,dout,din;struct {bool mclk_inv,bclk_inv,ws_inv;} invert_flags;} gpio_cfg;} i2s_std_config_t;

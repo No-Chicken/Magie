@@ -12,6 +12,10 @@
 /* 固定五份缓冲：最多一个正在播放，四个等待；worker 不引用 Guest 或 manager。 */
 #define AUDIO_SLOTS 5u
 #define AUDIO_CHUNK_BYTES 320u
+/* BSP TX DMA holds at most 90 ms (6 * 240 frames / 16 kHz). Keep
+ * the speaker enabled while waiting for the next clip and for the tail to
+ * drain. This is an idle deadline, never extra PCM inserted between clips. */
+#define AUDIO_IDLE_MS 150u
 typedef struct {
     uint32_t epoch,length;
     uint8_t pcm[TINYRT_AUDIO_MAX_BYTES];
@@ -24,16 +28,21 @@ static atomic_uint epoch;
 static void worker(void *unused)
 {
     (void)unused;
-    bool ready=false;
+    bool ready=false,enabled=false;
+    int volume=-1;
     for (;;) {
         audio_clip_t *clip=NULL;
-        xQueueReceive(pending,&clip,portMAX_DELAY);
+        if(xQueueReceive(pending,&clip,enabled?pdMS_TO_TICKS(AUDIO_IDLE_MS):portMAX_DELAY)!=pdTRUE) {
+            if(enabled)(void)bsp_audio_enable(false);
+            enabled=false;
+            continue;
+        }
         /* A stop marker is FIFO-ordered before clips from the next session.
          * Only this worker closes hardware, after all prior writes complete. */
         if(!clip) {
             if(ready) {
                 esp_err_t result=bsp_audio_deinit();
-                ready=false;
+                ready=false;enabled=false;volume=-1;
                 if(result!=ESP_OK)ESP_LOGW(TAG,"audio release failed: %s",esp_err_to_name(result));
             }
             continue;
@@ -41,24 +50,30 @@ static void worker(void *unused)
         if(clip->epoch==atomic_load(&epoch)) {
             if(!ready)ready=bsp_audio_init(TINYRT_AUDIO_SAMPLE_RATE,16,1)==ESP_OK;
             if(ready && clip->epoch==atomic_load(&epoch)) {
-                esp_err_t result=bsp_audio_set_volume(svc_settings_volume_get());
-                if(result==ESP_OK)result=bsp_audio_enable(true);
+                int desired_volume=svc_settings_volume_get();
+                esp_err_t result=ESP_OK;
+                if(volume!=desired_volume) {
+                    result=bsp_audio_set_volume(desired_volume);
+                    if(result==ESP_OK)volume=desired_volume;
+                }
+                if(result==ESP_OK&&!enabled) {
+                    result=bsp_audio_enable(true);
+                    enabled=result==ESP_OK;
+                }
                 for(uint32_t offset=0;result==ESP_OK && offset<clip->length &&
                     clip->epoch==atomic_load(&epoch);offset+=AUDIO_CHUNK_BYTES) {
                     uint32_t length=clip->length-offset;
                     if(length>AUDIO_CHUNK_BYTES)length=AUDIO_CHUNK_BYTES;
                     result=bsp_audio_write(clip->pcm+offset,length);
                 }
-                /* 补足静音尾段，避免提前关功放切掉短音效末尾；取消按块检查。 */
-                static const uint8_t silence[AUDIO_CHUNK_BYTES]={0};
-                for(unsigned i=0;i<10 && result==ESP_OK && clip->epoch==atomic_load(&epoch);++i)
-                    result=bsp_audio_write(silence,sizeof(silence));
-                if(result==ESP_OK && clip->epoch==atomic_load(&epoch))vTaskDelay(pdMS_TO_TICKS(20));
-                (void)bsp_audio_enable(false);
-                /* 取消后静音排空已入队的样本，新应用开功放时不能听到旧声音。 */
-                if(result==ESP_OK && clip->epoch!=atomic_load(&epoch)) {
-                    for(unsigned i=0;i<10 && result==ESP_OK;++i)
-                        result=bsp_audio_write(silence,sizeof(silence));
+                /* Continuous FIFO playback: no silence, delay or PA toggle at
+                 * clip boundaries. Cancellation/error releases DMA before a
+                 * later session can enable the speaker; old samples cannot leak. */
+                if(result!=ESP_OK || clip->epoch!=atomic_load(&epoch)) {
+                    (void)bsp_audio_enable(false);
+                    esp_err_t released=bsp_audio_deinit();
+                    ready=false;enabled=false;volume=-1;
+                    if(released!=ESP_OK)ESP_LOGW(TAG,"audio release failed: %s",esp_err_to_name(released));
                 }
                 if(result!=ESP_OK)ESP_LOGW(TAG,"playback failed: %s",esp_err_to_name(result));
             }

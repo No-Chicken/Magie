@@ -30,7 +30,7 @@ esp_err_t bsp_priv_i2c_init(void){return ESP_OK;}
 void *bsp_priv_i2c_bus(void){return NULL;}
 esp_err_t gpio_config(const gpio_config_t *cfg){assert(cfg->pin_bit_mask==(1ULL<<BOARD_AUDIO_PA_CTRL));pa_enabled=false;return ESP_OK;}
 esp_err_t gpio_set_level(int pin,int enabled){assert(pin==BOARD_AUDIO_PA_CTRL);pa_enabled=enabled!=0;return ESP_OK;}
-esp_err_t i2s_new_channel(const i2s_chan_config_t *cfg,i2s_chan_handle_t *tx,i2s_chan_handle_t *rx){assert(cfg->auto_clear);if(fail())return ESP_FAIL;*tx=create(1);*rx=create(2);return ESP_OK;}
+esp_err_t i2s_new_channel(const i2s_chan_config_t *cfg,i2s_chan_handle_t *tx,i2s_chan_handle_t *rx){assert(cfg->auto_clear&&cfg->dma_desc_num==6&&cfg->dma_frame_num==240);if(fail())return ESP_FAIL;*tx=create(1);*rx=create(2);return ESP_OK;}
 esp_err_t i2s_channel_init_std_mode(i2s_chan_handle_t chan,const i2s_std_config_t *cfg){assert(chan&&cfg->slot_cfg.width==16);return fail()?ESP_FAIL:ESP_OK;}
 const audio_codec_ctrl_if_t *audio_codec_new_i2c_ctrl(const audio_codec_i2c_cfg_t *cfg){assert(cfg->addr==0x30);return fail()?NULL:create(3);}
 const audio_codec_if_t *es8311_codec_new(const es8311_codec_cfg_t *cfg){assert(cfg->ctrl_if&&cfg->no_dac_ref);return fail()?NULL:create(4);}
