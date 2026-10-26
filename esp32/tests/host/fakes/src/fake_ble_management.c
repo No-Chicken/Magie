@@ -19,11 +19,13 @@ uint16_t last_notify_conn;
 tinyrt_mgmt_rx_t received;
 int completed;
 int64_t now;
+uint16_t fake_ble_interval, fake_ble_latency;
 int64_t esp_timer_get_time(void) { return now; }
 int ble_gap_conn_find(uint16_t conn,struct ble_gap_conn_desc *out)
 {
     if(conn!=ble_ota_conn_handle)return BLE_HS_ENOTCONN;
     memset(out,0,sizeof(*out));out->peer_id_addr=ble_ota_owner;
+    out->conn_itvl=fake_ble_interval;out->conn_latency=fake_ble_latency;
     out->sec_state.encrypted=out->sec_state.authenticated=out->sec_state.bonded=authorized;
     out->sec_state.key_size=16;return 0;
 }
@@ -39,6 +41,12 @@ int ble_hs_mbuf_to_flat(struct os_mbuf *m,void *p,uint16_t cap,uint16_t *len)
 { if(m->size>cap)return 1; memcpy(p,m->data,m->size);*len=m->size;return 0; }
 int ble_gatts_notify_custom(uint16_t conn,uint16_t value,struct os_mbuf *m)
 {
+#ifdef FAKE_BLE_THROUGHPUT_SCENE
+    if (value == 0) {
+        CHECK(!timer_context && conn==ble_ota_conn_handle && m->size==8);
+        mbufs--;free(m);return 0;
+    }
+#endif
     CHECK(!timer_context && conn==ble_ota_conn_handle && value==21);
     attempts++;last_notify_conn=conn;
     int rc=notify_failure;notify_failure=0;
