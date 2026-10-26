@@ -84,6 +84,11 @@ static bool     s_chunk_overflow;   /*!< 本块收超了；等 VERIFY 时一并�
 static uint64_t s_stat_sink_us;
 static int64_t  s_stat_wall_start;
 static uint32_t s_stat_retries;
+/* Host-owned; retry only during an authenticated transfer, never while pairing.
+ * The central can replace the interval chosen at CONNECT (Windows does so when
+ * starting a transfer). Bound negotiation rather than fighting the central. */
+static int64_t s_transfer_params_due_us;
+static unsigned s_transfer_params_attempts;
 
 static void ble_ota_advertise(void);
 static atomic_bool s_advertising_paused;
@@ -219,6 +224,7 @@ void ble_ota_management_disconnect(void)
     ble_ota_security.connected=false;ble_ota_security.authenticated=false;ble_ota_security.passkey_visible=false;
     portEXIT_CRITICAL(&s_security_lock);
 }
+
 /* 只有 host 事件访问回复；timer 只向同一个 host 队列投递静态事件。 */
 #define MGMT_TX_BATCH 2u
 #define MGMT_TX_RETRY_US 10000
@@ -381,6 +387,7 @@ static int management_access_inner(uint16_t conn,uint16_t attr,
 
 static void xfer_abort(void)
 {
+    s_transfer_params_due_us = 0;
     if (!ble_ota_xfer_active) {
         return;
     }
@@ -470,6 +477,9 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
     s_stat_sink_us = 0;
     s_stat_retries = 0;
     s_stat_wall_start = esp_timer_get_time();
+    s_transfer_params_attempts = 0;
+    /* Let the PHY procedure and START response complete before negotiation. */
+    s_transfer_params_due_us = s_stat_wall_start + 1000000;
     /* 已认证并完成 sink 初始化，避开连接初期 DLE/加密与 PHY 的事务冲突。 */
     ble_ota_tune_phy(ble_ota_conn_handle);
     ESP_LOGI(TAG, "transfer start, %" PRIu32 " bytes announced, target %u",
@@ -558,6 +568,7 @@ static esp_err_t ctrl_finish(void)
     /* 无论成败都要退出 active：失败的话上层已经把这次传输作废了，再往里写字节
        只会写到一个已经关掉的 handle 上。 */
     ble_ota_xfer_active = false;
+    s_transfer_params_due_us = 0;
     esp_err_t err = ble_ota_sink->finish(ble_ota_sink->ctx);
 
     int64_t wall_ms = (esp_timer_get_time() - s_stat_wall_start) / 1000;
@@ -794,7 +805,7 @@ static void ble_ota_tune_phy(uint16_t conn_handle)
     }
 }
 
-static void ble_ota_tune_conn(uint16_t conn_handle)
+static int ble_ota_tune_conn(uint16_t conn_handle)
 {
 
     /* 间隔单位是 1.25 ms：6 = 7.5 ms（BLE 允许的最小值），12 = 15 ms。
@@ -816,6 +827,29 @@ static void ble_ota_tune_conn(uint16_t conn_handle)
     }
 
     /* DLE 由 IDF 在本回调返回后发起；见上面的版本与所有权说明。 */
+    return rc;
+}
+
+void ble_ota_transfer_params_check(void)
+{
+    int64_t now = esp_timer_get_time();
+    if (!ble_ota_xfer_active || !s_transfer_params_due_us ||
+        now < s_transfer_params_due_us || s_transfer_params_attempts >= 3 ||
+        ble_ota_conn_handle == BLE_HS_CONN_HANDLE_NONE) return;
+    /* Poll at most once a second even when the host queue is busy with data. */
+    s_transfer_params_due_us = now + 1000000;
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(ble_ota_conn_handle, &desc) != 0 ||
+        !authenticated(ble_ota_conn_handle)) return;
+    if (desc.conn_itvl <= 12 && desc.conn_latency == 0) return;
+    s_transfer_params_attempts++;
+    s_transfer_params_due_us = now + 5000000;
+    int rc = ble_ota_tune_conn(ble_ota_conn_handle);
+    ESP_LOGI(TAG, "transfer conn request %u/3: old_itvl=%u latency=%u rc=%d",
+             s_transfer_params_attempts, (unsigned)desc.conn_itvl,
+             (unsigned)desc.conn_latency, rc);
+    /* Errors, including an in-flight update, consume the bounded budget.
+     * They never fail or replay the transfer, and cannot weaken authentication. */
 }
 
 static int gap_event_inner(struct ble_gap_event *event, void *arg)
@@ -1131,12 +1165,17 @@ static void host_task(void *param)
     /* 与公开 port_run 相同的默认队列分发；停止由上面的异步 listener 完成。 */
     struct ble_npl_eventq *queue = nimble_port_get_dflt_eventq();
     for (;;) {
-        struct ble_npl_event *event = ble_npl_eventq_get(queue, BLE_NPL_TIME_FOREVER);
+        struct ble_npl_event *event = ble_npl_eventq_get(queue, ble_npl_time_ms_to_ticks32(1000));
         if (event) ble_npl_event_run(event);
         portENTER_CRITICAL(&s_security_lock);
         bool done = s_host_stop_done;
+        bool stopping = s_host_stop_requested;
         portEXIT_CRITICAL(&s_security_lock);
         if (done) break;
+        if (!stopping && ble_ota_callback_enter()) {
+            ble_ota_transfer_params_check();
+            ble_ota_callback_leave();
+        }
     }
     portENTER_CRITICAL(&s_security_lock);
     ble_ota_host_running = false;

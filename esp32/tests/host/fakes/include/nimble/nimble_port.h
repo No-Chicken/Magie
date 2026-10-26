@@ -17,3 +17,5 @@ void ble_npl_event_run(struct ble_npl_event *);
 esp_err_t nimble_port_init(void);
 esp_err_t nimble_port_deinit(void);
 esp_err_t esp_nimble_deinit(void);
+
+static inline uint32_t ble_npl_time_ms_to_ticks32(uint32_t ms) { return ms; }

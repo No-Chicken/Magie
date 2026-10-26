@@ -95,10 +95,14 @@ void ble_npl_eventq_put(struct ble_npl_eventq *q,struct ble_npl_event *e)
 }
 struct ble_npl_event *ble_npl_eventq_get(struct ble_npl_eventq *q,uint32_t timeout)
 {
-    CHECK(owner_is_host() && q==&host_queue && timeout==BLE_NPL_TIME_FOREVER);
+    CHECK(owner_is_host() && q==&host_queue && timeout==1000);
     mtx_lock(&queue_lock);
-    struct timespec deadline=after_ms(10000);
-    while(!q->count)CHECK(cnd_timedwait(&queue_condition,&queue_lock,&deadline)==thrd_success);
+    struct timespec deadline=after_ms(timeout);
+    while(!q->count) {
+        int rc=cnd_timedwait(&queue_condition,&queue_lock,&deadline);
+        if(rc==thrd_timedout) { mtx_unlock(&queue_lock);return NULL; }
+        CHECK(rc==thrd_success);
+    }
     struct ble_npl_event *e=q->items[0];
     memmove(q->items,q->items+1,--q->count*sizeof(q->items[0]));e->queued=false;
     mtx_unlock(&queue_lock);return e;

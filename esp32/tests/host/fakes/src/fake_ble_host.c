@@ -27,6 +27,8 @@ esp_err_t nvs_get_blob(nvs_handle_t handle,const char *key,void *data,size_t *si
     *size=64;return ESP_OK;
 }
 int fake_ble_conn_find_calls,fake_ble_terminations;
+int fake_ble_param_requests, fake_ble_param_result;
+struct ble_gap_upd_params fake_ble_last_params;
 const struct ble_gatt_svc_def *fake_ble_services;
 ble_gap_event_fn *fake_ble_gap_callback;
 void *fake_ble_gap_arg;
@@ -84,7 +86,8 @@ int ble_gap_adv_set_fields(const struct ble_hs_adv_fields *f) { (void)f;return 0
 int ble_gap_adv_start(uint8_t type,const ble_addr_t *p,int32_t duration,const struct ble_gap_adv_params *params,ble_gap_event_fn *fn,void *arg)
 { (void)type;(void)p;(void)duration;(void)params;fake_ble_gap_callback=fn;fake_ble_gap_arg=arg;return 0; }
 int ble_gap_security_initiate(uint16_t conn) { (void)conn;return 0; }
-int ble_gap_update_params(uint16_t conn,const struct ble_gap_upd_params *p) { (void)conn;(void)p;return 0; }
+int ble_gap_update_params(uint16_t conn,const struct ble_gap_upd_params *p)
+{ (void)conn;fake_ble_param_requests++;fake_ble_last_params=*p;return fake_ble_param_result; }
 int ble_gap_set_prefered_le_phy(uint16_t conn,uint8_t tx,uint8_t rx,uint16_t phy) { (void)conn;(void)tx;(void)rx;(void)phy;return 0; }
 int ble_hs_id_infer_auto(int privacy,uint8_t *type) { (void)privacy;*type=0;return 0; }
 int ble_hs_id_copy_addr(uint8_t type,uint8_t *addr,int *privacy) { (void)type;(void)privacy;memset(addr,0,6);return 0; }
