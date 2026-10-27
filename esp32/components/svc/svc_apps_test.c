@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "svc_apps.h"
+#include "svc_accessory.h"
 #include "svc_ota.h"
 #include "svc_ota_transport.h"
 #include "svc_settings.h"
@@ -90,6 +91,24 @@ void svc_apps_test_command(const char *line, tinyrt_frame_t *frame, svc_apps_sna
         else if (svc_apps_test_motion_parse(line+16,values))
             err=svc_apps_test_motion(true,values[0],values[1],values[2]);
         svc_apps_test_diagnostic_reply("APP_TEST MOTION err=%d\n",err);
+    }
+    else if (!strncmp(line,"APP_TEST_PAD ",13)) {
+        uint32_t buttons=0;int32_t sticks=0,arg=0;
+        esp_err_t err=ESP_ERR_INVALID_ARG;
+        if (!strcmp(line+13,"off")) err=svc_apps_gamepad(0,0,0);
+        else if (svc_apps_test_pad_parse(line+13,&buttons,&sticks,&arg)) err=svc_apps_gamepad(buttons,sticks,arg);
+        svc_apps_test_diagnostic_reply("APP_TEST PAD err=%d\n",err);
+    }
+    else if (!strcmp(line,"APP_TEST_ACC_STATS")) {
+        svc_accessory_stats_t st={0};
+        uint32_t avg=0,max=0;
+        esp_err_t err=svc_accessory_stats_get(&st);
+        (void)svc_apps_gamepad_latency_get(&avg,&max);
+        svc_apps_test_diagnostic_reply("APP_TEST ACC err=%d phase=%lu crc_err=%lu len_err=%lu ver_err=%lu unknown_type=%lu "
+            "seq_gap=%lu rate_drop=%lu overflow=%lu cobs_err=%lu deliver_avg_us=%lu deliver_max_us=%lu\n",err,
+            (unsigned long)st.phase,(unsigned long)st.crc_err,(unsigned long)st.len_err,(unsigned long)st.ver_err,
+            (unsigned long)st.unknown_type,(unsigned long)st.seq_gap,(unsigned long)st.rate_drop,
+            (unsigned long)st.overflow,(unsigned long)st.cobs_err,(unsigned long)avg,(unsigned long)max);
     }
     else if (!strcmp(line, "APP_TEST_POWER_LOCK") || !strcmp(line, "APP_TEST_POWER_UNLOCK") ||
              !strcmp(line, "APP_TEST_POWER_INFO")) {

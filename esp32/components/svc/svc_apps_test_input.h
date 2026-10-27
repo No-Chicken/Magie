@@ -18,6 +18,33 @@ static inline bool svc_apps_test_motion_parse(const char *p,int32_t values[3]) {
     }
     return true;
 }
+/* "<buttons_hex> <lx> <ly> <rx> <ry> <lt> <rt>"：摇杆 -127..127，扳机 0..255；
+ * 打包成 svc_apps_gamepad() 的参数并置 CONNECTED。HOME/保留位必须为 0。 */
+static inline bool svc_apps_test_pad_parse(const char *p,uint32_t *buttons,int32_t *sticks,int32_t *arg) {
+    if (!p || !buttons || !sticks || !arg) return false;
+    uint32_t b=0;unsigned digits=0;
+    for(;;p++) {
+        int v=*p>='0'&&*p<='9'?*p-'0':*p>='a'&&*p<='f'?*p-'a'+10:*p>='A'&&*p<='F'?*p-'A'+10:-1;
+        if(v<0)break;
+        if(++digits>8)return false;
+        b=b<<4|(uint32_t)v;
+    }
+    if(!digits||(b&0x00FF0000u))return false;
+    int32_t v[6];
+    for (unsigned i=0;i<6;i++) {
+        if(*p++!=' ')return false;
+        bool negative=*p=='-';if(negative){if(i>=4)return false;p++;}
+        unsigned n=0;int32_t value=0;
+        while(*p>='0'&&*p<='9'){if(++n>3)return false;value=value*10+(*p++-'0');}
+        if(!n||value>(i<4?127:255))return false;
+        v[i]=negative?-value:value;
+    }
+    if(*p)return false;
+    *buttons=b;
+    *sticks=(int32_t)((uint32_t)(uint8_t)v[0]|(uint32_t)(uint8_t)v[1]<<8|(uint32_t)(uint8_t)v[2]<<16|(uint32_t)(uint8_t)v[3]<<24);
+    *arg=v[4]|v[5]<<8|1<<16;
+    return true;
+}
 /* Bench-only grammar: exact decimal coordinates, no prefix/trailing garbage. */
 static inline bool svc_apps_test_touch_parse(const char *line,int32_t *x,int32_t *y) {
     if (!line || !x || !y) return false;

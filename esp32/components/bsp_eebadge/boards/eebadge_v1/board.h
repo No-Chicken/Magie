@@ -26,6 +26,7 @@
 #define BOARD_HAS_BUTTON           1
 #define BOARD_HAS_BUTTON_POWER     1
 #define BOARD_HAS_HAPTIC           0
+#define BOARD_HAS_ACCESSORY_PORT   0
 
 /* ---- 显示尺寸 ---- */
 #define BOARD_LCD_H_RES            (466)

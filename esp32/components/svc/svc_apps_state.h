@@ -7,14 +7,15 @@
 #include "tinyrt_esp_execution_guard.h"
 #include "svc_apps_mobile_policy.h"
 #include "svc_apps_input_queue.h"
+#include "svc_apps_gamepad_queue.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include <stdatomic.h>
 
 /* queue/started 仅由初始化线程建立和回收；manager 与安装状态由 worker 独占。
- * snapshot、会话意图、input_queue、mobile_policy 通过 lock 保护；
- * disconnect_epoch、user_key_owned 和封面引用计数使用原子操作。
+ * snapshot、会话意图、input_queue、pad_queue、mobile_policy 通过 lock 保护；
+ * disconnect_epoch、user_key_owned、pad_subscribed 和封面引用计数使用原子操作。
  * lock 只保护内存，不可在持锁时调用 guest、Flash 或 UI 事件。 */
 enum { CMD_MGMT = 1, CMD_BEGIN, CMD_WRITE, CMD_FINISH, CMD_ABORT, CMD_LAUNCH, CMD_TOUCH, CMD_UNINSTALL, CMD_COVER_LOAD, CMD_MOBILE_RESPONSE, CMD_TEST_MOTION };
 struct svc_apps_cover {
@@ -62,6 +63,11 @@ extern int32_t svc_apps_test_motion_mg[3];
 extern atomic_bool svc_apps_key_owned_flag;
 extern tinyrt_package_fallback_t svc_apps_running_fallback_reason;
 extern svc_apps_input_queue_t svc_apps_input_queue;
+extern svc_apps_pad_queue_t svc_apps_pad_queue;
+extern atomic_bool svc_apps_pad_subscribed_flag;
+/* 手柄"入队到投递给 Guest"的时延，由 lock 保护。 */
+extern uint64_t svc_apps_pad_latency_sum_us;
+extern uint32_t svc_apps_pad_latency_max_us, svc_apps_pad_latency_count;
 
 uint32_t svc_apps_desired(void);
 

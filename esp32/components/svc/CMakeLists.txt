@@ -5,13 +5,14 @@
 idf_component_register(
     SRCS "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c" "svc_apps.c" "svc_apps_init.c" "svc_apps_state.c" "svc_apps_session.c" "svc_apps_mgmt.c" "svc_apps_cover.c" "svc_apps_transport.c" "svc_apps_receive.c" "svc_apps_test.c" "svc_apps_recovery.c"
          "svc_apps_audio.c" "svc_apps_runtime_profile.c" "svc_apps_wire.c"
-         "svc_transfer.c" "svc_ota_usb.c" "svc_ota_wire.c" "svc_device_info.c" "svc_power_mode.c"
+         "svc_transfer.c" "svc_ota_usb.c" "svc_ota_wire.c" "svc_device_info.c" "svc_power_mode.c" "svc_accessory.c"
     INCLUDE_DIRS "include"
     # "." 是给 svc_assets_internal.h 的：sink 只在 svc 内部从 svc_assets 传到
     # svc_ota，不进公开的 include/。
     PRIV_INCLUDE_DIRS "."
     REQUIRES asset_store tinyrt_core
-    PRIV_REQUIRES bsp_eebadge nvs_flash esp_timer esp_hw_support
+    # acc_proto 只给 svc_accessory 用；它不得依赖 svc_transfer、OTA、设置与管理协议。
+    PRIV_REQUIRES acc_proto bsp_eebadge nvs_flash esp_timer esp_hw_support
                   ble_ota app_update esp_system esp_partition app_bridge tinyrt_port pthread esp_driver_usb_serial_jtag vfs
                   esp_app_format)
 

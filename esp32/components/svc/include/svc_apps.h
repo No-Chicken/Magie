@@ -52,6 +52,13 @@ esp_err_t svc_apps_touch(uint32_t session,int32_t x,int32_t y);
 esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y);
 /* Running guest opted into debounced USER key edges; POWER is never exposed. */
 bool svc_apps_user_key_owned(void);
+/* Accessory gamepad full state, Guest kind 8. sticks=LX|LY<<8|RX<<16|RY<<24 (int8 each),
+ * triggers_flags=LT|RT<<8|flags<<16, flags bit0 CONNECTED; HOME/reserved bits must be clear.
+ * Queued only while the running app subscribed 0x100; the latest state is replayed
+ * when a later app subscribes. Buttons held across an app switch stay masked until released. */
+esp_err_t svc_apps_gamepad(uint32_t buttons,int32_t sticks,int32_t triggers_flags);
+/* Queue-to-Guest delivery latency since boot, for bench diagnostics. */
+esp_err_t svc_apps_gamepad_latency_get(uint32_t *avg_us,uint32_t *max_us);
 esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after_sequence,tinyrt_frame_t *,uint32_t *sequence);
 typedef struct app_frame_lease app_frame_lease_t;
 esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after_sequence,app_frame_lease_t *);

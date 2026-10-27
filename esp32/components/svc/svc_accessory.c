@@ -1,0 +1,161 @@
+/*
+ * pogo 外设服务：一个任务驱动 acc_host 会话。
+ *
+ * ABSENT 时等 RX 上升沿中断；其余状态读 UART，每 10 ms 采一次 RX 电平并调用
+ * acc_host_tick。依赖只限 acc_proto、svc_apps 的输入接口、app 事件和 BSP：
+ * 外设是物理接触即可接入的通道，碰不到管理、OTA 与设置。
+ */
+#include "svc_accessory.h"
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+#include "acc_host_session.h"
+#include "app_bridge.h"
+#include "bsp_acc_port.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "svc_apps.h"
+
+static const char *TAG = "svc_acc";
+
+#define ACC_BAUD    115200u
+#define ACC_TICK_MS 10u
+
+static TaskHandle_t s_task;
+static SemaphoreHandle_t s_lock;   /* 保护 s_host / s_rx，供测试控制台读统计 */
+static acc_host_t s_host;
+static acc_uart_rx_t s_rx;
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+static void IRAM_ATTR on_rise(void *arg)
+{
+    (void)arg;
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(s_task, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+static int send_frame(void *ctx, const uint8_t *frame, size_t n)
+{
+    (void)ctx;
+    uint8_t wire[ACC_WIRE_MAX];
+    size_t len = acc_cobs_encode(frame, n, wire);
+    wire[len++] = 0;
+    return bsp_acc_port_write(wire, len) == ESP_OK ? 0 : -1;
+}
+
+static void on_gamepad(void *ctx, const acc_gamepad_t *pad, bool connected)
+{
+    (void)ctx;
+    int32_t sticks = (int32_t)((uint32_t)(uint8_t)pad->lx | (uint32_t)(uint8_t)pad->ly << 8 |
+                               (uint32_t)(uint8_t)pad->rx << 16 | (uint32_t)(uint8_t)pad->ry << 24);
+    int32_t arg = pad->lt | pad->rt << 8 | (connected ? 1 << 16 : 0);
+    esp_err_t err = svc_apps_gamepad(pad->buttons, sticks, arg);
+    if (err != ESP_OK) ESP_LOGW(TAG, "gamepad dropped: %s", esp_err_to_name(err));
+}
+
+static void on_home(void *ctx)
+{
+    (void)ctx;
+    /* 与测试控制台 BACK 相同的路径；没有子应用在运行时忽略（v1 不做界面导航）。 */
+    svc_apps_status_t status;
+    if (svc_apps_status_get(&status) != ESP_OK || status.state != SVC_APPS_RUNNING) return;
+    (void)app_event_post(svc_apps_user_key_owned() ? APP_EVT_BUTTON_LONG : APP_EVT_BUTTON_SHORT, NULL, 0);
+}
+
+static const acc_host_ops_t s_ops = {send_frame, on_gamepad, on_home, NULL};
+
+static void phase_changed(acc_host_phase_t from, acc_host_phase_t to)
+{
+    if (to == ACC_HOST_ABSENT) {
+        (void)bsp_acc_port_watch(true);
+        ESP_LOGI(TAG, "absent");
+        return;
+    }
+    if (from == ACC_HOST_ABSENT) {
+        /* 进入收发前关掉边沿中断（否则每个比特都触发），并丢掉未插入时的 break 字节。 */
+        (void)bsp_acc_port_watch(false);
+        (void)bsp_acc_port_flush();
+        s_rx.n = 0;
+        s_rx.discarding = false;
+    }
+    if (to == ACC_HOST_ACTIVE) {
+        const acc_hello_t *h = &s_host.hello;
+        ESP_LOGI(TAG, "connected session=%u vid=0x%04x pid=0x%04x fw=0x%04x buttons=0x%08lx axes=0x%02x name=%s",
+                 s_host.session, h->vendor_id, h->product_id, h->fw_version,
+                 (unsigned long)h->buttons_present, h->axes_present, h->name);
+    } else {
+        ESP_LOGI(TAG, "waiting for HELLO");
+    }
+}
+
+static void accessory_task(void *arg)
+{
+    (void)arg;
+    acc_host_init(&s_host, &s_ops);
+    /* 开机时外设可能早已插着：先读一次电平，已经为高就直接开始计时。 */
+    acc_host_rx_level(&s_host, now_ms(), bsp_acc_port_rx_high());
+    (void)bsp_acc_port_watch(true);
+    uint32_t last_tick = now_ms();
+    uint8_t buf[64], frame[ACC_FRAME_MAX];
+    while (true) {
+        acc_host_phase_t before = s_host.phase;
+        int n = 0;
+        if (before == ACC_HOST_ABSENT) {
+            /* 低电平时只等中断；兜底 1 s 轮询，防止开中断前错过的上升沿。 */
+            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(s_host.rx_high ? ACC_TICK_MS : 1000));
+        } else {
+            n = bsp_acc_port_read(buf, sizeof(buf), ACC_TICK_MS);
+        }
+        uint32_t now = now_ms();
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        acc_host_rx_level(&s_host, now, bsp_acc_port_rx_high());
+        for (int i = 0; i < n; i++) {
+            size_t len = acc_uart_rx_feed(&s_rx, buf[i], frame);
+            if (len) acc_host_on_frame(&s_host, now, frame, len);
+        }
+        if (now - last_tick >= ACC_TICK_MS || s_host.phase == ACC_HOST_ABSENT) {
+            last_tick = now;
+            acc_host_tick(&s_host, now);
+        }
+        acc_host_phase_t after = s_host.phase;
+        xSemaphoreGive(s_lock);
+        if (after != before) phase_changed(before, after);
+    }
+}
+
+esp_err_t svc_accessory_start(void)
+{
+    if (s_task) return ESP_OK;
+    /* 边沿中断要到任务里 watch(true) 才打开，此时 s_task 已经有效。 */
+    esp_err_t err = bsp_acc_port_init(ACC_BAUD, on_rise, NULL);
+    if (err != ESP_OK) return err;
+    s_lock = xSemaphoreCreateMutex();
+    if (!s_lock) return ESP_ERR_NO_MEM;
+    /* 优先级高于 svc_apps worker（4），一帧收完后尽快处理。 */
+    if (xTaskCreate(accessory_task, "accessory", 4096, NULL, 5, &s_task) != pdPASS) {
+        vSemaphoreDelete(s_lock);
+        s_lock = NULL;
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+esp_err_t svc_accessory_stats_get(svc_accessory_stats_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    if (!s_lock) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const acc_host_stats_t *st = &s_host.stats;
+    *out = (svc_accessory_stats_t){
+        .phase = s_host.phase, .crc_err = st->crc_err, .len_err = st->len_err, .ver_err = st->ver_err,
+        .unknown_type = st->unknown_type, .seq_gap = st->seq_gap, .rate_drop = st->rate_drop,
+        .overflow = s_rx.overflows, .cobs_err = s_rx.cobs_errors,
+    };
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
+}

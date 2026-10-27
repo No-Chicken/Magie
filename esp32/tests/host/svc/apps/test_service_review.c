@@ -12,10 +12,13 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#define ACC_TEST_HOME (1u<<16)
 #define CHECK(c) do { checks++; if (!(c)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#c); exit(1); } } while (0)
 static int lock_depth;
 static unsigned checks,published,stopped;
 static unsigned input_wakeups;
+static int64_t fake_now_us;
+int64_t esp_timer_get_time(void){return fake_now_us;}
 
 
 
@@ -65,6 +68,8 @@ static void reset(void){
  query_result=start_result=event_result=stop_result=list_result=TINYRT_OK;list_hook=query_hook=start_hook=event_hook=NULL;
  recovery_begin_result=recovery_finish_result=TINYRT_OK;recovery_is_blocked=false;recovery_started=0;
  memset(&svc_apps_input_queue,0,sizeof(svc_apps_input_queue));input_wakeups=0;
+ memset(&svc_apps_pad_queue,0,sizeof(svc_apps_pad_queue));atomic_store(&svc_apps_pad_subscribed_flag,false);
+ svc_apps_pad_latency_sum_us=0;svc_apps_pad_latency_max_us=svc_apps_pad_latency_count=0;
  memset(catalog,0,sizeof(catalog));catalog[0].app.id=sample;catalog[0].policy.permissions=TINYRT_PERMISSION_DRAW|TINYRT_PERMISSION_INPUT;catalog_count=1;
  svc_apps_manager=(tinyrt_manager_t*)1;
  worker_buffer.count=1;worker_buffer.pixel_bytes=0;
@@ -124,6 +129,20 @@ int main(void){
  CHECK(svc_apps_input_pop(&svc_apps_input_queue,&pointer)&&pointer.kind==4);
  CHECK(svc_apps_input_pop(&svc_apps_input_queue,&pointer)&&pointer.kind==1);
  CHECK(svc_apps_input(1,3,10,10)==ESP_OK&&input_wakeups==2);
+ /* 手柄：未订阅只记最新状态；订阅后入队并只在队列由空变非空时唤醒。 */
+ reset();fake_now_us=1000;
+ CHECK(svc_apps_gamepad(ACC_TEST_HOME,0,0)==ESP_ERR_INVALID_ARG);
+ CHECK(svc_apps_gamepad(1,0,2<<16)==ESP_ERR_INVALID_ARG);
+ CHECK(svc_apps_gamepad(1,0,1<<16)==ESP_OK&&svc_apps_pad_queue.count==0&&input_wakeups==0);
+ CHECK(svc_apps_pad_queue.current.buttons==1&&svc_apps_pad_queue.current.queued_us==1000);
+ atomic_store(&svc_apps_pad_subscribed_flag,true);
+ CHECK(svc_apps_gamepad(1,5,1<<16)==ESP_OK&&svc_apps_pad_queue.count==1&&input_wakeups==1);
+ CHECK(svc_apps_gamepad(2,5,1<<16)==ESP_OK&&svc_apps_pad_queue.count==2&&input_wakeups==1);
+ svc_apps_pad_latency_sum_us=300;svc_apps_pad_latency_count=3;svc_apps_pad_latency_max_us=200;
+ uint32_t pad_avg=0,pad_max=0;
+ CHECK(svc_apps_gamepad_latency_get(&pad_avg,&pad_max)==ESP_OK&&pad_avg==100&&pad_max==200);
+ /* 停止应用会撤销订阅。 */
+ CHECK(svc_apps_stop_owner()==TINYRT_OK&&!atomic_load(&svc_apps_pad_subscribed_flag));
  reset();recovery_begin_result=TINYRT_IO_ERROR;CHECK(enqueue()==1);CHECK(run_queued()==TINYRT_IO_ERROR&&published==0&&svc_apps_running_session==0);
  reset();recovery_begin_result=TINYRT_VERIFY_FAILED;recovery_is_blocked=true;CHECK(enqueue()==1);CHECK(run_queued()==TINYRT_VERIFY_FAILED&&published==0&&strstr(svc_apps_snapshot.error_text,"disabled"));
  CHECK(svc_apps_snapshot.notice==SVC_APPS_NOTICE_QUARANTINED);

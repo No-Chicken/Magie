@@ -5,6 +5,7 @@
 #include "svc_settings.h"
 #include "svc_power.h"
 #include "svc_apps.h"
+#include "svc_accessory.h"
 #include "asset_store.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -55,6 +56,10 @@ void app_main(void)
     bsp_display_unlock();
     esp_err_t apps_err = svc_apps_init(app_width, app_height);
     if (apps_err != ESP_OK) ESP_LOGE(TAG, "TinyRT unavailable: %s", esp_err_to_name(apps_err));
+    /* pogo 外设的输入只交给子应用，所以排在应用服务之后。 */
+    esp_err_t acc_err = svc_accessory_start();
+    if (acc_err != ESP_OK && acc_err != ESP_ERR_NOT_SUPPORTED)
+        ESP_LOGW(TAG, "accessory port unavailable: %s", esp_err_to_name(acc_err));
 
     /* 5. 持显示锁构建 UI。 */
     bsp_display_lock(0xFFFFFFFF);

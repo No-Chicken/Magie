@@ -24,3 +24,4 @@
 #include "bsp_pmic.h"
 #include "bsp_rtc.h"
 #include "bsp_haptic.h"
+#include "bsp_acc_port.h"

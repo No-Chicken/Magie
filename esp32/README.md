@@ -13,6 +13,7 @@
 | 板子引脚、bring-up 与硬件验证状态 | [docs/boards/s3-v1.md](docs/boards/s3-v1.md)、[docs/boards/s31-v2.md](docs/boards/s31-v2.md) |
 | UI 层 API、页面规范与硬性限制 | [components/ui/README.md](components/ui/README.md) |
 | BLE 传输协议 | [components/ble_ota/BLE_PROTOCOL.md](components/ble_ota/BLE_PROTOCOL.md) |
+| pogo 外设协议（手柄等）、外设开发要求 | [components/acc_proto/PROTOCOL.md](components/acc_proto/PROTOCOL.md) |
 | 素材目录 / bank 格式 | [components/asset_store/README.md](components/asset_store/README.md)、[components/gif_player/README.md](components/gif_player/README.md) |
 | 应用大厅、应用安装与交付 | [tools/docs/APPS_TESTING.md](tools/docs/APPS_TESTING.md)、[tools/docs/TINYRT_DEVELOPER_RELEASE.md](tools/docs/TINYRT_DEVELOPER_RELEASE.md) |
 | BLE / USB 双通道与容量 | [tools/docs/OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md) |
@@ -30,6 +31,7 @@
 | `components/ui/` | LVGL 页面、菜单、字体与 i18n |
 | `components/asset_store/`、`gif_player/` | 素材目录（EEAS）与 bank 解码（EEGF） |
 | `components/ble_ota/` | BLE GATT 传输协议层，不认识 flash 布局 |
+| `components/acc_proto/` | pogo 外设协议库（纯 C，不依赖 IDF，外设固件可直接拷走）；`svc_accessory` 驱动它 |
 | `components/tinyrt_*` | TinyRT 运行时（子模块 `tinyrt/`）的 IDF 适配 |
 | `partitions/`、`sdkconfig.defaults*` | Flash 布局与芯片配置 |
 | `tools/` | 4 个日常脚本（`tools/cli/`）及其实现、生成器、测试、仿真 |

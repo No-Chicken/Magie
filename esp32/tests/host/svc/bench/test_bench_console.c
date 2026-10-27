@@ -6,6 +6,7 @@
 #include <string.h>
 #include <limits.h>
 #include "svc_apps.h"
+#include "svc_accessory.h"
 #include "app_frame.h"
 #include "svc_apps_test_input.h"
 static unsigned checks;
@@ -43,6 +44,13 @@ esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id,uint32_t *request)
 static unsigned motions;
 esp_err_t svc_apps_test_motion(bool enabled,int32_t x,int32_t y,int32_t z)
 { (void)enabled;CHECK(x>=-16000&&x<=16000&&y>=-16000&&y<=16000&&z>=-16000&&z<=16000);motions++;return ESP_OK; }
+static unsigned pads;
+static uint32_t pad_buttons;
+static int32_t pad_sticks,pad_arg;
+esp_err_t svc_apps_gamepad(uint32_t buttons,int32_t sticks,int32_t arg)
+{ pad_buttons=buttons;pad_sticks=sticks;pad_arg=arg;pads++;return ESP_OK; }
+esp_err_t svc_apps_gamepad_latency_get(uint32_t *avg,uint32_t *max){*avg=120;*max=900;return ESP_OK;}
+esp_err_t svc_accessory_stats_get(svc_accessory_stats_t *out){memset(out,0,sizeof(*out));out->phase=2;out->crc_err=3;return ESP_OK;}
 void tinyrt_frame_release(tinyrt_frame_t *frame) { (void)frame; }
 size_t tinyrt_gfx_memory_used(void) { return 0; }
 esp_err_t svc_apps_launch(const tinyrt_package_id_t *id,uint32_t *session)
@@ -123,6 +131,15 @@ int main(void)
     CHECK(motions==1);
     svc_apps_test_command("APP_TEST_MOTION off",&fixture_frame,&fixture_snapshot);
     CHECK(motions==2);
+    svc_apps_test_command("APP_TEST_PAD 8001 127 -127 0 5 255 0",&fixture_frame,&fixture_snapshot);
+    CHECK(pads==1&&pad_buttons==0x8001u&&pad_sticks==(int32_t)0x0500817Fu&&pad_arg==(0xFF|1<<16));
+    const char *invalid_pad[]={"APP_TEST_PAD 10000 0 0 0 0 0 0","APP_TEST_PAD 1 128 0 0 0 0 0","APP_TEST_PAD 1 0 0 0 0 -1 0",
+                               "APP_TEST_PAD 1 0 0 0 0 0","APP_TEST_PAD 1 0 0 0 0 0 0 ","APP_TEST_PAD x 0 0 0 0 0 0"};
+    for(unsigned i=0;i<sizeof(invalid_pad)/sizeof(invalid_pad[0]);i++)
+        svc_apps_test_command(invalid_pad[i],&fixture_frame,&fixture_snapshot);
+    CHECK(pads==1);
+    svc_apps_test_command("APP_TEST_PAD off",&fixture_frame,&fixture_snapshot);
+    CHECK(pads==2&&pad_buttons==0&&pad_arg==0);
     const char *invalid_direct[]={"APP_TEST_DIRECT 2","APP_TEST_DIRECT -1","APP_TEST_DIRECT 1 ","APP_TEST_DIRECT 1x","APP_TEST_DIRECT 01"};
     for(unsigned i=0;i<sizeof(invalid_direct)/sizeof(invalid_direct[0]);i++)
         svc_apps_test_command(invalid_direct[i],&fixture_frame,&fixture_snapshot);
@@ -142,6 +159,9 @@ int main(void)
     clear_output();
     svc_apps_test_command("APP_TEST_BACK",&fixture_frame,&fixture_snapshot);
     CHECK(now_us==0 && writes==1);
+    clear_output();
+    svc_apps_test_command("APP_TEST_ACC_STATS",&fixture_frame,&fixture_snapshot);
+    CHECK(strstr(captured_text,"APP_TEST ACC err=0 phase=2 crc_err=3")!=NULL&&strstr(captured_text,"deliver_avg_us=120 deliver_max_us=900")!=NULL);
     svc_apps_test_tx_retries=0;
     clear_output();zero_writes=2;short_writes=2;
     svc_apps_test_command("APP_TEST_TOUCH 1 2",&fixture_frame,&fixture_snapshot);

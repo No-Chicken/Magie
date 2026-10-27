@@ -3,6 +3,7 @@
 #include "driver/gpio.h"
 #include "driver/i2s_types.h"
 #include "hal/spi_types.h"
+#include "hal/uart_types.h"
 #define BOARD_HAS_IMU_QMI8658A 1
 #define BOARD_HAS_RTC_PCF8563 1
 #define BOARD_HAS_CODEC_ES8311 1
@@ -11,6 +12,12 @@
 #define BOARD_HAS_BUTTON_POWER 1
 #define BOARD_HAS_HAPTIC 1
 #define BOARD_HAPTIC_GPIO GPIO_NUM_45
+/* H2 pogo：PP_VBUS（经 D3 进 VBUS）、RXD、TXD、GND；R16/R18 499Ω 串在 MCU 侧。
+ * 板上没有外部下拉，由固件在所有状态下保持 GPIO47 内部下拉。 */
+#define BOARD_HAS_ACCESSORY_PORT 1
+#define BOARD_ACC_UART_NUM UART_NUM_1
+#define BOARD_ACC_TX GPIO_NUM_46
+#define BOARD_ACC_RX GPIO_NUM_47
 #define BOARD_LCD_H_RES 466
 #define BOARD_LCD_V_RES 466
 #define BOARD_LCD_ROUND 1

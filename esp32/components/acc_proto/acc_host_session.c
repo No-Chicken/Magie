@@ -1,0 +1,194 @@
+#include "acc_host_session.h"
+
+#include <string.h>
+
+static void send(acc_host_t *h, uint8_t type, const void *payload, uint8_t len)
+{
+    uint8_t frame[ACC_FRAME_MAX];
+    size_t n = acc_frame_encode(type, h->tx_seq++, payload, len, frame);
+    if (n) (void)h->ops->send(h->ops->ctx, frame, n);
+}
+
+static void deliver(acc_host_t *h, bool connected)
+{
+    h->ops->on_gamepad(h->ops->ctx, &h->pad, connected);
+}
+
+static void enter_wait(acc_host_t *h, uint32_t now_ms)
+{
+    h->phase = ACC_HOST_WAIT_HELLO;
+    h->last_rehello_ms = now_ms - ACC_HOST_REHELLO_MS;
+    h->crc_count = 0;
+    h->crc_window_ms = now_ms;
+}
+
+/* 离开 ACTIVE 的每一条边都先投递"全部松开 + 未连接"，防止按键卡住。 */
+static void leave_active(acc_host_t *h, acc_host_phase_t next, uint32_t now_ms)
+{
+    memset(&h->pad, 0, sizeof(h->pad));
+    h->home = false;
+    deliver(h, false);
+    if (next == ACC_HOST_WAIT_HELLO) enter_wait(h, now_ms);
+    else h->phase = next;
+}
+
+static void welcome(acc_host_t *h, uint8_t status)
+{
+    const acc_welcome_t w = {.status = status, .proto_minor = 0, .session = h->session};
+    uint8_t p[ACC_WELCOME_SIZE];
+    acc_welcome_pack(&w, p);
+    send(h, ACC_MSG_WELCOME, p, sizeof(p));
+}
+
+static void on_hello(acc_host_t *h, uint32_t now_ms, const acc_frame_t *f)
+{
+    acc_hello_t hello;
+    if (!acc_hello_unpack(f->payload, f->len, &hello)) {
+        h->stats.len_err++;
+        return;
+    }
+    if (hello.device_class != ACC_CLASS_GAMEPAD) {
+        if (h->phase == ACC_HOST_ACTIVE) leave_active(h, ACC_HOST_WAIT_HELLO, now_ms);
+        welcome(h, ACC_WELCOME_CLASS);
+        return;
+    }
+    bool was_active = h->phase == ACC_HOST_ACTIVE;
+    /* ACTIVE 中再收到 HELLO 说明外设重启：先松开，再开新会话。 */
+    memset(&h->pad, 0, sizeof(h->pad));
+    h->home = false;
+    if (was_active) deliver(h, true);
+    if (++h->session == 0) h->session = 1;
+    h->hello = hello;
+    h->phase = ACC_HOST_ACTIVE;
+    h->seq_valid = false;
+    h->last_rx_ms = h->last_state_ms = now_ms;
+    h->crc_count = 0;
+    h->crc_window_ms = now_ms;
+    welcome(h, ACC_WELCOME_OK);
+    if (!was_active) deliver(h, true);
+}
+
+static void on_gamepad(acc_host_t *h, const acc_frame_t *f)
+{
+    acc_gamepad_t pad;
+    if (!acc_gamepad_unpack(f->payload, f->len, &pad)) {
+        h->stats.len_err++;
+        return;
+    }
+    bool home = (pad.buttons & ACC_BTN_HOME) != 0;
+    pad.buttons &= ~(ACC_BTN_HOME | ACC_BTN_RESERVED);
+    if (home && !h->home) h->ops->on_home(h->ops->ctx);
+    h->home = home;
+    /* 每 100 ms 的空闲心跳不重复投递，子应用只在状态变化时被唤醒。 */
+    if (!memcmp(&pad, &h->pad, sizeof(pad))) return;
+    h->pad = pad;
+    deliver(h, true);
+}
+
+void acc_host_init(acc_host_t *host, const acc_host_ops_t *ops)
+{
+    memset(host, 0, sizeof(*host));
+    host->ops = ops;
+}
+
+void acc_host_rx_level(acc_host_t *host, uint32_t now_ms, bool high)
+{
+    if (high == host->rx_high) return;
+    host->rx_high = high;
+    host->level_since = now_ms;
+}
+
+static bool crc_fuse(acc_host_t *h, uint32_t now_ms)
+{
+    if (now_ms - h->crc_window_ms >= ACC_HOST_CRC_WINDOW_MS) {
+        h->crc_window_ms = now_ms;
+        h->crc_count = 0;
+    }
+    return ++h->crc_count > ACC_HOST_CRC_LIMIT;
+}
+
+void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, size_t n)
+{
+    acc_host_t *h = host;
+    if (h->phase == ACC_HOST_ABSENT) return;
+    if (now_ms - h->rate_window_ms >= ACC_HOST_RATE_WINDOW_MS) {
+        h->rate_window_ms = now_ms;
+        h->rate_count = 0;
+    }
+    if (++h->rate_count > ACC_HOST_RATE_LIMIT) {
+        h->stats.rate_drop++;
+        return;
+    }
+    acc_frame_t f;
+    int err = acc_frame_decode(frame, n, &f);
+    if (err == ACC_FRAME_ERR_CRC) {
+        h->stats.crc_err++;
+        /* 1 s 内 CRC 错误过多视为链路损坏，回到等待握手。 */
+        if (crc_fuse(h, now_ms) && h->phase == ACC_HOST_ACTIVE) leave_active(h, ACC_HOST_WAIT_HELLO, now_ms);
+        return;
+    }
+    if (err == ACC_FRAME_ERR_VER) h->stats.ver_err++;
+    else if (err) h->stats.len_err++;
+    if (err) return;
+
+    /* 只统计向前跳的序号；重复或倒退（差值 ≥ 128）不算丢帧。 */
+    uint8_t gap = (uint8_t)(f.seq - h->rx_seq - 1);
+    if (h->seq_valid && gap && gap < 128) h->stats.seq_gap += gap;
+    h->rx_seq = f.seq;
+    h->seq_valid = true;
+
+    if (f.type == ACC_MSG_HELLO) {
+        on_hello(h, now_ms, &f);
+        return;
+    }
+    if (f.type == ACC_MSG_NOP || (f.type >= ACC_MSG_VENDOR_FIRST && f.type <= ACC_MSG_VENDOR_LAST)) {
+        if (h->phase == ACC_HOST_ACTIVE) h->last_rx_ms = now_ms;
+        return;
+    }
+    if (f.type != ACC_MSG_INPUT_GAMEPAD && f.type != ACC_MSG_BYE) {
+        h->stats.unknown_type++;
+        if (h->phase == ACC_HOST_ACTIVE) h->last_rx_ms = now_ms;
+        return;
+    }
+    if (f.type == ACC_MSG_BYE && f.len != ACC_BYE_SIZE) {
+        h->stats.len_err++;
+        return;
+    }
+    if (h->phase == ACC_HOST_WAIT_HELLO) {
+        /* 没握手的外设一律请它重新 HELLO，限频且不投递任何输入。 */
+        if (f.type != ACC_MSG_BYE && now_ms - h->last_rehello_ms >= ACC_HOST_REHELLO_MS) {
+            const uint8_t reason = ACC_BYE_REHELLO;
+            h->last_rehello_ms = now_ms;
+            send(h, ACC_MSG_BYE, &reason, 1);
+        }
+        return;
+    }
+    h->last_rx_ms = now_ms;
+    if (f.type == ACC_MSG_BYE) leave_active(h, ACC_HOST_WAIT_HELLO, now_ms);
+    else on_gamepad(h, &f);
+}
+
+void acc_host_tick(acc_host_t *host, uint32_t now_ms)
+{
+    acc_host_t *h = host;
+    switch (h->phase) {
+    case ACC_HOST_ABSENT:
+        if (h->rx_high && now_ms - h->level_since >= ACC_HOST_PRESENT_MS) enter_wait(h, now_ms);
+        break;
+    case ACC_HOST_WAIT_HELLO:
+        if (!h->rx_high && now_ms - h->level_since >= ACC_HOST_ABSENT_MS) h->phase = ACC_HOST_ABSENT;
+        break;
+    case ACC_HOST_ACTIVE:
+        if (now_ms - h->last_rx_ms >= ACC_HOST_TIMEOUT_MS) {
+            leave_active(h, h->rx_high ? ACC_HOST_WAIT_HELLO : ACC_HOST_ABSENT, now_ms);
+        } else if (now_ms - h->last_state_ms >= ACC_HOST_STATE_MS) {
+            /* v1 没有输出，HOST_STATE 全 0，只当心跳。 */
+            const acc_host_state_msg_t state = {0};
+            uint8_t p[ACC_HOST_STATE_SIZE];
+            acc_host_state_pack(&state, p);
+            h->last_state_ms = now_ms;
+            send(h, ACC_MSG_HOST_STATE, p, sizeof(p));
+        }
+        break;
+    }
+}

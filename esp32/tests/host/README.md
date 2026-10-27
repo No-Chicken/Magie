@@ -36,6 +36,7 @@ ctest --test-dir build/host-tests --output-on-failure -R service_session_review
 | `svc/` | 设置、升级、素材、电源、应用会话与协议、测试控制台 |
 | `ble/` | 管理命令、停止、配对与传输生命周期 |
 | `bsp/` | direct buffer 与音频初始化清理 |
+| `acc_proto/` | pogo 外设协议：测试向量、COBS 边界、坏帧、随机字节流、双方状态机与断联场景 |
 | `tinyrt_port/` | 真实 port、应用分区和存储规则 |
 | `review/` | 签名 bulk-memory 探针与 BLE 客户端 review |
 | `eegf/` | 真实 bank 解码及 APP/FW 字节一致性 |

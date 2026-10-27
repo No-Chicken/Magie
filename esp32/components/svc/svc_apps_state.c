@@ -27,3 +27,7 @@ int32_t svc_apps_test_motion_mg[3];
 atomic_bool svc_apps_key_owned_flag;
 tinyrt_package_fallback_t svc_apps_running_fallback_reason;
 svc_apps_input_queue_t svc_apps_input_queue;
+svc_apps_pad_queue_t svc_apps_pad_queue;
+atomic_bool svc_apps_pad_subscribed_flag;
+uint64_t svc_apps_pad_latency_sum_us;
+uint32_t svc_apps_pad_latency_max_us, svc_apps_pad_latency_count;

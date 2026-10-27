@@ -22,6 +22,7 @@ void *svc_apps_worker(void *unused) {
     int64_t tick_deadline = 0;
     uint32_t clock_session = 0;
     uint32_t key_session = 0;
+    uint32_t pad_session = 0;
     uint32_t motion_session = 0, motion_sample = 0;
     int64_t motion_deadline = 0;
     bool motion_seen = false;
@@ -60,7 +61,7 @@ void *svc_apps_worker(void *unused) {
             if (motion_wait<wait_ms) wait_ms=motion_wait;
         }
         xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
-        if (svc_apps_input_queue.count) wait_ms=0;
+        if (svc_apps_input_queue.count || svc_apps_pad_queue.count) wait_ms=0;
         xSemaphoreGive(svc_apps_lock);
         /* A NULL queue item is an allocation-free pointer-input wakeup. */
         if (xQueueReceive(svc_apps_queue, &r, pdMS_TO_TICKS(wait_ms)) == pdTRUE && r) {
@@ -164,6 +165,33 @@ void *svc_apps_worker(void *unused) {
         }
         /* Keep remaining gesture and physical-key edges queued until the
          * dependent frame has reached the UI; do not advance key history. */
+        if(svc_apps_publish_pending) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+            continue;
+        }
+        /* 外设手柄：新会话先补发当前状态并屏蔽仍按住的键，再按序投递。 */
+        if (pad_session != svc_apps_running_session) {
+            pad_session = svc_apps_running_session;
+            svc_apps_pad_t replay;
+            bool subscribed=pad_session && atomic_load(&svc_apps_pad_subscribed_flag);
+            xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
+            bool deliver=svc_apps_pad_begin(&svc_apps_pad_queue,subscribed,&replay);
+            xSemaphoreGive(svc_apps_lock);
+            if (deliver) svc_apps_event_owner(8,(int32_t)replay.buttons,replay.sticks,replay.arg);
+        }
+        for(unsigned i=0;i<2 && !svc_apps_publish_pending;i++) {
+            svc_apps_pad_t pad;
+            xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
+            bool available=svc_apps_pad_pop(&svc_apps_pad_queue,&pad);
+            if(available) {
+                uint32_t latency=(uint32_t)(esp_timer_get_time()-pad.queued_us);
+                svc_apps_pad_latency_sum_us+=latency;svc_apps_pad_latency_count++;
+                if(latency>svc_apps_pad_latency_max_us)svc_apps_pad_latency_max_us=latency;
+            }
+            xSemaphoreGive(svc_apps_lock);
+            if(!available)break;
+            svc_apps_event_owner(8,(int32_t)pad.buttons,pad.sticks,pad.arg);
+        }
         if(svc_apps_publish_pending) {
             vTaskDelay(pdMS_TO_TICKS(2));
             continue;

@@ -3,6 +3,7 @@
 #include "app_perf.h"
 #include "app_bridge.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "svc_apps_recovery.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,7 @@ tinyrt_status_t svc_apps_stop_owner(void) {
     svc_apps_running_session = 0;
     svc_apps_publish_pending = false;
     atomic_store(&svc_apps_key_owned_flag, false);
+    atomic_store(&svc_apps_pad_subscribed_flag, false);
     svc_apps_running_permissions = 0;
     svc_apps_running_fallback_reason = TINYRT_PACKAGE_FALLBACK_NONE;
     app_frame_clear();
@@ -219,6 +221,7 @@ tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint32_t ses
     }
     svc_apps_running_session = session;
     atomic_store(&svc_apps_key_owned_flag, (tinyrt_manager_input_events(svc_apps_manager) & 64u) != 0);
+    atomic_store(&svc_apps_pad_subscribed_flag, (tinyrt_manager_input_events(svc_apps_manager) & 256u) != 0);
     if (!svc_apps_publish_current(session, &svc_apps_work_frame)) {
         svc_apps_stop_owner();
         return TINYRT_BUSY;
@@ -398,6 +401,30 @@ esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y) {
 }
 
 bool svc_apps_user_key_owned(void) { return atomic_load(&svc_apps_key_owned_flag); }
+
+esp_err_t svc_apps_gamepad(uint32_t buttons,int32_t sticks,int32_t triggers_flags) {
+    if(!svc_apps_lock)return ESP_ERR_INVALID_STATE;
+    /* HOME 与保留位由外设服务剥离；flags 目前只有 CONNECTED。 */
+    if((buttons&0x00FF0000u)||((uint32_t)triggers_flags>>17))return ESP_ERR_INVALID_ARG;
+    const svc_apps_pad_t e={buttons,sticks,triggers_flags,esp_timer_get_time()};
+    xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
+    bool empty=svc_apps_pad_queue.count==0;
+    bool subscribed=atomic_load(&svc_apps_pad_subscribed_flag);
+    svc_apps_pad_store(&svc_apps_pad_queue,&e,subscribed);
+    bool wake=empty&&svc_apps_pad_queue.count!=0;
+    xSemaphoreGive(svc_apps_lock);
+    if(wake){svc_apps_request_t *signal=NULL;(void)xQueueSend(svc_apps_queue,&signal,0);}
+    return ESP_OK;
+}
+
+esp_err_t svc_apps_gamepad_latency_get(uint32_t *avg_us,uint32_t *max_us) {
+    if(!svc_apps_lock||!avg_us||!max_us)return ESP_ERR_INVALID_ARG;
+    xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
+    *avg_us=svc_apps_pad_latency_count?(uint32_t)(svc_apps_pad_latency_sum_us/svc_apps_pad_latency_count):0;
+    *max_us=svc_apps_pad_latency_max_us;
+    xSemaphoreGive(svc_apps_lock);
+    return ESP_OK;
+}
 
 esp_err_t svc_apps_frame_get(uint32_t session, uint32_t after, tinyrt_frame_t *out, uint32_t *seq) {
     if (!svc_apps_lock || svc_apps_desired() != session)
