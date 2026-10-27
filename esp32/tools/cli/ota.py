@@ -9,6 +9,9 @@
     python tools/cli/ota.py build/eebadge.bin --address AA:BB:CC:DD:EE:FF
     python tools/cli/ota.py --scan                   # 只扫描
     python tools/cli/ota.py --info [--transport usb --port COM11]   # 查询版本
+    python tools/cli/ota.py --dev                    # 开发固件（EEDB 调试桥，build-s31-dev/）
+
+推送前核对镜像版本：不带 --dev 拒绝 -dev 镜像，带 --dev 拒绝发布镜像。
 """
 import argparse
 import sys
@@ -21,6 +24,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('image', nargs='?', help='签名固件 .bin；省略时使用 --target 的构建产物')
     _common.add_target(ap)
+    _common.add_dev(ap)
     ap.add_argument('--skip-build', action='store_true', help='不构建，直接推送已有 eebadge.bin')
     ap.add_argument('--transport', choices=('auto', 'ble', 'usb'), default='auto', help='传输通道（默认 auto）')
     ap.add_argument('--port', help='USB 串口；默认按 VID/PID 查找')
@@ -33,8 +37,10 @@ def main(argv=None):
 
     image = args.image
     if not image and not (args.scan or args.info):
-        directory = _common.build_dir(args.target) if args.skip_build else _common.build_firmware(args.target)
+        directory = _common.build_dir(args.target, args.dev) if args.skip_build else _common.build_firmware(args.target, args.dev)
         image = str(directory / 'eebadge.bin')
+    if image:
+        _common.check_profile(_common.image_version(image), args.dev, image)
     forwarded = [image] if image else []
     forwarded += ['--transport', args.transport]
     for flag, value in (('--port', args.port), ('--address', args.address), ('--chunk', args.chunk)):

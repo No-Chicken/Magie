@@ -11,10 +11,20 @@ if(NOT PROJECT_VER MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+" OR EEBADGE_VERSION_LENGTH
     message(FATAL_ERROR "VERSION must contain one semantic version (maximum 31 ASCII bytes)")
 endif()
 
+# 开发配置：叠加 sdkconfig.dev（打开 EEDB 调试桥），版本号带 -dev。发布构建永远不设它。
+option(EEBADGE_DEV "Development profile with the EEDB USB debug bridge (never ship)" OFF)
+if(EEBADGE_DEV)
+    set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults;${CMAKE_CURRENT_LIST_DIR}/sdkconfig.dev")
+    string(APPEND PROJECT_VER "-dev")
+endif()
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 add_compile_options(-Wno-format -Wno-error=attributes)
 project(eebadge)
+if(CONFIG_EEBADGE_EEDB AND NOT EEBADGE_DEV)
+    message(FATAL_ERROR "CONFIG_EEBADGE_EEDB is development-only: configure a separate build directory with -DEEBADGE_DEV=ON")
+endif()
 option(EEBADGE_LVGL_O2 "Evaluate LVGL speed optimization independently of global optimization" OFF)
 if(EEBADGE_LVGL_O2)
     idf_component_get_property(_eebadge_lvgl_lib lvgl__lvgl COMPONENT_LIB)

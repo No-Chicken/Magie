@@ -173,6 +173,7 @@ add_test(NAME assets_service_tests COMMAND assets_service_tests)
 add_subdirectory(bsp)
 add_subdirectory(ble)
 add_subdirectory(acc_proto)
+add_subdirectory(eedb)
 add_subdirectory(svc/bench)
 add_executable(ui_tests
     "${SIMULATOR_COVER}"

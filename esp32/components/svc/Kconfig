@@ -7,6 +7,15 @@ config TINYRT_AOT
         Requires the pinned compiler with loop, bounds and stack checks, a
         trusted publishing key and successful device safety acceptance.
         Keep disabled until the complete execution fault matrix passes.
+config EEBADGE_EEDB
+    bool "Enable EEDB USB debug bridge (development builds only)"
+    default n
+    depends on !TINYRT_TEST_CONSOLE
+    help
+        Lets a PC tap, swipe, press keys, inject gamepad/motion input, capture the
+        screen and start apps over USB Serial/JTAG. Only the development profile
+        (EEBADGE_DEV=ON, sdkconfig.dev) enables it; the top-level CMake refuses
+        to build it otherwise. Never ship it.
 config TINYRT_PERFORMANCE
     bool "Enable background app pipeline performance counters"
     default n

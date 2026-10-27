@@ -114,9 +114,22 @@ static int             s_click_ticks  = 0;
    它几微秒前会拿到的值。 */
 static volatile bool   s_pressed[BSP_BUTTON_COUNT];
 
+#if CONFIG_EEBADGE_EEDB
+/* 调试桥注入的按压叠加在物理电平上，走同一套去抖与手势判定。 */
+static volatile bool s_injected[BSP_BUTTON_COUNT];
+void bsp_button_inject(bsp_button_id_t id, bool pressed)
+{
+    if ((unsigned)id < BSP_BUTTON_COUNT) s_injected[id] = pressed;
+}
+#endif
+
 static inline bool read_raw(const button_desc_t *d)
 {
-    return gpio_get_level(d->gpio) == d->active_level;
+    bool pressed = gpio_get_level(d->gpio) == d->active_level;
+#if CONFIG_EEBADGE_EEDB
+    pressed = pressed || s_injected[d->id];
+#endif
+    return pressed;
 }
 
 static void emit(bsp_button_id_t id, bsp_button_event_t event)

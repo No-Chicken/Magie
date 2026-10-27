@@ -1,0 +1,168 @@
+# EEDB：吧唧 USB 调试桥
+
+EEDB（EEBadge Debug Bridge）让电脑通过一根 USB 线操作吧唧，类似 Android 的 adb：点击和滑动屏幕任意位置、按键、注入手柄与姿态、截屏、读取界面控件、启停与卸载应用。人可以手敲命令，AI 和测试脚本可以拿 `--json` 结构化结果做"看屏幕 → 操作 → 再看"的闭环。
+
+**EEDB 只存在于开发固件里。** 发布固件不编译这段代码，不是"有但关着"。
+
+配图由 [img/eedb/gen_figs.py](img/eedb/gen_figs.py) 生成。
+
+![总体结构](img/eedb/fig1-architecture.png)
+
+## 1. 开发固件与发布固件
+
+![两套构建](img/eedb/fig7-build.png)
+
+| | 发布（默认） | 开发 |
+|---|---|---|
+| 配置 | `sdkconfig.defaults` + `sdkconfig.defaults.esp32s31` | 同上 + [`sdkconfig.dev`](../../sdkconfig.dev)（`CONFIG_EEBADGE_EEDB=y`） |
+| 构建目录 | `build-s31-v2/` | `build-s31-dev/`（CMake 参数 `-DEEBADGE_DEV=ON`） |
+| 版本号 | `0.0.x` | `0.0.x-dev` |
+| 设备上 | 没有 EEDB | 屏幕顶部正中一个小圆点：橙色 = 开发固件，绿色 = 电脑在线 |
+| 烧录 / 升级 | `flash_all.py` / `ota.py` | `flash_all.py --dev` / `ota.py --dev` |
+
+防止开发固件流到用户手里：
+
+- 顶层 CMake 在 `CONFIG_EEBADGE_EEDB` 打开、却没有 `-DEEBADGE_DEV=ON` 时直接报错，发布目录不可能编进 EEDB。
+- `flash_all.py` / `ota.py` 推送前读镜像版本号：不带 `--dev` 时拒绝 `-dev` 镜像，带 `--dev` 时拒绝发布镜像。
+- 设备 INFO JSON 带 `"eedb":true`，手机端与 `ota.py --info` 能识别开发设备。
+- 工具测试 `tools/tests/test_eedb_proto.py` 检查发布默认配置里没有打开 EEDB。
+- EEDB 与旧的测试控制台 `CONFIG_TINYRT_TEST_CONSOLE` 互斥（两者都要读 USB）。
+
+只支持 S31 V2。
+
+## 2. 快速开始
+
+```powershell
+# 首次会自动配置 build-s31-dev/（沿用 build-s31-v2/ 的信任参数）、构建并烧录
+python tools/cli/flash_all.py --port COM11 --dev
+
+python tools/cli/eedb.py devices                 # 找到开发设备
+python tools/cli/eedb.py screencap -o shot.png   # 截屏
+python tools/cli/eedb.py ui tree                 # 当前页面的可点击控件和坐标
+python tools/cli/eedb.py tap 233 400             # 点一下
+```
+
+依赖：`pyserial`；截屏转 PNG 需要 Pillow（没有时保存原始 RGB）。打开串口时不拉 DTR/RTS，不会复位芯片；固件日志照常从同一个口输出。
+
+## 3. 命令行 `tools/cli/eedb.py`
+
+| 命令 | 作用 |
+|---|---|
+| `devices` | 列出 USB 上的吧唧，标出哪些是开发固件 |
+| `status` | 当前页面、应用状态与 session、电量、堆、注入状态、pogo 外设链路统计 |
+| `screencap -o shot.png [--half]` | 截屏；`--half` 为 233×233，传得更快。圆屏外区域透明 |
+| `ui tree [--max 64]` / `ui page` | 可点击控件（类型、文字、矩形、选中 / 禁用）/ 当前页面名 |
+| `tap X Y [--hold MS]` | 点击；`--hold` 按住时长（长按用 600 以上） |
+| `swipe X1 Y1 X2 Y2 [--ms 250]` | 滑动，设备端按 20 ms 步长插值 |
+| `touch down\|move\|up X Y` | 原始触点，自己拼手势 |
+| `key short\|double\|long\|down\|up [--power]` | KEY1（或电源键）；电源键没有 `long`（由 PMIC 硬件处理） |
+| `pad BUTTON... [--lx N --ly N --rx N --ry N --lt N --rt N] [--hold MS]` / `pad off` | 手柄（与 pogo 手柄同一条路径），按键名见 [specs/gamepad.md](../../tinyrt-sdk/specs/gamepad.md)；HOME 不能注入 |
+| `motion AX AY AZ` / `motion off` | 姿态覆盖（mg），`off` 恢复真实 IMU |
+| `apps list` / `apps launch ID` / `apps stop` / `apps remove ID` | 应用列表、启动、退出、卸载（卸载会清掉存档） |
+| `install PKG.trpkg` | 像人一样：从控件树找到大厅的"添加"并点开，再交给现有的 USB 安装流程 |
+| `logcat [--seconds N]` | 显示固件日志 |
+| `reboot` | 软复位 |
+
+全局参数：`--port COMx`（只有一台开发设备时自动选择）、`--json`（结果输出为一行 JSON）、`--timeout`。退出码：0 成功；1 设备返回错误；2 连接或超时；3 找不到开发固件。
+
+坐标是 LVGL 逻辑坐标，0..465，左上角为原点。
+
+### 给 AI / 脚本用
+
+```powershell
+python tools/cli/eedb.py --json ui tree
+python tools/cli/eedb.py --json screencap -o step1.png --half
+```
+
+也可以直接在 Python 里用协议模块 [tools/internal/eedb_proto.py](../internal/eedb_proto.py)：
+
+```python
+import serial, eedb_proto as eedb
+port = serial.Serial(port=None, baudrate=115200, timeout=0.05); port.dtr = port.rts = False
+port.port = "COM11"; port.open()
+bridge = eedb.Bridge(port)
+print(bridge.json(eedb.UI_TREE, bytes([64])))
+bridge.tap(233, 400)
+w, h, rgb565 = bridge.capture(scale=2)
+```
+
+## 4. 行为与安全
+
+![安全层次](img/eedb/fig6-security.png)
+
+**输入走真实输入链**，和手指、实体键的行为一致：
+
+![输入注入](img/eedb/fig4-input.png)
+
+- 触摸：一个虚拟 LVGL 触摸设备与物理触摸并列，宿主页面和子应用都能收到。手指一按下，正在进行的注入手势立即取消。
+- 按键：注入叠加在 BSP 的物理电平上，经过同样的去抖和单击 / 双击 / 长按判定。
+- 手柄：调用和 pogo 手柄相同的 `svc_apps_gamepad()`，子应用收到 kind 8。
+- 姿态：替代 IMU 快照送给订阅 MOTION 的子应用。
+- **自动松开**：2 s 没有收到任何 EEDB 帧，所有仍按住的注入（触摸、按键、手柄）自动松开，姿态覆盖关闭。
+
+**截屏**：
+
+![截屏流程](img/eedb/fig5-screencap.png)
+
+- 抓的是当前 LVGL 屏幕，不含顶层弹窗（`lv_layer_top`）。子应用直出画面时，设备会短暂切回画布路径再抓，截完恢复。
+- 缓冲按需从 PSRAM 申请，`RELEASE` 或 5 s 不读自动释放。
+- BLE 配对码显示期间拒绝截屏，返回 `PRIVATE`。
+
+**能力白名单**：只有第 5 节列出的命令。没有内存读写、shell、设置 / NVS 写入、配对密钥、Flash 擦写；安装仍走签名包路径，OTA 验签不变。请求按定长校验，每秒最多 50 条，触摸注入队列 16 点。
+
+**和 OTA 共存**：EEDB 任务独占 USB 读取，同一批字节也交给固件 / 应用传输协议 EEOT，所以安装窗口打开期间调试命令照常可用。
+
+## 5. 线协议
+
+供需要自己实现客户端的开发者参考。C 实现 [components/svc/svc_eedb_frame.c](../../components/svc/svc_eedb_frame.c)，Python 实现 [tools/internal/eedb_proto.py](../internal/eedb_proto.py)，两边测试共用同一组测试向量。
+
+![帧格式](img/eedb/fig2-frame.png)
+
+```
+"EEDB" | ver:u8=1 | type:u8 | seq:u32 | length:u32 | payload | crc32:u32
+```
+
+- 小端；CRC32 与 zlib 相同，覆盖 ver..payload。帧外字节是固件日志。
+- 响应 `type|0x80`，`seq` 原样带回，payload 以 `status:u16` 开头。每个请求有且只有一个响应，设备一次只处理一个请求。
+- 请求 payload ≤ 256 字节，长度必须等于下表定义；响应数据 ≤ 4096 字节。
+
+![命令分组](img/eedb/fig3-commands.png)
+
+| type | 命令 | 请求 payload | 响应数据 |
+|---|---|---|---|
+| 0x01 | HELLO | 空 | JSON：`proto`、`firmware`、`width`、`height`、`data_max` |
+| 0x02 | STATUS | 空 | JSON：`page`、`app_state`、`session`、`battery`、`heap`、`psram`、`held`、`accessory`、`rx_dropped` |
+| 0x03 | REBOOT | 空 | 空，随后软复位 |
+| 0x10 | TOUCH | `action:u8`（0 按下 / 1 移动 / 2 抬起）`x:i16 y:i16` | 空 |
+| 0x11 | TAP | `x:i16 y:i16 hold_ms:u16`（0 = 60 ms，≤ 3000） | 空，手势完成后返回 |
+| 0x12 | SWIPE | `x1 y1 x2 y2:i16 ms:u16`（50..3000） | 空，手势完成后返回 |
+| 0x20 | KEY | `key:u8`（1 KEY1 / 2 电源）`action:u8`（0 按下 / 1 抬起 / 2 短按 / 3 双击 / 4 长按） | 空 |
+| 0x21 | GAMEPAD | `buttons:u32 lx ly rx ry:i8 lt rt:u8 connected:u8`；bit16..23 必须为 0 | 空 |
+| 0x22 | MOTION | `enable:u8 ax ay az:i16`（mg，±16000） | 空 |
+| 0x30 | CAPTURE | `scale:u8`（1 / 2） | `w:u16 h:u16 size:u32 format:u8`（0 = RGB565 小端） |
+| 0x31 | READ | `offset:u32 len:u16`（1..4096） | 截屏原始字节 |
+| 0x32 | RELEASE | 空 | 空 |
+| 0x40 | UI_TREE | `max_nodes:u8`（1..64） | JSON：`page`、`nodes[]`（`type x y w h checked disabled text`）、`truncated` |
+| 0x41 | UI_PAGE | 空 | JSON：`page` |
+| 0x50 | APP_LIST | 空 | JSON：`state`、`session`、`apps[]`（`id version size backend fallback`） |
+| 0x51 | APP_LAUNCH | `app_id:char[64]`（0 结尾，余下补 0） | `session:u32` |
+| 0x52 | APP_STOP | 空 | 空 |
+| 0x53 | APP_REMOVE | `app_id:char[64]` | 空 |
+
+状态码：0 OK、1 BAD_LEN、2 BAD_ARG、3 BUSY、4 NOT_SUPPORTED、5 PRIVATE、6 RATE_LIMIT、7 NOT_FOUND、8 TIMEOUT、9 FAILED。
+
+测试向量：`TAP(233,120)`、seq=7 的请求为 `45 45 44 42 01 11 07 00 00 00 06 00 00 00 e9 00 78 00 00 00 dd 86 59 48`，OK 响应为 `45 45 44 42 01 91 07 00 00 00 02 00 00 00 00 00 e6 1e fd 57`。
+
+## 6. 实现位置
+
+| 层 | 文件 |
+|---|---|
+| 帧与命令长度表（纯 C） | `components/svc/svc_eedb_frame.c` |
+| 命令分发、注入、截屏缓冲、自动松开 | `components/svc/svc_eedb.c` |
+| svc 与 ui 的接缝（触摸队列、ui 能力注册） | `components/app_bridge/app_debug.c` |
+| 虚拟触摸、截屏、控件树、DEV 角标 | `components/ui/ui_debug.c` |
+| 按键注入 | `components/bsp_eebadge/bsp_button.c`（`bsp_button_inject()`，仅开发固件声明） |
+| USB 共享读取 | `components/svc/svc_ota_usb.c`（`svc_ota_usb_ingest()`） |
+| PC 工具与测试 | `tools/cli/eedb.py`、`tools/internal/eedb_proto.py`、`tools/tests/test_eedb_proto.py`、`tests/host/eedb/` |
+
+改帧格式或命令表时同步 `svc_eedb_frame.c` 与 `eedb_proto.py`，并更新两边共用的测试向量和本文第 5 节。

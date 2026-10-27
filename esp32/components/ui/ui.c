@@ -16,6 +16,7 @@
 #include "pages/system/ui_page_charge.h"
 #include "pages/menu/ui_menu_host.h"
 #include "pages/apps/ui_page_apps.h"
+#include "ui_debug.h"
 
 #include "app_bridge.h"
 #include "svc_apps.h"
@@ -295,6 +296,9 @@ void ui_init(void)
     lv_lib_pm_register(&ui_page_app_install);
 
     lv_timer_create(ui_poll_timer, 50, NULL);
+#if CONFIG_EEBADGE_EEDB
+    ui_debug_init();
+#endif
 
     /* 统一注册 APP_EVENTS，事件到 UI 通知的映射由 on_app_event 集中处理。 */
     ui_events_register();

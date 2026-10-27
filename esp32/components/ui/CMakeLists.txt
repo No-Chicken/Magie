@@ -29,6 +29,7 @@ idf_component_register(
         "common/ui_helpers.c"
         "common/ui_modal.c"
         "ui_input.c"
+        "ui_debug.c"
         "common/ui_asset_picker.c"
         "common/ui_apps_mobile_dialog.c"
         "common/ui_language.c"

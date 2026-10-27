@@ -119,7 +119,7 @@ void *svc_apps_worker(void *unused) {
                     if (r->session == svc_apps_running_session)
                         svc_apps_event_owner(1, r->x, r->y, 0);
                     break;
-#if CONFIG_TINYRT_TEST_CONSOLE
+#if CONFIG_TINYRT_TEST_CONSOLE || CONFIG_EEBADGE_EEDB
                 case CMD_TEST_MOTION:
                     svc_apps_test_motion_enabled = r->length == sizeof(svc_apps_test_motion_mg);
                     if (svc_apps_test_motion_enabled) memcpy(svc_apps_test_motion_mg, r->data, sizeof(svc_apps_test_motion_mg));
@@ -215,7 +215,7 @@ void *svc_apps_worker(void *unused) {
         if (svc_apps_running_session && (tinyrt_manager_input_events(svc_apps_manager)&128u) && t>=motion_deadline) {
             motion_deadline=t+34000;
             app_motion_t sample;
-#if CONFIG_TINYRT_TEST_CONSOLE
+#if CONFIG_TINYRT_TEST_CONSOLE || CONFIG_EEBADGE_EEDB
             if (svc_apps_test_motion_enabled) {
                 svc_apps_event_owner(7,svc_apps_test_motion_mg[0],svc_apps_test_motion_mg[1],svc_apps_test_motion_mg[2]);
             } else
@@ -278,7 +278,7 @@ esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out) {
     return ESP_OK;
 }
 
-#if CONFIG_TINYRT_TEST_CONSOLE
+#if CONFIG_TINYRT_TEST_CONSOLE || CONFIG_EEBADGE_EEDB
 esp_err_t svc_apps_test_motion(bool enabled,int32_t x,int32_t y,int32_t z) {
     if (!svc_apps_queue || x < -16000 || x > 16000 || y < -16000 || y > 16000 || z < -16000 || z > 16000)
         return ESP_ERR_INVALID_ARG;

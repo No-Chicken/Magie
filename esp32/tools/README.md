@@ -1,6 +1,6 @@
 # tools
 
-日常只需要 `cli/` 里的四个脚本，都在 `esp32/` 目录下运行。其余目录是它们的实现、构建时调用的生成器和测试。
+日常只需要 `cli/` 里的脚本，都在 `esp32/` 目录下运行。其余目录是它们的实现、构建时调用的生成器和测试。
 
 | 要做的事 | 命令 |
 |---|---|
@@ -8,6 +8,9 @@
 | 固件 OTA（BLE / USB） | `python tools/cli/ota.py [--skip-build] [--transport usb --port COM11] [--pair]` |
 | 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
+| USB 调试（仅开发固件，类似 adb） | `python tools/cli/eedb.py screencap -o shot.png`、`tap X Y`、`ui tree`……见 [docs/EEDB.md](docs/EEDB.md) |
+
+开发固件（带 EEDB 调试桥，`build-s31-dev/`，版本号带 `-dev`）用 `flash_all.py --dev` / `ota.py --dev` 构建和推送；不带 `--dev` 时工具拒绝推送 `-dev` 镜像。发布固件里没有 EEDB。
 
 - 默认目标板是 S31（`build-s31-v2/`），`--target s3` 用 `build/`。`flash_all.py` 和 `ota.py` 默认先增量构建，`--skip-build` 直接用已有产物；构建目录需先按 [README](../README.md#构建与烧录) 配置过一次。
 - OTA 前打开“固件升级”；素材推送打开“图片传输”。两页同时等待 USB 与 BLE，工具默认 auto；蓝牙首次使用先在 设置 → 蓝牙配对 完成配对。装应用前在“应用大厅”滑到末尾“添加”卡并点击。

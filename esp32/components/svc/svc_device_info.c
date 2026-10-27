@@ -5,6 +5,14 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include "sdkconfig.h"
+
+/* 开发固件带 EEDB 调试桥，手机端与 ota.py 据此识别。 */
+#if CONFIG_EEBADGE_EEDB
+#define INFO_EEDB ",\"eedb\":true"
+#else
+#define INFO_EEDB ""
+#endif
 
 static pthread_once_t s_once = PTHREAD_ONCE_INIT;
 static svc_device_info_t s_info;
@@ -49,8 +57,8 @@ size_t svc_device_info_json(char *data, size_t capacity)
     }
     int n = snprintf(data, capacity,
         "{\"schema\":1,\"firmware\":\"%s\",\"tinyrt\":\"%s\",\"sdk\":\"%s\","
-        "\"esp_idf\":\"%s\",\"lvgl\":\"%s\",\"build\":\"%s\",\"transports\":[\"ble\",\"usb\"]}",
-        values[0], values[1], values[2], values[3], values[4], values[5]);
+        "\"esp_idf\":\"%s\",\"lvgl\":\"%s\",\"build\":\"%s\",\"transports\":[\"ble\",\"usb\"]%s}",
+        values[0], values[1], values[2], values[3], values[4], values[5], INFO_EEDB);
     if (n < 0 || (size_t)n >= capacity || n > 254) {data[0] = 0; return 0;}
     return (size_t)n;
 }

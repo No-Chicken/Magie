@@ -56,7 +56,7 @@ extern tinyrt_app_info_t svc_apps_remote_prepared;
 extern uint32_t svc_apps_remote_deadline;
 extern uint32_t svc_apps_running_session, svc_apps_running_permissions;
 extern bool svc_apps_publish_pending;
-#if CONFIG_TINYRT_TEST_CONSOLE
+#if CONFIG_TINYRT_TEST_CONSOLE || CONFIG_EEBADGE_EEDB
 extern bool svc_apps_test_motion_enabled;
 extern int32_t svc_apps_test_motion_mg[3];
 #endif

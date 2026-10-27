@@ -11,6 +11,9 @@ S3（build/）共用一个入口。只写构建列出的区域：应用包库、
     python tools/cli/flash_all.py --target s3 --port COM12
     python tools/cli/flash_all.py --port COM11 --assets build/assets.bin
     python tools/cli/flash_all.py --port COM11 --before no-reset   # S31 先按住 BOOT 上电
+    python tools/cli/flash_all.py --port COM11 --dev           # 开发固件（EEDB 调试桥，build-s31-dev/）
+
+不带 --dev 时拒绝烧录 -dev 镜像，带 --dev 时拒绝发布镜像。
 """
 import argparse
 import json
@@ -25,6 +28,7 @@ def main(argv=None):
     _common.utf8_console()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     _common.add_target(ap)
+    _common.add_dev(ap)
     ap.add_argument('--port', required=True, help='串口，例如 COM11')
     ap.add_argument('--skip-build', action='store_true', help='不构建，直接烧录已有产物')
     ap.add_argument('--build-dir', help='覆盖构建目录（默认按 --target）')
@@ -39,9 +43,10 @@ def main(argv=None):
     if args.build_dir:
         build = Path(args.build_dir).resolve()
     elif args.skip_build or args.dry_run:
-        build = _common.build_dir(args.target)
+        build = _common.build_dir(args.target, args.dev)
     else:
-        build = _common.build_firmware(args.target)
+        build = _common.build_firmware(args.target, args.dev)
+    _common.check_profile(_common.build_profile(build), args.dev, build.name)
     meta_path = build / 'flasher_args.json'
     if not meta_path.is_file():
         raise SystemExit(f'{build}: 没有 flasher_args.json，请先构建')

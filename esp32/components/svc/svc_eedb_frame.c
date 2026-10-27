@@ -1,0 +1,84 @@
+#include "svc_eedb_frame.h"
+
+#include <string.h>
+
+static const uint8_t MAGIC[4] = {'E', 'E', 'D', 'B'};
+
+static uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+
+uint32_t svc_eedb_crc32(const uint8_t *data, size_t n)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    while (n--) {
+        crc ^= *data++;
+        for (int i = 0; i < 8; i++) crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
+    }
+    return ~crc;
+}
+
+int svc_eedb_request_size(uint8_t type)
+{
+    switch (type) {
+    case SVC_EEDB_HELLO: case SVC_EEDB_STATUS: case SVC_EEDB_REBOOT: case SVC_EEDB_RELEASE:
+    case SVC_EEDB_UI_PAGE: case SVC_EEDB_APP_LIST: case SVC_EEDB_APP_STOP:
+        return 0;
+    case SVC_EEDB_TOUCH: return 5;      /* action:u8 x:i16 y:i16 */
+    case SVC_EEDB_TAP: return 6;        /* x:i16 y:i16 hold_ms:u16 */
+    case SVC_EEDB_SWIPE: return 10;     /* x1 y1 x2 y2:i16 ms:u16 */
+    case SVC_EEDB_KEY: return 2;        /* key:u8 action:u8 */
+    case SVC_EEDB_GAMEPAD: return 11;   /* buttons:u32 lx ly rx ry:i8 lt rt:u8 connected:u8 */
+    case SVC_EEDB_MOTION: return 7;     /* enable:u8 ax ay az:i16 */
+    case SVC_EEDB_CAPTURE: return 1;    /* scale:u8 */
+    case SVC_EEDB_READ: return 6;       /* offset:u32 len:u16 */
+    case SVC_EEDB_UI_TREE: return 1;    /* max_nodes:u8 */
+    case SVC_EEDB_APP_LAUNCH: case SVC_EEDB_APP_REMOVE: return (int)SVC_EEDB_APP_ID_LEN;
+    default: return -1;
+    }
+}
+
+bool svc_eedb_feed(svc_eedb_rx_t *rx, uint8_t byte, svc_eedb_req_t *out)
+{
+    if (rx->used < sizeof(MAGIC)) {
+        /* 魔数逐字节匹配；失配时这个字节可能是下一个魔数的开头（"EEE" 的后两个仍是前缀）。 */
+        if (byte == MAGIC[rx->used]) rx->buf[rx->used++] = byte;
+        else if (!(rx->used == 2u && byte == 'E')) rx->used = byte == 'E' ? (rx->buf[0] = byte, 1u) : 0u;
+        return false;
+    }
+    rx->buf[rx->used++] = byte;
+    if (rx->used < SVC_EEDB_HEADER) return false;
+    uint32_t length = get32(rx->buf + 10);
+    if (rx->buf[4] != SVC_EEDB_VERSION || length > SVC_EEDB_REQ_MAX) {
+        rx->used = 0;
+        rx->dropped++;
+        return false;
+    }
+    if (rx->used < SVC_EEDB_HEADER + length + 4u) return false;
+    rx->used = 0;
+    if (svc_eedb_crc32(rx->buf + 4, SVC_EEDB_HEADER - 4u + length) != get32(rx->buf + SVC_EEDB_HEADER + length)) {
+        rx->dropped++;
+        return false;
+    }
+    out->type = rx->buf[5];
+    out->seq = get32(rx->buf + 6);
+    out->length = length;
+    out->payload = rx->buf + SVC_EEDB_HEADER;
+    return true;
+}
+
+size_t svc_eedb_encode(uint8_t type, uint32_t seq, uint16_t status, const void *data, size_t length,
+                       uint8_t *out, size_t capacity)
+{
+    size_t total = SVC_EEDB_HEADER + 2u + length + 4u;
+    if (length > SVC_EEDB_DATA_MAX || capacity < total || (length && !data)) return 0;
+    memcpy(out, MAGIC, sizeof(MAGIC));
+    out[4] = SVC_EEDB_VERSION;
+    out[5] = (uint8_t)(type | 0x80u);
+    put32(out + 6, seq);
+    put32(out + 10, (uint32_t)(2u + length));
+    out[14] = (uint8_t)status;
+    out[15] = (uint8_t)(status >> 8);
+    if (length) memcpy(out + 16, data, length);
+    put32(out + total - 4u, svc_eedb_crc32(out + 4, total - 8u));
+    return total;
+}

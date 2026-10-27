@@ -1,0 +1,2 @@
+# 开发配置：只由 -DEEBADGE_DEV=ON 的构建目录叠加（build-s31-dev/），发布构建不读取。
+CONFIG_EEBADGE_EEDB=y

@@ -24,7 +24,7 @@ static size_t used;
 static int64_t last_byte,frame_started,disconnected_since;
 static svc_ota_wire_t wire={.channel=SVC_TRANSFER_USB};
 static portMUX_TYPE init_lock=portMUX_INITIALIZER_UNLOCKED;
-#if !CONFIG_TINYRT_TEST_CONSOLE
+#if !CONFIG_TINYRT_TEST_CONSOLE && !CONFIG_EEBADGE_EEDB
 static TaskHandle_t worker;
 #endif
 
@@ -111,18 +111,14 @@ static void parse(void) {
         used-=total;memmove(buffer,buffer+total,used);
     }
 }
-bool svc_ota_usb_poll(void) {
-    if(!lock || !atomic_load(&enabled)) return false;
-    xSemaphoreTake(lock,portMAX_DELAY);
-    if(!enabled) {xSemaphoreGive(lock);return false;}
+/* 持锁调用：喂入一批字节（可为 0），并推进半帧、断线与会话超时。 */
+static void ingest_locked(const uint8_t *incoming,int n) {
     int64_t now=esp_timer_get_time();
     if(used && (now-last_byte>5000000 || now-frame_started>10000000)) {
         ESP_LOGW(TAG,"partial frame timeout: used=%u offset=%lu",(unsigned)used,(unsigned long)wire.offset);
         /* 丢弃半帧后允许发送端重试；会话仅由独立的 45 秒超时终止。 */
         used=0;
     }
-    uint8_t incoming[256];
-    int n=usb_serial_jtag_read_bytes(incoming,sizeof(incoming),pdMS_TO_TICKS(10));
     if(n>0) {
         last_byte=esp_timer_get_time();
         for(int i=0;i<n;i++) {
@@ -145,10 +141,25 @@ bool svc_ota_usb_poll(void) {
     }
     svc_transfer_expire();
     svc_ota_wire_expire(&wire);
+}
+bool svc_ota_usb_poll(void) {
+    if(!lock || !atomic_load(&enabled)) return false;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    if(!enabled) {xSemaphoreGive(lock);return false;}
+    uint8_t incoming[256];
+    ingest_locked(incoming,usb_serial_jtag_read_bytes(incoming,sizeof(incoming),pdMS_TO_TICKS(10)));
     xSemaphoreGive(lock);
     return true;
 }
-#if !CONFIG_TINYRT_TEST_CONSOLE
+bool svc_ota_usb_ingest(const uint8_t *data,int length) {
+    if(!lock || !atomic_load(&enabled)) return false;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    if(enabled) ingest_locked(data,length);
+    bool owned=enabled;
+    xSemaphoreGive(lock);
+    return owned;
+}
+#if !CONFIG_TINYRT_TEST_CONSOLE && !CONFIG_EEBADGE_EEDB
 static void receive_task(void *arg) {
     (void)arg;
     for(;;) if(!svc_ota_usb_poll()) vTaskDelay(pdMS_TO_TICKS(20));
@@ -170,7 +181,7 @@ esp_err_t svc_ota_usb_start(void) {
     }
     svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
     enabled=true;
-#if !CONFIG_TINYRT_TEST_CONSOLE
+#if !CONFIG_TINYRT_TEST_CONSOLE && !CONFIG_EEBADGE_EEDB
     /* FINISH 同步执行 RSA 验签，沿用 BLE host 已验证的 12 KiB 栈预算。 */
     if(!worker && xTaskCreate(receive_task,"ota_usb",12288,NULL,3,&worker)!=pdPASS) {
         enabled=false;err=ESP_ERR_NO_MEM;
