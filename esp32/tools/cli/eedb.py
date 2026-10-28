@@ -11,6 +11,7 @@
     python tools/cli/eedb.py key short|double|long|down|up [--power]
     python tools/cli/eedb.py pad a right [--lx 0 --ly 0 --hold 120] | pad off
     python tools/cli/eedb.py motion AX AY AZ | motion off
+    python tools/cli/eedb.py keypad                       # 键盘当手柄（方向键/WASD、J=A、Enter=START）
     python tools/cli/eedb.py apps list | launch APP_ID | stop | remove APP_ID
     python tools/cli/eedb.py install path/to/app.trpkg    # 点"应用大厅 → 添加"，再走 USB 安装
     python tools/cli/eedb.py logcat [--seconds 10]
@@ -114,16 +115,64 @@ def cmd_devices(args):
     emit(args, rows, '\n'.join(f"{r['port']}  {'EEDB ' + r.get('firmware', '') if r['eedb'] else '（非开发固件）'}" for r in rows) or '没有发现吧唧')
 
 
-def cmd_install(args, bridge):
-    """像人一样：在大厅点"添加"打开接收窗口，然后交给现有的 USB 安装流程。"""
-    page = bridge.json(proto.UI_PAGE)['page']
-    if page != 'app_install':
+def find_add_card(bridge):
+    """大厅末尾的"添加应用"卡：没看到就向左翻，最多 10 页。"""
+    for _ in range(10):
         tree = bridge.json(proto.UI_TREE, bytes([64]))
-        target = next((n for n in tree['nodes'] if n['text'] in ('+', '添加', 'Add')), None)
-        if target is None:
-            raise LookupError(f'当前页面 {tree["page"]} 上找不到"添加"按钮；先回到应用大厅')
-        bridge.tap(target['x'] + target['w'] // 2, target['y'] + target['h'] // 2)
+        if tree['page'] != 'apps':
+            raise LookupError(f'当前页面是 {tree["page"]!r}，请先进入应用大厅')
+        if any(('添加' in n['text'] or 'Add' in n['text']) for n in tree['nodes']):
+            return
+        bridge.swipe(330, 233, 136, 233, 300)
+        time.sleep(0.8)
+    raise LookupError('大厅里找不到"添加应用"卡')
+
+
+def cmd_keypad(args, bridge):
+    """键盘当手柄：方向键 / WASD 十字键，J=A，K=B，U=X，I=Y，Enter=START，Backspace=SELECT，Q 退出。
+    直接读按键的真实按住状态（GetAsyncKeyState），按多久就按多久，长按跳得更高；
+    传统控制台窗口只在前台时读取（切走等于全部松开）；Windows Terminal 的控制台窗口是隐藏的，
+    无法判断前台，此时始终读取，运行期间别在其他窗口打字。"""
+    import ctypes
+    import msvcrt
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    console = kernel32.GetConsoleWindow()
+    if console and not user32.IsWindowVisible(console):
+        console = 0
+    # 虚拟键码 -> 手柄键
+    keymap = {0x26: 'up', 0x28: 'down', 0x25: 'left', 0x27: 'right',
+              ord('W'): 'up', ord('S'): 'down', ord('A'): 'left', ord('D'): 'right',
+              ord('J'): 'a', ord('K'): 'b', ord('U'): 'x', ord('I'): 'y', 0x0D: 'start', 0x08: 'select'}
+    sent, last_send = None, 0.0
+    print('键盘手柄：方向键/WASD 移动，J 跳(A，按住更高)，K=B，Enter=START，Q 退出')
+    bridge.gamepad(0)
+    try:
+        while True:
+            while msvcrt.kbhit():          # 吃掉控制台输入缓冲，免得退出后残留在命令行里
+                msvcrt.getch()
+            focused = not console or user32.GetForegroundWindow() == console
+            if focused and user32.GetAsyncKeyState(ord('Q')) & 0x8000:
+                return 0
+            held = {name for vk, name in keymap.items() if focused and user32.GetAsyncKeyState(vk) & 0x8000}
+            now = time.monotonic()
+            buttons = proto.pad_buttons(held)
+            # 状态变化立即发；按住时每 0.5 s 重发，避免链路空闲 2 s 被自动松开。
+            if buttons != sent or now - last_send > 0.5:
+                bridge.gamepad(buttons)
+                sent, last_send = buttons, now
+            time.sleep(0.01)
+    finally:
+        bridge.gamepad(connected=False)
+
+
+def cmd_install(args, bridge):
+    """像人一样：在大厅翻到"添加应用"并点开接收窗口，然后交给现有的 USB 安装流程。"""
+    if bridge.json(proto.UI_PAGE)['page'] != 'app_install':
+        find_add_card(bridge)
+        bridge.tap(233, 221)   # 卡片位于圆屏正中
         time.sleep(1.0)
+        if bridge.json(proto.UI_PAGE)['page'] != 'app_install':
+            raise LookupError('点了"添加应用"但没有进入接收页')
     port_name = bridge.port.port
     bridge.port.close()
     command = [sys.executable, '-X', 'utf8', str(_common.TOOLS / 'cli' / 'app.py'), str(args.package), '--transport', 'usb', '--port', port_name]
@@ -153,6 +202,7 @@ def main():
     p.add_argument('--hold', type=int, default=0, help='按住多少毫秒后松开；0 表示保持（链路空闲 2 s 自动松开）')
     p = sub.add_parser('motion'); p.add_argument('values', nargs='+')
     p = sub.add_parser('apps'); p.add_argument('action', choices=('list', 'launch', 'stop', 'remove')); p.add_argument('app_id', nargs='?')
+    sub.add_parser('keypad')
     p = sub.add_parser('install'); p.add_argument('package', type=Path)
     p = sub.add_parser('logcat'); p.add_argument('--seconds', type=float, default=0)
     args = ap.parse_args()
@@ -217,6 +267,8 @@ def main():
                     raise ValueError('需要 APP_ID')
                 body = bridge.call(proto.APP_LAUNCH if args.action == 'launch' else proto.APP_REMOVE, proto.app_id_field(args.app_id))
                 emit(args, {'ok': True, 'session': int.from_bytes(body, 'little') if body else None}, 'ok')
+        elif c == 'keypad':
+            return cmd_keypad(args, bridge)
         elif c == 'install':
             return cmd_install(args, bridge)
         elif c == 'logcat':
@@ -226,7 +278,7 @@ def main():
                 sys.stdout.write(bridge.reader.take_log())
                 sys.stdout.flush()
         return 0
-    except proto.EedbError as error:
+    except (proto.EedbError, LookupError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
     except (TimeoutError, serial.SerialException) as error:

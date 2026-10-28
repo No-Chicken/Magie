@@ -28,6 +28,8 @@ class FakePort:
 
     def write(self, data):
         self.written.append(data)
+        if data[5] == proto.HELLO:   # 推送用的 HELLO，测试里不需要回复
+            return
         seq = struct.unpack_from('<I', data, 6)[0]
         self.rx += self.replies.pop(0)(data[5], seq)
 
@@ -63,7 +65,9 @@ class EedbProtoTests(unittest.TestCase):
         with self.assertRaises(proto.EedbError) as error:
             bridge.call(proto.APP_LAUNCH, proto.app_id_field('demo.pixel-quest'))
         self.assertEqual(error.exception.status, 7)
-        self.assertEqual(len(port.written[1]), 14 + 64 + 4)
+        # 每个请求后紧跟一个 HELLO，把卡在设备发送端的回复推出来。
+        self.assertEqual([frame[5] for frame in port.written], [proto.UI_PAGE, proto.HELLO, proto.APP_LAUNCH, proto.HELLO])
+        self.assertEqual(len(port.written[2]), 14 + 64 + 4)
 
     def test_payload_helpers(self):
         self.assertEqual(proto.pad_buttons(['a', 'right']), 0x8001)

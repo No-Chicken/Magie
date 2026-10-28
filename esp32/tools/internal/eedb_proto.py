@@ -117,20 +117,50 @@ class Bridge:
         self.port, self.timeout = port, timeout
         self.reader = FrameReader()
         self.seq = int(time.time()) & 0xFFFF
+        self._last_send = 0.0
 
-    def call(self, msg_type: int, payload: bytes = b"", timeout=None) -> bytes:
-        self.seq = (self.seq + 1) & 0xFFFFFFFF
-        self.port.write(encode(msg_type, self.seq, payload))
-        end = time.monotonic() + (timeout or self.timeout)
+    # S31 的 USB Serial/JTAG 驱动会把每条回复留在发送端，直到设备下一次写出才一起发出。
+    # 所以每个请求后紧跟一个只读的 HELLO（不同序号）：设备回复 HELLO 时就把上一条推出来。
+    # 多出的 HELLO 回复按序号忽略；长时间没回复时再补推。请求之间至少隔 21 ms，不触发限速。
+    NUDGE_AFTER = 0.25
+    MIN_GAP = 0.021
+
+    def _send(self, frame: bytes):
+        wait = self._last_send + self.MIN_GAP - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self.port.write(frame)
+        self._last_send = time.monotonic()
+
+    def _nudge(self):
+        self._send(encode(HELLO, (self.seq - 0x80000000) & 0xFFFFFFFF))
+
+    def _reply(self, msg_type: int, body: bytes) -> bytes:
+        status = struct.unpack_from("<H", body)[0] if len(body) >= 2 else 9
+        if status:
+            raise EedbError(status, f"0x{msg_type:02x}")
+        return body[2:]
+
+    def _wait(self, wanted: dict, end: float):
+        """Waits for a reply whose seq is in wanted ({seq: msg_type}); returns (seq, body)."""
+        next_nudge = time.monotonic() + self.NUDGE_AFTER
         while time.monotonic() < end:
             data = self.port.read(self.port.in_waiting or 1)
             for reply_type, seq, body in self.reader.feed(data):
-                if reply_type == (msg_type | 0x80) and seq == self.seq:
-                    status = struct.unpack_from("<H", body)[0] if len(body) >= 2 else 9
-                    if status:
-                        raise EedbError(status, f"0x{msg_type:02x}")
-                    return body[2:]
-        raise TimeoutError(f"no EEDB reply to 0x{msg_type:02x} (development firmware with EEDB?)")
+                if seq in wanted and reply_type == (wanted[seq] | 0x80):
+                    return seq, body
+            if time.monotonic() >= next_nudge:
+                self._nudge()
+                next_nudge = time.monotonic() + 1.0
+        raise TimeoutError("no EEDB reply (development firmware with EEDB?)")
+
+    def call(self, msg_type: int, payload: bytes = b"", timeout=None) -> bytes:
+        self.seq = (self.seq + 1) & 0xFFFFFFFF
+        seq = self.seq
+        self._send(encode(msg_type, seq, payload))
+        self._nudge()
+        _, body = self._wait({seq: msg_type}, time.monotonic() + (timeout or self.timeout))
+        return self._reply(msg_type, body)
 
     def json(self, msg_type: int, payload: bytes = b"") -> dict:
         return json.loads(self.call(msg_type, payload).decode("utf-8"))
@@ -158,20 +188,26 @@ class Bridge:
         w, h, size, fmt = struct.unpack("<HHIB", self.call(CAPTURE, bytes([scale]), timeout=self.timeout + 3))
         if fmt != 0:
             raise ValueError(f"unknown capture format {fmt}")
-        data = bytearray()
+        # 流水线拉取：始终两个 READ 在途，后一个请求的回复把前一块推出来。
+        offsets = list(range(0, size, DATA_MAX))
+        chunks, pending = {}, {}
         try:
-            while len(data) < size:
-                chunk = min(DATA_MAX, size - len(data))
-                for attempt in range(3):
-                    try:
-                        data += self.call(READ, struct.pack("<IH", len(data), chunk))
-                        break
-                    except TimeoutError:
-                        if attempt == 2:
-                            raise
+            index = 0
+            while len(chunks) < len(offsets):
+                while index < len(offsets) and len(pending) < 2:
+                    offset = offsets[index]
+                    self.seq = (self.seq + 1) & 0xFFFFFFFF
+                    pending[self.seq] = offset
+                    self._send(encode(READ, self.seq, struct.pack("<IH", offset, min(DATA_MAX, size - offset))))
+                    index += 1
+                if index == len(offsets):
+                    self._nudge()
+                seq, body = self._wait({q: READ for q in pending}, time.monotonic() + self.timeout)
+                chunks[pending.pop(seq)] = self._reply(READ, body)
         finally:
             try:
                 self.call(RELEASE)
             except (EedbError, TimeoutError):
                 pass
+        data = b"".join(chunks[o] for o in offsets)
         return w, h, bytes(data)

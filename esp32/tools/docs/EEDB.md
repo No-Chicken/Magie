@@ -57,15 +57,23 @@ python tools/cli/eedb.py tap 233 400             # 点一下
 | `touch down\|move\|up X Y` | 原始触点，自己拼手势 |
 | `key short\|double\|long\|down\|up [--power]` | KEY1（或电源键）；电源键没有 `long`（由 PMIC 硬件处理） |
 | `pad BUTTON... [--lx N --ly N --rx N --ry N --lt N --rt N] [--hold MS]` / `pad off` | 手柄（与 pogo 手柄同一条路径），按键名见 [specs/gamepad.md](../../tinyrt-sdk/specs/gamepad.md)；HOME 不能注入 |
+| `keypad` | 键盘当手柄：方向键 / WASD 十字键，J=A，K=B，U=X，I=Y，Enter=START，Backspace=SELECT，Q 退出。读取真实按住状态，按多久就按多久（Windows）；在 Windows Terminal 里运行时会读取全局按键，期间别在其他窗口打字 |
 | `motion AX AY AZ` / `motion off` | 姿态覆盖（mg），`off` 恢复真实 IMU |
 | `apps list` / `apps launch ID` / `apps stop` / `apps remove ID` | 应用列表、启动、退出、卸载（卸载会清掉存档） |
-| `install PKG.trpkg` | 像人一样：从控件树找到大厅的"添加"并点开，再交给现有的 USB 安装流程 |
+| `install PKG.trpkg` | 像人一样：在应用大厅里向左翻到"添加应用"并点开，再交给现有的 USB 安装流程（先进入大厅） |
 | `logcat [--seconds N]` | 显示固件日志 |
 | `reboot` | 软复位 |
 
 全局参数：`--port COMx`（只有一台开发设备时自动选择）、`--json`（结果输出为一行 JSON）、`--timeout`。退出码：0 成功；1 设备返回错误；2 连接或超时；3 找不到开发固件。
 
 坐标是 LVGL 逻辑坐标，0..465，左上角为原点。
+
+操作提示：
+
+- 空闲超时后会锁屏，锁屏时滑动和点击不响应；`key long` 解锁。
+- 上拉 Home（`swipe 233 420 233 120`）打开菜单，左右滑把目标转到正中再点中间（`tap 233 233`）。菜单四项循环：设置 → 固件升级 → 图片传输 → 应用大厅。
+- 控件树里菜单卡和应用封面多为纯图标；文字常挂在全屏容器上，定位时结合截图。
+- 开发固件也能这样无人值守升级：导航到"固件升级"页，再运行 `python tools/cli/ota.py --dev --transport usb`。
 
 ### 给 AI / 脚本用
 
@@ -105,6 +113,7 @@ w, h, rgb565 = bridge.capture(scale=2)
 ![截屏流程](img/eedb/fig5-screencap.png)
 
 - 抓的是当前 LVGL 屏幕，不含顶层弹窗（`lv_layer_top`）。子应用直出画面时，设备会短暂切回画布路径再抓，截完恢复。
+- 截屏、控件树和页面名都在 LVGL 任务里执行：子应用运行时 LVGL 几乎一直持锁，从外部任务抢锁会超时。
 - 缓冲按需从 PSRAM 申请，`RELEASE` 或 5 s 不读自动释放。
 - BLE 配对码显示期间拒绝截屏，返回 `PRIVATE`。
 
@@ -125,6 +134,7 @@ w, h, rgb565 = bridge.capture(scale=2)
 - 小端；CRC32 与 zlib 相同，覆盖 ver..payload。帧外字节是固件日志。
 - 响应 `type|0x80`，`seq` 原样带回，payload 以 `status:u16` 开头。每个请求有且只有一个响应，设备一次只处理一个请求。
 - 请求 payload ≤ 256 字节，长度必须等于下表定义；响应数据 ≤ 4096 字节。
+- **S31 上回复会晚一拍**：USB Serial/JTAG 驱动常把一条回复留在设备发送端，直到设备下一次写出才一起发出。客户端应在每个请求后紧跟一个 `HELLO`（不同 seq），设备回复 HELLO 时就把上一条推出来；多出的 HELLO 回复按 seq 丢弃。请求之间至少隔 21 ms，避免触发每秒 50 条的限速。`eedb_proto.py` 已这样实现；截屏分块用两个 `READ` 在途的流水线，最后补一个 HELLO。EEOT（`ota_transport.py`）用同样的办法补发 `INFO`。
 
 ![命令分组](img/eedb/fig3-commands.png)
 

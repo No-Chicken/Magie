@@ -2,27 +2,46 @@
  * EEDB 调试桥的 ui 侧（仅开发固件）：
  * - 虚拟 pointer indev：从 app_debug 队列取点，与物理触摸并列，宿主页面和子应用都能收到；
  *   物理触摸一按下就清空注入并抬起，手指永远优先。
- * - 截屏、控件树、页面名：在调用方任务里持显示锁执行。
+ * - 截屏、控件树、页面名：投递给 LVGL 任务里的定时器执行，调用方等信号量。子应用运行时
+ *   LVGL 任务几乎一直持锁，外部任务抢 bsp_display_lock() 会被饿死，所以不在调用方取锁。
  * - DEV 角标：系统层顶部一个小圆点，电脑在线时变绿。
  */
 #include "sdkconfig.h"
 #if CONFIG_EEBADGE_EEDB
 #include "ui_debug.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "app_debug.h"
-#include "bsp_display.h"
 #include "common/lv_lib_pm.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "lvgl.h"
 
 #define BADGE_IDLE   lv_color_hex(0xFF8A00)
 #define BADGE_ONLINE lv_color_hex(0x2ECC71)
+#define JOB_PERIOD_MS  20
+#define JOB_TIMEOUT_MS 5000
 
 static lv_indev_t *s_indev;
 static app_debug_touch_t s_point;
 static lv_obj_t *s_badge;
+
+/* ---- 投递给 LVGL 任务执行的作业 ---- */
+typedef enum { JOB_CAPTURE, JOB_TREE, JOB_PAGE } job_kind_t;
+typedef struct {
+    job_kind_t kind;
+    uint16_t *pixels;
+    int32_t w, h;
+    char *out;
+    size_t capacity, length;
+    unsigned max_nodes;
+    esp_err_t result;
+} job_t;
+static _Atomic(job_t *) s_pending;
+static SemaphoreHandle_t s_done;
 
 static bool physical_pressed(void)
 {
@@ -47,18 +66,15 @@ static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     data->state = s_point.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-static esp_err_t capture(uint16_t *pixels, int32_t w, int32_t h)
+static esp_err_t capture_now(uint16_t *pixels, int32_t w, int32_t h)
 {
-    if (bsp_display_lock(1000) != ESP_OK) return ESP_ERR_TIMEOUT;
     lv_draw_buf_t buf;
-    esp_err_t err = ESP_FAIL;
     /* 写进调用方的 PSRAM 缓冲，不占 LVGL 堆；抓的是当前屏幕，不含顶层弹窗。 */
     if (lv_draw_buf_init(&buf, (uint32_t)w, (uint32_t)h, LV_COLOR_FORMAT_RGB565, (uint32_t)w * 2, pixels,
-                         (uint32_t)(w * h * 2)) == LV_RESULT_OK &&
-        lv_snapshot_take_to_draw_buf(lv_screen_active(), LV_COLOR_FORMAT_RGB565, &buf) == LV_RESULT_OK)
-        err = ESP_OK;
-    bsp_display_unlock();
-    return err;
+                         (uint32_t)(w * h * 2)) != LV_RESULT_OK)
+        return ESP_FAIL;
+    return lv_snapshot_take_to_draw_buf(lv_screen_active(), LV_COLOR_FORMAT_RGB565, &buf) == LV_RESULT_OK
+        ? ESP_OK : ESP_FAIL;
 }
 
 static const char *type_name(const lv_obj_t *obj)
@@ -134,9 +150,8 @@ static void walk(tree_t *t, lv_obj_t *obj)
     for (uint32_t i = 0; i < count && !t->truncated; i++) walk(t, lv_obj_get_child(obj, (int32_t)i));
 }
 
-static size_t ui_tree(char *out, size_t capacity, unsigned max_nodes)
+static size_t tree_now(char *out, size_t capacity, unsigned max_nodes)
 {
-    if (bsp_display_lock(1000) != ESP_OK) return 0;
     tree_t t = {.out = out, .capacity = capacity, .max_nodes = max_nodes};
     const char *page = lv_lib_pm_current();
     put(&t, "{\"page\":", 8);
@@ -145,7 +160,6 @@ static size_t ui_tree(char *out, size_t capacity, unsigned max_nodes)
     lv_obj_t *roots[] = {lv_screen_active(), lv_layer_top(), lv_layer_sys()};
     for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]) && !t.truncated; i++)
         if (roots[i]) walk(&t, roots[i]);
-    bsp_display_unlock();
     char tail[32];
     int n = snprintf(tail, sizeof(tail), "],\"truncated\":%s}", t.truncated ? "true" : "false");
     put(&t, tail, (size_t)n);
@@ -154,13 +168,56 @@ static size_t ui_tree(char *out, size_t capacity, unsigned max_nodes)
     return t.used;
 }
 
+static void job_tick(lv_timer_t *timer)
+{
+    (void)timer;
+    job_t *job = atomic_exchange(&s_pending, NULL);
+    if (!job) return;
+    switch (job->kind) {
+    case JOB_CAPTURE: job->result = capture_now(job->pixels, job->w, job->h); break;
+    case JOB_TREE:
+        job->length = tree_now(job->out, job->capacity, job->max_nodes);
+        job->result = job->length ? ESP_OK : ESP_FAIL;
+        break;
+    case JOB_PAGE: {
+        const char *name = lv_lib_pm_current();
+        snprintf(job->out, job->capacity, "%s", name ? name : "");
+        job->result = ESP_OK;
+        break;
+    }
+    }
+    xSemaphoreGive(s_done);
+}
+
+/* 投递并等待；超时时若定时器还没取走就撤回，已在执行就等它做完，绝不留下悬空的缓冲指针。 */
+static esp_err_t run_job(job_t *job)
+{
+    job_t *expected = NULL;
+    (void)xSemaphoreTake(s_done, 0);
+    if (!atomic_compare_exchange_strong(&s_pending, &expected, job)) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_done, pdMS_TO_TICKS(JOB_TIMEOUT_MS)) == pdTRUE) return job->result;
+    expected = job;
+    if (atomic_compare_exchange_strong(&s_pending, &expected, NULL)) return ESP_ERR_TIMEOUT;
+    (void)xSemaphoreTake(s_done, portMAX_DELAY);
+    return job->result;
+}
+
+static esp_err_t capture(uint16_t *pixels, int32_t w, int32_t h)
+{
+    job_t job = {.kind = JOB_CAPTURE, .pixels = pixels, .w = w, .h = h};
+    return run_job(&job);
+}
+
+static size_t ui_tree(char *out, size_t capacity, unsigned max_nodes)
+{
+    job_t job = {.kind = JOB_TREE, .out = out, .capacity = capacity, .max_nodes = max_nodes};
+    return run_job(&job) == ESP_OK ? job.length : 0;
+}
+
 static esp_err_t page(char *out, size_t capacity)
 {
-    if (bsp_display_lock(1000) != ESP_OK) return ESP_ERR_TIMEOUT;
-    const char *name = lv_lib_pm_current();
-    snprintf(out, capacity, "%s", name ? name : "");
-    bsp_display_unlock();
-    return ESP_OK;
+    job_t job = {.kind = JOB_PAGE, .out = out, .capacity = capacity};
+    return run_job(&job);
 }
 
 static void badge_tick(lv_timer_t *timer)
@@ -173,9 +230,12 @@ static const app_debug_ui_t s_ops = {capture, ui_tree, page};
 
 void ui_debug_init(void)
 {
+    s_done = xSemaphoreCreateBinary();
+    if (!s_done) return;
     s_indev = lv_indev_create();
     lv_indev_set_type(s_indev, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(s_indev, read_cb);
+    lv_timer_create(job_tick, JOB_PERIOD_MS, NULL);
     app_debug_ui_register(&s_ops);
 
     /* 圆屏顶部正中可见；不可点击，不挡触摸。 */
