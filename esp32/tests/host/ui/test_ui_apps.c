@@ -514,6 +514,22 @@ void test_apps_hall(void)
     expect_page("app_install");
     rx.acknowledged=true;simulator_apps_receive_set(rx,(svc_apps_connection_t){.connected=true});advance(300,false);
     expect_page("apps");
+    CHECK(svc_apps_receive_status_get(&rx)==ESP_OK && !rx.listening);
+    open_add_card();advance(400,false);
+    /* USB staging erase can exceed 45 seconds before the first DATA block. */
+    rx.state=SVC_APPS_RECEIVE_DATA;rx.received=0;rx.total=4000000;rx.acknowledged=false;
+    simulator_apps_receive_set(rx,(svc_apps_connection_t){.connected=true});advance(200,false);
+    advance(60000,false);expect_page("app_install");
+    CHECK(!has_text(lv_screen_active(),_(LV_I18N_APPS_TIMEOUT)));
+    /* Once DATA advances, retain the original 45-second stall deadline. */
+    rx.received=20;simulator_apps_receive_set(rx,(svc_apps_connection_t){.connected=true});advance(200,false);
+    advance(45100,false);CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_TIMEOUT)));
+    test_pointer_tap(233,374);advance(500,false);expect_page("apps");
+    open_add_card();advance(400,false);CHECK(svc_apps_receive_status_get(&rx)==ESP_OK);
+    rx.transport=SVC_TRANSFER_USB;rx.state=SVC_APPS_RECEIVE_DATA;rx.received=0;rx.total=4000000;
+    simulator_apps_receive_set(rx,(svc_apps_connection_t){.connected=true});advance(200,false);
+    advance(120100,false);CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_TIMEOUT)));
+    test_pointer_tap(233,374);advance(500,false);expect_page("apps");
     sim_apps_open_error=ESP_ERR_INVALID_STATE;
     open_add_card();advance(3500,false);expect_page("app_install");
     CHECK(has_text(lv_screen_active(),_(LV_I18N_APPS_UNAVAILABLE)));

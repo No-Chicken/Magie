@@ -43,7 +43,10 @@ bool svc_apps_rpc(svc_apps_request_t *r) {
         r->result = TINYRT_BUSY;
         return false;
     }
-    if (xSemaphoreTake(r->done, pdMS_TO_TICKS(30000)) != pdTRUE)
+    /* USB START includes sector-by-sector staging erase. The largest supported
+     * package can take well over 30 s; retain the normal budget for other RPCs. */
+    uint32_t timeout_ms=r->kind==CMD_BEGIN && svc_transfer_channel()==SVC_TRANSFER_USB?90000u:30000u;
+    if (xSemaphoreTake(r->done, pdMS_TO_TICKS(timeout_ms)) != pdTRUE)
         return false;
     return true;
 }
