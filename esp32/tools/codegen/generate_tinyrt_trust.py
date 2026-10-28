@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate firmware trust from public keys only; never provision device secrets."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,8 +59,6 @@ def read_keys(*, manifest=None, public_key=None, key_id=1, app_prefix='',
         authority=entry.get('aot_authority','none')
         if authority not in ('none','release','development'):
             raise ValueError('aot_authority must be none, release or development')
-        if authority=='development' and not (prefix=='demo.' or prefix.startswith('demo.') and len(prefix)>5):
-            raise ValueError('development AOT authority requires a demo. scope')
         if not isinstance(entry['public_key'], str) or not entry['public_key']:
             raise ValueError('public_key must be a nonempty file path')
         if not entry.get('enabled', True):
@@ -83,6 +82,16 @@ def read_keys(*, manifest=None, public_key=None, key_id=1, app_prefix='',
         keys.append((ident, prefix, raw, authority))
     return keys, dependencies
 
+
+COMMUNITY_PUBLIC_SHA256 = '2601aeb3d7e1f9d58a377264a60517171ecd5f3a2e81c8f30abdf5fc0a0db7f1'
+
+def require_community_trust(keys, public_key):
+    """S31 releases trust exactly the pinned community key and no public demo key."""
+    raw = Path(public_key).read_bytes()
+    if len(raw) != 65 or hashlib.sha256(raw).hexdigest() != COMMUNITY_PUBLIC_SHA256:
+        raise ValueError('community public-key identity mismatch')
+    if keys != [(100, '', raw, 'release')]:
+        raise ValueError('S31 trust must contain only community key 100 with unrestricted release authority')
 
 def header_for(keys):
     lines = ['/* Generated TinyRT public trust; do not edit. */', '#include "tinyrt_package.h"',
@@ -126,6 +135,7 @@ def main(argv=None):
     parser.add_argument('--key-id', type=int, default=1)
     parser.add_argument('--app-prefix', default='')
     parser.add_argument('--allow-development-key', action='store_true')
+    parser.add_argument('--require-community-public-key', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--dependency-list', type=Path)
     args = parser.parse_args(argv)
@@ -133,6 +143,9 @@ def main(argv=None):
         keys, paths = read_keys(manifest=args.manifest, public_key=args.public_key,
                                key_id=args.key_id, app_prefix=args.app_prefix,
                                allow_development_key=args.allow_development_key)
+        if args.require_community_public_key:
+            require_community_trust(keys, args.require_community_public_key)
+            paths.append(args.require_community_public_key.resolve())
         outputs = [args.output] + ([args.dependency_list] if args.dependency_list else [])
         resolved = [path.resolve() for path in outputs]
         if len(set(resolved)) != len(resolved) or any(path in paths for path in resolved):

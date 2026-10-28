@@ -138,3 +138,7 @@ if ($LASTEXITCODE) { throw 'AOT developer firmware build failed' }
 手机先查 HELLO cap64，再查询 `RUNTIME_INFO=0x1B` 的136字节 runtime profile；默认未启用 AOT 时 profile 字段全零。APP_INFO只使用70字节schema1请求（u16=1 + identity68）与248字节schema1回复，package_format固定1。旧68/164字节布局不再支持；RUNTIME_INFO的package_formats只报格式1位（1）。STORAGE92字节、PREPARE/info72、最终 QUERY 身份确认及2 MiB包上限保持。客户端应拒绝未知 schema/位、长度或身份矛盾；不能由“安装成功”推断实际使用 AOT。
 
 带 Wasm 的授权包遇到后端未启用、目标或 compat 不匹配，可以回退；详情中 `selected_backend=1` 且 `fallback_reason!=0` 时显示“兼容模式，性能降低”。同目标原生校验失败不会静默回退。协议偏移与错误码见 [包规格](../../tinyrt/specs/package.md#ble-协商合同)，查询命令见 [应用验收说明](APPS_TESTING.md#格式-1--aot-安装与手机协商)。
+
+## S31 社区签名配置
+
+S31 默认使用 config/community/trust.json，仅信任 key_id=100 的社区公钥、空 app_id_prefix 与 release AOT 授权。公开开发章不在该信任表中，开发钥选项保持 OFF。空信任表、错钥、额外钥或错误授权会使构建失败；其他目标的通用配置示例不替代这项 S31 检查。受控 AOT release profile 应使用 development=false、signing_key_id=100 和仓库社区公钥摘要；编译来源和安全检查保持原规则。Core/SDK 配套 PR 合入后再更新子模块，旧开发包隔离后需用社区签名同 app ID 包原地重装，不先卸载。

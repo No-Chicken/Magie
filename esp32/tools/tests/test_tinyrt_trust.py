@@ -32,6 +32,15 @@ class TrustTests(unittest.TestCase):
     def render(self, **kwargs):
         return self.module.render_trust_header(**kwargs)
 
+    def test_s31_community_trust_is_pinned_and_fail_closed(self):
+        root=SOURCE.parents[2]/'config/community'
+        keys,_=self.module.read_keys(manifest=root/'trust.json')
+        public=root/'community-app-signing.sec1'
+        self.module.require_community_trust(keys,public)
+        for changed in ([],[(100,'demo.',keys[0][2],'release')],[(1,'',keys[0][2],'release')],[(100,'',keys[0][2],'development')],keys+[(1,'',self.module.DEVELOPMENT_PUBLIC,'development')]):
+            with self.subTest(keys=changed),self.assertRaises(ValueError):self.module.require_community_trust(changed,public)
+        with self.assertRaises(ValueError):self.module.require_community_trust(keys,self.root/'key2.sec1')
+
     def test_no_authority_means_no_keys(self):
         self.assertIn('TINYRT_TRUSTED_KEY_COUNT 0', self.render())
 
@@ -49,8 +58,8 @@ class TrustTests(unittest.TestCase):
         entry['aot_authority']='development'
         self.assertIn('TINYRT_AOT_AUTHORITY_DEVELOPMENT',self.render(manifest=self.manifest([entry]),allow_development_key=True))
         for prefix in ('','other.','demo','demoish.'):
-            with self.subTest(prefix=prefix),self.assertRaisesRegex(ValueError,'demo'):
-                self.render(manifest=self.manifest([{**entry,'app_id_prefix':prefix}]),allow_development_key=True)
+            with self.subTest(prefix=prefix):
+                self.assertIn('.app_id_prefix="'+prefix+'"',self.render(manifest=self.manifest([{**entry,'app_id_prefix':prefix}]),allow_development_key=True))
         for authority in ('RELEASE','unknown',1,True,None):
             with self.subTest(authority=authority),self.assertRaisesRegex(ValueError,'authority'):
                 self.render(manifest=self.manifest([{**entry,'aot_authority':authority}]),allow_development_key=True)

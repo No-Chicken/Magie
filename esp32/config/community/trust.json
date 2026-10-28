@@ -1,0 +1,10 @@
+{
+  "keys": [
+    {
+      "key_id": 100,
+      "public_key": "community-app-signing.sec1",
+      "app_id_prefix": "",
+      "aot_authority": "release"
+    }
+  ]
+}

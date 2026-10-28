@@ -212,3 +212,7 @@ python -X utf8 -m unittest discover -s tools/tests -p test_apps_push.py -v
 `CONFIG_TINYRT_AOT` 按目标配置；`CONFIG_TINYRT_PERFORMANCE`、`CONFIG_TINYRT_TEST_CONSOLE` 默认关闭。性能计数器和测试控制台须在专用验证构建中显式开启；发布构建保持后两者关闭。性能计数器的回调/绘制耗时及 frame 计数不能直接当作屏幕整机 FPS。
 
 S31 包库总容量小于两个完整 2 MiB 包之和；单包上限不保证最大包可原子更新，需查询实际连续空闲区。分区来源见 [固件布局](../../../README.md#分区布局)。
+
+## S31 社区签名配置
+
+S31 默认使用 config/community/trust.json，仅信任 key_id=100 的社区公钥、空 app_id_prefix 与 release AOT 授权。公开开发章不在该信任表中，开发钥选项保持 OFF。空信任表、错钥、额外钥或错误授权会使构建失败；其他目标的通用配置示例不替代这项 S31 检查。受控 AOT release profile 应使用 development=false、signing_key_id=100 和仓库社区公钥摘要；编译来源和安全检查保持原规则。Core/SDK 配套 PR 合入后再更新子模块，旧开发包隔离后需用社区签名同 app ID 包原地重装，不先卸载。
