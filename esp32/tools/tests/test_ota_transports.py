@@ -150,7 +150,8 @@ class ProtocolTests(unittest.TestCase):
         usb.serial=Serial();usb.sequence=0;usb.decoder=FrameDecoder()
         with patch('ota_transport.time.monotonic',lambda: usb.serial.now):
             self.assertEqual(usb.request(1,b''),(0,0,32768,1))
-        self.assertEqual(usb.serial.frames,[encode_frame(1,1,b'')]*2)
+        # 等不到回复时先补一个 INFO 把可能卡住的回复推出来，超时后再原样重发。
+        self.assertEqual(usb.serial.frames,[encode_frame(1,1,b''),encode_frame(7,0x80000001,b''),encode_frame(1,1,b'')])
 
     def test_success_requires_matching_session_complete_length_and_state(self):
         for token,length,state in [(13,5,2),(12,4,2),(12,5,1)]:

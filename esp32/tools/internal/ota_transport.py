@@ -102,16 +102,25 @@ class USBTransport:
                 raise OSError('USB 返回非法写入长度')
             sent += written
             if written == 0: time.sleep(min(0.01, remaining))
+    # S31 的 USB Serial/JTAG 驱动有时把一条回复留在发送端，直到设备下一次写出才一起发出。
+    # 迟迟没有回复时补发一个无副作用的 INFO（不同序号）把它推出来；多出的 INFO 回复按序号忽略。
+    NUDGE_AFTER = 0.25
+
     def request_payload(self, kind, payload, *, timeout=None, attempts=3):
         self.sequence = (self.sequence + 1) & 0xffffffff
         frame = encode_frame(kind, self.sequence, payload)
         for attempt in range(attempts):
             self._send_frame(frame)
-            deadline = time.monotonic() + (timeout if timeout is not None else 45 if kind in (FINISH, MANAGEMENT, ERASE) else 12)
+            start = time.monotonic()
+            deadline = start + (timeout if timeout is not None else 45 if kind in (FINISH, MANAGEMENT, ERASE) else 12)
+            next_nudge = start + self.NUDGE_AFTER
             while time.monotonic() < deadline:
                 for rkind, seq, data in self.decoder.feed(self.serial.read(4096)):
                     if rkind == kind | 0x80 and seq == self.sequence:
                         return data
+                if time.monotonic() >= next_nudge:
+                    self._send_frame(encode_frame(INFO, (self.sequence - 0x80000000) & 0xffffffff, b''))
+                    next_nudge = time.monotonic() + 1.0
         raise TimeoutError('USB 确认超时，请核对设备处于对应的接收页')
 
     def request(self, kind, payload):
