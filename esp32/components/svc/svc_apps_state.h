@@ -17,7 +17,7 @@
  * snapshot、会话意图、input_queue、pad_queue、mobile_policy 通过 lock 保护；
  * disconnect_epoch、user_key_owned、pad_subscribed 和封面引用计数使用原子操作。
  * lock 只保护内存，不可在持锁时调用 guest、Flash 或 UI 事件。 */
-enum { CMD_MGMT = 1, CMD_BEGIN, CMD_WRITE, CMD_FINISH, CMD_ABORT, CMD_LAUNCH, CMD_TOUCH, CMD_UNINSTALL, CMD_COVER_LOAD, CMD_MOBILE_RESPONSE, CMD_TEST_MOTION };
+enum { CMD_MGMT = 1, CMD_BEGIN, CMD_WRITE, CMD_FINISH, CMD_ABORT, CMD_LAUNCH, CMD_TOUCH, CMD_UNINSTALL, CMD_COVER_LOAD, CMD_MOBILE_RESPONSE, CMD_MOTION_OVERRIDE };
 struct svc_apps_cover {
     atomic_uint refs;atomic_bool ready;
     tinyrt_package_id_t app;
@@ -56,9 +56,9 @@ extern tinyrt_app_info_t svc_apps_remote_prepared;
 extern uint32_t svc_apps_remote_deadline;
 extern uint32_t svc_apps_running_session, svc_apps_running_permissions;
 extern bool svc_apps_publish_pending;
-#if CONFIG_TINYRT_TEST_CONSOLE || CONFIG_EEBADGE_EEDB
-extern bool svc_apps_test_motion_enabled;
-extern int32_t svc_apps_test_motion_mg[3];
+#if CONFIG_EEBADGE_EEDB
+extern bool svc_apps_motion_override_enabled;
+extern int32_t svc_apps_motion_override_mg[3];
 #endif
 extern atomic_bool svc_apps_key_owned_flag;
 extern tinyrt_package_fallback_t svc_apps_running_fallback_reason;
@@ -66,8 +66,6 @@ extern svc_apps_input_queue_t svc_apps_input_queue;
 extern svc_apps_pad_queue_t svc_apps_pad_queue;
 extern atomic_bool svc_apps_pad_subscribed_flag;
 /* 手柄"入队到投递给 Guest"的时延，由 lock 保护。 */
-extern uint64_t svc_apps_pad_latency_sum_us;
-extern uint32_t svc_apps_pad_latency_max_us, svc_apps_pad_latency_count;
 
 uint32_t svc_apps_desired(void);
 

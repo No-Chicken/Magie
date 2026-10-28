@@ -24,7 +24,7 @@ static size_t used;
 static int64_t last_byte,frame_started,disconnected_since;
 static svc_ota_wire_t wire={.channel=SVC_TRANSFER_USB};
 static portMUX_TYPE init_lock=portMUX_INITIALIZER_UNLOCKED;
-#if !CONFIG_TINYRT_TEST_CONSOLE && !CONFIG_EEBADGE_EEDB
+#if !CONFIG_EEBADGE_EEDB
 static TaskHandle_t worker;
 #endif
 
@@ -38,14 +38,6 @@ static bool ensure_lock(void) {
     if(created) vSemaphoreDelete(created);
     return true;
 }
-/* 控制台读取也在所有权锁内，启用接收时不能吞掉帧的第一个字节。 */
-int svc_ota_usb_console_read(void *data,uint32_t length,uint32_t wait) {
-    if(!ensure_lock()) return 0;
-    xSemaphoreTake(lock,portMAX_DELAY);
-    int n=enabled?0:usb_serial_jtag_read_bytes(data,length,wait);
-    xSemaphoreGive(lock);return n;
-}
-
 /* 驱动一次入队整帧，日志不能插入帧内。不要持接收锁等待 stdio 全局锁。 */
 static void reply(uint8_t type,uint32_t sequence,const uint8_t *payload,size_t length) {
     uint8_t frame[HEADER_SIZE+4+254+4];
@@ -142,7 +134,8 @@ static void ingest_locked(const uint8_t *incoming,int n) {
     svc_transfer_expire();
     svc_ota_wire_expire(&wire);
 }
-bool svc_ota_usb_poll(void) {
+#if !CONFIG_EEBADGE_EEDB
+static bool receive_once(void) {
     if(!lock || !atomic_load(&enabled)) return false;
     xSemaphoreTake(lock,portMAX_DELAY);
     if(!enabled) {xSemaphoreGive(lock);return false;}
@@ -151,6 +144,7 @@ bool svc_ota_usb_poll(void) {
     xSemaphoreGive(lock);
     return true;
 }
+#endif
 bool svc_ota_usb_ingest(const uint8_t *data,int length) {
     if(!lock || !atomic_load(&enabled)) return false;
     xSemaphoreTake(lock,portMAX_DELAY);
@@ -159,10 +153,10 @@ bool svc_ota_usb_ingest(const uint8_t *data,int length) {
     xSemaphoreGive(lock);
     return owned;
 }
-#if !CONFIG_TINYRT_TEST_CONSOLE && !CONFIG_EEBADGE_EEDB
+#if !CONFIG_EEBADGE_EEDB
 static void receive_task(void *arg) {
     (void)arg;
-    for(;;) if(!svc_ota_usb_poll()) vTaskDelay(pdMS_TO_TICKS(20));
+    for(;;) if(!receive_once()) vTaskDelay(pdMS_TO_TICKS(20));
 }
 #endif
 esp_err_t svc_ota_usb_start(void) {
@@ -181,7 +175,7 @@ esp_err_t svc_ota_usb_start(void) {
     }
     svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
     enabled=true;
-#if !CONFIG_TINYRT_TEST_CONSOLE && !CONFIG_EEBADGE_EEDB
+#if !CONFIG_EEBADGE_EEDB
     /* FINISH 同步执行 RSA 验签，沿用 BLE host 已验证的 12 KiB 栈预算。 */
     if(!worker && xTaskCreate(receive_task,"ota_usb",12288,NULL,3,&worker)!=pdPASS) {
         enabled=false;err=ESP_ERR_NO_MEM;
@@ -194,7 +188,7 @@ esp_err_t svc_ota_usb_stop(void) {
     if(!lock) return ESP_OK;
     /* 先关轮询入口，避免接收任务在另一核反复抢回锁，饿死等待退出的 UI。 */
     atomic_store(&enabled,false);
-    /* 与 poll 共用锁：返回时已经没有正在写入的请求。 */
+    /* 与 receive_once 共用锁：返回时已经没有正在写入的请求。 */
     xSemaphoreTake(lock,portMAX_DELAY);
     enabled=false;svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
     free(buffer);buffer=NULL;

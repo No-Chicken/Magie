@@ -92,9 +92,9 @@ $trustManifest = (Resolve-Path 'path/to/trust.json').Path
 $aotBuild = Join-Path $repo 'tmp/tinyrt-aot-release-build'
 New-Item -ItemType Directory -Path $aotBuild -ErrorAction Stop | Out-Null
 $configLines = Get-Content -LiteralPath "$repo/esp32/sdkconfig" |
-    Where-Object { $_ -notmatch '^(CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE)=|# CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE) is not set$)' }
+    Where-Object { $_ -notmatch '^(CONFIG_TINYRT_(AOT|PERFORMANCE)=|# CONFIG_TINYRT_(AOT|PERFORMANCE) is not set$)' }
 Set-Content -LiteralPath "$aotBuild/sdkconfig" -Encoding utf8 `
-    -Value ($configLines + 'CONFIG_TINYRT_AOT=y' + '# CONFIG_TINYRT_PERFORMANCE is not set' + '# CONFIG_TINYRT_TEST_CONSOLE is not set')
+    -Value ($configLines + 'CONFIG_TINYRT_AOT=y' + '# CONFIG_TINYRT_PERFORMANCE is not set')
 & "$repo/esp32/tools/dev/idf.cmd" -B "$aotBuild" `
     -D "SDKCONFIG=$aotBuild/sdkconfig" `
     -D "TINYRT_AOT_PROVENANCE=$toolchain/provenance.json" `
@@ -122,9 +122,9 @@ $devTrust = (Resolve-Path 'path/to/development-trust.json').Path
 $devBuild = Join-Path $repo 'tmp/tinyrt-aot-devkit-build'
 New-Item -ItemType Directory -Path $devBuild -ErrorAction Stop | Out-Null
 $configLines = Get-Content -LiteralPath "$repo/esp32/sdkconfig" |
-    Where-Object { $_ -notmatch '^(CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE)=|# CONFIG_TINYRT_(AOT|PERFORMANCE|TEST_CONSOLE) is not set$)' }
+    Where-Object { $_ -notmatch '^(CONFIG_TINYRT_(AOT|PERFORMANCE)=|# CONFIG_TINYRT_(AOT|PERFORMANCE) is not set$)' }
 Set-Content -LiteralPath "$devBuild/sdkconfig" -Encoding utf8 `
-    -Value ($configLines + 'CONFIG_TINYRT_AOT=y' + '# CONFIG_TINYRT_PERFORMANCE is not set' + '# CONFIG_TINYRT_TEST_CONSOLE is not set')
+    -Value ($configLines + 'CONFIG_TINYRT_AOT=y' + '# CONFIG_TINYRT_PERFORMANCE is not set')
 & "$repo/esp32/tools/dev/idf.cmd" -B "$devBuild" `
     -D "SDKCONFIG=$devBuild/sdkconfig" -D "TINYRT_ROOT=$repo/esp32/tinyrt" `
     -D "TINYRT_AOT_PROVENANCE=$toolchain/provenance.json" `

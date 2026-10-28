@@ -119,10 +119,10 @@ void *svc_apps_worker(void *unused) {
                     if (r->session == svc_apps_running_session)
                         svc_apps_event_owner(1, r->x, r->y, 0);
                     break;
-#if CONFIG_TINYRT_TEST_CONSOLE || CONFIG_EEBADGE_EEDB
-                case CMD_TEST_MOTION:
-                    svc_apps_test_motion_enabled = r->length == sizeof(svc_apps_test_motion_mg);
-                    if (svc_apps_test_motion_enabled) memcpy(svc_apps_test_motion_mg, r->data, sizeof(svc_apps_test_motion_mg));
+#if CONFIG_EEBADGE_EEDB
+                case CMD_MOTION_OVERRIDE:
+                    svc_apps_motion_override_enabled = r->length == sizeof(svc_apps_motion_override_mg);
+                    if (svc_apps_motion_override_enabled) memcpy(svc_apps_motion_override_mg, r->data, sizeof(svc_apps_motion_override_mg));
                     break;
 #endif
                 case CMD_UNINSTALL:
@@ -183,11 +183,6 @@ void *svc_apps_worker(void *unused) {
             svc_apps_pad_t pad;
             xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
             bool available=svc_apps_pad_pop(&svc_apps_pad_queue,&pad);
-            if(available) {
-                uint32_t latency=(uint32_t)(esp_timer_get_time()-pad.queued_us);
-                svc_apps_pad_latency_sum_us+=latency;svc_apps_pad_latency_count++;
-                if(latency>svc_apps_pad_latency_max_us)svc_apps_pad_latency_max_us=latency;
-            }
             xSemaphoreGive(svc_apps_lock);
             if(!available)break;
             svc_apps_event_owner(8,(int32_t)pad.buttons,pad.sticks,pad.arg);
@@ -215,9 +210,9 @@ void *svc_apps_worker(void *unused) {
         if (svc_apps_running_session && (tinyrt_manager_input_events(svc_apps_manager)&128u) && t>=motion_deadline) {
             motion_deadline=t+34000;
             app_motion_t sample;
-#if CONFIG_TINYRT_TEST_CONSOLE || CONFIG_EEBADGE_EEDB
-            if (svc_apps_test_motion_enabled) {
-                svc_apps_event_owner(7,svc_apps_test_motion_mg[0],svc_apps_test_motion_mg[1],svc_apps_test_motion_mg[2]);
+#if CONFIG_EEBADGE_EEDB
+            if (svc_apps_motion_override_enabled) {
+                svc_apps_event_owner(7,svc_apps_motion_override_mg[0],svc_apps_motion_override_mg[1],svc_apps_motion_override_mg[2]);
             } else
 #endif
             if (app_snapshot_motion_get(&sample)==ESP_OK &&
@@ -278,12 +273,12 @@ esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out) {
     return ESP_OK;
 }
 
-#if CONFIG_TINYRT_TEST_CONSOLE || CONFIG_EEBADGE_EEDB
-esp_err_t svc_apps_test_motion(bool enabled,int32_t x,int32_t y,int32_t z) {
+#if CONFIG_EEBADGE_EEDB
+esp_err_t svc_apps_motion_override(bool enabled,int32_t x,int32_t y,int32_t z) {
     if (!svc_apps_queue || x < -16000 || x > 16000 || y < -16000 || y > 16000 || z < -16000 || z > 16000)
         return ESP_ERR_INVALID_ARG;
     int32_t values[3] = {x,y,z};
-    svc_apps_request_t *r = svc_apps_request_new(CMD_TEST_MOTION,values,enabled?sizeof(values):0,false);
+    svc_apps_request_t *r = svc_apps_request_new(CMD_MOTION_OVERRIDE,values,enabled?sizeof(values):0,false);
     if (!r) return ESP_ERR_NO_MEM;
     if (xQueueSend(svc_apps_queue,&r,0)!=pdTRUE) { svc_apps_release(r);return ESP_ERR_TIMEOUT; }
     return ESP_OK;

@@ -44,7 +44,6 @@ typedef enum {
          增删一个会让后面所有编号挪位），知道是哪一个也没用。
          由 svc_assets 在目录落盘之后投递。 */
     APP_EVT_ASSETS_CHANGED,
-    APP_EVT_TEST_APPS,          /*!< Development console only; int action, ignored by production UI. */
     APP_EVT_APP_FRAME_READY,    /*!< Coalesced wakeup; frame storage remains in app_frame. */
     APP_EVT_POWER_MODE_CHANGED, /*!< 无 payload；采集任务读取 svc_power 的模式快照。 */
 } app_event_id_t;

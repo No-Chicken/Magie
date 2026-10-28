@@ -14,8 +14,5 @@ void svc_ota_transport_connected(svc_transfer_channel_t channel, bool connected)
 
 esp_err_t svc_ota_usb_start(void);
 esp_err_t svc_ota_usb_stop(void);
-/* 开发控制台通过同一任务轮询 USB 接收器，防止竞争读取。 */
-bool svc_ota_usb_poll(void);
 /* 调试桥构建里由 EEDB 任务统一读 USB，再把同一批字节交给这里；返回接收窗口是否打开。 */
 bool svc_ota_usb_ingest(const uint8_t *data, int length);
-int svc_ota_usb_console_read(void *data, uint32_t length, uint32_t wait);

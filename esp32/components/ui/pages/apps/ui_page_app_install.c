@@ -215,15 +215,4 @@ static void notify(int id,const void *data)
         ui_apply_font(s_detail,UI_FONT_ROLE_CAPTION);poll(NULL);
     }
 }
-#if defined(CONFIG_TINYRT_TEST_CONSOLE) && CONFIG_TINYRT_TEST_CONSOLE
-/* 诊断构建也必须经过页面上的同一确认回调；不能直接清理 BLE 记录。 */
-esp_err_t ui_page_app_install_test_action(int which)
-{
-    if (!s_root || s_closing || s_repair_pending) return ESP_ERR_INVALID_STATE;
-    lv_obj_t *target=NULL;
-    if (which==0 && repair_available()) target=s_repair;
-    if (!target || lv_obj_has_flag(target,LV_OBJ_FLAG_HIDDEN)) return ESP_ERR_INVALID_STATE;
-    return lv_obj_send_event(target,LV_EVENT_CLICKED,NULL)==LV_RESULT_OK ? ESP_OK : ESP_FAIL;
-}
-#endif
 const lv_lib_pm_page_t ui_page_app_install={.name="app_install",.build=build,.destroy=destroy,.on_notify=notify};

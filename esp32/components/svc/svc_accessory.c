@@ -25,7 +25,7 @@ static const char *TAG = "svc_acc";
 #define ACC_TICK_MS 10u
 
 static TaskHandle_t s_task;
-static SemaphoreHandle_t s_lock;   /* 保护 s_host / s_rx，供测试控制台读统计 */
+static SemaphoreHandle_t s_lock;   /* 保护 s_host / s_rx，供 EEDB status 读统计 */
 static acc_host_t s_host;
 static acc_uart_rx_t s_rx;
 
@@ -61,7 +61,7 @@ static void on_gamepad(void *ctx, const acc_gamepad_t *pad, bool connected)
 static void on_home(void *ctx)
 {
     (void)ctx;
-    /* 与测试控制台 BACK 相同的路径；没有子应用在运行时忽略（v1 不做界面导航）。 */
+    /* 停止当前子应用；没有子应用在运行时忽略（v1 不做界面导航）。 */
     svc_apps_status_t status;
     if (svc_apps_status_get(&status) != ESP_OK || status.state != SVC_APPS_RUNNING) return;
     (void)app_event_post(svc_apps_user_key_owned() ? APP_EVT_BUTTON_LONG : APP_EVT_BUTTON_SHORT, NULL, 0);

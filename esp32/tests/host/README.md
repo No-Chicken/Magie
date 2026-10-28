@@ -33,7 +33,7 @@ ctest --test-dir build/host-tests --output-on-failure -R service_session_review
 | 目录 | 内容 |
 |---|---|
 | `ui/` | 真实 LVGL 界面、像素与字体回归，截图预览脚本 |
-| `svc/` | 设置、升级、素材、电源、应用会话与协议、测试控制台 |
+| `svc/` | 设置、升级、素材、电源、应用会话与协议 |
 | `ble/` | 管理命令、停止、配对与传输生命周期 |
 | `bsp/` | direct buffer 与音频初始化清理 |
 | `acc_proto/` | pogo 外设协议：测试向量、COBS 边界、坏帧、随机字节流、双方状态机与断联场景 |

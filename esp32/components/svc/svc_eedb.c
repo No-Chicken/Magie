@@ -42,8 +42,6 @@ static const char *TAG = "eedb";
 #define KEY_GAP_MS      100
 #define KEY_LONG_MS     1300    /* 长于 app_button 的 1000 ms 长按阈值 */
 
-esp_err_t svc_apps_test_motion(bool enabled, int32_t x, int32_t y, int32_t z);
-
 static int32_t s_width, s_height;
 static svc_eedb_rx_t s_rx;
 static uint8_t s_tx[SVC_EEDB_FRAME_MAX];
@@ -150,7 +148,7 @@ static uint16_t do_gamepad(const uint8_t *p)
 static uint16_t do_motion(const uint8_t *p)
 {
     if (p[0] > 1) return SVC_EEDB_BAD_ARG;
-    if (svc_apps_test_motion(p[0], geti16(p + 1), geti16(p + 3), geti16(p + 5)) != ESP_OK) return SVC_EEDB_BAD_ARG;
+    if (svc_apps_motion_override(p[0], geti16(p + 1), geti16(p + 3), geti16(p + 5)) != ESP_OK) return SVC_EEDB_BAD_ARG;
     s_motion_on = p[0];
     return SVC_EEDB_OK;
 }
@@ -365,7 +363,7 @@ static void housekeeping(void)
     for (int i = 0; i < BSP_BUTTON_COUNT; i++)
         if (s_key_down[i]) { bsp_button_inject((bsp_button_id_t)i, false); s_key_down[i] = false; }
     if (s_pad_on && svc_apps_gamepad(0, 0, 0) == ESP_OK) s_pad_on = false;
-    if (s_motion_on && svc_apps_test_motion(false, 0, 0, 0) == ESP_OK) s_motion_on = false;
+    if (s_motion_on && svc_apps_motion_override(false, 0, 0, 0) == ESP_OK) s_motion_on = false;
 }
 
 static void eedb_task(void *arg)

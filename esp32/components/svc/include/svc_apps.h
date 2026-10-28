@@ -1,6 +1,7 @@
 #pragma once
 #include "svc_transfer.h"
 #include "esp_err.h"
+#include "sdkconfig.h"
 #include "tinyrt_runtime.h"
 #include <stdbool.h>
 typedef enum {SVC_APPS_DISABLED=0,SVC_APPS_READY,SVC_APPS_STARTING,SVC_APPS_RUNNING,SVC_APPS_INSTALLING,SVC_APPS_FAILED} svc_apps_state_t;
@@ -58,7 +59,10 @@ bool svc_apps_user_key_owned(void);
  * when a later app subscribes. Buttons held across an app switch stay masked until released. */
 esp_err_t svc_apps_gamepad(uint32_t buttons,int32_t sticks,int32_t triggers_flags);
 /* Queue-to-Guest delivery latency since boot, for bench diagnostics. */
-esp_err_t svc_apps_gamepad_latency_get(uint32_t *avg_us,uint32_t *max_us);
+#if CONFIG_EEBADGE_EEDB
+/* Development firmware only: replace IMU samples sent to MOTION subscribers (mg, +/-16000). */
+esp_err_t svc_apps_motion_override(bool enabled,int32_t x,int32_t y,int32_t z);
+#endif
 esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after_sequence,tinyrt_frame_t *,uint32_t *sequence);
 typedef struct app_frame_lease app_frame_lease_t;
 esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after_sequence,app_frame_lease_t *);

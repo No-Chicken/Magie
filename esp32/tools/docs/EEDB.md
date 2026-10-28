@@ -26,7 +26,6 @@ EEDB（EEBadge Debug Bridge）让电脑通过一根 USB 线操作吧唧，类似
 - `flash_all.py` / `ota.py` 推送前读镜像版本号：不带 `--dev` 时拒绝 `-dev` 镜像，带 `--dev` 时拒绝发布镜像。
 - 设备 INFO JSON 带 `"eedb":true`，手机端与 `ota.py --info` 能识别开发设备。
 - 工具测试 `tools/tests/test_eedb_proto.py` 检查发布默认配置里没有打开 EEDB。
-- EEDB 与旧的测试控制台 `CONFIG_TINYRT_TEST_CONSOLE` 互斥（两者都要读 USB）。
 
 只支持 S31 V2。
 

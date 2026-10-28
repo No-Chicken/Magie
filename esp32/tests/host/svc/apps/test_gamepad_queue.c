@@ -4,7 +4,7 @@
 #include <string.h>
 #define CHECK(x) do{if(!(x)){printf("FAIL %d %s\n",__LINE__,#x);exit(1);}}while(0)
 static svc_apps_pad_t pad(uint32_t buttons,int32_t sticks,bool connected){
- svc_apps_pad_t e={buttons,sticks,connected?SVC_APPS_PAD_CONNECTED:0,0};return e;
+ svc_apps_pad_t e={buttons,sticks,connected?SVC_APPS_PAD_CONNECTED:0};return e;
 }
 int main(void){
  svc_apps_pad_queue_t q;memset(&q,0,sizeof(q));svc_apps_pad_t e,s;

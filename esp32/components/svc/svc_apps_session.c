@@ -3,7 +3,6 @@
 #include "app_perf.h"
 #include "app_bridge.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "svc_apps_recovery.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -258,11 +257,6 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
         (kind == 2 && !(svc_apps_running_permissions & TINYRT_PERMISSION_CLOCK)))
         return;
     if (kind>=3 && !(tinyrt_manager_input_events(svc_apps_manager)&(1u<<kind)))return;
-#if CONFIG_TINYRT_TEST_CONSOLE
-    if (kind != 2 && kind != 7)
-        ESP_LOGI("APP_INPUT", "deliver session=%lu kind=%ld x=%ld y=%ld",
-                 (unsigned long)svc_apps_running_session, (long)kind, (long)x, (long)y);
-#endif
     uint32_t session = svc_apps_running_session;
     int64_t callback_started = app_perf_now();
     tinyrt_status_t e = tinyrt_manager_event(svc_apps_manager, kind, x, y, arg, svc_apps_work_frame);
@@ -393,10 +387,6 @@ esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y) {
     wake=empty&&svc_apps_input_queue.count!=0;
     xSemaphoreGive(svc_apps_lock);
     if(wake){svc_apps_request_t *signal=NULL;(void)xQueueSend(svc_apps_queue,&signal,0);}
-#if CONFIG_TINYRT_TEST_CONSOLE
-    ESP_LOGI("APP_INPUT", "pointer session=%lu kind=%ld x=%ld y=%ld result=%d",
-             (unsigned long)session, (long)kind, (long)x, (long)y, result);
-#endif
     return result;
 }
 
@@ -406,7 +396,7 @@ esp_err_t svc_apps_gamepad(uint32_t buttons,int32_t sticks,int32_t triggers_flag
     if(!svc_apps_lock)return ESP_ERR_INVALID_STATE;
     /* HOME 与保留位由外设服务剥离；flags 目前只有 CONNECTED。 */
     if((buttons&0x00FF0000u)||((uint32_t)triggers_flags>>17))return ESP_ERR_INVALID_ARG;
-    const svc_apps_pad_t e={buttons,sticks,triggers_flags,esp_timer_get_time()};
+    const svc_apps_pad_t e={buttons,sticks,triggers_flags};
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
     bool empty=svc_apps_pad_queue.count==0;
     bool subscribed=atomic_load(&svc_apps_pad_subscribed_flag);
@@ -414,15 +404,6 @@ esp_err_t svc_apps_gamepad(uint32_t buttons,int32_t sticks,int32_t triggers_flag
     bool wake=empty&&svc_apps_pad_queue.count!=0;
     xSemaphoreGive(svc_apps_lock);
     if(wake){svc_apps_request_t *signal=NULL;(void)xQueueSend(svc_apps_queue,&signal,0);}
-    return ESP_OK;
-}
-
-esp_err_t svc_apps_gamepad_latency_get(uint32_t *avg_us,uint32_t *max_us) {
-    if(!svc_apps_lock||!avg_us||!max_us)return ESP_ERR_INVALID_ARG;
-    xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
-    *avg_us=svc_apps_pad_latency_count?(uint32_t)(svc_apps_pad_latency_sum_us/svc_apps_pad_latency_count):0;
-    *max_us=svc_apps_pad_latency_max_us;
-    xSemaphoreGive(svc_apps_lock);
     return ESP_OK;
 }
 

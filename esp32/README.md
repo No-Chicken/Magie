@@ -139,7 +139,7 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 - **命名**：`bsp_*` 板级 API；`svc_*` 服务；`app_*` / `task_*` 业务层；`ui_page_*` / `ui_menu_*` 页面；`lv_lib_*` 自研 LVGL 工具库（不用裸 `lv_`，避免误认作官方 API）。
 - **不写预留代码**：没有调用方的接口、开关和通道不进主线；需要时再加，删掉的东西查 Git 历史。
-- **开发选项**：`CONFIG_TINYRT_TEST_CONSOLE`（USB 测试控制台）与 `CONFIG_TINYRT_PERFORMANCE`（性能计数）默认关闭，产品构建不含。
+- **开发选项**：EEDB USB 调试桥（`CONFIG_EEBADGE_EEDB`）只编进开发固件，见 [tools/docs/EEDB.md](tools/docs/EEDB.md)；`CONFIG_TINYRT_PERFORMANCE`（性能计数）默认关闭。产品构建两者都不含。
 - **文档**：说明当前行为与约束，不写过程记录。计划、实验与验收报告放本地 `docs/superpowers/`、`docs/plans/`、`docs/reports/`（已忽略），结论落到代码注释或本文档。
 - **i18n**：唯一数据源是 [strings.csv](components/ui/i18n/strings.csv)，构建时生成 `common/lv_i18n.h/.c`（不提交）；改词条后 18/24/28/36/48 五个字号的 CJK 字体子集须同批重新生成，步骤见 [tools/codegen/generate_ui_fonts.ps1](tools/codegen/generate_ui_fonts.ps1)。
 - **测试**：改 UI / 服务后运行 `tests\host\run.cmd`；Python 工具测试 `python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"`。主机测试通过不代表板上验证完成。

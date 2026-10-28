@@ -255,13 +255,6 @@ static void cancel_cb(lv_event_t *e)
     }
 }
 
-#if CONFIG_TINYRT_TEST_CONSOLE
-void ui_menu_transfer_test_cancel(void)
-{
-    if (s_action) lv_obj_send_event(s_action, LV_EVENT_CLICKED, NULL);
-}
-#endif
-
 static void pair_deferred(void *unused)
 {
     (void)unused;

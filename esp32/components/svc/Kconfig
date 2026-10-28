@@ -10,7 +10,6 @@ config TINYRT_AOT
 config EEBADGE_EEDB
     bool "Enable EEDB USB debug bridge (development builds only)"
     default n
-    depends on !TINYRT_TEST_CONSOLE
     help
         Lets a PC tap, swipe, press keys, inject gamepad/motion input, capture the
         screen and start apps over USB Serial/JTAG. Only the development profile
@@ -29,11 +28,4 @@ config TINYRT_REQUIRE_AOT
     help
         Reject application startup instead of silently executing Wasm when its
         AOT target/profile does not match this firmware.
-config TINYRT_TEST_CONSOLE
-    bool "Enable local USB test console (development only)"
-    default n
-    help
-        Allows USB commands to open the physical pairing window and simulate
-        touch input for automated bench tests. Never enable in release builds.
-        BLE still requires Secure Connections with passkey authentication.
 endmenu

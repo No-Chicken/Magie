@@ -27,9 +27,6 @@ bool ui_page_home_is_locked(void);
 bool ui_page_home_lock(void);
 /* Reopen the app hall inside the same vertical drawer after a guest exits. */
 void ui_page_home_open_app_hall(void);
-#if CONFIG_TINYRT_TEST_CONSOLE
-void ui_page_home_test_transfer(int action);
-#endif
 
 #ifdef __cplusplus
 }

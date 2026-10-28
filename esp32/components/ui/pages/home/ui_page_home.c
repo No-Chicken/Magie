@@ -411,17 +411,6 @@ static void open_settings(void)
     lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_BOTTOM, true);
 }
 
-#if CONFIG_TINYRT_TEST_CONSOLE
-/* 在 LVGL 任务执行，复用真实快捷入口和取消按钮的回调。 */
-void ui_page_home_test_transfer(int action)
-{
-    if (!s_sheet) return;
-    if (action == 0) lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_TOP, true);
-    else if (action == 1) open_settings();
-    else if (action == 2) ui_menu_transfer_test_cancel();
-}
-#endif
-
 static void build(lv_obj_t *screen)
 {
     s_screen = screen;

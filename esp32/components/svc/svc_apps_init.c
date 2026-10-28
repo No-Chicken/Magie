@@ -12,9 +12,6 @@
 #include "tinyrt_aot_profile.h"
 #include <pthread.h>
 
-#if CONFIG_TINYRT_TEST_CONSOLE
-void svc_apps_test_start(void);
-#endif
 
 static const char *TAG = "svc_apps";
 
@@ -165,10 +162,6 @@ esp_err_t svc_apps_init(int32_t width, int32_t height) {
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "BLE init failed: %s", esp_err_to_name(err));
     }
-#if CONFIG_TINYRT_TEST_CONSOLE
-    if (err == ESP_OK)
-        svc_apps_test_start();
-#endif
     return err;
 
 fail_resources:

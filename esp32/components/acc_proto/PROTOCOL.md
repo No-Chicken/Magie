@@ -212,7 +212,7 @@ ACTIVE 中：
 
 ![事件映射](img/fig6-guest-event.png)
 
-测试控制台（`CONFIG_TINYRT_TEST_CONSOLE`）：`APP_TEST_PAD <buttons_hex> <lx> <ly> <rx> <ry> <lt> <rt>` 注入一次已连接的手柄状态，`APP_TEST_PAD off` 注入断开，`APP_TEST_ACC_STATS` 输出链路计数和"入队到投递给子应用"的平均 / 最大时延。
+开发固件可用 EEDB 的 `pad` / `keypad` 注入手柄状态，走与 pogo 手柄相同的 `svc_apps_gamepad()`；链路计数在 EEDB `status` 的 `accessory` 字段里，见 [tools/docs/EEDB.md](../../tools/docs/EEDB.md)。
 
 ## 7. v1 不做的事
 

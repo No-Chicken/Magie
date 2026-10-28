@@ -23,7 +23,6 @@
 #include "svc_settings.h"
 #include "svc_ota.h"
 #include "svc_assets.h"
-#include "svc_power.h"
 #include "bsp_display.h"
 #include "esp_log.h"
 #include "lvgl.h"
@@ -42,11 +41,6 @@ static bool s_usb_present = false;
 static app_charging_t s_pending_charge;
 static bool s_charge_pending;
 static uint32_t s_last_idle_exemption;
-#if CONFIG_TINYRT_TEST_CONSOLE
-static int s_test_apps_action = -1;
-extern void ui_menu_apps_test_action(bool adding);
-extern esp_err_t ui_page_app_install_test_action(int action);
-#endif
 
 static bool ui_app_session_active(const char *curr)
 {
@@ -134,33 +128,6 @@ void ui_poll_timer(lv_timer_t *t)
     /* 切屏时保留 pending，不能吞掉拔线边沿；动画结束后再处理最新状态。
        充电事件引发的 build/destroy 在本定时器的 LVGL 栈上执行。 */
     if (lv_display_get_screen_loading(NULL)) return;
-#if CONFIG_TINYRT_TEST_CONSOLE
-    if (s_test_apps_action >= 0) {
-        int action = s_test_apps_action;
-        s_test_apps_action = -1;
-        lv_display_trigger_activity(NULL);
-        if (action >= 15) {
-            if (action == 15) {
-                if (!ui_app_session_active(lv_lib_pm_current()) && !ui_menu_host_busy()) {
-                    if (strcmp(lv_lib_pm_current(), "home")) lv_lib_pm_goto_dir("home", LV_LIB_PM_DIR_NONE);
-                    (void)ui_page_home_lock();
-                }
-            } else if (action == 16 && ui_page_home_is_locked()) ui_input_key(UI_NOTIFY_KEY_LONG);
-            ESP_LOGI(TAG, "POWER_TEST locked=%d low=%d timeout=%d page=%s",
-                     ui_page_home_is_locked(), svc_power_low_power_get(),
-                     svc_settings_lock_timeout_get(), lv_lib_pm_current());
-        }
-        else if (action == 0) lv_lib_pm_goto("apps");
-        else if (action == 1 || action == 2) ui_menu_apps_test_action(action == 1);
-        else if (action == 4)
-            ESP_LOGI(TAG, "APP_TEST REPAIR action=%d err=%d", action - 4,
-                     ui_page_app_install_test_action(action - 4));
-        else if (action == 7) lv_lib_pm_goto("home");
-        else if (action >= 8 && action <= 10) ui_page_home_test_transfer(action - 8);
-        ESP_LOGI(TAG, "APP_TEST UI action=%d page=%s", action, lv_lib_pm_current());
-        return;
-    }
-#endif
     if (!ui_menu_apps_modal_active()) ui_apps_mobile_dialog_poll();
     ui_apply_charging();
     if (!lv_display_get_screen_loading(NULL) && !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active()) ui_page_apps_poll();
@@ -206,15 +173,6 @@ static void on_app_event(void *arg, esp_event_base_t base,
             bsp_display_unlock();
         }
         return;
-#if CONFIG_TINYRT_TEST_CONSOLE
-    case APP_EVT_TEST_APPS:
-        if (data && bsp_display_lock(0xFFFFFFFF) == ESP_OK) {
-            int action = *(const int *)data;
-            if (action >= 0 && action <= 17) s_test_apps_action = action;
-            bsp_display_unlock();
-        }
-        return;
-#endif
     case APP_EVT_LANG_CHANGED:
         notify_id = UI_NOTIFY_LANG_CHANGED;
         break;

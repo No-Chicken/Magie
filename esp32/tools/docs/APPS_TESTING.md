@@ -195,7 +195,7 @@ KV 变化先留在实例 RAM，普通保存尝试按 manager 全局五秒合并�
 
 公钥路径相对于清单；`acme.` 只允许非空后代，例如 `acme.timer`，不匹配 `acmeevil.timer`。无末尾点时为精确 app ID；空字符串仅用于统一发行者的全域权限。重叠范围意味着显式允许对应钥更新同一 ID，换钥前应评估旧包与存档。`enabled:false` 从固件信任表排除该钥；吊销通过宿主固件配置交付，尚无在线信任更新服务。
 
-公开开发钥需要额外显式配置 `TINYRT_ALLOW_DEVELOPMENT_KEY=ON`，适合测试设备。量产须使用受控私钥签名并关闭此选项及 `CONFIG_TINYRT_TEST_CONSOLE`。信任生成器会校验重复 key ID、公钥曲线和范围字符；它不生成或管理正式私钥。使用新增信任工具测试时需要 SDK 的 `cryptography` 依赖；仅发送已有包仍只需要 Bleak。
+公开开发钥需要额外显式配置 `TINYRT_ALLOW_DEVELOPMENT_KEY=ON`，适合测试设备。量产须使用受控私钥签名并关闭此选项。信任生成器会校验重复 key ID、公钥曲线和范围字符；它不生成或管理正式私钥。使用新增信任工具测试时需要 SDK 的 `cryptography` 依赖；仅发送已有包仍只需要 Bleak。
 
 每条信任记录还可设置 `aot_authority`：省略或 `none` 仅允许 Wasm；`release` 授权受控发布者；`development` 仅用于显式开启且限制 `demo.` 的开发 AOT。PUBLIC 演示私钥人人可用，不能证明“官方发布者”，生成器即使允许该公钥，也拒绝赋予它 `release`。AOT 固件 profile、CMake 变量和公钥轮换见 [固件配置](TINYRT_DEVELOPER_RELEASE.md#aot-固件-profile-与构建变量)。
 
@@ -207,8 +207,8 @@ python -X utf8 -m unittest discover -s tools/tests -p test_apps_push.py -v
 
 真实 LVGL 测试覆盖中央卡片滑动与点击、加号、配对码、进度/验包/成功/失败、停止失败重试、超时、充电不抢页、返回及反复重进。`tests/host/svc/apps` 覆盖包专用接收窗口与服务所有权；`tests/host/ble` 的 BLE stop 测试覆盖 host 停止失败和 deinit 失败后的清理重试。主机测试替换射频/存储服务，不代表硬件验收。
 
-板测使用真实 `apps_push.py` 进程与 Windows BLE。开发固件可开启 `CONFIG_TINYRT_TEST_CONSOLE`：`APP_TEST_HALL/ADD/OPEN` 将动作交给 LVGL 任务，`ADD/OPEN` 执行与按钮相同的回调；`APP_TEST_UI/STATUS/FRAME` 用于观察。串口仅用于测试导航和日志，应用字节走真实蓝牙；这不等于人工手指触摸或摄像头屏幕验收。生产默认关闭该控制台。
+板测使用真实 `apps_push.py` 进程与 Windows BLE。开发固件可用 [EEDB](EEDB.md) 注入触摸和按键导航、截屏与读控件树，应用字节仍走真实蓝牙；这不等于人工手指触摸或摄像头屏幕验收。发布固件不含 EEDB。
 
-`CONFIG_TINYRT_AOT` 按目标配置；`CONFIG_TINYRT_PERFORMANCE`、`CONFIG_TINYRT_TEST_CONSOLE` 默认关闭。性能计数器和测试控制台须在专用验证构建中显式开启；发布构建保持后两者关闭。性能计数器的回调/绘制耗时及 frame 计数不能直接当作屏幕整机 FPS。
+`CONFIG_TINYRT_AOT` 按目标配置；`CONFIG_TINYRT_PERFORMANCE` 默认关闭，须在专用验证构建中显式开启；发布构建保持关闭。性能计数器的回调/绘制耗时及 frame 计数不能直接当作屏幕整机 FPS。
 
 S31 包库总容量小于两个完整 2 MiB 包之和；单包上限不保证最大包可原子更新，需查询实际连续空闲区。分区来源见 [固件布局](../../../README.md#分区布局)。

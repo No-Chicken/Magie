@@ -174,7 +174,6 @@ add_subdirectory(bsp)
 add_subdirectory(ble)
 add_subdirectory(acc_proto)
 add_subdirectory(eedb)
-add_subdirectory(svc/bench)
 add_executable(ui_tests
     "${SIMULATOR_COVER}"
     ${HOST_UI}/test_ui.c

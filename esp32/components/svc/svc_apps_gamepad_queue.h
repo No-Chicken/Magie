@@ -7,7 +7,6 @@
 typedef struct {
     uint32_t buttons;
     int32_t sticks, arg;   /* sticks=LX|LY<<8|RX<<16|RY<<24，arg=LT|RT<<8|flags<<16 */
-    int64_t queued_us;
 } svc_apps_pad_t;
 typedef struct {
     svc_apps_pad_t events[8];

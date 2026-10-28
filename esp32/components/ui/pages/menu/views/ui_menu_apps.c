@@ -265,14 +265,6 @@ static void pointer(lv_event_t *e)
         s_pressed=false;
     }
 }
-#if CONFIG_TINYRT_TEST_CONSOLE
-void ui_menu_apps_test_action(bool adding)
-{
-    if(!s_parent)return;
-    if(adding)lv_lib_pm_push("app_install");
-    else if(s_selected<app_count()){uint32_t session;svc_apps_launch(&s_catalog->apps[s_selected].app.id,&session);}
-}
-#endif
 static void draw_confirmation(void)
 {
     lv_i18n_key_t detail=s_deleting?LV_I18N_APPS_DELETING:
