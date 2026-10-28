@@ -6,8 +6,8 @@ if(CONFIG_EEBADGE_TOUCH_CST820)
 endif()
 
 idf_component_register(
-    # One file per peripheral, plus bsp_i2c.c for the bus they share.
-    SRCS "bsp_i2c.c" "bsp_display.c" "bsp_display_direct.c" "bsp_button.c" "bsp_pmic.cpp" "bsp_audio.c" "bsp_audio_codec.c"
+    # One file per peripheral, plus bsp_i2c.c / bsp_gpio_isr.c for the bus and ISR service they share.
+    SRCS "bsp_i2c.c" "bsp_gpio_isr.c" "bsp_display.c" "bsp_display_direct.c" "bsp_button.c" "bsp_pmic.cpp" "bsp_audio.c" "bsp_audio_codec.c"
          "bsp_rtc.c" "bsp_imu.c" "bsp_app_storage.c" "bsp_power.c" "bsp_haptic.c" "bsp_acc_port.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "." "boards"

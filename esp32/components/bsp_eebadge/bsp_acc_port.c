@@ -1,4 +1,5 @@
 #include "bsp_acc_port.h"
+#include "bsp_private.h"
 #include "boards/board_select.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -41,11 +42,7 @@ esp_err_t bsp_acc_port_init(uint32_t baud, bsp_acc_port_edge_cb_t on_rise, void 
     if (err == ESP_OK) err = gpio_set_pull_mode(BOARD_ACC_RX, GPIO_PULLDOWN_ONLY);
     if (err == ESP_OK) err = gpio_set_intr_type(BOARD_ACC_RX, GPIO_INTR_POSEDGE);
     if (err == ESP_OK) err = gpio_intr_disable(BOARD_ACC_RX);
-    if (err == ESP_OK) {
-        /* PMIC IRQ 可能已经装过 ISR 服务，那不是错误。 */
-        err = gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
-        if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;
-    }
+    if (err == ESP_OK) err = bsp_priv_gpio_isr_init();
     if (err == ESP_OK) err = gpio_isr_handler_add(BOARD_ACC_RX, rx_rise_isr, NULL);
     if (err != ESP_OK) {
         (void)uart_driver_delete(BOARD_ACC_UART_NUM);

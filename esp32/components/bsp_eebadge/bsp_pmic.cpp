@@ -306,11 +306,7 @@ extern "C" esp_err_t bsp_pmic_irq_enable(uint32_t mask, bsp_pmic_irq_cb_t cb, vo
     io.intr_type    = GPIO_INTR_NEGEDGE;
     ESP_RETURN_ON_ERROR(gpio_config(&io), TAG, "irq gpio config failed");
 
-    /* 别的地方可能已经装过 ISR 服务了，那不是错误。 */
-    esp_err_t err = gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_RETURN_ON_ERROR(err, TAG, "isr service install failed");
-    }
+    ESP_RETURN_ON_ERROR(bsp_priv_gpio_isr_init(), TAG, "isr service install failed");
     ESP_RETURN_ON_ERROR(gpio_isr_handler_add(BOARD_PMIC_IRQ_GPIO, pmic_irq_isr, NULL),
                         TAG, "irq handler add failed");
 

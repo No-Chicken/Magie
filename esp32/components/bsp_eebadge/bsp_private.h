@@ -19,6 +19,9 @@ i2c_master_bus_handle_t bsp_priv_i2c_bus(void);
 /** @brief 如果共用 I2C 总线还没起来就把它拉起来。 */
 esp_err_t bsp_priv_i2c_init(void);
 
+/** @brief 共用的 GPIO ISR 服务（IRAM 标志），只安装一次；可重复调用。 */
+esp_err_t bsp_priv_gpio_isr_init(void);
+
 #ifdef __cplusplus
 }
 #endif
