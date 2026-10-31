@@ -1,11 +1,9 @@
 /*
- * ui_page_charge —— 插上 USB 时的充电屏。
+ * ui_page_charge —— 空闲时的充电展示页。
  *
- * 环形进度条 + 中心一个呼吸的大闪电，没有文字也没有按钮：电量靠环的长度和颜色
- * （红/黄/绿三档）表达，充电与否靠闪电动不动表达。左右滑退出，和主页换壁纸同一套
- * 手势语言。
- *
- * 统一经 enter/back 进入退出：插线返回原页面，空闲超时则返回主页并清空返回栈。
+ * 充电中空闲 15 秒后进入，只有边缘电量环和中间的闪电，没有文字也没有按钮。电量靠
+ * 环的长度和颜色表达，充电中闪电呼吸、脉冲流过，充满后全部静止。30 秒无操作变暗，
+ * 10 分钟后全黑，触摸唤醒；期间不自动锁屏。左右滑或拔线退出，回主页并清空返回栈。
  */
 #pragma once
 
@@ -19,12 +17,10 @@ extern "C" {
 
 extern const lv_lib_pm_page_t ui_page_charge;
 
-/** 在 LVGL 上下文进入充电页；idle=true 表示空闲超时，false 表示插线。
- *  当前已是充电页则无操作，保留最初进入原因。 */
-esp_err_t ui_page_charge_enter(bool idle);
+/** 在 LVGL 上下文进入充电页；当前已是充电页则无操作。 */
+esp_err_t ui_page_charge_enter(void);
 
-/** 在 LVGL 上下文退出当前充电页；非充电页无操作。
- *  KEY / 手势 / 拔线共用，按进入原因选择回 Home 清栈或返回原页。 */
+/** 在 LVGL 上下文退出当前充电页；非充电页无操作。KEY / 手势 / 拔线共用。 */
 void ui_page_charge_back(lv_lib_pm_dir_t dir);
 
 /**
@@ -37,10 +33,10 @@ void ui_page_charge_set_battery(int32_t percent);
 /**
  * @brief 更新充电状态。由 ui.c 的 APP_EVT_CHARGING_CHANGED 分支调用。
  *
- * charging 为假但线还插着 = 充满了，此时停掉呼吸动画让闪电定住 —— 这是页面上
- * 唯一区分「正在充」和「充满了」的信号。
+ * charging 决定闪电是否呼吸、脉冲是否流动；full 决定环是否整圈绿色。
+ * 两者都假（过温、故障停充）时保持当前电量，动效停住。
  */
-void ui_page_charge_set_charging(bool charging);
+void ui_page_charge_set_charging(bool charging, bool full);
 
 #ifdef __cplusplus
 }

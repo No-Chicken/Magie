@@ -555,7 +555,7 @@ void test_apps_idle_charge(void)
     for(unsigned origin=0;origin<2;origin++) {
         /* USB has already been present and LVGL has been idle before BLE launch. */
         test_dispatch_charger(true,true);
-        advance(300,false);
+        advance(17000,true);advance(300,false);
         expect_page("charge");
         if (origin) CHECK(test_goto_without_animation("home")==ESP_OK);
         advance(16000,false);
@@ -639,16 +639,17 @@ void test_apps_idle_charge(void)
     CHECK(simulator_apps_stop_count()==failed_stops);
     test_dispatch_charger(false,false);advance(300,false);expect_page("home");
     CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
-    test_dispatch_charger(true,true);expect_page("charge");
+    test_dispatch_charger(true,true);expect_page("apps");advance(17000,true);expect_page("charge");
     svc_apps_stop(failed_session);advance(300,false);
-    test_dispatch_charger(false,false);advance(300,false);expect_page("apps");
+    test_dispatch_charger(false,false);advance(300,false);expect_page("home");
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300,false);
     /* Stop during READY also clears the reservation before worker execution. */
     CHECK(svc_apps_launch(&pending.apps[0].app.id,&failed_session)==ESP_OK);
     simulator_apps_state_set(SVC_APPS_READY);
     test_dispatch_charger(true,true);expect_page("apps");
     svc_apps_stop(failed_session);
-    test_dispatch_charger(false,false);test_dispatch_charger(true,true);expect_page("charge");
-    advance(300,false);test_dispatch_charger(false,false);advance(300,false);expect_page("apps");
+    test_dispatch_charger(false,false);test_dispatch_charger(true,true);expect_page("apps");advance(17000,true);expect_page("charge");
+    advance(300,false);test_dispatch_charger(false,false);advance(300,false);expect_page("home");
     puts("PASS failed/stopped pending launch releases charging protection; idle hall still enters charge");
     /* The persistent on-screen return must work independently of guest input.
      * Repeated entry/exit also exposes callbacks retaining retired canvases. */

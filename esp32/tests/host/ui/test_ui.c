@@ -29,6 +29,7 @@
 #include "ui_asset_picker.h"
 #include "home/ui_page_home.h"
 #include "system/ui_page_charge.h"
+#include "common/ui_charge_ring.h"
 void test_dispatch_charger(bool usb, bool charging);
 void test_dispatch_charger_pending(bool usb, bool charging);
 void test_dispatch_button(unsigned kind);
@@ -192,7 +193,13 @@ static void test_charger_transition_timing(void)
         test_dispatch_charger_pending(false,false);
         test_dispatch_charger_pending(true,true);
         assert(!strcmp(lv_lib_pm_current(),"home"));
-        test_poll_ui();
+        /* 静置很久后插线也不跳页：只播环，从插线时刻重新计 15 秒。 */
+        tick(16000); test_poll_ui();
+        assert(!strcmp(lv_lib_pm_current(),"home") && ui_charge_ring_active());
+        lv_obj_t *ring=lv_obj_get_child(lv_layer_top(),-1);
+        assert(!lv_obj_has_flag(ring,LV_OBJ_FLAG_CLICKABLE));
+        tick(3000); assert(!ui_charge_ring_active());
+        tick(12500); test_poll_ui();
         assert(!strcmp(lv_lib_pm_current(),"charge"));
         tick(delays[i%5]);
         bool loading=lv_display_get_screen_loading(NULL)!=NULL;
@@ -205,8 +212,29 @@ static void test_charger_transition_timing(void)
         test_poll_ui();
         assert(!strcmp(lv_lib_pm_current(),"home"));
     }
+    ui_charge_ring_play_full(); tick(1000); assert(ui_charge_ring_active());
+    tick(1600); assert(!ui_charge_ring_active());
+    /* 播放中拔线：200 ms 内淡出；快速插拔只留一个环。 */
+    test_dispatch_charger(true,true); test_poll_ui(); assert(ui_charge_ring_active());
+    test_dispatch_charger(false,false); tick(300); test_poll_ui(); assert(!ui_charge_ring_active());
+    uint32_t top=lv_obj_get_child_count(lv_layer_top());
+    for(int i=0;i<10;++i){test_dispatch_charger(true,true);test_dispatch_charger(false,false);}
+    test_dispatch_charger(true,true); tick(50);
+    assert(lv_obj_get_child_count(lv_layer_top())==top+1);
+    /* 展示页不被自动锁屏顶掉：变暗、全黑，触摸唤醒。 */
+    tick(3000); assert(!ui_charge_ring_active()); tick(13000); test_poll_ui();
+    assert(!strcmp(lv_lib_pm_current(),"charge"));
+    tick(800); /* 静置很久才进页也不能一进来就是黑的。 */
+    assert(!lv_obj_has_flag(lv_obj_get_child(lv_screen_active(),0),LV_OBJ_FLAG_HIDDEN));
+    tick(700000); test_poll_ui(); tick(600);
+    assert(!strcmp(lv_lib_pm_current(),"charge") && !ui_page_home_is_locked());
+    assert(lv_obj_has_flag(lv_obj_get_child(lv_screen_active(),0),LV_OBJ_FLAG_HIDDEN));
+    touch(233,233,true); touch(233,233,false); tick(600);
+    assert(!lv_obj_has_flag(lv_obj_get_child(lv_screen_active(),0),LV_OBJ_FLAG_HIDDEN));
+    test_dispatch_charger(false,false); tick(300); test_poll_ui(); tick(300);
+    assert(!strcmp(lv_lib_pm_current(),"home"));
     ui_page_home.destroy(); lv_obj_clean(lv_screen_active());
-    puts("PASS charger events defer page construction; unplug survives every transition phase (30 cycles)");
+    puts("PASS plugging plays the ring without leaving the page; charge page survives auto-lock and sleeps");
 }
 static void tap_text(const char *text);
 static void test_transfer_event_protection(void)

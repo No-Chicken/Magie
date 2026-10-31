@@ -28,6 +28,7 @@ idf_component_register(
         "common/lv_lib_animation.c"
         "common/ui_helpers.c"
         "common/ui_modal.c"
+        "common/ui_charge_ring.c"
         "ui_input.c"
         "ui_debug.c"
         "common/ui_asset_picker.c"

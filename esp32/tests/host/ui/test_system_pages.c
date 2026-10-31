@@ -111,11 +111,11 @@ void test_charge_navigation(void)
     CHECK(lv_lib_pm_push("settings") == ESP_OK); settle();
     CHECK(lv_lib_pm_push("deep") == ESP_OK); settle();
 
-    CHECK(ui_page_charge_enter(true) == ESP_OK);
+    CHECK(ui_page_charge_enter() == ESP_OK);
     ui_input_key(UI_NOTIFY_KEY_SHORT); /* screen 加载中不能把按键交给新页。 */
     CHECK(strcmp(lv_lib_pm_current(), "charge") == 0);
     settle();
-    CHECK(ui_page_charge_enter(false) == ESP_OK); /* 重复广播不覆盖 idle。 */
+    CHECK(ui_page_charge_enter() == ESP_OK); /* 重复广播不额外压栈。 */
     ui_input_key(UI_NOTIFY_KEY_LONG);
     ui_input_key(UI_NOTIFY_KEY_DOUBLE);
     CHECK(strcmp(lv_lib_pm_current(), "charge") == 0);
@@ -125,22 +125,10 @@ void test_charge_navigation(void)
     lv_lib_pm_pop();
     CHECK(strcmp(lv_lib_pm_current(), "home") == 0);
 
-    CHECK(lv_lib_pm_push("settings") == ESP_OK); settle();
-    CHECK(ui_page_charge_enter(false) == ESP_OK); settle();
-    CHECK(ui_page_charge_enter(true) == ESP_OK); /* 重复广播不覆盖插线。 */
-    ui_page_charge_back(LV_LIB_PM_DIR_RIGHT); settle();
-    CHECK(strcmp(lv_lib_pm_current(), "settings") == 0);
-    CHECK(lv_lib_pm_can_pop());
-    ui_page_charge_back(LV_LIB_PM_DIR_AUTO);
-    CHECK(strcmp(lv_lib_pm_current(), "settings") == 0);
-    ui_input_key(UI_NOTIFY_KEY_SHORT); settle();
-    CHECK(strcmp(lv_lib_pm_current(), "home") == 0);
-    CHECK(!lv_lib_pm_can_pop());
-
     /* 无来源的充电页仍以 Home 作为返回目标。 */
     CHECK(lv_lib_pm_goto("charge") == ESP_OK); settle();
     ui_page_charge_back(LV_LIB_PM_DIR_AUTO); settle();
     CHECK(strcmp(lv_lib_pm_current(), "home") == 0);
     CHECK(!lv_lib_pm_can_pop());
-    puts("PASS idle charge clears deep history; insertion charge preserves return; duplicate entry is inert");
+    puts("PASS charge page clears deep history; duplicate entry is inert");
 }

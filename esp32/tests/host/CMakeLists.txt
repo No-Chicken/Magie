@@ -189,7 +189,7 @@ add_executable(ui_tests
     ${CMAKE_CURRENT_LIST_DIR}/fakes/src/home_service_stubs.c
     ${REPO}/tinyrt/runtime/gfx/tinyrt_gfx.c
     ${UI}/pages/system/ui_page_shutdown.c
-    ${UI}/pages/system/ui_page_charge.c
+    ${UI}/pages/system/ui_page_charge.c ${UI}/common/ui_charge_ring.c
     ${UI}/fonts/ui_font_iconfont128.c
     ${UI}/pages/home/ui_page_home.c
     ${UI}/pages/home/ui_page_home_panel.c

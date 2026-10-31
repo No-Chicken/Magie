@@ -120,6 +120,7 @@ static void pmic_task(void *arg)
         const app_charging_t chg = {
             .usb_present = st.vbus_present,
             .charging    = st.charging,
+            .full        = st.vbus_present && st.charge_state == BSP_PMIC_CHARGE_DONE,
         };
         if (!had_charge_state) {
             /* 第一次读数：拿它当基线并且广播出去，这样带着线开机的胸牌也能显示
@@ -128,7 +129,8 @@ static void pmic_task(void *arg)
             last_charge      = chg;
             app_event_post(APP_EVT_CHARGING_CHANGED, &chg, sizeof(chg));
         } else if (chg.usb_present != last_charge.usb_present ||
-                   chg.charging    != last_charge.charging) {
+                   chg.charging    != last_charge.charging ||
+                   chg.full        != last_charge.full) {
             last_charge = chg;
             ESP_LOGI(TAG, "charger %s, %s | batt %d%% %dmV %s",
                      chg.usb_present ? "in" : "out",

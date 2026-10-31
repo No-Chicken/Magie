@@ -58,6 +58,8 @@ typedef struct {
     bool usb_present;   /*!< 充电器插着                                   */
     bool charging;      /*!< 正在充电——充满后变 false，所以和 usb_present
                              不是同一个问题                               */
+    bool full;          /*!< PMIC 报告已充满。charging 为假不等于充满：
+                             过温、故障停充时也是假                       */
 } app_charging_t;
 
 /** 投一个广播事件。handler 跑在默认 event loop 任务里。 */

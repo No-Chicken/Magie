@@ -7,6 +7,7 @@
 #include "ui_input.h"
 #include "common/ui_asset_picker.h"
 #include "common/ui_apps_mobile_dialog.h"
+#include "common/ui_charge_ring.h"
 #include "pages/menu/views/ui_menu_views.h"
 #include "pages/system/ui_page_startup.h"
 #include "pages/home/ui_page_home.h"
@@ -35,6 +36,10 @@ static const char *TAG = "ui";
 
 #define CHARGE_IDLE_RETURN_MS (15000)
 static bool s_usb_present = false;
+static bool s_charge_full = false;
+static int32_t s_battery_percent = -1;
+/* 插线不算操作，空闲时间可能早已超过阈值；从插线时刻重新计，否则一插上就跳页。 */
+static uint32_t s_charge_idle_start;
 
 /* event loop 只复制状态，控件更新和页面重建交给 LVGL 任务。
    读写均受显示锁保护；连续广播覆盖为最新值，不保留 event payload 指针。 */
@@ -64,7 +69,8 @@ static void ui_apply_auto_lock(void)
     svc_ota_status_t ota = {0};
     svc_assets_status_t assets = {0};
     svc_apps_receive_status_t receive = {0};
-    bool busy = ui_app_session_active(curr) || ui_menu_host_busy() ||
+    /* 充电展示页自己负责变暗和熄屏，留在这里才是桌面展示。 */
+    bool busy = !strcmp(curr, "charge") || ui_app_session_active(curr) || ui_menu_host_busy() ||
                 ui_page_apps_busy() || ui_page_home_transfer_pending() ||
                 ui_apps_mobile_dialog_active() || ui_menu_apps_modal_active();
     if (svc_ota_status_get(&ota) != ESP_OK ||
@@ -96,22 +102,28 @@ static void ui_apply_charging(void)
     s_charge_pending = false;
     const app_charging_t chg = s_pending_charge;
     ui_page_home_panel_set_charging(chg.charging);
-    ui_page_charge_set_charging(chg.charging);
+    ui_page_charge_set_charging(chg.charging, chg.full);
 
     const char *curr = lv_lib_pm_current();
     bool on_charge = curr && strcmp(curr, "charge") == 0;
     bool rising_edge = chg.usb_present && !s_usb_present;
     bool falling_edge = !chg.usb_present && s_usb_present;
+    bool full_edge = chg.full && !s_charge_full;
     s_usb_present = chg.usb_present;
+    s_charge_full = chg.full;
 
-    if (svc_settings_charge_screen_get() && rising_edge && !on_charge && !ui_app_session_active(curr) && !ui_page_home_is_locked() &&
-        !ui_asset_picker_active() && !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active() && !ui_menu_host_busy() && !ui_page_apps_busy() && !ui_page_home_transfer_pending()) {
-        /* 启动页完成后由空闲逻辑决定是否进入充电页。 */
-        if (curr && strcmp(curr, "startup") != 0) {
-            ui_page_charge_enter(false);
-        }
-    } else if (falling_edge && on_charge) {
-        ui_page_charge_back(LV_LIB_PM_DIR_AUTO);
+    /* 自动锁屏也一起重新计，否则静置的设备插线后可能先锁屏，展示页永远进不去。 */
+    if (rising_edge) s_charge_idle_start = s_last_idle_exemption = lv_tick_get();
+    /* 插线环不跳页，所以传输和弹窗也不用拦它；只有子应用不受打扰，开机页不画。 */
+    bool ring_allowed = curr && strcmp(curr, "startup") != 0 && strcmp(curr, "shutdown") != 0 &&
+                        !on_charge && !ui_app_session_active(curr);
+    if (falling_edge) {
+        ui_charge_ring_dismiss();
+        if (on_charge) ui_page_charge_back(LV_LIB_PM_DIR_AUTO);
+    } else if (ring_allowed && rising_edge) {
+        ui_charge_ring_play(s_battery_percent, ui_page_home_is_locked());
+    } else if (ring_allowed && full_edge && !ui_page_home_is_locked()) {
+        ui_charge_ring_play_full();
     }
 }
 
@@ -123,6 +135,7 @@ void ui_poll_timer(lv_timer_t *t)
     if (app_snapshot_battery_get(&batt) == ESP_OK) {
         ui_page_home_panel_set_battery(batt.percent);
         ui_page_charge_set_battery(batt.percent);
+        s_battery_percent = batt.percent;
     }
 
     /* 切屏时保留 pending，不能吞掉拔线边沿；动画结束后再处理最新状态。
@@ -137,13 +150,16 @@ void ui_poll_timer(lv_timer_t *t)
 
     const char *curr = lv_lib_pm_current();
     bool on_charge = curr && strcmp(curr, "charge") == 0;
+    /* 子应用的直出画面看到顶层有可见对象就会退回合成，这里不能留着环。 */
+    if (ui_charge_ring_active() && ui_app_session_active(curr)) ui_charge_ring_stop();
     if (svc_settings_charge_screen_get() && s_usb_present && !on_charge && !ui_app_session_active(curr) &&
         !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active() && !ui_menu_host_busy() && !ui_page_apps_busy() && !ui_page_home_transfer_pending() &&
         !ui_page_home_is_locked() && !ui_asset_picker_active()) {
-        uint32_t idle_ms = lv_display_get_inactive_time(NULL);
+        uint32_t idle_ms = LV_MIN(lv_display_get_inactive_time(NULL), lv_tick_elaps(s_charge_idle_start));
         if (idle_ms >= CHARGE_IDLE_RETURN_MS) {
             if (curr && strcmp(curr, "startup") != 0) {
-                ui_page_charge_enter(true);
+                ui_charge_ring_stop();
+                ui_page_charge_enter();
             }
         }
     }
