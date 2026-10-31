@@ -1,6 +1,0 @@
-cmake_minimum_required(VERSION 3.16)
-get_filename_component(package_component "${CMAKE_CURRENT_LIST_DIR}/../../tinyrt/runtime/package" ABSOLUTE)
-set(EXTRA_COMPONENT_DIRS "${package_component}")
-set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig")
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(tinyrt_package_compile_check)

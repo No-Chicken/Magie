@@ -14,8 +14,8 @@
     python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
     python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.wave-sim
 
-build 需要 zig（PATH 或环境变量 ZIG）与该目标固定版本的 wamrc（SDK 默认缓存，或环境变量
-TINYRT_WAMRC_S31 / TINYRT_WAMRC_S3）。--define NAME=VALUE 只作用于本次构建副本，不改 app.json。
+build 需要 zig（PATH 或环境变量 ZIG）。S31 默认用 SDK 内置 wamrc，S3 用环境变量 TINYRT_WAMRC_S3
+指定固定版本（TINYRT_WAMRC_S31 可覆盖 S31）。--define NAME=VALUE 只作用于本次构建副本，不改 app.json。
 """
 import argparse
 import json

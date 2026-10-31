@@ -50,9 +50,7 @@ int main(void) {
     return 0;
 }
 '''
-        output = ROOT.parent / "tmp/audio-mute-tests"
-        output.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=output) as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)
             (path / "test.c").write_text(harness, encoding="utf-8")
             command = [cc] + (["cc"] if Path(cc).stem == "zig" else [])

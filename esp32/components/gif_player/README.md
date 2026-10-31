@@ -149,9 +149,9 @@ python tools/cli/assets.py flash --port COM12 --erase
 走的那条路，也是它的测试替身：
 
 ```bash
-# 编码（要 PIL，用 Espressif 那个 python）
+# 编码（要 PIL，用 ESP-IDF 的 Python）
 python tools/cli/assets.py encode assets/demopic1.png build/one.bank
-# 推送（要 bleak，用 C:/Python314；板子要停在 OTA 页）
+# 推送（要 bleak，用装了它的 Python；板子要停在图片传输页）
 python tools/cli/assets.py push build/one.bank --name sunset --kind image
 ```
 

@@ -18,7 +18,7 @@ void test_pointer_down(int x,int y);
 void test_pointer_up(int x,int y);
 void test_round_snapshot(const char *path);
 void test_poll_ui(void);
-#define CHECK(v) do{if(!(v)){fprintf(stderr,"FAIL simple hall %d: %s\n",__LINE__,#v);exit(1);}}while(0)
+#define CHECK(v) do{if(!(v)){fprintf(stderr,"FAIL hall %d: %s\n",__LINE__,#v);exit(1);}}while(0)
 static void advance(unsigned ms){for(unsigned i=0;i<ms;i+=10){lv_tick_inc(10);lv_timer_handler();}}
 static bool has_handle(lv_obj_t *obj){
     if(lv_obj_has_flag(obj,LV_OBJ_FLAG_HIDDEN))return false;
@@ -58,7 +58,7 @@ static void check(lv_obj_t *root){
     }
     CHECK(images==3);
 }
-void test_apps_hall_simple(void){
+void test_apps_hall_carousel(void){
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_lib_pm_init();lv_lib_pm_register(&ui_page_home);lv_lib_pm_register(&ui_page_apps_list);lv_lib_pm_register(&ui_page_app_install);lv_lib_pm_register(&ui_page_apps);
     simulator_apps_catalog_set(1);
@@ -119,7 +119,7 @@ void test_apps_hall_simple(void){
     CHECK(lv_color_eq(lv_obj_get_style_bg_color(button,0),lv_color_hex(0x33373d)));
     tap((area.x1+area.x2)/2,(area.y1+area.y2)/2);
     CHECK(ui_menu_apps_modal_active() && visible_label(root,_(LV_I18N_APPS_DELETE_CONFIRM)));
-    test_round_snapshot("build/ui_tests/simple_delete_confirm.bmp");
+    test_round_snapshot("build/ui_tests/hall_delete_confirm.bmp");
     CHECK(ui_menu_apps_back() && !ui_menu_apps_modal_active());
     CHECK(!visible_label(root,_(LV_I18N_APPS_DELETE_CONFIRM)));
     CHECK(simulator_apps_launch_count()==launches);
@@ -127,7 +127,7 @@ void test_apps_hall_simple(void){
     const lv_image_dsc_t *cover=lv_image_get_src(image);CHECK(cover);
     uint16_t round_corner;memcpy(&round_corner,cover->data,2);
     CHECK(round_corner==lv_color_to_u16(lv_color_hex(0x101418)));
-    test_round_snapshot("build/ui_tests/simple_round.bmp");
+    test_round_snapshot("build/ui_tests/hall_round.bmp");
     for(unsigned n=0;n<4;n++){
         simulator_apps_catalog_set(n?6:1);advance(300);
         test_pointer_down(350,220);advance(30);
@@ -163,7 +163,7 @@ void test_apps_hall_simple(void){
         if(lv_obj_check_type(obj,&lv_image_class) && lv_obj_get_height(obj)==38)progress=obj;
     }
     CHECK(progress && lv_obj_get_y(progress)>326);
-    test_round_snapshot("build/ui_tests/simple_add.bmp");
+    test_round_snapshot("build/ui_tests/hall_add.bmp");
     test_pointer_down(233,220);advance(30);test_pointer_up(233,220);advance(350);
     CHECK(!strcmp(lv_lib_pm_current(),"app_install"));
     CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);CHECK(simulator_cover_live()==0);
@@ -171,5 +171,5 @@ void test_apps_hall_simple(void){
         simulator_apps_catalog_set(6);CHECK(test_goto_without_animation("apps")==ESP_OK);advance(80);
         CHECK(test_goto_without_animation("home")==ESP_OK);advance(80);CHECK(simulator_cover_live()==0);
     }
-    puts("PASS simple hall: app tap launch, duplicate suppression, fixed opaque images, install catalog change, swipe isolation, no hold launch, non-looping ends, delete button and confirm, progress, empty add entry, cleanup");
+    puts("PASS hall: app tap launch, duplicate suppression, fixed opaque images, install catalog change, swipe isolation, no hold launch, non-looping ends, delete button and confirm, progress, empty add entry, cleanup");
 }

@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 60 px
  * Bpp: 4
- * Opts: --font C:/projects/SquareLine_Projects/Ebadge/assets/iconfont.ttf --size 60 --bpp 4 --format lvgl -r 0xe605,0xe618-0xe61d,0xe61f,0xe621 --no-compress --no-prefilter --lv-include lvgl.h --lv-font-name ui_font_iconfont60 -o esp32/components/ui/fonts/ui_font_iconfont60.c
+ * Opts: --font iconfont.ttf --size 60 --bpp 4 --format lvgl -r 0xe605,0xe618-0xe61d,0xe61f,0xe621 --no-compress --no-prefilter --lv-include lvgl.h --lv-font-name ui_font_iconfont60 -o ui_font_iconfont60.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

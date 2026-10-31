@@ -16,7 +16,7 @@ On the wire this sends a 64-byte envelope ahead of the bank, because START has
 nowhere to put a name or a kind. The envelope's layout must match the EENV block
 in components/svc/svc_assets.c byte for byte.
 
-Requires the `bleak` package. On this machine that is C:/Python314/python.exe --
+Requires the `bleak` package, which needs a Python other than ESP-IDF's --
 the Espressif venv has PIL and esptool but no bleak, so encoding and pushing are
 necessarily two commands run by two interpreters.
 
@@ -24,7 +24,7 @@ Usage:
     # 1. encode on the PC (Espressif python -- it has PIL)
     python tools/cli/assets.py encode assets/demopic1.png build/pic1.bank
 
-    # 2. push it (Python314 -- it has bleak). Device must sit on the OTA page.
+    # 2. push it (a Python with bleak). Device must sit on the transfer page.
     python tools/cli/assets.py push build/pic1.bank --name sunset --kind image
 
     # wipe first, then send a whole set in one connection. The directory only

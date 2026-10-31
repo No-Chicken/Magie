@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 28 px
  * Bpp: 4
- * Opts: --font C:/projects/SquareLine_Projects/Ebadge/assets/iconfont.ttf --size 28 --bpp 4 --format lvgl -r 0xe618-0xe61d,0xe621-0xe622 --no-compress --no-prefilter --lv-include lvgl.h --lv-font-name ui_font_settings28 -o C:\projects\Git_Projects\EEBadge\esp32\components\ui\fonts\ui_font_settings28.c
+ * Opts: --font iconfont.ttf --size 28 --bpp 4 --format lvgl -r 0xe618-0xe61d,0xe621-0xe622 --no-compress --no-prefilter --lv-include lvgl.h --lv-font-name ui_font_settings28 -o ui_font_settings28.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

@@ -28,7 +28,11 @@ function Invoke-FontConverter([string[]]$ConverterArgs) {
     $outputIndex = [Array]::IndexOf($ConverterArgs, '-o')
     if ($outputIndex -ge 0) {
         $outputPath = $ConverterArgs[$outputIndex + 1]
+        # lv_font_conv 把完整命令行写进文件头，只保留文件名，不把本机路径带进仓库。
+        # lv_font_conv 把完整命令行写进文件头，只保留文件名，不把本机路径带进仓库。
         $fontSource = [IO.File]::ReadAllText($outputPath).TrimEnd() + "`n"
+        $fontSource = [regex]::Replace($fontSource, '(--font|-o) \S*[\\/]', '$1 ')
+        $fontSource = [regex]::Replace($fontSource, '(--font|-o) \S*[\\/]', '$1 ')
         [IO.File]::WriteAllText($outputPath, $fontSource, [Text.UTF8Encoding]::new($false))
     }
 }

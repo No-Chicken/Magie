@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 64 px
  * Bpp: 4
- * Opts: --font esp32/build/ui-fonts/NotoSansSC-Medium.ttf -r 0x30-0x39 --size 64 --bpp 4 --format lvgl --no-compress --lv-include lvgl.h --lv-font-name ui_font_pairing64 -o esp32/components/ui/fonts/ui_font_pairing64.c
+ * Opts: --font NotoSansSC-Medium.ttf -r 0x30-0x39 --size 64 --bpp 4 --format lvgl --no-compress --lv-include lvgl.h --lv-font-name ui_font_pairing64 -o ui_font_pairing64.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

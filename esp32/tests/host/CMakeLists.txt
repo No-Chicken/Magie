@@ -183,7 +183,7 @@ add_executable(ui_tests
     ${UI}/ui.c
     fakes/src/fake_ui_events.c
     ${UI}/pages/apps/ui_app_present.c
-    ${HOST_UI}/test_ui_hall_simple.c
+    ${HOST_UI}/test_ui_hall.c
     ${HOST_UI}/test_ui_mobile_dialog.c
     ${HOST_UI}/test_system_pages.c
     ${CMAKE_CURRENT_LIST_DIR}/fakes/src/home_service_stubs.c
@@ -249,4 +249,3 @@ add_subdirectory(svc/apps)
 include("${CMAKE_CURRENT_LIST_DIR}/svc/CMakeLists-bsp.txt")
 add_subdirectory(tinyrt_port)
 add_subdirectory(eegf)
-add_subdirectory(review)

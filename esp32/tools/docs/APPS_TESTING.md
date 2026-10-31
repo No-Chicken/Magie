@@ -1,201 +1,97 @@
-# 应用大厅与蓝牙安装
+# 应用大厅与应用安装
 
-固件、SDK 与 TinyRT 版本分别以各仓 `VERSION` 为准，应用版本以 `app.json.version` 为准。包格式、store 与 BLE schema 均为 1。公开开发钥仅用于开发预览；实际交付与下载以发布附件为准。
+固件、SDK 与 TinyRT 版本分别以各仓 `VERSION` 为准，应用版本以 `app.json.version` 为准。应用编译为独立的 `.trpkg` 包，不编入固件；同一 ABI 与能力范围内新增或更新应用无需重刷固件。写应用见 [SDK README](../../tinyrt-sdk/README.md)，命令从 `esp32/` 运行。
 
-从 `esp32` 目录运行下列命令。固件需先集成 TinyRT 并配置应用签名公钥；不配置公钥时不接受应用安装。核心与 SDK 分别固定在 `tinyrt`、`tinyrt-sdk` Git submodule，Flappy Bird 源码与打包说明见 [SDK 示例](../../tinyrt-sdk/examples/flappy/README.md)。应用业务编译为独立 Wasm 包，不编入宿主固件。
+## 准备
 
-首次人工验收需先部署支持应用大厅的宿主固件。固件部署与下面的子应用安装是两个步骤；只传 `.trpkg` 不会给旧固件增加 TinyRT。部署完成后，同一 ABI/能力范围内新增或更新子应用无需重刷宿主。完整架构与 UI 入口见 [固件说明](../../README.md)。
-
-## 拿到包后的人工操作
-
-下面以 Windows PowerShell 为例。需要 Python 3.10+、可用的电脑 BLE 适配器，以及已经签名且与设备信任公钥匹配的包；单纯发送现成包不需要 ESP-IDF、C 编译器或 USB 数据线。USB 可以只用于供电。
-
-第一次准备环境；已初始化子模块时可跳过第二行：
+需要 Python 3.10+。BLE 需要 `bleak`，USB 需要 `pyserial`；安装依赖和运行脚本必须用同一个解释器。
 
 ```powershell
-Set-Location "<EEBadge 仓库根>"
 git submodule update --init --recursive
-Set-Location esp32
 python -m pip install bleak pyserial
 ```
 
-若本机有多个 Python，安装依赖和运行脚本必须使用同一个解释器。
+包按目标分别打包，S3 与 S31 的 AOT 不能混用。
 
-1. 设备进入“应用大厅”，滑到末尾“添加”卡并点击，保持等待接收页面。普通固件 OTA 页不接受子应用包。
-2. 在电脑运行下面的发送命令，把包路径换成收到的文件。只有一个设备广播时会自动选择；发现多个时脚本会要求指定地址，不替用户猜目标。
-3. 首次配对时，等待终端提示，再输入设备显示的六位码并回车。后续同一绑定电脑通常无需再次输入。请使用普通交互式 PowerShell 窗口。
-4. 等待终端最终输出 `"result": "installed"` 或 `"result": "already-installed"`。`PROGRESS` 到 100% 只代表字节传完；设备还须完成签名、Wasm 和目录检查，脚本再 QUERY 核对 app ID、版本、整包摘要与大小。
-5. 新安装成功、脚本确认并断连后，设备返回大厅并选中新应用。点击封面启动 Flappy Bird，点击游戏区域起跳；边缘侧滑或 KEY1 短按结束实例，再次打开应恢复最高分。
+```powershell
+python tools/cli/app.py build tinyrt-sdk/examples/flappy --install
+```
+
+## 安装
+
+1. 设备进入「应用大厅」，滑到末尾「添加」卡并点击，保持等待页。固件升级页不接受应用包。
+2. 在电脑运行安装命令。工具默认 auto，优先 USB；只有一台设备时自动选择，多台时要求指定地址或串口。
+3. 蓝牙首次使用先在 设置 → 蓝牙配对 开启配对，运行 `python tools/cli/ota.py --transport ble --info --pair` 输入屏幕六位码，再回到添加页。USB 无需配对。
+4. 等待终端输出 `"result": "installed"` 或 `"result": "already-installed"`。进度 100% 只代表字节传完，设备还要校验包结构、ABI、Wasm 与目录，工具再用 QUERY 核对完整身份。
 
 ```powershell
 python -X utf8 tools/cli/app.py "path/to/my-app.trpkg"
-```
-
-本地已经生成过的 Flappy Bird 包可这样发送；换机器需要按 SDK 示例先生成，因为构建产物未提交 Git：
-
-```powershell
-python -X utf8 tools/cli/app.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
-```
-
-进入 Flappy Bird 后点击游戏区域起跳，穿过管道得分，碰撞后点击橙色 OK 重开。最高分保存，并播放飞行、过关、碰撞和下落音效。退出使用边缘侧滑或 KEY1 短按。
-
-需要指定设备时：
-
-```powershell
+python -X utf8 tools/cli/app.py "path/to/my-app.trpkg" --transport usb --port COM12
 python -X utf8 tools/cli/app.py --scan
 python -X utf8 tools/cli/app.py "path/to/my-app.trpkg" --address AA:BB:CC:DD:EE:FF
 ```
 
-这里的地址是占位符，应替换为扫描结果。对外统一使用 `.trpkg` 后缀；`.pkg` 仅保留旧文件名兼容，工具仍检查真实包内容。不能把 `.wasm` 或固件 `.bin` 改名冒充包。
+对外统一用 `.trpkg` 后缀。工具检查真实包内容，不能把 `.wasm` 或固件 `.bin` 改名冒充。
 
-### 人工验收清单
+接收页始终等待；实际传输连续 45 秒没有进展才超时。取消或 KEY 短按关闭窗口，关闭失败留页重试。安装成功后，工具完成 QUERY 确认才返回大厅；BLE 还要等客户端断连。FINISH 回复丢失时，成功页保留最多两分钟供重连查询。
 
-| 操作 | 应看到的结果 |
+## 覆盖规则
+
+设备不校验应用来源：key_id、签名和 app_id 命名空间都不影响安装。谁能装由 BLE 配对和设备屏幕确认决定，商店上架什么由网站审核和 app_id 归属决定。
+
+| 情形 | 结果 |
 |---|---|
-| 安装 Flappy Bird | 最终 `installed`，大厅出现对应封面，点击进入游戏 |
-| 起跳、碰撞、重试、退出、重开 | 触摸或 KEY1 起跳；碰撞后橙色 OK 重开；重开恢复最高分 |
-| 退出后重启设备 | 应用仍在，正常退出保存的最高分仍在 |
-| 再传同一个原始包 | `already-installed`，不会新增第二张卡片或重写包；没有新传输时设备仍在等待页，手动取消返回 |
-| 同 ID 更新 | 新清单版本必须增加；成功后目录仍只有该 ID 的一个应用，原 KV 存档保留 |
-| 等待页点取消 | 退出接收窗口并关闭由该窗口开启的蓝牙 |
-| 卸载后查询 | 目录移除该应用，后续重装从新存档开始 |
+| 完全相同的包 | `already-installed`，不重写、不新增卡片 |
+| 同 app_id 的不同包（升级、同版本重编译、降级） | 直接替换旧包，保留存档 |
+| 卸载 | 目录移除，存档一并清除，重装从新存档开始 |
+| 隔离的损坏包 | 重新发送相同的原包可修复并保留存档；隔离项仍占容量 |
 
-已配对电脑做查询、卸载时，先重新在设备点 `+`，再运行：
+## 查询与卸载
+
+先在设备上进入添加页。高级入口默认不发起配对，首次使用加 `--pair`。
 
 ```powershell
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF storage
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF query "path/to/my-app.trpkg"
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall "path/to/my-app.trpkg"
-```
-
-查询/卸载命令使用包文件取得完整身份，必须使用**当前已安装版本的那个包**；旧版本包不能匹配已更新版本。高级入口默认不发起配对，首次使用可加 `--pair`。查询和卸载结束后手动取消接收页。
-
-缺少原包，或设备隔离了损坏的包时，可以按 ID 让脚本读取设备当前完整身份再卸载：
-
-```powershell
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF quarantine
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.snake
-```
-
-`list` 只显示健康应用，`quarantine` 显示隔离项；隔离项仍占用容量。重新发送**相同原始签名包**可修复坏包并保留存档；同版本不同摘要仍拒绝。查询或存储 IO 错误不会被脚本当成允许覆盖的理由。
-
-### 更换电脑或恢复失效配对
-
-设备进入大厅 `+`，点击“重新配对”，在“更换配对设备？”提示中确认。取消确认不改变配对。确认后设备删除旧 BLE 对端记录，重新开放两分钟配对窗口，应用和存档保留；传输或验包期间不能执行此操作。
-
-随后在旧电脑/手机系统蓝牙设置中移除这台吧唧的旧绑定，再运行发送脚本，输入新显示码。只移除电脑绑定无法清除设备端记录。重置失败时留在设备页重试；不要擦空整个 NVS。入口仅存在于设备本地 UI，没有远程解除绑定指令。
-
-### 常见失败
-
-| 现象 | 检查或处理 |
-|---|---|
-| 找不到设备 | 电脑蓝牙是否打开；设备是否停在大厅 `+` 接收页，是否已超时；重新打开接收窗口并扫描 |
-| 找不到 SDK | 从主仓库根目录初始化子模块；不要只拷贝 `apps_push.py`，它还依赖 `tinyrt_push.py` 和 SDK 的安装器/协议文件 |
-| 配对失败或没有 PIN | 已绑定设备只接受原绑定端；按上面的设备本地“重新配对”流程恢复，再清理电脑旧绑定 |
-| 同 ID 包覆盖 | 同 app_id 的不同包（同版本重编译、升级或降级）直接替换旧包并保留应用存档；完全相同的包返回已安装 |
-| `NO_SPACE` | 最多 16 个应用、单包 2 MiB；`storage` 查询总空闲及最大连续空闲区。原子更新需另有完整新包的连续暂存空间，空闲碎片不能合并使用 |
-| 验证失败 | 检查包摘要、ABI、导入函数、内存声明和 AOT 兼容 ID；SDK 的 `validate` 只检查包信封 |
-| 传输中断 | 保留原包，重新打开接收页后重试；当前不支持跨连接按字节续传，脚本会先查询是否其实已经提交 |
-| 已到 100% 但结果不明 | 等待最终 QUERY 结果；若脚本失败，重新打开窗口查询同一包身份，不凭进度条判断安装成功 |
-
-设备与电脑之间实际传的是 BLE GATT；本流程不需要串口控制台。真实手机兼容性仍需单独验收；Wi-Fi 传输已移除。
-
-## 使用流程
-
-1. 在吧唧菜单打开“应用大厅”（沿用原游戏图标），滑到末尾“添加”卡并点击；空目录时中央就是“添加”卡。
-2. 页面开启专用于应用包的蓝牙接收窗口。首次连接按设备显示的六位码完成系统配对；已绑定电脑直接连接。
-3. 电脑发送签名包。进度到 100% 后仍须等待验签、Wasm 检查和目录提交，成功后返回大厅。
-4. 左右滑动中央卡片选择应用，点击运行；应用左右边缘侧滑或未被 Guest 订阅的 KEY1 短按结束实例并返回大厅；订阅 KEY1 的游戏保留长按 Host 返回。
-
-```powershell
-python -m pip install bleak pyserial
-python -X utf8 tools/cli/app.py tinyrt-sdk/examples/flappy/build/demo.sky-hop.trpkg
-```
-
-首次需要按 SDK 说明编译并签名生成示例包；`build` 产物不进入源码库。蓝牙首次使用先在 设置 → 蓝牙配对 开启配对窗口，用 `python tools/cli/ota.py --transport ble --info --pair` 输入设备显示码，完成后返回应用添加页发送。工具默认 auto，USB 无需配对，可用 `--transport usb --port COM12` 明确指定。其它平台通过系统配对代理处理认证。多设备同时出现时明确指定地址；`.pkg` 和 `.trpkg` 都按相同包头解析，扩展名不代表另一种格式。
-
-```powershell
-python -X utf8 tools/cli/app.py --scan
-python -X utf8 tools/cli/app.py path/to/app.pkg --address AA:BB:CC:DD:EE:FF
-python -X utf8 tools/cli/app.py path/to/app.pkg --address AA:BB:CC:DD:EE:FF --no-pair
-```
-
-发送脚本先检查本地包头/大小，再连接；最终成功依据设备 QUERY 返回的完整 app ID、版本、SHA-256 与大小。签名与 Wasm 校验由设备执行。默认 BLE 分片 20 字节，支持 MTU 23。相同完整身份重复发送返回 `already-installed`，无需重写；设备未发生新传输时保持等待页，按取消返回即可。
-
-接收页始终等待；实际传输进度停滞超过 45 秒才关闭接收并显示超时。取消或 KEY 短按关闭窗口；关闭失败保留页面供重试。安装成功会在客户端完成查询确认后返回大厅；BLE 还需等待客户端断连，USB 不受空闲蓝牙连接影响。短暂传输状态通过内存快照保留，不因正常断连抹掉成功。此页面拒绝 firmware/asset target；固件 OTA 和素材分别在“固件升级”和“图片传输”开启。
-
-如果已提交安装但客户端尚未 QUERY 相同身份，成功页会保留最多两分钟的重连查询机会，避免 FINISH 回复丢失时过早关闭蓝牙；用户仍可手动返回。QUERY 观察不改变协议格式。
-
-开发管理操作仍使用 SDK 委托入口，先在大厅点击 `+`：
-
-```powershell
-python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
-python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall path/to/app.trpkg
-```
-
-大厅不循环：第一张左侧、末尾“添加”卡右侧没有邻居。选中应用后点底部灰色“删除”按钮，确认后删除应用及其 KV 存档（不再支持长按删除）；排队期间禁止重复操作。手机界面仍处于原型阶段；包内资源已有init/event只读`asset_read`接口，每次最多4096字节。卡片优先显示包内封面，无封面时使用按 app ID 生成的配色与首字母。传输、验包、包库和运行服务已经分层，当前应用包通过 BLE 接收，USB 尚只支持固件升级。
-
-以下截图由生产 LVGL 页面与实际字体生成，套用 466×466 圆形可视范围；桌面目录仅展示当前 Flappy Bird，封面来自该示例的真实素材，不是设备照片。
-
-| 应用大厅 | 蓝牙接收 |
-|---|---|
-| ![应用大厅](screenshots/app-hall.png) | ![接收页](screenshots/app-receive.png) |
-
-## 游戏与手机管理接口
-
-示例为 [Flappy Bird](../../tinyrt-sdk/examples/flappy/README.md) 与 [Wave](../../tinyrt-sdk/examples/wave_sim/README.md)。
-
-手机/PC 可分页列出最多 16 个应用，`storage` 查看 Flash 和 RAM，`info` 查看标题、完整身份、签名 key ID 与权限，`uninstall --app-id` 先读取当前完整身份再删除。网站通过 `(app_id, version, sha256, key_id)` 匹配目录；签名者是否官方由网站受信目录判定，设备不信任自报“官方”标题。手机实现应遵循 [BLE 协议](../../components/ble_ota/BLE_PROTOCOL.md)，真实手机兼容性需单独验收。
-
-### 格式 1 / AOT 安装与手机协商
-
-当前唯一包格式1使用`TRPKG001`、256字节头与16字节section表项，可包含Wasm、目标AOT与resources。SDK开发者执行`pack <app>`，用固定编译器生成AOT，不需要密钥；app_id不限命名空间。`validate` 成功只证明包信封，设备仍须检查目标、兼容 ID、导入、内存与执行保护。
-
-已配对设备在大厅 `+` 接收窗口内，可从 `esp32` 目录查询：
-
-```powershell
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF storage
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF runtime
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.sky-hop
 ```
 
-手机实现先读HELLO：bit6（64）表示PACKAGE_SECTIONS。当前格式1安装与详情查询需要此位，没有此位直接提示宿主不支持。声明该位的固件提供 `RUNTIME_INFO=0x1B`：空请求、136 字节回复，包含实际启用的后端、目标、compat ID、选项摘要和源码提交；关闭AOT时所有AOT/profile字段为零；`package_formats`只报格式1位（1）。
+`list` 只显示健康应用。`info` 的 `selected_backend=2` 表示 AOT，`1` 表示 Wasm；带 AOT 却回退 Wasm 时，`fallback_reason` 为 1（禁用）、2（目标不同）或 3（格式 / compat 不同），界面应显示「兼容模式，性能降低」。安装成功不等于选择了 AOT，要查询确认。
 
-APP_INFO只接受70字节schema1请求（`u16=1 + identity68`），返回248字节schema1详情，`package_format=1`。旧68字节请求与164字节回复已移除。手机必须校验schema、未知位、完整身份、UTF-8和section尺寸；总长包括section表项、最小4字节对齐及AOT元数据，不能套用直接载荷的`256+wasm+assets`等式。STORAGE 仍为92字节；管理消息的2字节 status 与载荷合计不得超过256字节。详细偏移见 [BLE 合同](../../tinyrt/specs/package.md#ble-协商合同)，可复用 [SDK 客户端](../../tinyrt-sdk/protocol/client.py) 的 `runtime_info` / `app_info` 校验逻辑。
+手机和第三方客户端的协议见 [BLE 协议](../../components/ble_ota/BLE_PROTOCOL.md) 与 [包规格](../../tinyrt/specs/package.md#ble-协商合同)，可复用 [SDK 客户端](../../tinyrt-sdk/protocol/client.py) 的校验逻辑。
 
-`selected_backend=1` 为 Wasm、2为 AOT；带 AOT 但回退 Wasm 时，`fallback_reason` 为1（禁用）、2（目标不同）或3（格式/compat 不同），界面应显示“兼容模式，性能降低”。安装成功和实际选择 AOT 是两件事，应查询详情确认。ESP32-S3 与 ESP32-S31 必须分别构建、校验和签名 AOT 产物；不能只改包内 CPU 名称复用机器码。当前 S3 与 S31 均已接入 AOT，S31 配置要求匹配 AOT；S31 包使用 `--target esp32s31` 和对应固定编译器生成。
+## 更换配对设备
+
+设备进入配对页，点「重配对」并在提示中确认。确认后设备删除旧 BLE 对端记录并开放两分钟配对窗口，应用和存档保留；传输或校验期间不能执行。随后在旧电脑或手机的系统蓝牙设置里移除旧绑定，再重新配对。入口只在设备本地，没有远程解除绑定指令；不要为此擦空 NVS。
+
+## 常见失败
+
+| 现象 | 处理 |
+|---|---|
+| 找不到设备 | 确认电脑蓝牙已开、设备停在添加页，然后重新扫描 |
+| 找不到 SDK | 初始化子模块；`apps_push.py` 依赖 `tinyrt_push.py` 与 SDK 安装器，不能单独拷走 |
+| 配对失败或没有 PIN | 已绑定设备只接受原绑定端，按上一节重配对 |
+| `NO_SPACE` | 用 `storage` 看总空闲和最大连续空闲。更新需要另一段同样大小的连续空闲区，碎片不能合并；超过数据区一半的包要先卸载再装 |
+| 校验失败 | 检查包摘要、ABI、导入函数、内存声明和 AOT 兼容 ID。SDK 的 `validate` 只检查包信封 |
+| 传输中断 | 保留原包，重新打开添加页重试；不支持跨连接续传，工具会先查询是否其实已提交 |
+| 已到 100% 但结果不明 | 以最终 QUERY 为准，不凭进度条判断 |
 
 ## 存储边界
 
 | 内容 | 当前实现 |
 |---|---|
-| 安装包 | S3 为 4992 KiB（0xB10000）、S31 为 3968 KiB（0xC10000）；均含两个 4 KiB 目录扇区，数据区分别为 4984 / 3960 KiB；最多 16 项、单包 2 MiB，以 4 KiB 对齐的可变连续区间分配 |
-| 更新 | 另找足够连续空闲区写入和校验，再提交目录；保留旧包直至提交，空间不足在擦写前拒绝，未实现自动压缩整理 |
-| 应用状态 | 独立 64 KiB ESP-IDF NVS；按 app ID 隔离，每应用最多 16 个 i32，更新保留，卸载清除 |
-| 文件系统 | 尚无应用文件名、目录或任意文件读写；`asset_read`只读当前签名包resources，包库不是通用FS |
-| 素材 | 公共素材区缩为 5 MiB，仍使用 EEAS；应用包和存档分别有独立分区 |
+| 包库 | 分区大小见 [固件 README](../../README.md#flash-分区)，含两个 4 KiB 目录扇区；最多 16 项，无单独单包上限，以 4 KiB 对齐的连续区间分配，不自动整理 |
+| 更新 | 写入并校验另一段连续空闲区后再提交目录，旧包保留到提交成功 |
+| 应用状态 | 独立 64 KiB NVS，按 app ID 隔离，每应用 16 个 i32，更新保留，卸载清除 |
+| 文件 | 没有通用文件系统；`asset_read` 只读当前包的 resources，每次最多 4096 字节 |
 
-板级适配严格检查八个显式分区及 16 MiB Flash。当前可变区间目录使用`TRDIR001`、format=1。旧三槽目录虽然使用同一magic与格式数字，其slot记录语义和包布局完全不兼容；core不提供旧解码器。必须备份、清空包库并重新构建安装当前包，不能仅OTA固件完成迁移。干净固件交付见 [开发者验收](TINYRT_DEVELOPER_RELEASE.md)。
+KV 变化先留在实例 RAM，普通保存按全局五秒合并，正常退出强制提交，故障实例丢弃未保存的 RAM。详见 [host-protection](../../tinyrt/specs/host-protection.md)。
 
-Flappy Bird 使用应用 KV 保存最高分，正常离开时提交；当前包的桌面验证与真机验收状态见示例 README。
+## 验证
 
-KV 变化先留在实例 RAM，普通保存尝试按 manager 全局五秒合并，跨应用切换保留计时；正常退出强制提交。保存失败也消耗普通周期；故障实例不再调用 stop，丢弃未保存 RAM。正常停止、manager 重建和设备重启是限频例外，因此不承诺操作者频繁启停下的物理写入硬上限。正常调度下突然断电可能损失最近约五秒加调度延迟的变化；存储故障时没有这个时间保证。
+`tests/host/svc/apps` 覆盖接收窗口与服务所有权，`tests/host/ble` 覆盖 BLE 停止与清理，`tests/host/ui` 覆盖大厅页面。主机测试替换射频和存储服务，不代表硬件验收。开发固件可用 [EEDB](EEDB.md) 注入触摸和按键、截屏、读控件树，应用字节仍走真实传输；发布固件不含 EEDB。
 
-## 安装边界
-
-设备不校验应用来源：key_id、签名和 app_id 命名空间都不影响安装。谁能装由 BLE 配对和设备屏幕确认决定，商店上架什么由网站审核和 app_id 归属决定。同 app_id 的包互相覆盖并共用存档。
-
-## 验证方法
-
-```powershell
-python -X utf8 -m unittest discover -s tools/tests -p test_apps_push.py -v
-```
-
-真实 LVGL 测试覆盖中央卡片滑动与点击、加号、配对码、进度/验包/成功/失败、停止失败重试、超时、充电不抢页、返回及反复重进。`tests/host/svc/apps` 覆盖包专用接收窗口与服务所有权；`tests/host/ble` 的 BLE stop 测试覆盖 host 停止失败和 deinit 失败后的清理重试。主机测试替换射频/存储服务，不代表硬件验收。
-
-板测使用真实 `apps_push.py` 进程与 Windows BLE。开发固件可用 [EEDB](EEDB.md) 注入触摸和按键导航、截屏与读控件树，应用字节仍走真实蓝牙；这不等于人工手指触摸或摄像头屏幕验收。发布固件不含 EEDB。
-
-`CONFIG_TINYRT_AOT` 按目标配置；`CONFIG_TINYRT_PERFORMANCE` 默认关闭，须在专用验证构建中显式开启；发布构建保持关闭。性能计数器的回调/绘制耗时及 frame 计数不能直接当作屏幕整机 FPS。
-
-S31 包库总容量小于两个完整 2 MiB 包之和；单包上限不保证最大包可原子更新，需查询实际连续空闲区。分区来源见 [固件布局](../../../README.md#分区布局)。
+`CONFIG_TINYRT_PERFORMANCE` 默认关闭，只在专用验证构建开启；其回调耗时与帧计数不能当作屏幕整机 FPS。

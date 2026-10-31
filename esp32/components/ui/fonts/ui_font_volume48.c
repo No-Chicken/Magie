@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 48 px
  * Bpp: 4
- * Opts: --bpp 4 --size 48 --font C:/projects/SquareLine_Projects/Ebadge/assets/iconfont.ttf -o C:/projects/SquareLine_Projects/Ebadge/assets\ui_font_volume48.c --format lvgl -r 0xe603-0xe607 -r 0xe623-0xe624 --no-compress --no-prefilter
+ * Opts: --bpp 4 --size 48 --font iconfont.ttf -o ui_font_volume48.c --format lvgl -r 0xe603-0xe607 -r 0xe623-0xe624 --no-compress --no-prefilter
  ******************************************************************************/
 
 #include "lvgl.h"

@@ -11,8 +11,8 @@ a 466^2 zlib frame needs PIL-class tooling and 424 KiB of scratch. Keeping the
 encode step separate here means tools/internal/assets_push.py exercises exactly the
 device-side path a phone will use -- receive an opaque bank, store it.
 
-Practical reason for the split too: on this machine PIL lives in the Espressif
-venv and bleak lives in C:/Python314, and neither has both. So encoding and
+Practical reason for the split too: PIL lives in the ESP-IDF venv and bleak in
+another Python, and neither has both. So encoding and
 pushing are two commands by two interpreters whether or not the design wanted it.
 
 Sizes default per kind, for the reason measured in gif_player/README.md:

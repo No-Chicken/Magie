@@ -16,7 +16,7 @@
 | pogo 外设协议（手柄等）、外设开发要求 | [components/acc_proto/PROTOCOL.md](components/acc_proto/PROTOCOL.md) |
 | USB 调试桥 EEDB（开发固件，点屏、按键、截屏、控件树，给 AI / 自动化测试用） | [tools/docs/EEDB.md](tools/docs/EEDB.md) |
 | 素材目录 / bank 格式 | [components/asset_store/README.md](components/asset_store/README.md)、[components/gif_player/README.md](components/gif_player/README.md) |
-| 应用大厅、应用安装与交付 | [tools/docs/APPS_TESTING.md](tools/docs/APPS_TESTING.md)、[tools/docs/TINYRT_DEVELOPER_RELEASE.md](tools/docs/TINYRT_DEVELOPER_RELEASE.md) |
+| 应用大厅、应用安装 | [tools/docs/APPS_TESTING.md](tools/docs/APPS_TESTING.md)；AOT profile 与构建变量见 [components/svc/TINYRT_PROFILE.md](components/svc/TINYRT_PROFILE.md) |
 | BLE / USB 双通道与容量 | [tools/docs/OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md) |
 | 主机测试 / Windows 仿真 | [tests/host/README.md](tests/host/README.md)、[tools/simulator/README.md](tools/simulator/README.md) |
 
@@ -34,9 +34,9 @@
 | `components/ble_ota/` | BLE GATT 传输协议层，不认识 flash 布局 |
 | `components/acc_proto/` | pogo 外设协议库（纯 C，不依赖 IDF，外设固件可直接拷走）；`svc_accessory` 驱动它 |
 | `components/tinyrt_*` | TinyRT 运行时（子模块 `tinyrt/`）的 IDF 适配 |
-| `partitions/`、`sdkconfig.defaults*` | Flash 布局与芯片配置 |
+| `partitions/`、`sdkconfig.defaults*`、`sdkconfig.dev` | Flash 布局、芯片配置、开发固件配置 |
 | `tools/` | 日常脚本（`tools/cli/`）及其实现、生成器、测试、仿真 |
-| `tests/` | 产品级主机回归（TinyRT 集成、EEGF 一致性） |
+| `tests/host/` | 产品级主机回归 |
 
 ## 架构
 
@@ -132,8 +132,6 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 **新增页面**：菜单子界面实现 `ui_menu_view_t` 并用 MenuHost 的 push/pop；全局页面实现 `lv_lib_pm_page_t`、在 `ui.c` 注册、加入 `components/ui/CMakeLists.txt`。规范见 [UI README](components/ui/README.md)。`destroy()` 只清自己的指针和 timer，不碰控件、不推迟到动画之后——旧 screen 由 LVGL 在动画结束时释放，推迟会写野指针。
 
 **新增业务任务**：`components/app/tasks/task_<foo>.c`，用事件总线或快照与 UI 通信，在 `app_start()` 中启动并加入 CMake 源列表。
-
-充电屏保在首次启动和恢复出厂设置后默认关闭；已保存的用户设置优先。TinyRT 马达接口为 `haptic_pulse(strength, duration_ms)` / `haptic_stop()`，需 HAPTIC 权限；S31 支持，S3 返回不支持。接口参数与应用示例见 [SDK 说明](tinyrt-sdk/README.md#马达反馈)。
 
 ## 约定
 

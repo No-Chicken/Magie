@@ -863,7 +863,7 @@ int main(void)
     lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
     if (test_filter && !strcmp(test_filter,"low-battery")) {test_update_battery_gate();return 0;}
     if (mobile_only) { extern void test_apps_mobile_dialog(void); test_apps_mobile_dialog(); return 0; }
-    if (test_filter && !strcmp(test_filter,"hall-simple")) { extern void test_apps_hall_simple(void); test_apps_hall_simple(); return 0; }
+    if (test_filter && !strcmp(test_filter,"hall-carousel")) { extern void test_apps_hall_carousel(void); test_apps_hall_carousel(); return 0; }
     if (apps_only) { test_apps_hall(); return 0; }
     if (test_filter && !strcmp(test_filter,"app-session")) { test_apps_idle_charge(); return 0; }
     if (transfer_only) { test_ota_pairing_display(); test_ota_transfer_visuals(); test_apps_transfer_visuals(); return 0; }

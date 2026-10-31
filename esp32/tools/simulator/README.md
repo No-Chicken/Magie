@@ -26,12 +26,9 @@ Set-Location "<仿真器工程根>"
 
 设置页及语言页横滑时显示贴边弹性凸起（左侧 ›、右侧 ‹）；拖动超过 64px 后松手，收回动画结束再返回上一级，拖回或距离不足则取消。按住顶部横杠向下拖返回 Home；设置列表上下滚动。语言选项为 English / 简体中文 / 日本語 / 한국어。恢复确认只将本进程的亮度、音量、语言复位，保留素材语义；无 NVS 或硬件写入。截图流程另外输出 `settings-pressed`、`settings-scrolled`、`language`、`factory-reset` 和 `language-pull-home`，并用实际 pointer 检查上述手势。
 
-## 给另一任务中的 AI
+## 修改页面
 
-1. 从本目录读取 `README.md` 和固件的 `components/ui/README.md`。
-2. 直接编辑 `<EEBadge 仓库根>\esp32\components\ui` 的页面、公共组件或字体。不要在 Windows 工程里复制或重写页面。
-3. 执行 `build-eebadge.ps1 -Capture`，查看目标页面截图，迭代修改。
-4. 回到固件工程使用 `tools\dev\idf.cmd -B build-s31-v2 build` 与 `tests/host/run.cmd` 检查。桌面编译通过不等同于硬件已验证。
+直接编辑 `esp32/components/ui`，不要在 Windows 工程里复制或重写页面；用 `build-eebadge.ps1 -Capture` 看截图迭代。桌面编译通过不等同于硬件已验证。
 
 `EEBadge.props` 包含现有页面组的源列表。新增目录/页面时同时检查固件 `components/ui/CMakeLists.txt` 与此属性文件。`build-eebadge.ps1` 使用固件同一生成器从 `strings.csv` 更新 `common/lv_i18n.*`；生成结果不手改。修改 CJK 词条后必须按固件文档更新全部字号子集。
 

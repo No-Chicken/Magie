@@ -1,4 +1,4 @@
-param([string]$SimulatorRoot = 'C:\projects\program\lv_sim_win')
+param([Parameter(Mandatory)][string]$SimulatorRoot)
 $ErrorActionPreference = 'Stop'
 $simRoot = (Resolve-Path -LiteralPath $SimulatorRoot).Path
 $project = Join-Path $simRoot 'LvglWindowsSimulator\LvglWindowsSimulator.vcxproj'

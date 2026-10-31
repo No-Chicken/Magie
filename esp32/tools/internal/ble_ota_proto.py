@@ -12,7 +12,7 @@ which target they name; everything about chunking, CRC, retransmission and
 progress lives here exactly once.
 
 Requires the `bleak` package (pip install bleak). On this machine that is
-C:/Python314/python.exe -- the Espressif venv has esptool and PIL but no bleak.
+a Python that has it -- the ESP-IDF venv has esptool and PIL but no bleak.
 
 Security note: TinyRT-capable firmware requires a physically authorized,
 MITM-protected LE Secure Connections bond for all writes. Add --pair to either
