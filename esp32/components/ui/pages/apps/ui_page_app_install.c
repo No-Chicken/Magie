@@ -95,7 +95,10 @@ static void poll(lv_timer_t *timer)
     bool receiving = !s_open_failed && (status.state == SVC_APPS_RECEIVE_DATA || status.state == SVC_APPS_RECEIVE_VERIFYING);
     bool can_repair=repair_available();
     bool failed = s_open_failed || s_timed_out || status.state == SVC_APPS_RECEIVE_FAILED || status.state == SVC_APPS_RECEIVE_INTERRUPTED;
-    if (receiving && !failed && (uint32_t)(now - s_last_activity) >= 45000u) {
+    /* No DATA arrives while USB START erases its staging extent. Allow the
+     * bounded preparation RPC to finish; keep the original data-stall budget. */
+    uint32_t idle_limit=status.transport==SVC_TRANSFER_USB && status.state==SVC_APPS_RECEIVE_DATA && !status.received?120000u:45000u;
+    if (receiving && !failed && (uint32_t)(now - s_last_activity) >= idle_limit) {
         s_timed_out = true;
         if (svc_apps_receive_close() != ESP_OK) {
             s_close_failed = true;
