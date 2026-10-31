@@ -87,7 +87,7 @@ LVGL 不是线程安全的。数据流向 UI 时按**谁决定时机**选择通�
 
 ```powershell
 cd esp32
-# 首次配置（S3 用 build/，S31 用 build-s31-v2/；S31 的 AOT 信任参数见 docs/boards/s31-v2.md）
+# 首次配置（S3 用 build/，S31 用 build-s31-v2/）
 tools\dev\idf.cmd -B build -DIDF_TARGET=esp32s3 -DSDKCONFIG=build/sdkconfig build
 # 之后的日常操作统一用 tools/cli（默认目标 S31，--target s3 切换）
 python tools/cli/flash_all.py --port COM11      # 增量构建 + 串口全烧录（不动素材、应用和配对）

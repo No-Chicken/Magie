@@ -11,15 +11,13 @@ static tinyrt_status_t set(void*c,uint32_t k,int32_t v){(void)c;(void)k;(void)v;
 static uint32_t now(void*c){(void)c;return 0;}
 static int load(const char *path){FILE*f=fopen(path,"rb");if(!f)return 0;fseek(f,0,SEEK_END);input_size=(uint32_t)ftell(f);rewind(f);input=malloc(input_size);int ok=input&&fread(input,1,input_size,f)==input_size;fclose(f);return ok;}
 int main(int argc,char**argv){
- if((argc!=3&&argc!=4)||!load(argv[1]))return 2;
- tinyrt_package_trusted_key_t key={0};key.key_id=1;FILE*f=fopen(argv[2],"rb");if(!f)return 2;
- if(fread(key.public_key,1,65,f)!=65)return 2;fclose(f);
+ if((argc!=2&&argc!=3)||!load(argv[1]))return 2;
  tinyrt_status_t s=tinyrt_runtime_system_init();if(s!=TINYRT_OK)return 3;
  tinyrt_store_io_t io={0};io.read=read_input;
- tinyrt_package_verifier_t v={&key,1,tinyrt_runtime_validate_wasm,NULL};
+ tinyrt_package_verifier_t v={tinyrt_runtime_validate_wasm,NULL};
  tinyrt_package_metadata_t m; s=tinyrt_package_inspect(&v,&io,0,input_size,&m);
  printf("inspect=%d package_bytes=%lu budget=%lu pages=%lu\n",s,(unsigned long)input_size,(unsigned long)m.policy.instruction_budget,(unsigned long)m.policy.max_memory_pages);
- if(argc==4){tinyrt_runtime_system_shutdown();free(input);return s==TINYRT_VERIFY_FAILED?0:8;}
+ if(argc==3){tinyrt_runtime_system_shutdown();free(input);return s==TINYRT_VERIFY_FAILED?0:8;}
  if(s!=TINYRT_OK)return 4;
  if(m.policy.instruction_budget>100)return 9; /* Keep historical timing probes small. */
  tinyrt_runtime_host_t host={NULL,get,set,now};tinyrt_runtime_t*rt=NULL;

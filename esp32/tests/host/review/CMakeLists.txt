@@ -10,5 +10,5 @@ if(MSVC)
   target_compile_options(test_bulk_meter PRIVATE /W4 /WX /utf-8 /wd4996)
 endif()
 
-add_test(NAME signed_bulk_memory_rejection COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run_bulk_probe.py" "$<TARGET_FILE:test_bulk_meter>" "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
-set_tests_properties(signed_bulk_memory_rejection PROPERTIES TIMEOUT 30)
+add_test(NAME bulk_memory_rejection COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run_bulk_probe.py" "$<TARGET_FILE:test_bulk_meter>" "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+set_tests_properties(bulk_memory_rejection PROPERTIES TIMEOUT 30)

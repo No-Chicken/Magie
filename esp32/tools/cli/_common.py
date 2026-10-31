@@ -40,10 +40,6 @@ def add_dev(parser):
 
 # 开发固件只在独立目录构建（-DEEBADGE_DEV=ON 叠加 sdkconfig.dev），发布目录永远不打开调试桥。
 DEV_DIRS = {'s31': 'build-s31-dev'}
-# 首次配置开发目录时从同目标的发布目录沿用的信任与 AOT 参数。
-TRUST_CACHE_KEYS = ('TINYRT_ALLOW_DEVELOPMENT_KEY', 'TINYRT_TRUST_MANIFEST', 'TINYRT_TRUSTED_PUBLIC_KEY',
-                    'TINYRT_TRUSTED_KEY_ID', 'TINYRT_TRUSTED_APP_PREFIX', 'TINYRT_AOT_PROVENANCE',
-                    'TINYRT_AOT_RELEASE_PROFILE')
 
 
 def build_dir(target, dev=False):
@@ -64,19 +60,10 @@ def idf(args):
 
 
 def configure_dev(target):
-    """首次配置开发目录：沿用发布目录的信任参数，再加 -DEEBADGE_DEV=ON。"""
-    release_cache = build_dir(target) / 'CMakeCache.txt'
-    if not release_cache.is_file():
-        raise SystemExit(f'先配置发布目录 {TARGETS[target][1]}/，开发目录沿用它的信任参数。')
-    defines = []
-    for line in release_cache.read_text(encoding='utf-8', errors='replace').splitlines():
-        key, sep, value = line.partition('=')
-        name = key.split(':', 1)[0]
-        if sep and name in TRUST_CACHE_KEYS and value:
-            defines.append(f'-D{name}={value}')
+    """首次配置开发目录：加 -DEEBADGE_DEV=ON。"""
     directory = build_dir(target, True).name
     if idf(['-B', directory, f'-DIDF_TARGET={TARGETS[target][0]}', f'-DSDKCONFIG={directory}/sdkconfig',
-            '-DEEBADGE_DEV=ON', *defines, 'reconfigure']):
+            '-DEEBADGE_DEV=ON', 'reconfigure']):
         raise SystemExit('开发目录配置失败。')
 
 

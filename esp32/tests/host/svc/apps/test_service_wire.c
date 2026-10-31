@@ -52,8 +52,6 @@ static void profile_tests(void){
  CHECK(!memcmp(r->reply+16,"xtensa",7)&&!memcmp(r->reply+32,"esp32s3",8));
  CHECK(r->reply[48]==1&&r->reply[80]==2&&r->reply[112]==3);
  p.options_sha256[0]=9;CHECK(svc_apps_runtime_profile_get()->options_sha256[0]==2);
- p.package.allow_development=true;CHECK(svc_apps_runtime_profile_configure(&p,true,true)==TINYRT_OK);
- r=request(0x1b,false);CHECK(svc_apps_management_owner(r)==TINYRT_OK&&svc_apps_get32(r->reply+4)==7);
  for(unsigned n=0;n<7;n++){
   svc_apps_runtime_profile_t bad=p;
   switch(n){case 0:bad.package.format_version=0;break;case 1:bad.runtime_abi_revision=0;break;

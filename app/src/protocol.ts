@@ -172,7 +172,7 @@ export async function appInfo(link:Pick<InstallLink,'management'>,identity:Uint8
  const schema=v.getUint16(0,true),package_format=v.getUint16(2,true),selected_backend=raw[4],fallback_reason=raw[5],section_bits=v.getUint16(6,true);
  const title=checkedTitle(raw.subarray(80,144)),size=u(76),key_id=u(144),abi_version=u(148),permissions=u(152),memory_pages=u(156),instruction_budget=u(160),wasm_size=u(164),assets_size=u(168),aot_size=u(172),aot_format=u(176),safety_flags=u(180);
  const sections=(wasm_size?1:0)|(aot_size?2:0)|(assets_size?4:0);
- if(schema!==1||package_format!==1||![1,2].includes(selected_backend)||fallback_reason>3||(section_bits&7)!==sections||(section_bits&~15)||!sections||!(wasm_size||aot_size)||abi_version!==1||(permissions&~15)||memory_pages<1||memory_pages>16||instruction_budget<1||instruction_budget>100000||(wasm_size!==0&&wasm_size<=8))throw new Error('应用详情资源策略异常');
+ if(schema!==1||package_format!==1||![1,2].includes(selected_backend)||fallback_reason>3||(section_bits&7)!==sections||(section_bits&~15)||!sections||!(wasm_size||aot_size)||abi_version!==1||(permissions&~63)||memory_pages<1||memory_pages>16||instruction_budget<1||instruction_budget>100000||(wasm_size!==0&&wasm_size<=8))throw new Error('应用详情资源策略异常');
  let target_arch='',target_cpu='';
  if(aot_size){target_arch=checkedTarget(raw.subarray(184,200));target_cpu=checkedTarget(raw.subarray(200,216));if(!aot_format||safety_flags!==7||!raw.subarray(216,248).some(Boolean))throw new Error('AOT 元数据异常');}
  else if(raw.subarray(176).some(Boolean))throw new Error('多余 AOT 元数据');
@@ -194,7 +194,7 @@ export async function runtimeInfo(link:Pick<InstallLink,'management'>){
  let target_arch='',target_cpu='';
  if(backends&2){target_arch=checkedTarget(raw.subarray(16,32));target_cpu=checkedTarget(raw.subarray(32,48));if(!u(8)||!u(12)||u(132)!==7||![raw.subarray(48,80),raw.subarray(80,112),raw.subarray(112,132)].every(a=>a.some(Boolean)))throw new Error('AOT 配置不完整');}
  else if(raw.subarray(8).some(Boolean))throw new Error('未启用 AOT 的字段异常');
- return {schema,package_formats,backends,capabilities:flags,max_package_size:maximum,max_apps:maxApps,aot_enabled:!!(backends&2),development_aot:!!(backends&4),aot_format:u(8),runtime_abi_revision:u(12),target_arch,target_cpu,compat_id:hex(raw.subarray(48,80)),options_sha256:hex(raw.subarray(80,112)),wamr_commit:hex(raw.subarray(112,132)),required_safety_flags:u(132)};
+ return {schema,package_formats,backends,capabilities:flags,max_package_size:maximum,max_apps:maxApps,aot_enabled:!!(backends&2),aot_format:u(8),runtime_abi_revision:u(12),target_arch,target_cpu,compat_id:hex(raw.subarray(48,80)),options_sha256:hex(raw.subarray(80,112)),wamr_commit:hex(raw.subarray(112,132)),required_safety_flags:u(132)};
 }
 async function installed(link:InstallLink,info:Uint8Array):Promise<boolean>{
  try{const reply=await link.management(QUERY,info.subarray(0,68));if(!equal(reply,info))throw new Error('设备返回了不同应用版本');return true;}

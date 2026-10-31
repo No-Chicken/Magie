@@ -36,7 +36,7 @@ tinyrt_status_t svc_apps_wire_runtime_info(uint8_t*out,size_t capacity,uint16_t*
     const svc_apps_runtime_profile_t*p=svc_apps_runtime_profile_get();
     write16(out,1);write16(out+2,1);write32(out+4,1);
     if(p->package.enabled){
-        write32(out+4,3u|(p->package.allow_development?4u:0u));write32(out+8,p->package.format_version);
+        write32(out+4,3u);write32(out+8,p->package.format_version);
         write32(out+12,p->runtime_abi_revision);memcpy(out+16,p->package.target_arch,16);memcpy(out+32,p->package.target_cpu,16);
         memcpy(out+48,p->package.compat_id,32);memcpy(out+80,p->options_sha256,32);memcpy(out+112,p->wamr_commit,20);
         write32(out+132,TINYRT_AOT_REQUIRED_FLAGS);

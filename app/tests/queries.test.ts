@@ -42,7 +42,7 @@ test('RAM unavailable is explicit and queries require their advertised capabilit
  const sectionsOnly=new Peer();sectionsOnly.flags=64;await protocol.appInfo(sectionsOnly,identity());await protocol.runtimeInfo(sectionsOnly);await assert.rejects(protocol.storageInfo(sectionsOnly));});
 test('app info matches identity, canonical title and section resource policy',async()=>{const p=new Peer(),s=await protocol.appInfo(p,identity());assert.equal(s.title,'迷宫 🐍');assert.equal(s.key_id,42);assert.equal(s.size,334);assert.equal(s.section_bits,5);assert.equal(s.package_format,1);
  assert.deepEqual(p.calls[1].payload,Uint8Array.from(Buffer.from('010064656d6f2e67616d65000000000000000000000000000000000000000000000007000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f','hex')));
- for(const [off,n] of [[40,8],[44,255],[76,335],[148,2],[152,16],[156,0],[156,17],[160,0],[160,100001],[164,8],[168,15],[164,0xffffffff],[168,0xffffffff]]){const bad=new Peer();protocol.view(bad.info).setUint32(off,n,true);await assert.rejects(protocol.appInfo(bad,identity()),undefined,`offset ${off}`);}
+ for(const [off,n] of [[40,8],[44,255],[76,335],[148,2],[152,64],[156,0],[156,17],[160,0],[160,100001],[164,8],[168,15],[164,0xffffffff],[168,0xffffffff]]){const bad=new Peer();protocol.view(bad.info).setUint32(off,n,true);await assert.rejects(protocol.appInfo(bad,identity()),undefined,`offset ${off}`);}
 });
 test('app info rejects invalid UTF8, padding, lengths and malformed requests',async()=>{
  for(const title of [[],Array(64).fill(65),[88,0,89],[0xc0,0xaf],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[0xe4]]){const p=new Peer();p.info.fill(0,80,144);p.info.set(title,80);await assert.rejects(protocol.appInfo(p,identity()));}
@@ -67,7 +67,7 @@ test('app info rejects inconsistent backend, metadata and schema before use',asy
  const wrongSize=new Peer();new DataView(wrongSize.info.buffer).setUint32(76,333,true);await assert.rejects(protocol.appInfo(wrongSize,identity().slice(0,68)),/分段大小/);
 });
 test('runtime info decodes disabled, production and development AOT profiles',async()=>{
- for(const backends of [1,3,7]){const p=new Peer();p.profile=runtime(backends);const s=await protocol.runtimeInfo(p);assert.equal(s.schema,1);assert.equal(s.package_formats,1);assert.equal(s.backends,backends);assert.equal(s.aot_enabled,backends!==1);assert.equal(s.development_aot,backends===7);assert.equal(s.target_cpu,backends===1?'':'esp32s3');assert.deepEqual(p.calls.map(c=>c.op),[16,27]);assert.equal(p.calls[1].payload.length,0);}
+ for(const backends of [1,3]){const p=new Peer();p.profile=runtime(backends);const s=await protocol.runtimeInfo(p);assert.equal(s.schema,1);assert.equal(s.package_formats,1);assert.equal(s.backends,backends);assert.equal(s.aot_enabled,backends!==1);assert.equal(s.target_cpu,backends===1?'':'esp32s3');assert.deepEqual(p.calls.map(c=>c.op),[16,27]);assert.equal(p.calls[1].payload.length,0);}
 });
 test('runtime info rejects unsupported schemas, backend flags and incomplete AOT profiles',async()=>{
  for(const [off,n] of [[0,2],[2,3],[4,0],[4,5],[4,15],[8,0],[12,0],[132,3]]){const p=new Peer(),v=new DataView(p.profile.buffer);if(off<4)v.setUint16(off,n,true);else v.setUint32(off,n,true);await assert.rejects(protocol.runtimeInfo(p),undefined,`offset ${off}`);}

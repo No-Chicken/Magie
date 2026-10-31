@@ -4,7 +4,7 @@
 
 从 `esp32` 目录运行下列命令。固件需先集成 TinyRT 并配置应用签名公钥；不配置公钥时不接受应用安装。核心与 SDK 分别固定在 `tinyrt`、`tinyrt-sdk` Git submodule，Flappy Bird 源码与打包说明见 [SDK 示例](../../tinyrt-sdk/examples/flappy/README.md)。应用业务编译为独立 Wasm 包，不编入宿主固件。
 
-首次人工验收需先部署支持应用大厅、且信任包签名公钥的宿主固件。固件部署与下面的子应用安装是两个步骤；只传 `.trpkg` 不会给旧固件增加 TinyRT。部署完成后，同一 ABI/能力范围内新增或更新子应用无需重刷宿主。完整架构与 UI 入口见 [固件说明](../../README.md)。
+首次人工验收需先部署支持应用大厅的宿主固件。固件部署与下面的子应用安装是两个步骤；只传 `.trpkg` 不会给旧固件增加 TinyRT。部署完成后，同一 ABI/能力范围内新增或更新子应用无需重刷宿主。完整架构与 UI 入口见 [固件说明](../../README.md)。
 
 ## 拿到包后的人工操作
 
@@ -94,9 +94,9 @@ python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --a
 | 找不到设备 | 电脑蓝牙是否打开；设备是否停在大厅 `+` 接收页，是否已超时；重新打开接收窗口并扫描 |
 | 找不到 SDK | 从主仓库根目录初始化子模块；不要只拷贝 `apps_push.py`，它还依赖 `tinyrt_push.py` 和 SDK 的安装器/协议文件 |
 | 配对失败或没有 PIN | 已绑定设备只接受原绑定端；按上面的设备本地“重新配对”流程恢复，再清理电脑旧绑定 |
-| 同 ID 包被拒绝 | 相同版本但内容变化或版本降低会冲突；开发更新必须递增 `app.json` 的 `version` 后重新打包签名 |
+| 同 ID 包覆盖 | 同 app_id 的不同包（同版本重编译、升级或降级）直接替换旧包并保留应用存档；完全相同的包返回已安装 |
 | `NO_SPACE` | 最多 16 个应用、单包 2 MiB；`storage` 查询总空闲及最大连续空闲区。原子更新需另有完整新包的连续暂存空间，空闲碎片不能合并使用 |
-| 验证失败 | 检查公钥与 key ID、包摘要、ABI、导入函数、内存声明；有签名不代表 Wasm 兼容，SDK 的 `validate` 也只检查包信封 |
+| 验证失败 | 检查包摘要、ABI、导入函数、内存声明和 AOT 兼容 ID；SDK 的 `validate` 只检查包信封 |
 | 传输中断 | 保留原包，重新打开接收页后重试；当前不支持跨连接按字节续传，脚本会先查询是否其实已经提交 |
 | 已到 100% 但结果不明 | 等待最终 QUERY 结果；若脚本失败，重新打开窗口查询同一包身份，不凭进度条判断安装成功 |
 
@@ -151,7 +151,7 @@ python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall path/to/app
 
 ### 格式 1 / AOT 安装与手机协商
 
-当前唯一包格式1使用`TRPKG001`、256字节头与16字节section表项，可包含Wasm、受信目标AOT与resources，整包上限2 MiB。SDK开发者执行`pack <app> --aot --development-key --wamrc path/to/wamrc.exe`，用固定编译器生成并签署开发AOT；app_id须为非空`demo.`后代，设备显式开启DEVELOPMENT授权与开发钥开关。受控发布方签名流程见 [开发与发布说明](TINYRT_DEVELOPER_RELEASE.md#受信-aot-编译与服务器签名)。`validate` 成功只证明签名信封，设备仍须检查 AOT 授权、目标、兼容 ID、导入、内存与执行保护。
+当前唯一包格式1使用`TRPKG001`、256字节头与16字节section表项，可包含Wasm、目标AOT与resources。SDK开发者执行`pack <app>`，用固定编译器生成AOT，不需要密钥；app_id不限命名空间。`validate` 成功只证明包信封，设备仍须检查目标、兼容 ID、导入、内存与执行保护。
 
 已配对设备在大厅 `+` 接收窗口内，可从 `esp32` 目录查询：
 
@@ -182,22 +182,9 @@ Flappy Bird 使用应用 KV 保存最高分，正常离开时提交；当前包�
 
 KV 变化先留在实例 RAM，普通保存尝试按 manager 全局五秒合并，跨应用切换保留计时；正常退出强制提交。保存失败也消耗普通周期；故障实例不再调用 stop，丢弃未保存 RAM。正常停止、manager 重建和设备重启是限频例外，因此不承诺操作者频繁启停下的物理写入硬上限。正常调度下突然断电可能损失最近约五秒加调度延迟的变化；存储故障时没有这个时间保证。
 
-## 宿主签名信任配置
+## 安装边界
 
-默认无受信任应用钥，拒绝安装。单发行者可使用 `TINYRT_TRUSTED_PUBLIC_KEY`、`TINYRT_TRUSTED_KEY_ID` 和 `TINYRT_TRUSTED_APP_PREFIX`；多个发行者使用 `TINYRT_TRUST_MANIFEST` 指向 JSON。两种方式互斥，公钥是 65 字节 SEC1 P-256：
-
-```json
-{"keys":[
-  {"key_id":100,"public_key":"publisher-a.sec1","app_id_prefix":"acme.","enabled":true},
-  {"key_id":200,"public_key":"publisher-b.sec1","app_id_prefix":"studio.","enabled":true}
-]}
-```
-
-公钥路径相对于清单；`acme.` 只允许非空后代，例如 `acme.timer`，不匹配 `acmeevil.timer`。无末尾点时为精确 app ID；空字符串仅用于统一发行者的全域权限。重叠范围意味着显式允许对应钥更新同一 ID，换钥前应评估旧包与存档。`enabled:false` 从固件信任表排除该钥；吊销通过宿主固件配置交付，尚无在线信任更新服务。
-
-公开开发钥需要额外显式配置 `TINYRT_ALLOW_DEVELOPMENT_KEY=ON`，适合测试设备。量产须使用受控私钥签名并关闭此选项。信任生成器会校验重复 key ID、公钥曲线和范围字符；它不生成或管理正式私钥。使用新增信任工具测试时需要 SDK 的 `cryptography` 依赖；仅发送已有包仍只需要 Bleak。
-
-每条信任记录还可设置 `aot_authority`：省略或 `none` 仅允许 Wasm；`release` 授权受控发布者；`development` 仅用于显式开启且限制 `demo.` 的开发 AOT。PUBLIC 演示私钥人人可用，不能证明“官方发布者”，生成器即使允许该公钥，也拒绝赋予它 `release`。AOT 固件 profile、CMake 变量和公钥轮换见 [固件配置](TINYRT_DEVELOPER_RELEASE.md#aot-固件-profile-与构建变量)。
+设备不校验应用来源：key_id、签名和 app_id 命名空间都不影响安装。谁能装由 BLE 配对和设备屏幕确认决定，商店上架什么由网站审核和 app_id 归属决定。同 app_id 的包互相覆盖并共用存档。
 
 ## 验证方法
 

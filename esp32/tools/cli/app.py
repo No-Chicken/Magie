@@ -62,12 +62,12 @@ def build(argv):
 
     tinyrt = [sys.executable, '-X', 'utf8', 'tools/tinyrt.py']
     steps = [tinyrt + ['build', str(out), '--cc', zig],
-             tinyrt + ['pack', str(out), '--aot', '--development-key', '--target', AOT_TARGET[args.target]]]
+             tinyrt + ['pack', str(out), '--target', AOT_TARGET[args.target]]]
     wamrc = os.environ.get(f'TINYRT_WAMRC_{args.target.upper()}')
     if wamrc:
         steps[1] += ['--wamrc', wamrc]
     package = out / 'build' / (manifest['app_id'] + '.trpkg')
-    steps.append(tinyrt + ['validate', str(package), '--development-key'])
+    steps.append(tinyrt + ['validate', str(package)])
     for cmd in steps:
         print('+ ' + ' '.join(cmd), flush=True)
         if subprocess.call(cmd, cwd=_common.SDK):

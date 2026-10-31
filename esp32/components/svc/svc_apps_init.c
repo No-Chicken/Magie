@@ -8,7 +8,6 @@
 #include "bsp_haptic.h"
 #include "svc_apps_recovery.h"
 #include "tinyrt_port.h"
-#include "tinyrt_trust.h"
 #include "tinyrt_aot_profile.h"
 #include <pthread.h>
 
@@ -63,9 +62,7 @@ bool svc_apps_worker_bootstrap(void) {
                                                tinyrt_runtime_aot_supported(), svc_apps_execution_guard != NULL);
     svc_apps_aot_runtime_config = (tinyrt_runtime_aot_config_t){
         &svc_apps_runtime_profile_get()->package, tinyrt_esp_execution_guard_config(svc_apps_execution_guard)};
-    tinyrt_package_verifier_t verifier = {.trusted_keys = tinyrt_trusted_keys,
-                                          .trusted_key_count = TINYRT_TRUSTED_KEY_COUNT,
-                                          .validate_wasm = tinyrt_runtime_validate_wasm,
+    tinyrt_package_verifier_t verifier = {.validate_wasm = tinyrt_runtime_validate_wasm,
                                           .aot_profile = svc_apps_aot_runtime_config.profile,
                                           .validate_aot = tinyrt_runtime_validate_aot,
                                           .aot_ctx = &svc_apps_aot_runtime_config};
