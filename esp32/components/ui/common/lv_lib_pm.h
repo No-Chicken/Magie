@@ -73,6 +73,13 @@ esp_err_t lv_lib_pm_push(const char *name);
 /** 直接显示目标页，把返回页记入历史但不构建它；避免启动时闪过中间页。 */
 esp_err_t lv_lib_pm_push_with_return(const char *name, const char *return_name);
 
+/**
+ * 只把当前页的名字换成另一个已注册页面，不 destroy、不 build、不动返回栈。
+ * 仅限两页共用同一套 destroy/on_notify 与静态状态的场合（"apps" 与 "home"），
+ * 让之后 push 再 pop 回来时按页面的实际状态重建。
+ */
+esp_err_t lv_lib_pm_replace_current(const char *name);
+
 /** lv_lib_pm_push()，但由调用方指定动画方向。 */
 esp_err_t lv_lib_pm_push_dir(const char *name, lv_lib_pm_dir_t dir);
 

@@ -58,6 +58,8 @@ static void check(lv_obj_t *root){
     }
     CHECK(images==3);
 }
+static void probe_build(lv_obj_t *screen){(void)screen;}
+static const lv_lib_pm_page_t probe_page={.name="probe",.build=probe_build};
 void test_apps_hall_carousel(void){
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_lib_pm_init();lv_lib_pm_register(&ui_page_home);lv_lib_pm_register(&ui_page_apps_list);lv_lib_pm_register(&ui_page_app_install);lv_lib_pm_register(&ui_page_apps);
@@ -90,6 +92,13 @@ void test_apps_hall_carousel(void){
     CHECK(lv_screen_active()==return_screen && lv_obj_get_x(return_screen)==0);
     CHECK(lv_lib_sheet_is_home(return_sheet));
     test_round_snapshot("build/ui_tests/hall_drag_home.bmp");
+    /* 收回抽屉后 push 再 pop（GIF、关机确认同路径）必须回首页而不是大厅。 */
+    CHECK(!strcmp(lv_lib_pm_current(),"home"));
+    CHECK(lv_lib_pm_register(&probe_page)==ESP_OK);
+    CHECK(lv_lib_pm_push("probe")==ESP_OK);advance(400);
+    lv_lib_pm_pop();advance(400);
+    CHECK(!strcmp(lv_lib_pm_current(),"home"));
+    CHECK(lv_lib_sheet_is_home(lv_obj_get_child(lv_screen_active(),0)));
     simulator_apps_catalog_set(1);CHECK(test_goto_without_animation("apps")==ESP_OK);advance(400);
     lv_obj_t *root=hall_root(lv_screen_active());CHECK(root);check(root);
     bool flappy=false;

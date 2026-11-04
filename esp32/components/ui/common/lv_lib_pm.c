@@ -133,6 +133,14 @@ esp_err_t lv_lib_pm_push_with_return(const char *name, const char *return_name)
     return load_index(target, LV_LIB_PM_DIR_LEFT);
 }
 
+esp_err_t lv_lib_pm_replace_current(const char *name)
+{
+    int idx = find_index(name);
+    if (idx < 0 || s_current < 0) return ESP_ERR_NOT_FOUND;
+    s_current = idx;
+    return ESP_OK;
+}
+
 esp_err_t lv_lib_pm_push_dir(const char *name, lv_lib_pm_dir_t dir)
 {
     int idx = find_index(name);

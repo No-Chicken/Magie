@@ -13,6 +13,7 @@
 #include "ui_asset_picker.h"
 
 #include "esp_log.h"
+#include <string.h>
 #include "svc_assets.h"
 #include "svc_settings.h"
 
@@ -388,6 +389,12 @@ static void sheet_state(lv_obj_t *sheet, lv_lib_sheet_state_t state)
         ESP_LOGI(TAG, "settings navigation: sheet state=%d y=%ld", (int)state,
                  (long)lv_obj_get_scroll_y(sheet));
     ui_menu_host_set_active(state == LV_LIB_SHEET_SETTLED_BOTTOM);
+    /* "apps" 只是"build 后打开大厅"的首页；抽屉离开大厅后改回 "home"，
+       否则 push 再 pop 回来会按 "apps" 重建、又打开大厅。 */
+    const char *page = lv_lib_pm_current();
+    if ((state == LV_LIB_SHEET_SETTLED_HOME || state == LV_LIB_SHEET_SETTLED_TOP) &&
+        page && !strcmp(page, "apps"))
+        (void)lv_lib_pm_replace_current("home");
     if (state == LV_LIB_SHEET_SETTLED_HOME) {
         s_open_settings_pending = false;
         ui_menu_host_reset();
