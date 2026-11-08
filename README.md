@@ -1,4 +1,4 @@
-# EEBadge
+# Magie 魔法吧唧
 
 466×466 圆屏电子吧唧：图片与 GIF 展示、快捷设置、独立游戏安装，以及 BLE / USB 固件升级。支持 ESP32-S3 V1 和 ESP32-S31 V2，两块板共用产品界面与服务，通过板级配置选择驱动、引脚和芯片目标。
 
@@ -9,7 +9,6 @@
 | [esp32](esp32/README.md) | 固件：板级驱动、产品服务、LVGL 界面、素材、OTA 与 TinyRT 集成 |
 | [esp32/tinyrt](https://github.com/No-Chicken/tinyrt) | 子模块：应用包、原子包库、应用生命周期、WAMR、ABI / 协议契约 |
 | [esp32/tinyrt-sdk](https://github.com/No-Chicken/tinyrt-sdk) | 子模块：应用模板、编译、预览、打包、BLE 客户端及示例应用 |
-| [app](app/README.md) | 微信小程序通信原型 |
 | [docs](docs/) | 跨仓的素材测试夹具、数据手册、设计源文件 |
 
 版本以文件为准：固件 `esp32/VERSION`、运行时 `esp32/tinyrt/VERSION`、SDK `esp32/tinyrt-sdk/VERSION`，示例应用版本见各自 `app.json`。

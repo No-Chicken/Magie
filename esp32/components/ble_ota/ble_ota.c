@@ -43,7 +43,7 @@ static const char *TAG = "ble_ota";
 
 /* 广播名。刻意短：广播包只有 31 字节，而这里还要放 flags 和 128 位 service UUID
    （光那个 UUID 就占 18 字节），名字长了会让 ble_gap_adv_set_fields() 直接失败。 */
-#define BLE_OTA_DEVICE_NAME  "EEBadge"
+#define BLE_OTA_DEVICE_NAME  "Magie"
 
 static const ble_uuid128_t s_svc_uuid  = BLE_UUID128_INIT(BLE_OTA_SVC_UUID128);
 static const ble_uuid128_t s_ctrl_uuid = BLE_UUID128_INIT(BLE_OTA_CHR_CONTROL_UUID128);

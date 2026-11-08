@@ -171,7 +171,9 @@ esp_err_t svc_ota_usb_start(void) {
         config.rx_buffer_size=4096;config.tx_buffer_size=1024;
         err=usb_serial_jtag_driver_install(&config);
         if(err!=ESP_OK) goto done;
+#if CONFIG_VFS_SUPPORT_IO && CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
         usb_serial_jtag_vfs_use_driver();
+#endif
     }
     svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
     enabled=true;

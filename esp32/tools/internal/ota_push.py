@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Push a signed firmware image to EEBadge over BLE or USB.
+"""Push a signed firmware image to Magie over BLE or USB.
 
 The device side is components/ble_ota (GATT server) plus components/svc/svc_ota.c
 (flash writer). The protocol half of this script lives in ble_ota_proto.py, which
@@ -154,7 +154,7 @@ def main():
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
     if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(
-        description="通过 BLE / USB 给 EEBadge 推送签名固件",
+        description="通过 BLE / USB 给 Magie 推送签名固件",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[1] if "Usage:" in __doc__ else None)
     parser.add_argument("image", nargs="?",

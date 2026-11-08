@@ -1,4 +1,4 @@
-# EEBadge 固件（ESP32-S3 V1 / ESP32-S31 V2）
+# Magie 固件（ESP32-S3 V1 / ESP32-S31 V2）
 
 466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB 固件升级与素材传输。两块板共用产品 UI 与服务，差异只在板级配置与芯片目标。
 
@@ -93,6 +93,8 @@ tools\dev\idf.cmd -B build -DIDF_TARGET=esp32s3 -DSDKCONFIG=build/sdkconfig buil
 python tools/cli/flash_all.py --port COM11      # 增量构建 + 串口全烧录（不动素材、应用和配对）
 python tools/cli/ota.py                          # 增量构建 + 自动选择 USB/BLE OTA
 ```
+
+客户版采用 `sdkconfig.release` 关闭主副控制台、应用日志和 bootloader 日志。旧构建目录的 sdkconfig 优先于默认配置；首次构建客户版请使用新的构建目录和独立的 SDKCONFIG。ROM 上电输出独立于这份配置。
 
 **签名私钥**：`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`，没有私钥构建直接失败。首次构建前生成并**备份到仓库之外**（`.gitignore` 已排除）：
 

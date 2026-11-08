@@ -1,6 +1,6 @@
 # BLE OTA 协议规范
 
-本文档描述 EEBadge ESP32 固件与手机 APP 之间的蓝牙 OTA 通信协议。
+本文档描述 Magie ESP32 固件与手机 APP 之间的蓝牙 OTA 通信协议。
 
 ## 概述
 

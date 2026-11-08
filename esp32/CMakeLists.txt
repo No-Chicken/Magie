@@ -16,6 +16,8 @@ option(EEBADGE_DEV "Development profile with the EEDB USB debug bridge (never sh
 if(EEBADGE_DEV)
     set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults;${CMAKE_CURRENT_LIST_DIR}/sdkconfig.dev")
     string(APPEND PROJECT_VER "-dev")
+else()
+    list(APPEND SDKCONFIG_DEFAULTS "sdkconfig.defaults" "sdkconfig.release")
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

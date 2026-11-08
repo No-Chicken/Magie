@@ -241,7 +241,7 @@ async def main_async(args):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="通过 BLE 给 EEBadge 推送素材 bank（可先清空）",
+        description="通过 BLE 给 Magie 推送素材 bank（可先清空）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[1] if "Usage:" in __doc__ else None)
     parser.add_argument("bank", nargs="*",

@@ -122,7 +122,7 @@ class AckWaiter:
 async def scan(timeout: float = SCAN_TIMEOUT_S):
     """返回所有在广播 OTA service 的设备。
 
-    按 service UUID 过滤而不是按名字：名字会重（"EEBadge" 谁都能广播），
+    按 service UUID 过滤而不是按名字：名字会重（"Magie" 谁都能广播），
     UUID 是这个协议自己的。
     """
     print(f"扫描 {timeout:.0f}s ...")
