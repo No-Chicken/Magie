@@ -188,7 +188,7 @@ static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
 static bool capture_all(const char *dir)
 {
     auto save=[dir](const char *name) { return capture((std::string(dir)+"/"+name+".bmp").c_str()); };
-    advance(2200);
+    advance(4200);
     lv_point_t corners[]={{0,0},{465,0},{0,465},{465,465}};
     lv_point_t visible[]={{233,233},{233,0},{233,465},{0,233},{465,233}};
     for(auto &point : corners) {
@@ -281,15 +281,15 @@ static bool capture_all(const char *dir)
     lv_lib_pm_goto("gif"); advance(500); if(!save("gallery-gif-empty"))return false;
     if(!capture_ota_states(dir,SVC_TRANSFER_BLE) || !capture_ota_states(dir,SVC_TRANSFER_USB))return false;
     ui_menu_host_go_home();advance(500);
-    if(ui_page_charge_enter(false)!=ESP_OK)return false;
-    ui_page_charge_set_charging(true);advance(500);if(!save("charge-charging"))return false;
-    ui_page_charge_set_charging(false);advance(400);if(!save("charge-complete"))return false;
+    if(ui_page_charge_enter()!=ESP_OK)return false;
+    ui_page_charge_set_charging(true,false);advance(500);if(!save("charge-charging"))return false;
+    ui_page_charge_set_charging(false,true);advance(400);if(!save("charge-complete"))return false;
     ui_page_charge_back(LV_LIB_PM_DIR_NONE);advance(500);
     if(lv_lib_pm_push("shutdown")!=ESP_OK)return false;
     advance(500);if(!save("shutdown"))return false;
     lv_lib_pm_pop();advance(500);
     if(lv_lib_pm_goto_dir("startup",LV_LIB_PM_DIR_NONE)!=ESP_OK)return false;
-    advance(600);if(!save("startup"))return false;
+    advance(3000);if(!save("startup"))return false;
     return true;
 }
 int main(int argc, char **argv)
@@ -299,8 +299,10 @@ int main(int argc, char **argv)
     SetUnhandledExceptionFilter(crash_report);
     SetConsoleOutputCP(CP_UTF8);
     const char *capture_dir=nullptr, *language="zh", *start_page="home";
+    bool capture_boot=false;
     for(int i=1;i<argc;++i) {
         if(!std::strcmp(argv[i],"--capture-dir") && i+1<argc) capture_dir=argv[++i];
+        else if(!std::strcmp(argv[i],"--capture-boot")) capture_boot=true;
         else if(!std::strcmp(argv[i],"--language") && i+1<argc) language=argv[++i];
         else if(!std::strcmp(argv[i],"--page") && i+1<argc) start_page=argv[++i];
         else { std::fprintf(stderr,"Usage: simulator [--capture-dir existing-directory] [--language zh|en|ja|ko] [--page home|settings|language]\n"); return 2; }
@@ -342,6 +344,15 @@ int main(int argc, char **argv)
     if(!simulator_round_display_init(display)) { lv_unlock(); return 1; }
     lv_unlock();
     std::puts("UI initialized");
+    if(headless && capture_boot) {
+        for(int frame=0; frame<42; ++frame) {
+            advance(100);
+            char name[32];
+            std::snprintf(name,sizeof(name),"/boot-%02d.bmp",frame);
+            if(!capture((std::string(capture_dir)+name).c_str())) return 1;
+        }
+        return std::strcmp(lv_lib_pm_current(),"home") ? 1 : 0;
+    }
     if(headless) return capture_all(capture_dir) ? 0 : 1;
     std::puts("Mouse: touch/swipe. Esc: KEY short; D: double; L: long; F12: screenshot.bmp. No hardware/BLE writes.");
     bool was_down[4]={};
@@ -380,7 +391,7 @@ int main(int argc, char **argv)
             }
             start_page_pending=false;
         }
-        if(!startup_reported && !start_page_pending && lv_tick_elaps(startup_tick)>2500) {
+        if(!startup_reported && !start_page_pending && lv_tick_elaps(startup_tick)>4200) {
             RECT rect={}; GetClientRect(window,&rect);
             std::printf("Window ready: visible=%d, client=%ldx%ld, page=%s, settings=%d\n",
                 IsWindowVisible(window)!=FALSE,rect.right,rect.bottom,start_page,

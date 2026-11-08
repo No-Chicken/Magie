@@ -16,7 +16,7 @@ Set-Location "<仿真器工程根>"
 
 截图在 `Output\Screenshots\zh`（英文为 `en`）中，包含 `home`、`quick-panel`、`menu`、`settings`、`games`、`bluetooth-ota`、`gallery-gif-empty`，各有 BMP 和 PNG。`connected-waiting` 展示已连接但未发送状态，`receive-waiting` 验证等待超过 120 秒仍保持接收页。
 
-截图流程还分别生成 `ble-*` 与 `usb-*`：等待、15 帧放大镜运动（每帧 80 ms，覆盖完整周期）、4 帧连接等待（每帧 600 ms）、接收 0/37/100%、失败、成功、长时间等待，用于逐项对照两个通道的共用界面。另有 `charge-charging`、`charge-complete`、`shutdown`、`startup`；充电截图使用固定 80% 电量，`charge-complete` 仅注入停止充电状态。
+截图流程还分别生成 `ble-*` 与 `usb-*`：等待、15 帧放大镜运动（每帧 80 ms，覆盖完整周期）、4 帧连接等待（每帧 600 ms）、接收 0/37/100%、失败、成功、长时间等待，用于逐项对照两个通道的共用界面。另有 `charge-charging`、`charge-complete`、`shutdown`、`startup`；充电截图使用固定 80% 电量，`charge-complete` 注入充满状态。
 
 全部为 LVGL 生成的 466×466 画面，再叠加与窗口相同的圆屏遮罩；不包含窗口边框、鼠标或系统缩放，不包含独立 top layer 上的性能浮层。无窗口检查模拟下拉快捷栏和上拉菜单，确认 Home 启动、菜单激活和接收页 busy 状态后截图，失败返回非零。
 
@@ -25,6 +25,8 @@ Set-Location "<仿真器工程根>"
 应用大厅只有一种实现（`components/ui/pages/menu/views/ui_menu_apps.c`）：固定 210×210 的不透明封面，左右拖动并以 180 ms 吸附，列表不循环（第一张左侧、末尾“+ 添加应用”右侧无邻居）。点击中央卡片启动应用，滑动期间不触发启动，启动排队期间禁止重复请求。选中应用时底部显示灰色“删除”按钮，确认弹窗后卸载；不支持长按删除。中央添加卡进入添加页；底部弧形条显示当前位置。顶部标题静态显示，返回横杠由 Host 管理。
 
 设置页及语言页横滑时显示贴边弹性凸起（左侧 ›、右侧 ‹）；拖动超过 64px 后松手，收回动画结束再返回上一级，拖回或距离不足则取消。按住顶部横杠向下拖返回 Home；设置列表上下滚动。语言选项为 English / 简体中文 / 日本語 / 한국어。恢复确认只将本进程的亮度、音量、语言复位，保留素材语义；无 NVS 或硬件写入。截图流程另外输出 `settings-pressed`、`settings-scrolled`、`language`、`factory-reset` 和 `language-pull-home`，并用实际 pointer 检查上述手势。
+
+使用仿真器可执行文件的 `--capture-dir <已有目录> --capture-boot` 参数，可按 100 ms 间隔录制开机动画，并检查最终进入 Home。
 
 ## 修改页面
 

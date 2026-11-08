@@ -85,7 +85,7 @@ typedef struct {
 - `lv_lib_anim_fade_to(obj, opa, ms, done_cb, user_data)`：从当前透明度过渡到目标，完成回调与上下文属于各自动画；返回 false 时由调用方降级。
 - `lv_lib_anim_fade_cancel(obj)`：只取消本库的透明度动画，不触发完成回调、不影响位移动画，离页可安全调用。
 - `lv_lib_anim_slide_swap(out, in, distance, ms, done_cb)`：两个对象同向平移互换（壁纸切换）。
-- `lv_lib_anim_startup_with_progress(obj, done_cb, progress_cb)`：开机淡入并回报 0..100 进度。
+- `lv_lib_anim_startup_with_progress(obj, done_cb, progress_cb)`：启动页在图标滚动期间同步渐亮背光，三列依次停在挂坠、手柄、拼图，随后显示 Magie 字标、星点和副标题，短暂停留后进入 Home。
 
 ### `lv_i18n` — 多语言
 

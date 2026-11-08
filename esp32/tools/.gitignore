@@ -1,1 +1,4 @@
-/simulator
+/simulator/*
+!/simulator/shims/
+/simulator/shims/*
+!/simulator/shims/sdkconfig.h
