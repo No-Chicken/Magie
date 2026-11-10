@@ -27,6 +27,12 @@ QueueHandle_t xQueueCreate(unsigned n,unsigned size){
  assert(size==sizeof(void *)&&n<=5);struct fake_queue *q=calloc(1,sizeof(*q));assert(q);
  q->capacity=n;assert(mtx_init(&q->lock,mtx_plain)==thrd_success);assert(cnd_init(&q->changed)==thrd_success);return q;
 }
+UBaseType_t uxQueueMessagesWaiting(QueueHandle_t handle){
+ struct fake_queue *q=handle;mtx_lock(&q->lock);unsigned count=q->count;mtx_unlock(&q->lock);return count;
+}
+UBaseType_t uxQueueSpacesAvailable(QueueHandle_t handle){
+ struct fake_queue *q=handle;return q->capacity-uxQueueMessagesWaiting(handle);
+}
 int xQueueSend(QueueHandle_t handle,const void *value,TickType_t timeout){
  struct fake_queue *q=handle;
  (void)timeout;mtx_lock(&q->lock);if(q->count==q->capacity){mtx_unlock(&q->lock);return 0;}
@@ -89,8 +95,9 @@ int main(void){
   * sleep or a PA toggle. Empty-queue tail drains before the idle mute. */
  uint8_t first[640],second[640];memset(first,0x21,sizeof(first));memset(second,0x32,sizeof(second));
  mtx_lock(&hardware_lock);hold_write=true;capture_pcm=true;next_write=writes+1;mtx_unlock(&hardware_lock);
- CHECK(adapter.play(adapter.ctx,first,sizeof(first),16000)==TINYRT_OK);wait_state(5,4,next_write);
- CHECK(adapter.play(adapter.ctx,second,sizeof(second),16000)==TINYRT_OK);
+ CHECK(svc_apps_audio_write(first,sizeof(first))==640);wait_state(5,4,next_write);
+ CHECK(svc_apps_audio_queue_free()==7360);
+ CHECK(svc_apps_audio_write(second,sizeof(second))==640);
  mtx_lock(&hardware_lock);hold_write=false;cnd_broadcast(&hardware_changed);mtx_unlock(&hardware_lock);
  wait_state(5,4,next_write+3);
  mtx_lock(&hardware_lock);
@@ -101,6 +108,14 @@ int main(void){
  mtx_lock(&hardware_lock);CHECK(!speaker_enabled);mtx_unlock(&hardware_lock);
  adapter.stop(adapter.ctx);wait_state(5,5,next_write+3);
  CHECK(adapter.play(adapter.ctx,NULL,2,TINYRT_AUDIO_SAMPLE_RATE)==TINYRT_INVALID_ARGUMENT);
+ CHECK(svc_apps_audio_queue_free()==8000);
+ CHECK(svc_apps_audio_tone(0,1)==-2 && svc_apps_audio_write(first,1)==-2);
+ mtx_lock(&hardware_lock);captured_bytes=0;capture_pcm=true;next_write=writes+1;mtx_unlock(&hardware_lock);
+ CHECK(svc_apps_audio_tone(1000,10)==0);wait_state(6,5,next_write);
+ mtx_lock(&hardware_lock);
+ int16_t samples[160];memcpy(samples,captured,sizeof(samples));
+ CHECK(captured_bytes==sizeof(samples) && samples[0]==4096 && samples[8]==-4096 && samples[16]==4096);
+ capture_pcm=false;mtx_unlock(&hardware_lock);
  atomic_store(&quit,true);adapter.stop(adapter.ctx);thrd_join(worker_thread,NULL);
  puts("AUDIO_LIFECYCLE PASS contiguous PCM, idle tail, stop during write, FIFO reopen, repeated stop, volume restore");return 0;
 }

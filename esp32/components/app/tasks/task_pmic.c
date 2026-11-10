@@ -145,6 +145,7 @@ static void pmic_task(void *arg)
            和「还没读到」区分开的真实状态。 */
         const app_battery_t batt = {
             .percent      = st.battery_percent,
+            .millivolts = st.battery_mv, .charging = chg.charging, .full = chg.full,
             .timestamp_ms = (uint32_t)(esp_timer_get_time() / 1000),
         };
         app_snapshot_battery_publish(&batt);

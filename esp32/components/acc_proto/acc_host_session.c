@@ -2,12 +2,22 @@
 
 #include <string.h>
 
-static void send(acc_host_t *h, uint8_t type, const void *payload, uint8_t len)
+static int send(acc_host_t *h, uint8_t type, const void *payload, uint8_t len)
 {
     uint8_t frame[ACC_FRAME_MAX];
     size_t n = acc_frame_encode(type, h->tx_seq++, payload, len, frame);
-    if (n) (void)h->ops->send(h->ops->ctx, frame, n);
+    return n ? h->ops->send(h->ops->ctx, frame, n) : -1;
 }
+
+int acc_host_send_vendor(acc_host_t *s, uint32_t now, uint32_t type,
+                         const void *payload, uint32_t len)
+{
+    if (!acc_vendor_type(type) || len > ACC_PAYLOAD_MAX || (len && !payload)) return -1;
+    if (s->phase != ACC_HOST_ACTIVE) return -2;
+    if (!acc_vendor_allow(&s->vendor_tx, now)) return 1;
+    return send(s, (uint8_t)type, payload, (uint8_t)len) == 0 ? 0 : -1;
+}
+
 
 static void deliver(acc_host_t *h, bool connected)
 {
@@ -141,7 +151,14 @@ void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, 
         on_hello(h, now_ms, &f);
         return;
     }
-    if (f.type == ACC_MSG_NOP || (f.type >= ACC_MSG_VENDOR_FIRST && f.type <= ACC_MSG_VENDOR_LAST)) {
+    if (acc_vendor_type(f.type)) {
+        if (h->phase != ACC_HOST_ACTIVE) return;
+        h->last_rx_ms = now_ms;
+        if (!acc_vendor_allow(&h->vendor_rx, now_ms)) { h->stats.rate_drop++; return; }
+        if (h->ops->on_vendor) h->ops->on_vendor(h->ops->ctx, f.type, f.payload, f.len);
+        return;
+    }
+    if (f.type == ACC_MSG_NOP) {
         if (h->phase == ACC_HOST_ACTIVE) h->last_rx_ms = now_ms;
         return;
     }

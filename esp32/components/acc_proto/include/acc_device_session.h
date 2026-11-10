@@ -8,6 +8,7 @@
 
 #include "acc_frame.h"
 #include "acc_msg.h"
+#include "acc_vendor.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,9 +25,11 @@ typedef enum { ACC_DEVICE_IDLE = 0, ACC_DEVICE_ACTIVE } acc_device_phase_t;
 typedef struct {
     int (*send)(void *ctx, const uint8_t *frame, size_t n);
     void *ctx;
+    acc_vendor_receive_t on_vendor;
 } acc_device_ops_t;
 
 typedef struct {
+    acc_vendor_limit_t vendor_tx, vendor_rx;
     const acc_device_ops_t *ops;
     acc_device_phase_t phase;
     bool rejected, hello_due, dirty;
@@ -43,6 +46,10 @@ void acc_device_set_input(acc_device_t *dev, uint32_t now_ms, const acc_gamepad_
 void acc_device_on_frame(acc_device_t *dev, uint32_t now_ms, const uint8_t *frame, size_t n);
 /* 每 1..4 ms 调用一次。 */
 void acc_device_tick(acc_device_t *dev, uint32_t now_ms);
+
+/* 0 sent, 1 rate limited, -2 disconnected, -1 invalid or send failed. */
+int acc_device_send_vendor(acc_device_t *session, uint32_t now, uint32_t type,
+                          const void *payload, uint32_t len);
 
 #ifdef __cplusplus
 }

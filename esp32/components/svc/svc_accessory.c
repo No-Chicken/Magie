@@ -18,6 +18,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "svc_apps.h"
+#include "svc_acc_inbox.h"
 
 static const char *TAG = "svc_acc";
 
@@ -67,7 +68,60 @@ static void on_home(void *ctx)
     (void)app_event_post(svc_apps_user_key_owned() ? APP_EVT_BUTTON_LONG : APP_EVT_BUTTON_SHORT, NULL, 0);
 }
 
-static const acc_host_ops_t s_ops = {send_frame, on_gamepad, on_home, NULL};
+/* RX is written by the accessory task under s_lock. The separate current
+ * packet belongs to the TinyRT worker for exactly one event callback. */
+static svc_acc_inbox_t inbox;
+static svc_acc_packet_t current;
+static bool readable;
+
+static void on_vendor(void *ctx, uint8_t type, const uint8_t *payload, uint8_t len)
+{
+    (void)ctx;
+    svc_acc_inbox_push(&inbox, type, payload, len);
+}
+
+static const acc_host_ops_t s_ops = {send_frame, on_gamepad, on_home, NULL, on_vendor};
+
+void svc_accessory_guest_session(bool enable)
+{
+    readable = false;
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    inbox.head = inbox.count = 0;
+    inbox.enabled = enable;
+    xSemaphoreGive(s_lock);
+}
+
+bool svc_accessory_guest_next(int32_t *type, int32_t *len)
+{
+    readable = false;
+    if (!s_lock) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    readable = svc_acc_inbox_pop(&inbox, &current);
+    if (readable) {
+        *type = current.type;
+        *len = current.len;
+    }
+    xSemaphoreGive(s_lock);
+    return readable;
+}
+
+void svc_accessory_guest_finish(void) { readable = false; }
+
+int32_t svc_accessory_guest_read(void *dst, uint32_t capacity)
+{
+    return svc_acc_packet_read(&current, &readable, dst, capacity);
+}
+
+int32_t svc_accessory_guest_send(uint32_t type, const void *src, uint32_t len)
+{
+    if (!acc_vendor_type(type) || len > ACC_PAYLOAD_MAX || (len && !src)) return -1;
+    if (!s_lock) return -2;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int32_t result = acc_host_send_vendor(&s_host, now_ms(), type, src, len);
+    xSemaphoreGive(s_lock);
+    return result;
+}
 
 static void phase_changed(acc_host_phase_t from, acc_host_phase_t to)
 {
@@ -96,7 +150,7 @@ static void phase_changed(acc_host_phase_t from, acc_host_phase_t to)
 static void accessory_task(void *arg)
 {
     (void)arg;
-    acc_host_init(&s_host, &s_ops);
+
     /* 开机时外设可能早已插着：先读一次电平，已经为高就直接开始计时。 */
     acc_host_rx_level(&s_host, now_ms(), bsp_acc_port_rx_high());
     (void)bsp_acc_port_watch(true);
@@ -116,12 +170,17 @@ static void accessory_task(void *arg)
         acc_host_rx_level(&s_host, now, bsp_acc_port_rx_high());
         for (int i = 0; i < n; i++) {
             size_t len = acc_uart_rx_feed(&s_rx, buf[i], frame);
-            if (len) acc_host_on_frame(&s_host, now, frame, len);
+            if (len) {
+                uint8_t previous_session = s_host.session;
+                acc_host_on_frame(&s_host, now, frame, len);
+                if (s_host.phase != ACC_HOST_ACTIVE || previous_session != s_host.session) inbox.count = 0;
+            }
         }
         if (now - last_tick >= ACC_TICK_MS || s_host.phase == ACC_HOST_ABSENT) {
             last_tick = now;
             acc_host_tick(&s_host, now);
         }
+        if (s_host.phase != ACC_HOST_ACTIVE) inbox.count = 0;
         acc_host_phase_t after = s_host.phase;
         xSemaphoreGive(s_lock);
         if (after != before) phase_changed(before, after);
@@ -136,6 +195,7 @@ esp_err_t svc_accessory_start(void)
     if (err != ESP_OK) return err;
     s_lock = xSemaphoreCreateMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
+    acc_host_init(&s_host, &s_ops);
     /* 优先级高于 svc_apps worker（4），一帧收完后尽快处理。 */
     if (xTaskCreate(accessory_task, "accessory", 4096, NULL, 5, &s_task) != pdPASS) {
         vSemaphoreDelete(s_lock);

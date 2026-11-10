@@ -251,12 +251,13 @@ static int status_json(void)
     esp_err_t acc_err = svc_accessory_stats_get(&acc);
     if (ui && ui->page) (void)ui->page(page, sizeof(page));
     return snprintf(s_text, sizeof(s_text),
-        "{\"page\":\"%s\",\"app_state\":%d,\"session\":%lu,\"battery\":%d,\"heap\":%lu,\"psram\":%lu,"
+        "{\"page\":\"%s\",\"app_state\":%d,\"session\":%lu,\"battery\":%d,\"heap\":%lu,\"psram\":%lu,\"heap_largest\":%lu,\"psram_largest\":%lu,"
         "\"held\":{\"touch\":%d,\"key1\":%d,\"power\":%d,\"gamepad\":%d,\"motion\":%d},"
         "\"accessory\":{\"available\":%d,\"phase\":%lu,\"crc_err\":%lu,\"len_err\":%lu,\"rate_drop\":%lu},"
         "\"rx_dropped\":%lu}",
         page, apps.state, (unsigned long)apps.session, battery.percent,
         (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT), (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT),
         s_touch_down, s_key_down[BSP_BUTTON_USER], s_key_down[BSP_BUTTON_POWER], s_pad_on, s_motion_on,
         acc_err == ESP_OK, (unsigned long)acc.phase, (unsigned long)acc.crc_err, (unsigned long)acc.len_err,
         (unsigned long)acc.rate_drop, (unsigned long)s_rx.dropped);

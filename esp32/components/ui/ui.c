@@ -70,7 +70,7 @@ static void ui_apply_auto_lock(void)
     svc_assets_status_t assets = {0};
     svc_apps_receive_status_t receive = {0};
     /* 充电展示页自己负责变暗和熄屏，留在这里才是桌面展示。 */
-    bool busy = !strcmp(curr, "charge") || ui_app_session_active(curr) || ui_menu_host_busy() ||
+    bool busy = !strcmp(curr, "charge") || (ui_app_session_active(curr) && !svc_apps_screen_idle_allowed(s_battery_percent,s_usb_present)) || ui_menu_host_busy() ||
                 ui_page_apps_busy() || ui_page_home_transfer_pending() ||
                 ui_apps_mobile_dialog_active() || ui_menu_apps_modal_active();
     if (svc_ota_status_get(&ota) != ESP_OK ||

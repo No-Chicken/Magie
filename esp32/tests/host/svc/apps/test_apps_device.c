@@ -1,0 +1,110 @@
+#include "svc_apps_device.h"
+#include "svc_apps.h"
+#include "svc_apps_imu.h"
+#include "svc_apps_audio.h"
+#include "svc_accessory.h"
+#include "svc_power.h"
+#include "svc_settings.h"
+#include "svc_time.h"
+#include "app_bridge.h"
+#include "esp_timer.h"
+#include <assert.h>
+
+static int64_t monotonic_us;
+static struct tm local;
+static bool valid, low_power;
+static int offset_minutes, panel_brightness, brightness_writes;
+static esp_err_t time_status, battery_status, brightness_status;
+static app_battery_t battery;
+
+int64_t esp_timer_get_time(void) { return monotonic_us; }
+esp_err_t svc_time_get(struct tm *out) { *out=local; return time_status; }
+bool svc_time_is_valid(void) { return valid; }
+int svc_time_utc_offset_minutes(void) { return offset_minutes; }
+esp_err_t app_snapshot_battery_get(app_battery_t *out) { *out=battery; return battery_status; }
+bool svc_power_low_power_get(void) { return low_power; }
+int svc_power_battery_warn_percent_get(void) { return 10; }
+int svc_settings_brightness_get(void) { return 35; }
+esp_err_t svc_settings_brightness_transient(int percent) {
+    if (brightness_status!=ESP_OK) return brightness_status;
+    panel_brightness=percent;
+    ++brightness_writes;
+    return ESP_OK;
+}
+
+/* Other members of the registered table are exercised by their own tests. */
+int32_t svc_apps_imu_config(uint32_t hz,uint32_t mask) { (void)hz;(void)mask;return -2; }
+int32_t svc_apps_imu_read(int32_t out[7]) { (void)out;return -2; }
+void svc_apps_imu_reset(void) {}
+int32_t svc_apps_audio_write(const void *src,uint32_t n) { (void)src;(void)n;return -2; }
+int32_t svc_apps_audio_tone(uint32_t hz,uint32_t ms) { (void)hz;(void)ms;return -2; }
+int32_t svc_apps_audio_queue_free(void) { return -2; }
+int32_t svc_apps_haptic_pattern(const uint16_t *steps,uint32_t n) { (void)steps;(void)n;return -2; }
+int32_t svc_accessory_guest_send(uint32_t type,const void *src,uint32_t n) { (void)type;(void)src;(void)n;return -2; }
+int32_t svc_accessory_guest_read(void *dst,uint32_t n) { (void)dst;(void)n;return -2; }
+
+static void test_time(void) {
+    int32_t out[9]={0};
+    local=(struct tm){.tm_year=126,.tm_mon=10,.tm_mday=10,.tm_wday=2,.tm_yday=313,
+                      .tm_hour=23,.tm_min=59,.tm_sec=59};
+    offset_minutes=330;
+    assert(svc_apps_device_api.time_local(out)==-2 && out[8]==0);
+    assert(!svc_apps_minute_changed());
+    valid=true;
+    assert(svc_apps_device_api.time_local(out)==0 && out[0]==2026 && out[1]==11 &&
+           out[2]==10 && out[3]==23 && out[4]==59 && out[5]==59 && out[6]==2 &&
+           out[7]==330 && out[8]==1);
+    monotonic_us+=200000;
+    assert(!svc_apps_minute_changed());
+    local.tm_yday++;local.tm_hour=0;local.tm_min=0;
+    assert(!svc_apps_minute_changed());
+    monotonic_us+=200000;
+    assert(svc_apps_minute_changed());
+    monotonic_us+=200000;
+    assert(!svc_apps_minute_changed());
+    valid=false;monotonic_us+=200000;
+    assert(!svc_apps_minute_changed());
+    valid=true;local.tm_min=15;monotonic_us+=200000;
+    assert(!svc_apps_minute_changed());
+    time_status=ESP_FAIL;
+    assert(svc_apps_device_api.time_local(out)==-2 && out[8]==0);
+}
+
+static void test_battery(void) {
+    int32_t out[4]={0};
+    monotonic_us=16000000;
+    battery=(app_battery_t){.percent=83,.millivolts=4140,.charging=true,.timestamp_ms=1000};
+    assert(svc_apps_device_api.battery_info(out)==0 && out[0]==83 && out[1]==1 &&
+           out[2]==0 && out[3]==4140);
+    monotonic_us+=1000;
+    assert(svc_apps_device_api.battery_info(out)==-2);
+    battery.timestamp_ms=16001;battery.percent=-1;
+    assert(svc_apps_device_api.battery_info(out)==-2);
+    battery.percent=100;battery_status=ESP_FAIL;
+    assert(svc_apps_device_api.battery_info(out)==-2);
+}
+
+static void test_screen(void) {
+    assert(svc_apps_device_api.display_brightness(55)==0 && panel_brightness==55);
+    assert(svc_apps_device_api.display_brightness(55)==0 && brightness_writes==1);
+    low_power=true;
+    assert(svc_apps_device_api.display_brightness(75)==-2 && panel_brightness==55);
+    low_power=false;
+    assert(svc_apps_device_api.screen_keep_on(1)==0);
+    assert(!svc_apps_screen_idle_allowed(60,false));
+    assert(svc_apps_screen_idle_allowed(10,false));
+    assert(!svc_apps_screen_idle_allowed(5,true));
+    assert(svc_apps_device_api.screen_keep_on(0)==0 && svc_apps_screen_idle_allowed(60,false));
+    brightness_status=ESP_FAIL;
+    svc_apps_device_reset();
+    assert(panel_brightness==55);
+    brightness_status=ESP_OK;
+    svc_apps_device_reset();
+    assert(panel_brightness==35 && brightness_writes==2);
+    assert(!svc_apps_screen_idle_allowed(60,false));
+}
+
+int main(void) {
+    test_time(); test_battery(); test_screen();
+    return 0;
+}

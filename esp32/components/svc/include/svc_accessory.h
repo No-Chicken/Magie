@@ -1,14 +1,23 @@
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 #include "esp_err.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 /*
  * pogo 外设服务：驱动 acc_proto 吧唧侧会话，把手柄输入交给 svc_apps（Guest kind 8）。
- * 外设通道只能输入，不依赖管理、OTA、设置或传输模块。没有外设口的板返回 NOT_SUPPORTED。
+ * 外设通道处理手柄输入和已授权应用的 DIY 消息，不依赖管理、OTA、设置或传输模块。没有外设口的板返回 NOT_SUPPORTED。
  */
 esp_err_t svc_accessory_start(void);
+
+/* TinyRT worker only. Begin/end delimit one authorized app session.
+ * next/finish delimit one ACC_DATA event; a short read can be retried. */
+void svc_accessory_guest_session(bool enable);
+bool svc_accessory_guest_next(int32_t *type, int32_t *len);
+void svc_accessory_guest_finish(void);
+int32_t svc_accessory_guest_send(uint32_t type, const void *src, uint32_t len);
+int32_t svc_accessory_guest_read(void *dst, uint32_t capacity);
 
 typedef struct {
     uint32_t phase;   /* 0 ABSENT，1 WAIT_HELLO，2 ACTIVE */

@@ -1,4 +1,6 @@
 #pragma once
+#include <stdbool.h>
+bool svc_apps_screen_idle_allowed(int battery_pct,bool powered);
 #include "svc_transfer.h"
 #include "esp_err.h"
 #include "sdkconfig.h"
@@ -80,6 +82,8 @@ typedef enum {
 typedef struct {
     bool listening;
     svc_transfer_channel_t transport;
+    bool permissions_known;
+    uint32_t permissions;
     bool acknowledged; /* USB client received the exact committed identity. */
     bool queried; /* Client queried this exact committed result after FINISH. */
     svc_apps_receive_state_t state;
@@ -120,6 +124,8 @@ typedef enum {
     SVC_APPS_MOBILE_CANCELLED=4,SVC_APPS_MOBILE_TIMED_OUT=5
 } svc_apps_mobile_state_t;
 typedef struct {
+    bool permissions_known;
+    uint32_t permissions;
     uint32_t token,expires_at_ms,package_size;
     svc_apps_mobile_kind_t kind;
     svc_apps_mobile_state_t state;

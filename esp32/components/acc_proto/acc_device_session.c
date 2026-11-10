@@ -2,12 +2,22 @@
 
 #include <string.h>
 
-static void send(acc_device_t *d, uint8_t type, const void *payload, uint8_t len)
+static int send(acc_device_t *d, uint8_t type, const void *payload, uint8_t len)
 {
     uint8_t frame[ACC_FRAME_MAX];
     size_t n = acc_frame_encode(type, d->tx_seq++, payload, len, frame);
-    if (n) (void)d->ops->send(d->ops->ctx, frame, n);
+    return n ? d->ops->send(d->ops->ctx, frame, n) : -1;
 }
+
+int acc_device_send_vendor(acc_device_t *s, uint32_t now, uint32_t type,
+                         const void *payload, uint32_t len)
+{
+    if (!acc_vendor_type(type) || len > ACC_PAYLOAD_MAX || (len && !payload)) return -1;
+    if (s->phase != ACC_DEVICE_ACTIVE) return -2;
+    if (!acc_vendor_allow(&s->vendor_tx, now)) return 1;
+    return send(s, (uint8_t)type, payload, (uint8_t)len) == 0 ? 0 : -1;
+}
+
 
 static void send_hello(acc_device_t *d, uint32_t now_ms)
 {
@@ -74,6 +84,11 @@ void acc_device_on_frame(acc_device_t *dev, uint32_t now_ms, const uint8_t *fram
         dev->session = w.session;
         send_input(dev, now_ms);
         return;
+    }
+    if (acc_vendor_type(f.type) && dev->phase == ACC_DEVICE_ACTIVE) {
+        dev->last_rx_ms = now_ms;
+        if (acc_vendor_allow(&dev->vendor_rx, now_ms) && dev->ops->on_vendor)
+            dev->ops->on_vendor(dev->ops->ctx, f.type, f.payload, f.len);
     }
     if (f.type == ACC_MSG_HOST_STATE && dev->phase == ACC_DEVICE_ACTIVE) dev->last_rx_ms = now_ms;
 }

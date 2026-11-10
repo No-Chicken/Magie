@@ -10,6 +10,7 @@
 
 #include "acc_frame.h"
 #include "acc_msg.h"
+#include "acc_vendor.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,6 +39,7 @@ typedef struct {
     /* HOME 从 0 变 1 时调用。 */
     void (*on_home)(void *ctx);
     void *ctx;
+    acc_vendor_receive_t on_vendor;
 } acc_host_ops_t;
 
 typedef struct {
@@ -45,6 +47,7 @@ typedef struct {
 } acc_host_stats_t;
 
 typedef struct {
+    acc_vendor_limit_t vendor_tx, vendor_rx;
     const acc_host_ops_t *ops;
     acc_host_phase_t phase;
     bool rx_high, home, seq_valid;
@@ -62,6 +65,10 @@ void acc_host_rx_level(acc_host_t *host, uint32_t now_ms, bool high);
 void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, size_t n);
 /* 每 10 ms 左右调用一次。 */
 void acc_host_tick(acc_host_t *host, uint32_t now_ms);
+
+/* 0 sent, 1 rate limited, -2 disconnected, -1 invalid or send failed. */
+int acc_host_send_vendor(acc_host_t *session, uint32_t now, uint32_t type,
+                          const void *payload, uint32_t len);
 
 #ifdef __cplusplus
 }

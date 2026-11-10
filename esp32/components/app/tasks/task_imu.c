@@ -21,6 +21,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "svc_power.h"
+#include "svc_apps_imu.h"
 
 static const char *TAG = "task_imu";
 
@@ -156,7 +157,18 @@ static void imu_task(void *arg)
     (void)app_event_handler_register(APP_EVT_POWER_MODE_CHANGED, power_changed,
                                      xTaskGetCurrentTaskHandle());
 
+    bsp_imu_rate_t current_rate = IMU_RATE;
+    const TickType_t default_ticks = poll_ticks;
     while (true) {
+        const unsigned requested = svc_apps_imu_rate();
+        bsp_imu_rate_t target = requested == 120 ? BSP_IMU_RATE_HIGH : IMU_RATE;
+        if (target != current_rate && bsp_imu_set_rate(target) == ESP_OK) {
+            current_rate = target;
+            next = xTaskGetTickCount();
+        }
+        poll_ticks = current_rate == BSP_IMU_RATE_HIGH ? pdMS_TO_TICKS(8) :
+                     requested == 60 ? pdMS_TO_TICKS(16) : default_ticks;
+        if (!poll_ticks) poll_ticks = 1;
         bool wanted = !svc_power_low_power_get();
         if (wanted != enabled) {
             int64_t started = esp_timer_get_time();
@@ -200,6 +212,7 @@ static void imu_task(void *arg)
         /* 事件总线：离散的摇动手势。 */
         if (shake_detect(&s, t)) {
             ESP_LOGI(TAG, "shake");
+            svc_apps_imu_shake();
             app_event_post(APP_EVT_SHAKE, NULL, 0);
         }
 

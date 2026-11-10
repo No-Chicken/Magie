@@ -62,6 +62,7 @@ esp_err_t svc_time_set(const struct tm *in);
  * 页面可以据此显示「请设置时间」而不是把一个假时间当真的显示出来。
  */
 bool svc_time_is_valid(void);
+int svc_time_utc_offset_minutes(void);
 
 #ifdef __cplusplus
 }

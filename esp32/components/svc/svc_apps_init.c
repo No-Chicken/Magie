@@ -1,7 +1,9 @@
 #include "svc_apps_state.h"
+#include "svc_apps_device.h"
 #include "app_frame.h"
 #include "app_perf.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_pthread.h"
 #include "esp_timer.h"
 #include "svc_apps_audio.h"
@@ -16,11 +18,11 @@ static const char *TAG = "svc_apps";
 
 static tinyrt_status_t load(void *c, const char *id, uint32_t *m, int32_t *v) {
     (void)c;
-    return tinyrt_port_kv_load(id, m, v);
+    return tinyrt_port_kv_load_extended(id, m, v);
 }
 static tinyrt_status_t save(void *c, const char *id, uint32_t m, const int32_t *v) {
     (void)c;
-    return tinyrt_port_kv_save(id, m, v);
+    return tinyrt_port_kv_save_extended(id, m, v);
 }
 static tinyrt_status_t clear(void *c, const char *id) {
     (void)c;
@@ -29,6 +31,14 @@ static tinyrt_status_t clear(void *c, const char *id) {
 #if CONFIG_TINYRT_PERFORMANCE
 static uint64_t perf_clock(void *ctx) { (void)ctx;return (uint64_t)esp_timer_get_time(); }
 #endif
+static void app_debug_log(void *ctx,const char *id,const char *text,uint32_t length) {
+    (void)ctx;
+    ESP_LOGI("app","%s: %.*s",id,(int)length,text);
+}
+static uint32_t app_random(void *ctx) {
+    (void)ctx;
+    return esp_random();
+}
 static uint32_t now(void *c) {
     (void)c;
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -40,6 +50,9 @@ static tinyrt_status_t haptic_result(esp_err_t err) {
 static tinyrt_status_t haptic_pulse(void *ctx,uint32_t strength,uint32_t duration_ms) {
     (void)ctx;
     return haptic_result(bsp_haptic_pulse((uint8_t)strength,duration_ms));
+}
+int32_t svc_apps_haptic_pattern(const uint16_t *steps,uint32_t n) {
+    return bsp_haptic_pattern(steps,n)==ESP_OK ? 0 : -2;
 }
 static tinyrt_status_t haptic_stop(void *ctx) {
     (void)ctx;
@@ -69,7 +82,8 @@ bool svc_apps_worker_bootstrap(void) {
                                           .require_aot_on_install = true,
 #endif
                                           .aot_ctx = &svc_apps_aot_runtime_config};
-    tinyrt_manager_storage_t storage = {.load = load, .save = save, .clear = clear, .now_ms = now};
+    tinyrt_manager_storage_t storage = {.load = load, .save = save, .kv_keys = TINYRT_KV_KEYS_MAX, .clear = clear, .now_ms = now,.debug_log=app_debug_log,.random_u32=app_random,.device=&svc_apps_device_api,
+        .blob_read=tinyrt_port_blob_read,.save_state=tinyrt_port_save_state};
     if (e == TINYRT_OK)
         e = tinyrt_manager_open(&io, &verifier, &storage, &svc_apps_manager);
 #if CONFIG_TINYRT_PERFORMANCE

@@ -1,4 +1,6 @@
 #include "svc_apps_state.h"
+#include "svc_accessory.h"
+#include "svc_apps_device.h"
 #include "app_frame.h"
 #include "app_perf.h"
 #include "app_bridge.h"
@@ -31,10 +33,12 @@ void svc_apps_state(svc_apps_state_t value, tinyrt_status_t error) {
 
 tinyrt_status_t svc_apps_stop_owner(void) {
     tinyrt_status_t result = svc_apps_manager ? tinyrt_manager_stop(svc_apps_manager) : TINYRT_OK;
+    svc_apps_device_reset();
     tinyrt_status_t recovery_status = svc_apps_recovery_finish();
     if (result == TINYRT_OK) result = recovery_status;
     if (result != TINYRT_OK)
         ESP_LOGE(TAG, "stop checkpoint failed status=%d error=%s", result, tinyrt_manager_error(svc_apps_manager));
+    svc_accessory_guest_session(false);
     svc_apps_running_session = 0;
     svc_apps_publish_pending = false;
     atomic_store(&svc_apps_key_owned_flag, false);
@@ -176,6 +180,8 @@ tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint32_t ses
         return stop_status;
     if (!svc_apps_session_state(session, SVC_APPS_STARTING, TINYRT_OK))
         return TINYRT_BUSY;
+    /* A reply to acc_send during init may arrive before start returns. */
+    svc_accessory_guest_session(true);
     tinyrt_status_t e = svc_apps_recovery_begin(id);
     if (e == TINYRT_OK)
         e = tinyrt_manager_start(svc_apps_manager, id, svc_apps_viewport_w, svc_apps_viewport_h, svc_apps_work_frame);
@@ -218,6 +224,7 @@ tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint32_t ses
         svc_apps_stop_owner();
         return e;
     }
+    if (!(svc_apps_running_permissions & TINYRT_PERMISSION_ACCESSORY)) svc_accessory_guest_session(false);
     svc_apps_running_session = session;
     atomic_store(&svc_apps_key_owned_flag, (tinyrt_manager_input_events(svc_apps_manager) & 64u) != 0);
     atomic_store(&svc_apps_pad_subscribed_flag, (tinyrt_manager_input_events(svc_apps_manager) & 256u) != 0);
@@ -253,10 +260,21 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
         (void)svc_apps_publish_current(svc_apps_running_session, &svc_apps_work_frame);
         if (svc_apps_publish_pending) return;
     }
-    if (((kind == 1 || kind >= 3) && !(svc_apps_running_permissions & TINYRT_PERMISSION_INPUT)) ||
-        (kind == 2 && !(svc_apps_running_permissions & TINYRT_PERMISSION_CLOCK)))
-        return;
-    if (kind>=3 && !(tinyrt_manager_input_events(svc_apps_manager)&(1u<<kind)))return;
+    uint32_t permission;
+    switch (kind) {
+        case 1: case 3: case 4: case 5: case 6: case 8:
+            permission = TINYRT_PERMISSION_INPUT; break;
+        case 2: case 12:
+            permission = TINYRT_PERMISSION_CLOCK; break;
+        case 7:
+            permission = TINYRT_PERMISSION_INPUT | TINYRT_PERMISSION_SENSOR; break;
+        case 13: permission = TINYRT_PERMISSION_ACCESSORY; break;
+        case 10: case 11:
+            permission = TINYRT_PERMISSION_SENSOR; break;
+        default: return;
+    }
+    if (!(svc_apps_running_permissions & permission)) return;
+    if (kind >= 3 && kind != 13 && !(tinyrt_manager_input_events(svc_apps_manager) & (1u << kind))) return;
     uint32_t session = svc_apps_running_session;
     int64_t callback_started = app_perf_now();
     tinyrt_status_t e = tinyrt_manager_event(svc_apps_manager, kind, x, y, arg, svc_apps_work_frame);

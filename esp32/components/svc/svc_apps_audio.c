@@ -11,19 +11,27 @@
 
 /* 固定五份缓冲：最多一个正在播放，四个等待；worker 不引用 Guest 或 manager。 */
 #define AUDIO_SLOTS 5u
+#define STREAM_BYTES (TINYRT_AUDIO_SAMPLE_RATE / 4u * 2u)
 #define AUDIO_CHUNK_BYTES 320u
 /* BSP TX DMA holds at most 90 ms (6 * 240 frames / 16 kHz). Keep
  * the speaker enabled while waiting for the next clip and for the tail to
  * drain. This is an idle deadline, never extra PCM inserted between clips. */
 #define AUDIO_IDLE_MS 150u
 typedef struct {
-    uint32_t epoch,length;
+    uint32_t epoch,length,tone_hz,stream_bytes;
     uint8_t pcm[TINYRT_AUDIO_MAX_BYTES];
 } audio_clip_t;
 static const char *TAG="svc_apps_audio";
 static QueueHandle_t available,pending;
 static audio_clip_t *clips;
-static atomic_uint epoch;
+static atomic_uint epoch,stream_used;
+
+static void release_clip(audio_clip_t *clip)
+{
+    atomic_fetch_sub(&stream_used,clip->stream_bytes);
+    xQueueSend(available,&clip,0);
+}
+
 
 static void worker(void *unused)
 {
@@ -60,11 +68,25 @@ static void worker(void *unused)
                     result=bsp_audio_enable(true);
                     enabled=result==ESP_OK;
                 }
+                uint32_t phase=0;
+                int16_t tone[AUDIO_CHUNK_BYTES/2];
                 for(uint32_t offset=0;result==ESP_OK && offset<clip->length &&
                     clip->epoch==atomic_load(&epoch);offset+=AUDIO_CHUNK_BYTES) {
                     uint32_t length=clip->length-offset;
                     if(length>AUDIO_CHUNK_BYTES)length=AUDIO_CHUNK_BYTES;
-                    result=bsp_audio_write(clip->pcm+offset,length);
+                    if (clip->tone_hz) {
+                        for (uint32_t i=0;i<length/2;++i) {
+                            tone[i]=phase<TINYRT_AUDIO_SAMPLE_RATE/2 ? 4096 : -4096;
+                            phase=(phase+clip->tone_hz)%TINYRT_AUDIO_SAMPLE_RATE;
+                        }
+                        result=bsp_audio_write(tone,length);
+                    } else {
+                        result=bsp_audio_write(clip->pcm+offset,length);
+                        if (result==ESP_OK && clip->stream_bytes) {
+                            clip->stream_bytes-=length;
+                            atomic_fetch_sub(&stream_used,length);
+                        }
+                    }
                 }
                 /* Continuous FIFO playback: no silence, delay or PA toggle at
                  * clip boundaries. Cancellation/error releases DMA before a
@@ -78,22 +100,55 @@ static void worker(void *unused)
                 if(result!=ESP_OK)ESP_LOGW(TAG,"playback failed: %s",esp_err_to_name(result));
             }
         }
-        xQueueSend(available,&clip,0);
+        release_clip(clip);
     }
 }
+/* The manager owner serializes producers. Only the worker returns credits. */
+static tinyrt_status_t enqueue(const void *pcm,uint32_t length,uint32_t hz,uint32_t stream_bytes)
+{
+    audio_clip_t *clip=NULL;
+    if (!clips || xQueueReceive(available,&clip,0)!=pdTRUE) return TINYRT_BUSY;
+    clip->epoch=atomic_load(&epoch);
+    clip->length=length;
+    clip->tone_hz=hz;
+    clip->stream_bytes=stream_bytes;
+    if (pcm) memcpy(clip->pcm,pcm,length);
+    atomic_fetch_add(&stream_used,stream_bytes);
+    if (xQueueSend(pending,&clip,0)!=pdTRUE) {
+        release_clip(clip);
+        return TINYRT_BUSY;
+    }
+    return TINYRT_OK;
+}
+
 static tinyrt_status_t play(void *ctx,const void *pcm,uint32_t length,uint32_t rate)
 {
     (void)ctx;
-    if(!pcm || !length || length>TINYRT_AUDIO_MAX_BYTES || (length&1u) || rate!=TINYRT_AUDIO_SAMPLE_RATE)
+    if (!pcm || !length || length>TINYRT_AUDIO_MAX_BYTES || (length&1u) || rate!=TINYRT_AUDIO_SAMPLE_RATE)
         return TINYRT_INVALID_ARGUMENT;
-    audio_clip_t *clip=NULL;
-    if(xQueueReceive(available,&clip,0)!=pdTRUE)return TINYRT_BUSY;
-    clip->epoch=atomic_load(&epoch);clip->length=length;
-    memcpy(clip->pcm,pcm,length);
-    if(xQueueSend(pending,&clip,0)!=pdTRUE) {
-        xQueueSend(available,&clip,0);return TINYRT_BUSY;
-    }
-    return TINYRT_OK;
+    return enqueue(pcm,length,0,0);
+}
+
+int32_t svc_apps_audio_queue_free(void)
+{
+    if (!clips) return -2;
+    if (!uxQueueSpacesAvailable(pending) || !uxQueueMessagesWaiting(available)) return 0;
+    return (int32_t)(STREAM_BYTES-atomic_load(&stream_used));
+}
+
+int32_t svc_apps_audio_write(const void *pcm,uint32_t length)
+{
+    if (!pcm || !length || (length&1u)) return -2;
+    int32_t space=svc_apps_audio_queue_free();
+    if (space<=0) return -2;
+    if (length>(uint32_t)space) length=(uint32_t)space;
+    return enqueue(pcm,length,0,length)==TINYRT_OK ? (int32_t)length : -2;
+}
+
+int32_t svc_apps_audio_tone(uint32_t hz,uint32_t ms)
+{
+    if (hz<20 || hz>=TINYRT_AUDIO_SAMPLE_RATE/2 || !ms || ms>1000) return -2;
+    return enqueue(NULL,ms*(TINYRT_AUDIO_SAMPLE_RATE/1000)*2,hz,0)==TINYRT_OK ? 0 : -2;
 }
 static void stop(void *ctx)
 {
@@ -101,7 +156,7 @@ static void stop(void *ctx)
     atomic_fetch_add(&epoch,1);
     audio_clip_t *clip=NULL;
     while(xQueueReceive(pending,&clip,0)==pdTRUE)
-        if(clip)xQueueSend(available,&clip,0);
+        if(clip)release_clip(clip);
     /* Manager owns play/stop ordering; a new play can only enqueue after this. */
     clip=NULL;
     xQueueSend(pending,&clip,0);

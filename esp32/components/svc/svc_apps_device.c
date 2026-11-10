@@ -1,0 +1,87 @@
+#include "svc_apps_device.h"
+#include "svc_apps_imu.h"
+#include "svc_apps_audio.h"
+#include "svc_apps_state.h"
+#include "svc_accessory.h"
+#include "svc_apps.h"
+#include "svc_settings.h"
+#include "svc_time.h"
+#include "svc_power.h"
+#include "app_bridge.h"
+#include "esp_timer.h"
+#include <stdatomic.h>
+
+static int s_brightness;
+static atomic_int s_keep_on;
+static bool s_minute_seen;
+static int64_t s_minute, s_next_check;
+
+static int32_t local_time(int32_t out[9])
+{
+    struct tm now={0};
+    out[8]=0;
+    if(svc_time_get(&now)!=ESP_OK) return -2;
+    out[0]=now.tm_year+1900;out[1]=now.tm_mon+1;out[2]=now.tm_mday;
+    out[3]=now.tm_hour;out[4]=now.tm_min;out[5]=now.tm_sec;
+    out[6]=now.tm_wday;out[7]=svc_time_utc_offset_minutes();out[8]=svc_time_is_valid();
+    return out[8]?0:-2;
+}
+
+static int32_t battery(int32_t out[4])
+{
+    app_battery_t sample;
+    if(app_snapshot_battery_get(&sample)!=ESP_OK || sample.percent<0 ||
+       (uint32_t)(esp_timer_get_time()/1000)-sample.timestamp_ms>15000u) return -2;
+    out[0]=sample.percent;out[1]=sample.charging;out[2]=sample.full;out[3]=sample.millivolts;
+    return 0;
+}
+
+static int32_t brightness(int32_t percent)
+{
+    if(svc_power_low_power_get()) return -2;
+    if(s_brightness!=percent && svc_settings_brightness_transient(percent)!=ESP_OK) return -2;
+    s_brightness=percent;
+    return 0;
+}
+
+static int32_t keep_on(int32_t on)
+{
+    atomic_store(&s_keep_on,on?1:-1);
+    return 0;
+}
+
+bool svc_apps_screen_idle_allowed(int battery_pct,bool powered)
+{
+    int requested=atomic_load(&s_keep_on);
+    return requested<0 || (requested>0 && !powered && battery_pct>=0 &&
+                           battery_pct<=svc_power_battery_warn_percent_get());
+}
+
+bool svc_apps_minute_changed(void)
+{
+    int64_t monotonic=esp_timer_get_time();
+    if(monotonic<s_next_check) return false;
+    s_next_check=monotonic+200000;
+    struct tm local={0};
+    if(!svc_time_is_valid() || svc_time_get(&local)!=ESP_OK) {s_minute_seen=false;return false;}
+    int64_t minute=(((int64_t)local.tm_year*366+local.tm_yday)*24+local.tm_hour)*60+local.tm_min;
+    bool changed=s_minute_seen && minute!=s_minute;
+    s_minute=minute;s_minute_seen=true;
+    return changed;
+}
+
+void svc_apps_device_reset(void)
+{
+    svc_apps_imu_reset();
+    if(s_brightness && svc_settings_brightness_transient(svc_settings_brightness_get())==ESP_OK)
+        s_brightness=0;
+    atomic_store(&s_keep_on,0);
+    s_minute_seen=false;s_next_check=0;
+}
+
+const tinyrt_device_api_t svc_apps_device_api={
+    .imu_config=svc_apps_imu_config,.imu_read=svc_apps_imu_read,.time_local=local_time,
+    .audio_write=svc_apps_audio_write,.audio_tone=svc_apps_audio_tone,.audio_queue_free=svc_apps_audio_queue_free,
+    .haptic_pattern=svc_apps_haptic_pattern,.acc_send=svc_accessory_guest_send,.acc_read=svc_accessory_guest_read,
+    .battery_info=battery,.display_brightness=brightness,.screen_keep_on=keep_on,
+};

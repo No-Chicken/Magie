@@ -165,6 +165,9 @@ esp_err_t svc_time_set(const struct tm *in)
     return ESP_OK;
 }
 
+/* SVC_TIME_TZ selects UTC+8 without daylight-saving transitions. */
+int svc_time_utc_offset_minutes(void) { return 8*60; }
+
 bool svc_time_is_valid(void)
 {
     return s_valid;

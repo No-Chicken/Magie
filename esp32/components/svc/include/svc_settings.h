@@ -44,6 +44,7 @@ int svc_settings_brightness_get(void);
 /** startup 渐亮进度（0..100）：按保存亮度应用硬件，不修改缓存或 NVS。
  * 进度达到 100 且面板写入成功后确认本次 OTA 启动。
  */
+esp_err_t svc_settings_brightness_transient(int percent);
 esp_err_t svc_settings_brightness_startup_apply(int progress);
 
 /**

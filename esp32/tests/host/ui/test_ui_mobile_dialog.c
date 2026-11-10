@@ -70,6 +70,7 @@ void test_apps_mobile_dialog(void)
     CHECK(ui_apps_mobile_dialog_active()&&text(lv_layer_top(),_(LV_I18N_APPS_DELETE_FAILED)));
     test_pointer_tap(155,345);advance(100);CHECK(!ui_apps_mobile_dialog_active());
     value=request(506,SVC_APPS_MOBILE_INSTALL);simulator_apps_mobile_set(value);test_poll_ui();
+    CHECK(text(lv_layer_top(),_(LV_I18N_APPS_PERMS_UNKNOWN)));
     CHECK(text(lv_layer_top(),_(LV_I18N_APPS_REMOTE_INSTALL)));test_pointer_tap(311,345);
     CHECK(!strcmp(lv_lib_pm_current(),"apps"));
     value.state=SVC_APPS_MOBILE_DONE;value.result=TINYRT_OK;simulator_apps_mobile_set(value);test_poll_ui();advance(350);
@@ -80,7 +81,9 @@ void test_apps_mobile_dialog(void)
     CHECK(svc_apps_receive_status_get(&receiving)==ESP_OK && receiving.listening);
     simulator_apps_receive_set(receiving,(svc_apps_connection_t){.bonded=true});advance(300);
     unsigned closes=simulator_apps_receive_close_count();
-    value=request(507,SVC_APPS_MOBILE_INSTALL);simulator_apps_mobile_set(value);test_poll_ui();
+    value=request(507,SVC_APPS_MOBILE_INSTALL);value.permissions_known=true;value.permissions=0x301;
+    simulator_apps_mobile_set(value);test_poll_ui();
+    CHECK(text(lv_layer_top(),"Permissions: Display, System, Accessory"));
     CHECK(ui_apps_mobile_dialog_active() && !strcmp(lv_lib_pm_current(),"app_install"));
     test_pointer_tap(311,345);CHECK(simulator_apps_mobile_responded_token()==507);
     value.state=SVC_APPS_MOBILE_DONE;value.result=TINYRT_OK;

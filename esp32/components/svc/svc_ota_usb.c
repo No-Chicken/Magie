@@ -93,7 +93,7 @@ static void parse(void) {
             uint16_t size=254;
             uint8_t op=length?buffer[HEADER_SIZE]:0;
             uint16_t status=TINYRT_INVALID_ARGUMENT;
-            if(length && length<=257 && svc_apps_owns_ble() && (op==0x10 || op==0x12 || op==0x13 || op==0x19 || op==0x1b))
+            if(length && length<=257 && svc_apps_owns_ble() && (op==0x10 || op==0x12 || op==0x13 || op==0x19 || op==0x1b || op==0x1f || op==0x20))
                 status=svc_transfer_management(SVC_TRANSFER_USB,op,buffer+HEADER_SIZE+1,length-1,ack+4,&size);
             else size=0;
             svc_ota_wire_put(ack,status);ack_size=4+size;

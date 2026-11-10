@@ -121,6 +121,8 @@ typedef struct {
                                  合法状态。                                 */
     uint32_t timestamp_ms;  /*!< 读取时刻，开机以来的 ms。万一生产任务死了，
                                  消费者靠它能分辨新读数和陈旧读数。         */
+    int millivolts;
+    bool charging,full;
 } app_battery_t;
 
 /** 发布最新的电量读数，覆盖掉上一个（生产者）。 */

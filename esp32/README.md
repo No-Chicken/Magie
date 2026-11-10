@@ -10,7 +10,7 @@
 |---|---|
 | 构建、烧录、OTA、传素材、装应用的命令 | [tools/README.md](tools/README.md) |
 | 设备操作（手势、按键、菜单） | [docs/user-guide.md](docs/user-guide.md) |
-| 板子引脚、bring-up 与硬件验证状态 | [docs/boards/s31-v2.md](docs/boards/s31-v2.md) |
+| 板子引脚与硬件验证状态 | [docs/boards/s31-v2.md](docs/boards/s31-v2.md) |
 | UI 层 API、页面规范与硬性限制 | [components/ui/README.md](components/ui/README.md) |
 | BLE 传输协议 | [components/ble_ota/BLE_PROTOCOL.md](components/ble_ota/BLE_PROTOCOL.md) |
 | pogo 外设协议（手柄等）、外设开发要求 | [components/acc_proto/PROTOCOL.md](components/acc_proto/PROTOCOL.md) |

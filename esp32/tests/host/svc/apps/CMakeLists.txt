@@ -57,3 +57,21 @@ set_tests_properties(service_session_review service_init_allocation_cleanup PROP
 
 apps_target(test_cover_cache test_cover_cache.c "${APPS_SVC}/svc_apps_state.c" "${APPS_SVC}/svc_apps_cover.c")
 add_test(NAME app_cover_cache_lifecycle COMMAND test_cover_cache)
+
+apps_target(test_apps_imu test_apps_imu.c "${APPS_SVC}/svc_apps_imu.c")
+if(UNIX)
+ target_link_libraries(test_apps_imu PRIVATE m)
+endif()
+add_test(NAME app_imu_samples_and_gestures COMMAND test_apps_imu)
+
+apps_target(test_acc_inbox test_acc_inbox.c)
+target_include_directories(test_acc_inbox PRIVATE "${APPS_REPO}/components/acc_proto/include")
+add_test(NAME app_accessory_inbox COMMAND test_acc_inbox)
+
+apps_target(test_apps_device test_apps_device.c "${APPS_SVC}/svc_apps_device.c")
+add_test(NAME app_time_battery_screen COMMAND test_apps_device)
+if(MSVC)
+ target_compile_options(test_apps_device PRIVATE /UNDEBUG)
+else()
+ target_compile_options(test_apps_device PRIVATE -UNDEBUG)
+endif()

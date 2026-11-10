@@ -19,6 +19,8 @@
 #define CHECK(c) do{checks++;if(!(c)){fprintf(stderr,"FAIL %d: %s failure=%d\n",__LINE__,#c,failure);exit(1);}}while(0)
 static unsigned checks,resources,frames,frame_calls,thread_calls,radio_calls;
 static int failure;
+const tinyrt_device_api_t svc_apps_device_api={0};
+uint32_t esp_random(void){return UINT32_C(0xdecafbad);}
 
 
 
@@ -26,6 +28,7 @@ static int failure;
 
 esp_err_t bsp_haptic_init(void) { return ESP_OK; }
 esp_err_t bsp_haptic_pulse(uint8_t strength,uint32_t duration_ms) { CHECK(strength&&duration_ms);return ESP_OK; }
+esp_err_t bsp_haptic_pattern(const uint16_t *steps,uint32_t n) { return steps && n ? ESP_OK : ESP_ERR_INVALID_ARG; }
 esp_err_t bsp_haptic_stop(void) { return ESP_OK; }
 tinyrt_status_t tinyrt_manager_set_haptic(tinyrt_manager_t *m,const tinyrt_manager_haptic_t *haptic) { CHECK(m&&haptic&&haptic->pulse&&haptic->stop);return TINYRT_OK; }
 tinyrt_status_t svc_apps_audio_init(tinyrt_manager_audio_t *audio) { memset(audio,0,sizeof(*audio));return TINYRT_OK; }
@@ -55,7 +58,7 @@ tinyrt_status_t svc_apps_runtime_profile_configure(const svc_apps_runtime_profil
 const svc_apps_runtime_profile_t *svc_apps_runtime_profile_get(void){return &tinyrt_aot_profile_candidate;}
 tinyrt_status_t tinyrt_runtime_validate_wasm(void *c,const tinyrt_store_io_t *io,uint32_t o,uint32_t n,const tinyrt_package_policy_t *p){(void)c;(void)io;(void)o;(void)n;(void)p;return TINYRT_OK;}
 tinyrt_status_t tinyrt_runtime_validate_aot(void *c,const tinyrt_store_io_t *io,uint32_t o,uint32_t n,const tinyrt_package_policy_t *p,const tinyrt_package_aot_metadata_t *m){(void)c;(void)io;(void)o;(void)n;(void)p;(void)m;return TINYRT_OK;}
-tinyrt_status_t tinyrt_manager_open(const tinyrt_store_io_t *io,const tinyrt_package_verifier_t *v,const tinyrt_manager_storage_t *s,tinyrt_manager_t **out){CHECK(io&&v&&s&&runtime_live&&svc_apps_execution_guard);*out=NULL;if(failure==15)return TINYRT_NO_MEMORY;*out=(void *)(uintptr_t)5;return TINYRT_OK;}
+tinyrt_status_t tinyrt_manager_open(const tinyrt_store_io_t *io,const tinyrt_package_verifier_t *v,const tinyrt_manager_storage_t *s,tinyrt_manager_t **out){CHECK(io&&v&&s&&runtime_live&&svc_apps_execution_guard);CHECK(s->random_u32(s->ctx)==UINT32_C(0xdecafbad));*out=NULL;if(failure==15)return TINYRT_NO_MEMORY;*out=(void *)(uintptr_t)5;return TINYRT_OK;}
 tinyrt_status_t tinyrt_manager_set_execution_guard(tinyrt_manager_t *m,const tinyrt_execution_guard_t *g){CHECK(m==svc_apps_manager&&g==&guard_config);return failure==16?TINYRT_INVALID_ARGUMENT:TINYRT_OK;}
 void tinyrt_manager_close(tinyrt_manager_t *m){if(m)CHECK(runtime_live&&svc_apps_execution_guard);}
 
@@ -124,7 +127,12 @@ int main(void){
     printf("SERVICE_INIT_ALLOC checks=%u PASS\n",checks);return 0;
 }
 
-tinyrt_status_t tinyrt_port_kv_load(const char *id,uint32_t *mask,int32_t values[16]){(void)id;(void)mask;(void)values;return TINYRT_OK;}
-tinyrt_status_t tinyrt_port_kv_save(const char *id,uint32_t mask,const int32_t values[16]){(void)id;(void)mask;(void)values;return TINYRT_OK;}
+tinyrt_status_t tinyrt_port_kv_load_extended(const char *id,uint32_t *mask,int32_t values[TINYRT_KV_KEYS_MAX]){(void)id;(void)mask;(void)values;return TINYRT_OK;}
+tinyrt_status_t tinyrt_port_kv_save_extended(const char *id,uint32_t mask,const int32_t values[TINYRT_KV_KEYS_MAX]){(void)id;(void)mask;(void)values;return TINYRT_OK;}
 tinyrt_status_t tinyrt_port_kv_clear(const char *id){(void)id;return TINYRT_OK;}
 int64_t esp_timer_get_time(void){return 0;}
+
+int32_t tinyrt_port_blob_read(const char *id,void *dst,uint32_t length) {(void)id;(void)dst;(void)length;return 0;}
+tinyrt_status_t tinyrt_port_save_state(const char *id,uint32_t mask,const int32_t *values,const void *blob,uint32_t length) {
+    (void)id;(void)mask;(void)values;(void)blob;(void)length;return TINYRT_OK;
+}

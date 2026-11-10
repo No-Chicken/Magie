@@ -57,6 +57,32 @@ static void make_frame(tinyrt_frame_t *frame)
     for (unsigned i = 0; i < frame->pixel_bytes; i++) frame->pixels[i] = (uint8_t)(i * 13u + 7u);
 }
 
+/* A Level 4 frame owns a separate slice for each image. Render commands in
+ * order through the frozen single-image renderer so LVGL consumes each
+ * descriptor before the next changes its size, stride or data pointer. */
+static void full_replay(lv_obj_t *canvas,const tinyrt_frame_t *frame,const lv_area_t *region)
+{
+    unsigned images=0;
+    for (uint32_t i=0;i<frame->count;++i)
+        if (frame->commands[i].kind==TINYRT_DRAW_RGB565) images++;
+    if (images<2) {
+        reference_draw_frame_region(canvas,frame,466,466,region);
+        return;
+    }
+    static tinyrt_frame_t single;
+    single.count=1;
+    for (uint32_t i=0;i<frame->count;++i) {
+        single.commands[0]=frame->commands[i];
+        const tinyrt_draw_command_t *c=&frame->commands[i];
+        if (c->kind==TINYRT_DRAW_RGB565) {
+            single.pixel_bytes=(uint32_t)c->w*(uint32_t)c->h*2;
+            CHECK(c->pixel_offset<=frame->pixel_bytes && single.pixel_bytes<=frame->pixel_bytes-c->pixel_offset);
+            memcpy(single.pixels,frame->pixels+c->pixel_offset,single.pixel_bytes);
+        }
+        reference_draw_frame_region(canvas,&single,466,466,region);
+    }
+}
+
 static void compare(const char *name, lv_obj_t *actual, lv_obj_t *reference,
                     lv_draw_buf_t *a, lv_draw_buf_t *b,
                     const tinyrt_frame_t *frame, const lv_area_t *region)
@@ -65,7 +91,7 @@ static void compare(const char *name, lv_obj_t *actual, lv_obj_t *reference,
     /* A nonblack sentinel detects changes outside the submitted damage region. */
     memset(a->data, 0xa5, 466u * a->header.stride);
     memset(b->data, 0xa5, 466u * b->header.stride);
-    reference_draw_frame_region(reference, frame, 466, 466, region);
+    full_replay(reference,frame,region);
     calls = (draw_counts_t){0};
     ui_app_draw_frame_region(actual, frame, 466, 466, region);
     CHECK(memcmp(a->data, b->data, 466u * a->header.stride) == 0);
@@ -151,11 +177,12 @@ int main(void)
             COMPARE("invalid damage retains prefix", &invalid_regions[i]);
             expect_submissions(4, 1, 2, i < 4 ? 3 : 2);
         }
-        frame.pixel_bytes = 16 * 16 * 2;
+        frame.pixel_bytes = 2 * 16 * 16 * 2;
         frame.commands[4] = (tinyrt_draw_command_t){.kind=TINYRT_DRAW_RGB565, .x=105, .y=95, .w=16, .h=16};
-        frame.commands[6] = (tinyrt_draw_command_t){.kind=TINYRT_DRAW_RGB565, .x=108, .y=96, .w=32, .h=8};
+        frame.commands[6] = (tinyrt_draw_command_t){.kind=TINYRT_DRAW_RGB565, .x=108, .y=96, .w=32, .h=8, .pixel_offset=512};
+        frame.pixels[512]^=0xff;
         lv_area_t mixed = {108, 98, 116, 102};
-        COMPARE("different image dimensions retain shared-descriptor replay", &mixed);
+        COMPARE("different image dimensions and offsets retain full replay", &mixed);
         expect_submissions(3, 2, 2, 2);
         frame.commands[6].y = 200;
         COMPARE("later noncovering different dimensions still require fallback", &mixed);

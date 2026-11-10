@@ -124,12 +124,14 @@ int main(void) {
  const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT]={[BLE_OTA_TARGET_PACKAGE]=&pkg};
  uint8_t reply[8];uint16_t length=sizeof(reply);
  CHECK(svc_transfer_open(sinks)==ESP_OK);
- CHECK(svc_transfer_management(SVC_TRANSFER_USB,0x13,NULL,0,reply,&length)==TINYRT_OK);
+ CHECK(svc_transfer_management(SVC_TRANSFER_USB,0x20,NULL,0,reply,&length)==TINYRT_OK);
+ CHECK(svc_transfer_management(SVC_TRANSFER_BLE,0x13,NULL,0,reply,&length)==TINYRT_BUSY);
  CHECK(svc_transfer_usb_owned());
  CHECK(svc_transfer_begin(SVC_TRANSFER_BLE,2,4,&first)==ESP_ERR_INVALID_STATE);
  svc_transfer_disconnected(SVC_TRANSFER_USB);
  CHECK(!svc_transfer_usb_owned() && test_prepare_aborts==1);
  CHECK(svc_transfer_management(SVC_TRANSFER_BLE,0x13,NULL,0,reply,&length)==TINYRT_OK);
+ CHECK(svc_transfer_management(SVC_TRANSFER_USB,0x20,NULL,0,reply,&length)==TINYRT_BUSY);
  CHECK(svc_transfer_begin(SVC_TRANSFER_USB,2,4,&first)==ESP_ERR_INVALID_STATE);
  atomic_fetch_add(&test_clock,45000001);svc_transfer_expire();
  CHECK(test_prepare_aborts==2);

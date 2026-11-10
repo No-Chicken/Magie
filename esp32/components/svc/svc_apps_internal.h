@@ -9,6 +9,7 @@ esp_err_t svc_apps_management_configure(void);
 bool svc_apps_owns_ble(void);
 /* Worker-owned install observations; independent of the transport protocol. */
 void svc_apps_receive_begin(const tinyrt_package_id_t *, uint32_t total);
+void svc_apps_receive_permissions(uint32_t permissions);
 void svc_apps_receive_written(uint32_t size);
 void svc_apps_receive_verifying(void);
 void svc_apps_receive_result(tinyrt_status_t result);

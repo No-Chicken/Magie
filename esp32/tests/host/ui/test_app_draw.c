@@ -61,6 +61,12 @@ static lv_draw_buf_t *scaled_boundary_and_order(lv_obj_t *canvas)
     CHECK(pixel565(b,461,465)==0x07ff&&pixel565(b,465,465)==0xffff&&pixel565(b,464,463)==0x07e0);
     f.pixel_bytes=11;ui_app_draw_frame(canvas,&f,466,466);
     CHECK(pixel565(b,465,465)==0xf800); /* Invalid source is rejected. */
+    f.count=3;f.pixel_bytes=4;
+    f.commands[1]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_RGB565,.x=230,.y=230,.w=1,.h=1};
+    f.commands[2]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_RGB565,.x=231,.y=230,.w=1,.h=1,.pixel_offset=2};
+    memcpy(f.pixels,(const uint8_t[]){0x00,0xf8,0x1f,0x00},4);
+    ui_app_draw_frame(canvas,&f,466,466);
+    CHECK(pixel565(b,230,230)==0xf800 && pixel565(b,231,230)==0x001f);
     return b;
 }
 int main(void)

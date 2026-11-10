@@ -186,3 +186,16 @@ PAIR_BOUND_HINT,Pair again to change device,更换设备请重新配对,別の�
 TRANSFER_RETRY,Retry,重试,再試行,다시 시도
 UPDATE_LOW_BATTERY_TITLE,Low battery,电量不足,充電が必要です,배터리 부족
 UPDATE_LOW_BATTERY_HINT,Charge to at least %u%% to update,请充电至 %u%% 后再升级,%u%%以上に充電してください,%u%% 이상 충전 후 업데이트하세요
+APPS_PERMS,Permissions,权限,権限,권한
+APPS_PERMS_UNKNOWN,Sender did not provide permissions,发送端未提供权限,送信元から権限情報がありません,보낸 기기가 권한을 제공하지 않음
+APPS_PERMS_NONE,None,无,なし,없음
+APP_PERM_DRAW,Display,绘图,描画,화면
+APP_PERM_INPUT,Input,输入,入力,입력
+APP_PERM_STORAGE,Storage,存储,保存,저장
+APP_PERM_CLOCK,Clock,时钟,時計,시계
+APP_PERM_AUDIO,Audio,音频,音声,오디오
+APP_PERM_HAPTIC,Vibration,振动,振動,진동
+APP_PERM_MIC,Microphone,麦克风,マイク,마이크
+APP_PERM_SENSOR,Motion,运动传感器,動作センサー,동작 센서
+APP_PERM_SYSTEM,System,系统设置,システム設定,시스템 설정
+APP_PERM_ACC,Accessory,外设,アクセサリ,액세서리

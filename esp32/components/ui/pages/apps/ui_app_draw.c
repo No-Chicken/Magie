@@ -23,7 +23,8 @@ static bool valid_rgb565(const tinyrt_draw_command_t *c, const tinyrt_frame_t *f
     return (scaled || c->kind==TINYRT_DRAW_RGB565) &&
            sw >= 1 && sw <= 256 && sh >= 1 && sh <= 240 && c->w>=1 && c->h>=1 &&
            c->x >= 0 && c->y >= 0 && c->x <= width-c->w && c->y <= height-c->h &&
-           frame->pixel_bytes == (uint32_t)sw*(uint32_t)sh*2u;
+           frame->pixel_bytes <= sizeof(frame->pixels) && c->pixel_offset <= frame->pixel_bytes &&
+           (uint32_t)sw*(uint32_t)sh*2u <= frame->pixel_bytes-c->pixel_offset;
 }
 
 /* 在 Host 按目标像素精确取最近邻，避免 Guest 生成更大的帧或 Q8 缩放
@@ -49,7 +50,7 @@ static void scaled_pixels(lv_obj_t *canvas,const tinyrt_frame_t *frame,
     size_t row_bytes=(size_t)(area.x2-area.x1+1)*2;
     for (int32_t y=area.y1;y<=area.y2;++y) {
         int32_t source_y=(y-c->y)*c->source_h/c->h;
-        const uint8_t *source=frame->pixels+source_y*c->source_w*2;
+        const uint8_t *source=frame->pixels+c->pixel_offset+source_y*c->source_w*2;
         uint8_t *dest=(uint8_t *)lv_draw_buf_goto_xy(buf,(uint32_t)area.x1,(uint32_t)y);
         /* 最近邻放大时相邻目标行经常相同；复用已展开的行，减少图源读取与逐像素索引。
          * 首行仍按原始缩放坐标计算，裁剪区域外的像素不参与复制。 */
@@ -78,7 +79,7 @@ static uint32_t covered_prefix(const tinyrt_frame_t *frame, int32_t width, int32
     for (uint32_t i = 0; i < frame->count; i++) {
         const tinyrt_draw_command_t *c = &frame->commands[i];
         if (!valid_rgb565(c, frame, width, height)) continue;
-        /* 队列中的图像共用描述符；不同尺寸仍完整重放，保持原有行为。 */
+        /* 不同尺寸的图像保守地完整重放。 */
         if (image_width && (c->w != image_width || c->h != image_height)) return 0;
         image_width = c->w;
         image_height = c->h;
@@ -97,8 +98,8 @@ static void native_text(void *ctx,uint16_t *pixels,uint32_t stride,uint32_t widt
                         const tinyrt_gfx_damage_t *clip,uint32_t scale)
 {
     (void)height;
-    char owned_text[64];
-    uint32_t length=LV_MIN(text->length,63u);
+    char owned_text[TINYRT_TEXT_MAX_BYTES+1];
+    uint32_t length=LV_MIN(text->length,TINYRT_TEXT_MAX_BYTES);
     memcpy(owned_text,value,length);owned_text[length]=0;
     value=owned_text;
     lv_draw_buf_t buf;
@@ -225,7 +226,8 @@ void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
     if(frame->gfx_bytes) { (void)ui_app_draw_native_frame(canvas,frame,width,height,false); return; }
     lv_layer_t layer;
     /* LVGL queues draw tasks until finish_layer: keep descriptor alive throughout. */
-    lv_image_dsc_t image = {0};
+    lv_image_dsc_t images[TINYRT_FRAME_MAX_IMAGES] = {0};
+    uint32_t image_count=0;
     lv_canvas_init_layer(canvas, &layer);
     uint32_t first = covered_prefix(frame, width, height, region, &layer.buf_area);
     if (region) {
@@ -257,16 +259,18 @@ void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
             if (region) {layer._clip_area=*region;layer.phy_clip_area=*region;}
         } else if (c->kind == TINYRT_DRAW_RGB565) {
             if (!valid_rgb565(c, frame, width, height)) continue;
-            image.header.magic = LV_IMAGE_HEADER_MAGIC;
-            image.header.cf = LV_COLOR_FORMAT_RGB565;
-            image.header.w = (uint32_t)c->w;
-            image.header.h = (uint32_t)c->h;
-            image.header.stride = (uint32_t)c->w*2;
-            image.data_size = frame->pixel_bytes;
-            image.data = frame->pixels;
+            if (image_count>=TINYRT_FRAME_MAX_IMAGES) continue;
+            lv_image_dsc_t *image=&images[image_count++];
+            image->header.magic = LV_IMAGE_HEADER_MAGIC;
+            image->header.cf = LV_COLOR_FORMAT_RGB565;
+            image->header.w = (uint32_t)c->w;
+            image->header.h = (uint32_t)c->h;
+            image->header.stride = (uint32_t)c->w*2;
+            image->data_size = (uint32_t)c->w*(uint32_t)c->h*2u;
+            image->data = frame->pixels+c->pixel_offset;
             lv_draw_image_dsc_t d;
             lv_draw_image_dsc_init(&d);
-            d.src = &image;
+            d.src = image;
             lv_area_t area = {c->x,c->y,c->x+c->w-1,c->y+c->h-1};
             lv_draw_image(&layer,&d,&area);
         } else if (c->kind == TINYRT_DRAW_ARC) {

@@ -1,5 +1,6 @@
 #include "ui_apps_mobile_dialog.h"
 #include "ui_helpers.h"
+#include "ui_apps_permissions.h"
 #include "ui_modal.h"
 #include "lv_lib_pm.h"
 #include "svc_apps.h"
@@ -7,7 +8,8 @@
 #include <string.h>
 
 static lv_obj_t *s_panel, *s_heading, *s_title, *s_hint, *s_cancel, *s_allow;
-static uint32_t s_token, s_seen_token;
+static uint32_t s_token, s_seen_token, s_permissions;
+static bool s_permissions_known;
 static svc_apps_mobile_kind_t s_kind;
 static bool s_responding, s_terminal_failed;
 
@@ -31,6 +33,8 @@ static void render(void)
     ui_i18n_tag(lv_obj_get_child(s_cancel,0),LV_I18N_TRANSFER_CANCEL,button_role);
     ui_i18n_tag(lv_obj_get_child(s_allow,0),deleting?LV_I18N_ASSET_DELETE:LV_I18N_MENU_CONFIRM,button_role);
     ui_retranslate(s_panel);
+    if (!deleting && !s_responding && !s_terminal_failed)
+        ui_apps_permissions(s_hint,s_permissions_known,s_permissions);
     if(s_responding)lv_obj_add_state(s_cancel,LV_STATE_DISABLED);
     else lv_obj_remove_state(s_cancel,LV_STATE_DISABLED);
     if(s_responding||s_terminal_failed)lv_obj_add_state(s_allow,LV_STATE_DISABLED);
@@ -65,6 +69,7 @@ static void allowed(lv_event_t *event)
 }
 static void show(const svc_apps_mobile_request_t *state)
 {
+    s_permissions=state->permissions; s_permissions_known=state->permissions_known;
     s_token=state->token;s_seen_token=s_token;s_kind=state->kind;s_responding=s_terminal_failed=false;
     bool deleting=s_kind==SVC_APPS_MOBILE_DELETE;
     ui_modal_t widgets=ui_modal_settings_confirm_create(lv_layer_top(),
@@ -74,6 +79,10 @@ static void show(const svc_apps_mobile_request_t *state)
         allowed,cancelled,(void *)(uintptr_t)s_token);
     if(!deleting)lv_obj_set_style_bg_color(widgets.primary,lv_color_hex(UI_MODAL_PRIMARY_COLOR),0);
     s_panel=widgets.root;s_heading=widgets.title;s_title=widgets.name;s_hint=widgets.detail;
+    if (!deleting) {
+        lv_obj_set_width(s_hint,350);
+        lv_obj_align(s_hint,LV_ALIGN_TOP_MID,0,241);
+    }
     s_cancel=widgets.cancel;s_allow=widgets.primary;
     lv_display_trigger_activity(NULL);render();lv_obj_update_layout(s_panel);
 }

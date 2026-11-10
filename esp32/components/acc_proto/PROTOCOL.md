@@ -79,7 +79,11 @@ UART 参数：**115200 波特，8N1，无流控**，不协商波特率。
 | 0x03 | BYE | 双向 | 断开 / 请求重新握手 |
 | 0x10 | INPUT_GAMEPAD | 外设 → 吧唧 | 手柄完整状态 |
 | 0x20 | HOST_STATE | 吧唧 → 外设 | 输出状态；v1 全 0，只当心跳 |
-| 0x70–0x7F | VENDOR | 双向 | 吧唧忽略，不计数 |
+| 0x70–0x7F | VENDOR | 双向 | DIY 应用载荷，需已握手 |
+
+DIY 外设在 ACTIVE 会话中用 `acc_device_send_vendor` 发送，注册 `on_vendor` 接收。双方仅开放 0x70–0x7F，载荷 0..58 字节。每个方向发送和接收的最小间隔均为 20 ms。手柄、握手、心跳和系统消息独立处理。发送成功返回 0，限频返回 1，未连接返回 -2，参数或传输错误返回 -1。
+
+TinyRT 应用需要 ACCESSORY 权限（512），用 `acc_send(type, buf, len)` 发送。收到 DIY 帧时派发 kind 13，x 是类型，y 是载荷长度，arg 为 0。仅本次事件回调可以用 `acc_read(dst, capacity)` 读取一次，成功返回字节数。容量不足返回 -1，可在同一回调扩大缓冲重试。没有待取数据返回 -2。接收队列可保存八个帧，满时丢弃新帧。应用停止或外设重新握手后丢弃排队帧。
 
 其他类型号保留：吧唧忽略并计入 unknown_type。payload 长度和类型定义不符时整帧丢弃。
 
@@ -168,7 +172,7 @@ ACTIVE 中：
 ### 外设侧（acc_device_session）
 
 - **IDLE**：TX 拉高后每 100 ms 发一次 HELLO。收到 WELCOME OK → ACTIVE；收到非 0 status → 改为每 1 s 一次。
-- **ACTIVE**：按 INPUT_GAMEPAD 的规则发送。收到任何 BYE → IDLE 并立即发 HELLO。600 ms 没收到吧唧的帧（HOST_STATE 或 WELCOME）→ 停止输出，回到 IDLE。
+- **ACTIVE**：按 INPUT_GAMEPAD 的规则发送。收到任何 BYE → IDLE 并立即发 HELLO。600 ms 没收到吧唧的帧（HOST_STATE、WELCOME 或 VENDOR）→ 停止输出，回到 IDLE。
 
 最简外设：HELLO 内容固定，可以把编码好的线上字节直接写成常量数组；只需要识别 WELCOME（type 0x02、status 0）和 BYE（type 0x03）。
 
@@ -216,4 +220,4 @@ ACTIVE 中：
 
 ## 7. v1 不做的事
 
-系统界面的十字键导航；吧唧到外设的输出（HOST_STATE 只当心跳）；旋钮、传感器等通用输入报文；HID 透传；SPI / I2C 传输；认证加密；多外设。按外设类别自动启动对应应用也不在 v1。
+系统界面的十字键导航；内置手柄反馈（HOST_STATE 只当心跳）；旋钮、传感器等通用输入报文；HID 透传；SPI / I2C 传输；认证加密；多外设。按外设类别自动启动对应应用也不在 v1。

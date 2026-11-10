@@ -11,6 +11,7 @@
 #include "tinyrt_manager.h"
 #include "bsp_app_storage.h"
 #include "svc_apps_clock.h"
+#include "svc_apps_install_header.h"
 #include "svc_apps_wire.h"
 #include "app_perf.h"
 #include <stdio.h>
@@ -103,6 +104,9 @@ void ble_ota_security_status_get(ble_ota_security_status_t*s){s->bonded=s->conne
 
 
 
+tinyrt_status_t tinyrt_manager_last_crash(const tinyrt_manager_t *m,tinyrt_crash_t *out){
+ (void)m;*out=(tinyrt_crash_t){.app={.app_id="demo.crash",.version=7},.phase=TINYRT_CRASH_EVENT,.pc=UINT32_MAX,.function_index=UINT32_MAX,.reason="integer divide by zero"};return TINYRT_OK;
+}
 tinyrt_status_t tinyrt_manager_query(tinyrt_manager_t*m,const tinyrt_package_id_t*id,tinyrt_app_info_t*out){(void)m;if(!query_error){memset(out,0,sizeof(*out));out->id=*id;}return query_error;}
 tinyrt_status_t tinyrt_manager_uninstall(tinyrt_manager_t*m,const tinyrt_package_id_t*id){(void)m;(void)id;uninstalled++;return TINYRT_OK;}
 
@@ -173,6 +177,11 @@ static void test_paged_inventory(void){
 }
 static void test_device_info_management(void){
  union { uint64_t align; unsigned char bytes[sizeof(svc_apps_request_t)+128]; } r_storage={0}; svc_apps_request_t *r=(void*)r_storage.bytes;r->opcode=0x1e;
+ r->opcode=0x1f;
+ CHECK(svc_apps_management_owner(r)==TINYRT_OK && r->reply_length==102);
+ CHECK(r->reply[2]==TINYRT_CRASH_EVENT && r->reply[3]==22 && svc_apps_get32(r->reply+4)==UINT32_MAX);
+ CHECK(!memcmp(r->reply+12,"demo.crash",10) && !memcmp(r->reply+80,"integer divide by zero",22));
+ r->opcode=0x1e;
  svc_apps_snapshot_t old_snapshot=svc_apps_snapshot;
  tinyrt_app_info_t old_prepared=svc_apps_prepared;
  unsigned old_stopped=stopped,old_queries=result_queries,old_uninstalled=uninstalled;
@@ -209,6 +218,19 @@ static void test_new_management(void){
  svc_apps_put32(r->data+34,43);CHECK(svc_apps_management_owner(r)==TINYRT_NOT_FOUND&&r->reply_length==0);
  svc_apps_put32(r->data+34,42);query_error=TINYRT_VERIFY_FAILED;CHECK(svc_apps_management_owner(r)==TINYRT_VERIFY_FAILED&&r->reply_length==0);query_error=TINYRT_OK;
  r->length=69;CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT);
+}
+static void test_install_permissions(void) {
+ uint8_t raw[64]={0};
+ svc_apps_put32(raw+40,0x301);
+ for(unsigned split=0;split<=44;split++){
+  svc_apps_install_header_t h={.declared=true,.expected=0x301};
+  CHECK(svc_apps_install_header_feed(&h,raw,split));
+  CHECK(svc_apps_install_header_feed(&h,raw+split,64-split)&&h.permissions==0x301);
+  h=(svc_apps_install_header_t){.declared=true,.expected=1};
+  CHECK(!svc_apps_install_header_feed(&h,raw,64));
+  h=(svc_apps_install_header_t){0};
+  CHECK(svc_apps_install_header_feed(&h,raw,64)&&h.permissions==0x301);
+ }
 }
 static void test_remote_prepare_identity(void){
  union { uint64_t align; unsigned char bytes[sizeof(svc_apps_request_t)+128]; } prepare_storage={0}; svc_apps_request_t *prepare=(void*)prepare_storage.bytes;prepare->opcode=0x13;prepare->length=72;
@@ -248,6 +270,14 @@ static void test_remote_prepare_identity(void){
  CHECK(svc_apps_management_owner(prepare)==TINYRT_OK&&prepare->reply_length==8&&!svc_apps_have_prepared);
  CHECK(svc_apps_get32(prepare->reply+4)!=second_token);
  cancel->session=svc_apps_get32(prepare->reply+4);CHECK(svc_apps_mobile_respond_owner(cancel)==TINYRT_OK);
+ prepare->opcode=0x20;prepare->length=76;svc_apps_put32(prepare->data+72,0x301);
+ CHECK(svc_apps_management_owner(prepare)==TINYRT_OK&&prepare->reply_length==8);
+ CHECK(svc_apps_mobile_policy.request.permissions_known&&svc_apps_mobile_policy.request.permissions==0x301);
+ accept->session=svc_apps_get32(prepare->reply+4);
+ CHECK(svc_apps_mobile_respond_owner(accept)==TINYRT_OK&&svc_apps_prepared_permissions_known);
+ svc_apps_put32(prepare->data+72,1);CHECK(svc_apps_management_owner(prepare)==TINYRT_CONFLICT);
+ prepare->opcode=0x13;prepare->length=72;CHECK(svc_apps_management_owner(prepare)==TINYRT_CONFLICT);
+ svc_apps_remote_grant=false;svc_apps_have_prepared=false;
  /* Metadata lookup must not attach an old request to a newly connected peer. */
  management_owned=true;remove->epoch=svc_apps_disconnect_epoch;uint32_t old_token=svc_apps_mobile_policy.request.token;
  list_disconnect_once=true;CHECK(svc_apps_management_owner(remove)==TINYRT_BUSY);
@@ -283,6 +313,7 @@ int main(void){
  test_paged_inventory();
  test_new_management();
  test_device_info_management();
+ test_install_permissions();
  test_remote_prepare_identity();
  test_cover_reply_bounds();
  svc_apps_installing=svc_apps_have_prepared=true;svc_apps_snapshot.count=2;list_error=TINYRT_IO_ERROR;

@@ -50,6 +50,8 @@ extern tinyrt_esp_execution_guard_t *svc_apps_execution_guard;
 extern tinyrt_runtime_aot_config_t svc_apps_aot_runtime_config;
 extern tinyrt_frame_t *svc_apps_work_frame;
 extern tinyrt_app_info_t svc_apps_prepared;
+extern bool svc_apps_prepared_permissions_known;
+extern uint32_t svc_apps_prepared_permissions;
 extern bool svc_apps_have_prepared, svc_apps_installing;
 extern bool svc_apps_remote_grant;
 extern tinyrt_app_info_t svc_apps_remote_prepared;
@@ -169,6 +171,7 @@ uint16_t svc_apps_management(void *c, uint8_t op, const uint8_t *p, uint16_t siz
 
 esp_err_t svc_apps_management_configure(void);
 
+int32_t svc_apps_haptic_pattern(const uint16_t *steps,uint32_t n);
 bool svc_apps_worker_bootstrap(void);
 
 void *svc_apps_worker(void *unused);

@@ -23,7 +23,7 @@ int main(void) {
     CHECK(!strcmp(info->esp_idf_version,"v6.1-descriptor"));CHECK(!strcmp(info->lvgl_version,"9.5.0"));
     CHECK(!strcmp(info->firmware_build,"001122abcdef8099"));
     CHECK(svc_device_info_get()==info && descriptor_reads==1 && idf_reads==1 && once_initializations==1);
-    const char *expected="{\"schema\":1,\"abi\":1,\"api_level\":1,\"firmware\":\"7.8.9-running\",\"tinyrt\":\"0.1.0\",\"sdk\":\"0.0.1\",\"esp_idf\":\"v6.1-descriptor\",\"lvgl\":\"9.5.0\",\"build\":\"001122abcdef8099\",\"transports\":[\"ble\",\"usb\"]}";
+    const char *expected="{\"schema\":1,\"abi\":1,\"api_level\":4,\"firmware\":\"7.8.9-running\",\"tinyrt\":\"0.1.0\",\"sdk\":\"0.0.1\",\"esp_idf\":\"v6.1-descriptor\",\"lvgl\":\"9.5.0\",\"build\":\"001122abcdef8099\",\"transports\":[\"ble\",\"usb\"],\"perm\":1}";
     char output[512];memset(output,0x7f,sizeof(output));
     size_t n=svc_device_info_json(output,255);
     CHECK(n==strlen(expected) && !strcmp(output,expected));CHECK(n<=254);

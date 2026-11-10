@@ -14,6 +14,8 @@ tinyrt_esp_execution_guard_t *svc_apps_execution_guard;
 tinyrt_runtime_aot_config_t svc_apps_aot_runtime_config;
 tinyrt_frame_t *svc_apps_work_frame;
 tinyrt_app_info_t svc_apps_prepared;
+bool svc_apps_prepared_permissions_known;
+uint32_t svc_apps_prepared_permissions;
 bool svc_apps_have_prepared, svc_apps_installing;
 bool svc_apps_remote_grant;
 tinyrt_app_info_t svc_apps_remote_prepared;

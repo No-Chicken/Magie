@@ -104,7 +104,7 @@ uint16_t svc_apps_management(void *c, uint8_t op, const uint8_t *p, uint16_t siz
         return TINYRT_INVALID_ARGUMENT;
     uint16_t cap = *outsize;
     *outsize = 0;
-    if (!c && svc_transfer_usb_owned() && op>=0x13 && op<=0x16) return TINYRT_BUSY;
+    if (!c && svc_transfer_usb_owned() && ((op>=0x13 && op<=0x16) || op==0x20)) return TINYRT_BUSY;
     /* OTA may expose the same GATT service, but cannot authorize app writes. */
     if (op >= 0x15 && op <= 0x16 && (!svc_apps_owns_ble() || svc_apps_receive_remote_only())) return TINYRT_BUSY;
     svc_apps_request_t *r = svc_apps_request_new(CMD_MGMT, p, size, true);

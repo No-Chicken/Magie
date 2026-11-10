@@ -391,6 +391,8 @@ flags 请求为 0、回复为 1；request_id 非零。严格顺序重组，不�
 | 0x1D MOBILE_STATUS | token:u32LE | 12字节确认状态 |
 
 identity68 是 `app_id[32]`（1..31 个 `[a-z0-9._-]`，NUL+零填充）、`version:u32LE`、整包 SHA-256[32]；info72 再追加 `package_size:u32LE`。
+0x1F LAST_CRASH 使用空请求，读取本次开机最近一次失败的应用回调；尚无记录返回 NOT_FOUND。回复含 schema、阶段、原因长度、函数索引、PC、68 字节包身份和原因文本。函数索引和 PC 的未知值为 0xffffffff。布局见 `tinyrt/contracts/wire-v1.json`。
+
 HELLO flags bit0 安装、bit1 运行、bit2 已绑定、bit3 隔离目录、bit4 分页目录、bit5 STORAGE、bit6 APP_INFO/RUNTIME_INFO、bit7 封面读取/设备确认。当前 max_apps=16，max_package 为包库数据区（`EEBADGE_PACKAGE_BYTES` 减 8192 字节，S31 V2 为 4055040）；旧 LIST/QUARANTINED 超过 2 项返回 NO_SPACE，不能截断后宣称完整。UNINSTALL/LAUNCH 也检查完整身份，过期客户端不能操作新版本；卸载清理该应用 KV，失败重装仍必须先清旧 KV。
 PREPARE 只保存本连接期望身份；START target2 才开始事务。设备服务负责 BUSY、停止前台应用和最终完整校验。
 
@@ -433,3 +435,6 @@ APP_COVER请求count限制1..206。回复头offset0为schema:u16=1、2为codec:u
 请求15秒内必须由吧唧实际触摸或按键取消/确认；手机不能提交确认。确认安装绑定info72全部字段，15秒内开始START，超时撤回；断连撤回。远程接收窗口后续操作仍不能绕过物理确认。本地用户主动点击加号保留原接收流程。安装前客户端读取STORAGE，按完整新包向上对齐4096字节检查free与largest（更新也需要整个新包空间）；设备begin仍作最终判定。
 
 SDK字段级接口和示例见 `esp32/tinyrt/specs/mobile-management.md`。
+
+
+0x20 PREPARE_PERMISSIONS 用于安装前显示权限。`GET_DEVICE_INFO` 的可选字段 `"perm":1` 宣告该能力，USB 使用 EEOT INFO 获取同一 JSON。请求前 72 字节与 PREPARE 一致，末尾 4 字节为包头偏移 40 的小端 permissions。回复与 PREPARE 相同。设备把声明绑定到确认令牌、连接和精确包身份，传入包头不匹配时中止安装。0x13 仍接受原有 72 字节请求。旧工具远程确认时显示发送端未提供权限，传输期间从实际包头读取权限。最终提交仍执行完整包校验。

@@ -20,6 +20,9 @@ static tinyrt_status_t query_status,list_status;
 
 static unsigned list_calls;
 void ble_ota_security_status_get(ble_ota_security_status_t *s){s->bonded=true;}
+tinyrt_status_t tinyrt_manager_last_crash(const tinyrt_manager_t *m,tinyrt_crash_t *out){
+ (void)m;*out=(tinyrt_crash_t){.app={.app_id="demo.crash",.version=7},.phase=TINYRT_CRASH_EVENT,.pc=UINT32_MAX,.function_index=UINT32_MAX,.reason="integer divide by zero"};return TINYRT_OK;
+}
 tinyrt_status_t tinyrt_manager_query(tinyrt_manager_t *m,const tinyrt_package_id_t *id,tinyrt_app_info_t *out){(void)m;(void)id;*out=fixture.app;return query_status;}
 tinyrt_status_t tinyrt_manager_list(tinyrt_manager_t *m,tinyrt_package_metadata_t *out,uint32_t *count){(void)m;list_calls++;*out=fixture;*count=1;return list_status;}
 

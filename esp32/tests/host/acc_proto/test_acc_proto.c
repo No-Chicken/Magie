@@ -60,7 +60,7 @@ static void record_pad(void *ctx, const acc_gamepad_t *state, bool connected)
 static void record_home(void *ctx) { ((record_t *)ctx)->homes++; }
 
 static record_t rec;
-static const acc_host_ops_t HOST_OPS = {record_send, record_pad, record_home, &rec};
+static const acc_host_ops_t HOST_OPS = {record_send, record_pad, record_home, &rec, NULL};
 
 static uint8_t last_type(void)
 {
@@ -361,7 +361,7 @@ static void test_random_stream(void)
 /* ---- 外设侧 ---- */
 static record_t dev_rec;
 static int dev_send(void *ctx, const uint8_t *frame, size_t n) { return record_send(ctx, frame, n); }
-static const acc_device_ops_t DEV_OPS = {dev_send, &dev_rec};
+static const acc_device_ops_t DEV_OPS = {dev_send, &dev_rec, NULL};
 
 static uint8_t dev_type(unsigned index)
 {
@@ -437,8 +437,21 @@ static void pump(acc_uart_rx_t *rx, const uint8_t *frame, size_t n, bool host_si
 }
 static int host_to_dev(void *ctx, const uint8_t *f, size_t n) { (void)ctx; pump(&to_dev, f, n, false); return 0; }
 static int dev_to_host(void *ctx, const uint8_t *f, size_t n) { (void)ctx; pump(&to_host, f, n, true); return 0; }
-static const acc_host_ops_t LINK_HOST_OPS = {host_to_dev, record_pad, record_home, &rec};
-static const acc_device_ops_t LINK_DEV_OPS = {dev_to_host, NULL};
+static unsigned host_received, device_received;
+static uint8_t last_vendor[ACC_PAYLOAD_MAX];
+static void host_vendor(void *ctx, uint8_t type, const uint8_t *data, uint8_t len) {
+    (void)ctx;
+    assert(type == 0x7f && len == ACC_PAYLOAD_MAX);
+    memcpy(last_vendor, data, len);
+    host_received++;
+}
+static void device_vendor(void *ctx, uint8_t type, const uint8_t *data, uint8_t len) {
+    (void)ctx; (void)data;
+    assert(type == 0x70 && len == 0);
+    device_received++;
+}
+static const acc_host_ops_t LINK_HOST_OPS = {host_to_dev, record_pad, record_home, &rec, host_vendor};
+static const acc_device_ops_t LINK_DEV_OPS = {dev_to_host, NULL, device_vendor};
 
 static void run_until(uint32_t end)
 {
@@ -453,6 +466,8 @@ static void test_end_to_end_scenarios(void)
     memset(&rec, 0, sizeof(rec));
     acc_host_init(&link_host, &LINK_HOST_OPS);
     acc_device_init(&link_dev, &LINK_DEV_OPS, &DIY_PAD);
+    assert(acc_host_send_vendor(&link_host, 0, 0x70, NULL, 0) == -2);
+    assert(acc_device_send_vendor(&link_dev, 0, 0x70, NULL, 0) == -2);
     acc_host_rx_level(&link_host, 0, true);
     run_until(200);
     assert(link_host.phase == ACC_HOST_ACTIVE && link_dev.phase == ACC_DEVICE_ACTIVE);
@@ -479,6 +494,27 @@ static void test_end_to_end_scenarios(void)
     run_until(resumed + 120);
     assert(link_host.phase == ACC_HOST_ACTIVE && rec.connected && rec.pad.buttons == ACC_BTN_A);
     assert(link_host.session == 2);
+    uint8_t payload[ACC_PAYLOAD_MAX];
+    for (unsigned i = 0; i < sizeof(payload); ++i) payload[i] = (uint8_t)i;
+    assert(!host_received && !device_received);
+    assert(acc_device_send_vendor(&link_dev, link_now, 0x7f, payload, sizeof(payload)) == 0);
+    assert(host_received == 1 && !memcmp(last_vendor,payload,sizeof(payload)));
+    assert(acc_host_send_vendor(&link_host, link_now, 0x70, NULL, 0) == 0 && device_received == 1);
+    assert(acc_device_send_vendor(&link_dev, link_now+1, 0x7f, payload, sizeof(payload)) == 1);
+    assert(acc_host_send_vendor(&link_host, link_now+1, 0x70, NULL, 0) == 1);
+    /* Malicious peers can bypass TX checks. RX has its own independent limiter. */
+    uint8_t frame[ACC_FRAME_MAX];
+    size_t size = acc_frame_encode(0x7f, 1, payload, sizeof(payload), frame);
+    acc_host_on_frame(&link_host, link_now+1, frame, size);
+    assert(host_received == 1);
+    size = acc_frame_encode(0x70, 2, NULL, 0, frame);
+    acc_device_on_frame(&link_dev, link_now+1, frame, size);
+    assert(device_received == 1);
+    assert(acc_host_send_vendor(&link_host, link_now+20, ACC_MSG_INPUT_GAMEPAD, NULL, 0) == -1);
+    assert(acc_host_send_vendor(&link_host, link_now+20, 0x170, NULL, 0) == -1);
+    assert(acc_device_send_vendor(&link_dev, link_now+20, 0x7f, payload, 59) == -1);
+    run_until(link_now+20);
+    assert(acc_device_send_vendor(&link_dev, link_now, 0x7f, payload, sizeof(payload)) == 0 && host_received == 2);
 }
 
 int main(void)

@@ -54,13 +54,14 @@ uint16_t svc_transfer_management(svc_transfer_channel_t channel,uint8_t op,
     if(!s_lock) {*reply_length=0;return TINYRT_BUSY;}
     xSemaphoreTake(s_lock,portMAX_DELAY);
     uint16_t result=TINYRT_BUSY;
-    bool mutation=op>=0x13 && op<=0x16;
+    bool prepare=op==0x13 || op==0x20;
+    bool mutation=prepare || (op>=0x14 && op<=0x16);
     if(!s_open || (mutation && (!s_sinks[BLE_OTA_TARGET_PACKAGE] ||
         ((s_sink || s_reserved) && channel!=atomic_load(&s_channel))))) {
         *reply_length=0;
     } else {
         result=svc_apps_management((void *)1,op,data,length,reply,reply_length);
-        if(op==0x13 && result==TINYRT_OK && svc_apps_owns_ble()) {
+        if(prepare && result==TINYRT_OK && svc_apps_owns_ble()) {
             s_reserved=true;s_reservation_until=esp_timer_get_time()+45000000;
             atomic_store(&s_channel,channel);atomic_store(&s_busy,true);
             if(channel==SVC_TRANSFER_USB) ble_ota_pause_advertising(true);

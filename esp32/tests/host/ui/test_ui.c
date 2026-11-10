@@ -1444,3 +1444,5 @@ int main(void)
     puts("ALL UI TESTS PASSED");
     return 0;
 }
+
+bool svc_apps_screen_idle_allowed(int battery_pct,bool powered) {(void)battery_pct;(void)powered;return false;}

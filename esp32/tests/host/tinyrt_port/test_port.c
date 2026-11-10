@@ -18,7 +18,7 @@ static unsigned nvs_inits, writes, rw_opens, namespace_count, blob_sets, string_
 static int fail_read_at, fail_get, fail_set, fail_open, fail_erase, fail_commit;
 static bool hash_collision;
 typedef struct {char name[16];} space_t;
-typedef struct {bool used; unsigned ns; char key[16]; uint8_t bytes[160]; size_t size; bool string;} item_t;
+typedef struct {bool used; unsigned ns; char key[16]; uint8_t bytes[40+4*TINYRT_KV_KEYS_MAX+2048]; size_t size; bool string;} item_t;
 static space_t spaces[254];
 static item_t items[64];
 static unsigned handle_ns;
@@ -223,6 +223,83 @@ static void test_corruption_and_io(void) {
         }
     }
 }
+static void test_blob(void) {
+    reset();CHECK(init()==TINYRT_OK);
+    uint8_t data[2048],readback[2048];
+    for(unsigned i=0;i<sizeof(data);i++) data[i]=(uint8_t)(i*17);
+    int32_t values[16]={-999},out[16];uint32_t mask;
+    CHECK(tinyrt_port_blob_read("blob",readback,sizeof(readback))==0);
+    CHECK(tinyrt_port_kv_save("blob",1,values)==TINYRT_OK);
+    CHECK(tinyrt_port_blob_write("blob",data,sizeof(data))==2048);
+    CHECK(tinyrt_port_kv_load("blob",&mask,out)==TINYRT_OK && mask==1 && out[0]==-999);
+    values[0]=101;
+    CHECK(tinyrt_port_kv_save("blob",1,values)==TINYRT_OK);
+    memset(readback,0x5a,sizeof(readback));
+    CHECK(tinyrt_port_blob_read("blob",readback,2047)==-2 && readback[0]==0x5a);
+    CHECK(tinyrt_port_blob_read("blob",readback,sizeof(readback))==2048);
+    CHECK(!memcmp(data,readback,sizeof(data)));
+    CHECK(tinyrt_port_blob_write("blob",data,2049)==-2);
+    unsigned before=writes;
+    CHECK(tinyrt_port_blob_write("blob",data,2048)==2048 && writes==before);
+    fail_set=1;CHECK(tinyrt_port_blob_write("blob",data,2)==-1);fail_set=0;
+    CHECK(tinyrt_port_blob_read("blob",readback,2048)==2048);
+    CHECK(tinyrt_port_blob_write("other",data,3)==3);
+    CHECK(tinyrt_port_kv_clear("blob")==TINYRT_OK);
+    CHECK(tinyrt_port_blob_read("blob",readback,2048)==0);
+    CHECK(tinyrt_port_kv_load("blob",&mask,out)==TINYRT_OK && mask==0);
+    CHECK(tinyrt_port_blob_read("other",readback,2048)==3 && !memcmp(data,readback,3));
+    CHECK(tinyrt_port_blob_write("other",NULL,0)==0);
+    CHECK(tinyrt_port_blob_read("other",NULL,0)==0);
+    for (unsigned i=0; i<16; ++i) {
+        char id[16]; snprintf(id,sizeof(id),"slot.%u",i);
+        data[0]=(uint8_t)i;
+        CHECK(tinyrt_port_blob_write(id,data,sizeof(data))==2048);
+    }
+    for (unsigned i=0; i<16; ++i) {
+        char id[16]; snprintf(id,sizeof(id),"slot.%u",i);
+        CHECK(tinyrt_port_blob_read(id,readback,sizeof(readback))==2048 && readback[0]==i);
+    }
+    hash_collision=true;
+    CHECK(tinyrt_port_blob_write("one",data,1)==1);
+    CHECK(tinyrt_port_blob_read("two",readback,1)==-1);
+    CHECK(tinyrt_port_blob_write("two",data,2)==-1);
+}
+static void test_extended_keys(void) {
+    reset();CHECK(init()==TINYRT_OK);
+    const char *id="upgrade";
+    const uint32_t high=1u<<(TINYRT_KV_KEYS_MAX-1);
+    uint32_t mask=0;
+    int32_t values[TINYRT_KV_KEYS_MAX]={11},base[16]={0};
+    uint8_t payload[2048],out[2048];
+    memset(payload,0x7d,sizeof(payload));
+    CHECK(tinyrt_port_kv_save(id,1,values)==TINYRT_OK);
+    CHECK(tinyrt_port_kv_load_extended(id,&mask,values)==TINYRT_OK && mask==1 && values[0]==11);
+    CHECK(tinyrt_port_blob_write(id,payload,sizeof(payload))==2048);
+    CHECK(tinyrt_port_kv_load_extended(id,&mask,values)==TINYRT_OK && values[16]==0);
+    values[TINYRT_KV_KEYS_MAX-1]=-98;
+    CHECK(tinyrt_port_kv_save_extended(id,1|high,values)==TINYRT_OK);
+    CHECK(tinyrt_port_blob_read(id,out,sizeof(out))==2048 && !memcmp(payload,out,sizeof(out)));
+    CHECK(tinyrt_port_kv_load(id,&mask,base)==TINYRT_OK && mask==1 && base[0]==11);
+    base[0]=44;
+    CHECK(tinyrt_port_kv_save(id,1,base)==TINYRT_OK);
+    CHECK(tinyrt_port_kv_load_extended(id,&mask,values)==TINYRT_OK && mask==(1|high));
+    CHECK(values[0]==44 && values[TINYRT_KV_KEYS_MAX-1]==-98);
+    CHECK(tinyrt_port_blob_write(id,NULL,0)==0);
+    CHECK(tinyrt_port_kv_load_extended(id,&mask,values)==TINYRT_OK && values[TINYRT_KV_KEYS_MAX-1]==-98);
+    unsigned sets_before=blob_sets;
+    values[0]=101;
+    CHECK(tinyrt_port_save_state(id,1|high,values,payload,sizeof(payload))==TINYRT_OK);
+    CHECK(blob_sets==sets_before+1);
+    payload[0]=0xff;
+    values[0]=777;
+    fail_set=1;
+    CHECK(tinyrt_port_save_state(id,1,values,payload,1)==TINYRT_IO_ERROR);
+    fail_set=0;
+    CHECK(tinyrt_port_blob_read(id,out,sizeof(out))==2048 && out[0]==0x7d);
+    CHECK(tinyrt_port_kv_load_extended(id,&mask,values)==TINYRT_OK && mask==(1|high) && values[0]==101);
+    CHECK(tinyrt_port_kv_clear(id)==TINYRT_OK);
+    CHECK(tinyrt_port_kv_load_extended(id,&mask,values)==TINYRT_OK && !mask);
+}
 static void test_invalid(void) {
     reset();CHECK(init()==TINYRT_OK);int32_t v[16]={0};uint32_t mask;unsigned before=writes;
     CHECK(tinyrt_port_kv_load(NULL,&mask,v)==TINYRT_INVALID_ARGUMENT);
@@ -235,6 +312,6 @@ static void test_invalid(void) {
 }
 int main(void) {
     test_media_guard();test_empty_no_writes();test_roundtrip_and_reclaim();
-    test_collisions();test_corruption_and_io();test_invalid();
+    test_blob();test_extended_keys();test_collisions();test_corruption_and_io();test_invalid();
     printf("port: %u checks, %u failures\n",checks,failures);return failures?1:0;
 }

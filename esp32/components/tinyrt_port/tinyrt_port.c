@@ -8,6 +8,7 @@
 #include "esp_rom_crc.h"
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DATA_SIZE 0x10000u
@@ -109,59 +110,193 @@ static tinyrt_status_t data_key(const char *id,char key[16]) {
     for(unsigned i=0;i<7;i++) snprintf(key+1+2*i,3,"%02x",digest[i]);
     return TINYRT_OK;
 }
-/* The namespace is never created by reads or clears. Each app is ONE atomic
- * NVS blob; its full canonical identity protects the truncated key hash. */
-static tinyrt_status_t read_record(const char *id,const char key[16],
-                                  uint8_t record[KV_RECORD_SIZE],bool *found) {
-    *found=false;nvs_handle_t h;
-    esp_err_t e=nvs_open_from_partition(s_data_label,KV_NAMESPACE,NVS_READONLY,&h);
-    if(e==ESP_ERR_NVS_NOT_FOUND) return TINYRT_OK;
-    if(e!=ESP_OK) return result(e);
-    size_t n=KV_RECORD_SIZE;e=nvs_get_blob(h,key,record,&n);nvs_close(h);
-    if(e==ESP_ERR_NVS_NOT_FOUND) return TINYRT_OK;
-    if(e==ESP_ERR_NVS_INVALID_LENGTH||e==ESP_ERR_NVS_TYPE_MISMATCH) return TINYRT_CORRUPT;
-    if(e!=ESP_OK) return result(e);
-    if(n!=KV_RECORD_SIZE||get32(record)!=KV_MAGIC||(get32(record+36)&0xffff0000u))
-        return TINYRT_CORRUPT;
-    size_t len=id_length((const char*)record+4);
-    if(!len) return TINYRT_CORRUPT;
-    for(size_t i=len;i<32;i++) if(record[4+i]) return TINYRT_CORRUPT;
-    if(strcmp((const char*)record+4,id)) return TINYRT_CONFLICT;
-    *found=true;return TINYRT_OK;
-}
-tinyrt_status_t tinyrt_port_kv_load(const char *id,uint32_t *mask,int32_t values[16]) {
-    if(!mask||!values) return TINYRT_INVALID_ARGUMENT;
-    *mask=0;memset(values,0,16*sizeof(*values));
-    char key[16];tinyrt_status_t r=data_key(id,key);if(r!=TINYRT_OK) return r;
-    uint8_t record[KV_RECORD_SIZE];bool found;
-    r=read_record(id,key,record,&found);if(r!=TINYRT_OK||!found) return r;
-    *mask=get32(record+36);
-    for(unsigned i=0;i<16;i++) {
-        uint32_t bits=get32(record+40+4*i);memcpy(&values[i],&bits,sizeof(bits));
+/* One NVS key per application, including both KV and the optional payload.
+ * TKV2 remains exactly 104 bytes. TKV3 appends 1..2048 payload bytes. */
+#define BLOB_MAGIC 0x33564b54u
+#define EXT_MAGIC 0x34564b54u /* TKV4: extended KV slots, then optional blob. */
+#define EXT_RECORD_SIZE (40u + TINYRT_KV_KEYS_MAX * 4u)
+#define RECORD_MAX (EXT_RECORD_SIZE + TINYRT_PORT_BLOB_MAX)
+#define BASE_MASK (UINT32_MAX >> (32u - TINYRT_KV_KEYS_BASE))
+#define EXT_MASK (UINT32_MAX >> (32u - TINYRT_KV_KEYS_MAX))
+typedef struct {
+    char key[16];
+    uint8_t *bytes;
+    size_t size, kv_size;
+    bool found;
+} app_record_t;
+
+static tinyrt_status_t read_record(const char *id, app_record_t *r) {
+    tinyrt_status_t status = data_key(id, r->key);
+    if (status != TINYRT_OK) return status;
+    nvs_handle_t h;
+    esp_err_t e = nvs_open_from_partition(s_data_label, KV_NAMESPACE, NVS_READONLY, &h);
+    if (e == ESP_ERR_NVS_NOT_FOUND) return TINYRT_OK;
+    if (e != ESP_OK) return result(e);
+    r->bytes = malloc(RECORD_MAX);
+    if (!r->bytes) {
+        nvs_close(h);
+        return TINYRT_NO_MEMORY;
     }
+    r->size = RECORD_MAX;
+    e = nvs_get_blob(h, r->key, r->bytes, &r->size);
+    nvs_close(h);
+    if (e == ESP_ERR_NVS_NOT_FOUND) return TINYRT_OK;
+    if (e == ESP_ERR_NVS_INVALID_LENGTH || e == ESP_ERR_NVS_TYPE_MISMATCH)
+        return TINYRT_CORRUPT;
+    if (e != ESP_OK) return result(e);
+    if (r->size < KV_RECORD_SIZE || r->size > RECORD_MAX) return TINYRT_CORRUPT;
+    uint32_t magic = get32(r->bytes);
+    r->kv_size = magic == EXT_MAGIC ? EXT_RECORD_SIZE : KV_RECORD_SIZE;
+    uint32_t allowed = magic == EXT_MAGIC ? EXT_MASK : BASE_MASK;
+    if ((magic != EXT_MAGIC && magic != (r->size == KV_RECORD_SIZE ? KV_MAGIC : BLOB_MAGIC)) ||
+        r->size < r->kv_size || r->size - r->kv_size > TINYRT_PORT_BLOB_MAX ||
+        (get32(r->bytes + 36) & ~allowed)) return TINYRT_CORRUPT;
+    const char *stored_id = (const char *)r->bytes + 4;
+    size_t len = id_length(stored_id);
+    if (!len) return TINYRT_CORRUPT;
+    for (size_t i = len; i < 32; ++i) if (stored_id[i]) return TINYRT_CORRUPT;
+    if (strcmp(id, stored_id)) return TINYRT_CONFLICT;
+    r->found = true;
     return TINYRT_OK;
 }
-tinyrt_status_t tinyrt_port_kv_save(const char *id,uint32_t mask,const int32_t values[16]) {
-    if(!values||(mask&0xffff0000u)) return TINYRT_INVALID_ARGUMENT;
-    char key[16];tinyrt_status_t r=data_key(id,key);if(r!=TINYRT_OK) return r;
-    uint8_t record[KV_RECORD_SIZE];bool found;
-    r=read_record(id,key,record,&found);if(r!=TINYRT_OK) return r;
-    memset(record,0,sizeof(record));put32(record,KV_MAGIC);
-    memcpy(record+4,id,strlen(id));put32(record+36,mask);
-    for(unsigned i=0;i<16;i++) put32(record+40+4*i,(uint32_t)values[i]);
-    nvs_handle_t h;esp_err_t e=nvs_open_from_partition(s_data_label,KV_NAMESPACE,NVS_READWRITE,&h);
-    if(e!=ESP_OK) return result(e);
-    e=nvs_set_blob(h,key,record,sizeof(record));
-    if(e==ESP_OK) e=nvs_commit(h);
-    nvs_close(h);return result(e);
+
+static tinyrt_status_t prepare_record(const char *id, app_record_t *r) {
+    tinyrt_status_t status = read_record(id, r);
+    if (status != TINYRT_OK || r->found) return status;
+    if (!r->bytes) r->bytes = malloc(RECORD_MAX);
+    if (!r->bytes) return TINYRT_NO_MEMORY;
+    r->kv_size = r->size = KV_RECORD_SIZE;
+    memset(r->bytes, 0, KV_RECORD_SIZE);
+    put32(r->bytes, KV_MAGIC);
+    memcpy(r->bytes + 4, id, strlen(id));
+    return TINYRT_OK;
 }
+
+static tinyrt_status_t commit_record(const app_record_t *r, bool erase) {
+    nvs_handle_t h;
+    esp_err_t e = nvs_open_from_partition(s_data_label, KV_NAMESPACE, NVS_READWRITE, &h);
+    if (e != ESP_OK) return result(e);
+    e = erase ? nvs_erase_key(h, r->key) : nvs_set_blob(h, r->key, r->bytes, r->size);
+    if (e == ESP_OK) e = nvs_commit(h);
+    nvs_close(h);
+    return result(e);
+}
+
+static tinyrt_status_t load_keys(const char *id, uint32_t *mask, int32_t *values, unsigned keys) {
+    if (!mask || !values) return TINYRT_INVALID_ARGUMENT;
+    *mask = 0;
+    memset(values, 0, keys * sizeof(*values));
+    app_record_t r = {0};
+    tinyrt_status_t status = read_record(id, &r);
+    if (status == TINYRT_OK && r.found) {
+        *mask = get32(r.bytes + 36) & (keys == TINYRT_KV_KEYS_BASE ? BASE_MASK : EXT_MASK);
+        if (r.kv_size == KV_RECORD_SIZE) keys = TINYRT_KV_KEYS_BASE;
+        for (unsigned i = 0; i < keys; ++i) {
+            uint32_t bits = get32(r.bytes + 40 + 4 * i);
+            memcpy(&values[i], &bits, sizeof(bits));
+        }
+    }
+    free(r.bytes);
+    return status;
+}
+
+static void update_keys(app_record_t *r, uint32_t mask, const int32_t *values, unsigned keys) {
+    uint32_t allowed = keys == TINYRT_KV_KEYS_BASE ? BASE_MASK : EXT_MASK;
+    if ((mask & ~BASE_MASK) && r->kv_size == KV_RECORD_SIZE) {
+        memmove(r->bytes + EXT_RECORD_SIZE, r->bytes + KV_RECORD_SIZE, r->size - KV_RECORD_SIZE);
+        r->size += EXT_RECORD_SIZE - KV_RECORD_SIZE;
+        r->kv_size = EXT_RECORD_SIZE;
+        put32(r->bytes, EXT_MAGIC);
+    }
+    if (r->kv_size == KV_RECORD_SIZE) keys = TINYRT_KV_KEYS_BASE;
+    put32(r->bytes + 36, mask | (get32(r->bytes + 36) & ~allowed));
+    for (unsigned i = 0; i < keys; ++i) put32(r->bytes + 40 + 4 * i, (uint32_t)values[i]);
+}
+
+static tinyrt_status_t save_keys(const char *id, uint32_t mask, const int32_t *values, unsigned keys) {
+    uint32_t allowed = keys == TINYRT_KV_KEYS_BASE ? BASE_MASK : EXT_MASK;
+    if (!values || (mask & ~allowed)) return TINYRT_INVALID_ARGUMENT;
+    app_record_t r = {0};
+    tinyrt_status_t status = prepare_record(id, &r);
+    if (status == TINYRT_OK) {
+        update_keys(&r, mask, values, keys);
+        status = commit_record(&r, false);
+    }
+    free(r.bytes);
+    return status;
+}
+
+tinyrt_status_t tinyrt_port_kv_load(const char *id, uint32_t *mask, int32_t values[TINYRT_KV_KEYS_BASE]) {
+    return load_keys(id, mask, values, TINYRT_KV_KEYS_BASE);
+}
+
+tinyrt_status_t tinyrt_port_kv_load_extended(const char *id, uint32_t *mask, int32_t values[TINYRT_KV_KEYS_MAX]) {
+    return load_keys(id, mask, values, TINYRT_KV_KEYS_MAX);
+}
+
+tinyrt_status_t tinyrt_port_kv_save(const char *id, uint32_t mask, const int32_t values[TINYRT_KV_KEYS_BASE]) {
+    return save_keys(id, mask, values, TINYRT_KV_KEYS_BASE);
+}
+
+tinyrt_status_t tinyrt_port_kv_save_extended(const char *id, uint32_t mask, const int32_t values[TINYRT_KV_KEYS_MAX]) {
+    return save_keys(id, mask, values, TINYRT_KV_KEYS_MAX);
+}
+
 tinyrt_status_t tinyrt_port_kv_clear(const char *id) {
-    char key[16];tinyrt_status_t r=data_key(id,key);if(r!=TINYRT_OK) return r;
-    uint8_t record[KV_RECORD_SIZE];bool found;
-    r=read_record(id,key,record,&found);if(r!=TINYRT_OK||!found) return r;
-    nvs_handle_t h;esp_err_t e=nvs_open_from_partition(s_data_label,KV_NAMESPACE,NVS_READWRITE,&h);
-    if(e!=ESP_OK) return result(e);
-    e=nvs_erase_key(h,key);
-    if(e==ESP_OK) e=nvs_commit(h);
-    nvs_close(h);return result(e);
+    app_record_t r = {0};
+    tinyrt_status_t status = read_record(id, &r);
+    if (status == TINYRT_OK && r.found) status = commit_record(&r, true);
+    free(r.bytes);
+    return status;
+}
+
+int32_t tinyrt_port_blob_read(const char *id, void *dst, uint32_t length) {
+    if (length > TINYRT_PORT_BLOB_MAX) return -2;
+    if (!dst && length) return -1;
+    app_record_t r = {0};
+    tinyrt_status_t status = read_record(id, &r);
+    int32_t count = 0;
+    if (status != TINYRT_OK) count = -1;
+    else if (r.found) {
+        count = (int32_t)(r.size - r.kv_size);
+        if ((uint32_t)count > length) count = -2;
+        else if (count) memcpy(dst, r.bytes + r.kv_size, (size_t)count);
+    }
+    free(r.bytes);
+    return count;
+}
+
+static void update_blob(app_record_t *r, const void *src, uint32_t length) {
+    if (length) memcpy(r->bytes + r->kv_size, src, length);
+    if (r->kv_size == KV_RECORD_SIZE) put32(r->bytes, length ? BLOB_MAGIC : KV_MAGIC);
+    r->size = r->kv_size + length;
+}
+
+int32_t tinyrt_port_blob_write(const char *id, const void *src, uint32_t length) {
+    if (length > TINYRT_PORT_BLOB_MAX) return -2;
+    if (!src && length) return -1;
+    app_record_t r = {0};
+    tinyrt_status_t status = prepare_record(id, &r);
+    if (status == TINYRT_OK && (r.size != r.kv_size + length ||
+        (length && memcmp(src, r.bytes + r.kv_size, length)))) {
+        update_blob(&r, src, length);
+        status = commit_record(&r, false);
+    }
+    free(r.bytes);
+    return status == TINYRT_OK ? (int32_t)length : -1;
+}
+
+tinyrt_status_t tinyrt_port_save_state(const char *id, uint32_t mask, const int32_t *values,
+                                       const void *blob, uint32_t length) {
+    if (!values || (mask & ~EXT_MASK) || length > TINYRT_PORT_BLOB_MAX || (!blob && length))
+        return TINYRT_INVALID_ARGUMENT;
+    app_record_t r = {0};
+    tinyrt_status_t status = prepare_record(id, &r);
+    if (status == TINYRT_OK) {
+        update_keys(&r, mask, values, TINYRT_KV_KEYS_MAX);
+        update_blob(&r, blob, length);
+        status = commit_record(&r, false);
+    }
+    free(r.bytes);
+    return status;
 }

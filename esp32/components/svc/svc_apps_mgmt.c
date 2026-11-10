@@ -224,6 +224,10 @@ tinyrt_status_t svc_apps_mobile_begin_owner(svc_apps_request_t *r,svc_apps_mobil
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
     tinyrt_status_t e=r->epoch!=atomic_load(&svc_apps_disconnect_epoch)?TINYRT_BUSY:
         svc_apps_mobile_begin(&svc_apps_mobile_policy,kind,id,bytes,title,r->epoch,(uint32_t)(esp_timer_get_time()/1000));
+    if (e == TINYRT_OK && kind == SVC_APPS_MOBILE_INSTALL && r->opcode == 0x20) {
+        svc_apps_mobile_policy.request.permissions_known = true;
+        svc_apps_mobile_policy.request.permissions = svc_apps_get32(r->data + 72);
+    }
     if(e==TINYRT_OK){svc_apps_put16(r->reply,1);r->reply[2]=(uint8_t)kind;r->reply[3]=0;svc_apps_put32(r->reply+4,svc_apps_mobile_policy.request.token);r->reply_length=8;}
     xSemaphoreGive(svc_apps_lock);return e;
 }
@@ -246,7 +250,7 @@ tinyrt_status_t svc_apps_mobile_respond_owner(svc_apps_request_t *r) {
     if(e!=TINYRT_OK||!r->x)return e;
     if(m.kind==SVC_APPS_MOBILE_DELETE)e=svc_apps_uninstall_owner(&m.app);
     else if(svc_apps_receive_grant_remote()!=ESP_OK)e=TINYRT_BUSY;
-    else {svc_apps_prepared.id=m.app;svc_apps_prepared.package_size=m.package_size;svc_apps_remote_prepared=svc_apps_prepared;svc_apps_remote_grant=true;svc_apps_remote_deadline=(uint32_t)(esp_timer_get_time()/1000)+15000u;svc_apps_have_prepared=true;e=TINYRT_OK;}
+    else {svc_apps_prepared_permissions_known=m.permissions_known;svc_apps_prepared_permissions=m.permissions;svc_apps_prepared.id=m.app;svc_apps_prepared.package_size=m.package_size;svc_apps_remote_prepared=svc_apps_prepared;svc_apps_remote_grant=true;svc_apps_remote_deadline=(uint32_t)(esp_timer_get_time()/1000)+15000u;svc_apps_have_prepared=true;e=TINYRT_OK;}
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
     if(svc_apps_mobile_policy.request.token==m.token){svc_apps_mobile_policy.request.state=SVC_APPS_MOBILE_DONE;svc_apps_mobile_policy.request.result=e;}
     xSemaphoreGive(svc_apps_lock);return e;
@@ -283,18 +287,24 @@ tinyrt_status_t svc_apps_management_owner(svc_apps_request_t *r) {
         }
         return e;
     }
-    case 0x13: {
+    case 0x13:
+    case 0x20: {
+        bool declared = r->opcode == 0x20;
         if (svc_apps_installing) return TINYRT_BUSY;
         tinyrt_app_info_t candidate={0};
-        if (r->length != 72 || !svc_apps_decode_id(r->data, r->length, &candidate.id)) return TINYRT_INVALID_ARGUMENT;
+        if (r->length != (declared ? 76u : 72u) || !svc_apps_decode_id(r->data, r->length, &candidate.id)) return TINYRT_INVALID_ARGUMENT;
         candidate.package_size=svc_apps_get32(r->data+68);
         if(candidate.package_size<256 || candidate.package_size>TINYRT_STORE_MAX_PACKAGE_SIZE) return TINYRT_INVALID_ARGUMENT;
         if(svc_apps_remote_grant) {
             if(memcmp(&candidate.id,&svc_apps_remote_prepared.id,sizeof(candidate.id)) || candidate.package_size!=svc_apps_remote_prepared.package_size)
                 return TINYRT_CONFLICT;
+            if (declared != svc_apps_prepared_permissions_known ||
+                (declared && svc_apps_get32(r->data+72) != svc_apps_prepared_permissions)) return TINYRT_CONFLICT;
             svc_apps_prepared=svc_apps_remote_prepared;svc_apps_have_prepared=true;return TINYRT_OK;
         }
         if(!svc_apps_owns_ble()||svc_apps_receive_remote_only())return svc_apps_mobile_begin_owner(r,SVC_APPS_MOBILE_INSTALL,&candidate.id,candidate.package_size);
+        svc_apps_prepared_permissions_known=declared;
+        svc_apps_prepared_permissions=declared ? svc_apps_get32(r->data+72) : 0;
         svc_apps_prepared=candidate;svc_apps_have_prepared=true;return TINYRT_OK;
     }
     case 0x14: {
@@ -336,6 +346,24 @@ tinyrt_status_t svc_apps_management_owner(svc_apps_request_t *r) {
         return svc_apps_cover_owner(r);
     case 0x1d:
         return svc_apps_mobile_status_owner(r);
+    case 0x1f: {
+        if (r->length) return TINYRT_INVALID_ARGUMENT;
+        tinyrt_crash_t crash;
+        tinyrt_status_t status = tinyrt_manager_last_crash(svc_apps_manager, &crash);
+        if (status != TINYRT_OK) return status;
+        size_t length = strlen(crash.reason);
+        svc_apps_put16(r->reply, 1);
+        r->reply[2] = (uint8_t)crash.phase;
+        r->reply[3] = (uint8_t)length;
+        svc_apps_put32(r->reply + 4, crash.function_index);
+        svc_apps_put32(r->reply + 8, crash.pc);
+        memcpy(r->reply + 12, crash.app.app_id, 32);
+        svc_apps_put32(r->reply + 44, crash.app.version);
+        memcpy(r->reply + 48, crash.app.sha256, 32);
+        memcpy(r->reply + 80, crash.reason, length);
+        r->reply_length = (uint16_t)(80 + length);
+        return TINYRT_OK;
+    }
     case 0x1e: {
         if (r->length) return TINYRT_INVALID_ARGUMENT;
         size_t length = svc_device_info_json((char *)r->reply, sizeof(r->reply));

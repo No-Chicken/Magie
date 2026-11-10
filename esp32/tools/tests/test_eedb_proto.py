@@ -29,9 +29,10 @@ class FakePort:
     def write(self, data):
         self.written.append(data)
         if data[5] == proto.HELLO:   # 推送用的 HELLO，测试里不需要回复
-            return
+            return len(data)
         seq = struct.unpack_from('<I', data, 6)[0]
         self.rx += self.replies.pop(0)(data[5], seq)
+        return len(data)
 
 
 def reply(status=0, body=b''):
