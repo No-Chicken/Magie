@@ -1,6 +1,6 @@
 # BLE OTA 协议规范
 
-本文档描述 Magie ESP32 固件与手机 APP 之间的蓝牙 OTA 通信协议。
+本文档描述 Magie ESP32 固件与客户端（PC 工具）之间的蓝牙 OTA 通信协议。
 
 ## 概述
 
@@ -9,7 +9,7 @@
 - `target = 1` (TARGET_ASSET)：素材传输，写入 `storage` 分区
 - `target = 2` (TARGET_PACKAGE)：TinyRT 应用包，先经管理通道 PREPARE，再 START；目录提交后 QUERY 确认。
 
-手机 APP 通过 START 命令里的 `target` 字段选择接收方，协议层（`ble_ota.c`）根据 target 将字节路由到对应的 sink 回调。
+客户端通过 START 命令里的 `target` 字段选择接收方，协议层（`ble_ota.c`）根据 target 将字节路由到对应的 sink 回调。
 
 **设计原则**：
 - LE Secure Connections + MITM + 单个持久绑定；首次由用户在设备物理开放配对，输入设备显示的六位数字。所有写入均需认证，包/固件签名独立校验。
@@ -171,7 +171,7 @@ START 成功后，往 DATA 特征连续写入 write command（不等响应）。
   - `0x0103` (ESP_ERR_INVALID_STATE)：传输进行中，先 ABORT
   - `0x0106` (ESP_ERR_NOT_SUPPORTED)：该 target 的 sink 没有实现 `erase_all` 回调
 
-**使用场景**：手机 APP 在上传新素材集之前先 ERASE，然后在**同一次连接里**传完所有新素材，避免中途断连留下「既没有旧素材也没有新素材」的半吊子状态。
+**使用场景**：客户端在上传新素材集之前先 ERASE，然后在**同一次连接里**传完所有新素材，避免中途断连留下「既没有旧素材也没有新素材」的半吊子状态。
 
 ---
 
@@ -231,7 +231,7 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 
 ## 传输速率与块大小
 
-**实测数据**（ESP32-S3 240 MHz，手机侧 Windows 11 + bleak）：
+**历史实测数据，S31 待测**（ESP32-S3 240 MHz，手机侧 Windows 11 + bleak）：
 - 1.38 MB 固件：36.2 秒（38.1 KB/s）
 - 546 KiB 素材：38.9 KB/s
 - 81 KB 素材：48.1 KB/s
@@ -396,7 +396,7 @@ PREPARE 只保存本连接期望身份；START target2 才开始事务。设备�
 
 手机不能将 FINISH 通知等同于安装结果：始终 QUERY 完整身份。CTRL 超时先断连再查询，不在旧连接盲重发 VERIFY。未提交传输最多从头重试一次；业务拒绝不自动重传；断连后不支持字节续传。已提交身份可通过新连接和重启后查询确认。
 
-PC 工具：`tools/internal/tinyrt_push.py`，共享 Python 协议：`esp32/tinyrt-sdk/protocol/client.py`；手机 TypeScript：`app/src/protocol.ts`。手机默认 20 字节分片，较大 MTU 为后续实测优化。
+PC 工具：`tools/internal/tinyrt_push.py`，共享 Python 协议：`esp32/tinyrt-sdk/protocol/client.py`。客户端默认 20 字节分片，较大 MTU 为后续实测优化。
 
 LIST_PAGE 的 kind=0 健康、1 隔离。首请求 offset=0/generation=0；之后回传首包的完整 8 字节 token。目录或隔离状态变化返回 CONFLICT，客户端最多从头重取三次；token 是运行期不透明版本，不当作固件或持久序号。总数最多 16，严格检查游标、条目数、app ID 顺序及重复；不可用 JavaScript Number 存储 u64。
 
@@ -432,4 +432,4 @@ APP_COVER请求count限制1..206。回复头offset0为schema:u16=1、2为codec:u
 
 请求15秒内必须由吧唧实际触摸或按键取消/确认；手机不能提交确认。确认安装绑定info72全部字段，15秒内开始START，超时撤回；断连撤回。远程接收窗口后续操作仍不能绕过物理确认。本地用户主动点击加号保留原接收流程。安装前客户端读取STORAGE，按完整新包向上对齐4096字节检查free与largest（更新也需要整个新包空间）；设备begin仍作最终判定。
 
-SDK字段级接口和示例见 `esp32/tinyrt-sdk/specs/mobile-management.md`。
+SDK字段级接口和示例见 `esp32/tinyrt/specs/mobile-management.md`。

@@ -1,4 +1,4 @@
-# Magie 固件（ESP32-S3 V1 / ESP32-S31 V2）
+# Magie 固件（ESP32-S31 V2）
 
 466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB 固件升级与素材传输。两块板共用产品 UI 与服务，差异只在板级配置与芯片目标。
 
@@ -10,7 +10,7 @@
 |---|---|
 | 构建、烧录、OTA、传素材、装应用的命令 | [tools/README.md](tools/README.md) |
 | 设备操作（手势、按键、菜单） | [docs/user-guide.md](docs/user-guide.md) |
-| 板子引脚、bring-up 与硬件验证状态 | [docs/boards/s3-v1.md](docs/boards/s3-v1.md)、[docs/boards/s31-v2.md](docs/boards/s31-v2.md) |
+| 板子引脚、bring-up 与硬件验证状态 | [docs/boards/s31-v2.md](docs/boards/s31-v2.md) |
 | UI 层 API、页面规范与硬性限制 | [components/ui/README.md](components/ui/README.md) |
 | BLE 传输协议 | [components/ble_ota/BLE_PROTOCOL.md](components/ble_ota/BLE_PROTOCOL.md) |
 | pogo 外设协议（手柄等）、外设开发要求 | [components/acc_proto/PROTOCOL.md](components/acc_proto/PROTOCOL.md) |
@@ -87,9 +87,10 @@ LVGL 不是线程安全的。数据流向 UI 时按**谁决定时机**选择通�
 
 ```powershell
 cd esp32
-# 首次配置（S3 用 build/，S31 用 build-s31-v2/）
-tools\dev\idf.cmd -B build -DIDF_TARGET=esp32s3 -DSDKCONFIG=build/sdkconfig build
-# 之后的日常操作统一用 tools/cli（默认目标 S31，--target s3 切换）
+# 首次配置客户版
+tools\dev\idf.cmd -B build-s31-v2 -DIDF_TARGET=esp32s31 -DSDKCONFIG=build-s31-v2/sdkconfig build
+# 首次配置开发版
+tools\dev\idf.cmd -B build-s31-dev -DIDF_TARGET=esp32s31 -DSDKCONFIG=build-s31-dev/sdkconfig -DEEBADGE_DEV=ON build
 python tools/cli/flash_all.py --port COM11      # 增量构建 + 串口全烧录（不动素材、应用和配对）
 python tools/cli/ota.py                          # 增量构建 + 自动选择 USB/BLE OTA
 ```
@@ -110,13 +111,13 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 ## Flash 分区
 
-| 分区 | S3（[partitions_16mb.csv](partitions/partitions_16mb.csv)） | S31（[partitions_16mb_s31.csv](partitions/partitions_16mb_s31.csv)） | 作用 |
-|---|---|---|---|
-| `nvs` / `otadata` / `phy_init` | 0x9000 / 0xD000 / 0xF000 | 同 S3 | 设置与绑定 / OTA 槽选择 / PHY |
-| `ota_0`、`ota_1` | 各 3 MiB | 各 3.5 MiB | 双应用槽 |
-| `storage` | 5 MiB | 5 MiB | EEAS 素材目录 + EEGF bank（subtype 写着 spiffs，但不是文件系统） |
-| `app_packages` | 4992 KiB | 3968 KiB | TinyRT 包库（`EEBADGE_PACKAGE_BYTES` 必须与之一致） |
-| `app_data` | 64 KiB | 同 S3 | 应用私有 KV |
+| 分区 | S31（[partitions_16mb_s31.csv](partitions/partitions_16mb_s31.csv)） | 作用 |
+| --- | --- | --- |
+| `nvs` / `otadata` / `phy_init` | 0x9000 / 0xD000 / 0xF000 | 设置与绑定 / OTA 槽选择 / PHY |
+| `ota_0`、`ota_1` | 各 3.5 MiB | 双应用槽 |
+| `storage` | 5 MiB | EEAS 素材目录 + EEGF bank（subtype 写着 spiffs，但不是文件系统） |
+| `app_packages` | 3968 KiB | TinyRT 包库（`EEBADGE_PACKAGE_BYTES` 必须与之一致） |
+| `app_data` | 64 KiB | 应用私有 KV |
 
 约束（理由写在 CSV 注释里，改之前先读）：`otadata` 必须正好 0x2000；app 分区 64 KiB 对齐且位于前 16 MiB；刻意没有 `factory` 分区；普通 OTA 只写备用槽和启动选择，**不能修改分区表**。增加字体、词条或图片前检查对应目标的签名镜像余量。
 
@@ -147,5 +148,5 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 ## 待办
 
 - 字体视觉：中英文字体、字重与混排基线尚未定稿；更换后同批重新生成字号子集并核查 OTA 余量。
-- 摇一摇、电源键短按尚未绑定功能（事件已发布）；S3 V1 的电源键读取支路需换 MOS 管后才能读到。
+- 摇一摇、电源键短按尚未绑定功能（事件已发布）。
 - `storage` 只有 first-fit 回收没有整理，碎片严重时再评估 LittleFS。

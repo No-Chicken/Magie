@@ -21,7 +21,7 @@ python tools/cli/assets.py push photo.png --transport usb --port COM12
 python tools/cli/app.py path/to/app.trpkg --transport usb --port COM12
 ```
 
-S3 使用 `build/eebadge.bin`，S31 使用 `build-s31-v2/eebadge.bin`，不可混用。auto 根据 VID/PID 和设备 INFO 协议响应识别；多台设备用 `--port` 或 `--address` 指定。开始发送后失败不会自动切到另一介质。普通日志可与 USB 协议共存，但串口不能被监视器占用。
+S31 客户版镜像位于 `build-s31-v2/eebadge.bin`。auto 根据 VID/PID 和设备 INFO 协议响应识别；多台设备用 `--port` 或 `--address` 指定。开始发送后失败不会自动切到另一介质。普通日志可与 USB 协议共存，但串口不能被监视器占用。
 
 接收页一直等待，传输会话连续 45 秒没有成功请求才中止。USB 半帧超时只丢弃未完成的帧，不清空已提交进度，发送端可按原 session 和 offset 重试。USB 连续断开且无数据达 1 秒才清理会话。固件成功后 5 秒自动重启；镜像不完整或验签失败不切换启动槽。
 
@@ -47,4 +47,4 @@ python tools/cli/ota.py --transport usb --port COM12 --info
 
 ## 分区迁移
 
-普通 BLE/USB `.bin` 协议不能迁移分区，S3 与 S31 的布局也不同。跨布局迁移没有现成工具：必须先 USB 读取完整 16 MiB 备份（含绑定与存档，留在本地），核验实际分区表与素材 / 包目录边界后再搬移数据。参考 [ESP-IDF OTA 文档](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)。
+普通 BLE/USB `.bin` 协议不能迁移分区。跨布局迁移没有现成工具：必须先 USB 读取完整 16 MiB 备份（含绑定与存档，留在本地），核验实际分区表与素材 / 包目录边界后再搬移数据。参考 [ESP-IDF OTA 文档](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s31/api-reference/system/ota.html)。

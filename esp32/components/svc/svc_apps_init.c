@@ -65,6 +65,9 @@ bool svc_apps_worker_bootstrap(void) {
     tinyrt_package_verifier_t verifier = {.validate_wasm = tinyrt_runtime_validate_wasm,
                                           .aot_profile = svc_apps_aot_runtime_config.profile,
                                           .validate_aot = tinyrt_runtime_validate_aot,
+#if CONFIG_TINYRT_REQUIRE_AOT
+                                          .require_aot_on_install = true,
+#endif
                                           .aot_ctx = &svc_apps_aot_runtime_config};
     tinyrt_manager_storage_t storage = {.load = load, .save = save, .clear = clear, .now_ms = now};
     if (e == TINYRT_OK)

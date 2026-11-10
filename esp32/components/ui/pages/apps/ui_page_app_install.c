@@ -127,7 +127,14 @@ static void poll(lv_timer_t *timer)
     else if (status.state == SVC_APPS_RECEIVE_INTERRUPTED) { title=LV_I18N_APPS_INTERRUPTED; detail=LV_I18N_APPS_RETRY_HINT; }
     else if (failed) {
         title=LV_I18N_APPS_INSTALL_FAILED;
-        detail=status.error==TINYRT_NO_SPACE ? LV_I18N_APPS_STORAGE_FULL : LV_I18N_APPS_RETRY_HINT;
+        switch(status.error) {
+        case TINYRT_NO_SPACE: detail=LV_I18N_APPS_STORAGE_FULL; break;
+        case TINYRT_ERR_API_LEVEL: detail=LV_I18N_APPS_UPDATE_FIRMWARE; break;
+        case TINYRT_ERR_AOT_TARGET:
+        case TINYRT_ERR_AOT_MISSING: detail=LV_I18N_APPS_WRONG_TARGET; break;
+        case TINYRT_ERR_AOT_COMPAT: detail=LV_I18N_APPS_REBUILD; break;
+        default: detail=LV_I18N_APPS_RETRY_HINT; break;
+        }
     } else if (status.state == SVC_APPS_RECEIVE_VERIFYING) { title=LV_I18N_APPS_VERIFYING; detail=LV_I18N_APPS_KEEP_OPEN; }
     else if (receiving) { title=LV_I18N_APPS_RECEIVING; detail=LV_I18N_APPS_KEEP_OPEN; }
     else if (connection.passkey_visible) { title=LV_I18N_APPS_PAIR_CODE; detail=LV_I18N_APPS_CODE_HINT; }

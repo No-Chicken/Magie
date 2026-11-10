@@ -11,7 +11,7 @@ git submodule update --init --recursive
 python -m pip install bleak pyserial
 ```
 
-包按目标分别打包，S3 与 S31 的 AOT 不能混用。
+S31 在安装时拒绝缺少 AOT、目标不符或兼容世代不匹配的应用。升级固件后，已有包若不匹配，大厅显示“需要更新”。
 
 ```powershell
 python tools/cli/app.py build tinyrt-sdk/examples/flappy --install

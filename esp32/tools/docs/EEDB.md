@@ -32,7 +32,7 @@ EEDB（EEBadge Debug Bridge）让电脑通过一根 USB 线操作吧唧，类似
 ## 2. 快速开始
 
 ```powershell
-# 首次会自动配置 build-s31-dev/（沿用 build-s31-v2/ 的信任参数）、构建并烧录
+# 首次会自动配置 build-s31-dev/（启用 EEDB 开发配置）、构建并烧录
 python tools/cli/flash_all.py --port COM11 --dev
 
 python tools/cli/eedb.py devices                 # 找到开发设备

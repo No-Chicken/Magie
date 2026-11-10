@@ -174,6 +174,11 @@ static void draw_selection(void)
         if(adding)lv_obj_add_flag(s_delete,LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(s_delete,LV_OBJ_FLAG_HIDDEN);
     }
+#if CONFIG_TINYRT_REQUIRE_AOT
+    if(!adding && s_catalog->apps[s_selected].execution_kind!=TINYRT_PACKAGE_EXEC_AOT)
+        lv_label_set_text_fmt(s_title,"%s · %s",s_catalog->apps[s_selected].title,_(LV_I18N_APPS_UPDATE_REQUIRED));
+    else
+#endif
     lv_label_set_text(s_title,adding?_(LV_I18N_APPS_ADD):s_catalog->apps[s_selected].title);
     ui_menu_apps_focus(adding?NULL:s_catalog->apps[s_selected].app.id.app_id);
     progress_show(total);
@@ -228,6 +233,12 @@ static void open_clicked(lv_event_t *e)
     s_adding=true;
     if(s_selected==app_count())lv_async_call(add_deferred,NULL);
     else if(s_selected<app_count()) {
+#if CONFIG_TINYRT_REQUIRE_AOT
+        if(s_catalog->apps[s_selected].execution_kind!=TINYRT_PACKAGE_EXEC_AOT) {
+            s_adding=false;
+            return;
+        }
+#endif
         uint32_t session;
         if(svc_apps_launch(&s_catalog->apps[s_selected].app.id,&session)!=ESP_OK) {
             s_adding=false;

@@ -196,7 +196,7 @@ offset  0   magic    "EEGF"
 的意义是播放侧可以一次性分配好 scratch，播放中永不 malloc。
 
 读头字段要用 memcpy 逐个取，不能往结构体上强转：mmap 出来的地址不保证满足 u32
-的自然对齐，而格式是紧凑的（u16 后面紧跟 u32），强转在 Xtensa 上会踩对齐异常。
+的自然对齐，而格式是紧凑的（u16 后面紧跟 u32），直接解引用未对齐的结构指针会产生未定义行为。
 
 ## 素材目录格式（EEAS）
 
@@ -208,7 +208,7 @@ offset  0   magic    "EEGF"
 
 ## 性能预算
 
-设备实测（ESP32-S3R8 @240MHz，466×466 AMOLED，QSPI 4 线 80MHz，LVGL PARTIAL）：
+历史设备实测（S31 尚待测量；ESP32-S3R8 @240MHz，466×466 AMOLED，QSPI 4 线 80MHz，LVGL PARTIAL）：
 
 | 尺寸 | 纯解码 | 渲染 p50 | 合计 | 25 fps（40 ms）预算 |
 |---|---|---|---|---|

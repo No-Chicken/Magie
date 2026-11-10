@@ -1,6 +1,6 @@
 # TinyRT AOT profile
 
-`CONFIG_TINYRT_AOT` 支持 ESP32-S3 / ESP32-S31 + PSRAM，S31 默认开启并要求匹配的 AOT 包。未启用 AOT 时，固件 profile 全零。启用时 CMake 自动调用 [generate_tinyrt_profile.py](../../tools/codegen/generate_tinyrt_profile.py)，输入是 SDK 的 `tinyrt-sdk/tools/toolchains/<target>.json`、core 的 source-lock 和 `tinyrt/patches/wamr` 下的 runtime 补丁，不需要任何构建参数。
+`CONFIG_TINYRT_AOT` 支持 ESP32-S31 + PSRAM，S31 默认开启并要求匹配的 AOT 包。未启用 AOT 时，固件 profile 全零。启用时 CMake 自动调用 [generate_tinyrt_profile.py](../../tools/codegen/generate_tinyrt_profile.py)，输入是 SDK 的 `tinyrt-sdk/tools/toolchains/<target>.json`、core 的 source-lock 和 `tinyrt/patches/wamr` 下的 runtime 补丁，不需要任何构建参数。
 
 生成器重新计算 compat_id，并把 source-lock、编译器补丁集、runtime 补丁集、固定编译选项与 SDK pin 逐项比对，任何一项不一致就让构建失败。只比对 pin 自身没有意义：compat_id 由 pin 里的摘要算出，改了 WAMR 补丁却没更新 pin 时只有读实际文件才能发现。升级 WAMR 或补丁时，SDK pin 与编译器必须一起更新。
 

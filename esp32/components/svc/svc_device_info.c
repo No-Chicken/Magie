@@ -1,5 +1,6 @@
 #include "svc_device_info.h"
 #include "device_versions.h"
+#include "tinyrt_package.h"
 #include "esp_app_desc.h"
 #include "esp_idf_version.h"
 #include <pthread.h>
@@ -56,9 +57,9 @@ size_t svc_device_info_json(char *data, size_t capacity)
             if (*p < 32 || *p >= 127 || *p == '"' || *p == '\\') return 0;
     }
     int n = snprintf(data, capacity,
-        "{\"schema\":1,\"firmware\":\"%s\",\"tinyrt\":\"%s\",\"sdk\":\"%s\","
+        "{\"schema\":1,\"abi\":%u,\"api_level\":%u,\"firmware\":\"%s\",\"tinyrt\":\"%s\",\"sdk\":\"%s\","
         "\"esp_idf\":\"%s\",\"lvgl\":\"%s\",\"build\":\"%s\",\"transports\":[\"ble\",\"usb\"]%s}",
-        values[0], values[1], values[2], values[3], values[4], values[5], INFO_EEDB);
+        TINYRT_PACKAGE_ABI_VERSION, TINYRT_HOST_API_LEVEL, values[0], values[1], values[2], values[3], values[4], values[5], INFO_EEDB);
     if (n < 0 || (size_t)n >= capacity || n > 254) {data[0] = 0; return 0;}
     return (size_t)n;
 }

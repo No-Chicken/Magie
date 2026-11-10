@@ -105,7 +105,7 @@ endforeach()
 
 # Compile the complete production version service with isolated platform shims.
 add_executable(device_info_tests ${HOST_UI}/test_device_info.c "${REPO}/components/svc/svc_device_info.c")
-target_include_directories(device_info_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include" "${REPO}/components/svc/include")
+target_include_directories(device_info_tests PRIVATE "${REPO}/tinyrt/runtime/include" "${CMAKE_CURRENT_LIST_DIR}/fakes/include" "${REPO}/components/svc/include")
 if(MSVC)
     foreach(t device_info_tests app_draw_tests draw_prefix_tests)
         target_compile_options(${t} PRIVATE /utf-8 /W4 /WX /wd4996 /UNDEBUG)
