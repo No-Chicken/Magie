@@ -37,7 +37,7 @@ static const char *TAG = "svc_settings";
 #define SVC_VOLUME_DEFAULT       (50)
 
 /* 拖动滑块会连续触发几十次 VALUE_CHANGED，而 NVS 分区只有 16 KB
-   (partitions_16mb.csv，为了给 otadata 腾 8 KB 从 24 KB 缩下来的)。每次停手
+   (partitions_16mb_s31.csv，为了给 otadata 腾 8 KB 从 24 KB 缩下来的)。每次停手
    写一次，而不是每个事件写一次。 */
 #define SVC_PERSIST_DEBOUNCE_US  (500 * 1000)
 

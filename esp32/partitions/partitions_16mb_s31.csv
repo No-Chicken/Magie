@@ -1,5 +1,4 @@
 # S31 V2: 16 MiB, dual 3.5 MiB OTA, 5 MiB assets, 3.875 MiB packages.
-# First flash only; existing S3 devices retain partitions_16mb.csv.
 # Name, Type, SubType, Offset, Size, Flags
 nvs, data, nvs, 0x9000, 0x4000,
 otadata, data, ota, 0xd000, 0x2000,

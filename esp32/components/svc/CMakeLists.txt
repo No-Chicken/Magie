@@ -43,21 +43,10 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
  set(TINYRT_PROFILE_ARGS --output "${CMAKE_CURRENT_BINARY_DIR}/tinyrt_aot_profile.h"
      --dependency-list "${CMAKE_CURRENT_BINARY_DIR}/tinyrt_profile_inputs.txt")
  if(CONFIG_TINYRT_AOT)
-  if(CONFIG_IDF_TARGET_ESP32S31)
-   set(TINYRT_PIN esp32s31)
-   set(TINYRT_SOURCE_LOCK "${TINYRT_ROOT}/tools/toolchain/source-lock-esp32s31.json")
-   set(TINYRT_TARGET_ARCH riscv32)
-   set(TINYRT_TARGET_CPU generic-rv32)
-  else()
-   set(TINYRT_PIN esp32s3)
-   set(TINYRT_SOURCE_LOCK "${TINYRT_ROOT}/tools/toolchain/source-lock.json")
-   set(TINYRT_TARGET_ARCH xtensa)
-   set(TINYRT_TARGET_CPU esp32s3)
-  endif()
   list(APPEND TINYRT_PROFILE_ARGS --enable-aot
-       --pin "${CMAKE_CURRENT_LIST_DIR}/../../tinyrt-sdk/tools/toolchains/${TINYRT_PIN}.json"
-       --source-lock "${TINYRT_SOURCE_LOCK}"
-       --target-arch "${TINYRT_TARGET_ARCH}" --target-cpu "${TINYRT_TARGET_CPU}")
+       --pin "${CMAKE_CURRENT_LIST_DIR}/../../tinyrt-sdk/tools/toolchains/esp32s31.json"
+       --source-lock "${TINYRT_ROOT}/tools/toolchain/source-lock-esp32s31.json"
+       --target-arch "riscv32" --target-cpu "generic-rv32")
   foreach(TINYRT_PATCH 0001-exec-env-cancellation.patch 0002-aot-dbus-writes.patch 0003-aot-mapping-budget.patch 0004-esp-idf-native-stack.patch)
    list(APPEND TINYRT_PROFILE_ARGS --runtime-patch "${TINYRT_ROOT}/patches/wamr/${TINYRT_PATCH}")
   endforeach()

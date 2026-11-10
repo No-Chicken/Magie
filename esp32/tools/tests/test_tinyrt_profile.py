@@ -19,12 +19,12 @@ class ProfileTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
         self.patch=self.root/'compiler.patch';self.patch.write_bytes(b'compiler patch')
         self.runtime=self.root/'runtime.patch';self.runtime.write_bytes(b'runtime patch')
-        self.options=['--target=xtensa','--cpu=esp32s3','--bounds-checks=1','--stack-bounds-checks=1',
-                      '--opt-level=3','--size-level=0','--disable-simd','--disable-ref-types','--enable-loop-poll']
+        self.options=['--target=riscv32','--cpu=generic-rv32','--bounds-checks=1','--stack-bounds-checks=1',
+                      '--opt-level=3','--size-level=3','--disable-simd','--disable-ref-types','--enable-loop-poll','--target-abi=ilp32f','--cpu-features=+m,+a,+c,+f,-d']
         self.lock=dict(schema=1,wamr=dict(url='upstream-wamr',commit='a'*40),llvm=dict(url='upstream-llvm',commit='b'*40),
                        patches=['compiler.patch','runtime.patch'],aot_format_version=5,target_options=self.options)
         self.source_lock=self.root/'source-lock.json'
-        self.pin=self.root/'esp32s3.json'
+        self.pin=self.root/'esp32s31.json'
         self.pinned=dict(schema=1,aot_format=5,wamr_commit='a'*40,llvm_commit='b'*40,runtime_abi_revision=1,options=self.options,
             options_sha256=sha(json.dumps(self.options,separators=(',',':')).encode()),
             compiler_patch_sha256=sha(b''.join(bytes.fromhex(sha(p.read_bytes())) for p in (self.patch,self.runtime))),
@@ -33,7 +33,7 @@ class ProfileTests(unittest.TestCase):
 
     def compat(self):
         description=dict(schema=1,wamr_commit='a'*40,llvm_commit='b'*40,aot_format_version=5,
-            target_arch='xtensa',target_cpu='esp32s3',compiler_patch_sha256=self.pinned['compiler_patch_sha256'],
+            target_arch='riscv32',target_cpu='generic-rv32',compiler_patch_sha256=self.pinned['compiler_patch_sha256'],
             runtime_patch_sha256=self.pinned['runtime_patch_sha256'],runtime_abi_revision=1,
             target_options_sha256=self.pinned['options_sha256'])
         return hashlib.sha256(json.dumps(description,sort_keys=True,separators=(',',':')).encode()).digest()
@@ -46,7 +46,7 @@ class ProfileTests(unittest.TestCase):
 
     def render(self,**overrides):
         options=dict(enable_aot=True,pin=self.pin,source_lock=self.source_lock,
-                     runtime_patches=[self.runtime],target_arch='xtensa',target_cpu='esp32s3')
+                     runtime_patches=[self.runtime],target_arch='riscv32',target_cpu='generic-rv32')
         options.update(overrides);return self.tool.render_profile(**options)
 
     def test_default_needs_no_files_and_all_profile_bytes_are_zero(self):
@@ -74,7 +74,7 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.render(target_cpu='other')
         self.pinned['runtime_abi_revision']=2;self.pin.write_bytes(encoded(self.pinned))
         with self.assertRaises(ValueError):self.render()
-        self.pinned['runtime_abi_revision']=1;self.options[-1]='--disable-loop-poll'
+        self.pinned['runtime_abi_revision']=1;self.options[self.options.index('--enable-loop-poll')]='--disable-loop-poll'
         self.pinned['options_sha256']=sha(json.dumps(self.options,separators=(',',':')).encode());self.repin()
         with self.assertRaises(ValueError):self.render()
 
@@ -85,11 +85,9 @@ class ProfileTests(unittest.TestCase):
     def test_repository_pins_match_the_checked_out_core(self):
         patches=[ESP32/'tinyrt/patches/wamr'/name for name in ('0001-exec-env-cancellation.patch','0002-aot-dbus-writes.patch',
                  '0003-aot-mapping-budget.patch','0004-esp-idf-native-stack.patch')]
-        for pin,lock,arch,cpu in (('esp32s31','source-lock-esp32s31.json','riscv32','generic-rv32'),
-                                  ('esp32s3','source-lock.json','xtensa','esp32s3')):
-            with self.subTest(pin=pin):
-                self.assertIn('.enabled=true',self.tool.render_profile(enable_aot=True,
-                    pin=ESP32/'tinyrt-sdk/tools/toolchains'/(pin+'.json'),source_lock=ESP32/'tinyrt/tools/toolchain'/lock,
-                    runtime_patches=patches,target_arch=arch,target_cpu=cpu))
+        self.assertIn('.enabled=true',self.tool.render_profile(enable_aot=True,
+            pin=ESP32/'tinyrt-sdk/tools/toolchains/esp32s31.json',
+            source_lock=ESP32/'tinyrt/tools/toolchain/source-lock-esp32s31.json',
+            runtime_patches=patches,target_arch='riscv32',target_cpu='generic-rv32'))
 
 if __name__=='__main__':unittest.main()

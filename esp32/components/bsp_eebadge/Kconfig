@@ -1,29 +1,12 @@
 menu "EEBadge board"
 
-    choice EEBADGE_BOARD
-        prompt "Target board"
-        default EEBADGE_BOARD_EEBADGE_S31_V2 if IDF_TARGET_ESP32S31
-        default EEBADGE_BOARD_EEBADGE_V1
-        help
-            Selects the hardware board profile. Each board provides its own
-            boards/<name>/board.h (pins, geometry, fitted controllers) and
-            selects the capability flags below.
-
-        config EEBADGE_BOARD_EEBADGE_V1
-            bool "EEBadge V1 (电子挂坠 V1.0, custom ESP32-S3R8 board)"
-            depends on IDF_TARGET_ESP32S3
-            select EEBADGE_HAS_TOUCH
-            select EEBADGE_TOUCH_CST820
-            # 此板型的触摸 INT 不产生有效边沿，使用轮询避免 IRQ 模式无法读取触摸。
-            select EEBADGE_TOUCH_POLLING
-
-        config EEBADGE_BOARD_EEBADGE_S31_V2
-            bool "EEBadge S31 V2 (custom ESP32-S31 board)"
-            depends on IDF_TARGET_ESP32S31
-            select EEBADGE_HAS_TOUCH
-            select EEBADGE_TOUCH_CST820
-            select EEBADGE_TOUCH_POLLING
-    endchoice
+    config EEBADGE_BOARD_EEBADGE_S31_V2
+        bool
+        default y
+        depends on IDF_TARGET_ESP32S31
+        select EEBADGE_HAS_TOUCH
+        select EEBADGE_TOUCH_CST820
+        select EEBADGE_TOUCH_POLLING
 
     # 能力标志由板型设置，供 BSP 实现使用；实现不直接判断芯片型号。
     config EEBADGE_HAS_TOUCH
@@ -55,6 +38,5 @@ menu "EEBadge board"
     # 应用包库分区大小，由根 CMakeLists.txt 传给 TinyRT（TINYRT_STORE_SIZE），须与分区表一致。
     config EEBADGE_PACKAGE_BYTES
         hex
-        default 0x3E0000 if EEBADGE_BOARD_EEBADGE_S31_V2
-        default 0x4E0000
+        default 0x3E0000
 endmenu

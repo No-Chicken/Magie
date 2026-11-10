@@ -33,7 +33,7 @@ static bool strip_columns(bool round,int32_t width,int32_t height,int32_t y,int3
     *first=LV_MAX(edge,dirty_first);*last=LV_MIN(width-edge,dirty_last);
     return *first<*last;
 }
-/* 重叠 memmove 再独立换序在 S3 上实测约 32 ms/帧。按两个像素向前读写，
+/* 按两个像素向前读写，
  * 同时交换字节序；输出始终在输入之前，不会覆盖尚未读取的像素。
  * 显式 builtin 避免工程的 -fno-builtin-memcpy 生成逐对函数调用。
  * 单独函数限制热循环的栈溢出，保持 C 别名规则和对齐的字读写。 */
@@ -57,19 +57,7 @@ static void pack_pixels(uint16_t *pixels,uint32_t stride,uint32_t x,uint32_t col
 #else
             memcpy(&value,input,4);
 #endif
-#if defined(__XTENSA__) && defined(__GNUC__)
-            /* Xtensa 工具链会把 C 换序表达式改成 __bswapsi2 调用。
-             * 用寄存器操作交换每个 RGB565 的字节，避免每两像素一次调用。 */
-            uint32_t shifted;
-            __asm__("srli %1, %0, 8\n\t"
-                    "and %1, %1, %2\n\t"
-                    "and %0, %0, %2\n\t"
-                    "slli %0, %0, 8\n\t"
-                    "or %0, %0, %1"
-                    : "+&r"(value), "=&r"(shifted) : "r"(0x00ff00ffu));
-#else
             value=((value&0x00ff00ffu)<<8)|((value&0xff00ff00u)>>8);
-#endif
 #ifdef __GNUC__
             __builtin_memcpy(__builtin_assume_aligned(output,4),&value,4);
 #else

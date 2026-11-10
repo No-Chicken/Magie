@@ -11,10 +11,10 @@ static esp_partition_t parts[8]={
     {.label="nvs",.type=1,.subtype=2,.address=0x9000,.size=0x4000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
     {.label="otadata",.type=1,.subtype=0,.address=0xd000,.size=0x2000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
     {.label="phy_init",.type=1,.subtype=1,.address=0xf000,.size=0x1000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
-    {.label="ota_0",.type=0,.subtype=0x10,.address=0x10000,.size=0x300000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
-    {.label="ota_1",.type=0,.subtype=0x11,.address=0x310000,.size=0x300000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
-    {.label="storage",.type=1,.subtype=0x82,.address=0x610000,.size=0x500000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
-    {.label="app_packages",.type=1,.subtype=0x06,.address=0xb10000,.size=0x4e0000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
+    {.label="ota_0",.type=0,.subtype=0x10,.address=0x10000,.size=0x380000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
+    {.label="ota_1",.type=0,.subtype=0x11,.address=0x390000,.size=0x380000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
+    {.label="storage",.type=1,.subtype=0x82,.address=0x710000,.size=0x500000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
+    {.label="app_packages",.type=1,.subtype=0x06,.address=0xc10000,.size=0x3e0000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
     {.label="app_data",.type=1,.subtype=2,.address=0xff0000,.size=0x10000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false}
 };
 struct test_iterator {unsigned index;};
@@ -114,13 +114,13 @@ int main(int argc,char **argv) {
     if(argc>1) {
         if(!strcmp(argv[1],"old-layout")) {count=6;parts[5].size=0x900000;}
         else if(!strcmp(argv[1],"previous-ota-layout")) {
-            parts[3].size=0x380000;parts[4].address=0x390000;parts[4].size=0x380000;
-            parts[5].address=0x710000;parts[6].address=0xc10000;parts[6].size=0x3e0000;
+            parts[3].size=0x300000;parts[4].address=0x310000;parts[4].size=0x300000;
+            parts[5].address=0x610000;parts[6].address=0xb10000;parts[6].size=0x4e0000;
         }
         else if(!strcmp(argv[1],"missing-data")) count=7;
         else if(!strcmp(argv[1],"missing-app-partitions")) count=6;
         else if(!strcmp(argv[1],"overlap")) parts[6].address=0xc0f000;
-        else if(!strcmp(argv[1],"wrong-package-size")) parts[6].size=0x4df000;
+        else if(!strcmp(argv[1],"wrong-package-size")) parts[6].size=0x3df000;
         else if(!strcmp(argv[1],"duplicate")) parts[7]=parts[6];
         else if(!strcmp(argv[1],"encrypted")) parts[6].encrypted=true;
         else if(!strcmp(argv[1],"readonly")) parts[6].readonly=true;
@@ -153,23 +153,23 @@ int main(int argc,char **argv) {
     CHECK(bsp_app_data_read(0,bytes,0)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_data_read(0,NULL,1)==ESP_ERR_INVALID_ARG);
     CHECK(reads==before&&writes==0);
-    CHECK(bsp_app_storage_read(0,bytes,1)==ESP_OK&&last_partition->address==0xb10000);
+    CHECK(bsp_app_storage_read(0,bytes,1)==ESP_OK&&last_partition->address==0xc10000);
     CHECK(bsp_app_data_read(0,bytes,1)==ESP_OK&&last_partition->address==0xff0000&&writes==0);
-    CHECK(bsp_app_storage_read(0x4dffff,bytes,1)==ESP_OK&&last_offset==0x4dffff);
+    CHECK(bsp_app_storage_read(0x3dffff,bytes,1)==ESP_OK&&last_offset==0x3dffff);
     before=reads;
-    CHECK(bsp_app_storage_read(0x4dffff,bytes,2)==ESP_ERR_INVALID_ARG);
-    CHECK(bsp_app_storage_read(0x4e0000,bytes,1)==ESP_ERR_INVALID_ARG);
+    CHECK(bsp_app_storage_read(0x3dffff,bytes,2)==ESP_ERR_INVALID_ARG);
+    CHECK(bsp_app_storage_read(0x3e0000,bytes,1)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(UINT32_MAX,bytes,1)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(0,bytes,SIZE_MAX)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(0,bytes,4097)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(0,bytes,0)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_read(0,NULL,1)==ESP_ERR_INVALID_ARG);
     CHECK(reads==before&&writes==0);
-    CHECK(bsp_app_storage_program(0x4df000,bytes,4096)==ESP_OK);
-    CHECK(bsp_app_storage_erase(0x4df000,4096)==ESP_OK);
+    CHECK(bsp_app_storage_program(0x3df000,bytes,4096)==ESP_OK);
+    CHECK(bsp_app_storage_erase(0x3df000,4096)==ESP_OK);
     CHECK(writes==2);
-    CHECK(bsp_app_storage_program(0x4dffff,bytes,2)==ESP_ERR_INVALID_ARG);
-    CHECK(bsp_app_storage_erase(0x4e0000,4096)==ESP_ERR_INVALID_ARG);
+    CHECK(bsp_app_storage_program(0x3dffff,bytes,2)==ESP_ERR_INVALID_ARG);
+    CHECK(bsp_app_storage_erase(0x3e0000,4096)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_erase(1,4096)==ESP_ERR_INVALID_ARG);
     CHECK(bsp_app_storage_erase(0,4095)==ESP_ERR_INVALID_ARG);
     CHECK(writes==2&&registrations==0);

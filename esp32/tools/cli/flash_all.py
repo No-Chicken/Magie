@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """全烧录（测试板）：可选先构建，再写 bootloader + 分区表 + otadata + 固件，可选素材。
 
-文件、偏移和芯片全部来自构建目录的 flasher_args.json，S31（build-s31-v2/）与
-S3（build/）共用一个入口。只写构建列出的区域：应用包库、应用存档、系统 NVS
+文件、偏移和芯片全部来自构建目录的 flasher_args.json。只写构建列出的区域：应用包库、应用存档、系统 NVS
 （配对）和素材分区保持不变，除非给了 --assets 或 --erase-all。写 flash 是有意的
 设备操作。
 
     python tools/cli/flash_all.py --port COM11                 # 增量构建后全烧录 S31
     python tools/cli/flash_all.py --port COM11 --skip-build    # 直接烧已有产物
-    python tools/cli/flash_all.py --target s3 --port COM12
     python tools/cli/flash_all.py --port COM11 --assets build/assets.bin
     python tools/cli/flash_all.py --port COM11 --before no-reset   # S31 先按住 BOOT 上电
     python tools/cli/flash_all.py --port COM11 --dev           # 开发固件（EEDB 调试桥，build-s31-dev/）

@@ -69,7 +69,6 @@ CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_OBJ_STYLE_CACHE=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
 # LVGL 软件绘制例程不放入 IRAM，以限制 .iram0.text 大小。
-# Xtensa 向量跳转有距离限制，IRAM 过大会导致 xt_debugexception relocation 失败。
 # 绘制色彩格式仍须保留：透明混合与中间层可能使用非面板格式。
 CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=n
 # Montserrat 字号须覆盖 ui_fonts.c 的四个角色及 UI_NO_CJK_FONT 回退路径。

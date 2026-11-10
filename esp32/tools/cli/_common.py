@@ -18,7 +18,7 @@ if str(INTERNAL) not in sys.path:
     sys.path.insert(0, str(INTERNAL))
 
 # 目标板 -> 独立构建目录。首次配置（含 S31 的 AOT 信任参数）见 docs/boards/s31-v2.md。
-TARGETS = {'s31': ('esp32s31', 'build-s31-v2'), 's3': ('esp32s3', 'build')}
+TARGETS = {'s31': ('esp32s31', 'build-s31-v2')}
 IDF_PYTHON = Path('C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe')
 
 
@@ -30,7 +30,7 @@ def utf8_console():
 
 def add_target(parser):
     parser.add_argument('--target', choices=sorted(TARGETS), default='s31',
-                        help='目标板（默认 s31）；决定构建目录 build-s31-v2/ 或 build/')
+                        help='目标板（默认 s31）')
 
 
 def add_dev(parser):

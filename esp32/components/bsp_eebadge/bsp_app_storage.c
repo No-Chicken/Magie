@@ -7,19 +7,11 @@
 #include "sdkconfig.h"
 
 /* 只接受显式声明的完整布局；旧素材尾部不能隐式注册为应用区。 */
-#if CONFIG_EEBADGE_BOARD_EEBADGE_S31_V2
 #define PACKAGE_BASE 0xC10000u
 #define PACKAGE_SIZE 0x3E0000u
 #define APP_SLOT_SIZE 0x380000u
 #define APP_SLOT_1_BASE 0x390000u
 #define ASSET_BASE 0x710000u
-#else
-#define PACKAGE_BASE 0xB10000u
-#define PACKAGE_SIZE 0x4E0000u
-#define APP_SLOT_SIZE 0x300000u
-#define APP_SLOT_1_BASE 0x310000u
-#define ASSET_BASE 0x610000u
-#endif
 #define DATA_BASE 0xFF0000u
 #define DATA_SIZE 0x10000u
 #define FLASH_SIZE 0x1000000u

@@ -8,14 +8,13 @@
 
     # 从源码构建 + 打包 AOT 开发包，加 --install 直接安装
     python tools/cli/app.py build tinyrt-sdk/examples/flappy --install
-    python tools/cli/app.py build tinyrt-sdk/examples/wave_sim --target s3 --install
+    python tools/cli/app.py build tinyrt-sdk/examples/wave_sim --target s31 --install
 
     # 管理（转交 SDK 安装器）：list / storage / runtime / info / query / uninstall / quarantine
     python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
     python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.wave-sim
 
-build 需要 zig（PATH 或环境变量 ZIG）。S31 默认用 SDK 内置 wamrc，S3 用环境变量 TINYRT_WAMRC_S3
-指定固定版本（TINYRT_WAMRC_S31 可覆盖 S31）。--define NAME=VALUE 只作用于本次构建副本，不改 app.json。
+build 需要 zig（PATH 或环境变量 ZIG）。S31 默认用 SDK 内置 wamrc（TINYRT_WAMRC_S31 可覆盖）。--define NAME=VALUE 只作用于本次构建副本，不改 app.json。
 """
 import argparse
 import json
@@ -27,7 +26,7 @@ import sys
 
 import _common
 
-AOT_TARGET = {'s31': 'esp32s31', 's3': 'esp32s3'}
+AOT_TARGET = {'s31': 'esp32s31'}
 
 
 def build(argv):

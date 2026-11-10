@@ -2,7 +2,7 @@ menu "TinyRT"
 config TINYRT_AOT
     bool "Enable verified target-specific AOT backend"
     default n
-    depends on (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32S31) && SPIRAM
+    depends on IDF_TARGET_ESP32S31 && SPIRAM
     help
         Requires the pinned compiler with loop, bounds and stack checks, a
         trusted publishing key and successful device safety acceptance.

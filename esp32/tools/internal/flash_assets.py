@@ -47,7 +47,6 @@ ESP32 = HERE
 while not os.path.isdir(os.path.join(ESP32, 'partitions')) and os.path.dirname(ESP32) != ESP32:
     ESP32 = os.path.dirname(ESP32)
 CSVS = {
-    'esp32s3': os.path.join(ESP32, 'partitions', 'partitions_16mb.csv'),
     'esp32s31': os.path.join(ESP32, 'partitions', 'partitions_16mb_s31.csv'),
 }
 # Blank CSV offsets follow the previous entry: app partitions align to 64 KiB,
@@ -105,15 +104,14 @@ def find_partition_bin(table_path, name):
     raise SystemExit(f'partition "{name}" not found in {table_path}')
 
 
-CHIP = 'esp32s3'
+CHIP = 'esp32s31'
 PYTHON = sys.executable
 
 
 def esptool(port, baud, *args):
     cmd = [PYTHON, '-m', 'esptool', '--chip', CHIP,
            '--port', port, '--baud', baud]
-    if CHIP == 'esp32s31':
-        cmd.append('--no-stub')  # S31 board notes: flash without the stub loader
+    cmd.append('--no-stub')  # S31 board notes: flash without the stub loader
     cmd += args
     print('+ ' + ' '.join(cmd))
     return subprocess.call(cmd)
@@ -123,7 +121,7 @@ def main(argv=None):
     global CHIP, PYTHON
     ap = argparse.ArgumentParser()
     ap.add_argument('image', nargs='?', help='output of pack_assets.py')
-    ap.add_argument('--chip', choices=sorted(CSVS), default='esp32s3')
+    ap.add_argument('--chip', choices=sorted(CSVS), default='esp32s31')
     ap.add_argument('--partition-table', help='build/partition_table/partition-table.bin; overrides the CSV')
     ap.add_argument('--port', required=True)
     ap.add_argument('--baud', default='921600')

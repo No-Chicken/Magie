@@ -35,8 +35,4 @@ class Paths(unittest.TestCase):
         result=subprocess.run([sys.executable,str(ROOT/'esp32/tools/internal/tinyrt_push.py'),'--help'],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('usage:',result.stdout)
-    def test_app_package_bundler_finds_nested_sdk(self):
-        result=subprocess.run([sys.executable,str(ROOT/'app/tools/bundle_package.py'),'--help'],capture_output=True,text=True)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('usage:',result.stdout)
 if __name__=='__main__':unittest.main()

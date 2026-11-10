@@ -41,7 +41,7 @@ static svc_apps_request_t *request(uint8_t opcode,bool with_schema){
 #ifdef HAVE_WIRE_HELPERS
 static void profile_tests(void){
  svc_apps_runtime_profile_t p={0};p.package.enabled=true;p.package.format_version=5;p.runtime_abi_revision=1;
- memcpy(p.package.target_arch,"xtensa",7);memcpy(p.package.target_cpu,"esp32s3",8);
+ memcpy(p.package.target_arch,"riscv32",8);memcpy(p.package.target_cpu,"generic-rv32",13);
  memset(p.package.compat_id,1,32);memset(p.options_sha256,2,32);memset(p.wamr_commit,3,20);
  CHECK(svc_apps_runtime_profile_configure(&p,false,true)==TINYRT_INVALID_ARGUMENT);
  CHECK(!svc_apps_runtime_profile_get()->package.enabled);
@@ -49,7 +49,7 @@ static void profile_tests(void){
  CHECK(svc_apps_runtime_profile_configure(&p,true,true)==TINYRT_OK);
  svc_apps_request_t *r=request(0x1b,false);CHECK(svc_apps_management_owner(r)==TINYRT_OK);
  CHECK(svc_apps_get32(r->reply+4)==3&&svc_apps_get32(r->reply+8)==5&&svc_apps_get32(r->reply+12)==1&&svc_apps_get32(r->reply+132)==7);
- CHECK(!memcmp(r->reply+16,"xtensa",7)&&!memcmp(r->reply+32,"esp32s3",8));
+ CHECK(!memcmp(r->reply+16,"riscv32",8)&&!memcmp(r->reply+32,"generic-rv32",13));
  CHECK(r->reply[48]==1&&r->reply[80]==2&&r->reply[112]==3);
  p.options_sha256[0]=9;CHECK(svc_apps_runtime_profile_get()->options_sha256[0]==2);
  for(unsigned n=0;n<7;n++){
@@ -91,11 +91,11 @@ int main(void){
  for(unsigned i=172;i<248;i++)CHECK(r->reply[i]==0);
  fixture.format_version=1;fixture.execution_kind=TINYRT_PACKAGE_EXEC_AOT;fixture.aot_size=29;fixture.assets_size=3;
  fixture.app.package_size=611;fixture.aot.format_version=5;fixture.aot.safety_flags=7;
- memcpy(fixture.aot.target_arch,"xtensa",7);memcpy(fixture.aot.target_cpu,"esp32s3",8);memset(fixture.aot.compat_id,9,32);
+ memcpy(fixture.aot.target_arch,"riscv32",8);memcpy(fixture.aot.target_cpu,"generic-rv32",13);memset(fixture.aot.compat_id,9,32);
  r=request(0x1a,false);CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT);CHECK(r->reply_length==0);
  r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==TINYRT_OK);CHECK(r->reply_length==248&&r->reply[4]==2&&r->reply[6]==7);
  CHECK(svc_apps_get32(r->reply+172)==29&&svc_apps_get32(r->reply+176)==5&&svc_apps_get32(r->reply+180)==7);
- CHECK(!memcmp(r->reply+184,"xtensa",7)&&!memcmp(r->reply+200,"esp32s3",8)&&r->reply[216]==9);
+ CHECK(!memcmp(r->reply+184,"riscv32",8)&&!memcmp(r->reply+200,"generic-rv32",13)&&r->reply[216]==9);
  CHECK(svc_apps_get32(r->reply+76)==611);
  fixture.execution_kind=TINYRT_PACKAGE_EXEC_WASM;fixture.fallback_reason=TINYRT_PACKAGE_FALLBACK_DISABLED;
  r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==TINYRT_OK);CHECK(r->reply[4]==1&&r->reply[5]==1);
