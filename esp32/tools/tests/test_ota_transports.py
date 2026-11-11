@@ -90,6 +90,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_usb_info_returns_json_without_ota_ack_unpack(self):
         class Serial:
+            in_waiting = 0
             def write(self,data): return len(data)
             def read(self,size): return encode_frame(0x87,1,b'\0\0\0\0{"schema":1,"firmware_version":"0.1.0"}')
         usb=USBTransport.__new__(USBTransport)
@@ -98,6 +99,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_usb_info_rejects_unsupported_schema(self):
         class Serial:
+            in_waiting = 0
             def write(self,data): return len(data)
             def read(self,size): return encode_frame(0x87,1,b'\0\0\0\0{"schema":2}')
         usb=USBTransport.__new__(USBTransport)
@@ -106,6 +108,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_usb_ignores_logs_and_wrong_sequence(self):
         class Serial:
+            in_waiting = 0
             def write(self,data): return len(data)
             def flush(self): pass
             def read(self,size):
@@ -116,6 +119,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_usb_partial_writes_are_completed_without_unbounded_flush(self):
         class Serial:
+            in_waiting = 0
             def __init__(self): self.sent=bytearray();self.calls=0
             def write(self,data):
                 self.calls+=1
@@ -138,6 +142,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_usb_ack_timeout_retries_identical_frame_without_flush(self):
         class Serial:
+            in_waiting = 0
             now=0
             def __init__(self): self.frames=[];self.reads=0
             def write(self,data): self.frames.append(bytes(data));return len(data)
