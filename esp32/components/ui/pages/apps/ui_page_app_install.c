@@ -2,7 +2,6 @@
 #include "menu/views/ui_menu_views.h"
 #include "svc_apps.h"
 #include "ui_helpers.h"
-#include "ui_apps_permissions.h"
 #include "ui_icons.h"
 #include "ui_notify.h"
 #include "ui_transfer_layout.h"
@@ -142,7 +141,6 @@ static void poll(lv_timer_t *timer)
 
     lv_label_set_text(s_title, _(title));
     lv_label_set_text(s_detail, _(detail));
-    if ((receiving || success) && !failed) ui_apps_permissions(s_detail,status.permissions_known,status.permissions);
     if (s_close_failed) lv_label_set_text(s_detail, _(LV_I18N_APPS_CLOSE_FAILED));
     if (can_repair && !pairing) lv_obj_remove_flag(s_repair,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_repair,LV_OBJ_FLAG_HIDDEN);

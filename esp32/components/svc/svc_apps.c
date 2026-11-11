@@ -100,7 +100,6 @@ void *svc_apps_worker(void *unused) {
                         install_header = (svc_apps_install_header_t){
                             .expected=svc_apps_prepared_permissions,.declared=svc_apps_prepared_permissions_known};
                         svc_apps_receive_begin(&svc_apps_prepared.id, svc_apps_prepared.package_size);
-                        if (install_header.declared) svc_apps_receive_permissions(install_header.expected);
                         if (e == TINYRT_OK)
                             e = tinyrt_manager_begin(svc_apps_manager, &svc_apps_prepared);
                         svc_apps_installing = e == TINYRT_OK;
@@ -116,11 +115,6 @@ void *svc_apps_worker(void *unused) {
                         e = TINYRT_VERIFY_FAILED;
                         svc_apps_state(SVC_APPS_FAILED,e);
                     } else {
-                        if (install_header.position == 44 && !install_header.declared) {
-                            svc_apps_receive_permissions(install_header.permissions);
-                            install_header.expected = install_header.permissions;
-                            install_header.declared = true;
-                        }
                         e = tinyrt_manager_write(svc_apps_manager,r->data,r->length);
                     }
                     if (e == TINYRT_OK) svc_apps_receive_written(r->length);

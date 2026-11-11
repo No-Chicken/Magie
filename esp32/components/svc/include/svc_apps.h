@@ -82,8 +82,6 @@ typedef enum {
 typedef struct {
     bool listening;
     svc_transfer_channel_t transport;
-    bool permissions_known;
-    uint32_t permissions;
     bool acknowledged; /* USB client received the exact committed identity. */
     bool queried; /* Client queried this exact committed result after FINISH. */
     svc_apps_receive_state_t state;

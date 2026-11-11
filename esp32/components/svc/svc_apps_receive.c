@@ -105,7 +105,6 @@ void svc_apps_receive_begin(const tinyrt_package_id_t *app, uint32_t total)
 {
     portENTER_CRITICAL(&s_receive_lock);
     if (!s_receive.listening) { portEXIT_CRITICAL(&s_receive_lock); return; }
-    s_receive.permissions_known = false;
     s_receive.app = *app;
     s_receive.transport = svc_transfer_channel();
     s_receive.total = total;
@@ -114,13 +113,6 @@ void svc_apps_receive_begin(const tinyrt_package_id_t *app, uint32_t total)
     s_receive.acknowledged = false;
     s_receive.error = TINYRT_OK;
     s_receive.state = SVC_APPS_RECEIVE_DATA;
-    portEXIT_CRITICAL(&s_receive_lock);
-}
-void svc_apps_receive_permissions(uint32_t permissions)
-{
-    portENTER_CRITICAL(&s_receive_lock);
-    s_receive.permissions = permissions;
-    s_receive.permissions_known = true;
     portEXIT_CRITICAL(&s_receive_lock);
 }
 void svc_apps_receive_written(uint32_t size)

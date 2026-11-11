@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* The same list appears on the receive page and the remote consent dialog. */
+/* Show the requested permissions before accepting a remote installation. */
 static inline void ui_apps_permissions(lv_obj_t *label, bool known, uint32_t mask) {
     static const lv_i18n_key_t keys[] = {
         LV_I18N_APP_PERM_DRAW, LV_I18N_APP_PERM_INPUT, LV_I18N_APP_PERM_STORAGE,

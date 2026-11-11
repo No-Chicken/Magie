@@ -483,9 +483,8 @@ void test_apps_hall(void)
     test_round_snapshot("build/ui_tests/apps_pairing.bmp");
     rx.state=SVC_APPS_RECEIVE_DATA;rx.total=100;rx.received=44;
     connection=(svc_apps_connection_t){.connected=true,.authenticated=true};
-    rx.permissions_known=true;rx.permissions=0x3c0;
     simulator_apps_receive_set(rx,connection);advance(200,false);
-    CHECK(visible_text(lv_screen_active(),"Permissions: Microphone, Motion, System, Accessory"));
+    CHECK(visible_text(lv_screen_active(),_(LV_I18N_APPS_KEEP_OPEN)));
     CHECK(has_text(lv_screen_active(),"44%"));test_round_snapshot("build/ui_tests/apps_receiving.bmp");
     advance(200,false);test_round_snapshot("build/ui_tests/apps_receiving_phase2.bmp");
     rx.state=SVC_APPS_RECEIVE_VERIFYING;rx.received=100;
@@ -499,6 +498,7 @@ void test_apps_hall(void)
     memcpy(rx.app.app_id,"demo.sky-hop",sizeof("demo.sky-hop"));rx.app.version=3;
     simulator_apps_catalog_set(1);simulator_apps_receive_set(rx,connection);advance(3000,false);
     expect_page("app_install");CHECK(has_text(lv_screen_active(),"App installed"));
+    CHECK(visible_text(lv_screen_active(),_(LV_I18N_APPS_RETURN_HINT)));
     test_round_snapshot("build/ui_tests/apps_success.bmp");
     /* Long pairing/transfer is activity: automatic return must not immediately
      * fall through the global USB idle-charge policy. */
