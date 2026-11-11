@@ -1,5 +1,7 @@
 /* Production audio worker, real concurrent queues; only hardware is replaced. */
 #include "svc_apps_audio.h"
+#include "svc_audio_session.h"
+#include "freertos/semphr.h"
 #include "bsp_audio.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -23,6 +25,11 @@ static bool speaker_enabled,capture_pcm;
 static unsigned captured_bytes,muted_during_capture,delay_ticks;
 static uint8_t captured[1280];
 static atomic_int volume=64,last_volume;
+static int64_t clock_us;
+int64_t esp_timer_get_time(void) { return clock_us; }
+SemaphoreHandle_t xSemaphoreCreateRecursiveMutexStatic(StaticSemaphore_t *p){CHECK(mtx_init((mtx_t *)p,mtx_recursive)==thrd_success);return p;}
+int xSemaphoreTakeRecursive(SemaphoreHandle_t p,TickType_t timeout){(void)timeout;return mtx_lock((mtx_t *)p)==thrd_success;}
+int xSemaphoreGiveRecursive(SemaphoreHandle_t p){return mtx_unlock((mtx_t *)p)==thrd_success;}
 QueueHandle_t xQueueCreate(unsigned n,unsigned size){
  assert(size==sizeof(void *)&&n<=5);struct fake_queue *q=calloc(1,sizeof(*q));assert(q);
  q->capacity=n;assert(mtx_init(&q->lock,mtx_plain)==thrd_success);assert(cnd_init(&q->changed)==thrd_success);return q;
@@ -117,5 +124,12 @@ int main(void){
  CHECK(captured_bytes==sizeof(samples) && samples[0]==4096 && samples[8]==-4096 && samples[16]==4096);
  capture_pcm=false;mtx_unlock(&hardware_lock);
  atomic_store(&quit,true);adapter.stop(adapter.ctx);thrd_join(worker_thread,NULL);
+ CHECK(svc_audio_acquire(SVC_AUDIO_RX)==ESP_OK);
+ unsigned opens=initialized,closes=closed;
+ CHECK(svc_audio_acquire(SVC_AUDIO_TX)==ESP_OK && opens==initialized);
+ clock_us=1000000;CHECK(svc_audio_write(pcm,sizeof(pcm))==ESP_OK);
+ CHECK(svc_audio_release(SVC_AUDIO_TX)==ESP_OK && device_ready && closes==closed);
+ clock_us+=149999;CHECK(svc_audio_playback());clock_us++;CHECK(!svc_audio_playback());
+ CHECK(svc_audio_release(SVC_AUDIO_RX)==ESP_OK && !device_ready && closed==closes+1);
  puts("AUDIO_LIFECYCLE PASS contiguous PCM, idle tail, stop during write, FIFO reopen, repeated stop, volume restore");return 0;
 }

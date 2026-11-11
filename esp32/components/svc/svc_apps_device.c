@@ -1,6 +1,7 @@
 #include "svc_apps_device.h"
 #include "svc_apps_imu.h"
 #include "svc_apps_audio.h"
+#include "svc_apps_mic_internal.h"
 #include "svc_apps_state.h"
 #include "svc_accessory.h"
 #include "svc_apps.h"
@@ -11,7 +12,10 @@
 #include "esp_timer.h"
 #include <stdatomic.h>
 
+/* Guest owner publishes the newest request; only the UI task writes the panel. */
 static int s_brightness;
+static atomic_int s_pending_brightness;
+enum { RESTORE_BRIGHTNESS = -1 };
 static atomic_int s_keep_on;
 static bool s_minute_seen;
 static int64_t s_minute, s_next_check;
@@ -39,9 +43,22 @@ static int32_t battery(int32_t out[4])
 static int32_t brightness(int32_t percent)
 {
     if(svc_power_low_power_get()) return -2;
-    if(s_brightness!=percent && svc_settings_brightness_transient(percent)!=ESP_OK) return -2;
-    s_brightness=percent;
+    if (s_brightness != percent) {
+        s_brightness = percent;
+        atomic_store(&s_pending_brightness, percent);
+    }
     return 0;
+}
+
+void svc_apps_brightness_poll(void)
+{
+    int requested = atomic_exchange(&s_pending_brightness, 0);
+    if (!requested) return;
+    int level = requested == RESTORE_BRIGHTNESS ? svc_settings_brightness_get() : requested;
+    if (svc_settings_brightness_transient(level) != ESP_OK) {
+        int idle = 0;
+        atomic_compare_exchange_strong(&s_pending_brightness, &idle, requested);
+    }
 }
 
 static int32_t keep_on(int32_t on)
@@ -73,13 +90,17 @@ bool svc_apps_minute_changed(void)
 void svc_apps_device_reset(void)
 {
     svc_apps_imu_reset();
-    if(s_brightness && svc_settings_brightness_transient(svc_settings_brightness_get())==ESP_OK)
-        s_brightness=0;
+    if (s_brightness) {
+        s_brightness = 0;
+        atomic_store(&s_pending_brightness, RESTORE_BRIGHTNESS);
+    }
     atomic_store(&s_keep_on,0);
     s_minute_seen=false;s_next_check=0;
 }
 
 const tinyrt_device_api_t svc_apps_device_api={
+    .mic_open=svc_apps_mic_open,.mic_close=svc_apps_mic_close,.mic_read=svc_apps_mic_read,
+    .mic_features=svc_apps_mic_features,.mic_gain=svc_apps_mic_gain,
     .imu_config=svc_apps_imu_config,.imu_read=svc_apps_imu_read,.time_local=local_time,
     .audio_write=svc_apps_audio_write,.audio_tone=svc_apps_audio_tone,.audio_queue_free=svc_apps_audio_queue_free,
     .haptic_pattern=svc_apps_haptic_pattern,.acc_send=svc_accessory_guest_send,.acc_read=svc_accessory_guest_read,

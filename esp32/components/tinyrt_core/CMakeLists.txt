@@ -5,7 +5,8 @@ idf_component_register(
          "${TINYRT_ROOT}/runtime/package/package.c"
          "${TINYRT_ROOT}/runtime/package/package_psa.c"
          "${TINYRT_ROOT}/runtime/manager/tinyrt_manager.c"
-    INCLUDE_DIRS "${TINYRT_ROOT}/runtime/include"
+         "${TINYRT_ROOT}/runtime/audio/tinyrt_mic_features.c"
+    INCLUDE_DIRS "${TINYRT_ROOT}/runtime/include" "${TINYRT_ROOT}/runtime/audio"
     PRIV_INCLUDE_DIRS "${TINYRT_ROOT}/runtime/package"
     REQUIRES tinyrt_wamr
     PRIV_REQUIRES mbedtls)

@@ -506,7 +506,7 @@ int svc_settings_brightness_get(void)
 
 esp_err_t svc_settings_brightness_transient(int percent)
 {
-    if(percent<10 || percent>100) return ESP_ERR_INVALID_ARG;
+    if(percent<SVC_BRIGHTNESS_MIN || percent>SVC_BRIGHTNESS_MAX) return ESP_ERR_INVALID_ARG;
     return apply_brightness(percent);
 }
 

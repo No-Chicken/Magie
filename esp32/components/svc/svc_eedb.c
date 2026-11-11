@@ -30,6 +30,8 @@
 #include "freertos/task.h"
 #include "svc_accessory.h"
 #include "svc_apps.h"
+#include "svc_apps_mic_internal.h"
+#include "esp_mac.h"
 #include "svc_ota_transport.h"
 
 static const char *TAG = "eedb";
@@ -49,6 +51,7 @@ static char s_text[SVC_EEDB_DATA_MAX];
 static uint16_t *s_capture;
 static uint32_t s_capture_size;
 static int64_t s_capture_used_us, s_last_frame_us, s_rate_window_us;
+static int64_t s_mic_used_us;
 static unsigned s_rate_count;
 /* 注入后仍处于按住 / 覆盖状态的输入，链路空闲时统一松开。 */
 static bool s_touch_down, s_key_down[BSP_BUTTON_COUNT], s_pad_on, s_motion_on;
@@ -275,11 +278,43 @@ static void handle(const svc_eedb_req_t *req)
     const app_debug_ui_t *ui = app_debug_ui_get();
     uint16_t status = SVC_EEDB_OK;
     switch (req->type) {
-    case SVC_EEDB_HELLO:
+    case SVC_EEDB_HELLO: {
+        uint8_t serial[6];  /* ESP_MAC_EFUSE_FACTORY 为原始 48 位，不含 EUI-64 的扩展。 */
+        if (esp_read_mac(serial, ESP_MAC_EFUSE_FACTORY) != ESP_OK) { status = SVC_EEDB_FAILED; break; }
         reply_text(req, snprintf(s_text, sizeof(s_text),
-            "{\"proto\":%u,\"firmware\":\"%s\",\"width\":%ld,\"height\":%ld,\"data_max\":%u}",
-            SVC_EEDB_VERSION, esp_app_get_description()->version, (long)s_width, (long)s_height, SVC_EEDB_DATA_MAX));
+            "{\"proto\":%u,\"firmware\":\"%s\",\"width\":%ld,\"height\":%ld,\"data_max\":%u,"
+            "\"serial\":\"%02x%02x%02x%02x%02x%02x\"}",
+            SVC_EEDB_VERSION, esp_app_get_description()->version, (long)s_width, (long)s_height, SVC_EEDB_DATA_MAX,
+            serial[0],serial[1],serial[2],serial[3],serial[4],serial[5]));
         return;
+    }
+    case SVC_EEDB_MIC_START: {
+        int gain = (int8_t)p[4];
+        if (!get32(p) || gain < -1 || gain > 42 || p[5] > 1) { status = SVC_EEDB_BAD_ARG; break; }
+        int applied = svc_apps_mic_record_start(get32(p), gain, p[5] != 0);
+        if (applied < 0) { status = SVC_EEDB_BUSY; break; }
+        s_mic_used_us = now;
+        uint8_t actual = (uint8_t)applied;
+        reply(req, SVC_EEDB_OK, &actual, 1);
+        return;
+    }
+    case SVC_EEDB_MIC_READ: {
+        uint32_t lost;
+        bool done;
+        int32_t bytes = svc_apps_mic_record_read(s_text + 5, sizeof(s_text) - 5, &lost, &done);
+        if (bytes < 0) { status = SVC_EEDB_NOT_FOUND; break; }
+        put32((uint8_t *)s_text, lost);
+        s_text[4] = done;
+        s_mic_used_us = now;
+        reply(req, SVC_EEDB_OK, s_text, 5 + (size_t)bytes);
+        memset(s_text, 0, 5 + (size_t)bytes);
+        memset(s_tx, 0, sizeof(s_tx));
+        return;
+    }
+    case SVC_EEDB_MIC_CLOSE:
+        svc_apps_mic_record_close();
+        s_mic_used_us = 0;
+        break;
     case SVC_EEDB_STATUS: reply_text(req, status_json()); return;
     case SVC_EEDB_REBOOT:
         reply(req, SVC_EEDB_OK, NULL, 0);
@@ -356,6 +391,10 @@ static void housekeeping(void)
 {
     int64_t now = esp_timer_get_time();
     if (s_capture && now - s_capture_used_us > CAPTURE_TTL_US) capture_free();
+    if (s_mic_used_us && now - s_mic_used_us > IDLE_RELEASE_US) {
+        svc_apps_mic_record_close();
+        s_mic_used_us = 0;
+    }
     if (!s_last_frame_us || now - s_last_frame_us < IDLE_RELEASE_US) return;
     if (s_touch_down) {
         app_debug_touch_clear();

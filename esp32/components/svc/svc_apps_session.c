@@ -1,6 +1,7 @@
 #include "svc_apps_state.h"
 #include "svc_accessory.h"
 #include "svc_apps_device.h"
+#include "svc_apps_mic_internal.h"
 #include "app_frame.h"
 #include "app_perf.h"
 #include "app_bridge.h"
@@ -32,6 +33,7 @@ void svc_apps_state(svc_apps_state_t value, tinyrt_status_t error) {
 }
 
 tinyrt_status_t svc_apps_stop_owner(void) {
+    svc_apps_mic_guest_allowed(false);
     tinyrt_status_t result = svc_apps_manager ? tinyrt_manager_stop(svc_apps_manager) : TINYRT_OK;
     svc_apps_device_reset();
     tinyrt_status_t recovery_status = svc_apps_recovery_finish();
@@ -89,6 +91,7 @@ tinyrt_status_t svc_apps_finish_owner(void) {
 
 uint32_t svc_apps_next_session(void) {
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    svc_apps_mic_guest_allowed(false);
     if (++svc_apps_session_counter == 0)
         ++svc_apps_session_counter;
     svc_apps_desired_session = svc_apps_session_counter;
@@ -100,6 +103,7 @@ uint32_t svc_apps_next_session(void) {
 
 void svc_apps_invalidate_session(void) {
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    svc_apps_mic_guest_allowed(false);
     svc_apps_desired_session = 0;
     svc_apps_snapshot.session = 0;
     xSemaphoreGive(svc_apps_lock);
@@ -113,7 +117,10 @@ bool svc_apps_session_state(uint32_t session, svc_apps_state_t value, tinyrt_sta
         svc_apps_snapshot.session = session;
         svc_apps_snapshot.state = value;
         svc_apps_snapshot.error = error;
-        if (value == SVC_APPS_STARTING) svc_apps_snapshot.notice = SVC_APPS_NOTICE_NONE;
+        if (value == SVC_APPS_STARTING) {
+            svc_apps_snapshot.notice = SVC_APPS_NOTICE_NONE;
+            svc_apps_mic_guest_allowed(true);
+        }
         const char *msg = error == TINYRT_OK ? "" : tinyrt_manager_error(svc_apps_manager);
         snprintf(svc_apps_snapshot.error_text, sizeof(svc_apps_snapshot.error_text), "%s",
                  msg && *msg ? msg : (error == TINYRT_OK ? "" : "application request failed"));
@@ -269,6 +276,7 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
         case 7:
             permission = TINYRT_PERMISSION_INPUT | TINYRT_PERMISSION_SENSOR; break;
         case 13: permission = TINYRT_PERMISSION_ACCESSORY; break;
+        case 9: permission = TINYRT_PERMISSION_MIC; break;
         case 10: case 11:
             permission = TINYRT_PERMISSION_SENSOR; break;
         default: return;
@@ -360,6 +368,7 @@ esp_err_t svc_apps_launch(const tinyrt_package_id_t *id, uint32_t *session) {
         return ESP_ERR_TIMEOUT;
     }
     *session = token;
+    if (old) svc_apps_mic_guest_allowed(false);
     xSemaphoreGive(svc_apps_lock);
     return ESP_OK;
 }
@@ -370,6 +379,7 @@ void svc_apps_stop(uint32_t session) {
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
     ESP_LOGI(TAG, "stop requested=%lu desired=%lu", (unsigned long)session, (unsigned long)svc_apps_desired_session);
     if (!session || svc_apps_desired_session == session) {
+        svc_apps_mic_guest_allowed(false);
         svc_apps_desired_session = 0;
         svc_apps_snapshot.session = 0;
     }

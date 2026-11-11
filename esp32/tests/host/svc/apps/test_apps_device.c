@@ -2,6 +2,12 @@
 #include "svc_apps.h"
 #include "svc_apps_imu.h"
 #include "svc_apps_audio.h"
+#include "svc_apps_mic_internal.h"
+int32_t svc_apps_mic_close(void) { return 0; }
+int32_t svc_apps_mic_open(uint32_t r,uint32_t f) { (void)r;(void)f;return -2; }
+int32_t svc_apps_mic_read(void *d,uint32_t n) { (void)d;(void)n;return -2; }
+int32_t svc_apps_mic_features(void *d,uint32_t n) { (void)d;(void)n;return -2; }
+int32_t svc_apps_mic_gain(int32_t db) { (void)db;return -2; }
 #include "svc_accessory.h"
 #include "svc_power.h"
 #include "svc_settings.h"
@@ -24,7 +30,7 @@ int svc_time_utc_offset_minutes(void) { return offset_minutes; }
 esp_err_t app_snapshot_battery_get(app_battery_t *out) { *out=battery; return battery_status; }
 bool svc_power_low_power_get(void) { return low_power; }
 int svc_power_battery_warn_percent_get(void) { return 10; }
-int svc_settings_brightness_get(void) { return 35; }
+int svc_settings_brightness_get(void) { return 5; }
 esp_err_t svc_settings_brightness_transient(int percent) {
     if (brightness_status!=ESP_OK) return brightness_status;
     panel_brightness=percent;
@@ -85,7 +91,9 @@ static void test_battery(void) {
 }
 
 static void test_screen(void) {
-    assert(svc_apps_device_api.display_brightness(55)==0 && panel_brightness==55);
+    assert(svc_apps_device_api.display_brightness(55)==0 && brightness_writes==0);
+    svc_apps_brightness_poll();
+    assert(panel_brightness==55);
     assert(svc_apps_device_api.display_brightness(55)==0 && brightness_writes==1);
     low_power=true;
     assert(svc_apps_device_api.display_brightness(75)==-2 && panel_brightness==55);
@@ -97,10 +105,11 @@ static void test_screen(void) {
     assert(svc_apps_device_api.screen_keep_on(0)==0 && svc_apps_screen_idle_allowed(60,false));
     brightness_status=ESP_FAIL;
     svc_apps_device_reset();
+    svc_apps_brightness_poll();
     assert(panel_brightness==55);
     brightness_status=ESP_OK;
-    svc_apps_device_reset();
-    assert(panel_brightness==35 && brightness_writes==2);
+    svc_apps_brightness_poll();
+    assert(panel_brightness==5 && brightness_writes==2);
     assert(!svc_apps_screen_idle_allowed(60,false));
 }
 

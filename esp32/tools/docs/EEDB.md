@@ -139,7 +139,7 @@ w, h, rgb565 = bridge.capture(scale=2)
 
 | type | 命令 | 请求 payload | 响应数据 |
 |---|---|---|---|
-| 0x01 | HELLO | 空 | JSON：`proto`、`firmware`、`width`、`height`、`data_max` |
+| 0x01 | HELLO | 空 | JSON：`proto`、`firmware`、`width`、`height`、`data_max`、`serial`（出厂 MAC 的 12 位十六进制） |
 | 0x02 | STATUS | 空 | JSON：`page`、`app_state`、`session`、`battery`、`heap`、`psram`、`held`、`accessory`、`rx_dropped` |
 | 0x03 | REBOOT | 空 | 空，随后软复位 |
 | 0x10 | TOUCH | `action:u8`（0 按下 / 1 移动 / 2 抬起）`x:i16 y:i16` | 空 |
@@ -157,6 +157,13 @@ w, h, rgb565 = bridge.capture(scale=2)
 | 0x51 | APP_LAUNCH | `app_id:char[64]`（0 结尾，余下补 0） | `session:u32` |
 | 0x52 | APP_STOP | 空 | 空 |
 | 0x53 | APP_REMOVE | `app_id:char[64]` | 空 |
+| 0x60 | MIC_START | `blocks:u32 gain:i8 features:u8` | 实际增益 u8。每块 10 ms，gain=-1 继承应用增益或使用默认 24 dB，features=0/1 |
+| 0x61 | MIC_READ | 空 | `lost:u32 done:u8` 后跟 0..11 块，每块依次为 PCM16 LE ×160、ABI 特征帧 32 B、实际增益 u16、L1 输入 flags u16、录音块序号 u32 |
+| 0x62 | MIC_CLOSE | 空 | 释放调试录音，结束单独发起的采集 |
+
+`python tools/cli/eedb.py mic record --seconds 5 -o out.wav --features out.csv` 保存 16 kHz 单声道 PCM 和设备计算的特征，并在 WAV 旁生成同名 JSON。可用 `--gain 0..42` 选择增益，向下取整到 6 dB 档。有应用采集时复制同一批样本，显式请求不同增益会返回 BUSY。录音期间屏幕顶部显示红点，锁屏、熄屏或退出正在采集的应用会终止录音。USB 超过两秒不读取也会回收调试缓冲。
+
+JSON 中 `start_ms` 为首个采样对应的设备毫秒时间。`playback`、`settling`、`overrun` 记录 L1 输入标志覆盖的采样区间，均为左闭右开。`settling` 仅包含硬件建立期，L1 自身的窗口预热由回放重新计算。`gain_changes` 含每次变化的采样位置和新增益。独立的调试环在 USB 读取过慢时丢最旧块，`overrun_count` 以 10 ms 块计数，`gaps` 标明位置。WAV 用零填补缺口，CSV 只写实际收到的帧。即使中途接入正在录音的应用，调试特征也从本次 WAV 的第一块开始计算。
 
 状态码：0 OK、1 BAD_LEN、2 BAD_ARG、3 BUSY、4 NOT_SUPPORTED、5 PRIVATE、6 RATE_LIMIT、7 NOT_FOUND、8 TIMEOUT、9 FAILED。
 

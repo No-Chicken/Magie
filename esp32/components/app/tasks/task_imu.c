@@ -158,6 +158,7 @@ static void imu_task(void *arg)
                                      xTaskGetCurrentTaskHandle());
 
     bsp_imu_rate_t current_rate = IMU_RATE;
+    unsigned tick_remainder = 0, previous_hz = 0;
     const TickType_t default_ticks = poll_ticks;
     while (true) {
         const unsigned requested = svc_apps_imu_rate();
@@ -166,8 +167,15 @@ static void imu_task(void *arg)
             current_rate = target;
             next = xTaskGetTickCount();
         }
-        poll_ticks = current_rate == BSP_IMU_RATE_HIGH ? pdMS_TO_TICKS(8) :
-                     requested == 60 ? pdMS_TO_TICKS(16) : default_ticks;
+        unsigned poll_hz = current_rate == BSP_IMU_RATE_HIGH ? 120 : requested == 60 ? 60 : 0;
+        if (poll_hz != previous_hz) tick_remainder = 0;
+        previous_hz = poll_hz;
+        poll_ticks = default_ticks;
+        if (poll_hz) {
+            tick_remainder += configTICK_RATE_HZ;
+            poll_ticks = tick_remainder / poll_hz;
+            tick_remainder %= poll_hz;
+        }
         if (!poll_ticks) poll_ticks = 1;
         bool wanted = !svc_power_low_power_get();
         if (wanted != enabled) {

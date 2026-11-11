@@ -1,5 +1,6 @@
 #include "ui_page_home.h"
 #include "ui_page_home_panel.h"
+#include "svc_apps_mic.h"
 #include "svc_power.h"
 #include "menu/ui_menu_host.h"
 #include "menu/views/ui_menu_views.h"
@@ -95,6 +96,7 @@ static void lock_toggle(void)
         return;
     }
     s_locked = !s_locked;
+    svc_apps_mic_screen_block(s_locked);
     lv_timer_set_period(lv_display_get_refr_timer(NULL), s_locked ? 100 : LV_DEF_REFR_PERIOD);
     if (!s_lock_layer) {
         s_lock_layer = lv_obj_create(lv_obj_get_parent(s_sheet));
@@ -458,7 +460,10 @@ bool ui_page_home_lock(void)
 
 static void destroy(void)
 {
-    if (s_locked) (void)svc_power_low_power_set(false);
+    if (s_locked) {
+        (void)svc_power_low_power_set(false);
+        svc_apps_mic_screen_block(false);
+    }
     lv_timer_set_period(lv_display_get_refr_timer(NULL), LV_DEF_REFR_PERIOD);
     ui_asset_picker_destroy();
     s_lock_layer = s_lock_badge = s_lock_icon = NULL;

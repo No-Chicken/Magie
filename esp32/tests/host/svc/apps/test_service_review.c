@@ -116,6 +116,7 @@ static void test_launch_refreshes_catalog(void){
  CHECK(lock_depth==0);
 }
 int main(void){
+ extern bool fake_mic_guest_allowed;
  memcpy(sample.app_id,"counter",8);sample.version=1;
  test_launch_refreshes_catalog();
  reset();svc_apps_desired_session=1;
@@ -161,6 +162,7 @@ int main(void){
  reset();CHECK(enqueue()==1);CHECK(run_queued()==TINYRT_OK);CHECK(published==1&&svc_apps_running_session==1&&svc_apps_snapshot.state==SVC_APPS_RUNNING&&svc_apps_snapshot.error==TINYRT_OK);
  reset();CHECK(enqueue()==1);stop_result=TINYRT_IO_ERROR;CHECK(run_queued()==TINYRT_IO_ERROR);CHECK(published==0&&svc_apps_running_session==0&&svc_apps_snapshot.state==SVC_APPS_FAILED&&svc_apps_snapshot.error==TINYRT_IO_ERROR);
  reset();CHECK(enqueue()==1);list_hook=stop_first;CHECK(run_queued()==TINYRT_BUSY);CHECK(svc_apps_desired_session==0&&svc_apps_running_session==0&&published==0&&svc_apps_snapshot.state!=SVC_APPS_RUNNING);
+ CHECK(!fake_mic_guest_allowed);
  reset();CHECK(enqueue()==1);list_hook=replace_first;CHECK(run_queued()==TINYRT_BUSY);CHECK(svc_apps_desired_session==2&&svc_apps_snapshot.session==2&&svc_apps_running_session==0&&published==0&&svc_apps_snapshot.state==SVC_APPS_STARTING&&svc_apps_snapshot.error==TINYRT_OK);
  reset();CHECK(enqueue()==1);query_result=TINYRT_NOT_FOUND;CHECK(run_queued()==TINYRT_NOT_FOUND);CHECK(svc_apps_snapshot.session==1&&svc_apps_snapshot.state==SVC_APPS_FAILED&&svc_apps_snapshot.error==TINYRT_NOT_FOUND&&svc_apps_snapshot.error_text[0]);
  reset();CHECK(enqueue()==1);query_result=TINYRT_NOT_FOUND;query_hook=replace_first;CHECK(run_queued()==TINYRT_NOT_FOUND);CHECK(svc_apps_snapshot.session==2&&svc_apps_snapshot.state==SVC_APPS_STARTING&&svc_apps_snapshot.error==TINYRT_OK);
@@ -168,7 +170,9 @@ int main(void){
  reset();svc_apps_desired_session=svc_apps_running_session=svc_apps_snapshot.session=1;svc_apps_running_permissions=TINYRT_PERMISSION_INPUT;svc_apps_snapshot.state=SVC_APPS_RUNNING;event_hook=stop_first;
  svc_apps_event_owner(1,10,10,0);CHECK(svc_apps_desired_session==0&&published==0);
  reset();svc_apps_desired_session=svc_apps_running_session=svc_apps_snapshot.session=1;svc_apps_running_permissions=TINYRT_PERMISSION_INPUT;event_result=TINYRT_IO_ERROR;event_hook=replace_first;
+ fake_mic_guest_allowed=true;
  svc_apps_event_owner(1,10,10,0);CHECK(svc_apps_snapshot.session==2&&svc_apps_snapshot.state==SVC_APPS_STARTING&&svc_apps_snapshot.error==TINYRT_OK&&svc_apps_running_session==0&&published==0);
+ CHECK(!fake_mic_guest_allowed);
  reset();svc_apps_desired_session=svc_apps_running_session=svc_apps_snapshot.session=1;svc_apps_running_permissions=TINYRT_PERMISSION_INPUT;
  svc_apps_event_owner(1,10,10,0);CHECK(published==1&&svc_apps_snapshot.state==SVC_APPS_RUNNING);
  svc_apps_stop(42);CHECK(svc_apps_desired_session==1);svc_apps_stop(1);CHECK(svc_apps_desired_session==0&&svc_apps_snapshot.session==0);

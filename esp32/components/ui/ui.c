@@ -21,6 +21,7 @@
 
 #include "app_bridge.h"
 #include "svc_apps.h"
+#include "svc_apps_mic.h"
 #include "svc_settings.h"
 #include "svc_ota.h"
 #include "svc_assets.h"
@@ -56,6 +57,38 @@ static bool ui_app_session_active(const char *curr)
     return svc_apps_status_get(&status) == ESP_OK && status.session != 0 &&
            (status.state == SVC_APPS_READY || status.state == SVC_APPS_STARTING ||
             status.state == SVC_APPS_RUNNING);
+}
+
+static void mic_indicator_poll(void)
+{
+    static lv_obj_t *dot;
+    static bool refreshed;
+    if (!svc_apps_mic_requested()) {
+        if (dot) lv_obj_delete(dot);
+        refreshed = false;
+        return;
+    }
+    if (!dot) {
+        dot = lv_obj_create(lv_layer_sys());
+        if (!dot) { svc_apps_mic_force_close(); return; }
+        lv_obj_null_on_delete(&dot);
+        lv_obj_remove_style_all(dot);
+        lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(dot, 12, 12);
+        lv_obj_align(dot, LV_ALIGN_TOP_MID, 0, 5);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, lv_color_hex(0xff302d), 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    }
+#ifdef ESP_PLATFORM
+    /* 应用直出下一帧检测系统图层后退回 LVGL，届时再启动采集。 */
+    if (bsp_display_direct_active_get()) return;
+#endif
+    if (!refreshed) {
+        lv_refr_now(NULL);
+        refreshed = true;
+    }
+    svc_apps_mic_indicator_visible();
 }
 
 static void ui_apply_auto_lock(void)
@@ -130,6 +163,8 @@ static void ui_apply_charging(void)
 /* 读最新值快照，喂给面板。 */
 void ui_poll_timer(lv_timer_t *t)
 {
+    mic_indicator_poll();
+    svc_apps_brightness_poll();
     if (t) lv_timer_set_period(t, ui_page_home_is_locked() ? 250 : 50);
     app_battery_t batt;
     if (app_snapshot_battery_get(&batt) == ESP_OK) {

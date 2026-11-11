@@ -1,4 +1,5 @@
 #include "ui_page_charge.h"
+#include "svc_apps_mic.h"
 
 #include <string.h>
 #include "ui_charge_ring.h"
@@ -181,6 +182,7 @@ static void set_phase(page_phase_t phase)
         return;
     }
     s_phase = phase;
+    svc_apps_mic_screen_block(phase == PHASE_OFF);
     s_shown_half = -1;
     lv_obj_set_flag(s_stage, LV_OBJ_FLAG_HIDDEN, phase == PHASE_OFF);
     lv_obj_set_style_arc_opa(s_track, phase == PHASE_ACTIVE ? LV_OPA_COVER : DIM_OPA, LV_PART_MAIN);
@@ -308,6 +310,7 @@ void ui_page_charge_set_charging(bool charging, bool full)
 
 static void destroy(void)
 {
+    if (s_phase == PHASE_OFF) svc_apps_mic_screen_block(false);
     /* 动画的 var 是本页对象，LVGL 销毁 screen 时会连带删掉，这里只清指针和自有 timer。
        s_percent_value/s_charging/s_full 刻意不清：它们是最近一次已知的硬件状态。 */
     if (s_watch) {

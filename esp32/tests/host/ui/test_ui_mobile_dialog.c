@@ -81,9 +81,9 @@ void test_apps_mobile_dialog(void)
     CHECK(svc_apps_receive_status_get(&receiving)==ESP_OK && receiving.listening);
     simulator_apps_receive_set(receiving,(svc_apps_connection_t){.bonded=true});advance(300);
     unsigned closes=simulator_apps_receive_close_count();
-    value=request(507,SVC_APPS_MOBILE_INSTALL);value.permissions_known=true;value.permissions=0x301;
+    value=request(507,SVC_APPS_MOBILE_INSTALL);value.permissions_known=true;value.permissions=0x341;
     simulator_apps_mobile_set(value);test_poll_ui();
-    CHECK(text(lv_layer_top(),"Permissions: Display, System, Accessory"));
+    CHECK(text(lv_layer_top(),"Permissions: Display, Microphone, System, Accessory"));
     CHECK(ui_apps_mobile_dialog_active() && !strcmp(lv_lib_pm_current(),"app_install"));
     test_pointer_tap(311,345);CHECK(simulator_apps_mobile_responded_token()==507);
     value.state=SVC_APPS_MOBILE_DONE;value.result=TINYRT_OK;

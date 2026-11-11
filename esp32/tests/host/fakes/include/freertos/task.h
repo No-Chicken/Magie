@@ -9,6 +9,7 @@ TaskHandle_t xTaskCreateStaticPinnedToCore(void (*)(void *),const char *,unsigne
 eTaskState eTaskGetState(TaskHandle_t);
 void vTaskSuspend(TaskHandle_t);
 void vTaskDelete(TaskHandle_t);
+UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t);
 void vTaskDelay(unsigned);
 BaseType_t xTaskCreateWithCaps(void (*)(void *),const char *,unsigned,void *,unsigned,TaskHandle_t *,unsigned);
 BaseType_t xTaskCreate(void (*)(void *),const char *,unsigned,void *,unsigned,void *);

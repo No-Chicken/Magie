@@ -122,6 +122,9 @@ APPS_KEEP_OPEN,Keep the badge nearby,请保持设备连接,接続を維持して
 APPS_UPDATE_FIRMWARE,Update the firmware,请更新固件,ファームウェアを更新,펌웨어를 업데이트하세요
 APPS_WRONG_TARGET,App not built for this device,此应用不是为本设备编译的,この端末用のアプリではありません,이 기기용 앱이 아닙니다
 APPS_REBUILD,Rebuild with the current SDK,请使用当前 SDK 重新编译,現在の SDK で再ビルド,현재 SDK로 다시 빌드하세요
+APPS_AOT_MISSING,AOT missing,缺少 AOT,AOT がありません,AOT 없음
+APPS_AOT_INCOMPATIBLE,AOT incompatible,AOT 不兼容,AOT 非対応,AOT 호환 안 됨
+APPS_PACKAGE_REQUIREMENTS,%s · Requires ABI 1.%u / Device 1.%u,%s · 需要 ABI 1.%u / 当前 1.%u,%s · 必要 ABI 1.%u / 現在 1.%u,%s · 필요 ABI 1.%u / 현재 1.%u
 APPS_UPDATE_REQUIRED,Update required,需要更新,更新が必要,업데이트 필요
 APPS_INSTALL_FAILED,Installation failed,应用安装失败,インストール失敗,설치 실패
 APPS_STORAGE_FULL,App storage is full,应用存储空间不足,アプリの空き容量不足,앱 저장 공간 부족

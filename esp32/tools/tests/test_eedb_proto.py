@@ -2,12 +2,17 @@
 import re
 import struct
 import sys
+import csv
+import json
+import tempfile
+import wave
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'internal'))
 import eedb_proto as proto
+import mic_record
 
 # 与 tests/host/eedb/test_eedb_frame.c 共用的测试向量。
 TAP_REQ = bytes.fromhex('45 45 44 42 01 11 07 00 00 00 06 00 00 00 e9 00 78 00 00 00 dd 86 59 48')
@@ -77,6 +82,52 @@ class EedbProtoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             proto.app_id_field('x' * 64)
         self.assertEqual(proto.rgb565_to_rgb(b'\x00\xf8\xe0\x07\x1f\x00'), bytes([255, 0, 0, 0, 255, 0, 0, 0, 255]))
+
+    def test_mic_pipeline_preserves_coalesced_replies(self):
+        port = FakePort([reply(body=b'one'), reply(body=b'two')])
+        bridge = proto.Bridge(port)
+        batches = bridge.mic_batches()
+        self.assertEqual([next(batches), next(batches)], [b'one', b'two'])
+        self.assertEqual([f[5] for f in port.written], [proto.MIC_READ] * 2)
+
+    def test_mic_export_keeps_sample_positions_and_metadata(self):
+        class Recording:
+            timeout = 1
+            def json(self, cmd):
+                assert cmd == proto.HELLO
+                return {'firmware': '0.4.0-dev', 'serial': '112233445566'}
+            def call(self, cmd, data=b''):
+                if cmd == proto.MIC_START:
+                    assert struct.unpack('<IbB', data) == (100, -1, 1)
+                    return bytes([24])
+                assert cmd == proto.MIC_CLOSE
+                self.closed = True
+            def mic_batches(self):
+                for i in range(100):
+                    if i == 2: continue
+                    frame = mic_record.FRAME.pack(i+7,1000+(i+1)*10,-8192,-21504,
+                                                  100,2,1,2,3,4,5,6,7,int(i<4))
+                    yield struct.pack('<IB',1,i==99) + mic_record.BLOCK.pack(
+                        bytes([i+1])*320,frame,(24 if i<9 else 30) | ((8 if i<5 else 0) << 16),i)
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / 'record.wav'
+            bridge = Recording()
+            mic_record.export(bridge,1,base,base.with_suffix('.csv'))
+            self.assertTrue(bridge.closed)
+            with wave.open(str(base)) as wav:
+                self.assertEqual((wav.getframerate(),wav.getnframes()),(16000,16000))
+                wav.setpos(320)
+                self.assertEqual(wav.readframes(160),bytes(320))
+            with base.with_suffix('.csv').open() as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows),99)
+            self.assertEqual((rows[0]['seq'],rows[-1]['pitch_conf_q15']),('7','7'))
+            side = json.loads(base.with_suffix('.json').read_text())
+            self.assertEqual(side['start_ms'],1000)
+            self.assertEqual(side['gaps'],[[320,480]])
+            self.assertEqual(side['playback'],[[0,320],[480,640]])
+            self.assertEqual(side['settling'],[[0,320],[480,800]])
+            self.assertEqual(side['gain_changes'],[[1440,30]])
 
 
 class ReleaseGuardTests(unittest.TestCase):

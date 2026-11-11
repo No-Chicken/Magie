@@ -1,11 +1,11 @@
 #pragma once
-#include <stdbool.h>
-bool svc_apps_screen_idle_allowed(int battery_pct,bool powered);
 #include "svc_transfer.h"
 #include "esp_err.h"
 #include "sdkconfig.h"
 #include "tinyrt_runtime.h"
 #include <stdbool.h>
+void svc_apps_brightness_poll(void);
+bool svc_apps_screen_idle_allowed(int battery_pct,bool powered);
 typedef enum {SVC_APPS_DISABLED=0,SVC_APPS_READY,SVC_APPS_STARTING,SVC_APPS_RUNNING,SVC_APPS_INSTALLING,SVC_APPS_FAILED} svc_apps_state_t;
 /* UI 只解释稳定的通知类型，内部错误文本不直接显示给用户。 */
 typedef enum {SVC_APPS_NOTICE_NONE=0,SVC_APPS_NOTICE_RECOVERED,SVC_APPS_NOTICE_QUARANTINED} svc_apps_notice_t;

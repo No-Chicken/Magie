@@ -1,3 +1,4 @@
+#include "svc_apps_mic_internal.h"
 #include "svc_apps_state.h"
 #include "svc_apps_device.h"
 #include "app_frame.h"
@@ -286,6 +287,12 @@ void *svc_apps_worker(void *unused) {
             }
         }
         if (svc_apps_publish_pending) continue;
+        int32_t mic_level[3];
+        if (svc_apps_running_session && (tinyrt_manager_input_events(svc_apps_manager) & (1u << 9)) &&
+            svc_apps_mic_take_level(mic_level)) {
+            svc_apps_event_owner(9, mic_level[0], mic_level[1], mic_level[2]);
+            if (svc_apps_publish_pending) continue;
+        }
         if(svc_apps_running_session && (tinyrt_manager_input_events(svc_apps_manager)&(1u<<12)) && svc_apps_minute_changed())
             svc_apps_event_owner(12,0,0,0);
         if(svc_apps_publish_pending) continue;

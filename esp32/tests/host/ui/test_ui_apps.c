@@ -483,9 +483,9 @@ void test_apps_hall(void)
     test_round_snapshot("build/ui_tests/apps_pairing.bmp");
     rx.state=SVC_APPS_RECEIVE_DATA;rx.total=100;rx.received=44;
     connection=(svc_apps_connection_t){.connected=true,.authenticated=true};
-    rx.permissions_known=true;rx.permissions=0x380;
+    rx.permissions_known=true;rx.permissions=0x3c0;
     simulator_apps_receive_set(rx,connection);advance(200,false);
-    CHECK(visible_text(lv_screen_active(),"Permissions: Motion, System, Accessory"));
+    CHECK(visible_text(lv_screen_active(),"Permissions: Microphone, Motion, System, Accessory"));
     CHECK(has_text(lv_screen_active(),"44%"));test_round_snapshot("build/ui_tests/apps_receiving.bmp");
     advance(200,false);test_round_snapshot("build/ui_tests/apps_receiving_phase2.bmp");
     rx.state=SVC_APPS_RECEIVE_VERIFYING;rx.received=100;

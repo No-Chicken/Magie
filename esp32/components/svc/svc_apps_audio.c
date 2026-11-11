@@ -1,4 +1,5 @@
 #include "svc_apps_audio.h"
+#include "svc_audio_session.h"
 #include "bsp_audio.h"
 #include "svc_settings.h"
 #include "esp_log.h"
@@ -42,21 +43,26 @@ static void worker(void *unused)
         audio_clip_t *clip=NULL;
         if(xQueueReceive(pending,&clip,enabled?pdMS_TO_TICKS(AUDIO_IDLE_MS):portMAX_DELAY)!=pdTRUE) {
             if(enabled)(void)bsp_audio_enable(false);
-            enabled=false;
+            if(ready) {
+                esp_err_t err=svc_audio_release(SVC_AUDIO_TX);
+                if(err!=ESP_OK)ESP_LOGW(TAG,"audio release failed: %s",esp_err_to_name(err));
+            }
+            ready=false; enabled=false; volume=-1;
             continue;
         }
         /* A stop marker is FIFO-ordered before clips from the next session.
          * Only this worker closes hardware, after all prior writes complete. */
         if(!clip) {
             if(ready) {
-                esp_err_t result=bsp_audio_deinit();
+                if(enabled)(void)bsp_audio_enable(false);
+                esp_err_t result=svc_audio_release(SVC_AUDIO_TX);
                 ready=false;enabled=false;volume=-1;
                 if(result!=ESP_OK)ESP_LOGW(TAG,"audio release failed: %s",esp_err_to_name(result));
             }
             continue;
         }
         if(clip->epoch==atomic_load(&epoch)) {
-            if(!ready)ready=bsp_audio_init(TINYRT_AUDIO_SAMPLE_RATE,16,1)==ESP_OK;
+            if(!ready)ready=svc_audio_acquire(SVC_AUDIO_TX)==ESP_OK;
             if(ready && clip->epoch==atomic_load(&epoch)) {
                 int desired_volume=svc_settings_volume_get();
                 esp_err_t result=ESP_OK;
@@ -79,9 +85,9 @@ static void worker(void *unused)
                             tone[i]=phase<TINYRT_AUDIO_SAMPLE_RATE/2 ? 4096 : -4096;
                             phase=(phase+clip->tone_hz)%TINYRT_AUDIO_SAMPLE_RATE;
                         }
-                        result=bsp_audio_write(tone,length);
+                        result=svc_audio_write(tone,length);
                     } else {
-                        result=bsp_audio_write(clip->pcm+offset,length);
+                        result=svc_audio_write(clip->pcm+offset,length);
                         if (result==ESP_OK && clip->stream_bytes) {
                             clip->stream_bytes-=length;
                             atomic_fetch_sub(&stream_used,length);
@@ -93,7 +99,7 @@ static void worker(void *unused)
                  * later session can enable the speaker; old samples cannot leak. */
                 if(result!=ESP_OK || clip->epoch!=atomic_load(&epoch)) {
                     (void)bsp_audio_enable(false);
-                    esp_err_t released=bsp_audio_deinit();
+                    esp_err_t released=svc_audio_release(SVC_AUDIO_TX);
                     ready=false;enabled=false;volume=-1;
                     if(released!=ESP_OK)ESP_LOGW(TAG,"audio release failed: %s",esp_err_to_name(released));
                 }

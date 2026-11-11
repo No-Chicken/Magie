@@ -22,7 +22,9 @@ int svc_eedb_request_size(uint8_t type)
     switch (type) {
     case SVC_EEDB_HELLO: case SVC_EEDB_STATUS: case SVC_EEDB_REBOOT: case SVC_EEDB_RELEASE:
     case SVC_EEDB_UI_PAGE: case SVC_EEDB_APP_LIST: case SVC_EEDB_APP_STOP:
+    case SVC_EEDB_MIC_READ: case SVC_EEDB_MIC_CLOSE:
         return 0;
+    case SVC_EEDB_MIC_START: return 6;  /* blocks:u32 gain:i8 features:u8 */
     case SVC_EEDB_TOUCH: return 5;      /* action:u8 x:i16 y:i16 */
     case SVC_EEDB_TAP: return 6;        /* x:i16 y:i16 hold_ms:u16 */
     case SVC_EEDB_SWIPE: return 10;     /* x1 y1 x2 y2:i16 ms:u16 */

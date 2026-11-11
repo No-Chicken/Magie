@@ -57,6 +57,7 @@ static svc_assets_status_t asset;
 static int enabled, resets, transfer_status_reads, reboots;
 static esp_err_t disable_error;
 static int64_t now_us;
+static bool mic_requested, mic_blocked, mic_indicator_seen;
 static const char *saved_language = "en";
 static bool language_save_fails;
 const char *svc_settings_language_get(void) { return saved_language; }
@@ -226,10 +227,15 @@ static void test_charger_transition_timing(void)
     assert(!strcmp(lv_lib_pm_current(),"charge"));
     tick(800); /* 静置很久才进页也不能一进来就是黑的。 */
     assert(!lv_obj_has_flag(lv_obj_get_child(lv_screen_active(),0),LV_OBJ_FLAG_HIDDEN));
+    mic_requested=true;
+    test_poll_ui();
+    assert(mic_indicator_seen);
     tick(700000); test_poll_ui(); tick(600);
+    assert(mic_blocked && !mic_requested);
     assert(!strcmp(lv_lib_pm_current(),"charge") && !ui_page_home_is_locked());
     assert(lv_obj_has_flag(lv_obj_get_child(lv_screen_active(),0),LV_OBJ_FLAG_HIDDEN));
     touch(233,233,true); touch(233,233,false); tick(600);
+    assert(!mic_blocked);
     assert(!lv_obj_has_flag(lv_obj_get_child(lv_screen_active(),0),LV_OBJ_FLAG_HIDDEN));
     test_dispatch_charger(false,false); tick(300); test_poll_ui(); tick(300);
     assert(!strcmp(lv_lib_pm_current(),"home"));
@@ -699,8 +705,11 @@ static void test_auto_lock(void)
     assert(svc_settings_lock_timeout_set(30)==ESP_OK);
     lv_display_trigger_activity(NULL);
     tick(29900); test_poll_ui(); assert(!ui_page_home_is_locked());
+    mic_requested=true;
+    test_poll_ui();
+    assert(mic_indicator_seen);
     tick(200); test_poll_ui();
-    assert(ui_page_home_is_locked() && svc_power_low_power_get());
+    assert(ui_page_home_is_locked() && svc_power_low_power_get() && mic_blocked && !mic_requested);
     test_dispatch_charger(true,true);
     assert(!strcmp(lv_lib_pm_current(),"home") && ui_page_home_is_locked());
     test_dispatch_button(2); tick(100);
@@ -1445,4 +1454,17 @@ int main(void)
     return 0;
 }
 
+void svc_apps_brightness_poll(void) {}
+bool svc_apps_mic_requested(void) { return mic_requested; }
+void svc_apps_mic_force_close(void) { mic_requested=mic_indicator_seen=false; }
+void svc_apps_mic_indicator_visible(void) {
+    lv_obj_t *dot=lv_obj_get_child(lv_layer_sys(),-1);
+    assert(mic_requested && dot && lv_obj_get_width(dot)==12);
+    assert((lv_color_to_u32(lv_obj_get_style_bg_color(dot,0)) & 0xffffff)==0xff302d);
+    mic_indicator_seen=true;
+}
+void svc_apps_mic_screen_block(bool blocked) {
+    mic_blocked=blocked;
+    if (blocked) svc_apps_mic_force_close();
+}
 bool svc_apps_screen_idle_allowed(int battery_pct,bool powered) {(void)battery_pct;(void)powered;return false;}

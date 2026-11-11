@@ -34,6 +34,7 @@ static lv_obj_t *s_confirm, *s_confirm_title, *s_confirm_hint, *s_confirm_cancel
 static tinyrt_package_id_t s_delete_id;
 static uint32_t s_delete_request;
 static bool s_confirming, s_deleting, s_delete_failed;
+static lv_obj_t *s_incompatible;
 static bool s_adding, s_have_catalog;
 static simple_slot_t *s_slots[3], *s_progress_slot;
 static svc_apps_snapshot_t *s_catalog, *s_pending;
@@ -226,15 +227,37 @@ static void add_deferred(void *unused)
     (void)unused;
     if(s_parent && lv_lib_pm_push("app_install")!=ESP_OK)s_adding=false;
 }
+static void close_incompatible(lv_event_t *e)
+{
+    (void)e;
+    if (s_incompatible) lv_obj_delete(s_incompatible);
+    s_incompatible=NULL;
+}
+
+#if CONFIG_TINYRT_REQUIRE_AOT
+static void show_incompatible(const tinyrt_package_metadata_t *app)
+{
+    ui_modal_t modal=ui_modal_settings_confirm_create(s_parent,LV_I18N_APPS_UPDATE_REQUIRED,
+        app->title,LV_I18N_APPS_PACKAGE_REQUIREMENTS,LV_I18N_BACK,close_incompatible,NULL,NULL);
+    s_incompatible=modal.root;
+    const char *reason = app->aot_size ? _(LV_I18N_APPS_AOT_INCOMPATIBLE) : _(LV_I18N_APPS_AOT_MISSING);
+    lv_label_set_text_fmt(modal.detail,_(LV_I18N_APPS_PACKAGE_REQUIREMENTS),reason,
+                          (unsigned)app->policy.min_api_level,(unsigned)TINYRT_HOST_API_LEVEL);
+    lv_obj_add_flag(modal.cancel,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(modal.primary,LV_ALIGN_TOP_MID,0,316);
+}
+#endif
+
 static void open_clicked(lv_event_t *e)
 {
-    if(!s_parent || s_adding || s_sliding || s_axis || s_confirming ||
+    if(!s_parent || s_adding || s_sliding || s_axis || s_confirming || s_incompatible ||
        lv_event_get_target_obj(e)!=s_slots[1]->image)return;
     s_adding=true;
     if(s_selected==app_count())lv_async_call(add_deferred,NULL);
     else if(s_selected<app_count()) {
 #if CONFIG_TINYRT_REQUIRE_AOT
         if(s_catalog->apps[s_selected].execution_kind!=TINYRT_PACKAGE_EXEC_AOT) {
+            show_incompatible(&s_catalog->apps[s_selected]);
             s_adding=false;
             return;
         }
@@ -414,16 +437,18 @@ static void destroy(void)
     lv_anim_delete(s_parent,offset);
     svc_apps_snapshot_free(s_catalog);svc_apps_snapshot_free(s_pending);s_catalog=s_pending=NULL;
     s_progress_slot=NULL;
+    s_incompatible=NULL;
     s_parent=s_title=s_progress=s_delete=NULL;s_pressed=s_sliding=s_adding=false;
     s_confirm=s_confirm_title=s_confirm_hint=s_confirm_cancel=s_confirm_delete=NULL;
     s_confirming=s_deleting=s_delete_failed=false;s_delete_request=0;
     for(unsigned i=0;i<3;i++)s_slots[i]=NULL;
 }
-bool ui_menu_apps_modal_active(void){return s_parent && s_confirming;}
+bool ui_menu_apps_modal_active(void){return s_parent && (s_confirming || s_incompatible);}
 bool ui_menu_apps_back(void)
 {
     if(!ui_menu_apps_modal_active())return false;
-    if(!s_deleting)close_confirmation();
+    if(s_incompatible)close_incompatible(NULL);
+    else if(!s_deleting)close_confirmation();
     return true;
 }
 static void notify(int id,const void *data)

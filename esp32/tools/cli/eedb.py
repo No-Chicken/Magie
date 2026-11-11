@@ -11,6 +11,7 @@
     python tools/cli/eedb.py key short|double|long|down|up [--power]
     python tools/cli/eedb.py pad a right [--lx 0 --ly 0 --hold 120] | pad off
     python tools/cli/eedb.py motion AX AY AZ | motion off
+    python tools/cli/eedb.py mic record --seconds 5 -o out.wav [--features out.csv] [--gain 24]
     python tools/cli/eedb.py keypad                       # 键盘当手柄（方向键/WASD、J=A、Enter=START）
     python tools/cli/eedb.py apps list | launch APP_ID | stop | remove APP_ID
     python tools/cli/eedb.py install path/to/app.trpkg    # 点"应用大厅 → 添加"，再走 USB 安装
@@ -201,6 +202,11 @@ def main():
     p.add_argument('--lt', type=int, default=0); p.add_argument('--rt', type=int, default=0)
     p.add_argument('--hold', type=int, default=0, help='按住多少毫秒后松开；0 表示保持（链路空闲 2 s 自动松开）')
     p = sub.add_parser('motion'); p.add_argument('values', nargs='+')
+    p = sub.add_parser('mic').add_subparsers(dest='action', required=True).add_parser('record')
+    p.add_argument('--seconds', type=int, required=True)
+    p.add_argument('-o', '--output', type=Path, required=True)
+    p.add_argument('--features', type=Path)
+    p.add_argument('--gain', type=int)
     p = sub.add_parser('apps'); p.add_argument('action', choices=('list', 'launch', 'stop', 'remove')); p.add_argument('app_id', nargs='?')
     sub.add_parser('keypad')
     p = sub.add_parser('install'); p.add_argument('package', type=Path)
@@ -228,6 +234,10 @@ def main():
             emit(args, {'path': path, 'width': w, 'height': h}, f'{path}  {w}x{h}')
         elif c == 'ui':
             emit(args, bridge.json(proto.UI_TREE, bytes([max(1, min(64, args.max))])) if args.what == 'tree' else bridge.json(proto.UI_PAGE))
+        elif c == 'mic':
+            from mic_record import export
+            info = export(bridge, args.seconds, args.output, args.features, args.gain)
+            emit(args, info, f"{args.output}  {args.seconds} s  {info['gain_db']} dB  丢失 {info['overrun_count']} 帧")
         elif c == 'tap':
             bridge.tap(args.x, args.y, args.hold)
             emit(args, {'ok': True}, 'ok')
