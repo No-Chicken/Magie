@@ -49,7 +49,9 @@ def load_profile(*,enable_aot=False,pin=None,source_lock=None,runtime_patches=No
     if (type(profile.get('schema')) is not int or profile['schema']!=1 or profile.get('aot_format')!=5
             or profile.get('runtime_abi_revision')!=1):raise ValueError('unsupported SDK pin or runtime ABI')
     if lock.get('schema')!=1 or lock.get('aot_format_version')!=5:raise ValueError('unsupported source lock')
-    if hex_value(profile.get('source_lock_sha256'),32)!=watched[Path(source_lock).resolve()]:
+    # 锁文件是文本：按 LF 换行计算摘要，Windows 下 CRLF 签出也得到相同结果。
+    lock_lf=Path(source_lock).resolve().read_bytes().replace(b'\r\n',b'\n')
+    if hex_value(profile.get('source_lock_sha256'),32)!=sha(lock_lf):
         raise ValueError('source lock differs from SDK pin')
     for name in ('wamr','llvm'):
         if hex_value(lock[name]['commit'],20)!=profile.get(name+'_commit'):raise ValueError('source commits differ from SDK pin')

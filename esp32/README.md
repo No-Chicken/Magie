@@ -1,6 +1,6 @@
 # Magie 固件（ESP32-S31 V2）
 
-466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB 固件升级与素材传输。两块板共用产品 UI 与服务，差异只在板级配置与芯片目标。
+466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB 固件升级与素材传输。板级差异集中在 BSP 和 `boards/eebadge_s31_v2/board.h`。设备只运行 AOT 应用。
 
 版本以文件为准，不在文档里抄数字：固件 [`VERSION`](VERSION)、运行时 `tinyrt/VERSION`、SDK `tinyrt-sdk/VERSION`；变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 

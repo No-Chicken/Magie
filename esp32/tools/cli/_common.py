@@ -17,7 +17,7 @@ SDK = ESP32 / 'tinyrt-sdk'
 if str(INTERNAL) not in sys.path:
     sys.path.insert(0, str(INTERNAL))
 
-# 目标板 -> 独立构建目录。首次配置（含 S31 的 AOT 信任参数）见 docs/boards/s31-v2.md。
+# 目标板 -> 独立构建目录。首次配置见 docs/boards/s31-v2.md。
 TARGETS = {'s31': ('esp32s31', 'build-s31-v2')}
 IDF_PYTHON = Path('C:/Espressif/tools/python/v6.1/venv/Scripts/python.exe')
 

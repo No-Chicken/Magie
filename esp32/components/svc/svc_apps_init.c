@@ -33,7 +33,15 @@ static uint64_t perf_clock(void *ctx) { (void)ctx;return (uint64_t)esp_timer_get
 #endif
 static void app_debug_log(void *ctx,const char *id,const char *text,uint32_t length) {
     (void)ctx;
-    ESP_LOGI("app","%s: %.*s",id,(int)length,text);
+    /* 控制字符换成 '?'，应用不能伪造日志行或 EEDB 帧。core 已限制 ≤128 字节。 */
+    char line[129];
+    uint32_t n = length < sizeof(line) - 1 ? length : sizeof(line) - 1;
+    for (uint32_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)text[i];
+        line[i] = (c < 0x20 || c == 0x7f) ? '?' : (char)c;
+    }
+    line[n] = '\0';
+    ESP_LOGI("app","%s: %s",id,line);
 }
 static uint32_t app_random(void *ctx) {
     (void)ctx;

@@ -165,8 +165,19 @@ esp_err_t svc_time_set(const struct tm *in)
     return ESP_OK;
 }
 
-/* SVC_TIME_TZ selects UTC+8 without daylight-saving transitions. */
-int svc_time_utc_offset_minutes(void) { return 8*60; }
+/* 由当前 TZ（SVC_TIME_TZ）换算 UTC 偏移，改时区时无需同步修改这里。 */
+int svc_time_utc_offset_minutes(void)
+{
+    time_t now = time(NULL);
+    struct tm local, utc;
+    localtime_r(&now, &local);
+    gmtime_r(&now, &utc);
+    int minutes = (local.tm_hour - utc.tm_hour) * 60 + (local.tm_min - utc.tm_min);
+    int days = local.tm_yday - utc.tm_yday;
+    if (days > 1) days = -1;       /* 跨年时 tm_yday 在 0 和 364/365 之间跳变 */
+    else if (days < -1) days = 1;
+    return minutes + days * 24 * 60;
+}
 
 bool svc_time_is_valid(void)
 {
