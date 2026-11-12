@@ -1,10 +1,8 @@
 # EEDB：吧唧 USB 调试桥
 
-EEDB 是 Magie 的 USB 调试桥，让电脑通过一根 USB 线操作吧唧，类似 Android 的 adb：点击和滑动屏幕任意位置、按键、注入手柄与姿态、截屏、读取界面控件、启停与卸载应用。人可以手敲命令，AI 和测试脚本可以拿 `--json` 结构化结果做"看屏幕 → 操作 → 再看"的闭环。
+EEDB 是 Magie 的 USB 调试桥，让电脑通过一根 USB 线操作吧唧，类似 Android 的 adb：点击和滑动屏幕任意位置、按键、注入手柄与姿态、截屏、读取界面控件、启停与卸载应用。人可以手敲命令，脚本可以拿 `--json` 结构化结果做"看屏幕 → 操作 → 再看"的闭环。
 
 **EEDB 只存在于开发固件里。** 发布固件不编译这段代码，不是"有但关着"。
-
-配图由 [img/eedb/gen_figs.py](img/eedb/gen_figs.py) 生成。
 
 ![总体结构](img/eedb/fig1-architecture.png)
 
@@ -25,7 +23,6 @@ EEDB 是 Magie 的 USB 调试桥，让电脑通过一根 USB 线操作吧唧，�
 - 顶层 CMake 在 `CONFIG_MAGIE_EEDB` 打开、却没有 `-DMAGIE_DEV=ON` 时直接报错，发布目录不可能编进 EEDB。
 - `flash_all.py` / `ota.py` 推送前读镜像版本号：不带 `--dev` 时拒绝 `-dev` 镜像，带 `--dev` 时拒绝发布镜像。
 - 设备 INFO JSON 带 `"eedb":true`，手机端与 `ota.py --info` 能识别开发设备。
-- 工具测试 `tools/tests/test_eedb_proto.py` 检查发布默认配置里没有打开 EEDB。
 
 只支持 S31 V2。
 
@@ -74,7 +71,7 @@ python tools/cli/eedb.py tap 233 400             # 点一下
 - 控件树里菜单卡和应用封面多为纯图标；文字常挂在全屏容器上，定位时结合截图。
 - 开发固件也能这样无人值守升级：导航到"固件升级"页，再运行 `python tools/cli/ota.py --dev --transport usb`。
 
-### 给 AI / 脚本用
+### 给脚本用
 
 ```powershell
 python tools/cli/eedb.py --json ui tree
@@ -179,6 +176,6 @@ JSON 中 `start_ms` 为首个采样对应的设备毫秒时间。`playback`、`s
 | 虚拟触摸、截屏、控件树、DEV 角标 | `components/ui/ui_debug.c` |
 | 按键注入 | `components/bsp_magie/bsp_button.c`（`bsp_button_inject()`，仅开发固件声明） |
 | USB 共享读取 | `components/svc/svc_ota_usb.c`（`svc_ota_usb_ingest()`） |
-| PC 工具与测试 | `tools/cli/eedb.py`、`tools/internal/eedb_proto.py`、`tools/tests/test_eedb_proto.py`、`tests/host/eedb/` |
+| PC 工具 | `tools/cli/eedb.py`、`tools/internal/eedb_proto.py` |
 
-改帧格式或命令表时同步 `svc_eedb_frame.c` 与 `eedb_proto.py`，并更新两边共用的测试向量和本文第 5 节。
+改帧格式或命令表时同步 `svc_eedb_frame.c` 与 `eedb_proto.py`，并更新本文第 5 节。

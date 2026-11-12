@@ -42,7 +42,6 @@ ASSET_DELETE,Delete,删除,削除,삭제
 ASSET_DELETE_FAILED,Delete failed,删除失败,削除失敗,삭제 실패
 ASSET_NONE,No assets stored,未存入素材,素材未保存,저장된 리소스 없음
 MENU_POMODORO,Pomodoro,番茄钟,ポモドーロ,집중 타이머
-MENU_CODEX_USAGE,Codex Usage,Codex 额度,Codex 使用量,Codex 사용량
 MENU_DEMO,Demo data,演示数据,デモデータ,예시 데이터
 MENU_REFRESH,Refresh,刷新,更新,새로 고침
 MENU_SAVE,Save,保存,保存,저장
@@ -57,9 +56,6 @@ POMODORO_LONG_BREAK,Long break,长休息,長い休憩,긴 휴식
 POMODORO_SESSION,Session %u / 4,第 %u / 4 轮,セッション %u / 4,세션 %u / 4
 POMODORO_DURATION,Set duration,调整时间,時間設定,시간 설정
 POMODORO_EDIT_HINT,Minutes : seconds (1-5999 s),分钟 : 秒（1-5999 秒）,分 : 秒（1-5999 秒）,분 : 초 (1-5999초)
-CODEX_SESSION,Current window,当前时段,現在の時間枠,현재 구간
-CODEX_WEEKLY,Weekly,本周,週間,이번 주
-CODEX_TODAY_TOKENS,Today tokens,今日令牌,今日のトークン,오늘 토큰
 WEATHER_HUMIDITY,Humidity,湿度,湿度,습도
 WEATHER_SUNNY,Sunny,晴,晴れ,맑음
 WEATHER_PARTLY_CLOUDY,Partly cloudy,晴间多云,晴れ時々曇り,구름 조금

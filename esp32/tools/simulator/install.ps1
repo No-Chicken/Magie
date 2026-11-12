@@ -20,18 +20,4 @@ foreach ($setting in @('LV_FONT_MONTSERRAT_18','LV_FONT_MONTSERRAT_28','LV_FONT_
 $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'build-magie.ps1'))
 $template = $template.Replace('__MAGIE_TOOLS__', $PSScriptRoot.Replace("'", "''"))
 [IO.File]::WriteAllText((Join-Path $simRoot 'build-magie.ps1'), $template, [Text.UTF8Encoding]::new($false))
-$guide = Join-Path $simRoot 'AGENTS.md'
-if(-not (Test-Path -LiteralPath $guide)) {
-    $instructions = @"
-# Magie Windows UI simulator
-
-Read the shared source guide: $PSScriptRoot\README.md
-Read firmware constraints: $PSScriptRoot\..\..\AGENTS.md
-
-UI source is linked directly from Magie/esp32/components/ui through Magie.props. Do not make UI copies here. Edit shared UI, then use .\build-magie.ps1 -Capture for headless 466x466 screenshots in Output\Screenshots\zh (BMP + PNG). Use -Language en or ja to check translations. The existing build.ps1 is user-owned; preserve it.
-
-All hardware services are stubs. No flashing, OTA or BLE occurs. Do not claim desktop success is board validation. The source guide describes input keys, synchronization and stub boundaries. Default to headless capture during automated work; launch a visible window only when requested.
-"@
-    [IO.File]::WriteAllText($guide, $instructions, [Text.UTF8Encoding]::new($false))
-}
 Write-Host "Magie source link installed: $propsPath"

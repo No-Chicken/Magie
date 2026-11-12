@@ -241,7 +241,7 @@ static void pointer_cb(lv_event_t *e)
                 break;
             }
             /* Once horizontal/downward intent is clear, never reinterpret this
-             * press as Back. Codex retains its own horizontal pointer route. */
+             * press as Back. */
             if ((dx >= 12 && dx > abs((int)dy)) || dy >= 12) {
                 s_swipe_tracking = false;
             } else if (dy <= -48 && -dy > dx * 2) {

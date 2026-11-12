@@ -152,6 +152,6 @@ UI 只通过 `app_bridge` 与 `app` 打交道，**不 include 任何 `app` / `ta
 
 菜单内的新界面实现 `ui_menu_view_t`，加入 [ui_menu_views.h](pages/menu/views/ui_menu_views.h) 与菜单 model，由 Host 导航。
 
-## 测试
+## 仿真
 
-[tests/host](../../tests/host/README.md) 用真实 LVGL、软件输入与截图跑主机回归，服务独立目标链接真实产品源文件，平台依赖使用可控替身；Windows 仿真见 [tools/simulator](../../tools/simulator/README.md)，平台替身只放在仿真目录，生产页面不加 Windows 条件分支。主机测试不能替代板上 BLE、帧率、触摸和堆内存验证。
+Windows 仿真见 [tools/simulator](../../tools/simulator/README.md)，平台替身只放在仿真目录，生产页面不加 Windows 条件分支。仿真不能替代板上 BLE、帧率、触摸和堆内存验证。

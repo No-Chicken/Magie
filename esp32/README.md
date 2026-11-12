@@ -14,11 +14,11 @@
 | UI 层 API、页面规范与硬性限制 | [components/ui/README.md](components/ui/README.md) |
 | BLE 传输协议 | [components/ble_ota/BLE_PROTOCOL.md](components/ble_ota/BLE_PROTOCOL.md) |
 | pogo 外设协议（手柄等）、外设开发要求 | [components/acc_proto/PROTOCOL.md](components/acc_proto/PROTOCOL.md) |
-| USB 调试桥 EEDB（开发固件，点屏、按键、截屏、控件树，给 AI / 自动化测试用） | [tools/docs/EEDB.md](tools/docs/EEDB.md) |
+| USB 调试桥 EEDB（开发固件，点屏、按键、截屏、控件树，供脚本自动化使用） | [tools/docs/EEDB.md](tools/docs/EEDB.md) |
 | 素材目录 / bank 格式 | [components/asset_store/README.md](components/asset_store/README.md)、[components/gif_player/README.md](components/gif_player/README.md) |
 | 应用大厅、应用安装 | [tools/docs/APPS_TESTING.md](tools/docs/APPS_TESTING.md)；AOT profile 与构建变量见 [components/svc/TINYRT_PROFILE.md](components/svc/TINYRT_PROFILE.md) |
 | BLE / USB 双通道与容量 | [tools/docs/OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md) |
-| 主机测试 / Windows 仿真 | [tests/host/README.md](tests/host/README.md)、[tools/simulator/README.md](tools/simulator/README.md) |
+| Windows 仿真 | [tools/simulator/README.md](tools/simulator/README.md) |
 
 ## 目录结构
 
@@ -35,8 +35,7 @@
 | `components/acc_proto/` | pogo 外设协议库（纯 C，不依赖 IDF，外设固件可直接拷走）；`svc_accessory` 驱动它 |
 | `components/tinyrt_*` | TinyRT 运行时（子模块 `tinyrt/`）的 IDF 适配 |
 | `partitions/`、`sdkconfig.defaults*`、`sdkconfig.dev` | Flash 布局、芯片配置、开发固件配置 |
-| `tools/` | 日常脚本（`tools/cli/`）及其实现、生成器、测试、仿真 |
-| `tests/host/` | 产品级主机回归 |
+| `tools/` | 日常脚本（`tools/cli/`）及其实现、生成器、仿真 |
 
 ## 架构
 
@@ -141,9 +140,8 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 - **命名**：`bsp_*` 板级 API；`svc_*` 服务；`app_*` / `task_*` 业务层；`ui_page_*` / `ui_menu_*` 页面；`lv_lib_*` 自研 LVGL 工具库（不用裸 `lv_`，避免误认作官方 API）。
 - **不写预留代码**：没有调用方的接口、开关和通道不进主线；需要时再加，删掉的东西查 Git 历史。
 - **开发选项**：EEDB USB 调试桥（`CONFIG_MAGIE_EEDB`）只编进开发固件，见 [tools/docs/EEDB.md](tools/docs/EEDB.md)；`CONFIG_TINYRT_PERFORMANCE`（性能计数）默认关闭。产品构建两者都不含。
-- **文档**：说明当前行为与约束，不写过程记录。计划、实验与验收报告放本地 `docs/superpowers/`、`docs/plans/`、`docs/reports/`（已忽略），结论落到代码注释或本文档。
+- **文档**：说明当前行为与约束，不写过程记录，结论落到代码注释或本文档。
 - **i18n**：唯一数据源是 [strings.csv](components/ui/i18n/strings.csv)，构建时生成 `common/lv_i18n.h/.c`（不提交）；改词条后 18/24/28/36/48 五个字号的 CJK 字体子集须同批重新生成，步骤见 [tools/codegen/generate_ui_fonts.ps1](tools/codegen/generate_ui_fonts.ps1)。
-- **测试**：改 UI / 服务后运行 `tests\host\run.cmd`；Python 工具测试 `python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"`。主机测试通过不代表板上验证完成。
 
 ## 待办
 

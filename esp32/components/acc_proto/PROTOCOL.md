@@ -11,7 +11,7 @@
 | `acc_device_session.h/.c` | **外设侧**状态机（吧唧固件不编译它，只有主机测试覆盖） |
 | `acc_host_session.h/.c` | 吧唧侧状态机 |
 
-没有外设硬件时，可以用 USB-UART 转接板和 [tools/dev/acc_emulator.py](../../tools/dev/acc_emulator.py) 模拟手柄。配图由 [img/gen_figs.py](img/gen_figs.py) 生成。
+没有外设硬件时，可以用 USB-UART 转接板和 [tools/dev/acc_emulator.py](../../tools/dev/acc_emulator.py) 模拟手柄。
 
 ## 1. 原则
 
@@ -66,8 +66,6 @@ UART 参数：**115200 波特，8N1，无流控**，不协商波特率。
 | 同上，UART 线上 | `03 01 01 02 16 02 01 01 02 01 01 04 01 0F F3 01 01 01 0B 07 44 49 59 20 50 61 64 9E 95 00` |
 | WELCOME 内帧（status=0，minor=0，session=1） | `01 02 00 04 00 00 01 00 39 AC` |
 | 同上，UART 线上 | `03 01 02 02 04 01 02 01 03 39 AC 00` |
-
-`tests/host/acc_proto/test_acc_proto.c` 与 `tools/tests/test_acc_proto.py` 校验同一组字节。
 
 ## 4. L3 报文
 

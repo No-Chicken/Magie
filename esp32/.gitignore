@@ -35,15 +35,6 @@ __pycache__/
 /*.bat
 /*.sh
 
-CLAUDE.md
-AGENTS.md
-/.claude
-/.codex
-# AI 生成的计划与验证报告只留本地；docs/boards 等正式文档正常提交。
-/docs/superpowers/
-/docs/plans/
-/docs/bugs/
-/docs/reports/
 # Local TinyRT bench config (contains machine-specific paths).
 /sdkconfig.tinyrt
 /sdkconfig.tinyrt.old

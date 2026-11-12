@@ -9,7 +9,7 @@
 | [esp32](esp32/README.md) | 固件：板级驱动、产品服务、LVGL 界面、素材、OTA 与 TinyRT 集成 |
 | [esp32/tinyrt](https://github.com/No-Chicken/tinyrt) | 子模块：应用包、原子包库、应用生命周期、WAMR、ABI / 协议契约 |
 | [esp32/tinyrt-sdk](https://github.com/No-Chicken/tinyrt-sdk) | 子模块：应用模板、编译、预览、打包、BLE 客户端及示例应用 |
-| [docs](docs/) | 跨仓的素材测试夹具、数据手册、设计源文件 |
+| [docs](docs/) | 数据手册、设计源文件 |
 
 版本以文件为准：固件 `esp32/VERSION`、运行时 `esp32/tinyrt/VERSION`、SDK `esp32/tinyrt-sdk/VERSION`，示例应用版本见各自 `app.json`。
 
@@ -40,7 +40,7 @@ python esp32/tinyrt/scripts/fetch_wamr.py
 - **AOT 与芯片绑定**：S31 使用 RISC-V，安装时校验目标和 AOT 世代；安装后用 `selected_backend=2`、`fallback_reason=0` 核对后端。桌面预览使用解释器，其耗时不代表设备帧率。
 - **固件与应用的校验不同**：固件 OTA 用工程私钥签名，设备验签；应用包不校验来源，设备只检查包结构、完整性、ABI、权限和 AOT 兼容性，安装由 BLE 配对和屏幕确认把关。
 - **普通 OTA 不改分区表**：只写备用应用槽。跨布局迁移需要备份与数据搬移；`factory.bin` 是会覆盖整机数据的初始化镜像。布局见 [esp32/README.md](esp32/README.md#flash-分区)。
-- **不提交的东西**：签名私钥、设备备份、配对 PIN、构建缓存。AI 方案在对话中确认，过程计划与验证报告不在工作区留存；现有忽略规则防止误提交。
+- **不提交的东西**：签名私钥、设备备份、配对 PIN、构建缓存。
 
 ## 命名与兼容性
 
@@ -56,4 +56,4 @@ python esp32/tinyrt/scripts/fetch_wamr.py
 | `EEAS` | Flash 素材目录 |
 | `EEGF` | 图片与动画 bank |
 
-安装器、测试和素材来源记录统一使用当前命名。SDK 的 Windows 编译器使用稳定的相对源码诊断路径，并在 provenance 中记录处理前后的文件摘要；既有 AOT 兼容标识与协议格式保持不变。Git 历史保留原文。
+安装器统一使用当前命名。SDK 的 Windows 编译器使用稳定的相对源码诊断路径，并在 provenance 中记录处理前后的文件摘要；既有 AOT 兼容标识与协议格式保持不变。Git 历史保留原文。

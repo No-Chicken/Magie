@@ -47,9 +47,7 @@ python tools/cli/assets.py push cat.gif --name cat
 | `codegen/` | 构建期生成器（版本、TinyRT AOT profile，由 `components/svc/CMakeLists.txt` 调用）、仿真封面、字库生成 |
 | `dev/` | `idf.cmd`：ESP-IDF 构建入口（激活 EIM、UTF-8）；`serial_capture.ps1`：复位并抓启动日志；`acc_emulator.py`：经 3.3V USB-UART 模拟 pogo 手柄（`--port COMx keys|script`） |
 | `docs/` | 应用安装、OTA 通道、EEDB 说明 |
-| `tests/` | 主机单元测试：`python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"` |
-| `../tests/host/` | 统一主机测试：`tests\host\run.cmd` |
 | `simulator/` | Windows 桌面仿真替身 |
 
 改 `components/ble_ota/include/ble_ota.h` 的协议常量时，同步改 `internal/ble_ota_proto.py`。
-改 `components/acc_proto` 的帧或报文布局时，同步改 `internal/acc_proto.py`，两边测试共用的测试向量一起更新。
+改 `components/acc_proto` 的帧或报文布局时，同步改 `internal/acc_proto.py`。

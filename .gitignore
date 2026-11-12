@@ -1,9 +1,3 @@
 /tmp
 
-# AI 生成的计划、设计草稿和验证报告不在工作区留存；忽略规则防止误提交。
-# docs/ 下的协议、数据手册和设计源文件是正式文档，正常提交。
-/docs/superpowers/
-/docs/plans/
-/docs/reports/
-/.superpowers/
 /output
