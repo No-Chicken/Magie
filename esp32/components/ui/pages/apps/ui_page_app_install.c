@@ -153,9 +153,6 @@ static void poll(lv_timer_t *timer)
     lv_obj_set_style_bg_color(s_action, lv_color_hex(success ? 0x389bff : 0x70362c), 0);
     bool progress = !s_open_failed && !failed && (receiving || success);
     if (progress) {
-        lv_obj_align(s_title,LV_ALIGN_TOP_MID,0,186);
-        lv_obj_align(s_bar,LV_ALIGN_TOP_MID,0,233);
-        lv_obj_align(s_value,LV_ALIGN_TOP_MID,0,252);
         lv_obj_remove_flag(s_bar,LV_OBJ_FLAG_HIDDEN);
         unsigned percent=status.total ? (unsigned)((uint64_t)status.received*100/status.total) : 0;
         if (percent > 100) percent=100;
@@ -167,7 +164,7 @@ static void poll(lv_timer_t *timer)
             lv_label_set_text_fmt(s_value,"%06lu",(unsigned long)connection.passkey);
         else lv_label_set_text(s_value,"");
     }
-    lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,pairing ? 306 : can_repair ? 282 : (receiving || success) ? 286 : 322);
+    lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,pairing ? 306 : can_repair ? 282 : 322);
     bool two_buttons = can_repair && !pairing;
     lv_obj_set_size(s_action,140,56);
     lv_obj_align(s_action,LV_ALIGN_BOTTOM_MID,two_buttons ? -78 : 0,-64);
@@ -190,7 +187,6 @@ static void build(lv_obj_t *screen)
     s_repair_pending=false;
     memset(&s_previous,0,sizeof(s_previous)); s_last_activity=lv_tick_get();
     ui_transfer_widgets_t w=ui_transfer_layout_create(screen,action);
-    lv_obj_set_width(w.detail,360);
     s_icon=w.icon;s_title=w.state;s_value=w.value;s_bar=w.bar;s_detail=w.detail;s_action=w.action;
 
     s_angle=0;s_spinning=s_searching=false;

@@ -9,6 +9,7 @@
 #include "svc_power.h"
 #include "svc_ota.h"
 #include "svc_apps.h"
+#include "svc_apps_mic.h"
 #include "svc_assets.h"
 #include "gif_player.h"
 #include "bsp_display.h"
@@ -196,3 +197,10 @@ const svc_device_info_t *svc_device_info_get(void)
 
 esp_err_t svc_apps_pairing_close(void) {return ESP_OK;}
 esp_err_t svc_apps_pairing_begin(bool replace) {(void)replace;return ESP_OK;}
+
+void svc_apps_brightness_poll(void) {}
+bool svc_apps_screen_idle_allowed(int battery_pct, bool powered) { (void)battery_pct; (void)powered; return true; }
+bool svc_apps_mic_requested(void) { return false; }
+void svc_apps_mic_indicator_visible(void) {}
+void svc_apps_mic_screen_block(bool blocked) { (void)blocked; }
+void svc_apps_mic_force_close(void) {}
