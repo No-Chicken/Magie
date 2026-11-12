@@ -46,8 +46,6 @@ EEGF 字节一致性样本使用固定压缩流；采用 zlib-ng 的环境可能
 
 `ui_tests`、`asset_picker_tests` 的源文件显式依赖生成的 `common/lv_i18n.h`：插入词条会改变枚举编号，这条依赖保证翻译表与使用方同批重编。
 
-`ui/render_transfer_previews.ps1` 把测试截图拼成 `build/host-tests/transfer_preview.png`，画面状态来自测试桩，不是设备实传照片。
-
 不覆盖：BLE 栈与 Flash 实际写入、真实并发时序、触摸抖动、硬件刷新性能、ESP 堆与断电恢复。截图是 466×466 方形 framebuffer，圆形可视边界需上板确认。主机通过不等于板上 BLE、时序或帧率已验证。
 
 ## 添加测试

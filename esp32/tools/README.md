@@ -36,7 +36,7 @@ python tools/cli/assets.py push cat.gif --name cat
 
 ## 依赖
 
-蓝牙需要 `bleak`，USB 需要 `pyserial`；素材编码需要 Pillow 与 NumPy（当前 Python 没有时自动改用 ESP-IDF 的 Python）；烧录用 ESP-IDF Python 里的 esptool。应用打包需要 zig；S31 默认用 [SDK 内置编译器](../tinyrt-sdk/tools/toolchains/esp32s31/windows-x64/README.md)，SDK 核验编译器摘要。
+蓝牙需要 `bleak`，USB 需要 `pyserial`；素材编码需要 Pillow 与 NumPy（当前 Python 没有时自动改用 ESP-IDF 的 Python）；烧录用 ESP-IDF Python 里的 esptool。应用 C 源码编译为 Wasm 需要本机 Zig 0.13 或兼容 Clang；将 Wasm 编译为 S31 AOT 默认使用 [SDK 内置 wamrc](../tinyrt-sdk/tools/toolchains/esp32s31/windows-x64/README.md)，SDK 核验其摘要。
 
 ## 目录
 

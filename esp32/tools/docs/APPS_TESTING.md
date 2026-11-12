@@ -59,7 +59,7 @@ python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.sky-hop
 ```
 
-`list` 只显示健康应用。`info` 的 `selected_backend=2` 表示 AOT，`1` 表示 Wasm；带 AOT 却回退 Wasm 时，`fallback_reason` 为 1（禁用）、2（目标不同）或 3（格式 / compat 不同），界面应显示「兼容模式，性能降低」。安装成功不等于选择了 AOT，要查询确认。
+`list` 只显示健康应用。当前 S31 要求 `info` 的 `selected_backend=2`（AOT）、`fallback_reason=0`；缺少 AOT、目标或兼容世代不匹配时拒绝运行。协议保留其他后端和回退原因字段供通用宿主诊断。安装成功后仍需查询实际后端。
 
 手机和第三方客户端的协议见 [BLE 协议](../../components/ble_ota/BLE_PROTOCOL.md) 与 [包规格](../../tinyrt/specs/package.md#ble-协商合同)，可复用 [SDK 客户端](../../tinyrt-sdk/protocol/client.py) 的校验逻辑。
 
@@ -85,7 +85,7 @@ python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --a
 |---|---|
 | 包库 | 分区大小见 [固件 README](../../README.md#flash-分区)，含两个 4 KiB 目录扇区；最多 16 项，无单独单包上限，以 4 KiB 对齐的连续区间分配，不自动整理 |
 | 更新 | 写入并校验另一段连续空闲区后再提交目录，旧包保留到提交成功 |
-| 应用状态 | 独立 64 KiB NVS，按 app ID 隔离，每应用 16 个 i32，更新保留，卸载清除 |
+| 应用状态 | 独立 64 KiB NVS，按 app ID 隔离；Level 1～3 为 16 个 i32，Level 4 为 24 个 i32 和 2 KiB 二进制存档；更新保留，卸载清除 |
 | 文件 | 没有通用文件系统；`asset_read` 只读当前包的 resources，每次最多 4096 字节 |
 
 KV 变化先留在实例 RAM，普通保存按全局五秒合并，正常退出强制提交，故障实例丢弃未保存的 RAM。详见 [host-protection](../../tinyrt/specs/host-protection.md)。
