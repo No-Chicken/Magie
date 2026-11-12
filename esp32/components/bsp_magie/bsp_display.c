@@ -14,7 +14,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_co5300.h"
-#if CONFIG_EEBADGE_TOUCH_CST820
+#if CONFIG_MAGIE_TOUCH_CST820
 #include "esp_lcd_touch_cst816s.h"
 #endif
 #include "esp_lv_adapter.h"
@@ -136,7 +136,7 @@ static void probe_report(void *unused)
     }
 }
 #endif
-#if CONFIG_EEBADGE_HAS_TOUCH
+#if CONFIG_MAGIE_HAS_TOUCH
 static esp_lcd_touch_handle_t  s_tp_handle = NULL;
 static lv_indev_t             *s_indev = NULL;
 #endif
@@ -261,7 +261,7 @@ static esp_err_t bsp_panel_init(void)
     return ESP_OK;
 }
 
-#if CONFIG_EEBADGE_HAS_TOUCH
+#if CONFIG_MAGIE_HAS_TOUCH
 /* ---- 触摸（挂在共用 I2C 上的电容控制器） ---- */
 static esp_err_t bsp_touch_init(void)
 {
@@ -273,7 +273,7 @@ static esp_err_t bsp_touch_init(void)
         .rst_gpio_num = BOARD_LCD_TOUCH_RST,
         /* INT 引脚启用中断通知模式；GPIO_NUM_NC 选择轮询。
            控制器读取由适配器处理，ISR 仅通知触摸事件。 */
-#if CONFIG_EEBADGE_TOUCH_POLLING
+#if CONFIG_MAGIE_TOUCH_POLLING
         .int_gpio_num = GPIO_NUM_NC,
 #else
         .int_gpio_num = BOARD_LCD_TOUCH_INT,
@@ -288,11 +288,11 @@ static esp_err_t bsp_touch_init(void)
     };
     esp_lcd_panel_io_handle_t tp_io_handle = NULL;
 
-#if CONFIG_EEBADGE_TOUCH_CST820
+#if CONFIG_MAGIE_TOUCH_CST820
     /* CST820 的寄存器与 CST816 系列兼容。 */
     esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_CST816S_CONFIG();
 #else
-#error "EEBADGE_HAS_TOUCH is set but no touch controller flag is selected"
+#error "MAGIE_HAS_TOUCH is set but no touch controller flag is selected"
 #endif
     tp_io_config.scl_speed_hz = BOARD_I2C_CLK_SPEED_HZ;
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(bsp_priv_i2c_bus(), &tp_io_config, &tp_io_handle),
@@ -300,7 +300,7 @@ static esp_err_t bsp_touch_init(void)
 
     return esp_lcd_touch_new_i2c_cst816s(tp_io_handle, &tp_cfg, &s_tp_handle);
 }
-#endif /* CONFIG_EEBADGE_HAS_TOUCH */
+#endif /* CONFIG_MAGIE_HAS_TOUCH */
 
 /* ---- LVGL 性能监视卡的摆放 ---- */
 #if CONFIG_LV_USE_PERF_MONITOR
@@ -423,7 +423,7 @@ lv_display_t *bsp_display_start(void)
     /* 直接渲染为面板所需的大端 RGB565，避免 flush 阶段整缓冲字节交换。 */
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
 
-#if CONFIG_EEBADGE_HAS_TOUCH
+#if CONFIG_MAGIE_HAS_TOUCH
     if (bsp_touch_init() != ESP_OK) {
         ESP_LOGE(TAG, "touch init failed");
         return NULL;

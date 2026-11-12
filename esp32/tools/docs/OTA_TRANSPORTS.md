@@ -12,16 +12,16 @@
 # 设置中的配对窗口已打开；首次输入屏幕六位码
 python tools/cli/ota.py --transport ble --info --pair
 # 回到固件升级页：默认 auto，识别到支持协议的 USB 设备就走 USB，否则 BLE
-python tools/cli/ota.py build-s31-v2/eebadge.bin
-python tools/cli/ota.py build-s31-v2/eebadge.bin --transport usb --port COM12
-python tools/cli/ota.py build-s31-v2/eebadge.bin --transport ble --address AA:BB:CC:DD:EE:FF
+python tools/cli/ota.py build-s31-v2/magie.bin
+python tools/cli/ota.py build-s31-v2/magie.bin --transport usb --port COM12
+python tools/cli/ota.py build-s31-v2/magie.bin --transport ble --address AA:BB:CC:DD:EE:FF
 # 图片传输页
 python tools/cli/assets.py push photo.png --transport usb --port COM12
 # 应用大厅 → 添加（包需匹配目标板）
 python tools/cli/app.py path/to/app.trpkg --transport usb --port COM12
 ```
 
-S31 客户版镜像位于 `build-s31-v2/eebadge.bin`。auto 根据 VID/PID 和设备 INFO 协议响应识别；多台设备用 `--port` 或 `--address` 指定。开始发送后失败不会自动切到另一介质。普通日志可与 USB 协议共存，但串口不能被监视器占用。
+S31 客户版镜像位于 `build-s31-v2/magie.bin`。auto 根据 VID/PID 和设备 INFO 协议响应识别；多台设备用 `--port` 或 `--address` 指定。开始发送后失败不会自动切到另一介质。普通日志可与 USB 协议共存，但串口不能被监视器占用。
 
 接收页一直等待，传输会话连续 45 秒没有成功请求才中止。USB 半帧超时只丢弃未完成的帧，不清空已提交进度，发送端可按原 session 和 offset 重试。USB 连续断开且无数据达 1 秒才清理会话。固件成功后 5 秒自动重启；镜像不完整或验签失败不切换启动槽。
 

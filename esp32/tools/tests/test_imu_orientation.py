@@ -13,7 +13,7 @@ class ImuOrientationTests(unittest.TestCase):
         cc = os.environ.get("TINYRT_CC")
         if not cc:
             self.skipTest("set TINYRT_CC to a C compiler")
-        source = (ROOT / "components/bsp_eebadge/bsp_imu.c").read_text(encoding="utf-8")
+        source = (ROOT / "components/bsp_magie/bsp_imu.c").read_text(encoding="utf-8")
         start = source.index("esp_err_t bsp_imu_read(bsp_imu_data_t *out)")
         end = source.index("\n#else", start)
         harness = r'''

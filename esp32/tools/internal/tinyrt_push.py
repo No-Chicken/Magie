@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compatibility entry point for the SDK's EEBadge BLE installer."""
+"""Compatibility entry point for the SDK's Magie BLE installer."""
 import importlib.util
 from pathlib import Path
 _entry=Path(__file__).resolve().parents[2]/'tinyrt-sdk/tools/ble_install.py'

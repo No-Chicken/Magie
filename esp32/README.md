@@ -1,6 +1,6 @@
 # Magie 固件（ESP32-S31 V2）
 
-466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB 固件升级与素材传输。板级差异集中在 BSP 和 `boards/eebadge_s31_v2/board.h`。设备只运行 AOT 应用。
+466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB 固件升级与素材传输。板级差异集中在 BSP 和 `boards/magie_s31_v2/board.h`。设备只运行 AOT 应用。
 
 版本以文件为准，不在文档里抄数字：固件 [`VERSION`](VERSION)、运行时 `tinyrt/VERSION`、SDK `tinyrt-sdk/VERSION`；变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -25,7 +25,7 @@
 | 路径 | 职责 |
 |---|---|
 | `main/` | 开机顺序（`app_main`），只做编排 |
-| `components/bsp_eebadge/` | 板级支持包：每个外设一个 `bsp_<part>.c/.h`；`boards/<board>/board.h` 放引脚与装配的器件 |
+| `components/bsp_magie/` | 板级支持包：每个外设一个 `bsp_<part>.c/.h`；`boards/<board>/board.h` 放引脚与装配的器件 |
 | `components/svc/` | 业务服务：设置（NVS）、电源策略、时间、素材、OTA、TinyRT 应用服务 |
 | `components/app/` | 采集任务（IMU、PMIC、按键），把硬件数据推给 UI |
 | `components/app_bridge/` | `app` 与 `ui` 之间的叶子层：事件总线、最新值快照、应用帧交换 |
@@ -46,12 +46,12 @@ ui ───────┐                  app（采集任务）
   ▼
 svc（持有设置与业务状态，不依赖 LVGL）
   ▼
-bsp_eebadge（稳定 API）── boards/<board>/board.h（引脚、器件）
+bsp_magie（稳定 API）── boards/<board>/board.h（引脚、器件）
   ▼
 Kconfig 板型选择 · sdkconfig.defaults.<target> · partitions/*.csv
 ```
 
-铁律：**bsp_eebadge 公共 API 之上的代码不知道芯片型号、PSRAM 大小或引脚号。** 依赖保持无环；新增依赖边前先确认画出的箭头图仍然无环。
+铁律：**bsp_magie 公共 API 之上的代码不知道芯片型号、PSRAM 大小或引脚号。** 依赖保持无环；新增依赖边前先确认画出的箭头图仍然无环。
 
 ### 分层职责
 
@@ -83,14 +83,14 @@ LVGL 不是线程安全的。数据流向 UI 时按**谁决定时机**选择通�
 
 ## 构建与烧录
 
-环境：ESP-IDF 6.1（Windows 用 EIM 安装）。[tools/dev/idf.cmd](tools/dev/idf.cmd) 激活 EIM 环境、保持 UTF-8 控制台，再把参数交给 `idf.py`；EIM 不在默认位置时设置 `EEBADGE_IDF_PROFILE`。
+环境：ESP-IDF 6.1（Windows 用 EIM 安装）。[tools/dev/idf.cmd](tools/dev/idf.cmd) 激活 EIM 环境、保持 UTF-8 控制台，再把参数交给 `idf.py`；EIM 不在默认位置时设置 `MAGIE_IDF_PROFILE`。
 
 ```powershell
 cd esp32
 # 首次配置客户版
 tools\dev\idf.cmd -B build-s31-v2 -DIDF_TARGET=esp32s31 -DSDKCONFIG=build-s31-v2/sdkconfig build
 # 首次配置开发版
-tools\dev\idf.cmd -B build-s31-dev -DIDF_TARGET=esp32s31 -DSDKCONFIG=build-s31-dev/sdkconfig -DEEBADGE_DEV=ON build
+tools\dev\idf.cmd -B build-s31-dev -DIDF_TARGET=esp32s31 -DSDKCONFIG=build-s31-dev/sdkconfig -DMAGIE_DEV=ON build
 python tools/cli/flash_all.py --port COM11      # 增量构建 + 串口全烧录（不动素材、应用和配对）
 python tools/cli/ota.py                          # 增量构建 + 自动选择 USB/BLE OTA
 ```
@@ -116,7 +116,7 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 | `nvs` / `otadata` / `phy_init` | 0x9000 / 0xD000 / 0xF000 | 设置与绑定 / OTA 槽选择 / PHY |
 | `ota_0`、`ota_1` | 各 3.5 MiB | 双应用槽 |
 | `storage` | 5 MiB | EEAS 素材目录 + EEGF bank（subtype 写着 spiffs，但不是文件系统） |
-| `app_packages` | 3968 KiB | TinyRT 包库（`EEBADGE_PACKAGE_BYTES` 必须与之一致） |
+| `app_packages` | 3968 KiB | TinyRT 包库（`MAGIE_PACKAGE_BYTES` 必须与之一致） |
 | `app_data` | 64 KiB | 应用私有 KV |
 
 约束（理由写在 CSV 注释里，改之前先读）：`otadata` 必须正好 0x2000；app 分区 64 KiB 对齐且位于前 16 MiB；刻意没有 `factory` 分区；普通 OTA 只写备用槽和启动选择，**不能修改分区表**。增加字体、词条或图片前检查对应目标的签名镜像余量。
@@ -125,10 +125,10 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 **新增外设**
 1. `boards/<board>/board.h` 加引脚和 `BOARD_HAS_<PART>`。
-2. `bsp_<part>.c` + `include/bsp_<part>.h`：挂在 `bsp_priv_i2c_bus()` 上；器件未装配时返回 `ESP_ERR_NOT_SUPPORTED` 而不是编译失败。头文件不暴露引脚、地址或第三方驱动类型，并加入汇总头 `bsp_eebadge.h`。
+2. `bsp_<part>.c` + `include/bsp_<part>.h`：挂在 `bsp_priv_i2c_bus()` 上；器件未装配时返回 `ESP_ERR_NOT_SUPPORTED` 而不是编译失败。头文件不暴露引脚、地址或第三方驱动类型，并加入汇总头 `bsp_magie.h`。
 3. 按上面的分层决定上层接法：设置类加 `svc` API，数据类加 `app` 任务，系统设施什么都不加。
 
-**新增板子**：新建 `boards/<新板>/board.h` → 在 [Kconfig](components/bsp_eebadge/Kconfig) 的板型 choice 加一项并 `select` 触摸驱动 → [board_select.h](components/bsp_eebadge/boards/board_select.h) 加分支 → 布局不同就加分区 CSV。CMake 需要据此选择驱动组件的能力用 Kconfig（如 `EEBADGE_TOUCH_CST820`），其余器件开关用 `board.h` 的 `BOARD_HAS_*`。
+**新增板子**：新建 `boards/<新板>/board.h` → 在 [Kconfig](components/bsp_magie/Kconfig) 的板型 choice 加一项并 `select` 触摸驱动 → [board_select.h](components/bsp_magie/boards/board_select.h) 加分支 → 布局不同就加分区 CSV。CMake 需要据此选择驱动组件的能力用 Kconfig（如 `MAGIE_TOUCH_CST820`），其余器件开关用 `board.h` 的 `BOARD_HAS_*`。
 
 **新增芯片**：`set-target <chip>` 并加 `sdkconfig.defaults.<chip>`（PSRAM / cache / flash）。
 
@@ -140,7 +140,7 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 - **命名**：`bsp_*` 板级 API；`svc_*` 服务；`app_*` / `task_*` 业务层；`ui_page_*` / `ui_menu_*` 页面；`lv_lib_*` 自研 LVGL 工具库（不用裸 `lv_`，避免误认作官方 API）。
 - **不写预留代码**：没有调用方的接口、开关和通道不进主线；需要时再加，删掉的东西查 Git 历史。
-- **开发选项**：EEDB USB 调试桥（`CONFIG_EEBADGE_EEDB`）只编进开发固件，见 [tools/docs/EEDB.md](tools/docs/EEDB.md)；`CONFIG_TINYRT_PERFORMANCE`（性能计数）默认关闭。产品构建两者都不含。
+- **开发选项**：EEDB USB 调试桥（`CONFIG_MAGIE_EEDB`）只编进开发固件，见 [tools/docs/EEDB.md](tools/docs/EEDB.md)；`CONFIG_TINYRT_PERFORMANCE`（性能计数）默认关闭。产品构建两者都不含。
 - **文档**：说明当前行为与约束，不写过程记录。计划、实验与验收报告放本地 `docs/superpowers/`、`docs/plans/`、`docs/reports/`（已忽略），结论落到代码注释或本文档。
 - **i18n**：唯一数据源是 [strings.csv](components/ui/i18n/strings.csv)，构建时生成 `common/lv_i18n.h/.c`（不提交）；改词条后 18/24/28/36/48 五个字号的 CJK 字体子集须同批重新生成，步骤见 [tools/codegen/generate_ui_fonts.ps1](tools/codegen/generate_ui_fonts.ps1)。
 - **测试**：改 UI / 服务后运行 `tests\host\run.cmd`；Python 工具测试 `python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"`。主机测试通过不代表板上验证完成。

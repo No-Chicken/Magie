@@ -6,7 +6,7 @@
       "id": "bi8Au",
       "x": 0,
       "y": 0,
-      "name": "EEBadge / 黑白子应用设计",
+      "name": "Magie / 黑白子应用设计",
       "clip": true,
       "width": 1518,
       "height": 144,
@@ -20,7 +20,7 @@
           "id": "yqdBp",
           "name": "设计标题",
           "fill": "#FFFFFF",
-          "content": "EEBadge  /  黑白 · 轻量 · 统一",
+          "content": "Magie  /  黑白 · 轻量 · 统一",
           "fontFamily": "Noto Sans SC",
           "fontSize": 36,
           "fontWeight": "normal"
@@ -1391,7 +1391,7 @@
           "y": 22,
           "name": "总览标题",
           "fill": "#FFFFFF",
-          "content": "EEBadge  /  三款子应用",
+          "content": "Magie  /  三款子应用",
           "fontFamily": "Noto Sans SC",
           "fontSize": 32,
           "fontWeight": "normal"

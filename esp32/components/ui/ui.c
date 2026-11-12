@@ -305,7 +305,7 @@ void ui_init(void)
     lv_lib_pm_register(&ui_page_app_install);
 
     lv_timer_create(ui_poll_timer, 50, NULL);
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
     ui_debug_init();
 #endif
 

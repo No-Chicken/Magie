@@ -85,7 +85,7 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
  */
 bool bsp_button_is_pressed(bsp_button_id_t id);
 
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 /* 仅开发固件：EEDB 调试桥模拟按住 / 松开，叠加在物理电平上。 */
 void bsp_button_inject(bsp_button_id_t id, bool pressed);
 #endif

@@ -1,4 +1,4 @@
-# EEBadge — COMMON defaults (target-agnostic).
+# Magie — COMMON defaults (target-agnostic).
 # Chip / PSRAM / flash / cache live in sdkconfig.defaults.<target>.
 # Flash-size-specific partition layout is selected there too.
 

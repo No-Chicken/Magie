@@ -9,7 +9,7 @@
 #include "sdkconfig.h"
 
 /* 开发固件带 EEDB 调试桥，手机端与 ota.py 据此识别。 */
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 #define INFO_EEDB ",\"eedb\":true"
 #else
 #define INFO_EEDB ""

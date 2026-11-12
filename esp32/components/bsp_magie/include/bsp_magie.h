@@ -1,5 +1,5 @@
 /*
- * EEBadge 的 BSP
+ * Magie 的 BSP
  *
  * 自己写的板级支持包。板上所有外设都归它管 —— 屏幕（CO5300 AMOLED 走 QSPI +
  * LVGL adapter）、电容触摸、IMU、RTC、音频 codec、PMIC、用户按键 —— 每个都用
@@ -12,7 +12,7 @@
  * include "bsp_pmic.h"，就不会顺带把 LVGL 拖进自己的翻译单元。
  *
  * 这里是稳定的、与具体板子无关的 API。引脚、尺寸、装了哪些控制器都在选中的板型
- * 配置里（components/bsp_eebadge/boards/<board>/board.h），属于 BSP 实现的私有
+ * 配置里（components/bsp_magie/boards/<board>/board.h），属于 BSP 实现的私有
  * 信息 —— BSP 之上的调用方绝不该依赖它们。
  */
 #pragma once

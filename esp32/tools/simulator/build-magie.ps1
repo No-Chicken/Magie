@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $env:PYTHONUTF8='1'
-$sourceTools='__EEBADGE_TOOLS__'
+$sourceTools='__MAGIE_TOOLS__'
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $sourceTools '..\..'))
 $generator=Join-Path $repoRoot 'components\ui\i18n\gen_i18n.py'
 & python $generator (Join-Path $repoRoot 'components\ui\i18n\strings.csv') (Join-Path $repoRoot 'components\ui\common')

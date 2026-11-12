@@ -1,6 +1,6 @@
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
  cmake_minimum_required(VERSION 3.20)
- project(eebadge_apps_tests C)
+ project(magie_apps_tests C)
  enable_testing()
  set(CMAKE_C_STANDARD 11)
 endif()
@@ -13,7 +13,7 @@ function(apps_target target)
  target_include_directories(${target} PRIVATE "${APPS_FAKES}" "${CMAKE_CURRENT_LIST_DIR}/fakes"
   "${APPS_SVC}" "${APPS_SVC}/include" "${APPS_REPO}/tinyrt/runtime/include"
   "${APPS_REPO}/tinyrt/ports/esp-idf" "${APPS_REPO}/components/tinyrt_port/include"
-  "${APPS_REPO}/components/bsp_eebadge/include" "${APPS_REPO}/components/ble_ota/include"
+  "${APPS_REPO}/components/bsp_magie/include" "${APPS_REPO}/components/ble_ota/include"
   "${APPS_REPO}/components/app_bridge/include")
  if(MSVC)
   target_compile_options(${target} PRIVATE /W4 /utf-8 /FIhost_compat.h /Z7 /experimental:c11atomics)

@@ -7,7 +7,7 @@
  * 需要 LVGL 的操作经 app_debug 交给 ui 层执行。
  */
 #include "sdkconfig.h"
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 #include "svc_eedb.h"
 #include "svc_eedb_frame.h"
 

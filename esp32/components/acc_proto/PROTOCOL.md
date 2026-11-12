@@ -206,7 +206,7 @@ ACTIVE 中：
 
 | 层 | 位置 | 职责 |
 |---|---|---|
-| BSP | `components/bsp_eebadge/bsp_acc_port.c` | UART 收发、RX 内部下拉、在位上升沿中断；没有外设口的板返回 NOT_SUPPORTED |
+| BSP | `components/bsp_magie/bsp_acc_port.c` | UART 收发、RX 内部下拉、在位上升沿中断；没有外设口的板返回 NOT_SUPPORTED |
 | 服务 | `components/svc/svc_accessory.c` | 任务驱动 acc_host；手柄状态交给 `svc_apps_gamepad()`；HOME 在子应用运行时走与 KEY1 相同的返回路径 |
 | 应用服务 | `components/svc/svc_apps*.c` | 手柄事件队列：按键变化保序、摇杆合并；切换应用时屏蔽仍按住的键；订阅时补发当前状态 |
 

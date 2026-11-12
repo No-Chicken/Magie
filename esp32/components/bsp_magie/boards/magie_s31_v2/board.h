@@ -1,4 +1,4 @@
-/* EEBadge S31 V2: SCH_Schematic2_2026-10-05, actual circuit nets. */
+/* Magie S31 V2: SCH_Schematic2_2026-10-05, actual circuit nets. */
 #pragma once
 #include "driver/gpio.h"
 #include "driver/i2s_types.h"

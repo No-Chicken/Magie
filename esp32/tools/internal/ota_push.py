@@ -23,19 +23,19 @@ bond. See the security note in ble_ota_proto.py.
 Usage:
     # the device must be sitting on Menu -> Firmware Upgrade,
     # which is what opens the BLE channel
-    python tools/cli/ota.py build/eebadge.bin
+    python tools/cli/ota.py build/magie.bin
 
     # first connection: open Settings -> Bluetooth pairing, pair, then return
     python tools/cli/ota.py --transport ble --info --pair
 
     # a specific device, when more than one badge is in range
-    python tools/cli/ota.py build/eebadge.bin --address AA:BB:CC:DD:EE:FF
+    python tools/cli/ota.py build/magie.bin --address AA:BB:CC:DD:EE:FF
 
     # just look: scan and print what is advertising the OTA service
     python tools/cli/ota.py --scan
 
     # open Firmware Upgrade; USB and BLE wait together
-    python tools/cli/ota.py build/eebadge.bin --transport usb --port COM12
+    python tools/cli/ota.py build/magie.bin --transport usb --port COM12
 """
 import argparse
 import asyncio
@@ -85,11 +85,11 @@ async def push(path: str, address: str | None, chunk_size: int, *, pair: bool = 
         if not ok:
             # 0x1500-0x15ff 是 esp_ota 的错误码段（ESP_ERR_OTA_BASE = 0x1500）。
             # 0x1502 = ESP_ERR_OTA_VALIDATE_FAILED，最常见的原因是传了个没签名的
-            # 镜像（build/eebadge-unsigned.bin 而不是 build/eebadge.bin）。
+            # 镜像（build/magie-unsigned.bin 而不是 build/magie.bin）。
             hint = ""
             if err == 0x1502:
                 hint = ("\n  提示: ESP_ERR_OTA_VALIDATE_FAILED —— 大概传的是"
-                        " eebadge-unsigned.bin，要传签名后的 eebadge.bin")
+                        " magie-unsigned.bin，要传签名后的 magie.bin")
             sys.exit(f"设备拒绝了镜像: err=0x{err:04x} (已收 {received} 字节){hint}")
 
         print(f"镜像已通过校验，{received} 字节，启动分区已切换。")
@@ -158,7 +158,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[1] if "Usage:" in __doc__ else None)
     parser.add_argument("image", nargs="?",
-                        help="签名后的镜像，通常是 build/eebadge.bin")
+                        help="签名后的镜像，通常是 build/magie.bin")
     parser.add_argument("--address",
                         help="设备 BLE 地址，多块板子在场时用")
     parser.add_argument("--pair", action="store_true",

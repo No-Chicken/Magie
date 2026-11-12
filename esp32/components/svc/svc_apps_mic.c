@@ -40,7 +40,7 @@ static bool s_level_ready;
 static const unsigned s_bounds[] = {250,500,750,1000,1250,1500,1750,2000,3000,5000};
 static uint32_t s_hist[11];
 #endif
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 typedef struct {
     int16_t pcm[BLOCK];
     tinyrt_mic_frame_t frame;
@@ -64,7 +64,7 @@ static void take(StaticSemaphore_t *storage, SemaphoreHandle_t *mutex)
 }
 static void lock(void) { take(&s_storage, &s_mutex); }
 static void unlock(void) { xSemaphoreGiveRecursive(s_mutex); }
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 /* USB 读者只争用一次内存复制。控制操作按 mic -> record 的顺序加锁。 */
 static void record_lock(void) { take(&s_record_storage, &s_record_mutex); }
 static void record_unlock(void) { xSemaphoreGiveRecursive(s_record_mutex); }
@@ -157,7 +157,7 @@ static void stop_capture(void)
 static void force_close_locked(void)
 {
     stop_capture();
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
     record_lock();
     ring_clear(&s_record);
     free_fx(&s_record_fx);
@@ -218,7 +218,7 @@ static void sample(const int16_t pcm[BLOCK], uint32_t now)
             s_level_ready = true;
         }
     }
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
     if (s_record.data && s_produced < s_limit) {
         record_block_t b = {.frame=frame, .gain=(uint32_t)s_gain | (uint32_t)flags << 16, .index=s_produced};
         if (s_record_fx) tinyrt_mic_fx_push(s_record_fx, pcm, now, flags, &b.frame);
@@ -363,7 +363,7 @@ bool svc_apps_mic_take_level(int32_t out[3])
     return ready;
 }
 
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 /* 调用者持有采集锁和录音环锁。 */
 static void record_close_locked(void)
 {

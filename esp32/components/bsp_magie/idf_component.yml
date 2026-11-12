@@ -1,4 +1,4 @@
-description: Board Support Package for EEBadge V1 (ESP32-S3) and S31 V2 (ESP32-S31).
+description: Board Support Package for Magie S31 V2 (ESP32-S31).
   Brings up the CO5300 AMOLED panel, CST820 touch and the on-board peripherals.
 version: 1.0.0
 dependencies:

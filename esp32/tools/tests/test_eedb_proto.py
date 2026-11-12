@@ -134,12 +134,12 @@ class ReleaseGuardTests(unittest.TestCase):
     def test_release_defaults_never_enable_eedb(self):
         for path in ROOT.glob('sdkconfig.defaults*'):
             text = path.read_text(encoding='utf-8')
-            self.assertNotRegex(text, r'(?m)^CONFIG_EEBADGE_EEDB=y', path.name)
-        self.assertRegex((ROOT / 'sdkconfig.dev').read_text(encoding='utf-8'), r'(?m)^CONFIG_EEBADGE_EEDB=y')
+            self.assertNotRegex(text, r'(?m)^CONFIG_MAGIE_EEDB=y', path.name)
+        self.assertRegex((ROOT / 'sdkconfig.dev').read_text(encoding='utf-8'), r'(?m)^CONFIG_MAGIE_EEDB=y')
 
     def test_cmake_refuses_eedb_outside_dev_profile(self):
         cmake = (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')
-        self.assertTrue(re.search(r'CONFIG_EEBADGE_EEDB AND NOT EEBADGE_DEV\)\s*\n\s*message\(FATAL_ERROR', cmake))
+        self.assertTrue(re.search(r'CONFIG_MAGIE_EEDB AND NOT MAGIE_DEV\)\s*\n\s*message\(FATAL_ERROR', cmake))
 
 
 if __name__ == '__main__':

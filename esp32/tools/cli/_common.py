@@ -38,7 +38,7 @@ def add_dev(parser):
                         help='开发固件：带 EEDB 调试桥，构建在 build-s31-dev/，版本号带 -dev；只给测试板')
 
 
-# 开发固件只在独立目录构建（-DEEBADGE_DEV=ON 叠加 sdkconfig.dev），发布目录永远不打开调试桥。
+# 开发固件只在独立目录构建（-DMAGIE_DEV=ON 叠加 sdkconfig.dev），发布目录永远不打开调试桥。
 DEV_DIRS = {'s31': 'build-s31-dev'}
 
 
@@ -60,10 +60,10 @@ def idf(args):
 
 
 def configure_dev(target):
-    """首次配置开发目录：加 -DEEBADGE_DEV=ON。"""
+    """首次配置开发目录：加 -DMAGIE_DEV=ON。"""
     directory = build_dir(target, True).name
     if idf(['-B', directory, f'-DIDF_TARGET={TARGETS[target][0]}', f'-DSDKCONFIG={directory}/sdkconfig',
-            '-DEEBADGE_DEV=ON', 'reconfigure']):
+            '-DMAGIE_DEV=ON', 'reconfigure']):
         raise SystemExit('开发目录配置失败。')
 
 
@@ -96,7 +96,7 @@ def build_firmware(target, dev=False):
         if not dev:
             raise SystemExit(f'{directory.name}/ 尚未配置。首次构建参数见 esp32/README.md“构建与烧录”和 docs/boards/s31-v2.md。')
         configure_dev(target)
-    if idf(['-B', directory.name, 'build']):
+    if idf(['-B', directory.name, '-DMAGIE_DEV='+('ON' if dev else 'OFF'), 'build']):
         raise SystemExit('构建失败，未写入设备。')
     check_profile(build_profile(directory), dev, directory.name)
     return directory

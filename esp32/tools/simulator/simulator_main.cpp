@@ -322,7 +322,7 @@ int main(int argc, char **argv)
         lv_display_set_buffers(display,pixels,nullptr,sizeof(pixels),LV_DISPLAY_RENDER_MODE_PARTIAL);
         lv_display_set_flush_cb(display,flush);
     } else {
-        display=lv_windows_create_display(L"EEBadge · Round 466 × 466 · F12 screenshot",466,466,100,false,true);
+        display=lv_windows_create_display(L"Magie · Round 466 × 466 · F12 screenshot",466,466,100,false,true);
         if(!display) return 1;
     }
     if(!display) return 1;

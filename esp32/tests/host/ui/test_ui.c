@@ -855,7 +855,7 @@ int main(void)
     saved_language="invalid"; ui_language_init(); assert(lv_i18n_get_lang()==LV_I18N_LANG_EN);
     saved_language="en";
     assert(ui_language_set((lv_i18n_lang_t)-1)==ESP_ERR_INVALID_ARG);
-    const char *test_filter=getenv("EEBADGE_UI_TEST");
+    const char *test_filter=getenv("MAGIE_UI_TEST");
     bool apps_only=test_filter && !strcmp(test_filter,"apps");
     bool mobile_only=test_filter && !strcmp(test_filter,"mobile");
     bool transfer_only=test_filter && !strcmp(test_filter,"transfer");

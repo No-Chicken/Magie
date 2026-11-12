@@ -16,7 +16,7 @@
 
 static const char *TAG = "svc_settings";
 
-#define SVC_NVS_NAMESPACE        "eebadge"
+#define SVC_NVS_NAMESPACE        "magie"
 #define SVC_NVS_KEY_BRIGHTNESS   "brightness"
 #define SVC_NVS_KEY_VOLUME       "volume"
 #define SVC_NVS_KEY_LANGUAGE     "language"

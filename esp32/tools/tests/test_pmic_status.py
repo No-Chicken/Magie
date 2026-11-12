@@ -26,7 +26,7 @@ def function(source, signature):
 
 class PmicStatusTest(unittest.TestCase):
     def test_vindpm_and_failed_reads_do_not_generate_usb_edges(self):
-        source = (ESP32 / "components/bsp_eebadge/bsp_pmic.cpp").read_text(encoding="utf-8")
+        source = (ESP32 / "components/bsp_magie/bsp_pmic.cpp").read_text(encoding="utf-8")
         build_dir = os.environ.get("PMIC_TEST_BUILD_DIR")
         with nullcontext(build_dir) if build_dir else tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -99,7 +99,7 @@ int main() {
             cpp = folder / "test.cpp"
             cpp.write_text(harness, encoding="utf-8")
             includes = [folder, ESP32 / "managed_components/cube32esp__xpowerslib/src",
-                        ESP32 / "components/bsp_eebadge/include"]
+                        ESP32 / "components/bsp_magie/include"]
             exe = folder / "test.exe"
             compiler = os.environ.get("CXX") or shutil.which("g++")
             if compiler:

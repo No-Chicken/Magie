@@ -1,6 +1,6 @@
 #include "app_debug.h"
 
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 

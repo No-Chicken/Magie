@@ -1,5 +1,5 @@
 /*
- * EEDB 调试桥在 svc 与 ui 之间的接缝，只在开发固件（CONFIG_EEBADGE_EEDB）里存在。
+ * EEDB 调试桥在 svc 与 ui 之间的接缝，只在开发固件（CONFIG_MAGIE_EEDB）里存在。
  *
  * - 触摸注入队列：svc_eedb 按手势时间线写入，ui 的虚拟 pointer indev 每次读取取出一个点。
  * - ui 能力注册：截屏、控件树、页面名都要碰 LVGL，由 ui 在启动时注册，svc 经这里调用，
@@ -9,7 +9,7 @@
 
 #include "sdkconfig.h"
 
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

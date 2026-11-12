@@ -1,6 +1,6 @@
 # EEDB：吧唧 USB 调试桥
 
-EEDB（EEBadge Debug Bridge）让电脑通过一根 USB 线操作吧唧，类似 Android 的 adb：点击和滑动屏幕任意位置、按键、注入手柄与姿态、截屏、读取界面控件、启停与卸载应用。人可以手敲命令，AI 和测试脚本可以拿 `--json` 结构化结果做"看屏幕 → 操作 → 再看"的闭环。
+EEDB 是 Magie 的 USB 调试桥，让电脑通过一根 USB 线操作吧唧，类似 Android 的 adb：点击和滑动屏幕任意位置、按键、注入手柄与姿态、截屏、读取界面控件、启停与卸载应用。人可以手敲命令，AI 和测试脚本可以拿 `--json` 结构化结果做"看屏幕 → 操作 → 再看"的闭环。
 
 **EEDB 只存在于开发固件里。** 发布固件不编译这段代码，不是"有但关着"。
 
@@ -14,15 +14,15 @@ EEDB（EEBadge Debug Bridge）让电脑通过一根 USB 线操作吧唧，类似
 
 | | 发布（默认） | 开发 |
 |---|---|---|
-| 配置 | `sdkconfig.defaults` + `sdkconfig.defaults.esp32s31` | 同上 + [`sdkconfig.dev`](../../sdkconfig.dev)（`CONFIG_EEBADGE_EEDB=y`） |
-| 构建目录 | `build-s31-v2/` | `build-s31-dev/`（CMake 参数 `-DEEBADGE_DEV=ON`） |
-| 版本号 | `0.0.x` | `0.0.x-dev` |
+| 配置 | `sdkconfig.defaults` + `sdkconfig.defaults.esp32s31` | 同上 + [`sdkconfig.dev`](../../sdkconfig.dev)（`CONFIG_MAGIE_EEDB=y`） |
+| 构建目录 | `build-s31-v2/` | `build-s31-dev/`（CMake 参数 `-DMAGIE_DEV=ON`） |
+| 版本号 | `VERSION` 文件中的版本 | 同版本加 `-dev` |
 | 设备上 | 没有 EEDB | 屏幕顶部正中一个小圆点：橙色 = 开发固件，绿色 = 电脑在线 |
 | 烧录 / 升级 | `flash_all.py` / `ota.py` | `flash_all.py --dev` / `ota.py --dev` |
 
 防止开发固件流到用户手里：
 
-- 顶层 CMake 在 `CONFIG_EEBADGE_EEDB` 打开、却没有 `-DEEBADGE_DEV=ON` 时直接报错，发布目录不可能编进 EEDB。
+- 顶层 CMake 在 `CONFIG_MAGIE_EEDB` 打开、却没有 `-DMAGIE_DEV=ON` 时直接报错，发布目录不可能编进 EEDB。
 - `flash_all.py` / `ota.py` 推送前读镜像版本号：不带 `--dev` 时拒绝 `-dev` 镜像，带 `--dev` 时拒绝发布镜像。
 - 设备 INFO JSON 带 `"eedb":true`，手机端与 `ota.py --info` 能识别开发设备。
 - 工具测试 `tools/tests/test_eedb_proto.py` 检查发布默认配置里没有打开 EEDB。
@@ -177,7 +177,7 @@ JSON 中 `start_ms` 为首个采样对应的设备毫秒时间。`playback`、`s
 | 命令分发、注入、截屏缓冲、自动松开 | `components/svc/svc_eedb.c` |
 | svc 与 ui 的接缝（触摸队列、ui 能力注册） | `components/app_bridge/app_debug.c` |
 | 虚拟触摸、截屏、控件树、DEV 角标 | `components/ui/ui_debug.c` |
-| 按键注入 | `components/bsp_eebadge/bsp_button.c`（`bsp_button_inject()`，仅开发固件声明） |
+| 按键注入 | `components/bsp_magie/bsp_button.c`（`bsp_button_inject()`，仅开发固件声明） |
 | USB 共享读取 | `components/svc/svc_ota_usb.c`（`svc_ota_usb_ingest()`） |
 | PC 工具与测试 | `tools/cli/eedb.py`、`tools/internal/eedb_proto.py`、`tools/tests/test_eedb_proto.py`、`tests/host/eedb/` |
 

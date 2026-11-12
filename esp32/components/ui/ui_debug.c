@@ -7,7 +7,7 @@
  * - DEV 角标：系统层顶部一个小圆点，电脑在线时变绿。
  */
 #include "sdkconfig.h"
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 #include "ui_debug.h"
 
 #include <stdatomic.h>

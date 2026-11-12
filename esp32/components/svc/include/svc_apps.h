@@ -61,7 +61,7 @@ bool svc_apps_user_key_owned(void);
  * when a later app subscribes. Buttons held across an app switch stay masked until released. */
 esp_err_t svc_apps_gamepad(uint32_t buttons,int32_t sticks,int32_t triggers_flags);
 /* Queue-to-Guest delivery latency since boot, for bench diagnostics. */
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 /* Development firmware only: replace IMU samples sent to MOTION subscribers (mg, +/-16000). */
 esp_err_t svc_apps_motion_override(bool enabled,int32_t x,int32_t y,int32_t z);
 #endif

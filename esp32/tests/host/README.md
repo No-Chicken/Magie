@@ -42,7 +42,7 @@ EEGF 字节一致性样本使用固定压缩流；采用 zlib-ng 的环境可能
 
 ## 界面回归
 
-`ui_tests` 链接真实 LVGL、页面管理器、`ui.c`、Home / Panel、菜单、应用页、充电与关机页和字体，服务层用替身，用 pointer 与事件入口驱动。截图输出到 `build/ui_tests/*.bmp`；`EEBADGE_UI_TEST=<filter>` 只跑一组。`ui_font_coverage` 检查四语词条与图标的实际字形。
+`ui_tests` 链接真实 LVGL、页面管理器、`ui.c`、Home / Panel、菜单、应用页、充电与关机页和字体，服务层用替身，用 pointer 与事件入口驱动。截图输出到 `build/ui_tests/*.bmp`；`MAGIE_UI_TEST=<filter>` 只跑一组。`ui_font_coverage` 检查四语词条与图标的实际字形。
 
 `ui_tests`、`asset_picker_tests` 的源文件显式依赖生成的 `common/lv_i18n.h`：插入词条会改变枚举编号，这条依赖保证翻译表与使用方同批重编。
 

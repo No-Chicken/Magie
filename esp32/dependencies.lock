@@ -287,6 +287,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/qmi8658
-manifest_hash: 3a1f92994db756ff69e64fb2cb4693cb3dc4656120b75048bdc0e01cfc58aff9
+manifest_hash: 25845f3646923b57a924e0259b2c390d66876490cde9010da06935db90c6e653
 target: esp32s31
 version: 3.0.0

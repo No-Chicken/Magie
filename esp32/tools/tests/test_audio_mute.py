@@ -13,7 +13,7 @@ class AudioMuteTests(unittest.TestCase):
         cc = os.environ.get("TINYRT_CC")
         if not cc:
             self.skipTest("set TINYRT_CC to a C compiler")
-        source = (ROOT / "components/bsp_eebadge/bsp_audio.c").read_text(encoding="utf-8")
+        source = (ROOT / "components/bsp_magie/bsp_audio.c").read_text(encoding="utf-8")
         start = source.index("esp_err_t bsp_audio_set_volume(int volume_percent)")
         end = source.index("\nesp_err_t bsp_audio_set_mic_gain", start)
         harness = r'''

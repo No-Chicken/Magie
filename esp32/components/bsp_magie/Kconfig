@@ -1,15 +1,15 @@
-menu "EEBadge board"
+menu "Magie board"
 
-    config EEBADGE_BOARD_EEBADGE_S31_V2
+    config MAGIE_BOARD_S31_V2
         bool
         default y
         depends on IDF_TARGET_ESP32S31
-        select EEBADGE_HAS_TOUCH
-        select EEBADGE_TOUCH_CST820
-        select EEBADGE_TOUCH_POLLING
+        select MAGIE_HAS_TOUCH
+        select MAGIE_TOUCH_CST820
+        select MAGIE_TOUCH_POLLING
 
     # 能力标志由板型设置，供 BSP 实现使用；实现不直接判断芯片型号。
-    config EEBADGE_HAS_TOUCH
+    config MAGIE_HAS_TOUCH
         bool
         default n
 
@@ -17,11 +17,11 @@ menu "EEBadge board"
     # espressif/esp_lcd_touch_cst816s. That component's ID check must be
     # disabled (see sdkconfig.defaults) because the CST820 does not answer I2C
     # until the first touch event.
-    config EEBADGE_TOUCH_CST820
+    config MAGIE_TOUCH_CST820
         bool
         default n
 
-    config EEBADGE_TOUCH_POLLING
+    config MAGIE_TOUCH_POLLING
         bool
         default n
         help
@@ -36,7 +36,7 @@ menu "EEBadge board"
             bring-up, and a permanent fallback if the INT net is unusable.
 
     # 应用包库分区大小，由根 CMakeLists.txt 传给 TinyRT（TINYRT_STORE_SIZE），须与分区表一致。
-    config EEBADGE_PACKAGE_BYTES
+    config MAGIE_PACKAGE_BYTES
         hex
         default 0x3E0000
 endmenu

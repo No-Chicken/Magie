@@ -140,7 +140,7 @@ void *svc_apps_worker(void *unused) {
                     if (r->session == svc_apps_running_session)
                         svc_apps_event_owner(1, r->x, r->y, 0);
                     break;
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
                 case CMD_MOTION_OVERRIDE:
                     svc_apps_motion_override_enabled = r->length == sizeof(svc_apps_motion_override_mg);
                     if (svc_apps_motion_override_enabled) memcpy(svc_apps_motion_override_mg, r->data, sizeof(svc_apps_motion_override_mg));
@@ -246,7 +246,7 @@ void *svc_apps_worker(void *unused) {
             int32_t sample[7];
             bool accel = legacy_due || (sensor_due && (configured & 1u));
             bool override = false;
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
             if (accel && svc_apps_motion_override_enabled) {
                 override = true;
                 svc_apps_event_owner(7,svc_apps_motion_override_mg[0],svc_apps_motion_override_mg[1],svc_apps_motion_override_mg[2]);
@@ -345,7 +345,7 @@ esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out) {
     return ESP_OK;
 }
 
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 esp_err_t svc_apps_motion_override(bool enabled,int32_t x,int32_t y,int32_t z) {
     if (!svc_apps_queue || x < -16000 || x > 16000 || y < -16000 || y > 16000 || z < -16000 || z > 16000)
         return ESP_ERR_INVALID_ARG;

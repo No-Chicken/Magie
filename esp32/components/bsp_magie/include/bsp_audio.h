@@ -78,7 +78,7 @@ esp_err_t bsp_audio_set_mic_gain(int gain_db);
  * 诊断需要人工听音或外部声音输入，不由默认启动流程调用。
  * ------------------------------------------------------------------------- */
 #include "sdkconfig.h"
-#if CONFIG_EEBADGE_HARDWARE_DIAGNOSTICS
+#if CONFIG_MAGIE_HARDWARE_DIAGNOSTICS
 #define BSP_AUDIO_DIAGNOSTICS 1
 #else
 #define BSP_AUDIO_DIAGNOSTICS 0

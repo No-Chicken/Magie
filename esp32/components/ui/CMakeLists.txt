@@ -77,7 +77,7 @@ idf_component_register(
         "common"
         "pages"
         "fonts"
-    REQUIRES lvgl bsp_eebadge app_bridge svc
+    REQUIRES lvgl bsp_magie app_bridge svc
     # gif_player 被 pages/ui_page_gif.c（播动画）和 common/ui_wallpaper.c（解静态
     # 图，静态图就是 frames=1 的 bank）用到；asset_store 是那两处查「素材在哪个
     # offset」的地方。都不出现在 ui 的任何公开头文件里 —— ui_wallpaper.h 对外只给

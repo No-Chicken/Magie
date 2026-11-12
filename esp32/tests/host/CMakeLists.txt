@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(eebadge_host_tests C CXX)
+project(magie_host_tests C CXX)
 enable_testing()
 set(CMAKE_C_STANDARD 11)
 get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
@@ -8,8 +8,8 @@ set(LV_BUILD_CONF_PATH "${HOST_UI}/lv_conf.h" CACHE PATH "" FORCE)
 set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
-set(EEBADGE_LVGL_SOURCE_DIR "${REPO}/managed_components/lvgl__lvgl" CACHE PATH "Existing LVGL source checkout")
-add_subdirectory("${EEBADGE_LVGL_SOURCE_DIR}" lvgl)
+set(MAGIE_LVGL_SOURCE_DIR "${REPO}/managed_components/lvgl__lvgl" CACHE PATH "Existing LVGL source checkout")
+add_subdirectory("${MAGIE_LVGL_SOURCE_DIR}" lvgl)
 set(UI "${REPO}/components/ui")
 set(HOST_UI "${CMAKE_CURRENT_LIST_DIR}/ui")
 add_executable(startup_anim_tests ${HOST_UI}/test_startup_anim.c ${UI}/common/lv_lib_animation.c)
@@ -39,11 +39,11 @@ add_executable(app_present_tests ${HOST_UI}/test_ui_app_present.c ${UI}/pages/ap
     ${UI}/fonts/font_cjk_28.c ${UI}/fonts/font_cjk_36.c ${UI}/fonts/font_cjk_48.c)
 target_compile_definitions(app_present_tests PRIVATE UI_APP_PRESENT_TEST=1)
 target_include_directories(app_present_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include" ${UI}/pages ${UI}/fonts
-    ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_eebadge/include)
+    ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_magie/include)
 target_link_libraries(app_present_tests PRIVATE lvgl)
 add_executable(app_present_fallback_tests ${HOST_UI}/test_ui_app_present_fallback.c ${UI}/pages/apps/ui_app_present.c)
 target_include_directories(app_present_fallback_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include" ${UI}/pages
-    ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_eebadge/include)
+    ${REPO}/tinyrt/runtime/include ${REPO}/components/bsp_magie/include)
 target_link_libraries(app_present_fallback_tests PRIVATE lvgl)
 # 独立冻结的原渲染器提供像素基准；测试包装仍执行真实 LVGL 绘制。
 add_executable(draw_prefix_tests ${HOST_UI}/test_draw_prefix.c ${HOST_UI}/fixtures/ui_app_draw_reference.c
@@ -63,13 +63,13 @@ endforeach()
 add_executable(power_service_tests ${HOST_UI}/test_power_service.c ${REPO}/components/svc/svc_power.c)
 add_executable(low_power_tests ${HOST_UI}/test_low_power.c ${REPO}/components/svc/svc_power_mode.c)
 target_include_directories(low_power_tests PRIVATE ${REPO}/components/app_bridge/include "${CMAKE_CURRENT_LIST_DIR}/fakes/include"
-    ${REPO}/components/svc/include ${REPO}/components/bsp_eebadge/include
+    ${REPO}/components/svc/include ${REPO}/components/bsp_magie/include
     )
 if(MSVC)
     target_compile_options(low_power_tests PRIVATE /utf-8 /W4 /WX /experimental:c11atomics)
 endif()
 target_include_directories(power_service_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fakes/include"
-    ${REPO}/components/svc/include ${REPO}/components/bsp_eebadge/include)
+    ${REPO}/components/svc/include ${REPO}/components/bsp_magie/include)
 
 add_executable(asset_picker_tests ${HOST_UI}/test_asset_picker.c
     ${UI}/fonts/ui_font_settings60.c
@@ -141,7 +141,7 @@ endif()
 add_test(NAME ota_wire_tests COMMAND ota_wire_tests)
 
 add_executable(settings_tests svc/test_settings.c fakes/src/fake_settings.c "${REPO}/components/svc/svc_settings.c")
-target_include_directories(settings_tests PRIVATE fakes/include "${REPO}/components/svc/include" "${REPO}/components/svc" "${REPO}/components/bsp_eebadge/include")
+target_include_directories(settings_tests PRIVATE fakes/include "${REPO}/components/svc/include" "${REPO}/components/svc" "${REPO}/components/bsp_magie/include")
 target_link_libraries(settings_tests PRIVATE lvgl)
 if(MSVC)
     target_compile_options(settings_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics)
@@ -231,7 +231,7 @@ add_executable(ui_tests
 target_include_directories(ui_tests PRIVATE fakes/include "${CMAKE_CURRENT_BINARY_DIR}/generated"
     ${UI} ${UI}/include ${UI}/common ${UI}/fonts ${UI}/pages ${REPO}/tinyrt/runtime/include
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include
-    ${REPO}/components/bsp_eebadge/include)
+    ${REPO}/components/bsp_magie/include)
 
 target_link_libraries(ui_tests PRIVATE lvgl)
 get_target_property(UI_TEST_SOURCES ui_tests SOURCES)
@@ -244,7 +244,7 @@ add_test(NAME ui_tests COMMAND ui_tests)
 set_tests_properties(ui_tests PROPERTIES WORKING_DIRECTORY "${REPO}" TIMEOUT 120)
 
 add_test(NAME ui_font_coverage COMMAND ui_tests)
-set_tests_properties(ui_font_coverage PROPERTIES ENVIRONMENT "EEBADGE_UI_TEST=fonts" WORKING_DIRECTORY "${REPO}")
+set_tests_properties(ui_font_coverage PROPERTIES ENVIRONMENT "MAGIE_UI_TEST=fonts" WORKING_DIRECTORY "${REPO}")
 add_subdirectory(svc/apps)
 include("${CMAKE_CURRENT_LIST_DIR}/svc/CMakeLists-bsp.txt")
 add_subdirectory(tinyrt_port)

@@ -1,6 +1,6 @@
 # 触摸驱动组件随板型选择，只引入当前板实际需要的驱动。
 set(bsp_touch_reqs "")
-if(CONFIG_EEBADGE_TOUCH_CST820)
+if(CONFIG_MAGIE_TOUCH_CST820)
     # CST820 is register-compatible with the CST816 family.
     list(APPEND bsp_touch_reqs esp_lcd_touch_cst816s)
 endif()
@@ -16,5 +16,5 @@ idf_component_register(
     PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi esp_driver_i2s esp_driver_ledc esp_driver_uart
                   esp_hw_support esp_timer esp_partition spi_flash heap esp_pm
                   # Peripheral drivers. All private: none of their types reach
-                  # include/bsp_eebadge.h, which is the point of the wrappers.
+                  # include/bsp_magie.h, which is the point of the wrappers.
                   qmi8658 pcf8563 esp_codec_dev xpowerslib)

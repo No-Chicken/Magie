@@ -58,7 +58,7 @@ extern tinyrt_app_info_t svc_apps_remote_prepared;
 extern uint32_t svc_apps_remote_deadline;
 extern uint32_t svc_apps_running_session, svc_apps_running_permissions;
 extern bool svc_apps_publish_pending;
-#if CONFIG_EEBADGE_EEDB
+#if CONFIG_MAGIE_EEDB
 extern bool svc_apps_motion_override_enabled;
 extern int32_t svc_apps_motion_override_mg[3];
 #endif

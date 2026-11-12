@@ -14,9 +14,10 @@
 版本以文件为准：固件 `esp32/VERSION`、运行时 `esp32/tinyrt/VERSION`、SDK `esp32/tinyrt-sdk/VERSION`，示例应用版本见各自 `app.json`。
 
 ```powershell
-git clone --branch main --recurse-submodules https://github.com/No-Chicken/EEBadge.git
-cd EEBadge
-# 已有克隆更新依赖：
+git clone --branch main --recurse-submodules https://github.com/No-Chicken/Magie.git
+cd Magie
+# 已有克隆更新远程地址和依赖：
+git remote set-url origin https://github.com/No-Chicken/Magie.git
 git submodule sync --recursive
 git submodule update --init --recursive
 python esp32/tinyrt/scripts/fetch_wamr.py
@@ -40,3 +41,19 @@ python esp32/tinyrt/scripts/fetch_wamr.py
 - **固件与应用的校验不同**：固件 OTA 用工程私钥签名，设备验签；应用包不校验来源，设备只检查包结构、完整性、ABI、权限和 AOT 兼容性，安装由 BLE 配对和屏幕确认把关。
 - **普通 OTA 不改分区表**：只写备用应用槽。跨布局迁移需要备份与数据搬移；`factory.bin` 是会覆盖整机数据的初始化镜像。布局见 [esp32/README.md](esp32/README.md#flash-分区)。
 - **不提交的东西**：签名私钥、设备备份、配对 PIN、构建缓存。AI 方案在对话中确认，过程计划与验证报告不在工作区留存；现有忽略规则防止误提交。
+
+## 命名与兼容性
+
+产品、固件工程和开发工具使用 `Magie` / `magie` / `MAGIE`；通用运行时与 SDK 保留 `tinyrt` 和 `tinyrt-sdk`。系统设置使用 `magie` NVS 命名空间，切换后采用默认设置。
+
+以下名称属于既有协议或数据格式，保留以兼容现有设备、网站、工具及素材：
+
+| 标识 | 用途 |
+|---|---|
+| `EEOT` | USB 固件、素材和应用传输帧 |
+| `EEDB` | 开发固件 USB 调试帧与 `eedb.py` 工具 |
+| `EENV` | BLE/USB 素材传输信封，携带素材名称和类型 |
+| `EEAS` | Flash 素材目录 |
+| `EEGF` | 图片与动画 bank |
+
+源码中的旧产品名只保留在仿真器安装器的旧入口清理/指南迁移规则、旧开发构建缓存的回归夹具，以及 `docs/protocols/fixtures/main-eegf.provenance.json` 的历史素材来源记录中。SDK 固定摘要的 `wamrc.exe` 另含一条原构建环境的诊断路径；保留该二进制以维持编译器摘要及 AOT 兼容性。历史版本记录和 Git 历史保持原文。

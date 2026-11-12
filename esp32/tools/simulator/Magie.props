@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <MagieRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))</MagieRoot>
+    <MagiePython Condition="'$(MagiePython)' == ''">python</MagiePython>
+    <MagieUI>$(MagieRoot)\components\ui</MagieUI>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MagieRoot)\build\simulator;$(MSBuildThisFileDirectory)shims;$(MagieUI);$(MagieUI)\include;$(MagieUI)\common;$(MagieUI)\fonts;$(MagieUI)\pages;$(MagieRoot)\tinyrt\runtime\include;$(MagieRoot)\components\svc\include;$(MagieRoot)\components\app_bridge\include;$(MagieRoot)\components\asset_store\include;$(MagieRoot)\components\gif_player\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+      <DebugInformationFormat>OldStyle</DebugInformationFormat>
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ForcedIncludeFiles>stdlib.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+      <TreatSpecificWarningsAsErrors>4013;%(TreatSpecificWarningsAsErrors)</TreatSpecificWarningsAsErrors>
+    </ClCompile>
+    <Link><LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Remove="LvglWindowsSimulator.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)simulator_main.cpp;$(MSBuildThisFileDirectory)simulator_round_display.cpp;$(MSBuildThisFileDirectory)simulator_stubs.c" />
+    <ClCompile Include="$(MagieRoot)\tinyrt\runtime\gfx\tinyrt_gfx.c" />
+    <ClCompile Include="$(MagieUI)\ui.c;$(MagieUI)\ui_input.c;$(MagieUI)\common\*.c;$(MagieUI)\fonts\*.c;$(MagieUI)\pages\apps\*.c;$(MagieUI)\pages\home\*.c;$(MagieUI)\pages\gif\*.c;$(MagieUI)\pages\system\*.c;$(MagieUI)\pages\menu\*.c;$(MagieUI)\pages\menu\views\ui_menu_views.c;$(MagieUI)\pages\menu\views\ui_menu_apps.c;$(MagieUI)\pages\menu\views\ui_menu_settings.c;$(MagieUI)\pages\menu\views\ui_menu_transfer.c" />
+  </ItemGroup>
+  <Target Name="MagieReplaceDemoEntry" BeforeTargets="BeforeClCompile">
+    <Exec Command="&quot;$(MagiePython)&quot; &quot;$(MSBuildThisFileDirectory)..\codegen\generate_simulator_cover.py&quot; &quot;$(MagieRoot)\tinyrt-sdk\examples\flappy\cover.png&quot; &quot;$(MagieRoot)\build\simulator\simulator_flappy_cover.h&quot;" />
+    <ItemGroup><ClCompile Remove="LvglWindowsSimulator.cpp" /></ItemGroup>
+  </Target>
+</Project>

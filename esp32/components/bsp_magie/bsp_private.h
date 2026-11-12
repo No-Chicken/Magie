@@ -1,5 +1,5 @@
 /*
- * BSP 内部 API。不属于对外接口：只有 components/bsp_eebadge 里的文件可以 include 它。
+ * BSP 内部 API。不属于对外接口：只有 components/bsp_magie 里的文件可以 include 它。
  * 它存在的意义是让各外设封装共用同一条 I2C 总线，而不必把总线句柄暴露给 BSP 之上的
  * 调用方。
  */

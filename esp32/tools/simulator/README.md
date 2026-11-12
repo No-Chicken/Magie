@@ -1,17 +1,17 @@
-# EEBadge Windows 仿真器
+# Magie Windows 仿真器
 
-Windows 工程位于 `<仿真器工程根>`，接入 LVGL 9.5.0。显示区域为直径 466 像素的圆屏：保留 466×466 页面坐标，圆外用暗灰色遮罩覆盖并屏蔽点击，边缘抗锯齿。窗口和截图采用相同边界，不修改固件页面。`EEBadge.props` **直接编译本仓库 `components/ui` 的生产源码、字体与翻译表**，没有需要来回同步的 UI 副本。
+Windows 工程位于 `<仿真器工程根>`，接入 LVGL 9.5.0。显示区域为直径 466 像素的圆屏：保留 466×466 页面坐标，圆外用暗灰色遮罩覆盖并屏蔽点击，边缘抗锯齿。窗口和截图采用相同边界，不修改固件页面。`Magie.props` **直接编译本仓库 `components/ui` 的生产源码、字体与翻译表**，没有需要来回同步的 UI 副本。
 
 ## 使用
 
 ```powershell
 Set-Location "<仿真器工程根>"
-.\build-eebadge.ps1                 # 构建并打开交互窗口
-.\build-eebadge.ps1 -NoRun          # 只构建
-.\build-eebadge.ps1 -Capture        # 无窗口导航检查并截图，默认中文
-.\build-eebadge.ps1 -Capture -Language en
-.\build-eebadge.ps1 -Language zh -StartPage settings  # 直接打开设置交互窗口
-.\build-eebadge.ps1 -Language ko -StartPage language
+.\build-magie.ps1                 # 构建并打开交互窗口
+.\build-magie.ps1 -NoRun          # 只构建
+.\build-magie.ps1 -Capture        # 无窗口导航检查并截图，默认中文
+.\build-magie.ps1 -Capture -Language en
+.\build-magie.ps1 -Language zh -StartPage settings  # 直接打开设置交互窗口
+.\build-magie.ps1 -Language ko -StartPage language
 ```
 
 截图在 `Output\Screenshots\zh`（英文为 `en`）中，包含 `home`、`quick-panel`、`menu`、`settings`、`games`、`bluetooth-ota`、`gallery-gif-empty`，各有 BMP 和 PNG。`connected-waiting` 展示已连接但未发送状态，`receive-waiting` 验证等待超过 120 秒仍保持接收页。
@@ -30,9 +30,9 @@ Set-Location "<仿真器工程根>"
 
 ## 修改页面
 
-直接编辑 `esp32/components/ui`，不要在 Windows 工程里复制或重写页面；用 `build-eebadge.ps1 -Capture` 看截图迭代。桌面编译通过不等同于硬件已验证。
+直接编辑 `esp32/components/ui`，不要在 Windows 工程里复制或重写页面；用 `build-magie.ps1 -Capture` 看截图迭代。桌面编译通过不等同于硬件已验证。
 
-`EEBadge.props` 包含现有页面组的源列表。新增目录/页面时同时检查固件 `components/ui/CMakeLists.txt` 与此属性文件。`build-eebadge.ps1` 使用固件同一生成器从 `strings.csv` 更新 `common/lv_i18n.*`；生成结果不手改。修改 CJK 词条后必须按固件文档更新全部字号子集。
+`Magie.props` 包含现有页面组的源列表。新增目录/页面时同时检查固件 `components/ui/CMakeLists.txt` 与此属性文件。`build-magie.ps1` 使用固件同一生成器从 `strings.csv` 更新 `common/lv_i18n.*`；生成结果不手改。修改 CJK 词条后必须按固件文档更新全部字号子集。
 
 ## 平台替身边界
 
@@ -46,12 +46,12 @@ Set-Location "<仿真器工程根>"
 ## 首次接入/移动仓库
 
 ```powershell
-& "<EEBadge 仓库根>\esp32\tools\simulator\install.ps1" -SimulatorRoot "<仿真器工程根>"
+& "<Magie 仓库根>\esp32\tools\simulator\install.ps1" -SimulatorRoot "<仿真器工程根>"
 ```
 
-此操作给原 `.vcxproj` 增加一条 `EEBadge.props` 导入，启用缺少的字号和 `LV_USE_SNAPSHOT`，生成独立的 `build-eebadge.ps1`。用户原 `build.ps1` 和原 demo 入口文件保留；构建时排除 demo 入口并采用本目录 `simulator_main.cpp`。属性表设置 C11、UTF-8、Windows 宏隔离和对象内嵌调试信息，避免原构建缓存/PDB 服务造成跨环境失败。首次遇到旧缓存链接失败，可执行原 `build.ps1 -Rebuild -NoRun` 重建生成物。
+此操作给原 `.vcxproj` 增加一条 `Magie.props` 导入，启用缺少的字号和 `LV_USE_SNAPSHOT`，生成独立的 `build-magie.ps1`。用户原 `build.ps1` 和原 demo 入口文件保留；构建时排除 demo 入口并采用本目录 `simulator_main.cpp`。属性表设置 C11、UTF-8、Windows 宏隔离和对象内嵌调试信息，避免原构建缓存/PDB 服务造成跨环境失败。首次遇到旧缓存链接失败，可执行原 `build.ps1 -Rebuild -NoRun` 重建生成物。
 
-要求已安装 Python、Pillow、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。封面由 `tools/codegen/generate_simulator_cover.py` 从 `tinyrt-sdk/examples/flappy/cover.png` 自动生成到构建目录，不提交生成数组。若默认 Python 缺少 Pillow，可用 `EEBadgePython` 环境变量指定已安装 Pillow 的解释器。
+要求已安装 Python、Pillow、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。封面由 `tools/codegen/generate_simulator_cover.py` 从 `tinyrt-sdk/examples/flappy/cover.png` 自动生成到构建目录，不提交生成数组。若默认 Python 缺少 Pillow，可用 `MagiePython` 环境变量指定已安装 Pillow 的解释器。
 
 ### Windows 编译注意
 

@@ -32,7 +32,7 @@ esp_err_t nvs_flash_init(void) { return ESP_OK; }
 esp_err_t nvs_flash_erase(void) { CHECK(false); return ESP_FAIL; }
 esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *out)
 {
-    CHECK(!strcmp(name,"eebadge")); (void)mode; *out=1; return open_error;
+    CHECK(!strcmp(name,"magie")); (void)mode; *out=1; return open_error;
 }
 void nvs_close(nvs_handle_t h) { (void)h; }
 esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)

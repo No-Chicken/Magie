@@ -24,7 +24,7 @@ static size_t used;
 static int64_t last_byte,frame_started,disconnected_since;
 static svc_ota_wire_t wire={.channel=SVC_TRANSFER_USB};
 static portMUX_TYPE init_lock=portMUX_INITIALIZER_UNLOCKED;
-#if !CONFIG_EEBADGE_EEDB
+#if !CONFIG_MAGIE_EEDB
 static TaskHandle_t worker;
 #endif
 
@@ -134,7 +134,7 @@ static void ingest_locked(const uint8_t *incoming,int n) {
     svc_transfer_expire();
     svc_ota_wire_expire(&wire);
 }
-#if !CONFIG_EEBADGE_EEDB
+#if !CONFIG_MAGIE_EEDB
 static bool receive_once(void) {
     if(!lock || !atomic_load(&enabled)) return false;
     xSemaphoreTake(lock,portMAX_DELAY);
@@ -153,7 +153,7 @@ bool svc_ota_usb_ingest(const uint8_t *data,int length) {
     xSemaphoreGive(lock);
     return owned;
 }
-#if !CONFIG_EEBADGE_EEDB
+#if !CONFIG_MAGIE_EEDB
 static void receive_task(void *arg) {
     (void)arg;
     for(;;) if(!receive_once()) vTaskDelay(pdMS_TO_TICKS(20));
@@ -177,7 +177,7 @@ esp_err_t svc_ota_usb_start(void) {
     }
     svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
     enabled=true;
-#if !CONFIG_EEBADGE_EEDB
+#if !CONFIG_MAGIE_EEDB
     /* FINISH 同步执行 RSA 验签，沿用 BLE host 已验证的 12 KiB 栈预算。 */
     if(!worker && xTaskCreate(receive_task,"ota_usb",12288,NULL,3,&worker)!=pdPASS) {
         enabled=false;err=ESP_ERR_NO_MEM;

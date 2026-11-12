@@ -6,7 +6,7 @@
     python tools/cli/ota.py                          # 增量构建 S31，自动选择 USB/BLE
     python tools/cli/ota.py --transport ble --info --pair  # 在设置配对页完成首次配对
     python tools/cli/ota.py --transport usb --port COM11
-    python tools/cli/ota.py build/eebadge.bin --address AA:BB:CC:DD:EE:FF
+    python tools/cli/ota.py build/magie.bin --address AA:BB:CC:DD:EE:FF
     python tools/cli/ota.py --scan                   # 只扫描
     python tools/cli/ota.py --info [--transport usb --port COM11]   # 查询版本
     python tools/cli/ota.py --dev                    # 开发固件（EEDB 调试桥，build-s31-dev/）
@@ -25,7 +25,7 @@ def main(argv=None):
     ap.add_argument('image', nargs='?', help='签名固件 .bin；省略时使用 --target 的构建产物')
     _common.add_target(ap)
     _common.add_dev(ap)
-    ap.add_argument('--skip-build', action='store_true', help='不构建，直接推送已有 eebadge.bin')
+    ap.add_argument('--skip-build', action='store_true', help='不构建，直接推送已有 magie.bin')
     ap.add_argument('--transport', choices=('auto', 'ble', 'usb'), default='auto', help='传输通道（默认 auto）')
     ap.add_argument('--port', help='USB 串口；默认按 VID/PID 查找')
     ap.add_argument('--address', help='BLE 地址，多台设备时指定')
@@ -38,7 +38,7 @@ def main(argv=None):
     image = args.image
     if not image and not (args.scan or args.info):
         directory = _common.build_dir(args.target, args.dev) if args.skip_build else _common.build_firmware(args.target, args.dev)
-        image = str(directory / 'eebadge.bin')
+        image = str(directory / 'magie.bin')
     if image:
         _common.check_profile(_common.image_version(image), args.dev, image)
     forwarded = [image] if image else []

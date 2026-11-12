@@ -38,7 +38,7 @@ def fig_architecture():
     c.text((1725, 210), "吧唧固件", F_H)
     c.box(980, 760, 440, 250, C["blue"], "usb_link\n唯一读 USB 的任务\n按魔数分流", F_S)
     c.box(1500, 300, 960, 150, C["green"], "\"EEOT\" → svc_ota_wire\n固件 / 应用 / 素材传输（现有，不变）", F_S)
-    c.box(1500, 560, 960, 220, C["purple"], "\"EEDB\" → svc_eedb\n白名单命令 · 定长校验 · 限速 · 自动松开\n仅开发构建编译（CONFIG_EEBADGE_EEDB）",
+    c.box(1500, 560, 960, 220, C["purple"], "\"EEDB\" → svc_eedb\n白名单命令 · 定长校验 · 限速 · 自动松开\n仅开发构建编译（CONFIG_MAGIE_EEDB）",
           F_S, dashed=True, outline=RED)
     c.arrow((1420, 820), (1496, 380))
     c.arrow((1420, 860), (1496, 670))
@@ -147,7 +147,7 @@ def fig_screencap():
 def fig_security():
     c = Canvas(2600, 1560, "图6  安全层次：发布固件里根本没有这段代码")
     layers = [
-        ("lightred", "① 编译开关", "CONFIG_EEBADGE_EEDB 默认 n；只有开发配置 sdkconfig.dev 打开。发布构建不含任何 EEDB 代码，也就不存在可被打开的后门"),
+        ("lightred", "① 编译开关", "CONFIG_MAGIE_EEDB 默认 n；只有开发配置 sdkconfig.dev 打开。发布构建不含任何 EEDB 代码，也就不存在可被打开的后门"),
         ("pink", "② 构建隔离", "开发固件只出现在 build-s31-dev/；版本号带 -dev 后缀；INFO 报告 eedb=1\nota.py / flash_all.py 默认只推发布镜像，推 -dev 镜像必须显式 --dev"),
         ("orange", "③ 设备可见", "开发固件状态栏常驻 DEV 角标；电脑连上后角标变色。拿到一台机器就能一眼看出能不能被调试"),
         ("yellow", "④ 能力白名单", "只有输入、截屏、界面、应用启停、状态；不读写内存、NVS、配对密钥、Flash，不旁路 OTA 与验签"),
@@ -168,15 +168,15 @@ def fig_build():
     c.box(100, 180, 1150, 1000, C["white"], None)
     c.text((675, 240), "发布（默认）", F_H)
     c.box(160, 320, 1030, 140, C["gray"], "sdkconfig.defaults + .esp32s31", F_S)
-    c.box(160, 520, 1030, 140, C["gray"], "build-s31-v2/  →  eebadge.bin（版本 0.0.x）", F_S)
-    c.box(160, 720, 1030, 140, C["green"], "CONFIG_EEBADGE_EEDB 未定义\nusb_link 只分流 EEOT", F_S)
+    c.box(160, 520, 1030, 140, C["gray"], "build-s31-v2/  →  magie.bin（版本 0.0.x）", F_S)
+    c.box(160, 720, 1030, 140, C["green"], "CONFIG_MAGIE_EEDB 未定义\nusb_link 只分流 EEOT", F_S)
     c.box(160, 920, 1030, 180, C["white"], "flash_all.py / ota.py 默认\n上线、给用户的都是它", F_S)
     for y in (460, 660, 860):
         c.arrow((675, y), (675, y + 56))
     c.box(1350, 180, 1150, 1000, C["white"], None, dashed=True, outline=RED)
     c.text((1925, 240), "开发（显式选择）", F_H, RED)
-    c.box(1410, 320, 1030, 140, C["purple"], "同上 + sdkconfig.dev\n（CONFIG_EEBADGE_EEDB=y）", F_S)
-    c.box(1410, 520, 1030, 140, C["purple"], "build-s31-dev/  →  eebadge.bin（版本 0.0.x-dev）", F_S)
+    c.box(1410, 320, 1030, 140, C["purple"], "同上 + sdkconfig.dev\n（CONFIG_MAGIE_EEDB=y）", F_S)
+    c.box(1410, 520, 1030, 140, C["purple"], "build-s31-dev/  →  magie.bin（版本 0.0.x-dev）", F_S)
     c.box(1410, 720, 1030, 140, C["yellow"], "usb_link 分流 EEOT + EEDB\n状态栏 DEV 角标", F_S)
     c.box(1410, 920, 1030, 180, C["white"], "flash_all.py --dev / ota.py --dev\n电脑：eedb.py 命令可用", F_S)
     for y in (460, 660, 860):
