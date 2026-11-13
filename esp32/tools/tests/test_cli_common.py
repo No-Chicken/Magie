@@ -25,7 +25,7 @@ class CommonTests(unittest.TestCase):
     def test_cached_dev_build_keeps_development_profile(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory=Path(temporary)/'build-s31-dev';directory.mkdir()
-            (directory/'CMakeCache.txt').write_text('EEBADGE_DEV:BOOL=ON\n',encoding='utf-8')
+            (directory/'CMakeCache.txt').write_text('MAGIE_DEV:BOOL=OFF\n',encoding='utf-8')
             def build(arguments):
                 version='0.4.1-dev' if '-DMAGIE_DEV=ON' in arguments else '0.4.1'
                 (directory/'project_description.json').write_text(json.dumps({'project_version':version}),encoding='utf-8')

@@ -56,4 +56,4 @@ python esp32/tinyrt/scripts/fetch_wamr.py
 | `EEAS` | Flash 素材目录 |
 | `EEGF` | 图片与动画 bank |
 
-源码中的旧产品名只保留在仿真器安装器的旧入口清理/指南迁移规则、旧开发构建缓存的回归夹具，以及 `docs/protocols/fixtures/main-eegf.provenance.json` 的历史素材来源记录中。SDK 固定摘要的 `wamrc.exe` 另含一条原构建环境的诊断路径；保留该二进制以维持编译器摘要及 AOT 兼容性。历史版本记录和 Git 历史保持原文。
+安装器、测试和素材来源记录统一使用当前命名。SDK 的 Windows 编译器使用稳定的相对源码诊断路径，并在 provenance 中记录处理前后的文件摘要；既有 AOT 兼容标识与协议格式保持不变。Git 历史保留原文。
