@@ -4,7 +4,7 @@
  * XPowersLib 是个 C++ 模板库，所以这一个编译单元是 C++，对外只导出纯 C 接口。它之上的
  * 任何地方都不需要知道这件事。
  *
- * GPIO45 上的 PMIC_IRQ 已接入（见下面的中断一节）。XPowersLib 的 isXxxIrq() 系列在 0.3.3
+ * PMIC_IRQ 接 GPIO2（见 BOARD_PMIC_IRQ_GPIO 和下面的中断一节）。XPowersLib 的 isXxxIrq() 系列在 0.3.3
  * 下是可用的 —— 它们直接访问 statusRegister[] 数组，不依赖那个有字节序 bug 的
  * getIrqStatus() 返回值。
  *

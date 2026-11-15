@@ -1,8 +1,8 @@
 /*
  * BSP 的 IMU 部分：QMI8658A 六轴加速度计 + 陀螺仪。
  *
- * 只能轮询，不可能中断驱动 —— 这个器件的 INT1/INT2 在这块板子上没有连线
- * （见 BOARD_IMU_INT），根本没有地方挂 ISR。
+ * S31 V2 的 INT2 接 GPIO5（见 BOARD_IMU_INT）。当前驱动通过 I2C 轮询采样；
+ * 中断采集与运动唤醒尚未接入。
  */
 #include "sdkconfig.h"
 
