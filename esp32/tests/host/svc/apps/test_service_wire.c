@@ -12,6 +12,7 @@
 #include "svc_apps_wire.h"
 #endif
 static unsigned checks,failures;
+void svc_power_wake(void){}
 #define CHECK(x) do {checks++;if(!(x)){failures++;fprintf(stderr,"FAIL %u %s\n",__LINE__,#x);}} while(0)
 
 static tinyrt_package_metadata_t fixture;

@@ -13,7 +13,7 @@ idf_component_register(
     PRIV_INCLUDE_DIRS "." "boards"
     REQUIRES esp_lcd esp_lcd_co5300 esp_lvgl_adapter esp_lcd_touch lvgl
              ${bsp_touch_reqs}
-    PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi esp_driver_i2s esp_driver_ledc esp_driver_uart
+    PRIV_REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi esp_driver_i2s esp_driver_ledc esp_driver_uart esp_driver_usb_serial_jtag
                   esp_hw_support esp_timer esp_partition spi_flash heap esp_pm
                   # Peripheral drivers. All private: none of their types reach
                   # include/bsp_magie.h, which is the point of the wrappers.

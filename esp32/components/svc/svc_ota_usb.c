@@ -156,7 +156,8 @@ bool svc_ota_usb_ingest(const uint8_t *data,int length) {
 #if !CONFIG_MAGIE_EEDB
 static void receive_task(void *arg) {
     (void)arg;
-    for(;;) if(!receive_once()) vTaskDelay(pdMS_TO_TICKS(20));
+    /* 通知可先于等待到达；停用后不再周期唤醒。 */
+    for(;;) if(!receive_once()) ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
 }
 #endif
 esp_err_t svc_ota_usb_start(void) {
@@ -184,6 +185,10 @@ esp_err_t svc_ota_usb_start(void) {
     }
 #endif
 done:
+#if !CONFIG_MAGIE_EEDB
+    /* 首次创建与重复启动都唤醒；与 enabled 更新共用接收锁。 */
+    if(err==ESP_OK && enabled && worker) xTaskNotifyGive(worker);
+#endif
     xSemaphoreGive(lock);return err;
 }
 esp_err_t svc_ota_usb_stop(void) {

@@ -144,7 +144,7 @@ APPS_CHANGED,App changed · Select it again,应用已变更，请重新选择,�
 APPS_REMOTE_DELETE,Phone requests deletion,手机请求删除,スマホから削除要求,휴대폰에서 삭제 요청
 APPS_REMOTE_INSTALL,Allow app installation,允许安装应用,アプリのインストールを許可,앱 설치 허용
 APPS_REMOTE_TIMEOUT,Request cancelled,请求已取消,要求がキャンセルされました,요청이 취소되었습니다
-APPS_REMOTE_INSTALL_HINT,Continue transfer on your device,在电脑或手机上继续传输,端末で転送を続けてください,기기에서 전송을 계속하세요
+APPS_REMOTE_INSTALL_HINT,Continue transfer on your device,在手机上继续传输,端末で転送を続けてください,기기에서 전송을 계속하세요
 SETTINGS_INTERACTION,Controls,交互设置,操作設定,조작 설정
 INTERACTION_DOUBLE,Double press,双击按键,ボタンを2回押す,버튼 두 번 누르기
 INTERACTION_LONG,Hold button,长按按键,ボタンを長押し,버튼 길게 누르기
@@ -184,7 +184,7 @@ PAIR_UNBOUND,Not paired,未配对,未登録,등록 안 됨
 PAIR_WAIT,Waiting for pairing,等待配对,登録待ち,페어링 대기
 PAIR_SUCCESS,Pairing complete,配对成功,登録完了,페어링 완료
 PAIR_BEGIN_HINT,"Start pairing, then connect your device",请开启配对，再连接设备,登録を開始して機器を接続,페어링을 시작한 후 기기를 연결하세요
-PAIR_CONNECT_HINT,Connect from your phone,请在手机或电脑连接设备,スマートフォンか PC から接続,휴대폰이나 PC에서 연결하세요
+PAIR_CONNECT_HINT,Connect from your phone,请在手机上连接设备,スマートフォンから接続,휴대폰에서 연결하세요
 PAIR_BOUND_HINT,Pair again to change device,更换设备请重新配对,別の機器は再登録してください,기기를 바꾸려면 다시 페어링하세요
 TRANSFER_RETRY,Retry,重试,再試行,다시 시도
 UPDATE_LOW_BATTERY_TITLE,Low battery,电量不足,充電が必要です,배터리 부족

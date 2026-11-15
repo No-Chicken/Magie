@@ -18,7 +18,8 @@ typedef void (*bsp_acc_port_edge_cb_t)(void *arg);
 
 esp_err_t bsp_acc_port_init(uint32_t baud, bsp_acc_port_edge_cb_t on_rise, void *arg);
 bool bsp_acc_port_rx_high(void);
-/* 打开或关闭 RX 上升沿中断；UART 收发期间必须关闭，否则每个比特都会触发。 */
+/* 等待在位时打开 RX 高电平单次中断及唤醒；收发期间关闭并持防休眠锁。
+ * enable=true 且 RX 为低才释放锁；配置失败保留已有保护并返回错误。 */
 esp_err_t bsp_acc_port_watch(bool enable);
 /* 丢弃已缓冲的接收数据。 */
 esp_err_t bsp_acc_port_flush(void);

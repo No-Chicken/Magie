@@ -35,8 +35,10 @@ static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 static void IRAM_ATTR on_rise(void *arg)
 {
     (void)arg;
+    TaskHandle_t task = s_task;
+    if (!task) return;
     BaseType_t woken = pdFALSE;
-    vTaskNotifyGiveFromISR(s_task, &woken);
+    vTaskNotifyGiveFromISR(task, &woken);
     portYIELD_FROM_ISR(woken);
 }
 
@@ -123,16 +125,20 @@ int32_t svc_accessory_guest_send(uint32_t type, const void *src, uint32_t len)
     return result;
 }
 
-static void phase_changed(acc_host_phase_t from, acc_host_phase_t to)
+static bool phase_changed(acc_host_phase_t from, acc_host_phase_t to)
 {
     if (to == ACC_HOST_ABSENT) {
         (void)bsp_acc_port_watch(true);
         ESP_LOGI(TAG, "absent");
-        return;
+        return true;
     }
     if (from == ACC_HOST_ABSENT) {
         /* 进入收发前关掉边沿中断（否则每个比特都触发），并丢掉未插入时的 break 字节。 */
-        (void)bsp_acc_port_watch(false);
+        esp_err_t err = bsp_acc_port_watch(false);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "UART sleep protection failed: %s", esp_err_to_name(err));
+            return false;
+        }
         (void)bsp_acc_port_flush();
         s_rx.n = 0;
         s_rx.discarding = false;
@@ -145,6 +151,7 @@ static void phase_changed(acc_host_phase_t from, acc_host_phase_t to)
     } else {
         ESP_LOGI(TAG, "waiting for HELLO");
     }
+    return true;
 }
 
 static void accessory_task(void *arg)
@@ -153,15 +160,16 @@ static void accessory_task(void *arg)
 
     /* 开机时外设可能早已插着：先读一次电平，已经为高就直接开始计时。 */
     acc_host_rx_level(&s_host, now_ms(), bsp_acc_port_rx_high());
-    (void)bsp_acc_port_watch(true);
     uint32_t last_tick = now_ms();
     uint8_t buf[64], frame[ACC_FRAME_MAX];
     while (true) {
         acc_host_phase_t before = s_host.phase;
         int n = 0;
         if (before == ACC_HOST_ABSENT) {
-            /* 低电平时只等中断；兜底 1 s 轮询，防止开中断前错过的上升沿。 */
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(s_host.rx_high ? ACC_TICK_MS : 1000));
+            /* 噪声脉冲可能没有触发 phase_changed：每次 ABSENT 等待前重臂，
+               RX 回低也在这里释放在位消抖期间持有的防休眠锁。 */
+            esp_err_t err = bsp_acc_port_watch(true);
+            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(err == ESP_OK && !s_host.rx_high ? 1000 : ACC_TICK_MS));
         } else {
             n = bsp_acc_port_read(buf, sizeof(buf), ACC_TICK_MS);
         }
@@ -183,7 +191,12 @@ static void accessory_task(void *arg)
         if (s_host.phase != ACC_HOST_ACTIVE) inbox.count = 0;
         acc_host_phase_t after = s_host.phase;
         xSemaphoreGive(s_lock);
-        if (after != before) phase_changed(before, after);
+        if (after != before && !phase_changed(before, after)) {
+            /* 未取得 UART 防休眠保护时不进入收发，下一轮重新确认在位。 */
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            s_host.phase = ACC_HOST_ABSENT;
+            xSemaphoreGive(s_lock);
+        }
     }
 }
 

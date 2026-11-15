@@ -21,6 +21,8 @@ esp_err_t bsp_priv_i2c_init(void);
 
 /** @brief 共用的 GPIO ISR 服务（IRAM 标志），只安装一次；可重复调用。 */
 esp_err_t bsp_priv_gpio_isr_init(void);
+/* LVGL 恢复后确认触摸已释放，再重新布防单次唤醒 IRQ。 */
+void bsp_priv_touch_wakeup_rearm(void);
 
 #ifdef __cplusplus
 }

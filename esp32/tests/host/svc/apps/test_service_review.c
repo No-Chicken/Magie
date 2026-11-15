@@ -16,7 +16,8 @@
 #define CHECK(c) do { checks++; if (!(c)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#c); exit(1); } } while (0)
 static int lock_depth;
 static unsigned checks,published,stopped;
-static unsigned input_wakeups;
+static unsigned input_wakeups,power_wakeups;
+void svc_power_wake(void){CHECK(lock_depth==0);power_wakeups++;}
 static int64_t fake_now_us;
 int64_t esp_timer_get_time(void){return fake_now_us;}
 
@@ -67,7 +68,7 @@ static void reset(void){
  svc_apps_publish_pending=false;atomic_store(&svc_apps_key_owned_flag,false);
  query_result=start_result=event_result=stop_result=list_result=TINYRT_OK;list_hook=query_hook=start_hook=event_hook=NULL;
  recovery_begin_result=recovery_finish_result=TINYRT_OK;recovery_is_blocked=false;recovery_started=0;
- memset(&svc_apps_input_queue,0,sizeof(svc_apps_input_queue));input_wakeups=0;
+ memset(&svc_apps_input_queue,0,sizeof(svc_apps_input_queue));input_wakeups=power_wakeups=0;
  memset(&svc_apps_pad_queue,0,sizeof(svc_apps_pad_queue));atomic_store(&svc_apps_pad_subscribed_flag,false);
  memset(catalog,0,sizeof(catalog));catalog[0].app.id=sample;catalog[0].policy.permissions=TINYRT_PERMISSION_DRAW|TINYRT_PERMISSION_INPUT;catalog_count=1;
  svc_apps_manager=(tinyrt_manager_t*)1;
@@ -119,6 +120,17 @@ int main(void){
  extern bool fake_mic_guest_allowed;
  memcpy(sample.app_id,"counter",8);sample.version=1;
  test_launch_refreshes_catalog();
+ reset();svc_apps_desired_session=1;
+ CHECK(svc_apps_desired()==1&&power_wakeups==0);
+ CHECK(svc_apps_session_state(1,SVC_APPS_STARTING,TINYRT_OK)&&power_wakeups==1);
+ CHECK(svc_apps_session_state(1,SVC_APPS_STARTING,TINYRT_OK)&&power_wakeups==1);
+ CHECK(!svc_apps_session_state(2,SVC_APPS_FAILED,TINYRT_IO_ERROR)&&power_wakeups==1);
+ svc_apps_work_frame->count=0;
+ CHECK(svc_apps_publish_current(1,&svc_apps_work_frame)&&power_wakeups==2);
+ CHECK(svc_apps_publish_current(1,&svc_apps_work_frame)&&power_wakeups==2);
+ svc_apps_state(SVC_APPS_FAILED,TINYRT_IO_ERROR);CHECK(power_wakeups==3);
+ svc_apps_state(SVC_APPS_FAILED,TINYRT_IO_ERROR);CHECK(power_wakeups==3);
+ CHECK(svc_apps_next_session()!=0&&power_wakeups==4);
  reset();svc_apps_desired_session=1;
  CHECK(svc_apps_input(2,3,10,10)==ESP_ERR_INVALID_STATE&&input_wakeups==0);
  CHECK(svc_apps_input(1,3,10,10)==ESP_OK&&input_wakeups==1);

@@ -85,6 +85,14 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
  */
 bool bsp_button_is_pressed(bsp_button_id_t id);
 
+/**
+ * @brief 所有键已松开、消抖结束且没有等待双击时为 true。
+ *
+ * 返回单次原子快照；新 GPIO 按压或调试注入会立即清掉就绪状态。初始化前及 IRQ
+ * 不可用时为 false，此时仍保持轮询输入；没有按键的板型始终返回 true。
+ */
+bool bsp_button_sleep_ready(void);
+
 #if CONFIG_MAGIE_EEDB
 /* 仅开发固件：EEDB 调试桥模拟按住 / 松开，叠加在物理电平上。 */
 void bsp_button_inject(bsp_button_id_t id, bool pressed);

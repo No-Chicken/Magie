@@ -3,6 +3,7 @@
 #include "esp_timer.h"
 #include "svc_apps_recovery.h"
 #include "svc_apps_wire.h"
+#include "svc_power.h"
 #include "svc_device_info.h"
 #include <string.h>
 #include <stdlib.h>
@@ -83,6 +84,7 @@ tinyrt_status_t svc_apps_uninstall_request_owner(svc_apps_request_t *r) {
         svc_apps_uninstall_status.result = result;
     }
     xSemaphoreGive(svc_apps_lock);
+    svc_power_wake();
     return result;
 }
 
@@ -229,7 +231,10 @@ tinyrt_status_t svc_apps_mobile_begin_owner(svc_apps_request_t *r,svc_apps_mobil
         svc_apps_mobile_policy.request.permissions = svc_apps_get32(r->data + 72);
     }
     if(e==TINYRT_OK){svc_apps_put16(r->reply,1);r->reply[2]=(uint8_t)kind;r->reply[3]=0;svc_apps_put32(r->reply+4,svc_apps_mobile_policy.request.token);r->reply_length=8;}
-    xSemaphoreGive(svc_apps_lock);return e;
+    xSemaphoreGive(svc_apps_lock);
+    /* UI 轮询在锁屏暂停期间停止；发布请求后先恢复该轮询。 */
+    if(e==TINYRT_OK) svc_power_wake();
+    return e;
 }
 
 tinyrt_status_t svc_apps_mobile_status_owner(svc_apps_request_t *r) {
@@ -247,13 +252,15 @@ tinyrt_status_t svc_apps_mobile_respond_owner(svc_apps_request_t *r) {
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
     tinyrt_status_t e=svc_apps_mobile_decide(&svc_apps_mobile_policy,r->session,r->x!=0,atomic_load(&svc_apps_disconnect_epoch),(uint32_t)(esp_timer_get_time()/1000));
     svc_apps_mobile_request_t m=svc_apps_mobile_policy.request;xSemaphoreGive(svc_apps_lock);
-    if(e!=TINYRT_OK||!r->x)return e;
+    if(e!=TINYRT_OK||!r->x){if(e==TINYRT_OK)svc_power_wake();return e;}
     if(m.kind==SVC_APPS_MOBILE_DELETE)e=svc_apps_uninstall_owner(&m.app);
     else if(svc_apps_receive_grant_remote()!=ESP_OK)e=TINYRT_BUSY;
     else {svc_apps_prepared_permissions_known=m.permissions_known;svc_apps_prepared_permissions=m.permissions;svc_apps_prepared.id=m.app;svc_apps_prepared.package_size=m.package_size;svc_apps_remote_prepared=svc_apps_prepared;svc_apps_remote_grant=true;svc_apps_remote_deadline=(uint32_t)(esp_timer_get_time()/1000)+15000u;svc_apps_have_prepared=true;e=TINYRT_OK;}
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
     if(svc_apps_mobile_policy.request.token==m.token){svc_apps_mobile_policy.request.state=SVC_APPS_MOBILE_DONE;svc_apps_mobile_policy.request.result=e;}
-    xSemaphoreGive(svc_apps_lock);return e;
+    xSemaphoreGive(svc_apps_lock);
+    svc_power_wake();
+    return e;
 }
 
 tinyrt_status_t svc_apps_management_owner(svc_apps_request_t *r) {

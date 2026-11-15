@@ -4,6 +4,7 @@
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_attr.h"
+#include "esp_pm.h"
 #include "freertos/FreeRTOS.h"
 #if BOARD_HAS_ACCESSORY_PORT
 /* 帧最长 66 字节；驱动 TX 不设缓冲，写入直接进硬件 FIFO。 */
@@ -11,11 +12,23 @@
 /* 2 个字符没有新数据就报接收超时，一帧收完约 0.2 ms 内唤醒读取方。 */
 #define ACC_RX_TIMEOUT_SYMBOLS 2
 static bool s_ready;
+/* 只由初始化线程和外设任务操作；ISR 只关闭 IRQ 并通知任务。 */
+static esp_pm_lock_handle_t s_uart_awake;
+static bool s_uart_awake_held;
+static esp_err_t keep_uart_awake(void)
+{
+    if (s_uart_awake_held) return ESP_OK;
+    esp_err_t err = esp_pm_lock_acquire(s_uart_awake);
+    if (err == ESP_OK) s_uart_awake_held = true;
+    return err;
+}
 static bsp_acc_port_edge_cb_t s_on_rise;
 static void *s_arg;
 static void IRAM_ATTR rx_rise_isr(void *arg)
 {
     (void)arg;
+    /* 高电平 IRQ 只报一次，避免外设 TX 空闲时持续进入中断。 */
+    (void)gpio_intr_disable(BOARD_ACC_RX);
     if (s_on_rise) s_on_rise(s_arg);
 }
 #endif
@@ -24,6 +37,15 @@ esp_err_t bsp_acc_port_init(uint32_t baud, bsp_acc_port_edge_cb_t on_rise, void 
 #if BOARD_HAS_ACCESSORY_PORT
     if (s_ready) return ESP_OK;
     if (!on_rise) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = ESP_OK;
+    if (!s_uart_awake)
+        err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "acc_uart", &s_uart_awake);
+    if (err != ESP_OK) return err;
+    err = keep_uart_awake();
+    if (err != ESP_OK) {
+        if (esp_pm_lock_delete(s_uart_awake) == ESP_OK) s_uart_awake = NULL;
+        return err;
+    }
     s_on_rise = on_rise;
     s_arg = arg;
     const uart_config_t config = {
@@ -31,21 +53,25 @@ esp_err_t bsp_acc_port_init(uint32_t baud, bsp_acc_port_edge_cb_t on_rise, void 
         .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    esp_err_t err = uart_driver_install(BOARD_ACC_UART_NUM, ACC_RX_BUFFER, 0, 0, NULL, 0);
-    if (err != ESP_OK) return err;
-    err = uart_param_config(BOARD_ACC_UART_NUM, &config);
+    err = uart_driver_install(BOARD_ACC_UART_NUM, ACC_RX_BUFFER, 0, 0, NULL, 0);
+    bool installed = err == ESP_OK;
+    if (err == ESP_OK) err = uart_param_config(BOARD_ACC_UART_NUM, &config);
     if (err == ESP_OK)
         err = uart_set_pin(BOARD_ACC_UART_NUM, BOARD_ACC_TX, BOARD_ACC_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     if (err == ESP_OK) err = uart_set_rx_timeout(BOARD_ACC_UART_NUM, ACC_RX_TIMEOUT_SYMBOLS);
     /* 板上没有外部下拉：内部下拉同时承担在位检测，所有状态下都保持。
        uart_set_pin 不改 GPIO 矩阵引脚的上下拉，所以放在它之后设置。 */
     if (err == ESP_OK) err = gpio_set_pull_mode(BOARD_ACC_RX, GPIO_PULLDOWN_ONLY);
-    if (err == ESP_OK) err = gpio_set_intr_type(BOARD_ACC_RX, GPIO_INTR_POSEDGE);
+    /* handler_add 会自动开 IRQ；任务句柄尚未建立时保持触发类型禁用。 */
+    if (err == ESP_OK) err = gpio_set_intr_type(BOARD_ACC_RX, GPIO_INTR_DISABLE);
     if (err == ESP_OK) err = gpio_intr_disable(BOARD_ACC_RX);
     if (err == ESP_OK) err = bsp_priv_gpio_isr_init();
     if (err == ESP_OK) err = gpio_isr_handler_add(BOARD_ACC_RX, rx_rise_isr, NULL);
+    if (err == ESP_OK) err = gpio_intr_disable(BOARD_ACC_RX);
     if (err != ESP_OK) {
-        (void)uart_driver_delete(BOARD_ACC_UART_NUM);
+        if (installed) (void)uart_driver_delete(BOARD_ACC_UART_NUM);
+        if (esp_pm_lock_release(s_uart_awake) == ESP_OK) s_uart_awake_held = false;
+        if (!s_uart_awake_held && esp_pm_lock_delete(s_uart_awake) == ESP_OK) s_uart_awake = NULL;
         return err;
     }
     s_ready = true;
@@ -67,7 +93,24 @@ esp_err_t bsp_acc_port_watch(bool enable)
 {
 #if BOARD_HAS_ACCESSORY_PORT
     if (!s_ready) return ESP_ERR_INVALID_STATE;
-    return enable ? gpio_intr_enable(BOARD_ACC_RX) : gpio_intr_disable(BOARD_ACC_RX);
+    /* UART 等待接收时不能自动休眠；先持锁，再修改 IRQ/wakeup 配置。
+       配置或 release 失败都保留锁，不能把未知状态当作安全空闲。 */
+    esp_err_t err = keep_uart_awake();
+    if (err != ESP_OK) return err;
+    err = gpio_intr_disable(BOARD_ACC_RX);
+    if (err != ESP_OK) return err;
+    if (!enable) return gpio_wakeup_disable(BOARD_ACC_RX);
+    /* wakeup 和普通 IRQ 共用 int_type，统一用高电平并由 ISR 单次关闭。 */
+    err = gpio_wakeup_enable(BOARD_ACC_RX, GPIO_INTR_HIGH_LEVEL);
+    if (err == ESP_OK) err = gpio_intr_enable(BOARD_ACC_RX);
+    if (err != ESP_OK) return err;
+    /* 高电平可能仍在在位消抖阶段，必须保留锁；未插入时释放，保持基线省电。
+       读低后刚插入的竞态由仍有效的高电平 wakeup 覆盖。 */
+    if (!gpio_get_level(BOARD_ACC_RX)) {
+        err = esp_pm_lock_release(s_uart_awake);
+        if (err == ESP_OK) s_uart_awake_held = false;
+    }
+    return err;
 #else
     (void)enable;
     return ESP_ERR_NOT_SUPPORTED;

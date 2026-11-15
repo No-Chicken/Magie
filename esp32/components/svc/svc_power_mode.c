@@ -35,3 +35,18 @@ esp_err_t svc_power_low_power_set(bool enabled)
              enabled ? "entered" : "exited", esp_timer_get_time() - started);
     return ESP_OK;
 }
+
+void svc_power_sleep_ready_set(bool ready)
+{
+    bsp_power_sleep_ready_set(ready && svc_power_low_power_get());
+}
+
+void svc_power_wake(void)
+{
+    bsp_power_wake();
+}
+
+bool svc_power_touch_wake_take(void)
+{
+    return bsp_power_touch_wake_take();
+}

@@ -27,6 +27,10 @@ esp_err_t svc_power_init(void);
 esp_err_t svc_power_management_init(void);
 esp_err_t svc_power_low_power_set(bool enabled);
 bool svc_power_low_power_get(void);
+/* LVGL 发布锁屏静止条件；输入或外部事件先唤醒，再更新界面。 */
+void svc_power_sleep_ready_set(bool ready);
+void svc_power_wake(void);
+bool svc_power_touch_wake_take(void);
 
 /** @brief 软件告警与硬件低电保护共用的策略阈值；纯内存读，初始化前也可调用。 */
 int svc_power_battery_warn_percent_get(void);

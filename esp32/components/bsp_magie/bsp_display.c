@@ -7,6 +7,7 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_check.h"
+#include "esp_sleep.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "driver/i2c_master.h"
@@ -26,6 +27,7 @@
 #include "freertos/semphr.h"
 #include "bsp_display.h"
 #include "bsp_private.h"
+#include "bsp_power.h"
 #include "boards/board_select.h"
 #if CONFIG_TINYRT_PERFORMANCE
 #include "esp_timer.h"
@@ -329,12 +331,74 @@ static void bsp_display_place_perf_monitor(lv_display_t *disp)
 }
 #endif /* CONFIG_LV_USE_PERF_MONITOR */
 
+static bool s_touch_wakeup_ready;
+
+static void IRAM_ATTR touch_wakeup_isr(void *arg)
+{
+    (void)arg;
+    /* GPIO wake 与运行 IRQ 共用电平类型；首次通知后屏蔽，释放后重装。 */
+    (void)gpio_intr_disable(BOARD_LCD_TOUCH_INT);
+    bsp_power_touch_wake_from_isr();
+}
+
+static esp_err_t touch_wakeup_init(void)
+{
+    /* 活动时继续轮询坐标；此中断专门保留休眠期间的首次触摸。 */
+    const gpio_config_t config = {
+        .pin_bit_mask = 1ULL << BOARD_LCD_TOUCH_INT,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    esp_err_t err = gpio_config(&config);
+    if (err == ESP_OK) err = bsp_priv_gpio_isr_init();
+    if (err == ESP_OK) err = gpio_isr_handler_add(BOARD_LCD_TOUCH_INT, touch_wakeup_isr, NULL);
+    bool handler_added = err == ESP_OK;
+    if (err == ESP_OK) err = gpio_wakeup_enable(BOARD_LCD_TOUCH_INT, GPIO_INTR_LOW_LEVEL);
+    if (err == ESP_OK) err = esp_sleep_enable_gpio_wakeup();
+    if (err != ESP_OK) {
+        (void)gpio_intr_disable(BOARD_LCD_TOUCH_INT);
+        (void)gpio_wakeup_disable(BOARD_LCD_TOUCH_INT);
+        if (handler_added) (void)gpio_isr_handler_remove(BOARD_LCD_TOUCH_INT);
+    }
+    return err;
+}
+
+void bsp_priv_touch_wakeup_rearm(void)
+{
+    if (!s_touch_wakeup_ready || gpio_get_level(BOARD_LCD_TOUCH_INT) == 0) return;
+    esp_err_t err = gpio_intr_enable(BOARD_LCD_TOUCH_INT);
+    if (err != ESP_OK) {
+        s_touch_wakeup_ready = false;
+        ESP_LOGW(TAG, "touch wake rearm failed, keeping polling: %s", esp_err_to_name(err));
+    }
+}
+
+static esp_err_t display_idle_enter(void *arg)
+{
+    (void)arg;
+    return s_touch_wakeup_ready && bsp_power_sleep_ready() ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+
+static esp_err_t display_idle_exit(void *arg)
+{
+    (void)arg;
+    bsp_power_sleep_ready_set(false);
+    return ESP_OK;
+}
+
 /* ---- 对外 API ---- */
 lv_display_t *bsp_display_start(void)
 {
     esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
     /* 将 tick 唤醒从每秒 1000 次降为 100 次；输入仍保持原轮询周期。 */
     adapter_cfg.tick_period_ms = 10;
+    adapter_cfg.auto_sleep.enable = true;
+    adapter_cfg.auto_sleep.mode = ESP_LV_ADAPTER_AUTO_SLEEP_MODE_PAUSE;
+    adapter_cfg.auto_sleep.idle_timeout_ms = 1000;
+    adapter_cfg.auto_sleep.callbacks.on_enter_sleep = display_idle_enter;
+    adapter_cfg.auto_sleep.callbacks.on_exit_sleep = display_idle_exit;
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
     adapter_cfg.task_core_id = 0;
 #endif
@@ -430,6 +494,11 @@ lv_display_t *bsp_display_start(void)
     }
     const esp_lv_adapter_touch_config_t touch_cfg = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp, s_tp_handle);
     s_indev = esp_lv_adapter_register_touch(&touch_cfg);
+    if (!s_indev) return NULL;
+    esp_err_t wake_err = touch_wakeup_init();
+    s_touch_wakeup_ready = wake_err == ESP_OK;
+    if (wake_err != ESP_OK)
+        ESP_LOGW(TAG, "touch wake unavailable, polling remains active: %s", esp_err_to_name(wake_err));
 #endif
 
     bsp_display_brightness_set(0);

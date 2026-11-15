@@ -43,6 +43,9 @@ esp_err_t svc_settings_lock_timeout_set(int seconds) {
 bool svc_power_low_power_get(void) { return low_power; }
 esp_err_t svc_power_low_power_set(bool enabled) { low_power=enabled; return ESP_OK; }
 esp_err_t svc_power_management_init(void) { return ESP_OK; }
+void svc_power_sleep_ready_set(bool ready) { (void)ready; }
+void svc_power_wake(void) { }
+bool svc_power_touch_wake_take(void) { return false; }
 bool svc_settings_charge_screen_get(void) { return charge_screen; }
 esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
 

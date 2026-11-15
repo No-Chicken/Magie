@@ -9,6 +9,12 @@ static esp_err_t hardware_error;
 static unsigned transitions, events;
 static bool hardware_low;
 esp_err_t bsp_power_management_init(void) { return hardware_error; }
+static bool sleep_ready, touch_pending;
+void bsp_power_sleep_ready_set(bool ready) { sleep_ready=ready; }
+void bsp_power_wake(void) { sleep_ready=false; }
+bool bsp_power_touch_wake_take(void) {
+    bool pending=touch_pending; touch_pending=false; return pending;
+}
 esp_err_t bsp_power_low_power_set(bool low) {
     ++transitions;
     if (hardware_error == ESP_OK) hardware_low = low;
@@ -22,6 +28,9 @@ esp_err_t app_event_post(app_event_id_t id, const void *data, size_t size) {
 int64_t esp_timer_get_time(void) { return 1000; }
 int main(void) {
     CHECK(!svc_power_low_power_get());
+    svc_power_sleep_ready_set(true); CHECK(!sleep_ready);
+    touch_pending=true;
+    CHECK(svc_power_touch_wake_take() && !svc_power_touch_wake_take());
     hardware_error = ESP_FAIL;
     CHECK(svc_power_management_init() == ESP_FAIL);
     CHECK(svc_power_low_power_set(true) == ESP_ERR_INVALID_STATE);
@@ -30,6 +39,8 @@ int main(void) {
     CHECK(svc_power_management_init() == ESP_OK);
     CHECK(svc_power_low_power_set(true) == ESP_OK);
     CHECK(svc_power_low_power_get() && events == 1);
+    svc_power_sleep_ready_set(true); CHECK(sleep_ready);
+    svc_power_wake(); CHECK(!sleep_ready);
     unsigned before = transitions;
     CHECK(svc_power_low_power_set(true) == ESP_OK && transitions == before);
     hardware_error = ESP_FAIL;

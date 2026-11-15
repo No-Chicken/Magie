@@ -29,6 +29,8 @@ size_t svc_device_info_json(char *data,size_t capacity){
 }
 
 static unsigned checks,events,published,stopped,result_queries,uninstalled;
+static unsigned power_wakeups;
+void svc_power_wake(void){power_wakeups++;}
 
 
 static tinyrt_frame_t scratch_frame;
@@ -236,7 +238,11 @@ static void test_remote_prepare_identity(void){
  union { uint64_t align; unsigned char bytes[sizeof(svc_apps_request_t)+128]; } prepare_storage={0}; svc_apps_request_t *prepare=(void*)prepare_storage.bytes;prepare->opcode=0x13;prepare->length=72;
  memcpy(prepare->data,"remote.app",11);svc_apps_put32(prepare->data+32,7);memset(prepare->data+36,0x1a,32);svc_apps_put32(prepare->data+68,1024);
  receive_owned=false;svc_apps_have_prepared=false;svc_apps_remote_grant=false;test_now_us=1000000;
+ unsigned before_wake=power_wakeups;
  CHECK(svc_apps_management_owner(prepare)==TINYRT_OK&&prepare->reply_length==8);
+ CHECK(power_wakeups>before_wake);
+ before_wake=power_wakeups;
+ CHECK(svc_apps_management_owner(prepare)==TINYRT_BUSY&&power_wakeups==before_wake);
  CHECK(!svc_apps_have_prepared&&!svc_apps_remote_grant&&svc_apps_mobile_policy.request.state==SVC_APPS_MOBILE_WAITING);
  uint32_t token=svc_apps_get32(prepare->reply+4);union { uint64_t align; unsigned char bytes[sizeof(svc_apps_request_t)+128]; } accept_storage={0}; svc_apps_request_t *accept=(void*)accept_storage.bytes;accept->session=token;accept->x=1;
  CHECK(svc_apps_mobile_respond_owner(accept)==TINYRT_OK);

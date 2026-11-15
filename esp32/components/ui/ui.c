@@ -23,6 +23,7 @@
 #include "svc_apps.h"
 #include "svc_apps_mic.h"
 #include "svc_settings.h"
+#include "svc_power.h"
 #include "svc_ota.h"
 #include "svc_assets.h"
 #include "bsp_display.h"
@@ -160,12 +161,44 @@ static void ui_apply_charging(void)
     }
 }
 
+static void ui_update_sleep_ready(void)
+{
+    bool ready = ui_page_home_sleep_ready() && !lv_display_get_screen_loading(NULL) &&
+                 !ui_charge_ring_active() && !ui_apps_mobile_dialog_active() &&
+                 !ui_menu_apps_modal_active();
+    if (ready) {
+        svc_ota_status_t ota = {0};
+        svc_assets_status_t assets = {0};
+        svc_apps_receive_status_t receive = {0};
+        svc_apps_connection_t connection = {0};
+        ready = svc_ota_status_get(&ota) == ESP_OK &&
+                svc_assets_status_get(&assets) == ESP_OK &&
+                svc_apps_receive_status_get(&receive) == ESP_OK &&
+                svc_apps_connection_get(&connection) == ESP_OK;
+        if (ready)
+            ready = !ota.connected && !ota.pairing_open && !ota.passkey_visible &&
+                    ota.state != SVC_OTA_STATE_WAITING && ota.state != SVC_OTA_STATE_RECEIVING &&
+                    ota.state != SVC_OTA_STATE_SUCCESS &&
+                    assets.state != SVC_ASSETS_STATE_RECEIVING && !receive.listening &&
+                    receive.state != SVC_APPS_RECEIVE_DATA && receive.state != SVC_APPS_RECEIVE_VERIFYING &&
+                    !connection.connected && !connection.pairing_open && !connection.passkey_visible;
+    }
+    lv_indev_t *input = NULL;
+    while ((input = lv_indev_get_next(input)))
+        if (lv_indev_get_state(input) == LV_INDEV_STATE_PRESSED) ready = false;
+    svc_power_sleep_ready_set(ready);
+}
+
 /* 读最新值快照，喂给面板。 */
 void ui_poll_timer(lv_timer_t *t)
 {
+    if (svc_power_touch_wake_take()) ui_page_home_touch_wake();
+    /* 切页销毁旧 Home 时恢复失败，后续轮询继续重试，避免应用长期停在锁屏模式。 */
+    if (!ui_page_home_is_locked() && svc_power_low_power_get())
+        (void)svc_power_low_power_set(false);
     mic_indicator_poll();
     svc_apps_brightness_poll();
-    if (t) lv_timer_set_period(t, ui_page_home_is_locked() ? 250 : 50);
+    (void)t; /* 唤醒后的输入反馈使用正常的 50 ms 轮询。 */
     app_battery_t batt;
     if (app_snapshot_battery_get(&batt) == ESP_OK) {
         ui_page_home_panel_set_battery(batt.percent);
@@ -175,11 +208,11 @@ void ui_poll_timer(lv_timer_t *t)
 
     /* 切屏时保留 pending，不能吞掉拔线边沿；动画结束后再处理最新状态。
        充电事件引发的 build/destroy 在本定时器的 LVGL 栈上执行。 */
-    if (lv_display_get_screen_loading(NULL)) return;
+    if (lv_display_get_screen_loading(NULL)) { svc_power_sleep_ready_set(false); return; }
     if (!ui_menu_apps_modal_active()) ui_apps_mobile_dialog_poll();
     ui_apply_charging();
     if (!lv_display_get_screen_loading(NULL) && !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active()) ui_page_apps_poll();
-    if (lv_display_get_screen_loading(NULL)) return;
+    if (lv_display_get_screen_loading(NULL)) { svc_power_sleep_ready_set(false); return; }
 
     ui_apply_auto_lock();
 
@@ -198,6 +231,7 @@ void ui_poll_timer(lv_timer_t *t)
             }
         }
     }
+    ui_update_sleep_ready();
 }
 
 static void ui_apply_key(void *key)
@@ -215,6 +249,7 @@ static void on_app_event(void *arg, esp_event_base_t base,
                          int32_t id, void *data)
 {
     (void)arg; (void)base;
+    svc_power_wake();
 
     int notify_id;
     switch ((app_event_id_t)id) {

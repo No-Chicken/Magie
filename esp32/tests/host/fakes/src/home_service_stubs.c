@@ -34,7 +34,19 @@ esp_err_t svc_settings_lock_timeout_set(int seconds) {
 }
 static bool low_power;
 bool svc_power_low_power_get(void) { return low_power; }
-esp_err_t svc_power_low_power_set(bool enabled) { low_power=enabled; return ESP_OK; }
+esp_err_t test_power_mode_error;
+esp_err_t svc_power_low_power_set(bool enabled) {
+    if (test_power_mode_error != ESP_OK) return test_power_mode_error;
+    low_power=enabled; return ESP_OK;
+}
+bool test_power_sleep_ready, test_power_touch_pending;
+void svc_power_sleep_ready_set(bool ready) { test_power_sleep_ready=ready; }
+bool svc_power_touch_wake_take(void) {
+    bool pending=test_power_touch_pending;
+    test_power_touch_pending=false;
+    return pending;
+}
+void svc_power_wake(void) { test_power_sleep_ready=false; }
 bool svc_settings_charge_screen_get(void) { return charge_screen; }
 esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
 

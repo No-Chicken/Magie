@@ -1,14 +1,9 @@
 /*
  * BSP 的用户键部分：SoC 能读到的所有按键。
  *
- * 用一个任务轮询，而不是靠 GPIO 中断驱动。三个理由：对外的回调按约定允许阻塞、允许
- * 用 I2C，这就排除了在 ISR 里跑它，于是中断也只能是去通知这个同一个任务；按键上本来
- * 就有 RC 滤波，没有那种需要中断去吸收的边沿爆发；而且轮询让
- * bsp_button_is_pressed() 是从事件所依据的那份消抖状态回答的，而不是从一次会打架的
- * 裸读。
- *
- * 一个任务采所有键。它们共用轮询间隔和消抖窗口，所以一键一任务只会白白多出几份栈和
- * 上下文切换。
+ * 所有键空闲时任务阻塞等 GPIO 有效电平；有按压、消抖或双击等待时，每 20 ms 采样。
+ * 中断关闭本引脚 IRQ 后通知任务和电源管理，回调仍在任务里运行，允许阻塞和使用 I2C。
+ * 一个任务采所有键，共用采样间隔和消抖窗口。
  *
  * 识别三种手势：短按、双击、长按，一次物理动作只出一个事件。长按和双击在键还按着的
  * 时候就发，因为到那时用户的意图已经确定了；只有短按不得不等，它要等过双击窗口 ——
@@ -19,14 +14,18 @@
  */
 #include "sdkconfig.h"
 
+#include <stdatomic.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_log.h"
 
 #include "bsp_button.h"
+#include "bsp_power.h"
 #include "bsp_private.h"
 #include "boards/board_select.h"
 
@@ -35,7 +34,7 @@ static const char *TAG = "bsp_button";
 /* 两个键都没装的板型仍然能编过：下面那张表会是空的，每个入口函数都退化成空操作。 */
 #if BOARD_HAS_BUTTON || BOARD_HAS_BUTTON_POWER
 
-/* 20 ms 采一次：快到不会漏掉任何人手的按压，慢到在 CPU profile 里看不见这个任务。 */
+/* 活动期间每 20 ms 采一次，沿用手势状态机的时间基准。 */
 #define BUTTON_POLL_MS          (20)
 /* 一个电平必须稳这么久才算数。每个键上的 RC 滤波已经干掉了大部分抖动；这里兜住剩下的。 */
 #define BUTTON_DEBOUNCE_MS      (40)
@@ -104,22 +103,43 @@ static const button_desc_t s_desc[] = {
 static button_state_t  s_state[BUTTON_N];
 static bsp_button_cb_t s_cb           = NULL;
 static void           *s_user_data    = NULL;
-static TaskHandle_t    s_task         = NULL;
+static _Atomic(TaskHandle_t) s_task;
+static bool            s_irq_ready;
+/* 一个原子快照同时记录初始化、空闲与未处理输入，防止 ISR 和任务互相覆盖空闲判定。 */
+enum { BUTTON_INITIALIZED = 1U, BUTTON_IDLE = 2U, BUTTON_PENDING = 4U };
+static atomic_uint     s_status;
 static int             s_long_ticks   = 0;
 /* 0 表示彻底关掉双击识别，这也正是让短按在松手瞬间就发、不加任何延迟的开关。 */
 static int             s_click_ticks  = 0;
-/* 按 bsp_button_id_t 索引，不是按表里的槽位，这样 bsp_button_is_pressed() 对这块板子
-   没装的键也能直接回答，不必去查一张可能查不到的表。只有按键任务会写它，谁都能读：
-   在这个目标上 bool 的写是原子的，读者与任务撞上最多拿到上一个采样 —— 而那本来也就是
-   它几微秒前会拿到的值。 */
-static volatile bool   s_pressed[BSP_BUTTON_COUNT];
+/* 按身份索引；其他任务读取事件所用的同一份消抖状态。 */
+static atomic_bool s_pressed[BSP_BUTTON_COUNT];
+
+static void IRAM_ATTR button_irq(void *arg)
+{
+    const gpio_num_t gpio = (gpio_num_t)(uintptr_t)arg;
+    /* 电平 IRQ 只报一次，保持按住时交给任务轮询，防止重复进入 ISR。 */
+    (void)gpio_intr_disable(gpio);
+    atomic_fetch_or_explicit(&s_status, BUTTON_PENDING, memory_order_seq_cst);
+    bsp_power_wake_from_isr();
+    TaskHandle_t task = atomic_load_explicit(&s_task, memory_order_seq_cst);
+    if (task) {
+        BaseType_t woken = pdFALSE;
+        vTaskNotifyGiveFromISR(task, &woken);
+        if (woken) portYIELD_FROM_ISR();
+    }
+}
 
 #if CONFIG_MAGIE_EEDB
 /* 调试桥注入的按压叠加在物理电平上，走同一套去抖与手势判定。 */
-static volatile bool s_injected[BSP_BUTTON_COUNT];
+static atomic_bool s_injected[BSP_BUTTON_COUNT];
 void bsp_button_inject(bsp_button_id_t id, bool pressed)
 {
-    if ((unsigned)id < BSP_BUTTON_COUNT) s_injected[id] = pressed;
+    if ((unsigned)id >= BSP_BUTTON_COUNT) return;
+    atomic_store_explicit(&s_injected[id], pressed, memory_order_seq_cst);
+    atomic_fetch_or_explicit(&s_status, BUTTON_PENDING, memory_order_seq_cst);
+    bsp_power_wake();
+    TaskHandle_t task = atomic_load_explicit(&s_task, memory_order_seq_cst);
+    if (task) xTaskNotifyGive(task);
 }
 #endif
 
@@ -127,7 +147,7 @@ static inline bool read_raw(const button_desc_t *d)
 {
     bool pressed = gpio_get_level(d->gpio) == d->active_level;
 #if CONFIG_MAGIE_EEDB
-    pressed = pressed || s_injected[d->id];
+    pressed = pressed || atomic_load_explicit(&s_injected[d->id], memory_order_seq_cst);
 #endif
     return pressed;
 }
@@ -155,7 +175,7 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
     /* 只有稳够了时间的电平才推动状态。 */
     if (st->same_count >= BUTTON_DEBOUNCE_TICKS && st->candidate != st->stable) {
         st->stable       = st->candidate;
-        s_pressed[d->id] = st->stable;
+        atomic_store_explicit(&s_pressed[d->id], st->stable, memory_order_seq_cst);
         if (st->stable) {
             st->held_ticks = 0;
             if (st->click_pending) {
@@ -199,22 +219,97 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
     }
 }
 
+static bool button_states_idle(void)
+{
+    for (size_t i = 0; i < BUTTON_N; i++) {
+        const button_state_t *st = &s_state[i];
+        if (st->stable || st->candidate || st->same_count < BUTTON_DEBOUNCE_TICKS ||
+            st->click_pending) return false;
+    }
+    return true;
+}
+
+static void button_irq_remove(size_t count);
+
+static void button_irq_arm(void)
+{
+    for (size_t i = 0; i < BUTTON_N; i++) {
+        esp_err_t err = gpio_intr_enable(s_desc[i].gpio);
+        if (err != ESP_OK) {
+            button_irq_remove(BUTTON_N);
+            ESP_LOGW(TAG, "button IRQ rearm failed (%s), keeping 20 ms polling", esp_err_to_name(err));
+            return;
+        }
+    }
+}
+
 static void button_task(void *arg)
 {
     (void)arg;
 
     while (true) {
+        unsigned status = atomic_load_explicit(&s_status, memory_order_seq_cst);
+        if ((status & (BUTTON_IDLE | BUTTON_PENDING)) == BUTTON_IDLE) {
+            /* 通知有记忆：判定空闲到真正阻塞之间到来的按压也不会丢失。 */
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        }
         vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
+        /* 活动期间合并重复通知，仍按原采样间隔推进计时。 */
+        ulTaskNotifyTake(pdTRUE, 0);
+        atomic_fetch_and_explicit(&s_status, ~(unsigned)(BUTTON_IDLE | BUTTON_PENDING), memory_order_seq_cst);
         for (size_t i = 0; i < BUTTON_N; i++) {
             button_poll_one(&s_desc[i], &s_state[i]);
         }
+        if (s_irq_ready && button_states_idle()) {
+            status = atomic_load_explicit(&s_status, memory_order_seq_cst);
+            /* 先发布空闲再重新布防，期间按下的有效电平会立即把 pending 置上。 */
+            while (!(status & BUTTON_PENDING)) {
+                if (atomic_compare_exchange_weak_explicit(&s_status, &status, status | BUTTON_IDLE,
+                                                         memory_order_seq_cst, memory_order_seq_cst)) {
+                    button_irq_arm();
+                    break;
+                }
+            }
+        }
     }
+}
+
+static void button_irq_remove(size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        (void)gpio_intr_disable(s_desc[i].gpio);
+        (void)gpio_isr_handler_remove(s_desc[i].gpio);
+        (void)gpio_wakeup_disable(s_desc[i].gpio);
+    }
+    s_irq_ready = false;
+    atomic_fetch_and_explicit(&s_status, ~(unsigned)BUTTON_IDLE, memory_order_seq_cst);
+}
+
+static void button_irq_init(void)
+{
+    esp_err_t err = bsp_priv_gpio_isr_init();
+    size_t installed = 0;
+    for (size_t i = 0; err == ESP_OK && i < BUTTON_N; i++) {
+        err = gpio_isr_handler_add(s_desc[i].gpio, button_irq, (void *)(uintptr_t)s_desc[i].gpio);
+        if (err != ESP_OK) break;
+        installed++;
+        /* IDF 的睡眠唤醒与运行时 IRQ 共用电平类型，统一配置成按下的有效电平。 */
+        err = gpio_wakeup_enable(s_desc[i].gpio, s_desc[i].active_level
+                                  ? GPIO_INTR_HIGH_LEVEL : GPIO_INTR_LOW_LEVEL);
+        if (err == ESP_OK) err = gpio_intr_enable(s_desc[i].gpio);
+    }
+    if (err != ESP_OK) {
+        button_irq_remove(installed);
+        ESP_LOGW(TAG, "button IRQ unavailable (%s), keeping 20 ms polling", esp_err_to_name(err));
+        return;
+    }
+    s_irq_ready = true;
 }
 
 esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
                           uint32_t double_click_ms, void *user_data)
 {
-    if (s_task) {
+    if (atomic_load_explicit(&s_task, memory_order_seq_cst)) {
         /* 换个 handler 重新挂上是合法的，重启任务不是，所以只换回调。门限保持不动 ——
            在按压中途改它会让当前这个手势变得模棱两可。 */
         s_cb        = cb;
@@ -282,6 +377,8 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
 
     s_cb        = cb;
     s_user_data = user_data;
+    /* 首轮必须扫描，覆盖装好 IRQ 前发生的电平变化。 */
+    atomic_store_explicit(&s_status, 0, memory_order_seq_cst);
 
     /* 每个键都用它当前的电平做初值，这样开机时就已经按着的键不会在第一个采样里被误认为
        是一次新按下。 */
@@ -296,17 +393,30 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
                按住早于任何 handler 存在。 */
             .reported   = now,
         };
-        s_pressed[s_desc[i].id] = now;
+        atomic_store_explicit(&s_pressed[s_desc[i].id], now, memory_order_seq_cst);
     }
+
+    button_irq_init();
 
     /* 回调可能会取 LVGL 互斥锁、可能会走 I2C，所以这里要给一份真正够用的栈，不能给
        最小值。 */
-    BaseType_t ok = xTaskCreate(button_task, "bsp_button", 3072, NULL, 4, &s_task);
+    TaskHandle_t task = NULL;
+    BaseType_t ok = xTaskCreate(button_task, "bsp_button", 3072, NULL, 4, &task);
     if (ok != pdPASS) {
-        s_cb   = NULL;
-        s_task = NULL;
+        button_irq_remove(s_irq_ready ? BUTTON_N : 0);
+        s_cb = NULL;
+        s_user_data = NULL;
+        atomic_store_explicit(&s_status, 0, memory_order_seq_cst);
+        for (size_t i = 0; i < BSP_BUTTON_COUNT; i++) {
+            atomic_store_explicit(&s_pressed[i], false, memory_order_seq_cst);
+        }
         ESP_RETURN_ON_FALSE(false, ESP_ERR_NO_MEM, TAG, "button task create failed");
     }
+
+    atomic_store_explicit(&s_task, task, memory_order_seq_cst);
+    /* 若任务先运行并阻塞，补上句柄发布前 ISR 无法投递的通知。 */
+    xTaskNotifyGive(task);
+    atomic_fetch_or_explicit(&s_status, BUTTON_INITIALIZED, memory_order_seq_cst);
 
     for (size_t i = 0; i < BUTTON_N; i++) {
         ESP_LOGI(TAG, "key '%s' on GPIO%d, active %s, long press %s, double click %s",
@@ -325,7 +435,13 @@ bool bsp_button_is_pressed(bsp_button_id_t id)
     if ((unsigned)id >= BSP_BUTTON_COUNT) {
         return false;
     }
-    return s_pressed[id];
+    return atomic_load_explicit(&s_pressed[id], memory_order_seq_cst);
+}
+
+bool bsp_button_sleep_ready(void)
+{
+    return atomic_load_explicit(&s_status, memory_order_seq_cst) ==
+           (BUTTON_INITIALIZED | BUTTON_IDLE);
 }
 
 #else /* 这块板子没装按键 */
@@ -339,5 +455,9 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
 }
 
 bool bsp_button_is_pressed(bsp_button_id_t id) { (void)id; return false; }
+bool bsp_button_sleep_ready(void) { return true; }
+#if CONFIG_MAGIE_EEDB
+void bsp_button_inject(bsp_button_id_t id, bool pressed) { (void)id; (void)pressed; }
+#endif
 
 #endif

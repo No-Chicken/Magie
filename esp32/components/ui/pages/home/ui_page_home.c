@@ -62,6 +62,7 @@ static void lock_hint_done(lv_anim_t *a)
 
 static void show_lock_hint(bool unlocked)
 {
+    svc_power_sleep_ready_set(false);
     lv_timer_set_period(lv_display_get_refr_timer(NULL), LV_DEF_REFR_PERIOD);
     lv_anim_delete(s_lock_badge, lock_motion);
     lv_label_set_text(s_lock_icon, unlocked ? UI_ICON_UNLOCK : UI_ICON_LOCK);
@@ -80,6 +81,17 @@ static void lock_hint(void)
 {
     if (s_locked && s_lock_badge && !lv_anim_get(s_lock_badge, lock_motion))
         show_lock_hint(false);
+}
+
+void ui_page_home_touch_wake(void)
+{
+    lock_hint();
+}
+
+bool ui_page_home_sleep_ready(void)
+{
+    return s_locked && s_lock_badge &&
+           !lv_anim_get(s_lock_badge, lock_motion);
 }
 
 static void locked_touch(lv_event_t *e)
@@ -460,6 +472,7 @@ bool ui_page_home_lock(void)
 
 static void destroy(void)
 {
+    svc_power_sleep_ready_set(false);
     if (s_locked) {
         (void)svc_power_low_power_set(false);
         svc_apps_mic_screen_block(false);

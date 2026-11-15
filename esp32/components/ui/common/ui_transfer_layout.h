@@ -35,7 +35,7 @@ static inline ui_transfer_widgets_t ui_transfer_layout_create(lv_obj_t *parent,
     return w;
 }
 
-/* 配对码在标题与电脑输入提示之间，所有接收页使用同一字号和坐标。 */
+/* 配对码在标题与手机连接提示之间，所有接收页使用同一字号和坐标。 */
 static inline void ui_transfer_pairing_layout(lv_obj_t *title, lv_obj_t *value,
                                                lv_obj_t *detail, bool pairing)
 {

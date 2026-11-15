@@ -7,6 +7,7 @@
 #include "app_bridge.h"
 #include "esp_log.h"
 #include "svc_apps_recovery.h"
+#include "svc_power.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@ uint32_t svc_apps_desired(void) {
 
 void svc_apps_state(svc_apps_state_t value, tinyrt_status_t error) {
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    bool changed = svc_apps_snapshot.state != value || svc_apps_snapshot.error != error;
     svc_apps_snapshot.state = value;
     svc_apps_snapshot.error = error;
     const char *msg =
@@ -30,6 +32,7 @@ void svc_apps_state(svc_apps_state_t value, tinyrt_status_t error) {
     snprintf(svc_apps_snapshot.error_text, sizeof(svc_apps_snapshot.error_text), "%s",
              msg && *msg ? msg : (error == TINYRT_OK ? "" : "operation failed"));
     xSemaphoreGive(svc_apps_lock);
+    if (changed) svc_power_wake();
 }
 
 tinyrt_status_t svc_apps_stop_owner(void) {
@@ -73,6 +76,7 @@ tinyrt_status_t svc_apps_refresh(void) {
     xSemaphoreGive(svc_apps_lock);
     if (e != TINYRT_OK)
         svc_apps_state(SVC_APPS_FAILED, e);
+    else svc_power_wake();
     return e;
 }
 
@@ -98,6 +102,7 @@ uint32_t svc_apps_next_session(void) {
     svc_apps_snapshot.session = svc_apps_session_counter;
     uint32_t n = svc_apps_session_counter;
     xSemaphoreGive(svc_apps_lock);
+    svc_power_wake();
     return n;
 }
 
@@ -113,6 +118,8 @@ void svc_apps_invalidate_session(void) {
 bool svc_apps_session_state(uint32_t session, svc_apps_state_t value, tinyrt_status_t error) {
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
     bool current = svc_apps_desired_session == session;
+    bool changed = current && (svc_apps_snapshot.session != session ||
+                               svc_apps_snapshot.state != value || svc_apps_snapshot.error != error);
     if (current) {
         svc_apps_snapshot.session = session;
         svc_apps_snapshot.state = value;
@@ -126,12 +133,15 @@ bool svc_apps_session_state(uint32_t session, svc_apps_state_t value, tinyrt_sta
                  msg && *msg ? msg : (error == TINYRT_OK ? "" : "application request failed"));
     }
     xSemaphoreGive(svc_apps_lock);
+    if (changed) svc_power_wake();
     return current;
 }
 
 bool svc_apps_publish_current(uint32_t session, tinyrt_frame_t **frame) {
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
     bool current = svc_apps_desired_session == session;
+    bool changed = current && (svc_apps_snapshot.session != session ||
+                               svc_apps_snapshot.state != SVC_APPS_RUNNING);
     bool frame_published = false;
     if (current) {
         if ((*frame)->count) {
@@ -147,6 +157,7 @@ bool svc_apps_publish_current(uint32_t session, tinyrt_frame_t **frame) {
     }
     xSemaphoreGive(svc_apps_lock);
     /* UI takes service locks while holding LVGL. Never notify under our lock. */
+    if (changed) svc_power_wake();
     if (frame_published && app_frame_notification_claim() &&
         app_event_post(APP_EVT_APP_FRAME_READY, NULL, 0) != ESP_OK)
         app_frame_notification_clear();

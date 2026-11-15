@@ -13,6 +13,7 @@
 #include "svc_apps_install_header.h"
 #include "svc_apps_imu.h"
 #include "svc_accessory.h"
+#include "svc_power.h"
 #define IMU_EVENTS ((1u << 7) | (1u << 10) | (1u << 11))
 #include <math.h>
 #include <stdlib.h>
@@ -73,6 +74,12 @@ void *svc_apps_worker(void *unused) {
             if (motion_wait<wait_ms) wait_ms=motion_wait;
         }
         xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+        /* 授权和传输继续按原周期处理超时；仅锁屏且完全空闲时降频。
+         * 队列命令立即唤醒，未投递命令的 epoch 变化也在一秒内复查。 */
+        if (!svc_apps_running_session && !svc_apps_installing && !svc_apps_have_prepared &&
+            !svc_apps_remote_grant && svc_apps_mobile_policy.request.state!=SVC_APPS_MOBILE_WAITING &&
+            svc_apps_mobile_policy.request.state!=SVC_APPS_MOBILE_PROCESSING && svc_power_low_power_get())
+            wait_ms=1000;
         if (svc_apps_input_queue.count || svc_apps_pad_queue.count) wait_ms=0;
         xSemaphoreGive(svc_apps_lock);
         /* A NULL queue item is an allocation-free pointer-input wakeup. */

@@ -17,3 +17,5 @@ static inline void fake_port_exit(portMUX_TYPE *mux) {
 #define portENTER_CRITICAL(mux) fake_port_enter(mux)
 #define portEXIT_CRITICAL(mux) fake_port_exit(mux)
 #endif
+
+#define portYIELD_FROM_ISR() ((void)0)
