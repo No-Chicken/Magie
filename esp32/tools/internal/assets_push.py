@@ -48,6 +48,7 @@ are shared; no further pairing is needed for that computer.
 """
 import argparse
 import asyncio
+import ntpath
 import os
 import struct
 import sys
@@ -99,16 +100,13 @@ def build_envelope(kind: int, name: str) -> bytes:
 def parse_spec(spec: str, default_kind: str) -> tuple[str, str, int]:
     """`路径[:名字[:kind]]` -> (路径, 名字, kind 数值)。
 
-    Windows 路径里有盘符冒号（C:\\...），所以从右边切且限制次数 —— 从左边切会把
-    盘符当成名字。
+    先分离 Windows 盘符，再从右边切素材名和类型，避免把盘符冒号当成分隔符。
     """
-    parts = spec.rsplit(":", 2)
-    # 盘符：'C' 后面跟的那一段是路径的一部分，不是名字。
-    if len(parts) > 1 and len(parts[-2]) == 1 and parts[-2].isalpha():
-        parts = [spec]
-    path = parts[0]
+    drive, tail = ntpath.splitdrive(spec)
+    parts = tail.rsplit(":", 2)
+    path = drive + parts[0]
     name = parts[1] if len(parts) > 1 and parts[1] else \
-        os.path.splitext(os.path.basename(path))[0]
+        ntpath.splitext(ntpath.basename(path))[0]
     kind_name = parts[2] if len(parts) > 2 and parts[2] else default_kind
     if kind_name not in KINDS:
         sys.exit(f"'{spec}' 里的 kind '{kind_name}' 无效，只能是 "

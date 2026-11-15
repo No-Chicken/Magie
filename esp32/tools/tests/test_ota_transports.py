@@ -7,6 +7,36 @@ from ota_transport import FrameDecoder, encode_frame, transfer_image, USBTranspo
 from unittest.mock import patch
 
 
+class AssetSpecTests(unittest.TestCase):
+    def test_windows_drive_is_preserved_with_explicit_asset_name(self):
+        import assets_push
+        for spec, expected in (
+            (r'C:\projects\Git_Projects\Magie\esp32\build\assets\sharingan.bank:sharingan',
+             (r'C:\projects\Git_Projects\Magie\esp32\build\assets\sharingan.bank', 'sharingan', 1)),
+            ('C:/assets/pic.bank:sunset', ('C:/assets/pic.bank', 'sunset', 1)),
+            (r'C:\assets\pic.bank:sunset:anim', (r'C:\assets\pic.bank', 'sunset', 2)),
+            (r'C:\assets\pic.bank::anim', (r'C:\assets\pic.bank', 'pic', 2)),
+        ):
+            with self.subTest(spec=spec):
+                self.assertEqual(assets_push.parse_spec(spec, 'image'), expected)
+
+    def test_relative_asset_specs_keep_names_and_kinds(self):
+        import assets_push
+        for spec, expected in (
+            ('build/pic.bank', ('build/pic.bank', 'pic', 1)),
+            ('build/pic.bank:sunset', ('build/pic.bank', 'sunset', 1)),
+            ('build/pic.bank:x:anim', ('build/pic.bank', 'x', 2)),
+            ('build/pic.bank::anim', ('build/pic.bank', 'pic', 2)),
+        ):
+            with self.subTest(spec=spec):
+                self.assertEqual(assets_push.parse_spec(spec, 'image'), expected)
+
+    def test_unknown_asset_kind_is_rejected(self):
+        import assets_push
+        with self.assertRaises(SystemExit):
+            assets_push.parse_spec(r'C:\assets\pic.bank:sunset:video', 'image')
+
+
 class ProtocolTests(unittest.TestCase):
     def test_usb_result_ack_only_after_matching_identity_arrives(self):
         import asyncio
