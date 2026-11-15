@@ -77,6 +77,7 @@ LVGL 不是线程安全的。数据流向 UI 时按**谁决定时机**选择通�
 | 消费者决定时机、没人在持续读 | 同步调用 `svc_*_get()` | `svc_power_battery_get()`（每次走 I2C，不可放进每帧回调） |
 
 - 事件 handler 运行在 event loop 任务，访问 LVGL 前必须 `bsp_display_lock()`；`ui.c` 统一把事件映射为页面通知 `lv_lib_pm_notify()`。
+- 电源键短按刷新显示活动计时；摇一摇已接入 TinyRT 应用的手势事件，系统 UI 仅记录日志，没有默认操作。
 - 快照读的是内存（锁只保护结构体拷贝），可以每帧调用；首次采样前返回 `ESP_ERR_NOT_FOUND`，这是正常状态。
 - 目前没有"每个中间值都必须送达"的数据流，所以没有 UI 队列。真出现这类数据（例如逐条日志）时再加，不预留空通道。
 - 显示锁是递归锁：在 LVGL 回调里同步调用 svc、svc 内部再取显示锁不会死锁。
@@ -115,7 +116,7 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 | --- | --- | --- |
 | `nvs` / `otadata` / `phy_init` | 0x9000 / 0xD000 / 0xF000 | 设置与绑定 / OTA 槽选择 / PHY |
 | `ota_0`、`ota_1` | 各 3.5 MiB | 双应用槽 |
-| `storage` | 5 MiB | EEAS 素材目录 + EEGF bank（subtype 写着 spiffs，但不是文件系统） |
+| `storage` | 5 MiB | EEAS 素材目录 + EEGF bank（subtype 写着 spiffs，但不是文件系统）；best-fit 回收空洞，不自动整理碎片 |
 | `app_packages` | 3968 KiB | TinyRT 包库（`MAGIE_PACKAGE_BYTES` 必须与之一致） |
 | `app_data` | 64 KiB | 应用私有 KV |
 
@@ -144,9 +145,3 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 - **文档**：说明当前行为与约束，不写过程记录。计划、实验与验收报告放本地 `docs/superpowers/`、`docs/plans/`、`docs/reports/`（已忽略），结论落到代码注释或本文档。
 - **i18n**：唯一数据源是 [strings.csv](components/ui/i18n/strings.csv)，构建时生成 `common/lv_i18n.h/.c`（不提交）；改词条后 18/24/28/36/48 五个字号的 CJK 字体子集须同批重新生成，步骤见 [tools/codegen/generate_ui_fonts.ps1](tools/codegen/generate_ui_fonts.ps1)。
 - **测试**：改 UI / 服务后运行 `tests\host\run.cmd`；Python 工具测试 `python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"`。主机测试通过不代表板上验证完成。
-
-## 待办
-
-- 字体视觉：中英文字体、字重与混排基线尚未定稿；更换后同批重新生成字号子集并核查 OTA 余量。
-- 摇一摇、电源键短按尚未绑定功能（事件已发布）。
-- `storage` 只有 first-fit 回收没有整理，碎片严重时再评估 LittleFS。
