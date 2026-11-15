@@ -151,7 +151,7 @@ int main(void)
     CHECK(svc_settings_reset()==ESP_OK);
     fake_settings_fire_timer();
     reboot_service();
-    CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
+    CHECK(svc_settings_brightness_get()==25 && svc_settings_volume_get()==50);
     for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==i);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
     for (int failure=0;failure<3;failure++) {
@@ -166,7 +166,7 @@ int main(void)
     CHECK(svc_settings_actions_clear()==ESP_OK && commits==before_clear+1);
     reboot_service();
     for(int i=0;i<SVC_GESTURE_COUNT;i++) CHECK(svc_settings_action_get(i)==SVC_ACTION_NONE);
-    CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
+    CHECK(svc_settings_brightness_get()==25 && svc_settings_volume_get()==50);
     CHECK(!strcmp(svc_settings_language_get(),"en"));
     before_clear=commits;
     CHECK(svc_settings_actions_clear()==ESP_OK && commits==before_clear);
@@ -174,7 +174,7 @@ int main(void)
     brightness_error=ESP_FAIL;
     CHECK(svc_settings_reset()==ESP_OK); /* 保存已成功，硬件暂时失败不能谎报整个恢复失败。 */
     CHECK(!strcmp(svc_settings_language_get(),"en") && !strcmp(stored,"en"));
-    CHECK(svc_settings_brightness_get()==100 && svc_settings_volume_get()==50);
+    CHECK(svc_settings_brightness_get()==25 && svc_settings_volume_get()==50);
     brightness_error=ESP_OK;
     svc_settings_ready=false;
     CHECK(!svc_settings_charge_screen_get());

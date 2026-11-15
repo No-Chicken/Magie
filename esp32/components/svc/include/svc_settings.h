@@ -36,7 +36,7 @@ esp_err_t svc_init(void);
  * @brief 读当前亮度百分比（5..100）。
  *
  * 读 RAM 缓存，不访问硬件，可在页面 build() 中直接调用。
- * @return 当前亮度；svc 尚未初始化时返回默认值 100（而不是错误码——调用方
+ * @return 当前亮度；svc 尚未初始化时返回默认值 25（而不是错误码——调用方
  *         是页面构建代码，它需要一个能直接用的数值）。
  */
 int svc_settings_brightness_get(void);
@@ -114,7 +114,7 @@ typedef enum {
 svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture);
 esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action);
 
-/** 恢复亮度 100、音量 50、语言 en、BLE 通道、开启充电屏保、锁屏 120 秒和默认交互映射，保留素材。保存成功后更新缓存。
+/** 恢复亮度 25、音量 50、语言 en、BLE 通道、开启充电屏保、锁屏 120 秒和默认交互映射，保留素材。保存成功后更新缓存。
  * 不清空 NVS 分区、不重启；调用方负责刷新语言和页面。
  * 返回持久化结果；保存后硬件应用失败只记录警告，默认值仍在下次启动应用。
  */

@@ -67,7 +67,7 @@ esp_err_t svc_settings_reset(void)
 {
     if (reset_save_fails) return ESP_FAIL;
     for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
-    svc_settings_brightness_set(100); svc_settings_volume_set(50);
+    svc_settings_brightness_set(25); svc_settings_volume_set(50);
     svc_settings_lock_timeout_set(120);
     svc_settings_charge_screen_set(true); saved_language="en"; settings_resets++; return ESP_OK;
 }
@@ -1437,7 +1437,7 @@ int main(void)
     drag_down();
     ui_page_home_panel_sync_settings();
     assert(find_text(screen,UI_ICON_SETTINGS));
-    assert(lv_slider_get_value(brightness_slider)==100 && lv_slider_get_value(volume_slider)==50);
+    assert(lv_slider_get_value(brightness_slider)==25 && lv_slider_get_value(volume_slider)==50);
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS factory reset refreshes existing quick-panel brightness and volume sliders");
     test_receive_wait();

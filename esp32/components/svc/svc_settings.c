@@ -29,7 +29,7 @@ static const char *TAG = "svc_settings";
    lv_slider_set_range(slider, 5, 100) 一致。 */
 #define SVC_BRIGHTNESS_MIN       (5)
 #define SVC_BRIGHTNESS_MAX       (100)
-#define SVC_BRIGHTNESS_DEFAULT   (100)
+#define SVC_BRIGHTNESS_DEFAULT   (25)
 
 /* 下限 0（与亮度不同）：静音是合理的用户意图，而全黑屏会让用户没法操作回来。 */
 #define SVC_VOLUME_MIN           (0)
