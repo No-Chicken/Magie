@@ -74,7 +74,7 @@ static void repair_deferred(void *unused)
     if(svc_apps_receive_close_idle()!=ESP_OK) {s_close_failed=true;poll(NULL);return;}
     lv_lib_pm_goto("pairing");
 }
-static void repair_action(lv_event_t *event)
+static void pair_action(lv_event_t *event)
 {
     (void)event;
     if(!s_repair_pending && repair_available())
@@ -142,11 +142,10 @@ static void poll(lv_timer_t *timer)
     lv_label_set_text(s_title, _(title));
     lv_label_set_text(s_detail, _(detail));
     if (s_close_failed) lv_label_set_text(s_detail, _(LV_I18N_APPS_CLOSE_FAILED));
-    if (can_repair && !pairing) lv_obj_remove_flag(s_repair,LV_OBJ_FLAG_HIDDEN);
+    /* 只在未配对时引导去配对；解除配对只放在设置里。 */
+    bool show_pair=can_repair && !pairing && !connection.bonded && !connection.authenticated;
+    if (show_pair) lv_obj_remove_flag(s_repair,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_repair,LV_OBJ_FLAG_HIDDEN);
-    lv_obj_t *repair_label=lv_obj_get_child(s_repair,0);
-    lv_obj_set_user_data(repair_label,NULL);
-    lv_label_set_text(repair_label,_(connection.bonded ? LV_I18N_PAIR_AGAIN : LV_I18N_PAIR_TITLE));
     lv_obj_t *label=lv_obj_get_child(s_action,0);
     lv_obj_set_user_data(label,NULL);
     lv_label_set_text(label, _(success || failed ? LV_I18N_APPS_BACK_HALL : LV_I18N_TRANSFER_CANCEL));
@@ -164,8 +163,9 @@ static void poll(lv_timer_t *timer)
             lv_label_set_text_fmt(s_value,"%06lu",(unsigned long)connection.passkey);
         else lv_label_set_text(s_value,"");
     }
-    lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,pairing ? 306 : can_repair ? 282 : 322);
-    bool two_buttons = can_repair && !pairing;
+    bool idle=!success && !failed && !receiving && !s_open_failed && !s_timed_out;
+    lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,pairing ? 306 : show_pair || idle ? 282 : 322);
+    bool two_buttons = show_pair;
     lv_obj_set_size(s_action,140,56);
     lv_obj_align(s_action,LV_ALIGN_BOTTOM_MID,two_buttons ? -78 : 0,-64);
     lv_obj_set_size(s_repair,140,56);
@@ -195,7 +195,7 @@ static void build(lv_obj_t *screen)
     lv_obj_set_style_bg_color(s_bar,lv_color_hex(0x33373d),LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_bar,lv_color_hex(0x389bff),LV_PART_INDICATOR);
     lv_obj_set_style_text_color(s_detail,lv_color_hex(0xaab0b5),0);
-    s_repair=ui_button(screen,LV_I18N_APPS_REPAIR,repair_action,NULL);
+    s_repair=ui_button(screen,LV_I18N_PAIR_TITLE,pair_action,NULL);
     lv_obj_set_style_bg_color(s_repair,lv_color_hex(0x389bff),0);
     s_open_failed=svc_apps_receive_open()!=ESP_OK;
     s_timer=lv_timer_create(poll,150,NULL);

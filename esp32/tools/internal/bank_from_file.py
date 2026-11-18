@@ -22,10 +22,10 @@ Sizes default per kind, for the reason measured in gif_player/README.md:
 
 Usage:
     # a wallpaper
-    python tools/cli/assets.py encode assets/demopic1.png build/one.bank
+    python tools/cli/assets.py encode assets/demo/demopic1.png build/one.bank
 
     # an animation (kind is inferred from the extension)
-    python tools/cli/assets.py encode assets/dog1.gif build/dog.bank
+    python tools/cli/assets.py encode assets/demo/dog1.gif build/dog.bank
 
     # then push it (needs the bleak interpreter, see assets_push.py)
     python tools/cli/assets.py push build/one.bank --name sunset --kind image

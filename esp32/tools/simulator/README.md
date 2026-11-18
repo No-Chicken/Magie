@@ -18,6 +18,8 @@ Set-Location "<仿真器工程根>"
 
 截图流程还分别生成 `ble-*` 与 `usb-*`：等待、15 帧放大镜运动（每帧 80 ms，覆盖完整周期）、4 帧连接等待（每帧 600 ms）、接收 0/37/100%、失败、成功、长时间等待，用于逐项对照两个通道的共用界面。另有 `charge-charging`、`charge-complete`、`shutdown`、`startup`；充电截图使用固定 80% 电量，`charge-complete` 注入充满状态。
 
+配对相关另外输出：设置 → 配对页的 `pair-unbound`、`pair-waiting`、`pair-code`、`pair-success`、`pair-bound`、`pair-confirm`、`pair-confirmed`；已配对未连接的固件等待页 `ble-waiting-bound`；应用接收页 `app-install-unbound`、`app-install-bound`、`app-install-connected`。中间态由 `simulator_set_pairing()` 注入。
+
 全部为 LVGL 生成的 466×466 画面，再叠加与窗口相同的圆屏遮罩；不包含窗口边框、鼠标或系统缩放，不包含独立 top layer 上的性能浮层。无窗口检查模拟下拉快捷栏和上拉菜单，确认 Home 启动、菜单激活和接收页 busy 状态后截图，失败返回非零。
 
 交互窗口用鼠标按住拖动模拟触摸，保留原始手势。`Esc` 模拟 KEY 单击、`D` 双击、`L` 长按；`F12` 将当前页面保存为工作目录的 `screenshot.bmp`。关机只退出当前仿真进程。
@@ -28,6 +30,17 @@ Set-Location "<仿真器工程根>"
 
 使用仿真器可执行文件的 `--capture-dir <已有目录> --capture-boot` 参数，可按 100 ms 间隔录制开机动画，并检查最终进入 Home。
 
+## 版本全景图
+
+每次发布前用中文截图生成一张分组全景图，按版本放在 `esp32/assets/simulator/<VERSION>/overview-zh.png`，便于对比版本间的 UI 变化：
+
+```powershell
+.\build-magie.ps1 -Capture
+python -X utf8 "<仓库>\esp32\tools\simulator\compose_overview.py" Output\Screenshots\zh "<仓库>\esp32\assets\simulator\<VERSION>\overview-zh.png" --title "Magie <VERSION> · 仿真全景 (zh)"
+```
+
+全景图排除放大镜动画逐帧图，连接等待画面保留首帧。标题和分组名称使用微软雅黑或 Noto Sans CJK。
+
 ## 修改页面
 
 直接编辑 `esp32/components/ui`，不要在 Windows 工程里复制或重写页面；用 `build-magie.ps1 -Capture` 看截图迭代。桌面编译通过不等同于硬件已验证。
@@ -37,9 +50,9 @@ Set-Location "<仿真器工程根>"
 ## 平台替身边界
 
 - `simulator_stubs.c` 只替换 `svc_*`、`app_bridge` 和硬件接口，不替换页面。
-- 应用页使用仅含 Flappy Bird 的目录服务替身，编译生产 `pages/apps/*.c` 与 `ui_menu_apps.c`，头来自 `esp32/tinyrt/runtime/include`。封面从当前示例素材生成；安装入口只改变本进程显示状态，没有 Wasm 执行、包安装或真实配对；真实 guest 截图与设备测试另行验证。
+- 应用页使用仅含 Puff 的目录服务替身，编译生产 `pages/apps/*.c` 与 `ui_menu_apps.c`，头来自 `esp32/tinyrt/runtime/include`。封面从当前示例素材生成；安装入口只改变本进程显示状态，没有 Wasm 执行、包安装或真实配对；真实 guest 截图与设备测试另行验证。
 - 电池固定 80%、未充电；亮度/音量保存在本次进程内，语言可用参数选择。
-- 素材目录为空，Home 是生产代码的纯色背景，GIF 页显示生产空素材占位。尚不导入本地图片或解码动画。
+- Home 展示素材目录里的静态壁纸，GIF 页显示生产空素材占位。
 - BLE 与 USB 共用接收页，默认进入等待状态并可取消；等待不设超时，实际传输停滞才报错，交互窗口与无窗口截图使用相同逻辑。无窗口截图流程通过 `simulator_set_bluetooth_connected()` 注入连接状态，通过 `simulator_set_ota_status()` 注入接收进度和结果，之后重新进入接收页验证等待持续有效。普通交互窗口仍默认搜索；这些输入只验证界面，没有实际 BLE 广播、USB 通信、传输、Flash、OTA 校验或设备重启。
 - Windows 使用 32 位渲染缓冲；固件显示传输为 RGB565，实际屏幕颜色和性能需板上检查。
 
@@ -51,7 +64,7 @@ Set-Location "<仿真器工程根>"
 
 此操作给原 `.vcxproj` 增加一条 `Magie.props` 导入，启用缺少的字号和 `LV_USE_SNAPSHOT`，生成独立的 `build-magie.ps1`。用户原 `build.ps1` 和原 demo 入口文件保留；构建时排除 demo 入口并采用本目录 `simulator_main.cpp`。属性表设置 C11、UTF-8、Windows 宏隔离和对象内嵌调试信息，避免原构建缓存/PDB 服务造成跨环境失败。首次遇到旧缓存链接失败，可执行原 `build.ps1 -Rebuild -NoRun` 重建生成物。
 
-要求已安装 Python、Pillow、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。封面由 `tools/codegen/generate_simulator_cover.py` 从 `tinyrt-sdk/examples/flappy/cover.png` 自动生成到构建目录，不提交生成数组。若默认 Python 缺少 Pillow，可用 `MagiePython` 环境变量指定已安装 Pillow 的解释器。
+要求已安装 Python、Pillow、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。封面和壁纸由 `tools/codegen/generate_simulator_cover.py` 从 `tinyrt-sdk/examples/puff/cover.png` 与 `assets/demo/demopic1.png` 自动生成到构建目录，不提交生成数组；素材目录只含这一张静态壁纸，不含 GIF。主机测试沿用 Flappy 封面。若默认 Python 缺少 Pillow，可用 `MagiePython` 环境变量指定已安装 Pillow 的解释器。
 
 ### Windows 编译注意
 

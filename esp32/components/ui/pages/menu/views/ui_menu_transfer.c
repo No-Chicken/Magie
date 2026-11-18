@@ -213,14 +213,17 @@ static void draw(ui_transfer_status_t st)
     else if(waiting) {
         lv_label_set_text(s_detail,_(connection.authenticated?LV_I18N_RECEIVE_CONNECTED:
             connection.bonded?LV_I18N_RECEIVE_BOUND:LV_I18N_RECEIVE_UNBOUND));
-        lv_label_set_text(lv_obj_get_child(s_pair_button,0),_(connection.bonded?LV_I18N_PAIR_AGAIN:LV_I18N_PAIR_TITLE));
+        lv_label_set_text(lv_obj_get_child(s_pair_button,0),_(LV_I18N_PAIR_TITLE));
     } else lv_label_set_text(s_detail,"");
-    bool pair=(waiting && st.state!=UI_TRANSFER_PAIRING) || st.state==UI_TRANSFER_FAILED;
+    /* 只在未配对时引导去配对；解除配对只放在设置里，等待页不提供。 */
+    bool unpaired=!connection.bonded && !connection.authenticated;
+    bool pair=(waiting && st.state!=UI_TRANSFER_PAIRING && unpaired) || st.state==UI_TRANSFER_FAILED;
     if(st.state==UI_TRANSFER_FAILED) lv_label_set_text(lv_obj_get_child(s_pair_button,0),_(LV_I18N_TRANSFER_RETRY));
     if(pair) lv_obj_remove_flag(s_pair_button,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_pair_button,LV_OBJ_FLAG_HIDDEN);
     lv_obj_align(s_action,LV_ALIGN_BOTTOM_MID,pair?-78:0,-64);
-    if(pair) lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,282);
+    /* 等待态无论一个还是两个按钮，说明文字位置一致，不贴着按钮。 */
+    if(pair || (waiting && st.state!=UI_TRANSFER_PAIRING)) lv_obj_align(s_detail,LV_ALIGN_TOP_MID,0,282);
     ui_apply_font(s_detail, UI_FONT_ROLE_CAPTION);
 }
 

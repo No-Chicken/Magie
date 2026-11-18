@@ -28,7 +28,7 @@ python tools/cli/ota.py
 python tools/cli/app.py build tinyrt-sdk/examples/wave_sim --install
 # 查看 / 卸载已装应用
 python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
-python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.wave-sim
+python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id wave-sim
 # 推一张壁纸、一个动图
 python tools/cli/assets.py push photo.png --name sunset
 python tools/cli/assets.py push cat.gif --name cat

@@ -19,12 +19,12 @@ if(MSVC)
     target_compile_options(startup_anim_tests PRIVATE /utf-8)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(SIMULATOR_COVER "${CMAKE_CURRENT_BINARY_DIR}/generated/simulator_flappy_cover.h")
+set(SIMULATOR_COVER "${CMAKE_CURRENT_BINARY_DIR}/generated/simulator_fixtures.h")
 add_custom_command(OUTPUT "${SIMULATOR_COVER}"
     COMMAND "${Python3_EXECUTABLE}" "${REPO}/tools/codegen/generate_simulator_cover.py"
-        "${REPO}/tinyrt-sdk/examples/flappy/cover.png" "${SIMULATOR_COVER}"
+        "${REPO}/tinyrt-sdk/examples/flappy/cover.png" "${REPO}/assets/demo/demopic1.png" "${SIMULATOR_COVER}"
     DEPENDS "${REPO}/tools/codegen/generate_simulator_cover.py"
-        "${REPO}/tinyrt-sdk/examples/flappy/cover.png"
+        "${REPO}/tinyrt-sdk/examples/flappy/cover.png" "${REPO}/assets/demo/demopic1.png"
     VERBATIM)
 add_executable(app_draw_tests ${HOST_UI}/test_app_draw.c ${UI}/pages/apps/ui_app_draw.c
     ${UI}/fonts/ui_fonts.c ${UI}/fonts/font_cjk_18.c ${UI}/fonts/font_cjk_24.c

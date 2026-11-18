@@ -1,7 +1,11 @@
 #pragma once
-/* Flappy Bird 真实素材及通用测试封面；不执行 Wasm、不使用真实 BLE。 */
+/* 展示应用的真实封面及通用测试封面；不执行 Wasm、不使用真实 BLE。 */
 #include "svc_apps.h"
-#include "simulator_flappy_cover.h"
+#include "simulator_fixtures.h"
+/* 仿真器展示 Puff；主机测试沿用 Flappy 的应用标识。 */
+#ifndef SIMULATOR_COVER_APP_ID
+#define SIMULATOR_COVER_APP_ID "demo.sky-hop"
+#endif
 #include <stdlib.h>
 #include <string.h>
 struct svc_apps_cover { uint16_t edge; uint8_t *pixels; };
@@ -12,8 +16,8 @@ svc_apps_cover_t *svc_apps_cover_request(const tinyrt_package_id_t *id,uint16_t 
     svc_apps_cover_t *cover=calloc(1,sizeof(*cover));if(!cover)return NULL;
     cover->edge=edge;cover->pixels=malloc((size_t)edge*edge*2);
     if(!cover->pixels){free(cover);return NULL;}
-    if (!strcmp(id->app_id,"demo.sky-hop")) {
-        const uint16_t *pixels=edge==210?simulator_flappy_cover_210:simulator_flappy_cover_150;
+    if (!strcmp(id->app_id,SIMULATOR_COVER_APP_ID)) {
+        const uint16_t *pixels=edge==210?simulator_app_cover_210:simulator_app_cover_150;
         memcpy(cover->pixels,pixels,(size_t)edge*edge*2);
     } else {
         /* 多应用回归的人工数据，不代表已安装或仍在开发的示例。 */

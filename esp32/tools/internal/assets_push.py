@@ -22,7 +22,7 @@ necessarily two commands run by two interpreters.
 
 Usage:
     # 1. encode on the PC (Espressif python -- it has PIL)
-    python tools/cli/assets.py encode assets/demopic1.png build/pic1.bank
+    python tools/cli/assets.py encode assets/demo/demopic1.png build/pic1.bank
 
     # 2. push it (a Python with bleak). Device must sit on the transfer page.
     python tools/cli/assets.py push build/pic1.bank --name sunset --kind image

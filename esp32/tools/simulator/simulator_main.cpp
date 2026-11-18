@@ -19,6 +19,7 @@ extern "C" {
 #include "menu/ui_menu_host.h"
 #include "menu/views/ui_menu_views.h"
 #include "svc_settings.h"
+#include "svc_device_info.h"
 #include "svc_ota.h"
 #include "lv_i18n.h"
 #include "ui_apps_mobile_dialog.h"
@@ -152,6 +153,7 @@ static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
     swipe(400,40);
     if(!ui_menu_host_active() || ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
     simulator_set_ota_channel(channel);
+    simulator_set_bluetooth_connected(false);
     advance(400);
     lv_obj_t *icon=find_label(lv_screen_active(),UI_ICON_SEARCH);
     if(!icon || !save("waiting"))return false;
@@ -185,6 +187,75 @@ static bool capture_ota_states(const char *dir,svc_transfer_channel_t channel)
     ui_menu_host_pop();advance(400);
     return true;
 }
+static lv_obj_t *find_last_label(lv_obj_t *root, const char *text)
+{
+    if(lv_obj_has_flag(root,LV_OBJ_FLAG_HIDDEN))return nullptr;
+    for(int32_t i=(int32_t)lv_obj_get_child_count(root)-1;i>=0;--i) {
+        lv_obj_t *found=find_last_label(lv_obj_get_child(root,i),text);
+        if(found) return found;
+    }
+    return lv_obj_check_type(root,&lv_label_class) && !std::strcmp(lv_label_get_text(root),text) ? root : nullptr;
+}
+/* 点最上层（最后创建）的同名按钮：确认页主按钮与页面按钮可以同名。 */
+static bool click_text(const char *text)
+{
+    lv_obj_t *label=find_last_label(lv_screen_active(),text);
+    if(!label || !lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_CLICKABLE))return false;
+    lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);advance(400);
+    return true;
+}
+/* 设置 → 配对：未配对、等待、配对码、成功、已配对、解除确认及确认后的状态。 */
+static bool capture_pairing(const char *dir)
+{
+    auto save=[dir](const char *name) { return capture((std::string(dir)+"/"+name+".bmp").c_str()); };
+    auto save_pair=[&save](const char *name, lv_i18n_key_t state) {
+        if(!find_last_label(lv_screen_active(),_(state))) {
+            std::fprintf(stderr,"Pairing screen state check failed: %s\n",name);
+            return false;
+        }
+        return save(name);
+    };
+    ui_menu_host_go_home();advance(500);
+    swipe(400,40);
+    simulator_set_pairing(false,false,false,false);
+    if(!ui_menu_host_active() || ui_menu_host_push(&ui_menu_settings_view)!=ESP_OK)return false;
+    advance(300);
+    if(ui_menu_host_push(&ui_menu_pairing_view)!=ESP_OK)return false;
+    advance(400);
+    if(!save_pair("pair-unbound",LV_I18N_PAIR_UNBOUND))return false;
+    if(!click_text(_(LV_I18N_PAIR_BEGIN)) || !save_pair("pair-waiting",LV_I18N_PAIR_WAIT))return false;
+    simulator_set_pairing(false,true,true,false);advance(400);
+    if(!save_pair("pair-code",LV_I18N_APPS_PAIR_CODE))return false;
+    simulator_set_pairing(true,false,false,true);advance(400);
+    if(find_last_label(lv_screen_active(),_(LV_I18N_PAIR_FORGET)) ||
+       !save_pair("pair-success",LV_I18N_PAIR_SUCCESS))return false;
+    simulator_set_pairing(true,false,false,false);advance(400);
+    if(!save_pair("pair-bound",LV_I18N_PAIR_BOUND))return false;
+    if(!click_text(_(LV_I18N_PAIR_FORGET)) ||
+       !save_pair("pair-confirm",LV_I18N_PAIR_FORGET_CONFIRM))return false;
+    if(!click_text(_(LV_I18N_PAIR_FORGET)) || !find_last_label(lv_screen_active(),_(LV_I18N_PAIR_BEGIN)) ||
+       !save_pair("pair-confirmed",LV_I18N_PAIR_UNBOUND))return false;
+    ui_menu_host_pop();advance(400);
+    ui_menu_host_go_home();advance(500);
+    /* 已配对但手机未连接时的固件等待页。 */
+    swipe(400,40);
+    simulator_set_pairing(true,false,false,false);
+    if(!ui_menu_host_active() || ui_menu_host_push(&ui_menu_transfer_view)!=ESP_OK)return false;
+    advance(400);if(!save("ble-waiting-bound"))return false;
+    ui_menu_host_pop();advance(400);
+    ui_menu_host_go_home();advance(500);
+    /* 应用接收页的三种连接状态。 */
+    const struct {bool bonded,connected;const char *name;} installs[]={
+        {false,false,"app-install-unbound"},{true,false,"app-install-bound"},{true,true,"app-install-connected"}};
+    for(const auto &state : installs) {
+        simulator_set_pairing(state.bonded,false,false,state.connected);
+        if(lv_lib_pm_push("app_install")!=ESP_OK)return false;
+        advance(500);if(!save(state.name))return false;
+        lv_lib_pm_pop();advance(500);
+    }
+    simulator_set_pairing(false,false,false,false);
+    return true;
+}
 static bool capture_all(const char *dir)
 {
     auto save=[dir](const char *name) { return capture((std::string(dir)+"/"+name+".bmp").c_str()); };
@@ -202,9 +273,14 @@ static bool capture_all(const char *dir)
         }
     }
     std::puts("Round screen input boundary passed");
-    if(std::strcmp(lv_lib_pm_current(),"home") || !save("home")) return false;
+    if(std::strcmp(lv_lib_pm_current(),"home")) return false;
+    lv_obj_t *home_sheet=lv_obj_get_child(lv_screen_active(),-1);
+    lv_lib_sheet_set_position(home_sheet,LV_LIB_SHEET_POS_HOME,false);
+    advance(100);
+    lv_obj_t *settings_icon=find_label(lv_lib_sheet_get_top_content(home_sheet),UI_ICON_SETTINGS);
+    if(!settings_icon || lv_obj_is_visible(settings_icon) || !save("home")) return false;
     swipe(80,400);
-    if(!find_label(lv_screen_active(),UI_ICON_SETTINGS) || !save("quick-panel")) return false;
+    if(!lv_obj_is_visible(settings_icon) || !save("quick-panel")) return false;
     ui_input_key(UI_NOTIFY_KEY_SHORT); advance(700);
     swipe(400,40);
     if(!ui_menu_host_active()) { std::fprintf(stderr,"Menu swipe did not activate launcher\n"); return false; }
@@ -219,6 +295,7 @@ static bool capture_all(const char *dir)
     if (!version_label) return false;
     lv_obj_send_event(lv_obj_get_parent(version_label),LV_EVENT_CLICKED,nullptr); advance(250);
     if (!find_label(lv_screen_active(),"TinyRT") || !find_label(lv_screen_active(),"SDK") ||
+        !find_label(lv_screen_active(),svc_device_info_get()->firmware_version) ||
         find_label(lv_screen_active(),"ESP-IDF") || find_label(lv_screen_active(),"LVGL") || !save("version-info")) return false;
     swipe(370,190); if (!save("version-info-scrolled")) return false;
     horizontal_swipe(440,100);
@@ -264,7 +341,7 @@ static bool capture_all(const char *dir)
     for(unsigned kind=1;kind<=2;kind++) {
         svc_apps_mobile_request_t request={};request.token=900+kind;
         request.kind=(svc_apps_mobile_kind_t)kind;request.state=SVC_APPS_MOBILE_WAITING;
-        std::snprintf(request.title,sizeof(request.title),"Flappy Bird");
+        std::snprintf(request.title,sizeof(request.title),"Puff");
         simulator_apps_mobile_set(request);advance(120);
         if(!ui_apps_mobile_dialog_active() || !save(kind==1?"mobile-delete":"mobile-install"))return false;
         if(kind==1){request.state=SVC_APPS_MOBILE_DONE;request.result=TINYRT_IO_ERROR;simulator_apps_mobile_set(request);advance(120);if(!save("mobile-failed"))return false;}
@@ -280,6 +357,7 @@ static bool capture_all(const char *dir)
     ui_menu_host_go_home(); advance(700);
     lv_lib_pm_goto("gif"); advance(500); if(!save("gallery-gif-empty"))return false;
     if(!capture_ota_states(dir,SVC_TRANSFER_BLE) || !capture_ota_states(dir,SVC_TRANSFER_USB))return false;
+    if(!capture_pairing(dir))return false;
     ui_menu_host_go_home();advance(500);
     if(ui_page_charge_enter()!=ESP_OK)return false;
     ui_page_charge_set_charging(true,false);advance(500);if(!save("charge-charging"))return false;

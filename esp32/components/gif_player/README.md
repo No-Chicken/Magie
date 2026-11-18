@@ -150,7 +150,7 @@ python tools/cli/assets.py flash --port COM12 --erase
 
 ```bash
 # 编码（要 PIL，用 ESP-IDF 的 Python）
-python tools/cli/assets.py encode assets/demopic1.png build/one.bank
+python tools/cli/assets.py encode assets/demo/demopic1.png build/one.bank
 # 推送（要 bleak，用装了它的 Python；板子要停在图片传输页）
 python tools/cli/assets.py push build/one.bank --name sunset --kind image
 ```

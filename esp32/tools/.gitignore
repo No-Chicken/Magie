@@ -1,4 +1,5 @@
 /simulator/*
+!/simulator/compose_overview.py
 !/simulator/shims/
 /simulator/shims/*
 !/simulator/shims/sdkconfig.h

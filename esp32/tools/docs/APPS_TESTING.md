@@ -55,8 +55,8 @@ python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF quarantine
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF storage
 python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF runtime
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id demo.sky-hop
-python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.sky-hop
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF info --app-id flappy
+python -X utf8 tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id flappy
 ```
 
 `list` 只显示健康应用。当前 S31 要求 `info` 的 `selected_backend=2`（AOT）、`fallback_reason=0`；缺少 AOT、目标或兼容世代不匹配时拒绝运行。协议保留其他后端和回退原因字段供通用宿主诊断。安装成功后仍需查询实际后端。

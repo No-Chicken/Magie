@@ -566,7 +566,8 @@ static ui_transfer_widgets_t s_pair;
 static lv_obj_t *s_pair_start, *s_pair_confirm;
 static lv_timer_t *s_pair_timer;
 static esp_err_t s_pair_error;
-static bool s_pair_opened;
+static bool s_pair_opened, s_pair_began, s_forget_failed;
+#define PAIR_FORGET_COLOR 0xA53E48u /* 与确认页红色主按钮一致 */
 
 static void pair_poll(lv_timer_t *timer)
 {
@@ -575,22 +576,28 @@ static void pair_poll(lv_timer_t *timer)
     svc_apps_connection_t c={0};
     svc_apps_connection_get(&c);
     bool code=c.passkey_visible;
-    lv_label_set_text(s_pair.icon,c.authenticated?UI_ICON_SUCCESS:UI_ICON_BLUETOOTH);
-    lv_obj_set_style_text_color(s_pair.icon,lv_color_hex(c.authenticated?0x00a870:0x389bff),0);
-    lv_label_set_text(s_pair.state,_(s_pair_error!=ESP_OK?LV_I18N_APPS_REPAIR_FAILED:
-        code?LV_I18N_APPS_PAIR_CODE:c.authenticated?LV_I18N_PAIR_SUCCESS:
+    bool can_forget=c.bonded || s_forget_failed;
+    /* 「配对成功」只用于本页刚完成的配对；已配对手机本来就连着时仍显示「已配对」。 */
+    bool success=c.authenticated && s_pair_began;
+    lv_label_set_text(s_pair.icon,success?UI_ICON_SUCCESS:UI_ICON_BLUETOOTH);
+    lv_obj_set_style_text_color(s_pair.icon,lv_color_hex(success?0x00a870:0x389bff),0);
+    lv_label_set_text(s_pair.state,_(s_pair_error!=ESP_OK?
+        (s_forget_failed?LV_I18N_PAIR_FORGET_FAILED:LV_I18N_MENU_UNAVAILABLE):
+        code?LV_I18N_APPS_PAIR_CODE:success?LV_I18N_PAIR_SUCCESS:
         c.pairing_open?LV_I18N_PAIR_WAIT:c.bonded?LV_I18N_PAIR_BOUND:LV_I18N_PAIR_UNBOUND));
-    lv_label_set_text(s_pair.detail,_(code?LV_I18N_APPS_CODE_HINT:
+    if(success) lv_label_set_text(s_pair.detail,"");
+    else lv_label_set_text(s_pair.detail,_(code?LV_I18N_APPS_CODE_HINT:
         c.pairing_open?LV_I18N_PAIR_CONNECT_HINT:c.bonded?LV_I18N_PAIR_BOUND_HINT:LV_I18N_PAIR_BEGIN_HINT));
     ui_transfer_pairing_layout(s_pair.state,s_pair.value,s_pair.detail,code);
     if(code) lv_label_set_text_fmt(s_pair.value,"%06lu",(unsigned long)c.passkey);
     else lv_label_set_text(s_pair.value,"");
-    bool action=!code&&!c.pairing_open;
+    bool action=!code&&!c.pairing_open&&!success;
     if(action) lv_obj_remove_flag(s_pair_start,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_pair_start,LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(lv_obj_get_child(s_pair_start,0),_(c.bonded?LV_I18N_PAIR_AGAIN:LV_I18N_PAIR_BEGIN));
+    lv_label_set_text(lv_obj_get_child(s_pair_start,0),_(can_forget?LV_I18N_PAIR_FORGET:LV_I18N_PAIR_BEGIN));
+    lv_obj_set_style_bg_color(s_pair_start,lv_color_hex(can_forget?PAIR_FORGET_COLOR:UI_MODAL_PRIMARY_COLOR),0);
     lv_obj_align(s_pair.action,LV_ALIGN_BOTTOM_MID,action?-78:0,-64);
-    if(action) lv_obj_align(s_pair.detail,LV_ALIGN_TOP_MID,0,282);
+    if(!code) lv_obj_align(s_pair.detail,LV_ALIGN_TOP_MID,0,282);
 }
 static void pair_leave_deferred(void *unused)
 {
@@ -607,19 +614,23 @@ static void pair_confirm_cancel(lv_event_t *e)
 }
 static void pair_confirm_accept(lv_event_t *e)
 {
-    (void)e;s_pair_error=svc_apps_pairing_begin(true);pair_confirm_cancel(NULL);
+    (void)e;
+    s_pair_error=svc_apps_pairing_forget();s_forget_failed=s_pair_error!=ESP_OK;s_pair_began=false;
+    pair_confirm_cancel(NULL);
 }
 static void pair_start(lv_event_t *e)
 {
     (void)e;
     svc_apps_connection_t c={0};svc_apps_connection_get(&c);
-    if(c.bonded) {
+    if(c.bonded || s_forget_failed) {
         ui_modal_t m=ui_modal_settings_confirm_create(lv_obj_get_parent(s_pair.icon),
-            LV_I18N_APPS_REPAIR_CONFIRM,NULL,LV_I18N_APPS_REPAIR_DETAIL,LV_I18N_MENU_CONFIRM,
+            LV_I18N_PAIR_FORGET_CONFIRM,NULL,LV_I18N_PAIR_FORGET_DETAIL,LV_I18N_PAIR_FORGET,
             pair_confirm_accept,pair_confirm_cancel,NULL);
         s_pair_confirm=m.root;
-        lv_obj_set_style_bg_color(m.primary,lv_color_hex(UI_MODAL_PRIMARY_COLOR),0);
-    } else {s_pair_error=svc_apps_pairing_begin(false);pair_poll(NULL);}
+    } else {
+        s_pair_error=svc_apps_pairing_begin(false);s_forget_failed=false;
+        s_pair_began=s_pair_error==ESP_OK;pair_poll(NULL);
+    }
 }
 static esp_err_t pair_build(lv_obj_t *parent)
 {
@@ -630,6 +641,7 @@ static esp_err_t pair_build(lv_obj_t *parent)
     s_pair_start=ui_button(parent,LV_I18N_PAIR_BEGIN,pair_start,NULL);
     lv_obj_set_size(s_pair_start,140,56);lv_obj_align(s_pair_start,LV_ALIGN_BOTTOM_MID,78,-64);
     lv_obj_set_style_bg_color(s_pair_start,lv_color_hex(UI_MODAL_PRIMARY_COLOR),0);
+    s_pair_began=s_forget_failed=false;
     s_pair_error=svc_apps_pairing_open();s_pair_opened=true;
     s_pair_timer=lv_timer_create(pair_poll,200,NULL);pair_poll(NULL);
     return s_pair_timer?ESP_OK:ESP_ERR_NO_MEM;

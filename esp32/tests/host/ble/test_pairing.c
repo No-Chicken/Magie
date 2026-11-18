@@ -62,7 +62,7 @@ int main(void) {
     ble_ota_xfer_active=false;CHECK(ble_ota_callback_enter());CHECK(ble_ota_pairing_recover(120000)==ESP_ERR_INVALID_STATE);
     ble_ota_callback_leave();CHECK(!stopped && !ble_ota_recovering);
     ble_ota_host_synced=false;CHECK(ble_ota_pairing_recover(120000)==ESP_ERR_INVALID_STATE);ble_ota_host_synced=true;
-    CHECK(ble_ota_pairing_recover(0)==ESP_ERR_INVALID_ARG);CHECK(!stopped);
+    CHECK(ble_ota_pairing_recover(120001)==ESP_ERR_INVALID_ARG);CHECK(!stopped);
     stop_result=1;CHECK(ble_ota_pairing_recover(120000)==ESP_FAIL);
     CHECK(ble_ota_enabled && ble_ota_recovering && callbacks_running && !delete_calls && !deinitialized);
     CHECK(fake_ble_gatt_access(2,5,NULL)==BLE_ATT_ERR_UNLIKELY);
@@ -110,5 +110,11 @@ int main(void) {
     flush_error=0;CHECK(ble_ota_pairing_recover(120000)==ESP_OK && pairing_open_count()==1);
     CHECK(!ram[6] && !durable[6] && !ram[1] && !durable[1]);
     CHECK(!mappings[0].in_nvs && !mappings[1].in_nvs && ram[7]==2 && durable[7]==2);
+    /* Unpair restarts the radio without accepting a new pairing until Start pairing. */
+    reset_pairing();
+    CHECK(ble_ota_pairing_recover(0)==ESP_OK);
+    CHECK(!pairing_open_count() && !ble_ota_security.passkey_visible && !ble_ota_security.bonded);
+    CHECK(!durable[1] && !durable[2] && durable[7]==2);
+    CHECK(ble_ota_pairing_open(120000)==ESP_OK && pairing_open_count()==1);
     CHECK(ble_ota_stop()==ESP_OK);printf("PAIRING %u checks PASS\n",checks);return 0;
 }

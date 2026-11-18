@@ -140,6 +140,7 @@ esp_err_t ble_ota_management_configure(const ble_ota_management_t *);
 /* Local physical action only. Never exposed through an unauthenticated command. */
 esp_err_t ble_ota_pairing_open(uint32_t duration_ms);
 /* 仅本地确认入口：静止 host 后删除对端配对记录，保留本机 IRK 和其他 NVS。
+ * duration_ms 为 0 时重启后保持配对窗口关闭。
  * 传输中拒绝。停止或持久化失败保留所有权，允许重试或关闭。 */
 esp_err_t ble_ota_pairing_recover(uint32_t duration_ms);
 void ble_ota_security_status_get(ble_ota_security_status_t *);

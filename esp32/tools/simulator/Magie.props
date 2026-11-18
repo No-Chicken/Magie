@@ -25,7 +25,8 @@
     <ClCompile Include="$(MagieUI)\ui.c;$(MagieUI)\ui_input.c;$(MagieUI)\common\*.c;$(MagieUI)\fonts\*.c;$(MagieUI)\pages\apps\*.c;$(MagieUI)\pages\home\*.c;$(MagieUI)\pages\gif\*.c;$(MagieUI)\pages\system\*.c;$(MagieUI)\pages\menu\*.c;$(MagieUI)\pages\menu\views\ui_menu_views.c;$(MagieUI)\pages\menu\views\ui_menu_apps.c;$(MagieUI)\pages\menu\views\ui_menu_settings.c;$(MagieUI)\pages\menu\views\ui_menu_transfer.c" />
   </ItemGroup>
   <Target Name="MagieReplaceDemoEntry" BeforeTargets="BeforeClCompile">
-    <Exec Command="&quot;$(MagiePython)&quot; &quot;$(MSBuildThisFileDirectory)..\codegen\generate_simulator_cover.py&quot; &quot;$(MagieRoot)\tinyrt-sdk\examples\flappy\cover.png&quot; &quot;$(MagieRoot)\build\simulator\simulator_flappy_cover.h&quot;" />
+    <Exec Command="&quot;$(MagiePython)&quot; &quot;$(MSBuildThisFileDirectory)..\codegen\generate_simulator_cover.py&quot; &quot;$(MagieRoot)\tinyrt-sdk\examples\puff\cover.png&quot; &quot;$(MagieRoot)\assets\demo\demopic1.png&quot; &quot;$(MagieRoot)\build\simulator\simulator_fixtures.h&quot;" />
+    <Exec Command="&quot;$(MagiePython)&quot; &quot;$(MSBuildThisFileDirectory)..\codegen\generate_device_versions.py&quot; --firmware &quot;$(MagieRoot)\VERSION&quot; --tinyrt &quot;$(MagieRoot)\tinyrt\VERSION&quot; --sdk &quot;$(MagieRoot)\tinyrt-sdk\VERSION&quot; --lvgl &quot;$(MSBuildProjectDirectory)\..\LvglPlatform\lvgl\lv_version.h&quot; --output &quot;$(MagieRoot)\build\simulator\device_versions.h&quot;" />
     <ItemGroup><ClCompile Remove="LvglWindowsSimulator.cpp" /></ItemGroup>
   </Target>
 </Project>

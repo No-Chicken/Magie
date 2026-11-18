@@ -132,10 +132,10 @@ APPS_INTERRUPTED,Transfer interrupted,传输已中断,転送が中断されま�
 APPS_TIMEOUT,Receive timed out,接收已超时,受信タイムアウト,수신 시간 초과
 APPS_RETRY_HINT,Go back and tap + to retry,返回后点击加号重试,戻って＋から再試行,돌아가서 ＋로 다시 시도하세요
 APPS_CLOSE_FAILED,Could not close Bluetooth · Try again,蓝牙关闭失败，请重试,終了できません・再試行,블루투스 종료 실패 · 다시 시도
-APPS_REPAIR,Retry,重试,再試行,재시도
-APPS_REPAIR_CONFIRM,Replace paired device?,更换配对设备？,接続端末を変更しますか？,페어링 기기를 변경할까요?
-APPS_REPAIR_DETAIL,Remove Bluetooth pairing only,仅删除蓝牙配对记录,Bluetoothのペアリングのみ削除,Bluetooth 페어링만 삭제합니다
-APPS_REPAIR_FAILED,Pairing reset failed · Try again,配对重置失败，请重试,ペアリング解除失敗・再試行,페어링 초기화 실패 · 다시 시도
+PAIR_FORGET,Unpair,解除配对,解除,페어링 해제
+PAIR_FORGET_CONFIRM,Unpair this phone?,解除配对？,ペアリング解除？,페어링을 해제할까요?
+PAIR_FORGET_DETAIL,Apps are kept; pair again to transfer,已装应用保留，重新配对后可传输,アプリは保持・転送には再ペアリング,앱 삭제 안 됨 · 다시 페어링 필요
+PAIR_FORGET_FAILED,Unpair failed · Try again,解除配对失败，请重试,ペアリング解除失敗・再試行,페어링 해제 실패 · 다시 시도
 APPS_DELETE_CONFIRM,Delete app?,删除应用？,アプリを削除しますか？,앱을 삭제할까요?
 APPS_DELETE_DATA,App and saved data will be deleted.,应用和存档将一并删除,アプリと保存データを削除します,앱과 저장 데이터가 삭제됩니다
 APPS_DELETING,Deleting...,正在删除...,削除中...,삭제 중...
@@ -174,18 +174,17 @@ WAIT_APPS,Send application,等待发送应用,アプリ送信待ち,앱 전송 �
 DONE_FIRMWARE,Firmware updated,固件升级完成,更新完了,펌웨어 업데이트 완료
 DONE_IMAGES,Resources received,资源传输完成,素材転送完了,리소스 전송 완료
 RECEIVE_CONNECTED,Bluetooth connected; send file,蓝牙已连接，请发送文件,接続済み。ファイルを送信,블루투스 연결됨. 파일을 보내세요
-RECEIVE_BOUND,Waiting for paired device,等待已配对设备连接,登録済み機器の接続待ち,등록된 기기 연결 대기
-RECEIVE_UNBOUND,No paired device; pair to connect,尚未配对，请先配对,未登録です。機器を登録してください,등록된 기기가 없습니다. 기기를 등록하세요
+RECEIVE_BOUND,Connect from your paired phone,请用已配对手机连接,ペアリング済みスマホから接続,페어링된 휴대폰에서 연결하세요
+RECEIVE_UNBOUND,No paired phone; pair first,尚未配对，请先配对,未ペアリングです。先にペアリング,페어링된 기기가 없습니다. 페어링하세요
 PAIR_TITLE,Pair,配对,ペアリング,페어링
-PAIR_AGAIN,Pair again,重配对,再ペアリング,다시 페어링
-PAIR_BEGIN,Start pair,开始配对,登録開始,페어링 시작
-PAIR_BOUND,Paired,已配对,登録済み,등록됨
-PAIR_UNBOUND,Not paired,未配对,未登録,등록 안 됨
-PAIR_WAIT,Waiting for pairing,等待配对,登録待ち,페어링 대기
-PAIR_SUCCESS,Pairing complete,配对成功,登録完了,페어링 완료
-PAIR_BEGIN_HINT,"Start pairing, then connect your device",请开启配对，再连接设备,登録を開始して機器を接続,페어링을 시작한 후 기기를 연결하세요
+PAIR_BEGIN,Start pair,开始配对,ペアリング,페어링 시작
+PAIR_BOUND,Paired,已配对,ペアリング済み,페어링됨
+PAIR_UNBOUND,Not paired,未配对,未ペアリング,페어링 안 됨
+PAIR_WAIT,Waiting for pairing,等待配对,ペアリング待ち,페어링 대기
+PAIR_SUCCESS,Pairing complete,配对成功,ペアリング完了,페어링 완료
+PAIR_BEGIN_HINT,"Start pairing, then connect",请开启配对，再连接手机,ペアリングを開始してスマホを接続,페어링을 시작한 후 휴대폰을 연결하세요
 PAIR_CONNECT_HINT,Connect from your phone,请在手机上连接设备,スマートフォンから接続,휴대폰에서 연결하세요
-PAIR_BOUND_HINT,Pair again to change device,更换设备请重新配对,別の機器は再登録してください,기기를 바꾸려면 다시 페어링하세요
+PAIR_BOUND_HINT,Unpair to use another phone,解除配对后可连接新手机,別のスマホは解除してから接続,해제 후 새 휴대폰 연결
 TRANSFER_RETRY,Retry,重试,再試行,다시 시도
 UPDATE_LOW_BATTERY_TITLE,Low battery,电量不足,充電が必要です,배터리 부족
 UPDATE_LOW_BATTERY_HINT,Charge to at least %u%% to update,请充电至 %u%% 后再升级,%u%%以上に充電してください,%u%% 이상 충전 후 업데이트하세요

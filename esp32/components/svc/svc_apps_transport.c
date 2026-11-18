@@ -157,3 +157,8 @@ esp_err_t svc_apps_pairing_begin(bool replace)
 {
     return replace ? ble_ota_pairing_recover(120000) : ble_ota_pairing_open(120000);
 }
+
+esp_err_t svc_apps_pairing_forget(void)
+{
+    return ble_ota_pairing_recover(0);
+}

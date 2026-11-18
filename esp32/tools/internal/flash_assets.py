@@ -30,7 +30,7 @@ here would rot the first time an earlier partition changes size.
 
 Usage:
     python tools/cli/assets.py pack --out build/assets.bin \\
-        --image assets/demopic1.png --anim assets/dog1.gif
+        --image assets/demo/demopic1.png --anim assets/demo/dog1.gif
     python tools/cli/assets.py flash --chip esp32s31 --port COM11 build/assets.bin
 
     # back to "no assets", without waiting for a full-partition erase

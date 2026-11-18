@@ -21,9 +21,9 @@ first.
 Usage:
     # the product image: three wallpapers at 466, one animation at 336
     python tools/cli/assets.py pack --out build/assets.bin \\
-        --image assets/demopic1.png --image assets/demopic2.png \\
-        --image assets/demopic3.png \\
-        --anim assets/dog1.gif
+        --image assets/demo/demopic1.png --image assets/demo/demopic2.png \\
+        --image assets/demo/demopic3.png \\
+        --anim assets/demo/dog1.gif
 
     # then flash it
     python tools/cli/assets.py flash --port COM12 build/assets.bin

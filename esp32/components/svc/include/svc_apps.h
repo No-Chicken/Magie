@@ -136,3 +136,5 @@ esp_err_t svc_apps_mobile_respond(uint32_t token,bool allow);
 
 esp_err_t svc_apps_pairing_close(void);
 esp_err_t svc_apps_pairing_begin(bool replace);
+/* 本地确认后删除配对记录，结束时不打开配对窗口。传输中返回 ESP_ERR_INVALID_STATE。 */
+esp_err_t svc_apps_pairing_forget(void);

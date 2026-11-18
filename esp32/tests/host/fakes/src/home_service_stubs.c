@@ -289,3 +289,8 @@ esp_err_t svc_apps_pairing_begin(bool replace) {
     if(sim_repair_error)return sim_repair_error;
     sim_connection=(svc_apps_connection_t){.pairing_open=true};return ESP_OK;
 }
+esp_err_t svc_apps_pairing_forget(void) {
+    sim_repair_calls++;
+    if(sim_repair_error)return sim_repair_error;
+    sim_connection=(svc_apps_connection_t){0};return ESP_OK;
+}

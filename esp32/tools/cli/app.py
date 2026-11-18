@@ -12,7 +12,7 @@
 
     # 管理（转交 SDK 安装器）：list / storage / runtime / info / query / uninstall / quarantine
     python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF list
-    python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id demo.wave-sim
+    python tools/cli/app.py manage --address AA:BB:CC:DD:EE:FF uninstall --app-id wave-sim
 
 build 需要 zig（PATH 或环境变量 ZIG）。S31 默认用 SDK 内置 wamrc（TINYRT_WAMRC_S31 可覆盖）。--define NAME=VALUE 只作用于本次构建副本，不改 app.json。
 """

@@ -15,6 +15,8 @@
 #include "bsp_display.h"
 #include "simulator_stubs.h"
 #include "esp_timer.h"
+#include "simulator_fixtures.h"
+#include "device_versions.h"
 
 esp_event_base_t APP_EVENTS = "APP_EVENTS";
 static esp_event_handler_t event_handler;
@@ -108,20 +110,50 @@ void simulator_set_ota_status(int state, unsigned received, unsigned total, int 
 esp_err_t svc_ota_reboot(void) { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t svc_assets_status_get(svc_assets_status_t *out)
 { memset(out, 0, sizeof(*out)); return ESP_OK; }
-esp_err_t svc_assets_directory_get(asset_store_t *out) { *out = directory; return ESP_OK; }
+/* 目录只放一张静态壁纸（assets/demopic1.png），不放 GIF。 */
+#define SIM_WALLPAPER_OFFSET 0x1000u
+static void directory_init(void)
+{
+    if (directory.count) return;
+    directory.count=1;
+    directory.slots[0]=(asset_slot_t){.offset=SIM_WALLPAPER_OFFSET,
+        .length=SIMULATOR_WALLPAPER_EDGE*SIMULATOR_WALLPAPER_EDGE*2,.kind=ASSET_KIND_IMAGE};
+    snprintf(directory.slots[0].name,sizeof(directory.slots[0].name),"demopic1");
+}
+esp_err_t svc_assets_directory_get(asset_store_t *out) { directory_init(); *out = directory; return ESP_OK; }
 esp_err_t svc_assets_delete_slot(const asset_slot_t *slot) { (void)slot; return ESP_ERR_NOT_FOUND; }
 esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t index)
 { (void)kind; (void)index; return ESP_ERR_NOT_FOUND; }
-const asset_store_t *asset_store_get(void) { return &directory; }
+const asset_store_t *asset_store_get(void) { directory_init(); return &directory; }
 uint16_t asset_store_count_of_kind(const asset_store_t *store, asset_kind_t kind)
-{ (void)store; (void)kind; return 0; }
+{
+    uint16_t count=0;
+    for (uint16_t i=0;store && i<store->count;i++) if (store->slots[i].kind==kind) count++;
+    return count;
+}
 const asset_slot_t *asset_store_nth_of_kind(const asset_store_t *store, asset_kind_t kind, uint16_t n)
-{ (void)store; (void)kind; (void)n; return NULL; }
+{
+    for (uint16_t i=0;store && i<store->count;i++)
+        if (store->slots[i].kind==kind && n--==0) return &store->slots[i];
+    return NULL;
+}
 esp_err_t gif_player_open(gif_player_t *p, uint32_t offset)
-{ (void)offset; memset(p, 0, sizeof(*p)); return ESP_ERR_NOT_FOUND; }
-void gif_player_close(gif_player_t *p) { if (p) memset(p, 0, sizeof(*p)); }
+{
+    memset(p, 0, sizeof(*p));
+    if (offset!=SIM_WALLPAPER_OFFSET) return ESP_ERR_NOT_FOUND;
+    p->bank.frames=1;p->bank.width=p->bank.height=SIMULATOR_WALLPAPER_EDGE;
+    p->bank.stride=SIMULATOR_WALLPAPER_EDGE*2;p->bank.frame_bytes=sizeof(simulator_wallpaper);
+    p->frame_buf=malloc(sizeof(simulator_wallpaper));
+    return p->frame_buf ? ESP_OK : ESP_ERR_NO_MEM;
+}
+void gif_player_close(gif_player_t *p) { if (p) { free(p->frame_buf); memset(p, 0, sizeof(*p)); } }
 esp_err_t gif_player_decode_next(gif_player_t *p, uint16_t *delay)
-{ (void)p; (void)delay; return ESP_ERR_NOT_FOUND; }
+{
+    if (!p || !p->frame_buf) return ESP_ERR_NOT_FOUND;
+    memcpy(p->frame_buf,simulator_wallpaper,sizeof(simulator_wallpaper));
+    if (delay) *delay=0;
+    return ESP_OK;
+}
 void gif_player_rewind(gif_player_t *p) { (void)p; }
 uint32_t gif_bank_loop_ms(const gif_bank_t *p) { (void)p; return 0; }
 
@@ -134,9 +166,9 @@ esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out)); out->ready = true; out->state = SVC_APPS_READY;out->count=1;
-    snprintf(out->apps[0].app.id.app_id,32,"demo.sky-hop");
-    out->apps[0].app.id.version=2;
-    snprintf(out->apps[0].title,64,"Flappy Bird");
+    snprintf(out->apps[0].app.id.app_id,32,"puff");
+    out->apps[0].app.id.version=5;
+    snprintf(out->apps[0].title,64,"Puff");
     return ESP_OK;
 }
 esp_err_t svc_apps_status_get(svc_apps_status_t *out)
@@ -183,23 +215,39 @@ void *app_frame_scratch_alloc_rows(uint32_t stride, uint32_t *rows)
 { *rows=16; return malloc((size_t)stride * *rows); }
 void app_frame_scratch_free(void *pixels) { free(pixels); }
 
+#define SIMULATOR_COVER_APP_ID "puff"
 #include "simulator_app_covers.h"
 
 bool svc_apps_user_key_owned(void){return false;}
 
-/* 桌面服务替身，模块版本只用于页面回归，不代表板上构建信息。 */
+/* 版本号来自当前源码，构建标识属于桌面仿真。 */
 const svc_device_info_t *svc_device_info_get(void)
 {
     static const svc_device_info_t info = {
-        .firmware_version="0.0.1", .tinyrt_version="0.0.1",
-        .sdk_version="0.0.1", .esp_idf_version="v6.1", .lvgl_version="9.5.0",
+        .firmware_version=SVC_BUILT_FIRMWARE_VERSION, .tinyrt_version=SVC_BUILT_TINYRT_VERSION,
+        .sdk_version=SVC_BUILT_SDK_VERSION, .esp_idf_version="v6.1", .lvgl_version=SVC_BUILT_LVGL_VERSION,
         .firmware_build="simulator"
     };
     return &info;
 }
 
-esp_err_t svc_apps_pairing_close(void) {return ESP_OK;}
-esp_err_t svc_apps_pairing_begin(bool replace) {(void)replace;return ESP_OK;}
+/* 配对只改本进程显示状态；截图脚本用 simulator_set_pairing 注入中间态。 */
+esp_err_t svc_apps_pairing_close(void) {apps_connection.pairing_open=apps_connection.passkey_visible=false;return ESP_OK;}
+esp_err_t svc_apps_pairing_begin(bool replace)
+{
+    if(replace)apps_connection.bonded=false;
+    apps_connection.pairing_open=true;return ESP_OK;
+}
+esp_err_t svc_apps_pairing_forget(void)
+{
+    apps_connection=(svc_apps_connection_t){0};return ESP_OK;
+}
+void simulator_set_pairing(bool bonded,bool pairing_open,bool passkey_visible,bool authenticated)
+{
+    apps_connection.bonded=bonded;apps_connection.pairing_open=pairing_open;
+    apps_connection.passkey_visible=passkey_visible;apps_connection.passkey=passkey_visible?246810:0;
+    apps_connection.connected=apps_connection.authenticated=authenticated;
+}
 
 void svc_apps_brightness_poll(void) {}
 bool svc_apps_screen_idle_allowed(int battery_pct, bool powered) { (void)battery_pct; (void)powered; return true; }

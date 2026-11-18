@@ -1442,7 +1442,7 @@ esp_err_t ble_ota_stop(void)
 
 esp_err_t ble_ota_pairing_recover(uint32_t duration_ms)
 {
-    if (!duration_ms || duration_ms > 120000) return ESP_ERR_INVALID_ARG;
+    if (duration_ms > 120000) return ESP_ERR_INVALID_ARG;
     portENTER_CRITICAL(&s_security_lock);
     /* 回调入口和 START 共用这一道门：不能只凭 UI 上一帧快照判断空闲。
      * stop/clear/restart 失败后保持门关闭，并允许本地用户重试。 */
@@ -1477,7 +1477,7 @@ esp_err_t ble_ota_pairing_recover(uint32_t duration_ms)
     esp_err_t err = ble_ota_stop();
     if (err != ESP_OK) return err;
     err = ble_ota_start(sinks);
-    if (err == ESP_OK) err = ble_ota_pairing_open(duration_ms);
+    if (err == ESP_OK && duration_ms) err = ble_ota_pairing_open(duration_ms);
     if (err != ESP_OK) {
         portENTER_CRITICAL(&s_security_lock);
         ble_ota_recovering = ble_ota_recovery_cleared = true;
