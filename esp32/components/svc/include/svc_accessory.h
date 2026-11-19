@@ -11,6 +11,10 @@ extern "C" {
  */
 esp_err_t svc_accessory_start(void);
 
+/* 出厂测试期间暂停配件协议。退出时恢复 TX 并重新检测配件。 */
+esp_err_t svc_accessory_hwtest_set_active(bool active);
+esp_err_t svc_accessory_hwtest_tx_low(bool low);
+
 /* TinyRT worker only. Begin/end delimit one authorized app session.
  * next/finish delimit one ACC_DATA event; a short read can be retried. */
 void svc_accessory_guest_session(bool enable);

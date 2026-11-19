@@ -256,6 +256,38 @@ static bool capture_pairing(const char *dir)
     simulator_set_pairing(false,false,false,false);
     return true;
 }
+static bool capture_hwtest(const char *dir)
+{
+    lv_obj_t *screen = lv_screen_active();
+    lv_obj_t *firmware = find_label(screen, _(LV_I18N_VERSION_FIRMWARE));
+    if (!firmware) return false;
+    lv_area_t area;
+    lv_obj_get_coords(firmware, &area);
+    input.point.x = (area.x1 + area.x2) / 2;
+    input.point.y = (area.y1 + area.y2) / 2;
+    for (int tap = 1; tap <= 10; ++tap) {
+        input.state = LV_INDEV_STATE_PRESSED;
+        advance(70);
+        input.state = LV_INDEV_STATE_RELEASED;
+        advance(70);
+        bool opened = find_label(screen, _(LV_I18N_HWTEST_TITLE)) != nullptr;
+        if (opened != (tap == 10)) {
+            std::fprintf(stderr, "Hardware test entry mismatch at firmware tap %d\n", tap);
+            return false;
+        }
+    }
+    if (!capture((std::string(dir) + "/hardware-test.bmp").c_str())) return false;
+    swipe(390, 190);
+    lv_obj_t *pogo = find_label(screen, _(LV_I18N_HWTEST_POGO));
+    if (!pogo || !lv_obj_is_visible(pogo) ||
+        !capture((std::string(dir) + "/hardware-test-scrolled.bmp").c_str())) return false;
+    horizontal_swipe(440, 100);
+    if (find_label(screen, _(LV_I18N_HWTEST_TITLE)) ||
+        !find_label(screen, _(LV_I18N_VERSION_FIRMWARE))) return false;
+    std::puts("Hardware test entry, scroll and back passed");
+    return true;
+}
+
 static bool capture_all(const char *dir)
 {
     auto save=[dir](const char *name) { return capture((std::string(dir)+"/"+name+".bmp").c_str()); };
@@ -301,6 +333,10 @@ static bool capture_all(const char *dir)
     horizontal_swipe(440,100);
     lv_obj_t *language_label=find_label(lv_screen_active(),_(LV_I18N_SETTINGS_LANGUAGE));
     if(!language_label || find_label(lv_screen_active(),_(LV_I18N_BACK))) return false;
+    if (!click_text(_(LV_I18N_SETTINGS_VERSION)) || !capture_hwtest(dir)) return false;
+    horizontal_swipe(440, 100);
+    language_label = find_label(lv_screen_active(), _(LV_I18N_SETTINGS_LANGUAGE));
+    if (!language_label) return false;
     lv_area_t language_area; lv_obj_get_coords(language_label,&language_area);
     input.point.x=(language_area.x1+language_area.x2)/2;
     input.point.y=(language_area.y1+language_area.y2)/2;

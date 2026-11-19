@@ -26,9 +26,11 @@ static const char *TAG = "svc_acc";
 #define ACC_TICK_MS 10u
 
 static TaskHandle_t s_task;
-static SemaphoreHandle_t s_lock;   /* 保护 s_host / s_rx，供 EEDB status 读统计 */
+static SemaphoreHandle_t s_lock;   /* 串行化协议处理、统计读取和出厂测试切换 */
 static acc_host_t s_host;
 static acc_uart_rx_t s_rx;
+static bool s_hwtest_active;
+static uint32_t s_hwtest_generation;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -125,6 +127,49 @@ int32_t svc_accessory_guest_send(uint32_t type, const void *src, uint32_t len)
     return result;
 }
 
+esp_err_t svc_accessory_hwtest_set_active(bool active)
+{
+    if (!s_task) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool changed = active != s_hwtest_active;
+    esp_err_t err = ESP_OK;
+    if (changed && active) {
+        err = bsp_acc_port_watch(false);
+        if (err == ESP_OK) {
+            s_hwtest_active = true;
+            ++s_hwtest_generation;
+            if (s_host.phase == ACC_HOST_ACTIVE) on_gamepad(NULL, &(acc_gamepad_t){0}, false);
+            /* 稳态从 ABSENT 重新握手，保留累计统计和会话编号。 */
+            acc_host_stats_t stats = s_host.stats;
+            uint8_t session = s_host.session;
+            uint8_t tx_seq = s_host.tx_seq;
+            acc_host_init(&s_host, &s_ops);
+            s_host.stats = stats;
+            s_host.session = session;
+            s_host.tx_seq = tx_seq;
+            inbox.count = 0;
+        }
+    } else if (changed) {
+        err = bsp_acc_port_tx_hold_low(false);
+        if (err == ESP_OK) {
+            s_hwtest_active = false;
+            acc_host_rx_level(&s_host, now_ms(), bsp_acc_port_rx_high());
+        }
+    }
+    xSemaphoreGive(s_lock);
+    if (changed) xTaskNotifyGive(s_task);
+    return err;
+}
+
+esp_err_t svc_accessory_hwtest_tx_low(bool low)
+{
+    if (!s_task) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err = s_hwtest_active ? bsp_acc_port_tx_hold_low(low) : ESP_ERR_INVALID_STATE;
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
 static bool phase_changed(acc_host_phase_t from, acc_host_phase_t to)
 {
     if (to == ACC_HOST_ABSENT) {
@@ -158,23 +203,36 @@ static void accessory_task(void *arg)
 {
     (void)arg;
 
-    /* 开机时外设可能早已插着：先读一次电平，已经为高就直接开始计时。 */
-    acc_host_rx_level(&s_host, now_ms(), bsp_acc_port_rx_high());
     uint32_t last_tick = now_ms();
     uint8_t buf[64], frame[ACC_FRAME_MAX];
     while (true) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        bool testing = s_hwtest_active;
+        uint32_t generation = s_hwtest_generation;
         acc_host_phase_t before = s_host.phase;
-        int n = 0;
-        if (before == ACC_HOST_ABSENT) {
+        TickType_t delay = portMAX_DELAY;
+        if (!testing && before == ACC_HOST_ABSENT) {
             /* 噪声脉冲可能没有触发 phase_changed：每次 ABSENT 等待前重臂，
                RX 回低也在这里释放在位消抖期间持有的防休眠锁。 */
             esp_err_t err = bsp_acc_port_watch(true);
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(err == ESP_OK && !s_host.rx_high ? 1000 : ACC_TICK_MS));
+            delay = pdMS_TO_TICKS(err == ESP_OK && !s_host.rx_high ? 1000 : ACC_TICK_MS);
+        }
+        xSemaphoreGive(s_lock);
+
+        int n = 0;
+        if (testing || before == ACC_HOST_ABSENT) {
+            (void)ulTaskNotifyTake(pdTRUE, delay);
         } else {
             n = bsp_acc_port_read(buf, sizeof(buf), ACC_TICK_MS);
         }
-        uint32_t now = now_ms();
+
         xSemaphoreTake(s_lock, portMAX_DELAY);
+        /* 等待时可能进出测试页，丢弃交接前读到的数据。 */
+        if (s_hwtest_active || generation != s_hwtest_generation) {
+            xSemaphoreGive(s_lock);
+            continue;
+        }
+        uint32_t now = now_ms();
         acc_host_rx_level(&s_host, now, bsp_acc_port_rx_high());
         for (int i = 0; i < n; i++) {
             size_t len = acc_uart_rx_feed(&s_rx, buf[i], frame);
@@ -190,13 +248,11 @@ static void accessory_task(void *arg)
         }
         if (s_host.phase != ACC_HOST_ACTIVE) inbox.count = 0;
         acc_host_phase_t after = s_host.phase;
-        xSemaphoreGive(s_lock);
         if (after != before && !phase_changed(before, after)) {
             /* 未取得 UART 防休眠保护时不进入收发，下一轮重新确认在位。 */
-            xSemaphoreTake(s_lock, portMAX_DELAY);
             s_host.phase = ACC_HOST_ABSENT;
-            xSemaphoreGive(s_lock);
         }
+        xSemaphoreGive(s_lock);
     }
 }
 
@@ -209,6 +265,8 @@ esp_err_t svc_accessory_start(void)
     s_lock = xSemaphoreCreateMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
     acc_host_init(&s_host, &s_ops);
+    /* 开机时外设可能早已插着，先读取在位电平。 */
+    acc_host_rx_level(&s_host, now_ms(), bsp_acc_port_rx_high());
     /* 优先级高于 svc_apps worker（4），一帧收完后尽快处理。 */
     if (xTaskCreate(accessory_task, "accessory", 4096, NULL, 5, &s_task) != pdPASS) {
         vSemaphoreDelete(s_lock);

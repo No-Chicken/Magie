@@ -21,6 +21,11 @@ static lv_obj_t *s_list, *s_arc, *s_language_note, *s_error;
 static lv_obj_t *s_pair_note;
 static const ui_menu_view_t version_view;
 static const ui_menu_view_t lock_timeout_view;
+/* 隐藏硬件测试页：版本页连点「固件」行，间隔不超过 HWTEST_TAP_GAP_MS，满 HWTEST_TAPS 次进入。 */
+#define HWTEST_TAPS 10
+#define HWTEST_TAP_GAP_MS 1500
+static uint8_t s_fw_taps;
+static uint32_t s_fw_tap_tick;
 static const int lock_seconds[4] = {30, 60, 120, 300};
 static const lv_i18n_key_t lock_names[4] = {
     LV_I18N_LOCK_TIME_30S, LV_I18N_LOCK_TIME_1M, LV_I18N_LOCK_TIME_2M, LV_I18N_LOCK_TIME_5M
@@ -247,17 +252,34 @@ static esp_err_t lock_timeout_build(lv_obj_t *parent)
     return ESP_OK;
 }
 
+static void firmware_tapped(lv_event_t *e)
+{
+    (void)e;
+    if (s_fw_taps && lv_tick_elaps(s_fw_tap_tick) > HWTEST_TAP_GAP_MS) s_fw_taps = 0;
+    s_fw_tap_tick = lv_tick_get();
+    if (++s_fw_taps < HWTEST_TAPS || s_pending_view) return;
+    s_fw_taps = 0;
+    s_pending_view = &ui_menu_hwtest_view;
+    if (lv_async_call(navigate, NULL) != LV_RESULT_OK) s_pending_view = NULL;
+}
+
 static esp_err_t version_build(lv_obj_t *parent)
 {
     s_page = VERSION_INFO;
     make_list(parent, LV_I18N_SETTINGS_VERSION, true);
+    s_fw_taps = 0;
     const svc_device_info_t *info = svc_device_info_get();
     const lv_i18n_key_t keys[] = {LV_I18N_VERSION_FIRMWARE, LV_I18N_VERSION_TINYRT,
         LV_I18N_VERSION_SDK};
     const char *values[] = {info->firmware_version, info->tinyrt_version,
         info->sdk_version};
     for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
-        lv_obj_t *row = panel(s_list, 64, false);
+        lv_obj_t *row = panel(s_list, 64, i == 0);
+        if (i == 0) {
+            /* 隐藏入口：按下时颜色不变，用户看不出这一行可以点。 */
+            lv_obj_set_style_bg_color(row, lv_color_hex(ROW_COLOR), LV_STATE_PRESSED);
+            lv_obj_add_event_cb(row, firmware_tapped, LV_EVENT_SHORT_CLICKED, NULL);
+        }
         lv_obj_t *label = text(row, keys[i], UI_FONT_ROLE_MENU_ITEM);
         lv_obj_align(label, LV_ALIGN_LEFT_MID, 22, 0);
         lv_obj_set_width(label, 160);

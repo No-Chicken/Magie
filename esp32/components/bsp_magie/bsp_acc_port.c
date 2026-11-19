@@ -11,10 +11,13 @@
 #define ACC_RX_BUFFER 512
 /* 2 个字符没有新数据就报接收超时，一帧收完约 0.2 ms 内唤醒读取方。 */
 #define ACC_RX_TIMEOUT_SYMBOLS 2
+/* 115200 baud 下，66 字节完整发出约需 6 ms。 */
+#define ACC_TX_DRAIN_MS 10
 static bool s_ready;
-/* 只由初始化线程和外设任务操作；ISR 只关闭 IRQ 并通知任务。 */
+/* 串口控制由外设服务串行调用；ISR 只关闭 IRQ 并通知任务。 */
 static esp_pm_lock_handle_t s_uart_awake;
 static bool s_uart_awake_held;
+static bool s_tx_low;
 static esp_err_t keep_uart_awake(void)
 {
     if (s_uart_awake_held) return ESP_OK;
@@ -92,7 +95,7 @@ bool bsp_acc_port_rx_high(void)
 esp_err_t bsp_acc_port_watch(bool enable)
 {
 #if BOARD_HAS_ACCESSORY_PORT
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!s_ready || (enable && s_tx_low)) return ESP_ERR_INVALID_STATE;
     /* UART 等待接收时不能自动休眠；先持锁，再修改 IRQ/wakeup 配置。
        配置或 release 失败都保留锁，不能把未知状态当作安全空闲。 */
     esp_err_t err = keep_uart_awake();
@@ -144,10 +147,28 @@ int bsp_acc_port_read(uint8_t *buf, size_t capacity, uint32_t timeout_ms)
 esp_err_t bsp_acc_port_write(const uint8_t *data, size_t len)
 {
 #if BOARD_HAS_ACCESSORY_PORT
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
+    if (!s_ready || s_tx_low) return ESP_ERR_INVALID_STATE;
     return uart_write_bytes(BOARD_ACC_UART_NUM, data, len) == (int)len ? ESP_OK : ESP_FAIL;
 #else
     (void)data; (void)len;
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+esp_err_t bsp_acc_port_tx_hold_low(bool low)
+{
+#if BOARD_HAS_ACCESSORY_PORT
+    if (!s_ready || (low && !s_uart_awake_held)) return ESP_ERR_INVALID_STATE;
+    if (low == s_tx_low) return ESP_OK;
+    if (low) {
+        /* 写入返回时 FIFO 和移位寄存器可能仍在发送，先等停位发完。 */
+        esp_err_t err = uart_wait_tx_done(BOARD_ACC_UART_NUM, pdMS_TO_TICKS(ACC_TX_DRAIN_MS));
+        if (err != ESP_OK) return err;
+    }
+    esp_err_t err = uart_set_line_inverse(BOARD_ACC_UART_NUM, low ? UART_SIGNAL_TXD_INV : UART_SIGNAL_INV_DISABLE);
+    if (err == ESP_OK) s_tx_low = low;
+    return err;
+#else
+    (void)low;
     return ESP_ERR_NOT_SUPPORTED;
 #endif
 }

@@ -11,3 +11,4 @@ bool ui_menu_apps_back(void);
 
 extern const ui_menu_view_t ui_menu_images_view;
 extern const ui_menu_view_t ui_menu_pairing_view;
+extern const ui_menu_view_t ui_menu_hwtest_view;

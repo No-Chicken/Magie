@@ -4,6 +4,7 @@
 #include "svc_settings.h"
 #include "svc_device_info.h"
 #include "svc_power.h"
+#include "svc_hwtest.h"
 #include "ui_asset_picker.h"
 
 /* Picker 自己的真实 LVGL/素材测试在 asset_picker_tests；本测试专测 Home 路由。 */
@@ -294,3 +295,19 @@ esp_err_t svc_apps_pairing_forget(void) {
     if(sim_repair_error)return sim_repair_error;
     sim_connection=(svc_apps_connection_t){0};return ESP_OK;
 }
+
+static bool hwtest_mic;
+bool test_hwtest_pogo_low;
+esp_err_t test_hwtest_pogo_begin_error;
+unsigned test_hwtest_imu_reads;
+esp_err_t svc_hwtest_speaker_beep(void) { return ESP_OK; }
+esp_err_t svc_hwtest_mic_start(void) { hwtest_mic = true; return ESP_OK; }
+void svc_hwtest_mic_stop(void) { hwtest_mic = false; }
+bool svc_hwtest_mic_running(void) { return hwtest_mic; }
+int svc_hwtest_mic_level(void) { return hwtest_mic ? 37 : -1; }
+esp_err_t svc_hwtest_imu_get(int32_t accel_mg[3]) { test_hwtest_imu_reads++; accel_mg[0] = 12; accel_mg[1] = -20; accel_mg[2] = 1003; return ESP_OK; }
+esp_err_t svc_hwtest_haptic_pulse(void) { return ESP_OK; }
+esp_err_t svc_hwtest_pogo_begin(void) { return test_hwtest_pogo_begin_error; }
+esp_err_t svc_hwtest_pogo_tx_low(bool low) { test_hwtest_pogo_low = low; return ESP_OK; }
+bool svc_hwtest_pogo_rx_high(void) { return false; }
+void svc_hwtest_stop_all(void) { hwtest_mic = test_hwtest_pogo_low = false; }

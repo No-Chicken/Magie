@@ -22,6 +22,7 @@
 #include "ui_notify.h"
 #include "ui_language.h"
 #include "svc_settings.h"
+#include "svc_hwtest.h"
 #include "svc_power.h"
 #include "home/ui_page_home_panel.h"
 #include "svc_power.h"
@@ -355,6 +356,106 @@ static void swipe_horizontal(int from, int to, int y)
     touch(from,y,true);
     for(int step=1;step<=10;++step) touch(from+(to-from)*step/10,y,true);
     touch(to,y,false); tick(400);
+}
+static void firmware_tap(int x, int y)
+{
+    touch(x, y, true);
+    touch(x, y, false);
+}
+
+static void test_hidden_hardware_page(void)
+{
+    extern bool test_hwtest_pogo_low;
+    extern esp_err_t test_hwtest_pogo_begin_error;
+    extern unsigned test_hwtest_imu_reads;
+    const char *title = _(LV_I18N_HWTEST_TITLE);
+    lv_obj_t *firmware = find_text(host(), _(LV_I18N_VERSION_FIRMWARE));
+    assert(firmware && !find_text(host(), title));
+    lv_obj_t *row = lv_obj_get_parent(firmware);
+    lv_obj_t *tinyrt = find_text(host(), _(LV_I18N_VERSION_TINYRT));
+    assert(tinyrt && !lv_obj_has_flag(lv_obj_get_parent(tinyrt), LV_OBJ_FLAG_CLICKABLE));
+    lv_obj_scroll_to_view(row, LV_ANIM_OFF);
+    tick(100);
+    lv_area_t area;
+    lv_obj_get_coords(row, &area);
+    int x = (area.x1 + area.x2) / 2;
+    int y = (area.y1 + area.y2) / 2;
+    uint32_t base_color = lv_color_to_u32(lv_obj_get_style_bg_color(row, LV_PART_MAIN));
+    touch(x, y, true);
+    assert(lv_obj_has_state(row, LV_STATE_PRESSED));
+    assert(lv_color_to_u32(lv_obj_get_style_bg_color(row, LV_PART_MAIN)) == base_color);
+    touch(x, y, false);
+    for (int i = 0; i < 8; ++i) firmware_tap(x, y);
+    assert(!find_text(host(), title));
+    test_pointer_hold(x, y, 600);
+    assert(!find_text(host(), title));
+
+    tick(1510);
+    for (int i = 0; i < 9; ++i) firmware_tap(x, y);
+    assert(!find_text(host(), title));
+    /* 上次松手和下次按下各推进 30 ms，两次松手间隔正好 1500 ms。 */
+    tick(1440);
+    firmware_tap(x, y);
+    assert(find_text(host(), title));
+    tap_text(_(LV_I18N_HWTEST_MIC));
+    assert(svc_hwtest_mic_running() && find_text(host(), "Level 37%"));
+
+    lv_obj_t *pogo = find_text(host(), _(LV_I18N_HWTEST_POGO));
+    assert(pogo);
+    row = lv_obj_get_parent(pogo);
+    lv_obj_t *list = lv_obj_get_parent(row);
+    lv_obj_scroll_to_y(list, 200, LV_ANIM_OFF);
+    tick(100);
+    lv_obj_get_coords(row, &area);
+    x = (area.x1 + area.x2) / 2;
+    y = (area.y1 + area.y2) / 2;
+    touch(x, y, true);
+    tick(100);
+    assert(test_hwtest_pogo_low && find_text(host(), "TX LOW  RX low"));
+    touch(x, y, false);
+    assert(!test_hwtest_pogo_low);
+
+    touch(x, y, true);
+    assert(test_hwtest_pogo_low);
+    touch(x, y + 24, true);
+    assert(lv_obj_get_scroll_y(list) < 200 && !test_hwtest_pogo_low);
+    touch(x, y + 24, false);
+
+    lv_obj_scroll_to_y(list, 200, LV_ANIM_OFF);
+    tick(140);
+    touch(x, y, true);
+    assert(test_hwtest_pogo_low);
+    lv_indev_reset(pointer, NULL);
+    assert(!test_hwtest_pogo_low);
+    touch(x, y, false);
+    touch(x, y, true);
+    assert(test_hwtest_pogo_low);
+    ui_menu_host_pop();
+    assert(!test_hwtest_pogo_low && !svc_hwtest_mic_running());
+    touch(x, y, false);
+    unsigned reads_after_exit = test_hwtest_imu_reads;
+    tick(250);
+    assert(test_hwtest_imu_reads == reads_after_exit);
+    assert(!find_text(host(), title) && find_text(host(), _(LV_I18N_VERSION_FIRMWARE)));
+
+    /* 重新进入版本页要重新累计十次。Pogo 打开失败时其他测试可用。 */
+    firmware = find_text(host(), _(LV_I18N_VERSION_FIRMWARE));
+    lv_obj_get_coords(lv_obj_get_parent(firmware), &area);
+    x = (area.x1 + area.x2) / 2;
+    y = (area.y1 + area.y2) / 2;
+    for (int i = 0; i < 9; ++i) firmware_tap(x, y);
+    assert(!find_text(host(), title));
+    test_hwtest_pogo_begin_error = ESP_FAIL;
+    firmware_tap(x, y);
+    assert(find_text(host(), title) && find_text(host(), "TX ERR  RX --"));
+    tap_text(_(LV_I18N_HWTEST_POGO));
+    assert(!test_hwtest_pogo_low);
+    tap_text(_(LV_I18N_HWTEST_MIC));
+    assert(svc_hwtest_mic_running());
+    swipe_horizontal(440, 100, 240);
+    assert(!svc_hwtest_mic_running() && find_text(host(), _(LV_I18N_VERSION_FIRMWARE)));
+    test_hwtest_pogo_begin_error = ESP_OK;
+    puts("PASS hidden hardware tests, Pogo hold/scroll/reset and exit cleanup");
 }
 static lv_obj_t *transfer_widget(int index) { return lv_obj_get_child(lv_obj_get_child(host(), 1), index); }
 static const char *action_text(void) { return lv_label_get_text(lv_obj_get_child(transfer_widget(5), 0)); }
@@ -999,6 +1100,7 @@ int main(void)
     test_round_snapshot("build/ui_tests/version-info.bmp");
     lv_obj_scroll_to_view(lv_obj_get_parent(find_text(host(),"SDK")),LV_ANIM_OFF); tick(100);
     test_round_snapshot("build/ui_tests/version-info-scrolled.bmp");
+    test_hidden_hardware_page();
     swipe_horizontal(440,100,240);
     assert(find_text(host(),"语言设置"));
     assert(lv_i18n_get_lang()==LV_I18N_LANG_ZH);

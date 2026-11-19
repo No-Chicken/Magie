@@ -27,6 +27,9 @@ esp_err_t bsp_acc_port_flush(void);
  * 返回读到的字节数，超时为 0，未初始化或出错为负。 */
 int bsp_acc_port_read(uint8_t *buf, size_t capacity, uint32_t timeout_ms);
 esp_err_t bsp_acc_port_write(const uint8_t *data, size_t len);
+/* 与 watch 和 write 串行调用。先 watch(false) 持防休眠锁，再等待 TX 发完并切换反相。
+ * TX 持续低电平期间禁止发送和重臂在位检测，结束时用 false 恢复。 */
+esp_err_t bsp_acc_port_tx_hold_low(bool low);
 #ifdef __cplusplus
 }
 #endif

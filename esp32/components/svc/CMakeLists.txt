@@ -6,6 +6,7 @@ idf_component_register(
     SRCS "svc_eedb.c" "svc_eedb_frame.c" "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c" "svc_apps.c" "svc_apps_init.c" "svc_apps_state.c" "svc_apps_session.c" "svc_apps_mgmt.c" "svc_apps_cover.c" "svc_apps_transport.c" "svc_apps_receive.c" "svc_apps_recovery.c"
          "svc_apps_imu.c" "svc_apps_device.c" "svc_apps_audio.c" "svc_audio_session.c" "svc_apps_mic.c" "svc_apps_runtime_profile.c" "svc_apps_wire.c"
          "svc_transfer.c" "svc_ota_usb.c" "svc_ota_wire.c" "svc_device_info.c" "svc_power_mode.c" "svc_accessory.c"
+         "svc_hwtest.c"
     INCLUDE_DIRS "include"
     # "." 是给 svc_assets_internal.h 的：sink 只在 svc 内部从 svc_assets 传到
     # svc_ota，不进公开的 include/。

@@ -227,7 +227,8 @@ add_executable(ui_tests
     ${UI}/pages/apps/ui_page_app_install.c
     ${UI}/pages/apps/ui_app_draw.c
     ${UI}/pages/menu/views/ui_menu_settings.c
-    ${UI}/pages/menu/views/ui_menu_transfer.c)
+    ${UI}/pages/menu/views/ui_menu_transfer.c
+    ${UI}/pages/menu/views/ui_menu_hwtest.c)
 target_include_directories(ui_tests PRIVATE fakes/include "${CMAKE_CURRENT_BINARY_DIR}/generated"
     ${UI} ${UI}/include ${UI}/common ${UI}/fonts ${UI}/pages ${REPO}/tinyrt/runtime/include
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include

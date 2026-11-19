@@ -7,6 +7,7 @@
 #include "svc_settings.h"
 #include "svc_device_info.h"
 #include "svc_power.h"
+#include "svc_hwtest.h"
 #include "svc_ota.h"
 #include "svc_apps.h"
 #include "svc_apps_mic.h"
@@ -255,3 +256,16 @@ bool svc_apps_mic_requested(void) { return false; }
 void svc_apps_mic_indicator_visible(void) {}
 void svc_apps_mic_screen_block(bool blocked) { (void)blocked; }
 void svc_apps_mic_force_close(void) {}
+
+static bool sim_hwtest_mic;
+esp_err_t svc_hwtest_speaker_beep(void) { return ESP_OK; }
+esp_err_t svc_hwtest_mic_start(void) { sim_hwtest_mic = true; return ESP_OK; }
+void svc_hwtest_mic_stop(void) { sim_hwtest_mic = false; }
+bool svc_hwtest_mic_running(void) { return sim_hwtest_mic; }
+int svc_hwtest_mic_level(void) { return sim_hwtest_mic ? 37 : -1; }
+esp_err_t svc_hwtest_imu_get(int32_t accel_mg[3]) { accel_mg[0] = 12; accel_mg[1] = -20; accel_mg[2] = 1003; return ESP_OK; }
+esp_err_t svc_hwtest_haptic_pulse(void) { return ESP_OK; }
+esp_err_t svc_hwtest_pogo_begin(void) { return ESP_OK; }
+esp_err_t svc_hwtest_pogo_tx_low(bool low) { (void)low; return ESP_OK; }
+bool svc_hwtest_pogo_rx_high(void) { return false; }
+void svc_hwtest_stop_all(void) { sim_hwtest_mic = false; }

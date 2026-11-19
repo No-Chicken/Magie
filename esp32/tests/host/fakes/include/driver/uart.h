@@ -18,3 +18,7 @@ esp_err_t uart_flush_input(int);
 int uart_read_bytes(int,void *,size_t,TickType_t);
 esp_err_t uart_get_buffered_data_len(int,size_t *);
 int uart_write_bytes(int,const void *,size_t);
+esp_err_t uart_wait_tx_done(int,uint32_t);
+#define UART_SIGNAL_INV_DISABLE 0
+#define UART_SIGNAL_TXD_INV (1 << 5)
+esp_err_t uart_set_line_inverse(int, uint32_t);

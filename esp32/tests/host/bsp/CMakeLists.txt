@@ -19,6 +19,6 @@ foreach(case gestures startup_held irq_service_failure irq_add_failure task_fail
  add_test(NAME bsp_button_${case} COMMAND bsp_button_idle_tests ${case})
 endforeach()
 
-foreach(case startup_high lifecycle insert_on_arm acquire_failure wake arm disable release unwake init_create init_acquire init_uart init_isr init_handler)
+foreach(case startup_high lifecycle hwtest_tx_hold hwtest_tx_drain_failure insert_on_arm acquire_failure wake arm disable release unwake init_create init_acquire init_uart init_isr init_handler)
  add_test(NAME bsp_acc_port_${case} COMMAND bsp_acc_port_sleep_tests ${case})
 endforeach()

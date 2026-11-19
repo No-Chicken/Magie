@@ -53,6 +53,7 @@ idf_component_register(
         "pages/apps/ui_app_present.c"
         "pages/menu/views/ui_menu_settings.c"
         "pages/menu/views/ui_menu_transfer.c"
+        "pages/menu/views/ui_menu_hwtest.c"
         "fonts/ui_font_iconfont96.c"
         "fonts/font_cjk_48.c"
         "fonts/ui_font_pairing64.c"

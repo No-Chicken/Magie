@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 GROUPS = (
     ("系统 System", ()),
-    ("菜单与设置 Menu & Settings", ("language", "menu", "settings", "version-info")),
+    ("菜单与设置 Menu & Settings", ("hardware-test", "language", "menu", "settings", "version-info")),
     ("配对 Pairing", ("pair-",)),
     ("应用 Apps", ("app-", "games", "mobile-")),
     ("蓝牙传输 BLE transfer", ("ble-", "bluetooth-", "connected-", "receive-")),

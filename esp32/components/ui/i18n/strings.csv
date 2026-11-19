@@ -188,3 +188,9 @@ PAIR_BOUND_HINT,Unpair to use another phone,解除配对后可连接新手机,�
 TRANSFER_RETRY,Retry,重试,再試行,다시 시도
 UPDATE_LOW_BATTERY_TITLE,Low battery,电量不足,充電が必要です,배터리 부족
 UPDATE_LOW_BATTERY_HINT,Charge to at least %u%% to update,请充电至 %u%% 后再升级,%u%%以上に充電してください,%u%% 이상 충전 후 업데이트하세요
+HWTEST_TITLE,Hardware Test,Hardware Test,Hardware Test,Hardware Test
+HWTEST_SPEAKER,Speaker,Speaker,Speaker,Speaker
+HWTEST_MIC,Microphone,Microphone,Microphone,Microphone
+HWTEST_IMU,IMU,IMU,IMU,IMU
+HWTEST_HAPTIC,Vibration,Vibration,Vibration,Vibration
+HWTEST_POGO,Pogo UART,Pogo UART,Pogo UART,Pogo UART
