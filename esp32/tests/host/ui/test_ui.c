@@ -1343,9 +1343,14 @@ int main(void)
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_BOTTOM,false); tick(100);
     assert(!ui_menu_host_busy() && enabled==0);
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_TOP,false); tick(100);
+    assert(find_text(lv_lib_sheet_get_top_content(sheet),UI_ICON_BLUETOOTH));
     tap(118,313); tick(500);
     assert(lv_screen_active()==screen);
-    assert(!ui_menu_host_busy() && enabled==0);
+    assert(ui_menu_host_busy() && enabled==0);
+    assert(find_text(host(),_(LV_I18N_PAIR_BEGIN)));
+    assert(!find_text(host(),_(LV_I18N_SETTINGS_VERSION)));
+    tap_text(_(LV_I18N_BACK)); tick(200);
+    assert(!ui_menu_host_busy());
     assert(find_text(host(),_(LV_I18N_SETTINGS_VERSION)));
     ui_menu_host_pop();
     assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
@@ -1564,8 +1569,8 @@ int main(void)
     assert(lv_lib_sheet_is_home(sheet));
     drag_down();
     ui_page_home_panel_sync_settings();
-    assert(find_text(screen,UI_ICON_SETTINGS));
     assert(lv_slider_get_value(brightness_slider)==25 && lv_slider_get_value(volume_slider)==50);
+    assert(find_text(lv_lib_sheet_get_top_content(sheet),UI_ICON_BLUETOOTH));
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS factory reset refreshes existing quick-panel brightness and volume sliders");
     test_receive_wait();

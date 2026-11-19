@@ -23,10 +23,10 @@ extern "C" {
  * @brief 在抽屉的内容容器里建出面板全部控件。
  *
  * @param sheet_content  lv_lib_sheet_get_top_content() 的返回值
- * @param open_transfer  Home 提供的统一接收页入口，NULL 表示不响应蓝牙按钮
+ * @param open_pairing   Home 提供的蓝牙配对页入口，NULL 表示不响应蓝牙按钮
  * @return 磨砂背板对象；失败返回 NULL
  */
-lv_obj_t *ui_page_home_panel_create(lv_obj_t *sheet_content, void (*open_transfer)(void));
+lv_obj_t *ui_page_home_panel_create(lv_obj_t *sheet_content, void (*open_pairing)(void));
 
 /** 打开快捷面板时同步服务设置；不会触发滑块的用户操作回调。 */
 void ui_page_home_panel_sync_settings(void);

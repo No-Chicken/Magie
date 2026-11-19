@@ -20,8 +20,8 @@ extern "C" {
 
 extern const lv_lib_pm_page_t ui_page_home;
 
-/* 快捷入口已点击、接收 View 尚在展开；此时也不能被充电页抢占。 */
-bool ui_page_home_transfer_pending(void);
+/* 快捷入口已点击、配对页尚在展开；此时也不能被充电页抢占。 */
+bool ui_page_home_pairing_pending(void);
 bool ui_page_home_is_locked(void);
 /* 休眠期间的短触摸也须显示锁提示，调用方位于 LVGL 任务。 */
 void ui_page_home_touch_wake(void);

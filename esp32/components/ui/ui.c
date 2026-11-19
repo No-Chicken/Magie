@@ -105,7 +105,7 @@ static void ui_apply_auto_lock(void)
     svc_apps_receive_status_t receive = {0};
     /* 充电展示页自己负责变暗和熄屏，留在这里才是桌面展示。 */
     bool busy = !strcmp(curr, "charge") || (ui_app_session_active(curr) && !svc_apps_screen_idle_allowed(s_battery_percent,s_usb_present)) || ui_menu_host_busy() ||
-                ui_page_apps_busy() || ui_page_home_transfer_pending() ||
+                ui_page_apps_busy() || ui_page_home_pairing_pending() ||
                 ui_apps_mobile_dialog_active() || ui_menu_apps_modal_active();
     if (svc_ota_status_get(&ota) != ESP_OK ||
         svc_assets_status_get(&assets) != ESP_OK ||
@@ -221,7 +221,7 @@ void ui_poll_timer(lv_timer_t *t)
     /* 子应用的直出画面看到顶层有可见对象就会退回合成，这里不能留着环。 */
     if (ui_charge_ring_active() && ui_app_session_active(curr)) ui_charge_ring_stop();
     if (svc_settings_charge_screen_get() && s_usb_present && !on_charge && !ui_app_session_active(curr) &&
-        !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active() && !ui_menu_host_busy() && !ui_page_apps_busy() && !ui_page_home_transfer_pending() &&
+        !ui_apps_mobile_dialog_active() && !ui_menu_apps_modal_active() && !ui_menu_host_busy() && !ui_page_apps_busy() && !ui_page_home_pairing_pending() &&
         !ui_page_home_is_locked() && !ui_asset_picker_active()) {
         uint32_t idle_ms = LV_MIN(lv_display_get_inactive_time(NULL), lv_tick_elaps(s_charge_idle_start));
         if (idle_ms >= CHARGE_IDLE_RETURN_MS) {

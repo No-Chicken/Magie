@@ -24,9 +24,9 @@ static const char *TAG = "ui_page_home";
 
 static lv_obj_t *s_sheet;
 static lv_obj_t *s_screen;
-static bool s_open_settings_pending;
+static bool s_open_pairing_pending;
 static void home_action(svc_settings_gesture_t gesture);
-bool ui_page_home_transfer_pending(void) { return s_open_settings_pending; }
+bool ui_page_home_pairing_pending(void) { return s_open_pairing_pending; }
 static lv_obj_t *s_lock_layer, *s_lock_badge, *s_lock_icon;
 static bool s_locked;
 
@@ -396,11 +396,18 @@ static void menu_swipe(bool enabled)
     if (s_sheet) lv_obj_set_scroll_dir(s_sheet, enabled ? LV_DIR_VER : LV_DIR_NONE);
 }
 
+static void push_pairing_views(void)
+{
+    if (ui_menu_host_push(&ui_menu_settings_view) != ESP_OK ||
+        ui_menu_host_push(&ui_menu_pairing_view) != ESP_OK)
+        ESP_LOGE(TAG, "pairing view could not be opened");
+}
+
 static void sheet_state(lv_obj_t *sheet, lv_lib_sheet_state_t state)
 {
     if (sheet != s_sheet) return;
-    if (s_open_settings_pending)
-        ESP_LOGI(TAG, "settings navigation: sheet state=%d y=%ld", (int)state,
+    if (s_open_pairing_pending)
+        ESP_LOGI(TAG, "pairing navigation: sheet state=%d y=%ld", (int)state,
                  (long)lv_obj_get_scroll_y(sheet));
     ui_menu_host_set_active(state == LV_LIB_SHEET_SETTLED_BOTTOM);
     /* "apps" 只是"build 后打开大厅"的首页；抽屉离开大厅后改回 "home"，
@@ -410,32 +417,31 @@ static void sheet_state(lv_obj_t *sheet, lv_lib_sheet_state_t state)
         page && !strcmp(page, "apps"))
         (void)lv_lib_pm_replace_current("home");
     if (state == LV_LIB_SHEET_SETTLED_HOME) {
-        s_open_settings_pending = false;
+        s_open_pairing_pending = false;
         ui_menu_host_reset();
     } else if (state == LV_LIB_SHEET_SETTLED_TOP) {
-        s_open_settings_pending = false;
+        s_open_pairing_pending = false;
         ui_page_home_panel_sync_settings();
-    } else if (state == LV_LIB_SHEET_SETTLED_BOTTOM && s_open_settings_pending) {
-        s_open_settings_pending = false;
-        if (ui_menu_host_push(&ui_menu_settings_view) != ESP_OK)
-            ESP_LOGE(TAG, "settings view could not be opened");
+    } else if (state == LV_LIB_SHEET_SETTLED_BOTTOM && s_open_pairing_pending) {
+        s_open_pairing_pending = false;
+        push_pairing_views();
     }
 }
 
-static void open_settings(void)
+static void open_pairing(void)
 {
-    if (!s_sheet || s_open_settings_pending || lv_lib_sheet_is_moving(s_sheet)) return;
-    s_open_settings_pending = true;
-    ESP_LOGI(TAG, "settings navigation requested: y=%ld",
+    if (!s_sheet || s_open_pairing_pending || lv_lib_sheet_is_moving(s_sheet)) return;
+    s_open_pairing_pending = true;
+    ESP_LOGI(TAG, "pairing navigation requested: y=%ld",
              (long)lv_obj_get_scroll_y(s_sheet));
-    /* 快捷栏和菜单复用同一 View；只在 BOTTOM 停稳后启动接收业务。 */
+    /* 抽屉停稳后才打开配对页，并把设置保留在返回栈。 */
     lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_BOTTOM, true);
 }
 
 static void build(lv_obj_t *screen)
 {
     s_screen = screen;
-    s_open_settings_pending = false;
+    s_open_pairing_pending = false;
     ui_style_screen(screen);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -450,7 +456,7 @@ static void build(lv_obj_t *screen)
     }
     /* 返回的背板对象这里不留：面板的状态更新走 ui_page_home_panel_set_* 那几个
        函数，它们自己持有需要的指针（见 ui_page_home_panel.c 顶部）。 */
-    ui_page_home_panel_create(lv_lib_sheet_get_top_content(s_sheet), open_settings);
+    ui_page_home_panel_create(lv_lib_sheet_get_top_content(s_sheet), open_pairing);
     if (ui_menu_host_create(lv_lib_sheet_get_bottom_content(s_sheet), menu_home) != ESP_OK)
         ESP_LOGE(TAG, "menu allocation failed");
     ui_menu_host_set_swipe_cb(menu_swipe);
@@ -481,7 +487,7 @@ static void destroy(void)
     ui_asset_picker_destroy();
     s_lock_layer = s_lock_badge = s_lock_icon = NULL;
     s_locked = false;
-    s_open_settings_pending = false;
+    s_open_pairing_pending = false;
     lv_lib_sheet_set_state_cb(s_sheet, NULL);
     ui_menu_host_destroy();
     /* screen 及其子对象由页面管理器销毁，这里只负责把指针清空，
@@ -531,7 +537,7 @@ static void on_notify(int id, const void *data)
         if (id == UI_NOTIFY_KEY_SHORT) {
             if (!ui_menu_host_back() && !lv_lib_sheet_is_home(s_sheet))
                 lv_lib_sheet_set_position(s_sheet, LV_LIB_SHEET_POS_HOME, true);
-        } else if (lv_lib_sheet_is_home(s_sheet) && !s_open_settings_pending) {
+        } else if (lv_lib_sheet_is_home(s_sheet) && !s_open_pairing_pending) {
             home_action(id == UI_NOTIFY_KEY_LONG ? SVC_GESTURE_KEY_LONG : SVC_GESTURE_KEY_DOUBLE);
         }
         return;
@@ -576,7 +582,6 @@ static void pairing_build(lv_obj_t *screen)
     build(screen);
     lv_lib_sheet_set_position(s_sheet,LV_LIB_SHEET_POS_BOTTOM,false);
     ui_menu_host_set_active(true);
-    ui_menu_host_push(&ui_menu_settings_view);
-    ui_menu_host_push(&ui_menu_pairing_view);
+    push_pairing_views();
 }
 const lv_lib_pm_page_t ui_page_pairing={.name="pairing",.build=pairing_build,.destroy=destroy,.on_notify=on_notify};

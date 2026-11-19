@@ -309,11 +309,30 @@ static bool capture_all(const char *dir)
     lv_obj_t *home_sheet=lv_obj_get_child(lv_screen_active(),-1);
     lv_lib_sheet_set_position(home_sheet,LV_LIB_SHEET_POS_HOME,false);
     advance(100);
-    lv_obj_t *settings_icon=find_label(lv_lib_sheet_get_top_content(home_sheet),UI_ICON_SETTINGS);
-    if(!settings_icon || lv_obj_is_visible(settings_icon) || !save("home")) return false;
+    lv_obj_t *quick_panel=lv_lib_sheet_get_top_content(home_sheet);
+    lv_obj_t *bluetooth_icon=find_label(quick_panel,UI_ICON_BLUETOOTH);
+    if(!bluetooth_icon || find_label(quick_panel,UI_ICON_SETTINGS) ||
+       lv_obj_is_visible(bluetooth_icon) || !save("home")) return false;
     swipe(80,400);
-    if(!lv_obj_is_visible(settings_icon) || !save("quick-panel")) return false;
-    ui_input_key(UI_NOTIFY_KEY_SHORT); advance(700);
+    if(!lv_obj_is_visible(bluetooth_icon) || !save("quick-panel")) return false;
+    lv_area_t bluetooth_area;
+    lv_obj_get_coords(bluetooth_icon,&bluetooth_area);
+    input.point.x=(bluetooth_area.x1+bluetooth_area.x2)/2;
+    input.point.y=(bluetooth_area.y1+bluetooth_area.y2)/2;
+    input.state=LV_INDEV_STATE_PRESSED; advance(100);
+    input.state=LV_INDEV_STATE_RELEASED; advance(700);
+    if(!find_last_label(lv_screen_active(),_(LV_I18N_PAIR_BEGIN)) ||
+       !save("quick-panel-pairing")) {
+        std::fprintf(stderr,"Quick panel Bluetooth did not open pairing\n");
+        return false;
+    }
+    if(!click_text(_(LV_I18N_BACK)) ||
+       !find_last_label(lv_screen_active(),_(LV_I18N_SETTINGS_LANGUAGE))) {
+        std::fprintf(stderr,"Pairing Back did not open Settings\n");
+        return false;
+    }
+    std::puts("Quick panel Bluetooth and pairing Back passed");
+    ui_menu_host_go_home(); advance(700);
     swipe(400,40);
     if(!ui_menu_host_active()) { std::fprintf(stderr,"Menu swipe did not activate launcher\n"); return false; }
     if(!save("menu")) return false;

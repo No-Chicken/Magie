@@ -13,7 +13,7 @@
 #define BTN_SIZE            (80)
 #define BTN_COLOR           (0x646464)
 #define BTN_X               (-115)
-#define BTN_TRANSFER_Y     (80)
+#define BTN_PAIRING_Y      (80)
 #define BTN_POWER_Y         (-80)
 
 #define SLIDER_W            (70)
@@ -39,7 +39,7 @@ static lv_obj_t   *s_battery_icon;
 static lv_obj_t   *s_brightness_slider;
 static lv_obj_t   *s_volume_slider;
 static lv_timer_t *s_charge_timer;
-static void (*s_open_settings)(void);
+static void (*s_open_pairing)(void);
 
 /* 最近一次已知的电量与充电状态。两者从不同通道来（百分比走快照轮询，充电走
    APP_EVT_CHARGING_CHANGED 广播），而图标要同时看这两个值才能定，所以必须各存
@@ -157,10 +157,10 @@ static void volume_cb(lv_event_t *e)
 }
 
 /* 面板通过回调请求导航，具体入口由 Home 装配。 */
-static void settings_cb(lv_event_t *e)
+static void pairing_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_open_settings) s_open_settings();
+    if (s_open_pairing) s_open_pairing();
 }
 
 static void power_cb(lv_event_t *e)
@@ -255,12 +255,12 @@ static lv_obj_t *make_icon_button(lv_obj_t *parent, int32_t y, const char *icon,
     return btn;
 }
 
-lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(void))
+lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_pairing)(void))
 {
     if (!content) {
         return NULL;
     }
-    s_open_settings = open_transfer;
+    s_open_pairing = open_pairing;
 
     lv_obj_t *glass = lv_obj_create(content);
     lv_obj_set_size(glass, PANEL_SIZE, PANEL_SIZE);
@@ -273,10 +273,9 @@ lv_obj_t *ui_page_home_panel_create(lv_obj_t *content, void (*open_transfer)(voi
     /* 背板本身不吃触摸：空白处下滑要能冒泡到抽屉去关闭它。 */
     lv_obj_remove_flag(glass, LV_OBJ_FLAG_CLICKABLE);
 
-    /* checkable 先关掉：它现在是个导航按钮，按下去是翻页而不是开关。留着 checked
-       态会在回到主页时显示成「蓝牙开着」，而那时射频其实是关的。 */
-    make_icon_button(glass, BTN_TRANSFER_Y,
-        UI_ICON_SETTINGS, settings_cb, false);
+    /* 蓝牙按钮打开配对页。 */
+    make_icon_button(glass, BTN_PAIRING_Y,
+        UI_ICON_BLUETOOTH, pairing_cb, false);
     make_icon_button(glass, BTN_POWER_Y, UI_ICON_POWER, power_cb, false);
 
     s_brightness_slider = make_slider(glass, SLIDER_BRIGHT_X, 5, 100,
@@ -370,7 +369,7 @@ void ui_page_home_panel_sync_settings(void)
 
 void ui_page_home_panel_reset(void)
 {
-    s_open_settings = NULL;
+    s_open_pairing = NULL;
     /* 定时器不属于 screen，LVGL 不会跟着 screen 一起回收它，必须手删，否则
        下一次建面板会再起一个，回调还会去写已经被销毁的 label。 */
     if (s_charge_timer) {
