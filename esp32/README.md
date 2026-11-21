@@ -145,3 +145,11 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 - **文档**：说明当前行为与约束，不写过程记录。计划、实验与验收报告放本地 `docs/superpowers/`、`docs/plans/`、`docs/reports/`（已忽略），结论落到代码注释或本文档。
 - **i18n**：唯一数据源是 [strings.csv](components/ui/i18n/strings.csv)，构建时生成 `common/lv_i18n.h/.c`（不提交）；改词条后 18/24/28/36/48 五个字号的 CJK 字体子集须同批重新生成，步骤见 [tools/codegen/generate_ui_fonts.ps1](tools/codegen/generate_ui_fonts.ps1)。
 - **测试**：改 UI / 服务后运行 `tests\host\run.cmd`；Python 工具测试 `python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"`。主机测试通过不代表板上验证完成。
+
+## 写给二次开发者的
+
+- 尽量只利用 tinyRT SDK 增加你自己的子应用就行！不要随便动固件根仓库的内容！改了别人就可能安装不上去子应用了！
+- 个人二开者，个性化的东西不要提固件仓的PR！例如乱七八糟的 UI！或者什么奇怪功能，如果想要别人用上你的东西，发布子应用 .trpkg 别人安装就行！
+- 固件仓库只接收 Bug 修复的PR。
+- 提PR一个个提，不要所有 fix 都耦合在一块儿，虽然有AI审核，但是仍然会增加验证的麻烦程度！
+- 如果真的真的想要给固件仓库增加功能 feature，需要与仓库管理员沟通！
