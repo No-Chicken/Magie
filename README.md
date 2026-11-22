@@ -1,25 +1,19 @@
 <a id="top"></a>
 
+<h1 align="center">Magie</h1>
+
+<p align="center">一款支持无限 DIY 的电子挂坠。</p>
+
 <p align="center">
-  <img src="docs/readme/hero.webp" alt="Magie · 魔法挂坠：把喜欢挂在身边，让创意随时开场。" width="100%">
+  <img src="https://img.shields.io/badge/License-Apache2.0-green" alt="Apache 2.0">
+  <img src="https://img.shields.io/badge/MCU-ESP32S31-lightblue" alt="ESP32-S31">
+  <img src="https://img.shields.io/badge/UI-LVGL_v9.2-red" alt="LVGL v9.2">
+  <img src="https://img.shields.io/badge/OS-FreeRTOS-green" alt="FreeRTOS">
+  <a href="https://github.com/No-Chicken/Magie/stargazers"><img src="https://img.shields.io/github/stars/No-Chicken/Magie.svg" alt="GitHub Stars"></a>
 </p>
 
 <p align="center">
-  <img src="docs/readme/fx/tagline-dark.svg#gh-dark-mode-only" alt="把喜欢挂在身边，让创意随时开场。" width="100%">
-  <img src="docs/readme/fx/tagline-light.svg#gh-light-mode-only" alt="把喜欢挂在身边，让创意随时开场。" width="100%">
-</p>
-
-<p align="center">
-  <img src="docs/readme/fx/badge-chip.svg" alt="ESP32-S31 · RISC-V" height="44">
-  <img src="docs/readme/fx/badge-ui.svg" alt="LVGL · 466×466" height="44">
-  <img src="docs/readme/fx/badge-rt.svg" alt="TinyRT · WAMR AOT" height="44">
-  <a href="esp32/CHANGELOG.md"><img src="docs/readme/fx/badge-log.svg" alt="固件更新记录" height="44"></a>
-</p>
-
-<p align="center">
-  <a href="https://no-chicken.com/"><img src="docs/readme/fx/btn-docs.svg" alt="项目资料" height="54"></a>
-  <a href="https://oshwhub.com/no_chicken/project_etlsbzgc"><img src="docs/readme/fx/btn-oshw.svg" alt="立创开源" height="54"></a>
-  <a href="https://github.com/No-Chicken/tinyrt-sdk"><img src="docs/readme/fx/btn-sdk.svg" alt="TinyRT SDK" height="54"></a>
+  <img src="https://image.lceda.cn/oshwhub/pullImage/702b89f3b88e40d7991adf2eee0f62c4.png?x-image-process=image/resize,w_1800/rounded-corners,r_6p/format,webp" alt="Magie 魔法挂坠" width="100%">
 </p>
 
 <p align="center">
@@ -28,47 +22,33 @@
   <a href="#apps">轻应用开发</a> ·
   <a href="#code">代码结构</a> ·
   <a href="#ecosystem">APP 与社区</a> ·
-  <a href="#hardware">硬件</a> ·
-  <a href="#notes">注意事项</a>
+  <a href="#hardware">硬件</a>
 </p>
 
-> **Magie-魔法挂坠** 是一枚可以换上自己喜欢的图片和 GIF，也能安装应用、加载小游戏的圆屏电子挂坠。你也可以DIY开发子应用或游戏，同时你可以发布.trpkg分享给他人一键安装。当然，你也可以设计属于你自己的硬件外设，例如游戏手柄和桌搭，将Magie磁吸上去~
+**Magie-魔法挂坠** 是一枚可以换上自己喜欢的图片和 GIF，也能安装应用、加载小游戏的圆屏电子挂坠。你也可以DIY开发子应用或游戏，同时你可以发布.trpkg分享给他人一键安装。当然，你也可以设计属于你自己的硬件外设，例如游戏手柄和桌搭，将Magie磁吸上去~
 
 <p align="center">
-  <img src="docs/readme/photos.webp" alt="Magie 挂在背包上与手持实拍" width="70%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/88349d020f4247e8aed412e6bd4775b3.jpg?x-image-process=image/resize,w_900/rounded-corners,r_4p/format,webp" alt="挂在背包上的 Magie" width="32%">&nbsp;
+  <img src="https://image.lceda.cn/oshwhub/pullImage/83b48be4113b4fb69d6d9d8a115221a3.jpg?x-image-process=image/resize,w_900/rounded-corners,r_4p/format,webp" alt="手持 Magie 实拍" width="32%">
 </p>
-
-<p align="center"><img src="docs/readme/fx/divider.svg" alt="" width="100%"></p>
 
 <a id="play"></a>
 
-<h2>
-  <img src="docs/readme/fx/h-play-dark.svg#gh-dark-mode-only" alt="核心玩法" height="52">
-  <img src="docs/readme/fx/h-play-light.svg#gh-light-mode-only" alt="核心玩法" height="52">
-</h2>
+## 核心玩法
 
 <p align="center">
-  <img src="docs/readme/fx/device-dark.svg#gh-dark-mode-only" alt="Magie 圆屏：装饰、子应用与游戏、上拉打开菜单、下拉打开快捷栏" width="100%">
-  <img src="docs/readme/fx/device-light.svg#gh-light-mode-only" alt="Magie 圆屏：装饰、子应用与游戏、上拉打开菜单、下拉打开快捷栏" width="100%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/2772030cd0d3466baa439fbfa72f2e9b.gif" alt="Magie 手势操作与应用大厅" width="400">
 </p>
 
 <p align="center">
-  <img src="docs/readme/fx/cards-dark.svg#gh-dark-mode-only" alt="🌸 装饰：466×466 圆形触摸屏，支持图片和 GIF 展示。左右滑动切换同类素材，长按展示屏切换图片与 GIF 模式。 🎮 子应用与游戏：在手机APP应用大厅里浏览、安装和打开独立应用。你也可以自己用AI快速开发好玩的应用，发布和分享给他人一键安装游玩~ 🧩 DIY：软硬件开源，支持无限扩展，支持外置设备，可将Magie磁吸上游戏手柄等外设通过 pogopin 上的串口进行通信" width="100%">
-  <img src="docs/readme/fx/cards-light.svg#gh-light-mode-only" alt="🌸 装饰：466×466 圆形触摸屏，支持图片和 GIF 展示。左右滑动切换同类素材，长按展示屏切换图片与 GIF 模式。 🎮 子应用与游戏：在手机APP应用大厅里浏览、安装和打开独立应用。你也可以自己用AI快速开发好玩的应用，发布和分享给他人一键安装游玩~ 🧩 DIY：软硬件开源，支持无限扩展，支持外置设备，可将Magie磁吸上游戏手柄等外设通过 pogopin 上的串口进行通信" width="100%">
+  <a href="https://image.lceda.cn/oshwhub/pullImage/ff58ffaf229449a5a4b010219bf2d719.gif">手机更换展示素材</a> ·
+  <a href="https://image.lceda.cn/oshwhub/pullImage/7c7a2bc69c184d9fb7ff0adaa650bbac.gif">安装与打开小游戏</a> ·
+  <a href="https://image.lceda.cn/oshwhub/pullImage/995173947ef0420aa991e63fb00d48b1.gif">社区演示</a>
 </p>
-
-<p align="center">
-  <img src="docs/readme/showcase.webp" alt="手势操作与应用大厅 · 手机更换展示素材 · 安装与打开小游戏 · 社区演示" width="100%">
-</p>
-
-<p align="center"><img src="docs/readme/fx/divider.svg" alt="" width="100%"></p>
 
 <a id="usage"></a>
 
-<h2>
-  <img src="docs/readme/fx/h-usage-dark.svg#gh-dark-mode-only" alt="使用说明" height="52">
-  <img src="docs/readme/fx/h-usage-light.svg#gh-light-mode-only" alt="使用说明" height="52">
-</h2>
+## 使用说明
 
 ### 设备交互操作
 
@@ -89,7 +69,8 @@
 <summary><b>烧录与 OTA 示意图</b></summary>
 <br>
 <p align="center">
-  <img src="docs/readme/flash-ota.webp" alt="首次烧录与 OTA 更新" width="100%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/11ffbaccbafa4f64aa7d649e06ddb8d7.png?x-image-process=image/resize,w_960/rounded-corners,r_4p/format,webp" alt="ESP 烧录工具界面" width="46%">&nbsp;
+  <img src="https://image.lceda.cn/oshwhub/pullImage/1c34d84ed1384b6683a48e32a46bbf29.png?x-image-process=image/resize,w_960/rounded-corners,r_4p/format,webp" alt="通过 Magie APP 进行 OTA 升级" width="46%">
 </p>
 </details>
 
@@ -108,21 +89,18 @@
 
 </details>
 
-<p align="center"><img src="docs/readme/fx/divider.svg" alt="" width="100%"></p>
-
 <a id="apps"></a>
 
-<h2>
-  <img src="docs/readme/fx/h-apps-dark.svg#gh-dark-mode-only" alt="轻应用开发与发布" height="52">
-  <img src="docs/readme/fx/h-apps-light.svg#gh-light-mode-only" alt="轻应用开发与发布" height="52">
-</h2>
+## 轻应用开发与发布
 
 <p align="center">
-  <img src="docs/readme/fx/pipeline-dark.svg#gh-dark-mode-only" alt="获取 SDK → 编译并在电脑上预览 → pack 生成 .trpkg → USB 真机验证 → release 生成发布 ZIP → 上传到社区提交审核" width="100%">
-  <img src="docs/readme/fx/pipeline-light.svg#gh-light-mode-only" alt="获取 SDK → 编译并在电脑上预览 → pack 生成 .trpkg → USB 真机验证 → release 生成发布 ZIP → 上传到社区提交审核" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/fx/pipeline-dark.svg">
+    <img src="docs/readme/fx/pipeline-light.svg" alt="获取 SDK，编译并在电脑上预览，打包 .trpkg，USB 真机验证，生成发布 ZIP，上传社区审核" width="100%">
+  </picture>
 </p>
 
-#### 获取 SDK
+### 获取 SDK
 
 [Magie 固件仓](https://github.com/No-Chicken/Magie)包含两个子模块：[TinyRT](https://github.com/No-Chicken/tinyrt)负责运行轻应用，[TinyRT SDK](https://github.com/No-Chicken/tinyrt-sdk)提供开发模板、示例和打包工具。只做轻应用或小游戏，可以直接从 SDK 的 examples 开始，也可以把 SDK 文档和示例交给 AI 辅助开发。
 
@@ -130,7 +108,7 @@
 git clone --recursive https://github.com/No-Chicken/Magie.git
 ```
 
-#### 开发与真机验证
+### 开发与真机验证
 
 用 SDK 编译并在电脑上预览，再用 `pack` 生成面向 ESP32-S31 的 **.trpkg** 应用包。确保应用所需的 ABI 和最低固件版本与设备匹配。真机验证时，用 USB 连接电脑，在挂坠上进入「应用大厅 → + 添加」，然后在 SDK 根目录运行 `python tools/tinyrt.py install path/to/app.trpkg`，按设备提示确认后回大厅启动。
 
@@ -138,30 +116,22 @@ git clone --recursive https://github.com/No-Chicken/Magie.git
 python tools/tinyrt.py install path/to/app.trpkg
 ```
 
-#### 打包与发布
+<a id="release"></a>
+
+### 打包与发布
 
 真机验证后，准备封面、截图、应用简介、更新说明和许可说明，用 SDK 的 `release` 命令生成 **发布 ZIP**，再上传到社区提交审核。更新已发布的应用时，记得递增 `app.json` 里的 `version`。具体要求见仓库的发布包规范。
 
-<p align="center"><img src="docs/readme/fx/divider.svg" alt="" width="100%"></p>
-
 <a id="code"></a>
 
-<h2>
-  <img src="docs/readme/fx/h-code-dark.svg#gh-dark-mode-only" alt="代码结构" height="52">
-  <img src="docs/readme/fx/h-code-light.svg#gh-light-mode-only" alt="代码结构" height="52">
-</h2>
+## 代码结构
 
-<p align="center">
-  <img src="docs/readme/fx/marquee-dark.svg#gh-dark-mode-only" alt="ESP32-S31 · ESP-IDF · FreeRTOS · LVGL · TinyRT · WAMR · WebAssembly · AOT · LLVM · Zig" width="100%">
-  <img src="docs/readme/fx/marquee-light.svg#gh-light-mode-only" alt="ESP32-S31 · ESP-IDF · FreeRTOS · LVGL · TinyRT · WAMR · WebAssembly · AOT · LLVM · Zig" width="100%">
-</p>
-
-#### 软件框图
+### 软件框图
 
 固件按界面、系统服务和板级支持分层；采集任务通过 app_bridge 传递数据，独立应用由 TinyRT / WAMR 以 AOT 方式运行。[目录与构建说明](esp32/README.md)
 
 <p align="center">
-  <img src="docs/readme/software-architecture.webp" alt="Magie 软件框图" width="100%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/228118a3bd1f402f9396f1f44505f6ef.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="Magie 软件框图" width="90%">
 </p>
 
 <details>
@@ -171,7 +141,7 @@ python tools/tinyrt.py install path/to/app.trpkg
 16 MiB Flash 使用双 OTA 固件槽位，图片/GIF、应用包与应用数据分别保存。安装小游戏无需重新烧录主固件。如果需要32M的 Flash，需要你们自行改一下
 
 <p align="center">
-  <img src="docs/readme/flash-partitions.webp" alt="程序分区" width="100%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/6450843387d24bb9a91bb62cb9d7bc48.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="Magie 16 MiB Flash 程序与数据分区" width="90%">
 </p>
 </details>
 
@@ -182,7 +152,7 @@ python tools/tinyrt.py install path/to/app.trpkg
 背部 4 pin 接口通过 UART 连接外设，小端编码和 CRC16 校验，支持手柄输入与 DIY 双向数据；线上单帧最多 66 字节。具体详见[串口连接与完整协议](esp32/components/acc_proto/PROTOCOL.md)
 
 <p align="center">
-  <img src="docs/readme/pogopin-protocol.webp" alt="PogoPin 外设协议" width="100%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/41225885b1e14e0887e6af3ff8c2e903.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="PogoPin 外设协议" width="90%">
 </p>
 </details>
 
@@ -201,17 +171,14 @@ python tools/tinyrt.py install path/to/app.trpkg
 
 </details>
 
-<p align="center"><img src="docs/readme/fx/divider.svg" alt="" width="100%"></p>
-
 <a id="ecosystem"></a>
 
-<h2>
-  <img src="docs/readme/fx/h-ecosystem-dark.svg#gh-dark-mode-only" alt="APP 与社区" height="52">
-  <img src="docs/readme/fx/h-ecosystem-light.svg#gh-light-mode-only" alt="APP 与社区" height="52">
-</h2>
+## APP 与社区
 
 <p align="center">
-  <img src="docs/readme/app-screens.webp" alt="Magie APP：画面 · 应用 · 我的" width="88%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/fd6a9a399503493098b0ed7504cb605c.jpg?x-image-process=image/resize,w_600/rounded-corners,r_5p/format,webp" alt="Magie APP 画面页" width="22%">&nbsp;
+  <img src="https://image.lceda.cn/oshwhub/pullImage/9da187306da74ce3bff6336757da8186.jpg?x-image-process=image/resize,w_600/rounded-corners,r_5p/format,webp" alt="Magie APP 应用页" width="22%">&nbsp;
+  <img src="https://image.lceda.cn/oshwhub/pullImage/c466e28e3ecf41779d9c7e0d2f4eab18.jpg?x-image-process=image/resize,w_600/rounded-corners,r_5p/format,webp" alt="Magie APP 我的页面" width="22%">
 </p>
 
 **首次连接：** 在挂坠下拉快捷栏，点蓝牙图标并开始配对。手机在 Magie APP 中连接挂坠，按提示输入挂坠显示的六位码。
@@ -219,28 +186,18 @@ python tools/tinyrt.py install path/to/app.trpkg
 配对后，可在「画面」发送图片或动图，在「应用」挑选并安装小游戏，在「我的」管理设备。应用装好后，在挂坠的「应用大厅」点封面运行。APP 也支持固件升级。
 
 <p align="center">
-  <img src="docs/readme/community.webp" alt="社区" width="100%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/1e136bf62a2449169a1e1b43e9537d92.png?x-image-process=image/resize,w_1600/rounded-corners,r_3p/format,webp" alt="Magie 社区应用广场" width="75%">
 </p>
 
 | 入口 | 能做什么 |
 |---|---|
-| **社区** | 浏览、安装社区里的轻应用；开发者发布流程见[打包与发布](#apps)。 |
+| **社区** | 浏览、安装社区里的轻应用；开发者发布流程见[打包与发布](#release)。 |
 | **微信小程序** | 开发中，敬请期待。 |
 | **项目资料** | 相关发布信息见[项目资料](https://no-chicken.com/)。 |
 
-<p align="center"><img src="docs/readme/fx/divider.svg" alt="" width="100%"></p>
-
 <a id="hardware"></a>
 
-<h2>
-  <img src="docs/readme/fx/h-hardware-dark.svg#gh-dark-mode-only" alt="硬件功能" height="52">
-  <img src="docs/readme/fx/h-hardware-light.svg#gh-light-mode-only" alt="硬件功能" height="52">
-</h2>
-
-<p align="center">
-  <img src="docs/readme/fx/specs-dark.svg#gh-dark-mode-only" alt="466×466 圆形 AMOLED 触摸屏 · ESP32-S31 双核 RISC-V · 16 MiB Flash 双 OTA · Wi-Fi 6 / 蓝牙 LE · PogoPin UART 单帧最多 66 字节 · TinyRT / WAMR AOT" width="100%">
-  <img src="docs/readme/fx/specs-light.svg#gh-light-mode-only" alt="466×466 圆形 AMOLED 触摸屏 · ESP32-S31 双核 RISC-V · 16 MiB Flash 双 OTA · Wi-Fi 6 / 蓝牙 LE · PogoPin UART 单帧最多 66 字节 · TinyRT / WAMR AOT" width="100%">
-</p>
+## 硬件功能
 
 Magie 采用双核 RISC-V 主控 **ESP32-S31**，搭配 **466 × 466 圆形 AMOLED 触摸屏** 和 **16 MiB Flash**。
 
@@ -249,27 +206,28 @@ Magie 采用双核 RISC-V 主控 **ESP32-S31**，搭配 **466 × 466 圆形 AMOL
 - **供电：** 单个锂电池供电，TG28 或 AXP2101 负责 USB-C 充电与电源管理。
 
 <p align="center">
-  <img src="docs/readme/hardware-block-diagram.webp" alt="硬件框图" width="92%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/c2dedcf9a1014187aa3d6308af122d0b.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="Magie 硬件框图" width="88%">
 </p>
 
 <details>
 <summary><b>复刻说明</b></summary>
 
-#### 物料下单与焊接
+### 物料下单与焊接
 
 PCB，3D打印外壳，屏幕和电池等物料表清单详见文章底部物料表。焊接就不用多说了，相信各位焊武帝~
 
-#### 外壳组装
+### 外壳组装
 
 外壳 3D 打印件、按钮 3D 打印件、防尘塞软胶件(软胶推荐50A硬度)，已在文末附件提供，可以直接打印。屏幕、电池与 PCBA 的装配顺序详见这个爆炸图或者文末视频。
 
 <p align="center">
-  <img src="docs/readme/assembly.webp" alt="装配爆炸图与装配实物" width="100%">
+  <img src="https://image.lceda.cn/oshwhub/pullImage/bd5023a533404a98bd2a0e4220b3c23a.gif" alt="Magie 装配爆炸图" width="46%">&nbsp;
+  <img src="https://image.lceda.cn/oshwhub/pullImage/7afc877d798b4a4cbd0ce65f7d16ae4a.jpg?x-image-process=image/resize,w_960/rounded-corners,r_4p/format,webp" alt="Magie 装配实物" width="46%">
 </p>
 
 工程原理图、PCB、BOM、整机固件与外壳 3D 打印件见 [立创开源工程页](https://oshwhub.com/no_chicken/project_etlsbzgc)。
 
-#### 物料购买参考表
+### 物料购买参考表
 
 | 参数类别 | 规格 | 购买链接 | 单机数量 | 备注 |
 | --- | --- | --- | --- | --- |
@@ -282,33 +240,9 @@ PCB，3D打印外壳，屏幕和电池等物料表清单详见文章底部物料
 
 </details>
 
-<p align="center"><img src="docs/readme/fx/divider.svg" alt="" width="100%"></p>
-
-<a id="notes"></a>
-
-<h2>
-  <img src="docs/readme/fx/h-notes-dark.svg#gh-dark-mode-only" alt="注意事项" height="52">
-  <img src="docs/readme/fx/h-notes-light.svg#gh-light-mode-only" alt="注意事项" height="52">
-</h2>
-
-> [!IMPORTANT]
-> 请尽量使用我们官方提供的固件，手机APP中更新或者网站中发布的，二次开发的固件可能会适配不上轻应用与游戏。
-
-> [!TIP]
-> 首次装配与烧录前核对屏幕连接、电池连接和结构件配合。
-
-> [!WARNING]
-> **焊接与装配** 0402比较难焊接，热风枪吹的时候请小心吹不要吹飞了
-
-> [!CAUTION]
-> **警告** TG28和AXP2101都是通用的，但注意电源配置，DC-DC1出电3.3V即可。芯片出厂配置不同可能会导致PMIC异常！
-
 <a id="refs"></a>
 
-<h2>
-  <img src="docs/readme/fx/h-refs-dark.svg#gh-dark-mode-only" alt="参考资料" height="52">
-  <img src="docs/readme/fx/h-refs-light.svg#gh-light-mode-only" alt="参考资料" height="52">
-</h2>
+## 参考资料
 
 Magie 的开发使用并参考了以下开源项目与技术资料。感谢相关作者、维护者和社区的贡献！
 
@@ -321,26 +255,22 @@ Magie 的开发使用并参考了以下开源项目与技术资料。感谢相�
 - \[7\] [Espressif esp_codec_dev](https://github.com/espressif/esp-adf/tree/master/components/esp_codec_dev)
 - \[8\] [XPowersLib](https://github.com/lewisxhe/XPowersLib)
 - \[9\] [Zig 工具链](https://ziglang.org/)
-- \[10\] [Moji 项目文档风格 - 阿慕希博主](https://oshwhub.com/movecall/moji2)
 
-<h2>
-  <img src="docs/readme/fx/h-stars-dark.svg#gh-dark-mode-only" alt="Star History" height="52">
-  <img src="docs/readme/fx/h-stars-light.svg#gh-light-mode-only" alt="Star History" height="52">
-</h2>
+## Star History
 
 <p align="center">
-  <a href="https://star-history.com/#No-Chicken/Magie&No-Chicken/tinyrt&No-Chicken/tinyrt-sdk&Date">
-    <img src="https://api.star-history.com/svg?repos=No-Chicken/Magie,No-Chicken/tinyrt,No-Chicken/tinyrt-sdk&type=Date&theme=dark" alt="Star History Chart" width="88%">
+  <a href="https://www.star-history.com/?repos=No-Chicken%2FMagie%2CNo-Chicken%2Ftinyrt%2CNo-Chicken%2Ftinyrt-sdk&amp;type=date&amp;legend=top-left">
+    <img src="https://api.star-history.com/chart?repos=No-Chicken%2FMagie%2CNo-Chicken%2Ftinyrt%2CNo-Chicken%2Ftinyrt-sdk&amp;type=date&amp;legend=top-left" alt="Magie、TinyRT 与 TinyRT SDK 的 Star History" width="88%">
   </a>
 </p>
 
-<p align="center">
-  <sub>喜欢的话点个 Star，就是对我们最大的鼓励！</sub>
-</p>
+<p align="center"><sub>喜欢的话点个 Star，就是对我们最大的鼓励！</sub></p>
 
 <p align="right"><a href="#top">回到顶部 ↑</a></p>
 
 <p align="center">
-  <img src="docs/readme/fx/footer-dark.svg#gh-dark-mode-only" alt="把喜欢挂在身边，让创意随时开场。" width="100%">
-  <img src="docs/readme/fx/footer-light.svg#gh-light-mode-only" alt="把喜欢挂在身边，让创意随时开场。" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/fx/footer-dark.svg">
+    <img src="docs/readme/fx/footer-light.svg" alt="把喜欢挂在身边，让创意随时开场。 Magie · 魔法挂坠" width="100%">
+  </picture>
 </p>
