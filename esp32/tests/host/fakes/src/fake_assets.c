@@ -7,7 +7,7 @@
 const esp_partition_t partition = { .size = 65536 };
 uint8_t flash_bytes[65536];
 int lock_depth, posted, fail_erase;
-bool require_directory_lock;
+bool require_directory_lock, interrupt_directory_erase;
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 BaseType_t xSemaphoreTake(SemaphoreHandle_t h, unsigned ticks)
 { (void)h; (void)ticks; CHECK(lock_depth == 0); lock_depth++; return pdTRUE; }
@@ -23,6 +23,13 @@ esp_err_t esp_partition_erase_range(const esp_partition_t *p, size_t off, size_t
     CHECK(off + len <= p->size);
     if (require_directory_lock && off == 0) CHECK(lock_depth == 1);
     if (fail_erase) return ESP_FAIL;
+    if (off == 0 && interrupt_directory_erase) {
+        interrupt_directory_erase = false;
+        /* Magic survives; partially erased offset 0x1000 now looks like a legacy tail bank. */
+        flash_bytes[13] |= 0xe0;
+        memset(flash_bytes + ASSET_STORE_HDR_SIZE, 255, len - ASSET_STORE_HDR_SIZE);
+        return ESP_FAIL;
+    }
     memset(flash_bytes + off, 255, len); return ESP_OK;
 }
 esp_err_t esp_partition_write(const esp_partition_t *p, size_t off, const void *data, size_t len)

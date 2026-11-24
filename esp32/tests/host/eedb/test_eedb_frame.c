@@ -3,11 +3,16 @@
 #include <string.h>
 #include "svc_eedb_frame.h"
 
-/* 与 tools/tests/test_eedb_proto.py 共用的测试向量：TAP(233,120) seq=7 及其 OK 响应。 */
+/* 与 tools/tests/test_eedb_proto.py 共用的 TAP 和 CRASHLOG 测试向量。 */
 static const uint8_t TAP_REQ[] = {0x45, 0x45, 0x44, 0x42, 0x01, 0x11, 0x07, 0x00, 0x00, 0x00, 0x06, 0x00,
                                   0x00, 0x00, 0xE9, 0x00, 0x78, 0x00, 0x00, 0x00, 0xDD, 0x86, 0x59, 0x48};
 static const uint8_t TAP_OK[] = {0x45, 0x45, 0x44, 0x42, 0x01, 0x91, 0x07, 0x00, 0x00, 0x00,
                                  0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE6, 0x1E, 0xFD, 0x57};
+
+static const uint8_t CRASHLOG_REQ[] = {0x45, 0x45, 0x44, 0x42, 0x01, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x00, 0x00, 0xF1, 0x49, 0x41, 0x82};
+static const uint8_t CRASHLOG_MISSING[] = {0x45, 0x45, 0x44, 0x42, 0x01, 0x84, 0x08, 0x00, 0x00, 0x00, 0x02, 0x00,
+                                           0x00, 0x00, 0x07, 0x00, 0x25, 0xBB, 0x16, 0x36};
 
 static int feed_all(svc_eedb_rx_t *rx, const uint8_t *data, size_t n, svc_eedb_req_t *req)
 {
@@ -30,6 +35,13 @@ int main(void)
     uint8_t out[SVC_EEDB_FRAME_MAX];
     assert(svc_eedb_encode(SVC_EEDB_TAP, 7, SVC_EEDB_OK, NULL, 0, out, sizeof(out)) == sizeof(TAP_OK));
     assert(!memcmp(out, TAP_OK, sizeof(TAP_OK)));
+
+    assert(feed_all(&rx, CRASHLOG_REQ, sizeof(CRASHLOG_REQ), &req) == 1);
+    assert(req.type == SVC_EEDB_CRASHLOG && req.seq == 8 && req.length == 0);
+    assert((int)req.length == svc_eedb_request_size(req.type));
+    assert(svc_eedb_encode(req.type, req.seq, SVC_EEDB_NOT_FOUND, NULL, 0, out, sizeof(out)) ==
+           sizeof(CRASHLOG_MISSING));
+    assert(!memcmp(out, CRASHLOG_MISSING, sizeof(CRASHLOG_MISSING)));
 
     /* 日志文本、"EEE" 重叠前缀、坏 CRC、超长 length 混在一起：只有好帧被取出。 */
     uint8_t stream[256];

@@ -17,6 +17,8 @@ import mic_record
 # 与 tests/host/eedb/test_eedb_frame.c 共用的测试向量。
 TAP_REQ = bytes.fromhex('45 45 44 42 01 11 07 00 00 00 06 00 00 00 e9 00 78 00 00 00 dd 86 59 48')
 TAP_OK = bytes.fromhex('45 45 44 42 01 91 07 00 00 00 02 00 00 00 00 00 e6 1e fd 57')
+CRASHLOG_REQ = bytes.fromhex('45 45 44 42 01 04 08 00 00 00 00 00 00 00 f1 49 41 82')
+CRASHLOG_MISSING = bytes.fromhex('45 45 44 42 01 84 08 00 00 00 02 00 00 00 07 00 25 bb 16 36')
 
 
 class FakePort:
@@ -55,6 +57,12 @@ class EedbProtoTests(unittest.TestCase):
         # "EEE" 的后两个字节仍是魔数前缀：接上 "EDB…" 就是一个完整帧。
         frames = proto.FrameReader().feed(b'noise EEE' + TAP_OK[2:] + TAP_OK)
         self.assertEqual(frames, [(0x91, 7, b'\x00\x00')] * 2)
+
+    def test_crashlog_vectors(self):
+        self.assertEqual(proto.encode(proto.CRASHLOG, 8), CRASHLOG_REQ)
+        [(msg_type, seq, body)] = proto.FrameReader().feed(CRASHLOG_MISSING)
+        self.assertEqual((msg_type, seq), (proto.CRASHLOG | 0x80, 8))
+        self.assertEqual(body, struct.pack('<H', proto.NOT_FOUND))
 
     def test_reader_keeps_logs_and_skips_bad_frames(self):
         reader = proto.FrameReader()

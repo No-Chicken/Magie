@@ -20,8 +20,8 @@ uint32_t svc_eedb_crc32(const uint8_t *data, size_t n)
 int svc_eedb_request_size(uint8_t type)
 {
     switch (type) {
-    case SVC_EEDB_HELLO: case SVC_EEDB_STATUS: case SVC_EEDB_REBOOT: case SVC_EEDB_RELEASE:
-    case SVC_EEDB_UI_PAGE: case SVC_EEDB_APP_LIST: case SVC_EEDB_APP_STOP:
+    case SVC_EEDB_HELLO: case SVC_EEDB_STATUS: case SVC_EEDB_REBOOT: case SVC_EEDB_CRASHLOG:
+    case SVC_EEDB_RELEASE: case SVC_EEDB_UI_PAGE: case SVC_EEDB_APP_LIST: case SVC_EEDB_APP_STOP:
     case SVC_EEDB_MIC_READ: case SVC_EEDB_MIC_CLOSE:
         return 0;
     case SVC_EEDB_MIC_START: return 6;  /* blocks:u32 gain:i8 features:u8 */

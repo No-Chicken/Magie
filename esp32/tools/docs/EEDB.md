@@ -62,6 +62,7 @@ python tools/cli/eedb.py tap 233 400             # 点一下
 | `install PKG.trpkg` | 像人一样：在应用大厅里向左翻到"添加应用"并点开，再交给现有的 USB 安装流程（先进入大厅） |
 | `logcat [--seconds N]` | 显示固件日志 |
 | `reboot` | 软复位 |
+| `crashlog` | 读取最近一次异常复位记录和累计次数 |
 
 全局参数：`--port COMx`（只有一台开发设备时自动选择）、`--json`（结果输出为一行 JSON）、`--timeout`。退出码：0 成功；1 设备返回错误；2 连接或超时；3 找不到开发固件。
 
@@ -73,6 +74,12 @@ python tools/cli/eedb.py tap 233 400             # 点一下
 - 上拉 Home（`swipe 233 420 233 120`）打开菜单，左右滑把目标转到正中再点中间（`tap 233 233`）。菜单四项循环：设置 → 固件升级 → 图片传输 → 应用大厅。
 - 控件树里菜单卡和应用封面多为纯图标；文字常挂在全屏容器上，定位时结合截图。
 - 开发固件也能这样无人值守升级：导航到"固件升级"页，再运行 `python tools/cli/ota.py --dev --transport usb`。
+
+### 异常复位记录
+
+发生 panic、看门狗超时或掉压复位后，固件会在下次启动时将最近一次记录保存到 NVS。发布固件只保存复位原因、固件版本、构建指纹和累计次数。开发固件还会保存复位前最近的白名单诊断事件，事件仅使用固定文字。若上次运行的固件版本和构建指纹无法恢复，对应字段显示为 `unknown`。
+
+异常复位记录通过开发固件的 USB 调试桥读取。保留 NVS 升级到开发固件后，可以读取发布固件保存的记录。`crashlog` 为只读命令，可以重复读取。`--json` 将文本放在 `crashlog` 字段，无记录时该字段为空字符串。
 
 ### 给 AI / 脚本用
 
@@ -135,13 +142,12 @@ w, h, rgb565 = bridge.capture(scale=2)
 - 请求 payload ≤ 256 字节，长度必须等于下表定义；响应数据 ≤ 4096 字节。
 - **S31 上回复会晚一拍**：USB Serial/JTAG 驱动常把一条回复留在设备发送端，直到设备下一次写出才一起发出。客户端应在每个请求后紧跟一个 `HELLO`（不同 seq），设备回复 HELLO 时就把上一条推出来；多出的 HELLO 回复按 seq 丢弃。请求之间至少隔 21 ms，避免触发每秒 50 条的限速。`eedb_proto.py` 已这样实现；截屏分块用两个 `READ` 在途的流水线，最后补一个 HELLO。EEOT（`ota_transport.py`）用同样的办法补发 `INFO`。
 
-![命令分组](img/eedb/fig3-commands.png)
-
 | type | 命令 | 请求 payload | 响应数据 |
 |---|---|---|---|
 | 0x01 | HELLO | 空 | JSON：`proto`、`firmware`、`width`、`height`、`data_max`、`serial`（出厂 MAC 的 12 位十六进制） |
 | 0x02 | STATUS | 空 | JSON：`page`、`app_state`、`session`、`battery`、`heap`、`psram`、`held`、`accessory`、`rx_dropped` |
 | 0x03 | REBOOT | 空 | 空，随后软复位 |
+| 0x04 | CRASHLOG | 空 | UTF-8 文本，首行 `crashes=N`，次行 `reason=… firmware=… build=…`，后续为可用的诊断事件。无记录返回 `NOT_FOUND`，读取失败返回 `FAILED` |
 | 0x10 | TOUCH | `action:u8`（0 按下 / 1 移动 / 2 抬起）`x:i16 y:i16` | 空 |
 | 0x11 | TAP | `x:i16 y:i16 hold_ms:u16`（0 = 60 ms，≤ 3000） | 空，手势完成后返回 |
 | 0x12 | SWIPE | `x1 y1 x2 y2:i16 ms:u16`（50..3000） | 空，手势完成后返回 |
@@ -179,6 +185,7 @@ JSON 中 `start_ms` 为首个采样对应的设备毫秒时间。`playback`、`s
 | 虚拟触摸、截屏、控件树、DEV 角标 | `components/ui/ui_debug.c` |
 | 按键注入 | `components/bsp_magie/bsp_button.c`（`bsp_button_inject()`，仅开发固件声明） |
 | USB 共享读取 | `components/svc/svc_ota_usb.c`（`svc_ota_usb_ingest()`） |
+| 异常复位记录 | `components/svc/svc_crashlog.c` |
 | PC 工具与测试 | `tools/cli/eedb.py`、`tools/internal/eedb_proto.py`、`tools/tests/test_eedb_proto.py`、`tests/host/eedb/` |
 
 改帧格式或命令表时同步 `svc_eedb_frame.c` 与 `eedb_proto.py`，并更新两边共用的测试向量和本文第 5 节。

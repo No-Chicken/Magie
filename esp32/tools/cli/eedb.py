@@ -17,6 +17,7 @@
     python tools/cli/eedb.py install path/to/app.trpkg    # 点"应用大厅 → 添加"，再走 USB 安装
     python tools/cli/eedb.py logcat [--seconds 10]
     python tools/cli/eedb.py reboot
+    python tools/cli/eedb.py crashlog
 
 全局参数：--port COMx（只有一台开发设备时自动选择）、--json（结果输出为一行 JSON）、--timeout。
 退出码：0 成功；1 设备返回错误；2 连接或超时；3 找不到开发固件。协议与安全规则见 tools/docs/EEDB.md。
@@ -190,6 +191,7 @@ def main():
     sub.add_parser('devices')
     sub.add_parser('status')
     sub.add_parser('reboot')
+    sub.add_parser('crashlog')
     p = sub.add_parser('screencap'); p.add_argument('-o', '--output', default='screen.png'); p.add_argument('--half', action='store_true')
     p = sub.add_parser('ui'); p.add_argument('what', choices=('tree', 'page')); p.add_argument('--max', type=int, default=64)
     p = sub.add_parser('tap'); p.add_argument('x', type=int); p.add_argument('y', type=int); p.add_argument('--hold', type=int, default=0)
@@ -228,6 +230,14 @@ def main():
         elif c == 'reboot':
             bridge.call(proto.REBOOT)
             emit(args, {'ok': True}, '正在重启')
+        elif c == 'crashlog':
+            try:
+                text = bridge.call(proto.CRASHLOG).decode('utf-8', 'replace')
+            except proto.EedbError as error:
+                if error.status != proto.NOT_FOUND:
+                    raise
+                text = ''
+            emit(args, {'crashlog': text}, text or '没有异常复位记录')
         elif c == 'screencap':
             w, h, data = bridge.capture(2 if args.half else 1)
             path = save_image(args.output, w, h, data)

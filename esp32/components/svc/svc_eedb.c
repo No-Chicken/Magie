@@ -31,6 +31,7 @@
 #include "svc_accessory.h"
 #include "svc_apps.h"
 #include "svc_apps_mic_internal.h"
+#include "svc_crashlog.h"
 #include "esp_mac.h"
 #include "svc_ota_transport.h"
 
@@ -316,6 +317,16 @@ static void handle(const svc_eedb_req_t *req)
         s_mic_used_us = 0;
         break;
     case SVC_EEDB_STATUS: reply_text(req, status_json()); return;
+    case SVC_EEDB_CRASHLOG: {
+        size_t length;
+        esp_err_t err = svc_crashlog_read(s_text, sizeof(s_text), &length);
+        if (err != ESP_OK) {
+            status = err == ESP_ERR_NOT_FOUND ? SVC_EEDB_NOT_FOUND : SVC_EEDB_FAILED;
+            break;
+        }
+        reply(req, SVC_EEDB_OK, s_text, length);
+        return;
+    }
     case SVC_EEDB_REBOOT:
         reply(req, SVC_EEDB_OK, NULL, 0);
         sleep_ms(100);

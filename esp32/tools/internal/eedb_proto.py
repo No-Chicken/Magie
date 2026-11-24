@@ -1,8 +1,9 @@
-"""Load the SDK's shared EEDB debug bridge protocol."""
+"""Magie EEDB commands on top of the SDK's shared debug bridge protocol."""
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tinyrt-sdk/protocol'))
-import debug_bridge
+from debug_bridge import *  # Re-export the SDK protocol API.
 
-sys.modules[__name__] = debug_bridge
+CRASHLOG = 0x04
+NOT_FOUND = 7

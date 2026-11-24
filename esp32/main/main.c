@@ -7,6 +7,7 @@
 #include "svc_apps.h"
 #include "svc_accessory.h"
 #include "svc_eedb.h"
+#include "svc_crashlog.h"
 #include "asset_store.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -15,6 +16,7 @@ static const char *TAG = "main";
 
 void app_main(void)
 {
+    svc_crashlog_begin();
     /* 在显示初始化前保留本次复位原因，便于区分软件异常与供电复位。 */
     ESP_LOGI(TAG, "reset reason: %d", (int)esp_reset_reason());
     esp_err_t haptic_err = bsp_haptic_init();
@@ -42,6 +44,7 @@ void app_main(void)
     /* 4. 服务层：拥有设置项状态。必须在 ui_init() 之前 —— 页面 build() 会
        读这里的值，而它要先从 NVS 恢复并应用到硬件。 */
     svc_init();
+    svc_crashlog_save();
 
     /* 电源策略独立于设置存储，在 UI 与采集任务访问 PMIC 前应用。 */
     esp_err_t power_err = svc_power_init();

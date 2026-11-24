@@ -17,11 +17,10 @@ The two passes:
   1. the whole image with the magic zeroed
   2. just the first 4 KiB sector, with the real magic
 
-Pass 2 rewrites the table plus the ~3 KiB of payload that shares sector 0
-(erase granularity is a sector, so it cannot write less). Those bytes are
-identical to what pass 1 wrote, so the rewrite is a no-op in content while
-still making the magic the last thing to land. Interrupt pass 2 and sector 0
-is left erased: no magic, "factory state", which the firmware already handles.
+The directory journal record is erased before pass 1. The device stays in
+download mode between commands. Pass 2 rewrites the table and the payload
+that shares sector 0, since the erase granularity is a sector. If pass 2 is
+interrupted, re-run the flash command to write the complete sector.
 
 The absolute flash address comes from the build's partition-table.bin when
 --partition-table is given (tools/flash_all.py does this), otherwise from the
@@ -57,6 +56,11 @@ ALIGN_DATA = 0x1000
 SECTOR = 0x1000
 HDR_SIZE = 1024
 MAGIC = b'EEAS'
+# The last 8 KiB of the partition hold the firmware's directory journal
+# (components/asset_store/README.md). An image must stop before it, and the
+# journal record (last sector) is cleared before writing: a stale committed
+# record would otherwise be replayed over this image on the next boot.
+JOURNAL = 2 * SECTOR
 
 
 def parse_size(s):
@@ -108,9 +112,9 @@ CHIP = 'esp32s31'
 PYTHON = sys.executable
 
 
-def esptool(port, baud, *args):
+def esptool(port, baud, *args, before='default-reset', after='hard-reset'):
     cmd = [PYTHON, '-m', 'esptool', '--chip', CHIP,
-           '--port', port, '--baud', baud]
+           '--port', port, '--baud', baud, '--before', before, '--after', after]
     cmd.append('--no-stub')  # S31 board notes: flash without the stub loader
     cmd += args
     print('+ ' + ' '.join(cmd))
@@ -141,9 +145,13 @@ def main(argv=None):
     if args.erase:
         if args.image:
             raise SystemExit('--erase takes no image argument')
-        print(f'storage @ 0x{part_off:x}: erasing first {SECTOR} B (asset table)')
+        print(f'storage @ 0x{part_off:x}: clearing the journal, then the asset table')
+        rc = esptool(args.port, args.baud, 'erase-region',
+                     hex(part_off + part_size - SECTOR), hex(SECTOR), after='no-reset')
+        if rc != 0:
+            return rc
         return esptool(args.port, args.baud,
-                       'erase-region', hex(part_off), hex(SECTOR))
+                       'erase-region', hex(part_off), hex(SECTOR), before='no-reset')
 
     if not args.image:
         raise SystemExit('need an image file (or --erase)')
@@ -155,8 +163,9 @@ def main(argv=None):
         raise SystemExit(f'{args.image}: not an EEAS image (magic {bytes(image[0:4])!r})')
     if len(image) < HDR_SIZE:
         raise SystemExit(f'{args.image}: {len(image)} B is shorter than the table')
-    if len(image) > part_size:
-        raise SystemExit(f'{args.image}: {len(image)} B > storage partition {part_size} B')
+    if len(image) > part_size - JOURNAL:
+        raise SystemExit(f'{args.image}: {len(image)} B > storage partition {part_size} B '
+                         f'minus the {JOURNAL // 1024} KiB directory journal')
 
     print(f'storage @ 0x{part_off:x} size {part_size/1024/1024:.1f} MiB')
     print(f'  image {len(image)/1024:.1f} KiB '
@@ -169,8 +178,15 @@ def main(argv=None):
     with open(tmp, 'wb') as f:
         f.write(headless)
 
+    print('clearing the directory journal record')
+    rc = esptool(args.port, args.baud, 'erase-region',
+                 hex(part_off + part_size - SECTOR), hex(SECTOR), after='no-reset')
+    if rc != 0:
+        return rc
+
     print('pass 1/2: payload, magic withheld')
-    rc = esptool(args.port, args.baud, 'write-flash', hex(part_off), tmp)
+    rc = esptool(args.port, args.baud, 'write-flash', hex(part_off), tmp,
+                 before='no-reset', after='no-reset')
     if rc != 0:
         return rc
 
@@ -184,10 +200,9 @@ def main(argv=None):
         f.write(head)
 
     print('pass 2/2: sector 0 with the magic -- this is the commit')
-    rc = esptool(args.port, args.baud, 'write-flash', hex(part_off), sec)
+    rc = esptool(args.port, args.baud, 'write-flash', hex(part_off), sec, before='no-reset')
     if rc != 0:
-        print('!! magic not written: the device will report "no assets". '
-              'Re-run to finish.')
+        print('!! sector 0 write did not complete. Re-run to finish.')
     return rc
 
 

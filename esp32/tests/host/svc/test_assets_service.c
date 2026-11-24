@@ -2,6 +2,7 @@
 #include "fake_assets.h"
 #include "svc_assets_internal.h"
 #include <string.h>
+#define FLASH_SECTOR_BYTES 4096u
 static void seed_directory(void)
 {
     require_directory_lock = false;
@@ -12,6 +13,86 @@ static void seed_directory(void)
     CHECK(asset_store_commit(12288, 100, ASSET_KIND_IMAGE, "two") == ESP_OK);
     require_directory_lock = true;
     posted = 0;
+}
+
+static void test_journal_recovery(const ble_ota_sink_t *sink)
+{
+    seed_directory();
+    /* Emulate the older serial image layout: first bank shares the directory sector. */
+    uint32_t first_bank = ASSET_STORE_HDR_SIZE;
+    memcpy(flash_bytes + 12, &first_bank, sizeof(first_bank));
+    memset(flash_bytes + first_bank, 0x5a, 100);
+    uint8_t shared[FLASH_SECTOR_BYTES - ASSET_STORE_HDR_SIZE];
+    memcpy(shared, flash_bytes + ASSET_STORE_HDR_SIZE, sizeof(shared));
+    CHECK(asset_store_init() == ESP_OK);
+
+    interrupt_directory_erase = true;
+    CHECK(svc_assets_delete(1) == ESP_FAIL && posted == 0);
+    CHECK(sink->begin(NULL, 68) == ESP_ERR_INVALID_STATE);
+    CHECK(svc_assets_delete(0) == ESP_ERR_INVALID_STATE);
+    require_directory_lock = false; /* boot */
+    CHECK(asset_store_init() == ESP_OK);
+    CHECK(asset_store_get()->count == 2);
+    CHECK(!strcmp(asset_store_get()->slots[1].name, "two"));
+    CHECK(memcmp(shared, flash_bytes + ASSET_STORE_HDR_SIZE, sizeof(shared)) == 0);
+
+    require_directory_lock = true;
+    interrupt_directory_erase = true;
+    CHECK(svc_assets_erase_all() == ESP_FAIL);
+    require_directory_lock = false; /* boot */
+    CHECK(asset_store_init() == ESP_ERR_NOT_FOUND);
+}
+
+static void test_legacy_tail_with_matching_journal(void)
+{
+    seed_directory();
+    interrupt_directory_erase = true;
+    CHECK(svc_assets_delete(1) == ESP_FAIL && posted == 0);
+
+    /* An older directory owns the tail even when its bank happens to contain
+       a valid journal-shaped byte sequence. The EEGF header starts before it. */
+    uint32_t offset = 53248;
+    uint32_t length = 12288;
+    const uint8_t bank_header[] = {
+        'E', 'E', 'G', 'F', 2, 0, 2, 0, 1, 0, 2, 0, 2, 0, 4, 0, 8, 0, 0, 0
+    };
+    memcpy(flash_bytes + 12, &offset, sizeof(offset));
+    memcpy(flash_bytes + 16, &length, sizeof(length));
+    memcpy(flash_bytes + offset, bank_header, sizeof(bank_header));
+    uint8_t journal_tail[2 * FLASH_SECTOR_BYTES];
+    memcpy(journal_tail, flash_bytes + 57344, sizeof(journal_tail));
+
+    require_directory_lock = false; /* boot */
+    CHECK(asset_store_init() == ESP_OK);
+    CHECK(asset_store_get()->count == 3);
+    CHECK(asset_store_get()->slots[0].offset == offset);
+    CHECK(memcmp(journal_tail, flash_bytes + 57344, sizeof(journal_tail)) == 0);
+
+    require_directory_lock = true;
+    CHECK(svc_assets_delete(1) == ESP_OK);
+    CHECK(memcmp(journal_tail, flash_bytes + 57344, sizeof(journal_tail)) == 0);
+    CHECK(svc_assets_erase_all() == ESP_OK);
+    CHECK(asset_store_get()->count == 0);
+    CHECK(asset_store_init() == ESP_ERR_NOT_FOUND);
+}
+
+static void test_legacy_tail(void)
+{
+    seed_directory();
+    uint32_t legacy_offset = sizeof(flash_bytes) - FLASH_SECTOR_BYTES;
+    memcpy(flash_bytes + 12, &legacy_offset, sizeof(legacy_offset));
+    memset(flash_bytes + legacy_offset, 0xa5, FLASH_SECTOR_BYTES);
+    CHECK(asset_store_init() == ESP_OK);
+    CHECK(asset_store_get()->slots[0].offset == legacy_offset);
+    uint32_t offset, limit;
+    CHECK(asset_store_alloc(5 * FLASH_SECTOR_BYTES, &offset, &limit) == ESP_OK);
+    CHECK(limit == 57344);
+    CHECK(asset_store_commit(57344, 1, ASSET_KIND_IMAGE, "tail") == ESP_ERR_INVALID_ARG);
+    CHECK(svc_assets_delete(1) == ESP_OK);
+    CHECK(svc_assets_erase_all() == ESP_OK);
+    for (uint32_t i = legacy_offset; i < sizeof(flash_bytes); ++i) {
+        CHECK(flash_bytes[i] == 0xa5);
+    }
 }
 
 int main(void)
@@ -71,6 +152,9 @@ int main(void)
     CHECK(svc_assets_erase_all() == ESP_OK);
     CHECK(asset_store_get()->count == 0 && posted == 3);
     CHECK(lock_depth == 0);
+    test_journal_recovery(sink);
+    test_legacy_tail_with_matching_journal();
+    test_legacy_tail();
     puts("PASS serialized asset delete/commit, stable selection, empty directory, failures and busy rejection");
     return 0;
 }
