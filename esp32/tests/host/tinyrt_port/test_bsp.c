@@ -7,19 +7,20 @@ static unsigned checks,failures;
 #define CHECK(x) do {checks++;if(!(x)) {failures++;printf("FAIL line %d: %s\n",__LINE__,#x);}}while(0)
 static esp_flash_t chip;
 esp_flash_t *esp_flash_default_chip=&chip;
-static esp_partition_t parts[8]={
+static esp_partition_t parts[9]={
     {.label="nvs",.type=1,.subtype=2,.address=0x9000,.size=0x4000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
     {.label="otadata",.type=1,.subtype=0,.address=0xd000,.size=0x2000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
     {.label="phy_init",.type=1,.subtype=1,.address=0xf000,.size=0x1000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
     {.label="ota_0",.type=0,.subtype=0x10,.address=0x10000,.size=0x380000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
     {.label="ota_1",.type=0,.subtype=0x11,.address=0x390000,.size=0x380000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
-    {.label="storage",.type=1,.subtype=0x82,.address=0x710000,.size=0x500000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
+    {.label="storage",.type=1,.subtype=0x82,.address=0x710000,.size=0x4e0000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
     {.label="app_packages",.type=1,.subtype=0x06,.address=0xc10000,.size=0x3e0000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
-    {.label="app_data",.type=1,.subtype=2,.address=0xff0000,.size=0x10000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false}
+    {.label="app_data",.type=1,.subtype=2,.address=0xff0000,.size=0x10000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false},
+    {.label="coredump",.type=1,.subtype=3,.address=0xbf0000,.size=0x20000,.erase_size=4096,.flash_chip=&chip,.encrypted=false,.readonly=false}
 };
 struct test_iterator {unsigned index;};
 static struct test_iterator iterator;
-static unsigned count=8,reads,writes,registrations;
+static unsigned count=9,reads,writes,registrations;
 static const esp_partition_t *last_partition;
 static uint32_t physical=0x1000000,last_offset;
 static size_t last_size;
@@ -93,7 +94,7 @@ const esp_partition_t *esp_partition_find_first(esp_partition_type_t type,esp_pa
     return NULL;
 }
 esp_err_t esp_partition_register_external(esp_flash_t *c,uint32_t off,uint32_t size,const char *name,esp_partition_type_t type,esp_partition_subtype_t subtype,const esp_partition_t **out) {
-    (void)c;registrations++;if(count>=8) return ESP_FAIL;
+    (void)c;registrations++;if(count>=9) return ESP_FAIL;
     static char registered_label[17];
     esp_partition_t *p=&parts[count++];snprintf(registered_label,sizeof(registered_label),"%s",name);p->label=registered_label;
     p->type=type;p->subtype=subtype;p->address=off;p->size=size;p->erase_size=4096;
@@ -139,7 +140,7 @@ int main(int argc,char **argv) {
     physical=0x1000000;parts[5].size--;CHECK(bsp_app_storage_init()==ESP_ERR_INVALID_STATE);
     parts[5].size++;CHECK(bsp_app_storage_init()==ESP_OK);
     if(failures) return 1;
-    CHECK(count==8&&writes==0);
+    CHECK(count==9&&writes==0);
     CHECK(bsp_app_data_read(0,bytes,sizeof(bytes))==ESP_OK);
     CHECK(last_partition->address==0xff0000&&last_partition->size==0x10000);
     CHECK(last_offset==0&&last_size==4096);

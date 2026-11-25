@@ -209,7 +209,7 @@ static void test_new_management(void){
  CHECK(svc_apps_management_owner(r)==TINYRT_OK&&r->reply_length==92);
  CHECK(r->reply[0]==1&&r->reply[1]==0&&r->reply[2]==1&&svc_apps_get64(r->reply+4)==9);
  CHECK(svc_apps_get32(r->reply+12)==0x4e0000&&svc_apps_get32(r->reply+16)==0x4de000&&svc_apps_get32(r->reply+28)==0x4de000&&svc_apps_get32(r->reply+32)==0x4de000);
- CHECK(svc_apps_get32(r->reply+48)==0x10000&&svc_apps_get32(r->reply+88)==0x500000);
+ CHECK(svc_apps_get32(r->reply+48)==0x10000&&svc_apps_get32(r->reply+88)==0x4E0000);
  CHECK(svc_apps_get32(r->reply+52)==200000&&svc_apps_get32(r->reply+56)==100000&&svc_apps_get32(r->reply+72)==4000000);
  r->length=1;CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT&&r->reply_length==0);r->length=0;
  svc_apps_installing=true;CHECK(svc_apps_management_owner(r)==TINYRT_BUSY&&r->reply_length==0);svc_apps_installing=false;

@@ -118,11 +118,14 @@ python tools/cli/ota.py                          # 增量构建 + 自动选择 U
 | --- | --- | --- |
 | `nvs` / `otadata` / `phy_init` | 0x9000 / 0xD000 / 0xF000 | 设置与绑定 / OTA 槽选择 / PHY |
 | `ota_0`、`ota_1` | 各 3.5 MiB | 双应用槽 |
-| `storage` | 5 MiB | EEAS 素材目录 + EEGF bank（subtype 写着 spiffs，但不是文件系统）；best-fit 回收空洞，不自动整理碎片 |
+| `storage` | 4.875 MiB | EEAS 素材目录 + EEGF bank（subtype 写着 spiffs，但不是文件系统）；best-fit 回收空洞，不自动整理碎片 |
+| `coredump` | 128 KiB | 开发版在 panic 后保存 ELF 转储，可用同次构建的 ELF 解码 |
 | `app_packages` | 3968 KiB | TinyRT 包库（`MAGIE_PACKAGE_BYTES` 必须与之一致） |
 | `app_data` | 64 KiB | 应用私有 KV |
 
 约束（理由写在 CSV 注释里，改之前先读）：`otadata` 必须正好 0x2000；app 分区 64 KiB 对齐且位于前 16 MiB；刻意没有 `factory` 分区；普通 OTA 只写备用槽和启动选择，**不能修改分区表**。增加字体、词条或图片前检查对应目标的签名镜像余量。
+
+从旧版 5 MiB 素材布局升级前，先备份 Flash 并检查每个素材的结束位置。旧素材占用 `0xBEE000` 及后续区域时需要先搬移。
 
 ## 扩展指南
 

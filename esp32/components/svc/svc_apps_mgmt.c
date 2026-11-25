@@ -160,7 +160,7 @@ tinyrt_status_t svc_apps_storage_owner(svc_apps_request_t *r) {
     svc_apps_put32(r->reply+76,TINYRT_RUNTIME_HEAP_LIMIT);
     svc_apps_put32(r->reply+80,(uint32_t)tinyrt_manager_memory_used(svc_apps_manager));
     svc_apps_put32(r->reply+84,(uint32_t)tinyrt_manager_memory_peak(svc_apps_manager));
-    svc_apps_put32(r->reply+88,0x500000);
+    svc_apps_put32(r->reply+88,0x4E0000); /* storage（素材）分区容量。 */
     r->reply_length=92;
     return TINYRT_OK;
 }
