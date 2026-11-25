@@ -162,7 +162,7 @@ esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,app_frame_lease
     if(sim_borrowed)abort();
     uint32_t sequence;
     esp_err_t result=svc_apps_frame_get(session,after,&sim_borrowed_frame,&sequence);
-    if(result==ESP_OK){sim_borrowed=true;*lease=(app_frame_lease_t){&sim_borrowed_frame,session,sequence,1};}
+    if(result==ESP_OK){sim_borrowed=true;*lease=(app_frame_lease_t){&sim_borrowed_frame,session,sequence,1,NULL};}
     return result;
 }
 esp_err_t app_frame_release(app_frame_lease_t *lease){
@@ -208,6 +208,9 @@ void simulator_apps_catalog_set(unsigned count) {
         sim_apps.apps[i].app.id.version=1;
         snprintf(sim_apps.apps[i].title,64,"Test App %02u",i+1);
     }
+}
+void simulator_apps_chinese_title_set(unsigned index, const char *title) {
+    snprintf(sim_apps.apps[index].localized_titles[0], 64, "%s", title);
 }
 void simulator_apps_close_error(esp_err_t error) {sim_close_error=error;}
 esp_err_t sim_apps_open_error;

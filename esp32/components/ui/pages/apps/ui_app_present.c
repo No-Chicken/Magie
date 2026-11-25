@@ -74,7 +74,7 @@ void ui_app_present_stop(lv_obj_t *canvas)
     }
 }
 bool ui_app_present_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
-                          int32_t width,int32_t height,bool force_full)
+                          int32_t width,int32_t height,bool force_full,const ui_app_fonts_t *fonts)
 {
     if(!canvas || !frame || width<=0 || height<=0 || (width&1) || (height&1))return false;
     lv_display_t *display=lv_obj_get_display(canvas);
@@ -143,7 +143,7 @@ bool ui_app_present_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
         uint16_t *pixels=buffers[index];
         int64_t started=app_perf_now();
         if(!ui_app_draw_native_prepared_region(&prepared,pixels,stride/2,
-                                      (uint32_t)x0,(uint32_t)y,columns,count,display)) {ok=false;break;}
+                                      (uint32_t)x0,(uint32_t)y,columns,count,display,fonts)) {ok=false;break;}
         int64_t phase=app_perf_now();core_us+=phase-started;
         int64_t packed=app_perf_now();hud_us+=packed-phase;
         /* LVGL 字形层有行对齐要求；面板窗口需要紧凑像素。向前压紧只移除
@@ -172,9 +172,9 @@ bool ui_app_present_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
 }
 #else
 bool ui_app_present_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
-                          int32_t width,int32_t height,bool force_full)
+                          int32_t width,int32_t height,bool force_full,const ui_app_fonts_t *fonts)
 {
-    (void)canvas;(void)frame;(void)width;(void)height;(void)force_full;
+    (void)canvas;(void)frame;(void)width;(void)height;(void)force_full;(void)fonts;
     return false;
 }
 void ui_app_present_stop(lv_obj_t *canvas) { (void)canvas; }

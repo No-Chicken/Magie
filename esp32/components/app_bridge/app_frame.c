@@ -84,6 +84,7 @@ static SemaphoreHandle_t lock;
 static tinyrt_frame_t *back, *ready, *front, *latest;
 static uint32_t owner, sequence, token_counter;
 static app_frame_lease_t borrowed;
+static app_font_t *session_font;
 static bool notification_pending;
 static int64_t published_at;
 static bool valid(const tinyrt_frame_t *frame) {
@@ -180,7 +181,10 @@ esp_err_t app_frame_deinit(void) {
     owner = sequence = 0;
     latest = NULL;
     notification_pending = false;
+    app_font_t *font = session_font;
+    session_font = NULL;
     xSemaphoreGive(lock);
+    app_font_release(font);
     vSemaphoreDelete(lock); lock = 0;
     tinyrt_frame_release(back); tinyrt_frame_release(ready); tinyrt_frame_release(front);
     free(back); free(ready); free(front);
@@ -248,12 +252,24 @@ void app_frame_publish(uint32_t session, const tinyrt_frame_t *frame) {
     published(session);
     xSemaphoreGive(lock);
 }
+void app_frame_set_font(app_font_t *font) {
+    if (!lock) return;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    app_font_t *previous = session_font;
+    app_font_retain(font);
+    session_font = font;
+    xSemaphoreGive(lock);
+    app_font_release(previous);
+}
 void app_frame_clear(void) {
     if (!lock)
         return;
     xSemaphoreTake(lock, portMAX_DELAY);
     owner = 0; latest = NULL;
+    app_font_t *font = session_font;
+    session_font = NULL;
     xSemaphoreGive(lock);
+    app_font_release(font);
 }
 esp_err_t app_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease) {
     if (!lock || !session || !lease) return ESP_ERR_INVALID_ARG;
@@ -268,7 +284,8 @@ esp_err_t app_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *l
             front = ready; ready = previous; latest = front;
         }
         if (++token_counter == 0) ++token_counter;
-        borrowed = (app_frame_lease_t){front,owner,sequence,token_counter};
+        app_font_retain(session_font);
+        borrowed = (app_frame_lease_t){front,owner,sequence,token_counter,session_font};
         *lease = borrowed;
         app_perf_count(APP_PERF_ACQUIRE,0);
         app_perf_sample(APP_PERF_READY_WAIT,published_at,0);
@@ -281,13 +298,16 @@ esp_err_t app_frame_release(app_frame_lease_t *lease) {
     if (!lock || !lease) return ESP_ERR_INVALID_ARG;
     xSemaphoreTake(lock,portMAX_DELAY);
     esp_err_t result = ESP_ERR_INVALID_STATE;
+    app_font_t *font = NULL;
     if (borrowed.frame && lease->frame == borrowed.frame && lease->token == borrowed.token &&
         lease->session == borrowed.session && lease->sequence == borrowed.sequence) {
+        font = borrowed.font;
         memset(&borrowed,0,sizeof(borrowed));
         memset(lease,0,sizeof(*lease));
         result = ESP_OK;
     }
     xSemaphoreGive(lock);
+    app_font_release(font);
     return result;
 }
 bool app_frame_notification_claim(void) {

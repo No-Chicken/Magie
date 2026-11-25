@@ -31,6 +31,8 @@ esp_err_t app_snapshot_battery_get(app_battery_t *out) { *out=battery; return ba
 bool svc_power_low_power_get(void) { return low_power; }
 int svc_power_battery_warn_percent_get(void) { return 10; }
 int svc_settings_brightness_get(void) { return 5; }
+const char *svc_settings_language_get(void) { return "en"; }
+int svc_settings_volume_get(void) { return 50; }
 esp_err_t svc_settings_brightness_transient(int percent) {
     if (brightness_status!=ESP_OK) return brightness_status;
     panel_brightness=percent;

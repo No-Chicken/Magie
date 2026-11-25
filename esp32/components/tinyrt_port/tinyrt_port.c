@@ -14,11 +14,14 @@
 #define DATA_SIZE 0x10000u
 #define PAGE_SIZE 4096u
 #define KV_NAMESPACE "tinyrt_v1"
+#define LARGE_NAMESPACE "tinyrt_large"
+#define LEGACY_BLOB_MAX 2048u
 #define KV_RECORD_SIZE 104u
 #define KV_MAGIC 0x32564b54u /* TKV2: magic + app_id[32] + mask + values[16], LE. */
 static const char *s_data_label;
 
 static tinyrt_status_t result(esp_err_t e) {
+    if (e == ESP_ERR_NVS_NOT_ENOUGH_SPACE) return TINYRT_NO_SPACE;
     return e==ESP_OK?TINYRT_OK:e==ESP_ERR_NO_MEM?TINYRT_NO_MEMORY:TINYRT_IO_ERROR;
 }
 static uint32_t get32(const uint8_t *p) {
@@ -110,29 +113,32 @@ static tinyrt_status_t data_key(const char *id,char key[16]) {
     for(unsigned i=0;i<7;i++) snprintf(key+1+2*i,3,"%02x",digest[i]);
     return TINYRT_OK;
 }
-/* One NVS key per application, including both KV and the optional payload.
- * TKV2 remains exactly 104 bytes. TKV3 appends 1..2048 payload bytes. */
+/* Each save writes one record for both KV and blob. Larger saves migrate to
+ * a separate namespace; firmware rollback can still read the last legacy snapshot. */
 #define BLOB_MAGIC 0x33564b54u
 #define EXT_MAGIC 0x34564b54u /* TKV4: extended KV slots, then optional blob. */
 #define EXT_RECORD_SIZE (40u + TINYRT_KV_KEYS_MAX * 4u)
 #define RECORD_MAX (EXT_RECORD_SIZE + TINYRT_PORT_BLOB_MAX)
+#define NVS_ENTRY_BYTES 32u
+/* Count one chunk header per page, the blob index and a possible new
+ * namespace. NVS may also skip a first-page tail shorter than 10%. */
+#define NVS_BLOB_OVERHEAD_ENTRIES (DATA_SIZE / PAGE_SIZE + 2u + PAGE_SIZE / NVS_ENTRY_BYTES / 10u)
 #define BASE_MASK (UINT32_MAX >> (32u - TINYRT_KV_KEYS_BASE))
 #define EXT_MASK (UINT32_MAX >> (32u - TINYRT_KV_KEYS_MAX))
 typedef struct {
     char key[16];
     uint8_t *bytes;
     size_t size, kv_size;
-    bool found;
+    bool found, large;
 } app_record_t;
 
-static tinyrt_status_t read_record(const char *id, app_record_t *r) {
-    tinyrt_status_t status = data_key(id, r->key);
-    if (status != TINYRT_OK) return status;
+static tinyrt_status_t read_record_namespace(const char *id, app_record_t *r, bool large) {
     nvs_handle_t h;
-    esp_err_t e = nvs_open_from_partition(s_data_label, KV_NAMESPACE, NVS_READONLY, &h);
+    const char *space = large ? LARGE_NAMESPACE : KV_NAMESPACE;
+    esp_err_t e = nvs_open_from_partition(s_data_label, space, NVS_READONLY, &h);
     if (e == ESP_ERR_NVS_NOT_FOUND) return TINYRT_OK;
     if (e != ESP_OK) return result(e);
-    r->bytes = malloc(RECORD_MAX);
+    if (!r->bytes) r->bytes = malloc(RECORD_MAX);
     if (!r->bytes) {
         nvs_close(h);
         return TINYRT_NO_MEMORY;
@@ -149,7 +155,7 @@ static tinyrt_status_t read_record(const char *id, app_record_t *r) {
     r->kv_size = magic == EXT_MAGIC ? EXT_RECORD_SIZE : KV_RECORD_SIZE;
     uint32_t allowed = magic == EXT_MAGIC ? EXT_MASK : BASE_MASK;
     if ((magic != EXT_MAGIC && magic != (r->size == KV_RECORD_SIZE ? KV_MAGIC : BLOB_MAGIC)) ||
-        r->size < r->kv_size || r->size - r->kv_size > TINYRT_PORT_BLOB_MAX ||
+        r->size < r->kv_size || r->size - r->kv_size > (large ? TINYRT_PORT_BLOB_MAX : LEGACY_BLOB_MAX) ||
         (get32(r->bytes + 36) & ~allowed)) return TINYRT_CORRUPT;
     const char *stored_id = (const char *)r->bytes + 4;
     size_t len = id_length(stored_id);
@@ -157,7 +163,17 @@ static tinyrt_status_t read_record(const char *id, app_record_t *r) {
     for (size_t i = len; i < 32; ++i) if (stored_id[i]) return TINYRT_CORRUPT;
     if (strcmp(id, stored_id)) return TINYRT_CONFLICT;
     r->found = true;
+    r->large = large;
     return TINYRT_OK;
+}
+
+static tinyrt_status_t read_record(const char *id, app_record_t *r) {
+    tinyrt_status_t status = data_key(id, r->key);
+    if (status != TINYRT_OK) return status;
+    status = read_record_namespace(id, r, true);
+    if (status == TINYRT_OK && !r->found)
+        status = read_record_namespace(id, r, false);
+    return status;
 }
 
 static tinyrt_status_t prepare_record(const char *id, app_record_t *r) {
@@ -172,9 +188,39 @@ static tinyrt_status_t prepare_record(const char *id, app_record_t *r) {
     return TINYRT_OK;
 }
 
+static esp_err_t available_nvs_entries(size_t *entries) {
+    if (!s_data_label) return ESP_ERR_INVALID_STATE;
+    nvs_stats_t stats;
+    esp_err_t e = nvs_get_stats(s_data_label, &stats);
+    if (e == ESP_OK) *entries = stats.available_entries;
+    return e;
+}
+
+uint32_t tinyrt_port_blob_available(void) {
+    size_t entries;
+    if (available_nvs_entries(&entries) != ESP_OK || entries <= NVS_BLOB_OVERHEAD_ENTRIES)
+        return 0;
+
+    entries -= NVS_BLOB_OVERHEAD_ENTRIES;
+    if (entries >= (RECORD_MAX + NVS_ENTRY_BYTES - 1u) / NVS_ENTRY_BYTES)
+        return TINYRT_PORT_BLOB_MAX;
+
+    size_t bytes = entries * NVS_ENTRY_BYTES;
+    return bytes > EXT_RECORD_SIZE ? (uint32_t)(bytes - EXT_RECORD_SIZE) : 0;
+}
+
 static tinyrt_status_t commit_record(const app_record_t *r, bool erase) {
+    if (!erase && r->size - r->kv_size > LEGACY_BLOB_MAX) {
+        size_t entries;
+        esp_err_t e = available_nvs_entries(&entries);
+        if (e != ESP_OK) return result(e);
+        /* Minimum data, chunk-header, and index entries. NVS also checks actual page fit. */
+        if (entries < (r->size + NVS_ENTRY_BYTES - 1u) / NVS_ENTRY_BYTES + 2u)
+            return TINYRT_NO_SPACE;
+    }
     nvs_handle_t h;
-    esp_err_t e = nvs_open_from_partition(s_data_label, KV_NAMESPACE, NVS_READWRITE, &h);
+    const char *space = r->large ? LARGE_NAMESPACE : KV_NAMESPACE;
+    esp_err_t e = nvs_open_from_partition(s_data_label, space, NVS_READWRITE, &h);
     if (e != ESP_OK) return result(e);
     e = erase ? nvs_erase_key(h, r->key) : nvs_set_blob(h, r->key, r->bytes, r->size);
     if (e == ESP_OK) e = nvs_commit(h);
@@ -245,7 +291,14 @@ tinyrt_status_t tinyrt_port_kv_save_extended(const char *id, uint32_t mask, cons
 tinyrt_status_t tinyrt_port_kv_clear(const char *id) {
     app_record_t r = {0};
     tinyrt_status_t status = read_record(id, &r);
-    if (status == TINYRT_OK && r.found) status = commit_record(&r, true);
+    if (status == TINYRT_OK && r.found) {
+        status = commit_record(&r, true);
+        if (status == TINYRT_OK && r.large) {
+            r.found = false;
+            status = read_record_namespace(id, &r, false);
+            if (status == TINYRT_OK && r.found) status = commit_record(&r, true);
+        }
+    }
     free(r.bytes);
     return status;
 }
@@ -270,6 +323,7 @@ static void update_blob(app_record_t *r, const void *src, uint32_t length) {
     if (length) memcpy(r->bytes + r->kv_size, src, length);
     if (r->kv_size == KV_RECORD_SIZE) put32(r->bytes, length ? BLOB_MAGIC : KV_MAGIC);
     r->size = r->kv_size + length;
+    if (length > LEGACY_BLOB_MAX) r->large = true;
 }
 
 int32_t tinyrt_port_blob_write(const char *id, const void *src, uint32_t length) {
@@ -283,7 +337,7 @@ int32_t tinyrt_port_blob_write(const char *id, const void *src, uint32_t length)
         status = commit_record(&r, false);
     }
     free(r.bytes);
-    return status == TINYRT_OK ? (int32_t)length : -1;
+    return status == TINYRT_OK ? (int32_t)length : status == TINYRT_NO_SPACE ? -2 : -1;
 }
 
 tinyrt_status_t tinyrt_port_save_state(const char *id, uint32_t mask, const int32_t *values,

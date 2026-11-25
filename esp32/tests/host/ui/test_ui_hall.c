@@ -6,12 +6,14 @@
 #include "home/ui_page_home.h"
 #include "menu/views/ui_menu_views.h"
 #include "ui_input.h"
+#include "ui_notify.h"
 #include "svc_apps.h"
 #include "lv_lib_sheet.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 void simulator_apps_catalog_set(unsigned count);
+void simulator_apps_chinese_title_set(unsigned index,const char *title);
 unsigned simulator_apps_launch_count(void);
 unsigned simulator_cover_live(void);
 void test_pointer_down(int x,int y);
@@ -138,12 +140,23 @@ void test_apps_hall_carousel(void){
     CHECK(round_corner==lv_color_to_u16(lv_color_hex(0x101418)));
     test_round_snapshot("build/ui_tests/hall_round.bmp");
     for(unsigned n=0;n<4;n++){
-        simulator_apps_catalog_set(n?6:1);advance(300);
+        simulator_apps_catalog_set(n?6:1);
+        if(n==1)simulator_apps_chinese_title_set(1,"波浪模拟");
+        advance(300);
         test_pointer_down(350,220);advance(30);
         test_pointer_down(260,220);advance(30);check(root);
         test_pointer_down(130,220);advance(30);check(root);
         test_pointer_up(130,220);advance(300);check(root);
         CHECK(hall_root(lv_screen_active())==root && lv_obj_get_x(root)==0 && lv_obj_get_y(root)==0);
+        if(n==1) {
+            CHECK(visible_label(root,"波浪模拟"));
+            lv_i18n_set_lang(LV_I18N_LANG_JA);
+            lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+            CHECK(visible_label(root,"Test App 02")); /* Missing Japanese slot uses the header title. */
+            lv_i18n_set_lang(LV_I18N_LANG_ZH);
+            lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+            CHECK(visible_label(root,"波浪模拟"));
+        }
         if(n==0){
             bool add_title=false,position=false;
             for(unsigned i=0;i<lv_obj_get_child_count(root);i++){

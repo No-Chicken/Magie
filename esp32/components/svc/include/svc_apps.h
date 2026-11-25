@@ -130,6 +130,7 @@ typedef struct {
     tinyrt_status_t result;
     tinyrt_package_id_t app;
     char title[64];
+    char localized_titles[3][64];
 } svc_apps_mobile_request_t;
 esp_err_t svc_apps_mobile_request_get(svc_apps_mobile_request_t *);
 esp_err_t svc_apps_mobile_respond(uint32_t token,bool allow);

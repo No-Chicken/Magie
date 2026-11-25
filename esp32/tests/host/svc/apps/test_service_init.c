@@ -58,7 +58,7 @@ tinyrt_status_t svc_apps_runtime_profile_configure(const svc_apps_runtime_profil
 const svc_apps_runtime_profile_t *svc_apps_runtime_profile_get(void){return &tinyrt_aot_profile_candidate;}
 tinyrt_status_t tinyrt_runtime_validate_wasm(void *c,const tinyrt_store_io_t *io,uint32_t o,uint32_t n,const tinyrt_package_policy_t *p){(void)c;(void)io;(void)o;(void)n;(void)p;return TINYRT_OK;}
 tinyrt_status_t tinyrt_runtime_validate_aot(void *c,const tinyrt_store_io_t *io,uint32_t o,uint32_t n,const tinyrt_package_policy_t *p,const tinyrt_package_aot_metadata_t *m){(void)c;(void)io;(void)o;(void)n;(void)p;(void)m;return TINYRT_OK;}
-tinyrt_status_t tinyrt_manager_open(const tinyrt_store_io_t *io,const tinyrt_package_verifier_t *v,const tinyrt_manager_storage_t *s,tinyrt_manager_t **out){CHECK(io&&v&&s&&runtime_live&&svc_apps_execution_guard);CHECK(s->random_u32(s->ctx)==UINT32_C(0xdecafbad));*out=NULL;if(failure==15)return TINYRT_NO_MEMORY;*out=(void *)(uintptr_t)5;return TINYRT_OK;}
+tinyrt_status_t tinyrt_manager_open(const tinyrt_store_io_t *io,const tinyrt_package_verifier_t *v,const tinyrt_manager_storage_t *s,tinyrt_manager_t **out){CHECK(io&&v&&s&&runtime_live&&svc_apps_execution_guard);CHECK(s->random_u32(s->ctx)==UINT32_C(0xdecafbad));CHECK(s->blob_available&&s->blob_available()==1234u);*out=NULL;if(failure==15)return TINYRT_NO_MEMORY;*out=(void *)(uintptr_t)5;return TINYRT_OK;}
 tinyrt_status_t tinyrt_manager_set_execution_guard(tinyrt_manager_t *m,const tinyrt_execution_guard_t *g){CHECK(m==svc_apps_manager&&g==&guard_config);return failure==16?TINYRT_INVALID_ARGUMENT:TINYRT_OK;}
 void tinyrt_manager_close(tinyrt_manager_t *m){if(m)CHECK(runtime_live&&svc_apps_execution_guard);}
 
@@ -133,6 +133,7 @@ tinyrt_status_t tinyrt_port_kv_clear(const char *id){(void)id;return TINYRT_OK;}
 int64_t esp_timer_get_time(void){return 0;}
 
 int32_t tinyrt_port_blob_read(const char *id,void *dst,uint32_t length) {(void)id;(void)dst;(void)length;return 0;}
+uint32_t tinyrt_port_blob_available(void) {return 1234u;}
 tinyrt_status_t tinyrt_port_save_state(const char *id,uint32_t mask,const int32_t *values,const void *blob,uint32_t length) {
     (void)id;(void)mask;(void)values;(void)blob;(void)length;return TINYRT_OK;
 }

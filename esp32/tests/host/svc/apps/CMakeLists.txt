@@ -9,6 +9,14 @@ set(APPS_SVC "${APPS_REPO}/components/svc")
 set(APPS_FAKES "${APPS_REPO}/tests/host/fakes/include")
 function(apps_target target)
  add_executable(${target} ${ARGN})
+ # MSVC's NMake scanner may skip headers from submodules. Keep the shared
+ # manager metadata and service snapshots on one layout after an ABI update.
+ set_property(SOURCE ${ARGN} APPEND PROPERTY OBJECT_DEPENDS
+  "${APPS_REPO}/tinyrt/runtime/include/tinyrt_manager.h"
+  "${APPS_REPO}/tinyrt/runtime/include/tinyrt_package.h"
+  "${APPS_REPO}/tinyrt/runtime/include/tinyrt_runtime.h"
+  "${APPS_REPO}/tinyrt/runtime/include/tinyrt_store.h"
+  "${APPS_SVC}/include/svc_apps.h")
  target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
  target_include_directories(${target} PRIVATE "${APPS_FAKES}" "${CMAKE_CURRENT_LIST_DIR}/fakes"
   "${APPS_SVC}" "${APPS_SVC}/include" "${APPS_REPO}/tinyrt/runtime/include"
@@ -69,6 +77,9 @@ target_include_directories(test_acc_inbox PRIVATE "${APPS_REPO}/components/acc_p
 add_test(NAME app_accessory_inbox COMMAND test_acc_inbox)
 
 apps_target(test_apps_device test_apps_device.c "${APPS_SVC}/svc_apps_device.c")
+foreach(target test_service test_service_review test_apps_device)
+ target_sources(${target} PRIVATE "${APPS_REPO}/components/app_bridge/app_font.c")
+endforeach()
 add_test(NAME app_time_battery_screen COMMAND test_apps_device)
 if(MSVC)
  target_compile_options(test_apps_device PRIVATE /UNDEBUG)

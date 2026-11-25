@@ -15,7 +15,7 @@ idf_component_register(
     # acc_proto 只给 svc_accessory 用；它不得依赖 svc_transfer、OTA、设置与管理协议。
     PRIV_REQUIRES acc_proto bsp_magie nvs_flash esp_timer esp_hw_support
                   ble_ota app_update esp_system esp_partition app_bridge tinyrt_port pthread esp_driver_usb_serial_jtag vfs
-                  esp_app_format)
+                  esp_app_format mbedtls)
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
  idf_build_get_property(TINYRT_PYTHON PYTHON)

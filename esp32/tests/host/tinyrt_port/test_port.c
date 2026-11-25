@@ -16,9 +16,10 @@ static unsigned checks, failures;
 static uint8_t media[65536];
 static unsigned nvs_inits, writes, rw_opens, namespace_count, blob_sets, string_sets;
 static int fail_read_at, fail_get, fail_set, fail_open, fail_erase, fail_commit;
-static bool hash_collision;
+static bool hash_collision, fail_stats;
+static size_t available_entries;
 typedef struct {char name[16];} space_t;
-typedef struct {bool used; unsigned ns; char key[16]; uint8_t bytes[40+4*TINYRT_KV_KEYS_MAX+2048]; size_t size; bool string;} item_t;
+typedef struct {bool used; unsigned ns; char key[16]; uint8_t bytes[40+4*TINYRT_KV_KEYS_MAX+TINYRT_PORT_BLOB_MAX]; size_t size; bool string;} item_t;
 static space_t spaces[254];
 static item_t items[64];
 static unsigned handle_ns;
@@ -28,6 +29,7 @@ static void reset(void) {
     memset(media,255,sizeof(media)); memset(spaces,0,sizeof(spaces)); memset(items,0,sizeof(items));
     nvs_inits=writes=rw_opens=namespace_count=blob_sets=string_sets=0;
     fail_read_at=-1; fail_get=fail_set=fail_open=fail_erase=fail_commit=0; hash_collision=false;
+    fail_stats=false;available_entries=1000;
 }
 static void put32(uint8_t *p,uint32_t v) {for(unsigned i=0;i<4;i++) p[i]=(uint8_t)(v>>(i*8));}
 static void known_page(unsigned page,uint32_t state) {
@@ -111,6 +113,9 @@ esp_err_t nvs_erase_key(nvs_handle_t h,const char *key) {
     (void)h;if(fail_erase) return ESP_FAIL;
     item_t *p=find_item(key);if(!p) return ESP_ERR_NVS_NOT_FOUND;
     p->used=false;writes++;return ESP_OK;
+}
+esp_err_t nvs_get_stats(const char *label, nvs_stats_t *stats) {
+    (void)label;stats->available_entries=available_entries;return fail_stats?ESP_FAIL:ESP_OK;
 }
 esp_err_t nvs_commit(nvs_handle_t h) {(void)h;return fail_commit?ESP_FAIL:ESP_OK;}
 void nvs_close(nvs_handle_t h) {(void)h;}
@@ -225,6 +230,14 @@ static void test_corruption_and_io(void) {
 }
 static void test_blob(void) {
     reset();CHECK(init()==TINYRT_OK);
+    unsigned initial_writes=writes;
+    CHECK(tinyrt_port_blob_available()==TINYRT_PORT_BLOB_MAX);
+    available_entries=80;
+    uint32_t capacity=tinyrt_port_blob_available();
+    CHECK(capacity>0 && capacity<80u*32u && capacity<TINYRT_PORT_BLOB_MAX);
+    available_entries=1;CHECK(tinyrt_port_blob_available()==0);
+    fail_stats=true;available_entries=1000;CHECK(tinyrt_port_blob_available()==0);
+    fail_stats=false;CHECK(writes==initial_writes);
     uint8_t data[2048],readback[2048];
     for(unsigned i=0;i<sizeof(data);i++) data[i]=(uint8_t)(i*17);
     int32_t values[16]={-999},out[16];uint32_t mask;
@@ -238,7 +251,7 @@ static void test_blob(void) {
     CHECK(tinyrt_port_blob_read("blob",readback,2047)==-2 && readback[0]==0x5a);
     CHECK(tinyrt_port_blob_read("blob",readback,sizeof(readback))==2048);
     CHECK(!memcmp(data,readback,sizeof(data)));
-    CHECK(tinyrt_port_blob_write("blob",data,2049)==-2);
+    CHECK(tinyrt_port_blob_write("blob",data,TINYRT_PORT_BLOB_MAX+1u)==-2);
     unsigned before=writes;
     CHECK(tinyrt_port_blob_write("blob",data,2048)==2048 && writes==before);
     fail_set=1;CHECK(tinyrt_port_blob_write("blob",data,2)==-1);fail_set=0;

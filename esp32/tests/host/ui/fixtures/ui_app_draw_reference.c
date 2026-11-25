@@ -1,8 +1,11 @@
 /* Frozen full-replay renderer from 01d5f5d0f6e19aa5bc138fe7aa9ec5fca7fe1df0.
  * Keep independent of production prefix selection for pixel equivalence. */
+#include "lvgl.h"
+#include "tinyrt_runtime.h"
 #define ui_app_draw_frame reference_draw_frame
 #define ui_app_draw_frame_region reference_draw_frame_region
-#include "apps/ui_app_draw.h"
+void reference_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
+                                 int32_t width, int32_t height, const lv_area_t *region);
 #include "ui_fonts.h"
 
 static const lv_font_t *text_font(int32_t px)

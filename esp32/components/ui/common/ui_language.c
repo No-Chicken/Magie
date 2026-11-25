@@ -32,3 +32,15 @@ esp_err_t ui_language_set(lv_i18n_lang_t language)
     }
     return ESP_ERR_INVALID_ARG;
 }
+
+const char *ui_language_app_title(const char *title, const char localized[3][64])
+{
+    const char *selected;
+    switch (lv_i18n_get_lang()) {
+        case LV_I18N_LANG_ZH: selected = localized[0]; break;
+        case LV_I18N_LANG_JA: selected = localized[1]; break;
+        case LV_I18N_LANG_KO: selected = localized[2]; break;
+        default: return title;
+    }
+    return selected[0] ? selected : title;
+}

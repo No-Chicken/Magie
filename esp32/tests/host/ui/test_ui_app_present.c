@@ -143,21 +143,21 @@ int main(int argc,char **argv)
     for(chosen_rows=8;chosen_rows<=32;chosen_rows*=2){
         reset_probe();memset(panel,0,sizeof(panel));
         unsigned before_allocations=allocations;
-        CHECK(ui_app_present_frame(canvas,&f,466,466,true));
+        CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));
         CHECK(begin_calls==1&&last_calls==1&&first_y==0&&last_y==466);
         CHECK(scratch_stride==lv_draw_buf_width_to_stride(466,LV_COLOR_FORMAT_RGB565));
         CHECK(!scratch&&allocations==frees);
         CHECK(allocations==before_allocations&&overlaps>0&&!pending.data);
-        CHECK(ui_app_draw_native_frame(canvas,&f,466,466,true));equal_canvas(buf);
+        CHECK(ui_app_draw_native_frame(canvas,&f,466,466,true,NULL));equal_canvas(buf);
         ui_app_present_stop(canvas);CHECK(!owner);
     }
     /* Circular strips retain every visible pixel, including boundary cells. */
     chosen_rows=32;round_display=true;records(&f,0x001f);
     reset_probe();memset(panel,0x33,sizeof(panel));
-    CHECK(ui_app_present_frame(canvas,&f,466,466,true));
+    CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));
     CHECK(sent_pixels<466u*466u*86u/100u&&last_calls==1&&overlaps>0);
     CHECK(panel[0]==0x3333&&panel[465*466+465]==0x3333);
-    CHECK(ui_app_draw_native_frame(canvas,&f,466,466,true));
+    CHECK(ui_app_draw_native_frame(canvas,&f,466,466,true,NULL));
     for(int y=0;y<466;y++)for(int x=0;x<466;x++) {
         int a=2*x-466,b=a+2,dx=a<=0&&b>=0?0:(abs(a)<abs(b)?abs(a):abs(b));
         a=2*y-466;b=a+2;int dy=a<=0&&b>=0?0:(abs(a)<abs(b)?abs(a):abs(b));
@@ -169,58 +169,58 @@ int main(int argc,char **argv)
     ui_app_present_stop(canvas);round_display=false;
     /* Odd damage coordinates round outward on both axes, retaining outside pixels. */
     reset_probe();chosen_rows=8;records(&f,0x07e0);
-    CHECK(ui_app_present_frame(canvas,&f,466,466,true));reset_probe();
+    CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));reset_probe();
     f.damage_count=1;f.damage[0]=(tinyrt_gfx_damage_t){101,127,7,3};
-    memset(panel,0x33,sizeof(panel));CHECK(ui_app_present_frame(canvas,&f,466,466,false));
+    memset(panel,0x33,sizeof(panel));CHECK(ui_app_present_frame(canvas,&f,466,466,false,NULL));
     CHECK(first_y==126&&last_y==130&&last_calls==1);
     CHECK(panel[125*466]==0x3333&&panel[130*466]==0x3333);
     CHECK(panel[126*466+100]==0x07e0&&panel[129*466+107]==0x07e0);
     CHECK(panel[126*466+99]==0x3333&&panel[129*466+108]==0x3333);
     ui_app_present_stop(canvas);
     reset_probe();f.gfx_flags=TINYRT_GFX_KEEP_PREVIOUS;
-    CHECK(!ui_app_present_frame(canvas,&f,466,466,false));CHECK(!begin_calls);
+    CHECK(!ui_app_present_frame(canvas,&f,466,466,false,NULL));CHECK(!begin_calls);
     f.gfx_flags=0;f.commands[0].kind=TINYRT_DRAW_CLEAR;
-    CHECK(!ui_app_present_frame(canvas,&f,466,466,false));CHECK(!begin_calls);
+    CHECK(!ui_app_present_frame(canvas,&f,466,466,false,NULL));CHECK(!begin_calls);
     records(&f,0x001f);
-    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true));
-    direct_enabled=false;reset_probe();CHECK(!ui_app_present_frame(canvas,&f,466,466,false));
+    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));
+    direct_enabled=false;reset_probe();CHECK(!ui_app_present_frame(canvas,&f,466,466,false,NULL));
     CHECK(end_calls==1&&!owner&&!blits);direct_enabled=true;
     /* Same-screen unknown widgets must reject direct presentation, including after entry. */
-    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true));
+    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));
     lv_obj_t *unknown=lv_obj_create(screen);lv_obj_set_size(unknown,30,30);
-    reset_probe();CHECK(!ui_app_present_frame(canvas,&f,466,466,false));
+    reset_probe();CHECK(!ui_app_present_frame(canvas,&f,466,466,false,NULL));
     CHECK(end_calls==1&&!owner&&!blits);lv_obj_add_flag(unknown,LV_OBJ_FLAG_HIDDEN);
-    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,false));
+    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,false,NULL));
     CHECK(first_y==0&&last_y==466);lv_obj_delete(unknown);ui_app_present_stop(canvas);
     /* A new modal ends an existing direct owner; stale Canvas needs full reconstruction. */
-    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true));
+    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));
     lv_obj_t *modal=lv_obj_create(lv_layer_top());lv_obj_set_size(modal,60,60);
-    reset_probe();CHECK(!ui_app_present_frame(canvas,&f,466,466,true));CHECK(!begin_calls);
+    reset_probe();CHECK(!ui_app_present_frame(canvas,&f,466,466,true,NULL));CHECK(!begin_calls);
     CHECK(end_calls==1&&!owner&&!scratch);
     memset(buf->data,0xa5,(size_t)buf->header.stride*466);
-    CHECK(ui_app_draw_native_frame(canvas,&f,466,466,true));
+    CHECK(ui_app_draw_native_frame(canvas,&f,466,466,true,NULL));
     CHECK(*(const uint16_t *)((const uint8_t *)buf->data+465*buf->header.stride)==0x001f);
     lv_obj_delete(modal);
-    reset_probe();fail_begin=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true));CHECK(!owner&&!scratch);
-    reset_probe();fail_alloc=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true));CHECK(!owner&&!scratch);
-    reset_probe();unsupported_buffer=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true));CHECK(!owner&&!scratch&&!blits);
-    reset_probe();fail_blit=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true));CHECK(end_calls==1&&!owner&&!scratch);
+    reset_probe();fail_begin=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true,NULL));CHECK(!owner&&!scratch);
+    reset_probe();fail_alloc=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true,NULL));CHECK(!owner&&!scratch);
+    reset_probe();unsupported_buffer=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true,NULL));CHECK(!owner&&!scratch&&!blits);
+    reset_probe();fail_blit=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true,NULL));CHECK(end_calls==1&&!owner&&!scratch);
     /* Failure after one completed strip cannot retain or reuse its source pointer. */
     CHECK(allocations==frees&&blits==1);
-    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,false));
+    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,false,NULL));
     CHECK(first_y==0&&last_y==466&&last_calls==1);ui_app_present_stop(canvas);
-    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true));
+    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));
     fail_end=1;ui_app_present_stop(canvas);CHECK(owner&&end_calls==1);
     fail_end=0;ui_app_present_stop(canvas);CHECK(!owner&&end_calls==2);
     /* Failed end must not dereference a deleted owner or submit a new canvas. */
-    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true));
+    reset_probe();CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));
     lv_obj_t *replacement=lv_canvas_create(screen);lv_canvas_set_draw_buf(replacement,buf);
     lv_obj_add_flag(replacement,LV_OBJ_FLAG_HIDDEN);
     fail_end=1;ui_app_present_stop(canvas);CHECK(owner);
     lv_obj_delete(canvas);canvas=replacement;lv_obj_remove_flag(canvas,LV_OBJ_FLAG_HIDDEN);
-    reset_probe();fail_end=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true));
+    reset_probe();fail_end=1;CHECK(!ui_app_present_frame(canvas,&f,466,466,true,NULL));
     CHECK(owner&&!scratch&&!begin_calls&&!blits&&end_calls==1);
-    fail_end=0;CHECK(ui_app_present_frame(canvas,&f,466,466,true));
+    fail_end=0;CHECK(ui_app_present_frame(canvas,&f,466,466,true,NULL));
     CHECK(first_y==0&&last_y==466);ui_app_present_stop(canvas);CHECK(!owner);
     ui_app_present_stop(canvas);CHECK(!owner);
     lv_obj_delete(canvas);lv_draw_buf_destroy(buf);lv_display_delete(d);lv_deinit();

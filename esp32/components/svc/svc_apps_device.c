@@ -11,6 +11,7 @@
 #include "app_bridge.h"
 #include "esp_timer.h"
 #include <stdatomic.h>
+#include <string.h>
 
 /* Guest owner publishes the newest request; only the UI task writes the panel. */
 static int s_brightness;
@@ -19,6 +20,7 @@ enum { RESTORE_BRIGHTNESS = -1 };
 static atomic_int s_keep_on;
 static bool s_minute_seen;
 static int64_t s_minute, s_next_check;
+static const app_font_t *s_font;
 
 static int32_t local_time(int32_t out[9])
 {
@@ -38,6 +40,28 @@ static int32_t battery(int32_t out[4])
        (uint32_t)(esp_timer_get_time()/1000)-sample.timestamp_ms>15000u) return -2;
     out[0]=sample.percent;out[1]=sample.charging;out[2]=sample.full;out[3]=sample.millivolts;
     return 0;
+}
+
+static void sys_state(uint32_t out[3])
+{
+    const char *language = svc_settings_language_get();
+    if (!language) language = "en";
+    out[0] = strcmp(language, "zh") == 0 ? 1u :
+             strcmp(language, "ja") == 0 ? 2u : strcmp(language, "ko") == 0 ? 3u : 0u;
+    out[1] = (uint32_t)svc_settings_volume_get();
+    int32_t sample[4];
+    out[2] = battery(sample) == 0 && sample[1] ? 1u : 0u;
+}
+
+static int32_t text_measure(const char *text, uint32_t length, uint32_t font_px,
+                            uint32_t max_w, int32_t out[3])
+{
+    return app_font_measure(s_font, text, length, font_px, max_w, out);
+}
+
+void svc_apps_device_set_font(const app_font_t *font)
+{
+    s_font = font;
 }
 
 static int32_t brightness(int32_t percent)
@@ -89,6 +113,7 @@ bool svc_apps_minute_changed(void)
 
 void svc_apps_device_reset(void)
 {
+    s_font = NULL;
     svc_apps_imu_reset();
     if (s_brightness) {
         s_brightness = 0;
@@ -105,4 +130,5 @@ const tinyrt_device_api_t svc_apps_device_api={
     .audio_write=svc_apps_audio_write,.audio_tone=svc_apps_audio_tone,.audio_queue_free=svc_apps_audio_queue_free,
     .haptic_pattern=svc_apps_haptic_pattern,.acc_send=svc_accessory_guest_send,.acc_read=svc_accessory_guest_read,
     .battery_info=battery,.display_brightness=brightness,.screen_keep_on=keep_on,
+    .text_measure=text_measure,.sys_state=sys_state,
 };

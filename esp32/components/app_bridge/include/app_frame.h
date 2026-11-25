@@ -1,10 +1,12 @@
 #pragma once
+#include "app_font.h"
 #include "esp_err.h"
 #include "tinyrt_runtime.h"
 #include <stdbool.h>
 typedef struct app_frame_lease {
     const tinyrt_frame_t *frame;
     uint32_t session, sequence, token;
+    app_font_t *font;
 } app_frame_lease_t;
 /* CPU-only frame storage. Release with free(); allocation never falls back to internal RAM. */
 tinyrt_frame_t *app_frame_alloc(void);
@@ -37,5 +39,7 @@ void app_frame_notification_clear(void);
 /* Diagnostic destinations must be zero-initialized; release their graphics
  * snapshot with tinyrt_frame_release() before free. Copies only active data. */
 void app_frame_publish(uint32_t session,const tinyrt_frame_t *frame);
+/* The owner sets the font after clearing the old session and before publishing. */
+void app_frame_set_font(app_font_t *font);
 void app_frame_clear(void);
 esp_err_t app_frame_get(uint32_t session,uint32_t after,tinyrt_frame_t *frame,uint32_t *sequence);

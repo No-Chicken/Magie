@@ -85,7 +85,8 @@ bool svc_apps_worker_bootstrap(void) {
 #endif
                                           .aot_ctx = &svc_apps_aot_runtime_config};
     tinyrt_manager_storage_t storage = {.load = load, .save = save, .kv_keys = TINYRT_KV_KEYS_MAX, .clear = clear, .now_ms = now,.debug_log=app_debug_log,.random_u32=app_random,.device=&svc_apps_device_api,
-        .blob_read=tinyrt_port_blob_read,.save_state=tinyrt_port_save_state};
+        .blob_read=tinyrt_port_blob_read,.save_state=tinyrt_port_save_state,
+        .blob_available=tinyrt_port_blob_available};
     if (e == TINYRT_OK)
         e = tinyrt_manager_open(&io, &verifier, &storage, &svc_apps_manager);
 #if CONFIG_TINYRT_PERFORMANCE

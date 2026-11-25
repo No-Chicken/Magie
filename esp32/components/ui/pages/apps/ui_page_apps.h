@@ -8,3 +8,5 @@ bool ui_page_apps_busy(void);
 void ui_page_apps_show_session(uint32_t session);
 void ui_page_apps_poll(void);
 void ui_page_apps_frame_ready(void);
+
+void ui_page_apps_init_fonts(void);

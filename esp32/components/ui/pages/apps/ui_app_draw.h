@@ -1,5 +1,5 @@
 #pragma once
-#include "lvgl.h"
+#include "ui_app_font.h"
 #include "tinyrt_runtime.h"
 
 /* 仅 LVGL 所在线程调用，帧数据由 TinyRT 校验。
@@ -11,10 +11,11 @@ void ui_app_draw_frame(lv_obj_t *canvas, const tinyrt_frame_t *frame,
  * 仅刷新图像区域；可省略被不透明图像完整覆盖的前序命令，
  * 其余命令仍按原顺序绘制，保留覆盖关系。借用期与完整重绘相同。 */
 void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
-                              int32_t width, int32_t height, const lv_area_t *region);
+                              int32_t width, int32_t height, const lv_area_t *region,
+                              const ui_app_fonts_t *fonts);
 
 bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,
-                              int32_t width,int32_t height,bool force_full);
+                              int32_t width,int32_t height,bool force_full,const ui_app_fonts_t *fonts);
 bool ui_app_draw_native_prepared_region(const tinyrt_gfx_render_context_t *prepared,
     uint16_t *pixels,uint32_t stride,uint32_t x,uint32_t y,uint32_t width,uint32_t rows,
-    lv_display_t *display);
+    lv_display_t *display,const ui_app_fonts_t *fonts);

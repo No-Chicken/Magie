@@ -327,6 +327,7 @@ void ui_events_register(void)
 void ui_init(void)
 {
     ui_language_init();
+    ui_page_apps_init_fonts();
 
     lv_lib_pm_init();
     lv_lib_pm_register(&ui_page_startup);

@@ -11,8 +11,8 @@ int main(void)
     lv_obj_t *canvas=lv_canvas_create(lv_screen_active());
     static tinyrt_frame_t frame;frame.count=1;frame.commands[0].kind=TINYRT_DRAW_RASTER;
     frame.gfx_bytes=8;frame.gfx_scale=1;
-    CHECK(!ui_app_present_frame(canvas,&frame,466,466,true));
-    CHECK(!ui_app_present_frame(canvas,&frame,466,466,false));ui_app_present_stop(canvas);
+    CHECK(!ui_app_present_frame(canvas,&frame,466,466,true,NULL));
+    CHECK(!ui_app_present_frame(canvas,&frame,466,466,false,NULL));ui_app_present_stop(canvas);
     lv_obj_delete(canvas);lv_display_delete(d);lv_deinit();
     puts("PASS non-device presentation always falls back to Canvas");return 0;
 }

@@ -7,6 +7,7 @@
 #include "app_bridge.h"
 #include "esp_log.h"
 #include "svc_apps_recovery.h"
+#include "psa/crypto.h"
 #include "svc_power.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,6 +165,39 @@ bool svc_apps_publish_current(uint32_t session, tinyrt_frame_t **frame) {
     return current;
 }
 
+/* Must finish before guest init() can call text_measure. */
+static tinyrt_status_t load_session_font(const tinyrt_package_id_t *id)
+{
+    tinyrt_package_font_t metadata;
+    tinyrt_status_t result = tinyrt_manager_font_query(svc_apps_manager, id, &metadata);
+    if (result == TINYRT_NOT_FOUND) return TINYRT_OK;
+    if (result != TINYRT_OK) return result;
+    uint8_t *bytes;
+    app_font_t *font = app_font_alloc(metadata.size, &bytes);
+    if (!font) return TINYRT_NO_MEMORY;
+    for (uint32_t offset = 0; result == TINYRT_OK && offset < metadata.size;) {
+        uint32_t count = metadata.size - offset;
+        if (count > 4096u) count = 4096u;
+        result = tinyrt_manager_font_read(svc_apps_manager, id, offset, bytes + offset, count);
+        offset += count;
+    }
+    if (result == TINYRT_OK) {
+        uint8_t digest[32];
+        size_t length = 0;
+        if (psa_hash_compute(PSA_ALG_SHA_256, bytes, metadata.size, digest,
+                sizeof(digest), &length) != PSA_SUCCESS || length != sizeof(digest))
+            result = TINYRT_IO_ERROR;
+        else if (memcmp(digest, metadata.sha256, sizeof(digest)) != 0)
+            result = TINYRT_VERIFY_FAILED;
+    }
+    if (result == TINYRT_OK) {
+        app_frame_set_font(font);
+        svc_apps_device_set_font(font);
+    }
+    app_font_release(font);
+    return result;
+}
+
 tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint32_t session) {
     if (svc_apps_installing)
         return TINYRT_BUSY;
@@ -198,9 +232,11 @@ tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint32_t ses
         return stop_status;
     if (!svc_apps_session_state(session, SVC_APPS_STARTING, TINYRT_OK))
         return TINYRT_BUSY;
+    tinyrt_status_t e = load_session_font(id);
+    if (e != TINYRT_OK) return e;
     /* A reply to acc_send during init may arrive before start returns. */
     svc_accessory_guest_session(true);
-    tinyrt_status_t e = svc_apps_recovery_begin(id);
+    e = svc_apps_recovery_begin(id);
     if (e == TINYRT_OK)
         e = tinyrt_manager_start(svc_apps_manager, id, svc_apps_viewport_w, svc_apps_viewport_h, svc_apps_work_frame);
     if (e != TINYRT_OK) {

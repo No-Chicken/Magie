@@ -8,6 +8,7 @@
 #include "lv_lib_pm.h"
 #include "ui_notify.h"
 #include "ui_modal.h"
+#include "ui_language.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <string.h>
 #include <stdio.h>
@@ -166,6 +167,20 @@ static void progress_show(unsigned total)
     lv_image_cache_drop(&s_progress_slot->descriptor);
     lv_obj_invalidate(s_progress);
 }
+static const char *app_title(const tinyrt_package_metadata_t *app)
+{
+    return ui_language_app_title(app->title, app->localized_titles);
+}
+
+static void set_modal_app_title(lv_obj_t *label, const tinyrt_package_metadata_t *app)
+{
+    const char *title = app_title(app);
+    ui_apply_font(label, UI_FONT_ROLE_BODY);
+    if (title != app->title)
+        lv_obj_set_style_text_font(label, &font_app_titles_28, 0);
+    lv_label_set_text(label, title);
+}
+
 static void draw_selection(void)
 {
     unsigned total=count();
@@ -177,10 +192,10 @@ static void draw_selection(void)
     }
 #if CONFIG_TINYRT_REQUIRE_AOT
     if(!adding && s_catalog->apps[s_selected].execution_kind!=TINYRT_PACKAGE_EXEC_AOT)
-        lv_label_set_text_fmt(s_title,"%s · %s",s_catalog->apps[s_selected].title,_(LV_I18N_APPS_UPDATE_REQUIRED));
+        lv_label_set_text_fmt(s_title,"%s · %s",app_title(&s_catalog->apps[s_selected]),_(LV_I18N_APPS_UPDATE_REQUIRED));
     else
 #endif
-    lv_label_set_text(s_title,adding?_(LV_I18N_APPS_ADD):s_catalog->apps[s_selected].title);
+    lv_label_set_text(s_title,adding?_(LV_I18N_APPS_ADD):app_title(&s_catalog->apps[s_selected]));
     ui_menu_apps_focus(adding?NULL:s_catalog->apps[s_selected].app.id.app_id);
     progress_show(total);
     /* 列表不循环：第一张左侧、末尾“添加”卡右侧不显示邻居。 */
@@ -240,6 +255,7 @@ static void show_incompatible(const tinyrt_package_metadata_t *app)
     ui_modal_t modal=ui_modal_settings_confirm_create(s_parent,LV_I18N_APPS_UPDATE_REQUIRED,
         app->title,LV_I18N_APPS_PACKAGE_REQUIREMENTS,LV_I18N_BACK,close_incompatible,NULL,NULL);
     s_incompatible=modal.root;
+    set_modal_app_title(modal.name,app);
     const char *reason = app->aot_size ? _(LV_I18N_APPS_AOT_INCOMPATIBLE) : _(LV_I18N_APPS_AOT_MISSING);
     lv_label_set_text_fmt(modal.detail,_(LV_I18N_APPS_PACKAGE_REQUIREMENTS),reason,
                           (unsigned)app->policy.min_api_level,(unsigned)TINYRT_HOST_API_LEVEL);
@@ -301,6 +317,13 @@ static void pointer(lv_event_t *e)
 }
 static void draw_confirmation(void)
 {
+    /* 只刷新当前确认对象，目录更新时不能把弹窗改成另一个应用。 */
+    for (unsigned i = 0; i < app_count(); ++i) {
+        if (same_id(&s_delete_id, &s_catalog->apps[i].app.id)) {
+            set_modal_app_title(s_confirm_title, &s_catalog->apps[i]);
+            break;
+        }
+    }
     lv_i18n_key_t detail=s_deleting?LV_I18N_APPS_DELETING:
         s_delete_failed?LV_I18N_APPS_DELETE_FAILED:LV_I18N_APPS_DELETE_DATA;
     ui_i18n_tag(s_confirm_hint,detail,UI_FONT_ROLE_CAPTION);
@@ -323,7 +346,6 @@ static void request_delete(lv_event_t *e)
     if(!s_parent || s_adding || s_sliding || s_confirming || !s_catalog || s_selected>=app_count())return;
     /* 固定确认时的完整身份，目录刷新不能把目标换成新版或相邻应用。 */
     s_delete_id=s_catalog->apps[s_selected].app.id;
-    lv_label_set_text(s_confirm_title,s_catalog->apps[s_selected].title);
     s_confirming=true;s_delete_failed=false;
     draw_confirmation();lv_obj_remove_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);
 }
@@ -389,6 +411,7 @@ static esp_err_t build(lv_obj_t *parent)
     }
     offset(NULL,0);
     s_title=ui_label(parent,"");ui_apply_font(s_title,UI_FONT_ROLE_MENU_ITEM);
+    lv_obj_set_style_text_font(s_title,&font_app_titles_28,0);
     lv_obj_set_size(s_title,280,40);lv_obj_align(s_title,LV_ALIGN_TOP_MID,0,62);
     lv_obj_set_style_text_align(s_title,LV_TEXT_ALIGN_CENTER,0);
     lv_label_set_long_mode(s_title,LV_LABEL_LONG_MODE_DOTS);

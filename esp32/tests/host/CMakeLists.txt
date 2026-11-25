@@ -206,6 +206,7 @@ add_executable(ui_tests
     ${UI}/fonts/font_cjk_18.c
     ${UI}/fonts/font_cjk_24.c
     ${UI}/fonts/font_cjk_28.c
+    ${UI}/fonts/font_app_titles_28.c
     ${UI}/fonts/ui_font_settings28.c
     ${UI}/fonts/ui_font_settings48.c
     ${UI}/fonts/ui_font_settings60.c
@@ -234,10 +235,22 @@ target_include_directories(ui_tests PRIVATE fakes/include "${CMAKE_CURRENT_BINAR
     ${REPO}/components/svc/include ${REPO}/components/asset_store/include
     ${REPO}/components/bsp_magie/include)
 
+foreach(APP_FONT_TARGET IN ITEMS app_draw_tests app_present_tests draw_prefix_tests ui_tests)
+    target_sources(${APP_FONT_TARGET} PRIVATE ${UI}/pages/apps/ui_app_font.c
+        ${REPO}/components/app_bridge/app_font.c)
+    target_include_directories(${APP_FONT_TARGET} PRIVATE ${REPO}/components/app_bridge/include)
+    if(MSVC)
+        target_compile_options(${APP_FONT_TARGET} PRIVATE /experimental:c11atomics)
+    endif()
+endforeach()
+target_include_directories(app_present_fallback_tests PRIVATE ${REPO}/components/app_bridge/include)
+target_include_directories(draw_prefix_product PRIVATE ${REPO}/components/app_bridge/include)
 target_link_libraries(ui_tests PRIVATE lvgl)
 get_target_property(UI_TEST_SOURCES ui_tests SOURCES)
 set_property(SOURCE ${UI_TEST_SOURCES} APPEND PROPERTY OBJECT_DEPENDS
-    "${UI}/common/lv_i18n.h" "${REPO}/components/svc/include/svc_apps.h")
+    "${UI}/common/lv_i18n.h" "${REPO}/components/svc/include/svc_apps.h"
+    "${REPO}/tinyrt/runtime/include/tinyrt_package.h"
+    "${REPO}/tinyrt/runtime/include/tinyrt_runtime.h")
 if(MSVC)
     target_compile_options(ui_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics /FIhost_compat.h)
 endif()

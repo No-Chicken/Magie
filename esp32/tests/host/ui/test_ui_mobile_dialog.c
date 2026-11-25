@@ -45,8 +45,14 @@ void test_apps_mobile_dialog(void)
     CHECK(test_goto_without_animation("apps")==ESP_OK);advance(300);
     unsigned replies=simulator_apps_mobile_responses();
     svc_apps_mobile_request_t value=request(501,SVC_APPS_MOBILE_DELETE);
+    snprintf(value.localized_titles[0],sizeof(value.localized_titles[0]),"波浪模拟");
     simulator_apps_mobile_set(value);test_poll_ui();
     CHECK(ui_apps_mobile_dialog_active());CHECK(text(lv_layer_top(),_(LV_I18N_APPS_REMOTE_DELETE)));
+    CHECK(text(lv_layer_top(),"Flappy Bird"));
+    lv_i18n_set_lang(LV_I18N_LANG_ZH);test_poll_ui();
+    CHECK(text(lv_layer_top(),"波浪模拟"));
+    lv_i18n_set_lang(LV_I18N_LANG_EN);test_poll_ui();
+    CHECK(text(lv_layer_top(),"Flappy Bird"));
     test_dispatch_charger(true,true);CHECK(!strcmp(lv_lib_pm_current(),"apps"));
     ui_input_key(UI_NOTIFY_KEY_LONG);CHECK(ui_apps_mobile_dialog_active());
     lv_obj_update_layout(lv_layer_top());

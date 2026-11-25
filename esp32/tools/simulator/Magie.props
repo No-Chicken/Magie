@@ -22,6 +22,9 @@
     <ClCompile Remove="LvglWindowsSimulator.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)simulator_main.cpp;$(MSBuildThisFileDirectory)simulator_round_display.cpp;$(MSBuildThisFileDirectory)simulator_stubs.c" />
     <ClCompile Include="$(MagieRoot)\tinyrt\runtime\gfx\tinyrt_gfx.c" />
+    <ClCompile Include="$(MagieRoot)\components\app_bridge\app_font.c">
+      <AdditionalOptions>/experimental:c11atomics %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="$(MagieUI)\ui.c;$(MagieUI)\ui_input.c;$(MagieUI)\common\*.c;$(MagieUI)\fonts\*.c;$(MagieUI)\pages\apps\*.c;$(MagieUI)\pages\home\*.c;$(MagieUI)\pages\gif\*.c;$(MagieUI)\pages\system\*.c;$(MagieUI)\pages\menu\*.c;$(MagieUI)\pages\menu\views\ui_menu_views.c;$(MagieUI)\pages\menu\views\ui_menu_apps.c;$(MagieUI)\pages\menu\views\ui_menu_settings.c;$(MagieUI)\pages\menu\views\ui_menu_transfer.c;$(MagieUI)\pages\menu\views\ui_menu_hwtest.c" />
   </ItemGroup>
   <Target Name="MagieReplaceDemoEntry" BeforeTargets="BeforeClCompile">

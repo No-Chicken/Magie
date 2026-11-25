@@ -1,6 +1,7 @@
 #include "ui_apps_mobile_dialog.h"
 #include "ui_helpers.h"
 #include "ui_modal.h"
+#include "ui_language.h"
 #include "lv_lib_pm.h"
 #include "svc_apps.h"
 #include <stdint.h>
@@ -9,6 +10,7 @@
 static lv_obj_t *s_panel, *s_heading, *s_title, *s_hint, *s_cancel, *s_allow;
 static uint32_t s_token, s_seen_token;
 static svc_apps_mobile_kind_t s_kind;
+static lv_i18n_lang_t s_title_language;
 static bool s_responding, s_terminal_failed;
 
 static void close_dialog(void)
@@ -63,6 +65,16 @@ static void allowed(lv_event_t *event)
     if(svc_apps_mobile_respond(token,true)!=ESP_OK){s_terminal_failed=true;render();return;}
     s_responding=true;render();
 }
+static void display_title(const svc_apps_mobile_request_t *state)
+{
+    const char *title = ui_language_app_title(state->title, state->localized_titles);
+    ui_apply_font(s_title, UI_FONT_ROLE_BODY);
+    if (title != state->title)
+        lv_obj_set_style_text_font(s_title, &font_app_titles_28, 0);
+    lv_label_set_text(s_title, title);
+    s_title_language = lv_i18n_get_lang();
+}
+
 static void show(const svc_apps_mobile_request_t *state)
 {
     s_token=state->token;s_seen_token=s_token;s_kind=state->kind;s_responding=s_terminal_failed=false;
@@ -75,6 +87,7 @@ static void show(const svc_apps_mobile_request_t *state)
     if(!deleting)lv_obj_set_style_bg_color(widgets.primary,lv_color_hex(UI_MODAL_PRIMARY_COLOR),0);
     s_panel=widgets.root;s_heading=widgets.title;s_title=widgets.name;s_hint=widgets.detail;
     s_cancel=widgets.cancel;s_allow=widgets.primary;
+    display_title(state);
     lv_display_trigger_activity(NULL);render();lv_obj_update_layout(s_panel);
 }
 bool ui_apps_mobile_dialog_active(void){return s_panel!=NULL;}
@@ -93,7 +106,10 @@ void ui_apps_mobile_dialog_poll(void)
                 if(install && (!current || strcmp(current,"app_install")))
                     (void)lv_lib_pm_push("app_install");
             }else{s_responding=false;s_terminal_failed=true;render();}
-        }else render();
+        }else {
+            if (lv_i18n_get_lang() != s_title_language) display_title(&state);
+            render();
+        }
     }
     const char *page=lv_lib_pm_current();
     if(!s_panel && state.state==SVC_APPS_MOBILE_WAITING && state.token && state.token!=s_seen_token &&

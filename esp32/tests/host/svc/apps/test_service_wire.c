@@ -71,13 +71,13 @@ static void profile_tests(void){
  uint8_t small[135];uint16_t length=99;memset(small,0xa5,sizeof(small));
  CHECK(svc_apps_wire_runtime_info(small,sizeof(small),&length)==TINYRT_INVALID_ARGUMENT&&length==0);
  for(unsigned n=0;n<sizeof(small);n++)CHECK(small[n]==0);
- CHECK(svc_apps_wire_app_info(&fixture,small,sizeof(small),&length)==TINYRT_INVALID_ARGUMENT&&length==0);
+ CHECK(svc_apps_wire_app_info(&fixture,1,small,sizeof(small),&length)==TINYRT_INVALID_ARGUMENT&&length==0);
  uint8_t bounded[250];memset(bounded,0xa5,sizeof(bounded));length=99;
- CHECK(svc_apps_wire_app_info(&fixture,bounded+1,247,&length)==TINYRT_INVALID_ARGUMENT&&length==0);
+ CHECK(svc_apps_wire_app_info(&fixture,1,bounded+1,247,&length)==TINYRT_INVALID_ARGUMENT&&length==0);
  CHECK(bounded[0]==0xa5&&bounded[248]==0xa5&&bounded[249]==0xa5);
  for(unsigned n=1;n<248;n++)CHECK(bounded[n]==0);
  tinyrt_package_metadata_t invalid=fixture;invalid.format_version=2;length=99;
- CHECK(svc_apps_wire_app_info(&invalid,bounded+1,248,&length)==TINYRT_INVALID_ARGUMENT&&length==0);
+ CHECK(svc_apps_wire_app_info(&invalid,1,bounded+1,248,&length)==TINYRT_INVALID_ARGUMENT&&length==0);
  CHECK(bounded[0]==0xa5&&bounded[249]==0xa5);
  for(unsigned n=1;n<249;n++)CHECK(bounded[n]==0);
 }
@@ -104,7 +104,17 @@ int main(void){
  fixture.execution_kind=TINYRT_PACKAGE_EXEC_WASM;fixture.fallback_reason=TINYRT_PACKAGE_FALLBACK_DISABLED;
  r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==TINYRT_OK);CHECK(r->reply[4]==1&&r->reply[5]==1);
  r=request(0x1a,true);r->data[0]=3;CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT);
- r=request(0x1a,true);r->data[0]=2;CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT);
+ fixture.font.size=512;
+ r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==TINYRT_ERR_API_LEVEL&&r->reply_length==0);
+ r->data[0]=2;CHECK(svc_apps_management_owner(r)==TINYRT_OK);
+ CHECK(r->reply_length==252&&r->reply[0]==2&&(r->reply[6]&0x10)&&svc_apps_get32(r->reply+248)==512);
+ fixture.font.size=0;
+ memcpy(fixture.localized_titles[1],"JP title",9);
+ r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==TINYRT_ERR_API_LEVEL&&r->reply_length==0);
+ r->data[0]=2;CHECK(svc_apps_management_owner(r)==TINYRT_OK);
+ CHECK(r->reply_length==252&&r->reply[6]==0x47&&svc_apps_get32(r->reply+248)==0);
+ CHECK(!memcmp(r->reply+80,fixture.title,64));
+ memset(fixture.localized_titles,0,sizeof(fixture.localized_titles));
  r=request(0x1a,true);r->data[1]=1;CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT);
  r=request(0x1a,true);r->length=69;CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT);
  r=request(0x1a,true);r->data[38]^=1;CHECK(svc_apps_management_owner(r)==TINYRT_NOT_FOUND&&r->reply_length==0);

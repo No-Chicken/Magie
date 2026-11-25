@@ -93,7 +93,7 @@ static void compare(const char *name, lv_obj_t *actual, lv_obj_t *reference,
     memset(b->data, 0xa5, 466u * b->header.stride);
     full_replay(reference,frame,region);
     calls = (draw_counts_t){0};
-    ui_app_draw_frame_region(actual, frame, 466, 466, region);
+    ui_app_draw_frame_region(actual, frame, 466, 466, region, NULL);
     CHECK(memcmp(a->data, b->data, 466u * a->header.stride) == 0);
     comparisons++;
 }

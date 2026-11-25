@@ -7,13 +7,35 @@
 #include <string.h>
 #include <stdlib.h>
 
-static const lv_font_t *text_font(int32_t px)
+static void text_box_layout(lv_draw_label_dsc_t *label, lv_area_t *area,
+                            int32_t width, int32_t height, uint32_t align)
 {
-    ui_font_role_t role = px == 18 ? UI_FONT_ROLE_CAPTION :
-                          px == 36 ? UI_FONT_ROLE_TITLE :
-                          px == 48 ? UI_FONT_ROLE_MENU_TITLE : UI_FONT_ROLE_BODY;
-    return ui_font_get(role)->font;
+    bool wrap = (align & TINYRT_TEXT_WRAP) != 0;
+    bool legacy = (align & 0x80000000u) != 0;
+    align &= 3u;
+    label->flag = wrap ? LV_TEXT_FLAG_NONE : LV_TEXT_FLAG_EXPAND;
+    lv_point_t size;
+    lv_text_get_size(&size, label->text, label->font, 0, 0,
+                     wrap ? width : LV_COORD_MAX, label->flag);
+    if (wrap) {
+        label->align = align == 1u ? LV_TEXT_ALIGN_CENTER :
+                       align == 2u ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT;
+        area->y1 += LV_MAX(0, height - size.y) / 2;
+        area->x2 = area->x1 + width - 1;
+        area->y2 = area->y1 + size.y - 1;
+        return;
+    }
+    if (align == 1u) area->x1 += (width - size.x) / 2;
+    else if (align == 2u) area->x1 += width - size.x;
+    if (!legacy) area->y1 += (height - (int32_t)label->font->line_height) / 2;
+    area->x2 = area->x1 + size.x - 1;
+    area->y2 = area->y1 + (int32_t)label->font->line_height - 1;
 }
+
+typedef struct {
+    lv_display_t *display;
+    const ui_app_fonts_t *fonts;
+} native_text_ctx_t;
 
 static bool valid_rgb565(const tinyrt_draw_command_t *c, const tinyrt_frame_t *frame,
                          int32_t width, int32_t height)
@@ -98,6 +120,7 @@ static void native_text(void *ctx,uint16_t *pixels,uint32_t stride,uint32_t widt
                         const tinyrt_gfx_damage_t *clip,uint32_t scale)
 {
     (void)height;
+    const native_text_ctx_t *draw = ctx;
     char owned_text[TINYRT_TEXT_MAX_BYTES+1];
     uint32_t length=LV_MIN(text->length,TINYRT_TEXT_MAX_BYTES);
     memcpy(owned_text,value,length);owned_text[length]=0;
@@ -122,31 +145,26 @@ static void native_text(void *ctx,uint16_t *pixels,uint32_t stride,uint32_t widt
     layer.phy_clip_area=layer._clip_area;
     lv_draw_label_dsc_t d;
     lv_draw_label_dsc_init(&d);
-    d.font=text_font((int32_t)(text->font_px*scale));
+    d.font=ui_app_fonts_get(draw->fonts, text->font_px*scale);
     uint32_t color=text->color;
     d.color=(color&0x80000000u) ? lv_color_hex(color&0xffffffu) :
         lv_color_make((uint8_t)(((color>>11)&31)*255/31),
                           (uint8_t)(((color>>5)&63)*255/63),(uint8_t)((color&31)*255/31));
-    d.text=value;d.text_local=1;d.flag=LV_TEXT_FLAG_EXPAND;
-    lv_point_t size;
-    lv_text_get_size(&size,value,d.font,0,0,LV_COORD_MAX,LV_TEXT_FLAG_EXPAND);
-    int32_t x=text->x*(int32_t)scale,w=text->w*(int32_t)scale;
-    uint32_t align=text->align&0x7fffffffu;
-    if(align==1)x+=(w-size.x)/2;else if(align==2)x+=w-size.x;
-    int32_t ty=text->y*(int32_t)scale+(text->h*(int32_t)scale-(int32_t)d.font->line_height)/2;
-    if(text->align&0x80000000u)ty=text->y*(int32_t)scale;
-    lv_area_t area={x,ty,x+size.x-1,ty+(int32_t)d.font->line_height-1};
+    d.text=value;d.text_local=1;
+    lv_area_t area = box;
+    text_box_layout(&d, &area, text->w*(int32_t)scale, text->h*(int32_t)scale, text->align);
     lv_draw_label(&layer,&d,&area);
     layer.all_tasks_added=true;
     while(layer.draw_task_head) {
         lv_draw_dispatch_wait_for_request();
-        if(!lv_draw_dispatch_layer((lv_display_t *)ctx,&layer)) {
+        if(!lv_draw_dispatch_layer(draw->display,&layer)) {
             lv_draw_wait_for_finish();lv_draw_dispatch_request();
         }
     }
 }
-bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32_t width,int32_t height,bool force_full)
+bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32_t width,int32_t height,bool force_full,const ui_app_fonts_t *fonts)
 {
+    native_text_ctx_t text = { lv_obj_get_display(canvas), fonts };
     lv_draw_buf_t *buf=lv_canvas_get_draw_buf(canvas);
     if(!buf || buf->header.cf!=LV_COLOR_FORMAT_RGB565)return false;
     lv_area_t dirty={0,0,width-1,height-1};
@@ -180,7 +198,7 @@ bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32
                        pixels+(size_t)row*buf->header.stride+(size_t)dirty.x1*2,(size_t)region_width*2);
         if(tinyrt_gfx_render_region(frame,(uint16_t *)target,buf->header.stride/2,(uint32_t)width,
                                   (uint32_t)height,(uint32_t)dirty.x1,(uint32_t)y,region_width,rows,
-                                  native_text,lv_obj_get_display(canvas))) {
+                                  native_text,&text)) {
             app_frame_scratch_free(strip);return false;
         }
         if(!strip) {
@@ -208,22 +226,24 @@ bool ui_app_draw_native_frame(lv_obj_t *canvas,const tinyrt_frame_t *frame,int32
 
 bool ui_app_draw_native_prepared_region(const tinyrt_gfx_render_context_t *prepared,
     uint16_t *pixels,uint32_t stride,uint32_t x,uint32_t y,uint32_t width,uint32_t rows,
-    lv_display_t *display)
+    lv_display_t *display,const ui_app_fonts_t *fonts)
 {
+    native_text_ctx_t text = { display, fonts };
     return tinyrt_gfx_render_context_region(prepared,pixels,stride,x,y,width,rows,
-                                           native_text,display)==TINYRT_OK;
+                                           native_text,&text)==TINYRT_OK;
 }
 
 void ui_app_draw_frame(lv_obj_t *canvas, const tinyrt_frame_t *frame,
                        int32_t width, int32_t height)
 {
-    ui_app_draw_frame_region(canvas, frame, width, height, NULL);
+    ui_app_draw_frame_region(canvas, frame, width, height, NULL, NULL);
 }
 
 void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
-                              int32_t width, int32_t height, const lv_area_t *region)
+                              int32_t width, int32_t height, const lv_area_t *region,
+                              const ui_app_fonts_t *fonts)
 {
-    if(frame->gfx_bytes) { (void)ui_app_draw_native_frame(canvas,frame,width,height,false); return; }
+    if(frame->gfx_bytes) { (void)ui_app_draw_native_frame(canvas,frame,width,height,false,fonts); return; }
     lv_layer_t layer;
     /* LVGL queues draw tasks until finish_layer: keep descriptor alive throughout. */
     lv_image_dsc_t images[TINYRT_FRAME_MAX_IMAGES] = {0};
@@ -290,7 +310,7 @@ void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
             lv_draw_label_dsc_t d;
             lv_draw_label_dsc_init(&d);
             d.color = lv_color_hex(c->rgb);
-            d.font = text_font(c->kind == TINYRT_DRAW_TEXT_BOX ? c->font_px : 24);
+            d.font = ui_app_fonts_get(fonts, (uint32_t)(c->kind == TINYRT_DRAW_TEXT_BOX ? c->font_px : 24));
             d.text = c->text;
             d.text_local = 1;
             lv_area_t area = {c->x, c->y, width - 1, height - 1};
@@ -301,16 +321,7 @@ void ui_app_draw_frame_region(lv_obj_t *canvas, const tinyrt_frame_t *frame,
                                   LV_MIN(old_clip.x2, box.x2), LV_MIN(old_clip.y2, box.y2)};
                 if (clip.x1 > clip.x2 || clip.y1 > clip.y2) continue;
                 layer._clip_area = clip;
-                /* Single line. Alignment uses measured glyph advances, not a
-                 * guessed character width; the box clips even tall glyphs. */
-                lv_point_t size;
-                lv_text_get_size(&size, c->text, d.font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
-                int32_t x = c->x;
-                if (c->align == 1) x += (c->w - size.x) / 2;
-                else if (c->align == 2) x += c->w - size.x;
-                int32_t y = c->y + (c->h - (int32_t)d.font->line_height) / 2;
-                area = (lv_area_t){x, y, x + size.x - 1, y + (int32_t)d.font->line_height - 1};
-                d.flag = LV_TEXT_FLAG_EXPAND;
+                text_box_layout(&d, &area, c->w, c->h, (uint32_t)c->align);
             }
             lv_draw_label(&layer, &d, &area);
             layer._clip_area = old_clip;

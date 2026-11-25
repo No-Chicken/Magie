@@ -36,6 +36,11 @@ static TaskHandle_t s_lvgl_task;
 #endif
 static uint32_t s_pending, s_last_seen;
 
+void ui_page_apps_init_fonts(void)
+{
+    app_font_set_measure(ui_app_font_measure);
+}
+
 static void buffer_deleted(lv_event_t *e)
 {
     app_view_t *view = lv_event_get_user_data(e);
@@ -50,15 +55,17 @@ static void return_to_list(void)
     if (lv_lib_pm_can_pop()) lv_lib_pm_pop();
     else lv_lib_pm_goto("home");
 }
-static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame)
+static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame,const app_font_t *font)
 {
     if (!frame->count || frame->count > TINYRT_FRAME_MAX_COMMANDS) return;
-    if(ui_app_present_frame(v->canvas,frame,v->width,v->height,!v->direct)) {
+    ui_app_fonts_t fonts;
+    ui_app_fonts_init(&fonts, font);
+    if(ui_app_present_frame(v->canvas,frame,v->width,v->height,!v->direct,&fonts)) {
         v->direct=true;v->native_valid=false;return;
     }
     if(v->direct) {ui_app_present_stop(v->canvas);v->native_valid=false;v->direct=false;}
     if (frame->gfx_bytes) {
-        v->native_valid = ui_app_draw_native_frame(v->canvas,frame,v->width,v->height,!v->native_valid);
+        v->native_valid = ui_app_draw_native_frame(v->canvas,frame,v->width,v->height,!v->native_valid,&fonts);
         return;
     }
     v->native_valid = false;
@@ -83,7 +90,7 @@ static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame)
             bitmap_only = true;
         }
     }
-    ui_app_draw_frame_region(v->canvas, frame, v->width, v->height, bitmap_only ? &region : NULL);
+    ui_app_draw_frame_region(v->canvas, frame, v->width, v->height, bitmap_only ? &region : NULL, &fonts);
     if (v->command_capacity < frame->count) {
         tinyrt_draw_command_t *commands = realloc(v->commands, size);
         if (!commands) { v->command_count = 0; return; }
@@ -157,7 +164,7 @@ static void frame_tick(lv_timer_t *timer)
     app_frame_lease_t lease = {0};
     if (svc_apps_frame_acquire(v->session, v->sequence, &lease) == ESP_OK) {
         int64_t draw_started=app_perf_now();
-        draw_frame(v,lease.frame);
+        draw_frame(v,lease.frame,lease.font);
         app_perf_sample(APP_PERF_DRAW,draw_started,0);
         v->sequence = lease.sequence;
         (void)app_frame_release(&lease);

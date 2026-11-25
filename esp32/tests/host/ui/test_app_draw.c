@@ -24,7 +24,7 @@ static void scaled_full_frame(lv_obj_t *canvas,lv_draw_buf_t *b)
         f.commands[1]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_RGB565_SCALED,.w=466,.h=466,.source_w=sw,.source_h=sh};
         for(int i=0;i<sw*sh;i++) {uint16_t value=(uint16_t)(i*37+0x1321);f.pixels[i*2]=(uint8_t)value;f.pixels[i*2+1]=(uint8_t)(value>>8);}
         clock_t started=clock();
-        for(int repeat=0;repeat<120;repeat++)ui_app_draw_frame_region(canvas,&f,466,466,&all);
+        for(int repeat=0;repeat<120;repeat++)ui_app_draw_frame_region(canvas,&f,466,466,&all,NULL);
         printf("SCALE_HOST src=%dx%d repeats=120 elapsed_ms=%.3f (not device FPS)\n",sw,sh,1000.0*(clock()-started)/CLOCKS_PER_SEC);
         for(int y=0;y<466;y++)for(int x=0;x<466;x++)
             CHECK(pixel565(b,x,y)==(uint16_t)(((y*sh/466)*sw+x*sw/466)*37+0x1321));
@@ -54,7 +54,7 @@ static lv_draw_buf_t *scaled_boundary_and_order(lv_obj_t *canvas)
     const uint8_t replacement[]={0x1f,0x00,0xff,0xff,0x00,0xf8,0xe0,0x07,0x10,0x84,0xe0,0xff};
     memcpy(f.pixels,replacement,sizeof(replacement));
     lv_area_t clip={462,464,464,465};
-    ui_app_draw_frame_region(canvas,&f,466,466,&clip);
+    ui_app_draw_frame_region(canvas,&f,466,466,&clip,NULL);
     CHECK(pixel565(b,462,464)==0x001f&&pixel565(b,464,464)==0xffff);
     CHECK(pixel565(b,462,465)==0x07e0&&pixel565(b,464,465)==0x8410);
     CHECK(pixel565(b,463,464)==0xffe0);
