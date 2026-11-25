@@ -12,7 +12,7 @@
 客户端通过 START 命令里的 `target` 字段选择接收方，协议层（`ble_ota.c`）根据 target 将字节路由到对应的 sink 回调。
 
 **设计原则**：
-- LE Secure Connections + MITM + 单个持久绑定；首次由用户在设备物理开放配对，输入设备显示的六位数字。所有写入均需认证，包/固件签名独立校验。
+- LE Secure Connections + MITM + 单个持久绑定；首次由用户在设备物理开放配对，输入设备显示的六位数字。所有写入均需认证，固件另做签名校验。
 - 块级 CRC 校验 + 自动重传：每 32 KB 块对账一次，失败时原样重传该块（最多 5 次）
 - 流控：write command 连续灌入，块结束时 VERIFY 对账，块与块之间无等待
 - 原子性：START 到 FINISH 之间断连会让设备自动 abort，已提交的素材不受影响
@@ -123,10 +123,10 @@ START 成功后，往 DATA 特征连续写入 write command（不等响应）。
   - **固件**：签名校验通过，启动分区已切换，下次重启进新固件
   - **素材**：目录表已更新并落 flash，新素材立刻可见（不用重启）
 - `ok = 0`：失败，`err` 是原因码
-  - **固件** `0x4303` (ESP_ERR_IMAGE_INVALID)：签名不对，或非 app 镜像
+  - **固件** `0x1503`（`ESP_ERR_OTA_VALIDATE_FAILED`）：镜像格式、完整性或签名校验失败
   - **素材** `0x0103` (ESP_ERR_INVALID_STATE)：信封没收满就 FINISH，或状态不对
 
-**超时**：FINISH 的 ACK 最长等 30 秒（固件签名校验 RSA-3072 在 240 MHz 上需要几百毫秒，加上镜像摘要时间）。
+**超时**：FINISH 的 ACK 最长等 30 秒，包含固件镜像摘要和 RSA-3072 验签所需的时间。
 
 ---
 
@@ -142,8 +142,8 @@ START 成功后，往 DATA 特征连续写入 write command（不等响应）。
 - `opcode = 0x03`
 
 **行为**：
-- 设备丢弃已收到但未 FINISH 的字节
-- **固件**：调 `esp_ota_abort()`，OTA 槽恢复干净
+- 设备结束传输会话，已写入的临时数据作废
+- **固件**：调 `esp_ota_abort()` 释放会话，保留原启动选择
 - **素材**：目录表不变，flash 上留下一段没人引用的字节（下次传输会覆盖）
 
 **主动 ABORT 场景**：
@@ -249,27 +249,13 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 
 ### 固件升级
 
-**边界**：设备侧的 `esp_ota_end()` 调用 `esp_secure_boot_verify_signature()`（CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT 开启）。
-
-**结果**：
-- 签名不对 → FINISH 返回 `ESP_ERR_IMAGE_INVALID`，OTA 槽恢复干净
-- 签名正确 → 切换启动分区，下次重启进新固件
-- 新固件启动失败 → IDF 的回滚机制自动退回旧固件（最多 1 次）
-
-**未配对通道的含义**：任何人都能连上并**尝试**刷固件，但只有持有 `secure_boot_signing_key.pem` 签名的镜像才能通过校验。
+BLE 传输要求绑定设备通过认证。收到固件后，`esp_ota_end()` 使用运行中应用签名块里的公钥验证新镜像。镜像验证失败时返回 `ESP_ERR_OTA_VALIDATE_FAILED`，保留原启动选择。验证成功后设置新启动槽，设备重启后进入新固件。新固件在确认启动前再次重启时，bootloader 尝试回退到可用镜像。
 
 ---
 
 ### 素材传输
 
-**无签名校验**：素材是数据不是代码，校验签名没有意义（设备不解码 bank，无法验证内容合法性）。
-
-**风险边界**：
-- 任何人都能替换壁纸 / 动画
-- 恶意 bank 的爆炸半径：`gif_bank_open()` 读到非法数据时画占位图，**不是砖**
-- 目录表有 16 个 slot 上限，写满后拒绝新传输（`ESP_ERR_NOT_FINISHED`）
-
-**产品决定**：未配对通道是接受的后果，不是疏忽 —— 给素材签名的代价（编码挪到设备、PSRAM 占用、解码耗时）远大于「陌生人换壁纸」的风险。
+BLE 素材传输也要求绑定设备通过认证。素材入库不做固件签名校验，EEGF 解码发生在播放时。目录表容纳 16 项，写满后返回 `ESP_ERR_NOT_FINISHED`。
 
 ---
 
@@ -285,7 +271,8 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 | `0x0106` | ESP_ERR_NOT_SUPPORTED | 旧固件不认识 target，或该 target 没有 erase_all |
 | `0x0109` | ESP_ERR_INVALID_CRC | VERIFY 时 CRC 不符（罕见，内容或顺序错误） |
 | `0x010c` | ESP_ERR_NOT_FINISHED | slot 表满了（16 个上限），空间可能还富裕 |
-| `0x4303` | ESP_ERR_IMAGE_INVALID | 固件 FINISH 时签名校验失败 |
+| `0x1502` | ESP_ERR_OTA_SELECT_INFO_INVALID | OTA 启动选择信息无效 |
+| `0x1503` | ESP_ERR_OTA_VALIDATE_FAILED | 固件镜像或签名校验失败 |
 
 ---
 
@@ -341,7 +328,7 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 
 ### Q: 为什么 VERIFY 的超时这么长（30 秒）？
 
-**A**: 给 FINISH 留的余量。FINISH 那条 ACK 要等 `esp_ota_end()` 跑完签名校验（RSA-3072 在 240 MHz 上几百毫秒）+ 镜像摘要，所以所有命令用同一个超时上限。实际上 VERIFY 的 ACK 通常几毫秒就回来。
+**A**: 给 FINISH 留的余量。FINISH 那条 ACK 要等 `esp_ota_end()` 完成镜像摘要与签名校验，所以所有命令用同一个超时上限。实际上 VERIFY 的 ACK 通常几毫秒就回来。
 
 ---
 

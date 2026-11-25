@@ -27,6 +27,17 @@ S31 客户版镜像位于 `build-s31-v2/magie.bin`。auto 根据 VID/PID 和设�
 
 USB MANAGEMENT=9 携带管理操作码及负载；安装器收到并核对完整 QUERY 身份后，发送 RESULT_ACK=10（72 字节身份及大小）。设备仅接受当前成功会话的匹配确认，随后允许自动返回；QUERY 回复丢失时保留重查窗口。
 
+## OTA 验签和排查
+
+设备使用当前运行固件签名块里的公钥验证新固件。跨机器构建时使用同一把可信私钥，发送签名后的 `magie.bin`，并确认目标芯片、OTA 槽容量和设备分区布局兼容。开发版镜像用 `ota.py --dev`。
+
+- `0x1503`（`ESP_ERR_OTA_VALIDATE_FAILED`）表示镜像校验失败。检查镜像格式、完整性和签名。
+- `0x1502`（`ESP_ERR_OTA_SELECT_INFO_INVALID`）表示 OTA 启动选择信息无效。
+
+在 ESP-IDF 环境中运行 `python -m espsecure signature-info-v2 <固件.bin>`，比较设备当前固件与待升级固件的 `Public key digest for block 0`。两个签名公钥摘要不同会导致 OTA 验签失败。此命令只需要签好的固件。
+
+独立开发板换钥时，使用 [USB 首次烧录流程](../../README.md#构建与烧录) 启动新密钥签名的固件，再用同一把密钥签名后续 OTA 镜像。
+
 ## 设备模块版本
 
 固件版本单源 `esp32/VERSION`，TinyRT 为 `esp32/tinyrt/VERSION`，SDK 为 `esp32/tinyrt-sdk/VERSION`。ESP-IDF / LVGL 取实际构建依赖版本，只供 API 查询，不在用户版本页展示。
@@ -47,4 +58,4 @@ python tools/cli/ota.py --transport usb --port COM12 --info
 
 ## 分区迁移
 
-普通 BLE/USB `.bin` 协议不能迁移分区。跨布局迁移没有现成工具：必须先 USB 读取完整 16 MiB 备份（含绑定与存档，留在本地），核验实际分区表与素材 / 包目录边界后再搬移数据。参考 [ESP-IDF OTA 文档](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s31/api-reference/system/ota.html)。
+普通 BLE/USB OTA 只更新应用槽与启动选择。跨布局迁移前先通过 USB 保存完整 16 MiB 备份（含绑定与存档，留在本地），核对分区与已有数据边界。需要时搬移数据，再进入 ROM 下载模式写入匹配的新分区表和固件。参考 [ESP-IDF OTA 文档](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s31/api-reference/system/ota.html)。

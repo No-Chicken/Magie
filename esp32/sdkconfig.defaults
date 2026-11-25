@@ -19,17 +19,9 @@ CONFIG_LOG_VERSION_2=y
 # 未确认即重启时，bootloader 按回滚策略选择可用镜像。
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
-# 要求 app 带签名。这不是硬件 secure boot（不烧 eFuse，可逆），它只做一件事：
-# esp_ota_* 写入的镜像必须能用编进 bootloader 的公钥验过签
-# （SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT 默认 y 提供的行为）。
-#
-# 为什么必须要：BLE OTA 没有配对/鉴权，射频范围内任何人都能连上来往 GATT 里写
-# 固件。验签把「谁能连」和「谁能刷」分开——连上来不等于能刷进去。
-#
-# 代价：签名私钥 (secure_boot_signing_key.pem) 必须存在才能构建，且不能进 git。
-# 生成方法见根 README「OTA」。SECURE_SIGNED_ON_BOOT 刻意不开：bootloader 自己
-# 是明文的，物理接触者可以直接换掉它，所以启动时验签在这个威胁模型下不加安全性，
-# 只加启动时间。
+# 软件 OTA 验签使用当前运行应用签名块里的公钥，硬件 Secure Boot 保持关闭。
+# BLE 配对认证限制传输端，固件签名同时保护 BLE 和 USB OTA。
+# 签名私钥相对于 esp32 工程根目录解析，放置方式见 README「构建与烧录」。
 CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
 CONFIG_SECURE_BOOT_SIGNING_KEY="secure_boot_signing_key.pem"
 

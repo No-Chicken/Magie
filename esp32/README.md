@@ -86,6 +86,12 @@ LVGL 不是线程安全的。数据流向 UI 时按**谁决定时机**选择通�
 
 环境：ESP-IDF 6.1（Windows 用 EIM 安装）。[tools/dev/idf.cmd](tools/dev/idf.cmd) 激活 EIM 环境、保持 UTF-8 控制台，再把参数交给 `idf.py`；EIM 不在默认位置时设置 `MAGIE_IDF_PROFILE`。
 
+构建前将 RSA-3072 签名私钥放在 `esp32/secure_boot_signing_key.pem`。路径相对于 ESP-IDF 工程目录 `esp32/`，与构建目录无关。CI 从受保护的文件型机密注入同一路径。已有设备继续使用原私钥，独立开发板需要创建新签名链时，才在已激活的 ESP-IDF 环境中进入 `esp32/` 运行以下命令。
+
+```powershell
+python -m espsecure generate-signing-key --version 2 --scheme rsa3072 secure_boot_signing_key.pem
+```
+
 ```powershell
 cd esp32
 # 首次配置客户版
@@ -98,15 +104,11 @@ python tools/cli/ota.py                          # 增量构建 + 自动选择 U
 
 客户版采用 `sdkconfig.release` 关闭主副控制台、应用日志和 bootloader 日志。旧构建目录的 sdkconfig 优先于默认配置；首次构建客户版请使用新的构建目录和独立的 SDKCONFIG。ROM 上电输出独立于这份配置。
 
-**签名私钥**：`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`，没有私钥构建直接失败。首次构建前生成并**备份到仓库之外**（`.gitignore` 已排除）：
+**OTA 签名**。当前启用软件 OTA 验签，硬件 Secure Boot 关闭。ESP-IDF 使用正在运行的应用镜像签名块里的公钥验证新镜像。兼容的构建可以在任意机器上用同一把私钥签名。升级时发送签名后的 `magie.bin`。
 
-```bash
-espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signing_key.pem
-```
+**首次烧录与换钥**。新板或独立开发板换钥时，先用 `flash_all.py` 通过 USB 烧入并启动新密钥签名的应用。脚本按 `flasher_args.json` 写入引导程序、分区表、`otadata` 和应用，无需制作 16 MiB 整盘镜像。旧板更换分区布局前应先备份并检查数据边界。详见 [OTA 传输与排查](tools/docs/OTA_TRANSPORTS.md)。
 
-这不是硬件 secure boot，不烧 eFuse；它保证 OTA 写入的镜像能用编进 bootloader 的公钥验签。换私钥必须串口重烧 bootloader；私钥丢失后，已烧对应 bootloader 的板子无法再接收 OTA。
-
-**回滚**：`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` 与 `svc_ota_mark_valid()` 是一对。开机渐亮完成且面板写入成功后才确认本次启动——"屏幕能亮"即启动成功，黑屏固件会被回滚。
+**回滚**：`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` 与 `svc_ota_mark_valid()` 是一对。开机渐亮完成且面板写入成功后才确认本次启动。如果新镜像在确认前重启，bootloader 会尝试回退到可用镜像。
 
 **LVGL 性能栏**：本机 `sdkconfig` 中关闭 `CONFIG_LV_USE_PERF_MONITOR` 后重新构建；只改 `sdkconfig.defaults` 不会覆盖已有 sdkconfig。
 

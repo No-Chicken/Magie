@@ -83,13 +83,14 @@ async def push(path: str, address: str | None, chunk_size: int, *, pair: bool = 
         ok, err, received = await transfer(client, waiter, image, chunk_size,
                                           target=TARGET_APP)
         if not ok:
-            # 0x1500-0x15ff 是 esp_ota 的错误码段（ESP_ERR_OTA_BASE = 0x1500）。
-            # 0x1502 = ESP_ERR_OTA_VALIDATE_FAILED，最常见的原因是传了个没签名的
-            # 镜像（build/magie-unsigned.bin 而不是 build/magie.bin）。
-            hint = ""
-            if err == 0x1502:
-                hint = ("\n  提示: ESP_ERR_OTA_VALIDATE_FAILED —— 大概传的是"
-                        " magie-unsigned.bin，要传签名后的 magie.bin")
+            # ESP-IDF 6.1 的 esp_ota_ops.h。
+            hint = {
+                0x1502: "\n  ESP_ERR_OTA_SELECT_INFO_INVALID：OTA 启动选择信息无效。",
+                0x1503: (
+                    "\n  ESP_ERR_OTA_VALIDATE_FAILED：检查镜像是否完整，"
+                    "并确认使用设备当前固件所信任的密钥签名。请发送签名后的 magie.bin。"
+                ),
+            }.get(err, "")
             sys.exit(f"设备拒绝了镜像: err=0x{err:04x} (已收 {received} 字节){hint}")
 
         print(f"镜像已通过校验，{received} 字节，启动分区已切换。")
