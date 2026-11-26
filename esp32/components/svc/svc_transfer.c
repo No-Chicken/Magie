@@ -9,7 +9,7 @@
 
 static SemaphoreHandle_t s_lock;
 static const ble_ota_sink_t *s_sinks[BLE_OTA_TARGET_COUNT], *s_sink;
-static bool s_open, s_finished, s_failed;
+static bool s_open, s_finished, s_failed, s_wifi_mode;
 static uint8_t s_target;
 static uint32_t s_session, s_ble_session, s_offset, s_total, s_last_offset, s_last_size, s_last_crc;
 static atomic_bool s_busy;
@@ -27,10 +27,11 @@ esp_err_t svc_transfer_begin(svc_transfer_channel_t channel, uint8_t target,
 {
     if (!session || !svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
     *session=0;
+    if (channel == SVC_TRANSFER_WIFI && target != BLE_OTA_TARGET_APP) return ESP_ERR_NOT_SUPPORTED;
     if (!s_lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if (!s_open) goto done;
+    if (!s_open || (channel == SVC_TRANSFER_WIFI) != s_wifi_mode) goto done;
     if (s_reserved && channel!=atomic_load(&s_channel)) goto done;
     if (s_sink && !(s_finished && s_target==BLE_OTA_TARGET_ASSET && target==s_target && channel==atomic_load(&s_channel))) goto done;
     if (target>=BLE_OTA_TARGET_COUNT || !s_sinks[target]) {err=ESP_ERR_NOT_SUPPORTED;goto done;}
@@ -51,12 +52,12 @@ done:
 uint16_t svc_transfer_management(svc_transfer_channel_t channel,uint8_t op,
     const uint8_t *data,uint16_t length,uint8_t *reply,uint16_t *reply_length)
 {
-    if(!s_lock) {*reply_length=0;return TINYRT_BUSY;}
+    if(channel==SVC_TRANSFER_WIFI || !s_lock) {*reply_length=0;return TINYRT_BUSY;}
     xSemaphoreTake(s_lock,portMAX_DELAY);
     uint16_t result=TINYRT_BUSY;
     bool prepare=op==0x13 || op==0x20;
     bool mutation=prepare || (op>=0x14 && op<=0x16);
-    if(!s_open || (mutation && (!s_sinks[BLE_OTA_TARGET_PACKAGE] ||
+    if(!s_open || s_wifi_mode || (mutation && (!s_sinks[BLE_OTA_TARGET_PACKAGE] ||
         ((s_sink || s_reserved) && channel!=atomic_load(&s_channel))))) {
         *reply_length=0;
     } else {
@@ -123,10 +124,11 @@ esp_err_t svc_transfer_abort(svc_transfer_channel_t channel, uint32_t session)
 
 esp_err_t svc_transfer_erase(svc_transfer_channel_t channel, uint8_t target)
 {
+    if (channel == SVC_TRANSFER_WIFI) return ESP_ERR_NOT_SUPPORTED;
     if (!s_lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if (s_open && !s_sink && !s_reserved) {
+    if (s_open && !s_wifi_mode && !s_sink && !s_reserved) {
         const ble_ota_sink_t *sink=target<BLE_OTA_TARGET_COUNT?s_sinks[target]:NULL;
         atomic_store(&s_channel,channel);
         err=sink && sink->erase_all?sink->erase_all(sink->ctx):ESP_ERR_NOT_SUPPORTED;
@@ -165,7 +167,8 @@ void svc_transfer_disconnected(svc_transfer_channel_t channel)
     if(!s_lock) return;
     xSemaphoreTake(s_lock,portMAX_DELAY);
     if(s_reserved && !s_sink && channel==atomic_load(&s_channel)) release_reservation();
-    else if(channel==SVC_TRANSFER_BLE && !svc_transfer_usb_owned()) svc_apps_sink_abort(NULL);
+    else if(channel==SVC_TRANSFER_BLE && (!atomic_load(&s_busy) || svc_transfer_channel()==SVC_TRANSFER_BLE))
+        svc_apps_sink_abort(NULL);
     xSemaphoreGive(s_lock);
 }
 
@@ -187,6 +190,7 @@ esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT])
     if (s_open) {xSemaphoreGive(s_lock);return ESP_ERR_INVALID_STATE;}
     for(unsigned i=0;i<BLE_OTA_TARGET_COUNT;i++) s_sinks[i]=sinks[i];
     atomic_store(&s_busy,false);
+    s_wifi_mode=false;
     s_open=true;s_sink=NULL;s_ble_session=0;s_finished=s_failed=s_reserved=false;
     atomic_store(&s_channel,SVC_TRANSFER_BLE);
     const ble_ota_sink_t *wrapped[BLE_OTA_TARGET_COUNT]={0};
@@ -197,6 +201,19 @@ esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT])
     }
     xSemaphoreGive(s_lock);
     return ble_ota_start(wrapped);
+}
+
+/* 固件页已原子关闭空闲窗口并停完 BLE/USB，此时只恢复固件 sink。 */
+esp_err_t svc_transfer_resume_wifi(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool ready = !s_open && !s_sink && !s_reserved && s_sinks[BLE_OTA_TARGET_APP];
+    if (ready) {
+        s_wifi_mode = s_open = true;
+        atomic_store(&s_channel, SVC_TRANSFER_WIFI);
+    }
+    xSemaphoreGive(s_lock);
+    return ready ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
 esp_err_t svc_transfer_close(void)

@@ -32,7 +32,7 @@ int main(void) {
  CHECK(svc_ota_session_fail(SVC_TRANSFER_USB,id,ESP_OK)==ESP_ERR_INVALID_ARG);
  CHECK(svc_ota_status_get(&status)==ESP_OK&&status.state==SVC_OTA_STATE_RECEIVING&&status.err==ESP_OK&&fake_ota_handle);
  CHECK(svc_ota_session_begin(SVC_TRANSFER_BLE,8,&other)==ESP_ERR_INVALID_STATE);
- CHECK(!svc_transfer_channel_valid((svc_transfer_channel_t)1));
+ CHECK(!svc_transfer_channel_valid(SVC_TRANSFER_COUNT));
  CHECK(svc_ota_session_begin(SVC_TRANSFER_USB,8,&other)==ESP_ERR_INVALID_STATE);
  CHECK(svc_ota_session_write(SVC_TRANSFER_USB,id+1,0,"abcd",4)==ESP_ERR_INVALID_STATE);
  CHECK(svc_ota_session_abort(SVC_TRANSFER_BLE,id)==ESP_ERR_INVALID_STATE);
@@ -96,6 +96,8 @@ int main(void) {
  CHECK(svc_ota_enable(true)==ESP_OK);
  uint32_t first=0,second=0;
  CHECK(svc_transfer_begin(SVC_TRANSFER_USB,0,4,&first)==ESP_OK);
+ svc_ota_wifi_offer_t offer;
+ CHECK(svc_ota_request_wifi_offer(&offer)==ESP_ERR_INVALID_STATE && ble_enabled && fake_ota_handle);
  CHECK(svc_ota_close_idle()==ESP_ERR_INVALID_STATE && fake_ota_handle);
  CHECK(svc_transfer_begin(SVC_TRANSFER_BLE,0,4,&second)==ESP_ERR_INVALID_STATE && !second);
  CHECK(svc_transfer_write(SVC_TRANSFER_BLE,first,0,"good",4)==ESP_ERR_INVALID_STATE);
@@ -117,6 +119,19 @@ int main(void) {
  CHECK(!fake_ota_handle);
  CHECK(svc_ota_status_get(&status)==ESP_OK && status.state==SVC_OTA_STATE_FAILED);
  CHECK(svc_ota_disable()==ESP_OK);
+ CHECK(svc_ota_enable(true)==ESP_OK);
+ CHECK(svc_transfer_begin(SVC_TRANSFER_WIFI,BLE_OTA_TARGET_APP,4,&first)==ESP_ERR_INVALID_STATE);
+ CHECK(svc_ota_request_wifi_offer(&offer)==ESP_ERR_NOT_FINISHED && !ble_enabled);
+ CHECK(svc_ota_request_wifi_offer(&offer)==ESP_ERR_NOT_FINISHED && !ble_enabled);
+ CHECK(svc_transfer_begin(SVC_TRANSFER_WIFI,BLE_OTA_TARGET_APP,4,&first)==ESP_OK);
+ CHECK(svc_transfer_begin(SVC_TRANSFER_BLE,BLE_OTA_TARGET_APP,4,&second)==ESP_ERR_INVALID_STATE);
+ CHECK(svc_transfer_begin(SVC_TRANSFER_USB,BLE_OTA_TARGET_APP,4,&second)==ESP_ERR_INVALID_STATE);
+ CHECK(svc_transfer_write(SVC_TRANSFER_WIFI,first,0,"good",4)==ESP_OK);
+ int before_boot=boot_count;
+ end_error=ESP_FAIL;
+ CHECK(svc_transfer_finish(SVC_TRANSFER_WIFI,first)==ESP_FAIL && boot_count==before_boot);
+ end_error=ESP_OK;
+ CHECK(svc_ota_disable()==ESP_OK);
  extern bool test_apps_owned,test_management_ok;
  extern unsigned test_prepare_aborts;
  test_apps_owned=test_management_ok=true;
@@ -124,6 +139,10 @@ int main(void) {
  const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT]={[BLE_OTA_TARGET_PACKAGE]=&pkg};
  uint8_t reply[8];uint16_t length=sizeof(reply);
  CHECK(svc_transfer_open(sinks)==ESP_OK);
+ CHECK(svc_transfer_begin(SVC_TRANSFER_WIFI,BLE_OTA_TARGET_PACKAGE,4,&first)==ESP_ERR_NOT_SUPPORTED);
+ CHECK(svc_transfer_erase(SVC_TRANSFER_WIFI,BLE_OTA_TARGET_ASSET)==ESP_ERR_NOT_SUPPORTED);
+ CHECK(svc_transfer_management(SVC_TRANSFER_WIFI,0x20,NULL,0,reply,&length)==TINYRT_BUSY);
+ length=sizeof(reply);
  CHECK(svc_transfer_management(SVC_TRANSFER_USB,0x20,NULL,0,reply,&length)==TINYRT_OK);
  CHECK(svc_transfer_management(SVC_TRANSFER_BLE,0x13,NULL,0,reply,&length)==TINYRT_BUSY);
  CHECK(svc_transfer_usb_owned());

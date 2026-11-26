@@ -81,7 +81,7 @@
 | 要做的事 | 命令 |
 |---|---|
 | 全烧录（测试板，串口） | `python tools/cli/flash_all.py --port COM11 [--skip-build] [--assets build/assets.bin]` |
-| 固件 OTA（BLE / USB） | `python tools/cli/ota.py [--skip-build] [--transport usb --port COM11] [--pair]` |
+| 固件 OTA（BLE / USB / Wi-Fi） | `python tools/cli/ota.py [--skip-build]`。局域网升级见 [Wi-Fi 配网与升级](esp32/tools/docs/OTA_TRANSPORTS.md#wi-fi-固件升级) |
 | 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
 

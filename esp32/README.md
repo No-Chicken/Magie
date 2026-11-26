@@ -1,6 +1,6 @@
 # Magie 固件（ESP32-S31 V2）
 
-466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB 固件升级与素材传输。板级差异集中在 BSP 和 `boards/magie_s31_v2/board.h`。设备只运行 AOT 应用。
+466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB / Wi-Fi 固件升级、BLE / USB 素材传输。板级差异集中在 BSP 和 `boards/magie_s31_v2/board.h`。设备只运行 AOT 应用。
 
 版本以文件为准，不在文档里抄数字：固件 [`VERSION`](VERSION)、运行时 `tinyrt/VERSION`、SDK `tinyrt-sdk/VERSION`；变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -17,7 +17,7 @@
 | USB 调试桥 EEDB（开发固件，点屏、按键、截屏、控件树，给 AI / 自动化测试用） | [tools/docs/EEDB.md](tools/docs/EEDB.md) |
 | 素材目录 / bank 格式 | [components/asset_store/README.md](components/asset_store/README.md)、[components/gif_player/README.md](components/gif_player/README.md) |
 | 应用大厅、应用安装 | [tools/docs/APPS_TESTING.md](tools/docs/APPS_TESTING.md)；AOT profile 与构建变量见 [components/svc/TINYRT_PROFILE.md](components/svc/TINYRT_PROFILE.md) |
-| BLE / USB 双通道与容量 | [tools/docs/OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md) |
+| 固件升级、传输通道与容量 | [tools/docs/OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md) |
 | 主机测试 / Windows 仿真 | [tests/host/README.md](tests/host/README.md)、[tools/simulator/README.md](tools/simulator/README.md) |
 
 ## 目录结构

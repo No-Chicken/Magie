@@ -29,10 +29,14 @@ function Invoke-FontConverter([string[]]$ConverterArgs) {
     if ($outputIndex -ge 0) {
         $outputPath = $ConverterArgs[$outputIndex + 1]
         # lv_font_conv 把完整命令行写进文件头，只保留文件名，不把本机路径带进仓库。
-        # lv_font_conv 把完整命令行写进文件头，只保留文件名，不把本机路径带进仓库。
         $fontSource = [IO.File]::ReadAllText($outputPath).TrimEnd() + "`n"
         $fontSource = [regex]::Replace($fontSource, '(--font|-o) \S*[\\/]', '$1 ')
-        $fontSource = [regex]::Replace($fontSource, '(--font|-o) \S*[\\/]', '$1 ')
+        if ($ConverterArgs -contains "ui_fonts.h") {
+            # 转换器在简单 include 模式下固定写 lvgl.h。两种模式都需要回调声明。
+            $fontSource = $fontSource.Replace('#include "lvgl.h"', '#include "ui_fonts.h"')
+            $fontSource = $fontSource.Replace('.get_glyph_bitmap = lv_font_get_bitmap_fmt_txt',
+                                               '.get_glyph_bitmap = ui_font_get_compressed_bitmap')
+        }
         [IO.File]::WriteAllText($outputPath, $fontSource, [Text.UTF8Encoding]::new($false))
     }
 }
@@ -42,8 +46,8 @@ foreach ($size in @(18, 24, 28, 36, 48)) {
     $fontArgs = @("--font", $TextFont, "-r", "0x20-0x7E", "--symbols", $symbols)
     if ($hangul) { $fontArgs += @("--font", $KoreanFont, "--symbols", $hangul) }
     Invoke-FontConverter ($fontArgs + @(
-        "--size", "$size", "--bpp", "4", "--format", "lvgl", "--no-compress",
-        "--lv-include", "lvgl.h", "--lv-font-name", "font_cjk_$size",
+        "--size", "$size", "--bpp", "4", "--format", "lvgl",
+        "--lv-include", "ui_fonts.h", "--lv-font-name", "font_cjk_$size",
         "-o", (Join-Path $fontDir "font_cjk_$size.c")
     ))
 }

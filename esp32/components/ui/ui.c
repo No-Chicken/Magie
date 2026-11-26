@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "ui_internal.h"
+#include "ui_fonts.h"
 #include "common/lv_lib_pm.h"
 #include "common/lv_i18n.h"
 #include "common/ui_language.h"
@@ -326,6 +327,7 @@ void ui_events_register(void)
 
 void ui_init(void)
 {
+    ui_fonts_init();
     ui_language_init();
     ui_page_apps_init_fonts();
 

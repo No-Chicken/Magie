@@ -6,6 +6,7 @@
 esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT]);
 esp_err_t svc_transfer_close(void);
 void svc_transfer_reset(void);
+esp_err_t svc_transfer_resume_wifi(void);
 void svc_transfer_expire(void);
 void svc_transfer_disconnected(svc_transfer_channel_t channel);
 esp_err_t svc_transfer_close_idle(void);

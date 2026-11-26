@@ -1,5 +1,6 @@
 #include "svc_apps_device.h"
 #include "svc_apps_imu.h"
+#include "svc_apps_https.h"
 #include "svc_apps_audio.h"
 #include "svc_apps_mic_internal.h"
 #include "svc_apps_state.h"
@@ -130,5 +131,6 @@ const tinyrt_device_api_t svc_apps_device_api={
     .audio_write=svc_apps_audio_write,.audio_tone=svc_apps_audio_tone,.audio_queue_free=svc_apps_audio_queue_free,
     .haptic_pattern=svc_apps_haptic_pattern,.acc_send=svc_accessory_guest_send,.acc_read=svc_accessory_guest_read,
     .battery_info=battery,.display_brightness=brightness,.screen_keep_on=keep_on,
+    .https_get=svc_apps_https_get,.https_read=svc_apps_https_read,.https_cancel=svc_apps_https_cancel,
     .text_measure=text_measure,.sys_state=sys_state,
 };

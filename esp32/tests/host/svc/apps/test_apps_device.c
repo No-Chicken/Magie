@@ -1,4 +1,8 @@
 #include "svc_apps_device.h"
+#include "svc_apps_https.h"
+int32_t svc_apps_https_get(const char *url, uint32_t len) {(void)url; (void)len; return -2;}
+int32_t svc_apps_https_read(void *dst, uint32_t cap) {(void)dst; (void)cap; return -1;}
+void svc_apps_https_cancel(void) {}
 #include "svc_apps.h"
 #include "svc_apps_imu.h"
 #include "svc_apps_audio.h"

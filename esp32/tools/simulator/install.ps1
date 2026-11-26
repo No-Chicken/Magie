@@ -13,7 +13,7 @@ $text = $text.Insert($position, $import + "`r`n")
 [IO.File]::WriteAllText($project, $text, [Text.UTF8Encoding]::new($false))
 $conf = Join-Path $simRoot 'LvglWindowsSimulator\lv_conf.h'
 $text = [IO.File]::ReadAllText($conf)
-foreach ($setting in @('LV_FONT_MONTSERRAT_18','LV_FONT_MONTSERRAT_28','LV_FONT_MONTSERRAT_36','LV_FONT_MONTSERRAT_48','LV_USE_SNAPSHOT')) {
+foreach ($setting in @('LV_FONT_MONTSERRAT_18','LV_FONT_MONTSERRAT_28','LV_FONT_MONTSERRAT_36','LV_FONT_MONTSERRAT_48','LV_USE_FONT_COMPRESSED','LV_USE_SNAPSHOT')) {
     $text = [regex]::Replace($text, "(?m)^(\s*#define $setting\s+)\d+", '${1}1')
 }
 [IO.File]::WriteAllText($conf, $text, [Text.UTF8Encoding]::new($false))

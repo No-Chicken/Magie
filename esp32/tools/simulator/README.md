@@ -62,7 +62,7 @@ python -X utf8 "<仓库>\esp32\tools\simulator\compose_overview.py" Output\Scree
 & "<Magie 仓库根>\esp32\tools\simulator\install.ps1" -SimulatorRoot "<仿真器工程根>"
 ```
 
-此操作给原 `.vcxproj` 增加一条 `Magie.props` 导入，启用缺少的字号和 `LV_USE_SNAPSHOT`，生成独立的 `build-magie.ps1`。用户原 `build.ps1` 和原 demo 入口文件保留；构建时排除 demo 入口并采用本目录 `simulator_main.cpp`。属性表设置 C11、UTF-8、Windows 宏隔离和对象内嵌调试信息，避免原构建缓存/PDB 服务造成跨环境失败。首次遇到旧缓存链接失败，可执行原 `build.ps1 -Rebuild -NoRun` 重建生成物。
+此操作给原 `.vcxproj` 增加一条 `Magie.props` 导入，启用字号、`LV_USE_FONT_COMPRESSED` 与 `LV_USE_SNAPSHOT`，生成独立的 `build-magie.ps1`。用户原 `build.ps1` 和原 demo 入口文件保留；构建时排除 demo 入口并采用本目录 `simulator_main.cpp`。属性表设置 C11、UTF-8、Windows 宏隔离和对象内嵌调试信息，避免原构建缓存/PDB 服务造成跨环境失败。首次遇到旧缓存链接失败，可执行原 `build.ps1 -Rebuild -NoRun` 重建生成物。
 
 要求已安装 Python、Pillow、Visual Studio C++ Build Tools，并保留原仿真工程的 LVGL 子模块及 NuGet 构建依赖。封面和壁纸由 `tools/codegen/generate_simulator_cover.py` 从 `tinyrt-sdk/examples/puff/cover.png` 与 `assets/demo/demopic1.png` 自动生成到构建目录，不提交生成数组；素材目录只含这一张静态壁纸，不含 GIF。主机测试沿用 Flappy 封面。若默认 Python 缺少 Pillow，可用 `MagiePython` 环境变量指定已安装 Pillow 的解释器。
 

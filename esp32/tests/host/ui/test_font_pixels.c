@@ -1,20 +1,21 @@
-/* 输出实际 LVGL 解码后的四字号字形，用于验证存储压缩不改变像素和度量。 */
+/* 输出实际 LVGL 解码后的所有字号字形，用于验证存储压缩不改变像素和度量。 */
 #include <stdio.h>
 #include <stdlib.h>
 #include "lvgl.h"
 
 LV_FONT_DECLARE(font_cjk_18);
 LV_FONT_DECLARE(font_cjk_24);
+LV_FONT_DECLARE(font_cjk_28);
 LV_FONT_DECLARE(font_cjk_36);
 LV_FONT_DECLARE(font_cjk_48);
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL font pixels: %s\n", #x); exit(1); } } while (0)
 
 void test_font_pixels(void)
 {
-    const lv_font_t *fonts[] = {&font_cjk_18, &font_cjk_24, &font_cjk_36, &font_cjk_48};
+    const lv_font_t *fonts[] = {&font_cjk_18, &font_cjk_24, &font_cjk_28, &font_cjk_36, &font_cjk_48};
     FILE *output = fopen("build/ui_tests/font_pixels.bin", "wb"); CHECK(output);
     unsigned count = 0;
-    for (unsigned f = 0; f < 4; ++f) {
+    for (unsigned f = 0; f < sizeof(fonts) / sizeof(fonts[0]); ++f) {
         for (uint32_t cp = 32; cp < 65536; ++cp) {
             lv_font_glyph_dsc_t g;
             if (!lv_font_get_glyph_dsc(fonts[f], &g, cp, 0) || g.is_placeholder) continue;
@@ -30,5 +31,5 @@ void test_font_pixels(void)
         }
     }
     CHECK(fclose(output) == 0);
-    printf("PASS decoded font pixels: %u glyphs across CJK 18/24/36/48\n", count);
+    printf("PASS decoded font pixels: %u glyphs across CJK 18/24/28/36/48\n", count);
 }

@@ -5,7 +5,8 @@
 | 要做的事 | 命令 |
 |---|---|
 | 全烧录（测试板，串口） | `python tools/cli/flash_all.py --port COM11 [--skip-build] [--assets build/assets.bin]` |
-| 固件 OTA（BLE / USB） | `python tools/cli/ota.py [--skip-build] [--transport usb --port COM11] [--pair]` |
+| 固件 OTA（BLE / USB / Wi-Fi） | `python tools/cli/ota.py [--skip-build] [--transport usb --port COM11] [--pair]` |
+| USB 配网（固件升级页） | `python tools/cli/wifi.py --port COM9 --ssid "网络名"`，在提示中输入密码。用 `--forget` 清除。重新进入升级页生效。 |
 | 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
 | USB 调试（仅开发固件，类似 adb） | `python tools/cli/eedb.py screencap -o shot.png`、`tap X Y`、`ui tree`、`crashlog`。见 [docs/EEDB.md](docs/EEDB.md) |
@@ -24,6 +25,8 @@
 python tools/cli/flash_all.py --port COM11 --before no-reset
 # 日常升级固件
 python tools/cli/ota.py
+# 同一局域网：通过 USB 自动获取一次性凭据，固件数据走 Wi-Fi
+python tools/cli/ota.py --transport wifi --port COM9
 # Wave（S31 使用默认安装角，无需 --define）
 python tools/cli/app.py build tinyrt-sdk/examples/wave_sim --install
 # 查看 / 卸载已装应用
@@ -42,7 +45,7 @@ python tools/cli/assets.py push cat.gif --name cat
 
 | 目录 | 内容 |
 |---|---|
-| `cli/` | 五个对外入口 |
+| `cli/` | 用户命令 |
 | `internal/` | BLE/USB 协议、OTA 与素材推送、EEGF 编码、应用安装器转接；由 `cli/` 调用 |
 | `codegen/` | 构建期生成器（版本、TinyRT AOT profile，由 `components/svc/CMakeLists.txt` 调用）、仿真封面、字库生成 |
 | `dev/` | `idf.cmd`：ESP-IDF 构建入口（激活 EIM、UTF-8）；`serial_capture.ps1`：复位并抓启动日志；`acc_emulator.py`：经 3.3V USB-UART 模拟 pogo 手柄（`--port COMx keys|script`） |

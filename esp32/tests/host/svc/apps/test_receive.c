@@ -121,5 +121,5 @@ esp_err_t svc_transfer_open(const ble_ota_sink_t **sinks) {return ble_ota_start(
 esp_err_t svc_transfer_close(void) {return ble_ota_stop();}
 void svc_transfer_reset(void) {}
 esp_err_t svc_transfer_close_idle(void) {return ESP_OK;}
-esp_err_t svc_ota_usb_start(void) {return ESP_OK;}
+esp_err_t svc_ota_usb_start(bool firmware) {(void)firmware;return ESP_OK;}
 esp_err_t svc_ota_usb_stop(void) {return ESP_OK;}

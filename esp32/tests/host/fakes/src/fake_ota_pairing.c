@@ -23,5 +23,5 @@ esp_err_t ble_ota_pairing_open(uint32_t ms)
     pairs++;if(!pair_error)fake_security.pairing_open=true;return pair_error;
 }
 void ble_ota_security_status_get(ble_ota_security_status_t *out) {*out=fake_security;}
-esp_err_t svc_ota_usb_start(void) {return ESP_OK;}
+esp_err_t svc_ota_usb_start(bool firmware) {(void)firmware;return ESP_OK;}
 esp_err_t svc_ota_usb_stop(void) {return ESP_OK;}

@@ -61,7 +61,7 @@ esp_err_t svc_apps_receive_open(void)
     s_receive.state = SVC_APPS_RECEIVE_WAITING;
     portEXIT_CRITICAL(&s_receive_lock);
     err = s_management_owned ? ESP_OK : svc_transfer_open(sinks);
-    if (err==ESP_OK) err=svc_ota_usb_start();
+    if (err==ESP_OK) err=svc_ota_usb_start(false);
     if (err != ESP_OK) {
         /* 未启用也可能持有失败回滚/停止中的 port；必须按清理结果保留所有权。 */
         svc_ota_usb_stop();

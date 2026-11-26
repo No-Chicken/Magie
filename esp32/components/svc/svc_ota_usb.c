@@ -1,3 +1,4 @@
+#include "svc_wifi.h"
 #include "svc_ota_wire.h"
 #include "svc_apps_internal.h"
 #include "svc_transfer_internal.h"
@@ -19,6 +20,7 @@
 static const char *TAG="ota_usb";
 static SemaphoreHandle_t lock;
 static atomic_bool enabled;
+static bool allow_wifi_profile;
 static uint8_t *buffer;
 static size_t used;
 static int64_t last_byte,frame_started,disconnected_since;
@@ -78,6 +80,24 @@ static void parse(void) {
         }
         uint8_t ack[4+254];size_t ack_size=16;
         if(buffer[5]==OTA_INFO) ack_size=svc_ota_wire_info(length,ack,sizeof(ack));
+        else if(buffer[5]==OTA_WIFI_PROFILE) {
+            esp_err_t err = allow_wifi_profile ? svc_wifi_store(buffer + HEADER_SIZE, length)
+                                               : ESP_ERR_INVALID_STATE;
+            svc_ota_wire_put(ack, err);
+            ack_size = 4;
+        }
+        else if(buffer[5]==OTA_WIFI_OFFER) {
+            svc_ota_wifi_offer_t offer;
+            esp_err_t err = length ? ESP_ERR_INVALID_ARG : allow_wifi_profile ?
+                            svc_ota_request_wifi_offer(&offer) : ESP_ERR_INVALID_STATE;
+            svc_ota_wire_put(ack, err);
+            ack_size = 4;
+            if (err == ESP_OK) {
+                memcpy(ack + ack_size, offer.ipv4, sizeof(offer.ipv4));
+                memcpy(ack + ack_size + sizeof(offer.ipv4), offer.key, sizeof(offer.key));
+                ack_size += sizeof(offer.ipv4) + sizeof(offer.key);
+            }
+        }
         else if(buffer[5]==OTA_RESULT_ACK) {
             esp_err_t result=ESP_ERR_INVALID_ARG;
             if(length==72) {
@@ -160,7 +180,7 @@ static void receive_task(void *arg) {
     for(;;) if(!receive_once()) ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
 }
 #endif
-esp_err_t svc_ota_usb_start(void) {
+esp_err_t svc_ota_usb_start(bool firmware) {
     if(!ensure_lock()) return ESP_ERR_NO_MEM;
     xSemaphoreTake(lock,portMAX_DELAY);
     esp_err_t err=ESP_OK;
@@ -177,6 +197,7 @@ esp_err_t svc_ota_usb_start(void) {
 #endif
     }
     svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
+    allow_wifi_profile=firmware;
     enabled=true;
 #if !CONFIG_MAGIE_EEDB
     /* FINISH 同步执行 RSA 验签，沿用 BLE host 已验证的 12 KiB 栈预算。 */

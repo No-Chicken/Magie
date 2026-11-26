@@ -25,6 +25,9 @@ typedef struct {
 /** 按「当前」语言查出 `role` 对应的 {字体, 行距}。 */
 const ui_font_variant_t *ui_font_get(ui_font_role_t role);
 
+void ui_fonts_init(void);
+const void *ui_font_get_compressed_bitmap(lv_font_glyph_dsc_t *glyph, lv_draw_buf_t *draw_buf);
+
 #ifdef __cplusplus
 }
 #endif

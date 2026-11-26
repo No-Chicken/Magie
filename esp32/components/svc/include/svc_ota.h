@@ -1,6 +1,6 @@
 /*
  * svc_ota：固件升级状态、分区写入、签名校验和回滚确认的所有者。
- * BLE 和 USB 适配器共用会话校验与写入流程。
+ * BLE、USB 和 Wi-Fi 适配器共用会话校验与写入流程。
  * svc_ota_status_get() 只复制内存快照，UI 可定时读取最新进度；
  * 分块写入由服务完成，UI 无须消费每个中间进度值。
  */
@@ -63,17 +63,17 @@ typedef struct {
 esp_err_t svc_ota_mark_valid(void);
 
 /**
- * @brief 打开固件（true）或素材（false）接收页，同时等待 USB/BLE。
+ * @brief 打开固件（true）或素材（false）接收页。固件页允许经 USB 申请局域网接收。
  *
  * 幂等。射频和大约 150-250 KB 的 RAM 在此之后才被占用，所以刻意不在开机时调用 ——
  * 挂坠大部分时间不需要 BLE。
  *
- * USB 取得接收权时暂停广播；只能由本地 UI 授权，配对在设置中进行。
+ * USB 取得接收权时暂停广播，切换到 Wi-Fi 会释放 BLE 射频。配对在设置中进行。
  */
 esp_err_t svc_ota_enable(bool firmware);
 
 /**
- * @brief 关闭 BLE 升级通道，把射频和 RAM 还回去。幂等。
+ * @brief 关闭接收通道并释放资源。幂等。
  *
  * 传输进行中调用会作废本次传输（写进备用槽的半个固件不会被启用，因为启动分区
  * 只在校验通过后才切换）。
