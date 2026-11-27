@@ -73,6 +73,9 @@ typedef enum {
  */
 #define BLE_OTA_CHUNK_SIZE   (32 * 1024)
 
+/** 固件和素材传输的空闲回收期限，BLE 和 USB 共用。 */
+#define OTA_TRANSFER_IDLE_US (45LL * 1000000)
+
 /**
  * control 上回给对端的 notify，固定 8 字节小端。
  *

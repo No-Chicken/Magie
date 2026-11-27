@@ -79,6 +79,8 @@ static uint32_t s_xfer_received;    /*!< 已校验通过并落 flash 的字节�
 static uint8_t *s_chunk;
 static uint32_t s_chunk_len;        /*!< 本块已攒的字节数 */
 static bool     s_chunk_overflow;   /*!< 本块收超了；等 VERIFY 时一并报错 */
+static int64_t  s_idle_deadline_us; /*!< 仅在固件或素材传输期间启用，由 host 线程检查 */
+static uint32_t s_chunk_high_water; /*!< 当前块已收到的最大长度；重传相同前缀不续期 */
 
 /* 分别累计传输总时长与 sink 耗时，在 finish 汇总吞吐和重传统计。 */
 static uint64_t s_stat_sink_us;
@@ -387,6 +389,7 @@ static int management_access_inner(uint16_t conn,uint16_t attr,
 
 static void xfer_abort(void)
 {
+    s_idle_deadline_us = 0;
     s_transfer_params_due_us = 0;
     if (!ble_ota_xfer_active) {
         return;
@@ -404,6 +407,14 @@ static void xfer_abort(void)
         /* 清掉是为了让「传输结束后又收到 data 写」这种情况打在一个显式的
            NULL 检查上，而不是打在上一次那个已经 abort 过的 sink 上。 */
         ble_ota_sink = NULL;
+    }
+}
+
+static void xfer_expire(int64_t now)
+{
+    if (s_idle_deadline_us && now > s_idle_deadline_us) {
+        ESP_LOGW(TAG, "transfer stalled after %" PRIu32 " verified bytes", s_xfer_received);
+        xfer_abort();
     }
 }
 
@@ -477,6 +488,9 @@ static esp_err_t ctrl_start(const uint8_t *buf, uint16_t len)
     s_stat_sink_us = 0;
     s_stat_retries = 0;
     s_stat_wall_start = esp_timer_get_time();
+    s_chunk_high_water = 0;
+    if (target == BLE_OTA_TARGET_APP || target == BLE_OTA_TARGET_ASSET)
+        s_idle_deadline_us = s_stat_wall_start + OTA_TRANSFER_IDLE_US;
     s_transfer_params_attempts = 0;
     /* Let the PHY procedure and START response complete before negotiation. */
     s_transfer_params_due_us = s_stat_wall_start + 1000000;
@@ -546,7 +560,12 @@ static esp_err_t ctrl_verify(const uint8_t *buf, uint16_t len)
         xfer_abort();
         return err;
     }
-    s_stat_sink_us += (uint64_t)(esp_timer_get_time() - t0);
+    int64_t written_at = esp_timer_get_time();
+    s_stat_sink_us += (uint64_t)(written_at - t0);
+    if (s_idle_deadline_us && s_chunk_len) {
+        s_idle_deadline_us = written_at + OTA_TRANSFER_IDLE_US;
+        s_chunk_high_water = 0;
+    }
     s_xfer_received += s_chunk_len;
     s_chunk_len = 0;
     return ESP_OK;
@@ -568,6 +587,7 @@ static esp_err_t ctrl_finish(void)
     /* 无论成败都要退出 active：失败的话上层已经把这次传输作废了，再往里写字节
        只会写到一个已经关掉的 handle 上。 */
     ble_ota_xfer_active = false;
+    s_idle_deadline_us = 0;
     s_transfer_params_due_us = 0;
     esp_err_t err = ble_ota_sink->finish(ble_ota_sink->ctx);
 
@@ -639,6 +659,7 @@ static int ctrl_access_inner(uint16_t conn_handle, uint16_t attr_handle,
 
     uint8_t opcode = buf[0];
     esp_err_t err;
+    xfer_expire(esp_timer_get_time());
     switch (opcode) {
     case BLE_OTA_OP_START:
         err = ctrl_start(buf, len);
@@ -687,6 +708,8 @@ static int data_access_inner(uint16_t conn_handle, uint16_t attr_handle,
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
     }
+    int64_t now = esp_timer_get_time();
+    xfer_expire(now);
     if (!ble_ota_xfer_active) {
         /* 没 START 就写数据：拒掉而不是默默忽略，否则对端会以为传输在进行。
            （write command 下这个错误码到不了对端，但 write request 下能到。） */
@@ -708,6 +731,10 @@ static int data_access_inner(uint16_t conn_handle, uint16_t attr_handle,
         }
         memcpy(s_chunk + s_chunk_len, om->om_data, om->om_len);
         s_chunk_len += om->om_len;
+    }
+    if (s_idle_deadline_us && !s_chunk_overflow && s_chunk_len > s_chunk_high_water) {
+        s_chunk_high_water = s_chunk_len;
+        s_idle_deadline_us = now + OTA_TRANSFER_IDLE_US;
     }
     return 0;
 }
@@ -830,9 +857,10 @@ static int ble_ota_tune_conn(uint16_t conn_handle)
     return rc;
 }
 
-void ble_ota_transfer_params_check(void)
+void ble_ota_transfer_poll(void)
 {
     int64_t now = esp_timer_get_time();
+    xfer_expire(now);
     if (!ble_ota_xfer_active || !s_transfer_params_due_us ||
         now < s_transfer_params_due_us || s_transfer_params_attempts >= 3 ||
         ble_ota_conn_handle == BLE_HS_CONN_HANDLE_NONE) return;
@@ -1173,7 +1201,7 @@ static void host_task(void *param)
         portEXIT_CRITICAL(&s_security_lock);
         if (done) break;
         if (!stopping && ble_ota_callback_enter()) {
-            ble_ota_transfer_params_check();
+            ble_ota_transfer_poll();
             ble_ota_callback_leave();
         }
     }

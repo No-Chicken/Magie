@@ -4,6 +4,9 @@
 #include "sdkconfig.h"
 #include "tinyrt_runtime.h"
 #include <stdbool.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 void svc_apps_brightness_poll(void);
 bool svc_apps_screen_idle_allowed(int battery_pct,bool powered);
 typedef enum {SVC_APPS_DISABLED=0,SVC_APPS_READY,SVC_APPS_STARTING,SVC_APPS_RUNNING,SVC_APPS_INSTALLING,SVC_APPS_FAILED} svc_apps_state_t;
@@ -66,8 +69,16 @@ esp_err_t svc_apps_gamepad(uint32_t buttons,int32_t sticks,int32_t triggers_flag
 esp_err_t svc_apps_motion_override(bool enabled,int32_t x,int32_t y,int32_t z);
 #endif
 esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after_sequence,tinyrt_frame_t *,uint32_t *sequence);
-typedef struct app_frame_lease app_frame_lease_t;
-esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after_sequence,app_frame_lease_t *);
+/* 帧和可选包内字体在归还前有效，包括应用被停止或替换之后。
+ * 一次只允许借用一帧；绘制结束后原样传给 release。 */
+struct app_font;
+typedef struct {
+    const tinyrt_frame_t *frame;
+    uint32_t session, sequence, token;
+    const struct app_font *font;
+} svc_apps_frame_lease_t;
+esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after_sequence,svc_apps_frame_lease_t *);
+esp_err_t svc_apps_frame_release(svc_apps_frame_lease_t *);
 /* Physical UI pairing action. The service owns BLE lifetime, not this page. */
 esp_err_t svc_apps_pairing_open(void);
 typedef struct {bool bonded,connected,authenticated,pairing_open,passkey_visible;uint32_t passkey;} svc_apps_connection_t;
@@ -139,3 +150,6 @@ esp_err_t svc_apps_pairing_close(void);
 esp_err_t svc_apps_pairing_begin(bool replace);
 /* 本地确认后删除配对记录，结束时不打开配对窗口。传输中返回 ESP_ERR_INVALID_STATE。 */
 esp_err_t svc_apps_pairing_forget(void);
+#ifdef __cplusplus
+}
+#endif

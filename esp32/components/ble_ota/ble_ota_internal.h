@@ -38,5 +38,5 @@ esp_err_t ble_ota_management_tx_deinit(void);
 void ble_ota_management_disconnect(void);
 extern const struct ble_gatt_svc_def ble_ota_gatt_svcs[];
 
-/* Host queue only; bounded negotiation during an authenticated transfer. */
-void ble_ota_transfer_params_check(void);
+/* Host queue only: expire stalled transfers and negotiate connection parameters. */
+void ble_ota_transfer_poll(void);

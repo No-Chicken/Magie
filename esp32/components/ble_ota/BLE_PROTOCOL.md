@@ -16,6 +16,7 @@
 - 块级 CRC 校验 + 自动重传：每 32 KB 块对账一次，失败时原样重传该块（最多 5 次）
 - 流控：write command 连续灌入，块结束时 VERIFY 对账，块与块之间无等待
 - 原子性：START 到 FINISH 之间断连会让设备自动 abort，已提交的素材不受影响
+- 固件和素材在 START 成功后，如果连续 45 秒没有推进当前块或成功提交非空块，设备会中止接收。等待连接期间没有此期限。超时后可从设备接收页重试并重新发送 START。
 
 ---
 
@@ -290,8 +291,8 @@ BLE 素材传输也要求绑定设备通过认证。素材入库不做固件签�
 ### 设备侧（ESP32）
 
 - **协议层**：`components/ble_ota/ble_ota.c`
-- **固件 sink**：`components/svc/svc_ota.c`（调 `esp_ota_*` API）
-- **素材 sink**：`components/svc/svc_assets.c`（写 `storage` 分区 + 维护 EEAS 目录）
+- **固件 sink**：`components/svc/transfer/svc_ota.c`（调 `esp_ota_*` API）
+- **素材 sink**：`components/svc/transfer/svc_assets.c`（写 `storage` 分区 + 维护 EEAS 目录）
 
 ### 手机侧（Python 参考）
 

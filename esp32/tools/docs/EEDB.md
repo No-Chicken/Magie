@@ -129,7 +129,7 @@ w, h, rgb565 = bridge.capture(scale=2)
 
 ## 5. 线协议
 
-供需要自己实现客户端的开发者参考。C 实现 [components/svc/svc_eedb_frame.c](../../components/svc/svc_eedb_frame.c)，Python 实现 [tools/internal/eedb_proto.py](../internal/eedb_proto.py)，两边测试共用同一组测试向量。
+供需要自己实现客户端的开发者参考。C 实现 [components/svc/devtools/svc_eedb_frame.c](../../components/svc/devtools/svc_eedb_frame.c)，Python 实现 [tools/internal/eedb_proto.py](../internal/eedb_proto.py)，两边测试共用同一组测试向量。
 
 ![帧格式](img/eedb/fig2-frame.png)
 
@@ -179,13 +179,13 @@ JSON 中 `start_ms` 为首个采样对应的设备毫秒时间。`playback`、`s
 
 | 层 | 文件 |
 |---|---|
-| 帧与命令长度表（纯 C） | `components/svc/svc_eedb_frame.c` |
-| 命令分发、注入、截屏缓冲、自动松开 | `components/svc/svc_eedb.c` |
+| 帧与命令长度表（纯 C） | `components/svc/devtools/svc_eedb_frame.c` |
+| 命令分发、注入、截屏缓冲、自动松开 | `components/svc/devtools/svc_eedb.c` |
 | svc 与 ui 的接缝（触摸队列、ui 能力注册） | `components/app_bridge/app_debug.c` |
 | 虚拟触摸、截屏、控件树、DEV 角标 | `components/ui/ui_debug.c` |
 | 按键注入 | `components/bsp_magie/bsp_button.c`（`bsp_button_inject()`，仅开发固件声明） |
-| USB 共享读取 | `components/svc/svc_ota_usb.c`（`svc_ota_usb_ingest()`） |
-| 异常复位记录 | `components/svc/svc_crashlog.c` |
+| USB 共享读取 | `components/svc/transfer/svc_ota_usb.c`（`svc_ota_usb_ingest()`） |
+| 异常复位记录 | `components/svc/devtools/svc_crashlog.c` |
 | PC 工具与测试 | `tools/cli/eedb.py`、`tools/internal/eedb_proto.py`、`tools/tests/test_eedb_proto.py`、`tests/host/eedb/` |
 
 改帧格式或命令表时同步 `svc_eedb_frame.c` 与 `eedb_proto.py`，并更新两边共用的测试向量和本文第 5 节。

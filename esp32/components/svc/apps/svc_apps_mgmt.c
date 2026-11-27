@@ -1,4 +1,6 @@
 #include "svc_apps_state.h"
+#include "svc_apps_install.h"
+#include "svc_apps_mobile_policy.h"
 #include "bsp_app_storage.h"
 #include "esp_timer.h"
 #include "svc_apps_recovery.h"
@@ -9,58 +11,20 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-uint16_t svc_apps_get16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+static uint32_t svc_apps_uninstall_counter;
+static svc_apps_uninstall_status_t svc_apps_uninstall_status;
+static svc_apps_mobile_policy_t svc_apps_mobile_policy;
 
-uint32_t svc_apps_get32(const uint8_t *p) {
-    return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+bool svc_apps_mobile_poll(uint32_t epoch,uint32_t now_ms) {
+    xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
+    svc_apps_mobile_expire(&svc_apps_mobile_policy,epoch,now_ms);
+    svc_apps_mobile_state_t state=svc_apps_mobile_policy.request.state;
+    xSemaphoreGive(svc_apps_lock);
+    return state==SVC_APPS_MOBILE_WAITING || state==SVC_APPS_MOBILE_PROCESSING;
 }
 
-void svc_apps_put32(uint8_t *p, uint32_t v) {
-    for (unsigned n = 0; n < 4; n++)
-        p[n] = (uint8_t)(v >> (n * 8));
-}
-
-uint64_t svc_apps_get64(const uint8_t *p) {
-    return svc_apps_get32(p) | ((uint64_t)svc_apps_get32(p + 4) << 32);
-}
-
-void svc_apps_put64(uint8_t *p, uint64_t v) {
-    svc_apps_put32(p, (uint32_t)v);
-    svc_apps_put32(p + 4, (uint32_t)(v >> 32));
-}
-
-void svc_apps_put16(uint8_t *p, uint16_t v) { p[0]=(uint8_t)v; p[1]=(uint8_t)(v>>8); }
-
-bool svc_apps_decode_id(const uint8_t *p, uint32_t len, tinyrt_package_id_t *id) {
-    if (len < 68)
-        return false;
-    memcpy(id->app_id, p, 32);
-    id->version = svc_apps_get32(p + 32);
-    memcpy(id->sha256, p + 36, 32);
-    bool ended = false;
-    unsigned chars = 0;
-    for (unsigned n = 0; n < 32; n++) {
-        unsigned char c = id->app_id[n];
-        if (!c) {
-            ended = true;
-            continue;
-        }
-        if (ended || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
-            return false;
-        chars++;
-    }
-    return ended && chars && id->version;
-}
-
-void svc_apps_encode_info(uint8_t *p, const tinyrt_app_info_t *a) {
-    memcpy(p, a->id.app_id, 32);
-    svc_apps_put32(p + 32, a->id.version);
-    memcpy(p + 36, a->id.sha256, 32);
-    svc_apps_put32(p + 68, a->package_size);
-}
-
-tinyrt_status_t svc_apps_uninstall_owner(const tinyrt_package_id_t *id) {
-    if (svc_apps_installing) return TINYRT_BUSY;
+static tinyrt_status_t svc_apps_uninstall_owner(const tinyrt_package_id_t *id) {
+    if (svc_apps_install_phase() == SVC_APPS_INSTALL_RECEIVING) return TINYRT_BUSY;
     tinyrt_app_info_t app;
     tinyrt_status_t check = tinyrt_manager_query(svc_apps_manager, id, &app);
     if (check != TINYRT_OK && check != TINYRT_VERIFY_FAILED) return check;
@@ -88,7 +52,7 @@ tinyrt_status_t svc_apps_uninstall_request_owner(svc_apps_request_t *r) {
     return result;
 }
 
-tinyrt_status_t svc_apps_list_owner(svc_apps_request_t *r, bool paged, bool quarantined) {
+static tinyrt_status_t svc_apps_list_owner(svc_apps_request_t *r, bool paged, bool quarantined) {
     if (r->length != (paged ? 10u : 0u) || (paged && r->data[0] > 1))
         return TINYRT_INVALID_ARGUMENT;
     if (paged) quarantined = r->data[0] != 0;
@@ -135,9 +99,9 @@ tinyrt_status_t svc_apps_list_owner(svc_apps_request_t *r, bool paged, bool quar
     return TINYRT_OK;
 }
 
-tinyrt_status_t svc_apps_storage_owner(svc_apps_request_t *r) {
+static tinyrt_status_t svc_apps_storage_owner(svc_apps_request_t *r) {
     if (r->length) return TINYRT_INVALID_ARGUMENT;
-    if (svc_apps_installing) return TINYRT_BUSY;
+    if (svc_apps_install_phase() == SVC_APPS_INSTALL_RECEIVING) return TINYRT_BUSY;
     tinyrt_store_stats_t s;
     tinyrt_status_t e = tinyrt_manager_stats(svc_apps_manager,&s);
     if (e != TINYRT_OK) return e;
@@ -165,11 +129,11 @@ tinyrt_status_t svc_apps_storage_owner(svc_apps_request_t *r) {
     return TINYRT_OK;
 }
 
-tinyrt_status_t svc_apps_metadata_owner(svc_apps_request_t *r) {
+static tinyrt_status_t svc_apps_metadata_owner(svc_apps_request_t *r) {
     tinyrt_package_id_t id;
     if (r->length!=70 || (r->data[0]!=1 && r->data[0]!=2) || r->data[1] ||
         !svc_apps_decode_id(r->data+2,68,&id)) return TINYRT_INVALID_ARGUMENT;
-    if (svc_apps_installing) return TINYRT_BUSY;
+    if (svc_apps_install_phase() == SVC_APPS_INSTALL_RECEIVING) return TINYRT_BUSY;
     tinyrt_app_info_t info;
     tinyrt_status_t e=tinyrt_manager_query(svc_apps_manager,&id,&info);
     if (e!=TINYRT_OK) return e;
@@ -188,12 +152,12 @@ tinyrt_status_t svc_apps_metadata_owner(svc_apps_request_t *r) {
     free(items);return e;
 }
 
-tinyrt_status_t svc_apps_runtime_owner(svc_apps_request_t *r) {
+static tinyrt_status_t svc_apps_runtime_owner(svc_apps_request_t *r) {
     if (r->length) return TINYRT_INVALID_ARGUMENT;
     return svc_apps_wire_runtime_info(r->reply,sizeof(r->reply),&r->reply_length);
 }
 
-tinyrt_status_t svc_apps_cover_owner(svc_apps_request_t *r) {
+static tinyrt_status_t svc_apps_cover_owner(svc_apps_request_t *r) {
     tinyrt_package_id_t id;
     if(r->length!=74||!svc_apps_decode_id(r->data,68,&id))return TINYRT_INVALID_ARGUMENT;
     uint32_t offset=svc_apps_get32(r->data+68);uint16_t count=svc_apps_get16(r->data+72);
@@ -209,10 +173,10 @@ tinyrt_status_t svc_apps_cover_owner(svc_apps_request_t *r) {
     memcpy(r->reply+16,c.sha256,32);r->reply_length=(uint16_t)(48+count);return TINYRT_OK;
 }
 
-tinyrt_status_t svc_apps_mobile_begin_owner(svc_apps_request_t *r,svc_apps_mobile_kind_t kind,
+static tinyrt_status_t svc_apps_mobile_begin_owner(svc_apps_request_t *r,svc_apps_mobile_kind_t kind,
     const tinyrt_package_id_t *id,uint32_t bytes) {
     ble_ota_security_status_t sec;ble_ota_security_status_get(&sec);
-    if(!sec.connected||!sec.authenticated||!sec.bonded||svc_apps_installing)return TINYRT_BUSY;
+    if(!sec.connected||!sec.authenticated||!sec.bonded||svc_apps_install_phase() == SVC_APPS_INSTALL_RECEIVING)return TINYRT_BUSY;
     if(kind==SVC_APPS_MOBILE_INSTALL&&!svc_apps_management_owns_ble()&&!svc_apps_receive_remote_only())return TINYRT_BUSY;
     if(kind==SVC_APPS_MOBILE_DELETE&&!svc_apps_management_owns_ble()&&!svc_apps_owns_ble())return TINYRT_BUSY;
     char title[64];snprintf(title,sizeof(title),"%s",id->app_id);
@@ -245,7 +209,7 @@ tinyrt_status_t svc_apps_mobile_begin_owner(svc_apps_request_t *r,svc_apps_mobil
     return e;
 }
 
-tinyrt_status_t svc_apps_mobile_status_owner(svc_apps_request_t *r) {
+static tinyrt_status_t svc_apps_mobile_status_owner(svc_apps_request_t *r) {
     if(r->length!=4||!svc_apps_get32(r->data))return TINYRT_INVALID_ARGUMENT;
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
     svc_apps_mobile_expire(&svc_apps_mobile_policy,atomic_load(&svc_apps_disconnect_epoch),(uint32_t)(esp_timer_get_time()/1000));
@@ -263,7 +227,7 @@ tinyrt_status_t svc_apps_mobile_respond_owner(svc_apps_request_t *r) {
     if(e!=TINYRT_OK||!r->x){if(e==TINYRT_OK)svc_power_wake();return e;}
     if(m.kind==SVC_APPS_MOBILE_DELETE)e=svc_apps_uninstall_owner(&m.app);
     else if(svc_apps_receive_grant_remote()!=ESP_OK)e=TINYRT_BUSY;
-    else {svc_apps_prepared_permissions_known=m.permissions_known;svc_apps_prepared_permissions=m.permissions;svc_apps_prepared.id=m.app;svc_apps_prepared.package_size=m.package_size;svc_apps_remote_prepared=svc_apps_prepared;svc_apps_remote_grant=true;svc_apps_remote_deadline=(uint32_t)(esp_timer_get_time()/1000)+15000u;svc_apps_have_prepared=true;e=TINYRT_OK;}
+    else { svc_apps_install_grant(&m); e=TINYRT_OK; }
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
     if(svc_apps_mobile_policy.request.token==m.token){svc_apps_mobile_policy.request.state=SVC_APPS_MOBILE_DONE;svc_apps_mobile_policy.request.result=e;}
     xSemaphoreGive(svc_apps_lock);
@@ -305,22 +269,15 @@ tinyrt_status_t svc_apps_management_owner(svc_apps_request_t *r) {
     case 0x13:
     case 0x20: {
         bool declared = r->opcode == 0x20;
-        if (svc_apps_installing) return TINYRT_BUSY;
+        if (svc_apps_install_phase() == SVC_APPS_INSTALL_RECEIVING) return TINYRT_BUSY;
         tinyrt_app_info_t candidate={0};
         if (r->length != (declared ? 76u : 72u) || !svc_apps_decode_id(r->data, r->length, &candidate.id)) return TINYRT_INVALID_ARGUMENT;
         candidate.package_size=svc_apps_get32(r->data+68);
         if(candidate.package_size<256 || candidate.package_size>TINYRT_STORE_MAX_PACKAGE_SIZE) return TINYRT_INVALID_ARGUMENT;
-        if(svc_apps_remote_grant) {
-            if(memcmp(&candidate.id,&svc_apps_remote_prepared.id,sizeof(candidate.id)) || candidate.package_size!=svc_apps_remote_prepared.package_size)
-                return TINYRT_CONFLICT;
-            if (declared != svc_apps_prepared_permissions_known ||
-                (declared && svc_apps_get32(r->data+72) != svc_apps_prepared_permissions)) return TINYRT_CONFLICT;
-            svc_apps_prepared=svc_apps_remote_prepared;svc_apps_have_prepared=true;return TINYRT_OK;
-        }
-        if(!svc_apps_owns_ble()||svc_apps_receive_remote_only())return svc_apps_mobile_begin_owner(r,SVC_APPS_MOBILE_INSTALL,&candidate.id,candidate.package_size);
-        svc_apps_prepared_permissions_known=declared;
-        svc_apps_prepared_permissions=declared ? svc_apps_get32(r->data+72) : 0;
-        svc_apps_prepared=candidate;svc_apps_have_prepared=true;return TINYRT_OK;
+        if(svc_apps_install_phase()!=SVC_APPS_INSTALL_GRANTED &&
+           (!svc_apps_owns_ble()||svc_apps_receive_remote_only()))
+            return svc_apps_mobile_begin_owner(r,SVC_APPS_MOBILE_INSTALL,&candidate.id,candidate.package_size);
+        return svc_apps_install_prepare(&candidate,declared,declared ? svc_apps_get32(r->data+72) : 0);
     }
     case 0x14: {
         if (r->length != 68 || !svc_apps_decode_id(r->data, r->length, &id))
@@ -331,7 +288,7 @@ tinyrt_status_t svc_apps_management_owner(svc_apps_request_t *r) {
     case 0x15:
         if (r->length != 68 || !svc_apps_decode_id(r->data, r->length, &id))
             return TINYRT_INVALID_ARGUMENT;
-        if (svc_apps_installing)
+        if (svc_apps_install_phase() == SVC_APPS_INSTALL_RECEIVING)
             return TINYRT_BUSY;
         {
             tinyrt_status_t check = tinyrt_manager_query(svc_apps_manager, &id, &app);
@@ -344,7 +301,7 @@ tinyrt_status_t svc_apps_management_owner(svc_apps_request_t *r) {
             return TINYRT_INVALID_ARGUMENT;
         svc_apps_invalidate_session();
         tinyrt_status_t e = svc_apps_stop_owner();
-        svc_apps_state(e != TINYRT_OK ? SVC_APPS_FAILED : svc_apps_installing ? SVC_APPS_INSTALLING : SVC_APPS_READY, e);
+        svc_apps_state(e != TINYRT_OK ? SVC_APPS_FAILED : (svc_apps_install_phase() == SVC_APPS_INSTALL_RECEIVING) ? SVC_APPS_INSTALLING : SVC_APPS_READY, e);
         return e;
     }
     case 0x17:
@@ -406,18 +363,11 @@ esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id, uint32_t *request_id
     svc_apps_request_t *r = svc_apps_request_new(CMD_UNINSTALL, id, sizeof(*id), false);
     if (!r) return ESP_ERR_NO_MEM;
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
-    if (!svc_apps_snapshot.ready || svc_apps_snapshot.state == SVC_APPS_INSTALLING || svc_apps_uninstall_status.pending) {
+    esp_err_t admissible = svc_apps_uninstall_status.pending ? ESP_ERR_INVALID_STATE : svc_apps_catalog_admit_locked(id);
+    if (admissible != ESP_OK) {
         xSemaphoreGive(svc_apps_lock);
         svc_apps_release(r);
-        return ESP_ERR_INVALID_STATE;
-    }
-    bool listed = false;
-    for (uint32_t i = 0; i < svc_apps_snapshot.count; ++i)
-        if (!memcmp(&svc_apps_snapshot.apps[i].app.id, id, sizeof(*id))) { listed = true; break; }
-    if (!listed) {
-        xSemaphoreGive(svc_apps_lock);
-        svc_apps_release(r);
-        return ESP_ERR_NOT_FOUND;
+        return admissible;
     }
     if (++svc_apps_uninstall_counter == 0) ++svc_apps_uninstall_counter;
     uint32_t token = svc_apps_uninstall_counter;

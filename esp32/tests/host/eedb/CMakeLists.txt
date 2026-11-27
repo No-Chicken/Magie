@@ -1,4 +1,4 @@
-add_executable(eedb_frame_tests test_eedb_frame.c "${REPO}/components/svc/svc_eedb_frame.c")
+add_executable(eedb_frame_tests test_eedb_frame.c "${REPO}/components/svc/devtools/svc_eedb_frame.c")
 target_include_directories(eedb_frame_tests PRIVATE "${REPO}/components/svc")
 if(MSVC)
     target_compile_options(eedb_frame_tests PRIVATE /W4 /WX /utf-8 /UNDEBUG)

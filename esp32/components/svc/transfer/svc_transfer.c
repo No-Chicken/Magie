@@ -1,5 +1,5 @@
 #include "svc_transfer_internal.h"
-#include "svc_apps_internal.h"
+#include "tinyrt_store.h" /* Management wire status codes. */
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_random.h"
@@ -9,7 +9,15 @@
 
 static SemaphoreHandle_t s_lock;
 static const ble_ota_sink_t *s_sinks[BLE_OTA_TARGET_COUNT], *s_sink;
-static bool s_open, s_finished, s_failed;
+static enum { CLOSED, OPENING, OPEN, CLOSE_REQUESTED, STOPPING } s_window;
+static bool s_finished, s_failed;
+typedef struct {
+    svc_transfer_channel_t channel;
+    bool mutation;
+} management_call_t;
+/* 指向调用方仍在栈上的请求，只在仲裁锁内访问。清除指针使迟到的回复失效。 */
+static const management_call_t *s_management;
+static _Atomic(const svc_transfer_management_ops_t *) s_manager;
 static uint8_t s_target;
 static uint32_t s_session, s_ble_session, s_offset, s_total, s_last_offset, s_last_size, s_last_crc;
 static atomic_bool s_busy;
@@ -19,8 +27,17 @@ static atomic_int s_channel = SVC_TRANSFER_BLE;
 
 svc_transfer_channel_t svc_transfer_channel(void) { return atomic_load(&s_channel); }
 bool svc_transfer_usb_owned(void) {return atomic_load(&s_busy) && svc_transfer_channel()==SVC_TRANSFER_USB;}
+void svc_transfer_register_management(const svc_transfer_management_ops_t *permanent)
+{
+    atomic_store(&s_manager,permanent);
+}
+static void invalidate_management(void)
+{
+    const svc_transfer_management_ops_t *ops=atomic_load(&s_manager);
+    if (ops) ops->invalidate();
+}
 static bool owns(svc_transfer_channel_t channel, uint32_t session)
-{ return s_open && s_sink && session && session==s_session && channel==atomic_load(&s_channel); }
+{ return s_window==OPEN && s_sink && session && session==s_session && channel==atomic_load(&s_channel); }
 
 esp_err_t svc_transfer_begin(svc_transfer_channel_t channel, uint8_t target,
                              uint32_t total, uint32_t *session)
@@ -32,7 +49,7 @@ esp_err_t svc_transfer_begin(svc_transfer_channel_t channel, uint8_t target,
     if (!s_lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if (!s_open) goto done;
+    if (s_window!=OPEN || (s_management && s_management->mutation)) goto done;
     if (s_reserved && channel!=atomic_load(&s_channel)) goto done;
     if (s_sink && !(s_finished && s_target==BLE_OTA_TARGET_ASSET && target==s_target && channel==atomic_load(&s_channel))) goto done;
     if (target>=BLE_OTA_TARGET_COUNT || !s_sinks[target]) {err=ESP_ERR_NOT_SUPPORTED;goto done;}
@@ -40,7 +57,7 @@ esp_err_t svc_transfer_begin(svc_transfer_channel_t channel, uint8_t target,
     atomic_store(&s_channel,channel);
     atomic_store(&s_busy,true);
     err=sink->begin(sink->ctx,total);
-    if (err!=ESP_OK) {atomic_store(&s_busy,s_sink!=NULL);goto done;}
+    if (err!=ESP_OK) {atomic_store(&s_busy,s_sink!=NULL || s_reserved);goto done;}
     if(channel==SVC_TRANSFER_USB) ble_ota_pause_advertising(true);
     s_sink=sink;s_target=target;s_total=total;s_offset=s_last_size=0;s_finished=s_failed=false;
     uint32_t next;
@@ -53,21 +70,34 @@ done:
 uint16_t svc_transfer_management(svc_transfer_channel_t channel,uint8_t op,
     const uint8_t *data,uint16_t length,uint8_t *reply,uint16_t *reply_length)
 {
-    if(!s_lock) {*reply_length=0;return TINYRT_BUSY;}
+    if (!reply_length) return TINYRT_INVALID_ARGUMENT;
+    const svc_transfer_management_ops_t *ops=atomic_load(&s_manager);
+    if(!ops || !s_lock) {*reply_length=0;return TINYRT_BUSY;}
     xSemaphoreTake(s_lock,portMAX_DELAY);
-    uint16_t result=TINYRT_BUSY;
-    bool prepare=op==0x13 || op==0x20;
-    bool mutation=prepare || (op>=0x14 && op<=0x16);
-    if(!s_open || (mutation && (!s_sinks[BLE_OTA_TARGET_PACKAGE] ||
+    management_call_t call={channel,ops->mutates(op)};
+    if(s_window!=OPEN || s_management || (call.mutation && (!s_sinks[BLE_OTA_TARGET_PACKAGE] ||
         ((s_sink || s_reserved) && channel!=atomic_load(&s_channel))))) {
         *reply_length=0;
-    } else {
-        result=svc_apps_management((void *)1,op,data,length,reply,reply_length);
-        if(prepare && result==TINYRT_OK && svc_apps_owns_ble()) {
-            s_reserved=true;s_reservation_until=esp_timer_get_time()+45000000;
-            atomic_store(&s_channel,channel);atomic_store(&s_busy,true);
-            if(channel==SVC_TRANSFER_USB) ble_ota_pause_advertising(true);
-        }
+        xSemaphoreGive(s_lock);
+        return TINYRT_BUSY;
+    }
+    s_management=&call;
+    uint32_t epoch=ops->epoch();
+    xSemaphoreGive(s_lock);
+    bool reserve=false;
+    uint16_t result=ops->request(epoch,op,data,length,reply,reply_length,&reserve);
+    xSemaphoreTake(s_lock,portMAX_DELAY);
+    if(s_management!=&call || epoch!=ops->epoch()) {
+        if(s_management==&call) s_management=NULL;
+        *reply_length=0;
+        xSemaphoreGive(s_lock);
+        return TINYRT_BUSY;
+    }
+    s_management=NULL;
+    if(reserve && result==TINYRT_OK) {
+        s_reserved=true;s_reservation_until=esp_timer_get_time()+45000000;
+        atomic_store(&s_channel,channel);atomic_store(&s_busy,true);
+        if(channel==SVC_TRANSFER_USB) ble_ota_pause_advertising(true);
     }
     xSemaphoreGive(s_lock);return result;
 }
@@ -128,7 +158,7 @@ esp_err_t svc_transfer_erase(svc_transfer_channel_t channel, uint8_t target)
     if (!s_lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if (s_open && !s_sink && !s_reserved) {
+    if (s_window==OPEN && !s_sink && !s_reserved && !(s_management && s_management->mutation)) {
         const ble_ota_sink_t *sink=target<BLE_OTA_TARGET_COUNT?s_sinks[target]:NULL;
         atomic_store(&s_channel,channel);
         err=sink && sink->erase_all?sink->erase_all(sink->ctx):ESP_ERR_NOT_SUPPORTED;
@@ -151,7 +181,7 @@ static ble_ota_sink_t s_wrapped[BLE_OTA_TARGET_COUNT];
 /* PREPARE 只短暂占用元数据；未开始传输时断连/超时恢复双通道待命。 */
 static void release_reservation(void)
 {
-    svc_apps_sink_abort(NULL);
+    invalidate_management();
     s_reserved=false;atomic_store(&s_busy,false);
     ble_ota_pause_advertising(false);
 }
@@ -166,8 +196,14 @@ void svc_transfer_disconnected(svc_transfer_channel_t channel)
 {
     if(!s_lock) return;
     xSemaphoreTake(s_lock,portMAX_DELAY);
+    bool cancelled=false;
+    if(s_management && s_management->channel==channel) {
+        cancelled=s_management->mutation;
+        s_management=NULL;
+    }
     if(s_reserved && !s_sink && channel==atomic_load(&s_channel)) release_reservation();
-    else if(channel==SVC_TRANSFER_BLE && !svc_transfer_usb_owned()) svc_apps_sink_abort(NULL);
+    else if(cancelled || (channel==SVC_TRANSFER_BLE && !svc_transfer_usb_owned() &&
+        !(s_management && s_management->mutation && s_management->channel==SVC_TRANSFER_USB))) invalidate_management();
     xSemaphoreGive(s_lock);
 }
 
@@ -175,8 +211,12 @@ esp_err_t svc_transfer_close_idle(void)
 {
     if(!s_lock) return ESP_OK;
     xSemaphoreTake(s_lock,portMAX_DELAY);
-    esp_err_t err=atomic_load(&s_busy)?ESP_ERR_INVALID_STATE:ESP_OK;
-    if(err==ESP_OK) s_open=false; /* 先阻止新 START，再由所属服务关闭适配器。 */
+    esp_err_t err=(s_window==OPENING || s_window==STOPPING || atomic_load(&s_busy) ||
+        (s_management && s_management->mutation))?ESP_ERR_INVALID_STATE:ESP_OK;
+    if(err==ESP_OK && s_window==OPEN) {
+        s_management=NULL;
+        s_window=CLOSE_REQUESTED;
+    }
     xSemaphoreGive(s_lock);return err;
 }
 
@@ -186,10 +226,10 @@ esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT])
     if (!s_lock) s_lock=xSemaphoreCreateMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
     xSemaphoreTake(s_lock,portMAX_DELAY);
-    if (s_open) {xSemaphoreGive(s_lock);return ESP_ERR_INVALID_STATE;}
+    if (s_window!=CLOSED) {xSemaphoreGive(s_lock);return ESP_ERR_INVALID_STATE;}
     for(unsigned i=0;i<BLE_OTA_TARGET_COUNT;i++) s_sinks[i]=sinks[i];
     atomic_store(&s_busy,false);
-    s_open=true;s_sink=NULL;s_ble_session=0;s_finished=s_failed=s_reserved=false;
+    s_window=OPENING;s_sink=NULL;s_ble_session=0;s_finished=s_failed=s_reserved=false;
     atomic_store(&s_channel,SVC_TRANSFER_BLE);
     const ble_ota_sink_t *wrapped[BLE_OTA_TARGET_COUNT]={0};
     for (unsigned i=0;i<BLE_OTA_TARGET_COUNT;i++) if (sinks[i]) {
@@ -198,18 +238,36 @@ esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT])
         wrapped[i]=&s_wrapped[i];
     }
     xSemaphoreGive(s_lock);
-    return ble_ota_start(wrapped);
+    esp_err_t err=ble_ota_start(wrapped);
+    xSemaphoreTake(s_lock,portMAX_DELAY);
+    s_window=err==ESP_OK?OPEN:CLOSED;
+    xSemaphoreGive(s_lock);
+    return err;
 }
 
 esp_err_t svc_transfer_close(void)
 {
     /* BLE stop 会回调 abort，必须在操作锁外等待。 */
-    esp_err_t err=ble_ota_stop();
-    if (err!=ESP_OK || !s_lock) return err;
+    if (!s_lock) return ble_ota_stop();
     xSemaphoreTake(s_lock,portMAX_DELAY);
+    if (s_window==OPENING || s_window==STOPPING) {
+        xSemaphoreGive(s_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_window=STOPPING;
+    s_management=NULL;
+    if(s_sinks[BLE_OTA_TARGET_PACKAGE]) invalidate_management();
+    xSemaphoreGive(s_lock);
+    esp_err_t err=ble_ota_stop();
+    xSemaphoreTake(s_lock,portMAX_DELAY);
+    if (err!=ESP_OK) {
+        s_window=CLOSE_REQUESTED;
+        xSemaphoreGive(s_lock);
+        return err;
+    }
     if (s_sink && !s_finished && !s_failed) s_sink->abort(s_sink->ctx);
     atomic_store(&s_busy,false);
-    s_sink=NULL;s_open=false;s_ble_session=0;
+    s_sink=NULL;s_reserved=false;s_window=CLOSED;s_ble_session=0;
     for(unsigned i=0;i<BLE_OTA_TARGET_COUNT;i++) s_sinks[i]=NULL;
     xSemaphoreGive(s_lock);return ESP_OK;
 }
@@ -218,9 +276,12 @@ void svc_transfer_reset(void)
 {
     if(!s_lock) return;
     xSemaphoreTake(s_lock,portMAX_DELAY);
+    s_management=NULL;
     if(s_sink && !s_finished && !s_failed) s_sink->abort(s_sink->ctx);
+    else if(s_sinks[BLE_OTA_TARGET_PACKAGE]) invalidate_management();
+    if(s_window==CLOSE_REQUESTED) s_window=OPEN; /* 接收窗口关闭后仍由应用大厅持有。 */
     s_sink=NULL;s_reserved=s_finished=s_failed=false;s_ble_session=0;
     atomic_store(&s_busy,false);
-    xSemaphoreGive(s_lock);
     ble_ota_pause_advertising(false);
+    xSemaphoreGive(s_lock);
 }

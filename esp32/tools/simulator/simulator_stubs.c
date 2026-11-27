@@ -193,9 +193,9 @@ esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y)
 { (void)session; (void)kind; (void)x; (void)y; return ESP_ERR_INVALID_STATE; }
 esp_err_t svc_apps_frame_get(uint32_t session, uint32_t after, tinyrt_frame_t *out, uint32_t *sequence)
 { (void)session; (void)after; (void)out; (void)sequence; return ESP_ERR_NOT_FOUND; }
-esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease)
+esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,svc_apps_frame_lease_t *lease)
 { (void)session; (void)after; (void)lease; return ESP_ERR_NOT_FOUND; }
-esp_err_t app_frame_release(app_frame_lease_t *lease)
+esp_err_t svc_apps_frame_release(svc_apps_frame_lease_t *lease)
 { (void)lease; return ESP_ERR_INVALID_STATE; }
 void app_frame_notification_clear(void){}
 esp_err_t svc_apps_pairing_open(void)

@@ -25,7 +25,7 @@ void svc_ota_wire_reset(svc_ota_wire_t *w) {
     w->error=ESP_OK;
 }
 void svc_ota_wire_expire(svc_ota_wire_t *w) {
-    if (w->state==1 && esp_timer_get_time()-w->last_request>45000000) {
+    if (w->state==1 && esp_timer_get_time()-w->last_request>OTA_TRANSFER_IDLE_US) {
         svc_transfer_abort(w->channel,w->session);
         svc_ota_transport_connected(w->channel,false);
         w->state=3;

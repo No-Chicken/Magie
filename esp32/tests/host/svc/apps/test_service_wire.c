@@ -3,6 +3,12 @@
 #include "svc_apps_recovery.h"
 #include "esp_timer.h"
 #include "svc_apps_state.h"
+#include "svc_apps_install.h"
+static svc_apps_install_phase_t install_phase;
+svc_apps_install_phase_t svc_apps_install_phase(void){return install_phase;}
+void svc_apps_install_grant(const svc_apps_mobile_request_t *m){(void)m;}
+tinyrt_status_t svc_apps_install_prepare(const tinyrt_app_info_t *app,bool declared,uint32_t mask){(void)app;(void)declared;(void)mask;return TINYRT_OK;}
+esp_err_t svc_apps_catalog_admit_locked(const tinyrt_package_id_t *id){(void)id;return ESP_ERR_NOT_FOUND;}
 #include "tinyrt_manager.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,7 +124,7 @@ int main(void){
  r=request(0x1a,true);r->data[1]=1;CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT);
  r=request(0x1a,true);r->length=69;CHECK(svc_apps_management_owner(r)==TINYRT_INVALID_ARGUMENT);
  r=request(0x1a,true);r->data[38]^=1;CHECK(svc_apps_management_owner(r)==TINYRT_NOT_FOUND&&r->reply_length==0);
- svc_apps_installing=true;unsigned before=list_calls;r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==TINYRT_BUSY);CHECK(list_calls==before);svc_apps_installing=false;
+ install_phase=SVC_APPS_INSTALL_RECEIVING;unsigned before=list_calls;r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==TINYRT_BUSY);CHECK(list_calls==before);install_phase=SVC_APPS_INSTALL_IDLE;
  query_status=TINYRT_VERIFY_FAILED;r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==query_status);CHECK(list_calls==before);query_status=TINYRT_OK;
  list_status=TINYRT_IO_ERROR;r=request(0x1a,true);CHECK(svc_apps_management_owner(r)==list_status);list_status=TINYRT_OK;
  r=request(0x1b,false);CHECK(svc_apps_management_owner(r)==TINYRT_OK);CHECK(r->reply_length==136&&r->reply[0]==1&&r->reply[2]==1&&svc_apps_get32(r->reply+4)==1);

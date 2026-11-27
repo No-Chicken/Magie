@@ -1,5 +1,5 @@
 #include "svc_ota_wire.h"
-#include "svc_apps_internal.h"
+#include "svc_apps_receiver.h"
 #include "svc_transfer_internal.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"

@@ -14,7 +14,7 @@ inherited unchanged; see ble_ota_proto.py.
 
 On the wire this sends a 64-byte envelope ahead of the bank, because START has
 nowhere to put a name or a kind. The envelope's layout must match the EENV block
-in components/svc/svc_assets.c byte for byte.
+in components/svc/transfer/svc_assets.c byte for byte.
 
 Requires the `bleak` package, which needs a Python other than ESP-IDF's --
 the Espressif venv has PIL and esptool but no bleak, so encoding and pushing are
@@ -58,7 +58,7 @@ from bleak import BleakClient
 from ble_ota_proto import (CTRL_UUID, DEFAULT_CHUNK, TARGET_ASSET, AckWaiter,
                            erase, fit_chunk, pair_for_transfer, resolve_address, scan, transfer)
 
-# --- 必须与 components/svc/svc_assets.c 的 EENV 块逐字节一致 ---
+# --- 必须与 components/svc/transfer/svc_assets.c 的 EENV 块逐字节一致 ---
 #
 #   offset  0   magic   u32 = "EENV"
 #           4   kind    u8    1 = 静态图, 2 = 动画

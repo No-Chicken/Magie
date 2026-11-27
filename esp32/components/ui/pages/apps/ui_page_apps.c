@@ -161,13 +161,13 @@ static void frame_tick(lv_timer_t *timer)
         }
     }
     lv_obj_add_flag(v->message,LV_OBJ_FLAG_HIDDEN);
-    app_frame_lease_t lease = {0};
+    svc_apps_frame_lease_t lease = {0};
     if (svc_apps_frame_acquire(v->session, v->sequence, &lease) == ESP_OK) {
         int64_t draw_started=app_perf_now();
         draw_frame(v,lease.frame,lease.font);
         app_perf_sample(APP_PERF_DRAW,draw_started,0);
         v->sequence = lease.sequence;
-        (void)app_frame_release(&lease);
+        (void)svc_apps_frame_release(&lease);
         lv_obj_add_flag(v->message, LV_OBJ_FLAG_HIDDEN);
     }
 }

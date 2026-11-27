@@ -26,6 +26,8 @@ static int closer(void *unused) {(void)unused;atomic_store(&closer_started,true)
 int main(void) {
  CHECK(svc_ota_mark_valid()==ESP_OK);CHECK(snapshot_lock!=NULL);
  uint32_t id=open_session(SVC_TRANSFER_USB,8),other=0;
+ uint8_t unavailable_reply[4];uint16_t unavailable_size=sizeof(unavailable_reply);
+ CHECK(svc_transfer_management(SVC_TRANSFER_BLE,0x10,NULL,0,unavailable_reply,&unavailable_size)==TINYRT_BUSY && !unavailable_size);
  svc_ota_status_t status;
  CHECK(svc_ota_session_fail(SVC_TRANSFER_BLE,id,ESP_ERR_TIMEOUT)==ESP_ERR_INVALID_STATE);
  CHECK(svc_ota_session_fail(SVC_TRANSFER_USB,id+1,ESP_ERR_TIMEOUT)==ESP_ERR_INVALID_STATE);
@@ -119,6 +121,8 @@ int main(void) {
  CHECK(svc_ota_disable()==ESP_OK);
  extern bool test_apps_owned,test_management_ok;
  extern unsigned test_prepare_aborts;
+ extern void fake_register_management(void);
+ fake_register_management();
  test_apps_owned=test_management_ok=true;
  const ble_ota_sink_t pkg={.begin=package_begin,.write=package_write,.finish=package_finish,.abort=package_abort};
  const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT]={[BLE_OTA_TARGET_PACKAGE]=&pkg};

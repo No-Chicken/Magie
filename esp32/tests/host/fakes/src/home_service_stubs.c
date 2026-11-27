@@ -157,17 +157,29 @@ esp_err_t svc_apps_touch(uint32_t session,int32_t x,int32_t y){(void)x;(void)y;i
 esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after,tinyrt_frame_t*out,uint32_t*sequence){if(session!=sim_apps.session||sim_apps.state!=SVC_APPS_RUNNING||after==sim_sequence)return ESP_ERR_NOT_FOUND;if(have_override){*out=sim_override;*sequence=sim_sequence;return ESP_OK;}memset(out,0,sizeof(*out));out->count=4;out->commands[0]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_CLEAR,.rgb=0x102a43};out->commands[1]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_RECT,.x=40,.y=130,.w=386,.h=200,.rgb=0x176b87};out->commands[2]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_TEXT,.x=75,.y=80,.rgb=0xffffff};strcpy(out->commands[2].text,"COUNTER");out->commands[3]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_TEXT,.x=220,.y=210,.rgb=0xffffff};snprintf(out->commands[3].text,64,"%u",sim_counter);*sequence=sim_sequence;return ESP_OK;}
 esp_err_t svc_apps_pairing_open(void){return ESP_OK;}
 static tinyrt_frame_t sim_borrowed_frame;
-static bool sim_borrowed;
-esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *lease){
-    if(sim_borrowed)abort();
+static svc_apps_frame_lease_t sim_borrowed;
+static uint32_t sim_frame_token;
+esp_err_t svc_apps_frame_acquire(uint32_t session,uint32_t after,svc_apps_frame_lease_t *lease){
+    if(!lease)return ESP_ERR_INVALID_ARG;
+    if(session!=sim_apps.session)return ESP_ERR_NOT_FOUND;
+    if(sim_borrowed.frame)return ESP_ERR_INVALID_STATE;
     uint32_t sequence;
     esp_err_t result=svc_apps_frame_get(session,after,&sim_borrowed_frame,&sequence);
-    if(result==ESP_OK){sim_borrowed=true;*lease=(app_frame_lease_t){&sim_borrowed_frame,session,sequence,1,NULL};}
+    if(result==ESP_OK){
+        if(++sim_frame_token==0)++sim_frame_token;
+        sim_borrowed=(svc_apps_frame_lease_t){.frame=&sim_borrowed_frame,.session=session,
+                                               .sequence=sequence,.token=sim_frame_token};
+        *lease=sim_borrowed;
+    }
     return result;
 }
-esp_err_t app_frame_release(app_frame_lease_t *lease){
-    if(!sim_borrowed||lease->frame!=&sim_borrowed_frame)abort();
-    sim_borrowed=false;memset(lease,0,sizeof(*lease));return ESP_OK;
+esp_err_t svc_apps_frame_release(svc_apps_frame_lease_t *lease){
+    if(!lease)return ESP_ERR_INVALID_ARG;
+    if(!sim_borrowed.frame||lease->frame!=sim_borrowed.frame||lease->session!=sim_borrowed.session||
+       lease->sequence!=sim_borrowed.sequence||lease->token!=sim_borrowed.token)return ESP_ERR_INVALID_STATE;
+    sim_borrowed=(svc_apps_frame_lease_t){0};
+    *lease=(svc_apps_frame_lease_t){0};
+    return ESP_OK;
 }
 void app_frame_notification_clear(void){}
 esp_err_t svc_apps_connection_get(svc_apps_connection_t*out){*out=sim_connection;return ESP_OK;}

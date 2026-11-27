@@ -1,7 +1,21 @@
 #include "svc_apps_state.h"
 #include "app_frame.h"
 esp_err_t app_frame_get(uint32_t s,uint32_t after,tinyrt_frame_t*out,uint32_t*seq){(void)s;(void)after;(void)out;(void)seq;return ESP_ERR_NOT_FOUND;}
-esp_err_t app_frame_acquire(uint32_t s,uint32_t after,app_frame_lease_t*l){(void)s;(void)after;(void)l;return ESP_ERR_NOT_FOUND;}
+app_frame_lease_t fake_published_frame;
+esp_err_t app_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *out) {
+    if (!fake_published_frame.frame || session!=fake_published_frame.session ||
+        after==fake_published_frame.sequence) return ESP_ERR_NOT_FOUND;
+    *out=fake_published_frame;
+    return ESP_OK;
+}
+esp_err_t app_frame_release(app_frame_lease_t *lease) {
+    if (!fake_published_frame.frame || lease->frame!=fake_published_frame.frame ||
+        lease->session!=fake_published_frame.session || lease->sequence!=fake_published_frame.sequence ||
+        lease->token!=fake_published_frame.token) return ESP_ERR_INVALID_STATE;
+    fake_published_frame=(app_frame_lease_t){0};
+    *lease=(app_frame_lease_t){0};
+    return ESP_OK;
+}
 
 void svc_apps_device_reset(void) {}
 bool fake_mic_guest_allowed;

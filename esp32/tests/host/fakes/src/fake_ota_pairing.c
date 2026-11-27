@@ -1,6 +1,6 @@
 #include "fake_ota_pairing.h"
 #include "svc_assets_internal.h"
-#include "svc_apps_internal.h"
+#include "svc_apps_receiver.h"
 #include "svc_ota_transport.h"
 bool enabled,app_owns;
 unsigned opens,closes,pairs,usb_opens;

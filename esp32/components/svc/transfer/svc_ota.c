@@ -2,7 +2,7 @@
 #include "svc_ota_transport.h"
 #include "svc_transfer_internal.h"
 #include "svc_assets_internal.h"
-#include "svc_apps_internal.h"
+#include "svc_apps_receiver.h"
 #include "svc_apps.h"
 #include "ble_ota.h"
 #include "esp_log.h"

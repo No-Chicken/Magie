@@ -11,17 +11,17 @@ static const char *TAG = "svc_apps";
 
 /* 缓存、UI 与队列分别持有引用；lock 只保护缓存元数据，释放放在锁外。 */
 enum { COVER_CACHE_LIMIT = 6, COVER_CACHE_MAX_BYTES = 400 * 1024 };
-svc_apps_cover_t *svc_apps_cover_cache[COVER_CACHE_LIMIT];
-unsigned svc_apps_cover_cache_count;
-uint32_t svc_apps_cover_cache_bytes;
+static svc_apps_cover_t *svc_apps_cover_cache[COVER_CACHE_LIMIT];
+static unsigned svc_apps_cover_cache_count;
+static uint32_t svc_apps_cover_cache_bytes;
 
-bool svc_apps_cover_identity_equal(const tinyrt_package_id_t *a, const tinyrt_package_id_t *b) {
+static bool svc_apps_cover_identity_equal(const tinyrt_package_id_t *a, const tinyrt_package_id_t *b) {
     return a->version == b->version &&
            strncmp(a->app_id, b->app_id, sizeof(a->app_id)) == 0 &&
            memcmp(a->sha256, b->sha256, sizeof(a->sha256)) == 0;
 }
 
-svc_apps_cover_t *svc_apps_cover_cache_remove_locked(unsigned index) {
+static svc_apps_cover_t *svc_apps_cover_cache_remove_locked(unsigned index) {
     svc_apps_cover_t *c = svc_apps_cover_cache[index];
     svc_apps_cover_cache_bytes -= c->bytes;
     --svc_apps_cover_cache_count;
@@ -30,7 +30,7 @@ svc_apps_cover_t *svc_apps_cover_cache_remove_locked(unsigned index) {
     return c;
 }
 
-svc_apps_cover_t *svc_apps_cover_cache_get(const tinyrt_package_id_t *id, uint16_t edge) {
+static svc_apps_cover_t *svc_apps_cover_cache_get(const tinyrt_package_id_t *id, uint16_t edge) {
     svc_apps_cover_t *found = NULL;
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
     for (unsigned i = 0; i < svc_apps_cover_cache_count; ++i) {
@@ -46,7 +46,7 @@ svc_apps_cover_t *svc_apps_cover_cache_get(const tinyrt_package_id_t *id, uint16
     return found;
 }
 
-void svc_apps_cover_cache_store(svc_apps_cover_t *c) {
+static void svc_apps_cover_cache_store(svc_apps_cover_t *c) {
     if (c->result != TINYRT_OK || c->bytes > COVER_CACHE_MAX_BYTES) return;
     svc_apps_cover_t *removed[COVER_CACHE_LIMIT];
     unsigned count = 0;

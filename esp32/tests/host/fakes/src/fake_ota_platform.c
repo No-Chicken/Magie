@@ -1,7 +1,8 @@
 #include "fake_ota.h"
 #include "esp_ota_ops.h"
 #include "svc_apps.h"
-#include "svc_apps_internal.h"
+#include "svc_apps_receiver.h"
+#include "svc_transfer_internal.h"
 #include "svc_assets_internal.h"
 #include "esp_system.h"
 #include "esp_crc.h"
@@ -55,7 +56,14 @@ void ble_ota_pause_advertising(bool paused) {(void)paused;}
 #endif
 bool test_management_ok;
 unsigned test_prepare_aborts;
-uint16_t svc_apps_management(void *ctx,uint8_t op,const uint8_t *data,uint16_t length,uint8_t *reply,uint16_t *size) {
- (void)ctx;(void)op;(void)data;(void)length;(void)reply;*size=0;return test_management_ok?TINYRT_OK:TINYRT_BUSY;
+static uint32_t management_epoch(void) {return test_prepare_aborts;}
+static void invalidate(void) {test_prepare_aborts++;}
+static bool mutates(uint8_t op) {return op==0x20 || op==0x13;}
+static uint16_t request(uint32_t epoch,uint8_t op,const uint8_t *data,uint16_t length,uint8_t *reply,uint16_t *size,bool *reserve) {
+ (void)epoch;(void)data;(void)length;(void)reply;*size=0;*reserve=mutates(op) && svc_apps_owns_ble();
+ return test_management_ok?TINYRT_OK:TINYRT_BUSY;
 }
-void svc_apps_sink_abort(void *ctx) {(void)ctx;test_prepare_aborts++;}
+void fake_register_management(void) {
+ static const svc_transfer_management_ops_t ops={management_epoch,invalidate,mutates,request};
+ svc_transfer_register_management(&ops);
+}

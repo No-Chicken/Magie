@@ -3,18 +3,45 @@
 # BSP、NVS、BLE 和升级接口仅供实现使用，放在 PRIV_REQUIRES。
 # app_bridge 用于广播设置和素材变化，不依赖 svc，依赖方向无环。
 idf_component_register(
-    SRCS "svc_crashlog.c" "svc_eedb.c" "svc_eedb_frame.c" "svc_settings.c" "svc_power.c" "svc_time.c" "svc_ota.c" "svc_assets.c" "svc_apps.c" "svc_apps_init.c" "svc_apps_state.c" "svc_apps_session.c" "svc_apps_mgmt.c" "svc_apps_cover.c" "svc_apps_transport.c" "svc_apps_receive.c" "svc_apps_recovery.c"
-         "svc_apps_imu.c" "svc_apps_device.c" "svc_apps_audio.c" "svc_audio_session.c" "svc_apps_mic.c" "svc_apps_runtime_profile.c" "svc_apps_wire.c"
-         "svc_transfer.c" "svc_ota_usb.c" "svc_ota_wire.c" "svc_device_info.c" "svc_power_mode.c" "svc_accessory.c"
-         "svc_hwtest.c"
+    SRCS
+        "devtools/svc_crashlog.c"
+        "devtools/svc_eedb.c"
+        "devtools/svc_eedb_frame.c"
+        "system/svc_settings.c"
+        "system/svc_power.c"
+        "system/svc_time.c"
+        "transfer/svc_ota.c"
+        "transfer/svc_assets.c"
+        "apps/svc_apps.c"
+        "apps/svc_apps_init.c"
+        "apps/svc_apps_install.c"
+        "apps/svc_apps_state.c"
+        "apps/svc_apps_session.c"
+        "apps/svc_apps_mgmt.c"
+        "apps/svc_apps_cover.c"
+        "apps/svc_apps_transport.c"
+        "apps/svc_apps_receive.c"
+        "apps/svc_apps_recovery.c"
+        "apps/svc_apps_imu.c"
+        "apps/svc_apps_device.c"
+        "audio/svc_apps_audio.c"
+        "audio/svc_audio_session.c"
+        "audio/svc_apps_mic.c"
+        "apps/svc_apps_runtime_profile.c"
+        "apps/svc_apps_wire.c"
+        "transfer/svc_transfer.c"
+        "transfer/svc_ota_usb.c"
+        "transfer/svc_ota_wire.c"
+        "system/svc_device_info.c"
+        "system/svc_power_mode.c"
+        "system/svc_accessory.c"
+        "devtools/svc_hwtest.c"
     INCLUDE_DIRS "include"
-    # "." 是给 svc_assets_internal.h 的：sink 只在 svc 内部从 svc_assets 传到
-    # svc_ota，不进公开的 include/。
-    PRIV_INCLUDE_DIRS "."
+    PRIV_INCLUDE_DIRS "private"
     REQUIRES asset_store tinyrt_core
     # acc_proto 只给 svc_accessory 用；它不得依赖 svc_transfer、OTA、设置与管理协议。
     PRIV_REQUIRES acc_proto bsp_magie nvs_flash esp_timer esp_hw_support
-                  ble_ota app_update esp_system esp_partition app_bridge tinyrt_port pthread esp_driver_usb_serial_jtag vfs
+                  ble_ota app_update esp_system esp_partition app_bridge tinyrt_port tinyrt_wamr pthread esp_driver_usb_serial_jtag vfs
                   esp_app_format mbedtls)
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)

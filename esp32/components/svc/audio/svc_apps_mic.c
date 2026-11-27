@@ -1,4 +1,5 @@
 #include "svc_apps_mic_internal.h"
+#include "svc_mic_record.h"
 #include "svc_audio_session.h"
 #include "tinyrt_mic_features.h"
 #include "bsp_audio.h"

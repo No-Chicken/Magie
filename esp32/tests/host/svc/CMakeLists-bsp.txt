@@ -11,13 +11,13 @@ add_test(NAME frame_spiram_allocation COMMAND test_frame_alloc success)
 add_test(NAME frame_spiram_failure COMMAND test_frame_alloc alloc-fail)
 add_test(NAME frame_mutex_cleanup COMMAND test_frame_alloc mutex-fail)
 add_executable(test_audio_lifecycle "${REPO}/tests/host/svc/test_audio_lifecycle.c"
- "${REPO}/components/svc/svc_apps_audio.c" "${REPO}/components/svc/svc_audio_session.c")
-target_include_directories(test_audio_lifecycle PRIVATE "${REPO}/tests/host/fakes/include" "${REPO}/components/bsp_magie/include" "${REPO}/components/svc/include" "${REPO}/components/svc" "${REPO}/tinyrt/runtime/include")
+ "${REPO}/components/svc/audio/svc_apps_audio.c" "${REPO}/components/svc/audio/svc_audio_session.c")
+target_include_directories(test_audio_lifecycle PRIVATE "${REPO}/tests/host/fakes/include" "${REPO}/components/bsp_magie/include" "${REPO}/components/svc/include" "${REPO}/components/svc/private" "${REPO}/tinyrt/runtime/include")
 add_test(NAME audio_stop_releases_hardware COMMAND test_audio_lifecycle)
-add_executable(test_apps_mic "${REPO}/tests/host/svc/test_apps_mic.c" "${REPO}/components/svc/svc_apps_mic.c"
+add_executable(test_apps_mic "${REPO}/tests/host/svc/test_apps_mic.c" "${REPO}/components/svc/audio/svc_apps_mic.c"
  "${REPO}/tinyrt/runtime/audio/tinyrt_mic_features.c")
 target_include_directories(test_apps_mic PRIVATE "${REPO}/tests/host/fakes/include" "${REPO}/components/bsp_magie/include"
- "${REPO}/components/svc/include" "${REPO}/components/svc" "${REPO}/tinyrt/runtime/audio")
+ "${REPO}/components/svc/include" "${REPO}/components/svc/private" "${REPO}/tinyrt/runtime/audio")
 target_compile_definitions(test_apps_mic PRIVATE CONFIG_MAGIE_EEDB=1 CONFIG_TINYRT_PERFORMANCE=1)
 if(UNIX)
  target_link_libraries(test_apps_mic PRIVATE m)

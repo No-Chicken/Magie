@@ -57,6 +57,8 @@ Kconfig 板型选择 · sdkconfig.defaults.<target> · partitions/*.csv
 
 Wi-Fi 驱动和 HTTP 客户端由 `tinyrt_port` 私有引用。`svc` 通过轻应用宿主回调接入。ESP-IDF 6.1 的 `esp_libc` 在启用 lwIP 时会统一导出系统 socket 头文件，因此其他组件的编译命令里也可能出现 lwIP 头文件路径。
 
+`svc` 是一个 IDF 组件。组件外只使用 `include/`。`apps/` 负责 TinyRT 的运行、安装与应用状态，`audio/` 中的 `svc_audio_session` 仲裁共用的 codec，`svc_apps_audio` 和 `svc_apps_mic` 分别负责播放和采集。`transfer/` 仲裁 BLE 与 USB 的接收权，并把数据交给目标的写入接口。`system/` 管理设备服务，`devtools/` 放置调试与硬件测试代码。各模块的本地头随实现存放，仅跨模块使用的接口放在 `private/`。组件根的 `svc_eedb_frame.h` 供 SDK 对照调试协议。
+
 | 层 | 可以调用的 BSP | 说明 |
 |---|---|---|
 | `main` | init 类（`bsp_display_start()` 等） | 只有它知道开机顺序 |

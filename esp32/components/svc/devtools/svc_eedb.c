@@ -9,7 +9,7 @@
 #include "sdkconfig.h"
 #if CONFIG_MAGIE_EEDB
 #include "svc_eedb.h"
-#include "svc_eedb_frame.h"
+#include "../svc_eedb_frame.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +30,7 @@
 #include "freertos/task.h"
 #include "svc_accessory.h"
 #include "svc_apps.h"
-#include "svc_apps_mic_internal.h"
+#include "svc_mic_record.h"
 #include "svc_crashlog.h"
 #include "esp_mac.h"
 #include "svc_ota_transport.h"

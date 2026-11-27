@@ -10,6 +10,7 @@
 #include "bsp_haptic.h"
 #include "svc_apps_recovery.h"
 #include "tinyrt_port.h"
+#include "tinyrt_esp_execution_guard.h"
 #include "tinyrt_aot_profile.h"
 #include <pthread.h>
 
@@ -62,6 +63,9 @@ static tinyrt_status_t haptic_stop(void *ctx) {
 }
 
 bool svc_apps_worker_bootstrap(void) {
+    /* manager 保留校验器的 aot_ctx；保护对象也须覆盖整个 worker 生命周期。 */
+    static tinyrt_runtime_aot_config_t aot_config;
+    tinyrt_esp_execution_guard_t *guard = NULL;
     tinyrt_store_io_t io;
     tinyrt_status_t e = tinyrt_port_init(&io);
     if (e == TINYRT_OK)
@@ -69,21 +73,21 @@ bool svc_apps_worker_bootstrap(void) {
     if (e == TINYRT_OK)
         e = tinyrt_runtime_system_init();
     if (e == TINYRT_OK)
-        e = tinyrt_esp_execution_guard_create(3000, &svc_apps_execution_guard);
+        e = tinyrt_esp_execution_guard_create(3000, &guard);
     if (e == TINYRT_OK)
-        e = tinyrt_esp_execution_guard_set_recovery(svc_apps_execution_guard, svc_apps_recovery_restart, NULL, 1000);
+        e = tinyrt_esp_execution_guard_set_recovery(guard, svc_apps_recovery_restart, NULL, 1000);
     if (e == TINYRT_OK)
         e = svc_apps_runtime_profile_configure(&tinyrt_aot_profile_candidate,
-                                               tinyrt_runtime_aot_supported(), svc_apps_execution_guard != NULL);
-    svc_apps_aot_runtime_config = (tinyrt_runtime_aot_config_t){
-        &svc_apps_runtime_profile_get()->package, tinyrt_esp_execution_guard_config(svc_apps_execution_guard)};
+                                               tinyrt_runtime_aot_supported(), guard != NULL);
+    aot_config = (tinyrt_runtime_aot_config_t){
+        &svc_apps_runtime_profile_get()->package, tinyrt_esp_execution_guard_config(guard)};
     tinyrt_package_verifier_t verifier = {.validate_wasm = tinyrt_runtime_validate_wasm,
-                                          .aot_profile = svc_apps_aot_runtime_config.profile,
+                                          .aot_profile = aot_config.profile,
                                           .validate_aot = tinyrt_runtime_validate_aot,
 #if CONFIG_TINYRT_REQUIRE_AOT
                                           .require_aot_on_install = true,
 #endif
-                                          .aot_ctx = &svc_apps_aot_runtime_config};
+                                          .aot_ctx = &aot_config};
     tinyrt_manager_storage_t storage = {.load = load, .save = save, .kv_keys = TINYRT_KV_KEYS_MAX, .clear = clear, .now_ms = now,.debug_log=app_debug_log,.random_u32=app_random,.device=&svc_apps_device_api,
         .blob_read=tinyrt_port_blob_read,.save_state=tinyrt_port_save_state,
         .blob_available=tinyrt_port_blob_available};
@@ -93,7 +97,7 @@ bool svc_apps_worker_bootstrap(void) {
     if (e == TINYRT_OK) e = tinyrt_manager_set_perf_clock(svc_apps_manager,NULL,perf_clock);
 #endif
     if (e == TINYRT_OK)
-        e = tinyrt_manager_set_execution_guard(svc_apps_manager, tinyrt_esp_execution_guard_config(svc_apps_execution_guard));
+        e = tinyrt_manager_set_execution_guard(svc_apps_manager, aot_config.guard);
     if (e == TINYRT_OK) {
         tinyrt_manager_audio_t audio={0};
         if(svc_apps_audio_init(&audio)==TINYRT_OK)
@@ -108,11 +112,7 @@ bool svc_apps_worker_bootstrap(void) {
         } else if (err!=ESP_ERR_NOT_SUPPORTED)
             ESP_LOGW(TAG,"haptic unavailable: %s",esp_err_to_name(err));
     }
-    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
-    svc_apps_snapshot.ready = e == TINYRT_OK;
-    svc_apps_snapshot.notice = e == TINYRT_OK && svc_apps_recovery_recovered()
-                          ? SVC_APPS_NOTICE_RECOVERED : SVC_APPS_NOTICE_NONE;
-    xSemaphoreGive(svc_apps_lock);
+    svc_apps_publish_boot(e == TINYRT_OK, e == TINYRT_OK && svc_apps_recovery_recovered());
     if (e == TINYRT_OK) {
         if (svc_apps_refresh() == TINYRT_OK)
             svc_apps_state(SVC_APPS_READY, TINYRT_OK);
@@ -122,8 +122,8 @@ bool svc_apps_worker_bootstrap(void) {
         ESP_LOGE(TAG, "init failed status=%d", e);
         tinyrt_manager_close(svc_apps_manager);
         svc_apps_manager = NULL;
-        tinyrt_esp_execution_guard_destroy(svc_apps_execution_guard);
-        svc_apps_execution_guard = NULL;
+        tinyrt_esp_execution_guard_destroy(guard);
+        aot_config = (tinyrt_runtime_aot_config_t){0};
         tinyrt_runtime_system_shutdown();
         /* This is the final access to shared startup resources on failure.
          * The caller may reclaim them only after receiving this signal. */
@@ -171,7 +171,7 @@ esp_err_t svc_apps_init(int32_t width, int32_t height) {
     pthread_detach(thread);
     if (xSemaphoreTake(svc_apps_started, pdMS_TO_TICKS(30000)) != pdTRUE)
         return ESP_ERR_TIMEOUT;
-    if (!svc_apps_snapshot.ready) {
+    if (!svc_apps_ready()) {
         err = ESP_FAIL;
         goto fail_resources;
     }

@@ -1,5 +1,6 @@
 #include "svc_apps_mic_internal.h"
 #include "svc_apps_state.h"
+#include "svc_apps_wire.h"
 #include "svc_apps_device.h"
 #include "app_frame.h"
 #include "app_perf.h"
@@ -10,7 +11,7 @@
 #include "esp_timer.h"
 #include "freertos/task.h"
 #include "svc_apps_clock.h"
-#include "svc_apps_install_header.h"
+#include "svc_apps_install.h"
 #include "svc_apps_imu.h"
 #include "svc_accessory.h"
 #include "svc_power.h"
@@ -27,7 +28,11 @@ void *svc_apps_worker(void *unused) {
     tinyrt_status_t e;
     uint32_t epoch = atomic_load(&svc_apps_disconnect_epoch);
     int64_t tick_deadline = 0;
-    svc_apps_install_header_t install_header = {0};
+    const svc_apps_worker_session_t *running = svc_apps_worker_session();
+#if CONFIG_MAGIE_EEDB
+    bool motion_override_enabled = false;
+    int32_t motion_override_mg[3] = {0};
+#endif
     uint32_t clock_session = 0;
     uint32_t key_session = 0;
     uint32_t pad_session = 0;
@@ -47,47 +52,40 @@ void *svc_apps_worker(void *unused) {
 #endif
     for (;;) {
         svc_apps_sync_epoch(&epoch);
-        if(svc_apps_remote_grant && (!svc_apps_owns_ble() || (int32_t)((uint32_t)(esp_timer_get_time()/1000)-svc_apps_remote_deadline)>=0)) {
-            svc_apps_remote_grant=false;svc_apps_have_prepared=false;(void)svc_apps_receive_close();
-        }
-        xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
-        svc_apps_mobile_expire(&svc_apps_mobile_policy,epoch,(uint32_t)(esp_timer_get_time()/1000));
-        xSemaphoreGive(svc_apps_lock);
-        if (svc_apps_running_session && svc_apps_running_session != svc_apps_desired()) {
+        bool mobile_pending=svc_apps_mobile_poll(epoch,(uint32_t)(esp_timer_get_time()/1000));
+        if (running->session && running->session != svc_apps_desired()) {
             e = svc_apps_stop_owner();
             svc_apps_state(e == TINYRT_OK ? SVC_APPS_READY : SVC_APPS_FAILED, e);
         }
         /* Preserve queued legacy taps as well as pointer edges while a
          * dependent frame awaits its predecessor. Session changes above
          * still stop immediately and release the blocked frame. */
-        if (svc_apps_publish_pending && svc_apps_running_session) {
-            (void)svc_apps_publish_current(svc_apps_running_session, &svc_apps_work_frame);
-            if (svc_apps_publish_pending) {
+        if (running->publish_pending && running->session) {
+            (void)svc_apps_publish_current(running->session, &svc_apps_work_frame);
+            if (running->publish_pending) {
                 vTaskDelay(pdMS_TO_TICKS(2));
                 continue;
             }
         }
         svc_apps_request_t *r = NULL;
-        uint32_t wait_ms=svc_apps_running_session ? svc_apps_clock_wait(esp_timer_get_time(),tick_deadline) : 20;
-        if (svc_apps_running_session && (tinyrt_manager_input_events(svc_apps_manager)&IMU_EVENTS)) {
+        uint32_t wait_ms=running->session ? svc_apps_clock_wait(esp_timer_get_time(),tick_deadline) : 20;
+        if (running->session && (tinyrt_manager_input_events(svc_apps_manager)&IMU_EVENTS)) {
             uint32_t motion_wait=svc_apps_clock_wait(esp_timer_get_time(),motion_deadline);
             if (motion_wait<wait_ms) wait_ms=motion_wait;
         }
-        xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
         /* 授权和传输继续按原周期处理超时；仅锁屏且完全空闲时降频。
          * 队列命令立即唤醒，未投递命令的 epoch 变化也在一秒内复查。 */
-        if (!svc_apps_running_session && !svc_apps_installing && !svc_apps_have_prepared &&
-            !svc_apps_remote_grant && svc_apps_mobile_policy.request.state!=SVC_APPS_MOBILE_WAITING &&
-            svc_apps_mobile_policy.request.state!=SVC_APPS_MOBILE_PROCESSING && svc_power_low_power_get())
+        if (!running->session && svc_apps_install_phase() == SVC_APPS_INSTALL_IDLE && !mobile_pending && svc_power_low_power_get())
             wait_ms=1000;
-        if (svc_apps_input_queue.count || svc_apps_pad_queue.count) wait_ms=0;
-        xSemaphoreGive(svc_apps_lock);
+        if (svc_apps_inputs_pending()) wait_ms=0;
         /* A NULL queue item is an allocation-free pointer-input wakeup. */
         if (xQueueReceive(svc_apps_queue, &r, pdMS_TO_TICKS(wait_ms)) == pdTRUE && r) {
             /* Disconnect may arrive while blocked in receive. Refresh before comparing
              * request epochs so new connections are accepted and old work is rejected. */
             e = TINYRT_OK;
-            if (r->kind!=CMD_COVER_LOAD && !svc_apps_request_current(r, &epoch))
+            if (r->kind==CMD_MGMT && !svc_apps_management_claim(r))
+                e = TINYRT_BUSY;
+            else if (r->kind!=CMD_COVER_LOAD && !svc_apps_request_current(r, &epoch))
                 e = TINYRT_BUSY;
             else
                 switch (r->kind) {
@@ -95,47 +93,10 @@ void *svc_apps_worker(void *unused) {
                     e = svc_apps_management_owner(r);
                     break;
                 case CMD_BEGIN:
-                    if (svc_apps_installing)
-                        e = TINYRT_BUSY;
-                    else if (r->length != 4 || !svc_apps_have_prepared || svc_apps_get32(r->data) != svc_apps_prepared.package_size)
-                        e = TINYRT_INVALID_ARGUMENT;
-                    else {
-                        svc_apps_invalidate_session();
-                        e = svc_apps_stop_owner();
-                        svc_apps_have_prepared = false;
-                        svc_apps_remote_grant = false;
-                        install_header = (svc_apps_install_header_t){
-                            .expected=svc_apps_prepared_permissions,.declared=svc_apps_prepared_permissions_known};
-                        svc_apps_receive_begin(&svc_apps_prepared.id, svc_apps_prepared.package_size);
-                        if (e == TINYRT_OK)
-                            e = tinyrt_manager_begin(svc_apps_manager, &svc_apps_prepared);
-                        svc_apps_installing = e == TINYRT_OK;
-                        svc_apps_state(svc_apps_installing ? SVC_APPS_INSTALLING : SVC_APPS_FAILED, e);
-                        if (e != TINYRT_OK) svc_apps_receive_result(e);
-                    }
-                    break;
                 case CMD_WRITE:
-                    if (!svc_apps_installing) e = TINYRT_INVALID_ARGUMENT;
-                    else if (!svc_apps_install_header_feed(&install_header, r->data, r->length)) {
-                        tinyrt_manager_abort(svc_apps_manager);
-                        svc_apps_installing = false;
-                        e = TINYRT_VERIFY_FAILED;
-                        svc_apps_state(SVC_APPS_FAILED,e);
-                    } else {
-                        e = tinyrt_manager_write(svc_apps_manager,r->data,r->length);
-                    }
-                    if (e == TINYRT_OK) svc_apps_receive_written(r->length);
-                    else svc_apps_receive_result(e);
-                    break;
                 case CMD_FINISH:
-                    e = svc_apps_finish_owner();
-                    break;
                 case CMD_ABORT:
-                    tinyrt_manager_abort(svc_apps_manager);
-                    svc_apps_receive_interrupted();
-                    svc_apps_installing = false;
-                    svc_apps_have_prepared = false;
-                    svc_apps_state(SVC_APPS_READY, TINYRT_OK);
+                    e = svc_apps_install_command(r);
                     break;
                 case CMD_LAUNCH:
                     if (r->length == sizeof(tinyrt_package_id_t))
@@ -144,13 +105,13 @@ void *svc_apps_worker(void *unused) {
                         e = TINYRT_INVALID_ARGUMENT;
                     break;
                 case CMD_TOUCH:
-                    if (r->session == svc_apps_running_session)
+                    if (r->session == running->session)
                         svc_apps_event_owner(1, r->x, r->y, 0);
                     break;
 #if CONFIG_MAGIE_EEDB
                 case CMD_MOTION_OVERRIDE:
-                    svc_apps_motion_override_enabled = r->length == sizeof(svc_apps_motion_override_mg);
-                    if (svc_apps_motion_override_enabled) memcpy(svc_apps_motion_override_mg, r->data, sizeof(svc_apps_motion_override_mg));
+                    motion_override_enabled = r->length == sizeof(motion_override_mg);
+                    if (motion_override_enabled) memcpy(motion_override_mg, r->data, sizeof(motion_override_mg));
                     break;
 #endif
                 case CMD_UNINSTALL:
@@ -173,69 +134,35 @@ void *svc_apps_worker(void *unused) {
                 xSemaphoreGive(r->done);
             svc_apps_release(r);
         }
-        if (svc_apps_publish_pending && svc_apps_running_session) {
-            (void)svc_apps_publish_current(svc_apps_running_session, &svc_apps_work_frame);
-            if (svc_apps_publish_pending) {
+        if (running->publish_pending && running->session) {
+            (void)svc_apps_publish_current(running->session, &svc_apps_work_frame);
+            if (running->publish_pending) {
                 vTaskDelay(pdMS_TO_TICKS(2));
                 continue;
             }
         }
-        /* Short queue lock only; Guest execution remains on this owner thread.
-         * Bound each batch so pointer traffic cannot starve clock events. */
-        for(unsigned i=0;i<2;i++) {
-            svc_apps_input_t input;
-            xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
-            bool available=svc_apps_input_pop(&svc_apps_input_queue,&input);
-            xSemaphoreGive(svc_apps_lock);
-            if(!available)break;
-            if(input.session==svc_apps_running_session)svc_apps_event_owner(input.kind,input.x,input.y,0);
-            if(svc_apps_publish_pending)break;
-        }
-        /* Keep remaining gesture and physical-key edges queued until the
-         * dependent frame has reached the UI; do not advance key history. */
-        if(svc_apps_publish_pending) {
-            vTaskDelay(pdMS_TO_TICKS(2));
-            continue;
-        }
-        /* 外设手柄：新会话先补发当前状态并屏蔽仍按住的键，再按序投递。 */
-        if (pad_session != svc_apps_running_session) {
-            pad_session = svc_apps_running_session;
-            svc_apps_pad_t replay;
-            bool subscribed=pad_session && atomic_load(&svc_apps_pad_subscribed_flag);
-            xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
-            bool deliver=svc_apps_pad_begin(&svc_apps_pad_queue,subscribed,&replay);
-            xSemaphoreGive(svc_apps_lock);
-            if (deliver) svc_apps_event_owner(8,(int32_t)replay.buttons,replay.sticks,replay.arg);
-        }
-        for(unsigned i=0;i<2 && !svc_apps_publish_pending;i++) {
-            svc_apps_pad_t pad;
-            xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
-            bool available=svc_apps_pad_pop(&svc_apps_pad_queue,&pad);
-            xSemaphoreGive(svc_apps_lock);
-            if(!available)break;
-            svc_apps_event_owner(8,(int32_t)pad.buttons,pad.sticks,pad.arg);
-        }
-        if(svc_apps_publish_pending) {
+        svc_apps_deliver_inputs(&pad_session);
+        if(running->publish_pending) {
             vTaskDelay(pdMS_TO_TICKS(2));
             continue;
         }
         /* 使用 BSP 已消抖状态，绕过单击确认窗口。切应用时必须先松手，
          * 防止用于启动或退出的按压被新 Guest 当作游戏输入。 */
-        if (atomic_load(&svc_apps_key_owned_flag)) {
+        if (svc_apps_user_key_owned()) {
             bool pressed = bsp_button_is_pressed(BSP_BUTTON_USER);
-            if (key_session != svc_apps_running_session) {
-                key_session = svc_apps_running_session; key_previous = pressed; key_armed = !pressed;
+            if (key_session != running->session) {
+                key_session = running->session; key_previous = pressed; key_armed = !pressed;
             }
             if (!pressed) key_armed = true;
             if (key_armed && pressed != key_previous) svc_apps_event_owner(6, 1, pressed ? 1 : 0, 0);
             key_previous = pressed;
         } else key_session = 0;
-        if (svc_apps_publish_pending) continue;
+        if (running->publish_pending) continue;
         int64_t t = esp_timer_get_time();
-        if (motion_session!=svc_apps_running_session) {
-            motion_session=svc_apps_running_session; motion_seen=false; motion_deadline=t; legacy_motion_deadline=t; sensor_deadline=t; pending_imu_events=0; legacy_seen=false;
+        if (motion_session!=running->session) {
+            motion_session=running->session; motion_seen=false; motion_deadline=t; legacy_motion_deadline=t; sensor_deadline=t; pending_imu_events=0; legacy_seen=false;
         }
-        if (svc_apps_running_session && (tinyrt_manager_input_events(svc_apps_manager)&IMU_EVENTS) && !pending_imu_events && t>=motion_deadline) {
+        if (running->session && (tinyrt_manager_input_events(svc_apps_manager)&IMU_EVENTS) && !pending_imu_events && t>=motion_deadline) {
             uint32_t mask = tinyrt_manager_input_events(svc_apps_manager);
             uint32_t rate = svc_apps_imu_rate();
             uint32_t configured = svc_apps_imu_mask();
@@ -254,9 +181,9 @@ void *svc_apps_worker(void *unused) {
             bool accel = legacy_due || (sensor_due && (configured & 1u));
             bool override = false;
 #if CONFIG_MAGIE_EEDB
-            if (accel && svc_apps_motion_override_enabled) {
+            if (accel && motion_override_enabled) {
                 override = true;
-                svc_apps_event_owner(7,svc_apps_motion_override_mg[0],svc_apps_motion_override_mg[1],svc_apps_motion_override_mg[2]);
+                svc_apps_event_owner(7,motion_override_mg[0],motion_override_mg[1],motion_override_mg[2]);
             }
 #endif
             if (svc_apps_imu_read(sample) == 0) {
@@ -278,7 +205,7 @@ void *svc_apps_worker(void *unused) {
         /* A dependent render may need the UI to consume its predecessor.
            Resume the remaining events from this same sample after it clears. */
         for (int kind = 7; pending_imu_events && kind <= 11; ++kind) {
-            if (svc_apps_publish_pending || motion_session != svc_apps_running_session) break;
+            if (running->publish_pending || motion_session != running->session) break;
             if (!(pending_imu_events & (1u << kind))) continue;
             pending_imu_events &= ~(1u << kind);
             if (kind == 11) svc_apps_event_owner(kind,pending_gesture,0,0);
@@ -287,38 +214,38 @@ void *svc_apps_worker(void *unused) {
                 svc_apps_event_owner(kind,axes[0],axes[1],axes[2]);
             }
         }
-        if (svc_apps_publish_pending) continue;
+        if (running->publish_pending) continue;
         int32_t mic_level[3];
-        if (svc_apps_running_session && (tinyrt_manager_input_events(svc_apps_manager) & (1u << 9)) &&
+        if (running->session && (tinyrt_manager_input_events(svc_apps_manager) & (1u << 9)) &&
             svc_apps_mic_take_level(mic_level)) {
             svc_apps_event_owner(9, mic_level[0], mic_level[1], mic_level[2]);
-            if (svc_apps_publish_pending) continue;
+            if (running->publish_pending) continue;
         }
-        if(svc_apps_running_session && (tinyrt_manager_input_events(svc_apps_manager)&(1u<<12)) && svc_apps_minute_changed())
+        if(running->session && (tinyrt_manager_input_events(svc_apps_manager)&(1u<<12)) && svc_apps_minute_changed())
             svc_apps_event_owner(12,0,0,0);
-        if(svc_apps_publish_pending) continue;
-        if (svc_apps_running_session && (svc_apps_running_permissions & TINYRT_PERMISSION_ACCESSORY)) {
+        if(running->publish_pending) continue;
+        if (running->session && (running->permissions & TINYRT_PERMISSION_ACCESSORY)) {
             int32_t type, length;
             if (svc_accessory_guest_next(&type,&length)) {
                 svc_apps_event_owner(13,type,length,0);
                 svc_accessory_guest_finish();
-                if (svc_apps_publish_pending) continue;
+                if (running->publish_pending) continue;
             }
         }
-        if (clock_session!=svc_apps_running_session) {
-            clock_session=svc_apps_running_session;
+        if (clock_session!=running->session) {
+            clock_session=running->session;
             tick_deadline=svc_apps_clock_next(t,tinyrt_manager_clock_interval_ms(svc_apps_manager));
         }
-        if (svc_apps_running_session && t >= tick_deadline) {
+        if (running->session && t >= tick_deadline) {
             svc_apps_event_owner(2, 0, 0, (int32_t)(t / 1000));
             tick_deadline=svc_apps_clock_advance(tick_deadline,esp_timer_get_time(),tinyrt_manager_clock_interval_ms(svc_apps_manager));
         }
 #if CONFIG_TINYRT_PERFORMANCE
-        if(perf_session!=svc_apps_running_session) {
-            perf_session=svc_apps_running_session;perf_previous_us=t;
+        if(perf_session!=running->session) {
+            perf_session=running->session;perf_previous_us=t;
             tinyrt_manager_perf(svc_apps_manager,&perf_previous);
         }
-        if(svc_apps_running_session&&t-perf_previous_us>=10000000) {
+        if(running->session&&t-perf_previous_us>=10000000) {
             tinyrt_manager_perf_t current;
             tinyrt_manager_perf(svc_apps_manager,&current);
             ESP_LOGI("APP_GUEST","window_us=%llu event_us=%llu render_us=%llu event_calls=%lu render_calls=%lu gfx_resource_bytes=%lu",
@@ -339,19 +266,6 @@ svc_apps_snapshot_t *svc_apps_snapshot_alloc(void) {
     return heap_caps_calloc(1, sizeof(svc_apps_snapshot_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 void svc_apps_snapshot_free(svc_apps_snapshot_t *value) { free(value); }
-esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out) {
-    if (!out)
-        return ESP_ERR_INVALID_ARG;
-    if (!svc_apps_lock) {
-        memset(out, 0, sizeof(*out));
-        return ESP_OK;
-    }
-    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
-    *out = svc_apps_snapshot;
-    xSemaphoreGive(svc_apps_lock);
-    return ESP_OK;
-}
-
 #if CONFIG_MAGIE_EEDB
 esp_err_t svc_apps_motion_override(bool enabled,int32_t x,int32_t y,int32_t z) {
     if (!svc_apps_queue || x < -16000 || x > 16000 || y < -16000 || y > 16000 || z < -16000 || z > 16000)

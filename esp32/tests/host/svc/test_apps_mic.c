@@ -1,5 +1,6 @@
 /* 单步运行产品采集任务。每步代表一次 DMA 完成，便于复现满环和关闭边界。 */
 #include "svc_apps_mic_internal.h"
+#include "svc_mic_record.h"
 #include "svc_audio_session.h"
 #include "tinyrt_mic_features.h"
 #include "bsp_audio.h"

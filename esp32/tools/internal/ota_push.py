@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Push a signed firmware image to Magie over BLE or USB.
 
-The device side is components/ble_ota (GATT server) plus components/svc/svc_ota.c
+The device side is components/ble_ota (GATT server) plus components/svc/transfer/svc_ota.c
 (flash writer). The protocol half of this script lives in ble_ota_proto.py, which
 tools/internal/assets_push.py shares -- both push over the same channel and differ only in
 the payload and the target byte. Constants live there, once, because they must
