@@ -1,6 +1,5 @@
 #include "svc_ota.h"
 #include "svc_ota_transport.h"
-#include "svc_wifi.h"
 #include "svc_transfer_internal.h"
 #include "svc_assets_internal.h"
 #include "svc_apps_internal.h"
@@ -23,8 +22,6 @@ static const char *TAG = "svc_ota";
  * 回调不取生命周期锁；stop 等待回调时不会形成反向锁依赖。 */
 static SemaphoreHandle_t s_lock, s_operation, s_lifecycle;
 static bool s_ready, s_accepting, s_active, s_connected;
-static bool s_firmware;
-static esp_err_t s_wifi_start_error;
 static svc_transfer_channel_t s_transport;
 static svc_ota_state_t s_state = SVC_OTA_STATE_IDLE;
 static uint32_t s_received, s_total, s_session, s_ble_session;
@@ -68,6 +65,7 @@ esp_err_t svc_ota_session_begin(svc_transfer_channel_t channel, uint32_t total, 
 {
     if (!session || !svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
     *session = 0;
+    if (!svc_transfer_firmware_allowed(channel)) return ESP_ERR_NOT_SUPPORTED;
     if (!s_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_operation, portMAX_DELAY);
     esp_err_t err = ESP_ERR_INVALID_STATE;
@@ -227,8 +225,6 @@ esp_err_t svc_ota_enable(bool firmware)
         err = s_accepting && s_transport == channel ? ESP_OK : ESP_ERR_INVALID_STATE;
         xSemaphoreGive(s_operation); goto done;
     }
-    s_firmware = firmware;
-    s_wifi_start_error = ESP_OK;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_transport = channel; s_active = true; s_connected = false;
     s_state = SVC_OTA_STATE_WAITING; s_err = ESP_OK; s_received = s_total = 0; s_started_us = 0;
@@ -239,7 +235,8 @@ esp_err_t svc_ota_enable(bool firmware)
     if (firmware) sinks[BLE_OTA_TARGET_APP]=&s_sink;
     else sinks[BLE_OTA_TARGET_ASSET]=svc_assets_sink();
     err = !firmware && !sinks[BLE_OTA_TARGET_ASSET] ? ESP_ERR_NO_MEM : svc_transfer_open(sinks);
-    if (err==ESP_OK) err=svc_ota_usb_start(firmware);
+    if (err == ESP_OK && (!firmware || svc_transfer_firmware_allowed(SVC_TRANSFER_USB)))
+        err = svc_ota_usb_start();
     if (err != ESP_OK) {
         xSemaphoreTake(s_operation, portMAX_DELAY);
         s_accepting = false;
@@ -253,47 +250,20 @@ done:
     return err;
 }
 
-esp_err_t svc_ota_request_wifi_offer(svc_ota_wifi_offer_t *out)
+esp_err_t svc_ota_close_idle(void)
 {
-    if (!s_ready) return ESP_ERR_INVALID_STATE;
-    /* USB 解析器持接收锁；退出页面可能正持生命周期锁等待 USB，因此只试取。 */
-    if (!xSemaphoreTake(s_lifecycle, 0)) return ESP_ERR_NOT_FINISHED;
-    esp_err_t err = ESP_ERR_INVALID_STATE;
-    if (!s_active || !s_accepting || !s_firmware) goto done;
-    if (s_wifi_start_error != ESP_OK) {err = s_wifi_start_error; goto done;}
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    bool waiting = s_state == SVC_OTA_STATE_WAITING;
-    xSemaphoreGive(s_lock);
-    if (!waiting) goto done;
-    if (svc_transfer_channel() != SVC_TRANSFER_WIFI) {
-        if (!svc_wifi_configured()) {err = ESP_ERR_NOT_FOUND; goto done;}
-        if (svc_transfer_close_idle() != ESP_OK) goto done;
-        /* USB 保持开启用以轮询凭据；停 BLE 后才为 Wi-Fi 分配内存。 */
-        err = ble_ota_stop();
-        if (err == ESP_OK) err = svc_transfer_resume_wifi();
-        if (err == ESP_OK) err = svc_ota_wifi_start();
-        s_wifi_start_error = err;
-        if (err != ESP_OK) goto done;
-    }
-    err = svc_ota_wifi_offer(out);
-done:
-    xSemaphoreGive(s_lifecycle);
-    return err;
+    esp_err_t err=svc_transfer_close_idle();
+    return err==ESP_OK?svc_ota_disable():err;
 }
 
-static esp_err_t disable(bool only_idle)
+esp_err_t svc_ota_disable(void)
 {
     if (svc_apps_owns_ble()) return ESP_OK;
     if (!ensure_ready()) return ESP_ERR_NO_MEM;
     xSemaphoreTake(s_lifecycle, portMAX_DELAY);
-    if (only_idle && svc_transfer_close_idle() != ESP_OK) {
-        xSemaphoreGive(s_lifecycle);
-        return ESP_ERR_INVALID_STATE;
-    }
     xSemaphoreTake(s_operation, portMAX_DELAY);
     s_accepting = false;
     xSemaphoreGive(s_operation);
-    svc_ota_wifi_stop();
     esp_err_t err = svc_ota_usb_stop();
     if (err==ESP_OK) err=svc_transfer_close();
     xSemaphoreTake(s_operation, portMAX_DELAY);
@@ -308,9 +278,6 @@ static esp_err_t disable(bool only_idle)
     xSemaphoreGive(s_lifecycle);
     return err;
 }
-
-esp_err_t svc_ota_disable(void) {return disable(false);}
-esp_err_t svc_ota_close_idle(void) {return disable(true);}
 
 esp_err_t svc_ota_status_get(svc_ota_status_t *out)
 {

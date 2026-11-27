@@ -63,7 +63,7 @@
 
 ### 程序烧录与 OTA
 
-首次烧录，芯片没有程序，按住Boot按键插上USB，使用[ESP烧录工具](https://www.espressif.com/zh-hans/tools-type/flash-download-tools)烧录完整.bin。后续OTA更新，则可以直接在手机APP或电脑进行蓝牙OTA更新了。如果你是开发者想要快速烧录验证你的功能，可以详见仓库的代码和说明进行USB OTA烧录。
+首次烧录，芯片没有程序，按住Boot按键插上USB，使用[ESP烧录工具](https://www.espressif.com/zh-hans/tools-type/flash-download-tools)烧录完整.bin。后续 OTA 更新可在手机 APP 或电脑上通过已配对的蓝牙连接进行。运行开发固件的设备也支持 USB OTA。
 
 <details>
 <summary><b>烧录与 OTA 示意图</b></summary>
@@ -81,7 +81,7 @@
 | 要做的事 | 命令 |
 |---|---|
 | 全烧录（测试板，串口） | `python tools/cli/flash_all.py --port COM11 [--skip-build] [--assets build/assets.bin]` |
-| 固件 OTA（BLE / USB / Wi-Fi） | `python tools/cli/ota.py [--skip-build]`。局域网升级见 [Wi-Fi 配网与升级](esp32/tools/docs/OTA_TRANSPORTS.md#wi-fi-固件升级) |
+| 固件 OTA | `python tools/cli/ota.py --transport ble`；开发设备可用 `python tools/cli/ota.py --dev --transport usb --port COM11` |
 | 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
 

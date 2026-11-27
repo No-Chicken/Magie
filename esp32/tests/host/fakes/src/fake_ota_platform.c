@@ -37,10 +37,6 @@ uint32_t esp_crc32_le(uint32_t crc,const uint8_t *data,uint32_t len) {crc=~crc;w
 void vTaskDelay(unsigned ticks) {(void)ticks;}
 #endif
 void esp_restart(void) {}
-esp_err_t svc_ota_wifi_start(void) {return ESP_OK;}
-bool svc_wifi_configured(void) {return true;}
-void svc_ota_wifi_stop(void) {}
-esp_err_t svc_ota_wifi_offer(svc_ota_wifi_offer_t *out) {memset(out,0,sizeof(*out));return ESP_ERR_NOT_FINISHED;}
 void svc_apps_stop(unsigned timeout) {(void)timeout;}
 #ifndef FAKE_OTA_EXTERNAL_OWNERSHIP
 bool test_apps_owned;

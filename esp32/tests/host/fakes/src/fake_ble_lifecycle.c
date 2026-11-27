@@ -246,7 +246,7 @@ esp_err_t esp_bt_controller_deinit(void)
 
 
 esp_err_t svc_ota_usb_stop(void) { return ESP_OK; }
-esp_err_t svc_ota_usb_start(bool firmware) {(void)firmware; return ESP_OK; }
+esp_err_t svc_ota_usb_start(void) { return ESP_OK; }
 const ble_ota_sink_t sink={sink_begin,sink_write,sink_finish,sink_abort,NULL,NULL};
 const ble_ota_sink_t *const sinks[BLE_OTA_TARGET_COUNT]={&sink,NULL,NULL};
 void reset(void)

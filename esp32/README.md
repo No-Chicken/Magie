@@ -1,6 +1,6 @@
 # Magie 固件（ESP32-S31 V2）
 
-466×466 圆屏 LVGL 固件：图片 / GIF 展示、快捷设置、TinyRT 独立应用、BLE / USB / Wi-Fi 固件升级、BLE / USB 素材传输。板级差异集中在 BSP 和 `boards/magie_s31_v2/board.h`。设备只运行 AOT 应用。
+466×466 圆屏 LVGL 固件支持图片 / GIF 展示、快捷设置、TinyRT 独立应用和 BLE 固件升级。开发固件也支持 USB OTA。素材和应用可经 BLE 或 USB 安装。板级差异集中在 BSP 和 `boards/magie_s31_v2/board.h`。设备只运行 AOT 应用。
 
 版本以文件为准，不在文档里抄数字：固件 [`VERSION`](VERSION)、运行时 `tinyrt/VERSION`、SDK `tinyrt-sdk/VERSION`；变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -17,7 +17,7 @@
 | USB 调试桥 EEDB（开发固件，点屏、按键、截屏、控件树，给 AI / 自动化测试用） | [tools/docs/EEDB.md](tools/docs/EEDB.md) |
 | 素材目录 / bank 格式 | [components/asset_store/README.md](components/asset_store/README.md)、[components/gif_player/README.md](components/gif_player/README.md) |
 | 应用大厅、应用安装 | [tools/docs/APPS_TESTING.md](tools/docs/APPS_TESTING.md)；AOT profile 与构建变量见 [components/svc/TINYRT_PROFILE.md](components/svc/TINYRT_PROFILE.md) |
-| 固件升级、传输通道与容量 | [tools/docs/OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md) |
+| BLE / USB 双通道与容量 | [tools/docs/OTA_TRANSPORTS.md](tools/docs/OTA_TRANSPORTS.md) |
 | 主机测试 / Windows 仿真 | [tests/host/README.md](tests/host/README.md)、[tools/simulator/README.md](tools/simulator/README.md) |
 
 ## 目录结构
@@ -33,7 +33,7 @@
 | `components/asset_store/`、`gif_player/` | 素材目录（EEAS）与 bank 解码（EEGF） |
 | `components/ble_ota/` | BLE GATT 传输协议层，不认识 flash 布局 |
 | `components/acc_proto/` | pogo 外设协议库（纯 C，不依赖 IDF，外设固件可直接拷走）；`svc_accessory` 驱动它 |
-| `components/tinyrt_*` | TinyRT 运行时（子模块 `tinyrt/`）的 IDF 适配 |
+| `components/tinyrt_*` | TinyRT 运行时（子模块 `tinyrt/`）的 IDF 适配。`tinyrt_port` 私有依赖 `esp_wifi` 和 lwIP。轻应用自行提供配网界面，通过 `WIFI_CONFIG` 提供本次运行的凭据，通过 `NETWORK` 发起异步 HTTPS 请求。应用可选择将凭据写入自己的 `STORAGE` 存档，下次启动后读档并重新配置。 |
 | `partitions/`、`sdkconfig.defaults*`、`sdkconfig.dev` | Flash 布局、芯片配置、开发固件配置 |
 | `tools/` | 日常脚本（`tools/cli/`）及其实现、生成器、测试、仿真 |
 | `tests/host/` | 产品级主机回归 |
@@ -54,6 +54,8 @@ Kconfig 板型选择 · sdkconfig.defaults.<target> · partitions/*.csv
 铁律：**bsp_magie 公共 API 之上的代码不知道芯片型号、PSRAM 大小或引脚号。** 依赖保持无环；新增依赖边前先确认画出的箭头图仍然无环。
 
 ### 分层职责
+
+Wi-Fi 驱动和 HTTP 客户端由 `tinyrt_port` 私有引用。`svc` 通过轻应用宿主回调接入。ESP-IDF 6.1 的 `esp_libc` 在启用 lwIP 时会统一导出系统 socket 头文件，因此其他组件的编译命令里也可能出现 lwIP 头文件路径。
 
 | 层 | 可以调用的 BSP | 说明 |
 |---|---|---|
@@ -99,7 +101,7 @@ tools\dev\idf.cmd -B build-s31-v2 -DIDF_TARGET=esp32s31 -DSDKCONFIG=build-s31-v2
 # 首次配置开发版
 tools\dev\idf.cmd -B build-s31-dev -DIDF_TARGET=esp32s31 -DSDKCONFIG=build-s31-dev/sdkconfig -DMAGIE_DEV=ON build
 python tools/cli/flash_all.py --port COM11      # 增量构建 + 串口全烧录（不动素材、应用和配对）
-python tools/cli/ota.py                          # 增量构建 + 自动选择 USB/BLE OTA
+python tools/cli/ota.py --transport ble          # 增量构建 + 通过已配对蓝牙升级
 ```
 
 客户版采用 `sdkconfig.release` 关闭主副控制台、应用日志和 bootloader 日志。旧构建目录的 sdkconfig 优先于默认配置；首次构建客户版请使用新的构建目录和独立的 SDKCONFIG。ROM 上电输出独立于这份配置。

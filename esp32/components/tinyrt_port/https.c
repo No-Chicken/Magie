@@ -1,5 +1,5 @@
-#include "svc_apps_https.h"
-#include "svc_wifi.h"
+#include "tinyrt_port_network.h"
+#include "wifi_station.h"
 #include "tinyrt_runtime.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "http_parser.h"
+#include "mbedtls/platform_util.h"
 #include "lwip/sockets.h"
 #include <pthread.h>
 #include <stdatomic.h>
@@ -25,6 +26,8 @@ typedef struct {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static https_request_t *active;
+/* 同一时刻只运行一个 Guest。运行时在其退出、异常及销毁时调用 wifi_reset。 */
+static tinyrt_station_profile_t session_profile;
 
 static bool valid_url(const char *url, size_t length)
 {
@@ -107,17 +110,22 @@ static void worker(void *context)
 {
     https_request_t *r = context;
     int32_t result = -1;
-    if (!atomic_load(&r->cancelled) && svc_wifi_acquire() == ESP_OK) {
+    tinyrt_station_profile_t profile = {0};
+    pthread_mutex_lock(&lock);
+    if (!atomic_load(&r->cancelled)) profile = session_profile;
+    pthread_mutex_unlock(&lock);
+    bool started = profile.ssid[0] && tinyrt_station_start(&profile) == ESP_OK;
+    mbedtls_platform_zeroize(&profile, sizeof(profile));
+    if (started) {
         int64_t deadline = esp_timer_get_time() + 15000000;
-        char ip[16];
         while (!atomic_load(&r->cancelled) && esp_timer_get_time() < deadline) {
-            if (svc_wifi_ipv4(ip, sizeof(ip)) == ESP_OK) {
+            if (tinyrt_station_online()) {
                 result = download(r);
                 break;
             }
             vTaskDelay(pdMS_TO_TICKS(100));
         }
-        svc_wifi_release();
+        tinyrt_station_stop();
     }
     pthread_mutex_lock(&lock);
     if (atomic_load(&r->cancelled)) {
@@ -131,12 +139,12 @@ static void worker(void *context)
     vTaskDelete(NULL);
 }
 
-int32_t svc_apps_https_get(const char *url, uint32_t length)
+int32_t tinyrt_port_https_get(const char *url, uint32_t length)
 {
     if (!valid_url(url, length)) return -1;
     pthread_mutex_lock(&lock);
     int32_t rc = -2;
-    if (!active) {
+    if (!active && session_profile.ssid[0]) {
         https_request_t *r = calloc(1, sizeof(*r));
         if (r) {
             atomic_init(&r->cancelled, false);
@@ -152,7 +160,7 @@ int32_t svc_apps_https_get(const char *url, uint32_t length)
     return rc;
 }
 
-int32_t svc_apps_https_read(void *dst, uint32_t capacity)
+int32_t tinyrt_port_https_read(void *dst, uint32_t capacity)
 {
     pthread_mutex_lock(&lock);
     int32_t rc = -1;
@@ -170,9 +178,8 @@ int32_t svc_apps_https_read(void *dst, uint32_t capacity)
     return rc;
 }
 
-void svc_apps_https_cancel(void)
+static void cancel_locked(void)
 {
-    pthread_mutex_lock(&lock);
     if (active && active->finished) {
         free(active);
         active = NULL;
@@ -180,5 +187,58 @@ void svc_apps_https_cancel(void)
         atomic_store(&active->cancelled, true);
         if (active->socket >= 0) shutdown(active->socket, SHUT_RDWR);
     }
+}
+
+void tinyrt_port_https_cancel(void)
+{
+    pthread_mutex_lock(&lock);
+    cancel_locked();
     pthread_mutex_unlock(&lock);
+}
+
+void tinyrt_port_wifi_reset(void)
+{
+    pthread_mutex_lock(&lock);
+    cancel_locked();
+    mbedtls_platform_zeroize(&session_profile, sizeof(session_profile));
+    pthread_mutex_unlock(&lock);
+}
+
+int32_t tinyrt_port_wifi_configure(const char *ssid, uint32_t ssid_len,
+                                  const char *password, uint32_t password_len)
+{
+    if (!ssid_len && !password_len) {
+        tinyrt_port_wifi_reset();
+        return 0;
+    }
+    if (!ssid || !ssid_len || ssid_len > sizeof(session_profile.ssid) || memchr(ssid, 0, ssid_len))
+        return -1;
+    if (password_len && (!password || password_len < 8 ||
+        password_len > sizeof(session_profile.password) || memchr(password, 0, password_len))) return -1;
+    if (password_len == sizeof(session_profile.password)) {
+        for (uint32_t i = 0; i < password_len; ++i)
+            if (!strchr("0123456789abcdefABCDEF", password[i])) return -1;
+    }
+    pthread_mutex_lock(&lock);
+    int32_t result = -2;
+    if (!active || active->finished || atomic_load(&active->cancelled)) {
+        mbedtls_platform_zeroize(&session_profile, sizeof(session_profile));
+        memcpy(session_profile.ssid, ssid, ssid_len);
+        if (password_len) memcpy(session_profile.password, password, password_len);
+        result = 0;
+    }
+    pthread_mutex_unlock(&lock);
+    return result;
+}
+
+int32_t tinyrt_port_wifi_status(void)
+{
+    pthread_mutex_lock(&lock);
+    int32_t result = 0;
+    if (session_profile.ssid[0]) {
+        bool online = active && !atomic_load(&active->cancelled) && tinyrt_station_has_ip();
+        result = online ? 2 : 1;
+    }
+    pthread_mutex_unlock(&lock);
+    return result;
 }

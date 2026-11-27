@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'internal'))
 from ota_transport import FrameDecoder, encode_frame, transfer_image, USBTransport, ACK
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 
 class AssetSpecTests(unittest.TestCase):
@@ -38,54 +38,24 @@ class AssetSpecTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.TestCase):
-    def test_wifi_authenticates_manifest_and_completion_before_reporting_success(self):
-        import hashlib
-        import hmac
-        import struct
-        from ota_wifi import push_wifi
-
-        key = bytes(range(32))
-        image = b'test signed image' * 3000
-        identity = struct.pack('>I', len(image)) + hashlib.sha256(image).digest()
-        manifest = b'EEW1' + identity
-        receipt = hmac.digest(key, b'EEOK' + identity, 'sha256')
-        header = manifest + hmac.digest(key, manifest, 'sha256')
-        for name, reply, expected, sends_body in (
-            ('success', bytes(8) + receipt, None, True),
-            ('bad code', struct.pack('>I', 0x102), RuntimeError, False),
-            ('bad signature', bytes(4) + struct.pack('>I', 0x1503), RuntimeError, True),
-            ('forged receipt', bytes(40), RuntimeError, True),
-            ('connection lost', bytes(8) + receipt[:-1], ConnectionError, True),
-        ):
-            with self.subTest(name=name):
-                sock = MagicMock()
-                sock.__enter__.return_value = sock
-                # 任意截断点/短读必须重组或拒绝，不能把只传完全部字节当作成功。
-                sock.recv.side_effect = [bytes([b]) for b in reply] + [b'']
-                with patch('ota_wifi.socket.create_connection', return_value=sock):
-                    if expected:
-                        with self.assertRaises(expected):
-                            push_wifi('127.0.0.1', image, key)
-                    else:
-                        self.assertEqual(push_wifi('127.0.0.1', image, key), len(image))
-                sent = [call.args[0] for call in sock.sendall.call_args_list]
-                self.assertEqual(sent[0], header)
-                self.assertEqual(b''.join(sent[1:]), image if sends_body else b'')
-
-    def test_usb_offer_polls_without_sending_firmware_and_rejects_busy(self):
-        import struct
-        from ota_wifi import usb_offer
-        key = bytes(range(32))
-        response = bytes(4) + b'192.168.16.201'.ljust(16, b'\0') + key
-        with patch('ota_transport.USBTransport') as adapter, patch('ota_wifi.time.sleep'):
-            link = adapter.return_value
-            link.request_payload.side_effect = [struct.pack('<I', 0x10c), response]
-            self.assertEqual(usb_offer('COM9'), ('192.168.16.201', key))
-            self.assertEqual([call.args for call in link.request_payload.call_args_list], [(12,b''), (12,b'')])
-            link.close.assert_called_once()
-            link.request_payload.side_effect = [struct.pack('<I', 0x103)]
-            with self.assertRaisesRegex(RuntimeError, '0x103'):
-                usb_offer('COM9')
+    def test_usb_firmware_checks_running_device_profile_before_start(self):
+        import argparse
+        import asyncio
+        import ota_push
+        from unittest.mock import mock_open
+        args = argparse.Namespace(transport='usb', port='COM9', address=None, pair=False,
+                                  scan=False, info=False, image='signed.bin')
+        with patch('ota_transport.USBTransport') as adapter, patch('ota_transport.transfer_image') as send, \
+             patch('ota_push.os.path.isfile', return_value=True), patch('builtins.open', mock_open(read_data=b'image')):
+            receiver = adapter.return_value
+            receiver.device_info.return_value = {'schema':1}
+            with self.assertRaisesRegex(ValueError, '开发固件'):
+                asyncio.run(ota_push.main_async(args))
+            send.assert_not_called()
+            receiver.device_info.return_value = {'schema':1, 'eedb':True}
+            send.return_value = 5
+            asyncio.run(ota_push.main_async(args))
+            send.assert_called_once()
 
     def test_usb_result_ack_only_after_matching_identity_arrives(self):
         import asyncio
@@ -161,14 +131,11 @@ class ProtocolTests(unittest.TestCase):
             transfer_image(request, b'image')
         self.assertEqual(calls[-1], 5)
 
-    def test_wifi_cli_requires_device_address_and_limits_commands_to_firmware(self):
-        cli = Path(__file__).resolve().parents[1] / 'cli' / 'ota.py'
-        for flags in ([], ['--host', 'localhost'], ['--host', '127.0.0.1', '--scan'],
-                      ['--host', '127.0.0.1', '--info']):
-            with self.subTest(flags=flags):
-                result = subprocess.run([sys.executable, str(cli), '--transport', 'wifi', *flags],
-                                        capture_output=True, text=True, encoding='utf-8')
-                self.assertEqual(result.returncode, 2)
+    def test_wifi_cli_is_removed(self):
+        tools = str(Path(__file__).resolve().parents[1] / 'internal')
+        code = "import sys;sys.modules['bleak']=None;sys.path.insert(0,sys.argv[1]);import ota_push;ota_push.main()"
+        result = subprocess.run([sys.executable, '-c', code, tools, '--transport', 'wifi', '--scan'], capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 2)
 
     def test_usb_info_returns_json_without_ota_ack_unpack(self):
         class Serial:

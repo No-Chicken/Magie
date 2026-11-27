@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Push a signed firmware image to Magie over BLE, USB or Wi-Fi.
+"""Push a signed firmware image to Magie over BLE or USB.
 
 The device side is components/ble_ota (GATT server) plus components/svc/svc_ota.c
 (flash writer). The protocol half of this script lives in ble_ota_proto.py, which
@@ -15,7 +15,7 @@ packet was dropped -- the device keeps its state untouched and the block is
 simply sent again. See the "流控" section of ble_ota.h for why it is built this
 way rather than acknowledging every packet.
 
-BLE requires `bleak`; USB requires `pyserial`.
+BLE requires `bleak`. USB firmware updates require `pyserial` and a device running development firmware (EEDB).
 Current firmware requires the same authenticated OS bond as application installs.
 Add --pair once to enter the badge's six-digit code; later transfers reuse the
 bond. See the security note in ble_ota_proto.py.
@@ -34,8 +34,8 @@ Usage:
     # just look: scan and print what is advertising the OTA service
     python tools/cli/ota.py --scan
 
-    # open Firmware Upgrade; USB and BLE wait together
-    python tools/cli/ota.py build/magie.bin --transport usb --port COM12
+    # development device: open Firmware Upgrade, then send over USB
+    python tools/cli/ota.py --dev --transport usb --port COM12
 """
 import argparse
 import asyncio
@@ -101,23 +101,6 @@ async def push(path: str, address: str | None, chunk_size: int, *, pair: bool = 
 
 
 async def main_async(args):
-    if args.transport == 'wifi':
-        from getpass import getpass
-        from ota_wifi import push_wifi, usb_offer
-        if bool(args.port) == bool(args.host) or args.scan or args.info or args.address or args.pair:
-            raise ValueError('Wi-Fi 固件升级需要 --port，已有独立 USB 凭据时可用 --host')
-        if not args.image or Path(args.image).suffix.lower() != '.bin':
-            raise ValueError('需要签名固件 .bin')
-        image = Path(args.image).read_bytes()
-        if args.port:
-            host, key = await asyncio.to_thread(usb_offer, args.port)
-        else:
-            host, key = args.host, bytes.fromhex(getpass('请输入 USB 返回的十六进制密钥：'))
-        print(f'向 {host} 发送签名固件')
-        received = await asyncio.to_thread(push_wifi, host, image, key,
-            lambda n, total: print(f'\r已发送 {n}/{total} 字节 ({100*n//total}%)', end='', flush=True))
-        print(f'\n设备已确认签名校验通过，{received} 字节，启动分区已切换。')
-        return
     from ota_transport import resolve_transport
     args.transport,args.port=await asyncio.to_thread(resolve_transport,args.transport,args.port,args.address,scan=args.scan)
     if args.transport == 'usb':
@@ -131,8 +114,11 @@ async def main_async(args):
             raise ValueError('需要存在的签名固件 .bin')
         connection = USBTransport(args.port)
         try:
+            info = await asyncio.to_thread(connection.device_info)
             if getattr(args, 'info', False):
-                print(json.dumps(await asyncio.to_thread(connection.device_info), ensure_ascii=False));return
+                print(json.dumps(info, ensure_ascii=False));return
+            if info.get('eedb') is not True:
+                raise ValueError('USB 固件升级要求设备当前运行开发固件；发布固件请打开固件升级页并使用 --transport ble')
             with open(args.image, 'rb') as f: image = f.read()
             received = await asyncio.to_thread(transfer_image, connection.request, image,
                 lambda count, total: print(f'\r已传 {count}/{total} 字节 ({100 * count // total}%)', end='', flush=True))
@@ -172,7 +158,7 @@ def main():
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
     if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(
-        description="通过 BLE / USB / Wi-Fi 给 Magie 推送签名固件",
+        description="通过 BLE / USB 给 Magie 推送签名固件",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[1] if "Usage:" in __doc__ else None)
     parser.add_argument("image", nargs="?",
@@ -186,10 +172,9 @@ def main():
                              f"会按 MTU 收紧）。丢包严重时减小它")
     parser.add_argument("--scan", action="store_true",
                         help="只扫描并列出设备，不传输")
-    parser.add_argument('--transport', choices=('auto', 'ble', 'usb', 'wifi'), default='auto',
+    parser.add_argument('--transport', choices=('auto', 'ble', 'usb'), default='auto',
                         help='默认 auto：识别 USB 设备，否则使用 BLE')
     parser.add_argument('--port', help='USB 串口；默认枚举 VID303A/PID1001')
-    parser.add_argument('--host', help='已获取 USB 凭据的设备 IPv4 地址')
     parser.add_argument('--info', action='store_true', help='查询设备各模块版本，不升级')
     args = parser.parse_args()
 

@@ -151,6 +151,7 @@ endif()
 add_test(NAME settings_tests COMMAND settings_tests)
 
 add_executable(ota_session_tests svc/test_ota_session.c fakes/src/fake_ota_platform.c fakes/src/fake_ota_radio.c fakes/src/fake_ota_clock.c fakes/src/fake_ota_freertos.c "${REPO}/components/svc/svc_ota.c" "${REPO}/components/svc/svc_transfer.c" "${REPO}/components/svc/svc_ota_wire.c")
+target_compile_definitions(ota_session_tests PRIVATE CONFIG_MAGIE_EEDB=1)
 target_include_directories(ota_session_tests PRIVATE fakes/include "${REPO}/components/svc/include" "${REPO}/components/svc" "${REPO}/components/ble_ota/include" "${REPO}/tinyrt/runtime/include")
 if(MSVC)
     target_compile_options(ota_session_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics /FIhost_compat.h)

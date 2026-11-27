@@ -58,7 +58,7 @@ size_t svc_device_info_json(char *data, size_t capacity)
     }
     int n = snprintf(data, capacity,
         "{\"schema\":1,\"abi\":%u,\"api_level\":%u,\"firmware\":\"%s\",\"tinyrt\":\"%s\",\"sdk\":\"%s\","
-        "\"esp_idf\":\"%s\",\"lvgl\":\"%s\",\"build\":\"%s\",\"transports\":[\"ble\",\"usb\",\"wifi\"],\"perm\":1%s}",
+        "\"esp_idf\":\"%s\",\"lvgl\":\"%s\",\"build\":\"%s\",\"transports\":[\"ble\",\"usb\"],\"perm\":1%s}",
         TINYRT_PACKAGE_ABI_VERSION, TINYRT_HOST_API_LEVEL, values[0], values[1], values[2], values[3], values[4], values[5], INFO_EEDB);
     if (n < 0 || (size_t)n >= capacity || n > 254) {data[0] = 0; return 0;}
     return (size_t)n;

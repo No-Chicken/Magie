@@ -29,7 +29,8 @@ idf_component_register(SRCS ${WAMR_RUNTIME_LIB_SOURCE} "${TINYRT_ROOT}/runtime/w
  "${TINYRT_ROOT}/runtime/gfx/tinyrt_gfx.c"
  "${TINYRT_ROOT}/ports/esp-idf/tinyrt_esp_execution_guard.c"
  INCLUDE_DIRS "${WAMR_ROOT_DIR}/core/iwasm/include" "${TINYRT_ROOT}/runtime/include" "${TINYRT_ROOT}/ports/esp-idf"
- REQUIRES pthread lwip esp_timer esp_mm esp_psram)
+ REQUIRES pthread esp_timer esp_mm esp_psram
+ PRIV_REQUIRES lwip)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
  # 栅格化热循环单独使用性能优化，保留其他组件的体积优化配置。
  set_source_files_properties("${TINYRT_ROOT}/runtime/gfx/tinyrt_gfx.c"
