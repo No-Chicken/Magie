@@ -89,7 +89,7 @@ static void bind(simple_slot_t *slot,const tinyrt_package_id_t *id)
 }
 static void show_cover(simple_slot_t *slot)
 {
-    if(slot->ready)return;
+    if(slot->ready || lv_obj_has_flag(slot->image,LV_OBJ_FLAG_HIDDEN))return;
     if(!slot->assigned){
         /* Bake the add tile once; animation still draws an opaque RGB565 image. */
         lv_draw_buf_t *buf=lv_draw_buf_create(EDGE,EDGE,LV_COLOR_FORMAT_RGB565,LV_STRIDE_AUTO);
@@ -196,7 +196,7 @@ static void draw_selection(void)
     else
 #endif
     lv_label_set_text(s_title,adding?_(LV_I18N_APPS_ADD):app_title(&s_catalog->apps[s_selected]));
-    ui_menu_apps_focus(adding?NULL:s_catalog->apps[s_selected].app.id.app_id);
+    if(s_have_catalog)ui_menu_apps_focus(adding?NULL:s_catalog->apps[s_selected].app.id.app_id);
     progress_show(total);
     /* 列表不循环：第一张左侧、末尾“添加”卡右侧不显示邻居。 */
     for(unsigned i=0;i<3;i++)show_index(s_slots[i],(int)s_selected+(int)i-1);
@@ -428,7 +428,6 @@ static esp_err_t build(lv_obj_t *parent)
         .cf=LV_COLOR_FORMAT_RGB565,.w=228,.h=38,.stride=progress->header.stride},
         .data_size=progress->data_size,.data=progress->data};
     lv_image_set_src(s_progress,&s_progress_slot->descriptor);
-    progress_show(count());
     s_delete=ui_button(parent,LV_I18N_ASSET_DELETE,request_delete,NULL);
     lv_obj_remove_style_all(s_delete);
     lv_obj_set_size(s_delete,128,48);lv_obj_align(s_delete,LV_ALIGN_TOP_MID,0,338);
@@ -448,6 +447,8 @@ static esp_err_t build(lv_obj_t *parent)
     s_confirm_cancel=dialog.cancel;s_confirm_delete=dialog.primary;
     s_confirming=s_deleting=s_delete_failed=false;s_delete_request=0;
     lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);
+    /* 首次目录可能尚不可用，先按空目录显示中央添加卡。 */
+    draw_selection();
     s_timer=lv_timer_create(refresh,33,NULL);refresh(NULL);
     return s_timer?ESP_OK:ESP_ERR_NO_MEM;
 }

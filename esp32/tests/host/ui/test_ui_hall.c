@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 void simulator_apps_catalog_set(unsigned count);
+void simulator_apps_snapshot_unavailable(bool value);
 void simulator_apps_chinese_title_set(unsigned index,const char *title);
 unsigned simulator_apps_launch_count(void);
 unsigned simulator_cover_live(void);
@@ -62,6 +63,32 @@ static void check(lv_obj_t *root){
 }
 static void probe_build(lv_obj_t *screen){(void)screen;}
 static const lv_lib_pm_page_t probe_page={.name="probe",.build=probe_build};
+static uint16_t center_pixel(lv_obj_t *tile){
+    const lv_image_dsc_t *cover=lv_image_get_src(tile);
+    CHECK(cover && cover->header.w==210 && cover->header.h==210);
+    uint16_t pixel;memcpy(&pixel,cover->data+105*cover->header.stride+105*2,sizeof(pixel));
+    return pixel;
+}
+void test_apps_hall_initial_catalog(void){
+    lv_i18n_init(LV_I18N_LANG_ZH);
+    lv_lib_pm_init();lv_lib_pm_register(&ui_page_home);lv_lib_pm_register(&ui_page_apps_list);
+    simulator_apps_catalog_set(2);
+    ui_menu_apps_focus("test.fixture.second");
+    simulator_apps_snapshot_unavailable(true);
+    CHECK(test_goto_without_animation("apps")==ESP_OK);advance(120);
+    lv_obj_t *root=hall_root(lv_screen_active());CHECK(root);
+    lv_obj_t *center=lv_obj_get_child(root,1);
+    CHECK(lv_obj_has_flag(lv_obj_get_child(root,0),LV_OBJ_FLAG_HIDDEN));
+    CHECK(lv_obj_has_flag(lv_obj_get_child(root,2),LV_OBJ_FLAG_HIDDEN));
+    CHECK(!lv_obj_has_flag(center,LV_OBJ_FLAG_HIDDEN) && visible_label(root,_(LV_I18N_APPS_ADD)));
+    CHECK(center_pixel(center)==lv_color_to_u16(lv_color_white()));
+    simulator_apps_snapshot_unavailable(false);advance(120);
+    CHECK(visible_label(root,"Test App 02") && visible_label(root,_(LV_I18N_ASSET_DELETE)));
+    CHECK(center_pixel(center)==lv_color_to_u16(lv_color_hex(0xd0d5dc))); /* Synthetic cover centre. */
+    CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);
+    ui_menu_apps_focus(NULL);
+    puts("PASS unavailable hall catalog and restored selection");
+}
 void test_apps_hall_carousel(void){
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_lib_pm_init();lv_lib_pm_register(&ui_page_home);lv_lib_pm_register(&ui_page_apps_list);lv_lib_pm_register(&ui_page_app_install);lv_lib_pm_register(&ui_page_apps);

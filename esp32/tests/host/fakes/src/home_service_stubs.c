@@ -127,7 +127,12 @@ svc_apps_snapshot_t *svc_apps_snapshot_alloc(void){
 }
 void svc_apps_snapshot_free(svc_apps_snapshot_t*p){if(p){if(!snapshot_live)abort();snapshot_live--;}free(p);}
 void simulator_apps_notice_set(svc_apps_notice_t notice){sim_apps.notice=notice;}
-esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t*out){apps_prepare();*out=sim_apps;return ESP_OK;}
+static bool snapshot_unavailable;
+void simulator_apps_snapshot_unavailable(bool value){snapshot_unavailable=value;}
+esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t*out){
+    if(snapshot_unavailable){memset(out,0,sizeof(*out));return ESP_OK;}
+    apps_prepare();*out=sim_apps;return ESP_OK;
+}
 esp_err_t svc_apps_status_get(svc_apps_status_t*out){apps_prepare();*out=(svc_apps_status_t){.ready=sim_apps.ready,.state=sim_apps.state,.session=sim_apps.session,.error=sim_apps.error,.fallback_reason=sim_apps.fallback_reason,.notice=sim_apps.notice};return ESP_OK;}
 void simulator_apps_quarantine(void){sim_apps.state=SVC_APPS_FAILED;sim_apps.notice=SVC_APPS_NOTICE_QUARANTINED;strcpy(sim_apps.error_text,"private native error: test sentinel");}
 esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id, uint32_t *request_id) {

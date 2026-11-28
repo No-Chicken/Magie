@@ -257,6 +257,7 @@ if(MSVC)
 endif()
 add_test(NAME ui_tests COMMAND ui_tests)
 set_tests_properties(ui_tests PROPERTIES WORKING_DIRECTORY "${REPO}" TIMEOUT 120)
+add_test(NAME ui_hall_initial_catalog COMMAND "${CMAKE_COMMAND}" -E env MAGIE_UI_TEST=hall-initial-catalog $<TARGET_FILE:ui_tests> WORKING_DIRECTORY "${REPO}")
 
 add_test(NAME ui_font_coverage COMMAND ui_tests)
 set_tests_properties(ui_font_coverage PROPERTIES ENVIRONMENT "MAGIE_UI_TEST=fonts" WORKING_DIRECTORY "${REPO}")
