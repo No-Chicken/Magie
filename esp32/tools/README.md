@@ -5,7 +5,7 @@
 | 要做的事 | 命令 |
 |---|---|
 | 全烧录（测试板，串口） | `python tools/cli/flash_all.py --port COM11 [--skip-build] [--assets build/assets.bin]` |
-| 固件 OTA | `python tools/cli/ota.py --transport ble`；开发设备可用 `python tools/cli/ota.py --dev --transport usb --port COM11` |
+| 固件 OTA | `python tools/cli/ota.py --transport ble`；`python tools/cli/ota.py --transport usb --port COM11` |
 | 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
 | USB 调试（仅开发固件，类似 adb） | `python tools/cli/eedb.py screencap -o shot.png`、`tap X Y`、`ui tree`、`crashlog`。见 [docs/EEDB.md](docs/EEDB.md) |
@@ -13,7 +13,7 @@
 开发固件（带 EEDB 调试桥，`build-s31-dev/`，版本号带 `-dev`）用 `flash_all.py --dev` / `ota.py --dev` 构建和推送；不带 `--dev` 时工具拒绝推送 `-dev` 镜像。发布固件里没有 EEDB。
 
 - 默认目标板是 S31（`build-s31-v2/`）。`flash_all.py` 和 `ota.py` 默认先增量构建，`--skip-build` 直接用已有产物；构建目录需先按 [README](../README.md#构建与烧录) 配置过一次。
-- OTA 前打开“固件升级”。发布固件通过已配对的蓝牙接收镜像，设备运行开发固件时也可接受 USB 固件升级。素材推送打开“图片传输”，装应用前在“应用大厅”滑到末尾“添加”卡并点击，这两个入口均支持 USB 和 BLE。
+- OTA 前打开“固件升级”。固件可通过 USB 或已配对的蓝牙接收镜像。素材推送打开“图片传输”，装应用前在“应用大厅”滑到末尾“添加”卡并点击，这两个入口均支持 USB 和 BLE。
 - 首次蓝牙连接先在设置页开启配对，再运行 `python tools/cli/ota.py --transport ble --info --pair` 输入六位码。完成后回对应接收页发送。
 - 每个脚本 `--help`（`assets.py` / `app.py` 不带参数）查看全部用法。
 

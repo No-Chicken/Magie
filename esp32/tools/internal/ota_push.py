@@ -15,8 +15,7 @@ packet was dropped -- the device keeps its state untouched and the block is
 simply sent again. See the "流控" section of ble_ota.h for why it is built this
 way rather than acknowledging every packet.
 
-BLE requires `bleak`. USB firmware updates require `pyserial` and a device running development firmware (EEDB).
-Current firmware requires the same authenticated OS bond as application installs.
+USB requires `pyserial`. BLE requires `bleak` and the same authenticated OS bond as application installs.
 Add --pair once to enter the badge's six-digit code; later transfers reuse the
 bond. See the security note in ble_ota_proto.py.
 
@@ -34,8 +33,8 @@ Usage:
     # just look: scan and print what is advertising the OTA service
     python tools/cli/ota.py --scan
 
-    # development device: open Firmware Upgrade, then send over USB
-    python tools/cli/ota.py --dev --transport usb --port COM12
+    # open Firmware Upgrade, then send the signed release image over USB
+    python tools/cli/ota.py --transport usb --port COM12
 """
 import argparse
 import asyncio
@@ -117,8 +116,6 @@ async def main_async(args):
             info = await asyncio.to_thread(connection.device_info)
             if getattr(args, 'info', False):
                 print(json.dumps(info, ensure_ascii=False));return
-            if info.get('eedb') is not True:
-                raise ValueError('USB 固件升级要求设备当前运行开发固件；发布固件请打开固件升级页并使用 --transport ble')
             with open(args.image, 'rb') as f: image = f.read()
             received = await asyncio.to_thread(transfer_image, connection.request, image,
                 lambda count, total: print(f'\r已传 {count}/{total} 字节 ({100 * count // total}%)', end='', flush=True))

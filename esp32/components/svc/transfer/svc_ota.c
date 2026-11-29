@@ -65,7 +65,6 @@ esp_err_t svc_ota_session_begin(svc_transfer_channel_t channel, uint32_t total, 
 {
     if (!session || !svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
     *session = 0;
-    if (!svc_transfer_firmware_allowed(channel)) return ESP_ERR_NOT_SUPPORTED;
     if (!s_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_operation, portMAX_DELAY);
     esp_err_t err = ESP_ERR_INVALID_STATE;
@@ -235,8 +234,7 @@ esp_err_t svc_ota_enable(bool firmware)
     if (firmware) sinks[BLE_OTA_TARGET_APP]=&s_sink;
     else sinks[BLE_OTA_TARGET_ASSET]=svc_assets_sink();
     err = !firmware && !sinks[BLE_OTA_TARGET_ASSET] ? ESP_ERR_NO_MEM : svc_transfer_open(sinks);
-    if (err == ESP_OK && (!firmware || svc_transfer_firmware_allowed(SVC_TRANSFER_USB)))
-        err = svc_ota_usb_start();
+    if (err == ESP_OK) err = svc_ota_usb_start();
     if (err != ESP_OK) {
         xSemaphoreTake(s_operation, portMAX_DELAY);
         s_accepting = false;

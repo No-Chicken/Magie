@@ -63,7 +63,7 @@
 
 ### 程序烧录与 OTA
 
-首次烧录，芯片没有程序，按住Boot按键插上USB，使用[ESP烧录工具](https://www.espressif.com/zh-hans/tools-type/flash-download-tools)烧录完整.bin。后续 OTA 更新可在手机 APP 或电脑上通过已配对的蓝牙连接进行。运行开发固件的设备也支持 USB OTA。
+首次烧录，芯片没有程序，按住Boot按键插上USB，使用[ESP烧录工具](https://www.espressif.com/zh-hans/tools-type/flash-download-tools)烧录完整.bin。后续进入「固件升级」，可用已配对的手机或电脑通过蓝牙升级，也可用电脑通过 USB 升级。
 
 <details>
 <summary><b>烧录与 OTA 示意图</b></summary>
@@ -81,7 +81,7 @@
 | 要做的事 | 命令 |
 |---|---|
 | 全烧录（测试板，串口） | `python tools/cli/flash_all.py --port COM11 [--skip-build] [--assets build/assets.bin]` |
-| 固件 OTA | `python tools/cli/ota.py --transport ble`；开发设备可用 `python tools/cli/ota.py --dev --transport usb --port COM11` |
+| 固件 OTA | `python tools/cli/ota.py --transport ble`；`python tools/cli/ota.py --transport usb --port COM11` |
 | 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
 

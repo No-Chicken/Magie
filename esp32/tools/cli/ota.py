@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """固件 OTA：可选先构建，再通过 BLE 或 USB 推送签名固件。
 
-设备先打开“固件升级”。发布固件支持已配对的蓝牙，运行开发固件的设备也可通过 USB 接收。给出镜像路径时不构建。
+设备先打开“固件升级”。发布固件和开发固件均可通过 USB 或已配对的蓝牙接收。给出镜像路径时不构建。
 
     python tools/cli/ota.py                          # 增量构建 S31，自动选择 USB/BLE
     python tools/cli/ota.py --transport ble --info --pair  # 在设置配对页完成首次配对
-    python tools/cli/ota.py --dev --transport usb --port COM11
+    python tools/cli/ota.py --transport usb --port COM11
     python tools/cli/ota.py build/magie.bin --address AA:BB:CC:DD:EE:FF
     python tools/cli/ota.py --scan                   # 只扫描
     python tools/cli/ota.py --info [--transport usb --port COM11]   # 查询版本

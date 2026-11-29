@@ -1,6 +1,6 @@
 # Magie 固件（ESP32-S31 V2）
 
-466×466 圆屏 LVGL 固件支持图片 / GIF 展示、快捷设置、TinyRT 独立应用和 BLE 固件升级。开发固件也支持 USB OTA。素材和应用可经 BLE 或 USB 安装。板级差异集中在 BSP 和 `boards/magie_s31_v2/board.h`。设备只运行 AOT 应用。
+466×466 圆屏 LVGL 固件支持图片 / GIF 展示、快捷设置、TinyRT 独立应用和 BLE / USB 固件升级。素材和应用可经 BLE 或 USB 安装。板级差异集中在 BSP 和 `boards/magie_s31_v2/board.h`。设备只运行 AOT 应用。
 
 版本以文件为准，不在文档里抄数字：固件 [`VERSION`](VERSION)、运行时 `tinyrt/VERSION`、SDK `tinyrt-sdk/VERSION`；变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 

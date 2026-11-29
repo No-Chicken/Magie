@@ -1,6 +1,6 @@
 # 固件 BLE/USB 升级、版本与容量
 
-菜单按「设置 → 固件升级 → 图片传输 → 应用大厅」排列。固件升级页接收签名 `.bin`。发布固件通过已配对的 BLE 接收，运行开发固件（`CONFIG_MAGIE_EEDB`）的设备另支持 USB。图片传输页接收图片 / GIF / 资源，应用大厅的添加页接收应用包，均开放 BLE 与 USB。
+菜单按「设置 → 固件升级 → 图片传输 → 应用大厅」排列。固件升级页通过 USB 或已配对的 BLE 接收签名 `.bin`。图片传输页接收图片 / GIF / 资源，应用大厅的添加页接收应用包，均开放 BLE 与 USB。
 
 首先取得接收权的通道独占本次会话，USB 接收期间暂停 BLE 广播。成功页保留结果，失败后点重试（应用返回大厅重新添加）。取消或离页关闭会话，重新打开即可接收。会话 token、偏移和 CRC 拒绝旧请求及冲突数据，重复块不重复写入。素材批量推送允许当前发送方连续提交。
 
@@ -13,8 +13,8 @@
 python tools/cli/ota.py --transport ble --info --pair
 # 回到固件升级页，用已配对的蓝牙升级
 python tools/cli/ota.py build-s31-v2/magie.bin --transport ble --address AA:BB:CC:DD:EE:FF
-# 设备运行开发固件时，可使用 USB
-python tools/cli/ota.py --dev --transport usb --port COM12
+# 在固件升级页通过 USB 发送正式镜像
+python tools/cli/ota.py build-s31-v2/magie.bin --transport usb --port COM12
 # 图片传输页
 python tools/cli/assets.py push photo.png --transport usb --port COM12
 # 应用大厅 → 添加（包需匹配目标板）

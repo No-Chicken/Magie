@@ -44,8 +44,6 @@ esp_err_t svc_transfer_begin(svc_transfer_channel_t channel, uint8_t target,
 {
     if (!session || !svc_transfer_channel_valid(channel)) return ESP_ERR_INVALID_ARG;
     *session=0;
-    if (target == BLE_OTA_TARGET_APP && !svc_transfer_firmware_allowed(channel))
-        return ESP_ERR_NOT_SUPPORTED;
     if (!s_lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;

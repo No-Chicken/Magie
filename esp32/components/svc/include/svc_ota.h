@@ -63,7 +63,7 @@ typedef struct {
 esp_err_t svc_ota_mark_valid(void);
 
 /**
- * @brief 打开固件（true）或素材（false）接收页。发布版固件升级只接受已配对的 BLE。
+ * @brief 打开固件（true）或素材（false）接收页，通过 USB 或已配对的 BLE 接收。
  *
  * 幂等。射频和大约 150-250 KB 的 RAM 在此之后才被占用，所以刻意不在开机时调用 ——
  * 挂坠大部分时间不需要 BLE。

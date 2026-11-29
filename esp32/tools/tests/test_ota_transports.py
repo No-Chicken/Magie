@@ -38,24 +38,29 @@ class AssetSpecTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.TestCase):
-    def test_usb_firmware_checks_running_device_profile_before_start(self):
+    def test_usb_firmware_accepts_release_device_with_explicit_or_auto_port(self):
         import argparse
         import asyncio
+        import json
         import ota_push
-        from unittest.mock import mock_open
-        args = argparse.Namespace(transport='usb', port='COM9', address=None, pair=False,
-                                  scan=False, info=False, image='signed.bin')
-        with patch('ota_transport.USBTransport') as adapter, patch('ota_transport.transfer_image') as send, \
-             patch('ota_push.os.path.isfile', return_value=True), patch('builtins.open', mock_open(read_data=b'image')):
-            receiver = adapter.return_value
-            receiver.device_info.return_value = {'schema':1}
-            with self.assertRaisesRegex(ValueError, '开发固件'):
-                asyncio.run(ota_push.main_async(args))
-            send.assert_not_called()
-            receiver.device_info.return_value = {'schema':1, 'eedb':True}
-            send.return_value = 5
-            asyncio.run(ota_push.main_async(args))
-            send.assert_called_once()
+        from tempfile import TemporaryDirectory
+        info = dict(schema=1, firmware='0.4.8', tinyrt='0.4.0', sdk='0.4.0', transports=['ble', 'usb'])
+        with TemporaryDirectory() as directory:
+            image = Path(directory) / 'signed.bin'
+            image.write_bytes(b'image')
+            for mode, port in [('usb', 'COM9'), ('auto', None)]:
+                args = argparse.Namespace(transport=mode, port=port, address=None, pair=False,
+                                          scan=False, info=False, image=str(image))
+                with self.subTest(mode=mode), patch('ota_transport.USBTransport') as adapter, \
+                     patch('ota_transport.usb_ports', return_value=['COM9']), \
+                     patch('ota_transport.transfer_image', return_value=5) as send:
+                    receiver = adapter.return_value
+                    receiver.device_info.return_value = info
+                    receiver.request_payload.return_value = bytes(4) + json.dumps(info).encode()
+                    asyncio.run(ota_push.main_async(args))
+                    adapter.assert_called_with('COM9')
+                    send.assert_called_once()
+                    self.assertEqual(send.call_args.args[:2], (receiver.request, b'image'))
 
     def test_usb_result_ack_only_after_matching_identity_arrives(self):
         import asyncio
