@@ -5,6 +5,9 @@
 /* 所有 sink 共用一个操作锁；生命周期调用者先停 USB，再停 BLE。 */
 esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT]);
 esp_err_t svc_transfer_close(void);
+/* 输入窗口拒绝全部 MGMT 请求；迟到的清理只回收输入自己的窗口。 */
+esp_err_t svc_transfer_open_input(void);
+esp_err_t svc_transfer_close_input(void);
 void svc_transfer_reset(void);
 void svc_transfer_expire(void);
 void svc_transfer_disconnected(svc_transfer_channel_t channel);

@@ -8,7 +8,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/tinyrt_paths.cmake")
 # 这里刻意没有 app / app_bridge / esp_https_ota：本组件只搬字节，写 flash 是
 # sink 那一侧的事（理由见 include/ble_ota.h 顶部）。
 idf_component_register(
-    SRCS "ble_ota.c" "ble_security_policy.c" "ble_pairing_store.c" "${TINYRT_ROOT}/protocol/tinyrt_transport.c"
+    SRCS "ble_ota.c" "ble_acc.c" "ble_security_policy.c" "ble_pairing_store.c" "${TINYRT_ROOT}/protocol/tinyrt_transport.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "${TINYRT_ROOT}/protocol"
-    PRIV_REQUIRES bt esp_timer esp_rom nvs_flash)
+    PRIV_REQUIRES acc_proto bt esp_timer esp_rom nvs_flash)

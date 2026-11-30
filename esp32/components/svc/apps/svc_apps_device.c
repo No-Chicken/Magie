@@ -5,6 +5,10 @@
 #include "svc_apps_mic_internal.h"
 #include "svc_apps_state.h"
 #include "svc_accessory.h"
+#include "svc_accessory_text.h"
+#include "svc_apps_text.h"
+#include "svc_link.h"
+#include "svc_link_protocol.h"
 #include "svc_apps.h"
 #include "svc_settings.h"
 #include "svc_time.h"
@@ -124,6 +128,25 @@ void svc_apps_device_reset(void)
     s_minute_seen=false;s_next_check=0;
 }
 
+int32_t svc_apps_text_prompt(uint32_t field, uint32_t flags, uint32_t max,
+                             const char *label, uint32_t length)
+{
+    if (field >= ACC_TEXT_FIELDS || flags > ACC_PROMPT_SECRET || max > ACC_TEXT_MAX ||
+        length > ACC_PROMPT_LABEL_MAX || (length && !label)) return -1;
+    acc_prompt_t prompt = {.field=field, .flags=flags, .max=max, .label_len=length};
+    if (length) memcpy(prompt.label, label, length);
+    int wired = svc_accessory_set_prompt(&prompt);
+    int wireless = svc_link_set_prompt(&prompt);
+    if (wired == -1 || wireless == -1) return -1;
+    return wired == 0 || wireless == 0 ? 0 : -2;
+}
+
+static int32_t close_link(void)
+{
+    svc_link_close();
+    return 0;
+}
+
 const tinyrt_device_api_t svc_apps_device_api={
     .mic_open=svc_apps_mic_open,.mic_close=svc_apps_mic_close,.mic_read=svc_apps_mic_read,
     .mic_features=svc_apps_mic_features,.mic_gain=svc_apps_mic_gain,
@@ -133,6 +156,8 @@ const tinyrt_device_api_t svc_apps_device_api={
     .battery_info=battery,.display_brightness=brightness,.screen_keep_on=keep_on,
     .wifi_configure=tinyrt_port_wifi_configure,.wifi_status=tinyrt_port_wifi_status,
     .wifi_reset=tinyrt_port_wifi_reset,
+    .link_open=svc_link_open,.link_status=svc_link_status,.link_close=close_link,
+    .text_prompt=svc_apps_text_prompt,.text_read=svc_apps_text_read,
     .https_get=tinyrt_port_https_get,.https_read=tinyrt_port_https_read,.https_cancel=tinyrt_port_https_cancel,
     .text_measure=text_measure,.sys_state=sys_state,
 };

@@ -1,6 +1,7 @@
 #include "fake_ble_lifecycle.h"
 #include "fake_ble_host.h"
 #include "host/ble_store.h"
+#include "host/ble_sm.h"
 #include "ble_pairing_store.h"
 #include "fake_ble_store.h"
 #include "nvs.h"
@@ -53,6 +54,19 @@ int main(void) {
     CHECK(!cold.bonded); /* Host store supersedes the cold-boot snapshot. */
     CHECK(ble_ota_pairing_open(120000)==ESP_OK);
     CHECK(pairing_open_count()==1);
+    ble_ota_management_disconnect();
+    CHECK(pairing_open_count()==1); /* An interrupted peer can retry on the same page. */
+    struct ble_gap_event pin_request={.type=BLE_GAP_EVENT_PASSKEY_ACTION,
+        .passkey={.conn_handle=3,.params={.action=BLE_SM_IOACT_DISP}}};
+    CHECK(fake_ble_gap_callback(&pin_request,fake_ble_gap_arg)==0);
+    ble_ota_security_status_get(&cold);
+    CHECK(cold.passkey_visible);
+    CHECK(ble_ota_stop()==ESP_OK);
+    CHECK(ble_ota_start(pairing_sinks)==ESP_OK);
+    ble_hs_cfg.sync_cb();
+    ble_ota_security_status_get(&cold);
+    CHECK(!cold.bonded && !cold.pairing_open && !cold.passkey_visible && !cold.passkey);
+    CHECK(ble_ota_pairing_open(120000)==ESP_OK && pairing_open_count()==1);
     CHECK(ble_ota_stop()==ESP_OK);
     CHECK(mtx_init(&task_state_lock,mtx_plain)==thrd_success);
     CHECK(mtx_init(&checks_lock,mtx_plain)==thrd_success);

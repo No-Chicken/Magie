@@ -154,7 +154,7 @@ async def resolve_address(address: str | None) -> str:
 
 async def pair_for_transfer(address: str):
     """Use the same authenticated OS bond as package installs; never unpair."""
-    print("首次配对：请保持设备升级接收页打开，并输入屏幕上的六位验证码。")
+    print("首次配对请在设备的「设置 → 蓝牙配对」点「开始配对」，保持该页打开。电脑提示时输入设备显示的六位配对码。")
     if sys.platform == "win32":
         from tinyrt_push import windows_pair
         await windows_pair(address)

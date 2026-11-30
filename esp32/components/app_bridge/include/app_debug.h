@@ -35,8 +35,8 @@ void app_debug_touch_clear(void);
 typedef struct {
     /* 把当前屏幕抓成 RGB565（小端）写入 pixels（w*h），w/h 为显示分辨率。 */
     esp_err_t (*capture)(uint16_t *pixels, int32_t w, int32_t h);
-    /* 可点击控件写成 JSON 数组；返回写入长度，0 表示失败。 */
-    size_t (*ui_tree)(char *out, size_t capacity, unsigned max_nodes);
+    /* 可点击控件写成 JSON，length 返回写入长度。敏感画面与截图都返回 ESP_ERR_NOT_ALLOWED。 */
+    esp_err_t (*ui_tree)(char *out, size_t capacity, unsigned max_nodes, size_t *length);
     /* 当前页面名写入 out（0 结尾）。 */
     esp_err_t (*page)(char *out, size_t capacity);
 } app_debug_ui_t;

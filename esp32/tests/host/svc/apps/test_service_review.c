@@ -136,9 +136,35 @@ static void test_frame_lease_across_session_change(void) {
  CHECK(svc_apps_frame_release(&stale)==ESP_ERR_INVALID_STATE);
 }
 
+extern bool fake_text_enabled;
+extern uint32_t fake_link_session;
+static void check_input_during_init(void) {
+ CHECK(fake_text_enabled && fake_link_session == 1);
+}
+static void test_remote_input_session(void) {
+ reset();
+ CHECK(enqueue()==1 && run_queued()==TINYRT_OK);
+ CHECK(!fake_text_enabled && !fake_link_session);
+ svc_apps_event_owner(14,0,1,1);
+ CHECK(recorded_events==0);
+ reset();
+ catalog[0].policy.permissions |= TINYRT_PERMISSION_REMOTE_INPUT;
+ session_fixture_permissions(catalog[0].policy.permissions);
+ start_hook=check_input_during_init;
+ CHECK(enqueue()==1 && run_queued()==TINYRT_OK);
+ svc_apps_event_owner(14,0,1,1);
+ svc_apps_event_owner(15,3,0,0);
+ CHECK(recorded_events==2 && event_kinds[0]==14 && event_kinds[1]==15);
+ svc_apps_stop(99);
+ CHECK(fake_text_enabled && fake_link_session==1);
+ svc_apps_stop(1);
+ CHECK(!fake_text_enabled && !fake_link_session);
+}
+
 int main(void){
  extern bool fake_mic_guest_allowed;
  memcpy(sample.app_id,"counter",8);sample.version=1;
+ test_remote_input_session();
  test_frame_lease_across_session_change();
  test_launch_refreshes_catalog();
  reset();session_fixture_intent(1);

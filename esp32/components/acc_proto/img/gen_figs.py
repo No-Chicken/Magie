@@ -261,7 +261,7 @@ def fig_session_msgs():
     c = Canvas(2600, 1500, "图4  会话报文 payload")
     rows = [
         ("HELLO  0x01", "外设 → 吧唧", 200, [
-            (170, "green", "proto\nminor", "1B"), (160, "green", "class", "1B"),
+            (170, "green", "proto\nminor", "1B"), (160, "green", "caps", "1B"),
             (210, "blue", "vendor\n_id", "2B"), (210, "blue", "product\n_id", "2B"),
             (190, "blue", "fw_ver", "2B"), (270, "orange", "buttons\n_present", "4B"),
             (190, "purple", "axes\n_present", "1B"), (170, "purple", "outputs", "1B"),
@@ -282,10 +282,10 @@ def fig_session_msgs():
         c.text((230, y + 52), name, font(34, True))
         c.text((230, y + 104), direction, F_XS, GRAY_INK)
         c.fields(440, y, 150, items, gap=10, f=F_S, sf=F_XS)
-    c.text((420, 430), "固定 15 字节 + name_len；class：1=GAMEPAD；axes 位：0 LX 1 LY 2 RX 3 RY 4 LT 5 RT；outputs 位：0 震动 1 玩家灯", F_XS, GRAY_INK, anchor="lm")
+    c.text((420, 430), "固定 15 字节 + name_len；caps 位：0 GAMEPAD，1 TEXT；axes 位：0 LX 1 LY 2 RX 3 RY 4 LT 5 RT；outputs 位：0 震动 1 玩家灯", F_XS, GRAY_INK, anchor="lm")
     c.text((420, 470), "vendor_id = 0x0000 表示 DIY / 未登记；name 只用于日志和 UI，吧唧只保留可打印 ASCII", F_XS, GRAY_INK, anchor="lm")
-    c.text((1700, 645), "status：0 OK  1 版本不支持\n2 设备类不支持  3 忙", F_XS, GRAY_INK, align="left", anchor="lm")
-    c.text((1500, 955), "每 200ms 发一次 + 变化时立即发；v1 固定发 0（只当心跳）\n外设 600ms 收不到就停止震动、回到发 HELLO", F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((1700, 645), "status：0 OK  1 版本不支持\n2 没有支持的能力  3 忙", F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((1500, 955), "pogo 每 200ms 发一次，v1 全 0；BLE 无心跳\n外设 600ms 收不到就停止震动、回到发 HELLO", F_XS, GRAY_INK, align="left", anchor="lm")
     c.text((800, 1265), "reason：0 正常关机  1 错误  2 REHELLO（请重新握手）；外设收到后立即发 HELLO", F_XS, GRAY_INK, anchor="lm")
     c.save("fig4-session-messages.png")
 

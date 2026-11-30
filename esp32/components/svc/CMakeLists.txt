@@ -24,6 +24,7 @@ idf_component_register(
         "apps/svc_apps_recovery.c"
         "apps/svc_apps_imu.c"
         "apps/svc_apps_device.c"
+        "apps/svc_apps_text.c"
         "audio/svc_apps_audio.c"
         "audio/svc_audio_session.c"
         "audio/svc_apps_mic.c"
@@ -35,11 +36,12 @@ idf_component_register(
         "system/svc_device_info.c"
         "system/svc_power_mode.c"
         "system/svc_accessory.c"
+        "system/svc_link.c"
         "devtools/svc_hwtest.c"
     INCLUDE_DIRS "include"
-    PRIV_INCLUDE_DIRS "private"
+    PRIV_INCLUDE_DIRS "private" "apps"
     REQUIRES asset_store tinyrt_core
-    # acc_proto 只给 svc_accessory 用；它不得依赖 svc_transfer、OTA、设置与管理协议。
+    # 串口与 BLE 输入共用 acc_proto。协议层不依赖系统传输与设置。
     PRIV_REQUIRES acc_proto bsp_magie nvs_flash esp_timer esp_hw_support
                   ble_ota app_update esp_system esp_partition app_bridge tinyrt_port tinyrt_wamr pthread esp_driver_usb_serial_jtag vfs
                   esp_app_format mbedtls)

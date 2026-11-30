@@ -3,6 +3,7 @@
 
     python tools/cli/eedb.py devices
     python tools/cli/eedb.py status
+    python tools/cli/eedb.py --port COM9 pair --address DC:AA:BB:CC:DD:EE --hil-key path/to/board.key
     python tools/cli/eedb.py screencap -o shot.png [--half]
     python tools/cli/eedb.py ui tree | ui page
     python tools/cli/eedb.py tap 233 233 [--hold 600]
@@ -23,6 +24,7 @@
 退出码：0 成功；1 设备返回错误；2 连接或超时；3 找不到开发固件。协议与安全规则见 tools/docs/EEDB.md。
 """
 import argparse
+import asyncio
 import json
 import subprocess
 import sys
@@ -190,6 +192,9 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     sub.add_parser('devices')
     sub.add_parser('status')
+    p = sub.add_parser('pair', help='Windows 专用，使用独立 HIL 台架和单板密钥完成首次配对')
+    p.add_argument('--address', required=True, help='HIL 台架的蓝牙地址')
+    p.add_argument('--hil-key', required=True, type=Path, help='单板 32 字节原始密钥文件的路径')
     sub.add_parser('reboot')
     sub.add_parser('crashlog')
     p = sub.add_parser('screencap'); p.add_argument('-o', '--output', default='screen.png'); p.add_argument('--half', action='store_true')
@@ -218,6 +223,12 @@ def main():
     if args.cmd == 'devices':
         cmd_devices(args)
         return 0
+    if args.cmd == 'pair':
+        if sys.platform != 'win32' or not args.port:
+            ap.error('pair 仅支持 Windows，须显式指定物理 USB 端口 --port COMx')
+        if not any(p.device.casefold() == args.port.casefold() and p.vid == ESPRESSIF_VID and p.pid == 0x1001
+                   for p in list_ports.comports()):
+            ap.error('指定端口不是 Espressif USB Serial/JTAG 设备。')
     try:
         bridge = connect(args)
     except (LookupError, serial.SerialException) as error:
@@ -227,6 +238,13 @@ def main():
         c = args.cmd
         if c == 'status':
             emit(args, bridge.json(proto.STATUS))
+        elif c == 'pair':
+            from eedb_hil_pair import pair
+            try:
+                result = asyncio.run(pair(bridge, args.address, args.hil_key))
+            except (ImportError, OSError):
+                raise ValueError('无法读取台架密钥或使用 Windows 蓝牙，请检查文件、bleak 和 WinRT。') from None
+            emit(args, result, 'Windows 已确认 HIL 台架绑定。')
         elif c == 'reboot':
             bridge.call(proto.REBOOT)
             emit(args, {'ok': True}, '正在重启')
@@ -305,7 +323,7 @@ def main():
         print(error, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        return 0
+        return 130 if args.cmd == 'pair' else 0
     finally:
         if bridge.port.is_open:
             bridge.port.close()

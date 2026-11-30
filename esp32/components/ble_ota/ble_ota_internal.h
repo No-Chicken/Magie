@@ -37,6 +37,11 @@ esp_err_t ble_ota_management_tx_init(void);
 esp_err_t ble_ota_management_tx_deinit(void);
 void ble_ota_management_disconnect(void);
 extern const struct ble_gatt_svc_def ble_ota_gatt_svcs[];
+bool ble_ota_conn_authenticated(uint16_t conn);
+extern const ble_uuid128_t ble_acc_service_uuid;
+extern const struct ble_gatt_chr_def ble_acc_characteristics[];
+void ble_acc_on_connection(uint16_t conn, bool up);
+void ble_acc_gap_event(const struct ble_gap_event *event);
 
 /* Host queue only: expire stalled transfers and negotiate connection parameters. */
 void ble_ota_transfer_poll(void);

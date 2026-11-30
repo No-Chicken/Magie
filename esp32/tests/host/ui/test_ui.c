@@ -41,7 +41,9 @@ void test_charge_navigation(void);
 void test_apps_idle_charge(void);
 void test_apps_hall(void);
 void test_apps_transfer_visuals(void);
+void test_ui_debug_privacy(void);
 void simulator_apps_catalog_set(unsigned count);
+void simulator_apps_receive_set(svc_apps_receive_status_t,svc_apps_connection_t);
 
 /* 标准 assert 在 Windows CRT 失败时可能弹窗；自动回归必须立即返回失败。 */
 #undef assert
@@ -343,13 +345,18 @@ static lv_obj_t *find_text(lv_obj_t *parent, const char *text)
     }
     return NULL;
 }
-static void tap_text(const char *text)
+static lv_point_t text_tap_point(const char *text)
 {
     lv_obj_t *label=find_text(host(),text); assert(label);
     lv_obj_scroll_to_view(lv_obj_get_parent(label),LV_ANIM_OFF); tick(80);
     lv_obj_update_layout(label);
     lv_area_t a; lv_obj_get_coords(label,&a);
-    tap((a.x1+a.x2)/2,(a.y1+a.y2)/2);
+    return (lv_point_t){(a.x1+a.x2)/2,(a.y1+a.y2)/2};
+}
+static void tap_text(const char *text)
+{
+    lv_point_t p=text_tap_point(text);
+    tap(p.x,p.y);
 }
 static void swipe_horizontal(int from, int to, int y)
 {
@@ -776,7 +783,6 @@ static void test_auto_lock(void)
     assert(lv_lib_pm_register(&fake_gif)==ESP_OK);
     assert(lv_lib_pm_register(&ui_page_charge)==ESP_OK);
     ota=(svc_ota_status_t){0}; asset=(svc_assets_status_t){0};
-    extern void simulator_apps_receive_set(svc_apps_receive_status_t,svc_apps_connection_t);
     simulator_apps_receive_set((svc_apps_receive_status_t){0},(svc_apps_connection_t){0});
     svc_apps_stop(0);
     svc_settings_charge_screen_set(false);
@@ -998,6 +1004,7 @@ int main(void)
     lv_indev_set_read_cb(pointer, read_pointer);
     lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
     if (test_filter && !strcmp(test_filter,"low-battery")) {test_update_battery_gate();return 0;}
+    if (test_filter && !strcmp(test_filter,"eedb-privacy")) { test_ui_debug_privacy(); return 0; }
     if (mobile_only) { extern void test_apps_mobile_dialog(void); test_apps_mobile_dialog(); return 0; }
     if (test_filter && !strcmp(test_filter,"hall-carousel")) { extern void test_apps_hall_carousel(void); test_apps_hall_carousel(); return 0; }
     if (test_filter && !strcmp(test_filter,"hall-initial-catalog")) { extern void test_apps_hall_initial_catalog(void); test_apps_hall_initial_catalog(); return 0; }
@@ -1348,11 +1355,54 @@ int main(void)
     tap(118,313); tick(500);
     assert(lv_screen_active()==screen);
     assert(ui_menu_host_busy() && enabled==0);
-    assert(find_text(host(),_(LV_I18N_PAIR_BEGIN)));
     assert(!find_text(host(),_(LV_I18N_SETTINGS_VERSION)));
-    tap_text(_(LV_I18N_BACK)); tick(200);
+    tap_text(_(LV_I18N_PAIR_BEGIN));
+    assert(find_text(host(),_(LV_I18N_PAIR_WAIT)));
+    lv_obj_t *begin=find_text(host(),_(LV_I18N_PAIR_BEGIN));
+    assert(!begin || !lv_obj_is_visible(begin));
+    tap_text(_(LV_I18N_BACK));
     assert(!ui_menu_host_busy());
     assert(find_text(host(),_(LV_I18N_SETTINGS_VERSION)));
+    lv_point_t pair_row=text_tap_point(_(LV_I18N_PAIR_TITLE));
+    firmware_tap(pair_row.x,pair_row.y);
+    /* 第二次进页后，下一次 200 ms 状态轮询之前即可再次开始配对。 */
+    begin=find_text(host(),_(LV_I18N_PAIR_BEGIN));
+    assert(begin && lv_obj_is_visible(begin));
+    lv_area_t begin_area;lv_obj_get_coords(begin,&begin_area);
+    firmware_tap((begin_area.x1+begin_area.x2)/2,(begin_area.y1+begin_area.y2)/2);
+    assert(find_text(host(),_(LV_I18N_PAIR_WAIT)));
+    simulator_apps_receive_set((svc_apps_receive_status_t){0},
+        (svc_apps_connection_t){.bonded=true,.connected=true,.authenticated=true});
+    tick(200);
+    assert(find_text(host(),_(LV_I18N_PAIR_SUCCESS)));
+    tap_text(_(LV_I18N_BACK));
+    tap_text(_(LV_I18N_PAIR_TITLE));
+    assert(find_text(host(),_(LV_I18N_PAIR_BOUND)));
+    lv_obj_t *forget=find_text(host(),_(LV_I18N_PAIR_FORGET));
+    assert(forget && lv_obj_is_visible(forget));
+    tap_text(_(LV_I18N_BACK));
+    /* 另一个服务持有已绑定连接时，打开配对页失败；点返回和页面销毁都不能断开它。 */
+    extern esp_err_t sim_pairing_open_error;
+    simulator_apps_receive_set((svc_apps_receive_status_t){0},
+        (svc_apps_connection_t){.bonded=true,.connected=true,.authenticated=true});
+    sim_pairing_open_error=ESP_ERR_INVALID_STATE;
+    for(unsigned attempt=0;attempt<2;attempt++) {
+        tap_text(_(LV_I18N_PAIR_TITLE));
+        assert(find_text(host(),_(LV_I18N_MENU_UNAVAILABLE)));
+        begin=find_text(host(),_(LV_I18N_PAIR_BEGIN));
+        forget=find_text(host(),_(LV_I18N_PAIR_FORGET));
+        assert((!begin || !lv_obj_is_visible(begin)) && (!forget || !lv_obj_is_visible(forget)));
+        firmware_tap(350,374); /* 旧“解除配对”区域，位于居中返回按钮之外。 */
+        assert(!find_text(host(),_(LV_I18N_PAIR_FORGET_CONFIRM)));
+        if(attempt==0) tap_text(_(LV_I18N_BACK));
+        else ui_menu_host_pop();
+        svc_apps_connection_t owner;
+        assert(svc_apps_connection_get(&owner)==ESP_OK && owner.bonded && owner.connected && owner.authenticated);
+        assert(find_text(host(),_(LV_I18N_SETTINGS_VERSION)));
+    }
+    sim_pairing_open_error=ESP_OK;
+    simulator_apps_receive_set((svc_apps_receive_status_t){0},(svc_apps_connection_t){0});
+    puts("PASS pairing start, Back, immediate restart and retained bond after reopening");
     ui_menu_host_pop();
     assert(ui_menu_host_push(&ui_menu_transfer_view)==ESP_OK);
     assert(!strcmp(lv_label_get_text(transfer_widget(0)),UI_ICON_SEARCH));

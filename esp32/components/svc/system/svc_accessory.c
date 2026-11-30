@@ -12,6 +12,7 @@
 #include "freertos/task.h"
 
 #include "acc_host_session.h"
+#include "acc_wipe.h"
 #include "app_bridge.h"
 #include "bsp_acc_port.h"
 #include "esp_attr.h"
@@ -19,6 +20,8 @@
 #include "esp_timer.h"
 #include "svc_apps.h"
 #include "svc_acc_inbox.h"
+#include "svc_accessory_text.h"
+#include "svc_apps_text.h"
 
 static const char *TAG = "svc_acc";
 
@@ -30,7 +33,7 @@ static SemaphoreHandle_t s_lock;   /* 串行化协议处理、统计读取和出
 static acc_host_t s_host;
 static acc_uart_rx_t s_rx;
 static bool s_hwtest_active;
-static uint32_t s_hwtest_generation;
+static uint32_t s_rx_generation;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -53,7 +56,7 @@ static int send_frame(void *ctx, const uint8_t *frame, size_t n)
     return bsp_acc_port_write(wire, len) == ESP_OK ? 0 : -1;
 }
 
-static void on_gamepad(void *ctx, const acc_gamepad_t *pad, bool connected)
+void svc_accessory_on_gamepad(void *ctx, const acc_gamepad_t *pad, bool connected)
 {
     (void)ctx;
     int32_t sticks = (int32_t)((uint32_t)(uint8_t)pad->lx | (uint32_t)(uint8_t)pad->ly << 8 |
@@ -63,7 +66,7 @@ static void on_gamepad(void *ctx, const acc_gamepad_t *pad, bool connected)
     if (err != ESP_OK) ESP_LOGW(TAG, "gamepad dropped: %s", esp_err_to_name(err));
 }
 
-static void on_home(void *ctx)
+void svc_accessory_on_home(void *ctx)
 {
     (void)ctx;
     /* 停止当前子应用；没有子应用在运行时忽略（v1 不做界面导航）。 */
@@ -84,7 +87,52 @@ static void on_vendor(void *ctx, uint8_t type, const uint8_t *payload, uint8_t l
     svc_acc_inbox_push(&inbox, type, payload, len);
 }
 
-static const acc_host_ops_t s_ops = {send_frame, on_gamepad, on_home, NULL, on_vendor};
+static uint8_t on_text(void *ctx, uint8_t field, const uint8_t *text, uint8_t len)
+{
+    (void)ctx;
+    return svc_apps_text_push(0, field, text, len);
+}
+
+static const acc_host_ops_t s_ops = {send_frame, svc_accessory_on_gamepad,
+                                     svc_accessory_on_home, NULL, on_vendor, on_text};
+
+int svc_accessory_set_prompt(const acc_prompt_t *prompt)
+{
+    if (!s_lock) return -2;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int result = acc_host_set_prompt(&s_host, prompt);
+    xSemaphoreGive(s_lock);
+    return result;
+}
+
+void svc_accessory_clear_prompts(void)
+{
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    acc_host_clear_prompts(&s_host);
+    xSemaphoreGive(s_lock);
+}
+
+void svc_accessory_begin_text_session(uint32_t session)
+{
+    if (!s_lock) {
+        svc_apps_text_activate(session);
+        return;
+    }
+    /* 新应用不能接收上一个应用的尾片，也不能接收交接前已读出的整帧。 */
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    ++s_rx_generation;
+    acc_host_clear_prompts(&s_host);
+    if (s_rx.n) {
+        acc_wipe(s_rx.buf, s_rx.n);
+        s_rx.n = 0;
+        s_rx.discarding = true;
+    }
+    if (!s_hwtest_active && s_host.phase == ACC_HOST_ACTIVE)
+        (void)bsp_acc_port_flush();
+    svc_apps_text_activate(session);
+    xSemaphoreGive(s_lock);
+}
 
 void svc_accessory_guest_session(bool enable)
 {
@@ -137,8 +185,8 @@ esp_err_t svc_accessory_hwtest_set_active(bool active)
         err = bsp_acc_port_watch(false);
         if (err == ESP_OK) {
             s_hwtest_active = true;
-            ++s_hwtest_generation;
-            if (s_host.phase == ACC_HOST_ACTIVE) on_gamepad(NULL, &(acc_gamepad_t){0}, false);
+            ++s_rx_generation;
+            if (s_host.phase == ACC_HOST_ACTIVE) svc_accessory_on_gamepad(NULL, &(acc_gamepad_t){0}, false);
             /* 稳态从 ABSENT 重新握手，保留累计统计和会话编号。 */
             acc_host_stats_t stats = s_host.stats;
             uint8_t session = s_host.session;
@@ -208,7 +256,7 @@ static void accessory_task(void *arg)
     while (true) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         bool testing = s_hwtest_active;
-        uint32_t generation = s_hwtest_generation;
+        uint32_t generation = s_rx_generation;
         acc_host_phase_t before = s_host.phase;
         TickType_t delay = portMAX_DELAY;
         if (!testing && before == ACC_HOST_ABSENT) {
@@ -228,7 +276,8 @@ static void accessory_task(void *arg)
 
         xSemaphoreTake(s_lock, portMAX_DELAY);
         /* 等待时可能进出测试页，丢弃交接前读到的数据。 */
-        if (s_hwtest_active || generation != s_hwtest_generation) {
+        if (s_hwtest_active || generation != s_rx_generation) {
+            if (n > 0) acc_wipe(buf, (size_t)n);
             xSemaphoreGive(s_lock);
             continue;
         }
@@ -239,9 +288,11 @@ static void accessory_task(void *arg)
             if (len) {
                 uint8_t previous_session = s_host.session;
                 acc_host_on_frame(&s_host, now, frame, len);
+                acc_wipe(frame, len);
                 if (s_host.phase != ACC_HOST_ACTIVE || previous_session != s_host.session) inbox.count = 0;
             }
         }
+        if (n > 0) acc_wipe(buf, (size_t)n);
         if (now - last_tick >= ACC_TICK_MS || s_host.phase == ACC_HOST_ABSENT) {
             last_tick = now;
             acc_host_tick(&s_host, now);

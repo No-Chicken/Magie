@@ -15,7 +15,7 @@
 #include "apps/ui_app_draw.h"
 #include "ui_input.h"
 #include "ui_icons.h"
-LV_FONT_DECLARE(ui_font_pairing64);
+#include "common/ui_transfer_layout.h"
 #include "lv_i18n.h"
 #include "ui_notify.h"
 #include "menu/views/ui_menu_views.h"
@@ -777,6 +777,7 @@ void test_apps_transfer_visuals(void)
         connection=(svc_apps_connection_t){.passkey_visible=true,.passkey=123456};
         simulator_apps_receive_set(rx,connection);advance(200,false);
         lv_obj_t *code=visible_label(screen,"123456");CHECK(code);
+        CHECK(ui_transfer_private_visible(screen));
         CHECK(lv_obj_get_style_text_font(code,0)==&ui_font_pairing64);
         lv_area_t title_area,code_area,hint_area;
         lv_obj_get_coords(visible_label(screen,_(LV_I18N_APPS_PAIR_CODE)),&title_area);
@@ -788,7 +789,11 @@ void test_apps_transfer_visuals(void)
         CHECK(lv_obj_get_style_transform_rotation(icon,0)==0);
         CAPTURE("apps_pairing");
         connection=(svc_apps_connection_t){.bonded=true,.connected=true,.authenticated=true};
-        simulator_apps_receive_set(rx,connection);advance(200,false);
+        simulator_apps_receive_set(rx,connection);
+        /* BLE 已完成而配对码仍在当前帧时，调试桥仍需拒绝取图。 */
+        CHECK(ui_transfer_private_visible(screen));
+        advance(200,false);
+        CHECK(!ui_transfer_private_visible(screen));
         lv_obj_t *cancel=lv_obj_get_child(screen,5);
         CHECK(!visible_text(screen,_(LV_I18N_PAIR_TITLE)));
         lv_area_t a;lv_obj_get_coords(cancel,&a);

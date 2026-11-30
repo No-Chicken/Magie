@@ -59,6 +59,7 @@ int main(void)
 
     /* 命令长度表：未知命令 -1，定长命令与文档一致。 */
     assert(svc_eedb_request_size(0x7E) == -1);
+    assert(svc_eedb_request_size(0x05) == -1); /* 普通开发版没有 HIL 公开挑战命令。 */
     assert(svc_eedb_request_size(SVC_EEDB_MIC_START) == 6);
     assert(svc_eedb_request_size(SVC_EEDB_MIC_READ) == 0 && svc_eedb_request_size(SVC_EEDB_MIC_CLOSE) == 0);
     assert(svc_eedb_request_size(SVC_EEDB_GAMEPAD) == 11 && svc_eedb_request_size(SVC_EEDB_APP_LAUNCH) == 64);

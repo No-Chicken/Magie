@@ -10,6 +10,7 @@
 static SemaphoreHandle_t s_lock;
 static const ble_ota_sink_t *s_sinks[BLE_OTA_TARGET_COUNT], *s_sink;
 static enum { CLOSED, OPENING, OPEN, CLOSE_REQUESTED, STOPPING } s_window;
+static bool s_input_only;
 static bool s_finished, s_failed;
 typedef struct {
     svc_transfer_channel_t channel;
@@ -73,7 +74,7 @@ uint16_t svc_transfer_management(svc_transfer_channel_t channel,uint8_t op,
     if(!ops || !s_lock) {*reply_length=0;return TINYRT_BUSY;}
     xSemaphoreTake(s_lock,portMAX_DELAY);
     management_call_t call={channel,ops->mutates(op)};
-    if(s_window!=OPEN || s_management || (call.mutation && (!s_sinks[BLE_OTA_TARGET_PACKAGE] ||
+    if(s_window!=OPEN || s_input_only || s_management || (call.mutation && (!s_sinks[BLE_OTA_TARGET_PACKAGE] ||
         ((s_sink || s_reserved) && channel!=atomic_load(&s_channel))))) {
         *reply_length=0;
         xSemaphoreGive(s_lock);
@@ -218,13 +219,14 @@ esp_err_t svc_transfer_close_idle(void)
     xSemaphoreGive(s_lock);return err;
 }
 
-esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT])
+static esp_err_t open_window(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT], bool input_only)
 {
     /* 启停由页面所属服务串行执行；回调从不调用 open/close。 */
     if (!s_lock) s_lock=xSemaphoreCreateMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
     xSemaphoreTake(s_lock,portMAX_DELAY);
     if (s_window!=CLOSED) {xSemaphoreGive(s_lock);return ESP_ERR_INVALID_STATE;}
+    s_input_only=input_only;
     for(unsigned i=0;i<BLE_OTA_TARGET_COUNT;i++) s_sinks[i]=sinks[i];
     atomic_store(&s_busy,false);
     s_window=OPENING;s_sink=NULL;s_ble_session=0;s_finished=s_failed=s_reserved=false;
@@ -243,11 +245,26 @@ esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT])
     return err;
 }
 
-esp_err_t svc_transfer_close(void)
+esp_err_t svc_transfer_open(const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT])
+{
+    return open_window(sinks, false);
+}
+
+esp_err_t svc_transfer_open_input(void)
+{
+    const ble_ota_sink_t *sinks[BLE_OTA_TARGET_COUNT] = {0};
+    return open_window(sinks, true);
+}
+
+static esp_err_t close_window(bool input_only)
 {
     /* BLE stop 会回调 abort，必须在操作锁外等待。 */
-    if (!s_lock) return ble_ota_stop();
+    if (!s_lock) return input_only ? ESP_OK : ble_ota_stop();
     xSemaphoreTake(s_lock,portMAX_DELAY);
+    if (input_only && (!s_input_only || s_window==CLOSED)) {
+        xSemaphoreGive(s_lock);
+        return ESP_OK;
+    }
     if (s_window==OPENING || s_window==STOPPING) {
         xSemaphoreGive(s_lock);
         return ESP_ERR_INVALID_STATE;
@@ -269,6 +286,9 @@ esp_err_t svc_transfer_close(void)
     for(unsigned i=0;i<BLE_OTA_TARGET_COUNT;i++) s_sinks[i]=NULL;
     xSemaphoreGive(s_lock);return ESP_OK;
 }
+
+esp_err_t svc_transfer_close(void) { return close_window(false); }
+esp_err_t svc_transfer_close_input(void) { return close_window(true); }
 
 void svc_transfer_reset(void)
 {

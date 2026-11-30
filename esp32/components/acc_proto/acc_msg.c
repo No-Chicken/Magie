@@ -36,7 +36,7 @@ uint8_t acc_hello_pack(const acc_hello_t *hello, uint8_t out[ACC_HELLO_FIXED + A
 {
     if (hello->name_len > ACC_HELLO_NAME_MAX) return 0;
     out[0] = hello->proto_minor;
-    out[1] = hello->device_class;
+    out[1] = hello->caps;
     put16(out + 2, hello->vendor_id);
     put16(out + 4, hello->product_id);
     put16(out + 6, hello->fw_version);
@@ -52,7 +52,7 @@ bool acc_hello_unpack(const uint8_t *p, uint8_t len, acc_hello_t *out)
 {
     if (len < ACC_HELLO_FIXED || p[14] > ACC_HELLO_NAME_MAX || len != ACC_HELLO_FIXED + p[14]) return false;
     out->proto_minor = p[0];
-    out->device_class = p[1];
+    out->caps = p[1];
     out->vendor_id = get16(p + 2);
     out->product_id = get16(p + 4);
     out->fw_version = get16(p + 6);
@@ -93,4 +93,74 @@ void acc_host_state_pack(const acc_host_state_msg_t *state, uint8_t out[ACC_HOST
     out[1] = state->led;
     out[2] = 0;
     out[3] = 0;
+}
+
+bool acc_text_valid(const uint8_t *p, uint8_t n)
+{
+    if (!p && n) return false;
+    uint32_t i = 0;
+    while (i < n) {
+        uint32_t c = p[i++], trailing = 0, minimum = 0;
+        if (c < 0x80) { if (c < 0x20 || c == 0x7f) return false; continue; }
+        if (c >= 0xc2 && c <= 0xdf) { c &= 31; trailing = 1; minimum = 0x80; }
+        else if (c >= 0xe0 && c <= 0xef) { c &= 15; trailing = 2; minimum = 0x800; }
+        else if (c >= 0xf0 && c <= 0xf4) { c &= 7; trailing = 3; minimum = 0x10000; }
+        else return false;
+        if (trailing > n - i) return false;
+        while (trailing--) {
+            if ((p[i] & 0xc0) != 0x80) return false;
+            c = (c << 6) | (p[i++] & 63);
+        }
+        if (c < minimum || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) return false;
+    }
+    return true;
+}
+
+bool acc_text_chunk_unpack(const uint8_t *p, uint8_t len, acc_text_chunk_t *out)
+{
+    if (!p || !out || len < 4 || len > ACC_PAYLOAD_MAX ||
+        p[1] >= ACC_TEXT_FIELDS || p[2] > ACC_TEXT_MAX || p[3] + (len - 4) > p[2]) return false;
+    *out = (acc_text_chunk_t){p[0], p[1], p[2], p[3], (uint8_t)(len - 4), p + 4};
+    return true;
+}
+
+uint8_t acc_text_chunk_pack(const acc_text_chunk_t *c, uint8_t out[ACC_PAYLOAD_MAX])
+{
+    if (!c || !out || c->field >= ACC_TEXT_FIELDS || c->total > ACC_TEXT_MAX ||
+        c->len > ACC_TEXT_CHUNK_MAX || c->offset + c->len > c->total ||
+        (c->len && !c->data)) return 0;
+    out[0] = c->txn;
+    out[1] = c->field;
+    out[2] = c->total;
+    out[3] = c->offset;
+    if (c->len) memcpy(out + 4, c->data, c->len);
+    return (uint8_t)(4 + c->len);
+}
+
+static bool prompt_valid(const acc_prompt_t *p)
+{
+    return p && p->field < ACC_TEXT_FIELDS && p->max <= ACC_TEXT_MAX &&
+           !(p->flags & ~ACC_PROMPT_SECRET) && p->label_len <= ACC_PROMPT_LABEL_MAX &&
+           acc_text_valid((const uint8_t *)p->label, p->label_len);
+}
+
+uint8_t acc_prompt_pack(const acc_prompt_t *p, uint8_t out[4 + ACC_PROMPT_LABEL_MAX])
+{
+    if (!out || !prompt_valid(p)) return 0;
+    out[0] = p->field;
+    out[1] = p->flags;
+    out[2] = p->max;
+    out[3] = p->label_len;
+    memcpy(out + 4, p->label, p->label_len);
+    return (uint8_t)(4 + p->label_len);
+}
+
+bool acc_prompt_unpack(const uint8_t *p, uint8_t len, acc_prompt_t *out)
+{
+    if (!p || !out || len < 4 || p[3] > ACC_PROMPT_LABEL_MAX || len != 4 + p[3]) return false;
+    acc_prompt_t prompt = {.field=p[0], .flags=p[1], .max=p[2], .label_len=p[3]};
+    memcpy(prompt.label, p + 4, prompt.label_len);
+    if (!prompt_valid(&prompt)) return false;
+    *out = prompt;
+    return true;
 }

@@ -11,11 +11,18 @@
 #include <stdlib.h>
 #include <string.h>
 struct ble_hs_cfg ble_hs_cfg;
+uint16_t fake_att_mtu = 23;
+uint16_t ble_att_mtu(uint16_t conn) { (void)conn; return fake_att_mtu; }
 bool fake_ble_stored_bond;
 int fake_ble_store_error,fake_ble_store_reads;
 esp_err_t nvs_open(const char *name,nvs_open_mode_t mode,nvs_handle_t *handle)
 {
-    if(strcmp(name,"nimble_bond") || mode!=NVS_READONLY)return ESP_ERR_INVALID_ARG;
+#ifdef MAGIE_BLE_HIL
+    const char *expected="magie_hil_bond";
+#else
+    const char *expected="nimble_bond";
+#endif
+    if(strcmp(name,expected) || mode!=NVS_READONLY)return ESP_ERR_INVALID_ARG;
     *handle=1;return fake_ble_store_error;
 }
 void nvs_close(nvs_handle_t handle) { (void)handle; }
@@ -50,7 +57,14 @@ esp_err_t esp_bt_controller_disable(void) { return ESP_OK; }
 esp_err_t esp_bt_controller_deinit(void) { return ESP_OK; }
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { static int caller;return &caller; }
 TaskHandle_t xTaskCreateStaticPinnedToCore(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,StackType_t *buffer,StaticTask_t *tcb,int core)
-{ (void)fn;(void)name;(void)stack;(void)arg;(void)priority;(void)buffer;(void)tcb;(void)core;return NULL; }
+{
+    (void)fn;(void)name;(void)stack;(void)arg;(void)priority;(void)buffer;(void)core;
+#ifdef FAKE_BLE_ACC_SCENE
+    return tcb;
+#else
+    (void)tcb;return NULL;
+#endif
+}
 eTaskState eTaskGetState(TaskHandle_t task) { (void)task;return eSuspended; }
 void vTaskSuspend(TaskHandle_t task) { (void)task; }
 void vTaskDelete(TaskHandle_t task) { (void)task; }
@@ -67,7 +81,11 @@ int ble_gap_adv_stop(void) { return 0; }
 int ble_svc_gap_device_name_set(const char *name) { (void)name;return 0; }
 void ble_store_config_init(void) {}
 #ifndef FAKE_BLE_STORE_SCENE
-int ble_store_util_bonded_peers(ble_addr_t *p,int *n,int capacity) { (void)p;(void)capacity;*n=0;return 0; }
+int ble_store_util_bonded_peers(ble_addr_t *p,int *n,int capacity) {
+    *n = fake_ble_stored_bond && capacity > 0 ? 1 : 0;
+    if (*n) *p = (ble_addr_t){0};
+    return 0;
+}
 int ble_store_util_delete_all(int type,const union ble_store_key *key) { (void)type;(void)key;return 0; }
 int ble_store_config_persist_our_secs(void) { return 0; }
 int ble_store_config_persist_peer_secs(void) { return 0; }
@@ -92,7 +110,9 @@ int ble_gap_set_prefered_le_phy(uint16_t conn,uint8_t tx,uint8_t rx,uint16_t phy
 int ble_hs_id_infer_auto(int privacy,uint8_t *type) { (void)privacy;*type=0;return 0; }
 int ble_hs_id_copy_addr(uint8_t type,uint8_t *addr,int *privacy) { (void)type;(void)privacy;memset(addr,0,6);return 0; }
 int ble_hs_util_ensure_addr(int privacy) { (void)privacy;return 0; }
+#ifndef MAGIE_BLE_HIL
 int ble_sm_inject_io(uint16_t conn,struct ble_sm_io *io) { (void)conn;(void)io;return 0; }
+#endif
 #ifndef FAKE_BLE_EXTERNAL_RANDOM
 uint32_t esp_random(void) { return 123456; }
 #endif

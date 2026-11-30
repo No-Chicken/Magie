@@ -161,6 +161,19 @@ add_test(NAME ota_session_tests COMMAND ota_session_tests)
 set_tests_properties(ota_session_tests PROPERTIES TIMEOUT 30)
 
 include("${CMAKE_CURRENT_LIST_DIR}/svc/CMakeLists-ota-pairing.txt")
+set(LINK_ACC "${REPO}/components/acc_proto")
+add_executable(link_tests svc/test_link.c "${REPO}/components/svc/system/svc_link.c"
+    "${REPO}/components/svc/transfer/svc_transfer.c"
+    "${LINK_ACC}/acc_host_session.c" "${LINK_ACC}/acc_frame.c" "${LINK_ACC}/acc_msg.c")
+target_include_directories(link_tests PRIVATE fakes/include "${REPO}/components/svc/include"
+    "${REPO}/components/svc/private" "${REPO}/components/svc/apps"
+    "${REPO}/components/ble_ota/include" "${LINK_ACC}/include" "${REPO}/tinyrt/runtime/include")
+if(MSVC)
+    target_compile_options(link_tests PRIVATE /utf-8 /W4 /WX /UNDEBUG /experimental:c11atomics /FIhost_compat.h)
+else()
+    target_compile_options(link_tests PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+endif()
+add_test(NAME link_tests COMMAND link_tests)
 add_executable(assets_service_tests svc/test_assets_service.c fakes/src/fake_assets.c "${REPO}/components/svc/transfer/svc_assets.c" "${REPO}/components/asset_store/asset_store.c")
 target_include_directories(assets_service_tests PRIVATE fakes/include "${REPO}/components/svc/include" "${REPO}/components/svc/transfer" "${REPO}/components/ble_ota/include" "${REPO}/components/asset_store/include")
 if(MSVC)
@@ -177,6 +190,9 @@ add_subdirectory(eedb)
 add_executable(ui_tests
     "${SIMULATOR_COVER}"
     ${HOST_UI}/test_ui.c
+    ${HOST_UI}/test_ui_debug_privacy.c
+    ${UI}/ui_debug.c
+    ${REPO}/components/app_bridge/app_debug.c
     ${HOST_UI}/test_font_pixels.c
     "${CMAKE_CURRENT_LIST_DIR}/ui/test_ui_events.c"
     ${HOST_UI}/test_ui_apps.c
@@ -246,6 +262,8 @@ endforeach()
 target_include_directories(app_present_fallback_tests PRIVATE ${REPO}/components/app_bridge/include)
 target_include_directories(draw_prefix_product PRIVATE ${REPO}/components/app_bridge/include)
 target_link_libraries(ui_tests PRIVATE lvgl)
+set_source_files_properties(${HOST_UI}/test_ui_debug_privacy.c ${UI}/ui_debug.c
+    ${REPO}/components/app_bridge/app_debug.c PROPERTIES COMPILE_DEFINITIONS CONFIG_MAGIE_EEDB=1)
 get_target_property(UI_TEST_SOURCES ui_tests SOURCES)
 set_property(SOURCE ${UI_TEST_SOURCES} APPEND PROPERTY OBJECT_DEPENDS
     "${UI}/common/lv_i18n.h" "${REPO}/components/svc/include/svc_apps.h"
@@ -255,6 +273,7 @@ if(MSVC)
     target_compile_options(ui_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics /FIhost_compat.h)
 endif()
 add_test(NAME ui_tests COMMAND ui_tests)
+add_test(NAME ui_eedb_privacy COMMAND "${CMAKE_COMMAND}" -E env MAGIE_UI_TEST=eedb-privacy $<TARGET_FILE:ui_tests> WORKING_DIRECTORY "${REPO}")
 set_tests_properties(ui_tests PROPERTIES WORKING_DIRECTORY "${REPO}" TIMEOUT 120)
 add_test(NAME ui_hall_initial_catalog COMMAND "${CMAKE_COMMAND}" -E env MAGIE_UI_TEST=hall-initial-catalog $<TARGET_FILE:ui_tests> WORKING_DIRECTORY "${REPO}")
 

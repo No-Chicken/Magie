@@ -3,6 +3,19 @@
 #include "ui_icons.h"
 LV_FONT_DECLARE(ui_font_pairing64);
 
+/* 配对码在设置、OTA 和应用接收页共用。该标志随屏幕上的内容更新。 */
+#define UI_TRANSFER_PRIVATE_VALUE LV_OBJ_FLAG_USER_4
+
+static inline bool ui_transfer_private_visible(const lv_obj_t *obj)
+{
+    if (!obj || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return false;
+    if (lv_obj_has_flag(obj, UI_TRANSFER_PRIVATE_VALUE)) return true;
+    uint32_t count = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < count; ++i)
+        if (ui_transfer_private_visible(lv_obj_get_child(obj, (int32_t)i))) return true;
+    return false;
+}
+
 /* OTA、素材和应用接收共用圆屏布局；各页面继续拥有业务状态与生命周期。 */
 typedef struct {
     lv_obj_t *icon,*state,*bar,*value,*detail,*action;
@@ -39,6 +52,7 @@ static inline ui_transfer_widgets_t ui_transfer_layout_create(lv_obj_t *parent,
 static inline void ui_transfer_pairing_layout(lv_obj_t *title, lv_obj_t *value,
                                                lv_obj_t *detail, bool pairing)
 {
+    lv_obj_set_flag(value, UI_TRANSFER_PRIVATE_VALUE, pairing);
     lv_obj_align(title,LV_ALIGN_TOP_MID,0,pairing ? 184 : 212);
     ui_apply_font(value,pairing ? UI_FONT_ROLE_MENU_TITLE : UI_FONT_ROLE_BODY);
     if (pairing) lv_obj_set_style_text_font(value,&ui_font_pairing64,0);

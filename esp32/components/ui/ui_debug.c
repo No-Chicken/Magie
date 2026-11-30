@@ -16,6 +16,7 @@
 
 #include "app_debug.h"
 #include "common/lv_lib_pm.h"
+#include "common/ui_transfer_layout.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "lvgl.h"
@@ -92,6 +93,7 @@ static const char *type_name(const lv_obj_t *obj)
 /* 控件自身或前两层子对象里的第一个标签文字。 */
 static const char *find_text(const lv_obj_t *obj, int depth)
 {
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return "";
     if (lv_obj_check_type(obj, &lv_label_class)) return lv_label_get_text(obj);
     if (!depth) return NULL;
     uint32_t count = lv_obj_get_child_count(obj);
@@ -173,6 +175,12 @@ static void job_tick(lv_timer_t *timer)
     (void)timer;
     job_t *job = atomic_exchange(&s_pending, NULL);
     if (!job) return;
+    if (job->kind != JOB_PAGE && (ui_transfer_private_visible(lv_screen_active()) ||
+        ui_transfer_private_visible(lv_layer_top()) || ui_transfer_private_visible(lv_layer_sys()))) {
+        job->result = ESP_ERR_NOT_ALLOWED;
+        xSemaphoreGive(s_done);
+        return;
+    }
     switch (job->kind) {
     case JOB_CAPTURE: job->result = capture_now(job->pixels, job->w, job->h); break;
     case JOB_TREE:
@@ -208,10 +216,12 @@ static esp_err_t capture(uint16_t *pixels, int32_t w, int32_t h)
     return run_job(&job);
 }
 
-static size_t ui_tree(char *out, size_t capacity, unsigned max_nodes)
+static esp_err_t ui_tree(char *out, size_t capacity, unsigned max_nodes, size_t *length)
 {
     job_t job = {.kind = JOB_TREE, .out = out, .capacity = capacity, .max_nodes = max_nodes};
-    return run_job(&job) == ESP_OK ? job.length : 0;
+    esp_err_t err = run_job(&job);
+    *length = err == ESP_OK ? job.length : 0;
+    return err;
 }
 
 static esp_err_t page(char *out, size_t capacity)

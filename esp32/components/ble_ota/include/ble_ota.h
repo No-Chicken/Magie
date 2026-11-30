@@ -147,6 +147,10 @@ esp_err_t ble_ota_pairing_open(uint32_t duration_ms);
  * 传输中拒绝。停止或持久化失败保留所有权，允许重试或关闭。 */
 esp_err_t ble_ota_pairing_recover(uint32_t duration_ms);
 void ble_ota_security_status_get(ble_ota_security_status_t *);
+#ifdef MAGIE_BLE_HIL
+/** 当前 HIL 设备正在执行 DISPLAY 时，复制其公开的 16 字节挑战。 */
+bool ble_ota_hil_display_challenge(uint8_t out[16]);
+#endif
 
 /**
  * @brief 拉起 BLE 协议栈并开始广播。

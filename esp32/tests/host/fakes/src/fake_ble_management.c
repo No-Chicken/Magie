@@ -41,6 +41,12 @@ int ble_hs_mbuf_to_flat(struct os_mbuf *m,void *p,uint16_t cap,uint16_t *len)
 { if(m->size>cap)return 1; memcpy(p,m->data,m->size);*len=m->size;return 0; }
 int ble_gatts_notify_custom(uint16_t conn,uint16_t value,struct os_mbuf *m)
 {
+#ifdef FAKE_BLE_ACC_SCENE
+    if (value == 30) {
+        CHECK(conn == ble_ota_conn_handle && m->size == 16 && m->data[0] == 0xa5);
+        notifications++;mbufs--;free(m);return 0;
+    }
+#endif
 #ifdef FAKE_BLE_THROUGHPUT_SCENE
     if (value == 0) {
         CHECK(!timer_context && conn==ble_ota_conn_handle && m->size==8);

@@ -5,6 +5,8 @@
  */
 #pragma once
 
+#include "acc_frame.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,12 +21,37 @@ enum {
     ACC_MSG_WELCOME = 0x02,
     ACC_MSG_BYE = 0x03,
     ACC_MSG_INPUT_GAMEPAD = 0x10,
+    ACC_MSG_INPUT_TEXT = 0x11,
     ACC_MSG_HOST_STATE = 0x20,
+    ACC_MSG_TEXT_ACK = 0x21,
+    ACC_MSG_TEXT_PROMPT = 0x22,
     ACC_MSG_VENDOR_FIRST = 0x70,
     ACC_MSG_VENDOR_LAST = 0x7F,
 };
 
-enum { ACC_CLASS_GAMEPAD = 1 };
+enum { ACC_CAP_GAMEPAD = 1u, ACC_CAP_TEXT = 2u };
+enum { ACC_TEXT_OK = 0, ACC_TEXT_INVALID = 1, ACC_TEXT_BUSY = 2 };
+#define ACC_TEXT_FIELDS      4u
+#define ACC_TEXT_MAX         128u
+#define ACC_TEXT_CHUNK_MAX   (ACC_PAYLOAD_MAX - 4u)
+#define ACC_PROMPT_LABEL_MAX 32u
+#define ACC_PROMPT_SECRET    1u
+
+typedef struct {
+    uint8_t txn, field, total, offset, len;
+    const uint8_t *data;
+} acc_text_chunk_t;
+
+typedef struct {
+    uint8_t field, flags, max, label_len;
+    char label[ACC_PROMPT_LABEL_MAX];
+} acc_prompt_t;
+
+bool acc_text_valid(const uint8_t *text, uint8_t len);
+bool acc_text_chunk_unpack(const uint8_t *p, uint8_t len, acc_text_chunk_t *out);
+uint8_t acc_text_chunk_pack(const acc_text_chunk_t *c, uint8_t out[ACC_PAYLOAD_MAX]);
+uint8_t acc_prompt_pack(const acc_prompt_t *p, uint8_t out[4 + ACC_PROMPT_LABEL_MAX]);
+bool acc_prompt_unpack(const uint8_t *p, uint8_t len, acc_prompt_t *out);
 
 enum {
     ACC_WELCOME_OK = 0,
@@ -64,7 +91,7 @@ typedef struct {
 } acc_gamepad_t;
 
 typedef struct {
-    uint8_t proto_minor, device_class;
+    uint8_t proto_minor, caps;
     uint16_t vendor_id, product_id, fw_version;
     uint32_t buttons_present;
     uint8_t axes_present, outputs, name_len;

@@ -1,0 +1,4 @@
+.section .rodata.magie_hil_key,"a"
+.global _binary_magie_ble_hil_key_start
+_binary_magie_ble_hil_key_start:
+.incbin "@MAGIE_BLE_HIL_KEY_FILE@"

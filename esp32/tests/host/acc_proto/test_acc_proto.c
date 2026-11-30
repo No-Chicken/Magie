@@ -20,7 +20,7 @@ static const uint8_t WELCOME_INNER[] = {0x01, 0x02, 0x00, 0x04, 0x00, 0x00, 0x01
 static const uint8_t WELCOME_WIRE[] = {0x03, 0x01, 0x02, 0x02, 0x04, 0x01, 0x02, 0x01, 0x03, 0x39, 0xAC, 0x00};
 
 static const acc_hello_t DIY_PAD = {
-    .device_class = ACC_CLASS_GAMEPAD, .product_id = 1, .fw_version = 0x0100,
+    .caps = ACC_CAP_GAMEPAD, .product_id = 1, .fw_version = 0x0100,
     .buttons_present = 0xF30F, .name_len = 7, .name = "DIY Pad",
 };
 
@@ -224,7 +224,7 @@ static void test_handshake_and_input(void)
     acc_host_rx_level(&h, 0, true);   /* 开机时 RX 已为高 */
     acc_host_tick(&h, 10);
     acc_host_on_frame(&h, 20, HELLO_INNER, sizeof(HELLO_INNER));
-    assert(h.phase == ACC_HOST_ACTIVE && h.session == 1 && !strcmp(h.hello.name, "DIY Pad"));
+    assert(h.phase == ACC_HOST_ACTIVE && h.session == 1 && h.hello.caps == 1 && !strcmp(h.hello.name, "DIY Pad"));
     assert(rec.sent == 1 && rec.sizes[0] == sizeof(WELCOME_INNER) && !memcmp(rec.frames[0], WELCOME_INNER, sizeof(WELCOME_INNER)));
     assert(rec.pads == 1 && rec.connected && rec.pad.buttons == 0);
 
@@ -318,7 +318,7 @@ static void test_crc_fuse_and_class(void)
 
     memset(&rec, 0, sizeof(rec));
     acc_hello_t other = DIY_PAD;
-    other.device_class = 2;
+    other.caps = 0;
     uint8_t hp[ACC_HELLO_FIXED + ACC_HELLO_NAME_MAX];
     uint8_t hl = acc_hello_pack(&other, hp);
     frame_to_host(&h, 500, ACC_MSG_HELLO, 0, hp, hl);
@@ -332,7 +332,7 @@ static void test_types_and_rate_limit(void)
     frame_to_host(&h, 110, 0x7A, 1, NULL, 0);
     frame_to_host(&h, 110, ACC_MSG_NOP, 2, NULL, 0);
     assert(h.stats.unknown_type == 0);
-    frame_to_host(&h, 110, 0x11, 3, NULL, 0);
+    frame_to_host(&h, 110, 0x12, 3, NULL, 0);
     assert(h.stats.unknown_type == 1);
     frame_to_host(&h, 110, ACC_MSG_INPUT_GAMEPAD, 10, NULL, 0);
     assert(h.stats.len_err == 1 && h.stats.seq_gap == 6);
@@ -517,8 +517,222 @@ static void test_end_to_end_scenarios(void)
     assert(acc_device_send_vendor(&link_dev, link_now, 0x7f, payload, sizeof(payload)) == 0 && host_received == 2);
 }
 
+static unsigned text_count, ack_count, prompt_count;
+static uint8_t received_text[128], received_len, ack_status;
+
+static uint8_t record_text(void *ctx, uint8_t field, const uint8_t *data, uint8_t len)
+{
+    (void)ctx;
+    assert(field == 1 && len <= sizeof(received_text));
+    memcpy(received_text, data, len);
+    received_len = len;
+    text_count++;
+    return ACC_TEXT_OK;
+}
+
+static void record_ack(void *ctx, uint8_t field, uint8_t status)
+{
+    (void)ctx;
+    assert(field == 1);
+    ack_count++;
+    ack_status = status;
+}
+
+static void record_prompt(void *ctx, const acc_prompt_t *p)
+{
+    (void)ctx;
+    assert(p->field == 1 && p->label_len == 3 && !memcmp(p->label, "Key", 3));
+    prompt_count++;
+}
+
+static void text_hello(acc_host_t *h)
+{
+    const acc_hello_t hello = {.caps = ACC_CAP_TEXT};
+    uint8_t p[ACC_HELLO_FIXED + ACC_HELLO_NAME_MAX];
+    uint8_t n = acc_hello_pack(&hello, p);
+    frame_to_host(h, 0, ACC_MSG_HELLO, 0, p, n);
+    assert(h->phase == ACC_HOST_ACTIVE);
+}
+
+static void chunk(acc_host_t *h, uint8_t txn, uint8_t total, uint8_t offset,
+                  const uint8_t *data, uint8_t len)
+{
+    const acc_text_chunk_t c = {txn, 1, total, offset, len, data};
+    uint8_t p[ACC_PAYLOAD_MAX];
+    uint8_t n = acc_text_chunk_pack(&c, p);
+    assert(n == 4 + len);
+    frame_to_host(h, 0, ACC_MSG_INPUT_TEXT, 0, p, n);
+}
+
+static void check_ack(unsigned index, uint8_t txn, uint8_t status)
+{
+    const uint8_t want[] = {txn, 1, status};
+    assert(index < rec.sent);
+    acc_frame_t f;
+    assert(!acc_frame_decode(rec.frames[index], rec.sizes[index], &f));
+    assert(f.type == ACC_MSG_TEXT_ACK && f.len == 3 && !memcmp(f.payload, want, 3));
+}
+
+static void test_text_session(void)
+{
+    acc_host_ops_t ops = HOST_OPS;
+    ops.on_text = record_text;
+    acc_host_t h;
+    memset(&rec, 0, sizeof(rec));
+    acc_host_init_link(&h, &ops);
+    acc_host_link(&h, 0, true);
+    text_hello(&h);
+    assert(rec.sent == 1 && rec.frames[0][4] == ACC_WELCOME_OK && rec.pads == 0);
+    acc_host_tick(&h, 5000);
+    assert(h.phase == ACC_HOST_ACTIVE && rec.sent == 1);
+
+    uint8_t value[64];
+    memset(value, 'x', sizeof(value));
+    memcpy(value + 53, "\xe5\xae\xb6", 3);
+    for (unsigned i = 0; i < 2; i++) {
+        chunk(&h, 7, 64, 0, value, 54);
+        chunk(&h, 7, 64, 54, value + 54, 10);
+        assert(text_count == 1 && rec.sent == 2 + i);
+        check_ack(1 + i, 7, ACC_TEXT_OK);
+    }
+    assert(received_len == 64 && !memcmp(received_text, value, 64));
+    chunk(&h, 8, 64, 54, value + 54, 10);
+    check_ack(3, 8, ACC_TEXT_INVALID);
+    chunk(&h, 8, 64, 0, value, 54);
+    acc_host_link(&h, 1, false);
+    acc_host_link(&h, 2, true);
+    text_hello(&h);
+    chunk(&h, 8, 64, 54, value + 54, 10);
+    check_ack(5, 8, ACC_TEXT_INVALID);
+    chunk(&h, 8, 64, 0, value, 54);
+    chunk(&h, 8, 64, 54, value + 54, 10);
+    check_ack(6, 8, ACC_TEXT_OK);
+    assert(text_count == 2);
+    chunk(&h, 9, 1, 0, (const uint8_t *)"\xff", 1);
+    check_ack(7, 9, ACC_TEXT_INVALID);
+    assert(text_count == 2);
+    uint8_t bad[] = {10,4,1,0,'x'};
+    frame_to_host(&h, 0, ACC_MSG_INPUT_TEXT, 0, bad, sizeof(bad));
+    bad[1] = 1;
+    bad[2] = 129;
+    frame_to_host(&h, 0, ACC_MSG_INPUT_TEXT, 0, bad, sizeof(bad));
+    assert(rec.sent == 8 && h.stats.len_err == 2);
+    bad[2] = 0;
+    frame_to_host(&h, 0, ACC_MSG_INPUT_TEXT, 0, bad, sizeof(bad));
+    check_ack(8, 10, ACC_TEXT_INVALID);
+    chunk(&h, 11, 0, 0, NULL, 0);
+    check_ack(9, 11, ACC_TEXT_OK);
+    assert(received_len == 0 && text_count == 3);
+}
+
+static void test_prompts_and_text_vectors(void)
+{
+    static const uint8_t expected[] = {1,0x11,0,12,7,1,8,0,'1','2','3','4','5','6','7','8',0xf3,0x26};
+    uint8_t p[ACC_PAYLOAD_MAX], f[ACC_FRAME_MAX];
+    const acc_text_chunk_t c = {7,1,8,0,8,(const uint8_t *)"12345678"};
+    uint8_t len = acc_text_chunk_pack(&c, p);
+    assert(acc_frame_encode(ACC_MSG_INPUT_TEXT, 0, p, len, f) == sizeof(expected));
+    assert(!memcmp(f, expected, sizeof(expected)));
+
+    acc_host_t h;
+    memset(&rec, 0, sizeof(rec));
+    acc_host_init_link(&h, &HOST_OPS);
+    acc_prompt_t prompt = {.field=1, .flags=1, .max=64, .label_len=3, .label="Key"};
+    const uint8_t prompt_wire[] = {1,1,64,3,'K','e','y'};
+    assert(acc_prompt_pack(&prompt, p) == sizeof(prompt_wire));
+    assert(!memcmp(p, prompt_wire, sizeof(prompt_wire)));
+    assert(acc_host_set_prompt(&h, &prompt) == 0);
+    prompt.field = 0;
+    assert(acc_host_set_prompt(&h, &prompt) == 0);
+    acc_host_link(&h, 0, true);
+    text_hello(&h);
+    assert(rec.sent == 3 && rec.frames[1][4] == 0 && rec.frames[2][4] == 1);
+    assert(last_type() == ACC_MSG_TEXT_PROMPT);
+    prompt.max = 0;
+    assert(acc_host_set_prompt(&h, &prompt) == 0 && rec.frames[3][6] == 0);
+    text_hello(&h);
+    assert(rec.sent == 6 && rec.frames[5][4] == 1);
+    chunk(&h, 1, 1, 0, (const uint8_t *)"x", 1);
+    check_ack(6, 1, ACC_TEXT_BUSY);
+}
+
+static void test_prompt_limits_and_replay(void)
+{
+    acc_host_t h;
+    acc_host_ops_t ops = HOST_OPS;
+    ops.on_text = record_text;
+    memset(&rec, 0, sizeof(rec));
+    text_count = 0;
+    acc_host_init_link(&h, &ops);
+    acc_host_link(&h, 0, true);
+    text_hello(&h);
+    acc_prompt_t prompt = {.field=1, .max=1};
+    assert(!acc_host_set_prompt(&h, &prompt));
+    const uint8_t data[] = "ab";
+    chunk(&h, 1, 2, 0, data, 2);
+    check_ack(2, 1, ACC_TEXT_INVALID);
+    chunk(&h, 2, 1, 0, data, 1);
+    check_ack(3, 2, ACC_TEXT_OK);
+    assert(!acc_host_set_prompt(&h, &prompt));
+    chunk(&h, 2, 1, 0, data, 1);
+    check_ack(5, 2, ACC_TEXT_OK);
+    assert(text_count == 1);
+    prompt.max = 0;
+    assert(!acc_host_set_prompt(&h, &prompt));
+    chunk(&h, 3, 1, 0, data, 1);
+    check_ack(7, 3, ACC_TEXT_BUSY);
+    assert(text_count == 1);
+    prompt.max = 2;
+    assert(!acc_host_set_prompt(&h, &prompt));
+    chunk(&h, 4, 2, 0, data, 1);
+    acc_host_clear_prompts(&h);
+    chunk(&h, 4, 2, 1, data + 1, 1);
+    check_ack(10, 4, ACC_TEXT_INVALID);
+    assert(text_count == 1);
+}
+
+static void test_device_text_retransmit(void)
+{
+    acc_device_t d;
+    acc_device_ops_t ops = DEV_OPS;
+    ops.on_text_ack = record_ack;
+    ops.on_prompt = record_prompt;
+    const acc_hello_t hello = {.caps=ACC_CAP_TEXT};
+    memset(&dev_rec, 0, sizeof(dev_rec));
+    acc_device_init(&d, &ops, &hello);
+    uint8_t data[64], frame[ACC_FRAME_MAX];
+    memset(data, 'x', sizeof(data));
+    assert(acc_device_send_text(&d, 0, 1, data, 64) == -2);
+    acc_device_on_frame(&d, 0, WELCOME_INNER, sizeof(WELCOME_INNER));
+    const uint8_t prompt_wire[] = {1,1,64,3,'K','e','y'};
+    size_t n = acc_frame_encode(ACC_MSG_TEXT_PROMPT, 0, prompt_wire, sizeof(prompt_wire), frame);
+    acc_device_on_frame(&d, 0, frame, n);
+    assert(prompt_count == 1);
+    assert(acc_device_send_text(&d, 0, 1, data, 64) == 0);
+    assert(acc_device_send_text(&d, 0, 1, data, 64) == 1);
+    uint8_t txn = dev_rec.frames[dev_rec.sent - 1][4];
+    uint8_t zeros[4] = {0};
+    n = acc_frame_encode(ACC_MSG_HOST_STATE, 0, zeros, 4, frame);
+    for (uint32_t i = 1; i <= 4; i++) {
+        acc_device_on_frame(&d, i * 300, frame, n);
+        acc_device_tick(&d, i * 300);
+    }
+    unsigned chunks = 0;
+    for (unsigned i = 0; i < dev_rec.sent; i++) {
+        if (dev_type(i) == ACC_MSG_INPUT_TEXT) {
+            assert(dev_rec.frames[i][4] == txn && dev_rec.frames[i][7] == (chunks % 2 ? 54 : 0));
+            chunks++;
+        }
+    }
+    assert(chunks == 8 && ack_count == 1 && ack_status == ACC_TEXT_BUSY);
+}
+
 int main(void)
 {
+    test_text_session();
+    test_prompts_and_text_vectors();
+    test_device_text_retransmit();
+    test_prompt_limits_and_replay();
     test_vectors();
     test_cobs_boundaries();
     test_decode_rejects();

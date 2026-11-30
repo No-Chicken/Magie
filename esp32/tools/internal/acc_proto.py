@@ -13,7 +13,11 @@ PAYLOAD_MAX = 58
 
 MSG_NOP, MSG_HELLO, MSG_WELCOME, MSG_BYE = 0x00, 0x01, 0x02, 0x03
 MSG_INPUT_GAMEPAD, MSG_HOST_STATE = 0x10, 0x20
-CLASS_GAMEPAD = 1
+CAP_GAMEPAD, CAP_TEXT = 1, 2
+MSG_INPUT_TEXT, MSG_TEXT_ACK, MSG_TEXT_PROMPT = 0x11, 0x21, 0x22
+TEXT_MAX, TEXT_CHUNK_MAX, TEXT_FIELDS, PROMPT_LABEL_MAX = 128, 54, 4, 32
+TEXT_OK, TEXT_INVALID, TEXT_BUSY = 0, 1, 2
+PROMPT_SECRET = 1
 WELCOME_OK = 0
 BYE_NORMAL, BYE_ERROR, BYE_REHELLO = 0, 1, 2
 
@@ -93,12 +97,48 @@ def decode(inner: bytes):
 
 
 def hello_payload(product_id=1, fw_version=0x0100, buttons_present=0, axes_present=0,
-                  name="", vendor_id=0, device_class=CLASS_GAMEPAD, outputs=0, proto_minor=0) -> bytes:
+                  name="", vendor_id=0, caps=CAP_GAMEPAD, outputs=0, proto_minor=0) -> bytes:
     raw = name.encode("ascii")
     if len(raw) > 32:
         raise ValueError("name too long")
-    return struct.pack("<BBHHHIBBB", proto_minor, device_class, vendor_id, product_id, fw_version,
+    return struct.pack("<BBHHHIBBB", proto_minor, caps, vendor_id, product_id, fw_version,
                        buttons_present, axes_present, outputs, len(raw)) + raw
+
+
+def _decode_text(raw: bytes) -> str:
+    try:
+        value = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("invalid UTF-8") from None
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("control character in text")
+    return value
+
+
+def text_chunks(txn: int, field: int, text: bytes) -> list[bytes]:
+    total = len(text)
+    if not 0 <= txn <= 255 or not 0 <= field < TEXT_FIELDS or total > TEXT_MAX:
+        raise ValueError("invalid text header")
+    _decode_text(text)
+    return [bytes((txn, field, total, offset)) + text[offset:offset + TEXT_CHUNK_MAX]
+            for offset in range(0, max(total, 1), TEXT_CHUNK_MAX)]
+
+
+def parse_prompt(payload: bytes) -> dict:
+    if len(payload) < 4:
+        raise ValueError("short TEXT_PROMPT")
+    field, flags, maximum, label_len = payload[:4]
+    if (field >= TEXT_FIELDS or flags & ~PROMPT_SECRET or maximum > TEXT_MAX or
+            label_len > PROMPT_LABEL_MAX or len(payload) != 4 + label_len):
+        raise ValueError("invalid TEXT_PROMPT")
+    return dict(field=field, secret=bool(flags & PROMPT_SECRET), max=maximum,
+                label=_decode_text(payload[4:]))
+
+
+def parse_text_ack(payload: bytes) -> tuple[int, int, int]:
+    if len(payload) != 3 or payload[1] >= TEXT_FIELDS or payload[2] > TEXT_BUSY:
+        raise ValueError("invalid TEXT_ACK")
+    return payload[0], payload[1], payload[2]
 
 
 def gamepad_payload(buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0) -> bytes:
@@ -127,7 +167,7 @@ class FrameReader:
 
 
 class DeviceSession:
-    """Device-side state machine, mirrors acc_device_session.c. send() receives wire bytes."""
+    """Pogo session for the gamepad emulator. send() receives UART wire bytes."""
 
     def __init__(self, send, hello: bytes):
         self.send_wire, self.hello = send, hello
@@ -154,7 +194,7 @@ class DeviceSession:
         self.hello_due = True
 
     def set_input(self, now, payload: bytes):
-        if payload == self.pad:
+        if not self.hello[1] & CAP_GAMEPAD or payload == self.pad:
             return
         self.pad, self.dirty = payload, True
         if self.active and now - self.last_input >= MIN_GAP_MS:
@@ -171,7 +211,9 @@ class DeviceSession:
                 self.active, self.rejected = False, True
                 return
             self.active, self.session = True, payload[2]
-            self._input(now)
+            self.last_input = now
+            if self.hello[1] & CAP_GAMEPAD:
+                self._input(now)
         elif msg_type == MSG_HOST_STATE and self.active:
             self.last_rx = now
 
@@ -187,4 +229,8 @@ class DeviceSession:
             return
         since = now - self.last_input
         if (self.dirty and since >= MIN_GAP_MS) or since >= HEARTBEAT_MS:
-            self._input(now)
+            if self.hello[1] & CAP_GAMEPAD:
+                self._input(now)
+            else:
+                self.last_input = now
+                self._send(MSG_NOP)

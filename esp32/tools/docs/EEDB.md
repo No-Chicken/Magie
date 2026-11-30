@@ -14,7 +14,7 @@ EEDB 是 Magie 的 USB 调试桥，让电脑通过一根 USB 线操作吧唧，�
 
 | | 发布（默认） | 开发 |
 |---|---|---|
-| 配置 | `sdkconfig.defaults` + `sdkconfig.defaults.esp32s31` | 同上 + [`sdkconfig.dev`](../../sdkconfig.dev)（`CONFIG_MAGIE_EEDB=y`） |
+| 配置 | 通用和 S31 默认配置加 [`sdkconfig.release`](../../sdkconfig.release) | 通用和 S31 默认配置加 [`sdkconfig.dev`](../../sdkconfig.dev)（`CONFIG_MAGIE_EEDB=y`） |
 | 构建目录 | `build-s31-v2/` | `build-s31-dev/`（CMake 参数 `-DMAGIE_DEV=ON`） |
 | 版本号 | `VERSION` 文件中的版本 | 同版本加 `-dev` |
 | 设备上 | 没有 EEDB | 屏幕顶部正中一个小圆点：橙色 = 开发固件，绿色 = 电脑在线 |
@@ -27,7 +27,7 @@ EEDB 是 Magie 的 USB 调试桥，让电脑通过一根 USB 线操作吧唧，�
 - 设备 INFO JSON 带 `"eedb":true`，手机端与 `ota.py --info` 能识别开发设备。
 - 工具测试 `tools/tests/test_eedb_proto.py` 检查发布默认配置里没有打开 EEDB。
 
-只支持 S31 V2。
+只支持 S31 V2。专用蓝牙台架在开发配置上额外启用 `MAGIE_BLE_HIL`，版本后缀为 `-hil-dev`。[HIL 台架首次配对](#hil-台架首次配对)
 
 ## 2. 快速开始
 
@@ -49,6 +49,7 @@ python tools/cli/eedb.py tap 233 400             # 点一下
 |---|---|
 | `devices` | 列出 USB 上的吧唧，标出哪些是开发固件 |
 | `status` | 当前页面、应用状态与 session、电量、堆、注入状态、pogo 外设链路统计 |
+| `--port COMx pair --address ADDR --hil-key FILE` | Windows 用单板台架密钥验证首次配对，仅适用于签名 HIL 固件及其独立蓝牙身份 |
 | `screencap -o shot.png [--half]` | 截屏；`--half` 为 233×233，传得更快。圆屏外区域透明 |
 | `ui tree [--max 64]` / `ui page` | 可点击控件（类型、文字、矩形、选中 / 禁用）/ 当前页面名 |
 | `tap X Y [--hold MS]` | 点击；`--hold` 按住时长（长按用 600 以上） |
@@ -121,11 +122,76 @@ w, h, rgb565 = bridge.capture(scale=2)
 - 抓的是当前 LVGL 屏幕，不含顶层弹窗（`lv_layer_top`）。子应用直出画面时，设备会短暂切回画布路径再抓，截完恢复。
 - 截屏、控件树和页面名都在 LVGL 任务里执行：子应用运行时 LVGL 几乎一直持锁，从外部任务抢锁会超时。
 - 缓冲按需从 PSRAM 申请，`RELEASE` 或 5 s 不读自动释放。
-- BLE 配对码显示期间拒绝截屏，返回 `PRIVATE`。
+- BLE 配对码显示期间，截屏和控件树都返回 `PRIVATE`。检查与取图、读控件在同一个 UI 任务中执行。
 
 **能力白名单**：只有第 5 节列出的命令。没有内存读写、shell、设置 / NVS 写入、配对密钥、Flash 擦写；安装仍走应用包路径，OTA 验签不变。请求按定长校验，每秒最多 50 条，触摸注入队列 16 点。
 
 **和 OTA 共存**：EEDB 任务独占 USB 读取，同一批字节也交给固件 / 应用传输协议 EEOT，所以安装窗口打开期间调试命令照常可用。
+
+### HIL 台架首次配对
+
+台架镜像版本以 `-hil-dev` 结尾，广播名为 `MagieHIL`，使用独立的蓝牙地址和绑定库。以下步骤适用于 Windows、S31 V2 和 ESP-IDF 6.1。准备带子模块的源码后，从仓库根目录进入工程。EIM 安装在非默认位置时，将 `MAGIE_IDF_PROFILE` 指向本机的 `Microsoft.v6.1_profile.bat`。[固件构建与 RSA 签名配置](../../README.md#构建与烧录)
+
+```powershell
+git submodule update --init --recursive
+Set-Location esp32
+python -m pip install pyserial bleak winrt-Windows.Devices.Bluetooth winrt-Windows.Devices.Enumeration
+```
+
+**生成单板密钥。** 将示例中的 `bench-01` 换成该板的固定编号。密钥保存在当前 Windows 用户的本地应用数据目录，首次创建使用独占模式。后续为同一台架构建时复用原文件。
+
+```powershell
+$hilKeyDir = Join-Path $env:LOCALAPPDATA 'Magie\hil-keys'
+$hilKey = Join-Path $hilKeyDir 'bench-01.key'
+New-Item -ItemType Directory -Force -Path $hilKeyDir | Out-Null
+if (-not (Test-Path -LiteralPath $hilKey)) {
+    @'
+import secrets, sys
+with open(sys.argv[1], 'xb') as key_file:
+    key_file.write(secrets.token_bytes(32))
+'@ | python - $hilKey
+    if ($LASTEXITCODE -ne 0) { throw '台架密钥创建失败' }
+}
+if ((Get-Item -LiteralPath $hilKey).Length -ne 32) { throw '台架密钥必须恰好为 32 字节' }
+```
+
+**构建签名镜像。** 32 字节密钥用于 HIL 蓝牙认证，RSA-3072 私钥用于固件签名。为已有板做 OTA 时，使用其当前固件信任的签名密钥。新建独立开发板按上述固件构建说明建立自己的签名链。每块板使用独立的构建目录和 `sdkconfig`。
+
+```powershell
+$hilBuild = 'build-s31-hil-bench-01'
+$hilCMakeKey = $hilKey.Replace('\', '/')
+.\tools\dev\idf.cmd -B $hilBuild -DIDF_TARGET=esp32s31 "-DSDKCONFIG=$hilBuild/sdkconfig" -DMAGIE_DEV=ON -DMAGIE_BLE_HIL=ON "-DMAGIE_BLE_HIL_KEY_FILE:FILEPATH=$hilCMakeKey" build
+if ($LASTEXITCODE -ne 0) { throw 'HIL 固件构建失败' }
+Get-FileHash -Algorithm SHA256 -LiteralPath "$hilBuild/magie.bin"
+```
+
+HIL 密钥嵌入镜像。将密钥文件、整个 HIL 构建目录（包括 ELF 和未签名镜像）及签名后的 `magie.bin` 限于授权台架人员访问，排除在代码提交、客户固件与公开制品之外。授权的另一台 Windows 电脑可用该板原有的 HIL 密钥运行配对工具，或用自己的单板密钥为独立测试板构建配套镜像。
+
+**安装与配对。** 以下用 `COM9` 举例。将它换成该台架的 USB 端口。在已有兼容固件的台架上打开「固件升级」，通过 USB OTA 安装刚构建的签名镜像。
+
+```powershell
+$hilPort = 'COM9'
+python tools/cli/ota.py "$hilBuild/magie.bin" --dev --transport usb --port $hilPort
+if ($LASTEXITCODE -ne 0) { throw 'HIL 镜像安装失败' }
+```
+
+空白测试板的首次烧录使用同一个 HIL 构建目录，直接运行 `python tools/cli/flash_all.py --port $hilPort --dev --build-dir $hilBuild --skip-build`。重启后从所选 USB 端口读取 HIL 地址，并核对出厂序列号。
+
+```powershell
+$hilDevices = python tools/cli/eedb.py --json devices | ConvertFrom-Json
+$hilBoard = @($hilDevices | Where-Object { $_.port -eq $hilPort -and $_.firmware -like '*-hil-dev' -and $_.hil_ble_address })
+if ($hilBoard.Count -ne 1) { throw '指定 USB 端口上找不到 HIL 固件' }
+$hilBoard | Select-Object port, serial, firmware, hil_ble_address
+$hilAddress = $hilBoard[0].hil_ble_address
+```
+
+在台架的「设置 → 配对」中点「开始配对」。首次配对要求台架和 Windows 均处于未绑定状态。CLI 成功后返回 `paired: true` 和所验证的地址。后续测试可直接复用这项台架绑定。
+
+```powershell
+python tools/cli/eedb.py --port $hilPort --json pair --address $hilAddress --hil-key $hilKey
+```
+
+工具核对 USB 报告的台架身份和同地址广播，再通过 Windows 发起带认证的 BLE 配对。设备在本次 DISPLAY 阶段产生 16 字节公开挑战。两端以单板密钥计算 `HMAC-SHA256(key, challenge)`，把摘要开头 4 字节按大端无符号整数取值，对 1,000,000 取模并补齐六位。工具仅在内存中提交本次证明，随后查询 Windows 的绑定记录。屏幕显示验证码期间截屏仍返回 `PRIVATE`。这项结果覆盖台架身份的绑定与传输；产品身份的首次配对另行通过设备显示的六位码和 Windows 或手机系统提示验收。
 
 ## 5. 线协议
 
@@ -148,6 +214,7 @@ w, h, rgb565 = bridge.capture(scale=2)
 | 0x02 | STATUS | 空 | JSON：`page`、`app_state`、`session`、`battery`、`heap`、`psram`、`held`、`accessory`、`rx_dropped` |
 | 0x03 | REBOOT | 空 | 空，随后软复位 |
 | 0x04 | CRASHLOG | 空 | UTF-8 文本，首行 `crashes=N`，次行 `reason=… firmware=… build=…`，后续为可用的诊断事件。无记录返回 `NOT_FOUND`，读取失败返回 `FAILED` |
+| 0x05 | HIL_PUBLIC_CHALLENGE | 空 | HIL 固件在本次配对窗口的 DISPLAY 状态返回 16 字节公开挑战，其他状态返回 `NOT_FOUND`。普通开发固件返回 `NOT_SUPPORTED`。HIL 的 `HELLO` 另含 `hil_ble_address`。 |
 | 0x10 | TOUCH | `action:u8`（0 按下 / 1 移动 / 2 抬起）`x:i16 y:i16` | 空 |
 | 0x11 | TAP | `x:i16 y:i16 hold_ms:u16`（0 = 60 ms，≤ 3000） | 空，手势完成后返回 |
 | 0x12 | SWIPE | `x1 y1 x2 y2:i16 ms:u16`（50..3000） | 空，手势完成后返回 |

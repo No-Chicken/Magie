@@ -1,4 +1,7 @@
 #include "ble_pairing_store.h"
+#ifdef MAGIE_BLE_HIL
+#include "ble_hil_identity.h"
+#endif
 #include "host/ble_hs.h"
 #include "host/ble_store.h"
 #include "nvs.h"
@@ -10,7 +13,11 @@ esp_err_t ble_pairing_store_has_peers(bool *out)
     if (!out) return ESP_ERR_INVALID_ARG;
     *out=false;
     nvs_handle_t handle;
+#ifdef MAGIE_BLE_HIL
+    esp_err_t err=nvs_open(MAGIE_BLE_HIL_NAMESPACE,NVS_READONLY,&handle);
+#else
     esp_err_t err=nvs_open("nimble_bond",NVS_READONLY,&handle);
+#endif
     if (err==ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
     if (err!=ESP_OK) return err;
     /* IDF 6.1 ble_store_nvs.c：OUR_SEC 的持久化键从 1 开始。

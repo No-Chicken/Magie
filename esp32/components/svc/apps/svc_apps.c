@@ -14,6 +14,8 @@
 #include "svc_apps_install.h"
 #include "svc_apps_imu.h"
 #include "svc_accessory.h"
+#include "svc_apps_text.h"
+#include "svc_link.h"
 #include "svc_power.h"
 #define IMU_EVENTS ((1u << 7) | (1u << 10) | (1u << 11))
 #include <math.h>
@@ -51,6 +53,7 @@ void *svc_apps_worker(void *unused) {
     int64_t perf_previous_us=0;
 #endif
     for (;;) {
+        svc_link_poll();
         svc_apps_sync_epoch(&epoch);
         bool mobile_pending=svc_apps_mobile_poll(epoch,(uint32_t)(esp_timer_get_time()/1000));
         if (running->session && running->session != svc_apps_desired()) {
@@ -229,6 +232,18 @@ void *svc_apps_worker(void *unused) {
             if (svc_accessory_guest_next(&type,&length)) {
                 svc_apps_event_owner(13,type,length,0);
                 svc_accessory_guest_finish();
+                if (running->publish_pending) continue;
+            }
+        }
+        if (running->session && (running->permissions & TINYRT_PERMISSION_REMOTE_INPUT)) {
+            int32_t field, length, source, status;
+            if (svc_apps_link_next(&status)) {
+                svc_apps_event_owner(15, status, 0, 0);
+                if (running->publish_pending) continue;
+            }
+            if (svc_apps_text_next(&field, &length, &source)) {
+                svc_apps_event_owner(14, field, length, source);
+                svc_apps_text_finish();
                 if (running->publish_pending) continue;
             }
         }

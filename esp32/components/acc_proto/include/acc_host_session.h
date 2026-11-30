@@ -40,6 +40,7 @@ typedef struct {
     void (*on_home)(void *ctx);
     void *ctx;
     acc_vendor_receive_t on_vendor;
+    uint8_t (*on_text)(void *ctx, uint8_t field, const uint8_t *text, uint8_t len);
 } acc_host_ops_t;
 
 typedef struct {
@@ -47,6 +48,16 @@ typedef struct {
 } acc_host_stats_t;
 
 typedef struct {
+    uint8_t buf[ACC_TEXT_MAX];
+    uint8_t got, total, txn, last_txn, last_status;
+    bool completed;
+} acc_text_rx_t;
+
+typedef struct {
+    acc_text_rx_t text[ACC_TEXT_FIELDS];
+    acc_prompt_t prompts[ACC_TEXT_FIELDS];
+    uint8_t revoked;
+    bool link_managed;
     acc_vendor_limit_t vendor_tx, vendor_rx;
     const acc_host_ops_t *ops;
     acc_host_phase_t phase;
@@ -60,6 +71,12 @@ typedef struct {
 } acc_host_t;
 
 void acc_host_init(acc_host_t *host, const acc_host_ops_t *ops);
+/* Transport supplies authenticated presence and owns disconnect detection. */
+void acc_host_init_link(acc_host_t *host, const acc_host_ops_t *ops);
+void acc_host_link(acc_host_t *host, uint32_t now_ms, bool up);
+int acc_host_set_prompt(acc_host_t *host, const acc_prompt_t *p);
+/* Withdraw advertised fields and discard partial text across app lifetimes. */
+void acc_host_clear_prompts(acc_host_t *host);
 /* RX 电平：ABSENT 时由边沿中断驱动，其余状态由调用方周期采样。 */
 void acc_host_rx_level(acc_host_t *host, uint32_t now_ms, bool high);
 void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, size_t n);

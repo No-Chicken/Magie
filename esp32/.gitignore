@@ -2,6 +2,8 @@
 build/
 build-s31-v2/
 build-s31-dev/
+build-s31-hil/
+build-s31-hil-*/
 build-magie-release/
 build-magie-s31/
 managed_components/

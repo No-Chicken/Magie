@@ -160,7 +160,8 @@ esp_err_t svc_apps_launch(const tinyrt_package_id_t*id,uint32_t*session){(void)i
 void svc_apps_stop(uint32_t session){if(!session||session==sim_apps.session){sim_apps.state=SVC_APPS_READY;sim_apps.session=0;sim_stops++;}}
 esp_err_t svc_apps_touch(uint32_t session,int32_t x,int32_t y){(void)x;(void)y;if(session!=sim_apps.session||sim_apps.state!=SVC_APPS_RUNNING)return ESP_ERR_INVALID_STATE;sim_counter++;sim_sequence++;return ESP_OK;}
 esp_err_t svc_apps_frame_get(uint32_t session,uint32_t after,tinyrt_frame_t*out,uint32_t*sequence){if(session!=sim_apps.session||sim_apps.state!=SVC_APPS_RUNNING||after==sim_sequence)return ESP_ERR_NOT_FOUND;if(have_override){*out=sim_override;*sequence=sim_sequence;return ESP_OK;}memset(out,0,sizeof(*out));out->count=4;out->commands[0]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_CLEAR,.rgb=0x102a43};out->commands[1]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_RECT,.x=40,.y=130,.w=386,.h=200,.rgb=0x176b87};out->commands[2]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_TEXT,.x=75,.y=80,.rgb=0xffffff};strcpy(out->commands[2].text,"COUNTER");out->commands[3]=(tinyrt_draw_command_t){.kind=TINYRT_DRAW_TEXT,.x=220,.y=210,.rgb=0xffffff};snprintf(out->commands[3].text,64,"%u",sim_counter);*sequence=sim_sequence;return ESP_OK;}
-esp_err_t svc_apps_pairing_open(void){return ESP_OK;}
+esp_err_t sim_pairing_open_error;
+esp_err_t svc_apps_pairing_open(void){return sim_pairing_open_error;}
 static tinyrt_frame_t sim_borrowed_frame;
 static svc_apps_frame_lease_t sim_borrowed;
 static uint32_t sim_frame_token;
@@ -304,7 +305,11 @@ void *app_frame_scratch_alloc_rows(uint32_t stride,uint32_t *rows) { *rows=16;vo
 
 void app_frame_scratch_free(void *p){if(p)sim_scratch_active--;free(p);}
 
-esp_err_t svc_apps_pairing_close(void) {return ESP_OK;}
+esp_err_t svc_apps_pairing_close(void)
+{
+    sim_connection=(svc_apps_connection_t){.bonded=sim_connection.bonded};
+    return ESP_OK;
+}
 esp_err_t svc_apps_pairing_begin(bool replace) {
     (void)replace;sim_repair_calls++;
     if(sim_repair_error)return sim_repair_error;

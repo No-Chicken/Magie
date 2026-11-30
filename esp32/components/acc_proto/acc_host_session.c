@@ -1,4 +1,5 @@
 #include "acc_host_session.h"
+#include "acc_wipe.h"
 
 #include <string.h>
 
@@ -13,7 +14,7 @@ int acc_host_send_vendor(acc_host_t *s, uint32_t now, uint32_t type,
                          const void *payload, uint32_t len)
 {
     if (!acc_vendor_type(type) || len > ACC_PAYLOAD_MAX || (len && !payload)) return -1;
-    if (s->phase != ACC_HOST_ACTIVE) return -2;
+    if (s->link_managed || s->phase != ACC_HOST_ACTIVE) return -2;
     if (!acc_vendor_allow(&s->vendor_tx, now)) return 1;
     return send(s, (uint8_t)type, payload, (uint8_t)len) == 0 ? 0 : -1;
 }
@@ -21,7 +22,7 @@ int acc_host_send_vendor(acc_host_t *s, uint32_t now, uint32_t type,
 
 static void deliver(acc_host_t *h, bool connected)
 {
-    h->ops->on_gamepad(h->ops->ctx, &h->pad, connected);
+    if (h->ops->on_gamepad) h->ops->on_gamepad(h->ops->ctx, &h->pad, connected);
 }
 
 static void enter_wait(acc_host_t *h, uint32_t now_ms)
@@ -37,7 +38,8 @@ static void leave_active(acc_host_t *h, acc_host_phase_t next, uint32_t now_ms)
 {
     memset(&h->pad, 0, sizeof(h->pad));
     h->home = false;
-    deliver(h, false);
+    acc_wipe(h->text, sizeof(h->text));
+    if (h->hello.caps & ACC_CAP_GAMEPAD) deliver(h, false);
     if (next == ACC_HOST_WAIT_HELLO) enter_wait(h, now_ms);
     else h->phase = next;
 }
@@ -50,6 +52,47 @@ static void welcome(acc_host_t *h, uint8_t status)
     send(h, ACC_MSG_WELCOME, p, sizeof(p));
 }
 
+static void send_prompt(acc_host_t *h, const acc_prompt_t *prompt)
+{
+    uint8_t p[4 + ACC_PROMPT_LABEL_MAX];
+    uint8_t n = acc_prompt_pack(prompt, p);
+    send(h, ACC_MSG_TEXT_PROMPT, p, n);
+}
+
+static void discard_partial(acc_text_rx_t *r)
+{
+    acc_wipe(r->buf, r->got);
+    r->got = 0;
+}
+
+int acc_host_set_prompt(acc_host_t *h, const acc_prompt_t *prompt)
+{
+    uint8_t p[4 + ACC_PROMPT_LABEL_MAX];
+    uint8_t n = acc_prompt_pack(prompt, p);
+    if (!n) return -1;
+    uint8_t field = prompt->field, bit = (uint8_t)(1u << field);
+    discard_partial(&h->text[field]);
+    h->prompts[field] = *prompt;
+    if (prompt->max) h->revoked &= (uint8_t)~bit;
+    else h->revoked |= bit;
+    if (h->phase == ACC_HOST_ACTIVE && (h->hello.caps & ACC_CAP_TEXT))
+        send(h, ACC_MSG_TEXT_PROMPT, p, n);
+    return 0;
+}
+
+void acc_host_clear_prompts(acc_host_t *h)
+{
+    acc_wipe(h->text, sizeof(h->text));
+    for (uint8_t field = 0; field < ACC_TEXT_FIELDS; field++) {
+        if (h->prompts[field].max && h->phase == ACC_HOST_ACTIVE && (h->hello.caps & ACC_CAP_TEXT)) {
+            const acc_prompt_t withdrawal = {.field = field};
+            send_prompt(h, &withdrawal);
+        }
+    }
+    memset(h->prompts, 0, sizeof(h->prompts));
+    h->revoked = 0;
+}
+
 static void on_hello(acc_host_t *h, uint32_t now_ms, const acc_frame_t *f)
 {
     acc_hello_t hello;
@@ -57,7 +100,7 @@ static void on_hello(acc_host_t *h, uint32_t now_ms, const acc_frame_t *f)
         h->stats.len_err++;
         return;
     }
-    if (hello.device_class != ACC_CLASS_GAMEPAD) {
+    if (!(hello.caps & (ACC_CAP_GAMEPAD | ACC_CAP_TEXT))) {
         if (h->phase == ACC_HOST_ACTIVE) leave_active(h, ACC_HOST_WAIT_HELLO, now_ms);
         welcome(h, ACC_WELCOME_CLASS);
         return;
@@ -66,7 +109,10 @@ static void on_hello(acc_host_t *h, uint32_t now_ms, const acc_frame_t *f)
     /* ACTIVE 中再收到 HELLO 说明外设重启：先松开，再开新会话。 */
     memset(&h->pad, 0, sizeof(h->pad));
     h->home = false;
-    if (was_active) deliver(h, true);
+    acc_wipe(h->text, sizeof(h->text));
+    bool had_pad = was_active && (h->hello.caps & ACC_CAP_GAMEPAD);
+    bool has_pad = (hello.caps & ACC_CAP_GAMEPAD) != 0;
+    if (had_pad) deliver(h, has_pad);
     if (++h->session == 0) h->session = 1;
     h->hello = hello;
     h->phase = ACC_HOST_ACTIVE;
@@ -75,7 +121,12 @@ static void on_hello(acc_host_t *h, uint32_t now_ms, const acc_frame_t *f)
     h->crc_count = 0;
     h->crc_window_ms = now_ms;
     welcome(h, ACC_WELCOME_OK);
-    if (!was_active) deliver(h, true);
+    if (has_pad && !had_pad) deliver(h, true);
+    if (hello.caps & ACC_CAP_TEXT) {
+        for (unsigned i = 0; i < ACC_TEXT_FIELDS; i++) {
+            if (h->prompts[i].max) send_prompt(h, &h->prompts[i]);
+        }
+    }
 }
 
 static void on_gamepad(acc_host_t *h, const acc_frame_t *f)
@@ -87,7 +138,7 @@ static void on_gamepad(acc_host_t *h, const acc_frame_t *f)
     }
     bool home = (pad.buttons & ACC_BTN_HOME) != 0;
     pad.buttons &= ~(ACC_BTN_HOME | ACC_BTN_RESERVED);
-    if (home && !h->home) h->ops->on_home(h->ops->ctx);
+    if (home && !h->home && h->ops->on_home) h->ops->on_home(h->ops->ctx);
     h->home = home;
     /* 每 100 ms 的空闲心跳不重复投递，子应用只在状态变化时被唤醒。 */
     if (!memcmp(&pad, &h->pad, sizeof(pad))) return;
@@ -101,9 +152,27 @@ void acc_host_init(acc_host_t *host, const acc_host_ops_t *ops)
     host->ops = ops;
 }
 
+void acc_host_init_link(acc_host_t *host, const acc_host_ops_t *ops)
+{
+    acc_host_init(host, ops);
+    host->link_managed = true;
+}
+
+void acc_host_link(acc_host_t *host, uint32_t now_ms, bool up)
+{
+    if (!host->link_managed) return;
+    if (up) {
+        if (host->phase == ACC_HOST_ABSENT) enter_wait(host, now_ms);
+    } else if (host->phase == ACC_HOST_ACTIVE) {
+        leave_active(host, ACC_HOST_ABSENT, now_ms);
+    } else {
+        host->phase = ACC_HOST_ABSENT;
+    }
+}
+
 void acc_host_rx_level(acc_host_t *host, uint32_t now_ms, bool high)
 {
-    if (high == host->rx_high) return;
+    if (host->link_managed || high == host->rx_high) return;
     host->rx_high = high;
     host->level_since = now_ms;
 }
@@ -115,6 +184,50 @@ static bool crc_fuse(acc_host_t *h, uint32_t now_ms)
         h->crc_count = 0;
     }
     return ++h->crc_count > ACC_HOST_CRC_LIMIT;
+}
+
+static void text_ack(acc_host_t *h, uint8_t txn, uint8_t field, uint8_t status)
+{
+    const uint8_t payload[] = {txn, field, status};
+    send(h, ACC_MSG_TEXT_ACK, payload, sizeof(payload));
+}
+
+static void on_text(acc_host_t *h, const acc_frame_t *f)
+{
+    const uint8_t *p = f->payload;
+    if (f->len < 4 || p[1] >= ACC_TEXT_FIELDS || p[2] > ACC_TEXT_MAX) {
+        h->stats.len_err++;
+        return;
+    }
+    uint8_t field = p[1];
+    acc_text_rx_t *r = &h->text[field];
+    acc_text_chunk_t c;
+    if (!acc_text_chunk_unpack(p, f->len, &c) || c.offset != r->got ||
+        (r->got && (r->txn != c.txn || r->total != c.total))) {
+        discard_partial(r);
+        text_ack(h, p[0], field, ACC_TEXT_INVALID);
+        return;
+    }
+    r->txn = c.txn;
+    r->total = c.total;
+    memcpy(r->buf + r->got, c.data, c.len);
+    r->got += c.len;
+    if (r->got != r->total) return;
+
+    uint8_t status;
+    if (r->completed && r->last_txn == c.txn) {
+        status = r->last_status;
+    } else {
+        if ((h->prompts[field].max && c.total > h->prompts[field].max) ||
+            !acc_text_valid(r->buf, r->got)) status = ACC_TEXT_INVALID;
+        else if (!h->ops->on_text || (h->revoked & (1u << field))) status = ACC_TEXT_BUSY;
+        else status = h->ops->on_text(h->ops->ctx, field, r->buf, r->got);
+        r->completed = true;
+        r->last_txn = c.txn;
+        r->last_status = status;
+    }
+    discard_partial(r);
+    text_ack(h, c.txn, field, status);
 }
 
 void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, size_t n)
@@ -152,6 +265,7 @@ void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, 
         return;
     }
     if (acc_vendor_type(f.type)) {
+        if (h->link_managed) { h->stats.unknown_type++; return; }
         if (h->phase != ACC_HOST_ACTIVE) return;
         h->last_rx_ms = now_ms;
         if (!acc_vendor_allow(&h->vendor_rx, now_ms)) { h->stats.rate_drop++; return; }
@@ -162,7 +276,7 @@ void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, 
         if (h->phase == ACC_HOST_ACTIVE) h->last_rx_ms = now_ms;
         return;
     }
-    if (f.type != ACC_MSG_INPUT_GAMEPAD && f.type != ACC_MSG_BYE) {
+    if (f.type != ACC_MSG_INPUT_GAMEPAD && f.type != ACC_MSG_INPUT_TEXT && f.type != ACC_MSG_BYE) {
         h->stats.unknown_type++;
         if (h->phase == ACC_HOST_ACTIVE) h->last_rx_ms = now_ms;
         return;
@@ -182,12 +296,14 @@ void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, 
     }
     h->last_rx_ms = now_ms;
     if (f.type == ACC_MSG_BYE) leave_active(h, ACC_HOST_WAIT_HELLO, now_ms);
-    else on_gamepad(h, &f);
+    else if (f.type == ACC_MSG_INPUT_TEXT && (h->hello.caps & ACC_CAP_TEXT)) on_text(h, &f);
+    else if (f.type == ACC_MSG_INPUT_GAMEPAD && (h->hello.caps & ACC_CAP_GAMEPAD)) on_gamepad(h, &f);
 }
 
 void acc_host_tick(acc_host_t *host, uint32_t now_ms)
 {
     acc_host_t *h = host;
+    if (h->link_managed) return;
     switch (h->phase) {
     case ACC_HOST_ABSENT:
         if (h->rx_high && now_ms - h->level_since >= ACC_HOST_PRESENT_MS) enter_wait(h, now_ms);

@@ -17,6 +17,10 @@
 
 #include "app_bridge.h"
 #include "app_debug.h"
+#ifdef MAGIE_BLE_HIL
+#include "ble_hil_identity.h"
+#include "ble_ota.h"
+#endif
 #include "bsp_button.h"
 #include "bsp_display.h"
 #include "driver/usb_serial_jtag.h"
@@ -172,7 +176,11 @@ static void do_capture(const svc_eedb_req_t *req)
     if (scale != 1 && scale != 2) { reply(req, SVC_EEDB_BAD_ARG, NULL, 0); return; }
     if (!ui || !ui->capture) { reply(req, SVC_EEDB_NOT_SUPPORTED, NULL, 0); return; }
     /* BLE 配对码显示期间不截屏。 */
-    if (svc_apps_connection_get(&link) == ESP_OK && link.passkey_visible) { reply(req, SVC_EEDB_PRIVATE, NULL, 0); return; }
+    if (svc_apps_connection_get(&link) == ESP_OK && link.passkey_visible) {
+        capture_free();
+        reply(req, SVC_EEDB_PRIVATE, NULL, 0);
+        return;
+    }
     if (!s_capture) s_capture = heap_caps_aligned_alloc(64, (size_t)s_width * s_height * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_capture) { reply(req, SVC_EEDB_FAILED, NULL, 0); return; }
     /* 子应用直出不经 LVGL 合成：暂时切回画布路径，截完恢复。 */
@@ -185,7 +193,11 @@ static void do_capture(const svc_eedb_req_t *req)
     }
     esp_err_t err = ui->capture(s_capture, s_width, s_height);
     if (restore_direct) bsp_display_direct_enabled_set(true);
-    if (err != ESP_OK) { capture_free(); reply(req, SVC_EEDB_FAILED, NULL, 0); return; }
+    if (err != ESP_OK) {
+        capture_free();
+        reply(req, err == ESP_ERR_NOT_ALLOWED ? SVC_EEDB_PRIVATE : SVC_EEDB_FAILED, NULL, 0);
+        return;
+    }
     int32_t w = s_width / (int32_t)scale, h = s_height / (int32_t)scale;
     if (scale == 2)
         for (int32_t y = 0; y < h; y++)
@@ -282,13 +294,30 @@ static void handle(const svc_eedb_req_t *req)
     case SVC_EEDB_HELLO: {
         uint8_t serial[6];  /* ESP_MAC_EFUSE_FACTORY 为原始 48 位，不含 EUI-64 的扩展。 */
         if (esp_read_mac(serial, ESP_MAC_EFUSE_FACTORY) != ESP_OK) { status = SVC_EEDB_FAILED; break; }
+#ifdef MAGIE_BLE_HIL
+        uint8_t address[6];
+        if (ble_hil_identity_address(address) != ESP_OK) { status = SVC_EEDB_FAILED; break; }
+        char hil_field[sizeof(",\"hil_ble_address\":\"00:00:00:00:00:00\"")];
+        snprintf(hil_field, sizeof(hil_field), ",\"hil_ble_address\":\"%02X:%02X:%02X:%02X:%02X:%02X\"",
+                 address[0], address[1], address[2], address[3], address[4], address[5]);
+#else
+        const char *hil_field = "";
+#endif
         reply_text(req, snprintf(s_text, sizeof(s_text),
             "{\"proto\":%u,\"firmware\":\"%s\",\"width\":%ld,\"height\":%ld,\"data_max\":%u,"
-            "\"serial\":\"%02x%02x%02x%02x%02x%02x\"}",
+            "\"serial\":\"%02x%02x%02x%02x%02x%02x\"%s}",
             SVC_EEDB_VERSION, esp_app_get_description()->version, (long)s_width, (long)s_height, SVC_EEDB_DATA_MAX,
-            serial[0],serial[1],serial[2],serial[3],serial[4],serial[5]));
+            serial[0],serial[1],serial[2],serial[3],serial[4],serial[5],hil_field));
         return;
     }
+#ifdef MAGIE_BLE_HIL
+    case SVC_EEDB_HIL_PUBLIC_CHALLENGE: {
+        uint8_t challenge[16];
+        if (!ble_ota_hil_display_challenge(challenge)) { status = SVC_EEDB_NOT_FOUND; break; }
+        reply(req, SVC_EEDB_OK, challenge, sizeof(challenge));
+        return;
+    }
+#endif
     case SVC_EEDB_MIC_START: {
         int gain = (int8_t)p[4];
         if (!get32(p) || gain < -1 || gain > 42 || p[5] > 1) { status = SVC_EEDB_BAD_ARG; break; }
@@ -362,9 +391,10 @@ static void handle(const svc_eedb_req_t *req)
     case SVC_EEDB_UI_TREE: {
         if (!p[0] || p[0] > 64) { status = SVC_EEDB_BAD_ARG; break; }
         if (!ui || !ui->ui_tree) { status = SVC_EEDB_NOT_SUPPORTED; break; }
-        size_t n = ui->ui_tree(s_text, sizeof(s_text), p[0]);
-        if (n) reply(req, SVC_EEDB_OK, s_text, n);
-        else reply(req, SVC_EEDB_FAILED, NULL, 0);
+        size_t n = 0;
+        esp_err_t err = ui->ui_tree(s_text, sizeof(s_text), p[0], &n);
+        if (err == ESP_OK) reply(req, SVC_EEDB_OK, s_text, n);
+        else reply(req, err == ESP_ERR_NOT_ALLOWED ? SVC_EEDB_PRIVATE : SVC_EEDB_FAILED, NULL, 0);
         return;
     }
     case SVC_EEDB_UI_PAGE: {

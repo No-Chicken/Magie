@@ -1,4 +1,5 @@
 #include "acc_frame.h"
+#include "acc_wipe.h"
 
 #include <string.h>
 
@@ -84,6 +85,7 @@ size_t acc_uart_rx_feed(acc_uart_rx_t *rx, uint8_t byte, uint8_t frame[ACC_FRAME
         if (rx->n == sizeof(rx->buf)) {
             /* 超长还没见到 0x00：丢弃直到下一个分隔符。 */
             rx->discarding = true;
+            acc_wipe(rx->buf, rx->n);
             rx->overflows++;
             return 0;
         }
@@ -98,9 +100,11 @@ size_t acc_uart_rx_feed(acc_uart_rx_t *rx, uint8_t byte, uint8_t frame[ACC_FRAME
     if (discarding || !n) return 0;
     size_t len = acc_cobs_decode(rx->buf, n, rx->buf);
     if (!len || len > ACC_FRAME_MAX) {
+        acc_wipe(rx->buf, n);
         rx->cobs_errors++;
         return 0;
     }
     memcpy(frame, rx->buf, len);
+    acc_wipe(rx->buf, n);
     return len;
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "host/ble_hs.h"
 extern const struct ble_gatt_svc_def *fake_ble_services;
+extern uint16_t fake_att_mtu;
 extern ble_gap_event_fn *fake_ble_gap_callback;
 extern void *fake_ble_gap_arg;
 void fake_ble_host_reset(void);

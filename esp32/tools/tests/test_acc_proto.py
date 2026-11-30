@@ -19,6 +19,23 @@ DIY_HELLO = proto.hello_payload(product_id=1, fw_version=0x0100, buttons_present
 
 
 class ProtoTests(unittest.TestCase):
+    def test_text_and_prompt_vectors(self):
+        chunks = proto.text_chunks(7, 1, b'12345678')
+        self.assertEqual(proto.frame(proto.MSG_INPUT_TEXT, 0, chunks[0]),
+                         bytes.fromhex('01 11 00 0c 07 01 08 00 31 32 33 34 35 36 37 38 f3 26'))
+        self.assertEqual(proto.parse_prompt(bytes.fromhex('01 01 40 03 4b 65 79')),
+                         dict(field=1, secret=True, max=64, label='Key'))
+        self.assertEqual(proto.parse_text_ack(b'\x07\x01\x02'), (7, 1, 2))
+
+    def test_text_boundaries(self):
+        chunks = proto.text_chunks(9, 1, b'x' * 64)
+        self.assertEqual([c[:4] for c in chunks], [bytes((9,1,64,0)), bytes((9,1,64,54))])
+        self.assertEqual([len(c[4:]) for c in chunks], [54, 10])
+        self.assertEqual(proto.text_chunks(1, 0, b''), [bytes((1,0,0,0))])
+        for bad in (b'\xff', b'\x7f', b'\n', b'x' * 129):
+            with self.assertRaises(ValueError):
+                proto.text_chunks(1, 0, bad)
+
     def test_vectors(self):
         self.assertEqual(proto.crc16(b'123456789'), 0x29B1)
         pad = proto.gamepad_payload(buttons=(1 << 0) | (1 << 15), lx=127)

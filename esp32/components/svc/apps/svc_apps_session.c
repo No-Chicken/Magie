@@ -3,6 +3,9 @@
 #include "svc_apps_input_queue.h"
 #include "svc_apps_gamepad_queue.h"
 #include "svc_accessory.h"
+#include "svc_accessory_text.h"
+#include "svc_apps_text.h"
+#include "svc_link.h"
 #include "svc_apps_device.h"
 #include "svc_apps_mic_internal.h"
 #include "app_frame.h"
@@ -57,6 +60,13 @@ uint32_t svc_apps_desired(void) {
     return n;
 }
 
+void svc_apps_text_activate(uint32_t session) {
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    if (session && svc_apps_desired_session == session)
+        svc_apps_text_session(true);
+    xSemaphoreGive(svc_apps_lock);
+}
+
 void svc_apps_state(svc_apps_state_t value, tinyrt_status_t error) {
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
     bool changed = svc_apps_snapshot.state != value || svc_apps_snapshot.error != error;
@@ -71,6 +81,9 @@ void svc_apps_state(svc_apps_state_t value, tinyrt_status_t error) {
 }
 
 tinyrt_status_t svc_apps_stop_owner(void) {
+    svc_apps_text_session(false);
+    svc_link_end_session(0);
+    svc_accessory_clear_prompts();
     svc_apps_mic_guest_allowed(false);
     tinyrt_status_t result = svc_apps_manager ? tinyrt_manager_stop(svc_apps_manager) : TINYRT_OK;
     svc_apps_device_reset();
@@ -255,7 +268,25 @@ static tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint3
         return TINYRT_BUSY;
     tinyrt_status_t e = load_session_font(id);
     if (e != TINYRT_OK) return e;
-    /* A reply to acc_send during init may arrive before start returns. */
+    /* Guest 的 init 可以发布提示或开启输入，需要先准备所属会话。 */
+    bool remote_input = false;
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    for (uint32_t i = 0; i < svc_apps_snapshot.count; ++i) {
+        const tinyrt_package_metadata_t *m = &svc_apps_snapshot.apps[i];
+        if (!memcmp(&m->app.id, id, sizeof(*id))) {
+            remote_input = (m->policy.permissions & TINYRT_PERMISSION_REMOTE_INPUT) != 0;
+            break;
+        }
+    }
+    xSemaphoreGive(svc_apps_lock);
+    if (remote_input) {
+        svc_accessory_begin_text_session(session);
+        svc_link_set_session(session);
+        if (svc_apps_desired() != session) {
+            svc_apps_stop_owner();
+            return TINYRT_BUSY;
+        }
+    }
     svc_accessory_guest_session(true);
     e = svc_apps_recovery_begin(id);
     if (e == TINYRT_OK)
@@ -344,13 +375,14 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
         case 7:
             permission = TINYRT_PERMISSION_INPUT | TINYRT_PERMISSION_SENSOR; break;
         case 13: permission = TINYRT_PERMISSION_ACCESSORY; break;
+        case 14: case 15: permission = TINYRT_PERMISSION_REMOTE_INPUT; break;
         case 9: permission = TINYRT_PERMISSION_MIC; break;
         case 10: case 11:
             permission = TINYRT_PERMISSION_SENSOR; break;
         default: return;
     }
     if (!(running.permissions & permission)) return;
-    if (kind >= 3 && kind != 13 && !(tinyrt_manager_input_events(svc_apps_manager) & (1u << kind))) return;
+    if (kind >= 3 && kind < 13 && !(tinyrt_manager_input_events(svc_apps_manager) & (1u << kind))) return;
     uint32_t session = running.session;
     int64_t callback_started = app_perf_now();
     tinyrt_status_t e = tinyrt_manager_event(svc_apps_manager, kind, x, y, arg, svc_apps_work_frame);
@@ -462,8 +494,12 @@ esp_err_t svc_apps_launch(const tinyrt_package_id_t *id, uint32_t *session) {
         return ESP_ERR_TIMEOUT;
     }
     *session = token;
-    if (old) svc_apps_mic_guest_allowed(false);
+    if (old) {
+        svc_apps_mic_guest_allowed(false);
+        svc_apps_text_session(false);
+    }
     xSemaphoreGive(svc_apps_lock);
+    if (old) svc_link_end_session(old);
     return ESP_OK;
 }
 
@@ -472,12 +508,17 @@ void svc_apps_stop(uint32_t session) {
         return;
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
     ESP_LOGI(TAG, "stop requested=%lu desired=%lu", (unsigned long)session, (unsigned long)svc_apps_desired_session);
+    uint32_t closing = 0;
     if (!session || svc_apps_desired_session == session) {
+        closing = svc_apps_desired_session;
+        svc_apps_text_session(false);
         svc_apps_mic_guest_allowed(false);
         svc_apps_desired_session = 0;
         svc_apps_snapshot.session = 0;
     }
     xSemaphoreGive(svc_apps_lock);
+    /* 页面释放后可立即进入 OTA；旧页面只能关闭自己的输入链路。 */
+    if (closing) svc_link_end_session(closing);
 }
 
 esp_err_t svc_apps_touch(uint32_t session, int32_t x, int32_t y) {

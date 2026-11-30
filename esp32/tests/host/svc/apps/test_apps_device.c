@@ -17,6 +17,16 @@ int32_t svc_apps_mic_read(void *d,uint32_t n) { (void)d;(void)n;return -2; }
 int32_t svc_apps_mic_features(void *d,uint32_t n) { (void)d;(void)n;return -2; }
 int32_t svc_apps_mic_gain(int32_t db) { (void)db;return -2; }
 #include "svc_accessory.h"
+#include "svc_accessory_text.h"
+#include "svc_link.h"
+#include "svc_link_protocol.h"
+#include "svc_apps_text.h"
+int32_t svc_link_open(uint32_t flags) { (void)flags; return -2; }
+int32_t svc_link_status(void) { return 0; }
+void svc_link_close(void) {}
+int32_t svc_apps_text_read(void *dst, uint32_t n) { (void)dst; (void)n; return -2; }
+int svc_accessory_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
+int svc_link_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
 #include "svc_power.h"
 #include "svc_settings.h"
 #include "svc_time.h"

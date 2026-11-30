@@ -4,6 +4,9 @@
 #include "tinyrt_transport.h"
 #include "ble_security_policy.h"
 #include "ble_pairing_store.h"
+#ifdef MAGIE_BLE_HIL
+#include "ble_hil_identity.h"
+#endif
 #include "esp_random.h"
 #include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
@@ -43,7 +46,11 @@ static const char *TAG = "ble_ota";
 
 /* 广播名。刻意短：广播包只有 31 字节，而这里还要放 flags 和 128 位 service UUID
    （光那个 UUID 就占 18 字节），名字长了会让 ble_gap_adv_set_fields() 直接失败。 */
+#ifdef MAGIE_BLE_HIL
+#define BLE_OTA_DEVICE_NAME  "MagieHIL"
+#else
 #define BLE_OTA_DEVICE_NAME  "Magie"
+#endif
 
 static const ble_uuid128_t s_svc_uuid  = BLE_UUID128_INIT(BLE_OTA_SVC_UUID128);
 static const ble_uuid128_t s_ctrl_uuid = BLE_UUID128_INIT(BLE_OTA_CHR_CONTROL_UUID128);
@@ -103,6 +110,7 @@ tinyrt_mgmt_rx_t ble_ota_mgmt_rx;
 static int64_t s_mgmt_started_us;
 static void management_tx_reset(void);
 static portMUX_TYPE s_security_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool s_host_stop_requested, s_host_stop_done;
 static bool s_security_loaded;
 ble_ota_security_status_t ble_ota_security;
 int64_t ble_ota_pairing_until_us;
@@ -111,6 +119,34 @@ bool ble_ota_owner_valid;
 /* host 回调与本地恢复的互斥入口。锁内只读写内存，不能调用 NimBLE。 */
 unsigned ble_ota_callbacks;
 bool ble_ota_recovering, ble_ota_recovery_cleared;
+
+#ifdef MAGIE_BLE_HIL
+static uint8_t s_hil_challenge[16];
+
+static bool hil_pairing_active_locked(void)
+{
+    return !ble_ota_recovering && !s_host_stop_requested && !s_host_stop_done &&
+           ble_ota_security.connected && !ble_ota_security.bonded &&
+           ble_ota_pairing_until_us > esp_timer_get_time();
+}
+
+static void hil_hide_challenge(void)
+{
+    portENTER_CRITICAL(&s_security_lock);
+    ble_ota_security.passkey_visible = false;
+    portEXIT_CRITICAL(&s_security_lock);
+}
+
+bool ble_ota_hil_display_challenge(uint8_t out[16])
+{
+    if (!out) return false;
+    portENTER_CRITICAL(&s_security_lock);
+    bool visible = ble_ota_security.passkey_visible && hil_pairing_active_locked();
+    if (visible) memcpy(out, s_hil_challenge, sizeof(s_hil_challenge));
+    portEXIT_CRITICAL(&s_security_lock);
+    return visible;
+}
+#endif
 
 bool ble_ota_callback_enter(void)
 {
@@ -156,6 +192,10 @@ static bool authenticated(uint16_t conn)
     return ble_security_allowed(desc.sec_state.encrypted,desc.sec_state.authenticated,
         desc.sec_state.bonded,owner,desc.sec_state.key_size);
 }
+bool ble_ota_conn_authenticated(uint16_t conn)
+{
+    return authenticated(conn);
+}
 static void update_security(uint16_t conn)
 {
     load_owner();
@@ -171,6 +211,7 @@ static void update_security(uint16_t conn)
              "owner=%d key_size=%u allowed=%d", (unsigned)conn, desc_rc,
              (unsigned)desc.sec_state.encrypted, (unsigned)desc.sec_state.authenticated,
              (unsigned)desc.sec_state.bonded, owner, (unsigned)desc.sec_state.key_size, allowed);
+    ble_acc_on_connection(conn, allowed);
 }
 static int no_bond_eviction(struct ble_store_status_event *event,void *arg)
 { (void)event;(void)arg;return BLE_HS_ESTORE_CAP; }
@@ -188,6 +229,9 @@ esp_err_t ble_ota_pairing_open(uint32_t duration_ms)
     int64_t until=esp_timer_get_time()+(int64_t)duration_ms*1000;
     portENTER_CRITICAL(&s_security_lock);
     if(ble_ota_security.bonded || ble_ota_recovering) { portEXIT_CRITICAL(&s_security_lock);return ESP_ERR_INVALID_STATE; }
+#ifdef MAGIE_BLE_HIL
+    ble_ota_security.passkey_visible=false;
+#endif
     ble_ota_pairing_until_us=until;
     portEXIT_CRITICAL(&s_security_lock);
     return ESP_OK;
@@ -799,6 +843,10 @@ const struct ble_gatt_svc_def ble_ota_gatt_svcs[] = {
         },
     },
     {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = &ble_acc_service_uuid.u,
+        .characteristics = ble_acc_characteristics,
+    }, {
         0,              /* 没有更多 service */
     },
 };
@@ -883,6 +931,7 @@ void ble_ota_transfer_poll(void)
 static int gap_event_inner(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
+    ble_acc_gap_event(event);
 
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
@@ -924,6 +973,9 @@ static int gap_event_inner(struct ble_gap_event *event, void *arg)
         return 0;
 
     case BLE_GAP_EVENT_PASSKEY_ACTION: {
+#ifdef MAGIE_BLE_HIL
+        hil_hide_challenge();
+#endif
         bool window_open = pairing_window();
         ESP_LOGI(TAG, "SEC passkey conn=%u action=%u window=%d",
                  (unsigned)event->passkey.conn_handle, (unsigned)event->passkey.params.action, window_open);
@@ -932,11 +984,40 @@ static int gap_event_inner(struct ble_gap_event *event, void *arg)
             ble_gap_terminate(event->passkey.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
             return 0;
         }
-        struct ble_sm_io io={.action=BLE_SM_IOACT_DISP,.passkey=esp_random()%1000000};
+        struct ble_sm_io io={.action=BLE_SM_IOACT_DISP};
+#ifdef MAGIE_BLE_HIL
+        uint8_t challenge[16];
+        portENTER_CRITICAL(&s_security_lock);
+        int64_t window_end=ble_ota_pairing_until_us;
+        bool active=hil_pairing_active_locked() && event->passkey.conn_handle==ble_ota_conn_handle;
+        portEXIT_CRITICAL(&s_security_lock);
+        uint32_t pin;
+        if (!active || ble_hil_new_challenge(&pin,challenge)!=ESP_OK) {
+            ble_gap_terminate(event->passkey.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+            return 0;
+        }
+        io.passkey=pin;
+#else
+        io.passkey=esp_random()%1000000;
         portENTER_CRITICAL(&s_security_lock);
         ble_ota_security.passkey=io.passkey;ble_ota_security.passkey_visible=true;
         portEXIT_CRITICAL(&s_security_lock);
+#endif
         int inject_rc = ble_sm_inject_io(event->passkey.conn_handle, &io);
+#ifdef MAGIE_BLE_HIL
+        portENTER_CRITICAL(&s_security_lock);
+        bool publish=inject_rc==0 && hil_pairing_active_locked() && window_end==ble_ota_pairing_until_us;
+        if (publish) {
+            memcpy(s_hil_challenge,challenge,sizeof(s_hil_challenge));
+            ble_ota_security.passkey=pin;
+            ble_ota_security.passkey_visible=true;
+        }
+        portEXIT_CRITICAL(&s_security_lock);
+        if (!publish && inject_rc==0) {
+            ble_gap_terminate(event->passkey.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+            return 0;
+        }
+#endif
         ESP_LOGI(TAG, "SEC inject_io conn=%u action=%u rc=%d",
                  (unsigned)event->passkey.conn_handle, (unsigned)io.action, inject_rc);
         if(inject_rc!=0)
@@ -950,10 +1031,16 @@ static int gap_event_inner(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "SEC enc_change conn=%u status=%d",
                  (unsigned)event->enc_change.conn_handle, event->enc_change.status);
         if(event->enc_change.status!=0) {
+#ifdef MAGIE_BLE_HIL
+            hil_hide_challenge();
+#endif
             ble_gap_terminate(event->enc_change.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
         } else update_security(event->enc_change.conn_handle);
         return 0;
     case BLE_GAP_EVENT_PARING_COMPLETE:
+#ifdef MAGIE_BLE_HIL
+        hil_hide_challenge();
+#endif
         ESP_LOGI(TAG, "SEC pairing_complete conn=%u status=%d",
                  (unsigned)event->pairing_complete.conn_handle, event->pairing_complete.status);
         if(event->pairing_complete.status!=0)
@@ -1083,6 +1170,18 @@ static void on_sync_inner(void)
 {
     /* 确保有一个可用的身份地址，然后问 NimBLE 该用哪种地址类型广播。
        这两步不能省：地址没定下来时 ble_gap_adv_start() 会失败。 */
+#ifdef MAGIE_BLE_HIL
+    uint8_t address_be[6], address_le[6];
+    if (ble_hil_identity_address(address_be) != ESP_OK) return;
+    for (unsigned i = 0; i < sizeof(address_le); ++i)
+        address_le[i] = address_be[sizeof(address_le) - 1 - i];
+    int rc = ble_hs_id_set_rnd(address_le);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "test identity setup failed (rc=%d)", rc);
+        return;
+    }
+    s_addr_type = BLE_OWN_ADDR_RANDOM;
+#else
     int rc = ble_hs_util_ensure_addr(0);
     if (rc != 0) {
         ESP_LOGE(TAG, "ensure_addr failed (rc=%d)", rc);
@@ -1093,6 +1192,7 @@ static void on_sync_inner(void)
         ESP_LOGE(TAG, "infer_auto failed (rc=%d)", rc);
         return;
     }
+#endif
 
     uint8_t addr[6] = {0};
     ble_hs_id_copy_addr(s_addr_type, addr, NULL);
@@ -1133,7 +1233,6 @@ static struct ble_npl_event s_host_stop_event;
 static struct ble_hs_stop_listener s_host_stop_listener;
 static bool s_host_stop_event_ready;
 /* 请求、结果和任务句柄由 s_security_lock 保护；生命周期 API 由调用者串行执行。 */
-static bool s_host_stop_requested, s_host_stop_done;
 static int s_host_stop_result;
 TaskHandle_t ble_ota_host_task_handle;
 /* 验签需要完整 12 KB 栈，开机即预留内部 DRAM，避免控制器启动后抢连续堆块。
@@ -1435,6 +1534,11 @@ static esp_err_t stop_host(void)
     ble_ota_port_stopped = true;
     xfer_abort();
     ble_ota_management_disconnect();
+    /* host 已停止，本次页面开启的配对窗口及配对码不能带到下次启动。 */
+    portENTER_CRITICAL(&s_security_lock);
+    ble_ota_pairing_until_us = 0;
+    ble_ota_security.passkey = 0;
+    portEXIT_CRITICAL(&s_security_lock);
     ble_ota_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     ble_ota_host_synced = false;
     return ESP_OK;

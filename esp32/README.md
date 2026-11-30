@@ -13,7 +13,7 @@
 | 板子引脚与硬件验证状态 | [docs/boards/s31-v2.md](docs/boards/s31-v2.md) |
 | UI 层 API、页面规范与硬性限制 | [components/ui/README.md](components/ui/README.md) |
 | BLE 传输协议 | [components/ble_ota/BLE_PROTOCOL.md](components/ble_ota/BLE_PROTOCOL.md) |
-| pogo 外设协议（手柄等）、外设开发要求 | [components/acc_proto/PROTOCOL.md](components/acc_proto/PROTOCOL.md) |
+| pogo 手柄、串口或 BLE 外部文本输入 | [acc_proto 协议](components/acc_proto/PROTOCOL.md)、[Wi-Fi 输入模板](tinyrt-sdk/templates/wifi_input/README.md) |
 | USB 调试桥 EEDB（开发固件，点屏、按键、截屏、控件树，给 AI / 自动化测试用） | [tools/docs/EEDB.md](tools/docs/EEDB.md) |
 | 素材目录 / bank 格式 | [components/asset_store/README.md](components/asset_store/README.md)、[components/gif_player/README.md](components/gif_player/README.md) |
 | 应用大厅、应用安装 | [tools/docs/APPS_TESTING.md](tools/docs/APPS_TESTING.md)；AOT profile 与构建变量见 [components/svc/TINYRT_PROFILE.md](components/svc/TINYRT_PROFILE.md) |
@@ -32,7 +32,7 @@
 | `components/ui/` | LVGL 页面、菜单、字体与 i18n |
 | `components/asset_store/`、`gif_player/` | 素材目录（EEAS）与 bank 解码（EEGF） |
 | `components/ble_ota/` | BLE GATT 传输协议层，不认识 flash 布局 |
-| `components/acc_proto/` | pogo 外设协议库（纯 C，不依赖 IDF，外设固件可直接拷走）；`svc_accessory` 驱动它 |
+| `components/acc_proto/` | 串口和 BLE 共用的外设协议库，纯 C。pogo 插拔由 `svc_accessory` 管理，已绑定设备的 BLE 输入会话由 `svc_link` 管理。 |
 | `components/tinyrt_*` | TinyRT 运行时（子模块 `tinyrt/`）的 IDF 适配。`tinyrt_port` 私有依赖 `esp_wifi` 和 lwIP。轻应用自行提供配网界面，通过 `WIFI_CONFIG` 提供本次运行的凭据，通过 `NETWORK` 发起异步 HTTPS 请求。应用可选择将凭据写入自己的 `STORAGE` 存档，下次启动后读档并重新配置。 |
 | `partitions/`、`sdkconfig.defaults*`、`sdkconfig.dev` | Flash 布局、芯片配置、开发固件配置 |
 | `tools/` | 日常脚本（`tools/cli/`）及其实现、生成器、测试、仿真 |
@@ -54,6 +54,10 @@ Kconfig 板型选择 · sdkconfig.defaults.<target> · partitions/*.csv
 铁律：**bsp_magie 公共 API 之上的代码不知道芯片型号、PSRAM 大小或引脚号。** 依赖保持无环；新增依赖边前先确认画出的箭头图仍然无环。
 
 ### 分层职责
+
+持有 `REMOTE_INPUT` 权限的前台轻应用可以调用 `link_open(1)`，让已绑定的手机或电脑连接吧唧。吧唧在窗口内作为 BLE 外设广播，由对端扫描。系统启动只登记输入回调。窗口在应用退出时关闭，等待认证连接最长 120 秒。OTA、图传、安装和配对各自使用原有窗口。
+
+TinyRT 应用通过输入窗口、字段提示和读文本接口接收远程输入。扫描任意 BLE 设备、枚举或读写任意 GATT 特征，以及修改系统配对均由固件保留。Wi-Fi 输入模板使用 `WIFI_CONFIG` 配置当前会话的联网凭据，用 `NETWORK` 请求 HTTPS 并显示首次读取的正文字节数。在已绑定的电脑上，从 `esp32/` 运行 `python tools/dev/ble_input.py` 按提示输入。[输入服务协议](components/acc_proto/PROTOCOL.md)
 
 Wi-Fi 驱动和 HTTP 客户端由 `tinyrt_port` 私有引用。`svc` 通过轻应用宿主回调接入。ESP-IDF 6.1 的 `esp_libc` 在启用 lwIP 时会统一导出系统 socket 头文件，因此其他组件的编译命令里也可能出现 lwIP 头文件路径。
 

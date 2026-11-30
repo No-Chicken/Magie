@@ -37,6 +37,8 @@ static uint32_t s_delete_request;
 static bool s_confirming, s_deleting, s_delete_failed;
 static lv_obj_t *s_incompatible;
 static bool s_adding, s_have_catalog;
+static unsigned s_management_retries;
+static uint32_t s_management_attempt;
 static simple_slot_t *s_slots[3], *s_progress_slot;
 static svc_apps_snapshot_t *s_catalog, *s_pending;
 static lv_timer_t *s_timer;
@@ -366,6 +368,11 @@ static void confirm_delete(lv_event_t *e)
 static void refresh(lv_timer_t *timer)
 {
     (void)timer;if(!s_parent)return;
+    if(s_management_retries && !s_adding && lv_tick_elaps(s_management_attempt)>=1000) {
+        s_management_attempt=lv_tick_get();
+        --s_management_retries;
+        if(svc_apps_management_open()==ESP_OK)s_management_retries=0;
+    }
     for(unsigned i=0;i<3;i++)show_cover(s_slots[i]);
     if(s_deleting){
         svc_apps_uninstall_status_t status;
@@ -392,7 +399,8 @@ static esp_err_t build(lv_obj_t *parent)
     if(!s_catalog || !s_pending){svc_apps_snapshot_free(s_catalog);svc_apps_snapshot_free(s_pending);
         s_catalog=s_pending=NULL;return ESP_ERR_NO_MEM;}
     /* 先为管理控制器预留内存，再创建大厅控件；延迟启动可重试，destroy 统一关闭。 */
-    (void)svc_apps_management_open();
+    s_management_attempt=lv_tick_get();
+    s_management_retries=svc_apps_management_open()==ESP_OK ? 0 : 3;
     s_parent=parent;s_selected=0;s_have_catalog=false;s_pressed=s_sliding=s_adding=false;s_offset=s_direction=s_axis=0;s_wrapped=0;
     lv_obj_remove_flag(parent,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_SCROLL_CHAIN_HOR|LV_OBJ_FLAG_SCROLL_CHAIN_VER);
     lv_obj_set_scroll_dir(parent,LV_DIR_NONE);lv_obj_scroll_to(parent,0,0,LV_ANIM_OFF);

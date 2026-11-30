@@ -596,7 +596,7 @@ static void pair_poll(lv_timer_t *timer)
     (void)timer;
     if(s_pair_confirm) return;
     svc_apps_connection_t c={0};
-    svc_apps_connection_get(&c);
+    if(s_pair_opened) svc_apps_connection_get(&c);
     bool code=c.passkey_visible;
     bool can_forget=c.bonded || s_forget_failed;
     /* 「配对成功」只用于本页刚完成的配对；已配对手机本来就连着时仍显示「已配对」。 */
@@ -607,13 +607,13 @@ static void pair_poll(lv_timer_t *timer)
         (s_forget_failed?LV_I18N_PAIR_FORGET_FAILED:LV_I18N_MENU_UNAVAILABLE):
         code?LV_I18N_APPS_PAIR_CODE:success?LV_I18N_PAIR_SUCCESS:
         c.pairing_open?LV_I18N_PAIR_WAIT:c.bonded?LV_I18N_PAIR_BOUND:LV_I18N_PAIR_UNBOUND));
-    if(success) lv_label_set_text(s_pair.detail,"");
+    if(!s_pair_opened || success) lv_label_set_text(s_pair.detail,"");
     else lv_label_set_text(s_pair.detail,_(code?LV_I18N_APPS_CODE_HINT:
         c.pairing_open?LV_I18N_PAIR_CONNECT_HINT:c.bonded?LV_I18N_PAIR_BOUND_HINT:LV_I18N_PAIR_BEGIN_HINT));
     ui_transfer_pairing_layout(s_pair.state,s_pair.value,s_pair.detail,code);
     if(code) lv_label_set_text_fmt(s_pair.value,"%06lu",(unsigned long)c.passkey);
     else lv_label_set_text(s_pair.value,"");
-    bool action=!code&&!c.pairing_open&&!success;
+    bool action=s_pair_opened&&!code&&!c.pairing_open&&!success;
     if(action) lv_obj_remove_flag(s_pair_start,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_pair_start,LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(lv_obj_get_child(s_pair_start,0),_(can_forget?LV_I18N_PAIR_FORGET:LV_I18N_PAIR_BEGIN));
@@ -624,8 +624,8 @@ static void pair_poll(lv_timer_t *timer)
 static void pair_leave_deferred(void *unused)
 {
     (void)unused;
-    s_pair_error=svc_apps_pairing_close();
-    if(s_pair_error==ESP_OK) {s_pair_opened=false;ui_menu_host_pop();}
+    if(s_pair_opened) s_pair_error=svc_apps_pairing_close();
+    if(!s_pair_opened || s_pair_error==ESP_OK) {s_pair_opened=false;ui_menu_host_pop();}
     else pair_poll(NULL);
 }
 static void pair_back(lv_event_t *e)
@@ -637,12 +637,14 @@ static void pair_confirm_cancel(lv_event_t *e)
 static void pair_confirm_accept(lv_event_t *e)
 {
     (void)e;
+    if(!s_pair_opened) return;
     s_pair_error=svc_apps_pairing_forget();s_forget_failed=s_pair_error!=ESP_OK;s_pair_began=false;
     pair_confirm_cancel(NULL);
 }
 static void pair_start(lv_event_t *e)
 {
     (void)e;
+    if(!s_pair_opened) return;
     svc_apps_connection_t c={0};svc_apps_connection_get(&c);
     if(c.bonded || s_forget_failed) {
         ui_modal_t m=ui_modal_settings_confirm_create(lv_obj_get_parent(s_pair.icon),
@@ -664,7 +666,7 @@ static esp_err_t pair_build(lv_obj_t *parent)
     lv_obj_set_size(s_pair_start,140,56);lv_obj_align(s_pair_start,LV_ALIGN_BOTTOM_MID,78,-64);
     lv_obj_set_style_bg_color(s_pair_start,lv_color_hex(UI_MODAL_PRIMARY_COLOR),0);
     s_pair_began=s_forget_failed=false;
-    s_pair_error=svc_apps_pairing_open();s_pair_opened=true;
+    s_pair_error=svc_apps_pairing_open();s_pair_opened=s_pair_error==ESP_OK;
     s_pair_timer=lv_timer_create(pair_poll,200,NULL);pair_poll(NULL);
     return s_pair_timer?ESP_OK:ESP_ERR_NO_MEM;
 }

@@ -28,6 +28,11 @@ void session_fixture_intent(uint32_t desired)
     svc_apps_desired_session = svc_apps_snapshot.session = desired;
 }
 
+void session_fixture_permissions(uint32_t permissions)
+{
+    svc_apps_snapshot.apps[0].policy.permissions = permissions;
+}
+
 void session_fixture_running(uint32_t session, uint32_t permissions, tinyrt_package_fallback_t fallback)
 {
     running = (svc_apps_worker_session_t){.session=session,.permissions=permissions,.fallback=fallback};

@@ -2,6 +2,9 @@
 # the adjacent-element bound visible to the compiler. Never edit the SDK.
 if(NOT IDF_VERSION_MAJOR EQUAL 6 OR NOT IDF_VERSION_MINOR EQUAL 1
    OR NOT CONFIG_BT_NIMBLE_NVS_PERSIST OR NOT CONFIG_BT_NIMBLE_MAX_BONDS EQUAL 1)
+    if(MAGIE_BLE_HIL)
+        message(FATAL_ERROR "The HIL bond store requires the reviewed IDF 6.1 single-owner configuration")
+    endif()
     return()
 endif()
 
@@ -12,6 +15,9 @@ if(NOT _tinyrt_nvs_hash STREQUAL "6e0751b414d760caeb9eab0eb109fc706000efa87baf7c
     message(FATAL_ERROR "NimBLE NVS source changed; review the IDF 6.1 single-bond compatibility patch")
 endif()
 file(READ "${_tinyrt_nvs_source}" _tinyrt_nvs_text)
+if(MAGIE_BLE_HIL)
+    string(REPLACE "\"nimble_bond\"" "\"${MAGIE_HIL_BOND_NAMESPACE}\"" _tinyrt_nvs_text "${_tinyrt_nvs_text}")
+endif()
 set(_tinyrt_old_loop "for (int i = 0; i < check_limit; i++) {")
 set(_tinyrt_new_loop "for (int i = 0; i < check_limit && i + 1 < MYNEWT_VAL(BLE_STORE_MAX_BONDS); i++) {")
 string(FIND "${_tinyrt_nvs_text}" "${_tinyrt_old_loop}" _tinyrt_loop_at)
