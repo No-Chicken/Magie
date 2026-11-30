@@ -146,13 +146,15 @@ python tools/tinyrt.py install path/to/app.trpkg
 </details>
 
 <details>
-<summary><b>PogoPin 外设协议</b></summary>
+<summary><b>外设协议：PogoPin 与 BLE 输入</b></summary>
 <br>
 
-背部 4 pin 接口通过 UART 连接外设，小端编码和 CRC16 校验，支持手柄输入与 DIY 双向数据；线上单帧最多 66 字节。具体详见[串口连接与完整协议](esp32/components/acc_proto/PROTOCOL.md)
+背部 4 pin PogoPin 通过 UART 连接手柄、文本输入外设和 DIY 底座。BLE 客户端与有线外设共用 `acc_proto` 的字段提示、文本及确认报文。[外设协议](esp32/components/acc_proto/PROTOCOL.md)
+
+从固件 0.4.17 起，持有 `REMOTE_INPUT` 权限的前台轻应用可以按需打开 BLE 输入窗口，让已绑定的客户端填写字段。要试 Wi-Fi 配网，在 SDK 中用 `wifi_input` 模板创建轻应用，再用电脑端输入工具发送网络名称和密码。模板收完字段后关闭蓝牙，再通过 Wi-Fi 发起 HTTPS 请求。[Wi-Fi 输入模板](https://github.com/No-Chicken/tinyrt-sdk/tree/main/templates/wifi_input) · [电脑输入工具](esp32/tools/dev/ble_input.py)
 
 <p align="center">
-  <img src="https://image.lceda.cn/oshwhub/pullImage/41225885b1e14e0887e6af3ff8c2e903.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="PogoPin 外设协议" width="90%">
+  <img src="esp32/components/acc_proto/img/fig1-layers.png" alt="PogoPin UART 和 BLE GATT 共用的外设协议分层" width="90%">
 </p>
 </details>
 
@@ -166,7 +168,7 @@ python tools/tinyrt.py install path/to/app.trpkg
 | 设备操作（手势、按键、菜单） | [docs/user-guide.md](esp32/docs/user-guide.md) |
 | 板子引脚与硬件验证状态 | [docs/boards/s31-v2.md](esp32/docs/boards/s31-v2.md) |
 | BLE 传输协议 | [components/ble_ota/BLE_PROTOCOL.md](esp32/components/ble_ota/BLE_PROTOCOL.md) |
-| pogo 外设协议（手柄等）、外设开发要求 | [components/acc_proto/PROTOCOL.md](esp32/components/acc_proto/PROTOCOL.md) |
+| 开发 pogo 外设、BLE 文本输入客户端或接收输入的轻应用 | [components/acc_proto/PROTOCOL.md](esp32/components/acc_proto/PROTOCOL.md) |
 | Windows 仿真 | [tools/simulator/README.md](esp32/tools/simulator/README.md) |
 
 </details>

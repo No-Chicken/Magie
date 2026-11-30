@@ -136,15 +136,15 @@ class Canvas:
 def fig_layers():
     c = Canvas(2400, 1560, "图1  协议分层：吧唧 与 外设")
     rows = [
-        ("yellow", "L4 应用层", "子应用 pixel_quest\ntinyrt_event(GAMEPAD, …)", "按键扫描 · 摇杆 ADC\n震动马达 · 指示灯"),
-        ("purple", "L3 报文层", "HELLO · WELCOME · INPUT_GAMEPAD\nHOST_STATE · BYE", "打包 INPUT_GAMEPAD\n解析 HOST_STATE"),
-        ("green", "L2 会话层", "在位检测 · 握手 · 心跳 · 断开", "上电发 HELLO\n周期性心跳"),
-        ("blue", "L1 链路层", "ver | type | seq | len | payload | crc16", "同一份 acc_proto 库"),
-        ("gray", "L0 传输层", "UART + COBS  │  SPI / I2C（预留）", "UART + COBS"),
+        ("yellow", "L4 应用层", "子应用（游戏 / 配网）\nGAMEPAD · TEXT · LINK 事件", "手柄：按键 · 摇杆 · 震动\n手机 / 电脑：文本输入框"),
+        ("purple", "L3 报文层", "HELLO · WELCOME · BYE\nINPUT_GAMEPAD · NOP · HOST_STATE\nINPUT_TEXT · TEXT_ACK · TEXT_PROMPT", "发送 INPUT_GAMEPAD / INPUT_TEXT\n接收 TEXT_PROMPT / TEXT_ACK"),
+        ("green", "L2 会话层", "pogo：在位检测和心跳\nBLE：认证后等待 HELLO", "pogo：在位后发送 HELLO\nBLE：订阅通知后发送 HELLO\n收到 WELCOME OK 后提交输入"),
+        ("blue", "L1 链路层", "ver | type | seq | len | payload | crc16", "相同的帧头、长度与 CRC 校验"),
+        ("gray", "L0 传输层", "UART + COBS  │  BLE GATT\nSPI / I2C（预留）", "UART + COBS  │  BLE GATT"),
     ]
-    notes = ["语义对等", "报文格式固定", "状态机对等", "帧格式相同", "换 SPI 只换这一层"]
+    notes = ["应用事件", "报文格式", "会话握手", "内帧格式", "UART 或 BLE"]
     c.text((540, 150), "吧唧（ESP32 固件）", F_H)
-    c.text((1860, 150), "外设（手柄 / 底座 MCU）", F_H)
+    c.text((1860, 150), "输入端（手柄 / 底座 MCU / 电脑 / 手机）", F_H)
     y, h, gap = 200, 180, 26
     for i, (color, name, left, right) in enumerate(rows):
         yy = y + i * (h + gap)
@@ -170,7 +170,7 @@ def fig_layers():
         c.d.ellipse([cx - 30, 1330, cx + 30, 1390], fill=(240, 200, 80), outline=INK, width=4)
         c.text((cx, 1460), p, F_S)
     c.text((1200, 1510), "4pin pogo（引脚名以吧唧视角）", F_XS, GRAY_INK)
-    c.text((300, 1430), "虚线 = 逻辑上的对等通信\n实线 = 物理上真正走的线", F_XS, GRAY_INK, align="left")
+    c.text((300, 1430), "虚线 = 逻辑上的对等通信\n实线 = pogo 物理连线（BLE 走无线）", F_XS, GRAY_INK, align="left")
     c.save("fig1-layers.png")
 
 
@@ -258,7 +258,7 @@ def fig_gamepad():
 
 
 def fig_session_msgs():
-    c = Canvas(2600, 1500, "图4  会话报文 payload")
+    c = Canvas(2600, 2440, "图4  会话报文 payload")
     rows = [
         ("HELLO  0x01", "外设 → 吧唧", 200, [
             (170, "green", "proto\nminor", "1B"), (160, "green", "caps", "1B"),
@@ -276,6 +276,19 @@ def fig_session_msgs():
             (400, "gray", "reserved = 0", "2B"),
         ]),
         ("BYE  0x03", "双向", 1190, [(300, "gray", "reason", "1B")]),
+        ("INPUT_TEXT  0x11", "外设 → 吧唧", 1500, [
+            (220, "yellow", "txn", "1B"), (220, "green", "field\n0..3", "1B"),
+            (220, "blue", "total\n0..128", "1B"), (220, "blue", "offset", "1B"),
+            (420, "orange", "data\nUTF-8 字节片段", "0..54B"),
+        ]),
+        ("TEXT_ACK  0x21", "吧唧 → 外设", 1810, [
+            (220, "yellow", "txn", "1B"), (220, "green", "field", "1B"), (300, "pink", "status", "1B"),
+        ]),
+        ("TEXT_PROMPT  0x22", "吧唧 → 外设", 2120, [
+            (220, "green", "field", "1B"), (220, "pink", "flags", "1B"),
+            (220, "blue", "max\n0..128", "1B"), (220, "gray", "label\n_len", "1B"),
+            (420, "orange", "label UTF-8", "0..32B"),
+        ]),
     ]
     for name, direction, y, items in rows:
         c.box(40, y, 380, 150, C["white"], r=20)
@@ -285,8 +298,11 @@ def fig_session_msgs():
     c.text((420, 430), "固定 15 字节 + name_len；caps 位：0 GAMEPAD，1 TEXT；axes 位：0 LX 1 LY 2 RX 3 RY 4 LT 5 RT；outputs 位：0 震动 1 玩家灯", F_XS, GRAY_INK, anchor="lm")
     c.text((420, 470), "vendor_id = 0x0000 表示 DIY / 未登记；name 只用于日志和 UI，吧唧只保留可打印 ASCII", F_XS, GRAY_INK, anchor="lm")
     c.text((1700, 645), "status：0 OK  1 版本不支持\n2 没有支持的能力  3 忙", F_XS, GRAY_INK, align="left", anchor="lm")
-    c.text((1500, 955), "pogo 每 200ms 发一次，v1 全 0；BLE 无心跳\n外设 600ms 收不到就停止震动、回到发 HELLO", F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((1500, 955), "pogo：每 200 ms 发送一次，v1 全 0\npogo 外设 600 ms 未收到活动报文后重新握手\nBLE 通过连接事件检测断开", F_XS, GRAY_INK, align="left", anchor="lm")
     c.text((800, 1265), "reason：0 正常关机  1 错误  2 REHELLO（请重新握手）；外设收到后立即发 HELLO", F_XS, GRAY_INK, anchor="lm")
+    c.text((1820, 1575), "按字节偏移连续分片，组装后校验 UTF-8\n空文本发一片，total = offset = 0", F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((1260, 1885), "status：0 OK（已入队）  1 INVALID  2 BUSY\n300 ms 无 ACK 用原 txn 从头重发，最多 3 次", F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((1820, 2195), "flags bit0 = SECRET\nmax = 0 撤销字段", F_XS, GRAY_INK, align="left", anchor="lm")
     c.save("fig4-session-messages.png")
 
 
@@ -436,7 +452,7 @@ def fig_hardware():
 
 
 def fig_fsm():
-    c = Canvas(2400, 1180, "图8  吧唧侧会话状态机")
+    c = Canvas(2400, 1240, "图8  吧唧侧 pogo UART 会话状态机")
     st = {"ABSENT": (100, "gray", "ABSENT\n忽略串口数据\nRX 上升沿中断"),
           "WAIT": (980, "green", "WAIT_HELLO\n收帧\n等待 HELLO"),
           "ACTIVE": (1860, "yellow", "ACTIVE\n投递输入\n发送 HOST_STATE")}
@@ -449,30 +465,31 @@ def fig_fsm():
     c.arrow((wx, y + 190), (ax + w, y + 190))
     c.text(((ax + w + wx) / 2, y + 240), "RX 低电平 50ms", F_XS)
     c.arrow((wx + w, y + 70), (cx, y + 70))
-    c.text(((wx + w + cx) / 2, y + 0), "合法 HELLO\n回 WELCOME OK", F_XS)
+    c.text(((wx + w + cx) / 2, y + 0), "接受 HELLO\n回 WELCOME OK", F_XS)
     c.arrow((cx, y + 190), (wx + w, y + 190))
-    c.text(((wx + w + cx) / 2, y + 260), "350ms 无合法帧且 RX 为高\n或收到 BYE", F_XS)
+    c.text(((wx + w + cx) / 2, y + 274), "350 ms 无活动且 RX 为高\n或收到 BYE / 能力不支持\n或 1 秒内 CRC 错误超过 20 次", F_XS)
     c.poly_arrow([(cx + 300, y + h), (cx + 300, y + h + 220), (ax + 220, y + h + 220), (ax + 220, y + h)])
     c.text((1200, y + h + 260), "350ms 无合法帧且 RX 为低（拔出）", F_XS)
     c.poly_arrow([(cx + 100, y), (cx + 100, y - 150), (cx + 340, y - 150), (cx + 340, y)])
-    c.text((cx + 120, y - 210), "再次收到 HELLO（外设重启）\n松开全部键，新 session，回 WELCOME", F_XS)
+    c.text((cx + 130, y - 220), "再次接受 HELLO → 新 session\n旧会话有 GAMEPAD 时先松开全部键", F_XS)
     c.poly_arrow([(wx + 120, y), (wx + 120, y - 150), (wx + 320, y - 150), (wx + 320, y)])
-    c.text((wx + 220, y - 210), "收到非 HELLO 的合法帧\n回 BYE(REHELLO)，不投递", F_XS)
+    c.text((wx + 220, y - 220), "收到 INPUT_GAMEPAD 或 INPUT_TEXT\n回 BYE(REHELLO)，每 100 ms 最多一次", F_XS)
     c.text((1200, 1060), "开机时 RX 已为高：跳过等待上升沿，直接开始 10ms 计时", F_S)
-    c.text((1200, 1120), "离开 ACTIVE 的每一条边都先给子应用投递一次“全部松开 + CONNECTED=0”", F_S, RED)
+    c.text((1200, 1120), "离开 ACTIVE 时清除文本重组和去重状态。", F_S)
+    c.text((1200, 1180), "已协商 GAMEPAD 的会话还会投递一次“全部松开 + CONNECTED=0”。", F_S)
     c.save("fig8-fsm.png")
 
 
 def fig_modules():
-    c = Canvas(2600, 1640, "图9  固件模块与依赖")
+    c = Canvas(2600, 1640, "图9  外部输入路径与固件模块")
     x, w = 140, 1500
     layers = [
-        ("yellow", "子应用（WASM）：input_events(… | 0x100)；处理 kind = 8 的事件"),
-        ("orange", "tinyrt runtime（子模块）：input_events 接受 0x100 · guest-v1.h 新增常量和解包宏"),
-        ("green", "svc_apps：手柄事件队列（按键变化保序、摇杆合并）· 切换应用时屏蔽仍按住的键"),
-        ("blue", "svc_accessory：任务 · 驱动 host_session · 手柄交给 svc_apps · HOME → 返回大厅"),
-        ("purple", "acc_proto（纯 C、无 IDF 依赖）：cobs · crc16 · frame · msg · host_session · device_session"),
-        ("gray", "bsp_acc_port：UART 收发 · RX 内部下拉 · 在位上升沿中断\nboard.h：BOARD_HAS_ACCESSORY_PORT · BOARD_ACC_UART_NUM · BOARD_ACC_TX / RX"),
+        ("yellow", "子应用（WASM）：GAMEPAD（kind 8）· TEXT（kind 14）· LINK（kind 15）"),
+        ("orange", "tinyrt runtime（子模块）：input_events · text_prompt / text_read\nlink_open / link_close / link_status（REMOTE_INPUT）"),
+        ("green", "svc_apps：手柄事件队列（按键变化保序、摇杆合并）\nsvc_apps_text：pogo 与 BLE 文本汇合，只交给当前子应用"),
+        ("blue", "svc_accessory：pogo 在位、心跳与输入\nsvc_link：BLE 输入窗口，等待认证连接 120 秒后关闭"),
+        ("purple", "acc_proto：帧校验、报文解析、host_session\npogo 使用 COBS 解码，BLE 按 GATT 写入接收内帧"),
+        ("gray", "bsp_acc_port：UART 收发 · RX 内部下拉 · 在位上升沿中断\nble_ota / ble_acc：输入 GATT 服务（e415 / e416 / e417）"),
     ]
     y, h, gap = 170, 150, 50
     for i, (color, label) in enumerate(layers):
@@ -481,12 +498,12 @@ def fig_modules():
         if i < len(layers) - 1:
             c.arrow((x + w / 2, yy + h + gap - 4), (x + w / 2, yy + h + 4), fill=GRAY_INK)
     sx = 1760
-    c.box(sx, 170 + 4 * (h + gap) - 40, 760, 230, C["teal"], "外设固件（DIY）\n直接拷贝 acc_proto\n使用 device_session", F_S)
+    c.box(sx, 170 + 4 * (h + gap) - 40, 760, 230, C["teal"], "pogo 外设固件\n复用 acc_proto 和 device_session", F_S)
     c.arrow((sx - 6, 170 + 4 * (h + gap) + 75), (x + w + 10, 170 + 4 * (h + gap) + 75), dashed=True, fill=GRAY_INK)
-    c.box(sx, 170 + 2 * (h + gap) - 40, 760, 230, C["white"], "tools/dev/acc_emulator.py\n用 USB-UART 模拟外设\n（没有硬件也能联调）", F_S)
+    c.box(sx, 170 + 2 * (h + gap) - 40, 760, 230, C["white"], "tools/dev/acc_emulator.py\n用 USB-UART 模拟手柄\ntools/dev/ble_input.py\n电脑经 BLE 输入文本", F_S)
     c.box(sx, 170, 760, 230, C["white"], "tests/host/acc_proto\n主机单元测试 + 模糊测试", F_S)
-    c.box(sx, 1380, 760, 180, C["lightred"], "svc_transfer / OTA / 管理协议", F_S, dashed=True, outline=RED)
-    c.text((sx + 380, 1335), "× 外设通道代码不允许依赖", font(32, True), RED)
+    c.box(sx, 1270, 760, 240, C["white"], "蓝牙窗口所有权\nsvc_link 通过 svc_transfer 申请和释放\n配对、OTA、图传、安装与输入窗口互斥\nsvc_accessory 独立于传输管理服务", F_S)
+    c.text((x + w / 2, 1390), "实线箭头表示输入数据从设备传至前台轻应用。", F_S, GRAY_INK)
     c.save("fig9-modules.png")
 
 

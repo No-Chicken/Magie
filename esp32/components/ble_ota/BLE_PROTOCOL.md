@@ -27,11 +27,16 @@
 | Characteristic UUID | 属性 | 用途 |
 |---|---|---|
 | `5377e412-...` (CTRL) | Write, Notify | 命令通道：START/FINISH/ABORT/VERIFY/ERASE；ACK 从这里 notify 回来 |
-| `5377e413-...` (DATA) | Write no response | 数据通道：纯字节流，write command 连续灌入 |
+| `5377e413-...` (DATA) | Write, Write Without Response | 传输数据块时使用无响应写，完成后用 CTRL 的 VERIFY 校验 |
+| `5377e414-...` (MGMT) | Write, Notify | TinyRT 管理请求与回复，见 [TinyRT 管理协议 v1](#tinyrt-管理协议-v1) |
+
+输入客户端也按广播 UUID `5377e411-...` 发现吧唧。连接后查找独立的输入服务 `5377e415-...`，通过 RX `5377e416-...` 写入（Write 或 Write Without Response），订阅 TX `5377e417-...` 的通知。固件只在前台轻应用打开输入窗口后接收已绑定、已认证对端的输入帧。握手和文本字段格式见 [acc_proto 协议](../acc_proto/PROTOCOL.md#ble-gatt-传输)。
+
+输入窗口与固件升级、图传和应用安装互斥。输入期间，传输 START 返回 `ESP_ERR_NOT_SUPPORTED`，TinyRT 管理请求返回 `BUSY`。轻应用可调用 `link_close()` 释放窗口，退出应用也会释放。窗口等待认证连接 120 秒后自动关闭，已认证连接断开后重新计时。
 
 ### MTU 协商
 
-连接后协商 MTU（默认 517 字节）。分片大小 = `min(协商后的 MTU - 3, 480)`。ATT 的 opcode + handle 占 3 字节。
+固件首选 ATT MTU 为 517 字节，实际值由连接双方协商。PC 工具向 DATA 特征写入时默认每片 480 字节，并按该特征的无响应写入上限收紧。外部输入服务独立按帧收发，要求 ATT MTU 至少为 67。
 
 ---
 
@@ -54,6 +59,7 @@
 - `target`（可选）：
   - 省略 = `0` (TARGET_APP)：刷固件
   - `1` (TARGET_ASSET)：传素材
+  - `2` (TARGET_PACKAGE)：传 TinyRT 应用包，先通过管理通道 PREPARE
 
 **ACK 返回**：
 ```
@@ -232,7 +238,7 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 
 ## 传输速率与块大小
 
-**历史实测数据，S31 待测**（ESP32-S3 240 MHz，手机侧 Windows 11 + bleak）：
+**历史实测数据**（ESP32-S3 240 MHz，客户端为 Windows 11 + bleak）：
 - 1.38 MB 固件：36.2 秒（38.1 KB/s）
 - 546 KiB 素材：38.9 KB/s
 - 81 KB 素材：48.1 KB/s
@@ -410,7 +416,7 @@ APP_INFO 前8字节为schema:u16、format:u16、execution:u8、fallback:u8、sec
 
 ### 应用大厅接收窗口
 
-应用服务初始化只加载目录，不开启广播。在“应用大厅”点击 `+` 后注册 target2 专用接收窗口，固件和素材 target 不可用；原 OTA 页面注册 target0/1，不接受应用包。已绑定用户进入应用大厅时可开启只读管理广播。PREPARE和UNINSTALL在只读管理模式需要设备确认；远程安装许可不能扩展成其他应用操作。LAUNCH/STOP仅在用户手动开启的应用接收窗口接受。OTA模式拒绝应用安装/删除。HELLO/LIST/QUERY仍遵守连接认证门禁。
+应用服务初始化只加载目录。在“应用大厅”点击 `+` 后开启应用包接收窗口（target 2）。“固件升级”页开启固件接收窗口（target 0），“图片传输”页开启素材接收窗口（target 1）。每个页面只注册自己接收的 target。已绑定用户进入应用大厅时可开启只读管理广播。PREPARE和UNINSTALL在只读管理模式需要设备确认；远程安装许可不能扩展成其他应用操作。LAUNCH/STOP仅在用户手动开启的应用接收窗口接受。OTA模式拒绝应用安装/删除。HELLO/LIST/QUERY仍遵守连接认证门禁。
 
 取消、超时或成功确认后关闭应用蓝牙会话。UI 保留独立的安装结果快照，FINISH 后正常断连不会抹掉成功。新简化入口为 `tools/internal/apps_push.py package.trpkg`，底层仍委托上述 SDK 协议；详见 [应用测试与存储边界](../../tools/docs/APPS_TESTING.md)。
 
