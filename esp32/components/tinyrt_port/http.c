@@ -44,6 +44,7 @@ typedef struct {
     atomic_bool cancelled;
     int socket;
     TaskHandle_t task;
+    int32_t handle;
     bool app_closed, worker_done;
     union {
         uint8_t io[HTTP_IO_CHUNK];
@@ -82,13 +83,23 @@ static void free_conn(http_conn_t *c)
 /* 应用关闭和工作任务结束都发生后才释放。调用方持锁。 */
 static void release_locked(http_conn_t *c)
 {
-    if (c->app_closed && c->worker_done) free_conn(c);
+    if (c->app_closed && c->worker_done) {
+        slots[c->handle] = NULL;
+        free_conn(c);
+    }
 }
 
 /* 只保留最终响应的头：每次 fetch_headers 前清空。 */
 static esp_err_t on_event(esp_http_client_event_t *event)
 {
     http_conn_t *c = event->user_data;
+    if (event->event_id == HTTP_EVENT_ON_CONNECTED || event->event_id == HTTP_EVENT_DISCONNECTED) {
+        pthread_mutex_lock(&lock);
+        c->socket = event->event_id == HTTP_EVENT_ON_CONNECTED ? esp_http_client_get_socket(event->client) : -1;
+        if (c->socket >= 0 && atomic_load(&c->cancelled)) shutdown(c->socket, SHUT_RDWR);
+        pthread_mutex_unlock(&lock);
+        return ESP_OK;
+    }
     if (event->event_id == HTTP_EVENT_ON_DATA) {
         const uint8_t *data = event->data;
         uint32_t left = event->data_len;
@@ -324,7 +335,6 @@ static void run(http_conn_t *c)
         int write_len = stream_body ? (c->declared_len ? (int)c->declared_len : -1) : (int)payload_len;
         if (esp_http_client_open(client, write_len) != ESP_OK) break;
         pthread_mutex_lock(&lock);
-        c->socket = esp_http_client_get_socket(client);
         c->response_used = 0;
         pthread_mutex_unlock(&lock);
         bool sent = stream_body ? send_stream(c, client) : write_all(c, client, c->payload, payload_len);
@@ -395,11 +405,24 @@ int32_t tinyrt_port_http_request(uint32_t method, const char *url, uint32_t url_
         (!stream && (body_len > TINYRT_HTTP_BODY_MAX_BYTES || (body_len && !body))) ||
         (stream && body_len > INT32_MAX) || !idle_ms) return -1;
     if (!net_session_configured()) return -2;
+    pthread_mutex_lock(&lock);
+    int32_t handle = 0;
+    for (int32_t h = 1; h <= (int32_t)TINYRT_HTTP_MAX_HANDLES && !handle; ++h)
+        if (!slots[h]) handle = h;
+    if (!handle) {
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
     http_conn_t *c = net_alloc(sizeof(*c));
-    if (!c) return -2;
+    if (!c) {
+        pthread_mutex_unlock(&lock);
+        return -2;
+    }
+    c->handle = handle;
     if (net_ring_init(&c->rx, HTTP_RX_BYTES) || (stream && net_ring_init(&c->tx, HTTP_TX_BYTES)) ||
         (!stream && body_len && !(c->payload = net_alloc(body_len)))) {
         free_conn(c);
+        pthread_mutex_unlock(&lock);
         return -2;
     }
     memcpy(c->url, url, url_len);
@@ -417,12 +440,8 @@ int32_t tinyrt_port_http_request(uint32_t method, const char *url, uint32_t url_
     atomic_init(&c->cancelled, false);
     c->generation = net_session_generation();
 
-    pthread_mutex_lock(&lock);
-    int32_t handle = 0;
-    for (int32_t h = 1; h <= (int32_t)TINYRT_HTTP_MAX_HANDLES && !handle; ++h)
-        if (!slots[h]) handle = h;
-    if (handle && xTaskCreate(worker, "app_http", 8192, c, 3, &c->task) == pdPASS) slots[handle] = c;
-    else if (handle) handle = -2;
+    if (xTaskCreate(worker, "app_http", 8192, c, 3, &c->task) == pdPASS) slots[handle] = c;
+    else handle = -2;
     pthread_mutex_unlock(&lock);
     if (handle <= 0) {
         free_conn(c);
@@ -433,7 +452,8 @@ int32_t tinyrt_port_http_request(uint32_t method, const char *url, uint32_t url_
 
 static http_conn_t *slot(int32_t handle)
 {
-    return handle > 0 && handle <= (int32_t)TINYRT_HTTP_MAX_HANDLES ? slots[handle] : NULL;
+    http_conn_t *c = handle > 0 && handle <= (int32_t)TINYRT_HTTP_MAX_HANDLES ? slots[handle] : NULL;
+    return c && !c->app_closed ? c : NULL;
 }
 
 int32_t tinyrt_port_http_write(int32_t handle, const void *data, uint32_t length)
@@ -510,7 +530,6 @@ void tinyrt_port_http_close(int32_t handle)
     pthread_mutex_lock(&lock);
     http_conn_t *c = slot(handle);
     if (c) {
-        slots[handle] = NULL;
         c->app_closed = true;
         atomic_store(&c->cancelled, true);
         if (!c->worker_done) {
@@ -531,7 +550,7 @@ bool tinyrt_port_http_busy(void)
 {
     pthread_mutex_lock(&lock);
     bool busy = false;
-    for (int32_t h = 1; h <= (int32_t)TINYRT_HTTP_MAX_HANDLES; ++h) busy |= slots[h] != NULL;
+    for (int32_t h = 1; h <= (int32_t)TINYRT_HTTP_MAX_HANDLES; ++h) busy |= slot(h) != NULL;
     pthread_mutex_unlock(&lock);
     return busy;
 }

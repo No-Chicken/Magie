@@ -4,6 +4,7 @@
 #include "tinyrt_runtime.h"
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_transport.h"
 #include "esp_transport_ssl.h"
 #include "esp_transport_tcp.h"
@@ -12,6 +13,7 @@
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -40,10 +42,11 @@ typedef struct {
     char host[TINYRT_SOCK_HOST_MAX_BYTES + 1];
     uint32_t type, port, timeout_ms, generation;
     atomic_bool cancelled;
-    int32_t state;
+    int32_t state, socket;
     net_ring_t rx, tx;
     dgram_queue_t in, out;
     TaskHandle_t task;
+    int32_t handle;
     bool app_closed, worker_done;
     uint8_t io[TINYRT_SOCK_DATAGRAM_MAX_BYTES > SOCK_IO_CHUNK ? TINYRT_SOCK_DATAGRAM_MAX_BYTES : SOCK_IO_CHUNK];
 } sock_conn_t;
@@ -87,14 +90,40 @@ static void free_conn(sock_conn_t *c)
 
 static void release_locked(sock_conn_t *c)
 {
-    if (c->app_closed && c->worker_done) free_conn(c);
+    if (c->app_closed && c->worker_done) {
+        slots[c->handle] = NULL;
+        free_conn(c);
+    }
 }
 
-static void set_state(sock_conn_t *c, int32_t state)
+/* 只有 worker 关闭描述符。注销在 close 之前完成，取消方不会触及复用的 fd。 */
+static void set_socket(sock_conn_t *c, int fd)
 {
     pthread_mutex_lock(&lock);
-    c->state = state;
+    c->socket = fd;
+    if (fd >= 0) c->state = TINYRT_NET_OPEN;
     pthread_mutex_unlock(&lock);
+}
+
+static bool connect_stream(sock_conn_t *c, esp_transport_handle_t transport)
+{
+    if (atomic_load(&c->cancelled)) return false;
+    if (c->type != TINYRT_SOCK_TLS)
+        return esp_transport_connect(transport, c->host, (int)c->port, (int)c->timeout_ms) >= 0;
+
+    int64_t deadline = esp_timer_get_time() + (int64_t)c->timeout_ms * 1000;
+    /* TLS 握手每步让回 worker 检查取消；DNS 和首个 TCP 连接等待属于传输库。 */
+    while (!atomic_load(&c->cancelled) && esp_timer_get_time() < deadline) {
+        int progress = esp_transport_connect_async(transport, c->host, (int)c->port, (int)c->timeout_ms);
+        if (progress < 0) return false;
+        if (progress > 0) {
+            int fd = esp_transport_get_socket(transport);
+            int flags = fd >= 0 ? fcntl(fd, F_GETFL, 0) : -1;
+            return flags >= 0 && fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0;
+        }
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10));
+    }
+    return false;
 }
 
 static void run_stream(sock_conn_t *c)
@@ -102,16 +131,16 @@ static void run_stream(sock_conn_t *c)
     esp_transport_handle_t t = c->type == TINYRT_SOCK_TLS ? esp_transport_ssl_init() : esp_transport_tcp_init();
     if (!t) return;
     if (c->type == TINYRT_SOCK_TLS) esp_transport_ssl_crt_bundle_attach(t, esp_crt_bundle_attach);
-    if (esp_transport_connect(t, c->host, (int)c->port, (int)c->timeout_ms) < 0) {
+    if (!connect_stream(c, t) || atomic_load(&c->cancelled)) {
         esp_transport_destroy(t);
         return;
     }
-    set_state(c, TINYRT_NET_OPEN);
+    set_socket(c, esp_transport_get_socket(t));
     while (!atomic_load(&c->cancelled)) {
         pthread_mutex_lock(&lock);
         uint32_t n = net_ring_read(&c->tx, c->io, SOCK_IO_CHUNK);
         pthread_mutex_unlock(&lock);
-        for (uint32_t sent = 0; sent < n;) {
+        for (uint32_t sent = 0; sent < n && !atomic_load(&c->cancelled);) {
             int w = esp_transport_write(t, (const char *)c->io + sent, (int)(n - sent), (int)c->timeout_ms);
             if (w <= 0) goto done;
             sent += w;
@@ -136,6 +165,7 @@ static void run_stream(sock_conn_t *c)
         }
     }
 done:
+    set_socket(c, -1);
     esp_transport_close(t);
     esp_transport_destroy(t);
 }
@@ -155,7 +185,7 @@ static void run_udp(sock_conn_t *c)
     }
     struct timeval tv = {.tv_sec = 0, .tv_usec = 10000};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    set_state(c, TINYRT_NET_OPEN);
+    set_socket(c, fd);
     while (!atomic_load(&c->cancelled)) {
         pthread_mutex_lock(&lock);
         dgram_t *d = queue_pop(&c->out);
@@ -178,6 +208,7 @@ static void run_udp(sock_conn_t *c)
         if (c->in.count > UDP_QUEUE) free(queue_pop(&c->in));
         pthread_mutex_unlock(&lock);
     }
+    set_socket(c, -1);
     close(fd);
 }
 
@@ -203,10 +234,23 @@ int32_t tinyrt_port_sock_open(uint32_t type, const char *host, uint32_t host_len
         host_len > TINYRT_SOCK_HOST_MAX_BYTES || memchr(host, 0, host_len) || !port || port > 65535 || !timeout_ms)
         return -1;
     if (!net_session_configured()) return -2;
+    pthread_mutex_lock(&lock);
+    int32_t handle = 0;
+    for (int32_t h = 1; h <= (int32_t)TINYRT_SOCK_MAX_HANDLES && !handle; ++h)
+        if (!slots[h]) handle = h;
+    if (!handle) {
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
     sock_conn_t *c = net_alloc(sizeof(*c));
-    if (!c) return -2;
+    if (!c) {
+        pthread_mutex_unlock(&lock);
+        return -2;
+    }
+    c->handle = handle;
     if (type != TINYRT_SOCK_UDP && (net_ring_init(&c->rx, SOCK_RX_BYTES) || net_ring_init(&c->tx, SOCK_TX_BYTES))) {
         free_conn(c);
+        pthread_mutex_unlock(&lock);
         return -2;
     }
     memcpy(c->host, host, host_len);
@@ -214,15 +258,12 @@ int32_t tinyrt_port_sock_open(uint32_t type, const char *host, uint32_t host_len
     c->port = port;
     c->timeout_ms = timeout_ms;
     c->state = TINYRT_NET_CONNECTING;
+    c->socket = -1;
     c->generation = net_session_generation();
     atomic_init(&c->cancelled, false);
-    pthread_mutex_lock(&lock);
-    int32_t handle = 0;
-    for (int32_t h = 1; h <= (int32_t)TINYRT_SOCK_MAX_HANDLES && !handle; ++h)
-        if (!slots[h]) handle = h;
     uint32_t stack = type == TINYRT_SOCK_TLS ? 8192 : 4096;
-    if (handle && xTaskCreate(worker, "app_sock", stack, c, 3, &c->task) == pdPASS) slots[handle] = c;
-    else if (handle) handle = -2;
+    if (xTaskCreate(worker, "app_sock", stack, c, 3, &c->task) == pdPASS) slots[handle] = c;
+    else handle = -2;
     pthread_mutex_unlock(&lock);
     if (handle <= 0) {
         free_conn(c);
@@ -233,7 +274,8 @@ int32_t tinyrt_port_sock_open(uint32_t type, const char *host, uint32_t host_len
 
 static sock_conn_t *slot(int32_t handle)
 {
-    return handle > 0 && handle <= (int32_t)TINYRT_SOCK_MAX_HANDLES ? slots[handle] : NULL;
+    sock_conn_t *c = handle > 0 && handle <= (int32_t)TINYRT_SOCK_MAX_HANDLES ? slots[handle] : NULL;
+    return c && !c->app_closed ? c : NULL;
 }
 
 int32_t tinyrt_port_sock_state(int32_t handle)
@@ -303,9 +345,9 @@ void tinyrt_port_sock_close(int32_t handle)
     pthread_mutex_lock(&lock);
     sock_conn_t *c = slot(handle);
     if (c) {
-        slots[handle] = NULL;
         c->app_closed = true;
         atomic_store(&c->cancelled, true);
+        if (c->socket >= 0) shutdown(c->socket, SHUT_RDWR);
         if (!c->worker_done) xTaskNotifyGive(c->task);
         release_locked(c);
     }
@@ -321,7 +363,7 @@ bool tinyrt_port_sock_busy(void)
 {
     pthread_mutex_lock(&lock);
     bool busy = false;
-    for (int32_t h = 1; h <= (int32_t)TINYRT_SOCK_MAX_HANDLES; ++h) busy |= slots[h] != NULL;
+    for (int32_t h = 1; h <= (int32_t)TINYRT_SOCK_MAX_HANDLES; ++h) busy |= slot(h) != NULL;
     pthread_mutex_unlock(&lock);
     return busy;
 }

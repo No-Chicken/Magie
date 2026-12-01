@@ -15,13 +15,18 @@
 #include "svc_apps_recovery.h"
 #include "psa/crypto.h"
 #include "svc_power.h"
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#else
+#define EXT_RAM_BSS_ATTR
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static const char *TAG = "svc_apps";
 
-static svc_apps_snapshot_t svc_apps_snapshot;
+static EXT_RAM_BSS_ATTR svc_apps_snapshot_t svc_apps_snapshot;
 static uint32_t svc_apps_desired_session, svc_apps_session_counter;
 static svc_apps_worker_session_t running;
 static svc_apps_input_queue_t svc_apps_input_queue;

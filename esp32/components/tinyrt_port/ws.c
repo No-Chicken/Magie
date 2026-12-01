@@ -34,6 +34,7 @@ typedef struct {
     atomic_bool cancelled;
     atomic_int state;
     TaskHandle_t task;
+    int32_t handle;
     QueueHandle_t outbox;
     ws_msg_t *head, *tail;
     uint32_t count, bytes;
@@ -78,6 +79,10 @@ static void on_data(ws_conn_t *c, const esp_websocket_event_data_t *d)
     uint8_t op = d->op_code;
     if (op != 0 && op != TINYRT_WS_TEXT && op != TINYRT_WS_BINARY) return;
     pthread_mutex_lock(&lock);
+    if (atomic_load(&c->cancelled)) {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
     if (op != 0 && d->payload_offset == 0) {
         free(c->partial);
         c->partial = NULL;
@@ -198,16 +203,23 @@ static void task(void *arg)
         if (client) drain_outbox(c, client, pdMS_TO_TICKS(10));
         else ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
     }
+    /* 即使 SDK 仍在结束握手或连接，也先归还消息缓冲。 */
+    drain_outbox(c, NULL, 0);
+    pthread_mutex_lock(&lock);
+    free_list(c->head);
+    free(c->partial);
+    c->head = c->tail = c->partial = NULL;
+    pthread_mutex_unlock(&lock);
     if (client) {
         if (esp_websocket_client_is_connected(client))
             esp_websocket_client_close(client, pdMS_TO_TICKS(1000));
         esp_websocket_client_destroy(client);
     }
-    drain_outbox(c, NULL, 0);
     vQueueDelete(c->outbox);
-    free_list(c->head);
-    free(c->partial);
+    pthread_mutex_lock(&lock);
+    slots[c->handle] = NULL;
     free(c);
+    pthread_mutex_unlock(&lock);
     vTaskDelete(NULL);
 }
 
@@ -219,8 +231,20 @@ int32_t tinyrt_port_ws_open(const char *url, uint32_t url_len, const char *heade
     if (!((url_len > 6 && !memcmp(url, "wss://", 6)) || (url_len > 5 && !memcmp(url, "ws://", 5))))
         return -1;
     if (!net_session_configured()) return -2;
+    pthread_mutex_lock(&lock);
+    int32_t handle = 0;
+    for (int32_t h = 1; h <= (int32_t)TINYRT_WS_MAX_HANDLES && !handle; ++h)
+        if (!slots[h]) handle = h;
+    if (!handle) {
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
     ws_conn_t *c = net_alloc(sizeof(*c));
-    if (!c) return -2;
+    if (!c) {
+        pthread_mutex_unlock(&lock);
+        return -2;
+    }
+    c->handle = handle;
     memcpy(c->url, url, url_len);
     if (headers_len) memcpy(c->headers, headers, headers_len);
     atomic_init(&c->cancelled, false);
@@ -228,12 +252,8 @@ int32_t tinyrt_port_ws_open(const char *url, uint32_t url_len, const char *heade
     c->generation = net_session_generation();
     c->timeout_ms = timeout_ms;
     c->outbox = xQueueCreate(WS_OUTBOX_MESSAGES, sizeof(ws_msg_t *));
-    pthread_mutex_lock(&lock);
-    int32_t handle = 0;
-    for (int32_t h = 1; h <= (int32_t)TINYRT_WS_MAX_HANDLES && !handle; ++h)
-        if (!slots[h]) handle = h;
-    if (handle && c->outbox && xTaskCreate(task, "app_ws", 6144, c, 4, &c->task) == pdPASS) slots[handle] = c;
-    else if (handle) handle = -2;
+    if (c->outbox && xTaskCreate(task, "app_ws", 6144, c, 4, &c->task) == pdPASS) slots[handle] = c;
+    else handle = -2;
     pthread_mutex_unlock(&lock);
     if (handle <= 0) {
         if (c->outbox) vQueueDelete(c->outbox);
@@ -244,7 +264,8 @@ int32_t tinyrt_port_ws_open(const char *url, uint32_t url_len, const char *heade
 
 static ws_conn_t *slot(int32_t handle)
 {
-    return handle > 0 && handle <= (int32_t)TINYRT_WS_MAX_HANDLES ? slots[handle] : NULL;
+    ws_conn_t *c = handle > 0 && handle <= (int32_t)TINYRT_WS_MAX_HANDLES ? slots[handle] : NULL;
+    return c && !atomic_load(&c->cancelled) ? c : NULL;
 }
 
 int32_t tinyrt_port_ws_state(int32_t handle)
@@ -307,7 +328,6 @@ void tinyrt_port_ws_close(int32_t handle)
     pthread_mutex_lock(&lock);
     ws_conn_t *c = slot(handle);
     if (c) {
-        slots[handle] = NULL;
         /* 工作任务看到 cancelled 后可立即释放 c。 */
         xTaskNotifyGive(c->task);
         atomic_store(&c->cancelled, true);
@@ -324,7 +344,7 @@ bool tinyrt_port_ws_busy(void)
 {
     pthread_mutex_lock(&lock);
     bool busy = false;
-    for (int32_t h = 1; h <= (int32_t)TINYRT_WS_MAX_HANDLES; ++h) busy |= slots[h] != NULL;
+    for (int32_t h = 1; h <= (int32_t)TINYRT_WS_MAX_HANDLES; ++h) busy |= slot(h) != NULL;
     pthread_mutex_unlock(&lock);
     return busy;
 }

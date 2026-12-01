@@ -4,6 +4,11 @@
 #include "ui_notify.h"
 #include "ui_apps_mobile_dialog.h"
 #include "esp_log.h"
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#else
+#define EXT_RAM_BSS_ATTR
+#endif
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <stdlib.h>
 #include <math.h>
@@ -29,7 +34,7 @@ static int s_edge_side, s_edge_y, s_edge_distance;
 static lv_obj_t *s_locked_target;
 #define ELASTIC_W 104
 #define ELASTIC_H 208
-static uint8_t s_edge_mask[ELASTIC_W * ELASTIC_H];
+static EXT_RAM_BSS_ATTR uint8_t s_edge_mask[ELASTIC_W * ELASTIC_H];
 static const lv_image_dsc_t s_edge_image = {
     .header = {.magic=LV_IMAGE_HEADER_MAGIC, .cf=LV_COLOR_FORMAT_A8,
                .w=ELASTIC_W, .h=ELASTIC_H, .stride=ELASTIC_W},
