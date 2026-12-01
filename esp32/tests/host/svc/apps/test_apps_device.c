@@ -91,6 +91,19 @@ esp_err_t svc_settings_brightness_transient(int percent) {
     return ESP_OK;
 }
 
+int32_t tinyrt_port_opus_enc_open(uint32_t ms, uint32_t rate, uint32_t complexity) {
+    (void)ms; (void)rate; (void)complexity; return -2;
+}
+int32_t tinyrt_port_opus_encode(const void *pcm, uint32_t n, void *packet, uint32_t cap) {
+    (void)pcm; (void)n; (void)packet; (void)cap; return -2;
+}
+int32_t tinyrt_port_opus_enc_close(void) { return 0; }
+int32_t tinyrt_port_opus_dec_open(void) { return -2; }
+int32_t tinyrt_port_opus_decode(const void *packet, uint32_t n, void *pcm, uint32_t cap) {
+    (void)packet; (void)n; (void)pcm; (void)cap; return -2;
+}
+int32_t tinyrt_port_opus_dec_close(void) { return 0; }
+
 /* Other members of the registered table are exercised by their own tests. */
 int32_t svc_apps_imu_config(uint32_t hz,uint32_t mask) { (void)hz;(void)mask;return -2; }
 int32_t svc_apps_imu_read(int32_t out[7]) { (void)out;return -2; }

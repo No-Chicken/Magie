@@ -5,6 +5,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@
 
 /* 固定五份缓冲：最多一个正在播放，四个等待；worker 不引用 Guest 或 manager。 */
 #define AUDIO_SLOTS 5u
-#define STREAM_BYTES (TINYRT_AUDIO_SAMPLE_RATE / 4u * 2u)
+#define STREAM_BYTES (TINYRT_AUDIO_SAMPLE_RATE * sizeof(int16_t))
 #define AUDIO_CHUNK_BYTES 320u
 /* BSP TX DMA holds at most 90 ms (6 * 240 frames / 16 kHz). Keep
  * the speaker enabled while waiting for the next clip and for the tail to
@@ -26,6 +27,10 @@ static const char *TAG="svc_apps_audio";
 static QueueHandle_t available,pending;
 static audio_clip_t *clips;
 static atomic_uint epoch,stream_used;
+/* 相邻的流式写入共用队尾 PCM 块；短语音帧也能填满一秒。 */
+static StaticSemaphore_t stream_storage;
+static SemaphoreHandle_t stream_lock;
+static audio_clip_t *stream_tail;
 
 static void release_clip(audio_clip_t *clip)
 {
@@ -61,6 +66,9 @@ static void worker(void *unused)
             }
             continue;
         }
+        xSemaphoreTakeRecursive(stream_lock, portMAX_DELAY);
+        if (stream_tail == clip) stream_tail = NULL;
+        xSemaphoreGiveRecursive(stream_lock);
         if(clip->epoch==atomic_load(&epoch)) {
             if(!ready)ready=svc_audio_acquire(SVC_AUDIO_TX)==ESP_OK;
             if(ready && clip->epoch==atomic_load(&epoch)) {
@@ -113,7 +121,20 @@ static void worker(void *unused)
 static tinyrt_status_t enqueue(const void *pcm,uint32_t length,uint32_t hz,uint32_t stream_bytes)
 {
     audio_clip_t *clip=NULL;
-    if (!clips || xQueueReceive(available,&clip,0)!=pdTRUE) return TINYRT_BUSY;
+    if (!clips) return TINYRT_BUSY;
+    xSemaphoreTakeRecursive(stream_lock, portMAX_DELAY);
+    if (stream_bytes && stream_tail) {
+        memcpy(stream_tail->pcm + stream_tail->length, pcm, length);
+        stream_tail->length += length;
+        stream_tail->stream_bytes += stream_bytes;
+        atomic_fetch_add(&stream_used, stream_bytes);
+        xSemaphoreGiveRecursive(stream_lock);
+        return TINYRT_OK;
+    }
+    if (xQueueReceive(available,&clip,0)!=pdTRUE) {
+        xSemaphoreGiveRecursive(stream_lock);
+        return TINYRT_BUSY;
+    }
     clip->epoch=atomic_load(&epoch);
     clip->length=length;
     clip->tone_hz=hz;
@@ -122,8 +143,11 @@ static tinyrt_status_t enqueue(const void *pcm,uint32_t length,uint32_t hz,uint3
     atomic_fetch_add(&stream_used,stream_bytes);
     if (xQueueSend(pending,&clip,0)!=pdTRUE) {
         release_clip(clip);
+        xSemaphoreGiveRecursive(stream_lock);
         return TINYRT_BUSY;
     }
+    stream_tail = stream_bytes ? clip : NULL;
+    xSemaphoreGiveRecursive(stream_lock);
     return TINYRT_OK;
 }
 
@@ -138,8 +162,11 @@ static tinyrt_status_t play(void *ctx,const void *pcm,uint32_t length,uint32_t r
 int32_t svc_apps_audio_queue_free(void)
 {
     if (!clips) return -2;
-    if (!uxQueueSpacesAvailable(pending) || !uxQueueMessagesWaiting(available)) return 0;
-    return (int32_t)(STREAM_BYTES-atomic_load(&stream_used));
+    xSemaphoreTakeRecursive(stream_lock, portMAX_DELAY);
+    bool writable = stream_tail || (uxQueueSpacesAvailable(pending) && uxQueueMessagesWaiting(available));
+    int32_t space = writable ? (int32_t)(STREAM_BYTES - atomic_load(&stream_used)) : 0;
+    xSemaphoreGiveRecursive(stream_lock);
+    return space;
 }
 
 int32_t svc_apps_audio_write(const void *pcm,uint32_t length)
@@ -160,6 +187,9 @@ static void stop(void *ctx)
 {
     (void)ctx;
     atomic_fetch_add(&epoch,1);
+    xSemaphoreTakeRecursive(stream_lock, portMAX_DELAY);
+    stream_tail = NULL;
+    xSemaphoreGiveRecursive(stream_lock);
     audio_clip_t *clip=NULL;
     while(xQueueReceive(pending,&clip,0)==pdTRUE)
         if(clip)release_clip(clip);
@@ -171,6 +201,8 @@ tinyrt_status_t svc_apps_audio_init(tinyrt_manager_audio_t *adapter)
 {
     if(!adapter)return TINYRT_INVALID_ARGUMENT;
     if(!clips) {
+        if (!stream_lock) stream_lock = xSemaphoreCreateRecursiveMutexStatic(&stream_storage);
+        if (!stream_lock) return TINYRT_NO_MEMORY;
         clips=calloc(AUDIO_SLOTS,sizeof(*clips));
         available=xQueueCreate(AUDIO_SLOTS,sizeof(audio_clip_t *));
         pending=xQueueCreate(AUDIO_SLOTS-1,sizeof(audio_clip_t *));

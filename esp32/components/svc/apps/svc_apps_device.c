@@ -1,6 +1,7 @@
 #include "svc_apps_device.h"
 #include "svc_apps_imu.h"
 #include "tinyrt_port_network.h"
+#include "tinyrt_port_opus.h"
 #include "svc_apps_audio.h"
 #include "svc_apps_mic_internal.h"
 #include "svc_apps_state.h"
@@ -201,5 +202,8 @@ const tinyrt_device_api_t svc_apps_device_api={
     .ws_recv=tinyrt_port_ws_recv,.ws_close=tinyrt_port_ws_close,
     .sock_open=tinyrt_port_sock_open,.sock_state=tinyrt_port_sock_state,.sock_send=tinyrt_port_sock_send,
     .sock_recv=tinyrt_port_sock_recv,.sock_close=tinyrt_port_sock_close,.wifi_mac=tinyrt_port_wifi_mac,
+    .opus_enc_open=tinyrt_port_opus_enc_open,.opus_encode=tinyrt_port_opus_encode,
+    .opus_enc_close=tinyrt_port_opus_enc_close,.opus_dec_open=tinyrt_port_opus_dec_open,
+    .opus_decode=tinyrt_port_opus_decode,.opus_dec_close=tinyrt_port_opus_dec_close,
     .text_measure=text_measure,.sys_state=sys_state,
 };

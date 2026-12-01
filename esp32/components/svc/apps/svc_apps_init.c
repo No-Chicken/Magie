@@ -155,7 +155,8 @@ esp_err_t svc_apps_init(int32_t width, int32_t height) {
     svc_apps_work_frame = app_frame_back();
     app_perf_init();
     esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
-    cfg.stack_size = 24576;
+    /* 原生 Opus 与 WAMR 共用这条任务栈。 */
+    cfg.stack_size = 40 * 1024;
     cfg.thread_name = "tinyrt";
     cfg.prio = 4;
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1

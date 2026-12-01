@@ -91,7 +91,7 @@ esp_err_t app_frame_init(void){frame_calls++;if(failure==4||failure==5)return ES
 tinyrt_frame_t * app_frame_back(void){return pool;}
 esp_err_t app_frame_deinit(void){CHECK(!worker_live&&!runtime_live);if(pool){CHECK(frames>0);frames--;free(pool);pool=NULL;}return ESP_OK;}
 esp_pthread_cfg_t esp_pthread_get_default_config(void){esp_pthread_cfg_t cfg={0};return cfg;}
-esp_err_t esp_pthread_set_cfg(const esp_pthread_cfg_t *cfg){CHECK(cfg->stack_size==24576);return failure==6?ESP_FAIL:ESP_OK;}
+esp_err_t esp_pthread_set_cfg(const esp_pthread_cfg_t *cfg){CHECK(cfg->stack_size==40*1024);return failure==6?ESP_FAIL:ESP_OK;}
 void *svc_apps_worker(void *unused){(void)unused;(void)svc_apps_worker_bootstrap();return NULL;}
 int pthread_create(pthread_t *thread,const void *attr,void *(*run)(void*),void *arg){(void)attr;thread_calls++;*thread=1;if(failure==7)return 1;pending_worker=run;pending_arg=arg;worker_live=true;signaled=false;return 0;}
 int pthread_detach(pthread_t thread){CHECK(thread==1);return 0;}

@@ -64,11 +64,13 @@ int main(void)
     assert((block.gain & 0xffff)==30 && (block.gain >> 16)==(TINYRT_MICF_PLAYBACK|TINYRT_MICF_SETTLING));
     assert(!block.index && !memcmp(pcm,block.pcm,320) && !memcmp(frames,&block.frame,32));
     svc_apps_mic_record_close(); assert(svc_apps_mic_requested());
-    playing=false; steps(103);
+    playing=false; steps(TINYRT_MIC_RING_FRAMES+3);
     assert(svc_apps_mic_take_level(level) && level[0]>=110 && level[0]==level[1]);
     assert(!svc_apps_mic_take_level(level));
     assert(svc_apps_mic_features(frames,sizeof(frames))==3200);
-    assert(frames[0].seq==4 && frames[99].seq==103 && (frames[99].flags&TINYRT_MICF_OVERRUN));
+    assert(frames[0].seq==4 && frames[99].seq==103);
+    assert(svc_apps_mic_features(frames,sizeof(frames))==3200);
+    assert(frames[99].seq==203 && (frames[99].flags&TINYRT_MICF_OVERRUN));
     assert(svc_apps_mic_read(pcm,320)==320 && pcm[0]==-15);
     svc_apps_mic_guest_allowed(false); steps(1);
     assert(!task && !users && !svc_apps_mic_requested() && svc_apps_mic_read(pcm,320)==-2);

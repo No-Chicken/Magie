@@ -390,7 +390,7 @@ int32_t svc_apps_mic_record_start(uint32_t blocks, int gain, bool features)
     int32_t result = -2;
     if (!s_blocked && !s_record.data &&
         (!s_guest_flags || gain < 0 || gain / 6 * 6 == s_gain) &&
-        ring_alloc(&s_record, RING_BLOCKS * sizeof(record_block_t))) {
+        ring_alloc(&s_record, (1000u / BLOCK_MS) * sizeof(record_block_t))) {
         /* 已运行的 Guest 可能积累了窗口/底噪历史，录音 CSV 从本次 WAV 的第一帧开始计算。 */
         if ((!features || allocate_fx((s_guest_flags & TINYRT_MIC_FEATURES) ? &s_record_fx : &s_fx)) &&
             (s_guest_flags || start_capture(gain < 0 ? DEFAULT_GAIN_DB : gain / 6 * 6))) {

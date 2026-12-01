@@ -103,7 +103,7 @@ int main(void){
  uint8_t first[640],second[640];memset(first,0x21,sizeof(first));memset(second,0x32,sizeof(second));
  mtx_lock(&hardware_lock);hold_write=true;capture_pcm=true;next_write=writes+1;mtx_unlock(&hardware_lock);
  CHECK(svc_apps_audio_write(first,sizeof(first))==640);wait_state(5,4,next_write);
- CHECK(svc_apps_audio_queue_free()==7360);
+ CHECK(svc_apps_audio_queue_free()==31360);
  CHECK(svc_apps_audio_write(second,sizeof(second))==640);
  mtx_lock(&hardware_lock);hold_write=false;cnd_broadcast(&hardware_changed);mtx_unlock(&hardware_lock);
  wait_state(5,4,next_write+3);
@@ -115,7 +115,7 @@ int main(void){
  mtx_lock(&hardware_lock);CHECK(!speaker_enabled);mtx_unlock(&hardware_lock);
  adapter.stop(adapter.ctx);wait_state(5,5,next_write+3);
  CHECK(adapter.play(adapter.ctx,NULL,2,TINYRT_AUDIO_SAMPLE_RATE)==TINYRT_INVALID_ARGUMENT);
- CHECK(svc_apps_audio_queue_free()==8000);
+ CHECK(svc_apps_audio_queue_free()==32000);
  CHECK(svc_apps_audio_tone(0,1)==-2 && svc_apps_audio_write(first,1)==-2);
  mtx_lock(&hardware_lock);captured_bytes=0;capture_pcm=true;next_write=writes+1;mtx_unlock(&hardware_lock);
  CHECK(svc_apps_audio_tone(1000,10)==0);wait_state(6,5,next_write);
