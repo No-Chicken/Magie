@@ -141,6 +141,41 @@ int32_t svc_apps_text_prompt(uint32_t field, uint32_t flags, uint32_t max,
     return wired == 0 || wireless == 0 ? 0 : -2;
 }
 
+/* Level 9 焦点：状态在 svc_apps_text，内容镜像到 pogo 与 BLE 两个会话。 */
+static int32_t text_focus(uint32_t flags, uint32_t max, const char *hint, uint32_t hint_len,
+                          const char *text, uint32_t len, int32_t caret)
+{
+    uint16_t rev;
+    if (hint_len > ACC_FOCUS_HINT_MAX || svc_apps_text_focus_state(flags, max, text, len, caret, &rev)) return -1;
+    acc_focus_meta_t meta = {.rev = rev, .max = (uint16_t)max, .state = 1, .flags = (uint8_t)flags,
+                             .hint_len = (uint8_t)hint_len};
+    if (hint_len) memcpy(meta.hint, hint, hint_len);
+    int16_t at = (int16_t)(caret < 0 ? -1 : caret);
+    int wired = svc_accessory_focus(&meta, (const uint8_t *)text, (uint16_t)len, at);
+    int32_t wireless = svc_link_focus(&meta, (const uint8_t *)text, (uint16_t)len, at);
+    return wired == 0 || wireless == 0 ? 0 : -2;
+}
+
+static int32_t text_blur(void)
+{
+    int32_t rev = svc_apps_text_blur_state();
+    if (rev < 0) return 0;
+    svc_accessory_blur((uint16_t)rev);
+    svc_link_blur((uint16_t)rev);
+    return 0;
+}
+
+static int32_t text_set(const char *text, uint32_t len, int32_t caret)
+{
+    uint16_t rev;
+    int32_t result = svc_apps_text_set_state(text, len, caret, &rev);
+    if (result) return result;
+    int16_t at = (int16_t)(caret < 0 ? -1 : caret);
+    svc_accessory_text_set(rev, (const uint8_t *)text, (uint16_t)len, at);
+    svc_link_text_set(rev, (const uint8_t *)text, (uint16_t)len, at);
+    return 0;
+}
+
 static int32_t close_link(void)
 {
     svc_link_close();
@@ -158,6 +193,13 @@ const tinyrt_device_api_t svc_apps_device_api={
     .wifi_reset=tinyrt_port_wifi_reset,
     .link_open=svc_link_open,.link_status=svc_link_status,.link_close=close_link,
     .text_prompt=svc_apps_text_prompt,.text_read=svc_apps_text_read,
+    .text_focus=text_focus,.text_blur=text_blur,.text_set=text_set,.text_value=svc_apps_text_value,
     .https_get=tinyrt_port_https_get,.https_read=tinyrt_port_https_read,.https_cancel=tinyrt_port_https_cancel,
+    .http_request=tinyrt_port_http_request,.http_write=tinyrt_port_http_write,.http_status=tinyrt_port_http_status,
+    .http_read=tinyrt_port_http_read,.http_header=tinyrt_port_http_header,.http_close=tinyrt_port_http_close,
+    .ws_open=tinyrt_port_ws_open,.ws_state=tinyrt_port_ws_state,.ws_send=tinyrt_port_ws_send,
+    .ws_recv=tinyrt_port_ws_recv,.ws_close=tinyrt_port_ws_close,
+    .sock_open=tinyrt_port_sock_open,.sock_state=tinyrt_port_sock_state,.sock_send=tinyrt_port_sock_send,
+    .sock_recv=tinyrt_port_sock_recv,.sock_close=tinyrt_port_sock_close,.wifi_mac=tinyrt_port_wifi_mac,
     .text_measure=text_measure,.sys_state=sys_state,
 };

@@ -375,7 +375,7 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
         case 7:
             permission = TINYRT_PERMISSION_INPUT | TINYRT_PERMISSION_SENSOR; break;
         case 13: permission = TINYRT_PERMISSION_ACCESSORY; break;
-        case 14: case 15: permission = TINYRT_PERMISSION_REMOTE_INPUT; break;
+        case 14: case 15: case 16: permission = TINYRT_PERMISSION_REMOTE_INPUT; break;
         case 9: permission = TINYRT_PERMISSION_MIC; break;
         case 10: case 11:
             permission = TINYRT_PERMISSION_SENSOR; break;

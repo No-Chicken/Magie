@@ -93,8 +93,14 @@ static uint8_t on_text(void *ctx, uint8_t field, const uint8_t *text, uint8_t le
     return svc_apps_text_push(0, field, text, len);
 }
 
+static uint8_t on_edit(void *ctx, uint16_t focus_id, const uint8_t *text, uint16_t len, int16_t caret, uint8_t flags, uint16_t *rev)
+{
+    (void)ctx;
+    return svc_apps_text_edit(0, focus_id, text, len, caret, flags, rev);
+}
+
 static const acc_host_ops_t s_ops = {send_frame, svc_accessory_on_gamepad,
-                                     svc_accessory_on_home, NULL, on_vendor, on_text};
+                                     svc_accessory_on_home, NULL, on_vendor, on_text, on_edit};
 
 int svc_accessory_set_prompt(const acc_prompt_t *prompt)
 {
@@ -105,10 +111,37 @@ int svc_accessory_set_prompt(const acc_prompt_t *prompt)
     return result;
 }
 
+int svc_accessory_focus(const acc_focus_meta_t *meta, const uint8_t *text, uint16_t len, int16_t caret)
+{
+    if (!s_lock) return -2;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int result = acc_host_focus(&s_host, meta, text, len, caret);
+    if (!result && !acc_host_focus_ready(&s_host)) result = -2;
+    xSemaphoreGive(s_lock);
+    return result;
+}
+
+void svc_accessory_text_set(uint16_t rev, const uint8_t *text, uint16_t len, int16_t caret)
+{
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    (void)acc_host_text_set(&s_host, rev, text, len, caret);
+    xSemaphoreGive(s_lock);
+}
+
+void svc_accessory_blur(uint16_t rev)
+{
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    acc_host_blur(&s_host, rev);
+    xSemaphoreGive(s_lock);
+}
+
 void svc_accessory_clear_prompts(void)
 {
     if (!s_lock) return;
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    acc_host_blur(&s_host, 0);
     acc_host_clear_prompts(&s_host);
     xSemaphoreGive(s_lock);
 }
@@ -122,6 +155,7 @@ void svc_accessory_begin_text_session(uint32_t session)
     /* 新应用不能接收上一个应用的尾片，也不能接收交接前已读出的整帧。 */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     ++s_rx_generation;
+    acc_host_blur(&s_host, 0);
     acc_host_clear_prompts(&s_host);
     if (s_rx.n) {
         acc_wipe(s_rx.buf, s_rx.n);

@@ -80,6 +80,8 @@ static uint16_t query_management(uint8_t opcode) {
 void svc_accessory_on_gamepad(void *ctx, const acc_gamepad_t *pad, bool up) { (void)ctx; (void)pad; (void)up; }
 void svc_accessory_on_home(void *ctx) { (void)ctx; }
 void svc_apps_link_changed(int32_t s) { status = s; }
+uint8_t svc_apps_text_edit(uint8_t source, uint16_t focus_id, const uint8_t *text, uint16_t len, int16_t caret, uint8_t flags, uint16_t *rev)
+{ (void)source; (void)focus_id; (void)text; (void)len; (void)caret; (void)flags; (void)rev; return ACC_TEXT_BUSY; }
 uint8_t svc_apps_text_push(uint8_t source, uint8_t field, const uint8_t *text, uint8_t len) {
     CHECK(source == 1 && field == 0 && len == 1 && text[0] == 'a');
     ++delivered; return ACC_TEXT_OK;

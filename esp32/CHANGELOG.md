@@ -1,5 +1,16 @@
 # 固件更新说明
 
+## 0.4.18 — 2026-12-01
+
+- TinyRT API Level 9 扩展轻应用联网，均使用 NETWORK 权限。
+  - HTTP(S) 支持同时打开 2 个请求，可用 GET、POST、PUT、DELETE、PATCH 和 HEAD，设置请求头，跟随跳转并读取响应头。请求和响应正文均支持流式传输。
+  - WebSocket：ws:// 与 wss://，最多 2 条连接，单条消息 64 KiB。
+  - TCP、TLS、UDP 套接字：最多 2 个。
+  - 应用可自行设置超时，总时限可设为不限。允许明文 http:// 与 ws://。
+- 应用运行期间 Wi-Fi 保持连接：首个网络请求时启动，应用退出或更换凭据后在后台关闭。以前每次 HTTPS 请求都会重新连接 Wi-Fi。
+- TinyRT API Level 9 新增焦点式文本输入。应用用 `text_focus` 声明当前输入框，已绑定的手机或电脑只显示这一个输入框，并与吧唧双向实时同步：逐字键入、粘贴、删除都会同步，吧唧端的改动也会推回去，单值 256 字节。吧唧随焦点自动打开 BLE 输入窗口，退出焦点后自动关闭，应用不再需要自己开关窗口。外设协议新增 TEXT_EDIT、TEXT_FOCUS、TEXT_SET、EDIT_ACK 报文，详见 `components/acc_proto/PROTOCOL.md`。Level 8 表单输入不变。
+- Level 9 应用可读取本机 Wi-Fi MAC。联网应用现在也能读取麦克风原始 PCM。
+
 ## 0.4.17 — 2026-11-30
 
 - TinyRT API Level 8 新增外部文本输入。声明 `REMOTE_INPUT` 的轻应用可从 pogo 外设接收文本，也可按需打开蓝牙输入，供已绑定电脑的输入客户端填写字段。离开应用时关闭蓝牙输入窗口。

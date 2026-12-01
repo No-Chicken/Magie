@@ -7,6 +7,28 @@ void tinyrt_port_wifi_reset(void) {}
 int32_t tinyrt_port_wifi_status(void) { return 0; }
 int32_t tinyrt_port_wifi_configure(const char *s, uint32_t n, const char *p, uint32_t m)
 { (void)s; (void)n; (void)p; (void)m; return 0; }
+int32_t tinyrt_port_http_request(uint32_t m, const char *u, uint32_t n, const char *h, uint32_t hn,
+                                 const void *b, uint32_t bn, uint32_t t, uint32_t i)
+{ (void)m; (void)u; (void)n; (void)h; (void)hn; (void)b; (void)bn; (void)t; (void)i; return -2; }
+int32_t tinyrt_port_http_write(int32_t h, const void *d, uint32_t n) { (void)h; (void)d; (void)n; return -1; }
+int32_t tinyrt_port_http_status(int32_t h) { (void)h; return -1; }
+int32_t tinyrt_port_http_read(int32_t h, void *d, uint32_t c) { (void)h; (void)d; (void)c; return -1; }
+int32_t tinyrt_port_http_header(int32_t h, const char *n, uint32_t nl, void *d, uint32_t c)
+{ (void)h; (void)n; (void)nl; (void)d; (void)c; return -1; }
+void tinyrt_port_http_close(int32_t h) { (void)h; }
+int32_t tinyrt_port_ws_open(const char *u, uint32_t n, const char *h, uint32_t hn, uint32_t t)
+{ (void)u; (void)n; (void)h; (void)hn; (void)t; return -2; }
+int32_t tinyrt_port_ws_state(int32_t h) { (void)h; return 0; }
+int32_t tinyrt_port_ws_send(int32_t h, uint32_t t, const void *d, uint32_t n) { (void)h; (void)t; (void)d; (void)n; return -1; }
+int32_t tinyrt_port_ws_recv(int32_t h, void *d, uint32_t c, uint32_t *t) { (void)h; (void)d; (void)c; (void)t; return -1; }
+void tinyrt_port_ws_close(int32_t h) { (void)h; }
+int32_t tinyrt_port_sock_open(uint32_t t, const char *h, uint32_t n, uint32_t p, uint32_t ms)
+{ (void)t; (void)h; (void)n; (void)p; (void)ms; return -2; }
+int32_t tinyrt_port_sock_state(int32_t h) { (void)h; return 0; }
+int32_t tinyrt_port_sock_send(int32_t h, const void *d, uint32_t n) { (void)h; (void)d; (void)n; return -1; }
+int32_t tinyrt_port_sock_recv(int32_t h, void *d, uint32_t c) { (void)h; (void)d; (void)c; return -1; }
+void tinyrt_port_sock_close(int32_t h) { (void)h; }
+int32_t tinyrt_port_wifi_mac(uint8_t mac[6]) { (void)mac; return -2; }
 #include "svc_apps.h"
 #include "svc_apps_imu.h"
 #include "svc_apps_audio.h"
@@ -27,6 +49,17 @@ void svc_link_close(void) {}
 int32_t svc_apps_text_read(void *dst, uint32_t n) { (void)dst; (void)n; return -2; }
 int svc_accessory_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
 int svc_link_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
+int32_t svc_apps_text_focus_state(uint32_t f, uint32_t m, const char *t, uint32_t n, int32_t c, uint16_t *r)
+{ (void)f; (void)m; (void)t; (void)n; (void)c; (void)r; return -2; }
+int32_t svc_apps_text_set_state(const char *t, uint32_t n, int32_t c, uint16_t *r) { (void)t; (void)n; (void)c; (void)r; return -2; }
+int32_t svc_apps_text_blur_state(void) { return -1; }
+int32_t svc_apps_text_value(void *d, uint32_t c) { (void)d; (void)c; return -2; }
+int svc_accessory_focus(const acc_focus_meta_t *m, const uint8_t *t, uint16_t n, int16_t c) { (void)m; (void)t; (void)n; (void)c; return -2; }
+void svc_accessory_text_set(uint16_t r, const uint8_t *t, uint16_t n, int16_t c) { (void)r; (void)t; (void)n; (void)c; }
+void svc_accessory_blur(uint16_t r) { (void)r; }
+int32_t svc_link_focus(const acc_focus_meta_t *m, const uint8_t *t, uint16_t n, int16_t c) { (void)m; (void)t; (void)n; (void)c; return -2; }
+void svc_link_text_set(uint16_t r, const uint8_t *t, uint16_t n, int16_t c) { (void)r; (void)t; (void)n; (void)c; }
+void svc_link_blur(uint16_t r) { (void)r; }
 #include "svc_power.h"
 #include "svc_settings.h"
 #include "svc_time.h"

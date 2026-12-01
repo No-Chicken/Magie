@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Send text to prompts published by a foreground Magie app over bonded BLE."""
+"""Send text to prompts published by a foreground Magie app over bonded BLE.
+
+--focus acts as the phone editor for Level 9 focus input: it prints the badge's
+focused box and value, sends each typed line as the whole new value (COMMIT),
+"/live TEXT" types TEXT one character at a time, "/cancel" sends CANCEL.
+"""
 import argparse
 import asyncio
 import getpass
@@ -88,7 +93,11 @@ class Session:
         except Exception as error:
             reason = write_failure_reason(error)
         # Raise outside the handler so the frame-bearing exception is not chained.
-        operation = f"field {payload[1]}" if msg == proto.MSG_INPUT_TEXT else "HELLO"
+        operation = "HELLO"
+        if msg == proto.MSG_INPUT_TEXT:
+            operation = f"field {payload[1]}"
+        elif msg == proto.MSG_TEXT_EDIT:
+            operation = "TEXT_EDIT"
         raise RuntimeError(f"GATT write failed for {operation} ({reason})") from None
 
     async def submit(self, prompt, value):
@@ -164,6 +173,167 @@ async def exchange(client, values, hold):
         raise ValueError("No matching prompt for supplied field(s): " + ", ".join(map(str, sorted(values))))
 
 
+class FocusSession(Session):
+    """Phone side of the focus protocol: last writer wins, ordered by rev."""
+
+    def __init__(self, client):
+        super().__init__(client)
+        self.focus = None
+        self.value = None
+        self.rev = None
+        self.edit_id = 0
+        self.incoming = None
+        self.edit_ack = None
+
+    def notify(self, sender, data):
+        try:
+            msg, _, payload = proto.decode(data)
+            if msg == proto.MSG_TEXT_FOCUS:
+                f = proto.parse_focus(payload)
+                self.focus = f if f["focused"] else None
+                self.value = self.rev = self.incoming = None
+                if self.edit_ack and not self.edit_ack.done():
+                    self.edit_ack.set_result(None)
+                self.edit_ack = None
+                print(f"FOCUS {f['hint']!r} max={f['max']} secret={f['secret']} kind=0x{f['kind']:02x}"
+                      if f["focused"] else "BLUR (badge left edit mode)")
+                self.changed.set()
+            elif msg == proto.MSG_TEXT_SET:
+                self.receive_set(proto.parse_set(payload))
+            elif msg == proto.MSG_EDIT_ACK:
+                edit_id, rev, status = proto.parse_edit_ack(payload)
+                if self.edit_ack and not self.edit_ack.done() and edit_id == self.edit_id:
+                    if status == proto.TEXT_OK:
+                        self.rev = rev
+                    self.edit_ack.set_result((rev, status))
+            else:
+                super().notify(sender, data)
+        except ValueError:
+            return
+
+    def receive_set(self, s):
+        if (self.focus is None or s["rev"] == self.rev or
+                (self.edit_ack and not self.edit_ack.done()) or
+                s["masked"] != self.focus["secret"] or s["total"] > self.focus["max"]):
+            return
+        key = (s["rev"], s["total"], s["caret"])
+        if s["masked"]:
+            if s["offset"] or s["data"]:
+                return
+            self.value = None if s["total"] else b""
+            shown = "*" * s["total"]
+        else:
+            if s["offset"] == 0:
+                self.incoming = (key, bytearray())
+            if self.incoming is None:
+                return
+            header, buf = self.incoming
+            if header != key or s["offset"] != len(buf):
+                self.incoming = None
+                return
+            buf.extend(s["data"])
+            if len(buf) < s["total"]:
+                return
+            shown = buf.decode("utf-8")
+            self.value = bytes(buf)
+        self.incoming = None
+        self.rev = s["rev"]
+        print(f"SET rev={self.rev} value={shown!r} caret={s['caret']}")
+
+    async def edit(self, text, flags=0):
+        raw = text.encode("utf-8")
+        focus = self.focus
+        if focus is None:
+            raise RuntimeError("badge has no focused text box")
+        if len(raw) > focus["max"]:
+            raise ValueError(f"value exceeds {focus['max']} UTF-8 bytes")
+        self.edit_id = (self.edit_id + 1) & 0xFFFF
+        self.incoming = None
+        ack = self.edit_ack = asyncio.get_running_loop().create_future()
+        try:
+            chunks = proto.edit_chunks(focus["rev"], self.edit_id, raw, len(raw), flags)
+            for _ in range(4):
+                for chunk in chunks:
+                    if self.focus is not focus:
+                        return False
+                    await self.send(proto.MSG_TEXT_EDIT, chunk)
+                try:
+                    result = await asyncio.wait_for(asyncio.shield(ack), ACK_SECONDS)
+                except TimeoutError:
+                    continue
+                if self.focus is not focus:
+                    return False
+                rev, status = result
+                if status == proto.TEXT_BUSY:
+                    print("Badge no longer accepts edits for this focus.")
+                    return False
+                if status != proto.TEXT_OK:
+                    raise RuntimeError(f"edit rejected (status={status})")
+                if self.rev == rev:
+                    self.value = None if focus["secret"] and raw else raw
+                return True
+            raise TimeoutError("EDIT_ACK timeout after 3 retries")
+        finally:
+            ack.cancel()
+            if self.edit_ack is ack:
+                self.edit_ack = None
+
+
+def read_focus_line():
+    # 切框通知可能在输入中途到达；整行都关闭终端回显。
+    if sys.stdin.isatty():
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass("Value (hidden): ")
+    return sys.stdin.readline().rstrip("\r\n")
+
+
+async def edit_focus_line(session, focus, line):
+    if line == "/cancel":
+        if session.value is None:
+            print("Cannot send CANCEL without the current value.")
+        else:
+            await session.edit(session.value.decode("utf-8"), proto.EDIT_CANCEL)
+    elif line.startswith("/live "):
+        text = line[6:]
+        for i in range(1, len(text) + 1):
+            if session.focus is not focus or not await session.edit(text[:i]):
+                return
+            await asyncio.sleep(.05)
+        if session.focus is focus:
+            await session.edit(text, proto.EDIT_COMMIT)
+    else:
+        await session.edit(line, proto.EDIT_COMMIT)
+
+
+async def focus_exchange(client, hold):
+    session = FocusSession(client)
+    await client.start_notify(TX_UUID, session.notify)
+    await session.send(proto.MSG_HELLO, proto.hello_payload(caps=proto.CAP_TEXT | proto.CAP_FOCUS, name="PC Focus"))
+    status = await asyncio.wait_for(session.welcome, 3)
+    if status != proto.WELCOME_OK:
+        raise RuntimeError(f"WELCOME status={status}")
+    print("Type a line to replace the value and commit; /live TEXT, /cancel, empty line to quit.")
+    while client.is_connected:
+        focus = session.focus
+        if focus is None:
+            session.changed.clear()
+            try:
+                await asyncio.wait_for(session.changed.wait(), .25)
+            except TimeoutError:
+                pass
+            continue
+        line = await asyncio.to_thread(read_focus_line)
+        if not line:
+            break
+        if session.focus is focus and client.is_connected:
+            await edit_focus_line(session, focus, line)
+        else:
+            print("Focus changed during entry; discarded this line.")
+        del line
+    await asyncio.sleep(min(hold, 1))
+
+
 async def wait_mtu(client):
     rx = client.services.get_characteristic(RX_UUID)
     if rx is None:
@@ -197,6 +367,9 @@ async def run(args):
         await asyncio.to_thread(input, "Open the input app on the badge, then press Enter: ")
     async with BleakClient(address) as client:
         await wait_mtu(client)
+        if args.focus:
+            await focus_exchange(client, args.hold)
+            return
         values = dict(args.field)
         if args.stdin_field is not None:
             values[args.stdin_field] = read_stdin_field(sys.stdin.buffer)
@@ -219,6 +392,7 @@ def main():
     parser.add_argument("--stdin-field", type=int, choices=range(proto.TEXT_FIELDS), metavar="N",
                         help="read this field as one UTF-8 line from a private stdin pipe")
     parser.add_argument("--hold", type=float, default=10, help="seconds to stay connected after submission")
+    parser.add_argument("--focus", action="store_true", help="Level 9 focus editor mode (acts as the phone)")
     args = parser.parse_args()
     if args.stdin_field is not None and (sys.stdin.isatty() or args.pair or args.stdin_field in dict(args.field)):
         parser.error("--stdin-field needs redirected stdin and a previously paired device; supply the field once")

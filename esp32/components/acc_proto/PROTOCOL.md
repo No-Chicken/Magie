@@ -82,10 +82,16 @@ UART 参数：**115200 波特，8N1，无流控**，不协商波特率。
 | 0x03 | BYE | 双向 | 断开 / 请求重新握手 |
 | 0x10 | INPUT_GAMEPAD | 外设 → 吧唧 | 手柄完整状态 |
 | 0x11 | INPUT_TEXT | 外设 → 吧唧 | 文本字段的一个分片 |
+| 0x12 | TEXT_EDIT | 外设 → 吧唧 | 焦点文本的完整新值（分片） |
 | 0x20 | HOST_STATE | 吧唧 → 外设 | 输出状态；v1 全 0，只当心跳 |
 | 0x21 | TEXT_ACK | 吧唧 → 外设 | 一个字段的处理结果 |
 | 0x22 | TEXT_PROMPT | 吧唧 → 外设 | 发布或撤销输入字段 |
+| 0x23 | TEXT_FOCUS | 吧唧 → 外设 | 焦点切换或退出 |
+| 0x24 | TEXT_SET | 吧唧 → 外设 | 焦点的当前值（分片） |
+| 0x25 | EDIT_ACK | 吧唧 → 外设 | 一次 TEXT_EDIT 的处理结果 |
 | 0x70–0x7F | VENDOR | 双向 | pogo UART 上的 DIY 应用载荷，需已握手 |
+
+type 按高 4 位分组：0x0X 会话控制（握手、断开、心跳），0x1X 外设 → 吧唧的输入（手柄、文本），0x2X 吧唧 → 外设的输出与回执（状态、确认、提示、焦点），0x70–0x7F 留给 DIY。所以同一功能的“请求”和“确认”分在两组，例如 INPUT_TEXT 0x11 与 TEXT_ACK 0x21、TEXT_EDIT 0x12 与 EDIT_ACK 0x25。新增报文按方向放进对应分组的空号，不改动已有编号。
 
 DIY 外设在 ACTIVE 会话中用 `acc_device_send_vendor` 发送，注册 `on_vendor` 接收。双方仅开放 0x70–0x7F，载荷 0..58 字节。每个方向发送和接收的最小间隔均为 20 ms。手柄、握手、心跳和系统消息独立处理。发送成功返回 0，限频返回 1，未连接返回 -2，参数或传输错误返回 -1。
 
@@ -100,7 +106,7 @@ TinyRT 应用需要 ACCESSORY 权限（512），用 `acc_send(type, buf, len)` �
 | 偏移 | 字段 | 类型 | 说明 |
 |---|---|---|---|
 | 0 | proto_minor | u8 | 外设实现的次版本号，v1.0 填 0 |
-| 1 | caps | u8 | bit0 GAMEPAD，bit1 TEXT，可同时设置。两位均为 0 时回 status=2，忽略其他位 |
+| 1 | caps | u8 | bit0 GAMEPAD，bit1 TEXT，bit2 FOCUS（焦点式文本），可同时设置。三位均为 0 时回 status=2，忽略其他位 |
 | 2 | vendor_id | u16 | 0x0000 = DIY / 未登记 |
 | 4 | product_id | u16 | |
 | 6 | fw_version | u16 | |
@@ -120,6 +126,8 @@ TinyRT 应用需要 ACCESSORY 权限（512），用 `acc_send(type, buf, len)` �
 
 所有整数字段都是 u8，长度与偏移以 UTF-8 **字节**计。只在协商了 TEXT 的 ACTIVE 会话中交换以下三种报文。
 
+![表单式文本报文](img/fig12-text-form-messages.png)
+
 | 报文 | payload（依次排列） |
 |---|---|
 | INPUT_TEXT | `txn, field, total, offset, data[0..54]` |
@@ -130,6 +138,35 @@ TinyRT 应用需要 ACCESSORY 权限（512），用 `acc_send(type, buf, len)` �
 - 吧唧按字段重组。offset 必须等于已收字节数，片段的 txn、total 必须一致，且末尾不得超过 total。顺序错误时清除该字段未完成的内容，回 INVALID。UTF-8 只在字段完整后校验，允许字符跨片，拒绝非法编码、C0 和 DEL。
 - 最后一片完成后回 TEXT_ACK。0 OK 表示完整字段已进入前台应用的输入队列，1 INVALID 表示文本、顺序或长度不合法，2 BUSY 表示没有接收者、字段已撤销或队列满。外设在 300 ms 内没有收到匹配的 ACK 时，用原 txn 从第一片重发，最多三次。每个字段记录最近完成事务的 txn 和 status，同一事务再次完成时只重发 ACK。重新握手和断开时清空重组与去重状态。
 - TEXT_PROMPT 的 flags bit0 为 SECRET，其他位填 0。SECRET 字段在终端或表单中掩码输入，日志只记字段号和状态。max 为 1..128 时发布字段并限制 UTF-8 字节数，0 撤销。label 是最多 32 字节的 UTF-8 文本，控制字符校验与输入相同。吧唧在 WELCOME OK 后按字段号升序重放有效字段，会话中也可随时更新。
+
+### 焦点式文本（FOCUS）
+
+手机或电脑编辑端在 HELLO 中声明 caps bit2 FOCUS。吧唧上的前台应用（TinyRT Level 9 `text_focus`）一次只有一个输入焦点，编辑端只显示一个输入框并随焦点切换。双方都传完整值，不传差量，规则为最后写入者胜。只声明 TEXT 的旧外设继续使用上面的表单报文。
+
+整数一律小端，长度与偏移按 UTF-8 **字节**计，单个值不超过 256 字节。
+
+![焦点式文本报文](img/fig10-focus-messages.png)
+
+| 报文 | payload（依次排列） |
+|---|---|
+| TEXT_FOCUS（0x23） | `rev u16, state u8, flags u8, max u16, hint_len u8, hint[0..32]` |
+| TEXT_SET（0x24） | `rev u16, flags u8, caret i16, total u16, offset u16, data[0..49]` |
+| TEXT_EDIT（0x12） | `focus_id u16, id u16, flags u8, caret i16, total u16, offset u16, data[0..47]` |
+| EDIT_ACK（0x25） | `id u16, rev u16, status u8` |
+
+- **rev**：由吧唧维护的版本号。每次被接受的改动都会递增，包括编辑端改动、应用的 `text_set` 和焦点切换。
+- **TEXT_FOCUS**：state 1 表示获得或切换焦点，0 表示退出（BLUR）。flags 与应用的 `text_focus` 相同：bit0 SECRET，bit1 MULTILINE（允许 LF），高 4 位为键盘类型（0x00 文本、0x10 数字、0x20 URL、0x30 ASCII，例如 Key 或密码，应关闭自动纠错和首字母大写）。max 为本框字节上限，hint 是输入框的标签或占位文字。state 1 的 rev 是该焦点的编号，同一焦点重连重放时沿用。随后发送的 TEXT_SET 携带当前值及其版本。
+- **TEXT_SET**：按 offset 升序分片，total 为整值长度，收齐后整体替换编辑端的值。caret 为光标字节位置，−1 表示未知。flags bit0 MASKED 表示 SECRET 焦点：只发一片，total 为长度，不带内容，编辑端显示同样数量的圆点，从空白开始输入。
+- **TEXT_EDIT**：编辑端每次改动（逐字键入、粘贴、删除、输入法上屏）都发送整值。每片的 focus_id 填建立本次焦点时 TEXT_FOCUS 的 rev，后续 SET 或 ACK 的 rev 不改变这个编号。id 由编辑端递增，同一次改动的各片使用同一 id。切换焦点后终止旧编辑及其重试。flags bit0 COMMIT 表示点了「完成」或单行回车，bit1 CANCEL 表示「取消」。输入法组字（未上屏）期间不要发送。
+- **EDIT_ACK**：吧唧在最后一片完成后回复。status 0 OK（rev 为改动后的版本），1 INVALID（顺序、长度或 UTF-8 不合法；未声明 MULTILINE 时包含 LF 也算），2 BUSY（当前没有焦点，或 focus_id 已经过期）。编辑端 300 ms 内没收到匹配的 ACK 时，用同一 id 从第一片重发，最多三次；同一 id 重复完成时，吧唧只重发上次的结果。
+- **防回滚**：编辑端有尚未确认的 EDIT 时，丢弃收到的 TEXT_SET。建立焦点后接收随附的首个 SET，即使版本与 FOCUS 相同。收到成功 ACK 后记下其中的值版本，后续按 16 位循环序号丢弃旧 SET。
+- 握手：吧唧在 WELCOME OK 后，若应用有焦点，立即重放 FOCUS 与 SET。断开和重新握手时清除重组状态。
+- 窗口：应用调用 `text_focus` 时，吧唧自动打开 BLE 输入窗口（需已绑定）。退出焦点约 1 s 后关闭（应用自己用 `link_open` 打开的窗口除外）。pogo 文本外设同样可以声明 FOCUS，走同一流程。
+- 两条链路可同时连接：焦点同时镜像到 pogo 和 BLE 两端，任一端的编辑都会生效（事件来源分别为 0 和 1）。一端的编辑不会自动转发给另一端；应用调用 `text_set` 时两端都会收到。
+
+![焦点式文本时序](img/fig11-focus-sequence.png)
+
+电脑联调：`python tools/dev/ble_input.py --focus`。终端显示吧唧当前的焦点和值。输入一行并回车即替换整值并 COMMIT；`/live 文本` 逐字发送，用于测试实时同步；`/cancel` 发送 CANCEL；空行退出。
 
 ### INPUT_GAMEPAD（0x10）
 
@@ -183,7 +220,7 @@ ATT MTU 至少为 67。一次写入或通知直接承载一帧 6..64 字节的�
 
 子应用通过 `link_status()` 查询窗口状态，或从 LINK 事件的 `x` 取得最新状态。返回值为 0（关闭）、1（广播）、2（已认证）或 3（已完成 HELLO 握手，协议会话 ACTIVE）。
 
-**手机客户端接入要点**（按 `ble_input.py` 的流程）：
+**手机客户端接入**。两种输入方式共用下列发现与订阅步骤。第 3 至 6 步描述 Level 8 表单。支持 Level 9 焦点输入的客户端还应在 HELLO 中设置 bit2 FOCUS，按第 4 节「焦点式文本」处理焦点编号、分片和应答。
 
 1. 首次使用时，在吧唧的「设置 → 配对」点「开始配对」，用手机连接并在手机上输入吧唧显示的六位码。吧唧只保存一个绑定设备。换手机时需先在同一页选择并确认「解除配对」。后续输入直接复用绑定。
 2. 子应用打开输入窗口后，扫描广播 UUID `…e411` 并连接，确认链路已加密认证，协商 MTU ≥ 67。

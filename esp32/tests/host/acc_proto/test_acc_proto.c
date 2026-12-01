@@ -332,7 +332,7 @@ static void test_types_and_rate_limit(void)
     frame_to_host(&h, 110, 0x7A, 1, NULL, 0);
     frame_to_host(&h, 110, ACC_MSG_NOP, 2, NULL, 0);
     assert(h.stats.unknown_type == 0);
-    frame_to_host(&h, 110, 0x12, 3, NULL, 0);
+    frame_to_host(&h, 110, 0x13, 3, NULL, 0);
     assert(h.stats.unknown_type == 1);
     frame_to_host(&h, 110, ACC_MSG_INPUT_GAMEPAD, 10, NULL, 0);
     assert(h.stats.len_err == 1 && h.stats.seq_gap == 6);

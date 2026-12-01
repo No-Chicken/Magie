@@ -1,23 +1,25 @@
 #include "tinyrt_port_network.h"
-#include "wifi_station.h"
+#include "net_session.h"
 #include "tinyrt_runtime.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include "esp_mac.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "http_parser.h"
-#include "mbedtls/platform_util.h"
 #include "lwip/sockets.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Wasm 回调有时间预算。URL 在回调内复制，射频、DNS、TLS 和响应均由工作任务持有。 */
+/* Level 6 https_get：仅 HTTPS、不跟随跳转、仅 2xx、需 Content-Length、≤ 8 KiB。
+ * URL 在回调内复制，射频、DNS、TLS 和响应均由工作任务持有。 */
 typedef struct {
     char url[TINYRT_HTTPS_URL_MAX_BYTES + 1];
     uint8_t body[TINYRT_HTTPS_BODY_MAX_BYTES];
+    uint32_t generation;
     int32_t result;
     int socket;
     atomic_bool cancelled;
@@ -26,8 +28,6 @@ typedef struct {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static https_request_t *active;
-/* 同一时刻只运行一个 Guest。运行时在其退出、异常及销毁时调用 wifi_reset。 */
-static tinyrt_station_profile_t session_profile;
 
 static bool valid_url(const char *url, size_t length)
 {
@@ -57,7 +57,6 @@ static int32_t read_body(https_request_t *r, esp_http_client_handle_t client)
     int64_t expected = esp_http_client_fetch_headers(client);
     int code = esp_http_client_get_status_code(client);
     if (expected < 0 || expected > sizeof(r->body) || code < 200 || code >= 300) return -1;
-
     size_t used = 0;
     while (!atomic_load(&r->cancelled)) {
         char extra;
@@ -110,26 +109,10 @@ static void worker(void *context)
 {
     https_request_t *r = context;
     int32_t result = -1;
-    tinyrt_station_profile_t profile = {0};
-    pthread_mutex_lock(&lock);
-    if (!atomic_load(&r->cancelled)) profile = session_profile;
-    pthread_mutex_unlock(&lock);
-    bool started = profile.ssid[0] && tinyrt_station_start(&profile) == ESP_OK;
-    mbedtls_platform_zeroize(&profile, sizeof(profile));
-    if (started) {
-        int64_t deadline = esp_timer_get_time() + 15000000;
-        while (!atomic_load(&r->cancelled) && esp_timer_get_time() < deadline) {
-            if (tinyrt_station_online()) {
-                result = download(r);
-                break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(100));
-        }
-        tinyrt_station_stop();
-    }
+    if (net_session_wait_online(r->generation, &r->cancelled, 15000)) result = download(r);
     pthread_mutex_lock(&lock);
     if (atomic_load(&r->cancelled)) {
-        active = NULL;
+        if (active == r) active = NULL;
         free(r);
     } else {
         r->finished = true;
@@ -144,12 +127,13 @@ int32_t tinyrt_port_https_get(const char *url, uint32_t length)
     if (!valid_url(url, length)) return -1;
     pthread_mutex_lock(&lock);
     int32_t rc = -2;
-    if (!active && session_profile.ssid[0]) {
+    if (!active && net_session_configured()) {
         https_request_t *r = calloc(1, sizeof(*r));
         if (r) {
             atomic_init(&r->cancelled, false);
             memcpy(r->url, url, length);
             r->socket = -1;
+            r->generation = net_session_generation();
             if (xTaskCreate(worker, "app_https", 8192, r, 3, NULL) == pdPASS) {
                 active = r;
                 rc = 0;
@@ -178,15 +162,15 @@ int32_t tinyrt_port_https_read(void *dst, uint32_t capacity)
     return rc;
 }
 
+/* 未完成的请求由工作任务退出时释放，新请求不必等待。 */
 static void cancel_locked(void)
 {
-    if (active && active->finished) {
-        free(active);
-        active = NULL;
-    } else if (active) {
+    if (active && active->finished) free(active);
+    else if (active) {
         atomic_store(&active->cancelled, true);
         if (active->socket >= 0) shutdown(active->socket, SHUT_RDWR);
     }
+    active = NULL;
 }
 
 void tinyrt_port_https_cancel(void)
@@ -196,12 +180,14 @@ void tinyrt_port_https_cancel(void)
     pthread_mutex_unlock(&lock);
 }
 
+/* 应用退出、故障或清除凭据：关闭全部连接，再让站点在后台关闭。 */
 void tinyrt_port_wifi_reset(void)
 {
-    pthread_mutex_lock(&lock);
-    cancel_locked();
-    mbedtls_platform_zeroize(&session_profile, sizeof(session_profile));
-    pthread_mutex_unlock(&lock);
+    tinyrt_port_https_cancel();
+    tinyrt_port_http_close_all();
+    tinyrt_port_ws_close_all();
+    tinyrt_port_sock_close_all();
+    net_session_reset();
 }
 
 int32_t tinyrt_port_wifi_configure(const char *ssid, uint32_t ssid_len,
@@ -211,34 +197,20 @@ int32_t tinyrt_port_wifi_configure(const char *ssid, uint32_t ssid_len,
         tinyrt_port_wifi_reset();
         return 0;
     }
-    if (!ssid || !ssid_len || ssid_len > sizeof(session_profile.ssid) || memchr(ssid, 0, ssid_len))
-        return -1;
-    if (password_len && (!password || password_len < 8 ||
-        password_len > sizeof(session_profile.password) || memchr(password, 0, password_len))) return -1;
-    if (password_len == sizeof(session_profile.password)) {
-        for (uint32_t i = 0; i < password_len; ++i)
-            if (!strchr("0123456789abcdefABCDEF", password[i])) return -1;
-    }
     pthread_mutex_lock(&lock);
-    int32_t result = -2;
-    if (!active || active->finished || atomic_load(&active->cancelled)) {
-        mbedtls_platform_zeroize(&session_profile, sizeof(session_profile));
-        memcpy(session_profile.ssid, ssid, ssid_len);
-        if (password_len) memcpy(session_profile.password, password, password_len);
-        result = 0;
-    }
+    bool busy = active != NULL;
     pthread_mutex_unlock(&lock);
-    return result;
+    if (busy || tinyrt_port_http_busy() || tinyrt_port_ws_busy() || tinyrt_port_sock_busy()) return -2;
+    return net_session_configure(ssid, ssid_len, password, password_len);
 }
 
 int32_t tinyrt_port_wifi_status(void)
 {
-    pthread_mutex_lock(&lock);
-    int32_t result = 0;
-    if (session_profile.ssid[0]) {
-        bool online = active && !atomic_load(&active->cancelled) && tinyrt_station_has_ip();
-        result = online ? 2 : 1;
-    }
-    pthread_mutex_unlock(&lock);
-    return result;
+    if (!net_session_configured()) return 0;
+    return net_session_online() ? 2 : 1;
+}
+
+int32_t tinyrt_port_wifi_mac(uint8_t mac[6])
+{
+    return esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK ? 0 : -2;
 }

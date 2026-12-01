@@ -295,7 +295,7 @@ def fig_session_msgs():
         c.text((230, y + 52), name, font(34, True))
         c.text((230, y + 104), direction, F_XS, GRAY_INK)
         c.fields(440, y, 150, items, gap=10, f=F_S, sf=F_XS)
-    c.text((420, 430), "固定 15 字节 + name_len；caps 位：0 GAMEPAD，1 TEXT；axes 位：0 LX 1 LY 2 RX 3 RY 4 LT 5 RT；outputs 位：0 震动 1 玩家灯", F_XS, GRAY_INK, anchor="lm")
+    c.text((420, 430), "固定 15 字节 + name_len；caps 位：0 GAMEPAD，1 TEXT，2 FOCUS；axes 位：0 LX 1 LY 2 RX 3 RY 4 LT 5 RT；outputs 位：0 震动 1 玩家灯", F_XS, GRAY_INK, anchor="lm")
     c.text((420, 470), "vendor_id = 0x0000 表示 DIY / 未登记；name 只用于日志和 UI，吧唧只保留可打印 ASCII", F_XS, GRAY_INK, anchor="lm")
     c.text((1700, 645), "status：0 OK  1 版本不支持\n2 没有支持的能力  3 忙", F_XS, GRAY_INK, align="left", anchor="lm")
     c.text((1500, 955), "pogo：每 200 ms 发送一次，v1 全 0\npogo 外设 600 ms 未收到活动报文后重新握手\nBLE 通过连接事件检测断开", F_XS, GRAY_INK, align="left", anchor="lm")
@@ -304,6 +304,110 @@ def fig_session_msgs():
     c.text((1260, 1885), "status：0 OK（已入队）  1 INVALID  2 BUSY\n300 ms 无 ACK 用原 txn 从头重发，最多 3 次", F_XS, GRAY_INK, align="left", anchor="lm")
     c.text((1820, 2195), "flags bit0 = SECRET\nmax = 0 撤销字段", F_XS, GRAY_INK, align="left", anchor="lm")
     c.save("fig4-session-messages.png")
+
+
+def fig_text_msgs():
+    c = Canvas(2600, 1440, "图12  表单式文本报文 payload（Level 8，全部 u8）")
+    rows = [
+        ("TEXT_PROMPT  0x22", "吧唧 → 外设", 200, [
+            (240, "green", "field\n0..3", "1B"), (240, "orange", "flags", "1B"), (240, "blue", "max\n0..128", "1B"),
+            (240, "gray", "label\n_len", "1B"), (460, "gray", "label\nUTF-8", "0..32B"),
+        ]),
+        ("INPUT_TEXT  0x11", "外设 → 吧唧", 590, [
+            (240, "yellow", "txn", "1B"), (240, "green", "field\n0..3", "1B"), (240, "blue", "total\n0..128", "1B"),
+            (240, "blue", "offset", "1B"), (460, "teal", "data\nUTF-8", "0..54B"),
+        ]),
+        ("TEXT_ACK  0x21", "吧唧 → 外设", 980, [
+            (240, "yellow", "txn", "1B"), (240, "green", "field", "1B"), (260, "pink", "status", "1B"),
+        ]),
+    ]
+    for name, direction, y, items in rows:
+        c.box(40, y, 380, 170, C["white"], r=20)
+        c.text((230, y + 60), name, font(30, True))
+        c.text((230, y + 128), direction, F_XS, GRAY_INK)
+        c.fields(440, y, 170, items, gap=10, f=F_S, sf=F_XS)
+    c.text((440, 490), "吧唧发布或更新一个字段：flags bit0 SECRET（掩码输入）；max 1..128 为字节上限，0 表示撤销\n"
+           "WELCOME OK 后按字段号升序重放全部有效字段；会话中可随时更新",
+           F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((440, 880), "外设每次提交分配新 txn，按 offset 升序分片，收齐 total 字节后整体校验与投递\n"
+           "空文本发一片（total = offset = 0）；300ms 没收到 TEXT_ACK 用原 txn 从第一片重发，最多三次",
+           F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((1240, 1065), "status：0 OK（已投递，应用收到事件 14）\n1 INVALID  2 BUSY（无接收者、字段已撤销或队列满）",
+           F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((1300, 1300), "HELLO caps bit1 = TEXT 才交换这三种报文；同一 txn 再次完成时吧唧只重发上次的 ACK", F_XS, GRAY_INK)
+    c.save("fig12-text-form-messages.png")
+
+
+def fig_focus_msgs():
+    c = Canvas(2600, 1720, "图10  焦点式文本报文 payload（小端）")
+    rows = [
+        ("TEXT_FOCUS  0x23", "吧唧 → 外设", 200, [
+            (260, "yellow", "rev", "2B"), (220, "green", "state\n0/1", "1B"), (240, "orange", "flags", "1B"),
+            (240, "blue", "max", "2B"), (240, "gray", "hint\n_len", "1B"), (420, "gray", "hint\nUTF-8", "0..32B"),
+        ]),
+        ("TEXT_SET  0x24", "吧唧 → 外设", 590, [
+            (260, "yellow", "rev", "2B"), (220, "orange", "flags", "1B"), (240, "purple", "caret\ni16", "2B"),
+            (240, "blue", "total", "2B"), (240, "blue", "offset", "2B"), (420, "teal", "data\nUTF-8", "0..49B"),
+        ]),
+        ("TEXT_EDIT  0x12", "外设 → 吧唧", 920, [
+            (260, "yellow", "focus_id", "2B"), (220, "yellow", "id", "2B"), (220, "orange", "flags", "1B"),
+            (240, "purple", "caret", "2B"), (240, "blue", "total", "2B"), (240, "blue", "offset", "2B"),
+            (420, "teal", "data", "0..47B"),
+        ]),
+        ("EDIT_ACK  0x25", "吧唧 → 外设", 1290, [
+            (260, "yellow", "id", "2B"), (260, "yellow", "rev", "2B"), (260, "pink", "status", "1B"),
+        ]),
+    ]
+    for name, direction, y, items in rows:
+        c.box(40, y, 380, 170, C["white"], r=20)
+        c.text((230, y + 60), name, font(30, True))
+        c.text((230, y + 128), direction, F_XS, GRAY_INK)
+        c.fields(440, y, 170, items, gap=10, f=F_S, sf=F_XS)
+    c.text((440, 490), "state：1 获得或切换焦点，0 退出（BLUR）；获得焦点时 rev 为本框编号，随后用 TEXT_SET 同步当前值\n"
+           "flags：bit0 SECRET，bit1 MULTILINE，高 4 位键盘类型（0x00 文本  0x10 数字  0x20 URL  0x30 ASCII）",
+           F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((440, 830), "按 offset 分片，收齐 total 字节后整体替换；caret −1 表示未知\n"
+           "SET flags bit0 MASKED：SECRET 只给长度（total），不带 data",
+           F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((440, 1170), "focus_id 使用获得焦点时的 rev。EDIT flags：bit0 COMMIT，bit1 CANCEL", F_XS, GRAY_INK, anchor="lm")
+    c.text((1360, 1375), "status：0 OK（rev 为改动后版本）\n1 INVALID  2 BUSY（没有焦点或编号已过期）", F_XS, GRAY_INK, align="left", anchor="lm")
+    c.text((1300, 1590), "HELLO caps bit2 = FOCUS 才使用这四种报文；整值 ≤ 256 字节，最后写入者胜；吧唧在 WELCOME 后重放当前焦点", F_XS, GRAY_INK)
+    c.save("fig10-focus-messages.png")
+
+
+def fig_focus_sequence():
+    c = Canvas(2400, 2200, "图11  焦点式文本时序（手机经 BLE 输入 API Key）")
+    lanes = {"guest": 300, "badge": 1100, "phone": 2000}
+    names = {"guest": "子应用", "badge": "吧唧固件\n(svc_apps_text / svc_link)", "phone": "手机编辑端"}
+    for k, x in lanes.items():
+        c.box(x - 230, 120, 460, 130, C["yellow"] if k == "guest" else C["blue"], names[k], F_XS)
+        c.dashed((x, 250), (x, 2130), fill=GRAY_INK, width=3)
+
+    def msg(y, a, b, label, dashed=False, color=INK):
+        c.arrow((lanes[a], y), (lanes[b], y), fill=color, dashed=dashed)
+        c.text(((lanes[a] + lanes[b]) / 2, y - 34), label, F_XS)
+
+    def note(y, x, w, text, color="green", h=90):
+        c.box(x - w / 2, y - h / 2, w, h, C[color], text, F_XS, r=14, width=3)
+
+    note(330, 700, 900, "用户点中输入框（手机已绑定）", "gray")
+    msg(450, "guest", "badge", "text_focus(SECRET|ASCII, 128, \"API Key\")")
+    note(550, 1100, 780, "rev = 5，自动打开 BLE 输入窗口", "green")
+    msg(660, "phone", "badge", "HELLO(caps = TEXT | FOCUS)")
+    msg(760, "badge", "phone", "WELCOME(OK)")
+    msg(860, "badge", "phone", "TEXT_FOCUS(rev 5, state 1, hint \"API Key\")")
+    msg(960, "badge", "phone", "TEXT_SET(rev 5, MASKED, total 0)")
+    msg(1080, "phone", "badge", "TEXT_EDIT(focus_id 5, id 1, \"s\")")
+    msg(1180, "badge", "phone", "EDIT_ACK(id 1, rev 6, OK)")
+    msg(1280, "badge", "guest", "EV_EDIT(16)：y = 1 → text_value")
+    note(1390, 1100, 1000, "编辑合并：≤ 20 次/秒，最后的值与 COMMIT 必定送达", "yellow")
+    msg(1500, "phone", "badge", "TEXT_EDIT(focus_id 5, id 2, \"sk\", COMMIT)")
+    msg(1600, "badge", "phone", "EDIT_ACK(id 2, rev 7, OK)")
+    msg(1700, "badge", "guest", "EV_EDIT(16)：arg | COMMIT")
+    msg(1800, "guest", "badge", "text_blur()")
+    msg(1900, "badge", "phone", "TEXT_FOCUS(rev 8, state 0)  退出")
+    note(2030, 1300, 1500, "约 1s 后关闭输入窗口并清零焦点；手机有未确认的 EDIT 时丢弃 SET（防回滚）", "pink", 100)
+    c.save("fig11-focus-sequence.png")
 
 
 def fig_sequence():
@@ -510,6 +614,7 @@ def fig_modules():
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for fn in (fig_layers, fig_frame, fig_gamepad, fig_session_msgs, fig_sequence,
-               fig_guest_event, fig_hardware, fig_fsm, fig_modules):
+               fig_guest_event, fig_hardware, fig_fsm, fig_modules, fig_focus_msgs, fig_focus_sequence,
+               fig_text_msgs):
         fn()
         print("ok", fn.__name__)

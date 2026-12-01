@@ -22,14 +22,18 @@ enum {
     ACC_MSG_BYE = 0x03,
     ACC_MSG_INPUT_GAMEPAD = 0x10,
     ACC_MSG_INPUT_TEXT = 0x11,
+    ACC_MSG_TEXT_EDIT = 0x12,
     ACC_MSG_HOST_STATE = 0x20,
     ACC_MSG_TEXT_ACK = 0x21,
     ACC_MSG_TEXT_PROMPT = 0x22,
+    ACC_MSG_TEXT_FOCUS = 0x23,
+    ACC_MSG_TEXT_SET = 0x24,
+    ACC_MSG_EDIT_ACK = 0x25,
     ACC_MSG_VENDOR_FIRST = 0x70,
     ACC_MSG_VENDOR_LAST = 0x7F,
 };
 
-enum { ACC_CAP_GAMEPAD = 1u, ACC_CAP_TEXT = 2u };
+enum { ACC_CAP_GAMEPAD = 1u, ACC_CAP_TEXT = 2u, ACC_CAP_FOCUS = 4u };
 enum { ACC_TEXT_OK = 0, ACC_TEXT_INVALID = 1, ACC_TEXT_BUSY = 2 };
 #define ACC_TEXT_FIELDS      4u
 #define ACC_TEXT_MAX         128u
@@ -52,6 +56,40 @@ bool acc_text_chunk_unpack(const uint8_t *p, uint8_t len, acc_text_chunk_t *out)
 uint8_t acc_text_chunk_pack(const acc_text_chunk_t *c, uint8_t out[ACC_PAYLOAD_MAX]);
 uint8_t acc_prompt_pack(const acc_prompt_t *p, uint8_t out[4 + ACC_PROMPT_LABEL_MAX]);
 bool acc_prompt_unpack(const uint8_t *p, uint8_t len, acc_prompt_t *out);
+
+/* 焦点式文本（PROTOCOL.md「焦点式文本」）。整数小端，长度与偏移按 UTF-8 字节计。
+ * TEXT_EDIT 先传 focus_id u16；其后与 TEXT_SET 共用分片格式：seq u16, flags u8, caret i16, total u16, offset u16, data。 */
+#define ACC_FOCUS_TEXT_MAX   256u
+#define ACC_FOCUS_HINT_MAX   32u
+#define ACC_FOCUS_HEADER     9u
+#define ACC_FOCUS_CHUNK_MAX  (ACC_PAYLOAD_MAX - ACC_FOCUS_HEADER)
+#define ACC_FOCUS_META_FIXED 7u
+#define ACC_EDIT_ACK_SIZE    5u
+#define ACC_EDIT_COMMIT      1u   /* TEXT_EDIT flags */
+#define ACC_EDIT_CANCEL      2u
+#define ACC_SET_MASKED       1u   /* TEXT_SET flags：SECRET 焦点只给长度，不带内容 */
+#define ACC_FOCUS_SECRET     1u   /* TEXT_FOCUS flags，与 TinyRT text_focus 相同 */
+#define ACC_FOCUS_MULTILINE  2u
+#define ACC_FOCUS_KIND_MASK  0xF0u
+
+typedef struct {
+    uint16_t seq, total, offset, len;
+    uint8_t flags;
+    int16_t caret;              /* -1 未知或末尾 */
+    const uint8_t *data;
+} acc_focus_chunk_t;
+
+typedef struct {
+    uint16_t rev, max;
+    uint8_t state, flags, hint_len;   /* state 0 退出（BLUR），1 获得焦点 */
+    char hint[ACC_FOCUS_HINT_MAX];
+} acc_focus_meta_t;
+
+bool acc_focus_text_valid(const uint8_t *text, uint32_t len, bool multiline);
+uint8_t acc_focus_chunk_pack(const acc_focus_chunk_t *c, uint8_t out[ACC_PAYLOAD_MAX]);
+bool acc_focus_chunk_unpack(const uint8_t *p, uint8_t len, acc_focus_chunk_t *out);
+uint8_t acc_focus_meta_pack(const acc_focus_meta_t *m, uint8_t out[ACC_FOCUS_META_FIXED + ACC_FOCUS_HINT_MAX]);
+bool acc_focus_meta_unpack(const uint8_t *p, uint8_t len, acc_focus_meta_t *out);
 
 enum {
     ACC_WELCOME_OK = 0,

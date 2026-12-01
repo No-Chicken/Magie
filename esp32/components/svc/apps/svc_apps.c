@@ -246,6 +246,11 @@ void *svc_apps_worker(void *unused) {
                 svc_apps_text_finish();
                 if (running->publish_pending) continue;
             }
+            int32_t caret, edit_arg;
+            if (svc_apps_edit_next(&caret, &length, &edit_arg)) {
+                svc_apps_event_owner(16, caret, length, edit_arg);
+                if (running->publish_pending) continue;
+            }
         }
         if (clock_session!=running->session) {
             clock_session=running->session;

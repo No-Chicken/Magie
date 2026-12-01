@@ -33,7 +33,7 @@
 | `components/asset_store/`、`gif_player/` | 素材目录（EEAS）与 bank 解码（EEGF） |
 | `components/ble_ota/` | BLE GATT 传输协议层，不认识 flash 布局 |
 | `components/acc_proto/` | 串口和 BLE 共用的外设协议库，纯 C。pogo 插拔由 `svc_accessory` 管理，已绑定设备的 BLE 输入会话由 `svc_link` 管理。 |
-| `components/tinyrt_*` | TinyRT 运行时（子模块 `tinyrt/`）的 IDF 适配。`tinyrt_port` 私有依赖 `esp_wifi` 和 lwIP。轻应用自行提供配网界面，通过 `WIFI_CONFIG` 提供本次运行的凭据，通过 `NETWORK` 发起异步 HTTPS 请求。应用可选择将凭据写入自己的 `STORAGE` 存档，下次启动后读档并重新配置。 |
+| `components/tinyrt_*` | TinyRT 运行时（子模块 `tinyrt/`）的 IDF 适配。`tinyrt_port` 私有依赖 `esp_wifi` 和 lwIP。轻应用自行提供配网界面，通过 `WIFI_CONFIG` 提供本次运行的凭据，通过 `NETWORK` 使用异步 HTTP(S)（流式上传和读取）、WebSocket 和 TCP/TLS/UDP 套接字（Level 9），Wi-Fi 在应用运行期间保持连接。应用可选择将凭据写入自己的 `STORAGE` 存档，下次启动后读档并重新配置。 |
 | `partitions/`、`sdkconfig.defaults*`、`sdkconfig.dev` | Flash 布局、芯片配置、开发固件配置 |
 | `tools/` | 日常脚本（`tools/cli/`）及其实现、生成器、测试、仿真 |
 | `tests/host/` | 产品级主机回归 |

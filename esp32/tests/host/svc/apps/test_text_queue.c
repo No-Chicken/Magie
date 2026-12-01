@@ -3,6 +3,8 @@
 #include <assert.h>
 #include <string.h>
 
+int64_t esp_timer_get_time(void) { return 0; }
+
 int main(void)
 {
     const uint8_t text[] = {0xe5, 0x8c, 0x97};

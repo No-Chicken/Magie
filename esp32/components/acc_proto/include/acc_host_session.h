@@ -41,6 +41,9 @@ typedef struct {
     void *ctx;
     acc_vendor_receive_t on_vendor;
     uint8_t (*on_text)(void *ctx, uint8_t field, const uint8_t *text, uint8_t len);
+    /* 焦点式文本：外设提交了完整的新值。返回 ACC_TEXT_*；OK 时写入新的 rev。 */
+    uint8_t (*on_edit)(void *ctx, uint16_t focus_id, const uint8_t *text, uint16_t len, int16_t caret,
+                       uint8_t flags, uint16_t *rev);
 } acc_host_ops_t;
 
 typedef struct {
@@ -53,8 +56,27 @@ typedef struct {
     bool completed;
 } acc_text_rx_t;
 
+/* 当前焦点的镜像：外设重新握手后据此重放 FOCUS 与 SET。 */
+typedef struct {
+    acc_focus_meta_t meta;
+    uint8_t text[ACC_FOCUS_TEXT_MAX];
+    uint16_t len, value_rev;
+    int16_t caret;
+    bool active;
+} acc_focus_state_t;
+
+typedef struct {
+    uint8_t buf[ACC_FOCUS_TEXT_MAX];
+    uint16_t id, got, total, last_id, last_rev;
+    int16_t caret;
+    uint8_t flags, last_status;
+    bool started, completed;
+} acc_edit_rx_t;
+
 typedef struct {
     acc_text_rx_t text[ACC_TEXT_FIELDS];
+    acc_focus_state_t focus;
+    acc_edit_rx_t edit;
     acc_prompt_t prompts[ACC_TEXT_FIELDS];
     uint8_t revoked;
     bool link_managed;
@@ -82,6 +104,16 @@ void acc_host_rx_level(acc_host_t *host, uint32_t now_ms, bool high);
 void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, size_t n);
 /* 每 10 ms 左右调用一次。 */
 void acc_host_tick(acc_host_t *host, uint32_t now_ms);
+
+/* 焦点式文本。meta.state 为 1；text 为当前值（SECRET 时只同步长度）。
+ * 外设协商了 FOCUS 且会话 ACTIVE 时立即发送，否则保存，握手后重放。 */
+int acc_host_focus(acc_host_t *host, const acc_focus_meta_t *meta, const uint8_t *text, uint16_t len, int16_t caret);
+/* 吧唧端改了内容：推送 SET。没有焦点返回 -2。 */
+int acc_host_text_set(acc_host_t *host, uint16_t rev, const uint8_t *text, uint16_t len, int16_t caret);
+/* 退出焦点：发送 state=0 的 FOCUS 并清零镜像。 */
+void acc_host_blur(acc_host_t *host, uint16_t rev);
+/* 已协商 FOCUS 且会话 ACTIVE。 */
+bool acc_host_focus_ready(const acc_host_t *host);
 
 /* 0 sent, 1 rate limited, -2 disconnected, -1 invalid or send failed. */
 int acc_host_send_vendor(acc_host_t *session, uint32_t now, uint32_t type,

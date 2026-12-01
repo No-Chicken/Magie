@@ -39,6 +39,7 @@ static void leave_active(acc_host_t *h, acc_host_phase_t next, uint32_t now_ms)
     memset(&h->pad, 0, sizeof(h->pad));
     h->home = false;
     acc_wipe(h->text, sizeof(h->text));
+    acc_wipe(&h->edit, sizeof(h->edit));
     if (h->hello.caps & ACC_CAP_GAMEPAD) deliver(h, false);
     if (next == ACC_HOST_WAIT_HELLO) enter_wait(h, now_ms);
     else h->phase = next;
@@ -57,6 +58,155 @@ static void send_prompt(acc_host_t *h, const acc_prompt_t *prompt)
     uint8_t p[4 + ACC_PROMPT_LABEL_MAX];
     uint8_t n = acc_prompt_pack(prompt, p);
     send(h, ACC_MSG_TEXT_PROMPT, p, n);
+}
+
+static bool focus_peer(const acc_host_t *h)
+{
+    return h->phase == ACC_HOST_ACTIVE && (h->hello.caps & ACC_CAP_FOCUS);
+}
+
+bool acc_host_focus_ready(const acc_host_t *host)
+{
+    return focus_peer(host);
+}
+
+/* SET 分片；SECRET 焦点只发一个带 MASKED 的空片，total 为长度。 */
+static void send_set(acc_host_t *h)
+{
+    const acc_focus_state_t *f = &h->focus;
+    uint8_t p[ACC_PAYLOAD_MAX];
+    if (f->meta.flags & ACC_FOCUS_SECRET) {
+        /* total 携带长度，不带内容。 */
+        const acc_focus_chunk_t c = {.seq = f->value_rev, .flags = ACC_SET_MASKED, .caret = -1,
+                                     .total = f->len, .offset = 0, .len = 0};
+        uint8_t n = acc_focus_chunk_pack(&c, p);
+        if (n) send(h, ACC_MSG_TEXT_SET, p, n);
+        return;
+    }
+    uint16_t offset = 0;
+    do {
+        uint16_t part = f->len - offset;
+        if (part > ACC_FOCUS_CHUNK_MAX) part = ACC_FOCUS_CHUNK_MAX;
+        const acc_focus_chunk_t c = {.seq = f->value_rev, .flags = 0, .caret = f->caret, .total = f->len,
+                                     .offset = offset, .len = part, .data = f->text + offset};
+        uint8_t n = acc_focus_chunk_pack(&c, p);
+        if (!n || send(h, ACC_MSG_TEXT_SET, p, n)) return;
+        offset += part;
+    } while (offset < f->len);
+}
+
+static void send_focus(acc_host_t *h)
+{
+    uint8_t p[ACC_FOCUS_META_FIXED + ACC_FOCUS_HINT_MAX];
+    uint8_t n = acc_focus_meta_pack(&h->focus.meta, p);
+    if (n && !send(h, ACC_MSG_TEXT_FOCUS, p, n) && h->focus.meta.state) send_set(h);
+}
+
+int acc_host_focus(acc_host_t *h, const acc_focus_meta_t *meta, const uint8_t *text, uint16_t len, int16_t caret)
+{
+    if (!meta || meta->state != 1 || len > meta->max || meta->max > ACC_FOCUS_TEXT_MAX || (len && !text)) return -1;
+    acc_wipe(&h->focus, sizeof(h->focus));
+    h->focus.meta = *meta;
+    h->focus.value_rev = meta->rev;
+    if (len) memcpy(h->focus.text, text, len);
+    h->focus.len = len;
+    h->focus.caret = caret;
+    h->focus.active = true;
+    acc_wipe(&h->edit, sizeof(h->edit));
+    if (focus_peer(h)) send_focus(h);
+    return 0;
+}
+
+int acc_host_text_set(acc_host_t *h, uint16_t rev, const uint8_t *text, uint16_t len, int16_t caret)
+{
+    if (!h->focus.active) return -2;
+    if (len > h->focus.meta.max || (len && !text)) return -1;
+    acc_wipe(h->focus.text, sizeof(h->focus.text));
+    if (len) memcpy(h->focus.text, text, len);
+    h->focus.len = len;
+    h->focus.caret = caret;
+    h->focus.value_rev = rev;
+    if (focus_peer(h)) send_set(h);
+    return 0;
+}
+
+void acc_host_blur(acc_host_t *h, uint16_t rev)
+{
+    bool was = h->focus.active;
+    acc_wipe(&h->focus, sizeof(h->focus));
+    acc_wipe(&h->edit, sizeof(h->edit));
+    if (was && focus_peer(h)) {
+        h->focus.meta.rev = rev;
+        send_focus(h);
+        h->focus.meta.rev = 0;
+    }
+}
+
+static void edit_ack(acc_host_t *h, uint16_t id, uint16_t rev, uint8_t status)
+{
+    const uint8_t p[ACC_EDIT_ACK_SIZE] = {(uint8_t)id, (uint8_t)(id >> 8), (uint8_t)rev, (uint8_t)(rev >> 8), status};
+    send(h, ACC_MSG_EDIT_ACK, p, sizeof(p));
+}
+
+/* 外设按 offset 升序发送同一 id 的各片；最后一片完成后整体生效并回 EDIT_ACK。
+ * 同一 id 再次完成只重发上次的结果。 */
+static void on_edit(acc_host_t *h, const acc_frame_t *f)
+{
+    acc_focus_chunk_t c;
+    acc_edit_rx_t *r = &h->edit;
+    if (f->len < 2 || !acc_focus_chunk_unpack(f->payload + 2, f->len - 2, &c)) {
+        h->stats.len_err++;
+        return;
+    }
+    uint16_t focus_id = (uint16_t)(f->payload[0] | ((uint16_t)f->payload[1] << 8));
+    if (!h->focus.active || focus_id != h->focus.meta.rev) {
+        edit_ack(h, c.seq, h->focus.value_rev, ACC_TEXT_BUSY);
+        return;
+    }
+    if (c.offset == 0) {
+        acc_wipe(r->buf, sizeof(r->buf));
+        r->id = c.seq;
+        r->got = 0;
+        r->total = c.total;
+        r->flags = c.flags;
+        r->caret = c.caret;
+        r->started = true;
+    } else if (!r->started || r->id != c.seq || r->total != c.total || r->got != c.offset) {
+        r->started = false;
+        acc_wipe(r->buf, sizeof(r->buf));
+        edit_ack(h, c.seq, h->focus.value_rev, ACC_TEXT_INVALID);
+        return;
+    }
+    memcpy(r->buf + r->got, c.data, c.len);
+    r->got += c.len;
+    if (r->got != r->total) return;
+    r->started = false;
+    if (r->completed && r->last_id == r->id) {
+        edit_ack(h, r->id, r->last_rev, r->last_status);
+        acc_wipe(r->buf, sizeof(r->buf));
+        return;
+    }
+    uint16_t rev = h->focus.value_rev;
+    uint8_t status;
+    if (!h->ops->on_edit) status = ACC_TEXT_BUSY;
+    else if (r->got > h->focus.meta.max ||
+             !acc_focus_text_valid(r->buf, r->got, (h->focus.meta.flags & ACC_FOCUS_MULTILINE) != 0))
+        status = ACC_TEXT_INVALID;
+    else status = h->ops->on_edit(h->ops->ctx, focus_id, r->buf, r->got, r->caret,
+                                  r->flags & (ACC_EDIT_COMMIT | ACC_EDIT_CANCEL), &rev);
+    if (status == ACC_TEXT_OK) {
+        acc_wipe(h->focus.text, sizeof(h->focus.text));
+        memcpy(h->focus.text, r->buf, r->got);
+        h->focus.len = r->got;
+        h->focus.caret = r->caret;
+        h->focus.value_rev = rev;
+    }
+    r->completed = true;
+    r->last_id = r->id;
+    r->last_rev = rev;
+    r->last_status = status;
+    acc_wipe(r->buf, sizeof(r->buf));
+    edit_ack(h, r->id, rev, status);
 }
 
 static void discard_partial(acc_text_rx_t *r)
@@ -100,7 +250,7 @@ static void on_hello(acc_host_t *h, uint32_t now_ms, const acc_frame_t *f)
         h->stats.len_err++;
         return;
     }
-    if (!(hello.caps & (ACC_CAP_GAMEPAD | ACC_CAP_TEXT))) {
+    if (!(hello.caps & (ACC_CAP_GAMEPAD | ACC_CAP_TEXT | ACC_CAP_FOCUS))) {
         if (h->phase == ACC_HOST_ACTIVE) leave_active(h, ACC_HOST_WAIT_HELLO, now_ms);
         welcome(h, ACC_WELCOME_CLASS);
         return;
@@ -110,6 +260,7 @@ static void on_hello(acc_host_t *h, uint32_t now_ms, const acc_frame_t *f)
     memset(&h->pad, 0, sizeof(h->pad));
     h->home = false;
     acc_wipe(h->text, sizeof(h->text));
+    acc_wipe(&h->edit, sizeof(h->edit));
     bool had_pad = was_active && (h->hello.caps & ACC_CAP_GAMEPAD);
     bool has_pad = (hello.caps & ACC_CAP_GAMEPAD) != 0;
     if (had_pad) deliver(h, has_pad);
@@ -127,6 +278,7 @@ static void on_hello(acc_host_t *h, uint32_t now_ms, const acc_frame_t *f)
             if (h->prompts[i].max) send_prompt(h, &h->prompts[i]);
         }
     }
+    if ((hello.caps & ACC_CAP_FOCUS) && h->focus.active) send_focus(h);
 }
 
 static void on_gamepad(acc_host_t *h, const acc_frame_t *f)
@@ -276,7 +428,8 @@ void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, 
         if (h->phase == ACC_HOST_ACTIVE) h->last_rx_ms = now_ms;
         return;
     }
-    if (f.type != ACC_MSG_INPUT_GAMEPAD && f.type != ACC_MSG_INPUT_TEXT && f.type != ACC_MSG_BYE) {
+    if (f.type != ACC_MSG_INPUT_GAMEPAD && f.type != ACC_MSG_INPUT_TEXT && f.type != ACC_MSG_TEXT_EDIT &&
+        f.type != ACC_MSG_BYE) {
         h->stats.unknown_type++;
         if (h->phase == ACC_HOST_ACTIVE) h->last_rx_ms = now_ms;
         return;
@@ -297,6 +450,7 @@ void acc_host_on_frame(acc_host_t *host, uint32_t now_ms, const uint8_t *frame, 
     h->last_rx_ms = now_ms;
     if (f.type == ACC_MSG_BYE) leave_active(h, ACC_HOST_WAIT_HELLO, now_ms);
     else if (f.type == ACC_MSG_INPUT_TEXT && (h->hello.caps & ACC_CAP_TEXT)) on_text(h, &f);
+    else if (f.type == ACC_MSG_TEXT_EDIT && (h->hello.caps & ACC_CAP_FOCUS)) on_edit(h, &f);
     else if (f.type == ACC_MSG_INPUT_GAMEPAD && (h->hello.caps & ACC_CAP_GAMEPAD)) on_gamepad(h, &f);
 }
 

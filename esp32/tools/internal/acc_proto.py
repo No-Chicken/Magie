@@ -13,11 +13,18 @@ PAYLOAD_MAX = 58
 
 MSG_NOP, MSG_HELLO, MSG_WELCOME, MSG_BYE = 0x00, 0x01, 0x02, 0x03
 MSG_INPUT_GAMEPAD, MSG_HOST_STATE = 0x10, 0x20
-CAP_GAMEPAD, CAP_TEXT = 1, 2
+CAP_GAMEPAD, CAP_TEXT, CAP_FOCUS = 1, 2, 4
 MSG_INPUT_TEXT, MSG_TEXT_ACK, MSG_TEXT_PROMPT = 0x11, 0x21, 0x22
 TEXT_MAX, TEXT_CHUNK_MAX, TEXT_FIELDS, PROMPT_LABEL_MAX = 128, 54, 4, 32
 TEXT_OK, TEXT_INVALID, TEXT_BUSY = 0, 1, 2
 PROMPT_SECRET = 1
+# 焦点式文本（PROTOCOL.md「焦点式文本」）。
+MSG_TEXT_EDIT, MSG_TEXT_FOCUS, MSG_TEXT_SET, MSG_EDIT_ACK = 0x12, 0x23, 0x24, 0x25
+FOCUS_TEXT_MAX, FOCUS_HINT_MAX, FOCUS_HEADER = 256, 32, 9
+FOCUS_CHUNK_MAX = PAYLOAD_MAX - FOCUS_HEADER
+EDIT_CHUNK_MAX = FOCUS_CHUNK_MAX - 2  # TEXT_EDIT 前置 focus_id u16。
+EDIT_COMMIT, EDIT_CANCEL, SET_MASKED = 1, 2, 1
+FOCUS_SECRET, FOCUS_MULTILINE = 1, 2
 WELCOME_OK = 0
 BYE_NORMAL, BYE_ERROR, BYE_REHELLO = 0, 1, 2
 
@@ -139,6 +146,45 @@ def parse_text_ack(payload: bytes) -> tuple[int, int, int]:
     if len(payload) != 3 or payload[1] >= TEXT_FIELDS or payload[2] > TEXT_BUSY:
         raise ValueError("invalid TEXT_ACK")
     return payload[0], payload[1], payload[2]
+
+
+def edit_chunks(focus_id: int, edit_id: int, text: bytes, caret: int = -1, flags: int = 0) -> list[bytes]:
+    """TEXT_EDIT pieces: focus_id u16, id u16, flags u8, caret i16, total u16, offset u16, data."""
+    total = len(text)
+    if (not 0 <= focus_id <= 0xFFFF or not 0 <= edit_id <= 0xFFFF or
+            total > FOCUS_TEXT_MAX or not -1 <= caret <= total):
+        raise ValueError("invalid TEXT_EDIT header")
+    return [struct.pack("<HHBhHH", focus_id, edit_id, flags, caret, total, offset) + text[offset:offset + EDIT_CHUNK_MAX]
+            for offset in range(0, max(total, 1), EDIT_CHUNK_MAX)]
+
+
+def parse_focus(payload: bytes) -> dict:
+    if len(payload) < 7:
+        raise ValueError("short TEXT_FOCUS")
+    rev, state, flags, maximum, hint_len = struct.unpack_from("<HBBHB", payload)
+    if state > 1 or hint_len > FOCUS_HINT_MAX or len(payload) != 7 + hint_len or maximum > FOCUS_TEXT_MAX:
+        raise ValueError("invalid TEXT_FOCUS")
+    return dict(rev=rev, focused=bool(state), flags=flags, max=maximum,
+                secret=bool(flags & FOCUS_SECRET), multiline=bool(flags & FOCUS_MULTILINE),
+                kind=flags & 0xF0, hint=_decode_text(payload[7:]))
+
+
+def parse_set(payload: bytes) -> dict:
+    """One TEXT_SET piece; reassemble by rev and offset."""
+    if len(payload) < FOCUS_HEADER:
+        raise ValueError("short TEXT_SET")
+    rev, flags, caret, total, offset = struct.unpack_from("<HBhHH", payload)
+    data = payload[FOCUS_HEADER:]
+    if total > FOCUS_TEXT_MAX or offset + len(data) > total:
+        raise ValueError("invalid TEXT_SET")
+    return dict(rev=rev, masked=bool(flags & SET_MASKED), caret=caret, total=total, offset=offset, data=data)
+
+
+def parse_edit_ack(payload: bytes) -> tuple[int, int, int]:
+    if len(payload) != 5 or payload[4] > TEXT_BUSY:
+        raise ValueError("invalid EDIT_ACK")
+    edit_id, rev, status = struct.unpack("<HHB", payload)
+    return edit_id, rev, status
 
 
 def gamepad_payload(buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0) -> bytes:
