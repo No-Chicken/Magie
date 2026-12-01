@@ -110,7 +110,10 @@ void app_perf_init(void) {
     portENTER_CRITICAL(&mux);
     active=pool;reporting=pool+1;
     portEXIT_CRITICAL(&mux);
-    if(xTaskCreate(report_task,"app_perf",4096,NULL,2,&reporter)!=pdPASS) {
+    /* The reporter formats RAM counters in task context. It owns no flash or radio operations. */
+    if(xTaskCreateWithCaps(report_task,"app_perf",4096,NULL,2,&reporter,
+                           MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)!=pdPASS &&
+       xTaskCreate(report_task,"app_perf",4096,NULL,2,&reporter)!=pdPASS) {
         portENTER_CRITICAL(&mux);active=reporting=NULL;portEXIT_CRITICAL(&mux);
         free(pool);ESP_LOGW("APP_PERF","reporter unavailable; statistics disabled");
     }

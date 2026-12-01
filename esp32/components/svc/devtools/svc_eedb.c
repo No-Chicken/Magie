@@ -51,8 +51,11 @@ static const char *TAG = "eedb";
 
 static int32_t s_width, s_height;
 static svc_eedb_rx_t s_rx;
-static uint8_t s_tx[SVC_EEDB_FRAME_MAX];
-static char s_text[SVC_EEDB_DATA_MAX];
+typedef struct {
+    uint8_t tx[SVC_EEDB_FRAME_MAX];
+    char text[SVC_EEDB_DATA_MAX];
+} reply_buffers_t;
+static reply_buffers_t *s_buffers;
 static uint16_t *s_capture;
 static uint32_t s_capture_size;
 static int64_t s_capture_used_us, s_last_frame_us, s_rate_window_us;
@@ -70,21 +73,24 @@ static void sleep_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS
 
 static void reply(const svc_eedb_req_t *req, uint16_t status, const void *data, size_t length)
 {
-    size_t n = svc_eedb_encode(req->type, req->seq, status, data, length, s_tx, sizeof(s_tx));
-    if (!n) n = svc_eedb_encode(req->type, req->seq, SVC_EEDB_FAILED, NULL, 0, s_tx, sizeof(s_tx));
+    uint8_t short_frame[SVC_EEDB_FRAME_MAX - SVC_EEDB_DATA_MAX];
+    uint8_t *tx = s_buffers ? s_buffers->tx : short_frame;
+    size_t capacity = s_buffers ? sizeof(s_buffers->tx) : sizeof(short_frame);
+    size_t n = svc_eedb_encode(req->type, req->seq, status, data, length, tx, capacity);
+    if (!n) n = svc_eedb_encode(req->type, req->seq, SVC_EEDB_FAILED, NULL, 0, tx, capacity);
     /* 驱动整块入队；日志是另外的写入，不会插进帧中间。 */
     size_t sent = 0;
     int64_t deadline = esp_timer_get_time() + 1000000;
     while (sent < n && esp_timer_get_time() < deadline) {
-        int w = usb_serial_jtag_write_bytes(s_tx + sent, n - sent, pdMS_TO_TICKS(50));
+        int w = usb_serial_jtag_write_bytes(tx + sent, n - sent, pdMS_TO_TICKS(50));
         if (w > 0) sent += (size_t)w;
     }
 }
 
 static void reply_text(const svc_eedb_req_t *req, int n)
 {
-    if (n < 0 || (size_t)n >= sizeof(s_text)) reply(req, SVC_EEDB_FAILED, NULL, 0);
-    else reply(req, SVC_EEDB_OK, s_text, (size_t)n);
+    if (n < 0 || (size_t)n >= sizeof(s_buffers->text)) reply(req, SVC_EEDB_FAILED, NULL, 0);
+    else reply(req, SVC_EEDB_OK, s_buffers->text, (size_t)n);
 }
 
 static bool on_screen(int x, int y) { return x >= 0 && y >= 0 && x < s_width && y < s_height; }
@@ -245,12 +251,12 @@ static int app_list_json(void)
 {
     svc_apps_snapshot_t *s = svc_apps_snapshot_alloc();
     if (!s || svc_apps_snapshot_get(s) != ESP_OK) { svc_apps_snapshot_free(s); return -1; }
-    int n = snprintf(s_text, sizeof(s_text), "{\"state\":%d,\"session\":%lu,\"apps\":[", s->state, (unsigned long)s->session);
-    for (uint32_t i = 0; i < s->count && n > 0 && (size_t)n < sizeof(s_text); i++)
-        n += snprintf(s_text + n, sizeof(s_text) - n, "%s{\"id\":\"%s\",\"version\":%lu,\"size\":%lu,\"backend\":%d,\"fallback\":%d}",
+    int n = snprintf(s_buffers->text, sizeof(s_buffers->text), "{\"state\":%d,\"session\":%lu,\"apps\":[", s->state, (unsigned long)s->session);
+    for (uint32_t i = 0; i < s->count && n > 0 && (size_t)n < sizeof(s_buffers->text); i++)
+        n += snprintf(s_buffers->text + n, sizeof(s_buffers->text) - n, "%s{\"id\":\"%s\",\"version\":%lu,\"size\":%lu,\"backend\":%d,\"fallback\":%d}",
                       i ? "," : "", s->apps[i].app.id.app_id, (unsigned long)s->apps[i].app.id.version,
                       (unsigned long)s->apps[i].app.package_size, s->apps[i].execution_kind, s->apps[i].fallback_reason);
-    if (n > 0 && (size_t)n < sizeof(s_text)) n += snprintf(s_text + n, sizeof(s_text) - n, "]}");
+    if (n > 0 && (size_t)n < sizeof(s_buffers->text)) n += snprintf(s_buffers->text + n, sizeof(s_buffers->text) - n, "]}");
     svc_apps_snapshot_free(s);
     return n;
 }
@@ -266,7 +272,7 @@ static int status_json(void)
     (void)app_snapshot_battery_get(&battery);
     esp_err_t acc_err = svc_accessory_stats_get(&acc);
     if (ui && ui->page) (void)ui->page(page, sizeof(page));
-    return snprintf(s_text, sizeof(s_text),
+    return snprintf(s_buffers->text, sizeof(s_buffers->text),
         "{\"page\":\"%s\",\"app_state\":%d,\"session\":%lu,\"battery\":%d,\"heap\":%lu,\"psram\":%lu,\"heap_largest\":%lu,\"psram_largest\":%lu,"
         "\"held\":{\"touch\":%d,\"key1\":%d,\"power\":%d,\"gamepad\":%d,\"motion\":%d},"
         "\"accessory\":{\"available\":%d,\"phase\":%lu,\"crc_err\":%lu,\"len_err\":%lu,\"rate_drop\":%lu},"
@@ -288,6 +294,12 @@ static void handle(const svc_eedb_req_t *req)
     int expected = svc_eedb_request_size(req->type);
     if (expected < 0) { reply(req, SVC_EEDB_NOT_SUPPORTED, NULL, 0); return; }
     if ((uint32_t)expected != req->length) { reply(req, SVC_EEDB_BAD_LEN, NULL, 0); return; }
+    if (!s_buffers) {
+        /* 仅调试响应需要这块内存。EEOT 读入和短错误帧在分配失败时仍可用。 */
+        s_buffers = heap_caps_malloc_prefer(sizeof(*s_buffers), 2,
+                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!s_buffers) { reply(req, SVC_EEDB_BUSY, NULL, 0); return; }
+    }
     const app_debug_ui_t *ui = app_debug_ui_get();
     uint16_t status = SVC_EEDB_OK;
     switch (req->type) {
@@ -303,7 +315,7 @@ static void handle(const svc_eedb_req_t *req)
 #else
         const char *hil_field = "";
 #endif
-        reply_text(req, snprintf(s_text, sizeof(s_text),
+        reply_text(req, snprintf(s_buffers->text, sizeof(s_buffers->text),
             "{\"proto\":%u,\"firmware\":\"%s\",\"width\":%ld,\"height\":%ld,\"data_max\":%u,"
             "\"serial\":\"%02x%02x%02x%02x%02x%02x\"%s}",
             SVC_EEDB_VERSION, esp_app_get_description()->version, (long)s_width, (long)s_height, SVC_EEDB_DATA_MAX,
@@ -331,14 +343,14 @@ static void handle(const svc_eedb_req_t *req)
     case SVC_EEDB_MIC_READ: {
         uint32_t lost;
         bool done;
-        int32_t bytes = svc_apps_mic_record_read(s_text + 5, sizeof(s_text) - 5, &lost, &done);
+        int32_t bytes = svc_apps_mic_record_read(s_buffers->text + 5, sizeof(s_buffers->text) - 5, &lost, &done);
         if (bytes < 0) { status = SVC_EEDB_NOT_FOUND; break; }
-        put32((uint8_t *)s_text, lost);
-        s_text[4] = done;
+        put32((uint8_t *)s_buffers->text, lost);
+        s_buffers->text[4] = done;
         s_mic_used_us = now;
-        reply(req, SVC_EEDB_OK, s_text, 5 + (size_t)bytes);
-        memset(s_text, 0, 5 + (size_t)bytes);
-        memset(s_tx, 0, sizeof(s_tx));
+        reply(req, SVC_EEDB_OK, s_buffers->text, 5 + (size_t)bytes);
+        memset(s_buffers->text, 0, 5 + (size_t)bytes);
+        memset(s_buffers->tx, 0, sizeof(s_buffers->tx));
         return;
     }
     case SVC_EEDB_MIC_CLOSE:
@@ -348,12 +360,12 @@ static void handle(const svc_eedb_req_t *req)
     case SVC_EEDB_STATUS: reply_text(req, status_json()); return;
     case SVC_EEDB_CRASHLOG: {
         size_t length;
-        esp_err_t err = svc_crashlog_read(s_text, sizeof(s_text), &length);
+        esp_err_t err = svc_crashlog_read(s_buffers->text, sizeof(s_buffers->text), &length);
         if (err != ESP_OK) {
             status = err == ESP_ERR_NOT_FOUND ? SVC_EEDB_NOT_FOUND : SVC_EEDB_FAILED;
             break;
         }
-        reply(req, SVC_EEDB_OK, s_text, length);
+        reply(req, SVC_EEDB_OK, s_buffers->text, length);
         return;
     }
     case SVC_EEDB_REBOOT:
@@ -392,15 +404,15 @@ static void handle(const svc_eedb_req_t *req)
         if (!p[0] || p[0] > 64) { status = SVC_EEDB_BAD_ARG; break; }
         if (!ui || !ui->ui_tree) { status = SVC_EEDB_NOT_SUPPORTED; break; }
         size_t n = 0;
-        esp_err_t err = ui->ui_tree(s_text, sizeof(s_text), p[0], &n);
-        if (err == ESP_OK) reply(req, SVC_EEDB_OK, s_text, n);
+        esp_err_t err = ui->ui_tree(s_buffers->text, sizeof(s_buffers->text), p[0], &n);
+        if (err == ESP_OK) reply(req, SVC_EEDB_OK, s_buffers->text, n);
         else reply(req, err == ESP_ERR_NOT_ALLOWED ? SVC_EEDB_PRIVATE : SVC_EEDB_FAILED, NULL, 0);
         return;
     }
     case SVC_EEDB_UI_PAGE: {
         char page[48] = "";
         if (!ui || !ui->page || ui->page(page, sizeof(page)) != ESP_OK) { status = SVC_EEDB_FAILED; break; }
-        reply_text(req, snprintf(s_text, sizeof(s_text), "{\"page\":\"%s\"}", page));
+        reply_text(req, snprintf(s_buffers->text, sizeof(s_buffers->text), "{\"page\":\"%s\"}", page));
         return;
     }
     case SVC_EEDB_APP_LIST: reply_text(req, app_list_json()); return;

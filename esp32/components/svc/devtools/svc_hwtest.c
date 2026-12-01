@@ -16,6 +16,10 @@
 #include "bsp_acc_port.h"
 #include "bsp_audio.h"
 #include "bsp_haptic.h"
+#include "sdkconfig.h"
+#if CONFIG_MAGIE_EEDB
+#include "esp_heap_caps.h"
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "svc_accessory.h"
@@ -49,11 +53,32 @@ static const char *TAG = "svc_hwtest";
 enum { IDLE, BEEP, MIC, STOPPING };
 static atomic_int s_mode = IDLE;
 static atomic_int s_mic_level = -1;
-static int16_t s_pcm[MIC_BLOCK_SAMPLES]; /* 仅已预约的音频任务访问 */
-
-static esp_err_t run_beep(void)
+static int16_t *acquire_pcm(int mode)
 {
-    for (unsigned i = 0; i < BEEP_BLOCK_SAMPLES; ++i) s_pcm[i] = s_sine[i % 16u];
+#if CONFIG_MAGIE_EEDB
+    /* I2S 在任务中拷贝至/自 DMA 缓冲，调用者的 PCM 不由 DMA 直接访问。 */
+    size_t samples = mode == BEEP ? BEEP_BLOCK_SAMPLES : MIC_BLOCK_SAMPLES;
+    return heap_caps_malloc_prefer(samples * sizeof(int16_t), 2,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
+    (void)mode;
+    static int16_t pcm[MIC_BLOCK_SAMPLES];
+    return pcm;
+#endif
+}
+
+static void release_pcm(int16_t *pcm)
+{
+#if CONFIG_MAGIE_EEDB
+    heap_caps_free(pcm);
+#else
+    (void)pcm;
+#endif
+}
+
+static esp_err_t run_beep(int16_t *pcm)
+{
+    for (unsigned i = 0; i < BEEP_BLOCK_SAMPLES; ++i) pcm[i] = s_sine[i % 16u];
 
     int volume = svc_settings_volume_get();
     esp_err_t err = bsp_audio_set_volume(volume < BEEP_MIN_VOLUME ? BEEP_MIN_VOLUME : volume);
@@ -62,7 +87,7 @@ static esp_err_t run_beep(void)
     if (err != ESP_OK) return err;
 
     for (unsigned i = 0; i < BEEP_BLOCKS && atomic_load(&s_mode) == BEEP; ++i) {
-        err = bsp_audio_write(s_pcm, BEEP_BLOCK_SAMPLES * sizeof(s_pcm[0]));
+        err = bsp_audio_write(pcm, BEEP_BLOCK_SAMPLES * sizeof(*pcm));
         if (err != ESP_OK) break;
     }
 
@@ -75,38 +100,38 @@ static esp_err_t run_beep(void)
     return err == ESP_OK ? mute_err : err;
 }
 
-static int peak_percent(void)
+static int peak_percent(const int16_t *pcm)
 {
     int32_t peak = 0;
     for (unsigned i = 0; i < MIC_BLOCK_SAMPLES; ++i) {
-        int32_t v = s_pcm[i] < 0 ? -(int32_t)s_pcm[i] : s_pcm[i];
+        int32_t v = pcm[i] < 0 ? -(int32_t)pcm[i] : pcm[i];
         if (v > peak) peak = v;
     }
     return peak >= 32767 ? 100 : (int)(peak * 100 / 32767);
 }
 
-static esp_err_t run_mic(void)
+static esp_err_t run_mic(int16_t *pcm)
 {
     esp_err_t err = bsp_audio_set_mic_gain(MIC_GAIN_DB);
     unsigned discard = MIC_DISCARD_BLOCKS;
     while (err == ESP_OK && atomic_load(&s_mode) == MIC) {
-        err = bsp_audio_read(s_pcm, sizeof(s_pcm));
+        err = bsp_audio_read(pcm, MIC_BLOCK_SAMPLES * sizeof(*pcm));
         if (err != ESP_OK) break;
         if (discard) --discard;
-        else atomic_store(&s_mic_level, peak_percent());
+        else atomic_store(&s_mic_level, peak_percent(pcm));
     }
     return err;
 }
 
-static void audio_task(void *unused)
+static void audio_task(void *arg)
 {
-    (void)unused;
+    int16_t *pcm = arg;
     if (atomic_load(&s_mode) != STOPPING) {
         esp_err_t err = bsp_audio_init(TINYRT_AUDIO_SAMPLE_RATE, 16, 1);
         if (err == ESP_OK) {
             int mode = atomic_load(&s_mode);
-            if (mode == BEEP) err = run_beep();
-            else if (mode == MIC) err = run_mic();
+            if (mode == BEEP) err = run_beep(pcm);
+            else if (mode == MIC) err = run_mic(pcm);
 
             /* 音量与增益只改本次 codec 会话，拆除后才交回给 TinyRT 应用。 */
             esp_err_t close_err = bsp_audio_deinit();
@@ -114,6 +139,7 @@ static void audio_task(void *unused)
         }
         if (err != ESP_OK) ESP_LOGW(TAG, "factory audio failed: %s", esp_err_to_name(err));
     }
+    release_pcm(pcm);
     svc_audio_factory_unreserve();
     atomic_store(&s_mic_level, -1);
     atomic_store(&s_mode, IDLE);
@@ -127,8 +153,10 @@ static esp_err_t start(int mode, const char *name)
 
     esp_err_t err = svc_audio_factory_reserve();
     if (err == ESP_OK) {
-        if (xTaskCreate(audio_task, name, TASK_STACK, NULL, TASK_PRIORITY, NULL) == pdPASS)
+        int16_t *pcm = acquire_pcm(mode);
+        if (pcm && xTaskCreate(audio_task, name, TASK_STACK, pcm, TASK_PRIORITY, NULL) == pdPASS)
             return ESP_OK;
+        release_pcm(pcm);
         svc_audio_factory_unreserve();
         err = ESP_ERR_NO_MEM;
     }

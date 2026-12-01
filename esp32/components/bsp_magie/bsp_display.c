@@ -481,7 +481,10 @@ lv_display_t *bsp_display_start(void)
     const esp_lv_adapter_draw_bitmap_callbacks_t probe_draw_callbacks={.custom_draw_bitmap=probe_draw};
     if(esp_lcd_panel_io_register_event_callbacks(s_io_handle,&probe_callbacks,disp)!=ESP_OK ||
        esp_lv_adapter_set_draw_bitmap_callbacks(disp,&probe_draw_callbacks,NULL)!=ESP_OK)return NULL;
-    if(xTaskCreate(probe_report,"panel_perf",3072,NULL,2,NULL)!=pdPASS)return NULL;
+    /* The reporter only snapshots the IRQ counters and logs them from task context. */
+    if(xTaskCreateWithCaps(probe_report,"panel_perf",3072,NULL,2,NULL,
+                           MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)!=pdPASS &&
+       xTaskCreate(probe_report,"panel_perf",3072,NULL,2,NULL)!=pdPASS)return NULL;
 #endif
 
     /* 直接渲染为面板所需的大端 RGB565，避免 flush 阶段整缓冲字节交换。 */
