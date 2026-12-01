@@ -40,6 +40,7 @@ bool svc_apps_mobile_poll(uint32_t epoch, uint32_t now_ms);
 extern int32_t svc_apps_viewport_w, svc_apps_viewport_h;
 extern tinyrt_manager_t *svc_apps_manager;
 extern tinyrt_frame_t *svc_apps_work_frame;
+extern svc_apps_snapshot_t *svc_apps_live_snapshot;
 /* Worker 内部实时视图。仅 session 模块写，热循环可缓存此指针。 */
 typedef struct {
     uint32_t session, permissions;

@@ -142,6 +142,8 @@ esp_err_t svc_apps_init(int32_t width, int32_t height) {
     svc_apps_viewport_w = width;
     svc_apps_viewport_h = height;
     esp_err_t err = ESP_ERR_NO_MEM;
+    svc_apps_live_snapshot = svc_apps_snapshot_alloc();
+    if (!svc_apps_live_snapshot) return ESP_ERR_NO_MEM;
     svc_apps_lock = xSemaphoreCreateMutex();
     svc_apps_started = xSemaphoreCreateBinary();
     svc_apps_queue = xQueueCreate(8, sizeof(svc_apps_request_t *));
@@ -195,5 +197,7 @@ fail_resources:
     if (svc_apps_lock)
         vSemaphoreDelete(svc_apps_lock);
     svc_apps_lock = NULL;
+    svc_apps_snapshot_free(svc_apps_live_snapshot);
+    svc_apps_live_snapshot = NULL;
     return err;
 }

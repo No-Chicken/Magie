@@ -2,10 +2,13 @@
 #include "svc_apps_session.c"
 #include "session_fixture.h"
 
+static svc_apps_snapshot_t snapshot;
+
 void session_fixture_boot(const tinyrt_package_id_t *first)
 {
-    svc_apps_snapshot = (svc_apps_snapshot_t){.ready=true,.state=SVC_APPS_READY,.count=1};
-    svc_apps_snapshot.apps[0].app.id = *first;
+    svc_apps_live_snapshot = &snapshot;
+    snapshot = (svc_apps_snapshot_t){.ready=true,.state=SVC_APPS_READY,.count=1};
+    svc_apps_live_snapshot->apps[0].app.id = *first;
     svc_apps_session_counter = svc_apps_desired_session = 0;
     running = (svc_apps_worker_session_t){0};
     svc_apps_input_queue = (svc_apps_input_queue_t){0};
@@ -16,21 +19,22 @@ void session_fixture_boot(const tinyrt_package_id_t *first)
 
 void session_fixture_catalog(uint32_t count, const char *second)
 {
-    svc_apps_snapshot.count = count;
+    svc_apps_live_snapshot->count = count;
     if (second) {
-        svc_apps_snapshot.apps[1] = svc_apps_snapshot.apps[0];
-        snprintf(svc_apps_snapshot.apps[1].app.id.app_id,32,"%s",second);
+        svc_apps_live_snapshot->apps[1] = svc_apps_live_snapshot->apps[0];
+        snprintf(svc_apps_live_snapshot->apps[1].app.id.app_id,32,"%s",second);
     }
 }
 
 void session_fixture_intent(uint32_t desired)
 {
-    svc_apps_desired_session = svc_apps_snapshot.session = desired;
+    svc_apps_live_snapshot = &snapshot;
+    svc_apps_desired_session = svc_apps_live_snapshot->session = desired;
 }
 
 void session_fixture_permissions(uint32_t permissions)
 {
-    svc_apps_snapshot.apps[0].policy.permissions = permissions;
+    svc_apps_live_snapshot->apps[0].policy.permissions = permissions;
 }
 
 void session_fixture_running(uint32_t session, uint32_t permissions, tinyrt_package_fallback_t fallback)

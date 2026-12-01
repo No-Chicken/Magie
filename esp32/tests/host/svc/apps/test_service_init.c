@@ -37,6 +37,9 @@ tinyrt_status_t tinyrt_manager_set_audio(tinyrt_manager_t *m,const tinyrt_manage
 
 static bool runtime_live,worker_live,signaled;
 static svc_apps_snapshot_t svc_apps_snapshot;
+svc_apps_snapshot_t *svc_apps_live_snapshot;
+svc_apps_snapshot_t *svc_apps_snapshot_alloc(void){return &svc_apps_snapshot;}
+void svc_apps_snapshot_free(svc_apps_snapshot_t *p){CHECK(p==&svc_apps_snapshot);}
 void svc_apps_publish_boot(bool ready,bool restored) {
     svc_apps_snapshot.ready=ready;
     svc_apps_snapshot.notice=restored?SVC_APPS_NOTICE_RECOVERED:SVC_APPS_NOTICE_NONE;

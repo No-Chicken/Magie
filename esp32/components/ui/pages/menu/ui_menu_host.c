@@ -3,12 +3,10 @@
 #include "views/ui_menu_views.h"
 #include "ui_notify.h"
 #include "ui_apps_mobile_dialog.h"
-#include "esp_log.h"
 #ifdef ESP_PLATFORM
-#include "esp_attr.h"
-#else
-#define EXT_RAM_BSS_ATTR
+#include "esp_heap_caps.h"
 #endif
+#include "esp_log.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <stdlib.h>
 #include <math.h>
@@ -34,11 +32,11 @@ static int s_edge_side, s_edge_y, s_edge_distance;
 static lv_obj_t *s_locked_target;
 #define ELASTIC_W 104
 #define ELASTIC_H 208
-static EXT_RAM_BSS_ATTR uint8_t s_edge_mask[ELASTIC_W * ELASTIC_H];
-static const lv_image_dsc_t s_edge_image = {
+static uint8_t *s_edge_mask;
+static lv_image_dsc_t s_edge_image = {
     .header = {.magic=LV_IMAGE_HEADER_MAGIC, .cf=LV_COLOR_FORMAT_A8,
                .w=ELASTIC_W, .h=ELASTIC_H, .stride=ELASTIC_W},
-    .data_size=sizeof(s_edge_mask), .data=s_edge_mask
+    .data_size=ELASTIC_W * ELASTIC_H
 };
 
 static void release_target(void)
@@ -50,6 +48,7 @@ static void release_target(void)
 static void elastic_value(void *obj, int32_t value)
 {
     s_edge_distance = value;
+    if (!s_edge_mask) return;
     if (value > 0) {
         float width = 94.0f * value / (value + 65.0f);
         float half = 74.0f + width * .25f;
@@ -72,7 +71,7 @@ static void elastic_value(void *obj, int32_t value)
 /* 阻尼拉伸；边缘始终相连，左右箭头均指向屏幕内部。 */
 static void elastic_draw(lv_event_t *e)
 {
-    if (s_edge_distance <= 0) return;
+    if (s_edge_distance <= 0 || !s_edge_mask) return;
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t a;
     lv_obj_get_coords(s_elastic, &a);
@@ -355,6 +354,15 @@ esp_err_t ui_menu_host_create(lv_obj_t *parent, void (*home_cb)(void))
         ui_menu_host_destroy();
         return ESP_ERR_NO_MEM;
     }
+    /* 跨页面复用遮罩。分配失败时仍通过 s_edge_distance 完成返回手势。 */
+    if (!s_edge_mask) {
+#ifdef ESP_PLATFORM
+        s_edge_mask = heap_caps_malloc(s_edge_image.data_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+        s_edge_mask = malloc(s_edge_image.data_size);
+#endif
+        s_edge_image.data = s_edge_mask;
+    }
     /* 热区放在 child 之后的固定前景层；子页每次 mount 后移到它下面。 */
     lv_obj_t *handle = lv_obj_create(s_host);
     s_handle = handle;
@@ -452,7 +460,7 @@ void ui_menu_host_destroy(void)
     s_depth = 0;
     for (unsigned i = 0; i < STACK_CAPACITY; ++i) s_stack[i] = NULL;
     if (s_elastic) lv_obj_remove_event_cb(s_elastic, elastic_draw);
-    lv_image_cache_drop(&s_edge_image);
+    if (s_edge_mask) lv_image_cache_drop(&s_edge_image);
     s_elastic = NULL;
     s_host = NULL;
     s_home_cb = NULL;
