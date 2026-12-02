@@ -9,6 +9,7 @@
 #include "ui_notify.h"
 #include "svc_apps.h"
 #include "app_font.h"
+#include "ui_fonts.h"
 #include "lv_lib_sheet.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,21 +25,24 @@ void test_pointer_up(int x,int y);
 void test_round_snapshot(const char *path);
 void test_poll_ui(void);
 #define CHECK(v) do{if(!(v)){fprintf(stderr,"FAIL hall %d: %s\n",__LINE__,#v);exit(1);}}while(0)
-/* A 24px TRFNT001 with one-pixel glyphs and distinct advances. */
+/* A nominal 24px face whose CJK advance is 21px, as in the voice assistant. */
 static void set_fixture_title_font(void)
 {
     static const uint32_t codepoints[] = {'A', 0x62df, 0x6a21, 0x6ce2, 0x6d6a};
-    enum { COUNT=5, UNICODE=64, GLYPHS=UNICODE+4*COUNT, BITMAP=GLYPHS+12*COUNT, SIZE=BITMAP+COUNT };
+    enum { COUNT=5, UNICODE=64, GLYPHS=UNICODE+4*COUNT, BITMAP=GLYPHS+12*COUNT, SIZE=BITMAP+2*COUNT };
     uint8_t *data;
     app_font_t *font=app_font_alloc(SIZE,&data);CHECK(font);
     memset(data,0,SIZE);memcpy(data,"TRFNT001",8);
     data[8]=1;data[10]=4;data[12]=32;data[16]=1;data[20]=32;
     data[32]=24;data[34]=28;data[36]=4;data[40]=COUNT;
-    data[44]=UNICODE;data[48]=GLYPHS;data[52]=BITMAP;data[56]=COUNT;
+    data[44]=UNICODE;data[48]=GLYPHS;data[52]=BITMAP;data[56]=2*COUNT;
     for(unsigned i=0;i<COUNT;i++){
         data[UNICODE+i*4]=(uint8_t)codepoints[i];data[UNICODE+i*4+1]=(uint8_t)(codepoints[i]>>8);
         uint8_t *glyph=&data[GLYPHS+i*12];
-        glyph[0]=BITMAP+i;glyph[4]=10*16;glyph[6]=glyph[7]=1;data[BITMAP+i]=0xf0;
+        unsigned advance=(i==0 ? 10u : (i==4 ? 24u : 21u))*16u;
+        glyph[0]=(uint8_t)(BITMAP+2*i);glyph[4]=(uint8_t)advance;glyph[5]=(uint8_t)(advance>>8);
+        glyph[6]=3;glyph[7]=1;data[BITMAP+2*i]=0x0f; /* alpha 0, 15, 0 */
+        if (i==4) { glyph[8]=(uint8_t)-3;glyph[9]=(uint8_t)-2; }
     }
     tinyrt_package_id_t id={.app_id="test.fixture.second",.version=1};
     simulator_apps_title_font_set(&id,font);app_font_release(font);
@@ -110,8 +114,19 @@ void test_apps_hall_initial_catalog(void){
     lv_obj_t *label=visible_label(root,"波浪模拟");CHECK(label);
     const lv_font_t *face=lv_obj_get_style_text_font(label,0);
     lv_font_glyph_dsc_t g;
-    CHECK(lv_font_get_glyph_dsc(face,&g,'A',0) && g.resolved_font==face && g.adv_w==10);
-    CHECK(lv_font_get_glyph_dsc(face,&g,'Z',0) && g.resolved_font!=face);
+    const lv_font_t *menu_font = ui_font_get(UI_FONT_ROLE_MENU_ITEM)->font;
+    CHECK(face->line_height == menu_font->line_height && face->base_line == menu_font->base_line);
+    CHECK(lv_font_get_glyph_dsc(face,&g,'A',0) && g.resolved_font==face && g.adv_w==13);
+    CHECK(lv_font_get_glyph_dsc(face,&g,0x6ce2,0) && g.adv_w==28 && g.box_w==4 && g.box_h==1);
+    lv_draw_buf_t *ink=lv_draw_buf_create(g.box_w,g.box_h,LV_COLOR_FORMAT_A8,LV_STRIDE_AUTO);CHECK(ink);
+    CHECK(lv_font_get_glyph_bitmap(&g,ink)==ink && ink->data[0]==0 && ink->data[3]==0);
+    CHECK(ink->data[1]==ink->data[2] && ink->data[1]>0 && ink->data[1]<255);
+    lv_draw_buf_destroy(ink);
+    CHECK(lv_font_get_glyph_dsc(face,&g,0x6d6a,0) && g.adv_w==28 && g.ofs_x==-4 && g.ofs_y==-2);
+    CHECK(lv_font_get_glyph_dsc(face,&g,'Z',0) && g.resolved_font==menu_font);
+    lv_font_glyph_dsc_t system_g;
+    CHECK(lv_font_get_glyph_dsc(menu_font,&system_g,'Z',0) && g.adv_w==system_g.adv_w &&
+          g.box_w==system_g.box_w && g.box_h==system_g.box_h && g.ofs_y==system_g.ofs_y);
     simulator_apps_title_font_set(NULL,NULL);
     CHECK(center_pixel(center)==lv_color_to_u16(lv_color_hex(0xd0d5dc))); /* Synthetic cover centre. */
     CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);

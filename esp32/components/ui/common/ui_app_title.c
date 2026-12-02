@@ -11,6 +11,7 @@ typedef struct {
     lv_timer_t *timer;
     svc_apps_title_font_t *request;
     ui_app_fonts_t fonts;
+    ui_app_menu_font_t menu_font;
     tinyrt_package_id_t id;
     ui_font_role_t role;
     char title[64], fallback[64];
@@ -42,7 +43,9 @@ static void display(lv_obj_t *label, const lv_font_t *font, const char *title,
 
 static void display_binding(title_binding_t *binding)
 {
-    const lv_font_t *font = ui_app_fonts_custom(&binding->fonts, 24);
+    const lv_font_t *font = binding->role == UI_FONT_ROLE_MENU_ITEM
+        ? ui_app_font_menu_title(&binding->fonts, binding->title, &binding->menu_font)
+        : ui_app_fonts_custom(&binding->fonts, 24);
     if (!font) font = ui_font_get(binding->role)->font;
     display(binding->label, font, binding->title, binding->fallback, binding->id.app_id, binding->suffix);
 }
