@@ -9,6 +9,7 @@
 #include "ui_notify.h"
 #include "ui_modal.h"
 #include "ui_language.h"
+#include "ui_app_title.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <string.h>
 #include <stdio.h>
@@ -176,11 +177,7 @@ static const char *app_title(const tinyrt_package_metadata_t *app)
 
 static void set_modal_app_title(lv_obj_t *label, const tinyrt_package_metadata_t *app)
 {
-    const char *title = app_title(app);
-    ui_apply_font(label, UI_FONT_ROLE_BODY);
-    if (title != app->title)
-        lv_obj_set_style_text_font(label, &font_app_titles_28, 0);
-    lv_label_set_text(label, title);
+    ui_app_title_set(label, &app->app.id, app_title(app), app->title, NULL, UI_FONT_ROLE_BODY);
 }
 
 static void draw_selection(void)
@@ -192,12 +189,16 @@ static void draw_selection(void)
         if(adding)lv_obj_add_flag(s_delete,LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(s_delete,LV_OBJ_FLAG_HIDDEN);
     }
+    if (adding) {
+        ui_app_title_set(s_title, NULL, _(LV_I18N_APPS_ADD), NULL, NULL, UI_FONT_ROLE_MENU_ITEM);
+    } else {
+        const tinyrt_package_metadata_t *app = &s_catalog->apps[s_selected];
+        const char *suffix = NULL;
 #if CONFIG_TINYRT_REQUIRE_AOT
-    if(!adding && s_catalog->apps[s_selected].execution_kind!=TINYRT_PACKAGE_EXEC_AOT)
-        lv_label_set_text_fmt(s_title,"%s · %s",app_title(&s_catalog->apps[s_selected]),_(LV_I18N_APPS_UPDATE_REQUIRED));
-    else
+        if (app->execution_kind != TINYRT_PACKAGE_EXEC_AOT) suffix = _(LV_I18N_APPS_UPDATE_REQUIRED);
 #endif
-    lv_label_set_text(s_title,adding?_(LV_I18N_APPS_ADD):app_title(&s_catalog->apps[s_selected]));
+        ui_app_title_set(s_title, &app->app.id, app_title(app), app->title, suffix, UI_FONT_ROLE_MENU_ITEM);
+    }
     if(s_have_catalog)ui_menu_apps_focus(adding?NULL:s_catalog->apps[s_selected].app.id.app_id);
     progress_show(total);
     /* 列表不循环：第一张左侧、末尾“添加”卡右侧不显示邻居。 */
@@ -283,7 +284,7 @@ static void open_clicked(lv_event_t *e)
         uint32_t session;
         if(svc_apps_launch(&s_catalog->apps[s_selected].app.id,&session)!=ESP_OK) {
             s_adding=false;
-            lv_label_set_text(s_title,_(LV_I18N_APPS_FAILED));
+            ui_app_title_set(s_title,NULL,_(LV_I18N_APPS_FAILED),NULL,NULL,UI_FONT_ROLE_MENU_ITEM);
         }
     } else s_adding=false;
 }
@@ -340,7 +341,10 @@ static void draw_confirmation(void)
 static void close_confirmation(void)
 {
     s_confirming=s_deleting=s_delete_failed=false;s_delete_request=0;
-    if(s_confirm)lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);
+    if(s_confirm){
+        lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);
+        ui_app_title_set(s_confirm_title,NULL,"",NULL,NULL,UI_FONT_ROLE_BODY);
+    }
 }
 static void request_delete(lv_event_t *e)
 {
@@ -360,7 +364,7 @@ static void confirm_delete(lv_event_t *e)
     bool found=false;
     for(unsigned i=0;i<s_pending->count && i<TINYRT_STORE_MAX_APPS;i++)
         if(same_id(&s_delete_id,&s_pending->apps[i].app.id)){found=true;break;}
-    if(!found){close_confirmation();lv_label_set_text(s_title,_(LV_I18N_APPS_CHANGED));return;}
+    if(!found){close_confirmation();ui_app_title_set(s_title,NULL,_(LV_I18N_APPS_CHANGED),NULL,NULL,UI_FONT_ROLE_MENU_ITEM);return;}
     uint32_t request;
     if(svc_apps_uninstall(&s_delete_id,&request)!=ESP_OK){s_delete_failed=true;draw_confirmation();return;}
     s_delete_request=request;s_deleting=true;s_delete_failed=false;draw_confirmation();
@@ -419,7 +423,6 @@ static esp_err_t build(lv_obj_t *parent)
     }
     offset(NULL,0);
     s_title=ui_label(parent,"");ui_apply_font(s_title,UI_FONT_ROLE_MENU_ITEM);
-    lv_obj_set_style_text_font(s_title,&font_app_titles_28,0);
     lv_obj_set_size(s_title,280,40);lv_obj_align(s_title,LV_ALIGN_TOP_MID,0,62);
     lv_obj_set_style_text_align(s_title,LV_TEXT_ALIGN_CENTER,0);
     lv_label_set_long_mode(s_title,LV_LABEL_LONG_MODE_DOTS);

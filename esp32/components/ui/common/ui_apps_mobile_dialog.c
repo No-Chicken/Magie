@@ -2,6 +2,7 @@
 #include "ui_helpers.h"
 #include "ui_modal.h"
 #include "ui_language.h"
+#include "ui_app_title.h"
 #include "lv_lib_pm.h"
 #include "svc_apps.h"
 #include <stdint.h>
@@ -68,10 +69,10 @@ static void allowed(lv_event_t *event)
 static void display_title(const svc_apps_mobile_request_t *state)
 {
     const char *title = ui_language_app_title(state->title, state->localized_titles);
-    ui_apply_font(s_title, UI_FONT_ROLE_BODY);
-    if (title != state->title)
-        lv_obj_set_style_text_font(s_title, &font_app_titles_28, 0);
-    lv_label_set_text(s_title, title);
+    /* A first install only has the sender's app ID until the package arrives. */
+    bool known = state->kind == SVC_APPS_MOBILE_DELETE || title != state->title ||
+                 strcmp(state->title, state->app.app_id) != 0;
+    ui_app_title_set(s_title, known ? &state->app : NULL, title, state->title, NULL, UI_FONT_ROLE_BODY);
     s_title_language = lv_i18n_get_lang();
 }
 

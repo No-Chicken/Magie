@@ -27,6 +27,9 @@ static svc_apps_worker_session_t running;
 static svc_apps_input_queue_t svc_apps_input_queue;
 static svc_apps_pad_queue_t svc_apps_pad_queue;
 static atomic_bool svc_apps_pad_subscribed_flag, svc_apps_key_owned_flag;
+/* Worker-owned; the catalog, pages and guest session have independent lifetimes. */
+static app_font_t *cached_font;
+static tinyrt_package_id_t cached_font_id;
 
 const svc_apps_worker_session_t *svc_apps_worker_session(void) { return &running; }
 
@@ -114,6 +117,8 @@ tinyrt_status_t svc_apps_refresh(void) {
     tinyrt_package_metadata_t apps[TINYRT_STORE_MAX_APPS];
     uint32_t count = 0;
     tinyrt_status_t e = tinyrt_manager_list(svc_apps_manager, apps, &count);
+    app_font_release(cached_font);
+    cached_font = NULL;
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
     memset(svc_apps_live_snapshot->apps, 0, sizeof(svc_apps_live_snapshot->apps));
     svc_apps_live_snapshot->count = 0;
@@ -199,13 +204,18 @@ bool svc_apps_publish_current(uint32_t session, tinyrt_frame_t **frame) {
     return current;
 }
 
-/* Must finish before guest init() can call text_measure. */
-static tinyrt_status_t load_session_font(const tinyrt_package_id_t *id)
+tinyrt_status_t svc_apps_font_read_owner(const tinyrt_package_id_t *id, app_font_t **out)
 {
+    *out = NULL;
     tinyrt_package_font_t metadata;
     tinyrt_status_t result = tinyrt_manager_font_query(svc_apps_manager, id, &metadata);
     if (result == TINYRT_NOT_FOUND) return TINYRT_OK;
     if (result != TINYRT_OK) return result;
+    if (cached_font && !memcmp(id, &cached_font_id, sizeof(*id))) {
+        app_font_retain(cached_font);
+        *out = cached_font;
+        return TINYRT_OK;
+    }
     uint8_t *bytes;
     app_font_t *font = app_font_alloc(metadata.size, &bytes);
     if (!font) return TINYRT_NO_MEMORY;
@@ -224,7 +234,28 @@ static tinyrt_status_t load_session_font(const tinyrt_package_id_t *id)
         else if (memcmp(digest, metadata.sha256, sizeof(digest)) != 0)
             result = TINYRT_VERIFY_FAILED;
     }
-    if (result == TINYRT_OK) {
+    if (result != TINYRT_OK) {
+        app_font_release(font);
+        return result;
+    }
+    /* Keep at most one 128 KiB PSRAM allocation after the last reader leaves.
+     * Larger valid fonts work for the lifetime of their requesting page/session. */
+    if (metadata.size <= 128u * 1024u) {
+        app_font_release(cached_font);
+        cached_font = font;
+        cached_font_id = *id;
+        app_font_retain(font);
+    }
+    *out = font;
+    return TINYRT_OK;
+}
+
+/* Must finish before guest init() can call text_measure. */
+static tinyrt_status_t load_session_font(const tinyrt_package_id_t *id)
+{
+    app_font_t *font;
+    tinyrt_status_t result = svc_apps_font_read_owner(id, &font);
+    if (result == TINYRT_OK && font) {
         app_frame_set_font(font);
         svc_apps_device_set_font(font);
     }

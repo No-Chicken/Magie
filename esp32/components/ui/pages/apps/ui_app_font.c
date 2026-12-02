@@ -89,10 +89,7 @@ void ui_app_fonts_init(ui_app_fonts_t *fonts, const app_font_t *font)
 {
     uint32_t size;
     const uint8_t *data = app_font_data(font, &size);
-    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
-        ui_app_font_face_t *face = &fonts->faces[i];
-        *face = (ui_app_font_face_t){ .system = *ui_font_get(roles[i])->font };
-    }
+    memset(fonts, 0, sizeof(*fonts));
     if (size < 32u || memcmp(data, "TRFNT001", 8) != 0) return;
     uint32_t faces = le32(data + 16), table = le32(data + 20);
     if (faces > 4u || !fits(size, table, faces * 32u)) return;
@@ -118,17 +115,22 @@ void ui_app_fonts_init(ui_app_fonts_t *fonts, const app_font_t *font)
             .line_height = le16(item + 2),
             .base_line = (int16_t)le16(item + 4),
             .dsc = face,
-            .fallback = face->system.fallback,
+            .fallback = ui_font_get(roles[index])->font,
         };
-        face->system.fallback = &face->custom;
     }
+}
+
+const lv_font_t *ui_app_fonts_custom(const ui_app_fonts_t *fonts, uint32_t px)
+{
+    unsigned index = size_index(px);
+    const ui_app_font_face_t *face = fonts ? &fonts->faces[index] : NULL;
+    return face && sizes[index] == px && face->count ? &face->custom : NULL;
 }
 
 const lv_font_t *ui_app_fonts_get(const ui_app_fonts_t *fonts, uint32_t px)
 {
-    unsigned index = size_index(px);
-    const ui_app_font_face_t *face = fonts ? &fonts->faces[index] : NULL;
-    return face && face->count ? &face->system : ui_font_get(roles[index])->font;
+    const lv_font_t *custom = ui_app_fonts_custom(fonts, sizes[size_index(px)]);
+    return custom ? custom : ui_font_get(roles[size_index(px)])->font;
 }
 
 int32_t ui_app_font_measure(const app_font_t *font, const char *text,

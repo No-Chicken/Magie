@@ -13,7 +13,7 @@
  * session 保存快照、会话意图和输入队列，mgmt 保存确认和卸载状态，二者共用短锁。
  * install 的授权和包写入只在 worker 串行执行；断连从传输线程以原子 epoch 通知。
  * 持锁期间不访问 Flash、不执行 guest、不投递 UI 事件。 */
-enum { CMD_MGMT = 1, CMD_BEGIN, CMD_WRITE, CMD_FINISH, CMD_ABORT, CMD_LAUNCH, CMD_TOUCH, CMD_UNINSTALL, CMD_COVER_LOAD, CMD_MOBILE_RESPONSE, CMD_MOTION_OVERRIDE };
+enum { CMD_MGMT = 1, CMD_BEGIN, CMD_WRITE, CMD_FINISH, CMD_ABORT, CMD_LAUNCH, CMD_TOUCH, CMD_UNINSTALL, CMD_COVER_LOAD, CMD_MOBILE_RESPONSE, CMD_MOTION_OVERRIDE, CMD_TITLE_FONT_LOAD };
 struct svc_apps_cover {
     atomic_uint refs;atomic_bool ready;
     tinyrt_package_id_t app;
@@ -27,7 +27,10 @@ typedef struct request {
     uint32_t kind, epoch, session, length;
     int32_t x, y;
     uint8_t opcode;
-    svc_apps_cover_t *cover;
+    union {
+        svc_apps_cover_t *cover;
+        svc_apps_title_font_t *title_font;
+    };
     tinyrt_status_t result;
     uint16_t reply_length;
     uint8_t reply[254];
@@ -88,6 +91,9 @@ tinyrt_status_t svc_apps_management_owner(svc_apps_request_t *r);
 void svc_apps_cover_cache_invalidate(const tinyrt_package_id_t *id);
 
 void svc_apps_cover_load_owner(svc_apps_cover_t *c);
+
+tinyrt_status_t svc_apps_font_read_owner(const tinyrt_package_id_t *id,struct app_font **out);
+void svc_apps_title_font_load_owner(svc_apps_title_font_t *request);
 
 void svc_apps_release(svc_apps_request_t *r);
 

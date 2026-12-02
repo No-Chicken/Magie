@@ -50,7 +50,7 @@ void test_apps_mobile_dialog(void)
     CHECK(ui_apps_mobile_dialog_active());CHECK(text(lv_layer_top(),_(LV_I18N_APPS_REMOTE_DELETE)));
     CHECK(text(lv_layer_top(),"Flappy Bird"));
     lv_i18n_set_lang(LV_I18N_LANG_ZH);test_poll_ui();
-    CHECK(text(lv_layer_top(),"波浪模拟"));
+    CHECK(text(lv_layer_top(),"Flappy Bird")); /* Legacy package, no glyphs for the translated title. */
     lv_i18n_set_lang(LV_I18N_LANG_EN);test_poll_ui();
     CHECK(text(lv_layer_top(),"Flappy Bird"));
     test_dispatch_charger(true,true);CHECK(!strcmp(lv_lib_pm_current(),"apps"));

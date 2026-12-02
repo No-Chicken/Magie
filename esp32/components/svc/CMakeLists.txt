@@ -19,6 +19,7 @@ idf_component_register(
         "apps/svc_apps_session.c"
         "apps/svc_apps_mgmt.c"
         "apps/svc_apps_cover.c"
+        "apps/svc_apps_title_font.c"
         "apps/svc_apps_transport.c"
         "apps/svc_apps_receive.c"
         "apps/svc_apps_recovery.c"

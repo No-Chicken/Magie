@@ -8,6 +8,7 @@
 #include "ui_input.h"
 #include "ui_notify.h"
 #include "svc_apps.h"
+#include "app_font.h"
 #include "lv_lib_sheet.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@
 void simulator_apps_catalog_set(unsigned count);
 void simulator_apps_snapshot_unavailable(bool value);
 void simulator_apps_chinese_title_set(unsigned index,const char *title);
+void simulator_apps_title_font_set(const tinyrt_package_id_t *id, app_font_t *font);
 unsigned simulator_apps_launch_count(void);
 unsigned simulator_cover_live(void);
 void test_pointer_down(int x,int y);
@@ -22,6 +24,25 @@ void test_pointer_up(int x,int y);
 void test_round_snapshot(const char *path);
 void test_poll_ui(void);
 #define CHECK(v) do{if(!(v)){fprintf(stderr,"FAIL hall %d: %s\n",__LINE__,#v);exit(1);}}while(0)
+/* A 24px TRFNT001 with one-pixel glyphs and distinct advances. */
+static void set_fixture_title_font(void)
+{
+    static const uint32_t codepoints[] = {'A', 0x62df, 0x6a21, 0x6ce2, 0x6d6a};
+    enum { COUNT=5, UNICODE=64, GLYPHS=UNICODE+4*COUNT, BITMAP=GLYPHS+12*COUNT, SIZE=BITMAP+COUNT };
+    uint8_t *data;
+    app_font_t *font=app_font_alloc(SIZE,&data);CHECK(font);
+    memset(data,0,SIZE);memcpy(data,"TRFNT001",8);
+    data[8]=1;data[10]=4;data[12]=32;data[16]=1;data[20]=32;
+    data[32]=24;data[34]=28;data[36]=4;data[40]=COUNT;
+    data[44]=UNICODE;data[48]=GLYPHS;data[52]=BITMAP;data[56]=COUNT;
+    for(unsigned i=0;i<COUNT;i++){
+        data[UNICODE+i*4]=(uint8_t)codepoints[i];data[UNICODE+i*4+1]=(uint8_t)(codepoints[i]>>8);
+        uint8_t *glyph=&data[GLYPHS+i*12];
+        glyph[0]=BITMAP+i;glyph[4]=10*16;glyph[6]=glyph[7]=1;data[BITMAP+i]=0xf0;
+    }
+    tinyrt_package_id_t id={.app_id="test.fixture.second",.version=1};
+    simulator_apps_title_font_set(&id,font);app_font_release(font);
+}
 static void advance(unsigned ms){for(unsigned i=0;i<ms;i+=10){lv_tick_inc(10);lv_timer_handler();}}
 static bool has_handle(lv_obj_t *obj){
     if(lv_obj_has_flag(obj,LV_OBJ_FLAG_HIDDEN))return false;
@@ -73,6 +94,7 @@ void test_apps_hall_initial_catalog(void){
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_lib_pm_init();lv_lib_pm_register(&ui_page_home);lv_lib_pm_register(&ui_page_apps_list);
     simulator_apps_catalog_set(2);
+    set_fixture_title_font();
     ui_menu_apps_focus("test.fixture.second");
     simulator_apps_snapshot_unavailable(true);
     CHECK(test_goto_without_animation("apps")==ESP_OK);advance(120);
@@ -84,6 +106,13 @@ void test_apps_hall_initial_catalog(void){
     CHECK(center_pixel(center)==lv_color_to_u16(lv_color_white()));
     simulator_apps_snapshot_unavailable(false);advance(120);
     CHECK(visible_label(root,"Test App 02") && visible_label(root,_(LV_I18N_ASSET_DELETE)));
+    simulator_apps_chinese_title_set(1,"波浪模拟");advance(120);
+    lv_obj_t *label=visible_label(root,"波浪模拟");CHECK(label);
+    const lv_font_t *face=lv_obj_get_style_text_font(label,0);
+    lv_font_glyph_dsc_t g;
+    CHECK(lv_font_get_glyph_dsc(face,&g,'A',0) && g.resolved_font==face && g.adv_w==10);
+    CHECK(lv_font_get_glyph_dsc(face,&g,'Z',0) && g.resolved_font!=face);
+    simulator_apps_title_font_set(NULL,NULL);
     CHECK(center_pixel(center)==lv_color_to_u16(lv_color_hex(0xd0d5dc))); /* Synthetic cover centre. */
     CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);
     ui_menu_apps_focus(NULL);
@@ -168,7 +197,7 @@ void test_apps_hall_carousel(void){
     test_round_snapshot("build/ui_tests/hall_round.bmp");
     for(unsigned n=0;n<4;n++){
         simulator_apps_catalog_set(n?6:1);
-        if(n==1)simulator_apps_chinese_title_set(1,"波浪模拟");
+        if(n==1){simulator_apps_chinese_title_set(1,"波浪模拟");set_fixture_title_font();}
         advance(300);
         test_pointer_down(350,220);advance(30);
         test_pointer_down(260,220);advance(30);check(root);
@@ -177,6 +206,7 @@ void test_apps_hall_carousel(void){
         CHECK(hall_root(lv_screen_active())==root && lv_obj_get_x(root)==0 && lv_obj_get_y(root)==0);
         if(n==1) {
             CHECK(visible_label(root,"波浪模拟"));
+            simulator_apps_title_font_set(NULL,NULL);
             lv_i18n_set_lang(LV_I18N_LANG_JA);
             lv_lib_pm_notify(UI_NOTIFY_LANG_CHANGED,NULL);
             CHECK(visible_label(root,"Test App 02")); /* Missing Japanese slot uses the header title. */

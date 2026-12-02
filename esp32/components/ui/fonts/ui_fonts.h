@@ -6,8 +6,6 @@
 extern "C" {
 #endif
 
-LV_FONT_DECLARE(font_app_titles_28);
-
 typedef enum {
     UI_FONT_ROLE_TITLE = 0,   
     UI_FONT_ROLE_BODY,

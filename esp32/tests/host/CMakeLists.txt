@@ -215,6 +215,7 @@ add_executable(ui_tests
     ${UI}/common/ui_modal.c
     ${UI}/common/ui_helpers.c
     ${UI}/common/ui_apps_mobile_dialog.c
+    ${UI}/common/ui_app_title.c
     ${UI}/ui_input.c
     ${UI}/common/ui_language.c
     ${UI}/common/lv_i18n.c
@@ -222,7 +223,6 @@ add_executable(ui_tests
     ${UI}/fonts/font_cjk_18.c
     ${UI}/fonts/font_cjk_24.c
     ${UI}/fonts/font_cjk_28.c
-    ${UI}/fonts/font_app_titles_28.c
     ${UI}/fonts/ui_font_settings28.c
     ${UI}/fonts/ui_font_settings48.c
     ${UI}/fonts/ui_font_settings60.c

@@ -122,6 +122,10 @@ void *svc_apps_worker(void *unused) {
                     break;
                 case CMD_COVER_LOAD:
                     svc_apps_cover_load_owner(r->cover);break;
+                case CMD_TITLE_FONT_LOAD:
+                    svc_apps_title_font_load_owner(r->title_font);
+                    svc_apps_title_font_release(r->title_font);
+                    break;
                 case CMD_MOBILE_RESPONSE:
                     e=svc_apps_mobile_respond_owner(r);break;
                 default:

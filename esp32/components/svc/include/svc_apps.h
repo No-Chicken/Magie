@@ -126,6 +126,14 @@ svc_apps_cover_t *svc_apps_cover_request(const tinyrt_package_id_t *,uint16_t ed
 esp_err_t svc_apps_cover_status_get(const svc_apps_cover_t *,svc_apps_cover_status_t *);
 void svc_apps_cover_release(svc_apps_cover_t *);
 
+/* UI requests the installed identity's verified TRFNT001 on the app worker.
+ * A completed request may have no font. The pointer is borrowed until release;
+ * separate requests can outlive a page, an app session or a package update. */
+typedef struct svc_apps_title_font svc_apps_title_font_t;
+svc_apps_title_font_t *svc_apps_title_font_request(const tinyrt_package_id_t *);
+esp_err_t svc_apps_title_font_status_get(const svc_apps_title_font_t *,bool *pending,const struct app_font **font);
+void svc_apps_title_font_release(svc_apps_title_font_t *);
+
 typedef enum {SVC_APPS_MOBILE_DELETE=1,SVC_APPS_MOBILE_INSTALL=2} svc_apps_mobile_kind_t;
 typedef enum {
     SVC_APPS_MOBILE_NONE=0,SVC_APPS_MOBILE_WAITING=1,

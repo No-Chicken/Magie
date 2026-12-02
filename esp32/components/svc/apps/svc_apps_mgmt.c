@@ -179,24 +179,30 @@ static tinyrt_status_t svc_apps_mobile_begin_owner(svc_apps_request_t *r,svc_app
     if(!sec.connected||!sec.authenticated||!sec.bonded||svc_apps_install_phase() == SVC_APPS_INSTALL_RECEIVING)return TINYRT_BUSY;
     if(kind==SVC_APPS_MOBILE_INSTALL&&!svc_apps_management_owns_ble()&&!svc_apps_receive_remote_only())return TINYRT_BUSY;
     if(kind==SVC_APPS_MOBILE_DELETE&&!svc_apps_management_owns_ble()&&!svc_apps_owns_ble())return TINYRT_BUSY;
+    /* PREPARE precedes DATA. A new package has only its app_id; use catalog
+     * titles only when the complete installed identity matches the request. */
     char title[64];snprintf(title,sizeof(title),"%s",id->app_id);
     char localized_titles[3][64] = {0};
-    if(kind==SVC_APPS_MOBILE_DELETE) {
-        tinyrt_app_info_t app;tinyrt_status_t e=tinyrt_manager_query(svc_apps_manager,id,&app);if(e!=TINYRT_OK)return e;
-        tinyrt_package_metadata_t *items=calloc(TINYRT_STORE_MAX_APPS,sizeof(*items));if(!items)return TINYRT_NO_MEMORY;
-        uint32_t count=0;e=tinyrt_manager_list(svc_apps_manager,items,&count);
-        if(e==TINYRT_OK)for(uint32_t i=0;i<count;i++) {
+    tinyrt_app_info_t app;
+    tinyrt_status_t present = tinyrt_manager_query(svc_apps_manager,id,&app);
+    if (kind==SVC_APPS_MOBILE_DELETE && present!=TINYRT_OK) return present;
+    if (present==TINYRT_OK) {
+        tinyrt_package_metadata_t *items=calloc(TINYRT_STORE_MAX_APPS,sizeof(*items));
+        if(!items)return TINYRT_NO_MEMORY;
+        uint32_t count=0;
+        tinyrt_status_t result=tinyrt_manager_list(svc_apps_manager,items,&count);
+        if(result==TINYRT_OK)for(uint32_t i=0;i<count;i++) {
             if(memcmp(&items[i].app.id,id,sizeof(*id))) continue;
             memcpy(title,items[i].title,sizeof(title));
             memcpy(localized_titles,items[i].localized_titles,sizeof(localized_titles));
             break;
         }
-        free(items);if(e!=TINYRT_OK)return e;
+        free(items);if(result!=TINYRT_OK)return result;
     }
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
     tinyrt_status_t e=r->epoch!=atomic_load(&svc_apps_disconnect_epoch)?TINYRT_BUSY:
         svc_apps_mobile_begin(&svc_apps_mobile_policy,kind,id,bytes,title,r->epoch,(uint32_t)(esp_timer_get_time()/1000));
-    if (e == TINYRT_OK && kind == SVC_APPS_MOBILE_DELETE)
+    if (e == TINYRT_OK)
         memcpy(svc_apps_mobile_policy.request.localized_titles, localized_titles, sizeof(localized_titles));
     if (e == TINYRT_OK && kind == SVC_APPS_MOBILE_INSTALL && r->opcode == 0x20) {
         svc_apps_mobile_policy.request.permissions_known = true;

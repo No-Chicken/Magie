@@ -219,6 +219,14 @@ void app_frame_scratch_free(void *pixels) { free(pixels); }
 #define SIMULATOR_COVER_APP_ID "puff"
 #include "simulator_app_covers.h"
 
+/* The metadata-only simulator catalog has no installed package bytes. */
+svc_apps_title_font_t *svc_apps_title_font_request(const tinyrt_package_id_t *id)
+{ (void)id; return NULL; }
+esp_err_t svc_apps_title_font_status_get(const svc_apps_title_font_t *request, bool *pending,
+                                         const struct app_font **font)
+{ (void)request; (void)pending; (void)font; return ESP_ERR_INVALID_ARG; }
+void svc_apps_title_font_release(svc_apps_title_font_t *request) { (void)request; }
+
 bool svc_apps_user_key_owned(void){return false;}
 
 /* 版本号来自当前源码，构建标识属于桌面仿真。 */
