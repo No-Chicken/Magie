@@ -232,6 +232,8 @@ void simulator_apps_chinese_title_set(unsigned index, const char *title) {
 }
 static app_font_t *fixture_font;
 static tinyrt_package_id_t fixture_font_id;
+static bool fixture_font_pending;
+void simulator_apps_title_font_pending(bool pending) { fixture_font_pending = pending; }
 struct svc_apps_title_font { app_font_t *font; };
 void simulator_apps_title_font_set(const tinyrt_package_id_t *id, app_font_t *font)
 {
@@ -253,7 +255,7 @@ esp_err_t svc_apps_title_font_status_get(const svc_apps_title_font_t *request,bo
                                         const struct app_font **font)
 {
     if(!request || !pending || !font)return ESP_ERR_INVALID_ARG;
-    *pending=false;*font=request->font;return ESP_OK;
+    *pending=fixture_font_pending;*font=*pending ? NULL : request->font;return ESP_OK;
 }
 void svc_apps_title_font_release(svc_apps_title_font_t *request)
 {

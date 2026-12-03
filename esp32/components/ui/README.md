@@ -108,6 +108,8 @@ typedef struct {
 
 ### `ui_fonts` — 字体角色
 
+切换应用时立即异步读取包内标题字体。如果系统字库已经覆盖当前译名，可先绘制该译名。需要包内字形时，等待读取结果后再显示；仅在最终缺字时回退到默认名或应用 ID。
+
 `ui_font_get(role)` 查 `{font, line_space}`，四语共用 Noto Sans Medium 字体子集。五个字号均保留可打印 ASCII 与 `i18n/strings.csv` 的全部中日韩文字，4bpp 位图使用 LVGL 无损压缩。改动中日韩文字后，用 `tools/codegen/generate_ui_fonts.ps1` 同批生成 18/24/28/36/48 字号。新增 role 时，在 `ui_fonts.h` 加枚举并补齐 `ui_fonts.c` 的字体与行距。
 
 TinyRT 轻应用的名称、译名和界面用字由作者随应用包分发，固件不为应用收字。包内每个字号以（字体编号, 字号）标识并只存自己用到的字，`ui_app_fonts_get` 按应用请求精确匹配，没有时用最接近的系统字号。大厅和安装确认页直接绘制包内默认字体的 28 px 字号，只借用系统 28 px 的行高和基线，与「添加应用」对齐，不做缩放。更新标题、译名、字号或字体时，重打该应用的包即可。系统菜单、按钮和提示语仍从固件的 `i18n/strings.csv` 收字。[SDK 打包说明](../../tinyrt-sdk/README.md)

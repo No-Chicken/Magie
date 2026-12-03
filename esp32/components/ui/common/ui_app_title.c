@@ -31,9 +31,14 @@ static bool covers_title(const lv_font_t *font, const char *text)
 }
 
 static void display(lv_obj_t *label, const lv_font_t *font, const char *title,
-                    const char *fallback, const char *app_id, const char *suffix)
+                    const char *fallback, const char *app_id, const char *suffix, bool font_pending)
 {
     if (fallback && *fallback && !covers_title(font, title)) {
+        /* 包字体仍在读取时，等目标语言的字形就绪再显示标题。 */
+        if (font_pending) {
+            lv_label_set_text(label, "");
+            return;
+        }
         title = !app_id || covers_title(font, fallback) ? fallback : app_id;
     }
     lv_obj_set_style_text_font(label, font, 0);
@@ -55,7 +60,8 @@ static void display_binding(title_binding_t *binding)
         binding->title_font.fallback = system;
         font = &binding->title_font;
     }
-    display(binding->label, font, binding->title, binding->fallback, binding->id.app_id, binding->suffix);
+    display(binding->label, font, binding->title, binding->fallback, binding->id.app_id,
+            binding->suffix, binding->timer != NULL);
 }
 
 static void release_binding(title_binding_t *binding)
@@ -80,9 +86,8 @@ static title_binding_t *binding_for(lv_obj_t *label)
     return NULL;
 }
 
-static void font_ready(lv_timer_t *timer)
+static void poll_font(title_binding_t *binding)
 {
-    title_binding_t *binding = lv_timer_get_user_data(timer);
     if (!binding->request)
         binding->request = svc_apps_title_font_request(&binding->id);
     if (!binding->request && ++binding->retries < 4) return;
@@ -94,9 +99,15 @@ static void font_ready(lv_timer_t *timer)
             if (font) ui_app_fonts_init(&binding->fonts, font);
         }
     }
+    lv_timer_delete(binding->timer);
     binding->timer = NULL;
-    lv_timer_delete(timer);
-    display_binding(binding);
+}
+
+static void font_ready(lv_timer_t *timer)
+{
+    title_binding_t *binding = lv_timer_get_user_data(timer);
+    poll_font(binding);
+    if (!binding->timer) display_binding(binding);
 }
 
 void ui_app_title_set(lv_obj_t *label, const tinyrt_package_id_t *id,
@@ -119,12 +130,13 @@ void ui_app_title_set(lv_obj_t *label, const tinyrt_package_id_t *id,
         if (binding) {
             binding->label = label;
             binding->id = *id;
-            binding->timer = lv_timer_create(font_ready, 40, binding);
+            binding->timer = lv_timer_create(font_ready, LV_DEF_REFR_PERIOD, binding);
+            if (binding->timer) poll_font(binding);
         }
     }
     ui_apply_font(label, role);
     if (!binding) {
-        display(label, ui_font_get(role)->font, title, fallback, id ? id->app_id : NULL, suffix);
+        display(label, ui_font_get(role)->font, title, fallback, id ? id->app_id : NULL, suffix, false);
         return;
     }
     snprintf(binding->title, sizeof(binding->title), "%s", title);

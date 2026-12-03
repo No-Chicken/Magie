@@ -18,6 +18,7 @@ void simulator_apps_catalog_set(unsigned count);
 void simulator_apps_snapshot_unavailable(bool value);
 void simulator_apps_chinese_title_set(unsigned index,const char *title);
 void simulator_apps_title_font_set(const tinyrt_package_id_t *id, app_font_t *font);
+void simulator_apps_title_font_pending(bool pending);
 unsigned simulator_apps_launch_count(void);
 unsigned simulator_cover_live(void);
 void test_pointer_down(int x,int y);
@@ -98,7 +99,9 @@ void test_apps_hall_initial_catalog(void){
     lv_i18n_init(LV_I18N_LANG_ZH);
     lv_lib_pm_init();lv_lib_pm_register(&ui_page_home);lv_lib_pm_register(&ui_page_apps_list);
     simulator_apps_catalog_set(2);
+    simulator_apps_chinese_title_set(1,"波浪模拟");
     set_fixture_title_font();
+    simulator_apps_title_font_pending(true);
     ui_menu_apps_focus("test.fixture.second");
     simulator_apps_snapshot_unavailable(true);
     CHECK(test_goto_without_animation("apps")==ESP_OK);advance(120);
@@ -109,8 +112,18 @@ void test_apps_hall_initial_catalog(void){
     CHECK(!lv_obj_has_flag(center,LV_OBJ_FLAG_HIDDEN) && visible_label(root,_(LV_I18N_APPS_ADD)));
     CHECK(center_pixel(center)==lv_color_to_u16(lv_color_white()));
     simulator_apps_snapshot_unavailable(false);advance(120);
-    CHECK(visible_label(root,"Test App 02") && visible_label(root,_(LV_I18N_ASSET_DELETE)));
-    simulator_apps_chinese_title_set(1,"波浪模拟");advance(120);
+    CHECK(visible_label(root,_(LV_I18N_ASSET_DELETE)) && !visible_label(root,"Test App 02"));
+    /* Leave this card during a slow font read, then select it again. */
+    test_pointer_down(130,220);advance(30);test_pointer_down(350,220);advance(30);
+    test_pointer_up(350,220);advance(300);
+    CHECK(visible_label(root,"Flappy Bird")); /* A legacy package has only its default title. */
+    simulator_apps_title_font_pending(false);advance(80);
+    CHECK(visible_label(root,"Flappy Bird") && !visible_label(root,"波浪模拟"));
+    simulator_apps_title_font_pending(true);
+    test_pointer_down(350,220);advance(30);test_pointer_down(130,220);advance(30);
+    test_pointer_up(130,220);advance(300);
+    CHECK(!visible_label(root,"Test App 02") && !visible_label(root,"Flappy Bird"));
+    simulator_apps_title_font_pending(false);advance(80);
     lv_obj_t *label=visible_label(root,"波浪模拟");CHECK(label);
     const lv_font_t *face=lv_obj_get_style_text_font(label,0);
     lv_font_glyph_dsc_t g;
@@ -127,6 +140,8 @@ void test_apps_hall_initial_catalog(void){
     CHECK(lv_font_get_glyph_dsc(menu_font,&system_g,'Z',0) && g.adv_w==system_g.adv_w &&
           g.box_w==system_g.box_w && g.box_h==system_g.box_h && g.ofs_y==system_g.ofs_y);
     simulator_apps_title_font_set(NULL,NULL);
+    simulator_apps_chinese_title_set(1,"龘");advance(120);
+    CHECK(visible_label(root,"Test App 02")); /* Neither font covers this translation. */
     CHECK(center_pixel(center)==lv_color_to_u16(lv_color_hex(0xd0d5dc))); /* Synthetic cover centre. */
     CHECK(test_goto_without_animation("home")==ESP_OK);advance(300);
     ui_menu_apps_focus(NULL);
