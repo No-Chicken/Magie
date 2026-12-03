@@ -191,9 +191,13 @@ static void run_udp(sock_conn_t *c)
         dgram_t *d = queue_pop(&c->out);
         pthread_mutex_unlock(&lock);
         if (d) {
-            bool sent = send(fd, d->data, d->length, 0) == (int)d->length;
+            uint32_t length = d->length;
+            int sent = send(fd, d->data, length, 0);
+            int error = errno;
             free(d);
-            if (!sent) break;
+            /* Wi-Fi 发送缓冲满时 lwIP 返回 ENOMEM 等：数据报语义下丢掉这一个，连接保持。 */
+            if (sent < 0 && (error == ENOMEM || error == ENOBUFS || error == EAGAIN || error == EWOULDBLOCK)) continue;
+            if (sent != (int)length) break;
             continue;
         }
         int r = recv(fd, c->io, sizeof(c->io), 0);
