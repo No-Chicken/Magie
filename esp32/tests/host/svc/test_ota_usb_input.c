@@ -1,6 +1,9 @@
 /* 真实 svc_ota_usb.c + svc_ota_wire.c + svc_usb_input.c（发布版接收路径）：
+ * 0. 按需启动：只插充电器不建驱动和任务；连电脑后用小栈任务；输入结束、接收页关闭后任务退出、驱动卸载；
  * 1. 排队的输入帧只跟 ACC 应答走，传输请求的应答与没有输入会话时逐字节相同；
  * 2. 输入期拒收 START，并在 BYE、350 ms 无帧、应用退出后立即解除。 */
+#include <setjmp.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,21 +28,45 @@ static uint8_t out[8192];
 static size_t out_used;
 static unsigned begins, aborts;
 
-/* 平台替身 */
+/* 平台替身。接收任务由 run_task 单步驱动：读 USB 时让出（还锁后跳回），vTaskDelete 表示任务退出。 */
+static SemaphoreHandle_t held;
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return calloc(1, sizeof(bool)); }
 BaseType_t xSemaphoreTake(SemaphoreHandle_t lock, TickType_t wait) {
-    (void)wait; CHECK(!*(bool *)lock); *(bool *)lock = true; return pdTRUE;
+    (void)wait; CHECK(!*(bool *)lock); *(bool *)lock = true; held = lock; return pdTRUE;
 }
 BaseType_t xSemaphoreGive(SemaphoreHandle_t lock) {
-    CHECK(*(bool *)lock); *(bool *)lock = false; return pdTRUE;
+    CHECK(*(bool *)lock); *(bool *)lock = false; if (held == lock) held = NULL; return pdTRUE;
 }
 void vSemaphoreDelete(SemaphoreHandle_t lock) { free(lock); }
+typedef struct { unsigned stack; bool alive; } fake_task_t;
+static fake_task_t tasks[16];
+static unsigned task_count;
+static int current = -1;
+static void (*task_fn)(void *);
+static jmp_buf task_jump;
 BaseType_t xTaskCreate(void (*fn)(void *), const char *name, unsigned stack, void *arg, unsigned prio, void *handle) {
-    (void)fn; (void)name; (void)stack; (void)arg; (void)prio; *(TaskHandle_t *)handle = (TaskHandle_t)1; return pdPASS;
+    (void)name; (void)arg; (void)prio; CHECK(task_count < 16);
+    tasks[task_count] = (fake_task_t){stack, true}; task_fn = fn;
+    *(TaskHandle_t *)handle = (TaskHandle_t)(uintptr_t)(++task_count); return pdPASS;
 }
-BaseType_t xTaskNotifyGive(TaskHandle_t task) { (void)task; return pdPASS; }
-uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait) { (void)clear; (void)wait; return 0; }
+TaskHandle_t xTaskGetCurrentTaskHandle(void) { CHECK(current >= 0); return (TaskHandle_t)(uintptr_t)(current + 1); }
+void vTaskDelete(TaskHandle_t task) { CHECK(!task && current >= 0 && !held); tasks[current].alive = false; longjmp(task_jump, 2); }
 void vTaskDelay(unsigned ticks) { (void)ticks; }
+/* 1 = 任务还在读 USB，2 = 任务已退出。 */
+static int run_task(unsigned i) {
+    CHECK(i < task_count && tasks[i].alive);
+    current = (int)i;
+    int r = setjmp(task_jump);
+    if (!r) task_fn(NULL);
+    current = -1;
+    return r;
+}
+static unsigned alive_tasks(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < task_count; ++i) n += tasks[i].alive;
+    return n;
+}
+static void run_all(void) { for (unsigned i = 0; i < task_count; ++i) if (tasks[i].alive) (void)run_task(i); }
 int64_t esp_timer_get_time(void) { return now; }
 uint32_t esp_rom_crc32_le(uint32_t crc, const uint8_t *data, uint32_t length) {
     crc = ~crc;
@@ -49,15 +76,24 @@ uint32_t esp_rom_crc32_le(uint32_t crc, const uint8_t *data, uint32_t length) {
     }
     return ~crc;
 }
-static bool installed;
-esp_err_t usb_serial_jtag_driver_install(usb_serial_jtag_driver_config_t *c) { (void)c; installed = true; return ESP_OK; }
+static bool installed, sof = true;
+static unsigned installs, uninstalls;
+esp_err_t usb_serial_jtag_driver_install(usb_serial_jtag_driver_config_t *c) {
+    CHECK(!installed && c->rx_buffer_size == 4096); installed = true; ++installs; return ESP_OK;
+}
+esp_err_t usb_serial_jtag_driver_uninstall(void) { CHECK(installed); installed = false; ++uninstalls; return ESP_OK; }
 bool usb_serial_jtag_is_driver_installed(void) { return installed; }
-int usb_serial_jtag_read_bytes(void *b, uint32_t n, TickType_t t) { (void)b; (void)n; (void)t; return 0; }
+int usb_serial_jtag_read_bytes(void *b, uint32_t n, TickType_t t) {
+    (void)b; (void)n; (void)t;
+    CHECK(current >= 0 && held && installed);
+    *(bool *)held = false; held = NULL;
+    longjmp(task_jump, 1);
+}
 int usb_serial_jtag_write_bytes(const void *src, size_t size, TickType_t ticks) {
     (void)ticks; CHECK(out_used + size <= sizeof(out));
     memcpy(out + out_used, src, size); out_used += size; return (int)size;
 }
-bool usb_serial_jtag_is_connected(void) { return true; }
+bool usb_serial_jtag_is_connected(void) { return sof; }
 void usb_serial_jtag_vfs_use_driver(void) {}
 
 /* 传输与应用替身：START 只在开头和输入期结束后被受理。 */
@@ -142,8 +178,52 @@ static uint32_t start_status(uint32_t seq) {
     return get32(r + 14);
 }
 
+static void poll_for(int64_t ms) {
+    for (int64_t i = 0; i < ms; i += 50) { now += 50000; svc_usb_input_poll(); }
+}
+
 int main(void) {
     CHECK(svc_usb_input_init() == ESP_OK);
+    uint8_t types[16];
+    unsigned count;
+
+    /* 0a. 应用运行、只插充电器（没有 SOF）：不装驱动、不建任务。 */
+    sof = false;
+    svc_usb_input_session(true);
+    poll_for(2000);
+    CHECK(!installed && task_count == 0);
+    /* 0b. 应用里接上电脑：100 ms 内装驱动、建 4 KiB 小栈任务，马上能握手输入。 */
+    sof = true;
+    poll_for(100);
+    CHECK(installed && task_count == 1 && tasks[0].stack == 4096 && run_task(0) == 1);
+    advance(20);
+    handshake();
+    /* SOF 短暂丢失不打断会话；持续断开 1 s 才结束输入模式，任务退出并卸载驱动。 */
+    sof = false;
+    poll_for(500);
+    sof = true;
+    poll_for(100);
+    CHECK(svc_usb_input_active() && installed);
+    sof = false;
+    poll_for(1100);
+    CHECK(!svc_usb_input_active() && run_task(0) == 2 && !installed && uninstalls == 1 && alive_tasks() == 0);
+    /* 0c. 重新接上；应用退出后同样归还。 */
+    sof = true;
+    poll_for(100);
+    CHECK(installed && task_count == 2 && tasks[1].stack == 4096);
+    svc_usb_input_session(false);
+    CHECK(run_task(1) == 2 && !installed && uninstalls == 2);
+    /* 0d. 接收页：12 KiB 栈；关闭后任务退出、驱动卸载（以前常驻）。 */
+    CHECK(svc_ota_usb_start() == ESP_OK && installed && task_count == 3 && tasks[2].stack == 12288);
+    CHECK(svc_ota_usb_stop() == ESP_OK && run_task(2) == 2 && !installed && uninstalls == 3);
+    /* 0e. 输入模式的小栈任务在接收页打开时让位给大栈任务，驱动不中断。 */
+    svc_usb_input_session(true);
+    CHECK(installed && task_count == 4 && tasks[3].stack == 4096);
+    CHECK(svc_ota_usb_start() == ESP_OK && task_count == 5 && tasks[4].stack == 12288);
+    CHECK(run_task(3) == 2 && run_task(4) == 1 && installed && uninstalls == 3);
+    CHECK(svc_ota_usb_stop() == ESP_OK && run_task(4) == 1);
+    svc_usb_input_session(false);
+    CHECK(run_task(4) == 2 && !installed && alive_tasks() == 0);
 
     /* 基线：只开接收页、没有输入会话时 QUERY / STATUS / INFO 的应答字节。 */
     uint8_t q0[64], s0[64], i0[300], q1[64], s1[64], i1[300], drop[64];
@@ -154,8 +234,6 @@ int main(void) {
     size_t ni0 = exchange(OTA_INFO, 9, NULL, 0, i0, sizeof(i0));
     CHECK(nq0 == 34 && ns0 == 34 && ni0 > 18);
     /* 没有前台应用：ACC 有应答但只是 INVALID_STATE，不带帧。 */
-    uint8_t types[16];
-    unsigned count;
     CHECK(acc(NULL, 0, types, &count) == ESP_ERR_INVALID_STATE && count == 0);
     CHECK(svc_ota_usb_stop() == ESP_OK);
 
@@ -207,6 +285,8 @@ int main(void) {
     CHECK(nq1 == nq0 && !memcmp(q1, q0, nq0));
     CHECK(svc_ota_usb_stop() == ESP_OK);
     CHECK(exchange(OTA_QUERY, 7, NULL, 0, drop, sizeof(drop)) == 0);
-    puts("PASS transfer replies unchanged with queued input frames; input refusal ends on timeout, BYE and app exit");
+    run_all();
+    CHECK(alive_tasks() == 0 && !installed);
+    puts("PASS on-demand USB driver and task; transfer replies unchanged with queued input frames; input refusal ends on timeout, BYE and app exit");
     return 0;
 }

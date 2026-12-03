@@ -33,6 +33,8 @@ int64_t esp_timer_get_time(void) { return now; }
 
 /* svc_ota_usb 持接收锁回调 listen；这里直接转发。 */
 esp_err_t svc_ota_usb_input(bool on) { ++listen_calls; svc_usb_input_listen(on); return ESP_OK; }
+static bool sof = true;
+bool usb_serial_jtag_is_connected(void) { return sof; }
 void svc_accessory_on_gamepad(void *ctx, const acc_gamepad_t *pad, bool connected) {
     (void)ctx; last_pad = *pad; last_connected = connected; ++pads;
 }
@@ -109,7 +111,13 @@ int main(void) {
                                                    .label_len = 3, .label = "Key"}) == 0);
     acc_focus_meta_t focus = {.rev = 7, .state = 1, .max = 32, .hint_len = 4, .hint = "SSID"};
     CHECK(svc_usb_input_focus(&focus, (const uint8_t *)"lab", 3, 3) == -2);
+    /* 只插充电器（没有 SOF）不进输入模式；连上电脑后下一次轮询进入。 */
+    sof = false;
     svc_usb_input_session(true);
+    now += 100000; svc_usb_input_poll();
+    CHECK(listen_calls == 0);
+    sof = true;
+    now += 100000; svc_usb_input_poll();
     CHECK(listen_calls == 1);
 
     /* 长度越界整帧拒收。 */

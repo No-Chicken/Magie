@@ -17,7 +17,10 @@ Interactive lines:
     /cancel                      CANCEL the focused box
     /quit or EOF                 release, BYE, exit
 
-The badge answers ACC only while an app is running. Each request gets one reply that carries the
+The badge answers ACC only while an app is running and the cable is connected to a computer (USB
+SOF seen). It starts the receiver on demand within about 100 ms of either becoming true, so the
+first HELLOs may go unanswered; --demo prints how long the handshake took. Each request gets one
+reply that carries the
 badge's queued frames (WELCOME, TEXT_ACK, TEXT_PROMPT, TEXT_FOCUS, TEXT_SET, EDIT_ACK, HOST_STATE).
 Like pogo, the session needs a frame at least every 100 ms (gamepad state or NOP) or the badge
 releases all buttons after 350 ms.
@@ -203,15 +206,21 @@ class Session:
             self.edit_acks[edit_id] = (rev, status)
 
     def handshake(self, timeout=3.0):
+        """Retries HELLO until WELCOME; returns the seconds it took."""
         hello = proto.hello_payload(caps=self.caps, name="usb_input.py",
                                     buttons_present=0x00FFFFFF, axes_present=0x3F)
-        deadline = time.monotonic() + timeout
+        start = time.monotonic()
         while not self.welcome:
-            if time.monotonic() > deadline:
-                raise TimeoutError("no WELCOME")
-            self.send(proto.MSG_HELLO, hello)
-            if not self.welcome:
-                time.sleep(HEARTBEAT)
+            try:
+                self.send(proto.MSG_HELLO, hello)
+            except TimeoutError:
+                pass  # receiver not started yet (app starting, cable just plugged in)
+            if self.welcome:
+                break
+            if time.monotonic() - start > timeout:
+                raise TimeoutError("no WELCOME: is an app running, and is this firmware new enough?")
+            time.sleep(HEARTBEAT)
+        return time.monotonic() - start
 
     def heartbeat(self):
         if self.caps & proto.CAP_GAMEPAD:
@@ -314,7 +323,8 @@ def main(argv=None):
     caps = proto.CAP_TEXT | proto.CAP_FOCUS | (0 if args.text_only else proto.CAP_GAMEPAD)
     session = Session(lambda on_frame: Link(port, on_frame), caps)
     try:
-        session.handshake()
+        took = session.handshake()
+        print(f"handshake {took * 1000:.0f} ms")
         if args.demo:
             demo(session)
             return 0

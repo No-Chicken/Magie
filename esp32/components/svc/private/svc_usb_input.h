@@ -22,9 +22,13 @@
 
 esp_err_t svc_usb_input_init(void);
 
-/* 应用 worker：前台应用开始 / 结束。开始时让 USB 接收任务进入输入模式；
- * 结束时松开全部按键、撤销字段并清空队列。 */
+/* 应用 worker：前台应用开始 / 结束。结束时松开全部按键、撤销字段并清空队列。
+ * 输入模式（USB 驱动、接收任务）只在应用运行且数据线连着电脑（收到 SOF）时打开：
+ * 只插充电器或用电池时不占内存。 */
 void svc_usb_input_session(bool active);
+/* 应用 worker 每轮调用：最多每 100 ms 查一次 SOF。连上立即打开输入模式，
+ * 持续断开 1 s 才关闭（SOF 检测会短暂误报）。 */
+void svc_usb_input_poll(void);
 
 /* svc_ota_usb 持接收锁调用。listen 打开或关闭输入模式。 */
 void svc_usb_input_listen(bool on);

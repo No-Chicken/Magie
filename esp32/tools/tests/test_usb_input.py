@@ -13,7 +13,8 @@ class FakeBadge:
     """EEOT ACC on a fake port: answers each request with queued badge frames,
     holding the newest reply until the next request like the S31 USB driver can."""
 
-    def __init__(self, hold=False, status=0):
+    def __init__(self, hold=False, status=0, deaf=0):
+        self.deaf = deaf  # requests ignored before the receiver starts
         self.queue = []
         self.out = bytearray()
         self.held = b""
@@ -44,6 +45,9 @@ class FakeBadge:
     def write(self, data):
         for kind, seq, payload in self.decoder.feed(data):
             assert kind == usb_input.ACC
+            if self.deaf:
+                self.deaf -= 1
+                continue
             if payload:
                 msg_type, _, body = proto.decode(payload)
                 self.got.append((msg_type, body))
@@ -105,6 +109,12 @@ class UsbInputTests(unittest.TestCase):
             self.assertIn((proto.MSG_INPUT_GAMEPAD, proto.gamepad_payload(1)), badge.got)
             s.bye()
             self.assertEqual(badge.got[-1], (proto.MSG_BYE, bytes([proto.BYE_NORMAL])))
+
+    def test_handshake_waits_for_on_demand_receiver(self):
+        badge = FakeBadge(deaf=12)
+        s, _ = session(badge)
+        self.assertGreater(s.handshake(), 0)
+        self.assertTrue(s.welcome)
 
     def test_no_foreground_app(self):
         s, _ = session(FakeBadge(status=0x103))

@@ -16,6 +16,7 @@
 #include "svc_accessory.h"
 #include "svc_apps_text.h"
 #include "svc_link.h"
+#include "svc_usb_input.h"
 #include "svc_power.h"
 #define IMU_EVENTS ((1u << 7) | (1u << 10) | (1u << 11))
 #include <math.h>
@@ -54,6 +55,7 @@ void *svc_apps_worker(void *unused) {
 #endif
     for (;;) {
         svc_link_poll();
+        svc_usb_input_poll();
         svc_apps_sync_epoch(&epoch);
         bool mobile_pending=svc_apps_mobile_poll(epoch,(uint32_t)(esp_timer_get_time()/1000));
         if (running->session && running->session != svc_apps_desired()) {

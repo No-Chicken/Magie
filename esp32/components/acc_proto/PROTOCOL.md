@@ -240,7 +240,8 @@ ATT MTU 至少为 67。一次写入或通知直接承载一帧 6..64 字节的�
 
 - status：0 成功；`0x103`（INVALID_STATE）表示没有前台应用；`0x104`（INVALID_SIZE）表示内帧长度越界。pending 是应答之后仍在排队的帧数，大于 0 时主机应立即再发一个空请求取走。
 - EEOT 保持一问一答：吧唧不主动写 USB，WELCOME、TEXT_ACK、TEXT_PROMPT、TEXT_FOCUS、TEXT_SET、EDIT_ACK 和 HOST_STATE 都排进出站队列（1.5 KiB），**只由 ACC（type 11）的应答捎带**。QUERY、START、DATA、FINISH、CANCEL、STATUS、INFO、ERASE、MANAGEMENT、RESULT_ACK 的应答与没有输入会话时逐字节相同。新会话握手时丢弃旧会话没取走的帧，离开 ACTIVE 时清空队列。
-- **何时应答**：只在前台应用运行期间。没有应用时 USB 不在读（发布版）或不应答 ACC（接收页打开时回 INVALID_STATE）。应用运行期间，ACC 以外的 EEOT 请求一律不应答，与接收页没打开时相同，网页和 APP 的升级判断不变。
+- **何时应答**：前台应用运行，**并且**数据线连着电脑（收到 USB SOF）时。只插充电器或用电池时不进入输入模式。没有应用时 USB 不在读（发布版）或不应答 ACC（接收页打开时回 INVALID_STATE）。应用运行期间，ACC 以外的 EEOT 请求一律不应答，与接收页没打开时相同，网页和 APP 的升级判断不变。
+- **按需占用内存**（发布版）：USB 驱动和接收任务只在需要时建立。应用运行中接上电脑，约 100 ms 内（应用每帧轮询，最慢一个应用节拍）装驱动并建 4 KiB 栈的接收任务，接收缓冲用 82 字节静态区；主机在这之前发的 HELLO 没有应答，重发即可。SOF 持续消失 1 s、应用退出时结束输入模式。输入模式和接收页都关闭后，接收任务自行退出并卸载驱动。接收页照旧用 12 KiB 栈和 32 KiB 缓冲，关闭后同样归还。卸载驱动不关 USB 时钟和 PHY，电脑上的串口不会消失或重新枚举，esptool 复位进下载模式由硬件完成，不受影响。
 - **可信与窗口**：与 pogo 相同，数据线物理接入即可用，不要求 BLE 配对，也不需要 `link_open`。手柄需要应用订阅 `TINYRT_IN_GAMEPAD`，文本仍需 `REMOTE_INPUT` 权限的 `text_prompt` / `text_focus`。
 - **会话与超时**：沿用 pogo 吧唧侧状态机。应用启动约 10 ms 后进入 WAIT_HELLO；握手前的输入回 BYE(REHELLO)。ACTIVE 中 350 ms 收不到合法帧就投递「全部松开 + CONNECTED=0」并回到 WAIT_HELLO。所以主机必须每 100 ms 至少发一帧：手柄发当前状态，纯文本端发 NOP。空请求不算心跳。吧唧每 200 ms 排一帧 HOST_STATE，主机 600 ms 收不到吧唧的帧就重新 HELLO。应用退出时会话立即结束，按键松开，字段与焦点清除。
 - **与升级、安装互斥**：有线输入会话 ACTIVE 期间，USB 上的 START 回 INVALID_STATE，不接收固件、素材或应用包。这段「输入期」从吧唧回 WELCOME OK 开始，到下列任一情况立即结束：

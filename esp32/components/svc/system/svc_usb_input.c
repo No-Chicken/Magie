@@ -12,6 +12,7 @@
 
 #include "acc_host_session.h"
 #include "acc_wipe.h"
+#include "driver/usb_serial_jtag.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -22,7 +23,12 @@
 
 static const char *TAG = "usb_input";
 
+enum { POLL_US = 100000, LOST_US = 1000000, RETRY_US = 1000000 };
+
 static SemaphoreHandle_t s_lock;
+/* 只由应用 worker 读写。 */
+static bool s_app, s_wired;
+static int64_t s_next_poll, s_lost_since;
 static acc_host_t s_host;
 static bool s_listening;
 static uint8_t s_queue[SVC_USB_INPUT_QUEUE];
@@ -116,12 +122,41 @@ esp_err_t svc_usb_input_init(void)
     return ESP_OK;
 }
 
+/* 不持本模块的锁：svc_ota_usb 持接收锁回调 listen。 */
+static void wire_up(bool on)
+{
+    if (on == s_wired) return;
+    esp_err_t err = svc_ota_usb_input(on);
+    if (err == ESP_OK || !on) {
+        s_wired = on;
+    } else {
+        ESP_LOGW(TAG, "USB input start failed: %s", esp_err_to_name(err));
+        s_next_poll = esp_timer_get_time() + RETRY_US;
+    }
+}
+
 void svc_usb_input_session(bool active)
 {
     if (!s_lock) return;
-    /* 不持本模块的锁：svc_ota_usb 持接收锁回调 listen。 */
-    esp_err_t err = svc_ota_usb_input(active);
-    if (err != ESP_OK) ESP_LOGW(TAG, "USB input %s failed: %s", active ? "start" : "stop", esp_err_to_name(err));
+    s_app = active;
+    s_lost_since = s_next_poll = 0;
+    wire_up(active && usb_serial_jtag_is_connected());
+    if (active && !s_wired) s_next_poll = esp_timer_get_time() + POLL_US;
+}
+
+void svc_usb_input_poll(void)
+{
+    if (!s_lock || !s_app) return;
+    int64_t now = esp_timer_get_time();
+    if (now < s_next_poll) return;
+    s_next_poll = now + POLL_US;
+    if (usb_serial_jtag_is_connected()) {
+        s_lost_since = 0;
+        wire_up(true);
+    } else if (s_wired) {
+        if (!s_lost_since) s_lost_since = now;
+        else if (now - s_lost_since >= LOST_US) wire_up(false);
+    }
 }
 
 void svc_usb_input_listen(bool on)
