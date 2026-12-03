@@ -46,18 +46,17 @@ int32_t svc_apps_mic_gain(int32_t db) { (void)db;return -2; }
 int32_t svc_link_open(uint32_t flags) { (void)flags; return -2; }
 int32_t svc_link_status(void) { return 0; }
 void svc_link_close(void) {}
-int32_t svc_apps_text_read(void *dst, uint32_t n) { (void)dst; (void)n; return -2; }
+static unsigned wireless_focus_calls;
+static bool wireless_auto_open;
+static uint8_t wireless_focus_flags;
+uint32_t esp_random(void) { return 123; }
 int svc_accessory_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
 int svc_link_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
-int32_t svc_apps_text_focus_state(uint32_t f, uint32_t m, const char *t, uint32_t n, int32_t c, uint16_t *r)
-{ (void)f; (void)m; (void)t; (void)n; (void)c; (void)r; return -2; }
-int32_t svc_apps_text_set_state(const char *t, uint32_t n, int32_t c, uint16_t *r) { (void)t; (void)n; (void)c; (void)r; return -2; }
-int32_t svc_apps_text_blur_state(void) { return -1; }
-int32_t svc_apps_text_value(void *d, uint32_t c) { (void)d; (void)c; return -2; }
 int svc_accessory_focus(const acc_focus_meta_t *m, const uint8_t *t, uint16_t n, int16_t c) { (void)m; (void)t; (void)n; (void)c; return -2; }
 void svc_accessory_text_set(uint16_t r, const uint8_t *t, uint16_t n, int16_t c) { (void)r; (void)t; (void)n; (void)c; }
 void svc_accessory_blur(uint16_t r) { (void)r; }
-int32_t svc_link_focus(const acc_focus_meta_t *m, const uint8_t *t, uint16_t n, int16_t c) { (void)m; (void)t; (void)n; (void)c; return -2; }
+int32_t svc_link_focus(const acc_focus_meta_t *m, const uint8_t *t, uint16_t n, int16_t c, bool auto_open)
+{ (void)t; (void)n; (void)c; ++wireless_focus_calls; wireless_focus_flags=m->flags; wireless_auto_open=auto_open; return -2; }
 void svc_link_text_set(uint16_t r, const uint8_t *t, uint16_t n, int16_t c) { (void)r; (void)t; (void)n; (void)c; }
 void svc_link_blur(uint16_t r) { (void)r; }
 #include "svc_power.h"
@@ -181,5 +180,17 @@ static void test_screen(void) {
 
 int main(void) {
     test_time(); test_battery(); test_screen();
+    svc_apps_usb_focus_t focus;
+    svc_apps_text_session(true);
+    assert(svc_apps_device_api.text_focus(0, 32, NULL, 0, NULL, 0, -1) == -2);
+    assert(wireless_focus_calls == 1 && wireless_auto_open);
+    svc_apps_device_api.text_blur();
+    assert(!svc_apps_text_usb_focus(&focus));
+    assert(svc_apps_device_api.text_focus(0, 32, "SSID", 4, NULL, 0, -1) == 0);
+    assert(wireless_focus_calls == 2 && !wireless_auto_open && svc_apps_text_usb_focus(&focus));
+    assert(svc_apps_device_api.text_focus(ACC_FOCUS_SECRET, 32, NULL, 0, NULL, 0, -1) == 0);
+    assert(wireless_focus_calls == 3 && !wireless_auto_open && wireless_focus_flags == ACC_FOCUS_SECRET);
+    svc_apps_device_api.text_blur();
+    assert(!svc_apps_text_usb_focus(&focus));
     return 0;
 }

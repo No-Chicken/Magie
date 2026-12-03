@@ -165,6 +165,7 @@ set(LINK_ACC "${REPO}/components/acc_proto")
 add_executable(link_tests svc/test_link.c "${REPO}/components/svc/system/svc_link.c"
     "${REPO}/components/svc/transfer/svc_transfer.c"
     "${LINK_ACC}/acc_host_session.c" "${LINK_ACC}/acc_frame.c" "${LINK_ACC}/acc_msg.c")
+target_compile_definitions(link_tests PRIVATE CONFIG_MAGIE_EEDB=1)
 target_include_directories(link_tests PRIVATE fakes/include "${REPO}/components/svc/include"
     "${REPO}/components/svc/private" "${REPO}/components/svc/apps"
     "${REPO}/components/ble_ota/include" "${LINK_ACC}/include" "${REPO}/tinyrt/runtime/include")

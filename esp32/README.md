@@ -110,6 +110,8 @@ python tools/cli/flash_all.py --port COM11      # 增量构建 + 串口全烧录
 python tools/cli/ota.py --transport ble          # 增量构建 + 通过已配对蓝牙升级
 ```
 
+普通开发版和 HIL 版对选定组件使用体积优化和链接时优化。以上开发版命令生成带 EEDB 的签名 OTA 镜像 `build-s31-dev/magie.bin`，构建末尾会检查镜像能否放入 OTA 槽。
+
 客户版采用 `sdkconfig.release` 关闭主副控制台、应用日志和 bootloader 日志。旧构建目录的 sdkconfig 优先于默认配置；首次构建客户版请使用新的构建目录和独立的 SDKCONFIG。ROM 上电输出独立于这份配置。
 
 **OTA 签名**。当前启用软件 OTA 验签，硬件 Secure Boot 关闭。ESP-IDF 使用正在运行的应用镜像签名块里的公钥验证新镜像。兼容的构建可以在任意机器上用同一把私钥签名。升级时发送签名后的 `magie.bin`。

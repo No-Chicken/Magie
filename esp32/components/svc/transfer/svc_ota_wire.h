@@ -9,7 +9,6 @@
  * 帧 CRC 覆盖 version 到 payload；ACK type=type|0x80，sequence 原样回送。
  * INFO 空请求，独立响应 err:u32 + schema1 UTF-8 JSON，不改变原16字节ACK。
  */
-#define OTA_WIRE_MAX (SVC_OTA_BLOCK_MAX + 12U)
 enum { OTA_QUERY=1, OTA_START, OTA_DATA, OTA_FINISH, OTA_CANCEL, OTA_STATUS, OTA_INFO, OTA_ERASE, OTA_MANAGEMENT, OTA_RESULT_ACK };
 typedef struct {
     svc_transfer_channel_t channel;

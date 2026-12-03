@@ -1,8 +1,10 @@
 #pragma once
+#include "sdkconfig.h"
 #include "svc_ota.h"
 
 /* 适配器只负责传输，固件校验与 Flash 生命周期由 svc_ota 所有。 */
 #define SVC_OTA_BLOCK_MAX 32768U
+#define OTA_WIRE_MAX (SVC_OTA_BLOCK_MAX + 12U)
 esp_err_t svc_ota_session_begin(svc_transfer_channel_t channel, uint32_t total, uint32_t *session);
 esp_err_t svc_ota_session_write(svc_transfer_channel_t channel, uint32_t session,
                                uint32_t offset, const void *data, size_t length);
@@ -14,5 +16,9 @@ void svc_ota_transport_connected(svc_transfer_channel_t channel, bool connected)
 
 esp_err_t svc_ota_usb_start(void);
 esp_err_t svc_ota_usb_stop(void);
-/* 调试桥构建里由 EEDB 任务统一读 USB，再把同一批字节交给这里；返回接收窗口是否打开。 */
+#if CONFIG_MAGIE_EEDB
+/* 调试桥只交付已分派的 EEOT 帧。first 为完整头，长度为零推进超时。 */
+void svc_ota_usb_ingest(const uint8_t *data, size_t length, bool first);
+#else
 bool svc_ota_usb_ingest(const uint8_t *data, int length);
+#endif

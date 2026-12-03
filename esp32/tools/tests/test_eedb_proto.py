@@ -18,6 +18,7 @@ import mic_record
 TAP_REQ = bytes.fromhex('45 45 44 42 01 11 07 00 00 00 06 00 00 00 e9 00 78 00 00 00 dd 86 59 48')
 TAP_OK = bytes.fromhex('45 45 44 42 01 91 07 00 00 00 02 00 00 00 00 00 e6 1e fd 57')
 CRASHLOG_REQ = bytes.fromhex('45 45 44 42 01 04 08 00 00 00 00 00 00 00 f1 49 41 82')
+TEXT_FOCUS_REQ = bytes.fromhex('45 45 44 42 01 23 07 00 00 00 00 00 00 00 37 b4 f1 bd')
 CRASHLOG_MISSING = bytes.fromhex('45 45 44 42 01 84 08 00 00 00 02 00 00 00 07 00 25 bb 16 36')
 
 
@@ -53,6 +54,7 @@ def reply(status=0, body=b''):
 
 class EedbProtoTests(unittest.TestCase):
     def test_vectors(self):
+        self.assertEqual(proto.encode(proto.TEXT_FOCUS, 7), TEXT_FOCUS_REQ)
         self.assertEqual(proto.encode(proto.TAP, 7, struct.pack('<hhH', 233, 120, 0)), TAP_REQ)
         # "EEE" 的后两个字节仍是魔数前缀：接上 "EDB…" 就是一个完整帧。
         frames = proto.FrameReader().feed(b'noise EEE' + TAP_OK[2:] + TAP_OK)

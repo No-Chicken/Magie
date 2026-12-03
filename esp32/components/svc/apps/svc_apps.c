@@ -253,6 +253,9 @@ void *svc_apps_worker(void *unused) {
             int32_t caret, edit_arg;
             if (svc_apps_edit_next(&caret, &length, &edit_arg)) {
                 svc_apps_event_owner(16, caret, length, edit_arg);
+#if CONFIG_MAGIE_EEDB
+                svc_apps_text_edit_finish();
+#endif
                 if (running->publish_pending) continue;
             }
         }

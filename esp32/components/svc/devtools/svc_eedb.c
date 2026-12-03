@@ -2,7 +2,7 @@
  * EEDB USB 调试桥（仅开发固件）：让电脑点屏幕、按键、注入手柄与姿态、截屏、读控件树、
  * 启停应用。协议与安全规则见 tools/docs/EEDB.md。
  *
- * 一个任务独占 USB 读取：字节先交给 EEOT（OTA 接收窗口打开时才处理），再喂 EEDB 解析器，
+ * 一个任务独占 USB 读取：按外层帧头分派给 EEOT（OTA 接收窗口打开时才处理）或 EEDB，
  * 所以安装窗口期间调试命令照常可用。请求一律定长校验；没有内存、NVS、密钥或 Flash 写入类命令。
  * 需要 LVGL 的操作经 app_debug 交给 ui 层执行。
  */
@@ -34,6 +34,7 @@
 #include "freertos/task.h"
 #include "svc_accessory.h"
 #include "svc_apps.h"
+#include "svc_apps_text.h"
 #include "svc_mic_record.h"
 #include "svc_crashlog.h"
 #include "esp_mac.h"
@@ -397,6 +398,21 @@ static void handle(const svc_eedb_req_t *req)
     case SVC_EEDB_KEY: status = do_key(p); break;
     case SVC_EEDB_GAMEPAD: status = do_gamepad(p); break;
     case SVC_EEDB_MOTION: status = do_motion(p); break;
+    case SVC_EEDB_TEXT_FOCUS: {
+        svc_apps_usb_focus_t focus;
+        if (!svc_apps_text_usb_focus(&focus)) { status = SVC_EEDB_NOT_FOUND; break; }
+        uint8_t *out = (uint8_t *)s_buffers->text;
+        size_t n = svc_eedb_focus_payload(out, focus.token, focus.flags, focus.max, focus.hint,
+                                         focus.hint_len, focus.value, focus.len);
+        reply(req, SVC_EEDB_OK, out, n);
+        return;
+    }
+    case SVC_EEDB_TEXT_COMMIT: {
+        uint8_t result = svc_apps_text_usb_commit(get32(p), p + 6, get16(p + 4));
+        status = result == ACC_TEXT_OK ? SVC_EEDB_OK :
+                 result == ACC_TEXT_BUSY ? SVC_EEDB_BUSY : SVC_EEDB_BAD_ARG;
+        break;
+    }
     case SVC_EEDB_CAPTURE: do_capture(req); return;
     case SVC_EEDB_READ: do_read(req); return;
     case SVC_EEDB_RELEASE: capture_free(); break;
@@ -459,22 +475,30 @@ static void housekeeping(void)
     if (s_motion_on && svc_apps_motion_override(false, 0, 0, 0) == ESP_OK) s_motion_on = false;
 }
 
+static void dispatch(const svc_eedb_req_t *req)
+{
+    s_last_frame_us = esp_timer_get_time();
+    app_debug_host_seen();
+    handle(req);
+    s_last_frame_us = esp_timer_get_time();
+}
+
 static void eedb_task(void *arg)
 {
     (void)arg;
     uint8_t incoming[512];
-    svc_eedb_req_t req;
+    int64_t last_input = 0;
     for (;;) {
         int n = usb_serial_jtag_read_bytes(incoming, sizeof(incoming), pdMS_TO_TICKS(20));
         if (n < 0) n = 0;
-        (void)svc_ota_usb_ingest(incoming, n);
-        for (int i = 0; i < n; i++) {
-            if (!svc_eedb_feed(&s_rx, incoming[i], &req)) continue;
-            s_last_frame_us = esp_timer_get_time();
-            app_debug_host_seen();
-            handle(&req);
-            s_last_frame_us = esp_timer_get_time();
+        if (s_rx.used && esp_timer_get_time() - last_input > 5000000) svc_eedb_rx_reset(&s_rx);
+        if (n) {
+            svc_eedb_receive(&s_rx, incoming, (size_t)n, OTA_WIRE_MAX, dispatch, svc_ota_usb_ingest);
+            volatile uint8_t *p = incoming;
+            for (int i = 0; i < n; ++i) p[i] = 0;
+            last_input = esp_timer_get_time();
         }
+        svc_ota_usb_ingest(NULL, 0, false);
         housekeeping();
     }
 }

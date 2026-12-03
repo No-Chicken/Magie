@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "sdkconfig.h"
 
 /* 文本生产者可以在 UART 或 NimBLE 任务中运行，Guest 回调只由应用 worker 消费。 */
 uint8_t svc_apps_text_push(uint8_t source, uint8_t field, const uint8_t *text, uint8_t len);
@@ -29,3 +30,21 @@ uint8_t svc_apps_text_edit(uint8_t source, uint16_t focus_id, const uint8_t *tex
                            uint8_t flags, uint16_t *rev);
 /* 合并后的编辑事件：最多每 50 ms 一次，COMMIT/CANCEL/FOCUS_LOST 立即投递。 */
 bool svc_apps_edit_next(int32_t *caret, int32_t *len, int32_t *arg);
+
+#if CONFIG_MAGIE_EEDB
+#include "acc_msg.h"
+typedef struct {
+    uint32_t token;
+    uint16_t max, len;
+    uint8_t flags, hint_len;
+    char hint[ACC_FOCUS_HINT_MAX];
+    uint8_t value[SVC_TEXT_FOCUS_MAX];
+} svc_apps_usb_focus_t;
+/* 应用 worker 绑定已验证的焦点说明，并取得 USB 编辑器就绪状态。 */
+bool svc_apps_text_usb_bind(uint16_t rev, const char *hint, uint8_t hint_len);
+bool svc_apps_text_usb_focus(svc_apps_usb_focus_t *out);
+/* 应用 worker 的 EDIT 回调已返回；仍保留的焦点可以开始下一次输入。 */
+void svc_apps_text_edit_finish(void);
+/* data 为固定 256 字节槽，len 以后的字节必须为零。 */
+uint8_t svc_apps_text_usb_commit(uint32_t token, const uint8_t data[SVC_TEXT_FOCUS_MAX], uint16_t len);
+#endif

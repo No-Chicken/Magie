@@ -148,12 +148,20 @@ static int32_t text_focus(uint32_t flags, uint32_t max, const char *hint, uint32
 {
     uint16_t rev;
     if (hint_len > ACC_FOCUS_HINT_MAX || svc_apps_text_focus_state(flags, max, text, len, caret, &rev)) return -1;
+#if CONFIG_MAGIE_EEDB
+    bool usb = svc_apps_text_usb_bind(rev, hint, (uint8_t)hint_len);
+#endif
     acc_focus_meta_t meta = {.rev = rev, .max = (uint16_t)max, .state = 1, .flags = (uint8_t)flags,
                              .hint_len = (uint8_t)hint_len};
     if (hint_len) memcpy(meta.hint, hint, hint_len);
     int16_t at = (int16_t)(caret < 0 ? -1 : caret);
     int wired = svc_accessory_focus(&meta, (const uint8_t *)text, (uint16_t)len, at);
+#if CONFIG_MAGIE_EEDB
+    int32_t wireless = svc_link_focus(&meta, (const uint8_t *)text, (uint16_t)len, at, !usb);
+    if (usb) return 0;
+#else
     int32_t wireless = svc_link_focus(&meta, (const uint8_t *)text, (uint16_t)len, at);
+#endif
     return wired == 0 || wireless == 0 ? 0 : -2;
 }
 

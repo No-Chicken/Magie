@@ -21,6 +21,9 @@ static bool armed, bonded, timer_active;
 static int64_t now, due;
 static esp_timer_create_args_t timer_args;
 static uint8_t last_type;
+static acc_focus_meta_t last_focus;
+static uint16_t set_total, set_length;
+static uint8_t set_flags;
 
 /* 锁替身检测重复获取。stop 内同步触发断连，检查停机等待期间没有持协议锁。 */
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return calloc(1, sizeof(bool)); }
@@ -47,7 +50,14 @@ esp_err_t esp_timer_delete(esp_timer_handle_t t) { (void)t; return ESP_OK; }
 esp_err_t ble_acc_configure(const ble_acc_ops_t *o) { ops = *o; return ESP_OK; }
 bool ble_acc_arm(bool on) { armed = on; return false; }
 int ble_acc_send(const uint8_t *p, size_t n) {
-    acc_frame_t f = {0}; CHECK(armed && acc_frame_decode(p, n, &f) == 0); last_type = f.type; ++sent; return 0;
+    acc_frame_t f = {0}; CHECK(armed && acc_frame_decode(p, n, &f) == 0); last_type = f.type; ++sent;
+    if (f.type == ACC_MSG_TEXT_FOCUS) CHECK(acc_focus_meta_unpack(f.payload, f.len, &last_focus));
+    if (f.type == ACC_MSG_TEXT_SET) {
+        acc_focus_chunk_t c;
+        CHECK(acc_focus_chunk_unpack(f.payload, f.len, &c));
+        set_total = c.total; set_length = c.len; set_flags = c.flags;
+    }
+    return 0;
 }
 bool ble_acc_has_bond(void) { return bonded; }
 esp_err_t ble_ota_start(const ble_ota_sink_t *const *sinks) {
@@ -107,6 +117,8 @@ int main(void) {
         .mutates=is_write, .request=management};
     svc_transfer_register_management(&manager);
     bonded = true;
+    acc_focus_meta_t focus = {.rev=1, .state=1, .max=32};
+    CHECK(svc_link_focus(&focus, (const uint8_t *)"net", 3, -1, false) == -2 && !opened);
     const ble_ota_sink_t *pairing[BLE_OTA_TARGET_COUNT] = {0};
     CHECK(svc_transfer_open(pairing) == ESP_OK);
     CHECK(svc_link_open(1) == -2 && opened == 1);
@@ -125,10 +137,21 @@ int main(void) {
     ops.on_link(ops.ctx, true);
     CHECK(status == 2 && !timer_active);
     uint8_t hello[ACC_HELLO_FIXED + ACC_HELLO_NAME_MAX];
-    uint8_t n = acc_hello_pack(&(acc_hello_t){.caps=ACC_CAP_TEXT}, hello);
+    uint8_t n = acc_hello_pack(&(acc_hello_t){.caps=ACC_CAP_TEXT | ACC_CAP_FOCUS}, hello);
     CHECK(svc_link_set_prompt(&(acc_prompt_t){.max=8, .label_len=1, .label="x"}) == 0);
     feed(ACC_MSG_HELLO, hello, n);
-    CHECK(status == 3 && sent == 2 && last_type == ACC_MSG_TEXT_PROMPT);
+    CHECK(status == 3 && sent == 4 && last_type == ACC_MSG_TEXT_SET);
+    CHECK(last_focus.flags == 0 && last_focus.rev == 1 && set_flags == 0 && set_length == 3);
+    focus.rev = 2; focus.flags = ACC_FOCUS_SECRET;
+    CHECK(svc_link_focus(&focus, NULL, 0, -1, false) == 0 && opened == 2);
+    svc_link_text_set(3, (const uint8_t *)"value", 5, -1);
+    CHECK(last_focus.rev == 2 && last_focus.flags == ACC_FOCUS_SECRET && set_flags == ACC_SET_MASKED &&
+          set_length == 0 && set_total == 5);
+    ops.on_link(ops.ctx, false);
+    ops.on_link(ops.ctx, true);
+    feed(ACC_MSG_HELLO, hello, n);
+    CHECK(status == 3 && last_type == ACC_MSG_TEXT_SET && last_focus.rev == 2 &&
+          last_focus.flags == ACC_FOCUS_SECRET && set_flags == ACC_SET_MASKED && set_length == 0 && set_total == 5);
     const uint8_t chunk[] = {1, 0, 1, 0, 'a'};
     feed(ACC_MSG_INPUT_TEXT, chunk, sizeof(chunk));
     CHECK(delivered == 1 && last_type == ACC_MSG_TEXT_ACK);

@@ -74,7 +74,12 @@ static void parse(void) {
         if(used<total) return;
         uint32_t crc=esp_rom_crc32_le(0,buffer+4,HEADER_SIZE-4+length);
         if(crc!=svc_ota_wire_u32(buffer+HEADER_SIZE+length)) {
+#if CONFIG_MAGIE_EEDB
+            /* 调试桥已确定外层帧边界，坏帧整体丢弃。 */
+            used=0;return;
+#else
             resync();continue;
+#endif
         }
         uint8_t ack[4+254];size_t ack_size=16;
         if(buffer[5]==OTA_INFO) ack_size=svc_ota_wire_info(length,ack,sizeof(ack));
@@ -145,6 +150,25 @@ static bool receive_once(void) {
     return true;
 }
 #endif
+#if CONFIG_MAGIE_EEDB
+void svc_ota_usb_ingest(const uint8_t *data,size_t length,bool first) {
+    if(!lock || !atomic_load(&enabled)) return;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    if(enabled) {
+        ingest_locked(NULL,0);
+        /* 窗口在帧中间打开或半帧过期时，等下一个完整头。 */
+        if(length && (first || used)) {
+            last_byte=esp_timer_get_time();disconnected_since=0;
+            if(first) {used=0;frame_started=last_byte;}
+            if(length<=FRAME_MAX-used) {
+                memcpy(buffer+used,data,length);used+=length;
+                if(used>=HEADER_SIZE && used==HEADER_SIZE+svc_ota_wire_u32(buffer+10)+4) parse();
+            } else used=0;
+        }
+    }
+    xSemaphoreGive(lock);
+}
+#else
 bool svc_ota_usb_ingest(const uint8_t *data,int length) {
     if(!lock || !atomic_load(&enabled)) return false;
     xSemaphoreTake(lock,portMAX_DELAY);
@@ -153,6 +177,7 @@ bool svc_ota_usb_ingest(const uint8_t *data,int length) {
     xSemaphoreGive(lock);
     return owned;
 }
+#endif
 #if !CONFIG_MAGIE_EEDB
 static void receive_task(void *arg) {
     (void)arg;
