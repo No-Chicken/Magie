@@ -72,7 +72,7 @@ static void display_title(const svc_apps_mobile_request_t *state)
     /* A first install only has the sender's app ID until the package arrives. */
     bool known = state->kind == SVC_APPS_MOBILE_DELETE || title != state->title ||
                  strcmp(state->title, state->app.app_id) != 0;
-    ui_app_title_set(s_title, known ? &state->app : NULL, title, state->title, NULL, UI_FONT_ROLE_BODY);
+    ui_app_title_set(s_title, known ? &state->app : NULL, title, state->title, NULL, UI_FONT_ROLE_MENU_ITEM);
     s_title_language = lv_i18n_get_lang();
 }
 

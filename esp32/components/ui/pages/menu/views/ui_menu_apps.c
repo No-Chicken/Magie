@@ -177,7 +177,7 @@ static const char *app_title(const tinyrt_package_metadata_t *app)
 
 static void set_modal_app_title(lv_obj_t *label, const tinyrt_package_metadata_t *app)
 {
-    ui_app_title_set(label, &app->app.id, app_title(app), app->title, NULL, UI_FONT_ROLE_BODY);
+    ui_app_title_set(label, &app->app.id, app_title(app), app->title, NULL, UI_FONT_ROLE_MENU_ITEM);
 }
 
 static void draw_selection(void)
@@ -343,7 +343,7 @@ static void close_confirmation(void)
     s_confirming=s_deleting=s_delete_failed=false;s_delete_request=0;
     if(s_confirm){
         lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_HIDDEN);
-        ui_app_title_set(s_confirm_title,NULL,"",NULL,NULL,UI_FONT_ROLE_BODY);
+        ui_app_title_set(s_confirm_title,NULL,"",NULL,NULL,UI_FONT_ROLE_MENU_ITEM);
     }
 }
 static void request_delete(lv_event_t *e)

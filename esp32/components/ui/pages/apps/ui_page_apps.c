@@ -58,7 +58,8 @@ static void return_to_list(void)
 static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame,const app_font_t *font)
 {
     if (!frame->count || frame->count > TINYRT_FRAME_MAX_COMMANDS) return;
-    ui_app_fonts_t fonts;
+    /* LVGL thread only; 16 faces stay off the task stack. */
+    static ui_app_fonts_t fonts;
     ui_app_fonts_init(&fonts, font);
     if(ui_app_present_frame(v->canvas,frame,v->width,v->height,!v->direct,&fonts)) {
         v->direct=true;v->native_valid=false;return;

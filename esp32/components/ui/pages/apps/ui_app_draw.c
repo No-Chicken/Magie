@@ -145,7 +145,9 @@ static void native_text(void *ctx,uint16_t *pixels,uint32_t stride,uint32_t widt
     layer.phy_clip_area=layer._clip_area;
     lv_draw_label_dsc_t d;
     lv_draw_label_dsc_init(&d);
-    d.font=ui_app_fonts_get(draw->fonts, text->font_px*scale);
+    /* Scaled framebuffers keep the family and multiply only the size. */
+    uint32_t px=(text->font_px&0xffu)*scale;
+    d.font=ui_app_fonts_get(draw->fonts, (text->font_px&0xff00u)|LV_MIN(px,255u));
     uint32_t color=text->color;
     d.color=(color&0x80000000u) ? lv_color_hex(color&0xffffffu) :
         lv_color_make((uint8_t)(((color>>11)&31)*255/31),
