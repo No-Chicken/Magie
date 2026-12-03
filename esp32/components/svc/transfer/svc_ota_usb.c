@@ -185,10 +185,10 @@ void svc_ota_usb_ingest(const uint8_t *data,size_t length,bool first) {
 }
 #else
 bool svc_ota_usb_ingest(const uint8_t *data,int length) {
-    if(!lock || !atomic_load(&enabled)) return false;
+    if(!lock || !active()) return false;
     xSemaphoreTake(lock,portMAX_DELAY);
-    if(enabled) ingest_locked(data,length);
-    bool owned=enabled;
+    bool owned=active();
+    if(owned) ingest_locked(data,length);
     xSemaphoreGive(lock);
     return owned;
 }

@@ -239,11 +239,16 @@ ATT MTU 至少为 67。一次写入或通知直接承载一帧 6..64 字节的�
 | 应答（type `0x8B`，seq 原样带回） | `status u32`、`pending u8`、随后为若干完整内帧（每帧按 len 自定界） |
 
 - status：0 成功；`0x103`（INVALID_STATE）表示没有前台应用；`0x104`（INVALID_SIZE）表示内帧长度越界。pending 是应答之后仍在排队的帧数，大于 0 时主机应立即再发一个空请求取走。
-- EEOT 保持一问一答：吧唧不主动写 USB，WELCOME、TEXT_ACK、TEXT_PROMPT、TEXT_FOCUS、TEXT_SET、EDIT_ACK 和 HOST_STATE 都排进出站队列（1.5 KiB），由下一次 ACC 应答捎带。新会话握手时丢弃旧会话没取走的帧，离开 ACTIVE 时清空队列。
+- EEOT 保持一问一答：吧唧不主动写 USB，WELCOME、TEXT_ACK、TEXT_PROMPT、TEXT_FOCUS、TEXT_SET、EDIT_ACK 和 HOST_STATE 都排进出站队列（1.5 KiB），**只由 ACC（type 11）的应答捎带**。QUERY、START、DATA、FINISH、CANCEL、STATUS、INFO、ERASE、MANAGEMENT、RESULT_ACK 的应答与没有输入会话时逐字节相同。新会话握手时丢弃旧会话没取走的帧，离开 ACTIVE 时清空队列。
 - **何时应答**：只在前台应用运行期间。没有应用时 USB 不在读（发布版）或不应答 ACC（接收页打开时回 INVALID_STATE）。应用运行期间，ACC 以外的 EEOT 请求一律不应答，与接收页没打开时相同，网页和 APP 的升级判断不变。
 - **可信与窗口**：与 pogo 相同，数据线物理接入即可用，不要求 BLE 配对，也不需要 `link_open`。手柄需要应用订阅 `TINYRT_IN_GAMEPAD`，文本仍需 `REMOTE_INPUT` 权限的 `text_prompt` / `text_focus`。
 - **会话与超时**：沿用 pogo 吧唧侧状态机。应用启动约 10 ms 后进入 WAIT_HELLO；握手前的输入回 BYE(REHELLO)。ACTIVE 中 350 ms 收不到合法帧就投递「全部松开 + CONNECTED=0」并回到 WAIT_HELLO。所以主机必须每 100 ms 至少发一帧：手柄发当前状态，纯文本端发 NOP。空请求不算心跳。吧唧每 200 ms 排一帧 HOST_STATE，主机 600 ms 收不到吧唧的帧就重新 HELLO。应用退出时会话立即结束，按键松开，字段与焦点清除。
-- **与升级、安装互斥**：有线输入会话 ACTIVE 期间，USB 上的 START 回 INVALID_STATE，不接收固件、素材或应用包。
+- **与升级、安装互斥**：有线输入会话 ACTIVE 期间，USB 上的 START 回 INVALID_STATE，不接收固件、素材或应用包。这段「输入期」从吧唧回 WELCOME OK 开始，到下列任一情况立即结束：
+  - 主机 350 ms 没发合法的 ACC 内帧（网页切到别的页面、关掉页面、拔线都属于这种，空请求不算）；
+  - 主机发 BYE；
+  - 前台应用退出（进 OTA 或接收页前必然先退出应用）。
+
+  所以网页从「遥控器」切到「系统升级」时，只要停发 ACC，最多 0.35 s 后 START 就会被受理；先发一个 BYE 则立即受理。
 - **与 pogo、BLE 并存**：三条链路各有一个会话，同时在线时手柄状态后到先得，任一路断开都会投递一次「全部松开」，所以同一时刻应只让一路发手柄。文本事件的来源号为 2。USB 上不转发 VENDOR 帧。
 - **S31 回复晚一拍**：USB Serial/JTAG 有时把最后一条回复留在设备端，直到下一次写出才发出。主机发完请求后若 50 ms 内没收到应答，就补发一个空 ACC 请求把它推出来；多出的应答照常处理其中的帧。
 - 开发固件里同一个口还有 EEDB 调试桥和日志，EEDB 按帧头把 EEOT 帧交给同一个接收器，ACC 在开发版和发布版行为相同。
