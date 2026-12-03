@@ -121,8 +121,9 @@ static void parse(void) {
             svc_ota_wire_put(ack,status);ack_size=4+size;
         }
         else if(buffer[5]==OTA_START && svc_usb_input_active()) {
-            /* 有线输入会话期间拒收固件、素材和应用包，与 BLE 输入窗口相同。 */
-            memset(ack,0,16);svc_ota_wire_put(ack,ESP_ERR_INVALID_STATE);
+            /* 有线输入会话期间拒收固件、素材和应用包，与 BLE 输入窗口相同。网页和 APP 把 0x107
+             * 当作「等徽章上的操作结束再重试」；0x103 会被误读成「没进接收页」。 */
+            memset(ack,0,16);svc_ota_wire_put(ack,ESP_ERR_TIMEOUT);
         }
         else svc_ota_wire_request(&wire,buffer[5],buffer+HEADER_SIZE,length,ack);
         if(ack_size) reply(buffer[5],svc_ota_wire_u32(buffer+6),ack,ack_size);

@@ -260,9 +260,9 @@ int main(void) {
     CHECK(types[0] == ACC_MSG_TEXT_FOCUS && types[1] == ACC_MSG_TEXT_SET && types[2] == ACC_MSG_TEXT_PROMPT);
 
     /* 2a. 输入期拒收 START；主机不再发 ACC（网页切走、拔线、关页），350 ms 内自动解除。 */
-    CHECK(start_status(41) == ESP_ERR_INVALID_STATE && begins == 0);
+    CHECK(start_status(41) == ESP_ERR_TIMEOUT && begins == 0);
     advance(340);
-    CHECK(svc_usb_input_active() && start_status(42) == ESP_ERR_INVALID_STATE);
+    CHECK(svc_usb_input_active() && start_status(42) == ESP_ERR_TIMEOUT);
     advance(20);
     CHECK(!svc_usb_input_active());
     CHECK(start_status(43) == ESP_OK && begins == 1);
@@ -272,7 +272,7 @@ int main(void) {
 
     /* 2b. 主机发 BYE：立即解除。 */
     handshake();
-    CHECK(start_status(45) == ESP_ERR_INVALID_STATE);
+    CHECK(start_status(45) == ESP_ERR_TIMEOUT);
     const uint8_t bye = ACC_BYE_NORMAL;
     CHECK(acc_msg(ACC_MSG_BYE, &bye, 1, types, &count) == ESP_OK && !svc_usb_input_active());
 
