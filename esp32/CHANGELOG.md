@@ -2,6 +2,7 @@
 
 ## 0.4.22
 
+- 前台轻应用可以通过 Type-C 数据线接收手柄状态和文字。电脑经 EEOT 新增的 ACC 消息发送 pogo 外设协议的内帧，规则与 pogo 相同，无需 BLE 配对；输入期间 USB 不接收固件和应用包。联调运行 `python tools/dev/usb_input.py --port COM9`。
 - 开发固件支持通过 USB 填写前台轻应用的文本框。在 TinyRT SDK 中运行 `python tools/tinyrt.py text --port COM9`，点选输入框即可提交文字或密码，无需 BLE 配对。
 - 普通 S31 开发固件采用与台架开发版共用的体积优化，保留 INFO 日志和 Flash 崩溃转储，可装入现有 3.5 MiB OTA 槽。
 - 支持 TinyRT API Level 11：轻应用可自带任意字号（12–96）和最多 16 套字体，每个字号只存用到的字。加字号或换字体只需重新打包应用，不需要更新固件。

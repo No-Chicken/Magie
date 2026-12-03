@@ -1,6 +1,6 @@
 # 吧唧外设协议 acc_proto v1
 
-吧唧背面的 4 针 pogo 接口（5V / RX / TX / GND）通过 UART 连接手柄、桌面座等外设。支持本协议的手机或电脑客户端也可以通过 BLE 为前台轻应用填写文本，例如 Wi-Fi 名称和密码。有线外设的电气和定界要求见第 2、3 节，两条通道共用的文本报文见第 4 节，客户端连接步骤见第 5 节。
+吧唧背面的 4 针 pogo 接口（5V / RX / TX / GND）通过 UART 连接手柄、桌面座等外设。支持本协议的手机或电脑客户端也可以通过 BLE，或用 Type-C 数据线经 EEOT 传输，为前台轻应用输入手柄状态和文本，例如 Wi-Fi 名称和密码。有线外设的电气和定界要求见第 2、3 节，各通道共用的文本报文见第 4 节，客户端连接步骤见第 5 节。
 
 参考实现都在本目录，纯 C、只依赖标准头，可以整个目录拷进外设工程：
 
@@ -162,7 +162,7 @@ TinyRT 应用需要 ACCESSORY 权限（512），用 `acc_send(type, buf, len)` �
 - **防回滚**：编辑端有尚未确认的 EDIT 时，丢弃收到的 TEXT_SET。建立焦点后接收随附的首个 SET，即使版本与 FOCUS 相同。收到成功 ACK 后记下其中的值版本，后续按 16 位循环序号丢弃旧 SET。
 - 握手：吧唧在 WELCOME OK 后，若应用有焦点，立即重放 FOCUS 与 SET。断开和重新握手时清除重组状态。
 - 窗口：应用调用 `text_focus` 时，吧唧自动打开 BLE 输入窗口（需已绑定）。退出焦点约 1 s 后关闭（应用自己用 `link_open` 打开的窗口除外）。pogo 文本外设同样可以声明 FOCUS，走同一流程。
-- 两条链路可同时连接：焦点同时镜像到 pogo 和 BLE 两端，任一端的编辑都会生效（事件来源分别为 0 和 1）。一端的编辑不会自动转发给另一端；应用调用 `text_set` 时两端都会收到。
+- 多条链路可同时连接：焦点同时镜像到 pogo、USB 和 BLE 各端，任一端的编辑都会生效（事件来源分别为 0、2 和 1）。一端的编辑不会自动转发给其他端；应用调用 `text_set` 时各端都会收到。USB 编辑端已握手并声明 FOCUS 时，`text_focus` 不再自动打开 BLE 窗口。
 
 ![焦点式文本时序](img/fig11-focus-sequence.png)
 
@@ -228,6 +228,26 @@ ATT MTU 至少为 67。一次写入或通知直接承载一帧 6..64 字节的�
 4. 收到 WELCOME OK 后，吧唧按字段号升序重放已发布的 TEXT_PROMPT。客户端按字段号创建或更新输入框，用密码框显示 SECRET 字段，收到 `max=0` 时撤下对应输入框。
 5. 用户提交后按第 4 节分片发送 INPUT_TEXT，等待 `txn` 和 `field` 都匹配的 TEXT_ACK。300 ms 未收到匹配的 ACK 时，用原 `txn` 从首片重发，最多重发三次。收到 BUSY 或 INVALID 时先处理原因，再用新 `txn` 提交。
 6. TEXT_ACK 的 OK 表示完整字段已进入前台子应用的输入队列。Wi-Fi 模板收到两个字段后会关闭 BLE 输入窗口，再启动 Wi-Fi 并请求 HTTPS。联网结果显示在吧唧屏幕上。
+
+### USB 数据线（EEOT ACC）
+
+吧唧的 Type-C 口是芯片自带的 USB Serial/JTAG，固件升级和应用安装在这条线上走 EEOT 帧（`"EEOT"`、ver=1、type、seq u32、len u32、payload、CRC32，见 `svc_ota_wire.h`）。EEOT 的 type 11 **ACC** 承载本协议的内帧，与 BLE 一样省略 COBS：
+
+| 方向 | payload |
+|---|---|
+| 请求 | 空（只取吧唧待发的帧），或一帧 6..64 字节的内帧 |
+| 应答（type `0x8B`，seq 原样带回） | `status u32`、`pending u8`、随后为若干完整内帧（每帧按 len 自定界） |
+
+- status：0 成功；`0x103`（INVALID_STATE）表示没有前台应用；`0x104`（INVALID_SIZE）表示内帧长度越界。pending 是应答之后仍在排队的帧数，大于 0 时主机应立即再发一个空请求取走。
+- EEOT 保持一问一答：吧唧不主动写 USB，WELCOME、TEXT_ACK、TEXT_PROMPT、TEXT_FOCUS、TEXT_SET、EDIT_ACK 和 HOST_STATE 都排进出站队列（1.5 KiB），由下一次 ACC 应答捎带。新会话握手时丢弃旧会话没取走的帧，离开 ACTIVE 时清空队列。
+- **何时应答**：只在前台应用运行期间。没有应用时 USB 不在读（发布版）或不应答 ACC（接收页打开时回 INVALID_STATE）。应用运行期间，ACC 以外的 EEOT 请求一律不应答，与接收页没打开时相同，网页和 APP 的升级判断不变。
+- **可信与窗口**：与 pogo 相同，数据线物理接入即可用，不要求 BLE 配对，也不需要 `link_open`。手柄需要应用订阅 `TINYRT_IN_GAMEPAD`，文本仍需 `REMOTE_INPUT` 权限的 `text_prompt` / `text_focus`。
+- **会话与超时**：沿用 pogo 吧唧侧状态机。应用启动约 10 ms 后进入 WAIT_HELLO；握手前的输入回 BYE(REHELLO)。ACTIVE 中 350 ms 收不到合法帧就投递「全部松开 + CONNECTED=0」并回到 WAIT_HELLO。所以主机必须每 100 ms 至少发一帧：手柄发当前状态，纯文本端发 NOP。空请求不算心跳。吧唧每 200 ms 排一帧 HOST_STATE，主机 600 ms 收不到吧唧的帧就重新 HELLO。应用退出时会话立即结束，按键松开，字段与焦点清除。
+- **与升级、安装互斥**：有线输入会话 ACTIVE 期间，USB 上的 START 回 INVALID_STATE，不接收固件、素材或应用包。
+- **与 pogo、BLE 并存**：三条链路各有一个会话，同时在线时手柄状态后到先得，任一路断开都会投递一次「全部松开」，所以同一时刻应只让一路发手柄。文本事件的来源号为 2。USB 上不转发 VENDOR 帧。
+- **S31 回复晚一拍**：USB Serial/JTAG 有时把最后一条回复留在设备端，直到下一次写出才发出。主机发完请求后若 50 ms 内没收到应答，就补发一个空 ACC 请求把它推出来；多出的应答照常处理其中的帧。
+- 开发固件里同一个口还有 EEDB 调试桥和日志，EEDB 按帧头把 EEOT 帧交给同一个接收器，ACC 在开发版和发布版行为相同。
+- 电脑联调：在吧唧上打开应用，运行 `python tools/dev/usb_input.py --port COM9`（`--demo` 只握手、点 A 并扫一遍左摇杆）。同一个串口同时只能由一个程序打开。
 
 ### 吧唧侧（pogo UART）
 
@@ -297,7 +317,8 @@ ACTIVE 中：
 | 应用服务 | `components/svc/apps/svc_apps*.c` | 手柄事件队列：按键变化保序、摇杆合并；切换应用时屏蔽仍按住的键；订阅时补发当前状态 |
 | BLE 传输 | `components/ble_ota/ble_acc.c` | 输入服务的 GATT 特征，与 OTA 服务登记在同一张 GATT 表；只在输入窗口打开且连接已认证时收帧 |
 | BLE 会话 | `components/svc/system/svc_link.c` | 以「仅输入」方式占用传输窗口，驱动 BLE 侧 acc_host，120 s 无连接自动释放 |
-| 文本队列 | `components/svc/apps/svc_apps_text.c` | pogo 与 BLE 的文本汇入同一个 4 项队列，只投递给当前会话的子应用；切换应用时清空 |
+| USB 会话 | `components/svc/system/svc_usb_input.c` | 由 USB 接收任务驱动的吧唧侧会话和出站队列；EEOT ACC 的分派在 `transfer/svc_ota_usb.c` |
+| 文本队列 | `components/svc/apps/svc_apps_text.c` | pogo、USB 与 BLE 的文本汇入同一个 4 项队列，只投递给当前会话的子应用；切换应用时清空 |
 
 `svc_accessory` 通过 BSP 和 acc_proto 驱动 UART 外设，并向应用服务投递输入。`svc_link` 通过 `svc_transfer_open_input()` 和 `svc_transfer_close_input()` 管理 BLE 输入窗口。两路文本在 `svc_apps_text` 汇入同一队列。
 
@@ -305,7 +326,7 @@ ACTIVE 中：
 
 - 手柄：订阅 `TINYRT_IN_GAMEPAD`（0x100），处理 `TINYRT_EV_GAMEPAD`（kind 8）。[SDK 手柄事件格式](https://github.com/No-Chicken/tinyrt-sdk/blob/main/specs/gamepad.md)
 - 文本（API Level 8）：清单声明 `REMOTE_INPUT`（4096）权限，用 `text_prompt` 在两条通道上发布或撤销字段。接收 pogo 文本无需打开 BLE 窗口。
-- 收到 `TINYRT_EV_TEXT`（kind 14）后，在本次回调内调用 `text_read` 读取一次。`x` 是字段号，`y` 是字节数，`arg` 是来源（0 为 pogo，1 为 BLE）。`TINYRT_EV_LINK`（kind 15）的 `x` 报告 BLE 窗口状态。Wi-Fi 配网模板还使用 `WIFI_CONFIG` 和 `NETWORK` 完成联网。[SDK 接口](https://github.com/No-Chicken/tinyrt-sdk/blob/main/docs/api.md) · [Wi-Fi 输入模板](https://github.com/No-Chicken/tinyrt-sdk/tree/main/templates/wifi_input)
+- 收到 `TINYRT_EV_TEXT`（kind 14）后，在本次回调内调用 `text_read` 读取一次。`x` 是字段号，`y` 是字节数，`arg` 是来源（0 为 pogo，1 为 BLE，2 为 USB 数据线）。`TINYRT_EV_LINK`（kind 15）的 `x` 报告 BLE 窗口状态。Wi-Fi 配网模板还使用 `WIFI_CONFIG` 和 `NETWORK` 完成联网。[SDK 接口](https://github.com/No-Chicken/tinyrt-sdk/blob/main/docs/api.md) · [Wi-Fi 输入模板](https://github.com/No-Chicken/tinyrt-sdk/tree/main/templates/wifi_input)
 
 ![手柄 INPUT_GAMEPAD 报文与轻应用事件的映射](img/fig6-guest-event.png)
 

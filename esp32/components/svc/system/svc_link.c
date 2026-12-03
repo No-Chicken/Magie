@@ -252,22 +252,14 @@ int svc_link_set_prompt(const acc_prompt_t *prompt)
     return result;
 }
 
-#if CONFIG_MAGIE_EEDB
 int32_t svc_link_focus(const acc_focus_meta_t *meta, const uint8_t *text, uint16_t len, int16_t caret, bool auto_open)
-#else
-int32_t svc_link_focus(const acc_focus_meta_t *meta, const uint8_t *text, uint16_t len, int16_t caret)
-#endif
 {
     if (!s_lifecycle) return -2;
     xSemaphoreTake(s_lifecycle, portMAX_DELAY);
     int32_t result = -2;
     if (s_session) {
         cancel_close_locked();
-        if (!s_owned
-#if CONFIG_MAGIE_EEDB
-            && auto_open
-#endif
-            && !open_locked()) s_focus_owned = true;
+        if (!s_owned && auto_open && !open_locked()) s_focus_owned = true;
         xSemaphoreTake(s_protocol, portMAX_DELAY);
         int stored = acc_host_focus(&s_host, meta, text, len, caret);
         xSemaphoreGive(s_protocol);

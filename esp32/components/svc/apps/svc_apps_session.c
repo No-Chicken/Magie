@@ -6,6 +6,7 @@
 #include "svc_accessory_text.h"
 #include "svc_apps_text.h"
 #include "svc_link.h"
+#include "svc_usb_input.h"
 #include "svc_apps_device.h"
 #include "svc_apps_mic_internal.h"
 #include "app_frame.h"
@@ -87,6 +88,9 @@ tinyrt_status_t svc_apps_stop_owner(void) {
     svc_apps_text_session(false);
     svc_link_end_session(0);
     svc_accessory_clear_prompts();
+    /* 结束 Type-C 输入模式：松开按键并撤销字段，下一个应用从空白开始。 */
+    svc_usb_input_session(false);
+    svc_usb_input_clear_prompts();
     svc_apps_mic_guest_allowed(false);
     tinyrt_status_t result = svc_apps_manager ? tinyrt_manager_stop(svc_apps_manager) : TINYRT_OK;
     svc_apps_device_reset();
@@ -363,6 +367,8 @@ static tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint3
     }
     if (!(running.permissions & TINYRT_PERMISSION_ACCESSORY)) svc_accessory_guest_session(false);
     running.session = session;
+    /* 应用 init 发布的字段已保存；此后 Type-C 主机才能握手并投递输入。 */
+    svc_usb_input_session(true);
     atomic_store(&svc_apps_key_owned_flag, (tinyrt_manager_input_events(svc_apps_manager) & 64u) != 0);
     atomic_store(&svc_apps_pad_subscribed_flag, (tinyrt_manager_input_events(svc_apps_manager) & 256u) != 0);
     if (!svc_apps_publish_current(session, &svc_apps_work_frame)) {

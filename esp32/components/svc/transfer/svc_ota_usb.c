@@ -1,5 +1,7 @@
 #include "svc_ota_wire.h"
 #include "svc_apps_receiver.h"
+#include "svc_usb_input.h"
+#include "acc_wipe.h"
 #include "svc_transfer_internal.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
@@ -18,7 +20,8 @@
 #define FRAME_MAX (HEADER_SIZE+OTA_WIRE_MAX+4U)
 static const char *TAG="ota_usb";
 static SemaphoreHandle_t lock;
-static atomic_bool enabled;
+/* enabled：固件 / 应用接收页打开；input：前台应用运行，只应答 ACC。 */
+static atomic_bool enabled,input;
 static uint8_t *buffer;
 static size_t used;
 static int64_t last_byte,frame_started,disconnected_since;
@@ -28,6 +31,7 @@ static portMUX_TYPE init_lock=portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t worker;
 #endif
 
+static bool active(void) {return atomic_load(&enabled) || atomic_load(&input);}
 static bool ensure_lock(void) {
     if(lock) return true;
     SemaphoreHandle_t created=xSemaphoreCreateMutex();
@@ -82,7 +86,11 @@ static void parse(void) {
 #endif
         }
         uint8_t ack[4+254];size_t ack_size=16;
-        if(buffer[5]==OTA_INFO) ack_size=svc_ota_wire_info(length,ack,sizeof(ack));
+        bool acc=buffer[5]==OTA_ACC;
+        if(acc) ack_size=svc_usb_input_request(buffer+HEADER_SIZE,length,ack,sizeof(ack));
+        /* 只开输入模式时不应答传输请求，与接收页没打开时一样，网页和 APP 的判断不变。 */
+        else if(!enabled) ack_size=0;
+        else if(buffer[5]==OTA_INFO) ack_size=svc_ota_wire_info(length,ack,sizeof(ack));
         else if(buffer[5]==OTA_RESULT_ACK) {
             esp_err_t result=ESP_ERR_INVALID_ARG;
             if(length==72) {
@@ -103,9 +111,15 @@ static void parse(void) {
             else size=0;
             svc_ota_wire_put(ack,status);ack_size=4+size;
         }
+        else if(buffer[5]==OTA_START && svc_usb_input_active()) {
+            /* 有线输入会话期间拒收固件、素材和应用包，与 BLE 输入窗口相同。 */
+            memset(ack,0,16);svc_ota_wire_put(ack,ESP_ERR_INVALID_STATE);
+        }
         else svc_ota_wire_request(&wire,buffer[5],buffer+HEADER_SIZE,length,ack);
-        reply(buffer[5],svc_ota_wire_u32(buffer+6),ack,ack_size);
+        if(ack_size) reply(buffer[5],svc_ota_wire_u32(buffer+6),ack,ack_size);
         used-=total;memmove(buffer,buffer+total,used);
+        /* 输入帧和应答可能带文字（含密码），用完清零。 */
+        if(acc) {acc_wipe(buffer+used,total);acc_wipe(ack,sizeof(ack));}
     }
 }
 /* 持锁调用：喂入一批字节（可为 0），并推进半帧、断线与会话超时。 */
@@ -129,21 +143,22 @@ static void ingest_locked(const uint8_t *incoming,int n) {
     now=esp_timer_get_time();
     if(n>0 || usb_serial_jtag_is_connected()) disconnected_since=0;
     else if(!disconnected_since) disconnected_since=now;
-    else if(now-disconnected_since>=1000000) {
+    else if(now-disconnected_since>=1000000 && enabled) {
         if(wire.state==1) {
             ESP_LOGW(TAG,"USB disconnected: offset=%lu buffered=%u",(unsigned long)wire.offset,(unsigned)used);
             svc_ota_wire_reset(&wire);used=0;
         }
         svc_transfer_disconnected(SVC_TRANSFER_USB);
     }
-    svc_transfer_expire();
-    svc_ota_wire_expire(&wire);
+    if(enabled) {svc_transfer_expire();svc_ota_wire_expire(&wire);}
+    /* 有线输入的超时与心跳；主机离开由 350 ms 超时判定。 */
+    if(input) svc_usb_input_tick();
 }
 #if !CONFIG_MAGIE_EEDB
 static bool receive_once(void) {
-    if(!lock || !atomic_load(&enabled)) return false;
+    if(!lock || !active()) return false;
     xSemaphoreTake(lock,portMAX_DELAY);
-    if(!enabled) {xSemaphoreGive(lock);return false;}
+    if(!active()) {xSemaphoreGive(lock);return false;}
     uint8_t incoming[256];
     ingest_locked(incoming,usb_serial_jtag_read_bytes(incoming,sizeof(incoming),pdMS_TO_TICKS(10)));
     xSemaphoreGive(lock);
@@ -152,9 +167,9 @@ static bool receive_once(void) {
 #endif
 #if CONFIG_MAGIE_EEDB
 void svc_ota_usb_ingest(const uint8_t *data,size_t length,bool first) {
-    if(!lock || !atomic_load(&enabled)) return;
+    if(!lock || !active()) return;
     xSemaphoreTake(lock,portMAX_DELAY);
-    if(enabled) {
+    if(active()) {
         ingest_locked(NULL,0);
         /* 窗口在帧中间打开或半帧过期时，等下一个完整头。 */
         if(length && (first || used)) {
@@ -185,30 +200,39 @@ static void receive_task(void *arg) {
     for(;;) if(!receive_once()) ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
 }
 #endif
+/* 持锁调用：接收缓冲、驱动和（发布版）接收任务。两种模式共用。 */
+static esp_err_t prepare_locked(void) {
+    if(!buffer) buffer=malloc(FRAME_MAX);
+    if(!buffer) return ESP_ERR_NO_MEM;
+    if(!usb_serial_jtag_is_driver_installed()) {
+        usb_serial_jtag_driver_config_t config=USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+        config.rx_buffer_size=4096;config.tx_buffer_size=1024;
+        esp_err_t err=usb_serial_jtag_driver_install(&config);
+        if(err!=ESP_OK) return err;
+#if CONFIG_VFS_SUPPORT_IO && CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
+        usb_serial_jtag_vfs_use_driver();
+#endif
+    }
+#if !CONFIG_MAGIE_EEDB
+    /* FINISH 同步执行 RSA 验签，沿用 BLE host 已验证的 12 KiB 栈预算。 */
+    if(!worker && xTaskCreate(receive_task,"ota_usb",12288,NULL,3,&worker)!=pdPASS) return ESP_ERR_NO_MEM;
+#endif
+    return ESP_OK;
+}
+/* 持锁调用：两种模式都关闭后才释放接收缓冲。 */
+static void release_locked(void) {
+    used=0;
+    if(!enabled && !input) {free(buffer);buffer=NULL;}
+}
 esp_err_t svc_ota_usb_start(void) {
     if(!ensure_lock()) return ESP_ERR_NO_MEM;
     xSemaphoreTake(lock,portMAX_DELAY);
     esp_err_t err=ESP_OK;
     if(enabled) goto done;
-    if(!buffer) buffer=malloc(FRAME_MAX);
-    if(!buffer) {err=ESP_ERR_NO_MEM;goto done;}
-    if(!usb_serial_jtag_is_driver_installed()) {
-        usb_serial_jtag_driver_config_t config=USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
-        config.rx_buffer_size=4096;config.tx_buffer_size=1024;
-        err=usb_serial_jtag_driver_install(&config);
-        if(err!=ESP_OK) goto done;
-#if CONFIG_VFS_SUPPORT_IO && CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
-        usb_serial_jtag_vfs_use_driver();
-#endif
-    }
+    err=prepare_locked();
+    if(err!=ESP_OK) goto done;
     svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
     enabled=true;
-#if !CONFIG_MAGIE_EEDB
-    /* FINISH 同步执行 RSA 验签，沿用 BLE host 已验证的 12 KiB 栈预算。 */
-    if(!worker && xTaskCreate(receive_task,"ota_usb",12288,NULL,3,&worker)!=pdPASS) {
-        enabled=false;err=ESP_ERR_NO_MEM;
-    }
-#endif
 done:
 #if !CONFIG_MAGIE_EEDB
     /* 首次创建与重复启动都唤醒；与 enabled 更新共用接收锁。 */
@@ -222,7 +246,29 @@ esp_err_t svc_ota_usb_stop(void) {
     atomic_store(&enabled,false);
     /* 与 receive_once 共用锁：返回时已经没有正在写入的请求。 */
     xSemaphoreTake(lock,portMAX_DELAY);
-    enabled=false;svc_ota_wire_reset(&wire);used=0;disconnected_since=0;
-    free(buffer);buffer=NULL;
+    enabled=false;svc_ota_wire_reset(&wire);disconnected_since=0;
+    release_locked();
     xSemaphoreGive(lock);return ESP_OK;
+}
+esp_err_t svc_ota_usb_input(bool on) {
+    if(!ensure_lock()) return ESP_ERR_NO_MEM;
+    if(!on) atomic_store(&input,false);
+    xSemaphoreTake(lock,portMAX_DELAY);
+    esp_err_t err=ESP_OK;
+    if(on && !input) {
+        err=prepare_locked();
+        if(err==ESP_OK) {
+            if(!enabled) used=0;
+            input=true;
+        }
+    } else if(!on) {
+        input=false;
+        release_locked();
+    }
+    /* 会话随输入模式开关；svc_usb_input 只取它自己的锁。 */
+    svc_usb_input_listen(input);
+#if !CONFIG_MAGIE_EEDB
+    if(input && worker) xTaskNotifyGive(worker);
+#endif
+    xSemaphoreGive(lock);return err;
 }

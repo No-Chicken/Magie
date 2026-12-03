@@ -3,7 +3,9 @@
 #include <stdint.h>
 #include "sdkconfig.h"
 
-/* 文本生产者可以在 UART 或 NimBLE 任务中运行，Guest 回调只由应用 worker 消费。 */
+/* 文本生产者可以在 UART、USB 或 NimBLE 任务中运行，Guest 回调只由应用 worker 消费。
+ * source 即应用事件的来源号：0 pogo，1 BLE，2 USB（Type-C 数据线）。 */
+enum { SVC_TEXT_SOURCE_POGO = 0, SVC_TEXT_SOURCE_BLE = 1, SVC_TEXT_SOURCE_USB = 2 };
 uint8_t svc_apps_text_push(uint8_t source, uint8_t field, const uint8_t *text, uint8_t len);
 void svc_apps_link_changed(int32_t status);
 void svc_apps_text_session(bool enable);
@@ -25,7 +27,7 @@ int32_t svc_apps_text_set_state(const char *text, uint32_t len, int32_t caret, u
 int32_t svc_apps_text_blur_state(void);
 int32_t svc_apps_text_value(void *dst, uint32_t capacity);
 uint32_t svc_apps_text_focus_flags(void);
-/* 外设提交完整新值（source 0 pogo，1 BLE；flags ACC_EDIT_COMMIT/CANCEL）。返回 ACC_TEXT_*。 */
+/* 外设提交完整新值（source 0 pogo，1 BLE，2 USB；flags ACC_EDIT_COMMIT/CANCEL）。返回 ACC_TEXT_*。 */
 uint8_t svc_apps_text_edit(uint8_t source, uint16_t focus_id, const uint8_t *text, uint16_t len, int16_t caret,
                            uint8_t flags, uint16_t *rev);
 /* 合并后的编辑事件：最多每 50 ms 一次，COMMIT/CANCEL/FOCUS_LOST 立即投递。 */

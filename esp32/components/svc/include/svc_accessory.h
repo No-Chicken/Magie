@@ -10,6 +10,8 @@ extern "C" {
  * 外设通道处理手柄输入和已授权应用的 DIY 消息，不依赖管理、OTA、设置或传输模块。没有外设口的板返回 NOT_SUPPORTED。
  */
 esp_err_t svc_accessory_start(void);
+/* Type-C 有线输入（EEOT ACC 消息）的会话状态。前台应用运行时由 USB 接收任务驱动。 */
+esp_err_t svc_usb_input_init(void);
 
 /* 出厂测试期间暂停配件协议。退出时恢复 TX 并重新检测配件。 */
 esp_err_t svc_accessory_hwtest_set_active(bool active);

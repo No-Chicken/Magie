@@ -59,6 +59,13 @@ int32_t svc_link_focus(const acc_focus_meta_t *m, const uint8_t *t, uint16_t n, 
 { (void)t; (void)n; (void)c; ++wireless_focus_calls; wireless_focus_flags=m->flags; wireless_auto_open=auto_open; return -2; }
 void svc_link_text_set(uint16_t r, const uint8_t *t, uint16_t n, int16_t c) { (void)r; (void)t; (void)n; (void)c; }
 void svc_link_blur(uint16_t r) { (void)r; }
+/* Type-C 编辑端：0 已握手并协商 FOCUS，-2 不在线。 */
+static int usb_focus_result = -2, usb_focus_calls, usb_blur_calls, usb_set_calls;
+int svc_usb_input_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
+int svc_usb_input_focus(const acc_focus_meta_t *m, const uint8_t *t, uint16_t n, int16_t c)
+{ (void)m; (void)t; (void)n; (void)c; ++usb_focus_calls; return usb_focus_result; }
+void svc_usb_input_text_set(uint16_t r, const uint8_t *t, uint16_t n, int16_t c) { (void)r; (void)t; (void)n; (void)c; ++usb_set_calls; }
+void svc_usb_input_blur(uint16_t r) { (void)r; ++usb_blur_calls; }
 #include "svc_power.h"
 #include "svc_settings.h"
 #include "svc_time.h"
@@ -192,5 +199,13 @@ int main(void) {
     assert(wireless_focus_calls == 3 && !wireless_auto_open && wireless_focus_flags == ACC_FOCUS_SECRET);
     svc_apps_device_api.text_blur();
     assert(!svc_apps_text_usb_focus(&focus));
+    /* 焦点、改值与退出同样镜像到 Type-C 会话。 */
+    assert(usb_focus_calls == 3 && usb_blur_calls == 2);
+    usb_focus_result = 0;
+    assert(svc_apps_device_api.text_focus(0, 32, NULL, 0, NULL, 0, -1) == 0 && usb_focus_calls == 4);
+    assert(wireless_focus_calls == 4 && !wireless_auto_open);
+    assert(svc_apps_device_api.text_set("ab", 2, -1) == 0 && usb_set_calls == 1);
+    svc_apps_device_api.text_blur();
+    assert(usb_blur_calls == 3);
     return 0;
 }

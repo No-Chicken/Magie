@@ -154,7 +154,7 @@ static inline void edit_locked(uint8_t source, const uint8_t *text, uint16_t len
 uint8_t svc_apps_text_edit(uint8_t source, uint16_t focus_id, const uint8_t *text, uint16_t len, int16_t caret,
                            uint8_t flags, uint16_t *rev)
 {
-    if (source > 1 || (len && !text)) return ACC_TEXT_INVALID;
+    if (source > SVC_TEXT_SOURCE_USB || (len && !text)) return ACC_TEXT_INVALID;
     uint8_t result = ACC_TEXT_BUSY;
     portENTER_CRITICAL(&lock);
     if (enabled && focus.active && focus.id == focus_id
@@ -236,7 +236,7 @@ uint8_t svc_apps_text_usb_commit(uint32_t token, const uint8_t data[SVC_TEXT_FOC
                 /* 已经排队的 BLE 焦点丢失不应取消这次提交。 */
                 focus.arg = 0;
                 uint16_t rev;
-                edit_locked(2, data, len, (int16_t)len, ACC_EDIT_COMMIT, &rev);
+                edit_locked(SVC_TEXT_SOURCE_USB, data, len, (int16_t)len, ACC_EDIT_COMMIT, &rev);
                 focus.usb_token = 0;
                 focus.usb_committed = true;
                 result = ACC_TEXT_OK;
@@ -286,7 +286,7 @@ void svc_apps_text_edit_finish(void)
 
 uint8_t svc_apps_text_push(uint8_t source, uint8_t field, const uint8_t *text, uint8_t len)
 {
-    if (source > 1 || field >= ACC_TEXT_FIELDS || len > ACC_TEXT_MAX || (len && !text))
+    if (source > SVC_TEXT_SOURCE_USB || field >= ACC_TEXT_FIELDS || len > ACC_TEXT_MAX || (len && !text))
         return ACC_TEXT_INVALID;
     uint8_t result = ACC_TEXT_BUSY;
     portENTER_CRITICAL(&lock);
