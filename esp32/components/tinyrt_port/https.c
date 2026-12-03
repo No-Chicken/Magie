@@ -1,4 +1,5 @@
 #include "tinyrt_port_network.h"
+#include "net_buf.h"
 #include "net_session.h"
 #include "tinyrt_runtime.h"
 #include "esp_crt_bundle.h"
@@ -128,7 +129,8 @@ int32_t tinyrt_port_https_get(const char *url, uint32_t length)
     pthread_mutex_lock(&lock);
     int32_t rc = -2;
     if (!active && net_session_configured()) {
-        https_request_t *r = calloc(1, sizeof(*r));
+        /* 约 8.7 KiB，与其他网络缓冲一样放 PSRAM，给 Wi-Fi 和 TLS 留内部 RAM。 */
+        https_request_t *r = net_alloc(sizeof(*r));
         if (r) {
             atomic_init(&r->cancelled, false);
             memcpy(r->url, url, length);
