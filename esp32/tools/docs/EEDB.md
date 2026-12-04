@@ -45,9 +45,7 @@ python tools/cli/eedb.py tap 233 400             # 点一下
 
 ### 用 USB 填写轻应用的文本框
 
-在 TinyRT SDK 根目录运行 `python tools/tinyrt.py text --port COM9`，把端口换成开发板的实际端口。打开语音助手等使用 `text_focus` 的轻应用，点一下输入框。终端显示该框的提示，输入完整内容后按回车提交；随后可点选下一个框，按 Ctrl+C 退出。密码框只报告已有值的字节数，终端输入时关闭回显。自动化可通过 `--stdin` 从私有标准输入提交一次。
-
-同一条 USB 连接用 EEDB 帧收发焦点和文字，帧外仍可传固件日志。一个串口同时由一个电脑端程序打开；使用文本命令前，请退出占用该端口的串口监视器或 `dev --watch`。脚本可以在同一个 `Bridge` 上先点屏，再调用 `text_focus()` 和 `text_commit()`。
+EEDB 不再提供文本命令。开发版和正式版都通过 EEOT 的 ACC 消息接收有线文字和手柄输入，协议见 [acc_proto 协议「USB 数据线」](../../components/acc_proto/PROTOCOL.md#usb-数据线eeot-acc)。打开使用 `text_focus` 的轻应用后，在固件仓库运行 `python tools/dev/usb_input.py --port COM9 --text-only`，点输入框后按提示输入。同一个串口同时只能由一个程序打开，先关闭占用该端口的 `eedb.py` 或串口监视器。
 
 ## 3. 命令行 `tools/cli/eedb.py`
 
@@ -211,7 +209,7 @@ python tools/cli/eedb.py --port $hilPort --json pair --address $hilAddress --hil
 
 - 小端；CRC32 与 zlib 相同，覆盖 ver..payload。帧外字节是固件日志。
 - 响应 `type|0x80`，`seq` 原样带回，payload 以 `status:u16` 开头。每个请求有且只有一个响应，设备一次只处理一个请求。
-- 请求 payload 最多 262 字节，长度必须等于下表定义；响应数据最多 4096 字节。
+- 请求 payload 最多 256 字节，长度必须等于下表定义；响应数据最多 4096 字节。
 - **S31 上回复会晚一拍**：USB Serial/JTAG 驱动常把一条回复留在设备发送端，直到设备下一次写出才一起发出。客户端应在每个请求后紧跟一个 `HELLO`（不同 seq），设备回复 HELLO 时就把上一条推出来；多出的 HELLO 回复按 seq 丢弃。请求之间至少隔 21 ms，避免触发每秒 50 条的限速。`eedb_proto.py` 已这样实现；截屏分块用两个 `READ` 在途的流水线，最后补一个 HELLO。EEOT（`ota_transport.py`）用同样的办法补发 `INFO`。
 
 | type | 命令 | 请求 payload | 响应数据 |
@@ -227,8 +225,6 @@ python tools/cli/eedb.py --port $hilPort --json pair --address $hilAddress --hil
 | 0x20 | KEY | `key:u8`（1 KEY1 / 2 电源）`action:u8`（0 按下 / 1 抬起 / 2 短按 / 3 双击 / 4 长按） | 空 |
 | 0x21 | GAMEPAD | `buttons:u32 lx ly rx ry:i8 lt rt:u8 connected:u8`；bit16..23 必须为 0 | 空 |
 | 0x22 | MOTION | `enable:u8 ax ay az:i16`（mg，±16000） | 空 |
-| 0x23 | TEXT_FOCUS | 空 | 当前焦点的 `token:u32 flags:u8 max:u16 hint_len:u8 value_len:u16`，随后为 UTF-8 提示和当前值。秘密字段省略值字节。无焦点返回 `NOT_FOUND`。 |
-| 0x24 | TEXT_COMMIT | `token:u32 len:u16 text:byte[256]`，文本为 UTF-8，剩余字节补 0 | 成功返回空。输入框已切换或该 token 已提交时返回 `BUSY`；值不符合当前框的约束时返回 `BAD_ARG`。 |
 | 0x30 | CAPTURE | `scale:u8`（1 / 2） | `w:u16 h:u16 size:u32 format:u8`（0 = RGB565 小端） |
 | 0x31 | READ | `offset:u32 len:u16`（1..4096） | 截屏原始字节 |
 | 0x32 | RELEASE | 空 | 空 |

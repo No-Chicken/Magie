@@ -8,7 +8,7 @@
 
 #define SVC_EEDB_VERSION   1u
 #define SVC_EEDB_HEADER    14u
-#define SVC_EEDB_REQ_MAX   262u
+#define SVC_EEDB_REQ_MAX   256u
 #define SVC_EEDB_DATA_MAX  4096u
 #define SVC_EEDB_FRAME_MAX (SVC_EEDB_HEADER + 2u + SVC_EEDB_DATA_MAX + 4u)
 
@@ -19,7 +19,6 @@ enum {
 #endif
     SVC_EEDB_TOUCH = 0x10, SVC_EEDB_TAP = 0x11, SVC_EEDB_SWIPE = 0x12,
     SVC_EEDB_KEY = 0x20, SVC_EEDB_GAMEPAD = 0x21, SVC_EEDB_MOTION = 0x22,
-    SVC_EEDB_TEXT_FOCUS = 0x23, SVC_EEDB_TEXT_COMMIT = 0x24,
     SVC_EEDB_CAPTURE = 0x30, SVC_EEDB_READ = 0x31, SVC_EEDB_RELEASE = 0x32,
     SVC_EEDB_UI_TREE = 0x40, SVC_EEDB_UI_PAGE = 0x41,
     SVC_EEDB_APP_LIST = 0x50, SVC_EEDB_APP_LAUNCH = 0x51, SVC_EEDB_APP_STOP = 0x52, SVC_EEDB_APP_REMOVE = 0x53,
@@ -33,11 +32,6 @@ enum {
 };
 
 #define SVC_EEDB_APP_ID_LEN 64u
-#define SVC_EEDB_TEXT_SECRET 1u
-
-/* 输入为已验证的焦点元数据，out 容量至少为 10 + 32 + 256 字节。 */
-size_t svc_eedb_focus_payload(uint8_t *out, uint32_t token, uint8_t flags, uint16_t max,
-                              const char *hint, uint8_t hint_len, const uint8_t *value, uint16_t value_len);
 
 uint32_t svc_eedb_crc32(const uint8_t *data, size_t n);
 /* 命令的请求 payload 必须正好这么长；未知命令返回 -1。 */

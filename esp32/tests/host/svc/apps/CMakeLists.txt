@@ -44,7 +44,6 @@ apps_target(test_recovery test_recovery.c "${APPS_SVC}/apps/svc_apps_recovery.c"
 apps_target(test_input_queue test_input_queue.c)
 apps_target(test_gamepad_queue test_gamepad_queue.c)
 apps_target(test_text_queue test_text_queue.c "${APPS_SVC}/apps/svc_apps_text.c" "${APPS_REPO}/components/acc_proto/acc_msg.c")
-target_compile_definitions(test_text_queue PRIVATE CONFIG_MAGIE_EEDB=1)
 if(MSVC)
  target_compile_options(test_text_queue PRIVATE /UNDEBUG)
 else()
@@ -87,7 +86,6 @@ add_test(NAME app_accessory_inbox COMMAND test_acc_inbox)
 
 apps_target(test_apps_device test_apps_device.c "${APPS_SVC}/apps/svc_apps_device.c"
  "${APPS_SVC}/apps/svc_apps_text.c" "${APPS_REPO}/components/acc_proto/acc_msg.c")
-target_compile_definitions(test_apps_device PRIVATE CONFIG_MAGIE_EEDB=1)
 foreach(target test_service test_service_review test_apps_device)
  target_sources(${target} PRIVATE "${APPS_REPO}/components/app_bridge/app_font.c")
 endforeach()

@@ -7,22 +7,6 @@ static const uint8_t MAGIC[4] = {'E', 'E', 'D', 'B'};
 static uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 
-size_t svc_eedb_focus_payload(uint8_t *out, uint32_t token, uint8_t flags, uint16_t max,
-                              const char *hint, uint8_t hint_len, const uint8_t *value, uint16_t value_len)
-{
-    put32(out, token);
-    out[4] = flags;
-    out[5] = (uint8_t)max;
-    out[6] = (uint8_t)(max >> 8);
-    out[7] = hint_len;
-    out[8] = (uint8_t)value_len;
-    out[9] = (uint8_t)(value_len >> 8);
-    if (hint_len) memcpy(out + 10, hint, hint_len);
-    size_t value_bytes = (flags & SVC_EEDB_TEXT_SECRET) ? 0 : value_len;
-    if (value_bytes) memcpy(out + 10 + hint_len, value, value_bytes);
-    return 10u + hint_len + value_bytes;
-}
-
 uint32_t svc_eedb_crc32(const uint8_t *data, size_t n)
 {
     uint32_t crc = 0xFFFFFFFFu;
@@ -41,7 +25,7 @@ int svc_eedb_request_size(uint8_t type)
 #endif
     case SVC_EEDB_HELLO: case SVC_EEDB_STATUS: case SVC_EEDB_REBOOT: case SVC_EEDB_CRASHLOG:
     case SVC_EEDB_RELEASE: case SVC_EEDB_UI_PAGE: case SVC_EEDB_APP_LIST: case SVC_EEDB_APP_STOP:
-    case SVC_EEDB_MIC_READ: case SVC_EEDB_MIC_CLOSE: case SVC_EEDB_TEXT_FOCUS:
+    case SVC_EEDB_MIC_READ: case SVC_EEDB_MIC_CLOSE:
         return 0;
     case SVC_EEDB_MIC_START: return 6;  /* blocks:u32 gain:i8 features:u8 */
     case SVC_EEDB_TOUCH: return 5;      /* action:u8 x:i16 y:i16 */
@@ -50,7 +34,6 @@ int svc_eedb_request_size(uint8_t type)
     case SVC_EEDB_KEY: return 2;        /* key:u8 action:u8 */
     case SVC_EEDB_GAMEPAD: return 11;   /* buttons:u32 lx ly rx ry:i8 lt rt:u8 connected:u8 */
     case SVC_EEDB_MOTION: return 7;     /* enable:u8 ax ay az:i16 */
-    case SVC_EEDB_TEXT_COMMIT: return 262; /* token:u32 length:u16 text[256] */
     case SVC_EEDB_CAPTURE: return 1;    /* scale:u8 */
     case SVC_EEDB_READ: return 6;       /* offset:u32 len:u16 */
     case SVC_EEDB_UI_TREE: return 1;    /* max_nodes:u8 */
