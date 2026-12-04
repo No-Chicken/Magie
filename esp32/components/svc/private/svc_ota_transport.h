@@ -16,6 +16,8 @@ void svc_ota_transport_connected(svc_transfer_channel_t channel, bool connected)
 
 esp_err_t svc_ota_usb_start(void);
 esp_err_t svc_ota_usb_stop(void);
+/* 前台应用运行期间的输入模式：只应答 ACC，传输类请求照旧不应答，直到接收页打开。 */
+esp_err_t svc_ota_usb_input(bool on);
 #if CONFIG_MAGIE_EEDB
 /* 调试桥只交付已分派的 EEOT 帧。first 为完整头，长度为零推进超时。 */
 void svc_ota_usb_ingest(const uint8_t *data, size_t length, bool first);

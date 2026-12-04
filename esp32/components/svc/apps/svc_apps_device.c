@@ -10,6 +10,7 @@
 #include "svc_apps_text.h"
 #include "svc_link.h"
 #include "svc_link_protocol.h"
+#include "svc_usb_input.h"
 #include "svc_apps.h"
 #include "svc_settings.h"
 #include "svc_time.h"
@@ -137,32 +138,32 @@ int32_t svc_apps_text_prompt(uint32_t field, uint32_t flags, uint32_t max,
     acc_prompt_t prompt = {.field=field, .flags=flags, .max=max, .label_len=length};
     if (length) memcpy(prompt.label, label, length);
     int wired = svc_accessory_set_prompt(&prompt);
+    int usb = svc_usb_input_set_prompt(&prompt);
     int wireless = svc_link_set_prompt(&prompt);
-    if (wired == -1 || wireless == -1) return -1;
-    return wired == 0 || wireless == 0 ? 0 : -2;
+    if (wired == -1 || usb == -1 || wireless == -1) return -1;
+    return wired == 0 || usb == 0 || wireless == 0 ? 0 : -2;
 }
 
-/* Level 9 焦点：状态在 svc_apps_text，内容镜像到 pogo 与 BLE 两个会话。 */
+/* Level 9 焦点：状态在 svc_apps_text，内容镜像到 pogo、USB 与 BLE 三个会话。 */
 static int32_t text_focus(uint32_t flags, uint32_t max, const char *hint, uint32_t hint_len,
                           const char *text, uint32_t len, int32_t caret)
 {
     uint16_t rev;
     if (hint_len > ACC_FOCUS_HINT_MAX || svc_apps_text_focus_state(flags, max, text, len, caret, &rev)) return -1;
 #if CONFIG_MAGIE_EEDB
-    bool usb = svc_apps_text_usb_bind(rev, hint, (uint8_t)hint_len);
+    bool debug = svc_apps_text_usb_bind(rev, hint, (uint8_t)hint_len);
+#else
+    const bool debug = false;
 #endif
     acc_focus_meta_t meta = {.rev = rev, .max = (uint16_t)max, .state = 1, .flags = (uint8_t)flags,
                              .hint_len = (uint8_t)hint_len};
     if (hint_len) memcpy(meta.hint, hint, hint_len);
     int16_t at = (int16_t)(caret < 0 ? -1 : caret);
     int wired = svc_accessory_focus(&meta, (const uint8_t *)text, (uint16_t)len, at);
-#if CONFIG_MAGIE_EEDB
-    int32_t wireless = svc_link_focus(&meta, (const uint8_t *)text, (uint16_t)len, at, !usb);
-    if (usb) return 0;
-#else
-    int32_t wireless = svc_link_focus(&meta, (const uint8_t *)text, (uint16_t)len, at);
-#endif
-    return wired == 0 || wireless == 0 ? 0 : -2;
+    int usb = svc_usb_input_focus(&meta, (const uint8_t *)text, (uint16_t)len, at);
+    /* 数据线上已有编辑端（ACC 会话或 EEDB 文本命令）时不再自动打开 BLE 窗口。 */
+    int32_t wireless = svc_link_focus(&meta, (const uint8_t *)text, (uint16_t)len, at, !debug && usb != 0);
+    return debug || wired == 0 || usb == 0 || wireless == 0 ? 0 : -2;
 }
 
 static int32_t text_blur(void)
@@ -170,6 +171,7 @@ static int32_t text_blur(void)
     int32_t rev = svc_apps_text_blur_state();
     if (rev < 0) return 0;
     svc_accessory_blur((uint16_t)rev);
+    svc_usb_input_blur((uint16_t)rev);
     svc_link_blur((uint16_t)rev);
     return 0;
 }
@@ -181,6 +183,7 @@ static int32_t text_set(const char *text, uint32_t len, int32_t caret)
     if (result) return result;
     int16_t at = (int16_t)(caret < 0 ? -1 : caret);
     svc_accessory_text_set(rev, (const uint8_t *)text, (uint16_t)len, at);
+    svc_usb_input_text_set(rev, (const uint8_t *)text, (uint16_t)len, at);
     svc_link_text_set(rev, (const uint8_t *)text, (uint16_t)len, at);
     return 0;
 }

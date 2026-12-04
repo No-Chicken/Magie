@@ -175,6 +175,30 @@ else()
     target_compile_options(link_tests PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 endif()
 add_test(NAME link_tests COMMAND link_tests)
+add_executable(usb_input_tests svc/test_usb_input.c "${REPO}/components/svc/system/svc_usb_input.c"
+    "${LINK_ACC}/acc_host_session.c" "${LINK_ACC}/acc_frame.c" "${LINK_ACC}/acc_msg.c")
+target_include_directories(usb_input_tests PRIVATE fakes/include "${REPO}/components/svc/include"
+    "${REPO}/components/svc/private" "${REPO}/components/svc/apps"
+    "${REPO}/components/ble_ota/include" "${LINK_ACC}/include" "${REPO}/tinyrt/runtime/include")
+if(MSVC)
+    target_compile_options(usb_input_tests PRIVATE /utf-8 /W4 /WX /UNDEBUG /experimental:c11atomics /FIhost_compat.h)
+else()
+    target_compile_options(usb_input_tests PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+endif()
+add_test(NAME usb_input_tests COMMAND usb_input_tests)
+# 真实 USB 接收器：传输应答不夹带输入帧，输入期拒收 START 能自行结束。
+add_executable(ota_usb_input_tests svc/test_ota_usb_input.c "${REPO}/components/svc/transfer/svc_ota_usb.c"
+    "${REPO}/components/svc/transfer/svc_ota_wire.c" "${REPO}/components/svc/system/svc_usb_input.c"
+    "${LINK_ACC}/acc_host_session.c" "${LINK_ACC}/acc_frame.c" "${LINK_ACC}/acc_msg.c")
+target_include_directories(ota_usb_input_tests PRIVATE fakes/include "${REPO}/components/svc/include"
+    "${REPO}/components/svc/private" "${REPO}/components/svc/transfer" "${REPO}/components/svc/apps"
+    "${REPO}/components/ble_ota/include" "${LINK_ACC}/include" "${REPO}/tinyrt/runtime/include")
+if(MSVC)
+    target_compile_options(ota_usb_input_tests PRIVATE /utf-8 /W3 /UNDEBUG /experimental:c11atomics /FIhost_compat.h)
+else()
+    target_compile_options(ota_usb_input_tests PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME ota_usb_input_tests COMMAND ota_usb_input_tests)
 add_executable(assets_service_tests svc/test_assets_service.c fakes/src/fake_assets.c "${REPO}/components/svc/transfer/svc_assets.c" "${REPO}/components/asset_store/asset_store.c")
 target_include_directories(assets_service_tests PRIVATE fakes/include "${REPO}/components/svc/include" "${REPO}/components/svc/transfer" "${REPO}/components/ble_ota/include" "${REPO}/components/asset_store/include")
 if(MSVC)

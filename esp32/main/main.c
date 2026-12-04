@@ -67,6 +67,8 @@ void app_main(void)
     esp_err_t eedb_err = svc_eedb_start(app_width, app_height);
     if (eedb_err != ESP_OK) ESP_LOGE(TAG, "EEDB unavailable: %s", esp_err_to_name(eedb_err));
 #endif
+    esp_err_t usb_input_err = svc_usb_input_init();
+    if (usb_input_err != ESP_OK) ESP_LOGW(TAG, "USB input unavailable: %s", esp_err_to_name(usb_input_err));
     esp_err_t link_err = svc_link_start();
     if (link_err != ESP_OK) ESP_LOGW(TAG, "external BLE input unavailable: %s", esp_err_to_name(link_err));
     esp_err_t acc_err = svc_accessory_start();

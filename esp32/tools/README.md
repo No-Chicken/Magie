@@ -8,7 +8,7 @@
 | 固件 OTA | `python tools/cli/ota.py --transport ble`；`python tools/cli/ota.py --transport usb --port COM11` |
 | 素材（图片 / GIF） | `python tools/cli/assets.py push photo.png --name sunset` |
 | 应用（打包 / 安装 / 管理） | `python tools/cli/app.py app.trpkg`、`python tools/cli/app.py build <应用目录> --install` |
-| 向前台轻应用输入文字 | 在已绑定的电脑上运行 `python tools/dev/ble_input.py`，按提示填写字段。[SDK 的 Wi-Fi 输入模板](https://github.com/No-Chicken/tinyrt-sdk/tree/main/templates/wifi_input) |
+| 向前台轻应用输入文字 | 在已绑定的电脑上运行 `python tools/dev/ble_input.py`，按提示填写字段；用数据线时运行 `python tools/dev/usb_input.py --port COMx`，还能发手柄状态。[SDK 的 Wi-Fi 输入模板](https://github.com/No-Chicken/tinyrt-sdk/tree/main/templates/wifi_input) |
 | USB 调试（仅开发固件，类似 adb） | `python tools/cli/eedb.py screencap -o shot.png`、`tap X Y`、`ui tree`、`crashlog`。见 [docs/EEDB.md](docs/EEDB.md) |
 
 开发固件（带 EEDB 调试桥，`build-s31-dev/`，版本号带 `-dev`）用 `flash_all.py --dev` / `ota.py --dev` 构建和推送；不带 `--dev` 时工具拒绝推送 `-dev` 镜像。发布固件里没有 EEDB。
@@ -47,7 +47,7 @@ python tools/cli/assets.py push cat.gif --name cat
 | `cli/` | 五个对外入口 |
 | `internal/` | BLE/USB 协议、OTA 与素材推送、EEGF 编码、应用安装器转接；由 `cli/` 调用 |
 | `codegen/` | 构建期生成器（版本、TinyRT AOT profile，由 `components/svc/CMakeLists.txt` 调用）、仿真封面、字库生成 |
-| `dev/` | `idf.cmd` 构建固件，`serial_capture.ps1` 复位并抓启动日志，`acc_emulator.py` 经 3.3V USB-UART 模拟 pogo 手柄（`--port COMx keys` 或 `--port COMx script`），`ble_input.py` 提供 [BLE 文本输入协议](../components/acc_proto/PROTOCOL.md#ble-gatt-传输) 的 PC 参考实现 |
+| `dev/` | `idf.cmd` 构建固件，`serial_capture.ps1` 复位并抓启动日志，`acc_emulator.py` 经 3.3V USB-UART 模拟 pogo 手柄（`--port COMx keys` 或 `--port COMx script`），`ble_input.py` 提供 [BLE 文本输入协议](../components/acc_proto/PROTOCOL.md#ble-gatt-传输) 的 PC 参考实现，`usb_input.py` 经 Type-C 数据线（[EEOT ACC](../components/acc_proto/PROTOCOL.md#usb-数据线eeot-acc)）发送手柄状态和文本 |
 | `docs/` | 应用安装、OTA 通道、EEDB 说明 |
 | `tests/` | 主机单元测试：`python -X utf8 -m unittest discover -s tools/tests -p "test_*.py"` |
 | `../tests/host/` | 统一主机测试：`tests\host\run.cmd` |

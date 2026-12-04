@@ -8,8 +8,9 @@
  * USB: "EEOT",version:u8=1,type:u8,sequence:u32,length:u32,payload,crc:u32。
  * 帧 CRC 覆盖 version 到 payload；ACK type=type|0x80，sequence 原样回送。
  * INFO 空请求，独立响应 err:u32 + schema1 UTF-8 JSON，不改变原16字节ACK。
+ * ACC 承载 acc_proto 内帧（有线输入），只在前台应用运行时应答，格式见 svc_usb_input.h。
  */
-enum { OTA_QUERY=1, OTA_START, OTA_DATA, OTA_FINISH, OTA_CANCEL, OTA_STATUS, OTA_INFO, OTA_ERASE, OTA_MANAGEMENT, OTA_RESULT_ACK };
+enum { OTA_QUERY=1, OTA_START, OTA_DATA, OTA_FINISH, OTA_CANCEL, OTA_STATUS, OTA_INFO, OTA_ERASE, OTA_MANAGEMENT, OTA_RESULT_ACK, OTA_ACC };
 typedef struct {
     svc_transfer_channel_t channel;
     uint8_t target;

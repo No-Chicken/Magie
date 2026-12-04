@@ -32,6 +32,8 @@ void svc_link_end_session(uint32_t token) {
     if (!token || token == fake_link_session) fake_link_session = 0;
 }
 void svc_accessory_clear_prompts(void) {}
+void svc_usb_input_session(bool active) { (void)active; }
+void svc_usb_input_clear_prompts(void) {}
 
 #include "psa/crypto.h"
 #include "svc_apps_device.h"

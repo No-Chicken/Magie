@@ -38,6 +38,7 @@ idf_component_register(
         "system/svc_power_mode.c"
         "system/svc_accessory.c"
         "system/svc_link.c"
+        "system/svc_usb_input.c"
         "devtools/svc_hwtest.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "private" "apps"

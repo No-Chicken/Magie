@@ -67,12 +67,17 @@ static esp_err_t svc_apps_sink_call(uint32_t kind, const void *p, uint32_t size)
     return e;
 }
 
+static void invalidate_management(void);
 static esp_err_t svc_apps_sink_begin(void *c, uint32_t total) {
     (void)c;
     if (!svc_apps_owns_ble()) return ESP_ERR_INVALID_STATE;
     uint8_t b[4];
     svc_apps_put32(b, total);
-    return svc_apps_sink_call(CMD_BEGIN, b, 4);
+    esp_err_t err = svc_apps_sink_call(CMD_BEGIN, b, 4);
+    /* 传输层在 begin 失败时不调用 abort，worker 迟到完成的 BEGIN 会把大厅留在「接收中」，
+     * 之后的 START 一律 BUSY。换代让 worker 下一轮丢弃这次安装。 */
+    if (err == ESP_ERR_TIMEOUT) invalidate_management();
+    return err;
 }
 
 static esp_err_t svc_apps_sink_write(void *c, const void *p, size_t size) {
