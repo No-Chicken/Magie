@@ -49,7 +49,6 @@ void svc_link_close(void) {}
 static unsigned wireless_focus_calls;
 static bool wireless_auto_open;
 static uint8_t wireless_focus_flags;
-uint32_t esp_random(void) { return 123; }
 int svc_accessory_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
 int svc_link_set_prompt(const acc_prompt_t *prompt) { (void)prompt; return 0; }
 int svc_accessory_focus(const acc_focus_meta_t *m, const uint8_t *t, uint16_t n, int16_t c) { (void)m; (void)t; (void)n; (void)c; return -2; }
@@ -187,23 +186,19 @@ static void test_screen(void) {
 
 int main(void) {
     test_time(); test_battery(); test_screen();
-    svc_apps_usb_focus_t focus;
     svc_apps_text_session(true);
+    /* 没有 USB 编辑端时自动打开 BLE 窗口。 */
     assert(svc_apps_device_api.text_focus(0, 32, NULL, 0, NULL, 0, -1) == -2);
     assert(wireless_focus_calls == 1 && wireless_auto_open);
     svc_apps_device_api.text_blur();
-    assert(!svc_apps_text_usb_focus(&focus));
-    assert(svc_apps_device_api.text_focus(0, 32, "SSID", 4, NULL, 0, -1) == 0);
-    assert(wireless_focus_calls == 2 && !wireless_auto_open && svc_apps_text_usb_focus(&focus));
-    assert(svc_apps_device_api.text_focus(ACC_FOCUS_SECRET, 32, NULL, 0, NULL, 0, -1) == 0);
-    assert(wireless_focus_calls == 3 && !wireless_auto_open && wireless_focus_flags == ACC_FOCUS_SECRET);
+    assert(svc_apps_device_api.text_focus(ACC_FOCUS_SECRET, 32, "key", 3, NULL, 0, -1) == -2);
+    assert(wireless_focus_calls == 2 && wireless_auto_open && wireless_focus_flags == ACC_FOCUS_SECRET);
     svc_apps_device_api.text_blur();
-    assert(!svc_apps_text_usb_focus(&focus));
     /* 焦点、改值与退出同样镜像到 Type-C 会话。 */
-    assert(usb_focus_calls == 3 && usb_blur_calls == 2);
+    assert(usb_focus_calls == 2 && usb_blur_calls == 2);
     usb_focus_result = 0;
-    assert(svc_apps_device_api.text_focus(0, 32, NULL, 0, NULL, 0, -1) == 0 && usb_focus_calls == 4);
-    assert(wireless_focus_calls == 4 && !wireless_auto_open);
+    assert(svc_apps_device_api.text_focus(0, 32, NULL, 0, NULL, 0, -1) == 0 && usb_focus_calls == 3);
+    assert(wireless_focus_calls == 3 && !wireless_auto_open);
     assert(svc_apps_device_api.text_set("ab", 2, -1) == 0 && usb_set_calls == 1);
     svc_apps_device_api.text_blur();
     assert(usb_blur_calls == 3);

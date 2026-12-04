@@ -1,5 +1,10 @@
 # 固件更新说明
 
+## 0.4.24
+
+- 开发固件移除 0.4.22 加入的 EEDB 文本命令（TEXT_FOCUS / TEXT_COMMIT）。用数据线填写文字统一使用 0.4.23 的有线输入，开发版与正式版相同：`python tools/dev/usb_input.py --port COM9 --text-only`。SDK 的 `tinyrt.py text` 同时移除。
+- 数据线上的 ACC 编辑端握手后，输入框不再自动打开 BLE 输入窗口；没有 ACC 编辑端时照常打开。
+
 ## 0.4.23
 
 - 前台轻应用可以通过 Type-C 数据线接收手柄状态和文字。电脑经 EEOT 新增的 ACC 消息（type 11）发送 pogo 外设协议的内帧，规则与 pogo 相同：插着数据线即可用，无需 BLE 配对，也不需要 `link_open`；文字事件的来源号为 2。联调运行 `python tools/dev/usb_input.py --port COM9`。

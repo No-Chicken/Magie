@@ -34,7 +34,6 @@
 #include "freertos/task.h"
 #include "svc_accessory.h"
 #include "svc_apps.h"
-#include "svc_apps_text.h"
 #include "svc_mic_record.h"
 #include "svc_crashlog.h"
 #include "esp_mac.h"
@@ -398,21 +397,6 @@ static void handle(const svc_eedb_req_t *req)
     case SVC_EEDB_KEY: status = do_key(p); break;
     case SVC_EEDB_GAMEPAD: status = do_gamepad(p); break;
     case SVC_EEDB_MOTION: status = do_motion(p); break;
-    case SVC_EEDB_TEXT_FOCUS: {
-        svc_apps_usb_focus_t focus;
-        if (!svc_apps_text_usb_focus(&focus)) { status = SVC_EEDB_NOT_FOUND; break; }
-        uint8_t *out = (uint8_t *)s_buffers->text;
-        size_t n = svc_eedb_focus_payload(out, focus.token, focus.flags, focus.max, focus.hint,
-                                         focus.hint_len, focus.value, focus.len);
-        reply(req, SVC_EEDB_OK, out, n);
-        return;
-    }
-    case SVC_EEDB_TEXT_COMMIT: {
-        uint8_t result = svc_apps_text_usb_commit(get32(p), p + 6, get16(p + 4));
-        status = result == ACC_TEXT_OK ? SVC_EEDB_OK :
-                 result == ACC_TEXT_BUSY ? SVC_EEDB_BUSY : SVC_EEDB_BAD_ARG;
-        break;
-    }
     case SVC_EEDB_CAPTURE: do_capture(req); return;
     case SVC_EEDB_READ: do_read(req); return;
     case SVC_EEDB_RELEASE: capture_free(); break;
