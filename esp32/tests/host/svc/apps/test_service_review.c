@@ -161,9 +161,37 @@ static void test_remote_input_session(void) {
  CHECK(!fake_text_enabled && !fake_link_session);
 }
 
+static void request_exit(void) { CHECK(svc_apps_guest_exit()==0); }
+static void request_exit_then_replace(void) { request_exit();replace_first(); }
+static void test_guest_navigation(void) {
+ extern bool fake_edge_subscription, fake_user_key_available;
+ svc_apps_status_t status;
+ reset();
+ fake_edge_subscription=true;fake_user_key_available=true;
+ CHECK(enqueue()==1 && run_queued()==TINYRT_OK);
+ CHECK(svc_apps_edge_owned(1) && !svc_apps_edge_owned(2));
+ fake_user_key_available=false;CHECK(!svc_apps_edge_owned(1));
+ fake_user_key_available=true;
+ fake_edge_subscription=false;svc_apps_event_owner(1,20,20,0);CHECK(!svc_apps_edge_owned(1));
+ fake_edge_subscription=true;svc_apps_event_owner(1,20,20,0);CHECK(svc_apps_edge_owned(1));
+ unsigned old_stops=stopped;
+ event_hook=request_exit;svc_apps_event_owner(1,20,20,0);
+ CHECK(!svc_apps_edge_owned(1) && stopped==old_stops+1);
+ CHECK(svc_apps_status_get(&status)==ESP_OK && status.exited_session==1 && status.state==SVC_APPS_READY && status.session==0);
+ svc_apps_event_owner(1,20,20,0);CHECK(stopped==old_stops+1 && svc_apps_guest_exit()==-1);
+ CHECK(enqueue()==2 && run_queued()==TINYRT_OK);
+ CHECK(svc_apps_status_get(&status)==ESP_OK && status.exited_session==0);
+
+ reset();CHECK(enqueue()==1 && run_queued()==TINYRT_OK);
+ event_hook=request_exit_then_replace;svc_apps_event_owner(1,20,20,0);
+ CHECK(svc_apps_status_get(&status)==ESP_OK && !status.exited_session && status.session==2 && status.state==SVC_APPS_STARTING);
+ fake_edge_subscription=false;
+}
+
 int main(void){
  extern bool fake_mic_guest_allowed;
  memcpy(sample.app_id,"counter",8);sample.version=1;
+ test_guest_navigation();
  test_remote_input_session();
  test_frame_lease_across_session_change();
  test_launch_refreshes_catalog();

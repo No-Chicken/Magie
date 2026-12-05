@@ -438,6 +438,11 @@ bool bsp_button_is_pressed(bsp_button_id_t id)
     return atomic_load_explicit(&s_pressed[id], memory_order_seq_cst);
 }
 
+bool bsp_button_user_available(void)
+{
+    return BOARD_HAS_BUTTON && (atomic_load(&s_status) & BUTTON_INITIALIZED);
+}
+
 bool bsp_button_sleep_ready(void)
 {
     return atomic_load_explicit(&s_status, memory_order_seq_cst) ==
@@ -455,6 +460,7 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
 }
 
 bool bsp_button_is_pressed(bsp_button_id_t id) { (void)id; return false; }
+bool bsp_button_user_available(void) { return false; }
 bool bsp_button_sleep_ready(void) { return true; }
 #if CONFIG_MAGIE_EEDB
 void bsp_button_inject(bsp_button_id_t id, bool pressed) { (void)id; (void)pressed; }

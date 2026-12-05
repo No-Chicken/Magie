@@ -1,6 +1,12 @@
 #include "svc_apps_state.h"
 #include "app_frame.h"
 #include "svc_apps_text.h"
+bool fake_edge_subscription, fake_user_key_available;
+bool bsp_button_user_available(void) { return fake_user_key_available; }
+bool tinyrt_manager_edge_owned(const tinyrt_manager_t *m) {
+    (void)m;
+    return fake_edge_subscription;
+}
 esp_err_t app_frame_get(uint32_t s,uint32_t after,tinyrt_frame_t*out,uint32_t*seq){(void)s;(void)after;(void)out;(void)seq;return ESP_ERR_NOT_FOUND;}
 app_frame_lease_t fake_published_frame;
 esp_err_t app_frame_acquire(uint32_t session,uint32_t after,app_frame_lease_t *out) {

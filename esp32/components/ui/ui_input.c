@@ -23,9 +23,13 @@ void ui_input_key(ui_notify_id_t key)
     const char *page = lv_lib_pm_current();
     if (!page) return;
     /* 游戏接管用户键时，短按和双击交给 Guest；长按仍可退出。 */
-    if (!strcmp(page, "app") && svc_apps_user_key_owned()) {
-        if (key == UI_NOTIFY_KEY_LONG && lv_lib_pm_can_pop()) lv_lib_pm_pop();
-        return;
+    if (!strcmp(page, "app")) {
+        if (key == UI_NOTIFY_KEY_LONG) {
+            if (lv_lib_pm_can_pop()) lv_lib_pm_pop();
+            else lv_lib_pm_goto("apps");
+            return;
+        }
+        if (svc_apps_user_key_owned()) return;
     }
     if (!strcmp(page, "home") || !strcmp(page, "apps") || !strcmp(page, "app_install")) {
         lv_lib_pm_notify(key, NULL);

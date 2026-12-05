@@ -1,5 +1,9 @@
 # 固件更新说明
 
+## 0.4.25
+
+- TinyRT API Level 12 支持轻应用接管边缘触摸并主动返回大厅。未接管的应用沿用边缘侧滑返回，应用运行时长按用户键可退出。
+
 ## 0.4.24
 
 - 开发固件移除 0.4.22 加入的 EEDB 文本命令（TEXT_FOCUS / TEXT_COMMIT）。用数据线填写文字统一使用 0.4.23 的有线输入，开发版与正式版相同：`python tools/dev/usb_input.py --port COM9 --text-only`。SDK 的 `tinyrt.py text` 同时移除。

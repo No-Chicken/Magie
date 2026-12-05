@@ -85,6 +85,9 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
  */
 bool bsp_button_is_pressed(bsp_button_id_t id);
 
+/* A physical USER key is present and the debouncer has started. */
+bool bsp_button_user_available(void);
+
 /**
  * @brief 所有键已松开、消抖结束且没有等待双击时为 true。
  *

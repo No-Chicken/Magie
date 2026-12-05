@@ -53,7 +53,7 @@ static void buffer_deleted(lv_event_t *e)
 static void return_to_list(void)
 {
     if (lv_lib_pm_can_pop()) lv_lib_pm_pop();
-    else lv_lib_pm_goto("home");
+    else lv_lib_pm_goto("apps");
 }
 static void draw_frame(app_view_t *v,const tinyrt_frame_t *frame,const app_font_t *font)
 {
@@ -125,6 +125,7 @@ static void frame_tick(lv_timer_t *timer)
 #endif
     svc_apps_status_t state;
     if (svc_apps_status_get(&state) != ESP_OK) return;
+    if (state.exited_session == v->session) { return_to_list(); return; }
     bool compatibility = state.session == v->session && state.state == SVC_APPS_RUNNING &&
                          state.fallback_reason != TINYRT_PACKAGE_FALLBACK_NONE;
     if (compatibility) lv_obj_remove_flag(v->compatibility, LV_OBJ_FLAG_HIDDEN);
@@ -196,7 +197,7 @@ static void touched(lv_event_t *e)
     /* 边缘首触先保留，确认不是返回后才交给 Guest，避免游戏先误触。 */
     if(code==LV_EVENT_PRESSED) {
         s_view->press=point;s_view->press_tick=lv_tick_get();
-        s_view->edge=ui_back_edge(s_view->canvas,&point);
+        s_view->edge=svc_apps_edge_owned(s_view->session) ? 0 : ui_back_edge(s_view->canvas,&point);
         s_view->edge_claimed=false;
         if(s_view->edge)return;
     } else if(s_view->edge) {

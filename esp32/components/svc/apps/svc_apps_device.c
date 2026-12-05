@@ -211,5 +211,5 @@ const tinyrt_device_api_t svc_apps_device_api={
     .opus_enc_open=tinyrt_port_opus_enc_open,.opus_encode=tinyrt_port_opus_encode,
     .opus_enc_close=tinyrt_port_opus_enc_close,.opus_dec_open=tinyrt_port_opus_dec_open,
     .opus_decode=tinyrt_port_opus_decode,.opus_dec_close=tinyrt_port_opus_dec_close,
-    .text_measure=text_measure,.sys_state=sys_state,
+    .text_measure=text_measure,.sys_state=sys_state,.app_exit=svc_apps_guest_exit,
 };

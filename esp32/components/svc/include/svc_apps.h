@@ -30,6 +30,7 @@ typedef struct {
     tinyrt_status_t error;
     tinyrt_package_fallback_t fallback_reason;
     svc_apps_notice_t notice;
+    uint32_t exited_session; /* Guest requested normal exit and its stop succeeded. */
 } svc_apps_status_t;
 /* Init from serial startup; logical viewport dimensions supplied by host. */
 esp_err_t svc_apps_init(int32_t width,int32_t height);
@@ -58,6 +59,8 @@ esp_err_t svc_apps_touch(uint32_t session,int32_t x,int32_t y);
 esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y);
 /* Running guest opted into debounced USER key edges; POWER is never exposed. */
 bool svc_apps_user_key_owned(void);
+/* Edge delivery is session-scoped and requires a working physical escape key. */
+bool svc_apps_edge_owned(uint32_t session);
 /* Accessory gamepad full state, Guest kind 8. sticks=LX|LY<<8|RX<<16|RY<<24 (int8 each),
  * triggers_flags=LT|RT<<8|flags<<16, flags bit0 CONNECTED; HOME/reserved bits must be clear.
  * Queued only while the running app subscribed 0x100; the latest state is replayed

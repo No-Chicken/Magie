@@ -228,6 +228,7 @@ esp_err_t svc_apps_title_font_status_get(const svc_apps_title_font_t *request, b
 void svc_apps_title_font_release(svc_apps_title_font_t *request) { (void)request; }
 
 bool svc_apps_user_key_owned(void){return false;}
+bool svc_apps_edge_owned(uint32_t session){(void)session;return false;}
 
 /* 版本号来自当前源码，构建标识属于桌面仿真。 */
 const svc_device_info_t *svc_device_info_get(void)

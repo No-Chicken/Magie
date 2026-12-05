@@ -100,7 +100,13 @@ static tinyrt_frame_t sim_override;
 static bool have_override;
 static unsigned sim_input_kinds[6];
 unsigned simulator_apps_input_count(unsigned kind){return kind<6?sim_input_kinds[kind]:0;}
-bool svc_apps_user_key_owned(void){return false;}
+static uint32_t sim_edge_owner, sim_guest_exit;
+static bool sim_key_owned;
+void simulator_apps_take_edge(uint32_t session){sim_edge_owner=session;}
+bool svc_apps_edge_owned(uint32_t session){return session && sim_edge_owner==session;}
+void simulator_apps_take_key(bool value){sim_key_owned=value;}
+bool svc_apps_user_key_owned(void){return sim_key_owned;}
+void simulator_apps_guest_exit(uint32_t session){svc_apps_stop(session);sim_guest_exit=session;}
 esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y){
     if(kind<1||kind>5)return ESP_ERR_INVALID_ARG;
     sim_input_kinds[kind]++;
@@ -133,7 +139,7 @@ esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t*out){
     if(snapshot_unavailable){memset(out,0,sizeof(*out));return ESP_OK;}
     apps_prepare();*out=sim_apps;return ESP_OK;
 }
-esp_err_t svc_apps_status_get(svc_apps_status_t*out){apps_prepare();*out=(svc_apps_status_t){.ready=sim_apps.ready,.state=sim_apps.state,.session=sim_apps.session,.error=sim_apps.error,.fallback_reason=sim_apps.fallback_reason,.notice=sim_apps.notice};return ESP_OK;}
+esp_err_t svc_apps_status_get(svc_apps_status_t*out){apps_prepare();*out=(svc_apps_status_t){.ready=sim_apps.ready,.state=sim_apps.state,.session=sim_apps.session,.error=sim_apps.error,.fallback_reason=sim_apps.fallback_reason,.notice=sim_apps.notice,.exited_session=sim_guest_exit};return ESP_OK;}
 void simulator_apps_quarantine(void){sim_apps.state=SVC_APPS_FAILED;sim_apps.notice=SVC_APPS_NOTICE_QUARANTINED;strcpy(sim_apps.error_text,"private native error: test sentinel");}
 esp_err_t svc_apps_uninstall(const tinyrt_package_id_t *id, uint32_t *request_id) {
     if (sim_uninstall_error) return sim_uninstall_error;

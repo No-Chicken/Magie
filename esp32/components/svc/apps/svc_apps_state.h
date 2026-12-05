@@ -52,6 +52,8 @@ typedef struct {
 } svc_apps_worker_session_t;
 const svc_apps_worker_session_t *svc_apps_worker_session(void);
 bool svc_apps_ready(void);
+/* Worker callback; defers normal stop until the Guest returns. */
+int32_t svc_apps_guest_exit(void);
 void svc_apps_publish_boot(bool ready, bool recovered);
 /* 在调用方已持有 svc_apps_lock 时检查目录和安装状态。 */
 esp_err_t svc_apps_catalog_admit_locked(const tinyrt_package_id_t *id);

@@ -204,3 +204,4 @@ int main(void) {
     assert(usb_blur_calls == 3);
     return 0;
 }
+int32_t svc_apps_guest_exit(void) { return -1; }

@@ -15,6 +15,9 @@ void session_fixture_boot(const tinyrt_package_id_t *first)
     svc_apps_pad_queue = (svc_apps_pad_queue_t){0};
     atomic_store(&svc_apps_key_owned_flag,false);
     atomic_store(&svc_apps_pad_subscribed_flag,false);
+    atomic_store(&edge_owner_session,0);
+    guest_exit_requested = false;
+    exited_session = 0;
 }
 
 void session_fixture_catalog(uint32_t count, const char *second)

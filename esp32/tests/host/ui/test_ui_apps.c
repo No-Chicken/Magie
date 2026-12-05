@@ -29,6 +29,9 @@ unsigned simulator_apps_launch_count(void);
 unsigned simulator_apps_stop_count(void);
 unsigned simulator_apps_counter(void);
 unsigned simulator_apps_input_count(unsigned kind);
+void simulator_apps_take_edge(uint32_t session);
+void simulator_apps_take_key(bool value);
+void simulator_apps_guest_exit(uint32_t session);
 void test_pointer_tap(int x, int y);
 void test_pointer_hold(int x,int y,unsigned ms);
 void test_pointer_down(int x,int y);
@@ -134,6 +137,16 @@ static void test_app_bitmap_damage(void)
     uint32_t session;CHECK(svc_apps_launch(&state.apps[0].app.id,&session)==ESP_OK);
     test_poll_ui();advance(500,true);expect_page("app");
     unsigned presses=simulator_apps_input_count(3),releases=simulator_apps_input_count(1);
+    simulator_apps_take_edge(session);
+    test_pointer_down(450,233);
+    CHECK(simulator_apps_input_count(3)==presses+1);
+    test_pointer_up(450,233);
+    unsigned owned_moves=simulator_apps_input_count(4);
+    test_pointer_swipe(450,340,233);
+    expect_page("app");
+    CHECK(simulator_apps_input_count(4)>owned_moves && simulator_apps_input_count(1)==releases+2);
+    simulator_apps_take_edge(0);
+    presses=simulator_apps_input_count(3);releases=simulator_apps_input_count(1);
     test_pointer_tap(233,220);advance(100,false);
     CHECK(simulator_apps_input_count(3)==presses+1&&simulator_apps_input_count(1)==releases+1);
     /* The former host button area now belongs to the application. */
@@ -185,6 +198,16 @@ static void test_app_bitmap_damage(void)
     lv_display_remove_event_cb_with_user_data(lv_display_get_default(),app_flush_area,&stats);
     lv_obj_delete(reference);lv_draw_buf_destroy(expected);
     test_pointer_swipe(450,340,233);advance(300,true);expect_page("apps");
+    CHECK(svc_apps_launch(&state.apps[0].app.id,&session)==ESP_OK);
+    test_poll_ui();advance(350,true);expect_page("app");
+    simulator_apps_guest_exit(session);advance(350,true);expect_page("apps");
+    for(unsigned own_key=0;own_key<2;own_key++) {
+        CHECK(svc_apps_launch(&state.apps[0].app.id,&session)==ESP_OK);
+        test_poll_ui();advance(350,true);expect_page("app");
+        simulator_apps_take_edge(session);simulator_apps_take_key(own_key!=0);
+        ui_input_key(UI_NOTIFY_KEY_LONG);advance(350,true);expect_page("apps");
+    }
+    simulator_apps_take_key(false);
     simulator_apps_frame_set(NULL);
     puts("PASS bitmap-only damage, overlays, changed controls/image position and session replacement match full redraw");
 }

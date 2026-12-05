@@ -1,4 +1,5 @@
 #include "svc_apps_state.h"
+#include "bsp_button.h"
 #include "svc_apps_install.h"
 #include "svc_apps_input_queue.h"
 #include "svc_apps_gamepad_queue.h"
@@ -28,6 +29,10 @@ static svc_apps_worker_session_t running;
 static svc_apps_input_queue_t svc_apps_input_queue;
 static svc_apps_pad_queue_t svc_apps_pad_queue;
 static atomic_bool svc_apps_pad_subscribed_flag, svc_apps_key_owned_flag;
+/* Only the worker calls into Guest. Complete an exit after its callback unwinds. */
+static bool guest_exit_requested;
+static uint32_t exited_session; /* Protected by svc_apps_lock. */
+static atomic_uint edge_owner_session;
 /* Worker-owned; the catalog, pages and guest session have independent lifetimes. */
 static app_font_t *cached_font;
 static tinyrt_package_id_t cached_font_id;
@@ -101,6 +106,8 @@ tinyrt_status_t svc_apps_stop_owner(void) {
     svc_accessory_guest_session(false);
     running.session = 0;
     running.publish_pending = false;
+    guest_exit_requested = false;
+    atomic_store(&edge_owner_session, 0);
     atomic_store(&svc_apps_key_owned_flag, false);
     atomic_store(&svc_apps_pad_subscribed_flag, false);
     running.permissions = 0;
@@ -145,6 +152,7 @@ uint32_t svc_apps_next_session(void) {
     svc_apps_desired_session = svc_apps_session_counter;
     svc_apps_live_snapshot->session = svc_apps_session_counter;
     uint32_t n = svc_apps_session_counter;
+    exited_session = 0;
     xSemaphoreGive(svc_apps_lock);
     svc_power_wake();
     return n;
@@ -371,6 +379,7 @@ static tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint3
     svc_usb_input_session(true);
     atomic_store(&svc_apps_key_owned_flag, (tinyrt_manager_input_events(svc_apps_manager) & 64u) != 0);
     atomic_store(&svc_apps_pad_subscribed_flag, (tinyrt_manager_input_events(svc_apps_manager) & 256u) != 0);
+    atomic_store(&edge_owner_session, tinyrt_manager_edge_owned(svc_apps_manager) ? session : 0);
     if (!svc_apps_publish_current(session, &svc_apps_work_frame)) {
         svc_apps_stop_owner();
         return TINYRT_BUSY;
@@ -430,7 +439,35 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
         svc_apps_session_state(session, SVC_APPS_FAILED, e);
         return;
     }
+    if (guest_exit_requested) {
+        e = svc_apps_stop_owner();
+        if (e != TINYRT_OK) {
+            svc_apps_session_state(session, SVC_APPS_FAILED, e);
+            return;
+        }
+        xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+        if (svc_apps_desired_session == session) {
+            svc_apps_desired_session = 0;
+            svc_apps_live_snapshot->session = 0;
+            svc_apps_live_snapshot->state = SVC_APPS_READY;
+            exited_session = session;
+        }
+        xSemaphoreGive(svc_apps_lock);
+        svc_power_wake();
+        return;
+    }
+    atomic_store(&edge_owner_session, tinyrt_manager_edge_owned(svc_apps_manager) ? session : 0);
     if (svc_apps_work_frame->count) (void)svc_apps_publish_current(session, &svc_apps_work_frame);
+}
+
+int32_t svc_apps_guest_exit(void) {
+    if (!running.session || running.session != svc_apps_desired()) return -1;
+    guest_exit_requested = true;
+    return 0;
+}
+
+bool svc_apps_edge_owned(uint32_t session) {
+    return session && atomic_load(&edge_owner_session) == session && bsp_button_user_available();
 }
 
 esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out) {
@@ -499,6 +536,7 @@ esp_err_t svc_apps_status_get(svc_apps_status_t *out) {
     out->error = svc_apps_live_snapshot->error;
     out->fallback_reason = svc_apps_live_snapshot->fallback_reason;
     out->notice = svc_apps_live_snapshot->notice;
+    out->exited_session = exited_session;
     xSemaphoreGive(svc_apps_lock);
     return ESP_OK;
 }
@@ -531,6 +569,7 @@ esp_err_t svc_apps_launch(const tinyrt_package_id_t *id, uint32_t *session) {
         return ESP_ERR_TIMEOUT;
     }
     *session = token;
+    exited_session = 0;
     if (old) {
         svc_apps_mic_guest_allowed(false);
         svc_apps_text_session(false);
