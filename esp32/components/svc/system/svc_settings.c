@@ -23,6 +23,7 @@ static const char *TAG = "svc_settings";
 #define SVC_NVS_KEY_ACTIONS      "interactions"
 #define SVC_NVS_KEY_CHARGE_SCREEN "charge_screen"
 #define SVC_NVS_KEY_LOCK_TIMEOUT  "lock_timeout"
+#define SVC_NVS_KEY_WALLPAPER     "wallpaper_idx"
 #define SVC_ACTIONS_DEFAULT      0x020100
 
 /* 下限 5 而非 0：0 会让屏幕全黑，用户无法再操作回来。与设置页滑块的
@@ -59,6 +60,7 @@ static const char *s_language = "en";
 static int32_t s_actions = SVC_ACTIONS_DEFAULT;
 static bool s_charge_screen = false;
 static int s_lock_timeout = 120;
+static uint16_t s_wallpaper_index;
 
 static bool valid_lock_timeout(int seconds)
 {
@@ -240,6 +242,7 @@ esp_err_t svc_init(void)
     int32_t stored_actions = SVC_ACTIONS_DEFAULT;
     bool stored_charge_screen = false;
     int stored_lock_timeout = 120;
+    uint16_t stored_wallpaper = 0;
     nvs_handle_t handle;
     if (nvs_open(SVC_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         int32_t value = 0;
@@ -259,6 +262,8 @@ esp_err_t svc_init(void)
             (value == 0 || value == 1)) stored_charge_screen = value != 0;
         if (nvs_get_i32(handle, SVC_NVS_KEY_LOCK_TIMEOUT, &value) == ESP_OK &&
             valid_lock_timeout(value)) stored_lock_timeout = value;
+        if (nvs_get_i32(handle, SVC_NVS_KEY_WALLPAPER, &value) == ESP_OK &&
+            value >= 0 && value <= UINT16_MAX) stored_wallpaper = (uint16_t)value;
         if (nvs_get_i32(handle, SVC_NVS_KEY_ACTIONS, &value) == ESP_OK && valid_actions(value))
             stored_actions = value;
         size_t code_size = sizeof(code);
@@ -280,6 +285,7 @@ esp_err_t svc_init(void)
     s_actions          = unique_actions(stored_actions);
     s_charge_screen    = stored_charge_screen;
     s_lock_timeout     = stored_lock_timeout;
+    s_wallpaper_index  = stored_wallpaper;
     svc_settings_ready            = true;
 
     /* 保存值留在缓存；startup 首屏加载后渐亮，初始化阶段保持黑屏。 */
@@ -428,6 +434,34 @@ esp_err_t svc_settings_lock_timeout_set(int seconds)
             nvs_close(handle);
         }
         if (err == ESP_OK) s_lock_timeout = seconds;
+    }
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
+uint16_t svc_settings_wallpaper_index_get(void)
+{
+    if (!svc_settings_ready) return 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    uint16_t index = s_wallpaper_index;
+    xSemaphoreGive(s_lock);
+    return index;
+}
+
+esp_err_t svc_settings_wallpaper_index_set(uint16_t index)
+{
+    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err = ESP_OK;
+    if (index != s_wallpaper_index) {
+        nvs_handle_t handle;
+        err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
+        if (err == ESP_OK) {
+            err = nvs_set_i32(handle, SVC_NVS_KEY_WALLPAPER, index);
+            if (err == ESP_OK) err = nvs_commit(handle);
+            nvs_close(handle);
+        }
+        if (err == ESP_OK) s_wallpaper_index = index;
     }
     xSemaphoreGive(s_lock);
     return err;

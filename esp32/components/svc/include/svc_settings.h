@@ -7,6 +7,7 @@
 
 #include "esp_err.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +20,10 @@ esp_err_t svc_settings_charge_screen_set(bool enabled);
 /** 自动锁屏秒数：30/60/120/300；默认 120，同步保存成功后生效。 */
 int svc_settings_lock_timeout_get(void);
 esp_err_t svc_settings_lock_timeout_set(int seconds);
+
+/** 首页上次显示的静态图片编号，从 0 开始。切图时同步保存，以便硬件关机后恢复。 */
+uint16_t svc_settings_wallpaper_index_get(void);
+esp_err_t svc_settings_wallpaper_index_set(uint16_t index);
 
 /**
  * @brief 初始化服务层：初始化 NVS、读回设置，显示保持 0% 等待 startup 渐亮。幂等。

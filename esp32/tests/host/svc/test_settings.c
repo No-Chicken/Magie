@@ -11,6 +11,30 @@ static void reboot_service(void)
     CHECK(svc_init()==ESP_OK);
     CHECK(lock_depth==0);
 }
+static void test_wallpaper_index(void)
+{
+    CHECK(svc_settings_wallpaper_index_get() == 0);
+    int before = commits;
+    CHECK(svc_settings_wallpaper_index_set(257) == ESP_OK && commits == before + 1);
+    reboot_service();
+    CHECK(svc_settings_wallpaper_index_get() == 257);
+    before = commits;
+    CHECK(svc_settings_wallpaper_index_set(257) == ESP_OK && commits == before);
+    commit_error = ESP_FAIL;
+    CHECK(svc_settings_wallpaper_index_set(2) == ESP_FAIL);
+    CHECK(svc_settings_wallpaper_index_get() == 257);
+    commit_error = ESP_OK;
+    CHECK(svc_settings_wallpaper_index_set(2) == ESP_OK);
+    CHECK(svc_settings_reset() == ESP_OK);
+    reboot_service();
+    CHECK(svc_settings_wallpaper_index_get() == 2);
+    stored_wallpaper_index = -1;
+    reboot_service();
+    CHECK(svc_settings_wallpaper_index_get() == 0);
+    stored_wallpaper_index = UINT16_MAX + 1;
+    reboot_service();
+    CHECK(svc_settings_wallpaper_index_get() == 0);
+}
 int main(void)
 {
     fake_settings_reset();
@@ -176,6 +200,7 @@ int main(void)
     CHECK(!strcmp(svc_settings_language_get(),"en") && !strcmp(stored,"en"));
     CHECK(svc_settings_brightness_get()==25 && svc_settings_volume_get()==50);
     brightness_error=ESP_OK;
+    test_wallpaper_index();
     svc_settings_ready=false;
     CHECK(!svc_settings_charge_screen_get());
     CHECK(svc_settings_charge_screen_set(false)==ESP_ERR_INVALID_STATE);

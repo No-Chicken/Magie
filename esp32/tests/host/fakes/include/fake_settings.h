@@ -11,6 +11,8 @@ extern bool have_stored,write_then_fail;
 extern int stored_brightness,stored_volume;
 extern int32_t stored_actions,stored_transport,stored_charge_screen,stored_lock_timeout;
 extern bool have_actions,have_transport,have_charge_screen,have_lock_timeout;
+extern bool have_wallpaper_index;
+extern int32_t stored_wallpaper_index;
 extern svc_ota_state_t ota_state;
 extern esp_err_t brightness_error;
 extern int applied_brightness,boot_confirmations;

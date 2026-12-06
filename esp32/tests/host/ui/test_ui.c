@@ -364,6 +364,56 @@ static void swipe_horizontal(int from, int to, int y)
     for(int step=1;step<=10;++step) touch(from+(to-from)*step/10,y,true);
     touch(to,y,false); tick(400);
 }
+static const void *visible_wallpaper(void)
+{
+    lv_obj_t *screen = lv_screen_active();
+    lv_obj_update_layout(screen);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(screen); i++) {
+        lv_obj_t *child = lv_obj_get_child(screen, i);
+        if (lv_obj_check_type(child, &lv_image_class) &&
+            lv_obj_get_x_aligned(child) == 0) return lv_image_get_src(child);
+    }
+    return NULL;
+}
+static void test_wallpaper_restore(void)
+{
+    extern uint16_t test_wallpaper_count;
+    extern const lv_image_dsc_t *test_wallpapers[3];
+    static const uint16_t pixels[] = {0xf800, 0x07e0, 0x001f};
+    lv_image_dsc_t images[3];
+    for (unsigned i = 0; i < 3; i++) {
+        images[i] = (lv_image_dsc_t){
+            .header = {.magic=LV_IMAGE_HEADER_MAGIC, .cf=LV_COLOR_FORMAT_RGB565, .w=1, .h=1, .stride=2},
+            .data_size = 2, .data = (const uint8_t *)&pixels[i]
+        };
+        test_wallpapers[i] = &images[i];
+    }
+    test_wallpaper_count = 3;
+    lv_lib_pm_init();
+    assert(lv_lib_pm_register(&ui_page_home) == ESP_OK);
+    assert(lv_lib_pm_register(&fake_gif) == ESP_OK);
+    assert(test_goto_without_animation("home") == ESP_OK);
+    assert(visible_wallpaper() == &images[0]);
+    swipe_horizontal(100, 380, 233);
+    assert(visible_wallpaper() == &images[2]);
+    assert(test_goto_without_animation("gif") == ESP_OK);
+    assert(test_goto_without_animation("home") == ESP_OK);
+    assert(visible_wallpaper() == &images[2]);
+    test_wallpaper_count = 2;
+    ui_page_home.on_notify(UI_NOTIFY_ASSETS_CHANGED, NULL);
+    assert(visible_wallpaper() == &images[1]);
+    test_wallpapers[0] = NULL;
+    swipe_horizontal(380, 100, 233);
+    assert(visible_wallpaper() == &images[1]);
+    assert(test_goto_without_animation("gif") == ESP_OK);
+    test_wallpapers[0] = &images[0];
+    test_wallpaper_count = 3;
+    assert(test_goto_without_animation("home") == ESP_OK);
+    assert(visible_wallpaper() == &images[1]);
+    assert(test_goto_without_animation("gif") == ESP_OK);
+    test_wallpaper_count = 0;
+    puts("PASS wallpaper swipe, page rebuild, catalog shrink and failed decode");
+}
 static void firmware_tap(int x, int y)
 {
     touch(x, y, true);
@@ -1003,6 +1053,7 @@ int main(void)
     lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(pointer, read_pointer);
     lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
+    if (test_filter && !strcmp(test_filter,"wallpaper")) { test_wallpaper_restore(); return 0; }
     if (test_filter && !strcmp(test_filter,"low-battery")) {test_update_battery_gate();return 0;}
     if (test_filter && !strcmp(test_filter,"eedb-privacy")) { test_ui_debug_privacy(); return 0; }
     if (mobile_only) { extern void test_apps_mobile_dialog(void); test_apps_mobile_dialog(); return 0; }

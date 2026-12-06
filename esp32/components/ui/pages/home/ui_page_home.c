@@ -150,8 +150,6 @@ static void lock_toggle(void)
 /* 壁纸张数来自运行时素材目录。无可用壁纸时不创建轮播和切换手势，显示纯色底。 */
 static uint16_t s_wp_count;
 
-/* 壁纸索引跨页面重建不保留（设计决定：不记住、重启回第一张）。它是 static
-   而不是 svc 设置项，因为这是纯展示状态、不持久化。 */
 static uint16_t s_wallpaper_idx;
 
 /* A/B 两个 image 对象轮换做平移动画：A 是当前显示的，B 是滑进来的那张。
@@ -195,6 +193,13 @@ static void slide_done_cb(lv_anim_t *a)
     prefetch_neighbors();
 }
 
+static void select_wallpaper(uint16_t index)
+{
+    s_wallpaper_idx = index;
+    esp_err_t err = svc_settings_wallpaper_index_set(index);
+    if (err != ESP_OK) ESP_LOGW(TAG, "wallpaper index not saved: %s", esp_err_to_name(err));
+}
+
 static void slide_to(uint16_t next_idx, bool from_right)
 {
     if (s_sliding || !s_img_a || !s_img_b) {
@@ -210,7 +215,7 @@ static void slide_to(uint16_t next_idx, bool from_right)
     }
 
     s_sliding = true;
-    s_wallpaper_idx = next_idx;
+    select_wallpaper(next_idx);
 
     lv_image_set_src(s_img_b, next);
     lv_lib_anim_slide_swap(s_img_a, s_img_b,
@@ -262,35 +267,29 @@ static void gesture_cb(lv_event_t *e)
    一张都没有时直接返回，什么都不建，露出 ui_style_screen() 铺好的底色；也不挂
    gesture_cb —— 没有第二张可切，留着只会让左右划看起来「没反应」。这是出厂空盘
    的正常样子，不是故障。 */
-static void build_wallpapers(lv_obj_t *screen)
+static void build_wallpapers(lv_obj_t *screen, uint16_t want_idx)
 {
     s_sliding = false;
-    s_wallpaper_idx = 0;
-
-    /* load 只数目录不解码（很便宜），所以进出首页重复调它没有代价。第一张的解码
-       发生在下面的 ui_wallpaper_at()，且如果它还在缓存里（从 GIF 页返回的情形）
-       连那次也省掉。 */
+    s_wallpaper_idx = want_idx;
     s_wp_count = ui_wallpaper_load();
     if (s_wp_count == 0) {
         return;
     }
 
-    const lv_image_dsc_t *first = ui_wallpaper_at(s_wallpaper_idx);
-    if (!first) {
-        /* 第一张解不出来（坏 bank）。往后找一张能用的，全都不行才放弃 —— 16 张
-           里坏一张的时候，剩下的仍然该能看，比整个页面退化成纯色底好。 */
-        for (uint16_t i = 1; i < s_wp_count && !first; i++) {
-            first = ui_wallpaper_at(i);
-            if (first) {
-                s_wallpaper_idx = i;
-            }
-        }
-        if (!first) {
-            ESP_LOGW(TAG, "%u stills, none decodable", s_wp_count);
-            s_wp_count = 0;
-            return;
-        }
+    /* 删图后编号可能越界；从可用范围内的目标开始，坏图跳过，最多找一圈。 */
+    uint16_t index = want_idx < s_wp_count ? want_idx : (uint16_t)(s_wp_count - 1);
+    const lv_image_dsc_t *first = NULL;
+    for (uint16_t tried = 0; tried < s_wp_count; ++tried) {
+        first = ui_wallpaper_at(index);
+        if (first) break;
+        index = wrap_next(index);
     }
+    if (!first) {
+        ESP_LOGW(TAG, "%u stills, none decodable", s_wp_count);
+        s_wp_count = 0;
+        return;
+    }
+    select_wallpaper(index);
 
     s_img_a = lv_image_create(screen);
     lv_image_set_src(s_img_a, first);
@@ -340,19 +339,7 @@ static void rebuild_wallpapers(uint16_t want_idx)
     }
 
     ui_wallpaper_invalidate();
-    build_wallpapers(screen);   /* 它自己会重挂 gesture_cb，并停在第 0 张 */
-
-    if (s_wp_count) {
-        uint16_t want = want_idx < s_wp_count ? want_idx
-                                             : (uint16_t)(s_wp_count - 1);
-        const lv_image_dsc_t *dsc = ui_wallpaper_at(want);
-        if (dsc) {
-            s_wallpaper_idx = want;
-            lv_image_set_src(s_img_a, dsc);
-            lv_image_set_src(s_img_b, dsc);
-            prefetch_neighbors();
-        }
-    }
+    build_wallpapers(screen, want_idx);
 
     /* 新建的两个 image 排在 screen 子对象的末尾，会盖住抽屉（build 里抽屉是后建
        的，所以本来在它们上面）。挪回背景层，顺序和 build 一致。 */
@@ -445,7 +432,7 @@ static void build(lv_obj_t *screen)
     ui_style_screen(screen);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
-    build_wallpapers(screen);
+    build_wallpapers(screen, svc_settings_wallpaper_index_get());
 
     /* 抽屉是滚动视口，控件要放进它的 content 容器，不能直接挂在视口上——
        视口的直接子对象都是吸附点。 */

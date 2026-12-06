@@ -116,6 +116,8 @@ python tools/cli/ota.py --transport ble          # 增量构建 + 通过已配�
 
 客户版采用 `sdkconfig.release` 关闭主副控制台、应用日志和 bootloader 日志。旧构建目录的 sdkconfig 优先于默认配置；首次构建客户版请使用新的构建目录和独立的 SDKCONFIG。ROM 上电输出独立于这份配置。
 
+每次发布客户版固件，在仓库的 `output/Magie-v<版本>-S31-V2/` 同时交付两份服务器上传文件：含原厂素材的 16 MiB 出厂镜像 `Magie-v<版本>-S31-V2-factory-16MB.bin`，以及同次构建的签名升级镜像 `Magie-v<版本>-S31-V2-OTA.bin`。
+
 **OTA 签名**。当前启用软件 OTA 验签，硬件 Secure Boot 关闭。ESP-IDF 使用正在运行的应用镜像签名块里的公钥验证新镜像。兼容的构建可以在任意机器上用同一把私钥签名。升级时发送签名后的 `magie.bin`。
 
 **首次烧录与换钥**。新板或独立开发板换钥时，先用 `flash_all.py` 通过 USB 烧入并启动新密钥签名的应用。脚本按 `flasher_args.json` 写入引导程序、分区表、`otadata` 和应用，无需制作 16 MiB 整盘镜像。旧板更换分区布局前应先备份并检查数据边界。详见 [OTA 传输与排查](tools/docs/OTA_TRANSPORTS.md)。

@@ -37,7 +37,10 @@ static asset_store_t directory;
 static svc_ota_status_t ota;
 static bool charge_screen = true;
 static int lock_timeout = 120;
+static uint16_t wallpaper_index;
 static bool low_power;
+uint16_t svc_settings_wallpaper_index_get(void) { return wallpaper_index; }
+esp_err_t svc_settings_wallpaper_index_set(uint16_t index) { wallpaper_index=index; return ESP_OK; }
 int svc_settings_lock_timeout_get(void) { return lock_timeout; }
 esp_err_t svc_settings_lock_timeout_set(int seconds) {
     if (seconds!=30 && seconds!=60 && seconds!=120 && seconds!=300) return ESP_ERR_INVALID_ARG;

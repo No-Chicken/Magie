@@ -19,6 +19,8 @@ int32_t stored_charge_screen;
 bool have_charge_screen;
 int32_t stored_lock_timeout;
 bool have_lock_timeout;
+int32_t stored_wallpaper_index;
+bool have_wallpaper_index;
 svc_ota_state_t ota_state;
 esp_err_t svc_ota_status_get(svc_ota_status_t *out) { CHECK(lock_depth==0); memset(out,0,sizeof(*out)); out->state=ota_state; return ESP_OK; }
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
@@ -44,6 +46,7 @@ esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)
     else if(!strcmp(key,"transport") && have_transport) *out=stored_transport;
     else if(!strcmp(key,"charge_screen") && have_charge_screen) *out=stored_charge_screen;
     else if(!strcmp(key,"lock_timeout") && have_lock_timeout) *out=stored_lock_timeout;
+    else if(!strcmp(key,"wallpaper_idx") && have_wallpaper_index) *out=stored_wallpaper_index;
     else return ESP_ERR_NOT_FOUND;
     return ESP_OK;
 }
@@ -57,6 +60,7 @@ esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t value)
     else if(!strcmp(key,"transport")) { stored_transport=value; have_transport=true; }
     else if(!strcmp(key,"charge_screen")) { stored_charge_screen=value; have_charge_screen=true; }
     else if(!strcmp(key,"lock_timeout")) { stored_lock_timeout=value; have_lock_timeout=true; }
+    else if(!strcmp(key,"wallpaper_idx")) { stored_wallpaper_index=value; have_wallpaper_index=true; }
     else CHECK(false);
     return ESP_OK;
 }
@@ -96,5 +100,6 @@ void fake_settings_reset(void) {
     memset(stored,0,sizeof(stored));have_stored=write_then_fail=false;
     stored_brightness=37;stored_volume=64;stored_actions=stored_transport=stored_charge_screen=stored_lock_timeout=0;
     have_actions=have_transport=have_charge_screen=have_lock_timeout=false;
+    have_wallpaper_index=false;stored_wallpaper_index=0;
     ota_state=SVC_OTA_STATE_IDLE;brightness_error=ESP_OK;applied_brightness=boot_confirmations=0;timer_callback=NULL;
 }

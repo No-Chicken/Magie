@@ -16,9 +16,17 @@ void ui_asset_picker_close(void) { picker_active = false; }
 void ui_asset_picker_destroy(void) { picker_active = false; }
 void ui_asset_picker_assets_changed(void) { }
 
-uint16_t ui_wallpaper_load(void) { return 0; }
-uint16_t ui_wallpaper_invalidate(void) { return 0; }
-const lv_image_dsc_t *ui_wallpaper_at(uint16_t index) { (void)index; return NULL; }
+uint16_t test_wallpaper_count;
+const lv_image_dsc_t *test_wallpapers[3];
+static uint16_t saved_wallpaper;
+uint16_t svc_settings_wallpaper_index_get(void) { return saved_wallpaper; }
+esp_err_t svc_settings_wallpaper_index_set(uint16_t index) { saved_wallpaper = index; return ESP_OK; }
+uint16_t ui_wallpaper_load(void) { return test_wallpaper_count; }
+uint16_t ui_wallpaper_invalidate(void) { return test_wallpaper_count; }
+const lv_image_dsc_t *ui_wallpaper_at(uint16_t index)
+{
+    return index < test_wallpaper_count ? test_wallpapers[index] : NULL;
+}
 void ui_wallpaper_prefetch(uint16_t index) { (void)index; }
 esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t index)
 { (void)kind; (void)index; return ESP_ERR_NOT_FOUND; }
