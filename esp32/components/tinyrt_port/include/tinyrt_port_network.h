@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 int32_t tinyrt_port_https_get(const char *url, uint32_t length);
@@ -42,3 +43,13 @@ int32_t tinyrt_port_wifi_configure(const char *ssid, uint32_t ssid_len,
 int32_t tinyrt_port_wifi_status(void);
 void tinyrt_port_wifi_reset(void);
 int32_t tinyrt_port_wifi_mac(uint8_t mac[6]);
+
+/* Level 13 附近徽章直连（ESP-NOW），语义见 tinyrt_device_api_t 的 peer_*。
+ * set_app 在会话启动时登记 app_id，包头带它的哈希，不同应用互不可见。
+ * open/close 不等待射频，射频在后台任务里启停。 */
+void tinyrt_port_peer_set_app(const char *app_id, size_t length);
+int32_t tinyrt_port_peer_open(uint32_t channel, uint32_t flags);
+int32_t tinyrt_port_peer_send(uint32_t peer, const void *data, uint32_t length);
+int32_t tinyrt_port_peer_recv(uint32_t *peer, int32_t *rssi, void *dst, uint32_t capacity);
+int32_t tinyrt_port_peer_pair(uint32_t peer, uint32_t code);
+void tinyrt_port_peer_close(void);

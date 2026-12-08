@@ -57,6 +57,8 @@ Kconfig 板型选择 · sdkconfig.defaults.<target> · partitions/*.csv
 
 轻应用可通过 TinyRT Level 12 的 `input_events` 订阅边缘触摸，接收从屏幕左右边缘起手的完整触摸序列。未订阅时由宿主识别侧滑返回。应用菜单可调用 `app_exit()` 正常结束本次会话并返回大厅。
 
+持有 `PEER` 权限的 Level 13 轻应用可用 `peer_open`/`peer_send`/`peer_recv` 与附近运行同一应用的吧唧直接收发（ESP-NOW，单包 ≤ 1400 字节），不需要路由器或服务器。射频由 `tinyrt_port/peer.c` 的后台任务启停：本次会话未配网时以不连 AP 的站点模式开在固定信道，使用随机本地管理 MAC；已用 `wifi_configure` 配网时挂在该站点上、跟随 AP 信道。包头带 `app_id` 哈希，应用只看到会话内对端编号。与 BLE 手柄由软件共存分时使用射频。实测工具见 `tools/dev/peer_bench`。
+
 持有 `REMOTE_INPUT` 权限的前台轻应用可以调用 `link_open(1)`，让已绑定的手机或电脑连接吧唧。吧唧在窗口内作为 BLE 外设广播，由对端扫描。系统启动只登记输入回调。窗口在应用退出时关闭，等待认证连接最长 120 秒。OTA、图传、安装和配对各自使用原有窗口。
 
 TinyRT 应用通过输入窗口、字段提示和读文本接口接收远程输入。扫描任意 BLE 设备、枚举或读写任意 GATT 特征，以及修改系统配对均由固件保留。Wi-Fi 输入模板使用 `WIFI_CONFIG` 配置当前会话的联网凭据，用 `NETWORK` 请求 HTTPS 并显示首次读取的正文字节数。在已绑定的电脑上，从 `esp32/` 运行 `python tools/dev/ble_input.py` 按提示输入。[输入服务协议](components/acc_proto/PROTOCOL.md)

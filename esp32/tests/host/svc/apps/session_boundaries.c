@@ -44,6 +44,7 @@ void svc_usb_input_clear_prompts(void) {}
 #include "psa/crypto.h"
 #include "svc_apps_device.h"
 void svc_apps_device_set_font(const app_font_t *font) { (void)font; }
+void svc_apps_device_set_app(const tinyrt_package_id_t *id) { (void)id; }
 void app_frame_set_font(app_font_t *font) { (void)font; }
 tinyrt_status_t tinyrt_manager_font_query(tinyrt_manager_t *m, const tinyrt_package_id_t *id,
     tinyrt_package_font_t *out) { (void)m; (void)id; (void)out; return TINYRT_NOT_FOUND; }

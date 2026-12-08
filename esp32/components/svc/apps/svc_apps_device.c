@@ -71,6 +71,11 @@ void svc_apps_device_set_font(const app_font_t *font)
     s_font = font;
 }
 
+void svc_apps_device_set_app(const tinyrt_package_id_t *id)
+{
+    tinyrt_port_peer_set_app(id->app_id, strnlen(id->app_id, sizeof(id->app_id)));
+}
+
 static int32_t brightness(int32_t percent)
 {
     if(svc_power_low_power_get()) return -2;
@@ -212,4 +217,6 @@ const tinyrt_device_api_t svc_apps_device_api={
     .opus_enc_close=tinyrt_port_opus_enc_close,.opus_dec_open=tinyrt_port_opus_dec_open,
     .opus_decode=tinyrt_port_opus_decode,.opus_dec_close=tinyrt_port_opus_dec_close,
     .text_measure=text_measure,.sys_state=sys_state,.app_exit=svc_apps_guest_exit,
+    .peer_open=tinyrt_port_peer_open,.peer_send=tinyrt_port_peer_send,.peer_recv=tinyrt_port_peer_recv,
+    .peer_pair=tinyrt_port_peer_pair,.peer_close=tinyrt_port_peer_close,
 };

@@ -1,0 +1,13 @@
+{
+  "app_id": "peer-bench",
+  "title": "Peer Bench",
+  "version": 4,
+  "abi_version": 1,
+  "min_api_level": 13,
+  "permissions": 12299,
+  "memory_pages": 2,
+  "budget": 125000,
+  "sources": [
+    "main.c"
+  ]
+}

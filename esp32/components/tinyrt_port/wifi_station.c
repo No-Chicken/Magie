@@ -5,6 +5,7 @@
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
+#include "esp_mac.h"
 #include "mbedtls/platform_util.h"
 
 static esp_netif_t *station;
@@ -36,7 +37,8 @@ static esp_err_t prepare_interface(void)
     return err;
 }
 
-esp_err_t tinyrt_station_start(const tinyrt_station_profile_t *profile)
+/* 驱动在 init 时初始化 MAC；直连会话可能换过随机地址，联网前恢复出厂地址。 */
+static esp_err_t init_driver(const uint8_t mac[6])
 {
     esp_err_t err = prepare_interface();
     if (err != ESP_OK) return err;
@@ -44,15 +46,26 @@ esp_err_t tinyrt_station_start(const tinyrt_station_profile_t *profile)
     init.nvs_enable = false;
     err = esp_wifi_init(&init);
     if (err != ESP_OK) return err;
+    uint8_t factory[6];
+    if (!mac && esp_read_mac(factory, ESP_MAC_WIFI_STA) == ESP_OK) mac = factory;
+    err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    if (err == ESP_OK) err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err == ESP_OK && mac) err = esp_wifi_set_mac(WIFI_IF_STA, mac);
+    if (err != ESP_OK) esp_wifi_deinit();
+    return err;
+}
+
+esp_err_t tinyrt_station_start(const tinyrt_station_profile_t *profile)
+{
+    esp_err_t err = init_driver(NULL);
+    if (err != ESP_OK) return err;
 
     wifi_config_t config = {0};
     memcpy(config.sta.ssid, profile->ssid, sizeof(profile->ssid));
     memcpy(config.sta.password, profile->password, sizeof(profile->password));
     config.sta.threshold.authmode = profile->password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
-    err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
-    if (err == ESP_OK) err = esp_wifi_set_mode(WIFI_MODE_STA);
-    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_STA, &config);
+    err = esp_wifi_set_config(WIFI_IF_STA, &config);
     mbedtls_platform_zeroize(&config, sizeof(config));
     if (err == ESP_OK) {
         atomic_store(&running, true);
@@ -60,6 +73,22 @@ esp_err_t tinyrt_station_start(const tinyrt_station_profile_t *profile)
     }
     if (err != ESP_OK) {
         atomic_store(&running, false);
+        esp_wifi_deinit();
+    }
+    return err;
+}
+
+/* Level 13 直连：站点模式启动射频但不连 AP，固定信道，使用调用方给的本地管理 MAC。
+ * running 保持 false，断线处理器不会发起连接或扫描。 */
+esp_err_t tinyrt_station_start_idle(uint8_t channel, const uint8_t mac[6])
+{
+    esp_err_t err = init_driver(mac);
+    if (err != ESP_OK) return err;
+    atomic_store(&running, false);
+    err = esp_wifi_start();
+    if (err == ESP_OK) err = esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+    if (err != ESP_OK) {
+        esp_wifi_stop();
         esp_wifi_deinit();
     }
     return err;

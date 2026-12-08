@@ -311,6 +311,7 @@ static tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint3
         return TINYRT_BUSY;
     tinyrt_status_t e = load_session_font(id);
     if (e != TINYRT_OK) return e;
+    svc_apps_device_set_app(id);
     /* Guest 的 init 可以发布提示或开启输入，需要先准备所属会话。 */
     bool remote_input = false;
     xSemaphoreTake(svc_apps_lock, portMAX_DELAY);

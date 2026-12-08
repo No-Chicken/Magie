@@ -1,6 +1,8 @@
 #include "net_session.h"
 #include "wifi_station.h"
 #include "esp_log.h"
+#include "esp_now.h"
+#include "esp_wifi.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -18,6 +20,8 @@ static uint32_t generation;
 static atomic_bool radio_on;
 static atomic_uint radio_generation;
 static _Atomic(TaskHandle_t) stop_task;
+/* Level 13：ESP-NOW 挂在站点上；idle 表示射频是为直连单独开的，没有连 AP。只在 radio 锁内修改。 */
+static bool peer_attached, peer_idle_radio;
 
 static uint32_t current_generation(void)
 {
@@ -27,6 +31,18 @@ static uint32_t current_generation(void)
     return value;
 }
 
+/* 关闭站点前先停 ESP-NOW。调用方持有 radio。 */
+static void stop_radio_locked(void)
+{
+    if (peer_attached) {
+        esp_now_deinit();
+        peer_attached = false;
+    }
+    tinyrt_station_stop();
+    peer_idle_radio = false;
+    atomic_store(&radio_on, false);
+}
+
 /* 只关闭已过期的站点：新会话若已用新凭据重新拉起，则保留。 */
 static void stop_stale(void *arg)
 {
@@ -34,10 +50,8 @@ static void stop_stale(void *arg)
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         pthread_mutex_lock(&radio);
-        if (atomic_load(&radio_on) && atomic_load(&radio_generation) != current_generation()) {
-            tinyrt_station_stop();
-            atomic_store(&radio_on, false);
-        }
+        if (atomic_load(&radio_on) && atomic_load(&radio_generation) != current_generation())
+            stop_radio_locked();
         pthread_mutex_unlock(&radio);
     }
 }
@@ -96,6 +110,16 @@ uint32_t net_session_generation(void)
     return current_generation();
 }
 
+/* 射频打开前确保关站任务可用。之后退出会话只需发通知，不再临时分配栈。调用方持有 radio。 */
+static esp_err_t ensure_stop_task(void)
+{
+    if (atomic_load(&stop_task)) return ESP_OK;
+    TaskHandle_t worker;
+    if (xTaskCreate(stop_stale, "app_wifi_off", 3072, NULL, 3, &worker) != pdPASS) return ESP_ERR_NO_MEM;
+    atomic_store(&stop_task, worker);
+    return ESP_OK;
+}
+
 static esp_err_t ensure_radio(uint32_t gen, atomic_bool *cancelled)
 {
     tinyrt_station_profile_t copy = {0};
@@ -108,18 +132,10 @@ static esp_err_t ensure_radio(uint32_t gen, atomic_bool *cancelled)
         pthread_mutex_unlock(&radio);
         return ESP_ERR_INVALID_STATE;
     }
-    esp_err_t error = ESP_OK;
-    /* 射频打开前确保关站任务可用。之后退出会话只需发通知，不再临时分配栈。 */
-    if (!atomic_load(&stop_task)) {
-        TaskHandle_t worker;
-        if (xTaskCreate(stop_stale, "app_wifi_off", 3072, NULL, 3, &worker) != pdPASS)
-            error = ESP_ERR_NO_MEM;
-        else atomic_store(&stop_task, worker);
-    }
-    if (atomic_load(&radio_on) && atomic_load(&radio_generation) != gen) {
-        tinyrt_station_stop();
-        atomic_store(&radio_on, false);
-    }
+    esp_err_t error = ensure_stop_task();
+    /* 直连单独开的空闲射频不能联网；直连打开期间运行时拒绝 wifi_configure，这里只是兜底。 */
+    if (atomic_load(&radio_on) && (atomic_load(&radio_generation) != gen || peer_idle_radio))
+        stop_radio_locked();
     if (error == ESP_OK && !atomic_load(&radio_on)) {
         error = tinyrt_station_start(&copy);
         if (error == ESP_OK) {
@@ -128,10 +144,7 @@ static esp_err_t ensure_radio(uint32_t gen, atomic_bool *cancelled)
         }
     }
     /* 启动期间应用可能已退出；reset 观察到的 radio_on 当时仍为 false。 */
-    if (atomic_load(&radio_on) && current_generation() != gen) {
-        tinyrt_station_stop();
-        atomic_store(&radio_on, false);
-    }
+    if (atomic_load(&radio_on) && current_generation() != gen) stop_radio_locked();
     if (current_generation() != gen || atomic_load(cancelled)) error = ESP_ERR_INVALID_STATE;
     pthread_mutex_unlock(&radio);
     mbedtls_platform_zeroize(&copy, sizeof(copy));
@@ -168,4 +181,54 @@ bool net_session_online(void)
     /* 网络接口常驻，查询 IP 不阻塞。 */
     return atomic_load(&radio_on) && atomic_load(&radio_generation) == current_generation() &&
            tinyrt_station_online();
+}
+
+esp_err_t net_session_peer_attach(uint8_t channel, const uint8_t mac[6], bool *follows_ap)
+{
+    tinyrt_station_profile_t copy = {0};
+    pthread_mutex_lock(&radio);
+    pthread_mutex_lock(&lock);
+    uint32_t gen = generation;
+    bool configured = profile.ssid[0] != 0;
+    if (configured) copy = profile;
+    pthread_mutex_unlock(&lock);
+    esp_err_t error = ensure_stop_task();
+    if (error == ESP_OK && atomic_load(&radio_on) &&
+        (atomic_load(&radio_generation) != gen || peer_idle_radio != !configured))
+        stop_radio_locked();
+    if (error == ESP_OK && !atomic_load(&radio_on)) {
+        error = configured ? tinyrt_station_start(&copy) : tinyrt_station_start_idle(channel, mac);
+        if (error == ESP_OK) {
+            atomic_store(&radio_generation, gen);
+            atomic_store(&radio_on, true);
+            peer_idle_radio = !configured;
+        }
+    }
+    if (error == ESP_OK && !peer_attached) {
+        error = esp_now_init();
+        peer_attached = error == ESP_OK;
+    }
+    /* 直连期间关掉省电模式：modem sleep 只在 AP 节拍醒来，会漏收直连包。共存时驱动可能拒绝。 */
+    if (error == ESP_OK) {
+        esp_err_t ps = esp_wifi_set_ps(WIFI_PS_NONE);
+        if (ps != ESP_OK) ESP_LOGW(TAG, "peer radio keeps power save: %s", esp_err_to_name(ps));
+    }
+    if (error != ESP_OK && atomic_load(&radio_on) && peer_idle_radio) stop_radio_locked();
+    *follows_ap = configured;
+    pthread_mutex_unlock(&radio);
+    mbedtls_platform_zeroize(&copy, sizeof(copy));
+    return error;
+}
+
+void net_session_peer_detach(void)
+{
+    pthread_mutex_lock(&radio);
+    if (peer_attached) {
+        esp_now_deinit();
+        peer_attached = false;
+    }
+    /* 为直连单独开的射频随之关闭；联网会话的站点恢复默认省电，继续由网络会话管理。 */
+    if (atomic_load(&radio_on) && peer_idle_radio) stop_radio_locked();
+    else if (atomic_load(&radio_on)) esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    pthread_mutex_unlock(&radio);
 }

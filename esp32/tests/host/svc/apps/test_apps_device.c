@@ -1,5 +1,6 @@
 #include "svc_apps_device.h"
 #include "tinyrt_port_network.h"
+#include <string.h>
 int32_t tinyrt_port_https_get(const char *url, uint32_t len) {(void)url; (void)len; return -2;}
 int32_t tinyrt_port_https_read(void *dst, uint32_t cap) {(void)dst; (void)cap; return -1;}
 void tinyrt_port_https_cancel(void) {}
@@ -29,6 +30,14 @@ int32_t tinyrt_port_sock_send(int32_t h, const void *d, uint32_t n) { (void)h; (
 int32_t tinyrt_port_sock_recv(int32_t h, void *d, uint32_t c) { (void)h; (void)d; (void)c; return -1; }
 void tinyrt_port_sock_close(int32_t h) { (void)h; }
 int32_t tinyrt_port_wifi_mac(uint8_t mac[6]) { (void)mac; return -2; }
+static char peer_app[33];
+static uint32_t peer_opened;
+void tinyrt_port_peer_set_app(const char *id, size_t n) { memcpy(peer_app, id, n); peer_app[n] = 0; }
+int32_t tinyrt_port_peer_open(uint32_t c, uint32_t f) { (void)c; (void)f; ++peer_opened; return 0; }
+int32_t tinyrt_port_peer_send(uint32_t p, const void *d, uint32_t n) { (void)p; (void)d; (void)n; return -2; }
+int32_t tinyrt_port_peer_recv(uint32_t *p, int32_t *r, void *d, uint32_t c) { (void)p; (void)r; (void)d; (void)c; return -3; }
+int32_t tinyrt_port_peer_pair(uint32_t p, uint32_t c) { (void)p; (void)c; return -2; }
+void tinyrt_port_peer_close(void) { peer_opened = 0; }
 #include "svc_apps.h"
 #include "svc_apps_imu.h"
 #include "svc_apps_audio.h"
@@ -202,6 +211,15 @@ int main(void) {
     assert(svc_apps_device_api.text_set("ab", 2, -1) == 0 && usb_set_calls == 1);
     svc_apps_device_api.text_blur();
     assert(usb_blur_calls == 3);
+    /* Level 13：会话登记 app_id，直连回调接到 ESP-NOW 端口。 */
+    tinyrt_package_id_t id = {0};
+    memcpy(id.app_id, "rune-raid", 9);
+    svc_apps_device_set_app(&id);
+    assert(!strcmp(peer_app, "rune-raid"));
+    assert(svc_apps_device_api.peer_send && svc_apps_device_api.peer_recv && svc_apps_device_api.peer_pair);
+    assert(svc_apps_device_api.peer_open(0, 0) == 0 && peer_opened == 1);
+    svc_apps_device_api.peer_close();
+    assert(peer_opened == 0);
     return 0;
 }
 int32_t svc_apps_guest_exit(void) { return -1; }
