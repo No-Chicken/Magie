@@ -1,11 +1,13 @@
 <a id="top"></a>
 
+<p align="right"><b>中文</b> | <a href="README_EN.md">English</a></p>
+
 <h1 align="center">Magie</h1>
 
 <p align="center">一款支持无限 DIY 的电子挂坠。</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/License-Apache2.0-green" alt="Apache 2.0">
+  <img src="https://img.shields.io/badge/License-GPL3.0-green" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/MCU-ESP32S31-lightblue" alt="ESP32-S31">
   <img src="https://img.shields.io/badge/UI-LVGL_v9.2-red" alt="LVGL v9.2">
   <img src="https://img.shields.io/badge/OS-FreeRTOS-green" alt="FreeRTOS">
@@ -22,7 +24,8 @@
   <a href="#apps">轻应用开发</a> ·
   <a href="#code">代码结构</a> ·
   <a href="#ecosystem">APP 与社区</a> ·
-  <a href="#hardware">硬件</a>
+  <a href="#hardware">硬件</a> ·
+  <a href="#license">开源协议</a>
 </p>
 
 **Magie-魔法挂坠** 是一枚可以换上自己喜欢的图片和 GIF，也能安装应用、加载小游戏的圆屏电子挂坠。你也可以DIY开发子应用或游戏，同时你可以发布.trpkg分享给他人一键安装。当然，你也可以设计属于你自己的硬件外设，例如游戏手柄和桌搭，将Magie磁吸上去~
@@ -257,6 +260,27 @@ Magie 的开发使用并参考了以下开源项目与技术资料。感谢相�
 - \[7\] [Espressif esp_codec_dev](https://github.com/espressif/esp-adf/tree/master/components/esp_codec_dev)
 - \[8\] [XPowersLib](https://github.com/lewisxhe/XPowersLib)
 - \[9\] [Zig 工具链](https://ziglang.org/)
+
+<a id="license"></a>
+
+## 参与贡献与开源协议
+
+为了保持开源社区统一和良好的生态，请遵守开源协议。同时请尽量不要自行随意魔改 ABI、包格式和通信协议，否则别人就无法使用统一的 `.trpkg` 应用包。需要新能力请提出来，我们一起加进正式版本。
+
+有需求或 Bug 反馈，请写清楚详细说明（现象、复现步骤、固件版本、日志）再提 Issue 或 PR。
+
+| 部分 | 许可 |
+|---|---|
+| 固件、工具与文档 | [GPL-3.0](LICENSE)，附加条款见 [ADDITIONAL-TERMS.md](ADDITIONAL-TERMS.md) |
+| 硬件（原理图、PCB、3D 外壳） | [CERN-OHL-S-2.0](LICENSE-HARDWARE) |
+| [TinyRT](https://github.com/No-Chicken/tinyrt) 与 [TinyRT SDK](https://github.com/No-Chicken/tinyrt-sdk) | GPL-3.0 + TinyRT 应用例外 |
+
+- 可以自由学习、使用、修改，也可以商用。
+- 分发固件，或销售、分发搭载固件的设备时，必须以 GPL-3.0 公开完整源码（含你的修改），保留原作者署名，并注明基于 Magie。
+- 分发修改过的硬件时，必须按 CERN-OHL-S-2.0 公开修改后的设计文件。
+- 修改版须标明改动，不得声称是官方版本或自研，不得用 Magie、TinyRT 的名称暗示官方。
+- 用 SDK 开发的轻应用（`.trpkg`）不受 GPL 约束，作者可自选许可。
+- 提交 PR 即表示同意你的贡献以相同协议发布。
 
 ## Star History
 
