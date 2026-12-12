@@ -49,14 +49,9 @@ typedef struct {
 /**
  * @brief 确认本次启动有效，取消回滚。幂等。
  *
- * **必须在开机流程里调用，且必须在确认系统真的能用之后。** 这是回滚机制的另一半：
- * CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE 开着时，OTA 之后第一次启动的镜像状态是
- * PENDING_VERIFY，如果没人调这个函数就重启（或看门狗咬了、掉电了），bootloader
- * 下次会回到旧槽。
- *
- * 因此调用点的选择就是「什么算启动成功」的定义。本工程放在 svc_init() 里，也就是
- * 显示栈起来之后 —— 屏幕能亮是这块板子最基本的可用性判据，一个刷进去黑屏的固件
- * 应该被回滚掉。
+ * CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE 开启时，新镜像首次启动处于 PENDING_VERIFY。
+ * svc_settings_brightness_startup_apply() 在开机渐亮达到 100% 且写面板成功后调用此函数。
+ * 确认前重启时，bootloader 会尝试回退到可用镜像。
  *
  * 非 OTA 启动（首次烧录、正常重启）时什么也不做，不是错误。
  */
@@ -73,7 +68,7 @@ esp_err_t svc_ota_mark_valid(void);
 esp_err_t svc_ota_enable(bool firmware);
 
 /**
- * @brief 关闭 BLE 升级通道，把射频和 RAM 还回去。幂等。
+ * @brief 关闭固件或素材接收窗口，停止 USB 接收并关闭共享传输服务。幂等。
  *
  * 传输进行中调用会作废本次传输（写进备用槽的半个固件不会被启用，因为启动分区
  * 只在校验通过后才切换）。

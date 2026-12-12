@@ -2,8 +2,7 @@
  * gif_bank —— 「一段预编码好的动画」在 flash 里的存放格式。
  *
  * 只做两件事：校验一个 bank 头，以及按帧序号取出那一帧的编码字节和它该显示
- * 多久。它不解码、不认识 JPEG、不碰 LVGL，所以将来写蓝牙接收的那一侧可以只
- * 依赖这一个头文件来生成/校验 bank，不必把解码器和 UI 一起拖进去。
+ * 多久。目录由 asset_store 管理，解码由 gif_player 完成。
  *
  * 格式（version 2，由 tools/cli/assets.py encode 产生）：
  *
@@ -22,11 +21,7 @@
  *                编码帧 0, 1, ... 各自补齐到 64
  *
  * 帧长可变，所以必须有 offsets 表 —— 定长格式靠乘法定位，表达不了这个。
- * max_enc 存在的意义是播放侧可以一次性分配好 scratch，播放中永不 malloc。
- *
- * 「分区里没有 bank」是正常状态，不是错误：出厂设备就是这样，手机还没传过
- * 东西。gif_bank_open() 对此返回 ESP_ERR_NOT_FOUND，调用方应当画个占位而不是
- * 当成故障。
+ * 播放器按 max_enc 分配可复用的 scratch。打开时先从 EEAS 目录取得 bank 偏移。
  */
 #pragma once
 
@@ -72,10 +67,11 @@ typedef struct {
  *
  * 成功后 out 里的所有指针有效直到 gif_bank_close()。
  *
- * @param offset  分区内偏移，当前布局只用 0
- * @return ESP_OK；ESP_ERR_NOT_FOUND = magic 不对（含「还没传过 GIF」的正常
- *         情况）；ESP_ERR_INVALID_VERSION = 版本或字段不合法；
- *         ESP_ERR_NOT_SUPPORTED = 未知 format；其它为 mmap 的错误码
+ * @param offset  素材目录项的 offset，相对于 storage 分区起点
+ * @return ESP_OK；ESP_ERR_NOT_FOUND = 未找到分区或偏移处没有 EEGF 标记；
+ *         ESP_ERR_INVALID_ARG = 参数越界或 out 为空；ESP_ERR_INVALID_SIZE = 帧表或帧范围非法；
+ *         ESP_ERR_INVALID_VERSION = 版本或字段不合法；ESP_ERR_NOT_SUPPORTED = 未知格式；
+ *         其余为 mmap 的错误码
  */
 esp_err_t gif_bank_open(uint32_t offset, gif_bank_t *out);
 

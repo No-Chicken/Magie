@@ -7,15 +7,15 @@
 **传输通道**：一条 BLE GATT service，支持**三类 sink 分流**：
 - `target = 0` (TARGET_APP)：固件升级，写入 `ota_N` 分区
 - `target = 1` (TARGET_ASSET)：素材传输，写入 `storage` 分区
-- `target = 2` (TARGET_PACKAGE)：TinyRT 应用包，先经管理通道 PREPARE，再 START；目录提交后 QUERY 确认。
+- `target = 2` (TARGET_PACKAGE)：TinyRT 应用包，先经管理通道 PREPARE_PERMISSIONS 或 PREPARE，再 START。目录提交后用 QUERY 确认。
 
 客户端通过 START 命令里的 `target` 字段选择接收方，协议层（`ble_ota.c`）根据 target 将字节路由到对应的 sink 回调。
 
 **设计原则**：
 - LE Secure Connections + MITM + 单个持久绑定；首次由用户在设备物理开放配对，输入设备显示的六位数字。所有写入均需认证，固件另做签名校验。
-- 块级 CRC 校验 + 自动重传：每 32 KB 块对账一次，失败时原样重传该块（最多 5 次）
-- 流控：write command 连续灌入，块结束时 VERIFY 对账，块与块之间无等待
-- 原子性：START 到 FINISH 之间断连会让设备自动 abort，已提交的素材不受影响
+- 块内用 write command 连续发分片。每块最多 32 KiB，发完后用 VERIFY 校验长度和 CRC，收到成功 ACK 后再发下一块。
+- 长度或 CRC 不符时可原样重传本块（PC 工具最多重传 5 次）。写入失败则中止整次传输。
+- START 后、FINISH 前断连，设备放弃当前传输。已提交的素材保留，已执行的 ERASE 同样生效。
 - 固件和素材在 START 成功后，如果连续 45 秒没有推进当前块或成功提交非空块，设备会中止接收。等待连接期间没有此期限。超时后可从设备接收页重试并重新发送 START。
 
 ---
@@ -36,7 +36,7 @@
 
 ### MTU 协商
 
-固件首选 ATT MTU 为 517 字节，实际值由连接双方协商。PC 工具向 DATA 特征写入时默认每片 480 字节，并按该特征的无响应写入上限收紧。外部输入服务独立按帧收发，要求 ATT MTU 至少为 67。
+固件首选 ATT MTU 为 517 字节，实际值由连接双方协商。固件和素材工具默认每片 480 字节，按 DATA 特征的无响应写入上限收紧。应用安装器默认每片 20 字节，适配 MTU 23。外部输入服务独立按帧收发，要求 ATT MTU 至少为 67。
 
 ---
 
@@ -59,7 +59,7 @@
 - `target`（可选）：
   - 省略 = `0` (TARGET_APP)：刷固件
   - `1` (TARGET_ASSET)：传素材
-  - `2` (TARGET_PACKAGE)：传 TinyRT 应用包，先通过管理通道 PREPARE
+  - `2` (TARGET_PACKAGE)：传 TinyRT 应用包，先通过管理通道声明包身份和大小
 
 **ACK 返回**：
 ```
@@ -69,10 +69,9 @@
 - `ok = 0`：拒绝，`err` 是 `esp_err_t` 错误码（小端 u16）
 
 **常见错误码**：
-- `0x0101` (ESP_ERR_NO_MEM)：`storage` 分区放不下了
-- `0x0106` (ESP_ERR_NOT_SUPPORTED)：设备固件太旧，不认识这个 target
-- `0x0102` (ESP_ERR_INVALID_ARG)：素材传输时，信封格式不对（见下文 EENV）
-- `0x0104` (ESP_ERR_INVALID_SIZE)：素材传输时，声明长度为 0（不支持流式未知长度）
+- `0x0101` (ESP_ERR_NO_MEM)：无法分配块缓冲，或素材区缺少足够大的连续空间
+- `0x0106` (ESP_ERR_NOT_SUPPORTED)：当前页面没有开放这个 target，或设备不支持该 target
+- `0x0104` (ESP_ERR_INVALID_SIZE)：声明的固件长度超出 OTA 槽，或素材总长度不超过 64 字节（只有信封，缺少 bank）
 
 ---
 
@@ -81,7 +80,7 @@
 START 成功后，往 DATA 特征连续写入 write command（不等响应）。
 
 **分块**：
-- 逻辑块大小：32 KB（`BLE_OTA_CHUNK_SIZE`）
+- 逻辑块上限：32 KiB（`BLE_OTA_CHUNK_SIZE`）
 - 物理分片大小：≤ `MTU - 3`（通常 480 字节）
 - 一个逻辑块 = 多个物理分片，连续灌入，块结束后 VERIFY 对账
 
@@ -103,13 +102,12 @@ START 成功后，往 DATA 特征连续写入 write command（不等响应）。
 - `crc32`：本块的 CRC-32/ISO-HDLC（`zlib.crc32` / `esp_rom_crc32_le` 同算法）
 
 **ACK 返回**：
-- `ok = 1`：长度和 CRC 都对，设备已将这块落 flash，`received` 递增
-- `ok = 0`：不符，设备**未**落盘，状态不变，APP 需重传该块
-  - `0x0104` (ESP_ERR_INVALID_SIZE)：长度不符（丢包）
-  - `0x0109` (ESP_ERR_INVALID_CRC)：CRC 不符（内容/顺序错误，罕见）
+- `ok = 1`：长度和 CRC 一致，接收方已接受这块数据，`received` 递增。
+- 块长度不符或溢出（`0x0104`）、CRC 不符（`0x0109`）时，设备丢弃当前块，`received` 保持原值。
+- 若校验通过后接收方写入失败，例如素材信封无效（`0x0102`）或写入超出 START 声明的总长（`0x0104`），设备中止会话，`received` 清零。客户端收到的是 VERIFY 的失败 ACK。
 
 **重传策略**：
-- 同一块失败后，原样再灌一遍（设备状态已回退，不需要额外复位命令）
+- 仅在块校验失败且 `received` 等于本块起始偏移时重传。没有收到 ACK 时，先断连并检查传输结果。BLE DATA 帧没有块偏移，直接重发可能重复写入。
 - 最多重传 5 次，仍失败则放弃整个传输（建议 APP 降低分片大小或提示用户靠近设备）
 
 ---
@@ -129,9 +127,11 @@ START 成功后，往 DATA 特征连续写入 write command（不等响应）。
 - `ok = 1`：成功
   - **固件**：签名校验通过，启动分区已切换，下次重启进新固件
   - **素材**：目录表已更新并落 flash，新素材立刻可见（不用重启）
+  - **应用包**：客户端还需通过 QUERY 核对完整身份和包大小
 - `ok = 0`：失败，`err` 是原因码
   - **固件** `0x1503`（`ESP_ERR_OTA_VALIDATE_FAILED`）：镜像格式、完整性或签名校验失败
-  - **素材** `0x0103` (ESP_ERR_INVALID_STATE)：信封没收满就 FINISH，或状态不对
+  - `0x0103` (ESP_ERR_INVALID_STATE)：没有活动会话，或缓冲区里还有未经 VERIFY 的数据
+  - `0x0104` (ESP_ERR_INVALID_SIZE)：没有提交数据，或已提交字节数与声明的非零总长不符
 
 **超时**：FINISH 的 ACK 最长等 30 秒，包含固件镜像摘要和 RSA-3072 验签所需的时间。
 
@@ -153,8 +153,7 @@ START 成功后，往 DATA 特征连续写入 write command（不等响应）。
 - **固件**：调 `esp_ota_abort()` 释放会话，保留原启动选择
 - **素材**：目录表不变，flash 上留下一段没人引用的字节（下次传输会覆盖）
 
-**主动 ABORT 场景**：
-设备检测到异常（如 CRC 连续失败、写 flash 出错）时会主动推一条 ABORT 的 ACK（`ok = 0`），APP 收到后应停止传输。
+设备仅在收到 ABORT 命令时回复该命令的 ACK。超时、断连或写入错误触发内部清理时，不会额外发送 ABORT 通知。
 
 ---
 
@@ -170,15 +169,16 @@ START 成功后，往 DATA 特征连续写入 write command（不等响应）。
 - `opcode = 0x05`
 - `target`：
   - `0` (TARGET_APP)：固件 sink **不支持**，返回 `ESP_ERR_NOT_SUPPORTED`（擦 app 分区 = 变砖）
-  - `1` (TARGET_ASSET)：清空 `storage` 分区的素材目录（扇区 0），不动已写入的 bank 字节
+  - `1` (TARGET_ASSET)：清空 `storage` 分区的素材目录，擦除第 0 扇区。整包烧录的素材可能与目录共用该扇区，共用部分也会被擦除。
+  - `2` (TARGET_PACKAGE)：不支持 ERASE。卸载单个应用用管理命令 UNINSTALL。
 
 **ACK 返回**：
 - `ok = 1`：已清空，目录归零
 - `ok = 0`：
-  - `0x0103` (ESP_ERR_INVALID_STATE)：传输进行中，先 ABORT
+  - `0x0103` (ESP_ERR_INVALID_STATE)：接收窗口已被占用，退出并重新打开「图片传输」
   - `0x0106` (ESP_ERR_NOT_SUPPORTED)：该 target 的 sink 没有实现 `erase_all` 回调
 
-**使用场景**：客户端在上传新素材集之前先 ERASE，然后在**同一次连接里**传完所有新素材，避免中途断连留下「既没有旧素材也没有新素材」的半吊子状态。
+**ERASE 成功即生效。** 随后的每个素材各自通过 FINISH 提交。中途断连时，旧目录无法恢复，新目录只包含已提交的素材。追加素材可直接 START。
 
 ---
 
@@ -192,8 +192,8 @@ START 成功后，往 DATA 特征连续写入 write command（不等响应）。
 
 - `opcode`：对应的命令 opcode（APP 据此匹配是哪条命令的回应）
 - `ok`：`1` = 成功，`0` = 失败
-- `err`：失败时的 `esp_err_t` 错误码（小端 u16），成功时为 `0x0000`
-- `received`：设备已校验并落 flash 的**总字节数**（重传时 APP 据此判断从哪里继续）
+- `err`：失败时取 `esp_err_t` 的低 16 位。应用包接收方把 TinyRT 业务错误编码为 `0x7000 + tinyrt_status_t`。成功时为 `0x0000`。
+- `received`：本次传输中已通过校验并由接收方接受的字节总数，包括素材信封。只有 FINISH 成功才提交目录或切换启动分区。
 
 **超时**：默认 30 秒。FINISH 需要较长时间（签名校验），其他命令通常几毫秒内返回。
 
@@ -218,37 +218,19 @@ offset  0   magic      u32   0x564e4545 ("EENV" 小端)
 **校验规则**：
 - `magic` 必须是 `0x564e4545`，否则 `ESP_ERR_INVALID_ARG`
 - `kind` 必须是 `1` 或 `2`，否则 `ESP_ERR_INVALID_ARG`
-- `name` 最多 47 字节 UTF-8（第 48 字节强制置 `\0`），可以包含中文
+- 发送方将 `name` 编码为最多 47 字节的 UTF-8，并用 `\0` 补齐至 48 字节
 
 **信封 + bank 的总长度** = START 里声明的 `total_len`。设备会从流里剥掉前 64 字节，剩下的才写进 `storage` 分区。
 
-**固定 64 字节的理由**：让后面的 bank 起始偏移也落在 64 的倍数上，和 `asset_store` 里 bank 之间的对齐粒度一致，读取时不用额外换算。
+信封长度与 Flash 落点分别计算。在线追加的 bank 由 [asset_store](../asset_store/README.md) 以 4 KiB 扇区对齐分配，整包烧录的镜像按 64 字节对齐排列 bank。
 
 ---
 
 ### EEGF Bank 格式
 
-**设备不校验 bank 内容**。APP 负责编码（需要 PIL 或等价库，设备没有），设备只管存储。bank 格式错误的结果是播放时画占位图，不是传输失败。
-
-**Magic**：`EEGF`（0x46474545 小端），但设备不检查。APP 在传输前自己验一下，避免传错了文件浪费 70 秒。
+接收阶段只检查信封和长度，播放时才解析 [EEGF bank](../gif_player/README.md)。客户端应在传输前检查 magic `EEGF`（0x46474545 小端）及内容格式。传输成功的文件也可能无法播放。
 
 **推荐编码工具**：`tools/internal/bank_from_file.py`（需要 PIL）。
-
----
-
-## 传输速率与块大小
-
-**历史实测数据**（ESP32-S3 240 MHz，客户端为 Windows 11 + bleak）：
-- 1.38 MB 固件：36.2 秒（38.1 KB/s）
-- 546 KiB 素材：38.9 KB/s
-- 81 KB 素材：48.1 KB/s
-
-**小载荷更快的原因**：固定开销（连接建立、MTU 协商、块 VERIFY 往返）在小载荷上摊得少。
-
-**优化建议**：
-- 分片大小（`chunk_size`）按 MTU 收紧到 `MTU - 3`，默认 480 字节宽裕
-- 丢包严重时降低 `chunk_size` 到 244 字节（减少单次丢失的字节数）
-- 逻辑块大小（32 KB）**不可调**：设备侧缓冲就这么大
 
 ---
 
@@ -270,12 +252,12 @@ BLE 素材传输也要求绑定设备通过认证。素材入库不做固件签�
 
 | 错误码 | 名称 | 出现场景 |
 |---|---|---|
-| `0x0101` | ESP_ERR_NO_MEM | START 时 storage 分区放不下声明长度 |
+| `0x0101` | ESP_ERR_NO_MEM | 块缓冲分配失败，或素材区连续空间不足 |
 | `0x0102` | ESP_ERR_INVALID_ARG | 素材信封 magic 或 kind 不对 |
-| `0x0103` | ESP_ERR_INVALID_STATE | 信封没收满就 FINISH，或 ERASE 撞上进行中的传输 |
+| `0x0103` | ESP_ERR_INVALID_STATE | FINISH 前遗漏 VERIFY，或窗口占用时尝试 ERASE |
 | `0x0104` | ESP_ERR_INVALID_SIZE | VERIFY 时长度不符（丢包），或声明长度和实际写入不符 |
 | `0x0105` | ESP_ERR_NOT_FOUND | 设备找不到 storage 分区（分区表配置问题） |
-| `0x0106` | ESP_ERR_NOT_SUPPORTED | 旧固件不认识 target，或该 target 没有 erase_all |
+| `0x0106` | ESP_ERR_NOT_SUPPORTED | 当前窗口未开放目标、设备不支持该目标，或该目标不支持 ERASE |
 | `0x0109` | ESP_ERR_INVALID_CRC | VERIFY 时 CRC 不符（罕见，内容或顺序错误） |
 | `0x010c` | ESP_ERR_NOT_FINISHED | slot 表满了（16 个上限），空间可能还富裕 |
 | `0x1502` | ESP_ERR_OTA_SELECT_INFO_INVALID | OTA 启动选择信息无效 |
@@ -297,14 +279,16 @@ BLE 素材传输也要求绑定设备通过认证。素材入库不做固件签�
 ### 设备侧（ESP32）
 
 - **协议层**：`components/ble_ota/ble_ota.c`
+- **BLE / USB 会话管理**：`components/svc/transfer/svc_transfer.c`
 - **固件 sink**：`components/svc/transfer/svc_ota.c`（调 `esp_ota_*` API）
 - **素材 sink**：`components/svc/transfer/svc_assets.c`（写 `storage` 分区 + 维护 EEAS 目录）
+- **应用包 sink 和管理命令**：`components/svc/apps/svc_apps_transport.c`、`svc_apps_install.c`、`svc_apps_mgmt.c`
 
-### 手机侧（Python 参考）
+### 电脑端（Python 参考）
 
 - **协议层**：`tools/internal/ble_ota_proto.py`（`bleak` 库）
 - **固件推送**：`tools/internal/ota_push.py`
-- **素材推送**：`tools/internal/assets_push.py`（支持 ERASE + 多文件原子上传）
+- **素材推送**：`tools/internal/assets_push.py`（支持 ERASE 和多文件逐项提交）
 - **素材编码**：`tools/internal/bank_from_file.py`（PNG/GIF → EEGF bank）
 
 ---
@@ -325,8 +309,7 @@ BLE 素材传输也要求绑定设备通过认证。素材入库不做固件签�
 
 ### Q: 断连后设备状态是什么？
 
-**A**: 
-- **传输进行中断连**：NimBLE 的 GAP disconnect 回调触发 `xfer_abort()`，设备回到 WAITING 状态，已收到的字节作废
+- **传输进行中断连**：NimBLE 的 GAP disconnect 回调触发 `xfer_abort()`，未完成的传输作废。固件和图片传输页显示失败，点「重试」后重新发送。
 - **FINISH 成功后断连**：
   - 固件：启动分区已切换，状态 = SUCCESS，断连不影响
   - 素材：目录表已落 flash，新素材立刻可见，断连不影响
@@ -341,7 +324,7 @@ BLE 素材传输也要求绑定设备通过认证。素材入库不做固件签�
 
 ### Q: 重传 5 次还失败怎么办？
 
-**A**: 脚本退出并提示用户「降低分片大小（`--chunk 244`）或靠近设备」。连续 5 次都对不上通常不是偶发丢包（那个重传 1-2 次就能过），而是 MTU 报得比实际能发的大、或环境干扰太强。
+先看第一次 VERIFY 失败时的错误码。如果是写入失败，请排查接收方报错并重新打开接收页。如果持续出现块长度或 CRC 不符，可缩短设备距离，或在固件、素材工具中尝试较小的分片（如 `--chunk 244`）。
 
 ---
 
@@ -350,8 +333,8 @@ BLE 素材传输也要求绑定设备通过认证。素材入库不做固件签�
 1. **`ble_ota.h` 里的常量必须与 `ble_ota_proto.py` 逐字节一致**，否则 START 就会失败
 2. **信封格式（EENV）必须与 `svc_assets.c` 和 `assets_push.py` 对齐**
 3. **新增命令时，`OP_NAMES` 字典（`ble_ota_proto.py`）要同步更新**，方便调试日志可读
-4. **错误码用 IDF 标准的 `esp_err_t`**（`esp_err.h`），不要自造，PC 侧用 `0x01xx` 形式打印
-5. **目录表格式（EEAS）改动时，同步更新 `tools/internal/flash_assets.py` 和本文档**
+4. CTRL 使用 `esp_err_t` 的低 16 位，应用包的业务错误按上述约定映射。MGMT 使用独立的 TinyRT 状态码。
+5. 目录表格式（EEAS）改动时，同步更新 `tools/internal/pack_assets.py`、`tools/internal/flash_assets.py` 和[素材目录说明](../asset_store/README.md)。
 
 ---
 
@@ -365,7 +348,7 @@ CTRL/DATA 的旧字节格式保留；所有 target 同受绑定门禁约束。
 逻辑消息最大 256 字节，10 字节头加最多 10 字节数据，每帧不超过 20 字节，默认 MTU 23 可用。
 头依次为 `0xA7, version=1, opcode:u8, flags:u8, request_id:u16LE, total:u16LE, offset:u16LE`。
 flags 请求为 0、回复为 1；request_id 非零。严格顺序重组，不接受超长、跳偏移、消息身份改变或未知 flags；未完成消息超时 5 秒，断连清空。每次仅一个管理请求。
-回复逻辑负载以 `status:u16LE` 开头，0 成功；1..10 使用 TinyRT store 状态，0xff01 为无处理器，0xff02 为处理器回复超限。
+回复逻辑负载以 `status:u16LE` 开头，0 成功，1..14 使用 [TinyRT store 状态码](../../tinyrt/runtime/include/tinyrt_store.h)。其中 11 表示 API Level 不兼容，12..14 分别表示缺少 AOT、目标不匹配、AOT 兼容性不符。0xff01 表示无处理器，0xff02 表示处理器回复超限。
 
 | opcode | 请求负载 | 成功回复（不含 status） |
 |---|---|---|
@@ -379,10 +362,13 @@ flags 请求为 0、回复为 1；request_id 非零。严格顺序重组，不�
 | 0x17 LIST_QUARANTINED | 空 | count:u8 + count 个 info72；旧列表最多 2 项 |
 | 0x18 LIST_PAGE | kind:u8, offset:u8, generation:u64LE | generation:u64LE, total:u8, offset:u8, count:u8 + 最多 3 个 info72 |
 | 0x19 STORAGE | 空 | 92 字节 schema1，见下表 |
-| 0x1A APP_INFO | schema:u16LE=1 + identity68 | 248字节格式1元数据 |
+| 0x1A APP_INFO | schema:u16LE（1 或 2）+ identity68 | schema 1 为 248 字节，schema 2 为 252 字节 |
 | 0x1B RUNTIME_INFO | 空 | 136字节运行时能力 |
 | 0x1C APP_COVER | identity68 + offset:u32LE + count:u16LE | 48字节头 + 最多206字节数据 |
 | 0x1D MOBILE_STATUS | token:u32LE | 12字节确认状态 |
+| 0x1E GET_DEVICE_INFO | 空 | [设备版本与能力 JSON](../../tools/docs/OTA_TRANSPORTS.md#设备模块版本) |
+| 0x1F LAST_CRASH | 空 | 80 字节固定字段 + 原因文本 |
+| 0x20 PREPARE_PERMISSIONS | info72 + permissions:u32LE | 同 PREPARE |
 
 identity68 是 `app_id[32]`（1..31 个 `[a-z0-9._-]`，NUL+零填充）、`version:u32LE`、整包 SHA-256[32]；info72 再追加 `package_size:u32LE`。
 0x1F LAST_CRASH 使用空请求，读取本次开机最近一次失败的应用回调；尚无记录返回 NOT_FOUND。回复含 schema、阶段、原因长度、函数索引、PC、68 字节包身份和原因文本。函数索引和 PC 的未知值为 0xffffffff。布局见 `tinyrt/contracts/wire-v1.json`。
@@ -392,7 +378,7 @@ PREPARE 只保存本连接期望身份；START target2 才开始事务。设备�
 
 手机不能将 FINISH 通知等同于安装结果：始终 QUERY 完整身份。CTRL 超时先断连再查询，不在旧连接盲重发 VERIFY。未提交传输最多从头重试一次；业务拒绝不自动重传；断连后不支持字节续传。已提交身份可通过新连接和重启后查询确认。
 
-PC 工具：`tools/internal/tinyrt_push.py`，共享 Python 协议：`esp32/tinyrt-sdk/protocol/client.py`。客户端默认 20 字节分片，较大 MTU 为后续实测优化。
+PC 端通过 [app.py](../../tools/cli/app.py) 安装和管理应用，底层复用 [SDK 客户端](../../tinyrt-sdk/protocol/client.py)。应用包默认使用 20 字节分片。
 
 LIST_PAGE 的 kind=0 健康、1 隔离。首请求 offset=0/generation=0；之后回传首包的完整 8 字节 token。目录或隔离状态变化返回 CONFLICT，客户端最多从头重取三次；token 是运行期不透明版本，不当作固件或持久序号。总数最多 16，严格检查游标、条目数、app ID 顺序及重复；不可用 JavaScript Number 存储 u64。
 
@@ -412,13 +398,35 @@ STORAGE 成功负载（不含 status，所有整数小端）：
 
 flags bit0 表示六项 RAM 指标有效；无效填0，客户端显示未知。runtime 三项独立有效，未覆盖 manager、线程、LVGL、BLE 等整机开销。RAM 数据为逐项采样、非同时冻结的精确快照。安装事务期间 STORAGE/APP_INFO 返回 BUSY，避免误报暂存空间。包更新需要额外新包大小的连续空闲区，当前没有自动碎片整理。
 
-APP_INFO 前8字节为schema:u16、format:u16、execution:u8、fallback:u8、section_bits:u16；随后info72和title64。title为严格UTF-8、NUL+零填充；七个u32从offset144起依次为key_id、abi、permissions、memory_pages、instruction_budget、wasm_size、assets_size；offset172为aot_size，176..247为AOT配置。section_bits bit0=wasm、bit1=aot、bit2=assets、bit3=固定133232字节cover。仅返回验签/Wasm 验证后健康元数据；隔离包返回 VERIFY_FAILED。客户端用 `(app_id, version, whole_sha256, key_id)` 匹配官网/第三方目录，不能将自报标题或 ID 前缀认作官方认证。SDK CLI `storage` / `info --app-id flappy` 提供参考。
+### APP_INFO 元数据
+
+带自定义字体或本地化标题的应用需要 schema 2。查询这类应用时，schema 1 请求会收到 `TINYRT_ERR_API_LEVEL`（11），请改用 schema 2。旧固件不支持 schema 2 时会返回 `TINYRT_INVALID_ARGUMENT`（2），客户端可退回 schema 1。
+
+| offset | 内容 |
+|---|---|
+| 0..7 | `schema:u16`、`format:u16`、`execution:u8`、`fallback:u8`、`section_bits:u16` |
+| 8..79 | info72 |
+| 80..143 | 默认标题，UTF-8，NUL 结尾并补零 |
+| 144..175 | 依次为 8 个 u32，分别是 key_id、abi、permissions、memory_pages、instruction_budget、wasm_size、assets_size、aot_size |
+| 176..247 | AOT 配置 |
+| 248..251 | 仅 schema 2，`font_size:u32` |
+
+`section_bits` 的 bit0..3 分别表示 Wasm、AOT、资源和封面。schema 2 另用 bit4 表示字体、bit6 表示本地化标题。响应只携带默认标题。详见[固件编码实现](../svc/apps/svc_apps_wire.c)和[字段定义](../../tinyrt/contracts/wire-v1.json)。
+
+隔离包返回 `VERIFY_FAILED`。设备检查包的完整性和兼容性，[应用包签名及 key_id 不用于认证作者](../../tinyrt/specs/package.md)。客户端应按完整包身份与可信发布目录核对来源。固件 OTA 仍需通过签名校验。
 
 ### 应用大厅接收窗口
 
-应用服务初始化只加载目录。在“应用大厅”点击 `+` 后开启应用包接收窗口（target 2）。“固件升级”页开启固件接收窗口（target 0），“图片传输”页开启素材接收窗口（target 1）。每个页面只注册自己接收的 target。已绑定用户进入应用大厅时可开启只读管理广播。PREPARE和UNINSTALL在只读管理模式需要设备确认；远程安装许可不能扩展成其他应用操作。LAUNCH/STOP仅在用户手动开启的应用接收窗口接受。OTA模式拒绝应用安装/删除。HELLO/LIST/QUERY仍遵守连接认证门禁。
+所有 BLE 请求均须通过连接认证。客户端能执行哪些操作，取决于设备当前打开的页面。
 
-取消、超时或成功确认后关闭应用蓝牙会话。UI 保留独立的安装结果快照，FINISH 后正常断连不会抹掉成功。新简化入口为 `tools/internal/apps_push.py package.trpkg`，底层仍委托上述 SDK 协议；详见 [应用测试与存储边界](../../tools/docs/APPS_TESTING.md)。
+| 页面 | 可执行的操作 |
+|---|---|
+| 应用大厅 | 已绑定设备可查询目录。远程发起安装或卸载时，需在吧唧上确认本次操作 |
+| 在大厅手动点击 `+` 打开的接收页 | 可直接安装（target 2）、卸载、启动或停止应用 |
+| 远程确认安装后打开的接收页 | 只允许安装已确认的包，卸载需另行确认，拒绝 LAUNCH 和 STOP |
+| 固件升级 / 图片传输 | 分别开放 target 0 / 1，拒绝应用安装、卸载、启动和停止 |
+
+UI 保留独立的安装结果快照，FINISH 后正常断连不会抹掉成功。安装命令、返回大厅的条件和超时见[应用测试与存储边界](../../tools/docs/APPS_TESTING.md)。
 
 ### 封面与手机确认扩展
 
@@ -426,9 +434,8 @@ APP_COVER请求count限制1..206。回复头offset0为schema:u16=1、2为codec:u
 
 待确认凭据8字节：schema:u16=1、kind:u8（1删除、2安装）、reserved:u8=0、token:u32非零。MOBILE_STATUS回复12字节：schema:u16=1、kind:u8、state:u8、token:u32、result:u16、reserved:u16=0。state1等待、2执行、3完成、4取消、5超时；等待/取消/超时result=BUSY(6)，完成result为真实操作结果。断连后原token查询NOT_FOUND；禁止复用旧token。
 
-请求15秒内必须由吧唧实际触摸或按键取消/确认；手机不能提交确认。确认安装绑定info72全部字段，15秒内开始START，超时撤回；断连撤回。远程接收窗口后续操作仍不能绕过物理确认。本地用户主动点击加号保留原接收流程。安装前客户端读取STORAGE，按完整新包向上对齐4096字节检查free与largest（更新也需要整个新包空间）；设备begin仍作最终判定。
+远程请求须在 15 秒内由用户在吧唧上确认。确认安装绑定 info72 全部字段，须在确认后 15 秒内发 START，超时或断连将撤回授权。安装前客户端读取 STORAGE，按完整新包向上对齐 4096 字节检查 free 与 largest（更新也需要整个新包空间），设备 begin 仍作最终判定。
 
-SDK字段级接口和示例见 `esp32/tinyrt/specs/mobile-management.md`。
+`GET_DEVICE_INFO` 返回 `"perm":1` 时，客户端用 `PREPARE_PERMISSIONS`（0x20）声明权限。请求前 72 字节与 `PREPARE` 一致，末尾 4 字节为包头偏移 40 的小端 permissions。设备将声明与本次包身份绑定，在接收时[核对实际包头](../svc/apps/svc_apps_install_header.h)，不匹配就中止安装。旧客户端仍可发 72 字节的 `PREPARE`（0x13）。两种方式在提交前都要校验完整包。
 
-
-0x20 PREPARE_PERMISSIONS 用于安装前显示权限。`GET_DEVICE_INFO` 的可选字段 `"perm":1` 宣告该能力，USB 使用 EEOT INFO 获取同一 JSON。请求前 72 字节与 PREPARE 一致，末尾 4 字节为包头偏移 40 的小端 permissions。回复与 PREPARE 相同。设备把声明绑定到确认令牌、连接和精确包身份，传入包头不匹配时中止安装。0x13 仍接受原有 72 字节请求。旧工具远程确认时显示发送端未提供权限，传输期间从实际包头读取权限。最终提交仍执行完整包校验。
+字段级接口和示例见 [TinyRT 移动端管理协议](../../tinyrt/specs/mobile-management.md)。

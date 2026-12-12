@@ -45,7 +45,7 @@
  * 分区尾部的日志，再改写 0 号扇区。初始化时补写已提交的日志。
  * 旧版素材占用尾部时保留原有布局，目录仍直接写回 0 号扇区。
  *
- * 「分区里没有目录」是正常状态，不是错误：出厂设备就是这样。
+ * 仅烧录固件或清空素材后，storage 可能没有目录。
  * asset_store_open() 返回 ESP_ERR_NOT_FOUND，调用方画占位。
  */
 #pragma once
@@ -96,7 +96,7 @@ typedef struct {
  * 而 mmap 的地址空间应该留给播放时的 bank）。不校验各个 bank 本身，那是
  * gif_bank_open() 的事。
  *
- * @return ESP_OK；ESP_ERR_NOT_FOUND = magic 不对（含「出厂还没传过素材」的正常
+ * @return ESP_OK；ESP_ERR_NOT_FOUND = magic 不对（含「还没传过素材」的正常
  *         情况）；ESP_ERR_INVALID_VERSION = 版本不对或 count 越界；
  *         ESP_ERR_INVALID_SIZE = 某个 slot 的 offset+length 超出分区
  */
@@ -132,7 +132,7 @@ uint16_t asset_store_index_of_kind(const asset_store_t *store,
  * 「flash 上现在有什么」就有了好几个可能互相不一致的版本 —— 蓝牙传完一张图之后
  * 尤其明显。
  *
- * 返回值只表示这次读的结果，调用方不必据此中止：读不到就是出厂空盘，
+ * 返回值只表示这次读的结果，调用方不必据此中止：目录为空时，
  * asset_store_get() 之后返回一个 count = 0 的表，页面走占位路径。
  */
 esp_err_t asset_store_init(void);
@@ -235,20 +235,11 @@ esp_err_t asset_store_commit(uint32_t offset, uint32_t length,
 /**
  * @brief 删掉第 index 个素材（表下标，不是「第 n 张图」）。
  *
- * 只重写目录表：那一行从表里去掉，后面的行往前挪一格，count 减一。**flash 上的
- * bank 字节一个都不搬。** 于是它变成一个空洞，下一次 asset_store_alloc() 会优先
- * 把新素材放进去 —— 这就是碎片回收，没有单独的「整理」步骤，也就没有那几百 KiB
- * 的读-擦-写和它带来的掉电窗口。
+ * 删除后，后续目录项前移，保留素材的偏移不变。被删素材留下的连续空间
+ * 可由 asset_store_alloc() 复用。目录项下标可能变化，调用方需要重新查询。
  *
- * 为什么不搬：搬一次是「读 flash + 擦 flash + 写 flash」各几百 KiB，在 240 MHz
- * 上要几百毫秒到几秒，期间掉电会同时丢掉源和目标；而不搬的唯一代价是
- * asset_store_free_bytes() 和 largest_free_block() 不再相等。用一个数值上的不便
- * 换掉一整类掉电风险，是划算的。
- *
- * 真正会卡住的情况是「总共空着 3 MB，但最大的洞只有 200 KiB」。16 个 slot 的规模
- * 下这需要刻意构造；真撞上了，用户可见的动作是「全部清空重传」，而那本来就存在
- * （svc_assets_erase_all）。哪天素材数量上到几十个，该做的是换文件系统而不是在
- * 这里加一个搬运器（判据写在根 README 的「后续要做的框架改动」）。
+ * 若空洞分散，单个 bank 的容量以 asset_store_largest_free_block() 为准。
+ * 删除最后一项时清空整个目录扇区，见 asset_store_erase_all()。
  *
  * 成功后内存里那份目录已经同步更新，UI 立刻能看到变化。
  *
@@ -258,18 +249,14 @@ esp_err_t asset_store_delete(uint16_t index);
 
 
 /**
- * @brief 把目录抹掉，回到出厂空盘。
+ * @brief 清空目录，擦除第 0 个扇区。
  *
  * 清空操作通过日志提交擦除后的 0 号扇区。后续扇区中的素材数据由新素材写入时
  * 逐步覆盖。旧版素材占用日志区时，直接擦除 0 号扇区。
  *
- * 和 asset_store_delete() 的分工：删单个是常规操作（表重写一行），这个是
- * 「重来」—— 碎片化到装不下任何东西时唯一的出路，也是换整套素材时最省的做法
- * （见 tools/internal/assets_push.py 的 --erase）。
- *
- * 调用方注意：这个函数改的是 flash，内存里那份目录不会自动跟着变。要让 UI 也
- * 看到变化，调完之后再调一次 asset_store_init()。（delete/commit 不需要，
- * 它们自己同步了内存那份。）
+ * tools/cli/assets.py push --erase 会先清空整个目录，再逐项接收。
+ * 本函数只更新 flash，调用方需再调 asset_store_init() 刷新内存目录。
+ * 单项删除和提交由 asset_store_delete()、asset_store_commit() 自行同步。
  */
 esp_err_t asset_store_erase_all(void);
 

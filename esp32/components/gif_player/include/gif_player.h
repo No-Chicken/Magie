@@ -8,10 +8,10 @@
  * 典型用法：
  *
  *     gif_player_t p;
- *     if (gif_player_open(&p, 0) != ESP_OK) { 画占位; }
+ *     if (!slot || gif_player_open(&p, slot->offset) != ESP_OK) { 画占位; return; }
  *     canvas 绑 gif_player_frame_buf(&p)，尺寸用 gif_player_width/height()
  *     每到点：gif_player_decode_next(&p, &delay) -> invalidate(canvas)
- *     gif_player_close(&p);
+ *     canvas 不再使用帧缓冲后调用 gif_player_close(&p);
  *
  * 缓冲的所有权在 player 手上，close 之前一直有效，中途不会重新分配 ——
  * canvas 绑一次就不用再管。
@@ -39,9 +39,8 @@ typedef struct {
 /**
  * @brief 打开 bank 并按它的头分配缓冲。
  *
- * @param offset  分区内偏移，当前布局只用 0
- * @return ESP_OK；ESP_ERR_NOT_FOUND = 分区里还没有 GIF（正常状态，调用方应
- *         画占位）；ESP_ERR_NO_MEM = 缓冲分配不下；其余见 gif_bank_open()
+ * @param offset  素材目录项的 offset，相对于 storage 分区起点
+ * @return ESP_OK；ESP_ERR_NO_MEM = 缓冲分配失败；其余见 gif_bank_open()
  */
 esp_err_t gif_player_open(gif_player_t *p, uint32_t offset);
 

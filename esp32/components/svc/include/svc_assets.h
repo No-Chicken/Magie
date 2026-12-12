@@ -1,37 +1,14 @@
 /*
- * svc_assets —— 蓝牙传进来的素材的所有者。
+ * svc_assets 接收 BLE / USB 传入的图片和动画，并管理素材目录。
+ * 图片传输页通过 svc_transfer 注册素材接收器（target 1）。
  *
- * 和 svc_ota 是并列的两个 sink，共用同一条 BLE 通道（见 ble_ota.h「多 sink」）：
- * START 里的 target 字节选谁接收，0 = 固件、1 = 素材。所以这里没有任何 GATT 代码，
- * 也没有第二个协议栈 —— 分块、CRC、重传、进度全部是 ble_ota 已经做好的。
+ * begin 扣除 EENV 信封长度，检查空闲槽位，按扇区分配并擦除连续空间。
+ * write 解析信封并校验类型，再把 bank 写到分配的区域，可能复用删除留下的空洞。
+ * finish 收齐后才调用 asset_store_commit() 更新 EEAS 目录并广播变化。
+ * 传输中断时，未提交的 bank 不在目录里。目录日志和恢复规则见 asset_store/README.md。
  *
- * 归 svc 的理由和 svc_ota 一样（根 README 的 R3「真值在谁手里」）：素材目录是横跨
- * 重启的持久状态，而 app 的规矩是「只搬运，不持有」；写的是分区不是引脚，所以也
- * 不属于 bsp。
- *
- * ── 写入顺序：为什么先写 payload 再写表 ────────────────────────────────────
- * asset_store 的目录只用开头 4 个字节的 magic 判断「盘里有没有素材」，它区分不出
- * 「完整的表」和「写了一半的表」（缺的字节也在分区里，长度校验看不出来）。所以
- * 唯一可靠的顺序是：
- *
- *   1. bank 的字节追加到现有 payload 之后（不碰 0 号扇区）
- *   2. 全收完并校验通过之后，才在内存里拼出新的目录表
- *   3. 把整张表写进 0 号扇区 —— magic 在这一步才落地
- *
- * 任何时刻断连/掉电，flash 上留下的都是「旧的表 + 一段没人引用的垃圾字节」，
- * 而不是「新的表指向一段不完整的 bank」。那段垃圾会被下一次传输覆盖。
- *
- * 这就是为什么 sink 的 write 回调只做追加、finish 才提交：ble_ota 的契约保证
- * write 收到的每一块都已通过 CRC，但它保证不了对端不会中途消失。
- *
- * ── 为什么不校验 bank 的内容 ───────────────────────────────────────────────
- * 收完之后没有解一遍 bank 来确认它能播。理由是代价和收益不匹配：解一帧 466² 要
- * 424 KiB 的缓冲和 30+ ms，而「bank 格式不对」这件事在打开播放页时本来就会被
- * gif_bank_open() 挡住并画占位。把校验放在这里只会让传输多花时间、多占内存，
- * 却不能减少任何一种失败 —— 编码在手机侧，设备这边无法修正，只能拒绝。
- *
- * 只挡两件事：kind 必须是已知值（否则表里会出现谁都不认的 slot），以及容量
- * （asset_store_can_fit，在收第一个字节之前）。
+ * 传输校验不保证素材可播放。页面打开素材时由 gif_bank_open() 校验 EEGF 头和帧表，
+ * 解码由 gif_player 完成。
  */
 #pragma once
 
@@ -57,8 +34,8 @@ typedef enum {
 typedef struct {
     svc_assets_state_t state;
     int64_t started_us;     /*!< 含失败 START；与固件快照使用同一单调时钟 */
-    uint32_t  received;     /*!< 已写入 flash 的字节数 */
-    uint32_t  total;        /*!< 对端声明的总字节数；0 = 未知 */
+    uint32_t  received;     /*!< 已写入 flash 的 bank 字节数，不含 EENV 信封 */
+    uint32_t  total;        /*!< 对端声明的总字节数扣除 EENV 信封后的长度 */
     esp_err_t err;          /*!< state == FAILED 时的原因，否则 ESP_OK */
 } svc_assets_status_t;
 
@@ -87,27 +64,16 @@ esp_err_t svc_assets_directory_get(asset_store_t *out);
 esp_err_t svc_assets_delete_slot(const asset_slot_t *expected);
 
 /**
- * @brief 清空所有素材，回到出厂空盘。
+ * @brief 清空素材目录，重新加载内存目录并通知页面。
  *
- * 只擦目录的 0 号扇区（asset_store_erase_all），并顺带重读一次内存里的目录，
- * 所以调用之后 asset_store_get() 立刻反映新状态。
- *
- * 和 svc_assets_delete() 的分工：删单个是常规操作，这个是「重来」—— 碎片化到
- * 装不下任何素材时唯一的出路，也是换整套素材时最省的做法。UI 上要问一次「确定
- * 全删？」，因为它不可撤销。
+ * 擦除第 0 个扇区会清除所有目录项及同扇区内的素材字节。后续扇区按需复用。
  */
 esp_err_t svc_assets_erase_all(void);
 
 /**
- * @brief 删掉第 index 个素材（表下标）。给 UI 的删除入口用。
+ * @brief 按当前目录下标删除单个素材。跨交互保存的选择请使用 svc_assets_delete_slot()。
  *
- * flash 上的字节不搬，那块空间变成一个空洞，下一次蓝牙传输会优先填进去 ——
- * 碎片回收就是这样发生的，没有单独的「整理」动作。细节和取舍见
- * asset_store_delete()。
- *
- * 成功后内存里的目录已经同步，UI 重建页面就能看到变化；常驻在 PSRAM 里的壁纸
- * 需要调用方自己 ui_wallpaper_unload() 再 load 一次（那份是解码结果的缓存，
- * 和目录是两回事）。
+ * 成功后同步内存目录并发布 APP_EVT_ASSETS_CHANGED。以编号索引的壁纸缓存需要失效。
  *
  * @return ESP_OK；ESP_ERR_INVALID_ARG 下标越界；
  *         ESP_ERR_INVALID_STATE 正在收素材（先等传完或断连）

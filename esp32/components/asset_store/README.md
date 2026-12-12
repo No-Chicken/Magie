@@ -1,76 +1,56 @@
 # asset_store
 
-storage 分区里「有哪些素材」的目录。回答的是「有几个素材、各自在哪个 offset、
-是图还是动画」，**不**回答「怎么解码」—— 那是 [gif_player](../gif_player) 的事。
-
-两层是相邻关系，不是从属关系。这个组件原来在 `gif_player` 里，拆出来的理由是写入
-侧：蓝牙接收要往目录里写，它需要这张表，但完全不需要解码器。留在一起的话，一个只
-管收字节的模块会被迫拖进 `esp_new_jpeg` + `zlib` 整条依赖树。
-
-壁纸能走 `gif_player` 的解码路径，是因为静态图在**格式**上是 `frames = 1` 的
-bank —— 那是格式复用，不构成职责归属。
-
-依赖方向是 `gif_player → asset_store`（`slot->offset` 直接喂给 `gif_bank_open()`），
-反过来不成立：这一层不认识 bank 的内部结构，也不该认识。
+`asset_store` 管理 `storage` 分区里的 EEAS 目录，记录每份素材的类型、名称、长度和位置。[`gif_player`](../gif_player/README.md) 负责解码。两个组件各自独立，页面查到目录项后，把 `slot->offset` 传给播放器。
 
 ## 最小用法
 
+开机时 [`app_main()`](../../main/main.c) 在创建 UI 前调用 `asset_store_init()`。运行期间，页面可通过 `svc_assets_directory_get()` 在服务锁内复制一份目录，避免传输或删除改变正在使用的表。
+
 ```c
 #include "asset_store.h"
+#include "svc_assets.h"
 
-/* 开机一次（main.c 里，必须在 ui_init() 之前 —— 壁纸页 build() 就要按 slot 解图）。
-   返回非 OK 不必中止：出厂空盘就是这个结果，页面各自有占位路径。 */
-asset_store_init();
-
-/* 之后任何地方都拿同一份，永不返回 NULL */
-const asset_store_t *store = asset_store_get();
-
-/* 「第 n 张图片」而不是「第 n 个 slot」：图片和动画混在同一张表里 */
-uint16_t n = asset_store_count_of_kind(store, ASSET_KIND_IMAGE);
-const asset_slot_t *slot = asset_store_nth_of_kind(store, ASSET_KIND_IMAGE, 0);
-if (slot) {
-    gif_player_open(&player, slot->offset);   /* offset 是分区内绝对偏移，直接用 */
+static esp_err_t first_image(asset_slot_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    asset_store_t directory;
+    esp_err_t err = svc_assets_directory_get(&directory);
+    if (err != ESP_OK) return err;
+    const asset_slot_t *slot =
+        asset_store_nth_of_kind(&directory, ASSET_KIND_IMAGE, 0);
+    if (!slot) return ESP_ERR_NOT_FOUND;
+    *out = *slot;
+    return ESP_OK;
 }
 ```
 
+图片和动画共用一张表。按类型查找时编号从 0 开始，和目录下标可能不同。删除确认框打开期间目录可能变化，保留选中项的副本并用 `svc_assets_delete_slot()` 核对后删除。
+
 ## 格式（EEAS，version 1）
 
-分区头 1 KB 是一张定长目录表，说明后面每个 bank 在哪、是什么。`asset_store.c`
-是读取侧，[tools/internal/pack_assets.py](../../tools/internal/pack_assets.py) 是写入侧，两边的常量
-必须逐字节对上。
+分区开头的 1 KiB 是固定大小的目录。固件通过 [`asset_store.c`](asset_store.c) 读写它。电脑端的 [`pack_assets.py`](../../tools/internal/pack_assets.py) 使用相同的小端格式生成分区镜像。
 
 ```
 offset  0   magic     "EEAS"
         4   version   u16 = 1
         6   count     u16   slot 数量，最多 16
-        8   reserved  u32   = 0，给将来的整体校验和留位置
+        8   reserved  u32   = 0
        12   slot[0]   60 字节
        72   slot[1]
             ...
             (整张表固定占 1024 字节，其余填零)
-     1024   第一个 bank（各 slot 的 bank 依次排布，各自 64 对齐）
+     1024   pack_assets.py 生成的镜像中第一个 bank 的起点
 
 slot   +0   offset    u32   相对分区起点的绝对偏移
        +4   length    u32   bank 字节数
        +8   kind      u8    1 = 静态图, 2 = 动画
-       +9   flags     u8    = 0，预留给「已删除」位
-      +10   name      char[48]   UTF-8，补零；给日志和将来的选择 UI 看
+       +9   flags     u8    = 0
+      +10   name      char[48]   UTF-8，末尾补零
       +58   pad       u16
 ```
 
-四条设计约定：
-
-- **表定长 1024 字节**，不按 count 算长度。这样第一个 bank 的偏移是个常数，写入侧
-  可以先把 payload 全写完再回头填表，不必先知道有几个素材。
-- **slot 里的 offset 是分区内绝对偏移**，不是「相对表尾」。`gif_bank_open(slot->offset)`
-  可以直接调，没人需要记得再加 1024，表的大小因此变成纯内部细节 —— 将来扩到 2 KiB
-  也不影响已经烧进去的 slot。
-- **bank 按 64 对齐**，和 bank 内部的帧对齐粒度一致。
-- **magic 必须最后写**（见下）。
-
-取字段必须走 `memcpy`，不能往结构体上强转：slot 里的 u32 字段相对表头的偏移不是 4
-的倍数（`offset` 在 12，下一个 slot 的在 72），直接解引用未对齐的结构指针会产生未定义行为 —— 这里连
-「把缓冲区对齐」都救不了。
+- `offset` 从 `storage` 的起点算，已包含目录占用的空间，无需再加 1024。读取时用 `memcpy` 按格式取字段，避免依赖 C 结构体的填充布局和输入指针的对齐。
+- 电脑打包时，首个 bank 从 1024 开始，各 bank 按 64 字节对齐。设备通过 BLE 或 USB 追加时，按 4 KiB 擦除扇区分配。删除后可以复用空洞，目录顺序与物理地址顺序可能不同。
 
 ## 写入顺序
 
@@ -81,35 +61,21 @@ slot   +0   offset    u32   相对分区起点的绝对偏移
 串口烧录工具先作废目录日志，再写入不含 magic 的完整镜像，最后重写包含 magic 的
 0 号扇区。串口工具在最后一趟写入中断后需要重新烧录素材镜像。
 
-## 容量：三个上限，flash 几乎从不是先撞到的那个
+## 容量
 
-按 466² zlib 静态图约 90 KiB 的实测值算：
+[`svc_assets.c`](../svc/transfer/svc_assets.c) 在传输开始时扣除 EENV 信封的长度，再用 `asset_store_can_fit()` 检查剩余槽位和连续空间。
 
-| 上限 | 数量 | 撞到之后 |
+| 失败原因 | 错误码 | 处理方式 |
 |---|---|---|
-| flash（4.875 MiB 分区） | 约 50 张 | `asset_store_can_fit()` 返回 `ESP_ERR_NO_MEM` |
-| slot 表 `ASSET_STORE_MAX_SLOTS` | **16 张** | 返回 `ESP_ERR_NOT_FINISHED` |
-| 解码缓存 `UI_WALLPAPER_CACHE` | 不是上限（见下） | — |
+| 图片和动画合计达到 16 项 | `ESP_ERR_NOT_FINISHED` | 删除任意一项，腾出目录槽位 |
+| 没有足够大的连续空间 | `ESP_ERR_NO_MEM` | 比较 bank 大小和 `asset_store_largest_free_block()`，删除合适的素材或减小新素材 |
 
-两种「满」用不同错误码，因为用户能做的事不同：空间不够可以删大的留小的，表满了删
-任何一个都行。接收侧应该把这个区别透给手机，别笼统报一个失败。
-
-**上述普通壁纸通常先撞到 slot 表那一行。** 当前 4.875 MiB 分区约能放 50
-张，而表只有 16 个格子；大动画仍可能先耗尽字节容量。放宽要改 `ASSET_STORE_HDR_SIZE`，那
-是 flash 上的格式变更（连带 bump version + 重烧素材），留到确实要超过 16 个素材时再做。
-
-**第三行不再是上限了。** 曾经壁纸是「全部常驻解码」，所以第 4 张会「传成功但看不到」
-—— 那是当时唯一的静默失败。现在 `ui_wallpaper` 是滑动窗口缓存：目录里有多少张就能
-显示多少张，常驻的只有 3 张（当前 + 前后邻居），内存预算固定 1.27 MB 与总张数无关。
-代价是「跳着看」会付一次约 50 ms 的解码，相邻滑动仍然零解码。
-
-容量查询必须在收第一个字节**之前**做完：编码在手机侧，传输要几十秒，而失败的原因
-（满了）在开始之前就已经确定了。传到一半才发现放不下是最差的失败方式。
+`asset_store_free_bytes()` 是空闲总量，可能分散在多个空洞中。首页的 [壁纸缓存](../ui/common/ui_wallpaper.c) 只影响同时保留多少张解码结果，不限制目录容量。
 
 ## 删除单个素材与 best-fit 回收
 
 `asset_store_delete()` 从目录中移除指定 slot，后续条目前移，再重写目录扇区；
-已有 bank 的字节和 offset 不变。删除留下的空洞可供后续写入复用。
+保留的 bank 不搬移。删除留下的空洞可供后续写入复用。删掉最后一项会清空目录扇区，紧凑镜像中与目录共用该扇区的素材字节也会被擦除。
 
 `asset_store_alloc()` 按现存 bank 的位置计算所有空洞（含尾部剩余），将可用范围收窄到
 4 KiB 扇区边界，再选择能容纳新 bank 的最小区间（best-fit）。没有可用的连续区间时
@@ -145,11 +111,6 @@ slot   +0   offset    u32   相对分区起点的绝对偏移
 - 串口工具 `flash_assets.py` 写镜像前作废日志，并拒绝伸进最后 8 KiB 的镜像。整个
   写入过程中设备保持在下载模式，最终写入完成后复位。
 
-## 空盘是正常状态
+## 空目录
 
-出厂设备的 storage 就是空的。`asset_store_open()` 返回 `ESP_ERR_NOT_FOUND`，
-`asset_store_get()` 之后给出一张 `count = 0` 的空表，于是
-`asset_store_count_of_kind()` 得 0、`asset_store_nth_of_kind()` 得 NULL，调用方的
-占位路径自然生效 —— 不需要区分「没调过 init」和「盘是空的」。
-
-日志用 INFO 而不是 WARN/ERROR，免得正常状态在日志里挂一条看着像坏了的红字。
+含原厂素材的出厂镜像自带目录。新板只烧录固件或执行清空操作后，`storage` 可能没有 EEAS 目录。此时 `asset_store_open()` 返回 `ESP_ERR_NOT_FOUND`，`asset_store_get()` 提供 `count = 0` 的表，页面显示占位内容。

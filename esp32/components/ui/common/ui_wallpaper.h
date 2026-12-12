@@ -28,7 +28,7 @@ extern "C" {
  * 这一步**不解码**，所以很便宜（遍历 16 个 slot）。首页每次重建都会调它。
  * 真正的解码发生在第一次 ui_wallpaper_at()。
  *
- * @return storage 里静态图的张数。0 = 出厂空盘，调用方画纯色底、不做轮播。
+ * @return storage 里静态图的张数。没有静态图时返回 0，首页不做轮播。
  */
 uint16_t ui_wallpaper_load(void);
 
@@ -41,7 +41,7 @@ uint16_t ui_wallpaper_load(void);
 void ui_wallpaper_unload(void);
 
 /**
- * @brief 素材目录变了（蓝牙传进来一张、或者删掉一张），丢掉缓存并重读张数。
+ * @brief 素材目录变了（BLE / USB 追加、删除或清空），丢掉缓存并重读张数。
  *
  * 必须调：缓存是按「第 n 张图片」索引的，而删掉中间一张会让所有后面的编号往前
  * 挪一位 —— 不丢缓存的话，第 3 张的位置上显示的还是被删掉那张之后那张的旧内容。
@@ -53,7 +53,7 @@ uint16_t ui_wallpaper_invalidate(void);
 /**
  * @brief 第 idx 张，可直接给 lv_image_set_src()。
  *
- * 缓存里有就直接返回；没有就**同步解码**（约 50 ms）并挤掉缓存里离 idx 最远的
+ * 缓存里有就直接返回；没有就**同步解码**并挤掉缓存里离 idx 最远的
  * 那一张。所以在动画路径上调它之前，应该已经用 ui_wallpaper_prefetch() 把它暖
  * 好了。
  *

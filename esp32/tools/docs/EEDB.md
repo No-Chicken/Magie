@@ -23,13 +23,15 @@ EEDB 是 Magie 的 USB 调试桥，让电脑通过一根 USB 线操作吧唧，�
 防止开发固件流到用户手里：
 
 - 顶层 CMake 在 `CONFIG_MAGIE_EEDB` 打开、却没有 `-DMAGIE_DEV=ON` 时直接报错，发布目录不可能编进 EEDB。
-- `flash_all.py` / `ota.py` 推送前读镜像版本号：不带 `--dev` 时拒绝 `-dev` 镜像，带 `--dev` 时拒绝发布镜像。
+- `flash_all.py` 检查构建目录 `project_description.json` 中的版本，`ota.py` 读取待发镜像内的版本。两个工具都要求 `-dev` 版本加 `--dev`，发布版本省略该参数。
 - 设备 INFO JSON 带 `"eedb":true`，手机端与 `ota.py --info` 能识别开发设备。
 - 工具测试 `tools/tests/test_eedb_proto.py` 检查发布默认配置里没有打开 EEDB。
 
 只支持 S31 V2。专用蓝牙台架在开发配置上额外启用 `MAGIE_BLE_HIL`，版本后缀为 `-hil-dev`。[HIL 台架首次配对](#hil-台架首次配对)
 
 ## 2. 快速开始
+
+按[固件构建说明](../../README.md#构建与烧录)准备签名密钥，在 `esp32/` 下运行。空白测试板可用下方的串口烧录命令。已有兼容固件的设备可打开「固件升级」，改用 `python tools/cli/ota.py --dev --transport usb --port COM11`。
 
 ```powershell
 # 首次会自动配置 build-s31-dev/（启用 EEDB 开发配置）、构建并烧录
@@ -52,7 +54,7 @@ EEDB 不再提供文本命令。开发版和正式版都通过 EEOT 的 ACC 消�
 | 命令 | 作用 |
 |---|---|
 | `devices` | 列出 USB 上的吧唧，标出哪些是开发固件 |
-| `status` | 当前页面、应用状态与 session、电量、堆、注入状态、pogo 外设链路统计 |
+| `status` | 当前页面、应用状态与 session、电量、内部 RAM 和 PSRAM 的空闲量及最大连续空闲块、注入状态、pogo 外设链路统计 |
 | `--port COMx pair --address ADDR --hil-key FILE` | Windows 用单板台架密钥验证首次配对，仅适用于签名 HIL 固件及其独立蓝牙身份 |
 | `screencap -o shot.png [--half]` | 截屏；`--half` 为 233×233，传得更快。圆屏外区域透明 |
 | `ui tree [--max 64]` / `ui page` | 可点击控件（类型、文字、矩形、选中 / 禁用）/ 当前页面名 |
@@ -63,6 +65,7 @@ EEDB 不再提供文本命令。开发版和正式版都通过 EEOT 的 ACC 消�
 | `pad BUTTON... [--lx N --ly N --rx N --ry N --lt N --rt N] [--hold MS]` / `pad off` | 手柄（与 pogo 手柄同一条路径），按键名见 [specs/gamepad.md](../../tinyrt-sdk/specs/gamepad.md)；HOME 不能注入 |
 | `keypad` | 键盘当手柄：方向键 / WASD 十字键，J=A，K=B，U=X，I=Y，Enter=START，Backspace=SELECT，Q 退出。读取真实按住状态，按多久就按多久（Windows）；在 Windows Terminal 里运行时会读取全局按键，期间别在其他窗口打字 |
 | `motion AX AY AZ` / `motion off` | 姿态覆盖（mg），`off` 恢复真实 IMU |
+| `mic record --seconds 5 -o out.wav [--features out.csv] [--gain 24]` | 录制麦克风音频，输出 WAV、同名 JSON 和可选的特征 CSV，格式见[第 5 节](#5-线协议) |
 | `apps list` / `apps launch ID` / `apps stop` / `apps remove ID` | 应用列表、启动、退出、卸载（卸载会清掉存档） |
 | `install PKG.trpkg` | 像人一样：在应用大厅里向左翻到"添加应用"并点开，再交给现有的 USB 安装流程（先进入大厅） |
 | `logcat [--seconds N]` | 显示固件日志 |
@@ -86,6 +89,8 @@ EEDB 不再提供文本命令。开发版和正式版都通过 EEOT 的 ACC 消�
 
 异常复位记录通过开发固件的 USB 调试桥读取。保留 NVS 升级到开发固件后，可以读取发布固件保存的记录。`crashlog` 为只读命令，可以重复读取。`--json` 将文本放在 `crashlog` 字段，无记录时该字段为空字符串。
 
+开发版还启用 [Flash 核心转储](../../sdkconfig.dev)。发生 panic 时，ESP-IDF 尝试把转储写入 `coredump` 分区，解码需要同次构建的 `magie.elf`。`crashlog` 只读取上述 NVS 记录。[发布版](../../sdkconfig.release)关闭核心转储。
+
 ### 给 AI / 脚本用
 
 ```powershell
@@ -93,16 +98,20 @@ python tools/cli/eedb.py --json ui tree
 python tools/cli/eedb.py --json screencap -o step1.png --half
 ```
 
-也可以直接在 Python 里用协议模块 [tools/internal/eedb_proto.py](../internal/eedb_proto.py)：
+也可以从 `esp32/` 目录在 Python 中调用[协议模块](../internal/eedb_proto.py)。以下示例读取控件树、点击屏幕并截取半分辨率画面。
 
 ```python
-import serial, eedb_proto as eedb
-port = serial.Serial(port=None, baudrate=115200, timeout=0.05); port.dtr = port.rts = False
-port.port = "COM11"; port.open()
-bridge = eedb.Bridge(port)
-print(bridge.json(eedb.UI_TREE, bytes([64])))
-bridge.tap(233, 400)
-w, h, rgb565 = bridge.capture(scale=2)
+import serial
+from tools.internal import eedb_proto as eedb
+
+port = serial.Serial(port=None, baudrate=115200, timeout=0.05)
+port.dtr = port.rts = False
+port.port = "COM11"
+with port:
+    bridge = eedb.Bridge(port)
+    print(bridge.json(eedb.UI_TREE, bytes([64])))
+    bridge.tap(233, 400)
+    w, h, rgb565 = bridge.capture(scale=2)
 ```
 
 ## 4. 行为与安全
@@ -130,7 +139,7 @@ w, h, rgb565 = bridge.capture(scale=2)
 
 **能力白名单**：只有第 5 节列出的命令。没有内存读写、shell、设置 / NVS 写入、配对密钥、Flash 擦写；安装仍走应用包路径，OTA 验签不变。请求按定长校验，每秒最多 50 条，触摸注入队列 16 点。
 
-EEDB 任务统一读取 USB，按帧头和长度把调试命令交给 EEDB，把固件升级和应用安装数据交给 EEOT。安装窗口打开时仍可发送调试命令，输入文本或应用包里的字节只归所属的那一帧处理。
+开发版由 EEDB 任务统一读取 USB，按帧头和长度分派调试命令与 EEOT 数据。固件升级、素材传输、应用安装和有线输入都走 EEOT。安装窗口打开时仍可发送调试命令，输入文本或应用包里的字节只归所属的那一帧处理。
 
 ### HIL 台架首次配对
 
@@ -199,7 +208,7 @@ python tools/cli/eedb.py --port $hilPort --json pair --address $hilAddress --hil
 
 ## 5. 线协议
 
-供需要自己实现客户端的开发者参考。C 实现 [components/svc/devtools/svc_eedb_frame.c](../../components/svc/devtools/svc_eedb_frame.c)，Python 实现 [tools/internal/eedb_proto.py](../internal/eedb_proto.py)，两边测试共用同一组测试向量。
+设备端的[帧解析和命令长度表](../../components/svc/devtools/svc_eedb_frame.c)与 Python 端共用测试向量。PC 工具从 [eedb_proto.py](../internal/eedb_proto.py) 导入协议，其中通用编解码与 `Bridge` 来自 [SDK 的 debug_bridge.py](../../tinyrt-sdk/protocol/debug_bridge.py)，Magie 补充异常复位与 HIL 命令。
 
 ![帧格式](img/eedb/fig2-frame.png)
 
@@ -215,7 +224,7 @@ python tools/cli/eedb.py --port $hilPort --json pair --address $hilAddress --hil
 | type | 命令 | 请求 payload | 响应数据 |
 |---|---|---|---|
 | 0x01 | HELLO | 空 | JSON：`proto`、`firmware`、`width`、`height`、`data_max`、`serial`（出厂 MAC 的 12 位十六进制） |
-| 0x02 | STATUS | 空 | JSON：`page`、`app_state`、`session`、`battery`、`heap`、`psram`、`held`、`accessory`、`rx_dropped` |
+| 0x02 | STATUS | 空 | JSON：`page`、`app_state`、`session`、`battery`、`heap`、`psram`、`heap_largest`、`psram_largest`、`held`、`accessory`、`rx_dropped` |
 | 0x03 | REBOOT | 空 | 空，随后软复位 |
 | 0x04 | CRASHLOG | 空 | UTF-8 文本，首行 `crashes=N`，次行 `reason=… firmware=… build=…`，后续为可用的诊断事件。无记录返回 `NOT_FOUND`，读取失败返回 `FAILED` |
 | 0x05 | HIL_PUBLIC_CHALLENGE | 空 | HIL 固件在本次配对窗口的 DISPLAY 状态返回 16 字节公开挑战，其他状态返回 `NOT_FOUND`。普通开发固件返回 `NOT_SUPPORTED`。HIL 的 `HELLO` 另含 `hil_ble_address`。 |
@@ -259,4 +268,4 @@ JSON 中 `start_ms` 为首个采样对应的设备毫秒时间。`playback`、`s
 | 异常复位记录 | `components/svc/devtools/svc_crashlog.c` |
 | PC 工具与测试 | `tools/cli/eedb.py`、`tools/internal/eedb_proto.py`、`tools/tests/test_eedb_proto.py`、`tests/host/eedb/` |
 
-改帧格式或命令表时同步 `svc_eedb_frame.c` 与 `eedb_proto.py`，并更新两边共用的测试向量和本文第 5 节。
+改帧格式或命令表时，同步设备端与 Python 端的对应实现，并更新两边共用的测试向量和本文第 5 节。

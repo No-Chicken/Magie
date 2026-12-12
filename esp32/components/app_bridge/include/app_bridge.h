@@ -39,7 +39,7 @@ typedef enum {
          固件根本看不到。 */
     APP_EVT_BUTTON_POWER,
     APP_EVT_SHAKE,              /*!< IMU 检测到一次有意的摇动 */
-    /*!< 素材目录变了：蓝牙收完一个素材，或者设备端删掉一个。
+    /*!< 素材目录变更：BLE / USB 收完素材、删除单项或清空目录。
          没有 payload —— 关心的页面本来就要重读整个目录（缓存按「第 n 张」索引，
          增删一个会让后面所有编号挪位），知道是哪一个也没用。
          由 svc_assets 在目录落盘之后投递。 */
@@ -112,9 +112,9 @@ esp_err_t app_snapshot_motion_get(app_motion_t *out);
  * 用快照是因为只有最新值有意义：状态栏画的是「现在」，三次轮询前的百分比没有
  * 消费者想补看。
  *
- * 这里只有百分比。PMIC 其余的状态分得很干净：充电器插拔是离散变化
- * （APP_EVT_CHARGING_CHANGED），电池页想要的细节——毫伏、充电阶段——按需通过
- * svc_power_battery_get() 读，因为没人需要持续拿到它们。
+ * task_pmic 发布百分比、电压（mV）、充电中和已充满标志以及采样时间。
+ * 充电器插拔等变化另发 APP_EVT_CHARGING_CHANGED。需要详细充电阶段时，
+ * 可按需调用 svc_power_battery_get() 读取 PMIC。
  */
 typedef struct {
     int      percent;       /*!< 0..100；-1 表示没装电池——只靠 USB 跑是一种

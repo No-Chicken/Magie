@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/License-GPL3.0-green" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/MCU-ESP32S31-lightblue" alt="ESP32-S31">
-  <img src="https://img.shields.io/badge/UI-LVGL_v9.2-red" alt="LVGL v9.2">
+  <img src="https://img.shields.io/badge/UI-LVGL_v9-red" alt="LVGL 9">
   <img src="https://img.shields.io/badge/OS-FreeRTOS-green" alt="FreeRTOS">
   <a href="https://github.com/No-Chicken/Magie/stargazers"><img src="https://img.shields.io/github/stars/No-Chicken/Magie.svg" alt="GitHub Stars"></a>
 </p>
@@ -112,7 +112,7 @@ git clone --recursive https://github.com/No-Chicken/Magie.git
 
 ### Develop and test on the device
 
-Build and preview on your PC with the SDK, then run `pack` to produce a **.trpkg** for the ESP32-S31. Make sure the app's ABI and minimum firmware match the device. To test on the device, connect it over USB, open "App hall → + Add" on the pendant, run `python tools/tinyrt.py install path/to/app.trpkg` from the SDK root, confirm on the device, and launch the app from the hall.
+Build and preview on your PC with the SDK, then run `pack` to produce a **.trpkg** for the ESP32-S31. Make sure the app's ABI and minimum firmware match the device. To test on the device, connect it over USB, open "App hall → + Add" on the pendant, run `python tools/tinyrt.py install path/to/app.trpkg` from the SDK root, and launch the app from the hall once installation completes.
 
 ```bash
 python tools/tinyrt.py install path/to/app.trpkg
@@ -130,7 +130,7 @@ After testing on the device, prepare a cover, screenshots, a description, releas
 
 ### Software architecture
 
-The firmware is layered into UI, system services and board support. Sampling tasks pass data through app_bridge, and standalone apps run as AOT on TinyRT / WAMR. [Directory and build guide](esp32/README.md)
+The firmware is layered into UI, system services and board support. Sampling tasks pass data through app_bridge, and standalone apps run as AOT on TinyRT / WAMR. [Firmware architecture and build guide](esp32/README.md) · [Submodules and WAMR](docs/README.md#准备固件源码)
 
 <p align="center">
   <img src="https://image.lceda.cn/oshwhub/pullImage/228118a3bd1f402f9396f1f44505f6ef.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="Magie software architecture" width="90%">
@@ -140,7 +140,7 @@ The firmware is layered into UI, system services and board support. Sampling tas
 <summary><b>Flash partitions</b></summary>
 <br>
 
-The 16 MiB flash uses two OTA firmware slots and stores pictures/GIFs, app packages and app data separately. Installing a mini game never requires reflashing the main firmware. For 32 MiB flash you need to adjust the partitions yourself.
+The 16 MiB flash uses two OTA firmware slots and stores pictures/GIFs, app packages and app data separately. Installing a mini game never requires reflashing the main firmware. To use 32 MiB flash, update the chip configuration, partition table and [BSP flash layout checks](esp32/README.md#flash-分区) together.
 
 <p align="center">
   <img src="https://image.lceda.cn/oshwhub/pullImage/6450843387d24bb9a91bb62cb9d7bc48.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="Magie 16 MiB flash partitions" width="90%">
@@ -148,10 +148,10 @@ The 16 MiB flash uses two OTA firmware slots and stores pictures/GIFs, app packa
 </details>
 
 <details>
-<summary><b>Accessory protocol: PogoPin and BLE input</b></summary>
+<summary><b>Accessory input over PogoPin, USB and BLE</b></summary>
 <br>
 
-The 4-pin PogoPin on the back connects gamepads, text input accessories and DIY docks over UART. BLE clients and wired accessories share the field hints, text and acknowledgement messages of `acc_proto`. [Accessory protocol](esp32/components/acc_proto/PROTOCOL.md)
+The 4-pin PogoPin on the back connects gamepads, text input accessories and DIY docks over UART. A PC can also send gamepad input and text to a foreground app over USB-C without Bluetooth pairing. All three connections use `acc_proto`. [USB input tool](esp32/tools/dev/usb_input.py) · [Accessory protocol](esp32/components/acc_proto/PROTOCOL.md)
 
 Since firmware 0.4.17, a foreground app with the `REMOTE_INPUT` permission can open a BLE input window so a bonded client fills in fields. To try Wi-Fi provisioning, create an app from the SDK `wifi_input` template and send the network name and password with the PC input tool. After receiving the fields the template turns off Bluetooth and makes an HTTPS request over Wi-Fi. [Wi-Fi input template](https://github.com/No-Chicken/tinyrt-sdk/tree/main/templates/wifi_input) · [PC input tool](esp32/tools/dev/ble_input.py)
 

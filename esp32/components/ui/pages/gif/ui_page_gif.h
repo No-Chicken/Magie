@@ -4,11 +4,9 @@
  * 左右滑动切换动画，长按退出，KEY 双击进入素材删除浮层。浮层期间暂停播放，
  * 缩略图只解第一帧，不增加动画页的持续渲染负担。
  *
- * 分区里没有 bank 是正常状态（出厂设备、手机还没传过东西），此时画一行占位
- * 文字，长按照样能退出。
- *
- * bank 怎么生成：tools/cli/assets.py encode
- * bank 怎么刷进去：tools/cli/assets.py flash
+ * 目录中没有动画时显示占位，长按仍可退出。
+ * 单个 GIF 用 tools/cli/assets.py push 追加，也可先 encode 再 push --kind anim。
+ * flash 接受 pack 生成的整套素材镜像，不能直接写入单个 bank。
  */
 #pragma once
 

@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/License-GPL3.0-green" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/MCU-ESP32S31-lightblue" alt="ESP32-S31">
-  <img src="https://img.shields.io/badge/UI-LVGL_v9.2-red" alt="LVGL v9.2">
+  <img src="https://img.shields.io/badge/UI-LVGL_v9-red" alt="LVGL 9">
   <img src="https://img.shields.io/badge/OS-FreeRTOS-green" alt="FreeRTOS">
   <a href="https://github.com/No-Chicken/Magie/stargazers"><img src="https://img.shields.io/github/stars/No-Chicken/Magie.svg" alt="GitHub Stars"></a>
 </p>
@@ -113,7 +113,7 @@ git clone --recursive https://github.com/No-Chicken/Magie.git
 
 ### 开发与真机验证
 
-用 SDK 编译并在电脑上预览，再用 `pack` 生成面向 ESP32-S31 的 **.trpkg** 应用包。确保应用所需的 ABI 和最低固件版本与设备匹配。真机验证时，用 USB 连接电脑，在挂坠上进入「应用大厅 → + 添加」，然后在 SDK 根目录运行 `python tools/tinyrt.py install path/to/app.trpkg`，按设备提示确认后回大厅启动。
+用 SDK 编译并在电脑上预览，再用 `pack` 生成面向 ESP32-S31 的 **.trpkg** 应用包。确保应用所需的 ABI 和最低固件版本与设备匹配。真机验证时，用 USB 连接电脑，在挂坠上进入「应用大厅 → + 添加」，然后在 SDK 根目录运行 `python tools/tinyrt.py install path/to/app.trpkg`，安装完成后回到大厅启动。
 
 ```bash
 python tools/tinyrt.py install path/to/app.trpkg
@@ -131,7 +131,7 @@ python tools/tinyrt.py install path/to/app.trpkg
 
 ### 软件框图
 
-固件按界面、系统服务和板级支持分层；采集任务通过 app_bridge 传递数据，独立应用由 TinyRT / WAMR 以 AOT 方式运行。[目录与构建说明](esp32/README.md)
+固件按界面、系统服务和板级支持分层；采集任务通过 app_bridge 传递数据，独立应用由 TinyRT / WAMR 以 AOT 方式运行。[固件架构与构建](esp32/README.md) · [子模块与 WAMR 源码](docs/README.md#准备固件源码)
 
 <p align="center">
   <img src="https://image.lceda.cn/oshwhub/pullImage/228118a3bd1f402f9396f1f44505f6ef.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="Magie 软件框图" width="90%">
@@ -141,7 +141,7 @@ python tools/tinyrt.py install path/to/app.trpkg
 <summary><b>程序分区</b></summary>
 <br>
 
-16 MiB Flash 使用双 OTA 固件槽位，图片/GIF、应用包与应用数据分别保存。安装小游戏无需重新烧录主固件。如果需要32M的 Flash，需要你们自行改一下
+16 MiB Flash 有两个 OTA 固件槽。图片和 GIF、轻应用包、应用存档各有独立分区，安装小游戏无需重刷固件。若改用 32 MiB Flash，还要同步调整芯片配置、分区表和 [BSP 容量与布局校验](esp32/README.md#flash-分区)。
 
 <p align="center">
   <img src="https://image.lceda.cn/oshwhub/pullImage/6450843387d24bb9a91bb62cb9d7bc48.png?x-image-process=image/resize,w_1600/rounded-corners,r_2p/format,webp" alt="Magie 16 MiB Flash 程序与数据分区" width="90%">
@@ -149,10 +149,10 @@ python tools/tinyrt.py install path/to/app.trpkg
 </details>
 
 <details>
-<summary><b>外设协议：PogoPin 与 BLE 输入</b></summary>
+<summary><b>外设输入（PogoPin、USB 与 BLE）</b></summary>
 <br>
 
-背部 4 pin PogoPin 通过 UART 连接手柄、文本输入外设和 DIY 底座。BLE 客户端与有线外设共用 `acc_proto` 的字段提示、文本及确认报文。[外设协议](esp32/components/acc_proto/PROTOCOL.md)
+背部 4 pin PogoPin 通过 UART 连接手柄、文本输入外设和 DIY 底座。电脑也能通过 USB-C 数据线给前台轻应用发送手柄状态和文字，无需蓝牙配对。三种连接共用 `acc_proto` 报文。[USB 输入工具](esp32/tools/dev/usb_input.py) · [外设协议](esp32/components/acc_proto/PROTOCOL.md)
 
 从固件 0.4.17 起，持有 `REMOTE_INPUT` 权限的前台轻应用可以按需打开 BLE 输入窗口，让已绑定的客户端填写字段。要试 Wi-Fi 配网，在 SDK 中用 `wifi_input` 模板创建轻应用，再用电脑端输入工具发送网络名称和密码。模板收完字段后关闭蓝牙，再通过 Wi-Fi 发起 HTTPS 请求。[Wi-Fi 输入模板](https://github.com/No-Chicken/tinyrt-sdk/tree/main/templates/wifi_input) · [电脑输入工具](esp32/tools/dev/ble_input.py)
 
