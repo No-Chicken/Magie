@@ -130,8 +130,11 @@ static void check_lock(lv_timer_t *timer)
 
 static void track_cb(lv_event_t *e)
 {
-    if (s_internal || !s_active || !s_visible) return;
-    switch (lv_event_get_code(e)) {
+    if (s_internal || !s_visible) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    /* 抽屉尚未停稳时 LVGL 已能横滚。颜色跟随轨道，点击仍等激活。 */
+    if (!s_active && code != LV_EVENT_SCROLL) return;
+    switch (code) {
     case LV_EVENT_PRESSED:
         shrink();
         break;
@@ -143,7 +146,7 @@ static void track_cb(lv_event_t *e)
         s_pending = -1;
         s_needs_lock = true;
         update_icon_colors();
-        lv_timer_resume(s_timer);
+        if (s_active) lv_timer_resume(s_timer);
         break;
     case LV_EVENT_RELEASED:
     case LV_EVENT_PRESS_LOST:
@@ -239,7 +242,12 @@ esp_err_t ui_menu_root_create(lv_obj_t *parent, void (*activate)(ui_menu_id_t))
 void ui_menu_root_set_active(bool active)
 {
     s_active = active;
-    if (!s_root || active) return;
+    if (!s_root) return;
+    if (active) {
+        /* 已滑满一格时不会再有吸附事件，继续完成选择和循环归位。 */
+        if (s_needs_lock) lv_timer_resume(s_timer);
+        return;
+    }
     s_pending = -1;
     s_needs_lock = false;
     s_recovering = false;

@@ -584,6 +584,55 @@ static void round_snapshot(const char *path,bool include_top)
 void test_round_snapshot(const char *path){round_snapshot(path,false);}
 void test_overlay_snapshot(const char *path){round_snapshot(path,true);}
 
+static void pull_up_and_swipe(int distance)
+{
+    lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_HOME,false); tick(100);
+    /* 上拉松手后立刻横滑，第二次按下时抽屉仍在吸附。 */
+    touch(233,430,true);
+    for (int y=390;y>=30;y-=40) touch(233,y,true);
+    touch(233,30,false);
+    assert(!ui_menu_host_active());
+    touch(233,265,true);
+    for (int i=1;i<=5;++i) touch(233-distance*i/5,265,true);
+}
+
+static void test_menu_early_swipe(int selected)
+{
+    const lv_i18n_key_t page_text[UI_MENU_COUNT]={
+        [UI_MENU_SETTINGS]=LV_I18N_SETTINGS_CHARGE_SCREEN, [UI_MENU_FIRMWARE]=LV_I18N_WAIT_FIRMWARE,
+        [UI_MENU_IMAGES]=LV_I18N_WAIT_IMAGES, [UI_MENU_GAMES]=LV_I18N_ASSET_DELETE,
+    };
+    for (int dir=1; dir>=-1; dir-=2) {
+        for (int i=0; i<UI_MENU_COUNT; ++i) {
+            pull_up_and_swipe(dir*150);
+            int next=UI_MENU_COUNT+selected+dir;
+            assert(lv_obj_get_scroll_x(track())==next*150);
+            assert(icon_color(next)==0 && icon_color(next-dir)==0xffffff);
+            touch(233-dir*150,265,false); tick(500);
+            selected=(selected+dir+UI_MENU_COUNT)%UI_MENU_COUNT;
+            int center=UI_MENU_COUNT+selected;
+            assert(ui_menu_host_active() && !lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+            assert(lv_obj_get_scroll_x(track())==center*150);
+            assert(icon_color(center-1)==0xffffff && icon_color(center)==0 && icon_color(center+1)==0xffffff);
+            assert(find_text(root(),_(ui_menu_items[selected].title)));
+            assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(root(),3+selected),0),lv_color_white()));
+            if (dir==1 && selected==UI_MENU_IMAGES)
+                round_snapshot("build/ui_tests/menu_early.bmp",false);
+            tap(233,233);
+            assert(lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
+            assert(find_text(lv_obj_get_child(host(),1),_(page_text[selected])));
+            ui_menu_host_pop();
+        }
+    }
+    /* 短拖后停住再松手，吸附应回到原项。 */
+    pull_up_and_swipe(50);
+    tick(200);
+    touch(183,265,false); tick(600);
+    assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+selected)*150);
+    assert(icon_color(UI_MENU_COUNT+selected)==0 && find_text(root(),_(ui_menu_items[selected].title)));
+    puts("PASS immediate swipes during sheet snap in both directions, wrap, icons, title and activation");
+}
+
 static void assert_search_monochrome(void)
 {
     lv_draw_buf_t *buf=lv_snapshot_take(lv_screen_active(),LV_COLOR_FORMAT_RGB888);
@@ -1126,6 +1175,8 @@ int main(void)
     assert(lv_obj_get_scroll_x(track())==(UI_MENU_COUNT+1)*150);
     assert(!lv_obj_has_flag(root(),LV_OBJ_FLAG_HIDDEN));
     puts("PASS pointer drag selects next item without opening it");
+
+    test_menu_early_swipe(UI_MENU_FIRMWARE);
 
     ui_menu_host_reset(); ui_menu_root_reset(); ui_menu_host_set_active(true);
     tap(233,233);
