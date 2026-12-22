@@ -13,11 +13,11 @@ int main(void)
     assert(svc_apps_text_push(1, 0, text, sizeof(text)) == ACC_TEXT_BUSY);
     svc_apps_text_session(true);
     for (uint8_t i = 0; i < 4; ++i)
-        assert(svc_apps_text_push(i % 2, i, text, sizeof(text)) == ACC_TEXT_OK);
+        assert(svc_apps_text_push(i % 3, i, text, sizeof(text)) == ACC_TEXT_OK);
     assert(svc_apps_text_push(0, 0, text, sizeof(text)) == ACC_TEXT_BUSY);
     for (int i = 0; i < 4; ++i) {
         assert(svc_apps_text_next(&field, &len, &source));
-        assert(field == i && len == sizeof(text) && source == i % 2);
+        assert(field == i && len == sizeof(text) && source == i % 3);
         assert(svc_apps_text_read(copy, 2) == -1);
         assert(svc_apps_text_read(copy, sizeof(copy)) == sizeof(copy));
         assert(memcmp(copy, text, sizeof(text)) == 0);
