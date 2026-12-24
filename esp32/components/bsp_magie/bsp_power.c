@@ -18,6 +18,7 @@ static const char *TAG = "bsp_power";
 static esp_pm_lock_handle_t s_performance_lock;
 static atomic_bool s_low_power;
 static atomic_bool s_sleep_ready;
+static atomic_bool s_screen_off;
 static atomic_bool s_touch_pending;
 static _Atomic(TaskHandle_t) s_wake_task;
 static esp_pm_lock_handle_t s_usb_awake_lock;
@@ -145,6 +146,15 @@ bool bsp_power_touch_wake_take(void)
     return pending;
 }
 
+void bsp_power_screen_off_set(bool off)
+{
+    if (atomic_exchange(&s_screen_off, off) == off) return;
+    bsp_priv_touch_wakeup_set(!off);
+    if (off) atomic_store(&s_touch_pending, false);
+}
+
+bool bsp_power_screen_off(void) { return atomic_load(&s_screen_off); }
+
 void bsp_power_sleep_ready_set(bool ready)
 {
     if (ready) atomic_store(&s_sleep_ready, true);
@@ -160,7 +170,7 @@ bool bsp_power_sleep_ready(void)
         atomic_load(&s_touch_pending) || !bsp_button_sleep_ready() ||
         usb_serial_jtag_is_connected()) return false;
     /* 模式快照之外再读引脚，覆盖边沿刚发生、任务尚未采到的窗口。 */
-    return gpio_get_level(BOARD_LCD_TOUCH_INT) != 0 &&
+    return (atomic_load(&s_screen_off) || gpio_get_level(BOARD_LCD_TOUCH_INT) != 0) &&
            gpio_get_level(BOARD_BUTTON_GPIO) != BOARD_BUTTON_ACTIVE_LEVEL &&
            gpio_get_level(BOARD_BUTTON_POWER_GPIO) != BOARD_BUTTON_POWER_ACTIVE_LEVEL;
 #endif

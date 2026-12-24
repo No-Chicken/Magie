@@ -27,7 +27,7 @@ static lv_obj_t *s_screen;
 static bool s_open_pairing_pending;
 static void home_action(svc_settings_gesture_t gesture);
 bool ui_page_home_pairing_pending(void) { return s_open_pairing_pending; }
-static lv_obj_t *s_lock_layer, *s_lock_badge, *s_lock_icon;
+static lv_obj_t *s_lock_layer, *s_lock_badge, *s_lock_icon, *s_lock_text;
 static bool s_locked;
 
 #define LOCK_BADGE_SIZE      (56)
@@ -36,6 +36,7 @@ static bool s_locked;
 #define LOCK_ICON_Y          (26)
 #define LOCK_BADGE_Y         (LOCK_ICON_Y - (LOCK_BADGE_SIZE - lv_font_get_line_height(&ui_font_iconfont36)) / 2)
 #define UNLOCK_HINT_MS       (800)
+#define WAKE_MS              (5000)  /* 全黑时按键唤醒后亮多久 */
 
 bool ui_page_home_is_locked(void) { return s_locked; }
 
@@ -51,28 +52,37 @@ static void lock_hint_done(lv_anim_t *a)
     /* 旧 screen 的动画不能清掉新一轮 Home 的提示。 */
     if (a->var == s_lock_badge && !s_locked) {
         lv_obj_t *layer = s_lock_layer;
-        s_lock_layer = s_lock_badge = s_lock_icon = NULL;
+        s_lock_layer = s_lock_badge = s_lock_icon = s_lock_text = NULL;
         lv_obj_delete(layer);
     } else {
         lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN);
-        if (a->var == s_lock_badge && s_locked)
+        if (a->var == s_lock_badge && s_locked) {
+            lv_obj_add_flag(s_lock_text, LV_OBJ_FLAG_HIDDEN);
+            /* AMOLED 全黑时像素熄灭，系统确认框和已保存亮度保持可用。触摸不会唤醒，只认按键。 */
+            if (svc_settings_screen_off_get())
+                lv_obj_set_style_bg_opa(s_lock_layer, LV_OPA_COVER, 0);
             lv_timer_set_period(lv_display_get_refr_timer(NULL), 100);
+        }
     }
 }
 
 static void show_lock_hint(bool unlocked)
 {
+    int32_t end = ui_page_home_is_dark() ? WAKE_MS : 600;
     svc_power_sleep_ready_set(false);
     lv_timer_set_period(lv_display_get_refr_timer(NULL), LV_DEF_REFR_PERIOD);
     lv_anim_delete(s_lock_badge, lock_motion);
+    lv_obj_set_style_bg_opa(s_lock_layer, LV_OPA_TRANSP, 0);
     lv_label_set_text(s_lock_icon, unlocked ? UI_ICON_UNLOCK : UI_ICON_LOCK);
     lv_obj_remove_flag(s_lock_badge, LV_OBJ_FLAG_HIDDEN);
+    if (unlocked) lv_obj_add_flag(s_lock_text, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(s_lock_text, LV_OBJ_FLAG_HIDDEN);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, s_lock_badge);
     lv_anim_set_exec_cb(&a, lock_motion);
-    lv_anim_set_values(&a, unlocked ? 600 : 0, 600);
-    lv_anim_set_duration(&a, unlocked ? UNLOCK_HINT_MS : 600);
+    lv_anim_set_values(&a, unlocked ? 600 : 0, unlocked ? 600 : end);
+    lv_anim_set_duration(&a, unlocked ? UNLOCK_HINT_MS : end);
     lv_anim_set_completed_cb(&a, lock_hint_done);
     lv_anim_start(&a);
 }
@@ -85,7 +95,7 @@ static void lock_hint(void)
 
 void ui_page_home_touch_wake(void)
 {
-    lock_hint();
+    if (!ui_page_home_is_dark()) lock_hint();
 }
 
 bool ui_page_home_sleep_ready(void)
@@ -94,10 +104,15 @@ bool ui_page_home_sleep_ready(void)
            !lv_anim_get(s_lock_badge, lock_motion);
 }
 
+bool ui_page_home_is_dark(void)
+{
+    return s_locked && s_lock_layer && lv_obj_get_style_bg_opa(s_lock_layer, 0) == LV_OPA_COVER;
+}
+
 static void locked_touch(lv_event_t *e)
 {
     (void)e;
-    lock_hint();
+    ui_page_home_touch_wake();
 }
 
 static void lock_toggle(void)
@@ -113,6 +128,7 @@ static void lock_toggle(void)
     if (!s_lock_layer) {
         s_lock_layer = lv_obj_create(lv_obj_get_parent(s_sheet));
         lv_obj_remove_style_all(s_lock_layer);
+        lv_obj_set_style_bg_color(s_lock_layer, lv_color_black(), 0);
         lv_obj_set_size(s_lock_layer, lv_pct(100), lv_pct(100));
         lv_obj_remove_flag(s_lock_layer, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(s_lock_layer, locked_touch, LV_EVENT_PRESSED, NULL);
@@ -129,6 +145,16 @@ static void lock_toggle(void)
         lv_obj_align(s_lock_icon, LV_ALIGN_TOP_MID, 0,
                      (LOCK_BADGE_SIZE - lv_font_get_line_height(&ui_font_iconfont36)) / 2);
         lv_obj_remove_flag(s_lock_icon, LV_OBJ_FLAG_CLICKABLE);
+        s_lock_text = ui_i18n_label(s_lock_layer, LV_I18N_UNLOCK_HINT);
+        ui_apply_font(s_lock_text, UI_FONT_ROLE_CAPTION);
+        ui_i18n_tag(s_lock_text, LV_I18N_UNLOCK_HINT, UI_FONT_ROLE_CAPTION);
+        lv_obj_set_style_text_color(s_lock_text, lv_color_white(), 0);
+        lv_obj_set_style_bg_color(s_lock_text, lv_color_hex(LOCK_BADGE_COLOR), 0);
+        lv_obj_set_style_bg_opa(s_lock_text, LOCK_BADGE_OPA, 0);
+        lv_obj_set_style_radius(s_lock_text, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_pad_hor(s_lock_text, 14, 0);
+        lv_obj_set_style_pad_ver(s_lock_text, 5, 0);
+        lv_obj_align(s_lock_text, LV_ALIGN_TOP_MID, 0, LOCK_BADGE_Y + LOCK_BADGE_SIZE + 10);
     }
     /* 解锁立即恢复触摸，提示独立留到动画结束。 */
     if (s_locked) lv_obj_add_flag(s_lock_layer, LV_OBJ_FLAG_CLICKABLE);
@@ -472,7 +498,7 @@ static void destroy(void)
     }
     lv_timer_set_period(lv_display_get_refr_timer(NULL), LV_DEF_REFR_PERIOD);
     ui_asset_picker_destroy();
-    s_lock_layer = s_lock_badge = s_lock_icon = NULL;
+    s_lock_layer = s_lock_badge = s_lock_icon = s_lock_text = NULL;
     s_locked = false;
     s_open_pairing_pending = false;
     lv_lib_sheet_set_state_cb(s_sheet, NULL);

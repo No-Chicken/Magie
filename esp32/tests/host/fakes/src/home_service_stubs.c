@@ -35,9 +35,17 @@ static svc_settings_action_t actions[SVC_GESTURE_COUNT]={0,1,2};
 bool test_action_save_fails;
 static bool charge_screen = true;
 static int lock_timeout = 120;
+static bool screen_off;
+bool svc_settings_screen_off_get(void) { return screen_off; }
+esp_err_t svc_settings_screen_off_set(bool enabled)
+{
+    if (test_action_save_fails) return ESP_FAIL;
+    screen_off=enabled;
+    return ESP_OK;
+}
 int svc_settings_lock_timeout_get(void) { return lock_timeout; }
 esp_err_t svc_settings_lock_timeout_set(int seconds) {
-    if (seconds!=30 && seconds!=60 && seconds!=120 && seconds!=300) return ESP_ERR_INVALID_ARG;
+    if (seconds && seconds!=30 && seconds!=60 && seconds!=120 && seconds!=300) return ESP_ERR_INVALID_ARG;
     if (test_action_save_fails) return ESP_FAIL;
     lock_timeout=seconds; return ESP_OK;
 }
@@ -50,6 +58,8 @@ esp_err_t svc_power_low_power_set(bool enabled) {
 }
 bool test_power_sleep_ready, test_power_touch_pending;
 void svc_power_sleep_ready_set(bool ready) { test_power_sleep_ready=ready; }
+bool test_power_screen_off;
+void svc_power_screen_off_set(bool off) { test_power_screen_off=off; }
 bool svc_power_touch_wake_take(void) {
     bool pending=test_power_touch_pending;
     test_power_touch_pending=false;

@@ -72,6 +72,7 @@ esp_err_t svc_settings_reset(void)
     for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
     svc_settings_brightness_set(25); svc_settings_volume_set(50);
     svc_settings_lock_timeout_set(120);
+    svc_settings_screen_off_set(false);
     svc_settings_charge_screen_set(true); saved_language="en"; settings_resets++; return ESP_OK;
 }
 esp_err_t svc_settings_language_set(const char *code)
@@ -831,6 +832,24 @@ static void test_interaction_controls(void)
     puts("PASS interaction selection/save failure, twelve Home mappings and conflict clearing, fixed unlock, Back and four-language screenshots");
 }
 
+/* 下键只由电源芯片管开关机，单击不改变界面，锁屏时也不会亮屏。 */
+static void test_power_key(void)
+{
+    lv_lib_pm_init();
+    assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
+    assert(test_goto_without_animation("home")==ESP_OK); tick(100);
+    fake_event_post(APP_EVT_BUTTON_POWER,NULL); tick(100); assert(!ui_page_home_is_locked());
+    assert(svc_settings_screen_off_set(true)==ESP_OK);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(900);
+    assert(ui_page_home_is_locked() && ui_page_home_is_dark());
+    fake_event_post(APP_EVT_BUTTON_POWER,NULL); tick(100);
+    assert(ui_page_home_is_locked() && ui_page_home_is_dark());
+    ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(900); assert(!ui_page_home_is_locked() && !ui_page_home_is_dark());
+    assert(svc_settings_screen_off_set(false)==ESP_OK);
+    ui_page_home.destroy(); lv_obj_clean(lv_screen_active()); tick(100);
+    puts("PASS power key changes nothing on screen, upper key locks and unlocks");
+}
+
 static void test_ota_transfer_visuals(void)
 {
     const lv_i18n_lang_t langs[]={LV_I18N_LANG_ZH,LV_I18N_LANG_EN};
@@ -875,6 +894,39 @@ static void test_ota_transfer_visuals(void)
     puts("PASS BLE/USB identical icons, waiting motion, connection, receive, failure and success zh/en");
 }
 
+static void show_language(lv_i18n_lang_t lang)
+{
+    lv_i18n_set_lang(lang);
+    ui_retranslate(lv_screen_active());
+    ui_menu_host_notify(UI_NOTIFY_LANG_CHANGED,NULL);
+}
+/* 休眠息屏下面的小字说明按键唤醒。标题和小字在四种语言下都各占一行，不被开关挡住。 */
+static void test_screen_off_row(void)
+{
+    extern bool test_action_save_fails;
+    for(int lang=0;lang<LV_I18N_LANG_COUNT;lang++) {
+        show_language((lv_i18n_lang_t)lang); tick(60);
+        lv_obj_t *hint=find_text(host(),_(LV_I18N_SCREEN_OFF_HINT));
+        lv_obj_t *row=lv_obj_get_parent(hint), *labels[]={find_text(row,_(LV_I18N_SETTINGS_SCREEN_OFF)),hint};
+        for(unsigned i=0;i<2;i++) {
+            const lv_font_t *font=lv_obj_get_style_text_font(labels[i],0);
+            lv_point_t size;
+            lv_text_get_size(&size,lv_label_get_text(labels[i]),font,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+            assert(size.x<=212 && lv_obj_get_height(labels[i])<=lv_font_get_line_height(font));
+        }
+        lv_obj_scroll_to_view(row,LV_ANIM_OFF); tick(60);
+        char path[64]; snprintf(path,sizeof(path),"build/ui_tests/sleep-row-%d.bmp",lang); snapshot(path);
+    }
+    show_language(LV_I18N_LANG_ZH);
+    bool enabled=svc_settings_screen_off_get();
+    test_action_save_fails=true; tap_text(_(LV_I18N_SETTINGS_SCREEN_OFF)); test_action_save_fails=false;
+    assert(svc_settings_screen_off_get()==enabled && find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
+    assert(!find_text(host(),_(LV_I18N_SCREEN_OFF_HINT)));
+    tap_text(_(LV_I18N_SETTINGS_SCREEN_OFF));
+    assert(svc_settings_screen_off_get()!=enabled && find_text(host(),_(LV_I18N_SCREEN_OFF_HINT)));
+    if(!svc_settings_screen_off_get()) tap_text(_(LV_I18N_SETTINGS_SCREEN_OFF));
+}
+
 static void test_auto_lock(void)
 {
     lv_lib_pm_init();
@@ -894,9 +946,9 @@ static void test_auto_lock(void)
     tick(100);
     assert(ui_menu_host_push(&ui_menu_settings_view)==ESP_OK);
     tick(100); tap_text(_(LV_I18N_SETTINGS_LOCK_TIMEOUT)); tick(100);
-    const lv_i18n_key_t names[]={LV_I18N_LOCK_TIME_30S,LV_I18N_LOCK_TIME_1M,LV_I18N_LOCK_TIME_2M,LV_I18N_LOCK_TIME_5M};
-    const int seconds[]={30,60,120,300};
-    for(unsigned i=0;i<4;i++) {
+    const lv_i18n_key_t names[]={LV_I18N_LOCK_TIME_30S,LV_I18N_LOCK_TIME_1M,LV_I18N_LOCK_TIME_2M,LV_I18N_LOCK_TIME_NEVER,LV_I18N_LOCK_TIME_5M};
+    const int seconds[]={30,60,120,0,300};
+    for(unsigned i=0;i<5;i++) {
         tap_text(_(names[i]));
         assert(svc_settings_lock_timeout_get()==seconds[i]);
     }
@@ -906,8 +958,16 @@ static void test_auto_lock(void)
     assert(find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
     test_action_save_fails=false; tap_text(_(LV_I18N_LOCK_TIME_2M));
     snapshot("build/ui_tests/lock-time-zh.bmp");
+    ui_menu_host_pop(); tick(100);
+    test_screen_off_row();
     ui_menu_host_reset();
     lv_lib_sheet_set_position(sheet,LV_LIB_SHEET_POS_HOME,false);
+    assert(svc_settings_lock_timeout_set(30)==ESP_OK);
+    /* 从不锁屏。改回 30 秒后按已经空闲的时间算。 */
+    assert(svc_settings_lock_timeout_set(0)==ESP_OK);
+    lv_display_trigger_activity(NULL);
+    tick(29900); test_poll_ui(); assert(!ui_page_home_is_locked());
+    tick(600000); test_poll_ui(); assert(!ui_page_home_is_locked());
     assert(svc_settings_lock_timeout_set(30)==ESP_OK);
     lv_display_trigger_activity(NULL);
     tick(29900); test_poll_ui(); assert(!ui_page_home_is_locked());
@@ -916,23 +976,50 @@ static void test_auto_lock(void)
     assert(mic_indicator_seen);
     tick(200); test_poll_ui();
     assert(ui_page_home_is_locked() && svc_power_low_power_get() && mic_blocked && !mic_requested);
-    extern bool test_power_sleep_ready, test_power_touch_pending;
-    assert(!test_power_sleep_ready);
+    extern bool test_power_sleep_ready, test_power_touch_pending, test_power_screen_off;
+    assert(!test_power_sleep_ready && !test_power_screen_off);
     tick(700); test_poll_ui();
-    assert(test_power_sleep_ready);
-    ota.connected=true; test_poll_ui(); assert(!test_power_sleep_ready);
-    ota.connected=false; test_poll_ui(); assert(test_power_sleep_ready);
-    /* 手指已释放的极短触摸仍须在恢复后显示锁提示。 */
+    assert(test_power_sleep_ready && test_power_screen_off);
+    lv_obj_t *lock_layer = lv_obj_get_child(lv_screen_active(),-1);
+    assert(lv_obj_get_style_bg_opa(lock_layer,0)==LV_OPA_COVER);
+    assert(lv_color_to_u32(lv_obj_get_style_bg_color(lock_layer,0))==lv_color_to_u32(lv_color_black()));
+    fake_event_post(APP_EVT_BUTTON_SHORT,NULL);
+    tick(100);
+    assert(ui_page_home_is_locked() && mic_blocked && !mic_requested);
+    assert(lv_obj_get_style_bg_opa(lock_layer,0)==LV_OPA_TRANSP);
+    assert(!lv_obj_has_flag(find_text(lock_layer,_(LV_I18N_UNLOCK_HINT)),LV_OBJ_FLAG_HIDDEN));
+    /* 唤醒后亮 5 秒，提示一直在，之后才重新全黑。 */
+    tick(4800); test_poll_ui();
+    assert(lv_obj_get_style_bg_opa(lock_layer,0)==LV_OPA_TRANSP && !test_power_sleep_ready);
+    assert(!lv_obj_has_flag(find_text(lock_layer,_(LV_I18N_UNLOCK_HINT)),LV_OBJ_FLAG_HIDDEN));
+    tick(300);
+    assert(lv_obj_get_style_bg_opa(lock_layer,0)==LV_OPA_COVER);
+    assert(lv_obj_has_flag(find_text(lock_layer,_(LV_I18N_UNLOCK_HINT)),LV_OBJ_FLAG_HIDDEN));
+    ota.connected=true; test_poll_ui(); assert(!test_power_sleep_ready && !test_power_screen_off);
+    ota.connected=false; test_poll_ui(); assert(test_power_sleep_ready && test_power_screen_off);
+    /* 全黑时只认按键，触摸不亮屏，也不打断休眠。 */
+    test_power_touch_pending=true; test_poll_ui();
+    touch(233,233,true); tick(100); test_poll_ui();
+    assert(test_power_sleep_ready && test_power_screen_off);
+    touch(233,233,false); tick(100); test_poll_ui();
+    assert(test_power_sleep_ready && test_power_screen_off);
+    assert(lv_obj_get_style_bg_opa(lock_layer,0)==LV_OPA_COVER);
+    /* 不息屏时，手指已释放的极短触摸仍须在恢复后显示锁提示。 */
+    assert(svc_settings_screen_off_set(false)==ESP_OK);
+    ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(5100); test_poll_ui();
+    assert(test_power_sleep_ready && !test_power_screen_off);
     test_power_touch_pending=true; test_poll_ui();
     lv_obj_t *lock_icon=find_text(lv_screen_active(),UI_ICON_LOCK);
     assert(lock_icon && !lv_obj_has_flag(lv_obj_get_parent(lock_icon),LV_OBJ_FLAG_HIDDEN));
     assert(!test_power_sleep_ready && ui_page_home_is_locked());
+    assert(lv_obj_get_style_bg_opa(lock_layer,0)==LV_OPA_TRANSP);
     tick(700); test_poll_ui();
     assert(test_power_sleep_ready);
     touch(233,233,true); tick(100); test_poll_ui();
     assert(!test_power_sleep_ready);
     touch(233,233,false); tick(700); test_poll_ui();
     assert(test_power_sleep_ready);
+    assert(svc_settings_screen_off_set(true)==ESP_OK);
     test_dispatch_charger(true,true);
     assert(!strcmp(lv_lib_pm_current(),"home") && ui_page_home_is_locked());
     extern esp_err_t test_power_mode_error;
@@ -943,6 +1030,8 @@ static void test_auto_lock(void)
     test_dispatch_button(2); tick(100);
     assert(!ui_page_home_is_locked() && !svc_power_low_power_get());
     test_poll_ui(); assert(!ui_page_home_is_locked());
+    assert(lv_obj_get_style_bg_opa(lock_layer,0)==LV_OPA_TRANSP);
+    assert(svc_settings_screen_off_set(false)==ESP_OK);
     /* 自动回首页不能保留旧页返回栈；GIF 同样参与超时。 */
     assert(lv_lib_pm_push("gif")==ESP_OK); tick(300);
     lv_display_trigger_activity(NULL); tick(30100); test_poll_ui();
@@ -1681,7 +1770,18 @@ int main(void)
     drag_down(); assert(lv_lib_sheet_is_home(sheet));
     ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL); tick(100);
     assert(lv_obj_get_child_count(screen)==home_children+1);
-    snapshot("build/ui_tests/home_locked.bmp");
+    for(int lang=0;lang<LV_I18N_LANG_COUNT;lang++) {
+        lv_i18n_set_lang((lv_i18n_lang_t)lang); ui_retranslate(screen);
+        ui_page_home_touch_wake(); tick(100);
+        /* 提示文字两端须留在圆屏内。 */
+        lv_area_t hint;
+        lv_obj_get_coords(lv_obj_get_child(lv_obj_get_child(screen,-1),1),&hint);
+        int dy=233-hint.y1, half=lv_area_get_width(&hint)/2;
+        assert(half>40 && half*half+dy*dy<226*226);
+        char path[64]; snprintf(path,sizeof(path),"build/ui_tests/home_locked_%d.bmp",lang); snapshot(path);
+        tick(700);
+    }
+    lv_i18n_set_lang(LV_I18N_LANG_EN); ui_retranslate(screen);
     ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(100);
     assert(!ui_page_home_is_locked());
     assert(lv_obj_get_child_count(screen)==home_children+1); /* 已解锁，但提示仍短暂可见。 */
@@ -1706,6 +1806,7 @@ int main(void)
     ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL); tick(1000);
     assert(ui_page_home_is_locked());
     assert(lv_obj_get_child_count(screen)==home_children+1);
+    assert(lv_obj_get_style_bg_opa(lv_obj_get_child(screen,-1),0)==LV_OPA_TRANSP);
     ui_page_home.destroy(); lv_obj_clean(screen); tick(100);
     puts("PASS home-only key lock, touch interception, unlock and key back");
     puts("PASS transfer swipe lock, Cancel to Menu, success actions/countdowns and lifecycle cleanup");
@@ -1729,6 +1830,7 @@ int main(void)
     test_receive_wait();
     test_ota_pairing_display();
     test_interaction_controls();
+    test_power_key();
     test_home_held_touch();
     test_charge_navigation();
     test_transfer_event_protection();

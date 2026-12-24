@@ -37,18 +37,22 @@ static asset_store_t directory;
 static svc_ota_status_t ota;
 static bool charge_screen = true;
 static int lock_timeout = 120;
+static bool screen_off;
+bool svc_settings_screen_off_get(void) { return screen_off; }
+esp_err_t svc_settings_screen_off_set(bool enabled) { screen_off=enabled; return ESP_OK; }
 static uint16_t wallpaper_index;
 static bool low_power;
 uint16_t svc_settings_wallpaper_index_get(void) { return wallpaper_index; }
 esp_err_t svc_settings_wallpaper_index_set(uint16_t index) { wallpaper_index=index; return ESP_OK; }
 int svc_settings_lock_timeout_get(void) { return lock_timeout; }
 esp_err_t svc_settings_lock_timeout_set(int seconds) {
-    if (seconds!=30 && seconds!=60 && seconds!=120 && seconds!=300) return ESP_ERR_INVALID_ARG;
+    if (seconds && seconds!=30 && seconds!=60 && seconds!=120 && seconds!=300) return ESP_ERR_INVALID_ARG;
     lock_timeout=seconds; return ESP_OK;
 }
 bool svc_power_low_power_get(void) { return low_power; }
 esp_err_t svc_power_low_power_set(bool enabled) { low_power=enabled; return ESP_OK; }
 esp_err_t svc_power_management_init(void) { return ESP_OK; }
+void svc_power_screen_off_set(bool off) { (void)off; }
 void svc_power_sleep_ready_set(bool ready) { (void)ready; }
 void svc_power_wake(void) { }
 bool svc_power_touch_wake_take(void) { return false; }
@@ -89,7 +93,7 @@ esp_err_t svc_settings_language_set(const char *code)
 esp_err_t svc_settings_reset(void)
 {
     for(unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=(svc_settings_action_t)i;
-    charge_screen=true; lock_timeout=120; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
+    charge_screen=true; screen_off=false; lock_timeout=120; brightness=100; volume=50; memcpy(language,"en",3); return ESP_OK;
 }
 esp_err_t svc_power_battery_get(svc_battery_t *out)
 { *out = (svc_battery_t){.percent=80,.millivolts=3900,.battery_present=true,.stage="Battery"}; return ESP_OK; }

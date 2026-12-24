@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "app_debug.h"
+#include "home/ui_page_home.h"
 #include "common/lv_lib_pm.h"
 #include "common/ui_transfer_layout.h"
 #include "freertos/FreeRTOS.h"
@@ -233,6 +234,7 @@ static esp_err_t page(char *out, size_t capacity)
 static void badge_tick(lv_timer_t *timer)
 {
     (void)timer;
+    lv_obj_set_flag(s_badge, LV_OBJ_FLAG_HIDDEN, ui_page_home_is_dark());
     lv_obj_set_style_bg_color(s_badge, app_debug_host_active() ? BADGE_ONLINE : BADGE_IDLE, 0);
 }
 

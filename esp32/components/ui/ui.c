@@ -124,7 +124,8 @@ static void ui_apply_auto_lock(void)
         return;
     }
     uint32_t idle = LV_MIN(lv_display_get_inactive_time(NULL), lv_tick_get() - s_last_idle_exemption);
-    if (idle < (uint32_t)svc_settings_lock_timeout_get() * 1000U)
+    uint32_t timeout = (uint32_t)svc_settings_lock_timeout_get() * 1000U;
+    if (!timeout || idle < timeout)
         return;
     if (strcmp(curr, "home") && lv_lib_pm_goto_dir("home", LV_LIB_PM_DIR_NONE) != ESP_OK)
         return;
@@ -184,9 +185,12 @@ static void ui_update_sleep_ready(void)
                     receive.state != SVC_APPS_RECEIVE_DATA && receive.state != SVC_APPS_RECEIVE_VERIFYING &&
                     !connection.connected && !connection.pairing_open && !connection.passkey_visible;
     }
+    /* 全黑时不理会触摸，误触不会亮屏，也不会推迟休眠。 */
+    bool dark = ready && ui_page_home_is_dark();
     lv_indev_t *input = NULL;
-    while ((input = lv_indev_get_next(input)))
+    while (!dark && (input = lv_indev_get_next(input)))
         if (lv_indev_get_state(input) == LV_INDEV_STATE_PRESSED) ready = false;
+    svc_power_screen_off_set(dark);
     svc_power_sleep_ready_set(ready);
 }
 

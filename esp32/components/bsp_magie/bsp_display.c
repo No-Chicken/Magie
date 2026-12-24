@@ -14,6 +14,7 @@
 
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_commands.h"
 #include "esp_lcd_co5300.h"
 #if CONFIG_MAGIE_TOUCH_CST820
 #include "esp_lcd_touch_cst816s.h"
@@ -161,6 +162,11 @@ static const co5300_lcd_init_cmd_t s_lcd_init_cmds[] = {
     {0x29, NULL, 0, 0},
 };
 
+static esp_err_t panel_command(uint8_t command, const void *data, size_t size)
+{
+    return esp_lcd_panel_io_tx_param(s_io_handle, 0x02 << 24 | command << 8, data, size);
+}
+
 /* ---- 亮度（CO5300 命令 0x51） ---- */
 esp_err_t bsp_display_brightness_set(int brightness_percent)
 {
@@ -172,11 +178,7 @@ esp_err_t bsp_display_brightness_set(int brightness_percent)
         return ESP_ERR_INVALID_ARG;
     }
     s_brightness = (uint8_t)(brightness_percent * 255 / 100);
-    uint32_t lcd_cmd = 0x51;
-    lcd_cmd &= 0xff;
-    lcd_cmd <<= 8;
-    lcd_cmd |= 0x02 << 24;
-    return esp_lcd_panel_io_tx_param(s_io_handle, lcd_cmd, &s_brightness, 1);
+    return panel_command(0x51, &s_brightness, 1);
 }
 
 int bsp_display_brightness_get(void)
@@ -365,9 +367,18 @@ static esp_err_t touch_wakeup_init(void)
     return err;
 }
 
+void bsp_priv_touch_wakeup_set(bool enabled)
+{
+    if (!s_touch_wakeup_ready) return;
+    (void)gpio_intr_disable(BOARD_LCD_TOUCH_INT);
+    esp_err_t err = enabled ? gpio_wakeup_enable(BOARD_LCD_TOUCH_INT, GPIO_INTR_LOW_LEVEL)
+                            : gpio_wakeup_disable(BOARD_LCD_TOUCH_INT);
+    if (err != ESP_OK) ESP_LOGW(TAG, "touch wake=%d failed: %s", enabled, esp_err_to_name(err));
+}
+
 void bsp_priv_touch_wakeup_rearm(void)
 {
-    if (!s_touch_wakeup_ready || gpio_get_level(BOARD_LCD_TOUCH_INT) == 0) return;
+    if (!s_touch_wakeup_ready || bsp_power_screen_off() || gpio_get_level(BOARD_LCD_TOUCH_INT) == 0) return;
     esp_err_t err = gpio_intr_enable(BOARD_LCD_TOUCH_INT);
     if (err != ESP_OK) {
         s_touch_wakeup_ready = false;
@@ -375,16 +386,34 @@ void bsp_priv_touch_wakeup_rearm(void)
     }
 }
 
+static bool s_panel_asleep;
+
+/* 面板自身休眠会停掉扫描和像素供电，显存和亮度保留。DCS 规定进入和退出后都要等 120 ms。
+   只在适配器任务里、没有刷屏时调用。唤醒命令没发出去时，下次退出空闲再试。 */
+static void panel_sleep_set(bool sleep)
+{
+    if (sleep == s_panel_asleep) return;
+    esp_err_t err = sleep ? panel_command(LCD_CMD_DISPOFF, NULL, 0) : ESP_OK;
+    if (err == ESP_OK) err = panel_command(sleep ? LCD_CMD_SLPIN : LCD_CMD_SLPOUT, NULL, 0);
+    vTaskDelay(pdMS_TO_TICKS(120));
+    if (err == ESP_OK && !sleep) err = panel_command(LCD_CMD_DISPON, NULL, 0);
+    if (err != ESP_OK) ESP_LOGW(TAG, "panel sleep=%d failed: %s", sleep, esp_err_to_name(err));
+    s_panel_asleep = sleep || err != ESP_OK;
+}
+
 static esp_err_t display_idle_enter(void *arg)
 {
     (void)arg;
-    return s_touch_wakeup_ready && bsp_power_sleep_ready() ? ESP_OK : ESP_ERR_INVALID_STATE;
+    if (!s_touch_wakeup_ready || !bsp_power_sleep_ready()) return ESP_ERR_INVALID_STATE;
+    if (bsp_power_screen_off()) panel_sleep_set(true);
+    return ESP_OK;
 }
 
 static esp_err_t display_idle_exit(void *arg)
 {
     (void)arg;
     bsp_power_sleep_ready_set(false);
+    panel_sleep_set(false);
     return ESP_OK;
 }
 

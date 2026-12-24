@@ -35,18 +35,39 @@ static void test_wallpaper_index(void)
     reboot_service();
     CHECK(svc_settings_wallpaper_index_get() == 0);
 }
+static void test_screen_off(void)
+{
+    CHECK(!svc_settings_screen_off_get());
+    CHECK(svc_settings_screen_off_set(true)==ESP_OK);
+    reboot_service(); CHECK(svc_settings_screen_off_get() && !svc_settings_charge_screen_get());
+    int before=commits;
+    CHECK(svc_settings_screen_off_set(true)==ESP_OK && before==commits);
+    for (int failure=0;failure<3;failure++) {
+        open_error=failure==0?ESP_FAIL:0;
+        set_error=failure==1?ESP_FAIL:0;
+        commit_error=failure==2?ESP_FAIL:0;
+        CHECK(svc_settings_screen_off_set(false)==ESP_FAIL && svc_settings_screen_off_get());
+    }
+    open_error=set_error=commit_error=0;
+    CHECK(svc_settings_reset()==ESP_OK);
+    reboot_service(); CHECK(!svc_settings_screen_off_get());
+    stored_screen_off=-1; reboot_service(); CHECK(!svc_settings_screen_off_get());
+}
+
 int main(void)
 {
     fake_settings_reset();
     CHECK(svc_settings_lock_timeout_get()==120);
     CHECK(svc_settings_lock_timeout_set(30)==ESP_ERR_INVALID_STATE);
+    CHECK(svc_settings_screen_off_set(true)==ESP_ERR_INVALID_STATE);
     reboot_service();
-    const int durations[]={30,60,120,300};
-    for(unsigned i=0;i<4;i++) {
+    test_screen_off();
+    const int durations[]={30,60,120,0,300};
+    for(unsigned i=0;i<5;i++) {
         CHECK(svc_settings_lock_timeout_set(durations[i])==ESP_OK);
         reboot_service(); CHECK(svc_settings_lock_timeout_get()==durations[i]);
     }
-    CHECK(svc_settings_lock_timeout_set(0)==ESP_ERR_INVALID_ARG);
+    CHECK(svc_settings_lock_timeout_set(-1)==ESP_ERR_INVALID_ARG);
     CHECK(svc_settings_lock_timeout_set(31)==ESP_ERR_INVALID_ARG);
     commit_error=ESP_FAIL;
     CHECK(svc_settings_lock_timeout_set(30)==ESP_FAIL);

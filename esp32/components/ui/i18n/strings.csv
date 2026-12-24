@@ -3,10 +3,13 @@ APP_TITLE,EBadge,EBadge,EBadge,EBadge
 SETTINGS,Settings,设置,設定,설정
 SETTINGS_CHARGE_SCREEN,Charging screensaver,充电屏保,充電スクリーンセーバー,충전 화면 보호기
 SETTINGS_LOCK_TIMEOUT,Auto-lock time,锁屏时间,自動ロック時間,자동 잠금 시간
+SETTINGS_SCREEN_OFF,Sleep on lock,休眠息屏,ロック時消灯,잠금 시 화면 끄기
+SCREEN_OFF_HINT,Press upper key to wake,锁屏后息屏，按上键点亮,上のボタンで点灯,위 버튼을 누르면 켜짐
 LOCK_TIME_30S,30 seconds,30 秒,30 秒,30초
 LOCK_TIME_1M,1 minute,1 分钟,1 分,1분
 LOCK_TIME_2M,2 minutes,2 分钟,2 分,2분
 LOCK_TIME_5M,5 minutes,5 分钟,5 分,5분
+LOCK_TIME_NEVER,Never,从不,なし,안 함
 BACK,Back,返回,戻る,뒤로
 BRIGHTNESS,Brightness,亮度,明るさ,밝기
 LANGUAGE,Language,语言,言語,언어
@@ -153,6 +156,7 @@ INTERACTION_DELETE,Delete image,删除图片,画像を削除,이미지 삭제
 INTERACTION_LOCK,Lock screen,锁屏,画面ロック,화면 잠금
 INTERACTION_GIF,Open GIF,切换 GIF,GIFを開く,GIF 열기
 INTERACTION_UNLOCK_HINT,Hold the button to unlock,锁屏后长按按键解锁,解除はボタンを長押し,버튼을 길게 눌러 잠금 해제
+UNLOCK_HINT,Hold upper key to unlock,长按上键解锁,上のボタン長押しで解除,위 버튼을 길게 눌러 잠금 해제
 INTERACTION_NONE,Unbound,未绑定,未割り当て,미지정
 INTERACTION_OCCUPIED,In use,已占用,使用中,사용 중
 INTERACTION_CLEAR,Clear bindings,清空操作绑定,割り当てを解除,할당 지우기

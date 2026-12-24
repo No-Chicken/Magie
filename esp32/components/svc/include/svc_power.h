@@ -29,6 +29,8 @@ esp_err_t svc_power_low_power_set(bool enabled);
 bool svc_power_low_power_get(void);
 /* LVGL 发布锁屏静止条件；输入或外部事件先唤醒，再更新界面。 */
 void svc_power_sleep_ready_set(bool ready);
+/* 画面已经全黑。触摸不再唤醒，进入 Light-sleep 时屏幕驱动芯片随之休眠，唤醒时先恢复。 */
+void svc_power_screen_off_set(bool off);
 void svc_power_wake(void);
 bool svc_power_touch_wake_take(void);
 

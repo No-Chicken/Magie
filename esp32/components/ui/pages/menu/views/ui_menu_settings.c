@@ -26,11 +26,13 @@ static const ui_menu_view_t lock_timeout_view;
 #define HWTEST_TAP_GAP_MS 1500
 static uint8_t s_fw_taps;
 static uint32_t s_fw_tap_tick;
-static const int lock_seconds[4] = {30, 60, 120, 300};
-static const lv_i18n_key_t lock_names[4] = {
-    LV_I18N_LOCK_TIME_30S, LV_I18N_LOCK_TIME_1M, LV_I18N_LOCK_TIME_2M, LV_I18N_LOCK_TIME_5M
+#define LOCK_CHOICES 5
+static const int lock_seconds[LOCK_CHOICES] = {30, 60, 120, 300, 0}; /* 0 为从不 */
+static const lv_i18n_key_t lock_names[LOCK_CHOICES] = {
+    LV_I18N_LOCK_TIME_30S, LV_I18N_LOCK_TIME_1M, LV_I18N_LOCK_TIME_2M, LV_I18N_LOCK_TIME_5M,
+    LV_I18N_LOCK_TIME_NEVER
 };
-static lv_obj_t *s_lock_note, *s_lock_current[4];
+static lv_obj_t *s_lock_note, *s_lock_current[LOCK_CHOICES];
 static lv_obj_t *s_current[LV_I18N_LANG_COUNT];
 static lv_timer_t *s_arc_timer;
 static int32_t s_settings_scroll;
@@ -212,7 +214,7 @@ static void pairing_refresh(void)
 static void lock_timeout_refresh(void)
 {
     int selected = svc_settings_lock_timeout_get();
-    for (unsigned i = 0; i < 4; ++i) {
+    for (unsigned i = 0; i < LOCK_CHOICES; ++i) {
         if (selected == lock_seconds[i] && s_lock_note) {
             lv_label_set_text(s_lock_note, _(lock_names[i]));
             ui_apply_font(s_lock_note, UI_FONT_ROLE_CAPTION);
@@ -234,7 +236,7 @@ static esp_err_t lock_timeout_build(lv_obj_t *parent)
 {
     s_page = LOCK_TIMEOUT;
     make_list(parent, LV_I18N_SETTINGS_LOCK_TIMEOUT, true);
-    for (unsigned i = 0; i < 4; ++i) {
+    for (unsigned i = 0; i < LOCK_CHOICES; ++i) {
         lv_obj_t *row = panel(s_list, 64, true);
         lv_obj_add_event_cb(row, lock_timeout_selected, LV_EVENT_CLICKED, (void *)(intptr_t)lock_seconds[i]);
         lv_obj_t *label = text(row, lock_names[i], UI_FONT_ROLE_MENU_ITEM);
@@ -295,41 +297,86 @@ static esp_err_t version_build(lv_obj_t *parent)
     return ESP_OK;
 }
 
-static void charge_screen_changed(lv_event_t *e)
+/* 48 px 月牙，两段圆弧拼成，图标字体里没有对应字形。 */
+static void draw_moon(lv_event_t *event)
 {
-    lv_obj_t *control = lv_event_get_target(e);
-    bool enabled = lv_obj_has_state(control, LV_STATE_CHECKED);
-    esp_err_t err = svc_settings_charge_screen_set(enabled);
-    if (err != ESP_OK) {
-        if (svc_settings_charge_screen_get()) lv_obj_add_state(control, LV_STATE_CHECKED);
-        else lv_obj_remove_state(control, LV_STATE_CHECKED);
-    }
-    lv_obj_t *note = lv_event_get_user_data(e);
-    lv_label_set_text(note, err == ESP_OK ? "" : _(LV_I18N_SETTINGS_SAVE_FAILED));
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t box;
+    lv_obj_get_coords(lv_event_get_target_obj(event), &box);
+    lv_draw_arc_dsc_t arc;
+    lv_draw_arc_dsc_init(&arc);
+    arc.width = 4;
+    arc.rounded = true;
+    arc.color = lv_color_hex(0xAEA4FF);
+    arc.radius = 20;
+    arc.center = (lv_point_t){box.x1 + 24, box.y1 + 24};
+    arc.start_angle = 6;
+    arc.end_angle = 264;
+    lv_draw_arc(layer, &arc);
+    arc.center = (lv_point_t){box.x1 + 40, box.y1 + 8};
+    arc.start_angle = 84;
+    arc.end_angle = 186;
+    lv_draw_arc(layer, &arc);
 }
 
-static void charge_screen_row(void)
+static lv_obj_t *moon_icon(lv_obj_t *row)
 {
-    lv_obj_t *row = panel(s_list, 84, false);
-    lv_obj_t *symbol = icon(row, UI_ICON_CHARGE, 0xE6C274, &ui_font_iconfont48);
+    lv_obj_t *moon = lv_obj_create(row);
+    lv_obj_remove_style_all(moon);
+    lv_obj_set_size(moon, 48, 48);
+    lv_obj_remove_flag(moon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(moon, draw_moon, LV_EVENT_DRAW_MAIN, NULL);
+    return moon;
+}
+
+static void toggle_row(lv_event_t *e)
+{
+    if (lv_event_get_target_obj(e) != lv_event_get_current_target_obj(e)) return;
+    lv_obj_t *control = lv_event_get_user_data(e);
+    lv_obj_set_state(control, LV_STATE_CHECKED, !lv_obj_has_state(control, LV_STATE_CHECKED));
+    lv_obj_send_event(control, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+static void screen_changed(lv_event_t *e)
+{
+    lv_obj_t *control = lv_event_get_target_obj(e);
+    bool enabled = lv_obj_has_state(control, LV_STATE_CHECKED);
+    bool sleep = (bool)(intptr_t)lv_event_get_user_data(e);
+    esp_err_t err = sleep ? svc_settings_screen_off_set(enabled) : svc_settings_charge_screen_set(enabled);
+    if (err != ESP_OK)
+        lv_obj_set_state(control, LV_STATE_CHECKED, sleep ? svc_settings_screen_off_get() : svc_settings_charge_screen_get());
+    lv_obj_t *note = lv_obj_get_user_data(control);
+    lv_label_set_text(note, err != ESP_OK ? _(LV_I18N_SETTINGS_SAVE_FAILED) : sleep ? _(LV_I18N_SCREEN_OFF_HINT) : "");
+    lv_obj_set_style_text_color(note, lv_color_hex(err != ESP_OK ? 0xEF9B9B : SECONDARY_COLOR), 0);
+}
+
+/* 休眠息屏平时在第二行说明用法，保存失败时换成提示。 */
+static void screen_row(bool sleep)
+{
+    lv_obj_t *row = panel(s_list, 84, sleep);
+    lv_obj_t *symbol = sleep ? moon_icon(row) : icon(row, UI_ICON_CHARGE, 0xE6C274, &ui_font_iconfont48);
     lv_obj_align(symbol, LV_ALIGN_LEFT_MID, 17, 0);
-    lv_obj_t *label = text(row, LV_I18N_SETTINGS_CHARGE_SCREEN, UI_FONT_ROLE_MENU_ITEM);
+    lv_obj_t *label = text(row, sleep ? LV_I18N_SETTINGS_SCREEN_OFF : LV_I18N_SETTINGS_CHARGE_SCREEN,
+                           UI_FONT_ROLE_MENU_ITEM);
     lv_obj_set_width(label, 212);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, 0);
-    lv_obj_t *note = ui_label(row, "");
-    ui_apply_font(note, UI_FONT_ROLE_CAPTION);
-    lv_obj_set_style_text_color(note, lv_color_hex(0xEF9B9B), 0);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 82, sleep ? -13 : 0);
+    lv_obj_t *note = sleep ? text(row, LV_I18N_SCREEN_OFF_HINT, UI_FONT_ROLE_CAPTION) : ui_label(row, "");
+    if (!sleep) ui_apply_font(note, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_style_text_color(note, lv_color_hex(SECONDARY_COLOR), 0);
     lv_obj_set_width(note, 212);
     lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_align(note, LV_ALIGN_LEFT_MID, 82, 23);
+    lv_obj_align(note, LV_ALIGN_LEFT_MID, 82, sleep ? 20 : 23);
     lv_obj_t *control = lv_switch_create(row);
     lv_obj_set_size(control, 64, 32);
     lv_obj_align(control, LV_ALIGN_RIGHT_MID, -16, 0);
     lv_obj_set_style_bg_color(control, lv_color_hex(0x34373C), LV_PART_MAIN);
     lv_obj_set_style_bg_color(control, lv_color_hex(0x1E8E3E), LV_PART_INDICATOR | LV_STATE_CHECKED);
-    if (svc_settings_charge_screen_get()) lv_obj_add_state(control, LV_STATE_CHECKED);
-    lv_obj_add_event_cb(control, charge_screen_changed, LV_EVENT_VALUE_CHANGED, note);
+    lv_obj_set_state(control, LV_STATE_CHECKED,
+                     sleep ? svc_settings_screen_off_get() : svc_settings_charge_screen_get());
+    lv_obj_set_user_data(control, note);
+    lv_obj_add_event_cb(control, screen_changed, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)sleep);
+    if (sleep) lv_obj_add_event_cb(row, toggle_row, LV_EVENT_CLICKED, control);
 }
 
 static esp_err_t settings_build(lv_obj_t *parent)
@@ -355,7 +402,7 @@ static esp_err_t settings_build(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_pair_note, lv_color_hex(SECONDARY_COLOR), 0);
     lv_obj_align(s_pair_note, LV_ALIGN_LEFT_MID, 82, 20);
     pairing_refresh();
-    charge_screen_row();
+    screen_row(false);
     row = settings_row(LV_I18N_SETTINGS_LOCK_TIMEOUT, UI_ICON_LOCK, 0x81BAF1, &lock_timeout_view);
     lv_obj_set_style_text_font(lv_obj_get_child(row, 0), &ui_font_iconfont36, 0);
     lv_obj_align(lv_obj_get_child(row, 1), LV_ALIGN_LEFT_MID, 82, -13);
@@ -363,6 +410,7 @@ static esp_err_t settings_build(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_lock_note, lv_color_hex(SECONDARY_COLOR), 0);
     lv_obj_align(s_lock_note, LV_ALIGN_LEFT_MID, 82, 20);
     lock_timeout_refresh();
+    screen_row(true);
     settings_row(LV_I18N_SETTINGS_INTERACTION, UI_ICON_INTERACTION, 0x83C7BA, &interaction_view);
     settings_row(LV_I18N_SETTINGS_RESET, UI_ICON_RESTORE, 0xE6C274, &reset_view);
     lv_obj_update_layout(s_list);
@@ -556,7 +604,7 @@ static void destroy(void)
     s_arc_timer = NULL;
     s_list = s_arc = s_language_note = s_pair_note = s_error = NULL;
     s_lock_note = NULL;
-    for (unsigned i = 0; i < 4; ++i) s_lock_current[i] = NULL;
+    for (unsigned i = 0; i < LOCK_CHOICES; ++i) s_lock_current[i] = NULL;
     for (unsigned i = 0; i < LV_I18N_LANG_COUNT; ++i) s_current[i] = NULL;
     for (unsigned i = 0; i < SVC_ACTION_COUNT; ++i) s_action_current[i] = NULL;
 }

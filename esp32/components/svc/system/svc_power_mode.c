@@ -41,6 +41,11 @@ void svc_power_sleep_ready_set(bool ready)
     bsp_power_sleep_ready_set(ready && svc_power_low_power_get());
 }
 
+void svc_power_screen_off_set(bool off)
+{
+    bsp_power_screen_off_set(off);
+}
+
 void svc_power_wake(void)
 {
     bsp_power_wake();

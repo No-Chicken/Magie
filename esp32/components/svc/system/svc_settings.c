@@ -22,6 +22,7 @@ static const char *TAG = "svc_settings";
 #define SVC_NVS_KEY_LANGUAGE     "language"
 #define SVC_NVS_KEY_ACTIONS      "interactions"
 #define SVC_NVS_KEY_CHARGE_SCREEN "charge_screen"
+#define SVC_NVS_KEY_SCREEN_OFF    "screen_off"
 #define SVC_NVS_KEY_LOCK_TIMEOUT  "lock_timeout"
 #define SVC_NVS_KEY_WALLPAPER     "wallpaper_idx"
 #define SVC_ACTIONS_DEFAULT      0x020100
@@ -58,13 +59,13 @@ static int  s_volume = SVC_VOLUME_DEFAULT;
 static bool s_volume_dirty;
 static const char *s_language = "en";
 static int32_t s_actions = SVC_ACTIONS_DEFAULT;
-static bool s_charge_screen = false;
+static bool s_charge_screen, s_screen_off;
 static int s_lock_timeout = 120;
 static uint16_t s_wallpaper_index;
 
 static bool valid_lock_timeout(int seconds)
 {
-    return seconds == 30 || seconds == 60 || seconds == 120 || seconds == 300;
+    return !seconds || seconds == 30 || seconds == 60 || seconds == 120 || seconds == 300;
 }
 
 /* 旧版允许重复：按手势列表顺序保留首个绑定，其他清空。 */
@@ -241,6 +242,7 @@ esp_err_t svc_init(void)
     const char *stored_language = "en";
     int32_t stored_actions = SVC_ACTIONS_DEFAULT;
     bool stored_charge_screen = false;
+    bool stored_screen_off = false;
     int stored_lock_timeout = 120;
     uint16_t stored_wallpaper = 0;
     nvs_handle_t handle;
@@ -260,6 +262,8 @@ esp_err_t svc_init(void)
         char code[8] = {0};
         if (nvs_get_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, &value) == ESP_OK &&
             (value == 0 || value == 1)) stored_charge_screen = value != 0;
+        if (nvs_get_i32(handle, SVC_NVS_KEY_SCREEN_OFF, &value) == ESP_OK)
+            stored_screen_off = value == 1;
         if (nvs_get_i32(handle, SVC_NVS_KEY_LOCK_TIMEOUT, &value) == ESP_OK &&
             valid_lock_timeout(value)) stored_lock_timeout = value;
         if (nvs_get_i32(handle, SVC_NVS_KEY_WALLPAPER, &value) == ESP_OK &&
@@ -284,6 +288,7 @@ esp_err_t svc_init(void)
     s_language         = stored_language;
     s_actions          = unique_actions(stored_actions);
     s_charge_screen    = stored_charge_screen;
+    s_screen_off       = stored_screen_off;
     s_lock_timeout     = stored_lock_timeout;
     s_wallpaper_index  = stored_wallpaper;
     svc_settings_ready            = true;
@@ -382,32 +387,46 @@ static bool transfer_receiving(void)
     return svc_ota_status_get(&status) == ESP_OK && status.state == SVC_OTA_STATE_RECEIVING;
 }
 
-bool svc_settings_charge_screen_get(void)
+static bool switch_get(const bool *cache)
 {
     if (!svc_settings_ready) return false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    bool value = s_charge_screen;
+    bool value = *cache;
     xSemaphoreGive(s_lock);
     return value;
 }
 
-esp_err_t svc_settings_charge_screen_set(bool enabled)
+static esp_err_t switch_set(const char *key, bool *cache, bool enabled)
 {
     if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     esp_err_t err = ESP_OK;
-    if (enabled != s_charge_screen) {
+    if (enabled != *cache) {
         nvs_handle_t handle;
         err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
         if (err == ESP_OK) {
-            err = nvs_set_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, enabled ? 1 : 0);
+            err = nvs_set_i32(handle, key, enabled ? 1 : 0);
             if (err == ESP_OK) err = nvs_commit(handle);
             nvs_close(handle);
         }
-        if (err == ESP_OK) s_charge_screen = enabled;
+        if (err == ESP_OK) *cache = enabled;
     }
     xSemaphoreGive(s_lock);
     return err;
+}
+
+bool svc_settings_charge_screen_get(void) { return switch_get(&s_charge_screen); }
+
+esp_err_t svc_settings_charge_screen_set(bool enabled)
+{
+    return switch_set(SVC_NVS_KEY_CHARGE_SCREEN, &s_charge_screen, enabled);
+}
+
+bool svc_settings_screen_off_get(void) { return switch_get(&s_screen_off); }
+
+esp_err_t svc_settings_screen_off_set(bool enabled)
+{
+    return switch_set(SVC_NVS_KEY_SCREEN_OFF, &s_screen_off, enabled);
 }
 
 int svc_settings_lock_timeout_get(void)
@@ -480,6 +499,7 @@ esp_err_t svc_settings_reset(void)
         if (err == ESP_OK) err = nvs_set_str(handle, SVC_NVS_KEY_LANGUAGE, "en");
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, SVC_ACTIONS_DEFAULT);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, 0);
+        if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_SCREEN_OFF, 0);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_LOCK_TIMEOUT, 120);
         if (err == ESP_OK) err = nvs_commit(handle);
         nvs_close(handle);
@@ -490,6 +510,7 @@ esp_err_t svc_settings_reset(void)
         s_language = "en";
         s_actions = SVC_ACTIONS_DEFAULT;
         s_charge_screen = false;
+        s_screen_off = false;
         s_lock_timeout = 120;
         s_brightness_dirty = s_volume_dirty = false;
     }

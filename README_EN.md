@@ -56,7 +56,7 @@
 
 **Touch:** On the home screen, swipe up for the menu (settings, firmware update, picture transfer, app hall). Swipe down for the quick panel (battery, brightness, volume, Bluetooth pairing, power off). While showing pictures, swipe left or right to switch, and long-press to toggle between pictures and GIFs.
 
-**Keys:** Long-press the power key to turn on or off. By default a short press of the user key goes back or cancels. Double-press it on a picture or GIF page to delete items, and long-press it on the home screen to lock touch (long-press again to unlock). You can change the home long-press and the user key double-press and long-press actions in "Settings → Interaction".
+**Keys:** The lower key on the right is the power key. Long-press it to turn on or off. The upper key is the user key. By default a short press of it goes back or cancels. Double-press it on a picture or GIF page to delete items, and long-press it on the home screen to lock touch (long-press again to unlock). You can change the home long-press and the user key double-press and long-press actions in "Settings → Interaction".
 
 While an app is running, swipe in from the left or right edge of the screen to return to the app hall. Apps that support custom edge swipes can use this gesture to open their own menu. Long-press the user key to quit an app.
 

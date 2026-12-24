@@ -25,10 +25,14 @@ esp_err_t app_event_post(app_event_id_t id, const void *data, size_t size) {
     CHECK(svc_power_low_power_get() == hardware_low);
     ++events; return ESP_OK;
 }
+static bool screen_off;
+void bsp_power_screen_off_set(bool off) { screen_off=off; }
 int64_t esp_timer_get_time(void) { return 1000; }
 int main(void) {
     CHECK(!svc_power_low_power_get());
     svc_power_sleep_ready_set(true); CHECK(!sleep_ready);
+    svc_power_screen_off_set(true); CHECK(screen_off);
+    svc_power_screen_off_set(false); CHECK(!screen_off);
     touch_pending=true;
     CHECK(svc_power_touch_wake_take() && !svc_power_touch_wake_take());
     hardware_error = ESP_FAIL;
