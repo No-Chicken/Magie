@@ -31,22 +31,21 @@ void ui_wallpaper_prefetch(uint16_t index) { (void)index; }
 esp_err_t svc_assets_delete_nth_of_kind(asset_kind_t kind, uint16_t index)
 { (void)kind; (void)index; return ESP_ERR_NOT_FOUND; }
 static int brightness=80, volume=50;
-static svc_settings_action_t actions[SVC_GESTURE_COUNT]={0,1,2};
-bool test_action_save_fails;
+bool test_settings_save_fails;
 static bool charge_screen = true;
 static int lock_timeout = 120;
 static bool screen_off;
 bool svc_settings_screen_off_get(void) { return screen_off; }
 esp_err_t svc_settings_screen_off_set(bool enabled)
 {
-    if (test_action_save_fails) return ESP_FAIL;
+    if (test_settings_save_fails) return ESP_FAIL;
     screen_off=enabled;
     return ESP_OK;
 }
 int svc_settings_lock_timeout_get(void) { return lock_timeout; }
 esp_err_t svc_settings_lock_timeout_set(int seconds) {
     if (seconds && seconds!=30 && seconds!=60 && seconds!=120 && seconds!=300) return ESP_ERR_INVALID_ARG;
-    if (test_action_save_fails) return ESP_FAIL;
+    if (test_settings_save_fails) return ESP_FAIL;
     lock_timeout=seconds; return ESP_OK;
 }
 static bool low_power;
@@ -69,20 +68,6 @@ void svc_power_wake(void) { test_power_sleep_ready=false; }
 bool svc_settings_charge_screen_get(void) { return charge_screen; }
 esp_err_t svc_settings_charge_screen_set(bool enabled) { charge_screen=enabled; return ESP_OK; }
 
-svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture) { return actions[gesture]; }
-esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action)
-{
-    if (test_action_save_fails) return ESP_FAIL;
-    for (unsigned i=0;i<SVC_GESTURE_COUNT;i++)
-        if (i!=(unsigned)gesture && action!=SVC_ACTION_NONE && actions[i]==action) actions[i]=SVC_ACTION_NONE;
-    actions[gesture]=action; return ESP_OK;
-}
-esp_err_t svc_settings_actions_clear(void)
-{
-    if (test_action_save_fails) return ESP_FAIL;
-    for (unsigned i=0;i<SVC_GESTURE_COUNT;i++) actions[i]=SVC_ACTION_NONE;
-    return ESP_OK;
-}
 int svc_settings_brightness_get(void) { return brightness; }
 int svc_settings_volume_get(void) { return volume; }
 esp_err_t svc_settings_brightness_set(int percent) { brightness=percent; return ESP_OK; }

@@ -20,12 +20,10 @@ static const char *TAG = "svc_settings";
 #define SVC_NVS_KEY_BRIGHTNESS   "brightness"
 #define SVC_NVS_KEY_VOLUME       "volume"
 #define SVC_NVS_KEY_LANGUAGE     "language"
-#define SVC_NVS_KEY_ACTIONS      "interactions"
 #define SVC_NVS_KEY_CHARGE_SCREEN "charge_screen"
 #define SVC_NVS_KEY_SCREEN_OFF    "screen_off"
 #define SVC_NVS_KEY_LOCK_TIMEOUT  "lock_timeout"
 #define SVC_NVS_KEY_WALLPAPER     "wallpaper_idx"
-#define SVC_ACTIONS_DEFAULT      0x020100
 
 /* 下限 5 而非 0：0 会让屏幕全黑，用户无法再操作回来。与设置页滑块的
    lv_slider_set_range(slider, 5, 100) 一致。 */
@@ -58,7 +56,6 @@ static bool s_brightness_dirty;
 static int  s_volume = SVC_VOLUME_DEFAULT;
 static bool s_volume_dirty;
 static const char *s_language = "en";
-static int32_t s_actions = SVC_ACTIONS_DEFAULT;
 static bool s_charge_screen, s_screen_off;
 static int s_lock_timeout = 120;
 static uint16_t s_wallpaper_index;
@@ -66,28 +63,6 @@ static uint16_t s_wallpaper_index;
 static bool valid_lock_timeout(int seconds)
 {
     return !seconds || seconds == 30 || seconds == 60 || seconds == 120 || seconds == 300;
-}
-
-/* 旧版允许重复：按手势列表顺序保留首个绑定，其他清空。 */
-static int32_t unique_actions(int32_t value)
-{
-    unsigned seen = 0;
-    for (unsigned i = 0; i < SVC_GESTURE_COUNT; ++i) {
-        unsigned action = (value >> (i * 8)) & 0xFF;
-        if (action == SVC_ACTION_NONE) continue;
-        if (seen & (1U << action))
-            value = (value & ~(0xFF << (i * 8))) | (SVC_ACTION_NONE << (i * 8));
-        else seen |= 1U << action;
-    }
-    return value;
-}
-
-static bool valid_actions(int32_t value)
-{
-    if (value < 0 || (value & ~0xFFFFFF)) return false;
-    for (unsigned i = 0; i < SVC_GESTURE_COUNT; ++i)
-        if (((value >> (i * 8)) & 0xFF) >= SVC_ACTION_COUNT) return false;
-    return true;
 }
 
 /* 存稳定字符串而不是 UI enum 序号，翻译表调整顺序不改变已保存设置。 */
@@ -240,7 +215,6 @@ esp_err_t svc_init(void)
     int32_t stored_bright = SVC_BRIGHTNESS_DEFAULT;
     int32_t stored_vol    = SVC_VOLUME_DEFAULT;
     const char *stored_language = "en";
-    int32_t stored_actions = SVC_ACTIONS_DEFAULT;
     bool stored_charge_screen = false;
     bool stored_screen_off = false;
     int stored_lock_timeout = 120;
@@ -268,8 +242,6 @@ esp_err_t svc_init(void)
             valid_lock_timeout(value)) stored_lock_timeout = value;
         if (nvs_get_i32(handle, SVC_NVS_KEY_WALLPAPER, &value) == ESP_OK &&
             value >= 0 && value <= UINT16_MAX) stored_wallpaper = (uint16_t)value;
-        if (nvs_get_i32(handle, SVC_NVS_KEY_ACTIONS, &value) == ESP_OK && valid_actions(value))
-            stored_actions = value;
         size_t code_size = sizeof(code);
         if (nvs_get_str(handle, SVC_NVS_KEY_LANGUAGE, code, &code_size) == ESP_OK) {
             const char *known = known_language(code);
@@ -286,7 +258,6 @@ esp_err_t svc_init(void)
     s_volume           = clamp_volume((int)stored_vol);
     s_volume_dirty     = false;
     s_language         = stored_language;
-    s_actions          = unique_actions(stored_actions);
     s_charge_screen    = stored_charge_screen;
     s_screen_off       = stored_screen_off;
     s_lock_timeout     = stored_lock_timeout;
@@ -315,68 +286,6 @@ const char *svc_settings_language_get(void)
     const char *value = s_language;
     xSemaphoreGive(s_lock);
     return value;
-}
-
-svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture)
-{
-    if ((unsigned)gesture >= SVC_GESTURE_COUNT) return SVC_ACTION_DELETE_IMAGE;
-    if (!svc_settings_ready) return (svc_settings_action_t)gesture;
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    svc_settings_action_t action = (s_actions >> ((unsigned)gesture * 8)) & 0xFF;
-    xSemaphoreGive(s_lock);
-    return action;
-}
-
-esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action)
-{
-    if ((unsigned)gesture >= SVC_GESTURE_COUNT || (unsigned)action >= SVC_ACTION_COUNT)
-        return ESP_ERR_INVALID_ARG;
-    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    /* 一次保存整组映射，新绑定优先，清除其他手势的冲突动作。 */
-    int32_t next = s_actions;
-    for (unsigned i = 0; i < SVC_GESTURE_COUNT; ++i) {
-        if (i != (unsigned)gesture && action != SVC_ACTION_NONE &&
-            ((next >> (i * 8)) & 0xFF) == action)
-            next = (next & ~(0xFF << (i * 8))) | (SVC_ACTION_NONE << (i * 8));
-    }
-    unsigned shift = (unsigned)gesture * 8;
-    int32_t value = (next & ~(0xFF << shift)) | ((int32_t)action << shift);
-    esp_err_t err = ESP_OK;
-    if (value != s_actions) {
-        nvs_handle_t handle;
-        err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
-        if (err == ESP_OK) {
-            err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, value);
-            if (err == ESP_OK) err = nvs_commit(handle);
-            nvs_close(handle);
-        }
-        if (err == ESP_OK) s_actions = value;
-    }
-    xSemaphoreGive(s_lock);
-    return err;
-}
-
-esp_err_t svc_settings_actions_clear(void)
-{
-    if (!svc_settings_ready) return ESP_ERR_INVALID_STATE;
-    int32_t value = 0;
-    for (unsigned i = 0; i < SVC_GESTURE_COUNT; ++i)
-        value |= (int32_t)SVC_ACTION_NONE << (i * 8);
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    esp_err_t err = ESP_OK;
-    if (value != s_actions) {
-        nvs_handle_t handle;
-        err = nvs_open(SVC_NVS_NAMESPACE, NVS_READWRITE, &handle);
-        if (err == ESP_OK) {
-            err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, value);
-            if (err == ESP_OK) err = nvs_commit(handle);
-            nvs_close(handle);
-        }
-        if (err == ESP_OK) s_actions = value;
-    }
-    xSemaphoreGive(s_lock);
-    return err;
 }
 
 /* 在设置锁之外读取 OTA 快照，避免 OTA 初始化读取偏好时出现锁顺序反转。
@@ -497,7 +406,6 @@ esp_err_t svc_settings_reset(void)
         err = nvs_set_i32(handle, SVC_NVS_KEY_BRIGHTNESS, SVC_BRIGHTNESS_DEFAULT);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_VOLUME, SVC_VOLUME_DEFAULT);
         if (err == ESP_OK) err = nvs_set_str(handle, SVC_NVS_KEY_LANGUAGE, "en");
-        if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_ACTIONS, SVC_ACTIONS_DEFAULT);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_CHARGE_SCREEN, 0);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_SCREEN_OFF, 0);
         if (err == ESP_OK) err = nvs_set_i32(handle, SVC_NVS_KEY_LOCK_TIMEOUT, 120);
@@ -508,7 +416,6 @@ esp_err_t svc_settings_reset(void)
         s_brightness = SVC_BRIGHTNESS_DEFAULT;
         s_volume = SVC_VOLUME_DEFAULT;
         s_language = "en";
-        s_actions = SVC_ACTIONS_DEFAULT;
         s_charge_screen = false;
         s_screen_off = false;
         s_lock_timeout = 120;

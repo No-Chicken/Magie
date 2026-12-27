@@ -102,34 +102,11 @@ const char *svc_settings_language_get(void);
  */
 esp_err_t svc_settings_language_set(const char *code);
 
-
-/* 数值为持久化协议的一部分，新增项只能追加，不能重排。 */
-typedef enum {
-    SVC_GESTURE_KEY_DOUBLE = 0,
-    SVC_GESTURE_KEY_LONG = 1,
-    SVC_GESTURE_HOME_HOLD = 2,
-    SVC_GESTURE_COUNT
-} svc_settings_gesture_t;
-typedef enum {
-    SVC_ACTION_DELETE_IMAGE = 0,
-    SVC_ACTION_LOCK_SCREEN = 1,
-    SVC_ACTION_SHOW_GIF = 2,
-    SVC_ACTION_NONE = 3, /* 未绑定；已有动作的存储 ID 保持不变 */
-    SVC_ACTION_COUNT
-} svc_settings_action_t;
-
-/** 主页操作映射；同步保存成功后生效，新绑定会清除其他手势的相同动作。 */
-svc_settings_action_t svc_settings_action_get(svc_settings_gesture_t gesture);
-esp_err_t svc_settings_action_set(svc_settings_gesture_t gesture, svc_settings_action_t action);
-
-/** 恢复亮度 25、音量 50、语言 en、锁屏 120 秒和默认交互映射，关闭充电屏保和休眠息屏，保留素材。保存成功后更新缓存。
+/** 恢复亮度 25、音量 50、语言 en、锁屏 120 秒，关闭充电屏保和休眠息屏，保留素材。保存成功后更新缓存。
  * 不清空 NVS 分区、不重启；调用方负责刷新语言和页面。
  * 返回持久化结果；保存后硬件应用失败只记录警告，默认值仍在下次启动应用。
  */
 esp_err_t svc_settings_reset(void);
-
-/** 一次保存全部手势为未绑定；保存失败保留运行时映射，其他设置不变。 */
-esp_err_t svc_settings_actions_clear(void);
 
 #ifdef __cplusplus
 }

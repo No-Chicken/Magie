@@ -69,7 +69,6 @@ static unsigned settings_resets;
 esp_err_t svc_settings_reset(void)
 {
     if (reset_save_fails) return ESP_FAIL;
-    for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
     svc_settings_brightness_set(25); svc_settings_volume_set(50);
     svc_settings_lock_timeout_set(120);
     svc_settings_screen_off_set(false);
@@ -750,12 +749,10 @@ static void test_ota_pairing_display(void)
     puts("PASS OTA first-pair window, six-digit PIN refresh, authentication and indefinite receive wait");
 }
 
-static void test_interaction_controls(void)
+static void test_interaction_guide(void)
 {
-    extern bool test_action_save_fails;
     lv_lib_pm_init();
     assert(lv_lib_pm_register(&ui_page_home)==ESP_OK);
-    assert(lv_lib_pm_register(&fake_gif)==ESP_OK);
     assert(test_goto_without_animation("home")==ESP_OK); tick(300);
     const lv_i18n_lang_t langs[]={LV_I18N_LANG_ZH,LV_I18N_LANG_EN,LV_I18N_LANG_JA,LV_I18N_LANG_KO};
     const char *names[]={"zh","en","ja","ko"};
@@ -768,68 +765,71 @@ static void test_interaction_controls(void)
         snprintf(path,sizeof(path),"build/ui_tests/settings_controls_%s.bmp",names[i]);test_round_snapshot(path);
         tap_text(_(LV_I18N_SETTINGS_INTERACTION));
         snprintf(path,sizeof(path),"build/ui_tests/interaction_%s.bmp",names[i]);test_round_snapshot(path);
-        tap_text(_(LV_I18N_INTERACTION_DOUBLE));
-        lv_obj_t *gif_row=lv_obj_get_parent(find_text(host(),_(LV_I18N_INTERACTION_GIF)));
-        lv_obj_t *occupied=find_text(gif_row,_(LV_I18N_INTERACTION_OCCUPIED));
-        assert(occupied && !lv_obj_has_flag(occupied,LV_OBJ_FLAG_HIDDEN));
-        assert((lv_color_to_u32(lv_obj_get_style_text_color(occupied,0)) & 0xffffff)==0xEF9B9B);
-        test_action_save_fails=true;
-        tap_text(_(LV_I18N_INTERACTION_GIF));
-        assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_DELETE_IMAGE);
-        assert(find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
-        test_action_save_fails=false;
-        tap_text(_(LV_I18N_INTERACTION_LOCK));
-        assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_LOCK_SCREEN);
-        snprintf(path,sizeof(path),"build/ui_tests/interaction_action_%s.bmp",names[i]);test_round_snapshot(path);
-        swipe_horizontal(440,100,240);
-        assert(find_text(host(),_(LV_I18N_INTERACTION_LOCK)));
-        assert(svc_settings_action_get(SVC_GESTURE_KEY_LONG)==SVC_ACTION_NONE);
-        assert(find_text(host(),_(LV_I18N_INTERACTION_NONE)));
-        snprintf(path,sizeof(path),"build/ui_tests/interaction_conflict_%s.bmp",names[i]);test_round_snapshot(path);
-        tap_text(_(LV_I18N_INTERACTION_CLEAR));
-        snprintf(path,sizeof(path),"build/ui_tests/interaction_clear_%s.bmp",names[i]);test_round_snapshot(path);
-        tap(155,345); /* 取消不改变映射。 */
-        assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_LOCK_SCREEN);
-        tap_text(_(LV_I18N_INTERACTION_CLEAR));
-        test_action_save_fails=true; tap(311,345);
-        assert(find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
-        assert(svc_settings_action_get(SVC_GESTURE_KEY_DOUBLE)==SVC_ACTION_LOCK_SCREEN);
-        test_action_save_fails=false; tap(311,345);
-        for(int gesture=0;gesture<SVC_GESTURE_COUNT;gesture++)
-            assert(svc_settings_action_get(gesture)==SVC_ACTION_NONE);
-        assert(find_text(host(),_(LV_I18N_SETTINGS_INTERACTION)));
-        tap_text(_(LV_I18N_INTERACTION_DOUBLE));
-        lv_obj_t *free_row=lv_obj_get_parent(find_text(host(),_(LV_I18N_INTERACTION_GIF)));
-        assert(lv_obj_has_flag(lv_obj_get_child(free_row,1),LV_OBJ_FLAG_HIDDEN));
-        drag_down();assert(lv_lib_sheet_is_home(sheet));
-        for(int gesture=0;gesture<SVC_GESTURE_COUNT;gesture++) svc_settings_action_set(gesture,gesture);
-    }
-    /* 逐一执行三种输入的全部动作，验证重映射真正改变主页行为。 */
-    for(int gesture=0;gesture<SVC_GESTURE_COUNT;gesture++) for(int action=0;action<SVC_ACTION_COUNT;action++) {
-        assert(svc_settings_action_set(gesture,action)==ESP_OK);
-        if(gesture==SVC_GESTURE_HOME_HOLD) {
-            touch(233,233,true);
-            for(unsigned t=0;t<750;t+=30) touch(233,233,true);
-            touch(233,233,false);tick(300);
-        } else { ui_page_home.on_notify(gesture==SVC_GESTURE_KEY_DOUBLE?UI_NOTIFY_KEY_DOUBLE:UI_NOTIFY_KEY_LONG,NULL);tick(300); }
-        if(action==SVC_ACTION_LOCK_SCREEN) {
-            assert(ui_page_home_is_locked());
-            ui_page_home.on_notify(UI_NOTIFY_KEY_LONG,NULL);tick(800);
-            assert(!ui_page_home_is_locked());
-        } else if(action==SVC_ACTION_DELETE_IMAGE) {
-            assert(ui_asset_picker_active());
-            ui_page_home.on_notify(UI_NOTIFY_KEY_SHORT,NULL);tick(100);assert(!ui_asset_picker_active());
-        } else if(action==SVC_ACTION_NONE) {
-            assert(!ui_asset_picker_active() && !ui_page_home_is_locked());
-            assert(!strcmp(lv_lib_pm_current(),"home"));
-        } else {
-            assert(!strcmp(lv_lib_pm_current(),"gif"));
-            lv_lib_pm_pop();tick(400);
+        lv_obj_t *title=find_text(host(),_(LV_I18N_SETTINGS_INTERACTION));
+        lv_obj_t *first=find_text(host(),_(LV_I18N_INTERACTION_DOUBLE));
+        assert(title && first);
+        lv_obj_t *list=lv_obj_get_parent(lv_obj_get_parent(first));
+        assert(lv_obj_get_child_count(list)==9);
+        assert(lv_obj_is_visible(find_text(list,_(LV_I18N_INTERACTION_LOCK))));
+        assert(lv_obj_is_visible(find_text(list,_(LV_I18N_INTERACTION_GIF))));
+        for(uint32_t j=0;j<lv_obj_get_child_count(list);j++) {
+            lv_obj_t *row=lv_obj_get_child(list,j);
+            assert(lv_obj_get_width(row)==346 && lv_obj_get_height(row)==84);
+            assert(lv_obj_get_y(row)==(int)j*92);
+            assert(!lv_obj_has_flag(row,LV_OBJ_FLAG_CLICKABLE));
+            assert(lv_obj_get_child_count(row)==3);
+            lv_obj_t *symbol=lv_obj_get_child(row,2);
+            assert(!lv_obj_has_flag(symbol,LV_OBJ_FLAG_CLICKABLE));
+            if(lv_obj_check_type(symbol,&lv_label_class)) {
+                const lv_font_t *font=lv_obj_get_style_text_font(symbol,0);
+                const char *glyph=lv_label_get_text(symbol);
+                lv_font_glyph_dsc_t dsc;
+                uint32_t offset=0;
+                assert(strcmp(glyph,UI_ICON_RIGHT));
+                assert(lv_font_get_glyph_dsc(font,&dsc,lv_text_encoded_next(glyph,&offset),0) && !dsc.is_placeholder);
+            }
+            lv_obj_t *heading=lv_obj_get_child(row,0), *detail=lv_obj_get_child(row,1);
+            assert(lv_obj_get_x(heading)==22 && lv_obj_get_x(detail)==22);
+            assert(lv_obj_get_style_text_font(heading,0)==ui_font_get(UI_FONT_ROLE_MENU_ITEM)->font);
+            assert(lv_obj_get_style_text_font(detail,0)==ui_font_get(UI_FONT_ROLE_CAPTION)->font);
+            assert(lv_obj_get_y(heading)+lv_obj_get_height(heading)/2==28);
+            assert(lv_obj_get_y(detail)+lv_obj_get_height(detail)/2==64);
+            assert((lv_color_to_u32(lv_obj_get_style_text_color(detail,0))&0xffffff)==0x999FA9);
+            assert(lv_obj_get_x2(heading)+6<lv_obj_get_x(symbol));
+            assert(lv_obj_get_x2(detail)+6<lv_obj_get_x(symbol));
         }
+        tap_text(_(LV_I18N_INTERACTION_DOUBLE));
+        assert(find_text(host(),_(LV_I18N_INTERACTION_LONG)));
+        lv_obj_scroll_to_view(lv_obj_get_child(list,5),LV_ANIM_OFF); tick(100);
+        assert(lv_obj_is_visible(find_text(list,_(LV_I18N_INTERACTION_POWER))));
+        snprintf(path,sizeof(path),"build/ui_tests/interaction_more_%s.bmp",names[i]);test_round_snapshot(path);
+        touch(233,375,true);
+        for(int y=345;y>=75;y-=30) touch(233,y,true);
+        touch(233,75,false); tick(700);
+        assert(lv_obj_get_scroll_bottom(list)==0 && lv_obj_is_visible(title));
+        assert(lv_obj_is_visible(find_text(list,_(LV_I18N_INTERACTION_PANEL))));
+        snprintf(path,sizeof(path),"build/ui_tests/interaction_swipes_%s.bmp",names[i]);test_round_snapshot(path);
+        if(i%2) swipe_horizontal(440,100,240);
+        else { fake_event_post(APP_EVT_BUTTON_SHORT,NULL); tick(100); }
+        assert(find_text(host(),_(LV_I18N_SETTINGS_RESET)));
+        drag_down();assert(lv_lib_sheet_is_home(sheet));
     }
-    for(int i=0;i<SVC_GESTURE_COUNT;i++) svc_settings_action_set(i,i);
+
+    /* 锁定时双击只显示解锁提示，解锁后才可双击选择素材。 */
+    fake_event_post(APP_EVT_BUTTON_LONG,NULL); tick(900);
+    assert(ui_page_home_is_locked());
+    fake_event_post(APP_EVT_BUTTON_DOUBLE,NULL); tick(100);
+    assert(ui_page_home_is_locked() && !ui_asset_picker_active());
+    lv_obj_t *hint=find_text(lv_screen_active(),_(LV_I18N_UNLOCK_HINT));
+    assert(hint && !lv_obj_has_flag(hint,LV_OBJ_FLAG_HIDDEN));
+    fake_event_post(APP_EVT_BUTTON_LONG,NULL); tick(900);
+    assert(!ui_page_home_is_locked());
+    fake_event_post(APP_EVT_BUTTON_DOUBLE,NULL); tick(100);
+    assert(ui_asset_picker_active() && !ui_page_home_is_locked());
+    fake_event_post(APP_EVT_BUTTON_SHORT,NULL); tick(100);
+    assert(!ui_asset_picker_active());
     ui_page_home.destroy();lv_obj_clean(lv_screen_active());tick(100);
-    puts("PASS interaction selection/save failure, twelve Home mappings and conflict clearing, fixed unlock, Back and four-language screenshots");
+    puts("PASS read-only control guide in four languages, fixed lock, unlock hint and delete selection");
 }
 
 /* 下键只由电源芯片管开关机，单击不改变界面，锁屏时也不会亮屏。 */
@@ -903,7 +903,7 @@ static void show_language(lv_i18n_lang_t lang)
 /* 休眠息屏下面的小字说明按键唤醒。标题和小字在四种语言下都各占一行，不被开关挡住。 */
 static void test_screen_off_row(void)
 {
-    extern bool test_action_save_fails;
+    extern bool test_settings_save_fails;
     for(int lang=0;lang<LV_I18N_LANG_COUNT;lang++) {
         show_language((lv_i18n_lang_t)lang); tick(60);
         lv_obj_t *hint=find_text(host(),_(LV_I18N_SCREEN_OFF_HINT));
@@ -919,7 +919,7 @@ static void test_screen_off_row(void)
     }
     show_language(LV_I18N_LANG_ZH);
     bool enabled=svc_settings_screen_off_get();
-    test_action_save_fails=true; tap_text(_(LV_I18N_SETTINGS_SCREEN_OFF)); test_action_save_fails=false;
+    test_settings_save_fails=true; tap_text(_(LV_I18N_SETTINGS_SCREEN_OFF)); test_settings_save_fails=false;
     assert(svc_settings_screen_off_get()==enabled && find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
     assert(!find_text(host(),_(LV_I18N_SCREEN_OFF_HINT)));
     tap_text(_(LV_I18N_SETTINGS_SCREEN_OFF));
@@ -952,11 +952,11 @@ static void test_auto_lock(void)
         tap_text(_(names[i]));
         assert(svc_settings_lock_timeout_get()==seconds[i]);
     }
-    extern bool test_action_save_fails;
-    test_action_save_fails=true; tap_text(_(LV_I18N_LOCK_TIME_30S));
+    extern bool test_settings_save_fails;
+    test_settings_save_fails=true; tap_text(_(LV_I18N_LOCK_TIME_30S));
     assert(svc_settings_lock_timeout_get()==300);
     assert(find_text(host(),_(LV_I18N_SETTINGS_SAVE_FAILED)));
-    test_action_save_fails=false; tap_text(_(LV_I18N_LOCK_TIME_2M));
+    test_settings_save_fails=false; tap_text(_(LV_I18N_LOCK_TIME_2M));
     snapshot("build/ui_tests/lock-time-zh.bmp");
     ui_menu_host_pop(); tick(100);
     test_screen_off_row();
@@ -1829,7 +1829,7 @@ int main(void)
     puts("PASS factory reset refreshes existing quick-panel brightness and volume sliders");
     test_receive_wait();
     test_ota_pairing_display();
-    test_interaction_controls();
+    test_interaction_guide();
     test_power_key();
     test_home_held_touch();
     test_charge_navigation();

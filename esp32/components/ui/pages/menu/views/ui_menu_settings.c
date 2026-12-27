@@ -15,7 +15,7 @@
 #define TEXT_COLOR 0xEDF0F4
 #define SECONDARY_COLOR 0x999FA9
 
-typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, ACTIONS, CLEAR, VERSION_INFO, LOCK_TIMEOUT } settings_page_t;
+typedef enum { SETTINGS, LANGUAGE, RESET, INTERACTIONS, VERSION_INFO, LOCK_TIMEOUT } settings_page_t;
 static settings_page_t s_page;
 static lv_obj_t *s_list, *s_arc, *s_language_note, *s_error;
 static lv_obj_t *s_pair_note;
@@ -38,16 +38,7 @@ static lv_timer_t *s_arc_timer;
 static int32_t s_settings_scroll;
 static const ui_menu_view_t *s_pending_view;
 static const ui_menu_view_t reset_view;
-static const ui_menu_view_t interaction_view, action_view, clear_view;
-static svc_settings_gesture_t s_gesture;
-static lv_obj_t *s_action_current[SVC_ACTION_COUNT];
-static const lv_i18n_key_t gesture_names[SVC_GESTURE_COUNT] = {
-    LV_I18N_INTERACTION_DOUBLE, LV_I18N_INTERACTION_LONG, LV_I18N_INTERACTION_HOLD
-};
-static const lv_i18n_key_t action_names[SVC_ACTION_COUNT] = {
-    LV_I18N_INTERACTION_DELETE, LV_I18N_INTERACTION_LOCK, LV_I18N_INTERACTION_GIF,
-    LV_I18N_INTERACTION_NONE
-};
+static const ui_menu_view_t interaction_view;
 static const lv_i18n_key_t native_names[LV_I18N_LANG_COUNT] = {
     [LV_I18N_LANG_EN] = LV_I18N_LANG_NATIVE_EN,
     [LV_I18N_LANG_ZH] = LV_I18N_LANG_NATIVE_ZH,
@@ -106,7 +97,7 @@ static void scroll_changed(lv_event_t *e)
     lv_timer_resume(s_arc_timer);
 }
 
-static void make_list(lv_obj_t *parent, lv_i18n_key_t title, bool language)
+static lv_obj_t *make_list(lv_obj_t *parent, lv_i18n_key_t title, bool language)
 {
     s_list = lv_obj_create(parent);
     lv_obj_remove_style_all(s_list);
@@ -139,6 +130,7 @@ static void make_list(lv_obj_t *parent, lv_i18n_key_t title, bool language)
     s_arc_timer = lv_timer_create(arc_hide, 1100, NULL);
     lv_timer_pause(s_arc_timer);
     lv_obj_add_event_cb(s_list, scroll_changed, LV_EVENT_SCROLL, NULL);
+    return label;
 }
 
 static lv_obj_t *panel(lv_obj_t *parent, int height, bool clickable)
@@ -448,122 +440,96 @@ static void reset_cancel(void *unused)
     if (ui_menu_host_active()) ui_menu_host_pop();
 }
 
-static void gesture_selected(lv_event_t *e)
+/* 图标字体里没有两侧向内滑和快捷栏滑杆。用圆头线段画在同一列。 */
+static void draw_interaction_icon(lv_event_t *event)
 {
-    if (s_pending_view) return;
-    s_gesture = (svc_settings_gesture_t)(intptr_t)lv_event_get_user_data(e);
-    s_pending_view = &action_view;
-    if (lv_async_call(navigate, NULL) != LV_RESULT_OK) s_pending_view = NULL;
+    typedef struct { int8_t x1, y1, x2, y2, width; } stroke_t;
+    static const stroke_t inward[] = {
+        {-16, 0, -4, 0, 3}, {-10, -6, -4, 0, 3}, {-10, 6, -4, 0, 3},
+        { 16, 0,  4, 0, 3}, { 10, -6,  4, 0, 3}, { 10, 6,  4, 0, 3},
+    };
+    static const stroke_t sliders[] = {
+        {-13, -9, 13, -9, 3}, {-6, -9, -5, -9, 7},
+        {-13,  0, 13,  0, 3}, { 5,  0,  6,  0, 7},
+        {-13,  9, 13,  9, 3}, {-6,  9, -5,  9, 7},
+    };
+    bool edge = (intptr_t)lv_event_get_user_data(event) == LV_I18N_INTERACTION_EDGE;
+    const stroke_t *strokes = edge ? inward : sliders;
+    unsigned count = edge ? LV_ARRAYLEN(inward) : LV_ARRAYLEN(sliders);
+    lv_obj_t *obj = lv_event_get_target_obj(event);
+    lv_area_t box;
+    lv_obj_get_coords(obj, &box);
+    int x = box.x1 + lv_area_get_width(&box) / 2;
+    int y = box.y1 + lv_area_get_height(&box) / 2;
+    lv_draw_line_dsc_t line;
+    lv_draw_line_dsc_init(&line);
+    line.round_start = line.round_end = true;
+    line.color = lv_obj_get_style_text_color(obj, 0);
+    for (unsigned i = 0; i < count; ++i) {
+        const stroke_t *s = &strokes[i];
+        line.p1 = (lv_point_precise_t){x + s->x1, y + s->y1};
+        line.p2 = (lv_point_precise_t){x + s->x2, y + s->y2};
+        line.width = s->width;
+        lv_draw_line(lv_event_get_layer(event), &line);
+    }
+}
+
+static void interaction_row(lv_i18n_key_t gesture, lv_i18n_key_t description,
+                            const char *glyph, const lv_font_t *font, uint32_t color)
+{
+    lv_obj_t *row = panel(s_list, 84, false);
+    lv_obj_t *title = text(row, gesture, UI_FONT_ROLE_MENU_ITEM);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, 22, -14);
+    lv_obj_t *detail = text(row, description, UI_FONT_ROLE_CAPTION);
+    lv_obj_set_style_text_color(detail, lv_color_hex(SECONDARY_COLOR), 0);
+    lv_obj_align(detail, LV_ALIGN_LEFT_MID, 22, 22);
+    lv_obj_t *symbol;
+    if (glyph) {
+        symbol = icon(row, glyph, color, font);
+        lv_obj_set_style_text_align(symbol, LV_TEXT_ALIGN_CENTER, 0);
+    } else {
+        symbol = lv_obj_create(row);
+        lv_obj_remove_style_all(symbol);
+        lv_obj_remove_flag(symbol, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_height(symbol, 36);
+        lv_obj_set_style_text_color(symbol, lv_color_hex(color), 0);
+        lv_obj_add_event_cb(symbol, draw_interaction_icon, LV_EVENT_DRAW_MAIN, (void *)(intptr_t)gesture);
+    }
+    lv_obj_set_width(symbol, 40);
+    lv_obj_align(symbol, LV_ALIGN_RIGHT_MID, -16, 0);
 }
 
 static esp_err_t interaction_build(lv_obj_t *parent)
 {
     s_page = INTERACTIONS;
-    make_list(parent, LV_I18N_SETTINGS_INTERACTION, true);
-    for (unsigned i = 0; i < SVC_GESTURE_COUNT; ++i) {
-        lv_obj_t *row = panel(s_list, 84, true);
-        lv_obj_add_event_cb(row, gesture_selected, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_t *label = text(row, gesture_names[i], UI_FONT_ROLE_MENU_ITEM);
-        lv_obj_set_width(label, 260);
-        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_align(label, LV_ALIGN_LEFT_MID, 22, -14);
-        label = text(row, action_names[svc_settings_action_get(i)], UI_FONT_ROLE_CAPTION);
-        lv_obj_set_style_text_color(label, lv_color_hex(SECONDARY_COLOR), 0);
-        lv_obj_align(label, LV_ALIGN_LEFT_MID, 22, 22);
-        lv_obj_t *arrow = icon(row, UI_ICON_RIGHT, SECONDARY_COLOR, &ui_font_settings28);
-        lv_obj_align(arrow, LV_ALIGN_RIGHT_MID, -16, 0);
-    }
-    lv_obj_t *hint = text(s_list, LV_I18N_INTERACTION_UNLOCK_HINT, UI_FONT_ROLE_CAPTION);
-    lv_obj_set_width(hint, lv_pct(100));
-    lv_obj_set_style_text_color(hint, lv_color_hex(SECONDARY_COLOR), 0);
-    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_t *clear = panel(s_list, 64, true);
-    lv_obj_add_event_cb(clear, open_view, LV_EVENT_CLICKED, (void *)&clear_view);
-    lv_obj_t *label = text(clear, LV_I18N_INTERACTION_CLEAR, UI_FONT_ROLE_BODY);
-    lv_obj_set_style_text_color(label, lv_color_hex(0xEF9B9B), 0);
-    lv_obj_center(label);
-    return ESP_OK;
-}
+    lv_obj_t *title = make_list(parent, LV_I18N_SETTINGS_INTERACTION, true);
+    /* 固定标题，让三行说明保持原来的位置，避开圆屏底部收窄的区域。 */
+    lv_obj_set_parent(title, parent);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 64);
+    lv_obj_set_y(s_list, 124);
+    lv_obj_set_height(s_list, 3 * 84 + 2 * 8);
+    lv_obj_set_style_pad_bottom(s_list, 0, 0);
 
-static void action_refresh(void)
-{
-    svc_settings_action_t selected = svc_settings_action_get(s_gesture);
-    for (unsigned i = 0; i < SVC_ACTION_COUNT; ++i) {
-        if (!s_action_current[i]) continue;
-        bool occupied = false;
-        if (i != SVC_ACTION_NONE) {
-            for (unsigned gesture = 0; gesture < SVC_GESTURE_COUNT; ++gesture)
-                if (gesture != (unsigned)s_gesture && svc_settings_action_get(gesture) == i)
-                    occupied = true;
-        }
-        lv_i18n_key_t key = selected == i ? LV_I18N_SETTINGS_CURRENT : LV_I18N_INTERACTION_OCCUPIED;
-        lv_label_set_text(s_action_current[i], _(key));
-        ui_i18n_tag(s_action_current[i], key, UI_FONT_ROLE_CAPTION);
-        lv_obj_set_style_text_color(s_action_current[i],
-            lv_color_hex(selected == i ? SECONDARY_COLOR : 0xEF9B9B), 0);
-        if (selected == i || occupied) lv_obj_remove_flag(s_action_current[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_action_current[i], LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
-static void action_selected(lv_event_t *e)
-{
-    svc_settings_action_t selected = (svc_settings_action_t)(intptr_t)lv_event_get_user_data(e);
-    esp_err_t result = svc_settings_action_set(s_gesture, selected);
-    lv_label_set_text(s_error, result == ESP_OK ? "" : _(LV_I18N_SETTINGS_SAVE_FAILED));
-    action_refresh();
-}
-
-static esp_err_t action_build(lv_obj_t *parent)
-{
-    s_page = ACTIONS;
-    make_list(parent, gesture_names[s_gesture], true);
-    for (unsigned i = 0; i < SVC_ACTION_COUNT; ++i) {
-        lv_obj_t *row = panel(s_list, 64, true);
-        lv_obj_add_event_cb(row, action_selected, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_t *label = text(row, action_names[i], UI_FONT_ROLE_MENU_ITEM);
-        lv_obj_set_width(label, 225);
-        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_align(label, LV_ALIGN_LEFT_MID, 22, 0);
-        s_action_current[i] = text(row, LV_I18N_SETTINGS_CURRENT, UI_FONT_ROLE_CAPTION);
-        lv_obj_set_style_text_color(s_action_current[i], lv_color_hex(SECONDARY_COLOR), 0);
-        lv_obj_align(s_action_current[i], LV_ALIGN_RIGHT_MID, -18, 0);
-    }
-    s_error = text(s_list, LV_I18N_SETTINGS_SAVE_FAILED, UI_FONT_ROLE_CAPTION);
-    lv_label_set_text(s_error, "");
-    lv_obj_set_user_data(s_error, NULL);
-    lv_obj_set_width(s_error, lv_pct(100));
-    lv_obj_set_style_text_color(s_error, lv_color_hex(0xEF9B9B), 0);
-    lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
-    action_refresh();
-    return ESP_OK;
-}
-
-static void clear_clicked(lv_event_t *e)
-{
-    bool confirm = (bool)(intptr_t)lv_event_get_user_data(e);
-    if (!confirm) { lv_async_call(reset_cancel, NULL); return; }
-    if (svc_settings_actions_clear() != ESP_OK) {
-        lv_label_set_text(s_error, _(LV_I18N_SETTINGS_SAVE_FAILED));
-        return;
-    }
-    lv_async_call(reset_cancel, NULL);
-}
-
-static esp_err_t clear_build(lv_obj_t *parent)
-{
-    s_page = CLEAR;
-    ui_modal_t dialog = ui_modal_settings_confirm_create(parent,
-        LV_I18N_INTERACTION_CLEAR_TITLE, NULL, LV_I18N_INTERACTION_CLEAR_DETAIL,
-        LV_I18N_INTERACTION_CLEAR_CONFIRM, clear_clicked, clear_clicked, NULL);
-    lv_obj_remove_event_cb(dialog.primary, clear_clicked);
-    lv_obj_add_event_cb(dialog.primary, clear_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)true);
-    s_error = ui_label(dialog.root, "");
-    ui_apply_font(s_error, UI_FONT_ROLE_CAPTION);
-    lv_obj_set_style_text_color(s_error, lv_color_hex(0xEF9B9B), 0);
-    lv_obj_set_width(s_error, 300);
-    lv_obj_set_style_text_align(s_error, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_error, LV_ALIGN_TOP_MID, 0, 388);
+    interaction_row(LV_I18N_INTERACTION_DOUBLE, LV_I18N_INTERACTION_DELETE,
+                    LV_SYMBOL_TRASH, &lv_font_montserrat_28, 0xF38F91);
+    interaction_row(LV_I18N_INTERACTION_LONG, LV_I18N_INTERACTION_LOCK,
+                    UI_ICON_LOCK, &ui_font_iconfont36, 0x81BAF1);
+    interaction_row(LV_I18N_INTERACTION_HOLD, LV_I18N_INTERACTION_GIF,
+                    UI_ICON_INTERACTION, &ui_font_settings28, 0x83D3BD);
+    interaction_row(LV_I18N_INTERACTION_SHORT, LV_I18N_INTERACTION_BACK,
+                    LV_SYMBOL_NEW_LINE, &lv_font_montserrat_28, 0x83D3BD);
+    interaction_row(LV_I18N_INTERACTION_LOWER, LV_I18N_INTERACTION_POWER,
+                    LV_SYMBOL_POWER, &lv_font_montserrat_28, 0xEBC274);
+    interaction_row(LV_I18N_INTERACTION_SWIPE, LV_I18N_INTERACTION_BROWSE,
+                    LV_SYMBOL_IMAGE, &lv_font_montserrat_28, 0x81BAF1);
+    interaction_row(LV_I18N_INTERACTION_EDGE, LV_I18N_INTERACTION_PARENT,
+                    NULL, NULL, 0xB9A5F8);
+    interaction_row(LV_I18N_INTERACTION_UP, LV_I18N_INTERACTION_MENU,
+                    LV_SYMBOL_LIST, &lv_font_montserrat_28, 0xEBC274);
+    interaction_row(LV_I18N_INTERACTION_DOWN, LV_I18N_INTERACTION_PANEL,
+                    NULL, NULL, 0x83D3BD);
+    lv_obj_update_layout(s_list);
+    scroll_changed(NULL);
     return ESP_OK;
 }
 
@@ -606,7 +572,6 @@ static void destroy(void)
     s_lock_note = NULL;
     for (unsigned i = 0; i < LOCK_CHOICES; ++i) s_lock_current[i] = NULL;
     for (unsigned i = 0; i < LV_I18N_LANG_COUNT; ++i) s_current[i] = NULL;
-    for (unsigned i = 0; i < SVC_ACTION_COUNT; ++i) s_action_current[i] = NULL;
 }
 
 static void notify(int id, const void *data)
@@ -616,7 +581,6 @@ static void notify(int id, const void *data)
         language_refresh();
         pairing_refresh();
         lock_timeout_refresh();
-        if (s_page == ACTIONS) action_refresh();
     }
 }
 
@@ -624,11 +588,6 @@ const ui_menu_view_t ui_menu_settings_view = {.build=settings_build, .destroy=de
 const ui_menu_view_t ui_menu_language_view = {.build=language_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 static const ui_menu_view_t reset_view = {.build=reset_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 static const ui_menu_view_t interaction_view = {.build=interaction_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
-static const ui_menu_view_t action_view = {.build=action_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
-
-static const ui_menu_view_t clear_view = {.build=clear_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
-
-
 static const ui_menu_view_t version_view = {.build=version_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 static const ui_menu_view_t lock_timeout_view = {.build=lock_timeout_build, .destroy=destroy, .notify=notify, .horizontal_back=true};
 

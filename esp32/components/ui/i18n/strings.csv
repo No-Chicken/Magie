@@ -91,9 +91,9 @@ SETTINGS_RESET,Factory reset,恢复出厂设置,設定をリセット,설정 초
 SETTINGS_CURRENT,Current,当前,現在,현재
 SETTINGS_SAVE_FAILED,Could not save,保存失败，请重试,保存できませんでした,저장 실패. 다시 시도하세요
 SETTINGS_RESET_TITLE,Reset settings?,恢复出厂设置？,設定をリセット？,설정을 초기화할까요?
-SETTINGS_RESET_DETAIL,Reset settings and controls. Keep images.,"恢复设置和交互映射
-保留已存图片","設定と操作を初期化
-画像は保持します","설정과 조작 초기화
+SETTINGS_RESET_DETAIL,Reset settings. Keep images.,"恢复默认设置
+保留已存图片","設定を初期化
+画像は保持します","설정 초기화
 이미지는 유지합니다"
 SETTINGS_RESET_CONFIRM,Reset,确认恢复,リセット,초기화
 SETTINGS_RESET_FAILED,Reset failed. Try again.,恢复失败，请重试,リセットに失敗しました,초기화 실패. 다시 시도하세요
@@ -148,21 +148,26 @@ APPS_REMOTE_DELETE,Phone requests deletion,手机请求删除,スマホから削
 APPS_REMOTE_INSTALL,Allow app installation,允许安装应用,アプリのインストールを許可,앱 설치 허용
 APPS_REMOTE_TIMEOUT,Request cancelled,请求已取消,要求がキャンセルされました,요청이 취소되었습니다
 APPS_REMOTE_INSTALL_HINT,Continue transfer on your device,在手机上继续传输,端末で転送を続けてください,기기에서 전송을 계속하세요
-SETTINGS_INTERACTION,Controls,交互设置,操作設定,조작 설정
-INTERACTION_DOUBLE,Double press,双击按键,ボタンを2回押す,버튼 두 번 누르기
-INTERACTION_LONG,Hold button,长按按键,ボタンを長押し,버튼 길게 누르기
-INTERACTION_HOLD,Hold Home,长按主页,ホームを長押し,홈 길게 누르기
-INTERACTION_DELETE,Delete image,删除图片,画像を削除,이미지 삭제
-INTERACTION_LOCK,Lock screen,锁屏,画面ロック,화면 잠금
-INTERACTION_GIF,Open GIF,切换 GIF,GIFを開く,GIF 열기
-INTERACTION_UNLOCK_HINT,Hold the button to unlock,锁屏后长按按键解锁,解除はボタンを長押し,버튼을 길게 눌러 잠금 해제
+SETTINGS_INTERACTION,Control guide,交互说明,操作ガイド,조작 안내
+INTERACTION_LONG,Hold top key for 1 s,长按上键 1 秒,上ボタンを1秒押す,위 버튼 1초간 누르기
+INTERACTION_LOCK,Lock/unlock Home · Exit app,主页锁屏或解锁，应用内退出,画面ロック／解除・アプリ終了,홈에서 잠금 또는 해제 · 앱 종료
+INTERACTION_DOUBLE,Press top key twice,双击上键,上ボタンを2回押す,위 버튼 두 번 누르기
+INTERACTION_DELETE,Select images or GIFs to delete,选择要删除的图片或 GIF,削除する画像やGIFを選択,삭제할 이미지나 GIF 선택
+INTERACTION_SHORT,Press top key,短按上键,上ボタンを短く押す,위 버튼 짧게 누르기
+INTERACTION_BACK,Back or cancel · Wake screen,返回或取消，息屏时点亮屏幕,戻る・キャンセル・画面を点灯,뒤로 가기 또는 취소 · 화면 켜기
+INTERACTION_LOWER,Hold bottom key,长按下键,下ボタンを長押し,아래 버튼 길게 누르기
+INTERACTION_POWER,Power on or off,开机或关机,電源オン・オフ,전원 켜기 또는 끄기
+INTERACTION_HOLD,Hold the screen,长按屏幕,画面を長押し,화면 길게 누르기
+INTERACTION_GIF,Toggle images and GIFs,在图片和 GIF 之间切换,画像とGIFを切り替え,이미지와 GIF 전환
+INTERACTION_SWIPE,Swipe left or right,左右滑动,左右にスワイプ,좌우로 밀기
+INTERACTION_BROWSE,Browse images or GIFs,浏览上一张或下一张,前後の画像やGIFを表示,이전 또는 다음 항목 보기
+INTERACTION_UP,Swipe up,主页上滑,ホームで上スワイプ,홈에서 위로 밀기
+INTERACTION_MENU,Open the menu from Home,打开菜单,メニューを開く,메뉴 열기
+INTERACTION_DOWN,Swipe down,主页下滑,ホームで下スワイプ,홈에서 아래로 밀기
+INTERACTION_PANEL,Quick settings from Home,打开快捷栏,クイック設定を開く,빠른 설정 열기
+INTERACTION_EDGE,Swipe from edge,从左右边缘向内滑,左右の端から内側へ,양옆에서 안으로 밀기
+INTERACTION_PARENT,Back in Settings or App Hall,在设置或应用大厅返回上一级,設定やアプリ広場で前に戻る,설정과 앱 보관함에서 뒤로 가기
 UNLOCK_HINT,Hold upper key to unlock,长按上键解锁,上のボタン長押しで解除,위 버튼을 길게 눌러 잠금 해제
-INTERACTION_NONE,Unbound,未绑定,未割り当て,미지정
-INTERACTION_OCCUPIED,In use,已占用,使用中,사용 중
-INTERACTION_CLEAR,Clear bindings,清空操作绑定,割り当てを解除,할당 지우기
-INTERACTION_CLEAR_TITLE,Clear all bindings?,清空所有绑定？,全割り当てを解除？,모든 할당을 지울까요?
-INTERACTION_CLEAR_DETAIL,All three gestures will become unbound,三个手势将全部设为未绑定,3つの操作を未割り当てにします,세 동작을 모두 미지정으로 설정합니다
-INTERACTION_CLEAR_CONFIRM,Clear,清空,解除,지우기
 TRANSFER_SENDER_CONNECTED,Sender connected,发送端已连接,送信側と接続,송신자 연결됨
 TRANSFER_FIRMWARE_ONLY,Firmware .bin only,仅支持固件 .bin,ファーム .bin のみ,펌웨어 .bin만 지원
 VERSION_FIRMWARE,Firmware,固件,Firmware,펌웨어

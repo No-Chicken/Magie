@@ -11,8 +11,6 @@ int lock_depth, commits, open_error, set_error, commit_error;
 char stored[16];
 bool have_stored, write_then_fail;
 int stored_brightness=37, stored_volume=64;
-int32_t stored_actions;
-bool have_actions;
 int32_t stored_transport;
 bool have_transport;
 int32_t stored_charge_screen;
@@ -44,7 +42,6 @@ esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out)
     (void)h;
     if(!strcmp(key,"brightness")) *out=stored_brightness;
     else if(!strcmp(key,"volume")) *out=stored_volume;
-    else if(!strcmp(key,"interactions") && have_actions) *out=stored_actions;
     else if(!strcmp(key,"transport") && have_transport) *out=stored_transport;
     else if(!strcmp(key,"charge_screen") && have_charge_screen) *out=stored_charge_screen;
     else if(!strcmp(key,"screen_off") && have_screen_off) *out=stored_screen_off;
@@ -59,7 +56,6 @@ esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t value)
     if(set_error) return set_error;
     if(!strcmp(key,"brightness")) stored_brightness=value;
     else if(!strcmp(key,"volume")) stored_volume=value;
-    else if(!strcmp(key,"interactions")) { stored_actions=value; have_actions=true; }
     else if(!strcmp(key,"transport")) { stored_transport=value; have_transport=true; }
     else if(!strcmp(key,"charge_screen")) { stored_charge_screen=value; have_charge_screen=true; }
     else if(!strcmp(key,"screen_off")) { stored_screen_off=value; have_screen_off=true; }
@@ -102,8 +98,8 @@ void fake_settings_fire_timer(void) { if(timer_callback) timer_callback(NULL); }
 void fake_settings_reset(void) {
     lock_depth=commits=open_error=set_error=commit_error=0;
     memset(stored,0,sizeof(stored));have_stored=write_then_fail=false;
-    stored_brightness=37;stored_volume=64;stored_actions=stored_transport=stored_charge_screen=stored_lock_timeout=0;
-    have_actions=have_transport=have_charge_screen=have_lock_timeout=false;
+    stored_brightness=37;stored_volume=64;stored_transport=stored_charge_screen=stored_lock_timeout=0;
+    have_transport=have_charge_screen=have_lock_timeout=false;
     have_screen_off=false;stored_screen_off=0;
     have_wallpaper_index=false;stored_wallpaper_index=0;
     ota_state=SVC_OTA_STATE_IDLE;brightness_error=ESP_OK;applied_brightness=boot_confirmations=0;timer_callback=NULL;
