@@ -57,8 +57,10 @@ esp_err_t svc_apps_touch(uint32_t session,int32_t x,int32_t y);
 /* Optional pointer stream: PRESS=3/MOVE=4/RELEASE=1/CANCEL=5. No allocation;
  * motion coalesces and overflow cancels the gesture. Legacy apps see release. */
 esp_err_t svc_apps_input(uint32_t session,int32_t kind,int32_t x,int32_t y);
-/* Running guest opted into debounced USER key edges; POWER is never exposed. */
+/* KEY1 独立接管；订阅 POWER 不改变返回大厅的按键。 */
 bool svc_apps_user_key_owned(void);
+/* 按键任务送入 POWER 消抖边沿，只有已订阅的前台会话接收完成的单击、双击。 */
+void svc_apps_power_key(bool pressed);
 /* Edge delivery is session-scoped and requires a working physical escape key. */
 bool svc_apps_edge_owned(uint32_t session);
 /* Accessory gamepad full state, Guest kind 8. sticks=LX|LY<<8|RX<<16|RY<<24 (int8 each),

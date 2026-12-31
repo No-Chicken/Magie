@@ -12,16 +12,9 @@
 #include "app_bridge.h"
 #include "bsp_button.h"
 #include "esp_log.h"
+#include "svc_apps.h"
 
 static const char *TAG = "app_button";
-
-/* 两个阈值都放这里而不放 BSP：它们是手感决策，不是板子的属性。
-
-   双击窗口是有代价的那一个——每一次单击都要被压住这么久才上报，因为窗口关上之前它
-   都可能是一次双击的前半。300 ms 短到点一下仍然觉得是立刻响应的，又长到一次有意的
-   双击来得及落地。设成 0 就是放弃这个手势，换回「松手即上报短按」。 */
-#define APP_BUTTON_LONG_PRESS_MS    (1000)
-#define APP_BUTTON_DOUBLE_CLICK_MS  (300)
 
 static void on_button(bsp_button_id_t id, bsp_button_event_t event,
                       void *user_data)
@@ -41,8 +34,9 @@ static void on_button(bsp_button_id_t id, bsp_button_event_t event,
         }
         break;
     case BSP_BUTTON_POWER:
-        /* BSP 在这个键上永远不会上报长按或双击。万一真来了一个，也当成点一下而不是
-           丢掉：用户确实按了这个键。 */
+        if (event != BSP_BUTTON_EVENT_POWER_DOWN && event != BSP_BUTTON_EVENT_POWER_UP) return;
+        svc_apps_power_key(event == BSP_BUTTON_EVENT_POWER_DOWN);
+        if (event == BSP_BUTTON_EVENT_POWER_DOWN) return;
         evt = APP_EVT_BUTTON_POWER;
         break;
     default:

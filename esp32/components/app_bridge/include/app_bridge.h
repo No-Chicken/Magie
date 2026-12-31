@@ -22,6 +22,10 @@ extern "C" {
 
 ESP_EVENT_DECLARE_BASE(APP_EVENTS);
 
+/* KEY1 与 POWER 共用手势阈值。POWER 的长按只用于排除误触。 */
+#define APP_BUTTON_LONG_PRESS_MS    1000
+#define APP_BUTTON_DOUBLE_CLICK_MS  300
+
 /** 在 APP_EVENTS base 上投递的全系统事件 id。 */
 typedef enum {
     APP_EVT_LANG_CHANGED = 1,   /*!< 界面语言已切换 */
@@ -34,9 +38,7 @@ typedef enum {
     APP_EVT_BUTTON_SHORT,       /*!< 用户键：单击，已确认不是双击 */
     APP_EVT_BUTTON_DOUBLE,      /*!< 用户键：窗口内按了两次 */
     APP_EVT_BUTTON_LONG,        /*!< 用户键：按住超过长按阈值 */
-    /*!< 电源键被点了一下。单独一个 id 而不是上面两个的 payload，因为它的含义不同：
-         被碰的是那个掌管关机的键。刻意没有长按变体——长按是 PMIC 在硬件里直接切电，
-         固件根本看不到。 */
+    /*!< 电源键松开，立即刷新活动计时，不等待轻应用的双击窗口。 */
     APP_EVT_BUTTON_POWER,
     APP_EVT_SHAKE,              /*!< IMU 检测到一次有意的摇动 */
     /*!< 素材目录变更：BLE / USB 收完素材、删除单项或清空目录。

@@ -5,7 +5,7 @@
  * 中断关闭本引脚 IRQ 后通知任务和电源管理，回调仍在任务里运行，允许阻塞和使用 I2C。
  * 一个任务采所有键，共用采样间隔和消抖窗口。
  *
- * 识别三种手势：短按、双击、长按，一次物理动作只出一个事件。长按和双击在键还按着的
+ * 用户键识别三种手势：短按、双击、长按，一次物理动作只出一个事件。长按和双击在键还按着的
  * 时候就发，因为到那时用户的意图已经确定了；只有短按不得不等，它要等过双击窗口 ——
  * 在那之前它都可能只是一次双击的前半段。
  *
@@ -50,13 +50,6 @@ typedef struct {
     gpio_num_t      gpio;
     int             active_level;
     bool            internal_pull;
-    /* 电源键为 false：长按意味着 PMIC 在硬件层面断电，所以固件还在跑的时候根本到不了
-       那个门限。在它上面报长按等于说谎。 */
-    bool            wants_long;
-    /* 按键分别配置，因为开了它就要让这个键的短按付出整个双击窗口的延迟。在驱动 UI 的
-       那个键上值得，在电源键上不值得 —— 那里一次轻按该立刻生效，而且 PMIC 反正也在盯
-       着同一个触点。 */
-    bool            wants_double;
     const char     *name;          /* 只用于开机日志 */
 } button_desc_t;
 
@@ -80,8 +73,6 @@ static const button_desc_t s_desc[] = {
         .gpio          = BOARD_BUTTON_GPIO,
         .active_level  = BOARD_BUTTON_ACTIVE_LEVEL,
         .internal_pull = BOARD_BUTTON_INTERNAL_PULL,
-        .wants_long    = true,
-        .wants_double  = true,
         .name          = "user",
     },
 #endif
@@ -91,8 +82,6 @@ static const button_desc_t s_desc[] = {
         .gpio          = BOARD_BUTTON_POWER_GPIO,
         .active_level  = BOARD_BUTTON_POWER_ACTIVE_LEVEL,
         .internal_pull = BOARD_BUTTON_POWER_INTERNAL_PULL,
-        .wants_long    = false,
-        .wants_double  = false,
         .name          = "power",
     },
 #endif
@@ -170,12 +159,17 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
         st->same_count++;
     }
 
-    const bool doubles = d->wants_double && s_click_ticks > 0;
-
     /* 只有稳够了时间的电平才推动状态。 */
     if (st->same_count >= BUTTON_DEBOUNCE_TICKS && st->candidate != st->stable) {
         st->stable       = st->candidate;
         atomic_store_explicit(&s_pressed[d->id], st->stable, memory_order_seq_cst);
+        /* POWER 松开立即刷新活动计时。只由已订阅的轻应用会话等待双击。 */
+        if (d->id == BSP_BUTTON_POWER) {
+            if (!st->reported)
+                emit(d->id, st->stable ? BSP_BUTTON_EVENT_POWER_DOWN : BSP_BUTTON_EVENT_POWER_UP);
+            st->reported = false;
+            return;
+        }
         if (st->stable) {
             st->held_ticks = 0;
             if (st->click_pending) {
@@ -190,7 +184,7 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
                 st->reported = false;
             }
         } else if (!st->reported) {
-            if (doubles) {
+            if (s_click_ticks > 0) {
                 /* 现在还没法归类：第二次按下可能还在路上。先攥着，交给下面那个计时器
                    去判。 */
                 st->click_pending = true;
@@ -211,7 +205,7 @@ static void button_poll_one(const button_desc_t *d, button_state_t *st)
         }
     }
 
-    if (d->wants_long && st->stable && !st->reported) {
+    if (d->id == BSP_BUTTON_USER && st->stable && !st->reported) {
         if (++st->held_ticks >= s_long_ticks) {
             st->reported = true;
             emit(d->id, BSP_BUTTON_EVENT_LONG_PRESS);
@@ -422,8 +416,8 @@ esp_err_t bsp_button_init(bsp_button_cb_t cb, uint32_t long_press_ms,
         ESP_LOGI(TAG, "key '%s' on GPIO%d, active %s, long press %s, double click %s",
                  s_desc[i].name, (int)s_desc[i].gpio,
                  s_desc[i].active_level ? "high" : "low",
-                 s_desc[i].wants_long ? "enabled" : "n/a (PMIC owns the hold)",
-                 (s_desc[i].wants_double && s_click_ticks > 0) ? "enabled" : "off");
+                 s_desc[i].id == BSP_BUTTON_USER ? "enabled" : "n/a (PMIC owns the hold)",
+                 (s_desc[i].id == BSP_BUTTON_USER && s_click_ticks > 0) ? "enabled" : "off");
     }
     ESP_LOGI(TAG, "%d key(s) ready (long press at %u ms, double click window %u ms)",
              (int)BUTTON_N, (unsigned)long_press_ms, (unsigned)double_click_ms);

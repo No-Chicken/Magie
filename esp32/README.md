@@ -89,6 +89,7 @@ Magie 在 ESP32-S31 V2 上运行 ESP-IDF 和 LVGL，驱动 466×466 圆屏。图
 [`svc_apps_session.c`](components/svc/apps/svc_apps_session.c) 发布运行时生成的帧。[`ui_page_apps.c`](components/ui/pages/apps/ui_page_apps.c) 按会话和序号借用帧，绘制完成后归还。符合条件的帧由 [`ui_app_present.c`](components/ui/pages/apps/ui_app_present.c) 通过 `bsp_display_direct_*` 分条送屏。出现系统弹窗或录音指示等覆盖内容时，画面回到 LVGL 合成。
 
 - **触摸与退出**　默认从左右边缘向内滑返回大厅。从 API Level 12 起，应用可以用 `input_events` 订阅边缘触摸，接管整段手势，再用 `app_exit()` 主动返回大厅。
+- **实体按键**　KEY1 订阅后上报按下和松开，长按仍可退出应用。从 API Level 14 起，具备 INPUT 权限的应用可独立订阅 [POWER 单击和双击](tinyrt-sdk/docs/guides/input.md)。系统在松开时立即刷新活动计时，应用等待 300 ms 区分单击和双击。按住满 1 秒不计为点击，开关机仍由硬件处理。
 - **外部输入**　`svc_accessory`、`svc_usb_input` 和 `svc_link` 分别管理 pogo UART、USB 数据线和 BLE。前台应用声明 `REMOTE_INPUT` 后可接收文本。有线输入无需蓝牙配对。BLE 表单用 `link_open(1)` 打开窗口，等待已绑定客户端认证最多 120 秒。焦点式输入可自动开窗，已握手的 USB 编辑端支持 FOCUS 时例外。见[外设协议](components/acc_proto/PROTOCOL.md)。
 - **联网与音频**　应用通过 `WIFI_CONFIG` 提供本次会话的凭据，按需用 `NETWORK` 发起 HTTP(S)、WebSocket 或 TCP/TLS/UDP 通信。连接由 [`net_session.c`](components/tinyrt_port/net_session.c) 按需启动和复用，退出或更换凭据时清理。应用可用自己的 `STORAGE` 存档记住凭据。`svc_audio_session` 协调共用的音频设备，`tinyrt_port` 提供 16 kHz 单声道 Opus 编解码。
 - **附近设备直连**　从 API Level 13 起，声明 `PEER` 的应用可用 `peer_open`、`peer_send` 和 `peer_recv` 通过 ESP-NOW 与附近运行同一应用的设备收发数据，每包最多 1400 字节。未配网时使用随机本地 MAC 和指定信道，已配网时跟随接入点信道。见 [`peer.c`](components/tinyrt_port/peer.c) 和[联调应用](tools/dev/peer_bench/)。

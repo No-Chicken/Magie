@@ -24,7 +24,7 @@ static int dispatched_pin = -1;
 static void fire_level_irq(gpio_num_t pin);
 static void (*irq_handlers[64])(void *);
 static void *irq_args[64];
-static unsigned event_count[2][3];
+static unsigned event_count[BSP_BUTTON_COUNT][BSP_BUTTON_EVENT_POWER_UP + 1];
 static unsigned last_event_ms;
 static int task_token;
 
@@ -225,7 +225,8 @@ int main(int argc, char **argv)
     edge(BOARD_BUTTON_POWER_GPIO, BOARD_BUTTON_POWER_ACTIVE_LEVEL);
     CHECK(run_ticks(2) == TASK_BUDGET);
     edge(BOARD_BUTTON_POWER_GPIO, !BOARD_BUTTON_POWER_ACTIVE_LEVEL);
-    expect_idle(); CHECK(event_count[1][BSP_BUTTON_EVENT_SHORT_PRESS] == 1);
+    expect_idle();
+    CHECK(event_count[1][BSP_BUTTON_EVENT_POWER_DOWN] == 1 && event_count[1][BSP_BUTTON_EVENT_POWER_UP] == 1);
     /* 最后一次裸读后到来的 GPIO 边沿必须阻止发布空闲。 */
     edge_after_read = true;
     edge(BOARD_BUTTON_POWER_GPIO, BOARD_BUTTON_POWER_ACTIVE_LEVEL);

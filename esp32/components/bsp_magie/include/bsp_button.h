@@ -19,8 +19,8 @@ extern "C" {
 /**
  * @brief 哪个键。与板子无关的身份标识，永远不是引脚号。
  *
- * BSP_BUTTON_POWER 同时是 PMIC 的开机键：按住它会让 PMIC 在硬件层面断电，固件既不
- * 参与也无法拦。因此固件在它上面只可能看到短按 —— 见 BSP_BUTTON_EVENT_LONG_PRESS。
+ * BSP_BUTTON_POWER 同时是 PMIC 的开机键。BSP 仅通知消抖后的按下与松开，
+ * 长按开关机由硬件处理。
  */
 typedef enum {
     BSP_BUTTON_USER = 0,   /**< 通用的那个键。          */
@@ -31,7 +31,7 @@ typedef enum {
 /**
  * @brief 键做了什么。
  *
- * 长按在越过门限的那一刻就上报，此时键还按着 —— 等到松手才报会让 UI 显得迟钝。因此
+ * 用户键长按在越过门限的那一刻就上报，此时键还按着 —— 等到松手才报会让 UI 显得迟钝。因此
  * 一次演变成长按的按压绝不会再产生一个短按事件。
  *
  * SHORT 和 DOUBLE 也是互斥的，而双击的代价就在这里：开了双击检测之后，短按不能在
@@ -44,6 +44,8 @@ typedef enum {
     BSP_BUTTON_EVENT_SHORT_PRESS = 0,
     BSP_BUTTON_EVENT_DOUBLE_PRESS,
     BSP_BUTTON_EVENT_LONG_PRESS,
+    BSP_BUTTON_EVENT_POWER_DOWN,
+    BSP_BUTTON_EVENT_POWER_UP,
 } bsp_button_event_t;
 
 /**

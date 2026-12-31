@@ -14,6 +14,7 @@
 #include "app_perf.h"
 #include "app_bridge.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "svc_apps_recovery.h"
 #include "psa/crypto.h"
 #include "svc_power.h"
@@ -29,6 +30,14 @@ static svc_apps_worker_session_t running;
 static svc_apps_input_queue_t svc_apps_input_queue;
 static svc_apps_pad_queue_t svc_apps_pad_queue;
 static atomic_bool svc_apps_pad_subscribed_flag, svc_apps_key_owned_flag;
+/* 按键任务记录消抖边沿，worker 取走已完成的手势。显示阻塞时仍按实际按键时间分类。 */
+typedef struct {
+    uint32_t session;
+    bool down;
+    int64_t pressed_us, deadline_us;
+    uint8_t ready[4], count;
+} power_key_t;
+static power_key_t power_key;
 /* Only the worker calls into Guest. Complete an exit after its callback unwinds. */
 static bool guest_exit_requested;
 static uint32_t exited_session; /* Protected by svc_apps_lock. */
@@ -38,6 +47,61 @@ static app_font_t *cached_font;
 static tinyrt_package_id_t cached_font_id;
 
 const svc_apps_worker_session_t *svc_apps_worker_session(void) { return &running; }
+
+/* 只有 worker 改订阅。换应用、取消订阅时一并丢弃按住状态和排队中的手势。 */
+static void power_key_subscribe(uint32_t session) {
+    if (power_key.session == session) return;
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    power_key = (power_key_t){.session=session};
+    xSemaphoreGive(svc_apps_lock);
+}
+
+/* init 和 event 都可以重配输入，切换 POWER 与 KEY1 时同步系统返回键归属。 */
+static void sync_key_subscriptions(uint32_t session) {
+    uint32_t inputs = tinyrt_manager_input_events(svc_apps_manager);
+    atomic_store(&svc_apps_key_owned_flag, (inputs & 64u) != 0);
+    power_key_subscribe((inputs & TINYRT_INPUT_POWER_KEY_MASK) ? session : 0);
+    atomic_store(&edge_owner_session, tinyrt_manager_edge_owned(svc_apps_manager) ? session : 0);
+}
+
+static void power_key_record(uint8_t clicks) {
+    if (power_key.count < sizeof(power_key.ready))
+        power_key.ready[power_key.count++] = clicks;
+    power_key.deadline_us = 0;
+}
+
+void svc_apps_power_key(bool pressed) {
+    if (!svc_apps_lock) return;
+    int64_t now = esp_timer_get_time();
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    if (power_key.session && power_key.session == svc_apps_desired_session && pressed != power_key.down) {
+        power_key.down = pressed;
+        if (pressed) {
+            if (power_key.deadline_us && now >= power_key.deadline_us)
+                power_key_record(TINYRT_POWER_CLICK);
+            power_key.pressed_us = now;
+        } else if (now - power_key.pressed_us < APP_BUTTON_LONG_PRESS_MS * 1000) {
+            /* 等第二次松开才能排除长按，避免开关机手势变成双击。 */
+            if (power_key.deadline_us) power_key_record(TINYRT_POWER_DOUBLE_CLICK);
+            else power_key.deadline_us = now + APP_BUTTON_DOUBLE_CLICK_MS * 1000;
+        }
+    }
+    xSemaphoreGive(svc_apps_lock);
+}
+
+static void deliver_power_key(void) {
+    if (!power_key.session) return;
+    uint8_t clicks = 0;
+    xSemaphoreTake(svc_apps_lock, portMAX_DELAY);
+    if (!power_key.down && power_key.deadline_us && esp_timer_get_time() >= power_key.deadline_us)
+        power_key_record(TINYRT_POWER_CLICK);
+    if (power_key.count) {
+        clicks = power_key.ready[0];
+        memmove(power_key.ready, power_key.ready + 1, --power_key.count);
+    }
+    xSemaphoreGive(svc_apps_lock);
+    if (clicks) svc_apps_event_owner(TINYRT_POWER_KEY_EVENT, 2, clicks, 0);
+}
 
 void svc_apps_publish_boot(bool ready, bool recovered) {
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
@@ -90,6 +154,7 @@ void svc_apps_state(svc_apps_state_t value, tinyrt_status_t error) {
 }
 
 tinyrt_status_t svc_apps_stop_owner(void) {
+    power_key_subscribe(0);
     svc_apps_text_session(false);
     svc_link_end_session(0);
     svc_accessory_clear_prompts();
@@ -378,9 +443,8 @@ static tinyrt_status_t svc_apps_start_owner(const tinyrt_package_id_t *id, uint3
     running.session = session;
     /* 应用 init 发布的字段已保存；此后 Type-C 主机才能握手并投递输入。 */
     svc_usb_input_session(true);
-    atomic_store(&svc_apps_key_owned_flag, (tinyrt_manager_input_events(svc_apps_manager) & 64u) != 0);
+    sync_key_subscriptions(session);
     atomic_store(&svc_apps_pad_subscribed_flag, (tinyrt_manager_input_events(svc_apps_manager) & 256u) != 0);
-    atomic_store(&edge_owner_session, tinyrt_manager_edge_owned(svc_apps_manager) ? session : 0);
     if (!svc_apps_publish_current(session, &svc_apps_work_frame)) {
         svc_apps_stop_owner();
         return TINYRT_BUSY;
@@ -415,7 +479,7 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
     }
     uint32_t permission;
     switch (kind) {
-        case 1: case 3: case 4: case 5: case 6: case 8:
+        case 1: case 3: case 4: case 5: case 6: case 8: case TINYRT_POWER_KEY_EVENT:
             permission = TINYRT_PERMISSION_INPUT; break;
         case 2: case 12:
             permission = TINYRT_PERMISSION_CLOCK; break;
@@ -429,7 +493,8 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
         default: return;
     }
     if (!(running.permissions & permission)) return;
-    if (kind >= 3 && kind < 13 && !(tinyrt_manager_input_events(svc_apps_manager) & (1u << kind))) return;
+    if (((kind >= 3 && kind < 13) || kind == TINYRT_POWER_KEY_EVENT) &&
+        !(tinyrt_manager_input_events(svc_apps_manager) & (1u << kind))) return;
     uint32_t session = running.session;
     int64_t callback_started = app_perf_now();
     tinyrt_status_t e = tinyrt_manager_event(svc_apps_manager, kind, x, y, arg, svc_apps_work_frame);
@@ -457,7 +522,7 @@ void svc_apps_event_owner(int32_t kind, int32_t x, int32_t y, int32_t arg) {
         svc_power_wake();
         return;
     }
-    atomic_store(&edge_owner_session, tinyrt_manager_edge_owned(svc_apps_manager) ? session : 0);
+    sync_key_subscriptions(session);
     if (svc_apps_work_frame->count) (void)svc_apps_publish_current(session, &svc_apps_work_frame);
 }
 
@@ -486,7 +551,7 @@ esp_err_t svc_apps_snapshot_get(svc_apps_snapshot_t *out) {
 
 bool svc_apps_inputs_pending(void) {
     xSemaphoreTake(svc_apps_lock,portMAX_DELAY);
-    bool pending = svc_apps_input_queue.count || svc_apps_pad_queue.count;
+    bool pending = svc_apps_input_queue.count || svc_apps_pad_queue.count || power_key.count;
     xSemaphoreGive(svc_apps_lock);
     return pending;
 }
@@ -505,6 +570,8 @@ void svc_apps_deliver_inputs(uint32_t *pad_session) {
     }
     /* Keep remaining gesture and physical-key edges queued until the
      * dependent frame has reached the UI; do not advance key history. */
+    if(running.publish_pending) return;
+    deliver_power_key();
     if(running.publish_pending) return;
     /* 外设手柄：新会话先补发当前状态并屏蔽仍按住的键，再按序投递。 */
     if (*pad_session != running.session) {
